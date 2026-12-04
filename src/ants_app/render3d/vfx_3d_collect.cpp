@@ -5,7 +5,6 @@
 #include <array>
 #include <cctype>
 #include <cmath>
-#include <cstdlib>
 
 namespace ants::app::render3d {
 
@@ -525,42 +524,6 @@ void emit_getpow_cocoon(const SceneAnt& ant, float x, float z, VfxFrameData& out
 }
 
 }  // namespace
-
-bool parse_occlusion_mode_3d(std::string_view text, OcclusionMode3D& out) noexcept {
-    if (eq_ci(text, "silhouette")) { out = OcclusionMode3D::Silhouette; return true; }
-    if (eq_ci(text, "fade"))       { out = OcclusionMode3D::Fade;       return true; }
-    if (eq_ci(text, "off"))        { out = OcclusionMode3D::Off;        return true; }
-    return false;
-}
-
-OcclusionMode3D resolve_occlusion_mode_3d_env(OcclusionMode3D fallback) noexcept {
-    const char* env = std::getenv("ANTS_OCCLUSION_3D");
-    if (env == nullptr || env[0] == '\0') return fallback;
-    OcclusionMode3D parsed{};
-    return parse_occlusion_mode_3d(env, parsed) ? parsed : fallback;
-}
-
-const char* occlusion_mode_3d_name(OcclusionMode3D mode) noexcept {
-    switch (mode) {
-        case OcclusionMode3D::Silhouette: return "silhouette";
-        case OcclusionMode3D::Fade:       return "fade";
-        case OcclusionMode3D::Off:        return "off";
-        default:                          return "silhouette";
-    }
-}
-
-bool is_point_occluded_by_aabb(float ax, float ay, float az,
-                               const TallOccluder3D& box,
-                               float pad_xz) noexcept {
-    if (ax < box.min_x - pad_xz || ax > box.max_x + pad_xz) return false;
-    const float ty0 = (box.min_y - ay) / kSinTheta;
-    const float ty1 = (box.max_y + 0.08f - ay) / kSinTheta;
-    const float tz0 = (box.min_z - pad_xz - az) / kCosTheta;
-    const float tz1 = (box.max_z - az) / kCosTheta;
-    const float t_enter = std::max(ty0, tz0);
-    const float t_exit = std::min(ty1, tz1);
-    return t_exit > std::max(t_enter, 0.08f);
-}
 
 ants::sim::AntType resolve_getpow_render_class(ants::sim::AntType prev_type,
                                                ants::sim::AntType new_type,

@@ -3,7 +3,7 @@
 // Instanced 3D renderer for all 221 map items (anthills, food stages, power-ups, rocks, plants,
 // toys, bombs, fire walls, lunchboxes, and all 5 bridges bridge1..4 / bridge4b) using item_metrics.json
 // at kLift = 0.7535541, lazy GLB loading, strict 2D-identical fog-of-war gating, volumetric fire/spark
-// emitter extraction, tall-prop occlusion metadata, and graceful fallback for custom community map IDs.
+// emitter extraction, and graceful fallback for custom community map IDs.
 
 #include "ants_app/gl_api.hpp"
 #include "ants_app/render3d/gltf_asset.hpp"
@@ -58,7 +58,6 @@ public:
 
     const std::vector<InstanceData3D>& instances() const noexcept { return flat_instances_; }
     const std::vector<DrawGroup>& draw_groups() const noexcept { return draw_groups_; }
-    const std::vector<TallOccluder3D>& tall_occluders() const noexcept { return tall_occluders_; }
     const std::vector<FireEmitter3D>& fire_emitters() const noexcept { return fire_emitters_; }
     const std::vector<SparkEmitter3D>& spark_emitters() const noexcept { return spark_emitters_; }
     uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
@@ -77,12 +76,10 @@ private:
     std::vector<std::unique_ptr<GlModelAsset>> models_;
     std::vector<uint8_t> load_attempted_;
     std::vector<uint8_t> skip_shadow_;
-    std::vector<uint8_t> exclude_tall_occluder_;
     std::unordered_map<int32_t, std::vector<InstanceData3D>> buckets_;
     std::vector<int32_t> active_item_order_;
     std::vector<InstanceData3D> flat_instances_;
     std::vector<DrawGroup> draw_groups_;
-    std::vector<TallOccluder3D> tall_occluders_;
     std::vector<FireEmitter3D> fire_emitters_;
     std::vector<SparkEmitter3D> spark_emitters_;
     int32_t lunchbox_item_idx_{-1};

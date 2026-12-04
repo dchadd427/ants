@@ -1,8 +1,8 @@
 #pragma once
 
-// Instanced 3D VFX Engine & Tall-Object Occlusion configuration for OpenGL 3.3 Core / WebGL2.
+// Instanced 3D VFX Engine for OpenGL 3.3 Core / WebGL2.
 //
-// Splits pure-CPU VFX emission, timing, fog-gating, and option parsing (testable without a GPU under
+// Splits pure-CPU VFX emission, timing, and fog-gating (testable without a GPU under
 // SDL_VIDEODRIVER=dummy) from GPU instanced particle/billboard/disc draws:
 //   - Volumetric Fire Walls (TILE_FIREWALL = 134) & Bomb Fuse Sparks (100..103 / 129..132): <= 4 instanced draws total
 //   - Multi-stage Volumetric Bomb Explosions (bombex = 133, 680 ms) & Dud Sputters (bsputter = 1177, 1220 ms)
@@ -23,38 +23,6 @@
 #include <vector>
 
 namespace ants::app::render3d {
-
-/// Tall-object ant occlusion readability mode (Owner Rule 7 side-by-side comparison).
-enum class OcclusionMode3D : uint8_t {
-    Silhouette = 0,  // Depth-fail (GL_GREATER) team-colored X-ray rim silhouette pass
-    Fade       = 1,  // Smooth screen/ray-radius Bayer dither fade on occluding tall 3D props
-    Off        = 2,  // Baseline: no occlusion treatment
-};
-
-/// Parses "silhouette", "fade", or "off" (ASCII case-insensitive). Returns false on invalid text.
-bool parse_occlusion_mode_3d(std::string_view text, OcclusionMode3D& out) noexcept;
-
-/// Reads `ANTS_OCCLUSION_3D` environment variable, falling back to `fallback` when unset or invalid.
-OcclusionMode3D resolve_occlusion_mode_3d_env(OcclusionMode3D fallback = OcclusionMode3D::Silhouette) noexcept;
-
-/// Canonical lowercase string name for an OcclusionMode3D value.
-const char* occlusion_mode_3d_name(OcclusionMode3D mode) noexcept;
-
-/// Axis-aligned world-space bounding box of a tall 3D prop that can occlude visible ants.
-struct TallOccluder3D {
-    float min_x{0.0f};
-    float min_y{0.0f};
-    float min_z{0.0f};
-    float max_x{0.0f};
-    float max_y{0.0f};
-    float max_z{0.0f};
-};
-
-/// Returns true when the fixed 53-degree oblique camera ray from `(ax, ay, az)` along `kViewDir`
-/// intersects `box` strictly in front of the ant (`t > 0.08f`), never expanding `max_z` forward.
-bool is_point_occluded_by_aabb(float ax, float ay, float az,
-                               const TallOccluder3D& box,
-                               float pad_xz = 0.28f) noexcept;
 
 inline constexpr uint32_t kGetPowDurationMs = 770u;
 inline constexpr uint32_t kGetPowSwapMs = 385u;  // exact 50% morph class swap point

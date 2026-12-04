@@ -188,13 +188,10 @@ void UnitsRenderer3D::shutdown() noexcept {
             models_[cls][lod].destroy();
         }
         buckets_[cls].clear();
-        occluded_buckets_[cls].clear();
     }
     team_ubo_.destroy();
     flat_instances_.clear();
     draw_groups_.clear();
-    occluded_flat_instances_.clear();
-    occluded_draw_groups_.clear();
     flights_.clear();
     last_normal_type_.clear();
     vram_bytes_ = 0u;
@@ -391,52 +388,6 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             flat_instances_.insert(flat_instances_.end(), buckets_[cls].begin(), buckets_[cls].end());
             draw_groups_.push_back(DrawGroup{&models_[cls][active_lod_], base, count});
         }
-    }
-}
-
-void UnitsRenderer3D::collect_occluded(const std::vector<TallOccluder3D>& tall_occluders,
-                                       OcclusionMode3D occlusion_mode,
-                                       std::vector<float>& fade_spots_out) {
-    for (auto& b : occluded_buckets_) b.clear();
-    occluded_flat_instances_.clear();
-    occluded_draw_groups_.clear();
-    fade_spots_out.clear();
-
-    if (occlusion_mode == OcclusionMode3D::Off || tall_occluders.empty()) return;
-
-    for (size_t cls = 0; cls < kAntClassCount; ++cls) {
-        for (const InstanceData3D& inst : buckets_[cls]) {
-            if (inst.allow_underwater > 0.5f) continue;  // submerged swimmers are beneath water, not behind tall props
-            const float test_y = inst.y + 0.36f;
-            bool occluded = false;
-            for (const TallOccluder3D& box : tall_occluders) {
-                if (is_point_occluded_by_aabb(inst.x, test_y, inst.z, box, 0.30f)) {
-                    occluded = true;
-                    break;
-                }
-            }
-            if (!occluded) continue;
-            if (occlusion_mode == OcclusionMode3D::Silhouette) {
-                occluded_buckets_[cls].push_back(inst);
-            } else if (occlusion_mode == OcclusionMode3D::Fade &&
-                       fade_spots_out.size() < kMaxFadeSpots * 4u) {
-                fade_spots_out.push_back(inst.x);
-                fade_spots_out.push_back(test_y);
-                fade_spots_out.push_back(inst.z);
-                fade_spots_out.push_back(1.15f);
-            }
-        }
-    }
-
-    if (occlusion_mode != OcclusionMode3D::Silhouette) return;
-    for (size_t cls = 0; cls < kAntClassCount; ++cls) {
-        if (occluded_buckets_[cls].empty()) continue;
-        const uint32_t base = static_cast<uint32_t>(occluded_flat_instances_.size());
-        const uint32_t count = static_cast<uint32_t>(occluded_buckets_[cls].size());
-        occluded_flat_instances_.insert(occluded_flat_instances_.end(),
-                                        occluded_buckets_[cls].begin(),
-                                        occluded_buckets_[cls].end());
-        occluded_draw_groups_.push_back(DrawGroup{&models_[cls][active_lod_], base, count});
     }
 }
 

@@ -10,6 +10,7 @@
 
 #include "ants_app/health_marks.hpp"
 #include "ants_app/hud_art.hpp"
+#include "ants_app/render3d/vfx_3d.hpp"
 #include "ants_app/renderer.hpp"
 
 namespace ants::app {

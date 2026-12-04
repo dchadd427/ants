@@ -2,9 +2,8 @@
 
 // Core 3D world renderer coordinating the fixed 53-degree oblique orthographic projection,
 // chunked instanced PBR terrain/water + shoreline banks, instanced 3D ants, instanced 221 map items,
-// instanced 3D VFX (fire walls, bomb sparks, explosions, GAP-2 effects), tall-object ant occlusion
-// (Silhouette & Fade), directional PBR lighting, and throttled fog-gated shadow depth pass on the
-// shared OpenGL 3.3 Core / WebGL2 context.
+// instanced 3D VFX (fire walls, bomb sparks, explosions, GAP-2 effects), directional PBR lighting,
+// and throttled fog-gated shadow depth pass on the shared OpenGL 3.3 Core / WebGL2 context.
 
 #include "ants_app/gl_api.hpp"
 #include "ants_app/render3d/camera_3d.hpp"
@@ -36,11 +35,9 @@ struct Render3DStats {
     uint32_t item_draw_calls{0};
     uint32_t vfx_draw_calls{0};
     uint32_t fire_spark_draw_calls{0};
-    uint32_t occlusion_draw_calls{0};
     uint32_t terrain_chunks_drawn{0};
     uint32_t ant_instances{0};
     uint32_t item_instances{0};
-    uint32_t occluded_ant_instances{0};
     uint32_t active_lod{0};
     uint64_t approx_vram_bytes{0};
     bool shadow_updated_this_frame{false};
@@ -63,7 +60,6 @@ struct Render3DViewParams {
     uint8_t hud_team_id{0};
     float time_sec{0.0f};
     bool show_tile_grid{false};
-    OcclusionMode3D occlusion_mode{OcclusionMode3D::Silhouette};
 };
 
 class Renderer3D {
@@ -107,7 +103,7 @@ public:
 private:
     bool init_shadow_target(std::string* error_out);
     void destroy_shadow_target() noexcept;
-    void upload_instances(size_t& items_offset_out, size_t& occluded_offset_out);
+    void upload_instances(size_t& items_offset_out);
     void bind_instance_attribs(const GlModelAsset& asset, uint32_t base_instance);
     void draw_model_pass(const GlModelAsset& asset,
                          uint32_t base_instance,
@@ -116,12 +112,6 @@ private:
                          bool is_jello,
                          float time_sec,
                          uint32_t& draw_calls_io);
-    void draw_silhouette_pass(size_t occluded_offset,
-                              const float view_proj[16],
-                              const float camera_pos[3],
-                              const float view_dir[3],
-                              bool fog_enabled,
-                              float map_w, float map_h);
     void draw_shadow_pass(size_t items_offset,
                           const float light_view_proj[16]);
 
@@ -133,7 +123,6 @@ private:
     VfxRenderer3D vfx_;
 
     GlShaderProgram pbr_prog_;
-    GlShaderProgram silhouette_prog_;
     GlShaderProgram shadow_prog_;
 
     gl::GLuint instance_vbo_{0};
@@ -152,7 +141,6 @@ private:
     std::vector<TerrainGlow> glows_;
     std::vector<WaterRipple> ripples_;
     std::vector<InstanceData3D> carried_lunchboxes_;
-    std::vector<float> fade_spots_;
     VfxFrameData vfx_data_;
 
     uint64_t frame_id_{0};

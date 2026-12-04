@@ -117,7 +117,6 @@ bool Renderer3D::init(const std::string& data_root,
     }
 
     if (!pbr_prog_.compile("pbr_instanced", kPbrInstancedVs, kPbrInstancedFs, error_out) ||
-        !silhouette_prog_.compile("ant_silhouette", kPbrInstancedVs, kAntSilhouetteFs, error_out) ||
         !shadow_prog_.compile("shadow_instanced", kShadowInstancedVs, kShadowInstancedFs, error_out)) {
         shutdown();
         return false;
@@ -133,10 +132,6 @@ bool Renderer3D::init(const std::string& data_root,
     pbr_prog_.set_int("u_shadowMap", 3);
     pbr_prog_.set_int("u_poseTex", 4);
     pbr_prog_.set_int("u_fogTex", 5);
-
-    silhouette_prog_.use();
-    silhouette_prog_.set_int("u_poseTex", 4);
-    silhouette_prog_.set_int("u_fogTex", 5);
 
     shadow_prog_.use();
     shadow_prog_.set_int("u_poseTex", 4);
@@ -201,7 +196,6 @@ void Renderer3D::shutdown() noexcept {
     tex_lib_.shutdown();
     destroy_shadow_target();
     pbr_prog_.destroy();
-    silhouette_prog_.destroy();
     shadow_prog_.destroy();
     if (instance_vbo_ != 0u && gl::loaded()) {
         gl::delete_buffers(1, &instance_vbo_);
@@ -210,7 +204,6 @@ void Renderer3D::shutdown() noexcept {
     instance_vbo_cap_ = 0u;
     combined_instances_.clear();
     vfx_data_.clear();
-    fade_spots_.clear();
     bundle_.clear();
     shadow_valid_ = false;
     frame_id_ = 0u;
@@ -282,22 +275,17 @@ void Renderer3D::destroy_shadow_target() noexcept {
     shadow_valid_ = false;
 }
 
-void Renderer3D::upload_instances(size_t& items_offset_out, size_t& occluded_offset_out) {
+void Renderer3D::upload_instances(size_t& items_offset_out) {
     const auto& unit_inst = units_.instances();
     const auto& item_inst = items_.instances();
-    const auto& occ_inst = units_.occluded_instances();
     items_offset_out = unit_inst.size();
-    occluded_offset_out = items_offset_out + item_inst.size();
-    const size_t total = occluded_offset_out + occ_inst.size();
+    const size_t total = items_offset_out + item_inst.size();
     combined_instances_.resize(total);
     if (!unit_inst.empty()) {
         std::memcpy(combined_instances_.data(), unit_inst.data(), unit_inst.size() * sizeof(InstanceData3D));
     }
     if (!item_inst.empty()) {
         std::memcpy(combined_instances_.data() + items_offset_out, item_inst.data(), item_inst.size() * sizeof(InstanceData3D));
-    }
-    if (!occ_inst.empty()) {
-        std::memcpy(combined_instances_.data() + occluded_offset_out, occ_inst.data(), occ_inst.size() * sizeof(InstanceData3D));
     }
     if (total == 0u) return;
 
@@ -380,66 +368,6 @@ void Renderer3D::draw_model_pass(const GlModelAsset& asset,
             static_cast<gl::GLsizei>(instance_count));
         ++draw_calls_io;
     }
-}
-
-void Renderer3D::draw_silhouette_pass(size_t occluded_offset,
-                                      const float view_proj[16],
-                                      const float camera_pos[3],
-                                      const float view_dir[3],
-                                      bool fog_enabled,
-                                      float map_w, float map_h) {
-    if (units_.occluded_draw_groups().empty()) return;
-
-    gl::enable(gl::kDepthTest);
-    gl::depth_mask(gl::kFalse);
-    gl::depth_func(gl::kGreater);
-    gl::enable(gl::kBlend);
-    gl::blend_func_separate(gl::kSrcAlpha, gl::kOneMinusSrcAlpha, gl::kOne, gl::kOneMinusSrcAlpha);
-    gl::enable(gl::kCullFace);
-    gl::cull_face(gl::kBack);
-
-    silhouette_prog_.use();
-    silhouette_prog_.set_mat4("u_viewProj", view_proj);
-    silhouette_prog_.set_vec3("u_cameraPos", camera_pos);
-    silhouette_prog_.set_vec3("u_viewDir", view_dir);
-    silhouette_prog_.set_vec4("u_jelloWobble", 0.0f, 0.0f, 0.0f, 0.0f);
-    silhouette_prog_.set_int("u_isOrtho", Camera3D::is_ortho());
-    silhouette_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
-    silhouette_prog_.set_vec2("u_mapSize", map_w, map_h);
-    gl::active_texture(gl::kTexture5);
-    gl::bind_texture(gl::kTexture2D, terrain_.fog_tex() != 0u ? terrain_.fog_tex() : tex_lib_.fallback_white());
-
-    for (const auto& g : units_.occluded_draw_groups()) {
-        if (g.asset == nullptr || !g.asset->valid() || g.instance_count == 0u) continue;
-        silhouette_prog_.set_int("u_poseRows", static_cast<int32_t>(g.asset->pose_rows()));
-        gl::active_texture(gl::kTexture4);
-        gl::bind_texture(gl::kTexture2D, g.asset->pose_tex());
-        bind_instance_attribs(*g.asset, static_cast<uint32_t>(occluded_offset) + g.base_instance);
-        if (g.asset->opaque_index_count() > 0u) {
-            gl::draw_elements_instanced(
-                gl::kTriangles,
-                static_cast<gl::GLsizei>(g.asset->opaque_index_count()),
-                gl::kUnsignedInt,
-                nullptr,
-                static_cast<gl::GLsizei>(g.instance_count));
-            ++stats_.occlusion_draw_calls;
-        } else {
-            for (const GlDrawBatch& b : g.asset->batches()) {
-                if (b.is_blend || b.index_count == 0u) continue;
-                gl::draw_elements_instanced(
-                    gl::kTriangles,
-                    static_cast<gl::GLsizei>(b.index_count),
-                    gl::kUnsignedInt,
-                    reinterpret_cast<const void*>(static_cast<size_t>(b.first_index) * sizeof(uint32_t)),
-                    static_cast<gl::GLsizei>(g.instance_count));
-                ++stats_.occlusion_draw_calls;
-            }
-        }
-    }
-
-    gl::depth_func(gl::kLess);
-    gl::depth_mask(gl::kTrue);
-    gl::disable(gl::kBlend);
 }
 
 void Renderer3D::draw_shadow_pass(size_t items_offset,
@@ -573,19 +501,17 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     const float max_tz = cz + half_h;
     const float* view_proj = cam3d.vp_world.data();
 
-    // 1. Sync map/fog & collect visible fog-gated 3D instances, VFX, and tall-prop occlusion
+    // 1. Sync map/fog & collect visible fog-gated 3D instances and VFX
     terrain_.sync_map_and_fog(grid, world, level_cache.tile_anim_id, level_cache.valid);
     terrain_.prepare_visible_chunks(min_tx, max_tx, min_tz, max_tz, frame_id_, 0u);
 
     glows_.clear();
     ripples_.clear();
     carried_lunchboxes_.clear();
-    fade_spots_.clear();
 
     units_.collect(scene, z, min_tx, max_tx, min_tz, max_tz, view.time_sec, ripples_, carried_lunchboxes_);
     items_.collect(bundle_, tex_lib_, instance_vbo_, world, archive, scene, view.hud_team_id,
                    min_tx, max_tx, min_tz, max_tz, view.time_sec, carried_lunchboxes_);
-    units_.collect_occluded(items_.tall_occluders(), view.occlusion_mode, fade_spots_);
 
     collect_vfx_frame(scene, &world, min_tx, max_tx, min_tz, max_tz, view.time_sec,
                       &items_.fire_emitters(), &items_.spark_emitters(), vfx_data_);
@@ -604,8 +530,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     }
 
     size_t items_offset = 0u;
-    size_t occluded_offset = 0u;
-    upload_instances(items_offset, occluded_offset);
+    upload_instances(items_offset);
 
     PbrLightingPreset preset{};
     preset.terrain.grid_alpha = view.show_tile_grid ? 0.30f : 0.0f;
@@ -658,7 +583,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         shadow_tex_, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_);
 
     // 5. Shared PBR program setup (binds texture arrays ONCE per pass!)
-    const auto setup_pbr_program = [&](bool enable_fade) {
+    const auto setup_pbr_program = [&]() {
         pbr_prog_.use();
         pbr_prog_.set_mat4("u_viewProj", view_proj);
         pbr_prog_.set_mat4("u_lightViewProj", cached_light_vp_);
@@ -684,14 +609,6 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         pbr_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
         pbr_prog_.set_vec2("u_mapSize", map_w, map_h);
 
-        const int32_t fade_count = (enable_fade && view.occlusion_mode == OcclusionMode3D::Fade)
-            ? static_cast<int32_t>(std::min<size_t>(fade_spots_.size() / 4u, 16u))
-            : 0;
-        pbr_prog_.set_int("u_fadeSpotCount", fade_count);
-        if (fade_count > 0) {
-            pbr_prog_.set_vec4_array("u_fadeSpots", fade_count, fade_spots_.data());
-        }
-
         units_.team_ubo().bind_base(kTeamUboBinding);
         gl::active_texture(gl::kTexture0);
         gl::bind_texture(gl::kTexture2DArray, tex_lib_.base_array());
@@ -705,34 +622,23 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         gl::bind_texture(gl::kTexture2D, fog_tex);
     };
 
-    // 6. Opaque 3D Items -> (optional depth-fail Silhouette pass) -> Opaque 3D Ants
+    // 6. Opaque 3D Items + Opaque 3D Ants (natural 3D depth occlusion)
     if (!items_.draw_groups().empty() || !units_.draw_groups().empty()) {
         gl::disable(gl::kBlend);
         gl::enable(gl::kDepthTest);
         gl::depth_mask(gl::kTrue);
         gl::depth_func(gl::kLess);
+        setup_pbr_program();
 
-        if (!items_.draw_groups().empty()) {
-            setup_pbr_program(true /* enable_fade */);
-            for (const auto& g : items_.draw_groups()) {
-                if (g.asset != nullptr) {
-                    draw_model_pass(*g.asset, static_cast<uint32_t>(items_offset) + g.base_instance,
-                                    g.instance_count, false, g.is_jello, view.time_sec, stats_.item_draw_calls);
-                }
+        for (const auto& g : items_.draw_groups()) {
+            if (g.asset != nullptr) {
+                draw_model_pass(*g.asset, static_cast<uint32_t>(items_offset) + g.base_instance,
+                                g.instance_count, false, g.is_jello, view.time_sec, stats_.item_draw_calls);
             }
         }
-
-        // Depth-fail X-ray rim silhouette pass runs BEFORE opaque ants so ants never self-occlude!
-        if (view.occlusion_mode == OcclusionMode3D::Silhouette && !units_.occluded_draw_groups().empty()) {
-            draw_silhouette_pass(occluded_offset, view_proj, camera_pos, view_dir, fog_enabled, map_w, map_h);
-        }
-
-        if (!units_.draw_groups().empty()) {
-            setup_pbr_program(false /* enable_fade */);
-            for (const auto& g : units_.draw_groups()) {
-                if (g.asset != nullptr) {
-                    draw_model_pass(*g.asset, g.base_instance, g.instance_count, false, false, view.time_sec, stats_.unit_draw_calls);
-                }
+        for (const auto& g : units_.draw_groups()) {
+            if (g.asset != nullptr) {
+                draw_model_pass(*g.asset, g.base_instance, g.instance_count, false, false, view.time_sec, stats_.unit_draw_calls);
             }
         }
     }
@@ -759,7 +665,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             gl::enable(gl::kDepthTest);
             gl::depth_mask(gl::kFalse);
             gl::depth_func(gl::kLess);
-            setup_pbr_program(true /* enable_fade */);
+            setup_pbr_program();
 
             for (const auto& g : units_.draw_groups()) {
                 if (g.asset != nullptr && g.asset->has_blend()) {
@@ -803,11 +709,10 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     stats_.terrain_chunks_drawn = terrain_.visible_chunk_count();
     stats_.ant_instances = static_cast<uint32_t>(units_.instances().size());
     stats_.item_instances = static_cast<uint32_t>(items_.instances().size());
-    stats_.occluded_ant_instances = static_cast<uint32_t>(units_.occluded_instances().size());
     stats_.active_lod = units_.active_lod();
     stats_.draw_calls = stats_.shadow_draw_calls + stats_.terrain_draw_calls +
                         stats_.unit_draw_calls + stats_.item_draw_calls +
-                        stats_.vfx_draw_calls + stats_.occlusion_draw_calls;
+                        stats_.vfx_draw_calls;
     stats_.approx_vram_bytes = approx_vram_bytes();
 }
 

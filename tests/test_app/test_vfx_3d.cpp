@@ -1,15 +1,13 @@
-// 3D VFX, Tall-Object Ant Occlusion (Silhouette / Fade / Off), and 540/Extended-Map 3D Sweep tests.
+// 3D VFX, Natural Tall-Object Depth Occlusion, and 540/Extended-Map 3D Sweep tests.
 //
 // Part 1 (pure-CPU, always runs including under SDL_VIDEODRIVER=dummy):
-//   - --occlusion-3d CLI & ANTS_OCCLUSION_3D env var parsing
 //   - getpow 50% class morph timing & FD_* 0.78 s one-shot clamp
-//   - 53-degree oblique AABB occlusion math
 //   - Full GAP-2 VFX emission + priority glow selection
-//   - Strict Fog-of-War gating (hidden bomb/fire/explosion/ant emits 0 VFX, 0 light, 0 occlusion)
+//   - Strict Fog-of-War gating (hidden bomb/fire/explosion/ant emits 0 VFX and 0 light)
 // Part 2 (real hidden OpenGL 3.3 Core, runs with --require-gl or on live display):
 //   - Live 3D VFX showcase (fire walls, bomb sparks, volumetric bombex, battle, dsplash, power-up rings,
 //     getpow cocoon, xmarks, swimming wakes, shoreline pond banks)
-//   - Side-by-side tall-object occlusion comparison (Silhouette vs Fade vs Off) + screenshot capture
+//   - Natural tall-prop depth occlusion (can1 blocks ant behind it in depth buffer, 0 GL errors, 0 fog leaks)
 //   - Read-only 3D sweep across original + community maps + synthetic 512x512 & 1024x256 (2,000 ants)
 
 #include "ants_app/application.hpp"
@@ -68,15 +66,6 @@ std::string find_community_maps_dir() {
         return orig.substr(0, pos) + "Community-Maps";
     }
     return "Community-Maps";
-}
-
-void set_env_var(const char* key, const char* val) {
-#if defined(_WIN32)
-    _putenv_s(key, val != nullptr ? val : "");
-#else
-    if (val != nullptr) setenv(key, val, 1);
-    else unsetenv(key);
-#endif
 }
 
 ants::sim::AntSnapshot make_ant(uint32_t id, uint8_t team, ants::sim::AntType type,
@@ -259,41 +248,6 @@ void build_synthetic_extended_world(uint32_t width, uint32_t height, uint32_t an
 void run_cpu_tests() {
     using namespace ants::app::render3d;
 
-    TEST_CASE("OcclusionMode3D parsing, env resolution, and --occlusion-3d CLI flag") {
-        OcclusionMode3D m = OcclusionMode3D::Off;
-        ASSERT_TRUE(parse_occlusion_mode_3d("silhouette", m));
-        ASSERT_EQ(m, OcclusionMode3D::Silhouette);
-        ASSERT_TRUE(parse_occlusion_mode_3d("FADE", m));
-        ASSERT_EQ(m, OcclusionMode3D::Fade);
-        ASSERT_TRUE(parse_occlusion_mode_3d("Off", m));
-        ASSERT_EQ(m, OcclusionMode3D::Off);
-        ASSERT_FALSE(parse_occlusion_mode_3d("xray", m));
-        ASSERT_FALSE(parse_occlusion_mode_3d("", m));
-
-        set_env_var("ANTS_OCCLUSION_3D", "fade");
-        ASSERT_EQ(resolve_occlusion_mode_3d_env(), OcclusionMode3D::Fade);
-        set_env_var("ANTS_OCCLUSION_3D", "invalid");
-        ASSERT_EQ(resolve_occlusion_mode_3d_env(OcclusionMode3D::Silhouette), OcclusionMode3D::Silhouette);
-        set_env_var("ANTS_OCCLUSION_3D", nullptr);
-        ASSERT_EQ(resolve_occlusion_mode_3d_env(), OcclusionMode3D::Silhouette);
-
-        char arg0[] = "ants";
-        char arg1[] = "--view";
-        char arg2[] = "3d";
-        char arg3[] = "--occlusion-3d";
-        char arg4[] = "fade";
-        char* argv_ok[] = {arg0, arg1, arg2, arg3, arg4};
-        const auto cfg = ants::app::Application::parse_arguments(5, argv_ok);
-        ASSERT_TRUE(cfg.startup_error.empty());
-        ASSERT_EQ(cfg.occlusion_mode_3d, OcclusionMode3D::Fade);
-        ASSERT_TRUE(cfg.occlusion_mode_3d_given);
-
-        char arg_bad[] = "bogus";
-        char* argv_bad[] = {arg0, arg3, arg_bad};
-        const auto cfg_bad = ants::app::Application::parse_arguments(3, argv_bad);
-        ASSERT_FALSE(cfg_bad.startup_error.empty());
-    } TEST_END();
-
     TEST_CASE("getpow 50% class morph swap, FD_* 0.78 s clamp, and effect classification") {
         using ants::sim::AntType;
         ASSERT_EQ(resolve_getpow_render_class(AntType::Worker, AntType::Bomber, 0u), AntType::Worker);
@@ -314,18 +268,6 @@ void run_cpu_tests() {
         ASSERT_TRUE(vfx_3d_handles_effect("bump"));
         ASSERT_FALSE(vfx_3d_handles_effect("hillears"));
         ASSERT_FALSE(vfx_3d_handles_effect("flower1"));
-    } TEST_END();
-
-    TEST_CASE("53-degree oblique AABB occlusion ray geometry") {
-        const TallOccluder3D can{10.0f, 0.0f, 10.0f, 12.0f, 2.2f, 12.0f};
-        // Directly north of the can (behind it from 53-deg camera) -> occluded
-        ASSERT_TRUE(is_point_occluded_by_aabb(11.0f, 0.36f, 9.2f, can));
-        // Directly south of the can (in front of it) -> NOT occluded
-        ASSERT_FALSE(is_point_occluded_by_aabb(11.0f, 0.36f, 12.2f, can));
-        // Far north beyond the top of the can's screen projection -> NOT occluded
-        ASSERT_FALSE(is_point_occluded_by_aabb(11.0f, 0.36f, 6.0f, can));
-        // East of the can -> NOT occluded
-        ASSERT_FALSE(is_point_occluded_by_aabb(13.5f, 0.36f, 9.2f, can));
     } TEST_END();
 
     TEST_CASE("collect_vfx_frame emits full GAP-2 VFX suite and strict Fog-of-War gating") {
@@ -494,7 +436,6 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
         for (int t = 0; t < 10; ++t) sim.tick();
 
         renderer.set_level(level);
-        renderer.set_occlusion_mode_3d(OcclusionMode3D::Silhouette);
 
         int32_t lx = 20, ly = 20, wx = 22, wy = 22;
         ASSERT_TRUE(find_water_shoreline(sim.grid(), lx, ly, wx, wy));
@@ -621,9 +562,9 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
     } TEST_END();
 
     // ------------------------------------------------------------------------
-    // GL Test 2: Tall-Object Occlusion Comparison (Silhouette vs Fade vs Off + Fog fairness)
+    // GL Test 2: Natural Tall-Object Depth Occlusion (can1 blocks ant behind it, 0 GL errors, 0 fog leaks)
     // ------------------------------------------------------------------------
-    TEST_CASE("Tall-object ant occlusion renders distinct Silhouette & Fade vs Off, 0 leaks in Fog") {
+    TEST_CASE("Tall 3D prop (can1) naturally depth-occludes ant behind it with 0 GL errors and 0 fog leaks") {
         ants::assets::LevelData level;
         ASSERT_TRUE(level.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL"));
         ants::sim::SimulationEngine sim;
@@ -633,32 +574,22 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
         renderer.set_level(level);
         int32_t prop_c = 0, prop_r = 0;
         std::string prop_name;
-        // Prefer Critter Cola can (can1 / can2), falling back to GREENHILL
-        bool found_prop = find_item_anchor(level, {"can1", "can2"}, prop_c, prop_r, prop_name);
-        if (!found_prop) {
-            found_prop = find_item_anchor(level, {"greenhill", "redhill", "bluehill"}, prop_c, prop_r, prop_name);
-        }
-        ASSERT_TRUE(found_prop);
+        ASSERT_TRUE(find_item_anchor(level, {"can1"}, prop_c, prop_r, prop_name));
 
-        // Place 2 visible ants directly behind the Critter Cola can body + 1 un-occluded ant beside it for scale
-        ants::sim::WorldState snap = sim.get_world_state();
+        ants::sim::WorldState base_snap = sim.get_world_state();
+        base_snap.ants.clear();
         const int32_t cx_px = (prop_c + 2) * 32 + 16;
         const int32_t cy_px = (prop_r + 2) * 32 + 8;
 
+        // Ant positioned strictly behind the Critter Cola can body
         auto back_green = make_ant(9501u, 0u, ants::sim::AntType::Combat, prop_c + 2, prop_r + 1, ants::sim::UnitState::Idle, 2u);
         back_green.px = (prop_c + 2) * 32 + 12;
         back_green.py = (prop_r + 1) * 32 + 28;
-        snap.ants.push_back(back_green);
 
-        auto back_blue = make_ant(9502u, 2u, ants::sim::AntType::Bomber, prop_c + 3, prop_r + 2, ants::sim::UnitState::Idle, 6u);
-        back_blue.px = (prop_c + 3) * 32 - 4;
-        back_blue.py = (prop_r + 2) * 32 + 8;
-        snap.ants.push_back(back_blue);
-
-        auto front_green = make_ant(9503u, 0u, ants::sim::AntType::Worker, prop_c + 1, prop_r + 3, ants::sim::UnitState::Idle, 1u);
+        // Identical ant positioned in clear view beside/in front of the can for baseline footprint comparison
+        auto front_green = make_ant(9502u, 0u, ants::sim::AntType::Combat, prop_c + 1, prop_r + 3, ants::sim::UnitState::Idle, 2u);
         front_green.px = (prop_c + 1) * 32 + 6;
         front_green.py = (prop_r + 3) * 32 + 16;
-        snap.ants.push_back(front_green);
 
         renderer.camera().set_zoom(2.0f, layout.view().w / 2, layout.view().h / 2, level.width, level.height);
         renderer.camera().center_on(cx_px, cy_px, level.width, level.height);
@@ -667,12 +598,11 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
         int32_t out_w = 0, out_h = 0;
         renderer.get_output_size(out_w, out_h);
 
-        auto render_mode = [&](OcclusionMode3D mode, const std::string& shot_name,
+        auto render_snap = [&](const ants::sim::WorldState& st_world, const std::string& shot_name,
                                std::vector<uint8_t>& out_rgba, Render3DStats& out_stats) {
-            renderer.set_occlusion_mode_3d(mode);
             renderer.begin_frame();
-            renderer.render_world(snap, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
-            hud.render(renderer, archive, snap, renderer.camera());
+            renderer.render_world(st_world, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+            hud.render(renderer, archive, st_world, renderer.camera());
             if (!dump_dir.empty() && !shot_name.empty()) {
                 renderer.request_screenshot(dump_dir + "/" + shot_name);
             }
@@ -683,40 +613,52 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
             out_stats = renderer.renderer_3d()->last_stats();
         };
 
-        std::vector<uint8_t> px_sil, px_fade, px_off;
-        Render3DStats st_sil{}, st_fade{}, st_off{};
-        render_mode(OcclusionMode3D::Silhouette, "occlusion_option_a_silhouette.png", px_sil, st_sil);
-        render_mode(OcclusionMode3D::Fade,       "occlusion_option_b_fade.png",       px_fade, st_fade);
-        render_mode(OcclusionMode3D::Off,        "occlusion_baseline_off.png",        px_off, st_off);
+        ants::sim::WorldState behind_snap = base_snap;
+        behind_snap.ants.push_back(back_green);
 
-        const size_t diff_sil_off = count_diff_pixels(px_sil, px_off, out_w, out_h, 12);
-        const size_t diff_fade_off = count_diff_pixels(px_fade, px_off, out_w, out_h, 12);
-        std::cout << "\n    [OCCLUSION on " << prop_name << " @(" << prop_c << "," << prop_r << ")] "
-                  << "sil_occ_ants=" << st_sil.occluded_ant_instances
-                  << " sil_draws=" << st_sil.occlusion_draw_calls
-                  << " diff(Sil,Off)=" << diff_sil_off
-                  << " diff(Fade,Off)=" << diff_fade_off << "\n    ";
+        ants::sim::WorldState front_snap = base_snap;
+        front_snap.ants.push_back(front_green);
 
-        ASSERT_GT(st_sil.occluded_ant_instances, 0u);
-        ASSERT_GT(st_sil.occlusion_draw_calls, 0u);
-        ASSERT_EQ(st_off.occlusion_draw_calls, 0u);
-        ASSERT_GT(diff_sil_off, 100u);
-        ASSERT_GT(diff_fade_off, 100u);
+        std::vector<uint8_t> px_empty, px_behind, px_front;
+        Render3DStats st_empty{}, st_behind{}, st_front{};
+        render_snap(base_snap,   "",                          px_empty,  st_empty);
+        render_snap(behind_snap, "occlusion_natural_can.png", px_behind, st_behind);
+        render_snap(front_snap,  "",                          px_front,  st_front);
 
-        // Fog-of-War fairness check: enemy ant behind tall prop on shrouded tile MUST emit 0 occlusion!
-        ants::sim::WorldState fog_snap = sim.get_world_state();
-        fog_snap.ants.clear();
-        fog_snap.fog_of_war_enabled = true;
-        fog_snap.fog_revealed.assign(static_cast<size_t>(level.width) * level.height, 0u);
-        fog_snap.ants.push_back(back_blue);  // enemy team 2 on unrevealed tile
+        const size_t diff_behind = count_diff_pixels(px_behind, px_empty, out_w, out_h, 12);
+        const size_t diff_front  = count_diff_pixels(px_front,  px_empty, out_w, out_h, 12);
+        std::cout << "\n    [NATURAL DEPTH OCCLUSION on " << prop_name << " @(" << prop_c << "," << prop_r << ")] "
+                  << "behind_ants=" << st_behind.ant_instances
+                  << " diff(behind,empty)=" << diff_behind
+                  << " diff(front,empty)=" << diff_front << "\n    ";
 
-        renderer.set_occlusion_mode_3d(OcclusionMode3D::Silhouette);
-        renderer.begin_frame();
-        renderer.render_world(fog_snap, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
-        renderer.end_frame();
-        ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
-        ASSERT_EQ(renderer.renderer_3d()->last_stats().occluded_ant_instances, 0u);
-        ASSERT_EQ(renderer.renderer_3d()->last_stats().occlusion_draw_calls, 0u);
+        ASSERT_EQ(st_empty.ant_instances, 0u);
+        ASSERT_EQ(st_behind.ant_instances, 1u);
+        ASSERT_EQ(st_front.ant_instances, 1u);
+        ASSERT_GT(diff_front, 300u);
+        ASSERT_LT(diff_behind, diff_front / 4u);
+
+        // Fog-of-War fairness check: shrouded enemy ants (behind & in front of can1) MUST emit 0 instances and 0 pixel leaks!
+        ants::sim::WorldState fog_empty = base_snap;
+        fog_empty.fog_of_war_enabled = true;
+        fog_empty.fog_revealed.assign(static_cast<size_t>(level.width) * level.height, 0u);
+
+        ants::sim::WorldState fog_enemy = fog_empty;
+        auto back_enemy = back_green;
+        back_enemy.id = 9503u;
+        back_enemy.player_id = 2u;
+        auto front_enemy = front_green;
+        front_enemy.id = 9504u;
+        front_enemy.player_id = 2u;
+        fog_enemy.ants.push_back(back_enemy);
+        fog_enemy.ants.push_back(front_enemy);
+
+        std::vector<uint8_t> px_fog_empty, px_fog_enemy;
+        Render3DStats st_fog_empty{}, st_fog_enemy{};
+        render_snap(fog_empty, "", px_fog_empty, st_fog_empty);
+        render_snap(fog_enemy, "", px_fog_enemy, st_fog_enemy);
+        ASSERT_EQ(st_fog_enemy.ant_instances, 0u);
+        ASSERT_EQ(count_diff_pixels(px_fog_enemy, px_fog_empty, out_w, out_h, 1), 0u);
     } TEST_END();
 
     // ------------------------------------------------------------------------
@@ -746,7 +688,6 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
         };
 
         constexpr uint64_t kMaxVramBytes = 256ull * 1024ull * 1024ull;
-        renderer.set_occlusion_mode_3d(OcclusionMode3D::Silhouette);
         std::cout << "\n";
 
         auto measure_view = [&](const std::string& tag,
@@ -789,8 +730,7 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
                       << " u=" << st.unit_draw_calls
                       << " it=" << st.item_draw_calls
                       << " vfx=" << st.vfx_draw_calls
-                      << " fs=" << max_fs
-                      << " occ=" << st.occlusion_draw_calls << ")"
+                      << " fs=" << max_fs << ")"
                       << " ants=" << st.ant_instances
                       << " vram=" << std::fixed << std::setprecision(1) << vram_mib << " MiB"
                       << " fps=" << std::setprecision(1) << fps << "\n";

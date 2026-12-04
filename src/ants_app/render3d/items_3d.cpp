@@ -15,7 +15,6 @@ constexpr int32_t kBombChdId[4] = {130, 129, 132, 131};       // 0=greenbomb, 1=
 constexpr int32_t kPowerupChdId[6] = {-1, 64, 66, 63, 62, 65};  // 1=pu_bomb, 2=pu_mason, 3=pu_thief, 4=pu_comb, 5=pu_swim
 constexpr int32_t kFirewallChdId = 134;                       // wallup04
 constexpr int32_t kLunchboxChdId = 356;                       // lunchbox
-constexpr float kTallOccluderMinHeight = 0.90f;
 
 constexpr const char* kDropperItemNames[5] = {
     "fd_bomb", "fd_comb", "fd_thief", "fd_swim", "fd_fire"
@@ -43,7 +42,6 @@ bool ItemsRenderer3D::init(const ModelPackBundle& bundle,
     models_.resize(n);
     load_attempted_.assign(n, 0u);
     skip_shadow_.assign(n, 0u);
-    exclude_tall_occluder_.assign(n, 0u);
     for (size_t i = 0; i < n; ++i) {
         const ItemMetric& m = bundle.item_metrics()[i];
         if (starts_with(m.key_lower, "grass") ||
@@ -53,17 +51,6 @@ bool ItemsRenderer3D::init(const ModelPackBundle& bundle,
             starts_with(m.key_lower, "leaf") ||
             m.key_lower == "wallup04") {
             skip_shadow_[i] = 1u;
-        }
-        if (m.is_bridge ||
-            m.key_lower == "wallup04" ||
-            m.key_lower == "lunchbox" ||
-            starts_with(m.key_lower, "pu_") ||
-            starts_with(m.key_lower, "fd_") ||
-            m.key_lower == "greenbomb" ||
-            m.key_lower == "redbomb" ||
-            m.key_lower == "bluebomb" ||
-            m.key_lower == "blackbomb") {
-            exclude_tall_occluder_[i] = 1u;
         }
     }
     lunchbox_item_idx_ = bundle.find_item_index_by_chd_id(kLunchboxChdId);
@@ -79,12 +66,10 @@ void ItemsRenderer3D::shutdown() noexcept {
     models_.clear();
     load_attempted_.clear();
     skip_shadow_.clear();
-    exclude_tall_occluder_.clear();
     buckets_.clear();
     active_item_order_.clear();
     flat_instances_.clear();
     draw_groups_.clear();
-    tall_occluders_.clear();
     fire_emitters_.clear();
     spark_emitters_.clear();
     lunchbox_item_idx_ = -1;
@@ -153,7 +138,6 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
     active_item_order_.clear();
     flat_instances_.clear();
     draw_groups_.clear();
-    tall_occluders_.clear();
     fire_emitters_.clear();
     spark_emitters_.clear();
 
@@ -200,20 +184,6 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             }
         }
 
-        const float world_h = asset->size()[1] * sc;
-        const bool is_tall = (exclude_tall_occluder_[uidx] == 0u && world_h >= kTallOccluderMinHeight);
-
-        if (is_tall) {
-            tall_occluders_.push_back(TallOccluder3D{
-                wx + asset->bbox_min()[0] * sc,
-                wy + asset->bbox_min()[1] * sc,
-                wz + asset->bbox_min()[2] * sc,
-                wx + (asset->bbox_min()[0] + asset->size()[0]) * sc,
-                wy + (asset->bbox_min()[1] + asset->size()[1]) * sc,
-                wz + (asset->bbox_min()[2] + asset->size()[2]) * sc
-            });
-        }
-
         if (asset->has_fire_emitter()) {
             const auto& fmin = asset->fire_min();
             const auto& fmax = asset->fire_max();
@@ -252,7 +222,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             inst.extra = asset->is_jello() ? std::max(0.12f, asset->size()[1]) : 0.0f;
             inst.team_id = 0.0f;
             inst.allow_underwater = 0.0f;
-            inst.flags = (fog_exempt ? 1.0f : 0.0f) + (is_tall ? 2.0f : 0.0f);
+            inst.flags = fog_exempt ? 1.0f : 0.0f;
             inst.phase = 0.0f;
             push_instance(item_idx, inst);
         }

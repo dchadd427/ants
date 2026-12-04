@@ -467,7 +467,6 @@ void Renderer::render_world(const ants::sim::WorldState& world,
         vp.hud_team_id = hud_team_id_;
         vp.time_sec = static_cast<float>(template_now_ms_) * 0.001f;
         vp.show_tile_grid = show_tile_grid;
-        vp.occlusion_mode = occlusion_mode_3d_;
 
         renderer_3d_->render_world(world, grid, archive_, scene_cache_, scene_list_, vp);
 

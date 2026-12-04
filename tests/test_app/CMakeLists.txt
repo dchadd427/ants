@@ -1648,7 +1648,7 @@ endif()
 add_test(NAME test_gl3d_smoke COMMAND test_gl3d_smoke)
 set_tests_properties(test_gl3d_smoke PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
-# Instanced 3D VFX, tall-object occlusion comparison (Silhouette/Fade/Off), and 540/Extended-map 3D sweep
+# Instanced 3D VFX, natural tall-prop depth occlusion, and 540/Extended-map 3D sweep
 add_executable(test_vfx_3d
     test_vfx_3d.cpp
 )

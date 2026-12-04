@@ -56,7 +56,6 @@ void ApplicationConfig::use_data_root(const std::string& root) {
 ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
     ApplicationConfig cfg{};
     cfg.aspect = kPlatformDefaultAspect;                                      // 16:9 on a desktop; --aspect and the settings' key win. (A config that is made by hand, as the tests do, is the original's 4:3.)
-    cfg.occlusion_mode_3d = render3d::resolve_occlusion_mode_3d_env(render3d::OcclusionMode3D::Silhouette);
 #if defined(__EMSCRIPTEN__)
     cfg.label_unnamed_teams = false;                                          // no other players in the browser build: no placeholder labels
 #endif
@@ -80,14 +79,6 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                 cfg.view_mode = std::strcmp(argv[++i], "3d") == 0 ? ApplicationConfig::ViewMode::View3D : ApplicationConfig::ViewMode::View2D;
                 cfg.view_mode_given = true;
                 if (cfg.view_mode == ApplicationConfig::ViewMode::View3D) cfg.gl_backend = true;
-            }
-        } else if (std::strcmp(argv[i], "--occlusion-3d") == 0) {
-            if (i + 1 >= argc || !render3d::parse_occlusion_mode_3d(argv[i + 1], cfg.occlusion_mode_3d)) {
-                if (cfg.startup_error.empty()) cfg.startup_error = "--occlusion-3d needs silhouette, fade or off";
-                if (i + 1 < argc) ++i;
-            } else {
-                ++i;
-                cfg.occlusion_mode_3d_given = true;
             }
         } else if (std::strcmp(argv[i], "--map") == 0 && i + 1 < argc) {
             cfg.default_map_path = argv[++i];
