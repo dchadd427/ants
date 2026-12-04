@@ -30,8 +30,12 @@ float srgb_to_linear(float c) noexcept {
     return (v <= 0.04045f) ? (v / 12.92f) : std::pow((v + 0.055f) / 1.055f, 2.4f);
 }
 
-const char* select_clip_name(const SceneAnt& ant, float time_sec, bool& loops_out) noexcept {
+const char* select_clip_name(const SceneAnt& ant,
+                             float time_sec,
+                             bool& loops_out,
+                             const char*& fallback_out) noexcept {
     using S = ants::sim::UnitState;
+    fallback_out = "idle";
     if (ant.is_powering_up()) {
         loops_out = true;
         return "idle";
@@ -40,6 +44,13 @@ const char* select_clip_name(const SceneAnt& ant, float time_sec, bool& loops_ou
     switch (ant.state) {
         case S::Idle:
         case S::GuardIdle: {
+            if (ant.is_swimming || ant.loco_clip == 1006u) {
+                fallback_out = "swim";
+                return "idlewater";
+            }
+            if (ant.is_holding) {
+                return "carryidle";
+            }
             const float blink_cycle = std::fmod(time_sec + static_cast<float>(ant.id) * 1.37f, 4.3f);
             if (blink_cycle < 0.16f) return "blink";
             if (ant.type == ants::sim::AntType::Thief &&
@@ -48,19 +59,47 @@ const char* select_clip_name(const SceneAnt& ant, float time_sec, bool& loops_ou
             }
             return "idle";
         }
-        case S::Walking:           return "walk";
+        case S::Walking:
+            if (ant.is_holding) {
+                fallback_out = "walk";
+                return "carrywalk";
+            }
+            return "walk";
         case S::Attacking:         loops_out = false; return "attack";
         case S::Flinch:            loops_out = false; return "hit";
         case S::Knockback:         loops_out = false; return (ant.action == ants::sim::AntUnit::kActionBlast) ? "blownup" : "blownback";
         case S::Stunned:           return "stunned";
         case S::EnteringBase:      loops_out = false; return (ant.action == ants::sim::AntUnit::kActionHatch) ? "hatch" : "enter";
         case S::Drowning:          loops_out = false; return "drown";
-        case S::Dead:              loops_out = false; return "blownup";
-        case S::Swimming:          return "swim";
+        case S::Dead: {
+            static constexpr const char* kDeathClips[4] = {"death1", "death2", "death3", "death4"};
+            loops_out = false;
+            fallback_out = "blownup";
+            const uint32_t variant = (ant.loco_clip >= 102u && ant.loco_clip <= 105u)
+                ? static_cast<uint32_t>(ant.loco_clip - 102u)
+                : (ant.id & 3u);
+            return kDeathClips[variant];
+        }
+        case S::Swimming:
+            if (ant.loco_clip == 1006u) {
+                fallback_out = "swim";
+                return "idlewater";
+            }
+            return "swim";
         case S::DivingInWater:     loops_out = false; return "dive";
         case S::ExitingWater:      loops_out = false; return "surface";
-        case S::BuildingBridge:    return "shovelwater";
-        case S::DemolishingBridge: return "shovel";
+        case S::BuildingBridge: {
+            const bool in_water = ant.is_swimming ||
+                                  ant.loco_clip == 1037u || ant.loco_clip == 1040u || ant.loco_clip == 1041u;
+            fallback_out = in_water ? "shovel" : "shovelwater";
+            return in_water ? "shovelwater" : "shovel";
+        }
+        case S::DemolishingBridge: {
+            const bool in_water = ant.is_swimming ||
+                                  ant.loco_clip == 1035u || ant.loco_clip == 1036u || ant.loco_clip == 1039u;
+            fallback_out = in_water ? "shovelwater" : "shovel";
+            return in_water ? "bridgedemolishwater" : "bridgedemolishland";
+        }
         case S::PlantingBomb:      loops_out = false; return "plantbomb";
         case S::DefusingBomb:      loops_out = false; return "defusebomb";
         case S::PlacingFire:       loops_out = false; return "startfire";
@@ -90,16 +129,16 @@ bool UnitsRenderer3D::init(const ModelPack& ants_pack,
         return false;
     }
 
-    // 8-vec3 TeamColorBlock UBO (Green=0, Red=1, Blue=2, Black=3; 0..3=chitin_team, 4..7=chitin_dark)
+    // High-contrast 8-vec3 TeamColorBlock UBO (Green=0, Red=1, Blue=2, Black=3; 0..3=chitin_team, 4..7=chitin_dark)
     static constexpr float kTeamSrgb[8][3] = {
-        {0.25f, 0.51f, 0.40f},  // 0: Green chitin_team
-        {0.52f, 0.16f, 0.20f},  // 1: Red chitin_team
-        {0.28f, 0.36f, 0.60f},  // 2: Blue chitin_team
-        {0.39f, 0.40f, 0.45f},  // 3: Black chitin_team
-        {0.13f, 0.28f, 0.25f},  // 4: Green chitin_dark
-        {0.24f, 0.07f, 0.10f},  // 5: Red chitin_dark
-        {0.12f, 0.17f, 0.33f},  // 6: Blue chitin_dark
-        {0.17f, 0.18f, 0.22f}   // 7: Black chitin_dark
+        {0.30f, 0.62f, 0.42f},  // 0: Green chitin_team
+        {0.68f, 0.18f, 0.20f},  // 1: Red chitin_team
+        {0.18f, 0.44f, 0.86f},  // 2: Blue chitin_team
+        {0.27f, 0.27f, 0.28f},  // 3: Black chitin_team
+        {0.15f, 0.35f, 0.25f},  // 4: Green chitin_dark
+        {0.32f, 0.07f, 0.08f},  // 5: Red chitin_dark
+        {0.08f, 0.20f, 0.48f},  // 6: Blue chitin_dark
+        {0.12f, 0.12f, 0.13f}   // 7: Black chitin_dark
     };
     float team_linear[8][4] = {};
     for (int i = 0; i < 8; ++i) {
@@ -254,8 +293,12 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         if (!model.valid()) continue;
 
         bool loops = true;
-        const char* clip_key = select_clip_name(ant, time_sec, loops);
+        const char* fallback_key = "idle";
+        const char* clip_key = select_clip_name(ant, time_sec, loops, fallback_key);
         const BakedClip* clip = model.find_clip(clip_key);
+        if (clip == nullptr && fallback_key != nullptr) {
+            clip = model.find_clip(fallback_key);
+        }
         if (clip == nullptr) {
             clip = model.find_clip("idle");
             loops = true;
