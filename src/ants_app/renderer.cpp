@@ -1,6 +1,7 @@
 #include "ants_app/renderer.hpp"
 #include "ants_app/canvas_layout.hpp"
 #include "ants_app/png_encode.hpp"
+#include "ants_app/render3d/renderer_3d.hpp"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -271,8 +272,37 @@ void Renderer::shutdown() {
         texture_cache_->clear();
         texture_cache_.reset();
     }
+    if (renderer_3d_) {
+        renderer_3d_->shutdown();
+        renderer_3d_.reset();
+    }
+    view_3d_active_ = false;
     backend_.reset();
     archive_ = nullptr;
+}
+
+bool Renderer::enable_view_3d(const std::string& override_models_dir, std::string* error_out) {
+    if (!backend_ || backend_->kind() != BackendKind::Gl2d) {
+        if (error_out != nullptr) *error_out = "3D view requires the OpenGL 2D backend";
+        return false;
+    }
+    if (!renderer_3d_) {
+        renderer_3d_ = std::make_unique<render3d::Renderer3D>();
+    }
+    if (!renderer_3d_->initialized()) {
+        if (!renderer_3d_->init(data_root_, override_models_dir, error_out)) {
+            renderer_3d_.reset();
+            view_3d_active_ = false;
+            return false;
+        }
+    }
+    view_3d_active_ = true;
+    renderer_3d_->on_level_changed();
+    return true;
+}
+
+void Renderer::disable_view_3d() noexcept {
+    view_3d_active_ = false;
 }
 
 void Renderer::set_canvas_size(int32_t w, int32_t h) {
@@ -480,6 +510,9 @@ void Renderer::set_level(const ants::assets::LevelData& level) {
     level_set_ = true;
     map_epoch_ms_ = SDL_GetTicks();
     template_now_ms_ = 0;
+    if (renderer_3d_ && (!backend_ || !backend_->get_render_target())) {
+        renderer_3d_->on_level_changed();
+    }
 }
 
 void Renderer::begin_frame() {
@@ -537,6 +570,87 @@ void Renderer::render_world(const ants::sim::WorldState& world,
     render_queue_.clear();
     overlay_queue_.clear();
     health_marks_.clear(), deferred_digits_.clear(), deferred_scores_.clear();
+
+    // Live 3D World Pass (active when --view 3d is enabled on Gl2dBackend; offscreen world images stay on 2D)
+    if (view_3d_active_ && renderer_3d_ && renderer_3d_->initialized() &&
+        !in_world_target_ && !backend_->get_render_target()) {
+        backend_->flush_batch();
+        const LayoutRect covered = map_view_rect(grid.width(), grid.height());
+        render3d::Render3DViewParams vp{};
+        vp.canvas_w = canvas_w_;
+        vp.canvas_h = canvas_h_;
+        backend_->get_output_size(vp.output_w, vp.output_h);
+        vp.picture = picture_;
+        vp.covered = covered;
+        vp.view_x = camera_.view_x;
+        vp.view_y = camera_.view_y;
+        vp.viewport_w = camera_.viewport_w;
+        vp.viewport_h = camera_.viewport_h;
+        vp.cam_x_px = (camera_.zoom == zoom::kNormal) ? static_cast<float>(camera_.world_x) : camera_.x;
+        vp.cam_y_px = (camera_.zoom == zoom::kNormal) ? static_cast<float>(camera_.world_y) : camera_.y;
+        vp.zoom = camera_.zoom;
+        vp.hud_team_id = hud_team_id_;
+        vp.time_sec = static_cast<float>(template_now_ms_) * 0.001f;
+        vp.sub_tick_ms = sub_tick_ms_;
+        vp.show_tile_grid = show_tile_grid;
+
+        std::vector<render3d::MapDecorRef> decor_refs;
+        decor_refs.reserve(static_decor_objects_.size());
+        for (const auto& obj : static_decor_objects_) {
+            decor_refs.push_back(render3d::MapDecorRef{obj.anim_id, obj.anchor_x, obj.anchor_y, obj.is_food});
+        }
+        std::vector<render3d::MapPlantRef> plant_refs;
+        plant_refs.reserve(object_list_sprites_.size());
+        for (const auto& spr : object_list_sprites_) {
+            plant_refs.push_back(render3d::MapPlantRef{spr.anim_id, spr.px, spr.py});
+        }
+        render3d::Render3DLevelView lvl{};
+        lvl.level_set = level_set_;
+        lvl.tile_anim_id = &tile_anim_id_;
+        lvl.static_decor = &decor_refs;
+        lvl.object_index_by_cell = &object_index_by_cell_;
+        lvl.object_list_plants = &plant_refs;
+        for (size_t t = 0; t < 4u; ++t) {
+            lvl.hill_anchors[t] = render3d::MapHillRef{hill_anchor_cell_[t].x, hill_anchor_cell_[t].y};
+        }
+        lvl.has_anthill_bases = has_anthill_bases_;
+
+        renderer_3d_->render_world(world, grid, archive_, vp, lvl);
+
+        // Record health marks, damage/heal numbers, and Ctrl+L digits for fog-visible ants
+        for (const auto& a : world.ants) {
+            if (!health::ant_drawn(world, hud_team_id_, a)) {
+                if (changes_ != nullptr && changes_->count() > 0) changes_->note_hidden(a.id);
+                continue;
+            }
+            int32_t px = a.px;
+            int32_t py = a.py;
+            drawn_point(world, a, px, py);
+            note_health_mark(a, px, py);
+            if (changes_ != nullptr && changes_->count() > 0) changes_->note_position(a.id, px, py);
+            if (health_.style == health::Style::Number && health::shown_number(health_.when, a.hp, a.max_hp, a.frozen)) {
+                deferred_digits_.push_back(DeferredDigits{std::to_string(a.hp), px, py});
+            }
+        }
+
+        // Composite 2D overlays (VFX, burns, selection ears, hill brackets, click markers, scores, health marks)
+        const SDL_Rect clip_rect = placed(covered.x, covered.y, covered.w, covered.h);
+        backend_->set_clip_rect(&clip_rect);
+        collect_visual_effects(world);
+        draw_sorted_queue();
+        collect_burn_overlays(world);
+        collect_selection_markers(world, selected_unit_id, selected_unit_ids);
+        collect_hill_brackets(grid, selected_base_team_id);
+        collect_transient_sprites();
+        collect_score_bubbles(world);
+        draw_overlay_queue();
+        draw_health_marks();
+        if (show_tile_grid) {
+            render_tile_grid(grid, mouse_x, mouse_y);
+        }
+        restore_clip();
+        return;
+    }
 
     // At a zoom the world is drawn into the offscreen target (begin_world_target); at the zoom 1 straight into the view, exactly as it always was. A renderer that cannot make the target
     // (none that SDL has: every one supports targets) draws the zoom 1 picture of the same origin instead of a broken one.
@@ -661,14 +775,25 @@ const AnimBounds& Renderer::anim_bounds(int32_t anim_id) {
 void Renderer::draw_template_world(int32_t anim_id, int32_t world_x, int32_t world_y, uint8_t color) {
     const AnimBounds& b = anim_bounds(anim_id);
     if (!b.valid) return;
-    const int32_t cam_x = static_cast<int32_t>(camera_.x);
-    const int32_t cam_y = static_cast<int32_t>(camera_.y);
     const LayoutRect view = world_view();
-    if (world_x + b.x1 <= cam_x || world_x + b.x0 >= cam_x + view.w ||
-        world_y + b.y1 <= cam_y || world_y + b.y0 >= cam_y + view.h) {
+    if (camera_.zoom == zoom::kNormal) {
+        const int32_t cam_x = static_cast<int32_t>(camera_.x);
+        const int32_t cam_y = static_cast<int32_t>(camera_.y);
+        if (world_x + b.x1 <= cam_x || world_x + b.x0 >= cam_x + view.w ||
+            world_y + b.y1 <= cam_y || world_y + b.y0 >= cam_y + view.h) {
+            return;
+        }
+        draw_template_screen(anim_id, view.x + (world_x - cam_x), view.y + (world_y - cam_y), color);
         return;
     }
-    draw_template_screen(anim_id, view.x + (world_x - cam_x), view.y + (world_y - cam_y), color);
+    int32_t sx = 0;
+    int32_t sy = 0;
+    camera_.world_to_screen(world_x, world_y, sx, sy);
+    if (sx + b.x1 <= view.x || sx + b.x0 >= view.x + view.w ||
+        sy + b.y1 <= view.y || sy + b.y0 >= view.y + view.h) {
+        return;
+    }
+    draw_template_screen(anim_id, sx, sy, color);
 }
 
 void Renderer::render_tile_grid(const ants::sim::Grid& grid, int32_t mouse_x, int32_t mouse_y) {

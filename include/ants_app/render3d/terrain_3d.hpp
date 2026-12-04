@@ -1,0 +1,142 @@
+#pragma once
+
+// Chunked 32x32 PBR terrain, recessed pond bed with caustics, translucent animated water surface,
+// south-edge pond basin seal, RGBA8 mapTex, R8 fogTex shroud, and bounded LRU smoothed mask cache
+// (GL_TEXTURE_2D_ARRAY <= 64 slots desktop / <= 32 slots Emscripten, safe for 512x512 & 1024x256 maps).
+
+#include "ants_app/gl_api.hpp"
+#include "ants_app/render3d/gl_shader.hpp"
+#include "ants_app/render3d/model_pack.hpp"
+#include "ants_sim/grid.hpp"
+#include "ants_sim/sim_engine.hpp"
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace ants::app::render3d {
+
+struct TerrainLighting {
+    float key_dir[3]{-0.3115f, 0.8480f, -0.4287f};
+    float fill_dir[3]{0.4282f, 0.5774f, 0.5893f};
+    float key_color[3]{2.85f, 2.68f, 2.34f};
+    float fill_color[3]{0.52f, 0.66f, 0.86f};
+    float sky_color[3]{0.66f, 0.84f, 1.00f};
+    float ground_color[3]{0.42f, 0.48f, 0.28f};
+    float light_mix[4]{1.45f, 1.05f, 1.04f, 0.0f};
+    float grid_color[3]{0.05f, 0.07f, 0.06f};
+    float shadow_strength{0.36f};
+    float grid_alpha{0.0f};
+};
+
+struct TerrainGlow {
+    float x{0.0f}, z{0.0f}, radius{2.2f}, intensity{0.9f};
+    float r{1.85f}, g{0.68f}, b{0.16f};
+};
+
+struct WaterRipple {
+    float x{0.0f}, z{0.0f}, phase{0.0f}, radius{0.78f};
+};
+
+class TerrainRenderer3D {
+public:
+    static constexpr int32_t kChunkTiles = 32;
+    static constexpr int32_t kChunkHalo = 2;
+    static constexpr int32_t kChunkPpt = 12;  // 12 px/tile -> (32+4)*12 = 432x432 per array layer
+    static constexpr int32_t kChunkTexSize = (kChunkTiles + kChunkHalo * 2) * kChunkPpt;  // 432
+    static constexpr int32_t kMaxDesktopSlots = 64;
+    static constexpr int32_t kMaxWebSlots = 32;
+
+    TerrainRenderer3D() = default;
+    ~TerrainRenderer3D();
+
+    TerrainRenderer3D(const TerrainRenderer3D&) = delete;
+    TerrainRenderer3D& operator=(const TerrainRenderer3D&) = delete;
+
+    bool init(const ModelPack& terrain_pack, std::string* error_out = nullptr);
+    void shutdown() noexcept;
+
+    void invalidate_map() noexcept;
+
+    /// Uploads or refreshes `RGBA8` mapTex (including live fire-wall scorch flags) and `R8` fogTex.
+    void sync_map_and_fog(const ants::sim::Grid& grid,
+                          const ants::sim::WorldState& world,
+                          const std::vector<int32_t>& tile_anim_id,
+                          bool level_set);
+
+    /// Ensures all chunks intersecting `[min_tx..max_tx] x [min_tz..max_tz]` are baked in the LRU array.
+    void prepare_visible_chunks(float min_tx, float max_tx, float min_tz, float max_tz,
+                                uint64_t frame_id, gl::GLuint restore_fbo);
+
+    /// Pass 0 (opaque land Y=0), Pass 1 (recessed pond bed Y=-1.35 + south basin seal),
+    /// or Pass 2 (translucent water surface Y=+0.004 with swimmer ripples).
+    uint32_t draw_pass(int pass,
+                       const float view_proj[16],
+                       const float light_view_proj[16],
+                       const float view_dir[3],
+                       const TerrainLighting& lighting,
+                       gl::GLuint shadow_tex,
+                       float shadow_texel,
+                       bool use_shadow,
+                       bool fog_enabled,
+                       float time_sec,
+                       const std::vector<TerrainGlow>& glows,
+                       const std::vector<WaterRipple>& ripples);
+
+    gl::GLuint fog_tex() const noexcept { return fog_tex_; }
+    uint32_t map_cols() const noexcept { return cols_; }
+    uint32_t map_rows() const noexcept { return rows_; }
+    uint32_t visible_chunk_count() const noexcept { return static_cast<uint32_t>(visible_chunks_.size()); }
+    uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
+
+private:
+    struct ChunkSlot {
+        int32_t cx{-1};
+        int32_t cy{-1};
+        uint64_t last_used{0};
+    };
+
+    struct VisibleChunk {
+        int32_t cx{0};
+        int32_t cy{0};
+        int32_t slot{0};
+    };
+
+    bool ensure_mask_cache(uint32_t cols, uint32_t rows);
+    void bake_chunk_into_slot(int32_t cx, int32_t cy, int32_t slot);
+    void destroy_map_resources() noexcept;
+
+    GlShaderProgram ground_prog_;
+    GlShaderProgram basin_prog_;
+    GlShaderProgram stitch_prog_;
+    GlShaderProgram blur_prog_;
+
+    gl::GLuint quad_vao_{0};
+    gl::GLuint quad_vbo_{0};
+    gl::GLuint empty_vao_{0};
+    gl::GLuint atlas_tex_{0};
+    gl::GLuint mask_atlas_tex_{0};
+    gl::GLuint map_tex_{0};
+    gl::GLuint fog_tex_{0};
+
+    gl::GLuint mask_fbo_{0};
+    gl::GLuint scratch_a_{0};
+    gl::GLuint scratch_b_{0};
+    gl::GLuint mask_array_{0};
+    int32_t mask_slots_allocated_{0};
+    std::vector<ChunkSlot> lru_;
+    std::vector<VisibleChunk> visible_chunks_;
+
+    uint32_t cols_{0};
+    uint32_t rows_{0};
+    bool has_south_water_{false};
+    std::vector<uint8_t> map_rgba_;
+    std::vector<uint8_t> fog_bytes_;
+    bool map_uploaded_{false};
+    bool fog_uploaded_{false};
+    uint64_t vram_bytes_{0};
+    uint64_t static_vram_bytes_{0};
+};
+
+}  // namespace ants::app::render3d

@@ -283,6 +283,8 @@ bool decode_png_rgba(const uint8_t* data, size_t size, DecodedImage& out, int32_
     uint8_t color_type = 0;
     size_t bpp = 0;
     bool header = false;
+    std::array<uint8_t, 256 * 4> palette{};
+    size_t palette_entries = 0;
     std::vector<uint8_t> idat;
     while (at + 12 <= size) {
         const uint32_t len = be32(data + at);
@@ -297,10 +299,25 @@ bool decode_png_rgba(const uint8_t* data, size_t size, DecodedImage& out, int32_
             color_type = body[9];
             if (color_type == 0) bpp = 1;       // Grayscale
             else if (color_type == 2) bpp = 3;  // RGB
+            else if (color_type == 3) bpp = 1;  // Indexed-color (PLTE)
             else if (color_type == 4) bpp = 2;  // Grayscale + Alpha
             else if (color_type == 6) bpp = 4;  // RGBA
             else return false;
             header = true;
+        } else if (std::memcmp(type, "PLTE", 4) == 0) {
+            if (len == 0 || (len % 3u) != 0u || len > 768u) return false;
+            palette_entries = len / 3u;
+            for (size_t i = 0; i < palette_entries; ++i) {
+                palette[i * 4u + 0u] = body[i * 3u + 0u];
+                palette[i * 4u + 1u] = body[i * 3u + 1u];
+                palette[i * 4u + 2u] = body[i * 3u + 2u];
+                palette[i * 4u + 3u] = 255u;
+            }
+        } else if (std::memcmp(type, "tRNS", 4) == 0) {
+            if (color_type == 3) {
+                const size_t n = std::min<size_t>(len, palette_entries);
+                for (size_t i = 0; i < n; ++i) palette[i * 4u + 3u] = body[i];
+            }
         } else if (std::memcmp(type, "IDAT", 4) == 0) {
             idat.insert(idat.end(), body, body + len);
         } else if (std::memcmp(type, "IEND", 4) == 0) {
@@ -310,6 +327,7 @@ bool decode_png_rgba(const uint8_t* data, size_t size, DecodedImage& out, int32_
     }
     constexpr uint64_t kMaxPixels = 32u * 1024u * 1024u;       // (the sheets are a few million; a file of another size is not ours)
     if (!header || width == 0 || height == 0 || static_cast<uint64_t>(width) * height > kMaxPixels || idat.size() < 6) return false;
+    if (color_type == 3 && palette_entries == 0) return false;
     if ((idat[0] & 0x0f) != 8 || ((idat[0] << 8) | idat[1]) % 31 != 0 || (idat[1] & 0x20) != 0) return false;        // zlib: deflate, a good header, no preset dictionary
     if (rows < 0 || (rows > 0 && static_cast<uint32_t>(rows) > height)) return false;
     const uint32_t take = rows > 0 ? static_cast<uint32_t>(rows) : height;         // (the rows to read: all of them, or the first `rows`)
@@ -392,6 +410,18 @@ bool decode_png_rgba(const uint8_t* data, size_t size, DecodedImage& out, int32_
                 dst[x * 4u + 1u] = g;
                 dst[x * 4u + 2u] = g;
                 dst[x * 4u + 3u] = 255u;
+            }
+        } else if (color_type == 3) {
+            for (uint32_t x = 0; x < width; ++x) {
+                const uint8_t idx = cur_row[x];
+                if (static_cast<size_t>(idx) >= palette_entries) {
+                    out = DecodedImage{};
+                    return false;
+                }
+                dst[x * 4u + 0u] = palette[static_cast<size_t>(idx) * 4u + 0u];
+                dst[x * 4u + 1u] = palette[static_cast<size_t>(idx) * 4u + 1u];
+                dst[x * 4u + 2u] = palette[static_cast<size_t>(idx) * 4u + 2u];
+                dst[x * 4u + 3u] = palette[static_cast<size_t>(idx) * 4u + 3u];
             }
         } else {  // color_type == 4 (Grayscale + Alpha)
             for (uint32_t x = 0; x < width; ++x) {

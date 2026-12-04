@@ -247,6 +247,13 @@ bool Application::init(const ApplicationConfig& config) {
     renderer_->set_layout(layout_);
     renderer_->set_level(current_level_);
 
+    if (config_.view_mode == ApplicationConfig::ViewMode::View3D) {
+        std::string err_3d;
+        if (!renderer_->enable_view_3d({}, &err_3d)) {
+            std::cerr << "[Application] 3D view unavailable (" << err_3d << "); falling back to 2D view" << std::endl;
+        }
+    }
+
     apply_match_zoom();
     show_start_view();
 

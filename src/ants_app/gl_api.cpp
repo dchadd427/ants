@@ -85,6 +85,7 @@ bool load(std::string* missing_out) {
     load_one("glDepthFunc", f.DepthFunc);
     load_one("glCullFace", f.CullFace);
     load_one("glFrontFace", f.FrontFace);
+    load_one("glPolygonOffset", f.PolygonOffset);
     load_one("glColorMask", f.ColorMask);
     load_one("glViewport", f.Viewport);
     load_one("glScissor", f.Scissor);
@@ -98,6 +99,8 @@ bool load(std::string* missing_out) {
     load_one("glActiveTexture", f.ActiveTexture);
     load_one("glTexImage2D", f.TexImage2D);
     load_one("glTexSubImage2D", f.TexSubImage2D);
+    load_one("glTexImage3D", f.TexImage3D);
+    load_one("glTexSubImage3D", f.TexSubImage3D);
     load_one("glTexParameteri", f.TexParameteri);
     load_one("glGenerateMipmap", f.GenerateMipmap);
     load_one("glPixelStorei", f.PixelStorei);
@@ -139,6 +142,8 @@ bool load(std::string* missing_out) {
     load_one("glUniform2f", f.Uniform2f);
     load_one("glUniform3f", f.Uniform3f);
     load_one("glUniform4f", f.Uniform4f);
+    load_one("glUniform3fv", f.Uniform3fv);
+    load_one("glUniform4fv", f.Uniform4fv);
     load_one("glUniformMatrix4fv", f.UniformMatrix4fv);
 
     load_one("glDrawArrays", f.DrawArrays);
@@ -150,7 +155,10 @@ bool load(std::string* missing_out) {
     load_one("glDeleteFramebuffers", f.DeleteFramebuffers);
     load_one("glBindFramebuffer", f.BindFramebuffer);
     load_one("glFramebufferTexture2D", f.FramebufferTexture2D);
+    load_one("glFramebufferTextureLayer", f.FramebufferTextureLayer);
     load_one("glFramebufferRenderbuffer", f.FramebufferRenderbuffer);
+    load_one("glDrawBuffers", f.DrawBuffers);
+    load_one("glReadBuffer", f.ReadBuffer);
     load_one("glCheckFramebufferStatus", f.CheckFramebufferStatus);
     load_one("glBlitFramebuffer", f.BlitFramebuffer);
     load_one("glGenRenderbuffers", f.GenRenderbuffers);

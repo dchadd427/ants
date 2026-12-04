@@ -101,10 +101,11 @@ inline constexpr GLenum kCw    = 0x0900u;
 inline constexpr GLenum kCcw   = 0x0901u;
 
 // Enable / disable capabilities
-inline constexpr GLenum kCullFace    = 0x0B44u;
-inline constexpr GLenum kDepthTest   = 0x0B71u;
-inline constexpr GLenum kBlend       = 0x0BE2u;
-inline constexpr GLenum kScissorTest = 0x0C11u;
+inline constexpr GLenum kCullFace          = 0x0B44u;
+inline constexpr GLenum kDepthTest         = 0x0B71u;
+inline constexpr GLenum kBlend             = 0x0BE2u;
+inline constexpr GLenum kScissorTest       = 0x0C11u;
+inline constexpr GLenum kPolygonOffsetFill = 0x8037u;
 
 // Queries & pixel store
 inline constexpr GLenum kViewport               = 0x0BA2u;
@@ -129,6 +130,7 @@ inline constexpr GLenum kUnsignedInt24_8 = 0x84FAu;
 
 // Textures & samplers
 inline constexpr GLenum kTexture2D             = 0x0DE1u;
+inline constexpr GLenum kTexture2DArray        = 0x8C1Au;
 inline constexpr GLenum kTexture0              = 0x84C0u;
 inline constexpr GLenum kTexture1              = 0x84C1u;
 inline constexpr GLenum kTexture2              = 0x84C2u;
@@ -148,15 +150,19 @@ inline constexpr GLenum kLinearMipmapNearest   = 0x2701u;
 inline constexpr GLenum kNearestMipmapLinear   = 0x2702u;
 inline constexpr GLenum kLinearMipmapLinear    = 0x2703u;
 inline constexpr GLenum kRepeat                = 0x2901u;
+inline constexpr GLenum kMirroredRepeat        = 0x8370u;
 inline constexpr GLenum kClampToEdge           = 0x812Fu;
 
 // Pixel / internal formats
 inline constexpr GLenum kRed               = 0x1903u;
 inline constexpr GLenum kRgb               = 0x1907u;
 inline constexpr GLenum kRgba              = 0x1908u;
+inline constexpr GLenum kDepthComponent    = 0x1902u;
 inline constexpr GLenum kR8                = 0x8229u;
 inline constexpr GLenum kRgb8              = 0x8051u;
 inline constexpr GLenum kRgba8             = 0x8058u;
+inline constexpr GLenum kSrgb8Alpha8       = 0x8C43u;
+inline constexpr GLenum kRgba32f           = 0x8814u;
 inline constexpr GLenum kDepthComponent24  = 0x81A6u;
 inline constexpr GLenum kDepthStencil      = 0x84F9u;
 inline constexpr GLenum kDepth24Stencil8   = 0x88F0u;
@@ -175,6 +181,7 @@ inline constexpr GLenum kVertexShader   = 0x8B31u;
 inline constexpr GLenum kCompileStatus  = 0x8B81u;
 inline constexpr GLenum kLinkStatus     = 0x8B82u;
 inline constexpr GLenum kInfoLogLength  = 0x8B84u;
+inline constexpr GLuint kInvalidIndex   = 0xFFFFFFFFu;
 
 // Framebuffers & renderbuffers
 inline constexpr GLenum kFramebuffer             = 0x8D40u;
@@ -201,6 +208,7 @@ struct Functions {
     void (ANTS_GL_APIENTRY* DepthFunc)(GLenum func) = nullptr;
     void (ANTS_GL_APIENTRY* CullFace)(GLenum mode) = nullptr;
     void (ANTS_GL_APIENTRY* FrontFace)(GLenum mode) = nullptr;
+    void (ANTS_GL_APIENTRY* PolygonOffset)(GLfloat factor, GLfloat units) = nullptr;
     void (ANTS_GL_APIENTRY* ColorMask)(GLboolean r, GLboolean g, GLboolean b, GLboolean a) = nullptr;
     void (ANTS_GL_APIENTRY* Viewport)(GLint x, GLint y, GLsizei width, GLsizei height) = nullptr;
     void (ANTS_GL_APIENTRY* Scissor)(GLint x, GLint y, GLsizei width, GLsizei height) = nullptr;
@@ -215,6 +223,8 @@ struct Functions {
     void (ANTS_GL_APIENTRY* ActiveTexture)(GLenum texture) = nullptr;
     void (ANTS_GL_APIENTRY* TexImage2D)(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type, const void* pixels) = nullptr;
     void (ANTS_GL_APIENTRY* TexSubImage2D)(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, const void* pixels) = nullptr;
+    void (ANTS_GL_APIENTRY* TexImage3D)(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type, const void* pixels) = nullptr;
+    void (ANTS_GL_APIENTRY* TexSubImage3D)(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, const void* pixels) = nullptr;
     void (ANTS_GL_APIENTRY* TexParameteri)(GLenum target, GLenum pname, GLint param) = nullptr;
     void (ANTS_GL_APIENTRY* GenerateMipmap)(GLenum target) = nullptr;
     void (ANTS_GL_APIENTRY* PixelStorei)(GLenum pname, GLint param) = nullptr;
@@ -259,6 +269,8 @@ struct Functions {
     void (ANTS_GL_APIENTRY* Uniform2f)(GLint location, GLfloat v0, GLfloat v1) = nullptr;
     void (ANTS_GL_APIENTRY* Uniform3f)(GLint location, GLfloat v0, GLfloat v1, GLfloat v2) = nullptr;
     void (ANTS_GL_APIENTRY* Uniform4f)(GLint location, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3) = nullptr;
+    void (ANTS_GL_APIENTRY* Uniform3fv)(GLint location, GLsizei count, const GLfloat* value) = nullptr;
+    void (ANTS_GL_APIENTRY* Uniform4fv)(GLint location, GLsizei count, const GLfloat* value) = nullptr;
     void (ANTS_GL_APIENTRY* UniformMatrix4fv)(GLint location, GLsizei count, GLboolean transpose, const GLfloat* value) = nullptr;
 
     // Drawing
@@ -272,7 +284,10 @@ struct Functions {
     void (ANTS_GL_APIENTRY* DeleteFramebuffers)(GLsizei n, const GLuint* framebuffers) = nullptr;
     void (ANTS_GL_APIENTRY* BindFramebuffer)(GLenum target, GLuint framebuffer) = nullptr;
     void (ANTS_GL_APIENTRY* FramebufferTexture2D)(GLenum target, GLenum attachment, GLenum textarget, GLuint texture, GLint level) = nullptr;
+    void (ANTS_GL_APIENTRY* FramebufferTextureLayer)(GLenum target, GLenum attachment, GLuint texture, GLint level, GLint layer) = nullptr;
     void (ANTS_GL_APIENTRY* FramebufferRenderbuffer)(GLenum target, GLenum attachment, GLenum renderbuffertarget, GLuint renderbuffer) = nullptr;
+    void (ANTS_GL_APIENTRY* DrawBuffers)(GLsizei n, const GLenum* bufs) = nullptr;
+    void (ANTS_GL_APIENTRY* ReadBuffer)(GLenum src) = nullptr;
     GLenum (ANTS_GL_APIENTRY* CheckFramebufferStatus)(GLenum target) = nullptr;
     void (ANTS_GL_APIENTRY* BlitFramebuffer)(GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0, GLint dstY0, GLint dstX1, GLint dstY1, GLbitfield mask, GLenum filter) = nullptr;
     void (ANTS_GL_APIENTRY* GenRenderbuffers)(GLsizei n, GLuint* renderbuffers) = nullptr;
@@ -329,10 +344,11 @@ inline constexpr GLenum kBack  = GL_BACK;
 inline constexpr GLenum kCw    = GL_CW;
 inline constexpr GLenum kCcw   = GL_CCW;
 
-inline constexpr GLenum kCullFace    = GL_CULL_FACE;
-inline constexpr GLenum kDepthTest   = GL_DEPTH_TEST;
-inline constexpr GLenum kBlend       = GL_BLEND;
-inline constexpr GLenum kScissorTest = GL_SCISSOR_TEST;
+inline constexpr GLenum kCullFace          = GL_CULL_FACE;
+inline constexpr GLenum kDepthTest         = GL_DEPTH_TEST;
+inline constexpr GLenum kBlend             = GL_BLEND;
+inline constexpr GLenum kScissorTest       = GL_SCISSOR_TEST;
+inline constexpr GLenum kPolygonOffsetFill = GL_POLYGON_OFFSET_FILL;
 
 inline constexpr GLenum kViewport               = GL_VIEWPORT;
 inline constexpr GLenum kScissorBox             = GL_SCISSOR_BOX;
@@ -354,6 +370,7 @@ inline constexpr GLenum kFloat           = GL_FLOAT;
 inline constexpr GLenum kUnsignedInt24_8 = GL_UNSIGNED_INT_24_8;
 
 inline constexpr GLenum kTexture2D            = GL_TEXTURE_2D;
+inline constexpr GLenum kTexture2DArray       = GL_TEXTURE_2D_ARRAY;
 inline constexpr GLenum kTexture0             = GL_TEXTURE0;
 inline constexpr GLenum kTexture1             = GL_TEXTURE1;
 inline constexpr GLenum kTexture2             = GL_TEXTURE2;
@@ -373,14 +390,18 @@ inline constexpr GLenum kLinearMipmapNearest  = GL_LINEAR_MIPMAP_NEAREST;
 inline constexpr GLenum kNearestMipmapLinear  = GL_NEAREST_MIPMAP_LINEAR;
 inline constexpr GLenum kLinearMipmapLinear   = GL_LINEAR_MIPMAP_LINEAR;
 inline constexpr GLenum kRepeat               = GL_REPEAT;
+inline constexpr GLenum kMirroredRepeat       = GL_MIRRORED_REPEAT;
 inline constexpr GLenum kClampToEdge          = GL_CLAMP_TO_EDGE;
 
 inline constexpr GLenum kRed              = GL_RED;
 inline constexpr GLenum kRgb              = GL_RGB;
 inline constexpr GLenum kRgba             = GL_RGBA;
+inline constexpr GLenum kDepthComponent   = GL_DEPTH_COMPONENT;
 inline constexpr GLenum kR8               = GL_R8;
 inline constexpr GLenum kRgb8             = GL_RGB8;
 inline constexpr GLenum kRgba8            = GL_RGBA8;
+inline constexpr GLenum kSrgb8Alpha8      = GL_SRGB8_ALPHA8;
+inline constexpr GLenum kRgba32f          = GL_RGBA32F;
 inline constexpr GLenum kDepthComponent24 = GL_DEPTH_COMPONENT24;
 inline constexpr GLenum kDepthStencil     = GL_DEPTH_STENCIL;
 inline constexpr GLenum kDepth24Stencil8  = GL_DEPTH24_STENCIL8;
@@ -397,6 +418,7 @@ inline constexpr GLenum kVertexShader   = GL_VERTEX_SHADER;
 inline constexpr GLenum kCompileStatus  = GL_COMPILE_STATUS;
 inline constexpr GLenum kLinkStatus     = GL_LINK_STATUS;
 inline constexpr GLenum kInfoLogLength  = GL_INFO_LOG_LENGTH;
+inline constexpr GLuint kInvalidIndex   = GL_INVALID_INDEX;
 
 inline constexpr GLenum kFramebuffer            = GL_FRAMEBUFFER;
 inline constexpr GLenum kRenderbuffer           = GL_RENDERBUFFER;
@@ -434,6 +456,7 @@ inline void depth_mask(GLboolean flag) { ANTS_GL_CALL(DepthMask)(flag); }
 inline void depth_func(GLenum func) { ANTS_GL_CALL(DepthFunc)(func); }
 inline void cull_face(GLenum mode) { ANTS_GL_CALL(CullFace)(mode); }
 inline void front_face(GLenum mode) { ANTS_GL_CALL(FrontFace)(mode); }
+inline void polygon_offset(GLfloat factor, GLfloat units) { ANTS_GL_CALL(PolygonOffset)(factor, units); }
 inline void color_mask(GLboolean r, GLboolean g, GLboolean b, GLboolean a) { ANTS_GL_CALL(ColorMask)(r, g, b, a); }
 inline void viewport(GLint x, GLint y, GLsizei w, GLsizei h) { ANTS_GL_CALL(Viewport)(x, y, w, h); }
 inline void scissor(GLint x, GLint y, GLsizei w, GLsizei h) { ANTS_GL_CALL(Scissor)(x, y, w, h); }
@@ -456,6 +479,12 @@ inline void tex_image_2d(GLenum target, GLint level, GLint internalformat, GLsiz
 }
 inline void tex_sub_image_2d(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, const void* pixels) {
     ANTS_GL_CALL(TexSubImage2D)(target, level, xoffset, yoffset, width, height, format, type, pixels);
+}
+inline void tex_image_3d(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type, const void* pixels) {
+    ANTS_GL_CALL(TexImage3D)(target, level, internalformat, width, height, depth, border, format, type, pixels);
+}
+inline void tex_sub_image_3d(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, const void* pixels) {
+    ANTS_GL_CALL(TexSubImage3D)(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels);
 }
 inline void tex_parameter_i(GLenum target, GLenum pname, GLint param) { ANTS_GL_CALL(TexParameteri)(target, pname, param); }
 inline void generate_mipmap(GLenum target) { ANTS_GL_CALL(GenerateMipmap)(target); }
@@ -508,6 +537,8 @@ inline void uniform_1f(GLint loc, GLfloat v0) { ANTS_GL_CALL(Uniform1f)(loc, v0)
 inline void uniform_2f(GLint loc, GLfloat v0, GLfloat v1) { ANTS_GL_CALL(Uniform2f)(loc, v0, v1); }
 inline void uniform_3f(GLint loc, GLfloat v0, GLfloat v1, GLfloat v2) { ANTS_GL_CALL(Uniform3f)(loc, v0, v1, v2); }
 inline void uniform_4f(GLint loc, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3) { ANTS_GL_CALL(Uniform4f)(loc, v0, v1, v2, v3); }
+inline void uniform_3fv(GLint loc, GLsizei count, const GLfloat* value) { ANTS_GL_CALL(Uniform3fv)(loc, count, value); }
+inline void uniform_4fv(GLint loc, GLsizei count, const GLfloat* value) { ANTS_GL_CALL(Uniform4fv)(loc, count, value); }
 inline void uniform_matrix_4fv(GLint loc, GLsizei count, GLboolean transpose, const GLfloat* value) {
     ANTS_GL_CALL(UniformMatrix4fv)(loc, count, transpose, value);
 }
@@ -527,9 +558,14 @@ inline void bind_framebuffer(GLenum target, GLuint fbo) { ANTS_GL_CALL(BindFrame
 inline void framebuffer_texture_2d(GLenum target, GLenum attachment, GLenum textarget, GLuint texture, GLint level) {
     ANTS_GL_CALL(FramebufferTexture2D)(target, attachment, textarget, texture, level);
 }
+inline void framebuffer_texture_layer(GLenum target, GLenum attachment, GLuint texture, GLint level, GLint layer) {
+    ANTS_GL_CALL(FramebufferTextureLayer)(target, attachment, texture, level, layer);
+}
 inline void framebuffer_renderbuffer(GLenum target, GLenum attachment, GLenum rb_target, GLuint rb) {
     ANTS_GL_CALL(FramebufferRenderbuffer)(target, attachment, rb_target, rb);
 }
+inline void draw_buffers(GLsizei n, const GLenum* bufs) { ANTS_GL_CALL(DrawBuffers)(n, bufs); }
+inline void read_buffer(GLenum src) { ANTS_GL_CALL(ReadBuffer)(src); }
 inline GLenum check_framebuffer_status(GLenum target) { return ANTS_GL_CALL(CheckFramebufferStatus)(target); }
 inline void blit_framebuffer(GLint sx0, GLint sy0, GLint sx1, GLint sy1, GLint dx0, GLint dy0, GLint dx1, GLint dy1, GLbitfield mask, GLenum filter) {
     ANTS_GL_CALL(BlitFramebuffer)(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, mask, filter);
