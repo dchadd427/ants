@@ -21,6 +21,22 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
+## v0.24.4 - 2026-12-03 - Room Chat default and split handle restored
+
+**For players:**
+- Joining a room now opens the Room Chat tab by default and hides the tab cleanly when you leave.
+
+**Fixes:**
+- Restored the side-by-side drag handle between the room and chat panels on desktop.
+
+## v0.24.2 - 2026-12-03 - Smarter Hard bots in Highest Score
+
+**For players:**
+- Hard computer players in Highest Score mode now pick smarter fights, stop feeding ants one by one, protect workers when low on ants, guard their hill against thieves when fire walls are down, prioritize clearing fire around their own hill gate, and help teammates when allies are attacked.
+
+**Fixes:**
+- Hard computer players no longer strand swimmers on water-ringed fire power-ups.
+
 ## v0.24.1 - 2026-12-02 - Computer players stand around less
 
 **For players:**
