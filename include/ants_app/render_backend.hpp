@@ -117,6 +117,8 @@ public:
     virtual void copy_f(TextureHandle tex, const SDL_Rect* src, const SDL_FRect* dst) = 0;
     /// Reads RGBA8 pixels (top-down) from the active render target (default backbuffer or bound target).
     virtual bool read_pixels_rgba(const SDL_Rect* area, uint8_t* out_rgba, int32_t pitch) = 0;
+    /// Flushes any queued 2D draw batches before raw OpenGL 3D passes interleave on the shared context.
+    virtual void flush_batch() {}
     virtual void present() = 0;
 };
 
@@ -252,6 +254,7 @@ public:
     void copy(TextureHandle tex, const SDL_Rect* src, const SDL_Rect* dst) override;
     void copy_f(TextureHandle tex, const SDL_Rect* src, const SDL_FRect* dst) override;
     bool read_pixels_rgba(const SDL_Rect* area, uint8_t* out_rgba, int32_t pitch) override;
+    void flush_batch() override { flush(); }
     void present() override;
 
 private:

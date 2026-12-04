@@ -40,6 +40,14 @@ add_library(ants_app STATIC
     render_backend_gl2d.cpp
     scene_list.cpp
     render3d/camera_3d.cpp
+    render3d/gl_shader.cpp
+    render3d/model_pack.cpp
+    render3d/gltf_asset.cpp
+    render3d/gltf_gpu.cpp
+    render3d/terrain_3d.cpp
+    render3d/units_3d.cpp
+    render3d/items_3d.cpp
+    render3d/renderer_3d.cpp
     renderer.cpp
     renderer_textures.cpp
     renderer_health.cpp

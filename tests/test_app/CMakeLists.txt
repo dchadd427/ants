@@ -1589,3 +1589,61 @@ endif()
 
 add_test(NAME test_camera_3d COMMAND test_camera_3d)
 set_tests_properties(test_camera_3d PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Pure-CPU tests for ANTS3DPK v1 pack reader, SHA-256, manifest/metrics JSON, GLSL preprocessor, and glTF rigid-node pose baking
+add_executable(test_model_pack
+    test_model_pack.cpp
+)
+
+target_include_directories(test_model_pack PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_model_pack PRIVATE
+    ants_app
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_model_pack PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_model_pack PRIVATE ws2_32 winmm)
+endif()
+
+add_test(NAME test_model_pack COMMAND test_model_pack)
+set_tests_properties(test_model_pack PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Hidden OpenGL 3.3 Core 3D world render smoke test on TREASURE.LVL (dummy-safe fallback without --require-gl)
+add_executable(test_gl3d_smoke
+    test_gl3d_smoke.cpp
+)
+
+target_include_directories(test_gl3d_smoke PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_gl3d_smoke PRIVATE
+    ants_app
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_gl3d_smoke PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_gl3d_smoke PRIVATE ws2_32 winmm)
+endif()
+
+add_test(NAME test_gl3d_smoke COMMAND test_gl3d_smoke)
+set_tests_properties(test_gl3d_smoke PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

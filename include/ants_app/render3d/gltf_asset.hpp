@@ -1,0 +1,197 @@
+#pragma once
+
+// glTF 2.0 (.glb) rigid-node mesh merger, RGBA32F pose texture baker, and shared GL texture cache.
+// Separates pure-CPU parsing & animation baking (testable without a GPU under SDL_VIDEODRIVER=dummy)
+// from OpenGL 3.3 Core / WebGL2 GPU upload via ants::gl::*.
+
+#include "ants_app/gl_api.hpp"
+#include "ants_app/render3d/gl_shader.hpp"
+#include "ants_app/render3d/model_pack.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace ants::app::render3d {
+
+inline constexpr uint32_t kMaxMaterialsPerAsset = 16u;
+inline constexpr uint32_t kMaxNodesPerAsset = 255u;
+
+/// 40-byte tightly packed merged rigid-node vertex.
+struct RigidVertex {
+    float px{0.0f}, py{0.0f}, pz{0.0f};      // location 0: vec3 a_pos
+    float nx{0.0f}, ny{1.0f}, nz{0.0f};      // location 1: vec3 a_normal
+    float u{0.0f}, v{0.0f};                  // location 2: vec2 a_uv
+    uint8_t cr{255}, cg{255}, cb{255}, ca{255};  // location 3: normalized ubyte4 a_color
+    uint8_t node_idx{0};                     // location 4.x: rigid node index
+    uint8_t team_slot{0};                    // location 4.y: 0=fixed, 1=chitin_team, 2=chitin_dark
+    uint8_t mat_idx{0};                      // location 4.z: index into MaterialBlock[16]
+    uint8_t flags{0};                        // location 4.w: bit 0 = has_uv
+};
+static_assert(sizeof(RigidVertex) == 40, "RigidVertex must be 40 bytes");
+
+/// 48-byte aligned per-instance GPU attribute payload (3 x vec4 at locations 5, 6, 7).
+struct alignas(16) InstanceData3D {
+    float x{0.0f}, y{0.0f}, z{0.0f}, yaw{0.0f};                    // loc 5: i_posYaw
+    float pose_row{0.0f}, clip_max_row{0.0f}, scale{1.0f}, extra{0.0f};  // loc 6: i_animScale
+    float team_id{0.0f}, allow_underwater{0.0f}, flags{0.0f}, phase{0.0f};  // loc 7: i_teamMeta
+};
+static_assert(sizeof(InstanceData3D) == 48, "InstanceData3D must be 48 bytes");
+
+/// std140 MaterialBlock UBO payload uploaded per asset (binding point 2).
+struct alignas(16) MaterialBlockUbo {
+    float base_color[kMaxMaterialsPerAsset][4]{};  // linear RGB + alpha
+    float pbr[kMaxMaterialsPerAsset][4]{};         // metallic, roughness, normalScale, matKind
+    float emissive[kMaxMaterialsPerAsset][4]{};    // linear emissive RGB + hasNormalTex (0/1)
+};
+static_assert(sizeof(MaterialBlockUbo) == kMaxMaterialsPerAsset * 48u, "MaterialBlockUbo std140 size");
+
+struct BakedBatch {
+    uint32_t first_index{0};
+    uint32_t index_count{0};
+    std::string base_tex_uri;
+    std::string normal_tex_uri;
+    std::string mr_tex_uri;
+    int32_t embedded_base_idx{-1};
+    int32_t embedded_normal_idx{-1};
+    int32_t embedded_mr_idx{-1};
+    bool is_blend{false};
+    bool double_sided{false};
+};
+
+struct BakedClip {
+    std::string name;
+    std::string key_lower;
+    uint32_t start_row{0};
+    uint32_t frame_count{1};
+    float duration{0.0f};
+    float sample_fps{30.0f};
+};
+
+/// Pure-CPU parsed and pose-baked glTF 2.0 rigid-node asset.
+struct BakedGltfCpu {
+    std::vector<RigidVertex> vertices;
+    std::vector<uint32_t> indices;
+    MaterialBlockUbo material_ubo{};
+    uint32_t material_count{0};
+    std::vector<BakedBatch> batches;  // opaque batches first, then blend batches
+
+    uint32_t node_count{0};
+    uint32_t pose_rows{0};
+    /// Row-major RGBA32F pose texture: width = node_count * 3, height = pose_rows.
+    /// For node n at row r, 3 RGBA32F texels store rows 0, 1, 2 of the affine 4x3 node-to-model matrix.
+    std::vector<float> pose_rgba32f;
+    std::vector<BakedClip> clips;
+    std::vector<std::vector<uint8_t>> embedded_pngs;
+
+    std::array<float, 3> bbox_min{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> bbox_max{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> size{0.0f, 0.0f, 0.0f};
+    bool has_blend{false};
+    bool is_jello{false};
+
+    const BakedClip* find_clip(std::string_view lower_name) const noexcept;
+};
+
+/// Parses a glTF 2.0 `.glb` buffer via cgltf, merges rigid-node primitives into texture-grouped batches,
+/// tags each vertex with `node_idx` and 2-bit `team_slot` (from `extras.team_slot` or material name),
+/// and bakes all rigid-node animation clips into an RGBA32F mat4x3 pose texture.
+/// When `strip_root_xz` is true, horizontal XZ translation is removed from the `"root"` bone while preserving
+/// vertical Y lift and tumble rotation.
+bool bake_glb_cpu(const uint8_t* glb_bytes,
+                  size_t glb_size,
+                  bool strip_root_xz,
+                  BakedGltfCpu& out,
+                  std::string* error_out = nullptr,
+                  float sample_fps = 30.0f);
+
+/// Shared GL texture cache resolving external `.glb` `images[].uri` from `textures_3d.pack`.
+class TextureLibrary3D {
+public:
+    TextureLibrary3D() = default;
+    ~TextureLibrary3D();
+
+    TextureLibrary3D(const TextureLibrary3D&) = delete;
+    TextureLibrary3D& operator=(const TextureLibrary3D&) = delete;
+
+    bool init(const ModelPack* textures_pack);
+    void shutdown() noexcept;
+
+    gl::GLuint resolve_pack_texture(const std::string& uri, bool srgb);
+    gl::GLuint create_png_texture(const uint8_t* png_bytes, size_t png_size, bool srgb, uint64_t* bytes_out = nullptr);
+
+    gl::GLuint fallback_white() const noexcept { return white_tex_; }
+    gl::GLuint fallback_normal() const noexcept { return flat_normal_tex_; }
+    uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
+
+private:
+    const ModelPack* pack_{nullptr};
+    gl::GLuint white_tex_{0};
+    gl::GLuint flat_normal_tex_{0};
+    std::unordered_map<std::string, gl::GLuint> cache_;
+    uint64_t vram_bytes_{0};
+};
+
+struct GlDrawBatch {
+    uint32_t first_index{0};
+    uint32_t index_count{0};
+    gl::GLuint base_tex{0};
+    gl::GLuint normal_tex{0};
+    gl::GLuint mr_tex{0};
+    bool is_blend{false};
+    bool double_sided{false};
+};
+
+/// GPU-resident instanced rigid-node model asset with RGBA32F pose texture and MaterialBlock UBO.
+class GlModelAsset {
+public:
+    GlModelAsset() = default;
+    ~GlModelAsset();
+
+    GlModelAsset(const GlModelAsset&) = delete;
+    GlModelAsset& operator=(const GlModelAsset&) = delete;
+    GlModelAsset(GlModelAsset&& other) noexcept;
+    GlModelAsset& operator=(GlModelAsset&& other) noexcept;
+
+    bool upload(const BakedGltfCpu& cpu, TextureLibrary3D& tex_lib, gl::GLuint shared_instance_vbo);
+    void destroy() noexcept;
+
+    bool valid() const noexcept { return vao_ != 0u; }
+    gl::GLuint vao() const noexcept { return vao_; }
+    gl::GLuint pose_tex() const noexcept { return pose_tex_; }
+    const GlUniformBuffer& material_ubo() const noexcept { return material_ubo_; }
+    uint32_t pose_rows() const noexcept { return pose_rows_; }
+    uint32_t opaque_index_count() const noexcept { return opaque_index_count_; }
+    const std::vector<GlDrawBatch>& batches() const noexcept { return batches_; }
+    const std::vector<BakedClip>& clips() const noexcept { return clips_; }
+    const std::array<float, 3>& bbox_min() const noexcept { return bbox_min_; }
+    const std::array<float, 3>& size() const noexcept { return size_; }
+    bool has_blend() const noexcept { return has_blend_; }
+    bool is_jello() const noexcept { return is_jello_; }
+    uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
+
+    const BakedClip* find_clip(std::string_view lower_name) const noexcept;
+
+private:
+    gl::GLuint vao_{0};
+    gl::GLuint vbo_{0};
+    gl::GLuint ibo_{0};
+    gl::GLuint pose_tex_{0};
+    GlUniformBuffer material_ubo_;
+    std::vector<gl::GLuint> owned_textures_;
+    std::vector<GlDrawBatch> batches_;
+    std::vector<BakedClip> clips_;
+    uint32_t pose_rows_{0};
+    uint32_t opaque_index_count_{0};
+    std::array<float, 3> bbox_min_{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> size_{0.0f, 0.0f, 0.0f};
+    bool has_blend_{false};
+    bool is_jello_{false};
+    uint64_t vram_bytes_{0};
+};
+
+}  // namespace ants::app::render3d

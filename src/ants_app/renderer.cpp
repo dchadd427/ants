@@ -1,6 +1,7 @@
 #include "ants_app/renderer.hpp"
 #include "ants_app/canvas_layout.hpp"
 #include "ants_app/png_encode.hpp"
+#include "ants_app/render3d/renderer_3d.hpp"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -271,8 +272,37 @@ void Renderer::shutdown() {
         texture_cache_->clear();
         texture_cache_.reset();
     }
+    if (renderer_3d_) {
+        renderer_3d_->shutdown();
+        renderer_3d_.reset();
+    }
+    view_3d_active_ = false;
     backend_.reset();
     archive_ = nullptr;
+}
+
+bool Renderer::enable_view_3d(const std::string& override_models_dir, std::string* error_out) {
+    if (!backend_ || backend_->kind() != BackendKind::Gl2d) {
+        if (error_out != nullptr) *error_out = "3D view requires the OpenGL 2D backend";
+        return false;
+    }
+    if (!renderer_3d_) {
+        renderer_3d_ = std::make_unique<render3d::Renderer3D>();
+    }
+    if (!renderer_3d_->initialized()) {
+        if (!renderer_3d_->init(data_root_, override_models_dir, error_out)) {
+            renderer_3d_.reset();
+            view_3d_active_ = false;
+            return false;
+        }
+    }
+    view_3d_active_ = true;
+    renderer_3d_->on_level_changed();
+    return true;
+}
+
+void Renderer::disable_view_3d() noexcept {
+    view_3d_active_ = false;
 }
 
 void Renderer::set_canvas_size(int32_t w, int32_t h) {
@@ -333,6 +363,9 @@ void Renderer::set_level(const ants::assets::LevelData& level) {
 
     map_epoch_ms_ = SDL_GetTicks();
     template_now_ms_ = 0;
+    if (renderer_3d_ && (!backend_ || !backend_->get_render_target())) {
+        renderer_3d_->on_level_changed();
+    }
 }
 
 void Renderer::begin_frame() {
@@ -390,7 +423,85 @@ void Renderer::render_world(const ants::sim::WorldState& world,
     deferred_digits_.clear();
     deferred_scores_.clear();
 
-    // At a zoom the world is drawn into the offscreen target (begin_world_target); at the zoom 1 straight into the view, exactly as it always was.
+    // Live 3D World Pass (active when --view 3d is enabled on Gl2dBackend; offscreen world images stay on 2D)
+    if (view_3d_active_ && renderer_3d_ && renderer_3d_->initialized() &&
+        !in_world_target_ && !backend_->get_render_target()) {
+        backend_->flush_batch();
+
+        // Build pure-C++ fog-gated SceneList once (single source of truth for 3D entities & 2D overlays).
+        SceneInputs inputs{};
+        inputs.cam_x = (camera_.zoom == zoom::kNormal) ? camera_.world_x : static_cast<int32_t>(std::floor(camera_.x));
+        inputs.cam_y = (camera_.zoom == zoom::kNormal) ? camera_.world_y : static_cast<int32_t>(std::floor(camera_.y));
+        inputs.view_w = camera_.visible_w();
+        inputs.view_h = camera_.visible_h();
+        inputs.cull_enabled = true;
+        inputs.viewer_team_id = hud_team_id_;
+        inputs.sub_tick_ms = sub_tick_ms_;
+        inputs.template_now_ms = template_now_ms_;
+        inputs.overlay_now_ms = overlay_now_ms();
+        inputs.selected_unit_id = selected_unit_id;
+        inputs.selected_unit_ids = &selected_unit_ids;
+        inputs.selected_base_team_id = selected_base_team_id;
+        inputs.health_setting = health_;
+        inputs.transient_effects = &transient_effects_;
+        inputs.archive = archive_;
+        inputs.selection_clocks = &selection_clocks_;
+        inputs.include_terrain = false;
+        inputs.include_fog = false;
+        scene_list::build(world, grid, scene_cache_, inputs, scene_list_);
+
+        const LayoutRect covered = map_view_rect(grid.width(), grid.height());
+        render3d::Render3DViewParams vp{};
+        vp.canvas_w = canvas_w_;
+        vp.canvas_h = canvas_h_;
+        backend_->get_output_size(vp.output_w, vp.output_h);
+        vp.picture = picture_;
+        vp.covered = covered;
+        vp.view_x = camera_.view_x;
+        vp.view_y = camera_.view_y;
+        vp.viewport_w = camera_.viewport_w;
+        vp.viewport_h = camera_.viewport_h;
+        vp.cam_x_px = (camera_.zoom == zoom::kNormal) ? static_cast<float>(camera_.world_x) : camera_.x;
+        vp.cam_y_px = (camera_.zoom == zoom::kNormal) ? static_cast<float>(camera_.world_y) : camera_.y;
+        vp.zoom = camera_.zoom;
+        vp.hud_team_id = hud_team_id_;
+        vp.time_sec = static_cast<float>(template_now_ms_) * 0.001f;
+        vp.show_tile_grid = show_tile_grid;
+
+        renderer_3d_->render_world(world, grid, archive_, scene_cache_, scene_list_, vp);
+
+        // Update damage/heal tracker and Ctrl+L digits strictly from fog-visible SceneList ants
+        if (changes_ != nullptr && changes_->count() > 0) {
+            for (const auto& a : world.ants) {
+                if (!health::ant_drawn(world, hud_team_id_, a)) changes_->note_hidden(a.id);
+            }
+            for (const auto& sa : scene_list_.ants) {
+                changes_->note_position(sa.id, sa.draw_x, sa.draw_y);
+            }
+        }
+        if (health_.style == health::Style::Number) {
+            for (const auto& sa : scene_list_.ants) {
+                if (health::shown_number(health_.when, sa.hp, sa.max_hp, sa.frozen)) {
+                    deferred_digits_.push_back(DeferredDigits{std::to_string(sa.hp), sa.draw_x, sa.draw_y});
+                }
+            }
+        }
+
+        // Composite 2D overlays (VFX, burns, selection ears, hill brackets, click markers, scores, health marks)
+        const SDL_Rect clip_rect = placed(covered.x, covered.y, covered.w, covered.h);
+        backend_->set_clip_rect(&clip_rect);
+        draw_scene_effects(scene_list_);
+        draw_overlays(scene_list_);
+        draw_health_marks();
+        if (show_tile_grid) {
+            render_tile_grid(grid, mouse_x, mouse_y);
+        }
+        restore_clip();
+        return;
+    }
+
+    // At a zoom the world is drawn into the offscreen target (begin_world_target); at the zoom 1 straight into the view, exactly as it always was. A renderer that cannot make the target
+    // (none that SDL has: every one supports targets) draws the zoom 1 picture of the same origin instead of a broken one.
     const float zoom_kept = camera_.zoom;
     const bool target = (zoomed() || force_world_target_) && begin_world_target(static_cast<int64_t>(grid.width()) * TILE_SIZE, static_cast<int64_t>(grid.height()) * TILE_SIZE);
     if (!target && zoomed()) camera_.zoom = zoom::kNormal;
@@ -530,14 +641,25 @@ const AnimBounds& Renderer::anim_bounds(int32_t anim_id) {
 void Renderer::draw_template_world(int32_t anim_id, int32_t world_x, int32_t world_y, uint8_t color) {
     const AnimBounds& b = anim_bounds(anim_id);
     if (!b.valid) return;
-    const int32_t cam_x = static_cast<int32_t>(camera_.x);
-    const int32_t cam_y = static_cast<int32_t>(camera_.y);
     const LayoutRect view = world_view();
-    if (world_x + b.x1 <= cam_x || world_x + b.x0 >= cam_x + view.w ||
-        world_y + b.y1 <= cam_y || world_y + b.y0 >= cam_y + view.h) {
+    if (camera_.zoom == zoom::kNormal) {
+        const int32_t cam_x = static_cast<int32_t>(camera_.x);
+        const int32_t cam_y = static_cast<int32_t>(camera_.y);
+        if (world_x + b.x1 <= cam_x || world_x + b.x0 >= cam_x + view.w ||
+            world_y + b.y1 <= cam_y || world_y + b.y0 >= cam_y + view.h) {
+            return;
+        }
+        draw_template_screen(anim_id, view.x + (world_x - cam_x), view.y + (world_y - cam_y), color);
         return;
     }
-    draw_template_screen(anim_id, view.x + (world_x - cam_x), view.y + (world_y - cam_y), color);
+    int32_t sx = 0;
+    int32_t sy = 0;
+    camera_.world_to_screen(world_x, world_y, sx, sy);
+    if (sx + b.x1 <= view.x || sx + b.x0 >= view.x + view.w ||
+        sy + b.y1 <= view.y || sy + b.y0 >= view.y + view.h) {
+        return;
+    }
+    draw_template_screen(anim_id, sx, sy, color);
 }
 
 void Renderer::render_tile_grid(const ants::sim::Grid& grid, int32_t mouse_x, int32_t mouse_y) {

@@ -47,6 +47,10 @@ namespace hud_art {
 class Art;
 }
 
+namespace render3d {
+class Renderer3D;
+}
+
 /// The size of a text is the original's: a GDI font cell height in pixels. Ants.exe creates its "Franklin Gothic Medium" fonts with `lfHeight` = the
 /// height given to the label (FUN_0102b05f); a positive lfHeight is the cell height (ascent + descent), which is also the distance between the lines
 /// of a multi-line label. The renderer opens its TrueType font so that its cell height is exactly this number. Heights and where they are used:
@@ -550,6 +554,11 @@ public:
     ViewportCamera& camera() noexcept { return camera_; }
 
     // Helpers
+    bool enable_view_3d(const std::string& override_models_dir = {}, std::string* error_out = nullptr);
+    void disable_view_3d() noexcept;
+    bool is_view_3d_active() const noexcept { return view_3d_active_; }
+    render3d::Renderer3D* renderer_3d() noexcept { return renderer_3d_.get(); }
+    const render3d::Renderer3D* renderer_3d() const noexcept { return renderer_3d_.get(); }
     SDL_Renderer* get_sdl_renderer() const noexcept { return backend_ ? backend_->sdl_renderer() : nullptr; }
     IRenderBackend2D* backend() const noexcept { return backend_.get(); }
     BackendKind backend_kind() const noexcept { return backend_ ? backend_->kind() : BackendKind::Sdl2d; }
@@ -600,6 +609,7 @@ private:
     void render_terrain_layer2_structures(const SceneList& scene);
     void render_fog_of_war(const SceneList& scene);
     void draw_sorted_entities(const SceneList& scene);
+    void draw_scene_effects(const SceneList& scene);
     void draw_overlays(const SceneList& scene);
     int64_t overlay_now_ms() const;
     void draw_score_number(int32_t amount, int32_t world_x, int32_t world_y);
@@ -855,6 +865,8 @@ private:
     void draw_ant_number(const SceneAnt& ant);
     std::vector<TransientEffect> transient_effects_{};
     uint32_t sub_tick_ms_{0};
+    std::unique_ptr<render3d::Renderer3D> renderer_3d_;
+    bool view_3d_active_{false};
 };
 
 } // namespace ants::app

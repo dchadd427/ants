@@ -216,8 +216,6 @@ void Renderer::draw_score_number(int32_t amount, int32_t world_x, int32_t world_
 
 void Renderer::draw_sorted_entities(const SceneList& scene) {
     const LayoutRect view = world_view();
-    const int32_t cam_x = static_cast<int32_t>(camera_.x);
-    const int32_t cam_y = static_cast<int32_t>(camera_.y);
 
     for (const SceneSortEntry& entry : scene.sorted_entities) {
         switch (entry.kind) {
@@ -239,8 +237,9 @@ void Renderer::draw_sorted_entities(const SceneList& scene) {
                 if (se.anim_id < 0 || static_cast<size_t>(se.anim_id) >= archive_->animation_count()) break;
                 const auto& seq = archive_->get_animation(static_cast<uint32_t>(se.anim_id));
                 if (seq.subitems.empty()) break;
-                const int32_t sx = view.x + (se.px - cam_x);
-                const int32_t sy = view.y + (se.py - cam_y);
+                int32_t sx = 0;
+                int32_t sy = 0;
+                camera_.world_to_screen(se.px, se.py, sx, sy);
                 if (sx < view.x - 320 || sx > view.x + view.w + 320 ||
                     sy < view.y - 320 || sy > view.y + view.h + 320) {
                     break;
@@ -255,13 +254,35 @@ void Renderer::draw_sorted_entities(const SceneList& scene) {
                 if (fd.anim_id < 0 || static_cast<size_t>(fd.anim_id) >= archive_->animation_count()) break;
                 const auto& seq = archive_->get_animation(static_cast<uint32_t>(fd.anim_id));
                 if (seq.subitems.empty()) break;
-                const int32_t sx = view.x + (fd.px - cam_x);
-                const int32_t sy = view.y + (fd.py - cam_y);
+                int32_t sx = 0;
+                int32_t sy = 0;
+                camera_.world_to_screen(fd.px, fd.py, sx, sy);
                 const size_t fi = std::min(fd.frame, seq.subitems.size() - 1);
                 draw_frame_parts(seq.subitems[fi], sx, sy);
                 break;
             }
         }
+    }
+}
+
+void Renderer::draw_scene_effects(const SceneList& scene) {
+    if (!archive_ || !texture_cache_) return;
+    const LayoutRect view = world_view();
+    for (const SceneSortEntry& entry : scene.sorted_entities) {
+        if (entry.kind != SceneSortKind::Effect) continue;
+        const SceneEffect& se = scene.effects[entry.index];
+        if (se.anim_id < 0 || static_cast<size_t>(se.anim_id) >= archive_->animation_count()) continue;
+        const auto& seq = archive_->get_animation(static_cast<uint32_t>(se.anim_id));
+        if (seq.subitems.empty()) continue;
+        int32_t sx = 0;
+        int32_t sy = 0;
+        camera_.world_to_screen(se.px, se.py, sx, sy);
+        if (sx < view.x - 320 || sx > view.x + view.w + 320 ||
+            sy < view.y - 320 || sy > view.y + view.h + 320) {
+            continue;
+        }
+        const size_t fi = std::min(se.frame, seq.subitems.size() - 1);
+        draw_frame_parts(seq.subitems[fi], sx, sy);
     }
 }
 
@@ -271,8 +292,6 @@ int64_t Renderer::overlay_now_ms() const {
 
 void Renderer::draw_overlays(const SceneList& scene) {
     const LayoutRect view = world_view();
-    const int32_t cam_x = static_cast<int32_t>(camera_.x);
-    const int32_t cam_y = static_cast<int32_t>(camera_.y);
 
     for (const SceneOverlayEntry& entry : scene.sorted_overlays) {
         switch (entry.kind) {
@@ -313,8 +332,9 @@ void Renderer::draw_overlays(const SceneList& scene) {
             case SceneOverlayKind::HillBrackets: {
                 if (!scene.has_hill_brackets || !archive_) break;
                 const SceneHillBrackets& hb = scene.hill_brackets;
-                const int32_t sx = view.x + (hb.px - cam_x);
-                const int32_t sy = view.y + (hb.py - cam_y);
+                int32_t sx = 0;
+                int32_t sy = 0;
+                camera_.world_to_screen(hb.px, hb.py, sx, sy);
                 if (sx >= view.x - 128 && sx <= view.x + view.w + 128 &&
                     sy >= view.y - 128 && sy <= view.y + view.h + 128) {
                     draw_anthill_selection_brackets(sx, sy, hb.elapsed_ms);
@@ -327,8 +347,9 @@ void Renderer::draw_overlays(const SceneList& scene) {
                 if (ts.anim_id < 0 || static_cast<size_t>(ts.anim_id) >= archive_->animation_count()) break;
                 const auto& seq = archive_->get_animation(static_cast<uint32_t>(ts.anim_id));
                 if (seq.subitems.empty()) break;
-                const int32_t sx = view.x + (ts.px - cam_x);
-                const int32_t sy = view.y + (ts.py - cam_y);
+                int32_t sx = 0;
+                int32_t sy = 0;
+                camera_.world_to_screen(ts.px, ts.py, sx, sy);
                 const size_t fi = std::min(ts.frame, seq.subitems.size() - 1);
                 draw_frame_parts(seq.subitems[fi], sx, sy);
                 break;

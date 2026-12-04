@@ -1,0 +1,415 @@
+// Pure-CPU tests for the 3D pipeline components that require no GPU or window:
+//   - RFC 6234 SHA-256 vectors
+//   - ANTS3DPK v1 binary pack reader (valid round-trip + malformed/corrupted rejections)
+//   - manifest_3d.json & item_metrics.json parsers + graceful fallback when assets are absent
+//   - GLSL 330 Core / 300 ES preprocessor
+//   - glTF 2.0 (.glb) rigid-node merger, extras.team_slot tagging, RGBA32F pose texture baker,
+//     and root-bone XZ translation stripping (preserving vertical Y lift & rotation)
+//   - Optional live verification of local assets/models_3d/ packs when present.
+// Runs cleanly under SDL_VIDEODRIVER=dummy.
+
+#include "ants_app/render3d/gl_shader.hpp"
+#include "ants_app/render3d/gltf_asset.hpp"
+#include "ants_app/render3d/model_pack.hpp"
+#include "test_assert.hpp"
+
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <iostream>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+
+int g_test_count = 0;
+int g_test_failures = 0;
+int g_assert_count = 0;
+
+template <typename Fn>
+void run_test_case(const char* name, Fn&& fn) {
+    ++g_test_count;
+    const int before = g_test_failures;
+    std::cout << "  [RUN ] " << name << " ... " << std::flush;
+    fn();
+    if (g_test_failures == before) {
+        std::cout << "PASS\n";
+    }
+}
+
+using namespace ants::app::render3d;
+
+void push_u32_le(std::vector<uint8_t>& out, uint32_t v) {
+    out.push_back(static_cast<uint8_t>(v & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 16) & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 24) & 0xFFu));
+}
+
+void push_u64_le(std::vector<uint8_t>& out, uint64_t v) {
+    for (int i = 0; i < 8; ++i) {
+        out.push_back(static_cast<uint8_t>((v >> (i * 8)) & 0xFFu));
+    }
+}
+
+void push_bytes(std::vector<uint8_t>& out, const void* ptr, size_t n) {
+    const auto* p = static_cast<const uint8_t*>(ptr);
+    out.insert(out.end(), p, p + n);
+}
+
+std::vector<uint8_t> build_ants3dpk(const std::vector<std::pair<std::string, std::vector<uint8_t>>>& entries) {
+    size_t toc_bytes = 0u;
+    for (const auto& kv : entries) {
+        toc_bytes += 4u + 8u + 8u + 32u + kv.first.size();
+    }
+    const uint64_t data_start = ((16u + toc_bytes) + 7u) & ~uint64_t{7u};
+
+    std::vector<uint64_t> offsets;
+    uint64_t cur = data_start;
+    for (const auto& kv : entries) {
+        cur = (cur + 7u) & ~uint64_t{7u};
+        offsets.push_back(cur);
+        cur += kv.second.size();
+    }
+
+    std::vector<uint8_t> pack;
+    push_bytes(pack, "ANTS3DPK", 8u);
+    push_u32_le(pack, 1u);
+    push_u32_le(pack, static_cast<uint32_t>(entries.size()));
+
+    for (size_t i = 0; i < entries.size(); ++i) {
+        const auto& kv = entries[i];
+        const auto digest = sha256_bytes(kv.second.data(), kv.second.size());
+        push_u32_le(pack, static_cast<uint32_t>(kv.first.size()));
+        push_u64_le(pack, offsets[i]);
+        push_u64_le(pack, static_cast<uint64_t>(kv.second.size()));
+        push_bytes(pack, digest.data(), digest.size());
+        push_bytes(pack, kv.first.data(), kv.first.size());
+    }
+    while (pack.size() < data_start) pack.push_back(0u);
+    for (size_t i = 0; i < entries.size(); ++i) {
+        while (pack.size() < offsets[i]) pack.push_back(0u);
+        push_bytes(pack, entries[i].second.data(), entries[i].second.size());
+    }
+    return pack;
+}
+
+// Builds a valid animated glTF 2.0 .glb with parent "root" + child "thorax",
+// three materials exercising extras.team_slot (0, 1, 2), and a "Jump" animation
+// moving "root" along (X=3.0, Y=1.25, Z=-2.5) and rotating 90 deg around X.
+std::vector<uint8_t> build_animated_rig_glb() {
+    const float positions[9] = {0.0f, 0.0f, 0.0f,  1.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f};
+    const float normals[9] = {0.0f, 0.0f, 1.0f,  0.0f, 0.0f, 1.0f,  0.0f, 0.0f, 1.0f};
+    const float uvs[6] = {0.0f, 0.0f,  1.0f, 0.0f,  0.0f, 1.0f};
+    const uint16_t indices[3] = {0u, 1u, 2u};
+    const float key_times[2] = {0.0f, 0.5f};
+    const float key_trans[6] = {0.5f, 0.25f, -0.5f,  3.5f, 1.25f, -2.5f};
+    const float s45 = 0.70710678f;
+    const float key_rot[8] = {0.0f, 0.0f, 0.0f, 1.0f,  s45, 0.0f, 0.0f, s45};
+
+    std::vector<uint8_t> bin;
+    const size_t off_pos = bin.size(); push_bytes(bin, positions, sizeof(positions));      // 36
+    const size_t off_nrm = bin.size(); push_bytes(bin, normals, sizeof(normals));          // 36
+    const size_t off_uv  = bin.size(); push_bytes(bin, uvs, sizeof(uvs));                  // 24
+    const size_t off_idx = bin.size(); push_bytes(bin, indices, sizeof(indices));          // 6
+    while (bin.size() % 4u != 0u) bin.push_back(0u);
+    const size_t off_tim = bin.size(); push_bytes(bin, key_times, sizeof(key_times));      // 8
+    const size_t off_trn = bin.size(); push_bytes(bin, key_trans, sizeof(key_trans));      // 24
+    const size_t off_rot = bin.size(); push_bytes(bin, key_rot, sizeof(key_rot));          // 32
+    while (bin.size() % 4u != 0u) bin.push_back(0u);
+
+    std::string json = "{";
+    json += "\"asset\":{\"version\":\"2.0\",\"generator\":\"ants_test\"},";
+    json += "\"scene\":0,\"scenes\":[{\"nodes\":[0]}],";
+    json += "\"nodes\":[";
+    json += "{\"name\":\"root\",\"children\":[1],\"translation\":[0.5,0.25,-0.5]},";
+    json += "{\"name\":\"thorax\",\"mesh\":0,\"translation\":[0.0,0.5,0.0]}";
+    json += "],";
+    json += "\"materials\":[";
+    json += "{\"name\":\"mat_fixed\",\"extras\":{\"team_slot\":0},\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.8,0.8,0.8,1.0]}},";
+    json += "{\"name\":\"mat_team\",\"extras\":{\"team_slot\":1},\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.2,0.7,0.2,1.0]}},";
+    json += "{\"name\":\"chitin_dark\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.1,0.3,0.1,1.0]}}";
+    json += "],";
+    json += "\"meshes\":[{\"name\":\"m0\",\"primitives\":[";
+    json += "{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},\"indices\":3,\"material\":0},";
+    json += "{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},\"indices\":3,\"material\":1},";
+    json += "{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},\"indices\":3,\"material\":2}";
+    json += "]}],";
+    json += "\"animations\":[{\"name\":\"Jump\",\"samplers\":[";
+    json += "{\"input\":4,\"interpolation\":\"LINEAR\",\"output\":5},";
+    json += "{\"input\":4,\"interpolation\":\"LINEAR\",\"output\":6}";
+    json += "],\"channels\":[";
+    json += "{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"translation\"}},";
+    json += "{\"sampler\":1,\"target\":{\"node\":0,\"path\":\"rotation\"}}";
+    json += "]}],";
+    json += "\"buffers\":[{\"byteLength\":" + std::to_string(bin.size()) + "}],";
+    json += "\"bufferViews\":[";
+    json += "{\"buffer\":0,\"byteOffset\":" + std::to_string(off_pos) + ",\"byteLength\":36},";
+    json += "{\"buffer\":0,\"byteOffset\":" + std::to_string(off_nrm) + ",\"byteLength\":36},";
+    json += "{\"buffer\":0,\"byteOffset\":" + std::to_string(off_uv)  + ",\"byteLength\":24},";
+    json += "{\"buffer\":0,\"byteOffset\":" + std::to_string(off_idx) + ",\"byteLength\":6},";
+    json += "{\"buffer\":0,\"byteOffset\":" + std::to_string(off_tim) + ",\"byteLength\":8},";
+    json += "{\"buffer\":0,\"byteOffset\":" + std::to_string(off_trn) + ",\"byteLength\":24},";
+    json += "{\"buffer\":0,\"byteOffset\":" + std::to_string(off_rot) + ",\"byteLength\":32}";
+    json += "],";
+    json += "\"accessors\":[";
+    json += "{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]},";
+    json += "{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},";
+    json += "{\"bufferView\":2,\"componentType\":5126,\"count\":3,\"type\":\"VEC2\"},";
+    json += "{\"bufferView\":3,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"},";
+    json += "{\"bufferView\":4,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\",\"min\":[0.0],\"max\":[0.5]},";
+    json += "{\"bufferView\":5,\"componentType\":5126,\"count\":2,\"type\":\"VEC3\"},";
+    json += "{\"bufferView\":6,\"componentType\":5126,\"count\":2,\"type\":\"VEC4\"}";
+    json += "]}";
+    while (json.size() % 4u != 0u) json.push_back(' ');
+
+    const uint32_t total_len = static_cast<uint32_t>(12u + 8u + json.size() + 8u + bin.size());
+    std::vector<uint8_t> glb;
+    glb.reserve(total_len);
+    push_u32_le(glb, 0x46546C67u);
+    push_u32_le(glb, 2u);
+    push_u32_le(glb, total_len);
+    push_u32_le(glb, static_cast<uint32_t>(json.size()));
+    push_u32_le(glb, 0x4E4F534Au);
+    push_bytes(glb, json.data(), json.size());
+    push_u32_le(glb, static_cast<uint32_t>(bin.size()));
+    push_u32_le(glb, 0x004E4942u);
+    push_bytes(glb, bin.data(), bin.size());
+    return glb;
+}
+
+}  // namespace
+
+int main(int argc, char* argv[]) {
+    (void)argc;
+    (void)argv;
+    std::cout << "=== test_model_pack ===\n";
+
+    TEST_CASE("SHA-256 matches standard NIST test vectors") {
+        const auto h_empty = sha256_bytes(nullptr, 0u);
+        ASSERT_EQ(sha256_hex(h_empty), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+
+        const char* abc = "abc";
+        const auto h_abc = sha256_bytes(reinterpret_cast<const uint8_t*>(abc), 3u);
+        ASSERT_EQ(sha256_hex(h_abc), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+
+        const std::string long_msg = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+        const auto h_long = sha256_bytes(reinterpret_cast<const uint8_t*>(long_msg.data()), long_msg.size());
+        ASSERT_EQ(sha256_hex(h_long), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+    } TEST_END();
+
+    TEST_CASE("ANTS3DPK v1 round-trips valid packs and rejects corruption") {
+        std::vector<std::pair<std::string, std::vector<uint8_t>>> entries = {
+            {"alpha.bin", {1, 2, 3, 4, 5}},
+            {"beta.txt", {'h', 'e', 'l', 'l', 'o', ' ', '3', 'd'}},
+            {"empty.dat", {}}
+        };
+        const auto raw = build_ants3dpk(entries);
+
+        ModelPack pack;
+        std::string err;
+        ASSERT_TRUE(pack.load_from_memory(raw, true, &err));
+        ASSERT_EQ(pack.entry_count(), 3u);
+        ASSERT_TRUE(pack.find("alpha.bin") != nullptr);
+        ASSERT_TRUE(pack.find("beta.txt") != nullptr);
+        ASSERT_TRUE(pack.find("empty.dat") != nullptr);
+        ASSERT_TRUE(pack.find("missing.bin") == nullptr);
+
+        const uint8_t* ptr = nullptr;
+        size_t sz = 0u;
+        ASSERT_TRUE(pack.read_entry("beta.txt", ptr, sz));
+        ASSERT_EQ(sz, 8u);
+        ASSERT_EQ(std::string(reinterpret_cast<const char*>(ptr), sz), "hello 3d");
+
+        // 1. Bad magic
+        auto bad_magic = raw;
+        bad_magic[0] = 'X';
+        ASSERT_FALSE(pack.load_from_memory(bad_magic, true, &err));
+
+        // 2. Bad version
+        auto bad_ver = raw;
+        bad_ver[8] = 2u;
+        ASSERT_FALSE(pack.load_from_memory(bad_ver, true, &err));
+
+        // 3. Corrupted payload byte (SHA-256 mismatch)
+        auto bad_hash = raw;
+        bad_hash.back() ^= 0x55u;
+        ASSERT_FALSE(pack.load_from_memory(bad_hash, true, &err));
+
+        // 4. Truncated EOF
+        auto trunc = raw;
+        trunc.resize(raw.size() - 2u);
+        ASSERT_FALSE(pack.load_from_memory(trunc, true, &err));
+
+        // 5. Unsorted TOC keys
+        std::vector<std::pair<std::string, std::vector<uint8_t>>> unsorted = {
+            {"z_second.bin", {9, 8}},
+            {"a_first.bin", {1, 2}}
+        };
+        ASSERT_FALSE(pack.load_from_memory(build_ants3dpk(unsorted), true, &err));
+    } TEST_END();
+
+    TEST_CASE("Manifest & item_metrics parsers decode JSON cleanly and missing dir falls back") {
+        const std::string manifest_json =
+            "{"
+            "\"pack_format\":\"ANTS3DPK\","
+            "\"pack_version\":1,"
+            "\"kLift\":0.7535541,"
+            "\"item_count\":221,"
+            "\"total_ant_clips\":88,"
+            "\"packs\":{"
+            "\"ants\":{\"file\":\"ants_3d.pack\",\"entry_count\":12,\"raw_bytes\":100,\"sha256\":\"aa\"},"
+            "\"items\":{\"file\":\"items_3d.pack\",\"entry_count\":222,\"raw_bytes\":200,\"sha256\":\"bb\"}"
+            "}"
+            "}";
+        Manifest3D manifest{};
+        std::string err;
+        ASSERT_TRUE(parse_manifest_3d(manifest_json, manifest, &err));
+        ASSERT_EQ(manifest.pack_format, "ANTS3DPK");
+        ASSERT_EQ(manifest.pack_version, 1u);
+        ASSERT_NEAR(manifest.k_lift, 0.7535541f, 1e-5f);
+        ASSERT_EQ(manifest.packs.size(), 2u);
+        ASSERT_EQ(manifest.packs.at("ants").file, "ants_3d.pack");
+        ASSERT_EQ(manifest.packs.at("items").entry_count, 222u);
+
+        const std::string metrics_json =
+            "{"
+            "\"kLift\":0.7535541,"
+            "\"items\":{"
+            "\"greenhill\":{\"id\":\"GREENHILL\",\"chd_id\":245,\"category\":\"anthill\",\"ox\":2.0,\"oz\":2.0,\"scale\":1.0,\"w_tiles\":4.0,\"h_tiles\":4.0,\"size\":[4.0,2.2,4.0],\"is_plant\":false,\"is_bridge\":false},"
+            "\"bridge4\":{\"id\":\"bridge4\",\"chd_id\":37,\"category\":\"bridge\",\"ox\":0.5,\"oz\":0.5,\"scale\":1.05,\"w_tiles\":1.0,\"h_tiles\":1.0,\"size\":[1.0,0.3,1.0],\"is_plant\":false,\"is_bridge\":true}"
+            "}"
+            "}";
+        std::vector<ItemMetric> metrics;
+        float k_lift = 0.0f;
+        ASSERT_TRUE(parse_item_metrics(metrics_json, metrics, k_lift, &err));
+        ASSERT_NEAR(k_lift, 0.7535541f, 1e-5f);
+        ASSERT_EQ(metrics.size(), 2u);
+        bool saw_hill = false;
+        bool saw_bridge = false;
+        for (const auto& m : metrics) {
+            if (m.key_lower == "greenhill") {
+                saw_hill = true;
+                ASSERT_EQ(m.id, "GREENHILL");
+                ASSERT_EQ(m.chd_id, 245);
+                ASSERT_NEAR(m.w_tiles, 4.0f, 1e-4f);
+            } else if (m.key_lower == "bridge4") {
+                saw_bridge = true;
+                ASSERT_EQ(m.id, "bridge4");
+                ASSERT_EQ(m.chd_id, 37);
+                ASSERT_TRUE(m.is_bridge);
+                ASSERT_NEAR(m.scale, 1.05f, 1e-4f);
+            }
+        }
+        ASSERT_TRUE(saw_hill);
+        ASSERT_TRUE(saw_bridge);
+
+        ModelPackBundle bundle;
+        ASSERT_FALSE(bundle.load_from_dir("/nonexistent/ants_models_3d_dir_404", true, &err));
+        ASSERT_FALSE(bundle.valid());
+    } TEST_END();
+
+    TEST_CASE("preprocess_glsl emits #version 330 core for desktop and #version 300 es for WebGL2") {
+        const char* body = "void main() { gl_Position = vec4(0.0); }";
+        const std::string desk = preprocess_glsl(body, ShaderStage::Fragment, false);
+        ASSERT_TRUE(desk.rfind("#version 330 core\n", 0) == 0);
+        ASSERT_TRUE(desk.find("precision highp float") == std::string::npos);
+
+        const std::string es = preprocess_glsl(body, ShaderStage::Fragment, true);
+        ASSERT_TRUE(es.rfind("#version 300 es\n", 0) == 0);
+        ASSERT_TRUE(es.find("precision highp float;") != std::string::npos);
+        ASSERT_TRUE(es.find("precision highp sampler2DArray;") != std::string::npos);
+    } TEST_END();
+
+    TEST_CASE("bake_glb_cpu merges rigid nodes, extracts team_slot 0/1/2, bakes RGBA32F poses, and strips root XZ") {
+        const auto glb = build_animated_rig_glb();
+        BakedGltfCpu baked_strip{};
+        std::string err;
+        ASSERT_TRUE(bake_glb_cpu(glb.data(), glb.size(), true, baked_strip, &err, 20.0f));
+
+        ASSERT_EQ(baked_strip.node_count, 2u);
+        ASSERT_EQ(baked_strip.material_count, 3u);
+        ASSERT_EQ(baked_strip.vertices.size(), 9u);
+        ASSERT_EQ(baked_strip.indices.size(), 9u);
+        ASSERT_EQ(baked_strip.batches.size(), 1u);
+
+        // Verify team_slot tagging from extras.team_slot (0, 1) and material name fallback (chitin_dark -> 2)
+        ASSERT_EQ(baked_strip.vertices[0].node_idx, 1u);
+        ASSERT_EQ(baked_strip.vertices[0].team_slot, 0u);
+        ASSERT_EQ(baked_strip.vertices[3].team_slot, 1u);
+        ASSERT_EQ(baked_strip.vertices[6].team_slot, 2u);
+
+        // Verify pose texture layout & root XZ stripping on "Jump" clip
+        const BakedClip* jump = baked_strip.find_clip("jump");
+        ASSERT_TRUE(jump != nullptr);
+        ASSERT_GE(jump->frame_count, 10u);
+        ASSERT_EQ(baked_strip.pose_rgba32f.size(),
+                  static_cast<size_t>(baked_strip.node_count) * 3u * static_cast<size_t>(baked_strip.pose_rows) * 4u);
+
+        const uint32_t last_row = jump->start_row + jump->frame_count - 1u;
+        const size_t width_texels = static_cast<size_t>(baked_strip.node_count) * 3u;
+        const auto read_node_row = [&](const BakedGltfCpu& b, uint32_t row, uint32_t node, uint32_t mat_row) -> const float* {
+            return &b.pose_rgba32f[(static_cast<size_t>(row) * width_texels + static_cast<size_t>(node) * 3u + mat_row) * 4u];
+        };
+
+        // Node 0 ("root") at end of Jump with strip_root_xz=true: XZ stays at rest (0.5, -0.5), Y==1.25 (preserved!), 90 deg X rotation preserved!
+        const float* r0_strip = read_node_row(baked_strip, last_row, 0u, 0u);
+        const float* r1_strip = read_node_row(baked_strip, last_row, 0u, 1u);
+        const float* r2_strip = read_node_row(baked_strip, last_row, 0u, 2u);
+        ASSERT_NEAR(r0_strip[3], 0.5f, 1e-4f);   // X held at rest (animated drift stripped)
+        ASSERT_NEAR(r1_strip[3], 1.25f, 1e-3f);  // Y preserved
+        ASSERT_NEAR(r2_strip[3], -0.5f, 1e-4f);  // Z held at rest (animated drift stripped)
+        ASSERT_NEAR(r1_strip[2], -1.0f, 1e-2f);  // 90 deg X rotation: Y' = -Z
+        ASSERT_NEAR(r2_strip[1], 1.0f, 1e-2f);   // 90 deg X rotation: Z' = +Y
+
+        // With strip_root_xz=false, horizontal XZ translation (3.5, -2.5) IS kept
+        BakedGltfCpu baked_keep{};
+        ASSERT_TRUE(bake_glb_cpu(glb.data(), glb.size(), false, baked_keep, &err, 20.0f));
+        const float* r0_keep = read_node_row(baked_keep, last_row, 0u, 0u);
+        const float* r2_keep = read_node_row(baked_keep, last_row, 0u, 2u);
+        ASSERT_NEAR(r0_keep[3], 3.5f, 1e-3f);
+        ASSERT_NEAR(r2_keep[3], -2.5f, 1e-3f);
+    } TEST_END();
+
+    const std::string local_dir = discover_models_3d_dir({}, {});
+    if (!local_dir.empty()) {
+        TEST_CASE("Local assets/models_3d packs pass full SHA-256 verification and CPU pose bake") {
+            ModelPackBundle bundle;
+            std::string err;
+            ASSERT_TRUE(bundle.load_from_dir(local_dir, true, &err));
+            ASSERT_TRUE(bundle.valid());
+            ASSERT_EQ(bundle.ants_pack().entry_count(), 12u);
+            ASSERT_GE(bundle.item_metrics().size(), 220u);
+            ASSERT_TRUE(bundle.terrain_pack().find("ground.png") != nullptr);
+            ASSERT_TRUE(bundle.terrain_pack().find("ground_masks.png") != nullptr);
+
+            // Verify all 6 ant classes LOD0 bake cleanly and carry expected animation clips
+            static constexpr const char* kAntLod0[6] = {
+                "ant_worker_lod0.glb", "ant_bomber_lod0.glb", "ant_fire_lod0.glb",
+                "ant_thief_lod0.glb", "ant_combat_lod0.glb", "ant_swimmer_lod0.glb"
+            };
+            size_t total_clips = 0u;
+            for (const char* name : kAntLod0) {
+                const uint8_t* ptr = nullptr;
+                size_t sz = 0u;
+                ASSERT_TRUE(bundle.ants_pack().read_entry(name, ptr, sz));
+                BakedGltfCpu cpu{};
+                ASSERT_TRUE(bake_glb_cpu(ptr, sz, true, cpu, &err));
+                ASSERT_GT(cpu.vertices.size(), 0u);
+                ASSERT_GT(cpu.pose_rows, 1u);
+                ASSERT_TRUE(cpu.find_clip("walk") != nullptr);
+                total_clips += cpu.clips.size();
+            }
+            ASSERT_EQ(total_clips, 88u);
+        } TEST_END();
+    } else {
+        std::cout << "  [SKIP] local assets/models_3d not present; skipping real-pack CPU verification\n";
+    }
+
+    std::cout << "test_model_pack: " << g_test_count << " tests, " << g_assert_count
+              << " assertions, " << g_test_failures << " failures\n";
+    return g_test_failures == 0 ? 0 : 1;
+}

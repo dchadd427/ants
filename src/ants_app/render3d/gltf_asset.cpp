@@ -1,0 +1,755 @@
+#include "ants_app/render3d/gltf_asset.hpp"
+#include "cgltf.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstddef>
+#include <cstring>
+#include <limits>
+#include <map>
+#include <tuple>
+#include <utility>
+
+namespace ants::app::render3d {
+
+namespace {
+
+std::string lower_ascii(std::string_view s) {
+    std::string out(s);
+    for (char& ch : out) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return out;
+}
+
+bool starts_with(std::string_view s, std::string_view prefix) noexcept {
+    return s.size() >= prefix.size() && s.substr(0, prefix.size()) == prefix;
+}
+
+struct Mat4 {
+    float m[16]{
+        1, 0, 0, 0,
+        0, 1, 0, 0,
+        0, 0, 1, 0,
+        0, 0, 0, 1
+    };
+};
+
+Mat4 mat4_mul(const Mat4& a, const Mat4& b) noexcept {
+    Mat4 out{};
+    for (int c = 0; c < 4; ++c) {
+        const float b0 = b.m[c * 4 + 0];
+        const float b1 = b.m[c * 4 + 1];
+        const float b2 = b.m[c * 4 + 2];
+        const float b3 = b.m[c * 4 + 3];
+        out.m[c * 4 + 0] = a.m[0] * b0 + a.m[4] * b1 + a.m[8] * b2 + a.m[12] * b3;
+        out.m[c * 4 + 1] = a.m[1] * b0 + a.m[5] * b1 + a.m[9] * b2 + a.m[13] * b3;
+        out.m[c * 4 + 2] = a.m[2] * b0 + a.m[6] * b1 + a.m[10] * b2 + a.m[14] * b3;
+        out.m[c * 4 + 3] = a.m[3] * b0 + a.m[7] * b1 + a.m[11] * b2 + a.m[15] * b3;
+    }
+    return out;
+}
+
+Mat4 mat4_from_trs(const float t[3], const float q[4], const float s[3]) noexcept {
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    const float xx = x * x, yy = y * y, zz = z * z;
+    const float xy = x * y, xz = x * z, yz = y * z;
+    const float wx = w * x, wy = w * y, wz = w * z;
+    Mat4 out{};
+    out.m[0]  = (1.0f - 2.0f * (yy + zz)) * s[0];
+    out.m[1]  = 2.0f * (xy + wz) * s[0];
+    out.m[2]  = 2.0f * (xz - wy) * s[0];
+    out.m[3]  = 0.0f;
+    out.m[4]  = 2.0f * (xy - wz) * s[1];
+    out.m[5]  = (1.0f - 2.0f * (xx + zz)) * s[1];
+    out.m[6]  = 2.0f * (yz + wx) * s[1];
+    out.m[7]  = 0.0f;
+    out.m[8]  = 2.0f * (xz + wy) * s[2];
+    out.m[9]  = 2.0f * (yz - wx) * s[2];
+    out.m[10] = (1.0f - 2.0f * (xx + yy)) * s[2];
+    out.m[11] = 0.0f;
+    out.m[12] = t[0];
+    out.m[13] = t[1];
+    out.m[14] = t[2];
+    out.m[15] = 1.0f;
+    return out;
+}
+
+void quat_slerp(const float a[4], const float b[4], float u, float out[4]) noexcept {
+    float bx = b[0], by = b[1], bz = b[2], bw = b[3];
+    float dot = a[0] * bx + a[1] * by + a[2] * bz + a[3] * bw;
+    if (dot < 0.0f) {
+        dot = -dot;
+        bx = -bx; by = -by; bz = -bz; bw = -bw;
+    }
+    float s0 = 1.0f - u;
+    float s1 = u;
+    if (1.0f - dot > 1e-4f) {
+        const float om = std::acos(std::clamp(dot, -1.0f, 1.0f));
+        const float inv = 1.0f / std::sin(om);
+        s0 = std::sin((1.0f - u) * om) * inv;
+        s1 = std::sin(u * om) * inv;
+    }
+    const float rx = s0 * a[0] + s1 * bx;
+    const float ry = s0 * a[1] + s1 * by;
+    const float rz = s0 * a[2] + s1 * bz;
+    const float rw = s0 * a[3] + s1 * bw;
+    const float len = std::sqrt(rx * rx + ry * ry + rz * rz + rw * rw);
+    const float inv_l = len > 1e-6f ? (1.0f / len) : 1.0f;
+    out[0] = rx * inv_l;
+    out[1] = ry * inv_l;
+    out[2] = rz * inv_l;
+    out[3] = rw * inv_l;
+}
+
+uint8_t extract_team_slot(const cgltf_data* data, const cgltf_material* mat) {
+    if (mat == nullptr) return 0u;
+    if (mat->extras.data != nullptr) {
+        const std::string_view ex(mat->extras.data);
+        const size_t kpos = ex.find("\"team_slot\"");
+        if (kpos != std::string_view::npos) {
+            size_t p = ex.find(':', kpos + 11u);
+            if (p != std::string_view::npos) {
+                ++p;
+                while (p < ex.size() && (ex[p] == ' ' || ex[p] == '\t')) ++p;
+                if (p < ex.size() && ex[p] >= '0' && ex[p] <= '2') {
+                    return static_cast<uint8_t>(ex[p] - '0');
+                }
+            }
+        }
+    } else if (data != nullptr && mat->extras.start_offset < mat->extras.end_offset) {
+        size_t sz = mat->extras.end_offset - mat->extras.start_offset;
+        std::string buf(sz + 1u, '\0');
+        if (cgltf_copy_extras_json(data, &mat->extras, buf.data(), &sz) == cgltf_result_success) {
+            const std::string_view ex(buf.data(), sz);
+            const size_t kpos = ex.find("\"team_slot\"");
+            if (kpos != std::string_view::npos) {
+                size_t p = ex.find(':', kpos + 11u);
+                if (p != std::string_view::npos) {
+                    ++p;
+                    while (p < ex.size() && (ex[p] == ' ' || ex[p] == '\t')) ++p;
+                    if (p < ex.size() && ex[p] >= '0' && ex[p] <= '2') {
+                        return static_cast<uint8_t>(ex[p] - '0');
+                    }
+                }
+            }
+        }
+    }
+    if (mat->name != nullptr) {
+        if (std::strcmp(mat->name, "chitin_team") == 0) return 1u;
+        if (std::strcmp(mat->name, "chitin_dark") == 0) return 2u;
+    }
+    return 0u;
+}
+
+float classify_mat_kind(std::string_view n, float metallic, float roughness, bool has_normal_tex) noexcept {
+    if (starts_with(n, "item_egg_") || n == "item_cola_spill" || n == "item_milk_spill" ||
+        n == "item_nectar_gold" || starts_with(n, "item_jello") || n == "item_pizza_sauce" ||
+        n == "item_water_puddle") {
+        return 6.0f;
+    }
+    if (n == "item_stone_granite" || n == "item_stone_quartz") return 5.0f;
+    if (starts_with(n, "eye_") || starts_with(n, "glass_") || starts_with(n, "item_tomato") ||
+        starts_with(n, "item_candy") || n == "item_mustard" || n == "item_pickle" ||
+        starts_with(n, "item_skit_") || n == "item_bowl_yellow" ||
+        (metallic < 0.35f && roughness < 0.24f && !has_normal_tex)) {
+        return 1.0f;
+    }
+    if (starts_with(n, "chitin_")) return 2.0f;
+    if (starts_with(n, "item_leaf") || starts_with(n, "item_grass") || starts_with(n, "item_petal") ||
+        n == "item_lettuce" || n == "item_stem_green" || n == "item_onion") {
+        return 3.0f;
+    }
+    if (starts_with(n, "item_bun") || starts_with(n, "item_chicken") || starts_with(n, "item_corndog") ||
+        starts_with(n, "item_beef") || starts_with(n, "item_hotdog") || starts_with(n, "item_mush") ||
+        starts_with(n, "item_bear") || starts_with(n, "item_flag") || starts_with(n, "cloth_") ||
+        starts_with(n, "fur_") || n == "item_banana_slice" || n == "item_groucho_nose" ||
+        n == "item_tongue_pink" || n == "item_cotton_fluff" || n == "item_cheese" ||
+        n == "item_doll_skin" || n == "item_frog_green" || starts_with(n, "item_wax_") ||
+        starts_with(n, "item_twinkie") || starts_with(n, "item_cracker") || n == "item_cream_white" ||
+        n == "item_pb_swirl" || n == "item_steak_paste" || n == "item_fish_green" ||
+        n == "item_potted_fill" || n == "item_pizza_dough" || n == "item_chocolate" ||
+        n == "item_pretzel_crust" || starts_with(n, "item_pez_")) {
+        return 4.0f;
+    }
+    return 0.0f;
+}
+
+void write_pose_row(std::vector<float>& dst, uint32_t row, uint32_t node_count, const std::vector<Mat4>& world_mats) {
+    const size_t row_floats = static_cast<size_t>(node_count) * 3u * 4u;
+    float* p = dst.data() + static_cast<size_t>(row) * row_floats;
+    for (uint32_t ni = 0; ni < node_count; ++ni) {
+        const float* m = world_mats[ni].m;
+        float* n = p + static_cast<size_t>(ni) * 12u;
+        // Row 0 of affine 4x3 matrix (column-major source m[col*4 + row])
+        n[0]  = m[0]; n[1]  = m[4]; n[2]  = m[8];  n[3]  = m[12];
+        // Row 1
+        n[4]  = m[1]; n[5]  = m[5]; n[6]  = m[9];  n[7]  = m[13];
+        // Row 2
+        n[8]  = m[2]; n[9]  = m[6]; n[10] = m[10]; n[11] = m[14];
+    }
+}
+
+struct NodeRest {
+    int32_t parent{-1};
+    bool has_matrix{false};
+    Mat4 matrix{};
+    float t[3]{0.0f, 0.0f, 0.0f};
+    float r[4]{0.0f, 0.0f, 0.0f, 1.0f};
+    float s[3]{1.0f, 1.0f, 1.0f};
+};
+
+struct ChannelSample {
+    uint32_t node_idx{0};
+    cgltf_animation_path_type path{cgltf_animation_path_type_invalid};
+    cgltf_interpolation_type interp{cgltf_interpolation_type_linear};
+    std::vector<float> times;
+    std::vector<float> values;  // flattened 3 or 4 floats per keyframe (x3 if cubic)
+};
+
+void sample_channel_at(const ChannelSample& ch, float t, float out[4]) noexcept {
+    const size_t n = ch.times.size();
+    if (n == 0u) return;
+    const size_t dim = (ch.path == cgltf_animation_path_type_rotation) ? 4u : 3u;
+    const bool cubic = (ch.interp == cgltf_interpolation_type_cubic_spline);
+    auto read_key = [&](size_t idx, float dst[4]) {
+        const size_t off = (cubic ? (idx * 3u + 1u) : idx) * dim;
+        for (size_t k = 0; k < dim; ++k) dst[k] = ch.values[off + k];
+    };
+    if (n == 1u || t <= ch.times[0]) {
+        read_key(0u, out);
+        return;
+    }
+    if (t >= ch.times[n - 1u]) {
+        read_key(n - 1u, out);
+        return;
+    }
+    auto it = std::upper_bound(ch.times.begin(), ch.times.end(), t);
+    const size_t idx = (it == ch.times.begin()) ? 0u : static_cast<size_t>((it - ch.times.begin()) - 1);
+    if (ch.interp == cgltf_interpolation_type_step || idx + 1u >= n) {
+        read_key(idx, out);
+        return;
+    }
+    const float span = ch.times[idx + 1u] - ch.times[idx];
+    const float u = span > 1e-6f ? std::clamp((t - ch.times[idx]) / span, 0.0f, 1.0f) : 0.0f;
+    float v0[4] = {}, v1[4] = {};
+    read_key(idx, v0);
+    read_key(idx + 1u, v1);
+    if (dim == 4u) {
+        quat_slerp(v0, v1, u, out);
+    } else {
+        for (size_t k = 0; k < 3u; ++k) out[k] = v0[k] + (v1[k] - v0[k]) * u;
+    }
+}
+
+void compute_fallback_normals(std::vector<RigidVertex>& verts, const std::vector<uint32_t>& indices, size_t v_base, size_t i_base) {
+    std::vector<float> acc((verts.size() - v_base) * 3u, 0.0f);
+    for (size_t i = i_base; i + 2u < indices.size(); i += 3u) {
+        const uint32_t i0 = indices[i + 0u];
+        const uint32_t i1 = indices[i + 1u];
+        const uint32_t i2 = indices[i + 2u];
+        const RigidVertex& a = verts[i0];
+        const RigidVertex& b = verts[i1];
+        const RigidVertex& c = verts[i2];
+        const float ux = b.px - a.px, uy = b.py - a.py, uz = b.pz - a.pz;
+        const float vx = c.px - a.px, vy = c.py - a.py, vz = c.pz - a.pz;
+        const float nx = uy * vz - uz * vy;
+        const float ny = uz * vx - ux * vz;
+        const float nz = ux * vy - uy * vx;
+        const uint32_t ids[3] = {i0, i1, i2};
+        for (uint32_t id : ids) {
+            const size_t k = (static_cast<size_t>(id) - v_base) * 3u;
+            acc[k + 0u] += nx;
+            acc[k + 1u] += ny;
+            acc[k + 2u] += nz;
+        }
+    }
+    for (size_t v = v_base; v < verts.size(); ++v) {
+        const size_t k = (v - v_base) * 3u;
+        const float len = std::sqrt(acc[k] * acc[k] + acc[k + 1u] * acc[k + 1u] + acc[k + 2u] * acc[k + 2u]);
+        if (len > 1e-6f) {
+            verts[v].nx = acc[k] / len;
+            verts[v].ny = acc[k + 1u] / len;
+            verts[v].nz = acc[k + 2u] / len;
+        } else {
+            verts[v].nx = 0.0f;
+            verts[v].ny = 1.0f;
+            verts[v].nz = 0.0f;
+        }
+    }
+}
+
+uint8_t float_to_u8(float v) noexcept {
+    const float c = std::clamp(v, 0.0f, 1.0f);
+    return static_cast<uint8_t>(std::lround(c * 255.0f));
+}
+
+}  // namespace
+
+const BakedClip* BakedGltfCpu::find_clip(std::string_view lower_name) const noexcept {
+    for (const BakedClip& c : clips) {
+        if (c.key_lower == lower_name) return &c;
+    }
+    return nullptr;
+}
+
+bool bake_glb_cpu(const uint8_t* glb_bytes,
+                  size_t glb_size,
+                  bool strip_root_xz,
+                  BakedGltfCpu& out,
+                  std::string* error_out,
+                  float sample_fps) {
+    out = BakedGltfCpu{};
+    if (glb_bytes == nullptr || glb_size < 20u) {
+        if (error_out != nullptr) *error_out = "GLB buffer too small";
+        return false;
+    }
+
+    cgltf_options opts{};
+    cgltf_data* data = nullptr;
+    const cgltf_result pr = cgltf_parse(&opts, glb_bytes, glb_size, &data);
+    if (pr != cgltf_result_success || data == nullptr) {
+        if (error_out != nullptr) *error_out = "cgltf_parse failed";
+        return false;
+    }
+    struct DataGuard {
+        cgltf_data* ptr;
+        ~DataGuard() { if (ptr != nullptr) cgltf_free(ptr); }
+    } guard{data};
+
+    if (cgltf_load_buffers(&opts, data, nullptr) != cgltf_result_success) {
+        if (error_out != nullptr) *error_out = "cgltf_load_buffers failed";
+        return false;
+    }
+    if (cgltf_validate(data) != cgltf_result_success) {
+        if (error_out != nullptr) *error_out = "cgltf_validate failed";
+        return false;
+    }
+
+    const uint32_t node_count = static_cast<uint32_t>(std::min<size_t>(data->nodes_count, kMaxNodesPerAsset));
+    if (node_count == 0u) {
+        if (error_out != nullptr) *error_out = "GLB has zero nodes";
+        return false;
+    }
+    out.node_count = node_count;
+
+    // 1. Extract node hierarchy and topological evaluation order (parents before children).
+    std::vector<NodeRest> rest(node_count);
+    int32_t root_bone_idx = -1;
+    for (uint32_t i = 0; i < node_count; ++i) {
+        const cgltf_node& cn = data->nodes[i];
+        if (cn.parent != nullptr) {
+            const ptrdiff_t pid = cn.parent - data->nodes;
+            if (pid >= 0 && static_cast<uint32_t>(pid) < node_count) {
+                rest[i].parent = static_cast<int32_t>(pid);
+            }
+        }
+        if (cn.has_matrix) {
+            rest[i].has_matrix = true;
+            std::memcpy(rest[i].matrix.m, cn.matrix, sizeof(float) * 16u);
+        } else {
+            if (cn.has_translation) std::memcpy(rest[i].t, cn.translation, sizeof(float) * 3u);
+            if (cn.has_rotation) std::memcpy(rest[i].r, cn.rotation, sizeof(float) * 4u);
+            if (cn.has_scale) std::memcpy(rest[i].s, cn.scale, sizeof(float) * 3u);
+        }
+        if (cn.name != nullptr && std::strcmp(cn.name, "root") == 0) {
+            root_bone_idx = static_cast<int32_t>(i);
+        }
+    }
+    if (root_bone_idx < 0) {
+        if (data->scenes_count > 0 && data->scenes[0].nodes_count > 0 && data->scenes[0].nodes[0] != nullptr) {
+            const ptrdiff_t rid = data->scenes[0].nodes[0] - data->nodes;
+            if (rid >= 0 && static_cast<uint32_t>(rid) < node_count) root_bone_idx = static_cast<int32_t>(rid);
+        }
+        if (root_bone_idx < 0) root_bone_idx = 0;
+    }
+
+    std::vector<uint32_t> node_order;
+    node_order.reserve(node_count);
+    std::vector<uint8_t> visited(node_count, 0u);
+    auto visit_node = [&](auto&& self, uint32_t ni) -> void {
+        if (ni >= node_count || visited[ni] != 0u) return;
+        if (rest[ni].parent >= 0 && visited[static_cast<uint32_t>(rest[ni].parent)] == 0u) {
+            self(self, static_cast<uint32_t>(rest[ni].parent));
+        }
+        visited[ni] = 1u;
+        node_order.push_back(ni);
+    };
+    for (uint32_t i = 0; i < node_count; ++i) visit_node(visit_node, i);
+
+    std::vector<Mat4> base_world(node_count);
+    for (uint32_t ni : node_order) {
+        const Mat4 local = rest[ni].has_matrix ? rest[ni].matrix : mat4_from_trs(rest[ni].t, rest[ni].r, rest[ni].s);
+        base_world[ni] = (rest[ni].parent >= 0) ? mat4_mul(base_world[static_cast<uint32_t>(rest[ni].parent)], local) : local;
+    }
+
+    // 2. Capture any embedded buffer_view images (standalone GLB fallback).
+    std::vector<int32_t> img_embedded_idx(data->images_count, -1);
+    std::vector<std::string> img_uri(data->images_count);
+    for (size_t i = 0; i < data->images_count; ++i) {
+        const cgltf_image& im = data->images[i];
+        if (im.uri != nullptr && im.uri[0] != '\0') {
+            img_uri[i] = im.uri;
+        } else if (im.buffer_view != nullptr && im.buffer_view->buffer != nullptr && im.buffer_view->buffer->data != nullptr) {
+            const auto* src = static_cast<const uint8_t*>(im.buffer_view->buffer->data) + im.buffer_view->offset;
+            const size_t len = im.buffer_view->size;
+            img_embedded_idx[i] = static_cast<int32_t>(out.embedded_pngs.size());
+            out.embedded_pngs.emplace_back(src, src + len);
+        }
+    }
+
+    // 3. Extract materials into std140 MaterialBlockUbo (up to 16 per GLB).
+    struct MatInfo {
+        uint8_t team_slot{0};
+        bool is_blend{false};
+        bool double_sided{false};
+        std::string base_uri;
+        std::string normal_uri;
+        std::string mr_uri;
+        int32_t emb_base{-1};
+        int32_t emb_normal{-1};
+        int32_t emb_mr{-1};
+    };
+    const uint32_t mat_count = static_cast<uint32_t>(std::min<size_t>(std::max<size_t>(1u, data->materials_count), kMaxMaterialsPerAsset));
+    out.material_count = mat_count;
+    std::vector<MatInfo> mat_infos(mat_count);
+
+    auto resolve_img = [&](const cgltf_texture_view& tv, std::string& uri_out, int32_t& emb_out) {
+        uri_out.clear();
+        emb_out = -1;
+        if (tv.texture == nullptr || tv.texture->image == nullptr) return;
+        const ptrdiff_t idx = tv.texture->image - data->images;
+        if (idx < 0 || static_cast<size_t>(idx) >= data->images_count) return;
+        uri_out = img_uri[static_cast<size_t>(idx)];
+        emb_out = img_embedded_idx[static_cast<size_t>(idx)];
+    };
+
+    if (data->materials_count == 0u) {
+        out.material_ubo.base_color[0][0] = 0.75f;
+        out.material_ubo.base_color[0][1] = 0.78f;
+        out.material_ubo.base_color[0][2] = 0.82f;
+        out.material_ubo.base_color[0][3] = 1.0f;
+        out.material_ubo.pbr[0][0] = 0.05f;
+        out.material_ubo.pbr[0][1] = 0.50f;
+        out.material_ubo.pbr[0][2] = 0.0f;
+        out.material_ubo.pbr[0][3] = 0.0f;
+    } else {
+        for (uint32_t mi = 0; mi < mat_count; ++mi) {
+            const cgltf_material& cm = data->materials[mi];
+            MatInfo& info = mat_infos[mi];
+            const std::string_view mname = cm.name != nullptr ? std::string_view(cm.name) : std::string_view{};
+            if (mname == "item_jello_ruby") out.is_jello = true;
+
+            float bc[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+            float metallic = 0.05f;
+            float roughness = 0.50f;
+            if (cm.has_pbr_metallic_roughness) {
+                std::memcpy(bc, cm.pbr_metallic_roughness.base_color_factor, sizeof(bc));
+                metallic = cm.pbr_metallic_roughness.metallic_factor;
+                roughness = cm.pbr_metallic_roughness.roughness_factor;
+                resolve_img(cm.pbr_metallic_roughness.base_color_texture, info.base_uri, info.emb_base);
+                resolve_img(cm.pbr_metallic_roughness.metallic_roughness_texture, info.mr_uri, info.emb_mr);
+            }
+            resolve_img(cm.normal_texture, info.normal_uri, info.emb_normal);
+            const bool has_norm = !info.normal_uri.empty() || info.emb_normal >= 0;
+            const float norm_scale = has_norm ? (cm.normal_texture.scale > 0.0f ? cm.normal_texture.scale : 1.0f) : 0.0f;
+
+            info.team_slot = extract_team_slot(data, &cm);
+            info.is_blend = (cm.alpha_mode == cgltf_alpha_mode_blend) || (bc[3] < 0.99f);
+            info.double_sided = (cm.double_sided != 0) || info.is_blend;
+            if (!info.is_blend && (mname == "glass_tinted" || mname == "glass_clear")) {
+                bc[3] = (mname == "glass_tinted") ? 0.30f : 0.22f;
+                info.is_blend = true;
+                info.double_sided = true;
+            }
+            if (info.is_blend) out.has_blend = true;
+
+            std::memcpy(out.material_ubo.base_color[mi], bc, sizeof(bc));
+            out.material_ubo.pbr[mi][0] = metallic;
+            out.material_ubo.pbr[mi][1] = roughness;
+            out.material_ubo.pbr[mi][2] = norm_scale;
+            out.material_ubo.pbr[mi][3] = classify_mat_kind(mname, metallic, roughness, has_norm);
+            out.material_ubo.emissive[mi][0] = cm.emissive_factor[0];
+            out.material_ubo.emissive[mi][1] = cm.emissive_factor[1];
+            out.material_ubo.emissive[mi][2] = cm.emissive_factor[2];
+            out.material_ubo.emissive[mi][3] = has_norm ? 1.0f : 0.0f;
+        }
+    }
+
+    // 4. Collect primitives grouped by texture + render-state key (opaque before blend).
+    using BatchKey = std::tuple<bool, bool, std::string, std::string, std::string, int32_t, int32_t, int32_t>;
+    struct PrimRef {
+        uint32_t node_idx;
+        uint32_t mat_idx;
+        const cgltf_primitive* prim;
+    };
+    std::map<BatchKey, std::vector<PrimRef>> grouped;
+
+    for (uint32_t ni = 0; ni < node_count; ++ni) {
+        const cgltf_node& cn = data->nodes[ni];
+        if (cn.mesh == nullptr) continue;
+        for (size_t pi = 0; pi < cn.mesh->primitives_count; ++pi) {
+            const cgltf_primitive& prm = cn.mesh->primitives[pi];
+            if (prm.type != cgltf_primitive_type_triangles) continue;
+            uint32_t mi = 0u;
+            if (prm.material != nullptr && data->materials_count > 0u) {
+                const ptrdiff_t diff = prm.material - data->materials;
+                if (diff >= 0 && static_cast<uint32_t>(diff) < mat_count) mi = static_cast<uint32_t>(diff);
+            }
+            const MatInfo& minfo = mat_infos[mi];
+            BatchKey key{minfo.is_blend, minfo.double_sided, minfo.base_uri, minfo.normal_uri, minfo.mr_uri,
+                         minfo.emb_base, minfo.emb_normal, minfo.emb_mr};
+            grouped[key].push_back(PrimRef{ni, mi, &prm});
+        }
+    }
+
+    float bmin[3] = {std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+    float bmax[3] = {-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max()};
+    bool has_bounds = false;
+
+    for (const auto& kv : grouped) {
+        BakedBatch batch{};
+        batch.is_blend = std::get<0>(kv.first);
+        batch.double_sided = std::get<1>(kv.first);
+        batch.base_tex_uri = std::get<2>(kv.first);
+        batch.normal_tex_uri = std::get<3>(kv.first);
+        batch.mr_tex_uri = std::get<4>(kv.first);
+        batch.embedded_base_idx = std::get<5>(kv.first);
+        batch.embedded_normal_idx = std::get<6>(kv.first);
+        batch.embedded_mr_idx = std::get<7>(kv.first);
+        batch.first_index = static_cast<uint32_t>(out.indices.size());
+
+        for (const PrimRef& ref : kv.second) {
+            const cgltf_accessor* acc_pos = nullptr;
+            const cgltf_accessor* acc_nrm = nullptr;
+            const cgltf_accessor* acc_uv = nullptr;
+            const cgltf_accessor* acc_col = nullptr;
+            for (size_t ai = 0; ai < ref.prim->attributes_count; ++ai) {
+                const cgltf_attribute& at = ref.prim->attributes[ai];
+                if (at.type == cgltf_attribute_type_position) acc_pos = at.data;
+                else if (at.type == cgltf_attribute_type_normal) acc_nrm = at.data;
+                else if (at.type == cgltf_attribute_type_texcoord && at.index == 0) acc_uv = at.data;
+                else if (at.type == cgltf_attribute_type_color && at.index == 0) acc_col = at.data;
+            }
+            if (acc_pos == nullptr || acc_pos->count == 0u) continue;
+
+            const size_t v_base = out.vertices.size();
+            const size_t i_base = out.indices.size();
+            const size_t v_count = acc_pos->count;
+            out.vertices.resize(v_base + v_count);
+
+            const Mat4& wm = base_world[ref.node_idx];
+            // Skip tiny collapsed effect nodes (scale ~0.0001 at rest) when computing visible body bounds.
+            const float sx_len = std::sqrt(wm.m[0] * wm.m[0] + wm.m[1] * wm.m[1] + wm.m[2] * wm.m[2]);
+            const bool include_in_bounds = sx_len > 0.01f;
+
+            const uint8_t team_slot = mat_infos[ref.mat_idx].team_slot;
+            const uint8_t flags = (acc_uv != nullptr) ? 1u : 0u;
+            for (size_t v = 0; v < v_count; ++v) {
+                RigidVertex rv{};
+                float p3[3] = {0.0f, 0.0f, 0.0f};
+                cgltf_accessor_read_float(acc_pos, v, p3, 3u);
+                rv.px = p3[0]; rv.py = p3[1]; rv.pz = p3[2];
+
+                if (acc_nrm != nullptr) {
+                    float n3[3] = {0.0f, 1.0f, 0.0f};
+                    cgltf_accessor_read_float(acc_nrm, v, n3, 3u);
+                    rv.nx = n3[0]; rv.ny = n3[1]; rv.nz = n3[2];
+                }
+                if (acc_uv != nullptr) {
+                    float uv2[2] = {0.0f, 0.0f};
+                    cgltf_accessor_read_float(acc_uv, v, uv2, 2u);
+                    rv.u = uv2[0]; rv.v = uv2[1];
+                }
+                if (acc_col != nullptr) {
+                    float c4[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+                    cgltf_accessor_read_float(acc_col, v, c4, 4u);
+                    rv.cr = float_to_u8(c4[0]);
+                    rv.cg = float_to_u8(c4[1]);
+                    rv.cb = float_to_u8(c4[2]);
+                    rv.ca = float_to_u8(c4[3]);
+                }
+                rv.node_idx = static_cast<uint8_t>(ref.node_idx);
+                rv.team_slot = team_slot;
+                rv.mat_idx = static_cast<uint8_t>(ref.mat_idx);
+                rv.flags = flags;
+                out.vertices[v_base + v] = rv;
+
+                if (include_in_bounds) {
+                    const float wx = wm.m[0] * p3[0] + wm.m[4] * p3[1] + wm.m[8] * p3[2] + wm.m[12];
+                    const float wy = wm.m[1] * p3[0] + wm.m[5] * p3[1] + wm.m[9] * p3[2] + wm.m[13];
+                    const float wz = wm.m[2] * p3[0] + wm.m[6] * p3[1] + wm.m[10] * p3[2] + wm.m[14];
+                    bmin[0] = std::min(bmin[0], wx); bmax[0] = std::max(bmax[0], wx);
+                    bmin[1] = std::min(bmin[1], wy); bmax[1] = std::max(bmax[1], wy);
+                    bmin[2] = std::min(bmin[2], wz); bmax[2] = std::max(bmax[2], wz);
+                    has_bounds = true;
+                }
+            }
+
+            if (ref.prim->indices != nullptr) {
+                const size_t ic = ref.prim->indices->count;
+                out.indices.reserve(out.indices.size() + ic);
+                for (size_t k = 0; k < ic; ++k) {
+                    const cgltf_size idx = cgltf_accessor_read_index(ref.prim->indices, k);
+                    if (idx < v_count) out.indices.push_back(static_cast<uint32_t>(v_base + idx));
+                }
+            } else {
+                out.indices.reserve(out.indices.size() + v_count);
+                for (size_t k = 0; k < v_count; ++k) {
+                    out.indices.push_back(static_cast<uint32_t>(v_base + k));
+                }
+            }
+
+            if (acc_nrm == nullptr) {
+                compute_fallback_normals(out.vertices, out.indices, v_base, i_base);
+            }
+        }
+
+        batch.index_count = static_cast<uint32_t>(out.indices.size()) - batch.first_index;
+        if (batch.index_count > 0u) out.batches.push_back(std::move(batch));
+    }
+
+    if (out.vertices.empty() || out.indices.empty()) {
+        if (error_out != nullptr) *error_out = "GLB produced zero renderable triangles";
+        return false;
+    }
+
+    if (has_bounds) {
+        for (int k = 0; k < 3; ++k) {
+            out.bbox_min[static_cast<size_t>(k)] = bmin[k];
+            out.bbox_max[static_cast<size_t>(k)] = bmax[k];
+            out.size[static_cast<size_t>(k)] = std::max(0.001f, bmax[k] - bmin[k]);
+        }
+    }
+
+    // 5. Pre-extract animation clips and bake row 0 (rest pose) + all clips into RGBA32F pose texture.
+    const float fps = std::clamp(sample_fps, 10.0f, 60.0f);
+    struct PreparedClip {
+        BakedClip meta;
+        std::vector<ChannelSample> channels;
+    };
+    std::vector<PreparedClip> prepared;
+    prepared.reserve(data->animations_count);
+    uint32_t total_rows = 1u;  // Row 0 = rest pose
+
+    for (size_t ai = 0; ai < data->animations_count; ++ai) {
+        const cgltf_animation& anim = data->animations[ai];
+        PreparedClip pc{};
+        pc.meta.name = (anim.name != nullptr && anim.name[0] != '\0') ? anim.name : ("clip_" + std::to_string(ai));
+        pc.meta.key_lower = lower_ascii(pc.meta.name);
+        pc.meta.sample_fps = fps;
+
+        float max_t = 0.0f;
+        for (size_t ci = 0; ci < anim.channels_count; ++ci) {
+            const cgltf_animation_channel& ch = anim.channels[ci];
+            if (ch.target_node == nullptr || ch.sampler == nullptr ||
+                ch.sampler->input == nullptr || ch.sampler->output == nullptr) {
+                continue;
+            }
+            if (ch.target_path != cgltf_animation_path_type_translation &&
+                ch.target_path != cgltf_animation_path_type_rotation &&
+                ch.target_path != cgltf_animation_path_type_scale) {
+                continue;
+            }
+            const ptrdiff_t nid = ch.target_node - data->nodes;
+            if (nid < 0 || static_cast<uint32_t>(nid) >= node_count) continue;
+
+            const size_t key_count = ch.sampler->input->count;
+            if (key_count == 0u) continue;
+            ChannelSample cs{};
+            cs.node_idx = static_cast<uint32_t>(nid);
+            cs.path = ch.target_path;
+            cs.interp = ch.sampler->interpolation;
+            cs.times.resize(key_count);
+            for (size_t k = 0; k < key_count; ++k) {
+                cgltf_accessor_read_float(ch.sampler->input, k, &cs.times[k], 1u);
+            }
+            max_t = std::max(max_t, cs.times.back());
+
+            const size_t dim = (cs.path == cgltf_animation_path_type_rotation) ? 4u : 3u;
+            const size_t out_count = ch.sampler->output->count;
+            cs.values.resize(out_count * dim, 0.0f);
+            for (size_t k = 0; k < out_count; ++k) {
+                cgltf_accessor_read_float(ch.sampler->output, k, cs.values.data() + k * dim, dim);
+            }
+            pc.channels.push_back(std::move(cs));
+        }
+
+        if (pc.channels.empty()) continue;
+        pc.meta.duration = max_t;
+        const uint32_t frames = (max_t <= 1e-4f)
+            ? 2u
+            : static_cast<uint32_t>(std::clamp<int>(static_cast<int>(std::ceil(max_t * fps)) + 1, 2, 128));
+        pc.meta.start_row = total_rows;
+        pc.meta.frame_count = frames;
+        total_rows += frames;
+        prepared.push_back(std::move(pc));
+    }
+
+    out.pose_rows = total_rows;
+    out.pose_rgba32f.resize(static_cast<size_t>(node_count) * 3u * static_cast<size_t>(total_rows) * 4u, 0.0f);
+    write_pose_row(out.pose_rgba32f, 0u, node_count, base_world);
+
+    struct NodeTrs {
+        float t[3];
+        float r[4];
+        float s[3];
+        bool overridden;
+    };
+    std::vector<NodeTrs> frame_trs(node_count);
+    std::vector<Mat4> frame_world(node_count);
+
+    for (const PreparedClip& pc : prepared) {
+        out.clips.push_back(pc.meta);
+        const uint32_t frames = pc.meta.frame_count;
+        for (uint32_t fi = 0; fi < frames; ++fi) {
+            const float u = (frames > 1u) ? (static_cast<float>(fi) / static_cast<float>(frames - 1u)) : 0.0f;
+            const float sample_t = u * pc.meta.duration;
+
+            for (uint32_t ni = 0; ni < node_count; ++ni) {
+                std::memcpy(frame_trs[ni].t, rest[ni].t, sizeof(float) * 3u);
+                std::memcpy(frame_trs[ni].r, rest[ni].r, sizeof(float) * 4u);
+                std::memcpy(frame_trs[ni].s, rest[ni].s, sizeof(float) * 3u);
+                frame_trs[ni].overridden = false;
+            }
+            for (const ChannelSample& cs : pc.channels) {
+                float val[4] = {};
+                sample_channel_at(cs, sample_t, val);
+                NodeTrs& nt = frame_trs[cs.node_idx];
+                nt.overridden = true;
+                if (cs.path == cgltf_animation_path_type_translation) {
+                    nt.t[0] = val[0];
+                    nt.t[1] = val[1];
+                    nt.t[2] = val[2];
+                } else if (cs.path == cgltf_animation_path_type_rotation) {
+                    nt.r[0] = val[0];
+                    nt.r[1] = val[1];
+                    nt.r[2] = val[2];
+                    nt.r[3] = val[3];
+                } else if (cs.path == cgltf_animation_path_type_scale) {
+                    nt.s[0] = val[0];
+                    nt.s[1] = val[1];
+                    nt.s[2] = val[2];
+                }
+            }
+            if (strip_root_xz && root_bone_idx >= 0) {
+                // Preserve vertical Y jump/bounce and tumble rotation, strip horizontal XZ drift.
+                NodeTrs& rt = frame_trs[static_cast<uint32_t>(root_bone_idx)];
+                rt.t[0] = rest[static_cast<uint32_t>(root_bone_idx)].t[0];
+                rt.t[2] = rest[static_cast<uint32_t>(root_bone_idx)].t[2];
+            }
+            for (uint32_t ni : node_order) {
+                const Mat4 local = (!frame_trs[ni].overridden && rest[ni].has_matrix)
+                    ? rest[ni].matrix
+                    : mat4_from_trs(frame_trs[ni].t, frame_trs[ni].r, frame_trs[ni].s);
+                frame_world[ni] = (rest[ni].parent >= 0)
+                    ? mat4_mul(frame_world[static_cast<uint32_t>(rest[ni].parent)], local)
+                    : local;
+            }
+            write_pose_row(out.pose_rgba32f, pc.meta.start_row + fi, node_count, frame_world);
+        }
+    }
+
+    return true;
+}
+
+}  // namespace ants::app::render3d
