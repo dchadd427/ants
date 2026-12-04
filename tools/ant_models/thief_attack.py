@@ -29,10 +29,12 @@ if np is not None:
             MeshPart,
             SceneBuilder,
             catmull_rom_spline,
+            get_lod,
             quat_from_axis_angle,
             quat_from_euler_xyz,
             quat_mul,
             recompute_smooth_normals,
+            rounded_box,
         )
     except ImportError:
         from base_ant import sync_leg_flex_to_clip  # type: ignore
@@ -41,10 +43,12 @@ if np is not None:
             MeshPart,
             SceneBuilder,
             catmull_rom_spline,
+            get_lod,
             quat_from_axis_angle,
             quat_from_euler_xyz,
             quat_mul,
             recompute_smooth_normals,
+            rounded_box,
         )
 
 _HIDE_SCALE = (1e-4, 1e-4, 1e-4)
@@ -67,7 +71,13 @@ def _cloth_whip_ribbon(
     pleat_amp: float = 0.22,
 ) -> MeshPart:
     """Build a closed, outward-verified wide flat-folded pleated golden bandana cloth (`gear_gold`)."""
-    pts = catmull_rom_spline([np.asarray(p, dtype=np.float64) for p in control_pts], samples_per_seg=6, closed=False)
+    lod = get_lod()
+    if lod == "lod1":
+        arr = np.asarray(control_pts, dtype=np.float64)
+        lo, hi = arr.min(axis=0), arr.max(axis=0)
+        sz = np.maximum(0.04, hi - lo)
+        return rounded_box(float(sz[0]), float(sz[1]), float(sz[2]), bevel=0.0, name=name, material="gear_gold").translate(*(0.5 * (lo + hi)))
+    pts = catmull_rom_spline([np.asarray(p, dtype=np.float64) for p in control_pts], samples_per_seg=(6 if lod == "showcase" else 1), closed=False)
     n = len(pts)
     u = np.linspace(0.0, 1.0, n)
     w_arr = np.interp(u, np.linspace(0.0, 1.0, len(half_widths)), half_widths)
@@ -76,7 +86,7 @@ def _cloth_whip_ribbon(
     tangents = np.array([_norm(pts[min(i + 1, n - 1)] - pts[max(i - 1, 0)]) for i in range(n)])
 
     # Wide flat cloth cross-section with crisp longitudinal folded cloth pleats + hemmed borders.
-    segs = 16
+    segs = 16 if lod == "showcase" else 4
     angs = np.linspace(0.0, 2.0 * math.pi, segs, endpoint=False)
     cu = np.sign(np.cos(angs)) * (np.abs(np.cos(angs)) ** 0.56)
     pleat = pleat_amp * np.cos(3.0 * angs) * np.sin(angs)
@@ -106,7 +116,7 @@ def _cloth_whip_ribbon(
         + (w_arr[-1] * math.cos(0.25 * math.pi) * cu)[:, None] * frames_w[-1][None, :]
         + (t_arr[-1] * math.cos(0.25 * math.pi) * su)[:, None] * frames_o[-1][None, :]
     ]
-    all_rings = start_cap + rings + end_cap
+    all_rings = rings if lod != "showcase" else (start_cap + rings + end_cap)
     apex0 = pts[0] - t_arr[0] * tangents[0]
     apex1 = pts[-1] + 1.2 * t_arr[-1] * tangents[-1]
     positions = np.vstack([apex0[None, :]] + all_rings + [apex1[None, :]]).astype(np.float32)
@@ -131,6 +141,8 @@ def _cloth_whip_ribbon(
 
 def _add_twin_knot_tails(tip: Sequence[float], fwd: Sequence[float], spread: Sequence[float], lift: Sequence[float], prefix: str) -> List[MeshPart]:
     """Build asymmetric pleated golden bandana knot-tails trailing off the swinging slap tip."""
+    if get_lod() != "showcase":
+        return []
     p0 = np.asarray(tip, dtype=np.float64)
     f = _norm(np.asarray(fwd, dtype=np.float64))
     s = _norm(np.asarray(spread, dtype=np.float64))

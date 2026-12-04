@@ -24,6 +24,7 @@ if np is not None:
             curved_tube,
             cylinder,
             ellipsoid,
+            get_lod,
             lathe,
             recompute_smooth_normals,
             rounded_box,
@@ -42,6 +43,7 @@ if np is not None:
             curved_tube,
             cylinder,
             ellipsoid,
+            get_lod,
             lathe,
             recompute_smooth_normals,
             rounded_box,
@@ -120,6 +122,9 @@ def extrude_star_piped_ribbon(
     Uses a world-up parallel frame so the ribbon stays flat and upright (zero hose twist!) with 5 crisp
     parallel upper ridges separated by deep dark V-grooves matching 1998 Steak Whiz & cracker Cheese Whiz!
     """
+    if get_lod() == "item_game":
+        samples_per_seg = min(samples_per_seg, 3)
+        radial_segs = min(radial_segs, 18)
     centers, rads = _catmull_rom_samples(pts, radii, samples_per_seg=samples_per_seg)
     n_c = len(centers)
     up_w = np.array([0.0, 1.0, 0.0], dtype=np.float64)
@@ -841,7 +846,7 @@ def _egg_yolk(name: str, cx: float, cz: float, r_xz: float, h_y: float, y_base: 
 
 def _egg_white_sheet(name: str, stage: int) -> MeshPart:
     """Two distinct fused pan-fried sunny-side-up egg whites with center fusion seam, pillowy albumen & crispy skillet rim!"""
-    n_rings, n_ang = 26, 96
+    n_rings, n_ang = (8, 36) if get_lod() == "item_game" else (26, 96)
     verts, uvs, cols, tris = [], [], [], []
 
     def _twin_egg_sdf(x: float, z: float) -> float:

@@ -23,7 +23,9 @@ try:
         cylinder,
         ellipsoid,
         ensure_outward_winding,
+        get_lod,
         lathe,
+        lod_profile,
         quat_from_euler_xyz,
         quat_mul,
         recompute_smooth_normals,
@@ -47,7 +49,9 @@ except ImportError:
         cylinder,
         ellipsoid,
         ensure_outward_winding,
+        get_lod,
         lathe,
+        lod_profile,
         quat_from_euler_xyz,
         quat_mul,
         recompute_smooth_normals,
@@ -174,7 +178,7 @@ def _build_scuba_mask(
     eye_nx = (eye_max_x - hx) / max(1e-6, rx_out)
     visor_z_center = max(eye_left[2] + 0.102, eye_max_z + 0.012 + curve_depth * (eye_nx * eye_nx))
 
-    # 1. Bold, chunky deep-rimmed smooth yellow plastic oval scuba housing (zero cloth weave).
+    lod = get_lod()
     frame_prof = [
         (0.00, -0.046),
         (0.86, -0.048),
@@ -185,7 +189,7 @@ def _build_scuba_mask(
         (0.18, +0.032),
         (0.02, +0.022),
         (0.00, +0.006),
-    ]
+    ] if lod == "showcase" else [(0.00, -0.046), (1.00, -0.038), (0.98, +0.028), (0.00, +0.028)]
     frame = _hollow_oval_housing(
         frame_prof,
         rx_in=rx_in,
@@ -199,47 +203,47 @@ def _build_scuba_mask(
     ).translate(hx, mask_y, visor_z_center)
     scene.add("scuba_mask", frame)
 
-    # Crisp dark recessed inner gasket rim right around the glass viewport opening.
-    gasket_prof = [
-        (-0.04, -0.006),
-        (0.10, -0.006),
-        (0.12, +0.014),
-        (-0.02, +0.016),
-        (-0.06, +0.006),
-    ]
-    inner_bezel = _hollow_oval_housing(
-        gasket_prof,
-        rx_in=rx_in,
-        ry_in=ry_in,
-        wall_t=wall_t,
-        oval_exp=oval_exp,
-        curve_depth=curve_depth,
-        radial_segs=52,
-        name="scuba_mask_inner_bezel",
-        material="gear_dark",
-    ).translate(hx, mask_y, visor_z_center)
-    scene.add("scuba_mask", inner_bezel)
+    if lod == "showcase":
+        gasket_prof = [
+            (-0.04, -0.006),
+            (0.10, -0.006),
+            (0.12, +0.014),
+            (-0.02, +0.016),
+            (-0.06, +0.006),
+        ]
+        inner_bezel = _hollow_oval_housing(
+            gasket_prof,
+            rx_in=rx_in,
+            ry_in=ry_in,
+            wall_t=wall_t,
+            oval_exp=oval_exp,
+            curve_depth=curve_depth,
+            radial_segs=52,
+            name="scuba_mask_inner_bezel",
+            material="gear_dark",
+        ).translate(hx, mask_y, visor_z_center)
+        scene.add("scuba_mask", inner_bezel)
 
-    # 2. Hollow molded dark rubber sealing skirt bridging the chunky yellow frame cleanly onto the cranium.
-    skirt_prof = [
-        (0.06, -0.104),
-        (0.58, -0.106),
-        (0.96, -0.082),
-        (1.00, -0.042),
-        (0.12, -0.042),
-    ]
-    skirt_ring = _hollow_oval_housing(
-        skirt_prof,
-        rx_in=rx_in * 0.97,
-        ry_in=ry_in * 0.97,
-        wall_t=wall_t * 0.94,
-        oval_exp=oval_exp,
-        curve_depth=curve_depth,
-        radial_segs=52,
-        name="scuba_mask_skirt",
-        material="gear_dark",
-    ).translate(hx, mask_y, visor_z_center)
-    scene.add("scuba_mask", skirt_ring)
+    if lod != "lod1":
+        skirt_prof = [
+            (0.06, -0.104),
+            (0.58, -0.106),
+            (0.96, -0.082),
+            (1.00, -0.042),
+            (0.12, -0.042),
+        ] if lod == "showcase" else [(0.06, -0.104), (0.96, -0.082), (1.00, -0.042), (0.12, -0.042)]
+        skirt_ring = _hollow_oval_housing(
+            skirt_prof,
+            rx_in=rx_in * 0.97,
+            ry_in=ry_in * 0.97,
+            wall_t=wall_t * 0.94,
+            oval_exp=oval_exp,
+            curve_depth=curve_depth,
+            radial_segs=52,
+            name="scuba_mask_skirt",
+            material="gear_dark",
+        ).translate(hx, mask_y, visor_z_center)
+        scene.add("scuba_mask", skirt_ring)
 
     def _wrap_visor(pos: np.ndarray) -> np.ndarray:
         p = pos.copy()
@@ -261,7 +265,7 @@ def _build_scuba_mask(
     rx_strap = hrx + 0.010
     rz_strap = hrz + 0.010
     strap_pts: List[Tuple[float, float, float]] = []
-    n_arc = 28
+    n_arc = 28 if lod == "showcase" else (8 if lod == "lod0" else 5)
     start_ang = math.radians(52.0)
     end_ang = math.radians(308.0)
     for i in range(n_arc + 1):
@@ -271,40 +275,40 @@ def _build_scuba_mask(
         rear_lift = 0.014 * (0.5 * (1.0 - math.cos(ang)))
         strap_pts.append((sx, mask_y + 0.005 + rear_lift, sz))
 
-    strap = swept_tube(
-        strap_pts,
-        (0.038, 0.015),
-        radial_segs=12,
-        cap_start=True,
-        cap_end=True,
-        closed=False,
-        cap_rings=3,
-        name="scuba_strap",
-        material="gear_dark",
-    )
-    scene.add("scuba_mask", strap)
-
-    # Bold smooth yellow plastic temple strap anchor hinges connecting outer mask wall to rear strap.
-    for side_sign, tag in ((+1.0, "left"), (-1.0, "right")):
-        buckle = (
-            rounded_box(0.038, 0.068, 0.070, bevel=0.012, segs=3, name=f"scuba_buckle_{tag}", material="gear_yellow_plastic")
-            .rotate_xyz(ry=side_sign * 0.30)
-            .translate(hx + side_sign * max(hrx, rx_out - 0.022), mask_y + 0.004, hz + hrz * 0.68)
+    if lod != "lod1":
+        strap = swept_tube(
+            strap_pts,
+            (0.038, 0.015),
+            radial_segs=12,
+            cap_start=True,
+            cap_end=True,
+            closed=False,
+            cap_rings=3,
+            name="scuba_strap",
+            material="gear_dark",
         )
-        scene.add("scuba_mask", buckle)
+        scene.add("scuba_mask", strap)
 
-    # Rear strap pad + brushed-steel adjuster buckle flush on back of cranium.
-    rear_pad = (
-        rounded_box(0.096, 0.080, 0.028, bevel=0.009, segs=3, name="scuba_rear_pad", material="gear_dark")
-        .translate(hx, mask_y + 0.022, hz - rz_strap - 0.004)
-    )
-    scene.add("scuba_mask", rear_pad)
+    if lod == "showcase":
+        for side_sign, tag in ((+1.0, "left"), (-1.0, "right")):
+            buckle = (
+                rounded_box(0.038, 0.068, 0.070, bevel=0.012, segs=3, name=f"scuba_buckle_{tag}", material="gear_yellow_plastic")
+                .rotate_xyz(ry=side_sign * 0.30)
+                .translate(hx + side_sign * max(hrx, rx_out - 0.022), mask_y + 0.004, hz + hrz * 0.68)
+            )
+            scene.add("scuba_mask", buckle)
 
-    rear_clip = (
-        rounded_box(0.048, 0.058, 0.032, bevel=0.007, segs=2, name="scuba_rear_clip", material="gear_steel")
-        .translate(hx, mask_y + 0.022, hz - rz_strap - 0.007)
-    )
-    scene.add("scuba_mask", rear_clip)
+        rear_pad = (
+            rounded_box(0.096, 0.080, 0.028, bevel=0.009, segs=3, name="scuba_rear_pad", material="gear_dark")
+            .translate(hx, mask_y + 0.022, hz - rz_strap - 0.004)
+        )
+        scene.add("scuba_mask", rear_pad)
+
+        rear_clip = (
+            rounded_box(0.048, 0.058, 0.032, bevel=0.007, segs=2, name="scuba_rear_clip", material="gear_steel")
+            .translate(hx, mask_y + 0.022, hz - rz_strap - 0.007)
+        )
+        scene.add("scuba_mask", rear_clip)
 
     return (hx + max(hrx + 0.014, rx_out - 0.004), mask_y + 0.006, visor_z_center - curve_depth - 0.032)
 
@@ -316,104 +320,104 @@ def _build_snorkel(
     clip_anchor: Tuple[float, float, float],
 ) -> Tuple[float, float, float]:
     """Build two-tone tactical banded vertical snorkel on ant's LEFT (+X) side and return its barrel tip."""
+    lod = get_lod()
     hx, hy, hz = head_center
     cx, cy, cz = clip_anchor
     tube_x = cx + 0.028
     tube_z = cz + 0.008
 
-    # Dark rubber mouthpiece seated near the lower-left mandible/cheek of the bigger 1998-style head.
-    mouthpiece = (
-        rounded_box(0.074, 0.040, 0.044, bevel=0.012, segs=3, name="snorkel_mouthpiece", material="gear_dark")
-        .rotate_xyz(ry=-0.35)
-        .translate(hx + 0.076, hy - 0.160, hz + 0.184)
-    )
-    scene.add("snorkel", mouthpiece)
+    if lod != "lod1":
+        mouthpiece = (
+            rounded_box(0.074, 0.040, 0.044, bevel=0.012, segs=3, name="snorkel_mouthpiece", material="gear_dark")
+            .rotate_xyz(ry=-0.35)
+            .translate(hx + 0.076, hy - 0.160, hz + 0.184)
+        )
+        scene.add("snorkel", mouthpiece)
 
-    # Lower dark curved flex-hose sweeping from mouthpiece around left cheek into vertical tactical shaft.
-    flex_pts = [
-        (hx + 0.098, hy - 0.160, hz + 0.190),
-        (hx + 0.182, hy - 0.156, hz + 0.182),
-        (tube_x - 0.006, hy - 0.118, tube_z + 0.014),
-        (tube_x, hy - 0.050, tube_z + 0.006),
-    ]
-    flex_hose = curved_tube(
-        flex_pts,
-        [0.021, 0.025, 0.028, 0.029],
-        samples_per_seg=4,
-        radial_segs=14,
-        cap_rings=3,
-        name="snorkel_flex_elbow",
-        material="gear_dark",
-    )
-    scene.add("snorkel", flex_hose)
+        flex_pts = [
+            (hx + 0.098, hy - 0.160, hz + 0.190),
+            (hx + 0.182, hy - 0.156, hz + 0.182),
+            (tube_x - 0.006, hy - 0.118, tube_z + 0.014),
+            (tube_x, hy - 0.050, tube_z + 0.006),
+        ]
+        flex_hose = curved_tube(
+            flex_pts,
+            [0.021, 0.025, 0.028, 0.029],
+            samples_per_seg=4,
+            radial_segs=14,
+            cap_rings=3,
+            name="snorkel_flex_elbow",
+            material="gear_dark",
+        )
+        scene.add("snorkel", flex_hose)
 
-    # Lower dark ribbed tactical barrel section with horizontal corrugated ribs.
     lower_mid_y = cy + 0.036
+    collar_y = lower_mid_y + 0.118
+    upper_base_y = collar_y + 0.010
+    upper_top_y = head_top[1] + 0.175
+    upper_h = max(0.220, upper_top_y - upper_base_y)
+    upper_top_y = upper_base_y + upper_h
+    if lod == "lod1":
+        scene.add("snorkel", rounded_box(0.060, 0.228, 0.060, bevel=0.0, name="snorkel_lower_dark", material="gear_dark").translate(tube_x, lower_mid_y, tube_z))
+        scene.add("snorkel", rounded_box(0.066, upper_h, 0.066, bevel=0.0, name="snorkel_upper_gold", material="gear_yellow_plastic").translate(tube_x, upper_base_y + 0.5 * upper_h, tube_z))
+        return (tube_x, upper_top_y, tube_z)
     lower_barrel = (
         cylinder(0.031, 0.032, 0.228, radial_segs=18, bevel=0.005, axis="y", name="snorkel_lower_dark", material="gear_dark")
         .translate(tube_x, lower_mid_y, tube_z)
     )
     scene.add("snorkel", lower_barrel)
 
-    for r_idx in range(6):
-        ry = lower_mid_y - 0.088 + r_idx * 0.035
-        rib = (
-            torus_arc(0.033, 0.006, u_segs=18, v_segs=8, plane="xz", name=f"snorkel_dark_rib_{r_idx}", material="gear_dark")
-            .translate(tube_x, ry, tube_z)
+    if lod == "showcase":
+        for r_idx in range(6):
+            ry = lower_mid_y - 0.088 + r_idx * 0.035
+            rib = (
+                torus_arc(0.033, 0.006, u_segs=18, v_segs=8, plane="xz", name=f"snorkel_dark_rib_{r_idx}", material="gear_dark")
+                .translate(tube_x, ry, tube_z)
+            )
+            scene.add("snorkel", rib)
+        keeper = (
+            rounded_box(0.072, 0.048, 0.058, bevel=0.011, segs=3, name="snorkel_keeper_clamp", material="gear_dark")
+            .translate(cx + 0.004, cy + 0.004, tube_z - 0.004)
         )
-        scene.add("snorkel", rib)
-
-    # Snorkel keeper clamp locking the vertical tactical tube firmly onto the left mask bezel.
-    keeper = (
-        rounded_box(0.072, 0.048, 0.058, bevel=0.011, segs=3, name="snorkel_keeper_clamp", material="gear_dark")
-        .translate(cx + 0.004, cy + 0.004, tube_z - 0.004)
-    )
-    scene.add("snorkel", keeper)
-
-    # Metallic transition collar joining dark lower tube to weathered yellow upper barrel.
-    collar_y = lower_mid_y + 0.118
-    mid_collar = (
-        cylinder(0.035, 0.036, 0.024, radial_segs=20, bevel=0.004, axis="y", name="snorkel_mid_collar", material="gear_gold_metal")
-        .translate(tube_x, collar_y, tube_z)
-    )
-    scene.add("snorkel", mid_collar)
+        scene.add("snorkel", keeper)
+        mid_collar = (
+            cylinder(0.035, 0.036, 0.024, radial_segs=20, bevel=0.004, axis="y", name="snorkel_mid_collar", material="gear_gold_metal")
+            .translate(tube_x, collar_y, tube_z)
+        )
+        scene.add("snorkel", mid_collar)
 
     # Upper smooth molded yellow plastic snorkel barrel rising cleanly above head_top.
-    upper_base_y = collar_y + 0.010
-    upper_top_y = head_top[1] + 0.175
-    upper_h = max(0.220, upper_top_y - upper_base_y)
-    upper_top_y = upper_base_y + upper_h
     upper_barrel = (
         cylinder(0.034, 0.035, upper_h, radial_segs=22, bevel=0.006, axis="y", name="snorkel_upper_gold", material="gear_yellow_plastic")
         .translate(tube_x, upper_base_y + 0.5 * upper_h, tube_z)
     )
     scene.add("snorkel", upper_barrel)
 
-    # Horizontal slotted vent grooves (dark grooves framed by brass rings).
-    for v_idx, frac in enumerate((0.28, 0.50, 0.72)):
-        vy = upper_base_y + frac * upper_h
-        slot = (
-            rounded_box(0.072, 0.013, 0.036, bevel=0.003, segs=2, name=f"snorkel_vent_slot_{v_idx}", material="gear_dark")
-            .translate(tube_x, vy, tube_z + 0.017)
-        )
-        scene.add("snorkel", slot)
-        ring = (
-            torus_arc(0.0355, 0.0045, u_segs=20, v_segs=8, plane="xz", name=f"snorkel_vent_ring_{v_idx}", material="gear_gold_metal")
-            .translate(tube_x, vy + 0.012, tube_z)
-        )
-        scene.add("snorkel", ring)
+    if lod == "showcase":
+        for v_idx, frac in enumerate((0.28, 0.50, 0.72)):
+            vy = upper_base_y + frac * upper_h
+            slot = (
+                rounded_box(0.072, 0.013, 0.036, bevel=0.003, segs=2, name=f"snorkel_vent_slot_{v_idx}", material="gear_dark")
+                .translate(tube_x, vy, tube_z + 0.017)
+            )
+            scene.add("snorkel", slot)
+            ring = (
+                torus_arc(0.0355, 0.0045, u_segs=20, v_segs=8, plane="xz", name=f"snorkel_vent_ring_{v_idx}", material="gear_gold_metal")
+                .translate(tube_x, vy + 0.012, tube_z)
+            )
+            scene.add("snorkel", ring)
 
-    top_rim = (
-        torus_arc(0.033, 0.0085, u_segs=22, v_segs=10, plane="xz", name="snorkel_top_rim", material="gear_gold_metal")
-        .translate(tube_x, upper_top_y - 0.002, tube_z)
-    )
-    scene.add("snorkel", top_rim)
+        top_rim = (
+            torus_arc(0.033, 0.0085, u_segs=22, v_segs=10, plane="xz", name="snorkel_top_rim", material="gear_gold_metal")
+            .translate(tube_x, upper_top_y - 0.002, tube_z)
+        )
+        scene.add("snorkel", top_rim)
 
-    top_bore = (
-        cylinder(0.024, 0.023, 0.016, radial_segs=18, bevel=0.003, axis="y", name="snorkel_intake_bore", material="gear_dark")
-        .translate(tube_x, upper_top_y - 0.001, tube_z)
-    )
-    scene.add("snorkel", top_bore)
+        top_bore = (
+            cylinder(0.024, 0.023, 0.016, radial_segs=18, bevel=0.003, axis="y", name="snorkel_intake_bore", material="gear_dark")
+            .translate(tube_x, upper_top_y - 0.001, tube_z)
+        )
+        scene.add("snorkel", top_bore)
     return (tube_x, upper_top_y, tube_z)
 
 
@@ -430,6 +434,7 @@ def _build_scuba_tank(
     tank_y = by + 0.068
     tank_z = bz - 0.104
 
+    lod = get_lod()
     parts: List[MeshPart] = []
 
     tank_prof = [
@@ -443,110 +448,41 @@ def _build_scuba_tank(
         (0.017, +0.136),
         (0.000, +0.138),
     ]
-    tank_body = lathe(tank_prof, radial_segs=24, cap_bottom=False, cap_top=False, axis="y", name="scuba_tank_body", material="gear_steel")
+    tank_body = (
+        rounded_box(0.104, 0.256, 0.104, bevel=0.0, name="scuba_tank_body", material="gear_steel")
+        if lod == "lod1"
+        else lathe(tank_prof, radial_segs=24, cap_bottom=False, cap_top=False, axis="y", name="scuba_tank_body", material="gear_steel")
+    )
     parts.append(tank_body)
 
-    boot = (
-        cylinder(0.057, 0.056, 0.038, radial_segs=22, bevel=0.006, axis="y", name="scuba_tank_boot", material="gear_dark")
-        .translate(0.0, -0.098, 0.0)
-    )
-    parts.append(boot)
-
-    for b_idx, by_off in enumerate((-0.028, +0.050)):
-        band = (
-            cylinder(0.058, 0.058, 0.020, radial_segs=22, bevel=0.004, axis="y", name=f"scuba_tank_band_{b_idx}", material="gear_dark")
-            .translate(0.0, by_off, 0.0)
-        )
-        parts.append(band)
-
-    brass_collar = (
-        torus_arc(0.055, 0.0058, u_segs=22, v_segs=8, plane="xz", name="scuba_tank_brass_ring", material="gear_gold_metal")
-        .translate(0.0, +0.072, 0.0)
-    )
-    parts.append(brass_collar)
-
-    valve_neck = (
-        cylinder(0.017, 0.015, 0.040, radial_segs=16, bevel=0.003, axis="y", name="scuba_valve_neck", material="gear_steel")
-        .translate(0.0, +0.150, 0.0)
-    )
-    parts.append(valve_neck)
-
-    valve_block = (
-        rounded_box(0.044, 0.028, 0.032, bevel=0.006, segs=2, name="scuba_valve_block", material="gear_dark")
-        .translate(0.0, +0.172, 0.0)
-    )
-    parts.append(valve_block)
-
-    valve_wheel = (
-        cylinder(0.021, 0.021, 0.015, radial_segs=16, bevel=0.004, axis="y", name="scuba_valve_wheel", material="gear_dark")
-        .translate(0.0, +0.194, 0.0)
-    )
-    parts.append(valve_wheel)
-
-    side_knob = (
-        cylinder(0.013, 0.013, 0.026, radial_segs=14, bevel=0.003, axis="x", name="scuba_valve_knob", material="gear_steel")
-        .translate(-0.026, +0.172, 0.0)
-    )
-    parts.append(side_knob)
-
-    gauge = (
-        cylinder(0.016, 0.016, 0.013, radial_segs=16, bevel=0.003, axis="z", name="scuba_pressure_gauge", material="gear_gold_metal")
-        .translate(+0.025, +0.170, -0.020)
-    )
-    parts.append(gauge)
+    if lod != "lod1":
+        parts.append(cylinder(0.057, 0.056, 0.038, radial_segs=22, bevel=0.006, axis="y", name="scuba_tank_boot", material="gear_dark").translate(0.0, -0.098, 0.0))
+        parts.append(rounded_box(0.044, 0.028, 0.032, bevel=0.006, segs=2, name="scuba_valve_block", material="gear_dark").translate(0.0, +0.172, 0.0))
+    if lod == "showcase":
+        for b_idx, by_off in enumerate((-0.028, +0.050)):
+            parts.append(cylinder(0.058, 0.058, 0.020, radial_segs=22, bevel=0.004, axis="y", name=f"scuba_tank_band_{b_idx}", material="gear_dark").translate(0.0, by_off, 0.0))
+        parts.append(torus_arc(0.055, 0.0058, u_segs=22, v_segs=8, plane="xz", name="scuba_tank_brass_ring", material="gear_gold_metal").translate(0.0, +0.072, 0.0))
+        parts.append(cylinder(0.017, 0.015, 0.040, radial_segs=16, bevel=0.003, axis="y", name="scuba_valve_neck", material="gear_steel").translate(0.0, +0.150, 0.0))
+        parts.append(cylinder(0.021, 0.021, 0.015, radial_segs=16, bevel=0.004, axis="y", name="scuba_valve_wheel", material="gear_dark").translate(0.0, +0.194, 0.0))
+        parts.append(cylinder(0.013, 0.013, 0.026, radial_segs=14, bevel=0.003, axis="x", name="scuba_valve_knob", material="gear_steel").translate(-0.026, +0.172, 0.0))
+        parts.append(cylinder(0.016, 0.016, 0.013, radial_segs=16, bevel=0.003, axis="z", name="scuba_pressure_gauge", material="gear_gold_metal").translate(+0.025, +0.170, -0.020))
 
     for part in parts:
-        placed = (
-            part.rotate_xyz(rx=-22.0, degrees=True)
-            .translate(tank_x, tank_y, tank_z)
-        )
-        scene.add("scuba_tank", placed)
+        scene.add("scuba_tank", part.rotate_xyz(rx=-22.0, degrees=True).translate(tank_x, tank_y, tank_z))
 
-    # Centered dark rubber backpack mounting plate bridging dorsal carapace cleanly into the tank.
-    bracket = (
-        rounded_box(0.118, 0.132, 0.056, bevel=0.012, segs=3, name="scuba_tank_bracket", material="gear_dark")
-        .rotate_xyz(rx=-22.0, degrees=True)
-        .translate(bx, tank_y - 0.004, bz - 0.040)
-    )
-    scene.add("scuba_tank", bracket)
-
-    # Symmetric dark rubber backpack straps sweeping over both shoulders and down Swimmer's petite chest.
-    for side_sign, tag in ((+1.0, "left"), (-1.0, "right")):
-        h_pts = [
-            (side_sign * 0.048, tank_y + 0.032, bz - 0.034),
-            (side_sign * 0.066, ty + 0.106, tz - 0.024),
-            (side_sign * 0.064, ty + 0.092, tz + 0.050),
-            (side_sign * 0.058, ty + 0.022, tz + 0.094),
-            (side_sign * 0.052, ty - 0.026, tz + 0.084),
-        ]
-        h_strap = curved_tube(
-            h_pts,
-            (0.009, 0.014),
-            samples_per_seg=4,
-            radial_segs=8,
-            cap_rings=2,
-            name=f"scuba_harness_{tag}",
-            material="gear_dark",
-        )
-        scene.add("scuba_tank", h_strap)
-
-    # Lower waist/chest cross-belt tying the centered backpack harness snugly around Swimmer's thorax.
-    chest_belt = curved_tube(
-        [
-            (-0.070, ty - 0.020, tz + 0.048),
-            (-0.044, ty - 0.020, tz + 0.094),
-            (0.000, ty - 0.020, tz + 0.102),
-            (0.044, ty - 0.020, tz + 0.094),
-            (0.070, ty - 0.020, tz + 0.048),
-        ],
-        (0.011, 0.008),
-        samples_per_seg=4,
-        radial_segs=8,
-        cap_rings=2,
-        name="scuba_harness_belt",
-        material="gear_dark",
-    )
-    scene.add("scuba_tank", chest_belt)
+    if lod != "lod1":
+        scene.add("scuba_tank", rounded_box(0.118, 0.132, 0.056, bevel=0.012, segs=3, name="scuba_tank_bracket", material="gear_dark").rotate_xyz(rx=-22.0, degrees=True).translate(bx, tank_y - 0.004, bz - 0.040))
+    if lod == "showcase":
+        for side_sign, tag in ((+1.0, "left"), (-1.0, "right")):
+            h_pts = [
+                (side_sign * 0.048, tank_y + 0.032, bz - 0.034),
+                (side_sign * 0.066, ty + 0.106, tz - 0.024),
+                (side_sign * 0.064, ty + 0.092, tz + 0.050),
+                (side_sign * 0.058, ty + 0.022, tz + 0.094),
+                (side_sign * 0.052, ty - 0.026, tz + 0.084),
+            ]
+            scene.add("scuba_tank", curved_tube(h_pts, (0.009, 0.014), samples_per_seg=4, radial_segs=8, cap_rings=2, name=f"scuba_harness_{tag}", material="gear_dark"))
+        scene.add("scuba_tank", curved_tube([(-0.070, ty - 0.020, tz + 0.048), (-0.044, ty - 0.020, tz + 0.094), (0.000, ty - 0.020, tz + 0.102), (0.044, ty - 0.020, tz + 0.094), (0.070, ty - 0.020, tz + 0.048)], (0.011, 0.008), samples_per_seg=4, radial_segs=8, cap_rings=2, name="scuba_harness_belt", material="gear_dark"))
 
 
 def _make_diving_flipper(name: str, length: float = 0.155, blade_w: float = 0.084) -> MeshPart:
@@ -616,14 +552,15 @@ def _build_flippers(scene: SceneBuilder, anchors: Dict[str, Any]) -> None:
             cylinder(0.030, 0.025, 0.040, radial_segs=14, bevel=0.005, axis="y", name=f"flipper_collar_{tag}", material="gear_dark")
             .translate(fx - px, 0.026 - py, fz - pz)
         )
-        # Tuck the green tarsus sole 6 mm inside the rubber flipper boot pocket so zero green pixels
-        # poke through the underside of the flipper when Swimmer dives or kicks upside down.
         if target_node == leg_node and leg_node in scene.nodes:
             scene.nodes[leg_node] = [
                 part.deform(lambda p: np.column_stack([p[:, 0], np.maximum(p[:, 1], 0.006), p[:, 2]]))
                 for part in scene.nodes[leg_node]
             ]
-        scene.add(target_node, [fin, boot_vamp, collar])
+        if get_lod() == "showcase":
+            scene.add(target_node, [fin, boot_vamp, collar])
+        else:
+            scene.add(target_node, fin)
 
 
 def _subdivided_slab(
@@ -639,7 +576,13 @@ def _subdivided_slab(
     material: str,
 ) -> MeshPart:
     """Build a watertight finely-subdivided rounded slab for smooth wide U-shaped sandbox scoop shaping."""
-    nx, ny, nz = max(2, int(nx)), max(2, int(ny)), max(2, int(nz))
+    lod = get_lod()
+    if lod == "lod0":
+        nx, ny, nz = min(nx, 5), 1, min(nz, 5)
+    elif lod == "lod1":
+        nx, ny, nz = 1, 1, 1
+    else:
+        nx, ny, nz = max(2, int(nx)), max(2, int(ny)), max(2, int(nz))
     hx, hy, hz = 0.5 * float(sx), 0.5 * float(sy), 0.5 * float(sz)
     r = min(max(1e-4, float(bevel)), 0.45 * min(float(sx), float(sy), float(sz)))
     core = np.array([hx - r, hy - r, hz - r], dtype=np.float64)
@@ -720,41 +663,26 @@ def _build_shovel(
         (0.0, -d_half_y * 0.72, d_front_z - 0.024),
         (0.0, -0.014, d_front_z),
     ]
-    d_loop = curved_tube(
-        d_loop_pts,
-        (0.0145, 0.0145),
-        samples_per_seg=3,
-        radial_segs=12,
-        closed=True,
-        name="shovel_d_loop",
-        material="gear_yellow_plastic",
-    )
-    parts.append(d_loop)
-
-    d_boss = (
-        cylinder(0.021, 0.019, 0.026, radial_segs=16, bevel=0.005, axis="z", name="shovel_d_boss", material="gear_yellow_plastic")
-        .translate(0.0, 0.0, d_front_z + 0.010)
-    )
-    parts.append(d_boss)
+    lod = get_lod()
+    d_use_pts = d_loop_pts if lod == "showcase" else [d_loop_pts[0], d_loop_pts[2], d_loop_pts[4], d_loop_pts[5], d_loop_pts[7], d_loop_pts[9]]
+    if lod != "lod1":
+        parts.append(curved_tube(d_use_pts, (0.0145, 0.0145), samples_per_seg=3, radial_segs=12, closed=True, name="shovel_d_loop", material="gear_yellow_plastic"))
+    if lod == "showcase":
+        parts.append(cylinder(0.021, 0.019, 0.026, radial_segs=16, bevel=0.005, axis="z", name="shovel_d_boss", material="gear_yellow_plastic").translate(0.0, 0.0, d_front_z + 0.010))
 
     # 2. Short compact molded yellow plastic shaft gripped right through local (0, 0, 0).
     shaft_back_z = d_front_z + 0.016
     shaft_front_z = +0.088
-    shaft = (
-        cylinder(0.0180, 0.0190, shaft_front_z - shaft_back_z, radial_segs=18, bevel=0.004, axis="z", name="shovel_shaft", material="gear_yellow_plastic")
-        .translate(0.0, 0.0, 0.5 * (shaft_back_z + shaft_front_z))
+    parts.append(
+        rounded_box(0.034, 0.034, shaft_front_z - shaft_back_z, bevel=0.0, name="shovel_shaft", material="gear_yellow_plastic").translate(0.0, 0.0, 0.5 * (shaft_back_z + shaft_front_z))
+        if lod == "lod1"
+        else cylinder(0.0180, 0.0190, shaft_front_z - shaft_back_z, radial_segs=18, bevel=0.004, axis="z", name="shovel_shaft", material="gear_yellow_plastic").translate(0.0, 0.0, 0.5 * (shaft_back_z + shaft_front_z))
     )
-    parts.append(shaft)
 
     neck_back_z = shaft_front_z - 0.010
     neck_front_z = shaft_front_z + 0.044
-    neck = (
-        cylinder(0.019, 0.030, neck_front_z - neck_back_z, radial_segs=18, bevel=0.005, axis="z", name="shovel_neck", material="gear_yellow_plastic")
-        .scale(1.22, 0.78, 1.0)
-        .translate(0.0, 0.004, 0.5 * (neck_back_z + neck_front_z))
-        .rotate_xyz(rz=-90.0, degrees=True)
-    )
-    parts.append(neck)
+    if lod == "showcase":
+        parts.append(cylinder(0.019, 0.030, neck_front_z - neck_back_z, radial_segs=18, bevel=0.005, axis="z", name="shovel_neck", material="gear_yellow_plastic").scale(1.22, 0.78, 1.0).translate(0.0, 0.004, 0.5 * (neck_back_z + neck_front_z)).rotate_xyz(rz=-90.0, degrees=True))
 
     # 3. Wide flat-front square U-shaped sandbox scoop blade (`blade_w = 0.252`, ZERO pointed tip!),
     # rotated -90 deg around the shaft (+Z) so the flat blade width is 100% coplanar / parallel with
@@ -803,22 +731,22 @@ def _build_shovel(
     )
     parts.append(blade_core)
 
-    # Molded central rear strengthening rib flaring cleanly from shaft neck into the rear heel (coplanar!).
-    blade_spine = (
-        lathe(
-            [(0.023, 0.000), (0.017, 0.028), (0.010, 0.058), (0.000, 0.080)],
-            radial_segs=14,
-            cap_bottom=True,
-            cap_top=False,
-            axis="z",
-            name="shovel_spine",
-            material="gear_yellow_plastic",
+    if lod == "showcase":
+        blade_spine = (
+            lathe(
+                [(0.023, 0.000), (0.017, 0.028), (0.010, 0.058), (0.000, 0.080)],
+                radial_segs=14,
+                cap_bottom=True,
+                cap_top=False,
+                axis="z",
+                name="shovel_spine",
+                material="gear_yellow_plastic",
+            )
+            .scale(1.15, 0.58, 1.0)
+            .translate(0.0, 0.004, blade_start_z + 0.006)
+            .rotate_xyz(rz=-90.0, degrees=True)
         )
-        .scale(1.15, 0.58, 1.0)
-        .translate(0.0, 0.004, blade_start_z + 0.006)
-        .rotate_xyz(rz=-90.0, degrees=True)
-    )
-    parts.append(blade_spine)
+        parts.append(blade_spine)
 
     # Coplanar beach shovel carry (`rz = +32 deg` tilts the YZ-coplanar handle + scoop blade cleanly
     # inward & upward toward Swimmer's body, matching asst301/201/901 while clearing legs, flippers & ground!).
@@ -931,24 +859,15 @@ def _build_clubbed_antennae(
             (bx + side * (1.05 * out_x), by + 0.136 + h_off, bz + 0.110),
             (bx + side * (1.08 * out_x), by + 0.116 + h_off, bz + 0.124),
         ]
-        stalk = swept_tube(
-            pts,
-            club_rads,
-            radial_segs=14,
-            smooth_subdiv=3,
-            cap_rings=3,
-            name=f"antenna_stalk_{tag}",
-            material="chitin_dark",
-        )
-        sock = (
-            ellipsoid(0.022, 0.011, 0.022, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="chitin_dark")
-            .rotate_xyz(rx=0.06, rz=-side * 0.12)
-            .translate(*base_p)
-        )
-        scene.nodes[node_name] = [
-            stalk.translate(-bx, -by, -bz),
-            sock.translate(-bx, -by, -bz),
-        ]
+        lod = get_lod()
+        u_pts = [pts[0], pts[3], pts[6]] if lod == "lod1" else (pts if lod == "showcase" else [pts[0], pts[2], pts[4], pts[6]])
+        u_rads = [club_rads[0], club_rads[3], club_rads[6]] if lod == "lod1" else (club_rads if lod == "showcase" else [club_rads[0], club_rads[2], club_rads[4], club_rads[6]])
+        stalk = swept_tube(u_pts, u_rads, radial_segs=14, smooth_subdiv=3, cap_rings=3, name=f"antenna_stalk_{tag}", material="chitin_dark")
+        ant_list = [stalk.translate(-bx, -by, -bz)]
+        if lod == "showcase":
+            sock = ellipsoid(0.022, 0.011, 0.022, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="chitin_dark").rotate_xyz(rx=0.06, rz=-side * 0.12).translate(*base_p)
+            ant_list.append(sock.translate(-bx, -by, -bz))
+        scene.nodes[node_name] = ant_list
         scene.set_node_transform(
             node_name,
             translation=(bx - neck_pivot[0], by - neck_pivot[1], bz - neck_pivot[2]),
@@ -1089,9 +1008,14 @@ def _build_snorkel_water_fx(
     """Attach 3 hidden rest-scale (`1e-4`) glossy aqua water-cannon FX nodes inside the snorkel tip."""
     tx, ty, tz = snorkel_tip
     hx, hy, hz = head_translation
-    # Tuck rest pivot 18 mm inside the opaque yellow snorkel barrel so Idle/rest bounds & look stay 100% untouched.
     local_origin = (tx + hx, ty - 0.018 + hy, tz + hz)
     tiny = (1e-4, 1e-4, 1e-4)
+    lod = get_lod()
+    if lod != "showcase":
+        for node_name, sz in (("snorkel_water_glob", 0.08), ("snorkel_water_spray_a", 0.12), ("snorkel_water_spray_b", 0.14)):
+            scene.add(node_name, rounded_box(sz, sz, sz, bevel=0.0, name=f"{node_name}_proxy", material="glass_tinted"), parent="head_group")
+            scene.set_node_transform(node_name, translation=local_origin, scale=tiny)
+        return local_origin
 
     glob_parts = [
         ellipsoid(0.048, 0.056, 0.048, u_segs=14, v_segs=10, name="water_glob_outer", material="glass_tinted"),
@@ -1257,8 +1181,11 @@ def _add_swimmer_attack(scene: SceneBuilder, water_origin: Tuple[float, float, f
     return clip
 
 
-def build_swimmer(blink: float = 0.0) -> SceneBuilder:
+def build_swimmer(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuilder:
     """Build the sculpted 3D Swimmer Ant SceneBuilder with Blink, 1.80s Idle, and 0.76s Water-Cannon Attack."""
+    if lod is not None:
+        with lod_profile(lod):
+            return build_swimmer(blink=blink)
     scene, anchors = build_base_ant(
         scene_name="ant_swimmer",
         include_antennae=True,
@@ -1309,6 +1236,6 @@ def build_swimmer(blink: float = 0.0) -> SceneBuilder:
     return scene
 
 
-def build_ant(blink: float = 0.0) -> SceneBuilder:
+def build_ant(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuilder:
     """Canonical entry point discovered by build_all.py."""
-    return build_swimmer(blink=blink)
+    return build_swimmer(blink=blink, lod=lod)

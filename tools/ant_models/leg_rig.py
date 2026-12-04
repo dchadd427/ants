@@ -20,6 +20,7 @@ try:
         AnimationChannel,
         SceneBuilder,
         curved_tube,
+        get_lod,
         quat_from_axis_angle,
         quat_from_euler_xyz,
         quat_mul,
@@ -29,6 +30,7 @@ except ImportError:
         AnimationChannel,
         SceneBuilder,
         curved_tube,
+        get_lod,
         quat_from_axis_angle,
         quat_from_euler_xyz,
         quat_mul,
@@ -127,34 +129,32 @@ def _add_leg(
     tars_ball = p_foot + 0.0130 * lift + 0.019 * fwd
     tars_tip = p_foot + 0.0062 * lift + 0.046 * fwd
 
-    leg_mesh = curved_tube(
-        [
+    lod = get_lod()
+    if lod == "lod1":
+        leg_pts = [p_root, p_knee, p_ankle, tars_heel, tars_tip]
+        leg_rads = [(0.0255, 0.0280), (0.0260, 0.0290), (0.0195, 0.0210), (0.0195, 0.0175), (0.0086, 0.0078)]
+    elif lod == "lod0":
+        leg_pts = [p_root, p_hip, p_knee, tib_mid, p_ankle, tars_heel, tars_tip]
+        leg_rads = [
+            (0.0255, 0.0280), (0.0290, 0.0330), (0.0260, 0.0290),
+            (0.0230, 0.0252), (0.0195, 0.0210), (0.0195, 0.0175), (0.0086, 0.0078),
+        ]
+    else:
+        leg_pts = [
             p_root, p_hip, fem_mid, fem_pre,
             p_knee,
             tib_post, tib_mid, tib_pre,
             p_ankle,
             tars_mid, tars_heel, tars_ball, tars_tip,
-        ],
-        [
-            (0.0255, 0.0280),
-            (0.0290, 0.0330),
-            (0.0325, 0.0375),
-            (0.0275, 0.0310),
-            (0.0260, 0.0290),
-            (0.0245, 0.0270),
-            (0.0230, 0.0252),
-            (0.0205, 0.0222),
-            (0.0195, 0.0210),
-            (0.0185, 0.0196),
-            (0.0195, 0.0175),
-            (0.0178, 0.0156),
-            (0.0086, 0.0078),
-        ],
-        samples_per_seg=4,
-        radial_segs=14,
-        cap_rings=3,
-        name=f"leg_{label}",
-        material="chitin_team",
+        ]
+        leg_rads = [
+            (0.0255, 0.0280), (0.0290, 0.0330), (0.0325, 0.0375), (0.0275, 0.0310),
+            (0.0260, 0.0290), (0.0245, 0.0270), (0.0230, 0.0252), (0.0205, 0.0222),
+            (0.0195, 0.0210), (0.0185, 0.0196), (0.0195, 0.0175), (0.0178, 0.0156), (0.0086, 0.0078),
+        ]
+    leg_mesh = curved_tube(
+        leg_pts, leg_rads, samples_per_seg=4, radial_segs=14, cap_rings=3,
+        name=f"leg_{label}", material="chitin_team",
     )
 
     # Seat only the underside contact patch flush on Y = 0.0 (organic grounded claw, never a flat ski).

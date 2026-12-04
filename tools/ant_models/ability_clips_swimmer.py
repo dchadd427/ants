@@ -35,8 +35,10 @@ if np is not None:
             MeshPart,
             SceneBuilder,
             ellipsoid,
+            get_lod,
             quat_from_euler_xyz,
             quat_mul,
+            rounded_box,
             sphere,
             torus_arc,
         )
@@ -49,8 +51,10 @@ if np is not None:
             MeshPart,
             SceneBuilder,
             ellipsoid,
+            get_lod,
             quat_from_euler_xyz,
             quat_mul,
+            rounded_box,
             sphere,
             torus_arc,
         )
@@ -255,6 +259,17 @@ def _add_swimmer_ability_props(scene: SceneBuilder) -> Tuple[str, str, str, Vec3
     """Add hidden Swimmer splash-ring, gravel-toss, and water-toss FX props (`scale=1e-4` inside thorax)."""
     bx, by, bz = rest_t(scene, "upper_body")
     hide_origin: Vec3 = (bx, by, bz)
+    if get_lod() != "showcase":
+        splash_node, dirt_node, water_node = "swimmer_splash_ring", "swimmer_dirt_toss", "swimmer_water_toss"
+        scene.add(splash_node, rounded_box(0.42, 0.06, 0.42, bevel=0.0, name="dive_ring_outer", material="glass_tinted").translate(0.0, 0.03, 0.0))
+        scene.set_node_transform(splash_node, translation=hide_origin, scale=_TINY)
+        scene.add(dirt_node, rounded_box(0.10, 0.07, 0.09, bevel=0.0, name="dirt_clod_main", material="prop_brown"))
+        scene.set_node_parent(dirt_node, "root")
+        scene.set_node_transform(dirt_node, translation=hide_origin, scale=_TINY)
+        scene.add(water_node, rounded_box(0.13, 0.09, 0.15, bevel=0.0, name="water_toss_core", material="glass_tinted"))
+        scene.set_node_parent(water_node, "root")
+        scene.set_node_transform(water_node, translation=hide_origin, scale=_TINY)
+        return splash_node, dirt_node, water_node, hide_origin
 
     # 1. Aqua splash crown ring for Dive (`asdi` f9-f13), resting flat with bottom at local Y = 0.
     splash_node = "swimmer_splash_ring"

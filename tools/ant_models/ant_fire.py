@@ -8,7 +8,7 @@ Coordinate system (glTF 2.0 right-handed):
 from __future__ import annotations
 
 import math
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 import numpy as np
 
@@ -25,8 +25,10 @@ try:
         cylinder,
         ellipsoid,
         ensure_outward_winding,
+        get_lod,
         hemisphere_shell,
         lathe,
+        lod_profile,
         quat_from_euler_xyz,
         quat_mul,
         recompute_smooth_normals,
@@ -48,8 +50,10 @@ except ImportError:
         cylinder,
         ellipsoid,
         ensure_outward_winding,
+        get_lod,
         hemisphere_shell,
         lathe,
+        lod_profile,
         quat_from_euler_xyz,
         quat_mul,
         recompute_smooth_normals,
@@ -97,7 +101,13 @@ def _subdivided_rounded_box(
     material: str,
 ) -> MeshPart:
     """Build a watertight subdivided rounded box with dense interior face vertices for smooth curving."""
-    nx, ny, nz = max(2, int(nx)), max(2, int(ny)), max(2, int(nz))
+    lod = get_lod()
+    if lod in ("lod0", "item_game"):
+        nx, ny, nz = max(2, min(nx, 4)), max(2, min(ny, 4)), 1
+    elif lod == "lod1":
+        nx, ny, nz = 1, 1, 1
+    else:
+        nx, ny, nz = max(2, int(nx)), max(2, int(ny)), max(2, int(nz))
     hx, hy, hz = 0.5 * float(sx), 0.5 * float(sy), 0.5 * float(sz)
     r = min(max(1e-4, float(bevel)), 0.45 * min(float(sx), float(sy), float(sz)))
     core = np.array([hx - r, hy - r, hz - r], dtype=np.float64)
@@ -390,6 +400,7 @@ def _build_fire_helmet(
     dome_rz = max(hrz + 0.044, orig_hrz + 0.028)
 
     # 1. Option 3 deeply-fluted vintage ribbed dome + traditional swept firefighter brim (80x32 high-res!).
+    lod = get_lod()
     u_segs = 80
     start_phi = -0.04
     e_dom = 0.92
@@ -418,85 +429,80 @@ def _build_fire_helmet(
     )
     scene.add("fire_helmet", dome)
 
-    # Smooth rolled yellow plastic outer brim edge bead hugging the exact beveled rim of dome
-    # (`p_out[:u_segs]`, `p_in[:u_segs]`, `p_lip` -> max_outside <= 4.5 mm proud, 0.000 mm drift!).
-    n_out = (len(dome.positions) - u_segs) // 2
-    rim_mid = 0.5 * (dome.positions[:u_segs] + dome.positions[n_out : n_out + u_segs])
-    rim_center = 0.88 * rim_mid + 0.12 * dome.positions[-u_segs:]
-    lip_pts = [(float(pt[0]), float(pt[1]), float(pt[2])) for pt in rim_center]
-    brim_lip = swept_tube(
-        lip_pts,
-        0.0085,
-        radial_segs=10,
-        closed=True,
-        name="helmet_brim_lip",
-        material=_HAT_MAT,
-    )
-    scene.add("fire_helmet", brim_lip)
+    if lod == "showcase":
+        n_out = (len(dome.positions) - u_segs) // 2
+        rim_mid = 0.5 * (dome.positions[:u_segs] + dome.positions[n_out : n_out + u_segs])
+        rim_center = 0.88 * rim_mid + 0.12 * dome.positions[-u_segs:]
+        lip_pts = [(float(pt[0]), float(pt[1]), float(pt[2])) for pt in rim_center]
+        brim_lip = swept_tube(
+            lip_pts,
+            0.0085,
+            radial_segs=10,
+            closed=True,
+            name="helmet_brim_lip",
+            material=_HAT_MAT,
+        )
+        scene.add("fire_helmet", brim_lip)
 
-    # Dark inner head-liner band tucked cleanly inside the lower shell around Fire's smaller 0.88x cranium.
-    liner = (
-        cylinder(hrx * 0.96, hrx * 1.00, 0.036, radial_segs=26, bevel=0.006, axis="y", name="helmet_liner", material="gear_dark")
-        .scale(1.0, 1.0, hrz / max(1e-6, hrx))
-        .translate(hx, shell_y + 0.064, hz)
-    )
-    scene.add("fire_helmet", liner)
+        liner = (
+            cylinder(hrx * 0.96, hrx * 1.00, 0.036, radial_segs=26, bevel=0.006, axis="y", name="helmet_liner", material="gear_dark")
+            .scale(1.0, 1.0, hrz / max(1e-6, hrx))
+            .translate(hx, shell_y + 0.064, hz)
+        )
+        scene.add("fire_helmet", liner)
 
-    def _sample_dome_surface(phi: float, theta: float) -> Tuple[float, float, float]:
-        cp = _spow_scalar(math.cos(phi), e_dom)
-        sp = _spow_scalar(math.sin(phi), e_dom)
-        st = _spow_scalar(math.sin(theta), e_dom)
-        ct = _spow_scalar(math.cos(theta), e_dom)
-        raw = np.array([[dome_rx * cp * st, dome_ry * sp, dome_rz * cp * ct]], dtype=np.float64)
-        deformed = _deform_dome(raw)[0]
-        return (hx + float(deformed[0]), shell_y + float(deformed[1]), shell_z + float(deformed[2]))
+        def _sample_dome_surface(phi: float, theta: float) -> Tuple[float, float, float]:
+            cp = _spow_scalar(math.cos(phi), e_dom)
+            sp = _spow_scalar(math.sin(phi), e_dom)
+            st = _spow_scalar(math.sin(theta), e_dom)
+            ct = _spow_scalar(math.cos(theta), e_dom)
+            raw = np.array([[dome_rx * cp * st, dome_ry * sp, dome_rz * cp * ct]], dtype=np.float64)
+            deformed = _deform_dome(raw)[0]
+            return (hx + float(deformed[0]), shell_y + float(deformed[1]), shell_z + float(deformed[2]))
 
-    # 2. Half-embedded crisp vintage accent spine beads right on the peaks of the 5 rear/side fluted ribs
-    # (0.000 mm centerline drift ON the exact deformed fluted dome peaks -> crisp highlight lines, zero gap!).
-    rib_specs = (
-        (180.0, 0.24, 0.0135, "back"),
-        (90.0, 0.26, 0.0125, "left"),
-        (-90.0, 0.26, 0.0125, "right"),
-        (135.0, 0.24, 0.0125, "bl"),
-        (-135.0, 0.24, 0.0125, "br"),
-    )
-    for az_deg, phi_end, peak_rad, tag in rib_specs:
-        az = math.radians(az_deg)
-        phis = np.linspace(0.49 * math.pi, phi_end, 8)
-        r_pts = [_sample_dome_surface(float(phi), az) for phi in phis]
-        r_rads = [peak_rad * (0.95 - 0.30 * (k / (len(phis) - 1))) for k in range(len(phis))]
-        rib = curved_tube(
-            r_pts,
-            r_rads,
+        rib_specs = (
+            (180.0, 0.24, 0.0135, "back"),
+            (90.0, 0.26, 0.0125, "left"),
+            (-90.0, 0.26, 0.0125, "right"),
+            (135.0, 0.24, 0.0125, "bl"),
+            (-135.0, 0.24, 0.0125, "br"),
+        )
+        for az_deg, phi_end, peak_rad, tag in rib_specs:
+            az = math.radians(az_deg)
+            phis = np.linspace(0.49 * math.pi, phi_end, 8)
+            r_pts = [_sample_dome_surface(float(phi), az) for phi in phis]
+            r_rads = [peak_rad * (0.95 - 0.30 * (k / (len(phis) - 1))) for k in range(len(phis))]
+            rib = curved_tube(
+                r_pts,
+                r_rads,
+                samples_per_seg=4,
+                radial_segs=10,
+                cap_rings=2,
+                name=f"helmet_rib_{tag}",
+                material=_HAT_MAT,
+            )
+            scene.add("fire_helmet", rib)
+
+        crest_samples = [
+            (0.84, 0.0),
+            (1.12, 0.0),
+            (1.36, 0.0),
+            (0.5 * math.pi, 0.0),
+            (1.30, math.pi),
+            (1.02, math.pi),
+            (0.72, math.pi),
+        ]
+        crest_pts = [_sample_dome_surface(phi, az) for phi, az in crest_samples]
+        crest = curved_tube(
+            crest_pts,
+            [0.0115, 0.0135, 0.0145, 0.0150, 0.0145, 0.0135, 0.0115],
             samples_per_seg=4,
             radial_segs=10,
             cap_rings=2,
-            name=f"helmet_rib_{tag}",
+            name="helmet_crown_crest",
             material=_HAT_MAT,
         )
-        scene.add("fire_helmet", rib)
-
-    # Top crown spine ridge running smoothly back from behind the proud shield crest along the exact dome surface.
-    crest_samples = [
-        (0.84, 0.0),
-        (1.12, 0.0),
-        (1.36, 0.0),
-        (0.5 * math.pi, 0.0),
-        (1.30, math.pi),
-        (1.02, math.pi),
-        (0.72, math.pi),
-    ]
-    crest_pts = [_sample_dome_surface(phi, az) for phi, az in crest_samples]
-    crest = curved_tube(
-        crest_pts,
-        [0.0115, 0.0135, 0.0145, 0.0150, 0.0145, 0.0135, 0.0115],
-        samples_per_seg=4,
-        radial_segs=10,
-        cap_rings=2,
-        name="helmet_crown_crest",
-        material=_HAT_MAT,
-    )
-    scene.add("fire_helmet", crest)
+        scene.add("fire_helmet", crest)
 
     # 3. Proud, taller upright firefighter front shield wrapping the front crown + bigger crimson 'A' (`afst301`).
     shield_w = dome_rx * 1.98
@@ -522,6 +528,13 @@ def _build_fire_helmet(
 def _magnifying_glass_parts(prefix: str = "mag") -> List[MeshPart]:
     """Build local-space brass magnifying glass parts (handle along -Y, lens centered at Y=+0.202)."""
     parts: List[MeshPart] = []
+    lod = get_lod()
+    lens_r = 0.090
+    lens_cy = 0.112 + lens_r  # +0.202
+    if lod == "lod1":
+        parts.append(rounded_box(0.036, 0.22, 0.036, bevel=0.0, name=f"{prefix}_handle", material="gear_accent").translate(0.0, -0.02, 0.0))
+        parts.append(rounded_box(lens_r * 1.8, lens_r * 1.8, 0.018, bevel=0.0, name=f"{prefix}_rim_outer", material="gear_gold_metal").translate(0.0, lens_cy, 0.0))
+        return parts
 
     handle_profile = [
         (0.000, -0.142),
@@ -544,44 +557,43 @@ def _magnifying_glass_parts(prefix: str = "mag") -> List[MeshPart]:
             material="gear_accent",
         )
     )
-    parts.append(
-        sphere(0.015, u_segs=12, v_segs=10, name=f"{prefix}_pommel_cap", material="gear_gold_metal")
-        .scale(1.0, 0.72, 1.0)
-        .translate(0.0, -0.138, 0.0)
-    )
-
-    ferrule_profile = [
-        (0.022, +0.056),
-        (0.026, +0.064),
-        (0.021, +0.078),
-        (0.017, +0.094),
-        (0.023, +0.110),
-        (0.019, +0.116),
-    ]
-    parts.append(
-        lathe(
-            ferrule_profile,
-            radial_segs=20,
-            cap_bottom=True,
-            cap_top=True,
-            axis="y",
-            name=f"{prefix}_ferrule",
-            material="gear_gold_metal",
+    if lod == "showcase":
+        parts.append(
+            sphere(0.015, u_segs=12, v_segs=10, name=f"{prefix}_pommel_cap", material="gear_gold_metal")
+            .scale(1.0, 0.72, 1.0)
+            .translate(0.0, -0.138, 0.0)
         )
-    )
+        ferrule_profile = [
+            (0.022, +0.056),
+            (0.026, +0.064),
+            (0.021, +0.078),
+            (0.017, +0.094),
+            (0.023, +0.110),
+            (0.019, +0.116),
+        ]
+        parts.append(
+            lathe(
+                ferrule_profile,
+                radial_segs=20,
+                cap_bottom=True,
+                cap_top=True,
+                axis="y",
+                name=f"{prefix}_ferrule",
+                material="gear_gold_metal",
+            )
+        )
 
-    lens_r = 0.090
-    lens_cy = 0.112 + lens_r  # +0.202
     parts.append(
         torus_arc(lens_r + 0.004, 0.0125, u_segs=34, v_segs=12, plane="xy", name=f"{prefix}_rim_outer", material="gear_gold_metal")
         .scale(1.0, 1.0, 0.88)
         .translate(0.0, lens_cy, 0.0)
     )
-    for z_sign, tag in ((+1.0, "front"), (-1.0, "back")):
-        parts.append(
-            torus_arc(lens_r - 0.004, 0.0058, u_segs=30, v_segs=8, plane="xy", name=f"{prefix}_bezel_{tag}", material="gear_brass_trim")
-            .translate(0.0, lens_cy, z_sign * 0.008)
-        )
+    if lod == "showcase":
+        for z_sign, tag in ((+1.0, "front"), (-1.0, "back")):
+            parts.append(
+                torus_arc(lens_r - 0.004, 0.0058, u_segs=30, v_segs=8, plane="xy", name=f"{prefix}_bezel_{tag}", material="gear_brass_trim")
+                .translate(0.0, lens_cy, z_sign * 0.008)
+            )
     parts.append(
         ellipsoid(lens_r - 0.004, lens_r - 0.004, 0.012, u_segs=28, v_segs=16, name=f"{prefix}_lens", material="glass_clear")
         .translate(0.0, lens_cy, 0.0)
@@ -621,7 +633,8 @@ def _build_fire_belt_and_holster(
     thorax_core = next((p for p in scene.get_node("body") if p.name == "thorax_core"), None)
 
     # Ray-cast 28 horizontal radial spokes at `belt_y` straight onto `thorax_core` for zero air gap!
-    n_belt = 28
+    lod = get_lod()
+    n_belt = 28 if lod == "showcase" else (10 if lod == "lod0" else 6)
     belt_pts: List[Tuple[float, float, float]] = []
     if thorax_core is not None:
         tri = thorax_core.positions.astype(np.float64)[thorax_core.indices.reshape(-1, 3)]
@@ -649,51 +662,58 @@ def _build_fire_belt_and_holster(
             ang = 2.0 * math.pi * k / n_belt
             belt_pts.append((0.072 * math.sin(ang), belt_y, 0.076 * math.cos(ang)))
 
-    belt_strap = swept_tube(
-        belt_pts,
-        (0.0115, 0.0056),
-        radial_segs=10,
-        closed=True,
-        cap_start=False,
-        cap_end=False,
-        name="fire_waist_belt",
-        material="gear_dark",
-    )
+    if lod == "lod1":
+        belt_strap = rounded_box(0.156, 0.022, 0.160, bevel=0.0, name="fire_waist_belt", material="gear_dark").translate(float(tc[0]), belt_y, float(tc[2]))
+    else:
+        belt_strap = swept_tube(
+            belt_pts,
+            (0.0115, 0.0056),
+            radial_segs=10,
+            closed=True,
+            cap_start=False,
+            cap_end=False,
+            name="fire_waist_belt",
+            material="gear_dark",
+        )
     scene.add("fire_belt", belt_strap)
 
     # Gleaming brass firefighter buckle centered cleanly on the front (+Z) of the waist belt.
     front_pt = max(belt_pts, key=lambda pt: pt[2])
     bx, by, bz = front_pt[0], front_pt[1], front_pt[2] + 0.0035
-    scene.add(
-        "fire_belt",
-        [
-            rounded_box(0.036, 0.028, 0.011, bevel=0.0032, segs=2, name="fire_belt_buckle_frame", material="gear_gold_metal").translate(bx, by, bz),
-            rounded_box(0.021, 0.015, 0.013, bevel=0.0022, segs=2, name="fire_belt_buckle_cut", material="gear_dark").translate(bx, by, bz),
-            rounded_box(0.0055, 0.025, 0.014, bevel=0.0020, segs=2, name="fire_belt_buckle_pin", material="gear_brass_trim").translate(bx, by, bz + 0.0018),
-        ],
-    )
+    if lod == "showcase":
+        scene.add(
+            "fire_belt",
+            [
+                rounded_box(0.036, 0.028, 0.011, bevel=0.0032, segs=2, name="fire_belt_buckle_frame", material="gear_gold_metal").translate(bx, by, bz),
+                rounded_box(0.021, 0.015, 0.013, bevel=0.0022, segs=2, name="fire_belt_buckle_cut", material="gear_dark").translate(bx, by, bz),
+                rounded_box(0.0055, 0.025, 0.014, bevel=0.0020, segs=2, name="fire_belt_buckle_pin", material="gear_brass_trim").translate(bx, by, bz + 0.0018),
+            ],
+        )
+    else:
+        scene.add("fire_belt", rounded_box(0.036, 0.028, 0.011, bevel=0.0, segs=1, name="fire_belt_buckle_frame", material="gear_gold_metal").translate(bx, by, bz))
 
     # Right-hip (-X) leather holster loop & brass rivet stud anchoring the side-holstered magnifying glass.
     hip_pt = min(belt_pts, key=lambda pt: pt[0] + 0.35 * abs(pt[2] + 0.022))
     hx, hy, hz = hip_pt[0] - 0.005, hip_pt[1], hip_pt[2]
-    holster_tab = (
-        rounded_box(0.016, 0.030, 0.024, bevel=0.004, segs=2, name="fire_holster_tab", material="gear_dark")
-        .translate(hx - 0.004, hy, hz)
-    )
-    holster_stud = (
-        sphere(0.0075, u_segs=10, v_segs=8, name="fire_holster_stud", material="gear_gold_metal")
-        .translate(hx - 0.011, hy + 0.006, hz)
-    )
-    holster_ring = (
-        torus_arc(0.019, 0.0052, u_segs=20, v_segs=8, plane="xz", name="fire_holster_ring", material="gear_dark")
-        .rotate_xyz(rx=-30.0, rz=-6.0, degrees=True)
-        .translate(hx - 0.021, hy - 0.001, hz - 0.004)
-    )
-    brass_clip = (
-        torus_arc(0.015, 0.0040, u_segs=18, v_segs=8, plane="yz", name="fire_holster_d_ring", material="gear_gold_metal")
-        .translate(hx - 0.012, hy + 0.006, hz - 0.002)
-    )
-    scene.add("fire_belt", [holster_tab, holster_stud, holster_ring, brass_clip])
+    if lod == "showcase":
+        holster_tab = (
+            rounded_box(0.016, 0.030, 0.024, bevel=0.004, segs=2, name="fire_holster_tab", material="gear_dark")
+            .translate(hx - 0.004, hy, hz)
+        )
+        holster_stud = (
+            sphere(0.0075, u_segs=10, v_segs=8, name="fire_holster_stud", material="gear_gold_metal")
+            .translate(hx - 0.011, hy + 0.006, hz)
+        )
+        holster_ring = (
+            torus_arc(0.019, 0.0052, u_segs=20, v_segs=8, plane="xz", name="fire_holster_ring", material="gear_dark")
+            .rotate_xyz(rx=-30.0, rz=-6.0, degrees=True)
+            .translate(hx - 0.021, hy - 0.001, hz - 0.004)
+        )
+        brass_clip = (
+            torus_arc(0.015, 0.0040, u_segs=18, v_segs=8, plane="yz", name="fire_holster_d_ring", material="gear_gold_metal")
+            .translate(hx - 0.012, hy + 0.006, hz - 0.002)
+        )
+        scene.add("fire_belt", [holster_tab, holster_stud, holster_ring, brass_clip])
     scene.attach_world_node("fire_belt", "upper_body", preserve_world_pose=False)
 
     if include_holstered_glass:
@@ -930,8 +950,11 @@ def _scale_fire_head(
     return new_hc, new_hr, new_top, new_eye_l
 
 
-def build_fire(blink: float = 0.0, *, hold_magnifying_glass: bool = False) -> SceneBuilder:
+def build_fire(blink: float = 0.0, *, hold_magnifying_glass: bool = False, lod: Optional[str] = None) -> SceneBuilder:
     """Build the sculpted 3D Fire Ant SceneBuilder (smaller cute head, oversized Option A hat, empty idle hands)."""
+    if lod is not None:
+        with lod_profile(lod):
+            return build_fire(blink=blink, hold_magnifying_glass=hold_magnifying_glass)
     scene, anchors = build_base_ant(
         scene_name="ant_fire",
         include_antennae=False,
@@ -984,6 +1007,6 @@ def build_fire(blink: float = 0.0, *, hold_magnifying_glass: bool = False) -> Sc
     return scene
 
 
-def build_ant(blink: float = 0.0, *, hold_magnifying_glass: bool = False) -> SceneBuilder:
+def build_ant(blink: float = 0.0, *, hold_magnifying_glass: bool = False, lod: Optional[str] = None) -> SceneBuilder:
     """Canonical entry point discovered by build_all.py."""
-    return build_fire(blink=blink, hold_magnifying_glass=hold_magnifying_glass)
+    return build_fire(blink=blink, hold_magnifying_glass=hold_magnifying_glass, lod=lod)

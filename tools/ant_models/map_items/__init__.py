@@ -34,9 +34,9 @@ CATEGORIES: Tuple[Tuple[str, str], ...] = (
     ("structures", "Hills & Gear"),
 )
 
-# Waves 1–5 complete 1998 Ants 3D Map Items showcase (216 / 216 = 100%):
+# Waves 1–6 complete 1998 Ants 3D Map Items showcase (221 / 221 = 100%):
 # - Plants & Grass: 35 / 35 complete (100%)
-# - Hills & Gameplay Gear: 14 / 14 complete (100%; mud bridges excluded as ground tiles)
+# - Hills, Gameplay Gear & Mud Bridges: 19 / 19 complete (100%; includes bridge1..bridge4, bridge4b)
 # - Toys, Props, Hardware, Doll & Characters: 51 / 51 complete (100%)
 # - Food & Power-Up Nectar: 94 / 94 complete (100%)
 # - Rocks, Boulders & Pebbles: 22 / 22 complete (100%).
@@ -268,6 +268,11 @@ MAP_ITEM_SPECS: Tuple[MapItemSpec, ...] = (
     MapItemSpec("blackbomb", "Planted Bomb (Black)", "structures", 131, "blackbomb", "bomb", "Black", default_yaw=0.0, default_pitch=28.0, builder_module="items_structures", builder_fn="build_blackbomb"),
     MapItemSpec("bluebomb", "Planted Bomb (Blue)", "structures", 132, "bluebomb", "bomb", "Blue", default_yaw=0.0, default_pitch=28.0, builder_module="items_structures", builder_fn="build_bluebomb"),
     MapItemSpec("wallup04", "Fire Wall Flame", "structures", 134, "wallup04", "flame", "", default_yaw=0.0, default_pitch=22.0, builder_module="items_structures", builder_fn="build_wallup04"),
+    MapItemSpec("bridge1", "Mud Bridge (Stage 1)", "structures", 34, "bridge1", "bridge", "Stage 1", default_yaw=0.0, default_pitch=52.0, builder_module="items_structures", builder_fn="build_bridge1"),
+    MapItemSpec("bridge2", "Mud Bridge (Stage 2)", "structures", 35, "bridge2", "bridge", "Stage 2", default_yaw=0.0, default_pitch=52.0, builder_module="items_structures", builder_fn="build_bridge2"),
+    MapItemSpec("bridge3", "Mud Bridge (Stage 3)", "structures", 36, "bridge3", "bridge", "Stage 3", default_yaw=0.0, default_pitch=52.0, builder_module="items_structures", builder_fn="build_bridge3"),
+    MapItemSpec("bridge4", "Mud Bridge (Complete)", "structures", 37, "bridge4", "bridge", "Full", default_yaw=0.0, default_pitch=52.0, builder_module="items_structures", builder_fn="build_bridge4"),
+    MapItemSpec("bridge4b", "Mud Bridge (Weathered)", "structures", 38, "bridge4b", "bridge", "Weathered", default_yaw=0.0, default_pitch=52.0, builder_module="items_structures", builder_fn="build_bridge4b"),
 )
 
 SPECS_BY_ID: Dict[str, MapItemSpec] = {s.id: s for s in MAP_ITEM_SPECS}

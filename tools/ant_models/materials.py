@@ -23,6 +23,20 @@ def srgb_rgba_to_linear(rgba: Tuple[float, float, float, float]) -> Tuple[float,
     return (srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), max(0.0, min(1.0, float(a))))
 
 
+TEAM_SLOT_FIXED = 0
+TEAM_SLOT_PRIMARY = 1
+TEAM_SLOT_DARK = 2
+
+
+def material_team_slot(name: str) -> int:
+    """Return 2-bit instancing team_slot (0=fixed, 1=chitin_team, 2=chitin_dark)."""
+    if name == "chitin_team":
+        return TEAM_SLOT_PRIMARY
+    if name == "chitin_dark":
+        return TEAM_SLOT_DARK
+    return TEAM_SLOT_FIXED
+
+
 @dataclass(frozen=True)
 class MaterialSpec:
     """Metallic-roughness PBR material matching glTF 2.0 pbrMetallicRoughness.
@@ -64,6 +78,7 @@ class MaterialSpec:
         base_tex_index: Optional[int] = None,
         normal_tex_index: Optional[int] = None,
         mr_tex_index: Optional[int] = None,
+        include_team_slot: bool = False,
     ) -> Dict[str, object]:
         """Serialize to a glTF 2.0 material object with IEC-linear baseColorFactor."""
         mode = self.resolved_alpha_mode()
@@ -90,6 +105,8 @@ class MaterialSpec:
                 "index": int(normal_tex_index),
                 "scale": round(float(self.normal_scale), 4),
             }
+        if include_team_slot:
+            out["extras"] = {"team_slot": material_team_slot(self.name)}
         return out
 
 

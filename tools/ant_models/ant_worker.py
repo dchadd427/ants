@@ -16,29 +16,33 @@ Coordinate system (glTF 2.0 right-handed):
 """
 from __future__ import annotations
 
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 import numpy as np
 
 try:
-    from .base_ant import build_base_ant, sync_leg_flex_to_clip
+    from .base_ant import _head_sculpt_fn, _paint_cranium_colors, build_base_ant, sync_leg_flex_to_clip
     from .hit_clips import add_worker_hit
     from .mesh_core import (
         AnimationChannel,
         SceneBuilder,
         ellipsoid,
+        get_lod,
+        lod_profile,
         quat_from_euler_xyz,
         quat_mul,
         superellipsoid,
         swept_tube,
     )
 except ImportError:
-    from base_ant import build_base_ant, sync_leg_flex_to_clip  # type: ignore
+    from base_ant import _head_sculpt_fn, _paint_cranium_colors, build_base_ant, sync_leg_flex_to_clip  # type: ignore
     from hit_clips import add_worker_hit  # type: ignore
     from mesh_core import (  # type: ignore
         AnimationChannel,
         SceneBuilder,
         ellipsoid,
+        get_lod,
+        lod_profile,
         quat_from_euler_xyz,
         quat_mul,
         superellipsoid,
@@ -48,6 +52,8 @@ except ImportError:
 
 def _add_carapace_details(scene: SceneBuilder, anchors: dict) -> None:
     """Subtle smooth organic chitin accents fitted flush onto Worker's fuller 0.93x thorax."""
+    if get_lod() == "lod1":
+        return
     # Petite curved breastplate crest hugging the fuller chest carapace (`z_max ~ 0.088`).
     crest = (
         superellipsoid(0.036, 0.048, 0.015, e1=0.80, e2=0.84, u_segs=16, v_segs=12, name="chest_crest", material="chitin_team")
@@ -293,19 +299,25 @@ def _sculpt_worker_head_profile(scene: SceneBuilder, anchors: dict) -> None:
             (side * 0.056, 0.124 + lift, 0.062 + curl_z),
             (side * 0.058, 0.112 + 0.9 * lift, 0.074 + curl_z),
         ]
+        lod = get_lod()
+        use_pts = [pts[0], pts[2], pts[4], pts[6]] if lod == "lod1" else (pts if lod == "showcase" else [pts[0], pts[2], pts[3], pts[5], pts[6]])
+        use_rads = [rads[0], rads[2], rads[4], rads[6]] if lod == "lod1" else (rads if lod == "showcase" else [rads[0], rads[2], rads[3], rads[5], rads[6]])
         stalk = swept_tube(
-            pts,
-            rads,
+            use_pts,
+            use_rads,
             radial_segs=12,
             smooth_subdiv=3,
             cap_rings=4,
             name=f"antenna_stalk_{tag}",
             material="chitin_dark",
         )
-        sock = ellipsoid(0.026, 0.013, 0.026, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="chitin_dark").rotate_xyz(
-            rx=0.18, rz=-side * 0.50
-        )
-        scene.nodes[ant_node] = [stalk, sock]
+        ant_parts = [stalk]
+        if lod == "showcase":
+            sock = ellipsoid(0.026, 0.013, 0.026, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="chitin_dark").rotate_xyz(
+                rx=0.18, rz=-side * 0.50
+            )
+            ant_parts.append(sock)
+        scene.nodes[ant_node] = ant_parts
         scene.set_node_transform(
             ant_node,
             translation=(bx - float(nc[0]), by - float(nc[1]), bz - float(nc[2])),
@@ -541,8 +553,11 @@ def _add_worker_attack_animation(scene: SceneBuilder) -> None:
     sync_leg_flex_to_clip(scene, "Attack")
 
 
-def build_worker(blink: float = 0.0) -> SceneBuilder:
+def build_worker(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuilder:
     """Build the curious, charming classic Worker Ant (`blink` in [0, 1] sets resting eyelid closure)."""
+    if lod is not None:
+        with lod_profile(lod):
+            return build_worker(blink=blink)
     scene, anchors = build_base_ant(
         scene_name="ant_worker",
         include_brows=False,
@@ -563,6 +578,15 @@ def build_worker(blink: float = 0.0) -> SceneBuilder:
         right_arm_pose="idle",
         blink=blink,
     )
+    if get_lod() == "lod0":
+        # Worker has no gear/headwear, so give its bare head smooth extra LOD0 fidelity (~2,200+ tris).
+        hx, hy, hz = anchors["head_center"]
+        with lod_profile("showcase"):
+            hi_cranium = _paint_cranium_colors(
+                superellipsoid(0.200, 0.188, 0.178, e1=0.72, e2=0.76, u_segs=20, v_segs=14, name="cranium", material="chitin_team")
+                .deform(_head_sculpt_fn)
+            ).rotate_xyz(rx=-0.06).translate(hx, hy, hz)
+        scene.nodes["head"] = [hi_cranium if p.name == "cranium" else p for p in scene.get_node("head")]
     _sculpt_worker_head_profile(scene, anchors)
     _slim_worker_torso_and_tail(scene, anchors)
     _add_carapace_details(scene, anchors)
@@ -575,9 +599,9 @@ def build_worker(blink: float = 0.0) -> SceneBuilder:
     return scene
 
 
-def build_ant(blink: float = 0.0) -> SceneBuilder:
+def build_ant(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuilder:
     """Canonical module entrypoint for `build_all.py`."""
-    return build_worker(blink=blink)
+    return build_worker(blink=blink, lod=lod)
 
 
 __all__ = ["build_ant", "build_worker"]

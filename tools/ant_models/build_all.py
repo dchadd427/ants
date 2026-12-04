@@ -72,12 +72,20 @@ def _load_ant_builder(ant_id: str):
     raise AttributeError(f"Module {mod_name}.py defines none of build_ant(), build_{ant_id}(), or build()")
 
 
-def build_scene_for(ant_id: str, *, bake_ao: bool = True):
+def build_scene_for(ant_id: str, *, bake_ao: bool = True, lod: Optional[str] = None):
     """Build and return SceneBuilder for `ant_id` (with baked crevice AO), or None if absent."""
     builder = _load_ant_builder(ant_id)
     if builder is None:
         return None
-    result = builder()
+    if lod is not None:
+        try:
+            from .mesh_core import lod_profile
+        except ImportError:
+            from mesh_core import lod_profile  # type: ignore
+        with lod_profile(lod):
+            result = builder()
+    else:
+        result = builder()
     scene = result[0] if isinstance(result, tuple) else result
     if bake_ao and scene is not None:
         try:

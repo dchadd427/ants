@@ -35,8 +35,10 @@ if np is not None:
             cone,
             cylinder,
             ellipsoid,
+            get_lod,
             quat_from_euler_xyz,
             quat_mul,
+            rounded_box,
             sphere,
             torus_arc,
         )
@@ -51,8 +53,10 @@ if np is not None:
             cone,
             cylinder,
             ellipsoid,
+            get_lod,
             quat_from_euler_xyz,
             quat_mul,
+            rounded_box,
             sphere,
             torus_arc,
         )
@@ -151,6 +155,11 @@ def _attach_fire_mag_glass(
 
 def _attach_fire_sunbeam(scene: SceneBuilder) -> str:
     """Attach hidden focused golden-white sunbeam column + ground hotspot + rising smoke (`afsf f7-f17`)."""
+    if get_lod() != "showcase":
+        parts = [rounded_box(0.05, 0.45, 0.05, bevel=0.0, name="sunbeam_gold_shaft", material="gear_yellow_plastic").translate(0.0, 0.228, 0.0)]
+        scene.add("fire_sunbeam", parts)
+        scene.set_node_transform("fire_sunbeam", translation=_HIDE_POS, scale=_HIDE_SCALE)
+        return "fire_sunbeam"
     # Built in local coords with ground hotspot at Y = 0.0 and beam rising cleanly up to the held lens (`Y = 0.456`).
     parts: List[MeshPart] = [
         # Bright glowing white-hot solar inner core ray shooting straight down from lens center to ground.
@@ -182,6 +191,14 @@ def _attach_fire_sunbeam(scene: SceneBuilder) -> str:
 
 def _attach_fire_spark(scene: SceneBuilder) -> str:
     """Attach hidden roaring layered campfire flame + billowing ignition smoke cloud (`afsf f17-f21`)."""
+    lod = get_lod()
+    if lod != "showcase":
+        parts = [cone(0.11, 0.36, radial_segs=6, name="fire_tongue_center", material="gear_yellow_plastic").translate(0.0, 0.18, 0.0)]
+        if lod == "lod0":
+            parts.append(rounded_box(0.14, 0.08, 0.14, bevel=0.0, name="fire_smoke_puff_0", material="eye_white").translate(0.0, 0.38, 0.0))
+        scene.add("fire_spark", parts)
+        scene.set_node_transform("fire_spark", translation=_HIDE_POS, scale=_HIDE_SCALE)
+        return "fire_spark"
     # Built with flame base seated cleanly at local Y = 0.0 (`~0.38m` tall roaring flame matching `afsf901`!).
     parts: List[MeshPart] = [
         # Hot glowing white-yellow heart + tall vibrant golden flame spire.
@@ -223,6 +240,16 @@ def _attach_fire_spark(scene: SceneBuilder) -> str:
 
 def _attach_fire_extinguisher_and_foam(scene: SceneBuilder) -> Tuple[str, str]:
     """Attach hidden handheld crimson fire extinguisher (`fire_extinguisher`) & billowing foam (`fire_foam`)."""
+    lod = get_lod()
+    if lod != "showcase":
+        ext_parts = [cylinder(0.052, 0.052, 0.22, radial_segs=14, bevel=0.0, axis="z", name="ext_tank", material="gear_accent")]
+        if lod == "lod0":
+            ext_parts.append(cone(0.042, 0.095, radial_segs=6, name="ext_horn", material="gear_steel").rotate_xyz(rx=-90.0, degrees=True).translate(0.0, 0.0, +0.16))
+        scene.add("fire_extinguisher", ext_parts, parent="upper_body")
+        scene.set_node_transform("fire_extinguisher", translation=(0.0, 0.05, 0.0), scale=_HIDE_SCALE)
+        scene.add("fire_foam", rounded_box(0.16, 0.14, 0.28, bevel=0.0, name="ext_foam_0", material="eye_white").translate(0.0, 0.0, 0.20))
+        scene.set_node_transform("fire_foam", translation=_HIDE_POS, scale=_HIDE_SCALE)
+        return "fire_extinguisher", "fire_foam"
     ext_parts: List[MeshPart] = [
         # Compact crimson pressurized tank gripped horizontally/angled across hands (`afxf301`/`901 f4-f7`).
         cylinder(0.052, 0.052, 0.185, radial_segs=18, bevel=0.012, axis="z", name="ext_tank", material="gear_accent"),

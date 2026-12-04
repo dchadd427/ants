@@ -27,6 +27,7 @@ if np is not None:
             curved_tube,
             cylinder,
             ellipsoid,
+            get_lod,
             lathe,
             recompute_smooth_normals,
             rounded_box,
@@ -48,6 +49,7 @@ if np is not None:
             curved_tube,
             cylinder,
             ellipsoid,
+            get_lod,
             lathe,
             recompute_smooth_normals,
             rounded_box,
@@ -997,7 +999,7 @@ def _ritz_disc(name: str, stage: int) -> List[MeshPart]:
     """High-res 22-tooth scalloped golden-butter Ritz cracker with REAL 3D recessed toasted docker holes & jagged bites!"""
     parts: List[MeshPart] = []
     r_base = 0.288
-    n_rings, n_ang = 16, 88
+    n_rings, n_ang = (6, 36) if get_lod() == "item_game" else (16, 88)
     dh_coords = [(0.205 * math.cos(k * 2.0 * math.pi / 7.0 + 0.35), 0.205 * math.sin(k * 2.0 * math.pi / 7.0 + 0.35)) for k in range(7)] + [(0.0, 0.0)]
 
     def _bound_r(ang: float) -> Tuple[float, float]:

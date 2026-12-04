@@ -32,9 +32,11 @@ if np is not None:
             curved_tube,
             cylinder,
             ellipsoid,
+            get_lod,
             quat_from_axis_angle,
             quat_from_euler_xyz,
             quat_mul,
+            rounded_box,
             sphere,
             torus_arc,
         )
@@ -48,9 +50,11 @@ if np is not None:
             curved_tube,
             cylinder,
             ellipsoid,
+            get_lod,
             quat_from_axis_angle,
             quat_from_euler_xyz,
             quat_mul,
+            rounded_box,
             sphere,
             torus_arc,
         )
@@ -106,12 +110,15 @@ def quat_track(r0: Quat, deltas: Sequence[Vec3], *, close_loop: bool = True) -> 
 def _add_thief_loot_prop(scene: SceneBuilder) -> Tuple[str, Vec3]:
     """Add a small golden food-crumb loot prop hidden inside thorax (`scale=1e-4`) at rest."""
     node = "thief_loot_crumb"
-    parts: List[MeshPart] = [
-        ellipsoid(0.056, 0.044, 0.050, u_segs=14, v_segs=10, name="loot_crumb_main", material="gear_gold"),
-        ellipsoid(0.036, 0.030, 0.034, u_segs=12, v_segs=8, name="loot_crumb_lobe_a", material="gear_gold").translate(+0.030, +0.014, +0.012),
-        ellipsoid(0.032, 0.028, 0.030, u_segs=12, v_segs=8, name="loot_crumb_lobe_b", material="gear_gold").translate(-0.028, -0.010, +0.016),
-        sphere(0.016, u_segs=10, v_segs=8, name="loot_crumb_gleam", material="gear_gold_metal").translate(+0.012, +0.028, +0.022),
-    ]
+    if get_lod() != "showcase":
+        parts = [rounded_box(0.11, 0.085, 0.10, bevel=0.0, name="loot_crumb_main", material="gear_gold")]
+    else:
+        parts = [
+            ellipsoid(0.056, 0.044, 0.050, u_segs=14, v_segs=10, name="loot_crumb_main", material="gear_gold"),
+            ellipsoid(0.036, 0.030, 0.034, u_segs=12, v_segs=8, name="loot_crumb_lobe_a", material="gear_gold").translate(+0.030, +0.014, +0.012),
+            ellipsoid(0.032, 0.028, 0.030, u_segs=12, v_segs=8, name="loot_crumb_lobe_b", material="gear_gold").translate(-0.028, -0.010, +0.016),
+            sphere(0.016, u_segs=10, v_segs=8, name="loot_crumb_gleam", material="gear_gold_metal").translate(+0.012, +0.028, +0.022),
+        ]
     for p in parts:
         scene.add(node, p)
     # Parent to upper_body at (0, 0, 0) inside the opaque thorax so rest/Idle/Attack/Hit bounds change by 0.000 mm!
@@ -317,6 +324,23 @@ def _add_bomber_ability_props(scene: SceneBuilder) -> Tuple[str, str, Vec3]:
 
     bomb_node = "bomber_held_bomb"
     h = 0.126
+    lod = get_lod()
+    if lod != "showcase":
+        b_parts: List[MeshPart] = [
+            cylinder(0.55 * h, 0.62 * h, 0.90 * h, radial_segs=14, bevel=0.0, axis="y", name="hb_wall", material="chitin_team").translate(0.0, 0.45 * h, 0.0),
+            cylinder(0.53 * h, 0.53 * h, 0.86 * h, radial_segs=14, bevel=0.0, axis="y", name="hb_drum", material="bomb_charge").translate(0.0, 1.18 * h, 0.0),
+        ]
+        if lod == "lod0":
+            b_parts.append(rounded_box(0.025, 0.025, 0.025, bevel=0.0, name="hb_spark", material="gear_yellow_plastic").translate(0.58 * h, 2.54 * h, -0.04 * h))
+        for p in b_parts:
+            scene.add(bomb_node, p)
+        scene.set_node_parent(bomb_node, "root")
+        scene.set_node_transform(bomb_node, translation=hide_origin, scale=_TINY)
+        puff_node = "bomber_defuse_puff"
+        scene.add(puff_node, rounded_box(0.11, 0.09, 0.11, bevel=0.0, name="puff_core", material="gear_gold"))
+        scene.set_node_parent(puff_node, "root")
+        scene.set_node_transform(puff_node, translation=hide_origin, scale=_TINY)
+        return bomb_node, puff_node, hide_origin
     # Chunky faithful cup-bomb resting with bottom at local Y = 0.0 so placing at Y = 0.0 sits flush on ground!
     b_parts: List[MeshPart] = [
         cylinder(0.50 * h, 0.54 * h, 0.18 * h, radial_segs=18, bevel=0.008 * h, axis="y", name="hb_bot", material="bomb_cup_trim").translate(0.0, 0.09 * h, 0.0),

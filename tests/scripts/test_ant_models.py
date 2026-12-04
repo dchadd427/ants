@@ -12,6 +12,7 @@ import glob
 import json
 import math
 import os
+from pathlib import Path
 import shutil
 import struct
 import subprocess
@@ -1714,6 +1715,307 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
                 min_ys.append(shared_clips_loco._eval_pose_min_y(sc, ov, node_verts))
             self.assertGreaterEqual(min(min_ys), -0.004, f"{cls_name} Walk dips below Y=0: {min(min_ys):.4f}")
             self.assertLessEqual(min(min_ys), 0.012, f"{cls_name} Walk never plants sole near Y=0: {min(min_ys):.4f}")
+
+    def test_pack_binary_format_roundtrip_and_corruption_detection(self):
+        """Pure-stdlib ANTS3DPK v1 binary pack writer/reader is deterministic, 8B-aligned, and SHA-256 checked."""
+        import gzip
+        import struct
+        import tempfile
+        from tools.ant_models import build_game_pack as bgp
+
+        self.assertEqual(bgp.PACK_MAGIC, b"ANTS3DPK")
+        self.assertEqual(bgp.PACK_VERSION, 1)
+        self.assertAlmostEqual(bgp.K_LIFT, 0.7535541, places=7)
+
+        entries = {
+            "z_last.bin": b"hello world" * 17,
+            "a_first.json": b'{"kLift":0.7535541}',
+            "m_mid.glb": b"glTF\x02\x00\x00\x00" + bytes(range(64)),
+        }
+        raw1 = bgp.encode_pack(entries)
+        raw2 = bgp.encode_pack(dict(reversed(list(entries.items()))))
+        self.assertEqual(raw1, raw2, "ANTS3DPK encoding must be independent of dict insertion order")
+        self.assertEqual(len(raw1) % 8, 0, "Pack total length must be 8-byte aligned")
+
+        magic, ver, count = struct.unpack_from("<8sII", raw1, 0)
+        self.assertEqual((magic, ver, count), (b"ANTS3DPK", 1, 3))
+
+        # Round-trip + write_pack + verify_pack + deterministic .pack.gz (mtime=0)
+        with tempfile.TemporaryDirectory() as tmp:
+            p1 = Path(tmp) / "test.pack"
+            p2 = Path(tmp) / "test2.pack"
+            m1 = bgp.write_pack(p1, entries, write_gz=True)
+            m2 = bgp.write_pack(p2, entries, write_gz=True)
+            self.assertEqual(m1["sha256"], m2["sha256"])
+            self.assertEqual(m1["gz_sha256"], m2["gz_sha256"])
+            self.assertEqual((Path(tmp) / "test.pack.gz").read_bytes(), (Path(tmp) / "test2.pack.gz").read_bytes())
+            self.assertEqual(gzip.decompress((Path(tmp) / "test.pack.gz").read_bytes()), raw1)
+
+            unpacked = bgp.read_pack(p1, verify_hashes=True)
+            self.assertEqual(list(unpacked.keys()), sorted(entries.keys()))
+            self.assertEqual(unpacked, entries)
+            vinfo = bgp.verify_pack(p1)
+            self.assertEqual(vinfo["entry_count"], 3)
+            self.assertEqual(vinfo["sha256"], m1["sha256"])
+
+        # Corrupt a payload byte -> must raise ValueError on SHA-256 check
+        corrupt = bytearray(raw1)
+        corrupt[-9] ^= 0xFF
+        with self.assertRaises(ValueError):
+            bgp.read_pack(bytes(corrupt), verify_hashes=True)
+        # Corrupt magic -> must raise ValueError
+        bad_magic = b"BADMAGIC" + raw1[8:]
+        with self.assertRaises(ValueError):
+            bgp.read_pack(bad_magic)
+
+    def test_material_team_slot_mapping_and_gltf_extras(self):
+        """Material team_slot maps chitin_team->1, chitin_dark->2, fixed->0 without altering showcase defaults."""
+        from tools.ant_models.materials import (
+            TEAM_SLOT_DARK,
+            TEAM_SLOT_FIXED,
+            TEAM_SLOT_PRIMARY,
+            get_material,
+            material_team_slot,
+        )
+
+        self.assertEqual(material_team_slot("chitin_team"), TEAM_SLOT_PRIMARY)
+        self.assertEqual(material_team_slot("chitin_dark"), TEAM_SLOT_DARK)
+        for fixed_mat in ("gear_gold", "gear_dark", "eye_white", "prop_brown", "glass_tinted"):
+            self.assertEqual(material_team_slot(fixed_mat), TEAM_SLOT_FIXED, fixed_mat)
+
+        # Default showcase export omits extras; game-pack export tags extras.team_slot cleanly.
+        spec = get_material("chitin_team")
+        self.assertNotIn("extras", spec.to_gltf_dict())
+        tagged = spec.to_gltf_dict(include_team_slot=True)
+        self.assertEqual(tagged["extras"]["team_slot"], TEAM_SLOT_PRIMARY)
+        self.assertEqual(get_material("chitin_dark").to_gltf_dict(include_team_slot=True)["extras"]["team_slot"], TEAM_SLOT_DARK)
+        self.assertEqual(get_material("gear_gold").to_gltf_dict(include_team_slot=True)["extras"]["team_slot"], TEAM_SLOT_FIXED)
+
+    @unittest.skipUnless(HAS_NUMPY, "numpy is needed")
+    def test_five_canonical_bridges_valid_grounded_and_221_total_items(self):
+        """GAP-1: all 5 bridges (bridge1..bridge4, bridge4b) bring MAP_ITEM_SPECS to 221 valid, grounded 1x1 models."""
+        import json
+        import struct
+        from tools.ant_models.gltf_writer import scene_to_glb_bytes, validate_glb
+        from tools.ant_models.map_items import MAP_ITEM_SPECS, SPECS_BY_ID, resolve_builder
+
+        self.assertEqual(len(MAP_ITEM_SPECS), 221, f"Expected 221 canonical map items, got {len(MAP_ITEM_SPECS)}")
+        expected_bridges = (
+            ("bridge1", 34),
+            ("bridge2", 35),
+            ("bridge3", 36),
+            ("bridge4", 37),
+            ("bridge4b", 38),
+        )
+        reg = {}
+        dims_by_id = {}
+        tris_by_id = {}
+        for bid, expected_chd in expected_bridges:
+            self.assertIn(bid, SPECS_BY_ID, f"Missing bridge spec {bid}")
+            spec = SPECS_BY_ID[bid]
+            self.assertEqual(spec.chd_id, expected_chd)
+            sc = resolve_builder(spec)()
+            bmin, bmax = sc.bounds()
+            self.assertLessEqual(abs(float(bmin[1])), 0.01, f"{bid} not grounded: min_y={bmin[1]}")
+            dx = float(bmax[0] - bmin[0])
+            dz = float(bmax[2] - bmin[2])
+            self.assertLessEqual(dx, 1.02, f"{bid} X footprint exceeds 1 tile: {dx}")
+            self.assertLessEqual(dz, 1.02, f"{bid} Z footprint exceeds 1 tile: {dz}")
+            dims_by_id[bid] = (dx, dz)
+
+            # Valid embedded GLB (showcase) AND valid external-texture GLB (game pack, zero custom extensions)
+            glb_emb = scene_to_glb_bytes(sc, embed_textures=True)
+            info_emb = validate_glb(glb_emb)
+            glb_ext = scene_to_glb_bytes(sc, embed_textures=False, texture_registry=reg, max_texture_size=256)
+            info_ext = validate_glb(glb_ext, texture_registry=reg)
+            self.assertEqual(info_emb["triangles"], info_ext["triangles"])
+            self.assertGreater(info_ext["triangles"], 100)
+            tris_by_id[bid] = info_ext["triangles"]
+
+            jlen = struct.unpack_from("<I", glb_ext, 12)[0]
+            doc = json.loads(glb_ext[20 : 20 + jlen].decode("utf-8"))
+            self.assertNotIn("extensionsUsed", doc)
+            self.assertNotIn("extensionsRequired", doc)
+            self.assertTrue(all("uri" in img and "bufferView" not in img for img in doc.get("images", [])))
+
+        # Progression sanity: bridge1 < bridge2 < bridge3 < bridge4 footprint; bridge4b weathered variant distinct.
+        self.assertLess(dims_by_id["bridge1"][0], dims_by_id["bridge4"][0])
+        self.assertLess(dims_by_id["bridge2"][0], dims_by_id["bridge4"][0])
+        self.assertNotEqual(tris_by_id["bridge4"], tris_by_id["bridge4b"])
+        self.assertGreater(len(reg), 0)
+
+    @unittest.skipUnless(HAS_NUMPY, "numpy is needed")
+    def test_ant_lod0_and_lod1_budgets_grounding_and_88_clips(self):
+        """All 6 ant classes meet LOD0 <= 3,000 tris & LOD1 <= 950 tris with grounding, team_slot, and 88 clips."""
+        import json
+        import struct
+        from tools.ant_models.build_all import ANT_CLASSES, build_scene_for
+        from tools.ant_models.gltf_writer import scene_to_glb_bytes, validate_glb
+
+        showcase_scenes = self._build_all_six()
+        reg = {}
+        for lod, lo_tris, hi_tris in (("lod0", 2000, 3000), ("lod1", 600, 950)):
+            total_clips = 0
+            for cls_name in ANT_CLASSES:
+                sc = build_scene_for(cls_name, lod=lod)
+                glb = scene_to_glb_bytes(
+                    sc,
+                    embed_textures=False,
+                    texture_registry=reg,
+                    max_texture_size=256,
+                    tag_team_slot=True,
+                    snap_float_precision=True,
+                )
+                info = validate_glb(glb, texture_registry=reg)
+                tris = info["triangles"]
+                self.assertGreaterEqual(tris, lo_tris, f"{cls_name} {lod} too sparse: {tris} tris")
+                self.assertLessEqual(tris, hi_tris, f"{cls_name} {lod} exceeds budget: {tris} > {hi_tris} tris")
+                self.assertLessEqual(abs(info["bbox_min"][1]), 0.01, f"{cls_name} {lod} not grounded: {info['bbox_min']}")
+
+                # Preserve exact showcase animation clip names & count (88 total across all 6 classes).
+                exp_clips = [a.name for a in showcase_scenes[cls_name].animations]
+                self.assertEqual(info["animations"], exp_clips, f"{cls_name} {lod} clip mismatch")
+                total_clips += len(info["animations"])
+
+                # Standard glTF 2.0 external URIs, zero custom extensions, and valid team_slot extras on every material.
+                jlen = struct.unpack_from("<I", glb, 12)[0]
+                doc = json.loads(glb[20 : 20 + jlen].decode("utf-8"))
+                self.assertNotIn("extensionsUsed", doc)
+                self.assertNotIn("extensionsRequired", doc)
+                for mat in doc.get("materials", []):
+                    self.assertIn("extras", mat, f"{cls_name} {lod} material {mat.get('name')} missing extras")
+                    self.assertIn(mat["extras"].get("team_slot"), (0, 1, 2))
+            self.assertEqual(total_clips, 88, f"Expected 88 total clips at {lod}, got {total_clips}")
+        self.assertGreater(len(reg), 0)
+
+    @unittest.skipUnless(HAS_NUMPY and HAS_PIL, "numpy and Pillow are needed")
+    def test_build_game_pack_deterministic_budget_and_item_metrics(self):
+        """build_game_pack.py produces 4 deterministic packs <= 10.0 MiB gz, 221 items, and exact kLift=0.7535541."""
+        import json
+        import tempfile
+        from tools.ant_models import build_game_pack as bgp
+
+        with tempfile.TemporaryDirectory() as tmp1, tempfile.TemporaryDirectory() as tmp2:
+            d1, d2 = Path(tmp1), Path(tmp2)
+            m1 = bgp.build_game_packs(d1, verbose=False)
+            m2 = bgp.build_game_packs(d2, verbose=False)
+
+            files1 = sorted(p.name for p in d1.iterdir())
+            files2 = sorted(p.name for p in d2.iterdir())
+            self.assertEqual(files1, files2)
+            expected_files = sorted(
+                ["manifest_3d.json"]
+                + [f"{p}.pack" for p in bgp.PACK_NAMES]
+                + [f"{p}.pack.gz" for p in bgp.PACK_NAMES]
+            )
+            self.assertEqual(files1, expected_files)
+
+            # Byte-for-byte determinism across two independent runs!
+            for fname in expected_files:
+                self.assertEqual((d1 / fname).read_bytes(), (d2 / fname).read_bytes(), f"{fname} not deterministic")
+
+            # Verify all 4 packs & total .pack.gz <= 10.0 MiB budget.
+            total_gz = 0
+            for pname in bgp.PACK_NAMES:
+                v = bgp.verify_pack(d1 / f"{pname}.pack")
+                self.assertEqual(v["sha256"], m1["packs"][pname]["sha256"])
+                self.assertEqual(v["gz_sha256"], m1["packs"][pname]["gz_sha256"])
+                total_gz += v["gz_bytes"]
+            self.assertEqual(total_gz, m1["totals"]["gz_bytes"])
+            self.assertLessEqual(total_gz, bgp.PACK_GZ_BUDGET_BYTES, f"Total .pack.gz {total_gz} exceeds 10 MiB")
+
+            # Check pack contents and item_metrics.json kLift=0.7535541
+            self.assertEqual(m1["pack_version"], 1)
+            self.assertAlmostEqual(m1["kLift"], 0.7535541, places=7)
+            self.assertEqual(m1["item_count"], 221)
+            self.assertEqual(m1["total_ant_clips"], 88)
+            self.assertEqual(m1, m2)
+
+            ants_entries = bgp.read_pack(d1 / "ants_3d.pack")
+            self.assertEqual(len(ants_entries), 12)
+            terrain_entries = bgp.read_pack(d1 / "terrain_3d.pack")
+            self.assertEqual(sorted(terrain_entries.keys()), ["ground.png", "ground_masks.png"])
+            items_entries = bgp.read_pack(d1 / "items_3d.pack")
+            self.assertEqual(len(items_entries), 222)  # 221 GLBs + item_metrics.json
+            metrics = json.loads(items_entries["item_metrics.json"].decode("utf-8"))
+            self.assertAlmostEqual(metrics["kLift"], 0.7535541, places=7)
+            self.assertEqual(metrics["item_count"], 221)
+            for bid in ("bridge1", "bridge2", "bridge3", "bridge4", "bridge4b"):
+                self.assertIn(bid, metrics["items"])
+                self.assertTrue(metrics["items"][bid]["is_bridge"])
+
+    def test_all_540_maps_item_and_bridge_ids_resolve(self):
+        """Read-only check: every standard CHD item & bridge placed across all 540 .LVL maps resolves cleanly."""
+        import json
+        import struct
+        from tools.ant_models.map_items import SPECS_BY_ID
+
+        orig_dir = Path(REPO) / "Original-Ants" / "Maps"
+        comm_dir = Path(REPO) / "Community-Maps"
+        t4_path = Path(REPO) / "docs" / "chd_table4_animations.json"
+        if not (orig_dir.is_dir() and comm_dir.is_dir() and t4_path.is_file()):
+            self.skipTest("Original-Ants/Maps, Community-Maps, or chd_table4_animations.json not present")
+
+        map_files = [
+            p for p in sorted(list(orig_dir.iterdir()) + list(comm_dir.iterdir()))
+            if p.is_file() and p.suffix.lower() == ".lvl"
+        ]
+        self.assertEqual(len(map_files), 540, f"Expected 540 .LVL maps, found {len(map_files)}")
+
+        t4 = json.loads(t4_path.read_text(encoding="utf-8"))
+        t4_names = [str(e["name"]) for e in t4]
+        t4_id_by_low = {nm.lower(): idx for idx, nm in enumerate(t4_names)}
+        spec_chd_ids = {s.chd_id for s in SPECS_BY_ID.values()}
+        spec_low = {k.lower() for k in SPECS_BY_ID}
+        special_ranges = set(range(34, 39)) | set(range(62, 67)) | set(range(129, 133)) | {134} | set(range(245, 249))
+
+        unresolved = set()
+        bridges_seen = set()
+        resolved_count = 0
+        for mp in map_files:
+            data = mp.read_bytes()
+            if len(data) < 48 or struct.unpack_from("<I", data, 0)[0] != 8:
+                continue
+            pos = 40
+            tcount = struct.unpack_from("<H", data, pos)[0]
+            pos += 2
+            dnames = [
+                data[pos + i * 11 : pos + (i + 1) * 11].split(b"\x00")[0].decode("latin1")
+                for i in range(tcount + 1)
+            ]
+            pos += (tcount + 1) * 11
+            rows, cols = struct.unpack_from("<II", data, pos)
+            pos += 8
+            rows &= 0xFFFF
+            cols &= 0xFFFF
+            pos += rows * cols * 6  # skip Layer 1 ground
+            for _ in range(rows * cols):
+                tid, flg, _prop = struct.unpack_from("<HHH", data, pos)
+                pos += 6
+                if tid in (0, 0xFFFF, 0x7FFE):
+                    continue
+                nm = dnames[tid] if tid < len(dnames) else ""
+                if (not nm or nm == ".") and tid not in special_ranges:
+                    continue
+                low = nm.lower()
+                chd_id = t4_id_by_low.get(low, tid if tid < len(t4_names) else -1)
+                if chd_id < 0:
+                    continue
+                chd_name = t4_names[chd_id].lower()
+                if (flg & 1) == 0 and chd_id not in (set(range(34, 39)) | set(range(62, 67)) | set(range(129, 135))):
+                    continue
+                if 431 <= chd_id <= 669 or chd_id < 34 or 148 <= chd_id <= 155:
+                    continue
+                if chd_id in spec_chd_ids or chd_name in spec_low:
+                    resolved_count += 1
+                    if 34 <= chd_id <= 38:
+                        bridges_seen.add(chd_name)
+                else:
+                    unresolved.add((chd_id, chd_name))
+
+        self.assertGreater(resolved_count, 100000)
+        self.assertTrue({"bridge2", "bridge3", "bridge4"}.issubset(bridges_seen), f"Expected bridges in maps, saw {bridges_seen}")
+        self.assertEqual(unresolved, set(), f"Unresolved standard map items across 540 maps: {sorted(unresolved)}")
 
 
 if __name__ == "__main__":

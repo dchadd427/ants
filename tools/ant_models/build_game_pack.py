@@ -1,0 +1,554 @@
+"""Deterministic 3D Game Asset Pack Builder (`ANTS3DPK` v1) for Ants 3D.
+
+Produces four flat binary `.pack` archives, deterministic `.pack.gz` (`mtime=0`)
+companions, and `manifest_3d.json` under `assets/models_3d/` (gitignored):
+
+  1. `textures_3d.pack` — deduplicated shared PBR PNG textures across all ~42 families
+  2. `ants_3d.pack`     — 6 ant classes x (`lod0` <= 3,000 tris + `lod1` <= 950 tris),
+                          all 88 clips intact, `team_slot` material tags (0/1/2)
+  3. `items_3d.pack`    — all 221 map items (including 5 bridges) + `item_metrics.json`
+                          computed at exact `kLift = 0.7535541` (`cot(53 deg)`)
+  4. `terrain_3d.pack`  — `ground.png` (239 original 32x32 tiles) + `ground_masks.png`
+
+Flat Binary Wire Format (`ANTS3DPK` v1, all integers little-endian)
+-------------------------------------------------------------------
+Designed so C++ `model_pack.cpp` reads it verbatim with zero zip dependency and
+8-byte aligned GLB/PNG payloads:
+
+    struct PackHeader {               // 16 bytes at file offset 0
+        char     magic[8];            // "ANTS3DPK"
+        uint32_t version;             // 1
+        uint32_t entry_count;         // N (entries sorted lexicographically by UTF-8 name)
+    };
+
+    // Followed immediately by N variable-length TOC entries starting at offset 16:
+    struct PackTocEntryPrefix {       // 52 bytes ("<IQQ32s")
+        uint32_t name_len;            // byte length of UTF-8 name (not NUL-terminated)
+        uint64_t offset;              // absolute file offset of payload (offset % 8 == 0)
+        uint64_t size;                // exact payload byte length
+        uint8_t  sha256[32];          // raw SHA-256 digest of payload bytes
+    };
+    // Followed immediately by `uint8_t name[name_len]` (UTF-8).
+
+    // After the Nth TOC entry: 0..7 zero padding bytes up to an 8-byte boundary.
+    // Then each entry's `size` payload bytes at `offset`, padded with 0..7 zero bytes
+    // so every subsequent payload and the final file length are 8-byte aligned.
+
+Pure-stdlib safe on import for `PACK_MAGIC`, `PACK_VERSION`, `K_LIFT`,
+`write_pack`, `read_pack`, `verify_pack`, and `gzip_deterministic`.
+
+Usage:
+    python3 -m tools.ant_models.build_game_pack --out assets/models_3d
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import gzip
+import hashlib
+import io
+import json
+import math
+import os
+import struct
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+
+PACK_MAGIC: bytes = b"ANTS3DPK"
+PACK_VERSION: int = 1
+HEADER_STRUCT = struct.Struct("<8sII")      # 16 bytes
+TOC_PREFIX_STRUCT = struct.Struct("<IQQ32s")  # 52 bytes
+PAYLOAD_ALIGN: int = 8
+
+K_LIFT: float = 0.7535541  # exact cot(53 deg) = 1 / tan(53 deg)
+K_LIFT_DEG: float = 53.0
+TILE_PX: float = 32.0
+DEFAULT_MAX_TEXTURE_SIZE: int = 256
+PACK_GZ_BUDGET_BYTES: int = int(10.0 * 1024 * 1024)  # 10.0 MiB hard budget
+
+ANT_CLASSES: Tuple[str, ...] = ("bomber", "combat", "fire", "swimmer", "thief", "worker")
+ANT_LODS: Tuple[str, ...] = ("lod0", "lod1")
+PACK_NAMES: Tuple[str, ...] = ("textures_3d", "ants_3d", "items_3d", "terrain_3d")
+
+
+def _align8(n: int) -> int:
+    rem = n % PAYLOAD_ALIGN
+    return n if rem == 0 else n + (PAYLOAD_ALIGN - rem)
+
+
+def sha256_bytes(data: bytes) -> bytes:
+    return hashlib.sha256(data).digest()
+
+
+def sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def gzip_deterministic(data: bytes, *, compresslevel: int = 9) -> bytes:
+    """Compress `data` into deterministic gzip bytes (`filename=""`, `mtime=0`)."""
+    buf = io.BytesIO()
+    with gzip.GzipFile(filename="", mode="wb", fileobj=buf, compresslevel=compresslevel, mtime=0) as gz:
+        gz.write(data)
+    return buf.getvalue()
+
+
+def encode_pack(entries: Mapping[str, bytes]) -> bytes:
+    """Encode `{name: payload_bytes}` into deterministic `ANTS3DPK` v1 binary bytes."""
+    sorted_items: List[Tuple[str, bytes, bytes]] = []
+    for name in sorted(entries.keys()):
+        if not name:
+            raise ValueError("Pack entry name must be non-empty")
+        name_b = name.encode("utf-8")
+        payload = bytes(entries[name])
+        sorted_items.append((name, name_b, payload))
+
+    toc_size = sum(TOC_PREFIX_STRUCT.size + len(name_b) for _, name_b, _ in sorted_items)
+    cur_offset = _align8(HEADER_STRUCT.size + toc_size)
+
+    toc_chunks: List[bytes] = []
+    payload_chunks: List[bytes] = []
+    for _, name_b, payload in sorted_items:
+        digest = sha256_bytes(payload)
+        toc_chunks.append(
+            TOC_PREFIX_STRUCT.pack(len(name_b), cur_offset, len(payload), digest) + name_b
+        )
+        payload_chunks.append(payload)
+        pad_len = _align8(len(payload)) - len(payload)
+        if pad_len:
+            payload_chunks.append(b"\x00" * pad_len)
+        cur_offset += len(payload) + pad_len
+
+    header = HEADER_STRUCT.pack(PACK_MAGIC, PACK_VERSION, len(sorted_items))
+    toc_raw = b"".join(toc_chunks)
+    toc_pad_len = _align8(HEADER_STRUCT.size + len(toc_raw)) - (HEADER_STRUCT.size + len(toc_raw))
+    return header + toc_raw + (b"\x00" * toc_pad_len) + b"".join(payload_chunks)
+
+
+def write_pack(path: Path, entries: Mapping[str, bytes], *, write_gz: bool = True) -> Dict[str, Any]:
+    """Write `<path>` and optional `<path>.gz`, returning byte counts and SHA-256 hashes."""
+    raw = encode_pack(entries)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(raw)
+    meta: Dict[str, Any] = {
+        "file": path.name,
+        "entry_count": len(entries),
+        "raw_bytes": len(raw),
+        "sha256": sha256_hex(raw),
+    }
+    if write_gz:
+        gz_bytes = gzip_deterministic(raw)
+        gz_path = path.with_suffix(path.suffix + ".gz")
+        gz_path.write_bytes(gz_bytes)
+        meta["gz_file"] = gz_path.name
+        meta["gz_bytes"] = len(gz_bytes)
+        meta["gz_sha256"] = sha256_hex(gz_bytes)
+    return meta
+
+
+def read_pack(data_or_path: Any, *, verify_hashes: bool = True) -> Dict[str, bytes]:
+    """Read an `ANTS3DPK` v1 pack (from bytes or file path) into `{name: payload_bytes}`."""
+    if isinstance(data_or_path, (bytes, bytearray, memoryview)):
+        raw = bytes(data_or_path)
+    else:
+        raw = Path(data_or_path).read_bytes()
+
+    if len(raw) < HEADER_STRUCT.size:
+        raise ValueError(f"Pack truncated: {len(raw)} bytes < {HEADER_STRUCT.size}")
+    magic, version, entry_count = HEADER_STRUCT.unpack_from(raw, 0)
+    if magic != PACK_MAGIC:
+        raise ValueError(f"Invalid pack magic {magic!r}; expected {PACK_MAGIC!r}")
+    if version != PACK_VERSION:
+        raise ValueError(f"Unsupported pack version {version}; expected {PACK_VERSION}")
+
+    pos = HEADER_STRUCT.size
+    toc: List[Tuple[str, int, int, bytes]] = []
+    prev_name: Optional[str] = None
+    for idx in range(entry_count):
+        if pos + TOC_PREFIX_STRUCT.size > len(raw):
+            raise ValueError(f"TOC entry {idx} prefix extends past EOF")
+        name_len, offset, size, expected_sha = TOC_PREFIX_STRUCT.unpack_from(raw, pos)
+        pos += TOC_PREFIX_STRUCT.size
+        if name_len == 0 or pos + name_len > len(raw):
+            raise ValueError(f"TOC entry {idx} invalid name_len {name_len}")
+        name = raw[pos : pos + name_len].decode("utf-8")
+        pos += name_len
+        if prev_name is not None and name <= prev_name:
+            raise ValueError(f"TOC not strictly sorted: {name!r} <= {prev_name!r}")
+        prev_name = name
+        if offset % PAYLOAD_ALIGN != 0:
+            raise ValueError(f"TOC entry {name!r} offset {offset} is not {PAYLOAD_ALIGN}-byte aligned")
+        if offset + size > len(raw):
+            raise ValueError(f"TOC entry {name!r} payload [{offset}:{offset + size}] exceeds EOF {len(raw)}")
+        toc.append((name, offset, size, expected_sha))
+
+    toc_end = _align8(pos)
+    out: Dict[str, bytes] = {}
+    for name, offset, size, expected_sha in toc:
+        if offset < toc_end:
+            raise ValueError(f"TOC entry {name!r} overlaps TOC ({offset} < {toc_end})")
+        payload = raw[offset : offset + size]
+        if verify_hashes and sha256_bytes(payload) != expected_sha:
+            raise ValueError(f"SHA-256 mismatch for pack entry {name!r}")
+        out[name] = payload
+    return out
+
+
+def verify_pack(path: Path) -> Dict[str, Any]:
+    """Verify `.pack` (and `.pack.gz` if present) and return summary metadata."""
+    raw = path.read_bytes()
+    entries = read_pack(raw, verify_hashes=True)
+    info: Dict[str, Any] = {
+        "file": path.name,
+        "entry_count": len(entries),
+        "raw_bytes": len(raw),
+        "sha256": sha256_hex(raw),
+    }
+    gz_path = path.with_suffix(path.suffix + ".gz")
+    if gz_path.exists():
+        gz_raw = gz_path.read_bytes()
+        unpacked = gzip.decompress(gz_raw)
+        if unpacked != raw:
+            raise ValueError(f"{gz_path.name} decompressed payload does not match {path.name}")
+        info["gz_file"] = gz_path.name
+        info["gz_bytes"] = len(gz_raw)
+        info["gz_sha256"] = sha256_hex(gz_raw)
+    return info
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+def _read_png_dims(path: Path) -> Tuple[int, int]:
+    with path.open("rb") as fh:
+        head = fh.read(24)
+    return struct.unpack(">II", head[16:24])
+
+
+def compute_item_metrics(
+    t4_entries: Sequence[Mapping[str, Any]],
+    item_specs: Sequence[Any],
+    item_sizes: Mapping[str, Sequence[float]],
+    sprites_dir: Path,
+    *,
+    k_lift: float = K_LIFT,
+) -> Dict[str, Any]:
+    """Compute exact 1998 sprite footprint, center anchor, and 1:1 3D scale using `k_lift`."""
+    t4_by_name = {str(e["name"]).lower(): e for e in t4_entries}
+    png_dim_cache: Dict[int, Tuple[int, int]] = {}
+
+    def get_dims(sprite_idx: int) -> Tuple[int, int]:
+        if sprite_idx not in png_dim_cache:
+            png_dim_cache[sprite_idx] = _read_png_dims(sprites_dir / f"sprite_{sprite_idx:04d}.png")
+        return png_dim_cache[sprite_idx]
+
+    half_lift = 0.5 * float(k_lift)
+    items_out: Dict[str, Dict[str, Any]] = {}
+    for spec in sorted(item_specs, key=lambda s: s.id.lower()):
+        item_id = spec.id
+        low = item_id.lower()
+        t4 = t4_by_name.get(low)
+        if not t4 or not t4.get("subitems"):
+            raise ValueError(f"Missing Table-4 animation entry for item {item_id!r} (chd_id={spec.chd_id})")
+        sub = t4["subitems"][0]
+        frames = sub.get("frames") or []
+        if not frames:
+            raise ValueError(f"Empty frame list in Table-4 entry for item {item_id!r}")
+
+        min_x = min_y = 1e9
+        max_x = max_y = -1e9
+        for fr in frames:
+            w, h = get_dims(int(fr["sprite_index"]))
+            dx, dy = float(fr["dx"]), float(fr["dy"])
+            min_x = min(min_x, dx)
+            min_y = min(min_y, dy)
+            max_x = max(max_x, dx + w)
+            max_y = max(max_y, dy + h)
+        px_w = max(4.0, max_x - min_x)
+        px_h = max(4.0, max_y - min_y)
+        w_tiles = px_w / TILE_PX
+        h_tiles = px_h / TILE_PX
+
+        bounds = sub.get("bounds") or {"left": 5, "top": 5, "right": 20, "bottom": 20}
+        bw = float(bounds["right"]) - float(bounds["left"])
+
+        is_canopy = low.startswith(("clover", "flower", "dflower"))
+        is_bridge = low.startswith("bridge")
+        if is_canopy:
+            ox, oz = 0.5, 0.5
+        else:
+            ox = 0.5 * (min_x + max_x) / TILE_PX
+            oz = 0.5 * (min_y + max_y) / TILE_PX
+
+        sx, sy, sz = [max(0.08, float(v)) for v in item_sizes[item_id]]
+        if is_bridge:
+            # Ground-flush pond bridge stepping pads match exact 1998 sprite tile coverage.
+            scale = min(w_tiles / sx, h_tiles / sz)
+            ox = 0.5 * (min_x + max_x) / TILE_PX
+            oz = 0.5 * (min_y + max_y) / TILE_PX
+        elif low == "grassmed2":
+            scale = max(w_tiles / sx, (h_tiles * 1.06) / sz)
+            ox = 0.5 * (min_x + max_x) / TILE_PX
+            oz = 0.5 * (min_y + max_y) / TILE_PX
+        elif low == "grassmed1":
+            scale = max((w_tiles * 1.07) / sx, h_tiles / (sz + k_lift * sy))
+            ox = 0.5 * (min_x + max_x) / TILE_PX
+            oz = 0.5 * (min_y + max_y) / TILE_PX + 0.25 * k_lift * sy * scale
+        elif low.startswith("grass"):
+            scale = 0.5 * (w_tiles / sx + h_tiles / (sz + k_lift * sy))
+            ox = 0.5 * (min_x + max_x) / TILE_PX
+            oz = 0.5 * (min_y + max_y) / TILE_PX + half_lift * sy * scale
+        elif low in ("leg1", "leg2"):
+            scale = h_tiles / (sz + k_lift * sy)
+            ox = 0.5 * (min_x + max_x) / TILE_PX
+            oz = 0.5 * (min_y + max_y) / TILE_PX + half_lift * sy * scale
+        elif low.startswith(("ivy", "leaf")) or bw >= 60.0:
+            scale = min((w_tiles / sx) * 1.02, (h_tiles / (sz + k_lift * sy)) * 1.04)
+            if not is_canopy:
+                oz = 0.5 * (min_y + max_y) / TILE_PX + half_lift * sy * scale
+        else:
+            scale_x = w_tiles / sx
+            scale_h = h_tiles / (sz + k_lift * sy)
+            scale = min(scale_x * 1.04, scale_h * 1.06) if (sx > 0.25 and sz > 0.25) else math.sqrt(scale_x * scale_h)
+            if not is_canopy:
+                oz = 0.5 * (min_y + max_y) / TILE_PX + half_lift * sy * scale
+
+        items_out[low] = {
+            "id": item_id,
+            "chd_id": int(spec.chd_id),
+            "category": str(spec.category),
+            "ox": round(ox, 4),
+            "oz": round(oz, 4),
+            "scale": round(scale, 4),
+            "w_tiles": round(w_tiles, 3),
+            "h_tiles": round(h_tiles, 3),
+            "size": [round(sx, 4), round(sy, 4), round(sz, 4)],
+            "is_plant": bool(is_canopy or low.startswith(("grass", "ivy", "leaf", "plant"))),
+            "is_bridge": is_bridge,
+        }
+
+    return {
+        "schema_version": 1,
+        "kLift": float(k_lift),
+        "kLift_deg": K_LIFT_DEG,
+        "tile_px": int(TILE_PX),
+        "item_count": len(items_out),
+        "items": items_out,
+    }
+
+
+def _build_terrain_entries(repo_root: Path, t4_entries: Sequence[Mapping[str, Any]]) -> Dict[str, bytes]:
+    """Generate deterministic `ground.png` and `ground_masks.png` byte payloads."""
+    tools_dir = str(repo_root / "tools")
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import map_atlas  # type: ignore
+    try:
+        from .export_demo_maps import build_smooth_ground_masks
+    except ImportError:
+        from export_demo_maps import build_smooth_ground_masks  # type: ignore
+
+    sprites_dir = str(repo_root / "asset_catalog" / "sprites")
+    with tempfile.TemporaryDirectory(prefix="ants_terrain_pack_") as tmp:
+        old_argv = sys.argv
+        try:
+            sys.argv = ["map_atlas.py", tmp]
+            with contextlib.redirect_stdout(io.StringIO()):
+                map_atlas.main()
+        finally:
+            sys.argv = old_argv
+        ground_png = (Path(tmp) / "ground.png").read_bytes()
+        masks_path = os.path.join(tmp, "ground_masks.png")
+        build_smooth_ground_masks(
+            t4_entries,
+            sprites_dir,
+            masks_path,
+            atlas_cols=map_atlas.GROUND_COLUMNS,
+            tile_out=64,
+        )
+        ground_masks_png = Path(masks_path).read_bytes()
+    return {
+        "ground.png": ground_png,
+        "ground_masks.png": ground_masks_png,
+    }
+
+
+def build_game_packs(
+    out_dir: Path,
+    *,
+    max_texture_size: int = DEFAULT_MAX_TEXTURE_SIZE,
+    verbose: bool = True,
+) -> Dict[str, Any]:
+    """Build all 4 deterministic `.pack` + `.pack.gz` archives and `manifest_3d.json`."""
+    try:
+        from .build_all import build_scene_for
+        from .export_demo_maps import _load_t4_entries
+        from .gltf_writer import scene_to_glb_bytes, validate_glb
+        from .lod_profiles import lod_profile
+        from .map_items import MAP_ITEM_SPECS, resolve_builder
+        from .materials import TEAM_SLOT_DARK, TEAM_SLOT_FIXED, TEAM_SLOT_PRIMARY
+    except ImportError:
+        from build_all import build_scene_for  # type: ignore
+        from export_demo_maps import _load_t4_entries  # type: ignore
+        from gltf_writer import scene_to_glb_bytes, validate_glb  # type: ignore
+        from lod_profiles import lod_profile  # type: ignore
+        from map_items import MAP_ITEM_SPECS, resolve_builder  # type: ignore
+        from materials import TEAM_SLOT_DARK, TEAM_SLOT_FIXED, TEAM_SLOT_PRIMARY  # type: ignore
+
+    out_dir = Path(out_dir).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    repo_root = _repo_root()
+    texture_registry: Dict[str, bytes] = {}
+
+    # 1. Build all 6 ant classes x (lod0, lod1) with external textures + team_slot metadata.
+    ant_entries: Dict[str, bytes] = {}
+    ant_manifest: Dict[str, Dict[str, Any]] = {}
+    total_ant_clips = 0
+    for cls in ANT_CLASSES:
+        ant_manifest[cls] = {}
+        for lod in ANT_LODS:
+            scene = build_scene_for(cls, lod=lod)
+            glb = scene_to_glb_bytes(
+                scene,
+                embed_textures=False,
+                texture_registry=texture_registry,
+                max_texture_size=max_texture_size,
+                tag_team_slot=True,
+                snap_float_precision=True,
+            )
+            info = validate_glb(glb, texture_registry=texture_registry)
+            entry_name = f"ant_{cls}_{lod}.glb"
+            ant_entries[entry_name] = glb
+            ant_manifest[cls][lod] = {
+                "file": entry_name,
+                "triangles": int(info["triangles"]),
+                "vertices": int(info["vertices"]),
+                "clips": len(info["animations"]),
+                "clip_names": list(info["animations"]),
+                "bytes": len(glb),
+                "bbox_min": info["bbox_min"],
+                "bbox_max": info["bbox_max"],
+            }
+            if lod == "lod0":
+                total_ant_clips += len(info["animations"])
+
+    # 2. Build all 221 map items (including 5 bridges) under `item_game` LOD + `item_metrics.json`.
+    item_entries: Dict[str, bytes] = {}
+    item_sizes: Dict[str, List[float]] = {}
+    with lod_profile("item_game"):
+        for spec in MAP_ITEM_SPECS:
+            scene = resolve_builder(spec)()
+            glb = scene_to_glb_bytes(
+                scene,
+                embed_textures=False,
+                texture_registry=texture_registry,
+                max_texture_size=max_texture_size,
+                tag_team_slot=True,
+                snap_float_precision=True,
+            )
+            info = validate_glb(glb, texture_registry=texture_registry)
+            item_entries[f"{spec.id}.glb"] = glb
+            item_sizes[spec.id] = [float(v) for v in info["dimensions"]]
+
+    t4_entries = _load_t4_entries()
+    metrics_doc = compute_item_metrics(
+        t4_entries,
+        MAP_ITEM_SPECS,
+        item_sizes,
+        repo_root / "asset_catalog" / "sprites",
+        k_lift=K_LIFT,
+    )
+    item_entries["item_metrics.json"] = (
+        json.dumps(metrics_doc, sort_keys=True, separators=(",", ":")).encode("utf-8") + b"\n"
+    )
+
+    # 3. Build deterministic terrain pack (`ground.png` + `ground_masks.png`).
+    terrain_entries = _build_terrain_entries(repo_root, t4_entries)
+
+    # 4. Write all 4 packs + deterministic .pack.gz companions.
+    pack_payloads: List[Tuple[str, Dict[str, bytes]]] = [
+        ("textures_3d", texture_registry),
+        ("ants_3d", ant_entries),
+        ("items_3d", item_entries),
+        ("terrain_3d", terrain_entries),
+    ]
+    packs_meta: Dict[str, Dict[str, Any]] = {}
+    total_raw = 0
+    total_gz = 0
+    for pack_name, entries in pack_payloads:
+        meta = write_pack(out_dir / f"{pack_name}.pack", entries, write_gz=True)
+        packs_meta[pack_name] = meta
+        total_raw += int(meta["raw_bytes"])
+        total_gz += int(meta["gz_bytes"])
+        if verbose:
+            print(
+                f"  {pack_name:12s}: {meta['entry_count']:3d} entries | "
+                f"raw={meta['raw_bytes'] / 1048576:.2f} MiB | "
+                f"gz={meta['gz_bytes'] / 1048576:.2f} MiB | sha256={meta['sha256'][:12]}..."
+            )
+
+    manifest: Dict[str, Any] = {
+        "pack_format": PACK_MAGIC.decode("ascii"),
+        "pack_version": PACK_VERSION,
+        "kLift": K_LIFT,
+        "kLift_deg": K_LIFT_DEG,
+        "max_texture_size": int(max_texture_size),
+        "item_count": len(MAP_ITEM_SPECS),
+        "ant_classes": list(ANT_CLASSES),
+        "ant_lods": list(ANT_LODS),
+        "total_ant_clips": total_ant_clips,
+        "texture_png_count": len(texture_registry),
+        "team_slot_map": {
+            "fixed": TEAM_SLOT_FIXED,
+            "chitin_team": TEAM_SLOT_PRIMARY,
+            "chitin_dark": TEAM_SLOT_DARK,
+        },
+        "ants": ant_manifest,
+        "packs": packs_meta,
+        "totals": {
+            "raw_bytes": total_raw,
+            "gz_bytes": total_gz,
+            "raw_mib": round(total_raw / 1048576.0, 4),
+            "gz_mib": round(total_gz / 1048576.0, 4),
+            "budget_gz_mib": round(PACK_GZ_BUDGET_BYTES / 1048576.0, 2),
+        },
+    }
+    manifest_path = out_dir / "manifest_3d.json"
+    manifest_bytes = json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8") + b"\n"
+    manifest_path.write_bytes(manifest_bytes)
+    if verbose:
+        print(
+            f"TOTAL: raw={total_raw / 1048576:.2f} MiB | "
+            f"gz={total_gz / 1048576:.2f} MiB (budget <= {PACK_GZ_BUDGET_BYTES / 1048576:.1f} MiB)"
+        )
+    if total_gz > PACK_GZ_BUDGET_BYTES:
+        raise RuntimeError(
+            f"Total .pack.gz size {total_gz:,} bytes ({total_gz / 1048576:.2f} MiB) "
+            f"exceeds budget {PACK_GZ_BUDGET_BYTES:,} bytes ({PACK_GZ_BUDGET_BYTES / 1048576:.1f} MiB)"
+        )
+    return manifest
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    ap = argparse.ArgumentParser(description="Build deterministic ANTS3DPK v1 game packs")
+    ap.add_argument(
+        "--out",
+        default=str(_repo_root() / "assets" / "models_3d"),
+        help="Output directory (default: <repo>/assets/models_3d)",
+    )
+    ap.add_argument(
+        "--max-texture-size",
+        type=int,
+        default=DEFAULT_MAX_TEXTURE_SIZE,
+        help="Max shared PBR texture dimension in px (default: 256)",
+    )
+    ap.add_argument("--quiet", action="store_true", help="Suppress progress summary")
+    args = ap.parse_args(argv)
+    build_game_packs(Path(args.out), max_texture_size=args.max_texture_size, verbose=not args.quiet)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
