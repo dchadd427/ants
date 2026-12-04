@@ -15,7 +15,7 @@
 namespace ants::app {
 
 void Renderer::render_software_cursor(CursorType type, int32_t screen_x, int32_t screen_y, uint32_t anim_tick, const hud_art::Art* art) {
-    if (!archive_ || !texture_cache_ || !renderer_) return;
+    if (!archive_ || !texture_cache_ || !backend_) return;
     (void)anim_tick;
 
     uint32_t anim_id = 41; // c_normal
@@ -209,44 +209,47 @@ void Renderer::draw_anthill_selection_brackets(int32_t cx, int32_t cy, uint32_t 
     }
 
     // Fallback: draw geometry lines around the 128x128 footprint
+    if (!backend_) return;
     const int32_t w = 128, h = 128;
-    const int32_t x = cx - w / 2 + picture_.x, y = cy - h / 2 + picture_.y;      // (drawn straight to SDL: the picture's corner is added here)
-    // Fallback: draw geometry lines
-    SDL_SetRenderDrawColor(renderer_, 50, 220, 50, 255);
+    const int32_t x = cx - w / 2 + picture_.x, y = cy - h / 2 + picture_.y;      // (drawn straight to the backend: the picture's corner is added here)
+    const Color4u8 green{50, 220, 50, 255};
+    auto line = [&](int32_t x1, int32_t y1, int32_t x2, int32_t y2) {
+        backend_->draw_line(x1, y1, x2, y2, green, BlendMode::None);
+    };
     int32_t arm = 20;
     int32_t thick = 3;
 
     // Top-Left bracket
     for (int32_t t = 0; t < thick; ++t) {
-        SDL_RenderDrawLine(renderer_, x + 2, y + t, x + arm, y + t);
-        SDL_RenderDrawLine(renderer_, x + t, y + 2, x + t, y + arm);
+        line(x + 2, y + t, x + arm, y + t);
+        line(x + t, y + 2, x + t, y + arm);
     }
-    SDL_RenderDrawLine(renderer_, x + 1, y + 1, x + 2, y);
-    SDL_RenderDrawLine(renderer_, x, y + 2, x + 1, y + 1);
+    line(x + 1, y + 1, x + 2, y);
+    line(x, y + 2, x + 1, y + 1);
 
     // Top-Right bracket
     for (int32_t t = 0; t < thick; ++t) {
-        SDL_RenderDrawLine(renderer_, x + w - arm, y + t, x + w - 3, y + t);
-        SDL_RenderDrawLine(renderer_, x + w - 1 - t, y + 2, x + w - 1 - t, y + arm);
+        line(x + w - arm, y + t, x + w - 3, y + t);
+        line(x + w - 1 - t, y + 2, x + w - 1 - t, y + arm);
     }
-    SDL_RenderDrawLine(renderer_, x + w - 3, y, x + w - 2, y + 1);
-    SDL_RenderDrawLine(renderer_, x + w - 2, y + 1, x + w - 1, y + 2);
+    line(x + w - 3, y, x + w - 2, y + 1);
+    line(x + w - 2, y + 1, x + w - 1, y + 2);
 
     // Bottom-Left bracket
     for (int32_t t = 0; t < thick; ++t) {
-        SDL_RenderDrawLine(renderer_, x + 2, y + h - 1 - t, x + arm, y + h - 1 - t);
-        SDL_RenderDrawLine(renderer_, x + t, y + h - arm, x + t, y + h - 3);
+        line(x + 2, y + h - 1 - t, x + arm, y + h - 1 - t);
+        line(x + t, y + h - arm, x + t, y + h - 3);
     }
-    SDL_RenderDrawLine(renderer_, x, y + h - 3, x + 1, y + h - 2);
-    SDL_RenderDrawLine(renderer_, x + 1, y + h - 2, x + 2, y + h - 1);
+    line(x, y + h - 3, x + 1, y + h - 2);
+    line(x + 1, y + h - 2, x + 2, y + h - 1);
 
     // Bottom-Right bracket
     for (int32_t t = 0; t < thick; ++t) {
-        SDL_RenderDrawLine(renderer_, x + w - arm, y + h - 1 - t, x + w - 3, y + h - 1 - t);
-        SDL_RenderDrawLine(renderer_, x + w - 1 - t, y + h - arm, x + w - 1 - t, y + h - 3);
+        line(x + w - arm, y + h - 1 - t, x + w - 3, y + h - 1 - t);
+        line(x + w - 1 - t, y + h - arm, x + w - 1 - t, y + h - 3);
     }
-    SDL_RenderDrawLine(renderer_, x + w - 1, y + h - 3, x + w - 2, y + h - 2);
-    SDL_RenderDrawLine(renderer_, x + w - 2, y + h - 2, x + w - 3, y + h - 1);
+    line(x + w - 1, y + h - 3, x + w - 2, y + h - 2);
+    line(x + w - 2, y + h - 2, x + w - 3, y + h - 1);
 }
 
 bool Renderer::drawn_point(const ants::sim::WorldState& world, const ants::sim::AntSnapshot& engine_ant, int32_t& x, int32_t& y) const {
@@ -369,7 +372,7 @@ void Renderer::draw_sorted_queue() {
         return a.sort_y < b.sort_y;
     });
     for (auto& item : render_queue_) {
-        item.draw_func(renderer_, *texture_cache_);
+        item.draw_func(get_sdl_renderer(), *texture_cache_);
     }
 }
 

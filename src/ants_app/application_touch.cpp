@@ -79,9 +79,9 @@ Application::CanvasDensity Application::canvas_density() const {
     if (window_w > 0 && window_h > 0 && canvas_w > 0.0 && canvas_h > 0.0) {
         const double scale = std::min(static_cast<double>(window_w) / canvas_w, static_cast<double>(window_h) / canvas_h);     // (SDL's logical size: the largest scale that fits)
         per_css = 1.0 / scale;
-        int out_w = 0;
-        int out_h = 0;
-        if (renderer_ && renderer_->get_sdl_renderer() != nullptr && SDL_GetRendererOutputSize(renderer_->get_sdl_renderer(), &out_w, &out_h) == 0 && out_w > 0) {
+        int32_t out_w = 0;
+        int32_t out_h = 0;
+        if (renderer_ && renderer_->get_output_size(out_w, out_h) && out_w > 0) {
             per_device = per_css * static_cast<double>(window_w) / static_cast<double>(out_w);
         } else {
             per_device = per_css;
@@ -149,10 +149,22 @@ void Application::feed_touch(const SDL_TouchFingerEvent& finger) {
     if (!counts_as_finger(finger.touchId, SDL_GetTouchDeviceType(finger.touchId))) return;
     if (!renderer_) return;
     update_picture();
-    const double canvas_w = static_cast<double>(renderer_->canvas_w());
-    const double canvas_h = static_cast<double>(renderer_->canvas_h());
-    const double x = std::clamp(static_cast<double>(finger.x) * canvas_w - static_cast<double>(picture_.x), 0.0, std::max(0.0, static_cast<double>(picture_.w) - 0.001));
-    const double y = std::clamp(static_cast<double>(finger.y) * canvas_h - static_cast<double>(picture_.y), 0.0, std::max(0.0, static_cast<double>(picture_.h) - 0.001));
+    double logical_x = static_cast<double>(finger.x) * static_cast<double>(renderer_->canvas_w());
+    double logical_y = static_cast<double>(finger.y) * static_cast<double>(renderer_->canvas_h());
+    if (!renderer_->handles_event_scaling() && window_ != nullptr) {
+        int win_w = 0;
+        int win_h = 0;
+        SDL_GetWindowSize(window_, &win_w, &win_h);
+        if (win_w > 0 && win_h > 0) {
+            float lx = 0.0f;
+            float ly = 0.0f;
+            renderer_->window_to_logical(finger.x * static_cast<float>(win_w), finger.y * static_cast<float>(win_h), lx, ly);
+            logical_x = static_cast<double>(lx);
+            logical_y = static_cast<double>(ly);
+        }
+    }
+    const double x = std::clamp(logical_x - static_cast<double>(picture_.x), 0.0, std::max(0.0, static_cast<double>(picture_.w) - 0.001));
+    const double y = std::clamp(logical_y - static_cast<double>(picture_.y), 0.0, std::max(0.0, static_cast<double>(picture_.h) - 0.001));
     switch (finger.type) {
         case SDL_FINGERDOWN:
             touch_.set_slop(touch_slop());

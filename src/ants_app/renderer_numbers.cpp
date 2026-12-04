@@ -36,38 +36,38 @@ std::string Renderer::choose_number_face(const std::string& text_face, const std
 
 Renderer::NativeFrame Renderer::begin_native() {
     NativeFrame f;
-    if (!renderer_ || in_world_target_) return f;
-    int out_w = 0;
-    int out_h = 0;
-    SDL_GetRendererOutputSize(renderer_, &out_w, &out_h);
+    if (!backend_ || in_world_target_) return f;
+    int32_t out_w = 0;
+    int32_t out_h = 0;
+    backend_->get_output_size(out_w, out_h);
     if (out_w <= 0 || out_h <= 0) return f;
     const CanvasFit fit = CanvasLayout{canvas_w_, canvas_h_}.fit(out_w, out_h);
     if (fit.scale <= 0.0) return f;
     f.scale = fit.scale;
     f.x = fit.viewport.x;
     f.y = fit.viewport.y;
-    f.clipped = SDL_RenderIsClipEnabled(renderer_) == SDL_TRUE;
-    SDL_RenderGetClipRect(renderer_, &f.clip);
-    SDL_RenderSetLogicalSize(renderer_, 0, 0);
+    f.clipped = backend_->is_clip_enabled();
+    f.clip = backend_->get_clip_rect();
+    backend_->set_logical_size(0, 0);
     if (f.clipped) {                                                   // (the clip is in the canvas's pixels: the output's pixels now)
         const int32_t x0 = f.x + static_cast<int32_t>(std::lround(static_cast<double>(f.clip.x) * f.scale));
         const int32_t y0 = f.y + static_cast<int32_t>(std::lround(static_cast<double>(f.clip.y) * f.scale));
         const int32_t x1 = f.x + static_cast<int32_t>(std::lround(static_cast<double>(f.clip.x + f.clip.w) * f.scale));
         const int32_t y1 = f.y + static_cast<int32_t>(std::lround(static_cast<double>(f.clip.y + f.clip.h) * f.scale));
         const SDL_Rect c{x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0)};
-        SDL_RenderSetClipRect(renderer_, &c);
+        backend_->set_clip_rect(&c);
     } else {
         const SDL_Rect c{f.x, f.y, static_cast<int32_t>(std::lround(static_cast<double>(canvas_w_) * f.scale)), static_cast<int32_t>(std::lround(static_cast<double>(canvas_h_) * f.scale))};
-        SDL_RenderSetClipRect(renderer_, &c);
+        backend_->set_clip_rect(&c);
     }
     f.on = true;
     return f;
 }
 
 void Renderer::end_native(const NativeFrame& f) {
-    if (!f.on || !renderer_) return;
-    SDL_RenderSetLogicalSize(renderer_, canvas_w_, canvas_h_);
-    SDL_RenderSetClipRect(renderer_, f.clipped ? &f.clip : nullptr);
+    if (!f.on || !backend_) return;
+    backend_->set_logical_size(canvas_w_, canvas_h_);
+    backend_->set_clip_rect(f.clipped ? &f.clip : nullptr);
 }
 
 // The faces that the numbers are made with (opened once per size), closed
@@ -83,8 +83,10 @@ void Renderer::drop_number_fonts() {
 
 // Everything: the pictures and the faces (a new face file, the end of the renderer)
 void Renderer::clear_number_pictures() {
-    for (NumberPicture& p : number_pictures_) {
-        if (p.texture) SDL_DestroyTexture(p.texture);
+    if (backend_) {
+        for (NumberPicture& p : number_pictures_) {
+            if (p.texture) backend_->destroy_texture(p.texture);
+        }
     }
     number_pictures_.clear();
     drop_number_fonts();
@@ -104,7 +106,7 @@ void Renderer::evict_number_pictures() {
     size_t dropped = 0;
     for (NumberPicture& p : number_pictures_) {
         if (p.used <= cutoff && dropped < drop) {
-            if (p.texture) SDL_DestroyTexture(p.texture);
+            if (p.texture && backend_) backend_->destroy_texture(p.texture);
             ++dropped;
         } else {
             keep.push_back(std::move(p));
@@ -187,7 +189,7 @@ std::string font_text(const std::string& text, TTF_Font* font) {
 const Renderer::NumberPicture* Renderer::number_picture(const std::string& text, int32_t height_px, int32_t outline_px) {
 #ifdef ANTS_ENABLE_SDL_TTF
     const bool plain = outline_px <= 0;
-    if (!renderer_ || text.empty() || number_path_.empty() || height_px < (plain ? 2 : 4)) return nullptr;
+    if (!backend_ || text.empty() || number_path_.empty() || height_px < (plain ? 2 : 4)) return nullptr;
     const int32_t o = plain ? 0 : std::max(1, outline_px);
     // `height_px` is what shows with the OLD outline (one scaled pixel, `base` here); the thicker outline grows outward from the glyphs, which keep the size that the old one left them
     // (the counters of 0 6 8 9 4 stay open). So what shows is `2 * (o - base)` taller and wider than asked, and the glyph is `height_px - 2 * base` tall. Plain: the glyph is `height_px` tall.
@@ -196,7 +198,7 @@ const Renderer::NumberPicture* Renderer::number_picture(const std::string& text,
     for (NumberPicture& p : number_pictures_) {
         if (p.height_px == height_px && p.outline_px == o && p.text == text) {
             p.used = ++number_tick_;
-            return p.texture != nullptr ? &p : nullptr;
+            return p.texture ? &p : nullptr;
         }
     }
     if (number_pictures_.size() >= kMaxNumberPictures) evict_number_pictures();      // (a bound, not a working size: the oldest quarter goes)
@@ -295,10 +297,10 @@ const Renderer::NumberPicture* Renderer::number_picture(const std::string& text,
             pic.box_h = std::min(out->h - pic.box_y, (maxy - miny) + 2 * o);
             pic.w = out->w;
             pic.h = out->h;
-            pic.texture = SDL_CreateTextureFromSurface(renderer_, out);
-            if (pic.texture != nullptr) {
-                SDL_SetTextureBlendMode(pic.texture, SDL_BLENDMODE_BLEND);
-                SDL_SetTextureScaleMode(pic.texture, SDL_ScaleModeLinear);      // (one texel to one output pixel; a score digit's slight stretch is filtered)
+            pic.texture = backend_->create_texture_from_surface(out);
+            if (pic.texture) {
+                backend_->set_texture_blend_mode(pic.texture, BlendMode::Blend);
+                backend_->set_texture_scale_mode(pic.texture, ScaleMode::Linear);      // (one texel to one output pixel; a score digit's slight stretch is filtered)
             }
         }
     }
@@ -307,7 +309,7 @@ const Renderer::NumberPicture* Renderer::number_picture(const std::string& text,
     if (es) SDL_FreeSurface(es);
     pic.used = ++number_tick_;
     number_pictures_.push_back(pic);
-    return pic.texture != nullptr ? &number_pictures_.back() : nullptr;
+    return pic.texture ? &number_pictures_.back() : nullptr;
 #else
     (void)text;
     (void)height_px;
@@ -327,9 +329,9 @@ void Renderer::draw_number_box(const NativeFrame& f, const NumberPicture& pic, d
     if (centre_x) dx -= box_w / 2;
     if (centre_y) dy -= pic.box_h / 2;
     const SDL_Rect dst{dx - static_cast<int32_t>(std::lround(static_cast<double>(pic.box_x) * sx)), dy - pic.box_y, static_cast<int32_t>(std::lround(static_cast<double>(pic.w) * sx)), pic.h};
-    SDL_SetTextureColorMod(pic.texture, color.r, color.g, color.b);
-    SDL_SetTextureAlphaMod(pic.texture, static_cast<uint8_t>(std::clamp(alpha, 0, 255)));
-    SDL_RenderCopy(renderer_, pic.texture, nullptr, &dst);
+    backend_->set_texture_color_mod(pic.texture, color.r, color.g, color.b);
+    backend_->set_texture_alpha_mod(pic.texture, static_cast<uint8_t>(std::clamp(alpha, 0, 255)));
+    backend_->copy(pic.texture, nullptr, &dst);
 }
 
 // The size of a plain digit and where it stands inside the frame that its number is placed by. A number's size is counted as it always was (what the old drawing's ink measured: the digit and one scaled font
@@ -423,16 +425,15 @@ void Renderer::draw_font_changes() {
         const double plus_right = static_cast<double>(ink_left) + static_cast<double>(plus_w) * stretch;
         const double digits_left = static_cast<double>(ink_left) + static_cast<double>(pic->box_w - digits_w) * stretch;
         const int32_t cut = static_cast<int32_t>(std::lround((plus_right + digits_left) / 2.0));
-        SDL_Rect whole{0, 0, 0, 0};
-        SDL_RenderGetClipRect(renderer_, &whole);
+        const SDL_Rect whole = backend_->get_clip_rect();
         const int32_t split = std::clamp(cut, whole.x, whole.x + whole.w);
         const SDL_Rect sign_side{whole.x, whole.y, split - whole.x, whole.h};
         const SDL_Rect digit_side{split, whole.y, whole.x + whole.w - split, whole.h};
-        SDL_RenderSetClipRect(renderer_, &sign_side);
+        backend_->set_clip_rect(&sign_side);
         draw_number_box(f, *pic, at.x, at.y, true, true, health::kHealSignColor, alpha, squeezed);
-        SDL_RenderSetClipRect(renderer_, &digit_side);
+        backend_->set_clip_rect(&digit_side);
         draw_number_box(f, *pic, at.x, at.y, true, true, health::kHealColor, alpha, squeezed);
-        SDL_RenderSetClipRect(renderer_, &whole);
+        backend_->set_clip_rect(&whole);
     }
     end_native(f);
 }
@@ -508,9 +509,9 @@ bool Renderer::draw_number_text(const std::string& text, int32_t x, int32_t y, i
         const int32_t mid = f.y + static_cast<int32_t>(std::lround((static_cast<double>(at.y) + static_cast<double>(ink_h) / 2.0) * f.scale));
         const SDL_Rect dst{left - static_cast<int32_t>(std::lround(static_cast<double>(pic->box_x) * k)), mid - pic->box_h / 2 - pic->box_y,
                            static_cast<int32_t>(std::lround(static_cast<double>(pic->w) * k)), pic->h};
-        SDL_SetTextureColorMod(pic->texture, color.r, color.g, color.b);
-        SDL_SetTextureAlphaMod(pic->texture, scaled_alpha(color.a));              // (under the alpha scale: a window that is see-through takes its numbers with it)
-        SDL_RenderCopy(renderer_, pic->texture, nullptr, &dst);
+        backend_->set_texture_color_mod(pic->texture, color.r, color.g, color.b);
+        backend_->set_texture_alpha_mod(pic->texture, scaled_alpha(color.a));              // (under the alpha scale: a window that is see-through takes its numbers with it)
+        backend_->copy(pic->texture, nullptr, &dst);
         drawn = true;
     }
     end_native(f);

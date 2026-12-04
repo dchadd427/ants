@@ -1,12 +1,47 @@
 #include "ants_app/renderer.hpp"
 #include "ants_app/canvas_layout.hpp"
+#include "ants_app/png_encode.hpp"
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <iostream>
 #include <cstdio>
 #include <cctype>
 
 namespace ants::app {
+
+void apply_authentic_hud_palette(std::array<ants::assets::ColorRGBA, 256>& pal, uint8_t team_id);
+
+std::array<ants::assets::ColorRGBA, 256> TextureCache::compose_palette(const std::array<ants::assets::ColorRGBA, 256>& base,
+                                                                       const std::string& image_name,
+                                                                       uint8_t team_id) {
+    auto pal = base;
+    if (team_id >= ANT_COLOR_BASE && team_id < ANT_COLOR_BASE + 4) {
+        // Original ant blit (Ants.exe FUN_0102cfef, remap enabled by FUN_0101b802): the color offset is added to
+        // every non-transparent pixel index; the callback at 0x101b7eb exempts image names starting with a digit.
+        // Offsets by remake player id 0..3 (green, red, blue, black) = {60, 40, 20, 0}.
+        static constexpr uint8_t kOffset[4] = { 60, 40, 20, 0 };
+        const bool exempt = !image_name.empty() && std::isdigit(static_cast<unsigned char>(image_name[0])) != 0;
+        const uint8_t offset = kOffset[team_id - ANT_COLOR_BASE];
+        if (!exempt && offset != 0) {
+            for (size_t i = 0; i < 256; ++i) {
+                if (i == ants::assets::CHD_COLOR_KEY_INDEX) continue;
+                pal[i] = base[(i + offset) & 0xFF];
+            }
+        }
+        return pal;
+    }
+    if (team_id < 4) {
+        // Legacy HUD path. Ramp indices 80..99 map to the team ramp (Green +60, Red +40, Blue +20, Black +0).
+        static constexpr size_t kRampOffset[4] = { 60, 40, 20, 0 };
+        const size_t offset = kRampOffset[team_id];
+        if (offset > 0) {
+            for (size_t i = 80; i <= 99; ++i) pal[i] = base[i + offset];
+        }
+        apply_authentic_hud_palette(pal, team_id);
+    }
+    return pal;
+}
 
 // ============================================================================
 // ViewportCamera Implementation
@@ -91,155 +126,6 @@ bool ViewportCamera::screen_to_world(int32_t sx, int32_t sy, int32_t& wx, int32_
 
 
 // ============================================================================
-// TextureCache Implementation
-// ============================================================================
-
-// Authentic Ants HUD palette tables from Ants.exe (31 entries for indices 1..31, VA 0x100EA70)
-// Team 0 (Green in remake, Team 3 in Ants.exe VA 0x10023E0)
-static const ants::assets::ColorRGBA AUTHENTIC_GREEN_HUD[31] = {
-    {251, 251, 255, 255}, {191, 239, 227, 255}, {115, 191, 155, 255}, { 59, 151, 111, 255},
-    { 51, 143, 103, 255}, { 39, 135,  95, 255}, { 31, 127,  87, 255}, { 23, 119,  79, 255},
-    { 23, 115,  79, 255}, { 43, 107,  79, 255}, { 43, 104,  95, 255}, { 43,  99,  97, 255},
-    { 19,  99,  75, 255}, { 47, 107,  75, 255}, { 43,  95,  67, 255}, { 43,  87,  63, 255},
-    { 23,  83,  63, 255}, { 27,  75,  63, 255}, { 19,  71,  47, 255}, { 27,  67,  43, 255},
-    { 23,  59,  39, 255}, { 19,  55,  47, 255}, { 19,  43,  27, 255}, { 11,  19,   7, 255},
-    {  0,   0,   0, 255}, {243, 219,  55, 255}, {211, 183,   0, 255}, {183, 155,   0, 255},
-    {151, 119,   0, 255}, {119,  87,   7, 255}, { 71,  63,   7, 255}
-};
-
-// Team 1 (Red in remake, Team 2 in Ants.exe VA 0x1002360)
-static const ants::assets::ColorRGBA AUTHENTIC_RED_HUD[31] = {
-    {251, 251, 255, 255}, {247, 175, 239, 255}, {227, 111, 163, 255}, {211,  83, 139, 255},
-    {195,  67, 115, 255}, {195,  39, 123, 255}, {171,  63, 111, 255}, {171,  35, 119, 255},
-    {175,  31, 115, 255}, {163,  31, 103, 255}, {143,  35,  99, 255}, {147,  35,  83, 255},
-    {139,  35,  75, 255}, {131,  35,  71, 255}, {111,  43,  75, 255}, {107,  39,  71, 255},
-    {107,  35,  55, 255}, { 87,  39,  67, 255}, { 87,  31,  47, 255}, { 67,  43,  43, 255},
-    { 71,  27,  39, 255}, { 63,  27,  35, 255}, { 39,  15,  23, 255}, { 19,   7,  11, 255},
-    {  0,   0,   0, 255}, {243, 219,  55, 255}, { 21, 183,   0, 255}, {183, 155,   0, 255},
-    {151, 119,   0, 255}, {119,  87,   7, 255}, { 71,  63,   7, 255}
-};
-
-// Team 2 (Blue in remake, Team 1 in Ants.exe VA 0x10022E0)
-static const ants::assets::ColorRGBA AUTHENTIC_BLUE_HUD[31] = {
-    {251, 251, 255, 255}, {179, 191, 235, 255}, {115, 121, 219, 255}, { 79, 135, 199, 255},
-    { 75, 123, 183, 255}, { 79, 115, 175, 255}, { 63, 103, 179, 255}, { 75, 103, 159, 255},
-    { 55,  95, 171, 255}, { 47,  99, 163, 255}, { 51,  87, 163, 255}, { 47,  91, 155, 255},
-    { 43,  95, 143, 255}, { 39,  91, 139, 255}, { 47,  71, 147, 255}, { 43,  67, 123, 255},
-    { 39,  55, 107, 255}, { 31,  55,  87, 255}, { 31,  39,  79, 255}, { 27,  35,  71, 255},
-    { 19,  39,  59, 255}, { 23,  27,  55, 255}, { 15,  15,  35, 255}, {  7,   7,  15, 255},
-    {  0,   0,   0, 255}, {243, 219,  55, 255}, { 21, 183,   0, 255}, {183, 155,   0, 255},
-    {151, 119,   0, 255}, {119,  87,   7, 255}, { 71,  63,   7, 255}
-};
-
-// Team 3 (Black in remake, Team 0 in Ants.exe VA 0x1002260)
-static const ants::assets::ColorRGBA AUTHENTIC_BLACK_HUD[31] = {
-    {251, 251, 255, 255}, {195, 191, 199, 255}, {146, 135, 147, 255}, {119, 127, 131, 255},
-    {111, 107, 115, 255}, {115,  91, 119, 255}, {103,  91, 111, 255}, { 91,  95, 107, 255},
-    { 99,  87, 103, 255}, { 91,  87,  99, 255}, { 87,  87,  91, 255}, { 79,  87,  87, 255},
-    { 83,  79,  87, 255}, { 83,  67,  83, 255}, { 79,  63,  83, 255}, { 67,  55,  83, 255},
-    { 63,  63,  67, 255}, { 67,  51,  71, 255}, { 59,  39,  67, 255}, { 59,  31,  63, 255},
-    { 51,  35,  55, 255}, { 47,  31,  51, 255}, { 31,  19,  31, 255}, { 15,   7,  15, 255},
-    {  0,   0,   0, 255}, {243, 219,  55, 255}, { 21, 183,   0, 255}, {183, 155,   0, 255},
-    {151, 119,   0, 255}, {119,  87,   7, 255}, { 71,  63,   7, 255}
-};
-
-std::array<ants::assets::ColorRGBA, 256> TextureCache::compose_palette(const std::array<ants::assets::ColorRGBA, 256>& base,
-                                                                       const std::string& image_name,
-                                                                       uint8_t team_id) {
-    auto pal = base;
-    if (team_id >= ANT_COLOR_BASE && team_id < ANT_COLOR_BASE + 4) {
-        // Original ant blit (Ants.exe FUN_0102cfef, remap enabled by FUN_0101b802): the color offset is added to
-        // every non-transparent pixel index; the callback at 0x101b7eb exempts image names starting with a digit.
-        // Offsets by remake player id 0..3 (green, red, blue, black) = {60, 40, 20, 0}.
-        static constexpr uint8_t kOffset[4] = { 60, 40, 20, 0 };
-        const bool exempt = !image_name.empty() && std::isdigit(static_cast<unsigned char>(image_name[0])) != 0;
-        const uint8_t offset = kOffset[team_id - ANT_COLOR_BASE];
-        if (!exempt && offset != 0) {
-            for (size_t i = 0; i < 256; ++i) {
-                if (i == ants::assets::CHD_COLOR_KEY_INDEX) continue;
-                pal[i] = base[(i + offset) & 0xFF];
-            }
-        }
-        return pal;
-    }
-    if (team_id < 4) {
-        // Legacy HUD path. Ramp indices 80..99 map to the team ramp (Green +60, Red +40, Blue +20, Black +0).
-        static constexpr size_t kRampOffset[4] = { 60, 40, 20, 0 };
-        const size_t offset = kRampOffset[team_id];
-        if (offset > 0) {
-            for (size_t i = 80; i <= 99; ++i) pal[i] = base[i + offset];
-        }
-        // Authentic HUD palette remap for indices 1..31 (Ants.exe 0x100EA70):
-        const ants::assets::ColorRGBA* hud = (team_id == 0) ? AUTHENTIC_GREEN_HUD
-                                           : (team_id == 1) ? AUTHENTIC_RED_HUD
-                                           : (team_id == 2) ? AUTHENTIC_BLUE_HUD
-                                                            : AUTHENTIC_BLACK_HUD;
-        for (size_t i = 1; i <= 31; ++i) pal[i] = hud[i - 1];
-    }
-    return pal;
-}
-
-TextureCache::TextureCache(SDL_Renderer* renderer, const ants::assets::AssetArchive& archive)
-    : renderer_(renderer), archive_(archive) {}
-
-TextureCache::~TextureCache() {
-    clear();
-}
-
-void TextureCache::clear() {
-    for (auto& pair : textures_) {
-        if (pair.second) {
-            SDL_DestroyTexture(pair.second);
-        }
-    }
-    textures_.clear();
-}
-
-SDL_Texture* TextureCache::get_sprite_texture(uint32_t sprite_id, bool mirrored, uint8_t team_id) {
-    // The bomb in a bomber's hands is the neutral maroon 2bomb.bmp for every team (its digit name exempts it from the
-    // color shift); only the planted bomb tiles have team art.
-    const uint32_t eff_sprite_id = sprite_id;
-    if (!renderer_ || eff_sprite_id >= archive_.sprite_count()) return nullptr;
-
-    uint64_t key = (static_cast<uint64_t>(eff_sprite_id) << 9) |
-                   (static_cast<uint64_t>(team_id) << 1) |
-                   (mirrored ? 1 : 0);
-    auto it = textures_.find(key);
-    if (it != textures_.end()) {
-        return it->second;
-    }
-
-    const auto& sp = mirrored ? archive_.get_mirrored_sprite(eff_sprite_id)
-                              : archive_.get_sprite(eff_sprite_id);
-    if (sp.width == 0 || sp.height == 0) return nullptr;
-
-
-    // Convert 8-bit paletted sprite to 32-bit RGBA under the requested color mode
-    const auto pal = compose_palette(archive_.get_palette(), sp.name, team_id);
-
-    std::vector<uint8_t> rgba = sp.to_rgba32(pal);
-
-    SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormatFrom(
-        rgba.data(),
-        static_cast<int>(sp.width),
-        static_cast<int>(sp.height),
-        32,
-        static_cast<int>(sp.width * 4),
-        SDL_PIXELFORMAT_RGBA32
-    );
-    if (!surf) return nullptr;
-
-    SDL_Texture* tex = SDL_CreateTextureFromSurface(renderer_, surf);
-    SDL_FreeSurface(surf);
-
-    if (tex) {
-        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
-        textures_[key] = tex;
-    }
-    return tex;
-}
-
-// ============================================================================
 // Renderer Implementation
 // ============================================================================
 
@@ -250,31 +136,33 @@ Renderer::~Renderer() {
 }
 
 bool Renderer::init(SDL_Window* window,
-                    const ants::assets::AssetArchive& archive) {
+                    const ants::assets::AssetArchive& archive,
+                    BackendKind backend_kind) {
+    shutdown();
     archive_ = &archive;
 
-    renderer_ = SDL_CreateRenderer(
-        window, -1,
-        SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC
-    );
-    if (!renderer_) {
-        // Fallback for headless or software mode
-        renderer_ = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
-        if (!renderer_) {
-            std::cerr << "[Renderer] Failed to create SDL Renderer: " << SDL_GetError() << std::endl;
+    if (backend_kind == BackendKind::Gl2d) {
+        auto gl = std::make_unique<Gl2dBackend>();
+        if (!gl->init(window)) {
+            std::cerr << "[Renderer] Failed to initialize Gl2dBackend: " << gl->last_error() << std::endl;
+            archive_ = nullptr;
             return false;
         }
+        backend_ = std::move(gl);
+    } else {
+        auto sdl = std::make_unique<Sdl2dBackend>();
+        if (!sdl->init(window)) {
+            std::cerr << "[Renderer] Failed to create SDL Renderer: " << sdl->last_error() << std::endl;
+            archive_ = nullptr;
+            return false;
+        }
+        backend_ = std::move(sdl);
     }
 
-    SDL_RendererInfo info{};
-    software_ = SDL_GetRendererInfo(renderer_, &info) == 0 && (info.flags & SDL_RENDERER_SOFTWARE) != 0;
+    software_ = backend_->is_software();
+    backend_->set_logical_size(canvas_w_, canvas_h_);      // the picture is scaled into the window: the largest scale that fits, centred, bars where the shapes differ
 
-    // Nearest neighbor scaling ensures retro pixel art stays sharp and crisp when scaled
-    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
-
-    SDL_RenderSetLogicalSize(renderer_, canvas_w_, canvas_h_);      // the picture is scaled into the window by SDL: the largest scale that fits, centred, bars where the shapes differ
-
-    texture_cache_ = std::make_unique<TextureCache>(renderer_, archive);
+    texture_cache_ = std::make_unique<TextureCache>(backend_.get(), archive);
 
 #ifdef ANTS_ENABLE_SDL_TTF
     if (TTF_Init() == 0) {
@@ -338,9 +226,9 @@ bool Renderer::init(SDL_Window* window,
 
 void Renderer::shutdown() {
 #ifdef ANTS_ENABLE_SDL_TTF
-    for (auto& pair : text_cache_) {
-        if (pair.second.texture) {
-            SDL_DestroyTexture(pair.second.texture);
+    if (backend_) {
+        for (auto& pair : text_cache_) {
+            if (pair.second.texture) backend_->destroy_texture(pair.second.texture);
         }
     }
     text_cache_.clear();
@@ -356,22 +244,26 @@ void Renderer::shutdown() {
     }
 #endif
 
-    if (rgba_texture_) {
-        SDL_DestroyTexture(rgba_texture_);
-        rgba_texture_ = nullptr;
+    if (rgba_texture_ && backend_) {
+        backend_->destroy_texture(rgba_texture_);
     }
-    for (auto& pair : blend_textures_) SDL_DestroyTexture(pair.second);
+    rgba_texture_ = TextureHandle{};
+    if (backend_) {
+        for (auto& pair : blend_textures_) backend_->destroy_texture(pair.second);
+    }
     blend_textures_.clear();
     drop_art_textures();
     for (PassTexture& t : pass_levels_) destroy_texture(t);
     pass_levels_.clear();
     destroy_texture(lattice_);
     for (auto& glyph : fixed_glyphs_) {
-        if (glyph) SDL_DestroyTexture(glyph);
-        glyph = nullptr;
+        if (glyph && backend_) backend_->destroy_texture(glyph);
+        glyph = TextureHandle{};
     }
-    for (ChangePicture& pic : change_pictures_) {
-        if (pic.texture) SDL_DestroyTexture(pic.texture);
+    if (backend_) {
+        for (ChangePicture& pic : change_pictures_) {
+            if (pic.texture) backend_->destroy_texture(pic.texture);
+        }
     }
     change_pictures_.clear();
     clear_number_pictures();
@@ -379,10 +271,7 @@ void Renderer::shutdown() {
         texture_cache_->clear();
         texture_cache_.reset();
     }
-    if (renderer_) {
-        SDL_DestroyRenderer(renderer_);
-        renderer_ = nullptr;
-    }
+    backend_.reset();
     archive_ = nullptr;
 }
 
@@ -403,18 +292,18 @@ void Renderer::set_picture(const LayoutRect& picture) {
 
 // What "no clip" means: the whole canvas when the picture is the canvas, the picture's rectangle when it sits inside a bigger canvas (the bars around it stay as they are)
 void Renderer::restore_clip() {
-    if (!renderer_) return;
+    if (!backend_) return;
     if (picture_inset_) {
         const SDL_Rect clip = {picture_.x, picture_.y, picture_.w, picture_.h};
-        SDL_RenderSetClipRect(renderer_, &clip);
+        backend_->set_clip_rect(&clip);
     } else {
-        SDL_RenderSetClipRect(renderer_, nullptr);
+        backend_->set_clip_rect(nullptr);
     }
 }
 
 void Renderer::refit_canvas() {
-    if (!renderer_) return;
-    SDL_RenderSetLogicalSize(renderer_, canvas_w_, canvas_h_);
+    if (!backend_) return;
+    backend_->set_logical_size(canvas_w_, canvas_h_);
 }
 
 void Renderer::set_layout(const ScreenLayout& layout) {
@@ -594,12 +483,11 @@ void Renderer::set_level(const ants::assets::LevelData& level) {
 }
 
 void Renderer::begin_frame() {
-    if (!renderer_) return;
+    if (!backend_) return;
     ++frame_counter_;
     template_now_ms_ = (anim_clock_pin_ms_ >= 0) ? static_cast<uint32_t>(anim_clock_pin_ms_)
                                                  : SDL_GetTicks() - map_epoch_ms_;
-    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255); // Black letterbox / background
-    SDL_RenderClear(renderer_);
+    backend_->clear(0, 0, 0, 255);                   // Black letterbox / background
     origin_ = LayoutPoint{};                         // (a frame starts in the picture's own numbers, whatever window the last one left open)
     restore_clip();                                  // (the picture, when it is smaller than the canvas: nothing is drawn beyond it)
 }
@@ -634,171 +522,6 @@ LayoutRect Renderer::map_view_rect(uint32_t map_w, uint32_t map_h) const {
     return LayoutRect{x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0)};
 }
 
-// ----------------------------------------------------------------------------
-// The world pass at a zoom: the world is drawn at one texel per world pixel into an offscreen target, which is then copied into the view
-// ----------------------------------------------------------------------------
-
-// A texture of the pass of tw x th texels: the one that there is when it is of that size, else a new one. A failure is kept in world_target_error_ and reported once (while it lasts, the
-// Application takes the camera to the zoom 1 at its next frame and no pass asks again, see world_target_failed()); `report` false is the retry's (the failure is already reported).
-bool Renderer::ensure_texture(PassTexture& t, int32_t tw, int32_t th, bool report) {
-    if (t.texture != nullptr && t.w == tw && t.h == th) return true;
-    destroy_texture(t);
-    SDL_Texture* tex = (fail_world_target_creation_ || tw <= 0 || th <= 0) ? nullptr : SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, tw, th);
-    if (tex == nullptr) {
-        if (report) note_world_target_error(fail_world_target_creation_ ? "the test refuses the texture" : SDL_GetError());
-        return false;
-    }
-    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
-    t.texture = tex;
-    t.w = tw;
-    t.h = th;
-    return true;
-}
-
-void Renderer::destroy_texture(PassTexture& t) noexcept {
-    if (t.texture != nullptr) SDL_DestroyTexture(t.texture);
-    t = PassTexture{};
-}
-
-void Renderer::note_world_target_error(const char* what) {
-    if (!world_target_error_.empty()) return;                    // (one report for one failure)
-    world_target_error_ = (what != nullptr && what[0] != '\0') ? what : "unknown error";
-    std::cerr << "[Renderer] Cannot make the offscreen target of the zoom: " << world_target_error_ << std::endl;
-}
-
-int32_t Renderer::max_world_extent() const noexcept {
-    if (!renderer_) return 0;
-    int32_t side = texture_side_override_;
-    if (side <= 0) {
-        SDL_RendererInfo info{};
-        if (SDL_GetRendererInfo(renderer_, &info) != 0) return 0;
-        side = std::min(info.max_texture_width, info.max_texture_height);
-    }
-    return side > 0 ? std::max(0, side - kPassMargin) : 0;
-}
-
-// The way back from a real failure: the picture is the zoom 1 and no pass asks for the target, so the renderer asks now and then, with the largest target that a zoom needs (the whole map, the
-// limit of the zoom-out; twice the view when no level is set) and the switch to it as the drawing target. A try that fails again is the failure that is already reported: no second report.
-void Renderer::retry_world_target() {
-    if (!renderer_ || in_world_target_ || world_target_error_.empty()) return;
-    if (++world_target_retry_frames_ < kWorldTargetRetryFrames) return;
-    world_target_retry_frames_ = 0;
-    const LayoutRect view = layout_.view();
-    const int32_t tw = std::max(2 * view.w, static_cast<int32_t>(map_width_) * TILE_SIZE);
-    const int32_t th = std::max(2 * view.h, static_cast<int32_t>(map_height_) * TILE_SIZE);
-    if (pass_levels_.empty()) pass_levels_.resize(1);
-    if (!ensure_texture(pass_levels_[0], tw, th, false)) return;
-    if (SDL_SetRenderTarget(renderer_, pass_levels_[0].texture) != 0) return;
-    SDL_SetRenderTarget(renderer_, nullptr);
-    world_target_error_.clear();                                  // it works again: the zoom levels come back, and a new failure is a new report
-}
-
-// The pass begins: the plan (view_zoom.hpp plan: what part of the map the target covers, how often it is halved, where the last level lands), the textures for it, and the renderer in the state
-// of the world code: a camera of the zoom 1 over the target, the target as the picture.
-bool Renderer::begin_world_target(int64_t map_w_px, int64_t map_h_px) {
-    if (!renderer_ || in_world_target_ || fail_world_target_) return false;
-    if (!world_target_error_.empty()) return false;               // (a failure that lasts: no new attempt at every frame; retry_world_target is the way back)
-    const LayoutRect view = layout_.view();
-    const zoom::Pass plan = zoom::plan(static_cast<double>(camera_.x), static_cast<double>(camera_.y), camera_.zoom, view.w, view.h, map_w_px, map_h_px, zoom::kSmoothUpscale);
-    if (plan.w <= 0 || plan.h <= 0) return false;                 // (nothing of the map is in the view: the zoom 1 picture of the same origin, which is that as well)
-    const bool direct_zoom_out = !software_ && camera_.zoom < zoom::kNormal;
-    const int needed_depth = direct_zoom_out ? 0 : plan.depth;
-    for (size_t k = static_cast<size_t>(needed_depth) + 1; k < pass_levels_.size(); ++k) destroy_texture(pass_levels_[k]);
-    pass_levels_.resize(static_cast<size_t>(needed_depth) + 1);
-    for (int k = 0; k <= needed_depth; ++k) {
-        if (!ensure_texture(pass_levels_[static_cast<size_t>(k)], plan.cap_w >> k, plan.cap_h >> k, true)) return false;
-    }
-    if (!direct_zoom_out && !ensure_texture(lattice_, view.w + kLatticeMargin, view.h + kLatticeMargin, true)) return false;
-    if (SDL_SetRenderTarget(renderer_, pass_levels_[0].texture) != 0) { note_world_target_error(SDL_GetError()); return false; }
-    // The pass's own state: what is replaced is kept in pass_ and put back by end_world_target
-    pass_ = TargetPass{camera_, picture_, picture_inset_, origin_};
-    plan_ = plan;
-    camera_.zoom = zoom::kNormal;                              // (a camera of the zoom 1 whose view is the target: the world code's numbers are texels)
-    camera_.x = static_cast<float>(plan.x0); camera_.y = static_cast<float>(plan.y0);
-    camera_.world_x = plan.x0; camera_.world_y = plan.y0;
-    camera_.set_view(LayoutRect{0, 0, plan.w, plan.h});
-    target_view_ = LayoutRect{0, 0, plan.w, plan.h};
-    picture_ = target_view_; picture_inset_ = false; origin_ = LayoutPoint{};
-    in_world_target_ = true; ++world_target_passes_;
-    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);           // (the black that the frame starts with: what the map does not cover)
-    SDL_RenderClear(renderer_);
-    return true;
-}
-
-// The pass ends. On a hardware window below zoom 1, the 1x world texture is blitted directly to the window viewport with nearest-neighbor sampling so high-DPI / fullscreen windows keep full native resolution without intermediate 762x500 down-res or linear blur. Otherwise the world is halved as often as the plan says, scaled into the lattice of whole screen pixels, and cut out into the view.
-void Renderer::end_world_target() {
-    if (!in_world_target_) return;
-    in_world_target_ = false;
-    camera_ = pass_.camera; picture_ = pass_.picture; picture_inset_ = pass_.picture_inset; origin_ = pass_.origin;
-    const zoom::Pass& p = plan_;
-    const LayoutRect view = layout_.view();
-    if (!software_ && camera_.zoom < zoom::kNormal) {
-        SDL_SetRenderTarget(renderer_, nullptr);
-        const SDL_Rect clip = placed(view.x, view.y, view.w, view.h);
-        SDL_RenderSetClipRect(renderer_, &clip);
-        SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
-        SDL_RenderFillRect(renderer_, &clip);
-        const double z = p.scale / static_cast<double>(1 << p.depth);
-        const SDL_Rect src{0, 0, p.w, p.h};
-        const SDL_FRect dst{static_cast<float>(clip.x + p.left), static_cast<float>(clip.y + p.top), static_cast<float>(p.w * z), static_cast<float>(p.h * z)};
-        SDL_SetTextureScaleMode(pass_levels_[0].texture, SDL_ScaleModeNearest);
-        SDL_RenderCopyF(renderer_, pass_levels_[0].texture, &src, &dst);
-        return;
-    }
-    int32_t lw = p.w;
-    int32_t lh = p.h;
-    for (int k = 1; k <= p.depth; ++k) {
-        SDL_Texture* from = pass_levels_[static_cast<size_t>(k) - 1].texture;
-        SDL_Texture* to = pass_levels_[static_cast<size_t>(k)].texture;
-        const SDL_Rect src{0, 0, lw, lh};
-        lw >>= 1;
-        lh >>= 1;
-        const SDL_Rect dst{0, 0, lw, lh};
-        SDL_SetTextureScaleMode(from, SDL_ScaleModeLinear);
-        SDL_SetRenderTarget(renderer_, to);
-        SDL_RenderCopy(renderer_, from, &src, &dst);
-    }
-    SDL_Texture* last = pass_levels_[static_cast<size_t>(p.depth)].texture;
-    SDL_SetTextureScaleMode(last, p.smooth ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
-    // where the last level lands, in the lattice of the screen pixels from the view's corner: its first texel at (left, top), fw x fh pixels
-    const double fw = static_cast<double>(lw) * p.scale;
-    const double fh = static_cast<double>(lh) * p.scale;
-    const int64_t m0x = static_cast<int64_t>(std::floor(p.left));
-    const int64_t m0y = static_cast<int64_t>(std::floor(p.top));
-    const double fx = p.left - static_cast<double>(m0x);
-    const double fy = p.top - static_cast<double>(m0y);
-    const int32_t sw = static_cast<int32_t>(std::ceil(fx + fw));
-    const int32_t sh = static_cast<int32_t>(std::ceil(fy + fh));
-    SDL_SetRenderTarget(renderer_, lattice_.texture);
-    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
-    SDL_RenderClear(renderer_);
-    const SDL_Rect src{0, 0, lw, lh};
-    if (software_) {
-        const SDL_Rect whole{0, 0, sw, sh};
-        SDL_RenderCopy(renderer_, last, &src, &whole);
-    } else {
-        const SDL_FRect exact{static_cast<float>(fx), static_cast<float>(fy), static_cast<float>(fw), static_cast<float>(fh)};
-        SDL_RenderCopyF(renderer_, last, &src, &exact);
-    }
-    SDL_SetRenderTarget(renderer_, nullptr);
-    const SDL_Rect clip = placed(view.x, view.y, view.w, view.h);
-    SDL_RenderSetClipRect(renderer_, &clip);
-    const int32_t vx0 = static_cast<int32_t>(std::max<int64_t>(0, m0x));
-    const int32_t vy0 = static_cast<int32_t>(std::max<int64_t>(0, m0y));
-    const int32_t vx1 = static_cast<int32_t>(std::min<int64_t>(view.w, m0x + sw));
-    const int32_t vy1 = static_cast<int32_t>(std::min<int64_t>(view.h, m0y + sh));
-    if (vx0 > 0 || vy0 > 0 || vx1 < view.w || vy1 < view.h) {                      // (the picture does not cover the view: a small map; the rest is black)
-        SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
-        SDL_RenderFillRect(renderer_, &clip);
-    }
-    if (vx1 > vx0 && vy1 > vy0) {
-        const SDL_Rect cut{static_cast<int32_t>(vx0 - m0x), static_cast<int32_t>(vy0 - m0y), vx1 - vx0, vy1 - vy0};
-        const SDL_Rect dst = placed(view.x + vx0, view.y + vy0, vx1 - vx0, vy1 - vy0);
-        SDL_SetTextureScaleMode(lattice_.texture, SDL_ScaleModeNearest);
-        SDL_RenderCopy(renderer_, lattice_.texture, &cut, &dst);
-    }
-}
-
 void Renderer::render_world(const ants::sim::WorldState& world,
                             const ants::sim::Grid& grid,
                             int32_t selected_unit_id,
@@ -809,7 +532,7 @@ void Renderer::render_world(const ants::sim::WorldState& world,
                             int32_t mouse_y,
                             int32_t selected_base_team_id,
                             float sub_tick_time) {
-    if (!renderer_) return;
+    if (!backend_) return;
     sub_tick_ms_ = static_cast<uint32_t>(std::clamp(sub_tick_time, 0.0f, 0.0499f) * 1000.0f);
     render_queue_.clear();
     overlay_queue_.clear();
@@ -824,7 +547,7 @@ void Renderer::render_world(const ants::sim::WorldState& world,
     // 1. Clip exclusively to the part of the playfield that the map covers (the whole view, unless the map is smaller than it)
     const LayoutRect covered = map_view_rect(grid.width(), grid.height());
     const SDL_Rect clip_rect = placed(covered.x, covered.y, covered.w, covered.h);
-    SDL_RenderSetClipRect(renderer_, &clip_rect);
+    backend_->set_clip_rect(&clip_rect);
 
     // 2. Layer 1 Terrain
     render_terrain_layer1(grid);
@@ -879,7 +602,7 @@ void Renderer::render_world(const ants::sim::WorldState& world,
 
 void Renderer::draw_frame_parts(const ants::assets::AnimationSubItem& sub, int32_t sx, int32_t sy, bool mirrored,
                                 uint8_t color) {
-    if (!archive_ || !texture_cache_ || !renderer_) return;
+    if (!archive_ || !texture_cache_ || !backend_) return;
     // A mirrored part is written one pixel to the right of its own origin (Ants.exe part blitter 0x102cfef, mirrored
     // inner loop at 0x102d12c: the row starts at dest + width and runs backwards), which makes the reflection exact
     // about the anchor column: dx' = -dx - width, columns dx'+1 .. dx'+width.
@@ -888,11 +611,11 @@ void Renderer::draw_frame_parts(const ants::assets::AnimationSubItem& sub, int32
     for (size_t k = sub.frames.size(); k-- > 0;) {
         const auto& f = sub.frames[k];
         const uint32_t sp_idx = f.sprite_index;
-        SDL_Texture* tex = texture_cache_->get_sprite_texture(sp_idx, mirrored, color);
+        const TextureHandle tex = texture_cache_->get_sprite_texture(sp_idx, mirrored, color);
         if (!tex) continue;
         const auto& sp = mirrored ? archive_->get_mirrored_sprite(sp_idx) : archive_->get_sprite(sp_idx);
         const SDL_Rect dst = placed(sx + f.dx + mirror_shift, sy + f.dy, static_cast<int>(sp.width), static_cast<int>(sp.height));
-        SDL_RenderCopy(renderer_, tex, nullptr, &dst);
+        backend_->copy(tex, nullptr, &dst);
     }
 }
 
@@ -949,9 +672,7 @@ void Renderer::draw_template_world(int32_t anim_id, int32_t world_x, int32_t wor
 }
 
 void Renderer::render_tile_grid(const ants::sim::Grid& grid, int32_t mouse_x, int32_t mouse_y) {
-    if (!renderer_) return;
-
-    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+    if (!backend_) return;
 
     // (a debug aid on the screen: at a zoom a tile is about `ts` screen pixels (its outline is cut at the lattice line of its own edges, so that the outlines meet at a fractional zoom) and the
     // view shows `vis_w` x `vis_h` world pixels; at the zoom 1 these are the numbers it always had)
@@ -991,9 +712,8 @@ void Renderer::render_tile_grid(const ants::sim::Grid& grid, int32_t mouse_x, in
             camera_.world_to_screen(c * TILE_SIZE, r * TILE_SIZE, sx, sy);
 
             // Subtle semi-transparent tile outline
-            SDL_SetRenderDrawColor(renderer_, 255, 255, 255, 75);
             const SDL_Rect tile_rect = tile_outline(c, r, sx, sy, 0);
-            SDL_RenderDrawRect(renderer_, &tile_rect);
+            backend_->draw_rect(tile_rect, Color4u8{255, 255, 255, 75}, BlendMode::Blend);
 
             // Coordinates inside bottom-left of tile (a tile of half size has no room for them)
             if (ts >= TILE_SIZE) {
@@ -1008,12 +728,10 @@ void Renderer::render_tile_grid(const ants::sim::Grid& grid, int32_t mouse_x, in
     if (hover_tx >= 0 && hover_ty >= 0) {
         int32_t hsx = 0, hsy = 0;
         camera_.world_to_screen(hover_tx * TILE_SIZE, hover_ty * TILE_SIZE, hsx, hsy);
-        SDL_SetRenderDrawColor(renderer_, 0, 255, 255, 255);
         const SDL_Rect h1 = tile_outline(hover_tx, hover_ty, hsx, hsy, 0);
-        SDL_RenderDrawRect(renderer_, &h1);
-        SDL_SetRenderDrawColor(renderer_, 255, 255, 0, 220);
+        backend_->draw_rect(h1, Color4u8{0, 255, 255, 255}, BlendMode::Blend);
         const SDL_Rect h2 = tile_outline(hover_tx, hover_ty, hsx, hsy, 1);
-        SDL_RenderDrawRect(renderer_, &h2);
+        backend_->draw_rect(h2, Color4u8{255, 255, 0, 220}, BlendMode::Blend);
     }
 
     // 3. Tile coordinates readout badge in the bottom left-hand corner of the playfield
@@ -1049,7 +767,7 @@ void Renderer::render_tile_grid(const ants::sim::Grid& grid, int32_t mouse_x, in
 
 
 void Renderer::end_frame() {
-    if (renderer_) {
+    if (backend_) {
         if (!pending_screenshot_.empty()) {
             save_screenshot(pending_screenshot_);
             pending_screenshot_.clear();
@@ -1060,7 +778,7 @@ void Renderer::end_frame() {
             for (auto it = text_cache_.begin(); it != text_cache_.end(); ) {
                 if (text_frame_counter_ - it->second.last_frame > 180) {
                     if (it->second.texture) {
-                        SDL_DestroyTexture(it->second.texture);
+                        backend_->destroy_texture(it->second.texture);
                     }
                     it = text_cache_.erase(it);
                 } else {
@@ -1069,7 +787,7 @@ void Renderer::end_frame() {
             }
         }
 #endif
-        SDL_RenderPresent(renderer_);
+        backend_->present();
     }
 }
 
@@ -1077,16 +795,16 @@ void Renderer::end_frame() {
 // IRenderer Interface Implementations
 // ============================================================================
 
-void Renderer::copy_scaled(SDL_Texture* tex, const SDL_Rect* src, const SDL_Rect* dst, int32_t own_alpha) {
+void Renderer::copy_scaled(TextureHandle tex, const SDL_Rect* src, const SDL_Rect* dst, int32_t own_alpha) {
     const bool scaled = alpha_scale_ != 255;
-    if (scaled) SDL_SetTextureAlphaMod(tex, scaled_alpha(static_cast<uint8_t>(own_alpha)));
-    SDL_RenderCopy(renderer_, tex, src, dst);
-    if (scaled) SDL_SetTextureAlphaMod(tex, static_cast<uint8_t>(own_alpha));
+    if (scaled) backend_->set_texture_alpha_mod(tex, scaled_alpha(static_cast<uint8_t>(own_alpha)));
+    backend_->copy(tex, src, dst);
+    if (scaled) backend_->set_texture_alpha_mod(tex, static_cast<uint8_t>(own_alpha));
 }
 
 void Renderer::draw_sprite(uint32_t sprite_id, int32_t x, int32_t y, bool mirrored) {
-    if (!renderer_ || !texture_cache_ || !archive_) return;
-    SDL_Texture* tex = texture_cache_->get_sprite_texture(sprite_id, mirrored, hud_team_id_);
+    if (!backend_ || !texture_cache_ || !archive_) return;
+    const TextureHandle tex = texture_cache_->get_sprite_texture(sprite_id, mirrored, hud_team_id_);
     if (!tex) return;
 
     const auto& sp = mirrored ? archive_->get_mirrored_sprite(sprite_id) : archive_->get_sprite(sprite_id);
@@ -1105,8 +823,8 @@ void Renderer::draw_sprite(uint32_t sprite_id, int32_t x, int32_t y, bool mirror
 // A part of a sprite, scaled to a rectangle (IRenderer::draw_sprite_region): the frame of the match screen is drawn in parts, and a part that is one column or one row wide is
 // repeated over the whole width or height of its rectangle. The scaling is SDL's with the "nearest" filter, so a repeated line is exactly that line.
 void Renderer::draw_sprite_region(uint32_t sprite_id, int32_t x, int32_t y, int32_t w, int32_t h, int32_t sx, int32_t sy, int32_t sw, int32_t sh) {
-    if (!renderer_ || !texture_cache_ || !archive_ || w <= 0 || h <= 0 || sw <= 0 || sh <= 0) return;
-    SDL_Texture* tex = texture_cache_->get_sprite_texture(sprite_id, false, hud_team_id_);
+    if (!backend_ || !texture_cache_ || !archive_ || w <= 0 || h <= 0 || sw <= 0 || sh <= 0) return;
+    const TextureHandle tex = texture_cache_->get_sprite_texture(sprite_id, false, hud_team_id_);
     if (!tex) return;
     const SDL_Rect src = {sx, sy, sw, sh};
     const SDL_Rect dst = placed(x, y, w, h);
@@ -1114,35 +832,34 @@ void Renderer::draw_sprite_region(uint32_t sprite_id, int32_t x, int32_t y, int3
 }
 
 void Renderer::draw_rgba_image(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* rgba) {
-    if (!renderer_ || !rgba || w <= 0 || h <= 0) return;
+    if (!backend_ || !rgba || w <= 0 || h <= 0) return;
     if (!rgba_texture_ || rgba_texture_w_ != w || rgba_texture_h_ != h) {
-        if (rgba_texture_) SDL_DestroyTexture(rgba_texture_);
-        rgba_texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, w, h);
+        if (rgba_texture_) backend_->destroy_texture(rgba_texture_);
+        rgba_texture_ = backend_->create_texture_rgba(w, h, TextureAccess::Streaming);
         rgba_texture_w_ = w;
         rgba_texture_h_ = h;
     }
     if (!rgba_texture_) return;
-    SDL_UpdateTexture(rgba_texture_, nullptr, rgba, w * 4);
+    backend_->update_texture_rgba(rgba_texture_, rgba, w * 4);
     const SDL_Rect dst = placed(x, y, w, h);
-    SDL_RenderCopy(renderer_, rgba_texture_, nullptr, &dst);
+    backend_->copy(rgba_texture_, nullptr, &dst);
 }
 
 // A picture with see-through pixels (draw_rgba_blended): one small texture for each different picture, made when it is first drawn and found again by what it holds (a texture that several draws of one
 // frame share must not be changed in between: the card draws the commands later), kept until the renderer closes. A window shows about thirty pictures.
 void Renderer::draw_rgba_blended(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* rgba) {
-    if (!renderer_ || !rgba || w <= 0 || h <= 0) return;
+    if (!backend_ || !rgba || w <= 0 || h <= 0) return;
     uint64_t key = 1469598103934665603ull ^ (static_cast<uint64_t>(static_cast<uint32_t>(w)) << 32) ^ static_cast<uint32_t>(h);
     for (size_t i = 0, n = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u; i < n; ++i) key = (key ^ rgba[i]) * 1099511628211ull;
     auto it = blend_textures_.find(key);
     if (it == blend_textures_.end()) {
         if (blend_textures_.size() >= 256) {
-            for (auto& pair : blend_textures_) SDL_DestroyTexture(pair.second);
+            for (auto& pair : blend_textures_) backend_->destroy_texture(pair.second);
             blend_textures_.clear();
         }
-        SDL_Texture* tex = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, w, h);
+        const TextureHandle tex = backend_->create_texture_rgba(w, h, TextureAccess::Static, rgba, w * 4);
         if (!tex) return;
-        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
-        SDL_UpdateTexture(tex, nullptr, rgba, w * 4);
+        backend_->set_texture_blend_mode(tex, BlendMode::Blend);
         it = blend_textures_.emplace(key, tex).first;
     }
     const SDL_Rect dst = placed(x, y, w, h);
@@ -1150,7 +867,7 @@ void Renderer::draw_rgba_blended(int32_t x, int32_t y, int32_t w, int32_t h, con
 }
 
 void Renderer::draw_named_sprite(const std::string& name, int32_t x, int32_t y, bool mirrored) {
-    if (!renderer_ || !texture_cache_ || !archive_) return;
+    if (!backend_ || !texture_cache_ || !archive_) return;
     int32_t sid = archive_->find_sprite_id(name);
     if (sid < 0) sid = archive_->find_sprite_id(name + ".bmp");
     if (sid >= 0) {
@@ -1159,82 +876,65 @@ void Renderer::draw_named_sprite(const std::string& name, int32_t x, int32_t y, 
 }
 
 void Renderer::fill_rect(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color) {
-    if (!renderer_) return;
+    if (!backend_) return;
     color.a = scaled_alpha(color.a);
-    if (color.a < 255) {
-        SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
-    }
-    SDL_SetRenderDrawColor(renderer_, color.r, color.g, color.b, color.a);
     const SDL_Rect rect = placed(x, y, w, h);
-    SDL_RenderFillRect(renderer_, &rect);
-    if (color.a < 255) {
-        SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_NONE);
-    }
+    backend_->fill_rect(rect, Color4u8{color.r, color.g, color.b, color.a}, color.a < 255 ? BlendMode::Blend : BlendMode::None);
 }
 
 void Renderer::set_clip_rect(int32_t x, int32_t y, int32_t w, int32_t h) {
-    if (!renderer_) return;
+    if (!backend_) return;
     const SDL_Rect clip = placed(x, y, w, h);
-    SDL_RenderSetClipRect(renderer_, &clip);
+    backend_->set_clip_rect(&clip);
 }
 
 void Renderer::clear_clip_rect() {
-    if (!renderer_) return;
+    if (!backend_) return;
     restore_clip();
 }
 
 void Renderer::draw_rect(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color) {
-    if (!renderer_) return;
+    if (!backend_) return;
     color.a = scaled_alpha(color.a);
-    if (color.a < 255) {
-        SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
-    }
-    SDL_SetRenderDrawColor(renderer_, color.r, color.g, color.b, color.a);
     const SDL_Rect rect = placed(x, y, w, h);
-    SDL_RenderDrawRect(renderer_, &rect);
-    if (color.a < 255) {
-        SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_NONE);
-    }
+    backend_->draw_rect(rect, Color4u8{color.r, color.g, color.b, color.a}, color.a < 255 ? BlendMode::Blend : BlendMode::None);
 }
 
-// The screenshot is the picture as the window shows it: the canvas scaled into the window by SDL's logical size (CanvasLayout::fit is that arithmetic), without the black bars
-// around it. (It used to be the size of the whole window with the picture at its top left corner, which is right only when the window has the canvas's shape.)
+// The screenshot is the picture as the window shows it: the canvas scaled into the window (CanvasLayout::fit), without the black bars around it.
 bool Renderer::save_screenshot(const std::string& path) {
-    if (!renderer_) return false;
-    int out_w = 0, out_h = 0;
-    SDL_GetRendererOutputSize(renderer_, &out_w, &out_h);
+    if (!backend_) return false;
+    int32_t out_w = 0, out_h = 0;
+    backend_->get_output_size(out_w, out_h);
     if (out_w <= 0 || out_h <= 0) { out_w = canvas_w_; out_h = canvas_h_; }
     const CanvasFit fit = CanvasLayout{canvas_w_, canvas_h_}.fit(out_w, out_h);
-    SDL_Rect area = { fit.viewport.x, fit.viewport.y, fit.viewport.w, fit.viewport.h };
+    const SDL_Rect area = { fit.viewport.x, fit.viewport.y, fit.viewport.w, fit.viewport.h };
     if (area.w <= 0 || area.h <= 0) return false;
 
-    SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormat(0, area.w, area.h, 32, SDL_PIXELFORMAT_ARGB8888);
-    if (!surf) return false;
-
-    if (SDL_RenderReadPixels(renderer_, &area, SDL_PIXELFORMAT_ARGB8888, surf->pixels, surf->pitch) != 0) {
-        SDL_FreeSurface(surf);
+    std::vector<uint8_t> rgba(static_cast<size_t>(area.w) * static_cast<size_t>(area.h) * 4u, 0);
+    if (!backend_->read_pixels_rgba(&area, rgba.data(), area.w * 4)) {
         return false;
     }
 
-    std::string bmp_path = path;
-    bool convert_png = false;
     if (path.size() >= 4 && path.substr(path.size() - 4) == ".png") {
-        bmp_path = path.substr(0, path.size() - 4) + ".bmp";
-        convert_png = true;
+        std::vector<uint8_t> rgb(static_cast<size_t>(area.w) * static_cast<size_t>(area.h) * 3u);
+        for (size_t i = 0, n = static_cast<size_t>(area.w) * static_cast<size_t>(area.h); i < n; ++i) {
+            rgb[i * 3u + 0u] = rgba[i * 4u + 0u];
+            rgb[i * 3u + 1u] = rgba[i * 4u + 1u];
+            rgb[i * 3u + 2u] = rgba[i * 4u + 2u];
+        }
+        const std::string png = encode_png_rgb(rgb.data(), area.w, area.h);
+        if (png.empty()) return false;
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        if (!out) return false;
+        out.write(png.data(), static_cast<std::streamsize>(png.size()));
+        return static_cast<bool>(out);
     }
 
-    if (SDL_SaveBMP(surf, bmp_path.c_str()) != 0) {
-        SDL_FreeSurface(surf);
-        return false;
-    }
+    SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormatFrom(rgba.data(), area.w, area.h, 32, area.w * 4, SDL_PIXELFORMAT_RGBA32);
+    if (!surf) return false;
+    const bool ok = SDL_SaveBMP(surf, path.c_str()) == 0;
     SDL_FreeSurface(surf);
-
-    if (convert_png) {
-        std::string cmd = "python3 -c \"from PIL import Image; Image.open('" + bmp_path + "').save('" + path + "')\" > /dev/null 2>&1 && rm -f \"" + bmp_path + "\"";
-        int ret = system(cmd.c_str());
-        (void)ret;
-    }
-    return true;
+    return ok;
 }
 
 } // namespace ants::app

@@ -173,6 +173,9 @@ add_subdirectory(src/ants_sim)
 if(NOT EMSCRIPTEN)
     add_subdirectory(third_party/mbedtls) # Mbed TLS (Apache-2.0 option): the static library ants_mbedtls, the TLS client of the desktop game's encrypted link (src/ants_net/tls.cpp)
 endif()
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/cgltf/CMakeLists.txt")
+    add_subdirectory(third_party/cgltf)   # cgltf v1.14 (MIT): static library ants_cgltf, glTF 2.0 parser compiled with isolated warnings
+endif()
 add_subdirectory(src/ants_net)
 add_subdirectory(src/ants_ai)         # the computer players (virtual clients, docs/BOTS.md): no SDL, no sockets, no threads, so it builds for the web too
 add_subdirectory(src/ants_replay)     # the replay file, its recorder and player (docs/REPLAYS.md): no SDL, no sockets, no threads, so it builds for the web too

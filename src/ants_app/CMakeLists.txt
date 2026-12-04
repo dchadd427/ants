@@ -35,7 +35,11 @@ add_library(ants_app STATIC
     data_root.cpp
     rejoin_store.cpp
     midi_player.cpp
+    gl_api.cpp
+    render_backend_sdl.cpp
+    render_backend_gl2d.cpp
     renderer.cpp
+    renderer_textures.cpp
     renderer_health.cpp
     renderer_art.cpp
     hud_art.cpp
@@ -130,6 +134,9 @@ target_link_libraries(ants_app PUBLIC
     ants_assets
     ants_version     # the generated ants_app/version.hpp (from the file VERSION) and ants::BUILD_ID: the root CMakeLists.txt
 )
+if(TARGET ants_cgltf)
+    target_link_libraries(ants_app PUBLIC ants_cgltf)
+endif()
 if(SDL2_LIBRARIES)
     target_link_libraries(ants_app PUBLIC ${SDL2_LIBRARIES})
 endif()
@@ -182,12 +189,13 @@ if(WIN32 AND DEFINED SDL2_TTF_DLL)
 endif()
 
 if(EMSCRIPTEN)
+    set(ANTS_WEBGL_FLAGS "-sMAX_WEBGL_VERSION=2" CACHE STRING "WebGL Emscripten link flags")
     target_compile_definitions(ants_app PUBLIC ANTS_ENABLE_SDL_TTF=1)
     target_compile_options(ants_app PUBLIC "-sUSE_SDL=2" "-sUSE_SDL_TTF=2")
     target_compile_options(ants PRIVATE "-sUSE_SDL=2" "-sUSE_SDL_TTF=2")
     set_target_properties(ants PROPERTIES
         OUTPUT_NAME "index"
         SUFFIX ".html"
-        LINK_FLAGS "-sUSE_SDL=2 -sUSE_SDL_TTF=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=67108864 -sMAXIMUM_MEMORY=536870912 -sWASM=1 -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=['FS','UTF8ToString'] --preload-file ${CMAKE_SOURCE_DIR}/Original-Ants@Original-Ants --preload-file ${CMAKE_SOURCE_DIR}/assets/hud_art@assets/hud_art --shell-file ${CMAKE_SOURCE_DIR}/web/shell.html"
+        LINK_FLAGS "-sUSE_SDL=2 -sUSE_SDL_TTF=2 ${ANTS_WEBGL_FLAGS} -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=67108864 -sMAXIMUM_MEMORY=536870912 -sWASM=1 -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=['FS','UTF8ToString'] --preload-file ${CMAKE_SOURCE_DIR}/Original-Ants@Original-Ants --preload-file ${CMAKE_SOURCE_DIR}/assets/hud_art@assets/hud_art --shell-file ${CMAKE_SOURCE_DIR}/web/shell.html"
     )
 endif()

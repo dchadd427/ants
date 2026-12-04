@@ -33,6 +33,7 @@
 
 #include "ants_app/health_changes.hpp"
 #include "ants_app/health_marks.hpp"
+#include "ants_app/render_backend.hpp"
 #include "ants_app/screen_layout.hpp"
 #include "ants_app/view_zoom.hpp"
 #include "ants_assets/asset_archive.hpp"
@@ -338,17 +339,17 @@ public:
 };
 
 /**
- * @brief Texture cache converting raw paletted CHD sprites to hardware SDL_Textures.
+ * @brief Texture cache converting raw paletted CHD sprites to 2D backend textures.
  */
 class TextureCache {
 public:
-    TextureCache(SDL_Renderer* renderer, const ants::assets::AssetArchive& archive);
+    TextureCache(IRenderBackend2D* backend, const ants::assets::AssetArchive& archive);
     ~TextureCache();
 
     TextureCache(const TextureCache&) = delete;
     TextureCache& operator=(const TextureCache&) = delete;
 
-    SDL_Texture* get_sprite_texture(uint32_t sprite_id, bool mirrored = false, uint8_t team_id = TEAM_NONE);
+    TextureHandle get_sprite_texture(uint32_t sprite_id, bool mirrored = false, uint8_t team_id = TEAM_NONE);
 
     // Pure palette selection for one image under a color mode (see TEAM_NONE / ant_color above). Public so tests
     // can check the original's per-pixel color rule without an SDL renderer.
@@ -358,9 +359,9 @@ public:
     void clear();
 
 private:
-    SDL_Renderer* renderer_{nullptr};
+    IRenderBackend2D* backend_{nullptr};
     const ants::assets::AssetArchive& archive_;
-    std::unordered_map<uint64_t, SDL_Texture*> textures_; // Key: (sprite_id << 9) | (team_id << 1) | (mirrored ? 1 : 0)
+    std::unordered_map<uint64_t, TextureHandle> textures_; // Key: (sprite_id << 9) | (team_id << 1) | (mirrored ? 1 : 0)
 };
 
 /**
@@ -423,7 +424,8 @@ public:
     Renderer& operator=(const Renderer&) = delete;
 
     bool init(SDL_Window* window,
-              const ants::assets::AssetArchive& archive);
+              const ants::assets::AssetArchive& archive,
+              BackendKind backend = BackendKind::Sdl2d);
     void shutdown();
 
     /// The size of the picture that the window shows (SDL's logical size: it scales to the window with the largest scale that fits, centred, bars where the shapes differ;
@@ -604,7 +606,23 @@ public:
     ViewportCamera& camera() noexcept { return camera_; }
 
     // Helpers
-    SDL_Renderer* get_sdl_renderer() const noexcept { return renderer_; }
+    SDL_Renderer* get_sdl_renderer() const noexcept { return backend_ ? backend_->sdl_renderer() : nullptr; }
+    IRenderBackend2D* backend() const noexcept { return backend_.get(); }
+    BackendKind backend_kind() const noexcept { return backend_ ? backend_->kind() : BackendKind::Sdl2d; }
+    bool handles_event_scaling() const noexcept { return backend_ ? backend_->handles_event_scaling() : true; }
+    void window_to_logical(float win_x, float win_y, float& log_x, float& log_y) const noexcept {
+        if (backend_) backend_->window_to_logical(win_x, win_y, log_x, log_y);
+        else { log_x = win_x; log_y = win_y; }
+    }
+    void logical_to_window(float log_x, float log_y, int32_t& win_x, int32_t& win_y) const noexcept {
+        if (backend_) backend_->logical_to_window(log_x, log_y, win_x, win_y);
+        else { win_x = static_cast<int32_t>(log_x); win_y = static_cast<int32_t>(log_y); }
+    }
+    bool get_output_size(int32_t& out_w, int32_t& out_h) const noexcept {
+        if (!backend_) { out_w = 0; out_h = 0; return false; }
+        backend_->get_output_size(out_w, out_h);
+        return out_w > 0 && out_h > 0;
+    }
     void request_screenshot(const std::string& path) { pending_screenshot_ = path; }
     bool save_screenshot(const std::string& path);
     /// IRenderer::render_world_image with the game's own drawing (render_world) into render-target textures: the level is set up as for a new match (set_level), the camera shows a window
@@ -703,7 +721,7 @@ private:
 
 #ifdef ANTS_ENABLE_SDL_TTF
     struct CachedTextEntry {
-        SDL_Texture* texture{nullptr};
+        TextureHandle texture{};
         int32_t width{0};
         int32_t height{0};
         uint32_t last_frame{0};
@@ -745,19 +763,19 @@ private:
 #endif
 
     std::string dialog_path_;                              // the windows' face (set_dialog_font_path)
-    SDL_Renderer* renderer_{nullptr};
-    SDL_Texture* rgba_texture_{nullptr};   // streaming texture for draw_rgba_image
+    std::unique_ptr<IRenderBackend2D> backend_;
+    TextureHandle rgba_texture_{};         // streaming texture for draw_rgba_image
     uint64_t art_generation_{0};                           // the HUD art that art_textures_ were made from (hud_art::Art::generation; 0: none)
     uint64_t cursor_art_generation_{0};                    // the HUD art that cursor_art_fit_ was asked for
     std::array<int8_t, 14> cursor_art_fit_{};              // for each CursorType: whether that art's cursor fits the original's (-1: not asked yet, 0: no, 1: yes)
     std::array<bool, 6> art_failed_{};                     // a sheet that could not be read or made a texture: said once, and not tried again until another set comes
-    std::array<SDL_Texture*, 6> art_textures_{};           // its sheets at 1x, 2x and 3x (then the second sheet's, if the set has one), made when first needed
+    std::array<TextureHandle, 6> art_textures_{};          // its sheets at 1x, 2x and 3x (then the second sheet's, if the set has one), made when first needed
     int32_t art_texture_limit_{0};                         // (for the tests) the largest side of a texture that is made; 0: the device's own
     void drop_art_textures();
-    SDL_Texture* art_texture(const hud_art::Art& art, int32_t scale, int32_t sheet = 0);
+    TextureHandle art_texture(const hud_art::Art& art, int32_t scale, int32_t sheet = 0);
     int32_t art_scale_for_output(double* out = nullptr) const;
-    std::array<SDL_Texture*, 12> fixed_glyphs_{};   // draw_fixed_text: '0' .. '9', '-' and '+', built on first use
-    std::unordered_map<uint64_t, SDL_Texture*> blend_textures_;   // draw_rgba_blended: one for each different picture (by what it holds)
+    std::array<TextureHandle, 12> fixed_glyphs_{};   // draw_fixed_text: '0' .. '9', '-' and '+', built on first use
+    std::unordered_map<uint64_t, TextureHandle> blend_textures_;   // draw_rgba_blended: one for each different picture (by what it holds)
     int32_t rgba_texture_w_{0};
     int32_t rgba_texture_h_{0};
     const ants::assets::AssetArchive* archive_{nullptr};
@@ -812,7 +830,7 @@ private:
     int32_t art_scale_override_{0};        // set_art_scale: the sheet that the HUD art is taken from (0: the one the output's scale needs)
     uint8_t scaled_alpha(uint8_t a) const noexcept { return alpha_scale_ == 255 ? a : static_cast<uint8_t>((static_cast<int32_t>(a) * alpha_scale_ + 127) / 255); }
     /// One copy of a texture whose own opacity is `own_alpha`, kept under the alpha scale (set_alpha_scale): every picture of a window that goes through it is see-through with the rest
-    void copy_scaled(SDL_Texture* tex, const SDL_Rect* src, const SDL_Rect* dst, int32_t own_alpha = 255);
+    void copy_scaled(TextureHandle tex, const SDL_Rect* src, const SDL_Rect* dst, int32_t own_alpha = 255);
     LayoutPoint origin_{};                 // set_origin: what a window of the original's own screen is moved by (nothing, outside the HUD's pages and dialogs)
     /// A rectangle of the picture's own coordinates as SDL gets it (the picture's corner added, and the origin of a window)
     SDL_Rect placed(int32_t x, int32_t y, int32_t w, int32_t h) const noexcept { return SDL_Rect{x + picture_.x + origin_.x, y + picture_.y + origin_.y, w, h}; }
@@ -828,7 +846,7 @@ private:
     bool begin_world_target(int64_t map_w_px, int64_t map_h_px);
     void end_world_target();
     struct PassTexture {
-        SDL_Texture* texture{nullptr};
+        TextureHandle texture{};
         int32_t w{0};
         int32_t h{0};
     };
@@ -878,7 +896,7 @@ private:
     int64_t changes_now_ms_{0};
     struct ChangePicture {
         std::string text;
-        SDL_Texture* texture{nullptr};
+        TextureHandle texture{};
         int32_t w{0};
         int32_t h{0};
     };
@@ -893,7 +911,7 @@ private:
         std::string text;
         int32_t height_px{0};                      // the wanted height of what shows in output pixels (a plain picture: the digit; an outlined one: the digit and its old one pixel outline)
         int32_t outline_px{0};
-        SDL_Texture* texture{nullptr};
+        TextureHandle texture{};
         int32_t w{0}, h{0};                        // the texture
         int32_t box_x{0}, box_y{0}, box_w{0}, box_h{0};   // the box of what shows (glyphs, and the outline if there is one) in the texture: the digits' height, the text's width
         uint64_t used{0};                          // when it was made or last asked for (number_tick_): the oldest go first

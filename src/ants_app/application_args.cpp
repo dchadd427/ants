@@ -69,6 +69,17 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
         if (std::strcmp(argv[i], "--headless") == 0) {
             cfg.headless = true;
             mode_given = true;
+        } else if (std::strcmp(argv[i], "--gl-backend") == 0) {
+            cfg.gl_backend = true;
+        } else if (std::strcmp(argv[i], "--view") == 0) {
+            if (i + 1 >= argc || (std::strcmp(argv[i + 1], "2d") != 0 && std::strcmp(argv[i + 1], "3d") != 0)) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--view needs 2d or 3d";
+                if (i + 1 < argc) ++i;
+            } else {
+                cfg.view_mode = std::strcmp(argv[++i], "3d") == 0 ? ApplicationConfig::ViewMode::View3D : ApplicationConfig::ViewMode::View2D;
+                cfg.view_mode_given = true;
+                if (cfg.view_mode == ApplicationConfig::ViewMode::View3D) cfg.gl_backend = true;
+            }
         } else if (std::strcmp(argv[i], "--map") == 0 && i + 1 < argc) {
             cfg.default_map_path = argv[++i];
             cfg.start_in_map_select = false;

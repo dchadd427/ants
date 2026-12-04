@@ -474,8 +474,8 @@
     {
       "id": "heal_plus_not_green",
       "file": "src/ants_app/renderer_health.cpp",
-      "old": "SDL_SetTextureColorMod(pic->texture, health::kHealSignColor.r, health::kHealSignColor.g, health::kHealSignColor.b);",
-      "new": "SDL_SetTextureColorMod(pic->texture, health::kHealColor.r, health::kHealColor.g, health::kHealColor.b);",
+      "old": "backend_->set_texture_color_mod(pic->texture, health::kHealSignColor.r, health::kHealSignColor.g, health::kHealSignColor.b);",
+      "new": "backend_->set_texture_color_mod(pic->texture, health::kHealColor.r, health::kHealColor.g, health::kHealColor.b);",
       "build": [
         "test_health_changes"
       ],
@@ -484,8 +484,8 @@
     {
       "id": "heal_digits_green_too",
       "file": "src/ants_app/renderer_health.cpp",
-      "old": "SDL_SetTextureColorMod(pic->texture, health::kHealColor.r, health::kHealColor.g, health::kHealColor.b);",
-      "new": "SDL_SetTextureColorMod(pic->texture, health::kHealSignColor.r, health::kHealSignColor.g, health::kHealSignColor.b);",
+      "old": "backend_->set_texture_color_mod(pic->texture, health::kHealColor.r, health::kHealColor.g, health::kHealColor.b);",
+      "new": "backend_->set_texture_color_mod(pic->texture, health::kHealSignColor.r, health::kHealSignColor.g, health::kHealSignColor.b);",
       "build": [
         "test_health_changes"
       ],

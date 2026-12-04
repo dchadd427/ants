@@ -49,8 +49,8 @@ bool Renderer::render_world_image(const ants::assets::LevelData& level, const an
         if (why != nullptr) *why = reason;
         return false;
     };
-    if (renderer_ == nullptr || archive_ == nullptr || !texture_cache_) return fail("the renderer is not up");
-    if (SDL_RenderTargetSupported(renderer_) != SDL_TRUE) return fail("the device has no render targets");
+    if (!backend_ || archive_ == nullptr || !texture_cache_) return fail("the renderer is not up");
+    if (!backend_->supports_render_targets()) return fail("the device has no render targets");
     const int64_t cols = level.width();
     const int64_t rows = level.height();
     if (cols <= 0 || rows <= 0 || cols > 4096 || rows > 4096) return fail("the level has no usable size");
@@ -59,12 +59,9 @@ bool Renderer::render_world_image(const ants::assets::LevelData& level, const an
     if (world_w * world_h > kMaxWorldPixels) return fail("the world is too big to be drawn as one image");
 
     // how big a target may be: the device's limit, the caller's, and 2048
-    SDL_RendererInfo info{};
     int64_t limit = kDefaultMaxSide;
-    if (SDL_GetRendererInfo(renderer_, &info) == 0) {
-        if (info.max_texture_width > 0) limit = std::min<int64_t>(limit, info.max_texture_width);
-        if (info.max_texture_height > 0) limit = std::min<int64_t>(limit, info.max_texture_height);
-    }
+    if (backend_->max_texture_width() > 0) limit = std::min<int64_t>(limit, backend_->max_texture_width());
+    if (backend_->max_texture_height() > 0) limit = std::min<int64_t>(limit, backend_->max_texture_height());
     if (max_side > 0) limit = std::min<int64_t>(limit, max_side);
     const bool whole = world_w <= limit && world_h <= limit;
     const int64_t content = whole ? 0 : limit - 2 * kTileOverscan;
@@ -90,14 +87,14 @@ bool Renderer::render_world_image(const ants::assets::LevelData& level, const an
     const auto saved_ears = ears_state_;
     const int32_t saved_hill_marker_team = hill_marker_team_;
     const int64_t saved_hill_marker_start = hill_marker_start_ms_;
-    SDL_Texture* const previous_target = SDL_GetRenderTarget(renderer_);
-    SDL_Texture* target = nullptr;
+    const TextureHandle previous_target = backend_->get_render_target();
+    TextureHandle target{};
     struct PutBack {
         std::function<void()> action;
         ~PutBack() { action(); }
     } put_back{[&]() {
-        SDL_SetRenderTarget(renderer_, previous_target);
-        if (target != nullptr) SDL_DestroyTexture(target);
+        backend_->set_render_target(previous_target);
+        if (target) backend_->destroy_texture(target);
         render_queue_.clear();
         overlay_queue_.clear();
         swap_level_state(live);
@@ -137,20 +134,20 @@ bool Renderer::render_world_image(const ants::assets::LevelData& level, const an
             const int64_t over = whole ? 0 : kTileOverscan;
             const int64_t view_w = std::max<int64_t>(keep_w + 2 * over, kMinViewW);
             const int64_t view_h = std::max<int64_t>(keep_h + 2 * over, kMinViewH);
-            if (target == nullptr || target_w != view_w || target_h != view_h) {
-                if (target != nullptr) SDL_DestroyTexture(target);
-                target = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, static_cast<int>(view_w), static_cast<int>(view_h));
+            if (!target || target_w != view_w || target_h != view_h) {
+                if (target) backend_->destroy_texture(target);
+                target = backend_->create_texture_rgba(static_cast<int32_t>(view_w), static_cast<int32_t>(view_h), TextureAccess::Target);
                 target_w = view_w;
                 target_h = view_h;
-                if (target == nullptr) {
+                if (!target) {
                     ok = false;
-                    reason = std::string("the offscreen target could not be made: ") + SDL_GetError();
+                    reason = std::string("the offscreen target could not be made: ") + backend_->last_error();
                     break;
                 }
             }
-            if (SDL_SetRenderTarget(renderer_, target) != 0) {
+            if (!backend_->set_render_target(target)) {
                 ok = false;
-                reason = std::string("the offscreen target could not be set: ") + SDL_GetError();
+                reason = std::string("the offscreen target could not be set: ") + backend_->last_error();
                 break;
             }
             // the window of the world: the map view is the whole target, its top left corner is the world pixel (tx - over, ty - over)
@@ -166,23 +163,22 @@ bool Renderer::render_world_image(const ants::assets::LevelData& level, const an
             camera_.world_x = static_cast<int32_t>(camera_.x);
             camera_.world_y = static_cast<int32_t>(camera_.y);
             picture_ = LayoutRect{0, 0, static_cast<int32_t>(view_w), static_cast<int32_t>(view_h)};
-            SDL_RenderSetClipRect(renderer_, nullptr);
-            SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
-            SDL_RenderClear(renderer_);
+            backend_->set_clip_rect(nullptr);
+            backend_->clear(0, 0, 0, 255);
             render_world(world, grid, -1, {}, false, false, -1, -1, -1, 0.0f);
 
             // read the part that the tile keeps
             const SDL_Rect keep{static_cast<int>(over), static_cast<int>(over), static_cast<int>(keep_w), static_cast<int>(keep_h)};
             if (whole) {
-                if (SDL_RenderReadPixels(renderer_, &keep, SDL_PIXELFORMAT_RGBA32, image.rgba.data(), static_cast<int>(keep_w * 4)) != 0) {
+                if (!backend_->read_pixels_rgba(&keep, image.rgba.data(), static_cast<int32_t>(keep_w * 4))) {
                     ok = false;
-                    reason = std::string("the offscreen image could not be read back: ") + SDL_GetError();
+                    reason = std::string("the offscreen image could not be read back: ") + backend_->last_error();
                 }
             } else {
                 tile_pixels.resize(static_cast<size_t>(keep_w * keep_h) * 4u);
-                if (SDL_RenderReadPixels(renderer_, &keep, SDL_PIXELFORMAT_RGBA32, tile_pixels.data(), static_cast<int>(keep_w * 4)) != 0) {
+                if (!backend_->read_pixels_rgba(&keep, tile_pixels.data(), static_cast<int32_t>(keep_w * 4))) {
                     ok = false;
-                    reason = std::string("the offscreen image could not be read back: ") + SDL_GetError();
+                    reason = std::string("the offscreen image could not be read back: ") + backend_->last_error();
                 } else {
                     for (int64_t row = 0; row < keep_h; ++row) {
                         std::memcpy(&image.rgba[static_cast<size_t>((ty + row) * world_w + tx) * 4u], &tile_pixels[static_cast<size_t>(row * keep_w) * 4u], static_cast<size_t>(keep_w) * 4u);
