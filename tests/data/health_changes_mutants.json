@@ -323,8 +323,8 @@
     },
     {
       "id": "number_does_not_follow_its_ant",
-      "file": "src/ants_app/renderer_units.cpp",
-      "old": "if (changes_ != nullptr && changes_->count() > 0) changes_->note_position(a.id, a.px + pred.dx, a.py + pred.dy);",
+      "file": "src/ants_app/renderer.cpp",
+      "old": "            changes_->note_position(sa.id, sa.draw_x, sa.draw_y);\n",
       "new": "",
       "build": [
         "test_health_changes"
@@ -433,8 +433,8 @@
     },
     {
       "id": "hidden_ant_keeps_its_number",
-      "file": "src/ants_app/renderer_units.cpp",
-      "old": "if (changes_ != nullptr && changes_->count() > 0) changes_->note_hidden(a.id);",
+      "file": "src/ants_app/renderer.cpp",
+      "old": "            if (!health::ant_drawn(world, hud_team_id_, a)) changes_->note_hidden(a.id);\n",
       "new": "",
       "build": [
         "test_health_changes"

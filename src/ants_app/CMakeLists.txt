@@ -38,6 +38,8 @@ add_library(ants_app STATIC
     gl_api.cpp
     render_backend_sdl.cpp
     render_backend_gl2d.cpp
+    scene_list.cpp
+    render3d/camera_3d.cpp
     renderer.cpp
     renderer_textures.cpp
     renderer_health.cpp

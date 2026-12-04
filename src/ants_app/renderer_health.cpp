@@ -32,12 +32,6 @@ void Renderer::set_health_changes(health::ChangeTracker* tracker, int64_t now_ms
     changes_now_ms_ = now_ms;
 }
 
-// (the sprite's own, predicted position: the bar follows the ant the way its ears do)
-void Renderer::note_health_mark(const ants::sim::AntSnapshot& ant, int32_t sprite_x, int32_t sprite_y) {
-    if (health_.style != health::Style::Bar || !health::shown(health_.when, ant.hp, ant.max_hp, ant.frozen)) return;
-    health_marks_.push_back(HealthMark{sprite_x, sprite_y, static_cast<int32_t>(ant.hp), static_cast<int32_t>(ant.max_hp)});
-}
-
 void Renderer::draw_health_marks() {
     draw_deferred_scores();
     draw_deferred_digits();
@@ -46,14 +40,13 @@ void Renderer::draw_health_marks() {
 }
 
 void Renderer::draw_bars() {
-    if (!backend_ || health_marks_.empty()) {
-        health_marks_.clear();
+    if (!backend_ || scene_list_.health_marks.empty()) {
         return;
     }
     const double zoom = static_cast<double>(camera_.zoom);
     const LayoutRect view = layout_.view();
     const health::Rect screen{view.x, view.y, view.w, view.h};
-    for (const HealthMark& m : health_marks_) {
+    for (const SceneHealthMark& m : scene_list_.health_marks) {
         int32_t sx = 0;
         int32_t sy = 0;
         camera_.world_to_screen(m.x, m.y, sx, sy);               // (its answer, whether the ant itself is in view, is not asked: the bar stands above it)
@@ -68,18 +61,19 @@ void Renderer::draw_bars() {
         const SDL_Rect f = placed(b.fill.x, b.fill.y, b.fill.w, b.fill.h);
         backend_->fill_rect(f, Color4u8{b.color.r, b.color.g, b.color.b, 255}, BlendMode::Blend);
     }
-    health_marks_.clear();
 }
 
 // FUN_0101b802 draws the number after the ant (the display loop skips a frozen ant), at the sprite's position (the predicted one: the sprite moves when a frame ends). At the zoom 1 it is drawn here,
 // in the ant's place in the draw order; at a zoom it is text, not world art, so it waits for the copy (draw_deferred_digits) and keeps its one size.
-void Renderer::draw_ant_number(const ants::sim::AntSnapshot& ant, int32_t sprite_x, int32_t sprite_y) {
+void Renderer::draw_ant_number(const SceneAnt& ant) {
     if (health_.style != health::Style::Number || !health::shown_number(health_.when, ant.hp, ant.max_hp, ant.frozen)) return;
     if (font_numbers() || (in_world_target_ && pass_.camera.zoom != zoom::kNormal)) {
-        deferred_digits_.push_back(DeferredDigits{std::to_string(ant.hp), sprite_x, sprite_y});
+        deferred_digits_.push_back(DeferredDigits{std::to_string(ant.hp), ant.draw_x, ant.draw_y});
     } else {
         const LayoutRect view = world_view();
-        draw_fixed_text(std::to_string(ant.hp), view.x + (sprite_x - static_cast<int32_t>(camera_.x)), view.y + (sprite_y - static_cast<int32_t>(camera_.y)), ants::assets::ColorRGBA{255, 255, 255, 255}, digit_scale_);
+        draw_fixed_text(std::to_string(ant.hp), view.x + (ant.draw_x - static_cast<int32_t>(camera_.x)),
+                        view.y + (ant.draw_y - static_cast<int32_t>(camera_.y)),
+                        ants::assets::ColorRGBA{255, 255, 255, 255}, digit_scale_);
     }
 }
 
