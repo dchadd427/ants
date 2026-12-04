@@ -276,6 +276,7 @@ def compute_item_metrics(
 
         is_canopy = low.startswith(("clover", "flower", "dflower"))
         is_bridge = low.startswith("bridge")
+        is_anthill = low in ("greenhill", "redhill", "bluehill", "blackhill")
         if is_canopy:
             ox, oz = 0.5, 0.5
         else:
@@ -283,7 +284,14 @@ def compute_item_metrics(
             oz = 0.5 * (min_y + max_y) / TILE_PX
 
         sx, sy, sz = [max(0.08, float(v)) for v in item_sizes[item_id]]
-        if is_bridge:
+        if is_anthill:
+            # Canonical 4x4-tile anthill space: origin at (bx+2, by+2) = anchor (bx+1, by+1) + (1.0, 1.0),
+            # 1.0 model unit = 4.0 tiles so main hole (bx+1, by+1), thief cap (bx+3, by+2), and east
+            # fire-wall tiles (bx+4, by+1..3) line up 1:1 with the 1998 2D sprites under kLift.
+            scale = 4.0
+            ox = 1.0
+            oz = 1.0
+        elif is_bridge:
             # Ground-flush pond bridge stepping pads match exact 1998 sprite tile coverage.
             scale = min(w_tiles / sx, h_tiles / sz)
             ox = 0.5 * (min_x + max_x) / TILE_PX

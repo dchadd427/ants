@@ -215,7 +215,7 @@ void Renderer::draw_anthill_selection_brackets(int32_t cx, int32_t cy, uint32_t 
                 const float pscale = std::clamp(z * 0.88f, 0.48f, 1.75f);
                 draw_fitted_brackets_3d(*archive_, *texture_cache_, *backend_, picture_, origin_,
                                         ears_seq.subitems[sub_idx], cx, cy,
-                                        0.0f, 22.0f, 56.0f, 54.0f, z, pscale);
+                                        0.0f, 4.0f, 62.0f, 60.0f, z, pscale);
                 return;
             }
             draw_frame_parts(ears_seq.subitems[sub_idx], cx, cy);

@@ -30,13 +30,37 @@ if np is not None:
             torus_arc,
         )
         from .item_materials import gradient_y_tint, register_item_materials, tint_part
+        from .items_anthills import (
+            HILL_CAP_RAD,
+            HILL_CAP_X,
+            HILL_CAP_Y,
+            HILL_CAP_Z,
+            HILL_CRATER_X,
+            HILL_CRATER_Z,
+            _add_hatch_bottle_cap,
+            _add_waving_flag,
+            _build_anthill_base,
+            _crimped_bottle_cap,
+            _ground_anthill_scene,
+        )
         from .items_plants import _curved_grass_blade
-        from .items_structures import _add_hatch_bottle_cap, _add_waving_flag, _build_anthill_base, _crimped_bottle_cap
         from .items_toys import _finalize_item
     except ImportError:
         from map_items.item_materials import gradient_y_tint, register_item_materials, tint_part  # type: ignore
+        from map_items.items_anthills import (  # type: ignore
+            HILL_CAP_RAD,
+            HILL_CAP_X,
+            HILL_CAP_Y,
+            HILL_CAP_Z,
+            HILL_CRATER_X,
+            HILL_CRATER_Z,
+            _add_hatch_bottle_cap,
+            _add_waving_flag,
+            _build_anthill_base,
+            _crimped_bottle_cap,
+            _ground_anthill_scene,
+        )
         from map_items.items_plants import _curved_grass_blade  # type: ignore
-        from map_items.items_structures import _add_hatch_bottle_cap, _add_waving_flag, _build_anthill_base, _crimped_bottle_cap  # type: ignore
         from map_items.items_toys import _finalize_item  # type: ignore
         from mesh_core import (  # type: ignore
             MeshPart,
@@ -131,26 +155,27 @@ def build_greenhill() -> SceneBuilder:
     """Green Team Anthill with eroded earthen crater, braided twig/vine palisade, waving green flag & teal cap (`248:GREENHILL`)."""
     register_item_materials()
     sc = SceneBuilder(name="item_greenhill")
+    mx, mz = HILL_CRATER_X, HILL_CRATER_Z
     surf_y = _build_anthill_base(
         sc,
         soil_mat="item_soil_mound",
         seed=248,
-        loam_lo=(0.72, 0.66, 0.62),
+        loam_lo=(0.74, 0.68, 0.64),
         loam_hi=(1.04, 0.96, 0.90),
-        pebble_count=34,
+        pebble_count=28,
     )
 
     # 1. Crooked pale cream-white birch twig flagpole curving along the right crater lip (`248:GREENHILL`)!
-    px0, pz0 = +0.16, +0.06
+    px0, pz0 = mx + 0.110, mz + 0.035
     py0 = surf_y(px0, pz0)
     birch_pole = curved_tube(
         [
-            (px0 - 0.02, py0 - 0.04, pz0 + 0.04),
-            (px0 + 0.01, py0 + 0.09, pz0 - 0.01),
-            (px0 + 0.03, py0 + 0.21, pz0 - 0.06),
-            (px0 + 0.01, py0 + 0.30, pz0 - 0.11),
+            (px0 - 0.015, py0 - 0.025, pz0 + 0.025),
+            (px0 + 0.008, py0 + 0.060, pz0 - 0.008),
+            (px0 + 0.022, py0 + 0.140, pz0 - 0.042),
+            (px0 + 0.008, py0 + 0.205, pz0 - 0.075),
         ],
-        [0.024, 0.022, 0.020, 0.014],
+        [0.017, 0.016, 0.014, 0.010],
         samples_per_seg=4,
         radial_segs=12,
         cap_rings=2,
@@ -163,31 +188,31 @@ def build_greenhill() -> SceneBuilder:
     _add_waving_flag(
         sc,
         prefix="gh",
-        anchor=(px0 + 0.024, py0 + 0.220, pz0 - 0.070),
+        anchor=(px0 + 0.016, py0 + 0.148, pz0 - 0.048),
         yaw_deg=-8.0,
         pitch_deg=14.0,
         roll_deg=-12.0,
-        length=0.42,
-        base_height=0.195,
+        length=0.29,
+        base_height=0.135,
         mat="item_flag_green",
         period_sec=0.70,
         wave_amp=0.30,
-        droop=-0.018,
+        droop=-0.012,
     )
 
-    # 2. Rich braided wooden twig & vine fortress palisade cradling the entire front lower dirt skirt (`248:GREENHILL`)!
+    # 2. Rich braided wooden twig & vine fortress palisade cradling the front lower dirt skirt (`248:GREENHILL`)!
     twig_arcs = (
-        ((-0.40, +0.20), (-0.18, +0.42), (+0.12, +0.44), (+0.34, +0.28)),
-        ((-0.34, +0.30), (-0.06, +0.47), (+0.22, +0.38), (+0.38, +0.18)),
-        ((-0.42, +0.10), (-0.26, +0.34), (-0.02, +0.45), (+0.18, +0.40)),
-        ((-0.26, +0.36), (+0.04, +0.42), (+0.28, +0.32), (+0.36, +0.22)),
-        ((-0.38, +0.24), (-0.14, +0.38), (+0.08, +0.38), (+0.26, +0.30)),
-        ((-0.22, +0.42), (-0.04, +0.48), (+0.16, +0.44), (+0.30, +0.34)),
+        ((mx - 0.26, mz + 0.13), (mx - 0.12, mz + 0.27), (mx + 0.08, mz + 0.29), (mx + 0.24, mz + 0.18)),
+        ((mx - 0.22, mz + 0.20), (mx - 0.04, mz + 0.31), (mx + 0.15, mz + 0.25), (mx + 0.26, mz + 0.12)),
+        ((mx - 0.27, mz + 0.07), (mx - 0.17, mz + 0.22), (mx - 0.01, mz + 0.30), (mx + 0.13, mz + 0.26)),
+        ((mx - 0.17, mz + 0.24), (mx + 0.03, mz + 0.28), (mx + 0.19, mz + 0.21), (mx + 0.25, mz + 0.15)),
+        ((mx - 0.25, mz + 0.16), (mx - 0.09, mz + 0.25), (mx + 0.05, mz + 0.25), (mx + 0.18, mz + 0.20)),
+        ((mx - 0.15, mz + 0.28), (mx - 0.03, mz + 0.32), (mx + 0.11, mz + 0.29), (mx + 0.21, mz + 0.22)),
     )
     for idx, arc in enumerate(twig_arcs):
-        y_off = 0.020 + 0.014 * (idx % 3)
-        pts = [(x, max(0.024, surf_y(x, z) + y_off), z) for x, z in arc]
-        rad = 0.018 + 0.004 * (idx % 2)
+        y_off = 0.014 + 0.010 * (idx % 3)
+        pts = [(x, max(0.016, surf_y(x, z) + y_off), z) for x, z in arc]
+        rad = 0.013 + 0.003 * (idx % 2)
         twig = curved_tube(
             pts,
             [rad * 0.9, rad * 1.15, rad * 1.05, rad * 0.78],
@@ -199,60 +224,61 @@ def build_greenhill() -> SceneBuilder:
         )
         sc.add("anthill", twig)
 
-    # 3. Dense vibrant curling green vine tendrils & meadow grass blades hugging the twig weave (keeping the burrow crater open!)
-    for k in range(28):
-        ang = 0.16 + (k / 27.0) * 2.82
-        rad = 0.30 + 0.18 * ((k * 7) % 6) / 5.0
-        bx, bz = rad * math.cos(ang), rad * math.sin(ang)
-        if math.hypot(bx - 0.40, bz - 0.14) < 0.18:
+    # 3. Curling green vine tendrils & meadow grass blades hugging the twig weave (keeping crater, thief cap & south edge clean!)
+    for k in range(26):
+        ang = 0.22 + (k / 25.0) * 2.74
+        rad = 0.18 + 0.105 * ((k * 7) % 6) / 5.0
+        bx, bz = mx + rad * math.cos(ang), mz + rad * math.sin(ang)
+        if math.hypot(bx - HILL_CAP_X, bz - HILL_CAP_Z) < HILL_CAP_RAD * 1.25:
             continue
-        by = max(0.012, surf_y(bx, bz) - 0.006)
+        if bz > +0.405:
+            bz = +0.405
+        by = max(0.008, surf_y(bx, bz) - 0.004)
         sc.add(
             "anthill",
             _curved_grass_blade(
                 f"hill_vine_{k}",
                 base_xz=(bx, bz),
                 base_y=by,
-                height=0.14 + 0.10 * (k % 4) / 3.0,
-                width=0.044 + 0.010 * (k % 2),
+                height=0.088 + 0.062 * (k % 4) / 3.0,
+                width=0.030 + 0.007 * (k % 2),
                 yaw=ang + 0.45 * math.sin(k * 2.1),
-                lean=0.10 + 0.04 * (k % 3),
-                droop=0.11 + 0.04 * (k % 2),
+                lean=0.058 + 0.025 * (k % 3),
+                droop=0.068 + 0.025 * (k % 2),
                 twist=0.52 * math.cos(k),
                 segs=7,
             ),
         )
-    # Iconic lone forked bright-green grass sprig sprouting in the back-right soil (`248:GREENHILL`)!
-    for idx, (yo, lean) in enumerate(((0.5, 0.08), (1.1, 0.12), (-0.4, 0.10))):
-        bx, bz = +0.34, -0.32
+    # Iconic lone forked bright-green grass sprig sprouting in back-right soil `(bx+3, by+0)` (`248:GREENHILL`)!
+    for idx, (yo, lean) in enumerate(((0.5, 0.06), (1.1, 0.08), (-0.4, 0.07))):
+        bx, bz = +0.32, -0.28
         sc.add(
             "anthill",
             _curved_grass_blade(
                 f"hill_back_sprig_{idx}",
                 base_xz=(bx, bz),
-                base_y=max(0.0, surf_y(bx, bz) - 0.005),
-                height=0.22 + 0.04 * idx,
-                width=0.040,
+                base_y=max(0.0, surf_y(bx, bz) - 0.004),
+                height=0.170 + 0.028 * idx,
+                width=0.035,
                 yaw=yo,
                 lean=lean,
-                droop=0.08,
+                droop=0.055,
                 twist=0.35,
                 segs=6,
             ),
         )
 
-    # 4. Hinged metallic silver & deep emerald-teal soda bottle cap secret hatch calibrated to exact 1998 tile `(+2,+1)` (`248:GREENHILL`)!
-    cap_x, cap_z = +0.54, +0.18
-    cap_y = max(0.048, surf_y(cap_x, cap_z) + 0.032)
-    cap_parts = _crimped_bottle_cap("gh_teal_cap", "item_bottle_teal", radius=0.118)
-    cap_ring = torus_arc(0.074, 0.012, u_segs=26, v_segs=8, plane="xz", name="gh_cap_inner_rim", material="item_aluminum").translate(0.0, 0.024, 0.0)
+    # 4. Hinged metallic silver & deep emerald-teal soda bottle cap secret hatch locked to exact 1998 tile `(bx+3, by+2)`!
+    cap_y = max(HILL_CAP_Y, surf_y(HILL_CAP_X, HILL_CAP_Z) + 0.008)
+    cap_parts = _crimped_bottle_cap("gh_teal_cap", "item_bottle_teal", radius=HILL_CAP_RAD)
+    cap_ring = torus_arc(HILL_CAP_RAD * 0.64, 0.010, u_segs=26, v_segs=8, plane="xz", name="gh_cap_inner_rim", material="item_aluminum").translate(0.0, 0.019, 0.0)
     _add_hatch_bottle_cap(
         sc,
         prefix="gh",
         cap_parts=cap_parts + [cap_ring],
-        pos=(cap_x, cap_y, cap_z),
-        rot_rad=(0.38, -0.12, -0.42),
-        radius=0.118,
+        pos=(HILL_CAP_X, cap_y, HILL_CAP_Z),
+        rot_rad=(0.28, -0.10, -0.26),
+        radius=HILL_CAP_RAD,
         soil_mat="item_soil_mound",
     )
-    return _finalize_item(sc, target_span=1.00)
+    return _ground_anthill_scene(sc)

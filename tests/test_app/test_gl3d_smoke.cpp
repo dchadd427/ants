@@ -256,6 +256,49 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
         ASSERT_EQ(renderer.renderer_3d()->last_stats().active_lod, 0u);
 
+        // Verify canonical 4x4-tile anthill metrics and thief-hole east fire-wall alignment
+        {
+            ants::app::render3d::ModelPackBundle check_bundle;
+            ASSERT_TRUE(check_bundle.load_from_dir(models_dir, false, nullptr));
+            for (const char* hill_nm : {"greenhill", "redhill", "bluehill", "blackhill"}) {
+                const auto* hm = check_bundle.find_item_by_name(hill_nm);
+                ASSERT_TRUE(hm != nullptr);
+                if (hm != nullptr) {
+                    ASSERT_NEAR(hm->ox, 1.0f, 1e-4f);
+                    ASSERT_NEAR(hm->oz, 1.0f, 1e-4f);
+                    ASSERT_NEAR(hm->scale, 4.0f, 1e-4f);
+                }
+            }
+            const auto* green_hill = sim.grid().find_anthill(0u);
+            ASSERT_TRUE(green_hill != nullptr);
+            if (green_hill != nullptr) {
+                ants::sim::Grid fw_grid = sim.grid();
+                ants::sim::WorldState fw_snap = snap;
+                fw_snap.fog_of_war_enabled = false;
+                for (int dy = 1; dy <= 3; ++dy) {
+                    const uint32_t fx = static_cast<uint32_t>(green_hill->x + 4u);
+                    const uint32_t fy = static_cast<uint32_t>(green_hill->y + static_cast<uint32_t>(dy));
+                    fw_grid.place_firewall(fx, fy, 0u);
+                    fw_snap.cells[static_cast<size_t>(fy) * fw_grid.width() + fx].interactive_id = ants::sim::TILE_FIREWALL;
+                }
+                renderer.camera().set_zoom(2.0f, layout.view().w / 2, layout.view().h / 2, level.width, level.height);
+                renderer.camera().center_on(static_cast<int32_t>((green_hill->x + 2u) * 32u + 16u),
+                                            static_cast<int32_t>((green_hill->y + 2u) * 32u),
+                                            level.width, level.height);
+                renderer.pin_animation_clock(450u);
+                renderer.begin_frame();
+                renderer.render_world(fw_snap, fw_grid, -1, {}, false, false, -1, -1, 0, 0.0f);
+                hud.render(renderer, archive, fw_snap, renderer.camera());
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/treasure_3d_hill_thief_fire.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);
+                ASSERT_GE(renderer.renderer_3d()->last_vfx_stats().fire_walls, 3u);
+            }
+        }
+
         // Test Fog of War enabled frame
         ants::sim::WorldState fog_world = snap;
         fog_world.fog_of_war_enabled = true;
