@@ -13,6 +13,16 @@ constexpr const char* kAntClassNames[UnitsRenderer3D::kAntClassCount] = {
     "worker", "bomber", "fire", "thief", "combat", "swimmer"
 };
 
+// Per-class visual scale multipliers matched to original 2D sprite proportions (Combat chunkier, tall headgear balanced)
+constexpr float kAntClassScaleMul[UnitsRenderer3D::kAntClassCount] = {
+    1.015f,  // 0: Worker
+    0.985f,  // 1: Bomber
+    0.960f,  // 2: Fire
+    0.985f,  // 3: Thief
+    1.085f,  // 4: Combat
+    0.960f   // 5: Swimmer
+};
+
 // Exact 8-way compass yaw in radians (+Z = South = 0, +X = East = +pi/2, -Z = North = pi, -X = West = -pi/2)
 constexpr float kFacingYawRad[8] = {
      3.14159265f,  // 0: North
@@ -325,13 +335,14 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                                 ant.state == ants::sim::UnitState::DivingInWater ||
                                 ant.state == ants::sim::UnitState::ExitingWater ||
                                 ant.state == ants::sim::UnitState::Drowning;
-        const float ant_scale = kAntScale * morph_scale_mul;
-        const float y_base = -model.bbox_min()[1] * ant_scale + (submerged ? kSwimmerSubmergeY : 0.0f);
+        const float ant_scale = kAntScale * kAntClassScaleMul[cls_idx] * morph_scale_mul;
+        const float z_anchor = tz + (submerged ? 0.0f : kGroundAnchorZOffset);
+        const float y_base = -model.bbox_min()[1] * ant_scale + (submerged ? (-1.05f * ant_scale) : 0.0f);
 
         InstanceData3D inst{};
         inst.x = tx;
         inst.y = y_base;
-        inst.z = tz;
+        inst.z = z_anchor;
         inst.yaw = yaw;
         inst.pose_row = pose_row;
         inst.clip_max_row = clip_max_row;
@@ -349,17 +360,18 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         }
 
         if (ant.is_holding && !submerged) {
+            const float carry_mul = ant_scale / 1.15f;
             const float bob = (ant.state == ants::sim::UnitState::Walking)
-                ? 0.03f * std::abs(std::sin(time_sec * 12.0f + static_cast<float>(ant.id)))
+                ? 0.03f * carry_mul * std::abs(std::sin(time_sec * 12.0f + static_cast<float>(ant.id)))
                 : 0.0f;
             InstanceData3D box{};
-            box.x = tx + std::sin(yaw) * 0.28f;
-            box.y = 0.44f + bob;
-            box.z = tz + std::cos(yaw) * 0.28f;
+            box.x = tx + std::sin(yaw) * (0.28f * carry_mul);
+            box.y = 0.44f * carry_mul + bob;
+            box.z = z_anchor + std::cos(yaw) * (0.28f * carry_mul);
             box.yaw = yaw;
             box.pose_row = 0.0f;
             box.clip_max_row = 0.0f;
-            box.scale = 0.56f;
+            box.scale = 0.56f * carry_mul;
             box.extra = 0.0f;
             box.team_id = 0.0f;
             box.allow_underwater = 0.0f;

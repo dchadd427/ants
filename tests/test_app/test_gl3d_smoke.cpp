@@ -219,12 +219,15 @@ int main(int argc, char* argv[]) {
         ASSERT_GT(non_black, 5000u);
         ASSERT_GT(unique_colors.size(), 64u);
 
-        // Test LOD1 switch on zoom-out (zoom = 0.5)
+        // Test LOD1 switch on zoom-out (zoom = 0.5) with selected anthill brackets
         renderer.camera().set_zoom(0.5f, layout.view().w / 2, layout.view().h / 2, level.width, level.height);
         renderer.pin_animation_clock(500u);
         renderer.begin_frame();
-        renderer.render_world(snap, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+        renderer.render_world(snap, sim.grid(), -1, {}, false, false, -1, -1, 0, 0.0f);
         hud.render(renderer, archive, snap, renderer.camera());
+        if (!dump_dir.empty()) {
+            renderer.request_screenshot(dump_dir + "/treasure_3d_zoom05_hill.png");
+        }
         renderer.end_frame();
         ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
         ASSERT_EQ(renderer.renderer_3d()->last_stats().active_lod, 1u);
@@ -237,14 +240,14 @@ int main(int argc, char* argv[]) {
                   << " items=" << renderer.renderer_3d()->last_stats().item_instances << "\n    ";
         ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);
 
-        // Test close-up zoom (zoom = 2.0, LOD0) centered on first ant
+        // Test close-up zoom (zoom = 2.0, LOD0) centered on first ant with selected anthill visible
         renderer.camera().set_zoom(2.0f, layout.view().w / 2, layout.view().h / 2, level.width, level.height);
         if (!snap.ants.empty()) {
             renderer.camera().center_on(snap.ants[0].px, snap.ants[0].py, level.width, level.height);
         }
         renderer.pin_animation_clock(800u);
         renderer.begin_frame();
-        renderer.render_world(snap, sim.grid(), snap.ants.empty() ? -1 : static_cast<int32_t>(snap.ants[0].id), {}, false, false, -1, -1, -1, 0.0f);
+        renderer.render_world(snap, sim.grid(), snap.ants.empty() ? -1 : static_cast<int32_t>(snap.ants[0].id), {}, false, false, -1, -1, 3, 0.0f);
         hud.render(renderer, archive, snap, renderer.camera());
         if (!dump_dir.empty()) {
             renderer.request_screenshot(dump_dir + "/treasure_3d_closeup.png");

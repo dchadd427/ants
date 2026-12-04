@@ -69,7 +69,7 @@ public:
     static constexpr float kSin53 = kSinTheta;
     static constexpr float kCos53 = kCosTheta;
     static constexpr float kLift = render3d::kLift;
-    static constexpr int32_t kShadowMapSize = 1024;
+    static constexpr int32_t kShadowMapSize = 2048;
 
     Renderer3D() = default;
     ~Renderer3D();
@@ -124,9 +124,12 @@ private:
 
     GlShaderProgram pbr_prog_;
     GlShaderProgram shadow_prog_;
+    GlShaderProgram contact_shadow_prog_;
 
     gl::GLuint instance_vbo_{0};
     size_t instance_vbo_cap_{0};
+    gl::GLuint contact_vao_{0};
+    gl::GLuint contact_vbo_{0};
     std::vector<InstanceData3D> combined_instances_;
 
     gl::GLuint shadow_fbo_{0};

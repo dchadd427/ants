@@ -18,15 +18,15 @@
 namespace ants::app::render3d {
 
 struct TerrainLighting {
-    float key_dir[3]{-0.3115f, 0.8480f, -0.4287f};
-    float fill_dir[3]{0.4282f, 0.5774f, 0.5893f};
-    float key_color[3]{2.85f, 2.68f, 2.34f};
-    float fill_color[3]{0.52f, 0.66f, 0.86f};
-    float sky_color[3]{0.66f, 0.84f, 1.00f};
-    float ground_color[3]{0.42f, 0.48f, 0.28f};
-    float light_mix[4]{1.45f, 1.05f, 1.04f, 0.0f};
+    float key_dir[3]{-0.6080f, 0.6428f, -0.4660f};
+    float fill_dir[3]{0.5514f, 0.4812f, 0.6817f};
+    float key_color[3]{3.55f, 3.12f, 2.48f};
+    float fill_color[3]{0.28f, 0.42f, 0.68f};
+    float sky_color[3]{0.48f, 0.70f, 1.04f};
+    float ground_color[3]{0.24f, 0.22f, 0.17f};
+    float light_mix[4]{0.92f, 1.00f, 1.06f, 0.0f};
     float grid_color[3]{0.05f, 0.07f, 0.06f};
-    float shadow_strength{0.36f};
+    float shadow_strength{0.76f};
     float grid_alpha{0.0f};
 };
 

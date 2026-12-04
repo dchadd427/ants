@@ -4,6 +4,7 @@
 // this file draws strictly from SceneList.
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -14,6 +15,74 @@
 #include "ants_app/renderer.hpp"
 
 namespace ants::app {
+
+namespace {
+
+// Draws a 4-corner selection bracket animation (ears / hillears) fitted to a 3D world-space box
+// and scaled proportionately with camera zoom. Strictly used in 3D view; 2D Classic never calls this.
+void draw_fitted_brackets_3d(const ants::assets::AssetArchive& archive,
+                             TextureCache& cache,
+                             IRenderBackend2D& backend,
+                             const LayoutRect& picture,
+                             const LayoutPoint& origin,
+                             const ants::assets::AnimationSubItem& sub,
+                             int32_t sx,
+                             int32_t sy,
+                             float cx_off,
+                             float cy_off,
+                             float half_w,
+                             float half_h,
+                             float zoom,
+                             float part_scale) {
+    if (sub.frames.empty()) return;
+    int32_t ox0 = 0, oy0 = 0, ox1 = 0, oy1 = 0;
+    bool have_bounds = false;
+    for (const auto& f : sub.frames) {
+        if (f.sprite_index >= archive.sprite_count()) continue;
+        const auto& sp = archive.get_sprite(f.sprite_index);
+        const int32_t fx0 = f.dx;
+        const int32_t fy0 = f.dy;
+        const int32_t fx1 = f.dx + static_cast<int32_t>(sp.width);
+        const int32_t fy1 = f.dy + static_cast<int32_t>(sp.height);
+        if (!have_bounds) {
+            ox0 = fx0; oy0 = fy0; ox1 = fx1; oy1 = fy1;
+            have_bounds = true;
+        } else {
+            ox0 = std::min(ox0, fx0); oy0 = std::min(oy0, fy0);
+            ox1 = std::max(ox1, fx1); oy1 = std::max(oy1, fy1);
+        }
+    }
+    if (!have_bounds) return;
+
+    const float ocx = 0.5f * static_cast<float>(ox0 + ox1);
+    const float ocy = 0.5f * static_cast<float>(oy0 + oy1);
+    const float left   = static_cast<float>(sx) + (cx_off - half_w) * zoom;
+    const float right  = static_cast<float>(sx) + (cx_off + half_w) * zoom;
+    const float top    = static_cast<float>(sy) + (cy_off - half_h) * zoom;
+    const float bottom = static_cast<float>(sy) + (cy_off + half_h) * zoom;
+
+    for (size_t k = sub.frames.size(); k-- > 0;) {
+        const auto& f = sub.frames[k];
+        if (f.sprite_index >= archive.sprite_count()) continue;
+        const TextureHandle tex = cache.get_sprite_texture(f.sprite_index, false, TEAM_NONE);
+        if (!tex) continue;
+        const auto& sp = archive.get_sprite(f.sprite_index);
+        const float pcx = static_cast<float>(f.dx) + static_cast<float>(sp.width) * 0.5f;
+        const float pcy = static_cast<float>(f.dy) + static_cast<float>(sp.height) * 0.5f;
+        const int32_t dw = std::max<int32_t>(1, static_cast<int32_t>(std::lround(static_cast<float>(sp.width) * part_scale)));
+        const int32_t dh = std::max<int32_t>(1, static_cast<int32_t>(std::lround(static_cast<float>(sp.height) * part_scale)));
+        const int32_t px = (pcx < ocx)
+            ? static_cast<int32_t>(std::lround(left))
+            : (static_cast<int32_t>(std::lround(right)) - dw);
+        const int32_t py = (pcy < ocy)
+            ? static_cast<int32_t>(std::lround(top))
+            : (static_cast<int32_t>(std::lround(bottom)) - dh);
+        const SDL_Rect dst{picture.x + origin.x + px, picture.y + origin.y + py, dw, dh};
+        backend.copy(tex, nullptr, &dst);
+    }
+}
+
+}  // namespace
 
 void Renderer::render_software_cursor(CursorType type, int32_t screen_x, int32_t screen_y, uint32_t anim_tick, const hud_art::Art* art) {
     if (!archive_ || !texture_cache_ || !backend_) return;
@@ -141,6 +210,14 @@ void Renderer::draw_anthill_selection_brackets(int32_t cx, int32_t cy, uint32_t 
         const auto& ears_seq = archive_->get_animation(59); // hillears
         if (!ears_seq.subitems.empty()) {
             const size_t sub_idx = get_anim_subitem_by_time(ears_seq, elapsed_ms);
+            if (view_3d_active_ && backend_) {
+                const float z = camera_.zoom;
+                const float pscale = std::clamp(z * 0.88f, 0.48f, 1.75f);
+                draw_fitted_brackets_3d(*archive_, *texture_cache_, *backend_, picture_, origin_,
+                                        ears_seq.subitems[sub_idx], cx, cy,
+                                        0.0f, 22.0f, 56.0f, 54.0f, z, pscale);
+                return;
+            }
             draw_frame_parts(ears_seq.subitems[sub_idx], cx, cy);
             return;
         }
@@ -323,12 +400,37 @@ void Renderer::draw_overlays(const SceneList& scene, bool skip_3d_vfx) {
                 int32_t sx = 0;
                 int32_t sy = 0;
                 camera_.world_to_screen(mk.px, mk.py, sx, sy);
-                if (sx < view.x - 160 || sx > view.x + view.w + 160 ||
-                    sy < view.y - 160 || sy > view.y + view.h + 160) {
+                const int32_t margin = view_3d_active_
+                    ? static_cast<int32_t>(std::ceil(160.0f * std::max(1.0f, camera_.zoom)))
+                    : 160;
+                if (sx < view.x - margin || sx > view.x + view.w + margin ||
+                    sy < view.y - margin || sy > view.y + view.h + margin) {
                     break;
                 }
                 const size_t fi = std::min(mk.frame, seq.subitems.size() - 1);
-                draw_frame_parts(seq.subitems[fi], sx, sy);
+                if (view_3d_active_ && skip_3d_vfx && backend_) {
+                    bool is_combat = false;
+                    bool is_submerged = false;
+                    for (const SceneAnt& sa : scene.ants) {
+                        if (sa.id == mk.ant_id) {
+                            is_combat = (sa.type == ants::sim::AntType::Combat);
+                            is_submerged = (sa.is_swimming || sa.state == ants::sim::UnitState::Swimming);
+                            break;
+                        }
+                    }
+                    const float z = camera_.zoom;
+                    const float cy_off = is_submerged ? -3.0f : (is_combat ? -12.5f : -11.0f);
+                    const float half_w = is_submerged ? 16.0f : (is_combat ? 29.0f : 18.5f);
+                    const float half_h = is_submerged ? 16.0f : (is_combat ? 28.5f : 25.0f);
+                    const float pscale = is_combat
+                        ? std::clamp(z * 0.95f, 0.55f, 1.85f)
+                        : std::clamp(z * 0.85f, 0.50f, 1.70f);
+                    draw_fitted_brackets_3d(*archive_, *texture_cache_, *backend_, picture_, origin_,
+                                            seq.subitems[fi], sx, sy,
+                                            0.0f, cy_off, half_w, half_h, z, pscale);
+                } else {
+                    draw_frame_parts(seq.subitems[fi], sx, sy);
+                }
                 break;
             }
             case SceneOverlayKind::HillBrackets: {
@@ -337,8 +439,11 @@ void Renderer::draw_overlays(const SceneList& scene, bool skip_3d_vfx) {
                 int32_t sx = 0;
                 int32_t sy = 0;
                 camera_.world_to_screen(hb.px, hb.py, sx, sy);
-                if (sx >= view.x - 128 && sx <= view.x + view.w + 128 &&
-                    sy >= view.y - 128 && sy <= view.y + view.h + 128) {
+                const int32_t hmargin = view_3d_active_
+                    ? static_cast<int32_t>(std::ceil(128.0f * std::max(1.0f, camera_.zoom)))
+                    : 128;
+                if (sx >= view.x - hmargin && sx <= view.x + view.w + hmargin &&
+                    sy >= view.y - hmargin && sy <= view.y + view.h + hmargin) {
                     draw_anthill_selection_brackets(sx, sy, hb.elapsed_ms);
                 }
                 break;

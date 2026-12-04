@@ -149,17 +149,18 @@ uniform sampler2D u_fogTex;
 out vec4 fragColor;
 
 float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
-    vec4 lp = u_lightViewProj * vec4(wp + N * 0.055, 1.0);
+    vec4 lp = u_lightViewProj * vec4(wp + N * 0.032, 1.0);
     vec3 proj = lp.xyz / lp.w * 0.5 + 0.5;
     if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z >= 0.999) return 1.0;
-    float bias = max(0.0014 * (1.0 - max(dot(N, L), 0.0)), 0.0009);
-    vec2 stepUv = vec2(u_shadowTexel * 0.95);
+    float bias = max(0.00095 * (1.0 - max(dot(N, L), 0.0)), 0.00055);
+    vec2 stepUv = vec2(u_shadowTexel * 1.10);
     float vis = 0.0;
+    vis += (proj.z - bias <= texture(u_shadowMap, proj.xy).r) ? 1.0 : 0.0;
     vis += (proj.z - bias <= texture(u_shadowMap, proj.xy + vec2(-stepUv.x, -stepUv.y)).r) ? 1.0 : 0.0;
     vis += (proj.z - bias <= texture(u_shadowMap, proj.xy + vec2( stepUv.x, -stepUv.y)).r) ? 1.0 : 0.0;
     vis += (proj.z - bias <= texture(u_shadowMap, proj.xy + vec2(-stepUv.x,  stepUv.y)).r) ? 1.0 : 0.0;
     vis += (proj.z - bias <= texture(u_shadowMap, proj.xy + vec2( stepUv.x,  stepUv.y)).r) ? 1.0 : 0.0;
-    return vis * 0.25;
+    return vis * 0.20;
 }
 
 vec3 applyNormalMap(vec3 N, vec3 pos, vec2 uv, float normLayer, float normScale, out float slope) {
@@ -348,7 +349,7 @@ void main() {
     float keyDot = max(dot(N, u_keyDir), 0.0);
     float spotFocus = mix(u_spotParams.x, u_spotParams.y, pow(keyDot, u_spotParams.z));
     float shadowVis = (u_useShadowMap != 0 && keyDot > 0.0) ? samplePbrShadow(v_worldPos, N, u_keyDir) : 1.0;
-    float keyShadowMul = mix(0.56, 1.0, shadowVis);
+    float keyShadowMul = mix(0.24, 1.0, shadowVis);
     vec3 F0 = mix(vec3(0.045), albedo, met);
     vec3 specAcc = vec3(0.0);
     vec3 Lo = evalLight(u_keyDir, u_keyColor * spotFocus * keyShadowMul, N, V, albedo, met, rough, F0, keyCoat, coatR, coatTint, specAcc)
@@ -365,13 +366,15 @@ void main() {
     vec3 aoSoft = mix(vec3(1.0), bakedAo, 0.78);
     vec3 aoEff = mix(vec3(0.92), aoSoft, isGrayAo);
     float aoScalar = dot(aoEff, vec3(0.2126, 0.7152, 0.0722)) * min(microCav, 1.0);
-    float geoAo = mix(0.80, 1.0, smoothstep(0.0, 0.26, v_worldPos.y)) * mix(0.78, 1.0, smoothstep(-0.46, 0.50, N.y));
+    float geoAo = mix(0.68, 1.0, smoothstep(0.0, 0.28, v_worldPos.y)) * mix(0.74, 1.0, smoothstep(-0.48, 0.52, N.y));
     vec3 directAo = mix(vec3(1.0), aoSoft, isGrayAo * (alpha < 0.99 ? 0.16 : 0.56));
 
     vec3 R = reflect(-V, N);
     float NoV = max(dot(N, V), 0.0);
     float specOccl = clamp(pow(NoV + aoScalar, exp2(-16.0 * rough - 1.0)) - 1.0 + aoScalar, 0.0, 1.0);
-    vec3 ambDiff = mix(u_groundColor * 0.96, u_skyColor * 1.05, N.y * 0.5 + 0.5) * albedo * (1.0 - met) * 0.27 * u_lightMix.x * aoEff * geoAo;
+    float sunLitTerm = shadowVis * smoothstep(-0.12, 0.36, dot(N, u_keyDir));
+    vec3 coolShadowTint = mix(vec3(0.84, 0.91, 1.12), vec3(1.0), sunLitTerm);
+    vec3 ambDiff = mix(u_groundColor * 0.88, u_skyColor * 1.08, N.y * 0.5 + 0.5) * coolShadowTint * albedo * (1.0 - met) * 0.25 * u_lightMix.x * aoEff * geoAo;
     float envAtten = (1.0 - rough) * (1.0 - rough);
     vec3 F_env = F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(1.0 - NoV, 5.0);
     vec3 envSpec = studioEnv(R, rough) * F_env * mix(0.10, 0.84, envAtten) * mix(envAtten, 1.0, met) * specOccl * geoAo * u_lightMix.y;
@@ -401,11 +404,11 @@ void main() {
         sssBounce = deepGlow * (wrapWet * 0.28 + rimTrans * 0.32) * u_keyColor * 0.26 * aoEff * geoAo * min(u_lightMix.x, 1.2);
     }
 
-    float fresnelRim = pow(1.0 - NoV, 3.0) * smoothstep(-0.28, 0.72, N.y);
-    float rimMask = mix(0.45, 1.0, clamp(dot(N, u_rimDir) * 0.55 + 0.55, 0.0, 1.0));
-    vec3 rimTint = mix(u_envRimTint, albedo * 1.45 + u_envRimTint * 0.30, (matKind == 2 || matKind == 3 || matKind == 6) ? 0.58 : 0.22);
-    float rimStr = matKind == 6 ? 0.34 : (matKind == 1 ? 0.28 : (matKind == 3 ? 0.22 : (matKind == 5 ? 0.12 : 0.17)));
-    vec3 rimGlow = rimTint * fresnelRim * rimMask * rimStr * (1.0 - 0.55 * rough) * u_rimBoost * aoEff * geoAo;
+    float fresnelRim = pow(1.0 - NoV, 2.6) * smoothstep(-0.22, 0.65, N.y);
+    float rimMask = mix(0.18, 1.0, smoothstep(-0.20, 0.85, dot(N, u_rimDir)));
+    vec3 rimTint = mix(u_envRimTint, albedo * 1.45 + u_envRimTint * 0.32, (matKind == 2 || matKind == 3 || matKind == 6) ? 0.52 : 0.22);
+    float rimStr = matKind == 6 ? 0.34 : (matKind == 1 ? 0.28 : (matKind == 2 ? 0.30 : (matKind == 3 ? 0.24 : (matKind == 5 ? 0.14 : 0.18))));
+    vec3 rimGlow = rimTint * fresnelRim * rimMask * rimStr * (1.0 - 0.50 * rough) * u_rimBoost * aoEff * geoAo;
 
     vec3 outCol = linearToSrgb(acesFilm((Lo * directAo + ambDiff + envSpec + envCoat + sssBounce + rimGlow + matEmis.rgb) * u_lightMix.z));
     float outAlpha = 1.0;
@@ -466,6 +469,57 @@ in float v_allowUnderwater;
 
 void main() {
     if (v_allowUnderwater > 0.5 && v_worldY < -0.01) discard;
+}
+)GLSL";
+
+constexpr const char* kContactShadowVs = R"GLSL(
+layout(location = 0) in vec2 a_unitQuad;
+layout(location = 5) in vec4 i_posYaw;
+layout(location = 6) in vec4 i_animScale;
+layout(location = 7) in vec4 i_teamMeta;
+
+uniform mat4 u_viewProj;
+out vec2 v_local;
+out vec2 v_worldXZ;
+out float v_allowUnderwater;
+out float v_fogExempt;
+
+void main() {
+    float sc = i_animScale.z;
+    vec2 rad = vec2(0.36, 0.28) * sc;
+    vec2 center = i_posYaw.xz + vec2(0.05, 0.04) * sc;
+    vec2 xz = center + a_unitQuad * rad;
+    v_local = a_unitQuad;
+    v_worldXZ = xz;
+    v_allowUnderwater = i_teamMeta.y;
+    v_fogExempt = i_teamMeta.z;
+    gl_Position = u_viewProj * vec4(xz.x, 0.003, xz.y, 1.0);
+}
+)GLSL";
+
+constexpr const char* kContactShadowFs = R"GLSL(
+in vec2 v_local;
+in vec2 v_worldXZ;
+in float v_allowUnderwater;
+in float v_fogExempt;
+
+uniform sampler2D u_fogTex;
+uniform vec2 u_mapSize;
+uniform int u_fogEnabled;
+out vec4 fragColor;
+
+void main() {
+    if (v_allowUnderwater > 0.5) discard;
+    float r2 = dot(v_local, v_local);
+    if (r2 >= 1.0) discard;
+    float fogVis = 1.0;
+    if (u_fogEnabled != 0 && v_fogExempt < 0.5) {
+        float rawFog = texture(u_fogTex, clamp(v_worldXZ / u_mapSize, vec2(0.001), vec2(0.999))).r;
+        fogVis = smoothstep(0.18, 0.72, rawFog);
+        if (fogVis < 0.005) discard;
+    }
+    float falloff = exp(-r2 * 3.1) * (1.0 - smoothstep(0.62, 1.0, r2));
+    fragColor = vec4(0.045, 0.065, 0.115, falloff * 0.36 * fogVis);
 }
 )GLSL";
 

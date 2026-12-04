@@ -26,7 +26,8 @@ class UnitsRenderer3D {
 public:
     static constexpr size_t kAntClassCount = 6u;
     static constexpr size_t kLodCount = 2u;
-    static constexpr float kAntScale = 1.15f;
+    static constexpr float kAntScale = 1.40f;
+    static constexpr float kGroundAnchorZOffset = 0.16f;
     static constexpr float kLodSwitchZoom = 0.75f;
     static constexpr float kSwimmerSubmergeY = -1.05f * kAntScale;
 

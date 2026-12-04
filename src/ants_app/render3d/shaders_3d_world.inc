@@ -197,7 +197,7 @@ vec4 sampleMask(vec2 wp) {
 float pbrMaskHeight(vec4 m) {
     float wM = m.r, wS = m.g, wL = m.b, wW = m.a;
     float wG = max(0.0, 1.0 - wM - wS - wL - wW);
-    return wG * 0.22 - wM * 0.24 + wS * 0.30 + wL * 0.43 - wW * 0.55;
+    return wG * 0.22 - wM * 0.14 + wS * 0.30 + wL * 0.43 - wW * 0.55;
 }
 
 float tgDggx(float NoH, float a) {
@@ -272,14 +272,16 @@ float sampleTileShadow(vec3 wp) {
     vec4 lp = u_lightViewProj * vec4(wp, 1.0);
     vec3 proj = lp.xyz / lp.w * 0.5 + 0.5;
     if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z >= 0.999) return 1.0;
-    float bias = 0.0011;
-    vec2 stepUv = vec2(u_shadowTexel * 1.45);
+    float bias = 0.00075;
+    vec2 stepUv = vec2(u_shadowTexel * 1.15);
     float vis = 0.0;
-    vis += (proj.z - bias <= texture(u_shadowMap, proj.xy + vec2(-stepUv.x, -stepUv.y)).r) ? 1.0 : 0.0;
-    vis += (proj.z - bias <= texture(u_shadowMap, proj.xy + vec2( stepUv.x, -stepUv.y)).r) ? 1.0 : 0.0;
-    vis += (proj.z - bias <= texture(u_shadowMap, proj.xy + vec2(-stepUv.x,  stepUv.y)).r) ? 1.0 : 0.0;
-    vis += (proj.z - bias <= texture(u_shadowMap, proj.xy + vec2( stepUv.x,  stepUv.y)).r) ? 1.0 : 0.0;
-    return vis * 0.25;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            vec2 off = vec2(float(dx), float(dy)) * stepUv;
+            vis += (proj.z - bias <= texture(u_shadowMap, proj.xy + off).r) ? 1.0 : 0.0;
+        }
+    }
+    return vis / 9.0;
 }
 
 float sampleFogVis(vec2 wp) {
@@ -324,9 +326,9 @@ void main() {
         vec3 shallowBed = mix(vec3(0.010, 0.042, 0.118), vec3(0.020, 0.068, 0.158), bedMacro * 0.65 + bedPeb * 0.35);
         vec3 deepBed = mix(vec3(0.001, 0.010, 0.066), vec3(0.004, 0.026, 0.128), bedMacro * 0.65 + bedPeb * 0.35);
         vec3 bedCol = mix(shallowBed, deepBed, bedDepth) +
-                      mix(vec3(0.010, 0.062, 0.185), vec3(0.004, 0.036, 0.145), bedDepth) * caust * mix(0.46, 0.28, bedDepth);
+                      mix(vec3(0.014, 0.074, 0.210), vec3(0.005, 0.042, 0.165), bedDepth) * caust * mix(0.56, 0.34, bedDepth);
         float keyLum = clamp(dot(u_keyColor, vec3(0.299, 0.587, 0.114)) * 0.34, 0.16, 1.08);
-        vec3 outBed = tgToSrgb(tgAces(bedCol * (0.58 + 0.66 * keyLum) * u_lightMix.z)) * fogVis;
+        vec3 outBed = tgToSrgb(tgAces(bedCol * (0.68 + 0.72 * keyLum) * u_lightMix.z)) * fogVis;
         fragColor = vec4(outBed, 1.0);
         return;
     }
@@ -416,10 +418,10 @@ void main() {
         float NoV = max(dot(N, V), 0.08);
         float fres = 0.012 + 0.20 * pow(1.0 - NoV, 5.0);
         vec3 H = normalize(u_keyDir + V);
-        float spec = tgDggx(max(dot(N, H), 0.0), 0.14) * 0.018 * sh;
-        vec3 lit = albedo * (u_keyColor * (NoL / max(u_keyDir.y, 0.28)) * mix(1.0 - u_shadowStrength * 0.85, 1.0, sh) * 0.34 +
-                             u_skyColor * 0.16 * u_lightMix.x + u_fillColor * NoF * 0.13);
-        lit += u_skyColor * vec3(0.16, 0.42, 1.0) * fres * 0.052 * u_lightMix.x + u_keyColor * spec;
+        float spec = tgDggx(max(dot(N, H), 0.0), 0.14) * 0.026 * sh;
+        vec3 lit = albedo * (u_keyColor * (NoL / max(u_keyDir.y, 0.28)) * mix(1.0 - u_shadowStrength * 0.85, 1.0, sh) * 0.38 +
+                             u_skyColor * 0.24 * u_lightMix.x + u_fillColor * NoF * 0.15);
+        lit += u_skyColor * vec3(0.18, 0.46, 1.0) * fres * 0.082 * u_lightMix.x + u_keyColor * spec;
         vec3 foamCol = mix(vec3(0.28, 0.62, 0.90), vec3(0.92, 0.97, 1.0), foam * 0.78);
         lit = mix(lit, foamCol * max(0.32, dot(u_keyColor, vec3(0.3, 0.5, 0.2)) * 0.34 + 0.28), foam * 0.84);
         for (int i = 0; i < 8; ++i) {
@@ -460,16 +462,16 @@ void main() {
             float mulch = smoothstep(0.76, 0.91, fine) * aaFine;
             float edgeDist = min(min(p.x, u_mapSize.x - p.x), min(p.y, u_mapSize.y - p.y));
             float edgeMoss = smoothstep(3.8, 0.0, edgeDist) * smoothstep(0.42, 0.78, macro * 0.6 + med * 0.4);
-            colDirt = mix(vec3(0.205, 0.140, 0.118), vec3(0.325, 0.232, 0.192), macro * 0.64 + med * 0.36);
-            colDirt = mix(colDirt, vec3(0.38, 0.30, 0.24), peb * 0.20);
-            colDirt = mix(colDirt, vec3(0.135, 0.092, 0.072), mulch * 0.14 + crack * 0.12);
+            colDirt = mix(vec3(0.215, 0.148, 0.108), vec3(0.340, 0.244, 0.182), macro * 0.64 + med * 0.36);
+            colDirt = mix(colDirt, vec3(0.39, 0.30, 0.22), peb * 0.18);
+            colDirt = mix(colDirt, vec3(0.140, 0.095, 0.068), mulch * 0.14 + crack * 0.12);
             colDirt = mix(colDirt, vec3(0.105, 0.195, 0.055), edgeMoss * 0.28) * (0.94 + 0.12 * fine);
         }
         if (wM > 0.005) {
-            mudWet = smoothstep(0.30, 0.74, tgNoise(p * 1.35 + vec2(9.1, 3.3)));
-            float mudGrit = smoothstep(0.76, 0.92, fine) * aaFine;
-            colMud = mix(vec3(0.018, 0.016, 0.014), vec3(0.046, 0.040, 0.036), med * 0.7 + fine * 0.3) * mix(1.0, 0.62, mudWet);
-            colMud = mix(colMud, vec3(0.072, 0.060, 0.052), mudGrit * 0.22);
+            float mudFlow = tgNoise(p * 0.85 + vec2(3.7, 6.2));
+            mudWet = smoothstep(0.32, 0.78, tgNoise(p * 0.95 + vec2(9.1, 3.3)));
+            colMud = mix(vec3(0.056, 0.035, 0.022), vec3(0.104, 0.068, 0.043), macro * 0.58 + mudFlow * 0.42);
+            colMud *= mix(vec3(1.0), vec3(0.76, 0.71, 0.66), mudWet);
         }
         if (wS > 0.005) {
             dune = 0.5 + 0.5 * sin(p.x * 6.8 + p.y * 4.2 + macro * 3.1);
@@ -484,29 +486,36 @@ void main() {
         }
 
         albedo = colDirt * wG + colMud * wM + colSand * wS + colSlate * wL;
-        rough = wG * 0.88 + wM * mix(0.76, 0.28, mudWet) + wS * 0.82 + wL * 0.60;
-        specBoost = wG * 0.025 + wM * mix(0.04, 0.22, mudWet) + wS * 0.04 + wL * 0.08;
+        rough = wG * 0.88 + wM * mix(0.74, 0.46, mudWet) + wS * 0.82 + wL * 0.60;
+        specBoost = wG * 0.022 + wM * mix(0.032, 0.095, mudWet) + wS * 0.038 + wL * 0.075;
 
         float nearW = max(waterW, 0.25 * (
             sampleMaskRaw(p + vec2(0.18, 0.0)).a + sampleMaskRaw(p - vec2(0.18, 0.0)).a +
             sampleMaskRaw(p + vec2(0.0, 0.18)).a + sampleMaskRaw(p - vec2(0.0, 0.18)).a));
         float wetBank = smoothstep(0.02, 0.48, nearW);
-        albedo *= mix(1.0, 0.72, wetBank);
-        rough = mix(rough, 0.44, wetBank);
-        specBoost = mix(specBoost, 0.14, wetBank);
+        albedo *= mix(1.0, 0.76, wetBank);
+        rough = mix(rough, 0.48, wetBank);
+        specBoost = mix(specBoost, 0.10, wetBank);
 
         float eps = 0.055;
         float hC = pbrMaskHeight(m0);
         float hR = pbrMaskHeight(sampleMaskRaw(p + vec2(eps, 0.0)));
         float hU = pbrMaskHeight(sampleMaskRaw(p + vec2(0.0, eps)));
-        float microH = (wG * fine * 0.15 + wM * med * 0.22 + wS * dune * 0.11 + wL * fine * 0.09);
+        float microH = (wG * fine * 0.14 + wS * dune * 0.11 + wL * fine * 0.09);
         vec2 dpx = dFdx(p), dpy = dFdy(p);
         float det = dpx.x * dpy.y - dpx.y * dpy.x;
         float dHx = dFdx(microH), dHy = dFdy(microH);
         vec2 microGrad = abs(det) > 1e-6
-            ? clamp(vec2(dpy.y * dHx - dpx.y * dHy, -dpy.x * dHx + dpx.x * dHy) / det * (0.08 * aaFine), vec2(-0.35), vec2(0.35))
+            ? clamp(vec2(dpy.y * dHx - dpx.y * dHy, -dpy.x * dHx + dpx.x * dHy) / det * (0.075 * aaFine), vec2(-0.32), vec2(0.32))
             : vec2(0.0);
-        N = normalize(vec3((hC - hR) * 2.1 - microGrad.x, 1.0, (hC - hU) * 2.1 - microGrad.y));
+        N = normalize(vec3((hC - hR) * 1.65 - microGrad.x, 1.0, (hC - hU) * 1.65 - microGrad.y));
+        if (wM > 0.01) {
+            float eM = 0.16;
+            float m0h = tgNoise(p * 0.85 + vec2(3.7, 6.2));
+            float mXh = tgNoise((p + vec2(eM, 0.0)) * 0.85 + vec2(3.7, 6.2));
+            float mZh = tgNoise((p + vec2(0.0, eM)) * 0.85 + vec2(3.7, 6.2));
+            N = normalize(N + vec3((m0h - mXh) * 0.28, 0.0, (m0h - mZh) * 0.28) * wM);
+        }
 
         float slope = clamp(length(N.xz), 0.0, 1.0);
         float ledgeFace = smoothstep(0.08, 0.45, wL) * (1.0 - smoothstep(0.56, 0.92, wL));
@@ -527,11 +536,11 @@ void main() {
                 bool lg = rawIdx > 9.5;
                 bub = tgMudBubble(localUv, vec2(0.49 + (h1 - 0.5) * 0.16, 0.50 + (h2 - 0.5) * 0.16), lg ? 0.23 : 0.18, (lg ? 2.8 : 2.3) + h1 * 1.8, h2, u_time);
             }
-            N = normalize(N + vec3(bub.x, 0.0, bub.y) * (1.35 * wM));
-            albedo *= mix(1.0, clamp(1.0 - bub.w * 0.76, 0.24, 1.22), wM);
-            albedo = mix(albedo, vec3(0.110, 0.092, 0.075), max(0.0, -bub.w) * 1.6 * wM);
-            rough = mix(rough, 0.14, bub.z * wM);
-            specBoost = mix(specBoost, 0.30, bub.z * wM);
+            N = normalize(N + vec3(bub.x, 0.0, bub.y) * (0.52 * wM));
+            albedo *= mix(1.0, clamp(1.0 - bub.w * 0.32, 0.68, 1.14), wM);
+            albedo = mix(albedo, vec3(0.145, 0.098, 0.064), max(0.0, -bub.w) * 0.72 * wM);
+            rough = mix(rough, 0.42, bub.z * wM);
+            specBoost = mix(specBoost, 0.105, bub.z * wM);
         }
 
         if (rawIdx > 57.5 && rawIdx < 59.5 && wS > 0.30) {
@@ -582,15 +591,15 @@ void main() {
     }
 
     float canopy = smoothstep(0.22, 0.78, tgNoise(p * 0.095 + vec2(u_time * 0.018, u_time * 0.011)));
-    float dappleSun = mix(0.84, 1.10, canopy);
-    vec3 dappleTint = mix(vec3(0.95, 0.98, 1.04), vec3(1.04, 1.01, 0.95), canopy);
+    float dappleSun = mix(0.88, 1.10, canopy);
+    vec3 dappleTint = mix(vec3(0.95, 0.98, 1.05), vec3(1.05, 1.01, 0.94), canopy);
 
     float NoL = max(dot(N, u_keyDir), 0.0);
     float NoF = max(dot(N, u_fillDir), 0.0);
     float keyNorm = max(u_keyDir.y, 0.28);
     float sunFactor = (NoL / keyNorm) * mix(1.0 - u_shadowStrength, 1.0, sh) * dappleSun;
-    vec3 shadowCool = mix(vec3(0.88, 0.91, 1.03), vec3(1.0), sh);
-    vec3 lit = albedo * (u_keyColor * dappleTint * sunFactor * 0.27 + u_skyColor * 0.23 * u_lightMix.x * shadowCool + u_fillColor * NoF * 0.16);
+    vec3 shadowCool = mix(vec3(0.72, 0.85, 1.22), vec3(1.0), sh);
+    vec3 lit = albedo * (u_keyColor * dappleTint * sunFactor * 0.29 + u_skyColor * 0.20 * u_lightMix.x * shadowCool + u_fillColor * NoF * 0.14);
 
     if (u_pbrFloor != 0) {
         vec3 H = normalize(u_keyDir + V);

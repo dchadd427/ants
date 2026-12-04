@@ -16,14 +16,14 @@ constexpr uint32_t kMaterialUboBinding = 2u;
 
 struct PbrLightingPreset {
     TerrainLighting terrain{};
-    float rim_dir[3]{0.2810f, 0.3420f, 0.8968f};
-    float rim_color[3]{0.42f, 0.56f, 0.78f};
-    float env_key_tint[3]{1.12f, 1.04f, 0.92f};
-    float env_fill_tint[3]{0.55f, 0.72f, 0.98f};
-    float env_rim_tint[3]{0.66f, 0.80f, 1.04f};
-    float spot_params[3]{0.86f, 1.12f, 1.25f};
-    float light_mix[4]{1.35f, 0.92f, 1.02f, 0.0f};
-    float rim_boost{0.78f};
+    float rim_dir[3]{0.5205f, 0.4204f, -0.7432f};
+    float rim_color[3]{0.62f, 0.78f, 1.04f};
+    float env_key_tint[3]{1.20f, 1.06f, 0.88f};
+    float env_fill_tint[3]{0.42f, 0.62f, 0.98f};
+    float env_rim_tint[3]{0.68f, 0.84f, 1.08f};
+    float spot_params[3]{0.82f, 1.18f, 1.35f};
+    float light_mix[4]{0.86f, 0.94f, 1.06f, 0.0f};
+    float rim_boost{0.96f};
 };
 
 void normalize3(float v[3]) noexcept {
@@ -117,7 +117,8 @@ bool Renderer3D::init(const std::string& data_root,
     }
 
     if (!pbr_prog_.compile("pbr_instanced", kPbrInstancedVs, kPbrInstancedFs, error_out) ||
-        !shadow_prog_.compile("shadow_instanced", kShadowInstancedVs, kShadowInstancedFs, error_out)) {
+        !shadow_prog_.compile("shadow_instanced", kShadowInstancedVs, kShadowInstancedFs, error_out) ||
+        !contact_shadow_prog_.compile("contact_shadow", kContactShadowVs, kContactShadowFs, error_out)) {
         shutdown();
         return false;
     }
@@ -135,6 +136,9 @@ bool Renderer3D::init(const std::string& data_root,
 
     shadow_prog_.use();
     shadow_prog_.set_int("u_poseTex", 4);
+
+    contact_shadow_prog_.use();
+    contact_shadow_prog_.set_int("u_fogTex", 5);
     gl::use_program(0u);
 
     gl::gen_buffers(1, &instance_vbo_);
@@ -148,6 +152,34 @@ bool Renderer3D::init(const std::string& data_root,
     gl::buffer_data(gl::kArrayBuffer,
                     static_cast<gl::GLsizeiptr>(instance_vbo_cap_ * sizeof(InstanceData3D)),
                     nullptr, gl::kDynamicDraw);
+    gl::bind_buffer(gl::kArrayBuffer, 0u);
+
+    static constexpr float kContactQuad[12] = {
+        -1.0f, -1.0f,   1.0f,  1.0f,   1.0f, -1.0f,
+        -1.0f, -1.0f,  -1.0f,  1.0f,   1.0f,  1.0f
+    };
+    gl::gen_vertex_arrays(1, &contact_vao_);
+    gl::gen_buffers(1, &contact_vbo_);
+    gl::bind_vertex_array(contact_vao_);
+    gl::bind_buffer(gl::kArrayBuffer, contact_vbo_);
+    gl::buffer_data(gl::kArrayBuffer, sizeof(kContactQuad), kContactQuad, gl::kStaticDraw);
+    gl::enable_vertex_attrib_array(0u);
+    gl::vertex_attrib_pointer(0u, 2, gl::kFloat, gl::kFalse, 0, nullptr);
+    gl::bind_buffer(gl::kArrayBuffer, instance_vbo_);
+    const gl::GLsizei cstride = static_cast<gl::GLsizei>(sizeof(InstanceData3D));
+    gl::enable_vertex_attrib_array(5u);
+    gl::vertex_attrib_pointer(5u, 4, gl::kFloat, gl::kFalse, cstride,
+                              reinterpret_cast<const void*>(offsetof(InstanceData3D, x)));
+    gl::vertex_attrib_divisor(5u, 1u);
+    gl::enable_vertex_attrib_array(6u);
+    gl::vertex_attrib_pointer(6u, 4, gl::kFloat, gl::kFalse, cstride,
+                              reinterpret_cast<const void*>(offsetof(InstanceData3D, pose_row)));
+    gl::vertex_attrib_divisor(6u, 1u);
+    gl::enable_vertex_attrib_array(7u);
+    gl::vertex_attrib_pointer(7u, 4, gl::kFloat, gl::kFalse, cstride,
+                              reinterpret_cast<const void*>(offsetof(InstanceData3D, team_id)));
+    gl::vertex_attrib_divisor(7u, 1u);
+    gl::bind_vertex_array(0u);
     gl::bind_buffer(gl::kArrayBuffer, 0u);
 
     if (!tex_lib_.init(&bundle_.textures_pack())) {
@@ -197,9 +229,14 @@ void Renderer3D::shutdown() noexcept {
     destroy_shadow_target();
     pbr_prog_.destroy();
     shadow_prog_.destroy();
-    if (instance_vbo_ != 0u && gl::loaded()) {
-        gl::delete_buffers(1, &instance_vbo_);
+    contact_shadow_prog_.destroy();
+    if (gl::loaded()) {
+        if (contact_vbo_ != 0u) gl::delete_buffers(1, &contact_vbo_);
+        if (contact_vao_ != 0u) gl::delete_vertex_arrays(1, &contact_vao_);
+        if (instance_vbo_ != 0u) gl::delete_buffers(1, &instance_vbo_);
     }
+    contact_vbo_ = 0u;
+    contact_vao_ = 0u;
     instance_vbo_ = 0u;
     instance_vbo_cap_ = 0u;
     combined_instances_.clear();
@@ -383,7 +420,7 @@ void Renderer3D::draw_shadow_pass(size_t items_offset,
     gl::depth_mask(gl::kTrue);
     gl::depth_func(gl::kLess);
     gl::enable(gl::kPolygonOffsetFill);
-    gl::polygon_offset(1.8f, 2.4f);
+    gl::polygon_offset(1.1f, 1.5f);
     gl::color_mask(gl::kFalse, gl::kFalse, gl::kFalse, gl::kFalse);
     gl::clear_depth(1.0f);
     gl::clear(gl::kDepthBufferBit);
@@ -581,6 +618,30 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     stats_.terrain_draw_calls += terrain_.draw_pass(
         1, view_proj, cached_light_vp_, view_dir, preset.terrain,
         shadow_tex_, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_);
+
+    // 4b. Soft grounded contact shadow AO directly beneath visible ants (1 instanced draw call)
+    if (!units_.instances().empty() && contact_shadow_prog_ && contact_vao_ != 0u) {
+        gl::enable(gl::kBlend);
+        gl::blend_func_separate(gl::kSrcAlpha, gl::kOneMinusSrcAlpha, gl::kOne, gl::kOneMinusSrcAlpha);
+        gl::enable(gl::kDepthTest);
+        gl::depth_mask(gl::kFalse);
+        gl::depth_func(gl::kLess);
+        gl::disable(gl::kCullFace);
+
+        contact_shadow_prog_.use();
+        contact_shadow_prog_.set_mat4("u_viewProj", view_proj);
+        contact_shadow_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
+        contact_shadow_prog_.set_vec2("u_mapSize", map_w, map_h);
+        gl::active_texture(gl::kTexture5);
+        gl::bind_texture(gl::kTexture2D, fog_tex);
+
+        gl::bind_vertex_array(contact_vao_);
+        gl::draw_arrays_instanced(gl::kTriangles, 0, 6, static_cast<gl::GLsizei>(units_.instances().size()));
+        ++stats_.unit_draw_calls;
+        gl::bind_vertex_array(0u);
+        gl::depth_mask(gl::kTrue);
+        gl::disable(gl::kBlend);
+    }
 
     // 5. Shared PBR program setup (binds texture arrays ONCE per pass!)
     const auto setup_pbr_program = [&]() {
