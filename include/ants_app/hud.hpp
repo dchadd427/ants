@@ -106,6 +106,7 @@ public:
     bool modern_3d_hud() const noexcept { return modern_3d_hud_; }
     void set_map_name(const std::string& name) { hud_3d_.set_map_name(name); }
     const std::string& map_name() const noexcept { return hud_3d_.map_name(); }
+    void set_hud_3d_entrance_progress(float progress) noexcept { hud_3d_.set_entrance_progress(progress); }
     const hud_3d::Hud3D& hud_3d() const noexcept { return hud_3d_; }
     /// The rectangles that the layout places (for the widescreen work and the tests); the pedestal buttons are the pedestal slots' rectangles too
     const UIButton& help_button() const noexcept { return help_button_; }

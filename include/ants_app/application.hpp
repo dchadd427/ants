@@ -49,10 +49,13 @@
 #include "ants_app/others_view.hpp"
 #include "ants_app/map_fetch.hpp"
 #include "ants_app/map_select.hpp"
+#include "ants_app/map_select_3d.hpp"
 #include "ants_app/net_overlay.hpp"
 #include "ants_app/rejoin_store.hpp"
 #include "ants_app/host_lookup.hpp"
 #include "ants_app/start_menu.hpp"
+#include "ants_app/start_menu_3d.hpp"
+#include "ants_app/ui_transition.hpp"
 #include "ants_app/replay_view.hpp"
 #include "ants_app/touch_control.hpp"
 #include "ants_app/room_chat.hpp"
@@ -299,6 +302,11 @@ public:
     /// The desktop start menu: the model (the tests drive it with keys and the mouse like the window does), whether this run has one, and the window's title (a room's code is in it
     /// from the moment the player is in the room until the player is back at the menu)
     StartMenu& start_menu() noexcept { return start_menu_; }
+    ui_3d::StartMenu3D& start_menu_3d() noexcept { return start_menu_3d_; }
+    ui_3d::MapSelect3D& map_select_3d() noexcept { return map_select_3d_; }
+    const ui_3d::OpeningFlyIn& opening_fly_in() const noexcept { return opening_fly_in_; }
+    const ui_3d::ScorecardVignette& scorecard_vignette() const noexcept { return scorecard_vignette_; }
+    bool use_ui_3d() const noexcept { return renderer_ != nullptr && renderer_->is_view_3d_active() && !config_.headless; }
     bool start_menu_enabled() const noexcept { return menu_enabled_; }
     /// The reason that a lost match gave ("The connection to the other players was lost."); a network game that the menu led to returns to the menu with it and leaves none behind
     const std::string& net_notice() const noexcept { return net_notice_; }
@@ -779,6 +787,11 @@ private:
     ants::sim::SimulationEngine sim_;
 
     MapSelectScreen map_select_;
+    ui_3d::StartMenu3D start_menu_3d_;
+    ui_3d::MapSelect3D map_select_3d_;
+    ui_3d::OpeningFlyIn opening_fly_in_;
+    ui_3d::ScorecardVignette scorecard_vignette_;
+    bool menu_panel_from_start_menu_{false};
     ConfigStore config_store_;      // the options that the program remembers; the HUD writes to it (before hud_: the HUD is destroyed first)
     HUD hud_;
     ScorecardModal scorecard_;
@@ -1054,6 +1067,13 @@ private:
     void update_auto_camera(float dt);                    // a replay's frame: the camera model moves the view (Auto) and the minimap's ring shows the busiest place (application_view.cpp)
     void take_camera();                                   // the viewer moved the view by hand (the edge of the screen, the minimap, two fingers): Manual
     void show_start_view();                               // the view at the start of a match: scrolled just far enough to show the square around the hill's anchor tile
+    void begin_opening_fly_in(bool bypass);               // ~1.1 s presentation-only smooth zoom-in camera fly-in onto local home anthill at 3D match start
+    void update_opening_fly_in(float dt);
+    void interrupt_opening_fly_in();                      // immediately cancels fly-in and snaps camera to live control on click/wheel/drag/key
+    void open_start_menu_options();                       // opens GameMenuPanel over the 3D Start Menu
+    void sync_map_select_3d_settings();
+    void handle_map_select_3d_event(const SDL_Event& event);
+    void apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act);
     void enter_map_select();                              // the setup screen is created (again): its labels stay empty until its refresh
 
     void play_next_ingame_music();

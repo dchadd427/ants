@@ -216,13 +216,23 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(wy, 50);
     } TEST_END();
 
-    TEST_CASE("CLI parses --gl-backend and --view 2d|3d and refuses invalid --view") {
+    TEST_CASE("CLI defaults interactive desktop to 3D, keeps --headless 2D, and parses --gl-backend / --view 2d|3d") {
         const ApplicationConfig def = parse_cli({});
+#if defined(__EMSCRIPTEN__)
         ASSERT_FALSE(def.gl_backend);
         ASSERT_EQ(def.view_mode, ApplicationConfig::ViewMode::View2D);
+#else
+        ASSERT_TRUE(def.gl_backend);
+        ASSERT_EQ(def.view_mode, ApplicationConfig::ViewMode::View3D);
+#endif
         ASSERT_FALSE(def.view_mode_given);
 
-        const ApplicationConfig gl = parse_cli({"--gl-backend"});
+        const ApplicationConfig hl = parse_cli({"--headless"});
+        ASSERT_FALSE(hl.gl_backend);
+        ASSERT_EQ(hl.view_mode, ApplicationConfig::ViewMode::View2D);
+        ASSERT_FALSE(hl.view_mode_given);
+
+        const ApplicationConfig gl = parse_cli({"--headless", "--gl-backend"});
         ASSERT_TRUE(gl.gl_backend);
         ASSERT_TRUE(gl.startup_error.empty());
 

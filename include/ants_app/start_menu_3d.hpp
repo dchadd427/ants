@@ -1,0 +1,156 @@
+#pragma once
+
+// Modern 3D Branded "ANTS" Start Menu (active exclusively in 3D view).
+// Renders aspect-fill hero_backdrop.png + sculpted transparent ants_logo.png (strictly "ANTS", no subtitle)
+// with a sleek dark-glass left-third button stack (Single Player primary emerald, Host Online, Join with Code,
+// Options, Quit, plus optional Rejoin offer) and frosted dark-glass sub-panels wrapping StartMenu's model
+// without altering classic 2D StartMenu geometry or breaking test_start_menu / test_wide_pages.
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#if defined(__has_include)
+  #if __has_include(<SDL.h>)
+    #include <SDL.h>
+  #elif __has_include(<SDL2/SDL.h>)
+    #include <SDL2/SDL.h>
+  #endif
+#else
+  #include <SDL2/SDL.h>
+#endif
+
+#include "ants_app/renderer.hpp"
+#include "ants_app/screen_layout.hpp"
+#include "ants_app/start_menu.hpp"
+#include "ants_app/ui_transition.hpp"
+
+namespace ants::app::ui_3d {
+
+inline constexpr const char* kHeroBackdropAsset = "assets/ui_3d/hero_backdrop.png";
+inline constexpr const char* kAntsLogoAsset = "assets/ui_3d/ants_logo.png";
+
+/// High-level action emitted by StartMenu3D for Application to handle.
+enum class StartMenuAction : uint8_t {
+    None = 0,
+    EnterSingleMapSelect,
+    OpenOptions,
+    Quit,
+};
+
+/// Main-panel button identifiers in the 3D Start Menu stack.
+enum class MainButtonId : uint8_t {
+    Rejoin = 0,
+    SinglePlayer,
+    HostOnline,
+    JoinWithCode,
+    Options,
+    Quit,
+    Count
+};
+
+struct MainButtonLayout {
+    MainButtonId id{MainButtonId::SinglePlayer};
+    LayoutRect rect{};
+    std::string label;
+    std::string subtitle;
+    bool primary{false};
+    bool accent_gold{false};
+    bool destructive{false};
+};
+
+struct SubControlLayout {
+    MenuId id{MenuId::None};
+    MenuKind kind{MenuKind::Button};
+    LayoutRect rect{};
+    std::string text;
+    std::string value;
+    MenuTone tone{MenuTone::Normal};
+    bool selected{false};
+    bool pressed{false};
+    bool caret{false};
+    bool all_selected{false};
+    uint8_t team{0};
+    bool primary{false};
+};
+
+class StartMenu3D {
+public:
+    StartMenu3D() = default;
+
+    void set_data_root(std::string root) { data_root_ = std::move(root); }
+    void set_version_text(std::string version) { version_text_ = std::move(version); }
+
+    /// Called when entering AppState::StartMenu: starts smooth entrance animation and resets press capture.
+    void enter(const StartMenu& menu, bool animate = true) noexcept;
+
+    /// Triggers a panel transition animation (e.g. returning from Map Selection or switching sub-panels).
+    void trigger_transition(float direction = -1.0f) noexcept { transition_.trigger(direction); }
+    void snap_transition() noexcept { transition_.snap_complete(); }
+    const ScreenTransition& transition() const noexcept { return transition_; }
+
+    /// Advances smooth hover/press glow animations and panel cross-fade/slide transitions.
+    void update(float dt_seconds, const StartMenu& menu) noexcept;
+
+    /// Computes responsive main-panel layout (logo rect + left-third dark-glass button stack + version pill).
+    void compute_main_layout(int32_t canvas_w, int32_t canvas_h, const StartMenu& menu,
+                             LayoutRect& out_logo,
+                             std::vector<MainButtonLayout>& out_buttons,
+                             LayoutRect& out_notice,
+                             LayoutRect& out_version_pill) const;
+
+    /// Computes frosted dark-glass card and control rectangles for StartMenu sub-panels (Host/Join/Single/Connecting/Room).
+    void compute_subpanel_layout(int32_t canvas_w, int32_t canvas_h, const StartMenu& menu,
+                                 LayoutRect& out_card,
+                                 std::string& out_title,
+                                 std::vector<SubControlLayout>& out_controls,
+                                 std::string& out_hint,
+                                 std::string& out_server) const;
+
+    /// Input handlers (pointer coordinates in picture space, matching Application::picture_).
+    void on_mouse_move(int32_t x, int32_t y, int32_t canvas_w, int32_t canvas_h, StartMenu& menu);
+    bool on_mouse_down(int32_t x, int32_t y, uint8_t button, int32_t canvas_w, int32_t canvas_h, StartMenu& menu);
+    StartMenuAction on_mouse_up(int32_t x, int32_t y, uint8_t button, int32_t canvas_w, int32_t canvas_h, StartMenu& menu);
+    StartMenuAction on_key(SDL_Keycode key, uint16_t modifiers, bool repeat, StartMenu& menu);
+    void on_text(const std::string& text, StartMenu& menu);
+
+    /// Renders the full 3D branded Start Menu (backdrop cover-crop, logo, dark-glass buttons or sub-panel).
+    void render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h, const StartMenu& menu) const;
+
+    MainButtonId selected_main() const noexcept { return selected_main_; }
+    MainButtonId hovered_main() const noexcept { return hovered_main_; }
+    MainButtonId pressed_main() const noexcept { return pressed_main_; }
+    float hover_glow(MainButtonId id) const noexcept {
+        const size_t idx = static_cast<size_t>(id);
+        return idx < hover_glow_.size() ? hover_glow_[idx] : 0.0f;
+    }
+
+    /// Resolves `assets/ui_3d/<name>` with optional `data_root_`.
+    std::string asset_path(const char* rel) const;
+
+private:
+    static constexpr size_t kMainCount = static_cast<size_t>(MainButtonId::Count);
+
+    StartMenuAction activate_main_button(MainButtonId id, StartMenu& menu);
+    void open_start_menu_panel(StartMenu& menu, MenuId trigger_id);
+    bool forward_subpanel_mouse(int32_t x, int32_t y, int32_t canvas_w, int32_t canvas_h,
+                                StartMenu& menu, uint8_t event_kind, uint8_t button);
+    std::vector<MainButtonId> visible_main_ids(const StartMenu& menu) const;
+    void ensure_valid_main_selection(const StartMenu& menu) noexcept;
+
+    std::string data_root_;
+    std::string version_text_;
+    ScreenTransition transition_{};
+    MenuPanel last_panel_{MenuPanel::Main};
+    MainButtonId selected_main_{MainButtonId::SinglePlayer};
+    MainButtonId hovered_main_{MainButtonId::Count};
+    MainButtonId pressed_main_{MainButtonId::Count};
+    MenuId sub_pressed_{MenuId::None};
+    std::array<float, kMainCount> hover_glow_{};
+    float pulse_sec_{0.0f};
+    double main_since_ms_{0.0};
+    double clock_ms_{0.0};
+};
+
+}  // namespace ants::app::ui_3d

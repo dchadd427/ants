@@ -111,6 +111,7 @@ void Application::make_game_menu_panel() {
     menu_host_ = std::make_unique<AppMenuHost>(*this);
     menu_panel_ = std::make_unique<GameMenuPanel>(*menu_host_);
     menu_panel_->set_on_close([this]() {
+        menu_panel_from_start_menu_ = false;
         game_menu_set_open(false);
         hud_.set_menu_latched(false);
     });
@@ -118,15 +119,25 @@ void Application::make_game_menu_panel() {
 
 void Application::open_game_menu_panel() {
     if (!menu_panel_ || menu_panel_->is_open()) return;
+    menu_panel_from_start_menu_ = false;
     menu_panel_->open(replay_mode_);
     game_menu_set_open(true);
     hud_.set_menu_latched(true);
 }
 
+void Application::open_start_menu_options() {
+    if (!menu_panel_ || menu_panel_->is_open()) return;
+    menu_panel_from_start_menu_ = true;
+    menu_panel_->open(false);
+    menu_panel_->set_picture(picture_.w, picture_.h, renderer_ ? renderer_->output_scale() : 1.0);
+    game_menu_set_open(true);
+}
+
 // Once a frame: the panel lies in the picture as the picture is now, and goes when there is no match on the screen or a dialog, a vote or a lost link needs its answer (the page's panel does the same)
 void Application::update_game_menu_panel() {
     if (!menu_panel_ || !menu_panel_->is_open()) return;
-    if (game_menu_where() < 0 || game_menu_needs_answer()) {
+    const bool allowed_on_start_menu = menu_panel_from_start_menu_ && state_ == AppState::StartMenu && use_ui_3d();
+    if (!allowed_on_start_menu && (game_menu_where() < 0 || game_menu_needs_answer())) {
         menu_panel_->close();
         return;
     }

@@ -136,6 +136,9 @@ public:
     void reset_match_state() noexcept;
     void set_map_name(std::string name);
     const std::string& map_name() const noexcept { return map_name_; }
+    /// Smooth opening fly-in entrance progress in [0, 1] (1 = fully settled in corners).
+    void set_entrance_progress(float progress) noexcept { entrance_progress_ = std::clamp(progress, 0.0f, 1.0f); }
+    float entrance_progress() const noexcept { return entrance_progress_; }
 
     /// Recomputes layout geometry from layout + selection flags without requiring a live WorldState.
     void sync_layout_only(const ScreenLayout& screen,
@@ -245,6 +248,7 @@ private:
     uint8_t local_team_{0};
     uint8_t local_ally_{255};
     uint32_t hatch_flash_until_ms_{0};
+    float entrance_progress_{1.0f};
 };
 
 }  // namespace hud_3d

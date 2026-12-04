@@ -92,6 +92,8 @@ add_library(ants_app STATIC
     live_match_stats.cpp
     map_select.cpp
     map_select_wide.cpp
+    map_select_3d.cpp
+    map_select_3d_render.cpp
     options_state.cpp
     game_menu_panel.cpp
     text_layout.cpp
@@ -100,6 +102,7 @@ add_library(ants_app STATIC
     net_overlay.cpp
     start_menu.cpp
     start_menu_view.cpp
+    start_menu_3d.cpp
     touch_control.cpp
     touch_feedback.cpp
     room_chat.cpp

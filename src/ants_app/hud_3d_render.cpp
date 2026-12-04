@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 
 #include "ants_app/display_name.hpp"
@@ -279,8 +280,18 @@ void Hud3D::render(IRenderer& renderer,
                    const sim::WorldState& world,
                    const RenderParams& params,
                    const std::function<void(const LayoutRect&)>& draw_radar_fn) {
+    const bool animating_in = entrance_progress_ < 0.999f;
+    const float off = animating_in ? (1.0f - std::clamp(entrance_progress_, 0.0f, 1.0f)) : 0.0f;
+    const int32_t hud_alpha = animating_in
+        ? std::clamp(static_cast<int32_t>(std::lround(255.0f * std::clamp(entrance_progress_, 0.0f, 1.0f))), 0, 255)
+        : 255;
+    if (animating_in) {
+        renderer.set_alpha_scale(hud_alpha);
+    }
+
     // 1. Top-Left Compact Scoreboard Pill
     {
+        if (animating_in) renderer.set_origin(0, -static_cast<int32_t>(std::lround(26.0f * off)));
         const LayoutRect& sb = layout_.scoreboard;
         draw_glass_panel(renderer, sb);
 
@@ -356,6 +367,7 @@ void Hud3D::render(IRenderer& renderer,
 
     // 2. Top-Right Compact System Bar: Allies, Help, Options, Quit
     {
+        if (animating_in) renderer.set_origin(0, -static_cast<int32_t>(std::lround(26.0f * off)));
         draw_glass_panel(renderer, layout_.system_bar);
         draw_glass_button(renderer, layout_.btn_allies, "Allies",
                           hovered_ == Control::Allies, pressed_ == Control::Allies, allies_open_);
@@ -401,6 +413,7 @@ void Hud3D::render(IRenderer& renderer,
 
     // 3. Bottom-Left Translucent Chat & News-Flash Feed + [All]/[Team] + Enter Input Box
     if (chat_visible_) {
+        if (animating_in) renderer.set_origin(0, static_cast<int32_t>(std::lround(32.0f * off)));
         const bool active_chat = chat_hovered_ || !params.chat_input.empty();
         const uint8_t panel_alpha = active_chat ? uint8_t{208} : uint8_t{178};
         draw_glass_panel(renderer, layout_.chat_panel, ColorRGBA{14, 19, 24, panel_alpha});
@@ -483,6 +496,7 @@ void Hud3D::render(IRenderer& renderer,
 
     // 4. Optional non-interactive status toast (centered cleanly above bottom-center card)
     if (params.status_visible && !params.status_text.empty()) {
+        if (animating_in) renderer.set_origin(0, static_cast<int32_t>(std::lround(24.0f * off)));
         const int32_t tw = std::min(300, renderer.get_text_width(params.status_text, FontSize::Px12));
         const int32_t toast_w = tw + 20;
         const int32_t toast_h = 20;
@@ -496,6 +510,7 @@ void Hud3D::render(IRenderer& renderer,
 
     // 5. Bottom-Center Minimal Selection Card (ONLY visible when 1+ ants or own anthill selected)
     if (selection_visible_) {
+        if (animating_in) renderer.set_origin(0, static_cast<int32_t>(std::lround(28.0f * off)));
         const LayoutRect& card = layout_.selection_card;
         draw_glass_panel(renderer, card);
 
@@ -635,6 +650,10 @@ void Hud3D::render(IRenderer& renderer,
 
     // 6. Bottom-Right Framed Tactical Minimap (wraps existing hud_radar.cpp; NO +/- zoom buttons!)
     {
+        if (animating_in) {
+            const int32_t d = static_cast<int32_t>(std::lround(24.0f * off));
+            renderer.set_origin(d, d);
+        }
         draw_glass_panel(renderer, layout_.minimap_frame);
         const LayoutRect& well = layout_.minimap_well;
         renderer.fill_rect(well.x, well.y, well.w, well.h, ColorRGBA{6, 9, 13, 255});
@@ -642,6 +661,11 @@ void Hud3D::render(IRenderer& renderer,
             draw_radar_fn(layout_.minimap_radar);
         }
         renderer.draw_rect(well.x - 1, well.y - 1, well.w + 2, well.h + 2, ColorRGBA{164, 184, 206, 78});
+    }
+
+    if (animating_in) {
+        renderer.set_origin(0, 0);
+        renderer.set_alpha_scale(255);
     }
 }
 

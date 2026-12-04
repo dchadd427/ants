@@ -1705,3 +1705,32 @@ endif()
 
 add_test(NAME test_hud_3d COMMAND test_hud_3d)
 set_tests_properties(test_hud_3d PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# 3D-first instant startup, branded ANTS Start Menu, 3-column Map Selection + Room Chat, animated transitions & 1.1s fly-in
+add_executable(test_ui_screens_3d
+    test_ui_screens_3d.cpp
+)
+
+target_include_directories(test_ui_screens_3d PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_ui_screens_3d PRIVATE
+    ants_app
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_ui_screens_3d PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_ui_screens_3d PRIVATE ws2_32 winmm)
+endif()
+
+add_test(NAME test_ui_screens_3d COMMAND test_ui_screens_3d)
+set_tests_properties(test_ui_screens_3d PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

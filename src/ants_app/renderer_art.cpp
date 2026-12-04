@@ -2,10 +2,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <fstream>
 #include <iostream>
+#include <vector>
 
 #include "ants_app/canvas_layout.hpp"
 #include "ants_app/hud_art.hpp"
+#include "ants_app/png_decode.hpp"
 #include "ants_app/renderer.hpp"
 
 namespace ants::app {
@@ -17,6 +20,12 @@ void Renderer::drop_art_textures() {
     }
     art_failed_.fill(false);
     art_generation_ = 0;
+    if (backend_) {
+        for (auto& pair : png_textures_) {
+            if (pair.second.texture) backend_->destroy_texture(pair.second.texture);
+        }
+    }
+    png_textures_.clear();
 }
 
 size_t Renderer::art_textures() const noexcept {
@@ -106,6 +115,94 @@ void Renderer::draw_art(const hud_art::Art& art, int32_t sprite, int32_t x, int3
     const SDL_Rect src = {(s->sheet_x + sx) * scale, (s->sheet_y + sy) * scale, sw * scale, sh * scale};
     const SDL_Rect dst = placed(x, y, w, h);
     copy_scaled(tex, &src, &dst);                                                              // (the sheet is shared: a see-through copy puts its opacity back)
+}
+
+const Renderer::CachedPngTexture* Renderer::load_png_texture(const std::string& path) {
+    if (!backend_ || path.empty()) return nullptr;
+    auto it = png_textures_.find(path);
+    if (it != png_textures_.end()) {
+        return it->second.failed ? nullptr : &it->second;
+    }
+
+    CachedPngTexture entry{};
+    entry.failed = true;
+
+    std::string resolved = path;
+    std::ifstream in(resolved, std::ios::binary | std::ios::ate);
+    if (!in && !data_root_.empty()) {
+        resolved = data_root_ + path;
+        in.open(resolved, std::ios::binary | std::ios::ate);
+    }
+    if (!in) {
+        png_textures_.emplace(path, entry);
+        return nullptr;
+    }
+
+    const std::streamsize size = in.tellg();
+    if (size <= 0 || size > 32 * 1024 * 1024) {
+        png_textures_.emplace(path, entry);
+        return nullptr;
+    }
+    in.seekg(0, std::ios::beg);
+    std::vector<uint8_t> bytes(static_cast<size_t>(size));
+    if (!in.read(reinterpret_cast<char*>(bytes.data()), size)) {
+        png_textures_.emplace(path, entry);
+        return nullptr;
+    }
+
+    DecodedImage image;
+    if (!decode_png_rgba(bytes.data(), bytes.size(), image) || image.width <= 0 || image.height <= 0) {
+        png_textures_.emplace(path, entry);
+        return nullptr;
+    }
+
+    const TextureHandle tex = backend_->create_texture_rgba(
+        image.width, image.height, TextureAccess::Static, image.rgba.data(), image.width * 4);
+    if (!tex) {
+        png_textures_.emplace(path, entry);
+        return nullptr;
+    }
+
+    backend_->set_texture_blend_mode(tex, BlendMode::Blend);
+    backend_->set_texture_scale_mode(tex, ScaleMode::Linear);
+    entry.texture = tex;
+    entry.w = image.width;
+    entry.h = image.height;
+    entry.failed = false;
+    auto inserted = png_textures_.emplace(path, entry);
+    return &inserted.first->second;
+}
+
+bool Renderer::query_png_size(const std::string& path, int32_t& out_w, int32_t& out_h) {
+    const CachedPngTexture* entry = load_png_texture(path);
+    if (entry == nullptr) {
+        out_w = 0;
+        out_h = 0;
+        return false;
+    }
+    out_w = entry->w;
+    out_h = entry->h;
+    return true;
+}
+
+bool Renderer::draw_png_file(const std::string& path,
+                             int32_t dx, int32_t dy, int32_t dw, int32_t dh,
+                             int32_t sx, int32_t sy, int32_t sw, int32_t sh) {
+    if (!backend_ || dw <= 0 || dh <= 0) return false;
+    const CachedPngTexture* entry = load_png_texture(path);
+    if (entry == nullptr || !entry->texture) return false;
+
+    const int32_t use_sw = (sw > 0) ? std::min(sw, entry->w - std::clamp(sx, 0, entry->w)) : entry->w;
+    const int32_t use_sh = (sh > 0) ? std::min(sh, entry->h - std::clamp(sy, 0, entry->h)) : entry->h;
+    const int32_t use_sx = (sw > 0) ? std::clamp(sx, 0, std::max(0, entry->w - 1)) : 0;
+    const int32_t use_sy = (sh > 0) ? std::clamp(sy, 0, std::max(0, entry->h - 1)) : 0;
+    if (use_sw <= 0 || use_sh <= 0) return false;
+
+    backend_->set_texture_scale_mode(entry->texture, ScaleMode::Linear);
+    const SDL_Rect src{use_sx, use_sy, use_sw, use_sh};
+    const SDL_Rect dst = placed(dx, dy, dw, dh);
+    copy_scaled(entry->texture, &src, &dst);
+    return true;
 }
 
 }  // namespace ants::app

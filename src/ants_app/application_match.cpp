@@ -209,6 +209,24 @@ void Application::enter_match(bool rejoin) {
 
     state_ = AppState::Playing;
     match_started_ = true;
+    scorecard_vignette_.reset();
+    // Ensure 3D full-bleed layout is active before computing opening camera fly-in target origin.
+    if (renderer_) {
+        const bool want_3d_hud = renderer_->is_view_3d_active() && !hud_3d::classic_hud_env_override();
+        if (want_3d_hud != hud_.modern_3d_hud() || layout_.full_bleed != want_3d_hud) {
+            layout_ = want_3d_hud
+                ? ScreenLayout::full_bleed_size(layout_.width, layout_.height)
+                : ScreenLayout::with_size(layout_.width, layout_.height);
+            renderer_->set_layout(layout_);
+            hud_.set_modern_3d_hud(want_3d_hud);
+            hud_.set_layout(layout_);
+            apply_match_zoom();
+            show_start_view();
+        }
+    }
+    const bool bypass_fly_in = !use_ui_3d() || rejoin || replay_mode_ || config_.headless ||
+                               config_.select_ant_id > 0 || config_.select_base_team >= 0;
+    begin_opening_fly_in(bypass_fly_in);
 }
 
 // The names of the teams reach every place that shows one: the simulation's texts (alliances, drop-outs, the chat log), the HUD's score labels,
@@ -268,6 +286,7 @@ void Application::show_setup_notice(const std::string& text) {
     MapSelectScreen::RoomView view;                                   // the local setup screen: its prompt line is the status
     view.status = text;
     map_select_.set_room(view);
+    map_select_3d_.set_notice(text);
 }
 
 // The bots of a local game, built after the simulation was initialised: their commands go straight into the simulation, like the local player's clicks
@@ -437,12 +456,20 @@ void Application::quit() {
 // The setup screen is created (again): its labels stay empty until its refresh, 500 ms later
 void Application::enter_map_select() {
     state_ = AppState::MapSelect;
+    opening_fly_in_.reset();
+    scorecard_vignette_.reset();
     update_picture();                                        // (the whole canvas, as every screen)
     closing_click_pending_ = false;                          // (close_quick_help() sets it after this call)
     map_select_.enter();
-    // The new screen's buttons are fresh objects in the up state; the INPUT task of the original sends the pointer to the top window in the very input run that
-    // follows (FUN_0102653f), so a button under the pointer shows its hover picture before the first frame. Nothing is reset or moved: the pointer is one global.
-    if (mouse_has_moved_ && !pointer_outside_) map_select_.handle_mouse_motion(mouse_screen_x_, mouse_screen_y_);
+    if (use_ui_3d()) {
+        sync_map_select_3d_settings();
+        map_select_3d_.enter(!config_.headless);
+        if (mouse_has_moved_ && !pointer_outside_) {
+            map_select_3d_.on_mouse_move(mouse_screen_x_, mouse_screen_y_, picture_.w, picture_.h);
+        }
+    } else if (mouse_has_moved_ && !pointer_outside_) {
+        map_select_.handle_mouse_motion(mouse_screen_x_, mouse_screen_y_);
+    }
     if (play_pending_) {                                     // --play: the first visit of the setup screen is its START (the match, the dialog, the sounds); the way back after it is the screen
         play_pending_ = false;
         start_game(config_.default_map_path);
@@ -460,7 +487,7 @@ void Application::finish_loading() {
 
 // The quick help when the option asks for it, else the setup screen: what follows the loading screen of a game without a menu, and the menu's Continue
 void Application::show_opening_screens() {
-    if (hud_.is_quick_help_enabled()) {
+    if (hud_.is_quick_help_enabled() && !use_ui_3d()) {
         state_ = AppState::QuickHelp;
         update_picture();                                    // (the quick help is the whole canvas too: its wide page, or the original's own page)
         quick_help_start_.reset();

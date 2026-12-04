@@ -243,7 +243,22 @@ void Application::check_match_over() {
 void Application::update_results(float dt) {
     update_picture();                                            // (the results screen is the whole canvas, whoever opened it)
     if (state_ == AppState::Playing) check_match_over();
-    if (!scorecard_.is_open()) return;
+    if (!scorecard_.is_open()) {
+        scorecard_vignette_.reset();
+        return;
+    }
+    if (use_ui_3d() && renderer_) {
+        if (!scorecard_vignette_.active()) {
+            interrupt_opening_fly_in();
+            const float floor_z = std::max(zoom::kSmallest, zoom::floor_zoom(zoom_fit()));
+            scorecard_vignette_.begin(renderer_->camera().zoom, floor_z, config_.headless);
+        } else {
+            scorecard_vignette_.update(dt);
+        }
+        const LayoutRect view = layout_.view();
+        renderer_->camera().set_zoom(scorecard_vignette_.current_zoom(), view.w / 2, view.h / 2,
+                                     current_level_.width(), current_level_.height());
+    }
     scorecard_.update(dt);
     if (mouse_has_moved_ && !pointer_outside_) scorecard_.handle_mouse_motion(mouse_screen_x_, mouse_screen_y_);   // the INPUT task's poll: the Leave button that appears under a resting pointer hovers
     const uint32_t cue = scorecard_.get_audio_to_play();

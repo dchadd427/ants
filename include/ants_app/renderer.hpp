@@ -321,6 +321,20 @@ public:
             }
         }
     }
+    /// Draws a cached 8-bit PNG file scaled from source rect `(sx, sy, sw, sh)` (full image when sw<=0||sh<=0)
+    /// into `(dx, dy, dw, dh)` with linear filtering and active alpha_scale. Returns true if drawn.
+    virtual bool draw_png_file(const std::string& path,
+                               int32_t dx, int32_t dy, int32_t dw, int32_t dh,
+                               int32_t sx = 0, int32_t sy = 0, int32_t sw = 0, int32_t sh = 0) {
+        (void)path; (void)dx; (void)dy; (void)dw; (void)dh;
+        (void)sx; (void)sy; (void)sw; (void)sh;
+        return false;
+    }
+    /// Queries pixel dimensions of a cached 8-bit PNG file (loads once on first query).
+    virtual bool query_png_size(const std::string& path, int32_t& out_w, int32_t& out_h) {
+        (void)path; out_w = 0; out_h = 0;
+        return false;
+    }
     /// The whole world of `level` as the game draws it (terrain, objects, plants, hills, food, power-ups, ants: the match screen's view of it, no HUD, no fog, no cursor) into `out`, at the
     /// state of `world` / `grid` (a simulation that was started for the level). A renderer that cannot draw offscreen (the test renderers that only count calls; a device without render
     /// targets) returns false and says why in `why` when it is given; Renderer::render_world_image is the real one. `max_side` > 0 limits the side of the offscreen target (0: what the device allows).
@@ -467,6 +481,10 @@ public:
     /// the output's scale is not the sheet's (a window of another size), nearest when it is (a copy that is exact). (renderer_art.cpp)
     void draw_art(const hud_art::Art& art, int32_t sprite, int32_t x, int32_t y, int32_t w, int32_t h, int32_t sx, int32_t sy, int32_t sw, int32_t sh) override;
     void draw_rgba_blended(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* rgba) override;
+    bool draw_png_file(const std::string& path,
+                       int32_t dx, int32_t dy, int32_t dw, int32_t dh,
+                       int32_t sx = 0, int32_t sy = 0, int32_t sw = 0, int32_t sh = 0) override;
+    bool query_png_size(const std::string& path, int32_t& out_w, int32_t& out_h) override;
     /// Makes the texture of the sheet that the output needs now, so that the first frame that draws a piece of `art` does not wait for the file's decoding (the window's scale may change later: the
     /// sheet of the new scale is then made when it is first needed). False when the sheet cannot be read or decoded, or the device cannot make it a texture: nothing of the art can be drawn then, and
     /// the application gives the HUD the original's art (Application::check_hud_art). Asked again, it does not read the file again.
@@ -867,6 +885,14 @@ private:
     uint32_t sub_tick_ms_{0};
     std::unique_ptr<render3d::Renderer3D> renderer_3d_;
     bool view_3d_active_{false};
+    struct CachedPngTexture {
+        TextureHandle texture{};
+        int32_t w{0};
+        int32_t h{0};
+        bool failed{false};
+    };
+    std::unordered_map<std::string, CachedPngTexture> png_textures_;
+    const CachedPngTexture* load_png_texture(const std::string& path);
 };
 
 } // namespace ants::app

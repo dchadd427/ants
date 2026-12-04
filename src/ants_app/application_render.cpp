@@ -72,11 +72,31 @@ void Application::render_frame() {
     } else if (state_ == AppState::QuickHelp) {
         render_quick_help_screen();
     } else if (state_ == AppState::StartMenu) {
-        render_start_menu(*renderer_, assets_, start_menu_);
+        if (use_ui_3d()) {
+            start_menu_3d_.render(*renderer_, picture_.w, picture_.h, start_menu_);
+            render_game_menu_panel();
+        } else {
+            render_start_menu(*renderer_, assets_, start_menu_);
+        }
     } else if (state_ == AppState::MapSelect) {
-        map_select_.render(*renderer_, assets_);
+        if (use_ui_3d()) {
+            map_select_3d_.render(*renderer_, assets_, picture_.w, picture_.h);
+        } else {
+            map_select_.render(*renderer_, assets_);
+        }
     } else if (scorecard_.is_open()) {
-        scorecard_.render(*renderer_, assets_);
+        if (use_ui_3d() && scorecard_vignette_.active()) {
+            sim::SimulationEngine& view = view_sim();
+            const auto& world = shown_world();
+            renderer_->render_world(world, view.grid(), -1, {}, false, false, -1, -1, -1, tick_accumulator_);
+            renderer_->fill_rect(0, 0, picture_.w, picture_.h,
+                                 ants::assets::ColorRGBA{5, 8, 12, scorecard_vignette_.vignette_alpha()});
+            renderer_->set_alpha_scale(236);
+            scorecard_.render(*renderer_, assets_);
+            renderer_->set_alpha_scale(255);
+        } else {
+            scorecard_.render(*renderer_, assets_);
+        }
     } else if (catch_up_screen_active()) {
         render_catch_up_screen();
     } else {

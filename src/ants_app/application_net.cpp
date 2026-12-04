@@ -350,6 +350,21 @@ void Application::sync_room_view() {
     if (!net_->is_host() && net_->phase() == net::NetGame::Phase::Room) {
         map_select_.follow_host_choice(room.map_name, room.fog);
     }
+    if (use_ui_3d()) {
+        map_select_3d_.set_room_view(view);
+        map_select_3d_.set_fog_of_war(room.fog);
+        map_select_3d_.set_locked(map_select_.is_locked());
+        std::vector<ui_3d::RoomChatMessage> msgs;
+        const std::vector<net::ChatLine>& said = net_->pregame_chat();
+        const size_t start = said.size() > 64 ? (said.size() - 64) : 0u;
+        msgs.reserve(said.size() - start);
+        for (size_t i = start; i < said.size(); ++i) {
+            const net::ChatLine& ln = said[i];
+            std::string sender = ln.notice() ? std::string() : (!ln.name.empty() ? ln.name : ("Seat " + std::to_string(static_cast<unsigned>(ln.seat) + 1u)));
+            msgs.push_back(ui_3d::RoomChatMessage{std::move(sender), ln.text, ln.notice() ? uint8_t{255} : ln.seat, ln.notice()});
+        }
+        map_select_3d_.set_network_chat(std::move(msgs));
+    }
 }
 
 // ---- the setup screen of a room: the chat input (T or a click on the status line), see room_chat.hpp ------------------------------------------------------------

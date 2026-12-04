@@ -1,0 +1,752 @@
+// Unit & live SDL2 OpenGL 3.3 Core verification for 3D-first instant startup, the branded "ANTS" Start Menu,
+// 3-column dark-glass Map Selection + Room Chat, smooth cubic-eased transitions, and the ~1.1 s opening zoom-in
+// camera fly-in (including immediate click/wheel/key interruption and 0-regression 2D headless paths).
+
+#include "ants_app/application.hpp"
+#include "ants_app/gl_api.hpp"
+#include "ants_app/hud.hpp"
+#include "ants_app/map_select_3d.hpp"
+#include "ants_app/png_decode.hpp"
+#include "ants_app/render3d/model_pack.hpp"
+#include "ants_app/renderer.hpp"
+#include "ants_app/start_menu_3d.hpp"
+#include "ants_app/ui_transition.hpp"
+#include "ants_assets/asset_archive.hpp"
+#include "ants_assets/lvl_parser.hpp"
+#include "ants_sim/sim_engine.hpp"
+#include "ants_test_paths.hpp"
+#include "test_assert.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace {
+
+int g_test_count = 0;
+int g_test_failures = 0;
+int g_assert_count = 0;
+
+template <typename Fn>
+void run_test_case(const char* name, Fn&& fn) {
+    ++g_test_count;
+    const int before = g_test_failures;
+    std::cout << "  [RUN ] " << name << " ... " << std::flush;
+    fn();
+    if (g_test_failures == before) {
+        std::cout << "PASS\n";
+    }
+}
+
+bool is_dummy_driver_env() {
+    const char* drv = std::getenv("SDL_VIDEODRIVER");
+    return drv != nullptr && std::strcmp(drv, "dummy") == 0;
+}
+
+uint32_t g_fake_clock_ms = 2000u;
+uint32_t fake_clock_ms() { return g_fake_clock_ms; }
+
+ants::app::ApplicationConfig parse_cli(std::vector<std::string> args) {
+    std::vector<std::string> full = {"ants"};
+    full.insert(full.end(), args.begin(), args.end());
+    std::vector<char*> ptrs;
+    for (std::string& s : full) ptrs.push_back(s.data());
+    ptrs.push_back(nullptr);
+    return ants::app::Application::parse_arguments(static_cast<int>(full.size()), ptrs.data());
+}
+
+bool load_file_bytes(const std::string& path, std::vector<uint8_t>& out) {
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (!in) return false;
+    const std::streamsize sz = in.tellg();
+    if (sz <= 0) return false;
+    in.seekg(0, std::ios::beg);
+    out.resize(static_cast<size_t>(sz));
+    return static_cast<bool>(in.read(reinterpret_cast<char*>(out.data()), sz));
+}
+
+/// Writes a minimal valid version-9 Extended LVL header (512x512) for catalog discovery testing.
+bool write_synthetic_extended_lvl(const std::string& path, uint32_t cols, uint32_t rows, const std::string& desc) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    auto put_u16 = [&](uint16_t v) {
+        uint8_t b[2] = {static_cast<uint8_t>(v & 0xFFu), static_cast<uint8_t>((v >> 8) & 0xFFu)};
+        out.write(reinterpret_cast<const char*>(b), 2);
+    };
+    auto put_u32 = [&](uint32_t v) {
+        uint8_t b[4] = {static_cast<uint8_t>(v & 0xFFu), static_cast<uint8_t>((v >> 8) & 0xFFu),
+                        static_cast<uint8_t>((v >> 16) & 0xFFu), static_cast<uint8_t>((v >> 24) & 0xFFu)};
+        out.write(reinterpret_cast<const char*>(b), 4);
+    };
+    put_u32(ants::assets::LVL_EXTENDED_VERSION);  // version 9
+    put_u32(ants::assets::LVL_GAME_MODE_STANDARD);
+    put_u16(15u);                                 // default_minutes
+    put_u32(0u);                                  // format_flags
+    put_u16(ants::assets::LVL_RULES_EXTENDED);    // rules
+    put_u16(static_cast<uint16_t>(desc.size()));
+    out.write(desc.data(), static_cast<std::streamsize>(desc.size()));
+    put_u16(0u);                                  // tile_type_count = 0 -> 1 dictionary entry
+    char entry[11] = "grass";
+    out.write(entry, 11);
+    put_u32(rows);
+    put_u32(cols);
+    return static_cast<bool>(out);
+}
+
+/// Recording IRenderer for inspecting drawn texts, PNG draws, and rects without needing a window.
+class RecordingRenderer final : public ants::app::IRenderer {
+public:
+    struct PngCall {
+        std::string path;
+        int32_t dx{0}, dy{0}, dw{0}, dh{0};
+        int32_t sx{0}, sy{0}, sw{0}, sh{0};
+    };
+
+    std::vector<std::string> texts;
+    std::vector<PngCall> pngs;
+    int rect_fills{0};
+    int last_origin_x{0};
+    int last_alpha{255};
+
+    void draw_sprite(uint32_t, int32_t, int32_t, bool) override {}
+    void draw_named_sprite(const std::string&, int32_t, int32_t, bool) override {}
+    void set_origin(int32_t x, int32_t) override { last_origin_x = x; }
+    void set_alpha_scale(int32_t a) override { last_alpha = a; }
+    void fill_rect(int32_t, int32_t, int32_t, int32_t, ants::assets::ColorRGBA) override { ++rect_fills; }
+    void draw_rect(int32_t, int32_t, int32_t, int32_t, ants::assets::ColorRGBA) override {}
+    void draw_text(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA) override { texts.push_back(text); }
+    void draw_text(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA, ants::app::FontSize) override {
+        texts.push_back(text);
+    }
+    void draw_text_squeezed(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA, ants::app::FontSize, int32_t) override {
+        texts.push_back(text);
+    }
+    void set_hud_team(uint8_t) override {}
+    bool query_png_size(const std::string& path, int32_t& out_w, int32_t& out_h) override {
+        if (path.find("hero_backdrop.png") != std::string::npos) {
+            out_w = 1280; out_h = 720; return true;
+        }
+        if (path.find("ants_logo.png") != std::string::npos) {
+            out_w = 720; out_h = 332; return true;
+        }
+        return false;
+    }
+    bool draw_png_file(const std::string& path, int32_t dx, int32_t dy, int32_t dw, int32_t dh,
+                       int32_t sx, int32_t sy, int32_t sw, int32_t sh) override {
+        pngs.push_back(PngCall{path, dx, dy, dw, dh, sx, sy, sw, sh});
+        return true;
+    }
+
+    bool has_text(const std::string& exact) const {
+        for (const auto& t : texts) if (t == exact) return true;
+        return false;
+    }
+    bool has_text_substr(const std::string& needle) const {
+        for (const auto& t : texts) if (t.find(needle) != std::string::npos) return true;
+        return false;
+    }
+    void clear() {
+        texts.clear();
+        pngs.clear();
+        rect_fills = 0;
+    }
+};
+
+}  // namespace
+
+int main(int argc, char* argv[]) {
+    bool require_gl = false;
+    std::string dump_dir;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--require-gl") == 0) {
+            require_gl = true;
+        } else if (std::strcmp(argv[i], "--dump-dir") == 0 && i + 1 < argc) {
+            dump_dir = argv[++i];
+        }
+    }
+
+    std::cout << "=== test_ui_screens_3d ===\n";
+
+    // ------------------------------------------------------------------
+    // 1. 3D-first CLI defaults vs --headless and explicit --view 2d
+    // ------------------------------------------------------------------
+    TEST_CASE("Plain desktop CLI defaults to 3D mode + Start Menu while --headless and --view 2d stay 2D") {
+        const auto plain = parse_cli({});
+#if !defined(__EMSCRIPTEN__)
+        ASSERT_EQ(plain.view_mode, ants::app::ApplicationConfig::ViewMode::View3D);
+        ASSERT_TRUE(plain.gl_backend);
+        ASSERT_TRUE(plain.start_menu);
+        ASSERT_FALSE(plain.headless);
+#endif
+        const auto hl = parse_cli({"--headless"});
+        ASSERT_EQ(hl.view_mode, ants::app::ApplicationConfig::ViewMode::View2D);
+        ASSERT_FALSE(hl.gl_backend);
+        ASSERT_TRUE(hl.headless);
+
+        const auto v2 = parse_cli({"--view", "2d"});
+        ASSERT_EQ(v2.view_mode, ants::app::ApplicationConfig::ViewMode::View2D);
+        ASSERT_TRUE(v2.view_mode_given);
+        ASSERT_FALSE(v2.gl_backend);
+
+        // Manually constructed ApplicationConfig keeps 2D defaults for zero regression in existing 2D tests.
+        const ants::app::ApplicationConfig manual{};
+        ASSERT_EQ(manual.view_mode, ants::app::ApplicationConfig::ViewMode::View2D);
+        ASSERT_FALSE(manual.gl_backend);
+    } TEST_END();
+
+    // ------------------------------------------------------------------
+    // 2. UI Art Assets (assets/ui_3d/hero_backdrop.png & ants_logo.png)
+    // ------------------------------------------------------------------
+    TEST_CASE("UI art PNG assets decode cleanly via decode_png_rgba with transparent logo border and aspect-fill math") {
+        std::vector<uint8_t> bg_bytes;
+        ASSERT_TRUE(load_file_bytes("assets/ui_3d/hero_backdrop.png", bg_bytes));
+        ants::app::DecodedImage bg_img;
+        ASSERT_TRUE(ants::app::decode_png_rgba(bg_bytes.data(), bg_bytes.size(), bg_img));
+        ASSERT_EQ(bg_img.width, 1280);
+        ASSERT_EQ(bg_img.height, 720);
+
+        std::vector<uint8_t> logo_bytes;
+        ASSERT_TRUE(load_file_bytes("assets/ui_3d/ants_logo.png", logo_bytes));
+        ants::app::DecodedImage logo_img;
+        ASSERT_TRUE(ants::app::decode_png_rgba(logo_bytes.data(), logo_bytes.size(), logo_img));
+        ASSERT_GT(logo_img.width, 400);
+        ASSERT_GT(logo_img.height, 150);
+        // Corner pixel of transparent emblem must be fully transparent (alpha == 0).
+        ASSERT_EQ(logo_img.rgba[3], uint8_t{0});
+        // Center region must contain opaque sculpted logo pixels.
+        size_t opaque = 0;
+        for (size_t i = 3; i < logo_img.rgba.size(); i += 4) {
+            if (logo_img.rgba[i] > 240u) ++opaque;
+        }
+        ASSERT_GT(opaque, 40000u);
+
+        // Aspect-fill cover crop preserves exact aspect across 16:9, 4:3, and 21:9.
+        int32_t sx = 0, sy = 0, sw = 0, sh = 0;
+        ants::app::ui_3d::compute_cover_crop(1280, 720, 960, 540, sx, sy, sw, sh);
+        ASSERT_EQ(sw, 1280);
+        ASSERT_EQ(sh, 720);
+        ants::app::ui_3d::compute_cover_crop(1280, 720, 640, 480, sx, sy, sw, sh);
+        ASSERT_EQ(sh, 720);
+        ASSERT_EQ(sw, 960);
+        ASSERT_EQ(sx, 160);
+        ants::app::ui_3d::compute_cover_crop(1280, 720, 1260, 540, sx, sy, sw, sh);
+        ASSERT_EQ(sw, 1280);
+        ASSERT_LT(sh, 720);
+        ASSERT_GT(sy, 0);
+    } TEST_END();
+
+    // ------------------------------------------------------------------
+    // 3. Branded 3D Start Menu (actions, Rejoin, hover glow, NO "3D Remake")
+    // ------------------------------------------------------------------
+    TEST_CASE("StartMenu3D draws clean ANTS logo, dark-glass button stack, optional Rejoin, and sub-panels") {
+        ants::app::StartMenu base;
+        base.set_wide_layout(true);
+        ants::app::ui_3d::StartMenu3D ui;
+        ui.set_version_text("0.0.104");
+        ui.enter(base, true);
+        ASSERT_TRUE(ui.transition().active());
+
+        // Advance past ~280 ms transition + settle timer
+        for (int i = 0; i < 24; ++i) {
+            ui.update(0.020f, base);
+            base.update(0.020f);
+        }
+        ASSERT_FALSE(ui.transition().active());
+
+        RecordingRenderer rec;
+        ui.render(rec, 960, 540, base);
+        ASSERT_TRUE(rec.has_text("Single Player"));
+        ASSERT_TRUE(rec.has_text("Host Online"));
+        ASSERT_TRUE(rec.has_text("Join with Code"));
+        ASSERT_TRUE(rec.has_text("Options"));
+        ASSERT_TRUE(rec.has_text("Quit"));
+        ASSERT_FALSE(rec.has_text_substr("3D Remake"));
+        ASSERT_FALSE(rec.has_text_substr("2D Classic"));
+        ASSERT_GE(rec.pngs.size(), size_t{2});
+        ASSERT_TRUE(rec.pngs[0].path.find("hero_backdrop.png") != std::string::npos);
+        ASSERT_TRUE(rec.pngs[1].path.find("ants_logo.png") != std::string::npos);
+
+        // Hover and click Single Player -> EnterSingleMapSelect
+        ants::app::LayoutRect logo{}, notice{}, ver{};
+        std::vector<ants::app::ui_3d::MainButtonLayout> buttons;
+        ui.compute_main_layout(960, 540, base, logo, buttons, notice, ver);
+        ASSERT_EQ(buttons.size(), size_t{5});
+        ASSERT_TRUE(buttons[0].primary);
+        const auto sp_r = buttons[0].rect;
+        ui.on_mouse_move(sp_r.x + 12, sp_r.y + 12, 960, 540, base);
+        ui.update(0.15f, base);
+        ASSERT_GT(ui.hover_glow(ants::app::ui_3d::MainButtonId::SinglePlayer), 0.5f);
+        ASSERT_TRUE(ui.on_mouse_down(sp_r.x + 12, sp_r.y + 12, SDL_BUTTON_LEFT, 960, 540, base));
+        const auto sp_act = ui.on_mouse_up(sp_r.x + 12, sp_r.y + 12, SDL_BUTTON_LEFT, 960, 540, base);
+        ASSERT_EQ(sp_act, ants::app::ui_3d::StartMenuAction::EnterSingleMapSelect);
+
+        // Click Options -> OpenOptions
+        const auto opt_r = buttons[3].rect;
+        ASSERT_TRUE(ui.on_mouse_down(opt_r.x + 12, opt_r.y + 12, SDL_BUTTON_LEFT, 960, 540, base));
+        ASSERT_EQ(ui.on_mouse_up(opt_r.x + 12, opt_r.y + 12, SDL_BUTTON_LEFT, 960, 540, base),
+                  ants::app::ui_3d::StartMenuAction::OpenOptions);
+
+        // Click Host Online -> opens StartMenu Host sub-panel and triggers smooth transition!
+        const auto host_r = buttons[1].rect;
+        ASSERT_TRUE(ui.on_mouse_down(host_r.x + 12, host_r.y + 12, SDL_BUTTON_LEFT, 960, 540, base));
+        ui.on_mouse_up(host_r.x + 12, host_r.y + 12, SDL_BUTTON_LEFT, 960, 540, base);
+        ASSERT_EQ(base.panel(), ants::app::MenuPanel::Host);
+        ui.update(0.016f, base);
+        ASSERT_TRUE(ui.transition().active());
+
+        // Esc returns from Host sub-panel to Main
+        ui.on_key(SDLK_ESCAPE, 0, false, base);
+        ASSERT_EQ(base.panel(), ants::app::MenuPanel::Main);
+
+        // Optional Rejoin button appears when RejoinOffer is present
+        base.set_rejoin(ants::app::RejoinOffer{"k7m2xq", 0, ants::app::ServerAddress{}});
+        ui.compute_main_layout(960, 540, base, logo, buttons, notice, ver);
+        ASSERT_EQ(buttons.size(), size_t{6});
+        ASSERT_EQ(buttons[0].id, ants::app::ui_3d::MainButtonId::Rejoin);
+        ASSERT_TRUE(buttons[0].label.find("k7m 2xq") != std::string::npos);
+    } TEST_END();
+
+    // ------------------------------------------------------------------
+    // 4. 3-Column Dark-Glass Map Selection + Room Chat + NO 2D Classic toggle
+    // ------------------------------------------------------------------
+    TEST_CASE("MapSelect3D supports Original/Community/Extended tabs, live search, Room Chat, bots, and ZERO 2D Classic toggle") {
+        ants::assets::AssetArchive arc;
+        ASSERT_TRUE(arc.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd"));
+
+        // Create a temporary Extended-Maps dir with a synthetic 512x512 version-9 Extended map
+        const std::filesystem::path tmp_ext = std::filesystem::temp_directory_path() / "ants_test_ext_maps";
+        std::error_code ec;
+        std::filesystem::remove_all(tmp_ext, ec);
+        std::filesystem::create_directories(tmp_ext, ec);
+        const std::string ext_file = (tmp_ext / "MEGA_COLONY.LVL").string();
+        ASSERT_TRUE(write_synthetic_extended_lvl(ext_file, 512u, 512u, "Extended 512x512 test arena"));
+
+        ants::app::ui_3d::MapSelect3D ms;
+        ms.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps", "", "Community-Maps", tmp_ext.string());
+        ms.enter(false);
+
+        // All 6 Original maps, 534 Community maps, and our synthetic 512x512 Extended map are discovered!
+        ASSERT_EQ(ms.entries_for(ants::app::ui_3d::MapCategory::Original).size(), size_t{6});
+        ASSERT_GE(ms.entries_for(ants::app::ui_3d::MapCategory::Community).size(), size_t{500});
+        ASSERT_GE(ms.entries_for(ants::app::ui_3d::MapCategory::Extended).size(), size_t{1});
+        ASSERT_TRUE(ms.selected_map_filename() == "TREASURE.LVL");
+
+        // Tab switching & Extended size badge check
+        const auto lay = ants::app::ui_3d::MapSelect3DLayout::compute(960, 540);
+        ms.on_mouse_down(lay.tab_rects[2].x + 10, lay.tab_rects[2].y + 8, SDL_BUTTON_LEFT, 960, 540);
+        ms.on_mouse_up(lay.tab_rects[2].x + 10, lay.tab_rects[2].y + 8, SDL_BUTTON_LEFT, 960, 540);
+        ASSERT_EQ(ms.active_category(), ants::app::ui_3d::MapCategory::Extended);
+        ASSERT_GE(ms.filtered_count(), size_t{1});
+        ASSERT_TRUE(ms.select_by_filename("MEGA_COLONY.LVL"));
+        ASSERT_EQ(ms.active_category(), ants::app::ui_3d::MapCategory::Extended);
+        ASSERT_EQ(ms.selected_entry()->width, 512u);
+        ASSERT_EQ(ms.selected_entry()->height, 512u);
+
+        // Community tab + live search filter
+        ms.on_mouse_down(lay.tab_rects[1].x + 10, lay.tab_rects[1].y + 8, SDL_BUTTON_LEFT, 960, 540);
+        ms.on_mouse_up(lay.tab_rects[1].x + 10, lay.tab_rects[1].y + 8, SDL_BUTTON_LEFT, 960, 540);
+        ASSERT_EQ(ms.active_category(), ants::app::ui_3d::MapCategory::Community);
+        const size_t total_comm = ms.filtered_count();
+        ms.on_mouse_down(lay.search_box.x + 10, lay.search_box.y + 10, SDL_BUTTON_LEFT, 960, 540);
+        ASSERT_TRUE(ms.is_search_focused());
+        ms.on_text("Treasure");
+        ASSERT_GT(ms.filtered_count(), size_t{0});
+        ASSERT_LT(ms.filtered_count(), total_comm);
+        ms.on_key(SDLK_ESCAPE, 0, false);  // clears search query
+        ASSERT_EQ(ms.filtered_count(), total_comm);
+
+        // Back to Original tab (TREASURE.LVL)
+        ms.on_mouse_down(lay.tab_rects[0].x + 10, lay.tab_rects[0].y + 8, SDL_BUTTON_LEFT, 960, 540);
+        ms.on_mouse_up(lay.tab_rects[0].x + 10, lay.tab_rects[0].y + 8, SDL_BUTTON_LEFT, 960, 540);
+        ASSERT_TRUE(ms.select_by_filename("TREASURE.LVL"));
+
+        // Dedicated ROOM CHAT card: click input, type message, click Send -> emits SendChat!
+        ms.on_mouse_down(lay.chat_input.x + 12, lay.chat_input.y + 10, SDL_BUTTON_LEFT, 960, 540);
+        ASSERT_TRUE(ms.is_chat_focused());
+        ms.on_text("Ready for TREASURE!");
+        ASSERT_EQ(ms.chat_input_text(), std::string("Ready for TREASURE!"));
+        ms.on_mouse_down(lay.chat_send.x + 10, lay.chat_send.y + 10, SDL_BUTTON_LEFT, 960, 540);
+        const auto chat_act = ms.on_mouse_up(lay.chat_send.x + 10, lay.chat_send.y + 10, SDL_BUTTON_LEFT, 960, 540);
+        ASSERT_EQ(chat_act.kind, ants::app::ui_3d::MapSelect3DActionKind::SendChat);
+        ASSERT_EQ(chat_act.text, std::string("Ready for TREASURE!"));
+        ms.append_local_chat("Player", chat_act.text, 0, false);
+
+        // PLAYERS & BOTS: clicking seat 2 cycles Off -> Easy -> Medium -> Hard -> Off
+        ms.set_seat_choices({ants::app::SeatChoice::Empty, ants::app::SeatChoice::Medium,
+                             ants::app::SeatChoice::Empty, ants::app::SeatChoice::Empty});
+        for (int expected = 1; expected <= 4; ++expected) {
+            ms.on_mouse_down(lay.seat_rows[2].x + 12, lay.seat_rows[2].y + 10, SDL_BUTTON_LEFT, 960, 540);
+            const auto sa = ms.on_mouse_up(lay.seat_rows[2].x + 12, lay.seat_rows[2].y + 10, SDL_BUTTON_LEFT, 960, 540);
+            ASSERT_EQ(sa.kind, ants::app::ui_3d::MapSelect3DActionKind::SeatBotChanged);
+            ASSERT_EQ(sa.seat, uint8_t{2});
+            ASSERT_EQ(sa.value, static_cast<uint8_t>(expected % 4));
+        }
+
+        // RULES: Mode (Highest Score | 187 Kills) and Fog of War (On | Off)
+        ms.on_mouse_down(lay.btn_mode_187.x + 10, lay.btn_mode_187.y + 10, SDL_BUTTON_LEFT, 960, 540);
+        const auto m_act = ms.on_mouse_up(lay.btn_mode_187.x + 10, lay.btn_mode_187.y + 10, SDL_BUTTON_LEFT, 960, 540);
+        ASSERT_EQ(m_act.kind, ants::app::ui_3d::MapSelect3DActionKind::ModeChanged);
+        ASSERT_EQ(m_act.value, uint8_t{1});
+
+        ms.on_mouse_down(lay.btn_fog_on.x + 10, lay.btn_fog_on.y + 10, SDL_BUTTON_LEFT, 960, 540);
+        const auto f_act = ms.on_mouse_up(lay.btn_fog_on.x + 10, lay.btn_fog_on.y + 10, SDL_BUTTON_LEFT, 960, 540);
+        ASSERT_EQ(f_act.kind, ants::app::ui_3d::MapSelect3DActionKind::FogChanged);
+        ASSERT_TRUE(f_act.flag);
+
+        // Render and assert exact owner-approved labels & STRICT absence of "2D Classic" / "Graphics" / "3D Remake"
+        RecordingRenderer rec;
+        ms.render(rec, arc, 960, 540);
+        ASSERT_TRUE(rec.has_text("MATCH SETUP"));
+        ASSERT_TRUE(rec.has_text("ROOM CHAT"));
+        ASSERT_TRUE(rec.has_text("PLAYERS & BOTS"));
+        ASSERT_TRUE(rec.has_text("RULES"));
+        ASSERT_TRUE(rec.has_text("Mode"));
+        ASSERT_TRUE(rec.has_text("Time Limit"));
+        ASSERT_TRUE(rec.has_text("Fog of War"));
+        ASSERT_TRUE(rec.has_text("START MATCH"));
+        ASSERT_TRUE(rec.has_text_substr("Ready for TREASURE!"));
+        ASSERT_FALSE(rec.has_text_substr("2D Classic"));
+        ASSERT_FALSE(rec.has_text_substr("Graphics"));
+        ASSERT_FALSE(rec.has_text_substr("3D Remake"));
+
+        std::filesystem::remove_all(tmp_ext, ec);
+    } TEST_END();
+
+    // ------------------------------------------------------------------
+    // 5. Smooth Transitions & ~1.1 s Opening Camera Fly-In + Interruption
+    // ------------------------------------------------------------------
+    TEST_CASE("ScreenTransition, 1.1s OpeningFlyIn, click/scroll interruption, bypass mode, and ScorecardVignette") {
+        ants::app::ui_3d::ScreenTransition tr;
+        tr.trigger(1.0f);
+        ASSERT_TRUE(tr.active());
+        ASSERT_EQ(tr.alpha_u8(), 0);
+        ASSERT_EQ(tr.slide_offset_px(), 18);
+        tr.update(0.140f);
+        ASSERT_TRUE(tr.active());
+        ASSERT_GT(tr.alpha_u8(), 180);  // cubic ease-out > 0.875 at t=0.5
+        ASSERT_LT(tr.slide_offset_px(), 5);
+        tr.update(0.200f);
+        ASSERT_FALSE(tr.active());
+        ASSERT_EQ(tr.alpha_u8(), 255);
+        ASSERT_EQ(tr.slide_offset_px(), 0);
+
+        // Opening 1.1s zoom-in camera fly-in on 64x64 TREASURE (2048x2048 px)
+        ants::app::ui_3d::OpeningFlyIn fly;
+        const ants::app::LayoutRect view{0, 0, 960, 540};
+        fly.begin(1.0f, 1088.0, 0.0, 1744.0, 272.0, view, 64u, 64u, 4096, true, false);
+        ASSERT_TRUE(fly.active());
+        ASSERT_NEAR(fly.start_zoom(), 0.52f, 0.05f);
+        ASSERT_NEAR(fly.hud_slide_progress(), 0.0f, 0.01f);
+
+        double ox = 0.0, oy = 0.0;
+        float z = 0.0f;
+        fly.evaluate(ox, oy, z);
+        ASSERT_LT(z, 0.60f);
+
+        for (int i = 0; i < 6; ++i) fly.update(0.10f, ox, oy, z);  // 600 ms in realistic frame steps
+        ASSERT_TRUE(fly.active());
+        ASSERT_GT(z, 0.80f);
+        ASSERT_LT(z, 1.0f);
+        ASSERT_GT(fly.hud_slide_progress(), 0.5f);
+
+        // Immediate interruption snaps bit-for-bit to live target camera & HUD=1.0
+        ASSERT_TRUE(fly.interrupt(ox, oy, z));
+        ASSERT_FALSE(fly.active());
+        ASSERT_TRUE(fly.was_interrupted());
+        ASSERT_NEAR(z, 1.0f, 1e-5f);
+        ASSERT_NEAR(ox, 1088.0, 1e-5);
+        ASSERT_NEAR(oy, 0.0, 1e-5);
+        ASSERT_NEAR(fly.hud_slide_progress(), 1.0f, 1e-5f);
+
+        // Natural completion lands bit-for-bit on target
+        fly.begin(1.0f, 1088.0, 0.0, 1744.0, 272.0, view, 64u, 64u, 4096, true, false);
+        for (int i = 0; i < 12; ++i) fly.update(0.10f, ox, oy, z);
+        ASSERT_FALSE(fly.active());
+        ASSERT_FALSE(fly.was_interrupted());
+        ASSERT_NEAR(z, 1.0f, 1e-5f);
+        ASSERT_NEAR(ox, 1088.0, 1e-5);
+
+        // Bypass mode (headless / parity tests) never activates fly-in
+        fly.begin(1.0f, 1088.0, 0.0, 1744.0, 272.0, view, 64u, 64u, 4096, true, true);
+        ASSERT_FALSE(fly.active());
+        ASSERT_NEAR(fly.hud_slide_progress(), 1.0f, 1e-5f);
+
+        // Post-match ScorecardVignette smoothly zooms out and fades dark vignette
+        ants::app::ui_3d::ScorecardVignette vig;
+        vig.begin(1.0f, 0.5f, false);
+        ASSERT_TRUE(vig.active());
+        ASSERT_EQ(vig.vignette_alpha(), uint8_t{0});
+        vig.update(0.50f);
+        ASSERT_LT(vig.current_zoom(), 0.90f);
+        ASSERT_GT(vig.vignette_alpha(), uint8_t{160});
+    } TEST_END();
+
+    // ------------------------------------------------------------------
+    // 6. Zero-regression 2D headless path
+    // ------------------------------------------------------------------
+    TEST_CASE("Headless 2D Application keeps Sdl2dBackend and classic StartMenu untouched") {
+        ants::app::ApplicationConfig cfg;
+        cfg.headless = true;
+        cfg.start_menu = true;
+        cfg.start_in_map_select = true;
+        cfg.aspect = ants::app::Aspect::Wide16x9;
+        cfg.aspect_given = true;
+        cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+        cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
+        ants::app::Application app;
+        ASSERT_TRUE(app.init(cfg));
+        ASSERT_EQ(app.renderer().backend_kind(), ants::app::BackendKind::Sdl2d);
+        ASSERT_FALSE(app.use_ui_3d());
+        ASSERT_EQ(app.state(), ants::app::AppState::StartMenu);
+        app.shutdown();
+    } TEST_END();
+
+    // ------------------------------------------------------------------
+    // 7. Live SDL2 OpenGL 3.3 Core integration, instant 3D startup & 3 captures
+    // ------------------------------------------------------------------
+    if (!require_gl && is_dummy_driver_env()) {
+        std::cout << "  [SKIP] live OpenGL 3D UI screens & fly-in tests skipped under SDL_VIDEODRIVER=dummy\n";
+        std::cout << "test_ui_screens_3d: " << g_test_count << " tests, " << g_assert_count
+                  << " assertions, " << g_test_failures << " failures\n";
+        return g_test_failures == 0 ? 0 : 1;
+    }
+
+    const std::string models_dir = ants::app::render3d::discover_models_3d_dir({}, {});
+    if (models_dir.empty()) {
+        if (require_gl) {
+            std::cerr << "FAIL: --require-gl set but assets/models_3d/ was not found\n";
+            return 1;
+        }
+        std::cout << "  [SKIP] assets/models_3d/ not present; skipping live OpenGL 3D UI screens test\n";
+        return g_test_failures == 0 ? 0 : 1;
+    }
+
+    TEST_CASE("Live SDL2 OpenGL 3.3 Core renders StartMenu3D, MapSelect3D + Room Chat, and 1.1s Opening Fly-In") {
+        ants::assets::AssetArchive archive;
+        ASSERT_TRUE(archive.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd"));
+        ants::assets::LevelData treasure;
+        ASSERT_TRUE(treasure.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL"));
+
+        ASSERT_EQ(SDL_Init(SDL_INIT_VIDEO), 0);
+        ants::app::Gl2dBackend::configure_gl_attributes();
+        SDL_Window* win = SDL_CreateWindow("ants_ui_screens_3d_test",
+                                           SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
+                                           1280, 720,
+                                           SDL_WINDOW_HIDDEN | SDL_WINDOW_OPENGL);
+        ASSERT_TRUE(win != nullptr);
+        if (win == nullptr) {
+            SDL_Quit();
+            return;
+        }
+
+        ants::app::Renderer renderer;
+        ASSERT_TRUE(renderer.init(win, archive, ants::app::BackendKind::Gl2d));
+        SDL_GL_SetSwapInterval(0);
+        renderer.set_canvas_size(960, 540);
+        renderer.set_layout(ants::app::ScreenLayout::full_bleed_size(960, 540));
+        renderer.set_level(treasure);
+
+        std::string err_3d;
+        ASSERT_TRUE(renderer.enable_view_3d(models_dir, &err_3d));
+        ASSERT_TRUE(renderer.is_view_3d_active());
+
+        while (ants::gl::get_error() != ants::gl::kNoError) {}
+
+        auto verify_non_blank_gl_frame = [&](const char* label) {
+            int32_t ow = 0, oh = 0;
+            renderer.get_output_size(ow, oh);
+            ASSERT_GT(ow, 0);
+            ASSERT_GT(oh, 0);
+            std::vector<uint8_t> px(static_cast<size_t>(ow) * static_cast<size_t>(oh) * 4u, 0u);
+            ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, px.data(), ow * 4));
+            std::set<uint32_t> palette;
+            size_t lit = 0u;
+            for (int32_t y = 0; y < oh; y += 6) {
+                for (int32_t x = 0; x < ow; x += 6) {
+                    const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(ow) + static_cast<size_t>(x)) * 4u;
+                    if (px[i] > 18u || px[i + 1] > 18u || px[i + 2] > 18u) ++lit;
+                    palette.insert((static_cast<uint32_t>(px[i] >> 3) << 10) |
+                                   (static_cast<uint32_t>(px[i + 1] >> 3) << 5) |
+                                   static_cast<uint32_t>(px[i + 2] >> 3));
+                }
+            }
+            if (lit < 500u || palette.size() < 40u) {
+                std::cerr << "\n    " << label << " frame looks blank (lit=" << lit << ", colors=" << palette.size() << ")\n";
+            }
+            ASSERT_GT(lit, 500u);
+            ASSERT_GT(palette.size(), 40u);
+        };
+
+        // Screenshot 1: Live C++ ANTS Start Menu in SDL2 OpenGL
+        {
+            ants::app::StartMenu sm;
+            sm.set_wide_layout(true);
+            ants::app::ui_3d::StartMenu3D sm3d;
+            sm3d.set_version_text("0.0.104");
+            sm3d.enter(sm, false);
+            sm3d.update(0.25f, sm);
+
+            renderer.begin_frame();
+            sm3d.render(renderer, 960, 540, sm);
+            // Draw bottom-right version readout just as Application::render_frame() does
+            const std::string ver = "0.0.104";
+            const int32_t vw = renderer.get_text_width(ver, ants::app::FontSize::Px12);
+            renderer.draw_text(ver, 960 - 8 - vw, 540 - 12, {180, 190, 200, 220}, ants::app::FontSize::Px12);
+            verify_non_blank_gl_frame("StartMenu3D");
+            if (!dump_dir.empty()) {
+                renderer.request_screenshot(dump_dir + "/ui_3d_start_menu.png");
+            }
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+        }
+
+        // Screenshot 2: Live C++ Map Selection with Room Chat in SDL2 OpenGL
+        {
+            ants::app::ui_3d::MapSelect3D ms3d;
+            ms3d.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps", "", "Community-Maps");
+            ms3d.set_player_name("Commander");
+            ms3d.set_seat_choices({ants::app::SeatChoice::Empty, ants::app::SeatChoice::Medium,
+                                   ants::app::SeatChoice::Hard, ants::app::SeatChoice::Empty});
+            ms3d.append_local_chat("Commander", "Picking TREASURE for a 3-way colony clash!", 0, false);
+            ms3d.append_local_chat("Red Bot", "Ready to defend the eastern ridge.", 1, false);
+            ms3d.enter(false);
+            ms3d.update(0.15f);
+
+            renderer.begin_frame();
+            ms3d.render(renderer, archive, 960, 540);
+            verify_non_blank_gl_frame("MapSelect3D");
+            if (!dump_dir.empty()) {
+                renderer.request_screenshot(dump_dir + "/ui_3d_map_select.png");
+            }
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+        }
+
+        // Screenshot 3: Opening 1.1s Camera Fly-In on TREASURE (mid-zoom aerial dive + HUD sliding into corners)
+        {
+            ants::sim::SimulationEngine sim;
+            sim.init(treasure, 1337u);
+            for (int t = 0; t < 10; ++t) sim.tick();
+            const auto& snap = sim.get_world_state();
+
+            const ants::app::ScreenLayout full = ants::app::ScreenLayout::full_bleed_size(960, 540);
+            renderer.set_layout(full);
+            renderer.set_level(treasure);
+
+            int32_t tx = 54, ty = 8;
+            if (const auto* base = sim.grid().find_anthill(0)) {
+                tx = base->x + 1;
+                ty = base->y + 1;
+            }
+            int32_t target_ox = 0, target_oy = 0;
+            ants::app::start_view_origin(tx, ty, static_cast<int32_t>(treasure.width()),
+                                         static_cast<int32_t>(treasure.height()), target_ox, target_oy, full, 1.0f);
+
+            ants::app::ui_3d::OpeningFlyIn fly;
+            fly.begin(1.0f, static_cast<double>(target_ox), static_cast<double>(target_oy),
+                      (static_cast<double>(tx) + 0.5) * 32.0, (static_cast<double>(ty) + 0.5) * 32.0,
+                      full.view(), treasure.width(), treasure.height(), renderer.max_world_extent(), true, false);
+            ASSERT_TRUE(fly.active());
+
+            double ox = 0.0, oy = 0.0;
+            float z = 1.0f;
+            fly.update(0.32f, ox, oy, z);  // mid-fly-in (~320 ms: zoomed-out swoop while HUD slides into edges)
+            ASSERT_TRUE(fly.active());
+            ASSERT_LT(z, 0.90f);
+
+            renderer.camera().zoom = z;
+            renderer.camera().set_origin(ox, oy, treasure.width(), treasure.height());
+
+            ants::app::HUD hud;
+            hud.set_ticks_function(&fake_clock_ms);
+            hud.set_text_metrics(&renderer);
+            hud.set_layout(full);
+            hud.set_modern_3d_hud(true);
+            hud.set_map_name("TREASURE.LVL");
+            hud.init(0);
+            hud.set_sim_query(&sim);
+            hud.set_hud_3d_entrance_progress(fly.hud_slide_progress());
+            hud.add_chat_entry("Colony", "Deploying to TREASURE...", false, 4);
+
+            renderer.pin_animation_clock(320u);
+            renderer.begin_frame();
+            renderer.render_world(snap, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+            hud.render(renderer, archive, snap, renderer.camera());
+            verify_non_blank_gl_frame("OpeningFlyIn");
+            if (!dump_dir.empty()) {
+                renderer.request_screenshot(dump_dir + "/ui_3d_opening_fly_in.png");
+            }
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+        }
+
+        renderer.shutdown();
+        SDL_DestroyWindow(win);
+        SDL_Quit();
+    } TEST_END();
+
+    // ------------------------------------------------------------------
+    // 8. Live Application instant 3D startup (skips Loading) + Fly-In interrupt
+    // ------------------------------------------------------------------
+    TEST_CASE("Live 3D Application skips Loading splash screen, enters StartMenu, transitions to Match, and interrupts fly-in") {
+        const std::filesystem::path tmp_ini = std::filesystem::temp_directory_path() / "ants_ui_screens_3d_test.ini";
+        std::error_code ec;
+        std::filesystem::remove(tmp_ini, ec);
+        ants::app::ApplicationConfig cfg;
+        cfg.headless = false;
+        cfg.gl_backend = true;
+        cfg.view_mode = ants::app::ApplicationConfig::ViewMode::View3D;
+        cfg.view_mode_given = true;
+        cfg.start_menu = true;
+        cfg.start_in_map_select = true;
+        cfg.skip_intro = false;  // MUST skip Loading automatically in 3D mode!
+        cfg.aspect = ants::app::Aspect::Wide16x9;
+        cfg.aspect_given = true;
+        cfg.zoom = 1.0f;
+        cfg.zoom_given = true;
+        cfg.settings_path = tmp_ini.string();
+        cfg.has_window_size = true;
+        cfg.window_w = 960;
+        cfg.window_h = 540;
+        cfg.lan_port = 0;
+        cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+        cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
+
+        ants::app::Application app;
+        ASSERT_TRUE(app.init(cfg));
+        ASSERT_TRUE(app.use_ui_3d());
+        ASSERT_EQ(app.state(), ants::app::AppState::StartMenu);  // Skipped AppState::Loading!
+
+        // Start a match directly -> 1.1s opening fly-in begins immediately
+        ASSERT_TRUE(app.start_game(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL"));
+        ASSERT_EQ(app.state(), ants::app::AppState::Playing);
+        ASSERT_TRUE(app.opening_fly_in().active());
+
+        // Step one frame, then push a mouse wheel event -> fly-in interrupts immediately!
+        app.run_frame_with_delta(0.050f);
+        ASSERT_TRUE(app.opening_fly_in().active());
+
+        SDL_Event wheel{};
+        wheel.type = SDL_MOUSEWHEEL;
+        wheel.wheel.y = 1;
+        SDL_PushEvent(&wheel);
+        app.run_frame_with_delta(0.016f);
+        ASSERT_FALSE(app.opening_fly_in().active());
+        ASSERT_TRUE(app.opening_fly_in().was_interrupted());
+
+        app.shutdown();
+        std::filesystem::remove(tmp_ini, ec);
+    } TEST_END();
+
+    std::cout << "test_ui_screens_3d: " << g_test_count << " tests, " << g_assert_count
+              << " assertions, " << g_test_failures << " failures\n";
+    return g_test_failures == 0 ? 0 : 1;
+}

@@ -172,6 +172,7 @@ public:
     const std::vector<MapSelectEntry>& get_maps() const noexcept { return maps_; }
 
     bool is_fog_of_war_enabled() const noexcept { return fog_of_war_; }
+    void set_fog_of_war(bool on) noexcept { fog_of_war_ = on; }
     const ScreenButton& up_button() const noexcept { return up_; }
     const ScreenButton& down_button() const noexcept { return down_; }
     const ScreenButton& start_button() const noexcept { return start_; }

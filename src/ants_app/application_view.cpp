@@ -137,7 +137,7 @@ void Application::handle_mouse_wheel(const SDL_MouseWheelEvent& wheel) {
 // The INPUT task of the original runs every 50 ms (Ants.exe 0x100ae26): the edge strips and the minimap drag move the view in whole pixel
 // steps at that rate (edge_scroll.hpp). Panning is strictly mouse-driven; keyboard keys do not scroll.
 void Application::handle_camera_panning(float dt) {
-    if (state_ == AppState::MapSelect || scorecard_.is_open()) return;
+    if (state_ == AppState::MapSelect || scorecard_.is_open() || opening_fly_in_.active()) return;
     input_accumulator_ += dt;
     while (input_accumulator_ >= 0.050f) {
         input_accumulator_ -= 0.050f;
@@ -185,6 +185,73 @@ void Application::show_start_view() {
     camera.x = 0.0f;
     camera.y = 0.0f;
     camera.set_origin(static_cast<double>(ox), static_cast<double>(oy), current_level_.width(), current_level_.height());
+}
+
+// Presentation-only ~1.1 s smooth zoom-in fly-in onto the local player's home anthill at interactive 3D match start.
+void Application::begin_opening_fly_in(bool bypass) {
+    if (!renderer_) {
+        opening_fly_in_.reset();
+        hud_.set_hud_3d_entrance_progress(1.0f);
+        return;
+    }
+    int32_t tx = static_cast<int32_t>(current_level_.width() / 2);
+    int32_t ty = static_cast<int32_t>(current_level_.height() / 2);
+    if (const auto* base = sim_.grid().find_anthill(local_player_id_)) {
+        tx = base->x + 1;
+        ty = base->y + 1;
+    } else if (!current_level_.anthill_spawns.empty()) {
+        tx = current_level_.anthill_spawns[0].x;
+        ty = current_level_.anthill_spawns[0].y;
+    }
+    ViewportCamera& cam = renderer_->camera();
+    const double target_ox = (cam.zoom == zoom::kNormal) ? static_cast<double>(cam.world_x) : static_cast<double>(cam.x);
+    const double target_oy = (cam.zoom == zoom::kNormal) ? static_cast<double>(cam.world_y) : static_cast<double>(cam.y);
+    const double focus_wx = (static_cast<double>(tx) + 0.5) * static_cast<double>(TILE_SIZE);
+    const double focus_wy = (static_cast<double>(ty) + 0.5) * static_cast<double>(TILE_SIZE);
+
+    opening_fly_in_.begin(cam.zoom, target_ox, target_oy, focus_wx, focus_wy,
+                          layout_.view(), current_level_.width(), current_level_.height(),
+                          renderer_->max_world_extent(), cam.centre_small_maps, bypass);
+    if (opening_fly_in_.active()) {
+        double ox = target_ox;
+        double oy = target_oy;
+        float z = cam.zoom;
+        opening_fly_in_.evaluate(ox, oy, z);
+        cam.zoom = z;
+        cam.set_origin(ox, oy, current_level_.width(), current_level_.height());
+        hud_.set_hud_3d_entrance_progress(opening_fly_in_.hud_slide_progress());
+    } else {
+        hud_.set_hud_3d_entrance_progress(1.0f);
+    }
+}
+
+void Application::update_opening_fly_in(float dt) {
+    if (!opening_fly_in_.active() || !renderer_ || state_ != AppState::Playing || scorecard_.is_open()) {
+        if (!opening_fly_in_.active()) hud_.set_hud_3d_entrance_progress(1.0f);
+        return;
+    }
+    double ox = 0.0;
+    double oy = 0.0;
+    float z = zoom::kNormal;
+    if (opening_fly_in_.update(dt, ox, oy, z)) {
+        ViewportCamera& cam = renderer_->camera();
+        cam.zoom = z;
+        cam.set_origin(ox, oy, current_level_.width(), current_level_.height());
+        hud_.set_hud_3d_entrance_progress(opening_fly_in_.hud_slide_progress());
+    }
+}
+
+void Application::interrupt_opening_fly_in() {
+    if (!opening_fly_in_.active()) return;
+    double ox = 0.0;
+    double oy = 0.0;
+    float z = zoom::kNormal;
+    if (opening_fly_in_.interrupt(ox, oy, z) && renderer_) {
+        ViewportCamera& cam = renderer_->camera();
+        cam.zoom = z;
+        cam.set_origin(ox, oy, current_level_.width(), current_level_.height());
+    }
+    hud_.set_hud_3d_entrance_progress(1.0f);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -264,6 +331,7 @@ bool Application::set_aspect(Aspect aspect) {
 LayoutRect Application::picture_for_state() const {
     if (match_running()) return canvas().centred(layout_.width, layout_.height);
     if (scorecard_.is_open() && scorecard_.new_look()) return canvas().rect();            // (the new results page is made for the whole canvas, whatever its shape: scorecard_layout.hpp)
+    if (use_ui_3d() && (state_ == AppState::StartMenu || state_ == AppState::MapSelect)) return canvas().rect();
     return canvas().page();
 }
 
@@ -275,6 +343,7 @@ bool Application::page_up() const {
 // The frame rate, the version and the network's readout stand in the corner of the picture that is up: the canvas's corner in a match (the viewport: the same in every layout), and on a page the
 // page's own corner, which is the canvas's where the page is the canvas (16:9, 4:3) and the 960 x 540 page's in the other wide shapes, so that the readout is never in the black beside a page
 LayoutRect Application::corner_area() const {
+    if (use_ui_3d() && (state_ == AppState::StartMenu || state_ == AppState::MapSelect)) return canvas().rect();
     return page_up() && !(scorecard_.is_open() && scorecard_.new_look()) ? canvas().page() : canvas().rect();
 }
 

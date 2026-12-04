@@ -93,12 +93,64 @@ std::optional<RejoinOffer> Application::rejoin_offer() {
 // The first panel of the menu: the state, the pointer replayed into it (the pointer is one global, as for every screen)
 void Application::enter_start_menu(const std::string& notice) {
     state_ = AppState::StartMenu;
+    opening_fly_in_.reset();
+    scorecard_vignette_.reset();
     start_menu_.set_rejoin(rejoin_offer());
     start_menu_.show_main(notice);
+    if (use_ui_3d()) {
+        start_menu_3d_.enter(start_menu_, !config_.headless);
+        if (mouse_has_moved_ && !pointer_outside_) {
+            start_menu_3d_.on_mouse_move(mouse_screen_x_, mouse_screen_y_, picture_.w, picture_.h, start_menu_);
+        }
+        return;
+    }
     if (mouse_has_moved_ && !pointer_outside_) start_menu_.on_mouse_move(mouse_screen_x_, mouse_screen_y_);
 }
 
 void Application::handle_menu_event(const SDL_Event& event) {
+    if (use_ui_3d()) {
+        ui_3d::StartMenuAction act = ui_3d::StartMenuAction::None;
+        switch (event.type) {
+            case SDL_MOUSEMOTION:
+                note_pointer(event.motion.x, event.motion.y);
+                start_menu_3d_.on_mouse_move(event.motion.x, event.motion.y, picture_.w, picture_.h, start_menu_);
+                break;
+            case SDL_MOUSEBUTTONDOWN:
+                note_pointer(event.button.x, event.button.y);
+                if (start_menu_3d_.on_mouse_down(event.button.x, event.button.y, event.button.button,
+                                                 picture_.w, picture_.h, start_menu_)) {
+                    play_ui_sound(sim::SoundID::ButtonClick);
+                }
+                break;
+            case SDL_MOUSEBUTTONUP:
+                note_pointer(event.button.x, event.button.y);
+                act = start_menu_3d_.on_mouse_up(event.button.x, event.button.y, event.button.button,
+                                                 picture_.w, picture_.h, start_menu_);
+                break;
+            case SDL_KEYDOWN:
+                act = start_menu_3d_.on_key(event.key.keysym.sym, static_cast<uint16_t>(event.key.keysym.mod),
+                                            event.key.repeat != 0, start_menu_);
+                break;
+            case SDL_TEXTINPUT:
+                start_menu_3d_.on_text(event.text.text, start_menu_);
+                break;
+            default:
+                break;
+        }
+        if (act == ui_3d::StartMenuAction::EnterSingleMapSelect) {
+            MenuRequest req{};
+            req.type = MenuRequest::Type::Single;
+            req.name = clean_player_name(start_menu_.name());
+            req.bots = start_menu_.bots();
+            req.teams = start_menu_.teams();
+            menu_start_single(req);
+        } else if (act == ui_3d::StartMenuAction::OpenOptions) {
+            open_start_menu_options();
+        } else if (act == ui_3d::StartMenuAction::Quit) {
+            quit();
+        }
+        return;
+    }
     switch (event.type) {
         case SDL_MOUSEMOTION:
             note_pointer(event.motion.x, event.motion.y);
@@ -131,6 +183,7 @@ void Application::handle_menu_event(const SDL_Event& event) {
 void Application::update_start_menu(float dt) {
     if (state_ != AppState::StartMenu) return;
     start_menu_.update(dt);
+    if (use_ui_3d()) start_menu_3d_.update(dt, start_menu_);
     const MenuRequest request = start_menu_.take_request();
     if (request.type != MenuRequest::Type::None) process_menu_request(request);
     if (state_ == AppState::StartMenu && menu_conn_.stage != MenuConnection::Stage::None) {
@@ -507,6 +560,7 @@ void Application::hook_rejoin_store() {
 void Application::apply_player_name(const std::string& name) {
     player_name_ = name;
     map_select_.set_player_name(name);
+    map_select_3d_.set_player_name(name);
     scorecard_.set_local_player_name(name);
     hud_.set_player_name(name);
 }
@@ -535,6 +589,170 @@ bool Application::swallow_menu_gesture(uint8_t clicks, uint32_t timestamp_ms) {
     if (clicks > 1 || within) return true;
     menu_gesture_pending_ = false;                                           // a new click: it is the screen's
     return false;
+}
+
+void Application::sync_map_select_3d_settings() {
+    const uint8_t own = local_player_id_ < 4 ? local_player_id_ : uint8_t{0};
+    map_select_3d_.set_local_seat(own);
+    map_select_3d_.set_player_name(player_name_);
+    map_select_3d_.set_fog_of_war(map_select_.is_fog_of_war_enabled());
+    map_select_3d_.set_game_mode(config_.game_mode);
+    map_select_3d_.set_locked(map_select_.is_locked());
+
+    std::array<SeatChoice, 4> seats{};
+    if (network_active()) {
+        for (size_t s = 0; s < 4; ++s) {
+            switch (config_.fill_bots.level[s]) {
+                case net::FillLevel::Easy:   seats[s] = SeatChoice::Easy; break;
+                case net::FillLevel::Medium: seats[s] = SeatChoice::Medium; break;
+                case net::FillLevel::Hard:   seats[s] = SeatChoice::Hard; break;
+                case net::FillLevel::None:   seats[s] = SeatChoice::Empty; break;
+            }
+        }
+    } else {
+        for (const ai::BotSpec& b : config_.bots) {
+            if (b.seat < 4 && b.seat != own) {
+                seats[b.seat] = seat_choice_of_level(b.level);
+            }
+        }
+    }
+    map_select_3d_.set_seat_choices(seats);
+    map_select_3d_.set_room_view(map_select_.room());
+}
+
+void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act) {
+    switch (act.kind) {
+        case ui_3d::MapSelect3DActionKind::None:
+            break;
+        case ui_3d::MapSelect3DActionKind::Back:
+            if (menu_enabled_) {
+                if (network_active()) return_to_start_menu(std::string());
+                else enter_start_menu(std::string());
+            } else {
+                leave_game();
+            }
+            break;
+        case ui_3d::MapSelect3DActionKind::MapChanged: {
+            map_select_3d_.set_notice(std::string());
+            const auto& classic_maps = map_select_.get_maps();
+            for (size_t i = 0; i < classic_maps.size(); ++i) {
+                if (classic_maps[i].filename == act.text) {
+                    map_select_.set_selected_index(static_cast<int32_t>(i));
+                    break;
+                }
+            }
+            if (net_ && net_->is_host()) net_->set_map(act.text);
+            break;
+        }
+        case ui_3d::MapSelect3DActionKind::FogChanged: {
+            map_select_3d_.set_notice(std::string());
+            map_select_.set_fog_of_war(act.flag);
+            if (net_ && net_->is_host()) {
+                net_->set_fog(act.flag);
+                if (act.flag && !net_->room().fog) {
+                    map_select_.set_fog_of_war(false);
+                    map_select_3d_.set_fog_of_war(false);
+                }
+            }
+            break;
+        }
+        case ui_3d::MapSelect3DActionKind::ModeChanged: {
+            config_.game_mode = act.value;
+            if (net_ && net_->is_host()) net_->set_mode(act.value);
+            break;
+        }
+        case ui_3d::MapSelect3DActionKind::SeatBotChanged: {
+            map_select_3d_.set_notice(std::string());
+            const auto seats = map_select_3d_.seat_choices();
+            if (network_active()) {
+                net::FillPlan plan{};
+                for (size_t s = 0; s < 4; ++s) {
+                    switch (seats[s]) {
+                        case SeatChoice::Easy:   plan.level[s] = net::FillLevel::Easy; break;
+                        case SeatChoice::Medium: plan.level[s] = net::FillLevel::Medium; break;
+                        case SeatChoice::Hard:   plan.level[s] = net::FillLevel::Hard; break;
+                        case SeatChoice::Empty:  plan.level[s] = net::FillLevel::None; break;
+                    }
+                }
+                set_fill_bots(plan);
+            } else {
+                const uint8_t own = local_player_id_ < 4 ? local_player_id_ : uint8_t{0};
+                config_.bots.clear();
+                for (uint8_t s = 0; s < 4; ++s) {
+                    if (s == own || seats[s] == SeatChoice::Empty) continue;
+                    ai::Level lvl = ai::Level::Medium;
+                    if (seats[s] == SeatChoice::Easy) lvl = ai::Level::Easy;
+                    else if (seats[s] == SeatChoice::Hard) lvl = ai::Level::Hard;
+                    config_.bots.push_back(ai::BotSpec{s, "standard", lvl});
+                }
+                local_roster_ = config_.bots.empty() ? uint8_t{0x0F} : bot_roster(own);
+                apply_team_names(config_.bots.empty() ? config_.team_names : local_team_names(), uint8_t{0x0F});
+                MenuSettings updated = start_menu_.settings();
+                updated.seats = seats;
+                updated.write(config_store_, MenuSetting::Bots);
+                start_menu_.set_settings(updated);
+            }
+            break;
+        }
+        case ui_3d::MapSelect3DActionKind::MoveSeat:
+            net_move_seat(act.seat);
+            break;
+        case ui_3d::MapSelect3DActionKind::SendChat:
+            if (network_active()) {
+                net_->chat(act.text);
+            } else {
+                map_select_3d_.append_local_chat(player_name_, act.text, local_player_id_, false);
+            }
+            break;
+        case ui_3d::MapSelect3DActionKind::StartMatch: {
+            map_select_3d_.set_notice(std::string());
+            if (network_active()) {
+                if (net_->is_host()) net_start_from_setup(act.text);
+                else if (net_->is_leader()) net_request_start();
+            } else {
+                start_game(act.text);
+            }
+            break;
+        }
+    }
+}
+
+void Application::handle_map_select_3d_event(const SDL_Event& event) {
+    ui_3d::MapSelect3DAction act{};
+    switch (event.type) {
+        case SDL_MOUSEMOTION:
+            note_pointer(event.motion.x, event.motion.y);
+            map_select_3d_.on_mouse_move(event.motion.x, event.motion.y, picture_.w, picture_.h);
+            break;
+        case SDL_MOUSEBUTTONDOWN:
+            note_pointer(event.button.x, event.button.y);
+            if (event.button.button == SDL_BUTTON_LEFT && swallow_the_rest_of_a_click(event.button.clicks, event.button.timestamp)) {
+                map_select_3d_.on_mouse_move(event.button.x, event.button.y, picture_.w, picture_.h);
+                break;
+            }
+            if (map_select_3d_.on_mouse_down(event.button.x, event.button.y, event.button.button, picture_.w, picture_.h)) {
+                play_ui_sound(sim::SoundID::ButtonClick);
+            }
+            break;
+        case SDL_MOUSEBUTTONUP:
+            note_pointer(event.button.x, event.button.y);
+            act = map_select_3d_.on_mouse_up(event.button.x, event.button.y, event.button.button, picture_.w, picture_.h);
+            break;
+        case SDL_MOUSEWHEEL:
+            map_select_3d_.on_mouse_wheel(event.wheel.y, mouse_screen_x_, mouse_screen_y_, picture_.w, picture_.h);
+            break;
+        case SDL_KEYDOWN:
+            act = map_select_3d_.on_key(event.key.keysym.sym, static_cast<uint16_t>(event.key.keysym.mod), event.key.repeat != 0);
+            break;
+        case SDL_TEXTINPUT:
+            map_select_3d_.on_text(event.text.text);
+            break;
+        default:
+            break;
+    }
+    if (act.kind != ui_3d::MapSelect3DActionKind::None) {
+        apply_map_select_3d_action(act);
+    }
 }
 
 }  // namespace ants::app

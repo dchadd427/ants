@@ -125,6 +125,9 @@ bool Application::init(const ApplicationConfig& config) {
     // 3. Load Map Level: the list is what the Maps folder holds; a game that starts without the setup screen plays --map, else the map that the setup screen highlights (TREASURE.LVL when the folder
     // holds it, else the first map of the list: MapSelectScreen::init)
     map_select_.init(config_.maps_dir);
+    map_select_3d_.init(config_.maps_dir, config_.data_root);
+    start_menu_3d_.set_data_root(config_.data_root);
+    start_menu_3d_.set_version_text(std::string(ants::VERSION_STRING));
     if (!map_fetcher_) map_fetcher_ = make_web_map_fetcher();            // (the browser: the players' maps come from the site, application_maps.cpp)
     if (config_.default_map_path.empty()) config_.default_map_path = map_select_.get_selected_map_path();
     if (config_.default_map_path.empty()) {
@@ -503,7 +506,7 @@ bool Application::init(const ApplicationConfig& config) {
             start_local_bots(config_.random_seed);                   // (nothing without bots)
         }
     } else {
-        if (!config_.skip_intro && !config_.headless) {
+        if (!config_.skip_intro && !config_.headless && !use_ui_3d()) {
             state_ = AppState::Loading;
             intro_ticks_ = 0;
         } else if (menu_enabled_) {
@@ -614,12 +617,16 @@ void Application::run_frame_with_delta(float delta_time) {
     update_game_menu_panel();
 
     enforce_zoom_limits();                      // the camera's zoom is one that is allowed and drawn (never below the map's limit; no offscreen target: 1)
+    update_opening_fly_in(delta_time);          // presentation-only ~1.1 s 3D opening camera zoom-in & HUD slide-in
 
     handle_camera_panning(delta_time);
 
     pump_network(net_delta_time);               // a network match has no pause: it keeps running while the window is in the background
 
-    if (state_ == AppState::MapSelect) map_select_.update(delta_time);
+    if (state_ == AppState::MapSelect) {
+        map_select_.update(delta_time);
+        if (use_ui_3d()) map_select_3d_.update(delta_time);
+    }
     update_results(delta_time);
     update_music(delta_time);                   // the music chain runs in every state (the intro ends on the loading, quick help or setup screen alike)
 

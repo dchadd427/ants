@@ -143,9 +143,12 @@ void Application::handle_events() {
         }
 
         if (state_ == AppState::StartMenu) {
+            if (feed_game_menu_panel(event)) continue;           // Options panel opened from 3D Start Menu takes input first
+            if (game_menu_takes(event)) continue;
             if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT && swallow_menu_gesture(event.button.clicks, event.button.timestamp)) {
                 note_pointer(event.button.x, event.button.y);
-                start_menu_.on_mouse_move(event.button.x, event.button.y);              // the pointer is there (a hover); nothing is pressed
+                if (use_ui_3d()) start_menu_3d_.on_mouse_move(event.button.x, event.button.y, picture_.w, picture_.h, start_menu_);
+                else start_menu_.on_mouse_move(event.button.x, event.button.y);          // the pointer is there (a hover); nothing is pressed
                 continue;
             }
             handle_menu_event(event);
@@ -153,6 +156,10 @@ void Application::handle_events() {
         }
 
         if (state_ == AppState::MapSelect) {
+            if (use_ui_3d()) {
+                handle_map_select_3d_event(event);
+                continue;
+            }
             switch (event.type) {
                 case SDL_KEYDOWN:
                     room_key_down(event.key.keysym.sym, static_cast<uint16_t>(event.key.keysym.mod), event.key.repeat != 0);       // (the screen's keys, or the chat input of a room)
@@ -197,6 +204,13 @@ void Application::handle_events() {
         if (game_menu_takes(event)) continue;                // (the settings panel is up: its keys, text, clicks and wheel are the panel's)
 
         // Gameplay Event Dispatch
+        if (state_ == AppState::Playing && !scorecard_.is_open() && opening_fly_in_.active()) {
+            const bool is_drag = (event.type == SDL_MOUSEMOTION && event.motion.state != 0);
+            if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEWHEEL ||
+                event.type == SDL_KEYDOWN || is_drag) {
+                interrupt_opening_fly_in();
+            }
+        }
         switch (event.type) {
             case SDL_TEXTINPUT:
                 if (state_ == AppState::Playing && !catch_up_screen_active()) {
