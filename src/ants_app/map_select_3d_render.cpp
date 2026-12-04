@@ -6,7 +6,6 @@
 #include <string>
 #include <vector>
 
-#include "ants_app/start_menu_3d.hpp"
 #include "ants_app/text_layout.hpp"
 
 namespace ants::app::ui_3d {
@@ -176,22 +175,15 @@ void draw_emerald_start_btn(IRenderer& renderer, const LayoutRect& r, const std:
 
 }  // namespace
 
-void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archive, int32_t canvas_w, int32_t canvas_h) {
+void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archive, int32_t canvas_w, int32_t canvas_h,
+                         bool has_live_backdrop) {
     if (canvas_w <= 0 || canvas_h <= 0) return;
 
-    // 1. Smoothly dimmed hero_backdrop.png (aspect-fill, zero stretching).
-    const std::string bg = asset_path(kHeroBackdropAsset);
-    int32_t iw = 0, ih = 0;
-    if (renderer.query_png_size(bg, iw, ih) && iw > 0 && ih > 0) {
-        int32_t sx = 0, sy = 0, sw = 0, sh = 0;
-        compute_cover_crop(iw, ih, canvas_w, canvas_h, sx, sy, sw, sh);
-        if (!renderer.draw_png_file(bg, 0, 0, canvas_w, canvas_h, sx, sy, sw, sh)) {
-            renderer.fill_rect(0, 0, canvas_w, canvas_h, ColorRGBA{10, 18, 16, 255});
-        }
-    } else {
+    // 1. Live 3D perspective fly-over world gently breathes behind a dark glass vignette (fallback fill in unit tests).
+    if (!has_live_backdrop) {
         renderer.fill_rect(0, 0, canvas_w, canvas_h, ColorRGBA{10, 18, 16, 255});
     }
-    renderer.fill_rect(0, 0, canvas_w, canvas_h, ColorRGBA{6, 10, 14, 158});
+    renderer.fill_rect(0, 0, canvas_w, canvas_h, ColorRGBA{6, 10, 14, has_live_backdrop ? uint8_t{146} : uint8_t{158}});
 
     const MapSelect3DLayout lay = MapSelect3DLayout::compute(canvas_w, canvas_h);
     last_list_h_ = lay.map_list.h;

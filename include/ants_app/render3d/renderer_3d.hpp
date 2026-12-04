@@ -60,6 +60,7 @@ struct Render3DViewParams {
     uint8_t hud_team_id{0};
     float time_sec{0.0f};
     bool show_tile_grid{false};
+    FlyoverCamera3D flyover{};
 };
 
 class Renderer3D {
@@ -125,6 +126,8 @@ private:
     GlShaderProgram pbr_prog_;
     GlShaderProgram shadow_prog_;
     GlShaderProgram contact_shadow_prog_;
+    GlShaderProgram sky_prog_;
+    gl::GLuint sky_vao_{0};
 
     gl::GLuint instance_vbo_{0};
     size_t instance_vbo_cap_{0};

@@ -143,6 +143,33 @@ struct Camera3D {
     LayoutRect map_view_rect(uint32_t map_w_tiles, uint32_t map_h_tiles) const noexcept;
 };
 
+/// Optional presentation-only 3D perspective drone/fly-over camera used exclusively for Start Menu and
+/// Map Selection live 3D backdrops. Gameplay ALWAYS remains locked to the 53-degree orthographic Camera3D.
+struct FlyoverCamera3D {
+    bool active{false};
+    float eye[3]{30.0f, 7.6f, 43.0f};          // Eye position in world tiles (+X east, +Y up, +Z south)
+    float target[3]{30.0f, 0.25f, 29.0f};      // Look-at target in world tiles
+    float fov_y_deg{43.0f};                    // Vertical FOV (degrees)
+    float near_plane{0.25f};
+    float far_plane{140.0f};
+    float sky_top[3]{0.42f, 0.66f, 0.90f};     // Upper sunlit sky gradient tint (sRGB)
+    float fog_color[3]{0.80f, 0.84f, 0.80f};   // Warm golden-hour horizon mist (sRGB)
+    float fog_start{18.0f};                    // Distance (tiles) where aerial mist begins
+    float fog_end{48.0f};                      // Distance (tiles) where distant map blends into horizon
+    float edge_fade_tiles{5.5f};               // Soft map-border blend width into horizon mist (tiles)
+};
+
+/// Derived perspective view-projection matrix and camera basis vectors for FlyoverCamera3D.
+struct FlyoverFrame3D {
+    Mat4f view_proj{};
+    float cam_right[3]{1.0f, 0.0f, 0.0f};
+    float cam_up[3]{0.0f, 1.0f, 0.0f};
+    float view_dir[3]{0.0f, 0.5f, 0.866f};     // Unit vector from target toward eye
+};
+
+/// Builds a right-handed OpenGL perspective * lookAt matrix and camera basis for `cam` at `aspect = w / h`.
+FlyoverFrame3D build_flyover_frame(const FlyoverCamera3D& cam, float aspect) noexcept;
+
 /// Smooth zoom easing helper (~110 ms along zoom anchor, clamped via zoom::clamp_origin, instant mode for parity tests).
 /// Enforces identical max_world_extent() cap between 2D and 3D on Extended maps.
 class SmoothZoom {

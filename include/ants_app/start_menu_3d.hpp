@@ -1,10 +1,11 @@
 #pragma once
 
-// Modern 3D Branded "ANTS" Start Menu (active exclusively in 3D view).
-// Renders aspect-fill hero_backdrop.png + sculpted transparent ants_logo.png (strictly "ANTS", no subtitle)
-// with a sleek dark-glass left-third button stack (Single Player primary emerald, Host Online, Join with Code,
-// Options, Quit, plus optional Rejoin offer) and frosted dark-glass sub-panels wrapping StartMenu's model
-// without altering classic 2D StartMenu geometry or breaking test_start_menu / test_wide_pages.
+// Modern 3D Branded "ants!" Start Menu (active exclusively in 3D view).
+// Renders over the live real-time 3D perspective fly-over backdrop (MenuBackdrop3D) + reimagined 3D ants_logo.png
+// (strictly "ants!", zero 1998 bitmap reuse, zero publisher trademark, zero subtitle) with a sleek dark-glass
+// left-third button stack (Single Player primary emerald, Host Online, Join with Code, Options, Quit, plus
+// optional Rejoin offer) and frosted dark-glass sub-panels wrapping StartMenu's model without altering classic
+// 2D StartMenu geometry or breaking test_start_menu / test_wide_pages.
 
 #include <array>
 #include <cstdint>
@@ -28,7 +29,6 @@
 
 namespace ants::app::ui_3d {
 
-inline constexpr const char* kHeroBackdropAsset = "assets/ui_3d/hero_backdrop.png";
 inline constexpr const char* kAntsLogoAsset = "assets/ui_3d/ants_logo.png";
 
 /// High-level action emitted by StartMenu3D for Application to handle.
@@ -115,8 +115,10 @@ public:
     StartMenuAction on_key(SDL_Keycode key, uint16_t modifiers, bool repeat, StartMenu& menu);
     void on_text(const std::string& text, StartMenu& menu);
 
-    /// Renders the full 3D branded Start Menu (backdrop cover-crop, logo, dark-glass buttons or sub-panel).
-    void render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h, const StartMenu& menu) const;
+    /// Renders the 3D Start Menu (left dark scrim, reimagined 3D ants! logo, dark-glass buttons or sub-panel).
+    /// When `has_live_backdrop` is true, assumes MenuBackdrop3D has already rendered the live 3D scene behind it.
+    void render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h, const StartMenu& menu,
+                bool has_live_backdrop = false) const;
 
     MainButtonId selected_main() const noexcept { return selected_main_; }
     MainButtonId hovered_main() const noexcept { return hovered_main_; }

@@ -563,6 +563,7 @@ void Application::shutdown() {
 
     midi_player_.shutdown();
     audio_mixer_.shutdown_sdl_audio();
+    menu_backdrop_3d_.deactivate();
 
     if (renderer_) {
         hud_.set_text_metrics(nullptr);                       // the HUD measures its chat with the renderer that goes away here
@@ -623,9 +624,19 @@ void Application::run_frame_with_delta(float delta_time) {
 
     pump_network(net_delta_time);               // a network match has no pause: it keeps running while the window is in the background
 
+    if (state_ == AppState::StartMenu && use_ui_3d()) {
+        menu_backdrop_3d_.update(delta_time);
+    }
     if (state_ == AppState::MapSelect) {
         map_select_.update(delta_time);
-        if (use_ui_3d()) map_select_3d_.update(delta_time);
+        if (use_ui_3d()) {
+            map_select_3d_.update(delta_time);
+            const std::string want_map = map_select_3d_.selected_map_path();
+            if (!want_map.empty() && want_map != menu_backdrop_3d_.loaded_map_path()) {
+                menu_backdrop_3d_.select_map(want_map, ui_3d::MenuBackdrop3D::Mode::MapSelect);
+            }
+            menu_backdrop_3d_.update(delta_time);
+        }
     }
     update_results(delta_time);
     update_music(delta_time);                   // the music chain runs in every state (the intro ends on the loading, quick help or setup screen alike)

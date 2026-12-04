@@ -99,6 +99,7 @@ void Application::enter_start_menu(const std::string& notice) {
     start_menu_.show_main(notice);
     if (use_ui_3d()) {
         start_menu_3d_.enter(start_menu_, !config_.headless);
+        menu_backdrop_3d_.activate(menu_showcase_map_path(), ui_3d::MenuBackdrop3D::Mode::StartMenu);
         if (mouse_has_moved_ && !pointer_outside_) {
             start_menu_3d_.on_mouse_move(mouse_screen_x_, mouse_screen_y_, picture_.w, picture_.h, start_menu_);
         }
@@ -591,6 +592,17 @@ bool Application::swallow_menu_gesture(uint8_t clicks, uint32_t timestamp_ms) {
     return false;
 }
 
+std::string Application::menu_showcase_map_path() const {
+    if (!config_.maps_dir.empty()) {
+        std::error_code ec;
+        const std::filesystem::path treasure = std::filesystem::path(config_.maps_dir) / MapSelectScreen::DEFAULT_MAP_FILE;
+        if (std::filesystem::exists(treasure, ec) && std::filesystem::is_regular_file(treasure, ec)) {
+            return treasure.string();
+        }
+    }
+    return config_.default_map_path;
+}
+
 void Application::sync_map_select_3d_settings() {
     const uint8_t own = local_player_id_ < 4 ? local_player_id_ : uint8_t{0};
     map_select_3d_.set_local_seat(own);
@@ -640,6 +652,9 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
                     map_select_.set_selected_index(static_cast<int32_t>(i));
                     break;
                 }
+            }
+            if (use_ui_3d()) {
+                menu_backdrop_3d_.select_map(map_select_3d_.selected_map_path(), ui_3d::MenuBackdrop3D::Mode::MapSelect);
             }
             if (net_ && net_->is_host()) net_->set_map(act.text);
             break;

@@ -73,14 +73,16 @@ void Application::render_frame() {
         render_quick_help_screen();
     } else if (state_ == AppState::StartMenu) {
         if (use_ui_3d()) {
-            start_menu_3d_.render(*renderer_, picture_.w, picture_.h, start_menu_);
+            const bool live_bg = menu_backdrop_3d_.render(*renderer_, picture_.w, picture_.h);
+            start_menu_3d_.render(*renderer_, picture_.w, picture_.h, start_menu_, live_bg);
             render_game_menu_panel();
         } else {
             render_start_menu(*renderer_, assets_, start_menu_);
         }
     } else if (state_ == AppState::MapSelect) {
         if (use_ui_3d()) {
-            map_select_3d_.render(*renderer_, assets_, picture_.w, picture_.h);
+            const bool live_bg = menu_backdrop_3d_.render(*renderer_, picture_.w, picture_.h);
+            map_select_3d_.render(*renderer_, assets_, picture_.w, picture_.h, live_bg);
         } else {
             map_select_.render(*renderer_, assets_);
         }

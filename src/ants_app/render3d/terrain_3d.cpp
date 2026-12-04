@@ -639,7 +639,8 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
                                       bool fog_enabled,
                                       float time_sec,
                                       const std::vector<TerrainGlow>& glows,
-                                      const std::vector<WaterRipple>& ripples) {
+                                      const std::vector<WaterRipple>& ripples,
+                                      const TerrainFlyoverParams* flyover) {
     if (visible_chunks_.empty() || !ground_prog_) return 0u;
 
     uint32_t draws = 0u;
@@ -686,6 +687,27 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     ground_prog_.set_float("u_shadowStrength", lighting.shadow_strength);
     ground_prog_.set_float("u_time", time_sec);
     ground_prog_.set_float("u_shadowTexel", shadow_texel);
+    const bool fly_on = (flyover != nullptr && flyover->active);
+    const float fly_cam[3]{
+        fly_on ? flyover->camera_pos[0] : 0.0f,
+        fly_on ? flyover->camera_pos[1] : 10.0f,
+        fly_on ? flyover->camera_pos[2] : 0.0f,
+    };
+    const float fly_fog[4]{
+        fly_on ? flyover->fog_color[0] : 0.0f,
+        fly_on ? flyover->fog_color[1] : 0.0f,
+        fly_on ? flyover->fog_color[2] : 0.0f,
+        fly_on ? 1.0f : 0.0f,
+    };
+    const float fly_dist[3]{
+        fly_on ? flyover->fog_start : 18.0f,
+        fly_on ? flyover->fog_end : 48.0f,
+        fly_on ? flyover->edge_fade_tiles : 5.5f,
+    };
+    ground_prog_.set_int("u_isOrtho", fly_on ? 0 : 1);
+    ground_prog_.set_vec3("u_cameraPos", fly_cam);
+    ground_prog_.set_vec4("u_flyoverFog", fly_fog);
+    ground_prog_.set_vec3("u_flyoverFogDist", fly_dist);
     ground_prog_.set_vec3("u_viewDir", view_dir);
     ground_prog_.set_vec3("u_keyDir", lighting.key_dir);
     ground_prog_.set_vec3("u_fillDir", lighting.fill_dir);
@@ -757,6 +779,9 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
         bank_prog_.set_mat4("u_viewProj", view_proj);
         bank_prog_.set_vec2("u_mapSize", static_cast<float>(cols_), static_cast<float>(rows_));
         bank_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
+        bank_prog_.set_vec3("u_cameraPos", fly_cam);
+        bank_prog_.set_vec4("u_flyoverFog", fly_fog);
+        bank_prog_.set_vec3("u_flyoverFogDist", fly_dist);
         bank_prog_.set_vec3("u_keyDir", lighting.key_dir);
         bank_prog_.set_vec3("u_fillDir", lighting.fill_dir);
         bank_prog_.set_vec3("u_keyColor", lighting.key_color);

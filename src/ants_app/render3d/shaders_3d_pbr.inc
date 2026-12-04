@@ -140,6 +140,8 @@ uniform int u_isOrtho;
 uniform int u_useShadowMap;
 uniform int u_fogEnabled;
 uniform vec2 u_mapSize;
+uniform vec4 u_flyoverFog;
+uniform vec3 u_flyoverFogDist;
 uniform mat4 u_lightViewProj;
 uniform sampler2DArray u_baseArray;
 uniform sampler2DArray u_normalArray;
@@ -421,6 +423,14 @@ void main() {
         float depth = clamp(-v_worldPos.y, 0.0, 1.2);
         outCol = mix(outCol * vec3(0.55, 0.86, 1.16), vec3(0.06, 0.26, 0.60), clamp(0.24 + (1.0 - exp(-depth * 1.45)) * 0.44, 0.0, 0.76));
     }
+    if (u_flyoverFog.a > 0.001) {
+        float camDist = length(v_worldPos - u_cameraPos);
+        float distHaze = smoothstep(u_flyoverFogDist.x, u_flyoverFogDist.y, camDist);
+        float edgeD = min(min(v_worldPos.x, u_mapSize.x - v_worldPos.x), min(v_worldPos.z, u_mapSize.y - v_worldPos.z));
+        float edgeHaze = smoothstep(u_flyoverFogDist.z, 0.15, edgeD);
+        float haze = clamp(max(distHaze * 0.86, edgeHaze), 0.0, 1.0) * u_flyoverFog.a;
+        outCol = mix(outCol, u_flyoverFog.rgb, haze);
+    }
     fragColor = vec4(outCol * fogVis, outAlpha);
 }
 )GLSL";
@@ -520,6 +530,30 @@ void main() {
     }
     float falloff = exp(-r2 * 3.1) * (1.0 - smoothstep(0.62, 1.0, r2));
     fragColor = vec4(0.045, 0.065, 0.115, falloff * 0.36 * fogVis);
+}
+)GLSL";
+
+constexpr const char* kFlyoverSkyVs = R"GLSL(
+out vec2 v_uv;
+void main() {
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    v_uv = p;
+    gl_Position = vec4(p * 2.0 - 1.0, 0.9999, 1.0);
+}
+)GLSL";
+
+constexpr const char* kFlyoverSkyFs = R"GLSL(
+in vec2 v_uv;
+uniform vec3 u_skyTop;
+uniform vec3 u_skyHorizon;
+uniform vec3 u_sunTint;
+out vec4 fragColor;
+void main() {
+    float t = clamp(v_uv.y, 0.0, 1.0);
+    vec3 col = mix(u_skyHorizon, u_skyTop, smoothstep(0.22, 0.98, t));
+    float sunGlow = exp(-pow((v_uv.x - 0.72) * 2.2, 2.0) - pow((v_uv.y - 0.84) * 3.0, 2.0));
+    col += u_sunTint * sunGlow * 0.18;
+    fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
 )GLSL";
 

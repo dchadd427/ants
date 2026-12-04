@@ -131,6 +131,7 @@ bool Application::load_match(const std::string& map_path, uint32_t seed, uint8_t
     sim_.init(current_level_, seed, roster);
 
     if (renderer_) {
+        menu_backdrop_3d_.deactivate(renderer_.get(), nullptr);
         renderer_->set_level(current_level_);
         apply_match_zoom();                                                   // (the remembered level, or the nearest that this map offers)
         show_start_view();
@@ -210,6 +211,7 @@ void Application::enter_match(bool rejoin) {
     state_ = AppState::Playing;
     match_started_ = true;
     scorecard_vignette_.reset();
+    menu_backdrop_3d_.deactivate(renderer_.get(), &current_level_);
     // Ensure 3D full-bleed layout is active before computing opening camera fly-in target origin.
     if (renderer_) {
         const bool want_3d_hud = renderer_->is_view_3d_active() && !hud_3d::classic_hud_env_override();
@@ -464,6 +466,9 @@ void Application::enter_map_select() {
     if (use_ui_3d()) {
         sync_map_select_3d_settings();
         map_select_3d_.enter(!config_.headless);
+        const std::string chosen = map_select_3d_.selected_map_path();
+        menu_backdrop_3d_.activate(!chosen.empty() ? chosen : menu_showcase_map_path(),
+                                   ui_3d::MenuBackdrop3D::Mode::MapSelect);
         if (mouse_has_moved_ && !pointer_outside_) {
             map_select_3d_.on_mouse_move(mouse_screen_x_, mouse_screen_y_, picture_.w, picture_.h);
         }

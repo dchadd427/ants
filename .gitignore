@@ -43,7 +43,7 @@ cmake-build-*/
 !assets/hud_art/
 !assets/hud_art/**
 !assets/ui_3d/
-!assets/ui_3d/**
+!assets/ui_3d/ants_logo.png
 !tests/data/hud_art/
 !tests/data/hud_art/**
 !tools/hud_art/hands/

@@ -6,11 +6,14 @@
 #include "ants_app/gl_api.hpp"
 #include "ants_app/hud.hpp"
 #include "ants_app/map_select_3d.hpp"
+#include "ants_app/menu_backdrop_3d.hpp"
 #include "ants_app/png_decode.hpp"
+#include "ants_app/render3d/camera_3d.hpp"
 #include "ants_app/render3d/model_pack.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_app/start_menu_3d.hpp"
 #include "ants_app/ui_transition.hpp"
+#include "ants_app/version.hpp"
 #include "ants_assets/asset_archive.hpp"
 #include "ants_assets/lvl_parser.hpp"
 #include "ants_sim/sim_engine.hpp"
@@ -131,11 +134,8 @@ public:
     }
     void set_hud_team(uint8_t) override {}
     bool query_png_size(const std::string& path, int32_t& out_w, int32_t& out_h) override {
-        if (path.find("hero_backdrop.png") != std::string::npos) {
-            out_w = 1280; out_h = 720; return true;
-        }
         if (path.find("ants_logo.png") != std::string::npos) {
-            out_w = 720; out_h = 332; return true;
+            out_w = 1024; out_h = 380; return true;
         }
         return false;
     }
@@ -168,7 +168,8 @@ int main(int argc, char* argv[]) {
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--require-gl") == 0) {
             require_gl = true;
-        } else if (std::strcmp(argv[i], "--dump-dir") == 0 && i + 1 < argc) {
+        } else if ((std::strcmp(argv[i], "--capture-dir") == 0 || std::strcmp(argv[i], "--dump-dir") == 0) &&
+                   i + 1 < argc) {
             dump_dir = argv[++i];
         }
     }
@@ -203,44 +204,64 @@ int main(int argc, char* argv[]) {
     } TEST_END();
 
     // ------------------------------------------------------------------
-    // 2. UI Art Assets (assets/ui_3d/hero_backdrop.png & ants_logo.png)
+    // 2. Reimagined 3D Logo Asset & Live 3D Fly-Over Backdrop Math
     // ------------------------------------------------------------------
-    TEST_CASE("UI art PNG assets decode cleanly via decode_png_rgba with transparent logo border and aspect-fill math") {
-        std::vector<uint8_t> bg_bytes;
-        ASSERT_TRUE(load_file_bytes("assets/ui_3d/hero_backdrop.png", bg_bytes));
-        ants::app::DecodedImage bg_img;
-        ASSERT_TRUE(ants::app::decode_png_rgba(bg_bytes.data(), bg_bytes.size(), bg_img));
-        ASSERT_EQ(bg_img.width, 1280);
-        ASSERT_EQ(bg_img.height, 720);
+    TEST_CASE("Reimagined 3D ants_logo.png decodes cleanly, fake hero_backdrop.png is absent, and FlyoverCamera3D projects cleanly") {
+        std::error_code ec;
+        ASSERT_FALSE(std::filesystem::exists("assets/ui_3d/hero_backdrop.png", ec));
 
         std::vector<uint8_t> logo_bytes;
         ASSERT_TRUE(load_file_bytes("assets/ui_3d/ants_logo.png", logo_bytes));
         ants::app::DecodedImage logo_img;
         ASSERT_TRUE(ants::app::decode_png_rgba(logo_bytes.data(), logo_bytes.size(), logo_img));
         ASSERT_GT(logo_img.width, 400);
-        ASSERT_GT(logo_img.height, 150);
-        // Corner pixel of transparent emblem must be fully transparent (alpha == 0).
+        ASSERT_GT(logo_img.height, 140);
+        // All 4 corners of transparent 3D emblem must be fully transparent (alpha == 0).
         ASSERT_EQ(logo_img.rgba[3], uint8_t{0});
-        // Center region must contain opaque sculpted logo pixels.
+        ASSERT_EQ(logo_img.rgba[(static_cast<size_t>(logo_img.width) - 1u) * 4u + 3u], uint8_t{0});
+        ASSERT_EQ(logo_img.rgba[(static_cast<size_t>(logo_img.height) - 1u) * static_cast<size_t>(logo_img.width) * 4u + 3u], uint8_t{0});
         size_t opaque = 0;
         for (size_t i = 3; i < logo_img.rgba.size(); i += 4) {
-            if (logo_img.rgba[i] > 240u) ++opaque;
+            if (logo_img.rgba[i] > 200u) ++opaque;
         }
-        ASSERT_GT(opaque, 40000u);
+        ASSERT_GT(opaque, 25000u);
 
-        // Aspect-fill cover crop preserves exact aspect across 16:9, 4:3, and 21:9.
-        int32_t sx = 0, sy = 0, sw = 0, sh = 0;
-        ants::app::ui_3d::compute_cover_crop(1280, 720, 960, 540, sx, sy, sw, sh);
-        ASSERT_EQ(sw, 1280);
-        ASSERT_EQ(sh, 720);
-        ants::app::ui_3d::compute_cover_crop(1280, 720, 640, 480, sx, sy, sw, sh);
-        ASSERT_EQ(sh, 720);
-        ASSERT_EQ(sw, 960);
-        ASSERT_EQ(sx, 160);
-        ants::app::ui_3d::compute_cover_crop(1280, 720, 1260, 540, sx, sy, sw, sh);
-        ASSERT_EQ(sw, 1280);
-        ASSERT_LT(sh, 720);
-        ASSERT_GT(sy, 0);
+        // Perspective FlyoverCamera3D projects its look-at target cleanly to NDC (0, 0).
+        ants::app::render3d::FlyoverCamera3D fly{};
+        fly.active = true;
+        fly.eye[0] = 34.0f; fly.eye[1] = 7.6f; fly.eye[2] = 42.0f;
+        fly.target[0] = 30.0f; fly.target[1] = 0.25f; fly.target[2] = 29.0f;
+        const auto frame = ants::app::render3d::build_flyover_frame(fly, 16.0f / 9.0f);
+        const auto& m = frame.view_proj;
+        const float tx = fly.target[0], ty = fly.target[1], tz = fly.target[2];
+        const float cx = m[0] * tx + m[4] * ty + m[8] * tz + m[12];
+        const float cy = m[1] * tx + m[5] * ty + m[9] * tz + m[13];
+        const float cz = m[2] * tx + m[6] * ty + m[10] * tz + m[14];
+        const float cw = m[3] * tx + m[7] * ty + m[11] * tz + m[15];
+        ASSERT_GT(cw, 1.0f);
+        ASSERT_NEAR(cx / cw, 0.0f, 1e-4f);
+        ASSERT_NEAR(cy / cw, 0.0f, 1e-4f);
+        ASSERT_GT(cz / cw, -1.0f);
+        ASSERT_LT(cz / cw, 1.0f);
+
+        // Isolated MenuBackdrop3D pre-warms a lively 4-bot skirmish on TREASURE.LVL without touching real match state.
+        ants::app::ui_3d::MenuBackdrop3D backdrop;
+        ASSERT_TRUE(backdrop.activate(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL",
+                                      ants::app::ui_3d::MenuBackdrop3D::Mode::StartMenu));
+        ASSERT_TRUE(backdrop.is_active());
+        ASSERT_TRUE(backdrop.bots_running());
+        ASSERT_GE(backdrop.current_tick(), uint64_t{100});
+        ASSERT_GT(backdrop.world_state().ants.size(), size_t{12});
+        const auto cam0 = backdrop.current_flyover_camera();
+        ASSERT_TRUE(cam0.active);
+        ASSERT_GT(cam0.eye[1], 4.5f);
+        backdrop.update(0.10f);
+        backdrop.update(0.10f);
+        ASSERT_GT(backdrop.current_tick(), uint64_t{150});
+        const auto cam1 = backdrop.current_flyover_camera();
+        ASSERT_GT(std::fabs(cam1.eye[0] - cam0.eye[0]) + std::fabs(cam1.eye[2] - cam0.eye[2]), 1e-4f);
+        backdrop.deactivate();
+        ASSERT_FALSE(backdrop.is_active());
     } TEST_END();
 
     // ------------------------------------------------------------------
@@ -250,7 +271,7 @@ int main(int argc, char* argv[]) {
         ants::app::StartMenu base;
         base.set_wide_layout(true);
         ants::app::ui_3d::StartMenu3D ui;
-        ui.set_version_text("0.0.104");
+        ui.set_version_text(std::string(ants::VERSION_STRING));
         ui.enter(base, true);
         ASSERT_TRUE(ui.transition().active());
 
@@ -262,7 +283,7 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(ui.transition().active());
 
         RecordingRenderer rec;
-        ui.render(rec, 960, 540, base);
+        ui.render(rec, 960, 540, base, true);
         ASSERT_TRUE(rec.has_text("Single Player"));
         ASSERT_TRUE(rec.has_text("Host Online"));
         ASSERT_TRUE(rec.has_text("Join with Code"));
@@ -270,9 +291,11 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(rec.has_text("Quit"));
         ASSERT_FALSE(rec.has_text_substr("3D Remake"));
         ASSERT_FALSE(rec.has_text_substr("2D Classic"));
-        ASSERT_GE(rec.pngs.size(), size_t{2});
-        ASSERT_TRUE(rec.pngs[0].path.find("hero_backdrop.png") != std::string::npos);
-        ASSERT_TRUE(rec.pngs[1].path.find("ants_logo.png") != std::string::npos);
+        ASSERT_EQ(rec.pngs.size(), size_t{1});
+        ASSERT_TRUE(rec.pngs[0].path.find("ants_logo.png") != std::string::npos);
+        // Logo must preserve natural aspect ratio (1024x380 -> ~2.69:1) without stretching!
+        ASSERT_NEAR(static_cast<double>(rec.pngs[0].dw) / static_cast<double>(std::max(1, rec.pngs[0].dh)),
+                    1024.0 / 380.0, 0.08);
 
         // Hover and click Single Player -> EnterSingleMapSelect
         ants::app::LayoutRect logo{}, notice{}, ver{};
@@ -333,8 +356,16 @@ int main(int argc, char* argv[]) {
         ms.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps", "", "Community-Maps", tmp_ext.string());
         ms.enter(false);
 
-        // All 6 Original maps, 534 Community maps, and our synthetic 512x512 Extended map are discovered!
-        ASSERT_EQ(ms.entries_for(ants::app::ui_3d::MapCategory::Original).size(), size_t{6});
+        // All 6 Original maps in classic size order (TINY, SMALL, MEDIUM, GAUNTLET, TREASURE, ISLANDS),
+        // 534 Community maps, and our synthetic 512x512 Extended map are discovered!
+        const auto& orig = ms.entries_for(ants::app::ui_3d::MapCategory::Original);
+        ASSERT_EQ(orig.size(), size_t{6});
+        ASSERT_EQ(orig[0].filename, std::string("TINY.LVL"));
+        ASSERT_EQ(orig[1].filename, std::string("SMALL.LVL"));
+        ASSERT_EQ(orig[2].filename, std::string("MEDIUM.LVL"));
+        ASSERT_EQ(orig[3].filename, std::string("GAUNTLET.LVL"));
+        ASSERT_EQ(orig[4].filename, std::string("TREASURE.LVL"));
+        ASSERT_EQ(orig[5].filename, std::string("ISLANDS.LVL"));
         ASSERT_GE(ms.entries_for(ants::app::ui_3d::MapCategory::Community).size(), size_t{500});
         ASSERT_GE(ms.entries_for(ants::app::ui_3d::MapCategory::Extended).size(), size_t{1});
         ASSERT_TRUE(ms.selected_map_filename() == "TREASURE.LVL");
@@ -585,30 +616,37 @@ int main(int argc, char* argv[]) {
             ASSERT_GT(palette.size(), 40u);
         };
 
-        // Screenshot 1: Live C++ ANTS Start Menu in SDL2 OpenGL
+        // Screenshot 1: Live Real-Time 3D Perspective Fly-Over Start Menu in SDL2 OpenGL
+        ants::app::ui_3d::MenuBackdrop3D backdrop;
+        ASSERT_TRUE(backdrop.activate(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL",
+                                      ants::app::ui_3d::MenuBackdrop3D::Mode::StartMenu));
+        backdrop.update(0.05f);
         {
             ants::app::StartMenu sm;
             sm.set_wide_layout(true);
             ants::app::ui_3d::StartMenu3D sm3d;
-            sm3d.set_version_text("0.0.104");
+            const std::string ver(ants::VERSION_STRING);
+            sm3d.set_version_text(ver);
             sm3d.enter(sm, false);
             sm3d.update(0.25f, sm);
 
+            renderer.pin_animation_clock(480u);
             renderer.begin_frame();
-            sm3d.render(renderer, 960, 540, sm);
-            // Draw bottom-right version readout just as Application::render_frame() does
-            const std::string ver = "0.0.104";
+            const bool live_bg = backdrop.render(renderer, 960, 540);
+            ASSERT_TRUE(live_bg);
+            sm3d.render(renderer, 960, 540, sm, live_bg);
+            // Draw bottom-right real version readout just as Application::render_frame() does
             const int32_t vw = renderer.get_text_width(ver, ants::app::FontSize::Px12);
-            renderer.draw_text(ver, 960 - 8 - vw, 540 - 12, {180, 190, 200, 220}, ants::app::FontSize::Px12);
+            renderer.draw_text(ver, 960 - 8 - vw, 540 - 14, {180, 190, 200, 220}, ants::app::FontSize::Px12);
             verify_non_blank_gl_frame("StartMenu3D");
             if (!dump_dir.empty()) {
-                renderer.request_screenshot(dump_dir + "/ui_3d_start_menu.png");
+                renderer.request_screenshot(dump_dir + "/real_3d_start_menu.png");
             }
             renderer.end_frame();
             ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
         }
 
-        // Screenshot 2: Live C++ Map Selection with Room Chat in SDL2 OpenGL
+        // Screenshot 2: Live 3-Column Map Selection + Room Chat over dimmed live 3D perspective fly-over world
         {
             ants::app::ui_3d::MapSelect3D ms3d;
             ms3d.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps", "", "Community-Maps");
@@ -620,15 +658,24 @@ int main(int argc, char* argv[]) {
             ms3d.enter(false);
             ms3d.update(0.15f);
 
+            backdrop.set_mode(ants::app::ui_3d::MenuBackdrop3D::Mode::MapSelect);
+            for (int i = 0; i < 8; ++i) backdrop.update(0.05f);
+
             renderer.begin_frame();
-            ms3d.render(renderer, archive, 960, 540);
+            const bool live_bg = backdrop.render(renderer, 960, 540);
+            ASSERT_TRUE(live_bg);
+            ms3d.render(renderer, archive, 960, 540, live_bg);
             verify_non_blank_gl_frame("MapSelect3D");
             if (!dump_dir.empty()) {
-                renderer.request_screenshot(dump_dir + "/ui_3d_map_select.png");
+                renderer.request_screenshot(dump_dir + "/real_3d_map_select.png");
             }
             renderer.end_frame();
             ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
         }
+
+        // Clean handoff from live perspective flyover back to gameplay locked 53-degree orthographic Camera3D
+        backdrop.deactivate(&renderer, &treasure);
+        ASSERT_FALSE(renderer.flyover_camera().active);
 
         // Screenshot 3: Opening 1.1s Camera Fly-In on TREASURE (mid-zoom aerial dive + HUD sliding into corners)
         {
@@ -682,7 +729,7 @@ int main(int argc, char* argv[]) {
             hud.render(renderer, archive, snap, renderer.camera());
             verify_non_blank_gl_frame("OpeningFlyIn");
             if (!dump_dir.empty()) {
-                renderer.request_screenshot(dump_dir + "/ui_3d_opening_fly_in.png");
+                renderer.request_screenshot(dump_dir + "/real_3d_opening_fly_in.png");
             }
             renderer.end_frame();
             ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
@@ -724,10 +771,14 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(app.init(cfg));
         ASSERT_TRUE(app.use_ui_3d());
         ASSERT_EQ(app.state(), ants::app::AppState::StartMenu);  // Skipped AppState::Loading!
+        ASSERT_TRUE(app.menu_backdrop_3d().is_active());
+        ASSERT_TRUE(app.menu_backdrop_3d().bots_running());
 
-        // Start a match directly -> 1.1s opening fly-in begins immediately
+        // Start a match directly -> backdrop deactivates cleanly and 1.1s opening fly-in begins immediately
         ASSERT_TRUE(app.start_game(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL"));
         ASSERT_EQ(app.state(), ants::app::AppState::Playing);
+        ASSERT_FALSE(app.menu_backdrop_3d().is_active());
+        ASSERT_FALSE(app.renderer().flyover_camera().active);
         ASSERT_TRUE(app.opening_fly_in().active());
 
         // Step one frame, then push a mouse wheel event -> fly-in interrupts immediately!

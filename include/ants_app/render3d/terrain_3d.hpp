@@ -39,6 +39,15 @@ struct WaterRipple {
     float x{0.0f}, z{0.0f}, phase{0.0f}, radius{0.78f};
 };
 
+struct TerrainFlyoverParams {
+    bool active{false};
+    float camera_pos[3]{0.0f, 10.0f, 0.0f};
+    float fog_color[3]{0.80f, 0.84f, 0.80f};
+    float fog_start{18.0f};
+    float fog_end{48.0f};
+    float edge_fade_tiles{5.5f};
+};
+
 class TerrainRenderer3D {
 public:
     static constexpr int32_t kChunkTiles = 32;
@@ -82,7 +91,8 @@ public:
                        bool fog_enabled,
                        float time_sec,
                        const std::vector<TerrainGlow>& glows,
-                       const std::vector<WaterRipple>& ripples);
+                       const std::vector<WaterRipple>& ripples,
+                       const TerrainFlyoverParams* flyover = nullptr);
 
     gl::GLuint fog_tex() const noexcept { return fog_tex_; }
     uint32_t map_cols() const noexcept { return cols_; }

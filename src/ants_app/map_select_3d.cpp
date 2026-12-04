@@ -292,6 +292,23 @@ void MapSelect3D::init(const std::string& maps_dir,
         : (data_root_.empty() ? std::string("Extended-Maps") : (data_root_ + "Extended-Maps"));
 
     scan_directory(maps_dir, MapCategory::Original, catalogs_[0], catalogs_[2]);
+    // Order Original tab in classic size order: TINY, SMALL, MEDIUM, GAUNTLET, TREASURE, ISLANDS (matching start_menu.cpp).
+    static constexpr std::array<const char*, 6> kClassicOrder = {{
+        "tiny.lvl", "small.lvl", "medium.lvl", "gauntlet.lvl", "treasure.lvl", "islands.lvl"
+    }};
+    auto classic_rank = [](const std::string& filename) -> size_t {
+        const std::string low = to_lower_ascii(filename);
+        for (size_t i = 0; i < kClassicOrder.size(); ++i) {
+            if (low == kClassicOrder[i]) return i;
+        }
+        return kClassicOrder.size();
+    };
+    std::stable_sort(catalogs_[0].begin(), catalogs_[0].end(), [&](const MapCatalogEntry& a, const MapCatalogEntry& b) {
+        const size_t ra = classic_rank(a.filename);
+        const size_t rb = classic_rank(b.filename);
+        if (ra != rb) return ra < rb;
+        return to_lower_ascii(a.filename) < to_lower_ascii(b.filename);
+    });
     scan_directory(comm_dir, MapCategory::Community, catalogs_[1], catalogs_[2]);
     scan_directory(ext_dir, MapCategory::Extended, catalogs_[2], catalogs_[2]);
 
@@ -747,11 +764,6 @@ void MapSelect3D::on_text(const std::string& text) {
             }
         }
     }
-}
-
-std::string MapSelect3D::asset_path(const char* rel) const {
-    if (rel == nullptr) return {};
-    return data_root_.empty() ? std::string(rel) : (data_root_ + rel);
 }
 
 const MapPreview* MapSelect3D::preview_for(const MapCatalogEntry& entry, int32_t inner,

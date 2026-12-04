@@ -77,10 +77,13 @@ bool Renderer::render_world_image(const ants::assets::LevelData& level, const an
     const LayoutRect saved_picture = picture_;
     const bool saved_inset = picture_inset_;
     const LayoutPoint saved_origin = origin_;
+    const uint8_t saved_alpha = alpha_scale_;
     const bool saved_force_target = force_world_target_;                       // (the zoom's state: the camera's zoom is part of saved_camera; the world pass's own state, in_world_target_ and pass_, is idle between frames)
     const uint8_t saved_team = hud_team_id_;
     const uint32_t saved_sub_tick = sub_tick_ms_;
     const SceneSelectionClocks saved_clocks = selection_clocks_;
+    const bool saved_in_world_image = in_world_image_;
+    const render3d::FlyoverCamera3D saved_flyover = flyover_camera_;
     const TextureHandle previous_target = backend_->get_render_target();
     TextureHandle target{};
     struct PutBack {
@@ -96,13 +99,20 @@ bool Renderer::render_world_image(const ants::assets::LevelData& level, const an
         picture_ = saved_picture;
         picture_inset_ = saved_inset;
         origin_ = saved_origin;
+        alpha_scale_ = saved_alpha;
         force_world_target_ = saved_force_target;
         hud_team_id_ = saved_team;
         sub_tick_ms_ = saved_sub_tick;
         selection_clocks_ = saved_clocks;
+        in_world_image_ = saved_in_world_image;
+        flyover_camera_ = saved_flyover;
+        restore_clip();
     }};
 
     // the level as a new match sets it up, at the clock's start (every template shows its first frame: the same picture every time)
+    in_world_image_ = true;
+    flyover_camera_ = render3d::FlyoverCamera3D{};
+    alpha_scale_ = 255;
     set_level(level);
     template_now_ms_ = 0;
     ++frame_counter_;

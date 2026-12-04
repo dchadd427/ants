@@ -34,6 +34,7 @@
 #include "ants_app/health_changes.hpp"
 #include "ants_app/health_marks.hpp"
 #include "ants_app/render_backend.hpp"
+#include "ants_app/render3d/camera_3d.hpp"
 #include "ants_app/scene_list.hpp"
 #include "ants_app/screen_layout.hpp"
 #include "ants_app/view_zoom.hpp"
@@ -575,6 +576,9 @@ public:
     bool enable_view_3d(const std::string& override_models_dir = {}, std::string* error_out = nullptr);
     void disable_view_3d() noexcept;
     bool is_view_3d_active() const noexcept { return view_3d_active_; }
+    void set_flyover_camera(const render3d::FlyoverCamera3D& cam) noexcept { flyover_camera_ = cam; }
+    void clear_flyover_camera() noexcept { flyover_camera_ = render3d::FlyoverCamera3D{}; }
+    const render3d::FlyoverCamera3D& flyover_camera() const noexcept { return flyover_camera_; }
     render3d::Renderer3D* renderer_3d() noexcept { return renderer_3d_.get(); }
     const render3d::Renderer3D* renderer_3d() const noexcept { return renderer_3d_.get(); }
     SDL_Renderer* get_sdl_renderer() const noexcept { return backend_ ? backend_->sdl_renderer() : nullptr; }
@@ -885,6 +889,8 @@ private:
     uint32_t sub_tick_ms_{0};
     std::unique_ptr<render3d::Renderer3D> renderer_3d_;
     bool view_3d_active_{false};
+    bool in_world_image_{false};
+    render3d::FlyoverCamera3D flyover_camera_{};
     struct CachedPngTexture {
         TextureHandle texture{};
         int32_t w{0};

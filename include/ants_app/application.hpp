@@ -50,6 +50,7 @@
 #include "ants_app/map_fetch.hpp"
 #include "ants_app/map_select.hpp"
 #include "ants_app/map_select_3d.hpp"
+#include "ants_app/menu_backdrop_3d.hpp"
 #include "ants_app/net_overlay.hpp"
 #include "ants_app/rejoin_store.hpp"
 #include "ants_app/host_lookup.hpp"
@@ -304,6 +305,7 @@ public:
     StartMenu& start_menu() noexcept { return start_menu_; }
     ui_3d::StartMenu3D& start_menu_3d() noexcept { return start_menu_3d_; }
     ui_3d::MapSelect3D& map_select_3d() noexcept { return map_select_3d_; }
+    ui_3d::MenuBackdrop3D& menu_backdrop_3d() noexcept { return menu_backdrop_3d_; }
     const ui_3d::OpeningFlyIn& opening_fly_in() const noexcept { return opening_fly_in_; }
     const ui_3d::ScorecardVignette& scorecard_vignette() const noexcept { return scorecard_vignette_; }
     bool use_ui_3d() const noexcept { return renderer_ != nullptr && renderer_->is_view_3d_active() && !config_.headless; }
@@ -789,6 +791,7 @@ private:
     MapSelectScreen map_select_;
     ui_3d::StartMenu3D start_menu_3d_;
     ui_3d::MapSelect3D map_select_3d_;
+    ui_3d::MenuBackdrop3D menu_backdrop_3d_;
     ui_3d::OpeningFlyIn opening_fly_in_;
     ui_3d::ScorecardVignette scorecard_vignette_;
     bool menu_panel_from_start_menu_{false};
@@ -1074,6 +1077,7 @@ private:
     void sync_map_select_3d_settings();
     void handle_map_select_3d_event(const SDL_Event& event);
     void apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act);
+    std::string menu_showcase_map_path() const;
     void enter_map_select();                              // the setup screen is created (again): its labels stay empty until its refresh
 
     void play_next_ingame_music();

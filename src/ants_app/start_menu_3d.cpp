@@ -65,17 +65,8 @@ void draw_glass_panel(IRenderer& renderer, const LayoutRect& r,
     }
 }
 
-void draw_backdrop_cover(IRenderer& renderer, const std::string& path, int32_t cw, int32_t ch) {
-    int32_t iw = 0;
-    int32_t ih = 0;
-    if (renderer.query_png_size(path, iw, ih) && iw > 0 && ih > 0) {
-        int32_t sx = 0, sy = 0, sw = 0, sh = 0;
-        compute_cover_crop(iw, ih, cw, ch, sx, sy, sw, sh);
-        if (renderer.draw_png_file(path, 0, 0, cw, ch, sx, sy, sw, sh)) {
-            return;
-        }
-    }
-    // Graceful dark forest gradient fallback when PNG is unavailable (e.g. unit test RecordingRenderer).
+void draw_fallback_backdrop(IRenderer& renderer, int32_t cw, int32_t ch) {
+    // Graceful dark forest gradient fallback when no live 3D world was drawn (e.g. headless unit tests).
     renderer.fill_rect(0, 0, cw, ch, ColorRGBA{12, 22, 18, 255});
     renderer.fill_rect(0, 0, cw, ch / 2, ColorRGBA{18, 34, 24, 180});
 }
@@ -83,24 +74,24 @@ void draw_backdrop_cover(IRenderer& renderer, const std::string& path, int32_t c
 void draw_left_scrim(IRenderer& renderer, int32_t cw, int32_t ch) {
     // Smooth horizontal dark gradient scrim across the left 44% for effortless contrast behind logo + buttons.
     const int32_t scrim_w = std::max(280, (cw * 46) / 100);
-    constexpr int32_t kBands = 24;
-    const int32_t band_w = std::max(1, (scrim_w + kBands - 1) / kBands);
+    constexpr int32_t kBands = 72;
     for (int32_t i = 0; i < kBands; ++i) {
-        const float u = static_cast<float>(i) / static_cast<float>(kBands);
+        const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(kBands);
         const float inv = 1.0f - u;
-        const uint8_t alpha = static_cast<uint8_t>(std::lround(192.0f * inv * inv));
+        const uint8_t alpha = static_cast<uint8_t>(std::lround(196.0f * inv * inv));
         if (alpha == 0) continue;
-        const int32_t bx = i * band_w;
-        const int32_t bw = std::min(band_w, cw - bx);
-        if (bw > 0) renderer.fill_rect(bx, 0, bw, ch, ColorRGBA{6, 10, 14, alpha});
+        const int32_t bx0 = (scrim_w * i) / kBands;
+        const int32_t bx1 = std::min(cw, (scrim_w * (i + 1)) / kBands);
+        if (bx1 > bx0) renderer.fill_rect(bx0, 0, bx1 - bx0, ch, ColorRGBA{6, 10, 14, alpha});
     }
     // Subtle bottom edge vignette strip.
     const int32_t bot_h = std::max(36, ch / 10);
-    for (int32_t i = 0; i < 8; ++i) {
-        const float u = static_cast<float>(i + 1) / 8.0f;
+    constexpr int32_t kBotBands = 24;
+    for (int32_t i = 0; i < kBotBands; ++i) {
+        const float u = static_cast<float>(i + 1) / static_cast<float>(kBotBands);
         const uint8_t a = static_cast<uint8_t>(std::lround(96.0f * u * u));
-        const int32_t y0 = ch - bot_h + (bot_h * i) / 8;
-        const int32_t y1 = ch - bot_h + (bot_h * (i + 1)) / 8;
+        const int32_t y0 = ch - bot_h + (bot_h * i) / kBotBands;
+        const int32_t y1 = ch - bot_h + (bot_h * (i + 1)) / kBotBands;
         if (y1 > y0) renderer.fill_rect(0, y0, cw, y1 - y0, ColorRGBA{4, 7, 10, a});
     }
 }
@@ -258,9 +249,9 @@ void StartMenu3D::compute_main_layout(int32_t canvas_w, int32_t canvas_h, const 
 
     const int32_t left_x = std::max(28, canvas_w / 22);
     const int32_t stack_w = std::clamp((canvas_w * 26) / 100, 210, 290);
-    const int32_t logo_w = std::clamp((canvas_w * 30) / 100, 224, 340);
-    const int32_t logo_h = (logo_w * 332) / 720;  // matches 720x332 ants_logo.png aspect ratio
-    const int32_t logo_y = std::max(24, (canvas_h * 8) / 100);
+    const int32_t logo_w = std::clamp((canvas_w * 32) / 100, 240, 360);
+    const int32_t logo_h = (logo_w * 40) / 100;  // generous container; render() preserves exact natural logo aspect
+    const int32_t logo_y = std::max(20, (canvas_h * 7) / 100);
     out_logo = LayoutRect{left_x - 4, logo_y, logo_w, logo_h};
 
     const bool has_rejoin = menu.rejoin().has_value();
@@ -593,11 +584,14 @@ void StartMenu3D::on_text(const std::string& text, StartMenu& menu) {
     }
 }
 
-void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h, const StartMenu& menu) const {
+void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h, const StartMenu& menu,
+                         bool has_live_backdrop) const {
     if (canvas_w <= 0 || canvas_h <= 0) return;
 
-    // 1. Aspect-fill sunlit 3D meadow hero backdrop (zero stretching).
-    draw_backdrop_cover(renderer, asset_path(kHeroBackdropAsset), canvas_w, canvas_h);
+    // 1. Live 3D perspective fly-over world is already rendered behind us when has_live_backdrop is true.
+    if (!has_live_backdrop) {
+        draw_fallback_backdrop(renderer, canvas_w, canvas_h);
+    }
 
     const int32_t slide_dx = transition_.slide_offset_px();
     const int32_t panel_alpha = transition_.alpha_u8();
@@ -612,11 +606,24 @@ void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h
         renderer.set_origin(slide_dx, 0);
         renderer.set_alpha_scale(panel_alpha);
 
-        // 2. Sculpted emerald-and-gold "ANTS" emblem (strictly "ANTS", zero subtitle).
+        // 2. Reimagined 3D "ants!" emblem fitted at its exact natural aspect ratio (strictly zero subtitle / zero 1998 reuse).
         const std::string logo_file = asset_path(kAntsLogoAsset);
-        if (!renderer.draw_png_file(logo_file, logo.x, logo.y, logo.w, logo.h)) {
+        int32_t draw_x = logo.x;
+        int32_t draw_y = logo.y;
+        int32_t draw_w = logo.w;
+        int32_t draw_h = logo.h;
+        int32_t iw = 0;
+        int32_t ih = 0;
+        if (renderer.query_png_size(logo_file, iw, ih) && iw > 0 && ih > 0) {
+            const double scale = std::min(static_cast<double>(logo.w) / static_cast<double>(iw),
+                                          static_cast<double>(logo.h) / static_cast<double>(ih));
+            draw_w = std::max(1, static_cast<int32_t>(std::lround(static_cast<double>(iw) * scale)));
+            draw_h = std::max(1, static_cast<int32_t>(std::lround(static_cast<double>(ih) * scale)));
+            draw_y = logo.y + (logo.h - draw_h) / 2;
+        }
+        if (!renderer.draw_png_file(logo_file, draw_x, draw_y, draw_w, draw_h)) {
             // Clean typographic fallback if logo PNG is missing.
-            renderer.draw_text("ANTS", logo.x + 12, logo.y + 18, kGold, FontSize::Px35);
+            renderer.draw_text("ants!", logo.x + 12, logo.y + 18, kGold, FontSize::Px35);
         }
 
         // 3. Left-third dark-glass button stack.

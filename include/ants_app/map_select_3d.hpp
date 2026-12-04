@@ -3,7 +3,7 @@
 // Modern 3-Column Dark-Glass 3D Map Selection ("MATCH SETUP") + Dedicated Room Chat.
 // Active exclusively in 3D view; classic 2D MapSelectScreen stays 100% untouched for 2D/headless tests.
 //
-// Layout over smoothly dimmed hero_backdrop.png:
+// Layout over smoothly dimmed live 3D perspective fly-over backdrop:
 //   - Top header: "MATCH SETUP" (warm gold) + breadcrumb ("Single Player" / "Room Lobby") + "Back" button top-right
 //   - Left column (~26%): Map Browser Card (Original | Community | Extended tabs, live "Search maps..." filter,
 //     scrollable map list with size badges 32x32 / 64x64 / 512x512, emerald active highlight)
@@ -194,7 +194,9 @@ public:
     void on_text(const std::string& text);
 
     /// Renders the complete 3-column dark-glass Match Setup screen.
-    void render(IRenderer& renderer, const assets::AssetArchive& archive, int32_t canvas_w, int32_t canvas_h);
+    /// When `has_live_backdrop` is true, renders a crisp dark vignette over the live 3D world behind the cards.
+    void render(IRenderer& renderer, const assets::AssetArchive& archive, int32_t canvas_w, int32_t canvas_h,
+                bool has_live_backdrop = false);
 
     /// Fast LVL header reader (parses version, width, height, description in microseconds without allocating cells).
     static bool read_lvl_header_fast(const std::string& path, MapCatalogEntry& out);
@@ -239,7 +241,6 @@ private:
     HitTarget hit_test(int32_t x, int32_t y, const MapSelect3DLayout& lay) const noexcept;
     const MapPreview* preview_for(const MapCatalogEntry& entry, int32_t inner,
                                   IRenderer& renderer, const assets::AssetArchive& archive);
-    std::string asset_path(const char* rel) const;
 
     std::string data_root_;
     std::array<std::vector<MapCatalogEntry>, 3> catalogs_{};

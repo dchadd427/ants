@@ -118,10 +118,12 @@ bool Renderer3D::init(const std::string& data_root,
 
     if (!pbr_prog_.compile("pbr_instanced", kPbrInstancedVs, kPbrInstancedFs, error_out) ||
         !shadow_prog_.compile("shadow_instanced", kShadowInstancedVs, kShadowInstancedFs, error_out) ||
-        !contact_shadow_prog_.compile("contact_shadow", kContactShadowVs, kContactShadowFs, error_out)) {
+        !contact_shadow_prog_.compile("contact_shadow", kContactShadowVs, kContactShadowFs, error_out) ||
+        !sky_prog_.compile("flyover_sky", kFlyoverSkyVs, kFlyoverSkyFs, error_out)) {
         shutdown();
         return false;
     }
+    gl::gen_vertex_arrays(1, &sky_vao_);
 
     pbr_prog_.bind_uniform_block("TeamColorBlock", kTeamUboBinding);
     pbr_prog_.bind_uniform_block("MaterialBlock", kMaterialUboBinding);
@@ -230,11 +232,14 @@ void Renderer3D::shutdown() noexcept {
     pbr_prog_.destroy();
     shadow_prog_.destroy();
     contact_shadow_prog_.destroy();
+    sky_prog_.destroy();
     if (gl::loaded()) {
+        if (sky_vao_ != 0u) gl::delete_vertex_arrays(1, &sky_vao_);
         if (contact_vbo_ != 0u) gl::delete_buffers(1, &contact_vbo_);
         if (contact_vao_ != 0u) gl::delete_vertex_arrays(1, &contact_vao_);
         if (instance_vbo_ != 0u) gl::delete_buffers(1, &instance_vbo_);
     }
+    sky_vao_ = 0u;
     contact_vbo_ = 0u;
     contact_vao_ = 0u;
     instance_vbo_ = 0u;
@@ -520,23 +525,78 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     const int32_t sc_h = std::max(0, sc_y1 - sc_y0);
     if (sc_w <= 0 || sc_h <= 0) return;
 
-    // Fixed 53-degree oblique orthographic Camera3D matching ViewportCamera at Y = 0
-    const Camera3D cam3d = Camera3D::from_2d(
-        static_cast<double>(view.cam_x_px),
-        static_cast<double>(view.cam_y_px),
-        view.zoom,
-        LayoutRect{view.view_x, view.view_y, view.viewport_w, view.viewport_h});
+    const bool flyover = view.flyover.active;
+    const float map_w = static_cast<float>(std::max<uint32_t>(1u, grid.width()));
+    const float map_h = static_cast<float>(std::max<uint32_t>(1u, grid.height()));
 
-    const float z = cam3d.zoom;
-    const float half_w = static_cast<float>(cam3d.half_w_tiles);
-    const float half_h = static_cast<float>(cam3d.half_h_tiles);
-    const float cx = static_cast<float>(cam3d.center_x_tiles);
-    const float cz = static_cast<float>(cam3d.center_z_tiles);
-    const float min_tx = cx - half_w;
-    const float max_tx = cx + half_w;
-    const float min_tz = cz - half_h;
-    const float max_tz = cz + half_h;
-    const float* view_proj = cam3d.vp_world.data();
+    // Fixed 53-degree oblique orthographic Camera3D for gameplay, OR optional perspective FlyoverCamera3D for menus.
+    Camera3D cam3d{};
+    FlyoverFrame3D fly_frame{};
+    float z = 1.0f;
+    float half_w = 15.0f;
+    float half_h = 10.0f;
+    float cx = map_w * 0.5f;
+    float cz = map_h * 0.5f;
+    float min_tx = 0.0f;
+    float max_tx = map_w;
+    float min_tz = 0.0f;
+    float max_tz = map_h;
+    const float* view_proj = nullptr;
+    float view_dir[3]{0.0f, kSinTheta, kCosTheta};
+    float cam_right[3]{1.0f, 0.0f, 0.0f};
+    float cam_up[3]{0.0f, kCosTheta, -kSinTheta};
+    float camera_pos[3]{cx, 20.0f * kSinTheta, cz + 20.0f * kCosTheta};
+    int32_t is_ortho = Camera3D::is_ortho();
+
+    if (flyover) {
+        const float aspect = static_cast<float>(gl_vp_w) / static_cast<float>(std::max(1, gl_vp_h));
+        fly_frame = build_flyover_frame(view.flyover, aspect);
+        view_proj = fly_frame.view_proj.data();
+        for (int i = 0; i < 3; ++i) {
+            cam_right[i] = fly_frame.cam_right[i];
+            cam_up[i] = fly_frame.cam_up[i];
+            view_dir[i] = fly_frame.view_dir[i];
+            camera_pos[i] = view.flyover.eye[i];
+        }
+        cx = view.flyover.target[0];
+        cz = view.flyover.target[2];
+        z = 1.25f;  // Highest detail LOD0 for close cinematic drone fly-over
+        is_ortho = 0;
+        if (grid.width() <= 96u && grid.height() <= 96u) {
+            min_tx = 0.0f; max_tx = map_w;
+            min_tz = 0.0f; max_tz = map_h;
+        } else {
+            const float mid_x = 0.5f * (view.flyover.eye[0] + view.flyover.target[0]);
+            const float mid_z = 0.5f * (view.flyover.eye[2] + view.flyover.target[2]);
+            min_tx = std::max(0.0f, mid_x - 36.0f);
+            max_tx = std::min(map_w, mid_x + 36.0f);
+            min_tz = std::max(0.0f, mid_z - 36.0f);
+            max_tz = std::min(map_h, mid_z + 36.0f);
+        }
+        half_w = 18.0f;
+        half_h = 18.0f;
+    } else {
+        cam3d = Camera3D::from_2d(
+            static_cast<double>(view.cam_x_px),
+            static_cast<double>(view.cam_y_px),
+            view.zoom,
+            LayoutRect{view.view_x, view.view_y, view.viewport_w, view.viewport_h});
+        z = cam3d.zoom;
+        half_w = static_cast<float>(cam3d.half_w_tiles);
+        half_h = static_cast<float>(cam3d.half_h_tiles);
+        cx = static_cast<float>(cam3d.center_x_tiles);
+        cz = static_cast<float>(cam3d.center_z_tiles);
+        min_tx = cx - half_w;
+        max_tx = cx + half_w;
+        min_tz = cz - half_h;
+        max_tz = cz + half_h;
+        view_proj = cam3d.vp_world.data();
+        const Vec3f vd = Camera3D::view_dir();
+        view_dir[0] = vd.x; view_dir[1] = vd.y; view_dir[2] = vd.z;
+        camera_pos[0] = cx;
+        camera_pos[1] = 20.0f * kSinTheta;
+        camera_pos[2] = cz + 20.0f * kCosTheta;
+    }
 
     // 1. Sync map/fog & collect visible fog-gated 3D instances and VFX
     terrain_.sync_map_and_fog(grid, world, level_cache.tile_anim_id, level_cache.valid);
@@ -593,31 +653,54 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     gl::viewport(gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
     gl::enable(gl::kScissorTest);
     gl::scissor(sc_x0, view.output_h - sc_y1, sc_w, sc_h);
-    gl::enable(gl::kDepthTest);
-    gl::depth_mask(gl::kTrue);
-    gl::depth_func(gl::kLess);
     gl::clear_depth(1.0f);
     gl::clear(gl::kDepthBufferBit);
 
-    const Vec3f vd = Camera3D::view_dir();
-    const float view_dir[3]{vd.x, vd.y, vd.z};
-    const float cam_right[3]{1.0f, 0.0f, 0.0f};
-    const float cam_up[3]{0.0f, kCosTheta, -kSinTheta};
-    const float camera_pos[3]{cx, 20.0f * kSinTheta, cz + 20.0f * kCosTheta};
+    // Sunlit golden-hour sky gradient backdrop strictly in menu flyover mode (zero black void beyond distant borders)
+    if (flyover && sky_prog_ && sky_vao_ != 0u) {
+        gl::disable(gl::kDepthTest);
+        gl::depth_mask(gl::kFalse);
+        gl::disable(gl::kCullFace);
+        gl::disable(gl::kBlend);
+        sky_prog_.use();
+        sky_prog_.set_vec3("u_skyTop", view.flyover.sky_top);
+        sky_prog_.set_vec3("u_skyHorizon", view.flyover.fog_color);
+        const float sun_tint[3]{1.0f, 0.92f, 0.72f};
+        sky_prog_.set_vec3("u_sunTint", sun_tint);
+        gl::bind_vertex_array(sky_vao_);
+        gl::draw_arrays(gl::kTriangles, 0, 3);
+        gl::bind_vertex_array(0u);
+    }
+
+    gl::enable(gl::kDepthTest);
+    gl::depth_mask(gl::kTrue);
+    gl::depth_func(gl::kLess);
+
     const float shadow_texel = 1.0f / static_cast<float>(kShadowMapSize);
     const bool use_shadow = shadow_valid_ && shadow_tex_ != 0u;
     const bool fog_enabled = world.fog_of_war_enabled;
-    const float map_w = static_cast<float>(std::max<uint32_t>(1u, grid.width()));
-    const float map_h = static_cast<float>(std::max<uint32_t>(1u, grid.height()));
     const gl::GLuint fog_tex = terrain_.fog_tex() != 0u ? terrain_.fog_tex() : tex_lib_.fallback_white();
+
+    TerrainFlyoverParams terrain_fly{};
+    if (flyover) {
+        terrain_fly.active = true;
+        for (int i = 0; i < 3; ++i) {
+            terrain_fly.camera_pos[i] = camera_pos[i];
+            terrain_fly.fog_color[i] = view.flyover.fog_color[i];
+        }
+        terrain_fly.fog_start = view.flyover.fog_start;
+        terrain_fly.fog_end = view.flyover.fog_end;
+        terrain_fly.edge_fade_tiles = view.flyover.edge_fade_tiles;
+    }
+    const TerrainFlyoverParams* fly_ptr = flyover ? &terrain_fly : nullptr;
 
     // 4. Terrain Pass 0 (opaque land Y=0) + Pass 1 (recessed pond bed, shoreline pond banks & south basin seal)
     stats_.terrain_draw_calls += terrain_.draw_pass(
         0, view_proj, cached_light_vp_, view_dir, preset.terrain,
-        shadow_tex_, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_);
+        shadow_tex_, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr);
     stats_.terrain_draw_calls += terrain_.draw_pass(
         1, view_proj, cached_light_vp_, view_dir, preset.terrain,
-        shadow_tex_, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_);
+        shadow_tex_, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr);
 
     // 4b. Soft grounded contact shadow AO directly beneath visible ants (1 instanced draw call)
     if (!units_.instances().empty() && contact_shadow_prog_ && contact_vao_ != 0u) {
@@ -665,10 +748,23 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         pbr_prog_.set_vec4("u_lightMix", preset.light_mix[0], preset.light_mix[1], preset.light_mix[2], preset.light_mix[3]);
         pbr_prog_.set_float("u_rimBoost", preset.rim_boost);
         pbr_prog_.set_float("u_shadowTexel", shadow_texel);
-        pbr_prog_.set_int("u_isOrtho", Camera3D::is_ortho());
+        pbr_prog_.set_int("u_isOrtho", is_ortho);
         pbr_prog_.set_int("u_useShadowMap", use_shadow ? 1 : 0);
         pbr_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
         pbr_prog_.set_vec2("u_mapSize", map_w, map_h);
+        const float pbr_fly_fog[4]{
+            flyover ? view.flyover.fog_color[0] : 0.0f,
+            flyover ? view.flyover.fog_color[1] : 0.0f,
+            flyover ? view.flyover.fog_color[2] : 0.0f,
+            flyover ? 1.0f : 0.0f,
+        };
+        const float pbr_fly_dist[3]{
+            flyover ? view.flyover.fog_start : 18.0f,
+            flyover ? view.flyover.fog_end : 48.0f,
+            flyover ? view.flyover.edge_fade_tiles : 5.5f,
+        };
+        pbr_prog_.set_vec4("u_flyoverFog", pbr_fly_fog);
+        pbr_prog_.set_vec3("u_flyoverFogDist", pbr_fly_dist);
 
         units_.team_ubo().bind_base(kTeamUboBinding);
         gl::active_texture(gl::kTexture0);
@@ -707,7 +803,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     // 7. Terrain Pass 2 (translucent animated water surface Y=+0.004 over recessed pond bed & swimmers)
     stats_.terrain_draw_calls += terrain_.draw_pass(
         2, view_proj, cached_light_vp_, view_dir, preset.terrain,
-        shadow_tex_, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_);
+        shadow_tex_, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr);
 
     // 8. Blend 3D Ants + Blend 3D Items (glass, translucent jelly)
     if (!combined_instances_.empty()) {

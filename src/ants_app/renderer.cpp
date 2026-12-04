@@ -363,7 +363,7 @@ void Renderer::set_level(const ants::assets::LevelData& level) {
 
     map_epoch_ms_ = SDL_GetTicks();
     template_now_ms_ = 0;
-    if (renderer_3d_ && (!backend_ || !backend_->get_render_target())) {
+    if (renderer_3d_ && !in_world_image_ && (!backend_ || !backend_->get_render_target())) {
         renderer_3d_->on_level_changed();
     }
 }
@@ -429,12 +429,27 @@ void Renderer::render_world(const ants::sim::WorldState& world,
         backend_->flush_batch();
 
         // Build pure-C++ fog-gated SceneList once (single source of truth for 3D entities & 2D overlays).
+        const bool flyover = flyover_camera_.active;
         SceneInputs inputs{};
-        inputs.cam_x = (camera_.zoom == zoom::kNormal) ? camera_.world_x : static_cast<int32_t>(std::floor(camera_.x));
-        inputs.cam_y = (camera_.zoom == zoom::kNormal) ? camera_.world_y : static_cast<int32_t>(std::floor(camera_.y));
-        inputs.view_w = camera_.visible_w();
-        inputs.view_h = camera_.visible_h();
-        inputs.cull_enabled = true;
+        if (flyover) {
+            if (grid.width() <= 128u && grid.height() <= 128u) {
+                inputs.cull_enabled = false;
+            } else {
+                const float mid_x = 0.5f * (flyover_camera_.eye[0] + flyover_camera_.target[0]);
+                const float mid_z = 0.5f * (flyover_camera_.eye[2] + flyover_camera_.target[2]);
+                inputs.cam_x = static_cast<int32_t>(std::floor((mid_x - 36.0f) * static_cast<float>(TILE_SIZE)));
+                inputs.cam_y = static_cast<int32_t>(std::floor((mid_z - 36.0f) * static_cast<float>(TILE_SIZE)));
+                inputs.view_w = 72 * TILE_SIZE;
+                inputs.view_h = 72 * TILE_SIZE;
+                inputs.cull_enabled = true;
+            }
+        } else {
+            inputs.cam_x = (camera_.zoom == zoom::kNormal) ? camera_.world_x : static_cast<int32_t>(std::floor(camera_.x));
+            inputs.cam_y = (camera_.zoom == zoom::kNormal) ? camera_.world_y : static_cast<int32_t>(std::floor(camera_.y));
+            inputs.view_w = camera_.visible_w();
+            inputs.view_h = camera_.visible_h();
+            inputs.cull_enabled = true;
+        }
         inputs.viewer_team_id = hud_team_id_;
         inputs.sub_tick_ms = sub_tick_ms_;
         inputs.template_now_ms = template_now_ms_;
@@ -450,25 +465,33 @@ void Renderer::render_world(const ants::sim::WorldState& world,
         inputs.include_fog = false;
         scene_list::build(world, grid, scene_cache_, inputs, scene_list_);
 
-        const LayoutRect covered = map_view_rect(grid.width(), grid.height());
+        const LayoutRect covered = flyover
+            ? LayoutRect{0, 0, picture_.w, picture_.h}
+            : map_view_rect(grid.width(), grid.height());
         render3d::Render3DViewParams vp{};
         vp.canvas_w = canvas_w_;
         vp.canvas_h = canvas_h_;
         backend_->get_output_size(vp.output_w, vp.output_h);
         vp.picture = picture_;
         vp.covered = covered;
-        vp.view_x = camera_.view_x;
-        vp.view_y = camera_.view_y;
-        vp.viewport_w = camera_.viewport_w;
-        vp.viewport_h = camera_.viewport_h;
+        vp.view_x = flyover ? 0 : camera_.view_x;
+        vp.view_y = flyover ? 0 : camera_.view_y;
+        vp.viewport_w = flyover ? picture_.w : camera_.viewport_w;
+        vp.viewport_h = flyover ? picture_.h : camera_.viewport_h;
         vp.cam_x_px = (camera_.zoom == zoom::kNormal) ? static_cast<float>(camera_.world_x) : camera_.x;
         vp.cam_y_px = (camera_.zoom == zoom::kNormal) ? static_cast<float>(camera_.world_y) : camera_.y;
         vp.zoom = camera_.zoom;
         vp.hud_team_id = hud_team_id_;
         vp.time_sec = static_cast<float>(template_now_ms_) * 0.001f;
         vp.show_tile_grid = show_tile_grid;
+        vp.flyover = flyover_camera_;
 
         renderer_3d_->render_world(world, grid, archive_, scene_cache_, scene_list_, vp);
+
+        if (flyover) {
+            restore_clip();
+            return;
+        }
 
         // Update damage/heal tracker and Ctrl+L digits strictly from fog-visible SceneList ants
         if (changes_ != nullptr && changes_->count() > 0) {

@@ -291,4 +291,87 @@ zoom::Camera SmoothZoom::update(float dt_ms, const zoom::Fit& fit, bool centre_s
     return current_;
 }
 
+FlyoverFrame3D build_flyover_frame(const FlyoverCamera3D& cam, float aspect) noexcept {
+    FlyoverFrame3D out{};
+    const float safe_aspect = (std::isfinite(aspect) && aspect > 0.05f) ? aspect : (16.0f / 9.0f);
+    const float fov_deg = std::clamp(cam.fov_y_deg, 20.0f, 80.0f);
+    const float near_p = std::max(0.05f, cam.near_plane);
+    const float far_p = std::max(near_p + 1.0f, cam.far_plane);
+
+    float fwd[3]{
+        cam.target[0] - cam.eye[0],
+        cam.target[1] - cam.eye[1],
+        cam.target[2] - cam.eye[2],
+    };
+    const float flen = std::sqrt(fwd[0] * fwd[0] + fwd[1] * fwd[1] + fwd[2] * fwd[2]);
+    if (flen > 1e-5f) {
+        fwd[0] /= flen;
+        fwd[1] /= flen;
+        fwd[2] /= flen;
+    } else {
+        fwd[0] = 0.0f;
+        fwd[1] = -0.5f;
+        fwd[2] = -0.8660254f;
+    }
+
+    // World up = (0, 1, 0); right = normalize(cross(fwd, world_up))
+    float right[3]{-fwd[2], 0.0f, fwd[0]};
+    const float rlen = std::sqrt(right[0] * right[0] + right[2] * right[2]);
+    if (rlen > 1e-5f) {
+        right[0] /= rlen;
+        right[2] /= rlen;
+    } else {
+        right[0] = 1.0f;
+        right[1] = 0.0f;
+        right[2] = 0.0f;
+    }
+
+    const float up[3]{
+        right[1] * fwd[2] - right[2] * fwd[1],
+        right[2] * fwd[0] - right[0] * fwd[2],
+        right[0] * fwd[1] - right[1] * fwd[0],
+    };
+
+    out.cam_right[0] = right[0];
+    out.cam_right[1] = right[1];
+    out.cam_right[2] = right[2];
+    out.cam_up[0] = up[0];
+    out.cam_up[1] = up[1];
+    out.cam_up[2] = up[2];
+    out.view_dir[0] = -fwd[0];
+    out.view_dir[1] = -fwd[1];
+    out.view_dir[2] = -fwd[2];
+
+    const float dot_r = right[0] * cam.eye[0] + right[1] * cam.eye[1] + right[2] * cam.eye[2];
+    const float dot_u = up[0] * cam.eye[0] + up[1] * cam.eye[1] + up[2] * cam.eye[2];
+    const float dot_f = fwd[0] * cam.eye[0] + fwd[1] * cam.eye[1] + fwd[2] * cam.eye[2];
+
+    Mat4f v{};
+    v[0] = right[0];  v[4] = right[1];  v[8] = right[2];   v[12] = -dot_r;
+    v[1] = up[0];     v[5] = up[1];     v[9] = up[2];      v[13] = -dot_u;
+    v[2] = -fwd[0];   v[6] = -fwd[1];   v[10] = -fwd[2];   v[14] = dot_f;
+    v[3] = 0.0f;      v[7] = 0.0f;      v[11] = 0.0f;      v[15] = 1.0f;
+
+    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+    const float f = 1.0f / std::tan(fov_deg * 0.5f * kDegToRad);
+    const float inv_nf = 1.0f / (near_p - far_p);
+    Mat4f p{};
+    p[0] = f / safe_aspect;
+    p[5] = f;
+    p[10] = (far_p + near_p) * inv_nf;
+    p[11] = -1.0f;
+    p[14] = (2.0f * far_p * near_p) * inv_nf;
+
+    for (int col = 0; col < 4; ++col) {
+        for (int row = 0; row < 4; ++row) {
+            float sum = 0.0f;
+            for (int k = 0; k < 4; ++k) {
+                sum += p[static_cast<size_t>(k * 4 + row)] * v[static_cast<size_t>(col * 4 + k)];
+            }
+            out.view_proj[static_cast<size_t>(col * 4 + row)] = sum;
+        }
+    }
+    return out;
+}
+
 }  // namespace ants::app::render3d

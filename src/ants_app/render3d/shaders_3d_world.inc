@@ -125,6 +125,10 @@ uniform int u_pbrFloor;
 uniform int u_useShadowMap;
 uniform int u_waterPass;
 uniform int u_fogEnabled;
+uniform int u_isOrtho;
+uniform vec3 u_cameraPos;
+uniform vec4 u_flyoverFog;
+uniform vec3 u_flyoverFogDist;
 uniform vec3 u_viewDir;
 uniform vec3 u_keyDir;
 uniform vec3 u_fillDir;
@@ -291,6 +295,16 @@ float sampleFogVis(vec2 wp) {
     return smoothstep(0.18, 0.72, raw + n * 0.20);
 }
 
+vec3 applyFlyoverHaze(vec3 col, vec3 wp) {
+    if (u_flyoverFog.a <= 0.001) return col;
+    float camDist = length(wp - u_cameraPos);
+    float distHaze = smoothstep(u_flyoverFogDist.x, u_flyoverFogDist.y, camDist);
+    float edgeD = min(min(wp.x, u_mapSize.x - wp.x), min(wp.z, u_mapSize.y - wp.z));
+    float edgeHaze = smoothstep(u_flyoverFogDist.z, 0.15, edgeD);
+    float haze = clamp(max(distHaze * 0.86, edgeHaze), 0.0, 1.0) * u_flyoverFog.a;
+    return mix(col, u_flyoverFog.rgb, haze);
+}
+
 void main() {
     vec2 p = v_worldPos.xz;
     if (p.x < 0.0 || p.y < 0.0 || p.x >= u_mapSize.x || p.y >= u_mapSize.y) discard;
@@ -328,7 +342,7 @@ void main() {
         vec3 bedCol = mix(shallowBed, deepBed, bedDepth) +
                       mix(vec3(0.014, 0.074, 0.210), vec3(0.005, 0.042, 0.165), bedDepth) * caust * mix(0.56, 0.34, bedDepth);
         float keyLum = clamp(dot(u_keyColor, vec3(0.299, 0.587, 0.114)) * 0.34, 0.16, 1.08);
-        vec3 outBed = tgToSrgb(tgAces(bedCol * (0.68 + 0.72 * keyLum) * u_lightMix.z)) * fogVis;
+        vec3 outBed = applyFlyoverHaze(tgToSrgb(tgAces(bedCol * (0.68 + 0.72 * keyLum) * u_lightMix.z)), v_worldPos) * fogVis;
         fragColor = vec4(outBed, 1.0);
         return;
     }
@@ -350,7 +364,7 @@ void main() {
     vec2 pxUv = clamp(localUv, vec2(0.5 / 32.0), vec2(31.5 / 32.0));
     vec3 texSrgb = texture(u_atlasTex, (vec2(aCol, aRow) + pxUv) / u_atlasGrid).rgb;
 
-    vec3 V = normalize(u_viewDir);
+    vec3 V = (u_isOrtho != 0) ? normalize(u_viewDir) : normalize(u_cameraPos - v_worldPos);
     float sh = sampleTileShadow(v_worldPos);
     vec3 albedo = vec3(0.25);
     vec3 N = vec3(0.0, 1.0, 0.0);
@@ -431,7 +445,7 @@ void main() {
             float flick = 0.86 + 0.14 * sin(u_time * 10.5 + float(i) * 2.3);
             lit += (albedo + vec3(0.06)) * u_glowColors[i] * exp(-gd * gd * 2.1) * glw.w * flick;
         }
-        vec3 outCol = tgToSrgb(tgAces(lit * 1.06 * u_lightMix.z));
+        vec3 outCol = applyFlyoverHaze(tgToSrgb(tgAces(lit * 1.06 * u_lightMix.z)), v_worldPos);
         if (u_gridAlpha > 0.001) {
             vec2 gridD = abs(fract(p - 0.5) - 0.5) / max(fwidth(p), vec2(1e-4));
             float line = 1.0 - clamp(min(gridD.x, gridD.y), 0.0, 1.0);
@@ -622,7 +636,7 @@ void main() {
         lit += (albedo + vec3(0.05)) * u_glowColors[i] * exp(-d * d * 2.1) * glw.w * flick * gWrap;
     }
 
-    vec3 outCol = tgToSrgb(tgAces(lit * 1.06 * u_lightMix.z));
+    vec3 outCol = applyFlyoverHaze(tgToSrgb(tgAces(lit * 1.06 * u_lightMix.z)), v_worldPos);
     if (u_gridAlpha > 0.001) {
         vec2 gridD = abs(fract(p - 0.5) - 0.5) / max(fwidth(p), vec2(1e-4));
         float line = 1.0 - clamp(min(gridD.x, gridD.y), 0.0, 1.0);
@@ -660,6 +674,9 @@ in vec3 v_color;
 uniform sampler2D u_fogTex;
 uniform vec2 u_mapSize;
 uniform int u_fogEnabled;
+uniform vec3 u_cameraPos;
+uniform vec4 u_flyoverFog;
+uniform vec3 u_flyoverFogDist;
 uniform vec3 u_keyDir;
 uniform vec3 u_fillDir;
 uniform vec3 u_keyColor;
@@ -692,6 +709,14 @@ void main() {
     float topRim = smoothstep(-0.35, -0.02, v_worldPos.y);
     vec3 lit = v_color * (u_keyColor * (NoL * 0.42 + 0.12) + u_skyColor * (0.28 + 0.12 * topRim) * u_lightMix.x + u_fillColor * NoF * 0.22);
     vec3 outCol = pbToSrgb(pbAces(lit * 1.15 * u_lightMix.z));
+    if (u_flyoverFog.a > 0.001) {
+        float camDist = length(v_worldPos - u_cameraPos);
+        float distHaze = smoothstep(u_flyoverFogDist.x, u_flyoverFogDist.y, camDist);
+        float edgeD = min(min(xz.x, u_mapSize.x - xz.x), min(xz.y, u_mapSize.y - xz.y));
+        float edgeHaze = smoothstep(u_flyoverFogDist.z, 0.15, edgeD);
+        float haze = clamp(max(distHaze * 0.86, edgeHaze), 0.0, 1.0) * u_flyoverFog.a;
+        outCol = mix(outCol, u_flyoverFog.rgb, haze);
+    }
     fragColor = vec4(outCol * fogVis, 1.0);
 }
 )GLSL";
