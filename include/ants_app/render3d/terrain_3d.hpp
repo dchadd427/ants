@@ -103,18 +103,35 @@ private:
         int32_t slot{0};
     };
 
+    struct ChunkInstance {
+        float ox{0.0f};
+        float oy{0.0f};
+        float sw{0.0f};
+        float sh{0.0f};
+        float layer{0.0f};
+    };
+
     bool ensure_mask_cache(uint32_t cols, uint32_t rows);
     void bake_chunk_into_slot(int32_t cx, int32_t cy, int32_t slot);
+    void rebuild_pond_banks(const ants::sim::Grid& grid);
+    void destroy_pond_banks() noexcept;
     void destroy_map_resources() noexcept;
 
     GlShaderProgram ground_prog_;
+    GlShaderProgram bank_prog_;
     GlShaderProgram basin_prog_;
     GlShaderProgram stitch_prog_;
     GlShaderProgram blur_prog_;
 
     gl::GLuint quad_vao_{0};
     gl::GLuint quad_vbo_{0};
+    gl::GLuint chunk_inst_vbo_{0};
     gl::GLuint empty_vao_{0};
+    gl::GLuint bank_vao_{0};
+    gl::GLuint bank_vbo_{0};
+    gl::GLuint bank_ibo_{0};
+    uint32_t bank_index_count_{0};
+    uint64_t bank_vram_bytes_{0};
     gl::GLuint atlas_tex_{0};
     gl::GLuint mask_atlas_tex_{0};
     gl::GLuint map_tex_{0};
@@ -127,6 +144,7 @@ private:
     int32_t mask_slots_allocated_{0};
     std::vector<ChunkSlot> lru_;
     std::vector<VisibleChunk> visible_chunks_;
+    std::vector<ChunkInstance> chunk_instances_;
 
     uint32_t cols_{0};
     uint32_t rows_{0};

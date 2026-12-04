@@ -467,16 +467,19 @@ void Renderer::render_world(const ants::sim::WorldState& world,
         vp.hud_team_id = hud_team_id_;
         vp.time_sec = static_cast<float>(template_now_ms_) * 0.001f;
         vp.show_tile_grid = show_tile_grid;
+        vp.occlusion_mode = occlusion_mode_3d_;
 
         renderer_3d_->render_world(world, grid, archive_, scene_cache_, scene_list_, vp);
 
         // Update damage/heal tracker and Ctrl+L digits strictly from fog-visible SceneList ants
         if (changes_ != nullptr && changes_->count() > 0) {
-            for (const auto& a : world.ants) {
-                if (!health::ant_drawn(world, hud_team_id_, a)) changes_->note_hidden(a.id);
+            for (const auto& ant : world.ants) {
+                if (!health::ant_drawn(world, hud_team_id_, ant)) {
+                    changes_->note_hidden(ant.id);
+                }
             }
-            for (const auto& sa : scene_list_.ants) {
-                changes_->note_position(sa.id, sa.draw_x, sa.draw_y);
+            for (const auto& vis_ant : scene_list_.ants) {
+                changes_->note_position(vis_ant.id, vis_ant.draw_x, vis_ant.draw_y);
             }
         }
         if (health_.style == health::Style::Number) {
@@ -487,11 +490,11 @@ void Renderer::render_world(const ants::sim::WorldState& world,
             }
         }
 
-        // Composite 2D overlays (VFX, burns, selection ears, hill brackets, click markers, scores, health marks)
+        // Composite 2D overlays (skipping effects/burns/xmarks handled natively by VfxRenderer3D)
         const SDL_Rect clip_rect = placed(covered.x, covered.y, covered.w, covered.h);
         backend_->set_clip_rect(&clip_rect);
-        draw_scene_effects(scene_list_);
-        draw_overlays(scene_list_);
+        draw_scene_effects(scene_list_, true /* skip_3d_vfx */);
+        draw_overlays(scene_list_, true /* skip_3d_vfx */);
         draw_health_marks();
         if (show_tile_grid) {
             render_tile_grid(grid, mouse_x, mouse_y);

@@ -30,6 +30,7 @@ flat out uint v_flags;
 out float v_teamId;
 out float v_allowUnderwater;
 out float v_fogExempt;
+out float v_isTall;
 
 void main() {
     int baseX = int(a_meta.x) * 3;
@@ -89,7 +90,8 @@ void main() {
     v_flags = a_meta.w;
     v_teamId = i_teamMeta.x;
     v_allowUnderwater = i_teamMeta.y;
-    v_fogExempt = i_teamMeta.z;
+    v_fogExempt = mod(i_teamMeta.z, 2.0);
+    v_isTall = step(1.5, i_teamMeta.z);
     gl_Position = u_viewProj * vec4(wp, 1.0);
 }
 )GLSL";
@@ -102,9 +104,10 @@ layout(std140) uniform TeamColorBlock {
 };
 
 layout(std140) uniform MaterialBlock {
-    vec4 u_matBase[16];     // linear rgb + alpha
-    vec4 u_matPbr[16];      // metallic, roughness, normalScale, matKind
-    vec4 u_matEmissive[16]; // linear emissive rgb, hasNormalTex (0/1)
+    vec4 u_matBase[16];      // linear rgb + alpha
+    vec4 u_matPbr[16];       // metallic, roughness, normalScale, matKind
+    vec4 u_matEmissive[16];  // linear emissive rgb, hasNormalTex (0/1)
+    vec4 u_matTexLayers[16]; // baseLayer, normalLayer, mrLayer, unused
 };
 
 in vec3 v_worldPos;
@@ -117,6 +120,7 @@ flat in uint v_flags;
 in float v_teamId;
 in float v_allowUnderwater;
 in float v_fogExempt;
+in float v_isTall;
 
 uniform vec3 u_cameraPos;
 uniform vec3 u_viewDir;
@@ -140,12 +144,22 @@ uniform int u_useShadowMap;
 uniform int u_fogEnabled;
 uniform vec2 u_mapSize;
 uniform mat4 u_lightViewProj;
-uniform sampler2D u_baseTex;
-uniform sampler2D u_normalTex;
-uniform sampler2D u_mrTex;
+uniform vec4 u_fadeSpots[16];
+uniform int u_fadeSpotCount;
+uniform sampler2DArray u_baseArray;
+uniform sampler2DArray u_normalArray;
+uniform sampler2DArray u_mrArray;
 uniform sampler2D u_shadowMap;
 uniform sampler2D u_fogTex;
 out vec4 fragColor;
+
+float bayer4x4(ivec2 p) {
+    int x = p.x & 3;
+    int y = p.y & 3;
+    int q0 = ((x & 1) ^ (y & 1)) * 2 + (y & 1);
+    int q1 = (((x >> 1) & 1) ^ ((y >> 1) & 1)) * 2 + ((y >> 1) & 1);
+    return (float(q0 * 4 + q1) + 0.5) / 16.0;
+}
 
 float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
     vec4 lp = u_lightViewProj * vec4(wp + N * 0.055, 1.0);
@@ -161,8 +175,8 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
     return vis * 0.25;
 }
 
-vec3 applyNormalMap(vec3 N, vec3 pos, vec2 uv, float normScale, out float slope) {
-    vec3 mapN = texture(u_normalTex, uv).xyz * 2.0 - 1.0;
+vec3 applyNormalMap(vec3 N, vec3 pos, vec2 uv, float normLayer, float normScale, out float slope) {
+    vec3 mapN = texture(u_normalArray, vec3(uv, normLayer)).xyz * 2.0 - 1.0;
     vec2 scaledXY = mapN.xy * normScale;
     slope = length(scaledXY);
     mapN = normalize(vec3(scaledXY, max(mapN.z, 1e-4)));
@@ -265,10 +279,34 @@ void main() {
         }
     }
 
+    if (u_fadeSpotCount > 0 && v_isTall > 0.5) {
+        vec3 Vray = normalize(u_viewDir);
+        float maxFade = 0.0;
+        for (int fi = 0; fi < 16; ++fi) {
+            if (fi >= u_fadeSpotCount) break;
+            vec4 sp = u_fadeSpots[fi];
+            vec3 d = v_worldPos - sp.xyz;
+            float along = dot(d, Vray);
+            if (along > 0.08) {
+                float perp = length(d - Vray * along);
+                float r = max(sp.w, 0.25);
+                if (perp < r) {
+                    float radial = 1.0 - smoothstep(r * 0.30, r, perp);
+                    float depthW = smoothstep(0.08, 0.38, along);
+                    maxFade = max(maxFade, radial * depthW * 0.78);
+                }
+            }
+        }
+        if (maxFade > 0.02 && maxFade > bayer4x4(ivec2(gl_FragCoord.xy))) {
+            discard;
+        }
+    }
+
     int mi = clamp(int(v_matIdx), 0, 15);
     vec4 matBase = u_matBase[mi];
     vec4 matPbr = u_matPbr[mi];
     vec4 matEmis = u_matEmissive[mi];
+    vec4 matLayers = u_matTexLayers[mi];
 
     vec3 baseCol = matBase.rgb;
     int tid = clamp(int(floor(v_teamId + 0.5)), 0, 3);
@@ -288,7 +326,7 @@ void main() {
     if (!gl_FrontFacing) N = -N;
     float normSlope = 0.0;
     if (hasNorm == 1 && normScale > 0.0) {
-        N = applyNormalMap(N, v_worldPos, v_uv, normScale, normSlope);
+        N = applyNormalMap(N, v_worldPos, v_uv, matLayers.y, normScale, normSlope);
     }
 
     float stoneGrain = 0.5, stoneFine = 0.5;
@@ -308,8 +346,8 @@ void main() {
     }
     vec3 V = (u_isOrtho != 0) ? normalize(u_viewDir) : normalize(u_cameraPos - v_worldPos);
 
-    vec4 baseSample = texture(u_baseTex, v_uv);
-    vec4 mrSample = texture(u_mrTex, v_uv);
+    vec4 baseSample = texture(u_baseArray, vec3(v_uv, matLayers.x));
+    vec4 mrSample = texture(u_mrArray, vec3(v_uv, matLayers.z));
     float rough = clamp(roughness * mrSample.g, 0.04, 0.98);
     float met = clamp(metallic * mrSample.b, 0.0, 1.0);
     if (matKind == 5) {
@@ -417,6 +455,59 @@ void main() {
         outCol = mix(outCol * vec3(0.55, 0.86, 1.16), vec3(0.06, 0.26, 0.60), clamp(0.24 + (1.0 - exp(-depth * 1.45)) * 0.44, 0.0, 0.76));
     }
     fragColor = vec4(outCol * fogVis, outAlpha);
+}
+)GLSL";
+
+constexpr const char* kAntSilhouetteFs = R"GLSL(
+in vec3 v_worldPos;
+in vec3 v_worldNormal;
+in vec3 v_color;
+in vec2 v_uv;
+flat in uint v_teamSlot;
+flat in uint v_matIdx;
+flat in uint v_flags;
+in float v_teamId;
+in float v_allowUnderwater;
+in float v_fogExempt;
+in float v_isTall;
+
+uniform vec3 u_cameraPos;
+uniform vec3 u_viewDir;
+uniform int u_isOrtho;
+uniform int u_fogEnabled;
+uniform vec2 u_mapSize;
+uniform sampler2D u_fogTex;
+out vec4 fragColor;
+
+void main() {
+    if (v_worldPos.y < 0.025) discard;
+    if (u_fogEnabled != 0 && v_fogExempt < 0.5) {
+        float rawFog = texture(u_fogTex, clamp(v_worldPos.xz / u_mapSize, vec2(0.001), vec2(0.999))).r;
+        if (rawFog < 0.25) discard;
+    }
+
+    int tid = clamp(int(floor(v_teamId + 0.5)), 0, 3);
+    vec3 rimCol = vec3(0.32, 1.00, 0.58);
+    vec3 coreCol = vec3(0.08, 0.56, 0.30);
+    if (tid == 1) {
+        rimCol = vec3(1.00, 0.34, 0.30);
+        coreCol = vec3(0.68, 0.10, 0.12);
+    } else if (tid == 2) {
+        rimCol = vec3(0.36, 0.74, 1.00);
+        coreCol = vec3(0.10, 0.34, 0.76);
+    } else if (tid == 3) {
+        rimCol = vec3(0.84, 0.90, 1.00);
+        coreCol = vec3(0.32, 0.38, 0.50);
+    }
+
+    vec3 N = normalize(v_worldNormal);
+    vec3 V = (u_isOrtho != 0) ? normalize(u_viewDir) : normalize(u_cameraPos - v_worldPos);
+    float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);
+    float rim = pow(1.0 - ndv, 1.75);
+    float topGrad = 0.84 + 0.16 * clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 col = mix(coreCol * topGrad, rimCol, clamp(rim * 1.35 + 0.12, 0.0, 1.0));
+    float alpha = clamp(mix(0.54, 0.96, rim), 0.0, 0.96);
+    fragColor = vec4(col, alpha);
 }
 )GLSL";
 

@@ -85,22 +85,28 @@ void main() {
 
 constexpr const char* kTileGroundVs = R"GLSL(
 layout(location = 0) in vec2 a_unitPos;
+layout(location = 1) in vec4 a_chunkRect;
+layout(location = 2) in float a_chunkLayer;
 uniform mat4 u_viewProj;
-uniform vec2 u_quadOrigin;
-uniform vec2 u_quadSize;
 uniform float u_yOffset;
 out vec3 v_worldPos;
+flat out vec2 v_chunkOrigin;
+flat out float v_chunkLayer;
 
 void main() {
-    vec2 xz = u_quadOrigin + a_unitPos * u_quadSize;
+    vec2 xz = a_chunkRect.xy + a_unitPos * a_chunkRect.zw;
     vec3 wp = vec3(xz.x, u_yOffset, xz.y);
     v_worldPos = wp;
+    v_chunkOrigin = a_chunkRect.xy;
+    v_chunkLayer = a_chunkLayer;
     gl_Position = u_viewProj * vec4(wp, 1.0);
 }
 )GLSL";
 
 constexpr const char* kTileGroundFs = R"GLSL(
 in vec3 v_worldPos;
+flat in vec2 v_chunkOrigin;
+flat in float v_chunkLayer;
 uniform sampler2D u_atlasTex;
 uniform sampler2D u_mapTex;
 uniform sampler2DArray u_maskArray;
@@ -109,10 +115,8 @@ uniform sampler2D u_fogTex;
 uniform mat4 u_lightViewProj;
 uniform vec2 u_mapSize;
 uniform vec2 u_atlasGrid;
-uniform vec2 u_chunkOrigin;
 uniform float u_chunkHalo;
 uniform float u_chunkSpan;
-uniform float u_chunkLayer;
 uniform float u_gridAlpha;
 uniform float u_shadowStrength;
 uniform float u_time;
@@ -181,8 +185,8 @@ float tgFbm2(vec2 p) {
 }
 
 vec4 sampleMaskRaw(vec2 wp) {
-    vec2 uv = clamp((wp - u_chunkOrigin + vec2(u_chunkHalo)) / u_chunkSpan, vec2(0.002), vec2(0.998));
-    return texture(u_maskArray, vec3(uv, u_chunkLayer));
+    vec2 uv = clamp((wp - v_chunkOrigin + vec2(u_chunkHalo)) / u_chunkSpan, vec2(0.002), vec2(0.998));
+    return texture(u_maskArray, vec3(uv, v_chunkLayer));
 }
 
 vec4 sampleMask(vec2 wp) {
@@ -390,13 +394,18 @@ void main() {
             float d = length(p - rp.xy);
             float maxR = max(rp.w, 0.55);
             if (d < maxR) {
-                float collar = smoothstep(0.22, 0.09, d) * smoothstep(0.02, 0.065, d);
-                float splashJitter = 0.74 + 0.26 * sin(atan(p.y - rp.y, p.x - rp.x) * 7.0 + u_time * 7.5 + float(i));
-                float r1 = fract(u_time * 0.95 + rp.z) * maxR;
-                float r2 = fract(u_time * 0.95 + rp.z + 0.5) * maxR;
-                float ring1 = exp(-pow((d - r1) / 0.052, 2.0)) * (1.0 - r1 / maxR);
-                float ring2 = exp(-pow((d - r2) / 0.052, 2.0)) * (1.0 - r2 / maxR);
-                foam = max(foam, clamp(collar * splashJitter * 0.92 + (ring1 + ring2) * 0.72, 0.0, 1.0));
+                float collar = smoothstep(0.22, 0.05, d) * smoothstep(0.01, 0.04, d);
+                float splashNoise = 0.48 + 0.52 * tgNoise(p * 7.5 + vec2(u_time * 1.4, -u_time * 1.1));
+                float r1 = fract(u_time * 0.92 + rp.z) * maxR;
+                float r2 = fract(u_time * 0.92 + rp.z + 0.5) * maxR;
+                float ring1 = exp(-pow((d - r1) / 0.055, 2.0)) * (1.0 - r1 / maxR);
+                float ring2 = exp(-pow((d - r2) / 0.055, 2.0)) * (1.0 - r2 / maxR);
+                float wake = clamp(collar * splashNoise * 0.58 + (ring1 + ring2) * 0.78, 0.0, 1.0);
+                foam = max(foam, wake);
+                if (d > 0.02) {
+                    vec2 rDir = (p - rp.xy) / d;
+                    N = normalize(N + vec3(rDir.x, 0.0, rDir.y) * ((ring1 + ring2) * 0.28));
+                }
             }
         }
         float shoreAlpha = smoothstep(0.04, 0.36, waterW);
@@ -614,6 +623,66 @@ void main() {
         outCol = mix(outCol, u_gridColor, alpha);
     }
 
+    fragColor = vec4(outCol * fogVis, 1.0);
+}
+)GLSL";
+
+constexpr const char* kPondBankVs = R"GLSL(
+layout(location = 0) in vec3 a_pos;
+layout(location = 1) in vec3 a_normal;
+layout(location = 2) in vec3 a_color;
+uniform mat4 u_viewProj;
+out vec3 v_worldPos;
+out vec3 v_worldNormal;
+out vec3 v_color;
+
+void main() {
+    v_worldPos = a_pos;
+    v_worldNormal = a_normal;
+    v_color = a_color;
+    gl_Position = u_viewProj * vec4(a_pos, 1.0);
+}
+)GLSL";
+
+constexpr const char* kPondBankFs = R"GLSL(
+in vec3 v_worldPos;
+in vec3 v_worldNormal;
+in vec3 v_color;
+uniform sampler2D u_fogTex;
+uniform vec2 u_mapSize;
+uniform int u_fogEnabled;
+uniform vec3 u_keyDir;
+uniform vec3 u_fillDir;
+uniform vec3 u_keyColor;
+uniform vec3 u_fillColor;
+uniform vec3 u_skyColor;
+uniform vec4 u_lightMix;
+out vec4 fragColor;
+
+vec3 pbAces(vec3 x) {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+vec3 pbToSrgb(vec3 c) {
+    return mix(12.92 * c, 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}
+
+void main() {
+    vec2 xz = v_worldPos.xz;
+    if (xz.x < 0.0 || xz.y < 0.0 || xz.x > u_mapSize.x || xz.y > u_mapSize.y) discard;
+    float fogVis = 1.0;
+    if (u_fogEnabled != 0) {
+        fogVis = smoothstep(0.18, 0.72, texture(u_fogTex, clamp(xz / u_mapSize, vec2(0.001), vec2(0.999))).r);
+        if (fogVis < 0.005) {
+            fragColor = vec4(0.0, 0.0, 0.0, 1.0);
+            return;
+        }
+    }
+    vec3 N = normalize(v_worldNormal);
+    float NoL = max(dot(N, u_keyDir), 0.0);
+    float NoF = max(dot(N, u_fillDir), 0.0);
+    float topRim = smoothstep(-0.35, -0.02, v_worldPos.y);
+    vec3 lit = v_color * (u_keyColor * (NoL * 0.42 + 0.12) + u_skyColor * (0.28 + 0.12 * topRim) * u_lightMix.x + u_fillColor * NoF * 0.22);
+    vec3 outCol = pbToSrgb(pbAces(lit * 1.15 * u_lightMix.z));
     fragColor = vec4(outCol * fogVis, 1.0);
 }
 )GLSL";

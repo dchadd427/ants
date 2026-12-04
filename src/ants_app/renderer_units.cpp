@@ -265,12 +265,13 @@ void Renderer::draw_sorted_entities(const SceneList& scene) {
     }
 }
 
-void Renderer::draw_scene_effects(const SceneList& scene) {
+void Renderer::draw_scene_effects(const SceneList& scene, bool skip_3d_vfx) {
     if (!archive_ || !texture_cache_) return;
     const LayoutRect view = world_view();
     for (const SceneSortEntry& entry : scene.sorted_entities) {
         if (entry.kind != SceneSortKind::Effect) continue;
         const SceneEffect& se = scene.effects[entry.index];
+        if (skip_3d_vfx && render3d::vfx_3d_handles_effect(se.anim_name)) continue;
         if (se.anim_id < 0 || static_cast<size_t>(se.anim_id) >= archive_->animation_count()) continue;
         const auto& seq = archive_->get_animation(static_cast<uint32_t>(se.anim_id));
         if (seq.subitems.empty()) continue;
@@ -290,13 +291,13 @@ int64_t Renderer::overlay_now_ms() const {
     return anim_clock_pin_ms_ >= 0 ? static_cast<int64_t>(anim_clock_pin_ms_) : static_cast<int64_t>(SDL_GetTicks());
 }
 
-void Renderer::draw_overlays(const SceneList& scene) {
+void Renderer::draw_overlays(const SceneList& scene, bool skip_3d_vfx) {
     const LayoutRect view = world_view();
 
     for (const SceneOverlayEntry& entry : scene.sorted_overlays) {
         switch (entry.kind) {
             case SceneOverlayKind::Burn: {
-                if (!archive_ || !texture_cache_) break;
+                if (skip_3d_vfx || !archive_ || !texture_cache_) break;
                 const SceneBurnOverlay& bo = scene.burn_overlays[entry.index];
                 if (bo.anim_id < 0 || static_cast<size_t>(bo.anim_id) >= archive_->animation_count()) break;
                 const auto& seq = archive_->get_animation(static_cast<uint32_t>(bo.anim_id));
@@ -344,6 +345,7 @@ void Renderer::draw_overlays(const SceneList& scene) {
             case SceneOverlayKind::Transient: {
                 if (!archive_ || !texture_cache_) break;
                 const SceneTransientSprite& ts = scene.transient_sprites[entry.index];
+                if (skip_3d_vfx && (ts.anim_name == "xmarks" || ts.anim_name == "XMARKS")) break;
                 if (ts.anim_id < 0 || static_cast<size_t>(ts.anim_id) >= archive_->animation_count()) break;
                 const auto& seq = archive_->get_animation(static_cast<uint32_t>(ts.anim_id));
                 if (seq.subitems.empty()) break;

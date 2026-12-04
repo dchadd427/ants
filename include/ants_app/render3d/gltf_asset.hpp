@@ -47,18 +47,22 @@ struct alignas(16) MaterialBlockUbo {
     float base_color[kMaxMaterialsPerAsset][4]{};  // linear RGB + alpha
     float pbr[kMaxMaterialsPerAsset][4]{};         // metallic, roughness, normalScale, matKind
     float emissive[kMaxMaterialsPerAsset][4]{};    // linear emissive RGB + hasNormalTex (0/1)
+    float tex_layers[kMaxMaterialsPerAsset][4]{};  // x=baseLayer, y=normalLayer, z=mrLayer, w=unused
 };
-static_assert(sizeof(MaterialBlockUbo) == kMaxMaterialsPerAsset * 48u, "MaterialBlockUbo std140 size");
+static_assert(sizeof(MaterialBlockUbo) == kMaxMaterialsPerAsset * 64u, "MaterialBlockUbo std140 size");
+
+struct BakedMatTexRef {
+    std::string base_uri;
+    std::string normal_uri;
+    std::string mr_uri;
+    int32_t emb_base{-1};
+    int32_t emb_normal{-1};
+    int32_t emb_mr{-1};
+};
 
 struct BakedBatch {
     uint32_t first_index{0};
     uint32_t index_count{0};
-    std::string base_tex_uri;
-    std::string normal_tex_uri;
-    std::string mr_tex_uri;
-    int32_t embedded_base_idx{-1};
-    int32_t embedded_normal_idx{-1};
-    int32_t embedded_mr_idx{-1};
     bool is_blend{false};
     bool double_sided{false};
 };
@@ -77,6 +81,7 @@ struct BakedGltfCpu {
     std::vector<RigidVertex> vertices;
     std::vector<uint32_t> indices;
     MaterialBlockUbo material_ubo{};
+    std::array<BakedMatTexRef, kMaxMaterialsPerAsset> material_tex_refs{};
     uint32_t material_count{0};
     std::vector<BakedBatch> batches;  // opaque batches first, then blend batches
 
@@ -91,6 +96,12 @@ struct BakedGltfCpu {
     std::array<float, 3> bbox_min{0.0f, 0.0f, 0.0f};
     std::array<float, 3> bbox_max{0.0f, 0.0f, 0.0f};
     std::array<float, 3> size{0.0f, 0.0f, 0.0f};
+    bool has_fire_emitter{false};
+    std::array<float, 3> fire_min{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> fire_max{0.0f, 0.0f, 0.0f};
+    bool has_spark_emitter{false};
+    std::array<float, 3> spark_center{0.0f, 0.0f, 0.0f};
+    float spark_radius{0.06f};
     bool has_blend{false};
     bool is_jello{false};
 
@@ -109,9 +120,20 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                   std::string* error_out = nullptr,
                   float sample_fps = 30.0f);
 
-/// Shared GL texture cache resolving external `.glb` `images[].uri` from `textures_3d.pack`.
+enum class TextureKind3D : uint8_t {
+    Base = 0,
+    Normal = 1,
+    MetallicRoughness = 2
+};
+
+/// Shared GL Texture2DArray library resolving external `.glb` `images[].uri` from `textures_3d.pack`
+/// into 3 single-bind texture arrays (base SRGB, normal RGBA8, metallicRoughness RGBA8) so every
+/// model's opaque materials collapse into a single instanced draw call.
 class TextureLibrary3D {
 public:
+    static constexpr int32_t kArrayTexSize = 256;
+    static constexpr int32_t kArrayMipLevels = 9;  // 256 -> 1
+
     TextureLibrary3D() = default;
     ~TextureLibrary3D();
 
@@ -121,27 +143,30 @@ public:
     bool init(const ModelPack* textures_pack);
     void shutdown() noexcept;
 
-    gl::GLuint resolve_pack_texture(const std::string& uri, bool srgb);
-    gl::GLuint create_png_texture(const uint8_t* png_bytes, size_t png_size, bool srgb, uint64_t* bytes_out = nullptr);
+    uint32_t resolve_pack_layer(const std::string& uri, TextureKind3D kind);
+    uint32_t create_png_layer(const uint8_t* png_bytes, size_t png_size, TextureKind3D kind);
 
+    gl::GLuint base_array() const noexcept { return arrays_[0]; }
+    gl::GLuint normal_array() const noexcept { return arrays_[1]; }
+    gl::GLuint mr_array() const noexcept { return arrays_[2]; }
     gl::GLuint fallback_white() const noexcept { return white_tex_; }
-    gl::GLuint fallback_normal() const noexcept { return flat_normal_tex_; }
     uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
 
 private:
+    bool upload_rgba_to_layer(TextureKind3D kind, uint32_t layer, const uint8_t* rgba, int32_t w, int32_t h);
+
     const ModelPack* pack_{nullptr};
-    gl::GLuint white_tex_{0};
-    gl::GLuint flat_normal_tex_{0};
-    std::unordered_map<std::string, gl::GLuint> cache_;
-    uint64_t vram_bytes_{0};
+    gl::GLuint arrays_[3]{0u, 0u, 0u};
+    uint32_t array_cap_[3]{0u, 0u, 0u};
+    uint32_t next_layer_[3]{1u, 1u, 1u};
+    gl::GLuint white_tex_{0u};
+    std::unordered_map<std::string, uint32_t> layer_cache_;
+    uint64_t vram_bytes_{0u};
 };
 
 struct GlDrawBatch {
     uint32_t first_index{0};
     uint32_t index_count{0};
-    gl::GLuint base_tex{0};
-    gl::GLuint normal_tex{0};
-    gl::GLuint mr_tex{0};
     bool is_blend{false};
     bool double_sided{false};
 };
@@ -170,6 +195,12 @@ public:
     const std::vector<BakedClip>& clips() const noexcept { return clips_; }
     const std::array<float, 3>& bbox_min() const noexcept { return bbox_min_; }
     const std::array<float, 3>& size() const noexcept { return size_; }
+    bool has_fire_emitter() const noexcept { return has_fire_emitter_; }
+    const std::array<float, 3>& fire_min() const noexcept { return fire_min_; }
+    const std::array<float, 3>& fire_max() const noexcept { return fire_max_; }
+    bool has_spark_emitter() const noexcept { return has_spark_emitter_; }
+    const std::array<float, 3>& spark_center() const noexcept { return spark_center_; }
+    float spark_radius() const noexcept { return spark_radius_; }
     bool has_blend() const noexcept { return has_blend_; }
     bool is_jello() const noexcept { return is_jello_; }
     uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
@@ -182,13 +213,18 @@ private:
     gl::GLuint ibo_{0};
     gl::GLuint pose_tex_{0};
     GlUniformBuffer material_ubo_;
-    std::vector<gl::GLuint> owned_textures_;
     std::vector<GlDrawBatch> batches_;
     std::vector<BakedClip> clips_;
     uint32_t pose_rows_{0};
     uint32_t opaque_index_count_{0};
     std::array<float, 3> bbox_min_{0.0f, 0.0f, 0.0f};
     std::array<float, 3> size_{0.0f, 0.0f, 0.0f};
+    bool has_fire_emitter_{false};
+    std::array<float, 3> fire_min_{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> fire_max_{0.0f, 0.0f, 0.0f};
+    bool has_spark_emitter_{false};
+    std::array<float, 3> spark_center_{0.0f, 0.0f, 0.0f};
+    float spark_radius_{0.06f};
     bool has_blend_{false};
     bool is_jello_{false};
     uint64_t vram_bytes_{0};

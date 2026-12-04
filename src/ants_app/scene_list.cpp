@@ -386,17 +386,20 @@ void build_entities(const ants::sim::WorldState& world,
         }
 
         const uint32_t elapsed_ms = eff.elapsed_ms + inputs.sub_tick_ms;
+        uint32_t duration_ms = eff.duration_ms;
         size_t sub_idx = 0;
         if (eff.looping) {
             if (anim != nullptr) {
                 uint32_t total = 0;
                 for (const auto& sub : anim->subitems) total += sub.val3;
+                if (duration_ms == 0u) duration_ms = total;
                 const int32_t f = scene_list::effect_frame_at(*anim, (total > 0) ? (elapsed_ms % total) : 0u);
                 sub_idx = (f < 0) ? anim->subitems.size() - 1 : static_cast<size_t>(f);
             }
         } else {
             const uint32_t lifetime_ms =
                 (eff.duration_ms > 0) ? eff.duration_ms : static_cast<uint32_t>(eff.total_frames) * 50u;
+            duration_ms = lifetime_ms;
             if (elapsed_ms >= lifetime_ms) continue;
             if (anim != nullptr) {
                 const int32_t f = scene_list::effect_frame_at(*anim, elapsed_ms);
@@ -406,7 +409,7 @@ void build_entities(const ants::sim::WorldState& world,
 
         const int32_t sort_y = (eff.y_key != 0) ? eff.y_key : eff.py;
         const uint32_t idx = static_cast<uint32_t>(out.effects.size());
-        out.effects.push_back(SceneEffect{eff.anim_name, anim_id, eff.px, eff.py, sort_y, sub_idx, elapsed_ms, eff.looping});
+        out.effects.push_back(SceneEffect{eff.anim_name, anim_id, eff.px, eff.py, sort_y, sub_idx, elapsed_ms, duration_ms, eff.looping});
         out.sorted_entities.push_back(SceneSortEntry{sort_y, SceneSortKind::Effect, idx});
     }
 

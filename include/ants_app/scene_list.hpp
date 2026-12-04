@@ -230,6 +230,7 @@ struct SceneEffect {
     int32_t sort_y{0};
     size_t frame{0};
     uint32_t elapsed_ms{0};
+    uint32_t duration_ms{0};
     bool looping{false};
 };
 

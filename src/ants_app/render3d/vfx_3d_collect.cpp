@@ -1,0 +1,791 @@
+#include "ants_app/render3d/vfx_3d.hpp"
+#include "ants_sim/effect_specs.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
+
+namespace ants::app::render3d {
+
+namespace {
+
+constexpr float kPi = 3.14159265359f;
+constexpr float kTwoPi = 6.28318530718f;
+
+float clamp01(float v) noexcept { return std::clamp(v, 0.0f, 1.0f); }
+float smooth01(float v) noexcept { const float c = clamp01(v); return c * c * (3.0f - 2.0f * c); }
+float lerpf(float a, float b, float u) noexcept { return a + (b - a) * u; }
+
+float hash01(uint32_t seed) noexcept {
+    uint32_t s = seed + 0x6D2B79F5u;
+    s = (s ^ (s >> 15)) * (1u | s);
+    s = (s + ((s ^ (s >> 7)) * (61u | s))) ^ s;
+    return static_cast<float>((s ^ (s >> 14))) / 4294967296.0f;
+}
+
+bool eq_ci(std::string_view a, std::string_view b) noexcept {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(a[i])) !=
+            std::tolower(static_cast<unsigned char>(b[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool tile_visible(const ants::sim::WorldState* world, float wx, float wz) noexcept {
+    if (world == nullptr || !world->fog_of_war_enabled) return true;
+    return world->is_tile_revealed(static_cast<int32_t>(std::floor(wx)),
+                                   static_cast<int32_t>(std::floor(wz)));
+}
+
+void powerup_ring_rgb(uint8_t ptype, float out_rgb[3]) noexcept {
+    // 1=Bomber, 2=Fire, 3=Thief, 4=Combat, 5=Swimmer
+    switch (ptype) {
+        case 1u: out_rgb[0] = 1.00f; out_rgb[1] = 0.34f; out_rgb[2] = 0.12f; break;
+        case 2u: out_rgb[0] = 1.00f; out_rgb[1] = 0.72f; out_rgb[2] = 0.14f; break;
+        case 3u: out_rgb[0] = 0.24f; out_rgb[1] = 0.96f; out_rgb[2] = 0.56f; break;
+        case 4u: out_rgb[0] = 1.00f; out_rgb[1] = 0.24f; out_rgb[2] = 0.42f; break;
+        case 5u: out_rgb[0] = 0.20f; out_rgb[1] = 0.84f; out_rgb[2] = 1.00f; break;
+        default: out_rgb[0] = 1.00f; out_rgb[1] = 0.86f; out_rgb[2] = 0.30f; break;
+    }
+}
+
+void team_burst_rgb(uint8_t team_id, float out_rgb[3]) noexcept {
+    switch (team_id & 3u) {
+        case 0u: out_rgb[0] = 0.34f; out_rgb[1] = 0.88f; out_rgb[2] = 0.52f; break;  // Green
+        case 1u: out_rgb[0] = 0.96f; out_rgb[1] = 0.30f; out_rgb[2] = 0.28f; break;  // Red
+        case 2u: out_rgb[0] = 0.36f; out_rgb[1] = 0.58f; out_rgb[2] = 1.00f; break;  // Blue
+        default: out_rgb[0] = 0.72f; out_rgb[1] = 0.76f; out_rgb[2] = 0.86f; break;  // Black/Slate
+    }
+}
+
+void emit_bomb_explosion(float x, float z, uint32_t elapsed_ms, uint32_t duration_ms, VfxFrameData& out) {
+    const float dur = static_cast<float>(duration_ms > 0u ? duration_ms : ants::sim::effect_spec::kBombexMs);
+    const float u = clamp01(static_cast<float>(elapsed_ms) / dur);
+    if (u >= 1.0f) return;
+
+    const uint32_t base_seed = static_cast<uint32_t>(std::lround(x * 73.0f)) ^
+                               (static_cast<uint32_t>(std::lround(z * 131.0f)) << 11);
+
+    // Ground scorch crater + molten ember veins
+    const float sc_in = smooth01(u / 0.14f);
+    const float sc_out = 1.0f - smooth01((u - 0.65f) / 0.35f);
+    const float sc_a = sc_in * sc_out;
+    if (sc_a > 0.02f) {
+        const float ember = (u < 0.65f) ? (1.0f - smooth01(u / 0.65f)) : 0.0f;
+        out.alpha_discs.push_back(VfxGroundDisc3D{
+            x, 0.018f, z, lerpf(0.65f, 1.55f, smooth01(u / 0.26f)),
+            u, hash01(base_seed + 3u) * kTwoPi, 0.22f, hash01(base_seed + 5u),
+            0.05f, 0.035f, 0.028f, sc_a * 0.86f,
+            0.0f, ember * 1.15f, 0.0f, 0.0f
+        });
+    }
+
+    // Supersonic fiery ground shockwave ring
+    if (u > 0.02f && u < 0.78f) {
+        const float ru = (u - 0.02f) / 0.76f;
+        const float ra = smooth01(ru / 0.10f) * std::pow(1.0f - smooth01((ru - 0.24f) / 0.76f), 1.25f);
+        if (ra > 0.02f) {
+            out.additive_discs.push_back(VfxGroundDisc3D{
+                x, 0.030f, z, lerpf(0.45f, 2.35f, std::pow(ru, 0.56f)),
+                ru, -ru * 1.1f, lerpf(0.18f, 0.09f, ru), hash01(base_seed + 11u),
+                1.00f, lerpf(0.56f, 0.18f, ru), lerpf(0.12f, 0.01f, ru), ra * 0.92f,
+                1.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+    }
+
+    // Stage 1: blinding flash core + radial starburst spikes
+    if (u < 0.36f) {
+        const float fu = u / 0.36f;
+        const float fs = (fu < 0.28f) ? lerpf(0.42f, 1.48f, smooth01(fu / 0.28f))
+                                      : lerpf(1.48f, 0.18f, (fu - 0.28f) / 0.72f);
+        const float fa = 1.0f - std::pow(fu, 1.35f);
+        out.additive_billboards.push_back(VfxBillboard3D{
+            x, 0.36f + fu * 0.38f, z, fs,
+            fu, 1.0f, fu * 2.2f, hash01(base_seed + 17u),
+            1.00f, lerpf(0.92f, 0.45f, fu), lerpf(0.55f, 0.05f, fu), fa * 0.98f,
+            2.0f, 10.0f, 0.42f, 0.0f
+        });
+    }
+
+    // Stage 4: volumetric billowing cauliflower hollow smoke ring + rising crown (drawn beneath hot fireball core)
+    if (u > 0.12f) {
+        const float su = clamp01((u - 0.12f) / 0.88f);
+        for (int i = 0; i < 12; ++i) {
+            const uint32_t s = base_seed + 401u + static_cast<uint32_t>(i) * 13u;
+            const float ang = (static_cast<float>(i) / 12.0f) * kTwoPi + (hash01(s) - 0.5f) * 0.22f;
+            const float r = lerpf(0.55f, 1.88f + hash01(s + 1u) * 0.38f, std::pow(su, 0.64f));
+            const float py = lerpf(0.24f, 1.15f + hash01(s + 2u) * 0.45f, std::pow(su, 0.76f));
+            const float env = smooth01(su / 0.22f) * std::pow(1.0f - smooth01((su - 0.36f) / 0.64f), 1.35f);
+            if (env < 0.03f) continue;
+            const float tone = lerpf(0.24f, 0.42f, hash01(s + 3u));
+            out.alpha_billboards.push_back(VfxBillboard3D{
+                x + std::cos(ang) * r, py, z + std::sin(ang) * r, (0.56f + hash01(s + 4u) * 0.22f) * (0.42f + 0.72f * env),
+                su, 0.96f, (i % 2 == 0 ? 1.0f : -1.0f) * su * 1.3f, hash01(s + 5u),
+                tone * 1.05f, tone, tone * 0.96f, env * 0.76f,
+                1.0f, std::max(0.0f, 1.0f - su * 2.2f), 0.0f, 0.0f
+            });
+        }
+        for (int i = 0; i < 4; ++i) {
+            const float ang = (static_cast<float>(i) / 4.0f) * kTwoPi + 0.45f;
+            const float r = lerpf(0.28f, 0.88f, std::pow(su, 0.72f));
+            const float py = lerpf(0.65f, 2.05f + static_cast<float>(i) * 0.14f, std::pow(su, 0.78f));
+            const float env = smooth01(su / 0.25f) * std::pow(1.0f - smooth01((su - 0.34f) / 0.66f), 1.35f);
+            if (env < 0.03f) continue;
+            out.alpha_billboards.push_back(VfxBillboard3D{
+                x + std::cos(ang) * r, py, z + std::sin(ang) * r, 0.66f * (0.45f + 0.70f * env),
+                su, 1.05f, su * 0.9f, hash01(base_seed + 607u + static_cast<uint32_t>(i)),
+                0.36f, 0.34f, 0.33f, env * 0.72f,
+                1.0f, std::max(0.0f, 0.8f - su * 2.0f), 0.0f, 0.0f
+            });
+        }
+    }
+
+    // Multi-lobe volcanic FBM fireball plumes (blazing brightly out of the smoke ring)
+    if (u < 0.72f) {
+        for (int i = 0; i < 10; ++i) {
+            const float delay = static_cast<float>(i % 3) * 0.035f;
+            if (u < delay) continue;
+            const float pu = clamp01((u - delay) / (0.66f - delay));
+            const float ang = (static_cast<float>(i) / 10.0f) * kTwoPi + hash01(base_seed + 31u + static_cast<uint32_t>(i)) * 0.5f;
+            const bool inner = (i < 4);
+            const float rad = lerpf(inner ? 0.10f : 0.26f, inner ? 0.62f : 1.32f, std::pow(pu, 0.62f));
+            const float py = lerpf(0.28f, inner ? 1.58f : 1.04f, std::pow(pu, 0.74f));
+            const float env = (pu < 0.30f) ? smooth01(pu / 0.30f) : (1.0f - std::pow((pu - 0.30f) / 0.70f, 1.25f));
+            const float sz = (inner ? 0.80f : 0.70f) * (0.35f + 0.85f * env);
+            if (sz < 0.08f) continue;
+            out.alpha_billboards.push_back(VfxBillboard3D{
+                x + std::cos(ang) * rad, py, z + std::sin(ang) * rad, sz,
+                pu, inner ? 1.18f : 0.95f, ang * 0.3f + pu * 1.4f, hash01(base_seed + 71u + static_cast<uint32_t>(i) * 7u),
+                1.00f, inner ? 0.88f : 0.54f, inner ? 0.34f : 0.08f, env * 0.94f,
+                0.0f, inner ? 0.65f : 0.18f, 0.0f, 0.0f
+            });
+        }
+    }
+
+    // Ballistic golden spark shower
+    if (u > 0.01f && u < 0.92f) {
+        const float dt = u * 0.75f;
+        for (int i = 0; i < 16; ++i) {
+            const uint32_t s = base_seed + 211u + static_cast<uint32_t>(i) * 19u;
+            const float ang = (static_cast<float>(i) / 16.0f) * kTwoPi + (hash01(s) - 0.5f) * 0.30f;
+            const float spd_h = 2.4f + hash01(s + 1u) * 3.4f;
+            const float spd_y = 2.5f + hash01(s + 2u) * 3.0f;
+            const float drag_t = (1.0f - std::exp(-dt * 1.3f)) / 1.3f;
+            const float rh = 0.16f + spd_h * drag_t;
+            float py = 0.28f + spd_y * dt - 5.2f * dt * dt;
+            float vy = spd_y - 10.4f * dt;
+            if (py < 0.05f) { py = 0.05f + std::fabs(py - 0.05f) * 0.35f; vy = std::fabs(vy) * 0.35f; }
+            const float fade = 1.0f - std::pow(u, 1.4f);
+            const float vh = spd_h * std::exp(-dt * 1.3f);
+            const float spin = std::atan2(std::cos(ang) * vh, vy * 0.8f - std::sin(ang) * vh * 0.6f);
+            out.additive_billboards.push_back(VfxBillboard3D{
+                x + std::cos(ang) * rh, py, z + std::sin(ang) * rh, 0.11f * (0.45f + 0.55f * fade),
+                u, 2.8f, spin, hash01(s + 3u),
+                1.00f, lerpf(0.88f, 0.35f, u), lerpf(0.32f, 0.02f, u), fade * 0.94f,
+                3.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+    }
+
+    // Bright warm explosion illumination on surrounding ground & water
+    if (u < 0.75f) {
+        const float g_int = (1.0f - smooth01(u / 0.75f)) * 2.35f;
+        out.glows.push_back(VfxGlowCandidate{
+            TerrainGlow{x, z, lerpf(2.8f, 4.4f, u), g_int, 2.40f, 0.92f, 0.22f},
+            100.0f
+        });
+    }
+}
+
+void emit_dud_sputter(float x, float z, uint32_t elapsed_ms, uint32_t duration_ms, VfxFrameData& out) {
+    const float dur = static_cast<float>(duration_ms > 0u ? duration_ms : ants::sim::effect_spec::kBsputterMs);
+    const float u = clamp01(static_cast<float>(elapsed_ms) / dur);
+    if (u >= 1.0f) return;
+
+    const uint32_t base_seed = static_cast<uint32_t>(std::lround(x * 59.0f)) ^
+                               (static_cast<uint32_t>(std::lround(z * 107.0f)) << 11);
+
+    const float sc_a = smooth01(u / 0.12f) * (1.0f - smooth01((u - 0.62f) / 0.38f));
+    if (sc_a > 0.02f) {
+        out.alpha_discs.push_back(VfxGroundDisc3D{
+            x, 0.017f, z, lerpf(0.30f, 0.78f, smooth01(u / 0.24f)),
+            u, 0.4f, 0.2f, hash01(base_seed + 2u),
+            0.06f, 0.055f, 0.055f, sc_a * 0.68f,
+            0.0f, 0.0f, 0.0f, 0.0f
+        });
+    }
+
+    if (u < 0.22f) {
+        const float fu = u / 0.22f;
+        out.additive_billboards.push_back(VfxBillboard3D{
+            x, 0.28f, z, lerpf(0.20f, 0.56f, std::sin(fu * kPi)),
+            fu, 1.0f, fu * 4.5f, hash01(base_seed + 9u),
+            1.00f, 0.58f, 0.14f, (1.0f - fu) * 0.85f,
+            2.0f, 6.0f, 0.55f, 0.0f
+        });
+    }
+
+    static constexpr float kDelays[9] = {0.02f, 0.06f, 0.14f, 0.20f, 0.30f, 0.36f, 0.46f, 0.52f, 0.60f};
+    for (int i = 0; i < 9; ++i) {
+        const float dt = u - kDelays[i];
+        const float life = 0.44f;
+        if (dt <= 0.0f || dt >= life) continue;
+        const float pu = dt / life;
+        const float ang = static_cast<float>(i) * 2.15f + 0.35f;
+        const float r = lerpf(0.08f, 0.46f + static_cast<float>(i % 4) * 0.14f, std::pow(pu, 0.66f));
+        const float py = 0.34f + (1.35f + static_cast<float>(i) * 0.09f) * std::pow(pu, 0.78f);
+        const float sway = std::sin(pu * 5.0f + kDelays[i] * 9.0f) * 0.12f;
+        const float env = (pu < 0.24f) ? smooth01(pu / 0.24f) : std::pow(1.0f - smooth01((pu - 0.34f) / 0.66f), 1.35f);
+        out.alpha_billboards.push_back(VfxBillboard3D{
+            x + std::cos(ang) * r + sway, py, z + std::sin(ang) * r, (0.34f + static_cast<float>(i % 3) * 0.09f) * (0.35f + 0.85f * env),
+            pu, 0.95f, pu * 2.1f, hash01(base_seed + 31u + static_cast<uint32_t>(i)),
+            0.22f, 0.21f, 0.23f, env * 0.78f,
+            1.0f, 0.0f, 0.0f, 0.0f
+        });
+    }
+
+    for (int i = 0; i < 8; ++i) {
+        const float delay = static_cast<float>(i % 3) * 0.11f;
+        const float dt = u - delay;
+        if (dt <= 0.0f || dt >= 0.44f) continue;
+        const float pu = dt / 0.44f;
+        const float ang = (static_cast<float>(i) / 8.0f) * kTwoPi + 0.4f;
+        const float spd_h = 1.15f + hash01(base_seed + 101u + static_cast<uint32_t>(i)) * 0.95f;
+        const float spd_y = 1.75f + hash01(base_seed + 131u + static_cast<uint32_t>(i)) * 1.15f;
+        const float t = dt * 1.2f;
+        const float py = std::max(0.06f, 0.26f + spd_y * t - 4.8f * t * t);
+        out.additive_billboards.push_back(VfxBillboard3D{
+            x + std::cos(ang) * spd_h * t * 0.75f, py, z + std::sin(ang) * spd_h * t * 0.75f,
+            0.09f * (1.0f - pu * 0.6f), pu, 2.3f, ang, hash01(base_seed + 163u + static_cast<uint32_t>(i)),
+            1.00f, 0.56f, 0.10f, (1.0f - pu) * 0.92f,
+            3.0f, 0.0f, 0.0f, 0.0f
+        });
+    }
+
+    if (u < 0.45f) {
+        out.glows.push_back(VfxGlowCandidate{
+            TerrainGlow{x, z, 2.1f, (1.0f - u / 0.45f) * 1.05f, 1.90f, 0.72f, 0.14f},
+            65.0f
+        });
+    }
+}
+
+void emit_battle_cloud(float x, float z, uint32_t elapsed_ms, VfxFrameData& out) {
+    const float t = static_cast<float>(elapsed_ms) * 0.001f;
+    const uint32_t base_seed = static_cast<uint32_t>(std::lround(x * 41.0f)) ^
+                               (static_cast<uint32_t>(std::lround(z * 83.0f)) << 11);
+
+    for (int i = 0; i < 7; ++i) {
+        const float ang = (static_cast<float>(i) / 7.0f) * kTwoPi + t * (i % 2 == 0 ? 5.2f : -4.4f);
+        const float rad = (i == 0) ? 0.08f : (0.28f + 0.12f * std::sin(t * 7.5f + static_cast<float>(i) * 1.7f));
+        const float py = 0.34f + 0.16f * std::abs(std::sin(t * 6.2f + static_cast<float>(i) * 1.3f));
+        const float sz = (i == 0) ? 0.52f : (0.36f + 0.08f * std::sin(t * 9.0f + static_cast<float>(i)));
+        out.alpha_billboards.push_back(VfxBillboard3D{
+            x + std::cos(ang) * rad, py, z + std::sin(ang) * rad, sz,
+            std::fmod(t * 1.4f + static_cast<float>(i) * 0.19f, 1.0f), 0.94f, ang,
+            hash01(base_seed + static_cast<uint32_t>(i) * 17u),
+            0.90f, 0.84f, 0.72f, 0.84f,
+            1.0f, 0.10f, 0.0f, 0.0f
+        });
+    }
+
+    for (int i = 0; i < 3; ++i) {
+        const float cyc = std::fmod(t * 3.7f + static_cast<float>(i) * 0.33f, 1.0f);
+        if (cyc > 0.52f) continue;
+        const float pu = cyc / 0.52f;
+        const float ang = std::floor(t * 3.7f + static_cast<float>(i) * 0.33f) * 2.4f + static_cast<float>(i) * 2.1f;
+        const float rad = 0.32f + pu * 0.34f;
+        const float py = 0.42f + pu * 0.35f;
+        const float a = std::sin(pu * kPi);
+        out.additive_billboards.push_back(VfxBillboard3D{
+            x + std::cos(ang) * rad, py, z + std::sin(ang) * rad, 0.24f * (0.55f + 0.65f * a),
+            pu, 1.0f, pu * 3.0f, hash01(base_seed + 97u + static_cast<uint32_t>(i)),
+            1.00f, 0.92f, 0.38f, a * 0.94f,
+            2.0f, 5.0f, 0.65f, 0.0f
+        });
+    }
+}
+
+void emit_sputter_steam(float x, float z, uint32_t elapsed_ms, uint32_t duration_ms, VfxFrameData& out) {
+    const float dur = static_cast<float>(duration_ms > 0u ? duration_ms : ants::sim::effect_spec::kSputterMs);
+    const float u = clamp01(static_cast<float>(elapsed_ms) / dur);
+    if (u >= 1.0f) return;
+
+    const uint32_t base_seed = static_cast<uint32_t>(std::lround(x * 53.0f)) ^
+                               (static_cast<uint32_t>(std::lround(z * 97.0f)) << 11);
+
+    for (int i = 0; i < 8; ++i) {
+        const float delay = static_cast<float>(i) * 0.045f;
+        if (u <= delay) continue;
+        const float pu = clamp01((u - delay) / (1.0f - delay));
+        const float ang = (static_cast<float>(i) / 8.0f) * kTwoPi + 0.3f;
+        const float rad = lerpf(0.08f, 0.56f, std::pow(pu, 0.72f));
+        const float py = lerpf(0.18f, 1.45f + hash01(base_seed + static_cast<uint32_t>(i)) * 0.40f, std::pow(pu, 0.80f));
+        const float env = smooth01(pu / 0.18f) * (1.0f - smooth01((pu - 0.35f) / 0.65f));
+        out.alpha_billboards.push_back(VfxBillboard3D{
+            x + std::cos(ang) * rad, py, z + std::sin(ang) * rad, lerpf(0.24f, 0.62f, pu),
+            pu, 1.05f, (i % 2 == 0 ? 1.0f : -1.0f) * pu * 1.4f, hash01(base_seed + 19u + static_cast<uint32_t>(i)),
+            0.88f, 0.92f, 0.96f, env * 0.66f,
+            1.0f, 0.0f, 0.0f, 0.0f
+        });
+    }
+
+    if (u < 0.65f) {
+        const float eu = u / 0.65f;
+        for (int i = 0; i < 5; ++i) {
+            const float ang = static_cast<float>(i) * 1.25f + 0.2f;
+            const float py = 0.20f + eu * (0.95f + static_cast<float>(i % 3) * 0.22f);
+            out.additive_billboards.push_back(VfxBillboard3D{
+                x + std::cos(ang + eu * 2.0f) * (0.18f + eu * 0.35f), py,
+                z + std::sin(ang + eu * 2.0f) * (0.18f + eu * 0.35f),
+                0.08f * (1.0f - eu * 0.5f), eu, 1.8f, ang, hash01(base_seed + 77u + static_cast<uint32_t>(i)),
+                1.00f, 0.52f, 0.10f, (1.0f - eu) * 0.82f,
+                3.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+    }
+}
+
+void emit_water_splash(float x, float z, uint32_t elapsed_ms, uint32_t duration_ms, VfxFrameData& out) {
+    const float dur = static_cast<float>(duration_ms > 0u ? duration_ms : ants::sim::effect_spec::kDsplashMs);
+    const float u = clamp01(static_cast<float>(elapsed_ms) / dur);
+    if (u >= 1.0f) return;
+
+    const uint32_t base_seed = static_cast<uint32_t>(std::lround(x * 61.0f)) ^
+                               (static_cast<uint32_t>(std::lround(z * 113.0f)) << 11);
+
+    const float ra = smooth01(u / 0.12f) * (1.0f - smooth01((u - 0.30f) / 0.70f));
+    if (ra > 0.02f) {
+        out.alpha_discs.push_back(VfxGroundDisc3D{
+            x, 0.024f, z, lerpf(0.28f, 1.25f, std::pow(u, 0.65f)),
+            u, u * 0.8f, lerpf(0.14f, 0.06f, u), hash01(base_seed + 1u),
+            0.84f, 0.95f, 1.00f, ra * 0.90f,
+            4.0f, 0.0f, 0.0f, 0.0f
+        });
+    }
+
+    const float t = u * 0.52f;
+    for (int i = 0; i < 10; ++i) {
+        const float ang = (static_cast<float>(i) / 10.0f) * kTwoPi + hash01(base_seed + 17u + static_cast<uint32_t>(i)) * 0.4f;
+        const float spd_h = 0.85f + hash01(base_seed + 37u + static_cast<uint32_t>(i)) * 1.05f;
+        const float spd_y = 2.20f + hash01(base_seed + 53u + static_cast<uint32_t>(i)) * 1.45f;
+        const float py = 0.06f + spd_y * t - 5.4f * t * t;
+        if (py < 0.01f) continue;
+        const float vy = spd_y - 10.8f * t;
+        const float spin = std::atan2(std::cos(ang) * spd_h, vy);
+        out.alpha_billboards.push_back(VfxBillboard3D{
+            x + std::cos(ang) * spd_h * t, py, z + std::sin(ang) * spd_h * t,
+            0.13f * (1.0f - u * 0.35f), u, 1.9f, spin, hash01(base_seed + 71u + static_cast<uint32_t>(i)),
+            0.78f, 0.94f, 1.00f, (1.0f - u * 0.75f) * 0.92f,
+            3.0f, 0.0f, 0.0f, 0.0f
+        });
+    }
+
+    if (out.ripples.size() < 16u) {
+        out.ripples.push_back(WaterRipple{x, z, u * 0.5f, 1.10f});
+    }
+}
+
+void emit_bump_spark(float x, float z, uint32_t elapsed_ms, uint32_t duration_ms, VfxFrameData& out) {
+    const float dur = static_cast<float>(duration_ms > 0u ? std::min(duration_ms, 380u) : 320u);
+    const float u = clamp01(static_cast<float>(elapsed_ms) / dur);
+    if (u >= 1.0f) return;
+
+    const float env = std::sin(u * kPi);
+    out.additive_billboards.push_back(VfxBillboard3D{
+        x, 0.42f + u * 0.18f, z, lerpf(0.18f, 0.42f, env),
+        u, 1.0f, u * 2.6f, 0.42f,
+        1.00f, 0.94f, 0.52f, env * 0.92f,
+        2.0f, 6.0f, 0.55f, 0.0f
+    });
+    for (int i = 0; i < 4; ++i) {
+        const float ang = static_cast<float>(i) * (kPi * 0.5f) + 0.4f;
+        out.additive_billboards.push_back(VfxBillboard3D{
+            x + std::cos(ang) * (0.12f + u * 0.32f), 0.36f + u * 0.22f, z + std::sin(ang) * (0.12f + u * 0.32f),
+            0.08f * (1.0f - u * 0.5f), u, 2.0f, ang, 0.17f * static_cast<float>(i),
+            1.00f, 0.82f, 0.24f, (1.0f - u) * 0.86f,
+            3.0f, 0.0f, 0.0f, 0.0f
+        });
+    }
+}
+
+void emit_burn_overlay(float x, float z, uint32_t ant_id, uint32_t elapsed_ms, VfxFrameData& out) {
+    const float t = static_cast<float>(elapsed_ms) * 0.001f;
+    const float ph = hash01(ant_id * 37u + 11u);
+    for (int i = 0; i < 4; ++i) {
+        const float cyc = std::fmod(t * (1.6f + static_cast<float>(i) * 0.25f) + ph + static_cast<float>(i) * 0.27f, 1.0f);
+        const float ang = static_cast<float>(i) * 1.57f + t * 2.2f;
+        const float rad = 0.14f * (1.0f - cyc * 0.5f);
+        const float py = 0.24f + cyc * 0.72f;
+        const float env = smooth01(cyc / 0.15f) * (1.0f - smooth01((cyc - 0.35f) / 0.65f));
+        out.alpha_billboards.push_back(VfxBillboard3D{
+            x + std::cos(ang) * rad, py, z + std::sin(ang) * rad, 0.36f * (0.6f + 0.6f * env),
+            cyc, 1.38f, std::sin(t * 5.0f + static_cast<float>(i)) * 0.22f, ph + static_cast<float>(i) * 0.19f,
+            1.00f, 0.64f, 0.12f, env * 0.88f,
+            0.0f, 0.35f, 0.0f, 0.0f
+        });
+    }
+    const float scyc = std::fmod(t * 1.05f + ph, 1.0f);
+    out.alpha_billboards.push_back(VfxBillboard3D{
+        x + std::sin(t * 2.4f + ph * 6.0f) * 0.10f, 0.58f + scyc * 0.88f, z,
+        lerpf(0.22f, 0.48f, scyc), scyc, 1.0f, scyc * 1.4f, ph,
+        0.16f, 0.14f, 0.14f, smooth01(scyc / 0.2f) * (1.0f - scyc) * 0.58f,
+        1.0f, 0.0f, 0.0f, 0.0f
+    });
+    out.glows.push_back(VfxGlowCandidate{
+        TerrainGlow{x, z, 1.85f, 0.88f, 2.00f, 0.72f, 0.16f},
+        55.0f
+    });
+}
+
+void emit_death_burst(const SceneAnt& ant, float x, float z, VfxFrameData& out) {
+    const uint32_t variant = (ant.loco_clip >= 102u && ant.loco_clip <= 105u)
+        ? (ant.loco_clip - 102u) : (ant.id & 3u);
+    const float dur = static_cast<float>(ants::sim::effect_spec::kDeathMs[variant & 3u]);
+    const float u = clamp01(static_cast<float>(ant.clip_elapsed_ms) / dur);
+    if (u >= 1.0f) return;
+
+    float rgb[3]{};
+    team_burst_rgb(ant.player_id, rgb);
+
+    if (u < 0.28f) {
+        const float fu = u / 0.28f;
+        out.additive_billboards.push_back(VfxBillboard3D{
+            x, 0.40f, z, lerpf(0.24f, 0.72f, std::sin(fu * kPi)),
+            fu, 1.0f, fu * 3.0f, hash01(ant.id + 5u),
+            rgb[0], rgb[1], rgb[2], (1.0f - fu) * 0.85f,
+            2.0f, 8.0f, 0.45f, 0.0f
+        });
+    }
+
+    for (int i = 0; i < 6; ++i) {
+        const float ang = (static_cast<float>(i) / 6.0f) * kTwoPi + hash01(ant.id * 19u + static_cast<uint32_t>(i)) * 0.4f;
+        const float rad = lerpf(0.08f, 0.72f, std::pow(u, 0.65f));
+        const float py = 0.25f + std::sin(u * kPi) * (0.48f + static_cast<float>(i % 3) * 0.16f);
+        const float env = smooth01(u / 0.14f) * (1.0f - smooth01((u - 0.35f) / 0.65f));
+        out.alpha_billboards.push_back(VfxBillboard3D{
+            x + std::cos(ang) * rad, py, z + std::sin(ang) * rad, lerpf(0.20f, 0.42f, u),
+            u, 1.0f, ang + u * 2.5f, hash01(ant.id * 31u + static_cast<uint32_t>(i)),
+            lerpf(rgb[0], 0.82f, 0.48f), lerpf(rgb[1], 0.80f, 0.48f), lerpf(rgb[2], 0.76f, 0.48f), env * 0.76f,
+            1.0f, 0.0f, 0.0f, 0.0f
+        });
+    }
+}
+
+void emit_getpow_cocoon(const SceneAnt& ant, float x, float z, VfxFrameData& out) {
+    const float u = clamp01(static_cast<float>(ant.clip_elapsed_ms) / static_cast<float>(kGetPowDurationMs));
+    const float peak = std::exp(-std::pow((u - 0.50f) / 0.16f, 2.0f));
+    const float env = smooth01(u / 0.12f) * (1.0f - smooth01((u - 0.76f) / 0.24f));
+
+    out.additive_discs.push_back(VfxGroundDisc3D{
+        x, 0.028f, z, lerpf(0.42f, 0.82f, std::sin(u * kPi)) + peak * 0.16f,
+        u, u * 4.5f, 0.13f, hash01(ant.id + 7u),
+        1.00f, 0.80f, 0.20f, (0.42f * env + 0.30f * peak) * 0.78f,
+        5.0f, 0.0f, 0.0f, 0.0f
+    });
+
+    out.additive_billboards.push_back(VfxBillboard3D{
+        x, 0.58f + peak * 0.16f, z, 0.42f + peak * 0.20f,
+        u, 1.85f + peak * 0.45f, 0.0f, hash01(ant.id + 13u),
+        1.00f, 0.82f, 0.22f, clamp01(env * 0.58f + peak * 0.28f),
+        4.0f, peak, 0.0f, 0.0f
+    });
+
+    if (peak > 0.15f) {
+        out.additive_billboards.push_back(VfxBillboard3D{
+            x, 0.56f, z, 0.64f * peak,
+            u, 1.0f, u * 5.0f, hash01(ant.id + 23u),
+            1.00f, 0.90f, 0.44f, peak * 0.68f,
+            2.0f, 8.0f, 0.35f, 0.0f
+        });
+    }
+
+    for (int i = 0; i < 8; ++i) {
+        const float ang = (static_cast<float>(i) / 8.0f) * kTwoPi + u * 6.5f;
+        const float r = (u < 0.5f) ? lerpf(0.62f, 0.18f, u * 2.0f) : lerpf(0.18f, 0.88f, (u - 0.5f) * 2.0f);
+        const float py = 0.22f + std::fmod(u * 1.8f + static_cast<float>(i) * 0.14f, 1.0f) * 1.15f;
+        out.additive_billboards.push_back(VfxBillboard3D{
+            x + std::cos(ang) * r, py, z + std::sin(ang) * r, 0.12f * (0.5f + 0.5f * env),
+            u, 1.7f, ang, hash01(ant.id * 11u + static_cast<uint32_t>(i)),
+            1.00f, 0.90f, 0.32f, env * 0.92f,
+            3.0f, 0.0f, 0.0f, 0.0f
+        });
+    }
+
+    out.glows.push_back(VfxGlowCandidate{
+        TerrainGlow{x, z, 2.4f, (0.75f + 1.10f * peak) * env, 2.15f, 1.65f, 0.38f},
+        75.0f
+    });
+}
+
+}  // namespace
+
+bool parse_occlusion_mode_3d(std::string_view text, OcclusionMode3D& out) noexcept {
+    if (eq_ci(text, "silhouette")) { out = OcclusionMode3D::Silhouette; return true; }
+    if (eq_ci(text, "fade"))       { out = OcclusionMode3D::Fade;       return true; }
+    if (eq_ci(text, "off"))        { out = OcclusionMode3D::Off;        return true; }
+    return false;
+}
+
+OcclusionMode3D resolve_occlusion_mode_3d_env(OcclusionMode3D fallback) noexcept {
+    const char* env = std::getenv("ANTS_OCCLUSION_3D");
+    if (env == nullptr || env[0] == '\0') return fallback;
+    OcclusionMode3D parsed{};
+    return parse_occlusion_mode_3d(env, parsed) ? parsed : fallback;
+}
+
+const char* occlusion_mode_3d_name(OcclusionMode3D mode) noexcept {
+    switch (mode) {
+        case OcclusionMode3D::Silhouette: return "silhouette";
+        case OcclusionMode3D::Fade:       return "fade";
+        case OcclusionMode3D::Off:        return "off";
+        default:                          return "silhouette";
+    }
+}
+
+bool is_point_occluded_by_aabb(float ax, float ay, float az,
+                               const TallOccluder3D& box,
+                               float pad_xz) noexcept {
+    if (ax < box.min_x - pad_xz || ax > box.max_x + pad_xz) return false;
+    const float ty0 = (box.min_y - ay) / kSinTheta;
+    const float ty1 = (box.max_y + 0.08f - ay) / kSinTheta;
+    const float tz0 = (box.min_z - pad_xz - az) / kCosTheta;
+    const float tz1 = (box.max_z - az) / kCosTheta;
+    const float t_enter = std::max(ty0, tz0);
+    const float t_exit = std::min(ty1, tz1);
+    return t_exit > std::max(t_enter, 0.08f);
+}
+
+ants::sim::AntType resolve_getpow_render_class(ants::sim::AntType prev_type,
+                                               ants::sim::AntType new_type,
+                                               uint32_t elapsed_ms) noexcept {
+    return (elapsed_ms < kGetPowSwapMs) ? prev_type : new_type;
+}
+
+float clamp_flower_dropper_time_sec(uint32_t elapsed_ms) noexcept {
+    return std::clamp(static_cast<float>(elapsed_ms) * 0.001f, 0.0f, kFlowerDropperClampSec);
+}
+
+bool vfx_3d_handles_effect(std::string_view anim_name) noexcept {
+    return eq_ci(anim_name, "bombex") ||
+           eq_ci(anim_name, "bsputter") ||
+           eq_ci(anim_name, "battle") ||
+           eq_ci(anim_name, "sputter") ||
+           eq_ci(anim_name, "dsplash") ||
+           eq_ci(anim_name, "bump");
+}
+
+void VfxFrameData::clear() noexcept {
+    fire_emitters.clear();
+    spark_emitters.clear();
+    alpha_billboards.clear();
+    additive_billboards.clear();
+    alpha_discs.clear();
+    additive_discs.clear();
+    glows.clear();
+    ripples.clear();
+    counts = VfxFrameStats{};
+}
+
+void collect_vfx_frame(const SceneList& scene,
+                       const ants::sim::WorldState* world_fog_guard,
+                       float min_tx, float max_tx,
+                       float min_tz, float max_tz,
+                       float time_sec,
+                       const std::vector<FireEmitter3D>* pre_fire,
+                       const std::vector<SparkEmitter3D>* pre_sparks,
+                       VfxFrameData& out) {
+    out.clear();
+    constexpr float kMargin = 3.5f;
+    auto in_view = [&](float wx, float wz) noexcept {
+        return wx >= min_tx - kMargin && wx <= max_tx + kMargin &&
+               wz >= min_tz - kMargin && wz <= max_tz + kMargin;
+    };
+
+    // 1. Fire wall emitters + Bomb fuse spark emitters
+    if (pre_fire != nullptr) {
+        for (const FireEmitter3D& fe : *pre_fire) {
+            if (!in_view(fe.cx, fe.cz) || !tile_visible(world_fog_guard, fe.cx, fe.cz)) continue;
+            out.fire_emitters.push_back(fe);
+            ++out.counts.fire_walls;
+            out.glows.push_back(VfxGlowCandidate{
+                TerrainGlow{fe.cx, fe.cz, 2.25f, 0.82f, 1.95f, 0.70f, 0.16f},
+                40.0f
+            });
+        }
+    } else {
+        for (const SceneStructure& s : scene.structures) {
+            if (s.kind != SceneStructureKind::FireWall) continue;
+            const float wx = static_cast<float>(s.anchor_col) + 0.48f;
+            const float wz = static_cast<float>(s.anchor_row) + 0.62f;
+            if (!in_view(wx, wz) || !tile_visible(world_fog_guard, wx, wz)) continue;
+            const float phase = std::fmod(static_cast<float>(s.anchor_col * 5 + s.anchor_row * 11) * 0.31f, 2.0f);
+            out.fire_emitters.push_back(FireEmitter3D{wx, 0.04f, wz, 0.88f, 0.24f, 0.88f, 0.19f, time_sec + phase});
+            ++out.counts.fire_walls;
+            out.glows.push_back(VfxGlowCandidate{
+                TerrainGlow{wx, wz, 2.25f, 0.82f, 1.95f, 0.70f, 0.16f},
+                40.0f
+            });
+        }
+    }
+
+    if (pre_sparks != nullptr) {
+        for (const SparkEmitter3D& se : *pre_sparks) {
+            if (!in_view(se.x, se.z) || !tile_visible(world_fog_guard, se.x, se.z)) continue;
+            out.spark_emitters.push_back(se);
+            ++out.counts.bomb_sparks;
+        }
+    } else {
+        for (const SceneStructure& s : scene.structures) {
+            if (s.kind != SceneStructureKind::Bomb) continue;
+            const float wx = static_cast<float>(s.anchor_col) + 0.54f;
+            const float wz = static_cast<float>(s.anchor_row) + 0.72f;
+            if (!in_view(wx, wz) || !tile_visible(world_fog_guard, wx, wz)) continue;
+            const float seed = hash01(static_cast<uint32_t>(s.anchor_col * 31 + s.anchor_row * 73));
+            out.spark_emitters.push_back(SparkEmitter3D{wx, 0.55f, wz, 0.055f, time_sec, seed, 1.0f, 0.0f});
+            ++out.counts.bomb_sparks;
+        }
+    }
+
+    // 2. Instanced Power-Up ground glow rings (1 draw across all visible power-ups!)
+    for (const SceneStructure& s : scene.structures) {
+        if (s.kind != SceneStructureKind::PowerUp) continue;
+        const float wx = static_cast<float>(s.anchor_col) + 0.50f;
+        const float wz = static_cast<float>(s.anchor_row) + 0.50f;
+        if (!in_view(wx, wz) || !tile_visible(world_fog_guard, wx, wz)) continue;
+        float rgb[3]{};
+        powerup_ring_rgb(s.team_or_kind, rgb);
+        const float phase = std::fmod(static_cast<float>(s.anchor_col * 11 + s.anchor_row * 17) * 0.71f, kTwoPi);
+        const float pulse = 0.78f + 0.22f * std::sin(time_sec * 3.4f + phase);
+        out.additive_discs.push_back(VfxGroundDisc3D{
+            wx, 0.022f, wz, 0.52f + 0.05f * std::sin(time_sec * 2.8f + phase),
+            0.0f, time_sec * 1.1f + phase, 0.12f, phase * 0.15f,
+            rgb[0], rgb[1], rgb[2], 0.74f * pulse,
+            3.0f, 0.0f, 0.0f, 0.0f
+        });
+        ++out.counts.powerup_rings;
+        out.glows.push_back(VfxGlowCandidate{
+            TerrainGlow{wx, wz, 1.45f, 0.42f * pulse, rgb[0] * 1.4f, rgb[1] * 1.4f, rgb[2] * 1.4f},
+            15.0f
+        });
+    }
+
+    // 3. Flower-dropper landing nectar glow halo (clamped strictly to 0.78 s one-shot)
+    for (const SceneFlowerDropper& fd : scene.flower_droppers) {
+        const float wx = static_cast<float>(fd.drop_col) + 0.50f;
+        const float wz = static_cast<float>(fd.drop_row) + 0.50f;
+        if (!in_view(wx, wz) || !tile_visible(world_fog_guard, wx, wz)) continue;
+        const float t = clamp_flower_dropper_time_sec(fd.elapsed_ms);
+        if (t >= 0.46f) {
+            const float lu = clamp01((t - 0.46f) / (kFlowerDropperClampSec - 0.46f));
+            const float env = std::sin(lu * kPi);
+            out.additive_discs.push_back(VfxGroundDisc3D{
+                wx, 0.025f, wz, lerpf(0.24f, 0.72f, lu),
+                lu, lu * 2.0f, 0.13f, 0.2f,
+                1.00f, 0.86f, 0.22f, env * 0.84f,
+                5.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+    }
+
+    // 4. SceneList visual effects (strictly fog-gated!)
+    for (const SceneEffect& se : scene.effects) {
+        const bool is_battle = eq_ci(se.anim_name, "battle");
+        const float wx = static_cast<float>(se.px) / 32.0f + (is_battle ? 0.0f : 0.5f);
+        const float wz = static_cast<float>(se.py) / 32.0f + (is_battle ? 0.0f : 0.5f);
+        if (!in_view(wx, wz) || !tile_visible(world_fog_guard, wx, wz)) continue;
+
+        if (eq_ci(se.anim_name, "bombex")) {
+            emit_bomb_explosion(wx, wz, se.elapsed_ms, se.duration_ms, out);
+            ++out.counts.explosions;
+        } else if (eq_ci(se.anim_name, "bsputter")) {
+            emit_dud_sputter(wx, wz, se.elapsed_ms, se.duration_ms, out);
+            ++out.counts.dud_sputters;
+        } else if (is_battle) {
+            emit_battle_cloud(wx, wz, se.elapsed_ms, out);
+            ++out.counts.battles;
+        } else if (eq_ci(se.anim_name, "sputter")) {
+            emit_sputter_steam(wx, wz, se.elapsed_ms, se.duration_ms, out);
+            ++out.counts.sputters;
+        } else if (eq_ci(se.anim_name, "dsplash")) {
+            emit_water_splash(wx, wz, se.elapsed_ms, se.duration_ms, out);
+            ++out.counts.dsplashes;
+        } else if (eq_ci(se.anim_name, "bump")) {
+            emit_bump_spark(wx, wz, se.elapsed_ms, se.duration_ms, out);
+            ++out.counts.bumps;
+        }
+    }
+
+    // 5. Dud-bomb burning ant flame overlays (`a?bu301`, fog-gated by SceneList)
+    for (const SceneBurnOverlay& bo : scene.burn_overlays) {
+        const float wx = static_cast<float>(bo.px) / 32.0f;
+        const float wz = static_cast<float>(bo.py) / 32.0f;
+        if (!in_view(wx, wz) || !tile_visible(world_fog_guard, wx, wz)) continue;
+        emit_burn_overlay(wx, wz, bo.ant_id, bo.elapsed_ms, out);
+        ++out.counts.burns;
+    }
+
+    // 6. Visible ant morph (`getpow`, CHD 55) and death (`death1..4`, CHD 102..105)
+    for (const SceneAnt& ant : scene.ants) {
+        if (ant.frozen) continue;
+        const float wx = static_cast<float>(ant.draw_x) / 32.0f;
+        const float wz = static_cast<float>(ant.draw_y) / 32.0f;
+        if (!in_view(wx, wz) || !tile_visible(world_fog_guard, wx, wz)) continue;
+        if (ant.is_powering_up()) {
+            emit_getpow_cocoon(ant, wx, wz, out);
+            ++out.counts.getpows;
+        } else if (ant.state == ants::sim::UnitState::Dead ||
+                   (ant.loco_clip >= 102u && ant.loco_clip <= 105u)) {
+            emit_death_burst(ant, wx, wz, out);
+            ++out.counts.deaths;
+        }
+    }
+
+    // 7. Crisp 3D ground target ring/cross (`xmarks` click indicator; fog-exempt client feedback)
+    for (const SceneTransientSprite& ts : scene.transient_sprites) {
+        if (!eq_ci(ts.anim_name, "xmarks")) continue;
+        const float wx = static_cast<float>(ts.px) / 32.0f;
+        const float wz = static_cast<float>(ts.py) / 32.0f;
+        if (!in_view(wx, wz)) continue;
+        const float u = clamp01(static_cast<float>(ts.elapsed_ms) / 420.0f);
+        if (u >= 1.0f) continue;
+        const float alpha = smooth01(u / 0.12f) * (1.0f - smooth01((u - 0.55f) / 0.45f));
+        out.alpha_discs.push_back(VfxGroundDisc3D{
+            wx, 0.026f, wz, lerpf(0.62f, 0.44f, u),
+            u, 0.0f, 0.12f, 0.0f,
+            1.00f, 0.88f, 0.24f, alpha * 0.94f,
+            2.0f, 0.0f, 0.0f, 1.0f
+        });
+        ++out.counts.xmarks;
+    }
+}
+
+void select_top_terrain_glows(const std::vector<VfxGlowCandidate>& candidates,
+                              float cam_cx, float cam_cz,
+                              size_t max_glows,
+                              std::vector<TerrainGlow>& out) {
+    out.clear();
+    if (candidates.empty() || max_glows == 0u) return;
+    std::vector<size_t> order(candidates.size());
+    for (size_t i = 0; i < candidates.size(); ++i) order[i] = i;
+    auto score = [&](size_t idx) noexcept {
+        const auto& c = candidates[idx];
+        const float d2 = (c.glow.x - cam_cx) * (c.glow.x - cam_cx) + (c.glow.z - cam_cz) * (c.glow.z - cam_cz);
+        return c.priority - d2 * 0.04f;
+    };
+    const size_t keep = std::min(max_glows, order.size());
+    std::partial_sort(order.begin(), order.begin() + static_cast<ptrdiff_t>(keep), order.end(),
+                      [&](size_t a, size_t b) { return score(a) > score(b); });
+    out.reserve(keep);
+    for (size_t i = 0; i < keep; ++i) {
+        out.push_back(candidates[order[i]].glow);
+    }
+}
+
+}  // namespace ants::app::render3d

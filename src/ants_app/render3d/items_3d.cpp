@@ -15,6 +15,7 @@ constexpr int32_t kBombChdId[4] = {130, 129, 132, 131};       // 0=greenbomb, 1=
 constexpr int32_t kPowerupChdId[6] = {-1, 64, 66, 63, 62, 65};  // 1=pu_bomb, 2=pu_mason, 3=pu_thief, 4=pu_comb, 5=pu_swim
 constexpr int32_t kFirewallChdId = 134;                       // wallup04
 constexpr int32_t kLunchboxChdId = 356;                       // lunchbox
+constexpr float kTallOccluderMinHeight = 0.90f;
 
 constexpr const char* kDropperItemNames[5] = {
     "fd_bomb", "fd_comb", "fd_thief", "fd_swim", "fd_fire"
@@ -42,10 +43,27 @@ bool ItemsRenderer3D::init(const ModelPackBundle& bundle,
     models_.resize(n);
     load_attempted_.assign(n, 0u);
     skip_shadow_.assign(n, 0u);
+    exclude_tall_occluder_.assign(n, 0u);
     for (size_t i = 0; i < n; ++i) {
         const ItemMetric& m = bundle.item_metrics()[i];
-        if (starts_with(m.key_lower, "grass")) {
+        if (starts_with(m.key_lower, "grass") ||
+            starts_with(m.key_lower, "clover") ||
+            starts_with(m.key_lower, "puddle") ||
+            starts_with(m.key_lower, "spill") ||
+            starts_with(m.key_lower, "leaf") ||
+            m.key_lower == "wallup04") {
             skip_shadow_[i] = 1u;
+        }
+        if (m.is_bridge ||
+            m.key_lower == "wallup04" ||
+            m.key_lower == "lunchbox" ||
+            starts_with(m.key_lower, "pu_") ||
+            starts_with(m.key_lower, "fd_") ||
+            m.key_lower == "greenbomb" ||
+            m.key_lower == "redbomb" ||
+            m.key_lower == "bluebomb" ||
+            m.key_lower == "blackbomb") {
+            exclude_tall_occluder_[i] = 1u;
         }
     }
     lunchbox_item_idx_ = bundle.find_item_index_by_chd_id(kLunchboxChdId);
@@ -61,10 +79,14 @@ void ItemsRenderer3D::shutdown() noexcept {
     models_.clear();
     load_attempted_.clear();
     skip_shadow_.clear();
+    exclude_tall_occluder_.clear();
     buckets_.clear();
     active_item_order_.clear();
     flat_instances_.clear();
     draw_groups_.clear();
+    tall_occluders_.clear();
+    fire_emitters_.clear();
+    spark_emitters_.clear();
     lunchbox_item_idx_ = -1;
     dflower1_item_idx_ = -1;
     loaded_count_ = 0u;
@@ -124,14 +146,16 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                               float min_tx, float max_tx,
                               float min_tz, float max_tz,
                               float time_sec,
-                              const std::vector<InstanceData3D>& carried_lunchboxes,
-                              std::vector<TerrainGlow>& glows_out) {
+                              const std::vector<InstanceData3D>& carried_lunchboxes) {
     for (int32_t id : active_item_order_) {
         buckets_[id].clear();
     }
     active_item_order_.clear();
     flat_instances_.clear();
     draw_groups_.clear();
+    tall_occluders_.clear();
+    fire_emitters_.clear();
+    spark_emitters_.clear();
 
     if (scene.map_width == 0u || scene.map_height == 0u) return;
 
@@ -145,10 +169,13 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                          float anchor_x, float anchor_z,
                          float yaw, float y_lift, float scale_mul,
                          const char* clip_name, float clip_time,
-                         bool fog_exempt) {
+                         bool fog_exempt,
+                         bool loop_clip = true,
+                         float max_clip_sec = -1.0f) {
         const GlModelAsset* asset = ensure_loaded(item_idx, bundle, tex_lib, shared_instance_vbo);
         if (asset == nullptr) return;
-        const ItemMetric& m = bundle.item_metrics()[static_cast<size_t>(item_idx)];
+        const size_t uidx = static_cast<size_t>(item_idx);
+        const ItemMetric& m = bundle.item_metrics()[uidx];
         const float wx = anchor_x + m.ox;
         const float wz = anchor_z + m.oz;
         const float sc = m.scale * scale_mul;
@@ -160,27 +187,75 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             const BakedClip* clip = asset->find_clip(clip_name);
             if (clip == nullptr) clip = &asset->clips()[0];
             if (clip->frame_count > 1u && clip->duration > 1e-4f) {
-                const float lt = std::fmod(std::max(0.0f, clip_time), clip->duration);
+                float lt = 0.0f;
+                if (loop_clip) {
+                    lt = std::fmod(std::max(0.0f, clip_time), clip->duration);
+                } else {
+                    const float cap = (max_clip_sec > 0.0f) ? std::min(max_clip_sec, clip->duration) : clip->duration;
+                    lt = std::clamp(clip_time, 0.0f, cap);
+                }
                 const float u = std::clamp(lt / clip->duration, 0.0f, 1.0f);
                 pose_row = static_cast<float>(clip->start_row) + u * static_cast<float>(clip->frame_count - 1u);
                 clip_max_row = static_cast<float>(clip->start_row + clip->frame_count - 1u);
             }
         }
 
-        InstanceData3D inst{};
-        inst.x = wx;
-        inst.y = wy;
-        inst.z = wz;
-        inst.yaw = yaw;
-        inst.pose_row = pose_row;
-        inst.clip_max_row = clip_max_row;
-        inst.scale = sc;
-        inst.extra = asset->is_jello() ? std::max(0.12f, asset->size()[1]) : 0.0f;
-        inst.team_id = 0.0f;
-        inst.allow_underwater = 0.0f;
-        inst.flags = fog_exempt ? 1.0f : 0.0f;
-        inst.phase = 0.0f;
-        push_instance(item_idx, inst);
+        const float world_h = asset->size()[1] * sc;
+        const bool is_tall = (exclude_tall_occluder_[uidx] == 0u && world_h >= kTallOccluderMinHeight);
+
+        if (is_tall) {
+            tall_occluders_.push_back(TallOccluder3D{
+                wx + asset->bbox_min()[0] * sc,
+                wy + asset->bbox_min()[1] * sc,
+                wz + asset->bbox_min()[2] * sc,
+                wx + (asset->bbox_min()[0] + asset->size()[0]) * sc,
+                wy + (asset->bbox_min()[1] + asset->size()[1]) * sc,
+                wz + (asset->bbox_min()[2] + asset->size()[2]) * sc
+            });
+        }
+
+        if (asset->has_fire_emitter()) {
+            const auto& fmin = asset->fire_min();
+            const auto& fmax = asset->fire_max();
+            const float fcx = wx + 0.5f * (fmin[0] + fmax[0]) * sc;
+            const float fcz = wz + 0.5f * (fmin[2] + fmax[2]) * sc;
+            const float fminy = wy + fmin[1] * sc;
+            const float fhx = std::max(0.10f, 0.5f * (fmax[0] - fmin[0]) * sc);
+            const float fhspan = std::max(0.25f, (fmax[1] - fmin[1]) * sc);
+            const float fhz = std::max(0.10f, 0.5f * (fmax[2] - fmin[2]) * sc);
+            fire_emitters_.push_back(FireEmitter3D{fcx, fminy, fcz, sc, fhx, fhspan, fhz, clip_time});
+        }
+
+        if (asset->has_spark_emitter()) {
+            const auto& sc_pt = asset->spark_center();
+            const float cs = std::cos(yaw);
+            const float sn = std::sin(yaw);
+            const float rx = sc_pt[0] * cs + sc_pt[2] * sn;
+            const float rz = -sc_pt[0] * sn + sc_pt[2] * cs;
+            const float sx = wx + rx * sc;
+            const float sy = wy + sc_pt[1] * sc;
+            const float sz = wz + rz * sc;
+            const float srad = std::max(0.03f, asset->spark_radius() * sc);
+            const float seed = std::fmod(std::fabs(wx * 0.37f + wz * 0.71f), 1.0f);
+            spark_emitters_.push_back(SparkEmitter3D{sx, sy, sz, srad, time_sec, seed, 1.0f, 0.0f});
+        }
+
+        if (!asset->batches().empty()) {
+            InstanceData3D inst{};
+            inst.x = wx;
+            inst.y = wy;
+            inst.z = wz;
+            inst.yaw = yaw;
+            inst.pose_row = pose_row;
+            inst.clip_max_row = clip_max_row;
+            inst.scale = sc;
+            inst.extra = asset->is_jello() ? std::max(0.12f, asset->size()[1]) : 0.0f;
+            inst.team_id = 0.0f;
+            inst.allow_underwater = 0.0f;
+            inst.flags = (fog_exempt ? 1.0f : 0.0f) + (is_tall ? 2.0f : 0.0f);
+            inst.phase = 0.0f;
+            push_instance(item_idx, inst);
+        }
     };
 
     // Determine if any visible/own enemy thief is actively infiltrating each hill (triggers hill Raid clip!)
@@ -205,6 +280,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
     for (const SceneStructure& s : scene.structures) {
         const float ac = static_cast<float>(s.anchor_col);
         const float ar = static_cast<float>(s.anchor_row);
+        if (ac < min_tx - 7.0f || ac > max_tx + 7.0f || ar < min_tz - 7.0f || ar > max_tz + 7.0f) continue;
 
         switch (s.kind) {
             case SceneStructureKind::StaticObject:
@@ -245,9 +321,6 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                 if (item_idx >= 0) {
                     const float phase = std::fmod(static_cast<float>(s.anchor_col * 5 + s.anchor_row * 11) * 0.31f, 2.0f);
                     emit_item(item_idx, ac, ar, 0.0f, 0.0f, 1.0f, "idle", time_sec + phase, true);
-                }
-                if (glows_out.size() < 8u) {
-                    glows_out.push_back(TerrainGlow{ac + 0.5f, ar + 0.5f, 2.1f, 0.72f, 1.85f, 0.68f, 0.16f});
                 }
                 break;
             }
@@ -305,13 +378,14 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         }
     }
 
-    // 3. Falling flower-dropper droplets (fog-gated by SceneList)
+    // 3. Falling flower-dropper droplets (fog-gated by SceneList, strictly 0.78 s one-shot clamped)
     for (const SceneFlowerDropper& fd : scene.flower_droppers) {
         const size_t pt = fd.powerup_type < 5u ? static_cast<size_t>(fd.powerup_type) : 1u;
         const int32_t item_idx = bundle.find_item_index_by_name(kDropperItemNames[pt]);
         if (item_idx >= 0) {
             emit_item(item_idx, static_cast<float>(fd.drop_col), static_cast<float>(fd.drop_row),
-                      0.0f, 0.0f, 1.0f, "idle", static_cast<float>(fd.elapsed_ms) * 0.001f, true);
+                      0.0f, 0.0f, 1.0f, "idle", clamp_flower_dropper_time_sec(fd.elapsed_ms),
+                      true, false /* loop_clip */, kFlowerDropperClampSec);
         }
     }
 
