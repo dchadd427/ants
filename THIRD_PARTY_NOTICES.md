@@ -36,6 +36,12 @@ artwork, sounds, music and maps are not covered by it: they belong to their copy
 - What: Mbed TLS 4.1.2 with TF-PSA-Crypto, <https://github.com/Mbed-TLS/mbedtls>, by the Mbed TLS Contributors (Trusted Firmware project).
 - Licence: Apache License 2.0 (this project uses the Apache-2.0 option of the dual licence "Apache-2.0 OR GPL-2.0-or-later"). The full text is in `third_party/mbedtls/LICENSE`.
 
+### cgltf (glTF 2.0 parser)
+
+- Where: `third_party/cgltf/` (`cgltf.h` and `LICENSE`, unmodified from upstream tag `v1.14`, with wrapper `cgltf_impl.c` and `CMakeLists.txt`). Built as the static library `ants_cgltf` with isolated warnings.
+- What: cgltf v1.14 by Johannes Kuhlmann, <https://github.com/jkuhlmann/cgltf>.
+- License: MIT License. The full text is in `third_party/cgltf/LICENSE`.
+
 ### Libre Franklin (font)
 
 - Where: `Original-Ants/LibreFranklin-Medium.ttf` (the labels) and `Original-Ants/LibreFranklin-Black.ttf` (the numbers over the world and the scores), with their licence in

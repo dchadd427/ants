@@ -176,43 +176,67 @@ bool Application::init(const ApplicationConfig& config) {
     choose_zoom();
     make_rejoin_store();
 
-    // 6. Create Desktop Window
-    uint32_t win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
-    if (config_.fullscreen) win_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
-    if (config_.headless)   win_flags = SDL_WINDOW_HIDDEN;
+    // 6 & 7. Create Desktop Window and Initialize Renderer (with automatic fallback from Gl2dBackend to Sdl2dBackend)
+    uint32_t base_win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+    if (config_.fullscreen) base_win_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+    if (config_.headless)   base_win_flags = SDL_WINDOW_HIDDEN;
 
     window_created_ = initial_window_rect();                 // (the shape of the picture that it will show: no frame is ever shown in another shape)
-    window_ = SDL_CreateWindow(
-        config_.title.c_str(),
-        window_created_.x, window_created_.y,
-        window_created_.w, window_created_.h,
-        win_flags
-    );
-    if (!window_) {
-        std::cerr << "[Application] Failed to create SDL Window: " << SDL_GetError() << std::endl;
-        return false;
-    }
+    auto create_window_and_renderer = [&](bool use_gl) -> bool {
+        uint32_t win_flags = base_win_flags;
+        if (use_gl) {
+            Gl2dBackend::configure_gl_attributes();
+            win_flags |= SDL_WINDOW_OPENGL;
+        }
+        window_ = SDL_CreateWindow(
+            config_.title.c_str(),
+            window_created_.x, window_created_.y,
+            window_created_.w, window_created_.h,
+            win_flags
+        );
+        if (!window_) {
+            return false;
+        }
 
-    window_title_ = config_.title;
+        window_title_ = config_.title;
 #if !defined(__EMSCRIPTEN__)
-    window_icon_set_ = app_icon::set_window_icon(window_);     // (the original's icon: the title bar, the taskbar and the Dock; the page has its own on the web)
+        window_icon_set_ = app_icon::set_window_icon(window_);     // (the original's icon: the title bar, the taskbar and the Dock; the page has its own on the web)
 #endif
-    apply_window_layout();
-    if (!config_.headless) {
-        SDL_RaiseWindow(window_);
-        update_mouse_grab();
-        // the game draws its own cursor: the system cursor is hidden while the pointer is over the window and shown everywhere else (other windows,
-        // the desktop: nothing grabs or hides the pointer outside the game); SDL tells when it enters and leaves (handle_window_event)
-        SDL_PumpEvents();
-        pointer_outside_ = SDL_GetMouseFocus() != window_;
-        SDL_ShowCursor(pointer_outside_ ? SDL_ENABLE : SDL_DISABLE);
-    }
+        apply_window_layout();
+        if (!config_.headless) {
+            SDL_RaiseWindow(window_);
+            update_mouse_grab();
+            // the game draws its own cursor: the system cursor is hidden while the pointer is over the window and shown everywhere else (other windows,
+            // the desktop: nothing grabs or hides the pointer outside the game); SDL tells when it enters and leaves (handle_window_event)
+            SDL_PumpEvents();
+            pointer_outside_ = SDL_GetMouseFocus() != window_;
+            SDL_ShowCursor(pointer_outside_ ? SDL_ENABLE : SDL_DISABLE);
+        }
 
-    // 7. Initialize Renderer
-    renderer_ = std::make_unique<Renderer>();
-    renderer_->set_data_root(config_.data_root);
-    if (!renderer_->init(window_, assets_)) {
-        std::cerr << "[Application] Failed to initialize Renderer" << std::endl;
+        renderer_ = std::make_unique<Renderer>();
+        renderer_->set_data_root(config_.data_root);
+        if (!renderer_->init(window_, assets_, use_gl ? BackendKind::Gl2d : BackendKind::Sdl2d)) {
+            renderer_.reset();
+            SDL_DestroyWindow(window_);
+            window_ = nullptr;
+            return false;
+        }
+        return true;
+    };
+
+    const bool want_gl = !config_.headless && config_.gl_backend;
+    bool video_ready = false;
+    if (want_gl) {
+        video_ready = create_window_and_renderer(true);
+        if (!video_ready) {
+            std::cerr << "[Application] OpenGL 2D backend unavailable; falling back to SDL 2D backend" << std::endl;
+        }
+    }
+    if (!video_ready) {
+        video_ready = create_window_and_renderer(false);
+    }
+    if (!video_ready) {
+        std::cerr << "[Application] Failed to initialize Window / Renderer: " << SDL_GetError() << std::endl;
         return false;
     }
 

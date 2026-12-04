@@ -44,16 +44,20 @@ void Renderer::set_dialog_font_path(const std::string& path) {
 }
 
 void Renderer::drop_dialog_fonts() {
-    for (auto& pair : dialog_cache_) {
-        if (pair.second.texture) SDL_DestroyTexture(pair.second.texture);
+    if (backend_) {
+        for (auto& pair : dialog_cache_) {
+            if (pair.second.texture) backend_->destroy_texture(pair.second.texture);
+        }
     }
     dialog_cache_.clear();
     for (auto& pair : dialog_fonts_) {
         if (pair.second) TTF_CloseFont(pair.second);
     }
     dialog_fonts_.clear();
-    for (auto& pair : face_cache_) {
-        if (pair.second.texture) SDL_DestroyTexture(pair.second.texture);
+    if (backend_) {
+        for (auto& pair : face_cache_) {
+            if (pair.second.texture) backend_->destroy_texture(pair.second.texture);
+        }
     }
     face_cache_.clear();
     for (auto& pair : face_fonts_) {
@@ -93,7 +97,7 @@ int32_t Renderer::dialog_text_width(const std::string& text, int32_t em_tenths) 
 }
 
 void Renderer::draw_dialog_text(const std::string& text, int32_t x, int32_t baseline, ants::assets::ColorRGBA color, int32_t em_tenths) {
-    if (!renderer_ || text.empty()) return;
+    if (!backend_ || text.empty()) return;
     TTF_Font* font = dialog_font(em_tenths);
     if (font == nullptr) return;
     if (!face_draws_all(font, text) && face_font(em_tenths) != nullptr) { draw_face_text(text, x, baseline, color, em_tenths); return; }       // (as dialog_text_width)
@@ -105,27 +109,27 @@ void Renderer::draw_dialog_text(const std::string& text, int32_t x, int32_t base
         if (it == dialog_cache_.end()) {
             if (dialog_cache_.size() >= static_cast<size_t>(kMaxDialogLines)) {
                 for (auto& pair : dialog_cache_) {
-                    if (pair.second.texture) SDL_DestroyTexture(pair.second.texture);
+                    if (pair.second.texture) backend_->destroy_texture(pair.second.texture);
                 }
                 dialog_cache_.clear();
             }
             SDL_Surface* surf = TTF_RenderUTF8_Blended(font, text.c_str(), SDL_Color{c.r, c.g, c.b, 255});
             if (surf == nullptr) return;
-            SDL_Texture* tex = SDL_CreateTextureFromSurface(renderer_, surf);
+            const TextureHandle tex = backend_->create_texture_from_surface(surf);
             const int32_t lw = (surf->w + 1) / 2;
             const int32_t lh = (surf->h + 1) / 2;
             SDL_FreeSurface(surf);
-            if (tex == nullptr) return;
-            SDL_SetTextureScaleMode(tex, SDL_ScaleModeLinear);
-            SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
-            SDL_SetTextureAlphaMod(tex, c.a);
+            if (!tex) return;
+            backend_->set_texture_scale_mode(tex, ScaleMode::Linear);
+            backend_->set_texture_blend_mode(tex, BlendMode::Blend);
+            backend_->set_texture_alpha_mod(tex, c.a);
             it = dialog_cache_.emplace(key, CachedTextEntry{tex, lw, lh, 0}).first;
         }
         const SDL_Rect at = placed(x, top, it->second.width, it->second.height);
         const SDL_FRect dst{static_cast<float>(at.x) + dx, static_cast<float>(at.y) + dy, static_cast<float>(at.w), static_cast<float>(at.h)};
-        if (alpha_scale_ != 255) SDL_SetTextureAlphaMod(it->second.texture, scaled_alpha(c.a));      // (the countdown card, see-through)
-        SDL_RenderCopyF(renderer_, it->second.texture, nullptr, &dst);
-        if (alpha_scale_ != 255) SDL_SetTextureAlphaMod(it->second.texture, c.a);
+        if (alpha_scale_ != 255) backend_->set_texture_alpha_mod(it->second.texture, scaled_alpha(c.a));      // (the countdown card, see-through)
+        backend_->copy_f(it->second.texture, nullptr, &dst);
+        if (alpha_scale_ != 255) backend_->set_texture_alpha_mod(it->second.texture, c.a);
     };
     draw(ants::assets::ColorRGBA{255, 196, 147, 46}, 1.0f, 1.0f);
     draw(color, 0.0f, 0.0f);
@@ -156,7 +160,7 @@ int32_t Renderer::face_text_width(const std::string& text, int32_t em_tenths) co
 }
 
 void Renderer::draw_face_text(const std::string& text, int32_t x, int32_t baseline, ants::assets::ColorRGBA color, int32_t em_tenths) {
-    if (!renderer_ || text.empty()) return;
+    if (!backend_ || text.empty()) return;
     TTF_Font* font = face_font(em_tenths);
     if (font == nullptr) return;
     const std::string key = text + '\x1f' + std::to_string(em_tenths) + ':' + std::to_string((static_cast<uint32_t>(color.r) << 24) | (static_cast<uint32_t>(color.g) << 16) | (static_cast<uint32_t>(color.b) << 8));
@@ -164,25 +168,25 @@ void Renderer::draw_face_text(const std::string& text, int32_t x, int32_t baseli
     if (it == face_cache_.end()) {
         if (face_cache_.size() >= static_cast<size_t>(kMaxDialogLines)) {
             for (auto& pair : face_cache_) {
-                if (pair.second.texture) SDL_DestroyTexture(pair.second.texture);
+                if (pair.second.texture) backend_->destroy_texture(pair.second.texture);
             }
             face_cache_.clear();
         }
         SDL_Surface* surf = TTF_RenderUTF8_Blended(font, text.c_str(), SDL_Color{color.r, color.g, color.b, 255});
         if (surf == nullptr) return;
-        SDL_Texture* tex = SDL_CreateTextureFromSurface(renderer_, surf);
+        const TextureHandle tex = backend_->create_texture_from_surface(surf);
         const int32_t lw = (surf->w + 1) / 2;
         const int32_t lh = (surf->h + 1) / 2;
         SDL_FreeSurface(surf);
-        if (tex == nullptr) return;
-        SDL_SetTextureScaleMode(tex, SDL_ScaleModeLinear);
-        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+        if (!tex) return;
+        backend_->set_texture_scale_mode(tex, ScaleMode::Linear);
+        backend_->set_texture_blend_mode(tex, BlendMode::Blend);
         it = face_cache_.emplace(key, CachedTextEntry{tex, lw, lh, 0}).first;
     }
     const int32_t top = baseline - (TTF_FontAscent(font) + 1) / 2;
     const SDL_Rect dst = placed(x, top, it->second.width, it->second.height);
-    SDL_SetTextureAlphaMod(it->second.texture, scaled_alpha(color.a));
-    SDL_RenderCopy(renderer_, it->second.texture, nullptr, &dst);
+    backend_->set_texture_alpha_mod(it->second.texture, scaled_alpha(color.a));
+    backend_->copy(it->second.texture, nullptr, &dst);
 }
 
 #else

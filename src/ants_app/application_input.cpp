@@ -1,6 +1,7 @@
 // What the player does, as the application takes it (application.hpp): the sounds of the screens, the events of SDL, the window and its fullscreen, the keys, the mouse, and the vote of a room that has ended its match.
 
 #include <algorithm>
+#include <cmath>
 
 #include "ants_app/application.hpp"
 #include "ants_app/pointer_clamp.hpp"
@@ -54,6 +55,23 @@ void Application::handle_events() {
             if (event.type == touch_cancel_event_type()) {   // (the page's touchcancel, behind the finger events that came before it: cancel_touch_queued)
                 cancel_touch();
                 continue;
+            }
+            // Under Gl2dBackend (handles_event_scaling() == false), SDL delivers raw window-point coordinates for mouse events.
+            // Transform ONLY raw SDL_PollEvent mouse events here; take_touch_event() already produces logical canvas coordinates.
+            if (renderer_ && !renderer_->handles_event_scaling()) {
+                if (event.type == SDL_MOUSEMOTION) {
+                    float lx = 0.0f;
+                    float ly = 0.0f;
+                    renderer_->window_to_logical(static_cast<float>(event.motion.x), static_cast<float>(event.motion.y), lx, ly);
+                    event.motion.x = static_cast<Sint32>(std::floor(lx));
+                    event.motion.y = static_cast<Sint32>(std::floor(ly));
+                } else if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP) {
+                    float lx = 0.0f;
+                    float ly = 0.0f;
+                    renderer_->window_to_logical(static_cast<float>(event.button.x), static_cast<float>(event.button.y), lx, ly);
+                    event.button.x = static_cast<Sint32>(std::floor(lx));
+                    event.button.y = static_cast<Sint32>(std::floor(ly));
+                }
             }
         } else if (!touch_timers_run) {
             touch_timers_run = true;
@@ -216,10 +234,10 @@ bool Application::button_outside_window(const SDL_MouseButtonEvent& button) cons
     int w = 0;
     int h = 0;
     SDL_GetWindowSize(window_, &w, &h);
-    int wx = button.x;
-    int wy = button.y;
-    if (renderer_ && renderer_->get_sdl_renderer() != nullptr) {
-        SDL_RenderLogicalToWindow(renderer_->get_sdl_renderer(), static_cast<float>(button.x), static_cast<float>(button.y), &wx, &wy);
+    int32_t wx = button.x;
+    int32_t wy = button.y;
+    if (renderer_) {
+        renderer_->logical_to_window(static_cast<float>(button.x), static_cast<float>(button.y), wx, wy);
     }
     return wx < 0 || wy < 0 || wx >= w || wy >= h;
 }

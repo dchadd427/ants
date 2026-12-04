@@ -354,7 +354,7 @@
     {
       "id": "bar_track_without_fill",
       "file": "src/ants_app/renderer_health.cpp",
-      "old": "        const SDL_Rect f = placed(b.fill.x, b.fill.y, b.fill.w, b.fill.h);\n        SDL_RenderFillRect(renderer_, &f);\n",
+      "old": "        const SDL_Rect f = placed(b.fill.x, b.fill.y, b.fill.w, b.fill.h);\n        backend_->fill_rect(f, Color4u8{b.color.r, b.color.g, b.color.b, 255}, BlendMode::Blend);\n",
       "new": "",
       "build": [
         "test_health_marks"
@@ -726,8 +726,8 @@
     {
       "id": "glyph_colored_by_scale",
       "file": "src/ants_app/renderer_health.cpp",
-      "old": "SDL_SetTextureColorMod(glyph, color.r, color.g, color.b);",
-      "new": "SDL_SetTextureColorMod(glyph, color.r, scale > 1 ? 200 : color.g, color.b);",
+      "old": "backend_->set_texture_color_mod(glyph, color.r, color.g, color.b);",
+      "new": "backend_->set_texture_color_mod(glyph, color.r, scale > 1 ? 200 : color.g, color.b);",
       "build": [
         "test_health_marks"
       ],

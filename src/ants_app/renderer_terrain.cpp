@@ -16,13 +16,13 @@ namespace ants::app {
 // ============================================================================
 
 void Renderer::render_map_layers(const ants::sim::Grid& grid, const ants::sim::WorldState* world) {
-    if (!renderer_) return;
+    if (!backend_) return;
     const float zoom_kept = camera_.zoom;
     const bool target = (zoomed() || force_world_target_) && begin_world_target(static_cast<int64_t>(grid.width()) * TILE_SIZE, static_cast<int64_t>(grid.height()) * TILE_SIZE);
     if (!target && zoomed()) camera_.zoom = zoom::kNormal;       // (as in render_world: the zoom 1 picture rather than a broken one)
     const LayoutRect covered = map_view_rect(grid.width(), grid.height());
     const SDL_Rect clip_rect = placed(covered.x, covered.y, covered.w, covered.h);
-    SDL_RenderSetClipRect(renderer_, &clip_rect);
+    backend_->set_clip_rect(&clip_rect);
     render_terrain_layer1(grid);
     render_terrain_layer2_structures(grid, world);
     restore_clip();
@@ -59,16 +59,15 @@ void Renderer::render_terrain_layer1(const ants::sim::Grid& grid) {
 
             // Synthetic grids without a loaded level: flat colors per terrain category
             const SDL_Rect dst = placed(sx, sy, TILE_SIZE, TILE_SIZE);
+            Color4u8 c4{135, 120, 110, 255}; // Tan Gravel Ground
             if (cell.terrain_type == ants::sim::TERRAIN_WATER) {
-                SDL_SetRenderDrawColor(renderer_, 23, 71, 151, 255); // Navy Water
+                c4 = Color4u8{23, 71, 151, 255}; // Navy Water
             } else if (cell.terrain_type == ants::sim::TERRAIN_OBSTACLE) {
-                SDL_SetRenderDrawColor(renderer_, 47, 51, 63, 255);  // Dark Rock
+                c4 = Color4u8{47, 51, 63, 255};  // Dark Rock
             } else if (cell.is_mud) {
-                SDL_SetRenderDrawColor(renderer_, 65, 65, 65, 255);  // Dark Mud
-            } else {
-                SDL_SetRenderDrawColor(renderer_, 135, 120, 110, 255); // Tan Gravel Ground
+                c4 = Color4u8{65, 65, 65, 255};  // Dark Mud
             }
-            SDL_RenderFillRect(renderer_, &dst);
+            backend_->fill_rect(dst, c4, BlendMode::None);
         }
     }
 }

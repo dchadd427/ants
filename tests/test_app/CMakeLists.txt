@@ -1473,3 +1473,61 @@ endif()
 
 add_test(NAME test_map_fetch_app COMMAND test_map_fetch_app)
 set_tests_properties(test_map_fetch_app PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Vendored cgltf v1.14 (.glb parsing & validation) and extended 8-bit RGB / Grayscale PNG decoding (pure CPU, runs under dummy)
+add_executable(test_gltf_loader
+    test_gltf_loader.cpp
+)
+
+target_include_directories(test_gltf_loader PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_gltf_loader PRIVATE
+    ants_app
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_gltf_loader PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_gltf_loader PRIVATE ws2_32 winmm)
+endif()
+
+add_test(NAME test_gltf_loader COMMAND test_gltf_loader)
+set_tests_properties(test_gltf_loader PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Gl2dBackend coordinate math, CLI / fallback tests (dummy-safe) and real hidden OpenGL Core pixel parity vs Sdl2dBackend
+add_executable(test_gl2d_parity
+    test_gl2d_parity.cpp
+)
+
+target_include_directories(test_gl2d_parity PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_gl2d_parity PRIVATE
+    ants_app
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_gl2d_parity PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_gl2d_parity PRIVATE ws2_32 winmm)
+endif()
+
+add_test(NAME test_gl2d_parity COMMAND test_gl2d_parity)
+set_tests_properties(test_gl2d_parity PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

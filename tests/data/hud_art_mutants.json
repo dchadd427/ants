@@ -166,8 +166,8 @@
   {
    "id": "preload_says_yes_without_a_texture",
    "file": "src/ants_app/renderer_art.cpp",
-   "old": "return art_texture(art, scale) != nullptr && (!art.has_second_sheet() || art_texture(art, scale, 1) != nullptr);",
-   "new": "return art_texture(art, scale) != nullptr || true;",
+   "old": "return static_cast<bool>(art_texture(art, scale)) && (!art.has_second_sheet() || static_cast<bool>(art_texture(art, scale, 1)));",
+   "new": "return static_cast<bool>(art_texture(art, scale)) || true;",
    "build": "test_hud_art",
    "test": "./build/tests/test_app/test_hud_art",
    "expect": "preload_art says"
@@ -562,8 +562,8 @@
   {
    "id": "a_second_sheet_is_drawn_from_the_first_texture",
    "file": "src/ants_app/renderer_art.cpp",
-   "old": "SDL_Texture* tex = art_texture(art, scale, s->sheet);",
-   "new": "SDL_Texture* tex = art_texture(art, scale);",
+   "old": "const TextureHandle tex = art_texture(art, scale, s->sheet);",
+   "new": "const TextureHandle tex = art_texture(art, scale);",
    "build": "test_hud_art",
    "test": "./build/tests/test_app/test_hud_art",
    "expect": "[second_sheet]"
@@ -571,7 +571,7 @@
   {
    "id": "preload_does_not_make_the_second_sheet",
    "file": "src/ants_app/renderer_art.cpp",
-   "old": " && (!art.has_second_sheet() || art_texture(art, scale, 1) != nullptr);",
+   "old": " && (!art.has_second_sheet() || static_cast<bool>(art_texture(art, scale, 1)));",
    "new": ";",
    "build": "test_hud_art",
    "test": "./build/tests/test_app/test_hud_art",

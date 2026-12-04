@@ -46,14 +46,13 @@ void Renderer::draw_health_marks() {
 }
 
 void Renderer::draw_bars() {
-    if (!renderer_ || health_marks_.empty()) {
+    if (!backend_ || health_marks_.empty()) {
         health_marks_.clear();
         return;
     }
     const double zoom = static_cast<double>(camera_.zoom);
     const LayoutRect view = layout_.view();
     const health::Rect screen{view.x, view.y, view.w, view.h};
-    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
     for (const HealthMark& m : health_marks_) {
         int32_t sx = 0;
         int32_t sy = 0;
@@ -61,18 +60,14 @@ void Renderer::draw_bars() {
         const health::Bar b = health::bar(sx, sy, m.hp, m.max_hp, zoom, health_thick_);
         if (!health::overlaps(b.framed ? b.outline : b.track, screen)) continue;
         if (b.framed) {
-            SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 230);
             const SDL_Rect o = placed(b.outline.x, b.outline.y, b.outline.w, b.outline.h);
-            SDL_RenderFillRect(renderer_, &o);
+            backend_->fill_rect(o, Color4u8{0, 0, 0, 230}, BlendMode::Blend);
         }
-        SDL_SetRenderDrawColor(renderer_, 40, 40, 40, b.framed ? 255 : 170);
         const SDL_Rect t = placed(b.track.x, b.track.y, b.track.w, b.track.h);
-        SDL_RenderFillRect(renderer_, &t);
-        SDL_SetRenderDrawColor(renderer_, b.color.r, b.color.g, b.color.b, 255);
+        backend_->fill_rect(t, Color4u8{40, 40, 40, static_cast<uint8_t>(b.framed ? 255 : 170)}, BlendMode::Blend);
         const SDL_Rect f = placed(b.fill.x, b.fill.y, b.fill.w, b.fill.h);
-        SDL_RenderFillRect(renderer_, &f);
+        backend_->fill_rect(f, Color4u8{b.color.r, b.color.g, b.color.b, 255}, BlendMode::Blend);
     }
-    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_NONE);
     health_marks_.clear();
 }
 
@@ -123,30 +118,29 @@ static const char* const kFixedGlyphs[12][10] = {
 };
 
 void Renderer::draw_fixed_text(const std::string& text, int32_t x, int32_t y, ants::assets::ColorRGBA color, int32_t scale) {
-    if (!renderer_ || text.empty()) return;
+    if (!backend_ || text.empty()) return;
     for (size_t g = 0; g < fixed_glyphs_.size(); ++g) {
-        if (fixed_glyphs_[g] != nullptr) continue;
+        if (fixed_glyphs_[g]) continue;
         std::vector<uint32_t> pixels(static_cast<size_t>(kFixedCellW * kFixedCellH), 0u);
         for (int32_t row = 0; row < 10; ++row) {
             for (int32_t col = 0; col < 7; ++col) {
                 if (kFixedGlyphs[g][row][col] == 'X') pixels[static_cast<size_t>((row + 2) * kFixedCellW + col)] = 0xFFFFFFFFu;     // white, opaque
             }
         }
-        SDL_Texture* tex = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, kFixedCellW, kFixedCellH);
-        if (tex == nullptr) return;
-        SDL_UpdateTexture(tex, nullptr, pixels.data(), kFixedCellW * static_cast<int32_t>(sizeof(uint32_t)));
-        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+        const TextureHandle tex = backend_->create_texture_rgba(kFixedCellW, kFixedCellH, TextureAccess::Static, reinterpret_cast<const uint8_t*>(pixels.data()), kFixedCellW * 4);
+        if (!tex) return;
+        backend_->set_texture_blend_mode(tex, BlendMode::Blend);
         fixed_glyphs_[g] = tex;
     }
     int32_t cur_x = x;
     for (char c : text) {
         const int32_t g = (c >= '0' && c <= '9') ? c - '0' : (c == '-' ? 10 : (c == '+' ? 11 : -1));
-        if (g >= 0 && fixed_glyphs_[static_cast<size_t>(g)] != nullptr) {
-            SDL_Texture* glyph = fixed_glyphs_[static_cast<size_t>(g)];
-            SDL_SetTextureColorMod(glyph, color.r, color.g, color.b);
-            SDL_SetTextureAlphaMod(glyph, color.a);
+        if (g >= 0 && fixed_glyphs_[static_cast<size_t>(g)]) {
+            const TextureHandle glyph = fixed_glyphs_[static_cast<size_t>(g)];
+            backend_->set_texture_color_mod(glyph, color.r, color.g, color.b);
+            backend_->set_texture_alpha_mod(glyph, color.a);
             const SDL_Rect dst = placed(cur_x, y, kFixedCellW * scale, kFixedCellH * scale);
-            SDL_RenderCopy(renderer_, glyph, nullptr, &dst);
+            backend_->copy(glyph, nullptr, &dst);
         }
         cur_x += kFixedCellW * scale;                                  // a fixed font: every character takes a cell, drawn or not
     }
@@ -156,12 +150,12 @@ void Renderer::draw_fixed_text(const std::string& text, int32_t x, int32_t y, an
 // Made once per text and tinted (the color) and faded (the opacity) when it is copied.
 const Renderer::ChangePicture* Renderer::change_picture(const std::string& text) {
     for (const ChangePicture& p : change_pictures_) {
-        if (p.text == text) return p.texture != nullptr ? &p : nullptr;
+        if (p.text == text) return p.texture ? &p : nullptr;
     }
-    if (!renderer_ || text.empty()) return nullptr;
+    if (!backend_ || text.empty()) return nullptr;
     if (change_pictures_.size() >= 64) {                               // (a handful of texts are ever seen: a bound, not a working size)
         for (ChangePicture& p : change_pictures_) {
-            if (p.texture) SDL_DestroyTexture(p.texture);
+            if (p.texture) backend_->destroy_texture(p.texture);
         }
         change_pictures_.clear();
     }
@@ -179,20 +173,19 @@ const Renderer::ChangePicture* Renderer::change_picture(const std::string& text)
             }
         }
     }
-    SDL_Texture* tex = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, w, h);
-    if (tex != nullptr) {
-        SDL_UpdateTexture(tex, nullptr, pixels.data(), w * static_cast<int32_t>(sizeof(uint32_t)));
-        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
-        SDL_SetTextureScaleMode(tex, SDL_ScaleModeNearest);
+    const TextureHandle tex = backend_->create_texture_rgba(w, h, TextureAccess::Static, reinterpret_cast<const uint8_t*>(pixels.data()), w * 4);
+    if (tex) {
+        backend_->set_texture_blend_mode(tex, BlendMode::Blend);
+        backend_->set_texture_scale_mode(tex, ScaleMode::Nearest);
     }
     change_pictures_.push_back(ChangePicture{text, tex, w, h});
-    return tex != nullptr ? &change_pictures_.back() : nullptr;
+    return tex ? &change_pictures_.back() : nullptr;
 }
 
 // The numbers of the frame, over the ants: one size at every zoom and on every canvas (the font's own 1x), centred on the middle of the ant's drawn body (8 world pixels over the sprite position, scaled by the zoom),
 // rising 8 pixels at an even pace and fading in the last part of their life. Clipped by the clip that the world pass has set (the map's part of the view), as the bars are.
 void Renderer::draw_health_changes() {
-    if (changes_ == nullptr || !renderer_) return;
+    if (changes_ == nullptr || !backend_) return;
     changes_->expire(changes_now_ms_);
     if (changes_->count() == 0) return;
     if (font_numbers()) {
@@ -217,21 +210,21 @@ void Renderer::draw_health_changes() {
         const int32_t top = centre - pic->h / 2 - rise;                  // (the picture is the glyphs, nothing round them)
         const int32_t left = sx - pic->w / 2;
         if (!health::overlaps(health::Rect{left, top, pic->w, pic->h}, screen)) continue;
-        SDL_SetTextureAlphaMod(pic->texture, static_cast<uint8_t>(alpha));
+        backend_->set_texture_alpha_mod(pic->texture, static_cast<uint8_t>(alpha));
         if (num.heal) {                                                  // (the plus, the first glyph, in green; the digits in the heal color)
             const SDL_Rect sign_src{0, 0, health::kGlyphAdvance, pic->h};
             const SDL_Rect digit_src{health::kGlyphAdvance, 0, pic->w - health::kGlyphAdvance, pic->h};
             const SDL_Rect sign_dst = placed(left, top, sign_src.w, sign_src.h);
             const SDL_Rect digit_dst = placed(left + health::kGlyphAdvance, top, digit_src.w, digit_src.h);
-            SDL_SetTextureColorMod(pic->texture, health::kHealSignColor.r, health::kHealSignColor.g, health::kHealSignColor.b);
-            SDL_RenderCopy(renderer_, pic->texture, &sign_src, &sign_dst);
-            SDL_SetTextureColorMod(pic->texture, health::kHealColor.r, health::kHealColor.g, health::kHealColor.b);
-            SDL_RenderCopy(renderer_, pic->texture, &digit_src, &digit_dst);
+            backend_->set_texture_color_mod(pic->texture, health::kHealSignColor.r, health::kHealSignColor.g, health::kHealSignColor.b);
+            backend_->copy(pic->texture, &sign_src, &sign_dst);
+            backend_->set_texture_color_mod(pic->texture, health::kHealColor.r, health::kHealColor.g, health::kHealColor.b);
+            backend_->copy(pic->texture, &digit_src, &digit_dst);
             continue;
         }
-        SDL_SetTextureColorMod(pic->texture, health::kDamageColor.r, health::kDamageColor.g, health::kDamageColor.b);
+        backend_->set_texture_color_mod(pic->texture, health::kDamageColor.r, health::kDamageColor.g, health::kDamageColor.b);
         const SDL_Rect dst = placed(left, top, pic->w, pic->h);
-        SDL_RenderCopy(renderer_, pic->texture, nullptr, &dst);
+        backend_->copy(pic->texture, nullptr, &dst);
     }
 }
 

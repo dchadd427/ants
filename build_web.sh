@@ -36,7 +36,8 @@ DIST_DIR="${SCRIPT_DIR}/dist"
 echo "==> Configuring CMake with Emscripten..."
 emcmake cmake -B "${BUILD_DIR}" \
     -DCMAKE_BUILD_TYPE=Release \
-    -DBUILD_TESTS=OFF
+    -DBUILD_TESTS=OFF \
+    -DANTS_WEBGL_FLAGS="-sMAX_WEBGL_VERSION=2"
 
 echo "==> Building WebAssembly target (index.html, index.js, index.wasm, index.data)..."
 cmake --build "${BUILD_DIR}" -j4

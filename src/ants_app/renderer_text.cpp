@@ -144,7 +144,7 @@ int32_t Renderer::ttf_point_size(int32_t cell_px, double cell_ratio) noexcept {
 }
 
 void Renderer::draw_text(const std::string& text, int32_t x, int32_t y, ants::assets::ColorRGBA color, FontSize size) {
-    if (!renderer_ || text.empty()) return;
+    if (!backend_ || text.empty()) return;
 
     // Handle multi-line strings: the lines are one cell height apart (what GetTextExtentPoint32A reports as cy in the original)
     if (text.find('\n') != std::string::npos) {
@@ -177,27 +177,27 @@ void Renderer::draw_text(const std::string& text, int32_t x, int32_t y, ants::as
         if (it != text_cache_.end()) {
             it->second.last_frame = text_frame_counter_;
             const SDL_Rect dst = placed(x, y, squeezed(it->second.width), it->second.height);
-            if (alpha_scale_ != 255) SDL_SetTextureAlphaMod(it->second.texture, alpha_scale_);          // (the countdown card, see-through: the cached text is the same, its opacity is the copy's)
-            SDL_RenderCopy(renderer_, it->second.texture, nullptr, &dst);
-            if (alpha_scale_ != 255) SDL_SetTextureAlphaMod(it->second.texture, 255);
+            if (alpha_scale_ != 255) backend_->set_texture_alpha_mod(it->second.texture, alpha_scale_);          // (the countdown card, see-through: the cached text is the same, its opacity is the copy's)
+            backend_->copy(it->second.texture, nullptr, &dst);
+            if (alpha_scale_ != 255) backend_->set_texture_alpha_mod(it->second.texture, 255);
             return;
         }
 
         SDL_Color sc{color.r, color.g, color.b, color.a};
         SDL_Surface* surf = TTF_RenderUTF8_Blended(font, text.c_str(), sc);
         if (surf) {
-            SDL_Texture* tex = SDL_CreateTextureFromSurface(renderer_, surf);
+            const TextureHandle tex = backend_->create_texture_from_surface(surf);
             if (tex) {
-                SDL_SetTextureScaleMode(tex, SDL_ScaleModeLinear);
+                backend_->set_texture_scale_mode(tex, ScaleMode::Linear);
                 // 2x ptsize mapped to logical canvas size:
                 int32_t lw = (surf->w + 1) / 2;
                 int32_t lh = (surf->h + 1) / 2;
                 CachedTextEntry entry{tex, lw, lh, text_frame_counter_};
                 text_cache_[key] = entry;
                 const SDL_Rect dst = placed(x, y, squeezed(lw), lh);
-                if (alpha_scale_ != 255) SDL_SetTextureAlphaMod(tex, alpha_scale_);
-                SDL_RenderCopy(renderer_, tex, nullptr, &dst);
-                if (alpha_scale_ != 255) SDL_SetTextureAlphaMod(tex, 255);
+                if (alpha_scale_ != 255) backend_->set_texture_alpha_mod(tex, alpha_scale_);
+                backend_->copy(tex, nullptr, &dst);
+                if (alpha_scale_ != 255) backend_->set_texture_alpha_mod(tex, 255);
                 SDL_FreeSurface(surf);
                 return;
             }
@@ -209,10 +209,8 @@ void Renderer::draw_text(const std::string& text, int32_t x, int32_t y, ants::as
     // Fallback: built-in 5x7 bitmap font, scaled up for the larger sizes
     const int32_t scale = std::max(1, font_cell_height(size) / 10);
     color.a = scaled_alpha(color.a);
-    if (color.a < 255) {
-        SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
-    }
-    SDL_SetRenderDrawColor(renderer_, color.r, color.g, color.b, color.a);
+    const Color4u8 c4{color.r, color.g, color.b, color.a};
+    const BlendMode blend = color.a < 255 ? BlendMode::Blend : BlendMode::None;
 
     int32_t cur_x = x;
     for (char c : text) {
@@ -224,18 +222,15 @@ void Renderer::draw_text(const std::string& text, int32_t x, int32_t y, ants::as
             for (int col = 0; col < glyph.width; ++col) {
                 if (row_bits & (0x80 >> col)) {
                     if (scale == 1) {
-                        SDL_RenderDrawPoint(renderer_, cur_x + col + picture_.x + origin_.x, y + row + picture_.y + origin_.y);
+                        backend_->draw_point(cur_x + col + picture_.x + origin_.x, y + row + picture_.y + origin_.y, c4, blend);
                     } else {
                         const SDL_Rect dot = placed(cur_x + col * scale, y + row * scale, scale, scale);
-                        SDL_RenderFillRect(renderer_, &dot);
+                        backend_->fill_rect(dot, c4, blend);
                     }
                 }
             }
         }
         cur_x += (glyph.width + 1) * scale;
-    }
-    if (color.a < 255) {
-        SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_NONE);
     }
 }
 

@@ -4,8 +4,8 @@
     {
       "id": "native_logical_size_not_restored",
       "file": "src/ants_app/renderer_numbers.cpp",
-      "old": "    SDL_RenderSetLogicalSize(renderer_, canvas_w_, canvas_h_);\n    SDL_RenderSetClipRect(renderer_, f.clipped ? &f.clip : nullptr);",
-      "new": "    SDL_RenderSetClipRect(renderer_, f.clipped ? &f.clip : nullptr);",
+      "old": "    backend_->set_logical_size(canvas_w_, canvas_h_);\n    backend_->set_clip_rect(f.clipped ? &f.clip : nullptr);",
+      "new": "    backend_->set_clip_rect(f.clipped ? &f.clip : nullptr);",
       "build": [
         "test_font_numbers"
       ],
@@ -14,7 +14,7 @@
     {
       "id": "native_clip_not_restored",
       "file": "src/ants_app/renderer_numbers.cpp",
-      "old": "    SDL_RenderSetClipRect(renderer_, f.clipped ? &f.clip : nullptr);\n}",
+      "old": "    backend_->set_clip_rect(f.clipped ? &f.clip : nullptr);\n}",
       "new": "}",
       "build": [
         "test_font_numbers"
@@ -274,8 +274,8 @@
     {
       "id": "eviction_drops_the_newest",
       "file": "src/ants_app/renderer_numbers.cpp",
-      "old": "        if (p.used <= cutoff && dropped < drop) {\n            if (p.texture) SDL_DestroyTexture(p.texture);",
-      "new": "        if (p.used > cutoff && dropped < drop) {\n            if (p.texture) SDL_DestroyTexture(p.texture);",
+      "old": "        if (p.used <= cutoff && dropped < drop) {\n            if (p.texture && backend_) backend_->destroy_texture(p.texture);",
+      "new": "        if (p.used > cutoff && dropped < drop) {\n            if (p.texture && backend_) backend_->destroy_texture(p.texture);",
       "build": [
         "test_font_numbers"
       ],

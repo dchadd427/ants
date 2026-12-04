@@ -110,6 +110,12 @@ struct ApplicationConfig {
     bool show_fps{false};
     bool show_fps_given{false};
     bool headless{false};
+    /// --gl-backend: use Gl2dBackend on an SDL_WINDOW_OPENGL GL 3.3 Core / WebGL2 context (falls back to Sdl2dBackend if GL fails; --headless stays on Sdl2dBackend).
+    bool gl_backend{false};
+    /// --view 2d | 3d: requested scene view mode (--view 3d implies --gl-backend; 3D rendering arrives in later phases).
+    enum class ViewMode : uint8_t { View2D, View3D };
+    ViewMode view_mode{ViewMode::View2D};
+    bool view_mode_given{false};
     std::string chd_path{"Original-Ants/ants.chd"};
     std::string maps_dir{"Original-Ants/Maps"};     // the folder whose `*.lvl` files are the map list (the original searches its Maps folder)
     std::string default_map_path;                   // --map: the map of a game that starts without the setup screen; empty: the map that the setup screen highlights (TREASURE.LVL, else the first of the list)

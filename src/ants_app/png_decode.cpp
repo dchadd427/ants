@@ -280,6 +280,8 @@ bool decode_png_rgba(const uint8_t* data, size_t size, DecodedImage& out, int32_
     size_t at = 8;
     uint32_t width = 0;
     uint32_t height = 0;
+    uint8_t color_type = 0;
+    size_t bpp = 0;
     bool header = false;
     std::vector<uint8_t> idat;
     while (at + 12 <= size) {
@@ -291,7 +293,13 @@ bool decode_png_rgba(const uint8_t* data, size_t size, DecodedImage& out, int32_
             if (len != 13) return false;
             width = be32(body);
             height = be32(body + 4);
-            if (body[8] != 8 || body[9] != 6 || body[10] != 0 || body[11] != 0 || body[12] != 0) return false;      // 8 bits, RGBA, deflate, standard filters, not interlaced
+            if (body[8] != 8 || body[10] != 0 || body[11] != 0 || body[12] != 0) return false;  // 8-bit, deflate, standard filters, non-interlaced
+            color_type = body[9];
+            if (color_type == 0) bpp = 1;       // Grayscale
+            else if (color_type == 2) bpp = 3;  // RGB
+            else if (color_type == 4) bpp = 2;  // Grayscale + Alpha
+            else if (color_type == 6) bpp = 4;  // RGBA
+            else return false;
             header = true;
         } else if (std::memcmp(type, "IDAT", 4) == 0) {
             idat.insert(idat.end(), body, body + len);
@@ -305,49 +313,96 @@ bool decode_png_rgba(const uint8_t* data, size_t size, DecodedImage& out, int32_
     if ((idat[0] & 0x0f) != 8 || ((idat[0] << 8) | idat[1]) % 31 != 0 || (idat[1] & 0x20) != 0) return false;        // zlib: deflate, a good header, no preset dictionary
     if (rows < 0 || (rows > 0 && static_cast<uint32_t>(rows) > height)) return false;
     const uint32_t take = rows > 0 ? static_cast<uint32_t>(rows) : height;         // (the rows to read: all of them, or the first `rows`)
-    const size_t stride = static_cast<size_t>(width) * 4u;
-    const size_t want = (stride + 1) * take;
+    const size_t in_stride = static_cast<size_t>(width) * bpp;
+    const size_t out_stride = static_cast<size_t>(width) * 4u;
+    const size_t want = (in_stride + 1) * take;
     std::vector<uint8_t> raw;
     raw.reserve(want);
     if (take == height ? (!inflate_raw(idat.data() + 2, idat.size() - 2, raw, want) || raw.size() != want) : !inflate_raw_prefix(idat.data() + 2, idat.size() - 2, raw, want)) return false;
     out.width = static_cast<int32_t>(width);
     out.height = static_cast<int32_t>(take);
-    out.rgba.assign(stride * take, 0);
-    for (uint32_t y = 0; y < take; ++y) {
-        const uint8_t filter = raw[y * (stride + 1)];
-        const uint8_t* in = raw.data() + y * (stride + 1) + 1;
-        uint8_t* row = out.rgba.data() + y * stride;
-        const uint8_t* above = y > 0 ? row - stride : nullptr;
-        if (filter > 4) {
-            out = DecodedImage{};
-            return false;
-        }
+    out.rgba.assign(out_stride * take, 0);
+
+    auto unfilter_row = [&](uint8_t filter, const uint8_t* in, uint8_t* row, const uint8_t* above) -> bool {
+        if (filter > 4) return false;
         switch (filter) {
             case 0:
-                std::memcpy(row, in, stride);
+                std::memcpy(row, in, in_stride);
                 break;
             case 1:
-                for (size_t i = 0; i < stride; ++i) row[i] = static_cast<uint8_t>(in[i] + (i >= 4 ? row[i - 4] : 0));
+                for (size_t i = 0; i < in_stride; ++i) row[i] = static_cast<uint8_t>(in[i] + (i >= bpp ? row[i - bpp] : 0));
                 break;
             case 2:
-                for (size_t i = 0; i < stride; ++i) row[i] = static_cast<uint8_t>(in[i] + (above != nullptr ? above[i] : 0));
+                for (size_t i = 0; i < in_stride; ++i) row[i] = static_cast<uint8_t>(in[i] + (above != nullptr ? above[i] : 0));
                 break;
             case 3:
-                for (size_t i = 0; i < stride; ++i) {
-                    const int a = i >= 4 ? row[i - 4] : 0;
+                for (size_t i = 0; i < in_stride; ++i) {
+                    const int a = i >= bpp ? row[i - bpp] : 0;
                     const int b = above != nullptr ? above[i] : 0;
                     row[i] = static_cast<uint8_t>(in[i] + (a + b) / 2);
                 }
                 break;
             default:
-                for (size_t i = 0; i < stride; ++i) {
-                    const int a = i >= 4 ? row[i - 4] : 0;
+                for (size_t i = 0; i < in_stride; ++i) {
+                    const int a = i >= bpp ? row[i - bpp] : 0;
                     const int b = above != nullptr ? above[i] : 0;
-                    const int c = (above != nullptr && i >= 4) ? above[i - 4] : 0;
+                    const int c = (above != nullptr && i >= bpp) ? above[i - bpp] : 0;
                     row[i] = static_cast<uint8_t>(in[i] + paeth(a, b, c));
                 }
                 break;
         }
+        return true;
+    };
+
+    if (color_type == 6) {
+        for (uint32_t y = 0; y < take; ++y) {
+            const uint8_t filter = raw[y * (in_stride + 1)];
+            const uint8_t* in = raw.data() + y * (in_stride + 1) + 1;
+            uint8_t* row = out.rgba.data() + y * out_stride;
+            const uint8_t* above = y > 0 ? row - out_stride : nullptr;
+            if (!unfilter_row(filter, in, row, above)) {
+                out = DecodedImage{};
+                return false;
+            }
+        }
+        return true;
+    }
+
+    std::vector<uint8_t> prev_row(in_stride, 0);
+    std::vector<uint8_t> cur_row(in_stride, 0);
+    for (uint32_t y = 0; y < take; ++y) {
+        const uint8_t filter = raw[y * (in_stride + 1)];
+        const uint8_t* in = raw.data() + y * (in_stride + 1) + 1;
+        if (!unfilter_row(filter, in, cur_row.data(), y > 0 ? prev_row.data() : nullptr)) {
+            out = DecodedImage{};
+            return false;
+        }
+        uint8_t* dst = out.rgba.data() + y * out_stride;
+        if (color_type == 2) {
+            for (uint32_t x = 0; x < width; ++x) {
+                dst[x * 4u + 0u] = cur_row[x * 3u + 0u];
+                dst[x * 4u + 1u] = cur_row[x * 3u + 1u];
+                dst[x * 4u + 2u] = cur_row[x * 3u + 2u];
+                dst[x * 4u + 3u] = 255u;
+            }
+        } else if (color_type == 0) {
+            for (uint32_t x = 0; x < width; ++x) {
+                const uint8_t g = cur_row[x];
+                dst[x * 4u + 0u] = g;
+                dst[x * 4u + 1u] = g;
+                dst[x * 4u + 2u] = g;
+                dst[x * 4u + 3u] = 255u;
+            }
+        } else {  // color_type == 4 (Grayscale + Alpha)
+            for (uint32_t x = 0; x < width; ++x) {
+                const uint8_t g = cur_row[x * 2u + 0u];
+                dst[x * 4u + 0u] = g;
+                dst[x * 4u + 1u] = g;
+                dst[x * 4u + 2u] = g;
+                dst[x * 4u + 3u] = cur_row[x * 2u + 1u];
+            }
+        }
+        prev_row.swap(cur_row);
     }
     return true;
 }
