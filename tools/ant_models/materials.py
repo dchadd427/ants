@@ -113,17 +113,17 @@ class MaterialSpec:
 _SPECS: Tuple[MaterialSpec, ...] = (
     MaterialSpec(
         name="chitin_team",
-        base_color=(0.34, 0.59, 0.44, 1.0),
+        base_color=(0.30, 0.62, 0.42, 1.0),
         metallic=0.0,
-        roughness=0.62,
+        roughness=0.60,
         texture_family="chitin",
         normal_scale=0.24,
     ),
     MaterialSpec(
         name="chitin_dark",
-        base_color=(0.17, 0.34, 0.28, 1.0),
+        base_color=(0.15, 0.35, 0.25, 1.0),
         metallic=0.0,
-        roughness=0.66,
+        roughness=0.64,
         texture_family="chitin",
         normal_scale=0.24,
     ),
@@ -276,20 +276,20 @@ def register_extra_material(spec: MaterialSpec) -> MaterialSpec:
 
 TEAM_COLORS: Dict[str, Dict[str, List[float]]] = {
     "green": {
-        "chitin_team": [0.34, 0.59, 0.44, 1.0],
-        "chitin_dark": [0.17, 0.34, 0.28, 1.0],
+        "chitin_team": [0.30, 0.62, 0.42, 1.0],
+        "chitin_dark": [0.15, 0.35, 0.25, 1.0],
     },
     "red": {
-        "chitin_team": [0.54, 0.16, 0.18, 1.0],
-        "chitin_dark": [0.24, 0.06, 0.07, 1.0],
+        "chitin_team": [0.68, 0.18, 0.20, 1.0],
+        "chitin_dark": [0.32, 0.07, 0.08, 1.0],
     },
     "blue": {
-        "chitin_team": [0.34, 0.42, 0.66, 1.0],
-        "chitin_dark": [0.15, 0.20, 0.38, 1.0],
+        "chitin_team": [0.18, 0.44, 0.86, 1.0],
+        "chitin_dark": [0.08, 0.20, 0.48, 1.0],
     },
     "black": {
-        "chitin_team": [0.45, 0.46, 0.51, 1.0],
-        "chitin_dark": [0.22, 0.23, 0.27, 1.0],
+        "chitin_team": [0.27, 0.27, 0.28, 1.0],
+        "chitin_dark": [0.12, 0.12, 0.13, 1.0],
     },
 }
 

@@ -125,7 +125,18 @@ void HUD::init(uint8_t local_player_id, bool announce) {
 
     team_up_button_.is_pressed = false;
     team_up_button_.is_active = false;
+    hud_3d_pointer_captured_ = false;
+    hud_3d_.reset_match_state();
 
+    apply_layout();
+}
+
+void HUD::set_modern_3d_hud(bool on) {
+    if (modern_3d_hud_ == on) return;
+    modern_3d_hud_ = on;
+    hud_3d_pointer_captured_ = false;
+    hud_3d_.cancel_press();
+    if (!on) hud_3d_.close_allies();
     apply_layout();
 }
 
@@ -179,6 +190,9 @@ void HUD::apply_layout() {
     // The quit confirmation dialog's buttons: dyn_byes1 part (80, 160) + origin (100, 100), dyn_bno1 part (192, 160) + origin (100, 100). A picture of the original's screen
     place(yes_button_, 180, 260, 49, 24);
     place(no_button_, 292, 260, 49, 24);
+    if (modern_3d_hud_) {
+        sync_hud_3d_layout();
+    }
     refresh_art();                                       // (the art's pieces follow the layout too: the frame at this shape, the pedestals' places)
 }
 
@@ -264,6 +278,10 @@ void HUD::update(const sim::WorldState& world, uint32_t delta_ticks) {
     is_on_team_ = (local_player_id_ < world.player_alliances.size() &&
                    world.player_alliances[local_player_id_] < sim::MAX_PLAYERS &&
                    world.player_alliances[local_player_id_] != local_player_id_);
+    if (modern_3d_hud_) {
+        if (is_modal_open()) hud_3d_.close_allies();
+        sync_hud_3d_world(world);
+    }
 }
 
 void HUD::poll_sim_events(sim::SimulationEngine& sim, bool replayed) {
@@ -403,6 +421,10 @@ void HUD::render_status_line(IRenderer& renderer) const {
 void HUD::render(IRenderer& renderer, const assets::AssetArchive& assets,
                  const sim::WorldState& world, const ViewportCamera& camera) {
     renderer.set_hud_team(local_player_id_);
+    if (modern_3d_hud_) {
+        render_modern_3d(renderer, assets, world, camera);
+        return;
+    }
 
     // Base backing fill to ensure zero gaps between modular HUD tiles (Authentic index 10)
     static const assets::ColorRGBA hud_bg_colors[4] = {
@@ -782,6 +804,69 @@ void HUD::render_marquee_box(IRenderer& renderer) {
     if (slot_latched_[0] || slot_latched_[1]) return;
     const BandRect b = band_rect();
     renderer.draw_rect(b.left, b.top, b.right - b.left, b.bottom - b.top, {255, 0, 0, 255});
+}
+
+void HUD::render_modern_3d(IRenderer& renderer, const assets::AssetArchive& assets,
+                           const sim::WorldState& world, const ViewportCamera& camera) {
+    if (is_modal_open()) hud_3d_.close_allies();
+    sync_hud_3d_world(world);
+
+    std::vector<hud_3d::ChatItem> items;
+    items.reserve(chat_entries_.size());
+    for (const ChatEntry& e : chat_entries_) {
+        items.push_back(hud_3d::ChatItem{e.header, e.body, e.color, e.posted_ms});
+    }
+
+    hud_3d::RenderParams params;
+    params.local_team = local_player_id_;
+    params.roster_mask = roster_mask_;
+    params.team_names = &team_names_;
+    params.player_name = player_name_;
+    params.selected_ant_id = selected_ant_id_;
+    params.selected_ant_ids = &selected_ant_ids_;
+    params.selected_base_team_id = selected_base_team_id_;
+    params.chat_writable = chat_writable();
+    params.is_on_team = is_on_team_;
+    params.chat_input = chat_input_;
+    params.chat_caret_visible = ((clock_ms() - chat_focus_ms_) / ScreenEdit::CARET_HALF_PERIOD_MS) % 2 == 0;
+    params.chat_items = &items;
+    params.status_visible = status_line_.visible();
+    params.status_text = status_line_.text();
+    params.show_quick_help = show_quick_help_;
+    params.menu_latched = menu_latched_;
+    params.show_quit_dialog = show_quit_dialog_;
+    params.ally_possible = ally_pedestal_possible(world);
+    params.now_ms = clock_ms();
+
+    hud_3d_.render(renderer, world, params, [&](const LayoutRect& radar_rect) {
+        render_radar_in_rect(renderer, assets, world, camera, radar_rect);
+    });
+
+    if (is_dragging_) {
+        render_marquee_box(renderer);
+    }
+
+    // Centered modals over the full-bleed 3D canvas
+    const LayoutPoint modal = layout_.modal_offset();
+    if (show_quick_help_) {
+        renderer.fill_rect(0, 0, layout_.width, layout_.height, assets::ColorRGBA{4, 8, 12, 125});
+        const LayoutPoint window = open_window_offset();
+        const bool inset = window != LayoutPoint{};
+        renderer.set_origin(window.x, window.y);
+        if (inset) renderer.set_clip_rect(layout_.view().x - window.x, layout_.view().y - window.y, layout_.view().w, layout_.view().h);
+        render_quick_help(renderer, assets);
+        if (inset) renderer.clear_clip_rect();
+        renderer.set_origin(0, 0);
+    } else if (show_quit_dialog_ || alliance_dialog_ != AllianceDialog::None || show_match_start_modal_) {
+        if (!match_countdown_) {
+            renderer.fill_rect(0, 0, layout_.width, layout_.height, assets::ColorRGBA{4, 8, 12, 115});
+        }
+        renderer.set_origin(modal.x, modal.y);
+        if (show_quit_dialog_) render_quit_dialog(renderer, assets);
+        else if (alliance_dialog_ != AllianceDialog::None) render_alliance_dialog(renderer, assets);
+        else render_match_start_modal(renderer, assets);
+        renderer.set_origin(0, 0);
+    }
 }
 
 void HUD::render_pedestal_glow(IRenderer& renderer, const assets::AssetArchive& assets, int pedestal_idx) {

@@ -103,6 +103,8 @@ struct ScreenLayout {
     /// The map view's top left corner: the original's (16, 21) in every layout of this model (only a test moves it, to see that a consumer reads it and does not assume it)
     int32_t view_x{kClassicViewX};
     int32_t view_y{kClassicViewY};
+    /// Full-bleed viewport mode (modern floating 3D HUD): the playfield fills the entire canvas (0, 0, width, height) while classic 2D stays untouched.
+    bool full_bleed{false};
 
     /// The original's picture
     static constexpr ScreenLayout classic() noexcept { return ScreenLayout{}; }
@@ -114,9 +116,21 @@ struct ScreenLayout {
         layout.height = std::max(h, kClassicHeight);
         return layout;
     }
+    /// Full-bleed 3D canvas layout: playfield spans (0, 0, w, h) with floating HUD panels overlaid.
+    static constexpr ScreenLayout full_bleed_size(int32_t w, int32_t h) noexcept {
+        ScreenLayout layout;
+        layout.width = std::max(w, kClassicWidth);
+        layout.height = std::max(h, kClassicHeight);
+        layout.view_x = 0;
+        layout.view_y = 0;
+        layout.full_bleed = true;
+        return layout;
+    }
 
     constexpr bool is_classic() const noexcept { return *this == ScreenLayout{}; }
-    constexpr bool operator==(const ScreenLayout& o) const noexcept { return width == o.width && height == o.height && view_x == o.view_x && view_y == o.view_y; }
+    constexpr bool operator==(const ScreenLayout& o) const noexcept {
+        return width == o.width && height == o.height && view_x == o.view_x && view_y == o.view_y && full_bleed == o.full_bleed;
+    }
     constexpr bool operator!=(const ScreenLayout& o) const noexcept { return !(*this == o); }
 
     /// What the right-anchored parts move by, and the bottom-anchored ones
@@ -126,8 +140,11 @@ struct ScreenLayout {
     constexpr int32_t right(int32_t classic_x) const noexcept { return classic_x + dx(); }
     constexpr int32_t bottom(int32_t classic_y) const noexcept { return classic_y + dy(); }
 
-    /// The map view: it keeps its top left corner and takes what the panel and the bottom strip do not
-    constexpr LayoutRect view() const noexcept { return LayoutRect{view_x, view_y, kClassicViewW + dx(), kClassicViewH + dy()}; }
+    /// The map view: full canvas in full_bleed mode, otherwise keeps its top left corner and takes what the panel and the bottom strip do not
+    constexpr LayoutRect view() const noexcept {
+        if (full_bleed) return LayoutRect{0, 0, width, height};
+        return LayoutRect{view_x, view_y, kClassicViewW + dx(), kClassicViewH + dy()};
+    }
     /// The minimap's image (the hit zone of the minimap too): right anchored
     constexpr LayoutRect minimap() const noexcept { return LayoutRect{right(kMinimapX), kMinimapY, kMinimapW, kMinimapH}; }
     /// The minimap's rectangle for a map of `cols` x `rows` tiles: the full 119 x 91 slot for a square map (cols == rows, or an empty size), top-aligned 119 x mh for a wide map
@@ -192,7 +209,7 @@ struct ScreenLayout {
 private:
     /// The offset that puts the window (x, y, w, h) of the original's pages at the centre of the map view; none for the original's own picture
     constexpr LayoutPoint centred_in_view(int32_t x, int32_t y, int32_t w, int32_t h) const noexcept {
-        if (dx() == 0 && dy() == 0) return LayoutPoint{};
+        if (!full_bleed && dx() == 0 && dy() == 0) return LayoutPoint{};
         const LayoutRect v = view();
         return LayoutPoint{v.x + v.w / 2 - (x + w / 2), v.y + v.h / 2 - (y + h / 2)};
     }

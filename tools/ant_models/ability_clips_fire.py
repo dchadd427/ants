@@ -26,6 +26,7 @@ except ImportError:  # pragma: no cover - pure-stdlib import safety for CI
 if np is not None:
     try:
         from .base_ant import EYELID_CLOSED_ANGLE, sync_leg_flex_to_clip
+        from .gameplay_clips import add_gameplay_clips
         from .leg_rig import _quat_conj
         from .mesh_core import (
             AnimationChannel,
@@ -44,6 +45,7 @@ if np is not None:
         )
     except ImportError:
         from base_ant import EYELID_CLOSED_ANGLE, sync_leg_flex_to_clip  # type: ignore
+        from gameplay_clips import add_gameplay_clips  # type: ignore
         from leg_rig import _quat_conj  # type: ignore
         from mesh_core import (  # type: ignore
             AnimationChannel,
@@ -424,10 +426,12 @@ def add_fire_abilities(
     _attach_fire_sunbeam(scene)
     _attach_fire_spark(scene)
     _attach_fire_extinguisher_and_foam(scene)
-    return [
+    clips = [
         _add_start_fire(scene, hand_local),
         _add_extinguish(scene),
     ]
+    add_gameplay_clips(scene, "fire")
+    return clips
 
 
 __all__ = ["add_fire_abilities"]

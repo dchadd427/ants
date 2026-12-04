@@ -1,0 +1,648 @@
+#include "ants_app/hud_3d.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstdio>
+
+#include "ants_app/display_name.hpp"
+#include "ants_app/text_layout.hpp"
+
+namespace ants::app::hud_3d {
+
+namespace {
+
+using assets::ColorRGBA;
+
+// Sleek dark translucent glass palette (modern floating RTS HUD aesthetic).
+constexpr ColorRGBA kGlassFill{14, 19, 24, 204};        // rgba(14, 19, 24, 0.80)
+constexpr ColorRGBA kGlassDeep{9, 13, 18, 224};         // recessed wells / input box
+constexpr ColorRGBA kGlassShadow{4, 7, 10, 170};        // crisp outer halo
+constexpr ColorRGBA kGlassBorder{160, 178, 198, 66};    // thin frosted glass edge
+constexpr ColorRGBA kGlassTopGlint{255, 255, 255, 28};  // subtle inner top highlight
+constexpr ColorRGBA kDivider{148, 166, 186, 44};
+
+constexpr ColorRGBA kAmber{240, 188, 86, 255};
+constexpr ColorRGBA kTextPrimary{240, 245, 250, 255};
+constexpr ColorRGBA kTextSecondary{176, 190, 206, 235};
+constexpr ColorRGBA kTextMuted{122, 136, 152, 190};
+
+constexpr ColorRGBA kEmeraldFill{28, 178, 98, 255};
+constexpr ColorRGBA kEmeraldSheen{96, 236, 158, 215};
+constexpr ColorRGBA kHpMidFill{236, 178, 56, 255};
+constexpr ColorRGBA kHpLowFill{226, 74, 78, 255};
+constexpr ColorRGBA kAllyBadgeBg{36, 162, 104, 76};
+constexpr ColorRGBA kAllyBadgeBorder{88, 228, 158, 190};
+constexpr ColorRGBA kAllyBadgeText{134, 246, 188, 255};
+
+constexpr ColorRGBA kBtnIdle{22, 30, 38, 210};
+constexpr ColorRGBA kBtnHover{34, 46, 58, 232};
+constexpr ColorRGBA kBtnPress{12, 18, 24, 240};
+constexpr ColorRGBA kBtnActive{52, 42, 22, 228};
+
+// Team accent colors: 0=Green, 1=Red, 2=Blue, 3=Black (high-contrast slate/silver rim on dark glass).
+constexpr std::array<ColorRGBA, 4> kTeamAccent = {{
+    ColorRGBA{56, 208, 118, 255},   // Green
+    ColorRGBA{234, 78, 86, 255},    // Red
+    ColorRGBA{82, 152, 252, 255},   // Blue
+    ColorRGBA{176, 184, 198, 255},  // Black (bright obsidian-silver accent)
+}};
+
+constexpr std::array<ColorRGBA, 4> kTeamCore = {{
+    ColorRGBA{44, 188, 102, 255},
+    ColorRGBA{222, 62, 72, 255},
+    ColorRGBA{66, 136, 244, 255},
+    ColorRGBA{54, 60, 72, 255},
+}};
+
+constexpr std::array<const char*, 4> kTeamColorNames = {{"Green", "Red", "Blue", "Black"}};
+
+ColorRGBA with_alpha(ColorRGBA c, uint8_t a) noexcept {
+    return ColorRGBA{c.r, c.g, c.b, a};
+}
+
+/// Draws a sleek dark-glass floating panel with outer drop shadow, thin border, and inner top glint.
+void draw_glass_panel(IRenderer& renderer, const LayoutRect& r, ColorRGBA fill = kGlassFill,
+                      ColorRGBA border = kGlassBorder) {
+    if (r.w <= 2 || r.h <= 2) return;
+    renderer.fill_rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, kGlassShadow);
+    renderer.fill_rect(r.x + 1, r.bottom(), r.w - 2, 2, ColorRGBA{3, 5, 8, 120});
+    renderer.fill_rect(r.x, r.y, r.w, r.h, fill);
+    renderer.draw_rect(r.x, r.y, r.w, r.h, border);
+    if (r.w > 4) {
+        renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, kGlassTopGlint);
+    }
+}
+
+/// Draws a sleek interactive pill button with hover/press/active amber states.
+void draw_glass_button(IRenderer& renderer,
+                       const LayoutRect& r,
+                       const std::string& label,
+                       bool hovered,
+                       bool pressed,
+                       bool active,
+                       bool enabled = true,
+                       FontSize font = FontSize::Px12,
+                       ColorRGBA accent = kAmber) {
+    if (r.w <= 2 || r.h <= 2) return;
+    ColorRGBA bg = kBtnIdle;
+    ColorRGBA border = kGlassBorder;
+    ColorRGBA text_col = kTextPrimary;
+    if (!enabled) {
+        bg = ColorRGBA{14, 19, 24, 150};
+        border = ColorRGBA{110, 124, 140, 42};
+        text_col = kTextMuted;
+    } else if (pressed) {
+        bg = kBtnPress;
+        border = accent;
+        text_col = accent;
+    } else if (active) {
+        bg = kBtnActive;
+        border = accent;
+        text_col = accent;
+    } else if (hovered) {
+        bg = kBtnHover;
+        border = with_alpha(accent, 195);
+        text_col = ColorRGBA{255, 255, 255, 255};
+    }
+
+    renderer.fill_rect(r.x, r.y, r.w, r.h, bg);
+    renderer.draw_rect(r.x, r.y, r.w, r.h, border);
+    if (enabled && !pressed && r.w > 4) {
+        renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, ColorRGBA{255, 255, 255, hovered ? uint8_t{40} : uint8_t{20}});
+    }
+
+    const int32_t max_w = std::max(4, r.w - 6);
+    const int32_t tw = std::min(max_w, renderer.get_text_width(label, font));
+    const int32_t th = font_cell_height(font);
+    const int32_t tx = r.x + (r.w - tw) / 2;
+    const int32_t ty = r.y + (r.h - th) / 2 + (pressed ? 1 : 0);
+    renderer.draw_text_squeezed(label, tx, ty, text_col, font, max_w);
+}
+
+/// Draws a crisp circular team dot (8x8 octagonal circle with rim & specular glint).
+void draw_team_dot(IRenderer& renderer, int32_t cx, int32_t cy, uint8_t team, bool dimmed) {
+    const size_t t = static_cast<size_t>(team & 3u);
+    ColorRGBA rim = dimmed ? ColorRGBA{76, 84, 96, 150} : kTeamAccent[t];
+    ColorRGBA core = dimmed ? ColorRGBA{42, 48, 56, 150} : kTeamCore[t];
+    renderer.fill_rect(cx - 3, cy - 4, 6, 8, ColorRGBA{4, 7, 10, 220});
+    renderer.fill_rect(cx - 4, cy - 3, 8, 6, ColorRGBA{4, 7, 10, 220});
+    renderer.fill_rect(cx - 2, cy - 3, 4, 6, rim);
+    renderer.fill_rect(cx - 3, cy - 2, 6, 4, rim);
+    renderer.fill_rect(cx - 2, cy - 2, 4, 4, core);
+    if (!dimmed) {
+        const uint8_t glint_a = (t == 3u) ? uint8_t{105} : uint8_t{165};
+        renderer.fill_rect(cx - 1, cy - 2, (t == 3u) ? 1 : 2, 1, ColorRGBA{255, 255, 255, glint_a});
+    }
+}
+
+/// Draws a crisp geometric class/entity emblem inside the 38x38 selection badge.
+void draw_class_emblem(IRenderer& renderer, const LayoutRect& box, int kind, uint8_t team) {
+    // kind: 0..5 = AntType (Worker, Bomber, Fire, Thief, Combat, Swimmer), 6 = Squad, 7 = Anthill
+    const size_t t = static_cast<size_t>(team & 3u);
+    const ColorRGBA accent = kTeamAccent[t];
+    renderer.fill_rect(box.x, box.y, box.w, box.h, kGlassDeep);
+    renderer.draw_rect(box.x, box.y, box.w, box.h, with_alpha(accent, 180));
+    renderer.fill_rect(box.x + 1, box.y + 1, 3, box.h - 2, accent);
+    renderer.fill_rect(box.x + 4, box.y + 1, box.w - 5, 1, ColorRGBA{255, 255, 255, 26});
+
+    const int32_t cx = box.x + 2 + (box.w - 2) / 2;
+    const int32_t cy = box.y + box.h / 2;
+
+    switch (kind) {
+        case 0: {  // Worker: golden harvest crate emblem
+            renderer.fill_rect(cx - 7, cy - 5, 14, 10, ColorRGBA{226, 178, 72, 235});
+            renderer.draw_rect(cx - 7, cy - 5, 14, 10, ColorRGBA{255, 226, 142, 255});
+            renderer.fill_rect(cx - 4, cy - 8, 8, 3, ColorRGBA{242, 204, 108, 255});
+            renderer.fill_rect(cx - 2, cy - 2, 4, 4, ColorRGBA{90, 56, 20, 220});
+            break;
+        }
+        case 1: {  // Bomber: dark bomb orb + glowing amber fuse spark
+            renderer.fill_rect(cx - 6, cy - 4, 12, 10, ColorRGBA{40, 44, 54, 255});
+            renderer.fill_rect(cx - 4, cy - 6, 8, 14, ColorRGBA{40, 44, 54, 255});
+            renderer.draw_rect(cx - 5, cy - 5, 10, 12, ColorRGBA{176, 186, 204, 160});
+            renderer.fill_rect(cx - 3, cy - 3, 3, 3, ColorRGBA{214, 72, 152, 220});
+            renderer.fill_rect(cx + 2, cy - 9, 4, 3, ColorRGBA{248, 210, 88, 255});
+            renderer.fill_rect(cx + 4, cy - 11, 3, 3, ColorRGBA{255, 118, 48, 255});
+            break;
+        }
+        case 2: {  // Fire: layered stylized flame
+            renderer.fill_rect(cx - 6, cy - 1, 12, 8, ColorRGBA{236, 86, 36, 255});
+            renderer.fill_rect(cx - 4, cy - 6, 8, 12, ColorRGBA{246, 134, 42, 255});
+            renderer.fill_rect(cx - 2, cy - 10, 4, 12, ColorRGBA{255, 208, 74, 255});
+            renderer.fill_rect(cx - 1, cy - 3, 3, 6, ColorRGBA{255, 246, 190, 255});
+            break;
+        }
+        case 3: {  // Thief: sleek crimson-gold mask + eye slits
+            renderer.fill_rect(cx - 8, cy - 5, 16, 10, ColorRGBA{36, 40, 50, 255});
+            renderer.draw_rect(cx - 8, cy - 5, 16, 10, ColorRGBA{226, 178, 74, 220});
+            renderer.fill_rect(cx - 5, cy - 2, 4, 3, ColorRGBA{248, 228, 156, 255});
+            renderer.fill_rect(cx + 1, cy - 2, 4, 3, ColorRGBA{248, 228, 156, 255});
+            renderer.fill_rect(cx - 4, cy + 4, 8, 2, ColorRGBA{216, 72, 78, 230});
+            break;
+        }
+        case 4: {  // Combat: armored shield crest
+            renderer.fill_rect(cx - 7, cy - 8, 14, 11, ColorRGBA{174, 186, 204, 245});
+            renderer.fill_rect(cx - 5, cy + 3, 10, 4, ColorRGBA{148, 160, 178, 245});
+            renderer.fill_rect(cx - 3, cy + 7, 6, 2, ColorRGBA{124, 136, 154, 245});
+            renderer.fill_rect(cx - 5, cy - 6, 10, 9, accent);
+            renderer.fill_rect(cx - 1, cy - 6, 2, 11, ColorRGBA{248, 214, 112, 255});
+            renderer.fill_rect(cx - 5, cy - 2, 10, 2, ColorRGBA{248, 214, 112, 255});
+            break;
+        }
+        case 5: {  // Swimmer: scuba visor + aqua wave
+            renderer.fill_rect(cx - 8, cy - 6, 16, 7, ColorRGBA{244, 198, 56, 255});
+            renderer.fill_rect(cx - 6, cy - 4, 12, 4, ColorRGBA{74, 196, 232, 255});
+            renderer.fill_rect(cx + 7, cy - 10, 2, 9, ColorRGBA{244, 198, 56, 255});
+            renderer.fill_rect(cx - 8, cy + 4, 16, 3, ColorRGBA{58, 168, 226, 230});
+            renderer.fill_rect(cx - 5, cy + 7, 10, 2, ColorRGBA{128, 216, 248, 220});
+            break;
+        }
+        case 6: {  // Squad: triple-unit chevron formation
+            draw_team_dot(renderer, cx, cy - 5, team, false);
+            draw_team_dot(renderer, cx - 6, cy + 4, team, false);
+            draw_team_dot(renderer, cx + 6, cy + 4, team, false);
+            break;
+        }
+        default: {  // Anthill: sculpted earthen mound + golden egg
+            renderer.fill_rect(cx - 9, cy + 2, 18, 6, ColorRGBA{142, 102, 62, 255});
+            renderer.fill_rect(cx - 7, cy - 2, 14, 5, ColorRGBA{168, 122, 74, 255});
+            renderer.fill_rect(cx - 4, cy - 5, 8, 4, ColorRGBA{186, 138, 86, 255});
+            renderer.fill_rect(cx - 2, cy - 3, 4, 3, ColorRGBA{28, 20, 14, 240});
+            renderer.fill_rect(cx - 3, cy - 9, 6, 5, ColorRGBA{246, 214, 118, 255});
+            renderer.fill_rect(cx - 2, cy - 10, 4, 2, ColorRGBA{255, 242, 186, 255});
+            break;
+        }
+    }
+}
+
+const char* ant_type_title(sim::AntType type) noexcept {
+    switch (type) {
+        case sim::AntType::Worker:  return "Worker Ant";
+        case sim::AntType::Bomber:  return "Bomber Ant";
+        case sim::AntType::Fire:    return "Fire Ant";
+        case sim::AntType::Thief:   return "Thief Ant";
+        case sim::AntType::Combat:  return "Combat Ant";
+        case sim::AntType::Swimmer: return "Swimmer Ant";
+    }
+    return "Ant";
+}
+
+const char* ant_state_subtitle(const sim::AntSnapshot& ant) noexcept {
+    if (ant.is_holding) return "Carrying Food";
+    switch (ant.state) {
+        case sim::UnitState::Walking:           return "Moving";
+        case sim::UnitState::Attacking:         return "Fighting";
+        case sim::UnitState::HarvestingFood:    return "Gathering";
+        case sim::UnitState::PlantingBomb:      return "Planting Bomb";
+        case sim::UnitState::DefusingBomb:      return "Defusing Bomb";
+        case sim::UnitState::PlacingFire:       return "Igniting Fire";
+        case sim::UnitState::ExtinguishingFire: return "Extinguishing";
+        case sim::UnitState::Infiltrating:      return "Raiding Hill";
+        case sim::UnitState::Swimming:          return "Swimming";
+        case sim::UnitState::DivingInWater:     return "Diving";
+        case sim::UnitState::ExitingWater:      return "Surfacing";
+        case sim::UnitState::BuildingBridge:    return "Building Bridge";
+        case sim::UnitState::DemolishingBridge: return "Demolishing Bridge";
+        case sim::UnitState::Stunned:           return "Stunned";
+        case sim::UnitState::Flinch:            return "Under Attack";
+        case sim::UnitState::Knockback:         return "Knocked Back";
+        case sim::UnitState::Burn:              return "Burning";
+        case sim::UnitState::Drowning:          return "Drowning";
+        case sim::UnitState::EnteringBase:      return "Entering Hill";
+        case sim::UnitState::PoweringUp:        return "Powering Up";
+        case sim::UnitState::CantGo:            return "Path Blocked";
+        case sim::UnitState::Dead:              return "Fallen";
+        case sim::UnitState::Idle:
+        case sim::UnitState::GuardIdle:         return "Ready";
+    }
+    return "Ready";
+}
+
+std::string team_label_name(uint8_t team, const RenderParams& params) {
+    if (team == params.local_team && !params.player_name.empty()) {
+        return without_clan_tag(params.player_name);
+    }
+    if (params.team_names != nullptr && team < 4 && !(*params.team_names)[team].empty()) {
+        return without_clan_tag((*params.team_names)[team]);
+    }
+    return kTeamColorNames[team & 3u];
+}
+
+int32_t max_hp_for_ant(const sim::AntSnapshot& ant) noexcept {
+    if (ant.max_hp > 0) return static_cast<int32_t>(ant.max_hp);
+    return ant.type == sim::AntType::Combat ? 150 : 100;
+}
+
+}  // namespace
+
+void Hud3D::render(IRenderer& renderer,
+                   const sim::WorldState& world,
+                   const RenderParams& params,
+                   const std::function<void(const LayoutRect&)>& draw_radar_fn) {
+    // 1. Top-Left Compact Scoreboard Pill
+    {
+        const LayoutRect& sb = layout_.scoreboard;
+        draw_glass_panel(renderer, sb);
+
+        const bool compact = (layout_.canvas.w < 760);
+        const int32_t map_slot_w = compact ? 70 : 94;
+        const int32_t timer_slot_w = compact ? 42 : 46;
+
+        const std::string& map_label = map_name_.empty() ? std::string("ANTS") : map_name_;
+        const int32_t text_y12 = sb.y + (sb.h - font_cell_height(FontSize::Px12)) / 2;
+        renderer.draw_text_squeezed(map_label, sb.x + 8, text_y12, kAmber, FontSize::Px12, map_slot_w);
+
+        const int32_t div1_x = sb.x + 8 + map_slot_w + 3;
+        renderer.fill_rect(div1_x, sb.y + 6, 1, sb.h - 12, kDivider);
+
+        const uint32_t total_sec = world.match_time_remaining_ms / 1000u;
+        char timer_buf[16];
+        std::snprintf(timer_buf, sizeof(timer_buf), "%u:%02u", total_sec / 60u, total_sec % 60u);
+        const int32_t timer_w = renderer.get_text_width(timer_buf, FontSize::Px12);
+        const int32_t timer_x = div1_x + 5 + std::max(0, (timer_slot_w - timer_w) / 2);
+        renderer.draw_text(timer_buf, timer_x, text_y12, kTextPrimary, FontSize::Px12);
+
+        const int32_t div2_x = div1_x + 5 + timer_slot_w + 4;
+        renderer.fill_rect(div2_x, sb.y + 6, 1, sb.h - 12, kDivider);
+
+        for (uint8_t t = 0; t < 4; ++t) {
+            const LayoutRect& pr = layout_.team_pills[t];
+            const bool exists = ((params.roster_mask >> t) & 1u) != 0;
+            const bool dropped = ((world.dropped_mask >> t) & 1u) != 0;
+            const bool active_team = exists && !dropped;
+            const bool is_local = (t == params.local_team);
+            const bool is_ally = (!is_local && local_ally_ < 4 && local_ally_ == t && active_team);
+
+            if (is_local) {
+                const ColorRGBA ta = kTeamAccent[t];
+                renderer.fill_rect(pr.x, pr.y, pr.w, pr.h, ColorRGBA{ta.r, ta.g, ta.b, 42});
+                renderer.draw_rect(pr.x, pr.y, pr.w, pr.h, with_alpha(kAmber, 200));
+                renderer.fill_rect(pr.x + 1, pr.y + 1, pr.w - 2, 2, ta);
+            } else if (is_ally) {
+                renderer.fill_rect(pr.x, pr.y, pr.w, pr.h, ColorRGBA{24, 52, 42, 165});
+                renderer.draw_rect(pr.x, pr.y, pr.w, pr.h, kAllyBadgeBorder);
+            } else {
+                renderer.fill_rect(pr.x, pr.y, pr.w, pr.h, ColorRGBA{10, 14, 18, active_team ? uint8_t{150} : uint8_t{95}});
+                renderer.draw_rect(pr.x, pr.y, pr.w, pr.h, ColorRGBA{140, 158, 178, active_team ? uint8_t{42} : uint8_t{22}});
+            }
+
+            draw_team_dot(renderer, pr.x + 8, pr.y + pr.h / 2, t, !active_team);
+
+            const int32_t score = (t < world.player_scores.size()) ? std::clamp(world.player_scores[t], 0, 999999) : 0;
+            const std::string score_str = active_team ? std::to_string(score) : "-";
+
+            int32_t right_limit = pr.right() - 4;
+            if (is_ally && pr.w >= 62) {
+                const int32_t badge_w = 26;
+                const int32_t badge_h = 12;
+                const LayoutRect badge{pr.right() - badge_w - 3, pr.y + (pr.h - badge_h) / 2, badge_w, badge_h};
+                renderer.fill_rect(badge.x, badge.y, badge.w, badge.h, kAllyBadgeBg);
+                renderer.draw_rect(badge.x, badge.y, badge.w, badge.h, kAllyBadgeBorder);
+                const int32_t aw = renderer.get_text_width("ALLY", FontSize::Px10);
+                renderer.draw_text_squeezed("ALLY", badge.x + std::max(1, (badge.w - aw) / 2),
+                                            badge.y + (badge.h - font_cell_height(FontSize::Px10)) / 2,
+                                            kAllyBadgeText, FontSize::Px10, badge.w - 2);
+                right_limit = badge.x - 3;
+            }
+
+            const int32_t avail_w = std::max(12, right_limit - (pr.x + 15));
+            const int32_t sw = std::min(avail_w, renderer.get_text_width(score_str, FontSize::Px12));
+            const int32_t sy = pr.y + (pr.h - font_cell_height(FontSize::Px12)) / 2;
+            const ColorRGBA scol = is_local ? ColorRGBA{255, 255, 255, 255}
+                                            : (active_team ? kTextPrimary : kTextMuted);
+            renderer.draw_text_squeezed(score_str, right_limit - sw, sy, scol, FontSize::Px12, avail_w);
+        }
+    }
+
+    // 2. Top-Right Compact System Bar: Allies, Help, Options, Quit
+    {
+        draw_glass_panel(renderer, layout_.system_bar);
+        draw_glass_button(renderer, layout_.btn_allies, "Allies",
+                          hovered_ == Control::Allies, pressed_ == Control::Allies, allies_open_);
+        draw_glass_button(renderer, layout_.btn_help, "Help",
+                          hovered_ == Control::Help, pressed_ == Control::Help, params.show_quick_help);
+        draw_glass_button(renderer, layout_.btn_options, "Options",
+                          hovered_ == Control::Options, pressed_ == Control::Options, params.menu_latched);
+        draw_glass_button(renderer, layout_.btn_quit, "Quit",
+                          hovered_ == Control::Quit, pressed_ == Control::Quit, params.show_quit_dialog,
+                          true, FontSize::Px12, ColorRGBA{236, 94, 98, 255});
+
+        if (allies_open_ && layout_.allies_popover.w > 0) {
+            const LayoutRect& pop = layout_.allies_popover;
+            draw_glass_panel(renderer, pop, ColorRGBA{12, 17, 22, 232}, with_alpha(kAmber, 150));
+            renderer.draw_text("ALLIANCES", pop.x + 8, pop.y + 6, kAmber, FontSize::Px12);
+            renderer.fill_rect(pop.x + 6, pop.y + 21, pop.w - 12, 1, kDivider);
+
+            if (ally_row_count_ == 0) {
+                renderer.draw_text("No other active teams", pop.x + 10, pop.y + 30, kTextMuted, FontSize::Px12);
+            } else {
+                static constexpr Control kRows[4] = {
+                    Control::AllyRow0, Control::AllyRow1, Control::AllyRow2, Control::AllyRow3
+                };
+                for (int32_t i = 0; i < ally_row_count_ && i < 4; ++i) {
+                    const uint8_t t = ally_row_teams_[static_cast<size_t>(i)];
+                    const int32_t ry = pop.y + 24 + i * 26;
+                    const LayoutRect& btn = layout_.ally_row_buttons[static_cast<size_t>(i)];
+                    draw_team_dot(renderer, pop.x + 14, ry + 13, t, false);
+                    const std::string name = team_label_name(t, params);
+                    renderer.draw_text_squeezed(name, pop.x + 24, ry + 7, kTextPrimary, FontSize::Px12,
+                                                std::max(30, btn.x - pop.x - 28));
+                    const bool is_allied = (local_ally_ == t);
+                    const bool pending = (t < world.pending_invite_from.size() && world.pending_invite_from[t] == params.local_team);
+                    const std::string lbl = is_allied ? "Break" : (pending ? "Pending" : "Team Up");
+                    const bool enabled = is_allied || (params.ally_possible && !pending);
+                    draw_glass_button(renderer, btn, lbl,
+                                      hovered_ == kRows[i], pressed_ == kRows[i], is_allied, enabled,
+                                      FontSize::Px10, is_allied ? ColorRGBA{236, 94, 98, 255} : kAllyBadgeText);
+                }
+            }
+        }
+    }
+
+    // 3. Bottom-Left Translucent Chat & News-Flash Feed + [All]/[Team] + Enter Input Box
+    if (chat_visible_) {
+        const bool active_chat = chat_hovered_ || !params.chat_input.empty();
+        const uint8_t panel_alpha = active_chat ? uint8_t{208} : uint8_t{178};
+        draw_glass_panel(renderer, layout_.chat_panel, ColorRGBA{14, 19, 24, panel_alpha});
+
+        const LayoutRect& feed = layout_.chat_feed;
+        if (params.chat_items != nullptr && !params.chat_items->empty()) {
+            struct RenderedLine {
+                std::string text;
+                ColorRGBA color;
+            };
+            const int32_t line_h = font_cell_height(FontSize::Px12) + 1;
+            const size_t max_lines = static_cast<size_t>(std::max(1, feed.h / line_h));
+            std::vector<RenderedLine> lines;
+            const size_t n = params.chat_items->size();
+            const size_t start = (n > 8) ? (n - 8) : 0;
+            for (size_t idx = start; idx < n; ++idx) {
+                const ChatItem& item = (*params.chat_items)[idx];
+                const uint32_t age_ms = (params.now_ms >= item.posted_ms) ? (params.now_ms - item.posted_ms) : 0u;
+                uint8_t fade = 255;
+                if (!active_chat) {
+                    if (age_ms > 20000u) fade = 148;
+                    else if (age_ms > 10000u) fade = static_cast<uint8_t>(255u - ((age_ms - 10000u) * 107u) / 10000u);
+                }
+                ColorRGBA hdr_col = kAmber;
+                if (item.color <= 3) {
+                    const uint8_t team_idx = static_cast<uint8_t>(3u - (item.color & 3u));
+                    hdr_col = kTeamAccent[team_idx];
+                } else if (item.color == 4) {
+                    hdr_col = kAmber;
+                }
+                const std::string combined = item.header.empty() ? item.body : (item.header + " " + item.body);
+                const auto wrapped = wrap_label_text(renderer, combined, std::max(40, feed.w - 4), FontSize::Px12);
+                for (size_t li = 0; li < wrapped.size(); ++li) {
+                    const ColorRGBA col = (li == 0 && item.color == 4)
+                        ? with_alpha(kAmber, fade)
+                        : (li == 0 && item.color <= 3 ? with_alpha(hdr_col, fade) : with_alpha(kTextPrimary, fade));
+                    lines.push_back(RenderedLine{wrapped[li], col});
+                }
+            }
+            if (lines.size() > max_lines) {
+                lines.erase(lines.begin(), lines.begin() + static_cast<std::ptrdiff_t>(lines.size() - max_lines));
+            }
+            renderer.set_clip_rect(feed.x, feed.y, feed.w, feed.h);
+            int32_t y = feed.bottom() - static_cast<int32_t>(lines.size()) * line_h;
+            for (const auto& rl : lines) {
+                renderer.draw_text(rl.text, feed.x + 2, y, rl.color, FontSize::Px12);
+                y += line_h;
+            }
+            renderer.clear_clip_rect();
+        } else {
+            renderer.draw_text("Battlefield comms ready.", feed.x + 4, feed.bottom() - 16, kTextMuted, FontSize::Px12);
+        }
+
+        if (params.chat_writable) {
+            const bool to_team = chat_target_team(params.is_on_team);
+            draw_glass_button(renderer, layout_.btn_chat_all, "All",
+                              hovered_ == Control::ChatAll, pressed_ == Control::ChatAll, !to_team,
+                              true, FontSize::Px10, kAmber);
+            draw_glass_button(renderer, layout_.btn_chat_team, "Team",
+                              hovered_ == Control::ChatTeam, pressed_ == Control::ChatTeam, to_team,
+                              params.is_on_team, FontSize::Px10, kAllyBadgeText);
+
+            const LayoutRect& inp = layout_.chat_input;
+            renderer.fill_rect(inp.x, inp.y, inp.w, inp.h, kGlassDeep);
+            renderer.draw_rect(inp.x, inp.y, inp.w, inp.h,
+                               !params.chat_input.empty() ? with_alpha(kAmber, 185) : kGlassBorder);
+            const int32_t iy = inp.y + (inp.h - font_cell_height(FontSize::Px12)) / 2;
+            if (params.chat_input.empty()) {
+                renderer.draw_text_squeezed("Enter to chat...", inp.x + 5, iy, kTextMuted, FontSize::Px12,
+                                            std::max(10, inp.w - 10));
+                if (params.chat_caret_visible) {
+                    renderer.fill_rect(inp.x + 4, inp.y + 4, 1, inp.h - 8, with_alpha(kAmber, 190));
+                }
+            } else {
+                draw_edit_line(renderer, params.chat_input, inp.x + 5, iy, std::max(10, inp.w - 10),
+                               true, params.chat_caret_visible, kTextPrimary, FontSize::Px12, layout_.canvas.w);
+            }
+        }
+    }
+
+    // 4. Optional non-interactive status toast (centered cleanly above bottom-center card)
+    if (params.status_visible && !params.status_text.empty()) {
+        const int32_t tw = std::min(300, renderer.get_text_width(params.status_text, FontSize::Px12));
+        const int32_t toast_w = tw + 20;
+        const int32_t toast_h = 20;
+        const int32_t base_y = selection_visible_ ? layout_.selection_card.y : (layout_.canvas.h - 16);
+        const LayoutRect toast{(layout_.canvas.w - toast_w) / 2, base_y - toast_h - 6, toast_w, toast_h};
+        draw_glass_panel(renderer, toast, ColorRGBA{14, 19, 24, 188}, with_alpha(kAmber, 130));
+        renderer.draw_text_squeezed(params.status_text, toast.x + 10,
+                                    toast.y + (toast.h - font_cell_height(FontSize::Px12)) / 2,
+                                    kAmber, FontSize::Px12, toast_w - 20);
+    }
+
+    // 5. Bottom-Center Minimal Selection Card (ONLY visible when 1+ ants or own anthill selected)
+    if (selection_visible_) {
+        const LayoutRect& card = layout_.selection_card;
+        draw_glass_panel(renderer, card);
+
+        const LayoutRect badge{card.x + 8, card.y + 8, 38, 38};
+        const int32_t info_x = badge.right() + 9;
+        const int32_t info_w = std::max(40, card.right() - 10 - info_x);
+
+        if (hatch_visible_) {
+            const uint32_t eggs = (params.local_team < world.player_eggs.size())
+                ? world.player_eggs[params.local_team] : 0u;
+            draw_class_emblem(renderer, badge, 7, params.local_team);
+
+            const std::string title = std::string(kTeamColorNames[params.local_team & 3u]) + " Anthill";
+            const std::string sub = (eggs > 0) ? ("Eggs Ready: " + std::to_string(eggs)) : "No Eggs Available";
+            renderer.draw_text_squeezed(title, info_x, card.y + 7, kTextPrimary, FontSize::Px14, info_w);
+            renderer.draw_text_squeezed(sub, info_x, card.y + 23, eggs > 0 ? kAmber : kTextMuted, FontSize::Px10, info_w);
+
+            const LayoutRect bar{info_x, card.y + 37, info_w, 9};
+            renderer.fill_rect(bar.x, bar.y, bar.w, bar.h, kGlassDeep);
+            renderer.draw_rect(bar.x, bar.y, bar.w, bar.h, kGlassBorder);
+            const uint32_t shown_eggs = std::min<uint32_t>(eggs, 9u);
+            const int32_t inner_w = bar.w - 4;
+            const int32_t pip_gap = 2;
+            const int32_t pip_w = std::max(3, (inner_w - pip_gap * 8) / 9);
+            for (uint32_t i = 0; i < 9u; ++i) {
+                const int32_t ex = bar.x + 2 + static_cast<int32_t>(i) * (pip_w + pip_gap);
+                const ColorRGBA col = (i < shown_eggs) ? kEmeraldFill : ColorRGBA{34, 44, 54, 150};
+                renderer.fill_rect(ex, bar.y + 2, pip_w, bar.h - 4, col);
+            }
+
+            const bool can_hatch = (eggs > 0);
+            const bool hatch_pressed = (pressed_ == Control::Hatch) || (params.now_ms < hatch_flash_until_ms_);
+            const LayoutRect& hb = layout_.btn_hatch;
+            draw_glass_panel(renderer, hb,
+                             !can_hatch ? ColorRGBA{14, 19, 24, 165}
+                                        : (hatch_pressed ? kBtnPress : (hovered_ == Control::Hatch ? kBtnHover : kGlassFill)),
+                             can_hatch ? (hovered_ == Control::Hatch || hatch_pressed ? kAmber : kEmeraldFill)
+                                       : kGlassBorder);
+            const int32_t ex = hb.x + hb.w / 2;
+            const int32_t ey = hb.y + 17;
+            const ColorRGBA egg_col = can_hatch ? kAmber : kTextMuted;
+            renderer.fill_rect(ex - 4, ey - 5, 8, 10, egg_col);
+            renderer.fill_rect(ex - 5, ey - 2, 10, 6, egg_col);
+            renderer.fill_rect(ex - 2, ey - 7, 4, 2, egg_col);
+            if (can_hatch) {
+                renderer.fill_rect(ex - 2, ey - 4, 2, 3, ColorRGBA{255, 246, 206, 230});
+            }
+            const int32_t hw = renderer.get_text_width("Hatch", FontSize::Px12);
+            renderer.draw_text("Hatch", hb.x + (hb.w - hw) / 2, hb.y + 33 + (hatch_pressed ? 1 : 0),
+                               can_hatch ? kTextPrimary : kTextMuted, FontSize::Px12);
+        } else {
+            std::vector<const sim::AntSnapshot*> sel;
+            if (params.selected_ant_ids != nullptr && !params.selected_ant_ids->empty()) {
+                for (uint32_t id : *params.selected_ant_ids) {
+                    for (const auto& a : world.ants) {
+                        if (a.id == id) {
+                            sel.push_back(&a);
+                            break;
+                        }
+                    }
+                }
+            } else if (params.selected_ant_id != 0) {
+                for (const auto& a : world.ants) {
+                    if (a.id == params.selected_ant_id) {
+                        sel.push_back(&a);
+                        break;
+                    }
+                }
+            }
+
+            if (!sel.empty()) {
+                const bool multi = (sel.size() > 1);
+                const sim::AntSnapshot* lead = sel.front();
+                const uint8_t unit_team = lead->player_id;
+                draw_class_emblem(renderer, badge, multi ? 6 : static_cast<int>(lead->type), unit_team);
+
+                std::string title;
+                std::string subtitle;
+                int32_t cur_hp = 0;
+                int32_t max_hp = 0;
+                bool carrying_highlight = false;
+
+                if (!multi) {
+                    title = ant_type_title(lead->type);
+                    if (unit_team != params.local_team) {
+                        title = std::string(kTeamColorNames[unit_team & 3u]) + " " + title;
+                    }
+                    subtitle = ant_state_subtitle(*lead);
+                    carrying_highlight = lead->is_holding;
+                    cur_hp = std::max<int32_t>(0, static_cast<int32_t>(lead->hp));
+                    max_hp = std::max<int32_t>(1, max_hp_for_ant(*lead));
+                } else {
+                    title = "Squad (" + std::to_string(sel.size()) + ")";
+                    size_t carrying = 0;
+                    bool same_type = true;
+                    for (const sim::AntSnapshot* a : sel) {
+                        if (a->is_holding) ++carrying;
+                        if (a->type != lead->type) same_type = false;
+                        cur_hp += std::max<int32_t>(0, static_cast<int32_t>(a->hp));
+                        max_hp += std::max<int32_t>(1, max_hp_for_ant(*a));
+                    }
+                    if (carrying > 0) {
+                        subtitle = std::to_string(carrying) + " Carrying Food";
+                        carrying_highlight = true;
+                    } else if (same_type) {
+                        subtitle = std::string(ant_type_title(lead->type)) + "s";
+                    } else {
+                        subtitle = "Mixed Colony Squad";
+                    }
+                }
+
+                renderer.draw_text_squeezed(title, info_x, card.y + 6, kTextPrimary, FontSize::Px14, info_w);
+                renderer.draw_text_squeezed(subtitle, info_x, card.y + 22,
+                                            carrying_highlight ? kAmber : kTextSecondary, FontSize::Px10, info_w);
+
+                const LayoutRect bar{info_x, card.y + 36, info_w, 11};
+                renderer.fill_rect(bar.x, bar.y, bar.w, bar.h, kGlassDeep);
+                const float frac = std::clamp(static_cast<float>(cur_hp) / static_cast<float>(std::max(1, max_hp)), 0.0f, 1.0f);
+                const int32_t fill_w = static_cast<int32_t>(static_cast<float>(bar.w - 2) * frac + 0.5f);
+                const ColorRGBA hp_col = (frac > 0.50f) ? kEmeraldFill : ((frac > 0.25f) ? kHpMidFill : kHpLowFill);
+                if (fill_w > 0) {
+                    renderer.fill_rect(bar.x + 1, bar.y + 1, fill_w, bar.h - 2, hp_col);
+                    renderer.fill_rect(bar.x + 1, bar.y + 1, fill_w, 2,
+                                       (frac > 0.50f) ? kEmeraldSheen : ColorRGBA{255, 255, 255, 70});
+                }
+                renderer.draw_rect(bar.x, bar.y, bar.w, bar.h, ColorRGBA{168, 192, 184, 96});
+
+                const std::string hp_txt = std::to_string(cur_hp) + " / " + std::to_string(max_hp);
+                const int32_t hpw = renderer.get_text_width(hp_txt, FontSize::Px10);
+                const int32_t hpx = bar.x + std::max(2, (bar.w - hpw) / 2);
+                const int32_t hpy = bar.y + (bar.h - font_cell_height(FontSize::Px10)) / 2;
+                renderer.draw_text_squeezed(hp_txt, hpx + 1, hpy + 1, ColorRGBA{4, 10, 8, 225}, FontSize::Px10, bar.w - 4);
+                renderer.draw_text_squeezed(hp_txt, hpx, hpy, ColorRGBA{255, 255, 255, 255}, FontSize::Px10, bar.w - 4);
+            }
+        }
+    }
+
+    // 6. Bottom-Right Framed Tactical Minimap (wraps existing hud_radar.cpp; NO +/- zoom buttons!)
+    {
+        draw_glass_panel(renderer, layout_.minimap_frame);
+        const LayoutRect& well = layout_.minimap_well;
+        renderer.fill_rect(well.x, well.y, well.w, well.h, ColorRGBA{6, 9, 13, 255});
+        if (draw_radar_fn) {
+            draw_radar_fn(layout_.minimap_radar);
+        }
+        renderer.draw_rect(well.x - 1, well.y - 1, well.w + 2, well.h + 2, ColorRGBA{164, 184, 206, 78});
+    }
+}
+
+}  // namespace ants::app::hud_3d

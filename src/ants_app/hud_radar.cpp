@@ -56,6 +56,22 @@ void HUD::render_radar(IRenderer& renderer, const assets::AssetArchive& archive,
         }
     }
 
+    render_radar_in_rect(renderer, archive, world, camera, mini);
+}
+
+void HUD::render_radar_in_rect(IRenderer& renderer, const assets::AssetArchive& archive,
+                               const sim::WorldState& world, const ViewportCamera& camera,
+                               const LayoutRect& mini) {
+    if (mini.w <= 0 || mini.h <= 0) return;
+    if (world.width == 0 || world.height == 0 || world.cells.size() != static_cast<size_t>(world.width) * world.height) {
+        renderer.fill_rect(mini.x, mini.y, mini.w, mini.h, {0, 0, 0, 255});
+        return;
+    }
+    const int32_t map_w = static_cast<int32_t>(world.width);
+    const int32_t map_h = static_cast<int32_t>(world.height);
+    const int32_t rx = mini.x, ry = mini.y;
+    const int32_t rw = mini.w, rh = mini.h;
+
     // Terrain speckle: one random pick per pixel from the class colors, made once per map (the original paints it when
     // cells are first drawn and keeps it until they are repainted)
     if (radar_map_w_ != world.width || radar_map_h_ != world.height || radar_terrain_.size() != static_cast<size_t>(rw * rh)) {

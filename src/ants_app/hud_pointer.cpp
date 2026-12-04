@@ -21,6 +21,7 @@ void HUD::select_ant(uint32_t ant_id, bool is_multi) {
         selected_ant_ids_.push_back(ant_id);
     }
     selection_status_pending_ = true;
+    sync_hud_3d_layout();
 }
 
 void HUD::select_base(int32_t team_id) noexcept {
@@ -29,6 +30,7 @@ void HUD::select_base(int32_t team_id) noexcept {
     selected_ant_ids_.clear();
     is_multi_select_mode_ = false;
     selection_status_pending_ = true;
+    sync_hud_3d_layout();
 }
 
 void HUD::clear_selection() noexcept {
@@ -37,6 +39,7 @@ void HUD::clear_selection() noexcept {
     selected_base_team_id_ = -1;
     is_multi_select_mode_ = false;
     selection_status_pending_ = true;      // every deselect clears the status text (FUN_01028c44)
+    sync_hud_3d_layout();
 }
 
 bool HUD::is_ant_selected(uint32_t id) const noexcept {
@@ -71,6 +74,7 @@ void HUD::select_all_friendly(const sim::WorldState& world) {
         selected_ant_id_ = 0;
     }
     selection_status_pending_ = true;
+    sync_hud_3d_world(world);
 }
 
 void HUD::select_ants_in_rect(int32_t x1, int32_t y1, int32_t x2, int32_t y2, const sim::WorldState& world, bool additive) {
@@ -104,6 +108,7 @@ void HUD::select_ants_in_rect(int32_t x1, int32_t y1, int32_t x2, int32_t y2, co
                                                            // group is then a group even when it holds the one bomber that was selected already
         selection_status_pending_ = true;                  // a shift-add rebuilds the panel and posts its text (FUN_01027f07 with its last argument 0, 0x1027950)
         unlatch_pedestals();
+        sync_hud_3d_world(world);
         return;
     }
 
@@ -114,6 +119,7 @@ void HUD::select_ants_in_rect(int32_t x1, int32_t y1, int32_t x2, int32_t y2, co
     is_multi_select_mode_ = selected_ant_ids_.size() > 1;
     selection_status_pending_ = true;
     unlatch_pedestals();
+    sync_hud_3d_world(world);
     if (selected_ant_id_ != 0) {
         for (const auto& ant : world.ants) {
             if (ant.id == selected_ant_id_) {
@@ -177,6 +183,64 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
     // ProcessInput (0x102737e) ignores mouse events while the input is locked (after Stop, FUN_01028bdd) and while the cursor is a scroll
     // arrow (mode 6); the strip test does not run while a button is captured
     if (input_lock_ticks_ > 0) return true;
+
+    if (radar_map_w_ == 0 && radar_map_h_ == 0 && sim.grid().width() > 0 && sim.grid().height() > 0) {
+        radar_map_w_ = sim.grid().width();
+        radar_map_h_ = sim.grid().height();
+    }
+
+    if (modern_3d_hud_) {
+        const auto& world = world_of(sim);
+        sync_hud_3d_world(world);
+        const uint32_t eggs = (local_player_id_ < world.player_eggs.size()) ? world.player_eggs[local_player_id_] : 0u;
+        const uint8_t ally = (local_player_id_ < world.player_alliances.size()) ? world.player_alliances[local_player_id_] : uint8_t{255};
+        uint8_t target_team = 255;
+        const auto act = hud_3d_.handle_mouse_down(x, y, button, chat_writable(), is_on_team_, eggs,
+                                                   ally_pedestal_possible(world), ally, clock_ms(), target_team);
+        if (act == hud_3d::Action::StartRadarDrag) {
+            is_radar_dragging_ = true;
+            hud_3d_pointer_captured_ = true;
+            pan_camera_to_minimap(camera, sim.grid().width(), sim.grid().height(), x, y);
+            return true;
+        }
+        if (act == hud_3d::Action::RightClickRadar) {
+            right_press_x_ = x;
+            right_press_y_ = y;
+            right_capture_ = 2;
+            return true;
+        }
+        if (act == hud_3d::Action::StartChatDrag) {
+            start_chat_drag(x, y);
+            hud_3d_pointer_captured_ = true;
+            return true;
+        }
+        if (act != hud_3d::Action::None) {
+            hud_3d_pointer_captured_ = true;
+            if (hud_3d_.is_any_button_pressed()) play_sfx(sim::SoundID::ButtonClick);
+            return true;
+        }
+        if (!is_input_captured() &&
+            edge_step(camera, x, y, 0, static_cast<int32_t>(sim.grid().width()), static_cast<int32_t>(sim.grid().height())).dir >= 0) {
+            return true;
+        }
+        if (button == SDL_BUTTON_RIGHT) {
+            right_press_x_ = x;
+            right_press_y_ = y;
+            right_capture_ = over_map(x, y) ? 1 : 0;
+            return right_capture_ != 0;
+        }
+        if (over_map(x, y)) {
+            if (view_only_) return false;
+            is_dragging_ = true;
+            drag_start_x_ = x;
+            drag_start_y_ = y;
+            drag_curr_x_ = x;
+            drag_curr_y_ = y;
+            return true;
+        }
+        return false;
+    }
+
     if (!is_input_captured() &&
         edge_step(camera, x, y, 0, static_cast<int32_t>(sim.grid().width()), static_cast<int32_t>(sim.grid().height())).dir >= 0) {
         return true;
@@ -188,10 +252,6 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
         return true;
     }
 
-    if (radar_map_w_ == 0 && radar_map_h_ == 0 && sim.grid().width() > 0 && sim.grid().height() > 0) {
-        radar_map_w_ = sim.grid().width();
-        radar_map_h_ = sim.grid().height();
-    }
     if (button == SDL_BUTTON_RIGHT) {
         // The press saves its point and captures the view under it (FUN_01028751); the order is given at the release (FUN_01027b51)
         right_press_x_ = x;
@@ -337,7 +397,71 @@ bool HUD::handle_mouse_up(int32_t x, int32_t y, uint8_t button,
     if (input_lock_ticks_ > 0) {
         is_dragging_ = false;
         right_capture_ = 0;
+        hud_3d_pointer_captured_ = false;
+        hud_3d_.cancel_press();
         return true;
+    }
+
+    if (modern_3d_hud_) {
+        const bool was_3d = hud_3d_pointer_captured_ || hud_3d_.is_any_button_pressed();
+        hud_3d_pointer_captured_ = false;
+        if (left_release && was_3d) {
+            const auto& world = world_of(sim);
+            sync_hud_3d_world(world);
+            const uint32_t eggs = (local_player_id_ < world.player_eggs.size()) ? world.player_eggs[local_player_id_] : 0u;
+            const uint8_t ally = (local_player_id_ < world.player_alliances.size()) ? world.player_alliances[local_player_id_] : uint8_t{255};
+            uint8_t target_team = 255;
+            const auto act = hud_3d_.handle_mouse_up(x, y, button, chat_writable(), is_on_team_, eggs,
+                                                     ally_pedestal_possible(world), ally, target_team);
+            switch (act) {
+                case hud_3d::Action::OpenHelp:
+                    open_quick_help();
+                    break;
+                case hud_3d::Action::OpenOptions:
+                    if (on_menu_request_) on_menu_request_();
+                    break;
+                case hud_3d::Action::OpenQuit:
+                    open_quit_dialog();
+                    break;
+                case hud_3d::Action::SendChatAll:
+                    if (!chat_input_.empty()) send_chat(false);
+                    break;
+                case hud_3d::Action::SendChatTeam:
+                    if (!chat_input_.empty()) send_chat(true);
+                    break;
+                case hud_3d::Action::Hatch: {
+                    play_sfx(sim::SoundID::NavButtonClick);
+                    sim::Command hatch;
+                    hatch.type = sim::CommandType::Hatch;
+                    hatch.issuer = local_player_id_;
+                    submit_command(sim, hatch);
+                    break;
+                }
+                case hud_3d::Action::TeamUp:
+                    request_team_up(sim, target_team);
+                    break;
+                case hud_3d::Action::BreakAlly:
+                    if (!is_modal_open() && target_team < sim::MAX_PLAYERS) {
+                        pending_break_ = PendingBreak{};
+                        open_alliance_dialog(
+                            AllianceDialog::BreakConfirm, target_team,
+                            sim::strings::format(sim::strings::kBreakTeamConfirm,
+                                                 alliance_name(target_team), alliance_color_word(target_team)));
+                    }
+                    break;
+                default:
+                    break;
+            }
+            is_dragging_ = false;
+            return true;
+        }
+        if (right && was_3d && right_capture_ == 0) {
+            return true;
+        }
+        if (!is_dragging_ && right_capture_ == 0 && hud_3d_.shields_point(x, y)) {
+            hud_3d_.cancel_press();
+            return true;
+        }
     }
     const bool no_edge = captured_before || (right && right_capture_ != 0);
     const bool in_strip = !no_edge &&
@@ -436,7 +560,18 @@ bool HUD::handle_mouse_motion(int32_t x, int32_t y, sim::SimulationEngine& sim, 
         return true;
     }
 
-    if (is_radar_dragging_) return true;
+    if (is_radar_dragging_) {
+        if (modern_3d_hud_) {
+            hud_3d_.handle_mouse_motion(x, y);
+            pan_camera_to_minimap(camera, sim.grid().width(), sim.grid().height(), x, y);
+        }
+        return true;
+    }
+
+    if (modern_3d_hud_) {
+        const bool over_panel = hud_3d_.handle_mouse_motion(x, y);
+        if (hud_3d_pointer_captured_ || over_panel) return true;
+    }
 
     return false;
 }
@@ -451,7 +586,65 @@ void HUD::cancel_press() noexcept {
 bool HUD::is_input_captured() const noexcept {
     // [5534] != 0: the map, the minimap (left or right button) or a button holds the mouse; the pedestals do not capture
     return is_dragging_ || is_radar_dragging_ || look_dragging_ || right_capture_ != 0 || help_button_.is_pressed || options_button_.is_pressed ||
-           quit_button_.is_pressed || fullscreen_button_.is_pressed || send_to_button_.is_pressed || team_button_.is_pressed;
+           quit_button_.is_pressed || fullscreen_button_.is_pressed || send_to_button_.is_pressed || team_button_.is_pressed ||
+           (modern_3d_hud_ && (hud_3d_pointer_captured_ || hud_3d_.is_any_button_pressed()));
+}
+
+void HUD::sync_hud_3d_layout() noexcept {
+    if (!modern_3d_hud_) return;
+    hud_3d_.sync_layout_only(layout_, static_cast<int32_t>(radar_map_w_), static_cast<int32_t>(radar_map_h_),
+                             local_player_id_, chat_writable(), !chat_entries_.empty(),
+                             selected_ant_id_ != 0 || !selected_ant_ids_.empty(), selected_base_team_id_);
+    const auto& l = hud_3d_.layout();
+    auto copy_rect = [](UIButton& b, const LayoutRect& r) { b.x = r.x; b.y = r.y; b.w = r.w; b.h = r.h; };
+    copy_rect(help_button_, l.btn_help);
+    copy_rect(options_button_, l.btn_options);
+    copy_rect(quit_button_, l.btn_quit);
+    copy_rect(send_to_button_, l.btn_chat_all);
+    copy_rect(team_button_, l.btn_chat_team);
+    copy_rect(hatch_button_, hud_3d_.hatch_visible() ? l.btn_hatch : LayoutRect{});
+    copy_rect(fullscreen_button_, LayoutRect{});
+    copy_rect(move_pedestal_button_, LayoutRect{});
+    copy_rect(ability_pedestal_button_, LayoutRect{});
+    copy_rect(stop_button_, LayoutRect{});
+    copy_rect(team_up_button_, LayoutRect{});
+}
+
+void HUD::sync_hud_3d_world(const sim::WorldState& world) noexcept {
+    if (!modern_3d_hud_) return;
+    if (radar_map_w_ == 0 && radar_map_h_ == 0 && world.width > 0 && world.height > 0) {
+        radar_map_w_ = world.width;
+        radar_map_h_ = world.height;
+    }
+    hud_3d_.sync_world(layout_, world, local_player_id_, roster_mask_,
+                       selected_ant_id_, selected_ant_ids_, selected_base_team_id_,
+                       chat_writable(), !chat_entries_.empty(),
+                       static_cast<int32_t>(radar_map_w_), static_cast<int32_t>(radar_map_h_));
+    const auto& l = hud_3d_.layout();
+    auto copy_rect = [](UIButton& b, const LayoutRect& r) { b.x = r.x; b.y = r.y; b.w = r.w; b.h = r.h; };
+    copy_rect(help_button_, l.btn_help);
+    copy_rect(options_button_, l.btn_options);
+    copy_rect(quit_button_, l.btn_quit);
+    copy_rect(send_to_button_, l.btn_chat_all);
+    copy_rect(team_button_, l.btn_chat_team);
+    copy_rect(hatch_button_, hud_3d_.hatch_visible() ? l.btn_hatch : LayoutRect{});
+    copy_rect(fullscreen_button_, LayoutRect{});
+    copy_rect(move_pedestal_button_, LayoutRect{});
+    copy_rect(ability_pedestal_button_, LayoutRect{});
+    copy_rect(stop_button_, LayoutRect{});
+    copy_rect(team_up_button_, LayoutRect{});
+}
+
+void HUD::pan_camera_to_minimap(ViewportCamera& camera, uint32_t map_w, uint32_t map_h, int32_t x, int32_t y) noexcept {
+    if (map_w == 0 || map_h == 0) return;
+    const EdgeScroll step = minimap_scroll_step_px(
+        x, y, camera.origin_screen_x(), camera.origin_screen_y(),
+        zoom::map_screen(static_cast<int64_t>(map_w) * 32, camera.zoom),
+        zoom::map_screen(static_cast<int64_t>(map_h) * 32, camera.zoom),
+        layout_, minimap_rect_for_map(static_cast<int32_t>(map_w), static_cast<int32_t>(map_h)));
+    if (step.dx != 0 || step.dy != 0) {
+        camera.scroll_screen(step.dx, step.dy, map_w, map_h);
+    }
 }
 
 // The step of the edge scroll for the camera's zoom (edge_scroll.hpp): the origin and the map in SCREEN pixels at the zoom, the step in screen pixels. At the zoom 1 these are the

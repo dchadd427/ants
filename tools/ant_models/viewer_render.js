@@ -27,10 +27,10 @@
   const rgbLinear = (rgb) => rgb.map(srgbToLinear);
   const DEFAULT_CUSTOM_HEX = "#7c3aed";
   const TEAMS = {
-    green: { label: "Green", team: rgbLinear([0.25, 0.51, 0.40]), dark: rgbLinear([0.13, 0.28, 0.25]) },
-    red: { label: "Red", team: rgbLinear([0.52, 0.16, 0.20]), dark: rgbLinear([0.24, 0.07, 0.10]) },
-    blue: { label: "Blue", team: rgbLinear([0.28, 0.36, 0.60]), dark: rgbLinear([0.12, 0.17, 0.33]) },
-    black: { label: "Black", team: rgbLinear([0.39, 0.40, 0.45]), dark: rgbLinear([0.17, 0.18, 0.22]) },
+    green: { label: "Green", team: rgbLinear([0.30, 0.62, 0.42]), dark: rgbLinear([0.15, 0.35, 0.25]) },
+    red: { label: "Red", team: rgbLinear([0.68, 0.18, 0.20]), dark: rgbLinear([0.32, 0.07, 0.08]) },
+    blue: { label: "Blue", team: rgbLinear([0.18, 0.44, 0.86]), dark: rgbLinear([0.08, 0.20, 0.48]) },
+    black: { label: "Black", team: rgbLinear([0.27, 0.27, 0.28]), dark: rgbLinear([0.12, 0.12, 0.13]) },
   };
   const ANGLES = {
     "301": { label: "301 S", full: "301 S (Front)", yaw: 0, pitch: 45 },

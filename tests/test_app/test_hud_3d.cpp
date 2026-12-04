@@ -1,0 +1,632 @@
+// Unit & live OpenGL 3.3 Core verification for the modern floating 3D HUD (hud_3d.{hpp,cpp}).
+// Verifies full-bleed 100% 3D layout geometry, strict input shielding on every floating panel,
+// interactive button actions (Allies/Help/Options/Quit/Hatch/All/Team), minimap click & drag pan,
+// strict owner exclusions (ZERO Move/Stop/PlantBomb/Attack or minimap +/- zoom widgets),
+// ANTS_CLASSIC_HUD=1 escape hatch, 0-regression 2D Classic layout, and live GL 3D HUD renders.
+
+#include "ants_app/gl_api.hpp"
+#include "ants_app/hud.hpp"
+#include "ants_app/hud_3d.hpp"
+#include "ants_app/render3d/camera_3d.hpp"
+#include "ants_app/render3d/renderer_3d.hpp"
+#include "ants_app/renderer.hpp"
+#include "ants_assets/asset_archive.hpp"
+#include "ants_assets/lvl_parser.hpp"
+#include "ants_sim/sim_engine.hpp"
+#include "ants_test_paths.hpp"
+#include "test_assert.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace {
+
+int g_test_count = 0;
+int g_test_failures = 0;
+int g_assert_count = 0;
+
+template <typename Fn>
+void run_test_case(const char* name, Fn&& fn) {
+    ++g_test_count;
+    const int before = g_test_failures;
+    std::cout << "  [RUN ] " << name << " ... " << std::flush;
+    fn();
+    if (g_test_failures == before) {
+        std::cout << "PASS\n";
+    }
+}
+
+bool is_dummy_driver_env() {
+    const char* drv = std::getenv("SDL_VIDEODRIVER");
+    return drv != nullptr && std::strcmp(drv, "dummy") == 0;
+}
+
+bool rects_overlap(const ants::app::LayoutRect& a, const ants::app::LayoutRect& b) noexcept {
+    if (a.w <= 0 || a.h <= 0 || b.w <= 0 || b.h <= 0) return false;
+    return a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom();
+}
+
+uint32_t g_fake_clock_ms = 1000u;
+uint32_t fake_clock_ms() { return g_fake_clock_ms; }
+
+/// Recording IRenderer for inspecting drawn texts, sprites, and rectangles without a window.
+class RecordingRenderer final : public ants::app::IRenderer {
+public:
+    std::vector<std::string> texts;
+    std::vector<std::string> named_sprites;
+    int sprite_draws{0};
+    int rect_fills{0};
+    int rgba_images{0};
+
+    void draw_sprite(uint32_t, int32_t, int32_t, bool) override { ++sprite_draws; }
+    void draw_named_sprite(const std::string& name, int32_t, int32_t, bool) override { named_sprites.push_back(name); }
+    void fill_rect(int32_t, int32_t, int32_t, int32_t, ants::assets::ColorRGBA) override { ++rect_fills; }
+    void draw_rect(int32_t, int32_t, int32_t, int32_t, ants::assets::ColorRGBA) override {}
+    void draw_text(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA) override { texts.push_back(text); }
+    void draw_text(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA, ants::app::FontSize) override {
+        texts.push_back(text);
+    }
+    void draw_text_squeezed(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA, ants::app::FontSize, int32_t) override {
+        texts.push_back(text);
+    }
+    void set_hud_team(uint8_t) override {}
+    void draw_rgba_image(int32_t, int32_t, int32_t, int32_t, const uint8_t*) override { ++rgba_images; }
+
+    bool has_text(const std::string& needle) const {
+        for (const auto& t : texts) {
+            if (t == needle) return true;
+        }
+        return false;
+    }
+    bool has_text_substr(const std::string& needle) const {
+        for (const auto& t : texts) {
+            if (t.find(needle) != std::string::npos) return true;
+        }
+        return false;
+    }
+    void clear() {
+        texts.clear();
+        named_sprites.clear();
+        sprite_draws = 0;
+        rect_fills = 0;
+        rgba_images = 0;
+    }
+};
+
+void click_at(ants::app::HUD& hud, int32_t x, int32_t y, uint8_t button,
+              ants::sim::SimulationEngine& sim, ants::app::ViewportCamera& cam) {
+    hud.handle_mouse_down(x, y, button, sim, cam);
+    hud.handle_mouse_up(x, y, button, sim, cam);
+}
+
+void set_env_var(const char* name, const char* value) {
+#if defined(_WIN32)
+    _putenv_s(name, value != nullptr ? value : "");
+#else
+    if (value != nullptr) setenv(name, value, 1);
+    else unsetenv(name);
+#endif
+}
+
+}  // namespace
+
+int main(int argc, char* argv[]) {
+    bool require_gl = false;
+    std::string dump_dir;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--require-gl") == 0) {
+            require_gl = true;
+        } else if (std::strcmp(argv[i], "--dump-screenshots") == 0 && i + 1 < argc) {
+            dump_dir = argv[++i];
+        }
+    }
+
+    std::cout << "=== test_hud_3d ===\n";
+
+    ants::assets::AssetArchive archive;
+    if (!archive.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd")) {
+        std::cerr << "FAIL: unable to load Original-Ants/ants.chd\n";
+        return 1;
+    }
+    ants::assets::LevelData treasure;
+    if (!treasure.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL")) {
+        std::cerr << "FAIL: unable to load TREASURE.LVL\n";
+        return 1;
+    }
+
+    // 1. Full-bleed layout geometry across all aspect ratios & zero overlaps
+    TEST_CASE("Full-bleed 3D layout spans 100% canvas with non-overlapping floating panels and fair zoom limits") {
+        using namespace ants::app;
+        const std::array<std::pair<int32_t, int32_t>, 4> sizes = {{
+            {640, 480}, {960, 540}, {1260, 540}, {1920, 540}
+        }};
+        const std::array<uint8_t, 4> rows = {{1, 2, 3, 255}};
+        for (const auto& [w, h] : sizes) {
+            const ScreenLayout full = ScreenLayout::full_bleed_size(w, h);
+            ASSERT_TRUE(full.full_bleed);
+            ASSERT_FALSE(full.is_classic());
+            ASSERT_EQ(full.view().x, 0);
+            ASSERT_EQ(full.view().y, 0);
+            ASSERT_EQ(full.view().w, w);
+            ASSERT_EQ(full.view().h, h);
+
+            // Modals center squarely in full-bleed canvas
+            const LayoutPoint modal = full.modal_offset();
+            const int32_t dlg_cx = ScreenLayout::kDialogX + modal.x + ScreenLayout::kDialogW / 2;
+            const int32_t dlg_cy = ScreenLayout::kDialogY + modal.y + ScreenLayout::kDialogH / 2;
+            ASSERT_EQ(dlg_cx, w / 2);
+            ASSERT_EQ(dlg_cy, h / 2);
+
+            const hud_3d::Layout l = hud_3d::Layout::compute(full, 60, 60, true, true, true, true, rows, 3, 0, 2);
+            // All panels clear 12px edge-scroll band and bottom-right 13px FPS/version strip
+            ASSERT_GE(l.scoreboard.x, 12);
+            ASSERT_GE(l.scoreboard.y, 12);
+            ASSERT_LE(l.system_bar.right(), w - 12);
+            ASSERT_GE(l.system_bar.y, 12);
+            ASSERT_LE(l.minimap_frame.right(), w - 12);
+            ASSERT_LE(l.minimap_frame.bottom(), h - 16);
+            ASSERT_LE(l.chat_panel.bottom(), h - 16);
+            ASSERT_LE(l.selection_card.bottom(), h - 16);
+            ASSERT_LE(l.btn_hatch.bottom(), h - 16);
+
+            // Zero overlaps between top panels and bottom panels
+            ASSERT_FALSE(rects_overlap(l.scoreboard, l.system_bar));
+            ASSERT_FALSE(rects_overlap(l.chat_panel, l.selection_card));
+            ASSERT_FALSE(rects_overlap(l.selection_card, l.btn_hatch));
+            ASSERT_FALSE(rects_overlap(l.btn_hatch, l.minimap_frame));
+            ASSERT_FALSE(rects_overlap(l.chat_panel, l.minimap_frame));
+            ASSERT_FALSE(rects_overlap(l.system_bar, l.allies_popover));
+        }
+
+        // Non-square map aspect fitting inside minimap well
+        const LayoutRect well{0, 0, 144, 110};
+        const LayoutRect wide_mini = hud_3d::Layout::fit_radar_rect(well, 120, 40);
+        ASSERT_EQ(wide_mini.w, 144);
+        ASSERT_LT(wide_mini.h, 110);
+        const LayoutRect tall_mini = hud_3d::Layout::fit_radar_rect(well, 40, 120);
+        ASSERT_EQ(tall_mini.h, 110);
+        ASSERT_LT(tall_mini.w, 144);
+
+        // Camera3D and zoom::floor_zoom respect max_world_extent fairness on full-bleed view
+        const ScreenLayout fb = ScreenLayout::full_bleed_size(960, 540);
+        const zoom::Fit fit_cap = render3d::SmoothZoom::make_fit(fb.view(), 512, 512, 4096);
+        const float min_z = zoom::floor_zoom(fit_cap);
+        ASSERT_LE(static_cast<double>(fb.view().w) / static_cast<double>(min_z), 4096.0 + 1.0);
+        ViewportCamera cam;
+        cam.set_view(fb.view());
+        const render3d::Camera3D c3d = render3d::Camera3D::from_viewport_camera(cam);
+        ASSERT_EQ(c3d.view.x, 0);
+        ASSERT_EQ(c3d.view.y, 0);
+        ASSERT_EQ(c3d.view.w, 960);
+        ASSERT_EQ(c3d.view.h, 540);
+    } TEST_END();
+
+    // 2. Classic 2D 0-regression & ANTS_CLASSIC_HUD=1 escape hatch
+    TEST_CASE("2D Classic layout stays 100% untouched and ANTS_CLASSIC_HUD env escape hatch works") {
+        using namespace ants::app;
+        const ScreenLayout classic = ScreenLayout::classic();
+        ASSERT_TRUE(classic.is_classic());
+        ASSERT_FALSE(classic.full_bleed);
+        ASSERT_EQ(classic.view(), (LayoutRect{16, 21, 442, 440}));
+        ASSERT_EQ(ScreenLayout::with_size(960, 540).view(), (LayoutRect{16, 21, 762, 500}));
+
+        HUD hud;
+        hud.set_layout(classic);
+        hud.init(0);
+        ASSERT_FALSE(hud.modern_3d_hud());
+        ASSERT_EQ(hud.help_button().x, 476);
+        ASSERT_EQ(hud.get_move_pedestal_button().w, 43);
+        ASSERT_EQ(hud.stop_button().w, 31);
+        ASSERT_EQ(hud.minimap_rect(), (LayoutRect{480, 35, 119, 91}));
+
+        // Switch on and back off -> classic buttons restored identically
+        hud.set_modern_3d_hud(true);
+        ASSERT_TRUE(hud.modern_3d_hud());
+        ASSERT_EQ(hud.get_move_pedestal_button().w, 0);
+        ASSERT_EQ(hud.stop_button().w, 0);
+        hud.set_modern_3d_hud(false);
+        ASSERT_FALSE(hud.modern_3d_hud());
+        ASSERT_EQ(hud.help_button().x, 476);
+        ASSERT_EQ(hud.get_move_pedestal_button().w, 43);
+        ASSERT_EQ(hud.stop_button().w, 31);
+
+        // Env var escape hatch check
+        set_env_var("ANTS_CLASSIC_HUD", nullptr);
+        ASSERT_FALSE(hud_3d::classic_hud_env_override());
+        set_env_var("ANTS_CLASSIC_HUD", "0");
+        ASSERT_FALSE(hud_3d::classic_hud_env_override());
+        set_env_var("ANTS_CLASSIC_HUD", "1");
+        ASSERT_TRUE(hud_3d::classic_hud_env_override());
+        set_env_var("ANTS_CLASSIC_HUD", nullptr);
+    } TEST_END();
+
+    // 3. Strict input shielding, selection card visibility, and ZERO forbidden order/zoom buttons
+    TEST_CASE("Floating panels shield battlefield clicks, selection card hides when unselected, ZERO order/zoom buttons") {
+        using namespace ants::app;
+        ants::sim::SimulationEngine sim;
+        sim.init(treasure, 42u);
+        for (int t = 0; t < 10; ++t) sim.tick();
+
+        const ScreenLayout full = ScreenLayout::full_bleed_size(960, 540);
+        ViewportCamera cam;
+        cam.set_view(full.view());
+        const auto& world = sim.get_world_state();
+        ASSERT_FALSE(world.ants.empty());
+
+        HUD hud;
+        hud.set_ticks_function(&fake_clock_ms);
+        hud.set_layout(full);
+        hud.set_modern_3d_hud(true);
+        hud.set_map_name("Original-Ants/Maps/TREASURE.LVL");
+        hud.init(0);
+        hud.set_sim_query(&sim);
+        ASSERT_EQ(hud.map_name(), std::string("TREASURE"));
+
+        int click_markers = 0;
+        hud.set_on_spawn_click_marker([&](int32_t, int32_t) { ++click_markers; });
+
+        RecordingRenderer rec;
+        hud.render(rec, archive, world, cam);
+        // Nothing selected -> selection card MUST be hidden and bottom-center passes through to battlefield
+        ASSERT_FALSE(hud.hud_3d().selection_visible());
+        ASSERT_FALSE(hud.hud_3d().hatch_visible());
+        ASSERT_TRUE(hud.over_map(480, 500));
+        ASSERT_EQ(rec.sprite_draws, 0);  // ZERO 1998 shell sprites drawn!
+        ASSERT_EQ(rec.rgba_images, 1);   // Live radar drawn inside bottom-right frame
+        ASSERT_TRUE(rec.has_text("TREASURE"));
+        ASSERT_TRUE(rec.has_text("Allies"));
+        ASSERT_TRUE(rec.has_text("Help"));
+        ASSERT_TRUE(rec.has_text("Options"));
+        ASSERT_TRUE(rec.has_text("Quit"));
+        ASSERT_FALSE(rec.has_text("Move"));
+        ASSERT_FALSE(rec.has_text("Stop"));
+        ASSERT_FALSE(rec.has_text("Plant Bomb"));
+        ASSERT_FALSE(rec.has_text("Attack"));
+        ASSERT_FALSE(rec.has_text("+"));
+        ASSERT_FALSE(rec.has_text("-"));
+
+        // Find two own ants for single & multi-select verification
+        std::vector<uint32_t> own_ids;
+        for (const auto& a : world.ants) {
+            if (a.player_id == 0) own_ids.push_back(a.id);
+        }
+        ASSERT_GE(own_ids.size(), 2u);
+
+        // Select 1 own ant -> selection card becomes visible, NO order buttons, NO Hatch button
+        hud.select_ant(own_ids[0]);
+        rec.clear();
+        hud.render(rec, archive, world, cam);
+        ASSERT_TRUE(hud.hud_3d().selection_visible());
+        ASSERT_FALSE(hud.hud_3d().hatch_visible());
+        ASSERT_TRUE(rec.has_text_substr("Ant"));
+        ASSERT_TRUE(rec.has_text_substr("/"));
+        ASSERT_FALSE(rec.has_text("Move"));
+        ASSERT_FALSE(rec.has_text("Stop"));
+        ASSERT_FALSE(rec.has_text("Plant Bomb"));
+        ASSERT_FALSE(rec.has_text("Attack"));
+        ASSERT_FALSE(rec.has_text("Hatch"));
+
+        // Strict input shielding on EVERY visible floating panel (selection preserved, zero click markers, zero drag start)
+        const auto& l = hud.hud_3d().layout();
+        const std::array<std::pair<int32_t, int32_t>, 5> shield_pts = {{
+            {l.scoreboard.x + 20, l.scoreboard.y + 10},
+            {l.system_bar.x + 2, l.system_bar.y + 2},
+            {l.chat_panel.x + 12, l.chat_panel.y + 12},
+            {l.selection_card.x + 20, l.selection_card.y + 20},
+            {l.minimap_frame.x + 2, l.minimap_frame.y + 2},
+        }};
+        for (const auto& [px, py] : shield_pts) {
+            ASSERT_FALSE(hud.over_map(px, py));
+            ASSERT_EQ(hud.evaluate_cursor(px, py, world, sim.grid(), cam), CursorType::Normal);
+            ASSERT_TRUE(hud.handle_mouse_down(px, py, SDL_BUTTON_LEFT, sim, cam));
+            ASSERT_FALSE(hud.is_dragging());
+            ASSERT_TRUE(hud.handle_mouse_up(px, py, SDL_BUTTON_LEFT, sim, cam));
+            ASSERT_EQ(hud.get_selected_ant_id(), own_ids[0]);
+            ASSERT_EQ(click_markers, 0);
+            // Right click also shielded!
+            ASSERT_TRUE(hud.handle_mouse_down(px, py, SDL_BUTTON_RIGHT, sim, cam));
+            ASSERT_TRUE(hud.handle_mouse_up(px, py, SDL_BUTTON_RIGHT, sim, cam));
+            ASSERT_EQ(click_markers, 0);
+        }
+
+        // Open reclaimed right-hand 3D region (x=760, y=240 — where 1998 sidebar used to sit) IS live battlefield!
+        ASSERT_TRUE(hud.over_map(760, 240));
+        click_at(hud, 760, 240, SDL_BUTTON_LEFT, sim, cam);
+        ASSERT_EQ(click_markers, 1);
+
+        // Multi-selection shows "Squad (N)" and still ZERO order buttons
+        hud.set_selected_ant_ids({own_ids[0], own_ids[1]});
+        rec.clear();
+        hud.render(rec, archive, world, cam);
+        ASSERT_TRUE(hud.hud_3d().selection_visible());
+        ASSERT_TRUE(rec.has_text("Squad (2)"));
+        ASSERT_FALSE(rec.has_text("Move"));
+        ASSERT_FALSE(rec.has_text("Stop"));
+        ASSERT_FALSE(rec.has_text("Plant Bomb"));
+        ASSERT_FALSE(rec.has_text("Attack"));
+
+        // Selecting enemy anthill keeps selection card hidden
+        hud.select_base(1);
+        hud.update(world, 1);
+        ASSERT_FALSE(hud.hud_3d().selection_visible());
+        ASSERT_FALSE(hud.hud_3d().hatch_visible());
+    } TEST_END();
+
+    // 4. All interactive button actions: Help, Options, Quit, Allies, Hatch, [All]/[Team], Minimap pan
+    TEST_CASE("Allies, Help, Options, Quit, Hatch, [All]/[Team], and bottom-right minimap pan all work") {
+        using namespace ants::app;
+        ants::sim::SimulationEngine sim;
+        sim.init(treasure, 99u);
+        for (int t = 0; t < 5; ++t) sim.tick();
+
+        const ScreenLayout full = ScreenLayout::full_bleed_size(960, 540);
+        ViewportCamera cam;
+        cam.set_view(full.view());
+
+        HUD hud;
+        hud.set_ticks_function(&fake_clock_ms);
+        hud.set_layout(full);
+        hud.set_modern_3d_hud(true);
+        hud.init(0);
+        hud.set_sim_query(&sim);
+
+        int options_clicks = 0;
+        hud.set_on_menu_request([&]() { ++options_clicks; });
+        std::vector<std::pair<std::string, bool>> sent_chat;
+        hud.set_on_chat_send([&](const std::string& msg, bool to_team) { sent_chat.emplace_back(msg, to_team); });
+
+        hud.update(sim.get_world_state(), 1);
+        const auto l = hud.hud_3d().layout();
+
+        // Help button -> opens Quick Help
+        click_at(hud, l.btn_help.x + 10, l.btn_help.y + 8, SDL_BUTTON_LEFT, sim, cam);
+        ASSERT_TRUE(hud.is_quick_help_open());
+        hud.close_quick_help();
+
+        // Options button -> triggers on_menu_request
+        click_at(hud, l.btn_options.x + 10, l.btn_options.y + 8, SDL_BUTTON_LEFT, sim, cam);
+        ASSERT_EQ(options_clicks, 1);
+
+        // Quit button -> opens Quit dialog
+        click_at(hud, l.btn_quit.x + 10, l.btn_quit.y + 8, SDL_BUTTON_LEFT, sim, cam);
+        ASSERT_TRUE(hud.is_quit_dialog_open());
+        hud.close_quit_dialog();
+
+        // Allies button -> opens popover, Esc closes it, clicking row 0 invites team 1 (opens Waiting modal!)
+        click_at(hud, l.btn_allies.x + 10, l.btn_allies.y + 8, SDL_BUTTON_LEFT, sim, cam);
+        ASSERT_TRUE(hud.hud_3d().allies_open());
+        hud.handle_key_down(SDLK_ESCAPE, sim, cam);
+        ASSERT_FALSE(hud.hud_3d().allies_open());
+
+        click_at(hud, l.btn_allies.x + 10, l.btn_allies.y + 8, SDL_BUTTON_LEFT, sim, cam);
+        ASSERT_TRUE(hud.hud_3d().allies_open());
+        hud.update(sim.get_world_state(), 1);
+        const LayoutRect row0_btn = hud.hud_3d().layout().ally_row_buttons[0];
+        ASSERT_GT(row0_btn.w, 0);
+        click_at(hud, row0_btn.x + 10, row0_btn.y + 8, SDL_BUTTON_LEFT, sim, cam);
+        ASSERT_FALSE(hud.hud_3d().allies_open());
+        sim.tick();
+        hud.update(sim.get_world_state(), 1);
+        ASSERT_EQ(hud.alliance_dialog(), HUD::AllianceDialog::Waiting);
+        // Withdraw via W key so dialog closes cleanly
+        hud.handle_key_down('w', sim, cam);
+        sim.tick();
+        hud.update(sim.get_world_state(), 1);
+        ASSERT_EQ(hud.alliance_dialog(), HUD::AllianceDialog::None);
+
+        // Chat [All] button & always-ready Enter input
+        hud.handle_text_input("Attack north!");
+        ASSERT_EQ(hud.get_chat_input(), std::string("Attack north!"));
+        click_at(hud, l.btn_chat_all.x + 10, l.btn_chat_all.y + 8, SDL_BUTTON_LEFT, sim, cam);
+        ASSERT_EQ(sent_chat.size(), 1u);
+        ASSERT_EQ(sent_chat[0].first, std::string("Attack north!"));
+        ASSERT_FALSE(sent_chat[0].second);
+        ASSERT_TRUE(hud.get_chat_input().empty());
+
+        // [Team] button when allied
+        hud.set_on_team(true);
+        hud.handle_text_input("Meet at bridge");
+        click_at(hud, l.btn_chat_team.x + 10, l.btn_chat_team.y + 8, SDL_BUTTON_LEFT, sim, cam);
+        ASSERT_EQ(sent_chat.size(), 2u);
+        ASSERT_EQ(sent_chat[1].first, std::string("Meet at bridge"));
+        ASSERT_TRUE(sent_chat[1].second);
+
+        // Own Anthill Hatch button -> dispatches CommandType::Hatch and consumes an egg (needs >= 200 pts)
+        sim.set_player_score(0, 300);
+        const uint32_t eggs_before = sim.get_world_state().player_eggs[0];
+        ASSERT_GT(eggs_before, 0u);
+        hud.select_base(0);
+        hud.update(sim.get_world_state(), 1);
+        ASSERT_TRUE(hud.hud_3d().selection_visible());
+        ASSERT_TRUE(hud.hud_3d().hatch_visible());
+        const LayoutRect hatch_btn = hud.hud_3d().layout().btn_hatch;
+        ASSERT_GT(hatch_btn.w, 0);
+        click_at(hud, hatch_btn.x + hatch_btn.w / 2, hatch_btn.y + hatch_btn.h / 2, SDL_BUTTON_LEFT, sim, cam);
+        ASSERT_EQ(sim.get_pending_hatch_count(0), 1u);
+        sim.tick();
+        ASSERT_LT(sim.get_world_state().player_eggs[0], eggs_before);
+
+        // Bottom-Right Minimap click & drag pans ViewportCamera to opposite corner
+        cam.set_origin(0.0, 0.0, treasure.width, treasure.height);
+        const LayoutRect radar = hud.hud_3d().layout().minimap_radar;
+        ASSERT_GT(radar.w, 50);
+        ASSERT_GT(radar.h, 50);
+        ASSERT_TRUE(hud.handle_mouse_down(radar.right() - 6, radar.bottom() - 6, SDL_BUTTON_LEFT, sim, cam));
+        ASSERT_GT(cam.world_x, 300);
+        ASSERT_GT(cam.world_y, 300);
+        // Drag back toward top-left of minimap
+        ASSERT_TRUE(hud.handle_mouse_motion(radar.x + 6, radar.y + 6, sim, cam));
+        ASSERT_LT(cam.world_x, 200);
+        ASSERT_LT(cam.world_y, 200);
+        ASSERT_TRUE(hud.handle_mouse_up(radar.x + 6, radar.y + 6, SDL_BUTTON_LEFT, sim, cam));
+    } TEST_END();
+
+    // 5. Real live OpenGL 3.3 Core full-bleed 3D HUD render & screenshot captures
+    if (!require_gl && is_dummy_driver_env()) {
+        std::cout << "  [SKIP] live OpenGL 3D HUD render test skipped under SDL_VIDEODRIVER=dummy\n";
+        std::cout << "test_hud_3d: " << g_test_count << " tests, " << g_assert_count
+                  << " assertions, " << g_test_failures << " failures\n";
+        return g_test_failures == 0 ? 0 : 1;
+    }
+
+    const std::string models_dir = ants::app::render3d::discover_models_3d_dir({}, {});
+    if (models_dir.empty()) {
+        if (require_gl) {
+            std::cerr << "FAIL: --require-gl set but assets/models_3d/ was not found\n";
+            return 1;
+        }
+        std::cout << "  [SKIP] assets/models_3d/ not present; skipping live OpenGL 3D HUD test\n";
+        std::cout << "test_hud_3d: " << g_test_count << " tests, " << g_assert_count
+                  << " assertions, " << g_test_failures << " failures\n";
+        return g_test_failures == 0 ? 0 : 1;
+    }
+
+    TEST_CASE("Live OpenGL 3.3 Core renders full-bleed floating 3D HUD on TREASURE and ISLANDS with 0 GL errors") {
+        ASSERT_EQ(SDL_Init(SDL_INIT_VIDEO), 0);
+
+        ants::app::Gl2dBackend::configure_gl_attributes();
+        SDL_Window* win = SDL_CreateWindow("ants_hud3d_test",
+                                           SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
+                                           960, 540,
+                                           SDL_WINDOW_HIDDEN | SDL_WINDOW_OPENGL);
+        ASSERT_TRUE(win != nullptr);
+        if (win == nullptr) {
+            SDL_Quit();
+            return;
+        }
+
+        ants::app::Renderer renderer;
+        ASSERT_TRUE(renderer.init(win, archive, ants::app::BackendKind::Gl2d));
+        SDL_GL_SetSwapInterval(0);
+        renderer.set_canvas_size(960, 540);
+        const ants::app::ScreenLayout full = ants::app::ScreenLayout::full_bleed_size(960, 540);
+        renderer.set_layout(full);
+        renderer.set_level(treasure);
+
+        std::string err_3d;
+        ASSERT_TRUE(renderer.enable_view_3d(models_dir, &err_3d));
+        ASSERT_TRUE(renderer.is_view_3d_active());
+
+        ants::sim::SimulationEngine sim;
+        sim.init(treasure, 42u);
+        for (int t = 0; t < 24; ++t) sim.tick();
+        auto snap = sim.get_world_state();
+        if (!snap.ants.empty()) {
+            renderer.camera().center_on(snap.ants[0].px, snap.ants[0].py, treasure.width, treasure.height);
+        }
+
+        ants::app::HUD hud;
+        hud.set_ticks_function(&fake_clock_ms);
+        hud.set_text_metrics(&renderer);
+        hud.set_layout(full);
+        hud.set_modern_3d_hud(true);
+        hud.set_map_name("TREASURE.LVL");
+        hud.init(0);
+        hud.set_sim_query(&sim);
+        hud.add_chat_entry("Blue", "Watch the center hill!", false, 1);
+
+        while (ants::gl::get_error() != ants::gl::kNoError) {}
+
+        // Capture 1: Full-bleed floating 3D HUD on TREASURE (nothing selected -> bottom-center card hidden!)
+        renderer.pin_animation_clock(400u);
+        renderer.begin_frame();
+        renderer.render_world(snap, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+        hud.render(renderer, archive, snap, renderer.camera());
+        if (!dump_dir.empty()) {
+            renderer.request_screenshot(dump_dir + "/hud_3d_treasure.png");
+        }
+        // Read back reclaimed right-hand 29% region (x in [780..930], y in [80..360]) to prove full-bleed 3D fill
+        int32_t out_w = 0, out_h = 0;
+        renderer.get_output_size(out_w, out_h);
+        std::vector<uint8_t> rgba(static_cast<size_t>(out_w) * static_cast<size_t>(out_h) * 4u, 0u);
+        ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, rgba.data(), out_w * 4));
+        renderer.end_frame();
+        ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+        std::set<uint32_t> right_zone_colors;
+        size_t right_non_black = 0u;
+        for (int32_t y = (out_h * 18) / 100; y < (out_h * 66) / 100; y += 2) {
+            for (int32_t x = (out_w * 80) / 100; x < (out_w * 96) / 100; x += 2) {
+                const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(out_w) + static_cast<size_t>(x)) * 4u;
+                const uint8_t r = rgba[idx + 0], g = rgba[idx + 1], b = rgba[idx + 2];
+                if (r > 10u || g > 10u || b > 10u) ++right_non_black;
+                right_zone_colors.insert((static_cast<uint32_t>(r >> 3) << 10) |
+                                         (static_cast<uint32_t>(g >> 3) << 5) |
+                                         static_cast<uint32_t>(b >> 3));
+            }
+        }
+        ASSERT_GT(right_non_black, 500u);
+        ASSERT_GT(right_zone_colors.size(), 24u);
+
+        // Capture 2: Floating 3D HUD with selected ant card (+ ally badge on scoreboard)
+        uint32_t sel_id = 0;
+        for (auto& a : snap.ants) {
+            if (a.player_id == 0) {
+                sel_id = a.id;
+                a.is_holding = true;
+                break;
+            }
+        }
+        snap.player_alliances[0] = 2;
+        snap.player_alliances[2] = 0;
+        snap.player_scores[0] = 240;
+        snap.player_scores[1] = 185;
+        snap.player_scores[2] = 240;
+        snap.player_scores[3] = 120;
+        hud.set_on_team(true);
+        hud.select_ant(sel_id);
+        hud.update(snap, 1);
+
+        renderer.pin_animation_clock(650u);
+        renderer.begin_frame();
+        renderer.render_world(snap, sim.grid(), static_cast<int32_t>(sel_id), {sel_id}, false, false, -1, -1, -1, 0.0f);
+        hud.render(renderer, archive, snap, renderer.camera());
+        if (!dump_dir.empty()) {
+            renderer.request_screenshot(dump_dir + "/hud_3d_treasure_selected.png");
+        }
+        renderer.end_frame();
+        ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+        // Capture 3: Full-bleed floating 3D HUD on ISLANDS.LVL (with water & bridges)
+        ants::assets::LevelData islands;
+        ASSERT_TRUE(islands.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/ISLANDS.LVL"));
+        ants::sim::SimulationEngine sim_isl;
+        sim_isl.init(islands, 77u);
+        for (int t = 0; t < 20; ++t) sim_isl.tick();
+        const auto& snap_isl = sim_isl.get_world_state();
+
+        renderer.set_level(islands);
+        renderer.camera().center_on(static_cast<int32_t>(islands.width * 16),
+                                    static_cast<int32_t>(islands.height * 16),
+                                    islands.width, islands.height);
+        hud.set_map_name("ISLANDS.LVL");
+        hud.init(0);
+        hud.set_sim_query(&sim_isl);
+        hud.update(snap_isl, 1);
+
+        renderer.pin_animation_clock(900u);
+        renderer.begin_frame();
+        renderer.render_world(snap_isl, sim_isl.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+        hud.render(renderer, archive, snap_isl, renderer.camera());
+        if (!dump_dir.empty()) {
+            renderer.request_screenshot(dump_dir + "/hud_3d_islands.png");
+        }
+        renderer.end_frame();
+        ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+        renderer.shutdown();
+        SDL_DestroyWindow(win);
+        SDL_Quit();
+    } TEST_END();
+
+    std::cout << "test_hud_3d: " << g_test_count << " tests, " << g_assert_count
+              << " assertions, " << g_test_failures << " failures\n";
+    return g_test_failures == 0 ? 0 : 1;
+}

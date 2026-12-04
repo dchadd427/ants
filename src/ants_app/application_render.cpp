@@ -6,6 +6,7 @@
 #include <cstdlib>
 
 #include "ants_app/application.hpp"
+#include "ants_app/hud_3d.hpp"
 #include "ants_app/latency_corner.hpp"
 #include "ants_app/net_overlay.hpp"
 #include "ants_app/page_layout.hpp"
@@ -81,6 +82,20 @@ void Application::render_frame() {
     } else {
         sim::SimulationEngine& view = view_sim();            // (the engine that is shown: the predicted one in a match that predicts the player's own orders)
         const auto& world = shown_world();                   // (the shown engine's world; with the prediction on the other players' ants are the confirmed engine's: others_view.hpp)
+        const bool want_3d_hud = renderer_->is_view_3d_active() && !hud_3d::classic_hud_env_override();
+        if (want_3d_hud != hud_.modern_3d_hud() || layout_.full_bleed != want_3d_hud) {
+            layout_ = want_3d_hud
+                ? ScreenLayout::full_bleed_size(layout_.width, layout_.height)
+                : ScreenLayout::with_size(layout_.width, layout_.height);
+            renderer_->set_layout(layout_);
+            hud_.set_modern_3d_hud(want_3d_hud);
+            hud_.set_layout(layout_);
+            enforce_zoom_limits();
+        }
+        const std::string& map_src = !config_.default_map_path.empty() ? config_.default_map_path : current_level_.description;
+        if (!map_src.empty() && hud_.map_name() != hud_3d::format_map_name(map_src)) {
+            hud_.set_map_name(map_src);
+        }
         sync_game_menu_settings();                           // (Ctrl+L flipped the health marks: remembered)
         renderer_->set_health_marks(hud_.ant_health(), hud_.ant_health().when == health::When::Off ? 1.0 : canvas_density().per_css, kPhoneDigits);
         renderer_->set_health_changes(menu_settings_.health_changes ? &health_changes_ : nullptr, static_cast<int64_t>(health_clock_ms_));

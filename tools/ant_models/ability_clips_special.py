@@ -24,6 +24,7 @@ except ImportError:  # pragma: no cover - pure-stdlib import safety for CI
 if np is not None:
     try:
         from .base_ant import sync_leg_flex_to_clip
+        from .gameplay_clips import add_gameplay_clips
         from .mesh_core import (
             AnimationChannel,
             AnimationClip,
@@ -42,6 +43,7 @@ if np is not None:
         )
     except ImportError:
         from base_ant import sync_leg_flex_to_clip  # type: ignore
+        from gameplay_clips import add_gameplay_clips  # type: ignore
         from mesh_core import (  # type: ignore
             AnimationChannel,
             AnimationClip,
@@ -738,16 +740,19 @@ def _add_bomber_defuse_bomb(scene: SceneBuilder, bomb_node: str, puff_node: str,
 
 
 def add_thief_abilities(scene: SceneBuilder) -> AnimationClip:
-    """Attach Thief's class-specific 1998 ability clip (`"Steal"`)."""
-    return _add_thief_steal(scene)
+    """Attach Thief's class-specific 1998 ability clip (`"Steal"`) and shared gameplay clips."""
+    clip = _add_thief_steal(scene)
+    add_gameplay_clips(scene, "thief")
+    return clip
 
 
 def add_bomber_abilities(scene: SceneBuilder) -> Tuple[AnimationClip, AnimationClip]:
-    """Attach Bomber's class-specific 1998 ability clips (`"PlantBomb"`, `"DefuseBomb"`)."""
+    """Attach Bomber's class-specific 1998 ability clips (`"PlantBomb"`, `"DefuseBomb"`) and shared gameplay clips."""
     ensure_ability_root(scene)
     bomb_node, puff_node, hide_origin = _add_bomber_ability_props(scene)
     c_plant = _add_bomber_plant_bomb(scene, bomb_node, hide_origin)
     c_defuse = _add_bomber_defuse_bomb(scene, bomb_node, puff_node, hide_origin)
+    add_gameplay_clips(scene, "bomber")
     return c_plant, c_defuse
 
 

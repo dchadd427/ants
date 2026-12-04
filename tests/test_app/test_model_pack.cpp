@@ -401,9 +401,12 @@ int main(int argc, char* argv[]) {
                 ASSERT_GT(cpu.vertices.size(), 0u);
                 ASSERT_GT(cpu.pose_rows, 1u);
                 ASSERT_TRUE(cpu.find_clip("walk") != nullptr);
+                ASSERT_TRUE(cpu.find_clip("carrywalk") != nullptr);
+                ASSERT_TRUE(cpu.find_clip("carryidle") != nullptr);
+                ASSERT_TRUE(cpu.find_clip("death1") != nullptr);
                 total_clips += cpu.clips.size();
             }
-            ASSERT_EQ(total_clips, 88u);
+            ASSERT_EQ(total_clips, 127u);
         } TEST_END();
     } else {
         std::cout << "  [SKIP] local assets/models_3d not present; skipping real-pack CPU verification\n";
