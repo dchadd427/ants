@@ -136,7 +136,11 @@ CursorType HUD::evaluate_cursor(int32_t screen_x, int32_t screen_y, const sim::W
         return current_cursor_;
     }
 
-    // 2. The eight edge strips (mode 6): the scroll arrows (edge_scroll.hpp); not while a button is captured
+    // 2. The eight edge strips (mode 6): the scroll arrows (edge_scroll.hpp); not while a button is captured or hovering a floating 3D HUD panel
+    if (modern_3d_hud_ && (hud_3d_.shields_point(screen_x, screen_y) || hud_3d_.allies_open())) {
+        current_cursor_ = CursorType::Normal;
+        return current_cursor_;
+    }
     if (!is_input_captured()) {
         const EdgeScroll strip = edge_step(camera, screen_x, screen_y, 0, static_cast<int32_t>(grid.width()), static_cast<int32_t>(grid.height()));
         if (strip.dir >= 0) {
@@ -507,7 +511,7 @@ void HUD::pointer_right_click(sim::SimulationEngine& sim, ViewportCamera& camera
         int32_t wy = 0;
         const int32_t mw = static_cast<int32_t>(sim.grid().width());
         const int32_t mh = static_cast<int32_t>(sim.grid().height());
-        minimap_point_px(press_x, press_y, mw * 32, mh * 32, wx, wy, layout_.minimap_for_map(mw, mh));
+        minimap_point_px(press_x, press_y, mw * 32, mh * 32, wx, wy, minimap_rect_for_map(mw, mh));
         const sim::TileCoord tile{wx / 32, wy / 32};
         const bool special = panel == PanelMode::OneAnt && special_target(&sim, world, tile, panel);
         spawn_click_marker(wx, wy);
@@ -544,6 +548,7 @@ void HUD::pointer_right_click(sim::SimulationEngine& sim, ViewportCamera& camera
 // ------------------------------------------------------------------------------------------------
 
 bool HUD::pedestal_press(sim::SimulationEngine& sim, int32_t x, int32_t y) {
+    if (modern_3d_hud_) return false;
     if (over_map(x, y)) return false;
     const auto& world = world_of(sim);
     const PanelMode panel = panel_mode(world);

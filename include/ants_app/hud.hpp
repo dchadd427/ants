@@ -15,6 +15,7 @@
 #include "ants_app/config_store.hpp"
 #include "ants_app/countdown_card.hpp"
 #include "ants_app/health_marks.hpp"
+#include "ants_app/hud_3d.hpp"
 #include "ants_app/hud_art.hpp"
 #include "ants_app/edge_scroll.hpp"
 #include "ants_app/hud_art.hpp"
@@ -82,15 +83,30 @@ public:
     void set_layout(const ScreenLayout& layout);
     const ScreenLayout& layout() const noexcept { return layout_; }
     /// The map view and the minimap of the layout (a press there goes to the map / the minimap): in_map_rect and in_minimap_rect are the original's, these follow the layout
-    bool over_map(int32_t x, int32_t y) const noexcept { return layout_.view().contains(x, y); }
+    bool over_map(int32_t x, int32_t y) const noexcept {
+        if (!layout_.view().contains(x, y)) return false;
+        if (modern_3d_hud_ && hud_3d_.shields_point(x, y)) return false;
+        return true;
+    }
     /// The point is on the map's ground: in the view, and not on the black around a map that is smaller than the view (the camera's origin is negative there). Nothing on the black
     /// acts: no order, no selection, no marker; the pointer over it is the plain arrow.
     bool over_ground(int32_t x, int32_t y, const ViewportCamera& camera, const sim::Grid& grid) const noexcept;
     /// Where the numbers of the open window (the quick help) are moved to in this picture: layout().quick_help_offset(), (0, 0) in the original's own picture. Every pointer handler,
     /// the 50 ms poll of update() and the drawing use this one place.
     LayoutPoint open_window_offset() const noexcept { return layout_.quick_help_offset(); }
-    LayoutRect minimap_rect() const noexcept { return layout_.minimap_for_map(static_cast<int32_t>(radar_map_w_), static_cast<int32_t>(radar_map_h_)); }
+    LayoutRect minimap_rect_for_map(int32_t cols, int32_t rows) const noexcept {
+        if (modern_3d_hud_) return hud_3d_.minimap_rect_for_map(layout_, cols, rows);
+        return layout_.minimap_for_map(cols, rows);
+    }
+    LayoutRect minimap_rect() const noexcept { return minimap_rect_for_map(static_cast<int32_t>(radar_map_w_), static_cast<int32_t>(radar_map_h_)); }
     bool over_minimap(int32_t x, int32_t y) const noexcept { return minimap_rect().contains(x, y); }
+
+    /// Enables or disables the modern floating 3D HUD (2D Classic always keeps this false).
+    void set_modern_3d_hud(bool on);
+    bool modern_3d_hud() const noexcept { return modern_3d_hud_; }
+    void set_map_name(const std::string& name) { hud_3d_.set_map_name(name); }
+    const std::string& map_name() const noexcept { return hud_3d_.map_name(); }
+    const hud_3d::Hud3D& hud_3d() const noexcept { return hud_3d_; }
     /// The rectangles that the layout places (for the widescreen work and the tests); the pedestal buttons are the pedestal slots' rectangles too
     const UIButton& help_button() const noexcept { return help_button_; }
     const UIButton& options_button() const noexcept { return options_button_; }
@@ -176,6 +192,7 @@ public:
     void handle_text_input(const std::string& text);
     /// The chat box as a finger sees it (the log and the input box, 143 px wide) in the picture's pixels: what a tap on a phone opens the keyboard for (Application::web_chat_box)
     LayoutRect chat_box_rect() const noexcept {
+        if (modern_3d_hud_) return hud_3d_.layout().chat_panel;
         const LayoutRect view = layout_.chat_view();
         return LayoutRect{layout_.right(479), view.y, 143, layout_.bottom(437) - view.y};
     }
@@ -185,7 +202,7 @@ public:
     /// The input box takes text now: the player may write and no dialog is open (the same conditions as handle_text_input)
     bool chat_takes_text() const noexcept { return chat_writable() && (!is_modal_open() || countdown_takes_chat()); }
     /// Enter (FUN_010103eb with hasAlly): sends the text to the team when the local player has an ally, else to everybody, and clears the box.
-    void send_chat_message() { send_chat(is_on_team_); }
+    void send_chat_message() { send_chat(modern_3d_hud_ ? hud_3d_.chat_target_team(is_on_team_) : is_on_team_); }
     /// The [All] / [Team] buttons and Enter: sends the text of the chat box (FUN_010103eb) and clears it; nothing when it is empty or chat is off.
     void send_chat(bool to_team);
     /// A network match: called with the text and the team flag of every message the player sends (the entry is also added to the own log at once)
@@ -228,7 +245,9 @@ public:
     int32_t chat_drag_offset() const noexcept { return chat_drag_offset_; }
     /// The top of the log as it is drawn now
     int32_t chat_view_offset() const noexcept { return chat_dragging_ ? chat_drag_offset_ : chat_follow_pos_; }
-    bool in_chat_view(int32_t x, int32_t y) const noexcept { return layout_.chat_view().contains(x, y); }
+    bool in_chat_view(int32_t x, int32_t y) const noexcept {
+        return modern_3d_hud_ ? hud_3d_.layout().chat_feed.contains(x, y) : layout_.chat_view().contains(x, y);
+    }
     /// The transcript the original writes to chat.txt when the program ends: "date @ time", a blank line, then "header body" per entry
     std::string chat_transcript(const std::string& date_time) const;
 
@@ -257,6 +276,7 @@ public:
         if (!selected_ant_ids_.empty()) selected_ant_id_ = selected_ant_ids_[0];
         else selected_ant_id_ = 0;
         is_multi_select_mode_ = (selected_ant_ids_.size() > 1);
+        sync_hud_3d_layout();
     }
     int32_t get_selected_base_team_id() const noexcept { return selected_base_team_id_; }
     bool is_ant_selected(uint32_t id) const noexcept;
@@ -538,6 +558,11 @@ private:
     bool handle_countdown_mouse_up(int32_t x, int32_t y, bool left_release, bool fire_quit, bool fire_all, bool fire_team);
     void render_top_bar(IRenderer& renderer, const assets::AssetArchive& assets, const sim::WorldState& world);
     void render_radar(IRenderer& renderer, const assets::AssetArchive& assets, const sim::WorldState& world, const ViewportCamera& camera);
+    void render_radar_in_rect(IRenderer& renderer, const assets::AssetArchive& assets, const sim::WorldState& world, const ViewportCamera& camera, const LayoutRect& mini);
+    void render_modern_3d(IRenderer& renderer, const assets::AssetArchive& assets, const sim::WorldState& world, const ViewportCamera& camera);
+    void sync_hud_3d_layout() noexcept;
+    void sync_hud_3d_world(const sim::WorldState& world) noexcept;
+    void pan_camera_to_minimap(ViewportCamera& camera, uint32_t map_w, uint32_t map_h, int32_t x, int32_t y) noexcept;
     void render_news_banner(IRenderer& renderer, const assets::AssetArchive& assets, const sim::WorldState& world);
     /// One team's label and score box (Ants.exe FUN_0100dbe2 labels, FUN_01021e36 boxes; docs 5.53): the slot follows the team index (the local team has the top bar's,
     /// the others the three bottom slots in index order, absent teams leave theirs), a team that is absent or has dropped out has its box covered (scorcovr), an allied team's
@@ -596,6 +621,7 @@ private:
         std::string header;                    // "Name:" ...
         std::string body;                      // the message, at most 100 characters
         uint8_t color{5};                     // 0 .. 3 the team colors, 4 a news flash
+        uint32_t posted_ms{0};                // clock_ms() when posted (drives gentle recency fade in 3D HUD)
         int32_t top{0};                        // the top in the log: the bottom of the entry before plus one
         int32_t header_h{0};                   // the header label's height (one line)
         int32_t body_h{0};                     // the body label's height (its wrapped lines)
@@ -643,7 +669,7 @@ private:
     struct BandRect { int32_t left, top, right, bottom; };
     BandRect band_rect() const noexcept;
     /// Opening a dialog removes a displayed rubber band and releases the captures
-    void release_capture() noexcept { is_dragging_ = false; is_radar_dragging_ = false; look_dragging_ = false; swallow_release_ = false; right_capture_ = 0; end_chat_drag(); }
+    void release_capture() noexcept { is_dragging_ = false; is_radar_dragging_ = false; look_dragging_ = false; swallow_release_ = false; right_capture_ = 0; hud_3d_pointer_captured_ = false; hud_3d_.cancel_press(); end_chat_drag(); }
     /// The cursor's special-target question (FUN_01026f91) for the selected ants' common type
     bool special_target(const sim::SimulationEngine* query, const sim::WorldState& world, sim::TileCoord tile, PanelMode panel) const;
 
@@ -819,6 +845,9 @@ private:
     std::function<void(uint32_t)> on_play_sfx_{nullptr};
     std::function<void(int32_t, int32_t)> on_spawn_click_marker_{nullptr};
     mutable CursorType current_cursor_{CursorType::Normal};
+    bool modern_3d_hud_{false};
+    bool hud_3d_pointer_captured_{false};
+    hud_3d::Hud3D hud_3d_{};
 };
 
 } // namespace ants::app

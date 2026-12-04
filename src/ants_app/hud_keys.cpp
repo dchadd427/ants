@@ -18,8 +18,8 @@ bool HUD::input_tick(ViewportCamera& camera, uint32_t map_w, uint32_t map_h, int
     if (is_radar_dragging_) {
         step = minimap_scroll_step_px(mouse_x, mouse_y, camera.origin_screen_x(), camera.origin_screen_y(), zoom::map_screen(static_cast<int64_t>(map_w) * 32, camera.zoom),
                                       zoom::map_screen(static_cast<int64_t>(map_h) * 32, camera.zoom), layout_,
-                                      layout_.minimap_for_map(static_cast<int32_t>(map_w), static_cast<int32_t>(map_h)));
-    } else if (!is_input_captured()) {
+                                      minimap_rect_for_map(static_cast<int32_t>(map_w), static_cast<int32_t>(map_h)));
+    } else if (!is_input_captured() && !(modern_3d_hud_ && (hud_3d_.shields_point(mouse_x, mouse_y) || hud_3d_.allies_open()))) {
         step = edge_step(camera, mouse_x, mouse_y, rate, static_cast<int32_t>(map_w), static_cast<int32_t>(map_h));
     }
     if (step.dx == 0 && step.dy == 0) return false;
@@ -98,6 +98,10 @@ bool HUD::handle_key_down(int32_t key, sim::SimulationEngine& sim, ViewportCamer
             send_chat_message();
             return true;
         case SDLK_ESCAPE: {                                    // FUN_01028c44(0): deselect everything, no quit dialog; with nothing to deselect, a first press asks for the settings menu
+            if (modern_3d_hud_ && hud_3d_.allies_open()) {
+                hud_3d_.close_allies();
+                return true;
+            }
             const bool nothing_to_cancel = !has_selection() && !slot_latched_[0] && !slot_latched_[1];
             clear_selection();
             unlatch_pedestals();

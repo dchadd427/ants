@@ -5,7 +5,7 @@ both standard-arm ants (`worker`, `thief`, `bomber`, `swimmer`, `fire`) and Comb
 `left_arm_group`/`right_arm_group` rig, whether or not a `"root"` node already exists.
 
 Exact 1998 CHD durations (`docs/chd_table4_animations.json`):
-- BlownBack (`*gb`): worker 0.90s, combat 0.98s, thief 0.91s, bomber 1.06s, swimmer 1.15s, fire 1.10s
+- BlownBack (`*gb`): worker 0.90s, combat 0.98s, thief 0.96s, bomber 1.06s, swimmer 1.15s, fire 0.98s
 - BlownUp   (`*bu`): worker 1.15s, combat 1.165s, thief 1.15s, bomber 1.61s, swimmer 1.05s, fire 1.33s
 - Stunned   (`*sd`): worker 3.125s, combat 3.00s, thief 2.61s, bomber 3.835s, swimmer 2.88s, fire 3.00s
 - Drown     (`*dr`): worker 2.37s, combat 2.37s, thief 2.37s, bomber 2.38s, swimmer 2.37s, fire 2.37s
@@ -69,10 +69,10 @@ _FX_NODES = frozenset(("stun_stars", "drown_splash"))
 BLOWN_BACK_DURATIONS: Dict[str, float] = {
     "worker": 0.90,
     "combat": 0.98,
-    "thief": 0.91,
+    "thief": 0.96,
     "bomber": 1.06,
     "swimmer": 1.15,
-    "fire": 1.10,
+    "fire": 0.98,
 }
 
 BLOWN_UP_DURATIONS: Dict[str, float] = {
@@ -196,6 +196,7 @@ def _eyelid_channels(scene: SceneBuilder, times: Sequence[float], squints: Seque
 
 def _arm_node_pairs(scene: SceneBuilder) -> List[Tuple[str, str, float, bool]]:
     """Return `(upper_node, fore_node, side_sign, is_combat_rig)` for whichever arm rig the scene uses."""
+    is_combat = scene.name == "ant_combat" or "gear_bandolier" in scene.nodes or "left_arm_group" in scene.nodes
     if "left_arm_group" in scene.nodes:
         return [
             ("left_arm_group", "left_forearm_group", +1.0, True),
@@ -204,7 +205,7 @@ def _arm_node_pairs(scene: SceneBuilder) -> List[Tuple[str, str, float, bool]]:
     pairs: List[Tuple[str, str, float, bool]] = []
     for side_tag, s in (("left", +1.0), ("right", -1.0)):
         if f"arm_{side_tag}" in scene.nodes:
-            pairs.append((f"arm_{side_tag}", f"forearm_{side_tag}", s, False))
+            pairs.append((f"arm_{side_tag}", f"forearm_{side_tag}", s, is_combat))
     return pairs
 
 
@@ -590,7 +591,7 @@ def add_stunned(scene: SceneBuilder, ant_class: str) -> AnimationClip:
     star_rs: List[Quat] = []
     star_ss: List[Vec3] = []
 
-    is_combat = "left_arm_group" in scene.nodes
+    is_combat = scene.name == "ant_combat" or "gear_bandolier" in scene.nodes or "left_arm_group" in scene.nodes
     has_shovel = "shovel" in scene.nodes
     keep_arms_up = is_combat or has_shovel
     for k in range(n_steps + 1):

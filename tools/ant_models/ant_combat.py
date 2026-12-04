@@ -487,7 +487,7 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
         jaw_pts, jaw_rads, samples_per_seg=4, radial_segs=16, cap_rings=4,
         name="mandible_claw", material="chitin_team",
     )
-    scene.add_mirrored("head", jaw)
+    scene.add_mirrored("mandibles", jaw)
     if lod == "showcase":
         for t_idx, (tx, ty, tz, rx, ry, rz, yaw_deg) in enumerate((
             (0.062, hy - 0.124, hz + 0.172, 0.015, 0.014, 0.014, 24.0),
@@ -499,21 +499,26 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
                 .rotate_xyz(ry=yaw_deg, degrees=True)
                 .translate(tx, ty, tz)
             )
-            scene.add_mirrored("head", tooth)
+            scene.add_mirrored("mandibles", tooth)
 
-    # Asymmetric battle-ready dark antennae: left (+X) cocked forward, right (-X) swept boldly back!
+    # Asymmetric battle-ready dark antennae pivoted cleanly at their bases (`antenna_left`/`antenna_right`).
     ant_specs = (
         ("left",  (+0.114, hy + 0.142, hz + 0.060), (+0.132, hy + 0.208, hz + 0.072), (+0.156, hy + 0.262, hz + 0.088), (+0.184, hy + 0.280, hz + 0.146), (+0.196, hy + 0.242, hz + 0.192), -0.30),
         ("right", (-0.114, hy + 0.142, hz + 0.052), (-0.138, hy + 0.214, hz + 0.036), (-0.172, hy + 0.278, hz + 0.020), (-0.212, hy + 0.300, hz + 0.056), (-0.226, hy + 0.276, hz + 0.104), +0.34),
     )
     for tag, base, mid_a, elbow, club1, club2, rz_s in ant_specs:
+        ant_node = f"antenna_{tag}"
+        ant_parts: List[MeshPart] = []
         if lod == "lod1":
-            scene.add("antennae", swept_tube([base, elbow, club2], [0.026, 0.025, 0.048], radial_segs=12, smooth_subdiv=0, cap_rings=1, name=f"antenna_club_{tag}", material="chitin_dark"))
+            ant_parts.append(swept_tube([base, elbow, club2], [0.026, 0.025, 0.048], radial_segs=12, smooth_subdiv=0, cap_rings=1, name=f"antenna_club_{tag}", material="chitin_dark"))
         else:
-            scene.add("antennae", swept_tube([base, mid_a, elbow], [0.026, 0.022, 0.025], radial_segs=12, smooth_subdiv=2, cap_rings=2, name=f"antenna_scape_{tag}", material="chitin_dark"))
-            scene.add("antennae", curved_tube([elbow, club1, club2], [0.024, 0.043, 0.052], samples_per_seg=5, radial_segs=14, cap_rings=5, name=f"antenna_club_{tag}", material="chitin_dark"))
+            ant_parts.append(swept_tube([base, mid_a, elbow], [0.026, 0.022, 0.025], radial_segs=12, smooth_subdiv=2, cap_rings=2, name=f"antenna_scape_{tag}", material="chitin_dark"))
+            ant_parts.append(curved_tube([elbow, club1, club2], [0.024, 0.043, 0.052], samples_per_seg=5, radial_segs=14, cap_rings=5, name=f"antenna_club_{tag}", material="chitin_dark"))
             if lod == "showcase":
-                scene.add("antennae", ellipsoid(0.039, 0.021, 0.039, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="chitin_dark").rotate_xyz(rx=0.20, rz=rz_s).translate(*base))
+                ant_parts.append(ellipsoid(0.039, 0.021, 0.039, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="chitin_dark").rotate_xyz(rx=0.20, rz=rz_s).translate(*base))
+        bx_a, by_a, bz_a = base
+        scene.add(ant_node, [p.translate(-bx_a, -by_a, -bz_a) for p in ant_parts])
+        scene.set_node_transform(ant_node, translation=base)
 
 
 def _build_head(scene: SceneBuilder, blink: float) -> None:
@@ -549,17 +554,17 @@ def _build_arms(scene: SceneBuilder) -> Tuple[np.ndarray, np.ndarray, np.ndarray
     u_r_pts = [sh_r, mid_r, el_r] if lod == "lod1" else [sh_r, 0.52 * sh_r + 0.48 * mid_r, mid_r, el_r]
     f_r_pts = [el_r, wr_r, fi_r] if lod == "lod1" else [el_r, 0.45 * el_r + 0.55 * wr_r, wr_r, fi_r]
 
-    scene.add("left_upper_arm", curved_tube(u_l_pts, u_l_rads, samples_per_seg=5, radial_segs=18, cap_rings=4, name="gorilla_upper_left", material="chitin_team"))
-    scene.add("left_forearm", curved_tube(f_l_pts, f_l_rads, samples_per_seg=5, radial_segs=16, cap_rings=4, name="gorilla_forearm_left", material="chitin_team"))
-    scene.add("right_upper_arm", curved_tube(u_r_pts, u_l_rads, samples_per_seg=5, radial_segs=18, cap_rings=4, name="gorilla_upper_right", material="chitin_team"))
-    scene.add("right_forearm", curved_tube(f_r_pts, f_l_rads, samples_per_seg=5, radial_segs=16, cap_rings=4, name="gorilla_forearm_right", material="chitin_team"))
+    u_l_parts: List[MeshPart] = [curved_tube(u_l_pts, u_l_rads, samples_per_seg=5, radial_segs=18, cap_rings=4, name="gorilla_upper_left", material="chitin_team")]
+    f_l_parts: List[MeshPart] = [curved_tube(f_l_pts, f_l_rads, samples_per_seg=5, radial_segs=16, cap_rings=4, name="gorilla_forearm_left", material="chitin_team")]
+    u_r_parts: List[MeshPart] = [curved_tube(u_r_pts, u_l_rads, samples_per_seg=5, radial_segs=18, cap_rings=4, name="gorilla_upper_right", material="chitin_team")]
+    f_r_parts: List[MeshPart] = [curved_tube(f_r_pts, f_l_rads, samples_per_seg=5, radial_segs=16, cap_rings=4, name="gorilla_forearm_right", material="chitin_team")]
     if lod != "lod1":
-        scene.add("left_upper_arm", sphere(0.090, u_segs=14, v_segs=10, name="elbow_joint_left", material="chitin_team").translate(el))
-        scene.add("right_upper_arm", sphere(0.090, u_segs=14, v_segs=10, name="elbow_joint_right", material="chitin_team").translate(el_r))
+        u_l_parts.append(sphere(0.090, u_segs=14, v_segs=10, name="elbow_joint_left", material="chitin_team").translate(el))
+        u_r_parts.append(sphere(0.090, u_segs=14, v_segs=10, name="elbow_joint_right", material="chitin_team").translate(el_r))
 
-    def _add_arm_pair(part: MeshPart, *, right_node: str) -> None:
-        scene.add(right_node.replace("right_", "left_"), part)
-        scene.add(right_node, part.mirror_x(f"{part.name}_right"))
+    def _add_forearm_pair(part: MeshPart) -> None:
+        f_l_parts.append(part)
+        f_r_parts.append(part.mirror_x(f"{part.name}_right"))
 
     deltoid_l = (
         superellipsoid(0.122, 0.112, 0.122, e1=0.84, e2=0.86, u_segs=18, v_segs=12, name="deltoid_cap", material="chitin_team")
@@ -568,33 +573,30 @@ def _build_arms(scene: SceneBuilder) -> Tuple[np.ndarray, np.ndarray, np.ndarray
     )
     deltoid_r = deltoid_l.mirror_x("deltoid_cap_right")
     if lod != "lod1":
-        scene.add("left_upper_arm", deltoid_l)
-        scene.add("right_upper_arm", deltoid_r)
+        u_l_parts.append(deltoid_l)
+        u_r_parts.append(deltoid_r)
         forearm_muscle = (
             superellipsoid(0.076, 0.074, 0.104, e1=0.82, e2=0.86, u_segs=16, v_segs=12, name="forearm_muscle", material="chitin_team")
             .rotate_xyz(rx=0.62, ry=-0.42, rz=0.16)
             .translate(0.482, 0.312, 0.156)
         )
-        _add_arm_pair(forearm_muscle, right_node="right_forearm")
+        _add_forearm_pair(forearm_muscle)
 
-    _add_arm_pair(
+    _add_forearm_pair(
         superellipsoid(0.085, 0.081, 0.094, e1=0.56, e2=0.62, u_segs=20, v_segs=14, name="fist_block", material="chitin_team")
         .rotate_xyz(rx=0.20, ry=-0.44, rz=0.14)
         .translate(fi + np.array([-0.004, -0.006, 0.022])),
-        right_node="right_forearm",
     )
     if lod == "showcase":
-        _add_arm_pair(
+        _add_forearm_pair(
             superellipsoid(0.058, 0.064, 0.056, e1=0.58, e2=0.64, u_segs=16, v_segs=12, name="fist_knuckle_fold", material="chitin_team")
             .rotate_xyz(rx=0.22, ry=-0.58, rz=0.12)
             .translate(fi + np.array([-0.036, -0.015, 0.048])),
-            right_node="right_forearm",
         )
-        _add_arm_pair(
+        _add_forearm_pair(
             superellipsoid(0.044, 0.035, 0.052, e1=0.64, e2=0.70, u_segs=14, v_segs=10, name="fist_thumb_tuck", material="chitin_team")
             .rotate_xyz(rx=0.14, ry=-0.72, rz=0.26)
             .translate(fi + np.array([-0.039, 0.030, 0.038])),
-            right_node="right_forearm",
         )
 
     # Sample right (-X) mid-to-lower bicep (`idx = 13`) cleanly below the smooth deltoid cap
@@ -603,9 +605,21 @@ def _build_arms(scene: SceneBuilder) -> Tuple[np.ndarray, np.ndarray, np.ndarray
     idx = 13
     p_l = sampled[idx]
     t_l = _normalize(sampled[idx + 1] - sampled[idx - 1])
-    right_arm_verts = np.vstack([p.positions for p in scene.get_node("right_upper_arm") + scene.get_node("right_forearm")]).astype(np.float64)
-    upper_arm_verts = np.vstack([p.positions for p in scene.get_node("left_upper_arm") + scene.get_node("right_upper_arm")]).astype(np.float64)
+    right_arm_verts = np.vstack([p.positions for p in u_r_parts + f_r_parts]).astype(np.float64)
+    upper_arm_verts = np.vstack([p.positions for p in u_l_parts + u_r_parts]).astype(np.float64)
     shoulder_cap_verts = np.vstack([deltoid_l.positions, deltoid_r.positions, upper_arm_verts[upper_arm_verts[:, 1] > 0.56]])
+
+    # Standardize arm nodes with `base_ant.py`: `arm_{left,right}` at shoulders, `forearm_{left,right}` at elbows.
+    for node_n, piv, parts_list in (
+        ("arm_left", sh, u_l_parts),
+        ("forearm_left", el, f_l_parts),
+        ("arm_right", sh_r, u_r_parts),
+        ("forearm_right", el_r, f_r_parts),
+    ):
+        px, py, pz = float(piv[0]), float(piv[1]), float(piv[2])
+        scene.add(node_n, [p.translate(-px, -py, -pz) for p in parts_list])
+        scene.set_node_transform(node_n, translation=(px, py, pz))
+
     return np.array([-p_l[0], p_l[1], p_l[2]]), _normalize(np.array([-t_l[0], t_l[1], t_l[2]])), right_arm_verts, shoulder_cap_verts
 
 
@@ -1070,10 +1084,10 @@ def _add_combat_idle_animation(scene: SceneBuilder) -> None:
         AnimationChannel("upper_body", "translation", list(times), [(bx, by + r[1], bz) for r in rows]),
         AnimationChannel("upper_body", "rotation", list(times), [quat_mul(ub_r0, quat_from_euler_xyz(rx=r[2])) for r in rows]),
         AnimationChannel("head_group", "rotation", list(times), [quat_mul(hd_r0, r[3]) for r in rows]),
-        AnimationChannel("left_arm_group", "rotation", list(times), [r[4] for r in rows]),
-        AnimationChannel("left_forearm_group", "rotation", list(times), [r[5] for r in rows]),
-        AnimationChannel("right_arm_group", "rotation", list(times), [r[6] for r in rows]),
-        AnimationChannel("right_forearm_group", "rotation", list(times), [r[7] for r in rows]),
+        AnimationChannel("arm_left", "rotation", list(times), [r[4] for r in rows]),
+        AnimationChannel("forearm_left", "rotation", list(times), [r[5] for r in rows]),
+        AnimationChannel("arm_right", "rotation", list(times), [r[6] for r in rows]),
+        AnimationChannel("forearm_right", "rotation", list(times), [r[7] for r in rows]),
         AnimationChannel("gaster_group", "rotation", list(times), [quat_from_euler_xyz(rx=r[8]) for r in rows]),
     ], replace=True)
 
@@ -1145,10 +1159,10 @@ def _add_combat_attack_animation(scene: SceneBuilder) -> None:
         AnimationChannel("upper_body", "translation", list(times), [(bx, by + r[1], bz + r[2]) for r in rows]),
         AnimationChannel("upper_body", "rotation", list(times), _align_quats([quat_mul(ub_r0, quat_from_euler_xyz(rx=r[3], ry=r[4])) for r in rows])),
         AnimationChannel("head_group", "rotation", list(times), _align_quats([quat_mul(hd_r0, r[5]) for r in rows])),
-        AnimationChannel("left_arm_group", "rotation", list(times), _align_quats([r[6] for r in rows])),
-        AnimationChannel("left_forearm_group", "rotation", list(times), _align_quats([r[7] for r in rows])),
-        AnimationChannel("right_arm_group", "rotation", list(times), _align_quats([r[8] for r in rows])),
-        AnimationChannel("right_forearm_group", "rotation", list(times), _align_quats([r[9] for r in rows])),
+        AnimationChannel("arm_left", "rotation", list(times), _align_quats([r[6] for r in rows])),
+        AnimationChannel("forearm_left", "rotation", list(times), _align_quats([r[7] for r in rows])),
+        AnimationChannel("arm_right", "rotation", list(times), _align_quats([r[8] for r in rows])),
+        AnimationChannel("forearm_right", "rotation", list(times), _align_quats([r[9] for r in rows])),
         AnimationChannel("gaster_group", "rotation", list(times), _align_quats([quat_from_euler_xyz(rx=r[10]) for r in rows])),
     ], replace=True)
 
@@ -1166,12 +1180,8 @@ def build_combat(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuild
     _build_bandoliers(scene, np.vstack([torso_verts, shoulder_cap_verts]))
     _build_right_bicep_cloth(scene, cloth_ctr, cloth_tan, right_arm_verts)
 
-    # Assemble clean hierarchical rig keeping `legs` rooted solidly on Y = 0.0!
-    sh_l = ARM_PTS_LEFT[0]
-    el_l = ARM_PTS_LEFT[2]
-    sh_r = (-ARM_PTS_LEFT[0][0], ARM_PTS_LEFT[0][1], ARM_PTS_LEFT[0][2])
-    el_r = (-ARM_PTS_LEFT[2][0], ARM_PTS_LEFT[2][1], ARM_PTS_LEFT[2][2])
-
+    # Assemble clean hierarchical rig matching `base_ant.py` while keeping `legs` rooted on Y = 0.0!
+    neck_pivot = (0.0, 0.812, 0.116)
     scene.set_node_transform("upper_body", translation=(0.0, 0.460, -0.025))
     scene.attach_world_node("body", "upper_body")
     scene.attach_world_node("gear_bandolier", "upper_body")
@@ -1180,27 +1190,22 @@ def build_combat(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuild
     scene.attach_world_node("gaster_group", "upper_body")
     scene.attach_world_node("gaster", "gaster_group")
 
-    scene.set_node_transform("head_group", translation=(0.0, 0.812, 0.116))
+    scene.set_node_transform("head_group", translation=neck_pivot)
     scene.attach_world_node("head_group", "upper_body")
-    for hc_name in ("head", "eyes", "eyelid_left", "eyelid_right", "antennae"):
+    for hc_name in ("head", "mandibles", "eyes", "eyelid_left", "eyelid_right"):
         scene.attach_world_node(hc_name, "head_group")
+    scene.set_node_transform("antennae", translation=neck_pivot)
+    scene.attach_world_node("antennae", "head_group")
+    scene.attach_world_node("antenna_left", "antennae")
+    scene.attach_world_node("antenna_right", "antennae")
 
-    scene.set_node_transform("left_arm_group", translation=sh_l)
-    scene.attach_world_node("left_arm_group", "upper_body")
-    scene.attach_world_node("left_upper_arm", "left_arm_group")
-
-    scene.set_node_transform("left_forearm_group", translation=el_l)
-    scene.attach_world_node("left_forearm_group", "left_arm_group")
-    scene.attach_world_node("left_forearm", "left_forearm_group")
-
-    scene.set_node_transform("right_arm_group", translation=sh_r)
-    scene.attach_world_node("right_arm_group", "upper_body")
-    scene.attach_world_node("right_upper_arm", "right_arm_group")
-    scene.attach_world_node("gear_bow", "right_arm_group")
-
-    scene.set_node_transform("right_forearm_group", translation=el_r)
-    scene.attach_world_node("right_forearm_group", "right_arm_group")
-    scene.attach_world_node("right_forearm", "right_forearm_group")
+    scene.set_node_transform("arms", translation=(0.0, 0.0, 0.0))
+    scene.attach_world_node("arms", "upper_body")
+    scene.attach_world_node("arm_left", "arms")
+    scene.attach_world_node("forearm_left", "arm_left")
+    scene.attach_world_node("arm_right", "arms")
+    scene.attach_world_node("gear_bow", "arm_right")
+    scene.attach_world_node("forearm_right", "arm_right")
 
     # Subtle tough-guy Rambo swagger attitude + 16 deg chin-up glare from lowered linebacker stance!
     ub_xf = scene.get_node_transform("upper_body")

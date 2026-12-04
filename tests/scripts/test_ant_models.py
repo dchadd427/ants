@@ -1189,41 +1189,53 @@ class SoftwarePreviewRenderer(unittest.TestCase):
 
 
 class All1998ClipsAndViewerTests(unittest.TestCase):
-    """Regression coverage for all 88 1998 glTF clips, hidden FX props, CI stdlib guards, and viewer JS."""
+    """Regression coverage for all 127 1998/gameplay glTF clips, hidden FX props, CI stdlib guards, and viewer JS."""
+
+    _SHARED_GAMEPLAY_CLIPS = {
+        "CarryWalk": 0.60, "CarryIdle": 1.20,
+        "Death1": 0.92, "Death2": 1.00, "Death3": 0.98, "Death4": 0.60,
+    }
 
     _EXPECTED_CLIPS = {
         "worker": {
             "Blink": 3.00, "Idle": 1.65, "Attack": 0.42, "Hit": 0.80,
             "Walk": 0.60, "Harvest": 0.42, "CantGo": 0.36, "Enter": 1.00, "Hatch": 0.52,
             "BlownBack": 0.90, "BlownUp": 1.15, "Stunned": 3.125, "Drown": 2.37,
+            **_SHARED_GAMEPLAY_CLIPS,
         },
         "combat": {
             "Blink": 3.00, "Idle": 7.82, "Attack": 0.54, "Hit": 0.88,
             "Walk": 0.60, "Harvest": 0.36, "CantGo": 0.62, "Enter": 1.20, "Hatch": 0.64,
             "BlownBack": 0.98, "BlownUp": 1.165, "Stunned": 3.00, "Drown": 2.37,
+            **_SHARED_GAMEPLAY_CLIPS,
         },
         "thief": {
             "Blink": 3.00, "IdleLookout": 2.52, "Idle": 2.52, "Attack": 0.72, "Hit": 0.95,
             "Walk": 0.60, "Harvest": 0.34, "CantGo": 0.89, "Enter": 1.00, "Hatch": 0.52,
-            "BlownBack": 0.91, "BlownUp": 1.15, "Stunned": 2.61, "Drown": 2.37, "Steal": 3.51,
+            "BlownBack": 0.96, "BlownUp": 1.15, "Stunned": 2.61, "Drown": 2.37, "Steal": 3.51,
+            **_SHARED_GAMEPLAY_CLIPS,
         },
         "bomber": {
-            "Blink": 3.00, "Idle": 1.70, "Attack": 0.36, "Hit": 1.00,
+            "Blink": 3.00, "Idle": 0.80, "Attack": 0.36, "Hit": 1.00,
             "Walk": 0.60, "Harvest": 0.44, "CantGo": 1.38, "Enter": 1.24, "Hatch": 0.64,
             "BlownBack": 1.06, "BlownUp": 1.61, "Stunned": 3.835, "Drown": 2.38,
             "PlantBomb": 1.36, "DefuseBomb": 1.10,
+            **_SHARED_GAMEPLAY_CLIPS,
         },
         "swimmer": {
-            "Blink": 3.00, "Idle": 1.80, "Attack": 0.76, "Hit": 1.05,
+            "Blink": 3.00, "Idle": 0.90, "Attack": 0.76, "Hit": 1.05,
             "Walk": 0.60, "Harvest": 0.32, "CantGo": 0.96, "Enter": 0.90, "Hatch": 0.48,
             "BlownBack": 1.15, "BlownUp": 1.05, "Stunned": 2.88,
             "Swim": 0.48, "Dive": 1.04, "Surface": 0.42, "Shovel": 0.48, "ShovelWater": 0.50,
+            "IdleWater": 4.365, "BridgeDemolishLand": 0.48, "BridgeDemolishWater": 0.50,
+            **_SHARED_GAMEPLAY_CLIPS,
         },
         "fire": {
             "Blink": 3.00, "Idle": 0.60, "Attack": 0.36, "Hit": 1.00,
             "Walk": 0.60, "Harvest": 0.40, "CantGo": 0.66, "Enter": 0.50, "Hatch": 0.30,
-            "BlownBack": 1.10, "BlownUp": 1.33, "Stunned": 3.00, "Drown": 2.37,
+            "BlownBack": 0.98, "BlownUp": 1.33, "Stunned": 3.00, "Drown": 2.37,
             "StartFire": 1.76, "Extinguish": 1.20,
+            **_SHARED_GAMEPLAY_CLIPS,
         },
     }
 
@@ -1295,7 +1307,7 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
                     delta=0.02,
                     msg=f"{cls_name}.{clip_name} duration {clip_dur:.4f}s != CHD {exp_dur:.4f}s",
                 )
-        self.assertEqual(total_clips, 88)
+        self.assertEqual(total_clips, 127)
 
     @unittest.skipUnless(HAS_NUMPY, "numpy is needed")
     def test_hidden_fx_props_stay_hidden_at_rest_and_ground_min_y_preserved(self):
@@ -1326,6 +1338,7 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
             "tools.ant_models.ability_clips_special",
             "tools.ant_models.ability_clips_swimmer",
             "tools.ant_models.ability_clips_fire",
+            "tools.ant_models.gameplay_clips",
             "tools.ant_models.hit_clips",
             "tools.ant_models.hit_clips_special",
             "tools.ant_models.thief_attack",
@@ -1845,8 +1858,8 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
         self.assertGreater(len(reg), 0)
 
     @unittest.skipUnless(HAS_NUMPY, "numpy is needed")
-    def test_ant_lod0_and_lod1_budgets_grounding_and_88_clips(self):
-        """All 6 ant classes meet LOD0 <= 3,000 tris & LOD1 <= 950 tris with grounding, team_slot, and 88 clips."""
+    def test_ant_lod0_and_lod1_budgets_grounding_and_127_clips(self):
+        """All 6 ant classes meet LOD0 <= 3,000 tris & LOD1 <= 950 tris with grounding, team_slot, and 127 clips."""
         import json
         import struct
         from tools.ant_models.build_all import ANT_CLASSES, build_scene_for
@@ -1872,7 +1885,7 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
                 self.assertLessEqual(tris, hi_tris, f"{cls_name} {lod} exceeds budget: {tris} > {hi_tris} tris")
                 self.assertLessEqual(abs(info["bbox_min"][1]), 0.01, f"{cls_name} {lod} not grounded: {info['bbox_min']}")
 
-                # Preserve exact showcase animation clip names & count (88 total across all 6 classes).
+                # Preserve exact showcase animation clip names & count (127 total across all 6 classes).
                 exp_clips = [a.name for a in showcase_scenes[cls_name].animations]
                 self.assertEqual(info["animations"], exp_clips, f"{cls_name} {lod} clip mismatch")
                 total_clips += len(info["animations"])
@@ -1885,7 +1898,7 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
                 for mat in doc.get("materials", []):
                     self.assertIn("extras", mat, f"{cls_name} {lod} material {mat.get('name')} missing extras")
                     self.assertIn(mat["extras"].get("team_slot"), (0, 1, 2))
-            self.assertEqual(total_clips, 88, f"Expected 88 total clips at {lod}, got {total_clips}")
+            self.assertEqual(total_clips, 127, f"Expected 127 total clips at {lod}, got {total_clips}")
         self.assertGreater(len(reg), 0)
 
     @unittest.skipUnless(HAS_NUMPY and HAS_PIL, "numpy and Pillow are needed")
@@ -1928,7 +1941,7 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
             self.assertEqual(m1["pack_version"], 1)
             self.assertAlmostEqual(m1["kLift"], 0.7535541, places=7)
             self.assertEqual(m1["item_count"], 221)
-            self.assertEqual(m1["total_ant_clips"], 88)
+            self.assertEqual(m1["total_ant_clips"], 127)
             self.assertEqual(m1, m2)
 
             ants_entries = bgp.read_pack(d1 / "ants_3d.pack")
@@ -2016,6 +2029,69 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
         self.assertGreater(resolved_count, 100000)
         self.assertTrue({"bridge2", "bridge3", "bridge4"}.issubset(bridges_seen), f"Expected bridges in maps, saw {bridges_seen}")
         self.assertEqual(unresolved, set(), f"Unresolved standard map items across 540 maps: {sorted(unresolved)}")
+
+    @unittest.skipUnless(HAS_NUMPY, "numpy is needed")
+    def test_polish_chd_durations_hit_arcs_combat_rig_socket_and_team_readability(self):
+        """Verify Part B model/clip polish: 4 CHD fixes, unified Hit arcs, Combat rig, socket, readability."""
+        from tools.ant_models import materials
+        from tools.ant_models.hit_clips_special import _eval_min_y_at, _visible_mesh_samples
+
+        scenes = self._build_all_six()
+        # 1. Exact 4 CHD duration fixes.
+        def _dur(cls_name, clip_name):
+            clip = next(c for c in scenes[cls_name].animations if c.name == clip_name)
+            return max(float(ch.times[-1]) for ch in clip.channels)
+
+        self.assertAlmostEqual(_dur("thief", "BlownBack"), 0.96, delta=0.005)
+        self.assertAlmostEqual(_dur("fire", "BlownBack"), 0.98, delta=0.005)
+        self.assertAlmostEqual(_dur("bomber", "Idle"), 0.80, delta=0.005)
+        self.assertAlmostEqual(_dur("swimmer", "Idle"), 0.90, delta=0.005)
+
+        # 2. Unified Hit knockback arcs across all 6 classes (root Y-hop + Z-recoil + floor-safe min_y >= 0).
+        for cls_name in ("worker", "combat", "fire", "thief", "bomber", "swimmer"):
+            sc = scenes[cls_name]
+            hit = next(c for c in sc.animations if c.name == "Hit")
+            rt = next((ch for ch in hit.channels if ch.target_node == "root" and ch.path == "translation"), None)
+            rr = next((ch for ch in hit.channels if ch.target_node == "root" and ch.path == "rotation"), None)
+            self.assertIsNotNone(rt, f"{cls_name}.Hit missing root translation")
+            self.assertIsNotNone(rr, f"{cls_name}.Hit missing root rotation")
+            self.assertGreater(max(v[1] for v in rt.values), 0.05, f"{cls_name}.Hit lacks Y-hop arc")
+            ch_by = {}
+            for ch in hit.channels:
+                ch_by.setdefault(ch.target_node, {})[ch.path] = ch
+            samples = _visible_mesh_samples(sc)
+            for t_val in rt.times:
+                self.assertGreaterEqual(_eval_min_y_at(sc, ch_by, samples, t_val), -0.003, f"{cls_name}.Hit floor dip at t={t_val}")
+
+        # 3. Combat standardized rig matches base_ant.py (`arms`, `arm_*`, `forearm_*`, `antenna_*`, `mandibles`).
+        combat = scenes["combat"]
+        for req_node in ("arms", "arm_left", "forearm_left", "arm_right", "forearm_right", "antennae", "antenna_left", "antenna_right", "mandibles"):
+            self.assertIn(req_node, combat.nodes, f"combat missing standardized node {req_node}")
+        for old_node in ("left_arm_group", "left_forearm_group", "right_arm_group", "right_forearm_group"):
+            self.assertNotIn(old_node, combat.nodes, f"combat still has legacy node {old_node}")
+        self.assertEqual(combat.get_node_parent("mandibles"), "head_group")
+        self.assertEqual(combat.get_node_parent("antenna_left"), "antennae")
+        self.assertEqual(combat.get_node_parent("forearm_left"), "arm_left")
+
+        # 4. Lunchbox hand attachment socket on all 6 classes (empty transform node under forearm_left).
+        for cls_name, sc in scenes.items():
+            self.assertIn("lunchbox_socket", sc.nodes, f"{cls_name} missing lunchbox_socket")
+            self.assertEqual(sc.nodes["lunchbox_socket"], [], f"{cls_name} lunchbox_socket must have 0 triangles")
+            self.assertEqual(sc.get_node_parent("lunchbox_socket"), "forearm_left")
+            self.assertIsNotNone(sc.get_node_transform("lunchbox_socket"))
+
+        # 5. Gameplay-zoom team readability: black vs blue contrast + matte-satin chitin + Bomber/Fire/Swimmer team arms.
+        c_blue = materials.TEAM_COLORS["blue"]["chitin_team"][:3]
+        c_black = materials.TEAM_COLORS["black"]["chitin_team"][:3]
+        dist_bb = math.sqrt(sum((a - b) ** 2 for a, b in zip(c_blue, c_black)))
+        self.assertGreaterEqual(dist_bb, 0.50, f"blue vs black contrast too weak: {dist_bb:.3f}")
+        self.assertLess(max(c_black) - min(c_black), 0.05, "black chitin must stay neutral charcoal (no blue cast)")
+        chitin = materials.get_material("chitin_team")
+        self.assertEqual(chitin.metallic, 0.0)
+        self.assertTrue(0.55 <= chitin.roughness <= 0.70, f"expected organic matte-satin roughness, got {chitin.roughness}")
+        for cls_name in ("bomber", "fire", "swimmer"):
+            arm_mats = {p.material for p in scenes[cls_name].nodes["arm_left"]}
+            self.assertIn("chitin_team", arm_mats, f"{cls_name} arm_left should use chitin_team for top-down readability")
 
 
 if __name__ == "__main__":

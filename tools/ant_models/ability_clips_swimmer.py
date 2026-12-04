@@ -29,6 +29,7 @@ if np is not None:
     try:
         from .ability_clips_special import ensure_ability_root, quat_track, rest_r, rest_t
         from .base_ant import sync_leg_flex_to_clip
+        from .gameplay_clips import add_gameplay_clips
         from .mesh_core import (
             AnimationChannel,
             AnimationClip,
@@ -45,6 +46,7 @@ if np is not None:
     except ImportError:
         from ability_clips_special import ensure_ability_root, quat_track, rest_r, rest_t  # type: ignore
         from base_ant import sync_leg_flex_to_clip  # type: ignore
+        from gameplay_clips import add_gameplay_clips  # type: ignore
         from mesh_core import (  # type: ignore
             AnimationChannel,
             AnimationClip,
@@ -751,6 +753,7 @@ def add_swimmer_abilities(scene: SceneBuilder) -> Tuple[AnimationClip, ...]:
         hide_origin=hide_origin,
         deep_scoop=True,
     )
+    add_gameplay_clips(scene, "swimmer")
     return (c_swim, c_dive, c_surface, c_shovel, c_shovel_w)
 
 

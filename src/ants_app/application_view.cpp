@@ -10,6 +10,7 @@
 
 #include "ants_app/application.hpp"
 #include "ants_app/edge_scroll.hpp"
+#include "ants_app/hud_3d.hpp"
 #include "ants_app/page_layout.hpp"
 
 namespace ants::app {
@@ -33,6 +34,16 @@ void Application::choose_zoom() {
 // --zoom) among those that this map offers in this view (1 when the setting is not a zoom). The level that was chosen stays remembered for the next match.
 void Application::apply_match_zoom() {
     if (!renderer_) return;
+    const bool want_3d_hud = renderer_->is_view_3d_active() && !hud_3d::classic_hud_env_override();
+    if (want_3d_hud != hud_.modern_3d_hud() || layout_.full_bleed != want_3d_hud) {
+        layout_ = want_3d_hud
+            ? ScreenLayout::full_bleed_size(layout_.width, layout_.height)
+            : ScreenLayout::with_size(layout_.width, layout_.height);
+        renderer_->set_layout(layout_);
+        hud_.set_modern_3d_hud(want_3d_hud);
+        hud_.set_layout(layout_);
+    }
+    hud_.set_map_name(!config_.default_map_path.empty() ? config_.default_map_path : current_level_.description);
     renderer_->camera().zoom = zoom::level_for_match(zoom_wanted_, zoom_fit(), zoom_limits());
 }
 
@@ -227,9 +238,13 @@ bool Application::set_aspect(Aspect aspect) {
     const double middle_y = static_cast<double>(camera.y) + zoom::visible_exact(camera.viewport_h, camera.zoom) / 2.0;
     aspect_ = aspect;
     renderer_->set_canvas_size(canvas_width_of(aspect_), canvas_height_of(aspect_));       // (this forgets the picture: the picture that the application remembers is set again, update_picture compares with it)
-    layout_ = ScreenLayout::with_size(canvas_width_of(aspect_), canvas_height_of(aspect_));
+    const bool want_3d_hud = renderer_->is_view_3d_active() && !hud_3d::classic_hud_env_override();
+    layout_ = want_3d_hud
+        ? ScreenLayout::full_bleed_size(canvas_width_of(aspect_), canvas_height_of(aspect_))
+        : ScreenLayout::with_size(canvas_width_of(aspect_), canvas_height_of(aspect_));
     renderer_->set_picture(picture_);
     renderer_->set_layout(layout_);
+    hud_.set_modern_3d_hud(want_3d_hud);
     hud_.set_layout(layout_);
     update_picture();
     if (state_ == AppState::Playing) {

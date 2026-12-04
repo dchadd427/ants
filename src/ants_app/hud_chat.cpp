@@ -95,6 +95,7 @@ void HUD::push_chat_entry(std::string header, const std::string& message, uint8_
     entry.header = std::move(header);
     entry.body = message.substr(0, kChatBodyMaxChars);
     entry.color = color;
+    entry.posted_ms = clock_ms();
     layout_chat_entry(entry, chat_content_end_);
     append_chat_display_lines(entry);
     const int32_t bottom = entry.bottom();

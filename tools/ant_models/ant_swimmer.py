@@ -875,8 +875,8 @@ def _build_clubbed_antennae(
 
 
 def _add_swimmer_idle(scene: SceneBuilder) -> AnimationClip:
-    """Attach Swimmer's calm, relaxed 1.80s aquatic breathing sway + gentle shovel rock Idle clip."""
-    dur = 1.80
+    """Attach Swimmer's authentic 0.90s (`asst301` 900 ms) aquatic breathing sway + shovel rock Idle clip."""
+    dur = 0.90
     n_steps = 16
     times = [round(dur * k / n_steps, 5) for k in range(n_steps + 1)]
 
@@ -1182,7 +1182,7 @@ def _add_swimmer_attack(scene: SceneBuilder, water_origin: Tuple[float, float, f
 
 
 def build_swimmer(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuilder:
-    """Build the sculpted 3D Swimmer Ant SceneBuilder with Blink, 1.80s Idle, and 0.76s Water-Cannon Attack."""
+    """Build the sculpted 3D Swimmer Ant SceneBuilder with Blink, 0.90s Idle, and 0.76s Water-Cannon Attack."""
     if lod is not None:
         with lod_profile(lod):
             return build_swimmer(blink=blink)

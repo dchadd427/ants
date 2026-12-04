@@ -667,8 +667,8 @@ def _build_dynamite_pack(
 
 
 def _add_bomber_idle(scene: SceneBuilder) -> AnimationClip:
-    """Attach Bomber's calm, composed 1.70s breathing + gentle alert glance Idle clip."""
-    dur = 1.70
+    """Attach Bomber's authentic 0.80s (`abst301` 800 ms) breathing + alert glance Idle clip."""
+    dur = 0.80
     n_steps = 16
     times = [round(dur * k / n_steps, 5) for k in range(n_steps + 1)]
 
@@ -1260,7 +1260,7 @@ def _rebuild_bomber_legs(scene: SceneBuilder, crouch: float) -> None:
 
 
 def build_bomber(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuilder:
-    """Build the sculpted 3D Bomber Ant SceneBuilder with upright 1998 stance, goggles, Blink, and 1.70s Idle."""
+    """Build the sculpted 3D Bomber Ant SceneBuilder with upright 1998 stance, goggles, Blink, and 0.80s Idle."""
     if lod is not None:
         with lod_profile(lod):
             return build_bomber(blink=blink)
