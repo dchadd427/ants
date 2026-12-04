@@ -173,6 +173,7 @@ def register_item_materials() -> None:
         MaterialSpec("item_soil_grey", (0.68, 0.65, 0.58, 1.0), 0.00, 0.92, texture_family="soil", normal_scale=0.78),
         MaterialSpec("item_soil_pink", (0.82, 0.64, 0.58, 1.0), 0.00, 0.90, texture_family="soil", normal_scale=0.76),
         MaterialSpec("item_soil_hole", (0.08, 0.06, 0.05, 1.0), 0.00, 0.96, texture_family="soil", normal_scale=0.44),
+        MaterialSpec("item_bridge_mud", (0.31, 0.28, 0.26, 1.0), 0.00, 0.54, texture_family="soil", normal_scale=0.68),
         MaterialSpec("item_twig_bark", (0.98, 0.94, 0.90, 1.0), 0.00, 0.92, texture_family="bark_wood", normal_scale=0.88),
         MaterialSpec("item_twig_peeled", (1.00, 0.92, 0.80, 1.0), 0.00, 0.88, texture_family="bark_wood", normal_scale=0.80),
         MaterialSpec("item_wood_heart", (0.88, 0.76, 0.56, 1.0), 0.00, 0.86, texture_family="wood", normal_scale=0.38),

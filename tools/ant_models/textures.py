@@ -1011,7 +1011,18 @@ def _build_cap_soda_pack(size: int) -> TexturePack:
     )
 
 
-@functools.lru_cache(maxsize=32)
+def native_texture_size(family: str) -> int:
+    """Return canonical native resolution (px) for texture `family`."""
+    if family in FAMILY_TEXTURE_SIZES:
+        return int(FAMILY_TEXTURE_SIZES[family])
+    try:
+        from .map_items import food_textures as _ft
+    except ImportError:
+        from map_items import food_textures as _ft  # type: ignore
+    return int(_ft.FOOD_TEXTURE_SIZES.get(family, DEFAULT_TEXTURE_SIZE))
+
+
+@functools.lru_cache(maxsize=96)
 def get_texture_pack(family: str, size: Optional[int] = None) -> TexturePack:
     """Return cached seamless PBR PNG TexturePack for `family`."""
     resolved = int(size) if size is not None else FAMILY_TEXTURE_SIZES.get(family, DEFAULT_TEXTURE_SIZE)

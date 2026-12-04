@@ -28,7 +28,7 @@ Coordinate system (glTF 2.0 right-handed):
 from __future__ import annotations
 
 import math
-from typing import List, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -44,8 +44,10 @@ try:
         curved_tube,
         cylinder,
         ellipsoid,
+        get_lod,
         hemisphere_shell,
         lathe,
+        lod_profile,
         quat_from_axis_angle,
         quat_from_euler_xyz,
         quat_mul,
@@ -68,8 +70,10 @@ except ImportError:
         curved_tube,
         cylinder,
         ellipsoid,
+        get_lod,
         hemisphere_shell,
         lathe,
+        lod_profile,
         quat_from_axis_angle,
         quat_from_euler_xyz,
         quat_mul,
@@ -229,6 +233,7 @@ def _upright_torso_deform(pos: np.ndarray) -> np.ndarray:
 
 def _build_torso(scene: SceneBuilder) -> np.ndarray:
     """Build powerful broad commando torso with big upper back, elevated dark neck, pauldrons, and gaster."""
+    lod = get_lod()
     core = superellipsoid(0.248, 0.214, 0.206, e1=0.84, e2=0.88, u_segs=20, v_segs=14, name="thorax_core", material="chitin_dark").translate(0.0, 0.505, -0.026)
     # Massive, powerful armored upper back & lats (~0.835 shoulder crown, sitting cleanly below elevated neck!).
     dorsal = (
@@ -238,32 +243,37 @@ def _build_torso(scene: SceneBuilder) -> np.ndarray:
         .translate(0.0, 0.608, -0.056)
     )
     chest = superellipsoid(0.266, 0.196, 0.160, e1=0.82, e2=0.86, u_segs=20, v_segs=14, name="barrel_chest", material="chitin_team").rotate_xyz(rx=0.08).translate(0.0, 0.540, 0.072)
-    pec_l = superellipsoid(0.132, 0.104, 0.068, e1=0.82, e2=0.84, u_segs=16, v_segs=12, name="pectoral_plate", material="chitin_team").rotate_xyz(rx=0.14, ry=0.28, rz=-0.06).translate(0.118, 0.576, 0.148)
-    left_pec, right_pec = scene.add_mirrored("body", pec_l)
     scene.add("body", [core, dorsal, chest])
+    shell: List[MeshPart] = [core, dorsal, chest]
+    if lod != "lod1":
+        pec_l = superellipsoid(0.132, 0.104, 0.068, e1=0.82, e2=0.84, u_segs=16, v_segs=12, name="pectoral_plate", material="chitin_team").rotate_xyz(rx=0.14, ry=0.28, rz=-0.06).translate(0.118, 0.576, 0.148)
+        left_pec, right_pec = scene.add_mirrored("body", pec_l)
+        shell.extend([left_pec, right_pec])
 
     # Rounded segmented lower abdominal plates tapering neatly into the crouched pelvis.
     abs_parts: List[MeshPart] = []
-    for i, (y, rx, rz, z) in enumerate(((0.394, 0.172, 0.112, 0.068), (0.336, 0.140, 0.094, 0.046))):
-        plate = superellipsoid(rx, 0.038, rz, e1=0.76, e2=0.82, u_segs=18, v_segs=10, name=f"ab_plate_{i}", material="chitin_team").rotate_xyz(rx=0.14).translate(0.0, y, z)
-        seam = torus_arc(rx * 0.94, 0.0065, u_segs=18, v_segs=6, plane="xz", name=f"ab_seam_{i}", material="chitin_dark").scale(1.0, 1.0, rz / rx).rotate_xyz(rx=0.14).translate(0.0, y - 0.020, z)
-        abs_parts.append(plate)
-        scene.add("body", seam)
-    scene.add("body", abs_parts)
+    if lod != "lod1":
+        for i, (y, rx, rz, z) in enumerate(((0.394, 0.172, 0.112, 0.068), (0.336, 0.140, 0.094, 0.046))):
+            plate = superellipsoid(rx, 0.038, rz, e1=0.76, e2=0.82, u_segs=18, v_segs=10, name=f"ab_plate_{i}", material="chitin_team").rotate_xyz(rx=0.14).translate(0.0, y, z)
+            abs_parts.append(plate)
+            if lod == "showcase":
+                seam = torus_arc(rx * 0.94, 0.0065, u_segs=18, v_segs=6, plane="xz", name=f"ab_seam_{i}", material="chitin_dark").scale(1.0, 1.0, rz / rx).rotate_xyz(rx=0.14).translate(0.0, y - 0.020, z)
+                scene.add("body", seam)
+        scene.add("body", abs_parts)
 
     pelvis = superellipsoid(0.165, 0.096, 0.142, e1=0.86, e2=0.88, u_segs=18, v_segs=12, name="pelvis_core", material="chitin_dark").translate(0.0, 0.300, -0.055)
     # Thick muscular dark neck angling forward out of the broad armored shoulders (linebacker stance).
     neck = superellipsoid(0.142, 0.118, 0.156, e1=0.70, e2=0.82, u_segs=18, v_segs=12, name="neck_collar", material="chitin_dark").rotate_xyz(rx=0.40).translate(0.0, 0.794, 0.104)
-    neck_ring = torus_arc(0.140, 0.013, u_segs=20, v_segs=8, plane="xz", name="neck_band", material="chitin_dark").scale(1.02, 1.0, 0.94).rotate_xyz(rx=0.40).translate(0.0, 0.816, 0.122)
-    scene.add("body", [pelvis, neck, neck_ring])
-
-    # Subtle recessed dark shoulder-socket joint rings separating torso cleanly from the sculpted arms.
-    sh_socket = (
-        ellipsoid(0.056, 0.084, 0.086, u_segs=14, v_segs=10, name="shoulder_socket", material="chitin_dark")
-        .rotate_xyz(rz=-0.24)
-        .translate(0.324, 0.672, -0.014)
-    )
-    scene.add_mirrored("body", sh_socket)
+    scene.add("body", [pelvis, neck])
+    if lod == "showcase":
+        neck_ring = torus_arc(0.140, 0.013, u_segs=20, v_segs=8, plane="xz", name="neck_band", material="chitin_dark").scale(1.02, 1.0, 0.94).rotate_xyz(rx=0.40).translate(0.0, 0.816, 0.122)
+        scene.add("body", neck_ring)
+        sh_socket = (
+            ellipsoid(0.056, 0.084, 0.086, u_segs=14, v_segs=10, name="shoulder_socket", material="chitin_dark")
+            .rotate_xyz(rz=-0.24)
+            .translate(0.324, 0.672, -0.014)
+        )
+        scene.add_mirrored("body", sh_socket)
 
     # Compact pointed 3-step gaster tucked tightly down-back behind the hips (keeps 901 E depth tight!).
     gaster_profile = [
@@ -279,17 +289,18 @@ def _build_torso(scene: SceneBuilder) -> np.ndarray:
         .translate(0.0, 0.195, -0.345)
     )
     scene.add("gaster", gaster)
-    for idx, (s_local, maj_r) in enumerate(((0.125, 0.100), (0.056, 0.064))):
-        ring = (
-            torus_arc(maj_r, 0.0068, u_segs=24, v_segs=8, plane="xy", name=f"gaster_seam_{idx}", material="chitin_dark")
-            .translate(0.0, 0.0, s_local)
-            .scale(1.06, 0.94, 1.0)
-            .rotate_xyz(rx=tilt)
-            .translate(0.0, 0.195, -0.345)
-        )
-        scene.add("gaster", ring)
+    if lod == "showcase":
+        for idx, (s_local, maj_r) in enumerate(((0.125, 0.100), (0.056, 0.064))):
+            ring = (
+                torus_arc(maj_r, 0.0068, u_segs=24, v_segs=8, plane="xy", name=f"gaster_seam_{idx}", material="chitin_dark")
+                .translate(0.0, 0.0, s_local)
+                .scale(1.06, 0.94, 1.0)
+                .rotate_xyz(rx=tilt)
+                .translate(0.0, 0.195, -0.345)
+            )
+            scene.add("gaster", ring)
 
-    shell = [core, dorsal, chest, left_pec, right_pec, pelvis] + abs_parts
+    shell.extend([pelvis] + abs_parts)
     return np.vstack([p.positions for p in shell]).astype(np.float64)
 
 
@@ -338,13 +349,17 @@ COMBAT_LID_DROOP = 0.22
 
 def _build_eyelid_shell(name: str, sign: float, r_outer: float, thickness: float) -> MeshPart:
     """Spherical upper eyelid shell with fierce inward V-scowl & menacing resting half-droop."""
-    lid = hemisphere_shell(r_outer, r_outer, r_outer, thickness=thickness, start_phi=-0.12, u_segs=26, v_segs=12, name=name, material="chitin_team")
+    if get_lod() == "lod1":
+        lid = rounded_box(r_outer * 1.4, 0.012, r_outer * 1.2, bevel=0.0, name=name, material="chitin_team").translate(0.0, r_outer * 0.84, 0.0)
+    else:
+        lid = hemisphere_shell(r_outer, r_outer, r_outer, thickness=thickness, start_phi=-0.12, u_segs=26, v_segs=12, name=name, material="chitin_team")
     # Tilt sharply inward toward nose bridge (`rz = +0.20 * sign`) and drop into fierce scowl rest.
     return lid.rotate_xyz(rx=-0.96, ry=0.26 * sign).rotate_xyz(rz=0.18 * sign).rotate_xyz(rx=COMBAT_LID_DROOP)
 
 
 def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
     hx, hy, hz = HEAD_CENTER
+    lod = get_lod()
     # Compact, strong, softly-rounded boxy commando head (`e1=0.72, e2=0.78`, full rounded jaw!).
     cranium = (
         superellipsoid(0.226, 0.182, 0.186, e1=0.72, e2=0.78, u_segs=32, v_segs=24, name="cranium", material="chitin_team")
@@ -362,10 +377,14 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
         (0.218, hy + 0.068, hz + 0.052),
     ]
     brow_rads = [(0.028, 0.024), (0.038, 0.029), (0.039, 0.030), (0.032, 0.024), (0.021, 0.017)]
-    brow = curved_tube(brow_pts, brow_rads, samples_per_seg=4, radial_segs=12, cap_rings=3, name="brow_ledge", material="chitin_team")
-    scene.add_mirrored("head", brow)
-    # Recessed dark center scowl furrow right where the thick V-brows collide above the nose bridge.
-    scene.add("head", ellipsoid(0.015, 0.024, 0.016, u_segs=12, v_segs=8, name="brow_furrow", material="chitin_dark").translate(0.0, hy + 0.024, hz + 0.196))
+    if lod != "lod1":
+        b_pts = [brow_pts[0], brow_pts[2], brow_pts[4]] if lod == "lod0" else brow_pts
+        b_rads = [brow_rads[0], brow_rads[2], brow_rads[4]] if lod == "lod0" else brow_rads
+        brow = curved_tube(b_pts, b_rads, samples_per_seg=4, radial_segs=12, cap_rings=3, name="brow_ledge", material="chitin_team")
+        scene.add_mirrored("head", brow)
+    if lod == "showcase":
+        # Recessed dark center scowl furrow right where the thick V-brows collide above the nose bridge.
+        scene.add("head", ellipsoid(0.015, 0.024, 0.016, u_segs=12, v_segs=8, name="brow_furrow", material="chitin_dark").translate(0.0, hy + 0.024, hz + 0.196))
 
     # Living, sparkling 5-part fierce eyes (ivory sclera + dark limbal ring + olive iris + obsidian
     # pupil + dual studio-aligned wet-eye catchlight glints) glaring slightly up from under the brow!
@@ -376,36 +395,9 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
     for node, tag, sign in (("eyelid_left", "left", 1.0), ("eyelid_right", "right", -1.0)):
         eye = np.array([sign * ex, hy + ey, hz + ez])
         yaw = 0.27 * sign
-        scene.add(
-            "eyes",
-            torus_arc(0.080, 0.010, u_segs=26, v_segs=8, plane="xy", name=f"orbital_rim_{tag}", material="chitin_dark")
-            .scale(1.02, 0.89, 0.86)
-            .rotate_xyz(rx=-0.08, ry=yaw)
-            .translate(eye + np.array([0.002 * sign, -0.002, 0.004])),
-        )
-        scene.add(
-            "eyes",
-            ellipsoid(0.082, 0.071, 0.046, u_segs=20, v_segs=12, name=f"orbital_socket_{tag}", material="chitin_dark")
-            .rotate_xyz(rx=-0.08, ry=yaw)
-            .translate(eye + np.array([0.0, 0.0, -0.016])),
-        )
         sclera = (
             superellipsoid(0.077, 0.067, 0.064, e1=0.94, e2=0.96, u_segs=24, v_segs=16, name=f"sclera_{tag}", material="eye_white")
             .rotate_xyz(rx=-0.08, ry=yaw)
-            .translate(eye)
-        )
-        # Focused compact 1998-style glossy black dot pupils (~40% of eyeball face) leaving plenty
-        # of crisp bright white sclera clearly visible beneath the fierce V-scowl brow (`acst301`).
-        limbal = (
-            ellipsoid(0.032, 0.031, 0.018, u_segs=22, v_segs=12, name=f"limbal_{tag}", material="eye_limbal")
-            .translate(-0.004 * sign, 0.002, 0.0520)
-            .rotate_xyz(rx=-0.10, ry=0.18 * sign)
-            .translate(eye)
-        )
-        iris = (
-            ellipsoid(0.029, 0.028, 0.019, u_segs=20, v_segs=12, name=f"iris_{tag}", material="eye_iris")
-            .translate(-0.004 * sign, 0.0025, 0.0525)
-            .rotate_xyz(rx=-0.10, ry=0.18 * sign)
             .translate(eye)
         )
         pupil = (
@@ -414,16 +406,45 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
             .rotate_xyz(rx=-0.10, ry=0.16 * sign)
             .translate(eye)
         )
-        # Single clean soft upper-left (-X, +Y) catchlight dot matching the iconic 1998 black-dot eye look.
-        glint_main = (
-            ellipsoid(0.0074, 0.0080, 0.0022, u_segs=14, v_segs=10, name=f"catchlight_main_{tag}", material="eye_catchlight")
-            .rotate_xyz(rx=-0.16, ry=-0.20)
-            .translate(-0.010, 0.009, 0.0678)
-            .rotate_xyz(rx=-0.08, ry=0.17 * sign)
-            .translate(eye)
-        )
-        scene.add("eyes", [sclera, limbal, iris, pupil, glint_main])
-        eye_pts = np.vstack([p.positions for p in (sclera, limbal, iris, pupil, glint_main)]).astype(np.float64)
+        eye_list = [sclera, pupil]
+        if lod == "showcase":
+            scene.add(
+                "eyes",
+                torus_arc(0.080, 0.010, u_segs=26, v_segs=8, plane="xy", name=f"orbital_rim_{tag}", material="chitin_dark")
+                .scale(1.02, 0.89, 0.86)
+                .rotate_xyz(rx=-0.08, ry=yaw)
+                .translate(eye + np.array([0.002 * sign, -0.002, 0.004])),
+            )
+            scene.add(
+                "eyes",
+                ellipsoid(0.082, 0.071, 0.046, u_segs=20, v_segs=12, name=f"orbital_socket_{tag}", material="chitin_dark")
+                .rotate_xyz(rx=-0.08, ry=yaw)
+                .translate(eye + np.array([0.0, 0.0, -0.016])),
+            )
+            limbal = (
+                ellipsoid(0.032, 0.031, 0.018, u_segs=22, v_segs=12, name=f"limbal_{tag}", material="eye_limbal")
+                .translate(-0.004 * sign, 0.002, 0.0520)
+                .rotate_xyz(rx=-0.10, ry=0.18 * sign)
+                .translate(eye)
+            )
+            iris = (
+                ellipsoid(0.029, 0.028, 0.019, u_segs=20, v_segs=12, name=f"iris_{tag}", material="eye_iris")
+                .translate(-0.004 * sign, 0.0025, 0.0525)
+                .rotate_xyz(rx=-0.10, ry=0.18 * sign)
+                .translate(eye)
+            )
+            eye_list = [sclera, limbal, iris, pupil]
+        if lod != "lod1":
+            glint_main = (
+                ellipsoid(0.0074, 0.0080, 0.0022, u_segs=14, v_segs=10, name=f"catchlight_main_{tag}", material="eye_catchlight")
+                .rotate_xyz(rx=-0.16, ry=-0.20)
+                .translate(-0.010, 0.009, 0.0678)
+                .rotate_xyz(rx=-0.08, ry=0.17 * sign)
+                .translate(eye)
+            )
+            eye_list.append(glint_main)
+        scene.add("eyes", eye_list)
+        eye_pts = np.vstack([p.positions for p in eye_list]).astype(np.float64)
         r_eye_max = max(r_eye_max, float(np.max(np.linalg.norm(eye_pts - eye[None, :], axis=1))))
 
     # Spherical eyelids strictly outside max eye+catchlight radius + 0.0082 (stays >= 6.5 mm after 0.80x scale)!
@@ -436,47 +457,49 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
     scene.add_blink_animation(("eyelid_left", "eyelid_right"), closed_angle=rem, name="Blink")
 
     # Flush tapered V-chin clypeus + dark mouth recess + plump chunky lobster-claw mandibles.
-    scene.add(
-        "head",
-        superellipsoid(0.044, 0.024, 0.032, e1=0.78, e2=0.84, u_segs=16, v_segs=10, name="clypeus", material="chitin_team")
-        .rotate_xyz(rx=0.34)
-        .translate(0.0, hy - 0.104, hz + 0.146),
-    )
-    scene.add("head", ellipsoid(0.048, 0.028, 0.034, u_segs=14, v_segs=10, name="mouth_cleft", material="chitin_dark").translate(0.0, hy - 0.136, hz + 0.144))
-    scene.add_mirrored(
-        "head",
-        ellipsoid(0.040, 0.036, 0.034, u_segs=14, v_segs=10, name="mandible_socket", material="chitin_dark")
-        .translate(0.092, hy - 0.122, hz + 0.112),
-    )
+    if lod == "showcase":
+        scene.add(
+            "head",
+            superellipsoid(0.044, 0.024, 0.032, e1=0.78, e2=0.84, u_segs=16, v_segs=10, name="clypeus", material="chitin_team")
+            .rotate_xyz(rx=0.34)
+            .translate(0.0, hy - 0.104, hz + 0.146),
+        )
+        scene.add("head", ellipsoid(0.048, 0.028, 0.034, u_segs=14, v_segs=10, name="mouth_cleft", material="chitin_dark").translate(0.0, hy - 0.136, hz + 0.144))
+        scene.add_mirrored(
+            "head",
+            ellipsoid(0.040, 0.036, 0.034, u_segs=14, v_segs=10, name="mandible_socket", material="chitin_dark")
+            .translate(0.092, hy - 0.122, hz + 0.112),
+        )
     # Close-together #1 Fat Crusher lobster-claw mandibles (fat bulbous dome curving horizontally inward to a subtle point!).
+    jaw_pts = [
+        (0.092, hy - 0.122, hz + 0.114),
+        (0.100, hy - 0.140, hz + 0.164),
+        (0.074, hy - 0.156, hz + 0.200),
+        (0.038, hy - 0.162, hz + 0.212),
+        (0.018, hy - 0.162, hz + 0.210),
+    ]
+    jaw_rads = [(0.036, 0.038), (0.050, 0.048), (0.040, 0.038), (0.023, 0.021), (0.0085, 0.0080)]
+    if lod == "lod1":
+        jaw_pts, jaw_rads = [jaw_pts[0], jaw_pts[2], jaw_pts[4]], [jaw_rads[0], jaw_rads[2], jaw_rads[4]]
+    elif lod == "lod0":
+        jaw_pts, jaw_rads = [jaw_pts[0], jaw_pts[1], jaw_pts[3], jaw_pts[4]], [jaw_rads[0], jaw_rads[1], jaw_rads[3], jaw_rads[4]]
     jaw = curved_tube(
-        [
-            (0.092, hy - 0.122, hz + 0.114),
-            (0.100, hy - 0.140, hz + 0.164),
-            (0.074, hy - 0.156, hz + 0.200),
-            (0.038, hy - 0.162, hz + 0.212),
-            (0.018, hy - 0.162, hz + 0.210),
-        ],
-        [(0.036, 0.038), (0.050, 0.048), (0.040, 0.038), (0.023, 0.021), (0.0085, 0.0080)],
-        samples_per_seg=4,
-        radial_segs=16,
-        cap_rings=4,
-        name="mandible_claw",
-        material="chitin_team",
+        jaw_pts, jaw_rads, samples_per_seg=4, radial_segs=16, cap_rings=4,
+        name="mandible_claw", material="chitin_team",
     )
     scene.add_mirrored("head", jaw)
-    # Three chunky rounded crusher-molar knobs lining the upper-inner biting seam across Combat's grin.
-    for t_idx, (tx, ty, tz, rx, ry, rz, yaw_deg) in enumerate((
-        (0.062, hy - 0.124, hz + 0.172, 0.015, 0.014, 0.014, 24.0),
-        (0.046, hy - 0.135, hz + 0.194, 0.014, 0.013, 0.014, 10.0),
-        (0.030, hy - 0.145, hz + 0.207, 0.012, 0.011, 0.012, -8.0),
-    )):
-        tooth = (
-            superellipsoid(rx, ry, rz, e1=0.68, e2=0.72, u_segs=12, v_segs=8, name=f"mandible_tooth_{t_idx}", material="fuse_white")
-            .rotate_xyz(ry=yaw_deg, degrees=True)
-            .translate(tx, ty, tz)
-        )
-        scene.add_mirrored("head", tooth)
+    if lod == "showcase":
+        for t_idx, (tx, ty, tz, rx, ry, rz, yaw_deg) in enumerate((
+            (0.062, hy - 0.124, hz + 0.172, 0.015, 0.014, 0.014, 24.0),
+            (0.046, hy - 0.135, hz + 0.194, 0.014, 0.013, 0.014, 10.0),
+            (0.030, hy - 0.145, hz + 0.207, 0.012, 0.011, 0.012, -8.0),
+        )):
+            tooth = (
+                superellipsoid(rx, ry, rz, e1=0.68, e2=0.72, u_segs=12, v_segs=8, name=f"mandible_tooth_{t_idx}", material="fuse_white")
+                .rotate_xyz(ry=yaw_deg, degrees=True)
+                .translate(tx, ty, tz)
+            )
+            scene.add_mirrored("head", tooth)
 
     # Asymmetric battle-ready dark antennae: left (+X) cocked forward, right (-X) swept boldly back!
     ant_specs = (
@@ -484,9 +507,13 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
         ("right", (-0.114, hy + 0.142, hz + 0.052), (-0.138, hy + 0.214, hz + 0.036), (-0.172, hy + 0.278, hz + 0.020), (-0.212, hy + 0.300, hz + 0.056), (-0.226, hy + 0.276, hz + 0.104), +0.34),
     )
     for tag, base, mid_a, elbow, club1, club2, rz_s in ant_specs:
-        scene.add("antennae", swept_tube([base, mid_a, elbow], [0.026, 0.022, 0.025], radial_segs=12, smooth_subdiv=2, cap_rings=2, name=f"antenna_scape_{tag}", material="chitin_dark"))
-        scene.add("antennae", curved_tube([elbow, club1, club2], [0.024, 0.043, 0.052], samples_per_seg=5, radial_segs=14, cap_rings=5, name=f"antenna_club_{tag}", material="chitin_dark"))
-        scene.add("antennae", ellipsoid(0.039, 0.021, 0.039, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="chitin_dark").rotate_xyz(rx=0.20, rz=rz_s).translate(*base))
+        if lod == "lod1":
+            scene.add("antennae", swept_tube([base, elbow, club2], [0.026, 0.025, 0.048], radial_segs=12, smooth_subdiv=0, cap_rings=1, name=f"antenna_club_{tag}", material="chitin_dark"))
+        else:
+            scene.add("antennae", swept_tube([base, mid_a, elbow], [0.026, 0.022, 0.025], radial_segs=12, smooth_subdiv=2, cap_rings=2, name=f"antenna_scape_{tag}", material="chitin_dark"))
+            scene.add("antennae", curved_tube([elbow, club1, club2], [0.024, 0.043, 0.052], samples_per_seg=5, radial_segs=14, cap_rings=5, name=f"antenna_club_{tag}", material="chitin_dark"))
+            if lod == "showcase":
+                scene.add("antennae", ellipsoid(0.039, 0.021, 0.039, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="chitin_dark").rotate_xyz(rx=0.20, rz=rz_s).translate(*base))
 
 
 def _build_head(scene: SceneBuilder, blink: float) -> None:
@@ -511,64 +538,64 @@ def _build_arms(scene: SceneBuilder) -> Tuple[np.ndarray, np.ndarray, np.ndarray
     sh, mid, el, wr, fi = pts
     pts_r = [np.array([-p[0], p[1], p[2]], dtype=np.float64) for p in pts]
     sh_r, mid_r, el_r, wr_r, fi_r = pts_r
+    lod = get_lod()
 
     # Beefy sculpted ape upper arms (~1.24x fuller deltoid-to-bicep shoulder transition)
     # flowing smoothly into muscular forearms & cohesive sculpted green brawler fists.
-    scene.add("left_upper_arm", [
-        curved_tube([sh, 0.52 * sh + 0.48 * mid, mid, el], [0.100, 0.126, 0.128, 0.092], samples_per_seg=5, radial_segs=18, cap_rings=4, name="gorilla_upper_left", material="chitin_team"),
-        sphere(0.090, u_segs=14, v_segs=10, name="elbow_joint_left", material="chitin_team").translate(el),
-    ])
-    scene.add("left_forearm", curved_tube([el, 0.45 * el + 0.55 * wr, wr, fi], [0.090, 0.098, 0.072, 0.064], samples_per_seg=5, radial_segs=16, cap_rings=4, name="gorilla_forearm_left", material="chitin_team"))
-    scene.add("right_upper_arm", [
-        curved_tube([sh_r, 0.52 * sh_r + 0.48 * mid_r, mid_r, el_r], [0.100, 0.126, 0.128, 0.092], samples_per_seg=5, radial_segs=18, cap_rings=4, name="gorilla_upper_right", material="chitin_team"),
-        sphere(0.090, u_segs=14, v_segs=10, name="elbow_joint_right", material="chitin_team").translate(el_r),
-    ])
-    scene.add("right_forearm", curved_tube([el_r, 0.45 * el_r + 0.55 * wr_r, wr_r, fi_r], [0.090, 0.098, 0.072, 0.064], samples_per_seg=5, radial_segs=16, cap_rings=4, name="gorilla_forearm_right", material="chitin_team"))
+    u_l_pts = [sh, mid, el] if lod == "lod1" else [sh, 0.52 * sh + 0.48 * mid, mid, el]
+    u_l_rads = [0.100, 0.128, 0.092] if lod == "lod1" else [0.100, 0.126, 0.128, 0.092]
+    f_l_pts = [el, wr, fi] if lod == "lod1" else [el, 0.45 * el + 0.55 * wr, wr, fi]
+    f_l_rads = [0.090, 0.076, 0.064] if lod == "lod1" else [0.090, 0.098, 0.072, 0.064]
+    u_r_pts = [sh_r, mid_r, el_r] if lod == "lod1" else [sh_r, 0.52 * sh_r + 0.48 * mid_r, mid_r, el_r]
+    f_r_pts = [el_r, wr_r, fi_r] if lod == "lod1" else [el_r, 0.45 * el_r + 0.55 * wr_r, wr_r, fi_r]
+
+    scene.add("left_upper_arm", curved_tube(u_l_pts, u_l_rads, samples_per_seg=5, radial_segs=18, cap_rings=4, name="gorilla_upper_left", material="chitin_team"))
+    scene.add("left_forearm", curved_tube(f_l_pts, f_l_rads, samples_per_seg=5, radial_segs=16, cap_rings=4, name="gorilla_forearm_left", material="chitin_team"))
+    scene.add("right_upper_arm", curved_tube(u_r_pts, u_l_rads, samples_per_seg=5, radial_segs=18, cap_rings=4, name="gorilla_upper_right", material="chitin_team"))
+    scene.add("right_forearm", curved_tube(f_r_pts, f_l_rads, samples_per_seg=5, radial_segs=16, cap_rings=4, name="gorilla_forearm_right", material="chitin_team"))
+    if lod != "lod1":
+        scene.add("left_upper_arm", sphere(0.090, u_segs=14, v_segs=10, name="elbow_joint_left", material="chitin_team").translate(el))
+        scene.add("right_upper_arm", sphere(0.090, u_segs=14, v_segs=10, name="elbow_joint_right", material="chitin_team").translate(el_r))
 
     def _add_arm_pair(part: MeshPart, *, right_node: str) -> None:
         scene.add(right_node.replace("right_", "left_"), part)
         scene.add(right_node, part.mirror_x(f"{part.name}_right"))
 
-    # Full, smooth, meaty deltoid shoulder caps blending seamlessly into the beefier upper biceps
-    # (zero armor scales or rivets — lets the thick golden X-sash drape right on top cleanly!).
     deltoid_l = (
         superellipsoid(0.122, 0.112, 0.122, e1=0.84, e2=0.86, u_segs=18, v_segs=12, name="deltoid_cap", material="chitin_team")
         .rotate_xyz(rz=-0.54)
         .translate(0.402, 0.644, -0.004)
     )
     deltoid_r = deltoid_l.mirror_x("deltoid_cap_right")
-    scene.add("left_upper_arm", deltoid_l)
-    scene.add("right_upper_arm", deltoid_r)
+    if lod != "lod1":
+        scene.add("left_upper_arm", deltoid_l)
+        scene.add("right_upper_arm", deltoid_r)
+        forearm_muscle = (
+            superellipsoid(0.076, 0.074, 0.104, e1=0.82, e2=0.86, u_segs=16, v_segs=12, name="forearm_muscle", material="chitin_team")
+            .rotate_xyz(rx=0.62, ry=-0.42, rz=0.16)
+            .translate(0.482, 0.312, 0.156)
+        )
+        _add_arm_pair(forearm_muscle, right_node="right_forearm")
 
-    # Smooth organic brachioradialis upper-forearm muscle swell (glossy green chitin, zero bands/cuffs/rivets!).
-    forearm_muscle = (
-        superellipsoid(0.076, 0.074, 0.104, e1=0.82, e2=0.86, u_segs=16, v_segs=12, name="forearm_muscle", material="chitin_team")
-        .rotate_xyz(rx=0.62, ry=-0.42, rz=0.16)
-        .translate(0.482, 0.312, 0.156)
-    )
-    _add_arm_pair(forearm_muscle, right_node="right_forearm")
-
-    # Bold, clean, solid clenched heavyweight brawler fists (`chitin_team`) flowing smoothly out of
-    # the muscular forearms with a crisp dorsal knuckle plane, compact curled-finger block, and
-    # tucked thumb ridge (matching `acst301`/`acat301`, zero splayed sausage fingers!).
     _add_arm_pair(
         superellipsoid(0.085, 0.081, 0.094, e1=0.56, e2=0.62, u_segs=20, v_segs=14, name="fist_block", material="chitin_team")
         .rotate_xyz(rx=0.20, ry=-0.44, rz=0.14)
         .translate(fi + np.array([-0.004, -0.006, 0.022])),
         right_node="right_forearm",
     )
-    _add_arm_pair(
-        superellipsoid(0.058, 0.064, 0.056, e1=0.58, e2=0.64, u_segs=16, v_segs=12, name="fist_knuckle_fold", material="chitin_team")
-        .rotate_xyz(rx=0.22, ry=-0.58, rz=0.12)
-        .translate(fi + np.array([-0.036, -0.015, 0.048])),
-        right_node="right_forearm",
-    )
-    _add_arm_pair(
-        superellipsoid(0.044, 0.035, 0.052, e1=0.64, e2=0.70, u_segs=14, v_segs=10, name="fist_thumb_tuck", material="chitin_team")
-        .rotate_xyz(rx=0.14, ry=-0.72, rz=0.26)
-        .translate(fi + np.array([-0.039, 0.030, 0.038])),
-        right_node="right_forearm",
-    )
+    if lod == "showcase":
+        _add_arm_pair(
+            superellipsoid(0.058, 0.064, 0.056, e1=0.58, e2=0.64, u_segs=16, v_segs=12, name="fist_knuckle_fold", material="chitin_team")
+            .rotate_xyz(rx=0.22, ry=-0.58, rz=0.12)
+            .translate(fi + np.array([-0.036, -0.015, 0.048])),
+            right_node="right_forearm",
+        )
+        _add_arm_pair(
+            superellipsoid(0.044, 0.035, 0.052, e1=0.64, e2=0.70, u_segs=14, v_segs=10, name="fist_thumb_tuck", material="chitin_team")
+            .rotate_xyz(rx=0.14, ry=-0.72, rz=0.26)
+            .translate(fi + np.array([-0.039, 0.030, 0.038])),
+            right_node="right_forearm",
+        )
 
     # Sample right (-X) mid-to-lower bicep (`idx = 13`) cleanly below the smooth deltoid cap
     # and just above the elbow bend so the hot-magenta cloth strip sits at authentic `acst301`/`901` height!
@@ -603,32 +630,31 @@ def _build_flowing_leg(
     pre_knee = 0.16 * p_f1 + 0.84 * p_knee
     post_knee = 0.84 * p_knee + 0.16 * p_t1
     pre_ank = 0.16 * p_t1 + 0.84 * p_ank
+    lod = get_lod()
+    if lod == "lod1":
+        leg_pts = [p_hip, p_knee, p_ank, p_ft]
+        leg_rads = [(0.064, 0.068), (0.055, 0.060), (0.041, 0.044), (0.043, 0.045)]
+    elif lod == "lod0":
+        leg_pts = [p_hip, p_f1, p_knee, p_t1, p_ank, p_ft]
+        leg_rads = [(0.064, 0.068), (0.068, 0.074), (0.055, 0.060), (0.048, 0.052), (0.041, 0.044), (0.043, 0.045)]
+    else:
+        leg_pts = [p_hip, p_f1, pre_knee, p_knee, post_knee, p_t1, pre_ank, p_ank, p_ft]
+        leg_rads = [
+            (0.064, 0.068), (0.068, 0.074), (0.058, 0.063), (0.055, 0.060),
+            (0.052, 0.056), (0.048, 0.052), (0.043, 0.046), (0.041, 0.044), (0.043, 0.045),
+        ]
     leg_tube = curved_tube(
-        [p_hip, p_f1, pre_knee, p_knee, post_knee, p_t1, pre_ank, p_ank, p_ft],
-        [
-            (0.064, 0.068),
-            (0.068, 0.074),
-            (0.058, 0.063),
-            (0.055, 0.060),
-            (0.052, 0.056),
-            (0.048, 0.052),
-            (0.043, 0.046),
-            (0.041, 0.044),
-            (0.043, 0.045),
-        ],
-        samples_per_seg=4,
-        radial_segs=16,
-        cap_rings=3,
-        name=f"{node_name}_limb",
-        material="chitin_team",
+        leg_pts, leg_rads, samples_per_seg=4, radial_segs=16, cap_rings=3,
+        name=f"{node_name}_limb", material="chitin_team",
     ).deform(lambda p: np.column_stack([p[:, 0], np.maximum(p[:, 1], 0.0), p[:, 2]]))
     yaw_s = side * foot_yaw
     foot_x = float(pts[-1][0])
     foot_z = float(pts[-1][2] + 0.008)
-    foot = _sturdy_foot(f"{node_name}_tarsus").rotate_xyz(ry=yaw_s).translate(foot_x, 0.0, foot_z)
-    # Pivot cleanly on the ball of the planted foot at Y = 0.0 so knee-flex never lifts or slides the sole!
     pivot = (foot_x + 0.016 * math.sin(yaw_s), 0.0, foot_z + 0.016 * math.cos(yaw_s))
-    parts_loc = [part.translate(-pivot[0], 0.0, -pivot[2]) for part in (leg_tube, foot)]
+    parts_loc = [leg_tube.translate(-pivot[0], 0.0, -pivot[2])]
+    if lod != "lod1":
+        foot = _sturdy_foot(f"{node_name}_tarsus").rotate_xyz(ry=yaw_s).translate(foot_x, 0.0, foot_z)
+        parts_loc.append(foot.translate(-pivot[0], 0.0, -pivot[2]))
     scene.add(node_name, parts_loc, parent="legs")
     scene.set_node_transform(node_name, translation=pivot)
 
@@ -752,11 +778,17 @@ def _build_bandoliers(scene: SceneBuilder, torso_verts: np.ndarray) -> None:
     strap1_ctrl = [(-x, y, z) for (x, y, z) in strap0_ctrl]
     pivot = np.array([0.0, 0.555, -0.028])
 
+    lod = get_lod()
     front_cross_pts: List[np.ndarray] = []
     back_cross_pts: List[np.ndarray] = []
+    belt_samples = 6 if lod == "showcase" else (2 if lod == "lod0" else 1)
+    belt_segs = 8 if lod == "showcase" else 4
 
     for s_idx, ctrl in enumerate((strap0_ctrl, strap1_ctrl)):
-        pts = catmull_rom_spline(np.asarray(ctrl, dtype=np.float64), samples_per_seg=6, closed=True)
+        if lod == "lod1":
+            pts = np.asarray([ctrl[0], ctrl[2], ctrl[3], ctrl[5], ctrl[7], ctrl[8], ctrl[10]], dtype=np.float64)
+        else:
+            pts = catmull_rom_spline(np.asarray(ctrl, dtype=np.float64), samples_per_seg=belt_samples, closed=True)
         out_n = np.array([
             _normalize(
                 p - pivot
@@ -780,7 +812,7 @@ def _build_bandoliers(scene: SceneBuilder, torso_verts: np.ndarray) -> None:
                 np.full(n_pts, 0.096),
                 np.full(n_pts, 0.019),
                 closed=True,
-                profile_segs=8,
+                profile_segs=belt_segs,
                 name=f"bandolier_strap_{s_idx}",
                 material="gear_gold",
             ),
@@ -791,13 +823,15 @@ def _build_bandoliers(scene: SceneBuilder, torso_verts: np.ndarray) -> None:
         front_cross_pts.append(front_sub[int(np.argmin(np.abs(front_sub[:, 0])))])
         back_cross_pts.append(back_sub[int(np.argmin(np.abs(back_sub[:, 0])))])
 
+        if lod == "lod1":
+            continue
         tangents = np.array([_normalize(pts[(i + 1) % n_pts] - pts[(i - 1) % n_pts]) for i in range(n_pts)])
         surf_n = np.array([_normalize(o - np.dot(o, t) * t) for o, t in zip(out_n, tangents)])
 
         seg_lens = np.linalg.norm(np.roll(pts, -1, axis=0) - pts, axis=1)
         cum = np.concatenate([[0.0], np.cumsum(seg_lens)])
         total = float(cum[-1])
-        count = int(total / 0.092)
+        count = int(total / (0.092 if lod == "showcase" else 0.24))
         for k in range(count):
             s = (k + 0.5) * total / count
             i = int(np.searchsorted(cum, s, side="right") - 1) % n_pts
@@ -814,16 +848,23 @@ def _build_bandoliers(scene: SceneBuilder, torso_verts: np.ndarray) -> None:
             if np.dot(w, np.array([1.0 if p[0] >= 0.0 else -1.0, 0.20, 0.0])) < 0.0:
                 w = -w
                 t = -t
-            scene.add("gear_bandolier", _make_tactical_pouch(p + 0.028 * o, w, o, t, f"x{s_idx}_{k}"))
+            if lod == "showcase":
+                scene.add("gear_bandolier", _make_tactical_pouch(p + 0.028 * o, w, o, t, f"x{s_idx}_{k}"))
+            else:
+                mat = _frame(p + 0.028 * o, w, o, t)
+                scene.add("gear_bandolier", rounded_box(0.158, 0.058, 0.072, bevel=0.0, segs=1, name=f"tactical_pouch_x{s_idx}_{k}", material="gear_gold_metal").transform(mat))
 
     # Bold ~1.32x warm metallic-gold tactical X-junction clasps anchoring the crossed sashes on BOTH front & back.
     front_pos = 0.5 * (front_cross_pts[0] + front_cross_pts[1]) + np.array([0.0, 0.0, +0.026])
     back_pos = 0.5 * (back_cross_pts[0] + back_cross_pts[1]) + np.array([0.0, 0.0, -0.026])
     for side_tag, pos, rx_deg, z_sign in (("front", front_pos, 14.0, +1.0), ("back", back_pos, -14.0, -1.0)):
         frame = rounded_box(0.176, 0.176, 0.048, bevel=0.015, segs=2, name=f"buckle_frame_{side_tag}", material="gear_gold_metal").rotate_xyz(rx=rx_deg, rz=45.0, degrees=True).translate(*pos)
-        recess = rounded_box(0.106, 0.106, 0.052, bevel=0.010, segs=1, name=f"buckle_recess_{side_tag}", material="gear_brass_trim").rotate_xyz(rx=rx_deg, rz=45.0, degrees=True).translate(*pos)
-        boss = superellipsoid(0.044, 0.044, 0.026, e1=0.74, e2=0.74, u_segs=14, v_segs=8, name=f"buckle_boss_{side_tag}", material="gear_gold_metal").rotate_xyz(rx=rx_deg, degrees=True).translate(pos[0], pos[1], pos[2] + z_sign * 0.024)
-        scene.add("gear_bandolier", [frame, recess, boss])
+        if lod == "showcase":
+            recess = rounded_box(0.106, 0.106, 0.052, bevel=0.010, segs=1, name=f"buckle_recess_{side_tag}", material="gear_brass_trim").rotate_xyz(rx=rx_deg, rz=45.0, degrees=True).translate(*pos)
+            boss = superellipsoid(0.044, 0.044, 0.026, e1=0.74, e2=0.74, u_segs=14, v_segs=8, name=f"buckle_boss_{side_tag}", material="gear_gold_metal").rotate_xyz(rx=rx_deg, degrees=True).translate(pos[0], pos[1], pos[2] + z_sign * 0.024)
+            scene.add("gear_bandolier", [frame, recess, boss])
+        else:
+            scene.add("gear_bandolier", frame)
 
 
 # ---------------------------------------------------------------------------
@@ -846,9 +887,9 @@ def _build_right_bicep_cloth(
     fwd = _normalize(np.cross(t, out_x))
     out_x = _normalize(np.cross(fwd, t))
 
-    # Measure exact radial profile of the right arm around `center` so the cloth band hugs
-    # skin-tight OUTSIDE the arm surface all 360 deg around (zero clipping and zero daylight gap!).
-    n_ring = 26
+    lod = get_lod()
+    n_ring = 26 if lod == "showcase" else (10 if lod == "lod0" else 5)
+    p_segs = 8 if lod == "showcase" else 4
     angs = np.linspace(0.0, 2.0 * math.pi, n_ring, endpoint=False)
     band_out = np.array([math.cos(a) * out_x + math.sin(a) * fwd for a in angs])
     rel = right_arm_verts - center[None, :]
@@ -871,34 +912,35 @@ def _build_right_bicep_cloth(
     band_w = 0.031 - 0.008 * np.exp(-(((angs + math.pi) % (2.0 * math.pi) - math.pi) / 0.48) ** 2)
     scene.add(
         "gear_bow",
-        _sculpted_ribbon_mesh(band_pts, band_out, band_w, np.full(n_ring, 0.0095), closed=True, profile_segs=8, name="bicep_cloth_band", material=cloth_mat),
+        _sculpted_ribbon_mesh(band_pts, band_out, band_w, np.full(n_ring, 0.0095), closed=True, profile_segs=p_segs, name="bicep_cloth_band", material=cloth_mat),
     )
-    lap_shift = (0.011 * np.sin(angs))[:, None] * t[None, :]
-    lap_pts = center[None, :] + (band_r + 0.003)[:, None] * band_out + lap_shift
-    scene.add(
-        "gear_bow",
-        _sculpted_ribbon_mesh(lap_pts, band_out, np.full(n_ring, 0.015), np.full(n_ring, 0.006), closed=True, profile_segs=8, name="bicep_cloth_lap", material=cloth_mat),
-    )
+    if lod == "showcase":
+        lap_shift = (0.011 * np.sin(angs))[:, None] * t[None, :]
+        lap_pts = center[None, :] + (band_r + 0.003)[:, None] * band_out + lap_shift
+        scene.add(
+            "gear_bow",
+            _sculpted_ribbon_mesh(lap_pts, band_out, np.full(n_ring, 0.015), np.full(n_ring, 0.006), closed=True, profile_segs=8, name="bicep_cloth_lap", material=cloth_mat),
+        )
 
-    # Real tight tied overhand cloth knot anchored rearward on the outer-back bicep (-X, strongly -Z)
-    # so the fluttering V-ribbons trail cleanly back toward Combat's back in `901 E` while still flaring
-    # outward on viewer-left in `301 S` (`acst301` / `acst901`).
     knot_dir = _normalize(0.56 * out_x - 0.83 * fwd)
     knot_idx = int(np.argmax(band_out @ knot_dir))
     knot = band_pts[knot_idx] + 0.011 * knot_dir
     up_v = _normalize(-t)
     back_dir = _normalize(-fwd)
-    knot_core = (
-        superellipsoid(0.030, 0.026, 0.024, e1=0.68, e2=0.72, u_segs=14, v_segs=10, name="cloth_knot_core", material=cloth_mat)
-        .rotate_xyz(rx=0.22, ry=0.85, rz=0.18)
-        .translate(knot)
-    )
-    cinch = (
-        torus_arc(0.023, 0.009, u_segs=16, v_segs=8, plane="xy", name="cloth_knot_cinch", material=cloth_mat)
-        .rotate_xyz(rx=0.35, ry=1.42, rz=-0.25)
-        .translate(knot - 0.004 * knot_dir)
-    )
-    scene.add("gear_bow", [knot_core, cinch])
+    if lod != "lod1":
+        knot_core = (
+            superellipsoid(0.030, 0.026, 0.024, e1=0.68, e2=0.72, u_segs=14, v_segs=10, name="cloth_knot_core", material=cloth_mat)
+            .rotate_xyz(rx=0.22, ry=0.85, rz=0.18)
+            .translate(knot)
+        )
+        scene.add("gear_bow", knot_core)
+    if lod == "showcase":
+        cinch = (
+            torus_arc(0.023, 0.009, u_segs=16, v_segs=8, plane="xy", name="cloth_knot_cinch", material=cloth_mat)
+            .rotate_xyz(rx=0.35, ry=1.42, rz=-0.25)
+            .translate(knot - 0.004 * knot_dir)
+        )
+        scene.add("gear_bow", cinch)
 
     # Two crisp, bold, fluttering V-angled flat cloth tails streaming back toward his back & slightly out (-X).
     upper_ctrl = [
@@ -913,17 +955,22 @@ def _build_right_bicep_cloth(
         knot + 0.070 * out_x + 0.118 * back_dir - 0.016 * up_v,
         knot + 0.096 * out_x + 0.158 * back_dir - 0.022 * up_v,
     ]
+    tail_s = 4 if lod == "showcase" else 1
     for tag, ctrl, widths, face_vec in (
         ("upper_tail", upper_ctrl, [0.013, 0.028, 0.032, 0.009], _normalize(0.82 * out_x + 0.44 * fwd + 0.36 * up_v)),
         ("lower_tail", lower_ctrl, [0.013, 0.027, 0.031, 0.009], _normalize(0.76 * out_x + 0.36 * fwd + 0.54 * up_v)),
     ):
-        pts = catmull_rom_spline(ctrl, samples_per_seg=4, closed=False)
+        if lod == "lod1":
+            mid = 0.5 * (ctrl[0] + ctrl[3])
+            scene.add("gear_bow", rounded_box(0.04, 0.05, 0.14, bevel=0.0, name=f"cloth_{tag}", material=cloth_mat).translate(*mid))
+            continue
+        pts = catmull_rom_spline(ctrl, samples_per_seg=tail_s, closed=False)
         n_t = len(pts)
         w_arr = np.interp(np.linspace(0.0, 1.0, n_t), np.linspace(0.0, 1.0, len(widths)), widths)
         th_arr = np.interp(np.linspace(0.0, 1.0, n_t), [0.0, 0.75, 1.0], [0.010, 0.009, 0.005])
         scene.add(
             "gear_bow",
-            _sculpted_ribbon_mesh(pts, np.repeat(face_vec[None, :], n_t, axis=0), w_arr, th_arr, closed=False, profile_segs=8, name=f"cloth_{tag}", material=cloth_mat),
+            _sculpted_ribbon_mesh(pts, np.repeat(face_vec[None, :], n_t, axis=0), w_arr, th_arr, closed=False, profile_segs=p_segs, name=f"cloth_{tag}", material=cloth_mat),
         )
 
 
@@ -1106,8 +1153,11 @@ def _add_combat_attack_animation(scene: SceneBuilder) -> None:
     ], replace=True)
 
 
-def build_combat(blink: float = 0.0) -> SceneBuilder:
+def build_combat(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuilder:
     """Build the low, wide, rounded hunched armored Combat Ant (`blink` in [0, 1])."""
+    if lod is not None:
+        with lod_profile(lod):
+            return build_combat(blink=blink)
     scene = SceneBuilder(name="ant_combat")
     torso_verts = _build_torso(scene)
     _build_head(scene, blink)
@@ -1172,9 +1222,9 @@ def build_combat(blink: float = 0.0) -> SceneBuilder:
     return scene
 
 
-def build_ant(blink: float = 0.0) -> SceneBuilder:
+def build_ant(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuilder:
     """Canonical module entrypoint for `build_all.py`."""
-    return build_combat(blink=blink)
+    return build_combat(blink=blink, lod=lod)
 
 
 __all__ = ["build_ant", "build_combat"]

@@ -9,7 +9,7 @@ import json
 import math
 import os
 import struct
-from typing import Any, Dict, List, Sequence, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 try:
     from .materials import MATERIAL_ORDER, get_material
@@ -35,13 +35,15 @@ def _pad4(data: bytes, pad_byte: bytes) -> bytes:
     return data if rem == 0 else data + pad_byte * (4 - rem)
 
 
-def _pack_vec3_f32(arr: Any) -> Tuple[bytes, int, List[float], List[float]]:
+def _pack_vec3_f32(arr: Any, snap_step: float = 0.0) -> Tuple[bytes, int, List[float], List[float]]:
     """Serialize (N, 3) float32 array/sequence to little-endian bytes + bounds."""
     if hasattr(arr, "astype") and hasattr(arr, "tobytes"):
         a = arr.astype("<f4", copy=False).reshape(-1, 3)
         count = int(a.shape[0])
         if count == 0:
             return b"", 0, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
+        if snap_step > 0.0:
+            a = (((a * snap_step).round() / snap_step) + 0.0).astype("<f4", copy=False)
         raw = a.tobytes()
         vmin = [float(x) for x in a.min(axis=0)]
         vmax = [float(x) for x in a.max(axis=0)]
@@ -61,6 +63,10 @@ def _pack_vec3_f32(arr: Any) -> Tuple[bytes, int, List[float], List[float]]:
         fx, fy, fz = float(x), float(y), float(z)
         if not (math.isfinite(fx) and math.isfinite(fy) and math.isfinite(fz)):
             raise ValueError("Non-finite vertex coordinate encountered during GLB export")
+        if snap_step > 0.0:
+            fx = round(fx * snap_step) / snap_step + 0.0
+            fy = round(fy * snap_step) / snap_step + 0.0
+            fz = round(fz * snap_step) / snap_step + 0.0
         buf.extend(struct.pack("<3f", fx, fy, fz))
         if fx < vmin[0]:
             vmin[0] = fx
@@ -137,13 +143,15 @@ def _pack_vec4_u8_norm(arr: Any) -> Tuple[bytes, int]:
     return bytes(buf), len(rows)
 
 
-def _pack_vec2_f32(arr: Any) -> Tuple[bytes, int]:
+def _pack_vec2_f32(arr: Any, snap_step: float = 0.0) -> Tuple[bytes, int]:
     """Serialize (N, 2) float32 array/sequence to little-endian bytes."""
     if hasattr(arr, "astype") and hasattr(arr, "tobytes"):
         a = arr.astype("<f4", copy=False).reshape(-1, 2)
         count = int(a.shape[0])
         if count == 0:
             return b"", 0
+        if snap_step > 0.0:
+            a = (((a * snap_step).round() / snap_step) + 0.0).astype("<f4", copy=False)
         if not (math.isfinite(float(a.min())) and math.isfinite(float(a.max()))):
             raise ValueError("Non-finite UV coordinate encountered during GLB export")
         return a.tobytes(), count
@@ -154,12 +162,18 @@ def _pack_vec2_f32(arr: Any) -> Tuple[bytes, int]:
         fu, fv = float(u), float(v)
         if not (math.isfinite(fu) and math.isfinite(fv)):
             raise ValueError("Non-finite UV coordinate encountered during GLB export")
+        if snap_step > 0.0:
+            fu = round(fu * snap_step) / snap_step + 0.0
+            fv = round(fv * snap_step) / snap_step + 0.0
         buf.extend(struct.pack("<2f", fu, fv))
     return bytes(buf), len(rows)
 
 
-def _merge_primitive_streams(parts: Sequence[Any]):
+def _merge_primitive_streams(parts: Sequence[Any], *, snap_float_precision: bool = False):
     """Concatenate positions, normals, optional UVs/colors, and compact offset indices."""
+    pos_step = 2048.0 if snap_float_precision else 0.0
+    nrm_step = 2048.0 if snap_float_precision else 0.0
+    uv_step = 512.0 if snap_float_precision else 0.0
     pos_buf = bytearray()
     nrm_buf = bytearray()
     uv_buf = bytearray()
@@ -179,8 +193,8 @@ def _merge_primitive_streams(parts: Sequence[Any]):
     use_u16 = est_verts < 65535
 
     for part in parts:
-        p_raw, v_cnt, mn, mx = _pack_vec3_f32(part.positions)
-        n_raw, n_cnt, _, _ = _pack_vec3_f32(part.normals)
+        p_raw, v_cnt, mn, mx = _pack_vec3_f32(part.positions, snap_step=pos_step)
+        n_raw, n_cnt, _, _ = _pack_vec3_f32(part.normals, snap_step=nrm_step)
         if v_cnt != n_cnt:
             raise ValueError(f"Part {part.name!r}: position count {v_cnt} != normal count {n_cnt}")
         if v_cnt == 0:
@@ -193,7 +207,7 @@ def _merge_primitive_streams(parts: Sequence[Any]):
             if p_uvs is None:
                 uv_buf.extend(struct.pack("<2f", 0.0, 0.0) * v_cnt)
             else:
-                u_raw, u_cnt = _pack_vec2_f32(p_uvs)
+                u_raw, u_cnt = _pack_vec2_f32(p_uvs, snap_step=uv_step)
                 if u_cnt != v_cnt:
                     raise ValueError(f"Part {part.name!r}: UV count {u_cnt} != vertex count {v_cnt}")
                 uv_buf.extend(u_raw)
@@ -262,21 +276,42 @@ def _pack_f32_tuples(vals: Sequence[Sequence[float]], width: int) -> Tuple[bytes
     return bytes(buf), len(vals)
 
 
-def _load_texture_pack_fn():
-    """Return textures.get_texture_pack when numpy is available, else None."""
+def _load_texture_helpers():
+    """Return (get_texture_pack, native_texture_size) when numpy is available, else (None, None)."""
     try:
-        from .textures import get_texture_pack
-        return get_texture_pack
+        from .textures import get_texture_pack, native_texture_size
+        return get_texture_pack, native_texture_size
     except ImportError:
         try:
-            from textures import get_texture_pack  # type: ignore
-            return get_texture_pack
+            from textures import get_texture_pack, native_texture_size  # type: ignore
+            return get_texture_pack, native_texture_size
         except ImportError:
-            return None
+            return None, None
 
 
-def scene_to_glb_bytes(scene: Any, *, embed_textures: bool = True) -> bytes:
-    """Serialize a SceneBuilder into strictly valid glTF 2.0 binary (.glb) bytes."""
+def _load_texture_pack_fn():
+    """Return textures.get_texture_pack when numpy is available, else None."""
+    fn, _ = _load_texture_helpers()
+    return fn
+
+
+def scene_to_glb_bytes(
+    scene: Any,
+    *,
+    embed_textures: bool = True,
+    texture_registry: Optional[Dict[str, bytes]] = None,
+    max_texture_size: Optional[int] = None,
+    tag_team_slot: bool = False,
+    snap_float_precision: bool = False,
+) -> bytes:
+    """Serialize a SceneBuilder into strictly valid glTF 2.0 binary (.glb) bytes.
+
+    When `embed_textures=True` (default), seamless PBR PNG textures are embedded directly
+    into the GLB BIN chunk (used by the standalone `/test_3d/` showcase).
+    When `embed_textures=False`, standard glTF 2.0 external image URIs (`<key>.png`) are
+    emitted with zero custom extensions, and unique PNG payloads are deduplicated into
+    `texture_registry` (optionally downscaled to `max_texture_size` px).
+    """
     used_materials_set = set()
     active_nodes: List[Tuple[str, List[Any]]] = []
     any_uvs = False
@@ -342,10 +377,10 @@ def scene_to_glb_bytes(scene: Any, *, embed_textures: bool = True) -> bytes:
         buffer_views.append(view)
         return idx
 
-    # Embed shared seamless PNG PBR textures once per referenced material family (when UVs & numpy exist).
-    tex_fn = _load_texture_pack_fn() if (embed_textures and any_uvs) else None
+    # Emit shared seamless PNG PBR textures once per referenced material family (when UVs exist).
+    tex_fn, tex_size_fn = _load_texture_helpers() if any_uvs else (None, None)
     family_tex_ids: Dict[str, Tuple[Optional[int], int, int]] = {}
-    if tex_fn is not None:
+    if any_uvs and (tex_fn is not None or not embed_textures):
         needed_families: List[str] = []
         for mat_name in ordered_materials:
             fam = get_material(mat_name).texture_family
@@ -354,26 +389,61 @@ def scene_to_glb_bytes(scene: Any, *, embed_textures: bool = True) -> bytes:
         if needed_families:
             samplers.append({"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497})
             for fam in needed_families:
-                pack = tex_fn(fam)
+                pack = None
+                if tex_fn is not None:
+                    req_size: Optional[int] = None
+                    if max_texture_size is not None and tex_size_fn is not None:
+                        req_size = min(int(tex_size_fn(fam)), int(max_texture_size))
+                    pack = tex_fn(fam, size=req_size)
+
                 base_tid: Optional[int] = None
-                if pack.base_color_png:
-                    bv = append_view(pack.base_color_png)
-                    img_i = len(images)
-                    images.append({"bufferView": bv, "mimeType": "image/png", "name": f"{fam}_baseColor"})
-                    base_tid = len(textures)
-                    textures.append({"sampler": 0, "source": img_i, "name": f"{fam}_baseColor"})
+                if embed_textures:
+                    if pack is None:
+                        continue
+                    if pack.base_color_png:
+                        bv = append_view(pack.base_color_png)
+                        img_i = len(images)
+                        images.append({"bufferView": bv, "mimeType": "image/png", "name": f"{fam}_baseColor"})
+                        base_tid = len(textures)
+                        textures.append({"sampler": 0, "source": img_i, "name": f"{fam}_baseColor"})
 
-                n_bv = append_view(pack.normal_png)
-                n_img = len(images)
-                images.append({"bufferView": n_bv, "mimeType": "image/png", "name": f"{fam}_normal"})
-                n_tid = len(textures)
-                textures.append({"sampler": 0, "source": n_img, "name": f"{fam}_normal"})
+                    n_bv = append_view(pack.normal_png)
+                    n_img = len(images)
+                    images.append({"bufferView": n_bv, "mimeType": "image/png", "name": f"{fam}_normal"})
+                    n_tid = len(textures)
+                    textures.append({"sampler": 0, "source": n_img, "name": f"{fam}_normal"})
 
-                mr_bv = append_view(pack.metallic_roughness_png)
-                mr_img = len(images)
-                images.append({"bufferView": mr_bv, "mimeType": "image/png", "name": f"{fam}_metallicRoughness"})
-                mr_tid = len(textures)
-                textures.append({"sampler": 0, "source": mr_img, "name": f"{fam}_metallicRoughness"})
+                    mr_bv = append_view(pack.metallic_roughness_png)
+                    mr_img = len(images)
+                    images.append({"bufferView": mr_bv, "mimeType": "image/png", "name": f"{fam}_metallicRoughness"})
+                    mr_tid = len(textures)
+                    textures.append({"sampler": 0, "source": mr_img, "name": f"{fam}_metallicRoughness"})
+                else:
+                    has_base = True if pack is None else bool(pack.base_color_png)
+                    if has_base:
+                        base_uri = f"{fam}_baseColor.png"
+                        if texture_registry is not None and pack is not None and pack.base_color_png and base_uri not in texture_registry:
+                            texture_registry[base_uri] = pack.base_color_png
+                        img_i = len(images)
+                        images.append({"uri": base_uri, "mimeType": "image/png", "name": f"{fam}_baseColor"})
+                        base_tid = len(textures)
+                        textures.append({"sampler": 0, "source": img_i, "name": f"{fam}_baseColor"})
+
+                    n_uri = f"{fam}_normal.png"
+                    if texture_registry is not None and pack is not None and n_uri not in texture_registry:
+                        texture_registry[n_uri] = pack.normal_png
+                    n_img = len(images)
+                    images.append({"uri": n_uri, "mimeType": "image/png", "name": f"{fam}_normal"})
+                    n_tid = len(textures)
+                    textures.append({"sampler": 0, "source": n_img, "name": f"{fam}_normal"})
+
+                    mr_uri = f"{fam}_metallicRoughness.png"
+                    if texture_registry is not None and pack is not None and mr_uri not in texture_registry:
+                        texture_registry[mr_uri] = pack.metallic_roughness_png
+                    mr_img = len(images)
+                    images.append({"uri": mr_uri, "mimeType": "image/png", "name": f"{fam}_metallicRoughness"})
+                    mr_tid = len(textures)
+                    textures.append({"sampler": 0, "source": mr_img, "name": f"{fam}_metallicRoughness"})
 
                 family_tex_ids[fam] = (base_tid, n_tid, mr_tid)
 
@@ -383,10 +453,15 @@ def scene_to_glb_bytes(scene: Any, *, embed_textures: bool = True) -> bytes:
         if spec.texture_family and spec.texture_family in family_tex_ids:
             b_tid, n_tid, mr_tid = family_tex_ids[spec.texture_family]
             gltf_materials.append(
-                spec.to_gltf_dict(base_tex_index=b_tid, normal_tex_index=n_tid, mr_tex_index=mr_tid)
+                spec.to_gltf_dict(
+                    base_tex_index=b_tid,
+                    normal_tex_index=n_tid,
+                    mr_tex_index=mr_tid,
+                    include_team_slot=tag_team_slot,
+                )
             )
         else:
-            gltf_materials.append(spec.to_gltf_dict())
+            gltf_materials.append(spec.to_gltf_dict(include_team_slot=tag_team_slot))
 
     get_xf = getattr(scene, "get_node_transform", None)
 
@@ -399,7 +474,7 @@ def scene_to_glb_bytes(scene: Any, *, embed_textures: bool = True) -> bytes:
         primitives: List[Dict[str, Any]] = []
         for mat_name, mat_parts in grouped.items():
             p_raw, n_raw, uv_raw, col_raw, i_raw, v_cnt, i_cnt, pmin, pmax, imin, imax, idx_ctype = (
-                _merge_primitive_streams(mat_parts)
+                _merge_primitive_streams(mat_parts, snap_float_precision=snap_float_precision)
             )
             if v_cnt == 0 or i_cnt == 0:
                 continue
@@ -596,14 +671,30 @@ def scene_to_glb_bytes(scene: Any, *, embed_textures: bool = True) -> bytes:
     return header + json_chunk + bin_chunk
 
 
-def write_glb(scene: Any, path: Union[str, os.PathLike]) -> Dict[str, Any]:
+def write_glb(
+    scene: Any,
+    path: Union[str, os.PathLike],
+    *,
+    embed_textures: bool = True,
+    texture_registry: Optional[Dict[str, bytes]] = None,
+    max_texture_size: Optional[int] = None,
+    tag_team_slot: bool = False,
+    snap_float_precision: bool = False,
+) -> Dict[str, Any]:
     """Write `scene` to a .glb file, validate it, and return validation stats."""
     out_path = os.fspath(path)
     parent = os.path.dirname(out_path)
     if parent:
         os.makedirs(parent, exist_ok=True)
-    glb_bytes = scene_to_glb_bytes(scene)
-    stats = validate_glb(glb_bytes)
+    glb_bytes = scene_to_glb_bytes(
+        scene,
+        embed_textures=embed_textures,
+        texture_registry=texture_registry,
+        max_texture_size=max_texture_size,
+        tag_team_slot=tag_team_slot,
+        snap_float_precision=snap_float_precision,
+    )
+    stats = validate_glb(glb_bytes, texture_registry=texture_registry)
     with open(out_path, "wb") as f:
         f.write(glb_bytes)
     return stats
@@ -843,7 +934,11 @@ def _transform_point(m: List[float], x: float, y: float, z: float) -> Tuple[floa
     )
 
 
-def validate_glb(path_or_bytes: Union[str, os.PathLike, bytes, bytearray, memoryview]) -> Dict[str, Any]:
+def validate_glb(
+    path_or_bytes: Union[str, os.PathLike, bytes, bytearray, memoryview],
+    *,
+    texture_registry: Optional[Mapping[str, bytes]] = None,
+) -> Dict[str, Any]:
     """Validate GLB structure, schema, geometry, unit normals, indices, and animations.
 
     Pure Python stdlib (no numpy required). Raises ValueError on any error.
@@ -879,20 +974,40 @@ def validate_glb(path_or_bytes: Union[str, os.PathLike, bytes, bytearray, memory
     doc_images = doc.get("images", [])
     doc_samplers = doc.get("samplers", [])
     doc_textures = doc.get("textures", [])
+    external_image_uris: List[str] = []
     for img_i, img in enumerate(doc_images):
-        bv_idx = int(img.get("bufferView", -1))
-        if not (0 <= bv_idx < len(doc["bufferViews"])):
-            raise ValueError(f"Image {img_i}: bufferView {bv_idx} out of range")
-        bv = doc["bufferViews"][bv_idx]
-        bo = int(bv.get("byteOffset", 0))
-        bl = int(bv["byteLength"])
-        raw_img = bin_data[bo : bo + bl]
-        if img.get("mimeType") == "image/png":
-            if len(raw_img) < 24 or raw_img[:8] != b"\x89PNG\r\n\x1a\n" or raw_img[12:16] != b"IHDR":
-                raise ValueError(f"Image {img_i}: invalid PNG header")
-            iw, ih = struct.unpack_from(">II", raw_img, 16)
-            if iw == 0 or ih == 0:
-                raise ValueError(f"Image {img_i}: zero PNG dimensions")
+        has_uri = "uri" in img
+        has_bv = "bufferView" in img
+        if has_uri and has_bv:
+            raise ValueError(f"Image {img_i}: glTF 2.0 forbids both uri and bufferView")
+        if has_uri:
+            uri = img["uri"]
+            if not isinstance(uri, str) or not uri:
+                raise ValueError(f"Image {img_i}: invalid external uri {uri!r}")
+            external_image_uris.append(uri)
+            if texture_registry is not None:
+                if uri not in texture_registry:
+                    raise ValueError(f"Image {img_i}: external uri {uri!r} missing from texture_registry")
+                raw_img = texture_registry[uri]
+                if len(raw_img) < 24 or raw_img[:8] != b"\x89PNG\r\n\x1a\n" or raw_img[12:16] != b"IHDR":
+                    raise ValueError(f"Image {img_i}: external uri {uri!r} has invalid PNG header")
+                iw, ih = struct.unpack_from(">II", raw_img, 16)
+                if iw == 0 or ih == 0:
+                    raise ValueError(f"Image {img_i}: external uri {uri!r} has zero PNG dimensions")
+        else:
+            bv_idx = int(img.get("bufferView", -1))
+            if not (0 <= bv_idx < len(doc["bufferViews"])):
+                raise ValueError(f"Image {img_i}: bufferView {bv_idx} out of range")
+            bv = doc["bufferViews"][bv_idx]
+            bo = int(bv.get("byteOffset", 0))
+            bl = int(bv["byteLength"])
+            raw_img = bin_data[bo : bo + bl]
+            if img.get("mimeType") == "image/png":
+                if len(raw_img) < 24 or raw_img[:8] != b"\x89PNG\r\n\x1a\n" or raw_img[12:16] != b"IHDR":
+                    raise ValueError(f"Image {img_i}: invalid PNG header")
+                iw, ih = struct.unpack_from(">II", raw_img, 16)
+                if iw == 0 or ih == 0:
+                    raise ValueError(f"Image {img_i}: zero PNG dimensions")
 
     for t_i, tex in enumerate(doc_textures):
         src = int(tex.get("source", -1))
@@ -1131,6 +1246,7 @@ def validate_glb(path_or_bytes: Union[str, os.PathLike, bytes, bytearray, memory
         "animations": anim_names,
         "textures": len(doc_textures),
         "images": len(doc_images),
+        "external_image_uris": external_image_uris,
         "has_uvs": has_uvs,
         "has_ao": has_ao,
         "bbox_min": [round(v, 5) for v in gmin],

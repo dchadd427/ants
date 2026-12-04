@@ -115,3 +115,4 @@ tests/data/*_mutants.report.json
 
 # Generated 3D ant models, map items, demo atlases, remastered audio, and sprite bundles
 tools/ant_models/models/
+assets/models_3d/

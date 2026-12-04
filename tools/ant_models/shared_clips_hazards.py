@@ -34,8 +34,10 @@ if np is not None:
             SceneBuilder,
             cone,
             ellipsoid,
+            get_lod,
             quat_from_euler_xyz,
             quat_mul,
+            rounded_box,
             sphere,
             torus_arc,
         )
@@ -49,8 +51,10 @@ if np is not None:
             SceneBuilder,
             cone,
             ellipsoid,
+            get_lod,
             quat_from_euler_xyz,
             quat_mul,
+            rounded_box,
             sphere,
             torus_arc,
         )
@@ -318,8 +322,27 @@ def _ensure_stun_stars_node(scene: SceneBuilder) -> str:
     """Attach bold 1998-style cartoon dazed halo (5 bright stars + twinkle motes + spin ring) on `"stun_stars"`."""
     if "stun_stars" in scene.nodes:
         return "stun_stars"
+    lod = get_lod()
     parts: List[MeshPart] = []
     orbit_r = 0.285
+    if lod == "lod1":
+        parts.append(rounded_box(0.18, 0.04, 0.18, bevel=0.0, name="stun_star_0", material="gear_gold").translate(0.0, 0.01, 0.0))
+        scene.add("stun_stars", parts)
+        scene.set_node_transform("stun_stars", translation=_HIDE_POS, scale=_HIDE_SCALE)
+        return "stun_stars"
+    if lod == "lod0":
+        for s_idx in range(3):
+            ang = 2.0 * math.pi * s_idx / 3.0
+            cx, cz = orbit_r * math.cos(ang), orbit_r * math.sin(ang)
+            mat = "eye_catchlight" if s_idx == 1 else "gear_gold"
+            parts.append(
+                rounded_box(0.068, 0.068, 0.028, bevel=0.0, name=f"stun_star_{s_idx}_a", material=mat)
+                .rotate_xyz(ry=-ang + 0.5 * math.pi)
+                .translate(cx, 0.01 * (1 - s_idx), cz)
+            )
+        scene.add("stun_stars", parts)
+        scene.set_node_transform("stun_stars", translation=_HIDE_POS, scale=_HIDE_SCALE)
+        return "stun_stars"
     # Crisp slender glowing dizzy motion-trail halo connecting the orbiting cartoon stars!
     halo = torus_arc(orbit_r, 0.0085, u_segs=32, v_segs=6, plane="xz", name="stun_orbit_halo", material="eye_catchlight").scale(1.0, 0.65, 1.0)
     parts.append(halo)
@@ -360,7 +383,22 @@ def _ensure_drown_splash_node(scene: SceneBuilder) -> str:
     """Attach translucent cyan water-splash crown & ripple rings on `"drown_splash"` hidden at `_HIDE_SCALE`."""
     if "drown_splash" in scene.nodes:
         return "drown_splash"
+    lod = get_lod()
     parts: List[MeshPart] = []
+    if lod == "lod1":
+        parts.append(rounded_box(0.36, 0.03, 0.36, bevel=0.0, name="drown_ripple_inner", material="glass_tinted").translate(0.0, 0.015, 0.0))
+        scene.add("drown_splash", parts)
+        scene.set_node_transform("drown_splash", translation=_HIDE_POS, scale=_HIDE_SCALE)
+        return "drown_splash"
+    if lod == "lod0":
+        parts.append(
+            torus_arc(0.26, 0.020, u_segs=6, v_segs=4, plane="xz", name="drown_ripple_inner", material="glass_tinted")
+            .scale(1.0, 0.45, 1.0)
+            .translate(0.0, 0.012, 0.0)
+        )
+        scene.add("drown_splash", parts)
+        scene.set_node_transform("drown_splash", translation=_HIDE_POS, scale=_HIDE_SCALE)
+        return "drown_splash"
     # Inner & outer concentric water surface ripple rings just above Y = 0.0.
     parts.append(
         torus_arc(0.24, 0.018, u_segs=28, v_segs=8, plane="xz", name="drown_ripple_inner", material="glass_tinted")

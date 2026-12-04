@@ -11,7 +11,7 @@ Coordinate system (glTF 2.0 right-handed):
 from __future__ import annotations
 
 import math
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -24,8 +24,10 @@ try:
         catmull_rom_spline,
         curved_tube,
         ellipsoid,
+        get_lod,
         hemisphere_shell,
         lathe,
+        lod_profile,
         quat_from_axis_angle,
         quat_from_euler_xyz,
         quat_mul,
@@ -50,8 +52,10 @@ except ImportError:
         catmull_rom_spline,
         curved_tube,
         ellipsoid,
+        get_lod,
         hemisphere_shell,
         lathe,
+        lod_profile,
         quat_from_axis_angle,
         quat_from_euler_xyz,
         quat_mul,
@@ -310,18 +314,13 @@ def _refit_thief_head(scene: SceneBuilder, anchors: dict) -> MeshPart:
             ],
         ),
     )
+    lod = get_lod()
     for node_name, tag, base_w, local_pts in ant_defs:
-        stalk = swept_tube(
-            local_pts,
-            ant_rads,
-            radial_segs=14,
-            smooth_subdiv=3,
-            cap_rings=4,
-            name=f"antenna_stalk_{tag}",
-            material="chitin_dark",
-        )
-        socket = ellipsoid(0.034, 0.019, 0.034, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="chitin_dark").translate(0.0, -0.004, 0.0)
-        scene.nodes[node_name] = [stalk, socket]
+        u_pts = [local_pts[0], local_pts[3], local_pts[6]] if lod == "lod1" else (local_pts if lod == "showcase" else [local_pts[0], local_pts[2], local_pts[4], local_pts[6]])
+        u_rads = [ant_rads[0], ant_rads[3], ant_rads[6]] if lod == "lod1" else (ant_rads if lod == "showcase" else [ant_rads[0], ant_rads[2], ant_rads[4], ant_rads[6]])
+        stalk = swept_tube(u_pts, u_rads, radial_segs=14, smooth_subdiv=3, cap_rings=4, name=f"antenna_stalk_{tag}", material="chitin_dark")
+        ant_list = [stalk] if lod != "showcase" else [stalk, ellipsoid(0.034, 0.019, 0.034, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="chitin_dark").translate(0.0, -0.004, 0.0)]
+        scene.nodes[node_name] = ant_list
         rel = np.asarray(base_w, dtype=np.float64) - neck_vec
         scene.set_node_transform(node_name, translation=(float(rel[0]), float(rel[1]), float(rel[2])))
 
@@ -356,6 +355,11 @@ def _spherical_eye_cap(
     material: str,
 ) -> MeshPart:
     """Closed curved elliptical cap hugging a sphere of `radius` around +Z (zero flat rim poke-out)."""
+    lod = get_lod()
+    if lod == "lod0":
+        u_segs, v_segs = min(u_segs, 8), min(v_segs, 2)
+    elif lod == "lod1":
+        u_segs, v_segs = min(u_segs, 6), 1
     phis = np.linspace(0.0, 1.0, v_segs + 1)[1:]
     thetas = np.linspace(0.0, 2.0 * math.pi, u_segs, endpoint=False)
     r_out = radius + thickness
@@ -428,11 +432,12 @@ def _build_unified_domino_mask(
     u_eye = math.atan2(float(rel_eye[0]), float(rel_eye[2]))
     v_eye = math.atan2(float(rel_eye[1]), math.hypot(float(rel_eye[0]), float(rel_eye[2])))
 
+    lod = get_lod()
     u_outer = 1.18
-    n_side = 12
+    n_side = 12 if lod == "showcase" else (3 if lod == "lod0" else 2)
     m_ring = 4 * n_side
-    n_rad = 6
-    n_back = 36
+    n_rad = 6 if lod == "showcase" else (2 if lod == "lod0" else 1)
+    n_back = 36 if lod == "showcase" else (8 if lod == "lod0" else 4)
 
     # Build ordered CCW perimeter around Left Eye Patch [0, u_outer] x [v_bot(u), v_top(u)].
     perim_u = np.zeros(m_ring, dtype=np.float64)
@@ -638,6 +643,22 @@ def _build_unified_domino_mask(
     boundary_edges = [(e0, e1) for e0, e1 in dir_edges if edge_counts[(e0, e1) if e0 < e1 else (e1, e0)] == 1]
 
     # Build crisp folded-fabric edge ring for every boundary vertex (proud cloth hem, zero eye shrink).
+    if lod != "showcase":
+        if lod == "lod1":
+            all_pos = pos_out.astype(np.float32)
+            all_tris = [(int(a), int(b), int(c)) for a, b, c in t_arr]
+        else:
+            all_pos = np.vstack([pos_out, pos_in]).astype(np.float32)
+            all_tris = [(int(a), int(b), int(c)) for a, b, c in t_arr]
+            all_tris.extend((n_surf + int(a), n_surf + int(c), n_surf + int(b)) for a, b, c in t_arr)
+            for a, b in boundary_edges:
+                all_tris.extend(((a, n_surf + b, b), (a, n_surf + a, n_surf + b)))
+        indices = np.asarray(all_tris, dtype=np.uint32).reshape(-1)
+        mask = MeshPart("bandit_mask", "gear_gold", all_pos, recompute_smooth_normals(all_pos, indices), indices)
+        if lod != "lod1":
+            mask = mask.ensure_outward()
+        scene.add("gear_bandana", mask)
+        return
     b_verts = sorted({v for e in boundary_edges for v in e})
     mid_idx_map: Dict[int, int] = {}
     mid_pts: List[np.ndarray] = []
@@ -680,7 +701,12 @@ def _pleated_cloth_tail(
     name: str,
 ) -> MeshPart:
     """Build a thick, sweeping, gracefully pleated flowing cloth banner tail with closed caps."""
-    pts = catmull_rom_spline(control_pts, samples_per_seg=7, closed=False)
+    lod = get_lod()
+    if lod == "lod1":
+        p0, p1 = np.asarray(control_pts[0], dtype=np.float64), np.asarray(control_pts[-1], dtype=np.float64)
+        dv = p1 - p0
+        return rounded_box(max(0.03, abs(float(dv[0]))), max(0.03, abs(float(dv[1]))), max(0.03, abs(float(dv[2]))), bevel=0.0, name=name, material="gear_gold").translate(*(0.5 * (p0 + p1)))
+    pts = catmull_rom_spline(control_pts, samples_per_seg=(7 if lod == "showcase" else 1), closed=False)
     n = len(pts)
     u = np.linspace(0.0, 1.0, n)
     w_arr = np.interp(u, np.linspace(0.0, 1.0, len(half_widths)), half_widths)
@@ -688,7 +714,7 @@ def _pleated_cloth_tail(
     twists = np.radians(np.linspace(twist_deg[0], twist_deg[1], n))
     tangents = np.array([_normalize(pts[min(i + 1, n - 1)] - pts[max(i - 1, 0)]) for i in range(n)])
 
-    segs = 16
+    segs = 16 if lod == "showcase" else (6 if lod == "lod0" else 4)
     angs = np.linspace(0.0, 2.0 * math.pi, segs, endpoint=False)
     cu = np.sign(np.cos(angs)) * (np.abs(np.cos(angs)) ** 0.72)
     # Subtle longitudinal cloth pleat crease along the broad ribbon faces.
@@ -707,7 +733,7 @@ def _pleated_cloth_tail(
         frames_o.append(o)
         rings.append(pts[i][None, :] + (w_arr[i] * cu)[:, None] * w[None, :] + (t_arr[i] * su)[:, None] * o[None, :])
 
-    caps = 3
+    caps = 3 if lod == "showcase" else 1
     start_r = []
     for k in range(caps - 1, 0, -1):
         ph = (k / caps) * (0.5 * math.pi)
@@ -752,12 +778,13 @@ def _add_knot_and_tails(scene: SceneBuilder, caster: _CraniumCaster) -> None:
         .rotate_xyz(rx=0.10, ry=-0.16, rz=0.22)
         .translate(knot),
     )
-    scene.add(
-        "gear_bandana",
-        torus_arc(0.027, 0.0082, u_segs=18, v_segs=8, plane="xy", name="knot_cinch_fold", material="gear_gold")
-        .rotate_xyz(rx=0.14, ry=1.42, rz=0.22)
-        .translate(knot + 0.007 * d),
-    )
+    if get_lod() == "showcase":
+        scene.add(
+            "gear_bandana",
+            torus_arc(0.027, 0.0082, u_segs=18, v_segs=8, plane="xy", name="knot_cinch_fold", material="gear_gold")
+            .rotate_xyz(rx=0.14, ry=1.42, rz=0.22)
+            .translate(knot + 0.007 * d),
+        )
 
     up = np.array([0.0, 1.0, 0.0])
     out = np.array([1.0, 0.0, 0.0])
@@ -804,7 +831,10 @@ def _add_knot_and_tails(scene: SceneBuilder, caster: _CraniumCaster) -> None:
 
 def _build_spherical_eyelid(name: str, r_outer: float, thickness: float, yaw_y: float) -> MeshPart:
     """Sleek symmetrical spherical chitin_team upper eyelid tucked cleanly under the mask brow."""
-    lid = hemisphere_shell(r_outer, r_outer, r_outer, thickness=thickness, start_phi=-0.14, u_segs=28, v_segs=12, name=name, material="chitin_team")
+    if get_lod() == "lod1":
+        lid = rounded_box(r_outer * 1.4, 0.010, r_outer * 1.2, bevel=0.0, name=name, material="chitin_team").translate(0.0, r_outer * 0.85, 0.0)
+    else:
+        lid = hemisphere_shell(r_outer, r_outer, r_outer, thickness=thickness, start_phi=-0.14, u_segs=28, v_segs=12, name=name, material="chitin_team")
     return lid.rotate_xyz(rx=-1.14, ry=yaw_y)
 
 
@@ -817,60 +847,48 @@ def _add_shifty_eyes(scene: SceneBuilder, anchors: dict, blink: float, gaze: flo
     """
     sclera_r = 0.050
     lid_outer_r = 0.062
+    lod = get_lod()
     for side, sign in (("left", 1.0), ("right", -1.0)):
         eye = np.asarray(anchors[f"eye_{side}"], dtype=np.float64)
         yaw = 0.10 * sign
 
-        # Subtle dark orbital socket rim framing the recessed compact spherical eye cleanly.
-        scene.add(
-            "eyes",
-            torus_arc(0.0525, 0.0042, u_segs=26, v_segs=8, plane="xy", name=f"eye_socket_rim_{side}", material="chitin_dark")
-            .scale(0.98, 1.00, 0.86)
-            .translate(0.0, 0.0, -0.002)
-            .rotate_xyz(rx=-0.06, ry=yaw)
-            .translate(eye),
-        )
-        # True uniform sphere bright warm-white sclera (rotationally invariant — zero stretch mismatch!).
+        if lod == "showcase":
+            scene.add(
+                "eyes",
+                torus_arc(0.0525, 0.0042, u_segs=26, v_segs=8, plane="xy", name=f"eye_socket_rim_{side}", material="chitin_dark")
+                .scale(0.98, 1.00, 0.86)
+                .translate(0.0, 0.0, -0.002)
+                .rotate_xyz(rx=-0.06, ry=yaw)
+                .translate(eye),
+            )
         sclera_local = sphere(sclera_r, u_segs=26, v_segs=18, name=f"sclera_{side}", material="eye_white")
         scene.add("eyes", sclera_local.translate(eye))
 
-        # Harmoniously forward-aligned pivoted eyeball carrying simple cute 1998 black-dot eyes:
-        # soft charcoal halo + big cute glossy jet-black dot pupil + ONE small soft upper-left glint.
         ball = f"eye_ball_{side}"
-        limbal = _spherical_eye_cap(
-            sclera_r,
-            ang_x=0.51,
-            ang_y=0.53,
-            thickness=0.0010,
-            u_segs=26,
-            v_segs=6,
-            name=f"limbal_{side}",
-            material="eye_limbal",
-        ).rotate_xyz(rx=-0.06)
         pupil = _spherical_eye_cap(
-            sclera_r + 0.0008,
-            ang_x=0.48,
-            ang_y=0.50,
-            thickness=0.0012,
-            u_segs=24,
-            v_segs=6,
-            name=f"pupil_{side}",
-            material="eye_pupil",
+            sclera_r + 0.0008, ang_x=0.48, ang_y=0.50, thickness=0.0012, u_segs=24, v_segs=6,
+            name=f"pupil_{side}", material="eye_pupil",
         ).rotate_xyz(rx=-0.06)
-        # Single soft upper-left (-X, +Y) catchlight dot aligned consistently on BOTH eyes.
-        glint_main = (
-            ellipsoid(0.0054, 0.0060, 0.0016, u_segs=14, v_segs=10, name=f"catchlight_main_{side}", material="eye_catchlight")
-            .rotate_xyz(rx=-0.20, ry=-0.20)
-            .translate(-0.0080, 0.0082, sclera_r + 0.0004)
-            .rotate_xyz(rx=-0.06)
-        )
-        scene.add(ball, [limbal, pupil, glint_main])
+        ball_parts = [pupil]
+        if lod == "showcase":
+            limbal = _spherical_eye_cap(
+                sclera_r, ang_x=0.51, ang_y=0.53, thickness=0.0010, u_segs=26, v_segs=6,
+                name=f"limbal_{side}", material="eye_limbal",
+            ).rotate_xyz(rx=-0.06)
+            ball_parts.insert(0, limbal)
+        if lod != "lod1":
+            glint_main = (
+                ellipsoid(0.0054, 0.0060, 0.0016, u_segs=14, v_segs=10, name=f"catchlight_main_{side}", material="eye_catchlight")
+                .rotate_xyz(rx=-0.20, ry=-0.20)
+                .translate(-0.0080, 0.0082, sclera_r + 0.0004)
+                .rotate_xyz(rx=-0.06)
+            )
+            ball_parts.append(glint_main)
+        scene.add(ball, ball_parts)
         gaze_clamped = max(-1.0, min(1.0, float(gaze)))
         scene.set_node_transform(ball, translation=eye, rotation=quat_from_axis_angle((0.0, 1.0, 0.0), gaze_clamped * GAZE_ANGLE))
 
-        # Sleek symmetrical spherical eyelid: inner radius = r_eye_max + 0.0072, thickness = 0.0030
-        # so zero sclera/limbal/pupil/catchlight vertex ever penetrates at any blink or gaze angle.
-        eye_local_pts = np.vstack([p.positions for p in (sclera_local, limbal, pupil, glint_main)]).astype(np.float64)
+        eye_local_pts = np.vstack([p.positions for p in [sclera_local, *ball_parts]]).astype(np.float64)
         r_eye_max = float(np.max(np.linalg.norm(eye_local_pts, axis=1)))
         lid_thick = 0.0030
         lid_outer_r = r_eye_max + 0.0072 + lid_thick
@@ -902,7 +920,7 @@ def _add_shifty_eyes(scene: SceneBuilder, anchors: dict, blink: float, gaze: flo
 def _sculpted_strap_loop(pts: np.ndarray, out_normals: np.ndarray, half_w: float, half_t: float, name: str) -> MeshPart:
     """Sweep a flat beveled closed leather crossbody strap flush to `out_normals`."""
     n = len(pts)
-    segs = 10
+    segs = 10 if get_lod() == "showcase" else 4
     angs = np.linspace(0.0, 2.0 * math.pi, segs, endpoint=False)
     cu = np.sign(np.cos(angs)) * (np.abs(np.cos(angs)) ** 0.65)
     su = np.sign(np.sin(angs)) * (np.abs(np.sin(angs)) ** 0.65)
@@ -942,8 +960,12 @@ def _add_rogue_strap_and_loot_pouch(scene: SceneBuilder, anchors: dict) -> None:
         (0.010, 0.382 + dy_c, -0.084),   # mid back
         (-0.048, 0.426 + dy_c, -0.068),  # upper-right back
     ]
+    lod = get_lod()
+    if lod == "lod1":
+        scene.add("gear_rogue", ellipsoid(0.050, 0.056, 0.054, u_segs=8, v_segs=6, name="loot_pouch_sack", material="prop_brown").translate(-0.068, 0.394 + dy_c, -0.094))
+        return
     pivot = np.array([float(tc[0]), 0.384 + dy_c, float(tc[2])], dtype=np.float64)
-    raw_pts = catmull_rom_spline(strap_ctrl, samples_per_seg=7, closed=True)
+    raw_pts = catmull_rom_spline(strap_ctrl, samples_per_seg=(7 if lod == "showcase" else (2 if lod == "lod0" else 1)), closed=True)
 
     # Ray-cast directly onto `thorax_core` only (never `neck_joint`), keeping the inner face of the
     # strap seated right onto the green chitin carapace (`r_surf + 0.0036` with `half_t = 0.0046`).
@@ -968,9 +990,12 @@ def _add_rogue_strap_and_loot_pouch(scene: SceneBuilder, anchors: dict) -> None:
     front_idx = int(np.argmax(pts[:, 2]))
     b_pos = pts[front_idx] + 0.0045 * out_n[front_idx]
     buckle_frame = rounded_box(0.036, 0.032, 0.012, bevel=0.0035, segs=2, name="strap_buckle_frame", material="gear_gold_metal").rotate_xyz(rx=10.0, rz=-42.0, degrees=True).translate(b_pos)
-    buckle_inner = rounded_box(0.020, 0.016, 0.015, bevel=0.0025, segs=2, name="strap_buckle_cut", material="gear_dark").rotate_xyz(rx=10.0, rz=-42.0, degrees=True).translate(b_pos)
-    buckle_pin = rounded_box(0.0065, 0.029, 0.015, bevel=0.0025, segs=2, name="strap_buckle_pin", material="gear_brass_trim").rotate_xyz(rx=10.0, rz=-42.0, degrees=True).translate(b_pos + np.array([0.0, 0.0, 0.0025]))
-    scene.add("gear_rogue", [buckle_frame, buckle_inner, buckle_pin])
+    if lod == "showcase":
+        buckle_inner = rounded_box(0.020, 0.016, 0.015, bevel=0.0025, segs=2, name="strap_buckle_cut", material="gear_dark").rotate_xyz(rx=10.0, rz=-42.0, degrees=True).translate(b_pos)
+        buckle_pin = rounded_box(0.0065, 0.029, 0.015, bevel=0.0025, segs=2, name="strap_buckle_pin", material="gear_brass_trim").rotate_xyz(rx=10.0, rz=-42.0, degrees=True).translate(b_pos + np.array([0.0, 0.0, 0.0025]))
+        scene.add("gear_rogue", [buckle_frame, buckle_inner, buckle_pin])
+    elif lod == "lod0":
+        scene.add("gear_rogue", buckle_frame)
 
     # Compact cinched canvas/brown loot pouch seated snugly right against the rear-right thorax flank
     # (clear above the crouched gaster & rear leg, tethered by a short taut clasp onto the strap).
@@ -1005,6 +1030,8 @@ def _add_rogue_strap_and_loot_pouch(scene: SceneBuilder, anchors: dict) -> None:
         .translate(pouch_ctr)
     )
     scene.add("gear_rogue", sack)
+    if lod != "showcase":
+        return
 
     # Golden woven drawstring cord cinched around the sack neck + two tiny dangling cord ends.
     neck_local = np.array([0.0, 0.042, 0.0])
@@ -1215,13 +1242,16 @@ def _add_thief_idle_animation(scene: SceneBuilder) -> None:
     sync_arm_idle_to_clip(scene, "Idle")
 
 
-def build_thief(blink: float = 0.0, gaze: float = -1.0) -> SceneBuilder:
+def build_thief(blink: float = 0.0, gaze: float = -1.0, *, lod: Optional[str] = None) -> SceneBuilder:
     """Build the sly, mischievous Rogue Bandit Thief Ant.
 
     `blink` in [0, 1] sets resting eyelid closure; `gaze` in [-1, 1] turns
     the shifty lookout eyes HARD left (-1) to HARD right (+1)
     (defaults to `-1.0` matching `atst301` frame #0 and `IdleLookout` t=0).
     """
+    if lod is not None:
+        with lod_profile(lod):
+            return build_thief(blink=blink, gaze=gaze)
     scene, anchors = build_base_ant(
         scene_name="ant_thief",
         include_eyes=False,
@@ -1310,9 +1340,9 @@ def build_thief(blink: float = 0.0, gaze: float = -1.0) -> SceneBuilder:
     return scene
 
 
-def build_ant(blink: float = 0.0, gaze: float = -1.0) -> SceneBuilder:
+def build_ant(blink: float = 0.0, gaze: float = -1.0, *, lod: Optional[str] = None) -> SceneBuilder:
     """Canonical module entrypoint for `build_all.py`."""
-    return build_thief(blink=blink, gaze=gaze)
+    return build_thief(blink=blink, gaze=gaze, lod=lod)
 
 
 __all__ = ["build_ant", "build_thief"]

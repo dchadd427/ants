@@ -25,6 +25,7 @@ if np is not None:
             curved_tube,
             cylinder,
             ellipsoid,
+            ensure_outward_winding,
             lathe,
             quat_from_euler_xyz,
             recompute_smooth_normals,
@@ -46,6 +47,7 @@ if np is not None:
             curved_tube,
             cylinder,
             ellipsoid,
+            ensure_outward_winding,
             lathe,
             quat_from_euler_xyz,
             recompute_smooth_normals,
@@ -961,3 +963,303 @@ def build_wallup04() -> SceneBuilder:
         replace=True,
     )
     return _finalize_item(sc, target_span=0.92)
+
+
+# ---------------------------------------------------------------------------
+# 5 Canonical 1998 Swimmer Mud Bridges (`34:bridge1` .. `38:bridge4b`)
+# ---------------------------------------------------------------------------
+
+def _build_mud_lobe(
+    name: str,
+    *,
+    cx: float,
+    cz: float,
+    rx: float,
+    rz: float,
+    h_top: float,
+    seed: float,
+    scallop: bool = False,
+    notch_ang: float | None = None,
+    notch_depth: float = 0.54,
+    segs: int = 24,
+    c_rim: Tuple[float, float, float] = (0.48, 0.44, 0.42),
+    c_mid: Tuple[float, float, float] = (0.76, 0.70, 0.65),
+    c_top: Tuple[float, float, float] = (0.96, 0.89, 0.82),
+    material: str = "item_bridge_mud",
+) -> MeshPart:
+    """Build one watertight grounded mud-bridge lobe ported from `demo_actions.js` onto Y >= 0.0."""
+    # Respect active LOD profile cleanly while staying watertight and smooth.
+    try:
+        from ..mesh_core import get_lod
+    except ImportError:
+        from mesh_core import get_lod  # type: ignore
+    lod = get_lod()
+    n_segs = max(12, int(round(segs * 0.55))) if lod == "item_game" else max(10, int(segs))
+
+    rings = (
+        (0.000, 1.00, c_rim),
+        (h_top * 0.36, 0.95, c_rim),
+        (h_top * 0.72, 0.83, c_mid),
+        (h_top * 0.93, 0.54, c_top),
+        (h_top * 0.98, 0.24, c_top),
+    )
+    pos_l: List[Tuple[float, float, float]] = []
+    uv_l: List[Tuple[float, float]] = []
+    col_l: List[Tuple[float, float, float]] = []
+
+    for r_idx, (ry, sc, col_base) in enumerate(rings):
+        for s_idx in range(n_segs):
+            ang = (s_idx / float(n_segs)) * 2.0 * math.pi
+            ca, sa = math.cos(ang), math.sin(ang)
+            if scallop:
+                sq = 1.0 / ((abs(ca) ** 3.1 + abs(sa) ** 3.1) ** (1.0 / 3.1))
+                shape = 1.0 - 0.095 * math.cos(ang * 4.0) + 0.055 * math.sin(ang * 3.0 + seed) + 0.036 * math.cos(ang * 5.0 - seed * 1.4)
+            else:
+                sq = 1.0
+                shape = 1.0 + 0.14 * math.sin(ang * 3.0 + seed) + 0.09 * math.cos(ang * 5.0 + seed * 1.7)
+            if notch_ang is not None:
+                da = math.atan2(math.sin(ang - notch_ang), math.cos(ang - notch_ang))
+                shape *= 1.0 - notch_depth * math.exp(-(da * da) / 0.36)
+            x = cx + ca * sq * rx * sc * shape
+            z = cz + sa * sq * rz * sc * shape
+            lump = (
+                0.011 * math.sin(x * 11.5 + z * 8.7 + seed) * math.cos(z * 10.4 - x * 6.5)
+                + 0.005 * math.sin(x * 23.0 - z * 19.0)
+            ) if r_idx >= 2 else 0.0
+            y = max(0.0, ry + lump)
+            mottle = 0.82 + 0.28 * (0.5 + 0.5 * math.sin(x * 11.3 + z * 9.7 + seed * 2.1) * math.cos(z * 12.1 - x * 7.9))
+            pos_l.append((x, y, z))
+            uv_l.append((x * 1.4 + 0.5, z * 1.4 + 0.5))
+            col_l.append((
+                min(1.0, col_base[0] * mottle),
+                min(1.0, col_base[1] * mottle),
+                min(1.0, col_base[2] * mottle),
+            ))
+
+    top_center_idx = len(pos_l)
+    pos_l.append((cx, h_top, cz))
+    uv_l.append((cx * 1.4 + 0.5, cz * 1.4 + 0.5))
+    col_l.append((min(1.0, c_top[0] * 1.04), min(1.0, c_top[1] * 1.04), min(1.0, c_top[2] * 1.04)))
+
+    bot_center_idx = len(pos_l)
+    pos_l.append((cx, 0.0, cz))
+    uv_l.append((cx * 1.4 + 0.5, cz * 1.4 + 0.5))
+    col_l.append(c_rim)
+
+    tris: List[Tuple[int, int, int]] = []
+    for r_idx in range(len(rings) - 1):
+        b0 = r_idx * n_segs
+        b1 = (r_idx + 1) * n_segs
+        for s_idx in range(n_segs):
+            ns = (s_idx + 1) % n_segs
+            tris.append((b0 + s_idx, b1 + ns, b0 + ns))
+            tris.append((b0 + s_idx, b1 + s_idx, b1 + ns))
+    top_ring = (len(rings) - 1) * n_segs
+    for s_idx in range(n_segs):
+        ns = (s_idx + 1) % n_segs
+        tris.append((top_ring + s_idx, top_center_idx, top_ring + ns))
+        tris.append((bot_center_idx, s_idx, ns))
+
+    pos_arr = np.asarray(pos_l, dtype=np.float32)
+    idx_arr = ensure_outward_winding(pos_arr, np.asarray(tris, dtype=np.uint32).reshape(-1))
+    nrm_arr = recompute_smooth_normals(pos_arr, idx_arr)
+    part = MeshPart(name, material, pos_arr, nrm_arr, idx_arr, uvs=np.asarray(uv_l, dtype=np.float32))
+    c_arr = np.clip(np.asarray(col_l, dtype=np.float32), 0.10, 1.0)
+    part.colors = c_arr
+    part._base_tint = c_arr.copy()
+    return part
+
+
+def _finalize_bridge(sc: SceneBuilder, *, max_footprint: float) -> SceneBuilder:
+    """Center X/Z, fit strictly inside `max_footprint` (<= 1.0 tile), and seat min_y cleanly on Y = 0.0."""
+    bmin, bmax = sc.bounds()
+    hx = float(bmax[0] - bmin[0])
+    hz = float(bmax[2] - bmin[2])
+    h_span = max(hx, hz)
+    if h_span > 1e-6:
+        s = max_footprint / h_span
+        sc.scale_all(s, 1.0, s)
+    bmin, bmax = sc.bounds()
+    cx = 0.5 * float(bmin[0] + bmax[0])
+    cz = 0.5 * float(bmin[2] + bmax[2])
+    sc.translate_all(-cx, -float(bmin[1]), -cz)
+    return sc
+
+
+def _bridge_plank(
+    name: str,
+    length: float,
+    width: float,
+    height: float,
+    *,
+    mat: str = "item_wood_stick",
+    tint_rgb: Tuple[float, float, float] = (0.72, 0.62, 0.52),
+) -> MeshPart:
+    """Rough hand-laid driftwood plank / twig slat pressed into a mud bridge deck."""
+    plank = rounded_box(length, height, width, bevel=min(0.006, 0.30 * height), segs=1, name=name, material=mat)
+    return tint_part(plank, lambda p, _n, c=tint_rgb: np.tile(np.asarray(c, dtype=np.float64), (len(p), 1)))
+
+
+def _bridge_reed(name: str, x: float, y: float, z: float, height: float, lean_x: float, lean_z: float) -> MeshPart:
+    """Small pond marsh reed sprig poking out of wet bridge mud."""
+    pts = [
+        (x, y, z),
+        (x + 0.45 * lean_x, y + 0.55 * height, z + 0.45 * lean_z),
+        (x + lean_x, y + height, z + lean_z),
+    ]
+    return curved_tube(pts, [0.011, 0.008, 0.003], samples_per_seg=2, radial_segs=6, cap_rings=2, name=name, material="item_grass_blade")
+
+
+def build_bridge1() -> SceneBuilder:
+    """Stage 1 Mud Bridge: churned silt patch, emerging first mud clod, and marsh reeds (`34:bridge1`)."""
+    register_item_materials()
+    sc = SceneBuilder(name="item_bridge1")
+    sc.set_node_transform("bridge", translation=(0.0, 0.0, 0.0))
+    parts: List[MeshPart] = [
+        _build_mud_lobe(
+            "bridge1_silt_pad",
+            cx=0.0, cz=0.0, rx=0.25, rz=0.23, h_top=0.044, seed=1.1,
+            scallop=False, notch_ang=0.65,
+            c_rim=(0.30, 0.34, 0.58), c_mid=(0.44, 0.44, 0.56), c_top=(0.66, 0.60, 0.56),
+        ),
+        _build_mud_lobe(
+            "bridge1_clod",
+            cx=-0.04, cz=-0.03, rx=0.11, rz=0.10, h_top=0.056, seed=3.7,
+            c_rim=(0.44, 0.40, 0.38), c_mid=(0.66, 0.60, 0.55), c_top=(0.82, 0.74, 0.68),
+        ),
+        _bridge_reed("bridge1_reed_0", -0.10, 0.020, -0.06, 0.058, -0.026, -0.018),
+        _bridge_reed("bridge1_reed_1", +0.06, 0.018, -0.10, 0.052, +0.024, -0.022),
+        _bridge_reed("bridge1_reed_2", -0.05, 0.018, +0.09, 0.046, -0.018, +0.024),
+    ]
+    sc.add("bridge", parts)
+    return _finalize_bridge(sc, max_footprint=0.52)
+
+
+def build_bridge2() -> SceneBuilder:
+    """Stage 2 Mud Bridge: twin wet mud clods, marsh reeds, and first rough twig planks (`35:bridge2`)."""
+    register_item_materials()
+    sc = SceneBuilder(name="item_bridge2")
+    sc.set_node_transform("bridge", translation=(0.0, 0.0, 0.0))
+    parts: List[MeshPart] = [
+        _build_mud_lobe(
+            "bridge2_main_pad",
+            cx=-0.05, cz=-0.04, rx=0.31, rz=0.27, h_top=0.056, seed=2.3,
+            scallop=False, notch_ang=0.90,
+            c_rim=(0.36, 0.36, 0.50), c_mid=(0.64, 0.58, 0.54), c_top=(0.86, 0.79, 0.72),
+        ),
+        _build_mud_lobe(
+            "bridge2_clod_se",
+            cx=+0.11, cz=+0.08, rx=0.19, rz=0.17, h_top=0.064, seed=4.1,
+            c_rim=(0.44, 0.40, 0.38), c_mid=(0.72, 0.66, 0.60), c_top=(0.92, 0.84, 0.76),
+        ),
+        _bridge_plank("bridge2_plank_0", 0.34, 0.066, 0.018, tint_rgb=(0.68, 0.56, 0.44)).rotate_xyz(rx=0.04, ry=-0.42, rz=0.03).translate(-0.04, 0.056, -0.03),
+        _bridge_plank("bridge2_plank_1", 0.28, 0.058, 0.016, tint_rgb=(0.56, 0.44, 0.34)).rotate_xyz(rx=-0.03, ry=-0.28, rz=-0.04).translate(+0.05, 0.060, +0.07),
+        _bridge_reed("bridge2_reed_0", -0.22, 0.018, +0.08, 0.062, -0.030, +0.020),
+        _bridge_reed("bridge2_reed_1", +0.18, 0.016, -0.14, 0.054, +0.025, -0.022),
+    ]
+    sc.add("bridge", parts)
+    return _finalize_bridge(sc, max_footprint=0.64)
+
+
+def build_bridge3() -> SceneBuilder:
+    """Stage 3 Mud Bridge: 3/4-built scalloped mud pad with SE water notch and rough planks (`36:bridge3`)."""
+    register_item_materials()
+    sc = SceneBuilder(name="item_bridge3")
+    sc.set_node_transform("bridge", translation=(0.0, 0.0, 0.0))
+    parts: List[MeshPart] = [
+        _build_mud_lobe(
+            "bridge3_main_pad",
+            cx=-0.03, cz=-0.02, rx=0.43, rz=0.40, h_top=0.068, seed=3.2,
+            scallop=True, notch_ang=0.85,
+            c_rim=(0.42, 0.39, 0.40), c_mid=(0.74, 0.67, 0.62), c_top=(0.94, 0.86, 0.78),
+        ),
+        _build_mud_lobe(
+            "bridge3_clod_sw",
+            cx=-0.14, cz=+0.10, rx=0.22, rz=0.19, h_top=0.078, seed=5.4,
+            c_rim=(0.46, 0.42, 0.40), c_mid=(0.76, 0.69, 0.63), c_top=(0.98, 0.90, 0.82),
+        ),
+        _bridge_plank("bridge3_plank_0", 0.56, 0.086, 0.022, tint_rgb=(0.74, 0.62, 0.48)).rotate_xyz(rx=0.02, ry=-0.14, rz=0.02).translate(-0.04, 0.070, -0.14),
+        _bridge_plank("bridge3_plank_1", 0.50, 0.082, 0.021, tint_rgb=(0.68, 0.56, 0.44)).rotate_xyz(rx=-0.02, ry=+0.08, rz=-0.02).translate(-0.08, 0.074, -0.01),
+        _bridge_plank("bridge3_plank_2", 0.42, 0.078, 0.020, tint_rgb=(0.58, 0.46, 0.36)).rotate_xyz(rx=0.03, ry=-0.18, rz=0.02).translate(-0.12, 0.076, +0.13),
+        ellipsoid(0.052, 0.026, 0.044, u_segs=10, v_segs=6, name="bridge3_pebble_0", material="item_stone_granite").translate(-0.24, 0.048, -0.20),
+        ellipsoid(0.044, 0.024, 0.038, u_segs=10, v_segs=6, name="bridge3_pebble_1", material="item_stone_granite").translate(+0.18, 0.044, -0.22),
+    ]
+    sc.add("bridge", parts)
+    return _finalize_bridge(sc, max_footprint=0.86)
+
+
+def build_bridge4() -> SceneBuilder:
+    """Stage 4 Complete Mud Bridge: full 1x1 sturdy scalloped mud causeway & plank deck (`37:bridge4`)."""
+    register_item_materials()
+    sc = SceneBuilder(name="item_bridge4")
+    sc.set_node_transform("bridge", translation=(0.0, 0.0, 0.0))
+    parts: List[MeshPart] = [
+        _build_mud_lobe(
+            "bridge4_main_pad",
+            cx=0.0, cz=0.0, rx=0.47, rz=0.47, h_top=0.076, seed=0.8,
+            scallop=True, notch_ang=None,
+            c_rim=(0.44, 0.40, 0.38), c_mid=(0.75, 0.68, 0.62), c_top=(0.96, 0.88, 0.80),
+        ),
+        _build_mud_lobe(
+            "bridge4_clod_nw",
+            cx=-0.15, cz=-0.13, rx=0.22, rz=0.19, h_top=0.088, seed=2.7,
+            c_rim=(0.48, 0.44, 0.40), c_mid=(0.78, 0.71, 0.64), c_top=(0.98, 0.90, 0.82),
+        ),
+        _build_mud_lobe(
+            "bridge4_clod_se",
+            cx=+0.16, cz=+0.12, rx=0.21, rz=0.20, h_top=0.085, seed=6.1,
+            c_rim=(0.48, 0.44, 0.40), c_mid=(0.76, 0.69, 0.63), c_top=(0.96, 0.88, 0.80),
+        ),
+        # Four sturdy rough-hewn timber planks pressed firmly into the mud causeway crown.
+        _bridge_plank("bridge4_plank_0", 0.68, 0.098, 0.024, tint_rgb=(0.78, 0.66, 0.52)).rotate_xyz(ry=+0.05).translate(0.0, 0.084, -0.21),
+        _bridge_plank("bridge4_plank_1", 0.72, 0.104, 0.025, tint_rgb=(0.72, 0.60, 0.46)).rotate_xyz(ry=-0.04).translate(0.0, 0.088, -0.07),
+        _bridge_plank("bridge4_plank_2", 0.72, 0.102, 0.025, tint_rgb=(0.76, 0.64, 0.50)).rotate_xyz(ry=+0.03).translate(0.0, 0.087, +0.07),
+        _bridge_plank("bridge4_plank_3", 0.66, 0.096, 0.024, tint_rgb=(0.70, 0.58, 0.45)).rotate_xyz(ry=-0.06).translate(0.0, 0.082, +0.21),
+        # Twin side stringer twigs + packed bank stones locking the planks cleanly into the mud pad.
+        _bridge_plank("bridge4_rail_l", 0.056, 0.64, 0.022, tint_rgb=(0.54, 0.42, 0.32)).translate(-0.33, 0.072, 0.0),
+        _bridge_plank("bridge4_rail_r", 0.056, 0.64, 0.022, tint_rgb=(0.54, 0.42, 0.32)).translate(+0.33, 0.072, 0.0),
+        ellipsoid(0.056, 0.030, 0.046, u_segs=10, v_segs=6, name="bridge4_stone_nw", material="item_stone_granite").translate(-0.34, 0.048, -0.32),
+        ellipsoid(0.052, 0.028, 0.044, u_segs=10, v_segs=6, name="bridge4_stone_ne", material="item_stone_granite").translate(+0.34, 0.046, -0.31),
+        ellipsoid(0.054, 0.028, 0.048, u_segs=10, v_segs=6, name="bridge4_stone_sw", material="item_stone_granite").translate(-0.33, 0.046, +0.32),
+        ellipsoid(0.050, 0.026, 0.044, u_segs=10, v_segs=6, name="bridge4_stone_se", material="item_stone_granite").translate(+0.33, 0.044, +0.32),
+    ]
+    sc.add("bridge", parts)
+    return _finalize_bridge(sc, max_footprint=1.00)
+
+
+def build_bridge4b() -> SceneBuilder:
+    """Weathered Mud Bridge Variant: settled organic lobes, worn cracked planks & moss (`38:bridge4b`)."""
+    register_item_materials()
+    sc = SceneBuilder(name="item_bridge4b")
+    sc.set_node_transform("bridge", translation=(0.0, 0.0, 0.0))
+    parts: List[MeshPart] = [
+        _build_mud_lobe(
+            "bridge4b_main_pad",
+            cx=+0.01, cz=-0.01, rx=0.45, rz=0.46, h_top=0.070, seed=4.9,
+            scallop=True, notch_ang=2.35, notch_depth=0.22,
+            c_rim=(0.40, 0.37, 0.36), c_mid=(0.68, 0.63, 0.58), c_top=(0.88, 0.81, 0.74),
+        ),
+        _build_mud_lobe(
+            "bridge4b_clod_ne",
+            cx=+0.14, cz=-0.12, rx=0.21, rz=0.19, h_top=0.080, seed=7.3,
+            c_rim=(0.44, 0.40, 0.38), c_mid=(0.72, 0.66, 0.60), c_top=(0.90, 0.83, 0.76),
+        ),
+        _build_mud_lobe(
+            "bridge4b_clod_sw",
+            cx=-0.12, cz=+0.14, rx=0.20, rz=0.18, h_top=0.076, seed=8.8,
+            c_rim=(0.44, 0.40, 0.38), c_mid=(0.70, 0.64, 0.59), c_top=(0.88, 0.82, 0.75),
+        ),
+        # Settled, crooked weathered timber planks with split center board and damp moss patches.
+        _bridge_plank("bridge4b_plank_0", 0.62, 0.092, 0.022, tint_rgb=(0.54, 0.45, 0.36)).rotate_xyz(rx=0.03, ry=-0.10, rz=0.04).translate(-0.02, 0.076, -0.20),
+        _bridge_plank("bridge4b_plank_1a", 0.32, 0.094, 0.022, tint_rgb=(0.50, 0.42, 0.34)).rotate_xyz(rx=-0.04, ry=+0.08, rz=-0.05).translate(-0.17, 0.078, -0.05),
+        _bridge_plank("bridge4b_plank_1b", 0.30, 0.090, 0.021, tint_rgb=(0.60, 0.50, 0.40)).rotate_xyz(rx=0.03, ry=-0.12, rz=+0.04).translate(+0.18, 0.076, -0.04),
+        _bridge_plank("bridge4b_plank_2", 0.64, 0.094, 0.022, tint_rgb=(0.56, 0.48, 0.38)).rotate_xyz(rx=-0.02, ry=+0.09, rz=-0.03).translate(+0.02, 0.078, +0.10),
+        _bridge_plank("bridge4b_plank_3", 0.54, 0.088, 0.020, tint_rgb=(0.48, 0.41, 0.34)).rotate_xyz(rx=0.04, ry=-0.14, rz=0.02).translate(+0.03, 0.072, +0.23),
+        # Damp moss patches & weathered bank pebbles showing age vs fresh `bridge4`.
+        ellipsoid(0.085, 0.024, 0.068, u_segs=10, v_segs=6, name="bridge4b_moss_nw", material="item_stone_moss").translate(-0.28, 0.056, -0.24),
+        ellipsoid(0.076, 0.022, 0.062, u_segs=10, v_segs=6, name="bridge4b_moss_se", material="item_stone_moss").translate(+0.27, 0.054, +0.24),
+        ellipsoid(0.052, 0.026, 0.044, u_segs=10, v_segs=6, name="bridge4b_stone_ne", material="item_stone_granite").translate(+0.31, 0.046, -0.28),
+        ellipsoid(0.048, 0.024, 0.042, u_segs=10, v_segs=6, name="bridge4b_stone_sw", material="item_stone_granite").translate(-0.26, 0.044, +0.28),
+    ]
+    sc.add("bridge", parts)
+    return _finalize_bridge(sc, max_footprint=0.96)

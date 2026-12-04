@@ -14,8 +14,36 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Un
 import numpy as np
 
 try:
+    from .lod_profiles import (
+        LOD_PROFILES,
+        get_lod,
+        is_showcase,
+        lod_profile,
+        normalize_lod,
+        scale_box,
+        scale_lathe,
+        scale_shell,
+        scale_torus,
+        scale_tube,
+        scale_uv,
+        subsample_sequence,
+    )
     from .materials import get_material
 except ImportError:
+    from lod_profiles import (  # type: ignore
+        LOD_PROFILES,
+        get_lod,
+        is_showcase,
+        lod_profile,
+        normalize_lod,
+        scale_box,
+        scale_lathe,
+        scale_shell,
+        scale_torus,
+        scale_tube,
+        scale_uv,
+        subsample_sequence,
+    )
     from materials import get_material  # type: ignore
 
 Vec3Like = Union[Sequence[float], np.ndarray]
@@ -762,7 +790,7 @@ def superellipsoid(
     u_segs: int = 28, v_segs: int = 20, *, name: str = "superellipsoid", material: str = "chitin_team",
 ) -> MeshPart:
     """Build a smooth closed superellipsoid centered at origin with seam-free UVs."""
-    u_segs, v_segs = max(6, int(u_segs)), max(4, int(v_segs))
+    u_segs, v_segs = scale_uv(u_segs, v_segs)
     e1, e2 = max(0.08, float(e1)), max(0.08, float(e2))
     phis = np.linspace(-0.5 * math.pi, 0.5 * math.pi, v_segs + 1)[1:-1]
     thetas = np.linspace(0.0, 2.0 * math.pi, u_segs, endpoint=False)
@@ -828,13 +856,13 @@ def swept_tube(
     if len(raw_pts) < 2:
         raise ValueError("swept_tube points collapsed to fewer than 2 distinct points")
 
+    radial_segs, smooth_subdiv, cap_rings = scale_tube(radial_segs, smooth_subdiv, cap_rings, len(raw_pts))
     if smooth_subdiv > 0:
         pts = catmull_rom_spline(raw_pts, samples_per_seg=smooth_subdiv, closed=closed)
         rad = _resample_radii(raw_rad, len(raw_pts) if closed else len(raw_pts) - 1, smooth_subdiv, closed)
     else:
         pts, rad = raw_pts, raw_rad
 
-    radial_segs, cap_rings = max(5, int(radial_segs)), max(2, int(cap_rings))
     tangents, f_n, f_b = _parallel_transport_frames(pts, closed)
     angles = np.linspace(0.0, 2.0 * math.pi, radial_segs, endpoint=False)
     ca, sa = np.cos(angles)[:, None], np.sin(angles)[:, None]
@@ -937,7 +965,9 @@ def lathe(
     prof = [(max(0.0, float(r)), float(h)) for r, h in profile_rz]
     if len(prof) < 2:
         raise ValueError("lathe requires at least 2 profile points")
-    radial_segs = max(6, int(radial_segs))
+    radial_segs, max_prof = scale_lathe(radial_segs, len(prof))
+    if len(prof) > max_prof:
+        prof = subsample_sequence(prof, max_prof)
     thetas = np.linspace(0.0, 2.0 * math.pi, radial_segs, endpoint=False)
     sin_t, cos_t = np.sin(thetas), np.cos(thetas)
     u_ring = _mirrored_theta_u(thetas, 2.0 * math.pi * max([r for r, _ in prof] or [0.05]))
@@ -1041,7 +1071,7 @@ def torus_arc(
     name: str = "torus_arc", material: str = "gear_gold",
 ) -> MeshPart:
     """Build a full torus or capped toroidal arc in the XY (default), XZ, or YZ plane."""
-    u_segs, v_segs = max(6, int(u_segs)), max(6, int(v_segs))
+    u_segs, v_segs = scale_torus(u_segs, v_segs)
     span = float(end_ang - start_ang)
     if abs(span) <= 1e-6:
         raise ValueError("torus_arc requires a non-zero angular span")
@@ -1092,8 +1122,8 @@ def rounded_box(
 ) -> MeshPart:
     """Build a watertight beveled box centered at origin with exact size (sx, sy, sz)."""
     hx, hy, hz = 0.5 * float(sx), 0.5 * float(sy), 0.5 * float(sz)
+    bevel, segs = scale_box(bevel, segs)
     b = max(0.0, min(float(bevel), 0.49 * min(sx, sy, sz)))
-    segs = max(1, int(segs))
 
     if b <= 1e-6:
         faces = [
@@ -1164,7 +1194,7 @@ def hemisphere_shell(
     name: str = "shell", material: str = "gear_gold",
 ) -> MeshPart:
     """Build a watertight thickened dome/helmet shell with a beveled bottom rim."""
-    u_segs, v_segs = max(8, int(u_segs)), max(4, int(v_segs))
+    u_segs, v_segs = scale_shell(u_segs, v_segs)
     thickness, e1, e2 = max(1e-3, float(thickness)), max(0.1, float(e1)), max(0.1, float(e2))
     phis = np.linspace(float(start_phi), 0.5 * math.pi, v_segs + 1)[:-1]
     thetas = np.linspace(0.0, 2.0 * math.pi, u_segs, endpoint=False)

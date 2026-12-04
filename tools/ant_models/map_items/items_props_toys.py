@@ -33,6 +33,7 @@ if np is not None:
             curved_tube,
             cylinder,
             ellipsoid,
+            get_lod,
             lathe,
             recompute_smooth_normals,
             rounded_box,
@@ -53,6 +54,7 @@ if np is not None:
             curved_tube,
             cylinder,
             ellipsoid,
+            get_lod,
             lathe,
             recompute_smooth_normals,
             rounded_box,
@@ -660,14 +662,15 @@ def build_slinky() -> SceneBuilder:
     """Classic gunmetal flat-ribbon spring-steel Slinky standing upright in a half-circle arch (`242:slinky`)."""
     register_item_materials()
     sc = SceneBuilder(name="item_slinky")
+    is_game = get_lod() == "item_game"
     coil = _slinky_flat_ribbon_arch(
         arch_rad=0.272,
         coil_rad=0.174,
-        n_arch_turns=61.5,
-        n_foot_turns=1.5,
-        pts_per_turn=18,
-        ribbon_hw=0.0125,
-        ribbon_ht=0.0018,
+        n_arch_turns=30.5 if is_game else 61.5,
+        n_foot_turns=1.0 if is_game else 1.5,
+        pts_per_turn=10 if is_game else 18,
+        ribbon_hw=0.014 if is_game else 0.0125,
+        ribbon_ht=0.0022 if is_game else 0.0018,
         material="item_slinky_steel",
         name="slinky_spring",
     )
