@@ -47,6 +47,8 @@ add_library(ants_app STATIC
     render3d/terrain_3d.cpp
     render3d/units_3d.cpp
     render3d/items_3d.cpp
+    render3d/vfx_3d_collect.cpp
+    render3d/vfx_3d.cpp
     render3d/renderer_3d.cpp
     renderer.cpp
     renderer_textures.cpp

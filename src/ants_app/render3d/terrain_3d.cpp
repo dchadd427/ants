@@ -48,6 +48,7 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
     }
 
     if (!ground_prog_.compile("terrain_ground", kTileGroundVs, kTileGroundFs, error_out) ||
+        !bank_prog_.compile("terrain_pond_banks", kPondBankVs, kPondBankFs, error_out) ||
         !basin_prog_.compile("terrain_basin", kBasinSealVs, kBasinSealFs, error_out) ||
         !stitch_prog_.compile("terrain_mask_stitch", kMaskQuadVs, kMaskStitchFs, error_out) ||
         !blur_prog_.compile("terrain_mask_blur", kMaskQuadVs, kMaskBlurFs, error_out)) {
@@ -81,19 +82,33 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
         return false;
     }
 
-    // Unit quad [0,1]^2 for chunks and basin seal
+    // Unit quad [0,1]^2 + instanced chunk buffer (locations 1 & 2, divisor 1)
     static constexpr float kQuadVerts[12] = {
         0.0f, 0.0f,  1.0f, 1.0f,  1.0f, 0.0f,
         0.0f, 0.0f,  0.0f, 1.0f,  1.0f, 1.0f
     };
     gl::gen_vertex_arrays(1, &quad_vao_);
     gl::gen_buffers(1, &quad_vbo_);
+    gl::gen_buffers(1, &chunk_inst_vbo_);
     gl::bind_vertex_array(quad_vao_);
     gl::bind_buffer(gl::kArrayBuffer, quad_vbo_);
     gl::buffer_data(gl::kArrayBuffer, sizeof(kQuadVerts), kQuadVerts, gl::kStaticDraw);
     gl::enable_vertex_attrib_array(0);
     gl::vertex_attrib_pointer(0, 2, gl::kFloat, gl::kFalse, 0, nullptr);
+
+    gl::bind_buffer(gl::kArrayBuffer, chunk_inst_vbo_);
+    gl::buffer_data(gl::kArrayBuffer,
+                    static_cast<gl::GLsizeiptr>(static_cast<size_t>(kMaxDesktopSlots) * sizeof(ChunkInstance)),
+                    nullptr, gl::kDynamicDraw);
+    const gl::GLsizei cstride = static_cast<gl::GLsizei>(sizeof(ChunkInstance));
+    gl::enable_vertex_attrib_array(1);
+    gl::vertex_attrib_pointer(1, 4, gl::kFloat, gl::kFalse, cstride, reinterpret_cast<const void*>(offsetof(ChunkInstance, ox)));
+    gl::vertex_attrib_divisor(1, 1);
+    gl::enable_vertex_attrib_array(2);
+    gl::vertex_attrib_pointer(2, 1, gl::kFloat, gl::kFalse, cstride, reinterpret_cast<const void*>(offsetof(ChunkInstance, layer)));
+    gl::vertex_attrib_divisor(2, 1);
     gl::bind_vertex_array(0u);
+    gl::bind_buffer(gl::kArrayBuffer, 0u);
 
     gl::gen_vertex_arrays(1, &empty_vao_);
 
@@ -110,6 +125,9 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
     ground_prog_.set_int("u_shadowMap", 3);
     ground_prog_.set_int("u_fogTex", 4);
     ground_prog_.set_vec2("u_atlasGrid", 16.0f, 15.0f);
+
+    bank_prog_.use();
+    bank_prog_.set_int("u_fogTex", 4);
 
     basin_prog_.use();
     basin_prog_.set_int("u_fogTex", 4);
@@ -131,7 +149,160 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
     return true;
 }
 
+void TerrainRenderer3D::destroy_pond_banks() noexcept {
+    if (gl::loaded()) {
+        if (bank_ibo_ != 0u) gl::delete_buffers(1, &bank_ibo_);
+        if (bank_vbo_ != 0u) gl::delete_buffers(1, &bank_vbo_);
+        if (bank_vao_ != 0u) gl::delete_vertex_arrays(1, &bank_vao_);
+    }
+    bank_ibo_ = bank_vbo_ = bank_vao_ = 0u;
+    bank_index_count_ = 0u;
+    bank_vram_bytes_ = 0u;
+}
+
+void TerrainRenderer3D::rebuild_pond_banks(const ants::sim::Grid& grid) {
+    destroy_pond_banks();
+    if (cols_ == 0u || rows_ == 0u || map_rgba_.size() < static_cast<size_t>(cols_) * static_cast<size_t>(rows_) * 4u) {
+        return;
+    }
+
+    auto is_water = [&](int32_t c, int32_t r) -> bool {
+        if (c < 0 || r < 0 || static_cast<uint32_t>(c) >= cols_ || static_cast<uint32_t>(r) >= rows_) return false;
+        const size_t o = (static_cast<size_t>(r) * static_cast<size_t>(cols_) + static_cast<size_t>(c)) * 4u;
+        return map_rgba_[o] == kAtlasWater ||
+               grid.get_cell(static_cast<uint32_t>(c), static_cast<uint32_t>(r)).terrain_type == ants::sim::TERRAIN_WATER;
+    };
+
+    struct BankVert {
+        float px, py, pz;
+        float nx, ny, nz;
+        float cr, cg, cb;
+    };
+    // 4 vertical sloped earthen shoreline bank stations hugging the shoreline lip cleanly: [inwardOffset, y, r, g, b]
+    static constexpr float kRings[4][5] = {
+        {-0.06f, -0.012f, 0.036f, 0.030f, 0.024f},
+        { 0.03f, -0.340f, 0.022f, 0.022f, 0.028f},
+        { 0.11f, -0.820f, 0.010f, 0.020f, 0.050f},
+        { 0.18f, -1.370f, 0.004f, 0.016f, 0.072f},
+    };
+    struct EdgeDir {
+        int32_t dc, dr;
+        float x0, z0, x1, z1, in_x, in_z;
+    };
+    static constexpr EdgeDir kDirs[4] = {
+        { 0, -1, 0.0f, 0.0f, 1.0f, 0.0f,  0.0f,  1.0f},  // North bank
+        { 0,  1, 1.0f, 1.0f, 0.0f, 1.0f,  0.0f, -1.0f},  // South bank
+        {-1,  0, 0.0f, 1.0f, 0.0f, 0.0f,  1.0f,  0.0f},  // West bank
+        { 1,  0, 1.0f, 0.0f, 1.0f, 1.0f, -1.0f,  0.0f},  // East bank
+    };
+
+    constexpr uint32_t kMaxEdges = 16384u;
+    constexpr int kSegs = 2;
+    constexpr float kExt = 0.04f;
+    const float max_x = static_cast<float>(cols_);
+    const float max_z = static_cast<float>(rows_);
+
+    std::vector<BankVert> verts;
+    std::vector<uint32_t> indices;
+    uint32_t edge_count = 0u;
+
+    for (uint32_t r = 0u; r < rows_ && edge_count < kMaxEdges; ++r) {
+        for (uint32_t c = 0u; c < cols_ && edge_count < kMaxEdges; ++c) {
+            if (!is_water(static_cast<int32_t>(c), static_cast<int32_t>(r))) continue;
+            for (const EdgeDir& dd : kDirs) {
+                const int32_t nc = static_cast<int32_t>(c) + dd.dc;
+                const int32_t nr = static_cast<int32_t>(r) + dd.dr;
+                if (is_water(nc, nr)) continue;
+                // South map border is sealed by kBasinSealVs at Z = rows.
+                if (nr >= static_cast<int32_t>(rows_)) continue;
+
+                const float ax = static_cast<float>(c) + dd.x0;
+                const float az = static_cast<float>(r) + dd.z0;
+                const float bx = static_cast<float>(c) + dd.x1;
+                const float bz = static_cast<float>(r) + dd.z1;
+                const float tx = bx - ax;
+                const float tz = bz - az;
+                const float sx = ax - tx * kExt;
+                const float sz = az - tz * kExt;
+                const float ex = bx + tx * kExt;
+                const float ez = bz + tz * kExt;
+
+                const float nlen = std::sqrt((dd.in_x * 0.78f) * (dd.in_x * 0.78f) +
+                                             0.62f * 0.62f +
+                                             (dd.in_z * 0.78f) * (dd.in_z * 0.78f));
+                const float nx = (dd.in_x * 0.78f) / nlen;
+                const float ny = 0.62f / nlen;
+                const float nz = (dd.in_z * 0.78f) / nlen;
+
+                const uint32_t base_v = static_cast<uint32_t>(verts.size());
+                for (int ri = 0; ri < 4; ++ri) {
+                    const float off = kRings[ri][0];
+                    const float y = kRings[ri][1];
+                    for (int si = 0; si <= kSegs; ++si) {
+                        const float u = static_cast<float>(si) / static_cast<float>(kSegs);
+                        const float px_raw = sx + (ex - sx) * u;
+                        const float pz_raw = sz + (ez - sz) * u;
+                        const float wob = (ri == 1 || ri == 2) ? (std::sin(px_raw * 4.3f + pz_raw * 3.7f) * 0.030f) : 0.0f;
+                        const float shade = 0.86f + 0.24f * (0.5f + 0.5f * std::sin(px_raw * 5.7f - pz_raw * 4.9f + static_cast<float>(ri) * 1.4f));
+                        const float vx = std::clamp(px_raw + dd.in_x * (off + wob), 0.0f, max_x);
+                        const float vz = std::clamp(pz_raw + dd.in_z * (off + wob), 0.0f, max_z);
+                        verts.push_back(BankVert{
+                            vx, y, vz,
+                            nx, ny, nz,
+                            kRings[ri][2] * shade, kRings[ri][3] * shade, kRings[ri][4] * shade
+                        });
+                    }
+                }
+                constexpr uint32_t stride = static_cast<uint32_t>(kSegs + 1);
+                for (uint32_t ri = 0u; ri < 3u; ++ri) {
+                    for (uint32_t si = 0u; si < static_cast<uint32_t>(kSegs); ++si) {
+                        const uint32_t a = base_v + ri * stride + si;
+                        const uint32_t b = a + 1u;
+                        const uint32_t p2 = a + stride;
+                        const uint32_t p3 = p2 + 1u;
+                        indices.push_back(a); indices.push_back(p3); indices.push_back(b);
+                        indices.push_back(a); indices.push_back(p2); indices.push_back(p3);
+                    }
+                }
+                ++edge_count;
+                if (edge_count >= kMaxEdges) break;
+            }
+        }
+    }
+
+    if (indices.empty()) return;
+
+    gl::gen_vertex_arrays(1, &bank_vao_);
+    gl::gen_buffers(1, &bank_vbo_);
+    gl::gen_buffers(1, &bank_ibo_);
+    if (bank_vao_ == 0u || bank_vbo_ == 0u || bank_ibo_ == 0u) {
+        destroy_pond_banks();
+        return;
+    }
+
+    gl::bind_vertex_array(bank_vao_);
+    gl::bind_buffer(gl::kArrayBuffer, bank_vbo_);
+    const size_t vbytes = verts.size() * sizeof(BankVert);
+    gl::buffer_data(gl::kArrayBuffer, static_cast<gl::GLsizeiptr>(vbytes), verts.data(), gl::kStaticDraw);
+    const gl::GLsizei bstride = static_cast<gl::GLsizei>(sizeof(BankVert));
+    gl::enable_vertex_attrib_array(0);
+    gl::vertex_attrib_pointer(0, 3, gl::kFloat, gl::kFalse, bstride, reinterpret_cast<const void*>(offsetof(BankVert, px)));
+    gl::enable_vertex_attrib_array(1);
+    gl::vertex_attrib_pointer(1, 3, gl::kFloat, gl::kFalse, bstride, reinterpret_cast<const void*>(offsetof(BankVert, nx)));
+    gl::enable_vertex_attrib_array(2);
+    gl::vertex_attrib_pointer(2, 3, gl::kFloat, gl::kFalse, bstride, reinterpret_cast<const void*>(offsetof(BankVert, cr)));
+
+    gl::bind_buffer(gl::kElementArrayBuffer, bank_ibo_);
+    const size_t ibytes = indices.size() * sizeof(uint32_t);
+    gl::buffer_data(gl::kElementArrayBuffer, static_cast<gl::GLsizeiptr>(ibytes), indices.data(), gl::kStaticDraw);
+    gl::bind_vertex_array(0u);
+
+    bank_index_count_ = static_cast<uint32_t>(indices.size());
+    bank_vram_bytes_ = static_cast<uint64_t>(vbytes + ibytes);
+}
+
 void TerrainRenderer3D::destroy_map_resources() noexcept {
+    destroy_pond_banks();
     if (gl::loaded()) {
         if (map_tex_ != 0u) gl::delete_textures(1, &map_tex_);
         if (fog_tex_ != 0u) gl::delete_textures(1, &fog_tex_);
@@ -143,6 +314,7 @@ void TerrainRenderer3D::destroy_map_resources() noexcept {
     mask_slots_allocated_ = 0;
     lru_.clear();
     visible_chunks_.clear();
+    chunk_instances_.clear();
     cols_ = 0u;
     rows_ = 0u;
     map_rgba_.clear();
@@ -160,13 +332,15 @@ void TerrainRenderer3D::shutdown() noexcept {
         if (mask_fbo_ != 0u) gl::delete_framebuffers(1, &mask_fbo_);
         if (atlas_tex_ != 0u) gl::delete_textures(1, &atlas_tex_);
         if (mask_atlas_tex_ != 0u) gl::delete_textures(1, &mask_atlas_tex_);
+        if (chunk_inst_vbo_ != 0u) gl::delete_buffers(1, &chunk_inst_vbo_);
         if (quad_vbo_ != 0u) gl::delete_buffers(1, &quad_vbo_);
         if (quad_vao_ != 0u) gl::delete_vertex_arrays(1, &quad_vao_);
         if (empty_vao_ != 0u) gl::delete_vertex_arrays(1, &empty_vao_);
     }
     scratch_a_ = scratch_b_ = mask_fbo_ = 0u;
-    atlas_tex_ = mask_atlas_tex_ = quad_vbo_ = quad_vao_ = empty_vao_ = 0u;
+    atlas_tex_ = mask_atlas_tex_ = chunk_inst_vbo_ = quad_vbo_ = quad_vao_ = empty_vao_ = 0u;
     ground_prog_.destroy();
+    bank_prog_.destroy();
     basin_prog_.destroy();
     stitch_prog_.destroy();
     blur_prog_.destroy();
@@ -313,6 +487,11 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
                 s.cy = -1;
                 s.last_used = 0u;
             }
+            rebuild_pond_banks(grid);
+            vram_bytes_ = static_vram_bytes_ + bank_vram_bytes_ +
+                          static_cast<uint64_t>(cols) * static_cast<uint64_t>(rows) * 5ull +
+                          static_cast<uint64_t>(mask_slots_allocated_) * static_cast<uint64_t>(kChunkTexSize) *
+                          static_cast<uint64_t>(kChunkTexSize) * 4ull;
         }
     }
 
@@ -546,18 +725,46 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     ground_prog_.set_vec4_array("u_ripples[0]", 8, rip_data);
     ground_prog_.set_int("u_rippleCount", rip_count);
 
-    gl::bind_vertex_array(quad_vao_);
+    chunk_instances_.clear();
+    chunk_instances_.reserve(visible_chunks_.size());
     for (const VisibleChunk& vc : visible_chunks_) {
         const float ox = static_cast<float>(vc.cx * kChunkTiles);
         const float oy = static_cast<float>(vc.cy * kChunkTiles);
         const float sw = std::min<float>(static_cast<float>(kChunkTiles), static_cast<float>(cols_) - ox);
         const float sh = std::min<float>(static_cast<float>(kChunkTiles), static_cast<float>(rows_) - oy);
         if (sw <= 0.0f || sh <= 0.0f) continue;
-        ground_prog_.set_vec2("u_chunkOrigin", ox, oy);
-        ground_prog_.set_float("u_chunkLayer", static_cast<float>(vc.slot));
-        ground_prog_.set_vec2("u_quadOrigin", ox, oy);
-        ground_prog_.set_vec2("u_quadSize", sw, sh);
-        gl::draw_arrays(gl::kTriangles, 0, 6);
+        if (chunk_instances_.size() < static_cast<size_t>(kMaxDesktopSlots)) {
+            chunk_instances_.push_back(ChunkInstance{ox, oy, sw, sh, static_cast<float>(vc.slot)});
+        }
+    }
+
+    if (!chunk_instances_.empty()) {
+        gl::bind_buffer(gl::kArrayBuffer, chunk_inst_vbo_);
+        gl::buffer_sub_data(gl::kArrayBuffer, 0,
+                            static_cast<gl::GLsizeiptr>(chunk_instances_.size() * sizeof(ChunkInstance)),
+                            chunk_instances_.data());
+        gl::bind_buffer(gl::kArrayBuffer, 0u);
+
+        gl::bind_vertex_array(quad_vao_);
+        gl::draw_arrays_instanced(gl::kTriangles, 0, 6, static_cast<gl::GLsizei>(chunk_instances_.size()));
+        ++draws;
+    }
+
+    // Crisp 3D sloped earthen shoreline banks around recessed water basins (1 single draw call)
+    if (pass == 1 && bank_vao_ != 0u && bank_index_count_ > 0u && bank_prog_) {
+        gl::disable(gl::kCullFace);
+        bank_prog_.use();
+        bank_prog_.set_mat4("u_viewProj", view_proj);
+        bank_prog_.set_vec2("u_mapSize", static_cast<float>(cols_), static_cast<float>(rows_));
+        bank_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
+        bank_prog_.set_vec3("u_keyDir", lighting.key_dir);
+        bank_prog_.set_vec3("u_fillDir", lighting.fill_dir);
+        bank_prog_.set_vec3("u_keyColor", lighting.key_color);
+        bank_prog_.set_vec3("u_fillColor", lighting.fill_color);
+        bank_prog_.set_vec3("u_skyColor", lighting.sky_color);
+        bank_prog_.set_vec4("u_lightMix", lighting.light_mix);
+        gl::bind_vertex_array(bank_vao_);
+        gl::draw_elements(gl::kTriangles, static_cast<gl::GLsizei>(bank_index_count_), gl::kUnsignedInt, nullptr);
         ++draws;
     }
 
@@ -568,6 +775,7 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
         basin_prog_.set_mat4("u_viewProj", view_proj);
         basin_prog_.set_vec2("u_mapSize", static_cast<float>(cols_), static_cast<float>(rows_));
         basin_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
+        gl::bind_vertex_array(quad_vao_);
         gl::draw_arrays(gl::kTriangles, 0, 6);
         ++draws;
     }

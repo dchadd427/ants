@@ -34,6 +34,7 @@
 #include "ants_app/health_changes.hpp"
 #include "ants_app/health_marks.hpp"
 #include "ants_app/render_backend.hpp"
+#include "ants_app/render3d/vfx_3d.hpp"
 #include "ants_app/scene_list.hpp"
 #include "ants_app/screen_layout.hpp"
 #include "ants_app/view_zoom.hpp"
@@ -557,6 +558,8 @@ public:
     bool enable_view_3d(const std::string& override_models_dir = {}, std::string* error_out = nullptr);
     void disable_view_3d() noexcept;
     bool is_view_3d_active() const noexcept { return view_3d_active_; }
+    void set_occlusion_mode_3d(render3d::OcclusionMode3D mode) noexcept { occlusion_mode_3d_ = mode; }
+    render3d::OcclusionMode3D occlusion_mode_3d() const noexcept { return occlusion_mode_3d_; }
     render3d::Renderer3D* renderer_3d() noexcept { return renderer_3d_.get(); }
     const render3d::Renderer3D* renderer_3d() const noexcept { return renderer_3d_.get(); }
     SDL_Renderer* get_sdl_renderer() const noexcept { return backend_ ? backend_->sdl_renderer() : nullptr; }
@@ -609,8 +612,8 @@ private:
     void render_terrain_layer2_structures(const SceneList& scene);
     void render_fog_of_war(const SceneList& scene);
     void draw_sorted_entities(const SceneList& scene);
-    void draw_scene_effects(const SceneList& scene);
-    void draw_overlays(const SceneList& scene);
+    void draw_scene_effects(const SceneList& scene, bool skip_3d_vfx = false);
+    void draw_overlays(const SceneList& scene, bool skip_3d_vfx = false);
     int64_t overlay_now_ms() const;
     void draw_score_number(int32_t amount, int32_t world_x, int32_t world_y);
     void render_tile_grid(const ants::sim::Grid& grid, int32_t mouse_x, int32_t mouse_y);
@@ -866,6 +869,7 @@ private:
     std::vector<TransientEffect> transient_effects_{};
     uint32_t sub_tick_ms_{0};
     std::unique_ptr<render3d::Renderer3D> renderer_3d_;
+    render3d::OcclusionMode3D occlusion_mode_3d_{render3d::OcclusionMode3D::Silhouette};
     bool view_3d_active_{false};
 };
 

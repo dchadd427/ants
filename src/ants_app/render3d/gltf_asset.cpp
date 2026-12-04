@@ -402,12 +402,8 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
         uint8_t team_slot{0};
         bool is_blend{false};
         bool double_sided{false};
-        std::string base_uri;
-        std::string normal_uri;
-        std::string mr_uri;
-        int32_t emb_base{-1};
-        int32_t emb_normal{-1};
-        int32_t emb_mr{-1};
+        bool is_fire_volume{false};
+        bool is_spark_volume{false};
     };
     const uint32_t mat_count = static_cast<uint32_t>(std::min<size_t>(std::max<size_t>(1u, data->materials_count), kMaxMaterialsPerAsset));
     out.material_count = mat_count;
@@ -436,8 +432,11 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
         for (uint32_t mi = 0; mi < mat_count; ++mi) {
             const cgltf_material& cm = data->materials[mi];
             MatInfo& info = mat_infos[mi];
+            BakedMatTexRef& tref = out.material_tex_refs[mi];
             const std::string_view mname = cm.name != nullptr ? std::string_view(cm.name) : std::string_view{};
             if (mname == "item_jello_ruby") out.is_jello = true;
+            if (mname == "item_fire_volume") info.is_fire_volume = true;
+            if (mname == "item_spark_volume") info.is_spark_volume = true;
 
             float bc[4] = {1.0f, 1.0f, 1.0f, 1.0f};
             float metallic = 0.05f;
@@ -446,11 +445,11 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                 std::memcpy(bc, cm.pbr_metallic_roughness.base_color_factor, sizeof(bc));
                 metallic = cm.pbr_metallic_roughness.metallic_factor;
                 roughness = cm.pbr_metallic_roughness.roughness_factor;
-                resolve_img(cm.pbr_metallic_roughness.base_color_texture, info.base_uri, info.emb_base);
-                resolve_img(cm.pbr_metallic_roughness.metallic_roughness_texture, info.mr_uri, info.emb_mr);
+                resolve_img(cm.pbr_metallic_roughness.base_color_texture, tref.base_uri, tref.emb_base);
+                resolve_img(cm.pbr_metallic_roughness.metallic_roughness_texture, tref.mr_uri, tref.emb_mr);
             }
-            resolve_img(cm.normal_texture, info.normal_uri, info.emb_normal);
-            const bool has_norm = !info.normal_uri.empty() || info.emb_normal >= 0;
+            resolve_img(cm.normal_texture, tref.normal_uri, tref.emb_normal);
+            const bool has_norm = !tref.normal_uri.empty() || tref.emb_normal >= 0;
             const float norm_scale = has_norm ? (cm.normal_texture.scale > 0.0f ? cm.normal_texture.scale : 1.0f) : 0.0f;
 
             info.team_slot = extract_team_slot(data, &cm);
@@ -461,7 +460,9 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                 info.is_blend = true;
                 info.double_sided = true;
             }
-            if (info.is_blend) out.has_blend = true;
+            if (info.is_blend && !info.is_fire_volume && !info.is_spark_volume) {
+                out.has_blend = true;
+            }
 
             std::memcpy(out.material_ubo.base_color[mi], bc, sizeof(bc));
             out.material_ubo.pbr[mi][0] = metallic;
@@ -475,14 +476,45 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
         }
     }
 
-    // 4. Collect primitives grouped by texture + render-state key (opaque before blend).
-    using BatchKey = std::tuple<bool, bool, std::string, std::string, std::string, int32_t, int32_t, int32_t>;
+    // 4. Collect primitives grouped strictly by render-state (is_blend, double_sided); textures resolve via 2D arrays.
+    //    Volumetric fire/spark proxy volumes are harvested for emitter bounds instead of emitted as PBR meshes.
+    using BatchKey = std::pair<bool, bool>;
     struct PrimRef {
         uint32_t node_idx;
         uint32_t mat_idx;
         const cgltf_primitive* prim;
     };
     std::map<BatchKey, std::vector<PrimRef>> grouped;
+
+    float fmin[3] = {std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+    float fmax[3] = {-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max()};
+    bool has_fire_vol = false;
+    float smin[3] = {std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+    float smax[3] = {-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max()};
+    bool has_spark_vol = false;
+
+    auto accum_emitter_bounds = [&](uint32_t ni, const cgltf_primitive& prm, float emin[3], float emax[3], bool& flag) {
+        const cgltf_accessor* acc_pos = nullptr;
+        for (size_t ai = 0; ai < prm.attributes_count; ++ai) {
+            if (prm.attributes[ai].type == cgltf_attribute_type_position) {
+                acc_pos = prm.attributes[ai].data;
+                break;
+            }
+        }
+        if (acc_pos == nullptr || acc_pos->count == 0u) return;
+        const Mat4& wm = base_world[ni];
+        for (size_t v = 0; v < acc_pos->count; ++v) {
+            float p3[3] = {0.0f, 0.0f, 0.0f};
+            cgltf_accessor_read_float(acc_pos, v, p3, 3u);
+            const float wx = wm.m[0] * p3[0] + wm.m[4] * p3[1] + wm.m[8] * p3[2] + wm.m[12];
+            const float wy = wm.m[1] * p3[0] + wm.m[5] * p3[1] + wm.m[9] * p3[2] + wm.m[13];
+            const float wz = wm.m[2] * p3[0] + wm.m[6] * p3[1] + wm.m[10] * p3[2] + wm.m[14];
+            emin[0] = std::min(emin[0], wx); emax[0] = std::max(emax[0], wx);
+            emin[1] = std::min(emin[1], wy); emax[1] = std::max(emax[1], wy);
+            emin[2] = std::min(emin[2], wz); emax[2] = std::max(emax[2], wz);
+            flag = true;
+        }
+    };
 
     for (uint32_t ni = 0; ni < node_count; ++ni) {
         const cgltf_node& cn = data->nodes[ni];
@@ -496,10 +528,32 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                 if (diff >= 0 && static_cast<uint32_t>(diff) < mat_count) mi = static_cast<uint32_t>(diff);
             }
             const MatInfo& minfo = mat_infos[mi];
-            BatchKey key{minfo.is_blend, minfo.double_sided, minfo.base_uri, minfo.normal_uri, minfo.mr_uri,
-                         minfo.emb_base, minfo.emb_normal, minfo.emb_mr};
-            grouped[key].push_back(PrimRef{ni, mi, &prm});
+            if (minfo.is_fire_volume) {
+                accum_emitter_bounds(ni, prm, fmin, fmax, has_fire_vol);
+                continue;
+            }
+            if (minfo.is_spark_volume) {
+                accum_emitter_bounds(ni, prm, smin, smax, has_spark_vol);
+                continue;
+            }
+            grouped[BatchKey{minfo.is_blend, minfo.double_sided}].push_back(PrimRef{ni, mi, &prm});
         }
+    }
+
+    if (has_fire_vol) {
+        out.has_fire_emitter = true;
+        for (int k = 0; k < 3; ++k) {
+            out.fire_min[static_cast<size_t>(k)] = fmin[k];
+            out.fire_max[static_cast<size_t>(k)] = fmax[k];
+        }
+    }
+    if (has_spark_vol) {
+        out.has_spark_emitter = true;
+        for (int k = 0; k < 3; ++k) {
+            out.spark_center[static_cast<size_t>(k)] = 0.5f * (smin[k] + smax[k]);
+        }
+        const float span = std::max({smax[0] - smin[0], smax[1] - smin[1], smax[2] - smin[2]});
+        out.spark_radius = std::max(0.045f, span * 0.5f);
     }
 
     float bmin[3] = {std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
@@ -508,14 +562,8 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
 
     for (const auto& kv : grouped) {
         BakedBatch batch{};
-        batch.is_blend = std::get<0>(kv.first);
-        batch.double_sided = std::get<1>(kv.first);
-        batch.base_tex_uri = std::get<2>(kv.first);
-        batch.normal_tex_uri = std::get<3>(kv.first);
-        batch.mr_tex_uri = std::get<4>(kv.first);
-        batch.embedded_base_idx = std::get<5>(kv.first);
-        batch.embedded_normal_idx = std::get<6>(kv.first);
-        batch.embedded_mr_idx = std::get<7>(kv.first);
+        batch.is_blend = kv.first.first;
+        batch.double_sided = kv.first.second;
         batch.first_index = static_cast<uint32_t>(out.indices.size());
 
         for (const PrimRef& ref : kv.second) {

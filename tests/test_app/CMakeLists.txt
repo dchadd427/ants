@@ -1647,3 +1647,32 @@ endif()
 
 add_test(NAME test_gl3d_smoke COMMAND test_gl3d_smoke)
 set_tests_properties(test_gl3d_smoke PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Instanced 3D VFX, tall-object occlusion comparison (Silhouette/Fade/Off), and 540/Extended-map 3D sweep
+add_executable(test_vfx_3d
+    test_vfx_3d.cpp
+)
+
+target_include_directories(test_vfx_3d PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_vfx_3d PRIVATE
+    ants_app
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_vfx_3d PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_vfx_3d PRIVATE ws2_32 winmm)
+endif()
+
+add_test(NAME test_vfx_3d COMMAND test_vfx_3d)
+set_tests_properties(test_vfx_3d PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

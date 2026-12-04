@@ -235,7 +235,7 @@ int main(int argc, char* argv[]) {
                   << ", items=" << renderer.renderer_3d()->last_stats().item_draw_calls << ")"
                   << " ants=" << renderer.renderer_3d()->last_stats().ant_instances
                   << " items=" << renderer.renderer_3d()->last_stats().item_instances << "\n    ";
-        ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 220u);
+        ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);
 
         // Test close-up zoom (zoom = 2.0, LOD0) centered on first ant
         renderer.camera().set_zoom(2.0f, layout.view().w / 2, layout.view().h / 2, level.width, level.height);

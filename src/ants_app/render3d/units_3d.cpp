@@ -33,17 +33,17 @@ float srgb_to_linear(float c) noexcept {
 const char* select_clip_name(const SceneAnt& ant, float time_sec, bool& loops_out) noexcept {
     using S = ants::sim::UnitState;
     if (ant.is_powering_up()) {
-        loops_out = false;
-        return "getpow";
+        loops_out = true;
+        return "idle";
     }
     loops_out = true;
     switch (ant.state) {
         case S::Idle:
         case S::GuardIdle: {
-            // Subtle periodic natural blink while idle
             const float blink_cycle = std::fmod(time_sec + static_cast<float>(ant.id) * 1.37f, 4.3f);
             if (blink_cycle < 0.16f) return "blink";
-            if (ant.type == ants::sim::AntType::Thief && std::fmod(time_sec + static_cast<float>(ant.id) * 0.73f, 7.0f) > 5.0f) {
+            if (ant.type == ants::sim::AntType::Thief &&
+                std::fmod(time_sec + static_cast<float>(ant.id) * 0.73f, 7.0f) > 5.0f) {
                 return "idlelookout";
             }
             return "idle";
@@ -69,7 +69,7 @@ const char* select_clip_name(const SceneAnt& ant, float time_sec, bool& loops_ou
         case S::CantGo:            loops_out = false; return "cantgo";
         case S::HarvestingFood:    loops_out = false; return "harvest";
         case S::Burn:              loops_out = false; return "blownup";
-        case S::PoweringUp:        loops_out = false; return "getpow";
+        case S::PoweringUp:        loops_out = true;  return "idle";
         default:                   return "idle";
     }
 }
@@ -149,11 +149,15 @@ void UnitsRenderer3D::shutdown() noexcept {
             models_[cls][lod].destroy();
         }
         buckets_[cls].clear();
+        occluded_buckets_[cls].clear();
     }
     team_ubo_.destroy();
     flat_instances_.clear();
     draw_groups_.clear();
+    occluded_flat_instances_.clear();
+    occluded_draw_groups_.clear();
     flights_.clear();
+    last_normal_type_.clear();
     vram_bytes_ = 0u;
 }
 
@@ -172,8 +176,12 @@ void UnitsRenderer3D::collect(const SceneList& scene,
 
     constexpr float kCullMargin = 3.5f;
     for (const SceneAnt& ant : scene.ants) {
-        // Fog of War & OthersView are already gated by SceneList (single source of truth).
+        // Fog of War & OthersView are already strictly gated by SceneList (single source of truth).
         if (ant.frozen) continue;
+
+        if (!ant.is_powering_up()) {
+            last_normal_type_[ant.id] = ant.type;
+        }
 
         const float base_tx = static_cast<float>(ant.draw_x) / 32.0f;
         const float base_tz = static_cast<float>(ant.draw_y) / 32.0f;
@@ -225,8 +233,23 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             continue;
         }
 
-        const size_t cls_idx = static_cast<size_t>(ant.type) < kAntClassCount
-            ? static_cast<size_t>(ant.type) : 0u;
+        // `getpow` (CHD 55): morph swaps rendered ant class cleanly at 50% (385 ms) inside golden cocoon
+        ants::sim::AntType render_type = ant.type;
+        float morph_scale_mul = 1.0f;
+        float morph_yaw_add = 0.0f;
+        if (ant.is_powering_up()) {
+            const auto prev_it = last_normal_type_.find(ant.id);
+            const ants::sim::AntType prev_type =
+                (prev_it != last_normal_type_.end()) ? prev_it->second : ants::sim::AntType::Worker;
+            render_type = resolve_getpow_render_class(prev_type, ant.type, ant.clip_elapsed_ms);
+            const float u = std::clamp(static_cast<float>(ant.clip_elapsed_ms) / static_cast<float>(kGetPowDurationMs), 0.0f, 1.0f);
+            const float pinch = std::exp(-std::pow((u - 0.50f) / 0.14f, 2.0f));
+            morph_scale_mul = 1.0f - 0.22f * pinch + 0.12f * std::sin(u * 3.14159265f);
+            morph_yaw_add = u * 6.2831853f;
+        }
+
+        const size_t cls_idx = static_cast<size_t>(render_type) < kAntClassCount
+            ? static_cast<size_t>(render_type) : 0u;
         const GlModelAsset& model = models_[cls_idx][active_lod_];
         if (!model.valid()) continue;
 
@@ -247,7 +270,6 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 const float speed = (ant.state == ants::sim::UnitState::Walking) ? 1.45f : 1.0f;
                 local_t = std::fmod(std::max(0.0f, time_sec * speed + phase * clip->duration), clip->duration);
             } else {
-                // Continuous sub-tick clip elapsed time from SceneList (single source of truth)
                 float approx_sec = static_cast<float>(ant.clip_elapsed_ms) * 0.001f;
                 if (ft.active) approx_sec = std::max(0.0f, time_sec - ft.start_time);
                 local_t = std::clamp(approx_sec, 0.0f, clip->duration);
@@ -257,9 +279,14 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             clip_max_row = static_cast<float>(clip->start_row + clip->frame_count - 1u);
         }
 
-        const float yaw = kFacingYawRad[ant.facing & 7u];
+        const float yaw = kFacingYawRad[ant.facing & 7u] + morph_yaw_add;
         const bool submerged = (ant.is_swimming || ant.state == ants::sim::UnitState::Swimming);
-        const float y_base = -model.bbox_min()[1] * kAntScale + (submerged ? kSwimmerSubmergeY : 0.0f);
+        const bool water_wake = submerged ||
+                                ant.state == ants::sim::UnitState::DivingInWater ||
+                                ant.state == ants::sim::UnitState::ExitingWater ||
+                                ant.state == ants::sim::UnitState::Drowning;
+        const float ant_scale = kAntScale * morph_scale_mul;
+        const float y_base = -model.bbox_min()[1] * ant_scale + (submerged ? kSwimmerSubmergeY : 0.0f);
 
         InstanceData3D inst{};
         inst.x = tx;
@@ -268,7 +295,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         inst.yaw = yaw;
         inst.pose_row = pose_row;
         inst.clip_max_row = clip_max_row;
-        inst.scale = kAntScale;
+        inst.scale = ant_scale;
         inst.extra = 0.0f;
         inst.team_id = static_cast<float>(ant.player_id & 3u);
         inst.allow_underwater = submerged ? 1.0f : 0.0f;
@@ -276,8 +303,9 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         inst.phase = std::fmod(static_cast<float>(ant.id) * 0.37f, 1.0f);
         buckets_[cls_idx].push_back(inst);
 
-        if (submerged && ripples_out.size() < 8u) {
-            ripples_out.push_back(WaterRipple{tx, tz, inst.phase, 0.78f});
+        if (water_wake && ripples_out.size() < 32u) {
+            const float strength = (ant.state == ants::sim::UnitState::Drowning) ? 1.05f : 0.88f;
+            ripples_out.push_back(WaterRipple{tx, tz, inst.phase, strength});
         }
 
         if (ant.is_holding && !submerged) {
@@ -301,19 +329,71 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         }
     }
 
-    // Prune stale flight tracks occasionally
+    // Prune stale flight/morph tracks occasionally
     if (flights_.size() > 256u && (collect_epoch_ & 63u) == 0u) {
         for (auto it = flights_.begin(); it != flights_.end(); ) {
-            it = (collect_epoch_ - it->second.last_seen > 60u) ? flights_.erase(it) : std::next(it);
+            if (collect_epoch_ - it->second.last_seen > 60u) {
+                last_normal_type_.erase(it->first);
+                it = flights_.erase(it);
+            } else {
+                ++it;
+            }
         }
     }
 
     for (size_t cls = 0; cls < kAntClassCount; ++cls) {
-        if (buckets_[cls].empty()) continue;
-        const uint32_t base = static_cast<uint32_t>(flat_instances_.size());
-        const uint32_t count = static_cast<uint32_t>(buckets_[cls].size());
-        flat_instances_.insert(flat_instances_.end(), buckets_[cls].begin(), buckets_[cls].end());
-        draw_groups_.push_back(DrawGroup{&models_[cls][active_lod_], base, count});
+        if (!buckets_[cls].empty()) {
+            const uint32_t base = static_cast<uint32_t>(flat_instances_.size());
+            const uint32_t count = static_cast<uint32_t>(buckets_[cls].size());
+            flat_instances_.insert(flat_instances_.end(), buckets_[cls].begin(), buckets_[cls].end());
+            draw_groups_.push_back(DrawGroup{&models_[cls][active_lod_], base, count});
+        }
+    }
+}
+
+void UnitsRenderer3D::collect_occluded(const std::vector<TallOccluder3D>& tall_occluders,
+                                       OcclusionMode3D occlusion_mode,
+                                       std::vector<float>& fade_spots_out) {
+    for (auto& b : occluded_buckets_) b.clear();
+    occluded_flat_instances_.clear();
+    occluded_draw_groups_.clear();
+    fade_spots_out.clear();
+
+    if (occlusion_mode == OcclusionMode3D::Off || tall_occluders.empty()) return;
+
+    for (size_t cls = 0; cls < kAntClassCount; ++cls) {
+        for (const InstanceData3D& inst : buckets_[cls]) {
+            if (inst.allow_underwater > 0.5f) continue;  // submerged swimmers are beneath water, not behind tall props
+            const float test_y = inst.y + 0.36f;
+            bool occluded = false;
+            for (const TallOccluder3D& box : tall_occluders) {
+                if (is_point_occluded_by_aabb(inst.x, test_y, inst.z, box, 0.30f)) {
+                    occluded = true;
+                    break;
+                }
+            }
+            if (!occluded) continue;
+            if (occlusion_mode == OcclusionMode3D::Silhouette) {
+                occluded_buckets_[cls].push_back(inst);
+            } else if (occlusion_mode == OcclusionMode3D::Fade &&
+                       fade_spots_out.size() < kMaxFadeSpots * 4u) {
+                fade_spots_out.push_back(inst.x);
+                fade_spots_out.push_back(test_y);
+                fade_spots_out.push_back(inst.z);
+                fade_spots_out.push_back(1.15f);
+            }
+        }
+    }
+
+    if (occlusion_mode != OcclusionMode3D::Silhouette) return;
+    for (size_t cls = 0; cls < kAntClassCount; ++cls) {
+        if (occluded_buckets_[cls].empty()) continue;
+        const uint32_t base = static_cast<uint32_t>(occluded_flat_instances_.size());
+        const uint32_t count = static_cast<uint32_t>(occluded_buckets_[cls].size());
+        occluded_flat_instances_.insert(occluded_flat_instances_.end(),
+                                        occluded_buckets_[cls].begin(),
+                                        occluded_buckets_[cls].end());
+        occluded_draw_groups_.push_back(DrawGroup{&models_[cls][active_lod_], base, count});
     }
 }
 
