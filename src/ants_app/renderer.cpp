@@ -318,166 +318,19 @@ void Renderer::set_level(const ants::assets::LevelData& level) {
     map_height_ = level.height;
     camera_.clamp_to_bounds(map_width_, map_height_);
 
-    auto lower = [](std::string s) {
-        for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        return s;
-    };
-
     // Per-animation caches (template clocks and culling bounds)
-    const size_t anim_count = archive_->animation_count();
+    const size_t anim_count = archive_ ? archive_->animation_count() : 0u;
     anim_bounds_.assign(anim_count, AnimBounds{});
     anim_frame_stamp_.assign(anim_count, 0xFFFFFFFFu);
     anim_frame_cache_.assign(anim_count, 0u);
 
-    // The LVL tile dictionary is positional: entry i is "." or exactly the name of Table-4 animation i, and the
-    // original stores the animation id itself in every cell (Ants.exe FUN_0100674e, mode 0). A cell's tile value
-    // therefore indexes its animation directly; names are only checked as a safeguard for foreign maps.
-    tile_anim_id_.assign(level.tile_dictionary.size(), -1);
-    for (size_t i = 0; i < level.tile_dictionary.size(); ++i) {
-        const std::string& name = level.tile_dictionary[i];
-        if (name.empty() || name == ".") continue;
-
-        // Editor start markers (the ids 152 .. 155) are never drawn in game
-        const std::string low = lower(name);
-        if (ants::assets::start_marker_team_of_id(static_cast<uint16_t>(i)) >= 0) continue;
-
-        int32_t id = -1;
-        if (i < anim_count && lower(archive_->get_animation(static_cast<uint32_t>(i)).name) == low) {
-            id = static_cast<int32_t>(i);
-        } else {
-            id = archive_->find_animation_id(name);
-            if (id < 0) id = archive_->find_animation_id(low);
-        }
-        tile_anim_id_[i] = id;
-    }
-
-    // Animations of runtime layer-2 items (all cells of an id share one template clock)
-    anim_id_plus_ = archive_->find_animation_id("plus");
-    anim_id_minus_ = archive_->find_animation_id("minus");
+    scene_cache_ = SceneLevelCache::build(level, archive_);
+    anim_id_plus_ = scene_cache_.anim_id_plus;
+    anim_id_minus_ = scene_cache_.anim_id_minus;
     for (int d = 0; d < 10; ++d) {
-        anim_id_digit_[d] = archive_->find_animation_id("dig" + std::to_string(d));
-    }
-    anim_id_fire_ = archive_->find_animation_id("wallup04");
-    anim_id_lunchbox_ = archive_->find_animation_id("lunchbox");
-    anim_id_bomb_[0] = archive_->find_animation_id("greenbomb");
-    anim_id_bomb_[1] = archive_->find_animation_id("redbomb");
-    anim_id_bomb_[2] = archive_->find_animation_id("bluebomb");
-    anim_id_bomb_[3] = archive_->find_animation_id("blackbomb");
-    anim_id_powerup_[0] = -1;
-    anim_id_powerup_[1] = archive_->find_animation_id("pu_bomb");
-    anim_id_powerup_[2] = archive_->find_animation_id("pu_mason");
-    anim_id_powerup_[3] = archive_->find_animation_id("pu_thief");
-    anim_id_powerup_[4] = archive_->find_animation_id("pu_comb");
-    anim_id_powerup_[5] = archive_->find_animation_id("pu_swim");
-    anim_id_hill_[0] = archive_->find_animation_id("GREENHILL");
-    anim_id_hill_[1] = archive_->find_animation_id("REDHILL");
-    anim_id_hill_[2] = archive_->find_animation_id("BLUEHILL");
-    anim_id_hill_[3] = archive_->find_animation_id("BLACKHILL");
-
-    // Identify 4x4 anthill footprints and their layer-2 anchor cells
-    for (size_t t = 0; t < 4; ++t) {
-        anthill_bases_[t] = { -1, -1 };
-        hill_anchor_cell_[t] = { -1, -1 };
-    }
-    has_anthill_bases_ = false;
-    for (uint32_t y = 0; y < level.height; ++y) {
-        for (uint32_t x = 0; x < level.width; ++x) {
-            const auto& c2 = level.get_cell_layer2(x, y);
-            const int team = ants::assets::hill_team_of_id(c2.tile_index);     // a hill is its tile id (245 .. 248), whatever the dictionary calls the entry
-            if (team < 0) continue;
-            const size_t st = static_cast<size_t>(team);
-            if (anthill_bases_[st].x < 0 || static_cast<int32_t>(x) < anthill_bases_[st].x) {
-                anthill_bases_[st].x = static_cast<int32_t>(x);
-            }
-            if (anthill_bases_[st].y < 0 || static_cast<int32_t>(y) < anthill_bases_[st].y) {
-                anthill_bases_[st].y = static_cast<int32_t>(y);
-            }
-            has_anthill_bases_ = true;
-            if ((c2.flags & 1) != 0) {
-                hill_anchor_cell_[st] = { static_cast<int>(x), static_cast<int>(y) };
-            }
-        }
-    }
-    for (size_t t = 0; t < 4; ++t) {
-        // Custom maps without an anchor flag: the anchor is the second cell of the 4x4 footprint
-        if (anthill_bases_[t].x >= 0 && hill_anchor_cell_[t].x < 0) {
-            hill_anchor_cell_[t] = { anthill_bases_[t].x + 1, anthill_bases_[t].y + 1 };
-        }
+        anim_id_digit_[d] = scene_cache_.anim_id_digit[static_cast<size_t>(d)];
     }
 
-    // Instantiate all layer-2 objects via their anchor flag ((flags & 1) != 0)
-    static_decor_objects_.clear();
-    object_index_by_cell_.assign(static_cast<size_t>(level.width) * level.height, -1);
-    for (uint32_t y = 0; y < level.height; ++y) {
-        for (uint32_t x = 0; x < level.width; ++x) {
-            const auto& c2 = level.get_cell_layer2(x, y);
-            if (c2.is_empty() || c2.tile_index == 0xFFFF || c2.tile_index == 0x7FFE) continue;
-            // A power-up is its tile id (62 .. 66), whatever the dictionary calls the entry ("." in many community maps): the ground power-up is drawn exclusively through
-            // cell.has_powerup() (below), the same sprite of the same kind on every map; a file bomb (129 .. 132) likewise, via cell.has_bomb() (docs/reverse_engineering/map_file_bombs.md)
-            if (ants::sim::movement::is_powerup_tile(c2.tile_index) || ants::sim::is_original_bomb_tile(c2.tile_index)) continue;
-            // A fire wall (134) is likewise drawn exclusively through cell.has_fire() (below): the map maker names the entry `wallup04`, and a static object made from that name would stay on the
-            // screen for ever after a fire ant put the fire out (docs/reverse_engineering/map_loader_fidelity.md, 7)
-            if (c2.tile_index == ants::sim::TILE_FIREWALL) continue;
-            // anthills are drawn from their own templates, start markers never; both are tile ids (245 .. 248, 152 .. 155), whatever the dictionary calls them
-            if (ants::assets::hill_team_of_id(c2.tile_index) >= 0 || ants::assets::start_marker_team_of_id(c2.tile_index) >= 0) continue;
-            if (c2.tile_index >= level.tile_dictionary.size()) continue;
-
-            const std::string& tname = level.tile_dictionary[c2.tile_index];
-            if (tname.empty() || tname == ".") continue;
-
-            const std::string low = lower(tname);
-            if (low.rfind("pu_", 0) == 0 || low.rfind("pu", 0) == 0) {
-                continue; // Dynamic powerups on ground: rendered exclusively via cell.has_powerup()
-            }
-
-            // Only anchor tiles ((flags & 1) != 0) define object instances
-            if ((c2.flags & 1) == 0) continue;
-
-            const int32_t anim_id = tile_anim_id_[c2.tile_index];
-            if (anim_id < 0) continue;
-
-            StaticMapObject obj{};
-            obj.anim_id = anim_id;
-            obj.anchor_x = static_cast<uint16_t>(x);
-            obj.anchor_y = static_cast<uint16_t>(y);
-
-            obj.is_food = (ants::sim::movement::tile_flags_of(c2.tile_index) & ants::sim::movement::kTileFlagFood) != 0;      // food is the tile flag 0x02 of the id (FUN_010071dd), not a name
-
-            object_index_by_cell_[static_cast<size_t>(y) * level.width + x] = static_cast<int32_t>(static_decor_objects_.size());
-            static_decor_objects_.push_back(std::move(obj));
-        }
-    }
-
-    // Every food object of block 2 (FUN_01008ca0) puts its stage tile on its anchor with SetTile, whatever the file's layer 2 holds there (Grid::init_from_level does the same), and the
-    // original draws what the cells hold: so each has a static object at its anchor, drawn from the live cells (draw_static_object), in place of a file object there (SetTile cleared it).
-    for (const auto& fs : level.food_schedules) {
-        if (fs.x >= level.width || fs.y >= level.height) continue;
-        int32_t& slot = object_index_by_cell_[static_cast<size_t>(fs.y) * level.width + fs.x];
-        if (slot < 0) { slot = static_cast<int32_t>(static_decor_objects_.size()); static_decor_objects_.emplace_back(); }
-        static_decor_objects_[static_cast<size_t>(slot)] = StaticMapObject{-1, fs.x, fs.y, true};   // anim_id -1: the anchor's stage tile names the animation
-    }
-
-    // Object-list sprites (Block 1 entries with team 255: clovers, flowers, tree tops ...). The original puts them in
-    // the y-sorted sprite list at the cell centre with sort key row*32+16 (Ants.exe 0x100e383..0x100e448).
-    object_list_sprites_.clear();
-    for (const auto& sp_item : level.anthill_spawns) {
-        if (sp_item.team_id != 255) continue;
-        // A plant (the clovers 404 .. 408, the flowers 410 .. 416, 420 and 421, ...) is its tile id, which indexes its animation directly, whatever the dictionary calls the entry
-        // ("." in some community maps): the original's name pass makes the graphics of these ids load whatever the dictionary says (the table at 0x1001ba8), so the flowers of a
-        // dropper are always there to see. Every other record of block 1 is ignored by the original (FUN_0100dbb0 makes world objects of the records with the tile flag 0x10 or 0x20
-        // only): it is not drawn, whatever the dictionary calls its entry.
-        if (!ants::sim::movement::is_plant_object_tile(sp_item.tile_id) || sp_item.tile_id >= anim_count) continue;
-        const int32_t anim_id = static_cast<int32_t>(sp_item.tile_id);
-        ObjectListSprite spr{};
-        spr.anim_id = anim_id;
-        spr.px = static_cast<int32_t>(sp_item.x) * TILE_SIZE + TILE_SIZE / 2;
-        spr.py = static_cast<int32_t>(sp_item.y) * TILE_SIZE + TILE_SIZE / 2;
-        object_list_sprites_.push_back(spr);
-    }
-    std::stable_sort(object_list_sprites_.begin(), object_list_sprites_.end(),
-                     [](const ObjectListSprite& a, const ObjectListSprite& b) { return a.py < b.py; });
-
-    level_set_ = true;
     map_epoch_ms_ = SDL_GetTicks();
     template_now_ms_ = 0;
 }
@@ -534,15 +387,43 @@ void Renderer::render_world(const ants::sim::WorldState& world,
                             float sub_tick_time) {
     if (!backend_) return;
     sub_tick_ms_ = static_cast<uint32_t>(std::clamp(sub_tick_time, 0.0f, 0.0499f) * 1000.0f);
-    render_queue_.clear();
-    overlay_queue_.clear();
-    health_marks_.clear(), deferred_digits_.clear(), deferred_scores_.clear();
+    deferred_digits_.clear();
+    deferred_scores_.clear();
 
-    // At a zoom the world is drawn into the offscreen target (begin_world_target); at the zoom 1 straight into the view, exactly as it always was. A renderer that cannot make the target
-    // (none that SDL has: every one supports targets) draws the zoom 1 picture of the same origin instead of a broken one.
+    // At a zoom the world is drawn into the offscreen target (begin_world_target); at the zoom 1 straight into the view, exactly as it always was.
     const float zoom_kept = camera_.zoom;
     const bool target = (zoomed() || force_world_target_) && begin_world_target(static_cast<int64_t>(grid.width()) * TILE_SIZE, static_cast<int64_t>(grid.height()) * TILE_SIZE);
     if (!target && zoomed()) camera_.zoom = zoom::kNormal;
+
+    // Build pure-C++ fog-gated SceneList for this frame's active world view.
+    const LayoutRect view = world_view();
+    SceneInputs inputs{};
+    inputs.cam_x = static_cast<int32_t>(camera_.x);
+    inputs.cam_y = static_cast<int32_t>(camera_.y);
+    inputs.view_w = view.w;
+    inputs.view_h = view.h;
+    inputs.cull_enabled = true;
+    inputs.viewer_team_id = hud_team_id_;
+    inputs.sub_tick_ms = sub_tick_ms_;
+    inputs.template_now_ms = template_now_ms_;
+    inputs.overlay_now_ms = overlay_now_ms();
+    inputs.selected_unit_id = selected_unit_id;
+    inputs.selected_unit_ids = &selected_unit_ids;
+    inputs.selected_base_team_id = selected_base_team_id;
+    inputs.health_setting = health_;
+    inputs.transient_effects = &transient_effects_;
+    inputs.archive = archive_;
+    inputs.selection_clocks = &selection_clocks_;
+    scene_list::build(world, grid, scene_cache_, inputs, scene_list_);
+
+    if (changes_ != nullptr && changes_->count() > 0) {
+        for (const auto& a : world.ants) {
+            if (!health::ant_drawn(world, hud_team_id_, a)) changes_->note_hidden(a.id);
+        }
+        for (const auto& sa : scene_list_.ants) {
+            changes_->note_position(sa.id, sa.draw_x, sa.draw_y);
+        }
+    }
 
     // 1. Clip exclusively to the part of the playfield that the map covers (the whole view, unless the map is smaller than it)
     const LayoutRect covered = map_view_rect(grid.width(), grid.height());
@@ -550,33 +431,21 @@ void Renderer::render_world(const ants::sim::WorldState& world,
     backend_->set_clip_rect(&clip_rect);
 
     // 2. Layer 1 Terrain
-    render_terrain_layer1(grid);
+    render_terrain_layer1(scene_list_);
 
     // 3. Layer 2 Structures / Interactive Objects
-    render_terrain_layer2_structures(grid, &world);
+    render_terrain_layer2_structures(scene_list_);
 
-    // 4. One y-sorted sprite list (original FUN_010088e7, sort key = sprite y, ties keep insertion order):
-    //    object-list plants (key row*32+16), ants, effects (key row*32), food droppers, the hill selection brackets
-    //    and the click marker are all drawn from the same queue.
-    collect_object_list_sprites();
-    collect_ant_units(world);
-    collect_visual_effects(world);
-    collect_flower_droppers(world);
-    draw_sorted_queue();
+    // 4. Y-sorted sprite list (plants, ants, visual effects, flower droppers)
+    draw_sorted_entities(scene_list_);
 
     // 4.8 Authentic Fog of War autotiling overlay
-    if (world.fog_of_war_enabled) {
-        render_fog_of_war(world);
+    if (scene_list_.fog_enabled) {
+        render_fog_of_war(scene_list_);
     }
 
-    // 4.9 View-container children, drawn after the whole map sprite in creation order (newest on top): selection
-    //     markers, the hill marker, the click marker and the score bubbles
-    collect_burn_overlays(world);
-    collect_selection_markers(world, selected_unit_id, selected_unit_ids);
-    collect_hill_brackets(grid, selected_base_team_id);
-    collect_transient_sprites();
-    collect_score_bubbles(world);
-    draw_overlay_queue();
+    // 4.9 View-container children in creation order (burn overlays, selection markers, hill brackets, transients, score bubbles)
+    draw_overlays(scene_list_);
     if (!target) draw_health_marks();                 // (a zoom 1 pass: over everything of the world; at a zoom they come after the copy)
 
     // 5. Tile Grid Overlay (if enabled): on the screen, after the copy of a zoomed world

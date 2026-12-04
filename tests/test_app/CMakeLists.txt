@@ -1531,3 +1531,61 @@ endif()
 
 add_test(NAME test_gl2d_parity COMMAND test_gl2d_parity)
 set_tests_properties(test_gl2d_parity PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Pure-C++ SceneList & SceneLevelCache (zero SDL/GL): Fog-of-War gating, OthersView, 540-map quirks, Extended maps, getpow CHD 55
+add_executable(test_scene_list
+    test_scene_list.cpp
+)
+
+target_include_directories(test_scene_list PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_scene_list PRIVATE
+    ants_app
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_scene_list PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_scene_list PRIVATE ws2_32 winmm)
+endif()
+
+add_test(NAME test_scene_list COMMAND test_scene_list)
+set_tests_properties(test_scene_list PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Fixed 53-degree oblique ortho Camera3D & SmoothZoom: Y=0 bijection, 24-bit depth precision, fairness cap, and byte-identical 2D vs 3D Command parity
+add_executable(test_camera_3d
+    test_camera_3d.cpp
+)
+
+target_include_directories(test_camera_3d PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_camera_3d PRIVATE
+    ants_app
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_camera_3d PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_camera_3d PRIVATE ws2_32 winmm)
+endif()
+
+add_test(NAME test_camera_3d COMMAND test_camera_3d)
+set_tests_properties(test_camera_3d PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

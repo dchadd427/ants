@@ -7,21 +7,21 @@
  "mutants": [
   {
    "id": "static_pass_keeps_fire_wall",
-   "file": "src/ants_app/renderer.cpp",
-   "old": "            if (c2.tile_index == ants::sim::TILE_FIREWALL) continue;\n",
-   "new": ""
+   "file": "src/ants_app/scene_list.cpp",
+   "old": "ants::sim::is_original_bomb_tile(c2.tile_index) || c2.tile_index == ants::sim::TILE_FIREWALL ||",
+   "new": "ants::sim::is_original_bomb_tile(c2.tile_index) ||"
   },
   {
    "id": "static_pass_skips_the_wrong_id",
-   "file": "src/ants_app/renderer.cpp",
-   "old": "            if (c2.tile_index == ants::sim::TILE_FIREWALL) continue;\n",
-   "new": "            if (c2.tile_index == ants::sim::TILE_FIREWALL + 1u) continue;\n"
+   "file": "src/ants_app/scene_list.cpp",
+   "old": "ants::sim::is_original_bomb_tile(c2.tile_index) || c2.tile_index == ants::sim::TILE_FIREWALL ||",
+   "new": "ants::sim::is_original_bomb_tile(c2.tile_index) || c2.tile_index == ants::sim::TILE_FIREWALL + 1u ||"
   },
   {
    "id": "runtime_pass_hides_fire",
-   "file": "src/ants_app/renderer_terrain.cpp",
-   "old": "                if (explored(c, r)) draw_template_world(anim_id_fire_, wx, wy);\n",
-   "new": "                if (explored(c, r) && cell.timer_ticks > 0) draw_template_world(anim_id_fire_, wx, wy);\n"
+   "file": "src/ants_app/scene_list.cpp",
+   "old": "} else if (cell.has_fire() && explored(c, r)) {",
+   "new": "} else if (cell.has_fire() && explored(c, r) && cell.timer_ticks > 0) {"
   },
   {
    "id": "put_out_keeps_the_cell",

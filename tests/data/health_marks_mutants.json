@@ -323,9 +323,9 @@
     },
     {
       "id": "enemy_ants_skipped",
-      "file": "src/ants_app/renderer_health.cpp",
-      "old": "    if (health_.style != health::Style::Bar || !health::shown(health_.when, ant.hp, ant.max_hp, ant.frozen)) return;",
-      "new": "    if (health_.style != health::Style::Bar || !health::shown(health_.when, ant.hp, ant.max_hp, ant.frozen) || ant.player_id != hud_team_id_) return;",
+      "file": "src/ants_app/scene_list.cpp",
+      "old": "        if (inputs.health_setting.style == health::Style::Bar &&\n            health::shown(inputs.health_setting.when, a.hp, a.max_hp, a.frozen)) {",
+      "new": "        if (inputs.health_setting.style == health::Style::Bar &&\n            health::shown(inputs.health_setting.when, a.hp, a.max_hp, a.frozen) && a.player_id == inputs.viewer_team_id) {",
       "build": [
         "test_health_marks"
       ],
@@ -333,9 +333,9 @@
     },
     {
       "id": "fog_culling_dropped",
-      "file": "src/ants_app/renderer_units.cpp",
-      "old": "if (!health::ant_drawn(world, hud_team_id_, a)) {",
-      "new": "if (false) {",
+      "file": "src/ants_app/scene_list.cpp",
+      "old": "        if (!health::ant_drawn(world, inputs.viewer_team_id, a)) continue;",
+      "new": "        if (false) continue;",
       "build": [
         "test_health_marks"
       ],
@@ -373,9 +373,9 @@
     },
     {
       "id": "mark_of_the_tick_position",
-      "file": "src/ants_app/renderer_units.cpp",
-      "old": "note_health_mark(a, a.px + pred.dx, a.py + pred.dy);",
-      "new": "note_health_mark(a, a.px, a.py);",
+      "file": "src/ants_app/scene_list.cpp",
+      "old": "                SceneHealthMark{a.id, draw_x, draw_y, static_cast<int32_t>(a.hp), static_cast<int32_t>(a.max_hp)});",
+      "new": "                SceneHealthMark{a.id, a.px, a.py, static_cast<int32_t>(a.hp), static_cast<int32_t>(a.max_hp)});",
       "build": [
         "test_health_marks",
         "test_render_parity"
@@ -404,8 +404,8 @@
     },
     {
       "id": "no_hook_in_the_ant_collector",
-      "file": "src/ants_app/renderer_units.cpp",
-      "old": "        note_health_mark(a, a.px + pred.dx, a.py + pred.dy);\n",
+      "file": "src/ants_app/scene_list.cpp",
+      "old": "            out.health_marks.push_back(\n                SceneHealthMark{a.id, draw_x, draw_y, static_cast<int32_t>(a.hp), static_cast<int32_t>(a.max_hp)});\n",
       "new": "",
       "build": [
         "test_health_marks"
@@ -414,9 +414,9 @@
     },
     {
       "id": "allied_ants_wear_no_mark",
-      "file": "src/ants_app/renderer_units.cpp",
-      "old": "        note_health_mark(a, a.px + pred.dx, a.py + pred.dy);",
-      "new": "        if (!allied || a.player_id == hud_team_id_) note_health_mark(a, a.px + pred.dx, a.py + pred.dy);",
+      "file": "src/ants_app/scene_list.cpp",
+      "old": "            out.health_marks.push_back(\n                SceneHealthMark{a.id, draw_x, draw_y, static_cast<int32_t>(a.hp), static_cast<int32_t>(a.max_hp)});",
+      "new": "            const bool allied_v = inputs.viewer_team_id < 4 && world.player_alliances[inputs.viewer_team_id] == a.player_id;\n            if (!allied_v || a.player_id == inputs.viewer_team_id) out.health_marks.push_back(\n                SceneHealthMark{a.id, draw_x, draw_y, static_cast<int32_t>(a.hp), static_cast<int32_t>(a.max_hp)});",
       "build": [
         "test_health_marks"
       ],
@@ -424,7 +424,7 @@
     },
     {
       "id": "ears_green_from_ten",
-      "file": "src/ants_app/renderer_units.cpp",
+      "file": "src/ants_app/scene_list.cpp",
       "old": "(ant->hp >= health::kGreenFrom) ? 58u",
       "new": "(ant->hp >= 10) ? 58u",
       "build": [
@@ -514,9 +514,9 @@
     },
     {
       "id": "bar_drawn_in_number_style",
-      "file": "src/ants_app/renderer_health.cpp",
-      "old": "    if (health_.style != health::Style::Bar || !health::shown(",
-      "new": "    if (!health::shown(",
+      "file": "src/ants_app/scene_list.cpp",
+      "old": "        if (inputs.health_setting.style == health::Style::Bar &&\n            health::shown(inputs.health_setting.when, a.hp, a.max_hp, a.frozen)) {",
+      "new": "        if (health::shown(inputs.health_setting.when, a.hp, a.max_hp, a.frozen)) {",
       "build": [
         "test_health_marks"
       ],
@@ -525,8 +525,8 @@
     {
       "id": "number_color_not_white",
       "file": "src/ants_app/renderer_health.cpp",
-      "old": "draw_fixed_text(std::to_string(ant.hp), view.x + (sprite_x - static_cast<int32_t>(camera_.x)), view.y + (sprite_y - static_cast<int32_t>(camera_.y)), ants::assets::ColorRGBA{255, 255, 255, 255}, digit_scale_);",
-      "new": "draw_fixed_text(std::to_string(ant.hp), view.x + (sprite_x - static_cast<int32_t>(camera_.x)), view.y + (sprite_y - static_cast<int32_t>(camera_.y)), ants::assets::ColorRGBA{255, 196, 24, 255}, digit_scale_);",
+      "old": "        draw_fixed_text(std::to_string(ant.hp), view.x + (ant.draw_x - static_cast<int32_t>(camera_.x)),\n                        view.y + (ant.draw_y - static_cast<int32_t>(camera_.y)),\n                        ants::assets::ColorRGBA{255, 255, 255, 255}, digit_scale_);",
+      "new": "        draw_fixed_text(std::to_string(ant.hp), view.x + (ant.draw_x - static_cast<int32_t>(camera_.x)),\n                        view.y + (ant.draw_y - static_cast<int32_t>(camera_.y)),\n                        ants::assets::ColorRGBA{255, 196, 24, 255}, digit_scale_);",
       "build": [
         "test_health_marks"
       ],
@@ -545,8 +545,8 @@
     {
       "id": "number_above_the_ant",
       "file": "src/ants_app/renderer_health.cpp",
-      "old": "view.y + (sprite_y - static_cast<int32_t>(camera_.y)), ants::assets::ColorRGBA",
-      "new": "view.y + (sprite_y - 31 - static_cast<int32_t>(camera_.y)), ants::assets::ColorRGBA",
+      "old": "view.y + (ant.draw_y - static_cast<int32_t>(camera_.y)),\n                        ants::assets::ColorRGBA",
+      "new": "view.y + (ant.draw_y - 31 - static_cast<int32_t>(camera_.y)),\n                        ants::assets::ColorRGBA",
       "build": [
         "test_health_marks"
       ],
@@ -555,8 +555,8 @@
     {
       "id": "number_centered_on_the_ant",
       "file": "src/ants_app/renderer_health.cpp",
-      "old": "view.x + (sprite_x - static_cast<int32_t>(camera_.x)), view.y",
-      "new": "view.x + (sprite_x - 4 - static_cast<int32_t>(camera_.x)), view.y",
+      "old": "view.x + (ant.draw_x - static_cast<int32_t>(camera_.x)),\n                        view.y",
+      "new": "view.x + (ant.draw_x - 4 - static_cast<int32_t>(camera_.x)),\n                        view.y",
       "build": [
         "test_health_marks"
       ],
@@ -564,9 +564,9 @@
     },
     {
       "id": "number_at_the_tick_position",
-      "file": "src/ants_app/renderer_units.cpp",
-      "old": "this->draw_ant_number(a, a.px + pred.dx, a.py + pred.dy);",
-      "new": "this->draw_ant_number(a, a.px, a.py);",
+      "file": "src/ants_app/renderer_health.cpp",
+      "old": "        deferred_digits_.push_back(DeferredDigits{std::to_string(ant.hp), ant.draw_x, ant.draw_y});\n    } else {\n        const LayoutRect view = world_view();\n        draw_fixed_text(std::to_string(ant.hp), view.x + (ant.draw_x - static_cast<int32_t>(camera_.x)),\n                        view.y + (ant.draw_y - static_cast<int32_t>(camera_.y)),",
+      "new": "        deferred_digits_.push_back(DeferredDigits{std::to_string(ant.hp), ant.px, ant.py});\n    } else {\n        const LayoutRect view = world_view();\n        draw_fixed_text(std::to_string(ant.hp), view.x + (ant.px - static_cast<int32_t>(camera_.x)),\n                        view.y + (ant.py - static_cast<int32_t>(camera_.y)),",
       "build": [
         "test_health_marks",
         "test_render_parity"
@@ -616,8 +616,8 @@
     {
       "id": "no_number_hook_in_the_ant_draw",
       "file": "src/ants_app/renderer_units.cpp",
-      "old": " this->draw_ant_number(a, a.px + pred.dx, a.py + pred.dy); };",
-      "new": " };",
+      "old": "                draw_ant_number(sa);\n",
+      "new": "",
       "build": [
         "test_health_marks"
       ],

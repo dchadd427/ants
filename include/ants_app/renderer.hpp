@@ -34,6 +34,7 @@
 #include "ants_app/health_changes.hpp"
 #include "ants_app/health_marks.hpp"
 #include "ants_app/render_backend.hpp"
+#include "ants_app/scene_list.hpp"
 #include "ants_app/screen_layout.hpp"
 #include "ants_app/view_zoom.hpp"
 #include "ants_assets/asset_archive.hpp"
@@ -87,17 +88,6 @@ enum class CursorType : uint8_t {
     ScrollW = 11,    // Mode 6 dir 6: CUR_W (Anim 50)
     ScrollNW = 12,   // Mode 6 dir 7: CUR_NW (Anim 47)
     Food = 13        // Mode 7: c_food (Anim 54)
-};
-
-/**
- * @brief Client-side transient visual effect (e.g. xmarks ground click indicator).
- */
-struct TransientEffect {
-    std::string anim_name;
-    int32_t px{0};
-    int32_t py{0};
-    float elapsed_sec{0.0f};
-    bool is_screen_space{false};
 };
 
 // Authentic Virtual Canvas Constants: the original's screen (ScreenLayout::classic(); the renderer's own canvas is set with Renderer::set_canvas_size)
@@ -365,54 +355,6 @@ private:
 };
 
 /**
- * @brief Layer-2 object instance (rocks, grass, toys, food ...) anchored at one cell.
- * It draws every part of its Table-4 template (the animation with the same id as the tile), so all instances of one
- * id share one clock exactly like the original's shared template sprites.
- */
-struct StaticMapObject {
-    int32_t anim_id{-1};        // Table-4 animation id of the tile placed by the map (dictionary index)
-    uint16_t anchor_x{0};       // anchor cell column
-    uint16_t anchor_y{0};       // anchor cell row
-    bool is_food{false};        // a food pile: its stage and footprint are read from the live cells (anchor bytes of the current stage)
-};
-
-/**
- * @brief Object-list sprite (Block 1 entries with team 255: plants, clover, flowers). The original keeps these in the
- * y-sorted sprite list with sort key row*32+16 and its position at the cell centre.
- */
-struct ObjectListSprite {
-    int32_t anim_id{-1};
-    int32_t px{0};              // cell centre x
-    int32_t py{0};              // cell centre y
-};
-
-/**
- * @brief Union of the part rectangles of every frame of one animation, relative to its anchor (for culling).
- */
-struct AnimBounds {
-    bool valid{false};
-    int32_t x0{0}, y0{0}, x1{0}, y1{0};
-};
-
-/**
- * @brief Render item representation for depth-sorted playfield drawing.
- */
-struct RenderItem {
-    int32_t sort_y{0};
-    std::function<void(SDL_Renderer*, TextureCache&)> draw_func;
-};
-
-/**
- * @brief Overlay sprite drawn after the whole map sprite (fog of war included). In the original these are children of
- * the view container (selection markers, the hill marker, the click marker, score bubbles): they are drawn in
- * creation order, newest on top, and are not sorted by y.
- */
-struct OverlayItem {
-    int64_t created_ms{0};
-    std::function<void()> draw;
-};
-
-/**
  * @brief Hardware-accelerated 2D Renderer managing canvas, viewport, terrain, and sprites.
  */
 class Renderer : public IRenderer {
@@ -487,6 +429,8 @@ public:
     static constexpr int32_t kLatticeMargin = 12;
 
     void set_level(const ants::assets::LevelData& level);
+    const SceneLevelCache& scene_level_cache() const noexcept { return scene_cache_; }
+    const SceneList& scene_list() const noexcept { return scene_list_; }
 
     // Frame Lifecycle
     void begin_frame();
@@ -652,33 +596,13 @@ public:
     void render_software_cursor(CursorType type, int32_t screen_x, int32_t screen_y, uint32_t anim_tick = 0, const hud_art::Art* art = nullptr);
 
 private:
-    void render_terrain_layer1(const ants::sim::Grid& grid);
-    void render_terrain_layer2_structures(const ants::sim::Grid& grid, const ants::sim::WorldState* world = nullptr);
-    void collect_flower_droppers(const ants::sim::WorldState& world);
-    void collect_object_list_sprites();
-    void render_fog_of_war(const ants::sim::WorldState& world);
-    void collect_visual_effects(const ants::sim::WorldState& world);
-    void collect_transient_sprites();
-    void collect_selection_markers(const ants::sim::WorldState& world, int32_t selected_unit_id,
-                                   const std::vector<uint32_t>& selected_unit_ids);
-    void draw_overlay_queue();
+    void render_terrain_layer1(const SceneList& scene);
+    void render_terrain_layer2_structures(const SceneList& scene);
+    void render_fog_of_war(const SceneList& scene);
+    void draw_sorted_entities(const SceneList& scene);
+    void draw_overlays(const SceneList& scene);
     int64_t overlay_now_ms() const;
-    void collect_score_bubbles(const ants::sim::WorldState& world);
-    void collect_burn_overlays(const ants::sim::WorldState& world);
     void draw_score_number(int32_t amount, int32_t world_x, int32_t world_y);
-    void collect_hill_brackets(const ants::sim::Grid& grid, int32_t selected_base_team_id);
-    void draw_sorted_queue();
-    void collect_ant_units(const ants::sim::WorldState& world);
-    /// The sub-tick prediction of an ant's action clip: the frame that the real-time player of the original would show
-    /// `sub_tick_ms_` after the last simulation tick, and the displacement of the frames that ended in between (positions change
-    /// when a frame ends). Only action clips with pure clip displacement (attack, hit, blown ...) are predicted.
-    struct AntClipPrediction {
-        size_t frame{0};
-        int32_t dx{0};
-        int32_t dy{0};
-    };
-    AntClipPrediction predict_ant_clip(const ants::sim::AntSnapshot& ant, const ants::assets::AnimationSequence* seq) const;
-    const ants::assets::AnimationSequence* ant_loco_sequence(const ants::sim::AntSnapshot& ant) const;
     void render_tile_grid(const ants::sim::Grid& grid, int32_t mouse_x, int32_t mouse_y);
     /// Draws the art's replacement of the cursor `type` (whose original is `original`); false, and nothing drawn, when the art has none that fits
     bool draw_cursor_art(const hud_art::Art& art, CursorType type, const ants::assets::AnimationSequence& original, int32_t screen_x, int32_t screen_y);
@@ -690,32 +614,22 @@ private:
     void draw_template_screen(int32_t anim_id, int32_t sx, int32_t sy, uint8_t color = TEAM_NONE);
     void draw_template_world(int32_t anim_id, int32_t world_x, int32_t world_y, uint8_t color = TEAM_NONE);
     const AnimBounds& anim_bounds(int32_t anim_id);
-    void draw_static_object(const StaticMapObject& obj, const ants::sim::Grid& grid, const ants::sim::WorldState* world);
-    /// The second path of the layer-2 pass (FUN_01008089 0x10082a9 - 0x1008322): a cell of an object that is not its anchor, explored while its anchor is not, draws the
-    /// object at the anchor from this cell's turn in the row-major pass (docs 5.57)
-    void draw_object_from_body_cell(const ants::sim::Grid& grid, const ants::sim::WorldState& world, int32_t col, int32_t row);
-    /// The Table-4 animation of a food stage tile
-    int32_t food_stage_anim(uint16_t tile) const;
-    void draw_single_ant(const ants::sim::AntSnapshot& ant);
+    void draw_single_ant(const SceneAnt& ant);
     void draw_anthill_selection_brackets(int32_t cx, int32_t cy, uint32_t elapsed_ms = 0);
     /// Everything that set_level derives from a level (and the clock that starts with it): render_world_image swaps it out and back, so that drawing another level offscreen leaves the shown
     /// level as it was. A member that set_level writes belongs here.
     struct LevelState {
         uint32_t map_width{0};
         uint32_t map_height{0};
-        std::vector<int32_t> tile_anim_id;
+        SceneLevelCache scene_cache{};
         std::vector<AnimBounds> anim_bounds;
         std::vector<uint32_t> anim_frame_stamp;
         std::vector<uint16_t> anim_frame_cache;
         uint32_t map_epoch_ms{0};
         uint32_t template_now_ms{0};
-        bool level_set{false};
-        std::array<SDL_Point, 4> hill_anchor_cell{};
-        std::array<SDL_Point, 4> anthill_bases{};
-        bool has_anthill_bases{false};
-        std::vector<StaticMapObject> static_decor_objects;
-        std::vector<int32_t> object_index_by_cell;
-        std::vector<ObjectListSprite> object_list_sprites;
+        int32_t anim_id_plus{-1};
+        int32_t anim_id_minus{-1};
+        int32_t anim_id_digit[10]{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
     };
     void swap_level_state(LevelState& other) noexcept;
 
@@ -784,8 +698,9 @@ private:
 
     uint32_t map_width_{0};
     uint32_t map_height_{0};
-    // Level tile dictionary index -> Table-4 animation id (the dictionary is positional: entry i is "." or animation i).
-    std::vector<int32_t> tile_anim_id_;
+    SceneLevelCache scene_cache_{};
+    SceneList scene_list_{};
+    SceneSelectionClocks selection_clocks_{};
     std::vector<AnimBounds> anim_bounds_;            // lazily filled, indexed by animation id
     std::vector<uint32_t> anim_frame_stamp_;         // per-animation cache of the current template frame
     std::vector<uint16_t> anim_frame_cache_;
@@ -793,29 +708,9 @@ private:
     uint32_t map_epoch_ms_{0};                       // template clocks start when the map is loaded
     uint32_t template_now_ms_{0};                    // ms since map_epoch_ms_ for this frame
     int64_t anim_clock_pin_ms_{-1};                  // >= 0: fixed template clock (tests / harness)
-    bool level_set_{false};
     int32_t anim_id_plus_{-1};
     int32_t anim_id_minus_{-1};
     int32_t anim_id_digit_[10]{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
-    int32_t anim_id_fire_{-1};
-    int32_t anim_id_lunchbox_{-1};
-    int32_t anim_id_bomb_[4]{-1, -1, -1, -1};        // green, red, blue, black (remake player ids 0..3)
-    int32_t anim_id_powerup_[6]{-1, -1, -1, -1, -1, -1}; // indexed by powerup_type 1..5
-    int32_t anim_id_hill_[4]{-1, -1, -1, -1};        // GREENHILL, REDHILL, BLUEHILL, BLACKHILL
-    std::array<SDL_Point, 4> hill_anchor_cell_{};    // layer-2 anchor cell of each hill (-1 if absent)
-    std::vector<int32_t> object_index_by_cell_;      // anchor cell -> index into static_decor_objects_ (-1)
-    std::array<SDL_Point, 4> anthill_bases_{};
-    bool has_anthill_bases_{false};
-    std::vector<StaticMapObject> static_decor_objects_; // Layer 2 interactive objects
-    std::vector<ObjectListSprite> object_list_sprites_;  // plants / clover / flowers from the map object list
-    std::vector<RenderItem> render_queue_;
-    std::vector<OverlayItem> overlay_queue_;
-    // Selection marker ("ears") of each selected ant: its own looping clock, restarted when it is created (selection)
-    // and whenever the ant's health changes (Ants.exe FUN_01010373 re-creates it after every damage and heal).
-    struct EarsState { uint16_t hp{0}; int64_t start_ms{0}; };
-    std::unordered_map<uint32_t, EarsState> ears_state_;
-    int32_t hill_marker_team_{-1};
-    int64_t hill_marker_start_ms_{0};
     std::string pending_screenshot_;
     uint8_t hud_team_id_{0};
     health::Setting health_{health::When::Off, health::Style::Bar};
@@ -872,15 +767,6 @@ private:
         bool picture_inset{false};
         LayoutPoint origin{};
     } pass_;
-    /// The ant health marks of the pass: the sprite position of every ant that wears one, drawn after the world is on the screen (renderer_health.cpp)
-    struct HealthMark {
-        int32_t x{0};
-        int32_t y{0};
-        int32_t hp{0};
-        int32_t max_hp{0};
-    };
-    std::vector<HealthMark> health_marks_;
-    void note_health_mark(const ants::sim::AntSnapshot& ant, int32_t sprite_x, int32_t sprite_y);
     void draw_health_marks();       // (the bars, the numbers that a zoomed pass kept for the copy, and the damage and heal numbers)
     void draw_bars();
     /// The original's hit point numbers (Show health as: Number) of a zoomed pass: text, not world art, so they are drawn after the copy, at one size, top left at the screen position of the sprite
@@ -966,7 +852,7 @@ private:
     void draw_font_changes();
 
     void draw_health_changes();
-    void draw_ant_number(const ants::sim::AntSnapshot& ant, int32_t sprite_x, int32_t sprite_y);
+    void draw_ant_number(const SceneAnt& ant);
     std::vector<TransientEffect> transient_effects_{};
     uint32_t sub_tick_ms_{0};
 };

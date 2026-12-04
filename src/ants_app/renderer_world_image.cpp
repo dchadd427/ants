@@ -28,19 +28,15 @@ constexpr int32_t kMinViewH = ScreenLayout::kClassicViewH;
 void Renderer::swap_level_state(LevelState& o) noexcept {
     std::swap(map_width_, o.map_width);
     std::swap(map_height_, o.map_height);
-    tile_anim_id_.swap(o.tile_anim_id);
+    std::swap(scene_cache_, o.scene_cache);
     anim_bounds_.swap(o.anim_bounds);
     anim_frame_stamp_.swap(o.anim_frame_stamp);
     anim_frame_cache_.swap(o.anim_frame_cache);
     std::swap(map_epoch_ms_, o.map_epoch_ms);
     std::swap(template_now_ms_, o.template_now_ms);
-    std::swap(level_set_, o.level_set);
-    std::swap(hill_anchor_cell_, o.hill_anchor_cell);
-    std::swap(anthill_bases_, o.anthill_bases);
-    std::swap(has_anthill_bases_, o.has_anthill_bases);
-    static_decor_objects_.swap(o.static_decor_objects);
-    object_index_by_cell_.swap(o.object_index_by_cell);
-    object_list_sprites_.swap(o.object_list_sprites);
+    std::swap(anim_id_plus_, o.anim_id_plus);
+    std::swap(anim_id_minus_, o.anim_id_minus);
+    for (int d = 0; d < 10; ++d) std::swap(anim_id_digit_[d], o.anim_id_digit[d]);
 }
 
 bool Renderer::render_world_image(const ants::assets::LevelData& level, const ants::sim::WorldState& world, const ants::sim::Grid& grid, WorldImage& out, std::string* why, int32_t max_side) {
@@ -84,9 +80,7 @@ bool Renderer::render_world_image(const ants::assets::LevelData& level, const an
     const bool saved_force_target = force_world_target_;                       // (the zoom's state: the camera's zoom is part of saved_camera; the world pass's own state, in_world_target_ and pass_, is idle between frames)
     const uint8_t saved_team = hud_team_id_;
     const uint32_t saved_sub_tick = sub_tick_ms_;
-    const auto saved_ears = ears_state_;
-    const int32_t saved_hill_marker_team = hill_marker_team_;
-    const int64_t saved_hill_marker_start = hill_marker_start_ms_;
+    const SceneSelectionClocks saved_clocks = selection_clocks_;
     const TextureHandle previous_target = backend_->get_render_target();
     TextureHandle target{};
     struct PutBack {
@@ -95,8 +89,7 @@ bool Renderer::render_world_image(const ants::assets::LevelData& level, const an
     } put_back{[&]() {
         backend_->set_render_target(previous_target);
         if (target) backend_->destroy_texture(target);
-        render_queue_.clear();
-        overlay_queue_.clear();
+        scene_list_.clear();
         swap_level_state(live);
         layout_ = saved_layout;
         camera_ = saved_camera;
@@ -106,9 +99,7 @@ bool Renderer::render_world_image(const ants::assets::LevelData& level, const an
         force_world_target_ = saved_force_target;
         hud_team_id_ = saved_team;
         sub_tick_ms_ = saved_sub_tick;
-        ears_state_ = saved_ears;
-        hill_marker_team_ = saved_hill_marker_team;
-        hill_marker_start_ms_ = saved_hill_marker_start;
+        selection_clocks_ = saved_clocks;
     }};
 
     // the level as a new match sets it up, at the clock's start (every template shows its first frame: the same picture every time)
