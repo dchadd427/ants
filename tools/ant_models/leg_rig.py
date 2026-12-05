@@ -136,10 +136,10 @@ def _add_leg(
         tib_pts = [p_knee, p_ankle, tars_heel, tars_tip]
         tib_rads = [(0.0260, 0.0290), (0.0195, 0.0210), (0.0195, 0.0175), (0.0086, 0.0078)]
     elif lod == "lod0":
-        fem_pts = [p_root, fem_mid, p_knee]
-        fem_rads = [(0.0255, 0.0280), (0.0325, 0.0375), (0.0260, 0.0290)]
-        tib_pts = [p_knee, p_ankle, tars_heel, tars_tip]
-        tib_rads = [(0.0260, 0.0290), (0.0195, 0.0210), (0.0195, 0.0175), (0.0086, 0.0078)]
+        fem_pts = [p_root, p_hip, fem_mid, p_knee]
+        fem_rads = [(0.0255, 0.0280), (0.0290, 0.0330), (0.0325, 0.0375), (0.0260, 0.0290)]
+        tib_pts = [p_knee, tib_mid, p_ankle, tars_heel, tars_ball, tars_tip]
+        tib_rads = [(0.0260, 0.0290), (0.0230, 0.0252), (0.0195, 0.0210), (0.0195, 0.0175), (0.0178, 0.0156), (0.0086, 0.0078)]
     else:
         fem_pts = [p_root, p_hip, fem_mid, fem_pre, p_knee]
         fem_rads = [(0.0255, 0.0280), (0.0290, 0.0330), (0.0325, 0.0375), (0.0275, 0.0310), (0.0260, 0.0290)]

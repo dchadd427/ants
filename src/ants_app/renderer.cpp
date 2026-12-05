@@ -364,6 +364,39 @@ void Renderer::disable_view_3d() noexcept {
     if (map_width_ > 0 && map_height_ > 0) camera_.clamp_to_bounds(map_width_, map_height_);
 }
 
+bool Renderer::render_3d_podium_stage(const render3d::PodiumStageParams& params) {
+    if (!backend_ || !view_3d_active_ || !renderer_3d_ || !renderer_3d_->initialized() ||
+        in_world_target_ || backend_->get_render_target()) {
+        return false;
+    }
+    backend_->flush_batch();
+    render3d::PodiumStageParams filled = params;
+    filled.canvas_w = canvas_w_;
+    filled.canvas_h = canvas_h_;
+    backend_->get_output_size(filled.output_w, filled.output_h);
+    filled.picture = picture_;
+    if (filled.viewport_rect.w <= 0 || filled.viewport_rect.h <= 0) {
+        filled.viewport_rect = LayoutRect{0, 0, picture_.w, picture_.h};
+    }
+    renderer_3d_->render_podium_stage(filled);
+    restore_clip();
+    return true;
+}
+
+bool Renderer::render_3d_ant_portraits(const std::vector<render3d::AntPortraitRequest>& requests) {
+    if (requests.empty() || !backend_ || !view_3d_active_ || !renderer_3d_ || !renderer_3d_->initialized() ||
+        in_world_target_ || backend_->get_render_target()) {
+        return false;
+    }
+    backend_->flush_batch();
+    int32_t out_w = 0;
+    int32_t out_h = 0;
+    backend_->get_output_size(out_w, out_h);
+    renderer_3d_->render_ant_portraits(requests, canvas_w_, canvas_h_, out_w, out_h, picture_);
+    restore_clip();
+    return true;
+}
+
 void Renderer::set_canvas_size(int32_t w, int32_t h) {
     canvas_w_ = std::max(w, 1);
     canvas_h_ = std::max(h, 1);

@@ -63,6 +63,36 @@ struct Render3DViewParams {
     FlyoverCamera3D flyover{};
 };
 
+/// Parameters for rendering the live 3D post-match victory/defeat podium stage using real .glb anthill(s) & ants.
+struct PodiumStageParams {
+    int32_t canvas_w{960};
+    int32_t canvas_h{540};
+    int32_t output_w{960};
+    int32_t output_h{540};
+    LayoutRect picture{0, 0, 960, 540};
+    LayoutRect viewport_rect{0, 0, 960, 540};
+    uint8_t winner_team_a{0};
+    uint8_t winner_team_b{255};  // < 4 for allied victory (renders both allied hills & celebrating squads)
+    bool victory{true};          // Golden-hour sunlight vs twilight-amber dusk
+    bool waiting{false};
+    bool stats_page{false};
+    float time_sec{0.0f};
+    float stage_focus_x{0.46f};  // NDC X where diorama center projects (+0.46 = right showcase zone, 0.0 = centered)
+    float stage_focus_y{0.18f};  // NDC Y where diorama center projects (+0.18 = upper-right above honors cards)
+};
+
+/// Request to render one live animated real .glb 3D ant portrait directly into a frosted-glass UI medallion.
+struct AntPortraitRequest {
+    LayoutRect rect{};  // Destination rect in picture (canvas) coordinates
+    uint8_t team_id{0};
+    ants::sim::AntType ant_type{ants::sim::AntType::Combat};
+    float time_sec{0.0f};
+    float yaw_deg{20.0f};
+    float phase_offset{0.0f};
+    bool head_closeup{false};
+    bool celebrate{false};
+};
+
 class Renderer3D {
 public:
     // Fixed 53-degree oblique orthographic projection constants (sourced from Camera3D)
@@ -95,6 +125,19 @@ public:
                       const SceneLevelCache& level_cache,
                       const SceneList& scene,
                       const Render3DViewParams& view);
+
+    /// Renders a live real-time 3D perspective podium stage (physical sky, sunlit/dusk meadow, winner's real .glb
+    /// anthill(s) and celebrating animated .glb ant squad(s)) behind the frosted-glass Scorecard UI.
+    void render_podium_stage(const PodiumStageParams& params);
+
+    /// Renders crisp live animated real .glb 3D ant portraits directly into frosted-glass UI medallions
+    /// using scoped glViewport/glScissor + depth-only clear so they composite cleanly inside cards.
+    void render_ant_portraits(const std::vector<AntPortraitRequest>& requests,
+                              int32_t canvas_w,
+                              int32_t canvas_h,
+                              int32_t output_w,
+                              int32_t output_h,
+                              const LayoutRect& picture);
 
     const Render3DStats& last_stats() const noexcept { return stats_; }
     const VfxFrameStats& last_vfx_stats() const noexcept { return vfx_data_.counts; }

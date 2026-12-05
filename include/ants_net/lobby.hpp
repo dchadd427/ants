@@ -223,6 +223,8 @@ public:
     const std::string& map_name() const noexcept { return room_.map_name; }
     bool fog() const noexcept { return room_.fog; }
     uint8_t mode() const noexcept { return room_.mode; }
+    /// The seat that a direct / LAN host currently holds (0 .. 3; kNoSeat for a dedicated server)
+    uint8_t host_seat() const noexcept { return cfg_.host_seat; }
     /// The seat of the room's leader (kNoLeader when there is none: a host that holds a seat, a room without early start, nobody has joined yet)
     uint8_t leader() const noexcept { return room_.leader; }
     /// How many StartRequest messages were heard and not acted on: from a guest that is not the leader (every guest of a host that holds a seat), after the room started loading,
@@ -242,6 +244,12 @@ public:
     /// (Phase::Room), both seats are 0 - 3 and different, the seat `from` holds a guest and the seat `to` is empty or holds a guest (a color that a bot or the host holds does not move). This is the
     /// rule; who may ask for it, and with what guard, is the lobby's business (the leader's SeatMove) and a host that holds a seat has no leader to ask.
     bool move_seat(uint8_t from, uint8_t to);
+    /// Direct / LAN host seat control (cfg_.host_seat < MAX_PLAYERS, Phase::Room, not starting): allows the host owner
+    /// to move or swap any human seat (Host or Client) with any other seat (Empty, Bot, Client, or Host), updating
+    /// cfg_.host_seat when the host moved, broadcasting RoomMsg, and notifying moved guests. Remote SeatMove wire messages
+    /// never call this (they use can_move_seat / move_seat so Protocol 14/15 guest rules remain unchanged).
+    bool can_move_seat_as_host(uint8_t from, uint8_t to) const noexcept;
+    bool move_seat_as_host(uint8_t from, uint8_t to);
 
     /// A connection that the listener accepted; it becomes a seat when its Hello is accepted. `address` is where the connection came from (the host
     /// part only): with the port the guest announces it tells the other guests where to reach it during the match (host migration).

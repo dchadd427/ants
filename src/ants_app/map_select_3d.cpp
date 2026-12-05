@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 
+#include "ants_ai/bot_names.hpp"
 #include "ants_assets/lvl_parser.hpp"
 
 namespace fs = std::filesystem;
@@ -123,9 +124,23 @@ MapSelect3DLayout MapSelect3DLayout::compute(int32_t canvas_w, int32_t canvas_h)
     const int32_t seat_h = 28;
     const int32_t seat_gap = 5;
     const int32_t pill_w = std::clamp((inner_w * 46) / 100, 92, 124);
+    const int32_t dot_w = 18;
+    const int32_t dot_h = 20;
+    const int32_t dot_gap = 3;
+    const int32_t tray_pad = 4;
+    const int32_t dots_total_w = 4 * dot_w + 3 * dot_gap;
+    const int32_t tray_w = dots_total_w + tray_pad * 2;
     for (int i = 0; i < 4; ++i) {
-        lay.seat_rows[static_cast<size_t>(i)] = LayoutRect{right_x + rpad, ry, inner_w, seat_h};
-        lay.seat_pills[static_cast<size_t>(i)] = LayoutRect{right_x + right_w - rpad - pill_w - 4, ry + 3, pill_w, seat_h - 6};
+        const size_t si = static_cast<size_t>(i);
+        lay.seat_rows[si] = LayoutRect{right_x + rpad, ry, inner_w, seat_h};
+        lay.seat_pills[si] = LayoutRect{right_x + right_w - rpad - pill_w - 4, ry + 3, pill_w, seat_h - 6};
+        const int32_t tray_x = right_x + right_w - rpad - tray_w - 4;
+        lay.seat_color_trays[si] = LayoutRect{tray_x, ry + 3, tray_w, seat_h - 6};
+        const int32_t dot_y = ry + (seat_h - dot_h) / 2;
+        for (int c = 0; c < 4; ++c) {
+            lay.seat_color_dots[si][static_cast<size_t>(c)] =
+                LayoutRect{tray_x + tray_pad + c * (dot_w + dot_gap), dot_y, dot_w, dot_h};
+        }
         ry += seat_h + seat_gap;
     }
 
@@ -338,13 +353,62 @@ void MapSelect3D::enter(bool animate) noexcept {
 }
 
 void MapSelect3D::set_room_view(const MapSelectScreen::RoomView& room) {
+    const std::string prev_map = room_.map_file;
     room_ = room;
-    if (!room_.map_file.empty() && (is_guest() || leads_server_room())) {
+    has_room_slot_states_ = false;
+    room_slot_states_.fill(net::SlotState::Empty);
+    if (!room_.map_file.empty() && (is_guest() || leads_server_room()) &&
+        (room_.map_file != prev_map || selected_map_filename() != room_.map_file)) {
         select_by_filename(room_.map_file);
     }
     if (!room_.status.empty() && !room_.status_input) {
         notice_ = room_.status;
     }
+}
+
+void MapSelect3D::set_room_slot_states(const std::array<net::SlotState, 4>& states) noexcept {
+    room_slot_states_ = states;
+    has_room_slot_states_ = true;
+}
+
+net::SlotState MapSelect3D::effective_slot_state(uint8_t seat) const noexcept {
+    if (seat >= 4 || !room_.networked) return net::SlotState::Empty;
+    if (has_room_slot_states_) return room_slot_states_[seat];
+    if (!room_.seats[seat].occupied) return net::SlotState::Empty;
+    if (ai::is_reserved_bot_name(room_.seats[seat].name)) return net::SlotState::Bot;
+    if (room_.is_host && seat == room_.my_seat) return net::SlotState::Host;
+    return net::SlotState::Client;
+}
+
+bool MapSelect3D::is_occupied_human(uint8_t seat) const noexcept {
+    if (seat >= 4) return false;
+    if (!room_.networked) return seat == local_seat_;
+    const net::SlotState st = effective_slot_state(seat);
+    return st == net::SlotState::Host || st == net::SlotState::Client;
+}
+
+bool MapSelect3D::is_fixed_bot_seat(uint8_t seat) const noexcept {
+    return seat < 4 && room_.networked && effective_slot_state(seat) == net::SlotState::Bot;
+}
+
+bool MapSelect3D::shows_color_picker(uint8_t seat) const noexcept {
+    if (locked_ || seat >= 4) return false;
+    if (!room_.networked) return seat == local_seat_;
+    if (is_guest()) return false;
+    if (room_.is_host) return is_occupied_human(seat);
+    if (leads_server_room()) return effective_slot_state(seat) == net::SlotState::Client;
+    return false;
+}
+
+bool MapSelect3D::can_move_seat(uint8_t from, uint8_t to) const noexcept {
+    if (from >= 4 || to >= 4 || from == to) return false;
+    if (!shows_color_picker(from)) return false;
+    if (!room_.networked || room_.is_host) return true;
+    if (leads_server_room()) {
+        const net::SlotState dst = effective_slot_state(to);
+        return dst == net::SlotState::Empty || dst == net::SlotState::Client;
+    }
+    return false;
 }
 
 void MapSelect3D::set_network_chat(std::vector<RoomChatMessage> messages) {
@@ -492,8 +556,16 @@ MapSelect3D::HitTarget MapSelect3D::hit_test(int32_t x, int32_t y, const MapSele
     if (lay.chat_input.contains(x, y)) return HitTarget{HitKind::ChatInput, -1};
     if (lay.chat_send.contains(x, y)) return HitTarget{HitKind::ChatSend, -1};
     for (int i = 0; i < 4; ++i) {
-        if (lay.seat_rows[static_cast<size_t>(i)].contains(x, y)) {
-            return HitTarget{static_cast<HitKind>(static_cast<uint8_t>(HitKind::SeatRow0) + i), i};
+        const size_t si = static_cast<size_t>(i);
+        if (shows_color_picker(static_cast<uint8_t>(i))) {
+            for (int c = 0; c < 4; ++c) {
+                if (lay.seat_color_dots[si][static_cast<size_t>(c)].contains(x, y)) {
+                    return HitTarget{HitKind::SeatColorDot, i, c};
+                }
+            }
+        }
+        if (lay.seat_rows[si].contains(x, y)) {
+            return HitTarget{static_cast<HitKind>(static_cast<uint8_t>(HitKind::SeatRow0) + i), i, -1};
         }
     }
     if (lay.btn_mode_score.contains(x, y)) return HitTarget{HitKind::ModeScore, -1};
@@ -521,14 +593,24 @@ bool MapSelect3D::on_mouse_down(int32_t x, int32_t y, uint8_t button, int32_t ca
 
     if (hovered_.kind == HitKind::SearchBox) {
         focus_ = Focus::Search;
+        swallow_t_char_ = false;
         return true;
     }
-    if (hovered_.kind == HitKind::ChatInput) {
+    if (hovered_.kind == HitKind::ChatInput || hovered_.kind == HitKind::ChatSend) {
         focus_ = Focus::Chat;
+        swallow_t_char_ = false;
         return true;
     }
-    if (hovered_.kind != HitKind::ChatSend) {
-        focus_ = Focus::None;
+    focus_ = Focus::None;
+    swallow_t_char_ = false;
+    if (hovered_.kind == HitKind::SeatColorDot) {
+        return can_move_seat(static_cast<uint8_t>(hovered_.row_index), static_cast<uint8_t>(hovered_.sub_index));
+    }
+    if (hovered_.kind >= HitKind::SeatRow0 && hovered_.kind <= HitKind::SeatRow3) {
+        const uint8_t seat = static_cast<uint8_t>(hovered_.row_index);
+        if (locked_ || is_guest() || seat >= 4) return false;
+        if (room_.networked) return !room_.seats[seat].occupied && (room_.is_host || room_.leader);
+        return seat != local_seat_;
     }
     return hovered_.kind != HitKind::None;
 }
@@ -575,10 +657,21 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
             return act;
         }
         case HitKind::ChatSend: {
+            focus_ = Focus::Chat;
             if (!chat_input_.empty()) {
                 act.kind = MapSelect3DActionKind::SendChat;
                 act.text = chat_input_;
                 chat_input_.clear();
+            }
+            return act;
+        }
+        case HitKind::SeatColorDot: {
+            const uint8_t from = static_cast<uint8_t>(now.row_index);
+            const uint8_t to = static_cast<uint8_t>(now.sub_index);
+            if (can_move_seat(from, to)) {
+                act.kind = MapSelect3DActionKind::MoveSeat;
+                act.seat = from;
+                act.value = to;
             }
             return act;
         }
@@ -587,15 +680,9 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
         case HitKind::SeatRow2:
         case HitKind::SeatRow3: {
             const uint8_t seat = static_cast<uint8_t>(now.row_index);
-            if (locked_ || seat >= 4) return act;
+            if (locked_ || is_guest() || seat >= 4) return act;
             if (room_.networked) {
-                if (room_.seats[seat].occupied) {
-                    if (leads_server_room()) {
-                        act.kind = MapSelect3DActionKind::MoveSeat;
-                        act.seat = seat;
-                    }
-                    return act;
-                }
+                if (room_.seats[seat].occupied) return act;
                 if (room_.is_host || room_.leader) {
                     const uint8_t next = static_cast<uint8_t>((static_cast<uint8_t>(seat_choices_[seat]) + 1u) % kSeatChoiceCount);
                     seat_choices_[seat] = static_cast<SeatChoice>(next);
@@ -692,20 +779,22 @@ MapSelect3DAction MapSelect3D::on_key(SDL_Keycode key, uint16_t modifiers, bool 
     if (focus_ == Focus::Chat) {
         if (key == SDLK_ESCAPE) {
             focus_ = Focus::None;
+            swallow_t_char_ = false;
             return act;
         }
         if (key == SDLK_BACKSPACE) {
+            swallow_t_char_ = false;
             if (accel) chat_input_.clear();
             else if (!chat_input_.empty()) chat_input_.pop_back();
             return act;
         }
         if (!repeat && (key == SDLK_RETURN || key == SDLK_KP_ENTER)) {
+            swallow_t_char_ = false;
             if (!chat_input_.empty()) {
                 act.kind = MapSelect3DActionKind::SendChat;
                 act.text = chat_input_;
                 chat_input_.clear();
             }
-            focus_ = Focus::None;
             return act;
         }
         return act;

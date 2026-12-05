@@ -809,6 +809,8 @@ Requests (2026-10-05, and 2026-10-07 for the length): the join code (first asked
 
 * **The client.** `NetGame::request_move_seat(from, to)` sends `SeatMove{from, to, seating_hash(room)}` for the leader of an open room, from a guest's color to a free color or to another guest's (a move from a color that holds no guest, a move to a bot's color and a move to the same color send nothing; one request at a time, half a second apart, and the next waits for the room's answer for a second at most, as in protocol 14). `request_move_seat(seat)`, the press of a row, goes to `seat_move_target`: the next free color, else the next guest's color (the swap), else nowhere.
 
+* **Direct / LAN host seat control.** A direct or LAN host (a lobby with a seated `host_seat`) can also arrange any human seat — including its own `host_seat` — into any color `0..3` (`Empty`, `Bot`, `Client`, or `Host`) via `HostLobby::move_seat_as_host(from, to)` / `NetGame::move_seat(from, to)`. This updates `cfg_.host_seat`, swaps `guests_` and `room_.slots`, broadcasts the updated `RoomMsg` (which already carries `SlotState::Host` in any slot `0..3` with zero wire changes), and notifies moved guests. Remote `SeatMove` wire messages never invoke this path and still enforce `can_move_seat` / `move_seat`.
+
 ### Limits
 
 * A code names nothing, so a mistyped code of a room that does not exist is `NoSuchRoom` even on a server with public rooms: only a Hello that carries the block makes a room (the links of the pages, the desktop menu's Host, `--room-map` and its kin).
@@ -821,7 +823,7 @@ Requests (2026-10-05, and 2026-10-07 for the length): the join code (first asked
 
 * A code is not a secret. There are about 890 million six-character codes (31 symbols, `kRoomCodeChars`), and whoever types the code of a room that waits and has a free seat joins it; the room holds nothing private and its leader sees everybody who joined. A key (which a code is not) is what keeps a seat of a running match.
 
-* A swap is the leader's: there is no vote, no color picker and no kick, and a LAN or direct host, which has no leader, cannot move anybody.
+* A remote `SeatMove` swap is the leader's alone (no vote and no kick); on the wire a LAN or direct host still ignores guest `SeatMove` messages, while the host itself can arrange colors locally via `HostLobby::move_seat_as_host` / `NetGame::move_seat`.
 
 ## Protocol 16: the lobby room the front page waits in (v0.12.0)
 

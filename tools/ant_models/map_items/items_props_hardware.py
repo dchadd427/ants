@@ -208,7 +208,7 @@ def build_botcap1() -> SceneBuilder:
     # Authentic 21-flute rounded crown bottle cap: 168 radial segments (8 smooth samples per crimp, zero sawblade spikes!),
     # compact vertical-ish flared skirt, thin rolled sheet-metal lip, and solid watertight stamped outer bottom.
     n_teeth = 21
-    n_seg = n_teeth * (2 if get_lod() == "item_game" else 8)  # 168 showcase / 42 game segments for rounded crown scallops
+    n_seg = n_teeth * 8  # 168 segments for silky rounded U-shaped crown scallops
     r_flat = 0.222
     r_base = 0.246
     r_rim = 0.268
@@ -571,8 +571,7 @@ def _sculpt_barbie_pump(prefix: str) -> List[MeshPart]:
         return x, y_arch, max(0.002, w)
 
     # 1. Anatomical S-curved solid shoe outsole + soft rose-tinted interior footbed insole!
-    is_game = get_lod() == "item_game"
-    n_u, n_c = (18, 10) if is_game else (44, 16)
+    n_u, n_c = 44, 16
     s_verts: List[Tuple[float, float, float]] = []
     s_tris: List[Tuple[int, int, int]] = []
     for iu in range(n_u + 1):
@@ -611,7 +610,7 @@ def _sculpt_barbie_pump(prefix: str) -> List[MeshPart]:
     u_tris: List[Tuple[int, int, int]] = []
     # 2A: Hollow open-top side quarters & sculpted heel counter wrapping cleanly around `u in [0.00, 0.72]`!
     # Build perimeter parameter `tau in [-1, +1]` where `-1` is left front edge (`u=0.66`), `0` is back of heel (`u=0.00`), `+1` is right front edge (`u=0.66`)!
-    n_q = 22 if is_game else 48
+    n_q = 48
     # Cross-section around thin curved wall: outer bottom -> outer mid -> top outer lip -> top inner lip -> inner mid -> inner bottom
     q_prof = (
         (0.00, 0.000, +1.0),
@@ -663,7 +662,7 @@ def _sculpt_barbie_pump(prefix: str) -> List[MeshPart]:
     quarters = MeshPart(f"{prefix}_quarters", "item_hot_pink", pos_q, recompute_smooth_normals(pos_q, idx_q), idx_q)
 
     # 2B: Hollow vaulted pointed toe-box vamp hood (`u in [0.58, 1.00]`) with crisp U-shaped open throat neckline!
-    n_vu, n_va = (10, 10) if is_game else (22, 22)
+    n_vu, n_va = 22, 22
     v_verts: List[Tuple[float, float, float]] = []
     v_tris: List[Tuple[int, int, int]] = []
     # Build BOTH outer shell and offset inner shell, stitched at the front throat neckline & sole edges!
@@ -751,7 +750,7 @@ def build_broken2() -> SceneBuilder:
 def build_silver_spoon_handle(name: str, *, length: float = 0.56) -> MeshPart:
     """Gleaming mirror-polished stamped silver spoon paddle handle (`1334:broken3` & `1331..1333:fdcer*` shared geometry!)."""
     # Runs along local X from `-length` (rounded teardrop paddle tip on LEFT) to `0.0` (slender tapered neck join on RIGHT)!
-    n_u, n_c = (12, 8) if get_lod() == "item_game" else (36, 18)
+    n_u, n_c = 36, 18
     verts: List[Tuple[float, float, float]] = []
     tris: List[Tuple[int, int, int]] = []
     for iu in range(n_u + 1):
@@ -891,9 +890,8 @@ def build_mouse1() -> SceneBuilder:
     parts.append(superellipsoid(half_w0, 0.14, half_l, e1=0.68, e2=0.74, u_segs=56, v_segs=28, name="mouse_chassis", material="item_leather_smooth").deform(_chassis_deform))
 
     # 2. Molded pearl-ivory rear palm dome (u in [0.452, 0.988]) with smooth beveled front parting lip.
-    is_game = get_lod() == "item_game"
-    u_palm = np.linspace(0.452, 0.988, 10 if is_game else 22)
-    v_palm = np.linspace(-0.98, +0.98, 12 if is_game else 28)
+    u_palm = np.linspace(0.452, 0.988, 22)
+    v_palm = np.linspace(-0.98, +0.98, 28)
     ug, vg = np.meshgrid(u_palm, v_palm, indexing="ij")
     hw_g = np.maximum(_mouse_half_w(ug), 0.022)
     xg, zg = vg * hw_g, -half_l + 2.0 * half_l * ug
@@ -901,8 +899,8 @@ def build_mouse1() -> SceneBuilder:
     parts.append(_wireless_shell_patch(xg, yg, zg, np.maximum(_mouse_belt_y(ug) - 0.004, yg - 0.016), name="mouse_palm", material="item_wireless_shell"))
 
     # 3. Generous sculpted split Left & Right click paddles (u in [0.012, 0.436]) wrapping cleanly ahead of the recessed scroll well!
-    u_btn = np.linspace(0.012, 0.436, 10 if is_game else 26)
-    s_btn = np.linspace(0.0, 1.0, 8 if is_game else 18)
+    u_btn = np.linspace(0.012, 0.436, 26)
+    s_btn = np.linspace(0.0, 1.0, 18)
     ub, sb = np.meshgrid(u_btn, s_btn, indexing="ij")
     hw_b = np.maximum(_mouse_half_w(ub), 0.030)
     # Crisp pill-shaped cutout centered around scroll wheel (u in [0.135, 0.385]); tight 0.009 centerline slit at very front tips!

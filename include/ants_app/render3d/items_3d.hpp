@@ -60,6 +60,16 @@ public:
     const std::vector<DrawGroup>& draw_groups() const noexcept { return draw_groups_; }
     const std::vector<FireEmitter3D>& fire_emitters() const noexcept { return fire_emitters_; }
     const std::vector<SparkEmitter3D>& spark_emitters() const noexcept { return spark_emitters_; }
+    const GlModelAsset* load_anthill_asset(uint8_t team_id,
+                                           const ModelPackBundle& bundle,
+                                           TextureLibrary3D& tex_lib,
+                                           gl::GLuint shared_instance_vbo,
+                                           float* scale_out = nullptr);
+    const GlModelAsset* load_item_asset_by_name(std::string_view lower_name,
+                                                const ModelPackBundle& bundle,
+                                                TextureLibrary3D& tex_lib,
+                                                gl::GLuint shared_instance_vbo,
+                                                float* scale_out = nullptr);
     uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
     size_t loaded_model_count() const noexcept { return loaded_count_; }
 

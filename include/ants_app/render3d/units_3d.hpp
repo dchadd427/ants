@@ -64,6 +64,8 @@ public:
                  std::vector<InstanceData3D>& carried_lunchboxes_out);
 
     const GlUniformBuffer& team_ubo() const noexcept { return team_ubo_; }
+    const GlModelAsset* model(ants::sim::AntType type, uint32_t lod = 0u) const noexcept;
+    static float class_scale_mul(ants::sim::AntType type) noexcept;
     const std::vector<InstanceData3D>& instances() const noexcept { return flat_instances_; }
     const std::vector<DrawGroup>& draw_groups() const noexcept { return draw_groups_; }
     uint32_t active_lod() const noexcept { return active_lod_; }

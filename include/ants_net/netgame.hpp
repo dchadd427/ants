@@ -275,6 +275,11 @@ public:
     /// places; a person goes on round with every press, so every arrangement of the people can be had, in a full room too. The same conditions as request_move_seat(from, to) for the color that
     /// seat_move_target names.
     bool request_move_seat(uint8_t seat);
+    /// Direct / LAN host or server room leader moves human seat `from` to target color `to` (0..3).
+    /// For a LAN host (`is_host()`), invokes `HostLobby::move_seat_as_host(from, to)` directly (allowing the host to move
+    /// guests or its own host seat into Empty, Bot, Client, or Host slots, swapping planned fill bots when targeting an empty
+    /// seat, and updating `my_seat()` and `room()`). For a server room leader, delegates to `request_move_seat(from, to)`.
+    bool move_seat(uint8_t from, uint8_t to);
     /// The color that request_move_seat(seat) asks for: the first seat after `seat` (3 is followed by 0) that nobody holds, else the first after it that a guest holds; 255 when `seat` holds no
     /// person (a guest) or there is neither a free color nor another guest (the others are bots and the host)
     static uint8_t seat_move_target(const RoomMsg& room, uint8_t seat) noexcept;

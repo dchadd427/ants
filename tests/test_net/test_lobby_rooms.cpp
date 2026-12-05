@@ -2263,4 +2263,77 @@ void run_lobby_rooms_tests() {
             }
         }
     } TEST_END();
+
+    TEST_CASE("N4.41 Direct LAN Host Seat Control (HostLobby::move_seat_as_host): Host Moves Guests And Its Own Host Seat Into Empty, Bot, Client, Or Host Slots, Updates host_seat(), Broadcasts RoomMsg, Notifies Moved Guests, And Leaves Protocol 14/15 Guest SeatMove Rules Unchanged") {
+        HostLobby::Config hc;
+        hc.host_seat = 0;
+        hc.host_name = "Alice";
+        Room lan(hc);
+        ASSERT_TRUE(lan.host.add_bot(2, "Bot (Hard)"));
+        const size_t bob = lan.join_seat("Bob");
+        lan.run(300);
+        ASSERT_EQ(lan.host.host_seat(), 0);
+        ASSERT_EQ(lan.guests[bob].lobby->my_seat(), 1);
+        ASSERT_EQ(layout(lan.host.room()), "Alice@0 Bob@1 Bot (Hard)@2");
+        lan.guests[bob].lobby->take_chat();
+
+        // Refuses invalid moves (empty/bot origin, same seat, out-of-range, or seatless server lobby)
+        ASSERT_FALSE(lan.host.can_move_seat_as_host(2, 3));
+        ASSERT_FALSE(lan.host.can_move_seat_as_host(3, 1));
+        ASSERT_FALSE(lan.host.can_move_seat_as_host(0, 0));
+        ASSERT_FALSE(lan.host.can_move_seat_as_host(0, 4));
+        ASSERT_FALSE(lan.host.move_seat_as_host(2, 3));
+        {
+            Room srv(keyed_server_config(84));
+            srv.join_seat("Ann");
+            srv.run(200);
+            ASSERT_EQ(srv.host.host_seat(), kNoSeat);
+            ASSERT_FALSE(srv.host.can_move_seat_as_host(0, 1));
+            ASSERT_FALSE(srv.host.move_seat_as_host(0, 1));
+        }
+
+        // Guest wire SeatMove is still ignored on a LAN host
+        lan.guests[bob].client_end->send(encode(SeatMoveMsg{1, 3, seating_hash(lan.host.room())}));
+        lan.run(200);
+        ASSERT_EQ(lan.host.seat_moves(), 0u);
+        ASSERT_EQ(lan.host.ignored_seat_moves(), 1u);
+
+        // Host moves guest Bob 1 -> 3 (empty)
+        ASSERT_TRUE(lan.host.move_seat_as_host(1, 3));
+        lan.run(300);
+        ASSERT_EQ(lan.host.host_seat(), 0);
+        ASSERT_EQ(lan.guests[bob].lobby->my_seat(), 3);
+        ASSERT_EQ(layout(lan.host.room()), "Alice@0 Bot (Hard)@2 Bob@3");
+        ASSERT_EQ(notices_of(*lan.guests[bob].lobby), (std::vector<std::string>{"Alice moved you to Black."}));
+
+        // Host moves itself 0 -> 2 (swapping with Bot (Hard))
+        ASSERT_TRUE(lan.host.move_seat_as_host(0, 2));
+        lan.run(300);
+        ASSERT_EQ(lan.host.host_seat(), 2);
+        ASSERT_EQ(lan.host.room().slots[2].state, SlotState::Host);
+        ASSERT_EQ(lan.host.room().slots[0].state, SlotState::Bot);
+        ASSERT_EQ(lan.guests[bob].lobby->room().slots[2].state, SlotState::Host);
+        ASSERT_EQ(layout(lan.host.room()), "Bot (Hard)@0 Alice@2 Bob@3");
+        ASSERT_TRUE(notices_of(*lan.guests[bob].lobby).empty());
+
+        // Host swaps itself 2 <-> 3 with guest Bob, then swaps Bob back onto Host
+        ASSERT_TRUE(lan.host.move_seat_as_host(2, 3));
+        lan.run(300);
+        ASSERT_EQ(lan.host.host_seat(), 3);
+        ASSERT_EQ(lan.guests[bob].lobby->my_seat(), 2);
+        ASSERT_EQ(notices_of(*lan.guests[bob].lobby), (std::vector<std::string>{"Alice moved you to Blue."}));
+        ASSERT_TRUE(lan.host.move_seat_as_host(2, 3));
+        lan.run(300);
+        ASSERT_EQ(lan.host.host_seat(), 2);
+        ASSERT_EQ(lan.guests[bob].lobby->my_seat(), 3);
+        ASSERT_EQ(notices_of(*lan.guests[bob].lobby), (std::vector<std::string>{"Alice moved you to Black."}));
+
+        // Start match with host at seat 2, bot at seat 0, Bob at seat 3; no moves once Loading
+        ASSERT_TRUE(lan.host.start(42, 99, lan.now));
+        ASSERT_FALSE(lan.host.can_move_seat_as_host(2, 1));
+        ASSERT_FALSE(lan.host.move_seat_as_host(2, 1));
+        ASSERT_EQ(lan.host.start_info().roster, uint8_t{(1u << 0) | (1u << 2) | (1u << 3)});
+        ASSERT_EQ(lan.host.start_info().names[2], std::string("Alice"));
+        ASSERT_EQ(lan.host.start_info().names[3], std::string("Bob"));
+    } TEST_END();
 }

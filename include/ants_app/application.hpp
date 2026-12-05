@@ -318,6 +318,10 @@ public:
     bool window_icon_set() const noexcept { return window_icon_set_; }
     /// The keys, the text and the mouse of the start menu (what the event loop does with an event while the menu is up; public for the tests)
     void handle_menu_event(const SDL_Event& event);
+    /// Syncs and applies 3D Match Setup actions (public for unit and integration tests).
+    void sync_map_select_3d_settings();
+    void handle_map_select_3d_event(const SDL_Event& event);
+    void apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act);
     bool start_game(const std::string& map_path);
     void return_to_map_select();
     MapSelectScreen& map_select() noexcept { return map_select_; }
@@ -995,6 +999,7 @@ private:
     void net_start_from_setup(const std::string& map_path);
     void net_request_start();                             // START of the leader of a server's room: the request goes to the server; the can't-go cue when there is nobody to play with
     void net_move_seat(uint8_t seat);                     // a press on a player's row of the leader's screen (protocol 14): the request goes to the server, and the plan's bots follow the room's answer
+    void net_move_seat(uint8_t from, uint8_t to);         // targeted color move / swap from 3D Match Setup (direct host via NetGame::move_seat, or server leader via SeatMoveMsg)
     void sync_room_view();
     void render_net_overlay();
     void render_catch_up_screen();                        // the loading screen's picture with "Catching up N%" instead of the match (page_layout.hpp)
@@ -1080,9 +1085,6 @@ private:
     void update_opening_fly_in(float dt);
     void interrupt_opening_fly_in();                      // immediately cancels fly-in and snaps camera to live control on click/wheel/drag/key
     void open_start_menu_options();                       // opens GameMenuPanel over the 3D Start Menu
-    void sync_map_select_3d_settings();
-    void handle_map_select_3d_event(const SDL_Event& event);
-    void apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act);
     std::string menu_showcase_map_path() const;
     void enter_map_select();                              // the setup screen is created (again): its labels stay empty until its refresh
 

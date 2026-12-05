@@ -846,7 +846,7 @@ def _egg_yolk(name: str, cx: float, cz: float, r_xz: float, h_y: float, y_base: 
 
 def _egg_white_sheet(name: str, stage: int) -> MeshPart:
     """Two distinct fused pan-fried sunny-side-up egg whites with center fusion seam, pillowy albumen & crispy skillet rim!"""
-    n_rings, n_ang = (6, 36) if get_lod() == "item_game" else (26, 96)
+    n_rings, n_ang = (14, 64) if get_lod() == "item_game" else (26, 96)
     verts, uvs, cols, tris = [], [], [], []
 
     def _twin_egg_sdf(x: float, z: float) -> float:
@@ -1029,8 +1029,7 @@ def build_fdeggs4() -> SceneBuilder:
 
 def _fish_wrapper_sleeve(name: str, *, empty: bool = False) -> MeshPart:
     """Crisp white-and-navy 'CHOCO-FISHY SNAX' paper sleeve around mid-body (or slightly arched flat empty wrapper)."""
-    is_game = get_lod() == "item_game"
-    n_x, n_z = (8, 8) if is_game else (16, 18)
+    n_x, n_z = 16, 18
     x_half = 0.145
     z_half = 0.180
     if empty:
@@ -1061,7 +1060,7 @@ def _fish_wrapper_sleeve(name: str, *, empty: bool = False) -> MeshPart:
         return MeshPart(name, "item_choco_fishy", pos, recompute_smooth_normals(pos, idx), idx, uvs=np.asarray(uvs, dtype=np.float32))
 
     # Full 3D oval paper sleeve wrapped snugly OVER the chocolate-dipped fish belly (outward normals!)
-    n_u, n_v = (8, 16) if is_game else (18, 36)
+    n_u, n_v = 18, 36
     verts, uvs, tris = [], [], []
     for iu in range(n_u + 1):
         uf = iu / float(n_u)
@@ -1100,7 +1099,7 @@ def _fish_fan_fin(
 ) -> MeshPart:
     """Authentic ribbed golden-yellow fan-shaped fish fin with crisp dark radial fin rays (`394..395:fdfish1..2`)!"""
     base_ang = math.atan2(dir_z, dir_x)
-    n_r, n_a = (4, 12) if get_lod() == "item_game" else (12, 24)
+    n_r, n_a = 12, 24
     verts, cols, tris = [], [], []
     for is_top in (True, False):
         for ir in range(n_r + 1):

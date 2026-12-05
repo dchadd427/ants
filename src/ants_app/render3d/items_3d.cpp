@@ -128,6 +128,34 @@ const GlModelAsset* ItemsRenderer3D::ensure_loaded(int32_t item_idx,
     return models_[idx].get();
 }
 
+const GlModelAsset* ItemsRenderer3D::load_anthill_asset(uint8_t team_id,
+                                                        const ModelPackBundle& bundle,
+                                                        TextureLibrary3D& tex_lib,
+                                                        gl::GLuint shared_instance_vbo,
+                                                        float* scale_out) {
+    const int32_t item_idx = bundle.find_item_index_by_chd_id(kHillChdId[team_id & 3u]);
+    if (item_idx < 0) return nullptr;
+    const GlModelAsset* asset = ensure_loaded(item_idx, bundle, tex_lib, shared_instance_vbo);
+    if (asset != nullptr && scale_out != nullptr) {
+        *scale_out = bundle.item_metrics()[static_cast<size_t>(item_idx)].scale;
+    }
+    return asset;
+}
+
+const GlModelAsset* ItemsRenderer3D::load_item_asset_by_name(std::string_view lower_name,
+                                                             const ModelPackBundle& bundle,
+                                                             TextureLibrary3D& tex_lib,
+                                                             gl::GLuint shared_instance_vbo,
+                                                             float* scale_out) {
+    const int32_t item_idx = bundle.find_item_index_by_name(lower_name);
+    if (item_idx < 0) return nullptr;
+    const GlModelAsset* asset = ensure_loaded(item_idx, bundle, tex_lib, shared_instance_vbo);
+    if (asset != nullptr && scale_out != nullptr) {
+        *scale_out = bundle.item_metrics()[static_cast<size_t>(item_idx)].scale;
+    }
+    return asset;
+}
+
 int32_t ItemsRenderer3D::resolve_item_index(int32_t anim_id,
                                             const ModelPackBundle& bundle,
                                             const ants::assets::AssetArchive* archive) const {

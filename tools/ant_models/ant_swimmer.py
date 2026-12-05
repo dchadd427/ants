@@ -224,14 +224,14 @@ def _build_scuba_mask(
         ).translate(hx, mask_y, visor_z_center)
         scene.add("scuba_mask", inner_bezel)
 
-    if lod == "showcase":
+    if lod != "lod1":
         skirt_prof = [
             (0.06, -0.104),
             (0.58, -0.106),
             (0.96, -0.082),
             (1.00, -0.042),
             (0.12, -0.042),
-        ]
+        ] if lod == "showcase" else [(0.06, -0.104), (0.96, -0.082), (1.00, -0.042), (0.12, -0.042)]
         skirt_ring = _hollow_oval_housing(
             skirt_prof,
             rx_in=rx_in * 0.97,
@@ -255,7 +255,7 @@ def _build_scuba_mask(
 
     # 3. Thin curved translucent smooth-oval glass visor cleanly ahead of both eyes & eyelids.
     visor = (
-        superellipsoid(rx_in + 0.005, ry_in + 0.005, 0.008, e1=1.0, e2=1.0, u_segs=36 if lod == "showcase" else 20, v_segs=18 if lod == "showcase" else 10, name="scuba_visor", material="glass_tinted")
+        superellipsoid(rx_in + 0.005, ry_in + 0.005, 0.008, e1=1.0, e2=1.0, u_segs=36, v_segs=18, name="scuba_visor", material="glass_tinted")
         .deform(_wrap_visor)
         .translate(hx, mask_y, visor_z_center + 0.006)
     )
@@ -265,7 +265,7 @@ def _build_scuba_mask(
     rx_strap = hrx + 0.010
     rz_strap = hrz + 0.010
     strap_pts: List[Tuple[float, float, float]] = []
-    n_arc = 28 if lod == "showcase" else (10 if lod == "lod0" else 5)
+    n_arc = 28 if lod == "showcase" else (18 if lod == "lod0" else 5)
     start_ang = math.radians(52.0)
     end_ang = math.radians(308.0)
     for i in range(n_arc + 1):
@@ -326,7 +326,7 @@ def _build_snorkel(
     tube_x = cx + 0.028
     tube_z = cz + 0.008
 
-    if lod == "showcase":
+    if lod != "lod1":
         mouthpiece = (
             rounded_box(0.074, 0.040, 0.044, bevel=0.012, segs=3, name="snorkel_mouthpiece", material="gear_dark")
             .rotate_xyz(ry=-0.35)
@@ -456,11 +456,9 @@ def _build_scuba_tank(
     )
     parts.append(tank_body)
 
-    if lod == "showcase":
+    if lod != "lod1":
         parts.append(cylinder(0.057, 0.056, 0.038, radial_segs=22, bevel=0.006, axis="y", name="scuba_tank_boot", material="gear_dark").translate(0.0, -0.098, 0.0))
         parts.append(rounded_box(0.044, 0.028, 0.032, bevel=0.006, segs=2, name="scuba_valve_block", material="gear_dark").translate(0.0, +0.172, 0.0))
-    elif lod == "lod0":
-        parts.append(rounded_box(0.044, 0.028, 0.032, bevel=0.0, segs=1, name="scuba_valve_block", material="gear_dark").translate(0.0, +0.172, 0.0))
     if lod == "showcase":
         for b_idx, by_off in enumerate((-0.028, +0.050)):
             parts.append(cylinder(0.058, 0.058, 0.020, radial_segs=22, bevel=0.004, axis="y", name=f"scuba_tank_band_{b_idx}", material="gear_dark").translate(0.0, by_off, 0.0))
@@ -473,7 +471,7 @@ def _build_scuba_tank(
     for part in parts:
         scene.add("scuba_tank", part.rotate_xyz(rx=-22.0, degrees=True).translate(tank_x, tank_y, tank_z))
 
-    if lod == "showcase":
+    if lod != "lod1":
         scene.add("scuba_tank", rounded_box(0.118, 0.132, 0.056, bevel=0.012, segs=3, name="scuba_tank_bracket", material="gear_dark").rotate_xyz(rx=-22.0, degrees=True).translate(bx, tank_y - 0.004, bz - 0.040))
     if lod == "showcase":
         for side_sign, tag in ((+1.0, "left"), (-1.0, "right")):
@@ -560,7 +558,7 @@ def _build_flippers(scene: SceneBuilder, anchors: Dict[str, Any]) -> None:
                 part.deform(lambda p: np.column_stack([p[:, 0], np.maximum(p[:, 1], 0.006), p[:, 2]]))
                 for part in scene.nodes[leg_node]
             ]
-        if get_lod() == "showcase":
+        if get_lod() != "lod1":
             scene.add(target_node, [fin, boot_vamp, collar])
         else:
             scene.add(target_node, fin)
@@ -581,7 +579,7 @@ def _subdivided_slab(
     """Build a watertight finely-subdivided rounded slab for smooth wide U-shaped sandbox scoop shaping."""
     lod = get_lod()
     if lod == "lod0":
-        nx, ny, nz = min(nx, 5), 1, min(nz, 5)
+        nx, ny, nz = min(nx, 10), min(ny, 2), min(nz, 10)
     elif lod == "lod1":
         nx, ny, nz = 2, 1, 2
     else:

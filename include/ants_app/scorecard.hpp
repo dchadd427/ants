@@ -8,6 +8,7 @@
 
 #include "ants_app/hud_art.hpp"
 #include "ants_app/match_report.hpp"
+#include "ants_app/scorecard_3d.hpp"
 #include "ants_app/scorecard_layout.hpp"
 #include "ants_assets/asset_archive.hpp"
 #include "ants_sim/game_mode.hpp"
@@ -109,6 +110,10 @@ public:
     /// The new page is the one that shows: its picture is the whole canvas (Application::picture_for_state)
     bool new_look() const noexcept { return new_look_; }
     const scorecard_layout::Scale& scale() const noexcept { return scale_; }
+    /// Modern frosted-glass 3D Scorecard mode (reuses zero 1998 sprites; 2D Classic / 2D New stay untouched when false)
+    void set_mode_3d(bool enabled);
+    bool mode_3d() const noexcept { return mode_3d_; }
+    ui_3d::Scorecard3DLayout layout_3d() const noexcept;
 
     /// What the counting of the match made of its numbers (match_report.hpp), set before show(): a report that is `ok` gives the new page its link "All stats", the damage, the honors, the Play of the game and a
     /// second page "Match stats"; a report that is not shows the original's numbers only
@@ -126,12 +131,13 @@ public:
         room_choice_ = choice;
         update_new_look();
     }
-    /// The two buttons are there (a room's match, on the new page)
-    bool room_choice() const noexcept { return room_choice_ && new_look_; }
+    /// The two buttons are there (a room's match, on the new page or 3D scorecard)
+    bool room_choice() const noexcept { return room_choice_ && (new_look_ || mode_3d_); }
     /// The new page's pages: the results (the podium) and the second page of counted numbers (only with a report that is ok)
     enum class Page : uint8_t { Results, Stats };
     Page page() const noexcept { return page_; }
     void show_page(Page page);
+    void show_page_3d(Page page);
     /// The page that the link leads to: the second page from the podium, the podium from the second page
     Page link_target() const noexcept { return page_ == Page::Results ? Page::Stats : Page::Results; }
     /// What the layouts of the new page have made of the screen (the page that shows now; the waiting page until the rows are built)
@@ -198,6 +204,11 @@ private:
     bool new_mouse_up(int32_t x, int32_t y);
     void new_mouse_motion(int32_t x, int32_t y);
     void render_new(IRenderer& renderer, const assets::AssetArchive& assets);
+    void update_buttons_3d();
+    bool handle_mouse_down_3d(int32_t x, int32_t y);
+    bool handle_mouse_up_3d(int32_t x, int32_t y);
+    void handle_mouse_motion_3d(int32_t x, int32_t y);
+    void render_3d(IRenderer& renderer, const assets::AssetArchive& assets);
     std::string headline_187() const;
     std::string name_of(uint8_t team) const;
     void draw_portrait(IRenderer& renderer, const assets::AssetArchive& assets, uint8_t team, int32_t x, int32_t y) const;
@@ -212,6 +223,7 @@ private:
     int32_t canvas_h_{0};
     double output_{1.0};
     bool new_look_{false};                // the new page shows (art_ has the pieces, the canvas is big enough)
+    bool mode_3d_{false};                 // modern frosted-glass 3D scorecard mode (live 3D podium + .glb portraits)
     scorecard_layout::Scale scale_{};
     scorecard_layout::Podium podium_{};   // the layouts of the new page (update_new_look)
     scorecard_layout::Waiting waiting_{};

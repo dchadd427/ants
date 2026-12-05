@@ -2,6 +2,7 @@
 // make, the way into the original's screens, and the way back after a network game. The menu is part of a run only when ApplicationConfig::start_menu says so
 // (parse_arguments: a native game started without a mode on the command line); every other run has none of this code on its path.
 
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <random>
@@ -632,6 +633,15 @@ void Application::sync_map_select_3d_settings() {
     }
     map_select_3d_.set_seat_choices(seats);
     map_select_3d_.set_room_view(map_select_.room());
+    if (network_active()) {
+        std::array<net::SlotState, 4> slot_states{};
+        if (net_->phase() == net::NetGame::Phase::Connecting || net_->phase() == net::NetGame::Phase::Failed) {
+            if (own < 4) slot_states[own] = net_->is_host() ? net::SlotState::Host : net::SlotState::Client;
+        } else {
+            for (size_t s = 0; s < 4; ++s) slot_states[s] = net_->room().slots[s].state;
+        }
+        map_select_3d_.set_room_slot_states(slot_states);
+    }
 }
 
 void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act) {
@@ -711,9 +721,52 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
             }
             break;
         }
-        case ui_3d::MapSelect3DActionKind::MoveSeat:
-            net_move_seat(act.seat);
+        case ui_3d::MapSelect3DActionKind::MoveSeat: {
+            map_select_3d_.set_notice(std::string());
+            const uint8_t from = act.seat;
+            const uint8_t to = act.value;
+            if (from >= 4 || to >= 4 || from == to) break;
+            if (network_active()) {
+                net_move_seat(from, to);
+                break;
+            }
+            if (from != local_player_id_) break;
+            auto seats = map_select_3d_.seat_choices();
+            seats[from] = SeatChoice::Empty;
+            std::swap(seats[from], seats[to]);
+            seats[to] = SeatChoice::Empty;
+            local_player_id_ = to;
+            config_.local_player_id = to;
+            sim_.set_viewing_player_id(to);
+            map_select_.set_player_team(to);
+            map_select_3d_.set_local_seat(to);
+            map_select_3d_.set_seat_choices(seats);
+            if (renderer_) renderer_->set_hud_team(to);
+            if (config_.teams.set) {
+                const auto moved = [from, to](uint8_t s) { return s == from ? to : (s == to ? from : s); };
+                const uint8_t a = moved(config_.teams.a);
+                const uint8_t b = moved(config_.teams.b);
+                config_.teams.a = std::min(a, b);
+                config_.teams.b = std::max(a, b);
+            }
+            config_.bots.clear();
+            for (uint8_t s = 0; s < 4; ++s) {
+                if (s == to || seats[s] == SeatChoice::Empty) continue;
+                ai::Level lvl = ai::Level::Medium;
+                if (seats[s] == SeatChoice::Easy) lvl = ai::Level::Easy;
+                else if (seats[s] == SeatChoice::Hard) lvl = ai::Level::Hard;
+                config_.bots.push_back(ai::BotSpec{s, "standard", lvl});
+            }
+            local_roster_ = config_.bots.empty() ? uint8_t{0x0F} : bot_roster(to);
+            apply_team_names(config_.bots.empty() ? config_.team_names : local_team_names(), uint8_t{0x0F});
+            start_menu_.set_own_seat(to);
+            MenuSettings updated = start_menu_.settings();
+            updated.seats = seats;
+            updated.teams = config_.teams;
+            updated.write(config_store_, MenuSetting::Bots);
+            start_menu_.set_settings(updated);
             break;
+        }
         case ui_3d::MapSelect3DActionKind::SendChat:
             if (network_active()) {
                 net_->chat(act.text);

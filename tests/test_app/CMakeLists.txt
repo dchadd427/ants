@@ -1735,3 +1735,32 @@ endif()
 
 add_test(NAME test_ui_screens_3d COMMAND test_ui_screens_3d)
 set_tests_properties(test_ui_screens_3d PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# 3D Scorecard & Match Stats redesign (live .glb podium anthills, live .glb ant portraits, all 6 variations)
+add_executable(test_scorecard_3d
+    test_scorecard_3d.cpp
+)
+
+target_include_directories(test_scorecard_3d PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_scorecard_3d PRIVATE
+    ants_app
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_scorecard_3d PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_scorecard_3d PRIVATE ws2_32 winmm)
+endif()
+
+add_test(NAME test_scorecard_3d COMMAND test_scorecard_3d)
+set_tests_properties(test_scorecard_3d PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

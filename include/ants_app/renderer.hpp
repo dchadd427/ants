@@ -50,6 +50,8 @@ class Art;
 
 namespace render3d {
 class Renderer3D;
+struct PodiumStageParams;
+struct AntPortraitRequest;
 }
 
 /// The size of a text is the original's: a GDI font cell height in pixels. Ants.exe creates its "Franklin Gothic Medium" fonts with `lfHeight` = the
@@ -347,6 +349,15 @@ public:
         if (why != nullptr) *why = "this renderer draws no offscreen images";
         return false;
     }
+    /// Live 3D showcase helpers (overridden by Renderer when Renderer3D is active; default false in 2D/headless).
+    virtual bool render_3d_podium_stage(const render3d::PodiumStageParams& params) {
+        (void)params;
+        return false;
+    }
+    virtual bool render_3d_ant_portraits(const std::vector<render3d::AntPortraitRequest>& requests) {
+        (void)requests;
+        return false;
+    }
 };
 
 /**
@@ -608,6 +619,8 @@ public:
     /// tiles). Nothing of the live game changes: the level that the renderer shows, the camera, the layout, the picture and the clip are put back (the preview of a map does not touch a match).
     bool render_world_image(const ants::assets::LevelData& level, const ants::sim::WorldState& world, const ants::sim::Grid& grid, WorldImage& out, std::string* why = nullptr,
                             int32_t max_side = 0) override;
+    bool render_3d_podium_stage(const render3d::PodiumStageParams& params) override;
+    bool render_3d_ant_portraits(const std::vector<render3d::AntPortraitRequest>& requests) override;
     static size_t get_anim_subitem_by_time(const ants::assets::AnimationSequence& seq, uint32_t now_ms);
 
     // Template animation clock (terrain, objects). It starts at set_level(); tests can pin it to a fixed ms value.

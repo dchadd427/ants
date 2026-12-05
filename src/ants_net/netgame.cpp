@@ -563,6 +563,22 @@ bool NetGame::request_move_seat(uint8_t seat) {
     return target < sim::MAX_PLAYERS && request_move_seat(seat, target);
 }
 
+bool NetGame::move_seat(uint8_t from, uint8_t to) {
+    if (role_ == Role::Host) {
+        if (phase_ != Phase::Room || !host_lobby_) return false;
+        const bool target_was_empty = to < sim::MAX_PLAYERS && host_lobby_->room().slots[to].state == SlotState::Empty;
+        if (!host_lobby_->move_seat_as_host(from, to)) return false;
+        if (target_was_empty) std::swap(fill_.level[from], fill_.level[to]);
+        seat_ = host_lobby_->host_seat();
+        room_ = host_lobby_->room();
+        room_.you = seat_;
+        events_.push_back(Event{Event::Type::RoomChanged, seat_});
+        refresh_status();
+        return true;
+    }
+    return request_move_seat(from, to);
+}
+
 // The leader's plan of bots is by color: a level for each seat, seated in the seats that are empty at START. When the room shows a person in another color (a color that a person held is empty
 // now, one that was empty is a person's now, nothing else changed: the leader's SeatMove, whenever its answer comes) the bot that was for the color that the person took is for the color that it
 // left, so the match that START makes has the same people and the same bots as the leader saw. A swap of two guests leaves the same colors empty: nothing changes in any state, and the plan stays.
@@ -709,6 +725,7 @@ void NetGame::update_host() {
 #endif
     if ((phase_ == Phase::Room || phase_ == Phase::Loading) && host_lobby_) {
         host_lobby_->update(now_);
+        seat_ = host_lobby_->host_seat();
         room_ = host_lobby_->room();                     // the thumbs move with the measurements
         room_.you = seat_;
         collect_room_chat();

@@ -227,6 +227,87 @@ def _read_png_dims(path: Path) -> Tuple[int, int]:
     return struct.unpack(">II", head[16:24])
 
 
+def _glb_projected_bounds(glb_bytes: bytes, k_lift: float = K_LIFT) -> Tuple[float, float, float, float]:
+    """Compute exact rest-pose oblique projected bounds `(proj_w, proj_h, px_mid, py_mid)` under `k_lift`.
+
+    Evaluates full node hierarchy transforms (ignoring `emitter`/`socket`/collapsed `< 1e-3` nodes)
+    and seats `min_y == 0` matching C++ `ItemsRenderer3D` (`wy = -asset->bbox_min()[1] * sc`).
+    """
+    import numpy as np  # local import keeps module pure-stdlib safe
+    try:
+        from .gltf_writer import parse_glb
+    except ImportError:
+        from gltf_writer import parse_glb  # type: ignore
+
+    doc, bin_chunk = parse_glb(glb_bytes)
+    nodes = doc.get("nodes", [])
+    n_nodes = len(nodes)
+    local_mats = []
+    for nd in nodes:
+        if "matrix" in nd:
+            m = np.array(nd["matrix"], dtype=np.float64).reshape((4, 4), order="F")
+        else:
+            t = np.array(nd.get("translation", [0.0, 0.0, 0.0]), dtype=np.float64)
+            s = np.array(nd.get("scale", [1.0, 1.0, 1.0]), dtype=np.float64)
+            qx, qy, qz, qw = nd.get("rotation", [0.0, 0.0, 0.0, 1.0])
+            rot = np.array(
+                [
+                    [1.0 - 2.0 * (qy * qy + qz * qz), 2.0 * (qx * qy - qz * qw), 2.0 * (qx * qz + qy * qw)],
+                    [2.0 * (qx * qy + qz * qw), 1.0 - 2.0 * (qx * qx + qz * qz), 2.0 * (qy * qz - qx * qw)],
+                    [2.0 * (qx * qz - qy * qw), 2.0 * (qy * qz + qx * qw), 1.0 - 2.0 * (qx * qx + qy * qy)],
+                ],
+                dtype=np.float64,
+            )
+            m = np.eye(4, dtype=np.float64)
+            m[:3, :3] = rot * s[None, :]
+            m[:3, 3] = t
+        local_mats.append(m)
+
+    parents = [-1] * n_nodes
+    for i, nd in enumerate(nodes):
+        for ch in nd.get("children", []):
+            parents[ch] = i
+    world_mats: List[Optional[Any]] = [None] * n_nodes
+
+    def _get_world(idx: int) -> Any:
+        if world_mats[idx] is None:
+            world_mats[idx] = local_mats[idx] if parents[idx] < 0 else (_get_world(parents[idx]) @ local_mats[idx])
+        return world_mats[idx]
+
+    pts_all = []
+    for ni, nd in enumerate(nodes):
+        if "mesh" not in nd:
+            continue
+        nname = str(nd.get("name", "")).lower()
+        if "emitter" in nname or "socket" in nname:
+            continue
+        wmat = _get_world(ni)
+        if float(np.linalg.norm(wmat[:3, :3])) < 1e-3:
+            continue
+        for prim in doc["meshes"][nd["mesh"]].get("primitives", []):
+            acc = doc["accessors"][prim["attributes"]["POSITION"]]
+            bv = doc["bufferViews"][acc["bufferView"]]
+            off = int(bv.get("byteOffset", 0)) + int(acc.get("byteOffset", 0))
+            cnt = int(acc["count"])
+            arr = np.frombuffer(bin_chunk, dtype=np.float32, count=cnt * 3, offset=off).reshape(cnt, 3).astype(np.float64)
+            pts_all.append(arr @ wmat[:3, :3].T + wmat[:3, 3][None, :])
+
+    if not pts_all:
+        return (1.0, 1.0, 0.0, 0.0)
+    pts = np.vstack(pts_all)
+    pts[:, 1] -= float(pts[:, 1].min())
+    px = pts[:, 0]
+    py = pts[:, 2] - float(k_lift) * pts[:, 1]
+    px_min, px_max = float(px.min()), float(px.max())
+    py_min, py_max = float(py.min()), float(py.max())
+    return (
+        max(0.08, px_max - px_min),
+        max(0.08, py_max - py_min),
+        0.5 * (px_min + px_max),
+        0.5 * (py_min + py_max),
+    )
+
+
 def compute_item_metrics(
     t4_entries: Sequence[Mapping[str, Any]],
     item_specs: Sequence[Any],
@@ -234,6 +315,7 @@ def compute_item_metrics(
     sprites_dir: Path,
     *,
     k_lift: float = K_LIFT,
+    item_proj: Optional[Mapping[str, Sequence[float]]] = None,
 ) -> Dict[str, Any]:
     """Compute exact 1998 sprite footprint, center anchor, and 1:1 3D scale using `k_lift`."""
     t4_by_name = {str(e["name"]).lower(): e for e in t4_entries}
@@ -277,13 +359,24 @@ def compute_item_metrics(
         is_canopy = low.startswith(("clover", "flower", "dflower"))
         is_bridge = low.startswith("bridge")
         is_anthill = low in ("greenhill", "redhill", "bluehill", "blackhill")
-        if is_canopy:
-            ox, oz = 0.5, 0.5
-        else:
-            ox = 0.5 * (min_x + max_x) / TILE_PX
-            oz = 0.5 * (min_y + max_y) / TILE_PX
 
         sx, sy, sz = [max(0.08, float(v)) for v in item_sizes[item_id]]
+        if item_proj is not None and item_id in item_proj:
+            proj_w, proj_h, px_mid, py_mid = [float(v) for v in item_proj[item_id]]
+            proj_w = max(0.08, proj_w)
+            proj_h = max(0.08, proj_h)
+        else:
+            proj_w = sx
+            proj_h = max(0.08, sz + float(k_lift) * sy)
+            px_mid = 0.0
+            py_mid = -half_lift * sy
+
+        # 2D screen-tile box center relative to cell anchor `(col, row)`:
+        # Block-1 canopy plants draw relative to cell center `(col+0.5, row+0.5)`;
+        # Layer-2 static/food/grass/prop items draw relative to cell top-left `(col, row)`.
+        cx_2d = (0.5 if is_canopy else 0.0) + 0.5 * (min_x + max_x) / TILE_PX
+        cy_2d = (0.5 if is_canopy else 0.0) + 0.5 * (min_y + max_y) / TILE_PX
+
         if is_anthill:
             # Canonical 4x4-tile anthill space: origin at (bx+2, by+2) = anchor (bx+1, by+1) + (1.0, 1.0),
             # 1.0 model unit = 4.0 tiles so main hole (bx+1, by+1), thief cap (bx+3, by+2), and east
@@ -293,44 +386,42 @@ def compute_item_metrics(
             oz = 1.0
         elif is_bridge:
             # Ground-flush pond bridge stepping pads match exact 1998 sprite tile coverage.
-            scale = min(w_tiles / sx, h_tiles / sz)
-            ox = 0.5 * (min_x + max_x) / TILE_PX
-            oz = 0.5 * (min_y + max_y) / TILE_PX
+            scale = min(w_tiles / proj_w, h_tiles / proj_h)
+            ox = cx_2d - px_mid * scale
+            oz = cy_2d - py_mid * scale
         elif low == "grassmed2":
-            scale = max(w_tiles / sx, (h_tiles * 1.06) / sz)
-            ox = 0.5 * (min_x + max_x) / TILE_PX
-            oz = 0.5 * (min_y + max_y) / TILE_PX
+            # Vertical 2x4-tile hedge column on strict 4.0-tile Z stride (weaves seamlessly with zero gaps).
+            scale = max(w_tiles / proj_w, (h_tiles * 1.06) / sz)
+            ox = cx_2d - px_mid * scale
+            oz = cy_2d - py_mid * scale
         elif low == "grassmed1":
-            scale = max((w_tiles * 1.07) / sx, h_tiles / (sz + k_lift * sy))
-            ox = 0.5 * (min_x + max_x) / TILE_PX
-            oz = 0.5 * (min_y + max_y) / TILE_PX + 0.25 * k_lift * sy * scale
+            # Horizontal 5x2-tile hedge wall on strict 5.0-tile X stride (weaves seamlessly with zero gaps).
+            scale = max((w_tiles * 1.07) / proj_w, h_tiles / proj_h)
+            ox = cx_2d - px_mid * scale
+            oz = cy_2d - py_mid * scale
         elif low.startswith("grass"):
-            scale = 0.5 * (w_tiles / sx + h_tiles / (sz + k_lift * sy))
-            ox = 0.5 * (min_x + max_x) / TILE_PX
-            oz = 0.5 * (min_y + max_y) / TILE_PX + half_lift * sy * scale
-        elif low.startswith(("flower", "dflower")):
-            # Authentic 1:1 1998 sprite footprint under 53-deg oblique projection (matching MEDIUM.LVL
-            # and every other original map item; no artificial half-size shrink).
-            scale = min(w_tiles / sx, h_tiles / (sz + k_lift * sy))
-        elif low.startswith("clover"):
-            scale = min(w_tiles / sx, h_tiles / (sz + k_lift * sy))
-        elif low == "barbie":
-            raw = min(w_tiles / sx, h_tiles / (sz + k_lift * sy))
-            scale = min(raw, 2.55 / sy)
+            scale = 0.5 * (w_tiles / proj_w + h_tiles / proj_h)
+            ox = cx_2d - px_mid * scale
+            oz = cy_2d - py_mid * scale
+        elif is_canopy:
+            # Authentic 1:1 1998 canopy footprint & stem/bloom screen alignment under exact 53-deg projection.
+            scale = min(w_tiles / proj_w, h_tiles / proj_h)
+            ox = cx_2d - px_mid * scale
+            oz = cy_2d - py_mid * scale
         elif low in ("leg1", "leg2"):
-            scale = h_tiles / (sz + k_lift * sy)
-            ox = 0.5 * (min_x + max_x) / TILE_PX
-            oz = 0.5 * (min_y + max_y) / TILE_PX + half_lift * sy * scale
+            scale = h_tiles / proj_h
+            ox = cx_2d - px_mid * scale
+            oz = cy_2d - py_mid * scale
         elif low.startswith(("ivy", "leaf")) or bw >= 60.0:
-            scale = min((w_tiles / sx) * 1.02, (h_tiles / (sz + k_lift * sy)) * 1.04)
-            if not is_canopy:
-                oz = 0.5 * (min_y + max_y) / TILE_PX + half_lift * sy * scale
+            scale = min((w_tiles / proj_w) * 1.02, (h_tiles / proj_h) * 1.04)
+            ox = cx_2d - px_mid * scale
+            oz = cy_2d - py_mid * scale
         else:
-            scale_x = w_tiles / sx
-            scale_h = h_tiles / (sz + k_lift * sy)
+            scale_x = w_tiles / proj_w
+            scale_h = h_tiles / proj_h
             scale = min(scale_x * 1.04, scale_h * 1.06) if (sx > 0.25 and sz > 0.25) else math.sqrt(scale_x * scale_h)
-            if not is_canopy:
-                oz = 0.5 * (min_y + max_y) / TILE_PX + half_lift * sy * scale
+            ox = cx_2d - px_mid * scale
+            oz = cy_2d - py_mid * scale
 
         items_out[low] = {
             "id": item_id,
@@ -454,6 +545,7 @@ def build_game_packs(
     # 2. Build all 221 map items (including 5 bridges) under `item_game` LOD + `item_metrics.json`.
     item_entries: Dict[str, bytes] = {}
     item_sizes: Dict[str, List[float]] = {}
+    item_proj: Dict[str, Tuple[float, float, float, float]] = {}
     with lod_profile("item_game"):
         for spec in MAP_ITEM_SPECS:
             scene = resolve_builder(spec)()
@@ -468,6 +560,7 @@ def build_game_packs(
             info = validate_glb(glb, texture_registry=texture_registry)
             item_entries[f"{spec.id}.glb"] = glb
             item_sizes[spec.id] = [float(v) for v in info["dimensions"]]
+            item_proj[spec.id] = _glb_projected_bounds(glb, k_lift=K_LIFT)
 
     t4_entries = _load_t4_entries()
     metrics_doc = compute_item_metrics(
@@ -476,6 +569,7 @@ def build_game_packs(
         item_sizes,
         repo_root / "asset_catalog" / "sprites",
         k_lift=K_LIFT,
+        item_proj=item_proj,
     )
     item_entries["item_metrics.json"] = (
         json.dumps(metrics_doc, sort_keys=True, separators=(",", ":")).encode("utf-8") + b"\n"

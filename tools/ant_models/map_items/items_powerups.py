@@ -89,12 +89,9 @@ if np is not None:
 
 def _bandolier_pouch(name: str) -> List[MeshPart]:
     """Chunky bright golden tactical ammo pouch + brass buckle flap matching Combat Ant (`ant_combat`)."""
-    is_game = get_lod() == "item_game"
-    body = rounded_box(0.092, 0.056, 0.168, bevel=0.0 if is_game else 0.014, segs=1 if is_game else 2, name=f"{name}_box", material="gear_gold")
-    flap = rounded_box(0.098, 0.022, 0.150, bevel=0.0 if is_game else 0.008, segs=1 if is_game else 2, name=f"{name}_flap", material="gear_yellow_plastic").translate(0.0, 0.027, 0.0)
-    strap = rounded_box(0.026, 0.060, 0.174, bevel=0.0 if is_game else 0.006, segs=1, name=f"{name}_strap", material="gear_gold_metal")
-    if is_game:
-        return [body, flap, strap]
+    body = rounded_box(0.092, 0.056, 0.168, bevel=0.014, segs=2, name=f"{name}_box", material="gear_gold")
+    flap = rounded_box(0.098, 0.022, 0.150, bevel=0.008, segs=2, name=f"{name}_flap", material="gear_yellow_plastic").translate(0.0, 0.027, 0.0)
+    strap = rounded_box(0.026, 0.060, 0.174, bevel=0.006, segs=1, name=f"{name}_strap", material="gear_gold_metal")
     clasp = sphere(0.015, u_segs=10, v_segs=8, name=f"{name}_snap", material="gear_gold_metal").translate(0.0, 0.036, 0.044)
     return [body, flap, strap, clasp]
 
@@ -131,13 +128,12 @@ def build_pu_comb() -> SceneBuilder:
             .translate(0.0, 0.054, 0.0)
         )
         # Soft stitched golden hem piping tucked flush along both outer strap edges.
-        if get_lod() != "item_game":
-            for sz, etag in ((-0.104, "n"), (+0.104, "p")):
-                edge_pts = [
-                    (-0.42 + 0.84 * (k / 10.0), 0.068 + y_lift + 0.090 * (1.0 - ((-0.42 + 0.84 * (k / 10.0)) / 0.44) ** 2), sz)
-                    for k in range(11)
-                ]
-                parts.append(curved_tube(edge_pts, [0.011] * len(edge_pts), samples_per_seg=2, radial_segs=8, name=f"comb_piping_{tag}_{etag}", material="gear_gold"))
+        for sz, etag in ((-0.104, "n"), (+0.104, "p")):
+            edge_pts = [
+                (-0.42 + 0.84 * (k / 10.0), 0.068 + y_lift + 0.090 * (1.0 - ((-0.42 + 0.84 * (k / 10.0)) / 0.44) ** 2), sz)
+                for k in range(11)
+            ]
+            parts.append(curved_tube(edge_pts, [0.011] * len(edge_pts), samples_per_seg=2, radial_segs=8, name=f"comb_piping_{tag}_{etag}", material="gear_gold"))
         parts.extend([backing, strap])
 
         # Row of chunky bright-golden ammo pouches strapped along each arm of the X!
@@ -171,8 +167,8 @@ def build_pu_comb() -> SceneBuilder:
 def _build_hollow_domino_band(name: str) -> List[MeshPart]:
     """Watertight hollow golden-yellow cloth headband loop with TWO smooth-contoured hemmed oval eye holes."""
     is_game = get_lod() == "item_game"
-    n_u = 42 if is_game else 128
-    n_v = 10 if is_game else 30
+    n_u = 80 if is_game else 128
+    n_v = 18 if is_game else 30
     r_x, r_z = 0.258, 0.230
     thick = 0.022
     eye_centers = (-0.44, +0.44)

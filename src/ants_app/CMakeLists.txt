@@ -50,6 +50,7 @@ add_library(ants_app STATIC
     render3d/vfx_3d_collect.cpp
     render3d/vfx_3d.cpp
     render3d/renderer_3d.cpp
+    render3d/renderer_3d_showcase.cpp
     renderer.cpp
     renderer_textures.cpp
     renderer_health.cpp
@@ -86,6 +87,8 @@ add_library(ants_app STATIC
     pedestal.cpp
     ui_anim.cpp
     scorecard.cpp
+    scorecard_3d.cpp
+    scorecard_3d_render.cpp
     scorecard_layout.cpp
     scorecard_new.cpp
     match_report.cpp

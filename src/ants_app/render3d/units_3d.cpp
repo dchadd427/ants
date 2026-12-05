@@ -338,6 +338,19 @@ void UnitsRenderer3D::shutdown() noexcept {
     vram_bytes_ = 0u;
 }
 
+const GlModelAsset* UnitsRenderer3D::model(ants::sim::AntType type, uint32_t lod) const noexcept {
+    const size_t cls = static_cast<size_t>(type);
+    const size_t lod_idx = lod < kLodCount ? static_cast<size_t>(lod) : 0u;
+    if (cls >= kAntClassCount) return nullptr;
+    const GlModelAsset& asset = models_[cls][lod_idx];
+    return asset.valid() ? &asset : nullptr;
+}
+
+float UnitsRenderer3D::class_scale_mul(ants::sim::AntType type) noexcept {
+    const size_t cls = static_cast<size_t>(type);
+    return cls < kAntClassCount ? kAntClassScaleMul[cls] : 1.0f;
+}
+
 void UnitsRenderer3D::collect(const SceneList& scene,
                               float zoom,
                               float min_tx, float max_tx,
@@ -637,15 +650,24 @@ void UnitsRenderer3D::collect(const SceneList& scene,
 
         if (ant.is_holding && !submerged && !is_burn_overlay && burrow_depth < 0.35f) {
             const float carry_mul = ant_scale / 1.15f;
-            const float bob = is_walk_clip
-                ? 0.038f * carry_mul * std::abs(std::sin(walk_phase * 6.2831853f))
-                : 0.0f;
             const float box_fade = 1.0f - smooth01((burrow_depth - 0.10f) / 0.25f);
+            const float fx = std::sin(yaw);
+            const float fz = std::cos(yaw);
+            const float rx = -std::cos(yaw);
+            const float rz = std::sin(yaw);
+
+            const bool walking_now = is_walk_clip || (ant.state == ants::sim::UnitState::Walking);
+            const float phi = walk_phase * 6.2831853f;
+            const float swing = walking_now ? std::sin(phi) : 0.0f;
+            const float fwd_off = (walking_now ? (0.14f * swing) : 0.04f) * carry_mul;
+            const float side_off = 0.28f * carry_mul;
+            const float arc_lift = walking_now ? (0.03f * carry_mul * swing * swing) : 0.0f;
+
             InstanceData3D box{};
-            box.x = render_wx + std::sin(yaw) * (0.28f * carry_mul);
-            box.y = hill_y + 0.44f * carry_mul * box_fade + bob;
-            box.z = render_wz + std::cos(yaw) * (0.28f * carry_mul);
-            box.yaw = yaw;
+            box.x = render_wx + rx * side_off + fx * fwd_off;
+            box.y = hill_y + 0.16f * carry_mul * box_fade + arc_lift;
+            box.z = render_wz + rz * side_off + fz * fwd_off;
+            box.yaw = yaw + 1.57079633f;
             box.pose_row = 0.0f;
             box.clip_max_row = 0.0f;
             box.scale = 0.56f * carry_mul * box_fade;

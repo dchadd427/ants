@@ -35,6 +35,7 @@
 #include "ants_app/start_menu.hpp"
 #include "ants_app/ui_transition.hpp"
 #include "ants_assets/asset_archive.hpp"
+#include "ants_net/protocol.hpp"
 
 namespace ants::app::ui_3d {
 
@@ -81,7 +82,7 @@ struct MapSelect3DAction {
     std::string text;           // map_path (StartMatch), filename (MapChanged), chat line (SendChat)
     bool flag{false};           // fog on/off
     uint8_t seat{0};            // seat index (0..3)
-    uint8_t value{0};           // game_mode (0/1) or SeatChoice (0..3)
+    uint8_t value{0};           // game_mode (0/1), SeatChoice (0..3), or target seat (0..3) for MoveSeat
 };
 
 /// Computed pixel geometry of the 3-column dark-glass Match Setup screen.
@@ -112,6 +113,8 @@ struct MapSelect3DLayout {
     LayoutRect right_card{};
     std::array<LayoutRect, 4> seat_rows{};
     std::array<LayoutRect, 4> seat_pills{};
+    std::array<LayoutRect, 4> seat_color_trays{};
+    std::array<std::array<LayoutRect, 4>, 4> seat_color_dots{};  // [seat][target_color 0..3]
     LayoutRect rule_mode_row{};
     LayoutRect btn_mode_score{};
     LayoutRect btn_mode_187{};
@@ -145,8 +148,12 @@ public:
 
     /// Syncs dynamic match settings from Application / MapSelectScreen.
     void set_local_seat(uint8_t seat) noexcept { local_seat_ = seat < 4 ? seat : uint8_t{0}; }
+    uint8_t local_seat() const noexcept { return local_seat_; }
     void set_player_name(std::string name) { player_name_ = std::move(name); }
     void set_room_view(const MapSelectScreen::RoomView& room);
+    void set_room_slot_states(const std::array<net::SlotState, 4>& states) noexcept;
+    bool shows_color_picker(uint8_t seat) const noexcept;
+    bool can_move_seat(uint8_t from, uint8_t to) const noexcept;
     void set_seat_choices(const std::array<SeatChoice, 4>& seats) noexcept { seat_choices_ = seats; }
     const std::array<SeatChoice, 4>& seat_choices() const noexcept { return seat_choices_; }
     void set_fog_of_war(bool on) noexcept { fog_of_war_ = on; }
@@ -213,6 +220,7 @@ private:
         ChatInput,
         ChatSend,
         SeatRow0, SeatRow1, SeatRow2, SeatRow3,
+        SeatColorDot,
         ModeScore,
         Mode187,
         FogOn,
@@ -223,7 +231,10 @@ private:
     struct HitTarget {
         HitKind kind{HitKind::None};
         int32_t row_index{-1};
-        bool operator==(const HitTarget& o) const noexcept { return kind == o.kind && row_index == o.row_index; }
+        int32_t sub_index{-1};
+        bool operator==(const HitTarget& o) const noexcept {
+            return kind == o.kind && row_index == o.row_index && sub_index == o.sub_index;
+        }
         bool operator!=(const HitTarget& o) const noexcept { return !(*this == o); }
     };
 
@@ -232,6 +243,9 @@ private:
     bool can_start_match() const noexcept { return !locked_ && (!room_.networked || room_.is_host || room_.leader); }
     bool is_guest() const noexcept { return room_.networked && !room_.is_host && !room_.leader; }
     bool leads_server_room() const noexcept { return room_.networked && !room_.is_host && room_.leader; }
+    net::SlotState effective_slot_state(uint8_t seat) const noexcept;
+    bool is_occupied_human(uint8_t seat) const noexcept;
+    bool is_fixed_bot_seat(uint8_t seat) const noexcept;
 
     void scan_directory(const std::string& dir, MapCategory default_cat, std::vector<MapCatalogEntry>& out,
                         std::vector<MapCatalogEntry>& extended_sink);
@@ -256,6 +270,8 @@ private:
     uint8_t local_seat_{0};
     std::string player_name_{"Player"};
     MapSelectScreen::RoomView room_{};
+    std::array<net::SlotState, 4> room_slot_states_{};
+    bool has_room_slot_states_{false};
     std::array<SeatChoice, 4> seat_choices_{SeatChoice::Empty, SeatChoice::Medium, SeatChoice::Empty, SeatChoice::Empty};
     bool fog_of_war_{false};
     uint8_t game_mode_{0};

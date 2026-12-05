@@ -50,7 +50,8 @@ void Application::handle_net_events() {
                 fill_specs_.clear();
                 break;
             case net::NetGame::Event::Type::RoomChanged:             // (protocol 14) a player that the leader moved takes the bot that was for its color: NetGame moves it in its plan when the room shows the
-                if (net_->is_leader()) config_.fill_bots = net_->fill_bots();      // move, and the application's copy of the plan, which the footer of the setup screen shows, follows
+                if (net_->is_leader() || net_->is_host()) config_.fill_bots = net_->fill_bots();      // move, and the application's copy of the plan, which the footer of the setup screen shows, follows
+                if (net_->my_seat() < sim::MAX_PLAYERS) local_player_id_ = net_->my_seat();
                 break;
             case net::NetGame::Event::Type::Chat:                    // (protocol 11) a line in the waiting room: the log of the program has it; the status line shows it for a few seconds
                 for (const std::string& text : room_chat_log_.take(net_->take_pregame_chat(), static_cast<uint32_t>(net_time_ms_))) {       // (a budget: a flooded room does not flood the log)
@@ -350,10 +351,31 @@ void Application::sync_room_view() {
     if (!net_->is_host() && net_->phase() == net::NetGame::Phase::Room) {
         map_select_.follow_host_choice(room.map_name, room.fog);
     }
+    std::array<net::SlotState, 4> slot_states{};
+    if (net_->phase() == net::NetGame::Phase::Connecting || net_->phase() == net::NetGame::Phase::Failed) {
+        if (view.my_seat < 4) slot_states[view.my_seat] = view.is_host ? net::SlotState::Host : net::SlotState::Client;
+    } else {
+        for (size_t i = 0; i < 4; ++i) slot_states[i] = room.slots[i].state;
+    }
+    map_select_3d_.set_local_seat(view.my_seat);
+    map_select_3d_.set_room_view(view);
+    map_select_3d_.set_room_slot_states(slot_states);
+    map_select_3d_.set_fog_of_war(room.fog);
+    map_select_3d_.set_game_mode(room.mode);
+    map_select_3d_.set_locked(map_select_.is_locked());
+    if (view.is_host || view.leader) {
+        std::array<SeatChoice, 4> seats{};
+        for (size_t s = 0; s < 4; ++s) {
+            switch (config_.fill_bots.level[s]) {
+                case net::FillLevel::Easy:   seats[s] = SeatChoice::Easy; break;
+                case net::FillLevel::Medium: seats[s] = SeatChoice::Medium; break;
+                case net::FillLevel::Hard:   seats[s] = SeatChoice::Hard; break;
+                case net::FillLevel::None:   seats[s] = SeatChoice::Empty; break;
+            }
+        }
+        map_select_3d_.set_seat_choices(seats);
+    }
     if (use_ui_3d()) {
-        map_select_3d_.set_room_view(view);
-        map_select_3d_.set_fog_of_war(room.fog);
-        map_select_3d_.set_locked(map_select_.is_locked());
         std::vector<ui_3d::RoomChatMessage> msgs;
         const std::vector<net::ChatLine>& said = net_->pregame_chat();
         const size_t start = said.size() > 64 ? (said.size() - 64) : 0u;
@@ -458,6 +480,29 @@ void Application::net_request_start() {
 // A press on a player's row of the leader's screen (protocol 14): the player goes to the next color (NetGame::request_move_seat decides, and says nothing when the request is held back).
 void Application::net_move_seat(uint8_t seat) {
     if (net_) net_->request_move_seat(seat);
+}
+
+// Targeted color move / swap from 3D Match Setup: a direct / LAN host acts immediately via HostLobby::move_seat_as_host,
+// while the leader of a server's room sends SeatMoveMsg(from, to, seating_hash).
+void Application::net_move_seat(uint8_t from, uint8_t to) {
+    if (!net_) return;
+    if (net_->is_host()) {
+        const bool to_was_bot = to < sim::MAX_PLAYERS && net_->room().slots[to].state == net::SlotState::Bot;
+        if (net_->move_seat(from, to)) {
+            if (to_was_bot) {
+                for (ai::BotSpec& b : config_.bots) {
+                    if (b.seat == to) b.seat = from;
+                }
+            }
+            config_.fill_bots = net_->fill_bots();
+            local_player_id_ = net_->my_seat();
+            map_select_.set_player_team(local_player_id_);
+            map_select_3d_.set_local_seat(local_player_id_);
+            sync_room_view();
+        }
+        return;
+    }
+    net_->request_move_seat(from, to);
 }
 
 // START on the setup screen of a room (host only): the map file's hash goes with the Start message so that every machine checks its own copy.

@@ -88,11 +88,6 @@ if np is not None:
 def _build_team_bomb(name: str, body_mat: str, trim_mat: str = "item_steel_dark") -> SceneBuilder:
     """Satin dark cast-iron team ordnance canister (`129..132`) with crisp painted team belly band, shoulder collar, top finial ring, braided fuse & real-time GPU sparkler."""
     register_item_materials()
-    try:
-        from ..mesh_core import get_lod
-    except ImportError:
-        from mesh_core import get_lod  # type: ignore
-    is_game = get_lod() == "item_game"
     sc = SceneBuilder(name=name)
     sc.set_node_transform("bomb_root", translation=(0.0, 0.0, 0.0))
 
@@ -162,34 +157,31 @@ def _build_team_bomb(name: str, body_mat: str, trim_mat: str = "item_steel_dark"
     top_crown_stripe = torus_arc(0.128, 0.018, u_segs=32, v_segs=8, plane="xz", name=f"{name}_crown_stripe", material=body_mat).scale(1.0, 0.55, 1.0).translate(0.0, 0.416, 0.0)
     cap_seal = torus_arc(0.172, 0.009, u_segs=36, v_segs=10, plane="xz", name=f"{name}_cap_seal", material=trim_mat).translate(0.0, 0.328, 0.0)
 
-    parts: List[MeshPart] = [base_cap, canister, belly_band, shoulder_band, team_cap, top_crown_stripe]
-    if not is_game:
-        parts.extend([foot_ring, mid_clamp, cap_seal])
+    parts: List[MeshPart] = [base_cap, foot_ring, canister, belly_band, shoulder_band, mid_clamp, team_cap, top_crown_stripe, cap_seal]
 
-    # Machined armor hardware (showcase detail; skipped in item_game to keep planted bombs silky & lean <1,000 tris!).
-    if not is_game:
-        for k in range(8):
-            ang = 2.0 * math.pi * k / 8.0 + math.pi / 8.0
-            ca, sa = math.cos(ang), math.sin(ang)
-            parts.append(
-                sphere(0.0085, u_segs=10, v_segs=8, name=f"{name}_foot_rivet_{k}", material=trim_mat)
-                .translate(0.124 * ca, 0.044, 0.124 * sa)
-            )
-            parts.append(
-                cylinder(0.011, 0.011, 0.014, radial_segs=6, bevel=0.002, axis="y", name=f"{name}_cap_bolt_{k}", material=trim_mat)
-                .rotate_xyz(ry=ang)
-                .translate(0.136 * ca, 0.422, 0.136 * sa)
-            )
-        for k in range(4):
-            ang = 2.0 * math.pi * k / 4.0 + math.pi / 4.0
-            ca, sa = math.cos(ang), math.sin(ang)
-            strap = (
-                rounded_box(0.018, 0.178, 0.012, bevel=0.003, segs=2, name=f"{name}_strap_{k}", material=trim_mat)
-                .rotate_xyz(rx=+0.184)
-                .rotate_xyz(ry=math.atan2(ca, sa))
-                .translate(0.135 * ca, 0.155, 0.135 * sa)
-            )
-            parts.append(strap)
+    # Machined armor hardware: 8 lower foot rivets, 4 vertical armored strap ribs & 8 top hex bolts around the blast cap!
+    for k in range(8):
+        ang = 2.0 * math.pi * k / 8.0 + math.pi / 8.0
+        ca, sa = math.cos(ang), math.sin(ang)
+        parts.append(
+            sphere(0.0085, u_segs=10, v_segs=8, name=f"{name}_foot_rivet_{k}", material=trim_mat)
+            .translate(0.124 * ca, 0.044, 0.124 * sa)
+        )
+        parts.append(
+            cylinder(0.011, 0.011, 0.014, radial_segs=6, bevel=0.002, axis="y", name=f"{name}_cap_bolt_{k}", material=trim_mat)
+            .rotate_xyz(ry=ang)
+            .translate(0.136 * ca, 0.422, 0.136 * sa)
+        )
+    for k in range(4):
+        ang = 2.0 * math.pi * k / 4.0 + math.pi / 4.0
+        ca, sa = math.cos(ang), math.sin(ang)
+        strap = (
+            rounded_box(0.018, 0.178, 0.012, bevel=0.003, segs=2, name=f"{name}_strap_{k}", material=trim_mat)
+            .rotate_xyz(rx=+0.184)
+            .rotate_xyz(ry=math.atan2(ca, sa))
+            .translate(0.135 * ca, 0.155, 0.135 * sa)
+        )
+        parts.append(strap)
 
     # Stepped gunmetal + knurled brass hex fuse bushing seated cleanly in the recessed blast cap dish!
     grommet = cylinder(0.048, 0.042, 0.022, radial_segs=20, bevel=0.004, axis="y", name=f"{name}_grommet", material=trim_mat).translate(0.0, 0.420, 0.0)

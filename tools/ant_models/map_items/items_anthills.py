@@ -197,8 +197,8 @@ def _build_anthill_base(
         hi = np.asarray(loam_hi, dtype=np.float64)[None, :]
         return np.clip(((lo * (1.0 - hw) + hi * hw) * gully_shade + mottle) * hole_dark * rim_sun, 0.05, 1.0)
 
-    # Keep hero 4x4 anthill mound smoothly rounded (32 radial segs in item_game, 56 in showcase).
-    mound_segs = 56 if is_showcase() else 32
+    # Keep hero 4x4 anthill mound smoothly rounded (44 radial segs in item_game, 56 in showcase).
+    mound_segs = 56 if is_showcase() else 44
     with lod_profile("showcase"):
         mound = (
             lathe(mound_prof, radial_segs=mound_segs, cap_bottom=False, cap_top=True, axis="y", name="hill_mound", material=soil_mat)
@@ -211,9 +211,8 @@ def _build_anthill_base(
 
     # Scattered soil pebbles & gravel on the mound skirt + outer 4x4 dirt perimeter (strictly inside [-0.47, +0.46]).
     rng = np.random.default_rng(seed)
-    n_peb = pebble_count if is_showcase() else min(pebble_count, 8)
-    for k in range(n_peb):
-        ang = 2.0 * math.pi * k / float(n_peb) + float(rng.uniform(-0.18, 0.18))
+    for k in range(pebble_count):
+        ang = 2.0 * math.pi * k / float(pebble_count) + float(rng.uniform(-0.18, 0.18))
         r_base = float(rng.uniform(0.22, 0.34))
         rad = r_base * _shoulder_wobble(ang, r_base)
         px, pz = mx + rad * math.cos(ang), mz + rad * math.sin(ang)
@@ -237,7 +236,7 @@ def _build_anthill_base(
         (-0.26, -0.34, 0.028), (-0.40, -0.22, 0.020), (+0.16, -0.32, 0.018),
         (+0.30, -0.26, 0.016), (+0.26, +0.40, 0.024), (+0.36, +0.36, 0.022),
     )
-    for idx, (cx, cz, cr) in enumerate(corner_pebbles if is_showcase() else corner_pebbles[::2]):
+    for idx, (cx, cz, cr) in enumerate(corner_pebbles):
         jx = cx + float(rng.uniform(-0.025, 0.025))
         jz = cz + float(rng.uniform(-0.025, 0.025))
         if math.hypot(jx - HILL_CAP_X, jz - HILL_CAP_Z) < HILL_CAP_RAD * 1.15:
@@ -252,9 +251,8 @@ def _build_anthill_base(
         sc.add("anthill", peb)
 
     # Earthen clumps nestled around the upper crater rim.
-    n_clods = 8 if is_showcase() else 4
-    for k in range(n_clods):
-        ang = 2.0 * math.pi * k / float(n_clods) + float(rng.uniform(-0.2, 0.2))
+    for k in range(8):
+        ang = 2.0 * math.pi * k / 8.0 + float(rng.uniform(-0.2, 0.2))
         rad = float(rng.uniform(0.125, 0.185))
         cx, cz = mx + rad * math.cos(ang), mz + rad * math.sin(ang)
         cr = float(rng.uniform(0.016, 0.028))
@@ -276,7 +274,7 @@ def _cloth_flag_segment(
     droop_y: float = 0.0,
 ) -> MeshPart:
     """Build one tapered 3D cloth pennant segment extending along local +X from x=-0.008 to x=length."""
-    nx, ny = (8, 5) if is_showcase() else (4, 2)
+    nx, ny = 8, 5
     verts: List[Tuple[float, float, float]] = []
     uvs: List[Tuple[float, float]] = []
     tris: List[Tuple[int, int, int]] = []
@@ -396,8 +394,8 @@ def _crimped_bottle_cap(prefix: str, top_mat: str, *, radius: float = HILL_CAP_R
         p[:, 2] *= flute
         return p
 
-    cap_segs = 48 if is_showcase() else 24
-    top_segs = 28 if is_showcase() else 18
+    cap_segs = 48 if is_showcase() else 36
+    top_segs = 28 if is_showcase() else 24
     with lod_profile("showcase"):
         metal = cylinder(radius, radius * 1.06, 0.032, radial_segs=cap_segs, bevel=0.003, axis="y", name=f"{prefix}_metal", material="item_tin_aluminum").deform(_crimp)
         top_r = radius * 0.88
@@ -406,8 +404,6 @@ def _crimped_bottle_cap(prefix: str, top_mat: str, *, radius: float = HILL_CAP_R
         u = np.clip(0.5 + top.positions[:, 0] / (2.0 * top_r * 1.05), 0.0, 1.0)
         v = np.clip(0.5 + top.positions[:, 2] / (2.0 * top_r * 1.05), 0.0, 1.0)
         top.uvs = np.column_stack([u, v]).astype(np.float32)
-    if not is_showcase():
-        return [metal, top]
     liner = cylinder(radius * 0.84, radius * 0.84, 0.006, radial_segs=18, bevel=0.002, axis="y", name=f"{prefix}_liner", material="item_aluminum").translate(0.0, -0.014, 0.0)
     return [metal, top, liner]
 

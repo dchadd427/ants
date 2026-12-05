@@ -415,16 +415,45 @@ int main(int argc, char* argv[]) {
         ms.on_mouse_up(lay.tab_rects[0].x + 10, lay.tab_rects[0].y + 8, SDL_BUTTON_LEFT, 960, 540);
         ASSERT_TRUE(ms.select_by_filename("TREASURE.LVL"));
 
-        // Dedicated ROOM CHAT card: click input, type message, click Send -> emits SendChat!
+        // Dedicated ROOM CHAT card: click input, Enter sends & KEEPS focus, empty Enter never fires StartMatch,
+        // Send click keeps focus, Esc & outside click unfocus cleanly!
         ms.on_mouse_down(lay.chat_input.x + 12, lay.chat_input.y + 10, SDL_BUTTON_LEFT, 960, 540);
         ASSERT_TRUE(ms.is_chat_focused());
         ms.on_text("Ready for TREASURE!");
         ASSERT_EQ(ms.chat_input_text(), std::string("Ready for TREASURE!"));
+        const auto enter_act = ms.on_key(SDLK_RETURN, 0, false);
+        ASSERT_EQ(enter_act.kind, ants::app::ui_3d::MapSelect3DActionKind::SendChat);
+        ASSERT_EQ(enter_act.text, std::string("Ready for TREASURE!"));
+        ASSERT_TRUE(ms.chat_input_text().empty());
+        ASSERT_TRUE(ms.is_chat_focused());
+        ms.append_local_chat("Player", enter_act.text, 0, false);
+
+        // Consecutive follow-up message with keypad Enter also keeps focus; empty Enter stays focused without StartMatch!
+        ms.on_text("Follow-up line!");
+        const auto kp_act = ms.on_key(SDLK_KP_ENTER, 0, false);
+        ASSERT_EQ(kp_act.kind, ants::app::ui_3d::MapSelect3DActionKind::SendChat);
+        ASSERT_EQ(kp_act.text, std::string("Follow-up line!"));
+        ASSERT_TRUE(ms.is_chat_focused());
+        const auto empty_enter = ms.on_key(SDLK_RETURN, 0, false);
+        ASSERT_EQ(empty_enter.kind, ants::app::ui_3d::MapSelect3DActionKind::None);
+        ASSERT_TRUE(ms.is_chat_focused());
+
+        // Clicking Send button sends AND keeps cursor focus inside Room Chat!
+        ms.on_text("Sent by button");
         ms.on_mouse_down(lay.chat_send.x + 10, lay.chat_send.y + 10, SDL_BUTTON_LEFT, 960, 540);
         const auto chat_act = ms.on_mouse_up(lay.chat_send.x + 10, lay.chat_send.y + 10, SDL_BUTTON_LEFT, 960, 540);
         ASSERT_EQ(chat_act.kind, ants::app::ui_3d::MapSelect3DActionKind::SendChat);
-        ASSERT_EQ(chat_act.text, std::string("Ready for TREASURE!"));
-        ms.append_local_chat("Player", chat_act.text, 0, false);
+        ASSERT_EQ(chat_act.text, std::string("Sent by button"));
+        ASSERT_TRUE(ms.is_chat_focused());
+
+        // Esc unfocuses chat without firing Back; T refocuses chat; clicking outside unfocuses cleanly!
+        const auto esc_act = ms.on_key(SDLK_ESCAPE, 0, false);
+        ASSERT_EQ(esc_act.kind, ants::app::ui_3d::MapSelect3DActionKind::None);
+        ASSERT_FALSE(ms.is_chat_focused());
+        ms.on_key(SDLK_t, 0, false);
+        ASSERT_TRUE(ms.is_chat_focused());
+        ms.on_mouse_down(lay.preview_well.x + 10, lay.preview_well.y + 10, SDL_BUTTON_LEFT, 960, 540);
+        ASSERT_FALSE(ms.is_chat_focused());
 
         // PLAYERS & BOTS: clicking seat 2 cycles Off -> Easy -> Medium -> Hard -> Off
         ms.set_seat_choices({ants::app::SeatChoice::Empty, ants::app::SeatChoice::Medium,
@@ -465,6 +494,130 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(rec.has_text_substr("3D Remake"));
 
         std::filesystem::remove_all(tmp_ext, ec);
+    } TEST_END();
+
+    // 4b. Direct Color-Picker Controls across Solo, Server Leader, LAN Host, and Non-Leader Guest + Solo Match Start as Blue
+    TEST_CASE("MapSelect3D color dots enforce non-overlap, solo/leader/host color moves, guest lockout, and solo match start as Blue") {
+        // Non-overlap geometry check at 960x540, 1280x720, and 2560x1440
+        for (const auto& dim : std::array<std::pair<int32_t, int32_t>, 3>{{{960, 540}, {1280, 720}, {2560, 1440}}}) {
+            const auto l = ants::app::ui_3d::MapSelect3DLayout::compute(dim.first, dim.second);
+            for (size_t s = 0; s < 4; ++s) {
+                ASSERT_GE(l.seat_color_trays[s].x, l.seat_rows[s].x + 24);
+                ASSERT_LE(l.seat_color_trays[s].right(), l.seat_rows[s].right());
+                for (size_t c = 0; c < 4; ++c) {
+                    const auto& d = l.seat_color_dots[s][c];
+                    ASSERT_GE(d.x, l.seat_color_trays[s].x);
+                    ASSERT_LE(d.right(), l.seat_color_trays[s].right());
+                    ASSERT_GE(d.y, l.seat_rows[s].y);
+                    ASSERT_LE(d.bottom(), l.seat_rows[s].bottom());
+                    if (c > 0) ASSERT_GT(d.x, l.seat_color_dots[s][c - 1].right());
+                }
+            }
+        }
+
+        const auto lay = ants::app::ui_3d::MapSelect3DLayout::compute(960, 540);
+        auto click_dot = [&](ants::app::ui_3d::MapSelect3D& ui, size_t seat, size_t target) {
+            const auto& d = lay.seat_color_dots[seat][target];
+            ui.on_mouse_down(d.x + d.w / 2, d.y + d.h / 2, SDL_BUTTON_LEFT, 960, 540);
+            return ui.on_mouse_up(d.x + d.w / 2, d.y + d.h / 2, SDL_BUTTON_LEFT, 960, 540);
+        };
+
+        // Solo mode: local seat shows 4 color dots; clicking target color emits MoveSeat(0, 2); same color emits None
+        ants::app::ui_3d::MapSelect3D ms;
+        ms.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps");
+        ms.enter(false);
+        ms.set_local_seat(0);
+        ASSERT_TRUE(ms.shows_color_picker(0));
+        ASSERT_FALSE(ms.shows_color_picker(1));
+        ASSERT_EQ(click_dot(ms, 0, 0).kind, ants::app::ui_3d::MapSelect3DActionKind::None);
+        const auto solo_mv = click_dot(ms, 0, 2);
+        ASSERT_EQ(solo_mv.kind, ants::app::ui_3d::MapSelect3DActionKind::MoveSeat);
+        ASSERT_EQ(solo_mv.seat, uint8_t{0});
+        ASSERT_EQ(solo_mv.value, uint8_t{2});
+
+        // Server Room Leader: human seats movable to Empty/Client, fixed bot target disabled
+        ants::app::MapSelectScreen::RoomView srv{};
+        srv.networked = true; srv.is_host = false; srv.leader = true; srv.my_seat = 0;
+        srv.seats[0] = {true, "Leader", ants::app::MapSelectScreen::Thumb::Good};
+        srv.seats[1] = {true, "Buddy", ants::app::MapSelectScreen::Thumb::Good};
+        srv.seats[2] = {true, "Bot (Hard)", ants::app::MapSelectScreen::Thumb::Good};
+        ms.set_room_view(srv);
+        ms.set_room_slot_states({ants::net::SlotState::Client, ants::net::SlotState::Client,
+                                 ants::net::SlotState::Bot, ants::net::SlotState::Empty});
+        ASSERT_TRUE(ms.shows_color_picker(0) && ms.shows_color_picker(1));
+        ASSERT_FALSE(ms.shows_color_picker(2) || ms.shows_color_picker(3));
+        ASSERT_FALSE(ms.can_move_seat(0, 2));  // fixed bot color cannot be taken on server room
+        ASSERT_EQ(click_dot(ms, 0, 2).kind, ants::app::ui_3d::MapSelect3DActionKind::None);
+        const auto lead_mv = click_dot(ms, 1, 3);
+        ASSERT_EQ(lead_mv.kind, ants::app::ui_3d::MapSelect3DActionKind::MoveSeat);
+        ASSERT_EQ(lead_mv.seat, uint8_t{1});
+        ASSERT_EQ(lead_mv.value, uint8_t{3});
+        const auto lead_sw = click_dot(ms, 0, 1);
+        ASSERT_EQ(lead_sw.kind, ants::app::ui_3d::MapSelect3DActionKind::MoveSeat);
+        ASSERT_EQ(lead_sw.seat, uint8_t{0});
+        ASSERT_EQ(lead_sw.value, uint8_t{1});
+
+        // LAN Host: can move BOTH host seat & guest seat to ANY target color (including Bot and Host)
+        ants::app::MapSelectScreen::RoomView lan = srv;
+        lan.is_host = true; lan.leader = false; lan.my_seat = 0;
+        ms.set_room_view(lan);
+        ms.set_room_slot_states({ants::net::SlotState::Host, ants::net::SlotState::Client,
+                                 ants::net::SlotState::Bot, ants::net::SlotState::Empty});
+        ASSERT_TRUE(ms.shows_color_picker(0) && ms.shows_color_picker(1));
+        ASSERT_TRUE(ms.can_move_seat(0, 2) && ms.can_move_seat(1, 0));
+        const auto host_mv = click_dot(ms, 0, 2);
+        ASSERT_EQ(host_mv.kind, ants::app::ui_3d::MapSelect3DActionKind::MoveSeat);
+        ASSERT_EQ(host_mv.seat, uint8_t{0});
+        ASSERT_EQ(host_mv.value, uint8_t{2});
+
+        // Strict non-leader Guest lockout: NO color dots, clicking any dot or row emits None and never mutates bots
+        ants::app::MapSelectScreen::RoomView gst = srv;
+        gst.is_host = false; gst.leader = false; gst.my_seat = 1;
+        ms.set_room_view(gst);
+        ms.set_seat_choices({ants::app::SeatChoice::Empty, ants::app::SeatChoice::Empty,
+                             ants::app::SeatChoice::Empty, ants::app::SeatChoice::Medium});
+        for (size_t s = 0; s < 4; ++s) {
+            ASSERT_FALSE(ms.shows_color_picker(static_cast<uint8_t>(s)));
+            for (size_t c = 0; c < 4; ++c) {
+                ASSERT_EQ(click_dot(ms, s, c).kind, ants::app::ui_3d::MapSelect3DActionKind::None);
+            }
+            ms.on_mouse_down(lay.seat_rows[s].x + 12, lay.seat_rows[s].y + 10, SDL_BUTTON_LEFT, 960, 540);
+            ASSERT_EQ(ms.on_mouse_up(lay.seat_rows[s].x + 12, lay.seat_rows[s].y + 10, SDL_BUTTON_LEFT, 960, 540).kind,
+                      ants::app::ui_3d::MapSelect3DActionKind::None);
+        }
+        ASSERT_EQ(ms.seat_choices()[3], ants::app::SeatChoice::Medium);
+
+        // End-to-end Solo Skirmish color switch Green -> Blue swaps bot cleanly and starts match as Blue!
+        ants::app::ApplicationConfig cfg;
+        cfg.headless = true;
+        cfg.start_in_map_select = true;
+        cfg.skip_intro = true;
+        cfg.local_player_id = 0;
+        cfg.bots = {ants::ai::BotSpec{2, "standard", ants::ai::Level::Hard}};
+        cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+        cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
+        ants::app::Application app;
+        ASSERT_TRUE(app.init(cfg));
+        app.sync_map_select_3d_settings();
+        ASSERT_EQ(app.local_player_id(), uint8_t{0});
+        ASSERT_EQ(app.map_select_3d().seat_choices()[2], ants::app::SeatChoice::Hard);
+        ants::app::ui_3d::MapSelect3DAction mv{};
+        mv.kind = ants::app::ui_3d::MapSelect3DActionKind::MoveSeat;
+        mv.seat = 0;
+        mv.value = 2;
+        app.apply_map_select_3d_action(mv);
+        ASSERT_EQ(app.local_player_id(), uint8_t{2});
+        ASSERT_EQ(app.map_select_3d().local_seat(), uint8_t{2});
+        ASSERT_EQ(app.map_select_3d().seat_choices()[0], ants::app::SeatChoice::Hard);
+        ASSERT_EQ(app.map_select_3d().seat_choices()[2], ants::app::SeatChoice::Empty);
+        ASSERT_TRUE(app.start_game(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL"));
+        ASSERT_EQ(app.state(), ants::app::AppState::Playing);
+        ASSERT_EQ(app.local_player_id(), uint8_t{2});
+        ASSERT_EQ(app.sim().roster_mask(), uint8_t{(1u << 2) | (1u << 0)});
+        ASSERT_TRUE(app.sim().grid().find_anthill(2) != nullptr);
+        ASSERT_TRUE(app.sim().grid().find_anthill(0) != nullptr);
+        ASSERT_TRUE(app.sim().grid().find_anthill(1) == nullptr);
+        app.shutdown();
     } TEST_END();
 
     // 5. Smooth Transitions & ~1.1 s Opening Camera Fly-In + Interruption
@@ -763,6 +916,42 @@ int main(int argc, char* argv[]) {
             verify_non_blank_gl_frame("MapSelect3D");
             if (!dump_dir.empty()) {
                 renderer.request_screenshot(dump_dir + "/real_3d_map_select.png");
+            }
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+            // Capture dedicated lobby color-picker + active Room Chat showcase screenshot
+            ants::app::MapSelectScreen::RoomView host_room{};
+            host_room.networked = true;
+            host_room.is_host = true;
+            host_room.my_seat = 0;
+            host_room.map_file = "TREASURE.LVL";
+            host_room.seats[0] = {true, "Commander", ants::app::MapSelectScreen::Thumb::Good};
+            host_room.seats[1] = {true, "Valkyrie", ants::app::MapSelectScreen::Thumb::Good};
+            ms3d.set_local_seat(0);
+            ms3d.set_room_view(host_room);
+            ms3d.set_room_slot_states({ants::net::SlotState::Host, ants::net::SlotState::Client,
+                                       ants::net::SlotState::Empty, ants::net::SlotState::Empty});
+            ms3d.set_seat_choices({ants::app::SeatChoice::Empty, ants::app::SeatChoice::Empty,
+                                   ants::app::SeatChoice::Medium, ants::app::SeatChoice::Hard});
+            ms3d.set_network_chat({
+                {"Commander", "Click any color dot to switch colonies!", 0, false},
+                {"Valkyrie", "Moving me to Blue works great!", 1, false}
+            });
+            const auto lay_cap = ants::app::ui_3d::MapSelect3DLayout::compute(960, 540);
+            ms3d.on_mouse_down(lay_cap.chat_input.x + 12, lay_cap.chat_input.y + 10, SDL_BUTTON_LEFT, 960, 540);
+            ms3d.on_text("Ready to roll!");
+            // Hover Blue dot on Valkyrie's row to showcase live hover ring + target row highlight!
+            const auto& hover_dot = lay_cap.seat_color_dots[1][2];
+            ms3d.on_mouse_move(hover_dot.x + hover_dot.w / 2, hover_dot.y + hover_dot.h / 2, 960, 540);
+
+            renderer.begin_frame();
+            const bool live_bg2 = backdrop.render(renderer, 960, 540);
+            ASSERT_TRUE(live_bg2);
+            ms3d.render(renderer, archive, 960, 540, live_bg2);
+            verify_non_blank_gl_frame("MapSelect3DColorControls");
+            if (!dump_dir.empty()) {
+                renderer.request_screenshot(dump_dir + "/p11_lobby_color_controls.png");
             }
             renderer.end_frame();
             ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);

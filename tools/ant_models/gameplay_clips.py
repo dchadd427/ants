@@ -5,8 +5,8 @@ Pure-stdlib safe on import (mirrors `hit_clips.py` / `shared_clips_hazards.py`).
 Adds the remaining 39 authentic 1998 / gameplay glTF clips across all 6 ant classes (bringing the
 full roster from 88 -> 127 clips):
 - All 6 classes:
-  - `"CarryWalk"` (`0.60 s`, seamless walk gait with left carry arm cradling `lunchbox_socket`)
-  - `"CarryIdle"` (`1.20 s`, calm breathing stance with raised carry arm & grounded leg flex)
+  - `"CarryWalk"` (`0.60 s`, seamless walk gait swinging the lunchbox beside the right hip)
+  - `"CarryIdle"` (`1.20 s`, calm breathing stance holding the lunchbox down at the right hand)
   - `"Death1"` (`0.92 s`, CHD `death1` = 920 ms: dramatic backward stagger & collapse onto back)
   - `"Death2"` (`1.00 s`, CHD `death2` = 1000 ms: dizzy spin & sideways sprawl onto flank)
   - `"Death3"` (`0.98 s`, CHD `death3` = 980 ms: curled-up pop-hop & belly-up keel-over)
@@ -276,12 +276,24 @@ def _carry_arm_scales(ant_class: str) -> Tuple[float, float]:
     return 1.00, 0.95
 
 
+def _carry_right_drop(ant_class: str) -> Tuple[float, float]:
+    """Return `(arm_rx_base, forearm_rx_base)` lowering the right hand beside the hip while clearing Y=0."""
+    if ant_class == "combat":
+        return -0.10, -0.06  # gorilla right fist already hangs at hip height at rest
+    if ant_class == "swimmer":
+        return -0.14, -0.22  # keep handheld yellow beach shovel blade cleanly above Y=0
+    if ant_class == "fire":
+        return +0.26, +0.36
+    return +0.34, +0.48
+
+
 def _add_carry_walk(scene: SceneBuilder, ant_class: str) -> AnimationClip:
-    """Attach bold 0.60 s `"CarryWalk"` with exact hip-locked 4-leg stride + cradled carry arm."""
+    """Attach bold 0.60 s `"CarryWalk"` with hip-locked 4-leg stride & right-hand lunchbox pendulum swing."""
     dur = CARRY_WALK_DURATION
     n_steps = 24
     times = [round(dur * k / n_steps, 5) for k in range(n_steps + 1)]
     l_sc, r_sc = _carry_arm_scales(ant_class)
+    ar_base, fr_base = _carry_right_drop(ant_class)
     bx, by, bz = _rest_t(scene, "upper_body")
 
     ub_t: List[Vec3] = []
@@ -302,16 +314,18 @@ def _add_carry_walk(scene: SceneBuilder, ant_class: str) -> AnimationClip:
         s1, c1 = math.sin(ph), math.cos(ph)
         s2, c2 = math.sin(2.0 * ph), math.cos(2.0 * ph)
         bob = 0.5 * (1.0 - c2)
-        ub_t.append((bx + 0.014 * s1, by - 0.012 + 0.042 * bob, bz + 0.014 + 0.010 * s2))
-        ub_d.append((+0.14 + 0.070 * bob, 0.125 * s1, -0.045 * s1))
-        hd_d.append((-0.10 - 0.045 * bob, -0.085 * s1, +0.032 * s1))
+        ub_t.append((bx + 0.014 * s1, by - 0.012 + 0.042 * bob, bz + 0.012 + 0.010 * s2))
+        ub_d.append((+0.13 + 0.065 * bob, 0.120 * s1, -0.050 * s1 + 0.028))
+        hd_d.append((-0.09 - 0.042 * bob, -0.082 * s1, +0.036 * s1 - 0.016))
         gs_d.append((-0.08 + 0.14 * c2, -0.12 * s1, 0.0))
-        # Left arm holds lunchbox aloft & forward with lively rhythmic carry bounce.
-        al_d.append((l_sc * (-0.56 - 0.08 * bob), l_sc * (-0.18 + 0.06 * s1), l_sc * (+0.22 + 0.05 * bob)))
-        fl_d.append((l_sc * (-0.42 - 0.06 * bob), l_sc * (+0.10), l_sc * (+0.08)))
-        # Right arm pumps briskly as walking counterweight.
-        ar_d.append((r_sc * (+0.08 + 0.68 * s1), r_sc * (-0.12 * c1), r_sc * (-0.16 - 0.08 * bob)))
-        fr_d.append((r_sc * (-0.22 + 0.24 * s1), 0.0, 0.0))
+        # Left arm swings freely in natural walking counter-phase (back when right carry hand swings forward).
+        l_swing = +0.74 * l_sc * s1
+        al_d.append((l_swing, l_sc * (+0.14 * s1), l_sc * (+0.10 + 0.08 * c2)))
+        fl_d.append((l_sc * (-0.22 - 0.30 * max(0.0, -l_swing)), 0.0, 0.0))
+        # Right arm hangs down naturally beside the right hip, swinging the lunchbox handle fore-and-aft
+        # in sync with +sin(ph) forward swing (`-rx` swings the lowered hand forward along +Z).
+        ar_d.append((ar_base - r_sc * 0.54 * s1, r_sc * (-0.20 - 0.08 * s1), r_sc * (+0.22 + 0.05 * bob)))
+        fr_d.append((fr_base - r_sc * 0.14 * s1, r_sc * (-0.14), r_sc * (+0.04)))
         ant_l_d.append((-0.18 * c2, 0.0, +0.14 * s1))
         ant_r_d.append((-0.18 * c2, 0.0, -0.14 * s1))
         for idx_t, tn in enumerate(tail_nodes):
@@ -346,11 +360,12 @@ def _add_carry_walk(scene: SceneBuilder, ant_class: str) -> AnimationClip:
 
 
 def _add_carry_idle(scene: SceneBuilder, ant_class: str) -> AnimationClip:
-    """Attach 1.20 s calm breathing `"CarryIdle"` with cradled left carry arm & planted feet."""
+    """Attach 1.20 s calm breathing `"CarryIdle"` holding the lunchbox down at the right hand."""
     dur = CARRY_IDLE_DURATION
     n_steps = 8
     times = [round(dur * k / n_steps, 5) for k in range(n_steps + 1)]
     l_sc, r_sc = _carry_arm_scales(ant_class)
+    ar_base, fr_base = _carry_right_drop(ant_class)
     bx, by, bz = _rest_t(scene, "upper_body")
 
     ub_t: List[Vec3] = []
@@ -368,14 +383,16 @@ def _add_carry_idle(scene: SceneBuilder, ant_class: str) -> AnimationClip:
         ph = 2.0 * math.pi * (k / n_steps)
         s1 = math.sin(ph)
         dip = 0.5 * (1.0 - math.cos(ph))
-        ub_t.append((bx + 0.005 * s1, by - 0.010 * dip, bz + 0.008))
-        ub_d.append((+0.07 + 0.025 * dip, 0.024 * s1, 0.018 * s1))
-        hd_d.append((-0.06 - 0.018 * dip, -0.065 * s1, -0.022 * s1))
+        ub_t.append((bx + 0.005 * s1, by - 0.010 * dip, bz + 0.006))
+        ub_d.append((+0.06 + 0.025 * dip, 0.024 * s1, +0.024 + 0.016 * s1))
+        hd_d.append((-0.05 - 0.018 * dip, -0.065 * s1, -0.018 - 0.018 * s1))
         gs_d.append((-0.04 + 0.032 * dip, 0.0, 0.0))
-        al_d.append((l_sc * (-0.52 - 0.035 * dip), l_sc * (-0.16), l_sc * (+0.20 + 0.025 * dip)))
-        fl_d.append((l_sc * (-0.40 - 0.030 * dip), l_sc * (+0.10), l_sc * (+0.08)))
-        ar_d.append((r_sc * (-0.04 + 0.04 * dip), 0.0, r_sc * (-0.12 - 0.03 * dip)))
-        fr_d.append((r_sc * (-0.10 - 0.03 * dip), 0.0, 0.0))
+        # Left arm relaxed & balanced at the side.
+        al_d.append((l_sc * (-0.04 + 0.04 * dip), 0.0, l_sc * (+0.10 + 0.03 * dip)))
+        fl_d.append((l_sc * (-0.12 - 0.03 * dip), 0.0, 0.0))
+        # Right arm lowered beside the right hip holding the lunchbox handle with gentle breathing sway.
+        ar_d.append((ar_base - r_sc * 0.04 * s1, r_sc * (-0.20), r_sc * (+0.22 + 0.03 * dip)))
+        fr_d.append((fr_base - r_sc * 0.03 * dip, r_sc * (-0.14), r_sc * (+0.04)))
         ant_l_d.append((0.045 * s1, 0.0, +0.025 * dip))
         ant_r_d.append((-0.045 * s1, 0.0, -0.025 * dip))
 

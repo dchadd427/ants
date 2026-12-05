@@ -798,8 +798,8 @@ def _build_bandoliers(scene: SceneBuilder, torso_verts: np.ndarray) -> None:
     lod = get_lod()
     front_cross_pts: List[np.ndarray] = []
     back_cross_pts: List[np.ndarray] = []
-    belt_samples = 6 if lod == "showcase" else (2 if lod == "lod0" else 1)
-    belt_segs = 8 if lod == "showcase" else (4 if lod == "lod0" else 4)
+    belt_samples = 6 if lod == "showcase" else (4 if lod == "lod0" else 1)
+    belt_segs = 8 if lod == "showcase" else (6 if lod == "lod0" else 4)
 
     for s_idx, ctrl in enumerate((strap0_ctrl, strap1_ctrl)):
         if lod == "lod1":

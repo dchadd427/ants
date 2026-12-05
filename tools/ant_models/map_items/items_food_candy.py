@@ -338,7 +338,7 @@ def _cola_puddle_mesh(
         0.18 * rads36[(i - 1) % n0] + 0.64 * rads36[i] + 0.18 * rads36[(i + 1) % n0]
         for i in range(n0)
     ]
-    n_r, n_a = (5, 32) if get_lod() == "item_game" else (20, 96)
+    n_r, n_a = 20, 96
     verts, uvs, cols, tris = [], [], [], []
     # Smooth curved top dome -> rounded meniscus roll -> flat underside seated flush on ground!
     ring_specs = [(ir / float(n_r), True) for ir in range(n_r + 1)] + [(1.0 - ir / float(n_r), False) for ir in range(n_r + 1)]

@@ -103,7 +103,7 @@ def _subdivided_rounded_box(
     """Build a watertight subdivided rounded box with dense interior face vertices for smooth curving."""
     lod = get_lod()
     if lod in ("lod0", "item_game"):
-        nx, ny, nz = max(2, min(nx, 5)), max(2, min(ny, 4)), 1
+        nx, ny, nz = max(2, min(nx, 10)), max(2, min(ny, 8)), max(1, min(nz, 2))
     elif lod == "lod1":
         nx, ny, nz = 2, 2, 1
     else:
@@ -324,26 +324,22 @@ def _build_giant_letter_a(
     leg_len = 0.198
     tilt_deg = 26.0
 
-    lod = get_lod()
-    l_nx, l_ny = (6, 16) if lod == "showcase" else ((2, 3) if lod == "lod0" else (1, 1))
-    b_nx = 12 if lod == "showcase" else (3 if lod == "lod0" else 1)
-    a_nx = 8 if lod == "showcase" else (2 if lod == "lod0" else 1)
     left_leg = (
-        _subdivided_rounded_box(stroke_w, leg_len, thickness, bevel=0.004, nx=l_nx, ny=l_ny, nz=4, name="letter_a_left", material="gear_accent")
+        _subdivided_rounded_box(stroke_w, leg_len, thickness, bevel=0.004, nx=6, ny=16, nz=4, name="letter_a_left", material="gear_accent")
         .rotate_xyz(rz=-tilt_deg, degrees=True)
         .translate(-0.054, y_offset, 0.004)
     )
     right_leg = (
-        _subdivided_rounded_box(stroke_w, leg_len, thickness, bevel=0.004, nx=l_nx, ny=l_ny, nz=4, name="letter_a_right", material="gear_accent")
+        _subdivided_rounded_box(stroke_w, leg_len, thickness, bevel=0.004, nx=6, ny=16, nz=4, name="letter_a_right", material="gear_accent")
         .rotate_xyz(rz=+tilt_deg, degrees=True)
         .translate(+0.054, y_offset, 0.004)
     )
     apex = (
-        _subdivided_rounded_box(0.058, 0.030, thickness, bevel=0.004, nx=a_nx, ny=2, nz=4, name="letter_a_apex", material="gear_accent")
+        _subdivided_rounded_box(0.058, 0.030, thickness, bevel=0.004, nx=8, ny=4, nz=4, name="letter_a_apex", material="gear_accent")
         .translate(0.0, 0.082 + y_offset, 0.004)
     )
     crossbar = (
-        _subdivided_rounded_box(0.156, 0.032, thickness, bevel=0.004, nx=b_nx, ny=2, nz=4, name="letter_a_bar", material="gear_accent")
+        _subdivided_rounded_box(0.156, 0.032, thickness, bevel=0.004, nx=12, ny=4, nz=4, name="letter_a_bar", material="gear_accent")
         .translate(0.0, -0.024 + y_offset, 0.004)
     )
     raw_parts = [left_leg, right_leg, apex, crossbar]
@@ -433,7 +429,7 @@ def _build_fire_helmet(
     )
     scene.add("fire_helmet", dome)
 
-    if lod == "showcase":
+    if lod != "lod1":
         n_out = (len(dome.positions) - u_segs) // 2
         rim_mid = 0.5 * (dome.positions[:u_segs] + dome.positions[n_out : n_out + u_segs])
         rim_center = 0.88 * rim_mid + 0.12 * dome.positions[-u_segs:]
@@ -474,11 +470,10 @@ def _build_fire_helmet(
             (1.02, math.pi),
             (0.72, math.pi),
         ]
-        crest_pts = [_sample_dome_surface(phi, az) for phi, az in (crest_samples if lod == "showcase" else crest_samples[::2])]
-        crest_rads = [0.0115, 0.0135, 0.0145, 0.0150, 0.0145, 0.0135, 0.0115] if lod == "showcase" else [0.0115, 0.0145, 0.0145, 0.0115]
+        crest_pts = [_sample_dome_surface(phi, az) for phi, az in crest_samples]
         crest = curved_tube(
             crest_pts,
-            crest_rads,
+            [0.0115, 0.0135, 0.0145, 0.0150, 0.0145, 0.0135, 0.0115],
             samples_per_seg=4,
             radial_segs=10,
             cap_rings=2,
@@ -541,11 +536,6 @@ def _magnifying_glass_parts(prefix: str = "mag") -> List[MeshPart]:
     if lod == "lod1":
         parts.append(cylinder(0.018, 0.020, 0.22, radial_segs=8, bevel=0.0, axis="y", name=f"{prefix}_handle", material="gear_accent").translate(0.0, -0.02, 0.0))
         parts.append(torus_arc(lens_r + 0.004, 0.014, u_segs=12, v_segs=4, plane="xy", name=f"{prefix}_rim_outer", material="gear_gold_metal").translate(0.0, lens_cy, 0.0))
-        return parts
-    if lod == "lod0":
-        parts.append(cylinder(0.019, 0.020, 0.21, radial_segs=10, bevel=0.004, axis="y", name=f"{prefix}_handle", material="gear_accent").translate(0.0, -0.03, 0.0))
-        parts.append(torus_arc(lens_r + 0.004, 0.013, u_segs=14, v_segs=5, plane="xy", name=f"{prefix}_rim_outer", material="gear_gold_metal").scale(1.0, 1.0, 0.88).translate(0.0, lens_cy, 0.0))
-        parts.append(ellipsoid(lens_r - 0.004, lens_r - 0.004, 0.010, u_segs=12, v_segs=6, name=f"{prefix}_lens", material="glass_clear").translate(0.0, lens_cy, 0.0))
         return parts
 
     handle_profile = [
@@ -646,7 +636,7 @@ def _build_fire_belt_and_holster(
 
     # Ray-cast horizontal radial spokes at `belt_y` straight onto `thorax_core` for zero air gap!
     lod = get_lod()
-    n_belt = 28 if lod == "showcase" else (12 if lod == "lod0" else 6)
+    n_belt = 28 if lod == "showcase" else (20 if lod == "lod0" else 6)
     belt_pts: List[Tuple[float, float, float]] = []
     if thorax_core is not None:
         tri = thorax_core.positions.astype(np.float64)[thorax_core.indices.reshape(-1, 3)]

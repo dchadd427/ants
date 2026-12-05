@@ -277,7 +277,7 @@ def _build_mandibles(scene: SceneBuilder, head_center: Tuple[float, float, float
         scene.add_mirrored("mandibles", p.translate(-jaw_hinge[0], -jaw_hinge[1], -jaw_hinge[2]))
     scene.set_node_transform("mandibles", translation=jaw_hinge)
 
-    if lod == "showcase":
+    if lod != "lod1":
         mouth_cleft = (
             ellipsoid(0.032, 0.018, 0.022, u_segs=14, v_segs=8, name="mouth_cleft", material="gear_dark")
             .translate(0.0, hy - 0.132, hz + 0.126)
@@ -334,8 +334,8 @@ def _build_eyelid_shell(name: str, yaw_y: float, *, scale: float = 1.0, aspect: 
         r_yz,
         thickness=0.0028 * s,
         start_phi=0.04,
-        u_segs=28 if lod == "showcase" else 16,
-        v_segs=12 if lod == "showcase" else 8,
+        u_segs=28,
+        v_segs=12,
         name=name,
         material="chitin_team",
     )
@@ -408,7 +408,7 @@ def _build_eyes(
             .translate(ex, ey, eye_z)
         )
         eye_parts: List[MeshPart] = [sclera, pupil]
-        if lod == "showcase":
+        if lod != "lod1":
             socket_rim = (
                 torus_arc(0.0675 * s, 0.0032 * s, u_segs=26, v_segs=10, plane="xy", name=f"eye_socket_rim_{tag}", material="gear_dark")
                 .scale(0.97, 1.03 * a, 0.85)
@@ -416,6 +416,8 @@ def _build_eyes(
                 .rotate_xyz(rx=eye_rx, ry=yaw)
                 .translate(ex, ey, eye_z)
             )
+            eye_parts = [socket_rim, sclera, pupil]
+        if lod == "showcase":
             limbal = (
                 ellipsoid(0.0372 * ps * s, 0.0398 * ps * s * a_p, 0.0265 * ps * s, u_segs=22, v_segs=12, name=f"limbal_{tag}", material="eye_limbal")
                 .translate(-side * 0.0018 * s, 0.0010 * s + dy_p, 0.0392 * s + z_shift)
@@ -431,7 +433,7 @@ def _build_eyes(
                 .translate(ex, ey, eye_z)
             )
             eye_parts = [socket_rim, sclera, limbal, iris, pupil]
-        if lod == "showcase":
+        if lod != "lod1":
             gs = 0.72 + 0.28 * ps
             glint_main = (
                 ellipsoid(0.0052 * gs * s, 0.0056 * gs * s, 0.0020 * s, u_segs=12, v_segs=10, name=f"catchlight_main_{tag}", material="eye_catchlight")
@@ -474,7 +476,7 @@ def _build_eyes(
             )
             scene.add("eyes", brow_cap)
 
-        if include_brows and lod == "showcase":
+        if include_brows and lod != "lod1":
             lid_pts = [
                 (ex - side * 0.052 * s, ey + 0.072 * s * a, eye_z + 0.018 * s),
                 (ex, ey + 0.081 * s * a, eye_z + 0.020 * s),

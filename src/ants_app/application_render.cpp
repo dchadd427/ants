@@ -87,7 +87,9 @@ void Application::render_frame() {
             map_select_.render(*renderer_, assets_);
         }
     } else if (scorecard_.is_open()) {
-        if (use_ui_3d() && scorecard_vignette_.active()) {
+        if (scorecard_.mode_3d()) {
+            scorecard_.render(*renderer_, assets_);
+        } else if (use_ui_3d() && scorecard_vignette_.active()) {
             sim::SimulationEngine& view = view_sim();
             const auto& world = shown_world();
             renderer_->render_world(world, view.grid(), -1, {}, false, false, -1, -1, -1, tick_accumulator_);

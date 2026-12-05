@@ -153,11 +153,6 @@ def _build_grass_cluster(
     register_item_materials()
     sc = SceneBuilder(name=name)
     rng = np.random.default_rng(seed)
-    is_game = get_lod() == "item_game"
-    if is_game:
-        n_blades = max(32, min(60, int(round(n_blades * 0.36))))
-        width_scale = width_scale * 1.48
-    blade_segs = 2 if is_game else 4
 
     # Group blades into natural botanical root culms/rosettes so tufts read rich, clustered & organic!
     culms: List[Tuple[float, float, float]] = [(0.0, 0.0, 1.0)]
@@ -223,7 +218,7 @@ def _build_grass_cluster(
                 sway=sway,
                 shade_mult=shade_m,
                 hue_shift=hue,
-                segs=blade_segs,
+                segs=4,
             ),
         )
     return _finalize_item(sc, target_span=0.96)
@@ -243,11 +238,6 @@ def _build_grass_lobes(
     register_item_materials()
     sc = SceneBuilder(name=name)
     rng = np.random.default_rng(seed)
-    is_game = get_lod() == "item_game"
-    if is_game:
-        n_blades = max(44, min(64, int(round(n_blades * 0.24))))
-        width_scale = width_scale * 1.52
-    blade_segs = 2 if is_game else 4
 
     for k in range(n_blades):
         lx, lz, rx, rz, h_lobe = lobes[k % len(lobes)]
@@ -287,7 +277,7 @@ def _build_grass_lobes(
                 sway=sway,
                 shade_mult=sh_m,
                 hue_shift=hue,
-                segs=blade_segs,
+                segs=4,
             ),
         )
     return _finalize_item(sc, target_span=0.96)
@@ -295,27 +285,27 @@ def _build_grass_lobes(
 
 def build_grass1() -> SceneBuilder:
     """Lush upright wind-swept small backyard grass tuft matching 2.16x2.91 tile 1998 footprint (`1320:grass1`)."""
-    return _build_grass_cluster("item_grass1", n_blades=96, spread_x=0.42, spread_z=0.16, h_min=0.38, h_max=0.54, width_scale=1.18, lean_bias_x=-0.18, n_culms=4, flare_scale=0.85, seed=1320)
+    return _build_grass_cluster("item_grass1", n_blades=96, spread_x=0.42, spread_z=0.16, h_min=0.72, h_max=0.96, width_scale=1.18, lean_bias_x=-0.18, n_culms=4, flare_scale=0.85, seed=1320)
 
 
 def build_grass2() -> SceneBuilder:
     """Upright wind-swept small backyard grass tuft variant matching 2.16x2.91 tile 1998 footprint (`1321:grass2`)."""
-    return _build_grass_cluster("item_grass2", n_blades=96, spread_x=0.33, spread_z=0.16, h_min=0.38, h_max=0.54, width_scale=1.16, lean_bias_x=-0.20, n_culms=4, flare_scale=0.85, seed=1321)
+    return _build_grass_cluster("item_grass2", n_blades=96, spread_x=0.33, spread_z=0.16, h_min=0.72, h_max=0.98, width_scale=1.16, lean_bias_x=-0.20, n_culms=4, flare_scale=0.85, seed=1321)
 
 
 def build_grass3() -> SceneBuilder:
     """Full lush backyard meadow grass tuft matching 2.69x2.25 tile 1998 footprint (`1322:grass3`)."""
-    return _build_grass_cluster("item_grass3", n_blades=144, spread_x=0.44, spread_z=0.16, h_min=0.38, h_max=0.52, width_scale=1.18, lean_bias_x=0.0, n_culms=6, flare_scale=0.85, seed=1322)
+    return _build_grass_cluster("item_grass3", n_blades=144, spread_x=0.44, spread_z=0.16, h_min=0.42, h_max=0.58, width_scale=1.18, lean_bias_x=0.0, n_culms=6, flare_scale=0.85, seed=1322)
 
 
 def build_grass4() -> SceneBuilder:
     """Wide-splayed bold fanning grass tuft matching 2.62x2.44 tile 1998 footprint (`1323:grass4`)."""
-    return _build_grass_cluster("item_grass4", n_blades=76, spread_x=0.36, spread_z=0.15, h_min=0.42, h_max=0.56, width_scale=1.30, lean_bias_x=0.0, n_culms=4, flare_scale=1.22, seed=1323)
+    return _build_grass_cluster("item_grass4", n_blades=76, spread_x=0.36, spread_z=0.15, h_min=0.52, h_max=0.72, width_scale=1.30, lean_bias_x=0.0, n_culms=4, flare_scale=1.22, seed=1323)
 
 
 def build_grassbig1() -> SceneBuilder:
     """Dense broad rounded wild lawn thicket matching 4.91x4.38 tile 1998 footprint (`1325:grassbig1`)."""
-    return _build_grass_cluster("item_grassbig1", n_blades=240, spread_x=0.48, spread_z=0.28, h_min=0.24, h_max=0.34, width_scale=1.08, lean_bias_x=0.0, n_culms=9, flare_scale=0.78, seed=1325)
+    return _build_grass_cluster("item_grassbig1", n_blades=240, spread_x=0.48, spread_z=0.28, h_min=0.32, h_max=0.45, width_scale=1.08, lean_bias_x=0.0, n_culms=9, flare_scale=0.78, seed=1325)
 
 
 def _build_grass_strip(
@@ -336,11 +326,6 @@ def _build_grass_strip(
     register_item_materials()
     sc = SceneBuilder(name=name)
     rng = np.random.default_rng(seed)
-    is_game = get_lod() == "item_game"
-    if is_game:
-        n_blades = max(48, min(64, int(round(n_blades * 0.24))))
-        width_scale = width_scale * 1.52
-    blade_segs = 2 if is_game else 4
     rad_ang = math.radians(strip_angle_deg)
     ca, sa = math.cos(rad_ang), math.sin(rad_ang)
 
@@ -392,7 +377,7 @@ def _build_grass_strip(
                 sway=sway,
                 shade_mult=sh_m,
                 hue_shift=hue,
-                segs=blade_segs,
+                segs=4,
             ),
         )
     return _finalize_item(sc, target_span=0.96)
@@ -405,7 +390,7 @@ def build_grassmed1() -> SceneBuilder:
 
 def build_grassmed2() -> SceneBuilder:
     """Full 2x4-tile vertical meadow grass column matching 4.0-tile wall stride (`1326:grassmed2`)."""
-    return _build_grass_strip("item_grassmed2", n_blades=260, length=1.32, thickness=0.44, strip_angle_deg=90.0, h_min=0.26, h_max=0.36, width_scale=1.08, n_culms=11, seed=1326)
+    return _build_grass_strip("item_grassmed2", n_blades=260, length=1.32, thickness=0.44, strip_angle_deg=90.0, h_min=0.32, h_max=0.42, width_scale=1.08, n_culms=11, seed=1326)
 
 
 def build_grassmed3() -> SceneBuilder:
@@ -418,8 +403,8 @@ def build_grassmed3() -> SceneBuilder:
             (+0.32, -0.22, 0.24, 0.20, 1.00),
         ],
         n_blades=246,
-        h_min=0.28,
-        h_max=0.38,
+        h_min=0.34,
+        h_max=0.46,
         width_scale=1.08,
         seed=1327,
     )
@@ -436,8 +421,8 @@ def build_grassbig2() -> SceneBuilder:
             (+0.42, +0.24, 0.22, 0.18, 0.92),
         ],
         n_blades=272,
-        h_min=0.24,
-        h_max=0.34,
+        h_min=0.30,
+        h_max=0.42,
         width_scale=1.02,
         seed=1328,
     )
@@ -453,8 +438,8 @@ def build_grassmed4() -> SceneBuilder:
             (+0.34, +0.24, 0.24, 0.20, 0.96),
         ],
         n_blades=246,
-        h_min=0.28,
-        h_max=0.38,
+        h_min=0.34,
+        h_max=0.46,
         width_scale=1.08,
         seed=1329,
     )
@@ -480,8 +465,7 @@ def _heart_leaflet(name: str, *, scale: float = 1.0) -> MeshPart:
         p[:, 1] += 0.020 * scale * np.abs(p[:, 0]) / max(1e-4, 0.12 * scale) - 0.018 * scale * (u ** 2.0)
         return p
 
-    is_game = get_lod() == "item_game"
-    leaf = ellipsoid(0.124, 0.008, 0.14, u_segs=14 if is_game else 30, v_segs=7 if is_game else 14, name=name, material="item_leaf_rich").deform(_heart)
+    leaf = ellipsoid(0.124, 0.008, 0.14, u_segs=30, v_segs=14, name=name, material="item_leaf_rich").deform(_heart)
 
     def _clover_chevron(pos: np.ndarray, _nrm: np.ndarray) -> np.ndarray:
         r = np.hypot(pos[:, 0] * 1.05, pos[:, 2] - 0.03 * scale)
@@ -554,9 +538,9 @@ def build_clover2() -> SceneBuilder:
         "clover",
         _build_single_clover_parts(
             "clover2",
-            stem_pts=[(0.00, 0.00, +0.34), (0.00, 0.08, +0.22), (0.00, 0.16, +0.11), (0.00, 0.24, 0.00)],
+            stem_pts=[(0.00, 0.00, +0.20), (0.00, 0.11, +0.13), (0.00, 0.22, +0.06), (0.00, 0.34, 0.00)],
             leaf_angles_deg=(0.0, 90.0, 180.0, 270.0),
-            leaf_scale=1.02,
+            leaf_scale=1.10,
         ),
     )
     return _finalize_item(sc, target_span=0.90)
@@ -601,10 +585,10 @@ def build_clovers() -> SceneBuilder:
     register_item_materials()
     sc = SceneBuilder(name="item_clovers")
     bouquet = (
-        ("c0", [(-0.02, 0.00, 0.02), (-0.13, 0.12, 0.04), (-0.25, 0.22, 0.06), (-0.33, 0.29, 0.06)], (-145.0, +118.0, -24.0), 0.24, +0.34, 0.78),
-        ("c1", [(0.00, 0.00, 0.00), (-0.06, 0.18, -0.01), (-0.12, 0.34, -0.02), (-0.16, 0.43, -0.02)], (-132.0, +124.0, +12.0), 0.20, +0.18, 0.94),
-        ("c2", [(0.02, 0.00, 0.00), (+0.03, 0.22, -0.02), (+0.04, 0.42, -0.03), (+0.04, 0.56, -0.03)], (+176.0, +62.0, -64.0), 0.16, -0.04, 0.96),
-        ("c3", [(0.03, 0.00, 0.02), (+0.13, 0.15, 0.03), (+0.23, 0.28, 0.05), (+0.30, 0.37, 0.06)], (+152.0, +48.0, -76.0), 0.22, -0.30, 0.92),
+        ("c0", [(-0.04, 0.00, 0.02), (-0.18, 0.11, 0.03), (-0.33, 0.20, 0.05), (-0.44, 0.26, 0.05)], (-145.0, +118.0, -24.0), 0.22, +0.32, 0.90),
+        ("c1", [(-0.01, 0.00, 0.00), (-0.08, 0.16, -0.01), (-0.16, 0.30, -0.02), (-0.21, 0.38, -0.02)], (-132.0, +124.0, +12.0), 0.18, +0.16, 1.02),
+        ("c2", [(+0.02, 0.00, 0.00), (+0.04, 0.19, -0.02), (+0.07, 0.36, -0.03), (+0.08, 0.47, -0.03)], (+176.0, +62.0, -64.0), 0.14, -0.04, 1.04),
+        ("c3", [(+0.04, 0.00, 0.02), (+0.17, 0.13, 0.03), (+0.31, 0.24, 0.04), (+0.41, 0.32, 0.05)], (+152.0, +48.0, -76.0), 0.20, -0.28, 1.00),
     )
     for tag, pts, angs, rx, rz, ls in bouquet:
         sc.add("clovers", _build_single_clover_parts(tag, stem_pts=pts, leaf_angles_deg=angs, tilt_rx=rx, tilt_rz=rz, leaf_scale=ls))
@@ -644,8 +628,7 @@ def _sculpt_daisy_petal(
         p[:, 1] -= 0.0055 * np.exp(-((p[:, 0] - side_curve * (u ** 1.75)) / max(0.009, half_width * 0.52)) ** 2) * np.sin(u * math.pi)
         return p
 
-    is_game = get_lod() == "item_game"
-    petal = ellipsoid(half_width, thickness, 0.5 * length, u_segs=10 if is_game else 26, v_segs=6 if is_game else 14, name=name, material="item_petal_white").deform(_strap_shape)
+    petal = ellipsoid(half_width, thickness, 0.5 * length, u_segs=26, v_segs=14, name=name, material="item_petal_white").deform(_strap_shape)
     # Assign clean longitudinal petal UVs (`u` across width, `v` from base=0 to tip=1) so daisy veins align down every ray!
     p_loc = petal.positions.astype(np.float64)
     u_tex = np.clip(0.5 + p_loc[:, 0] / max(1e-5, 2.0 * half_width * 1.15), 0.0, 1.0)
@@ -682,8 +665,8 @@ def _build_swept_leaf_sheet(
 ) -> MeshPart:
     """Build a watertight, outward-wound closed 3D botanical leaf sheet swept along a curved spine."""
     if get_lod() == "item_game":
-        n_u = min(n_u, 7)
-        n_half = min(n_half, 3)
+        n_u = min(n_u, 40)
+        n_half = min(n_half, 8)
     ring_n = 2 * n_half
     alphas = np.linspace(0.0, 2.0 * math.pi, ring_n, endpoint=False)
     cos_a = np.cos(alphas)  # +1 right margin, 0 center, -1 left margin
@@ -920,14 +903,13 @@ def _build_groucho_daisy(name: str, *, animated: bool) -> SceneBuilder:
     lo_seg_h = 0.050  # 5 * 0.050 = 0.250 lower stem below leaves (`593`/`596`/`599`)
     up_seg_h = 0.088  # 5 * 0.088 = 0.440 upper stem above leaves (`591`/`595`/`598`)
 
-    is_game = get_lod() == "item_game"
     def _stem_link(mesh_name: str, seg_h: float, r0: float, r1: float) -> MeshPart:
         return curved_tube(
             [(0.0, -0.008, 0.0), (0.0, 0.5 * seg_h, 0.0), (0.0, seg_h + 0.008, 0.0)],
             [r0, 0.5 * (r0 + r1), r1],
-            samples_per_seg=1 if is_game else 2,
-            radial_segs=6 if is_game else 12,
-            cap_rings=1 if is_game else 3,
+            samples_per_seg=2,
+            radial_segs=12,
+            cap_rings=3,
             name=mesh_name,
             material="item_stem_green",
         )
@@ -997,27 +979,25 @@ def _build_groucho_daisy(name: str, *, animated: bool) -> SceneBuilder:
     for side, tag in ((+1.0, "r"), (-1.0, "l")):
         frame = superellipsoid(0.062, 0.016, 0.048, e1=0.45, e2=0.55, u_segs=20, v_segs=10, name=f"groucho_frame_{tag}", material="gear_dark").rotate_xyz(ry=-side * 0.14).translate(side * 0.066, 0.048, -0.034)
         lens = superellipsoid(0.053, 0.015, 0.040, e1=0.50, e2=0.55, u_segs=18, v_segs=8, name=f"groucho_lens_{tag}", material="eye_pupil").rotate_xyz(ry=-side * 0.14).translate(side * 0.066, 0.056, -0.034)
-        head_parts.extend([frame, lens])
-        if not is_game:
-            glint = ellipsoid(0.020, 0.005, 0.009, u_segs=10, v_segs=6, name=f"groucho_glint_{tag}", material="eye_catchlight").rotate_xyz(ry=0.48).translate(side * 0.052, 0.070, -0.044)
-            # Sleek temple arm runs from outer frame hinge BACKWARD (`-Y`) cleanly through the open gap at `+-112.5 deg` between the petals & hooks behind calyx!
-            temple = curved_tube(
-                [
-                    (side * 0.118, +0.046, -0.050),
-                    (side * 0.140, +0.020, -0.058),
-                    (side * 0.142, -0.016, -0.059),
-                    (side * 0.120, -0.048, -0.050),
-                    (side * 0.088, -0.060, -0.038),
-                ],
-                [0.0085, 0.0080, 0.0075, 0.0070, 0.0055],
-                samples_per_seg=4,
-                radial_segs=10,
-                cap_rings=2,
-                name=f"groucho_arm_{tag}",
-                material="gear_dark",
-            )
-            head_parts.extend([glint, temple])
-    bridge = rounded_box(0.050, 0.018, 0.020, bevel=0.0 if is_game else 0.005, segs=1 if is_game else 2, name="groucho_bridge", material="gear_dark").translate(0.0, 0.056, -0.042)
+        glint = ellipsoid(0.020, 0.005, 0.009, u_segs=10, v_segs=6, name=f"groucho_glint_{tag}", material="eye_catchlight").rotate_xyz(ry=0.48).translate(side * 0.052, 0.070, -0.044)
+        # Sleek temple arm runs from outer frame hinge BACKWARD (`-Y`) cleanly through the open gap at `+-112.5 deg` between the petals & hooks behind calyx!
+        temple = curved_tube(
+            [
+                (side * 0.118, +0.046, -0.050),
+                (side * 0.140, +0.020, -0.058),
+                (side * 0.142, -0.016, -0.059),
+                (side * 0.120, -0.048, -0.050),
+                (side * 0.088, -0.060, -0.038),
+            ],
+            [0.0085, 0.0080, 0.0075, 0.0070, 0.0055],
+            samples_per_seg=4,
+            radial_segs=10,
+            cap_rings=2,
+            name=f"groucho_arm_{tag}",
+            material="gear_dark",
+        )
+        head_parts.extend([frame, lens, glint, temple])
+    bridge = rounded_box(0.050, 0.018, 0.020, bevel=0.005, segs=2, name="groucho_bridge", material="gear_dark").translate(0.0, 0.056, -0.042)
     head_parts.append(bridge)
 
     # Sculpted bulbous peach-pink Groucho nose with flared nostrils (`strip_groucho.png`)!
@@ -1027,27 +1007,24 @@ def _build_groucho_daisy(name: str, *, animated: bool) -> SceneBuilder:
         .translate(0.0, 0.072, +0.016)
     )
     head_parts.append(nose)
-    if not is_game:
-        for side, tag in ((+1.0, "r"), (-1.0, "l")):
-            nostril = ellipsoid(0.020, 0.016, 0.018, u_segs=12, v_segs=8, name=f"groucho_nostril_{tag}", material="item_groucho_nose").translate(side * 0.028, 0.054, +0.040)
-            head_parts.append(nostril)
+    for side, tag in ((+1.0, "r"), (-1.0, "l")):
+        nostril = ellipsoid(0.020, 0.016, 0.018, u_segs=12, v_segs=8, name=f"groucho_nostril_{tag}", material="item_groucho_nose").translate(side * 0.028, 0.054, +0.040)
+        head_parts.append(nostril)
     sc.add("dflower_head", head_parts)
 
     # Full, bushy, cheerful broom-style black Groucho mustache clearly visible below the nose (level-to-upward corners, never sad!)
     sc.set_node_parent("dflower_stache", "dflower_head")
     sc.set_node_transform("dflower_stache", translation=(0.0, 0.050, +0.056))
     stache_parts: List[MeshPart] = []
-    stache_ks = range(-2, 3) if is_game else range(-4, 5)
-    stache_div = 2.0 if is_game else 4.0
-    for k in stache_ks:
-        u = k / stache_div
+    for k in range(-4, 5):
+        u = k / 4.0
         tx = u * 0.078
         # Gentle flat-to-lifted outer corners (`-Z` = up) with full bristly Groucho broom depth cleanly below the nose!
         tz = 0.004 - 0.008 * (u * u)
         ty = 0.004 - 0.010 * (u * u)
         bristle_len = 0.044 - 0.005 * (u * u)
         tuft = (
-            ellipsoid(0.026 if is_game else 0.016, 0.015, bristle_len, u_segs=10, v_segs=8, name=f"groucho_stache_{k + 4}", material="item_dark_stitch")
+            ellipsoid(0.016, 0.014, bristle_len, u_segs=10, v_segs=8, name=f"groucho_stache_{k + 4}", material="item_dark_stitch")
             .rotate_xyz(rx=0.14, ry=u * 0.28)
             .translate(tx, ty, tz + 0.024)
         )

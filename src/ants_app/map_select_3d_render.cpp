@@ -141,6 +141,54 @@ void draw_team_dot(IRenderer& renderer, int32_t cx, int32_t cy, uint8_t team, bo
     if (!dimmed) renderer.fill_rect(cx - 1, cy - 2, (t == 3u) ? 1 : 2, 1, ColorRGBA{255, 255, 255, 160});
 }
 
+void draw_color_picker_dot(IRenderer& renderer, const LayoutRect& r, uint8_t color_idx,
+                           bool is_current, bool hovered, bool pressed, bool enabled) {
+    const size_t t = static_cast<size_t>(color_idx & 3u);
+    const int32_t cx = r.x + r.w / 2;
+    const int32_t cy = r.y + r.h / 2;
+
+    if (!enabled && !is_current) {
+        renderer.fill_rect(cx - 3, cy - 4, 6, 8, ColorRGBA{6, 9, 13, 180});
+        renderer.fill_rect(cx - 4, cy - 3, 8, 6, ColorRGBA{6, 9, 13, 180});
+        renderer.fill_rect(cx - 2, cy - 3, 4, 6, ColorRGBA{68, 76, 86, 130});
+        renderer.fill_rect(cx - 3, cy - 2, 6, 4, ColorRGBA{68, 76, 86, 130});
+        renderer.fill_rect(cx - 2, cy - 2, 4, 4, ColorRGBA{36, 42, 50, 140});
+        return;
+    }
+
+    if (is_current) {
+        renderer.fill_rect(cx - 7, cy - 8, 14, 16, with_alpha(kGold, 120));
+        renderer.fill_rect(cx - 8, cy - 7, 16, 14, with_alpha(kGold, 120));
+        renderer.fill_rect(cx - 6, cy - 7, 12, 14, ColorRGBA{255, 250, 232, 255});
+        renderer.fill_rect(cx - 7, cy - 6, 14, 12, ColorRGBA{255, 250, 232, 255});
+        renderer.fill_rect(cx - 5, cy - 6, 10, 12, ColorRGBA{7, 11, 16, 245});
+        renderer.fill_rect(cx - 6, cy - 5, 12, 10, ColorRGBA{7, 11, 16, 245});
+    } else if (hovered || pressed) {
+        const ColorRGBA ring = pressed ? kGold : ColorRGBA{255, 242, 194, 248};
+        renderer.fill_rect(cx - 6, cy - 7, 12, 14, ring);
+        renderer.fill_rect(cx - 7, cy - 6, 14, 12, ring);
+        renderer.fill_rect(cx - 5, cy - 6, 10, 12, ColorRGBA{7, 11, 16, 245});
+        renderer.fill_rect(cx - 6, cy - 5, 12, 10, ColorRGBA{7, 11, 16, 245});
+    } else {
+        renderer.fill_rect(cx - 5, cy - 6, 10, 12, ColorRGBA{4, 7, 10, 225});
+        renderer.fill_rect(cx - 6, cy - 5, 12, 10, ColorRGBA{4, 7, 10, 225});
+    }
+
+    const ColorRGBA rim = (is_current || hovered || pressed) ? kTeamAccent[t] : with_alpha(kTeamAccent[t], 220);
+    const ColorRGBA core = (is_current || hovered || pressed) ? kTeamCore[t] : with_alpha(kTeamCore[t], 225);
+    renderer.fill_rect(cx - 4, cy - 5, 8, 10, rim);
+    renderer.fill_rect(cx - 5, cy - 4, 10, 8, rim);
+    renderer.fill_rect(cx - 3, cy - 4, 6, 8, core);
+    renderer.fill_rect(cx - 4, cy - 3, 8, 6, core);
+    renderer.fill_rect(cx - 2, cy - 3, (t == 3u) ? 1 : 2, 1, ColorRGBA{255, 255, 255, (is_current || hovered) ? uint8_t{205} : uint8_t{135}});
+    if (is_current || hovered) {
+        renderer.fill_rect(cx - 3, cy - 2, 1, 1, ColorRGBA{255, 255, 255, 160});
+    }
+    if (is_current) {
+        renderer.fill_rect(cx - 1, cy - 1, 2, 2, ColorRGBA{255, 255, 255, 238});
+    }
+}
+
 void draw_emerald_start_btn(IRenderer& renderer, const LayoutRect& r, const std::string& label,
                             float glow, bool pressed, bool enabled, float pulse) {
     if (r.w <= 2 || r.h <= 2) return;
@@ -407,59 +455,120 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
     // 6. Right Column: Match Settings Card (PLAYERS & BOTS + RULES + START MATCH)
     draw_glass_card(renderer, lay.right_card);
     renderer.draw_text("PLAYERS & BOTS", lay.right_card.x + 12, lay.right_card.y + 10, kGold, FontSize::Px12);
+    if (!locked_ && !is_guest()) {
+        const std::string hint = "Pick color";
+        const int32_t hw = renderer.get_text_width(hint, FontSize::Px10);
+        renderer.draw_text(hint, lay.right_card.right() - 16 - hw, lay.right_card.y + 11, kTextMuted, FontSize::Px10);
+    }
     renderer.fill_rect(lay.right_card.x + 12, lay.right_card.y + 25, lay.right_card.w - 24, 1, kDivider);
 
+    const int32_t swap_target_seat =
+        (hovered_.kind == HitKind::SeatColorDot &&
+         can_move_seat(static_cast<uint8_t>(hovered_.row_index), static_cast<uint8_t>(hovered_.sub_index)))
+            ? hovered_.sub_index : -1;
+
     for (size_t s = 0; s < 4; ++s) {
+        const uint8_t seat = static_cast<uint8_t>(s);
         const LayoutRect& rr = lay.seat_rows[s];
         const LayoutRect& pr = lay.seat_pills[s];
-        const HitKind sk = static_cast<HitKind>(static_cast<uint8_t>(HitKind::SeatRow0) + static_cast<uint8_t>(s));
-        const bool row_hov = (hovered_.kind == sk);
-        const bool is_local = (!room_.networked && s == local_seat_) || (room_.networked && s == room_.my_seat);
-        const bool occupied_human = room_.networked && room_.seats[s].occupied;
-        const bool seat_active = is_local || occupied_human || (seat_choices_[s] != SeatChoice::Empty);
+        const HitKind sk = static_cast<HitKind>(static_cast<uint8_t>(HitKind::SeatRow0) + seat);
+        const bool picker = shows_color_picker(seat);
+        const bool is_local = (!room_.networked && seat == local_seat_) || (room_.networked && seat == room_.my_seat);
+        const bool fixed_bot = is_fixed_bot_seat(seat);
+        const bool occupied_human = is_occupied_human(seat);
+        const bool bot_cycleable = !locked_ && !is_guest() && !picker && !fixed_bot && !occupied_human;
+        const bool row_hov = (bot_cycleable && hovered_.kind == sk) ||
+                             (picker && hovered_.kind == HitKind::SeatColorDot && hovered_.row_index == static_cast<int32_t>(s));
+        const bool is_swap_target = (swap_target_seat == static_cast<int32_t>(s));
+        const bool seat_active = is_local || occupied_human || fixed_bot || (seat_choices_[s] != SeatChoice::Empty);
 
-        renderer.fill_rect(rr.x, rr.y, rr.w, rr.h,
-                           row_hov ? ColorRGBA{26, 36, 46, 200} : ColorRGBA{12, 18, 24, 186});
-        renderer.draw_rect(rr.x, rr.y, rr.w, rr.h,
-                           is_local ? with_alpha(kTeamAccent[s], 165) : ColorRGBA{140, 158, 178, 44});
-        draw_team_dot(renderer, rr.x + 13, rr.y + rr.h / 2, static_cast<uint8_t>(s), !seat_active);
+        ColorRGBA row_bg = row_hov ? ColorRGBA{26, 36, 46, 200} : ColorRGBA{12, 18, 24, 186};
+        if (is_swap_target) row_bg = lerp_color(row_bg, kTeamCore[s], 0.22f);
+        ColorRGBA row_bd = is_local ? with_alpha(kTeamAccent[s], 165) : ColorRGBA{140, 158, 178, 44};
+        if (is_swap_target) row_bd = with_alpha(kTeamAccent[s], 225);
+
+        renderer.fill_rect(rr.x, rr.y, rr.w, rr.h, row_bg);
+        renderer.draw_rect(rr.x, rr.y, rr.w, rr.h, row_bd);
+        draw_team_dot(renderer, rr.x + 13, rr.y + rr.h / 2, seat, !seat_active);
 
         std::string seat_name = kSeatColorNames[s];
-        if (occupied_human && !room_.seats[s].name.empty()) seat_name = room_.seats[s].name;
+        if (room_.networked && room_.seats[s].occupied && !room_.seats[s].name.empty()) seat_name = room_.seats[s].name;
         else if (is_local && !player_name_.empty()) seat_name = player_name_;
 
-        const int32_t s_max_w = std::max(28, pr.x - (rr.x + 28));
         const int32_t s_ty = rr.y + (rr.h - font_cell_height(FontSize::Px12)) / 2;
-        renderer.draw_text_squeezed(seat_name, rr.x + 24, s_ty,
-                                    seat_active ? kTextPrimary : kTextMuted, FontSize::Px12, s_max_w);
 
-        std::string pill_txt;
-        ColorRGBA pill_col = kTextMuted;
-        ColorRGBA pill_bg = ColorRGBA{16, 22, 30, 210};
-        ColorRGBA pill_bd = ColorRGBA{130, 148, 168, 56};
-        if (is_local) {
-            pill_txt = "You";
-            pill_col = kEmeraldRim;
-            pill_bg = ColorRGBA{20, 62, 42, 210};
-            pill_bd = with_alpha(kEmeraldRim, 160);
-        } else if (occupied_human) {
-            pill_txt = "Player";
-            pill_col = kGold;
-            pill_bg = ColorRGBA{46, 38, 20, 210};
-            pill_bd = with_alpha(kGold, 150);
-        } else {
-            pill_txt = seat_role_label(seat_choices_[s]);
-            pill_col = seat_role_color(seat_choices_[s]);
-            if (seat_choices_[s] != SeatChoice::Empty) {
-                pill_bg = ColorRGBA{22, 34, 44, 224};
-                pill_bd = with_alpha(pill_col, 145);
+        if (picker) {
+            const LayoutRect& tray = lay.seat_color_trays[s];
+            int32_t name_right = tray.x - 4;
+            if (is_local && (tray.x - (rr.x + 24) >= 88)) {
+                const LayoutRect tag{tray.x - 34, rr.y + 5, 30, rr.h - 10};
+                renderer.fill_rect(tag.x, tag.y, tag.w, tag.h, ColorRGBA{20, 62, 42, 215});
+                renderer.draw_rect(tag.x, tag.y, tag.w, tag.h, with_alpha(kEmeraldRim, 165));
+                const int32_t yw = std::min(tag.w - 4, renderer.get_text_width("You", FontSize::Px10));
+                renderer.draw_text_squeezed("You", tag.x + (tag.w - yw) / 2,
+                                            tag.y + (tag.h - font_cell_height(FontSize::Px10)) / 2,
+                                            kEmeraldRim, FontSize::Px10, tag.w - 4);
+                name_right = tag.x - 4;
             }
+            const int32_t s_max_w = std::max(28, name_right - (rr.x + 24));
+            renderer.draw_text_squeezed(seat_name, rr.x + 24, s_ty, kTextPrimary, FontSize::Px12, s_max_w);
+
+            const bool tray_hov = (hovered_.kind == HitKind::SeatColorDot && hovered_.row_index == static_cast<int32_t>(s));
+            renderer.fill_rect(tray.x, tray.y, tray.w, tray.h, ColorRGBA{8, 13, 19, 224});
+            renderer.draw_rect(tray.x, tray.y, tray.w, tray.h,
+                               tray_hov ? with_alpha(kGold, 165) : ColorRGBA{140, 160, 182, 72});
+            for (size_t c = 0; c < 4; ++c) {
+                const uint8_t target = static_cast<uint8_t>(c);
+                const bool is_cur = (target == seat);
+                const bool dot_enabled = is_cur || can_move_seat(seat, target);
+                const bool dot_hov = !is_cur && dot_enabled &&
+                                     hovered_.kind == HitKind::SeatColorDot &&
+                                     hovered_.row_index == static_cast<int32_t>(s) &&
+                                     hovered_.sub_index == static_cast<int32_t>(c);
+                const bool dot_prs = !is_cur && dot_enabled &&
+                                     pressed_.kind == HitKind::SeatColorDot &&
+                                     pressed_.row_index == static_cast<int32_t>(s) &&
+                                     pressed_.sub_index == static_cast<int32_t>(c);
+                draw_color_picker_dot(renderer, lay.seat_color_dots[s][c], target, is_cur, dot_hov, dot_prs, dot_enabled);
+            }
+        } else {
+            const int32_t s_max_w = std::max(28, pr.x - (rr.x + 28));
+            renderer.draw_text_squeezed(seat_name, rr.x + 24, s_ty,
+                                        seat_active ? kTextPrimary : kTextMuted, FontSize::Px12, s_max_w);
+
+            std::string pill_txt;
+            ColorRGBA pill_col = kTextMuted;
+            ColorRGBA pill_bg = ColorRGBA{16, 22, 30, 210};
+            ColorRGBA pill_bd = ColorRGBA{130, 148, 168, 56};
+            if (is_local) {
+                pill_txt = "You";
+                pill_col = kEmeraldRim;
+                pill_bg = ColorRGBA{20, 62, 42, 210};
+                pill_bd = with_alpha(kEmeraldRim, 160);
+            } else if (fixed_bot) {
+                pill_txt = "Bot";
+                pill_col = kGold;
+                pill_bg = ColorRGBA{22, 34, 44, 224};
+                pill_bd = with_alpha(kGold, 145);
+            } else if (occupied_human) {
+                pill_txt = (effective_slot_state(seat) == net::SlotState::Host) ? "Host" : "Player";
+                pill_col = kGold;
+                pill_bg = ColorRGBA{46, 38, 20, 210};
+                pill_bd = with_alpha(kGold, 150);
+            } else {
+                pill_txt = seat_role_label(seat_choices_[s]);
+                pill_col = seat_role_color(seat_choices_[s]);
+                if (seat_choices_[s] != SeatChoice::Empty) {
+                    pill_bg = ColorRGBA{22, 34, 44, 224};
+                    pill_bd = with_alpha(pill_col, 145);
+                }
+            }
+            renderer.fill_rect(pr.x, pr.y, pr.w, pr.h, pill_bg);
+            renderer.draw_rect(pr.x, pr.y, pr.w, pr.h, (bot_cycleable && row_hov) ? with_alpha(kGold, 175) : pill_bd);
+            const int32_t ptw = std::min(pr.w - 8, renderer.get_text_width(pill_txt, FontSize::Px10));
+            renderer.draw_text_squeezed(pill_txt, pr.x + (pr.w - ptw) / 2, pr.y + (pr.h - font_cell_height(FontSize::Px10)) / 2,
+                                        pill_col, FontSize::Px10, pr.w - 8);
         }
-        renderer.fill_rect(pr.x, pr.y, pr.w, pr.h, pill_bg);
-        renderer.draw_rect(pr.x, pr.y, pr.w, pr.h, row_hov ? with_alpha(kGold, 175) : pill_bd);
-        const int32_t ptw = std::min(pr.w - 8, renderer.get_text_width(pill_txt, FontSize::Px10));
-        renderer.draw_text_squeezed(pill_txt, pr.x + (pr.w - ptw) / 2, pr.y + (pr.h - font_cell_height(FontSize::Px10)) / 2,
-                                    pill_col, FontSize::Px10, pr.w - 8);
     }
 
     // RULES section (Mode, Time Limit, Fog of War -- STRICTLY NO 2D Classic toggle!)
