@@ -289,7 +289,7 @@ bool VfxRenderer3D::build_quad_meshes() {
         const gl::GLsizei s = static_cast<gl::GLsizei>(stride);
         for (gl::GLuint loc = 1u; loc <= 4u; ++loc) {
             gl::enable_vertex_attrib_array(loc);
-            gl::vertex_attrib_pointer(loc, 4, gl::kFloat, gl::kFalse, s, reinterpret_cast<const void*>((loc - 1u) * 16u));
+            gl::vertex_attrib_pointer(loc, 4, gl::kFloat, gl::kFalse, s, reinterpret_cast<const void*>(static_cast<uintptr_t>((loc - 1u) * 16u)));
             gl::vertex_attrib_divisor(loc, 1);
         }
         gl::bind_vertex_array(0u);

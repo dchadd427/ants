@@ -264,7 +264,7 @@ float vnoise3(vec3 p) {
     return mix(mix(n00, n10, f.y), mix(n01, n11, f.y), f.z);
 }
 float fbm3(vec3 p) { return vnoise3(p) * 0.65 + vnoise3(p * 2.13 + vec3(13.7, 7.1, 4.3)) * 0.35; }
-
+)GLSL" R"GLSL(
 void main() {
     if (v_allowUnderwater < 0.5 && v_worldPos.y < -0.035) discard;
 

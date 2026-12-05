@@ -350,7 +350,7 @@ vec3 applyFlyoverHaze(vec3 col, vec3 wp) {
     float haze = clamp(max(distHaze * 0.86, edgeHaze), 0.0, 1.0) * u_flyoverFog.a;
     return mix(col, u_flyoverFog.rgb, haze);
 }
-
+)GLSL" R"GLSL(
 void main() {
     vec2 p = v_worldPos.xz;
     if (p.x < 0.0 || p.y < 0.0 || p.x >= u_mapSize.x || p.y >= u_mapSize.y) discard;
@@ -544,7 +544,7 @@ void main() {
             stoneHeight = gCoarse.y * aaPeb * 0.22 + gFine.y * aaFine * 0.10;
             stoneMask = clamp(gCoarse.x * aaPeb * 0.78 + gFine.x * aaFine * 0.36, 0.0, 1.0);
         }
-        if (wG > 0.005) {
+)GLSL" R"GLSL(        if (wG > 0.005) {
             float mottle = macro * 0.55 + med * 0.45;
             float mulch = smoothstep(0.76, 0.91, fine) * aaFine;
             float edgeDist = min(min(p.x, u_mapSize.x - p.x), min(p.y, u_mapSize.y - p.y));
