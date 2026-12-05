@@ -2,14 +2,17 @@
 
 Companion module for `tools.ant_models.build_ants_logo`:
   - Pure 3D cookie-cutter ant stencil carved straight through the solid chunky `'n'` block:
-    1. Single-loop watertight `BOOLEAN DIFFERENCE` (`EXACT`) punches the full ant body
-       silhouette (curved clubbed antennae, heart-shield head, cheerful waving arms,
-       pinched insect waist, bent insect knees opening through the bottom arch) with
-       `RawCarvedDirtWall` dark muddy 3D inner walls.
+    1. Single-loop watertight `BOOLEAN DIFFERENCE` (`EXACT`) punches the full 6-legged ant
+       body silhouette (curved clubbed antennae, broad heart-shield head, 3 pairs of
+       articulated bent insect legs — raised front forelegs, angled middle legs, and
+       downward-stepping hind legs — slim pinched petiole waist, and plump oval lower
+       abdomen opening cleanly into the `'n'` baseline arch) with `RawCarvedDirtWall`
+       dark muddy 3D inner walls.
     2. Flush-aligned, voxel-distressed dirty-letter stencil eye rings (with punched-through
-       `alpha == 0` pupil holes!) and a cheeky smiling grin island share the exact same
-       world-space weathered cobalt/mud `'n'` shader and dark packed-mud extruded walls,
-       so the ant's body, eyes, and face read unmistakably as a stamped 3D cookie cutout!
+       `alpha == 0` pupil holes!) and twin curved floating caliper mandible pincer islands
+       (framing a sharp V-bite gap beneath the eyes) share the exact same world-space
+       weathered cobalt/mud `'n'` shader and dark packed-mud extruded walls, so the ant's
+       eyes, mandibles, body, and 6 bent legs read unmistakably as a stamped 3D cookie cutout!
   - Sculpted faceted 3D soil clods, dry clay crumbs, and chipped paint flecks.
 """
 from __future__ import annotations
@@ -49,105 +52,104 @@ def _ellipse_loop(
     return pts
 
 
-def _smile_crescent_loop() -> List[PointSpec]:
-    """Chunky playful upward-curving cheeky ant grin island inside the lower head cutout."""
-    return [
-        (-0.145, 0.612, "AUTO"),
-        (-0.075, 0.580, "AUTO"),
-        (0.000, 0.570, "AUTO"),
-        (0.075, 0.580, "AUTO"),
-        (0.145, 0.614, "AUTO"),
-        (0.156, 0.582, "AUTO"),
-        (0.092, 0.530, "AUTO"),
-        (0.000, 0.514, "AUTO"),
-        (-0.092, 0.530, "AUTO"),
-        (-0.156, 0.580, "AUTO"),
-    ]
+def _make_symmetric_body(
+    right_side_bottom_to_top: Sequence[PointSpec],
+    crown_mid: PointSpec,
+) -> List[PointSpec]:
+    """Build a single clean CCW closed symmetric loop from right-half points + center crown."""
+    right = list(right_side_bottom_to_top)
+    left = [(-x, z, h) for (x, z, h) in reversed(right)]
+    return right + [crown_mid] + left
 
 
 def cookie_cutter_ant_loops() -> Dict[str, List[List[PointSpec]]]:
     """Return bespoke cookie-cutter ant stencil loops in `'n'`-local (x, z) space.
 
     `'n'` spans X in [-0.70, +0.70], Z in [0.00, 1.29].
+    All cutout limb & mandible channels are >= 0.072 wide to remain clearly open
+    (`alpha == 0`) through the full 3D extruded thickness with rich muddy inner walls,
+    and all solid `'n'` dividers stay chunky (>= 0.056) under voxel distressing.
     """
-    # Single clean closed CCW outer loop for the ant body cookie-cutter punch!
-    ant_body_outer: List[PointSpec] = [
-        # Bottom-right exit & bent insect right leg/knee
-        (0.28, -0.20, "VECTOR"),
-        (0.28, 0.03, "AUTO"),
-        (0.22, 0.11, "AUTO"),
-        (0.30, 0.22, "AUTO"),   # distinct outward-bent ant knee
-        (0.22, 0.31, "AUTO"),   # rounded hip
-        # Pinched slim ant thorax/waist (right)
-        (0.105, 0.37, "AUTO"),
-        (0.115, 0.44, "AUTO"),
-        # Cheerful raised right waving arm & plump hand tip
-        (0.24, 0.41, "AUTO"),
-        (0.36, 0.44, "AUTO"),
-        (0.45, 0.56, "AUTO"),
-        (0.44, 0.68, "AUTO"),
-        (0.36, 0.70, "AUTO"),
-        (0.32, 0.60, "AUTO"),
-        (0.25, 0.50, "AUTO"),   # crisp armpit separating waving arm from cheek
-        (0.16, 0.48, "AUTO"),   # lower jaw right
-        # Broad friendly heart-shield head (right cheek -> temple)
-        (0.28, 0.60, "AUTO"),
-        (0.30, 0.75, "AUTO"),
-        (0.25, 0.89, "AUTO"),
-        (0.16, 0.93, "AUTO"),   # outer base of right antenna
-        # Curved right antenna with plump round clubbed tip
-        (0.24, 1.00, "AUTO"),
-        (0.34, 1.03, "AUTO"),
-        (0.36, 1.13, "AUTO"),
-        (0.27, 1.16, "AUTO"),
-        (0.20, 1.08, "AUTO"),
-        (0.14, 1.00, "AUTO"),
-        (0.09, 0.95, "AUTO"),   # inner base of right antenna
-        # Center forehead crown dip (dirty-blue wedge dipping cleanly between antennae!)
-        (0.00, 0.92, "AUTO"),
-        # Curved left antenna with plump round clubbed tip
-        (-0.09, 0.95, "AUTO"),
-        (-0.14, 1.00, "AUTO"),
-        (-0.20, 1.07, "AUTO"),
-        (-0.27, 1.15, "AUTO"),
-        (-0.36, 1.12, "AUTO"),
-        (-0.34, 1.02, "AUTO"),
-        (-0.24, 0.99, "AUTO"),
-        (-0.16, 0.93, "AUTO"),  # outer base of left antenna
-        # Broad friendly heart-shield head (left temple -> cheek)
-        (-0.25, 0.89, "AUTO"),
-        (-0.30, 0.75, "AUTO"),
-        (-0.28, 0.60, "AUTO"),
-        (-0.16, 0.48, "AUTO"),  # lower jaw left
-        (-0.25, 0.50, "AUTO"),  # crisp armpit separating cheek from waving arm
-        # Cheerful raised left waving arm & plump hand tip
-        (-0.32, 0.59, "AUTO"),
-        (-0.36, 0.69, "AUTO"),
-        (-0.44, 0.67, "AUTO"),
-        (-0.45, 0.55, "AUTO"),
-        (-0.36, 0.43, "AUTO"),
-        (-0.24, 0.41, "AUTO"),
-        # Pinched slim ant thorax/waist (left)
-        (-0.115, 0.44, "AUTO"),
-        (-0.105, 0.37, "AUTO"),
-        # Rounded hip & bent left insect knee/leg -> bottom-left exit
-        (-0.22, 0.31, "AUTO"),
-        (-0.30, 0.22, "AUTO"),  # distinct outward-bent ant knee
-        (-0.22, 0.11, "AUTO"),
-        (-0.28, 0.03, "AUTO"),
-        (-0.28, -0.20, "VECTOR"),
+    # Right-half contour for locked M3 (`Floating Caliper Pincer Islands` + 6 bent ant legs):
+    # bottom-right open `'n'` arch -> plump oval abdomen -> pinched petiole waist ->
+    # 3 pairs of wide-daylight articulated bent insect legs -> broad heart-shield head
+    # (generous halo around eye rings & twin floating caliper pincer mandibles) -> curved antenna.
+    right_half: List[PointSpec] = [
+        # Open `'n'` bottom arch framing a plump oval ant abdomen (gaster)
+        (0.145, -0.20, "VECTOR"),
+        (0.145, 0.025, "AUTO"),
+        (0.218, 0.112, "AUTO"),   # plump oval gaster bulge
+        (0.165, 0.190, "AUTO"),
+        (0.088, 0.222, "AUTO"),   # crisp pinched ant petiole waist!
+        # Pair 3 (Hind leg): wide-daylight 0.088 femur -> sharp knee -> steep downward shin & foot
+        (0.250, 0.185, "VECTOR"), # inner hind femur
+        (0.358, 0.202, "VECTOR"), # inner hind knee crook
+        (0.402, 0.072, "VECTOR"), # inner hind tibia stepping steeply down
+        (0.502, 0.072, "AUTO"),   # hind foot tip (sturdy >=0.07 blue floor, >=0.20 outer `'n'` pillar)
+        (0.498, 0.155, "AUTO"),   # outer hind tibia
+        (0.452, 0.282, "VECTOR"), # SHARP pointed outer hind knee!
+        (0.245, 0.275, "AUTO"),   # upper hind femur (0.090 vertical opening -> clear alpha=0 daylight!)
+        (0.105, 0.275, "AUTO"),   # lower thorax
+        # Pair 2 (Middle leg): wide-daylight 0.084 femur -> sharp knee -> angled downward shin
+        (0.132, 0.335, "AUTO"),   # mid thorax
+        (0.295, 0.342, "VECTOR"), # inner mid femur
+        (0.398, 0.368, "VECTOR"), # inner mid knee crook
+        (0.462, 0.278, "VECTOR"), # inner mid tibia
+        (0.550, 0.292, "AUTO"),   # tapered mid foot tip (>=0.15 outer `'n'` pillar!)
+        (0.532, 0.375, "AUTO"),   # outer mid tibia
+        (0.450, 0.454, "VECTOR"), # SHARP pointed outer mid knee!
+        (0.260, 0.425, "AUTO"),   # upper mid femur (0.083 vertical opening!)
+        (0.102, 0.410, "AUTO"),   # upper thorax waist
+        # Pair 1 (Front leg / raised foreleg): wide-daylight femur -> sharp elbow -> raised claw tip
+        (0.120, 0.448, "AUTO"),   # shoulder
+        (0.295, 0.452, "VECTOR"), # lower front femur
+        (0.448, 0.506, "VECTOR"), # SHARP outer front elbow!
+        (0.538, 0.684, "AUTO"),   # outer forearm
+        (0.478, 0.748, "AUTO"),   # raised front leg claw/tip
+        (0.420, 0.684, "AUTO"),   # inner forearm
+        (0.372, 0.562, "VECTOR"), # inner front elbow crook
+        (0.318, 0.490, "AUTO"),   # crisp armpit cleanly separated from wide lower cheek
+        # Wide lower jaw & broad heart-shield head (generous 3D-safe halo around floating
+        # caliper mandible pincers and both dirty-blue eye rings!)
+        (0.182, 0.468, "AUTO"),   # generous lower jaw floor clearing mandible 3D walls!
+        (0.354, 0.568, "AUTO"),   # wide lower cheek (crisp 360-deg halo around both mandibles!)
+        (0.358, 0.682, "AUTO"),   # mid cheek
+        (0.330, 0.790, "AUTO"),   # temple
+        (0.272, 0.928, "AUTO"),   # upper brow
+        (0.162, 0.970, "AUTO"),   # outer base of right antenna
+        # Curved right antenna with plump clubbed tip (safely clear of top-left `'n'` dip!)
+        (0.218, 1.028, "AUTO"),
+        (0.286, 1.058, "AUTO"),
+        (0.294, 1.128, "AUTO"),
+        (0.220, 1.148, "AUTO"),
+        (0.166, 1.080, "AUTO"),
+        (0.124, 1.016, "AUTO"),
+        (0.086, 0.982, "AUTO"),   # inner base of right antenna
     ]
+    ant_body_outer = _make_symmetric_body(right_half, (0.00, 0.958, "AUTO"))
 
-    # Chunky dirty-blue eye islands with punched-through pupil holes!
+    # Chunky dirty-blue eye islands with punched-through pupil holes & full transparent halo!
     # Quirky asymmetric sizes echoing our Worker Ant's unmistakable personality, sized
-    # boldly so ring walls (~0.050 thick) and punched pupils (~0.088 wide) pop at 300px!
-    eye_left_outer = _ellipse_loop(-0.112, 0.758, 0.098, 0.112, rot_deg=6.0, n_pts=18)
-    pupil_left = _ellipse_loop(-0.098, 0.742, 0.045, 0.052, rot_deg=4.0, n_pts=14)
+    # boldly so ring walls (~0.045 thick) and punched pupils (~0.080 wide) pop at 300px!
+    eye_left_outer = _ellipse_loop(-0.121, 0.826, 0.082, 0.088, rot_deg=6.0, n_pts=18)
+    pupil_left = _ellipse_loop(-0.107, 0.814, 0.039, 0.044, rot_deg=4.0, n_pts=14)
 
-    eye_right_outer = _ellipse_loop(0.110, 0.750, 0.090, 0.102, rot_deg=-5.0, n_pts=18)
-    pupil_right = _ellipse_loop(0.098, 0.736, 0.041, 0.048, rot_deg=-4.0, n_pts=14)
+    eye_right_outer = _ellipse_loop(0.119, 0.819, 0.077, 0.083, rot_deg=-5.0, n_pts=18)
+    pupil_right = _ellipse_loop(0.106, 0.808, 0.036, 0.041, rot_deg=-4.0, n_pts=14)
 
-    smile_island = _smile_crescent_loop()
+    # Twin floating curved caliper mandible pincer islands (M3):
+    # High inner jaw shoulder arching outward & downward then hooking sharply inward
+    # toward a crisp, unmistakably open V-bite pincer gap between facing tips!
+    mandible_right: List[PointSpec] = [
+        (0.116, 0.684, "VECTOR"), # upper inner jaw crest (inverted arch -> zero smile!)
+        (0.204, 0.660, "AUTO"),   # muscular outer mandible shoulder
+        (0.224, 0.596, "AUTO"),   # outer convex caliper curve (360-deg halo clearance!)
+        (0.168, 0.550, "AUTO"),   # lower blade corner
+        (0.064, 0.568, "VECTOR"), # SHARP inward-pointing pincer fang tip (crisp open V-gap!)
+        (0.150, 0.598, "AUTO"),   # deep concave inner bite scoop!
+        (0.150, 0.646, "AUTO"),   # inner mandible throat
+    ]
+    mandible_left: List[PointSpec] = [(-x, z, h) for (x, z, h) in reversed(mandible_right)]
 
     return {
         "body_outer": [ant_body_outer],
@@ -155,7 +157,8 @@ def cookie_cutter_ant_loops() -> Dict[str, List[List[PointSpec]]]:
         "pupil_left": [pupil_left],
         "eye_right_outer": [eye_right_outer],
         "pupil_right": [pupil_right],
-        "smile_island": [smile_island],
+        "mandible_left": [mandible_left],
+        "mandible_right": [mandible_right],
     }
 
 
@@ -315,17 +318,19 @@ def blender_carve_cookie_cutter_ant_in_n(
     letter_n_mat,
     extrude: float = 0.25,
 ) -> None:
-    """Punch the pure 3D cookie-cutter ant (body + solid dirty-blue eye rings with
-    punched-through pupil holes + chunky cheeky grin) cleanly through `Letter_n`!
+    """Punch the pure 3D cookie-cutter ant (6-legged segmented body + solid dirty-blue eye
+    rings with punched-through pupil holes + twin curved floating caliper mandible pincers)
+    cleanly through `Letter_n`!
 
     Uses strictly single-loop watertight solids for every Boolean pass so there are
     zero hollow shell artifacts:
       1. Punch `ant_body_outer` straight through `Letter_n` (`RawCarvedDirtWall` inside).
-      2. Build solid flush-aligned dirty-blue `EyeLeft`, `EyeRight`, and `SmileIsland`
-         meshes with the EXACT same `letter_n_mat` (continuous world-space weathered
-         cobalt-cerulean + mud splatters + rough packed-mud extruded walls!), voxel-
-         distress them subtly, and Boolean-punch clean `pupil_left` & `pupil_right`
-         holes straight through the eyes (`RawCarvedDirtWall` inside each pupil!).
+      2. Build solid flush-aligned dirty-blue `CookieEyeLeft`, `CookieEyeRight`,
+         `CookieMandibleLeft`, and `CookieMandibleRight` meshes with the EXACT same
+         `letter_n_mat` (continuous world-space weathered cobalt-cerulean + mud splatters +
+         rough packed-mud extruded walls!), voxel-distress them subtly, and Boolean-punch
+         clean `pupil_left` & `pupil_right` holes straight through the eyes
+         (`RawCarvedDirtWall` inside each pupil!).
     """
     stencil = cookie_cutter_ant_loops()
     letter_n_obj.data.materials.append(cavity_mat)
@@ -337,7 +342,7 @@ def blender_carve_cookie_cutter_ant_in_n(
         extrude=0.85,
         bevel_depth=0.0,
         material=cavity_mat,
-        chip_amp=0.0048,
+        chip_amp=0.0036,
         seed=2.3,
     )
     _apply_boolean_diff(bpy_mod, letter_n_obj, body_cutter, "Bool_AntBodyCutout")
@@ -345,16 +350,18 @@ def blender_carve_cookie_cutter_ant_in_n(
         poly.use_smooth = True
     letter_n_obj.data.update()
 
-    # 2. Flush-aligned dirty weathered `'n'` eye rings (with punched-through pupils!) & grin!
-    # Extrude + tiny bevel matches Letter_n's front plane (`extrude + 0.034 = 0.284`) cleanly!
-    island_bevel = 0.015
-    island_extrude = extrude + 0.034 - island_bevel
+    # 2. Flush-aligned dirty weathered `'n'` eye rings (with punched-through pupils!)
+    #    and twin curved floating caliper mandible pincer islands (M3)!
+    # Extrude + bevel matches Letter_n's front plane (`extrude + 0.034 = 0.284`) cleanly!
+    island_specs = (
+        ("CookieEyeLeft", "eye_left_outer", "pupil_left", 19.1, 0.014, 0.0056, 0.0090),
+        ("CookieEyeRight", "eye_right_outer", "pupil_right", 23.7, 0.014, 0.0056, 0.0090),
+        ("CookieMandibleLeft", "mandible_left", None, 31.3, 0.011, 0.0048, 0.0072),
+        ("CookieMandibleRight", "mandible_right", None, 37.9, 0.011, 0.0048, 0.0072),
+    )
 
-    for tag, outer_key, pupil_key, seed in (
-        ("CookieEyeLeft", "eye_left_outer", "pupil_left", 19.1),
-        ("CookieEyeRight", "eye_right_outer", "pupil_right", 23.7),
-        ("CookieSmile", "smile_island", None, 29.3),
-    ):
+    for tag, outer_key, pupil_key, seed, island_bevel, vox_sz, chip_sz in island_specs:
+        island_extrude = extrude + 0.034 - island_bevel
         island = _build_single_loop_prism(
             bpy_mod, tag, stencil[outer_key][0],
             template_obj=letter_n_obj,
@@ -366,10 +373,10 @@ def blender_carve_cookie_cutter_ant_in_n(
         )
         blender_distress_letter_mesh(
             bpy_mod, island,
-            voxel_size=0.0058,
+            voxel_size=vox_sz,
             seed=seed,
-            face_wobble=0.0042,
-            edge_chip=0.0095,
+            face_wobble=0.0038,
+            edge_chip=chip_sz,
             bottom_gnaw=0.0,
         )
         if pupil_key is not None:

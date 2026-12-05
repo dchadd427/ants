@@ -5,9 +5,10 @@ Dual-mode deterministic generator (100% original 3D assets, zero 1998 sprite reu
      - Invokes Blender Cycles (transparent film, fixed seed) running this same
        module's `--blender-render` stage to sculpt voxel-distressed, chipped,
        rolled-in-the-dirt 3D `ants!` letters, Boolean-carve a pure cookie-cutter
-       ant stencil (body, curved clubbed antennae, waving arms, pinched waist,
-       bent legs, carved dirty-letter eye rings with punched-through pupil holes,
-       and cheeky grin) straight through the chunky `'n'` block, and scatter
+       ant stencil (segmented body, curved clubbed antennae, twin inward-hooking
+       mandible pincers, 6 articulated bent insect legs, pinched waist, plump
+       abdomen, and carved dirty-letter eye rings with punched-through pupil
+       holes) straight through the chunky `'n'` block, and scatter
        sculpted 3D soil crumbs & grit specks.
      - Post-processes the render with >=4x SSAA, tight grounded drop shadow, alpha
        crop, and writes `assets/ui_3d/ants_logo.png` (~960 px wide, <= 240 KB).
@@ -45,8 +46,9 @@ def _letter_splines() -> Dict[str, List[List[PointSpec]]]:
     """Return bold, chunky closed 2D Bezier contours in local (x, z) space.
 
     `'n'` starts as a SOLID chunky lowercase `'n'` slab so our real 3D Boolean
-    DIFFERENCE cookie-cutter punches the entire ant silhouette (plus carved eyes,
-    punched pupils, and cheeky grin) straight through the weathered dirty block!
+    DIFFERENCE cookie-cutter punches the entire 6-legged ant silhouette (with
+    curved mandible pincers, carved eye rings, and punched pupils) straight
+    through the weathered dirty block!
     """
     # Lowercase 'a': bold double-story block letter with wide open upper-left throat.
     a_outer: List[PointSpec] = [
