@@ -308,7 +308,6 @@
 
     $('btnDiscordLogin').classList.toggle('hidden', signedIn);
     $('btnDiscordLogout').classList.toggle('hidden', !signedIn);
-    $('btnChatDiscordLogin').classList.toggle('hidden', signedIn);
     $('globalChatSendBtn').classList.toggle('hidden', !signedIn);
     $('globalChatInput').disabled = !signedIn;
     $('globalChatInput').placeholder = signedIn
@@ -370,7 +369,6 @@
     $('roomChatForm').classList.toggle('hidden', !isRoom);
     $('globalChatStatus').classList.toggle('hidden', isRoom);
     $('roomChatSub').classList.toggle('hidden', !isRoom);
-    $('globalChatHint').classList.toggle('hidden', isRoom);
 
     const gBadge = $('badgeGlobalUnread');
     if (state.chatUnread > 0 && isRoom) { gBadge.textContent = String(state.chatUnread); gBadge.classList.remove('hidden'); }
@@ -558,7 +556,7 @@
       titleWrap.appendChild(el('span', 'slot-num-pill', `#${slotNumber}`));
       titleWrap.appendChild(el('span', 'empty-title', `Lobby ${slotNumber}`));
       tileHead.appendChild(titleWrap);
-      tileHead.appendChild(el('span', 'slot-dormant-pill', '\u2022 DORMANT'));
+      tileHead.appendChild(el('span', 'slot-dormant-pill', '\u2022 OPEN'));
       slot.appendChild(tileHead);
 
       const tileCenter = el('div', 'empty-slot-tile-center');
@@ -1011,7 +1009,6 @@
         } else {
           state.discordUser = null;
         }
-        $('globalChatHint').textContent = state.wsAuthenticated ? `Signed in as ${msg.you.name}` : 'Guest read-only';
         if (typeof msg.online === 'number') state.onlineCount = msg.online;
         if (Array.isArray(msg.history)) {
           state.globalChatLines = [];
@@ -1323,7 +1320,6 @@
     $('chatTabGlobal').addEventListener('click', () => setActiveChatTab('global'));
     $('chatTabRoom').addEventListener('click', () => setActiveChatTab('room'));
     $('btnDiscordLogin').addEventListener('click', handleDiscordLogin);
-    $('btnChatDiscordLogin').addEventListener('click', handleDiscordLogin);
     $('btnDiscordLogout').addEventListener('click', handleDiscordLogout);
     const adminBtn = $('btnAdminPanel');
     if (adminBtn) {

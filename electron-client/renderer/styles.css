@@ -430,8 +430,8 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 }
 .slot-dormant-pill {
   font-size: 9px; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase;
-  color: var(--text-muted); padding: 2px 7px; border-radius: 999px;
-  background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #7cd8a3; padding: 2px 7px; border-radius: 999px;
+  background: rgba(22, 138, 74, 0.14); border: 1px solid rgba(22, 138, 74, 0.35);
 }
 .empty-slot-tile-center {
   flex: 1; border-radius: 7px; border: 1px dashed rgba(240, 188, 86, 0.18);
