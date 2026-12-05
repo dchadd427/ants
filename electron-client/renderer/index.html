@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https: wss: http: ws:;" />
+  <title>Ants &amp; Uncles</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="app-shell">
+
+  <!-- Custom Title / Connection Strip -->
+  <div class="titlebar">
+    <div class="titlebar-left">
+      <img class="titlebar-icon" src="../../assets/ui_3d/app_icon_3d.png" alt="Ants &amp; Uncles" />
+      <span class="titlebar-brand">Ants &amp; Uncles</span>
+      <span class="titlebar-sep">|</span>
+      <span id="connPill" class="conn-pill">
+        <span id="connDot" class="dot-live"></span>
+        <span id="connText">Connecting to beta.playants.org…</span>
+      </span>
+    </div>
+    <div id="winControls" class="win-controls">
+      <button type="button" class="win-btn" id="btnWinMin" title="Minimize">—</button>
+      <button type="button" class="win-btn" id="btnWinMax" title="Maximize">▢</button>
+      <button type="button" class="win-btn close" id="btnWinClose" title="Close">✕</button>
+    </div>
+  </div>
+
+  <!-- Top Navigation Bar -->
+  <header class="topnav">
+    <div class="nav-left">
+      <div id="brandHome" class="brand-lockup" role="button" tabindex="0" title="Return to Lobbies">
+        <div class="brand-emblem">
+          <img src="../../assets/ui_3d/app_icon_3d.png" alt="Ants &amp; Uncles" />
+        </div>
+        <span class="brand-word">Ants &amp; Uncles</span>
+      </div>
+
+      <button type="button" id="playBtn" class="play-cta">▶ PLAY</button>
+
+      <nav class="nav-tabs" aria-label="Main Navigation">
+        <button type="button" id="tabLobbies" class="nav-tab active">Lobbies</button>
+        <button type="button" id="tabReplays" class="nav-tab">Replays</button>
+        <button type="button" id="tabSettings" class="nav-tab">Settings</button>
+      </nav>
+    </div>
+
+    <div class="nav-right">
+      <div class="stats-chip">
+        <span id="statsDot" class="dot-live"></span>
+        <span><b id="statMatches">0</b> live</span>
+        <span style="opacity:.35">·</span>
+        <span><b id="statOnline">0</b> online</span>
+      </div>
+
+      <button type="button" id="settingsBtn" class="icon-btn" title="Settings">⚙</button>
+
+      <button type="button" id="profilePill" class="profile-pill" title="Edit player name &amp; settings">
+        <div id="profileAvatar" class="avatar">C</div>
+        <div class="profile-meta">
+          <span id="profileName" class="profile-name">Commander</span>
+          <span id="profileSub" class="profile-sub">Online · In Hub</span>
+        </div>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <div class="workspace">
+    <div class="center-col">
+
+      <!-- ==================== VIEW 1: MAIN HUB LOBBIES ==================== -->
+      <main id="view-hub" class="main-stage">
+        <div class="hub-toolbar">
+          <div class="filter-pills" id="hubFilters">
+            <button type="button" class="pill active" data-filter="all">All Rooms</button>
+            <button type="button" class="pill" data-filter="open">Open Games (<span id="countOpen">0</span>)</button>
+            <button type="button" class="pill" data-filter="live">In Progress (<span id="countLive">0</span>)</button>
+            <button type="button" class="pill" data-filter="empty">Empty Slots (<span id="countEmpty">50</span>)</button>
+          </div>
+          <div class="hub-actions">
+            <input type="text" id="joinCodeInput" class="code-input" placeholder="Join by code (e.g. k7m-2xq)…" maxlength="32" />
+            <button type="button" id="btnQuickJoin" class="btn-sm btn-gold-outline">Join Code</button>
+            <button type="button" id="btnQuickHost" class="btn-sm btn-emerald">+ Host Game</button>
+          </div>
+        </div>
+
+        <!-- OPEN GAMES -->
+        <section id="secOpenGames">
+          <div class="section-head">
+            <div class="section-label"><span class="bar open"></span> Open Games &amp; Waiting Rooms</div>
+            <span id="openGamesNote" class="section-note">Live via /lobbies · updates every 5s</span>
+          </div>
+          <div id="openGamesGrid" class="lobby-grid"></div>
+        </section>
+
+        <!-- IN-PROGRESS LIVE GAMES -->
+        <section id="secLiveGames">
+          <div class="section-head">
+            <div class="section-label"><span class="bar live"></span> In-Progress Live Games</div>
+            <span class="section-note">Live via /live · real-time scores &amp; 1-click Spectate</span>
+          </div>
+          <div id="liveGamesGrid" class="lobby-grid"></div>
+        </section>
+
+        <!-- DYNAMIC 50-LOBBY POOL EMPTY ROOMS -->
+        <section id="secEmptyPool">
+          <div class="section-head">
+            <div class="section-label"><span class="bar"></span> Empty Rooms — Host a New Game</div>
+            <div class="pool-controls">
+              <span id="poolSlotCounter" class="pool-counter">50 / 50 open slots</span>
+              <div class="pager">
+                <button type="button" id="btnPoolPrev" class="btn-sm btn-ghost" style="height:24px;padding:0 8px;font-size:10px;">‹ Prev</button>
+                <span id="poolPageLabel">Page 1 / 5</span>
+                <button type="button" id="btnPoolNext" class="btn-sm btn-ghost" style="height:24px;padding:0 8px;font-size:10px;">Next ›</button>
+              </div>
+            </div>
+          </div>
+          <div id="emptySlotsGrid" class="empty-grid"></div>
+        </section>
+      </main>
+
+      <!-- ==================== VIEW 2: UNIFIED GAME LOBBY ==================== -->
+      <main id="view-lobby" class="main-stage hidden">
+        <div class="room-header">
+          <div class="room-title-block">
+            <div>
+              <div style="font-size:15px;font-weight:800;color:var(--text);display:flex;align-items:center;gap:9px;">
+                <span id="lobbyTitle">Commander's Game Lobby</span>
+                <span id="lobbyVisBadge" class="badge open">Solo</span>
+                <span id="lobbyModeBadge" class="badge mode">Highest Score</span>
+              </div>
+              <div id="lobbySubtitle" style="font-size:11px;color:var(--text-muted);margin-top:2px;">
+                Add bots to play solo immediately, or switch to Public / Invite Only for online play
+              </div>
+            </div>
+            <div id="roomCodePill" class="room-code-pill hidden">
+              <span>CODE: <span id="roomCodeText">------</span></span>
+              <button type="button" id="btnCopyRoomLink" class="room-copy-btn">Copy Link</button>
+            </div>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div class="vis-toggle" id="visToggle" role="group" aria-label="Lobby Visibility">
+              <button type="button" class="vis-opt active" data-vis="solo">Solo (Bots / Offline)</button>
+              <button type="button" class="vis-opt" data-vis="public">Public Online</button>
+              <button type="button" class="vis-opt" data-vis="private">Invite Only</button>
+            </div>
+            <button type="button" id="btnLeaveLobby" class="btn-sm btn-danger-ghost" style="height:32px;">Leave Lobby</button>
+          </div>
+        </div>
+
+        <div class="split-2">
+          <!-- Left: 4 Color Seats + Rules + Room Chat -->
+          <div class="lobby-left-col">
+            <div class="panel-box" style="flex:0 0 auto;">
+              <div class="section-head" style="margin-bottom:0;">
+                <div class="section-label"><span class="bar open"></span> Colony Seats (4 Colors · Humans or Bots)</div>
+                <span id="seatSummaryNote" class="section-note">2 active colonies</span>
+              </div>
+
+              <div id="seatGrid" class="seat-grid"></div>
+
+              <div class="rules-bar">
+                <div class="rule-box">
+                  <label class="rule-label" for="selTeams">Teams</label>
+                  <select id="selTeams" class="ui-select">
+                    <option value="ffa">FFA</option>
+                    <option value="2v2">2v2</option>
+                  </select>
+                </div>
+                <div class="rule-box">
+                  <label class="rule-label" for="selGameMode">Game Mode</label>
+                  <select id="selGameMode" class="ui-select">
+                    <option value="highest_score">Highest Score</option>
+                    <option value="187">187</option>
+                  </select>
+                </div>
+                <div class="rule-box">
+                  <label class="rule-label" for="selFog">Fog of War</label>
+                  <select id="selFog" class="ui-select">
+                    <option value="off">Off</option>
+                    <option value="on">On</option>
+                  </select>
+                </div>
+                <div class="rule-box">
+                  <label class="rule-label" for="selCountdown">Countdown</label>
+                  <select id="selCountdown" class="ui-select">
+                    <option value="10" selected>10s (Default)</option>
+                    <option value="5">5s</option>
+                    <option value="3">3s</option>
+                    <option value="0">Instant (0s)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <!-- Room Chat / Lobby Log -->
+            <div class="room-chat-box">
+              <div class="chat-head">
+                <div class="chat-head-left">
+                  <span class="chat-title">Room Log &amp; Chat</span>
+                  <span id="roomChatSub" class="chat-sub">Offline match log</span>
+                </div>
+              </div>
+              <div id="roomChatFeed" class="chat-feed"></div>
+              <form id="roomChatForm" class="chat-input-bar">
+                <input type="text" id="roomChatInput" class="chat-input" placeholder="Message room…" maxlength="100" />
+                <button type="submit" class="btn-sm btn-emerald">Send</button>
+              </form>
+            </div>
+          </div>
+
+          <!-- Right: Map Picker + Launch CTA -->
+          <div class="panel-box">
+            <div class="section-head" style="margin-bottom:0;">
+              <div class="section-label"><span class="bar"></span> Map Picker</div>
+              <div class="seg-mini" id="mapCategoryToggle" style="width:184px;">
+                <button type="button" class="active" data-cat="official">Official</button>
+                <button type="button" data-cat="community">Community</button>
+              </div>
+            </div>
+
+            <div id="mapGrid" class="map-grid"></div>
+
+            <div class="launch-footer">
+              <div class="launch-info">
+                <span id="launchSummaryText">Map: Treasure · 3D · Fullscreen</span>
+                <span id="launchStatusText" style="color:#7cd8a3;">Returns to hub on exit</span>
+              </div>
+              <button type="button" id="btnStartGame" class="launch-btn-big">▶ START GAME</button>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- ==================== VIEW 3: REPLAYS ==================== -->
+      <main id="view-replays" class="main-stage hidden">
+        <div class="replay-toolbar">
+          <div>
+            <div class="section-label"><span class="bar"></span> Saved Replays (.antsrep)</div>
+            <div id="replayCountNote" class="section-note" style="margin-top:3px;">Scanning local replays folder…</div>
+          </div>
+          <div class="hub-actions">
+            <input type="text" id="replaySearchInput" class="code-input" placeholder="Filter replays…" />
+            <button type="button" id="btnRefreshReplays" class="btn-sm btn-gold-outline">Refresh</button>
+          </div>
+        </div>
+        <div id="replaysList" class="replay-list"></div>
+      </main>
+
+      <!-- Bottom Persistent Main Global Chat Dock -->
+      <section id="chatFull" class="chat-dock">
+        <div class="chat-head">
+          <div class="chat-head-left">
+            <span class="chat-title">Main Global Chat</span>
+            <span id="globalChatStatus" class="chat-sub">Connecting to wss://beta.playants.org/hub/ws…</span>
+          </div>
+          <button type="button" id="btnCollapseChat" class="btn-sm btn-ghost" style="height:22px;padding:0 8px;font-size:10px;">Collapse</button>
+        </div>
+        <div id="globalChatFeed" class="chat-feed"></div>
+        <form id="globalChatForm" class="chat-input-bar">
+          <input type="text" id="globalChatInput" class="chat-input" placeholder="Connecting to Global Chat…" maxlength="400" disabled />
+          <button type="submit" id="btnGlobalChatSend" class="btn-sm btn-emerald" disabled>Send</button>
+        </form>
+      </section>
+
+      <section id="chatCompact" class="chat-dock compact hidden">
+        <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+          <span class="chat-title">▲ Main Global Chat</span>
+          <span id="chatUnreadBadge" class="badge open hidden">0 Unread</span>
+          <span id="chatCompactPreview" style="font-size:12px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+            Global chat minimized
+          </span>
+        </div>
+        <button type="button" id="btnExpandChat" class="btn-sm btn-ghost">Expand Chat</button>
+      </section>
+
+    </div>
+
+    <!-- Right Persistent Online Players Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <div class="sidebar-title-row">
+          <span class="sidebar-title">Online Players</span>
+          <span id="sidebarOnlineCount" class="count-badge">0</span>
+        </div>
+        <div class="seg-mini" id="sidebarFilterToggle">
+          <button type="button" class="active" data-sfilter="all">Everyone</button>
+          <button type="button" data-sfilter="active">In Games</button>
+        </div>
+      </div>
+
+      <div id="playerList" class="player-list"></div>
+
+      <div class="sidebar-foot">
+        <span>Ants &amp; Uncles</span>
+        <span id="sidebarFootStatus" style="color:#7cd8a3;">● Online</span>
+      </div>
+    </aside>
+  </div>
+
+  <!-- ==================== SETTINGS MODAL OVERLAY ==================== -->
+  <div id="settingsOverlay" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="settings-modal">
+      <div class="modal-head">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span id="settingsModalTitle" class="modal-title">CLIENT &amp; DISPLAY SETTINGS</span>
+        </div>
+        <button type="button" id="btnCloseSettings" class="win-btn" style="font-size:15px;" title="Close">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="settings-nav" id="settingsNav">
+          <button type="button" class="s-nav-item active" data-stab="display">🖥 Display &amp; Graphics</button>
+          <button type="button" class="s-nav-item" data-stab="audio">🔊 Audio Levels</button>
+          <button type="button" class="s-nav-item" data-stab="engine">⚙ Game Binary &amp; Launch</button>
+          <button type="button" class="s-nav-item" data-stab="account">👤 Player &amp; Server</button>
+        </div>
+
+        <div class="settings-content">
+          <!-- Tab: Display -->
+          <div id="stab-display" class="settings-tab-pane" style="display:flex;flex-direction:column;gap:12px;">
+            <div class="s-card">
+              <div class="s-card-title">Display &amp; Window Mode</div>
+              <div class="seg-3" id="segDisplayMode">
+                <button type="button" class="seg-btn active" data-val="fullscreen">Fullscreen</button>
+                <button type="button" class="seg-btn" data-val="borderless">Borderless</button>
+                <button type="button" class="seg-btn" data-val="windowed">Windowed</button>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                <div>
+                  <label class="rule-label" for="setResolution" style="display:block;margin-bottom:4px;">Resolution</label>
+                  <select id="setResolution" class="ui-select">
+                    <option value="3840x2160">3840 × 2160 (4K)</option>
+                    <option value="2560x1440">2560 × 1440 (1440p)</option>
+                    <option value="1920x1080">1920 × 1080 (1080p)</option>
+                    <option value="1600x900">1600 × 900</option>
+                    <option value="1280x720">1280 × 720 (720p)</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="rule-label" for="setMonitor" style="display:block;margin-bottom:4px;">Target Monitor</label>
+                  <select id="setMonitor" class="ui-select"></select>
+                </div>
+              </div>
+            </div>
+
+            <div class="s-card">
+              <div class="s-card-title">View &amp; In-Game HUD</div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                <div>
+                  <div class="rule-label" style="margin-bottom:4px;">View Mode</div>
+                  <div class="seg-2" id="segViewMode">
+                    <button type="button" class="seg-btn active" data-val="3d">3D Perspective</button>
+                    <button type="button" class="seg-btn" data-val="2d">Classic 2D</button>
+                  </div>
+                </div>
+                <div>
+                  <div class="rule-label" style="margin-bottom:4px;">HUD Style</div>
+                  <div class="seg-2" id="segHudStyle">
+                    <button type="button" class="seg-btn active" data-val="new">Modern 3D</button>
+                    <button type="button" class="seg-btn" data-val="classic">Classic Frame</button>
+                  </div>
+                </div>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;padding-top:4px;">
+                <div class="toggle-row">
+                  <div>
+                    <div>Show FPS Counter</div>
+                    <div class="toggle-sub">--show-fps</div>
+                  </div>
+                  <button type="button" id="swShowFps" class="switch on" role="switch" aria-checked="true"></button>
+                </div>
+                <div class="toggle-row">
+                  <div>
+                    <div>Show Network Ping</div>
+                    <div class="toggle-sub">--show-ping</div>
+                  </div>
+                  <button type="button" id="swShowPing" class="switch on" role="switch" aria-checked="true"></button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab: Audio -->
+          <div id="stab-audio" class="settings-tab-pane hidden" style="display:flex;flex-direction:column;gap:12px;">
+            <div class="s-card">
+              <div class="s-card-title">Audio Levels</div>
+              <div class="slider-row">
+                <span>Master</span>
+                <input type="range" id="rngMaster" min="0" max="100" value="85" />
+                <span id="valMaster" style="text-align:right;color:var(--text);font-weight:700;">85%</span>
+              </div>
+              <div class="slider-row">
+                <span>Music</span>
+                <input type="range" id="rngMusic" min="0" max="100" value="65" />
+                <span id="valMusic" style="text-align:right;color:var(--text);font-weight:700;">65%</span>
+              </div>
+              <div class="slider-row">
+                <span>SFX</span>
+                <input type="range" id="rngSfx" min="0" max="100" value="90" />
+                <span id="valSfx" style="text-align:right;color:var(--text);font-weight:700;">90%</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab: Game Binary & Launch -->
+          <div id="stab-engine" class="settings-tab-pane hidden" style="display:flex;flex-direction:column;gap:12px;">
+            <div class="s-card">
+              <div class="s-card-title">Game Binary Path</div>
+              <div class="path-row">
+                <input type="text" id="setBinaryPath" class="path-input" placeholder="Auto-detected ants binary" />
+                <button type="button" id="btnBrowseBinary" class="btn-sm btn-ghost" style="height:32px;">Browse…</button>
+              </div>
+              <div id="detectedBinaryHint" class="toggle-sub">Auto-detected: checking…</div>
+              <div class="toggle-row" style="margin-top:4px;">
+                <div>
+                  <div>Auto-minimize hub on match launch &amp; restore on exit</div>
+                  <div class="toggle-sub">Keeps hub out of the way while a match runs, then returns cleanly</div>
+                </div>
+                <button type="button" id="swAutoMinimize" class="switch on" role="switch" aria-checked="true"></button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab: Player & Server -->
+          <div id="stab-account" class="settings-tab-pane hidden" style="display:flex;flex-direction:column;gap:12px;">
+            <div class="s-card">
+              <div class="s-card-title">Player Identity &amp; Match Server</div>
+              <div style="display:flex;flex-direction:column;gap:10px;">
+                <div>
+                  <label class="rule-label" for="setPlayerName" style="display:block;margin-bottom:4px;">Player Name</label>
+                  <input type="text" id="setPlayerName" class="path-input" style="width:100%;font-family:inherit;" maxlength="32" placeholder="Commander" />
+                </div>
+                <div>
+                  <label class="rule-label" for="setServerUrl" style="display:block;margin-bottom:4px;">Server URL</label>
+                  <input type="text" id="setServerUrl" class="path-input" style="width:100%;" placeholder="https://beta.playants.org" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button type="button" id="btnResetSettings" class="btn-sm btn-ghost" style="height:34px;">Reset Defaults</button>
+        <div style="display:flex;gap:10px;">
+          <button type="button" id="btnCancelSettings" class="btn-sm btn-ghost" style="height:34px;padding:0 16px;">Cancel</button>
+          <button type="button" id="btnSaveSettings" class="btn-sm btn-emerald" style="height:34px;padding:0 20px;">Save &amp; Apply</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== STARTUP SPLASH (~1s) ==================== -->
+  <div id="splashOverlay" class="splash-overlay">
+    <div class="splash-logo-wrap">
+      <img src="../../assets/ui_3d/ants_logo.png" alt="ants!" />
+    </div>
+    <div class="splash-loader">
+      <div class="splash-track"><div id="splashBar" class="splash-bar"></div></div>
+      <div class="splash-status">Connecting to Ants &amp; Uncles…</div>
+    </div>
+    <div class="splash-sub">
+      <span class="dot-live"></span>
+      <span id="splashHost">beta.playants.org</span>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+</div>
+
+<script src="platform_bridge.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

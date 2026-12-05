@@ -126,3 +126,15 @@ tests/data/*_mutants.report.json
 # Generated 3D ant models, map items, demo atlases, remastered audio, and sprite bundles
 tools/ant_models/models/
 assets/models_3d/
+
+# Electron desktop client dependencies and build artifacts
+electron-client/node_modules/
+electron-client/dist/
+electron-client/release/
+electron-client/package-lock.json
+
+# Electron desktop client dependencies and build outputs
+electron-client/node_modules/
+electron-client/dist/
+electron-client/release/
+electron-client/package-lock.json
