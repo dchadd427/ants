@@ -471,6 +471,12 @@ void HUD::render_radar_in_rect(IRenderer& renderer, const assets::AssetArchive& 
             }
         }
     }
+
+    if (!tactical_pings_.empty()) {
+        renderer.set_clip_rect(rx, ry, rw, rh);
+        render_radar_pings(renderer, rx, ry, rw, rh, world_w_px, world_h_px);
+        renderer.clear_clip_rect();
+    }
 }
 
 void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& world,
@@ -1063,7 +1069,48 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
             }
         }
     }
+    if (!tactical_pings_.empty()) {
+        render_radar_pings(renderer, rx, ry, rw, rh, world_w_px, world_h_px);
+    }
     renderer.clear_clip_rect();
+}
+
+void HUD::render_radar_pings(IRenderer& renderer, int32_t rx, int32_t ry, int32_t rw, int32_t rh,
+                             int32_t world_w_px, int32_t world_h_px) const {
+    if (tactical_pings_.empty() || rw <= 0 || rh <= 0 || world_w_px <= 0 || world_h_px <= 0) return;
+    constexpr float kTwoPi = 6.28318530718f;
+    for (const TacticalPing& p : tactical_pings_) {
+        const uint64_t age_ms = (ping_clock_ms_ >= p.created_ms) ? (ping_clock_ms_ - p.created_ms) : 0u;
+        if (age_ms > kPingDurationMs) continue;
+
+        const float progress = static_cast<float>(age_ms) / static_cast<float>(kPingDurationMs);
+        const float fade = (progress < 0.72f) ? 1.0f : std::clamp((1.0f - progress) / 0.28f, 0.0f, 1.0f);
+        const assets::ColorRGBA col = ping_color(p.kind);
+
+        const int32_t px = rx + std::clamp(static_cast<int32_t>((static_cast<int64_t>(std::lround(p.world_x)) * rw) / world_w_px), 0, rw - 1);
+        const int32_t py = ry + std::clamp(static_cast<int32_t>((static_cast<int64_t>(std::lround(p.world_y)) * rh) / world_h_px), 0, rh - 1);
+
+        // Two staggered expanding pulse rings on the minimap
+        for (int32_t ring_i = 0; ring_i < 2; ++ring_i) {
+            const float phase = std::fmod(progress * 2.5f + static_cast<float>(ring_i) * 0.5f, 1.0f);
+            const float radius = 2.5f + phase * 13.0f;
+            const uint8_t ring_a = static_cast<uint8_t>(std::lround(235.0f * (1.0f - phase) * fade));
+            if (ring_a == 0) continue;
+            const assets::ColorRGBA rc{col.r, col.g, col.b, ring_a};
+            constexpr int32_t kSegs = 24;
+            for (int32_t i = 0; i < kSegs; ++i) {
+                const float angle = kTwoPi * (static_cast<float>(i) / static_cast<float>(kSegs));
+                const int32_t x = px + static_cast<int32_t>(std::lround(std::cos(angle) * radius));
+                const int32_t y = py + static_cast<int32_t>(std::lround(std::sin(angle) * radius));
+                renderer.fill_rect(x, y, 1, 1, rc);
+            }
+        }
+
+        // High-contrast center ping dot
+        const uint8_t solid_a = static_cast<uint8_t>(std::lround(255.0f * fade));
+        renderer.fill_rect(px - 2, py - 2, 5, 5, assets::ColorRGBA{4, 7, 10, static_cast<uint8_t>(std::lround(220.0f * fade))});
+        renderer.fill_rect(px - 1, py - 1, 3, 3, assets::ColorRGBA{col.r, col.g, col.b, solid_a});
+    }
 }
 
 }  // namespace ants::app

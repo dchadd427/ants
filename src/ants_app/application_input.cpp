@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "ants_app/application.hpp"
+#include "ants_app/tactical_ping.hpp"
 #include "ants_app/pointer_clamp.hpp"
 #include "application_internal.hpp"
 
@@ -585,6 +586,18 @@ void Application::handle_key_down(const SDL_KeyboardEvent& key) {
 
     bool ctrl_or_gui = (key.keysym.mod & KMOD_CTRL) || (key.keysym.mod & KMOD_GUI);
 
+    // Tactical ping controls (active in match & 10s countdown when not spectating and chat input is closed)
+    if (key.keysym.sym == SDLK_ESCAPE && (hud_.is_ping_wheel_active() || hud_.is_quick_ping_armed())) {
+        hud_.cancel_ping_wheel();
+        return;
+    }
+    const bool can_ping = !hud_.view_only() && (!hud_.is_modal_open() || hud_.countdown_takes_camera());
+    if (can_ping && !hud_.chat_takes_text() && !ctrl_or_gui && key.repeat == 0 &&
+        (key.keysym.sym == SDLK_g || key.keysym.sym == 'G')) {
+        hud_.toggle_quick_ping();
+        return;
+    }
+
     // Only the original's keys exist (HUD::handle_key_down, FUN_0102609a): there are no screenshot, tile grid, mute, team switch or fullscreen keys.
 
     // Printable keys reach the always-active chat box as text input events (SDL_TEXTINPUT); the key event only carries the control keys. A dialog
@@ -605,6 +618,11 @@ void Application::handle_mouse_motion(const SDL_MouseMotionEvent& motion) {
 
     if (scorecard_.is_open()) {
         scorecard_.handle_mouse_motion(motion.x, motion.y);
+        return;
+    }
+
+    if (hud_.is_ping_wheel_active()) {
+        hud_.update_ping_wheel(motion.x, motion.y);
         return;
     }
 
@@ -639,6 +657,74 @@ void Application::handle_mouse_button(const SDL_MouseButtonEvent& button) {
     }
 
     uint16_t mod = static_cast<uint16_t>(SDL_GetModState());
+
+    if (hud_.is_ping_wheel_active()) {
+        if (button.type == SDL_MOUSEBUTTONUP && button.button == SDL_BUTTON_LEFT) {
+            hud_.finish_ping_wheel();
+        } else if (button.type == SDL_MOUSEBUTTONDOWN && button.button == SDL_BUTTON_RIGHT) {
+            hud_.cancel_ping_wheel();
+        }
+        return;
+    }
+    if (button.type == SDL_MOUSEBUTTONDOWN && button.button == SDL_BUTTON_RIGHT && hud_.is_quick_ping_armed()) {
+        hud_.cancel_ping_wheel();
+        return;
+    }
+    const bool can_ping = !hud_.view_only() && (!hud_.is_modal_open() || hud_.countdown_takes_camera());
+    if (button.type == SDL_MOUSEBUTTONDOWN && button.button == SDL_BUTTON_LEFT && can_ping &&
+        ((mod & KMOD_ALT) != 0 || hud_.is_quick_ping_armed())) {
+        const bool from_minimap = hud_.over_minimap(button.x, button.y);
+        const bool from_map = !from_minimap && hud_.over_map(button.x, button.y);
+        if (from_minimap || from_map) {
+            const float mw = static_cast<float>(std::max<uint32_t>(1u, sim_.grid().width())) * static_cast<float>(TILE_SIZE);
+            const float mh = static_cast<float>(std::max<uint32_t>(1u, sim_.grid().height())) * static_cast<float>(TILE_SIZE);
+            float wx = 0.0f;
+            float wy = 0.0f;
+            if (from_minimap) {
+                const LayoutRect mr = hud_.minimap_rect();
+                const float u = std::clamp(static_cast<float>(button.x - mr.x) / static_cast<float>(std::max(1, mr.w)), 0.0f, 1.0f);
+                const float v = std::clamp(static_cast<float>(button.y - mr.y) / static_cast<float>(std::max(1, mr.h)), 0.0f, 1.0f);
+                wx = u * mw;
+                wy = v * mh;
+            } else {
+                int32_t iwx = 0;
+                int32_t iwy = 0;
+                renderer_->camera().screen_to_world(button.x, button.y, iwx, iwy);
+                wx = std::clamp(static_cast<float>(iwx), 0.0f, mw);
+                wy = std::clamp(static_cast<float>(iwy), 0.0f, mh);
+            }
+            if (!network_active()) {
+                // Offline/solo match: ensure local ping callback + anti-spam limiter is wired once per match.
+                static const Application* s_wired_app = nullptr;
+                static uint64_t s_wired_seed = 0u;
+                if (s_wired_app != this || s_wired_seed != config_.random_seed) {
+                    s_wired_app = this;
+                    s_wired_seed = config_.random_seed;
+                    auto offline_limiter = std::make_shared<PingRateLimiter>();
+                    hud_.set_ping_callback([this, offline_limiter](PingKind kind, float pwx, float pwy) {
+                        const uint64_t now_ms = static_cast<uint64_t>(SDL_GetTicks());
+                        uint64_t lockout_ms = 0u;
+                        if (!offline_limiter->try_consume(now_ms, &lockout_ms)) {
+                            hud_.post_status("Wait before pinging again.", true);
+                            return;
+                        }
+                        const int32_t gw = static_cast<int32_t>(std::max<uint32_t>(1u, sim_.grid().width()));
+                        const int32_t gh = static_cast<int32_t>(std::max<uint32_t>(1u, sim_.grid().height()));
+                        const int32_t tx = std::clamp(static_cast<int32_t>(pwx) / TILE_SIZE, 0, gw - 1);
+                        const int32_t ty = std::clamp(static_cast<int32_t>(pwy) / TILE_SIZE, 0, gh - 1);
+                        const float snapped_wx = (static_cast<float>(tx) + 0.5f) * static_cast<float>(TILE_SIZE);
+                        const float snapped_wy = (static_cast<float>(ty) + 0.5f) * static_cast<float>(TILE_SIZE);
+                        const uint8_t sender = local_player_id_ < 4 ? local_player_id_ : 0u;
+                        hud_.add_tactical_ping(kind, sender, sim_.get_player_name(sender), snapped_wx, snapped_wy);
+                        audio_mixer_.play_sfx(ping_sound_id(kind), 0.75f, 200, false, 0);
+                    });
+                }
+            }
+            hud_.begin_ping_wheel(button.x, button.y, wx, wy, from_minimap);
+            return;
+        }
+    }
+
     if (button.type == SDL_MOUSEBUTTONDOWN) {
         hud_.handle_mouse_down(button.x, button.y, button.button, input_sim(), renderer_->camera(), mod);
     } else if (button.type == SDL_MOUSEBUTTONUP) {

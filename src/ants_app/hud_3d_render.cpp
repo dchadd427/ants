@@ -1,4 +1,5 @@
 #include "ants_app/hud_3d.hpp"
+#include "ants_app/hud.hpp"
 
 #include <algorithm>
 #include <array>
@@ -621,3 +622,233 @@ void Hud3D::render(IRenderer& renderer,
 }
 
 }  // namespace ants::app::hud_3d
+
+namespace ants::app {
+
+namespace {
+
+using assets::ColorRGBA;
+
+ColorRGBA ping_with_alpha(ColorRGBA c, uint8_t a) noexcept {
+    return ColorRGBA{c.r, c.g, c.b, a};
+}
+
+void draw_pulse_ring(IRenderer& renderer, int32_t cx, int32_t cy, float radius,
+                     int32_t thickness, int32_t segments, ColorRGBA color) {
+    if (color.a == 0 || radius < 1.0f) return;
+    constexpr float kTwoPi = 6.28318530718f;
+    const int32_t half = thickness / 2;
+    for (int32_t i = 0; i < segments; ++i) {
+        const float angle = kTwoPi * (static_cast<float>(i) / static_cast<float>(segments));
+        const int32_t px = cx + static_cast<int32_t>(std::lround(std::cos(angle) * radius)) - half;
+        const int32_t py = cy + static_cast<int32_t>(std::lround(std::sin(angle) * radius)) - half;
+        renderer.fill_rect(px, py, thickness, thickness, color);
+    }
+}
+
+void draw_ping_icon(IRenderer& renderer, PingKind kind, int32_t cx, int32_t cy, ColorRGBA col) {
+    const ColorRGBA shadow{4, 7, 10, static_cast<uint8_t>((static_cast<uint32_t>(col.a) * 190u) / 255u)};
+    auto draw_shape = [&](int32_t ox, int32_t oy, ColorRGBA c) {
+        switch (kind) {
+            case PingKind::Danger:
+                // Bold exclamation mark '!'
+                renderer.fill_rect(ox - 1, oy - 6, 3, 7, c);
+                renderer.fill_rect(ox - 1, oy + 3, 3, 3, c);
+                break;
+            case PingKind::Missing:
+                // Bold question mark '?'
+                renderer.fill_rect(ox - 3, oy - 6, 6, 2, c);
+                renderer.fill_rect(ox - 4, oy - 5, 2, 2, c);
+                renderer.fill_rect(ox + 2, oy - 5, 2, 4, c);
+                renderer.fill_rect(ox - 1, oy - 1, 3, 2, c);
+                renderer.fill_rect(ox - 1, oy + 1, 2, 1, c);
+                renderer.fill_rect(ox - 1, oy + 3, 3, 3, c);
+                break;
+            case PingKind::Assistance:
+                // Bold medical/assist cross '+'
+                renderer.fill_rect(ox - 1, oy - 5, 3, 11, c);
+                renderer.fill_rect(ox - 5, oy - 1, 11, 3, c);
+                break;
+            case PingKind::Attack:
+                // Bold crossed-blades / target 'X'
+                for (int32_t d = -4; d <= 4; ++d) {
+                    renderer.fill_rect(ox + d - 1, oy + d - 1, 2, 2, c);
+                    renderer.fill_rect(ox + d - 1, oy - d - 1, 2, 2, c);
+                }
+                renderer.fill_rect(ox - 1, oy - 1, 3, 3, c);
+                break;
+        }
+    };
+    draw_shape(cx + 1, cy + 1, shadow);
+    draw_shape(cx, cy, col);
+}
+
+void draw_line_dots(IRenderer& renderer, int32_t x0, int32_t y0, int32_t x1, int32_t y1, ColorRGBA color) {
+    const int32_t dx = x1 - x0;
+    const int32_t dy = y1 - y0;
+    const int32_t steps = std::max(1, std::max(std::abs(dx), std::abs(dy)) / 2);
+    for (int32_t i = 0; i <= steps; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(steps);
+        const int32_t px = x0 + static_cast<int32_t>(std::lround(static_cast<float>(dx) * t));
+        const int32_t py = y0 + static_cast<int32_t>(std::lround(static_cast<float>(dy) * t));
+        renderer.fill_rect(px - 1, py - 1, 2, 2, color);
+    }
+}
+
+}  // namespace
+
+void HUD::render_tactical_pings(IRenderer& renderer, const ViewportCamera& camera) const {
+    if (tactical_pings_.empty()) return;
+    const LayoutRect view = layout_.view();
+    if (view.w <= 0 || view.h <= 0) return;
+
+    renderer.set_clip_rect(view.x, view.y, view.w, view.h);
+    for (const TacticalPing& p : tactical_pings_) {
+        const uint64_t age_ms = (ping_clock_ms_ >= p.created_ms) ? (ping_clock_ms_ - p.created_ms) : 0u;
+        if (age_ms > kPingDurationMs) continue;
+
+        int32_t sx = 0;
+        int32_t sy = 0;
+        if (!camera.world_to_screen(static_cast<int32_t>(std::lround(p.world_x)),
+                                    static_cast<int32_t>(std::lround(p.world_y)),
+                                    sx, sy)) {
+            continue;
+        }
+
+        const float progress = static_cast<float>(age_ms) / static_cast<float>(kPingDurationMs);
+        const float fade = (progress < 0.72f) ? 1.0f : std::clamp((1.0f - progress) / 0.28f, 0.0f, 1.0f);
+        const ColorRGBA col = ping_color(p.kind);
+
+        // Two staggered expanding pulse rings
+        for (int32_t ring_i = 0; ring_i < 2; ++ring_i) {
+            const float phase = std::fmod(progress * 2.25f + static_cast<float>(ring_i) * 0.5f, 1.0f);
+            const float radius = 9.0f + phase * 34.0f;
+            const float ring_fade = (1.0f - phase) * (1.0f - phase) * fade;
+            const uint8_t ring_a = static_cast<uint8_t>(std::lround(225.0f * ring_fade));
+            draw_pulse_ring(renderer, sx, sy, radius, 2, 44, ping_with_alpha(col, ring_a));
+        }
+
+        // Ground anchor dot
+        const uint8_t solid_a = static_cast<uint8_t>(std::lround(255.0f * fade));
+        renderer.fill_rect(sx - 3, sy - 3, 6, 6, ColorRGBA{4, 7, 10, static_cast<uint8_t>(std::lround(210.0f * fade))});
+        renderer.fill_rect(sx - 2, sy - 2, 4, 4, ping_with_alpha(col, solid_a));
+
+        // Animated drop-in + gentle hover beacon badge
+        const float drop_t = std::clamp(static_cast<float>(age_ms) / 180.0f, 0.0f, 1.0f);
+        const float drop_ease = 1.0f - (1.0f - drop_t) * (1.0f - drop_t);
+        const float bob = std::sin(progress * 10.0f) * 2.0f;
+        const int32_t badge_y = sy - 26 - static_cast<int32_t>(std::lround((1.0f - drop_ease) * 14.0f - bob));
+
+        // Vertical glowing stem from ground dot up to beacon
+        if (badge_y + 12 < sy - 2) {
+            renderer.fill_rect(sx - 1, badge_y + 12, 2, (sy - 2) - (badge_y + 12),
+                               ping_with_alpha(col, static_cast<uint8_t>(std::lround(165.0f * fade))));
+        }
+
+        // Frosted dark-glass beacon badge with colored rim
+        constexpr int32_t kBadgeW = 24;
+        constexpr int32_t kBadgeH = 24;
+        const int32_t bx = sx - kBadgeW / 2;
+        const int32_t by = badge_y - kBadgeH / 2;
+        renderer.fill_rect(bx - 1, by - 1, kBadgeW + 2, kBadgeH + 2,
+                           ColorRGBA{4, 7, 10, static_cast<uint8_t>(std::lround(190.0f * fade))});
+        renderer.fill_rect(bx, by, kBadgeW, kBadgeH,
+                           ColorRGBA{14, 19, 24, static_cast<uint8_t>(std::lround(224.0f * fade))});
+        renderer.draw_rect(bx, by, kBadgeW, kBadgeH,
+                           ping_with_alpha(col, static_cast<uint8_t>(std::lround(240.0f * fade))));
+        renderer.fill_rect(bx + 1, by + 1, kBadgeW - 2, 1,
+                           ColorRGBA{255, 255, 255, static_cast<uint8_t>(std::lround(48.0f * fade))});
+        draw_ping_icon(renderer, p.kind, sx, badge_y, ping_with_alpha(col, solid_a));
+
+        // Compact sender name pill below ground dot
+        if (!p.sender_name.empty()) {
+            const int32_t max_tw = 92;
+            const int32_t tw = std::min(max_tw, renderer.get_text_width(p.sender_name, FontSize::Px10));
+            const int32_t pill_w = tw + 10;
+            const int32_t pill_h = 14;
+            const int32_t px = sx - pill_w / 2;
+            const int32_t py = sy + 7;
+            renderer.fill_rect(px, py, pill_w, pill_h,
+                               ColorRGBA{10, 14, 19, static_cast<uint8_t>(std::lround(196.0f * fade))});
+            renderer.draw_rect(px, py, pill_w, pill_h,
+                               ping_with_alpha(col, static_cast<uint8_t>(std::lround(150.0f * fade))));
+            renderer.draw_text_squeezed(p.sender_name, px + 5, py + 2,
+                                        ColorRGBA{242, 246, 250, solid_a}, FontSize::Px10, max_tw);
+        }
+    }
+    renderer.clear_clip_rect();
+}
+
+void HUD::render_ping_wheel(IRenderer& renderer) const {
+    if (!ping_wheel_.active) return;
+
+    const int32_t margin_x = 96;
+    const int32_t margin_y = 74;
+    const int32_t cx = std::clamp(ping_wheel_.anchor_x, margin_x, std::max(margin_x, layout_.width - margin_x));
+    const int32_t cy = std::clamp(ping_wheel_.anchor_y, margin_y, std::max(margin_y, layout_.height - margin_y));
+
+    // Outer subtle frosted ring + deadzone ring
+    draw_pulse_ring(renderer, cx, cy, 56.0f, 2, 56, ColorRGBA{160, 178, 198, 72});
+    draw_pulse_ring(renderer, cx, cy, static_cast<float>(kPingWheelDeadzonePx), 1, 36, ColorRGBA{160, 178, 198, 92});
+
+    // Drag vector line from center toward pointer (clamped to wheel radius)
+    if (ping_wheel_.dragged) {
+        const float dx = static_cast<float>(ping_wheel_.cur_x - ping_wheel_.anchor_x);
+        const float dy = static_cast<float>(ping_wheel_.cur_y - ping_wheel_.anchor_y);
+        const float len = std::hypot(dx, dy);
+        if (len > 1.0f) {
+            const float clamped = std::min(len, 52.0f);
+            const int32_t tx = cx + static_cast<int32_t>(std::lround((dx / len) * clamped));
+            const int32_t ty = cy + static_cast<int32_t>(std::lround((dy / len) * clamped));
+            const ColorRGBA sel_col = ping_color(ping_wheel_.selected);
+            draw_line_dots(renderer, cx, cy, tx, ty, ping_with_alpha(sel_col, 220));
+            renderer.fill_rect(tx - 3, ty - 3, 6, 6, sel_col);
+        }
+    }
+
+    // 4 directional frosted dark-glass slice cards: Up=Danger, Left=Missing, Right=Assistance, Down=Attack
+    struct SliceCard {
+        PingKind kind;
+        int32_t ox;
+        int32_t oy;
+    };
+    static constexpr std::array<SliceCard, 4> kSlices = {{
+        {PingKind::Danger,      0, -52},
+        {PingKind::Missing,   -64,   0},
+        {PingKind::Assistance, 64,   0},
+        {PingKind::Attack,      0,  52},
+    }};
+
+    constexpr int32_t kSliceW = 64;
+    constexpr int32_t kSliceH = 34;
+    for (const SliceCard& s : kSlices) {
+        const bool selected = (ping_wheel_.selected == s.kind) &&
+                              (ping_wheel_.dragged || s.kind == PingKind::Danger);
+        const ColorRGBA col = ping_color(s.kind);
+        const int32_t x = cx + s.ox - kSliceW / 2;
+        const int32_t y = cy + s.oy - kSliceH / 2;
+
+        renderer.fill_rect(x - 1, y - 1, kSliceW + 2, kSliceH + 2, ColorRGBA{4, 7, 10, selected ? uint8_t{215} : uint8_t{160}});
+        renderer.fill_rect(x, y, kSliceW, kSliceH, selected ? ColorRGBA{24, 34, 44, 238} : ColorRGBA{12, 17, 22, 206});
+        renderer.draw_rect(x, y, kSliceW, kSliceH, selected ? col : ColorRGBA{150, 168, 188, 90});
+        if (selected) {
+            renderer.fill_rect(x + 1, y + 1, kSliceW - 2, 2, ping_with_alpha(col, 190));
+        }
+
+        draw_ping_icon(renderer, s.kind, x + kSliceW / 2, y + 12,
+                       selected ? col : ping_with_alpha(col, 195));
+        const char* lbl = ping_label(s.kind);
+        const int32_t lw = renderer.get_text_width(lbl, FontSize::Px10);
+        renderer.draw_text(lbl, x + (kSliceW - lw) / 2, y + 21,
+                           selected ? ColorRGBA{248, 250, 252, 255} : ColorRGBA{176, 190, 206, 210},
+                           FontSize::Px10);
+    }
+
+    // Center confirmation hub
+    const ColorRGBA hub_col = ping_color(ping_wheel_.selected);
+    renderer.fill_rect(cx - 11, cy - 11, 22, 22, ColorRGBA{10, 14, 19, 232});
+    renderer.draw_rect(cx - 11, cy - 11, 22, 22, hub_col);
+    draw_ping_icon(renderer, ping_wheel_.selected, cx, cy, hub_col);
+}
+
+}  // namespace ants::app

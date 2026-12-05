@@ -129,6 +129,10 @@ void HUD::init(uint8_t local_player_id, bool announce) {
     team_up_button_.is_active = false;
     hud_3d_pointer_captured_ = false;
     hud_3d_.reset_match_state();
+    tactical_pings_.clear();
+    ping_wheel_ = PingWheelState{};
+    quick_ping_armed_ = false;
+    ping_clock_ms_ = 0;
 
     apply_layout();
 }
@@ -280,6 +284,16 @@ void HUD::update(const sim::WorldState& world, uint32_t delta_ticks) {
     is_on_team_ = (local_player_id_ < world.player_alliances.size() &&
                    world.player_alliances[local_player_id_] < sim::MAX_PLAYERS &&
                    world.player_alliances[local_player_id_] != local_player_id_);
+    ping_clock_ms_ += static_cast<uint64_t>(delta_ticks) * 50u;
+    if (!tactical_pings_.empty()) {
+        tactical_pings_.erase(
+            std::remove_if(tactical_pings_.begin(), tactical_pings_.end(),
+                           [this](const TacticalPing& p) {
+                               return ping_clock_ms_ >= p.created_ms &&
+                                      (ping_clock_ms_ - p.created_ms) > kPingDurationMs;
+                           }),
+            tactical_pings_.end());
+    }
     if (modern_3d_hud_) {
         if (is_modal_open() && !countdown_takes_chat()) hud_3d_.close_chat_input(clock_ms());
         sync_hud_3d_world(world);
@@ -635,6 +649,9 @@ void HUD::render(IRenderer& renderer, const assets::AssetArchive& assets,
         else render_match_start_modal(renderer, assets);
         renderer.set_origin(0, 0);
     }
+
+    render_tactical_pings(renderer, camera);
+    render_ping_wheel(renderer);
 }
 
 // The frame of the match screen: the 14 pieces of the animation uishell, last stored piece first (the order the original draws them), each where its anchor puts it in this picture and,
@@ -870,6 +887,63 @@ void HUD::render_modern_3d(IRenderer& renderer, const assets::AssetArchive& asse
         else render_match_start_modal(renderer, assets);
         renderer.set_origin(0, 0);
     }
+
+    render_tactical_pings(renderer, camera);
+    render_ping_wheel(renderer);
+}
+
+void HUD::add_tactical_ping(PingKind kind, uint8_t sender, std::string sender_name, float world_x, float world_y) {
+    if (tactical_pings_.size() >= kMaxActivePings) {
+        tactical_pings_.erase(tactical_pings_.begin());
+    }
+    TacticalPing p{};
+    p.kind = kind;
+    p.sender = sender;
+    p.world_x = world_x;
+    p.world_y = world_y;
+    p.created_ms = ping_clock_ms_;
+    p.sender_name = std::move(sender_name);
+    tactical_pings_.push_back(std::move(p));
+}
+
+void HUD::begin_ping_wheel(int32_t sx, int32_t sy, float wx, float wy, bool from_minimap) {
+    ping_wheel_ = PingWheelState{};
+    ping_wheel_.active = true;
+    ping_wheel_.from_minimap = from_minimap;
+    ping_wheel_.anchor_x = sx;
+    ping_wheel_.anchor_y = sy;
+    ping_wheel_.cur_x = sx;
+    ping_wheel_.cur_y = sy;
+    ping_wheel_.world_x = wx;
+    ping_wheel_.world_y = wy;
+    ping_wheel_.selected = PingKind::Danger;
+    ping_wheel_.dragged = false;
+    quick_ping_armed_ = false;
+}
+
+void HUD::update_ping_wheel(int32_t sx, int32_t sy) {
+    if (!ping_wheel_.active) return;
+    ping_wheel_.cur_x = sx;
+    ping_wheel_.cur_y = sy;
+    ping_wheel_.selected = select_ping_slice(sx - ping_wheel_.anchor_x,
+                                             sy - ping_wheel_.anchor_y,
+                                             &ping_wheel_.dragged);
+}
+
+void HUD::finish_ping_wheel() {
+    if (!ping_wheel_.active) return;
+    const PingKind kind = ping_wheel_.selected;
+    const float wx = ping_wheel_.world_x;
+    const float wy = ping_wheel_.world_y;
+    ping_wheel_ = PingWheelState{};
+    if (ping_cb_) {
+        ping_cb_(kind, wx, wy);
+    }
+}
+
+void HUD::cancel_ping_wheel() noexcept {
+    ping_wheel_ = PingWheelState{};
+    quick_ping_armed_ = false;
 }
 
 void HUD::render_pedestal_glow(IRenderer& renderer, const assets::AssetArchive& assets, int pedestal_idx) {

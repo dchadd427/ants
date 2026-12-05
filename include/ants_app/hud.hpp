@@ -27,6 +27,7 @@
 #include "ants_app/screen_layout.hpp"
 #include "ants_app/shell_layout.hpp"
 #include "ants_app/status_line.hpp"
+#include "ants_app/tactical_ping.hpp"
 #include "ants_app/window_art.hpp"
 
 namespace ants::app {
@@ -186,6 +187,19 @@ public:
     void spawn_click_marker(int32_t world_x, int32_t world_y) {
         if (on_spawn_click_marker_) on_spawn_click_marker_(world_x, world_y);
     }
+
+    // 4-way League-of-Legends-style teammate tactical pings
+    void set_ping_callback(std::function<void(PingKind, float, float)> cb) { ping_cb_ = std::move(cb); }
+    void add_tactical_ping(PingKind kind, uint8_t sender, std::string sender_name, float world_x, float world_y);
+    void toggle_quick_ping() noexcept { quick_ping_armed_ = !quick_ping_armed_; }
+    bool is_quick_ping_armed() const noexcept { return quick_ping_armed_; }
+    bool is_ping_wheel_active() const noexcept { return ping_wheel_.active; }
+    void begin_ping_wheel(int32_t sx, int32_t sy, float wx, float wy, bool from_minimap);
+    void update_ping_wheel(int32_t sx, int32_t sy);
+    void finish_ping_wheel();
+    void cancel_ping_wheel() noexcept;
+    const std::vector<TacticalPing>& tactical_pings() const noexcept { return tactical_pings_; }
+    const PingWheelState& ping_wheel() const noexcept { return ping_wheel_; }
 
     // Chat System & Text Input: the chat box is always active while the option "Participate In Chat" is on (there is no focus)
     const std::string& get_chat_input() const noexcept { return chat_input_; }
@@ -881,6 +895,17 @@ private:
     bool modern_3d_hud_{false};
     bool hud_3d_pointer_captured_{false};
     hud_3d::Hud3D hud_3d_{};
+
+    // Tactical ping state & rendering helpers
+    void render_tactical_pings(IRenderer& renderer, const ViewportCamera& camera) const;
+    void render_ping_wheel(IRenderer& renderer) const;
+    void render_radar_pings(IRenderer& renderer, int32_t rx, int32_t ry, int32_t rw, int32_t rh,
+                            int32_t world_w_px, int32_t world_h_px) const;
+    std::vector<TacticalPing> tactical_pings_;
+    PingWheelState ping_wheel_{};
+    bool quick_ping_armed_{false};
+    uint64_t ping_clock_ms_{0};
+    std::function<void(PingKind, float, float)> ping_cb_{nullptr};
 };
 
 } // namespace ants::app

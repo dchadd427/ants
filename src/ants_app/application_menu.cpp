@@ -8,6 +8,7 @@
 #include <random>
 
 #include "ants_app/application.hpp"
+#include "ants_app/tactical_ping.hpp"
 #include "ants_app/version.hpp"
 #include "ants_sim/sim_engine.hpp"
 
@@ -524,12 +525,51 @@ void Application::attach_net() {
         live_stats_.on_turn(turn, sim_);
     });
     net_->set_on_wake([this]() { background_pump(); });                            // the browser build: a message of the server wakes a hidden page (docs/NETWORK_PORT.md)
-    net_->set_on_chat([this](const net::ChatMsg& m) {
+    auto remote_ping_limiters = std::make_shared<std::array<PingRateLimiter, 4>>();
+    auto local_ping_limiter = std::make_shared<PingRateLimiter>();
+    net_->set_on_chat([this, remote_ping_limiters](const net::ChatMsg& m) {
         if (m.sender == local_player_id_ || m.sender >= 4) return;                // the own text is in the log already
+        if (m.team && is_ping_wire_message(m.text)) {
+            PingKind kind = PingKind::Danger;
+            int32_t tx = 0;
+            int32_t ty = 0;
+            if (!decode_ping(m.text, &kind, &tx, &ty)) return;
+            if (sim_.alliance_of(m.sender) != local_player_id_) return;
+            const int32_t gw = static_cast<int32_t>(sim_.grid().width());
+            const int32_t gh = static_cast<int32_t>(sim_.grid().height());
+            if (tx < 0 || ty < 0 || tx >= gw || ty >= gh) return;
+            const uint64_t now_ms = static_cast<uint64_t>(SDL_GetTicks());
+            if (!(*remote_ping_limiters)[m.sender].try_consume(now_ms)) return;
+            const float wx = (static_cast<float>(tx) + 0.5f) * static_cast<float>(TILE_SIZE);
+            const float wy = (static_cast<float>(ty) + 0.5f) * static_cast<float>(TILE_SIZE);
+            hud_.add_tactical_ping(kind, m.sender, sim_.get_player_name(m.sender), wx, wy);
+            audio_mixer_.play_sfx(ping_sound_id(kind), 0.75f, 200, false, 0);
+            return;
+        }
         hud_.receive_chat_message(m.sender, sim_.get_player_name(m.sender), m.text, m.team, sim_.get_world_state());
     });
     hud_.set_on_chat_send([this](const std::string& text, bool team) {
         if (network_active()) net_->chat(text, team);
+    });
+    hud_.set_ping_callback([this, local_ping_limiter](PingKind kind, float wx, float wy) {
+        const uint64_t now_ms = static_cast<uint64_t>(SDL_GetTicks());
+        uint64_t lockout_ms = 0u;
+        if (!local_ping_limiter->try_consume(now_ms, &lockout_ms)) {
+            hud_.post_status("Wait before pinging again.", true);
+            return;
+        }
+        const int32_t gw = static_cast<int32_t>(std::max<uint32_t>(1u, sim_.grid().width()));
+        const int32_t gh = static_cast<int32_t>(std::max<uint32_t>(1u, sim_.grid().height()));
+        const int32_t tx = std::clamp(static_cast<int32_t>(wx) / TILE_SIZE, 0, gw - 1);
+        const int32_t ty = std::clamp(static_cast<int32_t>(wy) / TILE_SIZE, 0, gh - 1);
+        const float snapped_wx = (static_cast<float>(tx) + 0.5f) * static_cast<float>(TILE_SIZE);
+        const float snapped_wy = (static_cast<float>(ty) + 0.5f) * static_cast<float>(TILE_SIZE);
+        const uint8_t sender = local_player_id_ < 4 ? local_player_id_ : 0u;
+        hud_.add_tactical_ping(kind, sender, sim_.get_player_name(sender), snapped_wx, snapped_wy);
+        audio_mixer_.play_sfx(ping_sound_id(kind), 0.75f, 200, false, 0);
+        if (network_active()) {
+            net_->chat(encode_ping(kind, tx, ty), true);
+        }
     });
 }
 

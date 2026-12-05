@@ -7,6 +7,7 @@
 #include "ants_app/gl_api.hpp"
 #include "ants_app/hud.hpp"
 #include "ants_app/hud_3d.hpp"
+#include "ants_app/tactical_ping.hpp"
 #include "ants_app/render3d/camera_3d.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
 #include "ants_app/renderer.hpp"
@@ -921,6 +922,84 @@ int main(int argc, char* argv[]) {
         renderer.shutdown();
         SDL_DestroyWindow(win);
         SDL_Quit();
+    } TEST_END();
+
+    // 7. LoL-style 4-way teammate tactical pings: wire encode/decode, radial slice selection, anti-spam rate limiter
+    TEST_CASE("Tactical pings: encode/decode, 4-quadrant wheel selection, and LoL anti-spam rate limiter") {
+        using namespace ants::app;
+
+        // Encode & decode round-trip for all 4 kinds
+        const std::array<std::pair<PingKind, const char*>, 4> cases = {{
+            {PingKind::Danger,     "~PING:D:42:18"},
+            {PingKind::Missing,    "~PING:M:0:63"},
+            {PingKind::Assistance, "~PING:H:19:7"},
+            {PingKind::Attack,     "~PING:A:127:99"},
+        }};
+        for (const auto& [expected_kind, expected_wire] : cases) {
+            PingKind decoded_kind = PingKind::Danger;
+            int32_t tx = -1;
+            int32_t ty = -1;
+            ASSERT_TRUE(is_ping_wire_message(expected_wire));
+            ASSERT_TRUE(decode_ping(expected_wire, &decoded_kind, &tx, &ty));
+            ASSERT_EQ(static_cast<int>(decoded_kind), static_cast<int>(expected_kind));
+            ASSERT_EQ(encode_ping(decoded_kind, tx, ty), std::string(expected_wire));
+            ASSERT_TRUE(ping_label(expected_kind)[0] != '\0');
+            ASSERT_TRUE(ping_glyph(expected_kind)[0] != '\0');
+            ASSERT_GT(ping_sound_id(expected_kind), 0u);
+        }
+
+        // Reject normal chat and malformed ping payloads
+        ASSERT_FALSE(is_ping_wire_message("hello teammate"));
+        ASSERT_FALSE(is_ping_wire_message("~PIN:D:1:2"));
+        PingKind bad_kind = PingKind::Danger;
+        int32_t bx = 0, by = 0;
+        ASSERT_FALSE(decode_ping("hello teammate", &bad_kind, &bx, &by));
+        ASSERT_FALSE(decode_ping("~PING:X:10:20", &bad_kind, &bx, &by));
+        ASSERT_FALSE(decode_ping("~PING:D:10", &bad_kind, &bx, &by));
+        ASSERT_FALSE(decode_ping("~PING:D:10:20:extra", &bad_kind, &bx, &by));
+        ASSERT_FALSE(decode_ping("~PING:D::20", &bad_kind, &bx, &by));
+        ASSERT_FALSE(decode_ping("~PING:D:abc:20", &bad_kind, &bx, &by));
+
+        // 4-quadrant radial wheel selection + deadzone (< 24 px)
+        bool dragged = true;
+        ASSERT_EQ(static_cast<int>(select_ping_slice(0, 0, &dragged)), static_cast<int>(PingKind::Danger));
+        ASSERT_FALSE(dragged);
+        ASSERT_EQ(static_cast<int>(select_ping_slice(10, -15, &dragged)), static_cast<int>(PingKind::Danger));
+        ASSERT_FALSE(dragged);
+
+        ASSERT_EQ(static_cast<int>(select_ping_slice(0, -40, &dragged)), static_cast<int>(PingKind::Danger));
+        ASSERT_TRUE(dragged);
+        ASSERT_EQ(static_cast<int>(select_ping_slice(-40, 5, &dragged)), static_cast<int>(PingKind::Missing));
+        ASSERT_TRUE(dragged);
+        ASSERT_EQ(static_cast<int>(select_ping_slice(45, -8, &dragged)), static_cast<int>(PingKind::Assistance));
+        ASSERT_TRUE(dragged);
+        ASSERT_EQ(static_cast<int>(select_ping_slice(6, 48, &dragged)), static_cast<int>(PingKind::Attack));
+        ASSERT_TRUE(dragged);
+
+        // LoL anti-spam rate limiter: 6-ping burst -> 7th triggers 5000 ms lockout -> refills cleanly after cooldown
+        PingRateLimiter limiter;
+        uint64_t lockout_ms = 999u;
+        for (int i = 0; i < 6; ++i) {
+            ASSERT_TRUE(limiter.try_consume(1000u + static_cast<uint64_t>(i) * 50u, &lockout_ms));
+            ASSERT_EQ(lockout_ms, 0u);
+        }
+        // 7th ping at t=1400ms is blocked and starts 5000ms lockout (until t=6400ms)
+        ASSERT_FALSE(limiter.try_consume(1400u, &lockout_ms));
+        ASSERT_EQ(lockout_ms, 5000u);
+        // Still blocked mid-lockout at t=4000ms (2400ms remaining)
+        ASSERT_FALSE(limiter.try_consume(4000u, &lockout_ms));
+        ASSERT_EQ(lockout_ms, 2400u);
+        // After cooldown expires at t=6400ms (5400ms elapsed since t=1000ms -> 1 token refilled), allowed again!
+        ASSERT_TRUE(limiter.try_consume(6400u, &lockout_ms));
+        ASSERT_EQ(lockout_ms, 0u);
+        // Immediate follow-up hits 0 tokens -> lockout again
+        ASSERT_FALSE(limiter.try_consume(6450u, &lockout_ms));
+        ASSERT_EQ(lockout_ms, 5000u);
+        // Long idle (+30s) refills back to full 6-ping burst
+        for (int i = 0; i < 6; ++i) {
+            ASSERT_TRUE(limiter.try_consume(40000u + static_cast<uint64_t>(i) * 10u, &lockout_ms));
+        }
+        ASSERT_FALSE(limiter.try_consume(40100u, &lockout_ms));
     } TEST_END();
 
     std::cout << "test_hud_3d: " << g_test_count << " tests, " << g_assert_count
