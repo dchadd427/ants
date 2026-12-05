@@ -732,8 +732,14 @@ async function loginDiscord() {
   }
 
   if (IS_DEV_SERVER) {
-    const me = await fetchJsonWithTimeout(`${baseUrl}/hub/me`, 2000);
-    if (me.ok && me.data && me.data.discordOAuth === true) {
+    const me = await fetchJsonWithTimeout(`${baseUrl}/hub/me`, 2500);
+    if (!me.ok || !me.data) {
+      return {
+        ok: false,
+        error: `Local dev server (${baseUrl}) is not reachable. Run "npm run dev" to start it.`,
+      };
+    }
+    if (me.data.discordOAuth === true) {
       return loginDiscordViaExternalBrowser(baseUrl);
     }
   }
@@ -934,8 +940,13 @@ if (!gotSingleInstanceLock) {
         for (const w of devWatchers) {
           try { w.close(); } catch (_err) {}
         }
-        app.relaunch();
-        app.exit(0);
+        if (IS_DEV_SERVER) {
+          // Signal dev_stack.js to respawn Electron cleanly while keeping ants_server + proxy alive.
+          app.exit(42);
+        } else {
+          app.relaunch();
+          app.exit(0);
+        }
       }, 250);
     };
 

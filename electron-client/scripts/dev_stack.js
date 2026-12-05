@@ -59,7 +59,9 @@ const SERVER_ONLY = process.argv.includes('--server-only');
 const IS_WIN = process.platform === 'win32';
 const COOKIE_NAME = 'ants_dev_user';
 const OAUTH_STATE_COOKIE = 'ants_dev_oauth_state';
+const ELECTRON_RELAUNCH_CODE = 42;
 const MAX_CHAT_HISTORY = 50;
+const DEV_PROFILES_PATH = path.join(REPO_ROOT, '.local-server', 'results', 'dev-profiles.json');
 
 function getDiscordOAuthConfig() {
   const clientId = String(process.env.ANTS_HUB_DISCORD_CLIENT_ID || '').trim();
@@ -312,6 +314,31 @@ function createDevHub() {
   const wss = new WebSocketServer({ noServer: true });
   const clients = new Map(); // ws -> { id, user, here }
   const userProfiles = new Map(); // user -> { name, avatar, role }
+  try {
+    if (fs.existsSync(DEV_PROFILES_PATH)) {
+      const saved = JSON.parse(fs.readFileSync(DEV_PROFILES_PATH, 'utf8'));
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+        for (const [k, v] of Object.entries(saved)) {
+          if (v && typeof v.name === 'string') {
+            userProfiles.set(k, {
+              name: v.name,
+              avatar: typeof v.avatar === 'string' ? v.avatar : '',
+              role: typeof v.role === 'string' ? v.role : 'dev',
+            });
+          }
+        }
+      }
+    }
+  } catch (_err) {}
+
+  function saveUserProfiles() {
+    try {
+      fs.mkdirSync(path.dirname(DEV_PROFILES_PATH), { recursive: true });
+      const obj = {};
+      for (const [k, v] of userProfiles.entries()) obj[k] = v;
+      fs.writeFileSync(DEV_PROFILES_PATH, JSON.stringify(obj, null, 2), 'utf8');
+    } catch (_err) {}
+  }
   const oauthStates = new Map(); // state -> { exp, nonce }
   const completedNonces = new Map(); // nonce -> { exp, user }
   const chatHistory = [
@@ -648,6 +675,7 @@ function createDevHub() {
 
         const profile = { name: displayName, avatar: avatarUrl, role: 'discord' };
         userProfiles.set(displayName, profile);
+        saveUserProfiles();
         if (stateEntry && stateEntry.nonce) {
           completedNonces.set(stateEntry.nonce, { exp: Date.now() + 5 * 60 * 1000, user: profile });
         }
@@ -975,12 +1003,22 @@ async function main() {
     return;
   }
 
-  console.log('[dev_stack] Launching Electron client...');
-  electronProc = spawnElectron();
-  electronProc.on('exit', (code) => {
-    console.log(`[dev_stack] Electron exited (code ${code}).`);
-    shutdown(code || 0);
-  });
+  function startElectronClient() {
+    console.log('[dev_stack] Launching Electron client...');
+    electronProc = spawnElectron();
+    electronProc.on('exit', (code) => {
+      if (shuttingDown) return;
+      if (code === ELECTRON_RELAUNCH_CODE) {
+        console.log('[dev_stack] Electron requested reload — respawning client (keeping server alive)...');
+        startElectronClient();
+        return;
+      }
+      console.log(`[dev_stack] Electron exited (code ${code}).`);
+      shutdown(code || 0);
+    });
+  }
+
+  startElectronClient();
 }
 
 main().catch((err) => {
