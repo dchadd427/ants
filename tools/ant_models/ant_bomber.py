@@ -59,7 +59,7 @@ except ImportError:
         torus_arc,
     )
 
-_BOMB_CHARGE_MAT = "gear_dark"
+_BOMB_CHARGE_MAT = "bomb_charge"
 _BOMB_CUP_TRIM_MAT = "gear_dark"
 
 
@@ -283,9 +283,9 @@ def _build_goggles(
         goggle_yaw=yaw_mag,
         mount_offset=(mount_dx, 0.0, mount_dz),
     )
-    # Chunky wide aviator goggle barrels matching 1998 abst301/abst201/abst901 front width & projection!
-    bore_r = max(0.056, max_lid_r + 0.0060)
-    lens_z = max(0.130, max_lid_z + 0.054)
+    # Compact chunky aviator goggle barrels clearing full blink=0..1 without long protruding tubes.
+    bore_r = max(0.056, max_lid_r + 0.0055)
+    lens_z = max(0.082, max_lid_z + 0.018)
 
     for side_sign, eye_pos in ((+1.0, eye_left), (-1.0, eye_right)):
         mount = (eye_pos[0] + side_sign * mount_dx, eye_pos[1], eye_pos[2] + mount_dz)
@@ -404,21 +404,21 @@ def _build_cup_bomb(
         return (0.37 + 0.26 * u) * h
 
     if lod == "lod1":
-        parts.append(cylinder(0.45 * h, 0.58 * h, 1.56 * h, radial_segs=10, bevel=0.0, axis="y", name=f"{prefix}_charge_drum", material="gear_dark").translate(0.0, 0.80 * h, 0.0))
-        parts.append(cylinder(0.56 * h, 0.60 * h, 0.34 * h, radial_segs=10, bevel=0.0, axis="y", name=f"{prefix}_cup_team", material="chitin_team").translate(0.0, 0.62 * h, 0.0))
+        parts.append(cylinder(0.50 * h, 0.42 * h, 1.84 * h, radial_segs=10, bevel=0.0, axis="y", name=f"{prefix}_charge_drum", material=_BOMB_CHARGE_MAT).translate(0.0, 0.94 * h, 0.0))
+        parts.append(cylinder(0.56 * h, 0.60 * h, 0.34 * h, radial_segs=10, bevel=0.0, axis="y", name=f"{prefix}_cup_team", material="chitin_team").translate(0.0, 0.56 * h, 0.0))
         return parts
     if lod == "lod0":
-        # Cast-iron canister + drum with crisp team-colored painted belly band & top finial collar!
-        parts.append(cylinder(r_at(0.0), 0.56 * h, 1.58 * h, radial_segs=22, bevel=0.03 * h, axis="y", name=f"{prefix}_charge_drum", material="gear_dark").translate(0.0, 0.80 * h, 0.0))
-        parts.append(cylinder(r_at(0.28) + 0.03 * h, r_at(0.74) + 0.03 * h, 0.38 * h, radial_segs=22, bevel=0.01 * h, axis="y", name=f"{prefix}_cup_team", material="chitin_team").translate(0.0, 0.54 * h, 0.0))
-        parts.append(cylinder(0.40 * h, 0.24 * h, 0.16 * h, radial_segs=20, bevel=0.01 * h, axis="y", name=f"{prefix}_top_collar", material="chitin_team").translate(0.0, 1.58 * h, 0.0))
-        parts.append(cylinder(0.11 * h, 0.10 * h, 0.06 * h, radial_segs=12, bevel=0.008 * h, axis="y", name=f"{prefix}_fuse_socket", material="gear_gold_metal").translate(0.0, 1.635 * h, 0.0))
+        # Bold bright magenta/pink tapered dynamite charge rising proudly from the pack canister.
+        parts.append(cylinder(r_at(0.0), 0.56 * h, 0.98 * h, radial_segs=18, bevel=0.02 * h, axis="y", name=f"{prefix}_cup_bot", material=_BOMB_CUP_TRIM_MAT).translate(0.0, 0.49 * h, 0.0))
+        parts.append(cylinder(0.54 * h, 0.44 * h, 1.18 * h, radial_segs=20, bevel=0.04 * h, axis="y", name=f"{prefix}_charge_drum", material=_BOMB_CHARGE_MAT).translate(0.0, 1.32 * h, 0.0))
+        parts.append(cylinder(r_at(0.28) + 0.03 * h, r_at(0.74) + 0.03 * h, 0.38 * h, radial_segs=20, bevel=0.01 * h, axis="y", name=f"{prefix}_cup_team", material="chitin_team").translate(0.0, 0.54 * h, 0.0))
+        parts.append(cylinder(0.11 * h, 0.10 * h, 0.06 * h, radial_segs=12, bevel=0.008 * h, axis="y", name=f"{prefix}_fuse_socket", material="gear_gold_metal").translate(0.0, 1.91 * h, 0.0))
         if abs(fuse_curve_x) < 1e-4:
-            f_pts = [(0.0, 1.63 * h, 0.0), (0.04 * h, 2.08 * h, -0.18 * h), (-0.02 * h, 2.52 * h, -0.42 * h), (0.01 * h, 2.94 * h, -0.78 * h)]
+            f_pts = [(0.0, 1.90 * h, 0.0), (0.04 * h, 2.30 * h, -0.18 * h), (-0.02 * h, 2.70 * h, -0.40 * h), (0.01 * h, 3.08 * h, -0.72 * h)]
         else:
             fdir = 1.0 if fuse_curve_x > 0.0 else -1.0
             fspan = max(0.68 * h, abs(fuse_curve_x) * 2.1)
-            f_pts = [(0.0, 1.63 * h, 0.0), (0.14 * fdir * fspan, 2.08 * h, -0.08 * h), (0.48 * fdir * fspan, 2.52 * h, -0.18 * h), (1.06 * fdir * fspan, 2.94 * h, -0.18 * h)]
+            f_pts = [(0.0, 1.90 * h, 0.0), (0.14 * fdir * fspan, 2.30 * h, -0.08 * h), (0.48 * fdir * fspan, 2.70 * h, -0.18 * h), (1.06 * fdir * fspan, 3.08 * h, -0.18 * h)]
         parts.append(curved_tube(f_pts, [0.056 * h, 0.052 * h, 0.046 * h, 0.040 * h], samples_per_seg=3, radial_segs=10, cap_rings=2, name=f"{prefix}_fuse", material="fuse_white"))
         parts.append(sphere(0.095 * h if lit else 0.062 * h, u_segs=12, v_segs=8, name=f"{prefix}_fuse_tip", material=("gear_gold" if lit else "gear_dark")).translate(*f_pts[-1]))
         return parts
@@ -485,44 +485,44 @@ def _build_cup_bomb(
 
     drum = (
         cylinder(
-            0.52 * h,
-            0.52 * h,
-            0.88 * h,
+            0.55 * h,
+            0.44 * h,
+            1.14 * h,
             radial_segs=22,
-            bevel=0.036 * h,
+            bevel=0.042 * h,
             axis="y",
             name=f"{prefix}_charge_drum",
             material=_BOMB_CHARGE_MAT,
         )
-        .translate(0.0, 1.19 * h, 0.0)
+        .translate(0.0, 1.32 * h, 0.0)
     )
     parts.append(drum)
 
     socket = (
         cylinder(0.098 * h, 0.090 * h, 0.044 * h, radial_segs=14, bevel=0.008 * h, axis="y", name=f"{prefix}_fuse_socket", material="gear_dark")
-        .translate(0.0, 1.635 * h, 0.0)
+        .translate(0.0, 1.895 * h, 0.0)
     )
     parts.append(socket)
 
     if abs(fuse_curve_x) < 1e-4:
         # Center bomb fuse arches gracefully up & rearward (-Z) with a subtle S-flick, clear of both antennae!
         fuse_pts = [
-            (0.0, 1.63 * h, 0.0),
-            (0.05 * h, 2.08 * h, -0.18 * h),
-            (-0.04 * h, 2.52 * h, -0.42 * h),
-            (0.03 * h, 2.84 * h, -0.64 * h),
-            (0.01 * h, 2.94 * h, -0.78 * h),
+            (0.0, 1.89 * h, 0.0),
+            (0.05 * h, 2.28 * h, -0.18 * h),
+            (-0.04 * h, 2.66 * h, -0.40 * h),
+            (0.03 * h, 2.94 * h, -0.60 * h),
+            (0.01 * h, 3.04 * h, -0.72 * h),
         ]
     else:
         fdir = 1.0 if fuse_curve_x > 0.0 else -1.0
         fspan = max(0.68 * h, abs(fuse_curve_x) * 2.1)
         # 2x longer braided white cord fuses with playful outward & rearward S-curve arcs (clear of antennae!).
         fuse_pts = [
-            (0.0, 1.63 * h, 0.0),
-            (0.10 * fdir * fspan, 2.08 * h, -0.08 * h),
-            (0.42 * fdir * fspan, 2.52 * h, -0.18 * h),
-            (0.78 * fdir * fspan, 2.84 * h, -0.22 * h),
-            (1.06 * fdir * fspan, 2.94 * h, -0.18 * h),
+            (0.0, 1.89 * h, 0.0),
+            (0.10 * fdir * fspan, 2.28 * h, -0.08 * h),
+            (0.42 * fdir * fspan, 2.66 * h, -0.18 * h),
+            (0.78 * fdir * fspan, 2.94 * h, -0.22 * h),
+            (1.06 * fdir * fspan, 3.04 * h, -0.18 * h),
         ]
     fuse = curved_tube(
         fuse_pts,
@@ -648,11 +648,11 @@ def _build_dynamite_pack(
 
         scene.add("dynamite_pack", rounded_box(0.042, 0.036, 0.018, bevel=0.0055, segs=3, name="bomb_rack_buckle", material="gear_gold_metal").rotate_xyz(rx=pack_rx).translate(0.0, pack_y + 0.058, pack_z - 0.128))
 
-    # Seat 3 cup-bombs into rucksack pockets (`pack_bomb_center` node lets `PlantBomb` draw center bomb!).
+    # Seat 3 bold fanned magenta/pink cup-bombs into rucksack pockets (`pack_bomb_center` lets `PlantBomb` draw center bomb!).
     pack_specs = (
-        (+25.0, -24.0, -0.106, 0.042, -0.070, 0.088, -0.036, "dynamite_pack"),
-        (0.0, -27.0, 0.000, 0.068, -0.090, 0.090, 0.000, "pack_bomb_center"),
-        (-25.0, -24.0, +0.106, 0.042, -0.070, 0.088, +0.036, "dynamite_pack"),
+        (+32.0, -24.0, -0.116, 0.046, -0.072, 0.104, -0.036, "dynamite_pack"),
+        (0.0, -26.0, 0.000, 0.072, -0.092, 0.108, 0.000, "pack_bomb_center"),
+        (-32.0, -24.0, +0.116, 0.046, -0.072, 0.104, +0.036, "dynamite_pack"),
     )
     for idx, (rz_deg, rx_deg, ox, oy, oz, cup_h, fuse_dx, target_node) in enumerate(pack_specs):
         if lod != "lod1":
@@ -1292,9 +1292,9 @@ def build_bomber(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuild
     head_c, head_r, eye_l, eye_r, head_back_z = _scale_bomber_head_and_tall_antennae(
         scene,
         anchors,
-        head_scale_x=0.88,
-        head_scale_y=0.82,
-        head_scale_z=0.84,
+        head_scale_x=0.96,
+        head_scale_y=0.84,
+        head_scale_z=0.86,
     )
     _build_goggles(
         scene,

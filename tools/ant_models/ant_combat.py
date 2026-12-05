@@ -87,18 +87,18 @@ except ImportError:
 
 Vec3 = Tuple[float, float, float]
 
-# Lower, forward-leaning linebacker commando head tucked prowling ahead of massive shoulders (`acst301`/`901`).
-HEAD_CENTER: Vec3 = (0.0, 0.958, 0.176)
+# Low, shoulder-sunk linebacker commando head tucked directly between massive squared shoulders (`acst301`/`901`).
+HEAD_CENTER: Vec3 = (0.0, 0.878, 0.152)
 HEAD_SCALE = 1.00
 EYE_OFFSET: Vec3 = (0.098, -0.002, 0.128)  # left eye relative to head center
 
-# Wide-sweeping curved gorilla arm path (left +X; right -X mirrors cleanly; ~1.28 W total).
+# Wide-sweeping curved gorilla arm path (left +X; right -X mirrors cleanly; tightened S/SE/SW stance).
 ARM_PTS_LEFT: List[Vec3] = [
     (0.320, 0.680, -0.015),   # broad rounded shoulder socket
-    (0.482, 0.560, 0.032),    # bulging outer ape bicep
-    (0.514, 0.372, 0.105),    # sweeping muscular outer elbow/forearm
-    (0.445, 0.236, 0.215),    # heavy beveled gauntlet wrist
-    (0.396, 0.190, 0.268),    # low crouched dark fist center
+    (0.482, 0.560, 0.028),    # bulging outer ape bicep
+    (0.514, 0.372, 0.092),    # sweeping muscular outer elbow/forearm
+    (0.442, 0.236, 0.185),    # heavy beveled gauntlet wrist
+    (0.392, 0.190, 0.228),    # low crouched dark fist center
 ]
 
 
@@ -262,11 +262,11 @@ def _build_torso(scene: SceneBuilder) -> np.ndarray:
         scene.add("body", abs_parts)
 
     pelvis = superellipsoid(0.165, 0.096, 0.142, e1=0.86, e2=0.88, u_segs=18, v_segs=12, name="pelvis_core", material="gear_dark").translate(0.0, 0.300, -0.055)
-    # Thick muscular dark neck angling forward out of the broad armored shoulders (linebacker stance).
-    neck = superellipsoid(0.142, 0.118, 0.156, e1=0.70, e2=0.82, u_segs=18, v_segs=12, name="neck_collar", material="gear_dark").rotate_xyz(rx=0.40).translate(0.0, 0.794, 0.104)
+    # Thick muscular dark neck tucked snugly between massive squared shoulders (zero thin neck gap).
+    neck = superellipsoid(0.162, 0.112, 0.162, e1=0.68, e2=0.80, u_segs=18, v_segs=12, name="neck_collar", material="gear_dark").rotate_xyz(rx=0.32).translate(0.0, 0.752, 0.094)
     scene.add("body", [pelvis, neck])
     if lod == "showcase":
-        neck_ring = torus_arc(0.140, 0.013, u_segs=20, v_segs=8, plane="xz", name="neck_band", material="gear_dark").scale(1.02, 1.0, 0.94).rotate_xyz(rx=0.40).translate(0.0, 0.816, 0.122)
+        neck_ring = torus_arc(0.152, 0.014, u_segs=20, v_segs=8, plane="xz", name="neck_band", material="gear_dark").scale(1.04, 1.0, 0.94).rotate_xyz(rx=0.32).translate(0.0, 0.768, 0.106)
         scene.add("body", neck_ring)
         sh_socket = (
             ellipsoid(0.056, 0.084, 0.086, u_segs=14, v_segs=10, name="shoulder_socket", material="gear_dark")
@@ -315,10 +315,11 @@ def _commando_head_deform(pos: np.ndarray) -> np.ndarray:
     ax = np.abs(x)
     front = np.clip((z + 0.02) / 0.18, 0.0, 1.0)
 
-    # Strong squared-off softly-rounded crown & broad temples (non-egg, non-alien!).
-    crown = np.clip((y - 0.10) / 0.09, 0.0, 1.0)
-    p[:, 0] *= 1.0 - 0.04 * (crown ** 1.8)
-    p[:, 2] *= 1.0 - 0.04 * (crown ** 1.8)
+    # Wide, flattened boxy commando crown & broad temples (non-egg, non-alien!).
+    crown = np.clip((y - 0.075) / 0.09, 0.0, 1.0)
+    p[:, 0] *= 1.0 - 0.03 * (crown ** 1.8)
+    p[:, 1] -= 0.016 * (crown ** 1.6)
+    p[:, 2] *= 1.0 - 0.03 * (crown ** 1.8)
 
     # Crisp overhanging V-angled brow shelf sweeping across both fierce eyes.
     brow_y = 0.044 + 0.18 * np.minimum(ax, 0.21)
@@ -337,7 +338,7 @@ def _commando_head_deform(pos: np.ndarray) -> np.ndarray:
     p[:, 2] -= 0.040 * socket
 
     # Full, strong, gently-rounded commando jaw & cheeks (only subtle -14% taper, ZERO alien chin!).
-    lower = np.clip((-y - 0.025) / 0.165, 0.0, 1.0)
+    lower = np.clip((-y - 0.020) / 0.148, 0.0, 1.0)
     p[:, 0] *= 1.0 - 0.14 * (lower ** 1.45)
     p[:, 2] *= 1.0 - 0.08 * (lower ** 1.45)
     return p
@@ -360,9 +361,9 @@ def _build_eyelid_shell(name: str, sign: float, r_outer: float, thickness: float
 def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
     hx, hy, hz = HEAD_CENTER
     lod = get_lod()
-    # Compact, strong, softly-rounded boxy commando head (`e1=0.72, e2=0.78`, full rounded jaw!).
+    # Wide, flat-topped boxy commando head (`e1=0.66, e2=0.76`, full rounded jaw!).
     cranium = (
-        superellipsoid(0.226, 0.182, 0.186, e1=0.72, e2=0.78, u_segs=32, v_segs=24, name="cranium", material="chitin_team")
+        superellipsoid(0.248, 0.164, 0.184, e1=0.66, e2=0.76, u_segs=32, v_segs=24, name="cranium", material="chitin_team")
         .deform(_commando_head_deform)
         .translate(hx, hy, hz)
     )
@@ -370,11 +371,11 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
 
     # Thick, fiercely furrowed V-shaped armored brow ridge diving low toward the nose bridge!
     brow_pts = [
-        (0.012, hy + 0.022, hz + 0.198),
-        (0.068, hy + 0.048, hz + 0.200),
-        (0.136, hy + 0.068, hz + 0.174),
-        (0.194, hy + 0.078, hz + 0.120),
-        (0.218, hy + 0.068, hz + 0.052),
+        (0.012, hy + 0.022, hz + 0.196),
+        (0.070, hy + 0.046, hz + 0.198),
+        (0.142, hy + 0.064, hz + 0.172),
+        (0.208, hy + 0.070, hz + 0.118),
+        (0.236, hy + 0.060, hz + 0.050),
     ]
     brow_rads = [(0.028, 0.024), (0.038, 0.029), (0.039, 0.030), (0.032, 0.024), (0.021, 0.017)]
     if lod != "lod1":
@@ -462,21 +463,21 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
             "head",
             superellipsoid(0.044, 0.024, 0.032, e1=0.78, e2=0.84, u_segs=16, v_segs=10, name="clypeus", material="chitin_team")
             .rotate_xyz(rx=0.34)
-            .translate(0.0, hy - 0.104, hz + 0.146),
+            .translate(0.0, hy - 0.096, hz + 0.146),
         )
-        scene.add("head", ellipsoid(0.048, 0.028, 0.034, u_segs=14, v_segs=10, name="mouth_cleft", material="gear_dark").translate(0.0, hy - 0.136, hz + 0.144))
+        scene.add("head", ellipsoid(0.048, 0.028, 0.034, u_segs=14, v_segs=10, name="mouth_cleft", material="gear_dark").translate(0.0, hy - 0.128, hz + 0.144))
         scene.add_mirrored(
             "head",
             ellipsoid(0.040, 0.036, 0.034, u_segs=14, v_segs=10, name="mandible_socket", material="gear_dark")
-            .translate(0.092, hy - 0.122, hz + 0.112),
+            .translate(0.092, hy - 0.114, hz + 0.112),
         )
     # Close-together #1 Fat Crusher lobster-claw mandibles (fat bulbous dome curving horizontally inward to a subtle point!).
     jaw_pts = [
-        (0.092, hy - 0.122, hz + 0.114),
-        (0.100, hy - 0.140, hz + 0.164),
-        (0.074, hy - 0.156, hz + 0.200),
-        (0.038, hy - 0.162, hz + 0.212),
-        (0.018, hy - 0.162, hz + 0.210),
+        (0.092, hy - 0.114, hz + 0.114),
+        (0.100, hy - 0.132, hz + 0.164),
+        (0.074, hy - 0.148, hz + 0.200),
+        (0.038, hy - 0.154, hz + 0.212),
+        (0.018, hy - 0.154, hz + 0.210),
     ]
     jaw_rads = [(0.036, 0.038), (0.050, 0.048), (0.040, 0.038), (0.023, 0.021), (0.0085, 0.0080)]
     if lod == "lod1":
@@ -490,9 +491,9 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
     scene.add_mirrored("mandibles", jaw)
     if lod == "showcase":
         for t_idx, (tx, ty, tz, rx, ry, rz, yaw_deg) in enumerate((
-            (0.062, hy - 0.124, hz + 0.172, 0.015, 0.014, 0.014, 24.0),
-            (0.046, hy - 0.135, hz + 0.194, 0.014, 0.013, 0.014, 10.0),
-            (0.030, hy - 0.145, hz + 0.207, 0.012, 0.011, 0.012, -8.0),
+            (0.062, hy - 0.116, hz + 0.172, 0.015, 0.014, 0.014, 24.0),
+            (0.046, hy - 0.127, hz + 0.194, 0.014, 0.013, 0.014, 10.0),
+            (0.030, hy - 0.137, hz + 0.207, 0.012, 0.011, 0.012, -8.0),
         )):
             tooth = (
                 superellipsoid(rx, ry, rz, e1=0.68, e2=0.72, u_segs=12, v_segs=8, name=f"mandible_tooth_{t_idx}", material="fuse_white")
@@ -503,8 +504,8 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
 
     # Asymmetric battle-ready dark antennae pivoted cleanly at their bases (`antenna_left`/`antenna_right`).
     ant_specs = (
-        ("left",  (+0.114, hy + 0.142, hz + 0.060), (+0.132, hy + 0.208, hz + 0.072), (+0.156, hy + 0.262, hz + 0.088), (+0.184, hy + 0.280, hz + 0.146), (+0.196, hy + 0.242, hz + 0.192), -0.30),
-        ("right", (-0.114, hy + 0.142, hz + 0.052), (-0.138, hy + 0.214, hz + 0.036), (-0.172, hy + 0.278, hz + 0.020), (-0.212, hy + 0.300, hz + 0.056), (-0.226, hy + 0.276, hz + 0.104), +0.34),
+        ("left",  (+0.118, hy + 0.128, hz + 0.060), (+0.136, hy + 0.194, hz + 0.072), (+0.160, hy + 0.248, hz + 0.088), (+0.188, hy + 0.266, hz + 0.146), (+0.200, hy + 0.228, hz + 0.192), -0.30),
+        ("right", (-0.118, hy + 0.128, hz + 0.052), (-0.142, hy + 0.200, hz + 0.036), (-0.176, hy + 0.264, hz + 0.020), (-0.216, hy + 0.286, hz + 0.056), (-0.230, hy + 0.262, hz + 0.104), +0.34),
     )
     for tag, base, mid_a, elbow, club1, club2, rz_s in ant_specs:
         ant_node = f"antenna_{tag}"
@@ -567,9 +568,9 @@ def _build_arms(scene: SceneBuilder) -> Tuple[np.ndarray, np.ndarray, np.ndarray
         f_r_parts.append(part.mirror_x(f"{part.name}_right"))
 
     deltoid_l = (
-        superellipsoid(0.122, 0.112, 0.122, e1=0.84, e2=0.86, u_segs=18, v_segs=12, name="deltoid_cap", material="chitin_team")
-        .rotate_xyz(rz=-0.54)
-        .translate(0.402, 0.644, -0.004)
+        superellipsoid(0.126, 0.118, 0.126, e1=0.68, e2=0.72, u_segs=18, v_segs=12, name="deltoid_cap", material="chitin_team")
+        .rotate_xyz(rz=-0.46)
+        .translate(0.402, 0.676, -0.004)
     )
     deltoid_r = deltoid_l.mirror_x("deltoid_cap_right")
     if lod != "lod1":
@@ -578,7 +579,7 @@ def _build_arms(scene: SceneBuilder) -> Tuple[np.ndarray, np.ndarray, np.ndarray
         forearm_muscle = (
             superellipsoid(0.076, 0.074, 0.104, e1=0.82, e2=0.86, u_segs=16, v_segs=12, name="forearm_muscle", material="chitin_dark")
             .rotate_xyz(rx=0.62, ry=-0.42, rz=0.16)
-            .translate(0.482, 0.312, 0.156)
+            .translate(0.482, 0.312, 0.136)
         )
         _add_forearm_pair(forearm_muscle)
 
@@ -685,8 +686,8 @@ def _build_legs(scene: SceneBuilder) -> None:
     scene.set_node_transform("legs", translation=(0.0, 0.0, 0.0))
     # Subtle per-leg brawler stance individuality: (outward foot dx, foot stride dz, knee dy, knee dz, dyaw).
     stance = {
-        "mid_left":   (+0.010, +0.020, -0.010, -0.010, +0.06),
-        "mid_right":  (-0.006, -0.016, +0.006, +0.006, -0.05),
+        "mid_left":   (+0.010, +0.014, -0.010, -0.010, +0.06),
+        "mid_right":  (-0.006, -0.012, +0.006, +0.006, -0.05),
         "rear_left":  (-0.008, -0.014, +0.008, +0.006, -0.04),
         "rear_right": (+0.012, +0.018, -0.010, -0.012, +0.07),
     }
@@ -700,8 +701,8 @@ def _build_legs(scene: SceneBuilder) -> None:
                 (0.162, 0.308, +0.028 + 0.2 * dz),
                 (0.228 + 0.5 * dx, 0.280 + 0.4 * kdy, -0.028 + 0.5 * kdz),
                 (0.264 + 0.8 * dx, 0.226 + kdy, -0.078 + kdz + 0.4 * dz),
-                (0.248 + 0.9 * dx, 0.118 + 0.4 * kdy, +0.006 + 0.8 * dz),
-                (0.232 + dx, 0.032, +0.084 + dz),
+                (0.248 + 0.9 * dx, 0.118 + 0.4 * kdy, -0.008 + 0.8 * dz),
+                (0.232 + dx, 0.032, +0.058 + dz),
             ],
             foot_yaw=0.20 + dyaw,
             side=side,
@@ -1184,7 +1185,7 @@ def build_combat(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuild
     _build_right_bicep_cloth(scene, cloth_ctr, cloth_tan, right_arm_verts)
 
     # Assemble clean hierarchical rig matching `base_ant.py` while keeping `legs` rooted on Y = 0.0!
-    neck_pivot = (0.0, 0.812, 0.116)
+    neck_pivot = (0.0, 0.768, 0.104)
     scene.set_node_transform("upper_body", translation=(0.0, 0.460, -0.025))
     scene.attach_world_node("body", "upper_body")
     scene.attach_world_node("gear_bandolier", "upper_body")
@@ -1219,11 +1220,11 @@ def build_combat(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuild
     scene.ground_to_y(0.0)
     _add_combat_idle_animation(scene)
     _add_combat_attack_animation(scene)
-    # Uniformly scale Combat Ant down to 0.80x (geometry, node pivots, and Idle/Attack heave translations)
-    # for authentic proportions alongside Worker while preserving every sculpt detail and animation.
-    scene.scale_all(0.80)
+    # Uniformly scale Combat Ant to 0.86x (geometry, node pivots, and Idle/Attack heave translations)
+    # so the shoulder-sunk commando keeps >= 1.05 height alongside Worker while preserving every sculpt detail.
+    scene.scale_all(0.86)
     scene.ground_to_y(0.0)
-    # Sync all 4 individual grounded legs to Combat's final 0.80x Idle & Attack clips!
+    # Sync all 4 individual grounded legs to Combat's final 0.86x Idle & Attack clips!
     sync_leg_flex_to_clip(scene, "Idle")
     sync_leg_flex_to_clip(scene, "Attack", swivel=0.0)
     add_combat_hit(scene)

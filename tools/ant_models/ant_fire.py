@@ -176,9 +176,9 @@ def _brim_radial_and_y(theta: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.nd
     rear_w = (s_rear * s_rear) * (2.0 - s_rear * s_rear)
     rear_quarter_w = side_w * rear_w
 
-    x_flare = 0.16 * front_w + 0.19 * side_w + 0.22 * rear_w + 0.28 * rear_quarter_w
-    z_flare = 0.28 * front_w + 0.15 * side_w + 0.60 * rear_w
-    y_shift = -0.004 * front_w + 0.012 * side_w * (1.0 - 0.80 * rear_w) - 0.125 * rear_w
+    x_flare = 0.28 * front_w + 0.26 * side_w + 0.34 * rear_w + 0.40 * rear_quarter_w
+    z_flare = 0.34 * front_w + 0.18 * side_w + 0.68 * rear_w
+    y_shift = -0.002 * front_w + 0.014 * side_w * (1.0 - 0.80 * rear_w) - 0.095 * rear_w
     return x_flare, z_flare, y_shift
 
 
@@ -320,27 +320,27 @@ def _build_giant_letter_a(
     parts: List[MeshPart] = []
     thickness = 0.020  # [-0.010, +0.010] -> shifted +0.004 => [-0.006 inside, +0.014 proud]
     front_z = 0.5 * shield_depth
-    stroke_w = 0.043
-    leg_len = 0.198
-    tilt_deg = 26.0
+    stroke_w = 0.038
+    leg_len = 0.156
+    tilt_deg = 25.0
 
     left_leg = (
         _subdivided_rounded_box(stroke_w, leg_len, thickness, bevel=0.004, nx=6, ny=16, nz=4, name="letter_a_left", material="gear_accent")
         .rotate_xyz(rz=-tilt_deg, degrees=True)
-        .translate(-0.054, y_offset, 0.004)
+        .translate(-0.044, y_offset, 0.004)
     )
     right_leg = (
         _subdivided_rounded_box(stroke_w, leg_len, thickness, bevel=0.004, nx=6, ny=16, nz=4, name="letter_a_right", material="gear_accent")
         .rotate_xyz(rz=+tilt_deg, degrees=True)
-        .translate(+0.054, y_offset, 0.004)
+        .translate(+0.044, y_offset, 0.004)
     )
     apex = (
-        _subdivided_rounded_box(0.058, 0.030, thickness, bevel=0.004, nx=8, ny=4, nz=4, name="letter_a_apex", material="gear_accent")
-        .translate(0.0, 0.082 + y_offset, 0.004)
+        _subdivided_rounded_box(0.052, 0.026, thickness, bevel=0.004, nx=8, ny=4, nz=4, name="letter_a_apex", material="gear_accent")
+        .translate(0.0, 0.064 + y_offset, 0.004)
     )
     crossbar = (
-        _subdivided_rounded_box(0.156, 0.032, thickness, bevel=0.004, nx=12, ny=4, nz=4, name="letter_a_bar", material="gear_accent")
-        .translate(0.0, -0.024 + y_offset, 0.004)
+        _subdivided_rounded_box(0.132, 0.028, thickness, bevel=0.004, nx=12, ny=4, nz=4, name="letter_a_bar", material="gear_accent")
+        .translate(0.0, -0.020 + y_offset, 0.004)
     )
     raw_parts = [left_leg, right_leg, apex, crossbar]
 
@@ -391,12 +391,12 @@ def _build_fire_helmet(
     orig_hrx, _, orig_hrz = orig_head_radii
     eyelid_top_y = _measure_eyelid_max_y(scene, eye_left, closed_angle)
 
-    # Seat the yellow brim snugly above his cute eyes while preserving clean blink clearance (~9+ mm across blink=0..1).
-    shell_y = max(eyelid_top_y - 0.031, head_top[1] - 0.136)
-    shell_z = hz - 0.008
-    # Sleek longitudinal firefighter dome (W <= D), slightly lower crown so fluted ribs peek cleanly above the landscape shield.
-    dome_rx = max(hrx + 0.022, orig_hrx + 0.010)
-    dome_ry = max(0.258, (head_top[1] - shell_y) + 0.120)
+    # Seat the yellow brim higher above his cheeks & eyes so the face reads clearly underneath while preserving blink clearance.
+    shell_y = max(eyelid_top_y - 0.014, head_top[1] - 0.118)
+    shell_z = hz - 0.010
+    # Wider, flatter firefighter dome (eliminates tall narrow teardrop profile, especially N/NE/NW).
+    dome_rx = max(hrx + 0.036, orig_hrx + 0.024)
+    dome_ry = max(0.214, (head_top[1] - shell_y) + 0.088)
     dome_rz = max(hrz + 0.044, orig_hrz + 0.028)
 
     # 1. Option 3 deeply-fluted vintage ribbed dome + traditional swept firefighter brim (80x32 high-res!).
@@ -506,13 +506,13 @@ def _build_fire_helmet(
             )
             scene.add("fire_helmet", rib)
 
-    # 3. Proud, taller upright firefighter front shield wrapping the front crown + bigger crimson 'A' (`afst301`).
-    shield_w = dome_rx * 1.98
-    shield_h = dome_ry * 1.06
-    shield_depth = 0.086
-    curve_depth = 0.132
-    shield_tilt_x = -13.5
-    shield_pos = (hx, shell_y + 0.172, shell_z + dome_rz - 0.026)
+    # 3. Wider, lower firefighter front shield wrapping the front visor + crisp lower crimson 'A' (`afst301`).
+    shield_w = dome_rx * 1.92
+    shield_h = dome_ry * 0.90
+    shield_depth = 0.082
+    curve_depth = 0.126
+    shield_tilt_x = -15.0
+    shield_pos = (hx, shell_y + 0.124, shell_z + dome_rz - 0.022)
 
     shield = (
         _build_option3_wide_shield(shield_w, shield_h, shield_depth, curve_depth)

@@ -164,14 +164,14 @@ def _build_scuba_mask(
     ey = eye_left[1]
     eye_max_x, eye_max_dy, eye_max_z = _measure_eyelid_world_envelope(scene, eye_left, closed_angle)
 
-    mask_y = ey + 0.004
+    mask_y = ey
     oval_exp = 1.0  # Pure smooth horizontal ellipse (p=2.0, zero flat sides or boxy corners!)
-    curve_depth = 0.052
+    curve_depth = 0.056
 
-    # Wide smooth true-oval open window framing both cute eyes & eyelids cleanly with generous corner margin.
-    rx_in = max(hrx * 0.86, (eye_max_x - hx) + 0.025)
-    ry_in = max(0.104, eye_max_dy + 0.020)
-    wall_t = 0.040  # Bold chunky smooth yellow plastic scuba bezel matching asst301..701
+    # Wide smooth horizontal-oval open window spanning the full face width with compact height & bold rim.
+    rx_in = max(hrx * 0.98, (eye_max_x - hx) + 0.038)
+    ry_in = max(0.088, eye_max_dy + 0.012)
+    wall_t = 0.044  # Bold chunky smooth yellow plastic scuba bezel matching asst301..701
     rx_out = rx_in + wall_t
 
     # Seat the translucent visor safely ahead of eyelid sweep even at the curved outer corner of the eye.
@@ -290,11 +290,12 @@ def _build_scuba_mask(
         scene.add("scuba_mask", strap)
 
     if lod == "showcase":
+        buckle_z = max(hz + hrz * 0.68, visor_z_center - curve_depth - 0.062)
         for side_sign, tag in ((+1.0, "left"), (-1.0, "right")):
             buckle = (
                 rounded_box(0.038, 0.068, 0.070, bevel=0.012, segs=3, name=f"scuba_buckle_{tag}", material="gear_yellow_plastic")
                 .rotate_xyz(ry=side_sign * 0.30)
-                .translate(hx + side_sign * max(hrx, rx_out - 0.022), mask_y + 0.004, hz + hrz * 0.68)
+                .translate(hx + side_sign * max(hrx, rx_out - 0.022), mask_y + 0.004, buckle_z)
             )
             scene.add("scuba_mask", buckle)
 
@@ -788,9 +789,9 @@ def _trim_swimmer_crown(scene: SceneBuilder, anchors: Dict[str, Any]) -> Optiona
     if "head" not in scene.nodes:
         return None
     ey_mid = 0.5 * (float(anchors["eye_left"][1]) + float(anchors["eye_right"][1]))
-    crown_start_y = ey_mid + 0.028
-    crown_cap_h = 0.106
-    crown_p = 2.6
+    crown_start_y = ey_mid + 0.042
+    crown_cap_h = 0.128
+    crown_p = 2.8
 
     def _flatten_crown(pos: np.ndarray) -> np.ndarray:
         p = pos.copy()

@@ -1499,8 +1499,8 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
         from tools.ant_models import ant_fire
 
         scenes = self._build_all_six()
-        # 1. Worker & Thief heads stay well-proportioned (not overly wide).
-        for cls_name, max_ratio in (("worker", 1.06), ("thief", 1.24)):
+        # 1. Worker & Thief heads stay well-proportioned (1998 heart/pear silhouette, not overly wide).
+        for cls_name, max_ratio in (("worker", 1.31), ("thief", 1.36)):
             cran = next(p for p in scenes[cls_name].world_parts() if p.name == "cranium")
             b0, b1 = cran.bounds()
             ratio = float((b1[0] - b0[0]) / (b1[1] - b0[1]))

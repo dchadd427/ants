@@ -88,7 +88,7 @@ def _slim_worker_torso_and_tail(scene: SceneBuilder, anchors: dict) -> None:
         if p.name in slim_names:
             new_body.append(
                 p.translate(-tc[0], -tc[1], -tc[2])
-                .scale(0.93, 1.04, 0.93)
+                .scale(0.98, 1.03, 0.98)
                 .translate(tc[0], tc[1], tc[2])
             )
         elif p.name == "neck_collar":
@@ -121,7 +121,7 @@ def _slim_worker_torso_and_tail(scene: SceneBuilder, anchors: dict) -> None:
         scene.nodes["gaster"] = [
             p.translate(-gp[0], -gp[1], -gp[2])
             .rotate_xyz(rx=-g_tilt)
-            .scale(0.76, 0.76, 1.00)
+            .scale(0.82, 0.82, 1.00)
             .rotate_xyz(rx=g_tilt)
             .translate(gp[0], gp[1], gp[2])
             for p in scene.get_node("gaster")
@@ -140,10 +140,10 @@ def _sculpt_worker_head_profile(scene: SceneBuilder, anchors: dict) -> None:
     """
     hc = np.asarray(anchors["head_center"], dtype=np.float64)
     nc = np.asarray(anchors["neck_center"], dtype=np.float64)
-    x_scale = 0.94
-    z_scale = 0.88
-    face_dz = -0.018  # keeps front facial features flush on the 0.88x compressed cranium face
-    eye_out = -0.009  # centers eyes harmoniously inside the slimmer rounded cranium
+    x_scale = 1.04
+    z_scale = 0.90
+    face_dz = -0.014  # keeps front facial features flush on the 0.90x compressed cranium face
+    eye_out = +0.004  # centers eyes harmoniously inside the bulbous wide cranium
 
     def _deform_head(pos: np.ndarray) -> np.ndarray:
         p = pos.copy()
@@ -280,7 +280,7 @@ def _sculpt_worker_head_profile(scene: SceneBuilder, anchors: dict) -> None:
         xf = scene.get_node_transform(ant_node)
         if xf is None:
             continue
-        bx = side * 0.136
+        bx = side * 0.152
         bz = float(hc[2]) + 0.010
         by = float(hc[1]) + 0.106
         if cr_pts is not None:
@@ -583,14 +583,14 @@ def build_worker(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuild
         hx, hy, hz = anchors["head_center"]
         with lod_profile("showcase"):
             hi_cranium = _paint_cranium_colors(
-                superellipsoid(0.200, 0.188, 0.178, e1=0.72, e2=0.76, u_segs=20, v_segs=14, name="cranium", material="chitin_team")
+                superellipsoid(0.224, 0.180, 0.172, e1=0.72, e2=0.76, u_segs=20, v_segs=14, name="cranium", material="chitin_team")
                 .deform(_head_sculpt_fn)
             ).rotate_xyz(rx=-0.06).translate(hx, hy, hz)
         scene.nodes["head"] = [hi_cranium if p.name == "cranium" else p for p in scene.get_node("head")]
     _sculpt_worker_head_profile(scene, anchors)
     _slim_worker_torso_and_tail(scene, anchors)
     _add_carapace_details(scene, anchors)
-    _tuck_worker_legs(scene, sx_in=0.85)
+    _tuck_worker_legs(scene, sx_in=0.90)
     scene.scale_all(0.97)
     scene.ground_to_y(0.0)
     sync_leg_flex_to_clip(scene, "Idle")
