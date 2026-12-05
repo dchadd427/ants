@@ -1,10 +1,11 @@
 'use strict';
 
+const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { spawn } = require('child_process');
-const { app, BrowserWindow, ipcMain, dialog, screen, session } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, screen, session, shell } = require('electron');
 const { computeLobbyPool, DEFAULT_BATCH_SIZE } = require('./src/lobby_pool');
 const { loadGameSettingsIni, saveGameSettingsIni } = require('./src/settings_ini');
 const { buildGameArgs } = require('./src/launch_args');
@@ -695,18 +696,51 @@ async function hasHubAuthCookie(baseUrl) {
   }
 }
 
-function loginDiscord() {
+async function loginDiscordViaExternalBrowser(baseUrl) {
+  const nonce = crypto.randomBytes(16).toString('hex');
+  const loginUrl = `${baseUrl}/hub/login?nonce=${encodeURIComponent(nonce)}`;
+  await shell.openExternal(loginUrl);
+
+  const deadline = Date.now() + 3 * 60 * 1000;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 600));
+    const poll = await fetchJsonWithTimeout(`${baseUrl}/hub/auth-poll?nonce=${encodeURIComponent(nonce)}`, 2500);
+    if (poll.ok && poll.data && poll.data.done && poll.data.user && poll.data.user.name) {
+      const devUser = String(poll.data.user.name).trim();
+      try {
+        await session.defaultSession.cookies.set({
+          url: baseUrl,
+          name: 'ants_dev_user',
+          value: encodeURIComponent(devUser),
+          path: '/',
+        });
+      } catch (_err) {}
+      restoreMainWindow();
+      return { ok: true, devUser };
+    }
+  }
+  return { ok: false, error: 'Discord sign-in timed out. Please try again.' };
+}
+
+async function loginDiscord() {
   const baseUrl = getActiveServerUrl();
   let targetOrigin = '';
   try {
     targetOrigin = new URL(baseUrl).origin;
   } catch (_err) {
-    return Promise.resolve({ ok: false, error: 'Invalid server URL.' });
+    return { ok: false, error: 'Invalid server URL.' };
+  }
+
+  if (IS_DEV_SERVER) {
+    const me = await fetchJsonWithTimeout(`${baseUrl}/hub/me`, 2000);
+    if (me.ok && me.data && me.data.discordOAuth === true) {
+      return loginDiscordViaExternalBrowser(baseUrl);
+    }
   }
 
   if (authWindow && !authWindow.isDestroyed()) {
     authWindow.focus();
-    return Promise.resolve({ ok: false, error: 'Sign-in window is already open.' });
+    return { ok: false, error: 'Sign-in window is already open.' };
   }
 
   return new Promise((resolve) => {

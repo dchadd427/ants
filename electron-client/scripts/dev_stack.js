@@ -312,7 +312,8 @@ function createDevHub() {
   const wss = new WebSocketServer({ noServer: true });
   const clients = new Map(); // ws -> { id, user, here }
   const userProfiles = new Map(); // user -> { name, avatar, role }
-  const oauthStates = new Map(); // state -> expiresAtMs
+  const oauthStates = new Map(); // state -> { exp, nonce }
+  const completedNonces = new Map(); // nonce -> { exp, user }
   const chatHistory = [
     { name: 'System', text: 'Local Dev Hub connected (127.0.0.1:' + PROXY_PORT + ').', sys: true, at: Math.floor(Date.now() / 1000) },
   ];
@@ -320,12 +321,14 @@ function createDevHub() {
 
   function pruneOAuthStates() {
     const now = Date.now();
-    for (const [k, exp] of oauthStates.entries()) {
-      if (exp <= now) oauthStates.delete(k);
+    for (const [k, entry] of oauthStates.entries()) {
+      if (!entry || entry.exp <= now) oauthStates.delete(k);
     }
-    if (oauthStates.size > 500) {
-      oauthStates.clear();
+    for (const [k, entry] of completedNonces.entries()) {
+      if (!entry || entry.exp <= now) completedNonces.delete(k);
     }
+    if (oauthStates.size > 500) oauthStates.clear();
+    if (completedNonces.size > 500) completedNonces.clear();
   }
 
   function buildYouPayload(user) {
@@ -538,8 +541,22 @@ function createDevHub() {
     if (pathname === '/hub/me') {
       sendJson(req, res, 200, {
         authenticated: Boolean(currentUser),
+        discordOAuth: discordCfg.enabled,
         you: buildYouPayload(currentUser),
       });
+      return true;
+    }
+
+    if (pathname === '/hub/auth-poll') {
+      pruneOAuthStates();
+      const nonce = (parsedUrl.searchParams.get('nonce') || '').trim();
+      if (nonce && completedNonces.has(nonce)) {
+        const entry = completedNonces.get(nonce);
+        completedNonces.delete(nonce);
+        sendJson(req, res, 200, { done: true, user: entry.user });
+        return true;
+      }
+      sendJson(req, res, 200, { done: false });
       return true;
     }
 
@@ -565,7 +582,8 @@ function createDevHub() {
       const state = parsedUrl.searchParams.get('state') || '';
       const cookieState = cookies[OAUTH_STATE_COOKIE] || '';
       pruneOAuthStates();
-      const validState = Boolean(state && cookieState && state === cookieState && oauthStates.has(state));
+      const stateEntry = state ? oauthStates.get(state) : null;
+      const validState = Boolean(state && cookieState && state === cookieState && stateEntry);
       if (state) oauthStates.delete(state);
 
       if (errParam || !code || !validState) {
@@ -626,7 +644,11 @@ function createDevHub() {
             ? `https://cdn.discordapp.com/avatars/${userId}/${avatarHash}.png?size=64`
             : '';
 
-        userProfiles.set(displayName, { name: displayName, avatar: avatarUrl, role: 'discord' });
+        const profile = { name: displayName, avatar: avatarUrl, role: 'discord' };
+        userProfiles.set(displayName, profile);
+        if (stateEntry && stateEntry.nonce) {
+          completedNonces.set(stateEntry.nonce, { exp: Date.now() + 5 * 60 * 1000, user: profile });
+        }
         addCorsHeaders(req, res);
         res.writeHead(302, {
           'Set-Cookie': [
@@ -656,7 +678,8 @@ function createDevHub() {
       if (discordCfg.enabled && !forceDevPresets && req.method === 'GET' && !parsedUrl.searchParams.has('user')) {
         pruneOAuthStates();
         const state = crypto.randomBytes(16).toString('hex');
-        oauthStates.set(state, Date.now() + 10 * 60 * 1000);
+        const nonce = (parsedUrl.searchParams.get('nonce') || '').replace(/[^a-fA-F0-9_-]/g, '').slice(0, 64);
+        oauthStates.set(state, { exp: Date.now() + 10 * 60 * 1000, nonce });
         const authUrl = new URL('https://discord.com/oauth2/authorize');
         authUrl.searchParams.set('client_id', discordCfg.clientId);
         authUrl.searchParams.set('response_type', 'code');
