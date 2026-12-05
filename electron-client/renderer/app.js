@@ -797,6 +797,7 @@
       else opts.bots = bots;
     } else {
       const activeSeats = state.lobby.seats.filter((s) => s.role !== 'empty').length;
+      const humanSeats = state.lobby.seats.filter((s) => s.role === 'you' || s.role === 'open').length;
       opts.joinUrl = platform.normalizeServerUrl(state.settings.serverUrl);
       opts.room = state.lobby.roomCode || generateRoomCode();
       opts.seat = playerSeat;
@@ -804,6 +805,7 @@
       opts.roomSeats = Math.max(2, Math.min(4, activeSeats));
       opts.roomTeams = state.lobby.teams === '2v2' ? '0+1' : 'ffa';
       opts.roomLeaderStart = true;
+      opts.startWhen = Math.max(1, Math.min(4, humanSeats));
       if (bots.length > 0) opts.bots = bots;
     }
 

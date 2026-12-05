@@ -45,6 +45,7 @@ test('buildGameArgs builds online Public/Private room creation flags without loc
       roomSeats: 2,
       roomTeams: 'ffa',
       roomLeaderStart: true,
+      startWhen: 1,
       bots: [{ seat: 1, level: 'hard' }],
       fullscreen: true,
       display: 0,
@@ -61,6 +62,7 @@ test('buildGameArgs builds online Public/Private room creation flags without loc
   assert.equal(args[args.indexOf('--room-teams') + 1], 'ffa');
   assert.ok(args.includes('--room-leader-start'));
   assert.equal(args[args.indexOf('--fill-bots') + 1], 'none,hard,none,none');
+  assert.equal(args[args.indexOf('--start-when') + 1], '1');
 
   // Must never include local-only or invalid flags alongside --join-url
   assert.ok(!args.includes('--server'));

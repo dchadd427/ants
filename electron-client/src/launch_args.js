@@ -112,6 +112,9 @@ function buildGameArgs(options, settings) {
     if (fillPlan) {
       args.push('--fill-bots', fillPlan);
     }
+    if (Number.isInteger(opts.startWhen) && opts.startWhen >= 1 && opts.startWhen <= 4) {
+      args.push('--start-when', String(opts.startWhen));
+    }
   } else {
     if (typeof opts.map === 'string' && opts.map.trim()) {
       args.push('--map', opts.map.trim());
