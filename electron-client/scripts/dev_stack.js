@@ -9,8 +9,10 @@
  *   npm run dev:server   -> starts ants_server + proxy/hub on 127.0.0.1:8080 (no Electron)
  */
 
+const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
+const https = require('https');
 const net = require('net');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
@@ -18,6 +20,33 @@ const { WebSocketServer } = require('ws');
 
 const ELECTRON_DIR = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(ELECTRON_DIR, '..');
+
+function loadEnvFile(filePath) {
+  if (!fs.existsSync(filePath)) return;
+  let content = '';
+  try {
+    content = fs.readFileSync(filePath, 'utf8');
+  } catch (_err) {
+    return;
+  }
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+    if (process.env[key] !== undefined && process.env[key] !== '') continue;
+    let val = line.slice(eq + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    process.env[key] = val;
+  }
+}
+
+loadEnvFile(path.join(ELECTRON_DIR, '.env.local'));
+loadEnvFile(path.join(ELECTRON_DIR, '.env'));
 
 const HOST = '127.0.0.1';
 const PROXY_PORT = Number(process.env.ANTS_DEV_PORT || 8080);
@@ -29,7 +58,60 @@ const REPLAY_PORT = 4020;
 const SERVER_ONLY = process.argv.includes('--server-only');
 const IS_WIN = process.platform === 'win32';
 const COOKIE_NAME = 'ants_dev_user';
+const OAUTH_STATE_COOKIE = 'ants_dev_oauth_state';
 const MAX_CHAT_HISTORY = 50;
+
+function getDiscordOAuthConfig() {
+  const clientId = String(process.env.ANTS_HUB_DISCORD_CLIENT_ID || '').trim();
+  const clientSecret = String(process.env.ANTS_HUB_DISCORD_CLIENT_SECRET || '').trim();
+  const redirectUri =
+    String(process.env.ANTS_HUB_DISCORD_REDIRECT_URI || '').trim() ||
+    `http://${HOST}:${PROXY_PORT}/hub/callback`;
+  return {
+    enabled: Boolean(clientId && clientSecret),
+    clientId,
+    clientSecret,
+    redirectUri,
+  };
+}
+
+function httpsRequestJson(urlStr, options, bodyStr) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(urlStr);
+    const req = https.request(
+      {
+        hostname: parsed.hostname,
+        port: parsed.port || 443,
+        path: parsed.pathname + parsed.search,
+        method: (options && options.method) || 'GET',
+        headers: (options && options.headers) || {},
+        timeout: 6000,
+      },
+      (res) => {
+        const chunks = [];
+        let total = 0;
+        res.on('data', (chunk) => {
+          total += chunk.length;
+          if (total <= 65536) chunks.push(chunk);
+        });
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          let json = null;
+          try {
+            json = JSON.parse(text);
+          } catch (_err) {}
+          resolve({ status: res.statusCode || 0, json, text });
+        });
+      }
+    );
+    req.on('timeout', () => {
+      req.destroy(new Error('Discord request timed out'));
+    });
+    req.on('error', reject);
+    if (bodyStr) req.write(bodyStr);
+    req.end();
+  });
+}
 
 // ---- Helpers ----------------------------------------------------------------
 
@@ -226,12 +308,38 @@ function proxyRawWebSocket(req, clientSocket, head, targetPort) {
 // ---- Local Dev Hub (JSON v1 Protocol + Dev Login) ---------------------------
 
 function createDevHub() {
+  const discordCfg = getDiscordOAuthConfig();
   const wss = new WebSocketServer({ noServer: true });
   const clients = new Map(); // ws -> { id, user, here }
+  const userProfiles = new Map(); // user -> { name, avatar, role }
+  const oauthStates = new Map(); // state -> expiresAtMs
   const chatHistory = [
     { name: 'System', text: 'Local Dev Hub connected (127.0.0.1:' + PROXY_PORT + ').', sys: true, at: Math.floor(Date.now() / 1000) },
   ];
   let nextClientId = 1;
+
+  function pruneOAuthStates() {
+    const now = Date.now();
+    for (const [k, exp] of oauthStates.entries()) {
+      if (exp <= now) oauthStates.delete(k);
+    }
+    if (oauthStates.size > 500) {
+      oauthStates.clear();
+    }
+  }
+
+  function buildYouPayload(user) {
+    if (!user) return null;
+    const profile = userProfiles.get(user);
+    if (profile) {
+      return {
+        name: profile.name,
+        role: profile.role || 'dev',
+        ...(profile.avatar ? { avatar: profile.avatar } : {}),
+      };
+    }
+    return { name: user, role: 'dev' };
+  }
 
   function buildPlayersList() {
     const byName = new Map();
@@ -289,7 +397,8 @@ function createDevHub() {
     sendWs(ws, {
       t: 'welcome',
       v: 1,
-      you: user ? { name: user, role: 'dev' } : null,
+      login: true,
+      you: buildYouPayload(user),
       online: clients.size,
       players: buildPlayersList(),
       history: chatHistory.slice(-MAX_CHAT_HISTORY),
@@ -310,7 +419,7 @@ function createDevHub() {
         return;
       }
       if (msg.t === 'you') {
-        sendWs(ws, { t: 'you', you: info.user ? { name: info.user, role: 'dev' } : null });
+        sendWs(ws, { t: 'you', you: buildYouPayload(info.user) });
         return;
       }
       if (msg.t === 'who') {
@@ -429,7 +538,7 @@ function createDevHub() {
     if (pathname === '/hub/me') {
       sendJson(req, res, 200, {
         authenticated: Boolean(currentUser),
-        you: currentUser ? { name: currentUser, role: 'dev' } : null,
+        you: buildYouPayload(currentUser),
       });
       return true;
     }
@@ -446,7 +555,124 @@ function createDevHub() {
       return true;
     }
 
+    if (pathname === '/hub/callback') {
+      if (!discordCfg.enabled) {
+        sendHtml(req, res, 400, renderDoneHtml('Discord OAuth is not configured'));
+        return true;
+      }
+      const errParam = parsedUrl.searchParams.get('error');
+      const code = parsedUrl.searchParams.get('code') || '';
+      const state = parsedUrl.searchParams.get('state') || '';
+      const cookieState = cookies[OAUTH_STATE_COOKIE] || '';
+      pruneOAuthStates();
+      const validState = Boolean(state && cookieState && state === cookieState && oauthStates.has(state));
+      if (state) oauthStates.delete(state);
+
+      if (errParam || !code || !validState) {
+        sendHtml(
+          req,
+          res,
+          400,
+          `<!doctype html><html><body style="background:#0c121a;color:#eef3f8;font-family:system-ui;display:flex;align-items:center;justify-content:center;min-height:100vh;"><div><h2>Discord login canceled or invalid</h2><p><a href="/hub/login" style="color:#f0bc56;">Try again</a> · <a href="/hub/login?dev=1" style="color:#9eb0c4;">Use dev presets</a></p></div></body></html>`,
+          { 'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax` }
+        );
+        return true;
+      }
+
+      try {
+        const tokenBody = new URLSearchParams({
+          client_id: discordCfg.clientId,
+          client_secret: discordCfg.clientSecret,
+          grant_type: 'authorization_code',
+          code,
+          redirect_uri: discordCfg.redirectUri,
+        }).toString();
+
+        const tokenRes = await httpsRequestJson(
+          'https://discord.com/api/v10/oauth2/token',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              'Content-Length': Buffer.byteLength(tokenBody),
+            },
+          },
+          tokenBody
+        );
+
+        const accessToken = tokenRes.status === 200 && tokenRes.json && typeof tokenRes.json.access_token === 'string'
+          ? tokenRes.json.access_token
+          : '';
+        if (!accessToken) {
+          throw new Error(`Discord token exchange failed (HTTP ${tokenRes.status})`);
+        }
+
+        const meRes = await httpsRequestJson('https://discord.com/api/v10/users/@me', {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            Accept: 'application/json',
+          },
+        });
+        if (meRes.status !== 200 || !meRes.json || !meRes.json.id) {
+          throw new Error(`Discord profile lookup failed (HTTP ${meRes.status})`);
+        }
+
+        const displayName = sanitizeUsername(meRes.json.global_name || meRes.json.username || 'DiscordUser');
+        const userId = String(meRes.json.id).replace(/[^0-9]/g, '');
+        const avatarHash = typeof meRes.json.avatar === 'string' ? meRes.json.avatar.replace(/[^A-Za-z0-9_]/g, '') : '';
+        const avatarUrl =
+          userId && avatarHash
+            ? `https://cdn.discordapp.com/avatars/${userId}/${avatarHash}.png?size=64`
+            : '';
+
+        userProfiles.set(displayName, { name: displayName, avatar: avatarUrl, role: 'discord' });
+        addCorsHeaders(req, res);
+        res.writeHead(302, {
+          'Set-Cookie': [
+            `${COOKIE_NAME}=${encodeURIComponent(displayName)}; Path=/; Max-Age=604800; SameSite=Lax`,
+            `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`,
+          ],
+          Location: '/hub/done',
+          'Cache-Control': 'no-store',
+        });
+        res.end();
+        return true;
+      } catch (err) {
+        console.error('[dev_stack] Discord OAuth callback error:', err && err.message ? err.message : String(err));
+        sendHtml(
+          req,
+          res,
+          502,
+          `<!doctype html><html><body style="background:#0c121a;color:#eef3f8;font-family:system-ui;display:flex;align-items:center;justify-content:center;min-height:100vh;"><div><h2>Discord login unavailable</h2><p>${escapeHtml(err && err.message ? err.message : 'Check your Discord app credentials and redirect URI.')}</p><p><a href="/hub/login?dev=1" style="color:#f0bc56;">Use dev presets instead</a></p></div></body></html>`,
+          { 'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax` }
+        );
+        return true;
+      }
+    }
+
     if (pathname === '/hub/login' || pathname === '/hub/login/select') {
+      const forceDevPresets = parsedUrl.searchParams.get('dev') === '1';
+      if (discordCfg.enabled && !forceDevPresets && req.method === 'GET' && !parsedUrl.searchParams.has('user')) {
+        pruneOAuthStates();
+        const state = crypto.randomBytes(16).toString('hex');
+        oauthStates.set(state, Date.now() + 10 * 60 * 1000);
+        const authUrl = new URL('https://discord.com/oauth2/authorize');
+        authUrl.searchParams.set('client_id', discordCfg.clientId);
+        authUrl.searchParams.set('response_type', 'code');
+        authUrl.searchParams.set('scope', 'identify');
+        authUrl.searchParams.set('redirect_uri', discordCfg.redirectUri);
+        authUrl.searchParams.set('state', state);
+        addCorsHeaders(req, res);
+        res.writeHead(302, {
+          'Set-Cookie': `${OAUTH_STATE_COOKIE}=${state}; Path=/; Max-Age=600; HttpOnly; SameSite=Lax`,
+          Location: authUrl.toString(),
+          'Cache-Control': 'no-store',
+        });
+        res.end();
+        return true;
+      }
+
       let chosen = '';
       if (req.method === 'POST') {
         const body = await readRequestBody(req, 4096);
@@ -708,9 +934,15 @@ async function main() {
     return;
   }
 
+  const discordCfg = getDiscordOAuthConfig();
   console.log(`[dev_stack] Unified local server ready at http://${HOST}:${PROXY_PORT}`);
   console.log(`[dev_stack]   Game WS:   ws://${HOST}:${PROXY_PORT}/ws -> ${HOST}:${WS_PORT}`);
   console.log(`[dev_stack]   Dev Hub:   ws://${HOST}:${PROXY_PORT}/hub/ws (login: http://${HOST}:${PROXY_PORT}/hub/login)`);
+  console.log(
+    discordCfg.enabled
+      ? `[dev_stack]   Discord:   REAL OAuth enabled (redirect: ${discordCfg.redirectUri})`
+      : `[dev_stack]   Discord:   Dev presets mode (set ANTS_HUB_DISCORD_CLIENT_ID & ANTS_HUB_DISCORD_CLIENT_SECRET in electron-client/.env.local to test real Discord)`
+  );
   console.log(`[dev_stack]   API Proxy: /lobbies, /live, /replays, /history, /maps -> ${HOST}:${REPLAY_PORT}`);
 
   if (SERVER_ONLY) {
