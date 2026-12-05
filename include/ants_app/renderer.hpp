@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -252,6 +253,28 @@ public:
     virtual void set_alpha_scale(int32_t alpha) { (void)alpha; }
     virtual void fill_rect(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color) = 0;
     virtual void draw_rect(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color) = 0;
+    /// Horizontal quadratic-falloff `(1-t)^2` alpha gradient from `color.a` at left to `0` at right (or right->left when `reverse`).
+    /// Default 1px-step fallback for mock renderers in unit tests; `Renderer` overrides with a single GPU-filtered ramp draw call.
+    virtual void draw_gradient_h(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color, bool reverse = false) {
+        if (w <= 0 || h <= 0 || color.a == 0) return;
+        for (int32_t i = 0; i < w; ++i) {
+            const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(w);
+            const float t = reverse ? u : (1.0f - u);
+            const uint8_t a = static_cast<uint8_t>(std::lround(static_cast<float>(color.a) * t * t));
+            if (a > 0) fill_rect(x + i, y, 1, h, ants::assets::ColorRGBA{color.r, color.g, color.b, a});
+        }
+    }
+    /// Vertical quadratic-falloff `(1-t)^2` alpha gradient from `color.a` at top to `0` at bottom (or bottom->top when `reverse`).
+    /// Default 1px-step fallback for mock renderers in unit tests; `Renderer` overrides with a single GPU-filtered ramp draw call.
+    virtual void draw_gradient_v(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color, bool reverse = false) {
+        if (w <= 0 || h <= 0 || color.a == 0) return;
+        for (int32_t j = 0; j < h; ++j) {
+            const float u = (static_cast<float>(j) + 0.5f) / static_cast<float>(h);
+            const float t = reverse ? u : (1.0f - u);
+            const uint8_t a = static_cast<uint8_t>(std::lround(static_cast<float>(color.a) * t * t));
+            if (a > 0) fill_rect(x, y + j, w, 1, ants::assets::ColorRGBA{color.r, color.g, color.b, a});
+        }
+    }
     virtual void draw_text(const std::string& text, int32_t x, int32_t y, ants::assets::ColorRGBA color) = 0;
     virtual void draw_text(const std::string& text, int32_t x, int32_t y, ants::assets::ColorRGBA color, FontSize size) {
         (void)size;
@@ -519,6 +542,8 @@ public:
     const LayoutPoint& origin() const noexcept { return origin_; }
     void fill_rect(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color) override;
     void draw_rect(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color) override;
+    void draw_gradient_h(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color, bool reverse = false) override;
+    void draw_gradient_v(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color, bool reverse = false) override;
     void draw_text(const std::string& text, int32_t x, int32_t y, ants::assets::ColorRGBA color) override;
     void draw_text(const std::string& text, int32_t x, int32_t y, ants::assets::ColorRGBA color, FontSize size) override;
     void draw_text_squeezed(const std::string& text, int32_t x, int32_t y, ants::assets::ColorRGBA color, FontSize size, int32_t max_width) override;
@@ -914,6 +939,10 @@ private:
     };
     std::unordered_map<std::string, CachedPngTexture> png_textures_;
     const CachedPngTexture* load_png_texture(const std::string& path);
+    // Lazily-cached 256x1 / 1x256 linear-filtered quadratic alpha ramps: [0]=H fwd, [1]=H rev, [2]=V fwd, [3]=V rev.
+    std::array<TextureHandle, 4> gradient_textures_{};
+    TextureHandle ensure_gradient_texture(bool vertical, bool reverse);
+    void draw_gradient(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color, bool vertical, bool reverse);
 };
 
 } // namespace ants::app

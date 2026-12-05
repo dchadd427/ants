@@ -206,6 +206,7 @@ struct Functions {
     void (ANTS_GL_APIENTRY* BlendEquation)(GLenum mode) = nullptr;
     void (ANTS_GL_APIENTRY* DepthMask)(GLboolean flag) = nullptr;
     void (ANTS_GL_APIENTRY* DepthFunc)(GLenum func) = nullptr;
+    void (ANTS_GL_APIENTRY* DepthRange)(GLdouble nearVal, GLdouble farVal) = nullptr;
     void (ANTS_GL_APIENTRY* CullFace)(GLenum mode) = nullptr;
     void (ANTS_GL_APIENTRY* FrontFace)(GLenum mode) = nullptr;
     void (ANTS_GL_APIENTRY* PolygonOffset)(GLfloat factor, GLfloat units) = nullptr;
@@ -454,6 +455,13 @@ inline void blend_func_separate(GLenum src_rgb, GLenum dst_rgb, GLenum src_a, GL
 inline void blend_equation(GLenum mode) { ANTS_GL_CALL(BlendEquation)(mode); }
 inline void depth_mask(GLboolean flag) { ANTS_GL_CALL(DepthMask)(flag); }
 inline void depth_func(GLenum func) { ANTS_GL_CALL(DepthFunc)(func); }
+inline void depth_range(GLfloat near_val, GLfloat far_val) {
+#if defined(__EMSCRIPTEN__)
+    ::glDepthRangef(near_val, far_val);
+#else
+    funcs().DepthRange(static_cast<GLdouble>(near_val), static_cast<GLdouble>(far_val));
+#endif
+}
 inline void cull_face(GLenum mode) { ANTS_GL_CALL(CullFace)(mode); }
 inline void front_face(GLenum mode) { ANTS_GL_CALL(FrontFace)(mode); }
 inline void polygon_offset(GLfloat factor, GLfloat units) { ANTS_GL_CALL(PolygonOffset)(factor, units); }

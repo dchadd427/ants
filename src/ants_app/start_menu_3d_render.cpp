@@ -75,27 +75,11 @@ void draw_fallback_backdrop(IRenderer& renderer, int32_t cw, int32_t ch) {
 
 void draw_left_scrim(IRenderer& renderer, int32_t cw, int32_t ch) {
     // Smooth horizontal dark gradient scrim across the left 46% for effortless contrast behind logo + buttons.
-    const int32_t scrim_w = std::max(280, (cw * 46) / 100);
-    constexpr int32_t kBands = 72;
-    for (int32_t i = 0; i < kBands; ++i) {
-        const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(kBands);
-        const float inv = 1.0f - u;
-        const uint8_t alpha = static_cast<uint8_t>(std::lround(196.0f * inv * inv));
-        if (alpha == 0) continue;
-        const int32_t bx0 = (scrim_w * i) / kBands;
-        const int32_t bx1 = std::min(cw, (scrim_w * (i + 1)) / kBands);
-        if (bx1 > bx0) renderer.fill_rect(bx0, 0, bx1 - bx0, ch, ColorRGBA{6, 10, 14, alpha});
-    }
+    const int32_t scrim_w = std::min(cw, std::max(280, (cw * 46) / 100));
+    renderer.draw_gradient_h(0, 0, scrim_w, ch, ColorRGBA{6, 10, 14, 196});
     // Subtle bottom edge vignette strip.
     const int32_t bot_h = std::max(36, ch / 10);
-    constexpr int32_t kBotBands = 24;
-    for (int32_t i = 0; i < kBotBands; ++i) {
-        const float u = static_cast<float>(i + 1) / static_cast<float>(kBotBands);
-        const uint8_t a = static_cast<uint8_t>(std::lround(96.0f * u * u));
-        const int32_t y0 = ch - bot_h + (bot_h * i) / kBotBands;
-        const int32_t y1 = ch - bot_h + (bot_h * (i + 1)) / kBotBands;
-        if (y1 > y0) renderer.fill_rect(0, y0, cw, y1 - y0, ColorRGBA{4, 7, 10, a});
-    }
+    renderer.draw_gradient_v(0, ch - bot_h, cw, bot_h, ColorRGBA{4, 7, 10, 96}, true);
 }
 
 void draw_team_dot(IRenderer& renderer, int32_t cx, int32_t cy, uint8_t team) {

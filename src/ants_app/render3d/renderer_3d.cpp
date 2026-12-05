@@ -774,7 +774,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         gl::bind_texture(gl::kTexture2D, fog_tex);
     };
 
-    // 6. Opaque 3D Items + Opaque 3D Ants (natural 3D depth occlusion)
+    // 6. Opaque 3D Items + Power-Ups (top prop layer under ants) + Opaque 3D Ants
     if (!items_.draw_groups().empty() || !units_.draw_groups().empty()) {
         gl::disable(gl::kBlend);
         gl::enable(gl::kDepthTest);
@@ -782,12 +782,44 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         gl::depth_func(gl::kLess);
         setup_pbr_program();
 
+        // 6a. Static props & structures (bolts, food, hills, bombs, firewall, lunchboxes)
+        bool has_powerups = false;
         for (const auto& g : items_.draw_groups()) {
-            if (g.asset != nullptr) {
-                draw_model_pass(*g.asset, static_cast<uint32_t>(items_offset) + g.base_instance,
-                                g.instance_count, false, g.is_jello, view.time_sec, stats_.item_draw_calls);
+            if (g.asset == nullptr) continue;
+            if (g.is_powerup) {
+                has_powerups = true;
+                continue;
+            }
+            draw_model_pass(*g.asset, static_cast<uint32_t>(items_offset) + g.base_instance,
+                            g.instance_count, false, g.is_jello, view.time_sec, stats_.item_draw_calls);
+        }
+
+        // 6b. Power-ups: punch a far-plane depth hole over static props, then render at real low depth
+        // so power-ups sit cleanly above bolts/ground props with full 3D self-occlusion and strictly under ants.
+        if (has_powerups) {
+            gl::color_mask(gl::kFalse, gl::kFalse, gl::kFalse, gl::kFalse);
+            gl::depth_mask(gl::kTrue);
+            gl::depth_func(gl::kAlways);
+            gl::depth_range(1.0f, 1.0f);
+            uint32_t punch_draws = 0u;
+            for (const auto& g : items_.draw_groups()) {
+                if (g.asset != nullptr && g.is_powerup) {
+                    draw_model_pass(*g.asset, static_cast<uint32_t>(items_offset) + g.base_instance,
+                                    g.instance_count, false, g.is_jello, view.time_sec, punch_draws);
+                }
+            }
+            gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
+            gl::depth_func(gl::kLess);
+            gl::depth_range(0.0f, 1.0f);
+            for (const auto& g : items_.draw_groups()) {
+                if (g.asset != nullptr && g.is_powerup) {
+                    draw_model_pass(*g.asset, static_cast<uint32_t>(items_offset) + g.base_instance,
+                                    g.instance_count, false, g.is_jello, view.time_sec, stats_.item_draw_calls);
+                }
             }
         }
+
+        // 6c. Opaque 3D Ants (win depth over power-ups while occluding normally against hills/walls)
         for (const auto& g : units_.draw_groups()) {
             if (g.asset != nullptr) {
                 draw_model_pass(*g.asset, g.base_instance, g.instance_count, false, false, view.time_sec, stats_.unit_draw_calls);

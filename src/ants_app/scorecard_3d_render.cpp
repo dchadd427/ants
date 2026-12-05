@@ -259,31 +259,15 @@ void draw_atmospheric_scrim(IRenderer& r, const Scorecard3DLayout& l, bool victo
         return;
     }
     if (!victory && !waiting) {
-        for (int32_t i = 0; i < 48; ++i) {
-            const float u = static_cast<float>(i) / 47.0f;
-            const int32_t y0 = (l.canvas_h * i) / 48, y1 = (l.canvas_h * (i + 1)) / 48;
-            r.fill_rect(0, y0, l.canvas_w, std::max(1, y1 - y0), ColorRGBA{
-                static_cast<uint8_t>(std::lround(14.0f + 26.0f * u)),
-                static_cast<uint8_t>(std::lround(11.0f + 7.0f * u)),
-                static_cast<uint8_t>(std::lround(28.0f - 10.0f * u)),
-                static_cast<uint8_t>(std::lround(108.0f - 52.0f * u))});
-        }
+        r.fill_rect(0, 0, l.canvas_w, l.canvas_h, ColorRGBA{24, 14, 24, 48});
+        r.draw_gradient_v(0, 0, l.canvas_w, l.canvas_h, ColorRGBA{12, 10, 28, 72});
+        r.draw_gradient_v(0, 0, l.canvas_w, l.canvas_h, ColorRGBA{42, 18, 18, 24}, true);
     }
     const int32_t top_h = std::min(l.canvas_h / 4, 86);
-    for (int32_t i = 0; i < 44; ++i) {
-        const float inv = 1.0f - (static_cast<float>(i) + 0.5f) / 44.0f;
-        const uint8_t a = static_cast<uint8_t>(std::lround(142.0f * inv * inv));
-        const int32_t y0 = (top_h * i) / 44, y1 = (top_h * (i + 1)) / 44;
-        if (y1 > y0 && a > 0) r.fill_rect(0, y0, l.canvas_w, y1 - y0, ColorRGBA{5, 9, 15, a});
-    }
+    r.draw_gradient_v(0, 0, l.canvas_w, top_h, ColorRGBA{5, 9, 15, 142});
     if (!waiting) {
         const int32_t scrim_w = std::min(l.canvas_w, l.winner_card.right() + 56);
-        for (int32_t i = 0; i < 64; ++i) {
-            const float inv = 1.0f - (static_cast<float>(i) + 0.5f) / 64.0f;
-            const uint8_t a = static_cast<uint8_t>(std::lround(115.0f * inv * inv));
-            const int32_t x0 = (scrim_w * i) / 64, x1 = (scrim_w * (i + 1)) / 64;
-            if (x1 > x0 && a > 0) r.fill_rect(x0, 0, x1 - x0, l.canvas_h, ColorRGBA{5, 9, 15, a});
-        }
+        r.draw_gradient_h(0, 0, scrim_w, l.canvas_h, ColorRGBA{5, 9, 15, 115});
     }
 }
 

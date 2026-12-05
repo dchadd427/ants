@@ -50,8 +50,14 @@ bool ItemsRenderer3D::init(const ModelPackBundle& bundle,
     models_.resize(n);
     load_attempted_.assign(n, 0u);
     skip_shadow_.assign(n, 0u);
+    is_powerup_.assign(n, 0u);
     for (size_t i = 0; i < n; ++i) {
         const ItemMetric& m = bundle.item_metrics()[i];
+        if (m.chd_id == kPowerupChdId[1] || m.chd_id == kPowerupChdId[2] ||
+            m.chd_id == kPowerupChdId[3] || m.chd_id == kPowerupChdId[4] ||
+            m.chd_id == kPowerupChdId[5]) {
+            is_powerup_[i] = 1u;
+        }
         if (starts_with(m.key_lower, "grass") ||
             starts_with(m.key_lower, "clover") ||
             starts_with(m.key_lower, "puddle") ||
@@ -79,6 +85,7 @@ void ItemsRenderer3D::shutdown() noexcept {
     models_.clear();
     load_attempted_.clear();
     skip_shadow_.clear();
+    is_powerup_.clear();
     buckets_.clear();
     active_item_order_.clear();
     flat_instances_.clear();
@@ -526,7 +533,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             base,
             count,
             skip_shadow_[static_cast<size_t>(item_idx)] != 0u,
-            asset->is_jello()
+            asset->is_jello(),
+            is_powerup_[static_cast<size_t>(item_idx)] != 0u
         });
     }
 }

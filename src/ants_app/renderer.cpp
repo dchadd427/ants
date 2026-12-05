@@ -304,6 +304,10 @@ void Renderer::shutdown() {
         for (auto& pair : blend_textures_) backend_->destroy_texture(pair.second);
     }
     blend_textures_.clear();
+    for (TextureHandle& tex : gradient_textures_) {
+        if (tex && backend_) backend_->destroy_texture(tex);
+        tex = TextureHandle{};
+    }
     drop_art_textures();
     for (PassTexture& t : pass_levels_) destroy_texture(t);
     pass_levels_.clear();
@@ -1007,6 +1011,57 @@ void Renderer::draw_rect(int32_t x, int32_t y, int32_t w, int32_t h, ants::asset
     color.a = scaled_alpha(color.a);
     const SDL_Rect rect = placed(x, y, w, h);
     backend_->draw_rect(rect, Color4u8{color.r, color.g, color.b, color.a}, color.a < 255 ? BlendMode::Blend : BlendMode::None);
+}
+
+TextureHandle Renderer::ensure_gradient_texture(bool vertical, bool reverse) {
+    const size_t idx = (vertical ? 2u : 0u) + (reverse ? 1u : 0u);
+    if (gradient_textures_[idx]) return gradient_textures_[idx];
+    if (!backend_) return TextureHandle{};
+
+    constexpr int32_t kSteps = 256;
+    std::array<uint8_t, static_cast<size_t>(kSteps) * 4u> rgba{};
+    for (int32_t i = 0; i < kSteps; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kSteps - 1);
+        const float f = reverse ? t : (1.0f - t);
+        const uint8_t alpha = static_cast<uint8_t>(std::lround(255.0f * f * f));
+        const size_t off = static_cast<size_t>(i) * 4u;
+        rgba[off + 0u] = 255u;
+        rgba[off + 1u] = 255u;
+        rgba[off + 2u] = 255u;
+        rgba[off + 3u] = alpha;
+    }
+
+    const int32_t tex_w = vertical ? 1 : kSteps;
+    const int32_t tex_h = vertical ? kSteps : 1;
+    const TextureHandle tex = backend_->create_texture_rgba(tex_w, tex_h, TextureAccess::Static, rgba.data(), tex_w * 4);
+    if (!tex) return TextureHandle{};
+    backend_->set_texture_blend_mode(tex, BlendMode::Blend);
+    backend_->set_texture_scale_mode(tex, ScaleMode::Linear);
+    gradient_textures_[idx] = tex;
+    return tex;
+}
+
+void Renderer::draw_gradient(int32_t x, int32_t y, int32_t w, int32_t h,
+                             ants::assets::ColorRGBA color, bool vertical, bool reverse) {
+    if (!backend_ || w <= 0 || h <= 0) return;
+    const uint8_t alpha = scaled_alpha(color.a);
+    if (alpha == 0) return;
+    const TextureHandle tex = ensure_gradient_texture(vertical, reverse);
+    if (!tex) return;
+    backend_->set_texture_color_mod(tex, color.r, color.g, color.b);
+    backend_->set_texture_alpha_mod(tex, alpha);
+    const SDL_Rect dst = placed(x, y, w, h);
+    backend_->copy(tex, nullptr, &dst);
+}
+
+void Renderer::draw_gradient_h(int32_t x, int32_t y, int32_t w, int32_t h,
+                               ants::assets::ColorRGBA color, bool reverse) {
+    draw_gradient(x, y, w, h, color, false, reverse);
+}
+
+void Renderer::draw_gradient_v(int32_t x, int32_t y, int32_t w, int32_t h,
+                               ants::assets::ColorRGBA color, bool reverse) {
+    draw_gradient(x, y, w, h, color, true, reverse);
 }
 
 // The screenshot is the picture as the window shows it: the canvas scaled into the window (CanvasLayout::fit), without the black bars around it.
