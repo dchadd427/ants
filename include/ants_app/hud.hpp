@@ -358,10 +358,10 @@ public:
     void cancel_press() noexcept;
 
     // Status line (Ants.exe PostStatus): one slot, 5 s life, flash flag; see status_line.hpp
-    void post_status(const std::string& text, bool flash = false) { status_line_.post(text, flash); }
+    void post_status(const std::string& text, bool flash = false) { status_is_selection_ = false; status_line_.post(text, flash); }
     /// Posts the original's text of a string id (flash flag from the table); `arg` fills its `%s`.
     void post_status_id(uint16_t string_id, const std::string& arg = {});
-    void clear_status() { status_line_.clear(); }
+    void clear_status() { status_is_selection_ = false; status_line_.clear(); }
     const StatusLine& status_line() const noexcept { return status_line_; }
 
     // Pointer model (Ants.exe FUN_0102737e / FUN_01027530 / FUN_010277f4 / FUN_01027b51 / FUN_01026aa3): the cursor mode decides what a
@@ -763,6 +763,7 @@ private:
 
     // News Flash FIFO queue
     StatusLine status_line_{};
+    bool status_is_selection_{false};
     // A selection change decides the status text at the next update(): 6..11 for exactly one own ant, 12 for several, otherwise
     // the text is cleared (SetPanelMode, Ants.exe FUN_01027f07). Every selection change posts it, the additions and removals with
     // shift included (they pass 0 as the last argument); the death of a selected ant and the alliance refresh keep the text.

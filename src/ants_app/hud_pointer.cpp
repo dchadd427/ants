@@ -3,6 +3,7 @@
 #include "ants_app/renderer.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -640,9 +641,15 @@ void HUD::pan_camera_to_minimap(ViewportCamera& camera, uint32_t map_w, uint32_t
 // The step of the edge scroll for the camera's zoom (edge_scroll.hpp): the origin and the map in SCREEN pixels at the zoom, the step in screen pixels. At the zoom 1 these are the
 // camera's world origin and the map's own size: the function that was always called.
 EdgeScroll HUD::edge_step(const ViewportCamera& camera, int32_t x, int32_t y, int32_t rate, int32_t map_tiles_w, int32_t map_tiles_h) const noexcept {
-    if (camera.zoom == zoom::kNormal) return edge_scroll_step(x, y, rate, camera.world_x, camera.world_y, map_tiles_w, map_tiles_h, layout_);
-    return edge_scroll_step_px(x, y, rate, camera.origin_screen_x(), camera.origin_screen_y(), zoom::map_screen(static_cast<int64_t>(map_tiles_w) * 32, camera.zoom),
-                               zoom::map_screen(static_cast<int64_t>(map_tiles_h) * 32, camera.zoom), layout_);
+    const int32_t margin_px = (camera.overscroll_px > 0)
+        ? static_cast<int32_t>(std::lround(static_cast<double>(camera.overscroll_px) * static_cast<double>(camera.zoom)))
+        : 0;
+    if (camera.zoom == zoom::kNormal) {
+        return edge_scroll_step(x, y, rate, camera.world_x, camera.world_y, map_tiles_w, map_tiles_h, layout_, margin_px);
+    }
+    return edge_scroll_step_px(x, y, rate, camera.origin_screen_x(), camera.origin_screen_y(),
+                               zoom::map_screen(static_cast<int64_t>(map_tiles_w) * 32, camera.zoom),
+                               zoom::map_screen(static_cast<int64_t>(map_tiles_h) * 32, camera.zoom), layout_, margin_px);
 }
 
 } // namespace ants::app

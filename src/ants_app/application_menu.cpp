@@ -95,6 +95,8 @@ void Application::enter_start_menu(const std::string& notice) {
     state_ = AppState::StartMenu;
     opening_fly_in_.reset();
     scorecard_vignette_.reset();
+    apply_match_fullscreen(false);
+    update_mouse_grab();
     start_menu_.set_rejoin(rejoin_offer());
     start_menu_.show_main(notice);
     if (use_ui_3d()) {

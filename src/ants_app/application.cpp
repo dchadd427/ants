@@ -166,6 +166,12 @@ bool Application::init(const ApplicationConfig& config) {
     audio_mixer_.init(assets_);
     if (!config_.headless) {
         audio_mixer_.init_sdl_audio(1024);
+        audio_mixer_.preload_music_async({
+            config_.data_root + "Original-Ants/INTRO.mp3",
+            config_.data_root + "Original-Ants/ANTS2A.mp3",
+            config_.data_root + "Original-Ants/ANTS2B.mp3",
+            config_.data_root + "Original-Ants/ANTSFUN3.mp3"
+        });
     }
 
     midi_player_.set_headless_mode(config_.headless);
@@ -177,6 +183,7 @@ bool Application::init(const ApplicationConfig& config) {
     config_store_.load();
     choose_aspect();
     choose_zoom();
+    choose_fullscreen();
     make_rejoin_store();
 
     // 6 & 7. Create Desktop Window and Initialize Renderer (with automatic fallback from Gl2dBackend to Sdl2dBackend)
@@ -505,6 +512,8 @@ bool Application::init(const ApplicationConfig& config) {
             scorecard_.set_shown_teams(local_roster_);
             start_local_bots(config_.random_seed);                   // (nothing without bots)
         }
+        apply_match_fullscreen(true);
+        update_mouse_grab();
     } else {
         if (!config_.skip_intro && !config_.headless && !use_ui_3d()) {
             state_ = AppState::Loading;
@@ -644,6 +653,8 @@ void Application::run_frame_with_delta(float delta_time) {
     if (!is_paused_) {
         update_simulation(delta_time);
     }
+
+    update_mouse_grab();
 
     if (!config_.screenshot_path.empty()) {
         if (--config_.screenshot_frames == 1) {

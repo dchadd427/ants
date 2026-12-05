@@ -88,31 +88,38 @@ inline void scroll_to_show(int32_t l, int32_t t, int32_t r, int32_t b, int32_t o
 
 /// One input tick of the edge scrolling. (mx, my) is the pointer on the picture, `rate` the scroll setting 0..99, (ox, oy) the view origin and map_w x map_h the map, both in SCREEN
 /// pixels (the world's own pixels at the zoom 1). A strip only counts when the view can move that way (CanScroll 0x10270d2); only the 5 px inner strip of the same index scrolls.
-inline EdgeScroll edge_scroll_step_px(int32_t mx, int32_t my, int32_t rate, int32_t ox, int32_t oy, int32_t map_w, int32_t map_h, const ScreenLayout& layout) {
+inline EdgeScroll edge_scroll_step_px(int32_t mx, int32_t my, int32_t rate, int32_t ox, int32_t oy, int32_t map_w, int32_t map_h, const ScreenLayout& layout, int32_t margin_px = 0) {
     using namespace detail;
     const int32_t sw = layout.width;
     const int32_t sh = layout.height;
     const LayoutRect view = layout.view();
-    const int32_t max_x = map_w - view.w;
-    const int32_t max_y = map_h - view.h;
+    const int32_t margin = std::max(margin_px, 0);
+    const int32_t min_x = -margin;
+    const int32_t min_y = -margin;
+    const int32_t max_x = map_w + margin - view.w;
+    const int32_t max_y = map_h + margin - view.h;
     if (mx >= kQuietMargin && mx < sw - kQuietMargin && my >= kQuietMargin && my < sh - kQuietMargin) return EdgeScroll{};      // the pre-test of 0x1026b02: inside the quiet area
-    const bool can[8] = {oy > 0, (ox < max_x) || (oy > 0), ox < max_x, (ox < max_x) || (oy < max_y),
-                         oy < max_y, (ox > 0) || (oy < max_y), ox > 0, (ox > 0) || (oy > 0)};
+    const bool can_w = (margin == 0) ? (ox > 0) : ((max_x > min_x) && (ox > min_x));
+    const bool can_e = (margin == 0) ? (ox < max_x) : ((max_x > min_x) && (ox < max_x));
+    const bool can_n = (margin == 0) ? (oy > 0) : ((max_y > min_y) && (oy > min_y));
+    const bool can_s = (margin == 0) ? (oy < max_y) : ((max_y > min_y) && (oy < max_y));
+    const bool can[8] = {can_n, can_e || can_n, can_e, can_e || can_s,
+                         can_s, can_w || can_s, can_w, can_w || can_n};
     for (int32_t i = 0; i < 8; ++i) {
         if (!inside(band(i, sw, sh), mx, my) || !can[i]) continue;
         EdgeScroll out;
         out.dir = i;
         if (inside(inner(i, sw, sh), mx, my)) {
-            // FUN_01027251: the target point is the pointer scaled from the screen to the view, clamped to the map
+            // FUN_01027251: the target point is the pointer scaled from the screen to the view, clamped to the map (plus any 3D overscroll margin)
             int32_t tx = ox + static_cast<int32_t>(mx * (static_cast<double>(view.w) / sw));
             int32_t ty = oy + static_cast<int32_t>(my * (static_cast<double>(view.h) / sh));
-            tx = std::clamp(tx, 0, map_w);
-            ty = std::clamp(ty, 0, map_h);
+            tx = std::clamp(tx, min_x, map_w + margin);
+            ty = std::clamp(ty, min_y, map_h + margin);
             const int32_t d = rate + 10;
-            const int32_t l = std::max(tx - d, 0);
-            const int32_t t = std::max(ty - d, 0);
-            const int32_t r = std::min(tx + d, map_w);
-            const int32_t b = std::min(ty + d, map_h);
+            const int32_t l = std::max(tx - d, min_x);
+            const int32_t t = std::max(ty - d, min_y);
+            const int32_t r = std::min(tx + d, map_w + margin);
+            const int32_t b = std::min(ty + d, map_h + margin);
             scroll_to_show(l, t, r, b, ox, oy, out.dx, out.dy, view.w, view.h);
         }
         return out;                                                              // the strips are disjoint
@@ -121,8 +128,8 @@ inline EdgeScroll edge_scroll_step_px(int32_t mx, int32_t my, int32_t rate, int3
 }
 
 /// ... for a map of map_tiles_w x map_tiles_h tiles at the zoom 1 (the view origin (ox, oy) in map pixels)
-inline EdgeScroll edge_scroll_step(int32_t mx, int32_t my, int32_t rate, int32_t ox, int32_t oy, int32_t map_tiles_w, int32_t map_tiles_h, const ScreenLayout& layout) {
-    return edge_scroll_step_px(mx, my, rate, ox, oy, map_tiles_w * 32, map_tiles_h * 32, layout);
+inline EdgeScroll edge_scroll_step(int32_t mx, int32_t my, int32_t rate, int32_t ox, int32_t oy, int32_t map_tiles_w, int32_t map_tiles_h, const ScreenLayout& layout, int32_t margin_px = 0) {
+    return edge_scroll_step_px(mx, my, rate, ox, oy, map_tiles_w * 32, map_tiles_h * 32, layout, margin_px);
 }
 
 /// ... on the original's 640 x 480 screen

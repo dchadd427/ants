@@ -63,9 +63,46 @@ void ViewportCamera::center_on(int32_t world_px, int32_t world_py, uint32_t map_
 // pixels wide, the 16:9 view is 762): the camera is fixed on that axis, at the origin that centres the map in the view when `centre_small_maps` (a negative one: the world pixel 0 is right
 // of the view's left edge; what the map does not cover stays the color that the frame starts with, black) and at 0 otherwise. At the zoom 1 this is the camera's own arithmetic as it always
 // was; at another zoom the origin is put on the grid of one screen pixel (view_zoom.hpp) and held by the same rule over the world that the view shows then.
+namespace {
+
+double clamp_origin_overscroll(double v, float z, int32_t view_len, int64_t map_px, int32_t overscroll_px, bool centre_small) noexcept {
+    const double vis = zoom::visible_exact(view_len, z);
+    const double ov = static_cast<double>(overscroll_px);
+    if (static_cast<double>(map_px) + 2.0 * ov > vis) {
+        const double g = zoom::grid(z);
+        const int64_t margin_scr = static_cast<int64_t>(std::lround(ov * static_cast<double>(z)));
+        const int64_t max_scr = static_cast<int64_t>(zoom::map_screen(map_px, z)) + margin_scr - static_cast<int64_t>(view_len);
+        if (max_scr > -margin_scr) {
+            const double lo = static_cast<double>(-margin_scr) * g;
+            const double hi = static_cast<double>(max_scr) * g;
+            return std::clamp(v, lo, hi);
+        }
+    }
+    return centre_small ? zoom::snap_toward_zero((static_cast<double>(map_px) - vis) / 2.0, z) : 0.0;
+}
+
+} // namespace
+
 void ViewportCamera::clamp_to_bounds(uint32_t map_w, uint32_t map_h) {
     const int32_t map_px_w = static_cast<int32_t>(map_w * TILE_SIZE);
     const int32_t map_px_h = static_cast<int32_t>(map_h * TILE_SIZE);
+    if (overscroll_px > 0) {
+        if (zoom == zoom::kNormal) {
+            const int32_t ov = overscroll_px;
+            if (map_px_w + 2 * ov > viewport_w) x = std::clamp(x, static_cast<float>(-ov), static_cast<float>(map_px_w + ov - viewport_w));
+            else x = centre_small_maps ? static_cast<float>((map_px_w - viewport_w) / 2) : 0.0f;
+            if (map_px_h + 2 * ov > viewport_h) y = std::clamp(y, static_cast<float>(-ov), static_cast<float>(map_px_h + ov - viewport_h));
+            else y = centre_small_maps ? static_cast<float>((map_px_h - viewport_h) / 2) : 0.0f;
+            world_x = static_cast<int32_t>(std::floor(x));
+            world_y = static_cast<int32_t>(std::floor(y));
+            return;
+        }
+        x = static_cast<float>(clamp_origin_overscroll(zoom::snap(static_cast<double>(x), zoom), zoom, viewport_w, map_px_w, overscroll_px, centre_small_maps));
+        y = static_cast<float>(clamp_origin_overscroll(zoom::snap(static_cast<double>(y), zoom), zoom, viewport_h, map_px_h, overscroll_px, centre_small_maps));
+        world_x = static_cast<int32_t>(std::floor(x));
+        world_y = static_cast<int32_t>(std::floor(y));
+        return;
+    }
     if (zoom == zoom::kNormal) {
         if (map_px_w > viewport_w) x = std::clamp(x, 0.0f, static_cast<float>(map_px_w - viewport_w));
         else x = centre_small_maps ? static_cast<float>((map_px_w - viewport_w) / 2) : 0.0f;
@@ -87,6 +124,20 @@ void ViewportCamera::set_zoom(float level, int32_t anchor_dx, int32_t anchor_dy,
     from.x = static_cast<double>(zoom == zoom::kNormal ? static_cast<float>(world_x) : x);        // (at the zoom 1 the origin that the input code reads is world_x)
     from.y = static_cast<double>(zoom == zoom::kNormal ? static_cast<float>(world_y) : y);
     from.zoom = zoom;
+    if (overscroll_px > 0) {
+        const double ax = static_cast<double>(anchor_dx);
+        const double ay = static_cast<double>(anchor_dy);
+        const double raw_x = from.x + ax / static_cast<double>(from.zoom) - ax / static_cast<double>(level);
+        const double raw_y = from.y + ay / static_cast<double>(from.zoom) - ay / static_cast<double>(level);
+        const int64_t map_px_w = static_cast<int64_t>(map_w) * TILE_SIZE;
+        const int64_t map_px_h = static_cast<int64_t>(map_h) * TILE_SIZE;
+        zoom = level;
+        x = static_cast<float>(clamp_origin_overscroll(zoom::snap(raw_x, level), level, viewport_w, map_px_w, overscroll_px, centre_small_maps));
+        y = static_cast<float>(clamp_origin_overscroll(zoom::snap(raw_y, level), level, viewport_h, map_px_h, overscroll_px, centre_small_maps));
+        world_x = static_cast<int32_t>(std::floor(x));
+        world_y = static_cast<int32_t>(std::floor(y));
+        return;
+    }
     const zoom::Camera to = zoom::zoomed(from, level, anchor_dx, anchor_dy, viewport_w, viewport_h, static_cast<int64_t>(map_w) * TILE_SIZE, static_cast<int64_t>(map_h) * TILE_SIZE, centre_small_maps);
     zoom = level;
     x = static_cast<float>(to.x);
@@ -277,6 +328,7 @@ void Renderer::shutdown() {
         renderer_3d_.reset();
     }
     view_3d_active_ = false;
+    camera_.overscroll_px = 0;
     backend_.reset();
     archive_ = nullptr;
 }
@@ -293,11 +345,13 @@ bool Renderer::enable_view_3d(const std::string& override_models_dir, std::strin
         if (!renderer_3d_->init(data_root_, override_models_dir, error_out)) {
             renderer_3d_.reset();
             view_3d_active_ = false;
+            camera_.overscroll_px = 0;
             return false;
         }
     }
     view_3d_active_ = true;
     camera_.centre_small_maps = true;
+    camera_.overscroll_px = 6 * TILE_SIZE;
     if (map_width_ > 0 && map_height_ > 0) camera_.clamp_to_bounds(map_width_, map_height_);
     renderer_3d_->on_level_changed();
     return true;
@@ -305,6 +359,9 @@ bool Renderer::enable_view_3d(const std::string& override_models_dir, std::strin
 
 void Renderer::disable_view_3d() noexcept {
     view_3d_active_ = false;
+    camera_.centre_small_maps = !layout_.is_classic();
+    camera_.overscroll_px = 0;
+    if (map_width_ > 0 && map_height_ > 0) camera_.clamp_to_bounds(map_width_, map_height_);
 }
 
 void Renderer::set_canvas_size(int32_t w, int32_t h) {
@@ -342,6 +399,7 @@ void Renderer::set_layout(const ScreenLayout& layout) {
     layout_ = layout;
     camera_.set_view(layout_.view());
     camera_.centre_small_maps = !layout_.is_classic() || view_3d_active_;                                // (wide/3D views centre maps smaller than the viewport)
+    camera_.overscroll_px = view_3d_active_ ? (6 * TILE_SIZE) : 0;
     if (map_width_ > 0 && map_height_ > 0) camera_.clamp_to_bounds(map_width_, map_height_);       // a bigger view may not show more than the map has
 }
 

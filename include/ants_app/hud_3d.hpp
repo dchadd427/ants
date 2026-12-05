@@ -8,8 +8,8 @@
 //   - Bottom-Left: Auto-hiding translucent chat/news feed with LoL-style Enter / Shift+Enter toggleable input bar
 //                  (Enter opens Team/default chat or closes empty input; Shift+Enter opens/sends All chat;
 //                   fades to compact "Chat [Enter]" corner chip after 8s idle).
-//   - Bottom-Center: Minimal selection card (hidden when unselected; Hatch button beside card on own anthill;
-//                    NO Move / Stop / Plant Bomb / Attack action buttons).
+//   - Bottom-Center: Own-Anthill Hatch card ONLY (hidden when unselected or when ants are selected;
+//                    ZERO ant-selection tray and NO Move / Stop / Plant Bomb / Attack action buttons).
 //   - Bottom-Right: Framed modern RTS tactical minimap (NO +/- zoom buttons).
 
 #include <array>

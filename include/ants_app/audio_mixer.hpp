@@ -7,6 +7,11 @@
 #include <array>
 #include <mutex>
 #include <memory>
+#include <unordered_map>
+#if !defined(__EMSCRIPTEN__)
+  #include <atomic>
+  #include <thread>
+#endif
 
 #include "ants_assets/asset_archive.hpp"
 #include "ants_sim/sim_engine.hpp"
@@ -114,6 +119,7 @@ public:
 
     // Background Music (Streaming MP3)
     bool play_music(const std::string& filepath, bool loop = true);
+    void preload_music_async(std::vector<std::string> filepaths);
     void stop_music();
     void pause_music();
     void resume_music();
@@ -143,6 +149,8 @@ public:
 private:
     int allocate_channel(uint8_t priority);
     void apply_law(MixerChannel& ch, bool snap = true) const;       // the caller holds the mutex; `snap`: the mixed gains take the law's at once (a sound's start, the option), else they ramp there
+    std::shared_ptr<const std::vector<uint8_t>> load_music_bytes(const std::string& filepath, std::string* resolved_path = nullptr);
+    void stop_music_preload() noexcept;
 
     const ants::assets::AssetArchive* archive_{nullptr};
     uint32_t output_sample_rate_{AUDIO_DEFAULT_SAMPLE_RATE};
@@ -164,6 +172,12 @@ private:
     std::unique_ptr<MusicStream> music_stream_;
 
     mutable std::mutex mixer_mutex_;
+    mutable std::mutex music_cache_mutex_;
+    std::unordered_map<std::string, std::shared_ptr<const std::vector<uint8_t>>> music_cache_;
+#if !defined(__EMSCRIPTEN__)
+    std::atomic<bool> preload_cancel_{false};
+    std::thread preload_thread_;
+#endif
 };
 
 } // namespace ants::app

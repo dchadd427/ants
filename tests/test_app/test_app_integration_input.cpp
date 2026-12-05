@@ -1639,6 +1639,94 @@ void run_suite_7_input_controls() {
         std::filesystem::remove(settings, ignore);
     } TEST_END();
 
+    TEST_CASE("7.8g Match Fullscreen Default, Windowed Persistence, And Active-Match Windowed Mouse Capture") {
+        const std::filesystem::path settings = temp_path_of_this_run("ants_match_fs_grab").replace_extension(".ini");
+        std::error_code ignore;
+        std::filesystem::remove(settings, ignore);
+        const std::string tiny = "Original-Ants/Maps/TINY.LVL";
+        auto is_fs = [](SDL_Window* w) { return (SDL_GetWindowFlags(w) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0; };
+        auto asked = [](SDL_Window* w) { return (SDL_GetWindowFlags(w) & SDL_WINDOW_MOUSE_GRABBED) != 0; };
+        auto open = [&](Application& app, bool windowed_cli = false, bool grid = false) {
+            SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+            SDL_SetHint(SDL_HINT_AUDIODRIVER, "dummy");
+            ApplicationConfig cfg;
+            cfg.headless = false;
+            cfg.skip_intro = true;
+            cfg.start_in_map_select = true;
+            cfg.settings_path = settings.string();
+            if (windowed_cli) {
+                cfg.fullscreen = false;
+                cfg.fullscreen_given = true;
+            }
+            if (grid) {
+                cfg.grid_cols = 2;
+                cfg.grid_rows = 2;
+                cfg.grid_cell = 0;
+            }
+            return app.init(cfg);
+        };
+        {   // 1. Default: menus stay windowed (free mouse); starting a match enters fullscreen + grabs; returning to MapSelect restores windowed + frees mouse
+            Application app;
+            ASSERT_TRUE(open(app));
+            SDL_Window* window = SDL_GetWindowFromID(1);
+            ASSERT_TRUE(window != nullptr);
+            ASSERT_FALSE(is_fs(window));
+            ASSERT_FALSE(asked(window));
+            ASSERT_TRUE(app.start_game(tiny));
+            ASSERT_TRUE(is_fs(window));
+            ASSERT_TRUE(asked(window));
+            app.return_to_map_select();
+            ASSERT_FALSE(is_fs(window));
+            ASSERT_FALSE(asked(window));
+            // 2. Switching to windowed during a match persists fullscreen=off and captures the mouse while playing (releasing on Esc menu and on return to menus)
+            ASSERT_TRUE(app.start_game(tiny));
+            ASSERT_TRUE(is_fs(window));
+            ASSERT_FALSE(app.toggle_fullscreen());
+            ASSERT_FALSE(is_fs(window));
+            ASSERT_TRUE(asked(window));                                            // active windowed match captures mouse
+            app.game_menu_set_open(true);
+            ASSERT_FALSE(asked(window));                                           // Esc menu releases mouse in windowed mode
+            app.game_menu_set_open(false);
+            app.run_frame_with_delta(0.001f);
+            ASSERT_TRUE(asked(window));                                            // closing Esc menu re-captures mouse
+            app.return_to_map_select();
+            ASSERT_FALSE(asked(window));                                           // returning to MapSelect releases mouse
+            app.shutdown();
+        }
+        {   // 3. Next launch remembers fullscreen=off: match stays windowed and still captures the mouse during active gameplay
+            Application app;
+            ASSERT_TRUE(open(app));
+            SDL_Window* window = SDL_GetWindowFromID(1);
+            ASSERT_TRUE(window != nullptr);
+            ASSERT_TRUE(app.start_game(tiny));
+            ASSERT_FALSE(is_fs(window));
+            ASSERT_TRUE(asked(window));
+            ASSERT_TRUE(app.toggle_fullscreen());                                  // switch back to fullscreen=on
+            app.shutdown();
+        }
+        {   // 4. --windowed overrides saved fullscreen=on for this run without clobbering it, while still capturing mouse in match
+            Application app;
+            ASSERT_TRUE(open(app, true, false));
+            SDL_Window* window = SDL_GetWindowFromID(1);
+            ASSERT_TRUE(window != nullptr);
+            ASSERT_TRUE(app.start_game(tiny));
+            ASSERT_FALSE(is_fs(window));
+            ASSERT_TRUE(asked(window));
+            app.shutdown();
+        }
+        {   // 5. --grid test rig neither auto-fullscreens nor grabs in windowed mode
+            Application app;
+            ASSERT_TRUE(open(app, false, true));
+            SDL_Window* window = SDL_GetWindowFromID(1);
+            ASSERT_TRUE(window != nullptr);
+            ASSERT_TRUE(app.start_game(tiny));
+            ASSERT_FALSE(is_fs(window));
+            ASSERT_FALSE(asked(window));
+            app.shutdown();
+        }
+        std::filesystem::remove(settings, ignore);
+    } TEST_END();
+
     TEST_CASE("7.8f A FULLSCREEN Window Whose Shape Is Not The Picture's Has Bars Inside The Window (SDL Maps A Position Over A Bar To One Outside The Picture): The Pointer Over A Bar Is On The Picture's Nearest Edge Pixel, Corners Included, And Is Not Gone; A Window Of Another Shape (4:3 Picture In A Wide Window) Does The Same At The Sides (A Real Fullscreen Window Of SDL's Dummy Video Driver, The 16:9 Canvas, The Setup Screen)") {
         // The same clamp as 7.8 .. 7.8d, but in a window that is FULLSCREEN (SDL_WINDOW_FULLSCREEN_DESKTOP, which is how a 16:10 screen shows the 16:9 picture: bars of 45 rows above and
         // below at 1440 x 900, of 66 at 1512 x 982): the clamp does not look at fullscreen, so the bars of a window and the bars of a fullscreen screen are the same rule. The dummy driver's

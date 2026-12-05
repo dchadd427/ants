@@ -35,7 +35,7 @@
 namespace ants::app {
 
 struct AudioMixer::MusicStream {
-    std::vector<uint8_t> file_data;
+    std::shared_ptr<const std::vector<uint8_t>> file_data;
     drmp3 decoder{};
     bool is_open{false};
     bool is_playing{false};
@@ -53,7 +53,7 @@ struct AudioMixer::MusicStream {
             drmp3_uninit(&decoder);
             is_open = false;
         }
-        file_data.clear();
+        file_data.reset();
         is_playing = false;
         is_paused = false;
         is_fading = false;
@@ -75,12 +75,14 @@ static void sdl_audio_callback(void* userdata, uint8_t* stream, int len) {
 AudioMixer::AudioMixer() : music_stream_(std::make_unique<MusicStream>()) {}
 
 AudioMixer::~AudioMixer() {
+    stop_music_preload();
     shutdown_sdl_audio();
     music_stream_.reset();
 }
 
 AudioMixer::AudioMixer(AudioMixer&& other) noexcept {
-    std::lock_guard<std::mutex> lock(other.mixer_mutex_);
+    other.stop_music_preload();
+    std::scoped_lock lock(other.mixer_mutex_, other.music_cache_mutex_);
     archive_ = other.archive_;
     output_sample_rate_ = other.output_sample_rate_;
     channels_ = other.channels_;
@@ -93,6 +95,7 @@ AudioMixer::AudioMixer(AudioMixer&& other) noexcept {
     headless_mode_ = other.headless_mode_;
     sdl_audio_device_ = other.sdl_audio_device_;
     music_stream_ = std::move(other.music_stream_);
+    music_cache_ = std::move(other.music_cache_);
 
     other.archive_ = nullptr;
     other.sdl_audio_device_ = 0;
@@ -101,7 +104,8 @@ AudioMixer::AudioMixer(AudioMixer&& other) noexcept {
 AudioMixer& AudioMixer::operator=(AudioMixer&& other) noexcept {
     if (this != &other) {
         shutdown_sdl_audio();
-        std::scoped_lock lock(mixer_mutex_, other.mixer_mutex_);
+        other.stop_music_preload();
+        std::scoped_lock lock(mixer_mutex_, other.mixer_mutex_, music_cache_mutex_, other.music_cache_mutex_);
         archive_ = other.archive_;
         output_sample_rate_ = other.output_sample_rate_;
         channels_ = other.channels_;
@@ -114,6 +118,7 @@ AudioMixer& AudioMixer::operator=(AudioMixer&& other) noexcept {
         headless_mode_ = other.headless_mode_;
         sdl_audio_device_ = other.sdl_audio_device_;
         music_stream_ = std::move(other.music_stream_);
+        music_cache_ = std::move(other.music_cache_);
 
         other.archive_ = nullptr;
         other.sdl_audio_device_ = 0;
@@ -164,6 +169,7 @@ bool AudioMixer::init_sdl_audio(uint16_t buffer_samples) {
 }
 
 void AudioMixer::shutdown_sdl_audio() {
+    stop_music_preload();
 #if defined(SDL_INIT_AUDIO)
     if (sdl_audio_device_ != 0) {
         SDL_CloseAudioDevice(sdl_audio_device_);
@@ -419,12 +425,24 @@ void AudioMixer::ingest_simulation_events(const std::vector<ants::sim::AudioEven
     }
 }
 
-bool AudioMixer::play_music(const std::string& filepath, bool loop) {
-    std::lock_guard<std::mutex> lock(mixer_mutex_);
-    if (!music_stream_) {
-        music_stream_ = std::make_unique<MusicStream>();
+void AudioMixer::stop_music_preload() noexcept {
+#if !defined(__EMSCRIPTEN__)
+    preload_cancel_.store(true, std::memory_order_relaxed);
+    if (preload_thread_.joinable()) {
+        preload_thread_.join();
     }
-    music_stream_->cleanup();
+#endif
+}
+
+std::shared_ptr<const std::vector<uint8_t>> AudioMixer::load_music_bytes(const std::string& filepath, std::string* resolved_path) {
+    {
+        std::lock_guard<std::mutex> lock(music_cache_mutex_);
+        const auto it = music_cache_.find(filepath);
+        if (it != music_cache_.end()) {
+            if (resolved_path) *resolved_path = filepath;
+            return it->second;
+        }
+    }
 
     std::string candidate = filepath;
     std::ifstream f(candidate, std::ios::binary | std::ios::ate);
@@ -432,59 +450,154 @@ bool AudioMixer::play_music(const std::string& filepath, bool loop) {
         std::string fb1 = std::string("Original-Ants/") + filepath;
         f.open(fb1, std::ios::binary | std::ios::ate);
         if (f.is_open()) {
-            candidate = fb1;
+            candidate = std::move(fb1);
         } else {
             std::string fb2 = std::string("../") + filepath;
             f.open(fb2, std::ios::binary | std::ios::ate);
             if (f.is_open()) {
-                candidate = fb2;
+                candidate = std::move(fb2);
             }
         }
     }
 
     if (!f.is_open()) {
+        return nullptr;
+    }
+
+    const std::streampos end_pos = f.tellg();
+    if (end_pos < std::streampos{0}) {
+        return nullptr;
+    }
+    const std::streamsize size = static_cast<std::streamsize>(end_pos);
+    f.seekg(0, std::ios::beg);
+    auto bytes = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(size));
+    if (size > 0 && !f.read(reinterpret_cast<char*>(bytes->data()), size)) {
+        return nullptr;
+    }
+    f.close();
+    if (resolved_path) *resolved_path = candidate;
+
+    std::shared_ptr<const std::vector<uint8_t>> result = std::move(bytes);
+    if (!result->empty()) {
+        std::lock_guard<std::mutex> lock(music_cache_mutex_);
+        auto [it, inserted] = music_cache_.emplace(filepath, result);
+        (void)inserted;
+        if (candidate != filepath) {
+            music_cache_.emplace(candidate, it->second);
+        }
+        return it->second;
+    }
+    return result;
+}
+
+void AudioMixer::preload_music_async(std::vector<std::string> filepaths) {
+#if defined(__EMSCRIPTEN__)
+    (void)filepaths;
+    return;
+#else
+    if (headless_mode_ || filepaths.empty()) return;
+    stop_music_preload();
+    preload_cancel_.store(false, std::memory_order_relaxed);
+    preload_thread_ = std::thread([this, paths = std::move(filepaths)]() {
+        for (const std::string& path : paths) {
+            if (preload_cancel_.load(std::memory_order_relaxed)) break;
+            if (path.empty()) continue;
+            (void)load_music_bytes(path);
+        }
+    });
+#endif
+}
+
+bool AudioMixer::play_music(const std::string& filepath, bool loop) {
+    std::string resolved = filepath;
+    std::shared_ptr<const std::vector<uint8_t>> bytes = load_music_bytes(filepath, &resolved);
+
+    if (!bytes) {
         if (headless_mode_) {
-            music_stream_->is_playing = true;
-            music_stream_->loop = loop;
-            music_stream_->filepath = filepath;
+            auto next = std::make_unique<MusicStream>();
+            next->is_playing = true;
+            next->loop = loop;
+            next->filepath = filepath;
+
+            std::unique_ptr<MusicStream> old;
+            {
+                std::lock_guard<std::mutex> lock(mixer_mutex_);
+                if (music_stream_) {
+                    next->volume = music_stream_->volume;
+                }
+                old = std::move(music_stream_);
+                music_stream_ = std::move(next);
+            }
             return true;
+        }
+
+        auto stopped = std::make_unique<MusicStream>();
+        std::unique_ptr<MusicStream> old;
+        {
+            std::lock_guard<std::mutex> lock(mixer_mutex_);
+            if (music_stream_) {
+                stopped->volume = music_stream_->volume;
+                stopped->filepath = music_stream_->filepath;
+            }
+            old = std::move(music_stream_);
+            music_stream_ = std::move(stopped);
         }
         std::cerr << "[AudioMixer] Failed to open music file: " << filepath << "\n";
         return false;
     }
 
-    std::streamsize size = static_cast<std::streamsize>(f.tellg());
-    f.seekg(0, std::ios::beg);
-    music_stream_->file_data.resize(static_cast<size_t>(size));
-    if (!f.read(reinterpret_cast<char*>(music_stream_->file_data.data()), size)) {
-        music_stream_->file_data.clear();
-        return false;
-    }
-    f.close();
-
-    if (!drmp3_init_memory(&music_stream_->decoder,
-                           music_stream_->file_data.data(),
-                           music_stream_->file_data.size(),
+    auto next = std::make_unique<MusicStream>();
+    next->file_data = std::move(bytes);
+    if (!drmp3_init_memory(&next->decoder,
+                           next->file_data->data(),
+                           next->file_data->size(),
                            nullptr)) {
-        music_stream_->file_data.clear();
-        std::cerr << "[AudioMixer] Failed to decode MP3 header: " << candidate << "\n";
+        auto stopped = std::make_unique<MusicStream>();
+        std::unique_ptr<MusicStream> old;
+        {
+            std::lock_guard<std::mutex> lock(mixer_mutex_);
+            if (music_stream_) {
+                stopped->volume = music_stream_->volume;
+                stopped->filepath = music_stream_->filepath;
+            }
+            old = std::move(music_stream_);
+            music_stream_ = std::move(stopped);
+        }
+        std::cerr << "[AudioMixer] Failed to decode MP3 header: " << resolved << "\n";
         return false;
     }
 
-    music_stream_->is_open = true;
-    music_stream_->is_playing = true;
-    music_stream_->is_paused = false;
-    music_stream_->loop = loop;
-    music_stream_->fade_volume = 1.0f;
-    music_stream_->is_fading = false;
-    music_stream_->filepath = filepath;
+    next->is_open = true;
+    next->is_playing = true;
+    next->is_paused = false;
+    next->loop = loop;
+    next->fade_volume = 1.0f;
+    next->is_fading = false;
+    next->filepath = filepath;
+
+    std::unique_ptr<MusicStream> old;
+    {
+        std::lock_guard<std::mutex> lock(mixer_mutex_);
+        if (music_stream_) {
+            next->volume = music_stream_->volume;
+        }
+        old = std::move(music_stream_);
+        music_stream_ = std::move(next);
+    }
     return true;
 }
 
 void AudioMixer::stop_music() {
-    std::lock_guard<std::mutex> lock(mixer_mutex_);
-    if (music_stream_) {
-        music_stream_->cleanup();
+    auto stopped = std::make_unique<MusicStream>();
+    std::unique_ptr<MusicStream> old;
+    {
+        std::lock_guard<std::mutex> lock(mixer_mutex_);
+        if (music_stream_) {
+            stopped->volume = music_stream_->volume;
+            stopped->filepath = music_stream_->filepath;
+        }
+        old = std::move(music_stream_);
+        music_stream_ = std::move(stopped);
     }
 }
 

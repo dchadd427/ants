@@ -92,6 +92,10 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
             else refuse_number(cfg, "--seed", argv[i], "a whole number from 0 to 4294967295");
         } else if (std::strcmp(argv[i], "--fullscreen") == 0) {
             cfg.fullscreen = true;
+            cfg.fullscreen_given = true;
+        } else if (std::strcmp(argv[i], "--windowed") == 0) {
+            cfg.fullscreen = false;
+            cfg.fullscreen_given = true;
         } else if (std::strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
             cfg.screenshot_path = argv[++i];
             mode_given = true;

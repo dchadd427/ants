@@ -75,6 +75,7 @@ void HUD::init(uint8_t local_player_id, bool announce) {
     look_dragging_ = false;
     swallow_release_ = false;
     status_line_.clear();
+    status_is_selection_ = false;
     selection_status_pending_ = false;
     selected_actions_.clear();
     chat_entries_.clear();
@@ -295,6 +296,7 @@ void HUD::poll_sim_events(sim::SimulationEngine& sim, bool replayed) {
         } else if (ev.channel == sim::NewsChannel::Dialog) {
             // the invitation dialog belongs to the network stage: the match screen has no window for it yet
         } else if (!replayed) {
+            status_is_selection_ = false;
             status_line_.post(ev.message_text, ev.blink);
         }
         if (news_note_) {
@@ -336,6 +338,7 @@ void HUD::voice_special(sim::AntType type, size_t ants_ordered) {
 }
 
 void HUD::post_status_id(uint16_t string_id, const std::string& arg) {
+    status_is_selection_ = (string_id >= sim::strings::kSelWorker && string_id <= sim::strings::kSelMany);
     status_line_.post(sim::strings::format(string_id, arg), sim::strings::blinks(string_id));
 }
 
@@ -360,6 +363,7 @@ void HUD::apply_selection_status(const sim::WorldState& world) {
     }
     if (own == 0) {
         status_line_.clear();
+    status_is_selection_ = false;
     } else if (own > 1 || !only || is_multi_select_mode_) {        // panel 4 says string 12 even for the one ant it holds
         post_status_id(sim::strings::kSelMany);
     } else {
@@ -832,7 +836,7 @@ void HUD::render_modern_3d(IRenderer& renderer, const assets::AssetArchive& asse
     params.chat_input = chat_input_;
     params.chat_caret_visible = ((clock_ms() - chat_focus_ms_) / ScreenEdit::CARET_HALF_PERIOD_MS) % 2 == 0;
     params.chat_items = &items;
-    params.status_visible = status_line_.visible();
+    params.status_visible = status_line_.visible() && !status_is_selection_;
     params.status_text = status_line_.text();
     params.menu_latched = menu_latched_;
     params.now_ms = clock_ms();

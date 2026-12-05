@@ -338,14 +338,17 @@ int main(int argc, char* argv[]) {
         }
         ASSERT_GE(own_ids.size(), 2u);
 
-        // Select 1 own ant -> selection card becomes visible, NO order buttons, NO Hatch button
+        // Select 1 own ant -> NO bottom-center selection card (reclaimed viewport space!), NO order buttons, NO Hatch button
         hud.select_ant(own_ids[0]);
         rec.clear();
         hud.render(rec, archive, world, cam);
-        ASSERT_TRUE(hud.hud_3d().selection_visible());
+        ASSERT_FALSE(hud.hud_3d().selection_visible());
         ASSERT_FALSE(hud.hud_3d().hatch_visible());
-        ASSERT_TRUE(rec.has_text_substr("Ant"));
-        ASSERT_TRUE(rec.has_text_substr("/"));
+        ASSERT_TRUE(hud.over_map(480, 500));  // Bottom-center stays live battlefield even with ants selected!
+        ASSERT_FALSE(rec.has_text_substr("Worker"));
+        ASSERT_FALSE(rec.has_text_substr("Combat"));
+        ASSERT_FALSE(rec.has_text_substr("Bomber"));
+        ASSERT_FALSE(rec.has_text_substr("Selected"));
         ASSERT_FALSE(rec.has_text("Move"));
         ASSERT_FALSE(rec.has_text("Stop"));
         ASSERT_FALSE(rec.has_text("Plant Bomb"));
@@ -354,10 +357,9 @@ int main(int argc, char* argv[]) {
 
         // Strict input shielding on EVERY visible floating widget (selection preserved, zero click markers, zero drag start)
         const auto& l = hud.hud_3d().layout();
-        const std::array<std::pair<int32_t, int32_t>, 4> shield_pts = {{
+        const std::array<std::pair<int32_t, int32_t>, 3> shield_pts = {{
             {l.top_bar.x + 20, l.top_bar.y + 10},
             {l.chat_panel.x + 12, l.chat_panel.y + 12},
-            {l.selection_card.x + 20, l.selection_card.y + 20},
             {l.minimap_frame.x + 2, l.minimap_frame.y + 2},
         }};
         for (const auto& [px, py] : shield_pts) {
@@ -379,18 +381,25 @@ int main(int argc, char* argv[]) {
         click_at(hud, 760, 240, SDL_BUTTON_LEFT, sim, cam);
         ASSERT_EQ(click_markers, 1);
 
-        // Multi-selection shows "Squad (N)" and still ZERO order buttons
+        // Multi-selection also keeps bottom-center completely clear (NO Squad card, NO order buttons)
         hud.set_selected_ant_ids({own_ids[0], own_ids[1]});
         rec.clear();
         hud.render(rec, archive, world, cam);
-        ASSERT_TRUE(hud.hud_3d().selection_visible());
-        ASSERT_TRUE(rec.has_text("Squad (2)"));
+        ASSERT_FALSE(hud.hud_3d().selection_visible());
+        ASSERT_TRUE(hud.over_map(480, 500));
+        ASSERT_FALSE(rec.has_text("Squad (2)"));
         ASSERT_FALSE(rec.has_text("Move"));
         ASSERT_FALSE(rec.has_text("Stop"));
         ASSERT_FALSE(rec.has_text("Plant Bomb"));
         ASSERT_FALSE(rec.has_text("Attack"));
 
-        // Selecting enemy anthill keeps selection card hidden
+        // Selecting own anthill shows the Anthill Hatch card and shields clicks on it; enemy anthill stays hidden
+        hud.select_base(0);
+        rec.clear();
+        hud.render(rec, archive, world, cam);
+        ASSERT_TRUE(hud.hud_3d().selection_visible());
+        ASSERT_TRUE(hud.hud_3d().hatch_visible());
+        ASSERT_FALSE(hud.over_map(hud.hud_3d().layout().selection_card.x + 20, hud.hud_3d().layout().selection_card.y + 20));
         hud.select_base(1);
         hud.update(world, 1);
         ASSERT_FALSE(hud.hud_3d().selection_visible());

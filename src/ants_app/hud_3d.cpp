@@ -134,8 +134,8 @@ Layout Layout::compute(const ScreenLayout& screen,
     constexpr int32_t kChipH = 20;
     out.chat_chip = LayoutRect{kMargin, H - kBottomMargin - kChipH, chip_w, kChipH};
 
-    // 4. Bottom-Center Minimal Selection Card (+ clean Hatch button right beside it on own Anthill ONLY;
-    //    NO Move / Stop / Plant Bomb / Attack buttons!)
+    // 4. Bottom-Center Own-Anthill Card + Hatch Button (ONLY shown when own Anthill is selected;
+    //    NEVER shown for selected ants so bottom-center battlefield stays 100% open!)
     if (selection_visible) {
         const int32_t card_w = compact ? 192 : 228;
         const int32_t card_h = 54;
@@ -311,9 +311,10 @@ void Hud3D::sync_layout_only(const ScreenLayout& screen,
                              bool has_chat_entries,
                              bool has_selected_ants,
                              int32_t selected_base_team_id) noexcept {
+    (void)has_selected_ants;
     local_team_ = local_team;
     const bool own_hill = (selected_base_team_id >= 0 && selected_base_team_id == static_cast<int32_t>(local_team));
-    selection_visible_ = has_selected_ants || own_hill;
+    selection_visible_ = own_hill;
     hatch_visible_ = own_hill;
     if (!chat_writable) chat_input_open_ = false;
     chat_visible_ = chat_writable || has_chat_entries;
@@ -331,34 +332,14 @@ void Hud3D::sync_world(const ScreenLayout& screen,
                        bool has_chat_entries,
                        int32_t map_w,
                        int32_t map_h) noexcept {
+    (void)selected_ant_id;
+    (void)selected_ant_ids;
     local_team_ = local_team;
     local_ally_ = (local_team < world.player_alliances.size()) ? world.player_alliances[local_team] : uint8_t{255};
     if (local_ally_ >= 4 || local_ally_ == local_team) local_ally_ = 255;
 
-    bool has_live_ant = false;
-    if (selected_base_team_id < 0) {
-        if (!selected_ant_ids.empty()) {
-            for (uint32_t id : selected_ant_ids) {
-                for (const auto& ant : world.ants) {
-                    if (ant.id == id) {
-                        has_live_ant = true;
-                        break;
-                    }
-                }
-                if (has_live_ant) break;
-            }
-        } else if (selected_ant_id != 0) {
-            for (const auto& ant : world.ants) {
-                if (ant.id == selected_ant_id) {
-                    has_live_ant = true;
-                    break;
-                }
-            }
-        }
-    }
-
     const bool own_hill = (selected_base_team_id >= 0 && selected_base_team_id == static_cast<int32_t>(local_team));
-    selection_visible_ = has_live_ant || own_hill;
+    selection_visible_ = own_hill;
     hatch_visible_ = own_hill;
     if (!chat_writable) chat_input_open_ = false;
     chat_visible_ = chat_writable || has_chat_entries;

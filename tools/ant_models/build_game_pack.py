@@ -309,15 +309,11 @@ def compute_item_metrics(
             ox = 0.5 * (min_x + max_x) / TILE_PX
             oz = 0.5 * (min_y + max_y) / TILE_PX + half_lift * sy * scale
         elif low.startswith(("flower", "dflower")):
-            # 1:1 3D visual scale for upright flowers: 1998 2D flower sprites overhang tall stems
-            # (5-6 tiles in flat 2D pixels); scaling 3D stems to ~1.15-2.05 tiles keeps flowers
-            # naturally proportioned beside ants (~1.40 tiles) & anthills (~1.93 tiles) instead of
-            # towering 4.5+ tiles into the 53-deg perspective camera.
-            raw = min(w_tiles / sx, h_tiles / (sz + k_lift * sy))
-            scale = min(max(raw * 0.48, 1.15 / sy), 2.05 / sy)
+            # Authentic 1:1 1998 sprite footprint under 53-deg oblique projection (matching MEDIUM.LVL
+            # and every other original map item; no artificial half-size shrink).
+            scale = min(w_tiles / sx, h_tiles / (sz + k_lift * sy))
         elif low.startswith("clover"):
-            raw = min(w_tiles / sx, h_tiles / (sz + k_lift * sy))
-            scale = min(raw * 0.92, 0.95 / sy)
+            scale = min(w_tiles / sx, h_tiles / (sz + k_lift * sy))
         elif low == "barbie":
             raw = min(w_tiles / sx, h_tiles / (sz + k_lift * sy))
             scale = min(raw, 2.55 / sy)

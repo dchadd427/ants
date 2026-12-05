@@ -62,9 +62,9 @@ void main() {
     float sumW = 0.0;
     for (int k = -9; k <= 9; ++k) {
         float fk = float(k);
-        float ws = exp(-0.5 * (fk / 2.625) * (fk / 2.625));
+        float ws = exp(-0.5 * (fk / 0.95) * (fk / 0.95));
         float wl = exp(-0.5 * (fk / 1.0125) * (fk / 1.0125));
-        float ww = exp(-0.5 * (fk / 3.60) * (fk / 3.60));
+        float ww = exp(-0.5 * (fk / 1.35) * (fk / 1.35));
         vec4 s = texture(u_srcTex, clamp(baseUv + u_step * fk, u_clampMin, u_clampMax));
         accMS += s.rg * ws;
         sumS += ws;
@@ -75,9 +75,9 @@ void main() {
     }
     vec4 sm = vec4(accMS.x / sumS, accMS.y / sumS, accB / sumL, accW / sumW);
     if (u_final != 0) {
-        vec2 uMS = clamp((sm.rg - 0.16) / 0.68, 0.0, 1.0);
+        vec2 uMS = clamp((sm.rg - 0.24) / 0.52, 0.0, 1.0);
         uMS = uMS * uMS * (3.0 - 2.0 * uMS);
-        float uW = clamp((sm.a - 0.14) / 0.72, 0.0, 1.0);
+        float uW = clamp((sm.a - 0.22) / 0.56, 0.0, 1.0);
         uW = uW * uW * (3.0 - 2.0 * uW);
         float uL = clamp((sm.b - 0.30) / 0.40, 0.0, 1.0);
         uL = uL * uL * (3.0 - 2.0 * uL);
@@ -199,7 +199,7 @@ vec4 sampleMask(vec2 wp) {
     vec4 raw = sampleMaskRaw(wp);
     float total = raw.r + raw.g + raw.b + raw.a;
     if (total < 0.002 || max(max(raw.r, raw.g), max(raw.b, raw.a)) > 0.998) return raw;
-    vec2 mw = (vec2(tgNoise(wp * 1.65 + vec2(3.1, 1.7)), tgNoise(wp * 1.65 + vec2(11.4, 7.9))) - 0.5) * 0.16;
+    vec2 mw = (vec2(tgNoise(wp * 1.65 + vec2(3.1, 1.7)), tgNoise(wp * 1.65 + vec2(11.4, 7.9))) - 0.5) * 0.055;
     return sampleMaskRaw(wp + mw);
 }
 
@@ -374,7 +374,7 @@ void main() {
     float aaPeb = 1.0 - smoothstep(0.040, 0.140, fw);
     float aaSpark = 1.0 - smoothstep(0.008, 0.030, fw);
 
-    // Pass 1: recessed royal-sapphire pond bed with animated underwater caustics
+    // Pass 1: recessed royal-sapphire pond bed with sandy shallows and animated underwater caustics
     if (u_waterPass == 1) {
         float bNear = sampleMaskRaw(p).a;
         float bFar = 0.25 * (
@@ -385,13 +385,18 @@ void main() {
         float bedPeb = tgNoise(p * 2.1 + vec2(3.7, 1.9));
         vec2 wFlow = vec2(tgNoise(p * 0.55 + vec2(u_time * 0.14, -u_time * 0.09)),
                           tgNoise(p * 0.55 + vec2(4.7 - u_time * 0.11, 2.3 + u_time * 0.13)));
-        float c1 = tgNoise(mat2(0.84, 0.54, -0.54, 0.84) * p * 1.05 + wFlow * 0.85 + vec2(u_time * 0.18, -u_time * 0.12));
-        float c2 = tgNoise(mat2(0.56, -0.83, 0.83, 0.56) * p * 1.45 - wFlow * 0.70 + vec2(-u_time * 0.13, u_time * 0.17));
-        float caust = smoothstep(0.50, 0.88, c1 * 0.55 + c2 * 0.45);
-        vec3 shallowBed = mix(vec3(0.010, 0.042, 0.118), vec3(0.020, 0.068, 0.158), bedMacro * 0.65 + bedPeb * 0.35);
-        vec3 deepBed = mix(vec3(0.001, 0.010, 0.066), vec3(0.004, 0.026, 0.128), bedMacro * 0.65 + bedPeb * 0.35);
+        float c1 = tgNoise(mat2(0.84, 0.54, -0.54, 0.84) * p * 1.15 + wFlow * 0.90 + vec2(u_time * 0.18, -u_time * 0.12));
+        float c2 = tgNoise(mat2(0.56, -0.83, 0.83, 0.56) * p * 1.60 - wFlow * 0.75 + vec2(-u_time * 0.13, u_time * 0.17));
+        float caustPeak = smoothstep(0.46, 0.84, c1 * 0.55 + c2 * 0.45);
+        float caustWeb = pow(clamp(1.0 - abs(c1 - c2) * 1.35, 0.0, 1.0), 4.5) * smoothstep(0.32, 0.72, c1 * 0.5 + c2 * 0.5);
+        float caust = clamp(caustPeak * 0.72 + caustWeb * 0.85, 0.0, 1.25);
+        float bedTex = bedMacro * 0.60 + bedPeb * 0.40;
+        vec3 sandyShelf = mix(vec3(0.048, 0.092, 0.128), vec3(0.094, 0.142, 0.156), bedTex);
+        vec3 shallowBed = mix(vec3(0.012, 0.052, 0.136), vec3(0.024, 0.082, 0.178), bedTex);
+        shallowBed = mix(sandyShelf, shallowBed, smoothstep(0.04, 0.46, bedDepth));
+        vec3 deepBed = mix(vec3(0.001, 0.010, 0.068), vec3(0.004, 0.028, 0.134), bedTex);
         vec3 bedCol = mix(shallowBed, deepBed, bedDepth) +
-                      mix(vec3(0.014, 0.074, 0.210), vec3(0.005, 0.042, 0.165), bedDepth) * caust * mix(0.56, 0.34, bedDepth);
+                      mix(vec3(0.032, 0.128, 0.285), vec3(0.008, 0.056, 0.205), bedDepth) * caust * mix(0.84, 0.48, bedDepth);
         float keyLum = clamp(dot(u_keyColor, vec3(0.299, 0.587, 0.114)) * 0.34, 0.16, 1.08);
         vec3 outBed = applyFlyoverHaze(tgToSrgb(tgAces(bedCol * (0.68 + 0.72 * keyLum) * u_lightMix.z)), v_worldPos) * fogVis;
         fragColor = vec4(outBed, 1.0);
@@ -421,11 +426,14 @@ void main() {
         float swell = tgNoise(p * 0.52 + vec2(u_time * 0.12, u_time * 0.08));
         vec2 rUv1 = mat2(0.80, 0.60, -0.60, 0.80) * p * 0.92 + vec2(-u_time * 0.16, u_time * 0.12) + vec2(swell, -swell) * 0.40;
         vec2 rUv2 = mat2(0.62, -0.78, 0.78, 0.62) * p * 1.58 + vec2(u_time * 0.20, -u_time * 0.14) + vec2(-swell, swell) * 0.30;
+        vec2 rUv3 = mat2(0.94, -0.34, 0.34, 0.94) * p * 3.35 + vec2(-u_time * 0.34, -u_time * 0.26) + vec2(swell, swell) * 0.22;
+        float w3 = 0.18 * aaPeb;
         float eW = 0.085;
-        float hC = tgNoise(rUv1) * 0.65 + tgNoise(rUv2) * 0.35;
-        float hX = tgNoise(rUv1 + vec2(eW, 0.0)) * 0.65 + tgNoise(rUv2 + vec2(eW, 0.0)) * 0.35;
-        float hZ = tgNoise(rUv1 + vec2(0.0, eW)) * 0.65 + tgNoise(rUv2 + vec2(0.0, eW)) * 0.35;
-        N = normalize(vec3((hC - hX) * 0.58, 1.0, (hC - hZ) * 0.58));
+        float eW3 = 0.060;
+        float hC = tgNoise(rUv1) * 0.54 + tgNoise(rUv2) * 0.28 + tgNoise(rUv3) * w3;
+        float hX = tgNoise(rUv1 + vec2(eW, 0.0)) * 0.54 + tgNoise(rUv2 + vec2(eW, 0.0)) * 0.28 + tgNoise(rUv3 + vec2(eW3, 0.0)) * w3;
+        float hZ = tgNoise(rUv1 + vec2(0.0, eW)) * 0.54 + tgNoise(rUv2 + vec2(0.0, eW)) * 0.28 + tgNoise(rUv3 + vec2(0.0, eW3)) * w3;
+        N = normalize(vec3((hC - hX) * 0.66, 1.0, (hC - hZ) * 0.66));
 
         vec3 shallowCol = vec3(0.004, 0.054, 0.168);
         vec3 midCol = vec3(0.002, 0.028, 0.162);
@@ -461,35 +469,35 @@ void main() {
             }
         }
         float shoreAlpha = smoothstep(0.03, 0.48, waterW);
-        float outAlpha = shoreAlpha * mix(mix(0.24, 0.60, wDeep), 0.88, foam) * fogVis;
+        float outAlpha = shoreAlpha * mix(mix(0.20, 0.62, wDeep), 0.88, foam) * fogVis;
 
         float NoL = max(dot(N, u_keyDir), 0.0);
         float NoF = max(dot(N, u_fillDir), 0.0);
         float NoV = max(dot(N, V), 0.08);
-        float fres = 0.14 + 0.52 * pow(1.0 - NoV, 2.2);
+        float fres = 0.16 + 0.58 * pow(1.0 - NoV, 2.0);
         vec3 R = reflect(-V, N);
 
         // Matching sunlit cobalt-azure sky + dreamy softly rippling drifting cumulus clouds reflected via Fresnel
         float rElev = clamp(R.y, 0.0, 1.0);
-        vec3 reflSky = mix(vec3(0.42, 0.70, 0.96), vec3(0.08, 0.30, 0.80), pow(rElev, 0.65));
+        vec3 reflSky = mix(vec3(0.46, 0.74, 0.98), vec3(0.08, 0.32, 0.84), pow(rElev, 0.62));
         mat2 rRot = mat2(0.80, 0.60, -0.60, 0.80);
-        vec2 reflCloudUv = rRot * (p * 0.048 + R.xz * 0.85 + N.xz * 0.26) - vec2(u_time * 0.028, u_time * 0.016);
+        vec2 reflCloudUv = rRot * (p * 0.048 + R.xz * 0.85 + N.xz * 0.34) - vec2(u_time * 0.028, u_time * 0.016);
         float rcA = tgNoise(reflCloudUv);
         float rcB = tgNoise(mat2(0.54, -0.84, 0.84, 0.54) * reflCloudUv * 2.08 + vec2(4.7, 9.3));
-        float reflCloud = smoothstep(0.46, 0.82, rcA * 0.68 + rcB * 0.32);
-        vec3 reflEnv = mix(reflSky, vec3(1.06, 1.02, 0.95), reflCloud * 0.66) * mix(0.68, 1.0, sh);
+        float reflCloud = smoothstep(0.44, 0.78, rcA * 0.66 + rcB * 0.34);
+        vec3 reflEnv = mix(reflSky, vec3(1.12, 1.07, 0.99), reflCloud * 0.76) * mix(0.70, 1.0, sh);
         float reflMask = smoothstep(0.10, 0.60, wNear);
 
         vec3 H = normalize(u_keyDir + V);
         float NoH = max(dot(N, H), 0.0);
-        float spec = tgDggx(NoH, 0.10) * 0.042 * sh;
-        float glintTex = tgNoise(p * 8.2 + N.xz * 3.4 + vec2(u_time * 0.55, -u_time * 0.42));
+        float spec = tgDggx(NoH, 0.085) * 0.054 * sh;
+        float glintTex = tgNoise(p * 9.0 + N.xz * 4.2 + vec2(u_time * 0.62, -u_time * 0.48));
         float glintAa = 1.0 - smoothstep(0.05, 0.18, fw);
-        float sunGlint = smoothstep(0.84, 0.96, glintTex) * pow(NoH, 52.0) * 0.88 * sh * glintAa;
+        float sunGlint = smoothstep(0.79, 0.94, glintTex) * pow(NoH, 42.0) * 1.25 * sh * glintAa;
 
         vec3 lit = albedo * (u_keyColor * (NoL / max(u_keyDir.y, 0.28)) * mix(1.0 - u_shadowStrength * 0.85, 1.0, sh) * 0.38 +
                              u_skyColor * 0.24 * u_lightMix.x + u_fillColor * NoF * 0.15);
-        lit += reflEnv * fres * reflMask * 0.36 * u_lightMix.x + u_keyColor * (spec + sunGlint);
+        lit += reflEnv * fres * reflMask * 0.44 * u_lightMix.x + u_keyColor * (spec + sunGlint);
         vec3 foamCol = mix(vec3(0.28, 0.62, 0.90), vec3(0.92, 0.97, 1.0), foam * 0.78);
         lit = mix(lit, foamCol * max(0.32, dot(u_keyColor, vec3(0.3, 0.5, 0.2)) * 0.34 + 0.28), foam * 0.84);
         for (int i = 0; i < 8; ++i) {
@@ -555,9 +563,9 @@ void main() {
             colDirt *= (0.91 + 0.16 * mottle);
             vec3 cCol = tgGravelColor(gCoarse.z) * (0.86 + 0.24 * gCoarse.y);
             vec3 fCol = mix(tgGravelColor(gFine.z), colDirt, 0.30) * (0.88 + 0.20 * gFine.y);
-            colDirt *= (1.0 - gCoarse.w * aaPeb * 0.22 - gFine.w * aaFine * 0.12);
-            colDirt = mix(colDirt, fCol, gFine.x * aaFine * 0.42);
-            colDirt = mix(colDirt, cCol, gCoarse.x * aaPeb * 0.66);
+            colDirt *= (1.0 - gCoarse.w * aaPeb * 0.10 - gFine.w * aaFine * 0.06);
+            colDirt = mix(colDirt, fCol, gFine.x * aaFine * 0.16);
+            colDirt = mix(colDirt, cCol, gCoarse.x * aaPeb * 0.28);
             colDirt = mix(colDirt, vec3(0.135, 0.095, 0.070), mulch * 0.13 + crack * 0.13);
             colDirt = mix(colDirt, vec3(0.105, 0.195, 0.055), edgeMoss * 0.28) * (0.95 + 0.10 * fine);
         }
@@ -574,9 +582,9 @@ void main() {
             float sMulch = smoothstep(0.76, 0.91, fine) * aaFine;
             vec3 sandWarm = mix(vec3(0.52, 0.46, 0.39), vec3(0.73, 0.66, 0.57), dune * 0.34 + macro * 0.42 + broad * 0.24);
             colSand = mix(sandWarm, vec3(0.56, 0.53, 0.49), smoothstep(0.42, 0.80, patchTone) * 0.35) * (0.94 + 0.12 * fine);
-            colSand *= (1.0 - gCoarse.w * aaPeb * 0.16);
-            colSand = mix(colSand, mix(tgGravelColor(gFine.z), vec3(0.66, 0.62, 0.56), 0.45), gFine.x * aaFine * 0.30);
-            colSand = mix(colSand, mix(tgGravelColor(gCoarse.z), vec3(0.68, 0.64, 0.58), 0.38), gCoarse.x * aaPeb * 0.44);
+            colSand *= (1.0 - gCoarse.w * aaPeb * 0.08);
+            colSand = mix(colSand, mix(tgGravelColor(gFine.z), vec3(0.66, 0.62, 0.56), 0.45), gFine.x * aaFine * 0.14);
+            colSand = mix(colSand, mix(tgGravelColor(gCoarse.z), vec3(0.68, 0.64, 0.58), 0.38), gCoarse.x * aaPeb * 0.20);
             colSand = mix(colSand, vec3(0.41, 0.36, 0.30), sMulch * 0.15);
         }
         if (wL > 0.005) {
@@ -606,7 +614,7 @@ void main() {
             gradX = (hC - pbrMaskHeight(sampleMaskRaw(p + vec2(eps, 0.0)))) * 1.65;
             gradZ = (hC - pbrMaskHeight(sampleMaskRaw(p + vec2(0.0, eps)))) * 1.65;
         }
-        float microH = (wG * (fine * 0.10 + stoneHeight * 0.95) + wS * (dune * 0.07 + stoneHeight * 0.65) + wL * fine * 0.09);
+        float microH = (wG * (fine * 0.10 + stoneHeight * 0.40) + wS * (dune * 0.07 + stoneHeight * 0.30) + wL * fine * 0.09);
         vec2 dpx = dFdx(p), dpy = dFdy(p);
         float det = dpx.x * dpy.y - dpx.y * dpy.x;
         float dHx = dFdx(microH), dHy = dFdy(microH);
@@ -625,7 +633,11 @@ void main() {
         float slope = clamp(length(N.xz), 0.0, 1.0);
         float ledgeFace = smoothstep(0.08, 0.45, wL) * (1.0 - smoothstep(0.56, 0.92, wL));
         float ledgeBaseAo = smoothstep(0.01, 0.16, wL) * (1.0 - smoothstep(0.22, 0.50, wL));
-        albedo *= (1.0 - slope * 0.15 - ledgeBaseAo * 0.24);
+        float mudEdge = smoothstep(0.08, 0.42, wM) * (1.0 - smoothstep(0.48, 0.86, wM)) * (1.0 - smoothstep(0.25, 0.55, waterW));
+        albedo *= (1.0 - slope * 0.15 - ledgeBaseAo * 0.24 - mudEdge * 0.28);
+        albedo = mix(albedo, vec3(0.055, 0.046, 0.040), mudEdge * 0.30);
+        rough = mix(rough, 0.48, mudEdge * 0.48);
+        specBoost = mix(specBoost, 0.085, mudEdge * 0.45);
         albedo = mix(albedo, vec3(0.145, 0.152, 0.215), ledgeFace * 0.38);
 
         if (((rawIdx > 8.5 && rawIdx < 12.5) || (rawIdx > 228.5 && rawIdx < 238.5)) && wM > 0.30) {

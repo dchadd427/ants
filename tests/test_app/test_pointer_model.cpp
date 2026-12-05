@@ -2209,6 +2209,9 @@ void test_pillarbox() {
     check(wants_mouse_grab(true, false, false) && wants_mouse_grab(false, true, false), "SDL's fullscreen (--fullscreen) grabs, and so does a macOS fullscreen Space");
     check(!wants_mouse_grab(false, false, false), "a window (also a maximized one: that is not fullscreen) does not grab");
     check(!wants_mouse_grab(true, true, true), "a headless run never grabs");
+    check(wants_mouse_grab(false, false, false, true), "an active windowed match grabs the pointer so edge scrolling works");
+    check(!wants_mouse_grab(false, false, false, false), "a windowed menu or Esc overlay does not grab");
+    check(!wants_mouse_grab(false, false, true, true), "a headless active match never grabs");
 
     // The Dock and the menu bar of macOS (reported after play: they came up whenever the pointer touched the bottom or top edge of a fullscreen screen). SDL's own fullscreen already has them hidden for good
     // (its window delegate asks for FullScreen | HideDock | HideMenuBar when the window has SDL's flag), so the game asks only for the fullscreen Space that SDL's flags do not describe (the

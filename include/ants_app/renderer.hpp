@@ -156,6 +156,8 @@ struct ViewportCamera {
     /// fixed on that axis; false (the default) puts it at the view's top left corner. The original's own view is smaller than its smallest map, so nothing of it ever shows there and the
     /// classic camera keeps the old rule (the fingerprints of the classic picture pin it); Renderer::set_layout sets this for every layout that is not the original's.
     bool centre_small_maps{false};
+    /// Extra world-pixel overscroll margin past map edges for 3D camera panning into the grassy meadow apron (0 in 2D Classic).
+    int32_t overscroll_px{0};
     /// The zoom of the view: screen pixels per world pixel, one of the levels that view_zoom.hpp offers (from the map's limit up to 2; 1 is the original's picture). Everything that converts
     /// between the screen and the world reads it.
     float zoom{zoom::kNormal};

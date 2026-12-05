@@ -314,6 +314,7 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
     if (we.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
         set_app_active(true);
         if (!config_.headless && !pointer_outside_) SDL_ShowCursor(SDL_DISABLE);
+        update_mouse_grab();
     }
     if (we.event == SDL_WINDOWEVENT_ENTER) {
         pointer_outside_ = false;
@@ -343,24 +344,62 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
     }
 }
 
-// In fullscreen the pointer stays in the window while the game has the focus (wants_mouse_grab, pointer_clamp.hpp): SDL's fullscreen (--fullscreen) and a
-// macOS fullscreen Space (os_fullscreen) both ask SDL for the grab, and SDL applies it while the window has the input focus; with a second monitor the
-// pointer used to slip away at the edge of the picture, and the edge scrolling stopped. The original's exclusive 640 x 480 mode gives the same on a
-// one-monitor machine (the display mode does it: Ants.exe never clips the pointer, and with a second monitor its pointer could leave and its edge scrolling
-// stopped, as the remake's did). In a window the pointer is free. Limits: a fullscreen toggle of a Linux window manager (F11) is not detected, so it does
-// not grab. On X11, when SDL applies the grab (at the start, on entering fullscreen, when the focus returns) while another client holds the pointer (a
-// menu, a screenshot tool), SDL retries XGrabPointer 100 times, 50 ms apart, inside that call: the game can stall for up to 5 s, once, because after a
-// failed round SDL stops grabbing for the rest of the run (SDL_GetWindowMouseGrab still answers yes); SDL has no hint to shorten it. The web build never
-// grabs: the browser decides (pointer lock). Called at the start and on every size event (the focus needs no call: SDL lets go and grabs again itself);
-// macOS reports the entry into and the exit from a Space with SIZE_CHANGED, RESIZED and MAXIMIZED or RESTORED (SDL 2.32's Cocoa listener sends them at the
-// end of the transition).
+void Application::choose_fullscreen() {
+    if (config_.fullscreen_given) {
+        match_fullscreen_wanted_ = config_.fullscreen;
+    } else if (config_store_.has("fullscreen")) {
+        match_fullscreen_wanted_ = config_store_.get_string("fullscreen", "on", 8) != "off";
+    } else {
+        match_fullscreen_wanted_ = true;
+    }
+}
+
+void Application::apply_match_fullscreen(bool enter) {
+#if !defined(__EMSCRIPTEN__)
+    if (window_ == nullptr || config_.headless) return;
+    const bool in_grid = config_.grid_cols > 0 && config_.grid_rows > 0;
+    const bool fixed_window = in_grid || config_.has_window_size || !config_.screenshot_path.empty();
+    const uint32_t flags = SDL_GetWindowFlags(window_);
+    const bool sdl_fullscreen = (flags & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0;
+    if (enter) {
+        if (fixed_window || !match_fullscreen_wanted_ || sdl_fullscreen || os_fullscreen(window_)) return;
+        SDL_SetWindowFullscreen(window_, SDL_WINDOW_FULLSCREEN_DESKTOP);
+        config_.fullscreen = true;
+        auto_fullscreen_active_ = true;
+        if (renderer_) renderer_->refit_canvas();
+        update_mouse_grab();
+    } else {
+        if (!auto_fullscreen_active_ || config_.fullscreen_given) return;
+        auto_fullscreen_active_ = false;
+        if (sdl_fullscreen) {
+            SDL_SetWindowFullscreen(window_, 0);
+            config_.fullscreen = false;
+            if (renderer_) renderer_->refit_canvas();
+            update_mouse_grab();
+        }
+    }
+#else
+    (void)enter;
+#endif
+}
+
+bool Application::active_match_windowed_grab() const noexcept {
+    const bool in_grid = config_.grid_cols > 0 && config_.grid_rows > 0;
+    if (config_.headless || in_grid) return false;
+    if (state_ != AppState::Playing || game_menu_open_ || scorecard_.is_open() || catch_up_screen_active()) return false;
+    return !hud_.is_modal_open() || hud_.is_match_start_modal_active();
+}
+
+// In fullscreen (SDL's or a macOS Space) or during an active non-grid windowed match, SDL keeps the pointer inside the window while it has input focus
+// (wants_mouse_grab, pointer_clamp.hpp) so edge scrolling works reliably on every side. Opening the Esc Game Menu, modals, results, or returning to
+// Start Menu / Map Select releases the windowed grab; Alt+Tab releases any grab automatically via SDL focus loss and re-grabs on focus return.
 void Application::update_mouse_grab() {
 #if !defined(__EMSCRIPTEN__)
     if (window_ == nullptr) return;
     const uint32_t flags = SDL_GetWindowFlags(window_);
     const bool sdl_fullscreen = (flags & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0;
     const bool space = !config_.headless && os_fullscreen(window_);                          // (a headless run asks nothing of the window system)
-    const bool want = wants_mouse_grab(sdl_fullscreen, space, config_.headless);
+    const bool want = wants_mouse_grab(sdl_fullscreen, space, config_.headless, active_match_windowed_grab());
     const bool asked = (flags & SDL_WINDOW_MOUSE_GRABBED) != 0;                              // the request (SDL_GetWindowMouseGrab is its effect: no while unfocused)
     if (asked != want) SDL_SetWindowMouseGrab(window_, want ? SDL_TRUE : SDL_FALSE);
 #if defined(__APPLE__)
@@ -394,10 +433,17 @@ bool Application::toggle_fullscreen() {
     const uint32_t flags = SDL_GetWindowFlags(window_);
     const bool sdl_fullscreen = (flags & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0;
     if (!sdl_fullscreen && !config_.headless && os_fullscreen(window_)) return true;      // a macOS fullscreen Space: the operating system's controls leave it, not SDL's flags
-    SDL_SetWindowFullscreen(window_, sdl_fullscreen ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
-    config_.fullscreen = !sdl_fullscreen;
+    const bool now_full = !sdl_fullscreen;
+    SDL_SetWindowFullscreen(window_, now_full ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+    config_.fullscreen = now_full;
+    match_fullscreen_wanted_ = now_full;
+    auto_fullscreen_active_ = now_full && state_ == AppState::Playing && !config_.fullscreen_given;
+    if (!config_.fullscreen_given) {
+        config_store_.set_string("fullscreen", now_full ? "on" : "off");
+    }
+    if (renderer_) renderer_->refit_canvas();
     update_mouse_grab();                                  // (the size events that follow do it again)
-    return !sdl_fullscreen;
+    return now_full;
 #endif
 }
 

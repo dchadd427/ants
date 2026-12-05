@@ -80,6 +80,7 @@ struct ApplicationConfig {
     int window_width{1280};  // the classic canvas at 2x: the size that the window is created with; a 16:9 game is given its own first window right after (apply_window_layout)
     int window_height{960};
     bool fullscreen{false};
+    bool fullscreen_given{false};  // --fullscreen or --windowed passed on the command line (overrides the remembered `fullscreen` setting for this run)
     /// --aspect NAME, a name of a row of the shape table (canvas_layout.hpp kAspectTable: 4:3, 3:2, 16:10, 16:9, 20:9, 21:9, 32:9) (the settings key `aspect` when the command line does not say): the shape of the picture (the web page's selector changes it while the game runs:
     /// Application::set_aspect). 4:3 is the original's fixed 640 x 480 canvas; every other row is 960 x 540 or more (3:2 960 x 640, 16:10 960 x 600, 20:9 1200 x 540, 21:9 1260 x 540, 32:9 1920 x 540: the 16:9 match screen with a taller or a wider map view; each page is the
     /// 960 x 540 one, centred in the canvas); 16:9 is a fixed 960 x 540 canvas, in which the match screen is the wide frame (a 762 x 500 map view, the right panel pinned to the right edge: shell_layout.hpp) and every screen outside a match is
@@ -1060,7 +1061,12 @@ private:
     void apply_match_zoom();                              // a match starts: the camera takes the remembered level if the kind of match and the map offer it, else 1
     void enforce_zoom_limits();                           // every frame: the camera's zoom inside zoom_limits() and the map's limit (no zoom while the offscreen target cannot be made), one report when that failure begins
     bool zoom_failure_reported_{false};                   // enforce_zoom_limits has said that the target cannot be made (for this failure)
-    void update_mouse_grab();                             // fullscreen (SDL's or a macOS Space): SDL keeps the pointer in the window while it has the focus (native builds)
+    void choose_fullscreen();                             // --fullscreen / --windowed, else the settings' key `fullscreen` (default: on for matches, menus stay windowed)
+    void apply_match_fullscreen(bool enter);              // enters borderless fullscreen when a match starts (unless windowed mode is chosen) and restores windowed menus on return
+    bool active_match_windowed_grab() const noexcept;     // true when an interactive non-grid match is actively playing with no menu/modal open (confines mouse in windowed mode)
+    void update_mouse_grab();                             // fullscreen or active windowed match: SDL keeps the pointer in the window while focused (native builds)
+    bool match_fullscreen_wanted_{true};                  // remembered display preference for matches (persisted under `fullscreen=on|off`)
+    bool auto_fullscreen_active_{false};                  // true when fullscreen was entered automatically on match start so returning to menus restores windowed mode
     bool page_fullscreen_{false};                         // the browser build: the page's fullscreen, as the page says it (ants_set_page_fullscreen)
 #if defined(__APPLE__)
     bool presentation_hidden_{false};                     // macOS: the game has made the Dock and the menu bar leave the fullscreen Space that the window is in (update_mouse_grab gives them back)

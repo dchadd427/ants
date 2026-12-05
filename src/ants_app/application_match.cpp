@@ -229,6 +229,8 @@ void Application::enter_match(bool rejoin) {
     const bool bypass_fly_in = !use_ui_3d() || rejoin || replay_mode_ || config_.headless ||
                                config_.select_ant_id > 0 || config_.select_base_team >= 0;
     begin_opening_fly_in(bypass_fly_in);
+    apply_match_fullscreen(true);
+    update_mouse_grab();
 }
 
 // The names of the teams reach every place that shows one: the simulation's texts (alliances, drop-outs, the chat log), the HUD's score labels,
@@ -469,6 +471,8 @@ void Application::enter_map_select() {
     state_ = AppState::MapSelect;
     opening_fly_in_.reset();
     scorecard_vignette_.reset();
+    apply_match_fullscreen(false);
+    update_mouse_grab();
     update_picture();                                        // (the whole canvas, as every screen)
     closing_click_pending_ = false;                          // (close_quick_help() sets it after this call)
     map_select_.enter();

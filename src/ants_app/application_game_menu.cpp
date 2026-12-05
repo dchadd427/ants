@@ -243,6 +243,7 @@ void Application::game_menu_set_open(bool open) {
         game_menu_closing_ = false;
         hud_.release_input();                                     // (a drag or a held button that began before the panel is not finished under it)
         cancel_touch_queued();
+        update_mouse_grab();
     } else if (game_menu_open_) {
         game_menu_closing_ = true;                                // the events that are queued now (the key that closed the panel) are the panel's: the game takes input again after this frame's events
     }
@@ -267,6 +268,7 @@ void Application::end_game_menu_frame() {
     if (game_menu_closing_) {
         game_menu_open_ = false;
         game_menu_closing_ = false;
+        update_mouse_grab();
     }
 }
 
@@ -357,6 +359,16 @@ bool Application::game_menu_set(int id, int value, bool save) {
 // What the panel asks of the game: Leave game (the quit dialog's Yes), the original's quick help (F1) and, for the desktop's drawn panel, the window's fullscreen. Only on a match screen that no dialog covers.
 bool Application::game_menu_do(int action) {
     namespace gm = game_menu;
+    if (action == gm::kActFullscreen) {                              // (the window's, not a seat's: a recording and the 3D Start Menu options panel have it too)
+        const bool from_start_menu = menu_panel_from_start_menu_ && state_ == AppState::StartMenu && use_ui_3d();
+        if (!from_start_menu && game_menu_where() < 0) return false;
+#if defined(__EMSCRIPTEN__)
+        return false;                                                // (the page's own: its Fullscreen button and the browser's permission)
+#else
+        toggle_fullscreen();
+        return true;
+#endif
+    }
     if (game_menu_where() < 0) return false;
     if (action == gm::kActLeave) {
         game_menu_open_ = false;
@@ -364,14 +376,6 @@ bool Application::game_menu_do(int action) {
         hud_.set_menu_latched(false);
         confirm_quit();
         return true;
-    }
-    if (action == gm::kActFullscreen) {                              // (the window's, not a seat's: a recording has it too)
-#if defined(__EMSCRIPTEN__)
-        return false;                                                // (the page's own: its Fullscreen button and the browser's permission)
-#else
-        toggle_fullscreen();
-        return true;
-#endif
     }
     if (game_menu_needs_answer() || replay_mode_) return false;
     if (action != gm::kActQuickHelp) return false;
