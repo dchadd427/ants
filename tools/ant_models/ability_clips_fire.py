@@ -157,8 +157,18 @@ def _attach_fire_mag_glass(
 
 def _attach_fire_sunbeam(scene: SceneBuilder) -> str:
     """Attach hidden focused golden-white sunbeam column + ground hotspot + rising smoke (`afsf f7-f17`)."""
-    if get_lod() == "lod1":
-        parts = [rounded_box(0.05, 0.45, 0.05, bevel=0.0, name="sunbeam_gold_shaft", material="gear_yellow_plastic").translate(0.0, 0.228, 0.0)]
+    lod = get_lod()
+    if lod == "lod1":
+        parts = [cylinder(0.022, 0.032, 0.45, radial_segs=8, bevel=0.0, axis="y", name="sunbeam_gold_shaft", material="gear_yellow_plastic").translate(0.0, 0.228, 0.0)]
+        scene.add("fire_sunbeam", parts)
+        scene.set_node_transform("fire_sunbeam", translation=_HIDE_POS, scale=_HIDE_SCALE)
+        return "fire_sunbeam"
+    if lod == "lod0":
+        parts = [
+            cylinder(0.018, 0.026, 0.452, radial_segs=10, bevel=0.0, axis="y", name="sunbeam_gold_shaft", material="gear_yellow_plastic").translate(0.0, 0.228, 0.0),
+            cylinder(0.028, 0.056, 0.456, radial_segs=10, bevel=0.0, axis="y", name="sunbeam_cone", material="glass_clear").translate(0.0, 0.231, 0.0),
+            ellipsoid(0.056, 0.016, 0.056, u_segs=10, v_segs=6, name="sunbeam_hotspot", material="eye_catchlight").translate(0.0, 0.015, 0.0),
+        ]
         scene.add("fire_sunbeam", parts)
         scene.set_node_transform("fire_sunbeam", translation=_HIDE_POS, scale=_HIDE_SCALE)
         return "fire_sunbeam"
@@ -196,6 +206,22 @@ def _attach_fire_spark(scene: SceneBuilder) -> str:
     lod = get_lod()
     if lod == "lod1":
         parts = [cone(0.11, 0.36, radial_segs=6, name="fire_tongue_center", material="gear_yellow_plastic").translate(0.0, 0.18, 0.0)]
+        scene.add("fire_spark", parts)
+        scene.set_node_transform("fire_spark", translation=_HIDE_POS, scale=_HIDE_SCALE)
+        return "fire_spark"
+    if lod == "lod0":
+        parts = [
+            cone(0.102, 0.37, radial_segs=8, name="fire_tongue_center", material="gear_yellow_plastic").translate(0.0, 0.195, 0.0),
+            ellipsoid(0.088, 0.092, 0.088, u_segs=8, v_segs=6, name="fire_ember_core", material="eye_catchlight").translate(0.0, 0.086, 0.0),
+        ]
+        for i in range(4):
+            az = 0.5 * math.pi * i + 0.35
+            parts.append(
+                cone(0.068, 0.28, radial_segs=6, name=f"fire_tongue_{i}", material="gear_accent" if i % 2 == 0 else "gear_gold")
+                .rotate_xyz(rx=0.34)
+                .rotate_xyz(ry=az)
+                .translate(0.078 * math.sin(az), 0.135, 0.078 * math.cos(az))
+            )
         scene.add("fire_spark", parts)
         scene.set_node_transform("fire_spark", translation=_HIDE_POS, scale=_HIDE_SCALE)
         return "fire_spark"
@@ -242,10 +268,26 @@ def _attach_fire_extinguisher_and_foam(scene: SceneBuilder) -> Tuple[str, str]:
     """Attach hidden handheld crimson fire extinguisher (`fire_extinguisher`) & billowing foam (`fire_foam`)."""
     lod = get_lod()
     if lod == "lod1":
-        ext_parts = [cylinder(0.052, 0.052, 0.22, radial_segs=14, bevel=0.0, axis="z", name="ext_tank", material="gear_accent")]
+        ext_parts = [cylinder(0.052, 0.052, 0.22, radial_segs=8, bevel=0.0, axis="z", name="ext_tank", material="gear_accent")]
         scene.add("fire_extinguisher", ext_parts, parent="upper_body")
         scene.set_node_transform("fire_extinguisher", translation=(0.0, 0.05, 0.0), scale=_HIDE_SCALE)
-        scene.add("fire_foam", rounded_box(0.16, 0.14, 0.28, bevel=0.0, name="ext_foam_0", material="eye_white").translate(0.0, 0.0, 0.20))
+        scene.add("fire_foam", ellipsoid(0.10, 0.08, 0.18, u_segs=8, v_segs=6, name="ext_foam_0", material="eye_white").translate(0.0, 0.0, 0.20))
+        scene.set_node_transform("fire_foam", translation=_HIDE_POS, scale=_HIDE_SCALE)
+        return "fire_extinguisher", "fire_foam"
+    if lod == "lod0":
+        ext_parts = [
+            cylinder(0.052, 0.052, 0.21, radial_segs=12, bevel=0.014, axis="z", name="ext_tank", material="gear_accent"),
+            cylinder(0.022, 0.026, 0.044, radial_segs=10, bevel=0.0, axis="z", name="ext_valve", material="gear_gold_metal").translate(0.0, 0.0, +0.125),
+            cone(0.042, 0.095, radial_segs=10, name="ext_horn", material="gear_steel").rotate_xyz(rx=-90.0, degrees=True).translate(0.0, 0.0, +0.175),
+        ]
+        scene.add("fire_extinguisher", ext_parts, parent="upper_body")
+        scene.set_node_transform("fire_extinguisher", translation=(0.0, 0.05, 0.0), scale=_HIDE_SCALE)
+        foam_parts = [
+            ellipsoid(0.055, 0.052, 0.072, u_segs=8, v_segs=6, name="ext_foam_0", material="eye_white").translate(0.0, 0.0, 0.095),
+            ellipsoid(0.088, 0.078, 0.102, u_segs=8, v_segs=6, name="ext_foam_1", material="fuse_white").translate(0.0, 0.0, 0.235),
+            ellipsoid(0.098, 0.084, 0.108, u_segs=8, v_segs=6, name="ext_foam_2", material="eye_white").translate(0.0, 0.0, 0.350),
+        ]
+        scene.add("fire_foam", foam_parts)
         scene.set_node_transform("fire_foam", translation=_HIDE_POS, scale=_HIDE_SCALE)
         return "fire_extinguisher", "fire_foam"
     ext_parts: List[MeshPart] = [

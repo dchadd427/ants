@@ -233,22 +233,28 @@ render3d::FlyoverCamera3D MenuBackdrop3D::current_flyover_camera() const noexcep
     const float margin_z = std::min(anchor_tz_, map_h - anchor_tz_);
     const float max_safe_r = std::max(4.5f, std::min(margin_x, margin_z) * 0.46f);
 
-    // Scenic low-altitude orbit inside the lush interior of the map (pitch ~27-32 deg).
-    const float base_r = std::clamp(std::max(colony_spread_ * 1.08f, 10.2f), 6.2f, std::min(13.8f, max_safe_r));
+    // Scenic low-altitude orbit inside the lush interior of the map:
+    // StartMenu uses a heroic low-horizon angle (~10-12 deg pitch) looking northwest toward the golden sun
+    // so the physical Rayleigh/Mie sky, sun aureole, drifting clouds, and distant rolling meadow crown the
+    // live 4-colony crossroads; MapSelect eases up to a steeper tactical overview behind the lobby cards.
+    const float start_menu_weight = 1.0f - mode_blend_;
+    const float base_r = std::clamp(std::max(colony_spread_ * 1.15f, 11.4f), 6.5f, std::min(14.6f, max_safe_r));
     const float radius = std::clamp(base_r + 1.15f * std::cos(drift_sec_ * 0.16f), 4.5f, max_safe_r);
 
-    // Start from south-southwest (~1.72 rad) looking northeast across the central crossroads,
-    // framing Black + Green + Blue anthills, lush flowers, sparkling ponds, and marching/fighting ants in the open right ~65%!
-    const float angle = 1.72f + drift_sec_ * 0.080f;
+    // Start from southeast (~0.72 rad) looking northwest across the central crossroads toward the golden sun!
+    const float angle = 0.72f + drift_sec_ * 0.065f;
     const float raw_eye_x = anchor_tx_ + radius * std::cos(angle);
     const float raw_eye_z = anchor_tz_ + radius * std::sin(angle);
     const float edge_pad = std::min(5.0f, min_dim * 0.15f);
     const float eye_x = std::clamp(raw_eye_x, edge_pad, map_w - edge_pad);
     const float eye_z = std::clamp(raw_eye_z, edge_pad, map_h - edge_pad);
 
-    // Gentle altitude breathing (~8.0 tiles on StartMenu -> ~31 deg scenic pitch, ~9.2 tiles behind MapSelect).
-    const float base_alt = std::clamp(radius * 0.64f, 5.8f, 8.6f) + mode_blend_ * 1.15f;
-    const float eye_y = base_alt + 0.50f * std::sin(drift_sec_ * 0.22f);
+    // Gentle altitude breathing (~4.9-5.3 tiles on StartMenu so horizon + sun + clouds frame the top ~28%,
+    // easing up to ~8.8 tiles behind MapSelect).
+    const float start_alt = std::clamp(radius * 0.39f, 4.75f, 5.35f);
+    const float select_alt = std::clamp(radius * 0.68f, 6.6f, 9.2f);
+    const float base_alt = start_alt * start_menu_weight + select_alt * mode_blend_;
+    const float eye_y = base_alt + 0.35f * std::sin(drift_sec_ * 0.22f);
 
     // Subtle organic figure-8 drift on the focal look-target around the central crossroads.
     const float drift_amp = std::min(2.2f, min_dim * 0.045f);
@@ -257,7 +263,6 @@ render3d::FlyoverCamera3D MenuBackdrop3D::current_flyover_camera() const noexcep
 
     // Hero Start Menu framing bias: shift look target left in camera-right space so the 4-colony action
     // sits prominently in the open right ~65% beside the left logo + dark-glass menu buttons!
-    const float start_menu_weight = 1.0f - mode_blend_;
     if (start_menu_weight > 0.001f) {
         const float fx = tgt_x - eye_x;
         const float fz = tgt_z - eye_z;
@@ -266,7 +271,7 @@ render3d::FlyoverCamera3D MenuBackdrop3D::current_flyover_camera() const noexcep
             // Horizontal camera right vector = normalize(cross(fwd, (0,1,0))) = (-fz, 0, fx) / flen
             const float rx = -fz / flen;
             const float rz = fx / flen;
-            const float shift = std::clamp(radius * 0.25f, 1.8f, 3.3f) * start_menu_weight;
+            const float shift = std::clamp(radius * 0.24f, 1.8f, 3.2f) * start_menu_weight;
             tgt_x -= rx * shift;
             tgt_z -= rz * shift;
         }
@@ -277,11 +282,11 @@ render3d::FlyoverCamera3D MenuBackdrop3D::current_flyover_camera() const noexcep
     cam.eye[1] = eye_y;
     cam.eye[2] = eye_z;
     cam.target[0] = std::clamp(tgt_x, edge_pad, map_w - edge_pad);
-    cam.target[1] = 0.25f;
+    cam.target[1] = 2.55f * start_menu_weight + 0.25f * mode_blend_;
     cam.target[2] = std::clamp(tgt_z, edge_pad, map_h - edge_pad);
-    cam.fov_y_deg = 42.5f + mode_blend_ * 2.5f;
+    cam.fov_y_deg = 48.0f * start_menu_weight + 45.0f * mode_blend_;
     cam.near_plane = 0.25f;
-    cam.far_plane = 140.0f;
+    cam.far_plane = 180.0f;
 
     // Warm sunlit sky + golden-hour aerial mist so distant map borders melt smoothly with zero black void.
     cam.sky_top[0] = 0.40f;

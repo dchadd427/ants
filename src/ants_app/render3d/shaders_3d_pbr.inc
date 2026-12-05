@@ -32,18 +32,6 @@ out float v_allowUnderwater;
 out float v_fogExempt;
 
 void main() {
-    int baseX = int(a_meta.x) * 3;
-    int maxR = max(0, u_poseRows - 1);
-    float pr = clamp(i_animScale.x, 0.0, float(maxR));
-    int rA = int(floor(pr));
-    int rCap = clamp(int(floor(i_animScale.y + 0.5)), rA, maxR);
-    int rB = min(rA + 1, rCap);
-    float f = fract(pr);
-
-    vec4 r0 = mix(texelFetch(u_poseTex, ivec2(baseX + 0, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 0, rB), 0), f);
-    vec4 r1 = mix(texelFetch(u_poseTex, ivec2(baseX + 1, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 1, rB), 0), f);
-    vec4 r2 = mix(texelFetch(u_poseTex, ivec2(baseX + 2, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 2, rB), 0), f);
-
     vec3 lp = a_pos;
     vec3 ln = a_normal;
     if (u_jelloWobble.w > 0.01 && i_animScale.w > 0.01) {
@@ -59,19 +47,35 @@ void main() {
         ln.z -= dScale * u_jelloWobble.y * ln.y;
     }
 
-    vec4 lp4 = vec4(lp, 1.0);
-    vec3 mp = vec3(dot(r0, lp4), dot(r1, lp4), dot(r2, lp4));
+    vec3 mp = lp;
+    vec3 mn = normalize(ln);
+    if (u_poseRows > 0) {
+        int baseX = int(a_meta.x) * 3;
+        int maxR = u_poseRows - 1;
+        float pr = clamp(i_animScale.x, 0.0, float(maxR));
+        int rA = int(floor(pr));
+        int rCap = clamp(int(floor(i_animScale.y + 0.5)), rA, maxR);
+        int rB = min(rA + 1, rCap);
+        float f = fract(pr);
 
-    vec3 c0 = vec3(r0.x, r1.x, r2.x);
-    vec3 c1 = vec3(r0.y, r1.y, r2.y);
-    vec3 c2 = vec3(r0.z, r1.z, r2.z);
-    vec3 n0 = cross(c1, c2);
-    vec3 n1 = cross(c2, c0);
-    vec3 n2 = cross(c0, c1);
-    float det = dot(c0, n0);
-    vec3 mn = (abs(det) > 1e-10)
-        ? normalize((n0 * ln.x + n1 * ln.y + n2 * ln.z) * sign(det))
-        : normalize(ln);
+        vec4 r0 = mix(texelFetch(u_poseTex, ivec2(baseX + 0, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 0, rB), 0), f);
+        vec4 r1 = mix(texelFetch(u_poseTex, ivec2(baseX + 1, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 1, rB), 0), f);
+        vec4 r2 = mix(texelFetch(u_poseTex, ivec2(baseX + 2, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 2, rB), 0), f);
+
+        vec4 lp4 = vec4(lp, 1.0);
+        mp = vec3(dot(r0, lp4), dot(r1, lp4), dot(r2, lp4));
+
+        vec3 c0 = vec3(r0.x, r1.x, r2.x);
+        vec3 c1 = vec3(r0.y, r1.y, r2.y);
+        vec3 c2 = vec3(r0.z, r1.z, r2.z);
+        vec3 n0 = cross(c1, c2);
+        vec3 n1 = cross(c2, c0);
+        vec3 n2 = cross(c0, c1);
+        float det = dot(c0, n0);
+        if (abs(det) > 1e-10) {
+            mn = normalize((n0 * ln.x + n1 * ln.y + n2 * ln.z) * sign(det));
+        }
+    }
 
     float cs = cos(i_posYaw.w);
     float sn = sin(i_posYaw.w);
@@ -155,14 +159,18 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
     vec3 proj = lp.xyz / lp.w * 0.5 + 0.5;
     if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z >= 0.999) return 1.0;
     float bias = max(0.00095 * (1.0 - max(dot(N, L), 0.0)), 0.00055);
-    vec2 stepUv = vec2(u_shadowTexel * 1.10);
+    float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+    float ca = cos(ang) * u_shadowTexel * 1.15;
+    float sa = sin(ang) * u_shadowTexel * 1.15;
+    vec2 r0 = vec2(ca - sa, sa + ca) * 0.65;
+    vec2 r1 = vec2(-sa - ca, ca - sa) * 0.65;
+    float z = proj.z - bias;
     float vis = 0.0;
-    vis += (proj.z - bias <= texture(u_shadowMap, proj.xy).r) ? 1.0 : 0.0;
-    vis += (proj.z - bias <= texture(u_shadowMap, proj.xy + vec2(-stepUv.x, -stepUv.y)).r) ? 1.0 : 0.0;
-    vis += (proj.z - bias <= texture(u_shadowMap, proj.xy + vec2( stepUv.x, -stepUv.y)).r) ? 1.0 : 0.0;
-    vis += (proj.z - bias <= texture(u_shadowMap, proj.xy + vec2(-stepUv.x,  stepUv.y)).r) ? 1.0 : 0.0;
-    vis += (proj.z - bias <= texture(u_shadowMap, proj.xy + vec2( stepUv.x,  stepUv.y)).r) ? 1.0 : 0.0;
-    return vis * 0.20;
+    vis += (z <= texture(u_shadowMap, proj.xy + r0).r) ? 1.0 : 0.0;
+    vis += (z <= texture(u_shadowMap, proj.xy - r0).r) ? 1.0 : 0.0;
+    vis += (z <= texture(u_shadowMap, proj.xy + r1).r) ? 1.0 : 0.0;
+    vis += (z <= texture(u_shadowMap, proj.xy - r1).r) ? 1.0 : 0.0;
+    return vis * 0.25;
 }
 
 vec3 applyNormalMap(vec3 N, vec3 pos, vec2 uv, float normLayer, float normScale, out float slope) {
@@ -258,7 +266,7 @@ float vnoise3(vec3 p) {
 float fbm3(vec3 p) { return vnoise3(p) * 0.65 + vnoise3(p * 2.13 + vec3(13.7, 7.1, 4.3)) * 0.35; }
 
 void main() {
-    if (v_allowUnderwater < 0.5 && v_worldPos.y < -0.006) discard;
+    if (v_allowUnderwater < 0.5 && v_worldPos.y < -0.035) discard;
 
     float fogVis = 1.0;
     if (u_fogEnabled != 0 && v_fogExempt < 0.5) {
@@ -278,9 +286,13 @@ void main() {
     vec3 baseCol = matBase.rgb;
     int tid = clamp(int(floor(v_teamId + 0.5)), 0, 3);
     if (v_teamSlot == 1u) {
-        baseCol = u_teamColors[tid].rgb;
+        vec3 tc = u_teamColors[tid].rgb;
+        float tLuma = dot(tc, vec3(0.2126, 0.7152, 0.0722));
+        baseCol = mix(vec3(tLuma), tc, 0.88);
     } else if (v_teamSlot == 2u) {
-        baseCol = u_teamColors[4 + tid].rgb;
+        vec3 tc = u_teamColors[4 + tid].rgb;
+        float tLuma = dot(tc, vec3(0.2126, 0.7152, 0.0722));
+        baseCol = mix(vec3(tLuma), tc, 0.84);
     }
     float alpha = matBase.a;
     float metallic = matPbr.x;
@@ -408,7 +420,8 @@ void main() {
 
     float fresnelRim = pow(1.0 - NoV, 2.6) * smoothstep(-0.22, 0.65, N.y);
     float rimMask = mix(0.18, 1.0, smoothstep(-0.20, 0.85, dot(N, u_rimDir)));
-    vec3 rimTint = mix(u_envRimTint, albedo * 1.45 + u_envRimTint * 0.32, (matKind == 2 || matKind == 3 || matKind == 6) ? 0.52 : 0.22);
+    float rimAlbMix = (v_teamSlot != 0u) ? 0.24 : ((matKind == 2 || matKind == 3 || matKind == 6) ? 0.48 : 0.22);
+    vec3 rimTint = mix(u_envRimTint, albedo * 1.35 + u_envRimTint * 0.34, rimAlbMix);
     float rimStr = matKind == 6 ? 0.34 : (matKind == 1 ? 0.28 : (matKind == 2 ? 0.30 : (matKind == 3 ? 0.24 : (matKind == 5 ? 0.14 : 0.18))));
     vec3 rimGlow = rimTint * fresnelRim * rimMask * rimStr * (1.0 - 0.50 * rough) * u_rimBoost * aoEff * geoAo;
 
@@ -449,20 +462,23 @@ out float v_worldY;
 out float v_allowUnderwater;
 
 void main() {
-    int baseX = int(a_meta.x) * 3;
-    int maxR = max(0, u_poseRows - 1);
-    float pr = clamp(i_animScale.x, 0.0, float(maxR));
-    int rA = int(floor(pr));
-    int rCap = clamp(int(floor(i_animScale.y + 0.5)), rA, maxR);
-    int rB = min(rA + 1, rCap);
-    float f = fract(pr);
+    vec3 mp = a_pos;
+    if (u_poseRows > 0) {
+        int baseX = int(a_meta.x) * 3;
+        int maxR = u_poseRows - 1;
+        float pr = clamp(i_animScale.x, 0.0, float(maxR));
+        int rA = int(floor(pr));
+        int rCap = clamp(int(floor(i_animScale.y + 0.5)), rA, maxR);
+        int rB = min(rA + 1, rCap);
+        float f = fract(pr);
 
-    vec4 r0 = mix(texelFetch(u_poseTex, ivec2(baseX + 0, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 0, rB), 0), f);
-    vec4 r1 = mix(texelFetch(u_poseTex, ivec2(baseX + 1, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 1, rB), 0), f);
-    vec4 r2 = mix(texelFetch(u_poseTex, ivec2(baseX + 2, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 2, rB), 0), f);
+        vec4 r0 = mix(texelFetch(u_poseTex, ivec2(baseX + 0, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 0, rB), 0), f);
+        vec4 r1 = mix(texelFetch(u_poseTex, ivec2(baseX + 1, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 1, rB), 0), f);
+        vec4 r2 = mix(texelFetch(u_poseTex, ivec2(baseX + 2, rA), 0), texelFetch(u_poseTex, ivec2(baseX + 2, rB), 0), f);
 
-    vec4 lp4 = vec4(a_pos, 1.0);
-    vec3 mp = vec3(dot(r0, lp4), dot(r1, lp4), dot(r2, lp4));
+        vec4 lp4 = vec4(a_pos, 1.0);
+        mp = vec3(dot(r0, lp4), dot(r1, lp4), dot(r2, lp4));
+    }
     float cs = cos(i_posYaw.w);
     float sn = sin(i_posYaw.w);
     vec3 rotP = vec3(mp.x * cs + mp.z * sn, mp.y, -mp.x * sn + mp.z * cs) * i_animScale.z;
@@ -530,30 +546,6 @@ void main() {
     }
     float falloff = exp(-r2 * 3.1) * (1.0 - smoothstep(0.62, 1.0, r2));
     fragColor = vec4(0.045, 0.065, 0.115, falloff * 0.36 * fogVis);
-}
-)GLSL";
-
-constexpr const char* kFlyoverSkyVs = R"GLSL(
-out vec2 v_uv;
-void main() {
-    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
-    v_uv = p;
-    gl_Position = vec4(p * 2.0 - 1.0, 0.9999, 1.0);
-}
-)GLSL";
-
-constexpr const char* kFlyoverSkyFs = R"GLSL(
-in vec2 v_uv;
-uniform vec3 u_skyTop;
-uniform vec3 u_skyHorizon;
-uniform vec3 u_sunTint;
-out vec4 fragColor;
-void main() {
-    float t = clamp(v_uv.y, 0.0, 1.0);
-    vec3 col = mix(u_skyHorizon, u_skyTop, smoothstep(0.22, 0.98, t));
-    float sunGlow = exp(-pow((v_uv.x - 0.72) * 2.2, 2.0) - pow((v_uv.y - 0.84) * 3.0, 2.0));
-    col += u_sunTint * sunGlow * 0.18;
-    fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
 )GLSL";
 

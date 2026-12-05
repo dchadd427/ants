@@ -261,14 +261,41 @@ def _add_swimmer_ability_props(scene: SceneBuilder) -> Tuple[str, str, str, Vec3
     """Add hidden Swimmer splash-ring, gravel-toss, and water-toss FX props (`scale=1e-4` inside thorax)."""
     bx, by, bz = rest_t(scene, "upper_body")
     hide_origin: Vec3 = (bx, by, bz)
-    if get_lod() == "lod1":
+    lod = get_lod()
+    if lod == "lod1":
         splash_node, dirt_node, water_node = "swimmer_splash_ring", "swimmer_dirt_toss", "swimmer_water_toss"
-        scene.add(splash_node, rounded_box(0.42, 0.06, 0.42, bevel=0.0, name="dive_ring_outer", material="glass_tinted").translate(0.0, 0.03, 0.0))
+        scene.add(splash_node, torus_arc(0.22, 0.026, u_segs=10, v_segs=4, plane="xz", name="dive_ring_outer", material="glass_tinted").translate(0.0, 0.026, 0.0))
         scene.set_node_transform(splash_node, translation=hide_origin, scale=_TINY)
-        scene.add(dirt_node, rounded_box(0.10, 0.07, 0.09, bevel=0.0, name="dirt_clod_main", material="prop_brown"))
+        scene.add(dirt_node, ellipsoid(0.055, 0.04, 0.05, u_segs=8, v_segs=6, name="dirt_clod_main", material="prop_brown"))
         scene.set_node_parent(dirt_node, "root")
         scene.set_node_transform(dirt_node, translation=hide_origin, scale=_TINY)
-        scene.add(water_node, rounded_box(0.13, 0.09, 0.15, bevel=0.0, name="water_toss_core", material="glass_tinted"))
+        scene.add(water_node, ellipsoid(0.068, 0.048, 0.082, u_segs=8, v_segs=6, name="water_toss_core", material="glass_tinted"))
+        scene.set_node_parent(water_node, "root")
+        scene.set_node_transform(water_node, translation=hide_origin, scale=_TINY)
+        return splash_node, dirt_node, water_node, hide_origin
+    if lod == "lod0":
+        splash_node, dirt_node, water_node = "swimmer_splash_ring", "swimmer_dirt_toss", "swimmer_water_toss"
+        sp_parts = [
+            torus_arc(0.24, 0.032, u_segs=14, v_segs=5, plane="xz", name="dive_ring_outer", material="glass_tinted").translate(0.0, 0.034, 0.0),
+        ]
+        for k in range(4):
+            ang = 0.5 * math.pi * k
+            sp_parts.append(
+                ellipsoid(0.030, 0.048, 0.030, u_segs=8, v_segs=6, name=f"dive_splash_{k}", material="glass_clear")
+                .translate(0.21 * math.cos(ang), 0.13, 0.21 * math.sin(ang))
+            )
+        scene.add(splash_node, sp_parts)
+        scene.set_node_transform(splash_node, translation=hide_origin, scale=_TINY)
+        scene.add(dirt_node, [
+            ellipsoid(0.056, 0.038, 0.050, u_segs=8, v_segs=6, name="dirt_clod_main", material="prop_brown"),
+            sphere(0.028, u_segs=8, v_segs=6, name="dirt_clod_a", material="gear_dark").translate(+0.050, +0.026, +0.042),
+        ])
+        scene.set_node_parent(dirt_node, "root")
+        scene.set_node_transform(dirt_node, translation=hide_origin, scale=_TINY)
+        scene.add(water_node, [
+            ellipsoid(0.070, 0.048, 0.084, u_segs=8, v_segs=6, name="water_toss_core", material="glass_tinted"),
+            ellipsoid(0.046, 0.036, 0.058, u_segs=8, v_segs=6, name="water_toss_foam", material="glass_clear").translate(0.0, +0.030, +0.050),
+        ])
         scene.set_node_parent(water_node, "root")
         scene.set_node_transform(water_node, translation=hide_origin, scale=_TINY)
         return splash_node, dirt_node, water_node, hide_origin

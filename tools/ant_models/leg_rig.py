@@ -131,33 +131,30 @@ def _add_leg(
 
     lod = get_lod()
     if lod == "lod1":
-        leg_pts = [p_root, p_knee, p_ankle, tars_heel, tars_tip]
-        leg_rads = [(0.0255, 0.0280), (0.0260, 0.0290), (0.0195, 0.0210), (0.0195, 0.0175), (0.0086, 0.0078)]
+        fem_pts = [p_root, p_knee]
+        fem_rads = [(0.0255, 0.0280), (0.0260, 0.0290)]
+        tib_pts = [p_knee, p_ankle, tars_heel, tars_tip]
+        tib_rads = [(0.0260, 0.0290), (0.0195, 0.0210), (0.0195, 0.0175), (0.0086, 0.0078)]
     elif lod == "lod0":
-        leg_pts = [
-            p_root, p_hip, fem_mid, p_knee,
-            tib_mid, p_ankle, tars_heel, tars_ball, tars_tip,
-        ]
-        leg_rads = [
-            (0.0255, 0.0280), (0.0290, 0.0330), (0.0325, 0.0375), (0.0260, 0.0290),
-            (0.0230, 0.0252), (0.0195, 0.0210), (0.0195, 0.0175), (0.0178, 0.0156), (0.0086, 0.0078),
-        ]
+        fem_pts = [p_root, fem_mid, p_knee]
+        fem_rads = [(0.0255, 0.0280), (0.0325, 0.0375), (0.0260, 0.0290)]
+        tib_pts = [p_knee, p_ankle, tars_heel, tars_tip]
+        tib_rads = [(0.0260, 0.0290), (0.0195, 0.0210), (0.0195, 0.0175), (0.0086, 0.0078)]
     else:
-        leg_pts = [
-            p_root, p_hip, fem_mid, fem_pre,
-            p_knee,
-            tib_post, tib_mid, tib_pre,
-            p_ankle,
-            tars_mid, tars_heel, tars_ball, tars_tip,
-        ]
-        leg_rads = [
-            (0.0255, 0.0280), (0.0290, 0.0330), (0.0325, 0.0375), (0.0275, 0.0310),
+        fem_pts = [p_root, p_hip, fem_mid, fem_pre, p_knee]
+        fem_rads = [(0.0255, 0.0280), (0.0290, 0.0330), (0.0325, 0.0375), (0.0275, 0.0310), (0.0260, 0.0290)]
+        tib_pts = [p_knee, tib_post, tib_mid, tib_pre, p_ankle, tars_mid, tars_heel, tars_ball, tars_tip]
+        tib_rads = [
             (0.0260, 0.0290), (0.0245, 0.0270), (0.0230, 0.0252), (0.0205, 0.0222),
             (0.0195, 0.0210), (0.0185, 0.0196), (0.0195, 0.0175), (0.0178, 0.0156), (0.0086, 0.0078),
         ]
-    leg_mesh = curved_tube(
-        leg_pts, leg_rads, samples_per_seg=4, radial_segs=14, cap_rings=3,
-        name=f"leg_{label}", material="chitin_team",
+    femur_mesh = curved_tube(
+        fem_pts, fem_rads, samples_per_seg=4, radial_segs=14, cap_rings=3,
+        name=f"leg_{label}", material="chitin_dark",
+    )
+    tarsus_mesh = curved_tube(
+        tib_pts, tib_rads, samples_per_seg=4, radial_segs=14, cap_rings=3,
+        name=f"leg_{label}_tarsus", material="gear_dark",
     )
 
     # Seat only the underside contact patch flush on Y = 0.0 (organic grounded claw, never a flat ski).
@@ -170,7 +167,14 @@ def _add_leg(
     ball = p_foot + 0.018 * fwd
     pivot = (float(ball[0]), 0.0, float(ball[2]))
     node = f"leg_{label}"
-    scene.add(node, [leg_mesh.deform(ground_tarsus).translate(-pivot[0], 0.0, -pivot[2])], parent="legs")
+    scene.add(
+        node,
+        [
+            femur_mesh.deform(ground_tarsus).translate(-pivot[0], 0.0, -pivot[2]),
+            tarsus_mesh.deform(ground_tarsus).translate(-pivot[0], 0.0, -pivot[2]),
+        ],
+        parent="legs",
+    )
     scene.set_node_transform(node, translation=pivot)
     return (float(p_foot[0]), 0.0, float(p_foot[2]))
 

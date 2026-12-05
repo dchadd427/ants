@@ -70,7 +70,7 @@ public:
     static constexpr float kSin53 = kSinTheta;
     static constexpr float kCos53 = kCosTheta;
     static constexpr float kLift = render3d::kLift;
-    static constexpr int32_t kShadowMapSize = 2048;
+    static constexpr int32_t kShadowMapSize = 1536;
 
     Renderer3D() = default;
     ~Renderer3D();
@@ -127,6 +127,7 @@ private:
     GlShaderProgram shadow_prog_;
     GlShaderProgram contact_shadow_prog_;
     GlShaderProgram sky_prog_;
+    GlShaderProgram apron_prog_;
     gl::GLuint sky_vao_{0};
 
     gl::GLuint instance_vbo_{0};

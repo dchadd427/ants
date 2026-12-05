@@ -166,7 +166,7 @@ private:
     bool build_fire_mesh();
     bool build_spark_mesh();
     bool build_quad_meshes();
-    void ensure_vbo_capacity(gl::GLuint vbo, size_t& cap_bytes, size_t need_bytes);
+    void stream_vbo(gl::GLuint vbo, size_t& peak_bytes, const void* ptr, size_t bytes);
 
     GlShaderProgram fire_prog_;
     GlShaderProgram spark_prog_;

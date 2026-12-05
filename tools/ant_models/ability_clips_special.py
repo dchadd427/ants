@@ -110,16 +110,23 @@ def quat_track(r0: Quat, deltas: Sequence[Vec3], *, close_loop: bool = True) -> 
 
 
 def _add_thief_loot_prop(scene: SceneBuilder) -> Tuple[str, Vec3]:
-    """Add a small golden food-crumb loot prop hidden inside thorax (`scale=1e-4`) at rest."""
+    """Add a gleaming golden food-loot sack/crumb hidden inside thorax (`scale=1e-4`) at rest."""
     node = "thief_loot_crumb"
-    if get_lod() == "lod1":
-        parts = [rounded_box(0.11, 0.085, 0.10, bevel=0.0, name="loot_crumb_main", material="gear_gold")]
+    lod = get_lod()
+    if lod == "lod1":
+        parts = [rounded_box(0.14, 0.11, 0.13, bevel=0.0, name="loot_crumb_main", material="gear_gold")]
+    elif lod == "lod0":
+        parts = [
+            ellipsoid(0.088, 0.072, 0.078, u_segs=10, v_segs=8, name="loot_crumb_main", material="gear_gold"),
+            ellipsoid(0.056, 0.048, 0.052, u_segs=8, v_segs=6, name="loot_crumb_lobe_a", material="gear_gold").translate(+0.042, +0.020, +0.016),
+            sphere(0.028, u_segs=8, v_segs=6, name="loot_crumb_gleam", material="gear_gold_metal").translate(+0.014, +0.042, +0.030),
+        ]
     else:
         parts = [
-            ellipsoid(0.056, 0.044, 0.050, u_segs=14, v_segs=10, name="loot_crumb_main", material="gear_gold"),
-            ellipsoid(0.036, 0.030, 0.034, u_segs=12, v_segs=8, name="loot_crumb_lobe_a", material="gear_gold").translate(+0.030, +0.014, +0.012),
-            ellipsoid(0.032, 0.028, 0.030, u_segs=12, v_segs=8, name="loot_crumb_lobe_b", material="gear_gold").translate(-0.028, -0.010, +0.016),
-            sphere(0.016, u_segs=10, v_segs=8, name="loot_crumb_gleam", material="gear_gold_metal").translate(+0.012, +0.028, +0.022),
+            ellipsoid(0.078, 0.062, 0.070, u_segs=14, v_segs=10, name="loot_crumb_main", material="gear_gold"),
+            ellipsoid(0.050, 0.042, 0.046, u_segs=12, v_segs=8, name="loot_crumb_lobe_a", material="gear_gold").translate(+0.038, +0.018, +0.014),
+            ellipsoid(0.044, 0.038, 0.042, u_segs=12, v_segs=8, name="loot_crumb_lobe_b", material="gear_gold").translate(-0.036, -0.014, +0.020),
+            sphere(0.022, u_segs=10, v_segs=8, name="loot_crumb_gleam", material="gear_gold_metal").translate(+0.014, +0.038, +0.028),
         ]
     for p in parts:
         scene.add(node, p)
@@ -168,43 +175,43 @@ def _add_thief_steal(scene: SceneBuilder) -> AnimationClip:
     ]
     ub_eulers: List[Vec3] = [
         ( 0.00,  0.00,  0.00),
-        (+0.18, +0.16, -0.06),
-        (+0.22, -0.18, +0.06),
-        (+0.20, +0.14, -0.04),
-        (+0.36,  0.00,  0.00),
-        (+0.56, +0.10, -0.05),
-        (+0.48, -0.14, +0.06),
-        (+0.62, -0.10, +0.05),
-        (+0.50, +0.14, -0.06),
-        (+0.18,  0.00,  0.00),
-        (+0.72,  0.00,  0.00),
-        (+0.66,  0.00,  0.00),
-        (-0.14, +0.08, -0.04),
-        (-0.16, -0.08, +0.04),
-        (+0.06,  0.00,  0.00),
-        (+0.02,  0.00,  0.00),
+        (+0.22, +0.28, -0.10),
+        (+0.26, -0.32, +0.10),
+        (+0.24, +0.24, -0.08),
+        (+0.44,  0.00,  0.00),
+        (+0.68, +0.16, -0.08),
+        (+0.54, -0.22, +0.10),
+        (+0.76, -0.16, +0.08),
+        (+0.56, +0.22, -0.10),
+        (+0.16,  0.00,  0.00),
+        (+0.86,  0.00,  0.00),
+        (+0.78,  0.00,  0.00),
+        (-0.20, +0.16, -0.08),
+        (-0.22, -0.16, +0.08),
+        (+0.08,  0.00,  0.00),
+        (+0.03,  0.00,  0.00),
         ( 0.00,  0.00,  0.00),
     ]
     head_eulers: List[Vec3] = [
         ( 0.00,  0.00,  0.00),
-        (-0.08, +0.52, -0.08),  # sharp look left
-        (-0.08, -0.56, +0.08),  # sharp look right
-        (-0.06, +0.44, -0.06),  # quick check left
-        (+0.10,  0.00,  0.00),
-        (+0.14, -0.12, +0.06),
-        (-0.10, -0.46, +0.10),  # peek over shoulder
-        (+0.16, +0.12, -0.06),
-        (-0.10, +0.46, -0.10),  # peek other shoulder
-        (-0.18,  0.00,  0.00),  # startled pop
-        (+0.18,  0.00,  0.00),  # eyes locked on loot
-        (+0.10,  0.00,  0.00),
-        (-0.14, +0.14, -0.08),  # proud grin!
-        (-0.16, -0.14, +0.08),
-        (+0.04,  0.00,  0.00),
+        (-0.10, +0.74, -0.12),  # sharp wide lookout left
+        (-0.10, -0.78, +0.12),  # sharp wide lookout right
+        (-0.08, +0.62, -0.10),  # quick check left
+        (+0.14,  0.00,  0.00),
+        (+0.18, -0.18, +0.08),
+        (-0.12, -0.68, +0.14),  # peek over shoulder
+        (+0.20, +0.18, -0.08),
+        (-0.12, +0.68, -0.14),  # peek other shoulder
+        (-0.24,  0.00,  0.00),  # startled pop as bottlecap opens!
+        (+0.22,  0.00,  0.00),  # eyes locked on golden loot
+        (+0.12,  0.00,  0.00),
+        (-0.20, +0.24, -0.10),  # proud victory grin!
+        (-0.22, -0.24, +0.10),
+        (+0.06,  0.00,  0.00),
         ( 0.00,  0.00,  0.00),
         ( 0.00,  0.00,  0.00),
     ]
-    gaster_rx = [0.00, -0.10, -0.12, -0.10, -0.18, -0.28, -0.24, -0.32, -0.24, +0.06, -0.36, -0.32, +0.14, +0.16, -0.04, -0.02, 0.00]
+    gaster_rx = [0.00, -0.14, -0.16, -0.14, -0.24, -0.36, -0.30, -0.40, -0.30, +0.10, -0.44, -0.38, +0.20, +0.22, -0.06, -0.02, 0.00]
 
     channels: List[AnimationChannel] = [
         AnimationChannel("upper_body", "translation", list(times), [(bx + dx, by + dy, bz + dz) for dx, dy, dz in ub_d]),
@@ -216,10 +223,11 @@ def _add_thief_steal(scene: SceneBuilder) -> AnimationClip:
             AnimationChannel("gaster_group", "rotation", list(times), quat_track(rest_r(scene, "gaster_group"), [(rx, 0.0, 0.0) for rx in gaster_rx]))
         )
 
-    # Celebratory little vertical hop on root when Thief pops up with the golden loot (2.86..3.04 s).
+    # Celebratory unmistakable vertical hop on root when Thief pops up hoisting the golden loot (2.86..3.04 s).
     root_t: List[Vec3] = [(0.0, 0.0, 0.0)] * n_kf
-    root_t[12] = (0.0, 0.042, 0.0)
-    root_t[13] = (0.0, 0.032, 0.0)
+    root_t[12] = (0.0, 0.145, 0.0)
+    root_t[13] = (0.0, 0.115, 0.0)
+    root_t[14] = (0.0, 0.028, 0.0)
     channels.append(AnimationChannel("root", "translation", list(times), root_t))
 
     # Expressive sneaking, prying, scooping, and triumphant loot-lifting arms.
@@ -297,19 +305,19 @@ def _add_thief_steal(scene: SceneBuilder) -> AnimationClip:
         (0.0, 0.000, 0.000),
         (0.0, 0.000, 0.000),
         (0.0, 0.000, 0.000),
-        (0.0, -0.020, +0.185),  # 2.40 emerging at hands in burrow
-        (0.0, +0.020, +0.205),  # 2.62 clasped firmly in hands
-        (0.0, +0.145, +0.195),  # 2.86 hoisted triumphantly in front of chest!
-        (0.0, +0.155, +0.190),  # 3.04 held high!
-        (0.0, +0.015, +0.105),  # 3.22 tucked toward belt pouch
+        (0.0, -0.015, +0.205),  # 2.40 emerging at hands in burrow
+        (0.0, +0.040, +0.225),  # 2.62 clasped firmly in hands
+        (0.0, +0.245, +0.215),  # 2.86 hoisted high above shoulders!
+        (0.0, +0.260, +0.205),  # 3.04 held proudly aloft!
+        (0.0, +0.045, +0.135),  # 3.22 tucked toward belt pouch
         (0.0, 0.000, 0.000),
         (0.0, 0.000, 0.000),
     ]
     loot_sc: List[Vec3] = [
         _TINY, _TINY, _TINY, _TINY, _TINY,
         _TINY, _TINY, _TINY, _TINY,
-        _TINY, (0.55, 0.55, 0.55), _ONE,
-        (1.08, 1.08, 1.08), (1.06, 1.06, 1.06), (0.35, 0.35, 0.35), _TINY, _TINY,
+        _TINY, (0.70, 0.70, 0.70), (1.18, 1.18, 1.18),
+        (1.32, 1.32, 1.32), (1.28, 1.28, 1.28), (0.45, 0.45, 0.45), _TINY, _TINY,
     ]
     channels.append(AnimationChannel(loot_node, "translation", list(times), loot_pos))
     channels.append(AnimationChannel(loot_node, "scale", list(times), loot_sc))
@@ -329,26 +337,59 @@ def _add_bomber_ability_props(scene: SceneBuilder) -> Tuple[str, str, Vec3]:
     lod = get_lod()
     if lod == "lod1":
         b_parts: List[MeshPart] = [
-            cylinder(0.55 * h, 0.62 * h, 0.90 * h, radial_segs=14, bevel=0.0, axis="y", name="hb_wall", material="chitin_team").translate(0.0, 0.45 * h, 0.0),
-            cylinder(0.58 * h, 0.50 * h, 0.86 * h, radial_segs=14, bevel=0.0, axis="y", name="hb_drum", material="chitin_team").translate(0.0, 1.18 * h, 0.0),
+            cylinder(0.55 * h, 0.62 * h, 1.56 * h, radial_segs=10, bevel=0.0, axis="y", name="hb_drum", material="gear_dark").translate(0.0, 0.80 * h, 0.0),
+            cylinder(0.60 * h, 0.64 * h, 0.38 * h, radial_segs=10, bevel=0.0, axis="y", name="hb_wall", material="chitin_team").translate(0.0, 0.64 * h, 0.0),
         ]
         for p in b_parts:
             scene.add(bomb_node, p)
         scene.set_node_parent(bomb_node, "root")
         scene.set_node_transform(bomb_node, translation=hide_origin, scale=_TINY)
         puff_node = "bomber_defuse_puff"
-        scene.add(puff_node, rounded_box(0.11, 0.09, 0.11, bevel=0.0, name="puff_core", material="gear_gold"))
+        scene.add(puff_node, sphere(0.07, u_segs=8, v_segs=6, name="puff_core", material="gear_gold"))
         scene.set_node_parent(puff_node, "root")
         scene.set_node_transform(puff_node, translation=hide_origin, scale=_TINY)
         return bomb_node, puff_node, hide_origin
-    # Chunky faithful team-colored ordnance canister matching ground bombs (`chitin_team` body + dome cap!)
+    if lod == "lod0":
+        # Cast-iron held ordnance canister with crisp team-colored painted belly band & top crown collar!
+        b_parts = [
+            cylinder(0.52 * h, 0.64 * h, 1.56 * h, radial_segs=14, bevel=0.03 * h, axis="y", name="hb_drum", material="gear_dark").translate(0.0, 0.80 * h, 0.0),
+            cylinder(0.62 * h, 0.66 * h, 0.40 * h, radial_segs=14, bevel=0.0, axis="y", name="hb_wall", material="chitin_team").translate(0.0, 0.60 * h, 0.0),
+            cylinder(0.46 * h, 0.28 * h, 0.16 * h, radial_segs=14, bevel=0.0, axis="y", name="hb_top", material="chitin_team").translate(0.0, 1.58 * h, 0.0),
+            curved_tube(
+                [(0.0, 1.62 * h, 0.0), (0.20 * h, 2.24 * h, -0.08 * h), (0.58 * h, 2.54 * h, -0.04 * h)],
+                [0.052 * h, 0.046 * h, 0.038 * h],
+                samples_per_seg=2,
+                radial_segs=7,
+                cap_rings=1,
+                name="hb_fuse",
+                material="fuse_white",
+            ),
+            sphere(0.12 * h, u_segs=8, v_segs=6, name="hb_spark", material="gear_yellow_plastic").translate(0.58 * h, 2.54 * h, -0.04 * h),
+        ]
+        for p in b_parts:
+            scene.add(bomb_node, p)
+        scene.set_node_parent(bomb_node, "root")
+        scene.set_node_transform(bomb_node, translation=hide_origin, scale=_TINY)
+        puff_node = "bomber_defuse_puff"
+        p_parts = [
+            sphere(0.055, u_segs=8, v_segs=6, name="puff_core", material="gear_gold"),
+            sphere(0.042, u_segs=8, v_segs=6, name="puff_a", material="fuse_white").translate(+0.048, +0.024, +0.012),
+            sphere(0.040, u_segs=8, v_segs=6, name="puff_b", material="fuse_white").translate(-0.046, +0.026, +0.014),
+        ]
+        for p in p_parts:
+            scene.add(puff_node, p)
+        scene.set_node_parent(puff_node, "root")
+        scene.set_node_transform(puff_node, translation=hide_origin, scale=_TINY)
+        return bomb_node, puff_node, hide_origin
+    # Cast-iron ordnance canister with crisp painted team waist band + top finial collar!
     # resting with bottom at local Y = 0.0 so placing at Y = 0.0 sits flush on ground!
     b_parts: List[MeshPart] = [
         cylinder(0.50 * h, 0.54 * h, 0.18 * h, radial_segs=18, bevel=0.008 * h, axis="y", name="hb_bot", material="gear_dark").translate(0.0, 0.09 * h, 0.0),
         cylinder(0.55 * h, 0.62 * h, 0.66 * h, radial_segs=18, bevel=0.012 * h, axis="y", name="hb_wall", material="chitin_team").translate(0.0, 0.49 * h, 0.0),
-        cylinder(0.62 * h, 0.66 * h, 0.16 * h, radial_segs=18, bevel=0.008 * h, axis="y", name="hb_top", material="chitin_dark").translate(0.0, 0.90 * h, 0.0),
+        cylinder(0.62 * h, 0.66 * h, 0.16 * h, radial_segs=18, bevel=0.008 * h, axis="y", name="hb_top", material="gear_dark").translate(0.0, 0.90 * h, 0.0),
         torus_arc(0.65 * h, 0.068 * h, u_segs=20, v_segs=8, plane="xz", name="hb_rim", material="gear_dark").translate(0.0, 1.00 * h, 0.0),
-        cylinder(0.68 * h, 0.54 * h, 0.72 * h, radial_segs=20, bevel=0.048 * h, axis="y", name="hb_drum", material="chitin_team").translate(0.0, 1.24 * h, 0.0),
+        cylinder(0.68 * h, 0.54 * h, 0.72 * h, radial_segs=20, bevel=0.048 * h, axis="y", name="hb_drum", material="gear_dark").translate(0.0, 1.24 * h, 0.0),
+        cylinder(0.42 * h, 0.28 * h, 0.12 * h, radial_segs=16, bevel=0.012 * h, axis="y", name="hb_collar", material="chitin_team").translate(0.0, 1.56 * h, 0.0),
         cylinder(0.14 * h, 0.12 * h, 0.08 * h, radial_segs=12, bevel=0.008 * h, axis="y", name="hb_sock", material="gear_gold_metal").translate(0.0, 1.62 * h, 0.0),
         curved_tube(
             [

@@ -15,16 +15,17 @@
 
 namespace ants::app {
 
-// --zoom, else the settings' key `zoom` (a number from 0.05 to 2: the remake's own key, written when the player zooms), else 1. A settings file never stops the game: a value that is not a zoom is
-// reported and ignored.
+// --zoom, else the settings' key `zoom` (a number from 0.05 to 2: the remake's own key, written when the player zooms), else 0.7071 (series(-2)) in 3D mode or 1 in 2D Classic.
+// A settings file never stops the game: a value that is not a zoom is reported and ignored.
 void Application::choose_zoom() {
-    zoom_wanted_ = zoom::kNormal;
+    const bool default_3d = !config_.headless && config_.view_mode == ApplicationConfig::ViewMode::View3D;
+    zoom_wanted_ = default_3d ? zoom::series(-2) : zoom::kNormal;
     if (config_.zoom_given) {
         zoom_wanted_ = config_.zoom;
     } else if (config_store_.has("zoom")) {
         const std::string text = config_store_.get_string("zoom", "", 16);
         std::string why;
-        float from_settings = zoom::kNormal;
+        float from_settings = zoom_wanted_;
         if (zoom::parse_level(text, from_settings, why)) zoom_wanted_ = from_settings;
         else std::cerr << "[Application] settings: zoom=" << why << " (ignored)" << std::endl;
     }
@@ -34,6 +35,9 @@ void Application::choose_zoom() {
 // --zoom) among those that this map offers in this view (1 when the setting is not a zoom). The level that was chosen stays remembered for the next match.
 void Application::apply_match_zoom() {
     if (!renderer_) return;
+    if (!renderer_->is_view_3d_active() && !config_.zoom_given && !config_store_.has("zoom")) {
+        zoom_wanted_ = zoom::kNormal;
+    }
     const bool want_3d_hud = renderer_->is_view_3d_active() && !hud_3d::classic_hud_env_override();
     if (want_3d_hud != hud_.modern_3d_hud() || layout_.full_bleed != want_3d_hud) {
         layout_ = want_3d_hud
@@ -61,6 +65,7 @@ zoom::Fit Application::zoom_fit() const noexcept {
     fit.map_w = static_cast<int64_t>(current_level_.width()) * TILE_SIZE;
     fit.map_h = static_cast<int64_t>(current_level_.height()) * TILE_SIZE;
     fit.max_world = renderer_ ? renderer_->max_world_extent() : 0;
+    fit.whole_map_3d = renderer_ != nullptr && renderer_->is_view_3d_active();
     return fit;
 }
 

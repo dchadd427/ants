@@ -302,13 +302,13 @@ bool VfxRenderer3D::build_quad_meshes() {
     return true;
 }
 
-void VfxRenderer3D::ensure_vbo_capacity(gl::GLuint vbo, size_t& cap_bytes, size_t need_bytes) {
-    if (need_bytes <= cap_bytes) return;
-    const size_t new_cap = std::max(need_bytes, cap_bytes * 2u);
-    vram_bytes_ += (new_cap - cap_bytes);
-    cap_bytes = new_cap;
+void VfxRenderer3D::stream_vbo(gl::GLuint vbo, size_t& peak_bytes, const void* ptr, size_t bytes) {
+    if (bytes > peak_bytes) {
+        vram_bytes_ += (bytes - peak_bytes);
+        peak_bytes = bytes;
+    }
     gl::bind_buffer(gl::kArrayBuffer, vbo);
-    gl::buffer_data(gl::kArrayBuffer, static_cast<gl::GLsizeiptr>(cap_bytes), nullptr, gl::kDynamicDraw);
+    gl::buffer_data(gl::kArrayBuffer, static_cast<gl::GLsizeiptr>(bytes), ptr, gl::kStreamDraw);
 }
 
 uint32_t VfxRenderer3D::draw(const VfxFrameData& data,
@@ -348,19 +348,13 @@ uint32_t VfxRenderer3D::draw(const VfxFrameData& data,
         gl::bind_vertex_array(disc_vao_);
 
         if (!data.alpha_discs.empty()) {
-            const size_t bytes = data.alpha_discs.size() * sizeof(VfxGroundDisc3D);
-            ensure_vbo_capacity(disc_inst_vbo_, disc_inst_cap_, bytes);
-            gl::bind_buffer(gl::kArrayBuffer, disc_inst_vbo_);
-            gl::buffer_sub_data(gl::kArrayBuffer, 0, static_cast<gl::GLsizeiptr>(bytes), data.alpha_discs.data());
+            stream_vbo(disc_inst_vbo_, disc_inst_cap_, data.alpha_discs.data(), data.alpha_discs.size() * sizeof(VfxGroundDisc3D));
             gl::blend_func_separate(gl::kSrcAlpha, gl::kOneMinusSrcAlpha, gl::kOne, gl::kOneMinusSrcAlpha);
             gl::draw_arrays_instanced(gl::kTriangles, 0, 6, static_cast<gl::GLsizei>(data.alpha_discs.size()));
             ++draws;
         }
         if (!data.additive_discs.empty()) {
-            const size_t bytes = data.additive_discs.size() * sizeof(VfxGroundDisc3D);
-            ensure_vbo_capacity(disc_inst_vbo_, disc_inst_cap_, bytes);
-            gl::bind_buffer(gl::kArrayBuffer, disc_inst_vbo_);
-            gl::buffer_sub_data(gl::kArrayBuffer, 0, static_cast<gl::GLsizeiptr>(bytes), data.additive_discs.data());
+            stream_vbo(disc_inst_vbo_, disc_inst_cap_, data.additive_discs.data(), data.additive_discs.size() * sizeof(VfxGroundDisc3D));
             gl::blend_func_separate(gl::kSrcAlpha, gl::kOne, gl::kOne, gl::kOneMinusSrcAlpha);
             gl::draw_arrays_instanced(gl::kTriangles, 0, 6, static_cast<gl::GLsizei>(data.additive_discs.size()));
             ++draws;
@@ -369,10 +363,7 @@ uint32_t VfxRenderer3D::draw(const VfxFrameData& data,
 
     // 2. Instanced Volumetric Fire Walls (<= 2 draws total for any number of fire walls!)
     if (!data.fire_emitters.empty()) {
-        const size_t bytes = data.fire_emitters.size() * sizeof(FireEmitter3D);
-        ensure_vbo_capacity(fire_inst_vbo_, fire_inst_cap_, bytes);
-        gl::bind_buffer(gl::kArrayBuffer, fire_inst_vbo_);
-        gl::buffer_sub_data(gl::kArrayBuffer, 0, static_cast<gl::GLsizeiptr>(bytes), data.fire_emitters.data());
+        stream_vbo(fire_inst_vbo_, fire_inst_cap_, data.fire_emitters.data(), data.fire_emitters.size() * sizeof(FireEmitter3D));
 
         fire_prog_.use();
         fire_prog_.set_mat4("u_viewProj", view_proj);
@@ -400,10 +391,7 @@ uint32_t VfxRenderer3D::draw(const VfxFrameData& data,
 
     // 3. Instanced Volumetric Bomb Fuse Sparks (<= 2 draws total even on Bombz Away!)
     if (!data.spark_emitters.empty()) {
-        const size_t bytes = data.spark_emitters.size() * sizeof(SparkEmitter3D);
-        ensure_vbo_capacity(spark_inst_vbo_, spark_inst_cap_, bytes);
-        gl::bind_buffer(gl::kArrayBuffer, spark_inst_vbo_);
-        gl::buffer_sub_data(gl::kArrayBuffer, 0, static_cast<gl::GLsizeiptr>(bytes), data.spark_emitters.data());
+        stream_vbo(spark_inst_vbo_, spark_inst_cap_, data.spark_emitters.data(), data.spark_emitters.size() * sizeof(SparkEmitter3D));
 
         spark_prog_.use();
         spark_prog_.set_mat4("u_viewProj", view_proj);
@@ -440,19 +428,13 @@ uint32_t VfxRenderer3D::draw(const VfxFrameData& data,
         gl::bind_vertex_array(bb_vao_);
 
         if (!data.alpha_billboards.empty()) {
-            const size_t bytes = data.alpha_billboards.size() * sizeof(VfxBillboard3D);
-            ensure_vbo_capacity(bb_inst_vbo_, bb_inst_cap_, bytes);
-            gl::bind_buffer(gl::kArrayBuffer, bb_inst_vbo_);
-            gl::buffer_sub_data(gl::kArrayBuffer, 0, static_cast<gl::GLsizeiptr>(bytes), data.alpha_billboards.data());
+            stream_vbo(bb_inst_vbo_, bb_inst_cap_, data.alpha_billboards.data(), data.alpha_billboards.size() * sizeof(VfxBillboard3D));
             gl::blend_func_separate(gl::kSrcAlpha, gl::kOneMinusSrcAlpha, gl::kOne, gl::kOneMinusSrcAlpha);
             gl::draw_arrays_instanced(gl::kTriangles, 0, 6, static_cast<gl::GLsizei>(data.alpha_billboards.size()));
             ++draws;
         }
         if (!data.additive_billboards.empty()) {
-            const size_t bytes = data.additive_billboards.size() * sizeof(VfxBillboard3D);
-            ensure_vbo_capacity(bb_inst_vbo_, bb_inst_cap_, bytes);
-            gl::bind_buffer(gl::kArrayBuffer, bb_inst_vbo_);
-            gl::buffer_sub_data(gl::kArrayBuffer, 0, static_cast<gl::GLsizeiptr>(bytes), data.additive_billboards.data());
+            stream_vbo(bb_inst_vbo_, bb_inst_cap_, data.additive_billboards.data(), data.additive_billboards.size() * sizeof(VfxBillboard3D));
             gl::blend_func_separate(gl::kSrcAlpha, gl::kOne, gl::kOne, gl::kOneMinusSrcAlpha);
             gl::draw_arrays_instanced(gl::kTriangles, 0, 6, static_cast<gl::GLsizei>(data.additive_billboards.size()));
             ++draws;

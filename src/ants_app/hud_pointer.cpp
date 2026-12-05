@@ -193,10 +193,13 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
         const auto& world = world_of(sim);
         sync_hud_3d_world(world);
         const uint32_t eggs = (local_player_id_ < world.player_eggs.size()) ? world.player_eggs[local_player_id_] : 0u;
-        const uint8_t ally = (local_player_id_ < world.player_alliances.size()) ? world.player_alliances[local_player_id_] : uint8_t{255};
-        uint8_t target_team = 255;
-        const auto act = hud_3d_.handle_mouse_down(x, y, button, chat_writable(), is_on_team_, eggs,
-                                                   ally_pedestal_possible(world), ally, clock_ms(), target_team);
+        const auto act = hud_3d_.handle_mouse_down(x, y, button, chat_writable(), is_on_team_, eggs, clock_ms());
+        if (act == hud_3d::Action::OpenChatInput) {
+            chat_focus_ms_ = clock_ms();
+            sync_hud_3d_layout();
+            hud_3d_pointer_captured_ = true;
+            return true;
+        }
         if (act == hud_3d::Action::StartRadarDrag) {
             is_radar_dragging_ = true;
             hud_3d_pointer_captured_ = true;
@@ -409,25 +412,24 @@ bool HUD::handle_mouse_up(int32_t x, int32_t y, uint8_t button,
             const auto& world = world_of(sim);
             sync_hud_3d_world(world);
             const uint32_t eggs = (local_player_id_ < world.player_eggs.size()) ? world.player_eggs[local_player_id_] : 0u;
-            const uint8_t ally = (local_player_id_ < world.player_alliances.size()) ? world.player_alliances[local_player_id_] : uint8_t{255};
-            uint8_t target_team = 255;
-            const auto act = hud_3d_.handle_mouse_up(x, y, button, chat_writable(), is_on_team_, eggs,
-                                                     ally_pedestal_possible(world), ally, target_team);
+            const auto act = hud_3d_.handle_mouse_up(x, y, button, chat_writable(), is_on_team_, eggs);
             switch (act) {
-                case hud_3d::Action::OpenHelp:
-                    open_quick_help();
-                    break;
                 case hud_3d::Action::OpenOptions:
                     if (on_menu_request_) on_menu_request_();
                     break;
-                case hud_3d::Action::OpenQuit:
-                    open_quit_dialog();
-                    break;
                 case hud_3d::Action::SendChatAll:
-                    if (!chat_input_.empty()) send_chat(false);
+                    if (!chat_input_.empty()) {
+                        send_chat(false);
+                        hud_3d_.close_chat_input(clock_ms());
+                        sync_hud_3d_layout();
+                    }
                     break;
                 case hud_3d::Action::SendChatTeam:
-                    if (!chat_input_.empty()) send_chat(true);
+                    if (!chat_input_.empty()) {
+                        send_chat(true);
+                        hud_3d_.close_chat_input(clock_ms());
+                        sync_hud_3d_layout();
+                    }
                     break;
                 case hud_3d::Action::Hatch: {
                     play_sfx(sim::SoundID::NavButtonClick);
@@ -437,18 +439,6 @@ bool HUD::handle_mouse_up(int32_t x, int32_t y, uint8_t button,
                     submit_command(sim, hatch);
                     break;
                 }
-                case hud_3d::Action::TeamUp:
-                    request_team_up(sim, target_team);
-                    break;
-                case hud_3d::Action::BreakAlly:
-                    if (!is_modal_open() && target_team < sim::MAX_PLAYERS) {
-                        pending_break_ = PendingBreak{};
-                        open_alliance_dialog(
-                            AllianceDialog::BreakConfirm, target_team,
-                            sim::strings::format(sim::strings::kBreakTeamConfirm,
-                                                 alliance_name(target_team), alliance_color_word(target_team)));
-                    }
-                    break;
                 default:
                     break;
             }
@@ -597,9 +587,9 @@ void HUD::sync_hud_3d_layout() noexcept {
                              selected_ant_id_ != 0 || !selected_ant_ids_.empty(), selected_base_team_id_);
     const auto& l = hud_3d_.layout();
     auto copy_rect = [](UIButton& b, const LayoutRect& r) { b.x = r.x; b.y = r.y; b.w = r.w; b.h = r.h; };
-    copy_rect(help_button_, l.btn_help);
+    copy_rect(help_button_, LayoutRect{});
     copy_rect(options_button_, l.btn_options);
-    copy_rect(quit_button_, l.btn_quit);
+    copy_rect(quit_button_, LayoutRect{});
     copy_rect(send_to_button_, l.btn_chat_all);
     copy_rect(team_button_, l.btn_chat_team);
     copy_rect(hatch_button_, hud_3d_.hatch_visible() ? l.btn_hatch : LayoutRect{});
@@ -616,15 +606,15 @@ void HUD::sync_hud_3d_world(const sim::WorldState& world) noexcept {
         radar_map_w_ = world.width;
         radar_map_h_ = world.height;
     }
-    hud_3d_.sync_world(layout_, world, local_player_id_, roster_mask_,
+    hud_3d_.sync_world(layout_, world, local_player_id_,
                        selected_ant_id_, selected_ant_ids_, selected_base_team_id_,
                        chat_writable(), !chat_entries_.empty(),
                        static_cast<int32_t>(radar_map_w_), static_cast<int32_t>(radar_map_h_));
     const auto& l = hud_3d_.layout();
     auto copy_rect = [](UIButton& b, const LayoutRect& r) { b.x = r.x; b.y = r.y; b.w = r.w; b.h = r.h; };
-    copy_rect(help_button_, l.btn_help);
+    copy_rect(help_button_, LayoutRect{});
     copy_rect(options_button_, l.btn_options);
-    copy_rect(quit_button_, l.btn_quit);
+    copy_rect(quit_button_, LayoutRect{});
     copy_rect(send_to_button_, l.btn_chat_all);
     copy_rect(team_button_, l.btn_chat_team);
     copy_rect(hatch_button_, hud_3d_.hatch_visible() ? l.btn_hatch : LayoutRect{});

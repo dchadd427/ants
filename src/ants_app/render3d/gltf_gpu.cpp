@@ -325,7 +325,7 @@ GlModelAsset& GlModelAsset::operator=(GlModelAsset&& other) noexcept {
 
 bool GlModelAsset::upload(const BakedGltfCpu& cpu, TextureLibrary3D& tex_lib, gl::GLuint shared_instance_vbo) {
     destroy();
-    if (!gl::loaded() || cpu.vertices.empty() || cpu.indices.empty() || cpu.node_count == 0u || cpu.pose_rows == 0u) {
+    if (!gl::loaded() || cpu.vertices.empty() || cpu.indices.empty() || cpu.node_count == 0u) {
         return false;
     }
 
@@ -411,23 +411,30 @@ bool GlModelAsset::upload(const BakedGltfCpu& cpu, TextureLibrary3D& tex_lib, gl
         return false;
     }
 
-    // Upload RGBA32F pose texture (strictly nearest / texelFetch — zero float-filtering extensions).
-    gl::gen_textures(1, &pose_tex_);
-    if (pose_tex_ == 0u) {
-        destroy();
-        return false;
+    // Upload RGBA32F pose texture ONLY for animated assets (pose_rows > 0).
+    // Static rest-pose assets bake node transforms into vertex positions/normals with pose_rows_ == 0 and pose_tex_ == 0.
+    uint64_t pose_bytes = 0ull;
+    if (cpu.pose_rows > 0u && !cpu.pose_rgba32f.empty()) {
+        gl::gen_textures(1, &pose_tex_);
+        if (pose_tex_ == 0u) {
+            destroy();
+            return false;
+        }
+        const gl::GLsizei pose_w = static_cast<gl::GLsizei>(cpu.node_count * 3u);
+        const gl::GLsizei pose_h = static_cast<gl::GLsizei>(cpu.pose_rows);
+        gl::bind_texture(gl::kTexture2D, pose_tex_);
+        gl::pixel_store_i(gl::kUnpackAlignment, 1);
+        gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMinFilter, static_cast<gl::GLint>(gl::kNearest));
+        gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kNearest));
+        gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapS, static_cast<gl::GLint>(gl::kClampToEdge));
+        gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapT, static_cast<gl::GLint>(gl::kClampToEdge));
+        gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kRgba32f), pose_w, pose_h, 0,
+                         gl::kRgba, gl::kFloat, cpu.pose_rgba32f.data());
+        gl::bind_texture(gl::kTexture2D, 0u);
+        pose_bytes = static_cast<uint64_t>(pose_w) * static_cast<uint64_t>(pose_h) * 16ull;
+    } else {
+        pose_tex_ = 0u;
     }
-    const gl::GLsizei pose_w = static_cast<gl::GLsizei>(cpu.node_count * 3u);
-    const gl::GLsizei pose_h = static_cast<gl::GLsizei>(cpu.pose_rows);
-    gl::bind_texture(gl::kTexture2D, pose_tex_);
-    gl::pixel_store_i(gl::kUnpackAlignment, 1);
-    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMinFilter, static_cast<gl::GLint>(gl::kNearest));
-    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kNearest));
-    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapS, static_cast<gl::GLint>(gl::kClampToEdge));
-    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapT, static_cast<gl::GLint>(gl::kClampToEdge));
-    gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kRgba32f), pose_w, pose_h, 0,
-                     gl::kRgba, gl::kFloat, cpu.pose_rgba32f.data());
-    gl::bind_texture(gl::kTexture2D, 0u);
 
     opaque_index_count_ = 0u;
     batches_.reserve(cpu.batches.size());
@@ -451,8 +458,7 @@ bool GlModelAsset::upload(const BakedGltfCpu& cpu, TextureLibrary3D& tex_lib, gl
     spark_radius_ = cpu.spark_radius;
     has_blend_ = cpu.has_blend;
     is_jello_ = cpu.is_jello;
-    vram_bytes_ = vbo_bytes + ibo_bytes + sizeof(MaterialBlockUbo) +
-                  static_cast<uint64_t>(pose_w) * static_cast<uint64_t>(pose_h) * 16ull;
+    vram_bytes_ = vbo_bytes + ibo_bytes + sizeof(MaterialBlockUbo) + pose_bytes;
     return true;
 }
 

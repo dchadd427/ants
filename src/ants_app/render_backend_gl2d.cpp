@@ -122,25 +122,16 @@ void Gl2dBackend::map_window_to_logical(float win_x, float win_y,
                                         int32_t out_w, int32_t out_h,
                                         int32_t logical_w, int32_t logical_h,
                                         float& log_x, float& log_y) noexcept {
-    if (out_w <= 0 || out_h <= 0) {
-        out_w = win_w;
-        out_h = win_h;
-    }
+    if (out_w <= 0 || out_h <= 0) { out_w = win_w; out_h = win_h; }
     const double dpi_x = (win_w > 0 && out_w > 0) ? (static_cast<double>(out_w) / static_cast<double>(win_w)) : 1.0;
     const double dpi_y = (win_h > 0 && out_h > 0) ? (static_cast<double>(out_h) / static_cast<double>(win_h)) : 1.0;
     const double rx = static_cast<double>(win_x) * dpi_x;
     const double ry = static_cast<double>(win_y) * dpi_y;
     if (logical_w <= 0 || logical_h <= 0 || out_w <= 0 || out_h <= 0) {
-        log_x = static_cast<float>(rx);
-        log_y = static_cast<float>(ry);
-        return;
+        log_x = static_cast<float>(rx); log_y = static_cast<float>(ry); return;
     }
     const CanvasFit fit = CanvasLayout{logical_w, logical_h}.fit(out_w, out_h);
-    if (fit.scale <= 0.0) {
-        log_x = win_x;
-        log_y = win_y;
-        return;
-    }
+    if (fit.scale <= 0.0) { log_x = win_x; log_y = win_y; return; }
     log_x = static_cast<float>((rx - static_cast<double>(fit.viewport.x)) / fit.scale);
     log_y = static_cast<float>((ry - static_cast<double>(fit.viewport.y)) / fit.scale);
 }
@@ -150,10 +141,7 @@ void Gl2dBackend::map_logical_to_window(float log_x, float log_y,
                                         int32_t out_w, int32_t out_h,
                                         int32_t logical_w, int32_t logical_h,
                                         int32_t& win_x, int32_t& win_y) noexcept {
-    if (out_w <= 0 || out_h <= 0) {
-        out_w = win_w;
-        out_h = win_h;
-    }
+    if (out_w <= 0 || out_h <= 0) { out_w = win_w; out_h = win_h; }
     const double dpi_x = (win_w > 0 && out_w > 0) ? (static_cast<double>(out_w) / static_cast<double>(win_w)) : 1.0;
     const double dpi_y = (win_h > 0 && out_h > 0) ? (static_cast<double>(out_h) / static_cast<double>(win_h)) : 1.0;
     if (logical_w <= 0 || logical_h <= 0 || out_w <= 0 || out_h <= 0) {
@@ -162,11 +150,7 @@ void Gl2dBackend::map_logical_to_window(float log_x, float log_y,
         return;
     }
     const CanvasFit fit = CanvasLayout{logical_w, logical_h}.fit(out_w, out_h);
-    if (fit.scale <= 0.0) {
-        win_x = static_cast<int32_t>(std::floor(log_x));
-        win_y = static_cast<int32_t>(std::floor(log_y));
-        return;
-    }
+    if (fit.scale <= 0.0) { win_x = static_cast<int32_t>(std::floor(log_x)); win_y = static_cast<int32_t>(std::floor(log_y)); return; }
     const double rx = static_cast<double>(log_x) * fit.scale + static_cast<double>(fit.viewport.x);
     const double ry = static_cast<double>(log_y) * fit.scale + static_cast<double>(fit.viewport.y);
     win_x = static_cast<int32_t>(std::floor(rx / dpi_x));
@@ -504,6 +488,13 @@ void Gl2dBackend::set_texture_scale_mode(TextureHandle tex, ScaleMode mode) {
         if (t->scale != mode) {
             if (batch_tex_ == t->gl_tex) flush();
             t->scale = mode;
+            if (gl_ctx_ != nullptr && t->gl_tex != 0u) {
+                const gl::GLint filt = gl_filter(mode);
+                gl::active_texture(gl::kTexture0);
+                gl::bind_texture(gl::kTexture2D, t->gl_tex);
+                gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMinFilter, filt);
+                gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMagFilter, filt);
+            }
         }
     }
 }
@@ -660,14 +651,17 @@ void Gl2dBackend::flush() {
 
     gl::active_texture(gl::kTexture0);
     gl::bind_texture(gl::kTexture2D, batch_tex_);
-    const gl::GLint filt = gl_filter(batch_scale_);
-    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMinFilter, filt);
-    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMagFilter, filt);
 
+    // Exact-size glBufferData(GL_STREAM_DRAW) orphans the VBO cleanly per batch, avoiding
+    // synchronous macOS Metal-GL driver stalls / shadow copies on glBufferSubData.
+    const size_t count = batch_.size();
     gl::bind_vertex_array(vao_);
     gl::bind_buffer(gl::kArrayBuffer, vbo_);
-    gl::buffer_sub_data(gl::kArrayBuffer, 0, static_cast<gl::GLsizeiptr>(batch_.size() * sizeof(Vertex)), batch_.data());
-    gl::draw_arrays(gl::kTriangles, 0, static_cast<gl::GLsizei>(batch_.size()));
+    gl::buffer_data(gl::kArrayBuffer,
+                    static_cast<gl::GLsizeiptr>(count * sizeof(Vertex)),
+                    batch_.data(),
+                    gl::kStreamDraw);
+    gl::draw_arrays(gl::kTriangles, 0, static_cast<gl::GLsizei>(count));
     gl::bind_vertex_array(0);
 
     batch_.clear();
@@ -678,6 +672,10 @@ void Gl2dBackend::push_quad(uint32_t gl_tex, BlendMode blend, ScaleMode scale,
                             float u0, float v0, float u1, float v1,
                             Color4u8 color) {
     if (gl_ctx_ == nullptr) return;
+    // Opaque white-tex quads with alpha=255 produce identical output under BlendMode::Blend, letting solid & translucent UI rects coalesce.
+    if (gl_tex == white_tex_ && color.a == 255u && blend == BlendMode::None) {
+        blend = BlendMode::Blend;
+    }
     if (!batch_.empty() && (batch_tex_ != gl_tex || batch_blend_ != blend || batch_scale_ != scale || batch_.size() + 6 > kMaxBatchVerts)) {
         flush();
     }
@@ -745,50 +743,31 @@ void Gl2dBackend::draw_line(int32_t x1, int32_t y1, int32_t x2, int32_t y2, Colo
         return;
     }
     // Integer Bresenham emitted as 1x1 quads for exact cross-GPU pixel parity
-    int32_t x = x1;
-    int32_t y = y1;
-    const int32_t dx = std::abs(x2 - x1);
-    const int32_t dy = -std::abs(y2 - y1);
-    const int32_t sx = x1 < x2 ? 1 : -1;
-    const int32_t sy = y1 < y2 ? 1 : -1;
+    int32_t x = x1, y = y1;
+    const int32_t dx = std::abs(x2 - x1), dy = -std::abs(y2 - y1);
+    const int32_t sx = x1 < x2 ? 1 : -1, sy = y1 < y2 ? 1 : -1;
     int32_t err = dx + dy;
     for (;;) {
         draw_point(x, y, color, blend);
         if (x == x2 && y == y2) break;
         const int32_t e2 = 2 * err;
-        if (e2 >= dy) {
-            err += dy;
-            x += sx;
-        }
-        if (e2 <= dx) {
-            err += dx;
-            y += sy;
-        }
+        if (e2 >= dy) { err += dy; x += sx; }
+        if (e2 <= dx) { err += dx; y += sy; }
     }
 }
 
-void Gl2dBackend::draw_point(int32_t x, int32_t y, Color4u8 color, BlendMode blend) {
-    fill_rect(SDL_Rect{x, y, 1, 1}, color, blend);
-}
+void Gl2dBackend::draw_point(int32_t x, int32_t y, Color4u8 color, BlendMode blend) { fill_rect(SDL_Rect{x, y, 1, 1}, color, blend); }
 
 void Gl2dBackend::copy(TextureHandle tex, const SDL_Rect* src, const SDL_Rect* dst) {
-    if (dst == nullptr) {
-        copy_f(tex, src, nullptr);
-        return;
-    }
-    const SDL_FRect fdst{static_cast<float>(dst->x), static_cast<float>(dst->y),
-                         static_cast<float>(dst->w), static_cast<float>(dst->h)};
+    if (dst == nullptr) { copy_f(tex, src, nullptr); return; }
+    const SDL_FRect fdst{static_cast<float>(dst->x), static_cast<float>(dst->y), static_cast<float>(dst->w), static_cast<float>(dst->h)};
     copy_f(tex, src, &fdst);
 }
 
 void Gl2dBackend::copy_f(TextureHandle tex, const SDL_Rect* src, const SDL_FRect* dst) {
     const GlTexture* t = find_texture(tex);
     if (t == nullptr || t->w <= 0 || t->h <= 0) return;
-
-    float u0 = 0.0f;
-    float v0 = 0.0f;
-    float u1 = 1.0f;
-    float v1 = 1.0f;
+    float u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f;
     if (src != nullptr) {
         if (src->w <= 0 || src->h <= 0) return;
         const float inv_w = 1.0f / static_cast<float>(t->w);

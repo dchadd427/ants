@@ -32,6 +32,10 @@ namespace ants::app {
 namespace zoom {
 
 inline constexpr float kNormal = 1.0f;
+/// Wider tactical default zoom for 3D matches (series(-2) = 2^(-2/4) = 1/sqrt(2) ~= 0.7071)
+inline constexpr float kDefault3D = 0.70710677f;
+/// Framing scale when zooming all the way out in 3D mode (shows 100% of map surrounded by lush meadow apron)
+inline constexpr double kMeadowFrameScale3D = 0.85;
 /// The most that the view zooms in: a world pixel is a crisp 2 x 2 square
 inline constexpr float kIn = 2.0f;
 /// The levels are the series 2^(k/4): four to a doubling
@@ -107,12 +111,28 @@ struct Fit {
     int64_t map_w{0};
     int64_t map_h{0};
     int32_t max_world{0};
+    bool whole_map_3d{false};       // 3D mode only: allow zooming out past map edges to show 100% of the map + grassy meadow apron
 };
 
-/// The smallest zoom that never shows anything outside the map: max(view_w / map_w, view_h / map_h), raised to what the target can hold, never below kSmallest and never above 1 (a map
-/// that the view covers at 1 has no zoom-out). A float that is not below the exact number, so that the world seen at it is never more than the map.
+/// The smallest zoom that never shows anything outside the map (2D Classic): max(view_w / map_w, view_h / map_h), raised to what the target can hold, never below kSmallest and never above 1 (a map
+/// that the view covers at 1 has no zoom-out). In 3D mode (`whole_map_3d`), allows zooming out all the way to min(view_w / map_w, view_h / map_h) * 0.85 so 100% of the map fits on screen framed by the
+/// decorative grassy meadow extension.
 inline float floor_zoom(const Fit& fit) noexcept {
     if (fit.map_w <= 0 || fit.map_h <= 0 || fit.view_w <= 0 || fit.view_h <= 0) return kNormal;
+    if (fit.whole_map_3d) {
+        double d = std::min(static_cast<double>(fit.view_w) / static_cast<double>(fit.map_w),
+                            static_cast<double>(fit.view_h) / static_cast<double>(fit.map_h)) * kMeadowFrameScale3D;
+        if (fit.max_world > 0) d = std::max(d, std::max(static_cast<double>(fit.view_w), static_cast<double>(fit.view_h)) / static_cast<double>(fit.max_world));
+        if (!(d < 1.0)) return kNormal;
+        float z = std::max(static_cast<float>(d), kSmallest);
+        if (fit.max_world > 0) {
+            const double largest_view = static_cast<double>(std::max(fit.view_w, fit.view_h));
+            for (int i = 0; i < 8 && largest_view / static_cast<double>(z) > static_cast<double>(fit.max_world); ++i) {
+                z = std::nextafter(z, 2.0f);
+            }
+        }
+        return std::min(z, kNormal);
+    }
     double d = std::max(static_cast<double>(fit.view_w) / static_cast<double>(fit.map_w), static_cast<double>(fit.view_h) / static_cast<double>(fit.map_h));
     if (fit.max_world > 0) d = std::max(d, std::max(static_cast<double>(fit.view_w), static_cast<double>(fit.view_h)) / static_cast<double>(fit.max_world));
     if (!(d < 1.0)) return kNormal;

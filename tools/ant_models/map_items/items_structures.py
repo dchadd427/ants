@@ -86,12 +86,17 @@ if np is not None:
 # ---------------------------------------------------------------------------
 
 def _build_team_bomb(name: str, body_mat: str, trim_mat: str = "item_steel_dark") -> SceneBuilder:
-    """High-craft tapered team ordnance canister (`129..132`) with unmistakable team-colored dome cap & body, machined hardware, braided fuse & real-time GPU sparkler."""
+    """Satin dark cast-iron team ordnance canister (`129..132`) with crisp painted team belly band, shoulder collar, top finial ring, braided fuse & real-time GPU sparkler."""
     register_item_materials()
+    try:
+        from ..mesh_core import get_lod
+    except ImportError:
+        from mesh_core import get_lod  # type: ignore
+    is_game = get_lod() == "item_game"
     sc = SceneBuilder(name=name)
     sc.set_node_transform("bomb_root", translation=(0.0, 0.0, 0.0))
 
-    # 1. Rounded riveted gunmetal lower foot & clamp ring (clean dark anchor that never muddies team color).
+    # 1. Rounded cast-iron lower foot & clamp ring.
     base_prof = [
         (0.000, 0.000),
         (0.094, 0.000),
@@ -102,23 +107,28 @@ def _build_team_bomb(name: str, body_mat: str, trim_mat: str = "item_steel_dark"
     base_cap = lathe(base_prof, radial_segs=32, cap_bottom=False, cap_top=True, axis="y", name=f"{name}_base", material="item_steel_dark")
     foot_ring = torus_arc(0.120, 0.009, u_segs=32, v_segs=10, plane="xz", name=f"{name}_foot_ring", material=trim_mat).translate(0.0, 0.062, 0.0)
 
-    # 2. Tapered upward-flaring team-colored glossy enamel ordnance body with machined center channel!
+    # 2. Tapered satin dark cast-iron ordnance body with crisp painted center team belly band!
     body_prof = [
         (0.116, 0.064),
         (0.128, 0.105),
         (0.136, 0.148),
-        (0.132, 0.156),
         (0.138, 0.164),
         (0.146, 0.215),
         (0.150, 0.246),
     ]
     canister = gradient_y_tint(
-        lathe(body_prof, radial_segs=36, cap_bottom=True, cap_top=True, axis="y", name=f"{name}_body", material=body_mat),
-        (0.84, 0.84, 0.86),
+        lathe(body_prof, radial_segs=36, cap_bottom=True, cap_top=True, axis="y", name=f"{name}_body", material="item_steel_dark"),
+        (0.76, 0.78, 0.82),
+        (1.00, 1.00, 1.00),
+    )
+    belly_band = gradient_y_tint(
+        cylinder(0.134, 0.145, 0.088, radial_segs=36, bevel=0.004, axis="y", name=f"{name}_team_band", material=body_mat)
+        .translate(0.0, 0.160, 0.0),
+        (0.86, 0.86, 0.88),
         (1.00, 1.00, 1.00),
     )
 
-    # 3. Deeper team-colored beveled shoulder collar under the overhanging blast dome (reinforces team color from every angle!).
+    # 3. Painted team-colored beveled shoulder collar under the cast-iron blast dome (crisp side + overhead read!).
     shoulder_prof = [
         (0.148, 0.244),
         (0.156, 0.260),
@@ -127,13 +137,12 @@ def _build_team_bomb(name: str, body_mat: str, trim_mat: str = "item_steel_dark"
     ]
     shoulder_band = gradient_y_tint(
         lathe(shoulder_prof, radial_segs=36, cap_bottom=True, cap_top=True, axis="y", name=f"{name}_shoulder", material=body_mat),
-        (0.72, 0.72, 0.75),
-        (0.92, 0.92, 0.94),
+        (0.82, 0.82, 0.84),
+        (1.00, 1.00, 1.00),
     )
     mid_clamp = torus_arc(0.152, 0.0085, u_segs=36, v_segs=10, plane="xz", name=f"{name}_mid_clamp", material=trim_mat).translate(0.0, 0.246, 0.0)
 
-    # 4. Bold overhanging domed team-colored metallic blast cap (hero silhouette from 53-deg top-down camera!)
-    #    with crisp metal rim seal, 8 perimeter hex bolts & brass fuse bushing!
+    # 4. Heavy satin dark cast-iron domed blast cap with crisp top painted team finial collar ring around the fuse!
     cap_prof = [
         (0.156, 0.324),
         (0.184, 0.336),
@@ -146,37 +155,41 @@ def _build_team_bomb(name: str, body_mat: str, trim_mat: str = "item_steel_dark"
         (0.000, 0.408),
     ]
     team_cap = gradient_y_tint(
-        lathe(cap_prof, radial_segs=40, cap_bottom=True, cap_top=False, axis="y", name=f"{name}_collar", material=body_mat),
-        (0.82, 0.82, 0.84),
+        lathe(cap_prof, radial_segs=40, cap_bottom=True, cap_top=False, axis="y", name=f"{name}_collar", material="item_steel_dark"),
+        (0.76, 0.78, 0.82),
         (1.00, 1.00, 1.00),
     )
+    top_crown_stripe = torus_arc(0.128, 0.018, u_segs=32, v_segs=8, plane="xz", name=f"{name}_crown_stripe", material=body_mat).scale(1.0, 0.55, 1.0).translate(0.0, 0.416, 0.0)
     cap_seal = torus_arc(0.172, 0.009, u_segs=36, v_segs=10, plane="xz", name=f"{name}_cap_seal", material=trim_mat).translate(0.0, 0.328, 0.0)
 
-    parts: List[MeshPart] = [base_cap, foot_ring, canister, shoulder_band, mid_clamp, team_cap, cap_seal]
+    parts: List[MeshPart] = [base_cap, canister, belly_band, shoulder_band, team_cap, top_crown_stripe]
+    if not is_game:
+        parts.extend([foot_ring, mid_clamp, cap_seal])
 
-    # Machined armor hardware: 8 lower foot rivets, 4 vertical armored strap ribs & 8 top hex bolts around the blast cap!
-    for k in range(8):
-        ang = 2.0 * math.pi * k / 8.0 + math.pi / 8.0
-        ca, sa = math.cos(ang), math.sin(ang)
-        parts.append(
-            sphere(0.0085, u_segs=10, v_segs=8, name=f"{name}_foot_rivet_{k}", material=trim_mat)
-            .translate(0.124 * ca, 0.044, 0.124 * sa)
-        )
-        parts.append(
-            cylinder(0.011, 0.011, 0.014, radial_segs=6, bevel=0.002, axis="y", name=f"{name}_cap_bolt_{k}", material=trim_mat)
-            .rotate_xyz(ry=ang)
-            .translate(0.136 * ca, 0.422, 0.136 * sa)
-        )
-    for k in range(4):
-        ang = 2.0 * math.pi * k / 4.0 + math.pi / 4.0
-        ca, sa = math.cos(ang), math.sin(ang)
-        strap = (
-            rounded_box(0.018, 0.178, 0.012, bevel=0.003, segs=2, name=f"{name}_strap_{k}", material=trim_mat)
-            .rotate_xyz(rx=+0.184)
-            .rotate_xyz(ry=math.atan2(ca, sa))
-            .translate(0.135 * ca, 0.155, 0.135 * sa)
-        )
-        parts.append(strap)
+    # Machined armor hardware (showcase detail; skipped in item_game to keep planted bombs silky & lean <1,000 tris!).
+    if not is_game:
+        for k in range(8):
+            ang = 2.0 * math.pi * k / 8.0 + math.pi / 8.0
+            ca, sa = math.cos(ang), math.sin(ang)
+            parts.append(
+                sphere(0.0085, u_segs=10, v_segs=8, name=f"{name}_foot_rivet_{k}", material=trim_mat)
+                .translate(0.124 * ca, 0.044, 0.124 * sa)
+            )
+            parts.append(
+                cylinder(0.011, 0.011, 0.014, radial_segs=6, bevel=0.002, axis="y", name=f"{name}_cap_bolt_{k}", material=trim_mat)
+                .rotate_xyz(ry=ang)
+                .translate(0.136 * ca, 0.422, 0.136 * sa)
+            )
+        for k in range(4):
+            ang = 2.0 * math.pi * k / 4.0 + math.pi / 4.0
+            ca, sa = math.cos(ang), math.sin(ang)
+            strap = (
+                rounded_box(0.018, 0.178, 0.012, bevel=0.003, segs=2, name=f"{name}_strap_{k}", material=trim_mat)
+                .rotate_xyz(rx=+0.184)
+                .rotate_xyz(ry=math.atan2(ca, sa))
+                .translate(0.135 * ca, 0.155, 0.135 * sa)
+            )
+            parts.append(strap)
 
     # Stepped gunmetal + knurled brass hex fuse bushing seated cleanly in the recessed blast cap dish!
     grommet = cylinder(0.048, 0.042, 0.022, radial_segs=20, bevel=0.004, axis="y", name=f"{name}_grommet", material=trim_mat).translate(0.0, 0.420, 0.0)

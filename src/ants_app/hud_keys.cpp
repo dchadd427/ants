@@ -19,7 +19,7 @@ bool HUD::input_tick(ViewportCamera& camera, uint32_t map_w, uint32_t map_h, int
         step = minimap_scroll_step_px(mouse_x, mouse_y, camera.origin_screen_x(), camera.origin_screen_y(), zoom::map_screen(static_cast<int64_t>(map_w) * 32, camera.zoom),
                                       zoom::map_screen(static_cast<int64_t>(map_h) * 32, camera.zoom), layout_,
                                       minimap_rect_for_map(static_cast<int32_t>(map_w), static_cast<int32_t>(map_h)));
-    } else if (!is_input_captured() && !(modern_3d_hud_ && (hud_3d_.shields_point(mouse_x, mouse_y) || hud_3d_.allies_open()))) {
+    } else if (!is_input_captured() && !(modern_3d_hud_ && hud_3d_.shields_point(mouse_x, mouse_y))) {
         step = edge_step(camera, mouse_x, mouse_y, rate, static_cast<int32_t>(map_w), static_cast<int32_t>(map_h));
     }
     if (step.dx == 0 && step.dy == 0) return false;
@@ -71,11 +71,13 @@ bool HUD::handle_key_down(int32_t key, sim::SimulationEngine& sim, ViewportCamer
     if (show_match_start_modal_) return handle_countdown_key(key, mod, repeat);          // (protocol 21: the countdown card takes the keys of the chat)
 
     const bool ctrl = (mod & KMOD_CTRL) != 0 || (mod & KMOD_GUI) != 0;
+    const bool shift = (mod & KMOD_SHIFT) != 0;
     const auto& world = world_of(sim);
     if (view_only_ && ctrl && (key == 'a' || key == 'A' || key == 'h' || key == 'H' || key == 'n' || key == 'N' || key == 'p' || key == 'P' || key == 's' || key == 'S')) return true;     // (a replay picks nothing)
 
-    // The chat edit control is always active while chat is on: it takes 0x20 - 0x7E and Backspace unless Ctrl is held
-    if (chat_writable() && !ctrl) {
+    // In 2D Classic the chat edit control is always active while chat is on; in 3D Modern HUD it is toggled via Enter / Shift+Enter.
+    const bool chat_accepts_typing = chat_writable() && (!modern_3d_hud_ || hud_3d_.chat_input_open());
+    if (chat_accepts_typing && !ctrl) {
         if (key >= 32 && key <= 126) {
             if (chat_input_.size() < kChatInputMax) chat_input_.push_back(static_cast<char>(key));
             return true;
@@ -94,12 +96,14 @@ bool HUD::handle_key_down(int32_t key, sim::SimulationEngine& sim, ViewportCamer
         case SDLK_F9: case SDLK_F10: case SDLK_F11: case SDLK_F12:
             if (!repeat && chat_writable()) trigger_quick_chat(static_cast<size_t>(key - SDLK_F9));
             return true;
-        case SDLK_RETURN: case SDLK_KP_ENTER:                  // FUN_010103eb: the team when the player has an ally, else everybody
-            send_chat_message();
+        case SDLK_RETURN: case SDLK_KP_ENTER:                  // 2D: FUN_010103eb; 3D: LoL-style open/send/close toggle (Shift+Enter: All)
+            if (!repeat || !modern_3d_hud_) send_chat_message(shift);
             return true;
         case SDLK_ESCAPE: {                                    // FUN_01028c44(0): deselect everything, no quit dialog; with nothing to deselect, a first press asks for the settings menu
-            if (modern_3d_hud_ && hud_3d_.allies_open()) {
-                hud_3d_.close_allies();
+            if (modern_3d_hud_ && hud_3d_.chat_input_open()) {
+                chat_input_.clear();
+                hud_3d_.close_chat_input(clock_ms());
+                sync_hud_3d_layout();
                 return true;
             }
             const bool nothing_to_cancel = !has_selection() && !slot_latched_[0] && !slot_latched_[1];
@@ -180,6 +184,7 @@ bool HUD::handle_key_down(int32_t key, sim::SimulationEngine& sim, ViewportCamer
 void HUD::handle_text_input(const std::string& text) {
     if (text.empty()) return;
     if (show_quit_dialog_ || show_quick_help_ || (show_match_start_modal_ && !match_countdown_) || !chat_writable()) return;     // a dialog or the chat cover takes the keys (the countdown card does not: protocol 21)
+    if (modern_3d_hud_ && !hud_3d_.chat_input_open()) return;                                                                     // 3D mode: only type into chat after Enter / Shift+Enter opens it
     for (char c : text) {
         if (c >= 32 && c <= 126) {
             if (chat_input_.size() < kChatInputMax) {

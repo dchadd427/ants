@@ -225,8 +225,14 @@ def build_greenhill() -> SceneBuilder:
         sc.add("anthill", twig)
 
     # 3. Curling green vine tendrils & meadow grass blades hugging the twig weave (keeping crater, thief cap & south edge clean!)
-    for k in range(26):
-        ang = 0.22 + (k / 25.0) * 2.74
+    try:
+        from ..mesh_core import get_lod
+    except ImportError:
+        from mesh_core import get_lod  # type: ignore
+    is_game = get_lod() == "item_game"
+    n_vines = 10 if is_game else 26
+    for k in range(n_vines):
+        ang = 0.22 + (k / float(max(1, n_vines - 1))) * 2.74
         rad = 0.18 + 0.105 * ((k * 7) % 6) / 5.0
         bx, bz = mx + rad * math.cos(ang), mz + rad * math.sin(ang)
         if math.hypot(bx - HILL_CAP_X, bz - HILL_CAP_Z) < HILL_CAP_RAD * 1.25:
@@ -241,12 +247,12 @@ def build_greenhill() -> SceneBuilder:
                 base_xz=(bx, bz),
                 base_y=by,
                 height=0.088 + 0.062 * (k % 4) / 3.0,
-                width=0.030 + 0.007 * (k % 2),
+                width=(0.044 if is_game else 0.030) + 0.007 * (k % 2),
                 yaw=ang + 0.45 * math.sin(k * 2.1),
                 lean=0.058 + 0.025 * (k % 3),
                 droop=0.068 + 0.025 * (k % 2),
                 twist=0.52 * math.cos(k),
-                segs=7,
+                segs=2 if is_game else 7,
             ),
         )
     # Iconic lone forked bright-green grass sprig sprouting in back-right soil `(bx+3, by+0)` (`248:GREENHILL`)!

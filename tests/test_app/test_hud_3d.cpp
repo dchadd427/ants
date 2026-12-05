@@ -161,12 +161,11 @@ int main(int argc, char* argv[]) {
     }
 
     // 1. Full-bleed layout geometry across all aspect ratios & zero overlaps
-    TEST_CASE("Full-bleed 3D layout spans 100% canvas with non-overlapping floating panels and fair zoom limits") {
+    TEST_CASE("Full-bleed 3D layout places ultra-compact LoL-style top-right widget leaving top-left/top-center 100% open") {
         using namespace ants::app;
         const std::array<std::pair<int32_t, int32_t>, 4> sizes = {{
             {640, 480}, {960, 540}, {1260, 540}, {1920, 540}
         }};
-        const std::array<uint8_t, 4> rows = {{1, 2, 3, 255}};
         for (const auto& [w, h] : sizes) {
             const ScreenLayout full = ScreenLayout::full_bleed_size(w, h);
             ASSERT_TRUE(full.full_bleed);
@@ -183,41 +182,56 @@ int main(int argc, char* argv[]) {
             ASSERT_EQ(dlg_cx, w / 2);
             ASSERT_EQ(dlg_cy, h / 2);
 
-            const hud_3d::Layout l = hud_3d::Layout::compute(full, 60, 60, true, true, true, true, rows, 3, 0, 2);
-            // All panels clear 12px edge-scroll band and bottom-right 13px FPS/version strip
-            ASSERT_GE(l.scoreboard.x, 12);
-            ASSERT_GE(l.scoreboard.y, 12);
-            ASSERT_LE(l.system_bar.right(), w - 12);
-            ASSERT_GE(l.system_bar.y, 12);
+            const hud_3d::Layout l = hud_3d::Layout::compute(full, 60, 60, true, true, true, true);
+            // Unified ultra-compact top-right widget: y=6, h=24, right-aligned at W - 6 (clears 5px edge-scroll strip!)
+            ASSERT_EQ(l.top_bar.y, 6);
+            ASSERT_EQ(l.top_bar.h, 24);
+            ASSERT_EQ(l.top_bar.right(), w - 6);
+            ASSERT_GT(l.top_bar.x, w / 2);  // Entire top-left & top-center stay 100% open!
+            ASSERT_TRUE(l.btn_options.w >= 20 && l.btn_options.h >= 20);
+            ASSERT_TRUE(l.timer_rect.w >= 34 && l.timer_rect.h >= 18);
+            ASSERT_FALSE(rects_overlap(l.team_pills[3], l.timer_rect));
+            ASSERT_FALSE(rects_overlap(l.timer_rect, l.btn_options));
+
             ASSERT_LE(l.minimap_frame.right(), w - 12);
             ASSERT_LE(l.minimap_frame.bottom(), h - 16);
             ASSERT_LE(l.chat_panel.bottom(), h - 16);
             ASSERT_LE(l.selection_card.bottom(), h - 16);
             ASSERT_LE(l.btn_hatch.bottom(), h - 16);
 
-            // Zero overlaps between top panels and bottom panels
-            ASSERT_FALSE(rects_overlap(l.scoreboard, l.system_bar));
+            // Zero overlaps between bottom panels and top-right widget
             ASSERT_FALSE(rects_overlap(l.chat_panel, l.selection_card));
             ASSERT_FALSE(rects_overlap(l.selection_card, l.btn_hatch));
             ASSERT_FALSE(rects_overlap(l.btn_hatch, l.minimap_frame));
             ASSERT_FALSE(rects_overlap(l.chat_panel, l.minimap_frame));
-            ASSERT_FALSE(rects_overlap(l.system_bar, l.allies_popover));
+            ASSERT_FALSE(rects_overlap(l.top_bar, l.minimap_frame));
         }
 
         // Non-square map aspect fitting inside minimap well
-        const LayoutRect well{0, 0, 144, 110};
+        const LayoutRect well{0, 0, 136, 104};
         const LayoutRect wide_mini = hud_3d::Layout::fit_radar_rect(well, 120, 40);
-        ASSERT_EQ(wide_mini.w, 144);
-        ASSERT_LT(wide_mini.h, 110);
+        ASSERT_EQ(wide_mini.w, 136);
+        ASSERT_LT(wide_mini.h, 104);
         const LayoutRect tall_mini = hud_3d::Layout::fit_radar_rect(well, 40, 120);
-        ASSERT_EQ(tall_mini.h, 110);
-        ASSERT_LT(tall_mini.w, 144);
+        ASSERT_EQ(tall_mini.h, 104);
+        ASSERT_LT(tall_mini.w, 136);
 
-        // Camera3D and zoom::floor_zoom respect max_world_extent fairness on full-bleed view
+        // Camera3D and zoom::floor_zoom: 2D max-axis fairness vs 3D whole-map zoom-out (min * 0.85)
         const ScreenLayout fb = ScreenLayout::full_bleed_size(960, 540);
         const zoom::Fit fit_cap = render3d::SmoothZoom::make_fit(fb.view(), 512, 512, 4096);
         const float min_z = zoom::floor_zoom(fit_cap);
         ASSERT_LE(static_cast<double>(fb.view().w) / static_cast<double>(min_z), 4096.0 + 1.0);
+
+        zoom::Fit fit_2d{960, 540, 60 * 32, 60 * 32, 0, false};
+        zoom::Fit fit_3d{960, 540, 60 * 32, 60 * 32, 0, true};
+        const float floor_2d = zoom::floor_zoom(fit_2d);
+        const float floor_3d = zoom::floor_zoom(fit_3d);
+        ASSERT_NEAR(floor_2d, 0.50f, 0.01f);
+        ASSERT_NEAR(floor_3d, (540.0f / 1920.0f) * 0.85f, 0.005f);
+        ASSERT_LT(floor_3d, floor_2d);
+        ASSERT_GT(zoom::visible(960, floor_3d), 60 * 32);
+        ASSERT_GT(zoom::visible(540, floor_3d), 60 * 32);
+
         ViewportCamera cam;
         cam.set_view(fb.view());
         const render3d::Camera3D c3d = render3d::Camera3D::from_viewport_camera(cam);
@@ -293,17 +307,23 @@ int main(int argc, char* argv[]) {
 
         RecordingRenderer rec;
         hud.render(rec, archive, world, cam);
-        // Nothing selected -> selection card MUST be hidden and bottom-center passes through to battlefield
+        // Nothing selected -> selection card MUST be hidden and bottom-center + top-left pass through to battlefield
         ASSERT_FALSE(hud.hud_3d().selection_visible());
         ASSERT_FALSE(hud.hud_3d().hatch_visible());
         ASSERT_TRUE(hud.over_map(480, 500));
-        ASSERT_EQ(rec.sprite_draws, 0);  // ZERO 1998 shell sprites drawn!
-        ASSERT_EQ(rec.rgba_images, 1);   // Live radar drawn inside bottom-right frame
-        ASSERT_TRUE(rec.has_text("TREASURE"));
-        ASSERT_TRUE(rec.has_text("Allies"));
-        ASSERT_TRUE(rec.has_text("Help"));
-        ASSERT_TRUE(rec.has_text("Options"));
-        ASSERT_TRUE(rec.has_text("Quit"));
+        ASSERT_TRUE(hud.over_map(20, 14));   // Top-left is 100% open & unobstructed!
+        ASSERT_TRUE(hud.over_map(480, 14));  // Top-center is 100% open & unobstructed!
+        ASSERT_EQ(rec.sprite_draws, 0);      // ZERO 1998 shell sprites drawn!
+        ASSERT_EQ(rec.rgba_images, 1);       // Live radar drawn inside bottom-right frame
+        // ZERO map name, Allies, Help, Options text, or Quit buttons on the 3D HUD!
+        ASSERT_FALSE(rec.has_text("TREASURE"));
+        ASSERT_FALSE(rec.has_text("Allies"));
+        ASSERT_FALSE(rec.has_text("Help"));
+        ASSERT_FALSE(rec.has_text("Options"));
+        ASSERT_FALSE(rec.has_text("Quit"));
+        ASSERT_EQ(hud.help_button().w, 0);
+        ASSERT_EQ(hud.quit_button().w, 0);
+        ASSERT_GT(hud.options_button().w, 16);  // Procedural Gear button wired to Escape / Game Menu!
         ASSERT_FALSE(rec.has_text("Move"));
         ASSERT_FALSE(rec.has_text("Stop"));
         ASSERT_FALSE(rec.has_text("Plant Bomb"));
@@ -332,11 +352,10 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(rec.has_text("Attack"));
         ASSERT_FALSE(rec.has_text("Hatch"));
 
-        // Strict input shielding on EVERY visible floating panel (selection preserved, zero click markers, zero drag start)
+        // Strict input shielding on EVERY visible floating widget (selection preserved, zero click markers, zero drag start)
         const auto& l = hud.hud_3d().layout();
-        const std::array<std::pair<int32_t, int32_t>, 5> shield_pts = {{
-            {l.scoreboard.x + 20, l.scoreboard.y + 10},
-            {l.system_bar.x + 2, l.system_bar.y + 2},
+        const std::array<std::pair<int32_t, int32_t>, 4> shield_pts = {{
+            {l.top_bar.x + 20, l.top_bar.y + 10},
             {l.chat_panel.x + 12, l.chat_panel.y + 12},
             {l.selection_card.x + 20, l.selection_card.y + 20},
             {l.minimap_frame.x + 2, l.minimap_frame.y + 2},
@@ -378,9 +397,10 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(hud.hud_3d().hatch_visible());
     } TEST_END();
 
-    // 4. All interactive button actions: Help, Options, Quit, Allies, Hatch, [All]/[Team], Minimap pan
-    TEST_CASE("Allies, Help, Options, Quit, Hatch, [All]/[Team], and bottom-right minimap pan all work") {
+    // 4. Procedural Gear icon button, LoL Enter/Shift+Enter/Esc chat toggle, Quick Help (0 CHD sprites), Hatch, Minimap pan
+    TEST_CASE("Gear icon opens Escape menu, LoL Enter/Shift+Enter/Esc chat toggle works, Hatch & minimap pan work") {
         using namespace ants::app;
+        g_fake_clock_ms = 1000u;
         ants::sim::SimulationEngine sim;
         sim.init(treasure, 99u);
         for (int t = 0; t < 5; ++t) sim.tick();
@@ -404,58 +424,95 @@ int main(int argc, char* argv[]) {
         hud.update(sim.get_world_state(), 1);
         const auto l = hud.hud_3d().layout();
 
-        // Help button -> opens Quick Help
-        click_at(hud, l.btn_help.x + 10, l.btn_help.y + 8, SDL_BUTTON_LEFT, sim, cam);
-        ASSERT_TRUE(hud.is_quick_help_open());
-        hud.close_quick_help();
-
-        // Options button -> triggers on_menu_request
-        click_at(hud, l.btn_options.x + 10, l.btn_options.y + 8, SDL_BUTTON_LEFT, sim, cam);
+        // Procedural Gear button in top-right widget -> triggers Escape / Game Menu callback
+        click_at(hud, l.btn_options.x + l.btn_options.w / 2, l.btn_options.y + l.btn_options.h / 2, SDL_BUTTON_LEFT, sim, cam);
         ASSERT_EQ(options_clicks, 1);
 
-        // Quit button -> opens Quit dialog
-        click_at(hud, l.btn_quit.x + 10, l.btn_quit.y + 8, SDL_BUTTON_LEFT, sim, cam);
-        ASSERT_TRUE(hud.is_quit_dialog_open());
-        hud.close_quit_dialog();
+        // Quick Help (opened via Escape Menu Help button or F1) renders 100% procedurally with ZERO 1998 CHD sprites!
+        hud.handle_key_down(SDLK_F1, sim, cam);
+        ASSERT_TRUE(hud.is_quick_help_open());
+        RecordingRenderer help_rec;
+        hud.render(help_rec, archive, sim.get_world_state(), cam);
+        ASSERT_EQ(help_rec.sprite_draws, 0);
+        ASSERT_TRUE(help_rec.has_text("ANTS! QUICK HELP"));
+        ASSERT_TRUE(help_rec.has_text("Shift + Enter"));
+        hud.close_quick_help();
 
-        // Allies button -> opens popover, Esc closes it, clicking row 0 invites team 1 (opens Waiting modal!)
-        click_at(hud, l.btn_allies.x + 10, l.btn_allies.y + 8, SDL_BUTTON_LEFT, sim, cam);
-        ASSERT_TRUE(hud.hud_3d().allies_open());
-        hud.handle_key_down(SDLK_ESCAPE, sim, cam);
-        ASSERT_FALSE(hud.hud_3d().allies_open());
-
-        click_at(hud, l.btn_allies.x + 10, l.btn_allies.y + 8, SDL_BUTTON_LEFT, sim, cam);
-        ASSERT_TRUE(hud.hud_3d().allies_open());
-        hud.update(sim.get_world_state(), 1);
-        const LayoutRect row0_btn = hud.hud_3d().layout().ally_row_buttons[0];
-        ASSERT_GT(row0_btn.w, 0);
-        click_at(hud, row0_btn.x + 10, row0_btn.y + 8, SDL_BUTTON_LEFT, sim, cam);
-        ASSERT_FALSE(hud.hud_3d().allies_open());
-        sim.tick();
-        hud.update(sim.get_world_state(), 1);
-        ASSERT_EQ(hud.alliance_dialog(), HUD::AllianceDialog::Waiting);
-        // Withdraw via W key so dialog closes cleanly
-        hud.handle_key_down('w', sim, cam);
-        sim.tick();
-        hud.update(sim.get_world_state(), 1);
-        ASSERT_EQ(hud.alliance_dialog(), HUD::AllianceDialog::None);
-
-        // Chat [All] button & always-ready Enter input
-        hud.handle_text_input("Attack north!");
-        ASSERT_EQ(hud.get_chat_input(), std::string("Attack north!"));
-        click_at(hud, l.btn_chat_all.x + 10, l.btn_chat_all.y + 8, SDL_BUTTON_LEFT, sim, cam);
-        ASSERT_EQ(sent_chat.size(), 1u);
-        ASSERT_EQ(sent_chat[0].first, std::string("Attack north!"));
-        ASSERT_FALSE(sent_chat[0].second);
+        // LoL-Style Chat Input Toggle: starts CLOSED; typing while closed is ignored!
+        ASSERT_FALSE(hud.hud_3d().chat_input_open());
+        ASSERT_FALSE(hud.chat_takes_text());
+        hud.handle_text_input("ignored");
         ASSERT_TRUE(hud.get_chat_input().empty());
 
-        // [Team] button when allied
+        // Enter opens chat (defaults to Team when allied); Enter again on EMPTY input CLOSES it immediately!
         hud.set_on_team(true);
+        hud.handle_key_down(SDLK_RETURN, sim, cam, 0, false);
+        ASSERT_TRUE(hud.hud_3d().chat_input_open());
+        ASSERT_TRUE(hud.hud_3d().chat_target_team(true));
+        ASSERT_TRUE(hud.chat_takes_text());
+        hud.handle_key_down(SDLK_RETURN, sim, cam, 0, false);
+        ASSERT_FALSE(hud.hud_3d().chat_input_open());
+        ASSERT_TRUE(sent_chat.empty());
+
+        // Enter opens Team chat -> type -> Enter sends to TEAM and CLOSES chat input cleanly!
+        hud.handle_key_down(SDLK_RETURN, sim, cam, 0, false);
+        ASSERT_TRUE(hud.hud_3d().chat_input_open());
         hud.handle_text_input("Meet at bridge");
-        click_at(hud, l.btn_chat_team.x + 10, l.btn_chat_team.y + 8, SDL_BUTTON_LEFT, sim, cam);
+        ASSERT_EQ(hud.get_chat_input(), std::string("Meet at bridge"));
+        hud.handle_key_down(SDLK_RETURN, sim, cam, 0, false);
+        ASSERT_FALSE(hud.hud_3d().chat_input_open());
+        ASSERT_TRUE(hud.get_chat_input().empty());
+        ASSERT_EQ(sent_chat.size(), 1u);
+        ASSERT_EQ(sent_chat[0].first, std::string("Meet at bridge"));
+        ASSERT_TRUE(sent_chat[0].second);
+
+        // Shift + Enter while CLOSED opens chat explicitly switched to ALL channel even when allied!
+        hud.handle_key_down(SDLK_RETURN, sim, cam, KMOD_LSHIFT, false);
+        ASSERT_TRUE(hud.hud_3d().chat_input_open());
+        ASSERT_FALSE(hud.hud_3d().chat_target_team(true));
+        hud.handle_text_input("GLHF everyone!");
+        hud.handle_key_down(SDLK_RETURN, sim, cam, 0, false);
+        ASSERT_FALSE(hud.hud_3d().chat_input_open());
         ASSERT_EQ(sent_chat.size(), 2u);
-        ASSERT_EQ(sent_chat[1].first, std::string("Meet at bridge"));
-        ASSERT_TRUE(sent_chat[1].second);
+        ASSERT_EQ(sent_chat[1].first, std::string("GLHF everyone!"));
+        ASSERT_FALSE(sent_chat[1].second);
+
+        // Shift + Enter on non-empty input opened in Team channel sends to ALL and closes cleanly!
+        hud.handle_key_down(SDLK_RETURN, sim, cam, 0, false);
+        ASSERT_TRUE(hud.hud_3d().chat_target_team(true));
+        hud.handle_text_input("GG!");
+        hud.handle_key_down(SDLK_RETURN, sim, cam, KMOD_RSHIFT, false);
+        ASSERT_FALSE(hud.hud_3d().chat_input_open());
+        ASSERT_EQ(sent_chat.size(), 3u);
+        ASSERT_EQ(sent_chat[2].first, std::string("GG!"));
+        ASSERT_FALSE(sent_chat[2].second);
+
+        // Shift + Enter on EMPTY open input closes chat cleanly; Escape clears draft & closes without opening Escape Menu!
+        hud.handle_key_down(SDLK_RETURN, sim, cam, KMOD_LSHIFT, false);
+        ASSERT_TRUE(hud.hud_3d().chat_input_open());
+        hud.handle_key_down(SDLK_RETURN, sim, cam, KMOD_LSHIFT, false);
+        ASSERT_FALSE(hud.hud_3d().chat_input_open());
+
+        hud.handle_key_down(SDLK_RETURN, sim, cam, 0, false);
+        hud.handle_text_input("cancel me");
+        const int menu_before_esc = options_clicks;
+        hud.handle_key_down(SDLK_ESCAPE, sim, cam, 0, false);
+        ASSERT_FALSE(hud.hud_3d().chat_input_open());
+        ASSERT_TRUE(hud.get_chat_input().empty());
+        ASSERT_EQ(options_clicks, menu_before_esc);
+
+        // Solo game (not allied): Enter opens All chat cleanly
+        hud.set_on_team(false);
+        hud.handle_key_down(SDLK_RETURN, sim, cam, 0, false);
+        ASSERT_TRUE(hud.hud_3d().chat_input_open());
+        ASSERT_FALSE(hud.hud_3d().chat_target_team(false));
+        hud.handle_text_input("Attack north!");
+        const auto l_open = hud.hud_3d().layout();
+        click_at(hud, l_open.btn_chat_all.x + 10, l_open.btn_chat_all.y + 8, SDL_BUTTON_LEFT, sim, cam);
+        ASSERT_FALSE(hud.hud_3d().chat_input_open());
+        ASSERT_EQ(sent_chat.size(), 4u);
+        ASSERT_EQ(sent_chat[3].first, std::string("Attack north!"));
+        ASSERT_FALSE(sent_chat[3].second);
 
         // Own Anthill Hatch button -> dispatches CommandType::Hatch and consumes an egg (needs >= 200 pts)
         sim.set_player_score(0, 300);
@@ -487,8 +544,8 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(hud.handle_mouse_up(radar.x + 6, radar.y + 6, SDL_BUTTON_LEFT, sim, cam));
     } TEST_END();
 
-        // 5. Auto-hiding 3D chat box after 8s inactivity + 600ms fade + pass-through battlefield clicks + wake triggers
-    TEST_CASE("3D chat auto-hides after 8.6s inactivity, passes through clicks, and wakes on message/typing/Enter/hover") {
+    // 5. Auto-hiding 3D chat feed after 8s inactivity + 600ms fade + pass-through clicks + chip & Enter open/close
+    TEST_CASE("3D chat feed auto-hides after 8.6s inactivity, passes through clicks, and opens/closes cleanly via Enter or chip") {
         using namespace ants::app;
         g_fake_clock_ms = 1000u;
 
@@ -513,11 +570,13 @@ int main(int argc, char* argv[]) {
             if (a.player_id == 0) { hud.select_ant(a.id); break; }
         }
 
+        // Initially recent "Game started!" feed is visible, input bar stays CLOSED until Enter is pressed
         RecordingRenderer rec;
         hud.render(rec, archive, world, cam);
         const auto l = hud.hud_3d().layout();
         ASSERT_FALSE(hud.hud_3d().chat_auto_hidden());
-        ASSERT_TRUE(hud.hud_3d().chat_alpha() > 0.99f && rec.has_text("All") && !rec.has_text("Chat [Enter]"));
+        ASSERT_FALSE(hud.hud_3d().chat_input_open());
+        ASSERT_TRUE(hud.hud_3d().chat_alpha() > 0.99f && !rec.has_text("All") && !rec.has_text("Chat [Enter]"));
 
         const int32_t pass_x = l.chat_panel.right() - 20, pass_y = l.chat_panel.y + 12;
         const int32_t chip_x = l.chat_chip.x + l.chat_chip.w / 2, chip_y = l.chat_chip.y + l.chat_chip.h / 2;
@@ -539,9 +598,9 @@ int main(int argc, char* argv[]) {
         rec.clear();
         hud.render(rec, archive, world, cam);
         ASSERT_TRUE(hud.hud_3d().chat_auto_hidden() && hud.hud_3d().chat_alpha() <= 0.001f);
-        ASSERT_TRUE(rec.has_text("Chat [Enter]") && !rec.has_text("All") && !rec.has_text("Team") && !rec.has_text("Enter to chat..."));
+        ASSERT_TRUE(rec.has_text("Chat [Enter]") && !rec.has_text("All") && !rec.has_text("Team"));
 
-        // Hidden chat box area passes clicks straight through to playfield; compact corner chip stays clickable
+        // Hidden chat box area passes clicks straight through to playfield; clicking compact corner chip opens chat input!
         int32_t click_x = pass_x;
         for (int32_t x = l.chat_chip.right() + 12; x < l.chat_panel.right() - 8; x += 8) {
             if (hud.evaluate_cursor(x, pass_y, world, sim.grid(), cam) == CursorType::Move) { click_x = x; break; }
@@ -552,45 +611,33 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(click_markers, 1);
         click_at(hud, chip_x, chip_y, SDL_BUTTON_LEFT, sim, cam);
         ASSERT_EQ(click_markers, 1);
-        ASSERT_TRUE(!hud.hud_3d().chat_auto_hidden() && hud.hud_3d().chat_alpha() > 0.99f);
+        ASSERT_TRUE(hud.hud_3d().chat_input_open() && !hud.hud_3d().chat_auto_hidden() && hud.hud_3d().chat_alpha() > 0.99f);
 
-        // Move away -> auto-hide -> wake on new chat message
-        hud.handle_mouse_motion(500, 260, sim, cam);
-        g_fake_clock_ms = 19000u;
-        hud.update(world, 1);
+        // Pressing Enter on empty input collapses immediately back to corner chip (never stuck open!)
+        hud.handle_key_down(SDLK_RETURN, sim, cam, 0, false);
+        ASSERT_FALSE(hud.hud_3d().chat_input_open());
         ASSERT_TRUE(hud.hud_3d().chat_auto_hidden());
+
+        // Incoming chat message wakes translucent feed without opening input bar
         hud.add_chat_entry("Red", "Watch the bridge!", false, 2);
         hud.update(world, 1);
         ASSERT_FALSE(hud.hud_3d().chat_auto_hidden());
+        ASSERT_FALSE(hud.hud_3d().chat_input_open());
 
-        // Auto-hide -> wake on typing & stay awake while typing -> send clears input
+        // Auto-hide again -> Enter opens input -> typing stays open -> Enter sends & closes input bar
         g_fake_clock_ms = 28500u;
         hud.update(world, 1);
         ASSERT_TRUE(hud.hud_3d().chat_auto_hidden());
+        hud.handle_key_down(SDLK_RETURN, sim, cam, 0, false);
+        ASSERT_TRUE(hud.hud_3d().chat_input_open());
         hud.handle_text_input("omw");
-        hud.update(world, 1);
-        ASSERT_FALSE(hud.hud_3d().chat_auto_hidden());
         g_fake_clock_ms = 44000u;
         hud.update(world, 1);
         ASSERT_FALSE(hud.hud_3d().chat_auto_hidden());
-        hud.handle_key_down(SDLK_RETURN, sim, cam);
+        ASSERT_TRUE(hud.hud_3d().chat_input_open());
+        hud.handle_key_down(SDLK_RETURN, sim, cam, 0, false);
         ASSERT_TRUE(hud.get_chat_input().empty());
-
-        // Auto-hide -> wake on Enter (empty input), then auto-hide -> wake on chip hover & stay awake while hovered
-        g_fake_clock_ms = 53500u;
-        hud.update(world, 1);
-        ASSERT_TRUE(hud.hud_3d().chat_auto_hidden());
-        hud.handle_key_down(SDLK_RETURN, sim, cam);
-        ASSERT_FALSE(hud.hud_3d().chat_auto_hidden());
-
-        g_fake_clock_ms = 63000u;
-        hud.update(world, 1);
-        ASSERT_TRUE(hud.hud_3d().chat_auto_hidden());
-        hud.handle_mouse_motion(chip_x, chip_y, sim, cam);
-        ASSERT_FALSE(hud.hud_3d().chat_auto_hidden());
-        g_fake_clock_ms = 78000u;
-        hud.update(world, 1);
-        ASSERT_FALSE(hud.hud_3d().chat_auto_hidden());
+        ASSERT_FALSE(hud.hud_3d().chat_input_open());
         g_fake_clock_ms = 1000u;
     } TEST_END();
 

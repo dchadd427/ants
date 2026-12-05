@@ -733,6 +733,49 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
         prepared.push_back(std::move(pc));
     }
 
+    if (prepared.empty()) {
+        // Static rest-pose asset: pre-bake base_world[node_idx] directly into vertex positions and
+        // cofactor-transformed normals so GPU shaders skip all pose texelFetch + 3x3 cofactor math!
+        for (RigidVertex& rv : out.vertices) {
+            const uint32_t ni = std::min<uint32_t>(rv.node_idx, node_count - 1u);
+            const Mat4& wm = base_world[ni];
+            const float px = rv.px, py = rv.py, pz = rv.pz;
+            rv.px = wm.m[0] * px + wm.m[4] * py + wm.m[8] * pz + wm.m[12];
+            rv.py = wm.m[1] * px + wm.m[5] * py + wm.m[9] * pz + wm.m[13];
+            rv.pz = wm.m[2] * px + wm.m[6] * py + wm.m[10] * pz + wm.m[14];
+
+            const float c0x = wm.m[0], c0y = wm.m[1], c0z = wm.m[2];
+            const float c1x = wm.m[4], c1y = wm.m[5], c1z = wm.m[6];
+            const float c2x = wm.m[8], c2y = wm.m[9], c2z = wm.m[10];
+            const float n0x = c1y * c2z - c1z * c2y;
+            const float n0y = c1z * c2x - c1x * c2z;
+            const float n0z = c1x * c2y - c1y * c2x;
+            const float n1x = c2y * c0z - c2z * c0y;
+            const float n1y = c2z * c0x - c2x * c0z;
+            const float n1z = c2x * c0y - c2y * c0x;
+            const float n2x = c0y * c1z - c0z * c1y;
+            const float n2y = c0z * c1x - c0x * c1z;
+            const float n2z = c0x * c1y - c0y * c1x;
+            const float det = c0x * n0x + c0y * n0y + c0z * n0z;
+            if (std::fabs(det) > 1e-10f) {
+                const float sgn = (det < 0.0f) ? -1.0f : 1.0f;
+                const float nx = (n0x * rv.nx + n1x * rv.ny + n2x * rv.nz) * sgn;
+                const float ny = (n0y * rv.nx + n1y * rv.ny + n2y * rv.nz) * sgn;
+                const float nz = (n0z * rv.nx + n1z * rv.ny + n2z * rv.nz) * sgn;
+                const float len = std::sqrt(nx * nx + ny * ny + nz * nz);
+                if (len > 1e-6f) {
+                    rv.nx = nx / len;
+                    rv.ny = ny / len;
+                    rv.nz = nz / len;
+                }
+            }
+            rv.node_idx = 0u;
+        }
+        out.pose_rows = 0u;
+        out.pose_rgba32f.clear();
+        return true;
+    }
+
     out.pose_rows = total_rows;
     out.pose_rgba32f.resize(static_cast<size_t>(node_count) * 3u * static_cast<size_t>(total_rows) * 4u, 0.0f);
     write_pose_row(out.pose_rgba32f, 0u, node_count, base_world);

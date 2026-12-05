@@ -23,6 +23,7 @@ if np is not None:
             SceneBuilder,
             curved_tube,
             ellipsoid,
+            get_lod,
             lathe,
             recompute_smooth_normals,
             rounded_box,
@@ -54,6 +55,7 @@ if np is not None:
             SceneBuilder,
             curved_tube,
             ellipsoid,
+            get_lod,
             lathe,
             recompute_smooth_normals,
             rounded_box,
@@ -74,7 +76,7 @@ def _const_tint(rgb: Tuple[float, float, float]):
 
 def _shattered_yellow_bowl(name: str, *, overturned: bool = False) -> MeshPart:
     """Thick glazed golden-yellow ceramic bowl with jagged broken wall & white unglazed porcelain fracture edges (`1330..1333`)."""
-    n_u = 64
+    n_u = 28 if get_lod() == "item_game" else 64
     r_top = 0.31
     r_bot = 0.165
     h_bowl = 0.22
@@ -234,7 +236,7 @@ def _cereal_spoon(name: str) -> List[MeshPart]:
 
 def _milk_puddle(name: str, scale: float, cz: float) -> MeshPart:
     """Glossy creamy-white spilled milk pool flowing cleanly out of the shattered bowl mouth (`1331..1332`)."""
-    n_r, n_a = 16, 64
+    n_r, n_a = (4, 24) if get_lod() == "item_game" else (16, 64)
     verts, uvs, tris = [], [], []
     lobes = (
         (-0.35, 0.65, 0.20),
@@ -292,9 +294,11 @@ def _mini_frootloops(name: str, count: int) -> List[MeshPart]:
         (-0.08, 0.042, +0.28), (+0.30, 0.042, +0.06),
     )
     loops: List[MeshPart] = []
-    for k, (lx, ly, lz) in enumerate(coords[:count]):
+    is_game = get_lod() == "item_game"
+    use_count = min(count, 16) if is_game else count
+    for k, (lx, ly, lz) in enumerate(coords[:use_count]):
         col = palette[k % len(palette)]
-        ring = torus_arc(0.032, 0.014, u_segs=18, v_segs=10, plane="xz", name=f"{name}_fl_{k}", material="item_cereal_matte")
+        ring = torus_arc(0.032, 0.014, u_segs=10 if is_game else 18, v_segs=6 if is_game else 10, plane="xz", name=f"{name}_fl_{k}", material="item_cereal_matte")
         ring = tint_part(ring, _const_tint(col)).rotate_xyz(rx=(k * 13 % 20) - 10, rz=(k * 19 % 20) - 10, degrees=True).translate(lx, ly, lz)
         loops.append(ring)
     return loops

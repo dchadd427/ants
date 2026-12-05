@@ -257,19 +257,19 @@ def _build_torso(scene: SceneBuilder) -> np.ndarray:
             plate = superellipsoid(rx, 0.038, rz, e1=0.76, e2=0.82, u_segs=18, v_segs=10, name=f"ab_plate_{i}", material="chitin_team").rotate_xyz(rx=0.14).translate(0.0, y, z)
             abs_parts.append(plate)
             if lod == "showcase":
-                seam = torus_arc(rx * 0.94, 0.0065, u_segs=18, v_segs=6, plane="xz", name=f"ab_seam_{i}", material="chitin_dark").scale(1.0, 1.0, rz / rx).rotate_xyz(rx=0.14).translate(0.0, y - 0.020, z)
+                seam = torus_arc(rx * 0.94, 0.0065, u_segs=18, v_segs=6, plane="xz", name=f"ab_seam_{i}", material="gear_dark").scale(1.0, 1.0, rz / rx).rotate_xyz(rx=0.14).translate(0.0, y - 0.020, z)
                 scene.add("body", seam)
         scene.add("body", abs_parts)
 
-    pelvis = superellipsoid(0.165, 0.096, 0.142, e1=0.86, e2=0.88, u_segs=18, v_segs=12, name="pelvis_core", material="chitin_dark").translate(0.0, 0.300, -0.055)
+    pelvis = superellipsoid(0.165, 0.096, 0.142, e1=0.86, e2=0.88, u_segs=18, v_segs=12, name="pelvis_core", material="gear_dark").translate(0.0, 0.300, -0.055)
     # Thick muscular dark neck angling forward out of the broad armored shoulders (linebacker stance).
-    neck = superellipsoid(0.142, 0.118, 0.156, e1=0.70, e2=0.82, u_segs=18, v_segs=12, name="neck_collar", material="chitin_dark").rotate_xyz(rx=0.40).translate(0.0, 0.794, 0.104)
+    neck = superellipsoid(0.142, 0.118, 0.156, e1=0.70, e2=0.82, u_segs=18, v_segs=12, name="neck_collar", material="gear_dark").rotate_xyz(rx=0.40).translate(0.0, 0.794, 0.104)
     scene.add("body", [pelvis, neck])
     if lod == "showcase":
-        neck_ring = torus_arc(0.140, 0.013, u_segs=20, v_segs=8, plane="xz", name="neck_band", material="chitin_dark").scale(1.02, 1.0, 0.94).rotate_xyz(rx=0.40).translate(0.0, 0.816, 0.122)
+        neck_ring = torus_arc(0.140, 0.013, u_segs=20, v_segs=8, plane="xz", name="neck_band", material="gear_dark").scale(1.02, 1.0, 0.94).rotate_xyz(rx=0.40).translate(0.0, 0.816, 0.122)
         scene.add("body", neck_ring)
         sh_socket = (
-            ellipsoid(0.056, 0.084, 0.086, u_segs=14, v_segs=10, name="shoulder_socket", material="chitin_dark")
+            ellipsoid(0.056, 0.084, 0.086, u_segs=14, v_segs=10, name="shoulder_socket", material="gear_dark")
             .rotate_xyz(rz=-0.24)
             .translate(0.324, 0.672, -0.014)
         )
@@ -292,7 +292,7 @@ def _build_torso(scene: SceneBuilder) -> np.ndarray:
     if lod == "showcase":
         for idx, (s_local, maj_r) in enumerate(((0.125, 0.100), (0.056, 0.064))):
             ring = (
-                torus_arc(maj_r, 0.0068, u_segs=24, v_segs=8, plane="xy", name=f"gaster_seam_{idx}", material="chitin_dark")
+                torus_arc(maj_r, 0.0068, u_segs=24, v_segs=8, plane="xy", name=f"gaster_seam_{idx}", material="gear_dark")
                 .translate(0.0, 0.0, s_local)
                 .scale(1.06, 0.94, 1.0)
                 .rotate_xyz(rx=tilt)
@@ -384,7 +384,7 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
         scene.add_mirrored("head", brow)
     if lod == "showcase":
         # Recessed dark center scowl furrow right where the thick V-brows collide above the nose bridge.
-        scene.add("head", ellipsoid(0.015, 0.024, 0.016, u_segs=12, v_segs=8, name="brow_furrow", material="chitin_dark").translate(0.0, hy + 0.024, hz + 0.196))
+        scene.add("head", ellipsoid(0.015, 0.024, 0.016, u_segs=12, v_segs=8, name="brow_furrow", material="gear_dark").translate(0.0, hy + 0.024, hz + 0.196))
 
     # Living, sparkling 5-part fierce eyes (ivory sclera + dark limbal ring + olive iris + obsidian
     # pupil + dual studio-aligned wet-eye catchlight glints) glaring slightly up from under the brow!
@@ -410,14 +410,14 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
         if lod == "showcase":
             scene.add(
                 "eyes",
-                torus_arc(0.080, 0.010, u_segs=26, v_segs=8, plane="xy", name=f"orbital_rim_{tag}", material="chitin_dark")
+                torus_arc(0.080, 0.010, u_segs=26, v_segs=8, plane="xy", name=f"orbital_rim_{tag}", material="gear_dark")
                 .scale(1.02, 0.89, 0.86)
                 .rotate_xyz(rx=-0.08, ry=yaw)
                 .translate(eye + np.array([0.002 * sign, -0.002, 0.004])),
             )
             scene.add(
                 "eyes",
-                ellipsoid(0.082, 0.071, 0.046, u_segs=20, v_segs=12, name=f"orbital_socket_{tag}", material="chitin_dark")
+                ellipsoid(0.082, 0.071, 0.046, u_segs=20, v_segs=12, name=f"orbital_socket_{tag}", material="gear_dark")
                 .rotate_xyz(rx=-0.08, ry=yaw)
                 .translate(eye + np.array([0.0, 0.0, -0.016])),
             )
@@ -464,10 +464,10 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
             .rotate_xyz(rx=0.34)
             .translate(0.0, hy - 0.104, hz + 0.146),
         )
-        scene.add("head", ellipsoid(0.048, 0.028, 0.034, u_segs=14, v_segs=10, name="mouth_cleft", material="chitin_dark").translate(0.0, hy - 0.136, hz + 0.144))
+        scene.add("head", ellipsoid(0.048, 0.028, 0.034, u_segs=14, v_segs=10, name="mouth_cleft", material="gear_dark").translate(0.0, hy - 0.136, hz + 0.144))
         scene.add_mirrored(
             "head",
-            ellipsoid(0.040, 0.036, 0.034, u_segs=14, v_segs=10, name="mandible_socket", material="chitin_dark")
+            ellipsoid(0.040, 0.036, 0.034, u_segs=14, v_segs=10, name="mandible_socket", material="gear_dark")
             .translate(0.092, hy - 0.122, hz + 0.112),
         )
     # Close-together #1 Fat Crusher lobster-claw mandibles (fat bulbous dome curving horizontally inward to a subtle point!).
@@ -485,7 +485,7 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
         jaw_pts, jaw_rads = [jaw_pts[0], jaw_pts[1], jaw_pts[3], jaw_pts[4]], [jaw_rads[0], jaw_rads[1], jaw_rads[3], jaw_rads[4]]
     jaw = curved_tube(
         jaw_pts, jaw_rads, samples_per_seg=4, radial_segs=16, cap_rings=4,
-        name="mandible_claw", material="chitin_team",
+        name="mandible_claw", material="gear_dark",
     )
     scene.add_mirrored("mandibles", jaw)
     if lod == "showcase":
@@ -510,12 +510,12 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
         ant_node = f"antenna_{tag}"
         ant_parts: List[MeshPart] = []
         if lod == "lod1":
-            ant_parts.append(swept_tube([base, elbow, club2], [0.026, 0.025, 0.048], radial_segs=12, smooth_subdiv=0, cap_rings=1, name=f"antenna_club_{tag}", material="chitin_dark"))
+            ant_parts.append(swept_tube([base, elbow, club2], [0.026, 0.025, 0.048], radial_segs=12, smooth_subdiv=0, cap_rings=1, name=f"antenna_club_{tag}", material="gear_dark"))
         else:
-            ant_parts.append(swept_tube([base, mid_a, elbow], [0.026, 0.022, 0.025], radial_segs=12, smooth_subdiv=2, cap_rings=2, name=f"antenna_scape_{tag}", material="chitin_dark"))
-            ant_parts.append(curved_tube([elbow, club1, club2], [0.024, 0.043, 0.052], samples_per_seg=5, radial_segs=14, cap_rings=5, name=f"antenna_club_{tag}", material="chitin_dark"))
+            ant_parts.append(swept_tube([base, mid_a, elbow], [0.026, 0.022, 0.025], radial_segs=12, smooth_subdiv=2, cap_rings=2, name=f"antenna_scape_{tag}", material="gear_dark"))
+            ant_parts.append(curved_tube([elbow, club1, club2], [0.024, 0.043, 0.052], samples_per_seg=5, radial_segs=14, cap_rings=5, name=f"antenna_club_{tag}", material="gear_dark"))
             if lod == "showcase":
-                ant_parts.append(ellipsoid(0.039, 0.021, 0.039, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="chitin_dark").rotate_xyz(rx=0.20, rz=rz_s).translate(*base))
+                ant_parts.append(ellipsoid(0.039, 0.021, 0.039, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="gear_dark").rotate_xyz(rx=0.20, rz=rz_s).translate(*base))
         bx_a, by_a, bz_a = base
         scene.add(ant_node, [p.translate(-bx_a, -by_a, -bz_a) for p in ant_parts])
         scene.set_node_transform(ant_node, translation=base)
@@ -555,12 +555,12 @@ def _build_arms(scene: SceneBuilder) -> Tuple[np.ndarray, np.ndarray, np.ndarray
     f_r_pts = [el_r, wr_r, fi_r] if lod == "lod1" else [el_r, 0.45 * el_r + 0.55 * wr_r, wr_r, fi_r]
 
     u_l_parts: List[MeshPart] = [curved_tube(u_l_pts, u_l_rads, samples_per_seg=5, radial_segs=18, cap_rings=4, name="gorilla_upper_left", material="chitin_team")]
-    f_l_parts: List[MeshPart] = [curved_tube(f_l_pts, f_l_rads, samples_per_seg=5, radial_segs=16, cap_rings=4, name="gorilla_forearm_left", material="chitin_team")]
+    f_l_parts: List[MeshPart] = [curved_tube(f_l_pts, f_l_rads, samples_per_seg=5, radial_segs=16, cap_rings=4, name="gorilla_forearm_left", material="chitin_dark")]
     u_r_parts: List[MeshPart] = [curved_tube(u_r_pts, u_l_rads, samples_per_seg=5, radial_segs=18, cap_rings=4, name="gorilla_upper_right", material="chitin_team")]
-    f_r_parts: List[MeshPart] = [curved_tube(f_r_pts, f_l_rads, samples_per_seg=5, radial_segs=16, cap_rings=4, name="gorilla_forearm_right", material="chitin_team")]
+    f_r_parts: List[MeshPart] = [curved_tube(f_r_pts, f_l_rads, samples_per_seg=5, radial_segs=16, cap_rings=4, name="gorilla_forearm_right", material="chitin_dark")]
     if lod != "lod1":
-        u_l_parts.append(sphere(0.090, u_segs=14, v_segs=10, name="elbow_joint_left", material="chitin_team").translate(el))
-        u_r_parts.append(sphere(0.090, u_segs=14, v_segs=10, name="elbow_joint_right", material="chitin_team").translate(el_r))
+        u_l_parts.append(sphere(0.090, u_segs=14, v_segs=10, name="elbow_joint_left", material="gear_dark").translate(el))
+        u_r_parts.append(sphere(0.090, u_segs=14, v_segs=10, name="elbow_joint_right", material="gear_dark").translate(el_r))
 
     def _add_forearm_pair(part: MeshPart) -> None:
         f_l_parts.append(part)
@@ -576,25 +576,25 @@ def _build_arms(scene: SceneBuilder) -> Tuple[np.ndarray, np.ndarray, np.ndarray
         u_l_parts.append(deltoid_l)
         u_r_parts.append(deltoid_r)
         forearm_muscle = (
-            superellipsoid(0.076, 0.074, 0.104, e1=0.82, e2=0.86, u_segs=16, v_segs=12, name="forearm_muscle", material="chitin_team")
+            superellipsoid(0.076, 0.074, 0.104, e1=0.82, e2=0.86, u_segs=16, v_segs=12, name="forearm_muscle", material="chitin_dark")
             .rotate_xyz(rx=0.62, ry=-0.42, rz=0.16)
             .translate(0.482, 0.312, 0.156)
         )
         _add_forearm_pair(forearm_muscle)
 
     _add_forearm_pair(
-        superellipsoid(0.085, 0.081, 0.094, e1=0.56, e2=0.62, u_segs=20, v_segs=14, name="fist_block", material="chitin_team")
+        superellipsoid(0.085, 0.081, 0.094, e1=0.56, e2=0.62, u_segs=20, v_segs=14, name="fist_block", material="gear_dark")
         .rotate_xyz(rx=0.20, ry=-0.44, rz=0.14)
         .translate(fi + np.array([-0.004, -0.006, 0.022])),
     )
     if lod == "showcase":
         _add_forearm_pair(
-            superellipsoid(0.058, 0.064, 0.056, e1=0.58, e2=0.64, u_segs=16, v_segs=12, name="fist_knuckle_fold", material="chitin_team")
+            superellipsoid(0.058, 0.064, 0.056, e1=0.58, e2=0.64, u_segs=16, v_segs=12, name="fist_knuckle_fold", material="gear_dark")
             .rotate_xyz(rx=0.22, ry=-0.58, rz=0.12)
             .translate(fi + np.array([-0.036, -0.015, 0.048])),
         )
         _add_forearm_pair(
-            superellipsoid(0.044, 0.035, 0.052, e1=0.64, e2=0.70, u_segs=14, v_segs=10, name="fist_thumb_tuck", material="chitin_team")
+            superellipsoid(0.044, 0.035, 0.052, e1=0.64, e2=0.70, u_segs=14, v_segs=10, name="fist_thumb_tuck", material="gear_dark")
             .rotate_xyz(rx=0.14, ry=-0.72, rz=0.26)
             .translate(fi + np.array([-0.039, 0.030, 0.038])),
         )
@@ -624,9 +624,9 @@ def _build_arms(scene: SceneBuilder) -> Tuple[np.ndarray, np.ndarray, np.ndarray
 
 
 def _sturdy_foot(name: str) -> MeshPart:
-    """Broad armored segmented body-colored insect claw-foot tapering cleanly to a pointed claw on Y = 0.0."""
+    """Broad armored dark insect claw-foot tapering cleanly to a pointed claw on Y = 0.0."""
     prof = [(0.000, -0.048), (0.042, -0.030), (0.056, 0.004), (0.048, 0.050), (0.025, 0.088), (0.009, 0.104), (0.000, 0.110)]
-    foot = lathe(prof, radial_segs=14, cap_bottom=False, cap_top=False, axis="z", name=name, material="chitin_team").scale(1.10, 0.76, 1.0)
+    foot = lathe(prof, radial_segs=14, cap_bottom=False, cap_top=False, axis="z", name=name, material="gear_dark").scale(1.10, 0.76, 1.0)
     foot = foot.deform(lambda p: np.column_stack([p[:, 0], np.maximum(p[:, 1], -0.022), p[:, 2]]))
     return foot.translate(0.0, -float(foot.bounds()[0][1]), 0.0)
 
@@ -646,26 +646,29 @@ def _build_flowing_leg(
     pre_ank = 0.16 * p_t1 + 0.84 * p_ank
     lod = get_lod()
     if lod == "lod1":
-        leg_pts = [p_hip, p_knee, p_ank, p_ft]
-        leg_rads = [(0.064, 0.068), (0.055, 0.060), (0.041, 0.044), (0.043, 0.045)]
+        fem_pts, fem_rads = [p_hip, p_knee], [(0.064, 0.068), (0.055, 0.060)]
+        tib_pts, tib_rads = [p_knee, p_ank, p_ft], [(0.055, 0.060), (0.041, 0.044), (0.043, 0.045)]
     elif lod == "lod0":
-        leg_pts = [p_hip, p_f1, p_knee, p_t1, p_ank, p_ft]
-        leg_rads = [(0.064, 0.068), (0.068, 0.074), (0.055, 0.060), (0.048, 0.052), (0.041, 0.044), (0.043, 0.045)]
+        fem_pts, fem_rads = [p_hip, p_f1, p_knee], [(0.064, 0.068), (0.068, 0.074), (0.055, 0.060)]
+        tib_pts, tib_rads = [p_knee, p_t1, p_ank, p_ft], [(0.055, 0.060), (0.048, 0.052), (0.041, 0.044), (0.043, 0.045)]
     else:
-        leg_pts = [p_hip, p_f1, pre_knee, p_knee, post_knee, p_t1, pre_ank, p_ank, p_ft]
-        leg_rads = [
-            (0.064, 0.068), (0.068, 0.074), (0.058, 0.063), (0.055, 0.060),
-            (0.052, 0.056), (0.048, 0.052), (0.043, 0.046), (0.041, 0.044), (0.043, 0.045),
-        ]
-    leg_tube = curved_tube(
-        leg_pts, leg_rads, samples_per_seg=4, radial_segs=16, cap_rings=3,
-        name=f"{node_name}_limb", material="chitin_team",
+        fem_pts = [p_hip, p_f1, pre_knee, p_knee]
+        fem_rads = [(0.064, 0.068), (0.068, 0.074), (0.058, 0.063), (0.055, 0.060)]
+        tib_pts = [p_knee, post_knee, p_t1, pre_ank, p_ank, p_ft]
+        tib_rads = [(0.055, 0.060), (0.052, 0.056), (0.048, 0.052), (0.043, 0.046), (0.041, 0.044), (0.043, 0.045)]
+    fem_tube = curved_tube(
+        fem_pts, fem_rads, samples_per_seg=4, radial_segs=16, cap_rings=3,
+        name=f"{node_name}_limb", material="chitin_dark",
+    ).deform(lambda p: np.column_stack([p[:, 0], np.maximum(p[:, 1], 0.0), p[:, 2]]))
+    tib_tube = curved_tube(
+        tib_pts, tib_rads, samples_per_seg=4, radial_segs=16, cap_rings=3,
+        name=f"{node_name}_shin", material="gear_dark",
     ).deform(lambda p: np.column_stack([p[:, 0], np.maximum(p[:, 1], 0.0), p[:, 2]]))
     yaw_s = side * foot_yaw
     foot_x = float(pts[-1][0])
     foot_z = float(pts[-1][2] + 0.008)
     pivot = (foot_x + 0.016 * math.sin(yaw_s), 0.0, foot_z + 0.016 * math.cos(yaw_s))
-    parts_loc = [leg_tube.translate(-pivot[0], 0.0, -pivot[2])]
+    parts_loc = [fem_tube.translate(-pivot[0], 0.0, -pivot[2]), tib_tube.translate(-pivot[0], 0.0, -pivot[2])]
     if lod != "lod1":
         foot = _sturdy_foot(f"{node_name}_tarsus").rotate_xyz(ry=yaw_s).translate(foot_x, 0.0, foot_z)
         parts_loc.append(foot.translate(-pivot[0], 0.0, -pivot[2]))
@@ -795,8 +798,8 @@ def _build_bandoliers(scene: SceneBuilder, torso_verts: np.ndarray) -> None:
     lod = get_lod()
     front_cross_pts: List[np.ndarray] = []
     back_cross_pts: List[np.ndarray] = []
-    belt_samples = 6 if lod == "showcase" else (4 if lod == "lod0" else 1)
-    belt_segs = 8 if lod == "showcase" else (6 if lod == "lod0" else 4)
+    belt_samples = 6 if lod == "showcase" else (2 if lod == "lod0" else 1)
+    belt_segs = 8 if lod == "showcase" else (4 if lod == "lod0" else 4)
 
     for s_idx, ctrl in enumerate((strap0_ctrl, strap1_ctrl)):
         if lod == "lod1":

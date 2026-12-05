@@ -5,9 +5,9 @@ no-op so `/test_3d/` showcase models and existing tests stay 100% bit-identical.
 
 Supported profiles:
   - "showcase"  : full turntable sculpture density (default, unchanged)
-  - "lod0"      : game close-up ant LOD (smooth near-showcase fidelity)
-  - "lod1"      : game distant ant LOD (target 650 - 950 tris/ant)
-  - "item_game" : game runtime map item LOD (smooth near-showcase fidelity)
+  - "lod0"      : game close-up ant LOD (smooth 3,200 - 5,800 tris/ant)
+  - "lod1"      : game distant ant LOD (smooth 1,300 - 2,000 tris/ant)
+  - "item_game" : game runtime map item LOD (right-sized smooth geometry)
 """
 from __future__ import annotations
 
@@ -55,16 +55,17 @@ def _clamp_int(val: float, lo: int, hi: int) -> int:
 
 
 def scale_uv(u_segs: int, v_segs: int) -> Tuple[int, int]:
-    """Scale (u_segs, v_segs) for superellipsoid / sphere / ellipsoid."""
+    """Scale (u_segs, v_segs) for superellipsoid / sphere / ellipsoid (never up-sampling small primitives)."""
     mode = _ACTIVE_LOD
+    u0, v0 = max(6, int(u_segs)), max(4, int(v_segs))
     if mode == "showcase":
-        return max(6, int(u_segs)), max(4, int(v_segs))
+        return u0, v0
     if mode == "item_game":
-        return _clamp_int(u_segs * 0.68, 12, 24), _clamp_int(v_segs * 0.68, 8, 14)
+        return min(u0, _clamp_int(u0 * 0.42, 6, 16)), min(v0, _clamp_int(v0 * 0.42, 4, 10))
     if mode == "lod0":
-        return _clamp_int(u_segs * 0.62, 12, 22), _clamp_int(v_segs * 0.62, 8, 13)
-    # lod1
-    return _clamp_int(u_segs * 0.18, 5, 7), _clamp_int(v_segs * 0.20, 3, 4)
+        return min(u0, _clamp_int(u0 * 0.44, 6, 16)), min(v0, _clamp_int(v0 * 0.44, 4, 10))
+    # lod1: smooth curved silhouette (1,300..2,000 tris/ant)
+    return min(u0, _clamp_int(u0 * 0.30, 6, 12)), min(v0, _clamp_int(v0 * 0.32, 4, 7))
 
 
 def scale_tube(
@@ -75,46 +76,49 @@ def scale_tube(
 ) -> Tuple[int, int, int]:
     """Scale (radial_segs, smooth_subdiv, cap_rings) for swept_tube / curved_tube."""
     mode = _ACTIVE_LOD
+    r0 = max(5, int(radial_segs))
     if mode == "showcase":
-        return max(5, int(radial_segs)), int(smooth_subdiv), max(2, int(cap_rings))
+        return r0, int(smooth_subdiv), max(2, int(cap_rings))
     if mode == "item_game":
-        r = _clamp_int(radial_segs * 0.70, 10, 16)
-        s = min(int(smooth_subdiv), 2) if smooth_subdiv > 0 else 0
-        return r, s, max(2, min(int(cap_rings), 2))
+        r = min(r0, _clamp_int(r0 * 0.46, 5, 10))
+        s = min(int(smooth_subdiv), 1) if smooth_subdiv > 0 else 0
+        return r, s, 1
     if mode == "lod0":
-        r = _clamp_int(radial_segs * 0.65, 8, 14)
-        s = min(int(smooth_subdiv), 2) if smooth_subdiv > 0 else 0
-        return r, s, max(2, min(int(cap_rings), 2))
+        r = min(r0, _clamp_int(r0 * 0.48, 6, 10))
+        s = min(int(smooth_subdiv), 1) if smooth_subdiv > 0 else 0
+        return r, s, 1
     # lod1
-    r = _clamp_int(radial_segs * 0.30, 4, 5)
+    r = min(r0, _clamp_int(r0 * 0.42, 5, 8))
     s = 0
     return r, s, 1
 
 
 def scale_lathe(radial_segs: int, profile_len: int) -> Tuple[int, int]:
-    """Return (scaled_radial_segs, max_profile_points) for lathe."""
+    """Return (scaled_radial_segs, max_profile_points) for lathe (never up-sampling low-poly primitives)."""
     mode = _ACTIVE_LOD
+    r0 = max(4, int(radial_segs))
     if mode == "showcase":
-        return max(6, int(radial_segs)), profile_len
+        return max(6, r0), profile_len
     if mode == "item_game":
-        return _clamp_int(radial_segs * 0.70, 16, 28), min(profile_len, 24)
+        return min(r0, _clamp_int(r0 * 0.44, 4, 18)), min(profile_len, 12)
     if mode == "lod0":
-        return _clamp_int(radial_segs * 0.65, 14, 24), min(profile_len, 18)
+        return min(r0, _clamp_int(r0 * 0.48, 4, 18)), min(profile_len, 12)
     # lod1
-    return _clamp_int(radial_segs * 0.20, 5, 7), min(profile_len, 6)
+    return min(r0, _clamp_int(r0 * 0.34, 4, 12)), min(profile_len, 8)
 
 
 def scale_torus(u_segs: int, v_segs: int) -> Tuple[int, int]:
     """Scale (u_segs, v_segs) for torus_arc."""
     mode = _ACTIVE_LOD
+    u0, v0 = max(6, int(u_segs)), max(4, int(v_segs))
     if mode == "showcase":
-        return max(6, int(u_segs)), max(6, int(v_segs))
+        return u0, max(6, v0)
     if mode == "item_game":
-        return _clamp_int(u_segs * 0.70, 14, 24), max(6, min(int(v_segs), 8))
+        return min(u0, _clamp_int(u0 * 0.44, 8, 16)), min(v0, max(4, min(v0, 6)))
     if mode == "lod0":
-        return _clamp_int(u_segs * 0.65, 12, 22), max(6, min(int(v_segs), 8))
+        return min(u0, _clamp_int(u0 * 0.44, 8, 16)), min(v0, max(4, min(v0, 6)))
     # lod1
-    return _clamp_int(u_segs * 0.22, 6, 7), 4
+    return min(u0, _clamp_int(u0 * 0.32, 8, 10)), min(v0, 4)
 
 
 def scale_box(bevel: float, segs: int) -> Tuple[float, int]:
@@ -123,9 +127,9 @@ def scale_box(bevel: float, segs: int) -> Tuple[float, int]:
     if mode == "showcase":
         return float(bevel), max(1, int(segs))
     if mode == "item_game":
-        return (0.0 if float(bevel) <= 0.003 else float(bevel)), max(1, min(int(segs), 2))
+        return (0.0 if float(bevel) <= 0.004 else float(bevel)), 1
     if mode == "lod0":
-        return (0.0 if float(bevel) <= 0.003 else float(bevel)), max(1, min(int(segs), 2))
+        return (0.0 if float(bevel) <= 0.004 else float(bevel)), 1
     # lod1
     return 0.0, 1
 
@@ -133,14 +137,15 @@ def scale_box(bevel: float, segs: int) -> Tuple[float, int]:
 def scale_shell(u_segs: int, v_segs: int) -> Tuple[int, int]:
     """Scale (u_segs, v_segs) for hemisphere_shell."""
     mode = _ACTIVE_LOD
+    u0, v0 = max(8, int(u_segs)), max(4, int(v_segs))
     if mode == "showcase":
-        return max(8, int(u_segs)), max(4, int(v_segs))
+        return u0, v0
     if mode == "item_game":
-        return _clamp_int(u_segs * 0.68, 14, 24), _clamp_int(v_segs * 0.68, 6, 12)
+        return min(u0, _clamp_int(u0 * 0.42, 8, 16)), min(v0, _clamp_int(v0 * 0.42, 4, 7))
     if mode == "lod0":
-        return _clamp_int(u_segs * 0.62, 12, 22), _clamp_int(v_segs * 0.62, 5, 10)
+        return min(u0, _clamp_int(u0 * 0.42, 10, 18)), min(v0, _clamp_int(v0 * 0.42, 4, 7))
     # lod1
-    return _clamp_int(u_segs * 0.18, 6, 8), _clamp_int(v_segs * 0.20, 2, 3)
+    return min(u0, _clamp_int(u0 * 0.30, 8, 12)), min(v0, _clamp_int(v0 * 0.30, 3, 4))
 
 
 def subsample_indices(n: int, max_len: int) -> list[int]:

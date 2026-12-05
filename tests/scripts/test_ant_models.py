@@ -1859,7 +1859,7 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
 
     @unittest.skipUnless(HAS_NUMPY, "numpy is needed")
     def test_ant_lod0_and_lod1_budgets_grounding_and_127_clips(self):
-        """All 6 ant classes meet smooth near-showcase LOD0 (10,000..30,000 tris) & lean LOD1 (600..950 tris) with grounding, team_slot, and 127 clips."""
+        """All 6 ant classes meet smooth right-sized LOD0 (3,200..5,800 tris) & LOD1 (1,300..2,000 tris) with grounding, team_slot, and 127 clips."""
         import json
         import struct
         from tools.ant_models.build_all import ANT_CLASSES, build_scene_for
@@ -1867,7 +1867,7 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
 
         showcase_scenes = self._build_all_six()
         reg = {}
-        for lod, lo_tris, hi_tris in (("lod0", 10000, 30000), ("lod1", 600, 950)):
+        for lod, lo_tris, hi_tris in (("lod0", 3200, 5800), ("lod1", 1300, 2000)):
             total_clips = 0
             for cls_name in ANT_CLASSES:
                 sc = build_scene_for(cls_name, lod=lod)

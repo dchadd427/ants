@@ -297,6 +297,8 @@ bool Renderer::enable_view_3d(const std::string& override_models_dir, std::strin
         }
     }
     view_3d_active_ = true;
+    camera_.centre_small_maps = true;
+    if (map_width_ > 0 && map_height_ > 0) camera_.clamp_to_bounds(map_width_, map_height_);
     renderer_3d_->on_level_changed();
     return true;
 }
@@ -339,7 +341,7 @@ void Renderer::refit_canvas() {
 void Renderer::set_layout(const ScreenLayout& layout) {
     layout_ = layout;
     camera_.set_view(layout_.view());
-    camera_.centre_small_maps = !layout_.is_classic();                                                   // (the wide view is bigger than a small map: the map is centred in it)
+    camera_.centre_small_maps = !layout_.is_classic() || view_3d_active_;                                // (wide/3D views centre maps smaller than the viewport)
     if (map_width_ > 0 && map_height_ > 0) camera_.clamp_to_bounds(map_width_, map_height_);       // a bigger view may not show more than the map has
 }
 

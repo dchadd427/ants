@@ -255,12 +255,12 @@ def _build_mandibles(scene: SceneBuilder, head_center: Tuple[float, float, float
         radial_segs=18,
         cap_rings=4,
         name="mandible_claw",
-        material="chitin_team",
+        material="gear_dark",
     )
 
     # Three distinct rounded lobster crusher-molar knobs standing cleanly proud along the inner biting seam.
     molars = [
-        superellipsoid(rx, ry, rz, e1=0.68, e2=0.72, u_segs=12, v_segs=8, name=f"mandible_molar_{m_idx}", material="chitin_team")
+        superellipsoid(rx, ry, rz, e1=0.68, e2=0.72, u_segs=12, v_segs=8, name=f"mandible_molar_{m_idx}", material="gear_dark")
         .translate(mx, my, mz)
         for m_idx, (mx, my, mz, rx, ry, rz) in enumerate((
             (0.052, hy - 0.108, hz + 0.154, 0.0115, 0.0125, 0.0115),
@@ -277,9 +277,9 @@ def _build_mandibles(scene: SceneBuilder, head_center: Tuple[float, float, float
         scene.add_mirrored("mandibles", p.translate(-jaw_hinge[0], -jaw_hinge[1], -jaw_hinge[2]))
     scene.set_node_transform("mandibles", translation=jaw_hinge)
 
-    if lod != "lod1":
+    if lod == "showcase":
         mouth_cleft = (
-            ellipsoid(0.032, 0.018, 0.022, u_segs=14, v_segs=8, name="mouth_cleft", material="chitin_dark")
+            ellipsoid(0.032, 0.018, 0.022, u_segs=14, v_segs=8, name="mouth_cleft", material="gear_dark")
             .translate(0.0, hy - 0.132, hz + 0.126)
         )
         scene.add("head", mouth_cleft)
@@ -324,7 +324,8 @@ def _build_eyelid_shell(name: str, yaw_y: float, *, scale: float = 1.0, aspect: 
     """
     s = float(scale)
     r_x, r_yz = _eyelid_radii(s, aspect)
-    if get_lod() == "lod1":
+    lod = get_lod()
+    if lod == "lod1":
         lid = rounded_box(r_x * 1.4, 0.012 * s, r_yz * 1.2, bevel=0.0, name=name, material="chitin_team").translate(0.0, r_yz * 0.86, 0.0)
         return lid.rotate_xyz(rx=-1.68, ry=yaw_y)
     lid = hemisphere_shell(
@@ -333,8 +334,8 @@ def _build_eyelid_shell(name: str, yaw_y: float, *, scale: float = 1.0, aspect: 
         r_yz,
         thickness=0.0028 * s,
         start_phi=0.04,
-        u_segs=28,
-        v_segs=12,
+        u_segs=28 if lod == "showcase" else 16,
+        v_segs=12 if lod == "showcase" else 8,
         name=name,
         material="chitin_team",
     )
@@ -407,16 +408,14 @@ def _build_eyes(
             .translate(ex, ey, eye_z)
         )
         eye_parts: List[MeshPart] = [sclera, pupil]
-        if lod != "lod1":
+        if lod == "showcase":
             socket_rim = (
-                torus_arc(0.0675 * s, 0.0032 * s, u_segs=26, v_segs=10, plane="xy", name=f"eye_socket_rim_{tag}", material="chitin_dark")
+                torus_arc(0.0675 * s, 0.0032 * s, u_segs=26, v_segs=10, plane="xy", name=f"eye_socket_rim_{tag}", material="gear_dark")
                 .scale(0.97, 1.03 * a, 0.85)
                 .translate(0.0, 0.0, -0.002 * s)
                 .rotate_xyz(rx=eye_rx, ry=yaw)
                 .translate(ex, ey, eye_z)
             )
-            eye_parts = [socket_rim, sclera, pupil]
-        if lod == "showcase":
             limbal = (
                 ellipsoid(0.0372 * ps * s, 0.0398 * ps * s * a_p, 0.0265 * ps * s, u_segs=22, v_segs=12, name=f"limbal_{tag}", material="eye_limbal")
                 .translate(-side * 0.0018 * s, 0.0010 * s + dy_p, 0.0392 * s + z_shift)
@@ -432,7 +431,7 @@ def _build_eyes(
                 .translate(ex, ey, eye_z)
             )
             eye_parts = [socket_rim, sclera, limbal, iris, pupil]
-        if lod != "lod1":
+        if lod == "showcase":
             gs = 0.72 + 0.28 * ps
             glint_main = (
                 ellipsoid(0.0052 * gs * s, 0.0056 * gs * s, 0.0020 * s, u_segs=12, v_segs=10, name=f"catchlight_main_{tag}", material="eye_catchlight")
@@ -475,7 +474,7 @@ def _build_eyes(
             )
             scene.add("eyes", brow_cap)
 
-        if include_brows and lod != "lod1":
+        if include_brows and lod == "showcase":
             lid_pts = [
                 (ex - side * 0.052 * s, ey + 0.072 * s * a, eye_z + 0.018 * s),
                 (ex, ey + 0.081 * s * a, eye_z + 0.020 * s),
@@ -490,7 +489,7 @@ def _build_eyes(
                     radial_segs=8,
                     cap_rings=2,
                     name=f"eyelid_ridge_{tag}",
-                    material="chitin_dark",
+                    material="gear_dark",
                 ),
             )
 
@@ -552,12 +551,12 @@ def _build_antennae(
             smooth_subdiv=3,
             cap_rings=3,
             name=f"antenna_stalk_{tag}",
-            material="chitin_dark",
+            material="gear_dark",
         )
         out_parts = [stalk.translate(-base_p[0], -base_p[1], -base_p[2])]
         if lod == "showcase":
             sock = (
-                ellipsoid(0.022, 0.011, 0.022, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="chitin_dark")
+                ellipsoid(0.022, 0.011, 0.022, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="gear_dark")
                 .rotate_xyz(rx=0.22, rz=-side * 0.30)
                 .translate(*base_p)
             )
@@ -687,7 +686,7 @@ def _build_body(scene: SceneBuilder, *, y_off: float = 0.0) -> Dict[str, Tuple[f
     lod = get_lod()
     if lod == "showcase":
         neck_collar = (
-            torus_arc(0.048, 0.0075, u_segs=20, v_segs=8, plane="xz", name="neck_collar", material="chitin_dark")
+            torus_arc(0.048, 0.0075, u_segs=20, v_segs=8, plane="xz", name="neck_collar", material="gear_dark")
             .rotate_xyz(rx=0.08)
             .translate(0.0, 0.484 + y_off, 0.008)
         )
@@ -696,7 +695,7 @@ def _build_body(scene: SceneBuilder, *, y_off: float = 0.0) -> Dict[str, Tuple[f
     # Smooth dark neck ball joint centered at the throat pivot so pitching the head
     # chin-up (-16 to -20 deg for 45 deg overhead camera) never reveals a jaw or occiput gap.
     neck_joint = (
-        ellipsoid(0.052, 0.058, 0.054, u_segs=18, v_segs=12, name="neck_joint", material="chitin_dark")
+        ellipsoid(0.052, 0.058, 0.054, u_segs=18, v_segs=12, name="neck_joint", material="gear_dark")
         .translate(0.0, 0.510 + y_off, 0.016)
     )
     scene.add("body", neck_joint)
@@ -722,7 +721,7 @@ def _build_body(scene: SceneBuilder, *, y_off: float = 0.0) -> Dict[str, Tuple[f
         scene.add("body", chest_plate)
 
         waist_seam = (
-            torus_arc(0.055, 0.0034, u_segs=24, v_segs=8, plane="xz", name="thorax_seam", material="chitin_dark")
+            torus_arc(0.055, 0.0034, u_segs=24, v_segs=8, plane="xz", name="thorax_seam", material="gear_dark")
             .scale(0.96, 1.0, 0.98)
             .rotate_xyz(rx=0.05)
             .translate(0.0, 0.312 + y_off, -0.006)
@@ -730,7 +729,7 @@ def _build_body(scene: SceneBuilder, *, y_off: float = 0.0) -> Dict[str, Tuple[f
         scene.add("body", waist_seam)
 
         sh_socket = (
-            ellipsoid(0.016, 0.021, 0.021, u_segs=14, v_segs=10, name="shoulder_socket", material="chitin_dark")
+            ellipsoid(0.016, 0.021, 0.021, u_segs=14, v_segs=10, name="shoulder_socket", material="gear_dark")
             .rotate_xyz(rz=-0.22)
             .translate(0.068, 0.454 + y_off, 0.012)
         )
@@ -748,7 +747,7 @@ def _build_body(scene: SceneBuilder, *, y_off: float = 0.0) -> Dict[str, Tuple[f
         smooth_subdiv=2,
         cap_rings=2,
         name="petiole_stem",
-        material="chitin_dark",
+        material="gear_dark",
     )
     scene.add("body", petiole_stem)
 
@@ -791,7 +790,7 @@ def _build_body(scene: SceneBuilder, *, y_off: float = 0.0) -> Dict[str, Tuple[f
     if lod == "showcase":
         for idx, (s_local, maj_r) in enumerate([(0.119, 0.0885), (0.066, 0.0638)]):
             band = (
-                torus_arc(maj_r, 0.0056, u_segs=28, v_segs=8, plane="xy", name=f"gaster_seam_{idx}", material="chitin_dark")
+                torus_arc(maj_r, 0.0056, u_segs=28, v_segs=8, plane="xy", name=f"gaster_seam_{idx}", material="gear_dark")
                 .translate(0.0, 0.0, s_local)
                 .deform(_gaster_keel_fn)
                 .scale(0.88, 0.86, 1.0)
@@ -907,10 +906,10 @@ def _build_arm(
         cap_mat[:3, 0], cap_mat[:3, 1], cap_mat[:3, 2] = hinge_x, hinge_y, bisect
         cap_mat[:3, 3] = p1 + 0.0016 * bisect
         elbow_cap = superellipsoid(
-            0.0112, 0.0112, 0.0128, e1=0.72, e2=0.76, u_segs=12, v_segs=8, name=f"elbow_cap_{label}", material="chitin_dark"
+            0.0112, 0.0112, 0.0128, e1=0.72, e2=0.76, u_segs=12, v_segs=8, name=f"elbow_cap_{label}", material="gear_dark"
         ).transform(cap_mat)
         elbow_joint = ellipsoid(
-            0.0134, 0.0134, 0.0134, u_segs=12, v_segs=8, name=f"elbow_joint_{label}", material="chitin_dark"
+            0.0134, 0.0134, 0.0134, u_segs=12, v_segs=8, name=f"elbow_joint_{label}", material="gear_dark"
         ).translate(ex, ey, ez)
         upper_parts.extend([elbow_cap, elbow_joint])
 
@@ -953,7 +952,7 @@ def _build_arm(
 
     forearm_mesh = curved_tube(
         f_ctrl, f_rads, samples_per_seg=4, radial_segs=14, cap_rings=3,
-        name=f"forearm_{label}", material="chitin_dark",
+        name=f"forearm_{label}", material="gear_dark",
     )
 
     up_ref = np.array([0.0, 1.0, 0.0]) if abs(hdir[1]) < 0.9 else np.array([1.0, 0.0, 0.0])
@@ -974,7 +973,7 @@ def _build_arm(
             ]
             claw = curved_tube(
                 c_pts, c_rads, samples_per_seg=3, radial_segs=8, cap_rings=2,
-                name=f"hand_claw_{fname}_{label}", material="chitin_dark",
+                name=f"hand_claw_{fname}_{label}", material="gear_dark",
             )
             fore_parts.append(claw)
 

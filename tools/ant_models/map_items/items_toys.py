@@ -27,6 +27,7 @@ if np is not None:
             cylinder,
             ellipsoid,
             ensure_outward_winding,
+            get_lod,
             lathe,
             recompute_smooth_normals,
             rounded_box,
@@ -45,6 +46,7 @@ if np is not None:
             cylinder,
             ellipsoid,
             ensure_outward_winding,
+            get_lod,
             lathe,
             recompute_smooth_normals,
             rounded_box,
@@ -893,8 +895,9 @@ def build_can1() -> SceneBuilder:
         return p
 
     # High-resolution seam-free cylindrical barrel mapped cleanly to 512x512 `cola_label` texture!
-    n_rings = 40
-    n_rad = 72
+    is_game = get_lod() == "item_game"
+    n_rings = 12 if is_game else 40
+    n_rad = 24 if is_game else 72
     z_lo, z_hi = -0.285, +0.295
     verts: List[Tuple[float, float, float]] = []
     uvs: List[Tuple[float, float]] = []

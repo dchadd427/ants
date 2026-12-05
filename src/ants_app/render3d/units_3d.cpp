@@ -1,4 +1,5 @@
 #include "ants_app/render3d/units_3d.hpp"
+#include "ants_sim/movement_tables.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -21,6 +22,17 @@ constexpr float kAntClassScaleMul[UnitsRenderer3D::kAntClassCount] = {
     0.985f,  // 3: Thief
     1.085f,  // 4: Combat
     0.960f   // 5: Swimmer
+};
+
+// Exact no-slip world tiles traveled per full 2-step walk cycle: (2 * stride_z * ant_scale) / duty.
+// Matches shared_clips_loco.py _WALK_GAIT_CFG so stance soles stay 100% locked on normal ground, diagonals & mud.
+constexpr float kStrideTilesPerCycle[UnitsRenderer3D::kAntClassCount] = {
+    0.916f,  // 0: Worker
+    0.798f,  // 1: Bomber
+    0.889f,  // 2: Fire
+    0.880f,  // 3: Thief
+    0.976f,  // 4: Combat
+    0.796f   // 5: Swimmer
 };
 
 // Exact 8-way compass yaw in radians (+Z = South = 0, +X = East = +pi/2, -Z = North = pi, -X = West = -pi/2)
@@ -47,12 +59,15 @@ float lerpf(float a, float b, float u) noexcept { return a + (b - a) * u; }
 // Canonical 3D anthill mound heightfield matching the 4x4 volcano anthill geometry
 // (anchor (ac, ar) == entrance tile (bx+1, by+1); model origin at (ac+1, 0, ar+1), scale 4.0).
 struct AnthillSurface {
+    uint8_t team_id{0};
     float anchor_c{0.0f};
     float anchor_r{0.0f};
     float origin_x{0.0f};
     float origin_z{0.0f};
     float crater_wx{0.0f};
     float crater_wz{0.0f};
+    float cap_wx{0.0f};
+    float cap_wz{0.0f};
     float ph_a{0.0f};
     float ph_b{0.0f};
 };
@@ -127,12 +142,15 @@ AnthillSurface make_anthill_surface(int32_t anchor_col, int32_t anchor_row, uint
     const float ac = static_cast<float>(anchor_col);
     const float ar = static_cast<float>(anchor_row);
     AnthillSurface h{};
+    h.team_id = team_id & 3u;
     h.anchor_c = ac;
     h.anchor_r = ar;
     h.origin_x = ac + 1.0f;
     h.origin_z = ar + 1.0f;
     h.crater_wx = h.origin_x + kHillCraterX * kHillScale;
     h.crater_wz = h.origin_z + kHillCraterZ * kHillScale;
+    h.cap_wx = h.origin_x + kHillCapX * kHillScale;
+    h.cap_wz = h.origin_z + kHillCapZ * kHillScale;
     h.ph_a = 0.4f + 0.7f * static_cast<float>(seed % 7);
     h.ph_b = -0.8f + 0.5f * static_cast<float>(seed % 5);
     return h;
@@ -140,6 +158,7 @@ AnthillSurface make_anthill_surface(int32_t anchor_col, int32_t anchor_row, uint
 
 const char* select_clip_name(const SceneAnt& ant,
                              float time_sec,
+                             bool walk_grace_active,
                              bool& loops_out,
                              const char*& fallback_out) noexcept {
     using S = ants::sim::UnitState;
@@ -147,6 +166,10 @@ const char* select_clip_name(const SceneAnt& ant,
     if (ant.is_powering_up()) {
         loops_out = true;
         return "idle";
+    }
+    if (ant.state == S::Burn || ant.burn_elapsed_ms >= 0) {
+        loops_out = false;
+        return "blownup";
     }
     loops_out = true;
     switch (ant.state) {
@@ -156,14 +179,22 @@ const char* select_clip_name(const SceneAnt& ant,
                 fallback_out = "swim";
                 return "idlewater";
             }
+            if (walk_grace_active) {
+                if (ant.is_holding) {
+                    fallback_out = "walk";
+                    return "carrywalk";
+                }
+                return "walk";
+            }
             if (ant.is_holding) {
                 return "carryidle";
             }
             const float blink_cycle = std::fmod(time_sec + static_cast<float>(ant.id) * 1.37f, 4.3f);
             if (blink_cycle < 0.16f) return "blink";
-            if (ant.type == ants::sim::AntType::Thief &&
-                std::fmod(time_sec + static_cast<float>(ant.id) * 0.73f, 7.0f) > 5.0f) {
-                return "idlelookout";
+            if (ant.type == ants::sim::AntType::Thief) {
+                // Switch on full 2.52s Thief Idle/IdleLookout cycle boundaries (never freeze mid-cycle).
+                const int cycle_idx = static_cast<int>(std::floor((time_sec + static_cast<float>(ant.id) * 0.73f) / 2.52f));
+                if ((cycle_idx % 3) == 2) return "idlelookout";
             }
             return "idle";
         }
@@ -175,7 +206,7 @@ const char* select_clip_name(const SceneAnt& ant,
             return "walk";
         case S::Attacking:         loops_out = false; return "attack";
         case S::Flinch:            loops_out = false; return "hit";
-        case S::Knockback:         loops_out = false; return (ant.action == ants::sim::AntUnit::kActionBlast) ? "blownup" : "blownback";
+        case S::Knockback:         loops_out = false; return "blownback";
         case S::Stunned:           return "stunned";
         case S::EnteringBase:      loops_out = false; return (ant.action == ants::sim::AntUnit::kActionHatch) ? "hatch" : "enter";
         case S::Drowning:          loops_out = false; return "drown";
@@ -212,7 +243,7 @@ const char* select_clip_name(const SceneAnt& ant,
         case S::DefusingBomb:      loops_out = false; return "defusebomb";
         case S::PlacingFire:       loops_out = false; return "startfire";
         case S::ExtinguishingFire: loops_out = false; return "extinguish";
-        case S::Infiltrating:      return "steal";
+        case S::Infiltrating:      loops_out = false; return "steal";
         case S::CantGo:            loops_out = false; return "cantgo";
         case S::HarvestingFood:    loops_out = false; return "harvest";
         case S::Burn:              loops_out = false; return "blownup";
@@ -237,16 +268,17 @@ bool UnitsRenderer3D::init(const ModelPack& ants_pack,
         return false;
     }
 
-    // High-contrast 8-vec3 TeamColorBlock UBO (Green=0, Red=1, Blue=2, Black=3; 0..3=chitin_team, 4..7=chitin_dark)
+    // Naturalistic, rich 8-vec3 TeamColorBlock UBO (Green=0, Red=1, Blue=2, Black=3; 0..3=chitin_team, 4..7=chitin_dark)
+    // Balanced organic enamel carapace saturation so teams read unmistakably without neon paint oversaturation.
     static constexpr float kTeamSrgb[8][3] = {
-        {0.30f, 0.62f, 0.42f},  // 0: Green chitin_team
-        {0.68f, 0.18f, 0.20f},  // 1: Red chitin_team
-        {0.18f, 0.44f, 0.86f},  // 2: Blue chitin_team
-        {0.27f, 0.27f, 0.28f},  // 3: Black chitin_team
-        {0.15f, 0.35f, 0.25f},  // 4: Green chitin_dark
-        {0.32f, 0.07f, 0.08f},  // 5: Red chitin_dark
-        {0.08f, 0.20f, 0.48f},  // 6: Blue chitin_dark
-        {0.12f, 0.12f, 0.13f}   // 7: Black chitin_dark
+        {0.26f, 0.50f, 0.34f},  // 0: Green chitin_team
+        {0.58f, 0.19f, 0.19f},  // 1: Red chitin_team
+        {0.20f, 0.38f, 0.66f},  // 2: Blue chitin_team
+        {0.25f, 0.25f, 0.26f},  // 3: Black chitin_team
+        {0.13f, 0.26f, 0.18f},  // 4: Green chitin_dark
+        {0.28f, 0.09f, 0.09f},  // 5: Red chitin_dark
+        {0.09f, 0.17f, 0.34f},  // 6: Blue chitin_dark
+        {0.11f, 0.11f, 0.12f}   // 7: Black chitin_dark
     };
     float team_linear[8][4] = {};
     for (int i = 0; i < 8; ++i) {
@@ -301,6 +333,7 @@ void UnitsRenderer3D::shutdown() noexcept {
     flat_instances_.clear();
     draw_groups_.clear();
     flights_.clear();
+    walks_.clear();
     last_normal_type_.clear();
     vram_bytes_ = 0u;
 }
@@ -330,7 +363,9 @@ void UnitsRenderer3D::collect(const SceneList& scene,
 
     for (const SceneAnt& ant : scene.ants) {
         // Fog of War & OthersView are already strictly gated by SceneList (single source of truth).
-        if (ant.frozen) continue;
+        // Never hide dud-bomb Burn ants (a.frozen is set for 2D burn overlay suppression, but 3D plays BlownUp!).
+        const bool is_burn_overlay = (ant.state == ants::sim::UnitState::Burn || ant.burn_elapsed_ms >= 0);
+        if (ant.frozen && !is_burn_overlay) continue;
 
         if (!ant.is_powering_up()) {
             last_normal_type_[ant.id] = ant.type;
@@ -340,6 +375,55 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         const float base_tz = static_cast<float>(ant.draw_y) / 32.0f;
         float tx = base_tx;
         float tz = base_tz;
+
+        // Per-ant distance-synchronized walk phase tracking (zero moonwalking on ground, diagonals & mud).
+        WalkTrack& wt = walks_[ant.id];
+        const size_t raw_cls = static_cast<size_t>(ant.type) < kAntClassCount ? static_cast<size_t>(ant.type) : 0u;
+        const float stride_tiles = kStrideTilesPerCycle[raw_cls];
+        if (wt.last_seen == 0u || time_sec + 0.05f < wt.last_time) {
+            wt.prev_tx = base_tx;
+            wt.prev_tz = base_tz;
+            wt.last_time = time_sec;
+            wt.time_since_step = 0.0f;
+            wt.est_speed = ant.is_on_mud ? 1.04f : 2.50f;
+            wt.accum_dist = 0.0;
+            wt.total_cycles = static_cast<double>(std::fmod(static_cast<float>(ant.id) * 0.61803399f, 1.0f));
+        } else {
+            const float dt = std::clamp(time_sec - wt.last_time, 0.0f, 0.15f);
+            const float delta_dist = std::hypot(base_tx - wt.prev_tx, base_tz - wt.prev_tz);
+            const bool is_walk_state = (ant.state == ants::sim::UnitState::Walking);
+            if (delta_dist > 1.5f) {
+                // Teleport guard (e.g., knockback/respawn): snap without spinning legs.
+                wt.time_since_step = 0.0f;
+            } else if (delta_dist > 1e-4f && is_walk_state) {
+                wt.accum_dist += static_cast<double>(delta_dist);
+                const float step_dt = std::max(0.016f, wt.time_since_step + dt);
+                const float inst_speed = std::clamp(delta_dist / step_dt, 0.55f, 4.5f);
+                wt.est_speed = lerpf(wt.est_speed, inst_speed, 0.35f);
+                wt.time_since_step = 0.0f;
+                wt.last_move_time = time_sec;
+            } else if (is_walk_state) {
+                wt.time_since_step = std::min(wt.time_since_step + dt, 0.12f);
+                const float target_spd = ant.is_on_mud ? 1.04f : 2.50f;
+                wt.est_speed = lerpf(wt.est_speed, target_spd, std::min(1.0f, dt * 4.0f));
+            } else {
+                wt.time_since_step = 0.0f;
+            }
+            const double smooth_dist = wt.accum_dist +
+                (is_walk_state ? static_cast<double>(std::min(wt.time_since_step, 0.085f) * wt.est_speed) : 0.0);
+            const double smooth_cycles = smooth_dist / static_cast<double>(stride_tiles);
+            if (smooth_cycles > wt.total_cycles) {
+                wt.total_cycles = smooth_cycles;
+            } else if (!is_walk_state) {
+                wt.accum_dist = wt.total_cycles * static_cast<double>(stride_tiles);
+            }
+            wt.prev_tx = base_tx;
+            wt.prev_tz = base_tz;
+            wt.last_time = time_sec;
+        }
+        wt.last_seen = collect_epoch_;
+        const bool walk_grace = (time_sec >= wt.last_move_time) && ((time_sec - wt.last_move_time) < 0.11f);
+        const float walk_phase = static_cast<float>(wt.total_cycles - std::floor(wt.total_cycles));
 
         // Presentation-only XZ ease for BlownBack / Hit flights (root XZ stripped from pose texture)
         FlightTrack& ft = flights_[ant.id];
@@ -358,7 +442,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 ft.target_tx = base_tx;
                 ft.target_tz = base_tz;
                 ft.start_time = time_sec;
-                ft.duration = (ant.state == ants::sim::UnitState::Knockback) ? 0.45f : 0.22f;
+                ft.duration = (ant.state == ants::sim::UnitState::Knockback) ? 0.40f : 0.22f;
             } else if (ft.active) {
                 ft.target_tx = base_tx;
                 ft.target_tz = base_tz;
@@ -408,7 +492,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
 
         bool loops = true;
         const char* fallback_key = "idle";
-        const char* clip_key = select_clip_name(ant, time_sec, loops, fallback_key);
+        const char* clip_key = select_clip_name(ant, time_sec, walk_grace, loops, fallback_key);
         const BakedClip* clip = model.find_clip(clip_key);
         if (clip == nullptr && fallback_key != nullptr) {
             clip = model.find_clip(fallback_key);
@@ -418,26 +502,49 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             loops = true;
         }
 
+        const bool is_walk_clip = (std::strcmp(clip_key, "walk") == 0 || std::strcmp(clip_key, "carrywalk") == 0);
         float pose_row = 0.0f;
         float clip_max_row = 0.0f;
         float clip_u = 0.0f;
         if (clip != nullptr && clip->frame_count > 1u && clip->duration > 1e-4f) {
-            float local_t = 0.0f;
-            if (loops) {
+            if (is_walk_clip) {
+                clip_u = walk_phase;
+            } else if (loops) {
                 const float phase = std::fmod(static_cast<float>(ant.id) * 0.61803399f, 1.0f);
-                const float speed = (ant.state == ants::sim::UnitState::Walking) ? 1.45f : 1.0f;
-                local_t = std::fmod(std::max(0.0f, time_sec * speed + phase * clip->duration), clip->duration);
+                const float local_t = std::fmod(std::max(0.0f, time_sec + phase * clip->duration), clip->duration);
+                clip_u = std::clamp(local_t / clip->duration, 0.0f, 1.0f);
+            } else if (is_burn_overlay) {
+                const auto burn_mc = ants::sim::movement::action_clip(
+                    ants::sim::movement::ActionClip::Burn, static_cast<uint8_t>(cls_idx), 0u, false);
+                const float total_sec = (burn_mc.valid() && burn_mc.total_duration_ms() > 0u)
+                    ? (static_cast<float>(burn_mc.total_duration_ms()) * 0.001f)
+                    : clip->duration;
+                const float elapsed_sec = static_cast<float>(std::max<int32_t>(0, ant.burn_elapsed_ms)) * 0.001f;
+                clip_u = std::clamp(elapsed_sec / std::max(0.05f, total_sec), 0.0f, 1.0f);
+            } else if (ant.state == ants::sim::UnitState::EnteringBase) {
+                // Frame-normalized progress handles Fire's 1.24s afh0 AND wounded-ant stretched heal frames cleanly!
+                const auto mc = ants::sim::movement::clip_by_chd(ant.loco_clip, ant.loco_mirrored);
+                if (mc.valid() && mc.count > 1u) {
+                    const float sub_frac = (ant.frame_dur_ms > 0u)
+                        ? std::clamp(static_cast<float>(ant.sub_frame_ms) / static_cast<float>(ant.frame_dur_ms), 0.0f, 1.0f)
+                        : 0.0f;
+                    clip_u = std::clamp((static_cast<float>(ant.loco_frame) + sub_frac) / static_cast<float>(mc.count), 0.0f, 1.0f);
+                } else {
+                    clip_u = std::clamp((static_cast<float>(ant.clip_elapsed_ms) * 0.001f) / clip->duration, 0.0f, 1.0f);
+                }
             } else {
-                float approx_sec = static_cast<float>(ant.clip_elapsed_ms) * 0.001f;
-                if (ft.active) approx_sec = std::max(0.0f, time_sec - ft.start_time);
-                local_t = std::clamp(approx_sec, 0.0f, clip->duration);
+                const auto mc = ants::sim::movement::clip_by_chd(ant.loco_clip, ant.loco_mirrored);
+                const float sim_dur = (mc.valid() && mc.total_duration_ms() > 0u)
+                    ? (static_cast<float>(mc.total_duration_ms()) * 0.001f)
+                    : clip->duration;
+                const float approx_sec = static_cast<float>(ant.clip_elapsed_ms) * 0.001f;
+                clip_u = std::clamp(approx_sec / std::max(0.05f, sim_dur), 0.0f, 1.0f);
             }
-            clip_u = std::clamp(local_t / clip->duration, 0.0f, 1.0f);
             pose_row = static_cast<float>(clip->start_row) + clip_u * static_cast<float>(clip->frame_count - 1u);
             clip_max_row = static_cast<float>(clip->start_row + clip->frame_count - 1u);
         }
 
-        const float yaw = kFacingYawRad[ant.facing & 7u] + morph_yaw_add;
+        float yaw = kFacingYawRad[ant.facing & 7u] + morph_yaw_add;
         const bool submerged = (ant.is_swimming || ant.state == ants::sim::UnitState::Swimming);
         const bool water_wake = submerged ||
                                 ant.state == ants::sim::UnitState::DivingInWater ||
@@ -451,43 +558,58 @@ void UnitsRenderer3D::collect(const SceneList& scene,
 
         if (!submerged && !anthills.empty()) {
             const bool is_entering = (ant.state == ants::sim::UnitState::EnteringBase);
+            const bool is_infiltrating = (ant.state == ants::sim::UnitState::Infiltrating);
             for (const AnthillSurface& hill : anthills) {
                 const float dx_ent = tx - (hill.anchor_c + 0.5f);
                 const float dz_ent = tz - (hill.anchor_r + 0.5f);
-                if (is_entering && std::fabs(dx_ent) < 1.35f && std::fabs(dz_ent) < 1.35f) {
+                const float dist_ent = std::hypot(dx_ent, dz_ent);
+                const float dx_cap = tx - (hill.anchor_c + 2.5f);
+                const float dz_cap = tz - (hill.anchor_r + 1.5f);
+                const float dist_cap = std::hypot(dx_cap, dz_cap);
+
+                if (is_entering && dist_ent < 1.60f) {
                     // Lock cleanly onto the top volcano crater rim so Enter/Hatch dives DOWN INTO the top hole!
                     render_wx = hill.crater_wx;
                     render_wz = hill.crater_wz;
-                    hill_y = kHillCraterRimY;
                     const bool is_hatch = (ant.action == ants::sim::AntUnit::kActionHatch);
                     if (is_hatch) {
-                        burrow_depth = 1.0f - smooth01((clip_u - 0.08f) / 0.52f);
+                        burrow_depth = 1.0f - smooth01((clip_u - 0.04f) / 0.54f);
                     } else {
-                        const float d_in = smooth01((clip_u - 0.12f) / 0.34f);
-                        const float d_out = 1.0f - smooth01((clip_u - 0.54f) / 0.34f);
+                        const float d_in = smooth01((clip_u - 0.08f) / 0.34f);
+                        const float d_out = 1.0f - smooth01((clip_u - 0.58f) / 0.34f);
                         burrow_depth = std::min(d_in, d_out);
                     }
-                    // Tuck scale slightly only while inside the narrow crater shaft so wide limbs never poke out the walls
-                    ant_scale *= lerpf(1.0f, 0.64f, burrow_depth);
-                    hill_y -= 0.06f * burrow_depth;
+                    // Smoothly tuck inside the narrow crater shaft & descend into the dark pit (hidden when deep inside).
+                    ant_scale *= lerpf(1.0f, 0.48f, burrow_depth * burrow_depth);
+                    hill_y = kHillCraterRimY - 0.30f * burrow_depth;
                     break;
                 }
-                // North approach ramp (col = anchor_c, rows anchor_r-1..anchor_r): climb smoothly UP the volcano exterior
-                if (std::fabs(dx_ent) < 1.05f && tz >= hill.anchor_r - 0.45f && tz <= hill.anchor_r + 0.95f) {
-                    const float z_t = smooth01((tz - (hill.anchor_r - 0.45f)) / 0.95f);
-                    const float x_w = 1.0f - smooth01((std::fabs(dx_ent) - 0.55f) / 0.50f);
-                    const float climb = z_t * x_w;
-                    if (climb > 1e-4f) {
-                        render_wx = lerpf(tx, hill.crater_wx, climb);
-                        render_wz = lerpf(tz + kGroundAnchorZOffset, hill.crater_wz, climb);
-                        hill_y = std::max(hill_y, anthill_surface_y(hill, render_wx, render_wz) + 0.015f * climb);
-                        break;
-                    }
+                if (is_infiltrating && dist_cap < 2.25f) {
+                    // Thief raids the bottlecap secret tunnel hatch on the east shoulder of the enemy anthill!
+                    // Stand clearly visible right in front of the hinged bottlecap facing it (never buried at y=0!).
+                    render_wx = hill.cap_wx + 0.12f;
+                    render_wz = hill.cap_wz + 0.18f;
+                    yaw = std::atan2(hill.cap_wx - render_wx, hill.cap_wz - render_wz);
+                    hill_y = std::max(anthill_surface_y(hill, render_wx, render_wz), 0.14f) + 0.04f;
+                    break;
                 }
-                // Any other ant overlapping the mound skirt or east bottlecap doorstep rides on top of the mound
+                // 360-degree smooth volcano climb/descent for own-team ants approaching or leaving the entrance crater!
+                if ((ant.player_id & 3u) == hill.team_id && dist_ent < 1.40f) {
+                    const float climb = 1.0f - smooth01(dist_ent / 1.40f);
+                    render_wx = lerpf(tx, hill.crater_wx, climb);
+                    render_wz = lerpf(tz + kGroundAnchorZOffset, hill.crater_wz, climb);
+                    hill_y = std::max(hill_y, anthill_surface_y(hill, render_wx, render_wz) + 0.02f * climb);
+                    break;
+                }
+                // Any other ant (including raiding Thief walking up to/away from the bottlecap) rides on the mound surface!
                 const float dome_y = anthill_surface_y(hill, render_wx, render_wz);
                 if (dome_y > hill_y) hill_y = dome_y;
             }
+        }
+
+        // Completely underground inside the anthill nest / healing chamber: skip drawing so nothing pokes through walls!
+        if (burrow_depth > 0.94f) {
+            continue;
         }
 
         const float y_base = -model.bbox_min()[1] * ant_scale +
@@ -513,10 +635,10 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             ripples_out.push_back(WaterRipple{tx, tz, inst.phase, strength});
         }
 
-        if (ant.is_holding && !submerged && burrow_depth < 0.35f) {
+        if (ant.is_holding && !submerged && !is_burn_overlay && burrow_depth < 0.35f) {
             const float carry_mul = ant_scale / 1.15f;
-            const float bob = (ant.state == ants::sim::UnitState::Walking)
-                ? 0.03f * carry_mul * std::abs(std::sin(time_sec * 12.0f + static_cast<float>(ant.id)))
+            const float bob = is_walk_clip
+                ? 0.038f * carry_mul * std::abs(std::sin(walk_phase * 6.2831853f))
                 : 0.0f;
             const float box_fade = 1.0f - smooth01((burrow_depth - 0.10f) / 0.25f);
             InstanceData3D box{};
@@ -536,14 +658,25 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         }
     }
 
-    // Prune stale flight/morph tracks occasionally
-    if (flights_.size() > 256u && (collect_epoch_ & 63u) == 0u) {
-        for (auto it = flights_.begin(); it != flights_.end(); ) {
-            if (collect_epoch_ - it->second.last_seen > 60u) {
-                last_normal_type_.erase(it->first);
-                it = flights_.erase(it);
-            } else {
-                ++it;
+    // Prune stale flight/walk/morph tracks periodically so long matches never grow maps unboundedly.
+    if ((collect_epoch_ & 63u) == 0u) {
+        if (flights_.size() > 64u) {
+            for (auto it = flights_.begin(); it != flights_.end(); ) {
+                if (collect_epoch_ - it->second.last_seen > 60u) {
+                    last_normal_type_.erase(it->first);
+                    it = flights_.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+        if (walks_.size() > 64u) {
+            for (auto it = walks_.begin(); it != walks_.end(); ) {
+                if (collect_epoch_ - it->second.last_seen > 60u) {
+                    it = walks_.erase(it);
+                } else {
+                    ++it;
+                }
             }
         }
     }

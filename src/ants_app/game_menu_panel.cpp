@@ -325,6 +325,14 @@ void GameMenuPanel::paint(IRenderer* renderer, const hud_art::Art* art, std::vec
         const int state = static_cast<int>(i) == tab_ ? 2 : (over(r) && !asking_ ? 1 : 0);
         t.strip(kInX, uy, kTabW, sections_[i].label, state);
     }
+    // Quick-access Help button docked cleanly at the bottom of the left sidebar during live matches
+    if (!watching_) {
+        const int32_t help_y = kWellY + kWellH - kButtonH;
+        const LayoutRect help_r = s.rect(kInX, help_y, kTabW, kButtonH);
+        add(Part::Help, help_r, game_menu::kQuickHelp, 0);
+        const int help_state = is_pressed(Part::Help, game_menu::kQuickHelp, 0) ? 2 : (over(help_r) && !asking_ ? 1 : 0);
+        t.strip(kInX, help_y, kTabW, "Help", help_state);
+    }
     // the section: its rows (or the list of the controls) in a well, scrolled
     t.well(kWellX, kWellY, kWellW, kWellH);
     const LayoutRect pane = s.rect(kWellX, kWellY + 4, kWellW, kWellH - 8);
@@ -628,6 +636,10 @@ void GameMenuPanel::fire(const Item& item) {
         case Part::Go:
             close();
             host_.act(game_menu::kActLeave);
+            break;
+        case Part::Help:
+            close();
+            host_.act(game_menu::kActQuickHelp);
             break;
         case Part::Slider:
         case Part::Edit:

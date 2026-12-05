@@ -318,8 +318,8 @@ def _refit_thief_head(scene: SceneBuilder, anchors: dict) -> MeshPart:
     for node_name, tag, base_w, local_pts in ant_defs:
         u_pts = [local_pts[0], local_pts[3], local_pts[6]] if lod == "lod1" else (local_pts if lod == "showcase" else [local_pts[0], local_pts[2], local_pts[4], local_pts[6]])
         u_rads = [ant_rads[0], ant_rads[3], ant_rads[6]] if lod == "lod1" else (ant_rads if lod == "showcase" else [ant_rads[0], ant_rads[2], ant_rads[4], ant_rads[6]])
-        stalk = swept_tube(u_pts, u_rads, radial_segs=14, smooth_subdiv=3, cap_rings=4, name=f"antenna_stalk_{tag}", material="chitin_dark")
-        ant_list = [stalk] if lod != "showcase" else [stalk, ellipsoid(0.034, 0.019, 0.034, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="chitin_dark").translate(0.0, -0.004, 0.0)]
+        stalk = swept_tube(u_pts, u_rads, radial_segs=14, smooth_subdiv=3, cap_rings=4, name=f"antenna_stalk_{tag}", material="gear_dark")
+        ant_list = [stalk] if lod != "showcase" else [stalk, ellipsoid(0.034, 0.019, 0.034, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="gear_dark").translate(0.0, -0.004, 0.0)]
         scene.nodes[node_name] = ant_list
         rel = np.asarray(base_w, dtype=np.float64) - neck_vec
         scene.set_node_transform(node_name, translation=(float(rel[0]), float(rel[1]), float(rel[2])))
@@ -357,9 +357,9 @@ def _spherical_eye_cap(
     """Closed curved elliptical cap hugging a sphere of `radius` around +Z (zero flat rim poke-out)."""
     lod = get_lod()
     if lod == "lod0":
-        u_segs, v_segs = min(u_segs, 16), min(v_segs, 4)
+        u_segs, v_segs = min(u_segs, 10), min(v_segs, 2)
     elif lod == "lod1":
-        u_segs, v_segs = min(u_segs, 6), 1
+        u_segs, v_segs = min(u_segs, 8), 1
     phis = np.linspace(0.0, 1.0, v_segs + 1)[1:]
     thetas = np.linspace(0.0, 2.0 * math.pi, u_segs, endpoint=False)
     r_out = radius + thickness
@@ -434,10 +434,10 @@ def _build_unified_domino_mask(
 
     lod = get_lod()
     u_outer = 1.18
-    n_side = 12 if lod == "showcase" else (8 if lod == "lod0" else 2)
+    n_side = 12 if lod == "showcase" else (5 if lod == "lod0" else 3)
     m_ring = 4 * n_side
-    n_rad = 6 if lod == "showcase" else (4 if lod == "lod0" else 1)
-    n_back = 36 if lod == "showcase" else (24 if lod == "lod0" else 4)
+    n_rad = 6 if lod == "showcase" else (2 if lod == "lod0" else 1)
+    n_back = 36 if lod == "showcase" else (12 if lod == "lod0" else 6)
 
     # Build ordered CCW perimeter around Left Eye Patch [0, u_outer] x [v_bot(u), v_top(u)].
     perim_u = np.zeros(m_ring, dtype=np.float64)
@@ -714,7 +714,7 @@ def _pleated_cloth_tail(
     twists = np.radians(np.linspace(twist_deg[0], twist_deg[1], n))
     tangents = np.array([_normalize(pts[min(i + 1, n - 1)] - pts[max(i - 1, 0)]) for i in range(n)])
 
-    segs = 16 if lod == "showcase" else (12 if lod == "lod0" else 4)
+    segs = 16 if lod == "showcase" else (6 if lod == "lod0" else 4)
     angs = np.linspace(0.0, 2.0 * math.pi, segs, endpoint=False)
     cu = np.sign(np.cos(angs)) * (np.abs(np.cos(angs)) ** 0.72)
     # Subtle longitudinal cloth pleat crease along the broad ribbon faces.
@@ -1240,6 +1240,45 @@ def _add_thief_idle_animation(scene: SceneBuilder) -> None:
     scene.add_animation("Idle", channels, replace=True)
     sync_leg_flex_to_clip(scene, "Idle")
     sync_arm_idle_to_clip(scene, "Idle")
+
+    # Upgrade `"IdleLookout"` (2.52 s) from eyes-only into a lively sneaky head-scan + crouch lookout
+    # so switching from Idle -> IdleLookout in-game animates head, eyes, antennae, bandana & legs cleanly!
+    look_head_poses = [
+        (+0.04, -0.44, -0.08),
+        (+0.02, -0.48, -0.09),
+        (+0.04, -0.42, -0.08),
+        (-0.04,  0.00,  0.00),
+        (+0.04, +0.46, +0.08),
+        (+0.02, +0.48, +0.09),
+        (+0.04, +0.44, +0.08),
+        (+0.04, +0.40, +0.07),
+        (-0.04,  0.00,  0.00),
+        (+0.04, -0.44, -0.08),
+    ]
+    look_channels: List[AnimationChannel] = [
+        AnimationChannel("upper_body", "translation", list(times), [(bx + dx * 0.85, by + dy - 0.014, bz + 0.010) for dx, dy in zip(body_dxs, body_dys)]),
+        AnimationChannel(
+            "upper_body",
+            "rotation",
+            list(times),
+            [
+                quat_mul(body_r0, quat_from_euler_xyz(rx=0.10 + (-0.02 if abs(dx) < 1e-4 else 0.02), ry=yw * 2.4, rz=rl * 0.85))
+                for dx, yw, rl in zip(body_dxs, body_yaws, body_rolls)
+            ],
+        ),
+        AnimationChannel(
+            "head_group",
+            "rotation",
+            list(times),
+            [quat_mul(head_r0, quat_from_euler_xyz(rx=rx, ry=ry, rz=rz)) for rx, ry, rz in look_head_poses],
+        ),
+    ]
+    for ch in channels:
+        if ch.target_node in ("bandana_tails", "bandana_tail_lower", "antenna_left", "antenna_right", "gaster_group", "eye_ball_left", "eye_ball_right"):
+            look_channels.append(AnimationChannel(ch.target_node, ch.path, list(ch.times), list(ch.values), ch.interpolation))
+    scene.add_animation("IdleLookout", look_channels, replace=True)
+    sync_leg_flex_to_clip(scene, "IdleLookout")
+    sync_arm_idle_to_clip(scene, "IdleLookout")
 
 
 def build_thief(blink: float = 0.0, gaze: float = -1.0, *, lod: Optional[str] = None) -> SceneBuilder:

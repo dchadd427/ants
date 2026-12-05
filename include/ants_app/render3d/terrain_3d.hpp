@@ -136,6 +136,8 @@ private:
     gl::GLuint quad_vao_{0};
     gl::GLuint quad_vbo_{0};
     gl::GLuint chunk_inst_vbo_{0};
+    gl::GLuint water_quad_vao_{0};
+    gl::GLuint water_chunk_inst_vbo_{0};
     gl::GLuint empty_vao_{0};
     gl::GLuint bank_vao_{0};
     gl::GLuint bank_vbo_{0};
@@ -155,13 +157,19 @@ private:
     std::vector<ChunkSlot> lru_;
     std::vector<VisibleChunk> visible_chunks_;
     std::vector<ChunkInstance> chunk_instances_;
+    std::vector<ChunkInstance> water_chunk_instances_;
+    std::vector<uint8_t> chunk_has_water_;
+    int32_t chunks_x_{0};
+    int32_t chunks_y_{0};
 
     uint32_t cols_{0};
     uint32_t rows_{0};
     bool has_south_water_{false};
     std::array<uint8_t, 240u * 16u> tile_water_4x4_{};
     std::vector<uint8_t> map_rgba_;
+    std::vector<uint8_t> scratch_map_rgba_;
     std::vector<uint8_t> fog_bytes_;
+    std::vector<uint8_t> scratch_fog_bytes_;
     bool map_uploaded_{false};
     bool fog_uploaded_{false};
     uint64_t vram_bytes_{0};

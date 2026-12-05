@@ -162,11 +162,16 @@ int test_menu_panel(int& checks) {
         const std::vector<Item> list = rig.items();
         size_t tabs = 0;
         for (const Item& it : list) tabs += it.part == Part::Tab ? 1u : 0u;
-        check(tabs == 5 && find_item(list, Part::Resume) != nullptr && find_item(list, Part::Leave) != nullptr, "a match: five sections, Resume and Leave game");
+        check(tabs == 5 && find_item(list, Part::Resume) != nullptr && find_item(list, Part::Leave) != nullptr && find_item(list, Part::Help) != nullptr,
+              "a match: five sections, Resume, Leave game, and quick-access Help button");
         Rig watch(true);
         size_t watch_tabs = 0;
         for (const Item& it : watch.items()) watch_tabs += it.part == Part::Tab ? 1u : 0u;
-        check(watch_tabs == 3, "a recording: three sections (no Game, no Quick Chat)");
+        check(watch_tabs == 3 && find_item(watch.items(), Part::Help) == nullptr, "a recording: three sections (no Game, no Quick Chat, no Help)");
+        Rig help_click;
+        click(help_click.panel, find_item(help_click.items(), Part::Help)->rect);
+        check(!help_click.panel.is_open() && help_click.closed == 1 && help_click.host.acts == std::vector<int>{gm::kActQuickHelp},
+              "Escape menu sidebar Help button closes the menu and opens Quick Help");
         check(rig.items().size() > 0 && Rig().panel.items().size() == list.size(), "the same walk gives the same places");
         GameMenuPanel closed(rig.host);
         check(closed.items().empty() && !closed.on_key(SDLK_ESCAPE, false) && !closed.on_mouse_down(10, 10, kLeft), "a panel that is closed has no places and takes nothing");

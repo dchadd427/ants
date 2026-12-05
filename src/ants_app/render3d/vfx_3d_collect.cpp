@@ -126,26 +126,26 @@ void emit_bomb_explosion(float x, float z, uint32_t elapsed_ms, uint32_t duratio
             out.alpha_billboards.push_back(VfxBillboard3D{
                 x + std::cos(ang) * r, py, z + std::sin(ang) * r, (0.56f + hash01(s + 4u) * 0.22f) * (0.42f + 0.72f * env),
                 su, 0.96f, (i % 2 == 0 ? 1.0f : -1.0f) * su * 1.3f, hash01(s + 5u),
-                tone * 1.05f, tone, tone * 0.96f, env * 0.76f,
+                tone * 1.05f, tone, tone * 0.96f, env * 0.58f,
                 1.0f, std::max(0.0f, 1.0f - su * 2.2f), 0.0f, 0.0f
             });
         }
         for (int i = 0; i < 4; ++i) {
             const float ang = (static_cast<float>(i) / 4.0f) * kTwoPi + 0.45f;
-            const float r = lerpf(0.28f, 0.88f, std::pow(su, 0.72f));
+            const float r = lerpf(0.36f, 0.96f, std::pow(su, 0.72f));
             const float py = lerpf(0.65f, 2.05f + static_cast<float>(i) * 0.14f, std::pow(su, 0.78f));
             const float env = smooth01(su / 0.25f) * std::pow(1.0f - smooth01((su - 0.34f) / 0.66f), 1.35f);
             if (env < 0.03f) continue;
             out.alpha_billboards.push_back(VfxBillboard3D{
-                x + std::cos(ang) * r, py, z + std::sin(ang) * r, 0.66f * (0.45f + 0.70f * env),
+                x + std::cos(ang) * r, py, z + std::sin(ang) * r, 0.60f * (0.45f + 0.70f * env),
                 su, 1.05f, su * 0.9f, hash01(base_seed + 607u + static_cast<uint32_t>(i)),
-                0.36f, 0.34f, 0.33f, env * 0.72f,
+                0.36f, 0.34f, 0.33f, env * 0.54f,
                 1.0f, std::max(0.0f, 0.8f - su * 2.0f), 0.0f, 0.0f
             });
         }
     }
 
-    // Multi-lobe volcanic FBM fireball plumes (blazing brightly out of the smoke ring)
+    // Multi-lobe volcanic FBM fireball plumes (blazing brightly out of the smoke ring, clear core for blasted-ant readability)
     if (u < 0.72f) {
         for (int i = 0; i < 10; ++i) {
             const float delay = static_cast<float>(i % 3) * 0.035f;
@@ -153,15 +153,15 @@ void emit_bomb_explosion(float x, float z, uint32_t elapsed_ms, uint32_t duratio
             const float pu = clamp01((u - delay) / (0.66f - delay));
             const float ang = (static_cast<float>(i) / 10.0f) * kTwoPi + hash01(base_seed + 31u + static_cast<uint32_t>(i)) * 0.5f;
             const bool inner = (i < 4);
-            const float rad = lerpf(inner ? 0.10f : 0.26f, inner ? 0.62f : 1.32f, std::pow(pu, 0.62f));
-            const float py = lerpf(0.28f, inner ? 1.58f : 1.04f, std::pow(pu, 0.74f));
+            const float rad = lerpf(inner ? 0.20f : 0.30f, inner ? 0.74f : 1.36f, std::pow(pu, 0.62f));
+            const float py = lerpf(0.26f, inner ? 1.48f : 1.02f, std::pow(pu, 0.74f));
             const float env = (pu < 0.30f) ? smooth01(pu / 0.30f) : (1.0f - std::pow((pu - 0.30f) / 0.70f, 1.25f));
-            const float sz = (inner ? 0.80f : 0.70f) * (0.35f + 0.85f * env);
+            const float sz = (inner ? 0.70f : 0.64f) * (0.35f + 0.85f * env);
             if (sz < 0.08f) continue;
             out.alpha_billboards.push_back(VfxBillboard3D{
                 x + std::cos(ang) * rad, py, z + std::sin(ang) * rad, sz,
                 pu, inner ? 1.18f : 0.95f, ang * 0.3f + pu * 1.4f, hash01(base_seed + 71u + static_cast<uint32_t>(i) * 7u),
-                1.00f, inner ? 0.88f : 0.54f, inner ? 0.34f : 0.08f, env * 0.94f,
+                1.00f, inner ? 0.88f : 0.54f, inner ? 0.34f : 0.08f, env * 0.76f,
                 0.0f, inner ? 0.65f : 0.18f, 0.0f, 0.0f
             });
         }
@@ -840,6 +840,38 @@ void collect_vfx_frame(const SceneList& scene,
             2.0f, 0.0f, 0.0f, 1.0f
         });
         ++out.counts.xmarks;
+    }
+
+    // 8. Subtle sunlit floating golden pollen / dust motes drifting softly over visible terrain (strictly Fog-of-War gated!)
+    const float span_x = std::max(1.0f, max_tx - min_tx), span_z = std::max(1.0f, max_tz - min_tz);
+    const float cell = std::clamp(std::sqrt(span_x * span_z) * 0.24f, 3.5f, 10.0f);
+    const float map_w = (scene.map_width > 0u) ? static_cast<float>(scene.map_width) : 1024.0f;
+    const float map_h = (scene.map_height > 0u) ? static_cast<float>(scene.map_height) : 1024.0f;
+    const int32_t cx0 = static_cast<int32_t>(std::floor(std::max(0.0f, min_tx) / cell));
+    const int32_t cx1 = static_cast<int32_t>(std::floor(std::min(map_w, max_tx) / cell));
+    const int32_t cz0 = static_cast<int32_t>(std::floor(std::max(0.0f, min_tz) / cell));
+    const int32_t cz1 = static_cast<int32_t>(std::floor(std::min(map_h, max_tz) / cell));
+    int emitted_motes = 0;
+    for (int32_t cz = cz0; cz <= cz1 && emitted_motes < 18; ++cz) {
+        for (int32_t cx = cx0; cx <= cx1 && emitted_motes < 18; ++cx) {
+            const uint32_t seed = static_cast<uint32_t>(cx * 73856093) ^ static_cast<uint32_t>(cz * 19349663) ^ 0x51A7u;
+            const float h0 = hash01(seed), h1 = hash01(seed + 11u), h2 = hash01(seed + 29u), h3 = hash01(seed + 53u);
+            const float fx = std::fmod(h0 + time_sec * (0.045f + h2 * 0.025f) + 100.0f, 1.0f);
+            const float fz = std::fmod(h1 + time_sec * (0.022f + h3 * 0.015f) + 100.0f, 1.0f);
+            const float wx = (static_cast<float>(cx) + fx) * cell;
+            const float wz = (static_cast<float>(cz) + fz) * cell;
+            if (wx < 0.5f || wz < 0.5f || wx > map_w - 0.5f || wz > map_h - 0.5f || !tile_visible(world_fog_guard, wx, wz)) continue;
+            const float edge_fade = std::sin(fx * kPi) * std::sin(fz * kPi);
+            const float twinkle = 0.55f + 0.45f * std::sin(time_sec * (1.4f + h2 * 1.6f) + h3 * kTwoPi);
+            const float alpha = clamp01(edge_fade * 1.45f) * twinkle * 0.28f;
+            if (alpha < 0.03f) continue;
+            const float py = 0.48f + h2 * 1.15f + 0.16f * std::sin(time_sec * 1.1f + h0 * kTwoPi);
+            out.additive_billboards.push_back(VfxBillboard3D{
+                wx, py, wz, 0.055f + h3 * 0.035f, 0.0f, 1.0f, time_sec * 0.4f + h1 * kTwoPi, h0,
+                1.00f, 0.94f, 0.72f, alpha, 2.0f, 4.0f, 0.0f, 0.0f
+            });
+            ++emitted_motes;
+        }
     }
 }
 

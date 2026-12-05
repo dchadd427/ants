@@ -42,7 +42,9 @@ if np is not None:
             _slerp,
             _visible_mesh_samples,
         )
+        from .leg_rig import _quat_conj, _quat_rotate, leg_rig_info
         from .mesh_core import AnimationChannel, AnimationClip, SceneBuilder, quat_from_euler_xyz, quat_mul
+        from .shared_clips_loco import _eval_pose_min_y, _visible_node_verts, solve_walk_leg_channels
     except ImportError:
         from base_ant import sync_leg_flex_to_clip  # type: ignore
         from hit_clips_special import (  # type: ignore
@@ -54,7 +56,9 @@ if np is not None:
             _slerp,
             _visible_mesh_samples,
         )
+        from leg_rig import _quat_conj, _quat_rotate, leg_rig_info  # type: ignore
         from mesh_core import AnimationChannel, AnimationClip, SceneBuilder, quat_from_euler_xyz, quat_mul  # type: ignore
+        from shared_clips_loco import _eval_pose_min_y, _visible_node_verts, solve_walk_leg_channels  # type: ignore
 
 Vec3 = Tuple[float, float, float]
 Quat = Tuple[float, float, float, float]
@@ -233,24 +237,24 @@ def add_lunchbox_socket(scene: SceneBuilder, ant_class: str) -> str:
 
 
 def apply_team_readability_polish(scene: SceneBuilder, ant_class: str) -> None:
-    """Boost 53-degree top-down team chitin visibility on Bomber, Fire, and Swimmer (0 added triangles)."""
+    """Keep primary upper-arm armor team-colored on Bomber, Fire, and Swimmer while forearms/claws stay natural dark chitin."""
     if ant_class not in ("bomber", "fire", "swimmer"):
         return
 
-    # Promote upper & lower arm shells from dark accent to primary team chitin (matching legs & Combat).
-    for arm_node in ("arm_left", "forearm_left", "arm_right", "forearm_right"):
+    # Promote upper-arm carapace sleeves only (forearms & hand claws stay natural dark chitin `gear_dark`).
+    for arm_node in ("arm_left", "arm_right"):
         for part in scene.nodes.get(arm_node, []):
             if part.material == "chitin_dark":
                 part.material = "chitin_team"
 
-    # Give Swimmer's scuba tank dorsal bracket & straps crisp team color so back-view readability pops.
+    # Give Swimmer's scuba tank twin straps tasteful team accents (keep bracket dark rubber/iron).
     if ant_class == "swimmer":
         for part in scene.nodes.get("scuba_tank", []):
-            if part.name in ("scuba_tank_bracket", "scuba_tank_band_0", "scuba_tank_band_1"):
+            if part.name in ("scuba_tank_band_0", "scuba_tank_band_1"):
                 part.material = "chitin_team"
 
     # Gently brighten upward-facing dorsal vertex-color AO on primary team chitin while keeping crevices deep.
-    for node_n in ("head", "body", "gaster", "arm_left", "forearm_left", "arm_right", "forearm_right"):
+    for node_n in ("head", "body", "gaster", "arm_left", "arm_right"):
         for part in scene.nodes.get(node_n, []):
             if part.material != "chitin_team" or part.colors is None or len(part.normals) != len(part.colors):
                 continue
@@ -273,10 +277,9 @@ def _carry_arm_scales(ant_class: str) -> Tuple[float, float]:
 
 
 def _add_carry_walk(scene: SceneBuilder, ant_class: str) -> AnimationClip:
-    """Attach 0.60 s weighted `"CarryWalk"` reusing Walk's exact grounded 4-leg gait + cradled carry arm."""
-    walk = next((c for c in scene.animations if c.name == "Walk"), None)
+    """Attach bold 0.60 s `"CarryWalk"` with exact hip-locked 4-leg stride + cradled carry arm."""
     dur = CARRY_WALK_DURATION
-    n_steps = 12
+    n_steps = 24
     times = [round(dur * k / n_steps, 5) for k in range(n_steps + 1)]
     l_sc, r_sc = _carry_arm_scales(ant_class)
     bx, by, bz = _rest_t(scene, "upper_body")
@@ -291,28 +294,34 @@ def _add_carry_walk(scene: SceneBuilder, ant_class: str) -> AnimationClip:
     fr_d: List[Vec3] = []
     ant_l_d: List[Vec3] = []
     ant_r_d: List[Vec3] = []
+    tail_nodes = [n for n in ("bandana_tails", "bandana_tail_lower") if n in scene.nodes and scene.get_node(n)]
+    tail_d: Dict[str, List[Vec3]] = {n: [] for n in tail_nodes}
 
     for k in range(n_steps + 1):
         ph = 2.0 * math.pi * (k / n_steps)
         s1, c1 = math.sin(ph), math.cos(ph)
-        bob = 0.5 * (1.0 - math.cos(2.0 * ph))
-        ub_t.append((bx + 0.008 * s1, by - 0.014 * bob, bz + 0.012))
-        ub_d.append((+0.11 + 0.045 * bob, 0.055 * s1, 0.032 * c1))
-        hd_d.append((-0.09 - 0.025 * bob, -0.045 * s1, -0.020 * c1))
-        gs_d.append((-0.08 + 0.06 * bob, -0.03 * s1, 0.0))
-        # Left arm holds lunchbox aloft & forward with subtle rhythmic carry bounce.
-        al_d.append((l_sc * (-0.54 - 0.06 * bob), l_sc * (-0.18 + 0.04 * s1), l_sc * (+0.22 + 0.04 * bob)))
-        fl_d.append((l_sc * (-0.42 - 0.05 * bob), l_sc * (+0.10), l_sc * (+0.08)))
-        # Right arm swings cleanly as walking counterweight.
-        ar_d.append((r_sc * (+0.06 + 0.34 * s1), r_sc * (-0.10 * c1), r_sc * (-0.16 - 0.06 * bob)))
-        fr_d.append((r_sc * (-0.16 + 0.14 * s1), 0.0, 0.0))
-        ant_l_d.append((-0.07 * bob, 0.0, +0.04 * s1))
-        ant_r_d.append((-0.07 * bob, 0.0, -0.04 * s1))
+        s2, c2 = math.sin(2.0 * ph), math.cos(2.0 * ph)
+        bob = 0.5 * (1.0 - c2)
+        ub_t.append((bx + 0.014 * s1, by - 0.012 + 0.042 * bob, bz + 0.014 + 0.010 * s2))
+        ub_d.append((+0.14 + 0.070 * bob, 0.125 * s1, -0.045 * s1))
+        hd_d.append((-0.10 - 0.045 * bob, -0.085 * s1, +0.032 * s1))
+        gs_d.append((-0.08 + 0.14 * c2, -0.12 * s1, 0.0))
+        # Left arm holds lunchbox aloft & forward with lively rhythmic carry bounce.
+        al_d.append((l_sc * (-0.56 - 0.08 * bob), l_sc * (-0.18 + 0.06 * s1), l_sc * (+0.22 + 0.05 * bob)))
+        fl_d.append((l_sc * (-0.42 - 0.06 * bob), l_sc * (+0.10), l_sc * (+0.08)))
+        # Right arm pumps briskly as walking counterweight.
+        ar_d.append((r_sc * (+0.08 + 0.68 * s1), r_sc * (-0.12 * c1), r_sc * (-0.16 - 0.08 * bob)))
+        fr_d.append((r_sc * (-0.22 + 0.24 * s1), 0.0, 0.0))
+        ant_l_d.append((-0.18 * c2, 0.0, +0.14 * s1))
+        ant_r_d.append((-0.18 * c2, 0.0, -0.14 * s1))
+        for idx_t, tn in enumerate(tail_nodes):
+            tail_d[tn].append((0.16 * s2, (0.24 if idx_t == 0 else -0.18) * s1, 0.0))
 
     ub_t[-1] = ub_t[0]
+    ub_rs = _quat_track(_rest_r(scene, "upper_body"), ub_d)
     channels: List[AnimationChannel] = [
         AnimationChannel("upper_body", "translation", list(times), ub_t),
-        AnimationChannel("upper_body", "rotation", list(times), _quat_track(_rest_r(scene, "upper_body"), ub_d)),
+        AnimationChannel("upper_body", "rotation", list(times), ub_rs),
         AnimationChannel("head_group", "rotation", list(times), _quat_track(_rest_r(scene, "head_group"), hd_d)),
     ]
     if "gaster_group" in scene.nodes:
@@ -327,22 +336,13 @@ def _add_carry_walk(scene: SceneBuilder, ant_class: str) -> AnimationClip:
     ):
         if node_n in scene.nodes and scene.get_node(node_n):
             channels.append(AnimationChannel(node_n, "rotation", list(times), _quat_track(_rest_r(scene, node_n), deltas)))
+    for tn, deltas in tail_d.items():
+        channels.append(AnimationChannel(tn, "rotation", list(times), _quat_track(_rest_r(scene, tn), deltas)))
 
-    # Reuse Walk's exact grounded 4-leg stride channels so CarryWalk stays 100% floor-locked.
-    copied_legs = False
-    if walk is not None:
-        for ch in walk.channels:
-            if ch.target_node in _LEG_NODES:
-                channels.append(
-                    AnimationChannel(ch.target_node, ch.path, list(ch.times), list(ch.values), ch.interpolation)
-                )
-                copied_legs = True
-
+    # Solve exact hip-locked 4-leg stride directly against CarryWalk's upper_body trajectory (0.000 mm hip gap!).
+    channels.extend(solve_walk_leg_channels(scene, ant_class, times, ub_t, ub_rs, stride_scale=0.96))
     channels.extend(_hidden_prop_channels(scene, dur))
-    clip = scene.add_animation("CarryWalk", channels, replace=True)
-    if not copied_legs:
-        sync_leg_flex_to_clip(scene, "CarryWalk", knee_bow=1.05, splay=0.25, swivel=0.0)
-    return clip
+    return scene.add_animation("CarryWalk", channels, replace=True)
 
 
 def _add_carry_idle(scene: SceneBuilder, ant_class: str) -> AnimationClip:
@@ -577,7 +577,19 @@ def _add_swimmer_idle_water(scene: SceneBuilder) -> AnimationClip:
             channels.append(AnimationChannel(node_n, "rotation", list(times), _quat_track(_rest_r(scene, node_n), deltas)))
     for ln, deltas in leg_d.items():
         if ln in scene.nodes and scene.get_node(ln):
-            channels.append(AnimationChannel(ln, "rotation", list(times), _quat_track(_rest_r(scene, ln), deltas)))
+            r0 = _rest_r(scene, ln)
+            t0 = np.asarray(_rest_t(scene, ln), dtype=np.float64)
+            xf_l = scene.get_node_transform(ln)
+            s0 = np.asarray(xf_l.scale if xf_l is not None else (1.0, 1.0, 1.0), dtype=np.float64)
+            rig_entry = next((item for item in leg_rig_info(scene) if item[0] == ln), None)
+            q_list = _quat_track(r0, deltas)
+            channels.append(AnimationChannel(ln, "rotation", list(times), q_list))
+            if rig_entry is not None:
+                hip_w = rig_entry[2]
+                hip_loc = _quat_rotate(_quat_conj(r0), hip_w - t0) / np.where(np.abs(s0) > 1e-8, s0, 1.0)
+                t_list = [tuple(float(c) for c in (hip_w - _quat_rotate(q, hip_loc * s0))) for q in q_list]
+                t_list[-1] = t_list[0]
+                channels.append(AnimationChannel(ln, "translation", list(times), t_list))
     channels.extend(_hidden_prop_channels(scene, dur))
 
     clip = scene.add_animation("IdleWater", channels, replace=True)
@@ -653,10 +665,36 @@ def _add_swimmer_bridge_demolish(scene: SceneBuilder, clip_name: str, dur: float
         (0.00, 0.00, 0.00),
     ]
 
+    # Floor safety guard: ensure shovel tip & body never clip below Y = 0.0 during low pry keyframes.
+    node_verts = _visible_node_verts(scene)
+    ub_qs = _quat_track(_rest_r(scene, "upper_body"), ub_e)
+    hd_qs = _quat_track(_rest_r(scene, "head_group"), hd_e)
+    ar_qs = _quat_track(_rest_r(scene, "arm_right"), ar_d) if "arm_right" in scene.nodes else []
+    fr_qs = _quat_track(_rest_r(scene, "forearm_right"), fr_d) if "forearm_right" in scene.nodes else []
+    al_qs = _quat_track(_rest_r(scene, "arm_left"), al_d) if "arm_left" in scene.nodes else []
+    ub_t_safe: List[Vec3] = []
+    for k in range(len(times)):
+        px, py, pz = ub_t[k]
+        ov: Dict[str, Dict[str, Tuple[float, ...]]] = {
+            "upper_body": {"translation": (px, py, pz), "rotation": ub_qs[k]},
+            "head_group": {"rotation": hd_qs[k]},
+        }
+        if ar_qs:
+            ov["arm_right"] = {"rotation": ar_qs[k]}
+        if fr_qs:
+            ov["forearm_right"] = {"rotation": fr_qs[k]}
+        if al_qs:
+            ov["arm_left"] = {"rotation": al_qs[k]}
+        my = _eval_pose_min_y(scene, ov, node_verts)
+        if my < 0.004:
+            py += 0.006 - my
+        ub_t_safe.append((px, py, pz))
+    ub_t_safe[-1] = ub_t_safe[0]
+
     channels: List[AnimationChannel] = [
-        AnimationChannel("upper_body", "translation", list(times), ub_t),
-        AnimationChannel("upper_body", "rotation", list(times), _quat_track(_rest_r(scene, "upper_body"), ub_e)),
-        AnimationChannel("head_group", "rotation", list(times), _quat_track(_rest_r(scene, "head_group"), hd_e)),
+        AnimationChannel("upper_body", "translation", list(times), ub_t_safe),
+        AnimationChannel("upper_body", "rotation", list(times), ub_qs),
+        AnimationChannel("head_group", "rotation", list(times), hd_qs),
     ]
     if "gaster_group" in scene.nodes:
         channels.append(

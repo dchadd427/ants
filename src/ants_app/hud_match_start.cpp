@@ -55,7 +55,9 @@ void HUD::render_match_start_modal(IRenderer& renderer, const assets::AssetArchi
 // a key event beside it would type every letter twice (the application does not hand a printable key to the HUD when no dialog is up; with the card up it does).
 bool HUD::handle_countdown_key(int32_t key, uint16_t mod, bool repeat) {
     const bool ctrl = (mod & KMOD_CTRL) != 0 || (mod & KMOD_GUI) != 0;
-    if (options_.chat && !ctrl && key == SDLK_BACKSPACE) {
+    const bool shift = (mod & KMOD_SHIFT) != 0;
+    const bool can_edit = options_.chat && (!modern_3d_hud_ || hud_3d_.chat_input_open());
+    if (can_edit && !ctrl && key == SDLK_BACKSPACE) {
         if (!chat_input_.empty()) chat_input_.pop_back();
         return true;
     }
@@ -64,7 +66,14 @@ bool HUD::handle_countdown_key(int32_t key, uint16_t mod, bool repeat) {
             if (!repeat && options_.chat) trigger_quick_chat(static_cast<size_t>(key - SDLK_F9));
             return true;
         case SDLK_RETURN: case SDLK_KP_ENTER:
-            send_chat_message();
+            if (!repeat || !modern_3d_hud_) send_chat_message(shift);
+            return true;
+        case SDLK_ESCAPE:
+            if (modern_3d_hud_ && hud_3d_.chat_input_open()) {
+                chat_input_.clear();
+                hud_3d_.close_chat_input(clock_ms());
+                sync_hud_3d_layout();
+            }
             return true;
         case 'q': case 'Q':
             if (ctrl) open_quit_dialog();

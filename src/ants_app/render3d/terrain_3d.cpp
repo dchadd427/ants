@@ -116,23 +116,30 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
     gl::gen_vertex_arrays(1, &quad_vao_);
     gl::gen_buffers(1, &quad_vbo_);
     gl::gen_buffers(1, &chunk_inst_vbo_);
-    gl::bind_vertex_array(quad_vao_);
+    gl::gen_vertex_arrays(1, &water_quad_vao_);
+    gl::gen_buffers(1, &water_chunk_inst_vbo_);
     gl::bind_buffer(gl::kArrayBuffer, quad_vbo_);
     gl::buffer_data(gl::kArrayBuffer, sizeof(kQuadVerts), kQuadVerts, gl::kStaticDraw);
-    gl::enable_vertex_attrib_array(0);
-    gl::vertex_attrib_pointer(0, 2, gl::kFloat, gl::kFalse, 0, nullptr);
 
-    gl::bind_buffer(gl::kArrayBuffer, chunk_inst_vbo_);
-    gl::buffer_data(gl::kArrayBuffer,
-                    static_cast<gl::GLsizeiptr>(static_cast<size_t>(kMaxDesktopSlots) * sizeof(ChunkInstance)),
-                    nullptr, gl::kDynamicDraw);
-    const gl::GLsizei cstride = static_cast<gl::GLsizei>(sizeof(ChunkInstance));
-    gl::enable_vertex_attrib_array(1);
-    gl::vertex_attrib_pointer(1, 4, gl::kFloat, gl::kFalse, cstride, reinterpret_cast<const void*>(offsetof(ChunkInstance, ox)));
-    gl::vertex_attrib_divisor(1, 1);
-    gl::enable_vertex_attrib_array(2);
-    gl::vertex_attrib_pointer(2, 1, gl::kFloat, gl::kFalse, cstride, reinterpret_cast<const void*>(offsetof(ChunkInstance, layer)));
-    gl::vertex_attrib_divisor(2, 1);
+    auto setup_chunk_vao = [&](gl::GLuint vao, gl::GLuint inst_vbo) {
+        gl::bind_vertex_array(vao);
+        gl::bind_buffer(gl::kArrayBuffer, quad_vbo_);
+        gl::enable_vertex_attrib_array(0);
+        gl::vertex_attrib_pointer(0, 2, gl::kFloat, gl::kFalse, 0, nullptr);
+        gl::bind_buffer(gl::kArrayBuffer, inst_vbo);
+        gl::buffer_data(gl::kArrayBuffer,
+                        static_cast<gl::GLsizeiptr>(static_cast<size_t>(kMaxDesktopSlots) * sizeof(ChunkInstance)),
+                        nullptr, gl::kStreamDraw);
+        const gl::GLsizei cstride = static_cast<gl::GLsizei>(sizeof(ChunkInstance));
+        gl::enable_vertex_attrib_array(1);
+        gl::vertex_attrib_pointer(1, 4, gl::kFloat, gl::kFalse, cstride, reinterpret_cast<const void*>(offsetof(ChunkInstance, ox)));
+        gl::vertex_attrib_divisor(1, 1);
+        gl::enable_vertex_attrib_array(2);
+        gl::vertex_attrib_pointer(2, 1, gl::kFloat, gl::kFalse, cstride, reinterpret_cast<const void*>(offsetof(ChunkInstance, layer)));
+        gl::vertex_attrib_divisor(2, 1);
+    };
+    setup_chunk_vao(quad_vao_, chunk_inst_vbo_);
+    setup_chunk_vao(water_quad_vao_, water_chunk_inst_vbo_);
     gl::bind_vertex_array(0u);
     gl::bind_buffer(gl::kArrayBuffer, 0u);
 
@@ -387,12 +394,15 @@ void TerrainRenderer3D::destroy_map_resources() noexcept {
     lru_.clear();
     visible_chunks_.clear();
     chunk_instances_.clear();
-    cols_ = 0u;
-    rows_ = 0u;
+    water_chunk_instances_.clear();
+    chunk_has_water_.clear();
+    chunks_x_ = chunks_y_ = 0;
+    cols_ = rows_ = 0u;
     map_rgba_.clear();
+    scratch_map_rgba_.clear();
     fog_bytes_.clear();
-    map_uploaded_ = false;
-    fog_uploaded_ = false;
+    scratch_fog_bytes_.clear();
+    map_uploaded_ = fog_uploaded_ = false;
     vram_bytes_ = static_vram_bytes_;
 }
 
@@ -404,13 +414,16 @@ void TerrainRenderer3D::shutdown() noexcept {
         if (mask_fbo_ != 0u) gl::delete_framebuffers(1, &mask_fbo_);
         if (atlas_tex_ != 0u) gl::delete_textures(1, &atlas_tex_);
         if (mask_atlas_tex_ != 0u) gl::delete_textures(1, &mask_atlas_tex_);
+        if (water_chunk_inst_vbo_ != 0u) gl::delete_buffers(1, &water_chunk_inst_vbo_);
+        if (water_quad_vao_ != 0u) gl::delete_vertex_arrays(1, &water_quad_vao_);
         if (chunk_inst_vbo_ != 0u) gl::delete_buffers(1, &chunk_inst_vbo_);
         if (quad_vbo_ != 0u) gl::delete_buffers(1, &quad_vbo_);
         if (quad_vao_ != 0u) gl::delete_vertex_arrays(1, &quad_vao_);
         if (empty_vao_ != 0u) gl::delete_vertex_arrays(1, &empty_vao_);
     }
     scratch_a_ = scratch_b_ = mask_fbo_ = 0u;
-    atlas_tex_ = mask_atlas_tex_ = chunk_inst_vbo_ = quad_vbo_ = quad_vao_ = empty_vao_ = 0u;
+    atlas_tex_ = mask_atlas_tex_ = water_chunk_inst_vbo_ = water_quad_vao_ = 0u;
+    chunk_inst_vbo_ = quad_vbo_ = quad_vao_ = empty_vao_ = 0u;
     ground_prog_.destroy();
     bank_prog_.destroy();
     basin_prog_.destroy();
@@ -442,11 +455,14 @@ bool TerrainRenderer3D::ensure_mask_cache(uint32_t cols, uint32_t rows) {
     gl::gen_textures(1, &mask_array_);
     if (mask_array_ == 0u) return false;
 
+    auto set_tex_clamp = [](gl::GLenum target, gl::GLenum filter) {
+        gl::tex_parameter_i(target, gl::kTextureMinFilter, static_cast<gl::GLint>(filter));
+        gl::tex_parameter_i(target, gl::kTextureMagFilter, static_cast<gl::GLint>(filter));
+        gl::tex_parameter_i(target, gl::kTextureWrapS, static_cast<gl::GLint>(gl::kClampToEdge));
+        gl::tex_parameter_i(target, gl::kTextureWrapT, static_cast<gl::GLint>(gl::kClampToEdge));
+    };
     gl::bind_texture(gl::kTexture2DArray, mask_array_);
-    gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureMinFilter, static_cast<gl::GLint>(gl::kLinear));
-    gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kLinear));
-    gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureWrapS, static_cast<gl::GLint>(gl::kClampToEdge));
-    gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureWrapT, static_cast<gl::GLint>(gl::kClampToEdge));
+    set_tex_clamp(gl::kTexture2DArray, gl::kLinear);
     gl::tex_image_3d(gl::kTexture2DArray, 0, static_cast<gl::GLint>(gl::kRgba8),
                      kChunkTexSize, kChunkTexSize, want_slots, 0,
                      gl::kRgba, gl::kUnsignedByte, nullptr);
@@ -472,19 +488,18 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
         rows_ = rows;
         ensure_mask_cache(cols, rows);
 
+        auto set_2d_clamp = [](gl::GLenum filter) {
+            gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMinFilter, static_cast<gl::GLint>(filter));
+            gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMagFilter, static_cast<gl::GLint>(filter));
+            gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapS, static_cast<gl::GLint>(gl::kClampToEdge));
+            gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapT, static_cast<gl::GLint>(gl::kClampToEdge));
+        };
         gl::gen_textures(1, &map_tex_);
         gl::bind_texture(gl::kTexture2D, map_tex_);
-        gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMinFilter, static_cast<gl::GLint>(gl::kNearest));
-        gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kNearest));
-        gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapS, static_cast<gl::GLint>(gl::kClampToEdge));
-        gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapT, static_cast<gl::GLint>(gl::kClampToEdge));
-
+        set_2d_clamp(gl::kNearest);
         gl::gen_textures(1, &fog_tex_);
         gl::bind_texture(gl::kTexture2D, fog_tex_);
-        gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMinFilter, static_cast<gl::GLint>(gl::kLinear));
-        gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kLinear));
-        gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapS, static_cast<gl::GLint>(gl::kClampToEdge));
-        gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapT, static_cast<gl::GLint>(gl::kClampToEdge));
+        set_2d_clamp(gl::kLinear);
         gl::bind_texture(gl::kTexture2D, 0u);
 
         vram_bytes_ = static_vram_bytes_ +
@@ -494,9 +509,10 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
     }
 
     const size_t total_cells = static_cast<size_t>(cols) * static_cast<size_t>(rows);
-    std::vector<uint8_t> new_map(total_cells * 4u, 255u);
+    scratch_map_rgba_.resize(total_cells * 4u);
     bool south_water = false;
-    bool terrain_changed = !map_uploaded_ || (map_rgba_.size() != new_map.size());
+    bool terrain_changed = !map_uploaded_ || (map_rgba_.size() != scratch_map_rgba_.size());
+    bool any_map_change = terrain_changed;
 
     for (uint32_t r = 0u; r < rows; ++r) {
         for (uint32_t c = 0u; c < cols; ++c) {
@@ -504,42 +520,33 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
             uint8_t atlas_idx = kAtlasDirt;
             if (level_set && cell.terrain_id < tile_anim_id.size()) {
                 const int32_t anim_id = tile_anim_id[cell.terrain_id];
-                if (anim_id >= kGroundFirstChdId && anim_id <= kGroundLastChdId) {
-                    atlas_idx = static_cast<uint8_t>(anim_id - kGroundFirstChdId);
-                } else if (cell.terrain_type == ants::sim::TERRAIN_WATER) {
-                    atlas_idx = kAtlasWater;
-                } else if (cell.is_mud || cell.surface_type == ants::sim::SurfaceType::Mud) {
-                    atlas_idx = kAtlasMud;
-                } else if (cell.surface_type == ants::sim::SurfaceType::Slate) {
-                    atlas_idx = kAtlasSlate;
-                } else if (cell.surface_type == ants::sim::SurfaceType::Gravel) {
-                    atlas_idx = kAtlasSand;
-                }
+                if (anim_id >= kGroundFirstChdId && anim_id <= kGroundLastChdId) atlas_idx = static_cast<uint8_t>(anim_id - kGroundFirstChdId);
+                else if (cell.terrain_type == ants::sim::TERRAIN_WATER) atlas_idx = kAtlasWater;
+                else if (cell.is_mud || cell.surface_type == ants::sim::SurfaceType::Mud) atlas_idx = kAtlasMud;
+                else if (cell.surface_type == ants::sim::SurfaceType::Slate) atlas_idx = kAtlasSlate;
+                else if (cell.surface_type == ants::sim::SurfaceType::Gravel) atlas_idx = kAtlasSand;
             } else {
                 if (cell.terrain_type == ants::sim::TERRAIN_WATER) atlas_idx = kAtlasWater;
                 else if (cell.is_mud || cell.surface_type == ants::sim::SurfaceType::Mud) atlas_idx = kAtlasMud;
                 else if (cell.surface_type == ants::sim::SurfaceType::Slate) atlas_idx = kAtlasSlate;
                 else if (cell.surface_type == ants::sim::SurfaceType::Gravel) atlas_idx = kAtlasSand;
             }
-            if (r + 1u == rows && (atlas_idx == kAtlasWater || cell.terrain_type == ants::sim::TERRAIN_WATER)) {
-                south_water = true;
-            }
+            if (r + 1u == rows && (atlas_idx == kAtlasWater || cell.terrain_type == ants::sim::TERRAIN_WATER)) south_water = true;
             const bool fire_visible = cell.has_fire() && (!world.fog_of_war_enabled || world.is_tile_revealed(static_cast<int32_t>(c), static_cast<int32_t>(r)));
             const size_t o = (static_cast<size_t>(r) * cols + c) * 4u;
-            new_map[o + 0u] = atlas_idx;
-            new_map[o + 1u] = fire_visible ? 255u : 0u;
-            new_map[o + 2u] = static_cast<uint8_t>((c * 31u + r * 17u) & 0xFFu);
-            new_map[o + 3u] = 255u;
-            if (!terrain_changed && map_rgba_[o + 0u] != atlas_idx) {
-                terrain_changed = true;
-            }
+            const uint8_t fire_u8 = fire_visible ? 255u : 0u;
+            scratch_map_rgba_[o + 0u] = atlas_idx;
+            scratch_map_rgba_[o + 1u] = fire_u8;
+            scratch_map_rgba_[o + 2u] = static_cast<uint8_t>((c * 31u + r * 17u) & 0xFFu);
+            scratch_map_rgba_[o + 3u] = 255u;
+            if (!terrain_changed && map_rgba_[o + 0u] != atlas_idx) { terrain_changed = true; any_map_change = true; }
+            else if (!any_map_change && map_rgba_[o + 1u] != fire_u8) { any_map_change = true; }
         }
     }
     has_south_water_ = south_water;
 
-    const bool any_map_change = !map_uploaded_ || (map_rgba_ != new_map);
     if (any_map_change) {
-        map_rgba_ = std::move(new_map);
+        map_rgba_.swap(scratch_map_rgba_);
         gl::active_texture(gl::kTexture0);
         gl::bind_texture(gl::kTexture2D, map_tex_);
         gl::pixel_store_i(gl::kUnpackAlignment, 1);
@@ -555,11 +562,26 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
         gl::bind_texture(gl::kTexture2D, 0u);
         map_uploaded_ = true;
         if (terrain_changed) {
-            for (ChunkSlot& s : lru_) {
-                s.cx = -1;
-                s.cy = -1;
-                s.last_used = 0u;
+            chunks_x_ = std::max<int32_t>(1, (static_cast<int32_t>(cols) + kChunkTiles - 1) / kChunkTiles);
+            chunks_y_ = std::max<int32_t>(1, (static_cast<int32_t>(rows) + kChunkTiles - 1) / kChunkTiles);
+            chunk_has_water_.assign(static_cast<size_t>(chunks_x_) * static_cast<size_t>(chunks_y_), 0u);
+            for (uint32_t r = 0u; r < rows; ++r) {
+                for (uint32_t c = 0u; c < cols; ++c) {
+                    const uint8_t tid = map_rgba_[(static_cast<size_t>(r) * cols + c) * 4u];
+                    if (tid <= 7u || (tid >= 45u && tid <= 53u) || grid.get_cell(c, r).terrain_type == ants::sim::TERRAIN_WATER) {
+                        const int32_t c0 = std::max<int32_t>(0, (static_cast<int32_t>(c) - 1) / kChunkTiles);
+                        const int32_t c1 = std::min<int32_t>(chunks_x_ - 1, (static_cast<int32_t>(c) + 1) / kChunkTiles);
+                        const int32_t r0 = std::max<int32_t>(0, (static_cast<int32_t>(r) - 1) / kChunkTiles);
+                        const int32_t r1 = std::min<int32_t>(chunks_y_ - 1, (static_cast<int32_t>(r) + 1) / kChunkTiles);
+                        for (int32_t cy = r0; cy <= r1; ++cy) {
+                            for (int32_t cx = c0; cx <= c1; ++cx) {
+                                chunk_has_water_[static_cast<size_t>(cy) * static_cast<size_t>(chunks_x_) + static_cast<size_t>(cx)] = 1u;
+                            }
+                        }
+                    }
+                }
             }
+            for (ChunkSlot& s : lru_) { s.cx = -1; s.cy = -1; s.last_used = 0u; }
             rebuild_pond_banks(grid);
             vram_bytes_ = static_vram_bytes_ + bank_vram_bytes_ +
                           static_cast<uint64_t>(cols) * static_cast<uint64_t>(rows) * 5ull +
@@ -568,18 +590,28 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
         }
     }
 
-    // Sync R8 fogTex (only re-upload when fog state changes)
-    std::vector<uint8_t> new_fog(total_cells, 255u);
+    // Sync R8 fogTex (zero per-frame heap allocation; only re-upload when fog state changes)
+    scratch_fog_bytes_.resize(total_cells);
+    bool fog_changed = !fog_uploaded_ || (fog_bytes_.size() != total_cells);
     if (world.fog_of_war_enabled && !world.fog_revealed.empty()) {
         for (uint32_t r = 0u; r < rows; ++r) {
             for (uint32_t c = 0u; c < cols; ++c) {
-                new_fog[static_cast<size_t>(r) * cols + c] =
-                    world.is_tile_revealed(static_cast<int32_t>(c), static_cast<int32_t>(r)) ? 255u : 0u;
+                const size_t idx = static_cast<size_t>(r) * cols + c;
+                const uint8_t v = world.is_tile_revealed(static_cast<int32_t>(c), static_cast<int32_t>(r)) ? 255u : 0u;
+                scratch_fog_bytes_[idx] = v;
+                if (!fog_changed && fog_bytes_[idx] != v) fog_changed = true;
             }
         }
+    } else {
+        if (!fog_changed) {
+            for (size_t i = 0u; i < total_cells; ++i) {
+                if (fog_bytes_[i] != 255u) { fog_changed = true; break; }
+            }
+        }
+        if (fog_changed) std::fill(scratch_fog_bytes_.begin(), scratch_fog_bytes_.end(), uint8_t{255u});
     }
-    if (!fog_uploaded_ || fog_bytes_ != new_fog) {
-        fog_bytes_ = std::move(new_fog);
+    if (fog_changed) {
+        fog_bytes_.swap(scratch_fog_bytes_);
         gl::active_texture(gl::kTexture0);
         gl::bind_texture(gl::kTexture2D, fog_tex_);
         gl::pixel_store_i(gl::kUnpackAlignment, 1);
@@ -699,6 +731,37 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
     if (baked_any) {
         gl::bind_framebuffer(gl::kFramebuffer, restore_fbo);
     }
+
+    // Build and upload land + water-bearing chunk instance lists ONCE per frame (exact-size stream orphan, zero pass stalls!)
+    chunk_instances_.clear();
+    water_chunk_instances_.clear();
+    chunk_instances_.reserve(visible_chunks_.size());
+    for (const VisibleChunk& vc : visible_chunks_) {
+        const float ox = static_cast<float>(vc.cx * kChunkTiles);
+        const float oy = static_cast<float>(vc.cy * kChunkTiles);
+        const float sw = std::min<float>(static_cast<float>(kChunkTiles), static_cast<float>(cols_) - ox);
+        const float sh = std::min<float>(static_cast<float>(kChunkTiles), static_cast<float>(rows_) - oy);
+        if (sw <= 0.0f || sh <= 0.0f) continue;
+        const ChunkInstance ci{ox, oy, sw, sh, static_cast<float>(vc.slot)};
+        if (chunk_instances_.size() < static_cast<size_t>(kMaxDesktopSlots)) {
+            chunk_instances_.push_back(ci);
+        }
+        const bool has_w = (chunks_x_ > 0 && vc.cx >= 0 && vc.cx < chunks_x_ && vc.cy >= 0 && vc.cy < chunks_y_)
+            ? (chunk_has_water_[static_cast<size_t>(vc.cy) * static_cast<size_t>(chunks_x_) + static_cast<size_t>(vc.cx)] != 0u)
+            : true;
+        if (has_w && water_chunk_instances_.size() < static_cast<size_t>(kMaxDesktopSlots)) {
+            water_chunk_instances_.push_back(ci);
+        }
+    }
+    if (!chunk_instances_.empty()) {
+        gl::bind_buffer(gl::kArrayBuffer, chunk_inst_vbo_);
+        gl::buffer_data(gl::kArrayBuffer, static_cast<gl::GLsizeiptr>(chunk_instances_.size() * sizeof(ChunkInstance)), chunk_instances_.data(), gl::kStreamDraw);
+    }
+    if (!water_chunk_instances_.empty()) {
+        gl::bind_buffer(gl::kArrayBuffer, water_chunk_inst_vbo_);
+        gl::buffer_data(gl::kArrayBuffer, static_cast<gl::GLsizeiptr>(water_chunk_instances_.size() * sizeof(ChunkInstance)), water_chunk_instances_.data(), gl::kStreamDraw);
+    }
+    gl::bind_buffer(gl::kArrayBuffer, 0u);
 }
 
 uint32_t TerrainRenderer3D::draw_pass(int pass,
@@ -715,6 +778,7 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
                                       const std::vector<WaterRipple>& ripples,
                                       const TerrainFlyoverParams* flyover) {
     if (visible_chunks_.empty() || !ground_prog_) return 0u;
+    if (pass != 0 && water_chunk_instances_.empty()) return 0u;
 
     uint32_t draws = 0u;
     const float y_off = (pass == 0) ? 0.0f : (pass == 1 ? -1.35f : 0.004f);
@@ -735,16 +799,11 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     }
 
     ground_prog_.use();
-    gl::active_texture(gl::kTexture0);
-    gl::bind_texture(gl::kTexture2D, atlas_tex_);
-    gl::active_texture(gl::kTexture1);
-    gl::bind_texture(gl::kTexture2D, map_tex_);
-    gl::active_texture(gl::kTexture2);
-    gl::bind_texture(gl::kTexture2DArray, mask_array_);
-    gl::active_texture(gl::kTexture3);
-    gl::bind_texture(gl::kTexture2D, shadow_tex);
-    gl::active_texture(gl::kTexture4);
-    gl::bind_texture(gl::kTexture2D, fog_tex_);
+    gl::active_texture(gl::kTexture0); gl::bind_texture(gl::kTexture2D, atlas_tex_);
+    gl::active_texture(gl::kTexture1); gl::bind_texture(gl::kTexture2D, map_tex_);
+    gl::active_texture(gl::kTexture2); gl::bind_texture(gl::kTexture2DArray, mask_array_);
+    gl::active_texture(gl::kTexture3); gl::bind_texture(gl::kTexture2D, shadow_tex);
+    gl::active_texture(gl::kTexture4); gl::bind_texture(gl::kTexture2D, fog_tex_);
 
     ground_prog_.set_mat4("u_viewProj", view_proj);
     ground_prog_.set_mat4("u_lightViewProj", light_view_proj);
@@ -761,48 +820,25 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     ground_prog_.set_float("u_time", time_sec);
     ground_prog_.set_float("u_shadowTexel", shadow_texel);
     const bool fly_on = (flyover != nullptr && flyover->active);
-    const float fly_cam[3]{
-        fly_on ? flyover->camera_pos[0] : 0.0f,
-        fly_on ? flyover->camera_pos[1] : 10.0f,
-        fly_on ? flyover->camera_pos[2] : 0.0f,
-    };
-    const float fly_fog[4]{
-        fly_on ? flyover->fog_color[0] : 0.0f,
-        fly_on ? flyover->fog_color[1] : 0.0f,
-        fly_on ? flyover->fog_color[2] : 0.0f,
-        fly_on ? 1.0f : 0.0f,
-    };
-    const float fly_dist[3]{
-        fly_on ? flyover->fog_start : 18.0f,
-        fly_on ? flyover->fog_end : 48.0f,
-        fly_on ? flyover->edge_fade_tiles : 5.5f,
-    };
+    const float fly_cam[3]{fly_on ? flyover->camera_pos[0] : 0.0f, fly_on ? flyover->camera_pos[1] : 10.0f, fly_on ? flyover->camera_pos[2] : 0.0f};
+    const float fly_fog[4]{fly_on ? flyover->fog_color[0] : 0.0f, fly_on ? flyover->fog_color[1] : 0.0f, fly_on ? flyover->fog_color[2] : 0.0f, fly_on ? 1.0f : 0.0f};
+    const float fly_dist[3]{fly_on ? flyover->fog_start : 18.0f, fly_on ? flyover->fog_end : 48.0f, fly_on ? flyover->edge_fade_tiles : 5.5f};
     ground_prog_.set_int("u_isOrtho", fly_on ? 0 : 1);
     ground_prog_.set_vec3("u_cameraPos", fly_cam);
     ground_prog_.set_vec4("u_flyoverFog", fly_fog);
     ground_prog_.set_vec3("u_flyoverFogDist", fly_dist);
     ground_prog_.set_vec3("u_viewDir", view_dir);
-    ground_prog_.set_vec3("u_keyDir", lighting.key_dir);
-    ground_prog_.set_vec3("u_fillDir", lighting.fill_dir);
-    ground_prog_.set_vec3("u_keyColor", lighting.key_color);
-    ground_prog_.set_vec3("u_fillColor", lighting.fill_color);
-    ground_prog_.set_vec3("u_skyColor", lighting.sky_color);
-    ground_prog_.set_vec3("u_groundColor", lighting.ground_color);
-    ground_prog_.set_vec3("u_gridColor", lighting.grid_color);
-    ground_prog_.set_vec4("u_lightMix", lighting.light_mix);
+    ground_prog_.set_vec3("u_keyDir", lighting.key_dir);       ground_prog_.set_vec3("u_fillDir", lighting.fill_dir);
+    ground_prog_.set_vec3("u_keyColor", lighting.key_color);   ground_prog_.set_vec3("u_fillColor", lighting.fill_color);
+    ground_prog_.set_vec3("u_skyColor", lighting.sky_color);   ground_prog_.set_vec3("u_groundColor", lighting.ground_color);
+    ground_prog_.set_vec3("u_gridColor", lighting.grid_color); ground_prog_.set_vec4("u_lightMix", lighting.light_mix);
 
-    float glw_data[32] = {};
-    float glw_col[24] = {};
+    float glw_data[32] = {}, glw_col[24] = {};
     const int glw_count = static_cast<int>(std::min<size_t>(glows.size(), 8u));
     for (int i = 0; i < glw_count; ++i) {
         const TerrainGlow& g = glows[static_cast<size_t>(i)];
-        glw_data[i * 4 + 0] = g.x;
-        glw_data[i * 4 + 1] = g.z;
-        glw_data[i * 4 + 2] = g.radius;
-        glw_data[i * 4 + 3] = g.intensity;
-        glw_col[i * 3 + 0] = g.r;
-        glw_col[i * 3 + 1] = g.g;
-        glw_col[i * 3 + 2] = g.b;
+        glw_data[i * 4 + 0] = g.x; glw_data[i * 4 + 1] = g.z; glw_data[i * 4 + 2] = g.radius; glw_data[i * 4 + 3] = g.intensity;
+        glw_col[i * 3 + 0] = g.r;  glw_col[i * 3 + 1] = g.g;  glw_col[i * 3 + 2] = g.b;
     }
     ground_prog_.set_vec4_array("u_glows[0]", 8, glw_data);
     ground_prog_.set_vec3_array("u_glowColors[0]", 8, glw_col);
@@ -812,36 +848,15 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     const int rip_count = static_cast<int>(std::min<size_t>(ripples.size(), 8u));
     for (int i = 0; i < rip_count; ++i) {
         const WaterRipple& r = ripples[static_cast<size_t>(i)];
-        rip_data[i * 4 + 0] = r.x;
-        rip_data[i * 4 + 1] = r.z;
-        rip_data[i * 4 + 2] = r.phase;
-        rip_data[i * 4 + 3] = r.radius;
+        rip_data[i * 4 + 0] = r.x; rip_data[i * 4 + 1] = r.z; rip_data[i * 4 + 2] = r.phase; rip_data[i * 4 + 3] = r.radius;
     }
     ground_prog_.set_vec4_array("u_ripples[0]", 8, rip_data);
     ground_prog_.set_int("u_rippleCount", rip_count);
 
-    chunk_instances_.clear();
-    chunk_instances_.reserve(visible_chunks_.size());
-    for (const VisibleChunk& vc : visible_chunks_) {
-        const float ox = static_cast<float>(vc.cx * kChunkTiles);
-        const float oy = static_cast<float>(vc.cy * kChunkTiles);
-        const float sw = std::min<float>(static_cast<float>(kChunkTiles), static_cast<float>(cols_) - ox);
-        const float sh = std::min<float>(static_cast<float>(kChunkTiles), static_cast<float>(rows_) - oy);
-        if (sw <= 0.0f || sh <= 0.0f) continue;
-        if (chunk_instances_.size() < static_cast<size_t>(kMaxDesktopSlots)) {
-            chunk_instances_.push_back(ChunkInstance{ox, oy, sw, sh, static_cast<float>(vc.slot)});
-        }
-    }
-
-    if (!chunk_instances_.empty()) {
-        gl::bind_buffer(gl::kArrayBuffer, chunk_inst_vbo_);
-        gl::buffer_sub_data(gl::kArrayBuffer, 0,
-                            static_cast<gl::GLsizeiptr>(chunk_instances_.size() * sizeof(ChunkInstance)),
-                            chunk_instances_.data());
-        gl::bind_buffer(gl::kArrayBuffer, 0u);
-
-        gl::bind_vertex_array(quad_vao_);
-        gl::draw_arrays_instanced(gl::kTriangles, 0, 6, static_cast<gl::GLsizei>(chunk_instances_.size()));
+    const auto& active_chunks = (pass == 0) ? chunk_instances_ : water_chunk_instances_;
+    if (!active_chunks.empty()) {
+        gl::bind_vertex_array((pass == 0) ? quad_vao_ : water_quad_vao_);
+        gl::draw_arrays_instanced(gl::kTriangles, 0, 6, static_cast<gl::GLsizei>(active_chunks.size()));
         ++draws;
     }
 
@@ -853,15 +868,10 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
         bank_prog_.set_vec2("u_mapSize", static_cast<float>(cols_), static_cast<float>(rows_));
         bank_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
         bank_prog_.set_float("u_time", time_sec);
-        bank_prog_.set_vec3("u_cameraPos", fly_cam);
-        bank_prog_.set_vec4("u_flyoverFog", fly_fog);
-        bank_prog_.set_vec3("u_flyoverFogDist", fly_dist);
-        bank_prog_.set_vec3("u_keyDir", lighting.key_dir);
-        bank_prog_.set_vec3("u_fillDir", lighting.fill_dir);
-        bank_prog_.set_vec3("u_keyColor", lighting.key_color);
-        bank_prog_.set_vec3("u_fillColor", lighting.fill_color);
-        bank_prog_.set_vec3("u_skyColor", lighting.sky_color);
-        bank_prog_.set_vec4("u_lightMix", lighting.light_mix);
+        bank_prog_.set_vec3("u_cameraPos", fly_cam); bank_prog_.set_vec4("u_flyoverFog", fly_fog); bank_prog_.set_vec3("u_flyoverFogDist", fly_dist);
+        bank_prog_.set_vec3("u_keyDir", lighting.key_dir);     bank_prog_.set_vec3("u_fillDir", lighting.fill_dir);
+        bank_prog_.set_vec3("u_keyColor", lighting.key_color); bank_prog_.set_vec3("u_fillColor", lighting.fill_color);
+        bank_prog_.set_vec3("u_skyColor", lighting.sky_color); bank_prog_.set_vec4("u_lightMix", lighting.light_mix);
         gl::bind_vertex_array(bank_vao_);
         gl::draw_elements(gl::kTriangles, static_cast<gl::GLsizei>(bank_index_count_), gl::kUnsignedInt, nullptr);
         ++draws;
@@ -880,10 +890,7 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     }
 
     gl::bind_vertex_array(0u);
-    if (pass == 2) {
-        gl::depth_func(gl::kLess);
-        gl::depth_mask(gl::kTrue);
-    }
+    if (pass == 2) { gl::depth_func(gl::kLess); gl::depth_mask(gl::kTrue); }
     return draws;
 }
 

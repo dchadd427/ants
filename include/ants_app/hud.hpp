@@ -203,12 +203,30 @@ public:
     /// A player may write: the option "Participate In Chat" is on and the screen is a match that is played. A recording and a live match that is watched have a chat to read, and no input box, no Send to
     /// buttons, no quick chat keys and no text (view_only(): the watcher is not a player, and what it typed would stand in the log under the name of the first color)
     bool chat_writable() const noexcept { return options_.chat && !view_only_; }
-    /// The input box takes text now: the player may write and no dialog is open (the same conditions as handle_text_input)
-    bool chat_takes_text() const noexcept { return chat_writable() && (!is_modal_open() || countdown_takes_chat()); }
-    /// Enter (FUN_010103eb with hasAlly): sends the text to the team when the local player has an ally, else to everybody, and clears the box.
-    void send_chat_message() {
-        if (modern_3d_hud_ && chat_writable()) hud_3d_.note_chat_activity(clock_ms());
-        send_chat(modern_3d_hud_ ? hud_3d_.chat_target_team(is_on_team_) : is_on_team_);
+    /// The input box takes text now: the player may write and no dialog is open (in 3D mode, also requires chat input toggled open)
+    bool chat_takes_text() const noexcept {
+        return chat_writable() && (!is_modal_open() || countdown_takes_chat()) && (!modern_3d_hud_ || hud_3d_.chat_input_open());
+    }
+    /// Enter (FUN_010103eb with hasAlly): in 2D Classic sends the text to the team when allied else all;
+    /// in 3D Modern HUD toggles chat input open/closed (Shift+Enter forces All channel; Enter on empty closes).
+    void send_chat_message(bool shift = false) {
+        if (modern_3d_hud_) {
+            if (!chat_writable()) return;
+            if (!hud_3d_.chat_input_open()) {
+                hud_3d_.open_chat_input(clock_ms(), shift, is_on_team_);
+                chat_focus_ms_ = clock_ms();
+                sync_hud_3d_layout();
+                return;
+            }
+            if (!chat_input_.empty()) {
+                const bool to_team = shift ? false : hud_3d_.chat_target_team(is_on_team_);
+                send_chat(to_team);
+            }
+            hud_3d_.close_chat_input(clock_ms());
+            sync_hud_3d_layout();
+            return;
+        }
+        send_chat(is_on_team_);
     }
     /// The [All] / [Team] buttons and Enter: sends the text of the chat box (FUN_010103eb) and clears it; nothing when it is empty or chat is off.
     void send_chat(bool to_team);

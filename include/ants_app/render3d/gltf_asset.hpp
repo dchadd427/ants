@@ -185,7 +185,7 @@ public:
     bool upload(const BakedGltfCpu& cpu, TextureLibrary3D& tex_lib, gl::GLuint shared_instance_vbo);
     void destroy() noexcept;
 
-    bool valid() const noexcept { return vao_ != 0u; }
+    bool valid() const noexcept { return vao_ != 0u && (pose_rows_ == 0u || pose_tex_ != 0u); }
     gl::GLuint vao() const noexcept { return vao_; }
     gl::GLuint pose_tex() const noexcept { return pose_tex_; }
     const GlUniformBuffer& material_ubo() const noexcept { return material_ubo_; }

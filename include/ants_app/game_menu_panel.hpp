@@ -49,7 +49,7 @@ GameMenuScale game_menu_scale(int32_t picture_w, int32_t picture_h, double outpu
 class GameMenuPanel {
 public:
     /// What the panel draws and tests: one place of the panel's picture that does something
-    enum class Part : uint8_t { Tab, Word, Slider, Button, Edit, Resume, Leave, Stay, Go };
+    enum class Part : uint8_t { Tab, Word, Slider, Button, Edit, Resume, Leave, Stay, Go, Help };
     struct Item {
         Part part{Part::Tab};
         LayoutRect rect;                  // canvas pixels (the track for a slider)

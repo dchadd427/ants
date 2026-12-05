@@ -50,6 +50,7 @@ public:
     void shutdown() noexcept;
     void reset_flight_tracks() noexcept {
         flights_.clear();
+        walks_.clear();
         last_normal_type_.clear();
     }
 
@@ -82,12 +83,25 @@ private:
         uint64_t last_seen{0};
     };
 
+    struct WalkTrack {
+        float prev_tx{0.0f};
+        float prev_tz{0.0f};
+        float last_time{0.0f};
+        float last_move_time{-10.0f};
+        float time_since_step{0.0f};
+        float est_speed{2.45f};
+        double accum_dist{0.0};
+        double total_cycles{0.0};
+        uint64_t last_seen{0};
+    };
+
     GlModelAsset models_[kAntClassCount][kLodCount];
     GlUniformBuffer team_ubo_;
     std::array<std::vector<InstanceData3D>, kAntClassCount> buckets_;
     std::vector<InstanceData3D> flat_instances_;
     std::vector<DrawGroup> draw_groups_;
     std::unordered_map<uint32_t, FlightTrack> flights_;
+    std::unordered_map<uint32_t, WalkTrack> walks_;
     std::unordered_map<uint32_t, ants::sim::AntType> last_normal_type_;
     uint64_t collect_epoch_{0};
     uint32_t active_lod_{0};

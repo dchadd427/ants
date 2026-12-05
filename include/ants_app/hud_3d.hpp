@@ -1,13 +1,16 @@
 #pragma once
 
 // Modern floating League-of-Legends-style 3D HUD (active exclusively in 3D view unless ANTS_CLASSIC_HUD=1).
-// Full-bleed 100% 3D viewport with sleek dark-glass floating panels:
-//   - Top-Left: Compact scoreboard pill (map name, live timer, 4 team score pills, local highlight, ALLY badge)
-//   - Top-Right: Compact system bar (Allies, Help, Options, Quit) + Allies popover hooked into HUD alliance modals
-//   - Bottom-Left: Auto-hiding translucent chat/news feed + [All]/[Team] pills + Enter input (fades to compact chip after 8s idle)
+// Full-bleed 100% 3D viewport with ultra-clean dark-glass widgets:
+//   - Top-Right: Ultra-compact single widget (4 team color-dot scores with local gold highlight, live match timer,
+//                and one procedural Gear icon button opening the Escape / Game Menu). Top-left & top-center stay
+//                100% open & unobstructed (NO map name, NO Allies, NO Help, NO Quit buttons on the playfield).
+//   - Bottom-Left: Auto-hiding translucent chat/news feed with LoL-style Enter / Shift+Enter toggleable input bar
+//                  (Enter opens Team/default chat or closes empty input; Shift+Enter opens/sends All chat;
+//                   fades to compact "Chat [Enter]" corner chip after 8s idle).
 //   - Bottom-Center: Minimal selection card (hidden when unselected; Hatch button beside card on own anthill;
-//                    NO Move / Stop / Plant Bomb / Attack action buttons)
-//   - Bottom-Right: Framed modern RTS tactical minimap (NO +/- zoom buttons)
+//                    NO Move / Stop / Plant Bomb / Attack action buttons).
+//   - Bottom-Right: Framed modern RTS tactical minimap (NO +/- zoom buttons).
 
 #include <array>
 #include <cstdint>
@@ -37,20 +40,15 @@ struct ChatItem {
     uint32_t posted_ms{0};
 };
 
-/// Computed pixel rectangles for every floating panel and interactive control in the modern 3D HUD.
+/// Computed pixel rectangles for every floating widget and interactive control in the modern 3D HUD.
 struct Layout {
     LayoutRect canvas{};
-    LayoutRect scoreboard{};
+
+    // Unified League-of-Legends-style top-right widget: 4 team scores + live timer + procedural Gear icon button.
+    LayoutRect top_bar{};
     std::array<LayoutRect, 4> team_pills{};
-
-    LayoutRect system_bar{};
-    LayoutRect btn_allies{};
-    LayoutRect btn_help{};
+    LayoutRect timer_rect{};
     LayoutRect btn_options{};
-    LayoutRect btn_quit{};
-
-    LayoutRect allies_popover{};
-    std::array<LayoutRect, 4> ally_row_buttons{};
 
     LayoutRect chat_panel{};
     LayoutRect chat_feed{};
@@ -73,13 +71,9 @@ struct Layout {
                           int32_t map_w,
                           int32_t map_h,
                           bool chat_writable,
+                          bool chat_input_open,
                           bool selection_visible,
-                          bool hatch_visible,
-                          bool allies_open,
-                          const std::array<uint8_t, 4>& ally_row_teams,
-                          int32_t ally_row_count,
-                          uint8_t local_team,
-                          uint8_t local_ally) noexcept;
+                          bool hatch_visible) noexcept;
 
     /// Returns true if (x, y) lands inside any currently visible floating HUD panel (shields battlefield input).
     bool shields_point(int32_t x,
@@ -87,7 +81,6 @@ struct Layout {
                        bool chat_visible,
                        bool selection_visible,
                        bool hatch_visible,
-                       bool allies_open,
                        bool chat_auto_hidden = false) const noexcept;
 };
 
@@ -95,14 +88,11 @@ struct Layout {
 enum class Action : uint8_t {
     None = 0,
     Consumed,
-    OpenHelp,
     OpenOptions,
-    OpenQuit,
+    OpenChatInput,
     SendChatAll,
     SendChatTeam,
     Hatch,
-    TeamUp,
-    BreakAlly,
     StartRadarDrag,
     RightClickRadar,
     StartChatDrag,
@@ -124,12 +114,13 @@ struct RenderParams {
     const std::vector<ChatItem>* chat_items{nullptr};
     bool status_visible{false};
     std::string status_text;
-    bool show_quick_help{false};
     bool menu_latched{false};
-    bool show_quit_dialog{false};
-    bool ally_possible{false};
     uint32_t now_ms{0};
 };
+
+/// Renders a sleek, 100% procedural dark-glass 3D Quick Help overlay (zero 1998 CHD sprites) inside the
+/// 640x480 offset modal frame, with Return button aligned to (529, 437, 100, 32).
+void render_quick_help_card(IRenderer& renderer, bool return_hovered, bool return_pressed);
 
 /// Stateful controller & renderer for the modern floating 3D HUD.
 class Hud3D {
@@ -146,7 +137,13 @@ public:
     void set_entrance_progress(float progress) noexcept { entrance_progress_ = std::clamp(progress, 0.0f, 1.0f); }
     float entrance_progress() const noexcept { return entrance_progress_; }
 
-    /// Marks chat as actively used at now_ms (wakes auto-hidden chat immediately).
+    /// Opens the LoL-style chat input bar (force_all=true for Shift+Enter All-chat; false defaults to Team when allied).
+    void open_chat_input(uint32_t now_ms, bool force_all, bool is_on_team) noexcept;
+    /// Closes the chat input bar immediately and returns focus to gameplay (feed follows normal fade/chip rules).
+    void close_chat_input(uint32_t now_ms) noexcept;
+    bool chat_input_open() const noexcept { return chat_input_open_; }
+
+    /// Marks chat feed as actively used at now_ms (wakes auto-hidden feed immediately without forcing input open).
     void note_chat_activity(uint32_t now_ms) noexcept;
 
     /// Tracks inactivity for auto-hiding the 3D chat box (8.0s steady, 600ms fade -> compact corner chip).
@@ -156,8 +153,8 @@ public:
                             bool has_input) noexcept;
 
     float chat_alpha() const noexcept { return chat_alpha_; }
-    bool chat_auto_hidden() const noexcept { return chat_visible_ && chat_alpha_ <= 0.001f; }
-    bool chat_panel_active() const noexcept { return chat_visible_ && chat_alpha_ > 0.001f; }
+    bool chat_auto_hidden() const noexcept { return chat_visible_ && !chat_input_open_ && chat_alpha_ <= 0.001f; }
+    bool chat_panel_active() const noexcept { return chat_visible_ && (chat_input_open_ || chat_alpha_ > 0.001f); }
     LayoutRect chat_interactive_rect() const noexcept {
         if (!chat_visible_) return LayoutRect{};
         return chat_auto_hidden() ? layout_.chat_chip : layout_.chat_panel;
@@ -177,7 +174,6 @@ public:
     void sync_world(const ScreenLayout& screen,
                     const sim::WorldState& world,
                     uint8_t local_team,
-                    uint8_t roster_mask,
                     uint32_t selected_ant_id,
                     const std::vector<uint32_t>& selected_ant_ids,
                     int32_t selected_base_team_id,
@@ -192,18 +188,15 @@ public:
     bool selection_visible() const noexcept { return selection_visible_; }
     bool hatch_visible() const noexcept { return hatch_visible_; }
     bool chat_visible() const noexcept { return chat_visible_; }
-    bool allies_open() const noexcept { return allies_open_; }
-    void close_allies() noexcept { allies_open_ = false; }
 
-    /// Active Enter-key channel target: respects [All]/[Team] toggle while allied.
+    /// Active Enter-key channel target: defaults to Team when allied unless switched to All (e.g. Shift+Enter).
     bool chat_target_team(bool is_on_team) const noexcept {
         if (!is_on_team) return false;
         return chat_target_explicit_ ? chat_target_team_ : true;
     }
 
     bool shields_point(int32_t x, int32_t y) const noexcept {
-        return layout_.shields_point(x, y, chat_visible_, selection_visible_, hatch_visible_,
-                                     allies_open_, chat_auto_hidden());
+        return layout_.shields_point(x, y, chat_visible_, selection_visible_, hatch_visible_, chat_auto_hidden());
     }
 
     bool is_any_button_pressed() const noexcept;
@@ -215,20 +208,14 @@ public:
                              bool chat_writable,
                              bool is_on_team,
                              uint32_t eggs_now,
-                             bool ally_possible,
-                             uint8_t current_ally,
-                             uint32_t now_ms,
-                             uint8_t& out_target_team) noexcept;
+                             uint32_t now_ms) noexcept;
 
     Action handle_mouse_up(int32_t x,
                            int32_t y,
                            uint8_t button,
                            bool chat_writable,
                            bool is_on_team,
-                           uint32_t eggs_now,
-                           bool ally_possible,
-                           uint8_t current_ally,
-                           uint8_t& out_target_team) noexcept;
+                           uint32_t eggs_now) noexcept;
 
     bool handle_mouse_motion(int32_t x, int32_t y) noexcept;
 
@@ -240,19 +227,13 @@ public:
 private:
     enum class Control : uint8_t {
         None = 0,
-        Allies,
-        Help,
         Options,
-        Quit,
         ChatAll,
         ChatTeam,
         Hatch,
-        AllyRow0,
-        AllyRow1,
-        AllyRow2,
-        AllyRow3,
     };
 
+    void recompute_chat_alpha(uint32_t now_ms) noexcept;
     Control hit_control(int32_t x, int32_t y, bool chat_writable, bool is_on_team) const noexcept;
     LayoutRect control_rect(Control ctrl) const noexcept;
 
@@ -261,7 +242,7 @@ private:
     bool selection_visible_{false};
     bool hatch_visible_{false};
     bool chat_visible_{true};
-    bool allies_open_{false};
+    bool chat_input_open_{false};
     bool chat_target_team_{false};
     bool chat_target_explicit_{false};
     bool chat_hovered_{false};
@@ -270,8 +251,6 @@ private:
     bool chat_wake_pending_{false};
     Control hovered_{Control::None};
     Control pressed_{Control::None};
-    std::array<uint8_t, 4> ally_row_teams_{255, 255, 255, 255};
-    int32_t ally_row_count_{0};
     uint8_t local_team_{0};
     uint8_t local_ally_{255};
     uint32_t hatch_flash_until_ms_{0};

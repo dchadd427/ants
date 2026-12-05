@@ -137,7 +137,7 @@ CursorType HUD::evaluate_cursor(int32_t screen_x, int32_t screen_y, const sim::W
     }
 
     // 2. The eight edge strips (mode 6): the scroll arrows (edge_scroll.hpp); not while a button is captured or hovering a floating 3D HUD panel
-    if (modern_3d_hud_ && (hud_3d_.shields_point(screen_x, screen_y) || hud_3d_.allies_open())) {
+    if (modern_3d_hud_ && hud_3d_.shields_point(screen_x, screen_y)) {
         current_cursor_ = CursorType::Normal;
         return current_cursor_;
     }

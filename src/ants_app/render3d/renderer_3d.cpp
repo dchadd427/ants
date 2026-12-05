@@ -1,6 +1,7 @@
 #include "ants_app/render3d/renderer_3d.hpp"
 #include "ants_app/canvas_layout.hpp"
 #include "shaders_3d_pbr.inc"
+#include "shaders_3d_sky.inc"
 
 #include <algorithm>
 #include <cmath>
@@ -69,25 +70,10 @@ void build_shadow_light_vp(const float key_dir[3],
     const float snap_y = std::floor(dot3(target, up) / texel_world) * texel_world;
     const float center_z = dot3(target, fwd);
 
-    out_m[0] = right[0] / sh;
-    out_m[1] = up[0] / sh;
-    out_m[2] = fwd[0] / depth_half;
-    out_m[3] = 0.0f;
-
-    out_m[4] = right[1] / sh;
-    out_m[5] = up[1] / sh;
-    out_m[6] = fwd[1] / depth_half;
-    out_m[7] = 0.0f;
-
-    out_m[8] = right[2] / sh;
-    out_m[9] = up[2] / sh;
-    out_m[10] = fwd[2] / depth_half;
-    out_m[11] = 0.0f;
-
-    out_m[12] = -snap_x / sh;
-    out_m[13] = -snap_y / sh;
-    out_m[14] = -center_z / depth_half;
-    out_m[15] = 1.0f;
+    out_m[0] = right[0] / sh;  out_m[1] = up[0] / sh;  out_m[2] = fwd[0] / depth_half;  out_m[3] = 0.0f;
+    out_m[4] = right[1] / sh;  out_m[5] = up[1] / sh;  out_m[6] = fwd[1] / depth_half;  out_m[7] = 0.0f;
+    out_m[8] = right[2] / sh;  out_m[9] = up[2] / sh;  out_m[10] = fwd[2] / depth_half; out_m[11] = 0.0f;
+    out_m[12] = -snap_x / sh;  out_m[13] = -snap_y / sh; out_m[14] = -center_z / depth_half; out_m[15] = 1.0f;
 }
 
 }  // namespace
@@ -119,7 +105,8 @@ bool Renderer3D::init(const std::string& data_root,
     if (!pbr_prog_.compile("pbr_instanced", kPbrInstancedVs, kPbrInstancedFs, error_out) ||
         !shadow_prog_.compile("shadow_instanced", kShadowInstancedVs, kShadowInstancedFs, error_out) ||
         !contact_shadow_prog_.compile("contact_shadow", kContactShadowVs, kContactShadowFs, error_out) ||
-        !sky_prog_.compile("flyover_sky", kFlyoverSkyVs, kFlyoverSkyFs, error_out)) {
+        !sky_prog_.compile("atmosphere_sky", kAtmosphereSkyVs, kAtmosphereSkyFs, error_out) ||
+        !apron_prog_.compile("meadow_apron", kMeadowApronVs, kMeadowApronFs, error_out)) {
         shutdown();
         return false;
     }
@@ -233,16 +220,14 @@ void Renderer3D::shutdown() noexcept {
     shadow_prog_.destroy();
     contact_shadow_prog_.destroy();
     sky_prog_.destroy();
+    apron_prog_.destroy();
     if (gl::loaded()) {
         if (sky_vao_ != 0u) gl::delete_vertex_arrays(1, &sky_vao_);
         if (contact_vbo_ != 0u) gl::delete_buffers(1, &contact_vbo_);
         if (contact_vao_ != 0u) gl::delete_vertex_arrays(1, &contact_vao_);
         if (instance_vbo_ != 0u) gl::delete_buffers(1, &instance_vbo_);
     }
-    sky_vao_ = 0u;
-    contact_vbo_ = 0u;
-    contact_vao_ = 0u;
-    instance_vbo_ = 0u;
+    sky_vao_ = contact_vbo_ = contact_vao_ = instance_vbo_ = 0u;
     instance_vbo_cap_ = 0u;
     combined_instances_.clear();
     vfx_data_.clear();
@@ -256,8 +241,7 @@ void Renderer3D::on_level_changed() noexcept {
     terrain_.invalidate_map();
     units_.reset_flight_tracks();
     shadow_valid_ = false;
-    last_shadow_cx_ = -1e9f;
-    last_shadow_cz_ = -1e9f;
+    last_shadow_cx_ = last_shadow_cz_ = -1e9f;
     last_shadow_half_ = -1.0f;
 }
 
@@ -331,16 +315,14 @@ void Renderer3D::upload_instances(size_t& items_offset_out) {
     }
     if (total == 0u) return;
 
+    // Exact-size glBufferData(GL_STREAM_DRAW) orphans cleanly per frame, eliminating macOS GPU stalls on buffer_sub_data.
     gl::bind_buffer(gl::kArrayBuffer, instance_vbo_);
     if (total > instance_vbo_cap_) {
         instance_vbo_cap_ = std::max(total, instance_vbo_cap_ * 2u);
-        gl::buffer_data(gl::kArrayBuffer,
-                        static_cast<gl::GLsizeiptr>(instance_vbo_cap_ * sizeof(InstanceData3D)),
-                        nullptr, gl::kDynamicDraw);
     }
-    gl::buffer_sub_data(gl::kArrayBuffer, 0,
-                        static_cast<gl::GLsizeiptr>(total * sizeof(InstanceData3D)),
-                        combined_instances_.data());
+    gl::buffer_data(gl::kArrayBuffer,
+                    static_cast<gl::GLsizeiptr>(total * sizeof(InstanceData3D)),
+                    combined_instances_.data(), gl::kStreamDraw);
     gl::bind_buffer(gl::kArrayBuffer, 0u);
 }
 
@@ -377,7 +359,8 @@ void Renderer3D::draw_model_pass(const GlModelAsset& asset,
     if (!any_matching) return;
 
     asset.material_ubo().bind_base(kMaterialUboBinding);
-    pbr_prog_.set_int("u_poseRows", static_cast<int32_t>(asset.pose_rows()));
+    const uint32_t pose_rows = asset.pose_rows();
+    pbr_prog_.set_int("u_poseRows", static_cast<int32_t>(pose_rows));
     if (is_jello) {
         const float w = time_sec * 4.2f;
         const float sx = std::sin(w) * 0.042f + std::sin(w * 2.13f + 0.7f) * 0.015f;
@@ -388,8 +371,10 @@ void Renderer3D::draw_model_pass(const GlModelAsset& asset,
         pbr_prog_.set_vec4("u_jelloWobble", 0.0f, 0.0f, 0.0f, 0.0f);
     }
 
-    gl::active_texture(gl::kTexture4);
-    gl::bind_texture(gl::kTexture2D, asset.pose_tex());
+    if (pose_rows > 0u && asset.pose_tex() != 0u) {
+        gl::active_texture(gl::kTexture4);
+        gl::bind_texture(gl::kTexture2D, asset.pose_tex());
+    }
 
     bind_instance_attribs(asset, base_instance);
 
@@ -420,7 +405,8 @@ void Renderer3D::draw_shadow_pass(size_t items_offset,
     gl::viewport(0, 0, kShadowMapSize, kShadowMapSize);
     gl::disable(gl::kScissorTest);
     gl::disable(gl::kBlend);
-    gl::disable(gl::kCullFace);
+    gl::enable(gl::kCullFace);
+    gl::cull_face(gl::kBack);
     gl::enable(gl::kDepthTest);
     gl::depth_mask(gl::kTrue);
     gl::depth_func(gl::kLess);
@@ -433,12 +419,26 @@ void Renderer3D::draw_shadow_pass(size_t items_offset,
     shadow_prog_.use();
     shadow_prog_.set_mat4("u_lightViewProj", light_view_proj);
 
+    bool cull_on = true;
     auto draw_asset_shadow = [&](const GlModelAsset& asset, uint32_t base_inst, uint32_t count) {
         if (!asset.valid() || count == 0u) return;
-        shadow_prog_.set_int("u_poseRows", static_cast<int32_t>(asset.pose_rows()));
-        gl::active_texture(gl::kTexture4);
-        gl::bind_texture(gl::kTexture2D, asset.pose_tex());
+        const uint32_t pose_rows = asset.pose_rows();
+        shadow_prog_.set_int("u_poseRows", static_cast<int32_t>(pose_rows));
+        if (pose_rows > 0u && asset.pose_tex() != 0u) {
+            gl::active_texture(gl::kTexture4);
+            gl::bind_texture(gl::kTexture2D, asset.pose_tex());
+        }
         bind_instance_attribs(asset, base_inst);
+        bool any_double = false;
+        for (const GlDrawBatch& b : asset.batches()) {
+            if (!b.is_blend && b.double_sided) { any_double = true; break; }
+        }
+        const bool want_cull = !any_double;
+        if (want_cull != cull_on) {
+            if (want_cull) { gl::enable(gl::kCullFace); gl::cull_face(gl::kBack); }
+            else { gl::disable(gl::kCullFace); }
+            cull_on = want_cull;
+        }
         if (asset.opaque_index_count() > 0u) {
             gl::draw_elements_instanced(
                 gl::kTriangles,
@@ -511,16 +511,12 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     const int32_t gl_vp_w = std::max(1, vp_x1 - vp_x0);
     const int32_t gl_vp_h = std::max(1, vp_y1 - vp_y0);
 
-    const double clip_lx0 = static_cast<double>(view.picture.x + view.covered.x);
-    const double clip_ly0 = static_cast<double>(view.picture.y + view.covered.y);
-    const int32_t sc_x0 = std::clamp(fit.viewport.x + static_cast<int32_t>(std::floor(clip_lx0 * fit.scale)),
-                                     fit.viewport.x, fit.viewport.right());
-    const int32_t sc_y0 = std::clamp(fit.viewport.y + static_cast<int32_t>(std::floor(clip_ly0 * fit.scale)),
-                                     fit.viewport.y, fit.viewport.bottom());
-    const int32_t sc_x1 = std::clamp(fit.viewport.x + static_cast<int32_t>(std::floor((clip_lx0 + static_cast<double>(view.covered.w)) * fit.scale)),
-                                     fit.viewport.x, fit.viewport.right());
-    const int32_t sc_y1 = std::clamp(fit.viewport.y + static_cast<int32_t>(std::floor((clip_ly0 + static_cast<double>(view.covered.h)) * fit.scale)),
-                                     fit.viewport.y, fit.viewport.bottom());
+    // Scissor strictly to the full 3D map viewport (clamped inside canvas fit), so the grassy meadow
+    // perimeter apron fills seamlessly outside map edges on zoomed-out / small maps without bleeding into HUD chrome.
+    const int32_t sc_x0 = std::clamp(vp_x0, fit.viewport.x, fit.viewport.right());
+    const int32_t sc_y0 = std::clamp(vp_y0, fit.viewport.y, fit.viewport.bottom());
+    const int32_t sc_x1 = std::clamp(vp_x1, fit.viewport.x, fit.viewport.right());
+    const int32_t sc_y1 = std::clamp(vp_y1, fit.viewport.y, fit.viewport.bottom());
     const int32_t sc_w = std::max(0, sc_x1 - sc_x0);
     const int32_t sc_h = std::max(0, sc_y1 - sc_y0);
     if (sc_w <= 0 || sc_h <= 0) return;
@@ -532,15 +528,8 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     // Fixed 53-degree oblique orthographic Camera3D for gameplay, OR optional perspective FlyoverCamera3D for menus.
     Camera3D cam3d{};
     FlyoverFrame3D fly_frame{};
-    float z = 1.0f;
-    float half_w = 15.0f;
-    float half_h = 10.0f;
-    float cx = map_w * 0.5f;
-    float cz = map_h * 0.5f;
-    float min_tx = 0.0f;
-    float max_tx = map_w;
-    float min_tz = 0.0f;
-    float max_tz = map_h;
+    float z = 1.0f, half_w = 15.0f, half_h = 10.0f, cx = map_w * 0.5f, cz = map_h * 0.5f;
+    float min_tx = 0.0f, max_tx = map_w, min_tz = 0.0f, max_tz = map_h;
     const float* view_proj = nullptr;
     float view_dir[3]{0.0f, kSinTheta, kCosTheta};
     float cam_right[3]{1.0f, 0.0f, 0.0f};
@@ -560,42 +549,28 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         }
         cx = view.flyover.target[0];
         cz = view.flyover.target[2];
-        z = 1.25f;  // Highest detail LOD0 for close cinematic drone fly-over
+        z = 1.25f;
         is_ortho = 0;
         if (grid.width() <= 96u && grid.height() <= 96u) {
-            min_tx = 0.0f; max_tx = map_w;
-            min_tz = 0.0f; max_tz = map_h;
+            min_tx = 0.0f; max_tx = map_w; min_tz = 0.0f; max_tz = map_h;
         } else {
             const float mid_x = 0.5f * (view.flyover.eye[0] + view.flyover.target[0]);
             const float mid_z = 0.5f * (view.flyover.eye[2] + view.flyover.target[2]);
-            min_tx = std::max(0.0f, mid_x - 36.0f);
-            max_tx = std::min(map_w, mid_x + 36.0f);
-            min_tz = std::max(0.0f, mid_z - 36.0f);
-            max_tz = std::min(map_h, mid_z + 36.0f);
+            min_tx = std::max(0.0f, mid_x - 36.0f); max_tx = std::min(map_w, mid_x + 36.0f);
+            min_tz = std::max(0.0f, mid_z - 36.0f); max_tz = std::min(map_h, mid_z + 36.0f);
         }
-        half_w = 18.0f;
-        half_h = 18.0f;
+        half_w = half_h = 18.0f;
     } else {
-        cam3d = Camera3D::from_2d(
-            static_cast<double>(view.cam_x_px),
-            static_cast<double>(view.cam_y_px),
-            view.zoom,
-            LayoutRect{view.view_x, view.view_y, view.viewport_w, view.viewport_h});
+        cam3d = Camera3D::from_2d(static_cast<double>(view.cam_x_px), static_cast<double>(view.cam_y_px),
+                                  view.zoom, LayoutRect{view.view_x, view.view_y, view.viewport_w, view.viewport_h});
         z = cam3d.zoom;
-        half_w = static_cast<float>(cam3d.half_w_tiles);
-        half_h = static_cast<float>(cam3d.half_h_tiles);
-        cx = static_cast<float>(cam3d.center_x_tiles);
-        cz = static_cast<float>(cam3d.center_z_tiles);
-        min_tx = cx - half_w;
-        max_tx = cx + half_w;
-        min_tz = cz - half_h;
-        max_tz = cz + half_h;
+        half_w = static_cast<float>(cam3d.half_w_tiles); half_h = static_cast<float>(cam3d.half_h_tiles);
+        cx = static_cast<float>(cam3d.center_x_tiles);   cz = static_cast<float>(cam3d.center_z_tiles);
+        min_tx = cx - half_w; max_tx = cx + half_w; min_tz = cz - half_h; max_tz = cz + half_h;
         view_proj = cam3d.vp_world.data();
         const Vec3f vd = Camera3D::view_dir();
         view_dir[0] = vd.x; view_dir[1] = vd.y; view_dir[2] = vd.z;
-        camera_pos[0] = cx;
-        camera_pos[1] = 20.0f * kSinTheta;
-        camera_pos[2] = cz + 20.0f * kCosTheta;
+        camera_pos[0] = cx; camera_pos[1] = 20.0f * kSinTheta; camera_pos[2] = cz + 20.0f * kCosTheta;
     }
 
     // 1. Sync map/fog & collect visible fog-gated 3D instances and VFX
@@ -632,8 +607,8 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     PbrLightingPreset preset{};
     preset.terrain.grid_alpha = view.show_tile_grid ? 0.30f : 0.0f;
 
-    // 2. Per-frame, strictly fog-gated shadow depth pass (eliminates moving-ant shadow lag)
-    const float shadow_half = std::clamp(std::max(half_w, half_h) * 1.35f + 4.0f, 10.0f, 48.0f);
+    // 2. Per-frame, tightly camera-focused, strictly fog-gated shadow depth pass (zero shadow lag)
+    const float shadow_half = std::clamp(std::max(half_w, half_h) * 1.18f + 3.0f, 9.0f, 38.0f);
     if (shadow_fbo_ != 0u && shadow_tex_ != 0u) {
         build_shadow_light_vp(preset.terrain.key_dir, cx, cz, shadow_half, kShadowMapSize, cached_light_vp_);
         draw_shadow_pass(items_offset, cached_light_vp_);
@@ -644,29 +619,13 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         stats_.shadow_updated_this_frame = true;
     }
 
-    // 3. Configure main viewport & hard GL scissor to covered playfield rect, clear depth within scissor
+    // 3. Configure main viewport & hard GL scissor to full 3D map viewport, clear depth within scissor
     gl::bind_framebuffer(gl::kFramebuffer, 0u);
     gl::viewport(gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
     gl::enable(gl::kScissorTest);
     gl::scissor(sc_x0, view.output_h - sc_y1, sc_w, sc_h);
     gl::clear_depth(1.0f);
     gl::clear(gl::kDepthBufferBit);
-
-    // Sunlit golden-hour sky gradient backdrop strictly in menu flyover mode (zero black void beyond distant borders)
-    if (flyover && sky_prog_ && sky_vao_ != 0u) {
-        gl::disable(gl::kDepthTest);
-        gl::depth_mask(gl::kFalse);
-        gl::disable(gl::kCullFace);
-        gl::disable(gl::kBlend);
-        sky_prog_.use();
-        sky_prog_.set_vec3("u_skyTop", view.flyover.sky_top);
-        sky_prog_.set_vec3("u_skyHorizon", view.flyover.fog_color);
-        const float sun_tint[3]{1.0f, 0.92f, 0.72f};
-        sky_prog_.set_vec3("u_sunTint", sun_tint);
-        gl::bind_vertex_array(sky_vao_);
-        gl::draw_arrays(gl::kTriangles, 0, 3);
-        gl::bind_vertex_array(0u);
-    }
 
     gl::enable(gl::kDepthTest);
     gl::depth_mask(gl::kTrue);
@@ -678,25 +637,76 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     const gl::GLuint fog_tex = terrain_.fog_tex() != 0u ? terrain_.fog_tex() : tex_lib_.fallback_white();
 
     TerrainFlyoverParams terrain_fly{};
+    constexpr float kSkyMistRgb[3]{0.76f, 0.86f, 0.95f};
     if (flyover) {
         terrain_fly.active = true;
         for (int i = 0; i < 3; ++i) {
             terrain_fly.camera_pos[i] = camera_pos[i];
-            terrain_fly.fog_color[i] = view.flyover.fog_color[i];
+            terrain_fly.fog_color[i] = view.flyover.fog_color[i] * 0.62f + kSkyMistRgb[i] * 0.38f;
         }
         terrain_fly.fog_start = view.flyover.fog_start;
         terrain_fly.fog_end = view.flyover.fog_end;
         terrain_fly.edge_fade_tiles = view.flyover.edge_fade_tiles;
     }
     const TerrainFlyoverParams* fly_ptr = flyover ? &terrain_fly : nullptr;
+    const float fly_fog4[4]{
+        flyover ? terrain_fly.fog_color[0] : 0.0f,
+        flyover ? terrain_fly.fog_color[1] : 0.0f,
+        flyover ? terrain_fly.fog_color[2] : 0.0f,
+        flyover ? 1.0f : 0.0f,
+    };
+    const float fly_dist3[3]{
+        flyover ? view.flyover.fog_start : 18.0f,
+        flyover ? view.flyover.fog_end : 48.0f,
+        flyover ? view.flyover.edge_fade_tiles : 5.5f,
+    };
 
-    // 4. Terrain Pass 0 (opaque land Y=0) + Pass 1 (recessed pond bed, shoreline pond banks & south basin seal)
+    // 4. Terrain Pass 0 (opaque land Y=0) + Pass 1 (recessed pond bed, shoreline banks & basin seal) + decorative outer meadow apron
     stats_.terrain_draw_calls += terrain_.draw_pass(
         0, view_proj, cached_light_vp_, view_dir, preset.terrain,
         shadow_tex_, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr);
     stats_.terrain_draw_calls += terrain_.draw_pass(
         1, view_proj, cached_light_vp_, view_dir, preset.terrain,
         shadow_tex_, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr);
+
+    auto draw_meadow_apron = [&](float span_tiles, bool alpha_feather) {
+        if (!apron_prog_ || sky_vao_ == 0u) return;
+        if (alpha_feather) {
+            gl::enable(gl::kBlend);
+            gl::blend_func_separate(gl::kSrcAlpha, gl::kOneMinusSrcAlpha, gl::kOne, gl::kOneMinusSrcAlpha);
+            gl::depth_mask(gl::kFalse);
+        } else {
+            gl::disable(gl::kBlend);
+            gl::depth_mask(gl::kTrue);
+        }
+        gl::enable(gl::kDepthTest);
+        gl::depth_func(gl::kLess);
+        gl::disable(gl::kCullFace);
+        apron_prog_.use();
+        apron_prog_.set_mat4("u_viewProj", view_proj);
+        apron_prog_.set_vec2("u_mapSize", map_w, map_h);
+        apron_prog_.set_float("u_apronSpan", span_tiles);
+        apron_prog_.set_float("u_time", view.time_sec);
+        apron_prog_.set_vec3("u_cameraPos", camera_pos);
+        apron_prog_.set_vec4("u_flyoverFog", fly_fog4);
+        apron_prog_.set_vec3("u_flyoverFogDist", fly_dist3);
+        apron_prog_.set_vec3("u_keyDir", preset.terrain.key_dir);
+        apron_prog_.set_vec3("u_fillDir", preset.terrain.fill_dir);
+        apron_prog_.set_vec3("u_keyColor", preset.terrain.key_color);
+        apron_prog_.set_vec3("u_fillColor", preset.terrain.fill_color);
+        apron_prog_.set_vec3("u_skyColor", preset.terrain.sky_color);
+        apron_prog_.set_vec4("u_lightMix", preset.terrain.light_mix);
+        gl::bind_vertex_array(sky_vao_);
+        gl::draw_arrays(gl::kTriangles, 0, 24);
+        ++stats_.terrain_draw_calls;
+        gl::bind_vertex_array(0u);
+        if (alpha_feather) { gl::depth_mask(gl::kTrue); gl::disable(gl::kBlend); }
+    };
+
+    // 4a. Gameplay mode: opaque sunlit grassy backyard perimeter apron outside [0..map_w, 0..map_h]
+    if (!flyover && (min_tx < 0.05f || max_tx > map_w - 0.05f || min_tz < 0.05f || max_tz > map_h - 0.05f)) {
+        draw_meadow_apron(64.0f, false);
+    }
 
     // 4b. Soft grounded contact shadow AO directly beneath visible ants (1 instanced draw call)
     if (!units_.instances().empty() && contact_shadow_prog_ && contact_vao_ != 0u) {
@@ -748,19 +758,8 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         pbr_prog_.set_int("u_useShadowMap", use_shadow ? 1 : 0);
         pbr_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
         pbr_prog_.set_vec2("u_mapSize", map_w, map_h);
-        const float pbr_fly_fog[4]{
-            flyover ? view.flyover.fog_color[0] : 0.0f,
-            flyover ? view.flyover.fog_color[1] : 0.0f,
-            flyover ? view.flyover.fog_color[2] : 0.0f,
-            flyover ? 1.0f : 0.0f,
-        };
-        const float pbr_fly_dist[3]{
-            flyover ? view.flyover.fog_start : 18.0f,
-            flyover ? view.flyover.fog_end : 48.0f,
-            flyover ? view.flyover.edge_fade_tiles : 5.5f,
-        };
-        pbr_prog_.set_vec4("u_flyoverFog", pbr_fly_fog);
-        pbr_prog_.set_vec3("u_flyoverFogDist", pbr_fly_dist);
+        pbr_prog_.set_vec4("u_flyoverFog", fly_fog4);
+        pbr_prog_.set_vec3("u_flyoverFogDist", fly_dist3);
 
         units_.team_ubo().bind_base(kTeamUboBinding);
         gl::active_texture(gl::kTexture0);
@@ -794,6 +793,36 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                 draw_model_pass(*g.asset, g.base_instance, g.instance_count, false, false, view.time_sec, stats_.unit_draw_calls);
             }
         }
+    }
+
+    // 6b. Late-Z Physical Rayleigh+Mie Atmospheric Skybox + Drifting Cumulus Clouds (early-Z skips covered terrain!)
+    if (flyover && sky_prog_ && sky_vao_ != 0u) {
+        gl::enable(gl::kDepthTest);
+        gl::depth_mask(gl::kFalse);
+        gl::depth_func(gl::kLequal);
+        gl::disable(gl::kCullFace);
+        gl::disable(gl::kBlend);
+        constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+        const float cam_fwd[3]{-view_dir[0], -view_dir[1], -view_dir[2]};
+        const float tan_half_fov = std::tan(std::clamp(view.flyover.fov_y_deg, 20.0f, 80.0f) * 0.5f * kDegToRad);
+        const float aspect = static_cast<float>(gl_vp_w) / static_cast<float>(std::max(1, gl_vp_h));
+        sky_prog_.use();
+        sky_prog_.set_vec3("u_camRight", cam_right);
+        sky_prog_.set_vec3("u_camUp", cam_up);
+        sky_prog_.set_vec3("u_camFwd", cam_fwd);
+        sky_prog_.set_float("u_tanHalfFov", tan_half_fov);
+        sky_prog_.set_float("u_aspect", aspect);
+        sky_prog_.set_vec3("u_keyDir", preset.terrain.key_dir);
+        sky_prog_.set_float("u_time", view.time_sec);
+        sky_prog_.set_vec3("u_skyTop", view.flyover.sky_top);
+        sky_prog_.set_vec3("u_skyHorizon", terrain_fly.fog_color);
+        gl::bind_vertex_array(sky_vao_);
+        gl::draw_arrays(gl::kTriangles, 0, 3);
+        gl::bind_vertex_array(0u);
+        gl::depth_func(gl::kLess);
+        gl::depth_mask(gl::kTrue);
+        // Feather scenic backyard lawn apron seamlessly over the atmospheric sky & distant meadow hills
+        draw_meadow_apron(14.0f, true);
     }
 
     // 7. Terrain Pass 2 (translucent animated water surface Y=+0.004 over recessed pond bed & swimmers)
@@ -851,21 +880,16 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     gl::bind_vertex_array(0u);
     gl::bind_buffer(gl::kArrayBuffer, 0u);
     gl::use_program(0u);
-    gl::active_texture(gl::kTexture2);
-    gl::bind_texture(gl::kTexture2DArray, 0u);
-    gl::active_texture(gl::kTexture1);
-    gl::bind_texture(gl::kTexture2DArray, 0u);
-    gl::active_texture(gl::kTexture0);
-    gl::bind_texture(gl::kTexture2DArray, 0u);
-    gl::bind_texture(gl::kTexture2D, 0u);
+    gl::active_texture(gl::kTexture2); gl::bind_texture(gl::kTexture2DArray, 0u);
+    gl::active_texture(gl::kTexture1); gl::bind_texture(gl::kTexture2DArray, 0u);
+    gl::active_texture(gl::kTexture0); gl::bind_texture(gl::kTexture2DArray, 0u); gl::bind_texture(gl::kTexture2D, 0u);
 
     stats_.terrain_chunks_drawn = terrain_.visible_chunk_count();
     stats_.ant_instances = static_cast<uint32_t>(units_.instances().size());
     stats_.item_instances = static_cast<uint32_t>(items_.instances().size());
     stats_.active_lod = units_.active_lod();
     stats_.draw_calls = stats_.shadow_draw_calls + stats_.terrain_draw_calls +
-                        stats_.unit_draw_calls + stats_.item_draw_calls +
-                        stats_.vfx_draw_calls;
+                        stats_.unit_draw_calls + stats_.item_draw_calls + stats_.vfx_draw_calls;
     stats_.approx_vram_bytes = approx_vram_bytes();
 }
 

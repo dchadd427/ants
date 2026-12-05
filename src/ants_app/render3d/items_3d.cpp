@@ -57,6 +57,11 @@ bool ItemsRenderer3D::init(const ModelPackBundle& bundle,
             starts_with(m.key_lower, "puddle") ||
             starts_with(m.key_lower, "spill") ||
             starts_with(m.key_lower, "leaf") ||
+            starts_with(m.key_lower, "ivy") ||
+            starts_with(m.key_lower, "smlrock") ||
+            starts_with(m.key_lower, "pebble") ||
+            starts_with(m.key_lower, "stick") ||
+            starts_with(m.key_lower, "bridge") ||
             m.key_lower == "wallup04") {
             skip_shadow_[i] = 1u;
         }
@@ -256,13 +261,20 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         }
     };
 
-    // Determine if any visible/own enemy thief is actively infiltrating each hill (triggers hill Raid clip!)
+    // Determine if any visible/own enemy thief is actively infiltrating each hill (sync hill Raid clip to Thief!)
     std::array<bool, 4> hill_raided = {false, false, false, false};
+    std::array<float, 4> hill_raid_sec = {0.0f, 0.0f, 0.0f, 0.0f};
     for (const auto& a : world.ants) {
         if (a.state == ants::sim::UnitState::Infiltrating && a.target_team_id < 4u) {
             if (!world.fog_of_war_enabled || a.player_id == hud_team_id || a.target_team_id == hud_team_id ||
                 world.is_tile_revealed(a.tile_x, a.tile_y)) {
                 hill_raided[a.target_team_id] = true;
+                for (const SceneAnt& sa : scene.ants) {
+                    if (sa.id == a.id) {
+                        hill_raid_sec[a.target_team_id] = static_cast<float>(sa.clip_elapsed_ms) * 0.001f;
+                        break;
+                    }
+                }
             }
         }
     }
@@ -318,7 +330,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                 if (item_idx >= 0) {
                     emit_item(item_idx, ac, ar, 0.0f, 0.0f, 1.0f,
                               hill_raided[t] ? "raid" : "idle",
-                              time_sec + static_cast<float>(t) * 0.4f, false);
+                              hill_raided[t] ? hill_raid_sec[t] : (time_sec + static_cast<float>(t) * 0.4f),
+                              false, !hill_raided[t]);
                 }
                 break;
             }

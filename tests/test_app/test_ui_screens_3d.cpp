@@ -488,17 +488,17 @@ int main(int argc, char* argv[]) {
         const ants::app::LayoutRect view{0, 0, 960, 540};
         fly.begin(1.0f, 1088.0, 0.0, 1744.0, 272.0, view, 64u, 64u, 4096, true, false);
         ASSERT_TRUE(fly.active());
-        ASSERT_NEAR(fly.start_zoom(), 0.52f, 0.05f);
+        ASSERT_NEAR(fly.start_zoom(), 0.65f, 0.05f);
         ASSERT_NEAR(fly.hud_slide_progress(), 0.0f, 0.01f);
 
         double ox = 0.0, oy = 0.0;
         float z = 0.0f;
         fly.evaluate(ox, oy, z);
-        ASSERT_LT(z, 0.60f);
+        ASSERT_LT(z, 0.72f);
 
         for (int i = 0; i < 6; ++i) fly.update(0.10f, ox, oy, z);  // 600 ms in realistic frame steps
         ASSERT_TRUE(fly.active());
-        ASSERT_GT(z, 0.80f);
+        ASSERT_GT(z, 0.85f);
         ASSERT_LT(z, 1.0f);
         ASSERT_GT(fly.hud_slide_progress(), 0.5f);
 
@@ -511,13 +511,16 @@ int main(int argc, char* argv[]) {
         ASSERT_NEAR(oy, 0.0, 1e-5);
         ASSERT_NEAR(fly.hud_slide_progress(), 1.0f, 1e-5f);
 
-        // Natural completion lands bit-for-bit on target
-        fly.begin(1.0f, 1088.0, 0.0, 1744.0, 272.0, view, 64u, 64u, 4096, true, false);
+        // Natural completion lands bit-for-bit on wider 3D default zoom (~0.7071f)
+        const float z3d = ants::app::zoom::series(-2);
+        fly.begin(z3d, 320.0, 0.0, 1744.0, 272.0, view, 60u, 60u, 4096, true, false);
+        ASSERT_TRUE(fly.active());
+        ASSERT_NEAR(fly.start_zoom(), z3d * 0.65f, 0.03f);
         for (int i = 0; i < 12; ++i) fly.update(0.10f, ox, oy, z);
         ASSERT_FALSE(fly.active());
         ASSERT_FALSE(fly.was_interrupted());
-        ASSERT_NEAR(z, 1.0f, 1e-5f);
-        ASSERT_NEAR(ox, 1088.0, 1e-5);
+        ASSERT_NEAR(z, z3d, 1e-5f);
+        ASSERT_NEAR(ox, 320.0, 1e-5);
 
         // Bypass mode (headless / parity tests) never activates fly-in
         fly.begin(1.0f, 1088.0, 0.0, 1744.0, 272.0, view, 64u, 64u, 4096, true, true);
@@ -628,6 +631,8 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(app.renderer().backend_kind(), ants::app::BackendKind::Sdl2d);
         ASSERT_FALSE(app.use_ui_3d());
         ASSERT_EQ(app.state(), ants::app::AppState::StartMenu);
+        // 2D Classic keeps 1.0f default zoom (unchanged)
+        ASSERT_NEAR(app.remembered_zoom(), ants::app::zoom::kNormal, 1e-5f);
         app.shutdown();
     } TEST_END();
 
@@ -845,8 +850,7 @@ int main(int argc, char* argv[]) {
         cfg.skip_intro = false;  // MUST skip Loading automatically in 3D mode!
         cfg.aspect = ants::app::Aspect::Wide16x9;
         cfg.aspect_given = true;
-        cfg.zoom = 1.0f;
-        cfg.zoom_given = true;
+        cfg.zoom_given = false;  // Verify wider 3D default zoom (~0.7071f) without explicit --zoom!
         cfg.settings_path = tmp_ini.string();
         cfg.has_window_size = true;
         cfg.window_w = 960;
@@ -861,6 +865,9 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(app.state(), ants::app::AppState::StartMenu);  // Skipped AppState::Loading!
         ASSERT_TRUE(app.menu_backdrop_3d().is_active());
         ASSERT_TRUE(app.menu_backdrop_3d().bots_running());
+        // 3D mode defaults to wider tactical zoom (series(-2) ~= 0.7071f < 1.0f)
+        ASSERT_LT(app.remembered_zoom(), 0.90f);
+        ASSERT_NEAR(app.remembered_zoom(), ants::app::zoom::series(-2), 1e-4f);
 
         // Start a match directly -> backdrop deactivates cleanly and 1.1s opening fly-in begins immediately
         ASSERT_TRUE(app.start_game(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL"));
@@ -868,6 +875,8 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(app.menu_backdrop_3d().is_active());
         ASSERT_FALSE(app.renderer().flyover_camera().active);
         ASSERT_TRUE(app.opening_fly_in().active());
+        ASSERT_NEAR(app.opening_fly_in().target_zoom(), ants::app::zoom::series(-2), 1e-4f);
+        ASSERT_LT(app.opening_fly_in().start_zoom(), app.opening_fly_in().target_zoom());
 
         // Step one frame, then push a mouse wheel event -> fly-in interrupts immediately!
         app.run_frame_with_delta(0.050f);
@@ -880,6 +889,16 @@ int main(int argc, char* argv[]) {
         app.run_frame_with_delta(0.016f);
         ASSERT_FALSE(app.opening_fly_in().active());
         ASSERT_TRUE(app.opening_fly_in().was_interrupted());
+
+        // Whole-map 3D zoom-out: zooms all the way out past map edges with centered camera!
+        ASSERT_TRUE(app.zoom_fit().whole_map_3d);
+        const float floor3d = ants::app::zoom::floor_zoom(app.zoom_fit());
+        ASSERT_LT(floor3d, 0.35f);
+        ASSERT_TRUE(app.set_zoom(floor3d, 480, 270));
+        ASSERT_NEAR(app.zoom(), floor3d, 1e-4f);
+        ASSERT_TRUE(app.renderer().camera().centre_small_maps);
+        ASSERT_LT(app.renderer().camera().x, 0.0f);
+        ASSERT_LT(app.renderer().camera().y, 0.0f);
 
         app.shutdown();
         std::filesystem::remove(tmp_ini, ec);

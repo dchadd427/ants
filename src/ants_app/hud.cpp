@@ -137,7 +137,7 @@ void HUD::set_modern_3d_hud(bool on) {
     modern_3d_hud_ = on;
     hud_3d_pointer_captured_ = false;
     hud_3d_.cancel_press();
-    if (!on) hud_3d_.close_allies();
+    if (!on) hud_3d_.close_chat_input(clock_ms());
     apply_layout();
 }
 
@@ -280,7 +280,7 @@ void HUD::update(const sim::WorldState& world, uint32_t delta_ticks) {
                    world.player_alliances[local_player_id_] < sim::MAX_PLAYERS &&
                    world.player_alliances[local_player_id_] != local_player_id_);
     if (modern_3d_hud_) {
-        if (is_modal_open()) hud_3d_.close_allies();
+        if (is_modal_open() && !countdown_takes_chat()) hud_3d_.close_chat_input(clock_ms());
         sync_hud_3d_world(world);
         hud_3d_.sync_chat_activity(clock_ms(), chat_entries_.size(), chat_entries_.empty() ? 0u : chat_entries_.back().posted_ms, !chat_input_.empty());
     }
@@ -810,7 +810,7 @@ void HUD::render_marquee_box(IRenderer& renderer) {
 
 void HUD::render_modern_3d(IRenderer& renderer, const assets::AssetArchive& assets,
                            const sim::WorldState& world, const ViewportCamera& camera) {
-    if (is_modal_open()) hud_3d_.close_allies();
+    if (is_modal_open() && !countdown_takes_chat()) hud_3d_.close_chat_input(clock_ms());
     sync_hud_3d_world(world);
 
     std::vector<hud_3d::ChatItem> items;
@@ -834,10 +834,7 @@ void HUD::render_modern_3d(IRenderer& renderer, const assets::AssetArchive& asse
     params.chat_items = &items;
     params.status_visible = status_line_.visible();
     params.status_text = status_line_.text();
-    params.show_quick_help = show_quick_help_;
     params.menu_latched = menu_latched_;
-    params.show_quit_dialog = show_quit_dialog_;
-    params.ally_possible = ally_pedestal_possible(world);
     params.now_ms = clock_ms();
 
     hud_3d_.render(renderer, world, params, [&](const LayoutRect& radar_rect) {
@@ -851,12 +848,12 @@ void HUD::render_modern_3d(IRenderer& renderer, const assets::AssetArchive& asse
     // Centered modals over the full-bleed 3D canvas
     const LayoutPoint modal = layout_.modal_offset();
     if (show_quick_help_) {
-        renderer.fill_rect(0, 0, layout_.width, layout_.height, assets::ColorRGBA{4, 8, 12, 125});
+        renderer.fill_rect(0, 0, layout_.width, layout_.height, assets::ColorRGBA{4, 8, 12, 138});
         const LayoutPoint window = open_window_offset();
         const bool inset = window != LayoutPoint{};
         renderer.set_origin(window.x, window.y);
         if (inset) renderer.set_clip_rect(layout_.view().x - window.x, layout_.view().y - window.y, layout_.view().w, layout_.view().h);
-        render_quick_help(renderer, assets);
+        hud_3d::render_quick_help_card(renderer, quick_help_return_.hovered(), quick_help_return_.pressed());
         if (inset) renderer.clear_clip_rect();
         renderer.set_origin(0, 0);
     } else if (show_quit_dialog_ || alliance_dialog_ != AllianceDialog::None || show_match_start_modal_) {

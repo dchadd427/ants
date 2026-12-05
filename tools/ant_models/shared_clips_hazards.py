@@ -327,7 +327,26 @@ def _ensure_stun_stars_node(scene: SceneBuilder) -> str:
     parts: List[MeshPart] = []
     orbit_r = 0.285
     if lod == "lod1":
-        parts.append(rounded_box(0.18, 0.04, 0.18, bevel=0.0, name="stun_star_0", material="gear_gold").translate(0.0, 0.01, 0.0))
+        parts.append(torus_arc(orbit_r, 0.012, u_segs=10, v_segs=4, plane="xz", name="stun_star_0", material="gear_gold"))
+        scene.add("stun_stars", parts)
+        scene.set_node_transform("stun_stars", translation=_HIDE_POS, scale=_HIDE_SCALE)
+        return "stun_stars"
+    if lod == "lod0":
+        # Sleek game-LOD halo + 3 crisp orbiting 4-point cartoon stars (~260 tris instead of 2,576).
+        parts.append(torus_arc(orbit_r, 0.009, u_segs=14, v_segs=5, plane="xz", name="stun_orbit_halo", material="eye_catchlight").scale(1.0, 0.65, 1.0))
+        for s_idx in range(3):
+            ang = 2.0 * math.pi * s_idx / 3.0
+            cx, cz = orbit_r * math.cos(ang), orbit_r * math.sin(ang)
+            cy = (0.020, -0.024, +0.032)[s_idx]
+            mat = "gear_gold" if s_idx != 1 else "eye_catchlight"
+            for p_idx in range(4):
+                pa = 0.5 * math.pi * p_idx
+                parts.append(
+                    cone(0.026, 0.105, radial_segs=4, name=f"stun_star_{s_idx}_pt{p_idx}", material=mat)
+                    .rotate_xyz(rz=pa)
+                    .rotate_xyz(ry=-ang + 0.5 * math.pi)
+                    .translate(cx, cy, cz)
+                )
         scene.add("stun_stars", parts)
         scene.set_node_transform("stun_stars", translation=_HIDE_POS, scale=_HIDE_SCALE)
         return "stun_stars"
@@ -374,7 +393,24 @@ def _ensure_drown_splash_node(scene: SceneBuilder) -> str:
     lod = get_lod()
     parts: List[MeshPart] = []
     if lod == "lod1":
-        parts.append(rounded_box(0.36, 0.03, 0.36, bevel=0.0, name="drown_ripple_inner", material="glass_tinted").translate(0.0, 0.015, 0.0))
+        parts.append(torus_arc(0.28, 0.022, u_segs=10, v_segs=4, plane="xz", name="drown_ripple_inner", material="glass_tinted").scale(1.0, 0.45, 1.0).translate(0.0, 0.014, 0.0))
+        scene.add("drown_splash", parts)
+        scene.set_node_transform("drown_splash", translation=_HIDE_POS, scale=_HIDE_SCALE)
+        return "drown_splash"
+    if lod == "lod0":
+        # Sleek game-LOD cyan ripple ring + 6 splash plumes (~260 tris instead of 3,984).
+        parts.append(torus_arc(0.26, 0.020, u_segs=14, v_segs=5, plane="xz", name="drown_ripple_inner", material="glass_tinted").scale(1.0, 0.45, 1.0).translate(0.0, 0.012, 0.0))
+        for i in range(6):
+            az = 2.0 * math.pi * i / 6.0
+            ca, sa = math.cos(az), math.sin(az)
+            plume = (
+                cone(0.042, 0.24 if i % 2 == 0 else 0.18, radial_segs=5, name=f"drown_plume_{i}", material="glass_tinted" if i % 2 == 0 else "glass_clear")
+                .rotate_xyz(rz=-0.46)
+                .rotate_xyz(ry=-az)
+                .translate(0.22 * ca, 0.125, 0.22 * sa)
+            )
+            plume = plume.deform(lambda p: np.column_stack([p[:, 0], np.maximum(p[:, 1], 0.005), p[:, 2]]))
+            parts.append(plume)
         scene.add("drown_splash", parts)
         scene.set_node_transform("drown_splash", translation=_HIDE_POS, scale=_HIDE_SCALE)
         return "drown_splash"

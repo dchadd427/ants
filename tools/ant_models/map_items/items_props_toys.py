@@ -290,7 +290,8 @@ def build_can2() -> SceneBuilder:
         p[:, 0] -= 0.020 * neck_pinch
         return p
 
-    n_rings, n_rad = 44, 72
+    is_game = get_lod() == "item_game"
+    n_rings, n_rad = (14, 24) if is_game else (44, 72)
     z_lo, z_hi = -0.285, +0.295
     verts, uvs, tris = [], [], []
     for ir in range(n_rings + 1):
@@ -666,11 +667,11 @@ def build_slinky() -> SceneBuilder:
     coil = _slinky_flat_ribbon_arch(
         arch_rad=0.272,
         coil_rad=0.174,
-        n_arch_turns=48.5 if is_game else 61.5,
-        n_foot_turns=1.2 if is_game else 1.5,
-        pts_per_turn=14 if is_game else 18,
-        ribbon_hw=0.013 if is_game else 0.0125,
-        ribbon_ht=0.0020 if is_game else 0.0018,
+        n_arch_turns=22.5 if is_game else 61.5,
+        n_foot_turns=1.0 if is_game else 1.5,
+        pts_per_turn=9 if is_game else 18,
+        ribbon_hw=0.0145 if is_game else 0.0125,
+        ribbon_ht=0.0022 if is_game else 0.0018,
         material="item_slinky_steel",
         name="slinky_spring",
     )
@@ -691,8 +692,9 @@ def _build_spring_eyeball(prefix: str, *, origin: Tuple[float, float, float], ax
     ux, uy, uz = ux / ul, uy / ul, uz / ul
     vx, vy, vz = dy * uz - dz * uy, dz * ux - dx * uz, dx * uy - dy * ux
 
+    is_game = get_lod() == "item_game"
     pts: List[Tuple[float, float, float]] = []
-    n_tot = turns * 12
+    n_tot = turns * (6 if is_game else 12)
     for k in range(n_tot + 1):
         u = k / float(n_tot)
         th = 2.0 * math.pi * turns * u
@@ -705,15 +707,16 @@ def _build_spring_eyeball(prefix: str, *, origin: Tuple[float, float, float], ax
     ex, ey, ez = ox + dx * (length + 0.046), oy + dy * (length + 0.046), oz + dz * (length + 0.046)
     ball = sphere(0.072, u_segs=26, v_segs=18, name=f"{prefix}_eyeball", material="eye_white")
     eye_local: List[MeshPart] = [ball]
-    for vi in range(6):
-        va = vi * (2.0 * math.pi / 6.0) + 0.3
-        vpts = []
-        for s in range(6):
-            lat = -0.35 + s * 0.25
-            ang = va + 0.16 * math.sin(s * 2.4 + vi)
-            r_v = 0.0728
-            vpts.append((r_v * math.cos(lat) * math.cos(ang), r_v * math.cos(lat) * math.sin(ang), r_v * math.sin(lat)))
-        eye_local.append(curved_tube(vpts, [0.0024, 0.0020, 0.0018, 0.0016, 0.0013, 0.0010], samples_per_seg=2, radial_segs=5, name=f"{prefix}_vein_{vi}", material="item_candy_red"))
+    if not is_game:
+        for vi in range(6):
+            va = vi * (2.0 * math.pi / 6.0) + 0.3
+            vpts = []
+            for s in range(6):
+                lat = -0.35 + s * 0.25
+                ang = va + 0.16 * math.sin(s * 2.4 + vi)
+                r_v = 0.0728
+                vpts.append((r_v * math.cos(lat) * math.cos(ang), r_v * math.cos(lat) * math.sin(ang), r_v * math.sin(lat)))
+            eye_local.append(curved_tube(vpts, [0.0024, 0.0020, 0.0018, 0.0016, 0.0013, 0.0010], samples_per_seg=2, radial_segs=5, name=f"{prefix}_vein_{vi}", material="item_candy_red"))
     # Larger vivid sky-blue iris + black pupil + bright catchlight aimed slightly upward-front toward camera!
     iris = ellipsoid(0.042, 0.042, 0.018, u_segs=20, v_segs=10, name=f"{prefix}_iris", material="item_plastic_blue").translate(0.0, 0.0, +0.062)
     pupil = ellipsoid(0.022, 0.022, 0.014, u_segs=16, v_segs=8, name=f"{prefix}_pupil", material="eye_pupil").translate(0.0, 0.0, +0.071)
@@ -852,7 +855,7 @@ def _build_perforated_leather_pouch(name: str) -> MeshPart:
     """Smooth curved dark-slate leather slingshot pouch with TWO REAL open punched-through eyelet holes (`350:sling`)."""
     # Build a high-res curved leather saddle plate (38x26 grid) and punch clean circular holes around both eyelets
     # at local `(hx_l=-0.115, hz=0.0)` and `(hx_r=+0.115, hz=0.0)`, stitching top, bottom, outer edges & inner hole walls!
-    nx, nz = 40, 24
+    nx, nz = (18, 12) if get_lod() == "item_game" else (40, 24)
     hx, hz_h, thick = 0.165, 0.108, 0.011
     hole_r = 0.020
     holes = (-0.112, +0.112)

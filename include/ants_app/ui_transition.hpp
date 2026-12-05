@@ -25,7 +25,7 @@ namespace ants::app::ui_3d {
 inline constexpr float kPanelTransitionMs = 280.0f;
 inline constexpr float kPanelSlidePx = 18.0f;
 inline constexpr float kOpeningFlyInMs = 1100.0f;
-inline constexpr float kOpeningFlyInStartZoom = 0.52f;
+inline constexpr float kOpeningFlyInStartZoom = 0.65f;
 inline constexpr float kScorecardVignetteMs = 450.0f;
 inline constexpr float kScorecardZoomOutFactor = 0.88f;
 
@@ -163,6 +163,7 @@ public:
         fit.map_w = map_w_px_;
         fit.map_h = map_h_px_;
         fit.max_world = max_world_extent;
+        fit.whole_map_3d = true;
 
         const float min_allowed = std::max(zoom::kSmallest, zoom::floor_zoom(fit));
         start_zoom_ = std::clamp(target_zoom_ * kOpeningFlyInStartZoom, min_allowed, target_zoom_);

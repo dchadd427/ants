@@ -264,27 +264,118 @@ def _interp_rows(rows: Sequence[Tuple[float, ...]], u: float) -> Tuple[float, ..
 # 1. Walk (`*wg`, 12 frames = 0.60 s seamless opposite-pair stride cycle)
 # ---------------------------------------------------------------------------
 
+# Bold, unmistakable overhead-readable `*wg` gait per ant class (exact 0.60 s loop, soles strictly >= 0.0).
+# Tuple: (stride_z, lift_y, bounce_y, sway_x, lean_rx, twist_ry, roll_rz, arm_swing, rear_lead, lr_asym, duty, hip_swivel).
+_WALK_GAIT_CFG: Dict[str, Tuple[float, ...]] = {
+    "worker":  (0.174, 0.110, 0.046, 0.015, 0.14, 0.140, 0.048, 0.88, 0.28, 0.04, 0.54, 0.20),
+    "combat":  (0.180, 0.106, 0.042, 0.020, 0.16, 0.175, 0.064, 0.78, 0.34, 0.05, 0.56, 0.22),
+    "thief":   (0.166, 0.102, 0.040, 0.012, 0.20, 0.145, 0.044, 0.82, 0.38, 0.06, 0.52, 0.24),
+    "bomber":  (0.162, 0.104, 0.044, 0.018, 0.14, 0.135, 0.056, 0.74, 0.32, 0.05, 0.56, 0.18),
+    "swimmer": (0.160, 0.114, 0.040, 0.016, 0.12, 0.130, 0.052, 0.72, 0.36, 0.05, 0.54, 0.22),
+    "fire":    (0.172, 0.116, 0.050, 0.015, 0.14, 0.138, 0.048, 0.80, 0.32, 0.04, 0.52, 0.20),
+}
+
+
+def solve_walk_leg_channels(
+    scene: SceneBuilder,
+    ant_class: str,
+    times: Sequence[float],
+    ub_ts: Sequence[Vec3],
+    ub_rs: Sequence[Quat],
+    legs: Optional[list] = None,
+    *,
+    stride_scale: float = 1.0,
+) -> List[AnimationChannel]:
+    """Solve exact hip-locked, floor-safe (Y >= 0) 4-leg stride channels for Walk & CarryWalk."""
+    if legs is None:
+        legs = _leg_infos(scene, _visible_node_verts(scene))
+    (
+        stride_z, lift_y, _bounce_y, _sway_x, _lean_rx, _twist_ry, _roll_rz, _arm_amp,
+        rear_lead, lr_asym, duty, hip_swivel,
+    ) = _WALK_GAIT_CFG.get(ant_class, _WALK_GAIT_CFG["worker"])
+    stride_z *= float(stride_scale)
+    lift_y *= (0.88 + 0.12 * float(stride_scale))
+    swing_frac = 1.0 - duty
+    n_steps = len(times) - 1
+
+    leg_ts: Dict[str, List[Vec3]] = {info[0]: [] for info in legs}
+    leg_rs: Dict[str, List[Quat]] = {info[0]: [] for info in legs}
+    leg_ss: Dict[str, List[Vec3]] = {info[0]: [] for info in legs}
+
+    for i in range(n_steps + 1):
+        phi = 2.0 * math.pi * (i / max(1, n_steps))
+        t_ub = np.asarray(ub_ts[i], dtype=np.float64)
+        q_ub = ub_rs[i]
+        for node, lt0, lr0, ls0, hip_loc, hip_in_ub, v_rest, foot_low, _foot_rest_min_y, side, is_rear in legs:
+            h_target = t_ub + _quat_rotate(q_ub, hip_in_ub)
+            # Pair A (mid_left + rear_right) vs Pair B (mid_right + rear_left), offset by rear_lead & L/R asymmetry.
+            pair_b = (side < 0.0) ^ is_rear
+            psi = (phi + (math.pi if pair_b else 0.0) + (rear_lead if is_rear else 0.0) + (lr_asym if side > 0.0 else -lr_asym)) % (2.0 * math.pi)
+            u_cyc = psi / (2.0 * math.pi)
+            if u_cyc < swing_frac:
+                s_u = u_cyc / max(swing_frac, 1e-4)
+                swing = math.sin(math.pi * s_u)
+                z_off = -stride_z * math.cos(math.pi * s_u)
+            else:
+                st_u = (u_cyc - swing_frac) / max(duty, 1e-4)
+                swing = 0.0
+                z_off = stride_z * (1.0 - 2.0 * st_u)
+            y_off = lift_y * (swing ** 1.05)
+            # Crisp outward swing arc so overhead cameras clearly see each leg stepping & clearing!
+            x_off = side * 0.026 * swing
+            t_cur = np.array([lt0[0] + x_off, lt0[1] + y_off, lt0[2] + z_off], dtype=np.float64)
+            s_cur = ls0.copy()
+            q_swivel = quat_from_euler_xyz(ry=side * hip_swivel * swing) if swing > 1e-4 else (0.0, 0.0, 0.0, 1.0)
+            q_base = quat_mul(q_swivel, lr0)
+            q_cur = lr0
+            for step in range(4):
+                d_vec = h_target - t_cur
+                s_rel = _solve_knee_scale(hip_loc * ls0, float(v_rest[1]), d_vec, knee_bow=1.22, splay=0.32, flex_bias=0.10 * swing)
+                s_cur = ls0 * s_rel
+                v_scaled = _quat_rotate(q_base, hip_loc * s_cur)
+                q_cur = quat_mul(_shortest_arc_quat(v_scaled, d_vec), q_base)
+                if step < 3:
+                    foot_now = _quat_rotate(q_cur, foot_low * s_cur)
+                    min_world_y = float(t_cur[1] + foot_now[:, 1].min())
+                    t_cur[1] += y_off - min_world_y
+            # Final sole floor lock: stance foot sits flush at Y=0.0, swing foot strictly >= y_off!
+            foot_final = _quat_rotate(q_cur, foot_low * s_cur)
+            t_cur[1] += max(0.0, y_off) - float(t_cur[1] + foot_final[:, 1].min())
+            # Re-aim once more after final Y clamp for sub-0.2 mm hip accuracy!
+            d_vec = h_target - t_cur
+            s_rel = _solve_knee_scale(hip_loc * ls0, float(v_rest[1]), d_vec, knee_bow=1.22, splay=0.32, flex_bias=0.10 * swing)
+            s_cur = ls0 * s_rel
+            v_scaled = _quat_rotate(q_base, hip_loc * s_cur)
+            q_cur = quat_mul(_shortest_arc_quat(v_scaled, d_vec), q_base)
+            foot_final2 = _quat_rotate(q_cur, foot_low * s_cur)
+            floor_err = float(t_cur[1] + foot_final2[:, 1].min())
+            if floor_err < 0.0:
+                t_cur[1] -= floor_err
+
+            leg_ts[node].append((float(t_cur[0]), float(t_cur[1]), float(t_cur[2])))
+            leg_rs[node].append(q_cur)
+            leg_ss[node].append((float(s_cur[0]), float(s_cur[1]), float(s_cur[2])))
+
+    out: List[AnimationChannel] = []
+    for info in legs:
+        n = info[0]
+        leg_ts[n][-1] = leg_ts[n][0]
+        leg_ss[n][-1] = leg_ss[n][0]
+        out.append(AnimationChannel(n, "translation", list(times), leg_ts[n]))
+        out.append(AnimationChannel(n, "rotation", list(times), _align_quats(leg_rs[n], close_loop=True)))
+        out.append(AnimationChannel(n, "scale", list(times), leg_ss[n]))
+    return out
+
+
 def _add_walk_clip(scene: SceneBuilder, ant_class: str, node_verts: Dict[str, "np.ndarray"], legs: list) -> AnimationClip:
+    del node_verts
     dur = _DURATIONS["Walk"][ant_class]
     n_steps = 24
     times = [round(dur * (i / n_steps), 5) for i in range(n_steps + 1)]
-
-    # Authentic 1998 `*wg` gait with organic metachronal rear-lead stagger, subtle L/R micro-asymmetry,
-    # duty-biased stance/swing, hip-axis swivel, and 6 distinct per-class personalities (exact 0.60 s loop).
-    # Tuple: (stride_z, lift_y, bounce_y, sway_x, lean_rx, twist_ry, roll_rz, arm_swing, rear_lead, lr_asym, duty, hip_swivel).
-    gait_cfg = {
-        "worker":  (0.070, 0.050, 0.024, 0.003, 0.08, 0.055, 0.012, 0.44, 0.30, 0.05, 0.54, 0.05),
-        "combat":  (0.074, 0.048, 0.020, 0.006, 0.11, 0.088, 0.022, 0.36, 0.38, 0.06, 0.58, 0.07),
-        "thief":   (0.066, 0.042, 0.016, 0.002, 0.13, 0.060, 0.009, 0.36, 0.42, 0.07, 0.52, 0.08),
-        "bomber":  (0.062, 0.045, 0.022, 0.005, 0.09, 0.055, 0.018, 0.34, 0.34, 0.06, 0.57, 0.05),
-        "swimmer": (0.060, 0.050, 0.018, 0.004, 0.07, 0.054, 0.016, 0.32, 0.38, 0.06, 0.55, 0.08),
-        "fire":    (0.068, 0.054, 0.036, 0.003, 0.08, 0.052, 0.012, 0.38, 0.34, 0.05, 0.52, 0.06),
-    }
     (
-        stride_z, lift_y, bounce_y, sway_x, lean_rx, twist_ry, roll_rz, arm_amp,
-        rear_lead, lr_asym, duty, hip_swivel,
-    ) = gait_cfg.get(ant_class, gait_cfg["worker"])
-    swing_frac = 1.0 - duty
+        _stride_z, _lift_y, bounce_y, sway_x, lean_rx, twist_ry, roll_rz, arm_amp,
+        _rear_lead, _lr_asym, _duty, _hip_swivel,
+    ) = _WALK_GAIT_CFG.get(ant_class, _WALK_GAIT_CFG["worker"])
 
     bx, by, bz = _rest_t(scene, "upper_body")
     r_ub0 = _rest_r(scene, "upper_body")
@@ -304,101 +395,46 @@ def _add_walk_clip(scene: SceneBuilder, ant_class: str, node_verts: Dict[str, "n
     arm_rs: Dict[str, List[Quat]] = {n: [] for n in r_arms}
     ant_rs: Dict[str, List[Quat]] = {n: [] for n in ant_nodes}
     tail_rs: Dict[str, List[Quat]] = {n: [] for n in tail_nodes}
-    leg_ts: Dict[str, List[Vec3]] = {info[0]: [] for info in legs}
-    leg_rs: Dict[str, List[Quat]] = {info[0]: [] for info in legs}
-    leg_ss: Dict[str, List[Vec3]] = {info[0]: [] for info in legs}
 
     for i in range(n_steps + 1):
         phi = 2.0 * math.pi * (i / n_steps)
         s1, c1 = math.sin(phi), math.cos(phi)
         s2, c2 = math.sin(2.0 * phi), math.cos(2.0 * phi)
-        # Double-frequency cheerful walk bounce (peaks at mid-swing, dips slightly at foot plant).
-        dy = -0.008 + bounce_y * (0.5 - 0.5 * c2)
+        # Lively double-frequency insect march bounce + brisk swagger!
+        dy = -0.012 + bounce_y * (0.5 - 0.5 * c2)
         dx = sway_x * s1
-        dz = 0.006 * s2
-        t_ub = np.array([bx + dx, by + dy, bz + dz], dtype=np.float64)
-        q_ub = quat_mul(r_ub0, quat_from_euler_xyz(rx=lean_rx + 0.045 * s2, ry=twist_ry * s1, rz=-roll_rz * s1))
-        ub_ts.append((float(t_ub[0]), float(t_ub[1]), float(t_ub[2])))
+        dz = 0.012 * s2
+        t_ub = (bx + dx, by + dy, bz + dz)
+        q_ub = quat_mul(r_ub0, quat_from_euler_xyz(rx=lean_rx + 0.08 * s2, ry=twist_ry * s1, rz=-roll_rz * s1))
+        ub_ts.append(t_ub)
         ub_rs.append(q_ub)
 
-        # Head stays crisp, upright & forward-locked matching the steady 1998 `*wg` walk sprites.
-        hd_rs.append(quat_mul(r_hd0, quat_from_euler_xyz(rx=-0.04 - 0.03 * s2, ry=-0.75 * twist_ry * s1, rz=0.80 * roll_rz * s1)))
+        # Head counter-stabilizes briskly while nodding lightly with each stride.
+        hd_rs.append(quat_mul(r_hd0, quat_from_euler_xyz(rx=-0.06 - 0.05 * s2, ry=-0.62 * twist_ry * s1, rz=0.68 * roll_rz * s1)))
         if r_gs0 is not None:
-            gs_rs.append(quat_mul(r_gs0, quat_from_euler_xyz(rx=-0.04 + 0.07 * c2, ry=-0.04 * s1)))
+            gs_rs.append(quat_mul(r_gs0, quat_from_euler_xyz(rx=-0.06 + 0.16 * c2, ry=-0.14 * s1)))
 
-        # Natural opposite-arm counter-swing with elbow pump (keeps arm_left locked to lunchbox sync!).
+        # Bold opposite-arm counter-swing + lively elbow pump (unmistakable from 53 deg overhead!).
         for a_n, f_n, side in arms:
             k = _arm_scale(ant_class, side)
-            # Left (+1) arm swings forward when right-mid leg swings forward (`-s1` phase).
             swing_a = -side * arm_amp * k * s1
-            arm_rs[a_n].append(quat_mul(r_arms[a_n], quat_from_euler_xyz(rx=swing_a, ry=side * 0.08 * k * s1, rz=side * (0.06 + 0.05 * c2) * k)))
+            arm_rs[a_n].append(quat_mul(r_arms[a_n], quat_from_euler_xyz(rx=swing_a, ry=side * 0.14 * k * s1, rz=side * (0.10 + 0.08 * c2) * k)))
             if f_n:
-                f_bend = (-0.16 - 0.20 * max(0.0, -swing_a)) * k
+                f_bend = (-0.22 - 0.34 * max(0.0, -swing_a)) * k
                 arm_rs[f_n].append(quat_mul(r_arms[f_n], quat_from_euler_xyz(rx=f_bend)))
 
         for idx_a, an in enumerate(ant_nodes):
             sgn = +1.0 if idx_a == 0 else -1.0
-            ant_rs[an].append(quat_mul(r_ants[an], quat_from_euler_xyz(rx=-0.10 * c2, rz=sgn * 0.08 * s1)))
+            ant_rs[an].append(quat_mul(r_ants[an], quat_from_euler_xyz(rx=-0.22 * c2, rz=sgn * 0.18 * s1)))
         for idx_t, tn in enumerate(tail_nodes):
-            tail_rs[tn].append(quat_mul(r_tails[tn], quat_from_euler_xyz(rx=0.10 * s2, ry=(0.14 if idx_t == 0 else -0.10) * s1)))
-
-        # Organic metachronal strides: rear legs stagger behind/ahead of mid legs with duty-biased swing & hip swivel.
-        for node, lt0, lr0, ls0, hip_loc, hip_in_ub, v_rest, foot_low, foot_rest_min_y, side, is_rear in legs:
-            h_target = t_ub + _quat_rotate(q_ub, hip_in_ub)
-            # Pair A (mid_left + rear_right) vs Pair B (mid_right + rear_left), offset by rear_lead & L/R micro-asymmetry.
-            pair_b = (side < 0.0) ^ is_rear
-            psi = (phi + (math.pi if pair_b else 0.0) + (rear_lead if is_rear else 0.0) + (lr_asym if side > 0.0 else -lr_asym)) % (2.0 * math.pi)
-            u_cyc = psi / (2.0 * math.pi)
-            if u_cyc < swing_frac:
-                s_u = u_cyc / max(swing_frac, 1e-4)
-                swing = math.sin(math.pi * s_u)
-                z_off = -stride_z * math.cos(math.pi * s_u)
-            else:
-                st_u = (u_cyc - swing_frac) / max(duty, 1e-4)
-                swing = 0.0
-                z_off = stride_z * (1.0 - 2.0 * st_u)
-            y_off = lift_y * (swing ** 1.15)
-            # Keep feet tracking straight forward in tight lanes with subtle organic swing arc.
-            x_off = side * 0.003 * swing
-            t_cur = np.array([lt0[0] + x_off, lt0[1] + y_off, lt0[2] + z_off], dtype=np.float64)
-            s_cur = ls0.copy()
-            q_swivel = quat_from_euler_xyz(ry=side * hip_swivel * swing) if swing > 1e-4 else (0.0, 0.0, 0.0, 1.0)
-            q_base = quat_mul(q_swivel, lr0)
-            q_cur = lr0
-            for step in range(4):
-                d_vec = h_target - t_cur
-                s_rel = _solve_knee_scale(hip_loc * ls0, float(v_rest[1]), d_vec, knee_bow=1.25, splay=0.35, flex_bias=0.06 * swing)
-                s_cur = ls0 * s_rel
-                v_scaled = _quat_rotate(q_base, hip_loc * s_cur)
-                q_cur = quat_mul(_shortest_arc_quat(v_scaled, d_vec), q_base)
-                if step < 3:
-                    foot_now = _quat_rotate(q_cur, foot_low * s_cur)
-                    min_world_y = float(t_cur[1] + foot_now[:, 1].min())
-                    target_y = y_off
-                    t_cur[1] += target_y - min_world_y
-            # Final sole floor lock: stance foot sits flush at Y=0.0, swing foot strictly >= y_off!
-            foot_final = _quat_rotate(q_cur, foot_low * s_cur)
-            t_cur[1] += max(0.0, y_off) - float(t_cur[1] + foot_final[:, 1].min())
-            # Re-aim once more after final Y clamp for sub-0.2 mm hip accuracy!
-            d_vec = h_target - t_cur
-            s_rel = _solve_knee_scale(hip_loc * ls0, float(v_rest[1]), d_vec, knee_bow=1.25, splay=0.35, flex_bias=0.06 * swing)
-            s_cur = ls0 * s_rel
-            v_scaled = _quat_rotate(q_base, hip_loc * s_cur)
-            q_cur = quat_mul(_shortest_arc_quat(v_scaled, d_vec), q_base)
-            foot_final2 = _quat_rotate(q_cur, foot_low * s_cur)
-            floor_err = float(t_cur[1] + foot_final2[:, 1].min())
-            if floor_err < 0.0:
-                t_cur[1] -= floor_err
-
-            leg_ts[node].append((float(t_cur[0]), float(t_cur[1]), float(t_cur[2])))
-            leg_rs[node].append(q_cur)
-            leg_ss[node].append((float(s_cur[0]), float(s_cur[1]), float(s_cur[2])))
+            tail_rs[tn].append(quat_mul(r_tails[tn], quat_from_euler_xyz(rx=0.18 * s2, ry=(0.26 if idx_t == 0 else -0.20) * s1)))
 
     # Enforce exact periodic loop closure (frame -1 == frame 0).
     ub_ts[-1] = ub_ts[0]
+    ub_rs_aligned = _align_quats(ub_rs, close_loop=True)
     channels: List[AnimationChannel] = [
         AnimationChannel("upper_body", "translation", list(times), ub_ts),
-        AnimationChannel("upper_body", "rotation", list(times), _align_quats(ub_rs, close_loop=True)),
+        AnimationChannel("upper_body", "rotation", list(times), ub_rs_aligned),
         AnimationChannel("head_group", "rotation", list(times), _align_quats(hd_rs, close_loop=True)),
     ]
     if r_gs0 is not None:
@@ -409,13 +445,7 @@ def _add_walk_clip(scene: SceneBuilder, ant_class: str, node_verts: Dict[str, "n
         channels.append(AnimationChannel(n, "rotation", list(times), _align_quats(qs, close_loop=True)))
     for n, qs in tail_rs.items():
         channels.append(AnimationChannel(n, "rotation", list(times), _align_quats(qs, close_loop=True)))
-    for info in legs:
-        n = info[0]
-        leg_ts[n][-1] = leg_ts[n][0]
-        leg_ss[n][-1] = leg_ss[n][0]
-        channels.append(AnimationChannel(n, "translation", list(times), leg_ts[n]))
-        channels.append(AnimationChannel(n, "rotation", list(times), _align_quats(leg_rs[n], close_loop=True)))
-        channels.append(AnimationChannel(n, "scale", list(times), leg_ss[n]))
+    channels.extend(solve_walk_leg_channels(scene, ant_class, times, ub_ts, ub_rs_aligned, legs))
     channels.extend(_hidden_prop_channels(scene, dur))
     return scene.add_animation("Walk", channels, replace=True)
 
@@ -706,9 +736,9 @@ def _build_burrow_clip(
                 foot_now = _quat_rotate(q_use, foot_low * s_use)
                 t_cur[1] = -float(foot_now[:, 1].min())
             else:
-                # Legs follow the face-down torso dive and splay/kick straight UP beside the gaster!
-                kick_rx = kick * (0.35 if is_rear else 0.15)
-                kick_rz = side * kick * (0.32 if is_rear else 0.44)
+                # Legs follow the face-down dive and tuck compactly behind/above the gaster so they never clip crater walls!
+                kick_rx = kick * (0.28 if is_rear else 0.14)
+                kick_rz = side * kick * (0.14 if is_rear else 0.18)
                 q_kick = quat_from_euler_xyz(rx=kick_rx, rz=kick_rz)
                 q_use = quat_mul(q_delta_ub, quat_mul(q_kick, lr0))
                 s_use = ls0.copy()
@@ -781,32 +811,31 @@ def _add_enter_clip(scene: SceneBuilder, ant_class: str, node_verts: Dict[str, "
     # and reverse cleanly back out upright matching the 1998 deposit loop frame-for-frame!
     # Columns: (u, sink_frac, ub_rx, hd_rx, gs_rx, arm_rx, arm_rz, leg_kick, air_w)
     if ant_class == "fire":
-        # `afen301` (4f, 0.50s): wide yellow fire helmet tips face-down with gaster upright (`f1`),
-        # then plunges straight down into the burrow hole at 100% full size before popping back out (`f3`)!
+        # Compact head-first crater dive (`afen301`): stays centered inside crater lip and plunges cleanly below Y = 0!
         rows = [
             (0.00, 0.00, +0.00, +0.00, +0.00, +0.00, +0.00, 0.00, 0.00),
-            (0.10, 0.00, +0.85, +0.16, -0.14, +0.42, +0.20, 0.00, 0.00),
-            (0.24, 0.28, +1.95, +0.18, -0.52, +0.58, +0.28, 0.50, 1.00),  # f1: helmet diving forward, tail upright!
-            (0.45, 1.04, +2.78, +0.10, -1.02, +0.36, +0.18, 0.92, 1.00),  # f2: plunged full-size into hole!
-            (0.55, 1.04, +2.78, +0.10, -1.02, +0.36, +0.18, 0.92, 1.00),
-            (0.76, 0.28, +1.95, +0.18, -0.52, +0.58, +0.28, 0.50, 1.00),  # f3: rising back out!
-            (0.90, 0.00, +0.85, +0.16, -0.14, +0.42, +0.20, 0.00, 0.00),
+            (0.10, 0.14, +0.58, +0.12, -0.10, +0.30, +0.06, 0.15, 0.00),
+            (0.24, 0.48, +1.55, +0.14, -0.44, +0.42, +0.10, 0.48, 1.00),
+            (0.43, 1.08, +2.35, +0.08, -0.82, +0.28, +0.08, 0.78, 1.00),
+            (0.57, 1.08, +2.35, +0.08, -0.82, +0.28, +0.08, 0.78, 1.00),
+            (0.76, 0.48, +1.55, +0.14, -0.44, +0.42, +0.10, 0.48, 1.00),
+            (0.90, 0.14, +0.58, +0.12, -0.10, +0.30, +0.06, 0.15, 0.00),
             (1.00, 0.00, +0.00, +0.00, +0.00, +0.00, +0.00, 0.00, 0.00),
         ]
     else:
         rows = [
-            (0.00, 0.00, +0.00, +0.00, +0.00, +0.00, +0.00, 0.00, 0.00),  # f0: standing over hole
-            (0.07, 0.00, +0.82, +0.16, -0.12, +0.44, +0.20, 0.00, 0.00),  # f1: leaning face-down over rim
-            (0.16, 0.34, +2.05, +0.20, -0.58, +0.62, +0.34, 0.52, 1.00),  # f2-f3: face diving into hole!
-            (0.27, 0.58, +2.72, +0.14, -0.98, +0.48, +0.24, 0.80, 1.00),  # f4-f5: head underground, gaster & legs skyward!
-            (0.38, 0.82, +2.84, +0.10, -1.06, +0.38, +0.18, 0.92, 1.00),  # f6-f7: only gaster tip & toes poking out!
-            (0.47, 1.05, +2.86, +0.08, -1.08, +0.34, +0.16, 0.96, 1.00),  # f8: fully submerged inside hole!
-            (0.53, 1.05, +2.86, +0.08, -1.08, +0.34, +0.16, 0.96, 1.00),  # brief deposit beat inside hole
-            (0.62, 0.82, +2.84, +0.10, -1.06, +0.38, +0.18, 0.92, 1.00),  # backing back up out of hole!
-            (0.73, 0.58, +2.72, +0.14, -0.98, +0.48, +0.24, 0.80, 1.00),
-            (0.84, 0.34, +2.05, +0.20, -0.58, +0.62, +0.34, 0.52, 1.00),
-            (0.93, 0.00, +0.82, +0.16, -0.12, +0.44, +0.20, 0.00, 0.00),
-            (1.00, 0.00, +0.00, +0.00, +0.00, +0.00, +0.00, 0.00, 0.00),  # exact upright rest wrap
+            (0.00, 0.00, +0.00, +0.00, +0.00, +0.00, +0.00, 0.00, 0.00),  # standing over crater rim
+            (0.08, 0.12, +0.54, +0.12, -0.10, +0.28, +0.06, 0.00, 0.00),  # leaning nose-down over hole
+            (0.18, 0.40, +1.48, +0.16, -0.46, +0.44, +0.12, 0.44, 1.00),  # compact vertical plunge into crater
+            (0.29, 0.68, +2.14, +0.12, -0.78, +0.36, +0.10, 0.68, 1.00),  # descending smoothly inside shaft
+            (0.38, 0.90, +2.32, +0.08, -0.86, +0.28, +0.08, 0.78, 1.00),  # gaster & tucked feet slipping in
+            (0.45, 1.08, +2.36, +0.06, -0.88, +0.24, +0.06, 0.82, 1.00),  # fully inside burrow!
+            (0.55, 1.08, +2.36, +0.06, -0.88, +0.24, +0.06, 0.82, 1.00),  # deposit / heal beat inside burrow
+            (0.62, 0.90, +2.32, +0.08, -0.86, +0.28, +0.08, 0.78, 1.00),  # emerging back up out of shaft
+            (0.71, 0.68, +2.14, +0.12, -0.78, +0.36, +0.10, 0.68, 1.00),
+            (0.82, 0.40, +1.48, +0.16, -0.46, +0.44, +0.12, 0.44, 1.00),
+            (0.92, 0.12, +0.54, +0.12, -0.10, +0.28, +0.06, 0.00, 0.00),
+            (1.00, 0.00, +0.00, +0.00, +0.00, +0.00, +0.00, 0.00, 0.00),  # upright on crater rim
         ]
     return _build_burrow_clip(scene, ant_class, "Enter", rows, node_verts, legs, close_loop=True)
 
@@ -816,13 +845,13 @@ def _add_hatch_clip(scene: SceneBuilder, ant_class: str, node_verts: Dict[str, "
     # ant rises straight up out of the burrow hole from below Y = 0.0 and flips cleanly upright!
     # Columns: (u, sink_frac, ub_rx, hd_rx, gs_rx, arm_rx, arm_rz, leg_kick, air_w)
     rows = [
-        (0.00, 1.05, +2.84, +0.08, -1.08, +0.34, +0.18, 0.96, 1.00),  # f0: inside burrow below Y = 0
-        (0.16, 0.80, +2.80, +0.10, -1.04, +0.40, +0.22, 0.90, 1.00),  # f1-f2: gaster & kicking toes emerging!
-        (0.36, 0.54, +2.64, +0.14, -0.94, +0.52, +0.30, 0.76, 1.00),  # f3-f4: full-size body rising out of hole!
-        (0.56, 0.26, +1.88, +0.20, -0.48, +0.56, +0.40, 0.46, 1.00),  # f5: head & shoulders clearing ground rim!
-        (0.76, 0.00, +0.72, +0.12, -0.10, +0.28, +0.26, 0.00, 0.00),  # f6-f7: flipping upright onto planted feet!
-        (0.90, 0.00, -0.08, -0.06, +0.04, -0.12, +0.16, 0.00, 0.00),  # crisp upright settle!
-        (1.00, 0.00, +0.00, +0.00, +0.00, +0.00, +0.00, 0.00, 0.00),  # f8: exact upright rest pose!
+        (0.00, 1.08, +2.34, +0.06, -0.88, +0.24, +0.08, 0.80, 1.00),  # inside burrow below Y = 0
+        (0.18, 0.82, +2.24, +0.08, -0.82, +0.30, +0.10, 0.74, 1.00),  # rising inside shaft
+        (0.38, 0.52, +1.82, +0.14, -0.60, +0.42, +0.14, 0.56, 1.00),  # clearing crater mouth
+        (0.58, 0.22, +1.18, +0.16, -0.32, +0.44, +0.18, 0.32, 1.00),  # head & shoulders clearing rim
+        (0.76, 0.00, +0.46, +0.10, -0.08, +0.22, +0.14, 0.00, 0.00),  # landing upright on rim
+        (0.90, 0.00, -0.08, -0.06, +0.04, -0.12, +0.14, 0.00, 0.00),  # crisp upright settle
+        (1.00, 0.00, +0.00, +0.00, +0.00, +0.00, +0.00, 0.00, 0.00),  # exact upright rest pose
     ]
     return _build_burrow_clip(scene, ant_class, "Hatch", rows, node_verts, legs, close_loop=False)
 
@@ -847,4 +876,4 @@ def add_shared_loco_clips(scene: SceneBuilder, ant_class: str) -> List[Animation
     ]
 
 
-__all__ = ["add_shared_loco_clips"]
+__all__ = ["add_shared_loco_clips", "solve_walk_leg_channels"]
