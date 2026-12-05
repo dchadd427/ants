@@ -696,31 +696,17 @@ async function hasHubAuthCookie(baseUrl) {
   }
 }
 
-async function loginDiscordViaExternalBrowser(baseUrl) {
-  const nonce = crypto.randomBytes(16).toString('hex');
-  const loginUrl = `${baseUrl}/hub/login?nonce=${encodeURIComponent(nonce)}`;
-  await shell.openExternal(loginUrl);
-
-  const deadline = Date.now() + 3 * 60 * 1000;
-  while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 600));
-    const poll = await fetchJsonWithTimeout(`${baseUrl}/hub/auth-poll?nonce=${encodeURIComponent(nonce)}`, 2500);
-    if (poll.ok && poll.data && poll.data.done && poll.data.user && poll.data.user.name) {
-      const devUser = String(poll.data.user.name).trim();
-      try {
-        await session.defaultSession.cookies.set({
-          url: baseUrl,
-          name: 'ants_dev_user',
-          value: encodeURIComponent(devUser),
-          path: '/',
-          expirationDate: Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60,
-        });
-      } catch (_err) {}
-      restoreMainWindow();
-      return { ok: true, devUser };
-    }
-  }
-  return { ok: false, error: 'Discord sign-in timed out. Please try again.' };
+function getCleanChromeUserAgent() {
+  const base = app.userAgentFallback || '';
+  const cleaned = base
+    .replace(/\s*Electron\/[^\s]+/gi, '')
+    .replace(/\s*ants-and-uncles-client\/[^\s]+/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return (
+    cleaned ||
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36'
+  );
 }
 
 async function loginDiscord() {
@@ -739,9 +725,6 @@ async function loginDiscord() {
         ok: false,
         error: `Local dev server (${baseUrl}) is not reachable. Run "npm run dev" to start it.`,
       };
-    }
-    if (me.data.discordOAuth === true) {
-      return loginDiscordViaExternalBrowser(baseUrl);
     }
   }
 
@@ -762,6 +745,7 @@ async function loginDiscord() {
       resolve(result);
     };
 
+    const chromeUa = getCleanChromeUserAgent();
     authWindow = new BrowserWindow({
       width: 520,
       height: 740,
@@ -776,6 +760,7 @@ async function loginDiscord() {
         sandbox: true,
       },
     });
+    authWindow.webContents.setUserAgent(chromeUa);
 
     const checkUrlCompleted = async (urlStr) => {
       if (settled || !urlStr) return;
@@ -790,6 +775,17 @@ async function loginDiscord() {
       if (p.startsWith('/hub/login') || p.startsWith('/hub/callback')) return;
       if (p === '/' || p.startsWith('/hub/') || (await hasHubAuthCookie(baseUrl))) {
         const devUser = IS_DEV_SERVER ? await getDevAuthUser(baseUrl) : '';
+        if (IS_DEV_SERVER && devUser) {
+          try {
+            await session.defaultSession.cookies.set({
+              url: baseUrl,
+              name: 'ants_dev_user',
+              value: encodeURIComponent(devUser),
+              path: '/',
+              expirationDate: Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60,
+            });
+          } catch (_err) {}
+        }
         finish({ ok: true, devUser });
       }
     };
@@ -811,7 +807,7 @@ async function loginDiscord() {
       }
     });
 
-    authWindow.loadURL(`${baseUrl}/hub/login?next=home`).catch((err) => {
+    authWindow.loadURL(`${baseUrl}/hub/login?next=home`, { userAgent: chromeUa }).catch((err) => {
       finish({ ok: false, error: err && err.message ? err.message : String(err) });
     });
   });
