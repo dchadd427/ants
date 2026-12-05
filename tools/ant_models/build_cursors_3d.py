@@ -326,44 +326,120 @@ def render_target(s: int = MASTER_SIZE) -> Image.Image:
 
 def render_food(s: int = MASTER_SIZE) -> Image.Image:
     # Hotspot at (48, 48) => center (192, 192).
+    # Classic domed crimson-and-gold lunchbox with arching brass handle,
+    # bright gold center latch clasp, and bold dark outer outline.
     c = s // 2
-    mask = Image.new("L", (s, s), 0)
-    dm = ImageDraw.Draw(mask)
 
-    r_o, r_i = sci(84), sci(66)
-    dm.ellipse([c - r_o, c - r_o, c + r_o, c + r_o], fill=255)
-    dm.ellipse([c - r_i, c - r_i, c + r_i, c + r_i], fill=0)
-    dm.rectangle([c - sci(28), c - sci(90), c + sci(28), c + sci(90)], fill=0)
-    dm.rectangle([c - sci(90), c - sci(28), c + sci(90), c + sci(28)], fill=0)
+    # 1. Build unified silhouette mask for bold dark outer outline
+    sil = Image.new("L", (s, s), 0)
+    ds = ImageDraw.Draw(sil)
 
-    drop = [
-        (c, c - sci(46)),
-        (c + sci(24), c - sci(8)),
-        (c + sci(34), c + sci(16)),
-        (c + sci(24), c + sci(38)),
-        (c, c + sci(48)),
-        (c - sci(24), c + sci(38)),
-        (c - sci(34), c + sci(16)),
-        (c - sci(24), c - sci(8)),
-    ]
-    dm.polygon(drop, fill=255)
+    # Outer golden gathering corner brackets (subtle tactical framing)
+    r_o, r_i = sci(102), sci(88)
+    ds.ellipse([c - r_o, c - r_o, c + r_o, c + r_o], fill=255)
+    ds.ellipse([c - r_i, c - r_i, c + r_i, c + r_i], fill=0)
+    ds.rectangle([c - sci(46), c - sci(108), c + sci(46), c + sci(108)], fill=0)
+    ds.rectangle([c - sci(108), c - sci(46), c + sci(108), c + sci(46)], fill=0)
 
-    halo_mask = mask.filter(ImageFilter.MaxFilter(31))
-    halo = Image.new("RGBA", (s, s), (14, 10, 6, 250))
+    # Arching top handle
+    h_box = [c - sci(30), c - sci(78), c + sci(30), c - sci(24)]
+    h_in = [c - sci(18), c - sci(66), c + sci(18), c - sci(32)]
+    handle_mask = Image.new("L", (s, s), 0)
+    dh = ImageDraw.Draw(handle_mask)
+    dh.ellipse(h_box, fill=255)
+    dh.ellipse(h_in, fill=0)
+    dh.rectangle([c - sci(34), c - sci(46), c + sci(34), c], fill=0)
+
+    # Domed lid (rounded top arch)
+    lid_mask = Image.new("L", (s, s), 0)
+    dl = ImageDraw.Draw(lid_mask)
+    dl.chord([c - sci(64), c - sci(56), c + sci(64), c + sci(36)], start=180, end=360, fill=255)
+    dl.rectangle([c - sci(64), c - sci(12), c + sci(64), c + sci(4)], fill=255)
+
+    # Base box (rounded bottom corners)
+    base_mask = Image.new("L", (s, s), 0)
+    db = ImageDraw.Draw(base_mask)
+    db.rounded_rectangle([c - sci(64), c + sci(2), c + sci(64), c + sci(58)], radius=sci(12), fill=255)
+
+    # Combine lunchbox parts into unified silhouette
+    box_sil = Image.fromarray(
+        np.maximum.reduce([np.array(handle_mask), np.array(lid_mask), np.array(base_mask)]),
+        "L",
+    )
+    full_sil = Image.fromarray(np.maximum(np.array(sil), np.array(box_sil)), "L")
+
+    # Bold dark outer silhouette halo
+    halo_mask = full_sil.filter(ImageFilter.MaxFilter(27))
+    halo = Image.new("RGBA", (s, s), (10, 8, 8, 252))
     halo.putalpha(halo_mask)
 
-    body = apply_linear_gradient(mask, (255, 236, 132), (228, 152, 28))
-    img = Image.alpha_composite(halo, body)
+    # Gathering corner arcs in warm gold
+    arcs_layer = apply_linear_gradient(sil, (255, 232, 128), (222, 148, 32))
 
+    # Warm brass/gold handle
+    handle_layer = apply_linear_gradient(handle_mask, (255, 236, 146), (206, 138, 32))
+
+    # Rich crimson domed lid & deeper crimson base
+    lid_layer = apply_linear_gradient(lid_mask, (248, 84, 76), (186, 26, 36))
+    base_layer = apply_linear_gradient(base_mask, (196, 32, 40), (132, 16, 26))
+
+    img = Image.alpha_composite(halo, arcs_layer)
+    img = Image.alpha_composite(img, handle_layer)
+    img = Image.alpha_composite(img, base_layer)
+    img = Image.alpha_composite(img, lid_layer)
+
+    # Crisp gold trim bands, horizontal seam, specular dome highlight, and center latch clasp
     ov = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     d = ImageDraw.Draw(ov)
-    d.polygon(
-        [(c + sci(4), c - sci(44)), (c + sci(32), c - sci(62)), (c + sci(38), c - sci(42)), (c + sci(12), c - sci(32))],
-        fill=(76, 235, 148, 255),
+
+    # Specular gloss highlight along left-top of crimson dome
+    d.arc(
+        [c - sci(54), c - sci(48), c + sci(54), c + sci(26)],
+        start=200,
+        end=295,
+        fill=(255, 224, 210, 175),
+        width=sci(8),
     )
-    d.ellipse([c - sci(18), c - sci(4), c - sci(4), c + sci(16)], fill=(255, 252, 224, 215))
+
+    # Vertical gold rib straps on left & right of lunchbox (clipped strictly to dome+base silhouette)
+    straps = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    d_st = ImageDraw.Draw(straps)
+    for sx in (-1, 1):
+        rx = c + sx * sci(36)
+        d_st.rectangle([rx - sci(5), c - sci(56), rx + sci(5), c + sci(58)], fill=(238, 184, 62, 235))
+        d_st.rectangle([rx - sci(2), c - sci(56), rx + sci(1), c + sci(58)], fill=(255, 240, 170, 200))
+    st_arr = np.array(straps)
+    box_body_mask = np.maximum(np.array(lid_mask), np.array(base_mask))
+    st_arr[:, :, 3] = np.minimum(st_arr[:, :, 3], box_body_mask)
+    ov = Image.alpha_composite(ov, Image.fromarray(st_arr, "RGBA"))
+    d = ImageDraw.Draw(ov)
+
+    # Horizontal gold belt seam between lid and base
+    d.rectangle([c - sci(65), c - sci(5), c + sci(65), c + sci(9)], fill=(18, 12, 10, 245))
+    d.rectangle([c - sci(63), c - sci(2), c + sci(63), c + sci(6)], fill=(246, 198, 74, 255))
+    d.line([(c - sci(62), c - sci(1)), (c + sci(62), c - sci(1))], fill=(255, 244, 184, 230), width=sci(2))
+
+    # Bright gold center latch clasp
+    d.rounded_rectangle(
+        [c - sci(16), c - sci(13), c + sci(16), c + sci(19)],
+        radius=sci(5),
+        fill=(18, 12, 10, 250),
+    )
+    d.rounded_rectangle(
+        [c - sci(12), c - sci(9), c + sci(12), c + sci(15)],
+        radius=sci(4),
+        fill=(252, 212, 92, 255),
+    )
+    d.rounded_rectangle(
+        [c - sci(7), c - sci(5), c + sci(7), c + sci(3)],
+        radius=sci(2),
+        fill=(255, 250, 218, 245),
+    )
+    # Dark keyhole notch on latch
+    d.rectangle([c - sci(3), c + sci(5), c + sci(3), c + sci(11)], fill=(64, 36, 14, 235))
+
     img = Image.alpha_composite(img, ov)
-    return add_drop_shadow(img, offset=(sci(5), sci(7)), radius=sc(6.0), opacity=145)
+    return add_drop_shadow(img, offset=(sci(5), sci(7)), radius=sc(6.0), opacity=155)
 
 
 def render_ping(s: int = MASTER_SIZE) -> Image.Image:

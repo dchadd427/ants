@@ -4,7 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { spawn } = require('child_process');
-const { app, BrowserWindow, ipcMain, dialog, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, screen, session } = require('electron');
 const { computeLobbyPool } = require('./src/lobby_pool');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -44,6 +44,10 @@ const OFFICIAL_PREVIEW_MAP = {
 
 let mainWindow = null;
 let activeGameChild = null;
+let authWindow = null;
+let autoUpdaterInstance = null;
+let updaterWired = false;
+const devWatchers = [];
 
 function isExistingFile(filePath) {
   if (!filePath || typeof filePath !== 'string') return false;
@@ -92,6 +96,7 @@ function findGameBinary(configuredPath) {
   }
 
   const winCandidates = [
+    process.resourcesPath ? path.join(process.resourcesPath, 'bin', 'ants.exe') : '',
     path.join(REPO_ROOT, 'build', 'src', 'ants_app', 'Release', 'ants.exe'),
     path.join(REPO_ROOT, 'build', 'src', 'ants_app', 'Debug', 'ants.exe'),
     path.join(REPO_ROOT, 'build', 'Release', 'ants.exe'),
@@ -523,6 +528,160 @@ function createWindow() {
   });
 }
 
+function sendUpdaterStatus(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('updater:status', payload);
+  }
+}
+
+function getAutoUpdater() {
+  if (autoUpdaterInstance !== null) return autoUpdaterInstance;
+  try {
+    const mod = require('electron-updater');
+    autoUpdaterInstance = mod && mod.autoUpdater ? mod.autoUpdater : null;
+  } catch (_err) {
+    autoUpdaterInstance = null;
+  }
+  return autoUpdaterInstance;
+}
+
+function setupAutoUpdater() {
+  if (updaterWired) return getAutoUpdater();
+  const updater = getAutoUpdater();
+  if (!updater) return null;
+  updaterWired = true;
+  updater.autoDownload = true;
+  updater.autoInstallOnAppQuit = true;
+
+  updater.on('checking-for-update', () => {
+    sendUpdaterStatus({ status: 'checking', version: app.getVersion() });
+  });
+  updater.on('update-available', (info) => {
+    sendUpdaterStatus({ status: 'available', version: (info && info.version) || '' });
+  });
+  updater.on('update-not-available', (info) => {
+    sendUpdaterStatus({ status: 'not-available', version: (info && info.version) || app.getVersion() });
+  });
+  updater.on('download-progress', (progress) => {
+    sendUpdaterStatus({
+      status: 'downloading',
+      percent: progress && typeof progress.percent === 'number' ? Math.round(progress.percent) : 0,
+    });
+  });
+  updater.on('update-downloaded', (info) => {
+    sendUpdaterStatus({ status: 'downloaded', version: (info && info.version) || '' });
+  });
+  updater.on('error', (err) => {
+    sendUpdaterStatus({ status: 'error', error: err && err.message ? err.message : String(err) });
+  });
+  return updater;
+}
+
+async function hasHubAuthCookie(baseUrl) {
+  try {
+    const cookies = await session.defaultSession.cookies.get({ url: baseUrl });
+    return cookies.some((c) => c && (c.name === '__Host-ants_hub' || c.name === 'ants_hub'));
+  } catch (_err) {
+    return false;
+  }
+}
+
+function loginDiscord(options) {
+  const settings = loadSettings();
+  const baseUrl = normalizeServerUrl((options && options.serverUrl) || settings.serverUrl);
+  let targetOrigin = '';
+  try {
+    targetOrigin = new URL(baseUrl).origin;
+  } catch (_err) {
+    return Promise.resolve({ ok: false, error: 'Invalid server URL.' });
+  }
+
+  if (authWindow && !authWindow.isDestroyed()) {
+    authWindow.focus();
+    return Promise.resolve({ ok: false, error: 'Sign-in window is already open.' });
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (authWindow && !authWindow.isDestroyed()) {
+        try { authWindow.close(); } catch (_err) {}
+      }
+      authWindow = null;
+      resolve(result);
+    };
+
+    authWindow = new BrowserWindow({
+      width: 520,
+      height: 740,
+      parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
+      modal: Boolean(mainWindow && !mainWindow.isDestroyed()),
+      title: 'Sign in with Discord — Ants & Uncles',
+      backgroundColor: '#0c121a',
+      autoHideMenuBar: true,
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+      },
+    });
+
+    const checkUrlCompleted = async (urlStr) => {
+      if (settled || !urlStr) return;
+      let parsed;
+      try {
+        parsed = new URL(urlStr);
+      } catch (_err) {
+        return;
+      }
+      if (parsed.origin !== targetOrigin) return;
+      const p = parsed.pathname || '/';
+      if (p.startsWith('/hub/login') || p.startsWith('/hub/callback')) return;
+      if (p === '/' || p.startsWith('/hub/') || (await hasHubAuthCookie(baseUrl))) {
+        finish({ ok: true });
+      }
+    };
+
+    authWindow.webContents.on('did-navigate', (_ev, url) => { checkUrlCompleted(url); });
+    authWindow.webContents.on('did-redirect-navigation', (_ev, url) => { checkUrlCompleted(url); });
+    authWindow.webContents.on('did-finish-load', () => {
+      if (authWindow && !authWindow.isDestroyed()) {
+        checkUrlCompleted(authWindow.webContents.getURL());
+      }
+    });
+
+    authWindow.on('closed', async () => {
+      authWindow = null;
+      if (!settled) {
+        const authed = await hasHubAuthCookie(baseUrl);
+        finish(authed ? { ok: true } : { ok: false, canceled: true });
+      }
+    });
+
+    authWindow.loadURL(`${baseUrl}/hub/login?next=home`).catch((err) => {
+      finish({ ok: false, error: err && err.message ? err.message : String(err) });
+    });
+  });
+}
+
+async function logoutDiscord(options) {
+  const settings = loadSettings();
+  const baseUrl = normalizeServerUrl((options && options.serverUrl) || settings.serverUrl);
+  try {
+    const cookies = await session.defaultSession.cookies.get({ url: baseUrl });
+    for (const c of cookies) {
+      if (c && (c.name === '__Host-ants_hub' || c.name === '__Host-ants_oauth' || c.name.includes('ants'))) {
+        try {
+          await session.defaultSession.cookies.remove(baseUrl, c.name);
+        } catch (_err) {}
+      }
+    }
+  } catch (_err) {}
+  return { ok: true };
+}
+
 function registerIpcHandlers() {
   ipcMain.handle('platform:info', () => getPlatformInfo());
   ipcMain.handle('maps:list', () => listMaps());
@@ -530,6 +689,37 @@ function registerIpcHandlers() {
   ipcMain.handle('settings:load', () => loadSettings());
   ipcMain.handle('settings:save', (_event, patch) => saveSettings(patch));
   ipcMain.handle('hub:fetchState', (_event, options) => fetchHubState(options));
+  ipcMain.handle('auth:loginDiscord', (_event, options) => loginDiscord(options));
+  ipcMain.handle('auth:logoutDiscord', (_event, options) => logoutDiscord(options));
+  ipcMain.handle('updater:check', async () => {
+    if (!app.isPackaged) {
+      const payload = { ok: true, status: 'dev', version: app.getVersion() };
+      sendUpdaterStatus(payload);
+      return payload;
+    }
+    const updater = setupAutoUpdater();
+    if (!updater) {
+      const payload = { ok: false, status: 'error', error: 'Auto-updater unavailable.' };
+      sendUpdaterStatus(payload);
+      return payload;
+    }
+    try {
+      await updater.checkForUpdates();
+      return { ok: true, status: 'checking', version: app.getVersion() };
+    } catch (err) {
+      const message = err && err.message ? err.message : String(err);
+      sendUpdaterStatus({ status: 'error', error: message });
+      return { ok: false, status: 'error', error: message };
+    }
+  });
+  ipcMain.handle('updater:install', () => {
+    const updater = getAutoUpdater();
+    if (updater && app.isPackaged) {
+      updater.quitAndInstall();
+      return { ok: true };
+    }
+    return { ok: false, error: 'No downloaded update ready.' };
+  });
   ipcMain.handle('game:launch', (_event, options) => launchGame(options));
 
   ipcMain.handle('dialog:pickBinary', async () => {
@@ -568,9 +758,69 @@ if (!gotSingleInstanceLock) {
     restoreMainWindow();
   });
 
+function setupDevAutoReload() {
+  if (app.isPackaged || process.env.ANTS_NO_WATCH === '1') return;
+
+  const rendererDir = path.join(__dirname, 'renderer');
+  let reloadTimer = null;
+  try {
+    const rendererWatcher = fs.watch(rendererDir, (_eventType, filename) => {
+      if (filename && !/\.(html|css|js)$/i.test(String(filename))) return;
+      if (reloadTimer) clearTimeout(reloadTimer);
+      reloadTimer = setTimeout(() => {
+        reloadTimer = null;
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.reloadIgnoringCache();
+        }
+      }, 150);
+    });
+    devWatchers.push(rendererWatcher);
+  } catch (_err) {}
+
+  let relaunchTimer = null;
+  let relaunching = false;
+  const triggerRelaunch = () => {
+    if (relaunching) return;
+    if (relaunchTimer) clearTimeout(relaunchTimer);
+    relaunchTimer = setTimeout(() => {
+      relaunchTimer = null;
+      if (relaunching) return;
+      relaunching = true;
+      for (const w of devWatchers) {
+        try { w.close(); } catch (_err) {}
+      }
+      app.relaunch();
+      app.exit(0);
+    }, 250);
+  };
+
+  for (const file of ['main.js', 'preload.js']) {
+    try {
+      const watcher = fs.watch(path.join(__dirname, file), () => triggerRelaunch());
+      devWatchers.push(watcher);
+    } catch (_err) {}
+  }
+
+  app.on('will-quit', () => {
+    if (reloadTimer) clearTimeout(reloadTimer);
+    if (relaunchTimer) clearTimeout(relaunchTimer);
+    for (const w of devWatchers) {
+      try { w.close(); } catch (_err) {}
+    }
+    devWatchers.length = 0;
+  });
+}
+
   app.whenReady().then(() => {
     registerIpcHandlers();
     createWindow();
+    setupDevAutoReload();
+    if (app.isPackaged) {
+      const updater = setupAutoUpdater();
+      if (updater) {
+        updater.checkForUpdates().catch(() => {});
+      }
+    }
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {

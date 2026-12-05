@@ -6,9 +6,76 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "dist": "electron-builder"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
   },
   "devDependencies": {
     "electron": "^35.0.0"
+  },
+  "build": {
+    "appId": "org.playants.ants-and-uncles",
+    "productName": "Ants & Uncles",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "dchadd427",
+        "repo": "ants-3d"
+      }
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "renderer/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../assets",
+        "to": "assets",
+        "filter": ["**/*"]
+      },
+      {
+        "from": "../Community-Maps",
+        "to": "Community-Maps",
+        "filter": ["**/*"]
+      }
+    ],
+    "win": {
+      "target": ["nsis"],
+      "icon": "../assets/ui_3d/ants_3d.ico",
+      "extraResources": [
+        {
+          "from": "../build/src/ants_app/Release/ants.exe",
+          "to": "bin/ants.exe"
+        }
+      ]
+    },
+    "mac": {
+      "target": ["dmg", "zip"],
+      "icon": "../assets/ui_3d/app_icon_3d.png",
+      "extraResources": [
+        {
+          "from": "../build/src/ants_app/ants",
+          "to": "bin/ants"
+        }
+      ]
+    },
+    "linux": {
+      "target": ["AppImage"],
+      "icon": "../assets/ui_3d/app_icon_3d.png",
+      "extraResources": [
+        {
+          "from": "../build/src/ants_app/ants",
+          "to": "bin/ants"
+        }
+      ]
+    }
   }
 }

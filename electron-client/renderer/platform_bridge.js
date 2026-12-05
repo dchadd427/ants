@@ -151,6 +151,23 @@
         return { ok: false, error: msg };
       },
       async pickBinary() { return { canceled: true, path: '' }; },
+      async loginDiscord(options) {
+        const settings = readStoredSettings();
+        const baseUrl = normalizeServerUrl((options && options.serverUrl) || settings.serverUrl);
+        root.open(`${baseUrl}/hub/login?next=home`, '_blank', 'noopener,noreferrer');
+        return { ok: true, mode: 'browser' };
+      },
+      async logoutDiscord(options) {
+        const settings = readStoredSettings();
+        const baseUrl = normalizeServerUrl((options && options.serverUrl) || settings.serverUrl);
+        try {
+          await fetch(`${baseUrl}/hub/logout`, { method: 'POST', credentials: 'include' });
+        } catch (_err) {}
+        return { ok: true };
+      },
+      async checkForUpdates() { return { ok: true, status: 'dev', version: '0.1.0' }; },
+      async installUpdate() { return { ok: false, error: 'Desktop updates require the installed client.' }; },
+      onUpdaterStatus() { return () => {}; },
       onGameStatus(callback) {
         if (typeof callback !== 'function') return () => {};
         statusListeners.add(callback);
@@ -169,6 +186,11 @@
       loadSettings: () => bridge.loadSettings(),
       saveSettings: (patch) => bridge.saveSettings(patch),
       fetchHubState: (options) => bridge.fetchHubState(options),
+      loginDiscord: (options) => (typeof bridge.loginDiscord === 'function' ? bridge.loginDiscord(options) : Promise.resolve({ ok: false })),
+      logoutDiscord: (options) => (typeof bridge.logoutDiscord === 'function' ? bridge.logoutDiscord(options) : Promise.resolve({ ok: false })),
+      checkForUpdates: () => (typeof bridge.checkForUpdates === 'function' ? bridge.checkForUpdates() : Promise.resolve({ ok: true, status: 'dev' })),
+      installUpdate: () => (typeof bridge.installUpdate === 'function' ? bridge.installUpdate() : Promise.resolve({ ok: false })),
+      onUpdaterStatus: (callback) => (typeof bridge.onUpdaterStatus === 'function' ? bridge.onUpdaterStatus(callback) : () => {}),
       launchGame: (options) => bridge.launchGame(options),
       pickBinary: () => bridge.pickBinary(),
       onGameStatus: (callback) => bridge.onGameStatus(callback),

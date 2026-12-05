@@ -31,6 +31,10 @@
       </div>
 
       <div class="nav-right">
+        <button id="btnUpdateReady" class="btn-update-pill hidden" type="button" title="Restart to install update">
+          &#8635; Update Ready &mdash; Restart
+        </button>
+
         <div id="navStatsChip" class="stats-chip" title="Live server status">
           <span id="navConnDot" class="dot-live"></span>
           <span><b id="navMatchesCount">0</b> live</span>
@@ -40,12 +44,20 @@
 
         <button id="btnSettingsIcon" class="icon-btn" type="button" title="Settings" aria-label="Settings">&#9881;</button>
 
+        <button id="btnDiscordLogin" class="btn-sm btn-discord" type="button" title="Sign in with Discord for Global Chat">
+          Sign in with Discord
+        </button>
+
         <button id="profilePill" class="profile-pill" type="button" title="Edit player name in Settings">
           <div id="profileAvatar" class="avatar">P</div>
           <div class="profile-meta">
             <span id="profileName" class="profile-name">Player</span>
             <span id="profileStatus" class="profile-sub">Online</span>
           </div>
+        </button>
+
+        <button id="btnDiscordLogout" class="btn-sm btn-ghost btn-signout hidden" type="button" title="Sign out of Discord">
+          Sign Out
         </button>
       </div>
     </header>
@@ -176,20 +188,6 @@
                   </div>
                 </div>
               </div>
-
-              <div class="room-chat-box">
-                <div class="chat-head">
-                  <div class="chat-head-left">
-                    <span class="chat-title">Lobby Chat</span>
-                    <span id="roomChatSub" class="chat-sub">Offline log in Solo mode</span>
-                  </div>
-                </div>
-                <div id="roomChatFeed" class="chat-feed"></div>
-                <form id="roomChatForm" class="chat-input-bar" autocomplete="off">
-                  <input id="roomChatInput" class="chat-input-field" type="text" maxlength="100" placeholder="Message lobby..." />
-                  <button class="btn-sm btn-emerald" type="submit">Send</button>
-                </form>
-              </div>
             </div>
 
             <div class="panel-box">
@@ -235,12 +233,22 @@
           <div id="replaysList" class="replay-list"></div>
         </main>
 
-        <!-- ==================== BOTTOM GLOBAL CHAT DOCK ==================== -->
+        <!-- ==================== BOTTOM 2-TAB CHAT DOCK ==================== -->
         <section id="chatFull" class="chat-dock">
           <div class="chat-head">
             <div class="chat-head-left">
-              <span class="chat-title">Main Global Chat</span>
+              <div class="chat-tabs" role="tablist" aria-label="Chat channels">
+                <button id="chatTabGlobal" class="chat-tab active" type="button" role="tab" aria-selected="true" data-chattab="global">
+                  <span>Ants &amp; Uncles</span>
+                  <span id="badgeGlobalUnread" class="tab-unread-badge hidden">0</span>
+                </button>
+                <button id="chatTabRoom" class="chat-tab hidden" type="button" role="tab" aria-selected="false" data-chattab="room">
+                  <span>Room Chat</span>
+                  <span id="badgeRoomUnread" class="tab-unread-badge hidden">0</span>
+                </button>
+              </div>
               <span id="globalChatStatus" class="chat-sub">Connecting to chat...</span>
+              <span id="roomChatSub" class="chat-sub hidden">Offline log in Solo mode</span>
             </div>
             <div style="display:flex;align-items:center;gap:8px;">
               <span id="globalChatHint" style="font-size:10px;color:var(--text-muted);">Guest read-only</span>
@@ -248,15 +256,21 @@
             </div>
           </div>
           <div id="globalChatFeed" class="chat-feed"></div>
+          <div id="roomChatFeed" class="chat-feed hidden"></div>
           <form id="globalChatForm" class="chat-input-bar" autocomplete="off">
-            <input id="globalChatInput" class="chat-input-field" type="text" maxlength="200" placeholder="Say something in Main Global Chat..." />
+            <input id="globalChatInput" class="chat-input-field" type="text" maxlength="200" placeholder="Say something in Ants & Uncles..." />
+            <button id="btnChatDiscordLogin" class="btn-sm btn-discord" type="button">Sign in with Discord</button>
             <button id="globalChatSendBtn" class="btn-sm btn-emerald" type="submit">Send</button>
+          </form>
+          <form id="roomChatForm" class="chat-input-bar hidden" autocomplete="off">
+            <input id="roomChatInput" class="chat-input-field" type="text" maxlength="100" placeholder="Message room..." />
+            <button class="btn-sm btn-emerald" type="submit">Send</button>
           </form>
         </section>
 
         <section id="chatCompact" class="chat-dock compact hidden">
           <div style="display:flex;align-items:center;gap:12px;min-width:0;">
-            <span class="chat-title">&#9650; Main Global Chat</span>
+            <span class="chat-title">&#9650; Ants &amp; Uncles Chat</span>
             <span id="chatUnreadBadge" class="badge open hidden">0 Unread</span>
             <span id="chatCompactPreview" style="font-size:12px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
               Global chat minimized
@@ -302,7 +316,6 @@
           <div class="settings-nav" id="settingsNav">
             <button class="s-nav-item active" type="button" data-stab="display">Display &amp; View</button>
             <button class="s-nav-item" type="button" data-stab="account">Player &amp; Server</button>
-            <button class="s-nav-item" type="button" data-stab="binary">Game Executable</button>
             <button class="s-nav-item" type="button" data-stab="credits">Credits &amp; Licenses</button>
           </div>
 
@@ -366,6 +379,13 @@
                     <button id="toggleShowPing" class="switch on" type="button" role="switch" aria-checked="true"></button>
                   </div>
                 </div>
+                <div class="toggle-row" style="margin-top:6px;">
+                  <div>
+                    <div>Auto-minimize hub on launch</div>
+                    <div class="toggle-sub">Minimize Ants &amp; Uncles while playing and restore automatically on exit</div>
+                  </div>
+                  <button id="toggleAutoMinimize" class="switch on" type="button" role="switch" aria-checked="true"></button>
+                </div>
               </div>
             </div>
 
@@ -381,22 +401,15 @@
                   <input id="setServerUrl" class="text-input mono" type="url" placeholder="https://beta.playants.org" />
                 </div>
               </div>
-            </div>
 
-            <div id="stabBinary" class="settings-pane hidden">
-              <div class="s-card">
-                <div class="s-card-title">Game Binary Path</div>
-                <div class="path-row">
-                  <input id="setBinaryPath" class="text-input mono" type="text" placeholder="Auto-detected ants executable" />
-                  <button id="btnBrowseBinary" class="btn-sm btn-ghost" type="button" style="height:32px;">Browse...</button>
-                </div>
-                <div id="binaryDetectedHint" class="toggle-sub">Auto-detection checks the local build folder automatically.</div>
-                <div class="toggle-row" style="margin-top:6px;">
+              <div class="s-card" style="margin-top:12px;">
+                <div class="s-card-title">Client Updates</div>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
                   <div>
-                    <div>Auto-minimize hub on launch</div>
-                    <div class="toggle-sub">Minimize Ants &amp; Uncles while playing and restore automatically on exit</div>
+                    <div style="font-size:13px;font-weight:700;">Ants &amp; Uncles <span id="settingsAppVersion" class="mono">v0.1.0</span></div>
+                    <div id="updaterStatusLabel" class="toggle-sub">Automatic updates enabled for packaged releases.</div>
                   </div>
-                  <button id="toggleAutoMinimize" class="switch on" type="button" role="switch" aria-checked="true"></button>
+                  <button id="btnCheckUpdates" class="btn-sm btn-gold-outline" type="button">Check for Updates</button>
                 </div>
               </div>
             </div>

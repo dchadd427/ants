@@ -29,7 +29,12 @@
     poolPage: 0,
     sidebarFilter: 'all',
     chatExpanded: true,
+    activeChatTab: 'global',
     chatUnread: 0,
+    roomChatUnread: 0,
+    chatScrollTop: { global: null, room: null },
+    discordUser: null,
+    updaterStatus: { status: 'idle', version: '' },
     settingsOpen: false,
     settingsTab: 'display',
     gameRunning: false,
@@ -180,11 +185,10 @@
     $('btnPlay').classList.toggle('active-gold', view === 'lobby');
 
     if (view === 'lobby') {
-      state.chatExpanded = false;
       renderLobbyView();
+      setActiveChatTab('room');
     } else {
-      state.chatExpanded = true;
-      state.chatUnread = 0;
+      setActiveChatTab('global');
     }
     if (view === 'replays') refreshReplays();
     updateChatDockVisibility();
@@ -192,22 +196,104 @@
   }
 
   function updateProfileHeader() {
-    const name = state.settings.playerName || 'Player';
+    const signedIn = Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name);
+    const name = signedIn ? state.discordUser.name : (state.settings.playerName || 'Player');
     $('profileName').textContent = name;
-    $('profileAvatar').textContent = name.charAt(0).toUpperCase() || 'P';
-    let statusText = 'Online';
+    const avatarEl = $('profileAvatar');
+    clearNode(avatarEl);
+    if (signedIn && state.discordUser.avatarUrl) {
+      const img = el('img');
+      img.src = state.discordUser.avatarUrl;
+      img.alt = name;
+      img.onerror = () => {
+        clearNode(avatarEl);
+        avatarEl.textContent = name.charAt(0).toUpperCase() || 'P';
+      };
+      avatarEl.appendChild(img);
+    } else {
+      avatarEl.textContent = name.charAt(0).toUpperCase() || 'P';
+    }
+    let statusText = signedIn ? 'Discord' : 'Online';
     if (state.gameRunning) statusText = 'In Match';
     else if (state.activeView === 'lobby') statusText = 'In Lobby';
-    else if (!state.hub.online) statusText = 'Offline';
+    else if (!state.hub.online && !state.wsConnected) statusText = 'Offline';
     $('profileStatus').textContent = statusText;
+
+    $('btnDiscordLogin').classList.toggle('hidden', signedIn);
+    $('btnDiscordLogout').classList.toggle('hidden', !signedIn);
+    $('btnChatDiscordLogin').classList.toggle('hidden', signedIn);
+    $('globalChatSendBtn').classList.toggle('hidden', !signedIn);
+    $('globalChatInput').disabled = !signedIn;
+    $('globalChatInput').placeholder = signedIn
+      ? `Message Ants & Uncles as ${name}...`
+      : 'Sign in with Discord to send messages...';
+  }
+
+  function setActiveChatTab(tab) {
+    const nextTab = tab === 'room' && state.activeView === 'lobby' ? 'room' : 'global';
+    const prevTab = state.activeChatTab;
+    const prevFeed = prevTab === 'room' ? $('roomChatFeed') : $('globalChatFeed');
+    if (prevFeed) state.chatScrollTop[prevTab] = prevFeed.scrollTop;
+
+    state.activeChatTab = nextTab;
+    if (nextTab === 'global') state.chatUnread = 0;
+    else state.roomChatUnread = 0;
+
+    updateChatDockVisibility();
+    const nextFeed = nextTab === 'room' ? $('roomChatFeed') : $('globalChatFeed');
+    if (nextFeed) {
+      if (typeof state.chatScrollTop[nextTab] === 'number') {
+        nextFeed.scrollTop = state.chatScrollTop[nextTab];
+      } else {
+        nextFeed.scrollTop = nextFeed.scrollHeight;
+      }
+    }
   }
 
   function updateChatDockVisibility() {
+    const inLobby = state.activeView === 'lobby';
+    if (!inLobby && state.activeChatTab === 'room') {
+      state.activeChatTab = 'global';
+    }
+    const isRoom = state.activeChatTab === 'room' && inLobby;
+
     $('chatFull').classList.toggle('hidden', !state.chatExpanded);
     $('chatCompact').classList.toggle('hidden', state.chatExpanded);
+
+    $('chatTabRoom').classList.toggle('hidden', !inLobby);
+    $('chatTabGlobal').classList.toggle('active', !isRoom);
+    $('chatTabGlobal').setAttribute('aria-selected', !isRoom ? 'true' : 'false');
+    $('chatTabRoom').classList.toggle('active', isRoom);
+    $('chatTabRoom').setAttribute('aria-selected', isRoom ? 'true' : 'false');
+
+    $('globalChatFeed').classList.toggle('hidden', isRoom);
+    $('roomChatFeed').classList.toggle('hidden', !isRoom);
+    $('globalChatForm').classList.toggle('hidden', isRoom);
+    $('roomChatForm').classList.toggle('hidden', !isRoom);
+    $('globalChatStatus').classList.toggle('hidden', isRoom);
+    $('roomChatSub').classList.toggle('hidden', !isRoom);
+    $('globalChatHint').classList.toggle('hidden', isRoom);
+
+    const gBadge = $('badgeGlobalUnread');
+    if (state.chatUnread > 0 && isRoom) {
+      gBadge.textContent = String(state.chatUnread);
+      gBadge.classList.remove('hidden');
+    } else {
+      gBadge.classList.add('hidden');
+    }
+
+    const rBadge = $('badgeRoomUnread');
+    if (state.roomChatUnread > 0 && !isRoom && inLobby) {
+      rBadge.textContent = String(state.roomChatUnread);
+      rBadge.classList.remove('hidden');
+    } else {
+      rBadge.classList.add('hidden');
+    }
+
+    const totalUnread = state.chatUnread + (inLobby ? state.roomChatUnread : 0);
     const badge = $('chatUnreadBadge');
-    if (state.chatUnread > 0 && !state.chatExpanded) {
-      badge.textContent = `${state.chatUnread} Unread`;
+    if (totalUnread > 0 && !state.chatExpanded) {
+      badge.textContent = `${totalUnread} Unread`;
       badge.classList.remove('hidden');
     } else {
       badge.classList.add('hidden');
@@ -484,6 +570,10 @@
   function appendRoomChatLine(author, text, kind) {
     state.lobby.chatLines.push({ ts: formatTime(Date.now()), author, text, kind: kind || '' });
     if (state.lobby.chatLines.length > MAX_CHAT_LINES) state.lobby.chatLines.shift();
+    if (!state.chatExpanded || state.activeChatTab !== 'room') {
+      state.roomChatUnread++;
+      updateChatDockVisibility();
+    }
     renderRoomChat();
   }
 
@@ -791,11 +881,14 @@
     return platform.normalizeServerUrl(state.settings.serverUrl).replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://') + '/hub/ws';
   }
 
-  function appendGlobalChatLine(author, text, kind, tsMs) {
+  function appendGlobalChatLine(author, text, kind, tsMs, skipUnread) {
     const entry = { ts: formatTime(tsMs || Date.now()), author: String(author || 'System'), text: String(text || ''), kind: kind || '' };
     state.globalChatLines.push(entry);
     if (state.globalChatLines.length > MAX_CHAT_LINES) state.globalChatLines.shift();
-    if (!state.chatExpanded) { state.chatUnread++; updateChatDockVisibility(); }
+    if (!skipUnread && (!state.chatExpanded || state.activeChatTab !== 'global')) {
+      state.chatUnread++;
+      updateChatDockVisibility();
+    }
     $('chatCompactPreview').textContent = `${entry.author}: ${entry.text}`;
     renderGlobalChat();
   }
@@ -865,17 +958,28 @@
 
       if (msg.t === 'welcome') {
         state.wsAuthenticated = Boolean(msg.you && msg.you.name);
+        if (state.wsAuthenticated) {
+          const base = platform.normalizeServerUrl(state.settings.serverUrl);
+          const pic = msg.you.pic || msg.you.avatar || '';
+          const avatarUrl = pic
+            ? (String(pic).startsWith('http') ? String(pic) : `${base}/hub/pic/${encodeURIComponent(String(pic))}.png`)
+            : '';
+          state.discordUser = { name: msg.you.name, role: msg.you.role || 'none', avatarUrl };
+        } else {
+          state.discordUser = null;
+        }
         $('globalChatHint').textContent = state.wsAuthenticated ? `Signed in as ${msg.you.name}` : 'Guest read-only';
         if (typeof msg.online === 'number') state.onlineCount = msg.online;
         if (Array.isArray(msg.history)) {
           state.globalChatLines = [];
           for (const h of msg.history.slice(-50)) {
             if (h && typeof h.text === 'string') {
-              appendGlobalChatLine(h.name || 'Player', h.text, h.sys ? 'sys' : h.mod ? 'gold' : '', typeof h.at === 'number' ? h.at * 1000 : Date.now());
+              appendGlobalChatLine(h.name || 'Player', h.text, h.sys ? 'sys' : h.mod ? 'gold' : '', typeof h.at === 'number' ? h.at * 1000 : Date.now(), true);
             }
           }
         }
         if (Array.isArray(msg.players)) { state.onlinePlayers = msg.players; renderSidebarPlayers(); }
+        updateProfileHeader();
         updateNavStats();
       } else if (msg.t === 'line' && typeof msg.text === 'string') {
         appendGlobalChatLine(msg.name || 'Player', msg.text, msg.sys ? 'sys' : msg.mod ? 'gold' : '', typeof msg.at === 'number' ? msg.at * 1000 : Date.now());
@@ -896,10 +1000,56 @@
     ws.onclose = () => {
       state.wsConnected = false;
       state.wsAuthenticated = false;
+      state.discordUser = null;
       $('globalChatStatus').textContent = 'Chat offline \u00b7 reconnecting...';
+      updateProfileHeader();
       updateNavStats();
       scheduleChatReconnect();
     };
+  }
+
+  async function handleDiscordLogin() {
+    const res = await platform.loginDiscord({ serverUrl: state.settings.serverUrl });
+    if (res && res.ok) {
+      showToast('Signed in with Discord! Reconnecting chat...');
+      connectGlobalChat();
+    } else if (res && !res.canceled && res.error) {
+      showToast(res.error, true);
+    }
+  }
+
+  async function handleDiscordLogout() {
+    await platform.logoutDiscord({ serverUrl: state.settings.serverUrl });
+    state.wsAuthenticated = false;
+    state.discordUser = null;
+    updateProfileHeader();
+    showToast('Signed out of Discord.');
+    connectGlobalChat();
+  }
+
+  function applyUpdaterStatus(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    state.updaterStatus = payload;
+    const statusLabel = $('updaterStatusLabel');
+    const pill = $('btnUpdateReady');
+    const st = payload.status || 'idle';
+    if (st === 'checking') {
+      if (statusLabel) statusLabel.textContent = 'Checking for updates...';
+    } else if (st === 'available') {
+      if (statusLabel) statusLabel.textContent = `Update v${payload.version || ''} found. Downloading...`;
+    } else if (st === 'downloading') {
+      if (statusLabel) statusLabel.textContent = `Downloading update (${payload.percent || 0}%)...`;
+    } else if (st === 'downloaded') {
+      if (statusLabel) statusLabel.textContent = `Update v${payload.version || ''} ready to install.`;
+      if (pill) pill.classList.remove('hidden');
+      showToast(`Update v${payload.version || ''} ready — click Update Ready to restart.`);
+    } else if (st === 'not-available') {
+      if (statusLabel) statusLabel.textContent = `You are up to date (v${payload.version || state.platformInfo.appVersion || '0.1.0'}).`;
+    } else if (st === 'dev') {
+      if (statusLabel) statusLabel.textContent = `Development build (v${payload.version || state.platformInfo.appVersion || '0.1.0'}) — auto-updates run in packaged releases.`;
+    } else if (st === 'error') {
+      if (statusLabel) statusLabel.textContent = payload.error || 'Could not check for updates.';
+    }
   }
 
   function renderSidebarPlayers() {
@@ -996,12 +1146,12 @@
   }
 
   function setSettingsTab(tab) {
-    state.settingsTab = tab;
-    $('settingsNav').querySelectorAll('.s-nav-item').forEach((btn) => btn.classList.toggle('active', btn.dataset.stab === tab));
-    $('stabDisplay').classList.toggle('hidden', tab !== 'display');
-    $('stabAccount').classList.toggle('hidden', tab !== 'account');
-    $('stabBinary').classList.toggle('hidden', tab !== 'binary');
-    $('stabCredits').classList.toggle('hidden', tab !== 'credits');
+    const safeTab = tab === 'binary' ? 'display' : tab;
+    state.settingsTab = safeTab;
+    $('settingsNav').querySelectorAll('.s-nav-item').forEach((btn) => btn.classList.toggle('active', btn.dataset.stab === safeTab));
+    $('stabDisplay').classList.toggle('hidden', safeTab !== 'display');
+    $('stabAccount').classList.toggle('hidden', safeTab !== 'account');
+    $('stabCredits').classList.toggle('hidden', safeTab !== 'credits');
   }
 
   function setSwitchVisual(btn, on) {
@@ -1034,13 +1184,7 @@
 
     $('setPlayerName').value = d.playerName || '';
     $('setServerUrl').value = d.serverUrl || platform.DEFAULT_SETTINGS.serverUrl;
-    $('setBinaryPath').value = d.gameBinaryPath || '';
-
-    const detected = state.platformInfo && state.platformInfo.binaryPath;
-    $('binaryDetectedHint').textContent = detected
-      ? `Detected executable: ${detected}`
-      : 'No executable auto-detected yet. Click Browse... to select your ants binary.';
-    $('btnBrowseBinary').disabled = !platform.isElectron;
+    $('settingsAppVersion').textContent = `v${(state.platformInfo && state.platformInfo.appVersion) || '0.1.0'}`;
   }
 
   async function saveSettingsModal() {
@@ -1051,7 +1195,6 @@
       displayIndex: Number($('setMonitor').value) || 0,
       playerName: $('setPlayerName').value.trim() || 'Player',
       serverUrl: platform.normalizeServerUrl($('setServerUrl').value),
-      gameBinaryPath: $('setBinaryPath').value.trim(),
     };
     const saved = await platform.saveSettings(patch);
     state.settings = { ...platform.DEFAULT_SETTINGS, ...(saved || patch) };
@@ -1146,7 +1289,23 @@
     });
 
     $('btnCollapseChat').addEventListener('click', () => { state.chatExpanded = false; updateChatDockVisibility(); });
-    $('btnExpandChat').addEventListener('click', () => { state.chatExpanded = true; state.chatUnread = 0; updateChatDockVisibility(); });
+    $('btnExpandChat').addEventListener('click', () => {
+      state.chatExpanded = true;
+      if (state.activeChatTab === 'room') state.roomChatUnread = 0;
+      else state.chatUnread = 0;
+      updateChatDockVisibility();
+    });
+    $('chatTabGlobal').addEventListener('click', () => setActiveChatTab('global'));
+    $('chatTabRoom').addEventListener('click', () => setActiveChatTab('room'));
+    $('btnDiscordLogin').addEventListener('click', handleDiscordLogin);
+    $('btnChatDiscordLogin').addEventListener('click', handleDiscordLogin);
+    $('btnDiscordLogout').addEventListener('click', handleDiscordLogout);
+    $('btnCheckUpdates').addEventListener('click', async () => {
+      const res = await platform.checkForUpdates();
+      if (res) applyUpdaterStatus(res);
+    });
+    $('btnUpdateReady').addEventListener('click', () => { platform.installUpdate(); });
+    platform.onUpdaterStatus(applyUpdaterStatus);
     $('globalChatForm').addEventListener('submit', (ev) => {
       ev.preventDefault();
       const text = $('globalChatInput').value.trim();
@@ -1192,14 +1351,6 @@
     $('toggleAutoMinimize').addEventListener('click', () => {
       state.settingsDraft.autoMinimizeOnLaunch = !(state.settingsDraft.autoMinimizeOnLaunch !== false);
       setSwitchVisual($('toggleAutoMinimize'), state.settingsDraft.autoMinimizeOnLaunch);
-    });
-
-    $('btnBrowseBinary').addEventListener('click', async () => {
-      const picked = await platform.pickBinary();
-      if (picked && !picked.canceled && picked.path) {
-        state.settingsDraft.gameBinaryPath = picked.path;
-        $('setBinaryPath').value = picked.path;
-      }
     });
 
     window.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && state.settingsOpen) closeSettingsModal(); });
