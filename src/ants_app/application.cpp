@@ -203,7 +203,9 @@ bool Application::init(const ApplicationConfig& config) {
 
         window_title_ = config_.title;
 #if !defined(__EMSCRIPTEN__)
-        window_icon_set_ = app_icon::set_window_icon(window_);     // (the original's icon: the title bar, the taskbar and the Dock; the page has its own on the web)
+        const bool explicit_2d = (config_.view_mode == ApplicationConfig::ViewMode::View2D && config_.view_mode_given);
+        window_icon_set_ = explicit_2d ? app_icon::set_window_icon(window_)
+                                       : app_icon::set_window_icon_3d(window_, config_.data_root);
 #endif
         apply_window_layout();
         if (!config_.headless) {

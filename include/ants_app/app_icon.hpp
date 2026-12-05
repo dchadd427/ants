@@ -4,6 +4,7 @@
 // which tools/make_app_icons.py writes from the one grid that also draws the web icons and the Windows program file's icon (docs/INSTALL_AS_APP.md, "The desktop game's icon"). The window gets it from here.
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 struct SDL_Surface;
@@ -28,5 +29,12 @@ SDL_Surface* make_surface(int32_t zoom);
 /// Gives the window (and, where the system has one icon for the whole program, as macOS has in the Dock, the program) the icon, the surface of make_surface(window_zoom()). False when there is no window or the picture could not
 /// be made. SDL_SetWindowIcon returns nothing, so a window system that ignores the icon (SDL's dummy video driver, a Wayland compositor) or fails to take it is not seen; the game plays on either way.
 bool set_window_icon(SDL_Window* window);
+
+/// The original sculpted 3D app icon (`assets/ui_3d/app_icon_3d.png`, 512 x 512 RGBA) as an SDL surface (SDL_PIXELFORMAT_RGBA32), searching `data_root` first and falling back to the working directory.
+/// Falls back cleanly to make_surface(window_zoom()) if the PNG is absent or unreadable. Caller frees the returned surface with SDL_FreeSurface.
+SDL_Surface* make_surface_3d(const std::string& data_root);
+
+/// Gives the window (and macOS Dock) the 3D sculpted app icon from make_surface_3d(data_root). False when there is no window or no surface could be created.
+bool set_window_icon_3d(SDL_Window* window, const std::string& data_root);
 
 }  // namespace ants::app::app_icon

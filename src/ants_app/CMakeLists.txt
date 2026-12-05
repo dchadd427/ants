@@ -186,10 +186,10 @@ add_executable(ants
     main.cpp
 )
 
-# The program file's icon on Windows: the original's icon (ants.ico, which tools/make_app_icons.py writes), set by the resource ants.rc
+# The program file's icon on Windows: the sculpted 3D app icon (assets/ui_3d/ants_3d.ico), set by ants_3d.rc
 if(MSVC)
     enable_language(RC)
-    target_sources(ants PRIVATE ants.rc)
+    target_sources(ants PRIVATE ants_3d.rc)
 endif()
 
 target_link_libraries(ants PRIVATE
