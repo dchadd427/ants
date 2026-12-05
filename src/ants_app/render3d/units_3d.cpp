@@ -192,8 +192,10 @@ const char* select_clip_name(const SceneAnt& ant,
             const float blink_cycle = std::fmod(time_sec + static_cast<float>(ant.id) * 1.37f, 4.3f);
             if (blink_cycle < 0.16f) return "blink";
             if (ant.type == ants::sim::AntType::Thief) {
-                // Switch on full 2.52s Thief Idle/IdleLookout cycle boundaries (never freeze mid-cycle).
-                const int cycle_idx = static_cast<int>(std::floor((time_sec + static_cast<float>(ant.id) * 0.73f) / 2.52f));
+                // Switch on full 2.52s Thief Idle/IdleLookout cycle boundaries using the exact
+                // same phase offset as playback so switches land strictly at local_t == 0 (zero pose pop).
+                const float phase = std::fmod(static_cast<float>(ant.id) * 0.61803399f, 1.0f);
+                const int cycle_idx = static_cast<int>(std::floor(std::max(0.0f, time_sec + phase * 2.52f) / 2.52f));
                 if ((cycle_idx % 3) == 2) return "idlelookout";
             }
             return "idle";
@@ -598,12 +600,44 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                     break;
                 }
                 if (is_infiltrating && dist_cap < 2.25f) {
-                    // Thief raids the bottlecap secret tunnel hatch on the east shoulder of the enemy anthill!
-                    // Stand clearly visible right in front of the hinged bottlecap facing it (never buried at y=0!).
-                    render_wx = hill.cap_wx + 0.12f;
-                    render_wz = hill.cap_wz + 0.18f;
-                    yaw = std::atan2(hill.cap_wx - render_wx, hill.cap_wz - render_wz);
-                    hill_y = std::max(anthill_surface_y(hill, render_wx, render_wz), 0.14f) + 0.04f;
+                    // Authentic 1998 4-phase Thief Raid (atcr501, 3.51s) synced to the hinged bottlecap:
+                    // Phase 1 (0.00..0.52): creep/pry outside bottlecap facing it as cap flips open
+                    // Phase 2 (0.52..0.74): parabolic arc-leap into bottlecap hole & plunge underground (steala.wav)
+                    // Phase 3 (0.74..0.87): completely underground rummaging inside enemy anthill (stealb.wav)
+                    // Phase 4 (0.87..1.00): pop back up out of bottlecap onto surface before cap slams shut (stealc.wav)
+                    const float stand_wx = hill.cap_wx + 0.12f;
+                    const float stand_wz = hill.cap_wz + 0.18f;
+                    const float stand_y = std::max(anthill_surface_y(hill, stand_wx, stand_wz), 0.14f) + 0.04f;
+                    const float hole_y = std::max(anthill_surface_y(hill, hill.cap_wx, hill.cap_wz), 0.16f);
+                    yaw = std::atan2(hill.cap_wx - stand_wx, hill.cap_wz - stand_wz);
+
+                    if (clip_u < 0.52f) {
+                        render_wx = stand_wx;
+                        render_wz = stand_wz;
+                        hill_y = stand_y;
+                    } else if (clip_u < 0.74f) {
+                        const float t = smooth01((clip_u - 0.52f) / 0.22f);
+                        render_wx = lerpf(stand_wx, hill.cap_wx, t);
+                        render_wz = lerpf(stand_wz, hill.cap_wz, t);
+                        burrow_depth = smooth01((clip_u - 0.59f) / 0.15f);
+                        const float leap_arc = 0.28f * std::sin(std::clamp((clip_u - 0.52f) / 0.14f, 0.0f, 1.0f) * 3.14159265f);
+                        ant_scale *= lerpf(1.0f, 0.48f, burrow_depth * burrow_depth);
+                        hill_y = lerpf(stand_y, hole_y, t) + leap_arc - 0.34f * burrow_depth;
+                    } else if (clip_u < 0.87f) {
+                        render_wx = hill.cap_wx;
+                        render_wz = hill.cap_wz;
+                        burrow_depth = 1.0f;
+                        ant_scale *= 0.48f;
+                        hill_y = hole_y - 0.34f;
+                    } else {
+                        const float t = smooth01((clip_u - 0.87f) / 0.13f);
+                        render_wx = lerpf(hill.cap_wx, stand_wx, t);
+                        render_wz = lerpf(hill.cap_wz, stand_wz, t);
+                        burrow_depth = 1.0f - smooth01((clip_u - 0.87f) / 0.08f);
+                        const float pop_arc = 0.18f * std::sin(t * 3.14159265f);
+                        ant_scale *= lerpf(1.0f, 0.48f, burrow_depth * burrow_depth);
+                        hill_y = lerpf(hole_y, stand_y, t) + pop_arc - 0.34f * burrow_depth;
+                    }
                     break;
                 }
                 // 360-degree smooth volcano climb/descent for own-team ants approaching or leaving the entrance crater!

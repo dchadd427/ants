@@ -32,7 +32,7 @@ constexpr PictureText picture_words() {
 constexpr PictureText kPictureWords = picture_words();
 
 // The table. Texts are plain ASCII with no markup (a skin puts them in with its text calls). The original's own names stay in the hints, so that a player who knows the options window finds them.
-constexpr std::array<Row, 23> kRows = {{
+constexpr std::array<Row, 24> kRows = {{
     {kMaster, "master", Section::Sound, Kind::Slider, 0, 99, 100, kBoth | kShowWatch | kShowLive | kShowNew, "Master volume", "Everything you hear", ""},
     {kMusic, "music", Section::Sound, Kind::Slider, 0, 99, 65, kBoth | kShowWatch, "Music volume", "The original's \"Music Volume\"", ""},
     {kEffects, "effects", Section::Sound, Kind::Slider, 0, 99, 100, kBoth | kShowWatch, "Sound effects volume", "The original's \"Sound Volume\"", ""},
@@ -47,6 +47,7 @@ constexpr std::array<Row, 23> kRows = {{
     {kShowPing, "show_ping", Section::Video, Kind::Switch, 0, 1, 0, kBoth | kShowNew, "Show ping", "Your ping to the server, in network games. Click or tap it to see everyone's.", "On|Off"},
     {kHudArt, "hud_art", Section::Video, Kind::Choice, 0, 1, 0, kBoth | kShowWatch | kShowNew, "HUD art", "The look of the frame, buttons and panel around the map: the new pictures, or the original's own", "New|Classic"},
     {kScroll, "scroll", Section::Video, Kind::Slider, 0, 99, 50, kBoth | kShowWatch, "Map scroll speed", "Edge scrolling; the original's \"Scroll Speed\"", ""},
+    {kCursorSize, "cursor_size", Section::Video, Kind::Slider, 0, 99, 50, kBoth | kShowWatch | kShowLive | kShowNew, "Cursor size", "Size of the 3D pointer (32 to 96 px)", ""},
     {kChat, "chat", Section::Game, Kind::Switch, 0, 1, 1, kBoth, "Participate in chat", "The original's option", "On|Off"},
     {kQuickHelpAtStart, "quickhelp_start", Section::Game, Kind::Switch, 0, 1, 1, kBoth, "Show quick help at startup", "The original's option", "On|Off"},
     {kQuickHelp, "quickhelp", Section::Game, Kind::Button, 0, 0, 0, kBoth, "Quick help", "", "Open (F1)"},
@@ -306,6 +307,7 @@ const char* MenuSettings::key(int row_id) noexcept {
         case kShowPing:  return "show_ping";
         case kShowFps:   return "show_fps";
         case kHudArt:    return "hud_art";
+        case kCursorSize: return "cursor_size";
         default:         return "";
     }
 }
@@ -324,6 +326,7 @@ void MenuSettings::load(const ConfigStore& store) {
     show_ping = store.get_string(key(kShowPing), "off", 8) == "on";                          // (a word that is not "on", or none: off)
     show_fps = store.get_string(key(kShowFps), "off", 8) == "on";                            // (likewise)
     hud_art_new = store.get_string(key(kHudArt), "new", 8) != "classic";                      // (a word that is not "classic", or none: the new pictures)
+    cursor_size = store.get_int(key(kCursorSize), 50, 0, 100);                                // (0 .. 99: 0 -> 32 px, 50 -> 64 px, 99 -> 96 px)
 }
 
 void MenuSettings::write(ConfigStore& store, int row_id) const {
@@ -336,6 +339,7 @@ void MenuSettings::write(ConfigStore& store, int row_id) const {
         case kShowPing:  store.set_string(key(kShowPing), show_ping ? "on" : "off"); break;
         case kShowFps:   store.set_string(key(kShowFps), show_fps ? "on" : "off"); break;
         case kHudArt:    store.set_string(key(kHudArt), hud_art_new ? "new" : "classic"); break;
+        case kCursorSize: store.set_int(key(kCursorSize), cursor_size); break;
         default: break;
     }
 }

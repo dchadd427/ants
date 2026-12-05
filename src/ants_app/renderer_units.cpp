@@ -150,27 +150,32 @@ void draw_procedural_cursor_3d(IRenderBackend2D& backend,
 
 struct Cursor3dDef {
     const char* file;
-    int32_t hot_x;
-    int32_t hot_y;
+    float hot_u;  // normalized hotspot X in [0, 1] (resolution-independent for 64x64 / 96x96 masters)
+    float hot_v;  // normalized hotspot Y in [0, 1]
 };
 
 constexpr std::array<Cursor3dDef, 15> kCursor3dDefs = {{
-    {"normal.png",     4,  4},  // 0: Normal
-    {"select.png",    32, 32},  // 1: Select
-    {"move.png",      32, 32},  // 2: Move
-    {"target.png",    32, 32},  // 3: ThiefTarget / Target
-    {"attack.png",    32, 32},  // 4: Attack
-    {"scroll_n.png",  32,  6},  // 5: ScrollN
-    {"scroll_ne.png", 58,  6},  // 6: ScrollNE
-    {"scroll_e.png",  58, 32},  // 7: ScrollE
-    {"scroll_se.png", 58, 58},  // 8: ScrollSE
-    {"scroll_s.png",  32, 58},  // 9: ScrollS
-    {"scroll_sw.png",  6, 58},  // 10: ScrollSW
-    {"scroll_w.png",   6, 32},  // 11: ScrollW
-    {"scroll_nw.png",  6,  6},  // 12: ScrollNW
-    {"food.png",      32, 32},  // 13: Food
-    {"ping.png",      32, 32},  // 14: Ping
+    {"normal.png",     0.0625f,  0.0625f},  // 0: Normal
+    {"select.png",     0.5f,     0.5f},     // 1: Select
+    {"move.png",       0.5f,     0.5f},     // 2: Move
+    {"target.png",     0.5f,     0.5f},     // 3: ThiefTarget / Target
+    {"attack.png",     0.5f,     0.5f},     // 4: Attack
+    {"scroll_n.png",   0.5f,     0.09375f}, // 5: ScrollN
+    {"scroll_ne.png",  0.90625f, 0.09375f}, // 6: ScrollNE
+    {"scroll_e.png",   0.90625f, 0.5f},     // 7: ScrollE
+    {"scroll_se.png",  0.90625f, 0.90625f}, // 8: ScrollSE
+    {"scroll_s.png",   0.5f,     0.90625f}, // 9: ScrollS
+    {"scroll_sw.png",  0.09375f, 0.90625f}, // 10: ScrollSW
+    {"scroll_w.png",   0.09375f, 0.5f},     // 11: ScrollW
+    {"scroll_nw.png",  0.09375f, 0.09375f}, // 12: ScrollNW
+    {"food.png",       0.5f,     0.5f},     // 13: Food
+    {"ping.png",       0.5f,     0.5f},     // 14: Ping
 }};
+
+int32_t cursor_logical_px(int slider_val) noexcept {
+    const int v = std::clamp(slider_val, 0, 99);
+    return 32 + static_cast<int32_t>(std::lround(static_cast<double>(v) * (64.0 / 99.0)));
+}
 
 bool load_cursor_png_file(const std::string& path, DecodedImage& out) {
     if (path.empty()) return false;
@@ -226,15 +231,14 @@ void Renderer::ensure_cursors_3d_loaded() {
     cursors_3d_loaded_ = true;
 
 #if !defined(__EMSCRIPTEN__)
-    int32_t target_px = 32;
+    const int32_t base_px = cursor_logical_px(cursor_size_3d_);
+    int32_t target_px = base_px;
     if (hw_cursor_allowed_) {
         int32_t out_w = 0, out_h = 0, win_w = 0, win_h = 0;
         backend_->get_output_size(out_w, out_h);
         backend_->get_window_size(win_w, win_h);
         const double dpi = (win_w > 0 && out_w > 0) ? (static_cast<double>(out_w) / static_cast<double>(win_w)) : 1.0;
-        if (dpi >= 1.75) target_px = 64;
-        else if (dpi >= 1.25) target_px = 48;
-        else target_px = 32;
+        target_px = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(base_px) * std::clamp(dpi, 1.0, 2.0))), 24, 128);
     }
 #endif
 
@@ -260,8 +264,8 @@ void Renderer::ensure_cursors_3d_loaded() {
             SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormatFrom(
                 scaled.data(), target_px, target_px, 32, target_px * 4, SDL_PIXELFORMAT_RGBA32);
             if (surf != nullptr) {
-                const int32_t hx = std::clamp(static_cast<int32_t>(std::lround(def.hot_x * (static_cast<double>(target_px) / 64.0))), 0, target_px - 1);
-                const int32_t hy = std::clamp(static_cast<int32_t>(std::lround(def.hot_y * (static_cast<double>(target_px) / 64.0))), 0, target_px - 1);
+                const int32_t hx = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(def.hot_u) * static_cast<double>(target_px))), 0, target_px - 1);
+                const int32_t hy = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(def.hot_v) * static_cast<double>(target_px))), 0, target_px - 1);
                 hw_cursors_3d_[i] = SDL_CreateColorCursor(surf, hx, hy);
                 SDL_FreeSurface(surf);
             }
@@ -274,6 +278,19 @@ void Renderer::ensure_cursors_3d_loaded() {
 #else
     hw_cursors_ready_ = false;
 #endif
+}
+
+void Renderer::set_cursor_size_3d(int slider_val) {
+    const int clamped = std::clamp(slider_val, 0, 99);
+    if (clamped == cursor_size_3d_) return;
+    cursor_size_3d_ = clamped;
+    if (!cursors_3d_loaded_) return;
+    const int32_t prev_applied = hw_cursor_applied_;
+    drop_cursors_3d();
+    ensure_cursors_3d_loaded();
+    if (prev_applied >= 0 && uses_hardware_cursor_3d()) {
+        apply_hardware_cursor_3d(static_cast<CursorType>(prev_applied));
+    }
 }
 
 void Renderer::drop_cursors_3d() noexcept {
@@ -319,10 +336,10 @@ bool Renderer::draw_cursor_3d_texture(CursorType type, int32_t screen_x, int32_t
     const TextureHandle tex = sw_cursors_3d_[idx] ? sw_cursors_3d_[idx] : sw_cursors_3d_[0];
     if (!tex) return false;
     const Cursor3dDef& def = sw_cursors_3d_[idx] ? kCursor3dDefs[idx] : kCursor3dDefs[0];
-    constexpr int32_t kLogicalCursorPx = 32;
-    const int32_t hot_x = (def.hot_x * kLogicalCursorPx + 32) / 64;
-    const int32_t hot_y = (def.hot_y * kLogicalCursorPx + 32) / 64;
-    const SDL_Rect dst = placed(screen_x - hot_x, screen_y - hot_y, kLogicalCursorPx, kLogicalCursorPx);
+    const int32_t logical_px = cursor_logical_px(cursor_size_3d_);
+    const int32_t hot_x = static_cast<int32_t>(std::lround(static_cast<double>(def.hot_u) * static_cast<double>(logical_px)));
+    const int32_t hot_y = static_cast<int32_t>(std::lround(static_cast<double>(def.hot_v) * static_cast<double>(logical_px)));
+    const SDL_Rect dst = placed(screen_x - hot_x, screen_y - hot_y, logical_px, logical_px);
     backend_->copy(tex, nullptr, &dst);
     return true;
 }

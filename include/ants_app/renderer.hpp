@@ -668,6 +668,8 @@ public:
     void render_software_cursor(CursorType type, int32_t screen_x, int32_t screen_y, uint32_t anim_tick = 0, const hud_art::Art* art = nullptr);
     /// Custom 3D OS hardware cursor controls (zero-latency native cursor on desktop; software texture fallback on web/headless).
     void set_hardware_cursor_enabled(bool enabled) noexcept { hw_cursor_allowed_ = enabled; }
+    void set_cursor_size_3d(int slider_val);
+    int cursor_size_3d() const noexcept { return cursor_size_3d_; }
     bool uses_hardware_cursor_3d() const noexcept { return view_3d_active_ && hw_cursors_ready_; }
     void apply_hardware_cursor_3d(CursorType type);
     void restore_default_cursor() noexcept;
@@ -955,6 +957,7 @@ private:
     bool cursors_3d_loaded_{false};
     bool hw_cursors_ready_{false};
     int32_t hw_cursor_applied_{-1};
+    int cursor_size_3d_{50};  // 0..99 slider (0 -> 32 px, 50 -> 64 px, 99 -> 96 px @ 1x DPI)
     std::array<SDL_Cursor*, kCursorTypeCount> hw_cursors_3d_{};
     std::array<TextureHandle, kCursorTypeCount> sw_cursors_3d_{};
     void ensure_cursors_3d_loaded();

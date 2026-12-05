@@ -33,6 +33,7 @@ void Application::load_game_menu_settings() {
     if (config_.show_fps_given) menu_settings_.show_fps = config_.show_fps;                 // (--show-fps likewise)
     hud_.set_ant_health(menu_settings_.ant_health);
     audio_mixer_.set_output_gain(menu_settings_.gain());
+    if (renderer_) renderer_->set_cursor_size_3d(menu_settings_.cursor_size);
 }
 
 // The HUD art: the manifest is read once; the sheets are decoded when the renderer first needs the sheet of its output's scale (renderer_art.cpp), which preload_art does now, before the first match frame.
@@ -296,6 +297,7 @@ int Application::game_menu_get(int what) {
         case gm::kShowPing:        return menu_settings_.show_ping ? 1 : 0;
         case gm::kShowFps:         return menu_settings_.show_fps ? 1 : 0;
         case gm::kHudArt:          return menu_settings_.hud_art_new ? 0 : 1;
+        case gm::kCursorSize:      return menu_settings_.cursor_size;
         case gm::kScroll:          return hud_.get_scroll_speed();
         case gm::kChat:            return hud_.is_chat_enabled() ? 1 : 0;
         case gm::kQuickHelpAtStart: return hud_.is_quick_help_enabled() ? 1 : 0;
@@ -342,6 +344,11 @@ bool Application::game_menu_set(int id, int value, bool save) {
             menu_settings_.hud_art_new = value == 0;
             menu_settings_.write(config_store_, id);
             apply_hud_art();
+            return true;
+        case gm::kCursorSize:
+            menu_settings_.cursor_size = std::clamp(value, 0, 99);
+            if (save) menu_settings_.write(config_store_, id);
+            if (renderer_) renderer_->set_cursor_size_3d(menu_settings_.cursor_size);
             return true;
         case gm::kAntHealth:
         case gm::kHealthStyle: {
