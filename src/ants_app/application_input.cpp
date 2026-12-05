@@ -62,6 +62,23 @@ void Application::handle_events() {
                 cancel_touch();
                 continue;
             }
+            // Coalesce consecutive SDL_MOUSEMOTION bursts from high-polling-rate mice into a single event
+            // while preserving exact FIFO ordering relative to buttons, keys, wheel, and window events.
+            if (event.type == SDL_MOUSEMOTION) {
+                SDL_Event next{};
+                while (SDL_PeepEvents(&next, 1, SDL_PEEKEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT) == 1 &&
+                       next.type == SDL_MOUSEMOTION &&
+                       next.motion.windowID == event.motion.windowID &&
+                       next.motion.which == event.motion.which &&
+                       next.motion.state == event.motion.state) {
+                    if (SDL_PeepEvents(&next, 1, SDL_GETEVENT, SDL_MOUSEMOTION, SDL_MOUSEMOTION) != 1) break;
+                    const Sint32 sum_xrel = event.motion.xrel + next.motion.xrel;
+                    const Sint32 sum_yrel = event.motion.yrel + next.motion.yrel;
+                    event = next;
+                    event.motion.xrel = sum_xrel;
+                    event.motion.yrel = sum_yrel;
+                }
+            }
             // Under Gl2dBackend (handles_event_scaling() == false), SDL delivers raw window-point coordinates for mouse events.
             // Transform ONLY raw SDL_PollEvent mouse events here; take_touch_event() already produces logical canvas coordinates.
             if (renderer_ && !renderer_->handles_event_scaling()) {

@@ -87,6 +87,10 @@ void ItemsRenderer3D::shutdown() noexcept {
     spark_emitters_.clear();
     fire_spawn_time_.clear();
     bomb_spawn_time_.clear();
+    dropper_tiles_.clear();
+    emitted_anchors_.clear();
+    active_fires_.clear();
+    active_bombs_.clear();
     last_map_w_ = 0u;
     last_map_h_ = 0u;
     last_time_sec_ = -1.0f;
@@ -308,25 +312,25 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
     }
 
     // Active flower dropper anchor tiles so flower1 upgrades to animated dflower1
-    std::unordered_set<uint64_t> dropper_tiles;
+    dropper_tiles_.clear();
     for (const auto& fd : world.flower_droppers) {
-        dropper_tiles.insert(pack_cell_key(fd.x, fd.y));
+        dropper_tiles_.insert(pack_cell_key(fd.x, fd.y));
     }
 
     // 1. Layer-2 structures & runtime items strictly from SceneList (single source of truth for fog + quirks)
-    std::unordered_set<uint64_t> emitted_anchors;
-    std::unordered_set<uint64_t> active_fires;
-    std::unordered_set<uint64_t> active_bombs;
+    emitted_anchors_.clear();
+    active_fires_.clear();
+    active_bombs_.clear();
     for (const SceneStructure& s : scene.structures) {
         if (s.kind == SceneStructureKind::FireWall) {
             const uint64_t fkey = pack_cell_key(s.anchor_col, s.anchor_row);
-            active_fires.insert(fkey);
+            active_fires_.insert(fkey);
             if (fire_spawn_time_.find(fkey) == fire_spawn_time_.end()) {
                 fire_spawn_time_[fkey] = has_initial_frame_ ? time_sec : (time_sec - 10.0f);
             }
         } else if (s.kind == SceneStructureKind::Bomb) {
             const uint64_t bkey = pack_cell_key(s.anchor_col, s.anchor_row);
-            active_bombs.insert(bkey);
+            active_bombs_.insert(bkey);
             if (bomb_spawn_time_.find(bkey) == bomb_spawn_time_.end()) {
                 bomb_spawn_time_[bkey] = has_initial_frame_ ? time_sec : (time_sec - 10.0f);
             }
@@ -339,7 +343,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             case SceneStructureKind::StaticObject:
             case SceneStructureKind::Food: {
                 const uint64_t akey = pack_cell_key(s.anchor_col, s.anchor_row);
-                if (!emitted_anchors.insert(akey).second) break;
+                if (!emitted_anchors_.insert(akey).second) break;
                 int32_t item_idx = resolve_item_index(s.anim_id, bundle, archive);
                 if (item_idx < 0 && s.tile_id != 0x7FFEu) {
                     item_idx = bundle.find_item_index_by_chd_id(static_cast<int32_t>(s.tile_id));
@@ -352,7 +356,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             }
             case SceneStructureKind::Anthill: {
                 const uint64_t akey = pack_cell_key(s.anchor_col, s.anchor_row);
-                if (!emitted_anchors.insert(akey).second) break;
+                if (!emitted_anchors_.insert(akey).second) break;
                 const size_t t = static_cast<size_t>(s.team_or_kind & 3u);
                 const int32_t item_idx = bundle.find_item_index_by_chd_id(kHillChdId[t]);
                 if (item_idx >= 0) {
@@ -422,11 +426,11 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
 
     // Prune cleared fire/bomb cells so re-igniting or re-planting the same tile transitions cleanly
     for (auto it = fire_spawn_time_.begin(); it != fire_spawn_time_.end(); ) {
-        if (active_fires.find(it->first) == active_fires.end()) it = fire_spawn_time_.erase(it);
+        if (active_fires_.find(it->first) == active_fires_.end()) it = fire_spawn_time_.erase(it);
         else ++it;
     }
     for (auto it = bomb_spawn_time_.begin(); it != bomb_spawn_time_.end(); ) {
-        if (active_bombs.find(it->first) == active_bombs.end()) it = bomb_spawn_time_.erase(it);
+        if (active_bombs_.find(it->first) == active_bombs_.end()) it = bomb_spawn_time_.erase(it);
         else ++it;
     }
     has_initial_frame_ = true;
@@ -444,7 +448,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             static_cast<uint32_t>(tr) >= scene.map_height) {
             continue;
         }
-        if (active_bombs.find(pack_cell_key(tc, tr)) != active_bombs.end()) continue;
+        if (active_bombs_.find(pack_cell_key(tc, tr)) != active_bombs_.end()) continue;
         if (world.fog_of_war_enabled && !world.is_tile_revealed(tc, tr)) continue;
         const float ftc = static_cast<float>(tc);
         const float ftr = static_cast<float>(tr);
@@ -477,7 +481,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         const int32_t cell_c = static_cast<int32_t>(spr.col);
         const int32_t cell_r = static_cast<int32_t>(spr.row);
         if (spr.anim_id == flower1_chd_id_ && dflower1_item_idx_ >= 0 &&
-            dropper_tiles.find(pack_cell_key(cell_c, cell_r)) != dropper_tiles.end()) {
+            dropper_tiles_.find(pack_cell_key(cell_c, cell_r)) != dropper_tiles_.end()) {
             item_idx = dflower1_item_idx_;
         } else {
             item_idx = resolve_item_index(spr.anim_id, bundle, archive);

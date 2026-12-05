@@ -556,6 +556,7 @@ bool Application::init(const ApplicationConfig& config) {
 
 void Application::shutdown() {
     is_running_ = false;
+    flush_pending_zoom_save();
     finish_recording();                                   // (a match that the program ends in the middle of: its file, as for any match that is left)
     if (menu_enabled_) start_menu_.flush();
 #if defined(__APPLE__) && !defined(__EMSCRIPTEN__)
@@ -626,6 +627,12 @@ void Application::run_frame_with_delta(float delta_time) {
     }
 
     handle_events();
+    if (zoom_save_pending_) {
+        zoom_save_idle_sec_ += delta_time;
+        if (zoom_save_idle_sec_ >= 0.5f) {
+            flush_pending_zoom_save();
+        }
+    }
     update_game_menu_panel();
 
     enforce_zoom_limits();                      // the camera's zoom is one that is allowed and drawn (never below the map's limit; no offscreen target: 1)
@@ -983,12 +990,25 @@ int Application::run() {
 
         run_frame_with_delta(delta_time);
 
-        // 60 FPS target frame limiter (~16.666 ms per frame)
+        // 60 FPS target frame limiter (~16.666 ms per frame) only when VSync is not pacing the swap.
         if (!config_.headless) {
-            uint64_t frame_end = SDL_GetPerformanceCounter();
-            float elapsed_ms = (static_cast<float>(frame_end - current_time) * 1000.0f) / static_cast<float>(perf_freq);
-            if (elapsed_ms < 16.666f) {
-                SDL_Delay(static_cast<uint32_t>(16.666f - elapsed_ms));
+            bool vsync_active = false;
+            if (renderer_) {
+                if (renderer_->backend_kind() == BackendKind::Gl2d) {
+                    vsync_active = (SDL_GL_GetSwapInterval() != 0);
+                } else if (SDL_Renderer* sdl_r = renderer_->get_sdl_renderer()) {
+                    SDL_RendererInfo info{};
+                    if (SDL_GetRendererInfo(sdl_r, &info) == 0) {
+                        vsync_active = (info.flags & SDL_RENDERER_PRESENTVSYNC) != 0;
+                    }
+                }
+            }
+            if (!vsync_active) {
+                uint64_t frame_end = SDL_GetPerformanceCounter();
+                float elapsed_ms = (static_cast<float>(frame_end - current_time) * 1000.0f) / static_cast<float>(perf_freq);
+                if (elapsed_ms < 16.666f) {
+                    SDL_Delay(static_cast<uint32_t>(16.666f - elapsed_ms));
+                }
             }
         }
     }

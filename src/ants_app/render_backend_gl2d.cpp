@@ -230,7 +230,10 @@ bool Gl2dBackend::init(SDL_Window* window) {
         shutdown();
         return false;
     }
-    SDL_GL_SetSwapInterval(1);
+    // Prefer adaptive VSync (avoids halving FPS to 30 when a frame barely misses vblank); fall back to standard VSync.
+    if (SDL_GL_SetSwapInterval(-1) != 0) {
+        SDL_GL_SetSwapInterval(1);
+    }
 
     std::string missing;
     if (!gl::load(&missing)) {
@@ -474,7 +477,12 @@ bool Gl2dBackend::update_texture_rgba(TextureHandle tex, const uint8_t* rgba_pix
     gl::active_texture(gl::kTexture0);
     gl::bind_texture(gl::kTexture2D, t->gl_tex);
     gl::pixel_store_i(gl::kUnpackAlignment, 1);
-    gl::tex_sub_image_2d(gl::kTexture2D, 0, 0, 0, t->w, t->h, gl::kRgba, gl::kUnsignedByte, upload_ptr);
+    if (t->gl_fbo == 0u) {
+        // Re-specifying level 0 lets the driver orphan in-flight texture storage instead of stalling on prior-frame reads.
+        gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kRgba8), t->w, t->h, 0, gl::kRgba, gl::kUnsignedByte, upload_ptr);
+    } else {
+        gl::tex_sub_image_2d(gl::kTexture2D, 0, 0, 0, t->w, t->h, gl::kRgba, gl::kUnsignedByte, upload_ptr);
+    }
     gl::bind_texture(gl::kTexture2D, 0);
     return true;
 }

@@ -19,6 +19,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace ants::app::render3d {
@@ -94,6 +95,10 @@ private:
     std::vector<SparkEmitter3D> spark_emitters_;
     std::unordered_map<uint64_t, float> fire_spawn_time_;
     std::unordered_map<uint64_t, float> bomb_spawn_time_;
+    std::unordered_set<uint64_t> dropper_tiles_;
+    std::unordered_set<uint64_t> emitted_anchors_;
+    std::unordered_set<uint64_t> active_fires_;
+    std::unordered_set<uint64_t> active_bombs_;
     uint32_t last_map_w_{0};
     uint32_t last_map_h_{0};
     float last_time_sec_{-1.0f};

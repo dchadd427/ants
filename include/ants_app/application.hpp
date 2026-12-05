@@ -767,6 +767,7 @@ private:
     void touch_feedback();                                   // the hold's feedback (a buzz where the browser has one)
     void render_touch_feedback();                            // the ring around a finger that may become a hold and the pulse after one (touch_feedback.hpp), over the match and under the pointer
     void apply_pending_music();                           // what a hidden page's steps left for the ears: the music of a match that began, ended or was lost meanwhile
+    void flush_pending_zoom_save();                       // writes debounced zoom level to settings.ini after idle or on shutdown
     void note_hidden_period();                            // the page is shown again: the console's line about the period
     void play_effect(uint32_t sound_id, uint32_t owner = 0);   // a sound effect that no tick makes: none in a background step
     void play_ui_sound(uint32_t sound_id);
@@ -777,6 +778,8 @@ private:
     ScreenLayout layout_{ScreenLayout::classic()};       // the picture that the match screen is: the HUD, the renderer's view, the edge scroll, the pointer's limits
     Aspect aspect_{Aspect::Classic4x3};
     float zoom_wanted_{zoom::kNormal};                    // the level the player chose last: remembered in the settings (key `zoom`), what the next match starts with
+    bool zoom_save_pending_{false};                       // debounced settings.ini write for zoom changes (flushed after 0.5 s idle or on shutdown)
+    float zoom_save_idle_sec_{0.0f};
     zoom::WheelAccumulator wheel_;                        // the wheel's precise deltas
     LayoutRect picture_{0, 0, ScreenLayout::kClassicWidth, ScreenLayout::kClassicHeight};     // where the picture that is on screen sits in the canvas (picture_for_state: the whole canvas, in every screen)
     AppState state_{AppState::MapSelect};

@@ -112,8 +112,20 @@ bool Application::set_zoom(float level, int32_t anchor_x, int32_t anchor_y) {
     const int32_t dy = std::clamp(anchor_y - view.y, 0, std::max(0, view.h - 1));
     camera.set_zoom(target, dx, dy, current_level_.width(), current_level_.height());
     zoom_wanted_ = target;                                                // remembered: the next match starts with it
-    config_store_.set_string("zoom", zoom::level_name(target));
+    if (config_.headless) {
+        config_store_.set_string("zoom", zoom::level_name(target));
+    } else {
+        zoom_save_pending_ = true;
+        zoom_save_idle_sec_ = 0.0f;
+    }
     return true;
+}
+
+void Application::flush_pending_zoom_save() {
+    if (!zoom_save_pending_) return;
+    zoom_save_pending_ = false;
+    zoom_save_idle_sec_ = 0.0f;
+    config_store_.set_string("zoom", zoom::level_name(zoom_wanted_));
 }
 
 bool Application::step_zoom(int direction, int32_t anchor_x, int32_t anchor_y) {
