@@ -139,14 +139,8 @@ def render_normal(s: int = MASTER_SIZE) -> Image.Image:
     )
     ov = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     d = ImageDraw.Draw(ov)
-    # Subtle warm-gold spine accent + crisp ivory tip gleam
-    d.line([(ox + sc(12), oy + sc(22)), (ox + sc(120), oy + sc(116))], fill=(214, 158, 46, 165), width=sci(4))
+    # Clean ivory tip gleam only (no interior ornament/chevron)
     d.polygon([(ox, oy), (ox + sc(20), oy + sc(28)), (ox + sc(6), oy + sc(34))], fill=(255, 255, 250, 230))
-    d.line(
-        [(ox + sc(24), oy + sc(96)), (ox + sc(42), oy + sc(80)), (ox + sc(62), oy + sc(100))],
-        fill=(188, 132, 34, 215),
-        width=sci(6),
-    )
     img = Image.alpha_composite(img, ov)
     return add_drop_shadow(img, offset=(sci(7), sci(9)), radius=sc(6.5), opacity=165)
 
