@@ -8,7 +8,7 @@
   const DEFAULT_SETTINGS = {
     playerName: 'Player',
     usernameConfigured: false,
-    lobbyViewMode: 'list',
+    lobbyViewMode: 'tiles',
     serverUrl: DEFAULT_SERVER_URL,
     devMode: false,
     gameBinaryPath: '',

@@ -69,12 +69,57 @@ function getDiscordOAuthConfig() {
   const redirectUri =
     String(process.env.ANTS_HUB_DISCORD_REDIRECT_URI || '').trim() ||
     `http://${HOST}:${PROXY_PORT}/hub/callback`;
+  const botToken = String(process.env.ANTS_HUB_DISCORD_BOT_TOKEN || '').trim();
+  const guildId = String(process.env.ANTS_HUB_DISCORD_GUILD || '').trim().replace(/[^0-9]/g, '');
+  const adminRoleId = String(process.env.ANTS_HUB_ROLE_ADMIN || '').trim().replace(/[^0-9]/g, '');
+  const modRoleId = String(process.env.ANTS_HUB_ROLE_MOD || '').trim().replace(/[^0-9]/g, '');
+  const ownerId = String(process.env.ANTS_HUB_OWNER || '').trim().replace(/[^0-9]/g, '');
+  const rolesConfigured = Boolean((botToken && guildId && (adminRoleId || modRoleId)) || ownerId);
   return {
     enabled: Boolean(clientId && clientSecret),
     clientId,
     clientSecret,
     redirectUri,
+    botToken,
+    guildId,
+    adminRoleId,
+    modRoleId,
+    ownerId,
+    rolesConfigured,
   };
+}
+
+async function resolveDiscordRole(userId, cfg) {
+  if (cfg.ownerId && userId === cfg.ownerId) return 'admin';
+  if (cfg.botToken && cfg.guildId && (cfg.adminRoleId || cfg.modRoleId) && userId) {
+    try {
+      const res = await httpsRequestJson(
+        `https://discord.com/api/v10/guilds/${cfg.guildId}/members/${userId}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bot ${cfg.botToken}`,
+            Accept: 'application/json',
+          },
+        }
+      );
+      if (res.status === 200 && res.json && Array.isArray(res.json.roles)) {
+        const roles = res.json.roles.map(String);
+        if (cfg.adminRoleId && roles.includes(cfg.adminRoleId)) return 'admin';
+        if (cfg.modRoleId && roles.includes(cfg.modRoleId)) return 'mod';
+        return 'none';
+      }
+      if (res.status === 404) return 'none';
+      console.warn(`[dev_stack] Discord role lookup returned HTTP ${res.status} — defaulting to none.`);
+      return 'none';
+    } catch (err) {
+      console.warn('[dev_stack] Discord role lookup failed:', err && err.message ? err.message : String(err));
+      return 'none';
+    }
+  }
+  const fallback = String(process.env.ANTS_HUB_DEV_ROLE || 'admin').trim().toLowerCase();
+  if (fallback === 'admin' || fallback === 'mod' || fallback === 'none') return fallback;
+  return 'admin';
 }
 
 function httpsRequestJson(urlStr, options, bodyStr) {
@@ -344,7 +389,21 @@ function createDevHub() {
   const chatHistory = [
     { name: 'System', text: 'Local Dev Hub connected (127.0.0.1:' + PROXY_PORT + ').', sys: true, at: Math.floor(Date.now() / 1000) },
   ];
+  const mutedUsers = new Map(); // lowercase name -> expiresAtMs
+  const bannedUsers = new Set(); // lowercase name
+  let pinnedAnnouncement = null;
   let nextClientId = 1;
+
+  function roleOfUser(user) {
+    if (!user) return 'none';
+    const profile = userProfiles.get(user);
+    if (profile && typeof profile.role === 'string') return profile.role;
+    const fallback = String(process.env.ANTS_HUB_DEV_ROLE || 'admin').trim().toLowerCase();
+    return fallback === 'admin' || fallback === 'mod' || fallback === 'none' ? fallback : 'admin';
+  }
+
+  function isAdmin(role) { return role === 'admin' || role === 'owner'; }
+  function isMod(role) { return role === 'mod' || isAdmin(role); }
 
   function pruneOAuthStates() {
     const now = Date.now();
@@ -434,6 +493,7 @@ function createDevHub() {
       online: clients.size,
       players: buildPlayersList(),
       history: chatHistory.slice(-MAX_CHAT_HISTORY),
+      pin: pinnedAnnouncement,
     });
     broadcastPresence();
 
@@ -475,10 +535,132 @@ function createDevHub() {
           sendWs(ws, { t: 'err', code: 'login' });
           return;
         }
-        const text = typeof msg.text === 'string' ? msg.text.replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 300) : '';
-        if (!text) return;
-        const line = { t: 'line', name: info.user, text, mod: true, at: Math.floor(Date.now() / 1000) };
-        chatHistory.push({ name: line.name, text: line.text, mod: true, at: line.at });
+        const rawText = typeof msg.text === 'string' ? msg.text.replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 300) : '';
+        if (!rawText) return;
+        const lowerUser = info.user.toLowerCase();
+        if (bannedUsers.has(lowerUser)) {
+          sendWs(ws, { t: 'err', code: 'banned' });
+          return;
+        }
+        const muteExp = mutedUsers.get(lowerUser) || 0;
+        if (muteExp > Date.now()) {
+          sendWs(ws, { t: 'err', code: 'muted' });
+          return;
+        }
+
+        const role = roleOfUser(info.user);
+        if (rawText.startsWith('/') && !rawText.startsWith('//')) {
+          const parts = rawText.slice(1).trim().split(/\s+/);
+          const cmd = (parts[0] || '').toLowerCase();
+          const argRest = rawText.slice(1 + cmd.length).trim();
+          if (cmd === 'help') {
+            const cmds = isAdmin(role)
+              ? '/help, /pin TEXT, /unpin, /mute NAME MIN, /unmute NAME, /kick NAME, /ban NAME, /unban NAME, /mutes, /bans'
+              : isMod(role)
+              ? '/help, /pin TEXT, /unpin, /mute NAME MIN, /unmute NAME, /kick NAME, /mutes'
+              : '/help';
+            sendWs(ws, { t: 'reply', c: 'help', r: 'list', text: `Available commands: ${cmds}` });
+            return;
+          }
+          if (cmd === 'pin' && isMod(role)) {
+            if (!argRest) {
+              sendWs(ws, { t: 'reply', c: 'pin', r: 'usage', text: 'Usage: /pin ANNOUNCEMENT TEXT' });
+              return;
+            }
+            pinnedAnnouncement = { text: argRest.slice(0, 240), by: info.user, at: Math.floor(Date.now() / 1000) };
+            broadcast({ t: 'pin', text: pinnedAnnouncement.text, by: pinnedAnnouncement.by });
+            sendWs(ws, { t: 'ok', action: 'pin', text: 'Announcement pinned.' });
+            return;
+          }
+          if (cmd === 'unpin' && isMod(role)) {
+            pinnedAnnouncement = null;
+            broadcast({ t: 'pin', text: '', by: '' });
+            sendWs(ws, { t: 'ok', action: 'unpin', text: 'Pinned announcement cleared.' });
+            return;
+          }
+          if (cmd === 'mute' && isMod(role)) {
+            const target = (parts[1] || '').trim();
+            const mins = Math.max(1, Math.min(10080, Number(parts[2]) || 10));
+            if (!target) {
+              sendWs(ws, { t: 'reply', c: 'mute', r: 'usage', text: 'Usage: /mute NAME MINUTES' });
+              return;
+            }
+            mutedUsers.set(target.toLowerCase(), Date.now() + mins * 60 * 1000);
+            sendWs(ws, { t: 'ok', action: 'mute', text: `Muted ${target} for ${mins} min.` });
+            return;
+          }
+          if (cmd === 'unmute' && isMod(role)) {
+            const target = (parts[1] || '').trim();
+            if (!target) {
+              sendWs(ws, { t: 'reply', c: 'unmute', r: 'usage', text: 'Usage: /unmute NAME' });
+              return;
+            }
+            mutedUsers.delete(target.toLowerCase());
+            sendWs(ws, { t: 'ok', action: 'unmute', text: `Unmuted ${target}.` });
+            return;
+          }
+          if (cmd === 'mutes' && isMod(role)) {
+            const now = Date.now();
+            const active = [];
+            for (const [k, exp] of mutedUsers.entries()) {
+              if (exp > now) active.push(`${k} (${Math.ceil((exp - now) / 60000)}m)`);
+            }
+            sendWs(ws, { t: 'reply', c: 'mutes', r: 'ok', text: active.length ? `Muted: ${active.join(', ')}` : 'No active mutes.' });
+            return;
+          }
+          if (cmd === 'kick' && isMod(role)) {
+            const target = (parts[1] || '').trim().toLowerCase();
+            if (!target) {
+              sendWs(ws, { t: 'reply', c: 'kick', r: 'usage', text: 'Usage: /kick NAME' });
+              return;
+            }
+            let kicked = 0;
+            for (const [clientWs, clientInfo] of clients.entries()) {
+              if (clientInfo.user && clientInfo.user.toLowerCase() === target) {
+                try { clientWs.close(4001, 'Kicked'); } catch (_err) {}
+                kicked++;
+              }
+            }
+            sendWs(ws, { t: 'ok', action: 'kick', text: kicked ? `Kicked ${parts[1]}.` : `User ${parts[1]} not online.` });
+            return;
+          }
+          if (cmd === 'ban' && isAdmin(role)) {
+            const target = (parts[1] || '').trim();
+            if (!target) {
+              sendWs(ws, { t: 'reply', c: 'ban', r: 'usage', text: 'Usage: /ban NAME' });
+              return;
+            }
+            bannedUsers.add(target.toLowerCase());
+            for (const [clientWs, clientInfo] of clients.entries()) {
+              if (clientInfo.user && clientInfo.user.toLowerCase() === target.toLowerCase()) {
+                try { clientWs.close(4003, 'Banned'); } catch (_err) {}
+              }
+            }
+            sendWs(ws, { t: 'ok', action: 'ban', text: `Banned ${target}.` });
+            return;
+          }
+          if (cmd === 'unban' && isAdmin(role)) {
+            const target = (parts[1] || '').trim();
+            if (!target) {
+              sendWs(ws, { t: 'reply', c: 'unban', r: 'usage', text: 'Usage: /unban NAME' });
+              return;
+            }
+            bannedUsers.delete(target.toLowerCase());
+            sendWs(ws, { t: 'ok', action: 'unban', text: `Unbanned ${target}.` });
+            return;
+          }
+          if (cmd === 'bans' && isAdmin(role)) {
+            const list = Array.from(bannedUsers);
+            sendWs(ws, { t: 'reply', c: 'bans', r: 'ok', text: list.length ? `Banned: ${list.join(', ')}` : 'No active bans.' });
+            return;
+          }
+          sendWs(ws, { t: 'reply', c: 'unknown', r: 'unknown', text: `Unknown or unauthorized command: /${cmd}` });
+          return;
+        }
+
+        const text = rawText.startsWith('//') ? rawText.slice(1) : rawText;
+        const line = { t: 'line', name: info.user, text, mod: isMod(role), at: Math.floor(Date.now() / 1000) };
+        chatHistory.push({ name: line.name, text: line.text, mod: line.mod, at: line.at });
         if (chatHistory.length > MAX_CHAT_HISTORY) chatHistory.shift();
         broadcast(line);
       }
@@ -673,7 +855,8 @@ function createDevHub() {
             ? `https://cdn.discordapp.com/avatars/${userId}/${avatarHash}.png?size=64`
             : '';
 
-        const profile = { name: displayName, avatar: avatarUrl, role: 'discord' };
+        const resolvedRole = await resolveDiscordRole(userId, discordCfg);
+        const profile = { name: displayName, avatar: avatarUrl, role: resolvedRole };
         userProfiles.set(displayName, profile);
         saveUserProfiles();
         if (stateEntry && stateEntry.nonce) {
@@ -993,7 +1176,7 @@ async function main() {
   console.log(`[dev_stack]   Dev Hub:   ws://${HOST}:${PROXY_PORT}/hub/ws (login: http://${HOST}:${PROXY_PORT}/hub/login)`);
   console.log(
     discordCfg.enabled
-      ? `[dev_stack]   Discord:   REAL OAuth enabled (redirect: ${discordCfg.redirectUri})`
+      ? `[dev_stack]   Discord:   REAL OAuth enabled (redirect: ${discordCfg.redirectUri}; roles: ${discordCfg.rolesConfigured ? 'guild lookup active' : 'local dev fallback'})`
       : `[dev_stack]   Discord:   Dev presets mode (set ANTS_HUB_DISCORD_CLIENT_ID & ANTS_HUB_DISCORD_CLIENT_SECRET in electron-client/.env.local to test real Discord)`
   );
   console.log(`[dev_stack]   API Proxy: /lobbies, /live, /replays, /history, /maps -> ${HOST}:${REPLAY_PORT}`);

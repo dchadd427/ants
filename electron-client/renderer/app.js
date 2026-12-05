@@ -258,10 +258,34 @@
     updateProfileHeader();
   }
 
+  function isAdminRole(role) {
+    const r = String(role || '').toLowerCase();
+    return r === 'admin' || r === 'owner';
+  }
+
+  function isModRole(role) {
+    const r = String(role || '').toLowerCase();
+    return r === 'mod' || r === 'moderator' || isAdminRole(r);
+  }
+
+  function appendRoleBadge(parent, role) {
+    if (isAdminRole(role)) {
+      parent.appendChild(el('span', 'role-badge admin', 'ADMIN'));
+    } else if (isModRole(role)) {
+      parent.appendChild(el('span', 'role-badge mod', 'MOD'));
+    }
+  }
+
   function updateProfileHeader() {
     const signedIn = Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name);
     const name = getActivePlayerName();
-    $('profileName').textContent = name;
+    const role = signedIn ? (state.discordUser.role || 'none') : 'none';
+    const nameEl = $('profileName');
+    clearNode(nameEl);
+    nameEl.appendChild(document.createTextNode(name));
+    appendRoleBadge(nameEl, role);
+    const adminBtn = $('btnAdminPanel');
+    if (adminBtn) adminBtn.classList.toggle('hidden', !isAdminRole(role));
     const avatarEl = $('profileAvatar');
     clearNode(avatarEl);
     if (signedIn && state.discordUser.avatarUrl) {
@@ -310,6 +334,21 @@
     }
   }
 
+  function renderPinnedBanner() {
+    const banner = $('chatPinnedBanner');
+    if (!banner) return;
+    const pin = state.pinnedAnnouncement;
+    if (!pin || !pin.text || state.pinDismissedText === pin.text) {
+      banner.classList.add('hidden');
+      return;
+    }
+    const role = state.wsAuthenticated && state.discordUser ? state.discordUser.role : 'none';
+    $('chatPinnedMeta').textContent = pin.by ? `${pin.by} (Pinned)` : 'Pinned Announcement';
+    $('chatPinnedText').textContent = pin.text;
+    $('btnUnpinChat').classList.toggle('hidden', !isModRole(role));
+    banner.classList.remove('hidden');
+  }
+
   function updateChatDockVisibility() {
     const inLobby = state.activeView === 'lobby';
     if (!inLobby && state.activeChatTab === 'room') state.activeChatTab = 'global';
@@ -317,6 +356,8 @@
 
     $('chatFull').classList.toggle('hidden', !state.chatExpanded);
     $('chatCompact').classList.toggle('hidden', state.chatExpanded);
+    const handle = $('chatResizeHandle');
+    if (handle) handle.classList.toggle('hidden', !state.chatExpanded);
     $('chatTabRoom').classList.toggle('hidden', !inLobby);
     $('chatTabGlobal').classList.toggle('active', !isRoom);
     $('chatTabGlobal').setAttribute('aria-selected', !isRoom ? 'true' : 'false');
@@ -500,14 +541,40 @@
       const slot = el('div', 'empty-slot');
       slot.tabIndex = 0;
       slot.setAttribute('role', 'button');
-      slot.setAttribute('aria-label', `Host in Empty Room ${slotNumber}`);
+      slot.setAttribute('aria-label', `Host in Lobby ${slotNumber}`);
 
+      // Compact row (shown in List view)
+      const listRow = el('div', 'empty-slot-list-row');
       const left = el('div', 'empty-slot-left');
       left.appendChild(el('div', 'plus-circle', '+'));
-      left.appendChild(el('div', 'empty-title', `Empty Room #${slotNumber}`));
-      slot.appendChild(left);
+      left.appendChild(el('div', 'empty-title', `Lobby #${slotNumber}`));
+      listRow.appendChild(left);
+      listRow.appendChild(el('span', 'host-here-tag', '+ Host here'));
+      slot.appendChild(listRow);
 
-      slot.appendChild(el('span', 'host-here-tag', '+ Host here'));
+      // Big square card (shown in Tiles view)
+      const tileHead = el('div', 'empty-slot-tile-head');
+      const titleWrap = el('div', 'empty-slot-tile-title-wrap');
+      titleWrap.appendChild(el('span', 'slot-num-pill', `#${slotNumber}`));
+      titleWrap.appendChild(el('span', 'empty-title', `Lobby ${slotNumber}`));
+      tileHead.appendChild(titleWrap);
+      tileHead.appendChild(el('span', 'slot-dormant-pill', '\u2022 DORMANT'));
+      slot.appendChild(tileHead);
+
+      const tileCenter = el('div', 'empty-slot-tile-center');
+      tileCenter.appendChild(el('div', 'slot-colony-label', 'OPEN COLONY'));
+      tileCenter.appendChild(el('div', 'slot-colony-sub', '4 Ant Slots Available'));
+      const hoverCta = el('div', 'slot-hover-cta');
+      hoverCta.appendChild(el('span', '', 'HOST LOBBY'));
+      tileCenter.appendChild(hoverCta);
+      slot.appendChild(tileCenter);
+
+      const tileFoot = el('div', 'empty-slot-tile-foot');
+      const pips = el('div', 'seat-pips');
+      for (let s = 0; s < 4; s++) pips.appendChild(el('span', 'pip empty'));
+      tileFoot.appendChild(pips);
+      tileFoot.appendChild(el('span', 'slot-ants-count', '0/4 ANTS'));
+      slot.appendChild(tileFoot);
 
       const openHandler = () => modalsCtrl.openHostPrompt(slotNumber);
       slot.addEventListener('click', openHandler);
@@ -955,9 +1022,46 @@
           }
         }
         if (Array.isArray(msg.players)) { state.onlinePlayers = msg.players; renderSidebarPlayers(); }
+        if (msg.pin && typeof msg.pin.text === 'string') {
+          state.pinnedAnnouncement = msg.pin;
+          state.pinDismissedText = '';
+        } else if (msg.pin === null) {
+          state.pinnedAnnouncement = null;
+        }
+        renderPinnedBanner();
         updateProfileHeader();
         updateNavStats();
         if (state.activeView === 'lobby') renderLobbyView();
+      } else if (msg.t === 'you') {
+        if (msg.you && msg.you.name) {
+          state.wsAuthenticated = true;
+          const base = platform.normalizeServerUrl(state.settings.serverUrl);
+          const pic = msg.you.pic || msg.you.avatar || '';
+          const avatarUrl = pic
+            ? (/^https?:\/\//i.test(String(pic)) ? String(pic) : `${base}/hub/pic/${encodeURIComponent(String(pic))}.png`)
+            : (state.discordUser && state.discordUser.avatarUrl) || '';
+          state.discordUser = { name: msg.you.name, role: msg.you.role || 'none', avatarUrl };
+        } else {
+          state.wsAuthenticated = false;
+          state.discordUser = null;
+        }
+        renderPinnedBanner();
+        updateProfileHeader();
+        renderSidebarPlayers();
+      } else if (msg.t === 'cmds' && Array.isArray(msg.rows)) {
+        state.hubCommands = msg.rows;
+      } else if (msg.t === 'pin') {
+        state.pinnedAnnouncement = msg.text ? { text: msg.text, by: msg.by || 'Staff' } : null;
+        state.pinDismissedText = '';
+        renderPinnedBanner();
+      } else if (msg.t === 'del' && typeof msg.id === 'number') {
+        state.globalChatLines = state.globalChatLines.filter((l) => l.id !== msg.id);
+        renderGlobalChat();
+      } else if (msg.t === 'reply') {
+        const text = msg.text || (msg.c === 'help' ? 'Commands: /help, /pin TEXT, /unpin, /mute NAME MIN, /unmute NAME, /kick NAME, /ban NAME, /unban NAME, /mutes, /bans' : `/${msg.c || 'cmd'}: ${msg.r || 'done'}`);
+        appendGlobalChatLine('System', text, 'sys');
+      } else if (msg.t === 'ok') {
+        appendGlobalChatLine('System', msg.text || `Done (${msg.action || 'ok'}).`, 'sys');
       } else if (msg.t === 'line' && typeof msg.text === 'string') {
         appendGlobalChatLine(msg.name || 'Player', msg.text, msg.sys ? 'sys' : msg.mod ? 'gold' : '', typeof msg.at === 'number' ? msg.at * 1000 : Date.now());
       } else if (msg.t === 'online') {
@@ -1035,6 +1139,8 @@
   function renderSidebarPlayers() {
     const list = $('playerList');
     clearNode(list);
+    const admins = [];
+    const mods = [];
     const playing = [];
     const waiting = [];
     const looking = [];
@@ -1042,7 +1148,9 @@
     if (state.onlinePlayers.length > 0) {
       for (const p of state.onlinePlayers) {
         if (!p || typeof p.name !== 'string') continue;
-        const st = String(p.state || p.status || 'look').toLowerCase();
+        if (isAdminRole(p.role)) { admins.push(p); continue; }
+        if (isModRole(p.role)) { mods.push(p); continue; }
+        const st = String(p.state || p.status || p.at || 'look').toLowerCase();
         if (st.includes('play') || st.includes('game')) playing.push(p);
         else if (st.includes('wait') || st.includes('room') || st.includes('lobby')) waiting.push(p);
         else looking.push(p);
@@ -1098,8 +1206,9 @@
         row.appendChild(av);
 
         const info = el('div', 'p-info');
-        const nameEl = el('div', 'p-name', item.name || 'Player');
-        if (item.role === 'mod' || item.role === 'admin') nameEl.appendChild(el('span', 'tag', item.role.toUpperCase()));
+        const nameEl = el('div', 'p-name');
+        nameEl.appendChild(document.createTextNode(item.name || 'Player'));
+        appendRoleBadge(nameEl, item.role);
         info.appendChild(nameEl);
         info.appendChild(el('div', `p-status ${statusCls}`.trim(), item.detail || item.map || (dotCls === 'look' ? 'Looking for a game' : title)));
         row.appendChild(info);
@@ -1115,6 +1224,8 @@
       list.appendChild(group);
     };
 
+    renderGroup('Administrators', admins, 'play', 'play');
+    renderGroup('Moderators', mods, 'wait', 'wait');
     renderGroup('Playing', playing, 'play', 'play');
     renderGroup('Waiting', waiting, 'wait', 'wait');
     if (state.sidebarFilter !== 'active') renderGroup('Looking', looking, 'look', '');
@@ -1214,6 +1325,93 @@
     $('btnDiscordLogin').addEventListener('click', handleDiscordLogin);
     $('btnChatDiscordLogin').addEventListener('click', handleDiscordLogin);
     $('btnDiscordLogout').addEventListener('click', handleDiscordLogout);
+    const adminBtn = $('btnAdminPanel');
+    if (adminBtn) {
+      adminBtn.addEventListener('click', () => {
+        const base = platform.normalizeServerUrl(state.settings.serverUrl);
+        if (state.platformInfo && state.platformInfo.devMode) {
+          appendGlobalChatLine('System', 'Admin commands: /help, /pin TEXT, /unpin, /mute NAME MIN, /unmute NAME, /kick NAME, /ban NAME, /unban NAME, /mutes, /bans', 'sys');
+          state.chatExpanded = true;
+          updateChatDockVisibility();
+          $('globalChatInput').focus();
+          showToast('Admin commands listed in Global Chat.');
+        } else {
+          window.open(`${base}/admin`, '_blank', 'noopener,noreferrer');
+        }
+      });
+    }
+    const unpinBtn = $('btnUnpinChat');
+    if (unpinBtn) {
+      unpinBtn.addEventListener('click', () => {
+        if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+          try { state.ws.send(JSON.stringify({ t: 'say', text: '/unpin' })); } catch (_err) {}
+        }
+      });
+    }
+    const dismissPinBtn = $('btnDismissPin');
+    if (dismissPinBtn) {
+      dismissPinBtn.addEventListener('click', () => {
+        if (state.pinnedAnnouncement) state.pinDismissedText = state.pinnedAnnouncement.text;
+        renderPinnedBanner();
+      });
+    }
+
+    // Resizable sidebar & chat dock
+    (function wireResizeHandles() {
+      const sidebar = $('rightSidebar');
+      const sbHandle = $('sidebarResizeHandle');
+      const chatDock = $('chatFull');
+      const chHandle = $('chatResizeHandle');
+
+      try {
+        const savedSb = Number(localStorage.getItem('ants_sidebar_width'));
+        if (sidebar && savedSb >= 200 && savedSb <= 460) sidebar.style.width = `${savedSb}px`;
+        const savedCh = Number(localStorage.getItem('ants_chat_height'));
+        if (chatDock && savedCh >= 120 && savedCh <= 440) chatDock.style.height = `${savedCh}px`;
+      } catch (_err) {}
+
+      if (sbHandle && sidebar) {
+        sbHandle.addEventListener('mousedown', (ev) => {
+          ev.preventDefault();
+          sbHandle.classList.add('dragging');
+          const startX = ev.clientX;
+          const startW = sidebar.getBoundingClientRect().width;
+          const onMove = (e) => {
+            const nextW = Math.max(200, Math.min(460, Math.round(startW - (e.clientX - startX))));
+            sidebar.style.width = `${nextW}px`;
+          };
+          const onUp = () => {
+            sbHandle.classList.remove('dragging');
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+            try { localStorage.setItem('ants_sidebar_width', String(Math.round(sidebar.getBoundingClientRect().width))); } catch (_err) {}
+          };
+          window.addEventListener('mousemove', onMove);
+          window.addEventListener('mouseup', onUp);
+        });
+      }
+
+      if (chHandle && chatDock) {
+        chHandle.addEventListener('mousedown', (ev) => {
+          ev.preventDefault();
+          chHandle.classList.add('dragging');
+          const startY = ev.clientY;
+          const startH = chatDock.getBoundingClientRect().height;
+          const onMove = (e) => {
+            const nextH = Math.max(120, Math.min(440, Math.round(startH - (e.clientY - startY))));
+            chatDock.style.height = `${nextH}px`;
+          };
+          const onUp = () => {
+            chHandle.classList.remove('dragging');
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+            try { localStorage.setItem('ants_chat_height', String(Math.round(chatDock.getBoundingClientRect().height))); } catch (_err) {}
+          };
+          window.addEventListener('mousemove', onMove);
+          window.addEventListener('mouseup', onUp);
+        });
+      }
+    })();
     $('btnCheckUpdates').addEventListener('click', async () => {
       const res = await platform.checkForUpdates();
       if (res) applyUpdaterStatus(res);
@@ -1286,7 +1484,7 @@
     state.maps = Array.isArray(maps) ? maps : [];
 
     updateDevBadge();
-    applyLobbyViewMode(state.settings.lobbyViewMode || 'list', false);
+    applyLobbyViewMode(state.settings.lobbyViewMode || 'tiles', false);
     updateProfileHeader();
     renderGlobalChat();
     renderHubView();

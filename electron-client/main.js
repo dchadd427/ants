@@ -23,7 +23,7 @@ const IS_DEV_SERVER =
 const DEFAULT_SETTINGS = {
   playerName: 'Player',
   usernameConfigured: false,
-  lobbyViewMode: 'list',
+  lobbyViewMode: 'tiles',
   gameBinaryPath: '',
   displayMode: 'fullscreen',
   resolution: '1920x1080',
@@ -713,6 +713,7 @@ async function loginDiscordViaExternalBrowser(baseUrl) {
           name: 'ants_dev_user',
           value: encodeURIComponent(devUser),
           path: '/',
+          expirationDate: Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60,
         });
       } catch (_err) {}
       restoreMainWindow();

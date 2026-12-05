@@ -45,6 +45,10 @@
           <span><b id="navOnlineCount">0</b> online</span>
         </div>
 
+        <button id="btnAdminPanel" class="btn-sm btn-admin hidden" type="button" title="Admin &amp; Moderation">
+          Admin
+        </button>
+
         <button id="btnDiscordLogin" class="btn-sm btn-discord" type="button" title="Sign in with Discord for Global Chat">
           Sign in with Discord
         </button>
@@ -67,18 +71,18 @@
     <div class="workspace">
       <div class="center-col">
         <!-- ==================== VIEW 1: MAIN HUB LOBBIES ==================== -->
-        <main id="viewHub" class="main-stage view-list">
+        <main id="viewHub" class="main-stage view-tiles">
           <div class="hub-toolbar">
             <div class="filter-pills" id="hubFilterPills">
               <button class="pill active" type="button" data-filter="all">All</button>
               <button class="pill" type="button" data-filter="open">Open &amp; Waiting (<span id="countOpenPill">0</span>)</button>
-              <button class="pill" type="button" data-filter="empty">Empty Rooms (<span id="countEmptyPill">10</span>)</button>
+              <button class="pill" type="button" data-filter="empty">Empty Rooms (<span id="countEmptyPill">50</span>)</button>
               <button class="pill" type="button" data-filter="live">In-Progress (<span id="countLivePill">0</span>)</button>
             </div>
             <div class="hub-actions">
               <div class="view-toggle" id="hubViewToggle" role="group" aria-label="Lobby layout">
-                <button class="view-toggle-btn active" type="button" data-vmode="list" title="Compact List View">List</button>
-                <button class="view-toggle-btn" type="button" data-vmode="tiles" title="Compact Tile View">Tiles</button>
+                <button class="view-toggle-btn" type="button" data-vmode="list" title="Compact List View">List</button>
+                <button class="view-toggle-btn active" type="button" data-vmode="tiles" title="Big Square Tile View">Tiles</button>
               </div>
               <input id="joinCodeInput" class="code-input" type="text" maxlength="32" placeholder="Room code..." autocomplete="off" />
               <button id="btnQuickJoin" class="btn-sm btn-gold-outline" type="button">Quick Join</button>
@@ -227,6 +231,7 @@
         </main>
 
         <!-- ==================== BOTTOM 2-TAB CHAT DOCK ==================== -->
+        <div id="chatResizeHandle" class="resize-handle-h" title="Drag to resize chat"></div>
         <section id="chatFull" class="chat-dock">
           <div class="chat-head">
             <div class="chat-head-left">
@@ -246,6 +251,16 @@
             <div style="display:flex;align-items:center;gap:8px;">
               <span id="globalChatHint" style="font-size:10px;color:var(--text-muted);">Guest read-only</span>
               <button id="btnCollapseChat" class="btn-sm btn-ghost" type="button" style="height:22px;padding:0 8px;font-size:10px;">Collapse</button>
+            </div>
+          </div>
+          <div id="chatPinnedBanner" class="chat-pinned-banner hidden">
+            <div class="chat-pinned-body">
+              <span id="chatPinnedMeta" class="chat-pinned-meta">Pinned</span>
+              <span id="chatPinnedText" class="chat-pinned-text"></span>
+            </div>
+            <div class="chat-pinned-actions">
+              <button id="btnUnpinChat" class="btn-pin-act hidden" type="button">UNPIN</button>
+              <button id="btnDismissPin" class="btn-pin-act" type="button" aria-label="Dismiss">&times;</button>
             </div>
           </div>
           <div id="globalChatFeed" class="chat-feed"></div>
@@ -273,8 +288,10 @@
         </section>
       </div>
 
+      <div id="sidebarResizeHandle" class="resize-handle-v" title="Drag to resize sidebar"></div>
+
       <!-- ==================== RIGHT ONLINE PLAYERS SIDEBAR ==================== -->
-      <aside class="sidebar">
+      <aside id="rightSidebar" class="sidebar">
         <div class="sidebar-head">
           <div class="sidebar-title-row">
             <span class="sidebar-title">Online Players</span>
