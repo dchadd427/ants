@@ -277,7 +277,12 @@ function createDevHub() {
 
   wss.on('connection', (ws, req) => {
     const cookies = parseCookies(req.headers.cookie);
-    const user = sanitizeUsername(cookies[COOKIE_NAME] || '');
+    let queryUser = '';
+    try {
+      const parsed = new URL(req.url || '/hub/ws', `http://${HOST}:${PROXY_PORT}`);
+      queryUser = parsed.searchParams.get('user') || '';
+    } catch (_err) {}
+    const user = sanitizeUsername(cookies[COOKIE_NAME] || queryUser || '');
     const info = { id: nextClientId++, user, here: { at: 'home' } };
     clients.set(ws, info);
 

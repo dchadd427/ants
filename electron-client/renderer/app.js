@@ -151,9 +151,19 @@
     return svg;
   }
 
+  function getActivePlayerName() {
+    if (state.wsAuthenticated && state.discordUser && state.discordUser.name) {
+      return state.discordUser.name;
+    }
+    if (state.platformInfo && state.platformInfo.devMode && state.devUser) {
+      return state.devUser;
+    }
+    return state.settings.playerName || 'Player';
+  }
+
   function buildCommonDisplayLaunchOpts() {
     return {
-      name: state.settings.playerName || 'Player',
+      name: getActivePlayerName(),
       fullscreen: state.settings.displayMode !== 'windowed',
       windowed: state.settings.displayMode === 'windowed',
       windowSize: state.settings.resolution,
@@ -250,7 +260,7 @@
 
   function updateProfileHeader() {
     const signedIn = Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name);
-    const name = signedIn ? state.discordUser.name : (state.settings.playerName || 'Player');
+    const name = getActivePlayerName();
     $('profileName').textContent = name;
     const avatarEl = $('profileAvatar');
     clearNode(avatarEl);
@@ -604,7 +614,7 @@
   }
 
   function renderLobbyView() {
-    const playerName = state.settings.playerName || 'Player';
+    const playerName = getActivePlayerName();
     const vis = state.lobby.visibility;
     const slotSuffix = state.lobby.slotNumber ? ` (Room #${state.lobby.slotNumber})` : '';
     $('lobbyTitle').textContent = `${playerName}'s Game Lobby${slotSuffix}`;
@@ -647,7 +657,7 @@
   function renderSeatCards() {
     const grid = $('seatGrid');
     clearNode(grid);
-    const playerName = state.settings.playerName || 'Player';
+    const playerName = getActivePlayerName();
     const isSolo = state.lobby.visibility === 'solo';
     let humanCount = 0;
     let botCount = 0;
@@ -842,7 +852,11 @@
 
   // ==================== GLOBAL CHAT & ONLINE PLAYERS ====================
   function buildHubWsUrl() {
-    return platform.normalizeServerUrl(state.settings.serverUrl).replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://') + '/hub/ws';
+    const base = platform.normalizeServerUrl(state.settings.serverUrl).replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://') + '/hub/ws';
+    if (state.platformInfo && state.platformInfo.devMode && state.devUser) {
+      return `${base}?user=${encodeURIComponent(state.devUser)}`;
+    }
+    return base;
   }
 
   function appendGlobalChatLine(author, text, kind, tsMs, skipUnread) {
@@ -946,6 +960,7 @@
         if (Array.isArray(msg.players)) { state.onlinePlayers = msg.players; renderSidebarPlayers(); }
         updateProfileHeader();
         updateNavStats();
+        if (state.activeView === 'lobby') renderLobbyView();
       } else if (msg.t === 'line' && typeof msg.text === 'string') {
         appendGlobalChatLine(msg.name || 'Player', msg.text, msg.sys ? 'sys' : msg.mod ? 'gold' : '', typeof msg.at === 'number' ? msg.at * 1000 : Date.now());
       } else if (msg.t === 'online') {
@@ -976,7 +991,10 @@
   async function handleDiscordLogin() {
     const res = await platform.loginDiscord();
     if (res && res.ok) {
-      showToast('Signed in with Discord!');
+      if (res.devUser) state.devUser = res.devUser;
+      showToast(res.devUser ? `Signed in as ${res.devUser}!` : 'Signed in with Discord!');
+      updateProfileHeader();
+      if (state.activeView === 'lobby') renderLobbyView();
       connectGlobalChat();
       return true;
     }
@@ -986,10 +1004,12 @@
 
   async function handleDiscordLogout() {
     await platform.logoutDiscord();
+    state.devUser = '';
     state.wsAuthenticated = false;
     state.discordUser = null;
     updateProfileHeader();
-    showToast('Signed out of Discord.');
+    if (state.activeView === 'lobby') renderLobbyView();
+    showToast('Signed out.');
     connectGlobalChat();
   }
 
@@ -1164,7 +1184,7 @@
       const text = $('roomChatInput').value.trim();
       if (!text) return;
       $('roomChatInput').value = '';
-      appendRoomChatLine(state.settings.playerName || 'Player', text, 'gold');
+      appendRoomChatLine(getActivePlayerName(), text, 'gold');
     });
 
     $('btnCollapseChat').addEventListener('click', () => { state.chatExpanded = false; updateChatDockVisibility(); });
@@ -1245,6 +1265,7 @@
     ]);
 
     state.platformInfo = info || state.platformInfo;
+    state.devUser = (state.platformInfo && state.platformInfo.devUser) || '';
     state.settings = { ...platform.DEFAULT_SETTINGS, ...(loadedSettings || {}) };
     state.lobby.countdown = Number.isInteger(state.settings.startCardSeconds) ? state.settings.startCardSeconds : 10;
     state.maps = Array.isArray(maps) ? maps : [];

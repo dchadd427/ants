@@ -565,7 +565,7 @@ async function launchGame(options) {
   return { ok: true, pid: child.pid, binaryPath, args };
 }
 
-function getPlatformInfo() {
+async function getPlatformInfo() {
   const settings = loadSettings();
   const primaryDisplay = screen.getPrimaryDisplay();
   const displays = screen.getAllDisplays().map((d, index) => ({
@@ -578,6 +578,9 @@ function getPlatformInfo() {
     primary: d.id === primaryDisplay.id,
   }));
 
+  const serverUrl = getActiveServerUrl();
+  const devUser = IS_DEV_SERVER ? await getDevAuthUser(serverUrl) : '';
+
   return {
     os: process.platform,
     arch: process.arch,
@@ -585,8 +588,9 @@ function getPlatformInfo() {
     binaryPath: findGameBinary(settings.gameBinaryPath),
     dataRoot: REPO_ROOT,
     settingsIniPath: getGameSettingsIniPath(),
-    serverUrl: getActiveServerUrl(),
+    serverUrl,
     devMode: IS_DEV_SERVER,
+    devUser,
     appVersion: app.getVersion(),
     gameRunning: Boolean(activeGameChild),
   };
@@ -665,10 +669,27 @@ function setupAutoUpdater() {
   return updater;
 }
 
+async function getDevAuthUser(baseUrl) {
+  try {
+    const cookies = await session.defaultSession.cookies.get({ url: baseUrl });
+    const found = cookies.find((c) => c && c.name === 'ants_dev_user' && c.value);
+    if (!found) return '';
+    try {
+      return decodeURIComponent(found.value).trim();
+    } catch (_err) {
+      return String(found.value).trim();
+    }
+  } catch (_err) {
+    return '';
+  }
+}
+
 async function hasHubAuthCookie(baseUrl) {
   try {
     const cookies = await session.defaultSession.cookies.get({ url: baseUrl });
-    return cookies.some((c) => c && (c.name === '__Host-ants_hub' || c.name === 'ants_hub'));
+    return cookies.some(
+      (c) => c && (c.name === '__Host-ants_hub' || c.name === 'ants_hub' || c.name === 'ants_dev_user')
+    );
   } catch (_err) {
     return false;
   }
@@ -727,7 +748,8 @@ function loginDiscord() {
       const p = parsed.pathname || '/';
       if (p.startsWith('/hub/login') || p.startsWith('/hub/callback')) return;
       if (p === '/' || p.startsWith('/hub/') || (await hasHubAuthCookie(baseUrl))) {
-        finish({ ok: true });
+        const devUser = IS_DEV_SERVER ? await getDevAuthUser(baseUrl) : '';
+        finish({ ok: true, devUser });
       }
     };
 
@@ -743,7 +765,8 @@ function loginDiscord() {
       authWindow = null;
       if (!settled) {
         const authed = await hasHubAuthCookie(baseUrl);
-        finish(authed ? { ok: true } : { ok: false, canceled: true });
+        const devUser = authed && IS_DEV_SERVER ? await getDevAuthUser(baseUrl) : '';
+        finish(authed ? { ok: true, devUser } : { ok: false, canceled: true });
       }
     });
 
