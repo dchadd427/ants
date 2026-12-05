@@ -30,6 +30,13 @@
 namespace ants::app::ui_3d {
 
 inline constexpr const char* kAntsLogoAsset = "assets/ui_3d/ants_logo.png";
+inline constexpr const char* kBtnPrimaryIdleAsset = "assets/ui_3d/btn_primary_idle.png";
+inline constexpr const char* kBtnPrimaryHoverAsset = "assets/ui_3d/btn_primary_hover.png";
+inline constexpr const char* kBtnSecondaryIdleAsset = "assets/ui_3d/btn_secondary_idle.png";
+inline constexpr const char* kBtnSecondaryHoverAsset = "assets/ui_3d/btn_secondary_hover.png";
+inline constexpr const char* kBtnRejoinIdleAsset = "assets/ui_3d/btn_rejoin_idle.png";
+inline constexpr const char* kBtnIconsAsset = "assets/ui_3d/btn_icons.png";
+inline constexpr int32_t kBtnIconSlotSize = 64;
 
 /// High-level action emitted by StartMenu3D for Application to handle.
 enum class StartMenuAction : uint8_t {
@@ -49,6 +56,20 @@ enum class MainButtonId : uint8_t {
     Quit,
     Count
 };
+
+/// Maps a Start Menu button id to its 64x64 horizontal slot index in assets/ui_3d/btn_icons.png.
+inline constexpr int32_t main_button_icon_slot(MainButtonId id) noexcept {
+    switch (id) {
+        case MainButtonId::SinglePlayer: return 0;
+        case MainButtonId::HostOnline:   return 1;
+        case MainButtonId::JoinWithCode: return 2;
+        case MainButtonId::Options:      return 3;
+        case MainButtonId::Quit:         return 4;
+        case MainButtonId::Rejoin:       return 5;
+        case MainButtonId::Count:        break;
+    }
+    return -1;
+}
 
 struct MainButtonLayout {
     MainButtonId id{MainButtonId::SinglePlayer};
@@ -128,6 +149,15 @@ public:
         const size_t idx = static_cast<size_t>(id);
         return idx < hover_glow_.size() ? hover_glow_[idx] : 0.0f;
     }
+    /// Smooth ease-out horizontal hover nudge (+0..+5 px) for secondary Start Menu buttons.
+    int32_t hover_nudge_px(MainButtonId id) const noexcept {
+        if (id == MainButtonId::SinglePlayer || id == MainButtonId::Count) return 0;
+        return static_cast<int32_t>(std::lround(5.0f * ease_out_cubic(hover_glow(id))));
+    }
+    /// Tactile physical press sink (+2 px downward shift while pressed).
+    int32_t press_sink_px(MainButtonId id) const noexcept {
+        return (pressed_main_ == id && id != MainButtonId::Count) ? 2 : 0;
+    }
 
     /// Resolves `assets/ui_3d/<name>` with optional `data_root_`.
     std::string asset_path(const char* rel) const;
@@ -141,6 +171,8 @@ private:
                                 StartMenu& menu, uint8_t event_kind, uint8_t button);
     std::vector<MainButtonId> visible_main_ids(const StartMenu& menu) const;
     void ensure_valid_main_selection(const StartMenu& menu) noexcept;
+    void emit_button_burst(MainButtonId id, const std::vector<MainButtonLayout>& buttons, bool press_kick) noexcept;
+    void emit_button_burst_for_id(MainButtonId id, const StartMenu& menu, bool press_kick);
 
     std::string data_root_;
     std::string version_text_;
@@ -155,6 +187,8 @@ private:
     float pulse_sec_{0.0f};
     double main_since_ms_{0.0};
     double clock_ms_{0.0};
+    mutable int32_t last_canvas_w_{960};
+    mutable int32_t last_canvas_h_{540};
 };
 
 }  // namespace ants::app::ui_3d

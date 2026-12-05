@@ -176,6 +176,13 @@ public:
 
 }  // namespace
 
+void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& test_failures);
+void capture_start_menu_hover_gl(ants::app::Renderer& renderer,
+                                 ants::app::ui_3d::MenuBackdrop3D& backdrop,
+                                 const std::string& dump_dir,
+                                 int& assert_count,
+                                 int& test_failures);
+
 int main(int argc, char* argv[]) {
     bool require_gl = false;
     std::string dump_dir;
@@ -190,9 +197,7 @@ int main(int argc, char* argv[]) {
 
     std::cout << "=== test_ui_screens_3d ===\n";
 
-    // ------------------------------------------------------------------
     // 1. 3D-first CLI defaults vs --headless and explicit --view 2d
-    // ------------------------------------------------------------------
     TEST_CASE("Plain desktop CLI defaults to 3D mode + Start Menu while --headless and --view 2d stay 2D") {
         const auto plain = parse_cli({});
 #if !defined(__EMSCRIPTEN__)
@@ -217,9 +222,7 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(manual.gl_backend);
     } TEST_END();
 
-    // ------------------------------------------------------------------
     // 2. Reimagined 3D Logo Asset & Live 3D Fly-Over Backdrop Math
-    // ------------------------------------------------------------------
     TEST_CASE("Reimagined 3D ants_logo.png decodes cleanly, fake hero_backdrop.png is absent, and FlyoverCamera3D projects cleanly") {
         std::error_code ec;
         ASSERT_FALSE(std::filesystem::exists("assets/ui_3d/hero_backdrop.png", ec));
@@ -281,9 +284,7 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(backdrop.is_active());
     } TEST_END();
 
-    // ------------------------------------------------------------------
     // 3. Branded 3D Start Menu (actions, Rejoin, hover glow, NO "3D Remake")
-    // ------------------------------------------------------------------
     TEST_CASE("StartMenu3D draws clean ANTS logo, dark-glass button stack, optional Rejoin, and sub-panels") {
         ants::app::StartMenu base;
         base.set_wide_layout(true);
@@ -308,7 +309,7 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(rec.has_text("Quit"));
         ASSERT_FALSE(rec.has_text_substr("3D Remake"));
         ASSERT_FALSE(rec.has_text_substr("2D Classic"));
-        ASSERT_EQ(rec.pngs.size(), size_t{1});
+        ASSERT_GE(rec.pngs.size(), size_t{11});  // logo + 5 sculpted button plaques + 5 carved icons (+ hover crossfade)
         ASSERT_TRUE(rec.pngs[0].path.find("ants_logo.png") != std::string::npos);
         // Logo must preserve natural aspect ratio (1024x380 -> ~2.69:1) without stretching!
         ASSERT_NEAR(static_cast<double>(rec.pngs[0].dw) / static_cast<double>(std::max(1, rec.pngs[0].dh)),
@@ -354,9 +355,7 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(buttons[0].label.find("k7m 2xq") != std::string::npos);
     } TEST_END();
 
-    // ------------------------------------------------------------------
     // 4. 3-Column Dark-Glass Map Selection + Room Chat + NO 2D Classic toggle
-    // ------------------------------------------------------------------
     TEST_CASE("MapSelect3D supports Original/Community/Extended tabs, live search, Room Chat, bots, and ZERO 2D Classic toggle") {
         ants::assets::AssetArchive arc;
         ASSERT_TRUE(arc.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd"));
@@ -468,9 +467,7 @@ int main(int argc, char* argv[]) {
         std::filesystem::remove_all(tmp_ext, ec);
     } TEST_END();
 
-    // ------------------------------------------------------------------
     // 5. Smooth Transitions & ~1.1 s Opening Camera Fly-In + Interruption
-    // ------------------------------------------------------------------
     TEST_CASE("ScreenTransition, 1.1s OpeningFlyIn, click/scroll interruption, bypass mode, and ScorecardVignette") {
         ants::app::ui_3d::ScreenTransition tr;
         tr.trigger(1.0f);
@@ -537,9 +534,7 @@ int main(int argc, char* argv[]) {
         ASSERT_GT(vig.vignette_alpha(), uint8_t{160});
     } TEST_END();
 
-    // ------------------------------------------------------------------
     // 5b. Live LogoDirtParticles (pre-warm, determinism, bounds, alpha, StartMenu3D sync)
-    // ------------------------------------------------------------------
     TEST_CASE("LogoDirtParticles pre-warms deterministically, advances/respawns within logo bounds, and syncs StartMenu3D transitions") {
         ants::app::ui_3d::LogoDirtParticles a, b;
         a.reset(true);
@@ -616,9 +611,9 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(any_changed);
     } TEST_END();
 
-    // ------------------------------------------------------------------
+    run_start_menu_button_3d_tests(g_test_count, g_assert_count, g_test_failures);
+
     // 6. Zero-regression 2D headless path
-    // ------------------------------------------------------------------
     TEST_CASE("Headless 2D Application keeps Sdl2dBackend and classic StartMenu untouched") {
         ants::app::ApplicationConfig cfg;
         cfg.headless = true;
@@ -636,9 +631,7 @@ int main(int argc, char* argv[]) {
         app.shutdown();
     } TEST_END();
 
-    // ------------------------------------------------------------------
-    // 7. Live SDL2 OpenGL 3.3 Core integration, instant 3D startup & 3 captures
-    // ------------------------------------------------------------------
+    // 7. Live SDL2 OpenGL 3.3 Core integration, instant 3D startup & captures
     if (!require_gl && is_dummy_driver_env()) {
         std::cout << "  [SKIP] live OpenGL 3D UI screens & fly-in tests skipped under SDL_VIDEODRIVER=dummy\n";
         std::cout << "test_ui_screens_3d: " << g_test_count << " tests, " << g_assert_count
@@ -741,8 +734,9 @@ int main(int argc, char* argv[]) {
             renderer.end_frame();
             ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
         }
+        capture_start_menu_hover_gl(renderer, backdrop, dump_dir, g_assert_count, g_test_failures);
 
-        // Screenshot 2: Live 3-Column Map Selection + Room Chat over dimmed live 3D perspective fly-over world
+        // Screenshot 2: Map Selection + Room Chat over dimmed live 3D fly-over world
         {
             ants::app::ui_3d::MapSelect3D ms3d;
             ms3d.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps", "", "Community-Maps");
@@ -836,9 +830,7 @@ int main(int argc, char* argv[]) {
         SDL_Quit();
     } TEST_END();
 
-    // ------------------------------------------------------------------
     // 8. Live Application instant 3D startup (skips Loading) + Fly-In interrupt
-    // ------------------------------------------------------------------
     TEST_CASE("Live 3D Application skips Loading splash screen, enters StartMenu, transitions to Match, and interrupts fly-in") {
         const std::filesystem::path tmp_ini = std::filesystem::temp_directory_path() / "ants_ui_screens_3d_test.ini";
         std::error_code ec;

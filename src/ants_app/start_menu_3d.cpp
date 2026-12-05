@@ -9,190 +9,8 @@ namespace ants::app::ui_3d {
 
 namespace {
 
-using assets::ColorRGBA;
-
-// Cohesive dark-glass + warm gold + emerald palette matching Hud3D.
-constexpr ColorRGBA kGlassCard{14, 19, 24, 224};
-constexpr ColorRGBA kGlassDeep{9, 13, 18, 238};
-constexpr ColorRGBA kGlassBorder{160, 178, 198, 72};
-constexpr ColorRGBA kGlassTopGlint{255, 255, 255, 30};
-constexpr ColorRGBA kGlassShadow{4, 7, 10, 188};
-
-constexpr ColorRGBA kGold{240, 188, 86, 255};
-constexpr ColorRGBA kEmeraldBase{22, 138, 74, 244};
-constexpr ColorRGBA kEmeraldHover{32, 168, 92, 252};
-constexpr ColorRGBA kEmeraldPress{16, 108, 58, 252};
-constexpr ColorRGBA kEmeraldRim{112, 244, 168, 235};
-constexpr ColorRGBA kEmeraldGlow{42, 214, 118, 78};
-
-constexpr ColorRGBA kBtnIdle{14, 19, 24, 214};
-constexpr ColorRGBA kBtnHover{26, 36, 46, 236};
-constexpr ColorRGBA kBtnPress{10, 14, 19, 244};
-constexpr ColorRGBA kCrimsonRim{226, 86, 92, 215};
-
-constexpr ColorRGBA kTextPrimary{244, 247, 250, 255};
-constexpr ColorRGBA kTextSecondary{184, 196, 210, 235};
-constexpr ColorRGBA kTextMuted{132, 146, 162, 200};
-
-constexpr std::array<ColorRGBA, 4> kTeamAccent = {{
-    ColorRGBA{56, 208, 118, 255},
-    ColorRGBA{234, 78, 86, 255},
-    ColorRGBA{82, 152, 252, 255},
-    ColorRGBA{176, 184, 198, 255},
-}};
-
-ColorRGBA with_alpha(ColorRGBA c, uint8_t a) noexcept {
-    return ColorRGBA{c.r, c.g, c.b, a};
-}
-
-ColorRGBA lerp_color(ColorRGBA a, ColorRGBA b, float t) noexcept {
-    const float u = std::clamp(t, 0.0f, 1.0f);
-    auto ch = [u](uint8_t x, uint8_t y) -> uint8_t {
-        return static_cast<uint8_t>(std::clamp(static_cast<int32_t>(std::lround(x + (y - x) * u)), 0, 255));
-    };
-    return ColorRGBA{ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b), ch(a.a, b.a)};
-}
-
-void draw_glass_panel(IRenderer& renderer, const LayoutRect& r,
-                      ColorRGBA fill = kGlassCard, ColorRGBA border = kGlassBorder) {
-    if (r.w <= 2 || r.h <= 2) return;
-    renderer.fill_rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, kGlassShadow);
-    renderer.fill_rect(r.x + 2, r.bottom(), r.w - 4, 3, ColorRGBA{3, 5, 8, 130});
-    renderer.fill_rect(r.x, r.y, r.w, r.h, fill);
-    renderer.draw_rect(r.x, r.y, r.w, r.h, border);
-    if (r.w > 4) {
-        renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, kGlassTopGlint);
-    }
-}
-
-void draw_fallback_backdrop(IRenderer& renderer, int32_t cw, int32_t ch) {
-    // Graceful dark forest gradient fallback when no live 3D world was drawn (e.g. headless unit tests).
-    renderer.fill_rect(0, 0, cw, ch, ColorRGBA{12, 22, 18, 255});
-    renderer.fill_rect(0, 0, cw, ch / 2, ColorRGBA{18, 34, 24, 180});
-}
-
-void draw_left_scrim(IRenderer& renderer, int32_t cw, int32_t ch) {
-    // Smooth horizontal dark gradient scrim across the left 44% for effortless contrast behind logo + buttons.
-    const int32_t scrim_w = std::max(280, (cw * 46) / 100);
-    constexpr int32_t kBands = 72;
-    for (int32_t i = 0; i < kBands; ++i) {
-        const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(kBands);
-        const float inv = 1.0f - u;
-        const uint8_t alpha = static_cast<uint8_t>(std::lround(196.0f * inv * inv));
-        if (alpha == 0) continue;
-        const int32_t bx0 = (scrim_w * i) / kBands;
-        const int32_t bx1 = std::min(cw, (scrim_w * (i + 1)) / kBands);
-        if (bx1 > bx0) renderer.fill_rect(bx0, 0, bx1 - bx0, ch, ColorRGBA{6, 10, 14, alpha});
-    }
-    // Subtle bottom edge vignette strip.
-    const int32_t bot_h = std::max(36, ch / 10);
-    constexpr int32_t kBotBands = 24;
-    for (int32_t i = 0; i < kBotBands; ++i) {
-        const float u = static_cast<float>(i + 1) / static_cast<float>(kBotBands);
-        const uint8_t a = static_cast<uint8_t>(std::lround(96.0f * u * u));
-        const int32_t y0 = ch - bot_h + (bot_h * i) / kBotBands;
-        const int32_t y1 = ch - bot_h + (bot_h * (i + 1)) / kBotBands;
-        if (y1 > y0) renderer.fill_rect(0, y0, cw, y1 - y0, ColorRGBA{4, 7, 10, a});
-    }
-}
-
-void draw_team_dot(IRenderer& renderer, int32_t cx, int32_t cy, uint8_t team) {
-    const ColorRGBA rim = kTeamAccent[static_cast<size_t>(team & 3u)];
-    renderer.fill_rect(cx - 4, cy - 5, 8, 10, ColorRGBA{4, 7, 10, 220});
-    renderer.fill_rect(cx - 5, cy - 4, 10, 8, ColorRGBA{4, 7, 10, 220});
-    renderer.fill_rect(cx - 3, cy - 4, 6, 8, rim);
-    renderer.fill_rect(cx - 4, cy - 3, 8, 6, rim);
-    renderer.fill_rect(cx - 1, cy - 3, 2, 1, ColorRGBA{255, 255, 255, 165});
-}
-
-void draw_primary_button(IRenderer& renderer, const LayoutRect& r, const std::string& label,
-                         float glow, bool pressed, float pulse, FontSize font) {
-    if (r.w <= 2 || r.h <= 2) return;
-    // Outer emerald glow halo.
-    const float halo_f = std::clamp(0.45f + 0.55f * glow + 0.14f * pulse, 0.0f, 1.0f);
-    const uint8_t outer_a = static_cast<uint8_t>(std::lround(44.0f * halo_f));
-    const uint8_t inner_a = static_cast<uint8_t>(std::lround(92.0f * halo_f));
-    renderer.fill_rect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, with_alpha(kEmeraldGlow, outer_a));
-    renderer.fill_rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, with_alpha(kEmeraldRim, inner_a));
-
-    const ColorRGBA bg = pressed ? kEmeraldPress : lerp_color(kEmeraldBase, kEmeraldHover, glow);
-    renderer.fill_rect(r.x, r.y, r.w, r.h, bg);
-    // Subtle lighter emerald upper-half gradient sheen.
-    if (!pressed && r.h > 8) {
-        const uint8_t sheen_a = static_cast<uint8_t>(std::lround(26.0f + 22.0f * glow));
-        renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, r.h / 2 - 1, ColorRGBA{164, 255, 202, sheen_a});
-    }
-    renderer.draw_rect(r.x, r.y, r.w, r.h, pressed ? kEmeraldRim : lerp_color(ColorRGBA{78, 224, 144, 220}, kEmeraldRim, glow));
-    if (r.w > 4) {
-        renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, ColorRGBA{218, 255, 232, pressed ? uint8_t{45} : uint8_t{110}});
-    }
-
-    const int32_t max_w = std::max(8, r.w - 24);
-    const int32_t tw = std::min(max_w, renderer.get_text_width(label, font));
-    const int32_t th = font_cell_height(font);
-    const int32_t tx = r.x + (r.w - tw) / 2;
-    const int32_t ty = r.y + (r.h - th) / 2 + (pressed ? 1 : 0);
-    renderer.draw_text_squeezed(label, tx + 1, ty + 1, ColorRGBA{6, 36, 18, 200}, font, max_w);
-    renderer.draw_text_squeezed(label, tx, ty, ColorRGBA{255, 255, 255, 255}, font, max_w);
-}
-
-void draw_glass_menu_button(IRenderer& renderer, const LayoutRect& r, const std::string& label,
-                            float glow, bool pressed, bool accent_gold, bool destructive, FontSize font) {
-    if (r.w <= 2 || r.h <= 2) return;
-    const ColorRGBA accent = accent_gold ? kGold : (destructive ? kCrimsonRim : kGold);
-    if (glow > 0.02f && !pressed) {
-        const uint8_t halo_a = static_cast<uint8_t>(std::lround(46.0f * glow));
-        renderer.fill_rect(r.x - 2, r.y - 2, r.w + 4, r.h + 4, with_alpha(accent, halo_a));
-    }
-    const ColorRGBA bg = pressed ? kBtnPress : lerp_color(kBtnIdle, kBtnHover, glow);
-    const ColorRGBA border = pressed
-        ? accent
-        : lerp_color(accent_gold ? with_alpha(kGold, 155) : kGlassBorder, with_alpha(accent, 220), glow);
-    renderer.fill_rect(r.x, r.y, r.w, r.h, bg);
-    renderer.draw_rect(r.x, r.y, r.w, r.h, border);
-    // Left vertical accent bar that lights up smoothly on hover/selection.
-    if (glow > 0.05f || accent_gold) {
-        const uint8_t bar_a = accent_gold ? uint8_t{230} : static_cast<uint8_t>(std::lround(230.0f * glow));
-        renderer.fill_rect(r.x + 1, r.y + 1, 3, r.h - 2, with_alpha(accent, bar_a));
-    }
-    if (!pressed && r.w > 4) {
-        const uint8_t glint = static_cast<uint8_t>(std::lround(22.0f + 26.0f * glow));
-        renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, ColorRGBA{255, 255, 255, glint});
-    }
-
-    const ColorRGBA text_col = pressed ? accent
-                                       : (accent_gold ? kGold : lerp_color(kTextPrimary, ColorRGBA{255, 255, 255, 255}, glow));
-    const int32_t max_w = std::max(8, r.w - 28);
-    const int32_t th = font_cell_height(font);
-    const int32_t tx = r.x + 18;
-    const int32_t ty = r.y + (r.h - th) / 2 + (pressed ? 1 : 0);
-    renderer.draw_text_squeezed(label, tx, ty, text_col, font, max_w);
-}
-
 bool is_primary_sub_button(MenuId id) noexcept {
     return id == MenuId::Host || id == MenuId::Join || id == MenuId::Continue || id == MenuId::EnterRoom;
-}
-
-void draw_logo_dirt_particles(IRenderer& renderer, const LogoDirtParticles& particles,
-                              const LayoutRect& logo_rect, int32_t max_bottom_y) {
-    if (logo_rect.w <= 0 || logo_rect.h <= 0) return;
-    for (const LogoParticle& p : particles.particles()) {
-        LogoParticleQuad q{};
-        if (!particles.evaluate_quad(p, logo_rect, max_bottom_y, q)) continue;
-        if (q.kind == LogoParticleKind::DustMote && q.w >= 2 && q.a >= 40u) {
-            // Ultra-soft sunlit atmospheric halo behind 2x2 golden dust motes.
-            const uint8_t halo_a = static_cast<uint8_t>(std::max<int32_t>(10, static_cast<int32_t>(q.a) / 5));
-            renderer.fill_rect(q.x - 1, q.y - 1, q.w + 2, q.h + 2, ColorRGBA{q.r, q.g, q.b, halo_a});
-        }
-        renderer.fill_rect(q.x, q.y, q.w, q.h, ColorRGBA{q.r, q.g, q.b, q.a});
-        if (q.kind == LogoParticleKind::DirtCrumb && q.w >= 3 && q.h >= 3 && q.a >= 48u) {
-            const auto lift = [](uint8_t c, int32_t d) -> uint8_t {
-                return static_cast<uint8_t>(std::min<int32_t>(255, static_cast<int32_t>(c) + d));
-            };
-            const uint8_t glint_a = static_cast<uint8_t>((static_cast<int32_t>(q.a) * 65) / 100);
-            renderer.fill_rect(q.x, q.y, 1, 1, ColorRGBA{lift(q.r, 34), lift(q.g, 28), lift(q.b, 20), glint_a});
-        }
-    }
 }
 
 }  // namespace
@@ -500,7 +318,32 @@ bool StartMenu3D::forward_subpanel_mouse(int32_t x, int32_t y, int32_t canvas_w,
     return hit != MenuId::None;
 }
 
+void StartMenu3D::emit_button_burst(MainButtonId id, const std::vector<MainButtonLayout>& buttons,
+                                    bool press_kick) noexcept {
+    if (id == MainButtonId::Count) return;
+    for (const MainButtonLayout& b : buttons) {
+        if (b.id == id) {
+            const LayoutRect shifted{b.rect.x + hover_nudge_px(id), b.rect.y + press_sink_px(id),
+                                     b.rect.w, b.rect.h};
+            logo_particles_.emit_burst(shifted, press_kick ? 6u : 5u, press_kick);
+            return;
+        }
+    }
+}
+
+void StartMenu3D::emit_button_burst_for_id(MainButtonId id, const StartMenu& menu, bool press_kick) {
+    if (id == MainButtonId::Count || last_canvas_w_ <= 0 || last_canvas_h_ <= 0) return;
+    LayoutRect logo{}, notice{}, ver{};
+    std::vector<MainButtonLayout> buttons;
+    compute_main_layout(last_canvas_w_, last_canvas_h_, menu, logo, buttons, notice, ver);
+    emit_button_burst(id, buttons, press_kick);
+}
+
 void StartMenu3D::on_mouse_move(int32_t x, int32_t y, int32_t canvas_w, int32_t canvas_h, StartMenu& menu) {
+    if (canvas_w > 0 && canvas_h > 0) {
+        last_canvas_w_ = canvas_w;
+        last_canvas_h_ = canvas_h;
+    }
     if (menu.panel() != MenuPanel::Main) {
         forward_subpanel_mouse(x, y, canvas_w, canvas_h, menu, 0, 0);
         return;
@@ -509,6 +352,8 @@ void StartMenu3D::on_mouse_move(int32_t x, int32_t y, int32_t canvas_w, int32_t 
     std::vector<MainButtonLayout> buttons;
     compute_main_layout(canvas_w, canvas_h, menu, logo, buttons, notice, ver);
 
+    const MainButtonId prev_hovered = hovered_main_;
+    const MainButtonId prev_selected = selected_main_;
     hovered_main_ = MainButtonId::Count;
     for (const MainButtonLayout& b : buttons) {
         if (b.rect.contains(x, y)) {
@@ -517,9 +362,17 @@ void StartMenu3D::on_mouse_move(int32_t x, int32_t y, int32_t canvas_w, int32_t 
             break;
         }
     }
+    if (hovered_main_ != MainButtonId::Count &&
+        (hovered_main_ != prev_hovered || selected_main_ != prev_selected)) {
+        emit_button_burst(hovered_main_, buttons, false);
+    }
 }
 
 bool StartMenu3D::on_mouse_down(int32_t x, int32_t y, uint8_t button, int32_t canvas_w, int32_t canvas_h, StartMenu& menu) {
+    if (canvas_w > 0 && canvas_h > 0) {
+        last_canvas_w_ = canvas_w;
+        last_canvas_h_ = canvas_h;
+    }
     if (menu.panel() != MenuPanel::Main) {
         return forward_subpanel_mouse(x, y, canvas_w, canvas_h, menu, 1, button);
     }
@@ -535,6 +388,7 @@ bool StartMenu3D::on_mouse_down(int32_t x, int32_t y, uint8_t button, int32_t ca
             hovered_main_ = b.id;
             selected_main_ = b.id;
             pressed_main_ = b.id;
+            emit_button_burst(b.id, buttons, true);
             return true;
         }
     }
@@ -542,6 +396,10 @@ bool StartMenu3D::on_mouse_down(int32_t x, int32_t y, uint8_t button, int32_t ca
 }
 
 StartMenuAction StartMenu3D::on_mouse_up(int32_t x, int32_t y, uint8_t button, int32_t canvas_w, int32_t canvas_h, StartMenu& menu) {
+    if (canvas_w > 0 && canvas_h > 0) {
+        last_canvas_w_ = canvas_w;
+        last_canvas_h_ = canvas_h;
+    }
     if (menu.panel() != MenuPanel::Main) {
         forward_subpanel_mouse(x, y, canvas_w, canvas_h, menu, 2, button);
         return StartMenuAction::None;
@@ -581,13 +439,17 @@ StartMenuAction StartMenu3D::on_key(SDL_Keycode key, uint16_t modifiers, bool re
     };
 
     if (key == SDLK_UP || (key == SDLK_TAB && (modifiers & KMOD_SHIFT) != 0)) {
+        const MainButtonId prev = selected_main_;
         const size_t idx = find_index();
         selected_main_ = ids[(idx + ids.size() - 1) % ids.size()];
+        if (selected_main_ != prev) emit_button_burst_for_id(selected_main_, menu, false);
         return StartMenuAction::None;
     }
     if (key == SDLK_DOWN || key == SDLK_TAB) {
+        const MainButtonId prev = selected_main_;
         const size_t idx = find_index();
         selected_main_ = ids[(idx + 1) % ids.size()];
+        if (selected_main_ != prev) emit_button_burst_for_id(selected_main_, menu, false);
         return StartMenuAction::None;
     }
     if (repeat) return StartMenuAction::None;
@@ -595,6 +457,7 @@ StartMenuAction StartMenu3D::on_key(SDL_Keycode key, uint16_t modifiers, bool re
     const bool settled = (clock_ms_ - main_since_ms_) >= static_cast<double>(StartMenu::kSettleMs);
     if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) {
         if (!settled) return StartMenuAction::None;
+        emit_button_burst_for_id(selected_main_, menu, true);
         return activate_main_button(selected_main_, menu);
     }
     if (key == SDLK_ESCAPE) {
@@ -608,211 +471,6 @@ void StartMenu3D::on_text(const std::string& text, StartMenu& menu) {
     if (menu.panel() != MenuPanel::Main) {
         menu.on_text(text);
     }
-}
-
-void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h, const StartMenu& menu,
-                         bool has_live_backdrop) const {
-    if (canvas_w <= 0 || canvas_h <= 0) return;
-
-    // 1. Live 3D perspective fly-over world is already rendered behind us when has_live_backdrop is true.
-    if (!has_live_backdrop) {
-        draw_fallback_backdrop(renderer, canvas_w, canvas_h);
-    }
-
-    const int32_t slide_dx = transition_.slide_offset_px();
-    const int32_t panel_alpha = transition_.alpha_u8();
-
-    if (menu.panel() == MenuPanel::Main) {
-        draw_left_scrim(renderer, canvas_w, canvas_h);
-
-        LayoutRect logo{}, notice{}, ver_pill{};
-        std::vector<MainButtonLayout> buttons;
-        compute_main_layout(canvas_w, canvas_h, menu, logo, buttons, notice, ver_pill);
-
-        renderer.set_origin(slide_dx, 0);
-        renderer.set_alpha_scale(panel_alpha);
-
-        // 2. Reimagined 3D "ants!" emblem fitted at its exact natural aspect ratio (strictly zero subtitle / zero 1998 reuse).
-        const std::string logo_file = asset_path(kAntsLogoAsset);
-        int32_t draw_x = logo.x;
-        int32_t draw_y = logo.y;
-        int32_t draw_w = logo.w;
-        int32_t draw_h = logo.h;
-        int32_t iw = 0;
-        int32_t ih = 0;
-        if (renderer.query_png_size(logo_file, iw, ih) && iw > 0 && ih > 0) {
-            const double scale = std::min(static_cast<double>(logo.w) / static_cast<double>(iw),
-                                          static_cast<double>(logo.h) / static_cast<double>(ih));
-            draw_w = std::max(1, static_cast<int32_t>(std::lround(static_cast<double>(iw) * scale)));
-            draw_h = std::max(1, static_cast<int32_t>(std::lround(static_cast<double>(ih) * scale)));
-            draw_y = logo.y + (logo.h - draw_h) / 2;
-        }
-        if (!renderer.draw_png_file(logo_file, draw_x, draw_y, draw_w, draw_h)) {
-            // Clean typographic fallback if logo PNG is missing.
-            renderer.draw_text("ants!", logo.x + 12, logo.y + 18, kGold, FontSize::Px35);
-        }
-        if (panel_alpha > 0) {
-            const LayoutRect logo_draw{draw_x, draw_y, draw_w, draw_h};
-            const int32_t max_particle_y = buttons.empty()
-                ? (logo_draw.bottom() + 24)
-                : std::max(logo_draw.bottom() + 4, buttons.front().rect.y - 4);
-            draw_logo_dirt_particles(renderer, logo_particles_, logo_draw, max_particle_y);
-        }
-
-        // 3. Left-third dark-glass button stack.
-        const float pulse = 0.5f + 0.5f * std::sin(pulse_sec_ * 2.4f);
-        for (const MainButtonLayout& b : buttons) {
-            const float glow = hover_glow(b.id);
-            const bool is_pressed = (pressed_main_ == b.id);
-            if (b.primary) {
-                draw_primary_button(renderer, b.rect, b.label, glow, is_pressed, pulse, FontSize::Px18);
-            } else {
-                draw_glass_menu_button(renderer, b.rect, b.label, glow, is_pressed,
-                                       b.accent_gold, b.destructive, FontSize::Px14);
-            }
-        }
-
-        // Optional status / disconnect notice banner below buttons.
-        if (notice.w > 0 && notice.h > 0 && !menu.message().empty()) {
-            draw_glass_panel(renderer, notice, ColorRGBA{36, 16, 20, 224}, with_alpha(kCrimsonRim, 185));
-            const int32_t ty = notice.y + (notice.h - font_cell_height(FontSize::Px12)) / 2;
-            renderer.draw_text_squeezed(menu.message(), notice.x + 12, ty, ColorRGBA{255, 214, 214, 255},
-                                        FontSize::Px12, std::max(16, notice.w - 24));
-        }
-
-        // Subtle navigation hint bottom-left.
-        renderer.draw_text("Up / Down  ·  Enter  ·  Esc", logo.x + 6, canvas_h - 22, kTextMuted, FontSize::Px12);
-
-        renderer.set_origin(0, 0);
-        renderer.set_alpha_scale(255);
-
-        // Subtle dark-glass version pill bottom-right aligned cleanly behind CornerPlate's version text.
-        if (!version_text_.empty()) {
-            const int32_t vw = renderer.get_text_width(version_text_, FontSize::Px12);
-            const LayoutRect pill{canvas_w - vw - 14, canvas_h - 16, vw + 12, 16};
-            renderer.fill_rect(pill.x, pill.y, pill.w, pill.h, ColorRGBA{10, 15, 20, 186});
-            renderer.draw_rect(pill.x, pill.y, pill.w, pill.h, ColorRGBA{160, 178, 198, 60});
-        }
-        return;
-    }
-
-    // Sub-panels (Host Online, Join with Code, Single, Connecting, Room Code):
-    // Dim the backdrop cleanly and draw a crisp frosted dark-glass modal card.
-    renderer.fill_rect(0, 0, canvas_w, canvas_h, ColorRGBA{6, 10, 14, 156});
-
-    LayoutRect card{};
-    std::string title, hint, server;
-    std::vector<SubControlLayout> controls;
-    compute_subpanel_layout(canvas_w, canvas_h, menu, card, title, controls, hint, server);
-
-    renderer.set_origin(slide_dx, 0);
-    renderer.set_alpha_scale(panel_alpha);
-
-    draw_glass_panel(renderer, card, kGlassCard, with_alpha(kGold, 118));
-
-    // Gold header bar with subtle divider.
-    renderer.fill_rect(card.x + 1, card.y + 1, card.w - 2, 44, ColorRGBA{18, 25, 33, 215});
-    renderer.fill_rect(card.x + 16, card.y + 45, card.w - 32, 1, ColorRGBA{240, 188, 86, 86});
-    const int32_t title_y = card.y + (44 - font_cell_height(FontSize::Px20)) / 2;
-    renderer.draw_text_squeezed(title.empty() ? "ANTS" : title, card.x + 24, title_y, kGold, FontSize::Px20, card.w - 48);
-
-    const float pulse = 0.5f + 0.5f * std::sin(pulse_sec_ * 2.4f);
-    for (const SubControlLayout& c : controls) {
-        const LayoutRect& r = c.rect;
-        switch (c.kind) {
-            case MenuKind::Text: {
-                const ColorRGBA col = (c.tone == MenuTone::Bad) ? ColorRGBA{255, 138, 142, 255}
-                                    : (c.tone == MenuTone::Dim) ? kTextMuted
-                                                                : kTextSecondary;
-                const int32_t ty = r.y + (r.h - font_cell_height(FontSize::Px12)) / 2;
-                renderer.draw_text_squeezed(c.text, r.x + 2, ty, col, FontSize::Px12, std::max(16, r.w - 4));
-                break;
-            }
-            case MenuKind::Notice: {
-                const ColorRGBA bg = (c.tone == MenuTone::Bad) ? ColorRGBA{48, 18, 22, 228} : ColorRGBA{24, 34, 46, 224};
-                const ColorRGBA bd = (c.tone == MenuTone::Bad) ? with_alpha(kCrimsonRim, 195) : with_alpha(kGold, 140);
-                renderer.fill_rect(r.x, r.y, r.w, r.h, bg);
-                renderer.draw_rect(r.x, r.y, r.w, r.h, bd);
-                const int32_t ty = r.y + (r.h - font_cell_height(FontSize::Px12)) / 2;
-                renderer.draw_text_squeezed(c.text, r.x + 12, ty, kTextPrimary, FontSize::Px12, std::max(16, r.w - 24));
-                break;
-            }
-            case MenuKind::Code: {
-                renderer.fill_rect(r.x, r.y, r.w, r.h, kGlassDeep);
-                renderer.draw_rect(r.x, r.y, r.w, r.h, with_alpha(kGold, 200));
-                const int32_t cw_text = std::min(r.w - 24, renderer.get_text_width(c.text, FontSize::Px27));
-                const int32_t cx = r.x + (r.w - cw_text) / 2;
-                const int32_t cy = r.y + (r.h - font_cell_height(FontSize::Px27)) / 2;
-                renderer.draw_text_squeezed(c.text, cx, cy, kGold, FontSize::Px27, std::max(16, r.w - 24));
-                break;
-            }
-            case MenuKind::Field: {
-                const int32_t label_w = std::min(132, r.w / 3);
-                const LayoutRect well{r.x + label_w, r.y, r.w - label_w, r.h};
-                const int32_t ly = r.y + (r.h - font_cell_height(FontSize::Px14)) / 2;
-                const std::string lbl = (c.id == MenuId::Code) ? "Room Code" : "Player Name";
-                renderer.draw_text_squeezed(lbl, r.x + 2, ly, kTextSecondary, FontSize::Px14, label_w - 8);
-
-                renderer.fill_rect(well.x, well.y, well.w, well.h, kGlassDeep);
-                renderer.draw_rect(well.x, well.y, well.w, well.h, c.selected ? kEmeraldRim : kGlassBorder);
-                const int32_t ty = well.y + (well.h - font_cell_height(FontSize::Px14)) / 2;
-                if (c.all_selected && !c.text.empty()) {
-                    const int32_t sw = std::min(well.w - 16, renderer.get_text_width(c.text, FontSize::Px14));
-                    renderer.fill_rect(well.x + 8, well.y + 4, sw + 4, well.h - 8, ColorRGBA{36, 136, 86, 128});
-                }
-                const std::string shown = c.text + (c.caret ? "|" : "");
-                if (!shown.empty()) {
-                    renderer.draw_text_squeezed(shown, well.x + 10, ty, kTextPrimary, FontSize::Px14, std::max(12, well.w - 20));
-                } else {
-                    const std::string ph = (c.id == MenuId::Code) ? "Enter room code..." : "Enter name...";
-                    renderer.draw_text_squeezed(ph, well.x + 10, ty, kTextMuted, FontSize::Px14, std::max(12, well.w - 20));
-                }
-                break;
-            }
-            case MenuKind::Cycler: {
-                const ColorRGBA bg = c.pressed ? kBtnPress : (c.selected ? kBtnHover : kBtnIdle);
-                const ColorRGBA bd = c.selected ? with_alpha(kGold, 210) : kGlassBorder;
-                renderer.fill_rect(r.x, r.y, r.w, r.h, bg);
-                renderer.draw_rect(r.x, r.y, r.w, r.h, bd);
-                int32_t text_x = r.x + 12;
-                if (c.team < 4) {
-                    draw_team_dot(renderer, r.x + 14, r.y + r.h / 2, c.team);
-                    text_x = r.x + 28;
-                }
-                const int32_t ty = r.y + (r.h - font_cell_height(FontSize::Px14)) / 2;
-                renderer.draw_text_squeezed(c.text, text_x, ty, kTextSecondary, FontSize::Px14, std::max(40, r.w / 2 - 16));
-                const std::string val = "<  " + c.value + "  >";
-                const int32_t vw = std::min(r.w / 2, renderer.get_text_width(val, FontSize::Px14));
-                renderer.draw_text_squeezed(val, r.right() - vw - 12, ty, c.selected ? kGold : kEmeraldRim, FontSize::Px14, std::max(40, r.w / 2));
-                break;
-            }
-            case MenuKind::Button: {
-                if (c.primary) {
-                    draw_primary_button(renderer, r, c.text, c.selected ? 1.0f : 0.2f, c.pressed, pulse, FontSize::Px18);
-                } else {
-                    const bool is_copy_ok = (c.id == MenuId::Copy && menu.copied());
-                    draw_glass_menu_button(renderer, r, c.text, c.selected ? 1.0f : 0.0f, c.pressed,
-                                           is_copy_ok, c.id == MenuId::Back || c.id == MenuId::Cancel, FontSize::Px14);
-                }
-                break;
-            }
-            default:
-                break;
-        }
-    }
-
-    // Footer server + hint line inside card bottom.
-    const int32_t foot_y = card.bottom() - 22;
-    if (!server.empty()) {
-        renderer.draw_text_squeezed(server, card.x + 24, foot_y, kTextMuted, FontSize::Px12, card.w / 2 - 16);
-    }
-    if (!hint.empty()) {
-        const int32_t hw = std::min(card.w / 2, renderer.get_text_width(hint, FontSize::Px12));
-        renderer.draw_text_squeezed(hint, card.right() - hw - 24, foot_y, kTextMuted, FontSize::Px12, card.w / 2);
-    }
-
-    renderer.set_origin(0, 0);
-    renderer.set_alpha_scale(255);
 }
 
 }  // namespace ants::app::ui_3d

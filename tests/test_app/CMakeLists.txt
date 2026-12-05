@@ -1709,6 +1709,7 @@ set_tests_properties(test_hud_3d PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DI
 # 3D-first instant startup, branded ANTS Start Menu, 3-column Map Selection + Room Chat, animated transitions & 1.1s fly-in
 add_executable(test_ui_screens_3d
     test_ui_screens_3d.cpp
+    test_ui_screens_3d_buttons.cpp
 )
 
 target_include_directories(test_ui_screens_3d PRIVATE

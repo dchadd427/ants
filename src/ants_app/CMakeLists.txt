@@ -103,6 +103,7 @@ add_library(ants_app STATIC
     start_menu.cpp
     start_menu_view.cpp
     start_menu_3d.cpp
+    start_menu_3d_render.cpp
     menu_backdrop_3d.cpp
     touch_control.cpp
     touch_feedback.cpp

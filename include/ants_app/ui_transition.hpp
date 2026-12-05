@@ -339,6 +339,24 @@ struct LogoParticle {
     uint8_t peak_alpha{200};
 };
 
+/// Single transient screen-space dirt crumb kicked off a sculpted Start Menu button corner.
+struct BurstCrumb {
+    bool active{false};
+    float x{0.0f};
+    float y{0.0f};
+    float vx{0.0f};
+    float vy{0.0f};
+    float gravity{160.0f};
+    float age{0.0f};
+    float lifetime{0.55f};
+    int32_t size_w{2};
+    int32_t size_h{2};
+    uint8_t r{140};
+    uint8_t g{94};
+    uint8_t b{54};
+    uint8_t peak_alpha{215};
+};
+
 /// Evaluated screen-space particle quad ready for IRenderer::fill_rect.
 struct LogoParticleQuad {
     int32_t x{0};
@@ -359,6 +377,7 @@ public:
     static constexpr size_t kDirtCrumbCount = 21u;  // ~55%: falling soil specks & dirt clods
     static constexpr size_t kDustMoteCount = 17u;   // ~45%: floating sunlit amber-gold dust motes
     static constexpr size_t kParticleCount = kDirtCrumbCount + kDustMoteCount;
+    static constexpr size_t kMaxBurstParticles = 24u;
     static constexpr float kPrewarmSeconds = 3.5f;
 
     LogoDirtParticles() noexcept { reset(true); }
@@ -366,8 +385,12 @@ public:
     /// Resets the deterministic emitter and optionally pre-warms by ~3.5 s so particles are mid-flight on frame 1.
     void reset(bool prewarm = true, uint32_t seed = kDefaultSeed) noexcept {
         rng_state_ = (seed != 0u) ? seed : kDefaultSeed;
+        burst_rng_state_ = rng_state_ ^ 0x5B31C92Du;
+        if (burst_rng_state_ == 0u) burst_rng_state_ = 0x5B31C92Du;
         elapsed_sec_ = 0.0f;
         respawn_count_ = 0u;
+        burst_emit_count_ = 0u;
+        for (BurstCrumb& c : bursts_) c.active = false;
         for (size_t i = 0; i < kParticleCount; ++i) {
             spawn_particle(i, prewarm);
         }
@@ -377,6 +400,76 @@ public:
             for (int32_t s = 0; s < kSteps; ++s) {
                 update(kStepDt);
             }
+        }
+    }
+
+    /// Kicks a subtle burst of earthy dirt crumbs off a button's rough left & bottom corners.
+    void emit_burst(const LayoutRect& anchor, size_t count = 5u, bool stronger = false) noexcept {
+        if (anchor.w <= 0 || anchor.h <= 0 || count == 0u) return;
+        const size_t n = std::min(count, kMaxBurstParticles);
+        const float vel_scale = stronger ? 1.25f : 1.0f;
+        const float left_span = static_cast<float>(std::min<int32_t>(22, std::max<int32_t>(4, anchor.w / 4)));
+        const float right_lo = static_cast<float>(anchor.x) + left_span * 0.8f;
+        const float right_hi = static_cast<float>(std::max<int32_t>(anchor.x + 4, anchor.right() - 4));
+        for (size_t k = 0; k < n; ++k) {
+            // Prefer an inactive slot; otherwise recycle the oldest active crumb.
+            size_t slot = 0u;
+            bool found_free = false;
+            float oldest_ratio = -1.0f;
+            for (size_t i = 0; i < kMaxBurstParticles; ++i) {
+                if (!bursts_[i].active) {
+                    slot = i;
+                    found_free = true;
+                    break;
+                }
+                const float ratio = (bursts_[i].lifetime > 0.0f) ? (bursts_[i].age / bursts_[i].lifetime) : 1.0f;
+                if (ratio > oldest_ratio) {
+                    oldest_ratio = ratio;
+                    slot = i;
+                }
+            }
+            (void)found_free;
+            BurstCrumb& c = bursts_[slot];
+            c.active = true;
+            c.age = 0.0f;
+            c.lifetime = burst_rand_range(0.42f, 0.72f);
+            c.gravity = burst_rand_range(135.0f, 195.0f);
+            if ((k & 1u) == 0u) {
+                // Kick off rough left & bottom-left corner.
+                c.x = static_cast<float>(anchor.x) + burst_rand_range(-1.5f, left_span);
+                c.y = static_cast<float>(anchor.y) + burst_rand_range(static_cast<float>(anchor.h) * 0.42f,
+                                                                      static_cast<float>(anchor.h) + 1.0f);
+                c.vx = burst_rand_range(-36.0f, -6.0f) * vel_scale;
+                c.vy = burst_rand_range(-32.0f, -4.0f) * vel_scale;
+            } else {
+                // Kick off rough bottom edge & bottom-right corner.
+                c.x = burst_rand_range(right_lo, std::max(right_lo, right_hi));
+                c.y = static_cast<float>(anchor.bottom()) + burst_rand_range(-4.0f, 1.0f);
+                c.vx = burst_rand_range(-18.0f, 28.0f) * vel_scale;
+                c.vy = burst_rand_range(-12.0f, 16.0f) * vel_scale;
+            }
+            const uint32_t sz_pick = next_burst_u32() % 20u;
+            if (sz_pick < 9u) {
+                c.size_w = 2; c.size_h = 2;
+            } else if (sz_pick < 13u) {
+                c.size_w = 3; c.size_h = 2;
+            } else if (sz_pick < 16u) {
+                c.size_w = 2; c.size_h = 3;
+            } else {
+                c.size_w = 3; c.size_h = 3;
+            }
+            const uint32_t col_pick = next_burst_u32() % 20u;
+            if (col_pick < 7u) {
+                c.r = 140u; c.g = 94u; c.b = 54u;
+            } else if (col_pick < 14u) {
+                c.r = 184u; c.g = 142u; c.b = 90u;
+            } else if (col_pick < 17u) {
+                c.r = 74u; c.g = 49u; c.b = 29u;
+            } else {
+                c.r = 110u; c.g = 72u; c.b = 41u;
+            }
+            c.peak_alpha = static_cast<uint8_t>(185u + (next_burst_u32() % 50u));
+            ++burst_emit_count_;
         }
     }
 
@@ -401,10 +494,30 @@ public:
                 ++respawn_count_;
             }
         }
+        for (BurstCrumb& c : bursts_) {
+            if (!c.active) continue;
+            c.age += dt;
+            if (c.age >= c.lifetime) {
+                c.active = false;
+                continue;
+            }
+            c.x += c.vx * dt;
+            c.vy += c.gravity * dt;
+            c.y += c.vy * dt;
+        }
     }
 
     size_t count() const noexcept { return kParticleCount; }
     const std::array<LogoParticle, kParticleCount>& particles() const noexcept { return particles_; }
+    const std::array<BurstCrumb, kMaxBurstParticles>& burst_crumbs() const noexcept { return bursts_; }
+    size_t active_burst_count() const noexcept {
+        size_t n = 0u;
+        for (const BurstCrumb& c : bursts_) {
+            if (c.active) ++n;
+        }
+        return n;
+    }
+    uint64_t burst_emit_count() const noexcept { return burst_emit_count_; }
     uint64_t respawn_count() const noexcept { return respawn_count_; }
     float elapsed_seconds() const noexcept { return elapsed_sec_; }
 
@@ -472,6 +585,31 @@ public:
         return true;
     }
 
+    /// Computes instantaneous lifecycle alpha for a transient button-kick dirt crumb (smooth quadratic dissolve).
+    uint8_t compute_burst_alpha(const BurstCrumb& c) const noexcept {
+        if (!c.active || c.lifetime <= 0.0f || c.age < 0.0f || c.age >= c.lifetime) return 0u;
+        const float t = std::clamp(c.age / c.lifetime, 0.0f, 1.0f);
+        float env = 1.0f;
+        if (t < 0.08f) {
+            env = 0.65f + 0.35f * (t / 0.08f);
+        } else if (t > 0.32f) {
+            const float rem = (1.0f - t) / 0.68f;
+            env = rem * rem;
+        }
+        const int32_t raw = static_cast<int32_t>(std::lround(static_cast<float>(c.peak_alpha) * env));
+        return static_cast<uint8_t>(std::clamp(raw, 0, 255));
+    }
+
+    /// Evaluates screen-space quad for a transient button-kick dirt crumb.
+    bool evaluate_burst_quad(const BurstCrumb& c, LogoParticleQuad& out) const noexcept {
+        const uint8_t alpha = compute_burst_alpha(c);
+        if (alpha == 0u) return false;
+        const int32_t px = static_cast<int32_t>(std::lround(c.x));
+        const int32_t py = static_cast<int32_t>(std::lround(c.y));
+        out = LogoParticleQuad{px, py, c.size_w, c.size_h, c.r, c.g, c.b, alpha, LogoParticleKind::DirtCrumb};
+        return true;
+    }
+
 private:
     uint32_t next_u32() noexcept {
         uint32_t x = rng_state_;
@@ -482,12 +620,26 @@ private:
         return x;
     }
 
+    uint32_t next_burst_u32() noexcept {
+        uint32_t x = burst_rng_state_;
+        x ^= x << 13u;
+        x ^= x >> 17u;
+        x ^= x << 5u;
+        burst_rng_state_ = x;
+        return x;
+    }
+
     float rand_unit() noexcept {
         return static_cast<float>(next_u32() >> 8u) * (1.0f / 16777216.0f);
     }
 
     float rand_range(float lo, float hi) noexcept {
         return lo + (hi - lo) * rand_unit();
+    }
+
+    float burst_rand_range(float lo, float hi) noexcept {
+        const float u = static_cast<float>(next_burst_u32() >> 8u) * (1.0f / 16777216.0f);
+        return lo + (hi - lo) * u;
     }
 
     void spawn_particle(size_t idx, bool stagger_age) noexcept {
@@ -580,9 +732,12 @@ private:
     }
 
     std::array<LogoParticle, kParticleCount> particles_{};
+    std::array<BurstCrumb, kMaxBurstParticles> bursts_{};
     uint32_t rng_state_{kDefaultSeed};
+    uint32_t burst_rng_state_{kDefaultSeed ^ 0x5B31C92Du};
     float elapsed_sec_{0.0f};
     uint64_t respawn_count_{0u};
+    uint64_t burst_emit_count_{0u};
 };
 
 }  // namespace ants::app::ui_3d

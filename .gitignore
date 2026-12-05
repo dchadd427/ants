@@ -44,6 +44,12 @@ cmake-build-*/
 !assets/hud_art/**
 !assets/ui_3d/
 !assets/ui_3d/ants_logo.png
+!assets/ui_3d/btn_primary_idle.png
+!assets/ui_3d/btn_primary_hover.png
+!assets/ui_3d/btn_secondary_idle.png
+!assets/ui_3d/btn_secondary_hover.png
+!assets/ui_3d/btn_rejoin_idle.png
+!assets/ui_3d/btn_icons.png
 !tests/data/hud_art/
 !tests/data/hud_art/**
 !tools/hud_art/hands/
