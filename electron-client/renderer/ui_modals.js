@@ -318,11 +318,6 @@
         closeHostPrompt();
         ctx.openUnifiedLobby({ visibility: 'invite', slotNumber: slot });
       });
-      $('btnHostSolo').addEventListener('click', () => {
-        const slot = hostPromptSlot;
-        closeHostPrompt();
-        ctx.openUnifiedLobby({ visibility: 'solo', slotNumber: slot });
-      });
 
       window.addEventListener('keydown', (ev) => {
         if (ev.key === 'Escape') {

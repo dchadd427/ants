@@ -50,7 +50,7 @@
       error: '',
     },
     lobby: {
-      visibility: 'solo',
+      visibility: 'public',
       roomCode: '',
       slotNumber: null,
       teams: 'ffa',
@@ -424,7 +424,7 @@
       box.style.gridColumn = '1 / -1';
       box.appendChild(el('span', '', state.hub.online
         ? 'No open rooms waiting right now. Host one in an empty room below!'
-        : 'Server offline — host a Solo match with bots below.'));
+        : 'Server offline — host a Private game with bots below.'));
       const btn = el('button', 'btn-sm btn-emerald', '+ Host Game');
       btn.type = 'button';
       btn.addEventListener('click', () => modalsCtrl.openHostPrompt(null));
@@ -581,7 +581,7 @@
   // ==================== UNIFIED GAME LOBBY ====================
   function openUnifiedLobby(opts) {
     const options = opts || {};
-    state.lobby.visibility = options.visibility || state.lobby.visibility || 'solo';
+    state.lobby.visibility = options.visibility === 'invite' ? 'invite' : (options.visibility === 'public' ? 'public' : (state.lobby.visibility === 'invite' ? 'invite' : 'public'));
     state.lobby.slotNumber = options.slotNumber || null;
     if (!state.lobby.roomCode) state.lobby.roomCode = generateRoomCode();
     if (state.lobby.chatLines.length === 0) {
@@ -620,13 +620,7 @@
     $('lobbyTitle').textContent = `${playerName}'s Game Lobby${slotSuffix}`;
 
     const visBadge = $('lobbyVisBadge');
-    if (vis === 'solo') {
-      visBadge.className = 'badge open';
-      visBadge.textContent = 'Solo';
-      $('lobbySubtitle').textContent = 'Play offline immediately against bots or explore solo.';
-      $('roomCodePill').classList.add('hidden');
-      $('roomChatSub').textContent = 'Offline match log in Solo mode';
-    } else if (vis === 'public') {
+    if (vis === 'public') {
       visBadge.className = 'badge open';
       visBadge.textContent = 'Public Game';
       $('lobbySubtitle').textContent = 'Listed in Open & Waiting Rooms so players can join, or fill seats with bots.';
@@ -636,7 +630,7 @@
     } else {
       visBadge.className = 'badge locked';
       visBadge.textContent = 'Private Game';
-      $('lobbySubtitle').textContent = 'Share the room code or invite link so friends can join.';
+      $('lobbySubtitle').textContent = 'Share the room code or invite link so friends can join, or fill seats with bots.';
       $('roomCodePill').classList.remove('hidden');
       $('roomCodeText').textContent = `CODE: ${state.lobby.roomCode}`;
       $('roomChatSub').textContent = `Room ${state.lobby.roomCode} \u00b7 Private`;
@@ -658,7 +652,6 @@
     const grid = $('seatGrid');
     clearNode(grid);
     const playerName = getActivePlayerName();
-    const isSolo = state.lobby.visibility === 'solo';
     let humanCount = 0;
     let botCount = 0;
 
@@ -673,7 +666,6 @@
 
     SEAT_META.forEach((meta, idx) => {
       const seat = state.lobby.seats[idx];
-      if (isSolo && seat.role === 'open') seat.role = 'empty';
       if (seat.role === 'you') humanCount++;
       else if (seat.role.startsWith('bot-')) botCount++;
 
@@ -692,7 +684,7 @@
       sel.setAttribute('aria-label', `${meta.name} occupant`);
       const options = [
         { value: 'you', label: `${playerName} (You)` },
-        { value: 'open', label: 'Open Seat (Online Player)', hidden: isSolo },
+        { value: 'open', label: 'Open Seat (Online Player)' },
         { value: 'bot-easy', label: 'Bot (Easy)' },
         { value: 'bot-medium', label: 'Bot (Medium)' },
         { value: 'bot-hard', label: 'Bot (Hard)' },
@@ -797,7 +789,9 @@
     });
 
     const opts = { ...buildCommonDisplayLaunchOpts() };
-    if (state.lobby.visibility === 'solo') {
+    const hasOpenSeats = state.lobby.seats.some((s) => s.role === 'open');
+    const serverOffline = !state.hub.online && !state.wsConnected;
+    if (serverOffline && !hasOpenSeats) {
       opts.map = mapArg;
       opts.player = playerSeat;
       opts.startCardSeconds = Number(state.lobby.countdown);
@@ -1123,7 +1117,7 @@
     if (state.sidebarFilter !== 'active') renderGroup('Looking', looking, 'look', '');
 
     if (!list.firstChild) {
-      const empty = el('div', 'p-status', state.hub.online || state.wsConnected ? 'No players listed right now.' : 'Offline — Solo matches available.');
+      const empty = el('div', 'p-status', state.hub.online || state.wsConnected ? 'No players listed right now.' : 'Offline — Bot matches available.');
       empty.style.padding = '12px 4px';
       list.appendChild(empty);
     }
@@ -1163,8 +1157,8 @@
 
     $('lobbyVisToggle').querySelectorAll('.vis-opt').forEach((btn) => {
       btn.addEventListener('click', () => {
-        state.lobby.visibility = btn.dataset.vis || 'solo';
-        if (state.lobby.visibility !== 'solo' && !state.lobby.roomCode) state.lobby.roomCode = generateRoomCode();
+        state.lobby.visibility = btn.dataset.vis === 'invite' ? 'invite' : 'public';
+        if (!state.lobby.roomCode) state.lobby.roomCode = generateRoomCode();
         renderLobbyView();
       });
     });

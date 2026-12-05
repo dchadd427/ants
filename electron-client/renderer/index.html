@@ -124,7 +124,7 @@
               <div>
                 <div class="room-name-row">
                   <span id="lobbyTitle">Player's Game Lobby</span>
-                  <span id="lobbyVisBadge" class="badge open">Solo</span>
+                  <span id="lobbyVisBadge" class="badge open">Public Game</span>
                   <span id="lobbyModeBadge" class="badge mode">Highest Score</span>
                 </div>
                 <div id="lobbySubtitle" class="room-sub">Configure seats, teams, and map &mdash; then click START GAME.</div>
@@ -137,8 +137,7 @@
 
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
               <div class="vis-toggle" id="lobbyVisToggle" role="group" aria-label="Lobby visibility">
-                <button class="vis-opt active" type="button" data-vis="solo">Solo (Bots)</button>
-                <button class="vis-opt" type="button" data-vis="public">Public Game</button>
+                <button class="vis-opt active" type="button" data-vis="public">Public Game</button>
                 <button class="vis-opt" type="button" data-vis="invite">Private Game</button>
               </div>
               <button id="btnLeaveLobby" class="btn-sm btn-danger-ghost" type="button">Leave Lobby</button>
@@ -242,7 +241,7 @@
                 </button>
               </div>
               <span id="globalChatStatus" class="chat-sub">Connecting...</span>
-              <span id="roomChatSub" class="chat-sub hidden">Offline log in Solo mode</span>
+              <span id="roomChatSub" class="chat-sub hidden">Room chat</span>
             </div>
             <div style="display:flex;align-items:center;gap:8px;">
               <span id="globalChatHint" style="font-size:10px;color:var(--text-muted);">Guest read-only</span>
@@ -577,10 +576,6 @@
             <button id="btnHostPrivate" class="host-choice-card" type="button">
               <div class="host-choice-title">Private Game</div>
               <div class="host-choice-sub">Invite-only room with a shareable room code.</div>
-            </button>
-            <button id="btnHostSolo" class="host-choice-card" type="button">
-              <div class="host-choice-title">Solo / Bots (Offline)</div>
-              <div class="host-choice-sub">Launch immediately offline against AI bots.</div>
             </button>
           </div>
         </div>
