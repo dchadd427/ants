@@ -147,21 +147,32 @@ bool is_local_address(const std::string& numeric_in) {
 }
 
 // ------------------------------------------------------------------------------------------------
-// The wss URL
+// The wss (and loopback-only ws) URL
+
+bool is_loopback_host(const std::string& host) noexcept {
+    return host == "127.0.0.1" || host == "localhost" || host == "::1";
+}
 
 bool parse_wss_url(const std::string& text, WssUrl& out, std::string& why) {
     if (text.size() > kMaxUrlChars) {
         why = "The address is too long.";
         return false;
     }
-    const std::string head = lower(text.substr(0, 6));
-    if (head != "wss://") {
-        why = lower(text.substr(0, 5)) == "ws://" ? "ws:// is not encrypted: write wss:// (the game sends no chat line or seat key over an unencrypted WebSocket)."
-                                                  : "The address must start with wss://.";
+    bool use_tls = true;
+    size_t i = 0;
+    if (lower(text.substr(0, 6)) == "wss://") {
+        use_tls = true;
+        i = 6;
+    } else if (lower(text.substr(0, 5)) == "ws://") {
+        use_tls = false;
+        i = 5;
+    } else {
+        why = "The address must start with wss://.";
         return false;
     }
-    size_t i = 6;
     WssUrl url;
+    url.tls = use_tls;
+    url.port = use_tls ? kWssDefaultPort : kWsDefaultPort;
     if (i < text.size() && text[i] == '[') {                                    // an IPv6 address in brackets
         const size_t close = text.find(']', i);
         if (close == std::string::npos || close == i + 1) {
@@ -189,6 +200,10 @@ bool parse_wss_url(const std::string& text, WssUrl& out, std::string& why) {
             why = "The host name is too long.";
             return false;
         }
+    }
+    if (!url.tls && !is_loopback_host(url.host)) {
+        why = "ws:// is not encrypted: write wss:// (the game sends no chat line or seat key over an unencrypted WebSocket).";
+        return false;
     }
     if (i < text.size() && text[i] == ':') {                                    // an optional port: 1 - 5 digits, 1 - 65535
         ++i;
@@ -222,7 +237,9 @@ bool parse_wss_url(const std::string& text, WssUrl& out, std::string& why) {
 
 std::string wss_url_text(const WssUrl& url) {
     const bool v6 = url.host.find(':') != std::string::npos;
-    return "wss://" + (v6 ? "[" + url.host + "]" : url.host) + (url.port != kWssDefaultPort ? ":" + std::to_string(url.port) : std::string()) + url.target;
+    const uint16_t default_port = url.tls ? kWssDefaultPort : kWsDefaultPort;
+    return std::string(url.tls ? "wss://" : "ws://") + (v6 ? "[" + url.host + "]" : url.host) +
+           (url.port != default_port ? ":" + std::to_string(url.port) : std::string()) + url.target;
 }
 
 }  // namespace ants::net

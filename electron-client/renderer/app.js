@@ -3,8 +3,7 @@
 
   const platform = window.AntsPlatform;
   const POLL_INTERVAL_MS = 5000;
-  const POOL_PAGE_SIZE = 12;
-  const POOL_BATCH_SIZE = 50;
+  const POOL_BATCH_SIZE = 10;
   const MAX_CHAT_LINES = 100;
 
   const SEAT_META = [
@@ -26,7 +25,7 @@
   const state = {
     activeView: 'hub',
     hubFilter: 'all',
-    poolPage: 0,
+    lobbyViewMode: 'list',
     sidebarFilter: 'all',
     chatExpanded: true,
     activeChatTab: 'global',
@@ -35,18 +34,15 @@
     chatScrollTop: { global: null, room: null },
     discordUser: null,
     updaterStatus: { status: 'idle', version: '' },
-    settingsOpen: false,
-    settingsTab: 'display',
     gameRunning: false,
-    platformInfo: { os: 'web', displays: [], binaryPath: '', replaysDir: '' },
+    platformInfo: { os: 'web', displays: [], binaryPath: '', serverUrl: platform.DEFAULT_SETTINGS.serverUrl, devMode: false },
     settings: { ...platform.DEFAULT_SETTINGS },
-    settingsDraft: { ...platform.DEFAULT_SETTINGS },
     maps: [],
     mapCategory: 'official',
-    replays: [],
     hub: {
       online: false,
       serverUrl: platform.DEFAULT_SETTINGS.serverUrl,
+      devMode: false,
       lobbies: [],
       live: [],
       stats: null,
@@ -97,13 +93,6 @@
   function formatMatchClock(seconds) {
     const s = Math.max(0, Math.floor(Number(seconds) || 0));
     return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-  }
-
-  function formatBytes(bytes) {
-    const n = Number(bytes) || 0;
-    if (n < 1024) return `${n} B`;
-    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-    return `${(n / (1024 * 1024)).toFixed(2)} MB`;
   }
 
   function formatHostFromUrl(url) {
@@ -162,26 +151,90 @@
     return svg;
   }
 
+  function buildCommonDisplayLaunchOpts() {
+    return {
+      name: state.settings.playerName || 'Player',
+      fullscreen: state.settings.displayMode !== 'windowed',
+      windowed: state.settings.displayMode === 'windowed',
+      windowSize: state.settings.resolution,
+      display: Number(state.settings.displayIndex) || 0,
+      showFps: Boolean(state.settings.showFps),
+      showPing: Boolean(state.settings.showPing),
+      autoMinimize: state.settings.autoMinimizeOnLaunch !== false,
+    };
+  }
+
+  const historyCtrl = window.AntsMatchHistory.createMatchHistoryController({
+    platform,
+    toImageSrc,
+    formatMapLabel,
+    showToast,
+    buildDisplayLaunchOpts: buildCommonDisplayLaunchOpts,
+  });
+
+  const modalsCtrl = window.AntsModals.createModalsController({
+    platform,
+    showToast,
+    getSettings: () => state.settings,
+    getPlatformInfo: () => state.platformInfo,
+    isHubOnline: () => state.hub.online,
+    isDiscordSignedIn: () => Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name),
+    openUnifiedLobby: (opts) => openUnifiedLobby(opts),
+    triggerDiscordLogin: () => handleDiscordLogin(),
+    onSettingsSaved: (nextSettings) => {
+      state.settings = { ...platform.DEFAULT_SETTINGS, ...(nextSettings || {}) };
+      updateProfileHeader();
+      updateLaunchSummary();
+      if (state.activeView === 'lobby') renderLobbyView();
+    },
+  });
+
   // ==================== STARTUP SPLASH (~1s) ====================
   function runStartupSplash() {
     const overlay = $('splashOverlay');
-    $('splashServerLabel').textContent = formatHostFromUrl(state.settings.serverUrl);
     requestAnimationFrame(() => { $('splashBar').style.width = '100%'; });
     setTimeout(() => {
       overlay.classList.add('fade-out');
-      setTimeout(() => overlay.classList.add('hidden'), 360);
-    }, 1000);
+      setTimeout(() => {
+        overlay.classList.add('hidden');
+        modalsCtrl.maybePromptFirstUsername();
+      }, 360);
+    }, 950);
   }
 
-  // ==================== NAVIGATION & VIEWS ====================
+  // ==================== DEV INDICATOR & NAVIGATION ====================
+  function updateDevBadge() {
+    const badge = $('devServerBadge');
+    const isDev = Boolean(state.platformInfo.devMode || state.settings.devMode);
+    if (isDev) {
+      badge.textContent = `DEV \u00b7 ${formatHostFromUrl(state.settings.serverUrl)}`;
+      badge.classList.remove('hidden');
+    } else {
+      badge.classList.add('hidden');
+    }
+  }
+
+  function applyLobbyViewMode(mode, persist) {
+    const next = mode === 'tiles' ? 'tiles' : 'list';
+    state.lobbyViewMode = next;
+    const hub = $('viewHub');
+    hub.classList.toggle('view-list', next === 'list');
+    hub.classList.toggle('view-tiles', next === 'tiles');
+    $('hubViewToggle').querySelectorAll('.view-toggle-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.vmode === next);
+    });
+    if (persist) {
+      platform.saveSettings({ lobbyViewMode: next }).catch(() => {});
+    }
+  }
+
   function setActiveView(view) {
-    if (view === 'settings') { openSettingsModal(); return; }
     state.activeView = view;
     $('viewHub').classList.toggle('hidden', view !== 'hub');
     $('viewLobby').classList.toggle('hidden', view !== 'lobby');
-    $('viewReplays').classList.toggle('hidden', view !== 'replays');
+    $('viewHistory').classList.toggle('hidden', view !== 'history');
     $('tabLobbies').classList.toggle('active', view === 'hub');
-    $('tabReplays').classList.toggle('active', view === 'replays');
+    $('tabHistory').classList.toggle('active', view === 'history');
     $('btnPlay').classList.toggle('active-gold', view === 'lobby');
 
     if (view === 'lobby') {
@@ -190,7 +243,7 @@
     } else {
       setActiveChatTab('global');
     }
-    if (view === 'replays') refreshReplays();
+    if (view === 'history') historyCtrl.refresh();
     updateChatDockVisibility();
     updateProfileHeader();
   }
@@ -242,24 +295,18 @@
     updateChatDockVisibility();
     const nextFeed = nextTab === 'room' ? $('roomChatFeed') : $('globalChatFeed');
     if (nextFeed) {
-      if (typeof state.chatScrollTop[nextTab] === 'number') {
-        nextFeed.scrollTop = state.chatScrollTop[nextTab];
-      } else {
-        nextFeed.scrollTop = nextFeed.scrollHeight;
-      }
+      if (typeof state.chatScrollTop[nextTab] === 'number') nextFeed.scrollTop = state.chatScrollTop[nextTab];
+      else nextFeed.scrollTop = nextFeed.scrollHeight;
     }
   }
 
   function updateChatDockVisibility() {
     const inLobby = state.activeView === 'lobby';
-    if (!inLobby && state.activeChatTab === 'room') {
-      state.activeChatTab = 'global';
-    }
+    if (!inLobby && state.activeChatTab === 'room') state.activeChatTab = 'global';
     const isRoom = state.activeChatTab === 'room' && inLobby;
 
     $('chatFull').classList.toggle('hidden', !state.chatExpanded);
     $('chatCompact').classList.toggle('hidden', state.chatExpanded);
-
     $('chatTabRoom').classList.toggle('hidden', !inLobby);
     $('chatTabGlobal').classList.toggle('active', !isRoom);
     $('chatTabGlobal').setAttribute('aria-selected', !isRoom ? 'true' : 'false');
@@ -275,49 +322,36 @@
     $('globalChatHint').classList.toggle('hidden', isRoom);
 
     const gBadge = $('badgeGlobalUnread');
-    if (state.chatUnread > 0 && isRoom) {
-      gBadge.textContent = String(state.chatUnread);
-      gBadge.classList.remove('hidden');
-    } else {
-      gBadge.classList.add('hidden');
-    }
+    if (state.chatUnread > 0 && isRoom) { gBadge.textContent = String(state.chatUnread); gBadge.classList.remove('hidden'); }
+    else gBadge.classList.add('hidden');
 
     const rBadge = $('badgeRoomUnread');
-    if (state.roomChatUnread > 0 && !isRoom && inLobby) {
-      rBadge.textContent = String(state.roomChatUnread);
-      rBadge.classList.remove('hidden');
-    } else {
-      rBadge.classList.add('hidden');
-    }
+    if (state.roomChatUnread > 0 && !isRoom && inLobby) { rBadge.textContent = String(state.roomChatUnread); rBadge.classList.remove('hidden'); }
+    else rBadge.classList.add('hidden');
 
     const totalUnread = state.chatUnread + (inLobby ? state.roomChatUnread : 0);
     const badge = $('chatUnreadBadge');
-    if (totalUnread > 0 && !state.chatExpanded) {
-      badge.textContent = `${totalUnread} Unread`;
-      badge.classList.remove('hidden');
-    } else {
-      badge.classList.add('hidden');
-    }
+    if (totalUnread > 0 && !state.chatExpanded) { badge.textContent = `${totalUnread} Unread`; badge.classList.remove('hidden'); }
+    else badge.classList.add('hidden');
   }
 
   // ==================== HUB POLLING & RENDERING ====================
   async function pollHubState() {
     try {
-      const result = await platform.fetchHubState({ serverUrl: state.settings.serverUrl });
+      const result = await platform.fetchHubState();
       const lobbies = Array.isArray(result.lobbies) ? result.lobbies : [];
       const live = Array.isArray(result.live) ? result.live : [];
       const pool = result.pool || platform.computeLobbyPool(lobbies.length + live.length, POOL_BATCH_SIZE);
       state.hub = {
         online: Boolean(result.online),
         serverUrl: result.serverUrl || state.settings.serverUrl,
+        devMode: Boolean(result.devMode),
         lobbies,
         live,
         stats: result.stats || null,
         pool,
         error: result.error || '',
       };
-      const maxPages = Math.max(1, Math.ceil(pool.emptySlots / POOL_PAGE_SIZE));
-      if (state.poolPage >= maxPages) state.poolPage = maxPages - 1;
     } catch (_err) {
       state.hub.online = false;
     }
@@ -338,27 +372,22 @@
     $('sidebarOnlineBadge').textContent = String(displayOnline);
     $('sidebarConnLabel').textContent = connected ? 'Connected' : 'Offline';
     $('sidebarConnLabel').style.color = connected ? '#7cd8a3' : '#94a3b8';
-
-    const host = formatHostFromUrl(state.settings.serverUrl);
-    $('openGamesNote').textContent = state.hub.online
-      ? `Live via ${host}/lobbies \u00b7 updates every 5s`
-      : `${host} unreachable \u00b7 Solo & local matches available`;
   }
 
   function renderHubView() {
     const { lobbies, live, pool } = state.hub;
     $('countOpenPill').textContent = String(lobbies.length);
-    $('countLivePill').textContent = String(live.length);
     $('countEmptyPill').textContent = String(pool.emptySlots);
+    $('countLivePill').textContent = String(live.length);
 
     const f = state.hubFilter;
     $('openGamesSection').classList.toggle('hidden', f !== 'all' && f !== 'open');
-    $('liveGamesSection').classList.toggle('hidden', f !== 'all' && f !== 'live');
     $('emptyRoomsSection').classList.toggle('hidden', f !== 'all' && f !== 'empty');
+    $('liveGamesSection').classList.toggle('hidden', f !== 'all' && f !== 'live');
 
     renderOpenGames(lobbies);
-    renderLiveGames(live);
     renderEmptyRoomsPool(pool);
+    renderLiveGames(live);
   }
 
   function buildMapThumb(mapName) {
@@ -377,20 +406,20 @@
   }
 
   function renderOpenGames(lobbies) {
-    const grid = $('openGamesGrid');
-    clearNode(grid);
+    const container = $('openGamesGrid');
+    clearNode(container);
 
     if (!lobbies.length) {
       const box = el('div', 'empty-state-box');
       box.style.gridColumn = '1 / -1';
       box.appendChild(el('span', '', state.hub.online
-        ? 'No public rooms waiting right now. Host a game in any empty slot below or click PLAY!'
-        : 'Hub server is currently offline. Click PLAY or any empty slot below to start a Solo match with bots.'));
-      const btn = el('button', 'btn-sm btn-emerald', '+ Host Now');
+        ? 'No open rooms waiting right now. Host one in an empty room below!'
+        : 'Server offline — host a Solo match with bots below.'));
+      const btn = el('button', 'btn-sm btn-emerald', '+ Host Game');
       btn.type = 'button';
-      btn.addEventListener('click', () => openUnifiedLobby({ visibility: state.hub.online ? 'public' : 'solo' }));
+      btn.addEventListener('click', () => modalsCtrl.openHostPrompt(null));
       box.appendChild(btn);
-      grid.appendChild(box);
+      container.appendChild(box);
       return;
     }
 
@@ -401,6 +430,7 @@
       card.appendChild(buildMapThumb(room.map));
 
       const body = el('div', 'card-body');
+      const primary = el('div', 'card-primary');
       const top = el('div', 'card-top');
       top.appendChild(el('span', 'card-map', formatMapLabel(room.map)));
 
@@ -409,57 +439,81 @@
       const size = Number(room.size) || 4;
       const filled = Math.min(size, people + bots);
 
-      if (isPrivate) top.appendChild(el('span', 'badge locked', 'Invite Only'));
+      if (isPrivate) top.appendChild(el('span', 'badge locked', 'Private'));
       else if (room.mode === '187') top.appendChild(el('span', 'badge mode', '187'));
-      else top.appendChild(el('span', 'badge open', `${filled}/${size} Open`));
-      body.appendChild(top);
+      else top.appendChild(el('span', 'badge open', `${filled}/${size}`));
+      primary.appendChild(top);
 
       const meta = el('div', 'card-meta');
       const hostSpan = el('span');
-      hostSpan.appendChild(document.createTextNode('Host: '));
       hostSpan.appendChild(el('b', '', room.host || 'Player'));
       meta.appendChild(hostSpan);
       meta.appendChild(document.createTextNode(' \u00b7 '));
-      const modeLabel = room.mode === '187' ? 'Mode 187' : room.mode || 'Highest Score';
+      const modeLabel = room.mode === '187' ? 'Mode 187' : 'Highest Score';
       meta.appendChild(el('span', '', room.fog ? `${modeLabel} \u00b7 Fog` : modeLabel));
-      body.appendChild(meta);
+      primary.appendChild(meta);
+      body.appendChild(primary);
 
-      const bottom = el('div', 'card-bottom');
+      const right = el('div', 'card-right');
       const pips = el('div', 'seat-pips');
       for (let i = 0; i < size; i++) {
         const cls = i < people ? `pip ${colors[i % 4]}` : i < people + bots ? `pip ${colors[i % 4]} bot` : 'pip empty';
         pips.appendChild(el('span', cls));
       }
-      bottom.appendChild(pips);
+      right.appendChild(pips);
 
       if (isPrivate) {
-        const note = el('span', '', 'Code required');
-        note.style.cssText = 'font-size:10px;color:var(--text-muted);';
-        bottom.appendChild(note);
+        right.appendChild(el('span', 'section-note', 'Code required'));
       } else {
         const joinBtn = el('button', 'btn-sm btn-emerald', 'Join');
         joinBtn.type = 'button';
         joinBtn.style.cssText = 'height:24px;padding:0 10px;font-size:10px;';
         joinBtn.addEventListener('click', () => joinOnlineRoom(room.code));
-        bottom.appendChild(joinBtn);
+        right.appendChild(joinBtn);
       }
-      body.appendChild(bottom);
+      body.appendChild(right);
       card.appendChild(body);
-      grid.appendChild(card);
+      container.appendChild(card);
+    }
+  }
+
+  function renderEmptyRoomsPool(pool) {
+    const container = $('emptyRoomsGrid');
+    clearNode(container);
+
+    const { emptySlots, takenCount } = pool;
+    for (let i = 0; i < emptySlots; i++) {
+      const slotNumber = takenCount + i + 1;
+      const slot = el('div', 'empty-slot');
+      slot.tabIndex = 0;
+      slot.setAttribute('role', 'button');
+      slot.setAttribute('aria-label', `Host in Empty Room ${slotNumber}`);
+
+      const left = el('div', 'empty-slot-left');
+      left.appendChild(el('div', 'plus-circle', '+'));
+      left.appendChild(el('div', 'empty-title', `Empty Room #${slotNumber}`));
+      slot.appendChild(left);
+
+      slot.appendChild(el('span', 'host-here-tag', '+ Host here'));
+
+      const openHandler = () => modalsCtrl.openHostPrompt(slotNumber);
+      slot.addEventListener('click', openHandler);
+      slot.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openHandler(); }
+      });
+      container.appendChild(slot);
     }
   }
 
   function renderLiveGames(liveList) {
-    const grid = $('liveGamesGrid');
-    clearNode(grid);
+    const container = $('liveGamesGrid');
+    clearNode(container);
 
     if (!liveList.length) {
       const box = el('div', 'empty-state-box');
       box.style.gridColumn = '1 / -1';
-      box.appendChild(el('span', '', state.hub.online
-        ? 'No live matches in progress right now.'
-        : 'Connect to the hub server to browse and spectate live matches.'));
-      grid.appendChild(box);
+      box.appendChild(el('span', '', 'No live matches in progress right now.'));
+      container.appendChild(box);
       return;
     }
 
@@ -469,6 +523,7 @@
       card.appendChild(buildMapThumb(match.map));
 
       const body = el('div', 'card-body');
+      const primary = el('div', 'card-primary');
       const top = el('div', 'card-top');
       top.appendChild(el('span', 'card-map', formatMapLabel(match.map)));
 
@@ -477,81 +532,39 @@
       const secs = typeof match.seconds === 'number' ? match.seconds : typeof match.turns === 'number' ? match.turns / 20 : 0;
       liveBadge.appendChild(document.createTextNode(formatMatchClock(secs)));
       top.appendChild(liveBadge);
-      body.appendChild(top);
+      primary.appendChild(top);
 
       const players = Array.isArray(match.players) ? match.players : [];
-      body.appendChild(el('div', 'card-meta', `${players.length || 2} Players \u00b7 ${match.mode === '187' ? 'Mode 187' : 'Highest Score'}`));
+      const is187 = match.mode === '187';
+      primary.appendChild(el('div', 'card-meta', `${players.length || 2} Players \u00b7 ${is187 ? 'Mode 187' : 'Highest Score'}`));
+      body.appendChild(primary);
 
-      const bottom = el('div', 'card-bottom');
+      const right = el('div', 'card-right');
       const scoresWrap = el('div', 'score-strip');
-      if (Array.isArray(match.scores) && match.scores.length) {
+      if (is187) {
+        const activeCount = players.length || (Array.isArray(match.scores) ? match.scores.length : 2);
+        scoresWrap.appendChild(el('span', 'score-status-187', `Last Colony Standing \u00b7 ${activeCount} active`));
+      } else if (Array.isArray(match.scores) && match.scores.length) {
         match.scores.slice(0, 4).forEach((sc, idx) => {
           const val = typeof sc === 'number' ? sc.toLocaleString() : '-';
-          scoresWrap.appendChild(el('span', scoreCls[idx % 4], match.mode === '187' ? `${val} K` : val));
+          scoresWrap.appendChild(el('span', scoreCls[idx % 4], val));
         });
       } else {
-        scoresWrap.appendChild(el('span', '', 'Live match'));
+        scoresWrap.appendChild(el('span', '', 'In progress'));
       }
-      bottom.appendChild(scoresWrap);
+      right.appendChild(scoresWrap);
 
       const specBtn = el('button', 'btn-sm btn-spectate');
       specBtn.type = 'button';
-      specBtn.style.cssText = 'height:26px;padding:0 10px;font-size:10px;';
+      specBtn.style.cssText = 'height:24px;padding:0 10px;font-size:10px;';
       specBtn.appendChild(createEyeIconSvg());
       specBtn.appendChild(document.createTextNode('Spectate'));
       specBtn.addEventListener('click', () => spectateLiveMatch(match));
-      bottom.appendChild(specBtn);
+      right.appendChild(specBtn);
 
-      body.appendChild(bottom);
+      body.appendChild(right);
       card.appendChild(body);
-      grid.appendChild(card);
-    }
-  }
-
-  function renderEmptyRoomsPool(pool) {
-    const grid = $('emptyRoomsGrid');
-    clearNode(grid);
-
-    const { totalSlots, emptySlots, takenCount } = pool;
-    $('emptySlotCounter').textContent = `${emptySlots} / ${totalSlots} open slots`;
-
-    const totalPages = Math.max(1, Math.ceil(emptySlots / POOL_PAGE_SIZE));
-    const page = Math.min(state.poolPage, totalPages - 1);
-    state.poolPage = page;
-
-    $('poolPageLabel').textContent = `Page ${page + 1} of ${totalPages}`;
-    $('poolPrevBtn').disabled = page <= 0;
-    $('poolNextBtn').disabled = page >= totalPages - 1;
-
-    const startOffset = page * POOL_PAGE_SIZE;
-    const endOffset = Math.min(emptySlots, startOffset + POOL_PAGE_SIZE);
-
-    for (let i = startOffset; i < endOffset; i++) {
-      const slotNumber = takenCount + i + 1;
-      const slot = el('div', 'empty-slot');
-      slot.tabIndex = 0;
-      slot.setAttribute('role', 'button');
-      slot.setAttribute('aria-label', `Host in Open Lobby ${slotNumber}`);
-
-      const left = el('div', 'empty-slot-left');
-      left.appendChild(el('div', 'plus-circle', '+'));
-      const textWrap = el('div');
-      textWrap.style.minWidth = '0';
-      textWrap.appendChild(el('div', 'empty-title', `Open Lobby #${slotNumber}`));
-      textWrap.appendChild(el('div', 'empty-sub', 'Empty \u00b7 Public / Private / Solo'));
-      left.appendChild(textWrap);
-      slot.appendChild(left);
-
-      const hostBadge = el('span', 'btn-sm btn-ghost', 'Host here');
-      hostBadge.style.cssText = 'height:24px;padding:0 8px;font-size:10px;color:#7cd8a3;border-color:rgba(22,138,74,0.45);';
-      slot.appendChild(hostBadge);
-
-      const openHandler = () => openUnifiedLobby({ visibility: state.hub.online ? 'public' : 'solo', slotNumber });
-      slot.addEventListener('click', openHandler);
-      slot.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openHandler(); }
-      });
-      grid.appendChild(slot);
+      container.appendChild(card);
     }
   }
 
@@ -593,7 +606,7 @@
   function renderLobbyView() {
     const playerName = state.settings.playerName || 'Player';
     const vis = state.lobby.visibility;
-    const slotSuffix = state.lobby.slotNumber ? ` (Slot #${state.lobby.slotNumber})` : '';
+    const slotSuffix = state.lobby.slotNumber ? ` (Room #${state.lobby.slotNumber})` : '';
     $('lobbyTitle').textContent = `${playerName}'s Game Lobby${slotSuffix}`;
 
     const visBadge = $('lobbyVisBadge');
@@ -605,18 +618,18 @@
       $('roomChatSub').textContent = 'Offline match log in Solo mode';
     } else if (vis === 'public') {
       visBadge.className = 'badge open';
-      visBadge.textContent = 'Public Online';
-      $('lobbySubtitle').textContent = 'Listed in Open Games so online players can join, or fill seats with bots.';
+      visBadge.textContent = 'Public Game';
+      $('lobbySubtitle').textContent = 'Listed in Open & Waiting Rooms so players can join, or fill seats with bots.';
       $('roomCodePill').classList.remove('hidden');
       $('roomCodeText').textContent = `CODE: ${state.lobby.roomCode}`;
-      $('roomChatSub').textContent = `Room ${state.lobby.roomCode} \u00b7 Public Online`;
+      $('roomChatSub').textContent = `Room ${state.lobby.roomCode} \u00b7 Public`;
     } else {
       visBadge.className = 'badge locked';
-      visBadge.textContent = 'Invite Only';
+      visBadge.textContent = 'Private Game';
       $('lobbySubtitle').textContent = 'Share the room code or invite link so friends can join.';
       $('roomCodePill').classList.remove('hidden');
       $('roomCodeText').textContent = `CODE: ${state.lobby.roomCode}`;
-      $('roomChatSub').textContent = `Room ${state.lobby.roomCode} \u00b7 Invite Only`;
+      $('roomChatSub').textContent = `Room ${state.lobby.roomCode} \u00b7 Private`;
     }
 
     $('lobbyModeBadge').textContent = state.lobby.gameMode === '187' ? '187' : 'Highest Score';
@@ -757,27 +770,11 @@
     const mapObj = state.maps.find((m) => m.name.toLowerCase() === state.lobby.selectedMapName.toLowerCase());
     const mapLabel = mapObj ? mapObj.displayName : formatMapLabel(state.lobby.selectedMapName);
     const dispLabel = state.settings.displayMode === 'windowed' ? `Windowed ${state.settings.resolution}` : 'Fullscreen';
-    const viewLabel = state.settings.viewMode === '2d' ? 'Classic 2D' : '3D';
-    $('launchSummaryText').textContent = `${mapLabel} \u00b7 ${dispLabel} \u00b7 ${viewLabel}`;
+    $('launchSummaryText').textContent = `${mapLabel} \u00b7 ${dispLabel}`;
     $('btnStartGame').disabled = state.gameRunning;
   }
 
   // ==================== GAME LAUNCH ACTIONS ====================
-  function buildCommonDisplayLaunchOpts() {
-    return {
-      name: state.settings.playerName || 'Player',
-      fullscreen: state.settings.displayMode !== 'windowed',
-      windowed: state.settings.displayMode === 'windowed',
-      windowSize: state.settings.resolution,
-      display: Number(state.settings.displayIndex) || 0,
-      view: state.settings.viewMode === '2d' ? '2d' : '3d',
-      hudArt: state.settings.hudArt === 'classic' ? 'classic' : 'new',
-      showFps: Boolean(state.settings.showFps),
-      showPing: Boolean(state.settings.showPing),
-      autoMinimize: state.settings.autoMinimizeOnLaunch !== false,
-    };
-  }
-
   async function launchFromLobby() {
     const mapObj = state.maps.find((m) => m.name.toLowerCase() === state.lobby.selectedMapName.toLowerCase());
     const mapArg = mapObj ? mapObj.path || mapObj.name : state.lobby.selectedMapName;
@@ -821,61 +818,14 @@
 
   async function spectateLiveMatch(match) {
     if (!match || !match.id) return;
-    const watchUrl = `${platform.normalizeServerUrl(state.settings.serverUrl)}/play?live=${encodeURIComponent(match.id)}`;
-    if (!platform.isElectron) {
-      window.open(watchUrl, '_blank', 'noopener,noreferrer');
-      showToast(`Opening live match ${formatMapLabel(match.map)}...`);
-      return;
-    }
     const res = await platform.launchGame({
       ...buildCommonDisplayLaunchOpts(),
       liveId: match.id,
-      serverUrl: state.settings.serverUrl,
     });
     if (!res || !res.ok) {
       showToast((res && res.error) || `Live match stream unavailable for ${formatMapLabel(match.map)}.`, true);
     } else {
       showToast(`Spectating ${formatMapLabel(match.map)}...`);
-    }
-  }
-
-  // ==================== REPLAYS VIEW ====================
-  async function refreshReplays() {
-    try { state.replays = (await platform.listReplays()) || []; } catch (_err) { state.replays = []; }
-    renderReplaysView();
-  }
-
-  function renderReplaysView() {
-    const list = $('replaysList');
-    clearNode(list);
-    if (state.platformInfo.replaysDir) $('replaysDirNote').textContent = state.platformInfo.replaysDir;
-
-    if (!state.replays.length) {
-      const box = el('div', 'empty-state-box');
-      box.appendChild(el('span', '', platform.isElectron
-        ? 'No saved .antsrep replay files found yet. Finish a match to record a replay.'
-        : 'Local replay scanning is available in the Ants & Uncles desktop client.'));
-      list.appendChild(box);
-      return;
-    }
-
-    for (const rep of state.replays) {
-      const row = el('div', 'replay-row');
-      const meta = el('div', 'replay-meta');
-      meta.appendChild(el('div', 'replay-title', rep.displayName || rep.name));
-      const dateStr = rep.mtimeMs ? new Date(rep.mtimeMs).toLocaleString() : '';
-      meta.appendChild(el('div', 'replay-sub', `${rep.name} \u00b7 ${formatBytes(rep.size)}${dateStr ? ` \u00b7 ${dateStr}` : ''}`));
-      row.appendChild(meta);
-
-      const watchBtn = el('button', 'btn-sm btn-emerald', 'Watch Replay');
-      watchBtn.type = 'button';
-      watchBtn.addEventListener('click', async () => {
-        const res = await platform.launchGame({ ...buildCommonDisplayLaunchOpts(), replay: rep.path });
-        if (!res || !res.ok) showToast((res && res.error) || 'Failed to launch replay.', true);
-        else showToast(`Watching ${rep.displayName || rep.name}...`);
-      });
-      row.appendChild(watchBtn);
-      list.appendChild(row);
     }
   }
 
@@ -901,7 +851,7 @@
     clearNode(feed);
     const lines = state.globalChatLines.length
       ? state.globalChatLines
-      : [{ ts: formatTime(Date.now()), author: 'System', text: 'Welcome to Ants & Uncles Main Global Chat.', kind: 'sys' }];
+      : [{ ts: formatTime(Date.now()), author: 'System', text: 'Welcome to Ants & Uncles Global Chat.', kind: 'sys' }];
     for (const line of lines) {
       const row = el('div', 'chat-line');
       row.appendChild(el('span', 'chat-ts', line.ts));
@@ -932,10 +882,10 @@
 
   function connectGlobalChat() {
     disconnectGlobalChat();
-    $('globalChatStatus').textContent = `Connecting to ${formatHostFromUrl(state.settings.serverUrl)}...`;
+    $('globalChatStatus').textContent = 'Connecting...';
     let ws;
     try { ws = new WebSocket(buildHubWsUrl()); } catch (_err) {
-      $('globalChatStatus').textContent = 'Chat offline';
+      $('globalChatStatus').textContent = 'Offline';
       scheduleChatReconnect();
       return;
     }
@@ -944,7 +894,7 @@
     ws.onopen = () => {
       state.wsConnected = true;
       state.wsBackoffMs = 1500;
-      $('globalChatStatus').textContent = `${formatHostFromUrl(state.settings.serverUrl)} \u00b7 connected`;
+      $('globalChatStatus').textContent = 'Connected';
       updateNavStats();
       state.wsPingTimer = setInterval(() => {
         if (state.ws && state.ws.readyState === WebSocket.OPEN) {
@@ -968,6 +918,7 @@
             ? (String(pic).startsWith('http') ? String(pic) : `${base}/hub/pic/${encodeURIComponent(String(pic))}.png`)
             : '';
           state.discordUser = { name: msg.you.name, role: msg.you.role || 'none', avatarUrl };
+          modalsCtrl.closeUsernameModal();
         } else {
           state.discordUser = null;
         }
@@ -995,7 +946,7 @@
         state.onlinePlayers = msg.players;
         renderSidebarPlayers();
       } else if (msg.t === 'err') {
-        const errText = msg.code === 'login' ? 'Guest mode is read-only. Sign in on beta.playants.org to send chat.' : `Chat notice: ${msg.code || 'not sent'}`;
+        const errText = msg.code === 'login' ? 'Sign in with Discord to send messages.' : `Chat notice: ${msg.code || 'not sent'}`;
         appendGlobalChatLine('System', errText, 'sys');
       }
     };
@@ -1004,7 +955,7 @@
       state.wsConnected = false;
       state.wsAuthenticated = false;
       state.discordUser = null;
-      $('globalChatStatus').textContent = 'Chat offline \u00b7 reconnecting...';
+      $('globalChatStatus').textContent = 'Reconnecting...';
       updateProfileHeader();
       updateNavStats();
       scheduleChatReconnect();
@@ -1012,17 +963,18 @@
   }
 
   async function handleDiscordLogin() {
-    const res = await platform.loginDiscord({ serverUrl: state.settings.serverUrl });
+    const res = await platform.loginDiscord();
     if (res && res.ok) {
-      showToast('Signed in with Discord! Reconnecting chat...');
+      showToast('Signed in with Discord!');
       connectGlobalChat();
-    } else if (res && !res.canceled && res.error) {
-      showToast(res.error, true);
+      return true;
     }
+    if (res && !res.canceled && res.error) showToast(res.error, true);
+    return false;
   }
 
   async function handleDiscordLogout() {
-    await platform.logoutDiscord({ serverUrl: state.settings.serverUrl });
+    await platform.logoutDiscord();
     state.wsAuthenticated = false;
     state.discordUser = null;
     updateProfileHeader();
@@ -1036,22 +988,19 @@
     const statusLabel = $('updaterStatusLabel');
     const pill = $('btnUpdateReady');
     const st = payload.status || 'idle';
-    if (st === 'checking') {
-      if (statusLabel) statusLabel.textContent = 'Checking for updates...';
-    } else if (st === 'available') {
-      if (statusLabel) statusLabel.textContent = `Update v${payload.version || ''} found. Downloading...`;
-    } else if (st === 'downloading') {
-      if (statusLabel) statusLabel.textContent = `Downloading update (${payload.percent || 0}%)...`;
-    } else if (st === 'downloaded') {
+    if (st === 'checking' && statusLabel) statusLabel.textContent = 'Checking for updates...';
+    else if (st === 'available' && statusLabel) statusLabel.textContent = `Update v${payload.version || ''} found. Downloading...`;
+    else if (st === 'downloading' && statusLabel) statusLabel.textContent = `Downloading update (${payload.percent || 0}%)...`;
+    else if (st === 'downloaded') {
       if (statusLabel) statusLabel.textContent = `Update v${payload.version || ''} ready to install.`;
       if (pill) pill.classList.remove('hidden');
       showToast(`Update v${payload.version || ''} ready — click Update Ready to restart.`);
-    } else if (st === 'not-available') {
-      if (statusLabel) statusLabel.textContent = `You are up to date (v${payload.version || state.platformInfo.appVersion || '0.1.0'}).`;
-    } else if (st === 'dev') {
-      if (statusLabel) statusLabel.textContent = `Development build (v${payload.version || state.platformInfo.appVersion || '0.1.0'}) — auto-updates run in packaged releases.`;
-    } else if (st === 'error') {
-      if (statusLabel) statusLabel.textContent = payload.error || 'Could not check for updates.';
+    } else if (st === 'not-available' && statusLabel) {
+      statusLabel.textContent = `Up to date (v${payload.version || state.platformInfo.appVersion || '0.1.0'}).`;
+    } else if (st === 'dev' && statusLabel) {
+      statusLabel.textContent = `Development build (v${payload.version || state.platformInfo.appVersion || '0.1.0'}).`;
+    } else if (st === 'error' && statusLabel) {
+      statusLabel.textContent = payload.error || 'Could not check for updates.';
     }
   }
 
@@ -1082,7 +1031,7 @@
       for (const room of state.hub.lobbies) {
         waiting.push({
           name: room.host || 'Host',
-          detail: room.private ? 'Invite-only room' : `${formatMapLabel(room.map)} \u00b7 ${room.people || 1}/${room.size || 4}`,
+          detail: room.private ? 'Private room' : `${formatMapLabel(room.map)} \u00b7 ${room.people || 1}/${room.size || 4}`,
           code: room.private ? '' : room.code,
         });
       }
@@ -1125,101 +1074,19 @@
     if (state.sidebarFilter !== 'active') renderGroup('Looking', looking, 'look', '');
 
     if (!list.firstChild) {
-      const empty = el('div', 'p-status', state.hub.online || state.wsConnected ? 'No players listed right now.' : 'Offline — start a Solo match anytime.');
+      const empty = el('div', 'p-status', state.hub.online || state.wsConnected ? 'No players listed right now.' : 'Offline — Solo matches available.');
       empty.style.padding = '12px 4px';
       list.appendChild(empty);
     }
   }
 
-  // ==================== SETTINGS MODAL ====================
-  function openSettingsModal() {
-    state.settingsOpen = true;
-    state.settingsDraft = { ...state.settings };
-    populateSettingsForm();
-    $('settingsOverlay').classList.remove('hidden');
-    $('tabSettings').classList.add('active');
-    $('btnSettingsIcon').classList.add('active');
-  }
-
-  function closeSettingsModal() {
-    state.settingsOpen = false;
-    $('settingsOverlay').classList.add('hidden');
-    $('tabSettings').classList.remove('active');
-    $('btnSettingsIcon').classList.remove('active');
-  }
-
-  function setSettingsTab(tab) {
-    const safeTab = tab === 'binary' ? 'display' : tab;
-    state.settingsTab = safeTab;
-    $('settingsNav').querySelectorAll('.s-nav-item').forEach((btn) => btn.classList.toggle('active', btn.dataset.stab === safeTab));
-    $('stabDisplay').classList.toggle('hidden', safeTab !== 'display');
-    $('stabAccount').classList.toggle('hidden', safeTab !== 'account');
-    $('stabCredits').classList.toggle('hidden', safeTab !== 'credits');
-  }
-
-  function setSwitchVisual(btn, on) {
-    btn.classList.toggle('on', Boolean(on));
-    btn.setAttribute('aria-checked', on ? 'true' : 'false');
-  }
-
-  function populateSettingsForm() {
-    const d = state.settingsDraft;
-    $('setDisplayModeGroup').querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.value === (d.displayMode || 'fullscreen')));
-    $('setResolution').value = d.resolution || '1920x1080';
-
-    const monSelect = $('setMonitor');
-    clearNode(monSelect);
-    const displays = state.platformInfo && Array.isArray(state.platformInfo.displays) && state.platformInfo.displays.length
-      ? state.platformInfo.displays
-      : [{ index: 0, label: 'Display 1', width: 1920, height: 1080, primary: true }];
-    for (const disp of displays) {
-      const opt = el('option', '', `${disp.label || `Display ${disp.index + 1}`} (${disp.width}\u00d7${disp.height}${disp.primary ? ' \u00b7 Primary' : ''})`);
-      opt.value = String(disp.index);
-      if (Number(d.displayIndex) === disp.index) opt.selected = true;
-      monSelect.appendChild(opt);
-    }
-
-    $('setViewModeGroup').querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.value === (d.viewMode || '3d')));
-    $('setHudArtGroup').querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.value === (d.hudArt || 'new')));
-    setSwitchVisual($('toggleShowFps'), Boolean(d.showFps));
-    setSwitchVisual($('toggleShowPing'), Boolean(d.showPing));
-    setSwitchVisual($('toggleAutoMinimize'), d.autoMinimizeOnLaunch !== false);
-
-    $('setPlayerName').value = d.playerName || '';
-    $('setServerUrl').value = d.serverUrl || platform.DEFAULT_SETTINGS.serverUrl;
-    $('settingsAppVersion').textContent = `v${(state.platformInfo && state.platformInfo.appVersion) || '0.1.0'}`;
-  }
-
-  async function saveSettingsModal() {
-    const prevServer = state.settings.serverUrl;
-    const patch = {
-      ...state.settingsDraft,
-      resolution: $('setResolution').value,
-      displayIndex: Number($('setMonitor').value) || 0,
-      playerName: $('setPlayerName').value.trim() || 'Player',
-      serverUrl: platform.normalizeServerUrl($('setServerUrl').value),
-    };
-    const saved = await platform.saveSettings(patch);
-    state.settings = { ...platform.DEFAULT_SETTINGS, ...(saved || patch) };
-    state.platformInfo = (await platform.getPlatformInfo()) || state.platformInfo;
-
-    closeSettingsModal();
-    updateProfileHeader();
-    updateLaunchSummary();
-    if (state.activeView === 'lobby') renderLobbyView();
-    if (prevServer !== state.settings.serverUrl) { pollHubState(); connectGlobalChat(); }
-    showToast('Settings saved.');
-  }
-
   // ==================== EVENT WIRING ====================
   function wireEvents() {
     $('brandHome').addEventListener('click', () => setActiveView('hub'));
-    $('btnPlay').addEventListener('click', () => openUnifiedLobby({ visibility: 'solo' }));
+    $('btnPlay').addEventListener('click', () => modalsCtrl.openHostPrompt(null));
     $('tabLobbies').addEventListener('click', () => setActiveView('hub'));
-    $('tabReplays').addEventListener('click', () => setActiveView('replays'));
-    $('tabSettings').addEventListener('click', openSettingsModal);
-    $('btnSettingsIcon').addEventListener('click', openSettingsModal);
-    $('profilePill').addEventListener('click', () => { openSettingsModal(); setSettingsTab('account'); });
+    $('tabHistory').addEventListener('click', () => setActiveView('history'));
+    $('profilePill').addEventListener('click', () => modalsCtrl.openSettingsModal('audio'));
 
     $('hubFilterPills').querySelectorAll('.pill').forEach((pill) => {
       pill.addEventListener('click', () => {
@@ -1229,23 +1096,21 @@
       });
     });
 
+    $('hubViewToggle').querySelectorAll('.view-toggle-btn').forEach((btn) => {
+      btn.addEventListener('click', () => applyLobbyViewMode(btn.dataset.vmode, true));
+    });
+
     $('btnQuickJoin').addEventListener('click', () => {
       const code = $('joinCodeInput').value.trim();
       if (code) joinOnlineRoom(code);
       else {
         const firstOpen = state.hub.lobbies.find((r) => !r.private && r.code);
         if (firstOpen) joinOnlineRoom(firstOpen.code);
-        else showToast('No open public rooms to quick-join. Enter a room code or host a game!', true);
+        else showToast('No open rooms to quick-join. Enter a room code or host a game!', true);
       }
     });
     $('joinCodeInput').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('btnQuickJoin').click(); } });
-    $('btnQuickHost').addEventListener('click', () => openUnifiedLobby({ visibility: state.hub.online ? 'public' : 'solo' }));
-
-    $('poolPrevBtn').addEventListener('click', () => { if (state.poolPage > 0) { state.poolPage--; renderEmptyRoomsPool(state.hub.pool); } });
-    $('poolNextBtn').addEventListener('click', () => {
-      const totalPages = Math.max(1, Math.ceil(state.hub.pool.emptySlots / POOL_PAGE_SIZE));
-      if (state.poolPage < totalPages - 1) { state.poolPage++; renderEmptyRoomsPool(state.hub.pool); }
-    });
+    $('btnQuickHost').addEventListener('click', () => modalsCtrl.openHostPrompt(null));
 
     $('lobbyVisToggle').querySelectorAll('.vis-opt').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1309,6 +1174,7 @@
     });
     $('btnUpdateReady').addEventListener('click', () => { platform.installUpdate(); });
     platform.onUpdaterStatus(applyUpdaterStatus);
+
     $('globalChatForm').addEventListener('submit', (ev) => {
       ev.preventDefault();
       const text = $('globalChatInput').value.trim();
@@ -1317,7 +1183,7 @@
       if (state.ws && state.ws.readyState === WebSocket.OPEN && state.wsAuthenticated) {
         try { state.ws.send(JSON.stringify({ t: 'say', text })); } catch (_err) { showToast('Could not send message.', true); }
       } else if (state.wsConnected && !state.wsAuthenticated) {
-        appendGlobalChatLine('System', 'Global chat is read-only for guests. Sign in on beta.playants.org to send messages.', 'sys');
+        appendGlobalChatLine('System', 'Sign in with Discord to send messages.', 'sys');
       } else {
         appendGlobalChatLine('System', 'Chat is offline right now.', 'sys');
       }
@@ -1331,32 +1197,8 @@
       });
     });
 
-    $('btnRefreshReplays').addEventListener('click', refreshReplays);
-
-    $('btnCloseSettings').addEventListener('click', closeSettingsModal);
-    $('btnCancelSettings').addEventListener('click', closeSettingsModal);
-    $('btnSaveSettings').addEventListener('click', saveSettingsModal);
-    $('btnResetSettings').addEventListener('click', () => { state.settingsDraft = { ...platform.DEFAULT_SETTINGS }; populateSettingsForm(); });
-    $('settingsOverlay').addEventListener('click', (ev) => { if (ev.target === $('settingsOverlay')) closeSettingsModal(); });
-    $('settingsNav').querySelectorAll('.s-nav-item').forEach((btn) => btn.addEventListener('click', () => setSettingsTab(btn.dataset.stab || 'display')));
-
-    const wireSeg = (id, key) => {
-      $(id).querySelectorAll('.seg-btn').forEach((btn) => {
-        btn.addEventListener('click', () => { state.settingsDraft[key] = btn.dataset.value; populateSettingsForm(); });
-      });
-    };
-    wireSeg('setDisplayModeGroup', 'displayMode');
-    wireSeg('setViewModeGroup', 'viewMode');
-    wireSeg('setHudArtGroup', 'hudArt');
-
-    $('toggleShowFps').addEventListener('click', () => { state.settingsDraft.showFps = !state.settingsDraft.showFps; setSwitchVisual($('toggleShowFps'), state.settingsDraft.showFps); });
-    $('toggleShowPing').addEventListener('click', () => { state.settingsDraft.showPing = !state.settingsDraft.showPing; setSwitchVisual($('toggleShowPing'), state.settingsDraft.showPing); });
-    $('toggleAutoMinimize').addEventListener('click', () => {
-      state.settingsDraft.autoMinimizeOnLaunch = !(state.settingsDraft.autoMinimizeOnLaunch !== false);
-      setSwitchVisual($('toggleAutoMinimize'), state.settingsDraft.autoMinimizeOnLaunch);
-    });
-
-    window.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && state.settingsOpen) closeSettingsModal(); });
+    $('btnRefreshHistory').addEventListener('click', () => historyCtrl.refresh());
+    modalsCtrl.wireModalEvents();
 
     platform.onGameStatus((payload) => {
       if (!payload || typeof payload !== 'object') return;
@@ -1367,7 +1209,7 @@
         state.gameRunning = false;
         $('launchStatusBadge').textContent = 'Returns to hub on exit';
         showToast('Returned to Ants & Uncles hub.');
-        refreshReplays();
+        if (state.activeView === 'history') historyCtrl.refresh();
       } else if (payload.state === 'error') {
         state.gameRunning = false;
         $('launchStatusBadge').textContent = 'Launch failed';
@@ -1392,6 +1234,8 @@
     state.lobby.countdown = Number.isInteger(state.settings.startCardSeconds) ? state.settings.startCardSeconds : 10;
     state.maps = Array.isArray(maps) ? maps : [];
 
+    updateDevBadge();
+    applyLobbyViewMode(state.settings.lobbyViewMode || 'list', false);
     updateProfileHeader();
     renderGlobalChat();
     renderHubView();

@@ -73,23 +73,30 @@ public:
     /// The negotiated protocol and cipher of the TLS link once it is up (diagnostics and the tests)
     std::string tls_description() const { return tls_ ? tls_->describe() : std::string(); }
     /// Bytes waiting to be written (diagnostics)
-    size_t backlog() const noexcept { return tls_ ? tls_->flush() : 0; }
+    size_t backlog() const noexcept { return tls_ ? tls_->flush() : plain_out_.size(); }
 
 private:
     enum class Stage : uint8_t { Tls, Priming, Upgrade, Frames, Done };
     struct Priming;
-    WssConnection(const WssUrl& url, std::unique_ptr<TlsClient> tls, uint32_t timeout_ms, const std::string& address, const TlsTrust& trust);
+    WssConnection(const WssUrl& url, std::unique_ptr<TlsClient> tls, std::unique_ptr<TcpStream> plain_stream, uint32_t timeout_ms, const std::string& address, const TlsTrust& trust);
     void pump();
     bool pump_handshakes();
     bool start_priming();
     bool restart_link();
     bool drain_parser();
     bool enqueue(WsOpcode opcode, const uint8_t* data, size_t size);
+    bool transport_open() const;
+    long transport_read(uint8_t* buf, size_t size);
+    long transport_write(const uint8_t* data, size_t size);
+    size_t transport_flush();
+    void transport_close();
     void fail(const std::string& why);
     void finish(State end_state);
 
     WssUrl url_;
     std::unique_ptr<TlsClient> tls_;
+    std::unique_ptr<TcpStream> plain_stream_;       // non-null only for loopback ws:// (!url_.tls)
+    std::vector<uint8_t> plain_out_;                // buffered outgoing bytes for loopback ws://
     Stage stage_{Stage::Tls};
     State state_{State::Connecting};
     std::string key_b64_;

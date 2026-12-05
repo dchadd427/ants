@@ -801,6 +801,7 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
         bool first = true;
         for (const game_menu::Row* row : game_menu::rows_for(section, watching_, false)) {
             if (from_start_menu_ && row->id == game_menu::kQuickHelp) continue;
+            if (row->id == game_menu::kHudArt) continue;                       // 3D mode is always active: hide Classic/New 2D HUD art switch
 
             std::vector<int32_t> word_w;
             int32_t control_w = 0;

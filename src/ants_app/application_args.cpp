@@ -168,9 +168,9 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
         } else if (std::strcmp(argv[i], "--join-url") == 0 && i + 1 < argc) {
             cfg.net_role = ApplicationConfig::NetRole::Join;
             mode_given = true;
-            cfg.net_url = argv[++i];                                           // through a game server's WebSocket door: wss:// (the web build also takes ws://)
+            cfg.net_url = argv[++i];                                           // through a game server's WebSocket door: wss:// (or loopback-only ws://127.0.0.1 / ws://localhost)
 #ifndef __EMSCRIPTEN__
-            net::WssUrl parsed_url;                                            // the desktop game speaks the encrypted door only; the one written form is what the rejoin keys call the server
+            net::WssUrl parsed_url;                                            // remote hosts require wss://; loopback ws:// is allowed for local dev; the one written form is what the rejoin keys call the server
             std::string url_why;
             if (!net::parse_wss_url(cfg.net_url, parsed_url, url_why)) {
                 if (cfg.startup_error.empty()) cfg.startup_error = "--join-url " + cfg.net_url + ": " + url_why;

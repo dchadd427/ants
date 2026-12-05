@@ -2,21 +2,41 @@
   'use strict';
 
   const DEFAULT_SERVER_URL = 'https://beta.playants.org';
-  const SETTINGS_STORAGE_KEY = 'ants_uncles_settings_v1';
+  const SETTINGS_STORAGE_KEY = 'ants_uncles_settings_v2';
+  const GAME_SETTINGS_STORAGE_KEY = 'ants_uncles_game_settings_v1';
 
   const DEFAULT_SETTINGS = {
     playerName: 'Player',
+    usernameConfigured: false,
+    lobbyViewMode: 'list',
     serverUrl: DEFAULT_SERVER_URL,
+    devMode: false,
     gameBinaryPath: '',
     displayMode: 'fullscreen',
     resolution: '1920x1080',
     displayIndex: 0,
-    viewMode: '3d',
-    hudArt: 'new',
     showFps: false,
     showPing: true,
     autoMinimizeOnLaunch: true,
     startCardSeconds: 10,
+  };
+
+  const DEFAULT_GAME_SETTINGS = {
+    master: 100,
+    mute: false,
+    soundVolume: 100,
+    musicVolume: 65,
+    fullscreen: true,
+    aspect: '16:9',
+    showFps: false,
+    showPing: false,
+    scrollSpeed: 50,
+    cursorSize: 50,
+    antHealth: 'hurt',
+    antHealthStyle: 'bar',
+    healthChanges: true,
+    chat: true,
+    quickHelp: true,
   };
 
   const OFFICIAL_MAPS_FALLBACK = [
@@ -29,7 +49,7 @@
   ];
 
   function computeLobbyPool(takenCount, batchSize) {
-    const size = Number.isInteger(batchSize) && batchSize > 0 ? batchSize : 50;
+    const size = Number.isInteger(batchSize) && batchSize > 0 ? batchSize : 10;
     const taken = typeof takenCount === 'number' && Number.isFinite(takenCount) && takenCount > 0 ? Math.floor(takenCount) : 0;
     const totalSlots = (Math.floor(taken / size) + 1) * size;
     return { totalSlots, takenCount: taken, emptySlots: totalSlots - taken };
@@ -43,27 +63,23 @@
   function createWebBridge() {
     const statusListeners = new Set();
 
-    function readStoredSettings() {
+    function readJsonStorage(key, defaults) {
       try {
-        const raw = root.localStorage ? root.localStorage.getItem(SETTINGS_STORAGE_KEY) : null;
-        if (!raw) return { ...DEFAULT_SETTINGS };
+        const raw = root.localStorage ? root.localStorage.getItem(key) : null;
+        if (!raw) return { ...defaults };
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          return { ...DEFAULT_SETTINGS, ...parsed };
+          return { ...defaults, ...parsed };
         }
-      } catch (_err) {
-        // Ignore storage errors in restricted browser contexts.
-      }
-      return { ...DEFAULT_SETTINGS };
+      } catch (_err) {}
+      return { ...defaults };
     }
 
-    function writeStoredSettings(patch) {
-      const next = { ...readStoredSettings(), ...(patch && typeof patch === 'object' ? patch : {}) };
+    function writeJsonStorage(key, defaults, patch) {
+      const next = { ...readJsonStorage(key, defaults), ...(patch && typeof patch === 'object' ? patch : {}) };
       try {
-        if (root.localStorage) root.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
-      } catch (_err) {
-        // Ignore quota errors.
-      }
+        if (root.localStorage) root.localStorage.setItem(key, JSON.stringify(next));
+      } catch (_err) {}
       return next;
     }
 
@@ -97,18 +113,33 @@
           displays: [{ index: 0, id: 0, label: 'Browser Viewport', width: w, height: h, scaleFactor: root.devicePixelRatio || 1, primary: true }],
           binaryPath: '',
           dataRoot: '',
-          replaysDir: '',
+          settingsIniPath: '',
+          serverUrl: DEFAULT_SERVER_URL,
+          devMode: false,
           appVersion: '0.1.0',
           gameRunning: false,
         };
       },
       async listMaps() { return OFFICIAL_MAPS_FALLBACK.map((m) => ({ ...m })); },
-      async listReplays() { return []; },
-      async loadSettings() { return readStoredSettings(); },
-      async saveSettings(patch) { return writeStoredSettings(patch); },
-      async fetchHubState(options) {
-        const settings = readStoredSettings();
-        const baseUrl = normalizeServerUrl((options && options.serverUrl) || settings.serverUrl);
+      async loadSettings() {
+        const s = readJsonStorage(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS);
+        s.serverUrl = DEFAULT_SERVER_URL;
+        s.devMode = false;
+        return s;
+      },
+      async saveSettings(patch) {
+        const clean = patch && typeof patch === 'object' ? { ...patch } : {};
+        delete clean.serverUrl;
+        delete clean.devMode;
+        const saved = writeJsonStorage(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS, clean);
+        saved.serverUrl = DEFAULT_SERVER_URL;
+        saved.devMode = false;
+        return saved;
+      },
+      async loadGameSettings() { return readJsonStorage(GAME_SETTINGS_STORAGE_KEY, DEFAULT_GAME_SETTINGS); },
+      async saveGameSettings(patch) { return writeJsonStorage(GAME_SETTINGS_STORAGE_KEY, DEFAULT_GAME_SETTINGS, patch); },
+      async fetchHubState() {
+        const baseUrl = DEFAULT_SERVER_URL;
         const [lobbiesRes, liveRes, statsRes] = await Promise.all([
           fetchJson(`${baseUrl}/lobbies`, 4000),
           fetchJson(`${baseUrl}/live`, 4000),
@@ -121,21 +152,39 @@
         return {
           online,
           serverUrl: baseUrl,
+          devMode: false,
           lobbies,
           live,
           stats,
-          pool: computeLobbyPool(lobbies.length + live.length, 50),
+          pool: computeLobbyPool(lobbies.length + live.length, 10),
           fetchedAt: Date.now(),
           error: online ? '' : lobbiesRes.error || liveRes.error || statsRes.error || 'Offline',
         };
       },
+      async fetchMatchHistory(options) {
+        const baseUrl = DEFAULT_SERVER_URL;
+        const limit = options && Number.isInteger(options.limit) ? options.limit : 50;
+        const historyRes = await fetchJson(`${baseUrl}/history?limit=${limit}`, 6000);
+        if (historyRes.ok && historyRes.data && Array.isArray(historyRes.data.history)) {
+          return { ok: true, source: 'history', serverUrl: baseUrl, items: historyRes.data.history, total: historyRes.data.total || historyRes.data.history.length, error: '' };
+        }
+        const replaysRes = await fetchJson(`${baseUrl}/replays`, 6000);
+        if (replaysRes.ok && replaysRes.data && Array.isArray(replaysRes.data.replays)) {
+          return { ok: true, source: 'replays', serverUrl: baseUrl, items: replaysRes.data.replays, total: replaysRes.data.count || replaysRes.data.replays.length, error: '' };
+        }
+        return { ok: false, source: 'none', serverUrl: baseUrl, items: [], total: 0, error: 'Match history is unavailable.' };
+      },
       async launchGame(options) {
-        const settings = readStoredSettings();
-        const baseUrl = normalizeServerUrl((options && options.server) || settings.serverUrl);
+        const baseUrl = DEFAULT_SERVER_URL;
         if (options && options.liveId) {
           const watchUrl = `${baseUrl}/play?live=${encodeURIComponent(options.liveId)}`;
           root.open(watchUrl, '_blank', 'noopener,noreferrer');
           return { ok: true, mode: 'browser', url: watchUrl };
+        }
+        if (options && options.replayFile) {
+          const replayUrl = `${baseUrl}/play?replay=${encodeURIComponent(options.replayFile)}`;
+          root.open(replayUrl, '_blank', 'noopener,noreferrer');
+          return { ok: true, mode: 'browser', url: replayUrl };
         }
         if (options && options.joinUrl) {
           root.open(options.joinUrl, '_blank', 'noopener,noreferrer');
@@ -151,17 +200,13 @@
         return { ok: false, error: msg };
       },
       async pickBinary() { return { canceled: true, path: '' }; },
-      async loginDiscord(options) {
-        const settings = readStoredSettings();
-        const baseUrl = normalizeServerUrl((options && options.serverUrl) || settings.serverUrl);
-        root.open(`${baseUrl}/hub/login?next=home`, '_blank', 'noopener,noreferrer');
+      async loginDiscord() {
+        root.open(`${DEFAULT_SERVER_URL}/hub/login?next=home`, '_blank', 'noopener,noreferrer');
         return { ok: true, mode: 'browser' };
       },
-      async logoutDiscord(options) {
-        const settings = readStoredSettings();
-        const baseUrl = normalizeServerUrl((options && options.serverUrl) || settings.serverUrl);
+      async logoutDiscord() {
         try {
-          await fetch(`${baseUrl}/hub/logout`, { method: 'POST', credentials: 'include' });
+          await fetch(`${DEFAULT_SERVER_URL}/hub/logout`, { method: 'POST', credentials: 'include' });
         } catch (_err) {}
         return { ok: true };
       },
@@ -182,12 +227,14 @@
       isElectron: true,
       getPlatformInfo: () => bridge.getPlatformInfo(),
       listMaps: () => bridge.listMaps(),
-      listReplays: () => bridge.listReplays(),
+      fetchMatchHistory: (options) => bridge.fetchMatchHistory(options),
       loadSettings: () => bridge.loadSettings(),
       saveSettings: (patch) => bridge.saveSettings(patch),
-      fetchHubState: (options) => bridge.fetchHubState(options),
-      loginDiscord: (options) => (typeof bridge.loginDiscord === 'function' ? bridge.loginDiscord(options) : Promise.resolve({ ok: false })),
-      logoutDiscord: (options) => (typeof bridge.logoutDiscord === 'function' ? bridge.logoutDiscord(options) : Promise.resolve({ ok: false })),
+      loadGameSettings: () => bridge.loadGameSettings(),
+      saveGameSettings: (patch) => bridge.saveGameSettings(patch),
+      fetchHubState: () => bridge.fetchHubState(),
+      loginDiscord: () => (typeof bridge.loginDiscord === 'function' ? bridge.loginDiscord() : Promise.resolve({ ok: false })),
+      logoutDiscord: () => (typeof bridge.logoutDiscord === 'function' ? bridge.logoutDiscord() : Promise.resolve({ ok: false })),
       checkForUpdates: () => (typeof bridge.checkForUpdates === 'function' ? bridge.checkForUpdates() : Promise.resolve({ ok: true, status: 'dev' })),
       installUpdate: () => (typeof bridge.installUpdate === 'function' ? bridge.installUpdate() : Promise.resolve({ ok: false })),
       onUpdaterStatus: (callback) => (typeof bridge.onUpdaterStatus === 'function' ? bridge.onUpdaterStatus(callback) : () => {}),
@@ -203,6 +250,7 @@
   adapter.computeLobbyPool = computeLobbyPool;
   adapter.normalizeServerUrl = normalizeServerUrl;
   adapter.DEFAULT_SETTINGS = { ...DEFAULT_SETTINGS };
+  adapter.DEFAULT_GAME_SETTINGS = { ...DEFAULT_GAME_SETTINGS };
 
   root.AntsPlatform = adapter;
 })(window);

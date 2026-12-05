@@ -5,28 +5,27 @@ const fs = require('fs');
 const os = require('os');
 const { spawn } = require('child_process');
 const { app, BrowserWindow, ipcMain, dialog, screen, session } = require('electron');
-const { computeLobbyPool } = require('./src/lobby_pool');
+const { computeLobbyPool, DEFAULT_BATCH_SIZE } = require('./src/lobby_pool');
+const { loadGameSettingsIni, saveGameSettingsIni } = require('./src/settings_ini');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const ICON_PATH = path.join(REPO_ROOT, 'assets', 'ui_3d', 'app_icon_3d.png');
 const DEFAULT_SERVER_URL = 'https://beta.playants.org';
 const FETCH_TIMEOUT_MS = 4000;
 
+const IS_DEV_SERVER =
+  process.env.ANTS_DEV_MODE === '1' &&
+  typeof process.env.ANTS_SERVER_URL === 'string' &&
+  process.env.ANTS_SERVER_URL.trim().length > 0;
+
 const DEFAULT_SETTINGS = {
-  playerName: (() => {
-    try {
-      return os.userInfo().username || 'Player';
-    } catch (_err) {
-      return 'Player';
-    }
-  })(),
-  serverUrl: DEFAULT_SERVER_URL,
+  playerName: 'Player',
+  usernameConfigured: false,
+  lobbyViewMode: 'list',
   gameBinaryPath: '',
   displayMode: 'fullscreen',
   resolution: '1920x1080',
   displayIndex: 0,
-  viewMode: '3d',
-  hudArt: 'new',
   showFps: false,
   showPing: true,
   autoMinimizeOnLaunch: true,
@@ -49,6 +48,15 @@ let autoUpdaterInstance = null;
 let updaterWired = false;
 const devWatchers = [];
 
+function normalizeServerUrl(raw) {
+  const text = typeof raw === 'string' && raw.trim() ? raw.trim() : DEFAULT_SERVER_URL;
+  return text.replace(/\/+$/, '');
+}
+
+function getActiveServerUrl() {
+  return normalizeServerUrl(IS_DEV_SERVER ? process.env.ANTS_SERVER_URL : DEFAULT_SERVER_URL);
+}
+
 function isExistingFile(filePath) {
   if (!filePath || typeof filePath !== 'string') return false;
   try {
@@ -56,6 +64,22 @@ function isExistingFile(filePath) {
   } catch (_err) {
     return false;
   }
+}
+
+function getSdlPrefDir() {
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    return path.join(appData, 'Ants', 'Ants');
+  }
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'Ants', 'Ants');
+  }
+  const xdg = process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
+  return path.join(xdg, 'Ants', 'Ants');
+}
+
+function getGameSettingsIniPath() {
+  return path.join(getSdlPrefDir(), 'settings.ini');
 }
 
 function getSettingsPath() {
@@ -75,7 +99,17 @@ function loadSettings() {
   } catch (_err) {
     stored = {};
   }
-  return { ...DEFAULT_SETTINGS, ...stored };
+
+  const merged = { ...DEFAULT_SETTINGS, ...stored };
+  if (stored.usernameConfigured === undefined) {
+    const trimmed = typeof stored.playerName === 'string' ? stored.playerName.trim() : '';
+    merged.usernameConfigured = Boolean(trimmed && trimmed.toLowerCase() !== 'player');
+  }
+  merged.serverUrl = getActiveServerUrl();
+  merged.devMode = IS_DEV_SERVER;
+  delete merged.viewMode;
+  delete merged.hudArt;
+  return merged;
 }
 
 function saveSettings(patch) {
@@ -84,10 +118,36 @@ function saveSettings(patch) {
     patch && typeof patch === 'object' && !Array.isArray(patch)
       ? { ...current, ...patch }
       : current;
+
+  const toPersist = { ...next };
+  delete toPersist.serverUrl;
+  delete toPersist.devMode;
+  delete toPersist.viewMode;
+  delete toPersist.hudArt;
+
   const filePath = getSettingsPath();
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, JSON.stringify(next, null, 2), 'utf8');
-  return next;
+  fs.writeFileSync(filePath, JSON.stringify(toPersist, null, 2), 'utf8');
+
+  // Keep overlapping settings.ini keys in sync with Electron config.
+  try {
+    const iniPatch = {};
+    if (patch && typeof patch.displayMode === 'string') {
+      iniPatch.fullscreen = patch.displayMode !== 'windowed';
+    }
+    if (patch && typeof patch.showFps === 'boolean') iniPatch.showFps = patch.showFps;
+    if (patch && typeof patch.showPing === 'boolean') iniPatch.showPing = patch.showPing;
+    if (patch && typeof patch.playerName === 'string' && patch.playerName.trim()) {
+      iniPatch.name = patch.playerName.trim();
+    }
+    if (Object.keys(iniPatch).length > 0) {
+      saveGameSettingsIni(getGameSettingsIniPath(), iniPatch);
+    }
+  } catch (_err) {
+    // Non-fatal if settings.ini directory is temporarily unavailable.
+  }
+
+  return loadSettings();
 }
 
 function findGameBinary(configuredPath) {
@@ -125,18 +185,6 @@ function findGameBinary(configuredPath) {
     if (isExistingFile(candidate)) return candidate;
   }
   return '';
-}
-
-function getSdlPrefDir() {
-  if (process.platform === 'win32') {
-    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
-    return path.join(appData, 'Ants', 'Ants');
-  }
-  if (process.platform === 'darwin') {
-    return path.join(os.homedir(), 'Library', 'Application Support', 'Ants', 'Ants');
-  }
-  const xdg = process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
-  return path.join(xdg, 'Ants', 'Ants');
 }
 
 function formatMapDisplayName(fileName) {
@@ -195,44 +243,6 @@ function listMaps() {
   return results;
 }
 
-function listReplays() {
-  const prefDir = getSdlPrefDir();
-  const dirs = [path.join(prefDir, 'replays'), prefDir];
-  const seen = new Set();
-  const replays = [];
-
-  for (const dirPath of dirs) {
-    if (!fs.existsSync(dirPath)) continue;
-    let entries = [];
-    try {
-      entries = fs.readdirSync(dirPath, { withFileTypes: true });
-    } catch (_err) {
-      continue;
-    }
-    for (const entry of entries) {
-      if (!entry.isFile() || !/\.antsrep$/i.test(entry.name)) continue;
-      const fullPath = path.join(dirPath, entry.name);
-      if (seen.has(fullPath)) continue;
-      seen.add(fullPath);
-      try {
-        const stat = fs.statSync(fullPath);
-        replays.push({
-          name: entry.name,
-          displayName: entry.name.replace(/\.antsrep$/i, ''),
-          path: fullPath,
-          size: stat.size,
-          mtimeMs: stat.mtimeMs,
-        });
-      } catch (_err) {
-        // Skip unreadable entries
-      }
-    }
-  }
-
-  replays.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  return replays;
-}
-
 async function fetchJsonWithTimeout(url, timeoutMs = FETCH_TIMEOUT_MS) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -255,14 +265,8 @@ async function fetchJsonWithTimeout(url, timeoutMs = FETCH_TIMEOUT_MS) {
   }
 }
 
-function normalizeServerUrl(raw) {
-  const text = typeof raw === 'string' && raw.trim() ? raw.trim() : DEFAULT_SERVER_URL;
-  return text.replace(/\/+$/, '');
-}
-
-async function fetchHubState(options) {
-  const settings = loadSettings();
-  const baseUrl = normalizeServerUrl((options && options.serverUrl) || settings.serverUrl);
+async function fetchHubState() {
+  const baseUrl = getActiveServerUrl();
 
   const [lobbiesRes, liveRes, statsRes] = await Promise.all([
     fetchJsonWithTimeout(`${baseUrl}/lobbies`),
@@ -282,17 +286,59 @@ async function fetchHubState(options) {
   const stats = statsRes.ok && statsRes.data && typeof statsRes.data === 'object' ? statsRes.data : null;
 
   const takenCount = lobbies.length + live.length;
-  const pool = computeLobbyPool(takenCount, 50);
+  const pool = computeLobbyPool(takenCount, DEFAULT_BATCH_SIZE);
 
   return {
     online,
     serverUrl: baseUrl,
+    devMode: IS_DEV_SERVER,
     lobbies,
     live,
     stats,
     pool,
     fetchedAt: Date.now(),
     error: online ? '' : lobbiesRes.error || liveRes.error || statsRes.error || 'Offline',
+  };
+}
+
+async function fetchMatchHistory(options) {
+  const baseUrl = getActiveServerUrl();
+  const limit =
+    options && Number.isInteger(options.limit) && options.limit >= 1 && options.limit <= 100
+      ? options.limit
+      : 50;
+
+  const historyRes = await fetchJsonWithTimeout(`${baseUrl}/history?limit=${limit}`, 6000);
+  if (historyRes.ok && historyRes.data && Array.isArray(historyRes.data.history)) {
+    return {
+      ok: true,
+      source: 'history',
+      serverUrl: baseUrl,
+      items: historyRes.data.history,
+      total: typeof historyRes.data.total === 'number' ? historyRes.data.total : historyRes.data.history.length,
+      error: '',
+    };
+  }
+
+  const replaysRes = await fetchJsonWithTimeout(`${baseUrl}/replays`, 6000);
+  if (replaysRes.ok && replaysRes.data && Array.isArray(replaysRes.data.replays)) {
+    return {
+      ok: true,
+      source: 'replays',
+      serverUrl: baseUrl,
+      items: replaysRes.data.replays,
+      total: typeof replaysRes.data.count === 'number' ? replaysRes.data.count : replaysRes.data.replays.length,
+      error: '',
+    };
+  }
+
+  return {
+    ok: false,
+    source: 'none',
+    serverUrl: baseUrl,
+    items: [],
+    total: 0,
+    error: historyRes.error || replaysRes.error || 'Match history is unavailable.',
   };
 }
 
@@ -361,15 +407,9 @@ function buildGameArgs(options, settings) {
     args.push('--token', opts.token.trim());
   }
 
-  const viewMode = opts.view || settings.viewMode || '3d';
-  if (viewMode === '3d' || viewMode === '2d') {
-    args.push('--view', viewMode);
-  }
-
-  const hudArt = opts.hudArt || settings.hudArt;
-  if (hudArt === 'new' || hudArt === 'classic') {
-    args.push('--hud-art', hudArt);
-  }
+  // Always launch in 3D mode with Modern HUD.
+  args.push('--view', '3d');
+  args.push('--hud-art', 'new');
 
   const wantFullscreen =
     opts.fullscreen === true
@@ -416,9 +456,9 @@ function restoreMainWindow() {
   mainWindow.focus();
 }
 
-async function fetchLiveReplayBytes(url, timeoutMs) {
+async function fetchBinaryBytes(url, timeoutMs) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs || 5000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs || 8000);
   try {
     const res = await fetch(url, {
       method: 'GET',
@@ -443,7 +483,7 @@ function writeFileAtomic(targetPath, buffer) {
   fs.renameSync(partPath, targetPath);
 }
 
-function cleanupLiveReplayFiles(tempPath) {
+function cleanupTempReplayFiles(tempPath) {
   if (!tempPath) return;
   for (const p of [tempPath, `${tempPath}.part`]) {
     try {
@@ -467,14 +507,14 @@ async function launchGame(options) {
   }
 
   const opts = options && typeof options === 'object' ? { ...options } : {};
-  let liveTempPath = '';
+  const baseUrl = getActiveServerUrl();
+  let tempReplayPath = '';
   let liveStreamUrl = '';
   let liveLastBytes = 0;
 
   if (typeof opts.liveId === 'string' && opts.liveId.trim()) {
-    const baseUrl = normalizeServerUrl(opts.serverUrl || opts.server || settings.serverUrl);
     liveStreamUrl = `${baseUrl}/live/${encodeURIComponent(opts.liveId.trim())}`;
-    const initial = await fetchLiveReplayBytes(liveStreamUrl, 5000);
+    const initial = await fetchBinaryBytes(liveStreamUrl, 5000);
     if (!initial.ok || !initial.buffer || initial.buffer.length === 0) {
       return {
         ok: false,
@@ -484,16 +524,42 @@ async function launchGame(options) {
       };
     }
     const safeId = opts.liveId.trim().replace(/[^A-Za-z0-9._-]/g, '_') || 'match';
-    liveTempPath = path.join(os.tmpdir(), `ants-live-${safeId}.antsrep`);
+    tempReplayPath = path.join(os.tmpdir(), `ants-live-${safeId}.antsrep`);
     try {
-      writeFileAtomic(liveTempPath, initial.buffer);
+      writeFileAtomic(tempReplayPath, initial.buffer);
       liveLastBytes = initial.buffer.length;
     } catch (err) {
-      cleanupLiveReplayFiles(liveTempPath);
+      cleanupTempReplayFiles(tempReplayPath);
       return { ok: false, error: `Failed to stage live stream: ${err && err.message ? err.message : String(err)}` };
     }
-    opts.replay = liveTempPath;
+    opts.replay = tempReplayPath;
     opts.replayLive = true;
+    delete opts.joinUrl;
+    delete opts.server;
+    delete opts.room;
+  } else if (typeof opts.replayFile === 'string' && opts.replayFile.trim()) {
+    const rawFile = opts.replayFile.trim();
+    const fileName = /\.antsrep$/i.test(rawFile) ? rawFile : `${rawFile}.antsrep`;
+    const downloadUrl = `${baseUrl}/replays/${encodeURIComponent(fileName)}`;
+    const downloaded = await fetchBinaryBytes(downloadUrl, 12000);
+    if (!downloaded.ok || !downloaded.buffer || downloaded.buffer.length === 0) {
+      return {
+        ok: false,
+        error: downloaded.status
+          ? `Replay file unavailable on server (HTTP ${downloaded.status})`
+          : `Could not download replay (${downloaded.error || 'network error'})`,
+      };
+    }
+    const safeName = fileName.replace(/[^A-Za-z0-9._-]/g, '_');
+    tempReplayPath = path.join(os.tmpdir(), `ants-replay-${safeName}`);
+    try {
+      writeFileAtomic(tempReplayPath, downloaded.buffer);
+    } catch (err) {
+      cleanupTempReplayFiles(tempReplayPath);
+      return { ok: false, error: `Failed to save replay file: ${err && err.message ? err.message : String(err)}` };
+    }
+    opts.replay = tempReplayPath;
+    delete opts.replayLive;
     delete opts.joinUrl;
     delete opts.server;
     delete opts.room;
@@ -514,7 +580,7 @@ async function launchGame(options) {
       windowsHide: false,
     });
   } catch (err) {
-    cleanupLiveReplayFiles(liveTempPath);
+    cleanupTempReplayFiles(tempReplayPath);
     const message = err && err.message ? err.message : String(err);
     sendGameStatus({ state: 'error', error: message });
     return { ok: false, error: message };
@@ -522,24 +588,24 @@ async function launchGame(options) {
 
   let livePollTimer = null;
   let livePollInFlight = false;
-  const stopLivePoll = (removeFiles) => {
+  const stopTempReplay = (removeFiles) => {
     if (livePollTimer) {
       clearInterval(livePollTimer);
       livePollTimer = null;
     }
-    if (removeFiles) cleanupLiveReplayFiles(liveTempPath);
+    if (removeFiles) cleanupTempReplayFiles(tempReplayPath);
   };
 
-  if (liveTempPath && liveStreamUrl) {
+  if (tempReplayPath && liveStreamUrl) {
     livePollTimer = setInterval(async () => {
       if (livePollInFlight || !activeGameChild) return;
       livePollInFlight = true;
       try {
-        const res = await fetchLiveReplayBytes(liveStreamUrl, 5000);
+        const res = await fetchBinaryBytes(liveStreamUrl, 5000);
         if (res.status === 404) {
-          stopLivePoll(false);
+          stopTempReplay(false);
         } else if (res.ok && res.buffer && res.buffer.length > liveLastBytes) {
-          writeFileAtomic(liveTempPath, res.buffer);
+          writeFileAtomic(tempReplayPath, res.buffer);
           liveLastBytes = res.buffer.length;
         }
       } catch (_err) {
@@ -558,7 +624,7 @@ async function launchGame(options) {
   }
 
   child.on('error', (err) => {
-    stopLivePoll(true);
+    stopTempReplay(true);
     activeGameChild = null;
     restoreMainWindow();
     sendGameStatus({
@@ -568,7 +634,7 @@ async function launchGame(options) {
   });
 
   child.on('exit', (code, signal) => {
-    stopLivePoll(true);
+    stopTempReplay(true);
     activeGameChild = null;
     restoreMainWindow();
     sendGameStatus({
@@ -600,7 +666,9 @@ function getPlatformInfo() {
     displays,
     binaryPath: findGameBinary(settings.gameBinaryPath),
     dataRoot: REPO_ROOT,
-    replaysDir: path.join(getSdlPrefDir(), 'replays'),
+    settingsIniPath: getGameSettingsIniPath(),
+    serverUrl: getActiveServerUrl(),
+    devMode: IS_DEV_SERVER,
     appVersion: app.getVersion(),
     gameRunning: Boolean(activeGameChild),
   };
@@ -688,9 +756,8 @@ async function hasHubAuthCookie(baseUrl) {
   }
 }
 
-function loginDiscord(options) {
-  const settings = loadSettings();
-  const baseUrl = normalizeServerUrl((options && options.serverUrl) || settings.serverUrl);
+function loginDiscord() {
+  const baseUrl = getActiveServerUrl();
   let targetOrigin = '';
   try {
     targetOrigin = new URL(baseUrl).origin;
@@ -768,9 +835,8 @@ function loginDiscord(options) {
   });
 }
 
-async function logoutDiscord(options) {
-  const settings = loadSettings();
-  const baseUrl = normalizeServerUrl((options && options.serverUrl) || settings.serverUrl);
+async function logoutDiscord() {
+  const baseUrl = getActiveServerUrl();
   try {
     const cookies = await session.defaultSession.cookies.get({ url: baseUrl });
     for (const c of cookies) {
@@ -787,12 +853,14 @@ async function logoutDiscord(options) {
 function registerIpcHandlers() {
   ipcMain.handle('platform:info', () => getPlatformInfo());
   ipcMain.handle('maps:list', () => listMaps());
-  ipcMain.handle('replays:list', () => listReplays());
+  ipcMain.handle('history:fetch', (_event, options) => fetchMatchHistory(options));
   ipcMain.handle('settings:load', () => loadSettings());
   ipcMain.handle('settings:save', (_event, patch) => saveSettings(patch));
-  ipcMain.handle('hub:fetchState', (_event, options) => fetchHubState(options));
-  ipcMain.handle('auth:loginDiscord', (_event, options) => loginDiscord(options));
-  ipcMain.handle('auth:logoutDiscord', (_event, options) => logoutDiscord(options));
+  ipcMain.handle('gameSettings:load', () => loadGameSettingsIni(getGameSettingsIniPath()));
+  ipcMain.handle('gameSettings:save', (_event, patch) => saveGameSettingsIni(getGameSettingsIniPath(), patch));
+  ipcMain.handle('hub:fetchState', () => fetchHubState());
+  ipcMain.handle('auth:loginDiscord', () => loginDiscord());
+  ipcMain.handle('auth:logoutDiscord', () => logoutDiscord());
   ipcMain.handle('updater:check', async () => {
     if (!app.isPackaged) {
       const payload = { ok: true, status: 'dev', version: app.getVersion() };
@@ -860,58 +928,58 @@ if (!gotSingleInstanceLock) {
     restoreMainWindow();
   });
 
-function setupDevAutoReload() {
-  if (app.isPackaged || process.env.ANTS_NO_WATCH === '1') return;
+  function setupDevAutoReload() {
+    if (app.isPackaged || process.env.ANTS_NO_WATCH === '1') return;
 
-  const rendererDir = path.join(__dirname, 'renderer');
-  let reloadTimer = null;
-  try {
-    const rendererWatcher = fs.watch(rendererDir, (_eventType, filename) => {
-      if (filename && !/\.(html|css|js)$/i.test(String(filename))) return;
-      if (reloadTimer) clearTimeout(reloadTimer);
-      reloadTimer = setTimeout(() => {
-        reloadTimer = null;
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.reloadIgnoringCache();
-        }
-      }, 150);
-    });
-    devWatchers.push(rendererWatcher);
-  } catch (_err) {}
+    const rendererDir = path.join(__dirname, 'renderer');
+    let reloadTimer = null;
+    try {
+      const rendererWatcher = fs.watch(rendererDir, (_eventType, filename) => {
+        if (filename && !/\.(html|css|js)$/i.test(String(filename))) return;
+        if (reloadTimer) clearTimeout(reloadTimer);
+        reloadTimer = setTimeout(() => {
+          reloadTimer = null;
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.reloadIgnoringCache();
+          }
+        }, 150);
+      });
+      devWatchers.push(rendererWatcher);
+    } catch (_err) {}
 
-  let relaunchTimer = null;
-  let relaunching = false;
-  const triggerRelaunch = () => {
-    if (relaunching) return;
-    if (relaunchTimer) clearTimeout(relaunchTimer);
-    relaunchTimer = setTimeout(() => {
-      relaunchTimer = null;
+    let relaunchTimer = null;
+    let relaunching = false;
+    const triggerRelaunch = () => {
       if (relaunching) return;
-      relaunching = true;
+      if (relaunchTimer) clearTimeout(relaunchTimer);
+      relaunchTimer = setTimeout(() => {
+        relaunchTimer = null;
+        if (relaunching) return;
+        relaunching = true;
+        for (const w of devWatchers) {
+          try { w.close(); } catch (_err) {}
+        }
+        app.relaunch();
+        app.exit(0);
+      }, 250);
+    };
+
+    for (const file of ['main.js', 'preload.js']) {
+      try {
+        const watcher = fs.watch(path.join(__dirname, file), () => triggerRelaunch());
+        devWatchers.push(watcher);
+      } catch (_err) {}
+    }
+
+    app.on('will-quit', () => {
+      if (reloadTimer) clearTimeout(reloadTimer);
+      if (relaunchTimer) clearTimeout(relaunchTimer);
       for (const w of devWatchers) {
         try { w.close(); } catch (_err) {}
       }
-      app.relaunch();
-      app.exit(0);
-    }, 250);
-  };
-
-  for (const file of ['main.js', 'preload.js']) {
-    try {
-      const watcher = fs.watch(path.join(__dirname, file), () => triggerRelaunch());
-      devWatchers.push(watcher);
-    } catch (_err) {}
+      devWatchers.length = 0;
+    });
   }
-
-  app.on('will-quit', () => {
-    if (reloadTimer) clearTimeout(reloadTimer);
-    if (relaunchTimer) clearTimeout(relaunchTimer);
-    for (const w of devWatchers) {
-      try { w.close(); } catch (_err) {}
-    }
-    devWatchers.length = 0;
-  });
-}
 
   app.whenReady().then(() => {
     registerIpcHandlers();

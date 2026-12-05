@@ -22,6 +22,8 @@ The engine loads the original game's data files (`ants.chd` and `Maps/*.LVL`) di
 
 The script builds the game each time it starts (quick when nothing changed) and opens one game with the start menu. Its options, the other ways to build, and the web build are in [Build and run](docs/BUILD_AND_RUN.md#quick-launch-desktop).
 
+**Desktop Hub (`electron-client/`):** the cross-platform **Ants & Uncles** Electron client provides a scrollable lobby browser (Open & Waiting, dynamic 10-room Empty pool, and In-Progress matches with List / Compact Tiles views), persistent 2-tab Global + Room chat with Discord login, Server Match History with 1-click native replay playback, native 3D live spectating, and full `settings.ini`-synced Settings. Run `cd electron-client && npm install && npm start` to connect to `beta.playants.org`, or `npm run dev` for the 1-command local dev stack (spawns native `ants_server`, a local proxy + built-in Dev Hub on `http://127.0.0.1:8080`, and Electron with `DEV · localhost:8080` and loopback `ws://` support).
+
 **Support the project:** if you enjoy the game, you can [buy me a coffee](https://buymeacoffee.com/dchadd).
 
 ## Documentation

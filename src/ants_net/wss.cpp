@@ -45,8 +45,9 @@ bool has_token(const std::string& value, const char* token) {
 
 std::string wss_build_request(const WssUrl& url, const std::string& key_b64) {
     const bool v6 = url.host.find(':') != std::string::npos;
+    const uint16_t default_port = url.tls ? kWssDefaultPort : kWsDefaultPort;
     std::string r = "GET " + url.target + " HTTP/1.1\r\n";
-    r += "Host: " + (v6 ? "[" + url.host + "]" : url.host) + (url.port != kWssDefaultPort ? ":" + std::to_string(url.port) : std::string()) + "\r\n";
+    r += "Host: " + (v6 ? "[" + url.host + "]" : url.host) + (url.port != default_port ? ":" + std::to_string(url.port) : std::string()) + "\r\n";
     r += "Upgrade: websocket\r\n";
     r += "Connection: Upgrade\r\n";
     r += "Sec-WebSocket-Key: " + key_b64 + "\r\n";
@@ -138,20 +139,30 @@ struct WssConnection::Priming {
     std::atomic<int> state{0};
 };
 
-WssConnection::WssConnection(const WssUrl& url, std::unique_ptr<TlsClient> tls, uint32_t timeout_ms, const std::string& address, const TlsTrust& trust)
-    : url_(url), tls_(std::move(tls)), started_(std::chrono::steady_clock::now()), timeout_ms_(timeout_ms), address_(address), trust_(trust), parser_(false, kMaxMessageBytes) {}
+WssConnection::WssConnection(const WssUrl& url, std::unique_ptr<TlsClient> tls, std::unique_ptr<TcpStream> plain_stream, uint32_t timeout_ms, const std::string& address, const TlsTrust& trust)
+    : url_(url), tls_(std::move(tls)), plain_stream_(std::move(plain_stream)), started_(std::chrono::steady_clock::now()), timeout_ms_(timeout_ms), address_(address), trust_(trust), parser_(false, kMaxMessageBytes) {}
 
 WssConnection::~WssConnection() { close(); }
 
 std::unique_ptr<WssConnection> WssConnection::connect(const WssUrl& url, const std::string& address, const TlsTrust& trust, std::string& why, uint32_t timeout_ms) {
+    if (!url.tls && !is_loopback_host(url.host)) {
+        why = "ws:// is not encrypted: write wss:// (the game sends no chat line or seat key over an unencrypted WebSocket).";
+        return nullptr;
+    }
     std::unique_ptr<TcpStream> stream = TcpStream::connect(address.empty() ? url.host : address, url.port);
     if (!stream) {
         why = "The server could not be reached.";
         return nullptr;
     }
-    std::unique_ptr<TlsClient> tls = TlsClient::start(std::move(stream), url.host, trust, why);
-    if (!tls) return nullptr;
-    std::unique_ptr<WssConnection> c(new WssConnection(url, std::move(tls), timeout_ms, address, trust));
+    std::unique_ptr<TlsClient> tls;
+    std::unique_ptr<TcpStream> plain;
+    if (url.tls) {
+        tls = TlsClient::start(std::move(stream), url.host, trust, why);
+        if (!tls) return nullptr;
+    } else {
+        plain = std::move(stream);
+    }
+    std::unique_ptr<WssConnection> c(new WssConnection(url, std::move(tls), std::move(plain), timeout_ms, address, trust));
     std::array<uint8_t, 16> key{};
     if (!tls_random(key.data(), key.size())) {
         why = "The security library has no random numbers on this computer.";
@@ -161,29 +172,68 @@ std::unique_ptr<WssConnection> WssConnection::connect(const WssUrl& url, const s
     return c;
 }
 
+bool WssConnection::transport_open() const {
+    if (tls_) return tls_->state() == TlsClient::State::Open;
+    return plain_stream_ && plain_stream_->state() == TcpStream::State::Open;
+}
+
+long WssConnection::transport_read(uint8_t* buf, size_t size) {
+    if (tls_) return tls_->read(buf, size);
+    if (!plain_stream_) return -1;
+    return plain_stream_->recv(buf, size);
+}
+
+long WssConnection::transport_write(const uint8_t* data, size_t size) {
+    if (tls_) return tls_->write(data, size);
+    if (!plain_stream_ || plain_stream_->state() != TcpStream::State::Open) return -1;
+    plain_out_.insert(plain_out_.end(), data, data + size);
+    transport_flush();
+    return plain_stream_->state() == TcpStream::State::Open ? static_cast<long>(size) : -1;
+}
+
+size_t WssConnection::transport_flush() {
+    if (tls_) return tls_->flush();
+    if (!plain_stream_) return plain_out_.size();
+    while (!plain_out_.empty()) {
+        const long n = plain_stream_->send(plain_out_.data(), plain_out_.size());
+        if (n > 0) {
+            plain_out_.erase(plain_out_.begin(), plain_out_.begin() + n);
+        } else {
+            break;
+        }
+    }
+    return plain_out_.size();
+}
+
+void WssConnection::transport_close() {
+    if (tls_) tls_->close();
+    if (plain_stream_) plain_stream_->close();
+    plain_out_.clear();
+}
+
 void WssConnection::fail(const std::string& why) {
     if (state_ == State::Failed || state_ == State::Closed) return;
     state_ = State::Failed;
     stage_ = Stage::Done;
     if (failure_.empty()) failure_ = why;
-    if (tls_) tls_->close();
+    transport_close();
 }
 
 void WssConnection::finish(State end_state) {
     state_ = end_state;
     stage_ = Stage::Done;
-    if (tls_) tls_->close();
+    transport_close();
 }
 
 bool WssConnection::enqueue(WsOpcode opcode, const uint8_t* data, size_t size) {
-    if (!tls_ || tls_->state() != TlsClient::State::Open) return false;
+    if (!transport_open()) return false;
     std::array<uint8_t, 4> mask{};
     if (!tls_random(mask.data(), mask.size())) {
         fail("The security library has no random numbers on this computer.");
         return false;
     }
     const std::vector<uint8_t> frame = ws_encode_frame(opcode, data, size, true, &mask);
-    return tls_->write(frame.data(), frame.size()) >= 0;
+    return transport_write(frame.data(), frame.size()) >= 0;
 }
 
 // The handshakes of TCP and TLS, then the upgrade. True when the frames flow (the link is Open); false while it is still being made or after it failed.
@@ -204,29 +254,39 @@ bool WssConnection::pump_handshakes() {
         return false;
     }
     if (stage_ == Stage::Tls) {
-        switch (tls_->advance()) {
-            case TlsClient::State::Handshaking: return false;
-            case TlsClient::State::Failed:
-                if (start_priming()) return false;
-                fail(tls_->error());
-                return false;
-            case TlsClient::State::Closed: fail("The server closed the connection before the secure link was made."); return false;
-            case TlsClient::State::Open: break;
+        if (tls_) {
+            switch (tls_->advance()) {
+                case TlsClient::State::Handshaking: return false;
+                case TlsClient::State::Failed:
+                    if (start_priming()) return false;
+                    fail(tls_->error());
+                    return false;
+                case TlsClient::State::Closed: fail("The server closed the connection before the secure link was made."); return false;
+                case TlsClient::State::Open: break;
+            }
+        } else {
+            switch (plain_stream_->state()) {
+                case TcpStream::State::Connecting: return false;
+                case TcpStream::State::Failed: fail("The server could not be reached."); return false;
+                case TcpStream::State::Closed: fail("The server closed the connection before the game link was made."); return false;
+                case TcpStream::State::Open: break;
+            }
         }
         const std::string request = wss_build_request(url_, key_b64_);
-        if (tls_->write(reinterpret_cast<const uint8_t*>(request.data()), request.size()) < 0) {
-            fail(tls_->error().empty() ? "The secure link to the server broke." : tls_->error());
+        if (transport_write(reinterpret_cast<const uint8_t*>(request.data()), request.size()) < 0) {
+            fail(tls_ && !tls_->error().empty() ? tls_->error() : "The link to the server broke.");
             return false;
         }
         stage_ = Stage::Upgrade;
     }
     if (stage_ == Stage::Upgrade) {
-        tls_->advance();                                                        // (pushes the request on)
+        if (tls_) tls_->advance();                                              // (pushes the request on)
+        else transport_flush();
         uint8_t buf[2048];
         for (int rounds = 0; rounds < 8 && stage_ == Stage::Upgrade; ++rounds) {
-            const long n = tls_->read(buf, sizeof(buf));
+            const long n = transport_read(buf, sizeof(buf));
             if (n < 0) {
-                fail(tls_->error().empty() ? "The server closed the connection before it accepted the game connection." : tls_->error());
+                fail(tls_ && !tls_->error().empty() ? tls_->error() : "The server closed the connection before it accepted the game connection.");
                 return false;
             }
             if (n == 0) break;
@@ -308,7 +368,7 @@ bool WssConnection::drain_parser() {
                 // the server's status is echoed (nothing, if it sent none), then the link is closed
                 const std::vector<uint8_t> body = status == kWsCloseNoStatus ? std::vector<uint8_t>() : ws_close_payload(status);
                 enqueue(WsOpcode::Close, body.data(), body.size());
-                if (tls_) tls_->flush();
+                transport_flush();
                 finish(State::Closed);
                 return false;
             }
@@ -316,7 +376,7 @@ bool WssConnection::drain_parser() {
                 // the server broke the protocol: say with which status, then close
                 const std::vector<uint8_t> body = ws_close_payload(status);
                 enqueue(WsOpcode::Close, body.data(), body.size());
-                if (tls_) tls_->flush();
+                transport_flush();
                 fail("The server broke the rules of the game connection.");
                 return false;
             }
@@ -325,22 +385,29 @@ bool WssConnection::drain_parser() {
 }
 
 void WssConnection::pump() {
-    if (state_ == State::Closed || state_ == State::Failed || !tls_) return;
+    if (state_ == State::Closed || state_ == State::Failed || (!tls_ && !plain_stream_)) return;
     if (!pump_handshakes()) return;
     if (!drain_parser()) return;
-    tls_->advance();
-    if (tls_->state() == TlsClient::State::Failed) return fail(tls_->error());
+    if (tls_) {
+        tls_->advance();
+        if (tls_->state() == TlsClient::State::Failed) return fail(tls_->error());
+    } else {
+        transport_flush();
+        if (plain_stream_->state() == TcpStream::State::Failed) return fail("The link to the server broke.");
+    }
     uint8_t buf[16384];
     for (int rounds = 0; rounds < 16; ++rounds) {                               // bounded per pump so that a flooding peer cannot stall the game
         if (messages_.size() >= TcpConnection::kMaxInboxMessages || inbox_bytes_ >= TcpConnection::kMaxInboxBytes) break;      // not read until the game has taken what is here
-        const long n = tls_->read(buf, sizeof(buf));
+        const long n = transport_read(buf, sizeof(buf));
         if (n > 0) {
             parser_.feed(buf, static_cast<size_t>(n));
             if (!drain_parser()) return;
         } else if (n == 0) {
             break;
-        } else if (tls_->state() == TlsClient::State::Failed) {
+        } else if (tls_ && tls_->state() == TlsClient::State::Failed) {
             return fail(tls_->error());
+        } else if (plain_stream_ && plain_stream_->state() == TcpStream::State::Failed) {
+            return fail("The link to the server broke.");
         } else {                                                                // the server closed the link without a close frame
             return finish(State::Closed);
         }
@@ -355,7 +422,7 @@ bool WssConnection::send(const std::vector<uint8_t>& message) {
         if (state_ != State::Open) return false;
     }
     if (!enqueue(WsOpcode::Binary, message.data(), message.size())) {
-        if (state_ == State::Open) fail(tls_ && !tls_->error().empty() ? tls_->error() : "The secure link to the server broke.");
+        if (state_ == State::Open) fail(tls_ && !tls_->error().empty() ? tls_->error() : "The link to the server broke.");
         return false;
     }
     pump();
@@ -372,13 +439,13 @@ bool WssConnection::poll(std::vector<uint8_t>& message) {
 }
 
 void WssConnection::close() {
-    if (state_ == State::Open && tls_) {
+    if (state_ == State::Open && (tls_ || plain_stream_)) {
         const std::vector<uint8_t> body = ws_close_payload(kWsCloseNormal);
         enqueue(WsOpcode::Close, body.data(), body.size());                     // goodbye, best effort: nothing is waited for
-        tls_->flush();
+        transport_flush();
     }
     if (state_ != State::Failed && state_ != State::Closed) finish(State::Closed);
-    else if (tls_) tls_->close();
+    else transport_close();
 }
 
 }  // namespace ants::net

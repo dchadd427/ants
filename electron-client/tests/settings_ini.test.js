@@ -1,0 +1,80 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {
+  DEFAULT_GAME_SETTINGS,
+  parseIniText,
+  loadGameSettingsIni,
+  saveGameSettingsIni,
+} = require('../src/settings_ini');
+
+test('returns defaults when settings.ini does not exist', () => {
+  const missing = path.join(os.tmpdir(), `ants-nonexistent-${Date.now()}.ini`);
+  const loaded = loadGameSettingsIni(missing);
+  assert.deepEqual(loaded, DEFAULT_GAME_SETTINGS);
+});
+
+test('saves and reloads settings.ini while preserving unknown keys', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-ini-test-'));
+  const iniPath = path.join(dir, 'settings.ini');
+  try {
+    fs.writeFileSync(iniPath, 'custom_key=keep_me\nQuick Chat F9=Attack!\n', 'utf8');
+
+    const saved = saveGameSettingsIni(iniPath, {
+      master: 75,
+      mute: true,
+      soundVolume: 80,
+      musicVolume: 40,
+      fullscreen: false,
+      aspect: '21:9',
+      showFps: true,
+      showPing: true,
+      scrollSpeed: 70,
+      cursorSize: 64,
+      antHealth: 'all',
+      antHealthStyle: 'number',
+      healthChanges: false,
+      chat: false,
+      quickHelp: false,
+      name: 'Commander',
+    });
+
+    assert.equal(saved.master, 75);
+    assert.equal(saved.mute, true);
+    assert.equal(saved.soundVolume, 80);
+    assert.equal(saved.musicVolume, 40);
+    assert.equal(saved.fullscreen, false);
+    assert.equal(saved.aspect, '21:9');
+    assert.equal(saved.showFps, true);
+    assert.equal(saved.showPing, true);
+    assert.equal(saved.scrollSpeed, 70);
+    assert.equal(saved.cursorSize, 64);
+    assert.equal(saved.antHealth, 'all');
+    assert.equal(saved.antHealthStyle, 'number');
+    assert.equal(saved.healthChanges, false);
+    assert.equal(saved.chat, false);
+    assert.equal(saved.quickHelp, false);
+
+    const raw = fs.readFileSync(iniPath, 'utf8');
+    const parsed = parseIniText(raw);
+    assert.equal(parsed.get('custom_key'), 'keep_me');
+    assert.equal(parsed.get('Quick Chat F9'), 'Attack!');
+    assert.equal(parsed.get('name'), 'Commander');
+    assert.equal(parsed.get('Sound Volume'), '80');
+    assert.equal(parsed.get('Music Volume'), '40');
+    assert.equal(parsed.get('Scroll Speed'), '70');
+    assert.equal(parsed.get('Participate In Chat'), '0');
+    assert.equal(parsed.get('Show Quick Help at Startup'), '0');
+    assert.equal(parsed.get('fullscreen'), 'off');
+    assert.equal(parsed.get('mute'), 'on');
+
+    const reloaded = loadGameSettingsIni(iniPath);
+    assert.deepEqual(reloaded, saved);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -1,15 +1,15 @@
 'use strict';
 
-const DEFAULT_BATCH_SIZE = 50;
+const DEFAULT_BATCH_SIZE = 10;
 
 /**
  * Computes the dynamic lobby slot pool for Ants & Uncles.
- * Starts with `batchSize` (50) total slots; as open/locked/live games fill
+ * Starts with `batchSize` (10) total slots; as open/locked/live games fill
  * slots, they consume from the pool, and once a block of `batchSize` fills up,
- * the pool expands by another `batchSize` (50 -> 100 -> 150 -> ...).
+ * the pool expands by another `batchSize` (10 -> 20 -> 30 -> ...).
  *
  * @param {number} takenCount Number of active lobbies (open + locked + live).
- * @param {number} [batchSize=50] Slot increment per expansion block.
+ * @param {number} [batchSize=10] Slot increment per expansion block.
  * @returns {{ totalSlots: number, takenCount: number, emptySlots: number }}
  */
 function computeLobbyPool(takenCount, batchSize = DEFAULT_BATCH_SIZE) {

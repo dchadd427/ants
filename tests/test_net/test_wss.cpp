@@ -269,8 +269,34 @@ int main() {
         std::string why_other;
         WssUrl other;
         ASSERT_FALSE(parse_wss_url("ws://example.test/ws", plain, why_plain));
+        ASSERT_FALSE(parse_wss_url("ws://192.168.1.5:8080/ws", plain, why_plain));
         ASSERT_FALSE(parse_wss_url("https://example.test/ws", other, why_other));
         ASSERT_NE(why_plain, why_other);                                                            // (a plain ws:// address says that it is unencrypted)
+        // Loopback-only ws:// is allowed for local development
+        struct LoopbackGood {
+            const char* text;
+            const char* host;
+            uint16_t port;
+            const char* target;
+            const char* canonical;
+        } loop_good[] = {
+            {"ws://127.0.0.1:8080/ws", "127.0.0.1", 8080, "/ws", "ws://127.0.0.1:8080/ws"},
+            {"WS://LOCALHOST:8080/ws", "localhost", 8080, "/ws", "ws://localhost:8080/ws"},
+            {"ws://127.0.0.1/ws", "127.0.0.1", 80, "/ws", "ws://127.0.0.1/ws"},
+            {"ws://[::1]:8080/ws", "::1", 8080, "/ws", "ws://[::1]:8080/ws"},
+        };
+        for (const auto& lg : loop_good) {
+            WssUrl u;
+            std::string why;
+            ASSERT_TRUE(parse_wss_url(lg.text, u, why));
+            ASSERT_FALSE(u.tls);
+            ASSERT_EQ(u.host, std::string(lg.host));
+            ASSERT_EQ(u.port, lg.port);
+            ASSERT_EQ(u.target, std::string(lg.target));
+            ASSERT_EQ(wss_url_text(u), std::string(lg.canonical));
+            WssUrl again;
+            ASSERT_TRUE(parse_wss_url(wss_url_text(u), again, why) && again == u);
+        }
         WssUrl long_url;
         std::string why_long;
         ASSERT_TRUE(parse_wss_url("wss://example.test/" + std::string(480, 'a'), long_url, why_long));

@@ -255,6 +255,19 @@ int test_menu_panel(int& checks) {
         check(std::find(seen.begin(), seen.end(), gm::kShowFps) != seen.end() && std::find(seen.begin(), seen.end(), gm::kShowPing) != seen.end() && order(gm::kHealthChanges, gm::kShowFps) && order(gm::kShowFps, gm::kShowPing) && order(gm::kShowPing, gm::kHudArt),
               "Video, scrolled: Show FPS, then Show ping, in the table's order");
         check(std::find(seen.begin(), seen.end(), gm::kPicture) == seen.end() && std::find(seen.begin(), seen.end(), gm::kLockMouse) == seen.end(), "the browser's rows (the picture's shape, the fullscreen mouse) are not in the desktop's panel");
+        {   // 3D Settings menu hides the Classic/New 2D HUD art toggle
+            Rig rig3d;
+            rig3d.panel.set_style_3d(true);
+            rig3d.tab(1);
+            bool saw_hud_art = false;
+            for (int step = 0; step < 12; ++step) {
+                for (const Item& it : rig3d.items()) {
+                    if (it.row == gm::kHudArt) saw_hud_art = true;
+                }
+                rig3d.panel.on_wheel(-1);
+            }
+            check(!saw_hud_art, "3D Settings Video tab hides the Classic/New 2D HUD art switch");
+        }
         // a choice: Hurt ants, All ants, Off: the word's index
         rig.panel.on_wheel(100);
         rig.host.sets.clear();
