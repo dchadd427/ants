@@ -142,6 +142,61 @@ void surface_checks() {
     }
 }
 
+void surface_3d_checks() {
+    group("surface_3d", "the sculpted 3D app icon (assets/ui_3d/app_icon_3d.png): 512 x 512 RGBA, transparent corners, rich non-16-color shading");
+    SDL_Surface* made = app_icon::make_surface_3d("");
+    check(made != nullptr, "make_surface_3d(\"\") returns a surface");
+    if (made != nullptr) {
+        check(made->w == 512 && made->h == 512, "the 3D app icon surface is 512 x 512");
+        SDL_Surface* argb = SDL_ConvertSurfaceFormat(made, SDL_PIXELFORMAT_ARGB8888, 0);
+        check(argb != nullptr, "SDL converts the 3D icon surface to ARGB8888");
+        if (argb != nullptr) {
+            auto read_px = [&](int x, int y) -> Pixel {
+                Uint32 value = 0;
+                std::memcpy(&value, static_cast<const uint8_t*>(argb->pixels) + static_cast<size_t>(y) * static_cast<size_t>(argb->pitch) + static_cast<size_t>(x) * 4u, 4u);
+                Uint8 r = 0, g = 0, b = 0, a = 0;
+                SDL_GetRGBA(value, argb->format, &r, &g, &b, &a);
+                return Pixel{r, g, b, a};
+            };
+            check(std::get<3>(read_px(0, 0)) == 0 && std::get<3>(read_px(511, 0)) == 0 &&
+                  std::get<3>(read_px(0, 511)) == 0 && std::get<3>(read_px(511, 511)) == 0,
+                  "all four corners of the 3D app icon are transparent");
+            std::set<std::tuple<int, int, int>> colors;
+            int opaque = 0;
+            int transparent = 0;
+            int emerald_px = 0;
+            int crimson_px = 0;
+            int yellow_rim_px = 0;
+            for (int y = 0; y < argb->h; y += 2) {
+                for (int x = 0; x < argb->w; x += 2) {
+                    const Pixel p = read_px(x, y);
+                    const int r = std::get<0>(p), g = std::get<1>(p), b = std::get<2>(p), a = std::get<3>(p);
+                    if (a == 0) {
+                        ++transparent;
+                    } else if (a >= 240) {
+                        ++opaque;
+                        colors.insert({r, g, b});
+                        if (g > r + 20 && g > b + 15) ++emerald_px;
+                        if (r > g + 60 && r > b + 60) ++crimson_px;
+                        if (r > 180 && g > 135 && b < 115) ++yellow_rim_px;
+                    }
+                }
+            }
+            check(opaque > 5000 && transparent > 5000, "the 3D app icon has both substantial foreground and transparent outer space");
+            check(colors.size() > 256, "the 3D app icon has rich smooth shading far beyond the 16-color palette");
+            check(emerald_px > 500, "the 3D app icon contains the emerald-green Worker ant head");
+            check(crimson_px > 500, "the 3D app icon contains the crimson-red spiky starburst backing");
+            check(yellow_rim_px > 40, "the 3D app icon contains warm-yellow eye-rim highlights");
+            SDL_FreeSurface(argb);
+        }
+        SDL_FreeSurface(made);
+    }
+
+    SDL_Surface* with_root = app_icon::make_surface_3d(".");
+    check(with_root != nullptr && with_root->w == 512 && with_root->h == 512, "make_surface_3d(\".\") resolves data_root without trailing slash");
+    if (with_root != nullptr) SDL_FreeSurface(with_root);
+}
+
 std::filesystem::path settings_of_this_run() {
 #if defined(_WIN32)
     const long long pid = static_cast<long long>(_getpid());
@@ -159,6 +214,8 @@ void window_checks() {
     check(window != nullptr, "a window is made");
     check(app_icon::set_window_icon(window), "the window takes the icon");
     check(!app_icon::set_window_icon(nullptr), "no window gets no icon");
+    check(app_icon::set_window_icon_3d(window, ""), "the window takes the 3D icon");
+    check(!app_icon::set_window_icon_3d(nullptr, ""), "no window gets no 3D icon");
     if (window != nullptr) SDL_DestroyWindow(window);
     SDL_Quit();
 
@@ -187,6 +244,7 @@ int main(int argc, char* argv[]) {
     (void)argv;
     picture_checks();
     surface_checks();
+    surface_3d_checks();
     window_checks();
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
