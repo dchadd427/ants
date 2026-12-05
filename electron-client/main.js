@@ -9,6 +9,7 @@ const { app, BrowserWindow, ipcMain, dialog, screen, session, shell } = require(
 const { computeLobbyPool, DEFAULT_BATCH_SIZE } = require('./src/lobby_pool');
 const { loadGameSettingsIni, saveGameSettingsIni } = require('./src/settings_ini');
 const { buildGameArgs } = require('./src/launch_args');
+const { DEFAULT_THEME_ID, normalizeThemeId } = require('./src/themes');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const ICON_PATH = path.join(REPO_ROOT, 'assets', 'ui_3d', 'app_icon_3d.png');
@@ -24,6 +25,7 @@ const DEFAULT_SETTINGS = {
   playerName: 'Player',
   usernameConfigured: false,
   lobbyViewMode: 'tiles',
+  theme: DEFAULT_THEME_ID,
   gameBinaryPath: '',
   displayMode: 'fullscreen',
   resolution: '1920x1080',
@@ -103,6 +105,7 @@ function loadSettings() {
   }
 
   const merged = { ...DEFAULT_SETTINGS, ...stored };
+  merged.theme = normalizeThemeId(merged.theme);
   if (stored.usernameConfigured === undefined) {
     const trimmed = typeof stored.playerName === 'string' ? stored.playerName.trim() : '';
     merged.usernameConfigured = Boolean(trimmed && trimmed.toLowerCase() !== 'player');
@@ -122,6 +125,7 @@ function saveSettings(patch) {
       : current;
 
   const toPersist = { ...next };
+  toPersist.theme = normalizeThemeId(toPersist.theme);
   delete toPersist.serverUrl;
   delete toPersist.devMode;
   delete toPersist.viewMode;

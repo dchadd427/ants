@@ -9,6 +9,7 @@
     playerName: 'Player',
     usernameConfigured: false,
     lobbyViewMode: 'tiles',
+    theme: 'colony-obsidian',
     serverUrl: DEFAULT_SERVER_URL,
     devMode: false,
     gameBinaryPath: '',
@@ -53,6 +54,13 @@
     const taken = typeof takenCount === 'number' && Number.isFinite(takenCount) && takenCount > 0 ? Math.floor(takenCount) : 0;
     const totalSlots = (Math.floor(taken / size) + 1) * size;
     return { totalSlots, takenCount: taken, emptySlots: totalSlots - taken };
+  }
+
+  function normalizeTheme(raw) {
+    if (root.AntsThemes && typeof root.AntsThemes.normalizeThemeId === 'function') {
+      return root.AntsThemes.normalizeThemeId(raw);
+    }
+    return typeof raw === 'string' && raw.trim() ? raw.trim() : 'colony-obsidian';
   }
 
   function normalizeServerUrl(raw) {
@@ -123,15 +131,18 @@
       async listMaps() { return OFFICIAL_MAPS_FALLBACK.map((m) => ({ ...m })); },
       async loadSettings() {
         const s = readJsonStorage(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS);
+        s.theme = normalizeTheme(s.theme);
         s.serverUrl = DEFAULT_SERVER_URL;
         s.devMode = false;
         return s;
       },
       async saveSettings(patch) {
         const clean = patch && typeof patch === 'object' ? { ...patch } : {};
+        if (clean.theme !== undefined) clean.theme = normalizeTheme(clean.theme);
         delete clean.serverUrl;
         delete clean.devMode;
         const saved = writeJsonStorage(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS, clean);
+        saved.theme = normalizeTheme(saved.theme);
         saved.serverUrl = DEFAULT_SERVER_URL;
         saved.devMode = false;
         return saved;

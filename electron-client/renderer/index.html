@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Ants &amp; Uncles</title>
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="themes.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -314,31 +315,108 @@
     <div id="settingsOverlay" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
       <div class="settings-modal">
         <div class="modal-head">
-          <span id="settingsModalTitle" class="modal-title">Settings &amp; Profile</span>
+          <div class="modal-head-left">
+            <div class="modal-head-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+              </svg>
+            </div>
+            <div>
+              <span id="settingsModalTitle" class="modal-title">Settings &amp; Profile</span>
+              <div class="modal-subtitle">Personalize themes, audio, display, controls, and client profile</div>
+            </div>
+          </div>
           <button id="btnCloseSettings" class="modal-close" type="button" aria-label="Close settings">&times;</button>
         </div>
 
         <div class="modal-body">
-          <div class="settings-nav" id="settingsNav">
-            <button class="s-nav-item active" type="button" data-stab="audio">Audio</button>
-            <button class="s-nav-item" type="button" data-stab="video">Video</button>
-            <button class="s-nav-item" type="button" data-stab="gameplay">Gameplay &amp; Controls</button>
-            <button class="s-nav-item" type="button" data-stab="account">Profile &amp; Updates</button>
-            <button class="s-nav-item" type="button" data-stab="credits">Credits</button>
-          </div>
+          <nav class="settings-nav" id="settingsNav" aria-label="Settings categories">
+            <button class="s-nav-item active" type="button" data-stab="appearance">
+              <svg class="s-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="13.5" cy="6.5" r="1.5"></circle>
+                <circle cx="17.5" cy="10.5" r="1.5"></circle>
+                <circle cx="8.5" cy="7.5" r="1.5"></circle>
+                <circle cx="6.5" cy="12.5" r="1.5"></circle>
+                <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6z"></path>
+              </svg>
+              <span>Appearance</span>
+            </button>
+            <button class="s-nav-item" type="button" data-stab="audio">
+              <svg class="s-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+              </svg>
+              <span>Audio</span>
+            </button>
+            <button class="s-nav-item" type="button" data-stab="video">
+              <svg class="s-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+                <line x1="8" y1="21" x2="16" y2="21"></line>
+                <line x1="12" y1="17" x2="12" y2="21"></line>
+              </svg>
+              <span>Video &amp; Display</span>
+            </button>
+            <button class="s-nav-item" type="button" data-stab="gameplay">
+              <svg class="s-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="6" y1="12" x2="10" y2="12"></line>
+                <line x1="8" y1="10" x2="8" y2="14"></line>
+                <line x1="15" y1="13" x2="15.01" y2="13"></line>
+                <line x1="18" y1="11" x2="18.01" y2="11"></line>
+                <rect x="2" y="6" width="20" height="12" rx="4"></rect>
+              </svg>
+              <span>Gameplay &amp; Controls</span>
+            </button>
+            <button class="s-nav-item" type="button" data-stab="account">
+              <svg class="s-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                <circle cx="12" cy="7" r="4"></circle>
+              </svg>
+              <span>Profile &amp; Updates</span>
+            </button>
+            <button class="s-nav-item" type="button" data-stab="credits">
+              <svg class="s-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"></circle>
+                <line x1="12" y1="16" x2="12" y2="12"></line>
+                <line x1="12" y1="8" x2="12.01" y2="8"></line>
+              </svg>
+              <span>Credits</span>
+            </button>
+          </nav>
 
           <div class="settings-content">
-            <!-- Audio Tab -->
-            <div id="stabAudio" class="settings-pane">
+            <!-- Appearance Tab -->
+            <div id="stabAppearance" class="settings-pane">
               <div class="s-card">
-                <div class="s-card-title">Audio Levels</div>
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Hub Theme</div>
+                    <div class="s-card-desc">Click any theme to live-preview across the entire hub. Save to keep your choice.</div>
+                  </div>
+                  <span id="activeThemeBadge" class="theme-current-pill">Colony Obsidian</span>
+                </div>
+                <div id="themeGrid" class="theme-grid" role="radiogroup" aria-label="Choose hub theme"></div>
+              </div>
+            </div>
+
+            <!-- Audio Tab -->
+            <div id="stabAudio" class="settings-pane hidden">
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Audio Levels</div>
+                    <div class="s-card-desc">Synced directly with the game&rsquo;s settings.ini audio mix.</div>
+                  </div>
+                </div>
                 <div class="toggle-row">
                   <div>
-                    <div>Mute All Audio</div>
+                    <div class="toggle-title">Mute All Audio</div>
                     <div class="toggle-sub">Silence all in-game sound effects and music</div>
                   </div>
-                  <button id="toggleAudioMute" class="switch" type="button" role="switch" aria-checked="false"></button>
+                  <button id="toggleAudioMute" class="switch toggle-switch" type="button" role="switch" aria-checked="false"></button>
                 </div>
+                <div class="s-divider"></div>
                 <div class="slider-row">
                   <div class="slider-head">
                     <label class="rule-label" for="sliderMasterVol">Master Volume</label>
@@ -363,17 +441,22 @@
               </div>
             </div>
 
-            <!-- Video Tab -->
+            <!-- Video & Display Tab -->
             <div id="stabVideo" class="settings-pane hidden">
               <div class="s-card">
-                <div class="s-card-title">Display &amp; Window</div>
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Display &amp; Window</div>
+                    <div class="s-card-desc">Configure screen mode, resolution, monitor target, and aspect ratio.</div>
+                  </div>
+                </div>
                 <div class="seg-2" id="setDisplayModeGroup">
                   <button class="seg-btn active" type="button" data-value="fullscreen">Fullscreen</button>
                   <button class="seg-btn" type="button" data-value="windowed">Windowed</button>
                 </div>
                 <div class="field-grid-2">
-                  <div>
-                    <label class="rule-label" for="setResolution" style="display:block;margin-bottom:4px;">Windowed Resolution</label>
+                  <div class="s-field">
+                    <label class="rule-label" for="setResolution">Windowed Resolution</label>
                     <select id="setResolution" class="ui-select">
                       <option value="1280x720">1280 &times; 720 (HD)</option>
                       <option value="1600x900">1600 &times; 900 (HD+)</option>
@@ -382,13 +465,13 @@
                       <option value="3840x2160">3840 &times; 2160 (4K UHD)</option>
                     </select>
                   </div>
-                  <div>
-                    <label class="rule-label" for="setMonitor" style="display:block;margin-bottom:4px;">Target Monitor</label>
+                  <div class="s-field">
+                    <label class="rule-label" for="setMonitor">Target Monitor</label>
                     <select id="setMonitor" class="ui-select"></select>
                   </div>
                 </div>
-                <div>
-                  <label class="rule-label" for="setAspectRatio" style="display:block;margin-bottom:4px;">Aspect Ratio</label>
+                <div class="s-field">
+                  <label class="rule-label" for="setAspectRatio">Aspect Ratio</label>
                   <select id="setAspectRatio" class="ui-select">
                     <option value="16:9">16:9 (Widescreen)</option>
                     <option value="16:10">16:10</option>
@@ -401,30 +484,36 @@
                 </div>
               </div>
 
-              <div class="s-card" style="margin-top:12px;">
-                <div class="s-card-title">Overlays &amp; Hub Behavior</div>
-                <div class="field-grid-2">
-                  <div class="toggle-row">
-                    <div>
-                      <div>Show FPS</div>
-                      <div class="toggle-sub">Frame rate counter in match</div>
-                    </div>
-                    <button id="toggleShowFps" class="switch" type="button" role="switch" aria-checked="false"></button>
-                  </div>
-                  <div class="toggle-row">
-                    <div>
-                      <div>Show Ping</div>
-                      <div class="toggle-sub">Network latency in match</div>
-                    </div>
-                    <button id="toggleShowPing" class="switch on" type="button" role="switch" aria-checked="true"></button>
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Overlays &amp; Hub Behavior</div>
+                    <div class="s-card-desc">Performance telemetry and desktop launcher behavior.</div>
                   </div>
                 </div>
-                <div class="toggle-row" style="margin-top:4px;">
+                <div class="field-grid-2">
+                  <div class="toggle-row toggle-box">
+                    <div>
+                      <div class="toggle-title">Show FPS</div>
+                      <div class="toggle-sub">Frame rate counter in match</div>
+                    </div>
+                    <button id="toggleShowFps" class="switch toggle-switch" type="button" role="switch" aria-checked="false"></button>
+                  </div>
+                  <div class="toggle-row toggle-box">
+                    <div>
+                      <div class="toggle-title">Show Ping</div>
+                      <div class="toggle-sub">Network latency in match</div>
+                    </div>
+                    <button id="toggleShowPing" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
+                  </div>
+                </div>
+                <div class="s-divider"></div>
+                <div class="toggle-row">
                   <div>
-                    <div>Auto-minimize hub on launch</div>
+                    <div class="toggle-title">Auto-minimize hub on launch</div>
                     <div class="toggle-sub">Minimize while playing and restore when match ends</div>
                   </div>
-                  <button id="toggleAutoMinimize" class="switch on" type="button" role="switch" aria-checked="true"></button>
+                  <button id="toggleAutoMinimize" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
                 </div>
               </div>
             </div>
@@ -432,7 +521,12 @@
             <!-- Gameplay & Controls Tab -->
             <div id="stabGameplay" class="settings-pane hidden">
               <div class="s-card">
-                <div class="s-card-title">Camera &amp; Cursor</div>
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Camera &amp; Cursor</div>
+                    <div class="s-card-desc">Tune map scrolling responsiveness and cursor scale.</div>
+                  </div>
+                </div>
                 <div class="slider-row">
                   <div class="slider-head">
                     <label class="rule-label" for="sliderScrollSpeed">Camera Scroll Speed</label>
@@ -449,45 +543,51 @@
                 </div>
               </div>
 
-              <div class="s-card" style="margin-top:12px;">
-                <div class="s-card-title">Unit Health &amp; In-Game UI</div>
-                <div class="field-grid-2">
+              <div class="s-card">
+                <div class="s-card-head">
                   <div>
-                    <label class="rule-label" for="setAntHealth" style="display:block;margin-bottom:4px;">Ant Health Indicators</label>
+                    <div class="s-card-title">Unit Health &amp; In-Game UI</div>
+                    <div class="s-card-desc">Control health indicators, floating combat text, and match chat.</div>
+                  </div>
+                </div>
+                <div class="field-grid-2">
+                  <div class="s-field">
+                    <label class="rule-label" for="setAntHealth">Ant Health Indicators</label>
                     <select id="setAntHealth" class="ui-select">
                       <option value="hurt">Hurt Ants Only</option>
                       <option value="all">Always Show</option>
                       <option value="off">Off</option>
                     </select>
                   </div>
-                  <div>
-                    <label class="rule-label" for="setHealthStyle" style="display:block;margin-bottom:4px;">Indicator Style</label>
+                  <div class="s-field">
+                    <label class="rule-label" for="setHealthStyle">Indicator Style</label>
                     <select id="setHealthStyle" class="ui-select">
                       <option value="bar">Health Bar</option>
                       <option value="number">Numeric HP</option>
                     </select>
                   </div>
                 </div>
-                <div class="toggle-row" style="margin-top:4px;">
+                <div class="s-divider"></div>
+                <div class="toggle-row">
                   <div>
-                    <div>Floating Damage / Heal Numbers</div>
+                    <div class="toggle-title">Floating Damage / Heal Numbers</div>
                     <div class="toggle-sub">Show hit and heal numbers above ants</div>
                   </div>
-                  <button id="toggleHealthChanges" class="switch on" type="button" role="switch" aria-checked="true"></button>
+                  <button id="toggleHealthChanges" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
                 </div>
                 <div class="toggle-row">
                   <div>
-                    <div>Participate in In-Game Chat</div>
+                    <div class="toggle-title">Participate in In-Game Chat</div>
                     <div class="toggle-sub">Display and send match chat messages</div>
                   </div>
-                  <button id="toggleInGameChat" class="switch on" type="button" role="switch" aria-checked="true"></button>
+                  <button id="toggleInGameChat" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
                 </div>
                 <div class="toggle-row">
                   <div>
-                    <div>Show Quick Help at Startup</div>
+                    <div class="toggle-title">Show Quick Help at Startup</div>
                     <div class="toggle-sub">Display controls summary when a match begins</div>
                   </div>
-                  <button id="toggleQuickHelp" class="switch on" type="button" role="switch" aria-checked="true"></button>
+                  <button id="toggleQuickHelp" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
                 </div>
               </div>
             </div>
@@ -495,18 +595,42 @@
             <!-- Profile & Updates Tab -->
             <div id="stabAccount" class="settings-pane hidden">
               <div class="s-card">
-                <div class="s-card-title">Player Profile</div>
-                <div>
-                  <label class="rule-label" for="setPlayerName" style="display:block;margin-bottom:4px;">Display Name</label>
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Player Profile</div>
+                    <div class="s-card-desc">Your display name in lobbies and offline or unlinked matches.</div>
+                  </div>
+                </div>
+                <div class="s-field">
+                  <label class="rule-label" for="setPlayerName">Display Name</label>
                   <input id="setPlayerName" class="text-input" type="text" maxlength="32" placeholder="Your in-game name" />
                 </div>
               </div>
 
-              <div class="s-card" style="margin-top:12px;">
-                <div class="s-card-title">Client Updates</div>
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+              <div class="s-card">
+                <div class="s-card-head">
                   <div>
-                    <div style="font-size:13px;font-weight:700;">Ants &amp; Uncles <span id="settingsAppVersion" class="mono">v0.1.0</span></div>
+                    <div class="s-card-title">Game Executable</div>
+                    <div class="s-card-desc">Leave blank to auto-detect the bundled Ants binary.</div>
+                  </div>
+                </div>
+                <div class="s-binary-row">
+                  <input id="setGameBinaryPath" class="text-input mono" type="text" placeholder="Auto-detected game binary" />
+                  <button id="btnPickBinary" class="btn-sm btn-gold-outline" type="button">Browse&hellip;</button>
+                  <button id="btnClearBinary" class="btn-sm btn-ghost" type="button">Auto</button>
+                </div>
+              </div>
+
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Client Updates</div>
+                    <div class="s-card-desc">Stay current with the latest hub and engine improvements.</div>
+                  </div>
+                </div>
+                <div class="s-update-row">
+                  <div>
+                    <div class="toggle-title">Ants &amp; Uncles <span id="settingsAppVersion" class="mono version-chip">v0.1.0</span></div>
                     <div id="updaterStatusLabel" class="toggle-sub">Automatic updates enabled for packaged releases.</div>
                   </div>
                   <button id="btnCheckUpdates" class="btn-sm btn-gold-outline" type="button">Check for Updates</button>
@@ -517,26 +641,31 @@
             <!-- Credits Tab -->
             <div id="stabCredits" class="settings-pane hidden">
               <div class="s-card">
-                <div class="s-card-title">Open-Source Libraries &amp; Fonts</div>
-                <div style="display:flex;flex-direction:column;gap:8px;font-size:12px;line-height:1.45;">
+                <div class="s-card-head">
                   <div>
-                    <strong>Libre Franklin</strong> &mdash; SIL Open Font License 1.1
+                    <div class="s-card-title">Open-Source Libraries &amp; Fonts</div>
+                    <div class="s-card-desc">Ants &amp; Uncles is built with these open-source projects.</div>
+                  </div>
+                </div>
+                <div class="credit-list">
+                  <div class="credit-item">
+                    <div class="credit-name"><strong>Libre Franklin</strong> <span class="credit-license">SIL Open Font License 1.1</span></div>
                     <div class="toggle-sub">The Libre Franklin Project Authors (UI &amp; in-game typography)</div>
                   </div>
-                  <div>
-                    <strong>SDL2 &amp; SDL2_ttf</strong> &mdash; zlib License
+                  <div class="credit-item">
+                    <div class="credit-name"><strong>SDL2 &amp; SDL2_ttf</strong> <span class="credit-license">zlib License</span></div>
                     <div class="toggle-sub">Simple DirectMedia Layer, FreeType, and HarfBuzz</div>
                   </div>
-                  <div>
-                    <strong>dr_mp3</strong> &mdash; MIT-0 / Public Domain
+                  <div class="credit-item">
+                    <div class="credit-name"><strong>dr_mp3</strong> <span class="credit-license">MIT-0 / Public Domain</span></div>
                     <div class="toggle-sub">David Reid (MP3 audio decoding)</div>
                   </div>
-                  <div>
-                    <strong>Mbed TLS &amp; cgltf</strong> &mdash; Apache-2.0 / MIT License
+                  <div class="credit-item">
+                    <div class="credit-name"><strong>Mbed TLS &amp; cgltf</strong> <span class="credit-license">Apache-2.0 / MIT</span></div>
                     <div class="toggle-sub">TLS/X.509 networking and glTF 2.0 3D asset parsing</div>
                   </div>
-                  <div>
-                    <strong>Electron, Chromium &amp; Node.js</strong> &mdash; MIT / BSD-3-Clause
+                  <div class="credit-item">
+                    <div class="credit-name"><strong>Electron, Chromium &amp; Node.js</strong> <span class="credit-license">MIT / BSD-3-Clause</span></div>
                     <div class="toggle-sub">Desktop client runtime powering Ants &amp; Uncles</div>
                   </div>
                 </div>
@@ -546,10 +675,10 @@
         </div>
 
         <div class="modal-foot">
-          <button id="btnResetSettings" class="btn-sm btn-ghost" type="button" style="height:34px;">Reset Defaults</button>
-          <div style="display:flex;gap:10px;">
-            <button id="btnCancelSettings" class="btn-sm btn-ghost" type="button" style="height:34px;padding:0 16px;">Cancel</button>
-            <button id="btnSaveSettings" class="btn-sm btn-emerald" type="button" style="height:34px;padding:0 20px;">Save &amp; Apply</button>
+          <button id="btnResetSettings" class="btn-sm btn-ghost modal-foot-btn" type="button">Reset to Defaults</button>
+          <div class="modal-foot-actions">
+            <button id="btnCancelSettings" class="btn-sm btn-ghost modal-foot-btn" type="button">Cancel</button>
+            <button id="btnSaveSettings" class="btn-sm btn-emerald modal-foot-btn modal-save-btn" type="button">Save &amp; Apply</button>
           </div>
         </div>
       </div>
@@ -614,6 +743,7 @@
     <div id="toastContainer" class="toast-container" aria-live="polite"></div>
   </div>
 
+  <script src="../src/themes.js"></script>
   <script src="platform_bridge.js"></script>
   <script src="match_history.js"></script>
   <script src="ui_modals.js"></script>

@@ -182,6 +182,15 @@
     buildDisplayLaunchOpts: buildCommonDisplayLaunchOpts,
   });
 
+  function applyTheme(themeId) {
+    const themesApi = window.AntsThemes;
+    const normalized = themesApi && typeof themesApi.normalizeThemeId === 'function'
+      ? themesApi.normalizeThemeId(themeId)
+      : (typeof themeId === 'string' && themeId.trim() ? themeId.trim() : 'colony-obsidian');
+    document.documentElement.dataset.theme = normalized;
+    return normalized;
+  }
+
   const modalsCtrl = window.AntsModals.createModalsController({
     platform,
     showToast,
@@ -193,6 +202,7 @@
     triggerDiscordLogin: () => handleDiscordLogin(),
     onSettingsSaved: (nextSettings) => {
       state.settings = { ...platform.DEFAULT_SETTINGS, ...(nextSettings || {}) };
+      state.settings.theme = applyTheme(state.settings.theme);
       updateProfileHeader();
       updateLaunchSummary();
       if (state.activeView === 'lobby') renderLobbyView();
@@ -1240,7 +1250,7 @@
     $('btnPlay').addEventListener('click', () => modalsCtrl.openHostPrompt(null));
     $('tabLobbies').addEventListener('click', () => setActiveView('hub'));
     $('tabHistory').addEventListener('click', () => setActiveView('history'));
-    $('profilePill').addEventListener('click', () => modalsCtrl.openSettingsModal('audio'));
+    $('profilePill').addEventListener('click', () => modalsCtrl.openSettingsModal('appearance'));
 
     $('hubFilterPills').querySelectorAll('.pill').forEach((pill) => {
       pill.addEventListener('click', () => {
@@ -1466,6 +1476,7 @@
 
   // ==================== BOOTSTRAP ====================
   async function init() {
+    applyTheme(state.settings.theme);
     wireEvents();
     const [info, loadedSettings, maps] = await Promise.all([
       platform.getPlatformInfo().catch(() => state.platformInfo),
@@ -1476,6 +1487,7 @@
     state.platformInfo = info || state.platformInfo;
     state.devUser = (state.platformInfo && state.platformInfo.devUser) || '';
     state.settings = { ...platform.DEFAULT_SETTINGS, ...(loadedSettings || {}) };
+    state.settings.theme = applyTheme(state.settings.theme);
     state.lobby.countdown = Number.isInteger(state.settings.startCardSeconds) ? state.settings.startCardSeconds : 10;
     state.maps = Array.isArray(maps) ? maps : [];
 

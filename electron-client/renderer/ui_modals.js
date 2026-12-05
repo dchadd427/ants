@@ -25,19 +25,49 @@
     return Math.round(32 + (v / 99) * 64);
   }
 
+  function normalizeThemeId(raw) {
+    if (root.AntsThemes && typeof root.AntsThemes.normalizeThemeId === 'function') {
+      return root.AntsThemes.normalizeThemeId(raw);
+    }
+    return typeof raw === 'string' && raw.trim() ? raw.trim() : 'colony-obsidian';
+  }
+
+  function getThemesList() {
+    if (root.AntsThemes && Array.isArray(root.AntsThemes.THEMES) && root.AntsThemes.THEMES.length) {
+      return root.AntsThemes.THEMES;
+    }
+    return [
+      {
+        id: 'colony-obsidian',
+        name: 'Colony Obsidian',
+        tagline: 'Deep slate & warm amber gold',
+        isLight: false,
+        swatches: ['#070b10', '#101823', '#f0bc56', '#168a4a'],
+      },
+    ];
+  }
+
+  function previewTheme(themeId) {
+    const id = normalizeThemeId(themeId);
+    document.documentElement.dataset.theme = id;
+    return id;
+  }
+
   function createModalsController(ctx) {
     let settingsOpen = false;
-    let settingsTab = 'audio';
+    let settingsTab = 'appearance';
     let settingsDraft = { ...ctx.platform.DEFAULT_SETTINGS };
     let gameSettingsDraft = { ...ctx.platform.DEFAULT_GAME_SETTINGS };
+    let savedThemeBeforeOpen = null;
     let hostPromptSlot = null;
 
     function setSettingsTab(tab) {
-      const valid = ['audio', 'video', 'gameplay', 'account', 'credits'];
-      settingsTab = valid.includes(tab) ? tab : 'audio';
+      const valid = ['appearance', 'audio', 'video', 'gameplay', 'account', 'credits'];
+      settingsTab = valid.includes(tab) ? tab : 'appearance';
       $('settingsNav').querySelectorAll('.s-nav-item').forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.stab === settingsTab);
       });
+      $('stabAppearance').classList.toggle('hidden', settingsTab !== 'appearance');
       $('stabAudio').classList.toggle('hidden', settingsTab !== 'audio');
       $('stabVideo').classList.toggle('hidden', settingsTab !== 'video');
       $('stabGameplay').classList.toggle('hidden', settingsTab !== 'gameplay');
@@ -45,9 +75,113 @@
       $('stabCredits').classList.toggle('hidden', settingsTab !== 'credits');
     }
 
+    function renderThemeGrid() {
+      const grid = $('themeGrid');
+      if (!grid) return;
+      clearNode(grid);
+
+      const themes = getThemesList();
+      const activeId = normalizeThemeId(settingsDraft.theme);
+      const activeTheme = themes.find((t) => t.id === activeId) || themes[0];
+      const badge = $('activeThemeBadge');
+      if (badge && activeTheme) {
+        const isPreview = savedThemeBeforeOpen && activeId !== savedThemeBeforeOpen;
+        badge.textContent = isPreview ? `${activeTheme.name} \u00b7 Preview` : activeTheme.name;
+        badge.classList.toggle('is-preview', Boolean(isPreview));
+      }
+
+      for (const theme of themes) {
+        const isActive = theme.id === activeId;
+        const swatches = Array.isArray(theme.swatches) && theme.swatches.length >= 4
+          ? theme.swatches
+          : ['#070b10', '#101823', '#f0bc56', '#168a4a'];
+        const [bg, surface, accent, secondary] = swatches;
+
+        const card = el('button', `theme-card${isActive ? ' active' : ''}`);
+        card.type = 'button';
+        card.setAttribute('role', 'radio');
+        card.setAttribute('aria-checked', isActive ? 'true' : 'false');
+        card.dataset.themeId = theme.id;
+
+        // Mini UI preview
+        const preview = el('div', 'theme-preview');
+        preview.style.background = bg;
+
+        const bar = el('div', 'theme-preview-bar');
+        bar.style.background = surface;
+        bar.style.borderBottomColor = `${accent}44`;
+        const dots = el('div', 'theme-preview-dots');
+        const dot1 = el('span', 'theme-preview-dot');
+        dot1.style.background = accent;
+        const dot2 = el('span', 'theme-preview-dot');
+        dot2.style.background = secondary;
+        dots.appendChild(dot1);
+        dots.appendChild(dot2);
+        bar.appendChild(dots);
+        const modeTag = el('span', 'theme-mode-tag', theme.isLight ? 'Light' : 'Dark');
+        modeTag.style.color = theme.isLight ? '#1f2937' : '#e2e8f0';
+        modeTag.style.background = theme.isLight ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.1)';
+        bar.appendChild(modeTag);
+        preview.appendChild(bar);
+
+        const body = el('div', 'theme-preview-body');
+        const mainBox = el('div', 'theme-preview-pane');
+        mainBox.style.background = surface;
+        const accentLine = el('div', 'theme-preview-line');
+        accentLine.style.background = accent;
+        const mutedLine = el('div', 'theme-preview-line short');
+        mutedLine.style.background = theme.isLight ? 'rgba(15, 23, 42, 0.22)' : 'rgba(255, 255, 255, 0.22)';
+        const ctaChip = el('div', 'theme-preview-cta');
+        ctaChip.style.background = secondary;
+        mainBox.appendChild(accentLine);
+        mainBox.appendChild(mutedLine);
+        mainBox.appendChild(ctaChip);
+
+        const sideBox = el('div', 'theme-preview-side');
+        sideBox.style.background = surface;
+        const sideDot = el('div', 'theme-preview-side-bar');
+        sideDot.style.background = accent;
+        sideBox.appendChild(sideDot);
+
+        body.appendChild(mainBox);
+        body.appendChild(sideBox);
+        preview.appendChild(body);
+        card.appendChild(preview);
+
+        // Card metadata & swatches
+        const info = el('div', 'theme-card-body');
+        const topRow = el('div', 'theme-card-top');
+        topRow.appendChild(el('span', 'theme-card-name', theme.name));
+        const pill = el('span', `theme-active-pill${isActive ? ' visible' : ''}`, '\u2713 Active');
+        topRow.appendChild(pill);
+        info.appendChild(topRow);
+        info.appendChild(el('div', 'theme-card-tagline', theme.tagline || ''));
+
+        const swatchRow = el('div', 'theme-swatches');
+        swatches.slice(0, 4).forEach((hex) => {
+          const chip = el('span', 'theme-swatch');
+          chip.style.background = hex;
+          chip.title = hex;
+          swatchRow.appendChild(chip);
+        });
+        info.appendChild(swatchRow);
+        card.appendChild(info);
+
+        card.addEventListener('click', () => {
+          settingsDraft.theme = previewTheme(theme.id);
+          renderThemeGrid();
+        });
+
+        grid.appendChild(card);
+      }
+    }
+
     function populateSettingsForm() {
       const s = settingsDraft;
       const g = gameSettingsDraft;
+
+      // Appearance
+      renderThemeGrid();
 
       // Audio
       setSwitchVisual($('toggleAudioMute'), Boolean(g.mute));
@@ -96,12 +230,19 @@
 
       // Profile & Updates
       $('setPlayerName').value = s.playerName || '';
+      const binInput = $('setGameBinaryPath');
+      if (binInput) {
+        binInput.value = s.gameBinaryPath || '';
+        binInput.placeholder = (info && info.binaryPath) ? info.binaryPath : 'Auto-detected game binary';
+      }
       $('settingsAppVersion').textContent = `v${(info && info.appVersion) || '0.1.0'}`;
     }
 
     async function openSettingsModal(initialTab) {
       settingsOpen = true;
-      settingsDraft = { ...ctx.getSettings() };
+      const currentSettings = ctx.getSettings();
+      savedThemeBeforeOpen = normalizeThemeId(currentSettings.theme);
+      settingsDraft = { ...currentSettings, theme: savedThemeBeforeOpen };
       try {
         const loadedGame = await ctx.platform.loadGameSettings();
         gameSettingsDraft = { ...ctx.platform.DEFAULT_GAME_SETTINGS, ...(loadedGame || {}) };
@@ -113,13 +254,18 @@
       settingsDraft.showFps = Boolean(gameSettingsDraft.showFps);
       settingsDraft.showPing = Boolean(gameSettingsDraft.showPing);
 
-      if (initialTab) setSettingsTab(initialTab);
+      setSettingsTab(initialTab || 'appearance');
       populateSettingsForm();
       $('settingsOverlay').classList.remove('hidden');
       $('profilePill').classList.add('active');
     }
 
-    function closeSettingsModal() {
+    function closeSettingsModal(opts) {
+      const keepTheme = Boolean(opts && opts.keepTheme);
+      if (!keepTheme && savedThemeBeforeOpen) {
+        previewTheme(savedThemeBeforeOpen);
+      }
+      savedThemeBeforeOpen = null;
       settingsOpen = false;
       $('settingsOverlay').classList.add('hidden');
       $('profilePill').classList.remove('active');
@@ -128,6 +274,9 @@
     async function saveSettingsModal() {
       const playerName = $('setPlayerName').value.trim() || 'Player';
       const isFullscreen = settingsDraft.displayMode !== 'windowed';
+      const chosenTheme = normalizeThemeId(settingsDraft.theme);
+      const binInput = $('setGameBinaryPath');
+      const gameBinaryPath = binInput ? binInput.value.trim() : (settingsDraft.gameBinaryPath || '');
 
       const gamePatch = {
         master: Number($('sliderMasterVol').value),
@@ -150,6 +299,8 @@
 
       const clientPatch = {
         ...settingsDraft,
+        theme: chosenTheme,
+        gameBinaryPath,
         displayMode: isFullscreen ? 'fullscreen' : 'windowed',
         resolution: $('setResolution').value,
         displayIndex: Number($('setMonitor').value) || 0,
@@ -161,8 +312,9 @@
 
       await ctx.platform.saveGameSettings(gamePatch);
       const saved = await ctx.platform.saveSettings(clientPatch);
+      previewTheme(chosenTheme);
       ctx.onSettingsSaved(saved || clientPatch);
-      closeSettingsModal();
+      closeSettingsModal({ keepTheme: true });
       ctx.showToast('Settings saved.');
     }
 
@@ -201,20 +353,48 @@
     }
 
     function wireModalEvents() {
-      $('btnCloseSettings').addEventListener('click', closeSettingsModal);
-      $('btnCancelSettings').addEventListener('click', closeSettingsModal);
+      $('btnCloseSettings').addEventListener('click', () => closeSettingsModal());
+      $('btnCancelSettings').addEventListener('click', () => closeSettingsModal());
       $('btnSaveSettings').addEventListener('click', saveSettingsModal);
       $('btnResetSettings').addEventListener('click', () => {
-        settingsDraft = { ...ctx.platform.DEFAULT_SETTINGS, playerName: settingsDraft.playerName || 'Player', usernameConfigured: true };
+        settingsDraft = {
+          ...ctx.platform.DEFAULT_SETTINGS,
+          theme: normalizeThemeId(ctx.platform.DEFAULT_SETTINGS.theme),
+          playerName: settingsDraft.playerName || 'Player',
+          usernameConfigured: true,
+        };
         gameSettingsDraft = { ...ctx.platform.DEFAULT_GAME_SETTINGS };
+        previewTheme(settingsDraft.theme);
         populateSettingsForm();
       });
       $('settingsOverlay').addEventListener('click', (ev) => {
         if (ev.target === $('settingsOverlay')) closeSettingsModal();
       });
       $('settingsNav').querySelectorAll('.s-nav-item').forEach((btn) => {
-        btn.addEventListener('click', () => setSettingsTab(btn.dataset.stab || 'audio'));
+        btn.addEventListener('click', () => setSettingsTab(btn.dataset.stab || 'appearance'));
       });
+
+      const pickBinaryBtn = $('btnPickBinary');
+      if (pickBinaryBtn) {
+        pickBinaryBtn.addEventListener('click', async () => {
+          try {
+            const res = await ctx.platform.pickBinary();
+            if (res && !res.canceled && res.path) {
+              settingsDraft.gameBinaryPath = res.path;
+              const binInput = $('setGameBinaryPath');
+              if (binInput) binInput.value = res.path;
+            }
+          } catch (_err) {}
+        });
+      }
+      const clearBinaryBtn = $('btnClearBinary');
+      if (clearBinaryBtn) {
+        clearBinaryBtn.addEventListener('click', () => {
+          settingsDraft.gameBinaryPath = '';
+          const binInput = $('setGameBinaryPath');
+          if (binInput) binInput.value = '';
+        });
+      }
 
       // Audio controls
       $('toggleAudioMute').addEventListener('click', () => {
