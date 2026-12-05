@@ -349,9 +349,11 @@ function createDevHub() {
     for (const info of clients.values()) {
       if (!info.user) continue;
       const existing = byName.get(info.user);
+      const profile = userProfiles.get(info.user);
       const entry = {
         name: info.user,
-        role: 'dev',
+        role: (profile && profile.role) || 'dev',
+        ...(profile && profile.avatar ? { avatar: profile.avatar } : {}),
         at: info.here ? info.here.at || 'home' : 'home',
         ...(info.here || {}),
       };

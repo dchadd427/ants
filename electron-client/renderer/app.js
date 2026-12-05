@@ -1076,9 +1076,27 @@
       head.appendChild(el('span', '', String(items.length)));
       group.appendChild(head);
 
+      const baseUrl = platform.normalizeServerUrl(state.settings.serverUrl);
       for (const item of items.slice(0, 20)) {
         const row = el('div', 'p-row');
-        const av = el('div', 'p-av', (item.name || '?').charAt(0).toUpperCase());
+        const initial = (item.name || '?').charAt(0).toUpperCase();
+        const av = el('div', 'p-av');
+        const rawPic = item.pic || item.avatar || (state.discordUser && state.discordUser.name === item.name ? state.discordUser.avatarUrl : '');
+        const avatarUrl = rawPic
+          ? (/^https?:\/\//i.test(String(rawPic)) ? String(rawPic) : `${baseUrl}/hub/pic/${encodeURIComponent(String(rawPic))}.png`)
+          : '';
+        if (avatarUrl) {
+          const img = el('img');
+          img.src = avatarUrl;
+          img.alt = item.name || '';
+          img.onerror = () => {
+            img.remove();
+            av.insertBefore(document.createTextNode(initial), av.firstChild);
+          };
+          av.appendChild(img);
+        } else {
+          av.appendChild(document.createTextNode(initial));
+        }
         av.appendChild(el('span', `p-dot ${dotCls}`));
         row.appendChild(av);
 
