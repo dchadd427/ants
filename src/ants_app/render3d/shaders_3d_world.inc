@@ -571,18 +571,24 @@ void main() {
             colDirt = mix(colDirt, vec3(0.105, 0.195, 0.055), edgeMoss * 0.28) * (0.95 + 0.10 * fine);
         }
         if (wM > 0.005) {
-            vec2 mR1 = mat2(0.84, 0.54, -0.54, 0.84) * p;
-            vec2 mR2 = mat2(0.56, -0.83, 0.83, 0.56) * p;
-            mudFlow0 = tgNoise(mR1 * vec2(1.05, 2.15) + vec2(broad * 0.85, macro * 0.65 + 2.4));
-            float flowB = tgNoise(mR2 * vec2(1.25, 2.45) + vec2(-mudFlow0 * 0.65, broad * 0.55 + 5.1));
-            float mudRibbon = mudFlow0 * 0.54 + flowB * 0.46;
-            float siltFine = (aaFine > 0.01)
-                ? mix(0.5, fine * 0.44 + tgNoise(mR2 * 19.5 + vec2(mudFlow0 * 0.5, 3.7)) * 0.56, aaFine) : 0.5;
-            mudWet = smoothstep(0.28, 0.78, flowB * 0.56 + mudFlow0 * 0.44);
-            mudMicro = siltFine;
-            mudSheen = wM * (0.25 + 0.75 * mudWet);
-            colMud = mix(vec3(0.032, 0.038, 0.049), vec3(0.050, 0.056, 0.068), clamp(broad * 0.18 + mudRibbon * 0.82, 0.0, 1.0));
-            colMud *= (0.89 + 0.22 * siltFine) * mix(vec3(1.0), vec3(0.89, 0.91, 0.96), mudWet);
+            vec2 mR1 = mat2(0.84, 0.54, -0.54, 0.84) * p, mR2 = mat2(0.56, -0.83, 0.83, 0.56) * p;
+            float slosh = u_time * 0.12, rIn = 0.78;
+            vec4 ma = sampleMaskRaw(p + vec2(rIn, 0.0)), mb = sampleMaskRaw(p + vec2(-rIn, 0.0));
+            vec4 mc = sampleMaskRaw(p + vec2(0.0, rIn)), md = sampleMaskRaw(p + vec2(0.0, -rIn));
+            float avgM = 0.25 * (ma.r + mb.r + mc.r + md.r), minM = min(min(ma.r, mb.r), min(mc.r, md.r));
+            float noWat = 1.0 - smoothstep(0.08, 0.42, max(waterW, 0.25 * (ma.a + mb.a + mc.a + md.a)));
+            float deepCore = smoothstep(0.42, 0.94, minM * 0.60 + avgM * 0.40 + (tgNoise(mR1 * 1.45 + vec2(2.3, 5.1)) - 0.5) * 0.20) * noWat;
+            mudFlow0 = tgNoise(mR1 * vec2(1.45, 1.95) + vec2(broad * 0.55 + slosh, macro * 0.45 - slosh * 0.6 + 2.4));
+            float flowB = tgNoise(mR2 * vec2(1.85, 2.35) + vec2(-mudFlow0 * 0.75 - slosh * 0.5, broad * 0.42 + 5.1));
+            float ooze = mudFlow0 * 0.54 + flowB * 0.46;
+            float siltFine = (aaFine > 0.01) ? mix(0.5, fine * 0.48 + tgNoise(mR2 * 19.0 + vec2(mudFlow0 * 0.4, 3.1)) * 0.52, aaFine) : 0.5;
+            mudWet = clamp(mix(0.18, 0.88, deepCore) * (0.76 + 0.24 * ooze), 0.0, 1.0);
+            mudMicro = mix(siltFine * 0.78 + ooze * 0.22, siltFine * 0.42 + ooze * 0.58, deepCore);
+            mudSheen = wM * clamp(mix(0.10, 0.85, deepCore) * (0.68 + 0.32 * ooze), 0.0, 1.0);
+            vec3 bankCol = mix(vec3(0.068, 0.067, 0.065), vec3(0.086, 0.084, 0.081), clamp(broad * 0.24 + ooze * 0.76, 0.0, 1.0)) * (0.92 + 0.16 * siltFine);
+            vec3 poolCol = mix(vec3(0.032, 0.032, 0.033), vec3(0.046, 0.046, 0.047), clamp(ooze * 0.70 + broad * 0.30, 0.0, 1.0)) * (0.95 + 0.10 * siltFine);
+            float dipRing = smoothstep(0.08, 0.42, deepCore) * (1.0 - smoothstep(0.45, 0.85, deepCore));
+            colMud = mix(bankCol, poolCol, deepCore) * (1.0 - dipRing * 0.10);
         }
         if (wS > 0.005) {
             dune = 0.5 + 0.5 * sin(p.x * 4.6 + p.y * 2.9 + macro * 4.2 + broad * 2.8);
@@ -601,9 +607,9 @@ void main() {
         }
 
         albedo = colDirt * wG + colMud * wM + colSand * wS + colSlate * wL;
-        rough = wG * mix(0.89, 0.66, stoneMask * 0.60) + wM * mix(0.54, 0.28, mudWet) +
+        rough = wG * mix(0.89, 0.66, stoneMask * 0.60) + wM * mix(0.74, 0.34, mudWet) +
                 wS * mix(0.83, 0.68, stoneMask * 0.45) + wL * 0.60;
-        specBoost = wG * mix(0.020, 0.052, stoneMask * 0.55) + wM * mix(0.058, 0.155, mudWet) +
+        specBoost = wG * mix(0.020, 0.052, stoneMask * 0.55) + wM * mix(0.038, 0.145, mudWet) +
                     wS * mix(0.036, 0.056, stoneMask * 0.45) + wL * 0.075;
 
         // Smooth wet shoreline darkening directly from Gaussian-blurred mask_array_.a (zero extra fetches!)
@@ -621,7 +627,7 @@ void main() {
             gradX = (hC - pbrMaskHeight(sampleMaskRaw(p + vec2(eps, 0.0)))) * 1.65;
             gradZ = (hC - pbrMaskHeight(sampleMaskRaw(p + vec2(0.0, eps)))) * 1.65;
         }
-        float microH = (wG * (fine * 0.10 + stoneHeight * 0.40) + wM * (mudMicro * 0.135) +
+        float microH = (wG * (fine * 0.10 + stoneHeight * 0.40) + wM * (mudMicro * 0.10) +
                         wS * (dune * 0.07 + stoneHeight * 0.30) + wL * fine * 0.09);
         vec2 dpx = dFdx(p), dpy = dFdy(p);
         float det = dpx.x * dpy.y - dpx.y * dpy.x;
@@ -631,22 +637,18 @@ void main() {
             : vec2(0.0);
         N = normalize(vec3(gradX - microGrad.x, 1.0, gradZ - microGrad.y));
         if (wM > 0.01) {
-            float eM = 0.08;
+            float eM = 0.08, slosh = u_time * 0.12, wAmp = 0.32 * (0.45 + 0.55 * mudWet);
             mat2 mRot = mat2(0.84, 0.54, -0.54, 0.84);
-            vec2 mSc = vec2(1.05, 2.15), mWarp = vec2(broad * 0.85, macro * 0.65 + 2.4);
-            float mXh = tgNoise((mRot * (p + vec2(eM, 0.0))) * mSc + mWarp);
-            float mZh = tgNoise((mRot * (p + vec2(0.0, eM))) * mSc + mWarp);
-            N = normalize(N + vec3((mudFlow0 - mXh) * 0.26, 0.0, (mudFlow0 - mZh) * 0.26) * wM);
+            vec2 mSc = vec2(1.45, 1.95), mWarp = vec2(broad * 0.55 + slosh, macro * 0.45 - slosh * 0.6 + 2.4);
+            float mXh = tgNoise((mRot * (p + vec2(eM, 0.0))) * mSc + mWarp), mZh = tgNoise((mRot * (p + vec2(0.0, eM))) * mSc + mWarp);
+            N = normalize(N + vec3((mudFlow0 - mXh) * wAmp, 0.0, (mudFlow0 - mZh) * wAmp) * wM);
         }
-
         float slope = clamp(length(N.xz), 0.0, 1.0);
         float ledgeFace = smoothstep(0.08, 0.45, wL) * (1.0 - smoothstep(0.56, 0.92, wL));
         float ledgeBaseAo = smoothstep(0.01, 0.16, wL) * (1.0 - smoothstep(0.22, 0.50, wL));
         float mudEdge = smoothstep(0.015, 0.24, wM) * (1.0 - smoothstep(0.38, 0.74, wM)) * (1.0 - smoothstep(0.25, 0.55, waterW));
-        albedo *= (1.0 - slope * 0.15 - ledgeBaseAo * 0.24 - mudEdge * 0.14);
-        albedo = mix(albedo, vec3(0.042, 0.043, 0.048), mudEdge * 0.18);
-        rough = mix(rough, 0.50, mudEdge * 0.40);
-        specBoost = mix(specBoost, 0.082, mudEdge * 0.38);
+        albedo = mix(albedo * (1.0 - slope * 0.15 - ledgeBaseAo * 0.24 - mudEdge * 0.14), vec3(0.052, 0.051, 0.050), mudEdge * 0.24);
+        rough = mix(rough, 0.58, mudEdge * 0.38); specBoost = mix(specBoost, 0.068, mudEdge * 0.35);
         albedo = mix(albedo, vec3(0.145, 0.152, 0.215), ledgeFace * 0.38);
 
         if (((rawIdx > 8.5 && rawIdx < 12.5) || (rawIdx > 228.5 && rawIdx < 238.5)) && wM > 0.30) {
@@ -662,11 +664,11 @@ void main() {
                 bool lg = rawIdx > 9.5;
                 bub = tgMudBubble(localUv, vec2(0.49 + (h1 - 0.5) * 0.16, 0.50 + (h2 - 0.5) * 0.16), lg ? 0.155 : 0.125, (lg ? 2.8 : 2.3) + h1 * 1.8, h2, u_time);
             }
-            N = normalize(N + vec3(bub.x, 0.0, bub.y) * (0.30 * wM));
-            albedo *= mix(1.0, clamp(1.0 - bub.w * 0.18, 0.82, 1.07), wM);
-            albedo = mix(albedo, colMud * vec3(1.18, 1.24, 1.34) + vec3(0.004, 0.006, 0.010), max(0.0, -bub.w) * 0.45 * wM);
-            rough = mix(rough, 0.20, bub.z * wM);
-            specBoost = mix(specBoost, 0.17, bub.z * wM);
+            N = normalize(N + vec3(bub.x, 0.0, bub.y) * (0.38 * wM));
+            albedo *= mix(1.0, clamp(1.0 - bub.w * 0.16, 0.84, 1.06), wM);
+            albedo = mix(albedo, colMud * vec3(1.26, 1.26, 1.27) + vec3(0.006, 0.006, 0.006), max(0.0, -bub.w) * 0.42 * wM);
+            rough = mix(rough, 0.22, bub.z * wM);
+            specBoost = mix(specBoost, 0.22, bub.z * wM);
         }
 
         if (rawIdx > 57.5 && rawIdx < 59.5 && wS > 0.30) {
@@ -741,8 +743,9 @@ void main() {
         float fres = 0.04 + 0.96 * pow(1.0 - NoV, 5.0);
         float ggx = tgDggx(NoH, max(rough * rough, 0.035));
         float sandSparkle = m0.g > 0.05 ? (m0.g * smoothstep(0.86, 0.97, tgNoise(p * 62.0)) * pow(NoH, 32.0) * 0.42 * aaSpark) : 0.0;
-        lit += u_keyColor * (ggx * specBoost * 0.045 * NoL + sandSparkle) * sh;
-        lit += u_skyColor * (fres * specBoost * 0.12 + mudSheen * (0.007 + 0.009 * sh)) * u_lightMix.x;
+        float mudGloss = mudSheen * pow(NoH, 44.0) * 0.11 * NoL;
+        lit += u_keyColor * (ggx * specBoost * 0.045 * NoL + sandSparkle + mudGloss) * sh;
+        lit += (u_skyColor * fres * specBoost * 0.08 + u_skyColor * vec3(0.75, 0.78, 0.80) * mudSheen * (0.008 * (0.40 + 0.60 * fres) * (0.45 + 0.55 * sh))) * u_lightMix.x;
     }
 
     for (int i = 0; i < 8; ++i) {
