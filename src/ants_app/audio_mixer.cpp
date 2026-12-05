@@ -16,6 +16,8 @@
 #endif
 
 #include <fstream>
+#include <filesystem>
+#include <cctype>
 
 // dr_mp3 is third-party code: its implementation is compiled without the warnings that the game's own code is held to. The pragmas are GCC / Clang
 // only (MSVC warns C4068 about a pragma it does not know; its /W4 set is configured in CMakeLists.txt).
@@ -84,6 +86,7 @@ AudioMixer::AudioMixer(AudioMixer&& other) noexcept {
     other.stop_music_preload();
     std::scoped_lock lock(other.mixer_mutex_, other.music_cache_mutex_);
     archive_ = other.archive_;
+    owned_clips_ = std::move(other.owned_clips_);
     output_sample_rate_ = other.output_sample_rate_;
     channels_ = other.channels_;
     listener_x_ = other.listener_x_;
@@ -129,12 +132,150 @@ AudioMixer& AudioMixer::operator=(AudioMixer&& other) noexcept {
 bool AudioMixer::init(const ants::assets::AssetArchive& archive, uint32_t output_sample_rate) {
     std::lock_guard<std::mutex> lock(mixer_mutex_);
     archive_ = &archive;
+    owned_clips_.clear();
     output_sample_rate_ = output_sample_rate;
     for (auto& ch : channels_) {
         ch.active = false;
         ch.clip = nullptr;
     }
     return true;
+}
+
+namespace {
+
+uint16_t read_le16(const uint8_t* p) noexcept {
+    return static_cast<uint16_t>(static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8));
+}
+
+uint32_t read_le32(const uint8_t* p) noexcept {
+    return static_cast<uint32_t>(p[0]) |
+           (static_cast<uint32_t>(p[1]) << 8) |
+           (static_cast<uint32_t>(p[2]) << 16) |
+           (static_cast<uint32_t>(p[3]) << 24);
+}
+
+bool parse_wav_file(const std::filesystem::path& path, uint32_t sound_id, ants::assets::SoundClip& out) {
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
+    if (!f.is_open()) return false;
+    const std::streampos end_pos = f.tellg();
+    if (end_pos < std::streampos{44}) return false;
+    std::vector<uint8_t> buf(static_cast<size_t>(end_pos));
+    f.seekg(0, std::ios::beg);
+    if (!f.read(reinterpret_cast<char*>(buf.data()), end_pos)) return false;
+
+    if (std::memcmp(buf.data(), "RIFF", 4) != 0 || std::memcmp(buf.data() + 8, "WAVE", 4) != 0) {
+        return false;
+    }
+
+    ants::assets::WaveFormat fmt{};
+    bool has_fmt = false;
+    bool has_data = false;
+    std::vector<uint8_t> pcm;
+
+    size_t pos = 12;
+    while (pos + 8 <= buf.size()) {
+        const uint8_t* hdr = buf.data() + pos;
+        const uint32_t chunk_size = read_le32(hdr + 4);
+        pos += 8;
+        if (pos + chunk_size > buf.size()) break;
+
+        if (std::memcmp(hdr, "fmt ", 4) == 0 && chunk_size >= 16) {
+            fmt.format_tag = read_le16(buf.data() + pos);
+            fmt.channels = read_le16(buf.data() + pos + 2);
+            fmt.samples_per_sec = read_le32(buf.data() + pos + 4);
+            fmt.avg_bytes_per_sec = read_le32(buf.data() + pos + 8);
+            fmt.block_align = read_le16(buf.data() + pos + 12);
+            fmt.bits_per_sample = read_le16(buf.data() + pos + 14);
+            has_fmt = true;
+        } else if (std::memcmp(hdr, "data", 4) == 0 && chunk_size > 0) {
+            pcm.assign(buf.begin() + static_cast<std::ptrdiff_t>(pos),
+                       buf.begin() + static_cast<std::ptrdiff_t>(pos + chunk_size));
+            has_data = true;
+        }
+        pos += chunk_size + (chunk_size & 1u);
+    }
+
+    if (!has_fmt || !has_data || fmt.format_tag != 1 || fmt.channels != 1 ||
+        fmt.bits_per_sample != 8 || fmt.samples_per_sec == 0) {
+        return false;
+    }
+
+    out.id = sound_id;
+    out.name = path.filename().string();
+    out.filename = out.name;
+    out.format = fmt;
+    out.pcm_data = std::move(pcm);
+    return true;
+}
+
+bool parse_sound_index(const std::string& filename, uint32_t& out_id) noexcept {
+    // Expects "sound_NNN_*.wav" or "sound_NNN.wav"
+    if (filename.size() < 13) return false;
+    if (filename.compare(0, 6, "sound_") != 0) return false;
+    std::string ext = filename.substr(filename.size() - 4);
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (ext != ".wav") return false;
+
+    size_t i = 6;
+    uint32_t id = 0;
+    size_t digits = 0;
+    while (i < filename.size() && std::isdigit(static_cast<unsigned char>(filename[i]))) {
+        id = id * 10u + static_cast<uint32_t>(filename[i] - '0');
+        ++digits;
+        ++i;
+        if (id > 1024u) return false;
+    }
+    if (digits == 0 || (i < filename.size() && filename[i] != '_' && filename[i] != '.')) return false;
+    out_id = id;
+    return true;
+}
+
+}  // namespace
+
+bool AudioMixer::init_from_directory(const std::string& sfx_dir, uint32_t output_sample_rate) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path dir = fs::u8path(sfx_dir);
+    if (!fs::is_directory(dir, ec)) return false;
+
+    std::vector<ants::assets::SoundClip> loaded;
+    size_t count = 0;
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        if (ec) break;
+        if (!entry.is_regular_file(ec)) continue;
+        uint32_t id = 0;
+        if (!parse_sound_index(entry.path().filename().string(), id)) continue;
+        ants::assets::SoundClip clip;
+        if (!parse_wav_file(entry.path(), id, clip)) continue;
+        if (id >= loaded.size()) loaded.resize(static_cast<size_t>(id) + 1u);
+        loaded[id] = std::move(clip);
+        ++count;
+    }
+    if (count == 0) return false;
+
+    std::lock_guard<std::mutex> lock(mixer_mutex_);
+    for (auto& ch : channels_) {
+        ch.active = false;
+        ch.clip = nullptr;
+    }
+    owned_clips_ = std::move(loaded);
+    archive_ = nullptr;
+    output_sample_rate_ = output_sample_rate;
+    return true;
+}
+
+const ants::assets::SoundClip* AudioMixer::lookup_clip(uint32_t sound_id) const noexcept {
+    if (!owned_clips_.empty()) {
+        if (sound_id < owned_clips_.size() && !owned_clips_[sound_id].pcm_data.empty()) {
+            return &owned_clips_[sound_id];
+        }
+        return nullptr;
+    }
+    if (archive_ && sound_id < archive_->sound_count()) {
+        const auto& clip = archive_->get_sound(sound_id);
+        return clip.pcm_data.empty() ? nullptr : &clip;
+    }
+    return nullptr;
 }
 
 bool AudioMixer::init_sdl_audio(uint16_t buffer_samples) {
@@ -214,9 +355,9 @@ int AudioMixer::allocate_channel(uint8_t priority) {
 }
 
 int AudioMixer::play_sfx(uint32_t sound_id, float volume, uint8_t priority, bool loop, uint32_t owner) {
-    if (!archive_ || sound_id >= archive_->sound_count()) return -1;
-    const auto& clip = archive_->get_sound(sound_id);
-    if (clip.pcm_data.empty()) return -1;
+    const ants::assets::SoundClip* clip_ptr = lookup_clip(sound_id);
+    if (!clip_ptr) return -1;
+    const auto& clip = *clip_ptr;
 
     std::lock_guard<std::mutex> lock(mixer_mutex_);
     int ch_idx = allocate_channel(priority);
@@ -239,9 +380,9 @@ int AudioMixer::play_sfx(uint32_t sound_id, float volume, uint8_t priority, bool
 }
 
 int AudioMixer::play_spatial(uint32_t sound_id, int32_t world_x, int32_t world_y, uint8_t priority, float volume, bool loop, uint32_t owner) {
-    if (!archive_ || sound_id >= archive_->sound_count()) return -1;
-    const auto& clip = archive_->get_sound(sound_id);
-    if (clip.pcm_data.empty()) return -1;
+    const ants::assets::SoundClip* clip_ptr = lookup_clip(sound_id);
+    if (!clip_ptr) return -1;
+    const auto& clip = *clip_ptr;
 
     std::lock_guard<std::mutex> lock(mixer_mutex_);
     if (sound_volume_ <= 0) return -1;                 // the option at 0 is -100 dB: nothing to hear, nothing to occupy a channel with
@@ -447,15 +588,18 @@ std::shared_ptr<const std::vector<uint8_t>> AudioMixer::load_music_bytes(const s
     std::string candidate = filepath;
     std::ifstream f(candidate, std::ios::binary | std::ios::ate);
     if (!f.is_open()) {
-        std::string fb1 = std::string("Original-Ants/") + filepath;
-        f.open(fb1, std::ios::binary | std::ios::ate);
-        if (f.is_open()) {
-            candidate = std::move(fb1);
-        } else {
-            std::string fb2 = std::string("../") + filepath;
-            f.open(fb2, std::ios::binary | std::ios::ate);
+        const std::string base = std::filesystem::path(filepath).filename().string();
+        const std::array<std::string, 4> fallbacks = {
+            std::string("assets/audio/music/") + base,
+            std::string("Original-Ants/") + base,
+            std::string("Original-Ants/") + filepath,
+            std::string("../") + filepath
+        };
+        for (const std::string& fb : fallbacks) {
+            f.open(fb, std::ios::binary | std::ios::ate);
             if (f.is_open()) {
-                candidate = std::move(fb2);
+                candidate = fb;
+                break;
             }
         }
     }

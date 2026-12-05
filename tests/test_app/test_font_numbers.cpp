@@ -447,8 +447,8 @@ void test_face_and_outline(const assets::AssetArchive& arc) {
     check(rig.ok, "the rig is up");
     if (!rig.ok) return;
     rig.renderer.set_classic_numbers(false);
-    const std::string black = "Original-Ants/LibreFranklin-Black.ttf";
-    const std::string medium = "Original-Ants/LibreFranklin-Medium.ttf";
+    const std::string black = "assets/fonts/LibreFranklin-Black.ttf";
+    const std::string medium = "assets/fonts/LibreFranklin-Medium.ttf";
     check(rig.renderer.number_font_path() == black, "the renderer's numbers use the Black file (" + rig.renderer.number_font_path() + ")");
     // ---- the fallback: no Black file, the face that draw_text uses, the same outline
     check(Renderer::choose_number_face(medium, black) == black, "the Black file is there: it is the face");

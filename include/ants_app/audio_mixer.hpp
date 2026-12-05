@@ -67,6 +67,8 @@ public:
 
     // Initialization
     bool init(const ants::assets::AssetArchive& archive, uint32_t output_sample_rate = AUDIO_DEFAULT_SAMPLE_RATE);
+    /// Load standalone 8-bit PCM WAV files (`sound_NNN_*.wav`) directly from a directory, with zero `ants.chd` dependency.
+    bool init_from_directory(const std::string& sfx_dir, uint32_t output_sample_rate = AUDIO_DEFAULT_SAMPLE_RATE);
     bool init_sdl_audio(uint16_t buffer_samples = 1024);
     void shutdown_sdl_audio();
 
@@ -148,11 +150,13 @@ public:
 
 private:
     int allocate_channel(uint8_t priority);
+    const ants::assets::SoundClip* lookup_clip(uint32_t sound_id) const noexcept;
     void apply_law(MixerChannel& ch, bool snap = true) const;       // the caller holds the mutex; `snap`: the mixed gains take the law's at once (a sound's start, the option), else they ramp there
     std::shared_ptr<const std::vector<uint8_t>> load_music_bytes(const std::string& filepath, std::string* resolved_path = nullptr);
     void stop_music_preload() noexcept;
 
     const ants::assets::AssetArchive* archive_{nullptr};
+    std::vector<ants::assets::SoundClip> owned_clips_;
     uint32_t output_sample_rate_{AUDIO_DEFAULT_SAMPLE_RATE};
     std::array<MixerChannel, AUDIO_MIXER_MAX_CHANNELS> channels_{};
 

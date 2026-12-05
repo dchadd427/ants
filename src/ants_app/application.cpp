@@ -7,6 +7,7 @@
 #include <iostream>
 #include <algorithm>
 #include <cstdlib>
+#include <filesystem>
 #if defined(__EMSCRIPTEN__)
   #include <emscripten.h>
   #include <emscripten/html5.h>                                  // the page's visibility (a hidden page runs no frames, see Application::set_page_hidden)
@@ -161,16 +162,23 @@ bool Application::init(const ApplicationConfig& config) {
         sim_.init(current_level_, config_.random_seed);
     }
 
-    // 5. Initialize Audio Subsystem
+    // 5. Initialize Audio Subsystem (prefer standalone assets/audio/sfx/, fallback to ants.chd Table 2)
     audio_mixer_.set_headless_mode(config_.headless);
-    audio_mixer_.init(assets_);
+    if (!audio_mixer_.init_from_directory(config_.data_root + "assets/audio/sfx")) {
+        audio_mixer_.init(assets_);
+    }
     if (!config_.headless) {
         audio_mixer_.init_sdl_audio(1024);
+        auto pick_music = [&](const char* filename) {
+            const std::string standalone = config_.data_root + "assets/audio/music/" + filename;
+            if (std::filesystem::exists(standalone)) return standalone;
+            return config_.data_root + "Original-Ants/" + filename;
+        };
         audio_mixer_.preload_music_async({
-            config_.data_root + "Original-Ants/INTRO.mp3",
-            config_.data_root + "Original-Ants/ANTS2A.mp3",
-            config_.data_root + "Original-Ants/ANTS2B.mp3",
-            config_.data_root + "Original-Ants/ANTSFUN3.mp3"
+            pick_music("INTRO.mp3"),
+            pick_music("ANTS2A.mp3"),
+            pick_music("ANTS2B.mp3"),
+            pick_music("ANTSFUN3.mp3")
         });
     }
 

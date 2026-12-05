@@ -111,6 +111,7 @@ CMakeUserPresets.json
 
 # A local run of ants_server (docs/SERVER.md: "Starting a server"): its results folder, the control secret that it makes (and the temporary files of making it), and any
 # environment or key/certificate files (secrets: never commit them)
+.local-server/
 results/
 control-secret
 control-secret.*

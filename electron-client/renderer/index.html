@@ -303,6 +303,7 @@
             <button class="s-nav-item active" type="button" data-stab="display">Display &amp; View</button>
             <button class="s-nav-item" type="button" data-stab="account">Player &amp; Server</button>
             <button class="s-nav-item" type="button" data-stab="binary">Game Executable</button>
+            <button class="s-nav-item" type="button" data-stab="credits">Credits &amp; Licenses</button>
           </div>
 
           <div class="settings-content">
@@ -396,6 +397,42 @@
                     <div class="toggle-sub">Minimize Ants &amp; Uncles while playing and restore automatically on exit</div>
                   </div>
                   <button id="toggleAutoMinimize" class="switch on" type="button" role="switch" aria-checked="true"></button>
+                </div>
+              </div>
+            </div>
+
+            <div id="stabCredits" class="settings-pane hidden">
+              <div class="s-card">
+                <div class="s-card-title">Open-Source Libraries &amp; Fonts</div>
+                <div style="display:flex;flex-direction:column;gap:8px;font-size:12px;line-height:1.45;">
+                  <div>
+                    <strong>Libre Franklin</strong> &mdash; SIL Open Font License 1.1
+                    <div class="toggle-sub">The Libre Franklin Project Authors (UI &amp; in-game typography)</div>
+                  </div>
+                  <div>
+                    <strong>SDL2 &amp; SDL2_ttf</strong> &mdash; zlib License
+                    <div class="toggle-sub">Simple DirectMedia Layer, FreeType (FreeType License), and HarfBuzz (Old MIT)</div>
+                  </div>
+                  <div>
+                    <strong>dr_mp3</strong> &mdash; MIT-0 / Public Domain
+                    <div class="toggle-sub">David Reid (MP3 audio decoding, based on minimp3 CC0 1.0)</div>
+                  </div>
+                  <div>
+                    <strong>Mbed TLS &amp; cgltf</strong> &mdash; Apache-2.0 / MIT License
+                    <div class="toggle-sub">TLS/X.509 networking (Mbed TLS) and glTF 2.0 3D asset parsing (cgltf)</div>
+                  </div>
+                  <div>
+                    <strong>Electron, Chromium &amp; Node.js</strong> &mdash; MIT / BSD-3-Clause
+                    <div class="toggle-sub">Desktop client runtime powering Ants &amp; Uncles</div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="s-card" style="margin-top:12px;">
+                <div class="s-card-title">Community Maps &amp; Notices</div>
+                <div style="font-size:12px;line-height:1.5;color:var(--text-dim);">
+                  All maps in <span class="mono">Community-Maps/</span> are credited to their respective creators as recorded in <span class="mono">maps.json</span>.
+                  Full third-party license texts and attributions are maintained in <span class="mono">THIRD_PARTY_NOTICES.md</span>.
                 </div>
               </div>
             </div>

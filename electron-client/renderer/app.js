@@ -1001,6 +1001,7 @@
     $('stabDisplay').classList.toggle('hidden', tab !== 'display');
     $('stabAccount').classList.toggle('hidden', tab !== 'account');
     $('stabBinary').classList.toggle('hidden', tab !== 'binary');
+    $('stabCredits').classList.toggle('hidden', tab !== 'credits');
   }
 
   function setSwitchVisual(btn, on) {

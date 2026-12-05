@@ -225,6 +225,7 @@ bool Renderer::init(SDL_Window* window,
         // the same Franklin Gothic; the rest are system fonts for a build without it. Every size is opened by its cell height (see below), so the
         // layout is right with any of them.
         const std::vector<std::string> font_candidates = {
+            data_root_ + "assets/fonts/LibreFranklin-Medium.ttf",
             data_root_ + "Original-Ants/Franklin Gothic Medium.ttf",
             data_root_ + "Original-Ants/framd.ttf",
             "C:\\Windows\\Fonts\\framd.ttf",
@@ -266,9 +267,12 @@ bool Renderer::init(SDL_Window* window,
                 }
             }
         }
-        // The numbers (hit points, damage and heal, scores) use the heavy face: Libre Franklin Black, bundled beside the Medium (same family and licence), a thick outline round it. Without that file they use
+        // The numbers (hit points, damage and heal, scores) use the heavy face: Libre Franklin Black, bundled beside the Medium (same family and license), a thick outline round it. Without that file they use
         // the face that draw_text uses (the Medium on a normal install), with the same outline; with no face at all the classic digits are drawn.
-        number_path_ = choose_number_face(ttf_path_, data_root_ + "Original-Ants/LibreFranklin-Black.ttf");
+        number_path_ = choose_number_face(ttf_path_, data_root_ + "assets/fonts/LibreFranklin-Black.ttf");
+        if (number_path_ == ttf_path_) {
+            number_path_ = choose_number_face(ttf_path_, data_root_ + "Original-Ants/LibreFranklin-Black.ttf");
+        }
         if (number_path_ != ttf_path_) std::cout << "[Renderer] Numbers font: " << number_path_ << std::endl;
     }
 #endif
