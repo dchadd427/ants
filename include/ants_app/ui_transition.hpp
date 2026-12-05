@@ -13,6 +13,7 @@
 //   - ScorecardVignette: subtle gentle zoom-out + dark vignette fade behind the post-match scorecard in 3D.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 
@@ -309,6 +310,279 @@ private:
     float target_zoom_{zoom::kNormal};
     float elapsed_ms_{0.0f};
     bool active_{false};
+};
+
+/// Kind of live procedural logo particle shedding off the grungy 3D "ants!" emblem.
+enum class LogoParticleKind : uint8_t {
+    DirtCrumb = 0,
+    DustMote = 1,
+};
+
+/// Single live dirt-crumb or sunlit dust-mote particle stored in normalized logo-rect coordinates.
+struct LogoParticle {
+    LogoParticleKind kind{LogoParticleKind::DirtCrumb};
+    float u{0.0f};
+    float v{0.0f};
+    float vx{0.0f};
+    float vy{0.0f};
+    float gravity{0.0f};
+    float wobble_amp{0.0f};
+    float wobble_freq{0.0f};
+    float phase{0.0f};
+    float age{0.0f};
+    float lifetime{1.5f};
+    int32_t size_w{2};
+    int32_t size_h{2};
+    uint8_t r{140};
+    uint8_t g{94};
+    uint8_t b{54};
+    uint8_t peak_alpha{200};
+};
+
+/// Evaluated screen-space particle quad ready for IRenderer::fill_rect.
+struct LogoParticleQuad {
+    int32_t x{0};
+    int32_t y{0};
+    int32_t w{0};
+    int32_t h{0};
+    uint8_t r{0};
+    uint8_t g{0};
+    uint8_t b{0};
+    uint8_t a{0};
+    LogoParticleKind kind{LogoParticleKind::DirtCrumb};
+};
+
+/// Deterministic, presentation-only dirt-crumb & sunlit dust-mote emitter anchored to the Start Menu logo rect.
+class LogoDirtParticles {
+public:
+    static constexpr uint32_t kDefaultSeed = 0xA475D127u;
+    static constexpr size_t kDirtCrumbCount = 21u;  // ~55%: falling soil specks & dirt clods
+    static constexpr size_t kDustMoteCount = 17u;   // ~45%: floating sunlit amber-gold dust motes
+    static constexpr size_t kParticleCount = kDirtCrumbCount + kDustMoteCount;
+    static constexpr float kPrewarmSeconds = 3.5f;
+
+    LogoDirtParticles() noexcept { reset(true); }
+
+    /// Resets the deterministic emitter and optionally pre-warms by ~3.5 s so particles are mid-flight on frame 1.
+    void reset(bool prewarm = true, uint32_t seed = kDefaultSeed) noexcept {
+        rng_state_ = (seed != 0u) ? seed : kDefaultSeed;
+        elapsed_sec_ = 0.0f;
+        respawn_count_ = 0u;
+        for (size_t i = 0; i < kParticleCount; ++i) {
+            spawn_particle(i, prewarm);
+        }
+        if (prewarm) {
+            constexpr int32_t kSteps = 105;
+            constexpr float kStepDt = kPrewarmSeconds / static_cast<float>(kSteps);
+            for (int32_t s = 0; s < kSteps; ++s) {
+                update(kStepDt);
+            }
+        }
+    }
+
+    /// Advances all particles deterministically by dt_seconds and respawns expired or out-of-bounds particles.
+    void update(float dt_seconds) noexcept {
+        const float dt = std::clamp(dt_seconds, 0.0f, 0.25f);
+        if (dt <= 0.0f) return;
+        elapsed_sec_ += dt;
+        for (size_t i = 0; i < kParticleCount; ++i) {
+            LogoParticle& p = particles_[i];
+            p.age += dt;
+            p.u += p.vx * dt;
+            p.vy += p.gravity * dt;
+            p.v += p.vy * dt;
+
+            const bool expired = (p.age >= p.lifetime);
+            const bool out_of_bounds = (p.kind == LogoParticleKind::DirtCrumb)
+                ? (p.v > 1.24f || p.u < -0.10f || p.u > 1.12f)
+                : (p.v < -0.26f || p.u < -0.10f || p.u > 1.12f);
+            if (expired || out_of_bounds) {
+                spawn_particle(i, false);
+                ++respawn_count_;
+            }
+        }
+    }
+
+    size_t count() const noexcept { return kParticleCount; }
+    const std::array<LogoParticle, kParticleCount>& particles() const noexcept { return particles_; }
+    uint64_t respawn_count() const noexcept { return respawn_count_; }
+    float elapsed_seconds() const noexcept { return elapsed_sec_; }
+
+    /// Computes instantaneous lifecycle alpha (0..255 for crumbs, softly capped at 0..135 for sunlit dust motes).
+    uint8_t compute_alpha(const LogoParticle& p) const noexcept {
+        if (p.lifetime <= 0.0f || p.age < 0.0f || p.age >= p.lifetime) return 0u;
+        const float t = std::clamp(p.age / p.lifetime, 0.0f, 1.0f);
+        float env = 1.0f;
+        if (p.kind == LogoParticleKind::DirtCrumb) {
+            if (t < 0.12f) {
+                env = t / 0.12f;
+            } else if (t > 0.60f) {
+                const float rem = (1.0f - t) / 0.40f;
+                env = rem * rem;
+            }
+        } else {
+            if (t < 0.25f) {
+                const float r = t / 0.25f;
+                env = r * (2.0f - r);
+            } else if (t > 0.65f) {
+                const float rem = (1.0f - t) / 0.35f;
+                env = rem * rem;
+            }
+            const float shimmer = 0.78f + 0.22f * std::sin(p.age * (p.wobble_freq * 0.9f) + p.phase);
+            env *= shimmer;
+        }
+        const int32_t max_a = (p.kind == LogoParticleKind::DustMote) ? 135 : 255;
+        const int32_t raw = static_cast<int32_t>(std::lround(static_cast<float>(p.peak_alpha) * env));
+        return static_cast<uint8_t>(std::clamp(raw, 0, max_a));
+    }
+
+    /// Evaluates screen-space quad anchored to logo_rect, smoothly dissolving crumbs before max_bottom_y.
+    bool evaluate_quad(const LogoParticle& p, const LayoutRect& logo_rect,
+                       int32_t max_bottom_y, LogoParticleQuad& out) const noexcept {
+        if (logo_rect.w <= 0 || logo_rect.h <= 0) return false;
+        uint8_t alpha = compute_alpha(p);
+        if (alpha == 0u) return false;
+
+        float du = 0.0f;
+        float dv = 0.0f;
+        if (p.kind == LogoParticleKind::DustMote) {
+            du = std::sin(p.age * p.wobble_freq + p.phase) * p.wobble_amp;
+            dv = std::cos(p.age * (p.wobble_freq * 0.75f) + p.phase) * (p.wobble_amp * 0.45f);
+        }
+
+        const int32_t px = logo_rect.x + static_cast<int32_t>(std::lround((p.u + du) * static_cast<float>(logo_rect.w)));
+        const int32_t py = logo_rect.y + static_cast<int32_t>(std::lround((p.v + dv) * static_cast<float>(logo_rect.h)));
+        if (py < 2) return false;
+
+        if (max_bottom_y > 0) {
+            const int32_t bottom = py + p.size_h;
+            if (bottom > max_bottom_y) return false;
+            if (p.kind == LogoParticleKind::DirtCrumb) {
+                const int32_t clearance = max_bottom_y - bottom;
+                if (clearance < 12) {
+                    const float fade = static_cast<float>(clearance) / 12.0f;
+                    alpha = static_cast<uint8_t>(std::clamp(
+                        static_cast<int32_t>(std::lround(static_cast<float>(alpha) * fade)), 0, 255));
+                    if (alpha == 0u) return false;
+                }
+            }
+        }
+
+        out = LogoParticleQuad{px, py, p.size_w, p.size_h, p.r, p.g, p.b, alpha, p.kind};
+        return true;
+    }
+
+private:
+    uint32_t next_u32() noexcept {
+        uint32_t x = rng_state_;
+        x ^= x << 13u;
+        x ^= x >> 17u;
+        x ^= x << 5u;
+        rng_state_ = x;
+        return x;
+    }
+
+    float rand_unit() noexcept {
+        return static_cast<float>(next_u32() >> 8u) * (1.0f / 16777216.0f);
+    }
+
+    float rand_range(float lo, float hi) noexcept {
+        return lo + (hi - lo) * rand_unit();
+    }
+
+    void spawn_particle(size_t idx, bool stagger_age) noexcept {
+        LogoParticle& p = particles_[idx];
+        const bool is_crumb = (idx < kDirtCrumbCount);
+        p.kind = is_crumb ? LogoParticleKind::DirtCrumb : LogoParticleKind::DustMote;
+
+        if (is_crumb) {
+            const bool from_n_cutout = (idx < 9u);
+            if (from_n_cutout) {
+                // Shed soil crumbs from the lower rim of the carved 'n' burrow into the open gap below.
+                p.u = rand_range(0.28f, 0.47f);
+                p.v = rand_range(0.76f, 0.93f);
+            } else {
+                // Flake crumbs off the dusty bottom edges across "a n t s !".
+                p.u = rand_range(0.05f, 0.95f);
+                p.v = rand_range(0.84f, 0.96f);
+            }
+            p.vx = rand_range(-0.014f, 0.048f);
+            p.vy = rand_range(0.055f, 0.125f);
+            p.gravity = rand_range(0.16f, 0.25f);
+            p.wobble_amp = 0.0f;
+            p.wobble_freq = 0.0f;
+            p.phase = 0.0f;
+            p.lifetime = rand_range(1.10f, 1.85f);
+
+            const uint32_t sz_pick = next_u32() % 20u;
+            if (sz_pick < 8u) {
+                p.size_w = 2; p.size_h = 2;
+            } else if (sz_pick < 12u) {
+                p.size_w = 3; p.size_h = 2;
+            } else if (sz_pick < 15u) {
+                p.size_w = 2; p.size_h = 3;
+            } else {
+                p.size_w = 3; p.size_h = 3;
+            }
+
+            // Earthy palette: dry clay (#8C5E36), sandy tan (#B88E5A), warm dark umber (#4A311D), toasted loam.
+            const uint32_t col_pick = next_u32() % 20u;
+            if (col_pick < 7u) {
+                p.r = 140u; p.g = 94u; p.b = 54u;
+            } else if (col_pick < 14u) {
+                p.r = 184u; p.g = 142u; p.b = 90u;
+            } else if (col_pick < 17u) {
+                p.r = 74u; p.g = 49u; p.b = 29u;
+            } else {
+                p.r = 110u; p.g = 72u; p.b = 41u;
+            }
+            p.peak_alpha = static_cast<uint8_t>(188u + (next_u32() % 48u));
+        } else {
+            const size_t mote_idx = idx - kDirtCrumbCount;
+            if (mote_idx < 6u) {
+                // Warm sunlit motes rising off the upper letter silhouettes into the golden-hour air.
+                p.u = rand_range(0.03f, 0.96f);
+                p.v = rand_range(0.06f, 0.34f);
+            } else if (mote_idx < 12u) {
+                // Drifting off the lower dark-scrim pocket and carved 'n' burrow.
+                p.u = rand_range(0.10f, 0.88f);
+                p.v = rand_range(0.76f, 1.06f);
+            } else {
+                // Trailing diagonally off the dusty right edge & tilted '!'.
+                p.u = rand_range(0.78f, 1.04f);
+                p.v = rand_range(0.16f, 0.86f);
+            }
+            p.vx = rand_range(0.016f, 0.048f);
+            p.vy = rand_range(-0.088f, -0.032f);
+            p.gravity = 0.0f;
+            p.wobble_amp = rand_range(0.014f, 0.028f);
+            p.wobble_freq = rand_range(1.6f, 3.0f);
+            p.phase = rand_range(0.0f, 6.2831853f);
+            p.lifetime = rand_range(2.40f, 4.10f);
+
+            const bool large_mote = ((next_u32() % 10u) < 7u);
+            p.size_w = large_mote ? 2 : 1;
+            p.size_h = large_mote ? 2 : 1;
+
+            // Sunlit golden-cream dust palette: warm amber-gold (#F5DC9C), dusty gold (#D8B878), sunlit cream.
+            const uint32_t col_pick = next_u32() % 20u;
+            if (col_pick < 10u) {
+                p.r = 245u; p.g = 220u; p.b = 156u;
+            } else if (col_pick < 17u) {
+                p.r = 216u; p.g = 184u; p.b = 120u;
+            } else {
+                p.r = 250u; p.g = 230u; p.b = 178u;
+            }
+            p.peak_alpha = static_cast<uint8_t>(92u + (next_u32() % 44u));  // 92..135 soft translucent peak
+        }
+
+        p.age = stagger_age ? rand_range(0.0f, p.lifetime * 0.85f) : 0.0f;
+    }
+
+    std::array<LogoParticle, kParticleCount> particles_{};
+    uint32_t rng_state_{kDefaultSeed};
+    float elapsed_sec_{0.0f};
+    uint64_t respawn_count_{0u};
 };
 
 }  // namespace ants::app::ui_3d

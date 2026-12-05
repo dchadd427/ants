@@ -173,6 +173,28 @@ bool is_primary_sub_button(MenuId id) noexcept {
     return id == MenuId::Host || id == MenuId::Join || id == MenuId::Continue || id == MenuId::EnterRoom;
 }
 
+void draw_logo_dirt_particles(IRenderer& renderer, const LogoDirtParticles& particles,
+                              const LayoutRect& logo_rect, int32_t max_bottom_y) {
+    if (logo_rect.w <= 0 || logo_rect.h <= 0) return;
+    for (const LogoParticle& p : particles.particles()) {
+        LogoParticleQuad q{};
+        if (!particles.evaluate_quad(p, logo_rect, max_bottom_y, q)) continue;
+        if (q.kind == LogoParticleKind::DustMote && q.w >= 2 && q.a >= 40u) {
+            // Ultra-soft sunlit atmospheric halo behind 2x2 golden dust motes.
+            const uint8_t halo_a = static_cast<uint8_t>(std::max<int32_t>(10, static_cast<int32_t>(q.a) / 5));
+            renderer.fill_rect(q.x - 1, q.y - 1, q.w + 2, q.h + 2, ColorRGBA{q.r, q.g, q.b, halo_a});
+        }
+        renderer.fill_rect(q.x, q.y, q.w, q.h, ColorRGBA{q.r, q.g, q.b, q.a});
+        if (q.kind == LogoParticleKind::DirtCrumb && q.w >= 3 && q.h >= 3 && q.a >= 48u) {
+            const auto lift = [](uint8_t c, int32_t d) -> uint8_t {
+                return static_cast<uint8_t>(std::min<int32_t>(255, static_cast<int32_t>(c) + d));
+            };
+            const uint8_t glint_a = static_cast<uint8_t>((static_cast<int32_t>(q.a) * 65) / 100);
+            renderer.fill_rect(q.x, q.y, 1, 1, ColorRGBA{lift(q.r, 34), lift(q.g, 28), lift(q.b, 20), glint_a});
+        }
+    }
+}
+
 }  // namespace
 
 std::string StartMenu3D::asset_path(const char* rel) const {
@@ -188,6 +210,7 @@ void StartMenu3D::enter(const StartMenu& menu, bool animate) noexcept {
     hover_glow_.fill(0.0f);
     selected_main_ = menu.rejoin().has_value() ? MainButtonId::Rejoin : MainButtonId::SinglePlayer;
     main_since_ms_ = clock_ms_;
+    logo_particles_.reset(true);
     if (animate) transition_.trigger(-1.0f);
     else transition_.snap_complete();
 }
@@ -197,6 +220,9 @@ void StartMenu3D::update(float dt_seconds, const StartMenu& menu) noexcept {
     clock_ms_ += static_cast<double>(dt) * 1000.0;
     pulse_sec_ += dt;
     transition_.update(dt);
+    if (menu.panel() == MenuPanel::Main) {
+        logo_particles_.update(dt);
+    }
 
     if (menu.panel() != last_panel_) {
         const float dir = (menu.panel() == MenuPanel::Main) ? -1.0f : 1.0f;
@@ -624,6 +650,13 @@ void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h
         if (!renderer.draw_png_file(logo_file, draw_x, draw_y, draw_w, draw_h)) {
             // Clean typographic fallback if logo PNG is missing.
             renderer.draw_text("ants!", logo.x + 12, logo.y + 18, kGold, FontSize::Px35);
+        }
+        if (panel_alpha > 0) {
+            const LayoutRect logo_draw{draw_x, draw_y, draw_w, draw_h};
+            const int32_t max_particle_y = buttons.empty()
+                ? (logo_draw.bottom() + 24)
+                : std::max(logo_draw.bottom() + 4, buttons.front().rect.y - 4);
+            draw_logo_dirt_particles(renderer, logo_particles_, logo_draw, max_particle_y);
         }
 
         // 3. Left-third dark-glass button stack.

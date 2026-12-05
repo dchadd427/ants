@@ -113,8 +113,16 @@ public:
         int32_t sx{0}, sy{0}, sw{0}, sh{0};
     };
 
+    struct RectCall {
+        int32_t x{0}, y{0}, w{0}, h{0};
+        ants::assets::ColorRGBA color{};
+        int32_t origin_x{0};
+        int32_t alpha_scale{255};
+    };
+
     std::vector<std::string> texts;
     std::vector<PngCall> pngs;
+    std::vector<RectCall> small_rects;
     int rect_fills{0};
     int last_origin_x{0};
     int last_alpha{255};
@@ -123,7 +131,12 @@ public:
     void draw_named_sprite(const std::string&, int32_t, int32_t, bool) override {}
     void set_origin(int32_t x, int32_t) override { last_origin_x = x; }
     void set_alpha_scale(int32_t a) override { last_alpha = a; }
-    void fill_rect(int32_t, int32_t, int32_t, int32_t, ants::assets::ColorRGBA) override { ++rect_fills; }
+    void fill_rect(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA c) override {
+        ++rect_fills;
+        if (w > 0 && h > 0 && w <= 3 && h <= 3) {
+            small_rects.push_back(RectCall{x, y, w, h, c, last_origin_x, last_alpha});
+        }
+    }
     void draw_rect(int32_t, int32_t, int32_t, int32_t, ants::assets::ColorRGBA) override {}
     void draw_text(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA) override { texts.push_back(text); }
     void draw_text(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA, ants::app::FontSize) override {
@@ -156,6 +169,7 @@ public:
     void clear() {
         texts.clear();
         pngs.clear();
+        small_rects.clear();
         rect_fills = 0;
     }
 };
@@ -217,9 +231,12 @@ int main(int argc, char* argv[]) {
         ASSERT_GT(logo_img.width, 400);
         ASSERT_GT(logo_img.height, 140);
         // All 4 corners of transparent 3D emblem must be fully transparent (alpha == 0).
-        ASSERT_EQ(logo_img.rgba[3], uint8_t{0});
-        ASSERT_EQ(logo_img.rgba[(static_cast<size_t>(logo_img.width) - 1u) * 4u + 3u], uint8_t{0});
-        ASSERT_EQ(logo_img.rgba[(static_cast<size_t>(logo_img.height) - 1u) * static_cast<size_t>(logo_img.width) * 4u + 3u], uint8_t{0});
+        const size_t lw = static_cast<size_t>(logo_img.width);
+        const size_t lh = static_cast<size_t>(logo_img.height);
+        ASSERT_EQ(logo_img.rgba[3u], uint8_t{0});
+        ASSERT_EQ(logo_img.rgba[(lw - 1u) * 4u + 3u], uint8_t{0});
+        ASSERT_EQ(logo_img.rgba[(lh - 1u) * lw * 4u + 3u], uint8_t{0});
+        ASSERT_EQ(logo_img.rgba[(lh * lw - 1u) * 4u + 3u], uint8_t{0});
         size_t opaque = 0;
         for (size_t i = 3; i < logo_img.rgba.size(); i += 4) {
             if (logo_img.rgba[i] > 200u) ++opaque;
@@ -521,6 +538,85 @@ int main(int argc, char* argv[]) {
     } TEST_END();
 
     // ------------------------------------------------------------------
+    // 5b. Live LogoDirtParticles (pre-warm, determinism, bounds, alpha, StartMenu3D sync)
+    // ------------------------------------------------------------------
+    TEST_CASE("LogoDirtParticles pre-warms deterministically, advances/respawns within logo bounds, and syncs StartMenu3D transitions") {
+        ants::app::ui_3d::LogoDirtParticles a, b;
+        a.reset(true);
+        b.reset(true);
+        ASSERT_EQ(a.count(), ants::app::ui_3d::LogoDirtParticles::kParticleCount);
+        ASSERT_GE(a.elapsed_seconds(), 3.49f);
+        ASSERT_GT(a.respawn_count(), uint64_t{0});
+        for (size_t i = 0; i < a.count(); ++i) {
+            ASSERT_NEAR(a.particles()[i].u, b.particles()[i].u, 1e-6f);
+            ASSERT_NEAR(a.particles()[i].v, b.particles()[i].v, 1e-6f);
+        }
+
+        const ants::app::LayoutRect logo_rect{39, 45, 307, 105};
+        const int32_t max_bottom_y = 177;
+        size_t visible_crumbs = 0u, visible_motes = 0u;
+        for (const auto& p : a.particles()) {
+            ants::app::ui_3d::LogoParticleQuad q{};
+            if (!a.evaluate_quad(p, logo_rect, max_bottom_y, q)) continue;
+            ASSERT_GE(q.x, logo_rect.x - 40);
+            ASSERT_LE(q.x + q.w, logo_rect.right() + 45);
+            ASSERT_GE(q.y, 2);
+            ASSERT_LE(q.y + q.h, max_bottom_y);
+            if (q.kind == ants::app::ui_3d::LogoParticleKind::DirtCrumb) {
+                ++visible_crumbs; ASSERT_GE(q.w, 2); ASSERT_LE(q.w, 3);
+            } else {
+                ++visible_motes; ASSERT_GE(q.w, 1); ASSERT_LE(q.w, 2); ASSERT_LE(q.a, uint8_t{135});
+            }
+        }
+        ASSERT_GE(visible_crumbs, size_t{8});
+        ASSERT_GE(visible_motes, size_t{6});
+
+        // Advance simulation and verify motion + continuous respawning + clean alpha fade-in/out.
+        const auto snap0 = a.particles();
+        const uint64_t respawns0 = a.respawn_count();
+        for (int s = 0; s < 60; ++s) a.update(0.05f);  // +3.0 s
+        ASSERT_GT(a.respawn_count(), respawns0 + uint64_t{10});
+        size_t moved = 0u;
+        for (size_t i = 0; i < a.count(); ++i) {
+            if (std::fabs(a.particles()[i].u - snap0[i].u) + std::fabs(a.particles()[i].v - snap0[i].v) > 1e-3f) ++moved;
+        }
+        ASSERT_EQ(moved, a.count());
+
+        ants::app::ui_3d::LogoParticle fade_test = a.particles()[0];
+        fade_test.age = 0.0f; ASSERT_EQ(a.compute_alpha(fade_test), uint8_t{0});
+        fade_test.age = fade_test.lifetime * 0.40f; const uint8_t mid_a = a.compute_alpha(fade_test);
+        ASSERT_GT(mid_a, uint8_t{120});
+        fade_test.age = fade_test.lifetime * 0.96f; ASSERT_LT(a.compute_alpha(fade_test), mid_a / 4u);
+
+        // StartMenu3D wires pre-warmed particles on frame 1, respects transition alpha/slide, and stays above Single Player.
+        ants::app::StartMenu base; base.set_wide_layout(true);
+        ants::app::ui_3d::StartMenu3D sm3d; sm3d.enter(base, true);
+        RecordingRenderer rec;
+        sm3d.render(rec, 960, 540, base, true);
+        ASSERT_EQ(rec.small_rects.size(), size_t{0});  // panel_alpha == 0 at transition start
+
+        sm3d.update(0.10f, base); rec.clear(); sm3d.render(rec, 960, 540, base, true);
+        ASSERT_GT(rec.small_rects.size(), size_t{12});
+        ASSERT_NE(rec.small_rects[0].origin_x, 0);
+        ASSERT_GT(rec.small_rects[0].alpha_scale, 0);
+        ASSERT_LT(rec.small_rects[0].alpha_scale, 255);
+
+        ants::app::LayoutRect l_r{}, n_r{}, v_r{};
+        std::vector<ants::app::ui_3d::MainButtonLayout> btns;
+        sm3d.compute_main_layout(960, 540, base, l_r, btns, n_r, v_r);
+        for (const auto& r : rec.small_rects) ASSERT_LE(r.y + r.h, btns[0].rect.y - 3);
+
+        const auto frame1_rects = rec.small_rects;
+        for (int s = 0; s < 10; ++s) sm3d.update(0.05f, base);
+        rec.clear(); sm3d.render(rec, 960, 540, base, true);
+        ASSERT_GT(rec.small_rects.size(), size_t{12});
+        bool any_changed = (rec.small_rects.size() != frame1_rects.size());
+        for (size_t i = 0; !any_changed && i < rec.small_rects.size(); ++i)
+            if (rec.small_rects[i].x != frame1_rects[i].x || rec.small_rects[i].y != frame1_rects[i].y) any_changed = true;
+        ASSERT_TRUE(any_changed);
+    } TEST_END();
+
+    // ------------------------------------------------------------------
     // 6. Zero-regression 2D headless path
     // ------------------------------------------------------------------
     TEST_CASE("Headless 2D Application keeps Sdl2dBackend and classic StartMenu untouched") {
@@ -628,7 +724,7 @@ int main(int argc, char* argv[]) {
             const std::string ver(ants::VERSION_STRING);
             sm3d.set_version_text(ver);
             sm3d.enter(sm, false);
-            sm3d.update(0.25f, sm);
+            for (int f = 0; f < 6; ++f) sm3d.update(0.05f, sm);
 
             renderer.pin_animation_clock(480u);
             renderer.begin_frame();

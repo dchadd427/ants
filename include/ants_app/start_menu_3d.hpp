@@ -89,6 +89,7 @@ public:
     void trigger_transition(float direction = -1.0f) noexcept { transition_.trigger(direction); }
     void snap_transition() noexcept { transition_.snap_complete(); }
     const ScreenTransition& transition() const noexcept { return transition_; }
+    const LogoDirtParticles& logo_particles() const noexcept { return logo_particles_; }
 
     /// Advances smooth hover/press glow animations and panel cross-fade/slide transitions.
     void update(float dt_seconds, const StartMenu& menu) noexcept;
@@ -144,6 +145,7 @@ private:
     std::string data_root_;
     std::string version_text_;
     ScreenTransition transition_{};
+    LogoDirtParticles logo_particles_{};
     MenuPanel last_panel_{MenuPanel::Main};
     MainButtonId selected_main_{MainButtonId::SinglePlayer};
     MainButtonId hovered_main_{MainButtonId::Count};
