@@ -416,7 +416,43 @@ function restoreMainWindow() {
   mainWindow.focus();
 }
 
-function launchGame(options) {
+async function fetchLiveReplayBytes(url, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs || 5000);
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      return { ok: false, status: res.status, buffer: null, error: `HTTP ${res.status}` };
+    }
+    const arr = await res.arrayBuffer();
+    return { ok: true, status: res.status, buffer: Buffer.from(arr), error: '' };
+  } catch (err) {
+    return { ok: false, status: 0, buffer: null, error: err && err.message ? err.message : String(err) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function writeFileAtomic(targetPath, buffer) {
+  const partPath = `${targetPath}.part`;
+  fs.writeFileSync(partPath, buffer);
+  fs.renameSync(partPath, targetPath);
+}
+
+function cleanupLiveReplayFiles(tempPath) {
+  if (!tempPath) return;
+  for (const p of [tempPath, `${tempPath}.part`]) {
+    try {
+      if (fs.existsSync(p)) fs.unlinkSync(p);
+    } catch (_err) {}
+  }
+}
+
+async function launchGame(options) {
   if (activeGameChild) {
     return { ok: false, error: 'A game instance is already running.' };
   }
@@ -426,14 +462,47 @@ function launchGame(options) {
   if (!binaryPath) {
     return {
       ok: false,
-      error: 'Game executable not found. Configure its path in Settings.',
+      error: 'Game executable not found.',
     };
   }
 
-  const args = buildGameArgs(options, settings);
+  const opts = options && typeof options === 'object' ? { ...options } : {};
+  let liveTempPath = '';
+  let liveStreamUrl = '';
+  let liveLastBytes = 0;
+
+  if (typeof opts.liveId === 'string' && opts.liveId.trim()) {
+    const baseUrl = normalizeServerUrl(opts.serverUrl || opts.server || settings.serverUrl);
+    liveStreamUrl = `${baseUrl}/live/${encodeURIComponent(opts.liveId.trim())}`;
+    const initial = await fetchLiveReplayBytes(liveStreamUrl, 5000);
+    if (!initial.ok || !initial.buffer || initial.buffer.length === 0) {
+      return {
+        ok: false,
+        error: initial.status
+          ? `Live match stream unavailable (HTTP ${initial.status})`
+          : `Live match stream unavailable (${initial.error || 'network error'})`,
+      };
+    }
+    const safeId = opts.liveId.trim().replace(/[^A-Za-z0-9._-]/g, '_') || 'match';
+    liveTempPath = path.join(os.tmpdir(), `ants-live-${safeId}.antsrep`);
+    try {
+      writeFileAtomic(liveTempPath, initial.buffer);
+      liveLastBytes = initial.buffer.length;
+    } catch (err) {
+      cleanupLiveReplayFiles(liveTempPath);
+      return { ok: false, error: `Failed to stage live stream: ${err && err.message ? err.message : String(err)}` };
+    }
+    opts.replay = liveTempPath;
+    opts.replayLive = true;
+    delete opts.joinUrl;
+    delete opts.server;
+    delete opts.room;
+  }
+
+  const args = buildGameArgs(opts, settings);
   const autoMinimize =
-    options && typeof options.autoMinimize === 'boolean'
-      ? options.autoMinimize
+    typeof opts.autoMinimize === 'boolean'
+      ? opts.autoMinimize
       : settings.autoMinimizeOnLaunch !== false;
 
   let child;
@@ -445,9 +514,40 @@ function launchGame(options) {
       windowsHide: false,
     });
   } catch (err) {
+    cleanupLiveReplayFiles(liveTempPath);
     const message = err && err.message ? err.message : String(err);
     sendGameStatus({ state: 'error', error: message });
     return { ok: false, error: message };
+  }
+
+  let livePollTimer = null;
+  let livePollInFlight = false;
+  const stopLivePoll = (removeFiles) => {
+    if (livePollTimer) {
+      clearInterval(livePollTimer);
+      livePollTimer = null;
+    }
+    if (removeFiles) cleanupLiveReplayFiles(liveTempPath);
+  };
+
+  if (liveTempPath && liveStreamUrl) {
+    livePollTimer = setInterval(async () => {
+      if (livePollInFlight || !activeGameChild) return;
+      livePollInFlight = true;
+      try {
+        const res = await fetchLiveReplayBytes(liveStreamUrl, 5000);
+        if (res.status === 404) {
+          stopLivePoll(false);
+        } else if (res.ok && res.buffer && res.buffer.length > liveLastBytes) {
+          writeFileAtomic(liveTempPath, res.buffer);
+          liveLastBytes = res.buffer.length;
+        }
+      } catch (_err) {
+        // Ignore transient poll errors; next interval retries.
+      } finally {
+        livePollInFlight = false;
+      }
+    }, 2000);
   }
 
   activeGameChild = child;
@@ -458,6 +558,7 @@ function launchGame(options) {
   }
 
   child.on('error', (err) => {
+    stopLivePoll(true);
     activeGameChild = null;
     restoreMainWindow();
     sendGameStatus({
@@ -467,6 +568,7 @@ function launchGame(options) {
   });
 
   child.on('exit', (code, signal) => {
+    stopLivePoll(true);
     activeGameChild = null;
     restoreMainWindow();
     sendGameStatus({

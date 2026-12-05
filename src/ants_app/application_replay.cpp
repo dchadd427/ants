@@ -344,6 +344,21 @@ void Application::start_replay() {
     replay_jump_from_ = 0;
     replay_jump_target_ = 0;
     enter_match(true);                                                     // (the HUD and the scorecard are new, the music starts, no start dialog and no start sound)
+#if !defined(__EMSCRIPTEN__)
+    if (replay_live_ && !config_.headless && !replay_live_initial_jump_done_) {
+        replay_live_initial_jump_done_ = true;
+        replay_live_poll_accum_ = 0.0f;
+        std::error_code ec;
+        const uintmax_t sz = fs::file_size(config_.replay_path, ec);
+        if (!ec) replay_live_last_size_ = sz;
+        const auto mt = fs::last_write_time(config_.replay_path, ec);
+        if (!ec) replay_live_last_mtime_ = static_cast<int64_t>(mt.time_since_epoch().count());
+        const uint32_t live_edge = replay_limit();
+        if (live_edge > 0u) {
+            replay_jump_to(live_edge);
+        }
+    }
+#endif
     report_replay_to_page();
 }
 
@@ -461,6 +476,24 @@ void Application::replay_ends() {
 
 void Application::run_replay(float dt) {
     if (!replay_file_ || replay_failure_ != ReplayFailure::None || replay_cut_) return;
+#if !defined(__EMSCRIPTEN__)
+    if (replay_live_ && !config_.headless && !config_.replay_path.empty()) {
+        replay_live_poll_accum_ += dt;
+        if (replay_live_poll_accum_ >= 1.5f) {
+            replay_live_poll_accum_ = 0.0f;
+            std::error_code ec;
+            const uintmax_t sz = fs::file_size(config_.replay_path, ec);
+            const bool have_sz = !ec;
+            const auto mt = fs::last_write_time(config_.replay_path, ec);
+            const int64_t mtime = !ec ? static_cast<int64_t>(mt.time_since_epoch().count()) : replay_live_last_mtime_;
+            if ((have_sz && sz != replay_live_last_size_) || mtime != replay_live_last_mtime_) {
+                if (have_sz) replay_live_last_size_ = sz;
+                replay_live_last_mtime_ = mtime;
+                replay_extend();
+            }
+        }
+    }
+#endif
     const replay::Replay& file = *replay_file_;
     if (replay_jumping_) {
         for (uint32_t n = 0; n < kJumpTurnsPerFrame && turn_of(sim_) < replay_jump_target_; ++n) {

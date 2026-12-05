@@ -827,6 +827,12 @@ private:
     std::unique_ptr<GameMenuPanel> menu_panel_;           // the desktop's settings menu (game_menu_panel.hpp)
     std::array<std::string, 4> menu_text_;                // a Quick Chat text that the page is typing (game_menu_text_edit)
     bool replay_live_{false};                             // --replay-live: it follows a recording that is still being made (until the file is complete or the page says LiveOver)
+#if !defined(__EMSCRIPTEN__)
+    float replay_live_poll_accum_{0.0f};                  // desktop --replay-live: seconds since last disk poll of config_.replay_path
+    uintmax_t replay_live_last_size_{0};                  // last observed byte size of config_.replay_path
+    int64_t replay_live_last_mtime_{0};                   // last observed mtime count of config_.replay_path
+    bool replay_live_initial_jump_done_{false};           // interactive desktop --replay-live jumps once to the live edge on first start
+#endif
     std::unique_ptr<replay::Replay> replay_file_;         // its file (null: it could not be read)
     ants::assets::LevelData replay_level_;                // its map, as the file names it
     ReplayFailure replay_failure_{ReplayFailure::None};

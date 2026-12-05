@@ -827,10 +827,13 @@
       showToast(`Opening live match ${formatMapLabel(match.map)}...`);
       return;
     }
-    const res = await platform.launchGame({ ...buildCommonDisplayLaunchOpts(), joinUrl: watchUrl, liveId: match.id });
+    const res = await platform.launchGame({
+      ...buildCommonDisplayLaunchOpts(),
+      liveId: match.id,
+      serverUrl: state.settings.serverUrl,
+    });
     if (!res || !res.ok) {
-      window.open(watchUrl, '_blank', 'noopener,noreferrer');
-      showToast(`Opening spectate view for ${formatMapLabel(match.map)}.`);
+      showToast((res && res.error) || `Live match stream unavailable for ${formatMapLabel(match.map)}.`, true);
     } else {
       showToast(`Spectating ${formatMapLabel(match.map)}...`);
     }
