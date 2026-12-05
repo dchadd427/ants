@@ -1,0 +1,197 @@
+'use strict';
+
+const path = require('path');
+
+/**
+ * Convert an HTTP(S) or WS(S) server base URL into the ants_server WebSocket door URL
+ * expected by `ants.exe --join-url`.
+ *
+ * Examples:
+ *   http://127.0.0.1:8080     -> ws://127.0.0.1:8080/ws
+ *   https://beta.playants.org -> wss://beta.playants.org/ws
+ *   ws://127.0.0.1:8080/ws    -> ws://127.0.0.1:8080/ws
+ */
+function toGameWsUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch (_err) {
+    return '';
+  }
+
+  if (parsed.protocol === 'http:') {
+    parsed.protocol = 'ws:';
+  } else if (parsed.protocol === 'https:') {
+    parsed.protocol = 'wss:';
+  } else if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') {
+    return '';
+  }
+
+  const cleanPath = parsed.pathname.replace(/\/+$/, '');
+  parsed.pathname = cleanPath && cleanPath !== '/' ? cleanPath : '/ws';
+  parsed.search = '';
+  parsed.hash = '';
+  return parsed.toString();
+}
+
+/**
+ * Build a 4-seat `--fill-bots` plan string (e.g. "none,hard,none,none") from a list
+ * of `{ seat, level }` bot descriptors. Returns empty string if no bots are configured.
+ */
+function buildFillBotsPlan(bots) {
+  if (!Array.isArray(bots) || bots.length === 0) return '';
+  const slots = ['none', 'none', 'none', 'none'];
+  let any = false;
+  for (const bot of bots) {
+    if (!bot || typeof bot !== 'object') continue;
+    if (!Number.isInteger(bot.seat) || bot.seat < 0 || bot.seat > 3) continue;
+    const level = typeof bot.level === 'string' ? bot.level.trim().toLowerCase() : '';
+    if (level === 'easy' || level === 'medium' || level === 'hard') {
+      slots[bot.seat] = level;
+      any = true;
+    }
+  }
+  return any ? slots.join(',') : '';
+}
+
+/**
+ * Build the CLI argument list for launching native `ants` / `ants.exe`.
+ */
+function buildGameArgs(options, settings) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const cfg = settings && typeof settings === 'object' ? settings : {};
+  const args = [];
+
+  const isReplay = typeof opts.replay === 'string' && opts.replay.trim().length > 0;
+  let joinUrl = typeof opts.joinUrl === 'string' && opts.joinUrl.trim() ? toGameWsUrl(opts.joinUrl) : '';
+  if (!joinUrl && !isReplay && typeof opts.server === 'string' && opts.server.trim() && typeof opts.room === 'string' && opts.room.trim()) {
+    joinUrl = toGameWsUrl(opts.server);
+  }
+  const isOnline = !isReplay && Boolean(joinUrl);
+
+  if (isReplay) {
+    args.push('--replay', opts.replay.trim());
+    if (opts.replayLive === true) args.push('--replay-live');
+  } else if (isOnline) {
+    args.push('--join-url', joinUrl);
+    if (typeof opts.room === 'string' && opts.room.trim()) {
+      args.push('--room', opts.room.trim());
+    }
+    const seat = Number.isInteger(opts.seat)
+      ? opts.seat
+      : Number.isInteger(opts.player)
+      ? opts.player
+      : null;
+    if (seat !== null && seat >= 0 && seat <= 3) {
+      args.push('--seat', String(seat));
+    }
+    if (typeof opts.token === 'string' && opts.token.trim()) {
+      args.push('--token', opts.token.trim());
+    }
+    if (typeof opts.roomMap === 'string' && opts.roomMap.trim()) {
+      const baseName = path.basename(opts.roomMap.trim());
+      if (baseName) args.push('--room-map', baseName);
+    }
+    if (Number.isInteger(opts.roomSeats) && opts.roomSeats >= 2 && opts.roomSeats <= 4) {
+      args.push('--room-seats', String(opts.roomSeats));
+    }
+    if (typeof opts.roomTeams === 'string' && opts.roomTeams.trim()) {
+      args.push('--room-teams', opts.roomTeams.trim());
+    }
+    if (opts.roomLeaderStart === true) {
+      args.push('--room-leader-start');
+    }
+    const fillPlan =
+      typeof opts.fillBots === 'string' && opts.fillBots.trim()
+        ? opts.fillBots.trim()
+        : buildFillBotsPlan(opts.bots);
+    if (fillPlan) {
+      args.push('--fill-bots', fillPlan);
+    }
+  } else {
+    if (typeof opts.map === 'string' && opts.map.trim()) {
+      args.push('--map', opts.map.trim());
+    }
+    if (typeof opts.player === 'number' && Number.isInteger(opts.player) && opts.player >= 0 && opts.player <= 3) {
+      args.push('--player', String(opts.player));
+    }
+    if (opts.alone === true) {
+      args.push('--alone');
+    } else if (Array.isArray(opts.bots)) {
+      for (const bot of opts.bots) {
+        if (typeof bot === 'string' && bot.trim()) {
+          args.push('--bot', bot.trim());
+        } else if (bot && typeof bot === 'object' && Number.isInteger(bot.seat)) {
+          const spec = bot.level ? `${bot.seat}:${bot.level}` : String(bot.seat);
+          args.push('--bot', spec);
+        }
+      }
+    }
+    if (typeof opts.teams === 'string' && opts.teams.trim()) {
+      args.push('--teams', opts.teams.trim());
+    }
+    if (typeof opts.gameMode === 'string' && opts.gameMode.trim()) {
+      args.push('--game-mode', opts.gameMode.trim());
+    }
+    const countdown =
+      typeof opts.startCardSeconds === 'number'
+        ? opts.startCardSeconds
+        : cfg.startCardSeconds;
+    if (Number.isInteger(countdown) && countdown >= 0 && countdown <= 60) {
+      args.push('--start-card-seconds', String(countdown));
+    }
+  }
+
+  const playerName =
+    typeof opts.name === 'string' && opts.name.trim()
+      ? opts.name.trim()
+      : cfg.playerName;
+  if (playerName) {
+    args.push('--name', playerName);
+  }
+
+  // Always launch in 3D mode with Modern HUD.
+  args.push('--view', '3d');
+  args.push('--hud-art', 'new');
+
+  const wantFullscreen =
+    opts.fullscreen === true
+      ? true
+      : opts.windowed === true
+      ? false
+      : cfg.displayMode !== 'windowed';
+
+  if (wantFullscreen) {
+    args.push('--fullscreen');
+  } else {
+    args.push('--windowed');
+    const winSize = opts.windowSize || cfg.resolution;
+    if (typeof winSize === 'string' && /^\d{3,5}[x,]\d{3,5}$/i.test(winSize.trim())) {
+      args.push('--window-size', winSize.trim().toLowerCase());
+    }
+  }
+
+  const displayIdx =
+    typeof opts.display === 'number' ? opts.display : cfg.displayIndex;
+  if (Number.isInteger(displayIdx) && displayIdx >= 0) {
+    args.push('--display', String(displayIdx));
+  }
+
+  const showFps = typeof opts.showFps === 'boolean' ? opts.showFps : Boolean(cfg.showFps);
+  args.push('--show-fps', showFps ? 'on' : 'off');
+
+  const showPing = typeof opts.showPing === 'boolean' ? opts.showPing : Boolean(cfg.showPing);
+  args.push('--show-ping', showPing ? 'on' : 'off');
+
+  return args;
+}
+
+module.exports = {
+  toGameWsUrl,
+  buildFillBotsPlan,
+  buildGameArgs,
+};

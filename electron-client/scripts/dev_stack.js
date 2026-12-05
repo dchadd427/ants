@@ -513,20 +513,42 @@ function spawnElectron() {
   env.ANTS_DEV_MODE = '1';
   env.ANTS_SERVER_URL = `http://${HOST}:${PROXY_PORT}`;
 
+  try {
+    const electronExe = require('electron');
+    if (typeof electronExe === 'string' && fs.existsSync(electronExe)) {
+      return spawn(electronExe, ['.'], {
+        cwd: ELECTRON_DIR,
+        env,
+        stdio: 'inherit',
+        shell: false,
+      });
+    }
+  } catch (_err) {
+    // Fall back to .bin launcher below if electron package resolution fails.
+  }
+
   const localBin = path.join(ELECTRON_DIR, 'node_modules', '.bin', IS_WIN ? 'electron.cmd' : 'electron');
   if (fs.existsSync(localBin)) {
+    if (IS_WIN) {
+      return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', localBin, '.'], {
+        cwd: ELECTRON_DIR,
+        env,
+        stdio: 'inherit',
+        shell: false,
+      });
+    }
     return spawn(localBin, ['.'], {
       cwd: ELECTRON_DIR,
       env,
       stdio: 'inherit',
-      shell: IS_WIN,
+      shell: false,
     });
   }
-  return spawn(IS_WIN ? 'npx.cmd' : 'npx', ['electron', '.'], {
+  return spawn(IS_WIN ? (process.env.ComSpec || 'cmd.exe') : 'npx', IS_WIN ? ['/d', '/s', '/c', 'npx', 'electron', '.'] : ['electron', '.'], {
     cwd: ELECTRON_DIR,
     env,
     stdio: 'inherit',
-    shell: IS_WIN,
+    shell: false,
   });
 }
 

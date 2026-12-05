@@ -786,15 +786,24 @@
       else if (seat.role.startsWith('bot-')) bots.push({ seat: idx, level: seat.role.slice(4) });
     });
 
-    const opts = { ...buildCommonDisplayLaunchOpts(), map: mapArg, player: playerSeat, startCardSeconds: Number(state.lobby.countdown) };
+    const opts = { ...buildCommonDisplayLaunchOpts() };
     if (state.lobby.visibility === 'solo') {
+      opts.map = mapArg;
+      opts.player = playerSeat;
+      opts.startCardSeconds = Number(state.lobby.countdown);
       opts.teams = state.lobby.teams === '2v2' ? '0+1' : 'ffa';
       opts.gameMode = state.lobby.gameMode;
       if (bots.length === 0) opts.alone = true;
       else opts.bots = bots;
     } else {
-      opts.server = platform.normalizeServerUrl(state.settings.serverUrl);
+      const activeSeats = state.lobby.seats.filter((s) => s.role !== 'empty').length;
+      opts.joinUrl = platform.normalizeServerUrl(state.settings.serverUrl);
       opts.room = state.lobby.roomCode || generateRoomCode();
+      opts.seat = playerSeat;
+      opts.roomMap = mapObj ? mapObj.name : state.lobby.selectedMapName;
+      opts.roomSeats = Math.max(2, Math.min(4, activeSeats));
+      opts.roomTeams = state.lobby.teams === '2v2' ? '0+1' : 'ffa';
+      opts.roomLeaderStart = true;
       if (bots.length > 0) opts.bots = bots;
     }
 
@@ -809,7 +818,7 @@
     if (!clean) { showToast('Enter a room code to join.', true); return; }
     const res = await platform.launchGame({
       ...buildCommonDisplayLaunchOpts(),
-      server: platform.normalizeServerUrl(state.settings.serverUrl),
+      joinUrl: platform.normalizeServerUrl(state.settings.serverUrl),
       room: clean,
     });
     if (!res || !res.ok) showToast((res && res.error) || `Could not join room ${clean}.`, true);
@@ -1208,7 +1217,11 @@
       } else if (payload.state === 'exited') {
         state.gameRunning = false;
         $('launchStatusBadge').textContent = 'Returns to hub on exit';
-        showToast('Returned to Ants & Uncles hub.');
+        if (payload.code && payload.code !== 0) {
+          showToast(payload.error || `Game exited unexpectedly (code ${payload.code}).`, true);
+        } else {
+          showToast('Returned to Ants & Uncles hub.');
+        }
         if (state.activeView === 'history') historyCtrl.refresh();
       } else if (payload.state === 'error') {
         state.gameRunning = false;

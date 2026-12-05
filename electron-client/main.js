@@ -7,6 +7,7 @@ const { spawn } = require('child_process');
 const { app, BrowserWindow, ipcMain, dialog, screen, session } = require('electron');
 const { computeLobbyPool, DEFAULT_BATCH_SIZE } = require('./src/lobby_pool');
 const { loadGameSettingsIni, saveGameSettingsIni } = require('./src/settings_ini');
+const { buildGameArgs } = require('./src/launch_args');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const ICON_PATH = path.join(REPO_ROOT, 'assets', 'ui_3d', 'app_icon_3d.png');
@@ -342,107 +343,6 @@ async function fetchMatchHistory(options) {
   };
 }
 
-function buildGameArgs(options, settings) {
-  const opts = options && typeof options === 'object' ? options : {};
-  const args = [];
-
-  if (typeof opts.replay === 'string' && opts.replay.trim()) {
-    args.push('--replay', opts.replay.trim());
-    if (opts.replayLive === true) args.push('--replay-live');
-  } else {
-    if (typeof opts.map === 'string' && opts.map.trim()) {
-      args.push('--map', opts.map.trim());
-    }
-    if (typeof opts.player === 'number' && Number.isInteger(opts.player) && opts.player >= 0 && opts.player <= 3) {
-      args.push('--player', String(opts.player));
-    }
-    if (opts.alone === true) {
-      args.push('--alone');
-    } else if (Array.isArray(opts.bots)) {
-      for (const bot of opts.bots) {
-        if (typeof bot === 'string' && bot.trim()) {
-          args.push('--bot', bot.trim());
-        } else if (bot && typeof bot === 'object' && Number.isInteger(bot.seat)) {
-          const spec = bot.level ? `${bot.seat}:${bot.level}` : String(bot.seat);
-          args.push('--bot', spec);
-        }
-      }
-    }
-    if (typeof opts.teams === 'string' && opts.teams.trim()) {
-      args.push('--teams', opts.teams.trim());
-    }
-    if (typeof opts.gameMode === 'string' && opts.gameMode.trim()) {
-      args.push('--game-mode', opts.gameMode.trim());
-    }
-    const countdown =
-      typeof opts.startCardSeconds === 'number'
-        ? opts.startCardSeconds
-        : settings.startCardSeconds;
-    if (Number.isInteger(countdown) && countdown >= 0 && countdown <= 60) {
-      args.push('--start-card-seconds', String(countdown));
-    }
-  }
-
-  const playerName =
-    typeof opts.name === 'string' && opts.name.trim()
-      ? opts.name.trim()
-      : settings.playerName;
-  if (playerName) {
-    args.push('--name', playerName);
-  }
-
-  if (typeof opts.server === 'string' && opts.server.trim()) {
-    args.push('--server', opts.server.trim());
-  }
-  if (typeof opts.joinUrl === 'string' && opts.joinUrl.trim()) {
-    args.push('--join-url', opts.joinUrl.trim());
-  }
-  if (typeof opts.room === 'string' && opts.room.trim()) {
-    args.push('--room', opts.room.trim());
-  }
-  if (typeof opts.seat === 'number' && Number.isInteger(opts.seat) && opts.seat >= 0 && opts.seat <= 3) {
-    args.push('--seat', String(opts.seat));
-  }
-  if (typeof opts.token === 'string' && opts.token.trim()) {
-    args.push('--token', opts.token.trim());
-  }
-
-  // Always launch in 3D mode with Modern HUD.
-  args.push('--view', '3d');
-  args.push('--hud-art', 'new');
-
-  const wantFullscreen =
-    opts.fullscreen === true
-      ? true
-      : opts.windowed === true
-      ? false
-      : settings.displayMode !== 'windowed';
-
-  if (wantFullscreen) {
-    args.push('--fullscreen');
-  } else {
-    args.push('--windowed');
-    const winSize = opts.windowSize || settings.resolution;
-    if (typeof winSize === 'string' && /^\d{3,5}[x,]\d{3,5}$/i.test(winSize.trim())) {
-      args.push('--window-size', winSize.trim().toLowerCase());
-    }
-  }
-
-  const displayIdx =
-    typeof opts.display === 'number' ? opts.display : settings.displayIndex;
-  if (Number.isInteger(displayIdx) && displayIdx >= 0) {
-    args.push('--display', String(displayIdx));
-  }
-
-  const showFps = typeof opts.showFps === 'boolean' ? opts.showFps : Boolean(settings.showFps);
-  args.push('--show-fps', showFps ? 'on' : 'off');
-
-  const showPing = typeof opts.showPing === 'boolean' ? opts.showPing : Boolean(settings.showPing);
-  args.push('--show-ping', showPing ? 'on' : 'off');
-
-  return args;
-}
-
 function sendGameStatus(payload) {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('game:status', payload);
@@ -572,13 +472,21 @@ async function launchGame(options) {
       : settings.autoMinimizeOnLaunch !== false;
 
   let child;
+  let stderrChunks = '';
   try {
     child = spawn(binaryPath, args, {
       cwd: REPO_ROOT,
       detached: false,
-      stdio: 'ignore',
+      stdio: ['ignore', 'ignore', 'pipe'],
       windowsHide: false,
     });
+    if (child.stderr) {
+      child.stderr.on('data', (chunk) => {
+        if (stderrChunks.length < 4096) {
+          stderrChunks += String(chunk);
+        }
+      });
+    }
   } catch (err) {
     cleanupTempReplayFiles(tempReplayPath);
     const message = err && err.message ? err.message : String(err);
@@ -637,10 +545,20 @@ async function launchGame(options) {
     stopTempReplay(true);
     activeGameChild = null;
     restoreMainWindow();
+    const exitCode = code === null ? 0 : code;
+    let errorDetail = '';
+    if (exitCode !== 0 && stderrChunks.trim()) {
+      const lines = stderrChunks
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line && !/^Failed to initialize Ants Application$/i.test(line));
+      errorDetail = lines.length > 0 ? lines[0] : stderrChunks.trim().slice(0, 240);
+    }
     sendGameStatus({
       state: 'exited',
-      code: code === null ? 0 : code,
+      code: exitCode,
       signal: signal || null,
+      error: errorDetail,
     });
   });
 
