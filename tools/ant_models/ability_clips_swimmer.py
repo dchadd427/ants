@@ -261,7 +261,7 @@ def _add_swimmer_ability_props(scene: SceneBuilder) -> Tuple[str, str, str, Vec3
     """Add hidden Swimmer splash-ring, gravel-toss, and water-toss FX props (`scale=1e-4` inside thorax)."""
     bx, by, bz = rest_t(scene, "upper_body")
     hide_origin: Vec3 = (bx, by, bz)
-    if get_lod() != "showcase":
+    if get_lod() == "lod1":
         splash_node, dirt_node, water_node = "swimmer_splash_ring", "swimmer_dirt_toss", "swimmer_water_toss"
         scene.add(splash_node, rounded_box(0.42, 0.06, 0.42, bevel=0.0, name="dive_ring_outer", material="glass_tinted").translate(0.0, 0.03, 0.0))
         scene.set_node_transform(splash_node, translation=hide_origin, scale=_TINY)

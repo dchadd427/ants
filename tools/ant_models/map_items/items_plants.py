@@ -665,8 +665,8 @@ def _build_swept_leaf_sheet(
 ) -> MeshPart:
     """Build a watertight, outward-wound closed 3D botanical leaf sheet swept along a curved spine."""
     if get_lod() == "item_game":
-        n_u = min(n_u, 10)
-        n_half = min(n_half, 4)
+        n_u = min(n_u, 24)
+        n_half = min(n_half, 6)
     ring_n = 2 * n_half
     alphas = np.linspace(0.0, 2.0 * math.pi, ring_n, endpoint=False)
     cos_a = np.cos(alphas)  # +1 right margin, 0 center, -1 left margin

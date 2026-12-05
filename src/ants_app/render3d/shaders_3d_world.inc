@@ -54,26 +54,34 @@ uniform int u_final;
 
 void main() {
     vec2 baseUv = v_uv * u_uvScale + u_uvBias;
-    vec3 accS = vec3(0.0);
+    vec2 accMS = vec2(0.0);
     float accB = 0.0;
+    float accW = 0.0;
     float sumS = 0.0;
     float sumL = 0.0;
-    for (int k = -7; k <= 7; ++k) {
+    float sumW = 0.0;
+    for (int k = -9; k <= 9; ++k) {
         float fk = float(k);
         float ws = exp(-0.5 * (fk / 2.625) * (fk / 2.625));
         float wl = exp(-0.5 * (fk / 1.0125) * (fk / 1.0125));
+        float ww = exp(-0.5 * (fk / 3.60) * (fk / 3.60));
         vec4 s = texture(u_srcTex, clamp(baseUv + u_step * fk, u_clampMin, u_clampMax));
-        accS += s.rga * ws;
+        accMS += s.rg * ws;
         sumS += ws;
         accB += s.b * wl;
         sumL += wl;
+        accW += s.a * ww;
+        sumW += ww;
     }
-    vec4 sm = vec4(accS.x / sumS, accS.y / sumS, accB / sumL, accS.z / sumS);
+    vec4 sm = vec4(accMS.x / sumS, accMS.y / sumS, accB / sumL, accW / sumW);
     if (u_final != 0) {
-        vec3 uS = clamp((sm.rga - 0.16) / 0.68, 0.0, 1.0);
-        uS = uS * uS * (3.0 - 2.0 * uS);
+        vec2 uMS = clamp((sm.rg - 0.16) / 0.68, 0.0, 1.0);
+        uMS = uMS * uMS * (3.0 - 2.0 * uMS);
+        float uW = clamp((sm.a - 0.14) / 0.72, 0.0, 1.0);
+        uW = uW * uW * (3.0 - 2.0 * uW);
         float uL = clamp((sm.b - 0.30) / 0.40, 0.0, 1.0);
         uL = uL * uL * (3.0 - 2.0 * uL);
+        vec3 uS = vec3(uMS.x, uMS.y, uW);
         float ns = uS.x + uS.y + uS.z;
         float rem = max(0.0, 1.0 - uL);
         if (ns > rem && ns > 1e-4) uS *= rem / ns;
@@ -212,6 +220,51 @@ float tgDggx(float NoH, float a) {
 
 float tgHash(vec2 c) {
     return fract(sin(dot(c, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+vec2 tgHash2(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+// Fast exact 2x2 jittered irregular gravel stones: returns vec4(mask, domeH, hueId, rimAo)
+vec4 tgGravelLayer(vec2 q, float density) {
+    vec2 qs = q - 0.5;
+    vec2 ip = floor(qs);
+    vec2 fp = fract(qs);
+    float bestNorm = 8.0;
+    float bestId = 0.0;
+    for (int j = 0; j <= 1; ++j) {
+        for (int i = 0; i <= 1; ++i) {
+            vec2 nb = vec2(float(i), float(j));
+            vec2 cid = ip + nb;
+            vec2 h = tgHash2(cid);
+            vec2 h2 = tgHash2(cid + vec2(37.2, 19.7));
+            float present = step(1.0 - density, fract(h.y * 7.31 + h2.x * 3.17));
+            if (present < 0.5) continue;
+            vec2 dv = fp - (nb + (h - 0.5) * 0.48);
+            float ang = h2.x * 6.28318;
+            float cs = cos(ang), sn = sin(ang);
+            vec2 rdv = vec2(dv.x * cs + dv.y * sn, (-dv.x * sn + dv.y * cs) * (1.0 + 0.55 * h2.y));
+            float normD = length(rdv) / (0.14 + 0.20 * h.y);
+            if (normD < bestNorm) {
+                bestNorm = normD;
+                bestId = fract(h.x * 3.71 + h2.y * 5.19);
+            }
+        }
+    }
+    float mask = smoothstep(1.05, 0.68, bestNorm);
+    float dome = sqrt(max(0.0, 1.0 - min(bestNorm * bestNorm, 1.0))) * mask;
+    float rimAo = smoothstep(0.74, 1.04, bestNorm) * (1.0 - smoothstep(1.04, 1.46, bestNorm));
+    return vec4(mask, dome, bestId, rimAo);
+}
+
+vec3 tgGravelColor(float id) {
+    if (id < 0.26) return vec3(0.50, 0.45, 0.39);
+    if (id < 0.54) return vec3(0.24, 0.255, 0.285);
+    if (id < 0.78) return vec3(0.41, 0.295, 0.195);
+    return vec3(0.115, 0.110, 0.108);
 }
 
 vec4 tgMudBubble(vec2 luv, vec2 ctr, float maxR, float per, float ph, float t) {
@@ -395,14 +448,15 @@ void main() {
         vec3 midCol = vec3(0.002, 0.028, 0.162);
         vec3 deepCol = vec3(0.001, 0.013, 0.118);
         vec3 pondBase = mix(mix(shallowCol, midCol, smoothstep(0.0, 0.52, wDeep)), deepCol, smoothstep(0.42, 1.0, wDeep));
-        float bankAo = mix(0.68, 1.0, smoothstep(0.05, 0.55, wNear));
+        float bankAo = mix(0.76, 1.0, smoothstep(0.06, 0.62, wNear));
         pondBase *= bankAo * (0.94 + 0.12 * hC);
 
         albedo = (u_pbrFloor != 0) ? pondBase : mix(tgToLinear(texSrgb), midCol, 0.28);
 
-        float shoreBand = smoothstep(0.06, 0.22, waterW) * (1.0 - smoothstep(0.24, 0.44, waterW));
-        float shoreBreak = smoothstep(0.40, 0.82, tgNoise(p * 2.4 + vec2(u_time * 0.20, -u_time * 0.16)));
-        float foam = (u_pbrFloor != 0) ? (shoreBand * (0.18 + 0.82 * shoreBreak) * 0.15) : 0.0;
+        float shoreWave = 0.03 * sin(u_time * 1.7 + tgNoise(p * 1.4) * 6.28318);
+        float shoreBand = smoothstep(0.20, 0.46, waterW + shoreWave) * (1.0 - smoothstep(0.48, 0.72, waterW + shoreWave));
+        float shoreBreak = smoothstep(0.36, 0.80, tgNoise(p * 2.5 + vec2(u_time * 0.20, -u_time * 0.16)));
+        float foam = (u_pbrFloor != 0) ? (shoreBand * (0.20 + 0.80 * shoreBreak) * 0.16) : 0.0;
 
         for (int i = 0; i < 8; ++i) {
             if (i >= u_rippleCount) break;
@@ -424,8 +478,8 @@ void main() {
                 }
             }
         }
-        float shoreAlpha = smoothstep(0.04, 0.36, waterW);
-        float outAlpha = shoreAlpha * mix(mix(0.20, 0.54, wDeep), 0.88, foam) * fogVis;
+        float shoreAlpha = smoothstep(0.03, 0.48, waterW);
+        float outAlpha = shoreAlpha * mix(mix(0.22, 0.56, wDeep), 0.88, foam) * fogVis;
 
         float NoL = max(dot(N, u_keyDir), 0.0);
         float NoF = max(dot(N, u_fillDir), 0.0);
@@ -462,36 +516,60 @@ void main() {
         float wSum = max(wG + wM + wS + wL, 1e-4);
         wG /= wSum; wM /= wSum; wS /= wSum; wL /= wSum;
 
+        float broad = tgFbm2(p * 0.14 + vec2(5.3, 2.7));
+        float patchTone = tgFbm2(p * 0.31 + vec2(13.1, 8.4));
         float macro = tgFbm2(p * 0.42);
         float med = tgFbm2(p * 2.6);
         float fine = mix(0.5, tgNoise(p * 14.5), aaFine);
 
         vec3 colDirt = vec3(0.0), colMud = vec3(0.0), colSand = vec3(0.0), colSlate = vec3(0.0);
         float mudWet = 0.0, crack = 0.0, dune = 0.5;
+        vec4 gCoarse = vec4(0.0), gFine = vec4(0.0);
+        float stoneHeight = 0.0, stoneMask = 0.0;
         if (wG > 0.005 || wL > 0.005) {
             crack = pow(clamp(1.0 - abs(2.0 * tgNoise(p * 4.4 + vec2(med * 1.15, -macro * 0.8)) - 1.0), 0.0, 1.0), 7.5) * aaPeb;
         }
+        if (wG > 0.005 || wS > 0.005) {
+            float gZone = smoothstep(0.22, 0.80, tgFbm2(p * 0.23 + vec2(21.7, 4.9)));
+            if (aaPeb > 0.005) gCoarse = tgGravelLayer(p * 5.2, mix(0.28, 0.76, gZone));
+            if (aaFine > 0.005) gFine = tgGravelLayer(p * 11.4 + vec2(7.3, 11.9), mix(0.38, 0.84, gZone));
+            stoneHeight = gCoarse.y * aaPeb * 0.22 + gFine.y * aaFine * 0.10;
+            stoneMask = clamp(gCoarse.x * aaPeb * 0.78 + gFine.x * aaFine * 0.36, 0.0, 1.0);
+        }
         if (wG > 0.005) {
-            float peb = smoothstep(0.75, 0.90, tgNoise(p * 9.5 + vec2(4.2, 1.7))) * aaPeb;
+            float mottle = tgNoise(p * 1.15 + vec2(macro * 1.4, -broad * 1.2));
             float mulch = smoothstep(0.76, 0.91, fine) * aaFine;
             float edgeDist = min(min(p.x, u_mapSize.x - p.x), min(p.y, u_mapSize.y - p.y));
             float edgeMoss = smoothstep(3.8, 0.0, edgeDist) * smoothstep(0.42, 0.78, macro * 0.6 + med * 0.4);
-            colDirt = mix(vec3(0.215, 0.148, 0.108), vec3(0.340, 0.244, 0.182), macro * 0.64 + med * 0.36);
-            colDirt = mix(colDirt, vec3(0.39, 0.30, 0.22), peb * 0.18);
-            colDirt = mix(colDirt, vec3(0.140, 0.095, 0.068), mulch * 0.14 + crack * 0.12);
-            colDirt = mix(colDirt, vec3(0.105, 0.195, 0.055), edgeMoss * 0.28) * (0.94 + 0.12 * fine);
+            colDirt = mix(vec3(0.185, 0.130, 0.095), vec3(0.342, 0.248, 0.182), clamp(macro * 0.52 + med * 0.28 + broad * 0.20, 0.0, 1.0));
+            colDirt = mix(colDirt, vec3(0.260, 0.240, 0.222), smoothstep(0.38, 0.78, patchTone) * 0.44);
+            colDirt = mix(colDirt, vec3(0.405, 0.316, 0.236), smoothstep(0.56, 0.88, broad * 0.65 + mottle * 0.35) * 0.36);
+            colDirt *= (0.91 + 0.16 * mottle);
+            vec3 cCol = tgGravelColor(gCoarse.z) * (0.86 + 0.24 * gCoarse.y);
+            vec3 fCol = mix(tgGravelColor(gFine.z), colDirt, 0.30) * (0.88 + 0.20 * gFine.y);
+            colDirt *= (1.0 - gCoarse.w * aaPeb * 0.22 - gFine.w * aaFine * 0.12);
+            colDirt = mix(colDirt, fCol, gFine.x * aaFine * 0.42);
+            colDirt = mix(colDirt, cCol, gCoarse.x * aaPeb * 0.66);
+            colDirt = mix(colDirt, vec3(0.135, 0.095, 0.070), mulch * 0.13 + crack * 0.13);
+            colDirt = mix(colDirt, vec3(0.105, 0.195, 0.055), edgeMoss * 0.28) * (0.95 + 0.10 * fine);
         }
         if (wM > 0.005) {
             float mudFlow = tgNoise(p * 0.85 + vec2(3.7, 6.2));
+            float mudSilt = tgNoise(p * 4.2 + vec2(mudFlow * 1.3, -macro * 0.9)) * aaPeb;
             mudWet = smoothstep(0.32, 0.78, tgNoise(p * 0.95 + vec2(9.1, 3.3)));
-            colMud = mix(vec3(0.056, 0.035, 0.022), vec3(0.104, 0.068, 0.043), macro * 0.58 + mudFlow * 0.42);
-            colMud *= mix(vec3(1.0), vec3(0.76, 0.71, 0.66), mudWet);
+            colMud = mix(vec3(0.045, 0.050, 0.060), vec3(0.092, 0.100, 0.115), macro * 0.56 + mudFlow * 0.44);
+            colMud = mix(colMud, vec3(0.112, 0.118, 0.130), smoothstep(0.62, 0.88, mudSilt) * 0.24);
+            colMud *= mix(vec3(1.0), vec3(0.72, 0.75, 0.80), mudWet);
         }
         if (wS > 0.005) {
-            dune = 0.5 + 0.5 * sin(p.x * 6.8 + p.y * 4.2 + macro * 3.1);
+            dune = 0.5 + 0.5 * sin(p.x * 4.6 + p.y * 2.9 + macro * 4.2 + broad * 2.8);
             float sMulch = smoothstep(0.76, 0.91, fine) * aaFine;
-            colSand = mix(vec3(0.54, 0.48, 0.41), vec3(0.72, 0.65, 0.57), dune * 0.52 + macro * 0.48) * (0.94 + 0.12 * fine);
-            colSand = mix(colSand, vec3(0.42, 0.36, 0.30), sMulch * 0.18);
+            vec3 sandWarm = mix(vec3(0.52, 0.46, 0.39), vec3(0.73, 0.66, 0.57), dune * 0.34 + macro * 0.42 + broad * 0.24);
+            colSand = mix(sandWarm, vec3(0.56, 0.53, 0.49), smoothstep(0.42, 0.80, patchTone) * 0.35) * (0.94 + 0.12 * fine);
+            colSand *= (1.0 - gCoarse.w * aaPeb * 0.16);
+            colSand = mix(colSand, mix(tgGravelColor(gFine.z), vec3(0.66, 0.62, 0.56), 0.45), gFine.x * aaFine * 0.30);
+            colSand = mix(colSand, mix(tgGravelColor(gCoarse.z), vec3(0.68, 0.64, 0.58), 0.38), gCoarse.x * aaPeb * 0.44);
+            colSand = mix(colSand, vec3(0.41, 0.36, 0.30), sMulch * 0.15);
         }
         if (wL > 0.005) {
             colSlate = mix(vec3(0.19, 0.20, 0.29), vec3(0.35, 0.36, 0.47), med * 0.65 + fine * 0.35);
@@ -500,8 +578,10 @@ void main() {
         }
 
         albedo = colDirt * wG + colMud * wM + colSand * wS + colSlate * wL;
-        rough = wG * 0.88 + wM * mix(0.74, 0.46, mudWet) + wS * 0.82 + wL * 0.60;
-        specBoost = wG * 0.022 + wM * mix(0.032, 0.095, mudWet) + wS * 0.038 + wL * 0.075;
+        rough = wG * mix(0.89, 0.66, stoneMask * 0.60) + wM * mix(0.72, 0.44, mudWet) +
+                wS * mix(0.83, 0.68, stoneMask * 0.45) + wL * 0.60;
+        specBoost = wG * mix(0.020, 0.052, stoneMask * 0.55) + wM * mix(0.036, 0.102, mudWet) +
+                    wS * mix(0.036, 0.056, stoneMask * 0.45) + wL * 0.075;
 
         float nearW = max(waterW, 0.25 * (
             sampleMaskRaw(p + vec2(0.18, 0.0)).a + sampleMaskRaw(p - vec2(0.18, 0.0)).a +
@@ -515,12 +595,12 @@ void main() {
         float hC = pbrMaskHeight(m0);
         float hR = pbrMaskHeight(sampleMaskRaw(p + vec2(eps, 0.0)));
         float hU = pbrMaskHeight(sampleMaskRaw(p + vec2(0.0, eps)));
-        float microH = (wG * fine * 0.14 + wS * dune * 0.11 + wL * fine * 0.09);
+        float microH = (wG * (fine * 0.10 + stoneHeight * 0.95) + wS * (dune * 0.07 + stoneHeight * 0.65) + wL * fine * 0.09);
         vec2 dpx = dFdx(p), dpy = dFdy(p);
         float det = dpx.x * dpy.y - dpx.y * dpy.x;
         float dHx = dFdx(microH), dHy = dFdy(microH);
         vec2 microGrad = abs(det) > 1e-6
-            ? clamp(vec2(dpy.y * dHx - dpx.y * dHy, -dpy.x * dHx + dpx.x * dHy) / det * (0.075 * aaFine), vec2(-0.32), vec2(0.32))
+            ? clamp(vec2(dpy.y * dHx - dpx.y * dHy, -dpy.x * dHx + dpx.x * dHy) / det * (0.085 * aaPeb), vec2(-0.34), vec2(0.34))
             : vec2(0.0);
         N = normalize(vec3((hC - hR) * 1.65 - microGrad.x, 1.0, (hC - hU) * 1.65 - microGrad.y));
         if (wM > 0.01) {
@@ -552,7 +632,7 @@ void main() {
             }
             N = normalize(N + vec3(bub.x, 0.0, bub.y) * (0.52 * wM));
             albedo *= mix(1.0, clamp(1.0 - bub.w * 0.32, 0.68, 1.14), wM);
-            albedo = mix(albedo, vec3(0.145, 0.098, 0.064), max(0.0, -bub.w) * 0.72 * wM);
+            albedo = mix(albedo, vec3(0.122, 0.133, 0.152), max(0.0, -bub.w) * 0.72 * wM);
             rough = mix(rough, 0.42, bub.z * wM);
             specBoost = mix(specBoost, 0.105, bub.z * wM);
         }
@@ -674,6 +754,7 @@ in vec3 v_color;
 uniform sampler2D u_fogTex;
 uniform vec2 u_mapSize;
 uniform int u_fogEnabled;
+uniform float u_time;
 uniform vec3 u_cameraPos;
 uniform vec4 u_flyoverFog;
 uniform vec3 u_flyoverFogDist;
@@ -691,6 +772,15 @@ vec3 pbAces(vec3 x) {
 vec3 pbToSrgb(vec3 c) {
     return mix(12.92 * c, 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
 }
+float pbHash(vec2 c) {
+    return fract(sin(dot(c, vec2(127.1, 311.7))) * 43758.5453);
+}
+float pbNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(pbHash(i), pbHash(i + vec2(1.0, 0.0)), u.x),
+               mix(pbHash(i + vec2(0.0, 1.0)), pbHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
 
 void main() {
     vec2 xz = v_worldPos.xz;
@@ -706,8 +796,14 @@ void main() {
     vec3 N = normalize(v_worldNormal);
     float NoL = max(dot(N, u_keyDir), 0.0);
     float NoF = max(dot(N, u_fillDir), 0.0);
-    float topRim = smoothstep(-0.35, -0.02, v_worldPos.y);
-    vec3 lit = v_color * (u_keyColor * (NoL * 0.42 + 0.12) + u_skyColor * (0.28 + 0.12 * topRim) * u_lightMix.x + u_fillColor * NoF * 0.22);
+    float topRim = smoothstep(-0.38, -0.02, v_worldPos.y);
+    float subDepth = smoothstep(-0.10, -0.78, v_worldPos.y);
+    float siltVar = 0.86 + 0.28 * pbNoise(xz * 4.5 + vec2(v_worldPos.y * 2.1, 1.7));
+    float c1 = pbNoise(xz * 1.45 + vec2(u_time * 0.18, -u_time * 0.12));
+    float c2 = pbNoise(xz * 2.10 + vec2(-u_time * 0.14, u_time * 0.17));
+    float caust = smoothstep(0.48, 0.86, c1 * 0.55 + c2 * 0.45) * subDepth;
+    vec3 baseCol = v_color * siltVar + vec3(0.010, 0.048, 0.145) * caust * 0.42;
+    vec3 lit = baseCol * (u_keyColor * (NoL * 0.40 + 0.14) + u_skyColor * (0.28 + 0.12 * topRim) * u_lightMix.x + u_fillColor * NoF * 0.22);
     vec3 outCol = pbToSrgb(pbAces(lit * 1.15 * u_lightMix.z));
     if (u_flyoverFog.a > 0.001) {
         float camDist = length(v_worldPos - u_cameraPos);

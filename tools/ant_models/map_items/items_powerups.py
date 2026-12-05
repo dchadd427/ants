@@ -167,8 +167,8 @@ def build_pu_comb() -> SceneBuilder:
 def _build_hollow_domino_band(name: str) -> List[MeshPart]:
     """Watertight hollow golden-yellow cloth headband loop with TWO smooth-contoured hemmed oval eye holes."""
     is_game = get_lod() == "item_game"
-    n_u = 44 if is_game else 128
-    n_v = 10 if is_game else 30
+    n_u = 80 if is_game else 128
+    n_v = 18 if is_game else 30
     r_x, r_z = 0.258, 0.230
     thick = 0.022
     eye_centers = (-0.44, +0.44)
@@ -291,7 +291,7 @@ def _build_hollow_domino_band(name: str) -> List[MeshPart]:
     out_parts: List[MeshPart] = [band_mesh]
     for e_idx, eu in enumerate(eye_centers):
         rim_pts: List[Tuple[float, float, float]] = []
-        n_rim = 16 if is_game else 32
+        n_rim = 24 if is_game else 32
         for k in range(n_rim):
             ang = 2.0 * math.pi * k / float(n_rim)
             uu = eu + (eye_au + 0.004) * math.cos(ang)
@@ -322,7 +322,7 @@ def _broad_ribbon_tail(
 ) -> MeshPart:
     """Build a crisp, wide, flattened pleated bandana ribbon flap with clean kite flare & beveled hems."""
     is_game = get_lod() == "item_game"
-    spine = catmull_rom_spline(np.asarray(spine_ctrl, dtype=np.float64), samples_per_seg=(2 if is_game else 6), closed=False)
+    spine = catmull_rom_spline(np.asarray(spine_ctrl, dtype=np.float64), samples_per_seg=(4 if is_game else 6), closed=False)
     n_len = len(spine)
     s_u = np.linspace(0.0, 1.0, n_len)
     w_arr = np.interp(s_u, np.linspace(0.0, 1.0, len(half_widths)), half_widths)
@@ -331,7 +331,7 @@ def _broad_ribbon_tail(
     w_hint = np.asarray(width_axis, dtype=np.float64)
     w_hint /= max(1e-9, float(np.linalg.norm(w_hint)))
 
-    n_prof = 6 if is_game else 12
+    n_prof = 10 if is_game else 12
     angles = np.linspace(0.0, 2.0 * math.pi, n_prof, endpoint=False)
     ca = np.cos(angles)
     sa = np.sin(angles)

@@ -40,6 +40,104 @@ float srgb_to_linear(float c) noexcept {
     return (v <= 0.04045f) ? (v / 12.92f) : std::pow((v + 0.055f) / 1.055f, 2.4f);
 }
 
+float clamp01(float v) noexcept { return std::clamp(v, 0.0f, 1.0f); }
+float smooth01(float v) noexcept { const float c = clamp01(v); return c * c * (3.0f - 2.0f * c); }
+float lerpf(float a, float b, float u) noexcept { return a + (b - a) * u; }
+
+// Canonical 3D anthill mound heightfield matching the 4x4 volcano anthill geometry
+// (anchor (ac, ar) == entrance tile (bx+1, by+1); model origin at (ac+1, 0, ar+1), scale 4.0).
+struct AnthillSurface {
+    float anchor_c{0.0f};
+    float anchor_r{0.0f};
+    float origin_x{0.0f};
+    float origin_z{0.0f};
+    float crater_wx{0.0f};
+    float crater_wz{0.0f};
+    float ph_a{0.0f};
+    float ph_b{0.0f};
+};
+
+constexpr float kHillScale = 4.0f;
+constexpr float kHillCraterX = -0.140f;
+constexpr float kHillCraterZ = 0.122f;
+constexpr float kHillCapX = 0.365f;
+constexpr float kHillCapZ = 0.158f;
+constexpr float kHillCraterScale = 0.92f;
+constexpr float kHillCraterRimY = 0.256f * kHillScale;  // 1.024 tiles
+
+float anthill_ang_delta(float ang, float target) noexcept {
+    return std::atan2(std::sin(ang - target), std::cos(ang - target));
+}
+
+float anthill_shoulder_wobble(float ang, float r_orig, float ang_cap, float ph_a, float ph_b) noexcept {
+    const float sw = smooth01((r_orig - 0.112f) / (0.280f - 0.112f));
+    const float d_cap = anthill_ang_delta(ang, ang_cap);
+    const float d_ne = anthill_ang_delta(ang, -0.82f);
+    const float d_se = anthill_ang_delta(ang, 0.62f);
+    const float east_lobe = 0.72f * std::exp(-(d_cap / 0.44f) * (d_cap / 0.44f)) * sw;
+    const float se_blend = 0.25f * std::exp(-(d_se / 0.44f) * (d_se / 0.44f)) * sw;
+    const float ne_trim = -0.05f * std::exp(-(d_ne / 0.46f) * (d_ne / 0.46f)) * sw;
+    const float organic = (0.024f * std::sin(ang * 3.0f + ph_a) + 0.015f * std::cos(ang * 5.0f + ph_b)) *
+                          (0.35f + 0.65f * sw);
+    return 1.0f + east_lobe + se_blend + ne_trim + organic;
+}
+
+float anthill_shoulder_y_scale(float ang, float r_orig, float ang_cap) noexcept {
+    const float sw = smooth01((r_orig - 0.160f) / (0.305f - 0.160f));
+    const float d_cap = anthill_ang_delta(ang, ang_cap);
+    return 1.0f - 0.38f * std::exp(-(d_cap / 0.42f) * (d_cap / 0.42f)) * sw;
+}
+
+float anthill_surface_y(const AnthillSurface& h, float wx, float wz) noexcept {
+    const float lx = (wx - h.origin_x) / kHillScale;
+    const float lz = (wz - h.origin_z) / kHillScale;
+    const float dx = lx - kHillCraterX;
+    const float dz = lz - kHillCraterZ;
+    const float r_world = std::hypot(dx, dz);
+    if (r_world > 0.68f) return 0.0f;
+
+    const float ang = std::atan2(dz, dx);
+    const float ang_cap = std::atan2(kHillCapZ - kHillCraterZ, kHillCapX - kHillCraterX);
+    float r_orig = r_world / std::max(0.5f, anthill_shoulder_wobble(ang, std::min(0.344f, r_world), ang_cap, h.ph_a, h.ph_b));
+    for (int iter = 0; iter < 5; ++iter) {
+        const float rc = std::clamp(r_orig, 0.0f, 0.344f);
+        r_orig = r_world / std::max(0.5f, anthill_shoulder_wobble(ang, rc, ang_cap, h.ph_a, h.ph_b));
+    }
+
+    static constexpr float kStationR[6] = {
+        0.124f * kHillCraterScale, 0.172f, 0.228f, 0.284f, 0.324f, 0.344f
+    };
+    static constexpr float kStationY[6] = {
+        0.256f, 0.214f, 0.136f, 0.056f, 0.015f, 0.000f
+    };
+    if (r_orig <= kStationR[0]) return kHillCraterRimY;
+    for (int i = 0; i < 5; ++i) {
+        if (r_orig <= kStationR[i + 1]) {
+            const float t = (r_orig - kStationR[i]) / std::max(1e-5f, kStationR[i + 1] - kStationR[i]);
+            const float y_mod = lerpf(kStationY[i], kStationY[i + 1], t) * anthill_shoulder_y_scale(ang, r_orig, ang_cap);
+            return std::max(0.0f, y_mod * kHillScale);
+        }
+    }
+    return 0.0f;
+}
+
+AnthillSurface make_anthill_surface(int32_t anchor_col, int32_t anchor_row, uint8_t team_id) noexcept {
+    static constexpr int kTeamHillSeed[4] = {248, 247, 246, 245};
+    const int seed = kTeamHillSeed[team_id & 3u];
+    const float ac = static_cast<float>(anchor_col);
+    const float ar = static_cast<float>(anchor_row);
+    AnthillSurface h{};
+    h.anchor_c = ac;
+    h.anchor_r = ar;
+    h.origin_x = ac + 1.0f;
+    h.origin_z = ar + 1.0f;
+    h.crater_wx = h.origin_x + kHillCraterX * kHillScale;
+    h.crater_wz = h.origin_z + kHillCraterZ * kHillScale;
+    h.ph_a = 0.4f + 0.7f * static_cast<float>(seed % 7);
+    h.ph_b = -0.8f + 0.5f * static_cast<float>(seed % 5);
+    return h;
+}
+
 const char* select_clip_name(const SceneAnt& ant,
                              float time_sec,
                              bool& loops_out,
@@ -221,6 +319,15 @@ void UnitsRenderer3D::collect(const SceneList& scene,
     draw_groups_.clear();
 
     constexpr float kCullMargin = 3.5f;
+
+    // Collect active anthill mounds so ants climb ON TOP of the 3D volcano slope & enter/hatch via the top crater
+    std::vector<AnthillSurface> anthills;
+    anthills.reserve(4u);
+    for (const SceneStructure& s : scene.structures) {
+        if (s.kind != SceneStructureKind::Anthill) continue;
+        anthills.push_back(make_anthill_surface(s.anchor_col, s.anchor_row, s.team_or_kind));
+    }
+
     for (const SceneAnt& ant : scene.ants) {
         // Fog of War & OthersView are already strictly gated by SceneList (single source of truth).
         if (ant.frozen) continue;
@@ -313,6 +420,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
 
         float pose_row = 0.0f;
         float clip_max_row = 0.0f;
+        float clip_u = 0.0f;
         if (clip != nullptr && clip->frame_count > 1u && clip->duration > 1e-4f) {
             float local_t = 0.0f;
             if (loops) {
@@ -324,8 +432,8 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 if (ft.active) approx_sec = std::max(0.0f, time_sec - ft.start_time);
                 local_t = std::clamp(approx_sec, 0.0f, clip->duration);
             }
-            const float u = std::clamp(local_t / clip->duration, 0.0f, 1.0f);
-            pose_row = static_cast<float>(clip->start_row) + u * static_cast<float>(clip->frame_count - 1u);
+            clip_u = std::clamp(local_t / clip->duration, 0.0f, 1.0f);
+            pose_row = static_cast<float>(clip->start_row) + clip_u * static_cast<float>(clip->frame_count - 1u);
             clip_max_row = static_cast<float>(clip->start_row + clip->frame_count - 1u);
         }
 
@@ -335,14 +443,60 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                                 ant.state == ants::sim::UnitState::DivingInWater ||
                                 ant.state == ants::sim::UnitState::ExitingWater ||
                                 ant.state == ants::sim::UnitState::Drowning;
-        const float ant_scale = kAntScale * kAntClassScaleMul[cls_idx] * morph_scale_mul;
-        const float z_anchor = tz + (submerged ? 0.0f : kGroundAnchorZOffset);
-        const float y_base = -model.bbox_min()[1] * ant_scale + (submerged ? (-1.05f * ant_scale) : 0.0f);
+        float ant_scale = kAntScale * kAntClassScaleMul[cls_idx] * morph_scale_mul;
+        float render_wx = tx;
+        float render_wz = tz + (submerged ? 0.0f : kGroundAnchorZOffset);
+        float hill_y = 0.0f;
+        float burrow_depth = 0.0f;
+
+        if (!submerged && !anthills.empty()) {
+            const bool is_entering = (ant.state == ants::sim::UnitState::EnteringBase);
+            for (const AnthillSurface& hill : anthills) {
+                const float dx_ent = tx - (hill.anchor_c + 0.5f);
+                const float dz_ent = tz - (hill.anchor_r + 0.5f);
+                if (is_entering && std::fabs(dx_ent) < 1.35f && std::fabs(dz_ent) < 1.35f) {
+                    // Lock cleanly onto the top volcano crater rim so Enter/Hatch dives DOWN INTO the top hole!
+                    render_wx = hill.crater_wx;
+                    render_wz = hill.crater_wz;
+                    hill_y = kHillCraterRimY;
+                    const bool is_hatch = (ant.action == ants::sim::AntUnit::kActionHatch);
+                    if (is_hatch) {
+                        burrow_depth = 1.0f - smooth01((clip_u - 0.08f) / 0.52f);
+                    } else {
+                        const float d_in = smooth01((clip_u - 0.12f) / 0.34f);
+                        const float d_out = 1.0f - smooth01((clip_u - 0.54f) / 0.34f);
+                        burrow_depth = std::min(d_in, d_out);
+                    }
+                    // Tuck scale slightly only while inside the narrow crater shaft so wide limbs never poke out the walls
+                    ant_scale *= lerpf(1.0f, 0.64f, burrow_depth);
+                    hill_y -= 0.06f * burrow_depth;
+                    break;
+                }
+                // North approach ramp (col = anchor_c, rows anchor_r-1..anchor_r): climb smoothly UP the volcano exterior
+                if (std::fabs(dx_ent) < 1.05f && tz >= hill.anchor_r - 0.45f && tz <= hill.anchor_r + 0.95f) {
+                    const float z_t = smooth01((tz - (hill.anchor_r - 0.45f)) / 0.95f);
+                    const float x_w = 1.0f - smooth01((std::fabs(dx_ent) - 0.55f) / 0.50f);
+                    const float climb = z_t * x_w;
+                    if (climb > 1e-4f) {
+                        render_wx = lerpf(tx, hill.crater_wx, climb);
+                        render_wz = lerpf(tz + kGroundAnchorZOffset, hill.crater_wz, climb);
+                        hill_y = std::max(hill_y, anthill_surface_y(hill, render_wx, render_wz) + 0.015f * climb);
+                        break;
+                    }
+                }
+                // Any other ant overlapping the mound skirt or east bottlecap doorstep rides on top of the mound
+                const float dome_y = anthill_surface_y(hill, render_wx, render_wz);
+                if (dome_y > hill_y) hill_y = dome_y;
+            }
+        }
+
+        const float y_base = -model.bbox_min()[1] * ant_scale +
+                             (submerged ? (-1.05f * ant_scale) : hill_y);
 
         InstanceData3D inst{};
-        inst.x = tx;
+        inst.x = render_wx;
         inst.y = y_base;
-        inst.z = z_anchor;
+        inst.z = render_wz;
         inst.yaw = yaw;
         inst.pose_row = pose_row;
         inst.clip_max_row = clip_max_row;
@@ -359,19 +513,20 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             ripples_out.push_back(WaterRipple{tx, tz, inst.phase, strength});
         }
 
-        if (ant.is_holding && !submerged) {
+        if (ant.is_holding && !submerged && burrow_depth < 0.35f) {
             const float carry_mul = ant_scale / 1.15f;
             const float bob = (ant.state == ants::sim::UnitState::Walking)
                 ? 0.03f * carry_mul * std::abs(std::sin(time_sec * 12.0f + static_cast<float>(ant.id)))
                 : 0.0f;
+            const float box_fade = 1.0f - smooth01((burrow_depth - 0.10f) / 0.25f);
             InstanceData3D box{};
-            box.x = tx + std::sin(yaw) * (0.28f * carry_mul);
-            box.y = 0.44f * carry_mul + bob;
-            box.z = z_anchor + std::cos(yaw) * (0.28f * carry_mul);
+            box.x = render_wx + std::sin(yaw) * (0.28f * carry_mul);
+            box.y = hill_y + 0.44f * carry_mul * box_fade + bob;
+            box.z = render_wz + std::cos(yaw) * (0.28f * carry_mul);
             box.yaw = yaw;
             box.pose_row = 0.0f;
             box.clip_max_row = 0.0f;
-            box.scale = 0.56f * carry_mul;
+            box.scale = 0.56f * carry_mul * box_fade;
             box.extra = 0.0f;
             box.team_id = 0.0f;
             box.allow_underwater = 0.0f;

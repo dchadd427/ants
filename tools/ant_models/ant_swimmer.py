@@ -265,7 +265,7 @@ def _build_scuba_mask(
     rx_strap = hrx + 0.010
     rz_strap = hrz + 0.010
     strap_pts: List[Tuple[float, float, float]] = []
-    n_arc = 28 if lod == "showcase" else (8 if lod == "lod0" else 5)
+    n_arc = 28 if lod == "showcase" else (18 if lod == "lod0" else 5)
     start_ang = math.radians(52.0)
     end_ang = math.radians(308.0)
     for i in range(n_arc + 1):
@@ -557,7 +557,7 @@ def _build_flippers(scene: SceneBuilder, anchors: Dict[str, Any]) -> None:
                 part.deform(lambda p: np.column_stack([p[:, 0], np.maximum(p[:, 1], 0.006), p[:, 2]]))
                 for part in scene.nodes[leg_node]
             ]
-        if get_lod() == "showcase":
+        if get_lod() != "lod1":
             scene.add(target_node, [fin, boot_vamp, collar])
         else:
             scene.add(target_node, fin)
@@ -578,7 +578,7 @@ def _subdivided_slab(
     """Build a watertight finely-subdivided rounded slab for smooth wide U-shaped sandbox scoop shaping."""
     lod = get_lod()
     if lod == "lod0":
-        nx, ny, nz = min(nx, 5), 1, min(nz, 5)
+        nx, ny, nz = min(nx, 10), min(ny, 2), min(nz, 10)
     elif lod == "lod1":
         nx, ny, nz = 1, 1, 1
     else:

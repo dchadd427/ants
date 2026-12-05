@@ -82,6 +82,32 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
         return false;
     }
 
+    // Downsample per-tile water alpha from ground_masks.png (16x15 tiles) to 4x4 sub-cells for smooth iso-contour banks
+    tile_water_4x4_.fill(0u);
+    if (m_img.width >= 64 && m_img.height >= 60) {
+        const int32_t tw = m_img.width / 16, th = m_img.height / 15;
+        const int32_t sw = std::max<int32_t>(1, tw / 4), sh = std::max<int32_t>(1, th / 4);
+        for (int32_t tid = 0; tid < 240; ++tid) {
+            const int32_t bx = (tid % 16) * tw, by = (tid / 16) * th;
+            for (int32_t sr = 0; sr < 4; ++sr) {
+                for (int32_t sc = 0; sc < 4; ++sc) {
+                    uint32_t sum = 0u, cnt = 0u;
+                    for (int32_t dy = 0; dy < sh; ++dy) {
+                        const int32_t py = by + sr * sh + dy;
+                        if (py >= m_img.height) continue;
+                        const size_t ro = static_cast<size_t>(py) * static_cast<size_t>(m_img.width);
+                        for (int32_t dx = 0; dx < sw; ++dx) {
+                            const int32_t px = bx + sc * sw + dx;
+                            if (px < m_img.width) { sum += m_img.rgba[(ro + static_cast<size_t>(px)) * 4u + 3u]; ++cnt; }
+                        }
+                    }
+                    tile_water_4x4_[static_cast<size_t>(tid) * 16u + static_cast<size_t>(sr * 4 + sc)] =
+                        cnt > 0u ? static_cast<uint8_t>((sum + cnt / 2u) / cnt) : 0u;
+                }
+            }
+        }
+    }
+
     // Unit quad [0,1]^2 + instanced chunk buffer (locations 1 & 2, divisor 1)
     static constexpr float kQuadVerts[12] = {
         0.0f, 0.0f,  1.0f, 1.0f,  1.0f, 0.0f,
@@ -162,123 +188,169 @@ void TerrainRenderer3D::destroy_pond_banks() noexcept {
 
 void TerrainRenderer3D::rebuild_pond_banks(const ants::sim::Grid& grid) {
     destroy_pond_banks();
-    if (cols_ == 0u || rows_ == 0u || map_rgba_.size() < static_cast<size_t>(cols_) * static_cast<size_t>(rows_) * 4u) {
-        return;
+    if (cols_ == 0u || rows_ == 0u || map_rgba_.size() < static_cast<size_t>(cols_) * static_cast<size_t>(rows_) * 4u) return;
+
+    bool any_water = false;
+    for (uint32_t r = 0u; r < rows_ && !any_water; ++r) {
+        for (uint32_t c = 0u; c < cols_; ++c) {
+            const uint8_t tid = map_rgba_[(static_cast<size_t>(r) * cols_ + c) * 4u];
+            if (tid <= 7u || (tid >= 45u && tid <= 53u) || grid.get_cell(c, r).terrain_type == ants::sim::TERRAIN_WATER) {
+                any_water = true;
+                break;
+            }
+        }
+    }
+    if (!any_water) return;
+
+    const int32_t cols_i = static_cast<int32_t>(cols_), rows_i = static_cast<int32_t>(rows_);
+    const int32_t max_fx = cols_i * 4 - 1, max_fz = rows_i * 4 - 1;
+    auto sample_raw4 = [&](int32_t fx, int32_t fz) -> float {
+        fx = std::clamp(fx, 0, max_fx);
+        fz = std::clamp(fz, 0, max_fz);
+        const uint32_t tc = static_cast<uint32_t>(fx / 4), tr = static_cast<uint32_t>(fz / 4);
+        const uint8_t tid = map_rgba_[(static_cast<size_t>(tr) * cols_ + tc) * 4u];
+        if ((tid <= 7u || (tid >= 45u && tid <= 53u)) && tid < 240u) {
+            const size_t idx = static_cast<size_t>(tid) * 16u + static_cast<size_t>((fz % 4) * 4 + (fx % 4));
+            return static_cast<float>(tile_water_4x4_[idx]) * (1.0f / 255.0f);
+        }
+        return (grid.get_cell(tc, tr).terrain_type == ants::sim::TERRAIN_WATER) ? 1.0f : 0.0f;
+    };
+
+    // Continuous 0.5-tile water field + separable [0.18, 0.64, 0.18] blur matching GPU kMaskBlurFs water contour.
+    const int32_t sw = cols_i * 2 + 1, sh = rows_i * 2 + 1;
+    const size_t sw_sz = static_cast<size_t>(sw), gcount = sw_sz * static_cast<size_t>(sh);
+    std::vector<float> field(gcount, 0.0f), tmp(gcount, 0.0f), sm(gcount, 0.0f);
+    for (int32_t gz = 0; gz < sh; ++gz) {
+        const size_t ro = static_cast<size_t>(gz) * sw_sz;
+        for (int32_t gx = 0; gx < sw; ++gx) {
+            field[ro + static_cast<size_t>(gx)] = 0.25f * (
+                sample_raw4(gx * 2 - 1, gz * 2 - 1) + sample_raw4(gx * 2, gz * 2 - 1) +
+                sample_raw4(gx * 2 - 1, gz * 2)     + sample_raw4(gx * 2, gz * 2));
+        }
+    }
+    for (int32_t gz = 0; gz < sh; ++gz) {
+        const size_t ro = static_cast<size_t>(gz) * sw_sz;
+        for (int32_t gx = 0; gx < sw; ++gx) {
+            const size_t xl = static_cast<size_t>(std::max(0, gx - 1)), xc = static_cast<size_t>(gx);
+            const size_t xr = static_cast<size_t>(std::min(sw - 1, gx + 1));
+            tmp[ro + xc] = 0.18f * field[ro + xl] + 0.64f * field[ro + xc] + 0.18f * field[ro + xr];
+        }
+    }
+    for (int32_t gz = 0; gz < sh; ++gz) {
+        const size_t yu = static_cast<size_t>(std::max(0, gz - 1)) * sw_sz;
+        const size_t yc = static_cast<size_t>(gz) * sw_sz;
+        const size_t yd = static_cast<size_t>(std::min(sh - 1, gz + 1)) * sw_sz;
+        for (int32_t gx = 0; gx < sw; ++gx) {
+            const size_t x = static_cast<size_t>(gx);
+            sm[yc + x] = 0.18f * tmp[yu + x] + 0.64f * tmp[yc + x] + 0.18f * tmp[yd + x];
+        }
     }
 
-    auto is_water = [&](int32_t c, int32_t r) -> bool {
-        if (c < 0 || r < 0 || static_cast<uint32_t>(c) >= cols_ || static_cast<uint32_t>(r) >= rows_) return false;
-        const size_t o = (static_cast<size_t>(r) * static_cast<size_t>(cols_) + static_cast<size_t>(c)) * 4u;
-        return map_rgba_[o] == kAtlasWater ||
-               grid.get_cell(static_cast<uint32_t>(c), static_cast<uint32_t>(r)).terrain_type == ants::sim::TERRAIN_WATER;
+    struct BankVert { float px, py, pz, nx, ny, nz, cr, cg, cb; };
+    // 5 curved shoreline stations: [inwardOffset, y, slopeH, slopeY, r, g, b]; Ring 0 tucks -0.13 under Pass 0 land.
+    static constexpr float kRings[5][7] = {
+        {-0.13f, -0.010f, 0.72f, 0.69f, 0.032f, 0.035f, 0.042f},
+        {-0.01f, -0.180f, 0.86f, 0.51f, 0.022f, 0.030f, 0.046f},
+        { 0.09f, -0.520f, 0.88f, 0.47f, 0.014f, 0.028f, 0.066f},
+        { 0.18f, -0.960f, 0.74f, 0.67f, 0.008f, 0.025f, 0.088f},
+        { 0.26f, -1.370f, 0.35f, 0.94f, 0.006f, 0.024f, 0.098f},
+    };
+    static constexpr int8_t kMsTable[16][2] = {
+        {-1, -1}, { 0,  3}, { 1,  0}, { 1,  3}, { 2,  1}, {-1, -1}, { 2,  0}, { 2,  3},
+        { 3,  2}, { 0,  2}, {-1, -1}, { 1,  2}, { 3,  1}, { 0,  1}, { 3,  0}, {-1, -1},
     };
 
-    struct BankVert {
-        float px, py, pz;
-        float nx, ny, nz;
-        float cr, cg, cb;
+    const float max_x = static_cast<float>(cols_), max_z = static_cast<float>(rows_);
+    const float sw_max = static_cast<float>(sw - 1) - 1e-4f, sh_max = static_cast<float>(sh - 1) - 1e-4f;
+    auto sample_sm = [&](float wx, float wz) -> float {
+        const float fx = std::clamp(wx * 2.0f, 0.0f, sw_max), fz = std::clamp(wz * 2.0f, 0.0f, sh_max);
+        const int32_t ix = static_cast<int32_t>(fx), iz = static_cast<int32_t>(fz);
+        const float tx = fx - static_cast<float>(ix), tz = fz - static_cast<float>(iz);
+        const size_t r0 = static_cast<size_t>(iz) * sw_sz + static_cast<size_t>(ix), r1 = r0 + sw_sz;
+        return (sm[r0] * (1.0f - tx) + sm[r0 + 1u] * tx) * (1.0f - tz) +
+               (sm[r1] * (1.0f - tx) + sm[r1 + 1u] * tx) * tz;
     };
-    // 4 vertical sloped earthen shoreline bank stations hugging the shoreline lip cleanly: [inwardOffset, y, r, g, b]
-    static constexpr float kRings[4][5] = {
-        {-0.06f, -0.012f, 0.036f, 0.030f, 0.024f},
-        { 0.03f, -0.340f, 0.022f, 0.022f, 0.028f},
-        { 0.11f, -0.820f, 0.010f, 0.020f, 0.050f},
-        { 0.18f, -1.370f, 0.004f, 0.016f, 0.072f},
-    };
-    struct EdgeDir {
-        int32_t dc, dr;
-        float x0, z0, x1, z1, in_x, in_z;
-    };
-    static constexpr EdgeDir kDirs[4] = {
-        { 0, -1, 0.0f, 0.0f, 1.0f, 0.0f,  0.0f,  1.0f},  // North bank
-        { 0,  1, 1.0f, 1.0f, 0.0f, 1.0f,  0.0f, -1.0f},  // South bank
-        {-1,  0, 0.0f, 1.0f, 0.0f, 0.0f,  1.0f,  0.0f},  // West bank
-        { 1,  0, 1.0f, 0.0f, 1.0f, 1.0f, -1.0f,  0.0f},  // East bank
+    auto inward_dir = [&](float wx, float wz, float fb_x, float fb_z, float& ox, float& oz) {
+        const float gx = sample_sm(wx + 0.25f, wz) - sample_sm(wx - 0.25f, wz);
+        const float gz = sample_sm(wx, wz + 0.25f) - sample_sm(wx, wz - 0.25f);
+        const float len = std::sqrt(gx * gx + gz * gz);
+        ox = (len > 1e-4f) ? (gx / len) : fb_x;
+        oz = (len > 1e-4f) ? (gz / len) : fb_z;
     };
 
-    constexpr uint32_t kMaxEdges = 16384u;
-    constexpr int kSegs = 2;
-    constexpr float kExt = 0.04f;
-    const float max_x = static_cast<float>(cols_);
-    const float max_z = static_cast<float>(rows_);
-
+    constexpr uint32_t kMaxSegs = 48000u;
+    constexpr float kIso = 0.519f;
     std::vector<BankVert> verts;
     std::vector<uint32_t> indices;
-    uint32_t edge_count = 0u;
+    uint32_t seg_count = 0u;
 
-    for (uint32_t r = 0u; r < rows_ && edge_count < kMaxEdges; ++r) {
-        for (uint32_t c = 0u; c < cols_ && edge_count < kMaxEdges; ++c) {
-            if (!is_water(static_cast<int32_t>(c), static_cast<int32_t>(r))) continue;
-            for (const EdgeDir& dd : kDirs) {
-                const int32_t nc = static_cast<int32_t>(c) + dd.dc;
-                const int32_t nr = static_cast<int32_t>(r) + dd.dr;
-                if (is_water(nc, nr)) continue;
-                // South map border is sealed by kBasinSealVs at Z = rows.
-                if (nr >= static_cast<int32_t>(rows_)) continue;
+    auto emit_seg = [&](float ax, float az, float bx, float bz) {
+        if (seg_count >= kMaxSegs || (az >= max_z - 0.02f && bz >= max_z - 0.02f)) return;
+        const float dx = bx - ax, dz = bz - az, seg_len = std::sqrt(dx * dx + dz * dz);
+        if (seg_len < 1e-4f) return;
+        const float fb_x = -dz / seg_len, fb_z = dx / seg_len;
+        float ex[2] = {ax, bx}, ez[2] = {az, bz}, eix[2] = {fb_x, fb_x}, eiz[2] = {fb_z, fb_z};
+        inward_dir(ax, az, fb_x, fb_z, eix[0], eiz[0]);
+        inward_dir(bx, bz, fb_x, fb_z, eix[1], eiz[1]);
+        const uint32_t base_v = static_cast<uint32_t>(verts.size());
+        for (int ri = 0; ri < 5; ++ri) {
+            const float off = kRings[ri][0], y = kRings[ri][1], sh_n = kRings[ri][2], sy_n = kRings[ri][3];
+            for (int ei = 0; ei < 2; ++ei) {
+                const float wob = (ri >= 1 && ri <= 3) ? (std::sin(ex[ei] * 3.9f + ez[ei] * 3.3f) * 0.020f) : 0.0f;
+                const float shade = 0.88f + 0.22f * (0.5f + 0.5f * std::sin(ex[ei] * 5.3f - ez[ei] * 4.7f + static_cast<float>(ri) * 1.2f));
+                const float vx = std::clamp(ex[ei] + eix[ei] * (off + wob), 0.0f, max_x);
+                const float vz = std::clamp(ez[ei] + eiz[ei] * (off + wob), 0.0f, max_z);
+                const float nlen = std::sqrt((eix[ei] * sh_n) * (eix[ei] * sh_n) + sy_n * sy_n + (eiz[ei] * sh_n) * (eiz[ei] * sh_n));
+                verts.push_back(BankVert{vx, y, vz, (eix[ei] * sh_n) / nlen, sy_n / nlen, (eiz[ei] * sh_n) / nlen,
+                                         kRings[ri][4] * shade, kRings[ri][5] * shade, kRings[ri][6] * shade});
+            }
+        }
+        for (uint32_t ri = 0u; ri < 4u; ++ri) {
+            const uint32_t a = base_v + ri * 2u, b = a + 1u, p2 = a + 2u, p3 = p2 + 1u;
+            indices.push_back(a); indices.push_back(p3); indices.push_back(b);
+            indices.push_back(a); indices.push_back(p2); indices.push_back(p3);
+        }
+        ++seg_count;
+    };
 
-                const float ax = static_cast<float>(c) + dd.x0;
-                const float az = static_cast<float>(r) + dd.z0;
-                const float bx = static_cast<float>(c) + dd.x1;
-                const float bz = static_cast<float>(r) + dd.z1;
-                const float tx = bx - ax;
-                const float tz = bz - az;
-                const float sx = ax - tx * kExt;
-                const float sz = az - tz * kExt;
-                const float ex = bx + tx * kExt;
-                const float ez = bz + tz * kExt;
-
-                const float nlen = std::sqrt((dd.in_x * 0.78f) * (dd.in_x * 0.78f) +
-                                             0.62f * 0.62f +
-                                             (dd.in_z * 0.78f) * (dd.in_z * 0.78f));
-                const float nx = (dd.in_x * 0.78f) / nlen;
-                const float ny = 0.62f / nlen;
-                const float nz = (dd.in_z * 0.78f) / nlen;
-
-                const uint32_t base_v = static_cast<uint32_t>(verts.size());
-                for (int ri = 0; ri < 4; ++ri) {
-                    const float off = kRings[ri][0];
-                    const float y = kRings[ri][1];
-                    for (int si = 0; si <= kSegs; ++si) {
-                        const float u = static_cast<float>(si) / static_cast<float>(kSegs);
-                        const float px_raw = sx + (ex - sx) * u;
-                        const float pz_raw = sz + (ez - sz) * u;
-                        const float wob = (ri == 1 || ri == 2) ? (std::sin(px_raw * 4.3f + pz_raw * 3.7f) * 0.030f) : 0.0f;
-                        const float shade = 0.86f + 0.24f * (0.5f + 0.5f * std::sin(px_raw * 5.7f - pz_raw * 4.9f + static_cast<float>(ri) * 1.4f));
-                        const float vx = std::clamp(px_raw + dd.in_x * (off + wob), 0.0f, max_x);
-                        const float vz = std::clamp(pz_raw + dd.in_z * (off + wob), 0.0f, max_z);
-                        verts.push_back(BankVert{
-                            vx, y, vz,
-                            nx, ny, nz,
-                            kRings[ri][2] * shade, kRings[ri][3] * shade, kRings[ri][4] * shade
-                        });
-                    }
-                }
-                constexpr uint32_t stride = static_cast<uint32_t>(kSegs + 1);
-                for (uint32_t ri = 0u; ri < 3u; ++ri) {
-                    for (uint32_t si = 0u; si < static_cast<uint32_t>(kSegs); ++si) {
-                        const uint32_t a = base_v + ri * stride + si;
-                        const uint32_t b = a + 1u;
-                        const uint32_t p2 = a + stride;
-                        const uint32_t p3 = p2 + 1u;
-                        indices.push_back(a); indices.push_back(p3); indices.push_back(b);
-                        indices.push_back(a); indices.push_back(p2); indices.push_back(p3);
-                    }
-                }
-                ++edge_count;
-                if (edge_count >= kMaxEdges) break;
+    for (int32_t gz = 0; gz < sh - 1 && seg_count < kMaxSegs; ++gz) {
+        const size_t row0 = static_cast<size_t>(gz) * sw_sz, row1 = row0 + sw_sz;
+        const float z0 = static_cast<float>(gz) * 0.5f, z1 = z0 + 0.5f;
+        for (int32_t gx = 0; gx < sw - 1 && seg_count < kMaxSegs; ++gx) {
+            const size_t x = static_cast<size_t>(gx);
+            const float v00 = sm[row0 + x], v10 = sm[row0 + x + 1u], v11 = sm[row1 + x + 1u], v01 = sm[row1 + x];
+            const int m = (v00 >= kIso ? 1 : 0) | (v10 >= kIso ? 2 : 0) | (v11 >= kIso ? 4 : 0) | (v01 >= kIso ? 8 : 0);
+            if (m == 0 || m == 15) continue;
+            const float x0 = static_cast<float>(gx) * 0.5f, x1 = x0 + 0.5f;
+            auto emit_edges = [&](int ea, int eb) {
+                auto ep = [&](int e, float& ox, float& oz) {
+                    auto t = [](float a, float b) { return std::fabs(b - a) < 1e-6f ? 0.5f : std::clamp((kIso - a) / (b - a), 0.02f, 0.98f); };
+                    if (e == 0) { ox = x0 + 0.5f * t(v00, v10); oz = z0; }
+                    else if (e == 1) { ox = x1; oz = z0 + 0.5f * t(v10, v11); }
+                    else if (e == 2) { ox = x0 + 0.5f * t(v01, v11); oz = z1; }
+                    else { ox = x0; oz = z0 + 0.5f * t(v00, v01); }
+                };
+                float ax = 0.0f, az = 0.0f, bx = 0.0f, bz = 0.0f;
+                ep(ea, ax, az); ep(eb, bx, bz);
+                emit_seg(ax, az, bx, bz);
+            };
+            if (m == 5) {
+                if (0.25f * (v00 + v10 + v11 + v01) >= kIso) { emit_edges(0, 1); emit_edges(2, 3); }
+                else { emit_edges(0, 3); emit_edges(2, 1); }
+            } else if (m == 10) {
+                if (0.25f * (v00 + v10 + v11 + v01) >= kIso) { emit_edges(3, 0); emit_edges(1, 2); }
+                else { emit_edges(1, 0); emit_edges(3, 2); }
+            } else {
+                emit_edges(kMsTable[m][0], kMsTable[m][1]);
             }
         }
     }
 
     if (indices.empty()) return;
-
     gl::gen_vertex_arrays(1, &bank_vao_);
     gl::gen_buffers(1, &bank_vbo_);
     gl::gen_buffers(1, &bank_ibo_);
-    if (bank_vao_ == 0u || bank_vbo_ == 0u || bank_ibo_ == 0u) {
-        destroy_pond_banks();
-        return;
-    }
+    if (bank_vao_ == 0u || bank_vbo_ == 0u || bank_ibo_ == 0u) { destroy_pond_banks(); return; }
 
     gl::bind_vertex_array(bank_vao_);
     gl::bind_buffer(gl::kArrayBuffer, bank_vbo_);
@@ -346,6 +418,7 @@ void TerrainRenderer3D::shutdown() noexcept {
     blur_prog_.destroy();
     static_vram_bytes_ = 0u;
     vram_bytes_ = 0u;
+    tile_water_4x4_.fill(0u);
 }
 
 void TerrainRenderer3D::invalidate_map() noexcept {
@@ -779,6 +852,7 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
         bank_prog_.set_mat4("u_viewProj", view_proj);
         bank_prog_.set_vec2("u_mapSize", static_cast<float>(cols_), static_cast<float>(rows_));
         bank_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
+        bank_prog_.set_float("u_time", time_sec);
         bank_prog_.set_vec3("u_cameraPos", fly_cam);
         bank_prog_.set_vec4("u_flyoverFog", fly_fog);
         bank_prog_.set_vec3("u_flyoverFogDist", fly_dist);

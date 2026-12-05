@@ -122,13 +122,44 @@ bool Application::view_zoom_allowed(int32_t x, int32_t y) const {
 }
 
 // SDL_MOUSEWHEEL over the map view: the wheel rolled away zooms in, towards the pointer, one level per notch (a trackpad's small deltas add up; zoom::wheel_amount undoes the system's
-// "natural scrolling" flip, so rolled away is in whatever the setting). The pointer is the last one that a motion, a press or a release gave.
+// "natural scrolling" flip, so rolled away is in whatever the setting). For real window events, sync the live cursor position so a trackpad scroll without prior mouse motion never
+// gets blocked by a stale pointer_outside_ flag.
 void Application::handle_mouse_wheel(const SDL_MouseWheelEvent& wheel) {
+    if (window_ != nullptr && wheel.windowID != 0 && wheel.windowID == SDL_GetWindowID(window_)) {
+        int win_w = 0;
+        int win_h = 0;
+        SDL_GetWindowSize(window_, &win_w, &win_h);
+        int mx = -1;
+        int my = -1;
+#if SDL_VERSION_ATLEAST(2, 26, 0)
+        mx = wheel.mouseX;
+        my = wheel.mouseY;
+#else
+        SDL_GetMouseState(&mx, &my);
+#endif
+        if (mx >= 0 && my >= 0 && mx < win_w && my < win_h) {
+            float lx = static_cast<float>(mx);
+            float ly = static_cast<float>(my);
+            if (renderer_) {
+                renderer_->window_to_logical(lx, ly, lx, ly);
+            }
+            mouse_screen_x_ = std::clamp(static_cast<int32_t>(std::floor(lx)) - picture_.x, 0, std::max(0, picture_.w - 1));
+            mouse_screen_y_ = std::clamp(static_cast<int32_t>(std::floor(ly)) - picture_.y, 0, std::max(0, picture_.h - 1));
+            mouse_has_moved_ = true;
+            pointer_outside_ = false;
+        }
+    }
     if (!view_zoom_allowed(mouse_screen_x_, mouse_screen_y_)) {
         wheel_.reset();                                                   // (what the dialog or the panel gets is not half a notch for the map)
         return;
     }
-    const double amount = zoom::wheel_amount(wheel.y, wheel.preciseY, wheel.direction == SDL_MOUSEWHEEL_FLIPPED);
+    double amount = zoom::wheel_amount(wheel.y, wheel.preciseY, wheel.direction == SDL_MOUSEWHEEL_FLIPPED);
+    // MacBook / precision trackpads deliver fine fractional deltas (~0.02..0.15 per event) in SDL2;
+    // gently boost micro-deltas (< 0.25) so natural two-finger vertical drags zoom smoothly without
+    // altering standard >= 0.30 step accumulation or discrete mouse wheel notches.
+    if (std::isfinite(amount) && std::fabs(amount) > 0.0 && std::fabs(amount) < 0.25) {
+        amount *= 3.0;
+    }
     int steps = wheel_.feed(amount, wheel.timestamp);
     for (; steps > 0; --steps) step_zoom(+1, mouse_screen_x_, mouse_screen_y_);
     for (; steps < 0; ++steps) step_zoom(-1, mouse_screen_x_, mouse_screen_y_);

@@ -450,6 +450,15 @@ void Application::quit() {
         emscripten_run_script("window.location.reload();");
     }
 #else
+    // Interactive desktop play (and 3D lobby sessions) returns to the Map Selection lobby when leaving
+    // a match or post-match scorecard; only Start Menu's Quit button or OS window close (SDL_QUIT)
+    // exits the entire application. Headless 2D CLI / regression runs keep legacy direct-exit behavior.
+    const bool lobby_available = (!config_.headless || config_.view_mode == ApplicationConfig::ViewMode::View3D) &&
+                                 (menu_enabled_ || config_.start_in_map_select);
+    if (lobby_available && (state_ == AppState::Playing || scorecard_.is_open())) {
+        return_to_map_select();
+        return;
+    }
     if (net_) net_->leave();
     is_running_ = false;
 #endif
@@ -510,12 +519,17 @@ void Application::return_to_map_select() {
         finish_recording();                               // (a match that is left keeps its file when something happened in it; the file of one that ended stays offered until the next match begins)
     }
     net_notice_.clear();
-    enter_map_select();
     scorecard_.hide();
-    update_picture();
     hud_.close_quit_dialog();
     hud_.close_quick_help();
+    hud_.release_input();
+    hud_.set_menu_latched(false);
     if (menu_panel_) menu_panel_->close();
+    game_menu_open_ = false;
+    game_menu_closing_ = false;
+    wheel_.reset();
+    enter_map_select();
+    update_picture();
     if (background_stepping_) pending_music_ = PendingMusic::Intro;      // (a hidden page starts no music: it does when the page is shown)
     else start_intro_music();                                  // (the pointer is one global in the original: it is neither reset nor moved here)
 }

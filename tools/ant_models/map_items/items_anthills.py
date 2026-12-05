@@ -197,8 +197,8 @@ def _build_anthill_base(
         hi = np.asarray(loam_hi, dtype=np.float64)[None, :]
         return np.clip(((lo * (1.0 - hw) + hi * hw) * gully_shade + mottle) * hole_dark * rim_sun, 0.05, 1.0)
 
-    # Keep hero 4x4 anthill mound smoothly rounded (28 radial segs in item_game, 56 in showcase).
-    mound_segs = 56 if is_showcase() else 28
+    # Keep hero 4x4 anthill mound smoothly rounded (44 radial segs in item_game, 56 in showcase).
+    mound_segs = 56 if is_showcase() else 44
     with lod_profile("showcase"):
         mound = (
             lathe(mound_prof, radial_segs=mound_segs, cap_bottom=False, cap_top=True, axis="y", name="hill_mound", material=soil_mat)
@@ -394,8 +394,8 @@ def _crimped_bottle_cap(prefix: str, top_mat: str, *, radius: float = HILL_CAP_R
         p[:, 2] *= flute
         return p
 
-    cap_segs = 48 if is_showcase() else 22
-    top_segs = 28 if is_showcase() else 20
+    cap_segs = 48 if is_showcase() else 36
+    top_segs = 28 if is_showcase() else 24
     with lod_profile("showcase"):
         metal = cylinder(radius, radius * 1.06, 0.032, radial_segs=cap_segs, bevel=0.003, axis="y", name=f"{prefix}_metal", material="item_tin_aluminum").deform(_crimp)
         top_r = radius * 0.88

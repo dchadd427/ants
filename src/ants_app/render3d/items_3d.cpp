@@ -20,6 +20,14 @@ constexpr const char* kDropperItemNames[5] = {
     "fd_bomb", "fd_comb", "fd_thief", "fd_swim", "fd_fire"
 };
 
+// 8-way compass tile step matching ants_sim/movement_tables.hpp (0=N..7=NW)
+constexpr int32_t kFacingDx[8] = {0, 1, 1, 1, 0, -1, -1, -1};
+constexpr int32_t kFacingDz[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
+
+float clamp01(float v) noexcept { return std::clamp(v, 0.0f, 1.0f); }
+float smooth01(float v) noexcept { const float c = clamp01(v); return c * c * (3.0f - 2.0f * c); }
+float lerpf(float a, float b, float u) noexcept { return a + (b - a) * u; }
+
 bool starts_with(std::string_view s, std::string_view prefix) noexcept {
     return s.size() >= prefix.size() && s.substr(0, prefix.size()) == prefix;
 }
@@ -72,6 +80,12 @@ void ItemsRenderer3D::shutdown() noexcept {
     draw_groups_.clear();
     fire_emitters_.clear();
     spark_emitters_.clear();
+    fire_spawn_time_.clear();
+    bomb_spawn_time_.clear();
+    last_map_w_ = 0u;
+    last_map_h_ = 0u;
+    last_time_sec_ = -1.0f;
+    has_initial_frame_ = false;
     lunchbox_item_idx_ = -1;
     dflower1_item_idx_ = -1;
     loaded_count_ = 0u;
@@ -143,6 +157,17 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
 
     if (scene.map_width == 0u || scene.map_height == 0u) return;
 
+    // Reset spawn-transition trackers on new map load or clock rewind
+    if (scene.map_width != last_map_w_ || scene.map_height != last_map_h_ ||
+        (last_time_sec_ >= 0.0f && time_sec + 0.05f < last_time_sec_)) {
+        fire_spawn_time_.clear();
+        bomb_spawn_time_.clear();
+        has_initial_frame_ = false;
+        last_map_w_ = scene.map_width;
+        last_map_h_ = scene.map_height;
+    }
+    last_time_sec_ = time_sec;
+
     auto push_instance = [&](int32_t item_idx, const InstanceData3D& inst) {
         auto& vec = buckets_[item_idx];
         if (vec.empty()) active_item_order_.push_back(item_idx);
@@ -155,7 +180,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                          const char* clip_name, float clip_time,
                          bool fog_exempt,
                          bool loop_clip = true,
-                         float max_clip_sec = -1.0f) {
+                         float max_clip_sec = -1.0f,
+                         float fire_grow = 1.0f) {
         const GlModelAsset* asset = ensure_loaded(item_idx, bundle, tex_lib, shared_instance_vbo);
         if (asset == nullptr) return;
         const size_t uidx = static_cast<size_t>(item_idx);
@@ -190,10 +216,12 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             const float fcx = wx + 0.5f * (fmin[0] + fmax[0]) * sc;
             const float fcz = wz + 0.5f * (fmin[2] + fmax[2]) * sc;
             const float fminy = wy + fmin[1] * sc;
-            const float fhx = std::max(0.10f, 0.5f * (fmax[0] - fmin[0]) * sc);
-            const float fhspan = std::max(0.25f, (fmax[1] - fmin[1]) * sc);
-            const float fhz = std::max(0.10f, 0.5f * (fmax[2] - fmin[2]) * sc);
-            fire_emitters_.push_back(FireEmitter3D{fcx, fminy, fcz, sc, fhx, fhspan, fhz, clip_time});
+            const float fg_xz = lerpf(0.84f, 1.0f, fire_grow);
+            const float fg_h = lerpf(0.76f, 1.0f, fire_grow);
+            const float fhx = std::max(0.10f, 0.5f * (fmax[0] - fmin[0]) * sc * fg_xz);
+            const float fhspan = std::max(0.25f, (fmax[1] - fmin[1]) * sc * fg_h);
+            const float fhz = std::max(0.10f, 0.5f * (fmax[2] - fmin[2]) * sc * fg_xz);
+            fire_emitters_.push_back(FireEmitter3D{fcx, fminy, fcz, sc * fg_xz, fhx, fhspan, fhz, clip_time});
         }
 
         if (asset->has_spark_emitter()) {
@@ -247,7 +275,22 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
 
     // 1. Layer-2 structures & runtime items strictly from SceneList (single source of truth for fog + quirks)
     std::unordered_set<uint64_t> emitted_anchors;
+    std::unordered_set<uint64_t> active_fires;
+    std::unordered_set<uint64_t> active_bombs;
     for (const SceneStructure& s : scene.structures) {
+        if (s.kind == SceneStructureKind::FireWall) {
+            const uint64_t fkey = pack_cell_key(s.anchor_col, s.anchor_row);
+            active_fires.insert(fkey);
+            if (fire_spawn_time_.find(fkey) == fire_spawn_time_.end()) {
+                fire_spawn_time_[fkey] = has_initial_frame_ ? time_sec : (time_sec - 10.0f);
+            }
+        } else if (s.kind == SceneStructureKind::Bomb) {
+            const uint64_t bkey = pack_cell_key(s.anchor_col, s.anchor_row);
+            active_bombs.insert(bkey);
+            if (bomb_spawn_time_.find(bkey) == bomb_spawn_time_.end()) {
+                bomb_spawn_time_[bkey] = has_initial_frame_ ? time_sec : (time_sec - 10.0f);
+            }
+        }
         const float ac = static_cast<float>(s.anchor_col);
         const float ar = static_cast<float>(s.anchor_row);
         if (ac < min_tx - 7.0f || ac > max_tx + 7.0f || ar < min_tz - 7.0f || ar > max_tz + 7.0f) continue;
@@ -289,8 +332,12 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             case SceneStructureKind::FireWall: {
                 const int32_t item_idx = bundle.find_item_index_by_chd_id(kFirewallChdId);
                 if (item_idx >= 0) {
+                    const uint64_t fkey = pack_cell_key(s.anchor_col, s.anchor_row);
+                    const float age = std::max(0.0f, time_sec - fire_spawn_time_[fkey]);
+                    const float grow = smooth01(age / 0.30f);
+                    const float bed_scale = lerpf(0.74f, 1.0f, grow);
                     const float phase = std::fmod(static_cast<float>(s.anchor_col * 5 + s.anchor_row * 11) * 0.31f, 2.0f);
-                    emit_item(item_idx, ac, ar, 0.0f, 0.0f, 1.0f, "idle", time_sec + phase, true);
+                    emit_item(item_idx, ac, ar, 0.0f, 0.0f, bed_scale, "idle", time_sec + phase, true, true, -1.0f, grow);
                 }
                 break;
             }
@@ -298,8 +345,13 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                 const size_t bteam = static_cast<size_t>(s.team_or_kind & 3u);
                 const int32_t item_idx = bundle.find_item_index_by_chd_id(kBombChdId[bteam]);
                 if (item_idx >= 0) {
+                    const uint64_t bkey = pack_cell_key(s.anchor_col, s.anchor_row);
+                    const float age = std::max(0.0f, time_sec - bomb_spawn_time_[bkey]);
+                    const float settle = (age < 0.26f)
+                        ? (1.0f + 0.09f * std::exp(-age * 14.0f) * std::sin(age * 28.0f))
+                        : 1.0f;
                     const float phase = std::fmod(static_cast<float>(s.anchor_col * 3 + s.anchor_row * 7) * 0.43f, 1.5f);
-                    emit_item(item_idx, ac, ar, 0.0f, 0.0f, 1.0f, "idle", time_sec + phase, true);
+                    emit_item(item_idx, ac, ar, 0.0f, 0.0f, settle, "idle", time_sec + phase, true);
                 }
                 break;
             }
@@ -325,6 +377,53 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                 break;
             }
         }
+    }
+
+    // Prune cleared fire/bomb cells so re-igniting or re-planting the same tile transitions cleanly
+    for (auto it = fire_spawn_time_.begin(); it != fire_spawn_time_.end(); ) {
+        if (active_fires.find(it->first) == active_fires.end()) it = fire_spawn_time_.erase(it);
+        else ++it;
+    }
+    for (auto it = bomb_spawn_time_.begin(); it != bomb_spawn_time_.end(); ) {
+        if (active_bombs.find(it->first) == active_bombs.end()) it = bomb_spawn_time_.erase(it);
+        else ++it;
+    }
+    has_initial_frame_ = true;
+
+    // 1b. Smooth set-down handoff for Bombers currently in PlantingBomb (hands release at u=0.62 -> ground at u=1.0)
+    for (const SceneAnt& ant : scene.ants) {
+        if (ant.frozen || ant.state != ants::sim::UnitState::PlantingBomb) continue;
+        const float u = clamp01(static_cast<float>(ant.clip_elapsed_ms) / 1360.0f);
+        if (u < 0.62f) continue;
+        const uint8_t dir = ant.facing & 7u;
+        const int32_t tc = ant.tile_x + kFacingDx[dir];
+        const int32_t tr = ant.tile_y + kFacingDz[dir];
+        if (tc < 0 || tr < 0 ||
+            static_cast<uint32_t>(tc) >= scene.map_width ||
+            static_cast<uint32_t>(tr) >= scene.map_height) {
+            continue;
+        }
+        if (active_bombs.find(pack_cell_key(tc, tr)) != active_bombs.end()) continue;
+        if (world.fog_of_war_enabled && !world.is_tile_revealed(tc, tr)) continue;
+        const float ftc = static_cast<float>(tc);
+        const float ftr = static_cast<float>(tr);
+        if (ftc < min_tx - 5.0f || ftc > max_tx + 5.0f || ftr < min_tz - 5.0f || ftr > max_tz + 5.0f) continue;
+
+        const size_t bteam = static_cast<size_t>(ant.player_id & 3u);
+        const int32_t item_idx = bundle.find_item_index_by_chd_id(kBombChdId[bteam]);
+        if (item_idx < 0) continue;
+
+        const float du = clamp01((u - 0.62f) / 0.38f);
+        const float ease = smooth01(du);
+        const float rem = 1.0f - ease;
+        const float start_x = static_cast<float>(ant.tile_x) + static_cast<float>(kFacingDx[dir]) * 0.54f;
+        const float start_z = static_cast<float>(ant.tile_y) + static_cast<float>(kFacingDz[dir]) * 0.54f;
+        const float anchor_x = lerpf(start_x, ftc, ease);
+        const float anchor_z = lerpf(start_z, ftr, ease);
+        const float y_lift = 0.34f * rem * rem + 0.06f * std::sin(du * 3.14159265f);
+        const float sc_mul = lerpf(0.76f, 1.00f, ease);
+        const float phase = std::fmod(static_cast<float>(tc * 3 + tr * 7) * 0.43f, 1.5f);
+        emit_item(item_idx, anchor_x, anchor_z, 0.0f, y_lift, sc_mul, "idle", time_sec + phase, true);
     }
 
     // 2. Object-list plants (Block-1 clovers, flowers, droppers) from SceneList

@@ -161,7 +161,7 @@ def _palmate_contour(phi: float, *, spread: float = 1.0) -> float:
 
 def _build_palmate_leaf_mesh(name: str, *, spread: float = 1.0, edge_curl: float = 0.036) -> MeshPart:
     """Build a single continuous closed 3D deeply-serrated 3-lobed maple/grapevine leaf sheet (`leaf1`, `leaf2`)."""
-    n_ang, n_rad = (48, 5) if get_lod() == "item_game" else (156, 12)
+    n_ang, n_rad = (112, 9) if get_lod() == "item_game" else (156, 12)
     phis = np.linspace(-math.pi, math.pi, n_ang, endpoint=False)
     r_max_arr = np.array([_palmate_contour(float(p), spread=spread) for p in phis], dtype=np.float64)
     side_ang = 1.04 * (0.94 + 0.06 * spread)

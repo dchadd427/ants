@@ -5,9 +5,9 @@ no-op so `/test_3d/` showcase models and existing tests stay 100% bit-identical.
 
 Supported profiles:
   - "showcase"  : full turntable sculpture density (default, unchanged)
-  - "lod0"      : game close-up ant LOD (target 2,200 - 3,000 tris/ant)
+  - "lod0"      : game close-up ant LOD (smooth near-showcase fidelity)
   - "lod1"      : game distant ant LOD (target 650 - 950 tris/ant)
-  - "item_game" : game runtime map item LOD (crisp silhouettes, compact pack)
+  - "item_game" : game runtime map item LOD (smooth near-showcase fidelity)
 """
 from __future__ import annotations
 
@@ -60,9 +60,9 @@ def scale_uv(u_segs: int, v_segs: int) -> Tuple[int, int]:
     if mode == "showcase":
         return max(6, int(u_segs)), max(4, int(v_segs))
     if mode == "item_game":
-        return _clamp_int(u_segs * 0.30, 6, 10), _clamp_int(v_segs * 0.30, 4, 7)
+        return _clamp_int(u_segs * 0.68, 12, 24), _clamp_int(v_segs * 0.68, 8, 14)
     if mode == "lod0":
-        return _clamp_int(u_segs * 0.28, 6, 10), _clamp_int(v_segs * 0.28, 3, 6)
+        return _clamp_int(u_segs * 0.62, 12, 22), _clamp_int(v_segs * 0.62, 8, 13)
     # lod1
     return _clamp_int(u_segs * 0.18, 5, 7), _clamp_int(v_segs * 0.20, 3, 4)
 
@@ -78,13 +78,13 @@ def scale_tube(
     if mode == "showcase":
         return max(5, int(radial_segs)), int(smooth_subdiv), max(2, int(cap_rings))
     if mode == "item_game":
-        r = _clamp_int(radial_segs * 0.36, 5, 7)
-        s = 0 if (smooth_subdiv > 0 and point_count >= 5) else (2 if smooth_subdiv > 0 else 0)
-        return r, s, 1
+        r = _clamp_int(radial_segs * 0.70, 10, 16)
+        s = min(int(smooth_subdiv), 2) if smooth_subdiv > 0 else 0
+        return r, s, max(2, min(int(cap_rings), 2))
     if mode == "lod0":
-        r = _clamp_int(radial_segs * 0.40, 5, 6)
-        s = 0 if (smooth_subdiv > 0 and point_count >= 3) else (2 if smooth_subdiv > 0 else 0)
-        return r, s, 1
+        r = _clamp_int(radial_segs * 0.65, 8, 14)
+        s = min(int(smooth_subdiv), 2) if smooth_subdiv > 0 else 0
+        return r, s, max(2, min(int(cap_rings), 2))
     # lod1
     r = _clamp_int(radial_segs * 0.30, 4, 5)
     s = 0
@@ -97,9 +97,9 @@ def scale_lathe(radial_segs: int, profile_len: int) -> Tuple[int, int]:
     if mode == "showcase":
         return max(6, int(radial_segs)), profile_len
     if mode == "item_game":
-        return _clamp_int(radial_segs * 0.32, 6, 10), min(profile_len, 10)
+        return _clamp_int(radial_segs * 0.70, 16, 28), min(profile_len, 24)
     if mode == "lod0":
-        return _clamp_int(radial_segs * 0.30, 6, 10), min(profile_len, 8)
+        return _clamp_int(radial_segs * 0.65, 14, 24), min(profile_len, 18)
     # lod1
     return _clamp_int(radial_segs * 0.20, 5, 7), min(profile_len, 6)
 
@@ -110,9 +110,9 @@ def scale_torus(u_segs: int, v_segs: int) -> Tuple[int, int]:
     if mode == "showcase":
         return max(6, int(u_segs)), max(6, int(v_segs))
     if mode == "item_game":
-        return _clamp_int(u_segs * 0.34, 6, 10), 4
+        return _clamp_int(u_segs * 0.70, 14, 24), max(6, min(int(v_segs), 8))
     if mode == "lod0":
-        return _clamp_int(u_segs * 0.32, 6, 10), 4
+        return _clamp_int(u_segs * 0.65, 12, 22), max(6, min(int(v_segs), 8))
     # lod1
     return _clamp_int(u_segs * 0.22, 6, 7), 4
 
@@ -123,9 +123,9 @@ def scale_box(bevel: float, segs: int) -> Tuple[float, int]:
     if mode == "showcase":
         return float(bevel), max(1, int(segs))
     if mode == "item_game":
-        return (0.0 if float(bevel) <= 0.018 else float(bevel)), 1
+        return (0.0 if float(bevel) <= 0.003 else float(bevel)), max(1, min(int(segs), 2))
     if mode == "lod0":
-        return 0.0, 1
+        return (0.0 if float(bevel) <= 0.003 else float(bevel)), max(1, min(int(segs), 2))
     # lod1
     return 0.0, 1
 
@@ -136,9 +136,9 @@ def scale_shell(u_segs: int, v_segs: int) -> Tuple[int, int]:
     if mode == "showcase":
         return max(8, int(u_segs)), max(4, int(v_segs))
     if mode == "item_game":
-        return _clamp_int(u_segs * 0.34, 8, 12), _clamp_int(v_segs * 0.34, 3, 6)
+        return _clamp_int(u_segs * 0.68, 14, 24), _clamp_int(v_segs * 0.68, 6, 12)
     if mode == "lod0":
-        return _clamp_int(u_segs * 0.22, 6, 12), _clamp_int(v_segs * 0.22, 2, 4)
+        return _clamp_int(u_segs * 0.62, 12, 22), _clamp_int(v_segs * 0.62, 5, 10)
     # lod1
     return _clamp_int(u_segs * 0.18, 6, 8), _clamp_int(v_segs * 0.20, 2, 3)
 

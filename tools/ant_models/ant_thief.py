@@ -357,7 +357,7 @@ def _spherical_eye_cap(
     """Closed curved elliptical cap hugging a sphere of `radius` around +Z (zero flat rim poke-out)."""
     lod = get_lod()
     if lod == "lod0":
-        u_segs, v_segs = min(u_segs, 8), min(v_segs, 2)
+        u_segs, v_segs = min(u_segs, 16), min(v_segs, 4)
     elif lod == "lod1":
         u_segs, v_segs = min(u_segs, 6), 1
     phis = np.linspace(0.0, 1.0, v_segs + 1)[1:]
@@ -434,10 +434,10 @@ def _build_unified_domino_mask(
 
     lod = get_lod()
     u_outer = 1.18
-    n_side = 12 if lod == "showcase" else (3 if lod == "lod0" else 2)
+    n_side = 12 if lod == "showcase" else (8 if lod == "lod0" else 2)
     m_ring = 4 * n_side
-    n_rad = 6 if lod == "showcase" else (2 if lod == "lod0" else 1)
-    n_back = 36 if lod == "showcase" else (8 if lod == "lod0" else 4)
+    n_rad = 6 if lod == "showcase" else (4 if lod == "lod0" else 1)
+    n_back = 36 if lod == "showcase" else (24 if lod == "lod0" else 4)
 
     # Build ordered CCW perimeter around Left Eye Patch [0, u_outer] x [v_bot(u), v_top(u)].
     perim_u = np.zeros(m_ring, dtype=np.float64)
@@ -714,7 +714,7 @@ def _pleated_cloth_tail(
     twists = np.radians(np.linspace(twist_deg[0], twist_deg[1], n))
     tangents = np.array([_normalize(pts[min(i + 1, n - 1)] - pts[max(i - 1, 0)]) for i in range(n)])
 
-    segs = 16 if lod == "showcase" else (6 if lod == "lod0" else 4)
+    segs = 16 if lod == "showcase" else (12 if lod == "lod0" else 4)
     angs = np.linspace(0.0, 2.0 * math.pi, segs, endpoint=False)
     cu = np.sign(np.cos(angs)) * (np.abs(np.cos(angs)) ** 0.72)
     # Subtle longitudinal cloth pleat crease along the broad ribbon faces.
@@ -965,7 +965,7 @@ def _add_rogue_strap_and_loot_pouch(scene: SceneBuilder, anchors: dict) -> None:
         scene.add("gear_rogue", ellipsoid(0.050, 0.056, 0.054, u_segs=8, v_segs=6, name="loot_pouch_sack", material="prop_brown").translate(-0.068, 0.394 + dy_c, -0.094))
         return
     pivot = np.array([float(tc[0]), 0.384 + dy_c, float(tc[2])], dtype=np.float64)
-    raw_pts = catmull_rom_spline(strap_ctrl, samples_per_seg=(7 if lod == "showcase" else (2 if lod == "lod0" else 1)), closed=True)
+    raw_pts = catmull_rom_spline(strap_ctrl, samples_per_seg=(7 if lod == "showcase" else (5 if lod == "lod0" else 1)), closed=True)
 
     # Ray-cast directly onto `thorax_core` only (never `neck_joint`), keeping the inner face of the
     # strap seated right onto the green chitin carapace (`r_surf + 0.0036` with `half_t = 0.0046`).

@@ -49,6 +49,12 @@ void Application::handle_events() {
             if (!take_touch_event(event)) continue;          // (a pan, a zoom, the end of a press: done there; a mouse event is handled below like any that SDL sends)
         } else if (SDL_PollEvent(&event)) {
             if (event.type == SDL_FINGERDOWN || event.type == SDL_FINGERMOTION || event.type == SDL_FINGERUP) {
+                const SDL_TouchDeviceType dev_type = SDL_GetTouchDeviceType(event.tfinger.touchId);
+                if (dev_type == SDL_TOUCH_DEVICE_INDIRECT_RELATIVE || dev_type == SDL_TOUCH_DEVICE_INDIRECT_ABSOLUTE) {
+                    // MacBook / laptop trackpad indirect finger events must NOT enter the direct touchscreen model
+                    // (which would swallow two-finger scrolls and set pointer_outside_ on finger lift).
+                    continue;
+                }
                 if (!game_menu_open_) feed_touch(event.tfinger);   // (what the model says is queued and comes first, before the next event of SDL's; no finger is the game's while the settings panel is up)
                 continue;
             }
@@ -89,7 +95,15 @@ void Application::handle_events() {
         clamp_pointer_event(event, picture_);                // a pointer over a black bar of a wide window is the pointer on the edge of the picture (pointer_clamp.hpp); the canvas's
                                                              // position becomes the picture's own (the picture's corner subtracted): the 640 x 480 picture centred in a 960 x 540 canvas
         if (event.type == SDL_QUIT) {
+#if defined(__EMSCRIPTEN__)
             quit();
+#else
+            // OS window close (X button / Cmd+Q) always exits the application immediately,
+            // even during an interactive match where Leave Game returns to the lobby.
+            if (menu_enabled_) start_menu_.flush();
+            if (net_) net_->leave();
+            is_running_ = false;
+#endif
             return;
         }
         if (event.type == SDL_MOUSEBUTTONUP) release_ui_sounds();                         // (the setup screen takes its mouse events in the loop below)
@@ -206,8 +220,9 @@ void Application::handle_events() {
         // Gameplay Event Dispatch
         if (state_ == AppState::Playing && !scorecard_.is_open() && opening_fly_in_.active()) {
             const bool is_drag = (event.type == SDL_MOUSEMOTION && event.motion.state != 0);
+            const bool is_pinch = (event.type == SDL_MULTIGESTURE && std::fabs(event.mgesture.dDist) > 1e-4f);
             if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEWHEEL ||
-                event.type == SDL_KEYDOWN || is_drag) {
+                event.type == SDL_KEYDOWN || is_drag || is_pinch) {
                 interrupt_opening_fly_in();
             }
         }
@@ -230,6 +245,39 @@ void Application::handle_events() {
             case SDL_MOUSEWHEEL:
                 handle_mouse_wheel(event.wheel);
                 break;
+            case SDL_MULTIGESTURE: {
+                // Smooth trackpad pinch-to-zoom (indirect trackpad gestures only; direct touchscreens use TouchControl).
+                const SDL_TouchDeviceType dev_type = SDL_GetTouchDeviceType(event.mgesture.touchId);
+                const bool direct_touch = (dev_type == SDL_TOUCH_DEVICE_DIRECT) || (touch_.fingers() > 0);
+                if (!direct_touch && state_ == AppState::Playing && !scorecard_.is_open() &&
+                    std::fabs(event.mgesture.dDist) > 1e-4f) {
+                    if (window_ != nullptr && SDL_GetMouseFocus() == window_) {
+                        int mx = 0;
+                        int my = 0;
+                        SDL_GetMouseState(&mx, &my);
+                        int win_w = 0;
+                        int win_h = 0;
+                        SDL_GetWindowSize(window_, &win_w, &win_h);
+                        if (mx >= 0 && my >= 0 && mx < win_w && my < win_h) {
+                            float lx = static_cast<float>(mx);
+                            float ly = static_cast<float>(my);
+                            if (renderer_) {
+                                renderer_->window_to_logical(lx, ly, lx, ly);
+                            }
+                            const int32_t px = std::clamp(static_cast<int32_t>(std::floor(lx)) - picture_.x, 0, std::max(0, picture_.w - 1));
+                            const int32_t py = std::clamp(static_cast<int32_t>(std::floor(ly)) - picture_.y, 0, std::max(0, picture_.h - 1));
+                            note_pointer(px, py);
+                        }
+                    }
+                    if (view_zoom_allowed(mouse_screen_x_, mouse_screen_y_)) {
+                        constexpr double kPinchToWheelNotches = 16.0;
+                        int steps = wheel_.feed(static_cast<double>(event.mgesture.dDist) * kPinchToWheelNotches, event.mgesture.timestamp);
+                        for (; steps > 0; --steps) step_zoom(+1, mouse_screen_x_, mouse_screen_y_);
+                        for (; steps < 0; ++steps) step_zoom(-1, mouse_screen_x_, mouse_screen_y_);
+                    }
+                }
+                break;
+            }
             default:
                 break;
         }

@@ -157,7 +157,7 @@ def _attach_fire_mag_glass(
 
 def _attach_fire_sunbeam(scene: SceneBuilder) -> str:
     """Attach hidden focused golden-white sunbeam column + ground hotspot + rising smoke (`afsf f7-f17`)."""
-    if get_lod() != "showcase":
+    if get_lod() == "lod1":
         parts = [rounded_box(0.05, 0.45, 0.05, bevel=0.0, name="sunbeam_gold_shaft", material="gear_yellow_plastic").translate(0.0, 0.228, 0.0)]
         scene.add("fire_sunbeam", parts)
         scene.set_node_transform("fire_sunbeam", translation=_HIDE_POS, scale=_HIDE_SCALE)
@@ -194,10 +194,8 @@ def _attach_fire_sunbeam(scene: SceneBuilder) -> str:
 def _attach_fire_spark(scene: SceneBuilder) -> str:
     """Attach hidden roaring layered campfire flame + billowing ignition smoke cloud (`afsf f17-f21`)."""
     lod = get_lod()
-    if lod != "showcase":
+    if lod == "lod1":
         parts = [cone(0.11, 0.36, radial_segs=6, name="fire_tongue_center", material="gear_yellow_plastic").translate(0.0, 0.18, 0.0)]
-        if lod == "lod0":
-            parts.append(rounded_box(0.14, 0.08, 0.14, bevel=0.0, name="fire_smoke_puff_0", material="eye_white").translate(0.0, 0.38, 0.0))
         scene.add("fire_spark", parts)
         scene.set_node_transform("fire_spark", translation=_HIDE_POS, scale=_HIDE_SCALE)
         return "fire_spark"
@@ -243,10 +241,8 @@ def _attach_fire_spark(scene: SceneBuilder) -> str:
 def _attach_fire_extinguisher_and_foam(scene: SceneBuilder) -> Tuple[str, str]:
     """Attach hidden handheld crimson fire extinguisher (`fire_extinguisher`) & billowing foam (`fire_foam`)."""
     lod = get_lod()
-    if lod != "showcase":
+    if lod == "lod1":
         ext_parts = [cylinder(0.052, 0.052, 0.22, radial_segs=14, bevel=0.0, axis="z", name="ext_tank", material="gear_accent")]
-        if lod == "lod0":
-            ext_parts.append(cone(0.042, 0.095, radial_segs=6, name="ext_horn", material="gear_steel").rotate_xyz(rx=-90.0, degrees=True).translate(0.0, 0.0, +0.16))
         scene.add("fire_extinguisher", ext_parts, parent="upper_body")
         scene.set_node_transform("fire_extinguisher", translation=(0.0, 0.05, 0.0), scale=_HIDE_SCALE)
         scene.add("fire_foam", rounded_box(0.16, 0.14, 0.28, bevel=0.0, name="ext_foam_0", material="eye_white").translate(0.0, 0.0, 0.20))
@@ -294,20 +290,21 @@ def _add_start_fire(scene: SceneBuilder, hand_local: Vec3) -> AnimationClip:
     # f17    (1.30-1.36s) bright flash ignition at ground spot (`afsf f17`)
     # f18..f21(1.38-1.76s) roaring campfire flame + smoke cloud, recoil & re-holster glass onto belt!
     # (t, dy, dz, ub_rx, ub_ry, head_rx, head_ry, gaster_rx, r_arm_rx, r_arm_ry, r_arm_rz, r_fore_rx, l_arm_rx, l_arm_rz, squint, belt_s, mag_s, beam_s, spark_s, spark_ry)
+    is_game_lod = get_lod() != "showcase"
     rows = [
         (0.00, +0.000, +0.000, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, 0.00, 1.00, 1e-4, 1e-4, 1e-4, 0.00),
-        (0.14, -0.010, +0.004, +0.16, -0.34, +0.10, -0.22, +0.06, +0.52, -0.44, +0.28, -0.42, -0.06, +0.18, 0.08, 1.00, 1e-4, 1e-4, 1e-4, 0.00),  # f1: reach right hand to hip belt
-        (0.22, -0.012, +0.008, +0.18, -0.30, +0.08, -0.18, +0.06, +0.34, -0.32, +0.18, -0.36, -0.08, +0.22, 0.10, 1e-4, 0.92, 1e-4, 1e-4, 0.00),  # f2: unclip glass from belt!
-        (0.34, -0.008, +0.018, +0.12, -0.06, +0.04, -0.04, +0.04, -0.82, -0.18, -0.38, -0.16, -0.14, +0.28, 0.16, 1e-4, 1.04, 1e-4, 1e-4, 0.00),  # f3: flourish swing high & forward!
-        (0.48, -0.016, +0.030, +0.28, +0.10, +0.16, +0.06, +0.10, -0.58, +0.34, +0.12, -0.06, -0.20, +0.34, 0.36, 1e-4, 1.06, 1e-4, 1e-4, 0.00),  # f4-f5: level lens over target
-        (0.68, -0.018, +0.034, +0.30, +0.12, +0.18, +0.06, +0.12, -0.60, +0.36, +0.12, -0.06, -0.22, +0.36, 0.48, 1e-4, 1.06, 0.65, 1e-4, 0.00),  # f7: sunbeam strikes ground!
-        (0.92, -0.020, +0.036, +0.32, +0.10, +0.20, +0.04, +0.12, -0.58, +0.34, +0.14, -0.05, -0.22, +0.38, 0.56, 1e-4, 1.06, 1.04, 1e-4, 0.40),  # f11: focused golden beam + smoke
-        (1.16, -0.022, +0.038, +0.34, +0.12, +0.22, +0.06, +0.14, -0.60, +0.36, +0.12, -0.06, -0.24, +0.40, 0.62, 1e-4, 1.06, 1.12, 1e-4, 1.20),  # f15: glowing hot ember!
-        (1.30, -0.018, +0.034, +0.28, +0.08, +0.16, +0.04, +0.10, -0.56, +0.34, +0.12, -0.08, -0.28, +0.46, 0.40, 1e-4, 1.04, 1.32, 0.48, 2.20),  # f17: IGNITION FLASH!
-        (1.40, +0.014, -0.016, -0.22, -0.18, -0.14, -0.10, -0.12, -1.18, -0.34, -0.56, -0.36, -0.36, +0.58, 0.00, 1e-4, 0.96, 1e-4, 1.16, 3.30),  # f18: WHOOSH! whip glass HIGH & BACK away from flame!
-        (1.50, +0.008, -0.010, -0.06, -0.36, -0.04, -0.22, -0.02, -0.42, -0.62, -0.32, -0.42, -0.20, +0.34, 0.00, 1e-4, 0.88, 1e-4, 1.12, 4.30),  # f19: swing glass cleanly around outside to hip
-        (1.58, +0.004, -0.004, +0.06, -0.26, +0.02, -0.14, +0.02, +0.34, -0.36, +0.18, -0.32, -0.10, +0.18, 0.00, 1.00, 1e-4, 1e-4, 1.08, 5.15),  # f20: glass clipped back on belt!
-        (1.70, +0.002, -0.002, -0.02, -0.04, -0.02, -0.02, +0.00, +0.06, -0.06, +0.04, -0.06, -0.04, +0.06, 0.00, 1.00, 1e-4, 1e-4, 0.82, 5.95),  # f21: admire burning fire
+        (0.14, -0.010, +0.006, +0.18, -0.34, +0.10, -0.22, +0.06, +0.52, -0.44, +0.28, -0.42, -0.06, +0.18, 0.08, 1.00, 1e-4, 1e-4, 1e-4, 0.00),  # f1: reach right hand to hip belt
+        (0.22, -0.014, +0.012, +0.20, -0.28, +0.08, -0.16, +0.06, +0.34, -0.32, +0.18, -0.36, -0.08, +0.22, 0.10, 1e-4, 0.94, 1e-4, 1e-4, 0.00),  # f2: unclip glass from belt!
+        (0.34, -0.010, +0.026, +0.16, -0.04, +0.06, -0.02, +0.05, -0.86, -0.14, -0.34, -0.14, -0.16, +0.30, 0.18, 1e-4, 1.06, 1e-4, 1e-4, 0.00),  # f3: flourish swing high & forward!
+        (0.48, -0.018, +0.044, +0.34, +0.10, +0.18, +0.06, +0.12, -0.68, +0.34, +0.12, -0.04, -0.22, +0.36, 0.38, 1e-4, 1.08, 0.55, 1e-4, 0.00),  # f4-f5: lean eagerly forward focusing lens!
+        (0.68, -0.022, +0.050, +0.36, +0.12, +0.20, +0.06, +0.14, -0.72, +0.36, +0.12, -0.04, -0.24, +0.38, 0.50, 1e-4, 1.08, 0.95, 1e-4, 0.00),  # f7: sunbeam strikes target tile!
+        (0.92, -0.024, +0.054, +0.38, +0.10, +0.22, +0.04, +0.15, -0.70, +0.34, +0.14, -0.03, -0.24, +0.40, 0.58, 1e-4, 1.08, 1.12, 1e-4, 0.40),  # f11: focused golden beam + smoke
+        (1.16, -0.026, +0.056, +0.40, +0.12, +0.24, +0.06, +0.16, -0.72, +0.36, +0.12, -0.04, -0.26, +0.42, 0.64, 1e-4, 1.08, 1.24, 1e-4, 1.20),  # f15: glowing hot ember!
+        (1.30, -0.020, +0.048, +0.32, +0.08, +0.18, +0.04, +0.12, -0.64, +0.34, +0.12, -0.06, -0.30, +0.48, 0.40, 1e-4, 1.06, 1.34, 0.38 if is_game_lod else 0.48, 2.20),  # f17: IGNITION FLASH!
+        (1.40, +0.016, -0.016, -0.24, -0.18, -0.16, -0.10, -0.12, -1.20, -0.34, -0.56, -0.36, -0.38, +0.60, 0.00, 1e-4, 0.96, 1e-4, 0.52 if is_game_lod else 1.16, 3.30),  # f18: WHOOSH! whip glass HIGH & BACK!
+        (1.50, +0.008, -0.010, -0.06, -0.36, -0.04, -0.22, -0.02, -0.42, -0.62, -0.32, -0.42, -0.20, +0.34, 0.00, 1e-4, 0.88, 1e-4, 0.24 if is_game_lod else 1.12, 4.30),  # f19: swing glass cleanly to hip
+        (1.58, +0.004, -0.004, +0.06, -0.26, +0.02, -0.14, +0.02, +0.34, -0.36, +0.18, -0.32, -0.10, +0.18, 0.00, 1.00, 1e-4, 1e-4, 1e-4 if is_game_lod else 1.08, 5.15),  # f20: glass clipped back on belt!
+        (1.70, +0.002, -0.002, -0.02, -0.04, -0.02, -0.02, +0.00, +0.06, -0.06, +0.04, -0.06, -0.04, +0.06, 0.00, 1.00, 1e-4, 1e-4, 1e-4 if is_game_lod else 0.82, 5.95),  # f21: admire burning fire
         (1.76, +0.000, +0.000, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, 0.00, 1.00, 1e-4, 1e-4, 1e-4, 6.2832),
     ]
     times = [round(r[0], 4) for r in rows]

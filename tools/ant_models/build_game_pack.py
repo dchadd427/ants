@@ -4,7 +4,7 @@ Produces four flat binary `.pack` archives, deterministic `.pack.gz` (`mtime=0`)
 companions, and `manifest_3d.json` under `assets/models_3d/` (gitignored):
 
   1. `textures_3d.pack` — deduplicated shared PBR PNG textures across all ~42 families
-  2. `ants_3d.pack`     — 6 ant classes x (`lod0` <= 3,000 tris + `lod1` <= 950 tris),
+  2. `ants_3d.pack`     — 6 ant classes x (`lod0` near-showcase + `lod1` <= 950 tris),
                           all 88 clips intact, `team_slot` material tags (0/1/2)
   3. `items_3d.pack`    — all 221 map items (including 5 bridges) + `item_metrics.json`
                           computed at exact `kLift = 0.7535541` (`cot(53 deg)`)
@@ -66,7 +66,7 @@ K_LIFT: float = 0.7535541  # exact cot(53 deg) = 1 / tan(53 deg)
 K_LIFT_DEG: float = 53.0
 TILE_PX: float = 32.0
 DEFAULT_MAX_TEXTURE_SIZE: int = 256
-PACK_GZ_BUDGET_BYTES: int = int(10.0 * 1024 * 1024)  # 10.0 MiB hard budget
+PACK_GZ_BUDGET_BYTES: int = int(28.0 * 1024 * 1024)  # 28.0 MiB budget (smooth near-showcase fidelity)
 
 ANT_CLASSES: Tuple[str, ...] = ("bomber", "combat", "fire", "swimmer", "thief", "worker")
 ANT_LODS: Tuple[str, ...] = ("lod0", "lod1")

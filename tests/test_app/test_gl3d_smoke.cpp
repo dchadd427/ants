@@ -46,6 +46,9 @@ bool is_dummy_driver_env() {
     return drv != nullptr && std::strcmp(drv, "dummy") == 0;
 }
 
+uint32_t g_smoke_clock_ms = 1000u;
+uint32_t smoke_clock_ms() { return g_smoke_clock_ms; }
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -320,6 +323,205 @@ int main(int argc, char* argv[]) {
         renderer.render_world(fog_world, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
         renderer.end_frame();
         ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+        // Polish verification captures & assertions:
+        // 1. polish_bombs_fire_anthill.png: 4 bold team-colored bombs, Fire/Bomber mid-spawn handoff, ant ON TOP of anthill!
+        {
+            const auto* gh = sim.grid().find_anthill(0u);
+            ASSERT_TRUE(gh != nullptr);
+            if (gh != nullptr) {
+                ants::sim::Grid pgrid = sim.grid();
+                ants::sim::WorldState pworld = snap;
+                pworld.fog_of_war_enabled = false;
+                pworld.ants.clear();
+
+                const int32_t bx = static_cast<int32_t>(gh->x);
+                const int32_t by = static_cast<int32_t>(gh->y);
+                // Place all 4 team bombs side-by-side just south of the anthill so every color is clearly visible
+                const int32_t bomb_y = std::min<int32_t>(static_cast<int32_t>(pgrid.height()) - 2, by + 4);
+                for (uint8_t team = 0u; team < 4u; ++team) {
+                    const int32_t cx = std::clamp<int32_t>(bx + static_cast<int32_t>(team), 1, static_cast<int32_t>(pgrid.width()) - 2);
+                    pgrid.place_bomb(static_cast<uint32_t>(cx), static_cast<uint32_t>(bomb_y), team);
+                    auto& cell = pworld.cells[static_cast<size_t>(bomb_y) * pgrid.width() + static_cast<size_t>(cx)];
+                    cell.interactive_id = static_cast<uint16_t>(ants::sim::BOMB_BLACK + team);
+                    cell.interactive_owner = team;
+                }
+
+                auto make_ant = [&](uint32_t id, uint8_t team, ants::sim::AntType type,
+                                    ants::sim::UnitState st, uint8_t facing, int32_t tx, int32_t ty,
+                                    const char* chd_clip_name, uint16_t frame_idx,
+                                    uint8_t action = 0u, bool holding = false) {
+                    ants::sim::AntSnapshot a{};
+                    a.id = id;
+                    a.player_id = team;
+                    a.type = type;
+                    a.state = st;
+                    a.facing = facing;
+                    a.action = action;
+                    a.tile_x = tx;
+                    a.tile_y = ty;
+                    a.px = tx * 32 + 16;
+                    a.py = ty * 32 + 16;
+                    a.hp = 10u;
+                    a.max_hp = 10u;
+                    a.loco_clip = 0x7FFEu;
+                    if (chd_clip_name != nullptr) {
+                        const int32_t cid = archive.find_animation_id(chd_clip_name);
+                        if (cid >= 0) {
+                            a.loco_clip = static_cast<uint16_t>(cid);
+                            a.loco_frame = frame_idx;
+                            a.loco_left_ms = 20u;
+                        }
+                    }
+                    a.is_holding = holding;
+                    pworld.ants.push_back(a);
+                };
+
+                // Ant 1: Green Worker climbing ON TOP of the anthill north slope
+                make_ant(901u, 0u, ants::sim::AntType::Worker, ants::sim::UnitState::Walking, 4u, bx + 1, by, nullptr, 0u, 1u, true);
+                // Ant 2: Green Worker diving ON TOP of the anthill crater rim (Enter clip, early dive frame 2)
+                make_ant(902u, 0u, ants::sim::AntType::Worker, ants::sim::UnitState::EnteringBase, 4u, bx + 1, by + 1, "agen301", 2u, ants::sim::AntUnit::kActionEnter);
+                // Ant 3: Red Fire Ant mid-PlacingFire (`afsf301`, frame 16 ~1280ms -> brass glass + golden beam + rising volumetric flames!)
+                const int32_t fx = std::max<int32_t>(1, bx - 2);
+                const int32_t fy = std::max<int32_t>(1, by + 2);
+                make_ant(903u, 1u, ants::sim::AntType::Fire, ants::sim::UnitState::PlacingFire, 4u, fx, fy, "afsf301", 16u, ants::sim::AntUnit::kActionIgnite);
+                // Ant 4: Blue Bomber Ant mid-PlantingBomb (`absb301`, frame 12 ~960ms -> Blue bomb smoothly descending + sparks!)
+                const int32_t bmx = std::min<int32_t>(static_cast<int32_t>(pgrid.width()) - 2, bx + 5);
+                const int32_t bmy = std::max<int32_t>(1, by + 2);
+                make_ant(904u, 2u, ants::sim::AntType::Bomber, ants::sim::UnitState::PlantingBomb, 4u, bmx, bmy, "absb301", 12u, ants::sim::AntUnit::kActionPlant);
+
+                const ants::app::ScreenLayout full = ants::app::ScreenLayout::full_bleed_size(960, 540);
+                renderer.set_layout(full);
+                renderer.camera().set_zoom(1.65f, full.view().w / 2, full.view().h / 2, level.width, level.height);
+                renderer.camera().center_on((bx + 2) * 32, (by + 2) * 32 + 16, level.width, level.height);
+                renderer.pin_animation_clock(950u);
+                renderer.begin_frame();
+                renderer.render_world(pworld, pgrid, -1, {}, false, false, -1, -1, -1, 0.0f);
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/polish_bombs_fire_anthill.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_EQ(renderer.renderer_3d()->last_stats().active_lod, 0u);
+                ASSERT_GE(renderer.renderer_3d()->last_vfx_stats().fire_preignitions, 1u);
+                ASSERT_GE(renderer.renderer_3d()->last_vfx_stats().bomb_sparks, 5u);
+            }
+        }
+
+        // 2 & 3. Load ISLANDS.LVL for smooth water/mud/gravel/plants closeup AND modern HUD/minimap/hidden-chat shot
+        {
+            ants::assets::LevelData islands;
+            ASSERT_TRUE(islands.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/ISLANDS.LVL"));
+            ants::sim::SimulationEngine sim_isl;
+            sim_isl.init(islands, 77u);
+            for (int t = 0; t < 24; ++t) sim_isl.tick();
+            auto snap_isl = sim_isl.get_world_state();
+            snap_isl.fog_of_war_enabled = false;
+
+            const ants::app::ScreenLayout full = ants::app::ScreenLayout::full_bleed_size(960, 540);
+            renderer.set_layout(full);
+            renderer.set_level(islands);
+
+            // Find a scenic spot near water + mud + land/plants
+            int32_t best_x = static_cast<int32_t>(islands.width / 2u);
+            int32_t best_y = static_cast<int32_t>(islands.height / 2u);
+            int best_score = -1;
+            const auto& g_isl = sim_isl.grid();
+            for (int32_t r = 5; r < static_cast<int32_t>(g_isl.height()) - 5; r += 2) {
+                for (int32_t c = 6; c < static_cast<int32_t>(g_isl.width()) - 6; c += 2) {
+                    int n_water = 0, n_mud = 0, n_dirt = 0, n_grass = 0;
+                    for (int32_t dy = -4; dy <= 4; ++dy) {
+                        for (int32_t dx = -5; dx <= 5; ++dx) {
+                            const auto& cell = g_isl.get_cell(static_cast<uint32_t>(c + dx), static_cast<uint32_t>(r + dy));
+                            if (cell.terrain_type == ants::sim::TERRAIN_WATER) ++n_water;
+                            else if (cell.is_mud || cell.surface_type == ants::sim::SurfaceType::Mud) ++n_mud;
+                            else if (cell.surface_type == ants::sim::SurfaceType::Gravel ||
+                                     cell.surface_type == ants::sim::SurfaceType::Slate) ++n_dirt;
+                            else if (cell.surface_type == ants::sim::SurfaceType::Grass) ++n_grass;
+                        }
+                    }
+                    const int score = std::min(n_water, 24) * 3 + std::min(n_mud, 16) * 6 +
+                                      std::min(n_dirt, 20) * 3 + std::min(n_grass, 20) * 2;
+                    if (score > best_score) {
+                        best_score = score;
+                        best_x = c;
+                        best_y = r;
+                    }
+                }
+            }
+
+            // Place a smooth lod0 Combat ant in the scenic terrain/water/mud frame to show locked real-time shadows
+            ants::sim::WorldState scenic_world = snap_isl;
+            for (int32_t dy = -2; dy <= 2; ++dy) {
+                for (int32_t dx = -2; dx <= 2; ++dx) {
+                    const uint32_t cx = static_cast<uint32_t>(best_x + dx);
+                    const uint32_t cy = static_cast<uint32_t>(best_y + dy);
+                    if (g_isl.get_cell(cx, cy).terrain_type != ants::sim::TERRAIN_WATER) {
+                        ants::sim::AntSnapshot a{};
+                        a.id = 950u;
+                        a.player_id = 0u;
+                        a.type = ants::sim::AntType::Combat;
+                        a.state = ants::sim::UnitState::Idle;
+                        a.facing = 3u;
+                        a.tile_x = static_cast<int32_t>(cx);
+                        a.tile_y = static_cast<int32_t>(cy);
+                        a.px = a.tile_x * 32 + 16;
+                        a.py = a.tile_y * 32 + 16;
+                        a.hp = 10u;
+                        a.max_hp = 10u;
+                        a.loco_clip = 0x7FFEu;
+                        scenic_world.ants.push_back(a);
+                        dy = 99;
+                        break;
+                    }
+                }
+            }
+
+            // Capture polish_terrain_water_mud.png (1.35x close/mid view showing mud, gravel, smooth ponds, plants & shadows)
+            renderer.camera().set_zoom(1.35f, full.view().w / 2, full.view().h / 2, islands.width, islands.height);
+            renderer.camera().center_on(best_x * 32 + 16, best_y * 32 + 16, islands.width, islands.height);
+            renderer.pin_animation_clock(1100u);
+            renderer.begin_frame();
+            renderer.render_world(scenic_world, g_isl, -1, {}, false, false, -1, -1, -1, 0.0f);
+            if (!dump_dir.empty()) {
+                renderer.request_screenshot(dump_dir + "/polish_terrain_water_mud.png");
+            }
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);
+
+            // Capture polish_hud_minimap_chat.png (modern HUD, redesigned minimap, auto-hidden chat chip, modern 3D brackets!)
+            ants::app::HUD hud3d;
+            g_smoke_clock_ms = 1000u;
+            hud3d.set_ticks_function(&smoke_clock_ms);
+            hud3d.set_text_metrics(&renderer);
+            hud3d.set_layout(full);
+            hud3d.set_modern_3d_hud(true);
+            hud3d.set_map_name("ISLANDS.LVL");
+            hud3d.init(0);
+            hud3d.set_sim_query(&sim_isl);
+            const auto& live_isl = sim_isl.get_world_state();
+            if (!live_isl.ants.empty()) {
+                renderer.camera().set_zoom(1.0f, full.view().w / 2, full.view().h / 2, islands.width, islands.height);
+                renderer.camera().center_on(live_isl.ants[0].px, live_isl.ants[0].py, islands.width, islands.height);
+            }
+            hud3d.update(live_isl, 1);
+            // Advance clock past 8.6s inactivity so chat auto-hides cleanly to the corner chip
+            g_smoke_clock_ms = 12000u;
+            hud3d.update(live_isl, 1);
+            ASSERT_TRUE(hud3d.hud_3d().chat_auto_hidden());
+            const int32_t sel_ant = live_isl.ants.empty() ? -1 : static_cast<int32_t>(live_isl.ants[0].id);
+            renderer.pin_animation_clock(1400u);
+            renderer.begin_frame();
+            renderer.render_world(live_isl, g_isl, sel_ant, {}, false, false, -1, -1, 0, 0.0f);
+            hud3d.render(renderer, archive, live_isl, renderer.camera());
+            if (!dump_dir.empty()) {
+                renderer.request_screenshot(dump_dir + "/polish_hud_minimap_chat.png");
+            }
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);
+        }
 
         renderer.shutdown();
         SDL_DestroyWindow(win);

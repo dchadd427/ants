@@ -61,6 +61,10 @@ class RecordingRenderer final : public ants::app::IRenderer {
 public:
     std::vector<std::string> texts;
     std::vector<std::string> named_sprites;
+    std::vector<uint8_t> last_rgba;
+    std::vector<int32_t> alpha_scales;
+    int32_t last_rgba_w{0};
+    int32_t last_rgba_h{0};
     int sprite_draws{0};
     int rect_fills{0};
     int rgba_images{0};
@@ -77,7 +81,18 @@ public:
         texts.push_back(text);
     }
     void set_hud_team(uint8_t) override {}
-    void draw_rgba_image(int32_t, int32_t, int32_t, int32_t, const uint8_t*) override { ++rgba_images; }
+    void set_alpha_scale(int32_t alpha) override { alpha_scales.push_back(alpha); }
+    void draw_rgba_image(int32_t, int32_t, int32_t w, int32_t h, const uint8_t* rgba) override {
+        ++rgba_images;
+        last_rgba_w = w;
+        last_rgba_h = h;
+        if (rgba != nullptr && w > 0 && h > 0) {
+            const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
+            last_rgba.assign(rgba, rgba + n);
+        } else {
+            last_rgba.clear();
+        }
+    }
 
     bool has_text(const std::string& needle) const {
         for (const auto& t : texts) {
@@ -94,6 +109,10 @@ public:
     void clear() {
         texts.clear();
         named_sprites.clear();
+        last_rgba.clear();
+        alpha_scales.clear();
+        last_rgba_w = 0;
+        last_rgba_h = 0;
         sprite_draws = 0;
         rect_fills = 0;
         rgba_images = 0;
@@ -468,6 +487,213 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(hud.handle_mouse_up(radar.x + 6, radar.y + 6, SDL_BUTTON_LEFT, sim, cam));
     } TEST_END();
 
+        // 5. Auto-hiding 3D chat box after 8s inactivity + 600ms fade + pass-through battlefield clicks + wake triggers
+    TEST_CASE("3D chat auto-hides after 8.6s inactivity, passes through clicks, and wakes on message/typing/Enter/hover") {
+        using namespace ants::app;
+        g_fake_clock_ms = 1000u;
+
+        ants::sim::SimulationEngine sim;
+        sim.init(treasure, 55u);
+        for (int t = 0; t < 5; ++t) sim.tick();
+        const auto& world = sim.get_world_state();
+        const ScreenLayout full = ScreenLayout::full_bleed_size(960, 540);
+        ViewportCamera cam;
+        cam.set_view(full.view());
+
+        HUD hud;
+        hud.set_ticks_function(&fake_clock_ms);
+        hud.set_layout(full);
+        hud.set_modern_3d_hud(true);
+        hud.init(0);
+        hud.set_sim_query(&sim);
+
+        int click_markers = 0;
+        hud.set_on_spawn_click_marker([&](int32_t, int32_t) { ++click_markers; });
+        for (const auto& a : world.ants) {
+            if (a.player_id == 0) { hud.select_ant(a.id); break; }
+        }
+
+        RecordingRenderer rec;
+        hud.render(rec, archive, world, cam);
+        const auto l = hud.hud_3d().layout();
+        ASSERT_FALSE(hud.hud_3d().chat_auto_hidden());
+        ASSERT_TRUE(hud.hud_3d().chat_alpha() > 0.99f && rec.has_text("All") && !rec.has_text("Chat [Enter]"));
+
+        const int32_t pass_x = l.chat_panel.right() - 20, pass_y = l.chat_panel.y + 12;
+        const int32_t chip_x = l.chat_chip.x + l.chat_chip.w / 2, chip_y = l.chat_chip.y + l.chat_chip.h / 2;
+        ASSERT_FALSE(l.chat_chip.contains(pass_x, pass_y));
+        ASSERT_FALSE(hud.over_map(pass_x, pass_y));
+
+        // 7.9s idle -> still fully visible; 8.3s idle -> mid-fade; 8.65s idle -> auto-hidden corner chip
+        g_fake_clock_ms = 8900u;
+        hud.update(world, 1);
+        ASSERT_TRUE(!hud.hud_3d().chat_auto_hidden() && hud.hud_3d().chat_alpha() > 0.99f);
+
+        g_fake_clock_ms = 9300u;
+        rec.clear();
+        hud.render(rec, archive, world, cam);
+        ASSERT_TRUE(!hud.hud_3d().chat_auto_hidden() && hud.hud_3d().chat_alpha() > 0.40f && hud.hud_3d().chat_alpha() < 0.60f);
+        ASSERT_FALSE(rec.alpha_scales.empty());
+
+        g_fake_clock_ms = 9650u;
+        rec.clear();
+        hud.render(rec, archive, world, cam);
+        ASSERT_TRUE(hud.hud_3d().chat_auto_hidden() && hud.hud_3d().chat_alpha() <= 0.001f);
+        ASSERT_TRUE(rec.has_text("Chat [Enter]") && !rec.has_text("All") && !rec.has_text("Team") && !rec.has_text("Enter to chat..."));
+
+        // Hidden chat box area passes clicks straight through to playfield; compact corner chip stays clickable
+        int32_t click_x = pass_x;
+        for (int32_t x = l.chat_chip.right() + 12; x < l.chat_panel.right() - 8; x += 8) {
+            if (hud.evaluate_cursor(x, pass_y, world, sim.grid(), cam) == CursorType::Move) { click_x = x; break; }
+        }
+        ASSERT_TRUE(hud.over_map(click_x, pass_y));
+        ASSERT_FALSE(hud.over_map(chip_x, chip_y));
+        click_at(hud, click_x, pass_y, SDL_BUTTON_LEFT, sim, cam);
+        ASSERT_EQ(click_markers, 1);
+        click_at(hud, chip_x, chip_y, SDL_BUTTON_LEFT, sim, cam);
+        ASSERT_EQ(click_markers, 1);
+        ASSERT_TRUE(!hud.hud_3d().chat_auto_hidden() && hud.hud_3d().chat_alpha() > 0.99f);
+
+        // Move away -> auto-hide -> wake on new chat message
+        hud.handle_mouse_motion(500, 260, sim, cam);
+        g_fake_clock_ms = 19000u;
+        hud.update(world, 1);
+        ASSERT_TRUE(hud.hud_3d().chat_auto_hidden());
+        hud.add_chat_entry("Red", "Watch the bridge!", false, 2);
+        hud.update(world, 1);
+        ASSERT_FALSE(hud.hud_3d().chat_auto_hidden());
+
+        // Auto-hide -> wake on typing & stay awake while typing -> send clears input
+        g_fake_clock_ms = 28500u;
+        hud.update(world, 1);
+        ASSERT_TRUE(hud.hud_3d().chat_auto_hidden());
+        hud.handle_text_input("omw");
+        hud.update(world, 1);
+        ASSERT_FALSE(hud.hud_3d().chat_auto_hidden());
+        g_fake_clock_ms = 44000u;
+        hud.update(world, 1);
+        ASSERT_FALSE(hud.hud_3d().chat_auto_hidden());
+        hud.handle_key_down(SDLK_RETURN, sim, cam);
+        ASSERT_TRUE(hud.get_chat_input().empty());
+
+        // Auto-hide -> wake on Enter (empty input), then auto-hide -> wake on chip hover & stay awake while hovered
+        g_fake_clock_ms = 53500u;
+        hud.update(world, 1);
+        ASSERT_TRUE(hud.hud_3d().chat_auto_hidden());
+        hud.handle_key_down(SDLK_RETURN, sim, cam);
+        ASSERT_FALSE(hud.hud_3d().chat_auto_hidden());
+
+        g_fake_clock_ms = 63000u;
+        hud.update(world, 1);
+        ASSERT_TRUE(hud.hud_3d().chat_auto_hidden());
+        hud.handle_mouse_motion(chip_x, chip_y, sim, cam);
+        ASSERT_FALSE(hud.hud_3d().chat_auto_hidden());
+        g_fake_clock_ms = 78000u;
+        hud.update(world, 1);
+        ASSERT_FALSE(hud.hud_3d().chat_auto_hidden());
+        g_fake_clock_ms = 1000u;
+    } TEST_END();
+
+    // 6. Redesigned modern 3D tactical minimap palette, Black-team legibility, and strict 1998 fog/bomb fairness
+    TEST_CASE("Modern 3D tactical minimap renders sRGB terrain/markers cleanly with strict fog & bomb fairness") {
+        using namespace ants::app;
+        g_fake_clock_ms = 1000u;
+
+        ants::sim::WorldState w;
+        w.width = 32;
+        w.height = 32;
+        w.player_alliances = {255, 255, 255, 255};
+        w.cells.assign(32u * 32u, ants::sim::TileCell{});
+        for (auto& c : w.cells) { c.terrain_type = ants::sim::TERRAIN_WALKABLE; c.surface_type = ants::sim::SurfaceType::Grass; }
+        auto cell_at = [&](int32_t tx, int32_t ty) -> ants::sim::TileCell& {
+            return w.cells[static_cast<size_t>(ty) * 32u + static_cast<size_t>(tx)];
+        };
+        for (int32_t y = 2; y <= 11; ++y)
+            for (int32_t x = 2; x <= 11; ++x) { cell_at(x, y).terrain_type = ants::sim::TERRAIN_WATER; cell_at(x, y).surface_type = ants::sim::SurfaceType::Water; }
+        cell_at(6, 6).interactive_id = ants::sim::TILE_BRIDGE4;
+        for (int32_t y = 4; y <= 8; ++y)
+            for (int32_t x = 14; x <= 18; ++x) { cell_at(x, y).surface_type = ants::sim::SurfaceType::Mud; cell_at(x, y).is_mud = true; }
+        for (int32_t y = 6; y <= 8; ++y)
+            for (int32_t x = 22; x <= 24; ++x) { cell_at(x, y).interactive_id = 253u; cell_at(x, y).is_food = true; }
+        cell_at(24, 16).interactive_id = ants::sim::TILE_FIREWALL;
+        cell_at(16, 16).interactive_id = ants::sim::BOMB_BLACK;
+        w.anthills.push_back(ants::assets::AnthillSpawn{248u, 22u, 2u, 0u, 0u});
+        w.anthills.push_back(ants::assets::AnthillSpawn{245u, 24u, 24u, 3u, 0u});
+        ants::sim::AntSnapshot a_green{}, a_black{}, a_red{};
+        a_green.id = 1; a_green.player_id = 0; a_green.px = 5 * 32 + 16; a_green.py = 18 * 32 + 16; a_green.hp = 100;
+        a_black.id = 2; a_black.player_id = 3; a_black.px = 14 * 32 + 16; a_black.py = 24 * 32 + 16; a_black.hp = 100;
+        a_red.id = 3; a_red.player_id = 1; a_red.px = 26 * 32 + 16; a_red.py = 12 * 32 + 16; a_red.hp = 100;
+        w.ants = {a_green, a_black, a_red};
+
+        const ScreenLayout full = ScreenLayout::full_bleed_size(960, 540);
+        ViewportCamera cam;
+        cam.set_view(full.view());
+        HUD hud;
+        hud.set_ticks_function(&fake_clock_ms);
+        hud.set_layout(full);
+        hud.set_modern_3d_hud(true);
+        hud.init(0);
+
+        RecordingRenderer rec;
+        hud.render(rec, archive, w, cam);
+        ASSERT_EQ(rec.rgba_images, 1);
+        ASSERT_TRUE(rec.has_text("TACTICAL MAP") && rec.last_rgba_w > 50 && rec.last_rgba_h > 50);
+
+        auto px_at_tile = [&](int32_t tx, int32_t ty) -> std::array<uint8_t, 3> {
+            const int32_t px = std::clamp((tx * 32 + 16) * rec.last_rgba_w / (32 * 32), 0, rec.last_rgba_w - 1);
+            const int32_t py = std::clamp((ty * 32 + 16) * rec.last_rgba_h / (32 * 32), 0, rec.last_rgba_h - 1);
+            const size_t i = (static_cast<size_t>(py) * static_cast<size_t>(rec.last_rgba_w) + static_cast<size_t>(px)) * 4u;
+            return {rec.last_rgba[i], rec.last_rgba[i + 1u], rec.last_rgba[i + 2u]};
+        };
+
+        const auto shore_w = px_at_tile(2, 6), deep_w = px_at_tile(8, 8);
+        ASSERT_TRUE(static_cast<int>(deep_w[2]) > static_cast<int>(deep_w[0]) + 45 && shore_w[2] > deep_w[2]);
+        const auto br = px_at_tile(6, 6);
+        ASSERT_GT(static_cast<int>(br[0]), static_cast<int>(br[2]) + 35);
+        const auto mud = px_at_tile(16, 6);
+        ASSERT_TRUE(std::abs(static_cast<int>(mud[0]) - static_cast<int>(mud[2])) <= 16 && mud[0] >= 52u && mud[0] <= 102u);
+        const auto earth = px_at_tile(18, 16), bomb_cell = px_at_tile(16, 16);
+        ASSERT_TRUE(earth[0] > earth[2] && std::abs(static_cast<int>(bomb_cell[0]) - static_cast<int>(earth[0])) <= 20);
+        const auto food = px_at_tile(23, 7), fire = px_at_tile(24, 16);
+        ASSERT_TRUE(food[0] > 180u && food[1] > 130u && food[2] < 130u);
+        ASSERT_TRUE(fire[0] > 210u && fire[1] > 90u && fire[2] < 90u);
+
+        // Black team ant dot has bright silver-slate rim around dark obsidian core
+        const int32_t bx = (14 * 32 + 16) * rec.last_rgba_w / (32 * 32);
+        const int32_t by = (24 * 32 + 16) * rec.last_rgba_h / (32 * 32);
+        const size_t bi_rim = (static_cast<size_t>(by - 1) * static_cast<size_t>(rec.last_rgba_w) + static_cast<size_t>(bx)) * 4u;
+        const size_t bi_core = (static_cast<size_t>(by) * static_cast<size_t>(rec.last_rgba_w) + static_cast<size_t>(bx)) * 4u;
+        ASSERT_TRUE(rec.last_rgba[bi_rim] > 195u && rec.last_rgba[bi_rim + 2u] > 210u && rec.last_rgba[bi_core] < 60u);
+
+        // Strict 1998 Fog of War fairness: hidden food, fire wall, and enemy ant leak ZERO pixels in fog!
+        w.fog_of_war_enabled = true;
+        w.fog_revealed.assign(32u * 32u, 0u);
+        for (int32_t y = 0; y < 32; ++y)
+            for (int32_t x = 0; x < 10; ++x) w.fog_revealed[static_cast<size_t>(y) * 32u + static_cast<size_t>(x)] = 1u;
+        rec.clear();
+        hud.render(rec, archive, w, cam);
+        const std::vector<uint8_t> fog_with_hidden = rec.last_rgba;
+
+        for (int32_t y = 6; y <= 8; ++y)
+            for (int32_t x = 22; x <= 24; ++x) { cell_at(x, y).interactive_id = ants::sim::TILE_EMPTY; cell_at(x, y).is_food = false; }
+        cell_at(24, 16).interactive_id = ants::sim::TILE_EMPTY;
+        w.ants = {a_green, a_black};
+        rec.clear();
+        hud.render(rec, archive, w, cam);
+        ASSERT_EQ(fog_with_hidden.size(), rec.last_rgba.size());
+        size_t fog_diffs = 0u;
+        for (int32_t y = 0; y < rec.last_rgba_h; ++y) {
+            for (int32_t x = (rec.last_rgba_w * 60) / 100; x < rec.last_rgba_w; ++x) {
+                const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(rec.last_rgba_w) + static_cast<size_t>(x)) * 4u;
+                if (fog_with_hidden[i] != rec.last_rgba[i] || fog_with_hidden[i + 1u] != rec.last_rgba[i + 1u] ||
+                    fog_with_hidden[i + 2u] != rec.last_rgba[i + 2u]) ++fog_diffs;
+            }
+        }
+        ASSERT_EQ(fog_diffs, 0u);
+        const auto shrouded = px_at_tile(20, 12);
+        ASSERT_TRUE(shrouded[0] < 60u && shrouded[1] < 65u && shrouded[2] < 75u);
+    } TEST_END();
+
     // 5. Real live OpenGL 3.3 Core full-bleed 3D HUD render & screenshot captures
     if (!require_gl && is_dummy_driver_env()) {
         std::cout << "  [SKIP] live OpenGL 3D HUD render test skipped under SDL_VIDEODRIVER=dummy\n";
@@ -620,6 +846,21 @@ int main(int argc, char* argv[]) {
         }
         renderer.end_frame();
         ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+        // Capture 4: Auto-hidden 3D chat (compact "Chat [Enter]" corner chip) + redesigned modern tactical minimap
+        g_fake_clock_ms = 12000u;
+        hud.update(snap_isl, 1);
+        ASSERT_TRUE(hud.hud_3d().chat_auto_hidden());
+        renderer.pin_animation_clock(1200u);
+        renderer.begin_frame();
+        renderer.render_world(snap_isl, sim_isl.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+        hud.render(renderer, archive, snap_isl, renderer.camera());
+        if (!dump_dir.empty()) {
+            renderer.request_screenshot(dump_dir + "/hud_3d_islands_hidden_chat.png");
+        }
+        renderer.end_frame();
+        ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+        g_fake_clock_ms = 1000u;
 
         renderer.shutdown();
         SDL_DestroyWindow(win);

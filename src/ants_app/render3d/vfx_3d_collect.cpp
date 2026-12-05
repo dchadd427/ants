@@ -523,6 +523,110 @@ void emit_getpow_cocoon(const SceneAnt& ant, float x, float z, VfxFrameData& out
     });
 }
 
+// 8-way compass tile step matching ants_sim/movement_tables.hpp (0=N..7=NW)
+constexpr int32_t kFacingDx[8] = {0, 1, 1, 1, 0, -1, -1, -1};
+constexpr int32_t kFacingDz[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
+
+void emit_fire_preignition(const SceneAnt& ant,
+                           float fx, float fz,
+                           float time_sec,
+                           int32_t target_col, int32_t target_row,
+                           VfxFrameData& out) {
+    // Original afsf clip duration is 1760 ms (S) / 1810 ms (N/E).
+    const float u = clamp01(static_cast<float>(ant.clip_elapsed_ms) / 1760.0f);
+    if (u < 0.22f) return;
+
+    const uint32_t base_seed = static_cast<uint32_t>(target_col * 79 + target_row * 137) ^ (ant.id * 19u);
+
+    // 1. Focused golden sunbeam hotspot on the target tile (tightening & brightening as glass focuses)
+    const float beam_in = smooth01((u - 0.22f) / 0.16f);
+    const float beam_out = 1.0f - smooth01((u - 0.72f) / 0.22f);
+    const float beam_a = beam_in * beam_out;
+    if (beam_a > 0.02f) {
+        const float focus = smooth01((u - 0.22f) / 0.48f);
+        out.additive_discs.push_back(VfxGroundDisc3D{
+            fx, 0.024f, fz, lerpf(0.46f, 0.22f, focus),
+            u, time_sec * 3.2f, 0.18f, hash01(base_seed + 3u),
+            1.00f, lerpf(0.92f, 0.72f, focus), lerpf(0.42f, 0.14f, focus), beam_a * 0.92f,
+            5.0f, 0.0f, 0.0f, 0.0f
+        });
+    }
+
+    // 2. Growing scorch mark with glowing ember veins (connects directly into wallup04 charcoal bed)
+    if (u >= 0.32f) {
+        const float su = smooth01((u - 0.32f) / 0.68f);
+        out.alpha_discs.push_back(VfxGroundDisc3D{
+            fx, 0.016f, fz, lerpf(0.16f, 0.56f, su),
+            su, hash01(base_seed + 7u) * kTwoPi, 0.20f, hash01(base_seed + 11u),
+            0.06f, 0.04f, 0.03f, su * 0.78f,
+            0.0f, su * 1.10f, 0.0f, 0.0f
+        });
+    }
+
+    // 3. Rising smoke wisps & sizzling starter embers before full flame catches
+    if (u >= 0.34f) {
+        const float sm = clamp01((u - 0.34f) / 0.66f);
+        for (int i = 0; i < 4; ++i) {
+            const float cyc = std::fmod(sm * 1.65f + static_cast<float>(i) * 0.25f, 1.0f);
+            const float ang = static_cast<float>(i) * 1.57f + time_sec * 1.8f;
+            const float rad = lerpf(0.04f, 0.20f, cyc);
+            const float py = 0.08f + cyc * (0.48f + sm * 0.42f);
+            const float env = smooth01(cyc / 0.18f) * (1.0f - smooth01((cyc - 0.40f) / 0.60f));
+            out.alpha_billboards.push_back(VfxBillboard3D{
+                fx + std::cos(ang) * rad, py, fz + std::sin(ang) * rad,
+                lerpf(0.16f, 0.34f, cyc), cyc, 1.0f, cyc * 1.5f,
+                hash01(base_seed + 29u + static_cast<uint32_t>(i)),
+                0.38f, 0.35f, 0.33f, env * (0.48f - 0.18f * sm),
+                1.0f, 0.25f * sm, 0.0f, 0.0f
+            });
+        }
+        for (int i = 0; i < 5; ++i) {
+            const float cyc = std::fmod(sm * 2.4f + static_cast<float>(i) * 0.21f, 1.0f);
+            const float ang = static_cast<float>(i) * 1.256f + hash01(base_seed + 53u + static_cast<uint32_t>(i)) * 0.5f;
+            const float rad = 0.05f + cyc * 0.24f;
+            const float py = 0.06f + cyc * (0.42f + 0.30f * sm) - 0.16f * cyc * cyc;
+            const float env = smooth01(cyc / 0.12f) * (1.0f - cyc);
+            out.additive_billboards.push_back(VfxBillboard3D{
+                fx + std::cos(ang) * rad, std::max(0.04f, py), fz + std::sin(ang) * rad,
+                0.085f * (0.6f + 0.4f * sm), cyc, 2.2f, ang,
+                hash01(base_seed + 71u + static_cast<uint32_t>(i)),
+                1.00f, lerpf(0.90f, 0.46f, cyc), lerpf(0.32f, 0.04f, cyc), env * 0.90f,
+                3.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+    }
+
+    // 4. Golden ignition flash star right as the focused sunbeam ignites the tinder
+    if (u >= 0.56f && u <= 0.92f) {
+        const float fu = (u - 0.56f) / 0.36f;
+        const float env = std::sin(fu * kPi);
+        out.additive_billboards.push_back(VfxBillboard3D{
+            fx, 0.20f + fu * 0.18f, fz, lerpf(0.18f, 0.54f, env),
+            fu, 1.0f, fu * 3.4f, hash01(base_seed + 97u),
+            1.00f, 0.86f, 0.34f, env * 0.84f,
+            2.0f, 7.0f, 0.48f, 0.0f
+        });
+    }
+
+    // 5. Smoothly rising volumetric FireEmitter3D (same shader & phase as wallup04 for zero-snap handoff!)
+    if (u >= 0.48f) {
+        const float fu = smooth01((u - 0.48f) / 0.52f);
+        const float phase = std::fmod(static_cast<float>(target_col * 5 + target_row * 11) * 0.31f, 2.0f);
+        const float sc = lerpf(0.22f, 0.72f, fu);
+        const float hx = lerpf(0.08f, 0.20f, fu);
+        const float hs = lerpf(0.16f, 0.66f, fu);
+        const float hz = lerpf(0.07f, 0.16f, fu);
+        out.fire_emitters.push_back(FireEmitter3D{fx, 0.04f, fz, sc, hx, hs, hz, time_sec + phase});
+    }
+
+    // 6. Warm growing ground glow under the ignition spot
+    const float glow_u = smooth01((u - 0.22f) / 0.78f);
+    out.glows.push_back(VfxGlowCandidate{
+        TerrainGlow{fx, fz, lerpf(1.10f, 2.15f, glow_u), lerpf(0.28f, 0.80f, glow_u), 2.05f, 0.78f, 0.18f},
+        52.0f
+    });
+}
+
 }  // namespace
 
 ants::sim::AntType resolve_getpow_render_class(ants::sim::AntType prev_type,
@@ -707,6 +811,16 @@ void collect_vfx_frame(const SceneList& scene,
                    (ant.loco_clip >= 102u && ant.loco_clip <= 105u)) {
             emit_death_burst(ant, wx, wz, out);
             ++out.counts.deaths;
+        } else if (ant.state == ants::sim::UnitState::PlacingFire) {
+            const uint8_t dir = ant.facing & 7u;
+            const int32_t tc = ant.tile_x + kFacingDx[dir];
+            const int32_t tr = ant.tile_y + kFacingDz[dir];
+            const float fx = static_cast<float>(tc) + 0.4844f;
+            const float fz = static_cast<float>(tr) + 0.8019f;
+            if (in_view(fx, fz) && tile_visible(world_fog_guard, fx, fz)) {
+                emit_fire_preignition(ant, fx, fz, time_sec, tc, tr, out);
+                ++out.counts.fire_preignitions;
+            }
         }
     }
 

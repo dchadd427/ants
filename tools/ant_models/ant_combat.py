@@ -795,8 +795,8 @@ def _build_bandoliers(scene: SceneBuilder, torso_verts: np.ndarray) -> None:
     lod = get_lod()
     front_cross_pts: List[np.ndarray] = []
     back_cross_pts: List[np.ndarray] = []
-    belt_samples = 6 if lod == "showcase" else (2 if lod == "lod0" else 1)
-    belt_segs = 8 if lod == "showcase" else 4
+    belt_samples = 6 if lod == "showcase" else (4 if lod == "lod0" else 1)
+    belt_segs = 8 if lod == "showcase" else (6 if lod == "lod0" else 4)
 
     for s_idx, ctrl in enumerate((strap0_ctrl, strap1_ctrl)):
         if lod == "lod1":
@@ -902,8 +902,8 @@ def _build_right_bicep_cloth(
     out_x = _normalize(np.cross(fwd, t))
 
     lod = get_lod()
-    n_ring = 26 if lod == "showcase" else (10 if lod == "lod0" else 5)
-    p_segs = 8 if lod == "showcase" else 4
+    n_ring = 26 if lod == "showcase" else (18 if lod == "lod0" else 5)
+    p_segs = 8 if lod == "showcase" else (6 if lod == "lod0" else 4)
     angs = np.linspace(0.0, 2.0 * math.pi, n_ring, endpoint=False)
     band_out = np.array([math.cos(a) * out_x + math.sin(a) * fwd for a in angs])
     rel = right_arm_verts - center[None, :]

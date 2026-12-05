@@ -632,13 +632,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     PbrLightingPreset preset{};
     preset.terrain.grid_alpha = view.show_tile_grid ? 0.30f : 0.0f;
 
-    // 2. Throttled, strictly fog-gated shadow depth pass
+    // 2. Per-frame, strictly fog-gated shadow depth pass (eliminates moving-ant shadow lag)
     const float shadow_half = std::clamp(std::max(half_w, half_h) * 1.35f + 4.0f, 10.0f, 48.0f);
-    const bool camera_moved = std::fabs(cx - last_shadow_cx_) > 0.35f ||
-                              std::fabs(cz - last_shadow_cz_) > 0.35f ||
-                              std::fabs(shadow_half - last_shadow_half_) > 0.5f;
-    const bool periodic_refresh = (frame_id_ - last_shadow_frame_) >= 4u;
-    if (shadow_fbo_ != 0u && (!shadow_valid_ || camera_moved || periodic_refresh)) {
+    if (shadow_fbo_ != 0u && shadow_tex_ != 0u) {
         build_shadow_light_vp(preset.terrain.key_dir, cx, cz, shadow_half, kShadowMapSize, cached_light_vp_);
         draw_shadow_pass(items_offset, cached_light_vp_);
         last_shadow_cx_ = cx;

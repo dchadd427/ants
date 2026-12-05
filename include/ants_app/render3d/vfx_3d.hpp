@@ -96,6 +96,7 @@ struct VfxFrameStats {
     uint32_t xmarks{0};
     uint32_t getpows{0};
     uint32_t powerup_rings{0};
+    uint32_t fire_preignitions{0};
 };
 
 /// Pure-CPU per-frame collected 3D VFX data (zero GL dependencies).

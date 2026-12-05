@@ -666,11 +666,11 @@ def build_slinky() -> SceneBuilder:
     coil = _slinky_flat_ribbon_arch(
         arch_rad=0.272,
         coil_rad=0.174,
-        n_arch_turns=30.5 if is_game else 61.5,
-        n_foot_turns=1.0 if is_game else 1.5,
-        pts_per_turn=10 if is_game else 18,
-        ribbon_hw=0.014 if is_game else 0.0125,
-        ribbon_ht=0.0022 if is_game else 0.0018,
+        n_arch_turns=48.5 if is_game else 61.5,
+        n_foot_turns=1.2 if is_game else 1.5,
+        pts_per_turn=14 if is_game else 18,
+        ribbon_hw=0.013 if is_game else 0.0125,
+        ribbon_ht=0.0020 if is_game else 0.0018,
         material="item_slinky_steel",
         name="slinky_spring",
     )

@@ -1859,7 +1859,7 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
 
     @unittest.skipUnless(HAS_NUMPY, "numpy is needed")
     def test_ant_lod0_and_lod1_budgets_grounding_and_127_clips(self):
-        """All 6 ant classes meet LOD0 <= 3,000 tris & LOD1 <= 950 tris with grounding, team_slot, and 127 clips."""
+        """All 6 ant classes meet smooth near-showcase LOD0 (10,000..30,000 tris) & lean LOD1 (600..950 tris) with grounding, team_slot, and 127 clips."""
         import json
         import struct
         from tools.ant_models.build_all import ANT_CLASSES, build_scene_for
@@ -1867,7 +1867,7 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
 
         showcase_scenes = self._build_all_six()
         reg = {}
-        for lod, lo_tris, hi_tris in (("lod0", 2000, 3000), ("lod1", 600, 950)):
+        for lod, lo_tris, hi_tris in (("lod0", 10000, 30000), ("lod1", 600, 950)):
             total_clips = 0
             for cls_name in ANT_CLASSES:
                 sc = build_scene_for(cls_name, lod=lod)
@@ -1903,7 +1903,7 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
 
     @unittest.skipUnless(HAS_NUMPY and HAS_PIL, "numpy and Pillow are needed")
     def test_build_game_pack_deterministic_budget_and_item_metrics(self):
-        """build_game_pack.py produces 4 deterministic packs <= 10.0 MiB gz, 221 items, and exact kLift=0.7535541."""
+        """build_game_pack.py produces 4 deterministic packs <= 28.0 MiB gz, 221 items, and exact kLift=0.7535541."""
         import json
         import tempfile
         from tools.ant_models import build_game_pack as bgp
@@ -1927,7 +1927,7 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
             for fname in expected_files:
                 self.assertEqual((d1 / fname).read_bytes(), (d2 / fname).read_bytes(), f"{fname} not deterministic")
 
-            # Verify all 4 packs & total .pack.gz <= 10.0 MiB budget.
+            # Verify all 4 packs & total .pack.gz <= 28.0 MiB budget.
             total_gz = 0
             for pname in bgp.PACK_NAMES:
                 v = bgp.verify_pack(d1 / f"{pname}.pack")
@@ -1935,7 +1935,7 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
                 self.assertEqual(v["gz_sha256"], m1["packs"][pname]["gz_sha256"])
                 total_gz += v["gz_bytes"]
             self.assertEqual(total_gz, m1["totals"]["gz_bytes"])
-            self.assertLessEqual(total_gz, bgp.PACK_GZ_BUDGET_BYTES, f"Total .pack.gz {total_gz} exceeds 10 MiB")
+            self.assertLessEqual(total_gz, bgp.PACK_GZ_BUDGET_BYTES, f"Total .pack.gz {total_gz} exceeds 28 MiB")
 
             # Check pack contents and item_metrics.json kLift=0.7535541
             self.assertEqual(m1["pack_version"], 1)

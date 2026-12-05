@@ -89,6 +89,7 @@ void HUD::init(uint8_t local_player_id, bool announce) {
     chat_scroll_task_ = false;
     radar_map_w_ = 0;
     radar_map_h_ = 0;
+    radar_3d_cache_w_ = 0;
     if (announce) {
         post_status_id(sim::strings::kWelcome, "Ants");    // FUN_0100dbe2 0x100e173, once when the match screen is built
         // FUN_01022432: "[0:00] News Flash:", the start message (187 has no food: its players are told what the match is about)
@@ -281,6 +282,7 @@ void HUD::update(const sim::WorldState& world, uint32_t delta_ticks) {
     if (modern_3d_hud_) {
         if (is_modal_open()) hud_3d_.close_allies();
         sync_hud_3d_world(world);
+        hud_3d_.sync_chat_activity(clock_ms(), chat_entries_.size(), chat_entries_.empty() ? 0u : chat_entries_.back().posted_ms, !chat_input_.empty());
     }
 }
 
@@ -839,7 +841,7 @@ void HUD::render_modern_3d(IRenderer& renderer, const assets::AssetArchive& asse
     params.now_ms = clock_ms();
 
     hud_3d_.render(renderer, world, params, [&](const LayoutRect& radar_rect) {
-        render_radar_in_rect(renderer, assets, world, camera, radar_rect);
+        render_radar_modern_3d(renderer, world, camera, radar_rect);
     });
 
     if (is_dragging_) {

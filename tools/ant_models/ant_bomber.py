@@ -59,8 +59,8 @@ except ImportError:
         torus_arc,
     )
 
-_BOMB_CHARGE_MAT = "bomb_charge"
-_BOMB_CUP_TRIM_MAT = "bomb_cup_trim"
+_BOMB_CHARGE_MAT = "chitin_team"
+_BOMB_CUP_TRIM_MAT = "chitin_dark"
 
 
 def _spow(val: float, exp: float) -> float:
@@ -161,7 +161,7 @@ def _build_aviator_cup(
         return parts
 
     # 1. Snug dark rubber face cushion tucking neatly onto the orbital rim.
-    if lod == "showcase":
+    if lod != "lod1":
         cushion_prof = [
             (r_in + 0.001, z_back),
             (r_can_out - 0.0025, z_back - 0.002),
@@ -187,11 +187,6 @@ def _build_aviator_cup(
         (r_can_out + 0.0008, z_mid),
         (r_can_out + 0.0006, z_rim_start + 0.004),
         (r_in, z_rim_start + 0.004),
-    ] if lod == "showcase" else [
-        (r_in, z_back),
-        (r_can_out, z_back),
-        (r_rim_out, z_rim_front),
-        (r_in, z_rim_front),
     ]
     parts.append(
         _hollow_ring_lathe(
@@ -202,16 +197,7 @@ def _build_aviator_cup(
         )
     )
 
-    if lod == "showcase":
-        for b_idx, frac in enumerate((0.24, 0.52, 0.78)):
-            bz = z_can_start + frac * (z_rim_start - z_can_start)
-            bead_name = f"goggle_mid_band_{tag}" if b_idx == 1 else f"goggle_can_bead_{tag}_{b_idx}"
-            bead = (
-                torus_arc(r_can_out + 0.0008, 0.0024, u_segs=28, v_segs=8, plane="xy", name=bead_name, material="gear_gold_metal")
-                .translate(0.0, 0.0, bz)
-            )
-            parts.append(bead)
-
+    if lod != "lod1":
         rim_prof = [
             (r_in - 0.001, z_rim_start),
             (r_rim_out - 0.0012, z_rim_start),
@@ -230,6 +216,16 @@ def _build_aviator_cup(
                 material="gear_gold_metal",
             )
         )
+
+    if lod == "showcase":
+        for b_idx, frac in enumerate((0.24, 0.52, 0.78)):
+            bz = z_can_start + frac * (z_rim_start - z_can_start)
+            bead_name = f"goggle_mid_band_{tag}" if b_idx == 1 else f"goggle_can_bead_{tag}_{b_idx}"
+            bead = (
+                torus_arc(r_can_out + 0.0008, 0.0024, u_segs=28, v_segs=8, plane="xy", name=bead_name, material="gear_gold_metal")
+                .translate(0.0, 0.0, bz)
+            )
+            parts.append(bead)
 
         inner_gasket = (
             torus_arc(r_in, 0.0022, u_segs=26, v_segs=8, plane="xy", name=f"goggle_inner_gasket_{tag}", material="gear_dark")
@@ -325,7 +321,7 @@ def _build_goggles(
     rx_strap = hrx + 0.005
     rz_strap = hrz + 0.006
     strap_base_y = ey + 0.007
-    if lod == "showcase":
+    if lod != "lod1":
         for side_sign, tag, eye_pos in ((+1.0, "left", eye_left), (-1.0, "right", eye_right)):
             cup_side_x = eye_pos[0] + side_sign * (bore_r + 0.005)
             cup_side_z = eye_pos[2] + 0.020
@@ -356,7 +352,7 @@ def _build_goggles(
     # Bold yellow head strap hugging flush around Bomber's slimmed rear occiput (zero floating gap!).
     rz_back_strap = (hz - head_back_z + 0.004) if head_back_z is not None else rz_strap
     strap_pts: List[Tuple[float, float, float]] = []
-    n_arc = 28 if lod == "showcase" else (8 if lod == "lod0" else 5)
+    n_arc = 28 if lod == "showcase" else (18 if lod == "lod0" else 5)
     start_ang = math.radians(52.0)
     end_ang = math.radians(308.0)
     for i in range(n_arc + 1):
@@ -383,7 +379,7 @@ def _build_goggles(
         )
         scene.add("goggles", strap)
 
-    if lod == "showcase":
+    if lod != "lod1":
         rear_buckle = (
             rounded_box(0.048, 0.044, 0.018, bevel=0.005, segs=3, name="goggle_rear_buckle", material="gear_gold_metal")
             .translate(hx, strap_base_y + 0.006, hz - rz_back_strap - 0.002)
@@ -411,21 +407,20 @@ def _build_cup_bomb(
         parts.append(rounded_box(1.1 * h, 0.96 * h, 1.1 * h, bevel=0.0, name=f"{prefix}_cup_team", material="chitin_team").translate(0.0, 0.48 * h, 0.0))
         parts.append(rounded_box(0.95 * h, 0.86 * h, 0.95 * h, bevel=0.0, name=f"{prefix}_charge_drum", material=_BOMB_CHARGE_MAT).translate(0.0, 1.20 * h, 0.0))
         return parts
-    if lod != "showcase":
-        parts.append(cylinder(r_at(0.0), r_at(1.0), h, radial_segs=18, bevel=0.0, axis="y", name=f"{prefix}_cup_team", material="chitin_team").translate(0.0, 0.5 * h, 0.0))
-        parts.append(cylinder(0.52 * h, 0.52 * h, 0.88 * h, radial_segs=18, bevel=0.0, axis="y", name=f"{prefix}_charge_drum", material=_BOMB_CHARGE_MAT).translate(0.0, 1.19 * h, 0.0))
+    if lod == "lod0":
+        parts.append(cylinder(0.43 * h, 0.41 * h, 0.11 * h, radial_segs=18, bevel=0.02 * h, axis="y", name=f"{prefix}_foot", material="gear_dark").translate(0.0, 0.055 * h, 0.0))
+        parts.append(cylinder(r_at(0.0), r_at(1.0), h, radial_segs=20, bevel=0.01 * h, axis="y", name=f"{prefix}_cup_team", material="chitin_team").translate(0.0, 0.5 * h, 0.0))
+        parts.append(torus_arc(0.61 * h, 0.072 * h, u_segs=22, v_segs=8, plane="xz", name=f"{prefix}_rim", material="gear_dark").translate(0.0, 1.00 * h, 0.0))
+        parts.append(cylinder(0.62 * h, 0.50 * h, 0.78 * h, radial_segs=22, bevel=0.04 * h, axis="y", name=f"{prefix}_charge_drum", material=_BOMB_CHARGE_MAT).translate(0.0, 1.22 * h, 0.0))
+        parts.append(cylinder(0.11 * h, 0.10 * h, 0.06 * h, radial_segs=12, bevel=0.008 * h, axis="y", name=f"{prefix}_fuse_socket", material="gear_gold_metal").translate(0.0, 1.635 * h, 0.0))
         if abs(fuse_curve_x) < 1e-4:
-            f_pts = [(0.0, 1.63 * h, 0.0), (0.01 * h, 2.52 * h, -0.42 * h), (0.01 * h, 2.94 * h, -0.78 * h)]
+            f_pts = [(0.0, 1.63 * h, 0.0), (0.04 * h, 2.08 * h, -0.18 * h), (-0.02 * h, 2.52 * h, -0.42 * h), (0.01 * h, 2.94 * h, -0.78 * h)]
         else:
             fdir = 1.0 if fuse_curve_x > 0.0 else -1.0
             fspan = max(0.68 * h, abs(fuse_curve_x) * 2.1)
-            f_pts = [(0.0, 1.63 * h, 0.0), (0.42 * fdir * fspan, 2.52 * h, -0.18 * h), (1.06 * fdir * fspan, 2.94 * h, -0.18 * h)]
-        if lod == "lod0":
-            parts.append(torus_arc(0.61 * h, 0.072 * h, u_segs=20, v_segs=8, plane="xz", name=f"{prefix}_rim", material="gear_dark").translate(0.0, 1.00 * h, 0.0))
-            parts.append(curved_tube(f_pts, [0.056 * h, 0.048 * h, 0.040 * h], samples_per_seg=3, radial_segs=8, cap_rings=1, name=f"{prefix}_fuse", material="fuse_white"))
-            parts.append(sphere(0.095 * h if lit else 0.062 * h, u_segs=10, v_segs=8, name=f"{prefix}_fuse_tip", material=("gear_gold" if lit else "gear_dark")).translate(*f_pts[-1]))
-        else:
-            parts.append(swept_tube([f_pts[0], f_pts[-1]], [0.056 * h, 0.044 * h], radial_segs=4, smooth_subdiv=0, cap_rings=1, name=f"{prefix}_fuse", material="fuse_white"))
+            f_pts = [(0.0, 1.63 * h, 0.0), (0.14 * fdir * fspan, 2.08 * h, -0.08 * h), (0.48 * fdir * fspan, 2.52 * h, -0.18 * h), (1.06 * fdir * fspan, 2.94 * h, -0.18 * h)]
+        parts.append(curved_tube(f_pts, [0.056 * h, 0.052 * h, 0.046 * h, 0.040 * h], samples_per_seg=3, radial_segs=10, cap_rings=2, name=f"{prefix}_fuse", material="fuse_white"))
+        parts.append(sphere(0.095 * h if lit else 0.062 * h, u_segs=12, v_segs=8, name=f"{prefix}_fuse_tip", material=("gear_gold" if lit else "gear_dark")).translate(*f_pts[-1]))
         return parts
 
     foot = (
@@ -596,7 +591,7 @@ def _build_dynamite_pack(
 
     pack_body = rounded_box(0.214, 0.184, 0.140, bevel=0.028, segs=4, name="pack_rucksack_body", material="prop_brown").rotate_xyz(rx=pack_rx).translate(bx, pack_y + 0.010, pack_z - 0.046)
     scene.add("dynamite_pack", pack_body)
-    if lod == "showcase":
+    if lod != "lod1":
         pack_base = rounded_box(0.198, 0.048, 0.128, bevel=0.015, segs=3, name="pack_base_boot", material="gear_dark").rotate_xyz(rx=pack_rx).translate(bx, pack_y - 0.072, pack_z - 0.018)
         rear_pouch = rounded_box(0.150, 0.100, 0.042, bevel=0.015, segs=3, name="pack_rear_pouch", material="prop_brown").rotate_xyz(rx=pack_rx).translate(bx, pack_y - 0.010, pack_z - 0.112)
         scene.add("dynamite_pack", [pack_base, rear_pouch])
@@ -636,7 +631,7 @@ def _build_dynamite_pack(
                 b_pt = shoulder_mid[3]
                 scene.add("dynamite_pack", rounded_box(0.022, 0.026, 0.015, bevel=0.0042, segs=2, name=f"harness_buckle_{tag}", material="gear_gold_metal").rotate_xyz(rx=-0.16, ry=side_sign * 0.28).translate(b_pt[0], b_pt[1] + 0.004, b_pt[2] + 0.005))
 
-    if lod == "showcase":
+    if lod != "lod1":
         belt_pts = _snap_pts_to_thorax(
             [(-0.062, ty - 0.022, tz + 0.056), (-0.038, ty - 0.022, tz + 0.084), (0.0, ty - 0.022, tz + 0.092), (0.038, ty - 0.022, tz + 0.084), (0.062, ty - 0.022, tz + 0.056)],
             thorax_core, (tx, ty, tz), offset=0.0052,
@@ -660,7 +655,7 @@ def _build_dynamite_pack(
         (-25.0, -24.0, +0.106, 0.042, -0.070, 0.088, +0.036, "dynamite_pack"),
     )
     for idx, (rz_deg, rx_deg, ox, oy, oz, cup_h, fuse_dx, target_node) in enumerate(pack_specs):
-        if lod == "showcase":
+        if lod != "lod1":
             scene.add("dynamite_pack", cylinder(0.50 * cup_h, 0.46 * cup_h, 0.046, radial_segs=16, bevel=0.006, axis="y", name=f"pack_holster_{idx}", material="gear_dark").rotate_xyz(rx=rx_deg, rz=rz_deg, degrees=True).translate(bx + ox, pack_y + oy, pack_z + oz))
         for part in _build_cup_bomb(f"pack_bomb_{idx}", cup_h, fuse_dx, lit=True, rivet_count=10):
             scene.add(target_node, part.rotate_xyz(rx=rx_deg, rz=rz_deg, degrees=True).translate(bx + ox, pack_y + oy, pack_z + oz))

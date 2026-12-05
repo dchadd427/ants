@@ -18,14 +18,11 @@ namespace ants::app {
 
 namespace {
 
-// Draws a 4-corner selection bracket animation (ears / hillears) fitted to a 3D world-space box
-// and scaled proportionately with camera zoom. Strictly used in 3D view; 2D Classic never calls this.
-void draw_fitted_brackets_3d(const ants::assets::AssetArchive& archive,
-                             TextureCache& cache,
-                             IRenderBackend2D& backend,
+// 100% original procedural 3D-HUD tactical corner brackets for selected ants and anthills.
+// Replaces all 1998 CHD `ears`/`hillears` bitmap sprites in 3D mode (2D Classic never calls this).
+void draw_modern_brackets_3d(IRenderBackend2D& backend,
                              const LayoutRect& picture,
                              const LayoutPoint& origin,
-                             const ants::assets::AnimationSubItem& sub,
                              int32_t sx,
                              int32_t sy,
                              float cx_off,
@@ -33,52 +30,118 @@ void draw_fitted_brackets_3d(const ants::assets::AssetArchive& archive,
                              float half_w,
                              float half_h,
                              float zoom,
-                             float part_scale) {
-    if (sub.frames.empty()) return;
-    int32_t ox0 = 0, oy0 = 0, ox1 = 0, oy1 = 0;
-    bool have_bounds = false;
-    for (const auto& f : sub.frames) {
-        if (f.sprite_index >= archive.sprite_count()) continue;
-        const auto& sp = archive.get_sprite(f.sprite_index);
-        const int32_t fx0 = f.dx;
-        const int32_t fy0 = f.dy;
-        const int32_t fx1 = f.dx + static_cast<int32_t>(sp.width);
-        const int32_t fy1 = f.dy + static_cast<int32_t>(sp.height);
-        if (!have_bounds) {
-            ox0 = fx0; oy0 = fy0; ox1 = fx1; oy1 = fy1;
-            have_bounds = true;
-        } else {
-            ox0 = std::min(ox0, fx0); oy0 = std::min(oy0, fy0);
-            ox1 = std::max(ox1, fx1); oy1 = std::max(oy1, fy1);
+                             uint32_t elapsed_ms,
+                             Color4u8 core_color,
+                             Color4u8 accent_color,
+                             bool is_hill) {
+    const float z = std::max(0.15f, zoom);
+    const float z_ui = std::clamp(z, 0.55f, 1.75f);
+    // Subtle ~1.3-1.8 px breathing pulse synced to the selection clock.
+    constexpr float kTwoPi = 6.28318530717958647692f;
+    const float phase = static_cast<float>(elapsed_ms % 1400u) * (kTwoPi / 1400.0f);
+    const float pulse = 0.5f + 0.5f * std::sin(phase);
+    const float expand = (is_hill ? 1.8f : 1.3f) * pulse * std::clamp(z, 0.55f, 1.55f);
+
+    const int32_t ox = picture.x + origin.x;
+    const int32_t oy = picture.y + origin.y;
+    const int32_t x0 = ox + static_cast<int32_t>(std::lround(static_cast<float>(sx) + (cx_off - half_w) * z - expand));
+    const int32_t x1 = ox + static_cast<int32_t>(std::lround(static_cast<float>(sx) + (cx_off + half_w) * z + expand));
+    const int32_t y0 = oy + static_cast<int32_t>(std::lround(static_cast<float>(sy) + (cy_off - half_h) * z - expand));
+    const int32_t y1 = oy + static_cast<int32_t>(std::lround(static_cast<float>(sy) + (cy_off + half_h) * z + expand));
+    if (x1 - x0 < 8 || y1 - y0 < 8) return;
+
+    const int32_t thick = std::clamp(static_cast<int32_t>(std::lround((is_hill ? 3.0f : 2.2f) * z_ui)),
+                                     2, is_hill ? 5 : 4);
+    const int32_t max_aw = std::max(thick + 2, (x1 - x0) / 3);
+    const int32_t max_ah = std::max(thick + 2, (y1 - y0) / 3);
+    const int32_t arm_w = std::clamp(static_cast<int32_t>(std::lround((is_hill ? 20.0f : 8.5f) * z_ui)),
+                                     is_hill ? 10 : 5, max_aw);
+    const int32_t arm_h = std::clamp(static_cast<int32_t>(std::lround((is_hill ? 18.0f : 8.5f) * z_ui)),
+                                     is_hill ? 10 : 5, max_ah);
+
+    const Color4u8 halo{6, 10, 14, 215};
+    const Color4u8 glint{255, 255, 255, is_hill ? uint8_t{150} : uint8_t{135}};
+
+    auto fill_span = [&](int32_t xa, int32_t ya, int32_t xb, int32_t yb, Color4u8 col) {
+        const int32_t rx0 = std::min(xa, xb);
+        const int32_t ry0 = std::min(ya, yb);
+        const int32_t rw = std::max(xa, xb) - rx0 + 1;
+        const int32_t rh = std::max(ya, yb) - ry0 + 1;
+        if (rw > 0 && rh > 0) {
+            backend.fill_rect(SDL_Rect{rx0, ry0, rw, rh}, col, BlendMode::Blend);
         }
+    };
+
+    auto draw_corner = [&](int32_t cx, int32_t cy, int32_t dx, int32_t dy) {
+        // 1. Crisp 1px dark outer drop-shadow halo for readability on bright gravel & dark mud.
+        fill_span(cx, cy - dy, cx + dx * arm_w, cy + dy * thick, halo);
+        fill_span(cx - dx, cy, cx + dx * thick, cy + dy * arm_h, halo);
+
+        // 2. Sharp beveled L-shaped tactical corner bracket (1px chamfer at outer vertex (cx, cy)).
+        fill_span(cx + dx, cy, cx + dx * (arm_w - 1), cy + dy * (thick - 1), core_color);
+        fill_span(cx, cy + dy, cx + dx * (thick - 1), cy + dy * (arm_h - 1), core_color);
+
+        // 3. Subtle inner specular glint along the inside elbow.
+        const int32_t inner_x = cx + dx * (thick - 1);
+        const int32_t inner_y = cy + dy * (thick - 1);
+        const int32_t gx_end = cx + dx * std::min(arm_w - 2, std::max(thick, arm_w / 2));
+        const int32_t gy_end = cy + dy * std::min(arm_h - 2, std::max(thick, arm_h / 2));
+        fill_span(inner_x, inner_y, gx_end, inner_y, glint);
+        fill_span(inner_x, inner_y, inner_x, gy_end, glint);
+
+        // 4. Anthill subtle warm-gold outer corner rim accent.
+        if (is_hill && accent_color.a > 0u) {
+            const int32_t tip_w = std::min(arm_w - 2, thick + 5);
+            const int32_t tip_h = std::min(arm_h - 2, thick + 5);
+            fill_span(cx + dx, cy, cx + dx * tip_w, cy, accent_color);
+            fill_span(cx, cy + dy, cx, cy + dy * tip_h, accent_color);
+        }
+    };
+
+    draw_corner(x0, y0, +1, +1);  // Top-left
+    draw_corner(x1, y0, -1, +1);  // Top-right
+    draw_corner(x0, y1, +1, -1);  // Bottom-left
+    draw_corner(x1, y1, -1, -1);  // Bottom-right
+}
+
+// Procedural modern cursor fallback used ONLY in 3D mode if high-DPI hud_art is unavailable,
+// guaranteeing zero 1998 CHD cursor sprites ever render in 3D mode.
+void draw_procedural_cursor_3d(IRenderBackend2D& backend,
+                               const LayoutRect& picture,
+                               const LayoutPoint& origin,
+                               CursorType type,
+                               int32_t sx,
+                               int32_t sy) {
+    const int32_t cx = picture.x + origin.x + sx;
+    const int32_t cy = picture.y + origin.y + sy;
+    const Color4u8 dark{8, 12, 16, 235};
+    const Color4u8 ivory{246, 249, 252, 255};
+    const Color4u8 emerald{76, 235, 152, 255};
+    const Color4u8 crimson{242, 86, 94, 255};
+    const Color4u8 gold{246, 198, 92, 255};
+
+    if (type == CursorType::Attack || type == CursorType::ThiefTarget) {
+        const Color4u8 col = (type == CursorType::Attack) ? crimson : gold;
+        backend.fill_rect(SDL_Rect{cx - 9, cy - 2, 19, 5}, dark, BlendMode::Blend);
+        backend.fill_rect(SDL_Rect{cx - 2, cy - 9, 5, 19}, dark, BlendMode::Blend);
+        backend.fill_rect(SDL_Rect{cx - 8, cy - 1, 6, 3}, col, BlendMode::Blend);
+        backend.fill_rect(SDL_Rect{cx + 3, cy - 1, 6, 3}, col, BlendMode::Blend);
+        backend.fill_rect(SDL_Rect{cx - 1, cy - 8, 3, 6}, col, BlendMode::Blend);
+        backend.fill_rect(SDL_Rect{cx - 1, cy + 3, 3, 6}, col, BlendMode::Blend);
+        backend.fill_rect(SDL_Rect{cx - 1, cy - 1, 3, 3}, ivory, BlendMode::Blend);
+        return;
     }
-    if (!have_bounds) return;
 
-    const float ocx = 0.5f * static_cast<float>(ox0 + ox1);
-    const float ocy = 0.5f * static_cast<float>(oy0 + oy1);
-    const float left   = static_cast<float>(sx) + (cx_off - half_w) * zoom;
-    const float right  = static_cast<float>(sx) + (cx_off + half_w) * zoom;
-    const float top    = static_cast<float>(sy) + (cy_off - half_h) * zoom;
-    const float bottom = static_cast<float>(sy) + (cy_off + half_h) * zoom;
-
-    for (size_t k = sub.frames.size(); k-- > 0;) {
-        const auto& f = sub.frames[k];
-        if (f.sprite_index >= archive.sprite_count()) continue;
-        const TextureHandle tex = cache.get_sprite_texture(f.sprite_index, false, TEAM_NONE);
-        if (!tex) continue;
-        const auto& sp = archive.get_sprite(f.sprite_index);
-        const float pcx = static_cast<float>(f.dx) + static_cast<float>(sp.width) * 0.5f;
-        const float pcy = static_cast<float>(f.dy) + static_cast<float>(sp.height) * 0.5f;
-        const int32_t dw = std::max<int32_t>(1, static_cast<int32_t>(std::lround(static_cast<float>(sp.width) * part_scale)));
-        const int32_t dh = std::max<int32_t>(1, static_cast<int32_t>(std::lround(static_cast<float>(sp.height) * part_scale)));
-        const int32_t px = (pcx < ocx)
-            ? static_cast<int32_t>(std::lround(left))
-            : (static_cast<int32_t>(std::lround(right)) - dw);
-        const int32_t py = (pcy < ocy)
-            ? static_cast<int32_t>(std::lround(top))
-            : (static_cast<int32_t>(std::lround(bottom)) - dh);
-        const SDL_Rect dst{picture.x + origin.x + px, picture.y + origin.y + py, dw, dh};
-        backend.copy(tex, nullptr, &dst);
+    const Color4u8 accent = (type == CursorType::Move || type == CursorType::Select) ? emerald
+                          : (type == CursorType::Food) ? gold : ivory;
+    // Crisp stepped tactical pointer arrow anchored at hot-spot (cx, cy).
+    for (int32_t row = 0; row < 15; ++row) {
+        const int32_t span = (row < 11) ? (row + 1) : std::max<int32_t>(2, 15 - row);
+        backend.fill_rect(SDL_Rect{cx - 1, cy + row - 1, span + 3, 3}, dark, BlendMode::Blend);
+    }
+    for (int32_t row = 0; row < 14; ++row) {
+        const int32_t span = (row < 10) ? (row + 1) : std::max<int32_t>(2, 14 - row);
+        backend.fill_rect(SDL_Rect{cx, cy + row, span, 1}, (row <= 1) ? ivory : accent, BlendMode::Blend);
     }
 }
 
@@ -111,6 +174,10 @@ void Renderer::render_software_cursor(CursorType type, int32_t screen_x, int32_t
     const auto& anim = archive_->get_animation(anim_id);
     if (anim.subitems.empty()) return;
     if (art != nullptr && art->loaded() && draw_cursor_art(*art, type, anim, screen_x, screen_y)) return;
+    if (view_3d_active_) {
+        draw_procedural_cursor_3d(*backend_, picture_, origin_, type, screen_x, screen_y);
+        return;
+    }
 
     size_t sub_idx = 0;
     if (anim.subitems.size() > 1) {
@@ -206,18 +273,19 @@ void Renderer::draw_single_ant(const SceneAnt& ant) {
 }
 
 void Renderer::draw_anthill_selection_brackets(int32_t cx, int32_t cy, uint32_t elapsed_ms) {
+    if (view_3d_active_ && backend_) {
+        // 100% original modern emerald-gold tactical corner brackets for selected 3D anthills.
+        const Color4u8 hill_emerald{76, 235, 152, 255};
+        const Color4u8 hill_gold{244, 198, 96, 245};
+        draw_modern_brackets_3d(*backend_, picture_, origin_, cx, cy,
+                                0.0f, 4.0f, 62.0f, 60.0f, camera_.zoom,
+                                elapsed_ms, hill_emerald, hill_gold, true);
+        return;
+    }
     if (archive_ && texture_cache_ && 59 < archive_->animation_count()) {
         const auto& ears_seq = archive_->get_animation(59); // hillears
         if (!ears_seq.subitems.empty()) {
             const size_t sub_idx = get_anim_subitem_by_time(ears_seq, elapsed_ms);
-            if (view_3d_active_ && backend_) {
-                const float z = camera_.zoom;
-                const float pscale = std::clamp(z * 0.88f, 0.48f, 1.75f);
-                draw_fitted_brackets_3d(*archive_, *texture_cache_, *backend_, picture_, origin_,
-                                        ears_seq.subitems[sub_idx], cx, cy,
-                                        0.0f, 4.0f, 62.0f, 60.0f, z, pscale);
-                return;
-            }
             draw_frame_parts(ears_seq.subitems[sub_idx], cx, cy);
             return;
         }
@@ -266,6 +334,30 @@ void Renderer::draw_anthill_selection_brackets(int32_t cx, int32_t cy, uint32_t 
 }
 
 void Renderer::draw_score_number(int32_t amount, int32_t world_x, int32_t world_y) {
+    if (view_3d_active_) {
+        // 3D mode: crisp shadowed glowing gold floating score text (never 1998 CHD digit bitmaps).
+        const int32_t mag = std::clamp(amount < 0 ? -amount : amount, 0, 999999);
+        const std::string text = (amount >= 0 ? "+" : "-") + std::to_string(mag);
+        int32_t sx = 0;
+        int32_t sy = 0;
+        camera_.world_to_screen(world_x + 32, world_y, sx, sy);
+        const ants::assets::ColorRGBA fill = (amount >= 0)
+            ? ants::assets::ColorRGBA{255, 224, 108, 255}
+            : ants::assets::ColorRGBA{255, 118, 112, 255};
+        const int32_t ink_h = std::clamp(static_cast<int32_t>(std::lround(15.0f * std::clamp(camera_.zoom, 0.7f, 1.5f))), 11, 22);
+        if (!draw_number_text(text, sx, sy - ink_h / 2, 120, ink_h, NumberAlign::Centre, fill, true)) {
+            const int32_t tw = get_text_width(text, FontSize::Px14);
+            const int32_t tx = sx - tw / 2;
+            const int32_t ty = sy - font_cell_height(FontSize::Px14) / 2;
+            const ants::assets::ColorRGBA shadow{8, 12, 16, 235};
+            draw_text(text, tx - 1, ty, shadow, FontSize::Px14);
+            draw_text(text, tx + 1, ty, shadow, FontSize::Px14);
+            draw_text(text, tx, ty - 1, shadow, FontSize::Px14);
+            draw_text(text, tx, ty + 1, shadow, FontSize::Px14);
+            draw_text(text, tx, ty, fill, FontSize::Px14);
+        }
+        return;
+    }
     if (font_numbers()) {
         deferred_scores_.push_back(ScoreDigit{amount, world_x, world_y});
         return;
@@ -344,6 +436,7 @@ void Renderer::draw_sorted_entities(const SceneList& scene) {
 }
 
 void Renderer::draw_scene_effects(const SceneList& scene, bool skip_3d_vfx) {
+    if (view_3d_active_ && skip_3d_vfx) return;
     if (!archive_ || !texture_cache_) return;
     const LayoutRect view = world_view();
     for (const SceneSortEntry& entry : scene.sorted_entities) {
@@ -392,11 +485,7 @@ void Renderer::draw_overlays(const SceneList& scene, bool skip_3d_vfx) {
                 break;
             }
             case SceneOverlayKind::SelectionMarker: {
-                if (!archive_ || !texture_cache_) break;
                 const SceneSelectionMarker& mk = scene.selection_markers[entry.index];
-                if (mk.ears_anim_id >= archive_->animation_count()) break;
-                const auto& seq = archive_->get_animation(mk.ears_anim_id);
-                if (seq.subitems.empty()) break;
                 int32_t sx = 0;
                 int32_t sy = 0;
                 camera_.world_to_screen(mk.px, mk.py, sx, sy);
@@ -407,7 +496,6 @@ void Renderer::draw_overlays(const SceneList& scene, bool skip_3d_vfx) {
                     sy < view.y - margin || sy > view.y + view.h + margin) {
                     break;
                 }
-                const size_t fi = std::min(mk.frame, seq.subitems.size() - 1);
                 if (view_3d_active_ && skip_3d_vfx && backend_) {
                     bool is_combat = false;
                     bool is_submerged = false;
@@ -418,23 +506,30 @@ void Renderer::draw_overlays(const SceneList& scene, bool skip_3d_vfx) {
                             break;
                         }
                     }
-                    const float z = camera_.zoom;
+                    // Health-coded procedural 3D tactical corner brackets (zero 1998 CHD sprites).
+                    const Color4u8 bracket_color = (mk.ears_anim_id == 61u)
+                        ? Color4u8{240, 82, 90, 255}     // Critical: Vivid Crimson (#F0525A)
+                        : (mk.ears_anim_id == 60u)
+                            ? Color4u8{245, 184, 65, 255}  // Wounded: Warm Amber-Gold (#F5B841)
+                            : Color4u8{56, 232, 136, 255}; // Healthy: Vibrant Emerald (#38E888)
                     const float cy_off = is_submerged ? -3.0f : (is_combat ? -12.5f : -11.0f);
                     const float half_w = is_submerged ? 16.0f : (is_combat ? 29.0f : 18.5f);
                     const float half_h = is_submerged ? 16.0f : (is_combat ? 28.5f : 25.0f);
-                    const float pscale = is_combat
-                        ? std::clamp(z * 0.95f, 0.55f, 1.85f)
-                        : std::clamp(z * 0.85f, 0.50f, 1.70f);
-                    draw_fitted_brackets_3d(*archive_, *texture_cache_, *backend_, picture_, origin_,
-                                            seq.subitems[fi], sx, sy,
-                                            0.0f, cy_off, half_w, half_h, z, pscale);
-                } else {
-                    draw_frame_parts(seq.subitems[fi], sx, sy);
+                    draw_modern_brackets_3d(*backend_, picture_, origin_, sx, sy,
+                                            0.0f, cy_off, half_w, half_h, camera_.zoom,
+                                            mk.elapsed_ms, bracket_color, Color4u8{0, 0, 0, 0}, false);
+                    break;
                 }
+                if (!archive_ || !texture_cache_) break;
+                if (mk.ears_anim_id >= archive_->animation_count()) break;
+                const auto& seq = archive_->get_animation(mk.ears_anim_id);
+                if (seq.subitems.empty()) break;
+                const size_t fi = std::min(mk.frame, seq.subitems.size() - 1);
+                draw_frame_parts(seq.subitems[fi], sx, sy);
                 break;
             }
             case SceneOverlayKind::HillBrackets: {
-                if (!scene.has_hill_brackets || !archive_) break;
+                if (!scene.has_hill_brackets || (!view_3d_active_ && !archive_)) break;
                 const SceneHillBrackets& hb = scene.hill_brackets;
                 int32_t sx = 0;
                 int32_t sy = 0;
@@ -449,6 +544,7 @@ void Renderer::draw_overlays(const SceneList& scene, bool skip_3d_vfx) {
                 break;
             }
             case SceneOverlayKind::Transient: {
+                if (view_3d_active_ && skip_3d_vfx) break;
                 if (!archive_ || !texture_cache_) break;
                 const SceneTransientSprite& ts = scene.transient_sprites[entry.index];
                 if (skip_3d_vfx && (ts.anim_name == "xmarks" || ts.anim_name == "XMARKS")) break;
@@ -463,7 +559,7 @@ void Renderer::draw_overlays(const SceneList& scene, bool skip_3d_vfx) {
                 break;
             }
             case SceneOverlayKind::ScoreBubble: {
-                if (!archive_ || !texture_cache_) break;
+                if (!view_3d_active_ && (!archive_ || !texture_cache_)) break;
                 const SceneScoreBubble& sb = scene.score_bubbles[entry.index];
                 draw_score_number(sb.amount, sb.x, sb.y);
                 break;

@@ -112,7 +112,7 @@ def quat_track(r0: Quat, deltas: Sequence[Vec3], *, close_loop: bool = True) -> 
 def _add_thief_loot_prop(scene: SceneBuilder) -> Tuple[str, Vec3]:
     """Add a small golden food-crumb loot prop hidden inside thorax (`scale=1e-4`) at rest."""
     node = "thief_loot_crumb"
-    if get_lod() != "showcase":
+    if get_lod() == "lod1":
         parts = [rounded_box(0.11, 0.085, 0.10, bevel=0.0, name="loot_crumb_main", material="gear_gold")]
     else:
         parts = [
@@ -327,13 +327,11 @@ def _add_bomber_ability_props(scene: SceneBuilder) -> Tuple[str, str, Vec3]:
     bomb_node = "bomber_held_bomb"
     h = 0.126
     lod = get_lod()
-    if lod != "showcase":
+    if lod == "lod1":
         b_parts: List[MeshPart] = [
             cylinder(0.55 * h, 0.62 * h, 0.90 * h, radial_segs=14, bevel=0.0, axis="y", name="hb_wall", material="chitin_team").translate(0.0, 0.45 * h, 0.0),
-            cylinder(0.53 * h, 0.53 * h, 0.86 * h, radial_segs=14, bevel=0.0, axis="y", name="hb_drum", material="bomb_charge").translate(0.0, 1.18 * h, 0.0),
+            cylinder(0.58 * h, 0.50 * h, 0.86 * h, radial_segs=14, bevel=0.0, axis="y", name="hb_drum", material="chitin_team").translate(0.0, 1.18 * h, 0.0),
         ]
-        if lod == "lod0":
-            b_parts.append(rounded_box(0.025, 0.025, 0.025, bevel=0.0, name="hb_spark", material="gear_yellow_plastic").translate(0.58 * h, 2.54 * h, -0.04 * h))
         for p in b_parts:
             scene.add(bomb_node, p)
         scene.set_node_parent(bomb_node, "root")
@@ -343,14 +341,15 @@ def _add_bomber_ability_props(scene: SceneBuilder) -> Tuple[str, str, Vec3]:
         scene.set_node_parent(puff_node, "root")
         scene.set_node_transform(puff_node, translation=hide_origin, scale=_TINY)
         return bomb_node, puff_node, hide_origin
-    # Chunky faithful cup-bomb resting with bottom at local Y = 0.0 so placing at Y = 0.0 sits flush on ground!
+    # Chunky faithful team-colored ordnance canister matching ground bombs (`chitin_team` body + dome cap!)
+    # resting with bottom at local Y = 0.0 so placing at Y = 0.0 sits flush on ground!
     b_parts: List[MeshPart] = [
-        cylinder(0.50 * h, 0.54 * h, 0.18 * h, radial_segs=18, bevel=0.008 * h, axis="y", name="hb_bot", material="bomb_cup_trim").translate(0.0, 0.09 * h, 0.0),
+        cylinder(0.50 * h, 0.54 * h, 0.18 * h, radial_segs=18, bevel=0.008 * h, axis="y", name="hb_bot", material="gear_dark").translate(0.0, 0.09 * h, 0.0),
         cylinder(0.55 * h, 0.62 * h, 0.66 * h, radial_segs=18, bevel=0.012 * h, axis="y", name="hb_wall", material="chitin_team").translate(0.0, 0.49 * h, 0.0),
-        cylinder(0.62 * h, 0.64 * h, 0.16 * h, radial_segs=18, bevel=0.008 * h, axis="y", name="hb_top", material="bomb_cup_trim").translate(0.0, 0.90 * h, 0.0),
-        torus_arc(0.63 * h, 0.068 * h, u_segs=20, v_segs=8, plane="xz", name="hb_rim", material="gear_dark").translate(0.0, 1.00 * h, 0.0),
-        cylinder(0.53 * h, 0.53 * h, 0.86 * h, radial_segs=20, bevel=0.032 * h, axis="y", name="hb_drum", material="bomb_charge").translate(0.0, 1.18 * h, 0.0),
-        cylinder(0.095 * h, 0.088 * h, 0.044 * h, radial_segs=12, bevel=0.008 * h, axis="y", name="hb_sock", material="gear_dark").translate(0.0, 1.62 * h, 0.0),
+        cylinder(0.62 * h, 0.66 * h, 0.16 * h, radial_segs=18, bevel=0.008 * h, axis="y", name="hb_top", material="chitin_dark").translate(0.0, 0.90 * h, 0.0),
+        torus_arc(0.65 * h, 0.068 * h, u_segs=20, v_segs=8, plane="xz", name="hb_rim", material="gear_dark").translate(0.0, 1.00 * h, 0.0),
+        cylinder(0.68 * h, 0.54 * h, 0.72 * h, radial_segs=20, bevel=0.048 * h, axis="y", name="hb_drum", material="chitin_team").translate(0.0, 1.24 * h, 0.0),
+        cylinder(0.14 * h, 0.12 * h, 0.08 * h, radial_segs=12, bevel=0.008 * h, axis="y", name="hb_sock", material="gear_gold_metal").translate(0.0, 1.62 * h, 0.0),
         curved_tube(
             [
                 (0.0, 1.62 * h, 0.0),
@@ -408,16 +407,16 @@ def _add_bomber_plant_bomb(scene: SceneBuilder, bomb_node: str, hide_origin: Vec
     ub_d: List[Vec3] = [
         (0.0,  0.000,  0.000),  # 0.00 rest
         (0.0, +0.006, -0.006),  # 0.12 reach back to backpack
-        (0.0, -0.008, +0.006),  # 0.22 draw bomb forward
-        (0.0, -0.010, +0.010),  # 0.36 hold out front in both hands
-        (0.0, -0.012, +0.010),  # 0.50 sneaky check LEFT!
-        (0.0, -0.012, +0.010),  # 0.64 hold check LEFT
-        (0.0, -0.012, +0.010),  # 0.76 whip check RIGHT!
-        (0.0, -0.014, +0.012),  # 0.88 snap forward ready to plant
-        (0.0, -0.056, +0.026),  # 0.98 bend forward lowering bomb!
-        (0.0, -0.082, +0.032),  # 1.08 deep crouch setting bomb solidly on Y = 0.0!
-        (0.0, -0.074, +0.028),  # 1.16 steady release pat on Y = 0.0
-        (0.0, +0.010, -0.012),  # 1.24 spring cleanly back upright!
+        (0.0, -0.008, +0.008),  # 0.22 draw bomb forward
+        (0.0, -0.010, +0.014),  # 0.36 hold out front in both hands
+        (0.0, -0.012, +0.014),  # 0.50 sneaky check LEFT!
+        (0.0, -0.012, +0.014),  # 0.64 hold check LEFT
+        (0.0, -0.012, +0.016),  # 0.76 whip check RIGHT!
+        (0.0, -0.022, +0.030),  # 0.88 lunge forward starting set-down!
+        (0.0, -0.058, +0.044),  # 0.98 lean forward lowering bomb onto target tile!
+        (0.0, -0.082, +0.052),  # 1.08 deep crouch setting bomb solidly forward!
+        (0.0, -0.072, +0.044),  # 1.16 steady release pat
+        (0.0, +0.012, -0.012),  # 1.24 spring cleanly back upright!
         (0.0, +0.004, -0.004),  # 1.32 settle proud
         (0.0,  0.000,  0.000),  # 1.36 exact rest wrap
     ]
@@ -560,23 +559,24 @@ def _add_bomber_plant_bomb(scene: SceneBuilder, bomb_node: str, hide_origin: Vec
         ]
         channels.append(AnimationChannel("pack_bomb_center", "scale", list(times), pack_sc))
 
-    # Held/planted cup-bomb trajectory: drawn from pack -> held cleanly OUT FRONT between both hands
-    # (zero goggle clipping!) -> lowered squarely onto Y = 0.000 at Z = +0.36 -> stays planted solidly
-    # on Y = 0.000 in world space (compensating `root_t` step-back!) while Bomber springs upright!
+    # Held/planted cup-bomb trajectory: drawn from pack -> held cleanly OUT FRONT between both hands ->
+    # extended forward toward the target tile. In game LOD (`lod0`/`lod1`), hands off smoothly at 0.88s (`u=0.65`)
+    # directly to the real 3D world team bomb gliding onto the target tile in `items_3d.cpp` (zero double bomb / zero snap!).
+    is_game_lod = get_lod() != "showcase"
     bomb_pos: List[Vec3] = [
         hide_origin,            # 0.00 hidden in pack
         (-0.08, 0.46, -0.14),   # 0.12 lifted from backpack pocket
-        ( 0.00, 0.255, +0.27),  # 0.22 swung forward between both hands
-        ( 0.00, 0.245, +0.28),  # 0.36 held cleanly out front between hands!
-        ( 0.00, 0.245, +0.28),  # 0.50 held while looking left
-        ( 0.00, 0.245, +0.28),  # 0.64 held while looking left
-        ( 0.00, 0.245, +0.28),  # 0.76 held while looking right
-        ( 0.00, 0.17, +0.30),   # 0.88 starting descent
-        ( 0.00, 0.06, +0.33),   # 0.98 lowering cleanly toward ground
-        ( 0.00, 0.00, +0.34),   # 1.08 planted squarely upright on Y = 0.000!
-        ( 0.00, 0.00, +0.34),   # 1.16 released solidly on Y = 0.000!
-        ( 0.00, -0.022, +0.362),  # 1.24 world (0, 0.000, +0.34) while root hops (+0.022, -0.022)!
-        ( 0.00, -0.004, +0.348),  # 1.32 world (0, 0.000, +0.34) as Bomber settles!
+        ( 0.00, 0.255, +0.28),  # 0.22 swung forward between both hands
+        ( 0.00, 0.250, +0.30),  # 0.36 held cleanly out front between hands!
+        ( 0.00, 0.250, +0.30),  # 0.50 held while looking left
+        ( 0.00, 0.250, +0.30),  # 0.64 held while looking left
+        ( 0.00, 0.250, +0.32),  # 0.76 held while looking right
+        ( 0.00, 0.23, +0.42) if is_game_lod else (0.00, 0.17, +0.30),  # 0.88 reaching forward / handoff!
+        hide_origin if is_game_lod else (0.00, 0.06, +0.33),  # 0.98
+        hide_origin if is_game_lod else (0.00, 0.00, +0.34),  # 1.08
+        hide_origin if is_game_lod else (0.00, 0.00, +0.34),  # 1.16
+        hide_origin if is_game_lod else (0.00, -0.022, +0.362),  # 1.24
+        hide_origin if is_game_lod else (0.00, -0.004, +0.348),  # 1.32
         hide_origin,            # 1.36 wrap
     ]
     bomb_rot = quat_track(
@@ -598,10 +598,16 @@ def _add_bomber_plant_bomb(scene: SceneBuilder, bomb_node: str, hide_origin: Vec
             ( 0.00, 0.0,  0.00),
         ],
     )
-    bomb_sc: List[Vec3] = [
-        _TINY, (0.82, 0.82, 0.82), _ONE, _ONE, _ONE, _ONE, _ONE,
-        _ONE, _ONE, _ONE, _ONE, _ONE, _ONE, _TINY,
-    ]
+    if is_game_lod:
+        bomb_sc: List[Vec3] = [
+            _TINY, (0.86, 0.86, 0.86), _ONE, _ONE, _ONE, _ONE, _ONE,
+            (0.85, 0.85, 0.85), _TINY, _TINY, _TINY, _TINY, _TINY, _TINY,
+        ]
+    else:
+        bomb_sc = [
+            _TINY, (0.82, 0.82, 0.82), _ONE, _ONE, _ONE, _ONE, _ONE,
+            _ONE, _ONE, _ONE, _ONE, _ONE, _ONE, _TINY,
+        ]
     channels.append(AnimationChannel(bomb_node, "translation", list(times), bomb_pos))
     channels.append(AnimationChannel(bomb_node, "rotation", list(times), bomb_rot))
     channels.append(AnimationChannel(bomb_node, "scale", list(times), bomb_sc))

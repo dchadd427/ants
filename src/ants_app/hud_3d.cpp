@@ -148,15 +148,17 @@ Layout Layout::compute(const ScreenLayout& screen,
 
     // 3. Bottom-Right Framed Tactical Minimap (NO +/- zoom buttons!)
     constexpr int32_t kFramePad = 5;
+    constexpr int32_t kHeaderH = 14;
     const int32_t well_w = compact ? 120 : 144;
     const int32_t well_h = compact ? 92 : 110;
     const int32_t frame_w = well_w + kFramePad * 2;
-    const int32_t frame_h = well_h + kFramePad * 2;
+    const int32_t frame_h = kHeaderH + well_h + kFramePad * 2;
     out.minimap_frame = LayoutRect{W - kMargin - frame_w, H - kBottomMargin - frame_h, frame_w, frame_h};
-    out.minimap_well = LayoutRect{out.minimap_frame.x + kFramePad, out.minimap_frame.y + kFramePad, well_w, well_h};
+    out.minimap_header = LayoutRect{out.minimap_frame.x + 1, out.minimap_frame.y + 1, frame_w - 2, kHeaderH};
+    out.minimap_well = LayoutRect{out.minimap_frame.x + kFramePad, out.minimap_frame.y + kHeaderH + kFramePad, well_w, well_h};
     out.minimap_radar = fit_radar_rect(out.minimap_well, map_w, map_h);
 
-    // 4. Bottom-Left Translucent Chat & News-Flash Feed + [All]/[Team] + Enter Input Box
+    // 4. Bottom-Left Auto-Hiding Translucent Chat & News-Flash Feed + [All]/[Team] + Enter Input Box
     const int32_t chat_w = compact ? 196 : 260;
     const int32_t feed_h = compact ? 50 : 60;
     const int32_t controls_h = chat_writable ? 22 : 0;
@@ -173,6 +175,9 @@ Layout Layout::compute(const ScreenLayout& screen,
         const int32_t input_w = std::max(40, out.chat_panel.right() - 6 - input_x);
         out.chat_input = LayoutRect{input_x, row_y, input_w, 20};
     }
+    const int32_t chip_w = chat_writable ? 82 : 48;
+    constexpr int32_t kChipH = 20;
+    out.chat_chip = LayoutRect{kMargin, H - kBottomMargin - kChipH, chip_w, kChipH};
 
     // 5. Bottom-Center Minimal Selection Card (+ clean Hatch button right beside it on own Anthill ONLY;
     //    NO Move / Stop / Plant Bomb / Attack buttons!)
@@ -206,11 +211,15 @@ bool Layout::shields_point(int32_t x,
                            bool chat_visible,
                            bool selection_visible,
                            bool hatch_visible,
-                           bool allies_open) const noexcept {
+                           bool allies_open,
+                           bool chat_auto_hidden) const noexcept {
     if (scoreboard.contains(x, y)) return true;
     if (system_bar.contains(x, y)) return true;
     if (allies_open && allies_popover.contains(x, y)) return true;
-    if (chat_visible && chat_panel.contains(x, y)) return true;
+    if (chat_visible) {
+        if (!chat_auto_hidden && chat_panel.contains(x, y)) return true;
+        if (chat_auto_hidden && chat_chip.contains(x, y)) return true;
+    }
     if (selection_visible && selection_card.contains(x, y)) return true;
     if (selection_visible && hatch_visible && btn_hatch.contains(x, y)) return true;
     if (minimap_frame.contains(x, y)) return true;
@@ -228,12 +237,77 @@ void Hud3D::reset_match_state() noexcept {
     chat_target_team_ = false;
     chat_target_explicit_ = false;
     chat_hovered_ = false;
+    chip_hovered_ = false;
+    chat_activity_initialized_ = false;
+    chat_wake_pending_ = false;
     hovered_ = Control::None;
     pressed_ = Control::None;
     ally_row_teams_ = {255, 255, 255, 255};
     ally_row_count_ = 0;
     local_ally_ = 255;
     hatch_flash_until_ms_ = 0;
+    chat_last_activity_ms_ = 0;
+    chat_last_newest_ms_ = 0;
+    last_now_ms_ = 0;
+    chat_last_item_count_ = 0;
+    chat_alpha_ = 1.0f;
+}
+
+void Hud3D::note_chat_activity(uint32_t now_ms) noexcept {
+    last_now_ms_ = now_ms;
+    chat_last_activity_ms_ = now_ms;
+    chat_activity_initialized_ = true;
+    chat_wake_pending_ = false;
+    chat_alpha_ = 1.0f;
+}
+
+void Hud3D::sync_chat_activity(uint32_t now_ms,
+                               size_t item_count,
+                               uint32_t newest_posted_ms,
+                               bool has_input) noexcept {
+    last_now_ms_ = now_ms;
+
+    if (!chat_activity_initialized_) {
+        chat_activity_initialized_ = true;
+        chat_last_item_count_ = item_count;
+        chat_last_newest_ms_ = newest_posted_ms;
+        chat_last_activity_ms_ = (item_count > 0) ? newest_posted_ms : now_ms;
+    }
+
+    if (item_count > chat_last_item_count_ ||
+        (item_count > 0 && newest_posted_ms != chat_last_newest_ms_)) {
+        chat_last_item_count_ = item_count;
+        chat_last_newest_ms_ = newest_posted_ms;
+        const uint32_t event_ms = (now_ms >= newest_posted_ms) ? newest_posted_ms : now_ms;
+        if (event_ms >= chat_last_activity_ms_ || now_ms < chat_last_activity_ms_) {
+            chat_last_activity_ms_ = event_ms;
+        }
+    } else if (item_count < chat_last_item_count_) {
+        chat_last_item_count_ = item_count;
+        chat_last_newest_ms_ = newest_posted_ms;
+    }
+
+    if (item_count > 0 && now_ms >= newest_posted_ms &&
+        (now_ms - newest_posted_ms) <= kChatHideDelayMs) {
+        if (newest_posted_ms > chat_last_activity_ms_ || now_ms < chat_last_activity_ms_) {
+            chat_last_activity_ms_ = newest_posted_ms;
+        }
+    }
+
+    if (has_input || chat_hovered_ || chip_hovered_ || chat_wake_pending_) {
+        chat_last_activity_ms_ = now_ms;
+        chat_wake_pending_ = false;
+    }
+
+    const uint32_t idle_ms = (now_ms >= chat_last_activity_ms_) ? (now_ms - chat_last_activity_ms_) : 0u;
+    if (idle_ms <= kChatHideDelayMs) {
+        chat_alpha_ = 1.0f;
+    } else if (idle_ms < kChatHideDelayMs + kChatFadeDurationMs) {
+        const float t = static_cast<float>(idle_ms - kChatHideDelayMs) / static_cast<float>(kChatFadeDurationMs);
+        chat_alpha_ = std::clamp(1.0f - t, 0.0f, 1.0f);
+    } else {
+        chat_alpha_ = 0.0f;
+    }
 }
 
 void Hud3D::set_map_name(std::string name) {
@@ -362,7 +436,7 @@ Hud3D::Control Hud3D::hit_control(int32_t x, int32_t y, bool chat_writable, bool
     if (layout_.btn_help.contains(x, y)) return Control::Help;
     if (layout_.btn_options.contains(x, y)) return Control::Options;
     if (layout_.btn_quit.contains(x, y)) return Control::Quit;
-    if (chat_writable) {
+    if (chat_writable && chat_panel_active()) {
         if (layout_.btn_chat_all.contains(x, y)) return Control::ChatAll;
         if (is_on_team && layout_.btn_chat_team.contains(x, y)) return Control::ChatTeam;
     }
@@ -381,6 +455,7 @@ Action Hud3D::handle_mouse_down(int32_t x,
                                 uint32_t now_ms,
                                 uint8_t& out_target_team) noexcept {
     out_target_team = 255;
+    last_now_ms_ = now_ms;
 
     // Right click: minimap radar issues move/special orders; any other floating panel shields the battlefield.
     if (button == SDL_BUTTON_RIGHT) {
@@ -396,8 +471,19 @@ Action Hud3D::handle_mouse_down(int32_t x,
         return shields_point(x, y) ? Action::Consumed : Action::None;
     }
 
+    // Clicking the compact "Chat [Enter]" corner chip while auto-hidden wakes chat immediately.
+    if (chat_auto_hidden() && layout_.chat_chip.contains(x, y)) {
+        note_chat_activity(now_ms);
+        chat_hovered_ = layout_.chat_panel.contains(x, y);
+        chip_hovered_ = false;
+        return Action::Consumed;
+    }
+
     const Control hit = hit_control(x, y, chat_writable, is_on_team);
     if (hit != Control::None) {
+        if (hit == Control::ChatAll || hit == Control::ChatTeam) {
+            note_chat_activity(now_ms);
+        }
         if (hit == Control::Hatch && eggs_now == 0) {
             return Action::Consumed;
         }
@@ -422,8 +508,14 @@ Action Hud3D::handle_mouse_down(int32_t x,
         return Action::StartRadarDrag;
     }
 
-    if (chat_visible_ && layout_.chat_feed.contains(x, y)) {
+    if (chat_panel_active() && layout_.chat_feed.contains(x, y)) {
+        note_chat_activity(now_ms);
         return Action::StartChatDrag;
+    }
+
+    if (chat_panel_active() && layout_.chat_panel.contains(x, y)) {
+        note_chat_activity(now_ms);
+        return Action::Consumed;
     }
 
     if (shields_point(x, y)) {
@@ -505,7 +597,30 @@ bool Hud3D::handle_mouse_motion(int32_t x, int32_t y) noexcept {
     if (pressed_ != Control::None && !control_rect(pressed_).contains(x, y)) {
         pressed_ = Control::None;
     }
-    chat_hovered_ = chat_visible_ && layout_.chat_panel.contains(x, y);
+    if (chat_visible_) {
+        if (chat_auto_hidden()) {
+            chip_hovered_ = layout_.chat_chip.contains(x, y);
+            if (chip_hovered_) {
+                chat_alpha_ = 1.0f;
+                chat_last_activity_ms_ = last_now_ms_;
+                chat_wake_pending_ = true;
+                chat_hovered_ = layout_.chat_panel.contains(x, y);
+            } else {
+                chat_hovered_ = false;
+            }
+        } else {
+            chip_hovered_ = false;
+            chat_hovered_ = layout_.chat_panel.contains(x, y);
+            if (chat_hovered_) {
+                chat_alpha_ = 1.0f;
+                chat_last_activity_ms_ = last_now_ms_;
+                chat_wake_pending_ = true;
+            }
+        }
+    } else {
+        chip_hovered_ = false;
+        chat_hovered_ = false;
+    }
     hovered_ = hit_control(x, y, true, true);
     return shields_point(x, y);
 }

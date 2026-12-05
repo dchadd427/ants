@@ -85,13 +85,13 @@ if np is not None:
 # All 4 Team Planted Bombs (`129..132`) & Blazing Wall Fire (`134:wallup04`)
 # ---------------------------------------------------------------------------
 
-def _build_team_bomb(name: str, body_mat: str, accent_mat: str) -> SceneBuilder:
-    """High-craft tapered ordnance canister matching `129..132`: riveted foot, team enamel casing, dark-crimson shoulder, bolted magenta blast cap, braided fuse & real-time GPU sparkler."""
+def _build_team_bomb(name: str, body_mat: str, trim_mat: str = "item_steel_dark") -> SceneBuilder:
+    """High-craft tapered team ordnance canister (`129..132`) with unmistakable team-colored dome cap & body, machined hardware, braided fuse & real-time GPU sparkler."""
     register_item_materials()
     sc = SceneBuilder(name=name)
     sc.set_node_transform("bomb_root", translation=(0.0, 0.0, 0.0))
 
-    # 1. Rounded riveted crimson-steel lower foot & gunmetal clamp ring (authentic tapered chalice base of `129..132`).
+    # 1. Rounded riveted gunmetal lower foot & clamp ring (clean dark anchor that never muddies team color).
     base_prof = [
         (0.000, 0.000),
         (0.094, 0.000),
@@ -99,10 +99,10 @@ def _build_team_bomb(name: str, body_mat: str, accent_mat: str) -> SceneBuilder:
         (0.122, 0.048),
         (0.118, 0.066),
     ]
-    base_cap = lathe(base_prof, radial_segs=32, cap_bottom=False, cap_top=True, axis="y", name=f"{name}_base", material="item_bomb_crimson")
-    foot_ring = torus_arc(0.120, 0.009, u_segs=32, v_segs=10, plane="xz", name=f"{name}_foot_ring", material="item_steel_dark").translate(0.0, 0.062, 0.0)
+    base_cap = lathe(base_prof, radial_segs=32, cap_bottom=False, cap_top=True, axis="y", name=f"{name}_base", material="item_steel_dark")
+    foot_ring = torus_arc(0.120, 0.009, u_segs=32, v_segs=10, plane="xz", name=f"{name}_foot_ring", material=trim_mat).translate(0.0, 0.062, 0.0)
 
-    # 2. Tapered upward-flaring team-colored glossy enamel ordnance body with machined center channel & bolt studs!
+    # 2. Tapered upward-flaring team-colored glossy enamel ordnance body with machined center channel!
     body_prof = [
         (0.116, 0.064),
         (0.128, 0.105),
@@ -118,17 +118,22 @@ def _build_team_bomb(name: str, body_mat: str, accent_mat: str) -> SceneBuilder:
         (1.00, 1.00, 1.00),
     )
 
-    # 3. Iconic deep crimson warning shoulder band present under the purple lid on ALL 4 1998 bombs (`129..132`)!
+    # 3. Deeper team-colored beveled shoulder collar under the overhanging blast dome (reinforces team color from every angle!).
     shoulder_prof = [
         (0.148, 0.244),
         (0.156, 0.260),
         (0.166, 0.308),
         (0.162, 0.328),
     ]
-    crimson_band = lathe(shoulder_prof, radial_segs=36, cap_bottom=True, cap_top=True, axis="y", name=f"{name}_shoulder", material="item_bomb_crimson")
-    mid_clamp = torus_arc(0.152, 0.0085, u_segs=36, v_segs=10, plane="xz", name=f"{name}_mid_clamp", material="item_steel_dark").translate(0.0, 0.246, 0.0)
+    shoulder_band = gradient_y_tint(
+        lathe(shoulder_prof, radial_segs=36, cap_bottom=True, cap_top=True, axis="y", name=f"{name}_shoulder", material=body_mat),
+        (0.72, 0.72, 0.75),
+        (0.92, 0.92, 0.94),
+    )
+    mid_clamp = torus_arc(0.152, 0.0085, u_segs=36, v_segs=10, plane="xz", name=f"{name}_mid_clamp", material=trim_mat).translate(0.0, 0.246, 0.0)
 
-    # 4. Signature overhanging domed magenta-purple metallic blast cap with dark rim seal, 8 perimeter hex bolts & brass fuse bushing!
+    # 4. Bold overhanging domed team-colored metallic blast cap (hero silhouette from 53-deg top-down camera!)
+    #    with crisp metal rim seal, 8 perimeter hex bolts & brass fuse bushing!
     cap_prof = [
         (0.156, 0.324),
         (0.184, 0.336),
@@ -140,25 +145,25 @@ def _build_team_bomb(name: str, body_mat: str, accent_mat: str) -> SceneBuilder:
         (0.044, 0.410),
         (0.000, 0.408),
     ]
-    purple_cap = gradient_y_tint(
-        lathe(cap_prof, radial_segs=40, cap_bottom=True, cap_top=False, axis="y", name=f"{name}_collar", material="item_bomb_purple"),
-        (0.76, 0.72, 0.82),
-        (1.04, 1.00, 1.04),
+    team_cap = gradient_y_tint(
+        lathe(cap_prof, radial_segs=40, cap_bottom=True, cap_top=False, axis="y", name=f"{name}_collar", material=body_mat),
+        (0.82, 0.82, 0.84),
+        (1.00, 1.00, 1.00),
     )
-    cap_seal = torus_arc(0.172, 0.009, u_segs=36, v_segs=10, plane="xz", name=f"{name}_cap_seal", material="item_steel_dark").translate(0.0, 0.328, 0.0)
+    cap_seal = torus_arc(0.172, 0.009, u_segs=36, v_segs=10, plane="xz", name=f"{name}_cap_seal", material=trim_mat).translate(0.0, 0.328, 0.0)
 
-    parts: List[MeshPart] = [base_cap, foot_ring, canister, crimson_band, mid_clamp, purple_cap, cap_seal]
+    parts: List[MeshPart] = [base_cap, foot_ring, canister, shoulder_band, mid_clamp, team_cap, cap_seal]
 
     # Machined armor hardware: 8 lower foot rivets, 4 vertical armored strap ribs & 8 top hex bolts around the blast cap!
     for k in range(8):
         ang = 2.0 * math.pi * k / 8.0 + math.pi / 8.0
         ca, sa = math.cos(ang), math.sin(ang)
         parts.append(
-            sphere(0.0085, u_segs=10, v_segs=8, name=f"{name}_foot_rivet_{k}", material="item_steel_dark")
+            sphere(0.0085, u_segs=10, v_segs=8, name=f"{name}_foot_rivet_{k}", material=trim_mat)
             .translate(0.124 * ca, 0.044, 0.124 * sa)
         )
         parts.append(
-            cylinder(0.011, 0.011, 0.014, radial_segs=6, bevel=0.002, axis="y", name=f"{name}_cap_bolt_{k}", material="item_steel_dark")
+            cylinder(0.011, 0.011, 0.014, radial_segs=6, bevel=0.002, axis="y", name=f"{name}_cap_bolt_{k}", material=trim_mat)
             .rotate_xyz(ry=ang)
             .translate(0.136 * ca, 0.422, 0.136 * sa)
         )
@@ -166,7 +171,7 @@ def _build_team_bomb(name: str, body_mat: str, accent_mat: str) -> SceneBuilder:
         ang = 2.0 * math.pi * k / 4.0 + math.pi / 4.0
         ca, sa = math.cos(ang), math.sin(ang)
         strap = (
-            rounded_box(0.018, 0.178, 0.012, bevel=0.003, segs=2, name=f"{name}_strap_{k}", material="item_steel_dark")
+            rounded_box(0.018, 0.178, 0.012, bevel=0.003, segs=2, name=f"{name}_strap_{k}", material=trim_mat)
             .rotate_xyz(rx=+0.184)
             .rotate_xyz(ry=math.atan2(ca, sa))
             .translate(0.135 * ca, 0.155, 0.135 * sa)
@@ -174,7 +179,7 @@ def _build_team_bomb(name: str, body_mat: str, accent_mat: str) -> SceneBuilder:
         parts.append(strap)
 
     # Stepped gunmetal + knurled brass hex fuse bushing seated cleanly in the recessed blast cap dish!
-    grommet = cylinder(0.048, 0.042, 0.022, radial_segs=20, bevel=0.004, axis="y", name=f"{name}_grommet", material="item_steel_dark").translate(0.0, 0.420, 0.0)
+    grommet = cylinder(0.048, 0.042, 0.022, radial_segs=20, bevel=0.004, axis="y", name=f"{name}_grommet", material=trim_mat).translate(0.0, 0.420, 0.0)
     brass_nut = cylinder(0.032, 0.030, 0.020, radial_segs=6, bevel=0.003, axis="y", name=f"{name}_brass_nut", material="item_gear_brass").translate(0.0, 0.436, 0.0)
     parts.extend([grommet, brass_nut])
 
@@ -233,19 +238,19 @@ def _build_team_bomb(name: str, body_mat: str, accent_mat: str) -> SceneBuilder:
 
 
 def build_redbomb() -> SceneBuilder:
-    return _build_team_bomb("item_redbomb", "item_bomb_red", "item_bomb_crimson")
+    return _build_team_bomb("item_redbomb", "item_bomb_red", "item_steel_dark")
 
 
 def build_greenbomb() -> SceneBuilder:
-    return _build_team_bomb("item_greenbomb", "item_bomb_green", "item_bomb_crimson")
+    return _build_team_bomb("item_greenbomb", "item_bomb_green", "item_steel_dark")
 
 
 def build_blackbomb() -> SceneBuilder:
-    return _build_team_bomb("item_blackbomb", "item_bomb_black", "item_bomb_crimson")
+    return _build_team_bomb("item_blackbomb", "item_bomb_black", "item_machined_steel")
 
 
 def build_bluebomb() -> SceneBuilder:
-    return _build_team_bomb("item_bluebomb", "item_bomb_blue", "item_bomb_crimson")
+    return _build_team_bomb("item_bluebomb", "item_bomb_blue", "item_steel_dark")
 
 
 def build_wallup04() -> SceneBuilder:
@@ -423,7 +428,7 @@ def _build_mud_lobe(
     except ImportError:
         from mesh_core import get_lod  # type: ignore
     lod = get_lod()
-    n_segs = max(12, int(round(segs * 0.55))) if lod == "item_game" else max(10, int(segs))
+    n_segs = max(14, int(round(segs * 0.78))) if lod == "item_game" else max(10, int(segs))
 
     rings = (
         (0.000, 1.00, c_rim),

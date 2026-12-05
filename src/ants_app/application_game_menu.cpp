@@ -45,7 +45,8 @@ void Application::load_hud_art() {
 }
 
 void Application::apply_hud_art() {
-    const bool show = menu_settings_.hud_art_new && hud_art_.loaded();
+    // 3D mode always uses modern high-DPI cursors/art (never 1998 CHD sprites); 2D Classic respects hud_art_new.
+    const bool show = (menu_settings_.hud_art_new || (renderer_ && renderer_->is_view_3d_active())) && hud_art_.loaded();
     hud_.set_art(show ? &hud_art_ : nullptr);
     check_hud_art();
 }
@@ -360,6 +361,7 @@ bool Application::game_menu_do(int action) {
     if (action == gm::kActLeave) {
         game_menu_open_ = false;
         game_menu_closing_ = false;
+        hud_.set_menu_latched(false);
         confirm_quit();
         return true;
     }

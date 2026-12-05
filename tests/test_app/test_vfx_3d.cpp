@@ -325,6 +325,19 @@ void run_cpu_tests() {
         dead.draw_y = 12 * 32 + 16;
         scene.ants.push_back(dead);
 
+        ants::app::SceneAnt igniter{};
+        igniter.id = 90u;
+        igniter.player_id = 1u;
+        igniter.type = ants::sim::AntType::Fire;
+        igniter.state = ants::sim::UnitState::PlacingFire;
+        igniter.facing = 4u;  // South -> target tile (15, 13)
+        igniter.tile_x = 15;
+        igniter.tile_y = 12;
+        igniter.draw_x = 15 * 32 + 16;
+        igniter.draw_y = 12 * 32 + 16;
+        igniter.clip_elapsed_ms = 1200u;
+        scene.ants.push_back(igniter);
+
         ants::app::SceneTransientSprite xm{};
         xm.anim_name = "xmarks";
         xm.px = 13 * 32 + 16;
@@ -354,6 +367,8 @@ void run_cpu_tests() {
         ASSERT_EQ(vfx.counts.deaths, 1u);
         ASSERT_EQ(vfx.counts.xmarks, 1u);
         ASSERT_EQ(vfx.counts.powerup_rings, 1u);
+        ASSERT_EQ(vfx.counts.fire_preignitions, 1u);
+        ASSERT_EQ(vfx.fire_emitters.size(), 2u);  // 1 FireWall + 1 target-tile starter flame
         ASSERT_GT(vfx.alpha_billboards.size(), 30u);
         ASSERT_GT(vfx.additive_billboards.size(), 20u);
         ASSERT_GT(vfx.alpha_discs.size(), 3u);
@@ -378,6 +393,7 @@ void run_cpu_tests() {
         scene.transient_sprites.clear();  // xmarks is client click feedback; test world VFX strictly
         collect_vfx_frame(scene, &shrouded, 0.0f, 32.0f, 0.0f, 32.0f, 1.5f, nullptr, nullptr, vfx);
         ASSERT_EQ(vfx.fire_emitters.size(), 0u);
+        ASSERT_EQ(vfx.counts.fire_preignitions, 0u);
         ASSERT_EQ(vfx.spark_emitters.size(), 0u);
         ASSERT_EQ(vfx.alpha_billboards.size(), 0u);
         ASSERT_EQ(vfx.additive_billboards.size(), 0u);

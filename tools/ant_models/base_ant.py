@@ -248,9 +248,6 @@ def _build_mandibles(scene: SceneBuilder, head_center: Tuple[float, float, float
     if lod == "lod1":
         claw_pts = [claw_pts[0], claw_pts[2], claw_pts[4]]
         claw_rads = [claw_rads[0], claw_rads[2], claw_rads[4]]
-    elif lod == "lod0":
-        claw_pts = [claw_pts[0], claw_pts[1], claw_pts[3], claw_pts[4]]
-        claw_rads = [claw_rads[0], claw_rads[1], claw_rads[3], claw_rads[4]]
     claw_main = curved_tube(
         claw_pts,
         claw_rads,
@@ -280,7 +277,7 @@ def _build_mandibles(scene: SceneBuilder, head_center: Tuple[float, float, float
         scene.add_mirrored("mandibles", p.translate(-jaw_hinge[0], -jaw_hinge[1], -jaw_hinge[2]))
     scene.set_node_transform("mandibles", translation=jaw_hinge)
 
-    if lod == "showcase":
+    if lod != "lod1":
         mouth_cleft = (
             ellipsoid(0.032, 0.018, 0.022, u_segs=14, v_segs=8, name="mouth_cleft", material="chitin_dark")
             .translate(0.0, hy - 0.132, hz + 0.126)
@@ -410,7 +407,7 @@ def _build_eyes(
             .translate(ex, ey, eye_z)
         )
         eye_parts: List[MeshPart] = [sclera, pupil]
-        if lod == "showcase":
+        if lod != "lod1":
             socket_rim = (
                 torus_arc(0.0675 * s, 0.0032 * s, u_segs=26, v_segs=10, plane="xy", name=f"eye_socket_rim_{tag}", material="chitin_dark")
                 .scale(0.97, 1.03 * a, 0.85)
@@ -418,6 +415,8 @@ def _build_eyes(
                 .rotate_xyz(rx=eye_rx, ry=yaw)
                 .translate(ex, ey, eye_z)
             )
+            eye_parts = [socket_rim, sclera, pupil]
+        if lod == "showcase":
             limbal = (
                 ellipsoid(0.0372 * ps * s, 0.0398 * ps * s * a_p, 0.0265 * ps * s, u_segs=22, v_segs=12, name=f"limbal_{tag}", material="eye_limbal")
                 .translate(-side * 0.0018 * s, 0.0010 * s + dy_p, 0.0392 * s + z_shift)
@@ -450,7 +449,7 @@ def _build_eyes(
         scene.add(lid_node, _build_eyelid_shell(f"{lid_node}_shell", yaw_y=yaw, scale=s, aspect=a))
         scene.set_node_transform(lid_node, translation=(ex, ey, eye_z), rotation=rest_rot)
 
-        if style != "none" and lod == "showcase":
+        if style != "none" and lod != "lod1":
             dy_in, dy_mid, dy_out, z_push = _BROW_PRESETS[style][b_idx]
             # Flush low-profile orbital arch blended smoothly into the forehead (no protruding crease).
             brow_pts = [
@@ -476,7 +475,7 @@ def _build_eyes(
             )
             scene.add("eyes", brow_cap)
 
-        if include_brows and lod == "showcase":
+        if include_brows and lod != "lod1":
             lid_pts = [
                 (ex - side * 0.052 * s, ey + 0.072 * s * a, eye_z + 0.018 * s),
                 (ex, ey + 0.081 * s * a, eye_z + 0.020 * s),

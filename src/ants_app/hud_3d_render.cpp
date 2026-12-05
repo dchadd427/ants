@@ -74,6 +74,62 @@ void draw_glass_panel(IRenderer& renderer, const LayoutRect& r, ColorRGBA fill =
     }
 }
 
+/// Draws the unobtrusive translucent corner chip shown while 3D chat is auto-hidden.
+void draw_chat_chip(IRenderer& renderer, const LayoutRect& chip, bool chat_writable, bool hovered) {
+    if (chip.w <= 4 || chip.h <= 4) return;
+    renderer.fill_rect(chip.x - 1, chip.y - 1, chip.w + 2, chip.h + 2, ColorRGBA{4, 7, 10, 72});
+    renderer.fill_rect(chip.x, chip.y, chip.w, chip.h,
+                       ColorRGBA{14, 19, 24, hovered ? uint8_t{188} : uint8_t{140}});
+    renderer.draw_rect(chip.x, chip.y, chip.w, chip.h,
+                       hovered ? with_alpha(kAmber, 180) : ColorRGBA{160, 178, 198, 72});
+    if (chip.w > 4) {
+        renderer.fill_rect(chip.x + 1, chip.y + 1, chip.w - 2, 1, ColorRGBA{255, 255, 255, 22});
+    }
+    // Minimal chat speech-pip accent
+    const int32_t px = chip.x + 6;
+    const int32_t py = chip.y + (chip.h - 4) / 2;
+    renderer.fill_rect(px, py, 5, 4, with_alpha(kAmber, hovered ? uint8_t{230} : uint8_t{175}));
+    renderer.fill_rect(px + 1, py + 4, 2, 1, with_alpha(kAmber, hovered ? uint8_t{200} : uint8_t{140}));
+
+    const std::string label = chat_writable ? "Chat [Enter]" : "Chat";
+    const int32_t text_x = px + 8;
+    const int32_t max_w = std::max(8, chip.right() - 4 - text_x);
+    const int32_t tw = std::min(max_w, renderer.get_text_width(label, FontSize::Px10));
+    const int32_t ty = chip.y + (chip.h - font_cell_height(FontSize::Px10)) / 2;
+    const ColorRGBA col = hovered ? ColorRGBA{244, 248, 252, 240} : ColorRGBA{212, 222, 234, 188};
+    renderer.draw_text_squeezed(label, text_x + std::max(0, (max_w - tw) / 2), ty, col, FontSize::Px10, max_w);
+}
+
+/// Draws chamfered warm-gold L-brackets at all four corners of a tactical bezel frame.
+void draw_corner_brackets(IRenderer& renderer, const LayoutRect& r, int32_t arm,
+                          ColorRGBA gold, ColorRGBA glint, ColorRGBA shadow) {
+    if (r.w < arm * 2 + 4 || r.h < arm * 2 + 4) return;
+    // Top-left
+    renderer.fill_rect(r.x - 1, r.y - 1, arm + 2, 3, shadow);
+    renderer.fill_rect(r.x - 1, r.y - 1, 3, arm + 2, shadow);
+    renderer.fill_rect(r.x + 1, r.y, arm - 1, 2, gold);
+    renderer.fill_rect(r.x, r.y + 1, 2, arm - 1, gold);
+    renderer.fill_rect(r.x + 1, r.y + 1, 1, 1, glint);
+    // Top-right
+    renderer.fill_rect(r.right() - arm - 1, r.y - 1, arm + 2, 3, shadow);
+    renderer.fill_rect(r.right() - 2, r.y - 1, 3, arm + 2, shadow);
+    renderer.fill_rect(r.right() - arm, r.y, arm - 1, 2, gold);
+    renderer.fill_rect(r.right() - 2, r.y + 1, 2, arm - 1, gold);
+    renderer.fill_rect(r.right() - 2, r.y + 1, 1, 1, glint);
+    // Bottom-left
+    renderer.fill_rect(r.x - 1, r.bottom() - 2, arm + 2, 3, shadow);
+    renderer.fill_rect(r.x - 1, r.bottom() - arm - 1, 3, arm + 2, shadow);
+    renderer.fill_rect(r.x + 1, r.bottom() - 2, arm - 1, 2, gold);
+    renderer.fill_rect(r.x, r.bottom() - arm, 2, arm - 1, gold);
+    renderer.fill_rect(r.x + 1, r.bottom() - 2, 1, 1, glint);
+    // Bottom-right
+    renderer.fill_rect(r.right() - arm - 1, r.bottom() - 2, arm + 2, 3, shadow);
+    renderer.fill_rect(r.right() - 2, r.bottom() - arm - 1, 3, arm + 2, shadow);
+    renderer.fill_rect(r.right() - arm, r.bottom() - 2, arm - 1, 2, gold);
+    renderer.fill_rect(r.right() - 2, r.bottom() - arm, 2, arm - 1, gold);
+    renderer.fill_rect(r.right() - 2, r.bottom() - 2, 1, 1, glint);
+}
+
 /// Draws a sleek interactive pill button with hover/press/active amber states.
 void draw_glass_button(IRenderer& renderer,
                        const LayoutRect& r,
@@ -280,6 +336,16 @@ void Hud3D::render(IRenderer& renderer,
                    const sim::WorldState& world,
                    const RenderParams& params,
                    const std::function<void(const LayoutRect&)>& draw_radar_fn) {
+    size_t chat_count = 0u;
+    uint32_t newest_chat_ms = 0u;
+    if (params.chat_items != nullptr && !params.chat_items->empty()) {
+        chat_count = params.chat_items->size();
+        for (const ChatItem& item : *params.chat_items) {
+            if (item.posted_ms > newest_chat_ms) newest_chat_ms = item.posted_ms;
+        }
+    }
+    sync_chat_activity(params.now_ms, chat_count, newest_chat_ms, !params.chat_input.empty());
+
     const bool animating_in = entrance_progress_ < 0.999f;
     const float off = animating_in ? (1.0f - std::clamp(entrance_progress_, 0.0f, 1.0f)) : 0.0f;
     const int32_t hud_alpha = animating_in
@@ -411,86 +477,96 @@ void Hud3D::render(IRenderer& renderer,
         }
     }
 
-    // 3. Bottom-Left Translucent Chat & News-Flash Feed + [All]/[Team] + Enter Input Box
+    // 3. Bottom-Left Auto-Hiding Translucent Chat & News-Flash Feed + [All]/[Team] + Enter Input Box
     if (chat_visible_) {
         if (animating_in) renderer.set_origin(0, static_cast<int32_t>(std::lround(32.0f * off)));
-        const bool active_chat = chat_hovered_ || !params.chat_input.empty();
-        const uint8_t panel_alpha = active_chat ? uint8_t{208} : uint8_t{178};
-        draw_glass_panel(renderer, layout_.chat_panel, ColorRGBA{14, 19, 24, panel_alpha});
+        if (chat_panel_active()) {
+            const int32_t chat_scale = std::clamp(
+                static_cast<int32_t>(std::lround(static_cast<float>(hud_alpha) * chat_alpha_)), 0, 255);
+            const bool fade_chat = (chat_scale != hud_alpha);
+            if (fade_chat) renderer.set_alpha_scale(chat_scale);
 
-        const LayoutRect& feed = layout_.chat_feed;
-        if (params.chat_items != nullptr && !params.chat_items->empty()) {
-            struct RenderedLine {
-                std::string text;
-                ColorRGBA color;
-            };
-            const int32_t line_h = font_cell_height(FontSize::Px12) + 1;
-            const size_t max_lines = static_cast<size_t>(std::max(1, feed.h / line_h));
-            std::vector<RenderedLine> lines;
-            const size_t n = params.chat_items->size();
-            const size_t start = (n > 8) ? (n - 8) : 0;
-            for (size_t idx = start; idx < n; ++idx) {
-                const ChatItem& item = (*params.chat_items)[idx];
-                const uint32_t age_ms = (params.now_ms >= item.posted_ms) ? (params.now_ms - item.posted_ms) : 0u;
-                uint8_t fade = 255;
-                if (!active_chat) {
-                    if (age_ms > 20000u) fade = 148;
-                    else if (age_ms > 10000u) fade = static_cast<uint8_t>(255u - ((age_ms - 10000u) * 107u) / 10000u);
-                }
-                ColorRGBA hdr_col = kAmber;
-                if (item.color <= 3) {
-                    const uint8_t team_idx = static_cast<uint8_t>(3u - (item.color & 3u));
-                    hdr_col = kTeamAccent[team_idx];
-                } else if (item.color == 4) {
-                    hdr_col = kAmber;
-                }
-                const std::string combined = item.header.empty() ? item.body : (item.header + " " + item.body);
-                const auto wrapped = wrap_label_text(renderer, combined, std::max(40, feed.w - 4), FontSize::Px12);
-                for (size_t li = 0; li < wrapped.size(); ++li) {
-                    const ColorRGBA col = (li == 0 && item.color == 4)
-                        ? with_alpha(kAmber, fade)
-                        : (li == 0 && item.color <= 3 ? with_alpha(hdr_col, fade) : with_alpha(kTextPrimary, fade));
-                    lines.push_back(RenderedLine{wrapped[li], col});
-                }
-            }
-            if (lines.size() > max_lines) {
-                lines.erase(lines.begin(), lines.begin() + static_cast<std::ptrdiff_t>(lines.size() - max_lines));
-            }
-            renderer.set_clip_rect(feed.x, feed.y, feed.w, feed.h);
-            int32_t y = feed.bottom() - static_cast<int32_t>(lines.size()) * line_h;
-            for (const auto& rl : lines) {
-                renderer.draw_text(rl.text, feed.x + 2, y, rl.color, FontSize::Px12);
-                y += line_h;
-            }
-            renderer.clear_clip_rect();
-        } else {
-            renderer.draw_text("Battlefield comms ready.", feed.x + 4, feed.bottom() - 16, kTextMuted, FontSize::Px12);
-        }
+            const bool active_chat = chat_hovered_ || !params.chat_input.empty();
+            const uint8_t panel_alpha = active_chat ? uint8_t{208} : uint8_t{178};
+            draw_glass_panel(renderer, layout_.chat_panel, ColorRGBA{14, 19, 24, panel_alpha});
 
-        if (params.chat_writable) {
-            const bool to_team = chat_target_team(params.is_on_team);
-            draw_glass_button(renderer, layout_.btn_chat_all, "All",
-                              hovered_ == Control::ChatAll, pressed_ == Control::ChatAll, !to_team,
-                              true, FontSize::Px10, kAmber);
-            draw_glass_button(renderer, layout_.btn_chat_team, "Team",
-                              hovered_ == Control::ChatTeam, pressed_ == Control::ChatTeam, to_team,
-                              params.is_on_team, FontSize::Px10, kAllyBadgeText);
-
-            const LayoutRect& inp = layout_.chat_input;
-            renderer.fill_rect(inp.x, inp.y, inp.w, inp.h, kGlassDeep);
-            renderer.draw_rect(inp.x, inp.y, inp.w, inp.h,
-                               !params.chat_input.empty() ? with_alpha(kAmber, 185) : kGlassBorder);
-            const int32_t iy = inp.y + (inp.h - font_cell_height(FontSize::Px12)) / 2;
-            if (params.chat_input.empty()) {
-                renderer.draw_text_squeezed("Enter to chat...", inp.x + 5, iy, kTextMuted, FontSize::Px12,
-                                            std::max(10, inp.w - 10));
-                if (params.chat_caret_visible) {
-                    renderer.fill_rect(inp.x + 4, inp.y + 4, 1, inp.h - 8, with_alpha(kAmber, 190));
+            const LayoutRect& feed = layout_.chat_feed;
+            if (params.chat_items != nullptr && !params.chat_items->empty()) {
+                struct RenderedLine {
+                    std::string text;
+                    ColorRGBA color;
+                };
+                const int32_t line_h = font_cell_height(FontSize::Px12) + 1;
+                const size_t max_lines = static_cast<size_t>(std::max(1, feed.h / line_h));
+                std::vector<RenderedLine> lines;
+                const size_t n = params.chat_items->size();
+                const size_t start = (n > 8) ? (n - 8) : 0;
+                for (size_t idx = start; idx < n; ++idx) {
+                    const ChatItem& item = (*params.chat_items)[idx];
+                    const uint32_t age_ms = (params.now_ms >= item.posted_ms) ? (params.now_ms - item.posted_ms) : 0u;
+                    uint8_t fade = 255;
+                    if (!active_chat) {
+                        if (age_ms > 20000u) fade = 148;
+                        else if (age_ms > 10000u) fade = static_cast<uint8_t>(255u - ((age_ms - 10000u) * 107u) / 10000u);
+                    }
+                    ColorRGBA hdr_col = kAmber;
+                    if (item.color <= 3) {
+                        const uint8_t team_idx = static_cast<uint8_t>(3u - (item.color & 3u));
+                        hdr_col = kTeamAccent[team_idx];
+                    } else if (item.color == 4) {
+                        hdr_col = kAmber;
+                    }
+                    const std::string combined = item.header.empty() ? item.body : (item.header + " " + item.body);
+                    const auto wrapped = wrap_label_text(renderer, combined, std::max(40, feed.w - 4), FontSize::Px12);
+                    for (size_t li = 0; li < wrapped.size(); ++li) {
+                        const ColorRGBA col = (li == 0 && item.color == 4)
+                            ? with_alpha(kAmber, fade)
+                            : (li == 0 && item.color <= 3 ? with_alpha(hdr_col, fade) : with_alpha(kTextPrimary, fade));
+                        lines.push_back(RenderedLine{wrapped[li], col});
+                    }
                 }
+                if (lines.size() > max_lines) {
+                    lines.erase(lines.begin(), lines.begin() + static_cast<std::ptrdiff_t>(lines.size() - max_lines));
+                }
+                renderer.set_clip_rect(feed.x, feed.y, feed.w, feed.h);
+                int32_t y = feed.bottom() - static_cast<int32_t>(lines.size()) * line_h;
+                for (const auto& rl : lines) {
+                    renderer.draw_text(rl.text, feed.x + 2, y, rl.color, FontSize::Px12);
+                    y += line_h;
+                }
+                renderer.clear_clip_rect();
             } else {
-                draw_edit_line(renderer, params.chat_input, inp.x + 5, iy, std::max(10, inp.w - 10),
-                               true, params.chat_caret_visible, kTextPrimary, FontSize::Px12, layout_.canvas.w);
+                renderer.draw_text("Battlefield comms ready.", feed.x + 4, feed.bottom() - 16, kTextMuted, FontSize::Px12);
             }
+
+            if (params.chat_writable) {
+                const bool to_team = chat_target_team(params.is_on_team);
+                draw_glass_button(renderer, layout_.btn_chat_all, "All",
+                                  hovered_ == Control::ChatAll, pressed_ == Control::ChatAll, !to_team,
+                                  true, FontSize::Px10, kAmber);
+                draw_glass_button(renderer, layout_.btn_chat_team, "Team",
+                                  hovered_ == Control::ChatTeam, pressed_ == Control::ChatTeam, to_team,
+                                  params.is_on_team, FontSize::Px10, kAllyBadgeText);
+
+                const LayoutRect& inp = layout_.chat_input;
+                renderer.fill_rect(inp.x, inp.y, inp.w, inp.h, kGlassDeep);
+                renderer.draw_rect(inp.x, inp.y, inp.w, inp.h,
+                                   !params.chat_input.empty() ? with_alpha(kAmber, 185) : kGlassBorder);
+                const int32_t iy = inp.y + (inp.h - font_cell_height(FontSize::Px12)) / 2;
+                if (params.chat_input.empty()) {
+                    renderer.draw_text_squeezed("Enter to chat...", inp.x + 5, iy, kTextMuted, FontSize::Px12,
+                                                std::max(10, inp.w - 10));
+                    if (params.chat_caret_visible) {
+                        renderer.fill_rect(inp.x + 4, inp.y + 4, 1, inp.h - 8, with_alpha(kAmber, 190));
+                    }
+                } else {
+                    draw_edit_line(renderer, params.chat_input, inp.x + 5, iy, std::max(10, inp.w - 10),
+                                   true, params.chat_caret_visible, kTextPrimary, FontSize::Px12, layout_.canvas.w);
+                }
+            }
+            if (fade_chat) renderer.set_alpha_scale(hud_alpha);
+        } else {
+            draw_chat_chip(renderer, layout_.chat_chip, params.chat_writable, chip_hovered_);
         }
     }
 
@@ -648,19 +724,49 @@ void Hud3D::render(IRenderer& renderer,
         }
     }
 
-    // 6. Bottom-Right Framed Tactical Minimap (wraps existing hud_radar.cpp; NO +/- zoom buttons!)
+    // 6. Bottom-Right Framed Modern Tactical Minimap (chamfered gold bezel; NO +/- zoom buttons!)
     {
         if (animating_in) {
             const int32_t d = static_cast<int32_t>(std::lround(24.0f * off));
             renderer.set_origin(d, d);
         }
-        draw_glass_panel(renderer, layout_.minimap_frame);
+        const LayoutRect& frame = layout_.minimap_frame;
+        draw_glass_panel(renderer, frame, ColorRGBA{12, 17, 22, 222}, ColorRGBA{154, 174, 196, 72});
+
+        // Compact tactical header strip
+        const LayoutRect& hdr = layout_.minimap_header;
+        if (hdr.w > 16 && hdr.h >= 10) {
+            renderer.fill_rect(hdr.x, hdr.y, hdr.w, hdr.h, ColorRGBA{8, 12, 17, 212});
+            const int32_t pip_y = hdr.y + (hdr.h - 3) / 2;
+            renderer.fill_rect(hdr.x + 5, pip_y - 1, 5, 5, ColorRGBA{46, 210, 122, 60});
+            renderer.fill_rect(hdr.x + 6, pip_y, 3, 3, kEmeraldFill);
+            const int32_t label_x = hdr.x + 13;
+            const int32_t label_y = hdr.y + (hdr.h - font_cell_height(FontSize::Px10)) / 2;
+            renderer.draw_text_squeezed("TACTICAL MAP", label_x, label_y,
+                                        ColorRGBA{204, 214, 226, 215}, FontSize::Px10,
+                                        std::max(20, hdr.right() - 6 - label_x));
+            renderer.fill_rect(hdr.x + 3, hdr.bottom() - 1, hdr.w - 6, 1, with_alpha(kAmber, 58));
+        }
+
+        // Recessed dark inner shadow well + live modern tactical radar
         const LayoutRect& well = layout_.minimap_well;
-        renderer.fill_rect(well.x, well.y, well.w, well.h, ColorRGBA{6, 9, 13, 255});
+        renderer.fill_rect(well.x - 2, well.y - 2, well.w + 4, well.h + 4, ColorRGBA{3, 5, 9, 232});
+        renderer.fill_rect(well.x, well.y, well.w, well.h, ColorRGBA{7, 11, 16, 255});
         if (draw_radar_fn) {
             draw_radar_fn(layout_.minimap_radar);
         }
-        renderer.draw_rect(well.x - 1, well.y - 1, well.w + 2, well.h + 2, ColorRGBA{164, 184, 206, 78});
+        renderer.draw_rect(well.x - 1, well.y - 1, well.w + 2, well.h + 2, ColorRGBA{148, 168, 190, 74});
+        if (layout_.minimap_radar.w > 2 && layout_.minimap_radar.h > 2) {
+            renderer.draw_rect(layout_.minimap_radar.x, layout_.minimap_radar.y,
+                               layout_.minimap_radar.w, layout_.minimap_radar.h,
+                               ColorRGBA{196, 212, 228, 56});
+        }
+
+        // Chamfered warm-gold tactical corner L-brackets
+        draw_corner_brackets(renderer, frame, 9,
+                             with_alpha(kAmber, 218),
+                             ColorRGBA{255, 236, 174, 240},
+                             ColorRGBA{4, 7, 11, 185});
     }
 
     if (animating_in) {

@@ -189,11 +189,14 @@ public:
 
     // Chat System & Text Input: the chat box is always active while the option "Participate In Chat" is on (there is no focus)
     const std::string& get_chat_input() const noexcept { return chat_input_; }
-    void set_chat_input(const std::string& input) { chat_input_ = input; }
+    void set_chat_input(const std::string& input) {
+        chat_input_ = input;
+        if (modern_3d_hud_ && !chat_input_.empty()) hud_3d_.note_chat_activity(clock_ms());
+    }
     void handle_text_input(const std::string& text);
     /// The chat box as a finger sees it (the log and the input box, 143 px wide) in the picture's pixels: what a tap on a phone opens the keyboard for (Application::web_chat_box)
     LayoutRect chat_box_rect() const noexcept {
-        if (modern_3d_hud_) return hud_3d_.layout().chat_panel;
+        if (modern_3d_hud_) return hud_3d_.chat_interactive_rect();
         const LayoutRect view = layout_.chat_view();
         return LayoutRect{layout_.right(479), view.y, 143, layout_.bottom(437) - view.y};
     }
@@ -203,7 +206,10 @@ public:
     /// The input box takes text now: the player may write and no dialog is open (the same conditions as handle_text_input)
     bool chat_takes_text() const noexcept { return chat_writable() && (!is_modal_open() || countdown_takes_chat()); }
     /// Enter (FUN_010103eb with hasAlly): sends the text to the team when the local player has an ally, else to everybody, and clears the box.
-    void send_chat_message() { send_chat(modern_3d_hud_ ? hud_3d_.chat_target_team(is_on_team_) : is_on_team_); }
+    void send_chat_message() {
+        if (modern_3d_hud_ && chat_writable()) hud_3d_.note_chat_activity(clock_ms());
+        send_chat(modern_3d_hud_ ? hud_3d_.chat_target_team(is_on_team_) : is_on_team_);
+    }
     /// The [All] / [Team] buttons and Enter: sends the text of the chat box (FUN_010103eb) and clears it; nothing when it is empty or chat is off.
     void send_chat(bool to_team);
     /// A network match: called with the text and the team flag of every message the player sends (the entry is also added to the own log at once)
@@ -247,7 +253,7 @@ public:
     /// The top of the log as it is drawn now
     int32_t chat_view_offset() const noexcept { return chat_dragging_ ? chat_drag_offset_ : chat_follow_pos_; }
     bool in_chat_view(int32_t x, int32_t y) const noexcept {
-        return modern_3d_hud_ ? hud_3d_.layout().chat_feed.contains(x, y) : layout_.chat_view().contains(x, y);
+        return modern_3d_hud_ ? (hud_3d_.chat_panel_active() && hud_3d_.layout().chat_feed.contains(x, y)) : layout_.chat_view().contains(x, y);
     }
     /// The transcript the original writes to chat.txt when the program ends: "date @ time", a blank line, then "header body" per entry
     std::string chat_transcript(const std::string& date_time) const;
@@ -560,6 +566,7 @@ private:
     void render_top_bar(IRenderer& renderer, const assets::AssetArchive& assets, const sim::WorldState& world);
     void render_radar(IRenderer& renderer, const assets::AssetArchive& assets, const sim::WorldState& world, const ViewportCamera& camera);
     void render_radar_in_rect(IRenderer& renderer, const assets::AssetArchive& assets, const sim::WorldState& world, const ViewportCamera& camera, const LayoutRect& mini);
+    void render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& world, const ViewportCamera& camera, const LayoutRect& mini);
     void render_modern_3d(IRenderer& renderer, const assets::AssetArchive& assets, const sim::WorldState& world, const ViewportCamera& camera);
     void sync_hud_3d_layout() noexcept;
     void sync_hud_3d_world(const sim::WorldState& world) noexcept;
@@ -705,6 +712,12 @@ private:
     std::vector<uint8_t> radar_terrain_;
     uint32_t radar_map_w_{0};
     uint32_t radar_map_h_{0};
+    std::vector<uint8_t> radar_3d_base_rgba_;
+    uint32_t radar_3d_cache_w_{0};
+    uint32_t radar_3d_cache_h_{0};
+    uint32_t radar_3d_map_w_{0};
+    uint32_t radar_3d_map_h_{0};
+    uint64_t radar_3d_terrain_hash_{0};
 
     PedestalSlot left_pedestal_;
     PedestalSlot right_pedestal_;

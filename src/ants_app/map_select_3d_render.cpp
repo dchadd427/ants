@@ -477,12 +477,11 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
                   hovered_.kind == HitKind::Mode187, pressed_.kind == HitKind::Mode187,
                   can_change_rules(), kEmeraldRim, FontSize::Px10);
 
-    // Row 2: Time Limit
+    // Row 2: Time Limit (both Highest Score and 187 Kills run on the map's match clock, defaulting to 12 min per sim_engine.cpp)
     const int32_t t_ty = lay.rule_time_row.y + (lay.rule_time_row.h - font_cell_height(FontSize::Px12)) / 2;
     renderer.draw_text("Time Limit", lay.rule_time_row.x, t_ty, kTextSecondary, FontSize::Px12);
-    const std::string time_txt = (game_mode_ == 1 || shown_minutes == 0)
-        ? "Unlimited"
-        : (std::to_string(shown_minutes) + " min");
+    const uint32_t display_minutes = (shown_minutes > 0u) ? shown_minutes : 12u;
+    const std::string time_txt = std::to_string(display_minutes) + " min";
     const LayoutRect time_pill{lay.btn_mode_score.x, lay.rule_time_row.y + 2,
                                lay.btn_mode_187.right() - lay.btn_mode_score.x, lay.rule_time_row.h - 4};
     renderer.fill_rect(time_pill.x, time_pill.y, time_pill.w, time_pill.h, kGlassDeep);

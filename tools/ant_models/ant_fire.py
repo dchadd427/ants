@@ -103,7 +103,7 @@ def _subdivided_rounded_box(
     """Build a watertight subdivided rounded box with dense interior face vertices for smooth curving."""
     lod = get_lod()
     if lod in ("lod0", "item_game"):
-        nx, ny, nz = max(2, min(nx, 4)), max(2, min(ny, 4)), 1
+        nx, ny, nz = max(2, min(nx, 10)), max(2, min(ny, 8)), max(1, min(nz, 2))
     elif lod == "lod1":
         nx, ny, nz = 1, 1, 1
     else:
@@ -429,7 +429,7 @@ def _build_fire_helmet(
     )
     scene.add("fire_helmet", dome)
 
-    if lod == "showcase":
+    if lod != "lod1":
         n_out = (len(dome.positions) - u_segs) // 2
         rim_mid = 0.5 * (dome.positions[:u_segs] + dome.positions[n_out : n_out + u_segs])
         rim_center = 0.88 * rim_mid + 0.12 * dome.positions[-u_segs:]
@@ -460,6 +460,28 @@ def _build_fire_helmet(
             deformed = _deform_dome(raw)[0]
             return (hx + float(deformed[0]), shell_y + float(deformed[1]), shell_z + float(deformed[2]))
 
+        crest_samples = [
+            (0.84, 0.0),
+            (1.12, 0.0),
+            (1.36, 0.0),
+            (0.5 * math.pi, 0.0),
+            (1.30, math.pi),
+            (1.02, math.pi),
+            (0.72, math.pi),
+        ]
+        crest_pts = [_sample_dome_surface(phi, az) for phi, az in crest_samples]
+        crest = curved_tube(
+            crest_pts,
+            [0.0115, 0.0135, 0.0145, 0.0150, 0.0145, 0.0135, 0.0115],
+            samples_per_seg=4,
+            radial_segs=10,
+            cap_rings=2,
+            name="helmet_crown_crest",
+            material=_HAT_MAT,
+        )
+        scene.add("fire_helmet", crest)
+
+    if lod == "showcase":
         rib_specs = (
             (180.0, 0.24, 0.0135, "back"),
             (90.0, 0.26, 0.0125, "left"),
@@ -482,27 +504,6 @@ def _build_fire_helmet(
                 material=_HAT_MAT,
             )
             scene.add("fire_helmet", rib)
-
-        crest_samples = [
-            (0.84, 0.0),
-            (1.12, 0.0),
-            (1.36, 0.0),
-            (0.5 * math.pi, 0.0),
-            (1.30, math.pi),
-            (1.02, math.pi),
-            (0.72, math.pi),
-        ]
-        crest_pts = [_sample_dome_surface(phi, az) for phi, az in crest_samples]
-        crest = curved_tube(
-            crest_pts,
-            [0.0115, 0.0135, 0.0145, 0.0150, 0.0145, 0.0135, 0.0115],
-            samples_per_seg=4,
-            radial_segs=10,
-            cap_rings=2,
-            name="helmet_crown_crest",
-            material=_HAT_MAT,
-        )
-        scene.add("fire_helmet", crest)
 
     # 3. Proud, taller upright firefighter front shield wrapping the front crown + bigger crimson 'A' (`afst301`).
     shield_w = dome_rx * 1.98
@@ -557,7 +558,7 @@ def _magnifying_glass_parts(prefix: str = "mag") -> List[MeshPart]:
             material="gear_accent",
         )
     )
-    if lod == "showcase":
+    if lod != "lod1":
         parts.append(
             sphere(0.015, u_segs=12, v_segs=10, name=f"{prefix}_pommel_cap", material="gear_gold_metal")
             .scale(1.0, 0.72, 1.0)
@@ -632,9 +633,9 @@ def _build_fire_belt_and_holster(
     belt_y = float(tc[1]) - 0.030  # ~0.299 world Y: snug waist below right arm, well above hips/legs
     thorax_core = next((p for p in scene.get_node("body") if p.name == "thorax_core"), None)
 
-    # Ray-cast 28 horizontal radial spokes at `belt_y` straight onto `thorax_core` for zero air gap!
+    # Ray-cast horizontal radial spokes at `belt_y` straight onto `thorax_core` for zero air gap!
     lod = get_lod()
-    n_belt = 28 if lod == "showcase" else (10 if lod == "lod0" else 6)
+    n_belt = 28 if lod == "showcase" else (20 if lod == "lod0" else 6)
     belt_pts: List[Tuple[float, float, float]] = []
     if thorax_core is not None:
         tri = thorax_core.positions.astype(np.float64)[thorax_core.indices.reshape(-1, 3)]
