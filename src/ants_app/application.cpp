@@ -229,6 +229,7 @@ bool Application::init(const ApplicationConfig& config) {
 
         renderer_ = std::make_unique<Renderer>();
         renderer_->set_data_root(config_.data_root);
+        renderer_->set_hardware_cursor_enabled(!config_.headless);
         if (!renderer_->init(window_, assets_, use_gl ? BackendKind::Gl2d : BackendKind::Sdl2d)) {
             renderer_.reset();
             SDL_DestroyWindow(window_);
@@ -265,6 +266,9 @@ bool Application::init(const ApplicationConfig& config) {
         std::string err_3d;
         if (!renderer_->enable_view_3d({}, &err_3d)) {
             std::cerr << "[Application] 3D view unavailable (" << err_3d << "); falling back to 2D view" << std::endl;
+        } else if (!config_.headless && renderer_->uses_hardware_cursor_3d()) {
+            SDL_ShowCursor(SDL_ENABLE);
+            if (!pointer_outside_) renderer_->apply_hardware_cursor_3d(CursorType::Normal);
         }
     }
 

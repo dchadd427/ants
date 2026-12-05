@@ -52,6 +52,8 @@ cmake-build-*/
 !assets/ui_3d/btn_icons.png
 !assets/ui_3d/app_icon_3d.png
 !assets/ui_3d/ants_3d.ico
+!assets/ui_3d/cursors/
+!assets/ui_3d/cursors/**
 !tests/data/hud_art/
 !tests/data/hud_art/**
 !tools/hud_art/hands/

@@ -327,20 +327,32 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
         cancel_touch();                                                        // (a finger whose lift will never be heard of must not hold a press, nor block the next ones)
         if (menu_panel_) menu_panel_->cancel_press();                          // (nor a drag of the settings menu's slider that will never see its release)
         set_app_active(false);
-        if (!config_.headless) SDL_ShowCursor(SDL_ENABLE);                     // not ours to hide while another window has the input
+        if (!config_.headless) {
+            if (renderer_) renderer_->restore_default_cursor();
+            SDL_ShowCursor(SDL_ENABLE);                                        // not ours to hide while another window has the input
+        }
     }
     if (we.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
         set_app_active(true);
-        if (!config_.headless && !pointer_outside_) SDL_ShowCursor(SDL_DISABLE);
+        if (!config_.headless && !pointer_outside_) {
+            const bool hw_cur = renderer_ && renderer_->uses_hardware_cursor_3d();
+            SDL_ShowCursor(hw_cur ? SDL_ENABLE : SDL_DISABLE);
+        }
         update_mouse_grab();
     }
     if (we.event == SDL_WINDOWEVENT_ENTER) {
         pointer_outside_ = false;
-        if (!config_.headless) SDL_ShowCursor(SDL_DISABLE);                    // the game's own cursor takes over inside the window
+        if (!config_.headless) {
+            const bool hw_cur = renderer_ && renderer_->uses_hardware_cursor_3d();
+            SDL_ShowCursor(hw_cur ? SDL_ENABLE : SDL_DISABLE);                 // the game's own cursor takes over inside the window
+        }
     }
     if (we.event == SDL_WINDOWEVENT_LEAVE) {
         pointer_outside_ = true;                                               // no more motion arrives: the last position must not keep the map scrolling
-        if (!config_.headless) SDL_ShowCursor(SDL_ENABLE);
+        if (!config_.headless) {
+            if (renderer_) renderer_->restore_default_cursor();
+            SDL_ShowCursor(SDL_ENABLE);
+        }
     }
     if (we.event == SDL_WINDOWEVENT_MINIMIZED || we.event == SDL_WINDOWEVENT_HIDDEN) {
         cancel_touch();

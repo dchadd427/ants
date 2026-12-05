@@ -95,7 +95,8 @@ enum class CursorType : uint8_t {
     ScrollSW = 10,   // Mode 6 dir 5: CUR_SW (Anim 52)
     ScrollW = 11,    // Mode 6 dir 6: CUR_W (Anim 50)
     ScrollNW = 12,   // Mode 6 dir 7: CUR_NW (Anim 47)
-    Food = 13        // Mode 7: c_food (Anim 54)
+    Food = 13,       // Mode 7: c_food (Anim 54)
+    Ping = 14        // Tactical ping reticle (3D mode)
 };
 
 // Authentic Virtual Canvas Constants: the original's screen (ScreenLayout::classic(); the renderer's own canvas is set with Renderer::set_canvas_size)
@@ -665,6 +666,11 @@ public:
     /// The game's own pointer at the click point (screen_x, screen_y): the original's sprites, or, when `art` is given (the HUD art that is in use: hud_art.hpp), its cursor of the same name drawn from
     /// the sheet of the output's scale. The art's cursor is used only while it keeps the original's click point, frame times and sprite sizes (hud_art::cursor_fits); otherwise the original's is drawn.
     void render_software_cursor(CursorType type, int32_t screen_x, int32_t screen_y, uint32_t anim_tick = 0, const hud_art::Art* art = nullptr);
+    /// Custom 3D OS hardware cursor controls (zero-latency native cursor on desktop; software texture fallback on web/headless).
+    void set_hardware_cursor_enabled(bool enabled) noexcept { hw_cursor_allowed_ = enabled; }
+    bool uses_hardware_cursor_3d() const noexcept { return view_3d_active_ && hw_cursors_ready_; }
+    void apply_hardware_cursor_3d(CursorType type);
+    void restore_default_cursor() noexcept;
 
 private:
     void render_terrain_layer1(const SceneList& scene);
@@ -753,7 +759,7 @@ private:
     TextureHandle rgba_texture_{};         // streaming texture for draw_rgba_image
     uint64_t art_generation_{0};                           // the HUD art that art_textures_ were made from (hud_art::Art::generation; 0: none)
     uint64_t cursor_art_generation_{0};                    // the HUD art that cursor_art_fit_ was asked for
-    std::array<int8_t, 14> cursor_art_fit_{};              // for each CursorType: whether that art's cursor fits the original's (-1: not asked yet, 0: no, 1: yes)
+    std::array<int8_t, 15> cursor_art_fit_{};              // for each CursorType: whether that art's cursor fits the original's (-1: not asked yet, 0: no, 1: yes)
     std::array<bool, 6> art_failed_{};                     // a sheet that could not be read or made a texture: said once, and not tried again until another set comes
     std::array<TextureHandle, 6> art_textures_{};          // its sheets at 1x, 2x and 3x (then the second sheet's, if the set has one), made when first needed
     int32_t art_texture_limit_{0};                         // (for the tests) the largest side of a texture that is made; 0: the device's own
@@ -943,6 +949,17 @@ private:
     std::array<TextureHandle, 4> gradient_textures_{};
     TextureHandle ensure_gradient_texture(bool vertical, bool reverse);
     void draw_gradient(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color, bool vertical, bool reverse);
+    // Custom 3D cursor assets (assets/ui_3d/cursors/*.png): OS hardware cursors on desktop + linear GPU textures on web/headless.
+    static constexpr size_t kCursorTypeCount = 15;
+    bool hw_cursor_allowed_{false};
+    bool cursors_3d_loaded_{false};
+    bool hw_cursors_ready_{false};
+    int32_t hw_cursor_applied_{-1};
+    std::array<SDL_Cursor*, kCursorTypeCount> hw_cursors_3d_{};
+    std::array<TextureHandle, kCursorTypeCount> sw_cursors_3d_{};
+    void ensure_cursors_3d_loaded();
+    void drop_cursors_3d() noexcept;
+    bool draw_cursor_3d_texture(CursorType type, int32_t screen_x, int32_t screen_y);
 };
 
 } // namespace ants::app

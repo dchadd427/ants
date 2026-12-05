@@ -308,6 +308,7 @@ void Renderer::shutdown() {
         if (tex && backend_) backend_->destroy_texture(tex);
         tex = TextureHandle{};
     }
+    drop_cursors_3d();
     drop_art_textures();
     for (PassTexture& t : pass_levels_) destroy_texture(t);
     pass_levels_.clear();
@@ -354,6 +355,7 @@ bool Renderer::enable_view_3d(const std::string& override_models_dir, std::strin
         }
     }
     view_3d_active_ = true;
+    ensure_cursors_3d_loaded();
     camera_.centre_small_maps = true;
     camera_.overscroll_px = 6 * TILE_SIZE;
     if (map_width_ > 0 && map_height_ > 0) camera_.clamp_to_bounds(map_width_, map_height_);
@@ -363,6 +365,7 @@ bool Renderer::enable_view_3d(const std::string& override_models_dir, std::strin
 
 void Renderer::disable_view_3d() noexcept {
     view_3d_active_ = false;
+    restore_default_cursor();
     camera_.centre_small_maps = !layout_.is_classic();
     camera_.overscroll_px = 0;
     if (map_width_ > 0 && map_height_ > 0) camera_.clamp_to_bounds(map_width_, map_height_);

@@ -175,11 +175,23 @@ void Application::render_frame() {
     render_touch_feedback();                                 // (the ring of a coming hold: over everything of the picture, under the pointer)
     CursorType cur = CursorType::Normal;
     if (state_ == AppState::Playing && !scorecard_.is_open() && !catch_up_screen_active() && !game_menu_open_) {         // (the catch-up screen has no map to point at, nor has a settings panel)
-        sim::SimulationEngine& view = view_sim();
-        hud_.set_sim_query(&view);                           // (the cursor's special-target question is asked of the picture's own engine)
-        cur = hud_.evaluate_cursor(mouse_screen_x_, mouse_screen_y_, shown_world(), view.grid(), renderer_->camera());
+        if (hud_.is_quick_ping_armed() || hud_.is_ping_wheel_active()) {
+            cur = CursorType::Ping;
+        } else {
+            sim::SimulationEngine& view = view_sim();
+            hud_.set_sim_query(&view);                           // (the cursor's special-target question is asked of the picture's own engine)
+            cur = hud_.evaluate_cursor(mouse_screen_x_, mouse_screen_y_, shown_world(), view.grid(), renderer_->camera());
+        }
     }
-    if (!pointer_outside_) renderer_->render_software_cursor(cur, mouse_screen_x_, mouse_screen_y_, static_cast<uint32_t>(sim_.current_tick()), hud_.art());       // (the art's pointers while the HUD art is New and usable)
+    if (renderer_->uses_hardware_cursor_3d()) {
+        if (!pointer_outside_) {
+            renderer_->apply_hardware_cursor_3d(cur);
+        } else {
+            renderer_->restore_default_cursor();
+        }
+    } else if (!pointer_outside_) {
+        renderer_->render_software_cursor(cur, mouse_screen_x_, mouse_screen_y_, static_cast<uint32_t>(sim_.current_tick()), hud_.art());       // (the art's pointers while the HUD art is New and usable)
+    }
 
     renderer_->end_frame();
     felt_delay_.on_frame_end(frame_ms());                    // (an order whose effect is in this frame is felt now)

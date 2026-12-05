@@ -4,13 +4,16 @@
 // this file draws strictly from SceneList.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <fstream>
 #include <string>
 #include <vector>
 
 #include "ants_app/health_marks.hpp"
 #include "ants_app/hud_art.hpp"
+#include "ants_app/png_decode.hpp"
 #include "ants_app/render3d/vfx_3d.hpp"
 #include "ants_app/renderer.hpp"
 
@@ -145,11 +148,197 @@ void draw_procedural_cursor_3d(IRenderBackend2D& backend,
     }
 }
 
+struct Cursor3dDef {
+    const char* file;
+    int32_t hot_x;
+    int32_t hot_y;
+};
+
+constexpr std::array<Cursor3dDef, 15> kCursor3dDefs = {{
+    {"normal.png",     4,  4},  // 0: Normal
+    {"select.png",    32, 32},  // 1: Select
+    {"move.png",      32, 32},  // 2: Move
+    {"target.png",    32, 32},  // 3: ThiefTarget / Target
+    {"attack.png",    32, 32},  // 4: Attack
+    {"scroll_n.png",  32,  6},  // 5: ScrollN
+    {"scroll_ne.png", 58,  6},  // 6: ScrollNE
+    {"scroll_e.png",  58, 32},  // 7: ScrollE
+    {"scroll_se.png", 58, 58},  // 8: ScrollSE
+    {"scroll_s.png",  32, 58},  // 9: ScrollS
+    {"scroll_sw.png",  6, 58},  // 10: ScrollSW
+    {"scroll_w.png",   6, 32},  // 11: ScrollW
+    {"scroll_nw.png",  6,  6},  // 12: ScrollNW
+    {"food.png",      32, 32},  // 13: Food
+    {"ping.png",      32, 32},  // 14: Ping
+}};
+
+bool load_cursor_png_file(const std::string& path, DecodedImage& out) {
+    if (path.empty()) return false;
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (!in) return false;
+    const std::streamsize sz = in.tellg();
+    if (sz <= 0 || sz > 4 * 1024 * 1024) return false;
+    std::vector<uint8_t> bytes(static_cast<size_t>(sz));
+    in.seekg(0, std::ios::beg);
+    if (!in.read(reinterpret_cast<char*>(bytes.data()), sz)) return false;
+    return decode_png_rgba(bytes.data(), bytes.size(), out);
+}
+
+#if !defined(__EMSCRIPTEN__)
+std::vector<uint8_t> scale_rgba_bilinear(const uint8_t* src, int32_t sw, int32_t sh, int32_t dw, int32_t dh) {
+    std::vector<uint8_t> dst(static_cast<size_t>(dw) * static_cast<size_t>(dh) * 4u, 0u);
+    if (sw == dw && sh == dh) {
+        std::copy_n(src, dst.size(), dst.data());
+        return dst;
+    }
+    for (int32_t y = 0; y < dh; ++y) {
+        const float fy = (static_cast<float>(y) + 0.5f) * static_cast<float>(sh) / static_cast<float>(dh) - 0.5f;
+        const int32_t y0 = std::clamp(static_cast<int32_t>(std::floor(fy)), 0, sh - 1);
+        const int32_t y1 = std::min(y0 + 1, sh - 1);
+        const float ty = std::clamp(fy - static_cast<float>(y0), 0.0f, 1.0f);
+        for (int32_t x = 0; x < dw; ++x) {
+            const float fx = (static_cast<float>(x) + 0.5f) * static_cast<float>(sw) / static_cast<float>(dw) - 0.5f;
+            const int32_t x0 = std::clamp(static_cast<int32_t>(std::floor(fx)), 0, sw - 1);
+            const int32_t x1 = std::min(x0 + 1, sw - 1);
+            const float tx = std::clamp(fx - static_cast<float>(x0), 0.0f, 1.0f);
+
+            const size_t i00 = (static_cast<size_t>(y0) * static_cast<size_t>(sw) + static_cast<size_t>(x0)) * 4u;
+            const size_t i10 = (static_cast<size_t>(y0) * static_cast<size_t>(sw) + static_cast<size_t>(x1)) * 4u;
+            const size_t i01 = (static_cast<size_t>(y1) * static_cast<size_t>(sw) + static_cast<size_t>(x0)) * 4u;
+            const size_t i11 = (static_cast<size_t>(y1) * static_cast<size_t>(sw) + static_cast<size_t>(x1)) * 4u;
+            const size_t o = (static_cast<size_t>(y) * static_cast<size_t>(dw) + static_cast<size_t>(x)) * 4u;
+            for (size_t c = 0; c < 4u; ++c) {
+                const float top = src[i00 + c] + (src[i10 + c] - src[i00 + c]) * tx;
+                const float bot = src[i01 + c] + (src[i11 + c] - src[i01 + c]) * tx;
+                const float val = top + (bot - top) * ty;
+                dst[o + c] = static_cast<uint8_t>(std::clamp(static_cast<int32_t>(std::lround(val)), 0, 255));
+            }
+        }
+    }
+    return dst;
+}
+#endif
+
 }  // namespace
 
+void Renderer::ensure_cursors_3d_loaded() {
+    if (cursors_3d_loaded_ || !backend_) return;
+    cursors_3d_loaded_ = true;
+
+#if !defined(__EMSCRIPTEN__)
+    int32_t target_px = 32;
+    if (hw_cursor_allowed_) {
+        int32_t out_w = 0, out_h = 0, win_w = 0, win_h = 0;
+        backend_->get_output_size(out_w, out_h);
+        backend_->get_window_size(win_w, win_h);
+        const double dpi = (win_w > 0 && out_w > 0) ? (static_cast<double>(out_w) / static_cast<double>(win_w)) : 1.0;
+        if (dpi >= 1.75) target_px = 64;
+        else if (dpi >= 1.25) target_px = 48;
+        else target_px = 32;
+    }
+#endif
+
+    for (size_t i = 0; i < kCursorTypeCount; ++i) {
+        const Cursor3dDef& def = kCursor3dDefs[i];
+        DecodedImage img{};
+        const std::string rel = std::string("assets/ui_3d/cursors/") + def.file;
+        bool ok = load_cursor_png_file(data_root_ + rel, img);
+        if (!ok && !data_root_.empty()) ok = load_cursor_png_file(rel, img);
+        if (!ok || img.width <= 0 || img.height <= 0) continue;
+
+        const TextureHandle tex = backend_->create_texture_rgba(img.width, img.height, TextureAccess::Static,
+                                                                img.rgba.data(), img.width * 4);
+        if (tex) {
+            backend_->set_texture_blend_mode(tex, BlendMode::Blend);
+            backend_->set_texture_scale_mode(tex, ScaleMode::Linear);
+            sw_cursors_3d_[i] = tex;
+        }
+
+#if !defined(__EMSCRIPTEN__)
+        if (hw_cursor_allowed_) {
+            std::vector<uint8_t> scaled = scale_rgba_bilinear(img.rgba.data(), img.width, img.height, target_px, target_px);
+            SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormatFrom(
+                scaled.data(), target_px, target_px, 32, target_px * 4, SDL_PIXELFORMAT_RGBA32);
+            if (surf != nullptr) {
+                const int32_t hx = std::clamp(static_cast<int32_t>(std::lround(def.hot_x * (static_cast<double>(target_px) / 64.0))), 0, target_px - 1);
+                const int32_t hy = std::clamp(static_cast<int32_t>(std::lround(def.hot_y * (static_cast<double>(target_px) / 64.0))), 0, target_px - 1);
+                hw_cursors_3d_[i] = SDL_CreateColorCursor(surf, hx, hy);
+                SDL_FreeSurface(surf);
+            }
+        }
+#endif
+    }
+
+#if !defined(__EMSCRIPTEN__)
+    hw_cursors_ready_ = hw_cursor_allowed_ && (hw_cursors_3d_[0] != nullptr);
+#else
+    hw_cursors_ready_ = false;
+#endif
+}
+
+void Renderer::drop_cursors_3d() noexcept {
+    restore_default_cursor();
+    for (SDL_Cursor*& c : hw_cursors_3d_) {
+        if (c != nullptr) {
+            SDL_FreeCursor(c);
+            c = nullptr;
+        }
+    }
+    for (TextureHandle& tex : sw_cursors_3d_) {
+        if (tex && backend_) backend_->destroy_texture(tex);
+        tex = TextureHandle{};
+    }
+    cursors_3d_loaded_ = false;
+    hw_cursors_ready_ = false;
+    hw_cursor_applied_ = -1;
+}
+
+void Renderer::apply_hardware_cursor_3d(CursorType type) {
+    if (!uses_hardware_cursor_3d()) return;
+    size_t idx = static_cast<size_t>(type);
+    if (idx >= kCursorTypeCount) idx = 0;
+    if (static_cast<int32_t>(idx) == hw_cursor_applied_) return;
+    SDL_Cursor* cur = hw_cursors_3d_[idx] != nullptr ? hw_cursors_3d_[idx] : hw_cursors_3d_[0];
+    if (cur != nullptr) {
+        SDL_SetCursor(cur);
+        hw_cursor_applied_ = static_cast<int32_t>(idx);
+    }
+}
+
+void Renderer::restore_default_cursor() noexcept {
+    if (hw_cursor_applied_ >= 0) {
+        SDL_SetCursor(SDL_GetDefaultCursor());
+        hw_cursor_applied_ = -1;
+    }
+}
+
+bool Renderer::draw_cursor_3d_texture(CursorType type, int32_t screen_x, int32_t screen_y) {
+    if (!backend_) return false;
+    size_t idx = static_cast<size_t>(type);
+    if (idx >= kCursorTypeCount) idx = 0;
+    const TextureHandle tex = sw_cursors_3d_[idx] ? sw_cursors_3d_[idx] : sw_cursors_3d_[0];
+    if (!tex) return false;
+    const Cursor3dDef& def = sw_cursors_3d_[idx] ? kCursor3dDefs[idx] : kCursor3dDefs[0];
+    constexpr int32_t kLogicalCursorPx = 32;
+    const int32_t hot_x = (def.hot_x * kLogicalCursorPx + 32) / 64;
+    const int32_t hot_y = (def.hot_y * kLogicalCursorPx + 32) / 64;
+    const SDL_Rect dst = placed(screen_x - hot_x, screen_y - hot_y, kLogicalCursorPx, kLogicalCursorPx);
+    backend_->copy(tex, nullptr, &dst);
+    return true;
+}
+
 void Renderer::render_software_cursor(CursorType type, int32_t screen_x, int32_t screen_y, uint32_t anim_tick, const hud_art::Art* art) {
-    if (!archive_ || !texture_cache_ || !backend_) return;
+    if (!backend_) return;
     (void)anim_tick;
+
+    if (view_3d_active_) {
+        ensure_cursors_3d_loaded();
+        if (draw_cursor_3d_texture(type, screen_x, screen_y)) return;
+        draw_procedural_cursor_3d(*backend_, picture_, origin_, type, screen_x, screen_y);
+        return;
+    }
+
+    if (!archive_ || !texture_cache_) return;
 
     uint32_t anim_id = 41; // c_normal
     switch (type) {
