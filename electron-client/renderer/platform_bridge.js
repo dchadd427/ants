@@ -49,7 +49,7 @@
   ];
 
   function computeLobbyPool(takenCount, batchSize) {
-    const size = Number.isInteger(batchSize) && batchSize > 0 ? batchSize : 10;
+    const size = Number.isInteger(batchSize) && batchSize > 0 ? batchSize : 50;
     const taken = typeof takenCount === 'number' && Number.isFinite(takenCount) && takenCount > 0 ? Math.floor(takenCount) : 0;
     const totalSlots = (Math.floor(taken / size) + 1) * size;
     return { totalSlots, takenCount: taken, emptySlots: totalSlots - taken };
@@ -156,7 +156,7 @@
           lobbies,
           live,
           stats,
-          pool: computeLobbyPool(lobbies.length + live.length, 10),
+          pool: computeLobbyPool(lobbies.length + live.length, 50),
           fetchedAt: Date.now(),
           error: online ? '' : lobbiesRes.error || liveRes.error || statsRes.error || 'Offline',
         };

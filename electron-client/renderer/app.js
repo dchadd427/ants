@@ -3,7 +3,7 @@
 
   const platform = window.AntsPlatform;
   const POLL_INTERVAL_MS = 5000;
-  const POOL_BATCH_SIZE = 10;
+  const POOL_BATCH_SIZE = 50;
   const MAX_CHAT_LINES = 100;
 
   const SEAT_META = [
@@ -391,9 +391,12 @@
     $('countLivePill').textContent = String(live.length);
 
     const f = state.hubFilter;
-    $('openGamesSection').classList.toggle('hidden', f !== 'all' && f !== 'open');
-    $('emptyRoomsSection').classList.toggle('hidden', f !== 'all' && f !== 'empty');
-    $('liveGamesSection').classList.toggle('hidden', f !== 'all' && f !== 'live');
+    const showOpen = (f === 'all' && lobbies.length > 0) || f === 'open';
+    const showEmpty = f === 'all' || f === 'empty';
+    const showLive = (f === 'all' && live.length > 0) || f === 'live';
+    $('openGamesSection').classList.toggle('hidden', !showOpen);
+    $('emptyRoomsSection').classList.toggle('hidden', !showEmpty);
+    $('liveGamesSection').classList.toggle('hidden', !showLive);
 
     renderOpenGames(lobbies);
     renderEmptyRoomsPool(pool);
