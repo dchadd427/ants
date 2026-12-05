@@ -735,10 +735,10 @@ void run_suite_7_input_controls() {
             return n + count_of(log, "News Flash: \n");                                                   // (a flash with no text is a line of the log too: it counts as a note that must not be there)
         };
 
-        {   // one bot: two teams play, the alliance would end the match at once. The player asks through the HUD (the pedestal's request), the bot says no, the game says why
+        {   // one bot: two teams play, the alliance would end the match at once. The invite is sent, the bot says no, the game says why
             Application app;
             ASSERT_TRUE(start(app, {bot(1)}));
-            app.hud().request_team_up(app.sim(), 1);
+            ASSERT_TRUE(invite(app, 0, 1));
             ASSERT_EQ(app.sim().get_world_state().pending_invite_from[1], 0);
             ASSERT_TRUE(run_until(app, [&] { return count_of(transcript(app), two_left) > 0; }, 400));
             ASSERT_EQ(app.hud().status_line().text(), std::string("Bot (Medium) rejected teaming up"));    // the original's text, unchanged, is the status of this very tick
@@ -765,7 +765,7 @@ void run_suite_7_input_controls() {
             Application app;
             ASSERT_TRUE(start(app, {bot(1), bot(2), bot(3)}, {"", "", "Maple", ""}));
             app.sim().form_alliance(2, 3);
-            app.hud().request_team_up(app.sim(), 2);
+            ASSERT_TRUE(invite(app, 0, 2));
             ASSERT_TRUE(run_until(app, [&] { return count_of(transcript(app), "Maple already has a teammate.") > 0; }, 400));
             ASSERT_EQ(app.hud().status_line().text(), std::string("Maple rejected teaming up"));
             ASSERT_EQ(notes_in(transcript(app)), 1u);
@@ -774,7 +774,7 @@ void run_suite_7_input_controls() {
         {   // the worker bot (the tournaments' yardstick) never teams up: its own line, although the standard rule would accept in this world of four teams
             Application app;
             ASSERT_TRUE(start(app, {bot(1, "worker"), bot(2), bot(3)}));
-            app.hud().request_team_up(app.sim(), 1);
+            ASSERT_TRUE(invite(app, 0, 1));
             ASSERT_TRUE(run_until(app, [&] { return count_of(transcript(app), never) > 0; }, 400));
             ASSERT_EQ(app.hud().status_line().text(), std::string("Bot (Worker) rejected teaming up"));
             ASSERT_EQ(notes_in(transcript(app)), 1u);
@@ -783,7 +783,7 @@ void run_suite_7_input_controls() {
         {   // a bot that accepts: the original's texts only (the team is made), no line of ours
             Application app;
             ASSERT_TRUE(start(app, {bot(1), bot(2), bot(3)}));
-            app.hud().request_team_up(app.sim(), 1);
+            ASSERT_TRUE(invite(app, 0, 1));
             ASSERT_TRUE(run_until(app, [&] { return app.sim().get_world_state().player_alliances[0] == 1; }, 400));
             for (int t = 0; t < 20; ++t) app.update_simulation(0.05f);
             ASSERT_EQ(notes_in(transcript(app)), 0u);
@@ -814,7 +814,7 @@ void run_suite_7_input_controls() {
             Application app;
             ASSERT_TRUE(start(app, {bot(1), bot(2), bot(3)}));
             ASSERT_EQ(app.sim().get_player_name(0), std::string(32, 'u'));
-            app.hud().request_team_up(app.sim(), 1);
+            ASSERT_TRUE(invite(app, 0, 1));
             ASSERT_TRUE(run_until(app, [&] { return app.sim().get_world_state().player_alliances[0] == 1; }, 400));
             for (int t = 0; t < 20; ++t) app.update_simulation(0.05f);
             ASSERT_EQ(count_of(transcript(app), "are a team now!"), 1u);

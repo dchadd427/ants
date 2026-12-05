@@ -247,35 +247,9 @@ void test_home_panel(const assets::AssetArchive& arc) {
     }
 }
 
-// Ally pedestal of a selected enemy base: animation butalyu / butalyd at absolute coordinates. Slot 1 of another player's hill holds it only
-// with more than two players and while its owner is not allied with the local player (FUN_01027f07 mode 2).
+// Mid-game ally pedestal is disabled: teams are selected prior to the match and stay locked.
 void test_ally_pedestal(const assets::AssetArchive& arc) {
-    std::printf("[hud] ally pedestal position\n");
-    {
-        RecordingRenderer rr(arc);
-        sim::WorldState world;
-        world.anthills.resize(3);
-        for (size_t i = 0; i < 3; ++i) world.anthills[i].team_id = static_cast<uint8_t>(i);
-        HUD hud;
-        hud.init(0);
-        hud.select_base(1);
-        render_settled(hud, arc, world, rr);
-        check(rr.has_sprite_at("butup.bmp", 477, 157), "ally pedestal base at (477,157)");
-        check(rr.has_sprite_at("butdipu.bmp", 485, 164), "ally icon at (485,164)");
-        check(rr.has_sprite_at("labdib.bmp", 477, 142), "ally label at (477,142)");
-    }
-    {
-        RecordingRenderer rr(arc);
-        sim::WorldState world;
-        world.anthills.resize(2);                                  // two players: no ally pedestal
-        for (size_t i = 0; i < 2; ++i) world.anthills[i].team_id = static_cast<uint8_t>(i);
-        HUD hud;
-        hud.init(0);
-        hud.select_base(1);
-        render_settled(hud, arc, world, rr);
-        check(rr.named("butdipu.bmp").empty() && rr.named("labdib.bmp").empty(), "two players: no ally pedestal");
-    }
-    // the players that dropped out do not count (FUN_0100c58a counts the teams whose +0x64 is clear) and a dropped local team has none (0x1028188)
+    std::printf("[hud] ally pedestal disabled (locked teams)\n");
     const auto ally_icon_shown = [&](size_t hills, uint8_t dropped_mask) {
         RecordingRenderer rr(arc);
         sim::WorldState world;
@@ -286,12 +260,14 @@ void test_ally_pedestal(const assets::AssetArchive& arc) {
         hud.init(0);
         hud.select_base(1);
         render_settled(hud, arc, world, rr);
-        return !rr.named("butdipu.bmp").empty();
+        return !rr.named("butdipu.bmp").empty() || !rr.named("labdib.bmp").empty();
     };
-    check(ally_icon_shown(4, 0x00), "four live players: the ally pedestal");
-    check(ally_icon_shown(4, 0x08), "four hills, one team dropped: three live players, the ally pedestal");
-    check(!ally_icon_shown(4, 0x0C), "four hills, two teams dropped: two live players, no ally pedestal");
-    check(!ally_icon_shown(3, 0x04), "three hills, one team dropped: two live players, no ally pedestal");
+    check(!ally_icon_shown(3, 0x00), "three live players: no mid-game ally pedestal");
+    check(!ally_icon_shown(2, 0x00), "two players: no ally pedestal");
+    check(!ally_icon_shown(4, 0x00), "four live players: no mid-game ally pedestal");
+    check(!ally_icon_shown(4, 0x08), "four hills, one team dropped: no mid-game ally pedestal");
+    check(!ally_icon_shown(4, 0x0C), "four hills, two teams dropped: no ally pedestal");
+    check(!ally_icon_shown(3, 0x04), "three hills, one team dropped: no ally pedestal");
     check(!ally_icon_shown(4, 0x01), "the local team has dropped out itself: no ally pedestal");
 }
 

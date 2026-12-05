@@ -179,7 +179,7 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
         }
         return true; // Consume all clicks while dialog is open
     }
-    if (show_match_start_modal_) return handle_countdown_mouse_down(x, y, button);          // (protocol 21: the countdown card, hud_match_start.cpp)
+    if (show_match_start_modal_) return handle_countdown_mouse_down(x, y, button, sim, camera);          // (protocol 21: the countdown card, hud_match_start.cpp)
 
     // ProcessInput (0x102737e) ignores mouse events while the input is locked (after Stop, FUN_01028bdd) and while the cursor is a scroll
     // arrow (mode 6); the strip test does not run while a button is captured

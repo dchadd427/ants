@@ -307,21 +307,21 @@ void click_scenarios() {
         {"own_group", [](HUD& h, PointerScene& p) { h.set_selected_ant_ids({p.worker, p.worker2, p.thief}); }, 4, SDL_BUTTON_LEFT, no_scene, "cs"},
         {"hill_own", [](HUD& h, PointerScene&) { h.select_base(0); }, 4, SDL_BUTTON_LEFT, no_scene, "cs"},
         {"hill_enemy", [](HUD& h, PointerScene&) { h.select_base(1); }, 4, SDL_BUTTON_LEFT, no_scene, "s"},
-        // four hills and the alliance of the scene: the ally pedestal of an enemy hill asks before the team is broken
+        // four hills and the alliance of the scene: mid-game ally pedestal is disabled
         {"hill_enemy.ally_break", [](HUD& h, PointerScene&) { h.select_base(1); }, 4, SDL_BUTTON_LEFT,
-         [](PointerScene& p) { p.sim.grid_mut().set_anthill(2, sim::TileCoord{40, 40}); p.sim.grid_mut().set_anthill(3, sim::TileCoord{5, 45}); p.sim.tick(); }, "sd"},
-        // no alliance and four hills: the ally pedestal of an enemy hill offers a team at once
+         [](PointerScene& p) { p.sim.grid_mut().set_anthill(2, sim::TileCoord{40, 40}); p.sim.grid_mut().set_anthill(3, sim::TileCoord{5, 45}); p.sim.tick(); }, "s"},
+        // no alliance and four hills: mid-game ally pedestal is disabled
         {"hill_enemy.ally_offer", [](HUD& h, PointerScene&) { h.select_base(1); }, 4, SDL_BUTTON_LEFT,
-         [](PointerScene& p) { p.sim.break_alliance(0); p.sim.grid_mut().set_anthill(2, sim::TileCoord{40, 40}); p.sim.grid_mut().set_anthill(3, sim::TileCoord{5, 45}); p.sim.tick(); }, "cs"},
+         [](PointerScene& p) { p.sim.break_alliance(0); p.sim.grid_mut().set_anthill(2, sim::TileCoord{40, 40}); p.sim.grid_mut().set_anthill(3, sim::TileCoord{5, 45}); p.sim.tick(); }, "s"},
         {"own_worker.right_button", [](HUD& h, PointerScene& p) { h.select_ant(p.worker); }, 4, SDL_BUTTON_RIGHT, no_scene, "c"},
         {"own_bomber.right_button", [](HUD& h, PointerScene& p) { h.select_ant(p.bomber); }, 4, SDL_BUTTON_RIGHT, no_scene, "c"},
         // the dialogs and screens that take every click: where their buttons are
         {"dialog.quit", [](HUD& h, PointerScene&) { h.open_quit_dialog(); }, 4, SDL_BUTTON_LEFT, no_scene, "qx"},
         {"dialog.quickhelp", [](HUD& h, PointerScene&) { h.open_quick_help(); }, 4, SDL_BUTTON_LEFT, no_scene, "x"},
         {"dialog.start_modal", [](HUD& h, PointerScene&) { h.start_match_modal(); }, 4, SDL_BUTTON_LEFT, no_scene, ""},
-        {"dialog.invitation", [](HUD&, PointerScene&) {}, 4, SDL_BUTTON_LEFT, [](PointerScene& p) { p.sim.propose_alliance(1, 0); p.sim.tick(); }, "cd"},
-        {"dialog.waiting", [](HUD&, PointerScene&) {}, 4, SDL_BUTTON_LEFT, [](PointerScene& p) { p.sim.propose_alliance(0, 1); p.sim.tick(); }, "cd"},
-        {"dialog.breakconfirm", [](HUD& h, PointerScene& p) { h.request_team_up(p.sim, 1); }, 4, SDL_BUTTON_LEFT, no_scene, "cd"},
+        {"dialog.invitation", [](HUD&, PointerScene&) {}, 4, SDL_BUTTON_LEFT, [](PointerScene& p) { p.sim.propose_alliance(1, 0); p.sim.tick(); }, ""},
+        {"dialog.waiting", [](HUD&, PointerScene&) {}, 4, SDL_BUTTON_LEFT, [](PointerScene& p) { p.sim.propose_alliance(0, 1); p.sim.tick(); }, ""},
+        {"dialog.breakconfirm", [](HUD& h, PointerScene& p) { h.request_team_up(p.sim, 1); }, 4, SDL_BUTTON_LEFT, no_scene, ""},
     };
     for (const State& s : states) {
         const std::string name = std::string("ptr.click.") + s.name;

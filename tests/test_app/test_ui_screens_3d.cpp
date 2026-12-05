@@ -1067,6 +1067,22 @@ int main(int argc, char* argv[]) {
         ASSERT_NEAR(app.opening_fly_in().target_zoom(), ants::app::zoom::series(-2), 1e-4f);
         ASSERT_LT(app.opening_fly_in().start_zoom(), app.opening_fly_in().target_zoom());
 
+        // 3D start camera fly-in target must center on local player's home anthill (seat 0 Green), not an enemy base!
+        {
+            const auto* green_hill = app.sim().grid().find_anthill(0);
+            ASSERT_TRUE(green_hill != nullptr);
+            const int32_t expected_cx = static_cast<int32_t>(green_hill->x + 2u) * ants::app::TILE_SIZE;
+            const int32_t expected_cy = static_cast<int32_t>(green_hill->y + 2u) * ants::app::TILE_SIZE;
+            int32_t sx = 0, sy = 0;
+            ASSERT_TRUE(app.renderer().camera().world_to_screen(expected_cx, expected_cy, sx, sy));
+            const double target_cx = app.opening_fly_in().target_origin_x() +
+                                     ants::app::zoom::visible_exact(app.renderer().camera().viewport_w, app.opening_fly_in().target_zoom()) * 0.5;
+            const double target_cy = app.opening_fly_in().target_origin_y() +
+                                     ants::app::zoom::visible_exact(app.renderer().camera().viewport_h, app.opening_fly_in().target_zoom()) * 0.5;
+            ASSERT_LT(std::abs(target_cx - static_cast<double>(expected_cx)), static_cast<double>(ants::app::TILE_SIZE));
+            ASSERT_LT(std::abs(target_cy - static_cast<double>(expected_cy)), static_cast<double>(ants::app::TILE_SIZE));
+        }
+
         // Step one frame, then push a mouse wheel event -> fly-in interrupts immediately!
         app.run_frame_with_delta(0.050f);
         ASSERT_TRUE(app.opening_fly_in().active());
@@ -1078,6 +1094,41 @@ int main(int argc, char* argv[]) {
         app.run_frame_with_delta(0.016f);
         ASSERT_FALSE(app.opening_fly_in().active());
         ASSERT_TRUE(app.opening_fly_in().was_interrupted());
+
+        // After fly-in completes/interrupts, camera stays centered on seat 0 Green's home anthill
+        {
+            const auto* green_hill = app.sim().grid().find_anthill(0);
+            ASSERT_TRUE(green_hill != nullptr);
+            const int32_t expected_cx = static_cast<int32_t>(green_hill->x + 2u) * ants::app::TILE_SIZE;
+            const int32_t expected_cy = static_cast<int32_t>(green_hill->y + 2u) * ants::app::TILE_SIZE;
+            ASSERT_LT(std::abs(app.renderer().camera().centre_world_x() - expected_cx), ants::app::TILE_SIZE);
+            ASSERT_LT(std::abs(app.renderer().camera().centre_world_y() - expected_cy), ants::app::TILE_SIZE);
+        }
+
+        // Switch local player to seat 2 (Blue) and restart match -> camera centers on Blue's anthill during and after fly-in!
+        app.set_local_player(2);
+        ASSERT_TRUE(app.start_game(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL"));
+        ASSERT_TRUE(app.opening_fly_in().active());
+        {
+            const auto* blue_hill = app.sim().grid().find_anthill(2);
+            ASSERT_TRUE(blue_hill != nullptr);
+            const int32_t expected_cx = static_cast<int32_t>(blue_hill->x + 2u) * ants::app::TILE_SIZE;
+            const int32_t expected_cy = static_cast<int32_t>(blue_hill->y + 2u) * ants::app::TILE_SIZE;
+            // During opening fly-in: Blue's anthill is visible on screen and fly-in targets it
+            int32_t sx = 0, sy = 0;
+            ASSERT_TRUE(app.renderer().camera().world_to_screen(expected_cx, expected_cy, sx, sy));
+            const double target_cx = app.opening_fly_in().target_origin_x() +
+                                     ants::app::zoom::visible_exact(app.renderer().camera().viewport_w, app.opening_fly_in().target_zoom()) * 0.5;
+            const double target_cy = app.opening_fly_in().target_origin_y() +
+                                     ants::app::zoom::visible_exact(app.renderer().camera().viewport_h, app.opening_fly_in().target_zoom()) * 0.5;
+            ASSERT_LT(std::abs(target_cx - static_cast<double>(expected_cx)), static_cast<double>(ants::app::TILE_SIZE));
+            ASSERT_LT(std::abs(target_cy - static_cast<double>(expected_cy)), static_cast<double>(ants::app::TILE_SIZE));
+            // Advance past 1.1s fly-in duration -> lands cleanly centered on Blue's anthill
+            for (int step = 0; step < 12; ++step) app.run_frame_with_delta(0.12f);
+            ASSERT_FALSE(app.opening_fly_in().active());
+            ASSERT_LT(std::abs(app.renderer().camera().centre_world_x() - expected_cx), ants::app::TILE_SIZE);
+            ASSERT_LT(std::abs(app.renderer().camera().centre_world_y() - expected_cy), ants::app::TILE_SIZE);
+        }
 
         // Whole-map 3D zoom-out: zooms all the way out past map edges with centered camera!
         ASSERT_TRUE(app.zoom_fit().whole_map_3d);

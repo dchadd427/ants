@@ -656,21 +656,25 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             const float rx = -std::cos(yaw);
             const float rz = std::sin(yaw);
 
+            const bool is_combat = (ant.type == ants::sim::AntType::Combat);
             const bool walking_now = is_walk_clip || (ant.state == ants::sim::UnitState::Walking);
             const float phi = walk_phase * 6.2831853f;
             const float swing = walking_now ? std::sin(phi) : 0.0f;
-            const float fwd_off = (walking_now ? (0.14f * swing) : 0.04f) * carry_mul;
-            const float side_off = 0.28f * carry_mul;
+            const float fwd_off = is_combat
+                ? (0.24f + (walking_now ? (0.16f * swing) : 0.0f)) * carry_mul
+                : (walking_now ? (0.14f * swing) : 0.04f) * carry_mul;
+            const float side_off = (is_combat ? 0.52f : 0.28f) * carry_mul;
+            const float base_y = (is_combat ? 0.22f : 0.16f) * carry_mul * box_fade;
             const float arc_lift = walking_now ? (0.03f * carry_mul * swing * swing) : 0.0f;
 
             InstanceData3D box{};
             box.x = render_wx + rx * side_off + fx * fwd_off;
-            box.y = hill_y + 0.16f * carry_mul * box_fade + arc_lift;
+            box.y = hill_y + base_y + arc_lift;
             box.z = render_wz + rz * side_off + fz * fwd_off;
             box.yaw = yaw + 1.57079633f;
             box.pose_row = 0.0f;
             box.clip_max_row = 0.0f;
-            box.scale = 0.56f * carry_mul * box_fade;
+            box.scale = (is_combat ? 0.70f : 0.56f) * carry_mul * box_fade;
             box.extra = 0.0f;
             box.team_id = 0.0f;
             box.allow_underwater = 0.0f;

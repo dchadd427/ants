@@ -517,13 +517,23 @@ void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h
         }
     }
 
-    const int32_t foot_y = card.bottom() - 22;
-    if (!server.empty()) {
-        renderer.draw_text_squeezed(server, card.x + 24, foot_y, kTextMuted, FontSize::Px12, card.w / 2 - 16);
-    }
-    if (!hint.empty()) {
-        const int32_t hw = std::min(card.w / 2, renderer.get_text_width(hint, FontSize::Px12));
-        renderer.draw_text_squeezed(hint, card.right() - hw - 24, foot_y, kTextMuted, FontSize::Px12, card.w / 2);
+    if (!server.empty() || !hint.empty()) {
+        const int32_t foot_top = card.bottom() - 34;
+        renderer.fill_rect(card.x + 16, foot_top, card.w - 32, 1, ColorRGBA{160, 178, 198, 48});
+        const int32_t foot_y = foot_top + (34 - font_cell_height(FontSize::Px12)) / 2;
+        int32_t server_used = 0;
+        if (!server.empty()) {
+            const int32_t max_sw = std::max(40, (card.w - 48) * 40 / 100);
+            server_used = std::min(max_sw, renderer.get_text_width(server, FontSize::Px12));
+            renderer.draw_text_squeezed(server, card.x + 24, foot_y, kTextMuted, FontSize::Px12, max_sw);
+        }
+        if (!hint.empty()) {
+            const int32_t max_hw = server.empty()
+                ? std::max(40, card.w - 48)
+                : std::max(40, card.w - 48 - server_used - 14);
+            const int32_t hw = std::min(max_hw, renderer.get_text_width(hint, FontSize::Px12));
+            renderer.draw_text_squeezed(hint, card.right() - hw - 24, foot_y, kTextMuted, FontSize::Px12, max_hw);
+        }
     }
 
     renderer.set_origin(0, 0);

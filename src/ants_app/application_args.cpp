@@ -368,6 +368,7 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
         } else if (std::strcmp(argv[i], "--replay-live") == 0) {               // the file of --replay is a copy of a match that is still going on (ApplicationConfig::replay_live)
             cfg.replay_live = true;
         } else if (std::strcmp(argv[i], "--start-card-seconds") == 0) {        // the countdown card of a game on this computer, in whole seconds (ApplicationConfig::start_card_seconds)
+            cfg.start_card_seconds_given = true;
             char* end = nullptr;
             const long n = i + 1 < argc ? std::strtol(argv[i + 1], &end, 10) : -1;
             if (i + 1 >= argc || end == argv[i + 1] || *end != '\0' || n < 0 || n > 60) {
@@ -411,6 +412,10 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
     if (!cfg.headless && !cfg.view_mode_given) {
         cfg.view_mode = ApplicationConfig::ViewMode::View3D;
         cfg.gl_backend = true;
+    }
+    // Interactive desktop launches default to a 10-second pre-match countdown card (matching solo server rooms & web) unless overridden.
+    if (!cfg.headless && !cfg.start_card_seconds_given && cfg.startup_error.empty()) {
+        cfg.start_card_seconds = 10u;
     }
     if (menu_forced) {
         // The menu comes first and chooses the match: an option that starts a match or a room at once cannot be combined with it, nor can --alone, which decides who plays (the menu's Single player does)

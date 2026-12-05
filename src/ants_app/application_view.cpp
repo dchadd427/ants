@@ -202,7 +202,7 @@ void Application::handle_camera_panning(float dt) {
 // The countdown card (protocol 21) is see-through while the player moves the view. Whatever moved it (the edge strips, a drag, the minimap, the wheel, two fingers), the camera is where it was at the
 // last frame or it is not: the first frame of the card only learns the place.
 void Application::track_look_around() {
-    if (!renderer_ || !hud_.is_match_countdown_active()) {
+    if (!renderer_ || !hud_.is_match_countdown_active() || opening_fly_in_.active()) {
         look_seen_ = false;
         return;
     }
@@ -214,9 +214,33 @@ void Application::track_look_around() {
     look_seen_ = true;
 }
 
-// The view at the start (docs 5.44): from the map's corner just far enough to show the square around the anchor tile of the local team's hill (edge_scroll.hpp)
+// The view at the start (docs 5.44): in 2D Classic, from the map's corner just far enough to show the square around the anchor tile of the local team's hill (edge_scroll.hpp);
+// in 3D full-bleed widescreen, centered directly on the local team's 4 x 4 home anthill so wide zoomed-out views never focus an enemy base.
 void Application::show_start_view() {
     if (!renderer_) return;
+    ViewportCamera& camera = renderer_->camera();
+    if (renderer_->is_view_3d_active()) {
+        double focus_wx = static_cast<double>(current_level_.width()) * static_cast<double>(TILE_SIZE) * 0.5;
+        double focus_wy = static_cast<double>(current_level_.height()) * static_cast<double>(TILE_SIZE) * 0.5;
+        if (const auto* base = sim_.grid().find_anthill(local_player_id_)) {
+            focus_wx = static_cast<double>(base->x + 2u) * static_cast<double>(TILE_SIZE);
+            focus_wy = static_cast<double>(base->y + 2u) * static_cast<double>(TILE_SIZE);
+        } else if (!current_level_.anthill_spawns.empty()) {
+            focus_wx = (static_cast<double>(current_level_.anthill_spawns[0].x) + 0.5) * static_cast<double>(TILE_SIZE);
+            focus_wy = (static_cast<double>(current_level_.anthill_spawns[0].y) + 0.5) * static_cast<double>(TILE_SIZE);
+        }
+        const LayoutRect view = layout_.view();
+        const int64_t map_px_w = static_cast<int64_t>(current_level_.width()) * TILE_SIZE;
+        const int64_t map_px_h = static_cast<int64_t>(current_level_.height()) * TILE_SIZE;
+        const double vis_w = zoom::visible_exact(view.w, camera.zoom);
+        const double vis_h = zoom::visible_exact(view.h, camera.zoom);
+        const double ox = zoom::clamp_origin(focus_wx - vis_w * 0.5, camera.zoom, view.w, map_px_w, camera.centre_small_maps);
+        const double oy = zoom::clamp_origin(focus_wy - vis_h * 0.5, camera.zoom, view.h, map_px_h, camera.centre_small_maps);
+        camera.x = 0.0f;
+        camera.y = 0.0f;
+        camera.set_origin(ox, oy, current_level_.width(), current_level_.height());
+        return;
+    }
     int32_t tx = 0;
     int32_t ty = 0;
     if (const auto* base = sim_.grid().find_anthill(local_player_id_)) {
@@ -226,7 +250,6 @@ void Application::show_start_view() {
         tx = current_level_.anthill_spawns[0].x;
         ty = current_level_.anthill_spawns[0].y;
     }
-    ViewportCamera& camera = renderer_->camera();
     int32_t ox = 0;
     int32_t oy = 0;
     start_view_origin(tx, ty, static_cast<int32_t>(current_level_.width()), static_cast<int32_t>(current_level_.height()), ox, oy, layout_, camera.zoom);      // (the world that the view shows at its zoom)
@@ -242,20 +265,18 @@ void Application::begin_opening_fly_in(bool bypass) {
         hud_.set_hud_3d_entrance_progress(1.0f);
         return;
     }
-    int32_t tx = static_cast<int32_t>(current_level_.width() / 2);
-    int32_t ty = static_cast<int32_t>(current_level_.height() / 2);
+    double focus_wx = static_cast<double>(current_level_.width()) * static_cast<double>(TILE_SIZE) * 0.5;
+    double focus_wy = static_cast<double>(current_level_.height()) * static_cast<double>(TILE_SIZE) * 0.5;
     if (const auto* base = sim_.grid().find_anthill(local_player_id_)) {
-        tx = base->x + 1;
-        ty = base->y + 1;
+        focus_wx = static_cast<double>(base->x + 2u) * static_cast<double>(TILE_SIZE);
+        focus_wy = static_cast<double>(base->y + 2u) * static_cast<double>(TILE_SIZE);
     } else if (!current_level_.anthill_spawns.empty()) {
-        tx = current_level_.anthill_spawns[0].x;
-        ty = current_level_.anthill_spawns[0].y;
+        focus_wx = (static_cast<double>(current_level_.anthill_spawns[0].x) + 0.5) * static_cast<double>(TILE_SIZE);
+        focus_wy = (static_cast<double>(current_level_.anthill_spawns[0].y) + 0.5) * static_cast<double>(TILE_SIZE);
     }
     ViewportCamera& cam = renderer_->camera();
     const double target_ox = (cam.zoom == zoom::kNormal) ? static_cast<double>(cam.world_x) : static_cast<double>(cam.x);
     const double target_oy = (cam.zoom == zoom::kNormal) ? static_cast<double>(cam.world_y) : static_cast<double>(cam.y);
-    const double focus_wx = (static_cast<double>(tx) + 0.5) * static_cast<double>(TILE_SIZE);
-    const double focus_wy = (static_cast<double>(ty) + 0.5) * static_cast<double>(TILE_SIZE);
 
     opening_fly_in_.begin(cam.zoom, target_ox, target_oy, focus_wx, focus_wy,
                           layout_.view(), current_level_.width(), current_level_.height(),

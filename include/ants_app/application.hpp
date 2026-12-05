@@ -145,6 +145,7 @@ struct ApplicationConfig {
     /// the "Get ready" dialog, instead of that dialog's 5 s; the simulation waits for it as it waits for the dialog. 0 keeps the dialog. Only a game that starts a match here (a game of a room,
     /// a rejoin and a recording have no such start).
     uint32_t start_card_seconds{0};
+    bool start_card_seconds_given{false};
     bool skip_intro{false};
     std::string screenshot_path{""};
     int screenshot_frames{5};

@@ -49,7 +49,7 @@ GameMenuScale game_menu_scale(int32_t picture_w, int32_t picture_h, double outpu
 class GameMenuPanel {
 public:
     /// What the panel draws and tests: one place of the panel's picture that does something
-    enum class Part : uint8_t { Tab, Word, Slider, Button, Edit, Resume, Leave, Stay, Go, Help };
+    enum class Part : uint8_t { Tab, Word, Slider, Button, Edit, Resume, Leave, Stay, Go, Help, Close };
     struct Item {
         Part part{Part::Tab};
         LayoutRect rect;                  // canvas pixels (the track for a slider)
@@ -64,6 +64,12 @@ public:
     void close();
     bool is_open() const noexcept { return open_; }
     void set_on_close(std::function<void()> cb) { on_close_ = std::move(cb); }
+    /// Frosted dark-glass 3D UI theme (matching StartMenu3D / MapSelect3D / Hud3D / Scorecard3D); false keeps the classic 2D HUD-art panel
+    void set_style_3d(bool enabled) noexcept { style_3d_ = enabled; }
+    bool style_3d() const noexcept { return style_3d_; }
+    /// True when opened from the Start Menu (hides in-match Leave game / Help actions and shows a Done footer)
+    void set_from_start_menu(bool from_start) noexcept { from_start_menu_ = from_start; }
+    bool from_start_menu() const noexcept { return from_start_menu_; }
 
     /// The picture that the panel lies in and how many device pixels a canvas pixel is (every call of render and every pointer event uses it)
     void set_picture(int32_t w, int32_t h, double output);
@@ -94,6 +100,7 @@ private:
     void select_tab(int index);
     /// Walks the panel once: collects the places that do something (`items`) and, when there is a renderer, draws them. One walk for both, so that what is drawn is what is clicked
     void paint(IRenderer* renderer, const hud_art::Art* art, std::vector<Item>* items);
+    void paint_3d(IRenderer* renderer, std::vector<Item>* items);
     void clamp_scroll();
     int item_at(const std::vector<Item>& items, int32_t x, int32_t y) const;
     void fire(const Item& item);
@@ -105,6 +112,8 @@ private:
     std::function<void()> on_close_;
     bool open_{false};
     bool watching_{false};
+    bool style_3d_{false};
+    bool from_start_menu_{false};
     std::vector<game_menu::SectionInfo> sections_;
     int tab_{0};
     int scroll_{0};                        // units

@@ -207,12 +207,9 @@ void test_app_wheel() {
             app.sim().form_alliance(0, 2);
             app.sim().tick();
             app.hud().request_team_up(app.sim(), 1);
-            check(app.hud().alliance_dialog() == HUD::AllianceDialog::BreakConfirm, pic + "(an alliance question is open)");
+            check(app.hud().alliance_dialog() == HUD::AllianceDialog::None, pic + "(mid-game alliance dialog suppressed)");
             notch(app, +1);
-            check(app.zoom() == 1.0f, pic + "no zoom with an alliance question open");
-            app.hud().handle_key_down('n', app.sim(), app.renderer().camera());
-            notch(app, +1);
-            check(app.zoom() == in1, pic + "... and zoom when everything is closed again");
+            check(app.zoom() == in1, pic + "... and zoom remains allowed");
             notch(app, -1);
             // the results screen
             app.scorecard().show(app.sim().get_world_state().match_result, 0);

@@ -175,7 +175,9 @@ bool Application::init(const ApplicationConfig& config) {
     }
 
     midi_player_.set_headless_mode(config_.headless);
-    midi_player_.load_file(config_.midi_path);
+    if (config_.headless) {
+        midi_player_.load_file(config_.midi_path);
+    }
 
     // The settings that the program remembers (the original reads its profile in the world's constructor, FUN_0100a2c9): loaded before anything is applied, the aspect among them;
     // a headless run keeps them in memory only unless --settings names a file

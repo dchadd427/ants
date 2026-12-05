@@ -113,6 +113,7 @@ void Application::make_game_menu_panel() {
     menu_panel_ = std::make_unique<GameMenuPanel>(*menu_host_);
     menu_panel_->set_on_close([this]() {
         menu_panel_from_start_menu_ = false;
+        if (menu_panel_) menu_panel_->set_from_start_menu(false);
         game_menu_set_open(false);
         hud_.set_menu_latched(false);
     });
@@ -121,6 +122,8 @@ void Application::make_game_menu_panel() {
 void Application::open_game_menu_panel() {
     if (!menu_panel_ || menu_panel_->is_open()) return;
     menu_panel_from_start_menu_ = false;
+    menu_panel_->set_style_3d(use_ui_3d());
+    menu_panel_->set_from_start_menu(false);
     menu_panel_->open(replay_mode_);
     game_menu_set_open(true);
     hud_.set_menu_latched(true);
@@ -129,6 +132,8 @@ void Application::open_game_menu_panel() {
 void Application::open_start_menu_options() {
     if (!menu_panel_ || menu_panel_->is_open()) return;
     menu_panel_from_start_menu_ = true;
+    menu_panel_->set_style_3d(use_ui_3d());
+    menu_panel_->set_from_start_menu(true);
     menu_panel_->open(false);
     menu_panel_->set_picture(picture_.w, picture_.h, renderer_ ? renderer_->output_scale() : 1.0);
     game_menu_set_open(true);
@@ -185,6 +190,8 @@ bool Application::feed_game_menu_panel(const SDL_Event& event) {
 
 void Application::render_game_menu_panel() {
     if (!menu_panel_ || !menu_panel_->is_open() || !renderer_) return;
+    menu_panel_->set_style_3d(use_ui_3d());
+    menu_panel_->set_from_start_menu(menu_panel_from_start_menu_);
     menu_panel_->set_picture(picture_.w, picture_.h, renderer_->output_scale());
     menu_panel_->render(*renderer_, hud_art_.loaded() ? &hud_art_ : nullptr, SDL_GetTicks());
 }

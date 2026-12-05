@@ -1419,31 +1419,24 @@ void run_suite_12_unit_selection_and_occupied_tile_movement_2() {
         ViewportCamera camera{0, 0};
         hud.select_ant(w_id, false);
 
-        // Hover over an ally with an own ant selected: the cursor is the attack cursor (there is no alliance test in FUN_01026aa3); when the order is
-        // given the original asks (FUN_0101ffab): "Doing this will break your team with ...  Continue?"
+        // Hover over an ally with an own ant selected: cursor is Move (teams are locked, never Attack)
         int32_t ally_screen_x = PLAYFIELD_X + (8 * 32 + 16);
         int32_t ally_screen_y = PLAYFIELD_Y + (8 * 32 + 16);
         CursorType c_ally = hud.evaluate_cursor(ally_screen_x, ally_screen_y, sim.get_world_state(), sim.grid(), camera);
-        ASSERT_EQ(c_ally, CursorType::Attack);
+        ASSERT_EQ(c_ally, CursorType::Move);
 
-        // Click the ally's ant: nothing moves, the confirmation opens; No (N) drops the order and keeps the team
+        // Click the ally's ant: no confirmation popup, alliance stays active, and ant walks to the next available tile
         hud.handle_mouse_down(ally_screen_x, ally_screen_y, 1, sim, camera, 0);
         hud.handle_mouse_up(ally_screen_x, ally_screen_y, 1, sim, camera, 0);
-        ASSERT_EQ(w_ant.state, UnitState::Idle);
-        ASSERT_EQ(hud.alliance_dialog(), HUD::AllianceDialog::BreakConfirm);
-        ASSERT_TRUE(sim.stats_manager().are_allies(0, 1));
-        hud.handle_key_down('n', sim, camera);
         ASSERT_EQ(hud.alliance_dialog(), HUD::AllianceDialog::None);
         ASSERT_TRUE(sim.stats_manager().are_allies(0, 1));
-        ASSERT_EQ(w_ant.state, UnitState::Idle);
-        // Again, and Yes (Y): the team is broken and the attack order is carried out
-        hud.handle_mouse_down(ally_screen_x, ally_screen_y, 1, sim, camera, 0);
-        hud.handle_mouse_up(ally_screen_x, ally_screen_y, 1, sim, camera, 0);
-        ASSERT_EQ(hud.alliance_dialog(), HUD::AllianceDialog::BreakConfirm);
-        hud.handle_key_down('y', sim, camera);
-        ASSERT_EQ(hud.alliance_dialog(), HUD::AllianceDialog::None);
-        ASSERT_FALSE(sim.stats_manager().are_allies(0, 1));
-        ASSERT_EQ(w_ant.state, UnitState::Walking);                                       // on its way to attack
+        ASSERT_EQ(w_ant.state, UnitState::Walking);
+        for (int t = 0; t < 120 && w_ant.state == UnitState::Walking; ++t) sim.tick();
+        ASSERT_TRUE(sim.stats_manager().are_allies(0, 1));
+        ASSERT_TRUE(sim.get_unit(ally_id).hp > 0);
+        ASSERT_LE(std::abs(w_ant.pos.x - 8), 1);
+        ASSERT_LE(std::abs(w_ant.pos.y - 8), 1);
+        ASSERT_FALSE(w_ant.pos.x == 8 && w_ant.pos.y == 8);
 
         // 3. Map Select Screen Vertical Centering Formula
         Renderer renderer;

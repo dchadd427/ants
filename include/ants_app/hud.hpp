@@ -579,7 +579,7 @@ private:
     void render_match_countdown(IRenderer& renderer, const assets::AssetArchive& assets);
     CountdownCard countdown_card_now() const noexcept;            // the new card at this frame's scale and for the players that it lists
     bool handle_countdown_key(int32_t key, uint16_t mod, bool repeat);
-    bool handle_countdown_mouse_down(int32_t x, int32_t y, uint8_t button);
+    bool handle_countdown_mouse_down(int32_t x, int32_t y, uint8_t button, sim::SimulationEngine& sim, ViewportCamera& camera);
     bool handle_countdown_mouse_up(int32_t x, int32_t y, bool left_release, bool fire_quit, bool fire_all, bool fire_team);
     void render_top_bar(IRenderer& renderer, const assets::AssetArchive& assets, const sim::WorldState& world);
     void render_radar(IRenderer& renderer, const assets::AssetArchive& assets, const sim::WorldState& world, const ViewportCamera& camera);

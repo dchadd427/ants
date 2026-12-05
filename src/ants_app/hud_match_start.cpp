@@ -178,8 +178,12 @@ CountdownCard HUD::countdown_card_now() const noexcept {
 
 // A press while the card is up (protocol 21): nothing of the match is in reach (a press on the map takes hold of the ground, on the minimap moves the view), the chat's buttons, Quit and Fullscreen are. The
 // press only captures the button; the release acts on it.
-bool HUD::handle_countdown_mouse_down(int32_t x, int32_t y, uint8_t button) {
+bool HUD::handle_countdown_mouse_down(int32_t x, int32_t y, uint8_t button, sim::SimulationEngine& sim, ViewportCamera& camera) {
     if (button != SDL_BUTTON_LEFT) return true;
+    if (radar_map_w_ == 0 && radar_map_h_ == 0 && sim.grid().width() > 0 && sim.grid().height() > 0) {
+        radar_map_w_ = sim.grid().width();
+        radar_map_h_ = sim.grid().height();
+    }
     if (quit_button_.contains(x, y)) {
         quit_button_.is_pressed = true;
         play_sfx(sim::SoundID::ButtonClick);
@@ -193,7 +197,10 @@ bool HUD::handle_countdown_mouse_down(int32_t x, int32_t y, uint8_t button) {
         countdown_button_pressed_ = true;
         play_sfx(sim::SoundID::ButtonClick);
     } else if (over_minimap(x, y)) {                  // looking around (countdown_takes_camera): the view follows the pointer on the minimap while the button is held, as in the match
-        if (countdown_takes_camera()) is_radar_dragging_ = true;
+        if (countdown_takes_camera()) {
+            is_radar_dragging_ = true;
+            if (modern_3d_hud_) pan_camera_to_minimap(camera, sim.grid().width(), sim.grid().height(), x, y);
+        }
     } else if (over_map(x, y)) {                      // a press on the map takes hold of the ground: nothing is picked, nothing is ordered
         if (countdown_takes_camera()) {
             look_dragging_ = true;

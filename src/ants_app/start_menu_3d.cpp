@@ -188,6 +188,26 @@ void StartMenu3D::compute_subpanel_layout(int32_t canvas_w, int32_t canvas_h, co
             pending_team = e.team;
             continue;
         }
+        if (e.kind == MenuKind::Cycler && !rows.empty() &&
+            rows.back().elem.kind == MenuKind::Text &&
+            rows.back().elem.id == MenuId::None &&
+            !rows.back().elem.centered) {
+            MenuElement merged = e;
+            if (merged.text.empty()) merged.text = rows.back().elem.text;
+            const bool had_portrait = rows.back().has_portrait || pending_portrait;
+            const uint8_t team = rows.back().has_portrait ? rows.back().portrait_team : pending_team;
+            rows.pop_back();
+            pending_portrait = false;
+            rows.push_back(RowEntry{std::move(merged), had_portrait, team});
+            continue;
+        }
+        if (e.kind == MenuKind::Field && !rows.empty() &&
+            rows.back().elem.kind == MenuKind::Text &&
+            rows.back().elem.id == MenuId::None &&
+            !rows.back().elem.centered) {
+            // StartMenu3D renders the field label ("Player Name" / "Room Code") inline inside MenuKind::Field.
+            rows.pop_back();
+        }
         RowEntry entry{e, pending_portrait, pending_team};
         pending_portrait = false;
         rows.push_back(std::move(entry));
@@ -198,7 +218,7 @@ void StartMenu3D::compute_subpanel_layout(int32_t canvas_w, int32_t canvas_h, co
         switch (e.kind) {
             case MenuKind::Code:   return 54;
             case MenuKind::Notice: return 34;
-            case MenuKind::Text:   return 22;
+            case MenuKind::Text:   return 20;
             case MenuKind::Field:  return 34;
             case MenuKind::Cycler: return 34;
             case MenuKind::Button: return is_primary_sub_button(e.id) ? 40 : 34;
@@ -207,25 +227,65 @@ void StartMenu3D::compute_subpanel_layout(int32_t canvas_w, int32_t canvas_h, co
     };
 
     const int32_t header_h = 50;
-    const int32_t footer_h = (!out_server.empty() || !out_hint.empty()) ? 34 : 16;
+    const int32_t footer_h = (!out_server.empty() || !out_hint.empty()) ? 38 : 16;
+    const int32_t base_gap = 7;
     int32_t content_h = 0;
     for (size_t i = 0; i < rows.size(); ++i) {
-        content_h += row_height(rows[i].elem) + 8;
+        content_h += row_height(rows[i].elem);
+        if (i + 1 < rows.size()) content_h += base_gap;
     }
-    const int32_t card_h = std::min(canvas_h - 36, header_h + content_h + footer_h + 10);
+    const int32_t card_h = std::min(canvas_h - 32, header_h + content_h + footer_h + 18);
     const int32_t card_x = (canvas_w - card_w) / 2;
     const int32_t card_y = (canvas_h - card_h) / 2;
     out_card = LayoutRect{card_x, card_y, card_w, card_h};
 
-    int32_t cur_y = card_y + header_h + 6;
-    const int32_t max_y = card_y + card_h - footer_h;
+    int32_t cur_y = card_y + header_h + 8;
+    const int32_t max_y = card_y + card_h - footer_h - 4;
     const int32_t avail_h = std::max(80, max_y - cur_y);
     const float compress = (content_h > avail_h && content_h > 0) ? (static_cast<float>(avail_h) / static_cast<float>(content_h)) : 1.0f;
 
-    for (const RowEntry& r : rows) {
-        const int32_t base_h = row_height(r.elem);
-        const int32_t h = std::max(20, static_cast<int32_t>(std::floor(static_cast<float>(base_h) * compress)));
-        const int32_t gap = std::max(4, static_cast<int32_t>(std::floor(8.0f * compress)));
+    std::vector<int32_t> heights(rows.size(), 20);
+    int32_t gap = std::max(3, static_cast<int32_t>(std::floor(static_cast<float>(base_gap) * compress)));
+    int32_t total_h = 0;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const int32_t base_h = row_height(rows[i].elem);
+        const int32_t min_h = (rows[i].elem.kind == MenuKind::Text) ? 16 : 20;
+        heights[i] = std::max(min_h, static_cast<int32_t>(std::floor(static_cast<float>(base_h) * compress)));
+        total_h += heights[i];
+        if (i + 1 < rows.size()) total_h += gap;
+    }
+    // Safety clamp: guarantee rows never collide with the footer even on very short canvases.
+    if (total_h > avail_h && rows.size() > 1) {
+        const int32_t gaps = static_cast<int32_t>(rows.size() - 1);
+        const int32_t reducible_gap = std::max(0, gap - 2) * gaps;
+        const int32_t shrink_gap = std::min(total_h - avail_h, reducible_gap);
+        if (shrink_gap > 0) {
+            gap = std::max(2, gap - (shrink_gap + gaps - 1) / gaps);
+            total_h = 0;
+            for (size_t i = 0; i < rows.size(); ++i) {
+                total_h += heights[i] + (i + 1 < rows.size() ? gap : 0);
+            }
+        }
+    }
+    if (total_h > avail_h && !rows.empty()) {
+        int32_t excess = total_h - avail_h;
+        for (size_t pass = 0; pass < 16 && excess > 0; ++pass) {
+            bool shrunk_any = false;
+            for (size_t i = 0; i < rows.size() && excess > 0; ++i) {
+                const int32_t hard_min = (rows[i].elem.kind == MenuKind::Text) ? 14 : 18;
+                if (heights[i] > hard_min) {
+                    --heights[i];
+                    --excess;
+                    shrunk_any = true;
+                }
+            }
+            if (!shrunk_any) break;
+        }
+    }
+
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const RowEntry& r = rows[i];
+        const int32_t h = heights[i];
 
         SubControlLayout ctrl{};
         ctrl.id = r.elem.id;

@@ -186,7 +186,7 @@ void test_cursor_with_own_ants() {
         expect_cursor((w + "own ant").c_str(), f.cursor_tile(12, 10), CursorType::Select);
         expect_cursor((w + "the selected ant itself").c_str(), f.cursor_tile(10, 10), CursorType::Select);
         expect_cursor((w + "enemy ant").c_str(), f.cursor_tile(25, 15), CursorType::Attack);
-        expect_cursor((w + "allied ant: no alliance test, attack").c_str(), f.cursor_tile(27, 15), CursorType::Attack);
+        expect_cursor((w + "allied ant: move, never attack").c_str(), f.cursor_tile(27, 15), CursorType::Move);
         expect_cursor((w + "food (lunchbox)").c_str(), f.cursor_tile(30, 30), CursorType::Food);
         expect_cursor((w + "own hill").c_str(), f.cursor_tile(5, 5), CursorType::Move);
         expect_cursor((w + "own ant on the own hill: the hill wins").c_str(), f.cursor_tile(3, 3), CursorType::Move);
