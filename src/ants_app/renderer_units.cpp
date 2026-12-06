@@ -234,11 +234,18 @@ void Renderer::ensure_cursors_3d_loaded() {
     const int32_t base_px = cursor_logical_px(cursor_size_3d_);
     int32_t target_px = base_px;
     if (hw_cursor_allowed_) {
+#if defined(__APPLE__)
+        // On macOS, SDL_CreateColorCursor passes surface dimensions to Cocoa NSCursor
+        // in logical points and the OS applies Retina scaling automatically; multiplying
+        // by out_w/win_w here double-scales cursors to 2x on Retina displays.
+        target_px = std::clamp(base_px, int32_t{24}, int32_t{96});
+#else
         int32_t out_w = 0, out_h = 0, win_w = 0, win_h = 0;
         backend_->get_output_size(out_w, out_h);
         backend_->get_window_size(win_w, win_h);
         const double dpi = (win_w > 0 && out_w > 0) ? (static_cast<double>(out_w) / static_cast<double>(win_w)) : 1.0;
         target_px = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(base_px) * std::clamp(dpi, 1.0, 2.0))), 24, 128);
+#endif
     }
 #endif
 
