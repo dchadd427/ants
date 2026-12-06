@@ -62,6 +62,7 @@ std::string to_lower_ascii(std::string s) {
     return s;
 }
 
+#if !defined(__EMSCRIPTEN__)
 std::string trim_ascii(const std::string& s) {
     size_t a = 0u;
     while (a < s.size() && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n')) ++a;
@@ -69,6 +70,7 @@ std::string trim_ascii(const std::string& s) {
     while (b > a && (s[b - 1u] == ' ' || s[b - 1u] == '\t' || s[b - 1u] == '\r' || s[b - 1u] == '\n')) --b;
     return s.substr(a, b - a);
 }
+#endif
 
 #if defined(__EMSCRIPTEN__)
 class WebMapFetcher final : public MapFetcher {

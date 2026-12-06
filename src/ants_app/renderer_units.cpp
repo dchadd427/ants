@@ -125,7 +125,7 @@ namespace ants::app {
 
 namespace {
 
-// 100% original procedural 3D-HUD tactical corner brackets for selected ants and anthills.
+// 100% original procedural 3D-HUD static tactical corner brackets for selected ants and anthills.
 // Replaces all 1998 CHD `ears`/`hillears` bitmap sprites in 3D mode (2D Classic never calls this).
 void draw_modern_brackets_3d(IRenderBackend2D& backend,
                              const LayoutRect& picture,
@@ -137,24 +137,18 @@ void draw_modern_brackets_3d(IRenderBackend2D& backend,
                              float half_w,
                              float half_h,
                              float zoom,
-                             uint32_t elapsed_ms,
                              Color4u8 core_color,
                              Color4u8 accent_color,
                              bool is_hill) {
     const float z = std::max(0.15f, zoom);
     const float z_ui = std::clamp(z, 0.55f, 1.75f);
-    // Subtle ~1.3-1.8 px breathing pulse synced to the selection clock.
-    constexpr float kTwoPi = 6.28318530717958647692f;
-    const float phase = static_cast<float>(elapsed_ms % 1400u) * (kTwoPi / 1400.0f);
-    const float pulse = 0.5f + 0.5f * std::sin(phase);
-    const float expand = (is_hill ? 1.8f : 1.3f) * pulse * std::clamp(z, 0.55f, 1.55f);
 
     const int32_t ox = picture.x + origin.x;
     const int32_t oy = picture.y + origin.y;
-    const int32_t x0 = ox + static_cast<int32_t>(std::lround(static_cast<float>(sx) + (cx_off - half_w) * z - expand));
-    const int32_t x1 = ox + static_cast<int32_t>(std::lround(static_cast<float>(sx) + (cx_off + half_w) * z + expand));
-    const int32_t y0 = oy + static_cast<int32_t>(std::lround(static_cast<float>(sy) + (cy_off - half_h) * z - expand));
-    const int32_t y1 = oy + static_cast<int32_t>(std::lround(static_cast<float>(sy) + (cy_off + half_h) * z + expand));
+    const int32_t x0 = ox + static_cast<int32_t>(std::lround(static_cast<float>(sx) + (cx_off - half_w) * z));
+    const int32_t x1 = ox + static_cast<int32_t>(std::lround(static_cast<float>(sx) + (cx_off + half_w) * z));
+    const int32_t y0 = oy + static_cast<int32_t>(std::lround(static_cast<float>(sy) + (cy_off - half_h) * z));
+    const int32_t y1 = oy + static_cast<int32_t>(std::lround(static_cast<float>(sy) + (cy_off + half_h) * z));
     if (x1 - x0 < 8 || y1 - y0 < 8) return;
 
     const int32_t thick = std::clamp(static_cast<int32_t>(std::lround((is_hill ? 3.0f : 2.2f) * z_ui)),
@@ -289,8 +283,9 @@ bool load_cursor_png_file(const std::string& path, DecodedImage& out) {
     if (path.empty()) return false;
     std::ifstream in(path, std::ios::binary | std::ios::ate);
     if (!in) return false;
-    const std::streamsize sz = in.tellg();
-    if (sz <= 0 || sz > 4 * 1024 * 1024) return false;
+    const std::streamoff pos = in.tellg();
+    if (pos <= 0 || pos > 4 * 1024 * 1024) return false;
+    const auto sz = static_cast<std::streamsize>(pos);
     std::vector<uint8_t> bytes(static_cast<size_t>(sz));
     in.seekg(0, std::ios::beg);
     if (!in.read(reinterpret_cast<char*>(bytes.data()), sz)) return false;
@@ -712,7 +707,7 @@ void Renderer::draw_anthill_selection_brackets(int32_t cx, int32_t cy, uint32_t 
         const Color4u8 hill_gold{244, 198, 96, 245};
         draw_modern_brackets_3d(*backend_, picture_, origin_, cx, cy,
                                 0.0f, 4.0f, 62.0f, 60.0f, camera_.zoom,
-                                elapsed_ms, hill_core, hill_gold, true);
+                                hill_core, hill_gold, true);
         return;
     }
     if (archive_ && texture_cache_ && 59 < archive_->animation_count()) {
@@ -950,7 +945,7 @@ void Renderer::draw_overlays(const SceneList& scene, bool skip_3d_vfx) {
                     const float half_h = is_submerged ? 16.0f : (is_combat ? 28.5f : 25.0f);
                     draw_modern_brackets_3d(*backend_, picture_, origin_, sx, sy,
                                             0.0f, cy_off, half_w, half_h, camera_.zoom,
-                                            mk.elapsed_ms, bracket_color, Color4u8{0, 0, 0, 0}, false);
+                                            bracket_color, Color4u8{0, 0, 0, 0}, false);
                     break;
                 }
                 if (!archive_ || !texture_cache_) break;

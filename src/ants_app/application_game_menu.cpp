@@ -65,7 +65,7 @@ void Application::apply_graphics_settings() {
     if (clamped == 0) {
         ants_set_web_render_scale(0.70, 1280 * 720);
     } else if (clamped == 1) {
-        ants_set_web_render_scale(0.85, 1600 * 900);
+        ants_set_web_render_scale(1.0, 1600 * 900);
     } else {
         ants_set_web_render_scale(1.0, 1920 * 1080);
     }

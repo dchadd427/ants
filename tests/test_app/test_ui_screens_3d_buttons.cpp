@@ -16,6 +16,7 @@
 #include "ants_sim/sim_engine.hpp"
 #include "ants_test_paths.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
@@ -551,6 +552,56 @@ void capture_start_menu_hover_gl(ants::app::Renderer& renderer,
 
         renderer.end_frame();
         ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+        // Deterministic static-bracket regression: 3D selected-ant (56,232,136) and selected-anthill
+        // (76,235,152) corner brackets stay 100% pixel-identical across elapsed_ms = 0, 350, 700, 1050.
+        {
+            renderer.pin_animation_clock(0u);
+            renderer.begin_frame();
+            renderer.render_world(snap, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+            renderer.end_frame();
+
+            std::vector<uint32_t> base_ant_coords;
+            std::vector<uint32_t> base_hill_coords;
+            std::vector<uint8_t> frame_px(static_cast<size_t>(ow) * static_cast<size_t>(oh) * 4u, 0u);
+            const std::array<uint32_t, 4> kClockSamples = {{0u, 350u, 700u, 1050u}};
+
+            for (size_t si = 0u; si < kClockSamples.size(); ++si) {
+                const uint32_t t_ms = kClockSamples[si];
+                renderer.pin_animation_clock(t_ms);
+                renderer.begin_frame();
+                renderer.render_world(snap, sim.grid(), sel_ant_id, {}, false, false, -1, -1, 0, 0.0f);
+                ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, frame_px.data(), ow * 4));
+                renderer.end_frame();
+
+                std::vector<uint32_t> ant_coords;
+                std::vector<uint32_t> hill_coords;
+                for (int32_t y = 0; y < oh; ++y) {
+                    for (int32_t x = 0; x < ow; ++x) {
+                        const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(ow) + static_cast<size_t>(x)) * 4u;
+                        const uint8_t r = frame_px[idx];
+                        const uint8_t g = frame_px[idx + 1u];
+                        const uint8_t b = frame_px[idx + 2u];
+                        if (r == 56u && g == 232u && b == 136u) {
+                            ant_coords.push_back((static_cast<uint32_t>(y) << 16) | static_cast<uint32_t>(x));
+                        } else if (r == 76u && g == 235u && b == 152u) {
+                            hill_coords.push_back((static_cast<uint32_t>(y) << 16) | static_cast<uint32_t>(x));
+                        }
+                    }
+                }
+                ASSERT_GT(ant_coords.size(), size_t{40});
+                ASSERT_GT(hill_coords.size(), size_t{120});
+                if (si == 0u) {
+                    base_ant_coords = std::move(ant_coords);
+                    base_hill_coords = std::move(hill_coords);
+                } else {
+                    ASSERT_TRUE(ant_coords == base_ant_coords);
+                    ASSERT_TRUE(hill_coords == base_hill_coords);
+                }
+            }
+            renderer.unpin_animation_clock();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+        }
 
         renderer.camera() = saved_cam;
         renderer.set_flyover_camera(saved_flyover);
