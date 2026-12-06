@@ -41,7 +41,6 @@ test('saves and reloads settings.ini while preserving unknown keys', () => {
       antHealthStyle: 'number',
       healthChanges: false,
       chat: false,
-      quickHelp: false,
       name: 'Commander',
     });
 
@@ -61,7 +60,6 @@ test('saves and reloads settings.ini while preserving unknown keys', () => {
     assert.equal(saved.antHealthStyle, 'number');
     assert.equal(saved.healthChanges, false);
     assert.equal(saved.chat, false);
-    assert.equal(saved.quickHelp, false);
 
     const raw = fs.readFileSync(iniPath, 'utf8');
     const parsed = parseIniText(raw);
@@ -72,7 +70,6 @@ test('saves and reloads settings.ini while preserving unknown keys', () => {
     assert.equal(parsed.get('Music Volume'), '40');
     assert.equal(parsed.get('Scroll Speed'), '70');
     assert.equal(parsed.get('Participate In Chat'), '0');
-    assert.equal(parsed.get('Show Quick Help at Startup'), '0');
     assert.equal(parsed.get('fullscreen'), 'off');
     assert.equal(parsed.get('graphics_quality'), 'low');
     assert.equal(parsed.get('shadows'), 'off');

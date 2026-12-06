@@ -38,7 +38,6 @@ const DEFAULT_GAME_SETTINGS = {
   antHealthStyle: 'bar',
   healthChanges: true,
   chat: true,
-  quickHelp: true,
 };
 
 function sanitizePrintable(value, maxLen) {
@@ -142,7 +141,6 @@ function mapToGameSettings(map) {
     antHealthStyle,
     healthChanges: map.has('health_changes') ? map.get('health_changes') !== 'off' : DEFAULT_GAME_SETTINGS.healthChanges,
     chat: map.has('Participate In Chat') ? map.get('Participate In Chat') !== '0' : DEFAULT_GAME_SETTINGS.chat,
-    quickHelp: map.has('Show Quick Help at Startup') ? map.get('Show Quick Help at Startup') !== '0' : DEFAULT_GAME_SETTINGS.quickHelp,
   };
 }
 
@@ -176,7 +174,6 @@ function applyGameSettingsToMap(map, patch) {
   }
   if (patch.healthChanges !== undefined) map.set('health_changes', patch.healthChanges ? 'on' : 'off');
   if (patch.chat !== undefined) map.set('Participate In Chat', patch.chat ? '1' : '0');
-  if (patch.quickHelp !== undefined) map.set('Show Quick Help at Startup', patch.quickHelp ? '1' : '0');
   if (typeof patch.name === 'string' && patch.name.trim()) {
     map.set('name', sanitizePrintable(patch.name.trim(), 32));
   }

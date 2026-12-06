@@ -33,11 +33,6 @@ public:
         values[gm::kZoomEnabled] = 1;
         values[gm::kCursorSize] = 50;
         values[gm::kChat] = 1;
-        values[gm::kQuickHelpAtStart] = 1;
-        texts[0] = "Now you are in for it!";
-        texts[1] = "Let me be!";
-        texts[2] = "Attack!";
-        texts[3] = "Do you want to ally?";
     }
     int get(int what) override {
         if (what == gm::kFactLeave) return leave_kind;
@@ -48,11 +43,6 @@ public:
         sets.push_back({id, value, save});
         values[id] = value;
         return true;
-    }
-    std::string text(int id) override { return id >= gm::kQuickChat1 && id <= gm::kQuickChat4 ? texts[static_cast<size_t>(id - gm::kQuickChat1)] : std::string(); }
-    void set_text(int id, const std::string& t) override {
-        texts[static_cast<size_t>(id - gm::kQuickChat1)] = t;
-        ++text_sets;
     }
     bool act(int action) override {
         acts.push_back(action);
@@ -67,11 +57,9 @@ public:
         bool save;
     };
     std::map<int, int> values;
-    std::array<std::string, 4> texts;
     std::vector<Set> sets;
     std::vector<int> acts;
     int leave_kind{static_cast<int>(gm::LeaveKind::EndsMatch)};
-    int text_sets{0};
     bool full{false};
 };
 
@@ -166,16 +154,12 @@ int test_menu_panel(int& checks) {
         const std::vector<Item> list = rig.items();
         size_t tabs = 0;
         for (const Item& it : list) tabs += it.part == Part::Tab ? 1u : 0u;
-        check(tabs == 5 && find_item(list, Part::Resume) != nullptr && find_item(list, Part::Leave) != nullptr && find_item(list, Part::Help) != nullptr,
-              "a match: five sections, Resume, Leave game, and quick-access Help button");
+        check(tabs == 4 && find_item(list, Part::Resume) != nullptr && find_item(list, Part::Leave) != nullptr,
+              "a match: four sections, Resume, and Leave game");
         Rig watch(true);
         size_t watch_tabs = 0;
         for (const Item& it : watch.items()) watch_tabs += it.part == Part::Tab ? 1u : 0u;
-        check(watch_tabs == 3 && find_item(watch.items(), Part::Help) == nullptr, "a recording: three sections (no Game, no Quick Chat, no Help)");
-        Rig help_click;
-        click(help_click.panel, find_item(help_click.items(), Part::Help)->rect);
-        check(!help_click.panel.is_open() && help_click.closed == 1 && help_click.host.acts == std::vector<int>{gm::kActQuickHelp},
-              "Escape menu sidebar Help button closes the menu and opens Quick Help");
+        check(watch_tabs == 3, "a recording: three sections (no Game)");
         check(rig.items().size() > 0 && Rig().panel.items().size() == list.size(), "the same walk gives the same places");
         GameMenuPanel closed(rig.host);
         check(closed.items().empty() && !closed.on_key(SDLK_ESCAPE, false) && !closed.on_mouse_down(10, 10, kLeft), "a panel that is closed has no places and takes nothing");
@@ -307,10 +291,8 @@ int test_menu_panel(int& checks) {
         check(find_item(rig.items(), Part::Slider) == nullptr && find_item(rig.items(), Part::Word) == nullptr && rig.panel.tab() == 2, "Controls: a list to read, nothing to press but the tabs");
         rig.tab(3);
         const std::vector<Item> list = rig.items();
-        check(find_item(list, Part::Word, gm::kChat, 0) != nullptr && find_item(list, Part::Word, gm::kQuickHelpAtStart, 1) != nullptr && find_item(list, Part::Button, gm::kQuickHelp) != nullptr && find_item(list, Part::Button, gm::kFullscreen) == nullptr,
-              "Game: the two switches and the Quick help button (Fullscreen is in Video)");
-        click(rig.panel, find_item(list, Part::Button, gm::kQuickHelp)->rect);
-        check(!rig.panel.is_open() && rig.closed == 1 && rig.host.acts == std::vector<int>{gm::kActQuickHelp}, "Quick help closes the menu and asks the game for the original's quick help");
+        check(find_item(list, Part::Word, gm::kChat, 0) != nullptr && find_item(list, Part::Button) == nullptr,
+              "Game: Participate in chat switch only (no Quick help button; Fullscreen is in Video)");
         Rig video;
         video.tab(1);
         const std::vector<Item> video_items = video.items();
@@ -332,50 +314,6 @@ int test_menu_panel(int& checks) {
         }
     }
 
-    // ---- the Quick Chat section: four fields, the focus, the typing
-    {
-        Rig rig;
-        rig.tab(4);
-        check(rig.panel.tab() == 4, "a click on Quick Chat opens it");
-        const std::vector<Item> list = rig.items();
-        const Item* f9 = find_item(list, Part::Edit, gm::kQuickChat1);
-        const Item* f12 = find_item(list, Part::Edit, gm::kQuickChat4);
-        check(f9 != nullptr && f12 != nullptr && find_item(list, Part::Edit, gm::kQuickChat1 + 1) != nullptr && find_item(list, Part::Edit, gm::kQuickChat1 + 2) != nullptr, "four fields");
-        if (f9 != nullptr && f12 != nullptr) {
-            check(rig.panel.focused_text() < 0, "none has the focus when the section opens");
-            rig.panel.on_text("x");
-            check(rig.host.text_sets == 0, "text with no focus goes nowhere");
-            click(rig.panel, f9->rect);
-            check(rig.panel.focused_text() == gm::kQuickChat1, "a click on a field gives it the focus");
-            rig.panel.on_text(" all");
-            check(rig.host.texts[0] == "Now you are in for it! all" && rig.host.text_sets == 1, "typed letters are added, and kept at once");
-            rig.panel.on_key(SDLK_BACKSPACE, false);
-            check(rig.host.texts[0] == "Now you are in for it! al", "Backspace takes one off");
-            rig.panel.on_text("\xC3\xA9 \x01!");
-            check(rig.host.texts[0] == "Now you are in for it! al !", "only printable ASCII is taken (an accent and a control character are left out)");
-            rig.host.texts[0] = std::string(99, 'a');
-            rig.panel.on_text("bcd");
-            check(rig.host.texts[0] == std::string(99, 'a') + "b", "a text is held to 100 letters");
-            rig.panel.on_key(SDLK_TAB, false);
-            check(rig.panel.focused_text() == gm::kQuickChat1 + 1, "Tab goes to the next field");
-            rig.panel.on_key(SDLK_TAB, false);
-            rig.panel.on_key(SDLK_TAB, false);
-            rig.panel.on_key(SDLK_TAB, false);
-            check(rig.panel.focused_text() == gm::kQuickChat1, "...and round to the first");
-            rig.panel.on_key(SDLK_RETURN, false);
-            check(rig.panel.focused_text() < 0 && rig.panel.is_open(), "Enter lets the field go and keeps the menu");
-            click(rig.panel, f12->rect);
-            rig.panel.on_key(SDLK_ESCAPE, false);
-            check(!rig.panel.is_open() && rig.closed == 1, "Esc closes the menu, a field that has the focus or not");
-        }
-        // a field that is pressed and then another section: the focus goes
-        Rig other;
-        other.tab(4);
-        click(other.panel, find_item(other.items(), Part::Edit, gm::kQuickChat1 + 2)->rect);
-        other.tab(0);
-        check(other.panel.focused_text() < 0, "another section: no field has the focus");
-    }
-
     // ---- the keys: Esc closes (not a held one), Enter is Resume, Up and Down walk the sections
     {
         Rig rig;
@@ -387,7 +325,7 @@ int test_menu_panel(int& checks) {
         rig.panel.on_key(SDLK_UP, false);
         check(rig.panel.tab() == 0, "Up moves back, and stops at the first");
         for (int i = 0; i < 9; ++i) rig.panel.on_key(SDLK_DOWN, false);
-        check(rig.panel.tab() == 4, "...and Down at the last");
+        check(rig.panel.tab() == 3, "...and Down at the last");
         rig.panel.on_key(SDLK_ESCAPE, true);
         check(rig.panel.is_open(), "a held Esc (a repeat) does not close it");
         rig.panel.on_key(SDLK_ESCAPE, false);
@@ -474,7 +412,7 @@ int test_menu_panel(int& checks) {
         // every place is inside the panel, and a row's places are inside the well
         bool inside = true;
         const LayoutRect panel = rig.panel.panel_rect();
-        for (int t = 0; t < 5; ++t) {
+        for (int t = 0; t < 4; ++t) {
             rig.tab(t);
             for (int s = 0; s < 14; ++s) {
                 for (const Item& it : rig.items()) inside = inside && it.rect.x >= panel.x && it.rect.y >= panel.y && it.rect.right() <= panel.right() && it.rect.bottom() <= panel.bottom() && it.rect.w > 0 && it.rect.h > 0;

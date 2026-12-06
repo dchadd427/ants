@@ -20,7 +20,7 @@ constexpr int32_t kInX = 44, kInY = 38, kInR = kMenuPanelW - 44, kInB = kMenuPan
 constexpr int32_t kTabW = 118, kTabH = 26, kTabPitch = 34, kTabTop = kInY + 52;
 constexpr int32_t kWellX = kInX + 140, kWellY = kInY + 52, kWellW = kInR - kWellX, kWellH = 306;
 constexpr int32_t kRowH = 46, kRowPad = 14, kHintLine = 12;
-constexpr int32_t kSwitchW = 100, kSliderW = 160, kButtonH = 26, kEditH = 22;
+constexpr int32_t kSwitchW = 100, kSliderW = 160, kButtonH = 26;
 constexpr int32_t kFootY = kInB - 26;
 
 // Frosted dark-glass 3D UI layout constants (720 x 484 logical units, matching StartMenu3D / MapSelect3D / Hud3D / Scorecard3D)
@@ -28,7 +28,7 @@ constexpr int32_t kHeadH3D = 50;
 constexpr int32_t kSideX3D = 18, kSideY3D = 64, kSideW3D = 148, kTabH3D = 34, kTabPitch3D = 40;
 constexpr int32_t kWellX3D = 180, kWellY3D = 64, kWellW3D = 522, kWellH3D = 352;
 constexpr int32_t kFootTop3D = 428, kFootBtnH3D = 30, kFootBtnY3D = 441;
-constexpr int32_t kSliderW3D = 170, kThumbW3D = 14, kSwitchW3D = 104, kBtnH3D = 26, kEditH3D = 24;
+constexpr int32_t kSliderW3D = 170, kThumbW3D = 14, kSwitchW3D = 104, kBtnH3D = 26;
 
 constexpr ColorRGBA kVeil3D{6, 10, 14, 156};
 constexpr ColorRGBA kGlassCard3D{14, 19, 24, 224};
@@ -289,7 +289,6 @@ void GameMenuPanel::open(bool watching) {
     open_ = true;
     tab_ = 0;
     scroll_ = 0;
-    focus_ = -1;
     asking_ = false;
     pressing_ = false;
     dragging_ = false;
@@ -301,7 +300,6 @@ void GameMenuPanel::close() {
     open_ = false;
     pressing_ = false;
     dragging_ = false;
-    focus_ = -1;
     asking_ = false;
     if (on_close_) on_close_();
 }
@@ -317,10 +315,7 @@ void GameMenuPanel::select_tab(int index) {
     if (index < 0 || static_cast<size_t>(index) >= sections_.size()) return;
     tab_ = index;
     scroll_ = 0;
-    focus_ = -1;
 }
-
-void GameMenuPanel::unfocus() { focus_ = -1; }
 
 void GameMenuPanel::clamp_scroll() {
     const int32_t visible = style_3d_ ? (kWellH3D - 10) : (kWellH - 8);
@@ -363,14 +358,6 @@ void GameMenuPanel::paint(IRenderer* renderer, const hud_art::Art* art, std::vec
         add(Part::Tab, r, static_cast<int>(i), 0);
         const int state = static_cast<int>(i) == tab_ ? 2 : (over(r) && !asking_ ? 1 : 0);
         t.strip(kInX, uy, kTabW, sections_[i].label, state);
-    }
-    // Quick-access Help button docked cleanly at the bottom of the left sidebar during live matches
-    if (!watching_) {
-        const int32_t help_y = kWellY + kWellH - kButtonH;
-        const LayoutRect help_r = s.rect(kInX, help_y, kTabW, kButtonH);
-        add(Part::Help, help_r, game_menu::kQuickHelp, 0);
-        const int help_state = is_pressed(Part::Help, game_menu::kQuickHelp, 0) ? 2 : (over(help_r) && !asking_ ? 1 : 0);
-        t.strip(kInX, help_y, kTabW, "Help", help_state);
     }
     // the section: its rows (or the list of the controls) in a well, scrolled
     t.well(kWellX, kWellY, kWellW, kWellH);
@@ -452,23 +439,22 @@ void GameMenuPanel::paint(IRenderer* renderer, const hud_art::Art* art, std::vec
             } else if (row->kind == game_menu::Kind::Info && std::string(row->key) == "version") {
                 control_w = 90;
             }
-            const int32_t room = (row->kind == game_menu::Kind::Text ? 70 : right - left - control_w - 12);
-            const std::vector<std::string> hint = row->hint[0] != '\0' ? wrap_hint(t, row->hint, row->kind == game_menu::Kind::Text ? right - left : room, 10.0) : std::vector<std::string>{};
+            const int32_t room = right - left - control_w - 12;
+            const std::vector<std::string> hint = row->hint[0] != '\0' ? wrap_hint(t, row->hint, room, 10.0) : std::vector<std::string>{};
             const int32_t height = std::max<int32_t>(kRowH, 26 + static_cast<int32_t>(hint.size()) * kHintLine + 4);
             const int32_t top = y;
             const LayoutRect row_rect = s.rect(kWellX, top, kWellW, height);
             const bool shown = visible(row_rect);
             if (!first && renderer != nullptr && shown) t.fill(kWellX + 10, top, kWellW - 20, 1, kRule);
             first = false;
-            const bool text_row = row->kind == game_menu::Kind::Text;
             if (renderer != nullptr && shown) {
-                t.text(row->label, left, top + 16, text_row ? kGold : kCream, text_row ? 15.0 : 14.0);
-                if ((row->show & game_menu::kShowNew) != 0 && !text_row) {
+                t.text(row->label, left, top + 16, kCream, 14.0);
+                if ((row->show & game_menu::kShowNew) != 0) {
                     const int32_t nx = left + static_cast<int32_t>(t.width(row->label, 14.0) / s.f) + 6;
                     t.fill(nx, top + 6, 28, 11, kGold);
                     t.text("NEW", nx + 14, top + 15, ColorRGBA{31, 23, 51, 255}, 8.0, 1);
                 }
-                for (size_t i = 0; i < hint.size() && !text_row; ++i) t.text(hint[i], left, top + 31 + static_cast<int32_t>(i) * kHintLine, kDim, 10.0);
+                for (size_t i = 0; i < hint.size(); ++i) t.text(hint[i], left, top + 31 + static_cast<int32_t>(i) * kHintLine, kDim, 10.0);
             }
             const int32_t cy = top + 10;                           // the controls' top
             const int id = row->id;
@@ -534,25 +520,6 @@ void GameMenuPanel::paint(IRenderer* renderer, const hud_art::Art* art, std::vec
                 case game_menu::Kind::Info:
                     if (renderer != nullptr && shown && std::string(row->key) == "version") t.text(host_.version(), right, top + 16, kDim, 14.0, 2);
                     break;
-                case game_menu::Kind::Text: {
-                    const int32_t ex = left + 48, ew = right - ex;
-                    const LayoutRect r = s.rect(ex, top + 11, ew, kEditH);
-                    if (shown) add(Part::Edit, r, id, 0);
-                    if (renderer != nullptr && shown) {
-                        const bool focus = focus_ == id;
-                        t.fill(ex, top + 11, ew, kEditH, ColorRGBA{8, 8, 14, 255});
-                        t.outline(ex, top + 11, ew, kEditH, focus ? ColorRGBA{243, 219, 55, 255} : ColorRGBA{92, 110, 104, 255});
-                        std::string text = host_.text(id);
-                        // a text that does not fit shows its end, as the original's field does
-                        while (!text.empty() && t.width(text, 13.0) > s.f * (ew - 14)) text.erase(0, 1);
-                        t.text(text, ex + 6, top + 11 + 15, kCream, 13.0);
-                        if (focus && ((now_ms_ / 500u) % 2u) == 0u) {
-                            const int32_t cx = ex + 7 + static_cast<int32_t>(t.width(text, 13.0) / s.f);
-                            t.fill(cx, top + 11 + 4, 1, kEditH - 8, kCream);
-                        }
-                    }
-                    break;
-                }
             }
             y += height;
         }
@@ -721,16 +688,6 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
         }
     }
 
-    // Quick-access Help button docked at bottom of sidebar ONLY during live matches (hidden on Main Menu & Watch)
-    if (!watching_ && !from_start_menu_) {
-        const int32_t help_y = kWellY3D + kWellH3D - kFootBtnH3D;
-        const LayoutRect help_r = s.rect(kSideX3D, help_y, kSideW3D, kFootBtnH3D);
-        add(Part::Help, help_r, game_menu::kQuickHelp, 0);
-        const bool hov = over(help_r) && !question;
-        const bool prs = is_pressed(Part::Help, game_menu::kQuickHelp, 0);
-        draw_glass_btn(kSideX3D, help_y, kSideW3D, kFootBtnH3D, "Quick Help (F1)", false, hov, prs, false, false, 12.0);
-    }
-
     // 3. Right content well
     if (renderer != nullptr) {
         t.fill(kWellX3D, kWellY3D, kWellW3D, kWellH3D, kGlassDeep3D);
@@ -800,7 +757,6 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
     } else {
         bool first = true;
         for (const game_menu::Row* row : game_menu::rows_for(section, watching_, false)) {
-            if (from_start_menu_ && row->id == game_menu::kQuickHelp) continue;
             if (row->id == game_menu::kHudArt) continue;                       // 3D mode is always active: hide Classic/New 2D HUD art switch
 
             std::vector<int32_t> word_w;
@@ -829,8 +785,7 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                 control_w = 96;
             }
 
-            const bool text_row = row->kind == game_menu::Kind::Text;
-            const int32_t room = text_row ? (right - left) : std::max(80, right - left - control_w - 14);
+            const int32_t room = std::max(80, right - left - control_w - 14);
             const std::vector<std::string> hint = row->hint[0] != '\0'
                 ? wrap_hint(t, row->hint, room, 10.0)
                 : std::vector<std::string>{};
@@ -845,22 +800,15 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
             first = false;
 
             if (renderer != nullptr && shown) {
-                if (text_row) {
-                    const int32_t kw = 38;
-                    t.fill(left, top + 12, kw, kEditH3D, ColorRGBA{22, 34, 46, 240});
-                    t.outline(left, top + 12, kw, kEditH3D, ColorRGBA{240, 188, 86, 145});
-                    t.text(row->label, left + kw / 2, top + 28, kGold3D, 12.5, 1);
-                } else {
-                    t.text(row->label, left, top + 18, kTextPrimary3D, 13.5);
-                    if ((row->show & game_menu::kShowNew) != 0) {
-                        const int32_t nx = left + static_cast<int32_t>(t.width(row->label, 13.5) / s.f) + 8;
-                        t.fill(nx, top + 7, 30, 13, ColorRGBA{52, 40, 16, 232});
-                        t.outline(nx, top + 7, 30, 13, ColorRGBA{240, 188, 86, 185});
-                        t.text("NEW", nx + 15, top + 17, kGold3D, 8.0, 1);
-                    }
-                    for (size_t i = 0; i < hint.size(); ++i) {
-                        t.text(hint[i], left, top + 33 + static_cast<int32_t>(i) * kHintLine, kTextMuted3D, 10.0);
-                    }
+                t.text(row->label, left, top + 18, kTextPrimary3D, 13.5);
+                if ((row->show & game_menu::kShowNew) != 0) {
+                    const int32_t nx = left + static_cast<int32_t>(t.width(row->label, 13.5) / s.f) + 8;
+                    t.fill(nx, top + 7, 30, 13, ColorRGBA{52, 40, 16, 232});
+                    t.outline(nx, top + 7, 30, 13, ColorRGBA{240, 188, 86, 185});
+                    t.text("NEW", nx + 15, top + 17, kGold3D, 8.0, 1);
+                }
+                for (size_t i = 0; i < hint.size(); ++i) {
+                    t.text(hint[i], left, top + 33 + static_cast<int32_t>(i) * kHintLine, kTextMuted3D, 10.0);
                 }
             }
 
@@ -969,25 +917,6 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                         t.text(host_.version(), right, top + 18, kGold3D, 13.0, 2);
                     }
                     break;
-                case game_menu::Kind::Text: {
-                    const int32_t ex = left + 48;
-                    const int32_t ew = right - ex;
-                    const LayoutRect r = s.rect(ex, top + 12, ew, kEditH3D);
-                    if (shown) add(Part::Edit, r, id, 0);
-                    if (renderer != nullptr && shown) {
-                        const bool focus = focus_ == id;
-                        t.fill(ex, top + 12, ew, kEditH3D, ColorRGBA{7, 10, 15, 245});
-                        t.outline(ex, top + 12, ew, kEditH3D, focus ? kEmeraldRim3D : kGlassBorder3D);
-                        std::string text = host_.text(id);
-                        while (!text.empty() && t.width(text, 12.5) > s.f * (ew - 16)) text.erase(0, 1);
-                        t.text(text, ex + 8, top + 28, kTextPrimary3D, 12.5);
-                        if (focus && ((now_ms_ / 500u) % 2u) == 0u) {
-                            const int32_t cx = ex + 9 + static_cast<int32_t>(t.width(text, 12.5) / s.f);
-                            t.fill(cx, top + 16, 1, kEditH3D - 8, kEmeraldRim3D);
-                        }
-                    }
-                    break;
-                }
             }
             y += height;
         }
@@ -1073,8 +1002,8 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
 }
 
 void GameMenuPanel::render(IRenderer& renderer, const hud_art::Art* art, uint32_t now_ms) {
+    static_cast<void>(now_ms);
     if (!open_) return;
-    now_ms_ = now_ms;
     metrics_ = &renderer;
     set_picture(picture_w_, picture_h_, renderer.output_scale());
     paint(&renderer, art, nullptr);
@@ -1118,7 +1047,6 @@ void GameMenuPanel::ask_leave() {
         return;
     }
     asking_ = true;
-    focus_ = -1;
 }
 
 void GameMenuPanel::fire(const Item& item) {
@@ -1134,10 +1062,7 @@ void GameMenuPanel::fire(const Item& item) {
             break;
         }
         case Part::Button:
-            if (item.row == game_menu::kQuickHelp) {
-                close();
-                host_.act(game_menu::kActQuickHelp);
-            } else if (item.row == game_menu::kFullscreen) {
+            if (item.row == game_menu::kFullscreen) {
                 host_.act(game_menu::kActFullscreen);
             }
             break;
@@ -1155,12 +1080,7 @@ void GameMenuPanel::fire(const Item& item) {
             close();
             host_.act(game_menu::kActLeave);
             break;
-        case Part::Help:
-            close();
-            host_.act(game_menu::kActQuickHelp);
-            break;
         case Part::Slider:
-        case Part::Edit:
             break;
     }
 }
@@ -1184,22 +1104,14 @@ bool GameMenuPanel::on_mouse_down(int32_t x, int32_t y, uint8_t button) {
     pressing_ = false;
     dragging_ = false;
     if (at < 0) {
-        if (!asking_ && !panel_rect().contains(x, y)) return true;
-        unfocus();
         return true;
     }
     const Item& item = list[static_cast<size_t>(at)];
     pressed_ = item;
     pressing_ = true;
-    if (item.part == Part::Edit) {
-        focus_ = item.row;
-        pressing_ = false;
-    } else {
-        if (focus_ >= 0) unfocus();
-        if (item.part == Part::Slider) {
-            dragging_ = true;
-            slide_to(item, x, false);
-        }
+    if (item.part == Part::Slider) {
+        dragging_ = true;
+        slide_to(item, x, false);
     }
     return true;
 }
@@ -1247,7 +1159,7 @@ bool GameMenuPanel::on_wheel(int32_t dy) {
 
 bool GameMenuPanel::on_key(int32_t key, bool repeat) {
     if (!open_) return false;
-    constexpr int32_t kEsc = SDLK_ESCAPE, kEnter = SDLK_RETURN, kKpEnter = SDLK_KP_ENTER, kBackspace = SDLK_BACKSPACE, kTab = SDLK_TAB, kUp = SDLK_UP, kDown = SDLK_DOWN;
+    constexpr int32_t kEsc = SDLK_ESCAPE, kEnter = SDLK_RETURN, kKpEnter = SDLK_KP_ENTER, kUp = SDLK_UP, kDown = SDLK_DOWN;
     if (key == kEsc) {
         if (repeat) return true;                                          // (a held Esc does not close it)
         if (asking_) asking_ = false;
@@ -1258,26 +1170,6 @@ bool GameMenuPanel::on_key(int32_t key, bool repeat) {
         if ((key == kEnter || key == kKpEnter) && !repeat) asking_ = false;                // Stay is the default
         return true;
     }
-    if (focus_ >= 0) {
-        if (key == kBackspace) {
-            std::string text = host_.text(focus_);
-            if (!text.empty()) text.pop_back();
-            host_.set_text(focus_, text);
-        } else if ((key == kEnter || key == kKpEnter) && !repeat) {
-            unfocus();
-        } else if (key == kTab && !repeat) {
-            const std::vector<Item> list = items();
-            std::vector<int> ids;
-            for (const Item& it : list) {
-                if (it.part == Part::Edit) ids.push_back(it.row);
-            }
-            if (!ids.empty()) {
-                const auto at = std::find(ids.begin(), ids.end(), focus_);
-                focus_ = at == ids.end() || at + 1 == ids.end() ? ids.front() : *(at + 1);
-            }
-        }
-        return true;
-    }
     if ((key == kEnter || key == kKpEnter) && !repeat) {
         close();                                                          // Resume is the default
     } else if (key == kUp && !repeat) {
@@ -1285,17 +1177,6 @@ bool GameMenuPanel::on_key(int32_t key, bool repeat) {
     } else if (key == kDown && !repeat) {
         select_tab(tab_ + 1);
     }
-    return true;
-}
-
-bool GameMenuPanel::on_text(const std::string& text) {
-    if (!open_) return false;
-    if (focus_ < 0 || asking_) return true;
-    std::string now = host_.text(focus_);
-    for (const char c : text) {
-        if (c >= 0x20 && c <= 0x7e && static_cast<int>(now.size()) < game_menu::kQuickChatMax) now += c;
-    }
-    host_.set_text(focus_, now);
     return true;
 }
 

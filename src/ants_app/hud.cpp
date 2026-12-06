@@ -868,16 +868,7 @@ void HUD::render_modern_3d(IRenderer& renderer, const assets::AssetArchive& asse
 
     // Centered modals over the full-bleed 3D canvas
     const LayoutPoint modal = layout_.modal_offset();
-    if (show_quick_help_) {
-        renderer.fill_rect(0, 0, layout_.width, layout_.height, assets::ColorRGBA{4, 8, 12, 138});
-        const LayoutPoint window = open_window_offset();
-        const bool inset = window != LayoutPoint{};
-        renderer.set_origin(window.x, window.y);
-        if (inset) renderer.set_clip_rect(layout_.view().x - window.x, layout_.view().y - window.y, layout_.view().w, layout_.view().h);
-        hud_3d::render_quick_help_card(renderer, quick_help_return_.hovered(), quick_help_return_.pressed());
-        if (inset) renderer.clear_clip_rect();
-        renderer.set_origin(0, 0);
-    } else if (show_quit_dialog_ || alliance_dialog_ != AllianceDialog::None || show_match_start_modal_) {
+    if (show_quit_dialog_ || alliance_dialog_ != AllianceDialog::None || show_match_start_modal_) {
         if (!match_countdown_) {
             renderer.fill_rect(0, 0, layout_.width, layout_.height, assets::ColorRGBA{4, 8, 12, 115});
         }

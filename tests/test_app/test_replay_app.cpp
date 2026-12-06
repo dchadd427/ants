@@ -2279,7 +2279,7 @@ int main(int argc, char* argv[]) {
         app.set_on_game_menu([&]() { ++asked; });
         press(app, SDLK_ESCAPE);
         ASSERT_EQ(asked, 1);
-        ASSERT_FALSE(app.game_menu_do(game_menu::kActQuickHelp));                       // (the original's windows are a seat's: none in a recording)
+        ASSERT_FALSE(app.game_menu_do(2));                                             // (removed Quick Help act 2 does nothing)
         ASSERT_FALSE(app.hud().is_quick_help_open());
         ASSERT_TRUE(app.game_menu_do(game_menu::kActFullscreen) && app.game_menu_do(game_menu::kActFullscreen));       // (the window's Fullscreen is not a seat's: a recording has it, in and out)
         app.game_menu_set_open(true);

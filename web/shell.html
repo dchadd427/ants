@@ -2187,8 +2187,8 @@
                         <li><kbd>A</kbd>&#8197;select all your ants &bull;&#8197;<kbd>S</kbd>&#8197;stop the selected ants</li>
                         <li><kbd>L</kbd>&#8197;show / hide ant health marks</li>
                         <li><kbd>O</kbd>&#8197;options &bull;&#8197;<kbd>Q</kbd>&#8197;quit dialog</li>
-                        <li><kbd>Esc</kbd>&#8197;deselect, then the settings menu &bull;&#8197;<kbd>F1</kbd>&#8197;quick help</li>
-                        <li><strong>Chat:</strong>&#8197;just type;&#8197;<kbd>Enter</kbd>&#8197;sends.&#8197;<kbd>F9</kbd>&ndash;<kbd>F12</kbd>&#8197;send the four quick chat texts (edit them in Options).</li>
+                        <li><kbd>Esc</kbd>&#8197;deselect, then the settings menu</li>
+                        <li><strong>Chat:</strong>&#8197;press&#8197;<kbd>Enter</kbd>&#8197;to type and send (<kbd>Shift</kbd>+<kbd>Enter</kbd>&#8197;for All chat).</li>
                         <li><strong>Setup screen:</strong>&#8197;<kbd>&uarr;</kbd>&#8197;/&#8197;<kbd>&darr;</kbd>&#8197;pick the map,&#8197;<kbd>Enter</kbd>&#8197;or&#8197;<kbd>S</kbd>&#8197;starts,&#8197;<kbd>Q</kbd>&#8197;or&#8197;<kbd>X</kbd>&#8197;leaves.</li>
                         <li class="note">Browsers keep some Ctrl shortcuts for themselves (Ctrl+N opens a window on Windows and Linux); the on-screen buttons always work.</li>
                     </ul>
@@ -4040,7 +4040,7 @@
         // where the box is, Module._ants_chat_probe, and whether it takes text now). What is typed is MIRRORED into the game's own line (Module._ants_chat_do: clear, then the printable ASCII
         // characters, at most 100: the game's rules stay the game's, and a character it refuses is taken out of the field), Enter sends the line as a keyboard's Enter does and closes the keyboard,
         // Esc, a tap anywhere else on the game, and a box that stops taking text (a dialog, the end of the match) close it too. The field's keys never reach the game's own key handler
-        // (stopPropagation: the text would be typed twice). The Quick Chat texts (F9 - F12) are edited in the settings menu's own page, which has real text fields. Desktop: nothing changes, the
+        // (stopPropagation: the text would be typed twice). Desktop: nothing changes, the
         // field is focused by a finger only.
         (function () {
             var input = document.getElementById('chat-keys');

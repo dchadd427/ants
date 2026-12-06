@@ -1573,8 +1573,8 @@ void run_suite_9_gameplay_mechanics_and_options() {
             ASSERT_EQ(hud.get_scroll_speed(), 15);
             ASSERT_EQ(app.audio_mixer().sound_volume(), 26);
             ASSERT_TRUE(app.game_menu_set(game_menu::kChat, 0));                         // Participate in chat: Off
-            ASSERT_TRUE(app.game_menu_set(game_menu::kQuickHelpAtStart, 0));             // Show quick help at startup: Off
-            app.game_menu_set_text(game_menu::kQuickChat1 + 1, "Let me be! Now!");      // the F10 text of the Quick Chat section
+            hud.set_option(OptionSetting::QuickHelp, 0);                                 // legacy 2D Classic option
+            hud.set_quick_chat(1, "Let me be! Now!");                                    // legacy 2D Classic F10 text
             ASSERT_EQ(hud.get_quick_chat_key(1), "Let me be! Now!");
         }
         {
@@ -1611,8 +1611,6 @@ void run_suite_9_gameplay_mechanics_and_options() {
             ASSERT_EQ(app.game_menu_get(game_menu::kMusic), 91);
             ASSERT_EQ(app.game_menu_get(game_menu::kScroll), 15);
             ASSERT_EQ(app.game_menu_get(game_menu::kChat), 0);
-            ASSERT_EQ(app.game_menu_get(game_menu::kQuickHelpAtStart), 0);
-            ASSERT_EQ(app.game_menu_text(game_menu::kQuickChat1 + 1), "Let me be! Now!");
         }
         std::filesystem::remove_all(dir);
     } TEST_END();

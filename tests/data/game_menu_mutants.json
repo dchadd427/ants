@@ -184,20 +184,6 @@
       "test": "node tests/scripts/web_game_menu_check.js web/game_menu.js tests/data"
     },
     {
-      "id": "quick_help_button_calls_another_act",
-      "file": "web/game_menu.js",
-      "old": "close({ relock: false }); call('_ants_menu_do', 2); });",
-      "new": "close({ relock: false }); call('_ants_menu_do', 3); });",
-      "test": "node tests/scripts/web_game_menu_check.js web/game_menu.js tests/data"
-    },
-    {
-      "id": "act_before_close",
-      "file": "web/game_menu.js",
-      "old": "close({ relock: false }); call('_ants_menu_do', 2);",
-      "new": "call('_ants_menu_do', 2); close({ relock: false });",
-      "test": "node tests/scripts/web_game_menu_check.js web/game_menu.js tests/data"
-    },
-    {
       "id": "keys_reach_the_page",
       "file": "web/game_menu.js",
       "old": "if (USED.test(key)) { keep(e); e.stopPropagation(); }",
@@ -799,16 +785,6 @@
       "file": "src/ants_app/application_game_menu.cpp",
       "old": "        confirm_quit();\n        return true;",
       "new": "        leave_game();\n        return true;",
-      "build": [
-        "test_game_menu"
-      ],
-      "test": "./build/tests/test_app/test_game_menu"
-    },
-    {
-      "id": "quick_help_over_a_dialog",
-      "file": "src/ants_app/application_game_menu.cpp",
-      "old": "if (game_menu_needs_answer() || replay_mode_) return false;",
-      "new": "if (replay_mode_) return false;",
       "build": [
         "test_game_menu"
       ],
@@ -1799,27 +1775,6 @@
       "test": "./build/tests/test_app/test_hud_layout"
     },
     {
-      "id": "text_row_not_written_to_the_game",
-      "file": "web/game_menu.js",
-      "old": "                writeText(row.id, clean);\n",
-      "new": "",
-      "test": "node tests/scripts/web_game_menu_check.js web/game_menu.js tests/data"
-    },
-    {
-      "id": "text_row_not_cut_at_its_maximum",
-      "file": "web/game_menu.js",
-      "old": ".replace(/[^\\x20-\\x7e]/g, '').slice(0, row.max);",
-      "new": ".replace(/[^\\x20-\\x7e]/g, '');",
-      "test": "node tests/scripts/web_game_menu_check.js web/game_menu.js tests/data"
-    },
-    {
-      "id": "text_row_takes_what_the_game_refuses",
-      "file": "web/game_menu.js",
-      "old": ".replace(/[^\\x20-\\x7e]/g, '').slice(0, row.max);",
-      "new": ".slice(0, row.max);",
-      "test": "node tests/scripts/web_game_menu_check.js web/game_menu.js tests/data"
-    },
-    {
       "id": "show_fps_on_by_default",
       "file": "src/ants_app/game_menu.cpp",
       "old": "{kShowFps, \"show_fps\", Section::Video, Kind::Switch, 0, 1, 0,",
@@ -1834,16 +1789,6 @@
       "file": "src/ants_app/game_menu.cpp",
       "old": "{kShowFps, \"show_fps\", Section::Video, Kind::Switch, 0, 1, 0, kBoth | kShowWatch | kShowNew,",
       "new": "{kShowFps, \"show_fps\", Section::Video, Kind::Switch, 0, 1, 0, kBoth | kShowNew,",
-      "build": [
-        "test_game_menu"
-      ],
-      "test": "./build/tests/test_app/test_game_menu"
-    },
-    {
-      "id": "quick_chat_section_in_recordings",
-      "file": "src/ants_app/game_menu.cpp",
-      "old": "{Section::QuickChat, \"quickchat\", \"Quick Chat\", false},",
-      "new": "{Section::QuickChat, \"quickchat\", \"Quick Chat\", true},",
       "build": [
         "test_game_menu"
       ],
@@ -1910,30 +1855,10 @@
       "test": "./build/tests/test_app/test_game_menu"
     },
     {
-      "id": "panel_text_not_cut_at_100",
-      "file": "src/ants_app/game_menu_panel.cpp",
-      "old": "if (c >= 0x20 && c <= 0x7e && static_cast<int>(now.size()) < game_menu::kQuickChatMax) now += c;",
-      "new": "if (c >= 0x20 && c <= 0x7e) now += c;",
-      "build": [
-        "test_game_menu"
-      ],
-      "test": "./build/tests/test_app/test_game_menu"
-    },
-    {
-      "id": "panel_text_takes_controls",
-      "file": "src/ants_app/game_menu_panel.cpp",
-      "old": "if (c >= 0x20 && c <= 0x7e && static_cast<int>(now.size()) < game_menu::kQuickChatMax) now += c;",
-      "new": "if (c >= 0x01 && static_cast<int>(now.size()) < game_menu::kQuickChatMax) now += c;",
-      "build": [
-        "test_game_menu"
-      ],
-      "test": "./build/tests/test_app/test_game_menu"
-    },
-    {
       "id": "panel_fullscreen_closes_the_menu",
       "file": "src/ants_app/game_menu_panel.cpp",
-      "old": "} else if (item.row == game_menu::kFullscreen) {\n                host_.act(game_menu::kActFullscreen);",
-      "new": "} else if (item.row == game_menu::kFullscreen) {\n                host_.act(game_menu::kActFullscreen);\n                close();",
+      "old": "if (item.row == game_menu::kFullscreen) {\n                host_.act(game_menu::kActFullscreen);",
+      "new": "if (item.row == game_menu::kFullscreen) {\n                host_.act(game_menu::kActFullscreen);\n                close();",
       "build": [
         "test_game_menu"
       ],

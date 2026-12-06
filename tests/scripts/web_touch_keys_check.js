@@ -1,7 +1,7 @@
 // Runs the page's OWN code for the hotkey buttons (web/touch_keys.js, AntsTouchKeys.forPage, which web/shell.html calls), without a browser, with fakes for the page and a model of the game's
 // answers (Module._ants_match_running, _ants_menu_get 100 / 101, _ants_probe 5 / 50 / 60), and checks:
-//   * the buttons: All ants, Stop, Home, Next, None, Shift, More in that order, real buttons with the page's look and a name for a screen reader; More opens a list (Previous ant, Health marks, Quick help,
-//     Quick chat 1 - 4) that closes after a choice, on a tap elsewhere and when the buttons hide;
+//   * the buttons: All ants, Stop, Home, Next, None, Shift, More in that order, real buttons with the page's look and a name for a screen reader; More opens a list (Previous ant, Health marks)
+//     that closes after a choice, on a tap elsewhere and when the buttons hide;
 //   * a press is exactly the key events of a keyboard on the game's canvas, in a keyboard's order (a chord: Control down, the letter down and up, Control up; a single key: down, up), never a repeat,
 //     and nothing else; one click is one key (nothing listens to a finger that rests);
 //   * the buttons show only in a match that this player plays on a touch screen, and are hidden, with nothing sent by a press, in every other case (the setting off, a mouse, the game not ready, a
@@ -147,10 +147,10 @@ const chord = (key, code, vk) => [['keydown'].concat(CTRL, [true, false]), ['key
 const single = (key, code, vk) => [['keydown', key, code, vk, vk, false, false], ['keyup', key, code, vk, vk, false, false]];
 const EXPECT = {
     all: chord('a', 'KeyA', 65), stop: chord('s', 'KeyS', 83), home: chord('h', 'KeyH', 72), next: chord('n', 'KeyN', 78), none: single('Escape', 'Escape', 27),
-    prev: chord('p', 'KeyP', 80), health: chord('l', 'KeyL', 76), help: single('F1', 'F1', 112), chat1: single('F9', 'F9', 120), chat2: single('F10', 'F10', 121), chat3: single('F11', 'F11', 122), chat4: single('F12', 'F12', 123),
+    prev: chord('p', 'KeyP', 80), health: chord('l', 'KeyL', 76),
 };
 function shown(p) { return p.poll(), !p.bar.hidden && p.bar.style.display !== 'none' && !p.bar.classList.contains('tk-gone'); }
-function pressAll(p) { ['all', 'stop', 'home', 'next', 'none'].forEach((id) => p.btn(id).click()); p.moreBtn.click(); ['prev', 'health', 'help', 'chat1', 'chat2', 'chat3', 'chat4'].forEach((id) => p.btn(id).click()); }
+function pressAll(p) { ['all', 'stop', 'home', 'next', 'none'].forEach((id) => p.btn(id).click()); p.moreBtn.click(); ['prev', 'health'].forEach((id) => p.btn(id).click()); }
 
 try {
 
@@ -160,7 +160,7 @@ try {
         expect('one group in the stage, named for a screen reader (beside the layer under its list and a probe of the safe area)', [p.stage.children.map((c) => c.className.split(' ')[0]), p.bar.id, p.bar.getAttribute('role'), p.bar.getAttribute('aria-label')], [['tk-shield', 'tk-probe', 'tk'], 'touch-keys', 'group', 'Game keys']);
         const main = p.bar.children.filter((c) => c.tag === 'button');
         expect('the buttons in order: All ants, Stop, Home, Next, None, Shift, More', main.map((b) => b.textContent), ['All ants', 'Stop', 'Home', 'Next', 'None', 'Shift', 'More']);
-        expect('the list: Previous ant, Health marks, Quick help, Quick chat 1 - 4', p.more.children.map((b) => b.textContent), ['Previous ant', 'Health marks', 'Quick help', 'Quick chat 1', 'Quick chat 2', 'Quick chat 3', 'Quick chat 4']);
+        expect('the list: Previous ant, Health marks', p.more.children.map((b) => b.textContent), ['Previous ant', 'Health marks']);
         const all = main.concat(p.more.children);
         expect('every one is a real button of the page\'s look with a name for a screen reader', all.every((b) => b.tag === 'button' && b.type === 'button' && /(^| )btn( |$)/.test(b.className) && b.getAttribute('aria-label')), true);
         expect('the names say what the key does', ['all', 'none', 'stop'].map((k) => p.btn(k).getAttribute('aria-label')), ['Select all ants', 'Select none', 'Stop the selected ants']);
@@ -225,7 +225,7 @@ try {
         p.poll();
         p.g.where = -1;                                               // (the results since the poll)
         p.moreBtn.click();
-        p.btn('help').click();
+        p.btn('health').click();
         expect('the results since the last poll: neither More nor a key of its list sends anything', [p.sent(), p.keys.isOpen()], [[], false]);
     }
 
@@ -234,7 +234,7 @@ try {
         Object.keys(EXPECT).forEach((id) => {
             const p = page().start();
             p.poll();
-            if (EXPECT[id] !== EXPECT.all && ['prev', 'health', 'help', 'chat1', 'chat2', 'chat3', 'chat4'].indexOf(id) >= 0) p.moreBtn.click();
+            if (EXPECT[id] !== EXPECT.all && ['prev', 'health'].indexOf(id) >= 0) p.moreBtn.click();
             if (id === 'none') p.g.picked = 2;
             p.poll();
             p.btn(id).click();
@@ -441,11 +441,11 @@ try {
         expect('Home and Next stand under More in the page\'s column of five', listHead(), ['home', 'next']);
         p.state.fullscreen = true; p.win.innerWidth = 844; p.win.innerHeight = 390; p.stage.clientHeight = 390;
         p.poll();
-        expect('...and in fullscreen they are in the bar again (seven buttons, seven in the list)', [barCount(), p.more.children.length, p.btn('next').className.indexOf('tk-item') < 0, p.btn('home').className.indexOf('tk-item') < 0], [7, 7, true, true]);
+        expect('...and in fullscreen they are in the bar again (seven buttons, two in the list)', [barCount(), p.more.children.length, p.btn('next').className.indexOf('tk-item') < 0, p.btn('home').className.indexOf('tk-item') < 0], [7, 2, true, true]);
         p.state.fullscreen = false;
         p.win.innerWidth = 390; p.win.innerHeight = 844;
         p.poll();
-        expect('back upright: Home and Next are in the row again, in their places', [p.bar.children.filter((c) => c.tag === 'button').map((c) => c.attrs['data-key'] || 'more'), p.more.children.length, p.btn('next').className.indexOf('tk-item') < 0], [['all', 'stop', 'home', 'next', 'none', 'shift', 'more'], 7, true]);
+        expect('back upright: Home and Next are in the row again, in their places', [p.bar.children.filter((c) => c.tag === 'button').map((c) => c.attrs['data-key'] || 'more'), p.more.children.length, p.btn('next').className.indexOf('tk-item') < 0], [['all', 'stop', 'home', 'next', 'none', 'shift', 'more'], 2, true]);
         p.stage.clientWidth = 280;
         p.poll();
         expect('a narrow upright stage: All ants has a row of its own (tk-wrap), and under 294 the other six stand three to a row (tk-narrow)', [cls(p).indexOf('tk-wrap') >= 0, cls(p).indexOf('tk-narrow') >= 0], [true, true]);
@@ -579,10 +579,10 @@ try {
         expect('...and after the lift it does', p.sent(), EXPECT.none);
         p.clear();
         p.moreBtn.click();
-        p.physical('keydown', 'F1', 'F1');
-        p.btn('help').click();
-        expect('F1 held: Quick help sends nothing, and the list closes as after any choice', [p.sent(), p.keys.isOpen()], [[], false]);
-        p.physical('keyup', 'F1', 'F1');
+        p.physical('keydown', 'KeyL', 'l');
+        p.btn('health').click();
+        expect('L held: Health marks sends nothing, and the list closes as after any choice', [p.sent(), p.keys.isOpen()], [[], false]);
+        p.physical('keyup', 'KeyL', 'l');
         // our own events (not trusted) are no held key
         p.btn('all').click();
         const own = p.canvas.dispatched.filter((e) => e.type === 'keydown');

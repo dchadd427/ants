@@ -786,6 +786,64 @@ int main(int argc, char* argv[]) {
             ASSERT_EQ(std_cnt, 0u);
             ASSERT_EQ(cbt_cnt, 0u);
 
+            // Verify 3D idle blinking across all 6 ant classes:
+            // At ant.id = 0, time_sec = 0.09 s -> blink_u = 0.50 -> maps directly onto closed-eyelid
+            // window t = 2.47 s (~rows 72..76 of 3.00 s "Blink"), then returns cleanly to "Idle" at 0.30 s.
+            for (uint32_t cls = 0u; cls < static_cast<uint32_t>(UnitsRenderer3D::kAntClassCount); ++cls) {
+                const auto atype = static_cast<ants::sim::AntType>(cls);
+                const GlModelAsset* amodel = units_chk.model(atype, 0u);
+                ASSERT_TRUE(amodel != nullptr);
+                const BakedClip* bclip = amodel->find_clip("blink");
+                const BakedClip* iclip = amodel->find_clip("idle");
+                ASSERT_TRUE(bclip != nullptr);
+                ASSERT_TRUE(iclip != nullptr);
+                ASSERT_GE(bclip->duration, 2.60f);
+
+                ants::app::SceneList bsc{};
+                bsc.map_width = 32u;
+                bsc.map_height = 32u;
+                ants::app::SceneAnt ba{};
+                ba.id = 0u;  // offset = 0 -> blink active on [0.00, 0.18 s], mid-blink at 0.09 s
+                ba.player_id = static_cast<uint8_t>(cls & 3u);
+                ba.type = atype;
+                ba.state = ants::sim::UnitState::Idle;
+                ba.facing = 4u;
+                ba.draw_x = 12 * 32 + 16;
+                ba.draw_y = 12 * 32 + 16;
+                ba.tile_x = 12;
+                ba.tile_y = 12;
+                ba.loco_clip = 0x7FFEu;
+                bsc.ants.push_back(ba);
+
+                std::vector<WaterRipple> rip;
+                std::vector<InstanceData3D> boxes;
+                units_chk.reset_flight_tracks();
+                units_chk.collect(bsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 0.09f, rip, boxes);
+                ASSERT_EQ(units_chk.instances().size(), 1u);
+                const float mid_row = units_chk.instances()[0].pose_row;
+                const float rel_row = mid_row - static_cast<float>(bclip->start_row);
+                ASSERT_GE(rel_row, 72.0f);
+                ASSERT_LE(rel_row, 76.0f);
+
+                // After 0.18 s blink window ends (t = 0.30 s), ant returns cleanly to Idle clip
+                units_chk.collect(bsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 0.30f, rip, boxes);
+                ASSERT_EQ(units_chk.instances().size(), 1u);
+                const float idle_row = units_chk.instances()[0].pose_row;
+                ASSERT_GE(idle_row, static_cast<float>(iclip->start_row));
+                ASSERT_LE(idle_row, static_cast<float>(iclip->start_row + iclip->frame_count - 1u));
+
+                // Carrying a lunchbox keeps carryidle (never drops arms for blink)
+                const BakedClip* cclip = amodel->find_clip("carryidle");
+                if (cclip != nullptr) {
+                    bsc.ants[0].is_holding = true;
+                    units_chk.collect(bsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 0.09f, rip, boxes);
+                    ASSERT_EQ(units_chk.instances().size(), 1u);
+                    const float carry_row = units_chk.instances()[0].pose_row;
+                    ASSERT_GE(carry_row, static_cast<float>(cclip->start_row));
+                    ASSERT_LE(carry_row, static_cast<float>(cclip->start_row + cclip->frame_count - 1u));
+                }
+            }
+
             units_chk.shutdown();
             ants::gl::delete_buffers(1, &u_inst_vbo);
             u_tex.shutdown();
@@ -896,6 +954,71 @@ int main(int argc, char* argv[]) {
                 renderer.end_frame();
                 ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
                 ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().deaths, 4u);
+            }
+
+            // Close-up mid-blink screenshot (ant_blink_closed.png):
+            // Far-left Worker has wide-open eyes for reference; the next 5 classes (Worker, Combat, Fire,
+            // Thief, Swimmer) are pinned at exact mid-blink (t = 0.09 s, blink_u ~= 0.50 -> t = 2.47 s closed eyelids).
+            {
+                ants::sim::WorldState bworld = snap;
+                bworld.fog_of_war_enabled = false;
+                bworld.match_time_remaining_ms = 0u;
+                bworld.ants.clear();
+
+                auto pick_blink_id = [](uint32_t start_id, bool want_closed) -> uint32_t {
+                    for (uint32_t id = start_id; id < start_id + 10000u; ++id) {
+                        const float period = 3.80f + static_cast<float>(id % 7u) * 0.10f;
+                        const float offset = std::fmod(static_cast<float>(id) * 1.37f, period);
+                        const float cyc = std::fmod(0.09f + offset, period);
+                        const float th_phase = std::fmod(static_cast<float>(id) * 0.61803399f, 1.0f);
+                        const int th_cycle = static_cast<int>(std::floor((0.09f + th_phase * 2.52f) / 2.52f));
+                        if (want_closed) {
+                            if (cyc >= 0.070f && cyc <= 0.110f && (th_cycle % 3) != 2) return id;
+                        } else {
+                            if (cyc >= 1.20f && cyc <= 2.40f) return id;
+                        }
+                    }
+                    return start_id;
+                };
+
+                static constexpr ants::sim::AntType kBlinkTypes[6] = {
+                    ants::sim::AntType::Worker,  // open-eye reference (far left)
+                    ants::sim::AntType::Worker,  // mid-blink
+                    ants::sim::AntType::Combat,  // mid-blink
+                    ants::sim::AntType::Fire,    // mid-blink
+                    ants::sim::AntType::Thief,   // mid-blink
+                    ants::sim::AntType::Swimmer  // mid-blink
+                };
+                uint32_t next_id = 0u;
+                for (uint32_t i = 0u; i < 6u; ++i) {
+                    const uint32_t chosen_id = pick_blink_id(next_id, i > 0u);
+                    next_id = chosen_id + 1u;
+                    ants::sim::AntSnapshot a{};
+                    a.id = chosen_id;
+                    a.player_id = static_cast<uint8_t>(i & 3u);
+                    a.type = kBlinkTypes[i];
+                    a.state = ants::sim::UnitState::Idle;
+                    a.facing = 4u;  // South: facing directly toward the camera
+                    a.tile_x = spot_x + static_cast<int32_t>(i);
+                    a.tile_y = spot_y;
+                    a.px = a.tile_x * 32 + 16;
+                    a.py = a.tile_y * 32 + 16;
+                    a.hp = 10u;
+                    a.max_hp = 10u;
+                    a.loco_clip = 0x7FFEu;
+                    bworld.ants.push_back(a);
+                }
+
+                renderer.camera().set_zoom(2.65f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
+                renderer.camera().center_on((spot_x + 2) * 32 + 32, spot_y * 32 + 16, level.width, level.height);
+                renderer.pin_animation_clock(90u);  // time_sec = 0.090 s -> exact mid-blink (t = 2.47 s)
+                renderer.begin_frame();
+                renderer.render_world(bworld, g_tr, -1, {}, false, false, -1, -1, -1, 0.0f);
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/ant_blink_closed.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
             }
         }
 

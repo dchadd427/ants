@@ -196,9 +196,8 @@ function makeDocument() {
 function makeGame(json) {
     const g = {
         where: 0, needsAnswer: 0, leave: 2, opened: false, calls: [],
-        values: { 1: 100, 2: 65, 3: 99, 4: 0, 8: 0, 9: 50, 10: 1, 11: 1, 15: 0, 16: 1, 17: 0, 18: 0, 19: 0, 25: 50, 26: 1, 27: 1, 28: 1 },
+        values: { 1: 100, 2: 65, 3: 99, 4: 0, 8: 0, 9: 50, 10: 1, 15: 0, 16: 1, 17: 0, 18: 0, 19: 0, 25: 50, 26: 1, 27: 1, 28: 1 },
         describes: 0, saves: [],
-        texts: { 20: 'Now you are in for it!', 21: 'Let me be!', 22: 'Attack!', 23: 'Do you want to ally?' }, written: [],
     };
     g.module = {
         UTF8ToString: (p) => p,
@@ -206,15 +205,6 @@ function makeGame(json) {
         _ants_menu_get: (what) => (what === 100 ? g.where : what === 101 ? g.needsAnswer : what === 102 ? g.leave : (what in g.values ? g.values[what] : -1)),
         _ants_menu_set: (id, v, save) => { g.calls.push(['set', id, v]); g.saves.push([id, v, save]); if (!(id in g.values)) return 0; g.values[id] = v; return 1; },
         _ants_menu_do: (what) => { g.calls.push(['do', what]); return 1; },
-        // a text row: the code of the character at `index` (-1 past the end); a text is written a character at a time (index 0 starts it) and kept by index -1, as the game does it
-        _ants_menu_text: (id, index) => (id in g.texts && index >= 0 && index < g.texts[id].length ? g.texts[id].charCodeAt(index) : -1),
-        _ants_menu_text_set: (id, index, code) => {
-            if (!(id in g.texts)) return 0;
-            if (index < 0) { g.written.push([id, g.texts[id]]); return 1; }
-            if (index === 0) g.texts[id] = '';
-            if (code >= 0x20 && code <= 0x7e && g.texts[id].length < 100) g.texts[id] += String.fromCharCode(code);
-            return 1;
-        },
         _ants_menu_open: (on) => { g.calls.push(['open', on]); g.opened = !!on; },
     };
     return g;
@@ -350,8 +340,8 @@ const names = (rows, sec) => rows.filter((r) => r.sec === sec).map((r) => r.labe
     ok('it is a child of the stage, the element that goes fullscreen', scrim.parentNode === p.stage);
     const panel = p.q('.gm-panel');
     expect('a modal dialog named by its title', [panel.getAttribute('role'), panel.getAttribute('aria-modal'), panel.getAttribute('aria-labelledby'), p.q('#gm-title').textContent], ['dialog', 'true', 'gm-title', 'Settings']);
-    expect('five sections in a tab list', p.qa('[role=tab]').map((t) => t.textContent), ['Sound', 'Video', 'Controls', 'Game', 'Quick Chat']);
-    expect('the first is chosen, and the only one in the tab order', p.qa('[role=tab]').map((t) => [t.getAttribute('aria-selected'), t.getAttribute('tabindex')]), [['true', '0'], ['false', '-1'], ['false', '-1'], ['false', '-1'], ['false', '-1']]);
+    expect('four sections in a tab list', p.qa('[role=tab]').map((t) => t.textContent), ['Sound', 'Video', 'Controls', 'Game']);
+    expect('the first is chosen, and the only one in the tab order', p.qa('[role=tab]').map((t) => [t.getAttribute('aria-selected'), t.getAttribute('tabindex')]), [['true', '0'], ['false', '-1'], ['false', '-1'], ['false', '-1']]);
     expect('the Sound section: the table\'s rows in the table\'s order', p.rows().map((r) => r.name), names(MATCH_ROWS, 'sound'));
     expect('the NEW tags are on Master volume and Mute only', p.rows().map((r) => r.fresh), [true, false, false, true]);
     expect('the hints are the table\'s', p.rows().map((r) => r.hint), MATCH_ROWS.filter((r) => r.sec === 'sound').map((r) => r.hint));
@@ -363,7 +353,7 @@ const names = (rows, sec) => rows.filter((r) => r.sec === sec).map((r) => r.labe
     expect('the Game section', p.rows().map((r) => r.name), names(MATCH_ROWS, 'game'));
     ok('the version is the page\'s', p.qa('.gm-info').length === 1 && p.q('.gm-info').textContent === 'v0.12.111');
     const drawn = [];
-    ['sound', 'video', 'game', 'quickchat'].forEach((s) => { p.tab(s); drawn.push.apply(drawn, p.rows().map((r) => r.name)); });
+    ['sound', 'video', 'game'].forEach((s) => { p.tab(s); drawn.push.apply(drawn, p.rows().map((r) => r.name)); });
     expect('every row of the table is drawn once, and nothing else', drawn.slice().sort(), MATCH_ROWS.map((r) => r.label).sort());
     p.tab('controls');
     ok('the Controls list: the mouse, the keys, and a note, with no control in it', p.qa('.gm-gh').map((h) => h.textContent).join() === 'MOUSE,KEYS' && p.qa('.gm-krow').length === CONTROLS.mouse.length + CONTROLS.keys.length && p.qa('.gm-fine').length === 1 && p.qa('.gm-panel input').length === 0);
@@ -592,44 +582,14 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
 
     p.tab('game');
     const game = p.qa('[role=radiogroup]');
-    expect('the Game section has the two switches', game.length, 2);
+    expect('the Game section has one switch (Participate in chat)', game.length, 1);
     game[0].children[1].click();
-    game[1].children[1].click();
-    expect('Participate in chat is row 10 and the quick help at startup row 11', p.game.calls.slice(-2), [['set', 10, 0], ['set', 11, 0]]);
-    p.game.calls.length = 0;
-    p.qa('.gm-act')[0].click();
-    expect('Quick help (F1) closes the panel and then opens the original\'s help (act 2)', [p.menu.isOpen(), p.game.calls], [false, [['open', 0], ['do', 2]]]);
-    const q = makePage().ready();
-    q.open();
-    q.tab('game');
-    expect('the Quick help button is the only act of the Game section (the original\'s options window is gone: its settings are rows)', q.qa('.gm-act').map((b) => b.textContent), ['Open (F1)']);
-}
-
-// ---- the Quick Chat section: the note and four text rows (F9 - F12) that are the game's: read from it, written to it as they are typed
-{
-    const p = makePage().ready();
-    p.open();
-    p.tab('quickchat');
-    const labels = p.qa('.gm-name').map((n) => n.textContent);
-    expect('the Quick Chat section: a line to say what it is, and F9 to F12', labels, ['Say it with one key', 'F9', 'F10', 'F11', 'F12']);
-    const fields = p.qa('.gm-text input');
-    expect('four text fields, the game\'s texts in them, up to 100 letters, each named by its key', [fields.map((f) => f.value), fields.map((f) => f.maxLength), fields.every((f) => !!f.getAttribute('aria-labelledby'))], [['Now you are in for it!', 'Let me be!', 'Attack!', 'Do you want to ally?'], [100, 100, 100, 100], true]);
-    fields[1].value = 'Hold the line';
-    fields[1].fire('input', {});
-    expect('typing writes the text to the game (the row\'s id 21) a character at a time and keeps it at the end', [p.game.texts[21], p.game.written], ['Hold the line', [[21, 'Hold the line']]]);
-    fields[2].value = 'caf\u00e9 ok\t!';
-    fields[2].fire('input', {});
-    expect('what the game does not take (an accent, a tab) is taken out of the field and the text', [fields[2].value, p.game.texts[22]], ['caf ok!', 'caf ok!']);
-    fields[3].value = '';
-    fields[3].fire('input', {});
-    expect('an emptied field empties the game\'s text', p.game.texts[23], '');
-    fields[0].value = 'x'.repeat(130);
-    fields[0].fire('input', {});
-    expect('at most 100 letters', [fields[0].value.length, p.game.texts[20].length], [100, 100]);
+    expect('Participate in chat is row 10', p.game.calls.slice(-1), [['set', 10, 0]]);
+    expect('the Game section has no act buttons (Quick help and legacy options window are gone)', p.qa('.gm-act').length, 0);
     p.menu.close();
     const w = makePage({ watch: true }).ready();
     w.open();
-    expect('a recording has no Quick Chat section', w.qa('[role=tab]').map((t) => t.textContent), ['Sound', 'Video', 'Controls']);
+    expect('a recording has no Game section', w.qa('[role=tab]').map((t) => t.textContent), ['Sound', 'Video', 'Controls']);
 }
 
 // ---- opening and closing -------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -708,7 +668,7 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     e = p.doc.key('ArrowDown');
     expect('the arrow keys move between the sections, and the section follows', [e.prevented, p.doc.activeElement.textContent, p.qa('[role=tab]')[1].getAttribute('aria-selected')], [true, 'Video', 'true']);
     p.doc.key('End');
-    expect('End goes to the last', p.doc.activeElement.textContent, 'Quick Chat');
+    expect('End goes to the last', p.doc.activeElement.textContent, 'Game');
     p.doc.key('ArrowRight');
     expect('...and the arrows wrap', p.doc.activeElement.textContent, 'Sound');
     p.doc.key('Home');
@@ -1038,7 +998,7 @@ const outside = (opts) => { const p = makePage(opts).ready(); p.game.where = -1;
     ok('...nor under a dialog', !p.open() && !p.menu.isOpen());
     p.game.needsAnswer = 0;
     p.poll();
-    ok('...and in a match with nothing waiting it opens the full menu', !!p.open() && p.qa('[role=tab]').length === 5);
+    ok('...and in a match with nothing waiting it opens the full menu', !!p.open() && p.qa('[role=tab]').length === 4);
 }
 
 // ---- which form a press on the button opens, in each state ---------------------------------------------------------------------------------------------------------------------
@@ -1241,7 +1201,7 @@ function sdlModel(p) {
     n.menu.close();
     const m = makePage().ready();
     m.q('#settings-btn').fire('keydown', { key: ' ', code: p.doc.codeOf(' ') });
-    ok('in a match the gear\'s Space opens the full menu', m.menu.isOpen() && m.qa('[role=tab]').length === 5);
+    ok('in a match the gear\'s Space opens the full menu', m.menu.isOpen() && m.qa('[role=tab]').length === 4);
     m.menu.close();
 }
 

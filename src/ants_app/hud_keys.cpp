@@ -107,10 +107,12 @@ bool HUD::handle_key_down(int32_t key, sim::SimulationEngine& sim, ViewportCamer
 
     // Keys of any modifier state
     switch (key) {
-        case SDLK_F1:                                          // quick help (page 0)
+        case SDLK_F1:                                          // quick help (page 0; legacy 2D Classic only)
+            if (modern_3d_hud_) return false;
             open_quick_help();
             return true;
         case SDLK_F9: case SDLK_F10: case SDLK_F11: case SDLK_F12:
+            if (modern_3d_hud_) return false;
             if (!repeat && chat_writable()) trigger_quick_chat(static_cast<size_t>(key - SDLK_F9));
             return true;
         case SDLK_RETURN: case SDLK_KP_ENTER:                  // 2D: FUN_010103eb; 3D: LoL-style open/send/close toggle (Shift+Enter: All)

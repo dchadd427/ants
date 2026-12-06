@@ -25,11 +25,9 @@ constexpr ColorRGBA kDivider{148, 166, 186, 44};
 
 constexpr ColorRGBA kAmber{240, 188, 86, 255};
 constexpr ColorRGBA kTextPrimary{240, 245, 250, 255};
-constexpr ColorRGBA kTextSecondary{176, 190, 206, 235};
 constexpr ColorRGBA kTextMuted{122, 136, 152, 190};
 
 constexpr ColorRGBA kEmeraldFill{28, 178, 98, 255};
-constexpr ColorRGBA kEmeraldSheen{96, 236, 158, 215};
 constexpr ColorRGBA kAllyBadgeBorder{88, 228, 158, 190};
 constexpr ColorRGBA kAllyBadgeText{134, 246, 188, 255};
 
@@ -310,66 +308,6 @@ void draw_anthill_emblem(IRenderer& renderer, const LayoutRect& box, uint8_t tea
 }
 
 }  // namespace
-
-void render_quick_help_card(IRenderer& renderer, bool return_hovered, bool return_pressed) {
-    const LayoutRect card{12, 12, 626, 464};
-    draw_glass_panel(renderer, card, ColorRGBA{12, 17, 23, 240}, with_alpha(kAmber, 165));
-    draw_corner_brackets(renderer, card, 12, with_alpha(kAmber, 220),
-                         ColorRGBA{255, 240, 184, 240}, ColorRGBA{4, 7, 10, 180});
-
-    renderer.draw_text("ANTS! QUICK HELP", card.x + 22, card.y + 18, kAmber, FontSize::Px20);
-    renderer.draw_text("Press F1, Esc, or Enter to close", card.right() - 210, card.y + 24, kTextMuted, FontSize::Px12);
-    renderer.fill_rect(card.x + 20, card.y + 46, card.w - 40, 1, kDivider);
-
-    struct HelpRow {
-        const char* key;
-        const char* desc;
-    };
-    constexpr std::array<HelpRow, 9> kControls = {{
-        {"Left Click / Drag",  "Select an ant, anthill, or box-select a squad"},
-        {"Right Click",        "Move, gather food, attack enemy, or use special ability"},
-        {"Mouse Wheel / Pinch","Zoom smoothly in or out across the entire battlefield"},
-        {"Screen Edges",       "Pan the camera smoothly around the map"},
-        {"Enter",              "Open Team chat (or send & close / close empty chat)"},
-        {"Shift + Enter",      "Open or send All chat to every colony"},
-        {"Esc / Gear Icon",    "Deselect units, close chat, or open Settings & Help menu"},
-        {"Ctrl + A / H / S",   "Select all ants / Home anthill / Stop selected ants"},
-        {"Ctrl + N / P / L",   "Cycle ants (Next / Prev) / Toggle health bars"},
-    }};
-
-    int32_t y = card.y + 58;
-    renderer.draw_text("CONTROLS & SHORTCUTS", card.x + 22, y, kAmber, FontSize::Px12);
-    y += 18;
-    for (const auto& row : kControls) {
-        renderer.draw_text(row.key, card.x + 24, y, kTextPrimary, FontSize::Px12);
-        renderer.draw_text(row.desc, card.x + 178, y, kTextSecondary, FontSize::Px12);
-        y += 18;
-    }
-
-    y += 8;
-    renderer.fill_rect(card.x + 20, y, card.w - 40, 1, kDivider);
-    y += 10;
-    renderer.draw_text("COLONY ROLES", card.x + 22, y, kAmber, FontSize::Px12);
-    y += 18;
-    constexpr std::array<HelpRow, 6> kRoles = {{
-        {"Worker",  "Harvests food & returns it to your anthill for score and eggs"},
-        {"Bomber",  "Plants hidden team bombs and defuses enemy bombs"},
-        {"Fire Ant","Ignites firewalls to block paths and extinguishes flames"},
-        {"Thief",   "Infiltrates enemy anthills to steal stored food"},
-        {"Combat",  "Heavy armored fighter with extra health and melee power"},
-        {"Swimmer", "Crosses water, builds wooden bridges, and demolishes enemy bridges"},
-    }};
-    for (const auto& r : kRoles) {
-        renderer.draw_text(r.key, card.x + 24, y, kEmeraldSheen, FontSize::Px12);
-        renderer.draw_text(r.desc, card.x + 104, y, kTextSecondary, FontSize::Px12);
-        y += 17;
-    }
-
-    // Aligned with HUD::quick_help_return_ hit rect (529, 437, 98, 26) in 640x480 window coordinates.
-    const LayoutRect ret_btn{529, 437, 98, 26};
-    draw_glass_button(renderer, ret_btn, "Return", return_hovered, return_pressed, false,
-                      true, FontSize::Px14, kAmber);
-}
 
 void Hud3D::render(IRenderer& renderer,
                    const sim::WorldState& world,

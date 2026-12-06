@@ -123,10 +123,6 @@ struct RenderParams {
     uint32_t now_ms{0};
 };
 
-/// Renders a sleek, 100% procedural dark-glass 3D Quick Help overlay (zero 1998 CHD sprites) inside the
-/// 640x480 offset modal frame, with Return button aligned to (529, 437, 100, 32).
-void render_quick_help_card(IRenderer& renderer, bool return_hovered, bool return_pressed);
-
 /// Stateful controller & renderer for the modern floating 3D HUD.
 class Hud3D {
 public:

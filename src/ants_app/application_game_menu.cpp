@@ -156,8 +156,6 @@ public:
     explicit AppMenuHost(Application& app) : app_(app) {}
     int get(int what) override { return app_.game_menu_get(what); }
     bool set(int id, int value, bool save) override { return app_.game_menu_set(id, value, save); }
-    std::string text(int id) override { return app_.game_menu_text(id); }
-    void set_text(int id, const std::string& text) override { app_.game_menu_set_text(id, text); }
     bool act(int action) override { return app_.game_menu_do(action); }
     bool fullscreen() override { return app_.fullscreen_now(); }
     std::string version() override { return std::string("v") + std::string(ants::VERSION_STRING); }
@@ -219,7 +217,6 @@ bool Application::feed_game_menu_panel(const SDL_Event& event) {
             menu_panel_->on_key(event.key.keysym.sym, event.key.repeat != 0);
             return true;
         case SDL_TEXTINPUT:
-            menu_panel_->on_text(event.text.text);
             return true;
         case SDL_MOUSEMOTION:
             mouse_screen_x_ = event.motion.x;
@@ -254,29 +251,6 @@ void Application::render_game_menu_panel() {
     menu_panel_->set_from_start_menu(menu_panel_from_start_menu_);
     menu_panel_->set_picture(picture_.w, picture_.h, renderer_->output_scale());
     menu_panel_->render(*renderer_, hud_art_.loaded() ? &hud_art_ : nullptr, SDL_GetTicks());
-}
-
-// The text of a Quick Chat row, the original's "Quick Chat F9" .. "Quick Chat F12": the HUD keeps it (F9 - F12 say it)
-std::string Application::game_menu_text(int id) const {
-    if (id < game_menu::kQuickChat1 || id > game_menu::kQuickChat4) return std::string();
-    return hud_.get_quick_chat_key(static_cast<size_t>(id - game_menu::kQuickChat1));
-}
-
-void Application::game_menu_set_text(int id, const std::string& text) {
-    if (id < game_menu::kQuickChat1 || id > game_menu::kQuickChat4) return;
-    hud_.set_quick_chat(static_cast<size_t>(id - game_menu::kQuickChat1), text);
-}
-
-bool Application::game_menu_text_edit(int id, int index, int code) {
-    if (id < game_menu::kQuickChat1 || id > game_menu::kQuickChat4) return false;
-    std::string& text = menu_text_[static_cast<size_t>(id - game_menu::kQuickChat1)];
-    if (index < 0) {                                                  // the edit is over: the text is kept and written once
-        game_menu_set_text(id, text);
-        return true;
-    }
-    if (index == 0) text.clear();
-    if (code >= 0x20 && code <= 0x7e && text.size() < static_cast<size_t>(game_menu::kQuickChatMax)) text += static_cast<char>(code);
-    return true;
 }
 
 // -1: no match screen (the loading, the room, the results); 0: a match; 1: a recording or a live match that is watched
@@ -362,7 +336,6 @@ int Application::game_menu_get(int what) {
         case gm::kCursorSize:      return menu_settings_.cursor_size;
         case gm::kScroll:          return hud_.get_scroll_speed();
         case gm::kChat:            return hud_.is_chat_enabled() ? 1 : 0;
-        case gm::kQuickHelpAtStart: return hud_.is_quick_help_enabled() ? 1 : 0;
         default:                   return -1;
     }
 }
@@ -445,12 +418,11 @@ bool Application::game_menu_set(int id, int value, bool save) {
         case gm::kEffects:         hud_.set_option(OptionSetting::SoundVolume, value); return true;
         case gm::kScroll:          hud_.set_option(OptionSetting::ScrollSpeed, value); return true;
         case gm::kChat:            hud_.set_option(OptionSetting::Chat, value); return true;
-        case gm::kQuickHelpAtStart: hud_.set_option(OptionSetting::QuickHelp, value); return true;
         default:                   return false;
     }
 }
 
-// What the panel asks of the game: Leave game (the quit dialog's Yes), the original's quick help (F1) and, for the desktop's drawn panel, the window's fullscreen. Only on a match screen that no dialog covers.
+// What the panel asks of the game: Leave game (the quit dialog's Yes) and, for the desktop's drawn panel, the window's fullscreen. Only on a match screen that no dialog covers.
 bool Application::game_menu_do(int action) {
     namespace gm = game_menu;
     if (action == gm::kActFullscreen) {                              // (the window's, not a seat's: a recording and the 3D Start Menu options panel have it too)
@@ -471,10 +443,7 @@ bool Application::game_menu_do(int action) {
         confirm_quit();
         return true;
     }
-    if (game_menu_needs_answer() || replay_mode_) return false;
-    if (action != gm::kActQuickHelp) return false;
-    hud_.open_quick_help();
-    return true;
+    return false;
 }
 
 const std::string& Application::game_menu_describe() {
@@ -509,18 +478,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ants_menu_set(int id, int value, int save) {
     return g_web_app != nullptr && g_web_app->game_menu_set(id, value, save != 0) ? 1 : 0;
 }
 
-// ... a Quick Chat text (game_menu::kQuickChat1 .. kQuickChat4): the code of its character `index` (-1 past the end) and, one character at a time, a new text: index 0 starts it, -1 keeps it; 1 when taken
-extern "C" EMSCRIPTEN_KEEPALIVE int ants_menu_text(int id, int index) {
-    if (g_web_app == nullptr || index < 0) return -1;
-    const std::string text = g_web_app->game_menu_text(id);
-    return static_cast<size_t>(index) < text.size() ? static_cast<unsigned char>(text[static_cast<size_t>(index)]) : -1;
-}
-
-extern "C" EMSCRIPTEN_KEEPALIVE int ants_menu_text_set(int id, int index, int code) {
-    return g_web_app != nullptr && g_web_app->game_menu_text_edit(id, index, code) ? 1 : 0;
-}
-
-// ... an act (game_menu::Action): Leave game, the quick help; 1 when the game did it
+// ... an act (game_menu::Action): Leave game; 1 when the game did it
 extern "C" EMSCRIPTEN_KEEPALIVE int ants_menu_do(int action) {
     return g_web_app != nullptr && g_web_app->game_menu_do(action) ? 1 : 0;
 }

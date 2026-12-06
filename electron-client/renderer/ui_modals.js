@@ -239,7 +239,6 @@
       $('setHealthStyle').value = g.antHealthStyle || 'bar';
       setSwitchVisual($('toggleHealthChanges'), g.healthChanges !== false);
       setSwitchVisual($('toggleInGameChat'), g.chat !== false);
-      setSwitchVisual($('toggleQuickHelp'), g.quickHelp !== false);
 
       // Profile & Updates
       $('setPlayerName').value = s.playerName || '';
@@ -301,12 +300,10 @@
         showPing: Boolean(gameSettingsDraft.showPing),
         scrollSpeed: Number($('sliderScrollSpeed').value),
         cursorSize: Number($('sliderCursorSize').value),
-        zoomEnabled: gameSettingsDraft.zoomEnabled !== false,
         antHealth: $('setAntHealth').value,
         antHealthStyle: $('setHealthStyle').value,
         healthChanges: Boolean(gameSettingsDraft.healthChanges),
         chat: Boolean(gameSettingsDraft.chat),
-        quickHelp: Boolean(gameSettingsDraft.quickHelp),
         name: playerName,
       };
 
@@ -474,10 +471,6 @@
       $('toggleInGameChat').addEventListener('click', () => {
         gameSettingsDraft.chat = !gameSettingsDraft.chat;
         setSwitchVisual($('toggleInGameChat'), gameSettingsDraft.chat);
-      });
-      $('toggleQuickHelp').addEventListener('click', () => {
-        gameSettingsDraft.quickHelp = !gameSettingsDraft.quickHelp;
-        setSwitchVisual($('toggleQuickHelp'), gameSettingsDraft.quickHelp);
       });
 
       // First-time username modal

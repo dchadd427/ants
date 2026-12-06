@@ -468,11 +468,6 @@ public:
     void game_menu_set_open(bool open);
     bool game_menu_is_open() const noexcept { return game_menu_open_; }
     const std::string& game_menu_describe();
-    /// The text of a Quick Chat row (game_menu::kQuickChat1 .. kQuickChat4) and a change of it (printable ASCII, at most 100 characters; it is kept and written to the profile)
-    std::string game_menu_text(int id) const;
-    void game_menu_set_text(int id, const std::string& text);
-    /// The page types a Quick Chat text one character at a time (ants_menu_text_set): `index` 0 starts the text, a character code adds one (printable ASCII only), -1 keeps the text that was made
-    bool game_menu_text_edit(int id, int index, int code);
     /// The desktop's drawn panel (game_menu_panel.hpp): it opens with Esc, Ctrl+O and the Options button where the browser has the page's own; the same rules say when it may open and when it closes
     GameMenuPanel& game_menu_panel() noexcept { return *menu_panel_; }
     void open_game_menu_panel();
@@ -850,7 +845,6 @@ private:
     bool game_menu_closing_{false};                       // ... and is closed: input comes back after this frame's events
     std::unique_ptr<GameMenuHost> menu_host_;             // what the drawn panel asks of the game
     std::unique_ptr<GameMenuPanel> menu_panel_;           // the desktop's settings menu (game_menu_panel.hpp)
-    std::array<std::string, 4> menu_text_;                // a Quick Chat text that the page is typing (game_menu_text_edit)
     bool replay_live_{false};                             // --replay-live: it follows a recording that is still being made (until the file is complete or the page says LiveOver)
 #if !defined(__EMSCRIPTEN__)
     float replay_live_poll_accum_{0.0f};                  // desktop --replay-live: seconds since last disk poll of config_.replay_path

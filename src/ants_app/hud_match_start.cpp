@@ -475,7 +475,7 @@ bool HUD::handle_countdown_key(int32_t key, uint16_t mod, bool repeat) {
     }
     switch (key) {
         case SDLK_F9: case SDLK_F10: case SDLK_F11: case SDLK_F12:
-            if (!repeat && options_.chat) trigger_quick_chat(static_cast<size_t>(key - SDLK_F9));
+            if (!modern_3d_hud_ && !repeat && options_.chat) trigger_quick_chat(static_cast<size_t>(key - SDLK_F9));
             return true;
         case SDLK_RETURN: case SDLK_KP_ENTER:
             if (!repeat || !modern_3d_hud_) send_chat_message(shift);

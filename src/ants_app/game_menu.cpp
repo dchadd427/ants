@@ -33,7 +33,7 @@ constexpr PictureText picture_words() {
 constexpr PictureText kPictureWords = picture_words();
 
 // The table. Texts are plain ASCII with no markup (a skin puts them in with its text calls). The original's own names stay in the hints, so that a player who knows the options window finds them.
-constexpr std::array<Row, 27> kRows = {{
+constexpr std::array<Row, 20> kRows = {{
     {kMaster, "master", Section::Sound, Kind::Slider, 0, 99, 100, kBoth | kShowWatch | kShowLive | kShowNew, "Master volume", "Everything you hear", ""},
     {kMusic, "music", Section::Sound, Kind::Slider, 0, 99, 65, kBoth | kShowWatch, "Music volume", "The original's \"Music Volume\"", ""},
     {kEffects, "effects", Section::Sound, Kind::Slider, 0, 99, 100, kBoth | kShowWatch, "Sound effects volume", "The original's \"Sound Volume\"", ""},
@@ -53,14 +53,7 @@ constexpr std::array<Row, 27> kRows = {{
     {kZoomEnabled, "zoom_enabled", Section::Video, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Map zoom", "Wheel and pinch zoom; Off locks view to original 1:1 field of view", "On|Off"},
     {kCursorSize, "cursor_size", Section::Video, Kind::Slider, 0, 99, 50, kBoth | kShowWatch | kShowLive | kShowNew, "Cursor size", "Size of the 3D pointer (18 to 64 px)", ""},
     {kChat, "chat", Section::Game, Kind::Switch, 0, 1, 1, kBoth, "Participate in chat", "The original's option", "On|Off"},
-    {kQuickHelpAtStart, "quickhelp_start", Section::Game, Kind::Switch, 0, 1, 1, kBoth, "Show quick help at startup", "The original's option", "On|Off"},
-    {kQuickHelp, "quickhelp", Section::Game, Kind::Button, 0, 0, 0, kBoth, "Quick help", "", "Open (F1)"},
     {kVersion, "version", Section::Game, Kind::Info, 0, 0, 0, kBoth, "Version", "", ""},
-    {kQuickChatNote, "quickchat_note", Section::QuickChat, Kind::Info, 0, 0, 0, kBoth, "Say it with one key", "Press F9 to F12 during a match to say one of these to everybody. Up to 100 letters each.", ""},
-    {kQuickChat1, "quickchat_one", Section::QuickChat, Kind::Text, 0, 100, 0, kBoth, "F9", "", "Now you are in for it!"},
-    {kQuickChat1 + 1, "quickchat_two", Section::QuickChat, Kind::Text, 0, 100, 0, kBoth, "F10", "", "Let me be!"},
-    {kQuickChat1 + 2, "quickchat_three", Section::QuickChat, Kind::Text, 0, 100, 0, kBoth, "F11", "", "Attack!"},
-    {kQuickChat4, "quickchat_four", Section::QuickChat, Kind::Text, 0, 100, 0, kBoth, "F12", "", "Do you want to ally?"},
 }};
 
 struct SectionName {
@@ -69,12 +62,11 @@ struct SectionName {
     const char* label;
     bool in_watch;
 };
-constexpr std::array<SectionName, 5> kSections = {{
+constexpr std::array<SectionName, 4> kSections = {{
     {Section::Sound, "sound", "Sound", true},
     {Section::Video, "video", "Video", true},
     {Section::Controls, "controls", "Controls", true},
     {Section::Game, "game", "Game", false},
-    {Section::QuickChat, "quickchat", "Quick Chat", false},
 }};
 
 constexpr std::array<ControlLine, 6> kMouse = {{{"Left click", "Select, order", false}, {"Right click", "Special order, move", false}, {"Drag", "Rubber band", false}, {"Wheel", "Zoom", false},
@@ -82,7 +74,7 @@ constexpr std::array<ControlLine, 6> kMouse = {{{"Left click", "Select, order", 
 constexpr std::array<ControlLine, 4> kMouseWatch = {{{"Wheel", "Zoom", false}, {"Middle button", "Zoom 1", false}, {"Screen edge", "Scroll the map", false}, {"Minimap", "Move the view", false}}};
 constexpr std::array<ControlLine, 5> kTouch = {{{"Tap", "Select or order", false}, {"Hold, then lift", "Right click", false}, {"Drag", "Rubber band", false}, {"Two fingers", "Move the map", false}, {"Pinch", "Zoom", false}}};
 constexpr std::array<ControlLine, 3> kTouchWatch = {{{"Two fingers", "Move the map", false}, {"Pinch", "Zoom", false}, {"Minimap", "Move the view", false}}};
-constexpr std::array<ControlLine, 12> kKeys = {{{"Esc", "Deselect; then this menu", false}, {"F1", "Quick help", false}, {"F9|~to|F12", "Quick chat", true}, {"Enter", "Send chat", true}, {"Ctrl|A", "Select all ants", true},
+constexpr std::array<ControlLine, 10> kKeys = {{{"Esc", "Deselect; then this menu", false}, {"Enter", "Send chat", true}, {"Ctrl|A", "Select all ants", true},
                                                   {"Ctrl|H", "Home hill", true}, {"Ctrl|N|~/|P", "Next / previous ant", true}, {"Ctrl|S", "Stop", true}, {"Ctrl|L", "Health marks", false},
                                                   {"Ctrl|O", "This menu", false}, {"Ctrl|Q", "Quit question", false}, {"F2|~/|F3", "Vote (network match)", true}}};
 
@@ -93,7 +85,6 @@ const char* kind_name(Kind kind) noexcept {
         case Kind::Choice: return "choice";
         case Kind::Button: return "button";
         case Kind::Info:   return "info";
-        case Kind::Text:   return "text";
     }
     return "info";
 }

@@ -51,7 +51,6 @@
     antHealthStyle: 'bar',
     healthChanges: true,
     chat: true,
-    quickHelp: true,
   };
 
   const PREVIEW_BASE = IS_HTTP_ORIGIN ? '/web/front/' : '../../web/front/';

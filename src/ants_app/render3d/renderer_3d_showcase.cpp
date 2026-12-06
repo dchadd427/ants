@@ -171,6 +171,25 @@ void sample_model_clip(const GlModelAsset& model,
     clip_max_out = static_cast<float>(clip->start_row + clip->frame_count - 1u);
 }
 
+// Maps an active 0.18 s blink trigger (blink_u in [0, 1]) directly onto the actual eyelid
+// close/reopen window [2.38 s, 2.56 s] inside every ant GLB's 3.00 s "Blink" clip.
+void sample_blink_clip(const GlModelAsset& model,
+                       float blink_u,
+                       float& pose_row_out,
+                       float& clip_max_out) noexcept {
+    pose_row_out = 0.0f;
+    clip_max_out = 0.0f;
+    const BakedClip* clip = model.find_clip("blink");
+    if (clip == nullptr || clip->frame_count <= 1u || clip->duration <= 1e-4f) return;
+    const float bu = std::clamp(blink_u, 0.0f, 1.0f);
+    const float local_t = (clip->duration >= 2.60f)
+        ? (2.38f + bu * 0.18f)
+        : (bu * clip->duration);
+    const float u = std::clamp(local_t / clip->duration, 0.0f, 1.0f);
+    pose_row_out = static_cast<float>(clip->start_row) + u * static_cast<float>(clip->frame_count - 1u);
+    clip_max_out = static_cast<float>(clip->start_row + clip->frame_count - 1u);
+}
+
 void restore_gl_state_after_showcase() noexcept {
     gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
     gl::depth_range(0.0f, 1.0f);
@@ -320,13 +339,14 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         const float sc = UnitsRenderer3D::kAntScale * UnitsRenderer3D::class_scale_mul(ap.type) * ap.scale_mul * 0.80f;
         const float y_base = -model->bbox_min()[1] * sc;
         const char* clip_name = (params.victory && !params.waiting) ? ap.victory_clip : "idle";
-        const float blink_cycle = std::fmod(t + ap.phase * 1.7f, 4.4f);
-        if (blink_cycle < 0.16f && model->find_clip("blink") != nullptr) {
-            clip_name = "blink";
-        }
         float pose_row = 0.0f;
         float clip_max = 0.0f;
-        sample_model_clip(*model, clip_name, "idle", t, ap.phase, pose_row, clip_max);
+        const float blink_cycle = std::fmod(std::max(0.0f, t + ap.phase * 1.7f), 4.4f);
+        if (blink_cycle < 0.18f && model->find_clip("blink") != nullptr) {
+            sample_blink_clip(*model, blink_cycle / 0.18f, pose_row, clip_max);
+        } else {
+            sample_model_clip(*model, clip_name, "idle", t, ap.phase, pose_row, clip_max);
+        }
 
         const float bob = (params.victory && !params.waiting)
             ? std::max(0.0f, std::sin(t * 3.1f + ap.phase * 2.3f)) * 0.035f
@@ -648,13 +668,14 @@ void Renderer3D::render_ant_portraits(const std::vector<AntPortraitRequest>& req
         if (sc_w <= 2 || sc_h <= 2) continue;
 
         const char* primary = (req.ant_type == ants::sim::AntType::Thief) ? "idlelookout" : "idle";
-        const float blink = std::fmod(req.time_sec + req.phase_offset * 1.9f, 4.2f);
-        if (blink < 0.16f && model->find_clip("blink") != nullptr) {
-            primary = "blink";
-        }
         float pose_row = 0.0f;
         float clip_max = 0.0f;
-        sample_model_clip(*model, primary, "idle", req.time_sec, req.phase_offset, pose_row, clip_max);
+        const float blink = std::fmod(std::max(0.0f, req.time_sec + req.phase_offset * 1.9f), 4.2f);
+        if (blink < 0.18f && model->find_clip("blink") != nullptr) {
+            sample_blink_clip(*model, blink / 0.18f, pose_row, clip_max);
+        } else {
+            sample_model_clip(*model, primary, "idle", req.time_sec, req.phase_offset, pose_row, clip_max);
+        }
 
         const float yaw_sway = std::sin(req.time_sec * 1.35f + req.phase_offset) * 0.14f;
         InstanceData3D inst{};

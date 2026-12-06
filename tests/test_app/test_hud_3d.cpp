@@ -446,15 +446,14 @@ int main(int argc, char* argv[]) {
         click_at(hud, l.btn_options.x + l.btn_options.w / 2, l.btn_options.y + l.btn_options.h / 2, SDL_BUTTON_LEFT, sim, cam);
         ASSERT_EQ(options_clicks, 1);
 
-        // Quick Help (opened via Escape Menu Help button or F1) renders 100% procedurally with ZERO 1998 CHD sprites!
-        hud.handle_key_down(SDLK_F1, sim, cam);
-        ASSERT_TRUE(hud.is_quick_help_open());
-        RecordingRenderer help_rec;
-        hud.render(help_rec, archive, sim.get_world_state(), cam);
-        ASSERT_EQ(help_rec.sprite_draws, 0);
-        ASSERT_TRUE(help_rec.has_text("ANTS! QUICK HELP"));
-        ASSERT_TRUE(help_rec.has_text("Shift + Enter"));
-        hud.close_quick_help();
+        // Legacy Quick Help (F1) and Quick Chat (F9-F12) are disabled in 3D mode (regular Enter/Shift+Enter chat remains active)
+        ASSERT_FALSE(hud.handle_key_down(SDLK_F1, sim, cam));
+        ASSERT_FALSE(hud.is_quick_help_open());
+        ASSERT_FALSE(hud.handle_key_down(SDLK_F9, sim, cam));
+        ASSERT_FALSE(hud.handle_key_down(SDLK_F10, sim, cam));
+        ASSERT_FALSE(hud.handle_key_down(SDLK_F11, sim, cam));
+        ASSERT_FALSE(hud.handle_key_down(SDLK_F12, sim, cam));
+        ASSERT_TRUE(sent_chat.empty());
 
         // LoL-Style Chat Input Toggle: starts CLOSED; typing while closed is ignored!
         ASSERT_FALSE(hud.hud_3d().chat_input_open());

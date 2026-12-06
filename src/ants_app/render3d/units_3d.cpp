@@ -192,13 +192,31 @@ AnthillSurface make_anthill_surface(int32_t anchor_col, int32_t anchor_row, uint
     return h;
 }
 
+constexpr float kBlinkWindowSec = 0.18f;
+constexpr float kBlinkClipStartSec = 2.38f;
+
+// Deterministic staggered idle blink window (0.18 s every 3.80..4.40 s per ant_id).
+bool eval_idle_blink(uint32_t ant_id, float time_sec, float& blink_u_out) noexcept {
+    const float period = 3.80f + static_cast<float>(ant_id % 7u) * 0.10f;
+    const float offset = std::fmod(static_cast<float>(ant_id) * 1.37f, period);
+    const float cyc = std::fmod(std::max(0.0f, time_sec + offset), period);
+    if (cyc < kBlinkWindowSec) {
+        blink_u_out = clamp01(cyc / kBlinkWindowSec);
+        return true;
+    }
+    blink_u_out = 0.0f;
+    return false;
+}
+
 const char* select_clip_name(const SceneAnt& ant,
                              float time_sec,
                              bool walk_grace_active,
                              bool& loops_out,
-                             const char*& fallback_out) noexcept {
+                             const char*& fallback_out,
+                             float& blink_u_out) noexcept {
     using S = ants::sim::UnitState;
     fallback_out = "idle";
+    blink_u_out = 0.0f;
     if (ant.is_powering_up()) {
         loops_out = true;
         return "idle";
@@ -235,14 +253,16 @@ const char* select_clip_name(const SceneAnt& ant,
             if (ant.is_holding) {
                 return "carryidle";
             }
-            const float blink_cycle = std::fmod(time_sec + static_cast<float>(ant.id) * 1.37f, 4.3f);
-            if (blink_cycle < 0.16f) return "blink";
             if (ant.type == ants::sim::AntType::Thief) {
                 // Switch on full 2.52s Thief Idle/IdleLookout cycle boundaries using the exact
                 // same phase offset as playback so switches land strictly at local_t == 0 (zero pose pop).
                 const float phase = std::fmod(static_cast<float>(ant.id) * 0.61803399f, 1.0f);
                 const int cycle_idx = static_cast<int>(std::floor(std::max(0.0f, time_sec + phase * 2.52f) / 2.52f));
                 if ((cycle_idx % 3) == 2) return "idlelookout";
+            }
+            if (eval_idle_blink(ant.id, time_sec, blink_u_out)) {
+                loops_out = false;
+                return "blink";
             }
             return "idle";
         }
@@ -818,7 +838,8 @@ void UnitsRenderer3D::collect(const SceneList& scene,
 
         bool loops = true;
         const char* fallback_key = "idle";
-        const char* clip_key = select_clip_name(ant, time_sec, walk_grace, loops, fallback_key);
+        float blink_u = 0.0f;
+        const char* clip_key = select_clip_name(ant, time_sec, walk_grace, loops, fallback_key, blink_u);
         const BakedClip* clip = model.find_clip(clip_key);
         if (clip == nullptr && fallback_key != nullptr) {
             clip = model.find_clip(fallback_key);
@@ -829,12 +850,20 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         }
 
         const bool is_walk_clip = (std::strcmp(clip_key, "walk") == 0 || std::strcmp(clip_key, "carrywalk") == 0);
+        const bool is_blink_clip = (clip != nullptr && clip->key_lower == "blink");
         float pose_row = 0.0f;
         float clip_max_row = 0.0f;
         float clip_u = 0.0f;
         if (clip != nullptr && clip->frame_count > 1u && clip->duration > 1e-4f) {
             if (is_walk_clip) {
                 clip_u = walk_phase;
+            } else if (is_blink_clip) {
+                // Every 3D ant GLB's 3.00s "Blink" clip closes eyelids strictly across t = 2.400..2.535 s;
+                // map the active 0.18s blink window directly onto [2.38 s, 2.56 s] so every blink closes cleanly.
+                const float local_t = (clip->duration >= 2.60f)
+                    ? (kBlinkClipStartSec + blink_u * kBlinkWindowSec)
+                    : (blink_u * clip->duration);
+                clip_u = clamp01(local_t / clip->duration);
             } else if (loops) {
                 const float phase = std::fmod(static_cast<float>(ant.id) * 0.61803399f, 1.0f);
                 const float local_t = std::fmod(std::max(0.0f, time_sec + phase * clip->duration), clip->duration);
