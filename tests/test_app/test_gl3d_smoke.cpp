@@ -6,16 +6,21 @@
 #include "ants_app/gl_api.hpp"
 #include "ants_app/hud.hpp"
 #include "ants_app/png_encode.hpp"
+#include "ants_app/render3d/death_skull_3d.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
+#include "ants_app/render3d/units_3d.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_assets/asset_archive.hpp"
 #include "ants_assets/lvl_parser.hpp"
+#include "ants_sim/effect_specs.hpp"
+#include "ants_sim/movement_tables.hpp"
 #include "ants_sim/sim_engine.hpp"
 #include "ants_test_paths.hpp"
 #include "test_assert.hpp"
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -74,6 +79,83 @@ int main(int argc, char* argv[]) {
 
         Renderer3D r3d;
         ASSERT_FALSE(r3d.initialized());
+    } TEST_END();
+
+    TEST_CASE("Procedural 3D Skull & Crossbones asset has 3 neutral PBR materials, 8 nodes, 4 clips, and safe pose matrices") {
+        using namespace ants::app::render3d;
+        const BakedGltfCpu cpu = build_death_skull_cpu();
+        ASSERT_EQ(cpu.material_count, kDeathSkullMaterialCount);
+        ASSERT_EQ(cpu.node_count, kDeathSkullNodeCount);
+        ASSERT_EQ(cpu.clips.size(), kDeathSkullClipCount);
+        ASSERT_GT(cpu.vertices.size(), 400u);
+        ASSERT_GT(cpu.indices.size(), 900u);
+        ASSERT_EQ(cpu.indices.size() % 3u, 0u);
+        ASSERT_EQ(cpu.batches.size(), 1u);
+
+        // Verify 3 neutral PBR materials (ivory bone, charcoal sockets, shaded crossed femurs)
+        ASSERT_NEAR(cpu.material_ubo.base_color[0][0], 0.88f, 1e-3f);
+        ASSERT_NEAR(cpu.material_ubo.pbr[0][1], 0.36f, 1e-3f);
+        ASSERT_NEAR(cpu.material_ubo.base_color[1][0], 0.008f, 1e-3f);
+        ASSERT_NEAR(cpu.material_ubo.pbr[1][1], 0.94f, 1e-3f);
+        ASSERT_NEAR(cpu.material_ubo.base_color[2][0], 0.68f, 1e-3f);
+        ASSERT_NEAR(cpu.material_ubo.pbr[2][1], 0.44f, 1e-3f);
+        for (uint32_t m = 0u; m < kDeathSkullMaterialCount; ++m) {
+            ASSERT_NEAR(cpu.material_ubo.pbr[m][3], 0.0f, 1e-4f);  // neutral matKind
+        }
+
+        // Verify every vertex is strictly neutral (team_slot == 0) with valid indices & unit normals
+        bool seen_mat[3] = {false, false, false};
+        bool seen_node[8] = {};
+        for (const RigidVertex& v : cpu.vertices) {
+            ASSERT_EQ(v.team_slot, 0u);
+            ASSERT_LT(v.mat_idx, kDeathSkullMaterialCount);
+            ASSERT_LT(v.node_idx, kDeathSkullNodeCount);
+            seen_mat[v.mat_idx] = true;
+            seen_node[v.node_idx] = true;
+            const float nlen = std::sqrt(v.nx * v.nx + v.ny * v.ny + v.nz * v.nz);
+            ASSERT_TRUE(std::isfinite(nlen));
+            ASSERT_NEAR(nlen, 1.0f, 0.02f);
+        }
+        for (int m = 0; m < 3; ++m) ASSERT_TRUE(seen_mat[m]);
+        for (int n = 0; n < 8; ++n) ASSERT_TRUE(seen_node[n]);
+
+        // Verify all 4 clips match kDeathMs[0..3] durations and have strictly positive pose determinants
+        // at every keyframe AND every mid-frame linear interpolation (safe for kPbrInstancedVs abs(det) > 1e-10).
+        static constexpr const char* kKeys[4] = {"death1", "death2", "death3", "death4"};
+        const size_t row_stride = static_cast<size_t>(cpu.node_count) * 12u;
+        ASSERT_EQ(cpu.pose_rgba32f.size(), static_cast<size_t>(cpu.pose_rows) * row_stride);
+
+        auto mat_det = [](const float* p) noexcept -> float {
+            const float c0x = p[0], c0y = p[4], c0z = p[8];
+            const float c1x = p[1], c1y = p[5], c1z = p[9];
+            const float c2x = p[2], c2y = p[6], c2z = p[10];
+            const float cx = c1y * c2z - c1z * c2y;
+            const float cy = c1z * c2x - c1x * c2z;
+            const float cz = c1x * c2y - c1y * c2x;
+            return c0x * cx + c0y * cy + c0z * cz;
+        };
+
+        for (uint32_t c = 0u; c < kDeathSkullClipCount; ++c) {
+            const BakedClip& cl = cpu.clips[c];
+            ASSERT_EQ(cl.key_lower, std::string(kKeys[c]));
+            ASSERT_GT(cl.frame_count, 10u);
+            ASSERT_NEAR(cl.duration, static_cast<float>(ants::sim::effect_spec::kDeathMs[c]) * 0.001f, 1e-4f);
+            ASSERT_LE(cl.start_row + cl.frame_count, cpu.pose_rows);
+            for (uint32_t f = 0u; f < cl.frame_count; ++f) {
+                const uint32_t row = cl.start_row + f;
+                for (uint32_t n = 0u; n < cpu.node_count; ++n) {
+                    const float* pA = cpu.pose_rgba32f.data() + static_cast<size_t>(row) * row_stride + static_cast<size_t>(n) * 12u;
+                    for (int k = 0; k < 12; ++k) ASSERT_TRUE(std::isfinite(pA[k]));
+                    ASSERT_GT(mat_det(pA), 1e-10f);
+                    if (f + 1u < cl.frame_count) {
+                        const float* pB = cpu.pose_rgba32f.data() + static_cast<size_t>(row + 1u) * row_stride + static_cast<size_t>(n) * 12u;
+                        float mid[12]{};
+                        for (int k = 0; k < 12; ++k) mid[k] = 0.5f * (pA[k] + pB[k]);
+                        ASSERT_GT(mat_det(mid), 1e-10f);
+                    }
+                }
+            }
+        }
     } TEST_END();
 
     if (!require_gl && is_dummy_driver_env()) {
@@ -555,6 +637,208 @@ int main(int argc, char* argv[]) {
             renderer.end_frame();
             ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
             ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);
+        }
+
+        // Verify 2-stage land-death transformation (Stage 1 lay-down -> Stage 2 3D Skull & Crossbones -> vanish,
+        // lunchbox suppression, and drowning exclusion) + dump close-up transformation screenshots.
+        {
+            using namespace ants::app::render3d;
+
+            // Direct UnitsRenderer3D::collect() unit verification inside the live GL context
+            ModelPackBundle u_bundle;
+            ASSERT_TRUE(u_bundle.load_from_dir(models_dir, false, nullptr));
+            TextureLibrary3D u_tex;
+            ASSERT_TRUE(u_tex.init(nullptr));
+            ants::gl::GLuint u_inst_vbo = 0u;
+            ants::gl::gen_buffers(1, &u_inst_vbo);
+            ASSERT_NE(u_inst_vbo, 0u);
+            UnitsRenderer3D units_chk;
+            std::string u_err;
+            ASSERT_TRUE(units_chk.init(u_bundle.ants_pack(), u_tex, u_inst_vbo, &u_err));
+            ASSERT_TRUE(units_chk.death_skull_model() != nullptr);
+
+            auto run_death_collect = [&](ants::sim::UnitState st, uint16_t clip_id, uint32_t elapsed_ms,
+                                         bool is_drowning, bool holding,
+                                         uint32_t& ant_cnt_out, uint32_t& skull_cnt_out,
+                                         size_t& lunchbox_cnt_out, float& skull_yaw_out) {
+                ants::app::SceneList sc{};
+                sc.map_width = 32u;
+                sc.map_height = 32u;
+                ants::app::SceneAnt sa{};
+                sa.id = 501u;
+                sa.player_id = 0u;
+                sa.type = ants::sim::AntType::Worker;
+                sa.state = st;
+                sa.facing = 2u;  // East (yaw != 0) to verify skull forces camera-facing yaw == 0
+                sa.draw_x = 12 * 32 + 16;
+                sa.draw_y = 12 * 32 + 16;
+                sa.tile_x = 12;
+                sa.tile_y = 12;
+                sa.loco_clip = clip_id;
+                sa.clip_elapsed_ms = elapsed_ms;
+                sa.is_holding = holding;
+                sa.is_drowning = is_drowning;
+                sc.ants.push_back(sa);
+
+                std::vector<WaterRipple> rip;
+                std::vector<InstanceData3D> boxes;
+                units_chk.collect(sc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 1.0f, rip, boxes);
+
+                ant_cnt_out = 0u;
+                skull_cnt_out = 0u;
+                skull_yaw_out = -99.0f;
+                const GlModelAsset* worker_asset = units_chk.model(ants::sim::AntType::Worker, 0u);
+                const GlModelAsset* skull_asset = units_chk.death_skull_model();
+                for (const auto& dg : units_chk.draw_groups()) {
+                    if (dg.asset == worker_asset) ant_cnt_out += dg.instance_count;
+                    if (dg.asset == skull_asset) {
+                        skull_cnt_out += dg.instance_count;
+                        if (dg.instance_count > 0u) {
+                            skull_yaw_out = units_chk.instances()[dg.base_instance].yaw;
+                        }
+                    }
+                }
+                lunchbox_cnt_out = boxes.size();
+            };
+
+            uint32_t ant_cnt = 0u, skull_cnt = 0u;
+            size_t box_cnt = 0u;
+            float sk_yaw = 0.0f;
+
+            // Stage 1 (u ~= 0.18, 165 ms of death1 = 920 ms): live ant lays down, lunchbox visible, no skull yet
+            run_death_collect(ants::sim::UnitState::Dead, 102u, 165u, false, true,
+                              ant_cnt, skull_cnt, box_cnt, sk_yaw);
+            ASSERT_EQ(ant_cnt, 1u);
+            ASSERT_EQ(skull_cnt, 0u);
+            ASSERT_EQ(box_cnt, 1u);
+
+            // Stage 2 peak (u ~= 0.58, 530 ms of death1): 3D Skull & Crossbones drawn camera-facing, ant + lunchbox GONE
+            run_death_collect(ants::sim::UnitState::Dead, 102u, 530u, false, true,
+                              ant_cnt, skull_cnt, box_cnt, sk_yaw);
+            ASSERT_EQ(ant_cnt, 0u);
+            ASSERT_EQ(skull_cnt, 1u);
+            ASSERT_EQ(box_cnt, 0u);
+            ASSERT_NEAR(sk_yaw, 0.0f, 1e-5f);
+
+            // End (u >= 0.98, 920 ms of death1): neither ant nor skull nor lunchbox drawn
+            run_death_collect(ants::sim::UnitState::Dead, 102u, 920u, false, true,
+                              ant_cnt, skull_cnt, box_cnt, sk_yaw);
+            ASSERT_EQ(ant_cnt, 0u);
+            ASSERT_EQ(skull_cnt, 0u);
+            ASSERT_EQ(box_cnt, 0u);
+
+            // Drowning exclusion: UnitState::Drowning stays strictly on live ant model, ZERO skull
+            run_death_collect(ants::sim::UnitState::Drowning, 1005u, 530u, true, false,
+                              ant_cnt, skull_cnt, box_cnt, sk_yaw);
+            ASSERT_EQ(ant_cnt, 1u);
+            ASSERT_EQ(skull_cnt, 0u);
+
+            units_chk.shutdown();
+            ants::gl::delete_buffers(1, &u_inst_vbo);
+            u_tex.shutdown();
+
+            // Live full-renderer close-up screenshots on TREASURE.LVL showing all 4 variants across
+            // Stage 1 collapse (~200 ms), morph burst (~340 ms), Stage 2 peak (~535 ms), and disintegration (~780 ms).
+            renderer.set_level(level);
+            const auto& g_tr = sim.grid();
+            int32_t spot_x = static_cast<int32_t>(level.width / 2u);
+            int32_t spot_y = static_cast<int32_t>(level.height / 2u);
+            bool found_strip = false;
+            for (int32_t r = 6; r < static_cast<int32_t>(g_tr.height()) - 6 && !found_strip; ++r) {
+                for (int32_t c = 6; c < static_cast<int32_t>(g_tr.width()) - 12 && !found_strip; ++c) {
+                    bool ok = true;
+                    for (int32_t dy = -2; dy <= 2 && ok; ++dy) {
+                        for (int32_t dx = -1; dx <= 7 && ok; ++dx) {
+                            const auto& cell = g_tr.get_cell(static_cast<uint32_t>(c + dx), static_cast<uint32_t>(r + dy));
+                            if (cell.terrain_type != ants::sim::TERRAIN_WALKABLE ||
+                                cell.is_obstacle_overlay || cell.base_owner_team != 255u ||
+                                cell.interactive_id != ants::sim::TILE_EMPTY) {
+                                ok = false;
+                            }
+                        }
+                    }
+                    if (ok) {
+                        spot_x = c;
+                        spot_y = r;
+                        found_strip = true;
+                    }
+                }
+            }
+
+            auto make_dying_snap = [&](float norm_u) {
+                ants::sim::WorldState dw = snap;
+                dw.fog_of_war_enabled = false;
+                dw.match_time_remaining_ms = 0u;  // triggers fresh shadow pass on each captured pose
+                dw.ants.clear();
+                static constexpr ants::sim::AntType kTypes[4] = {
+                    ants::sim::AntType::Worker, ants::sim::AntType::Combat,
+                    ants::sim::AntType::Fire, ants::sim::AntType::Bomber
+                };
+                for (uint32_t v = 0u; v < 4u; ++v) {
+                    const uint16_t clip_id = static_cast<uint16_t>(102u + v);
+                    const uint32_t target_ms = static_cast<uint32_t>(
+                        std::lround(norm_u * static_cast<float>(ants::sim::effect_spec::kDeathMs[v])));
+                    const auto mc = ants::sim::movement::clip_by_chd(clip_id, false);
+                    uint16_t f_idx = 0u;
+                    uint16_t left_ms = 0u;
+                    if (mc.valid() && mc.count > 0u) {
+                        uint32_t acc = 0u;
+                        f_idx = static_cast<uint16_t>(mc.count - 1u);
+                        for (uint16_t i = 0u; i < mc.count; ++i) {
+                            const uint32_t d = std::max<uint32_t>(1u, mc.duration(i));
+                            if (acc + d > target_ms) {
+                                f_idx = i;
+                                left_ms = static_cast<uint16_t>(acc + d - target_ms);
+                                break;
+                            }
+                            acc += d;
+                        }
+                    }
+                    ants::sim::AntSnapshot a{};
+                    a.id = 1200u + v;
+                    a.player_id = static_cast<uint8_t>(v);
+                    a.type = kTypes[v];
+                    a.state = ants::sim::UnitState::Dead;
+                    a.facing = static_cast<uint8_t>((v == 0u || v == 2u) ? 3u : 5u);
+                    a.tile_x = spot_x + static_cast<int32_t>(v) * 2;
+                    a.tile_y = spot_y;
+                    a.px = a.tile_x * 32 + 16;
+                    a.py = a.tile_y * 32 + 16;
+                    a.hp = 0u;
+                    a.max_hp = 10u;
+                    a.loco_clip = clip_id;
+                    a.loco_frame = f_idx;
+                    a.loco_left_ms = left_ms;
+                    a.is_holding = (v == 0u || v == 1u);
+                    dw.ants.push_back(a);
+                }
+                return dw;
+            };
+
+            const ants::app::ScreenLayout full_death = ants::app::ScreenLayout::full_bleed_size(960, 540);
+            renderer.set_layout(full_death);
+            renderer.camera().set_zoom(2.25f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
+            renderer.camera().center_on((spot_x + 3) * 32 + 16, spot_y * 32 + 16, level.width, level.height);
+
+            struct DeathShot { float u; uint32_t clock_ms; const char* fname; };
+            static constexpr DeathShot kShots[4] = {
+                {0.217f, 1500u, "/death_skull_stage1_collapse.png"},
+                {0.375f, 1650u, "/death_skull_morph_burst.png"},
+                {0.585f, 1850u, "/death_skull_stage2_peak.png"},
+                {0.848f, 2100u, "/death_skull_stage2_disintegrate.png"},
+            };
+            for (const DeathShot& sh : kShots) {
+                const auto dworld = make_dying_snap(sh.u);
+                renderer.pin_animation_clock(sh.clock_ms);
+                renderer.begin_frame();
+                renderer.render_world(dworld, g_tr, -1, {}, false, false, -1, -1, -1, 0.0f);
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + sh.fname);
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().deaths, 4u);
+            }
         }
 
         renderer.shutdown();

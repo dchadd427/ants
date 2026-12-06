@@ -45,6 +45,7 @@ add_library(ants_app STATIC
     render3d/gltf_asset.cpp
     render3d/gltf_gpu.cpp
     render3d/terrain_3d.cpp
+    render3d/death_skull_3d.cpp
     render3d/units_3d.cpp
     render3d/items_3d.cpp
     render3d/vfx_3d_collect.cpp

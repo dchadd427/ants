@@ -53,15 +53,6 @@ void powerup_ring_rgb(uint8_t ptype, float out_rgb[3]) noexcept {
     }
 }
 
-void team_burst_rgb(uint8_t team_id, float out_rgb[3]) noexcept {
-    switch (team_id & 3u) {
-        case 0u: out_rgb[0] = 0.34f; out_rgb[1] = 0.88f; out_rgb[2] = 0.52f; break;  // Green
-        case 1u: out_rgb[0] = 0.96f; out_rgb[1] = 0.30f; out_rgb[2] = 0.28f; break;  // Red
-        case 2u: out_rgb[0] = 0.36f; out_rgb[1] = 0.58f; out_rgb[2] = 1.00f; break;  // Blue
-        default: out_rgb[0] = 0.72f; out_rgb[1] = 0.76f; out_rgb[2] = 0.86f; break;  // Black/Slate
-    }
-}
-
 void emit_bomb_explosion(float x, float z, uint32_t elapsed_ms, uint32_t duration_ms, VfxFrameData& out) {
     const float dur = static_cast<float>(duration_ms > 0u ? duration_ms : ants::sim::effect_spec::kBombexMs);
     const float u = clamp01(static_cast<float>(elapsed_ms) / dur);
@@ -534,30 +525,147 @@ void emit_death_burst(const SceneAnt& ant, float x, float z, VfxFrameData& out) 
     const float u = clamp01(static_cast<float>(ant.clip_elapsed_ms) / dur);
     if (u >= 1.0f) return;
 
-    float rgb[3]{};
-    team_burst_rgb(ant.player_id, rgb);
+    // Stage 1 (u = 0.00..0.32): super subtle low ground kick-up dust as the ant lays down
+    // so the player clearly watches the ant collapse without visual clutter.
+    if (u < 0.32f) {
+        const float ku = u / 0.32f;
+        const float env = smooth01(ku / 0.22f) * (1.0f - smooth01((ku - 0.45f) / 0.55f));
+        for (int i = 0; i < 3; ++i) {
+            const float ang = (static_cast<float>(i) / 3.0f) * kTwoPi +
+                              hash01(ant.id * 17u + static_cast<uint32_t>(i)) * 0.9f;
+            const float rad = lerpf(0.06f, 0.28f, std::pow(ku, 0.70f));
+            out.alpha_billboards.push_back(VfxBillboard3D{
+                x + std::cos(ang) * rad, 0.08f + ku * 0.10f, z + std::sin(ang) * rad,
+                lerpf(0.10f, 0.20f, ku), ku, 1.0f, ang + ku * 1.4f,
+                hash01(ant.id * 29u + static_cast<uint32_t>(i)),
+                0.66f, 0.60f, 0.52f, env * 0.34f,
+                1.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+    }
 
-    if (u < 0.28f) {
-        const float fu = u / 0.28f;
+    // Main transformation burst (u = 0.32..0.54): warm orange-gold fiery halo flash + soft
+    // white-grey smoke puff + warm TerrainGlow masking the fallen ant -> 3D Skull & Crossbones morph!
+    if (u >= 0.32f && u < 0.54f) {
+        const float mu = clamp01((u - 0.32f) / 0.22f);
+        const float flash_env = std::sin(mu * kPi);
+        const float smoke_env = smooth01(mu / 0.18f) * (1.0f - smooth01((mu - 0.42f) / 0.58f));
+
+        // Crisp warm orange-gold fiery rim flash + warm amber core pop right at the handoff
         out.additive_billboards.push_back(VfxBillboard3D{
-            x, 0.40f, z, lerpf(0.24f, 0.72f, std::sin(fu * kPi)),
-            fu, 1.0f, fu * 3.0f, hash01(ant.id + 5u),
-            rgb[0], rgb[1], rgb[2], (1.0f - fu) * 0.85f,
-            2.0f, 8.0f, 0.45f, 0.0f
+            x, 0.42f, z, lerpf(0.32f, 0.84f, flash_env),
+            mu, 1.0f, mu * 2.4f, hash01(ant.id + 5u),
+            1.00f, 0.56f, 0.14f, flash_env * 0.68f,
+            2.0f, 8.0f, 0.42f, 0.0f
+        });
+        out.additive_billboards.push_back(VfxBillboard3D{
+            x, 0.44f, z, lerpf(0.18f, 0.48f, flash_env),
+            mu, 1.0f, -mu * 1.8f, hash01(ant.id + 11u),
+            1.00f, 0.82f, 0.42f, flash_env * 0.46f,
+            2.0f, 6.0f, 0.34f, 0.0f
+        });
+
+        // Soft warm-white / light-grey transformation smoke puff ring wrapping the morph
+        for (int i = 0; i < 6; ++i) {
+            const float ang = (static_cast<float>(i) / 6.0f) * kTwoPi +
+                              hash01(ant.id * 19u + static_cast<uint32_t>(i)) * 0.45f;
+            const float rad = lerpf(0.10f, 0.56f, std::pow(mu, 0.65f));
+            const float py = 0.22f + std::sin(mu * kPi) * (0.28f + static_cast<float>(i % 3) * 0.09f);
+            const float shade = lerpf(0.86f, 0.72f, mu);
+            out.alpha_billboards.push_back(VfxBillboard3D{
+                x + std::cos(ang) * rad, py, z + std::sin(ang) * rad,
+                lerpf(0.24f, 0.44f, mu), mu, 1.0f, ang + mu * 2.2f,
+                hash01(ant.id * 31u + static_cast<uint32_t>(i)),
+                shade, shade * 0.98f, shade * 0.94f, smoke_env * 0.76f,
+                1.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+
+        // Brief warm orange-gold ground glow lighting the terrain beneath the morph burst
+        out.glows.push_back(VfxGlowCandidate{
+            TerrainGlow{x, z, 1.55f, flash_env * 0.82f, 1.65f, 0.94f, 0.30f},
+            42.0f
         });
     }
 
-    for (int i = 0; i < 6; ++i) {
-        const float ang = (static_cast<float>(i) / 6.0f) * kTwoPi + hash01(ant.id * 19u + static_cast<uint32_t>(i)) * 0.4f;
-        const float rad = lerpf(0.08f, 0.72f, std::pow(u, 0.65f));
-        const float py = 0.25f + std::sin(u * kPi) * (0.48f + static_cast<float>(i % 3) * 0.16f);
-        const float env = smooth01(u / 0.14f) * (1.0f - smooth01((u - 0.35f) / 0.65f));
-        out.alpha_billboards.push_back(VfxBillboard3D{
-            x + std::cos(ang) * rad, py, z + std::sin(ang) * rad, lerpf(0.20f, 0.42f, u),
-            u, 1.0f, ang + u * 2.5f, hash01(ant.id * 31u + static_cast<uint32_t>(i)),
-            lerpf(rgb[0], 0.82f, 0.48f), lerpf(rgb[1], 0.80f, 0.48f), lerpf(rgb[2], 0.76f, 0.48f), env * 0.76f,
-            1.0f, 0.0f, 0.0f, 0.0f
-        });
+    // Disintegration & vanish puffs (u = 0.68..1.00): variant-matched bone dust or rising spirit wisps
+    if (u >= 0.68f) {
+        const float du = clamp01((u - 0.68f) / 0.32f);
+        const float env = smooth01(du / 0.20f) * (1.0f - smooth01((du - 0.36f) / 0.64f));
+
+        if (variant == 1u) {
+            // death2: ethereal pale blue-white rising spirit wisps + gentle shimmer motes
+            for (int i = 0; i < 5; ++i) {
+                const float ang = (static_cast<float>(i) / 5.0f) * kTwoPi + du * 2.6f +
+                                  hash01(ant.id * 43u + static_cast<uint32_t>(i));
+                const float rad = lerpf(0.08f, 0.36f, du);
+                const float py = 0.52f + du * 1.15f + static_cast<float>(i % 3) * 0.10f;
+                out.alpha_billboards.push_back(VfxBillboard3D{
+                    x + std::cos(ang) * rad, py, z + std::sin(ang) * rad,
+                    lerpf(0.18f, 0.34f, du), du, 1.15f, ang * 0.5f,
+                    hash01(ant.id * 53u + static_cast<uint32_t>(i)),
+                    0.82f, 0.90f, 0.98f, env * 0.56f,
+                    1.0f, 0.0f, 0.0f, 0.0f
+                });
+            }
+            out.additive_billboards.push_back(VfxBillboard3D{
+                x, 0.72f + du * 1.10f, z, lerpf(0.18f, 0.44f, std::sin(du * kPi)),
+                du, 1.0f, du * 2.0f, hash01(ant.id + 71u),
+                0.78f, 0.90f, 1.00f, env * 0.48f,
+                2.0f, 6.0f, 0.35f, 0.0f
+            });
+        } else if (variant == 2u) {
+            // death3: low settling ivory-tan bone-dust clouds spreading flat across the dirt
+            for (int i = 0; i < 5; ++i) {
+                const float ang = (static_cast<float>(i) / 5.0f) * kTwoPi +
+                                  hash01(ant.id * 37u + static_cast<uint32_t>(i)) * 0.6f;
+                const float rad = lerpf(0.12f, 0.58f, std::pow(du, 0.68f));
+                const float py = 0.10f + std::sin(du * kPi) * 0.16f;
+                out.alpha_billboards.push_back(VfxBillboard3D{
+                    x + std::cos(ang) * rad, py, z + std::sin(ang) * rad,
+                    lerpf(0.18f, 0.36f, du), du, 1.0f, ang + du * 1.6f,
+                    hash01(ant.id * 47u + static_cast<uint32_t>(i)),
+                    0.78f, 0.73f, 0.64f, env * 0.64f,
+                    1.0f, 0.0f, 0.0f, 0.0f
+                });
+            }
+        } else if (variant == 3u) {
+            // death4: brisk compact upward ivory poof + crisp tiny golden-white vanish pop
+            for (int i = 0; i < 4; ++i) {
+                const float ang = (static_cast<float>(i) / 4.0f) * kTwoPi +
+                                  hash01(ant.id * 23u + static_cast<uint32_t>(i)) * 0.5f;
+                const float rad = lerpf(0.05f, 0.38f, du);
+                const float py = 0.44f + du * 0.52f;
+                out.alpha_billboards.push_back(VfxBillboard3D{
+                    x + std::cos(ang) * rad, py, z + std::sin(ang) * rad,
+                    lerpf(0.16f, 0.30f, du), du, 1.0f, ang + du * 3.0f,
+                    hash01(ant.id * 59u + static_cast<uint32_t>(i)),
+                    0.88f, 0.85f, 0.78f, env * 0.62f,
+                    1.0f, 0.0f, 0.0f, 0.0f
+                });
+            }
+            out.additive_billboards.push_back(VfxBillboard3D{
+                x, 0.56f + du * 0.40f, z, lerpf(0.14f, 0.44f, std::sin(du * kPi)),
+                du, 1.0f, du * 3.4f, hash01(ant.id + 83u),
+                1.00f, 0.92f, 0.70f, env * 0.65f,
+                2.0f, 6.0f, 0.38f, 0.0f
+            });
+        } else {
+            // death1: radial pale warm-ivory bone-dust puffs scattering with tumbling bones
+            for (int i = 0; i < 5; ++i) {
+                const float ang = (static_cast<float>(i) / 5.0f) * kTwoPi +
+                                  hash01(ant.id * 41u + static_cast<uint32_t>(i)) * 0.5f;
+                const float rad = lerpf(0.12f, 0.66f, std::pow(du, 0.65f));
+                const float py = 0.30f + std::sin(du * kPi) * (0.28f + static_cast<float>(i % 2) * 0.12f);
+                out.alpha_billboards.push_back(VfxBillboard3D{
+                    x + std::cos(ang) * rad, py, z + std::sin(ang) * rad,
+                    lerpf(0.18f, 0.34f, du), du, 1.0f, ang + du * 2.4f,
+                    hash01(ant.id * 61u + static_cast<uint32_t>(i)),
+                    0.85f, 0.81f, 0.73f, env * 0.64f,
+                    1.0f, 0.0f, 0.0f, 0.0f
+                });
+            }
+        }
     }
 }
 
@@ -902,8 +1010,9 @@ void collect_vfx_frame(const SceneList& scene,
         if (ant.is_powering_up()) {
             emit_getpow_cocoon(ant, wx, wz, out);
             ++out.counts.getpows;
-        } else if (ant.state == ants::sim::UnitState::Dead ||
-                   (ant.loco_clip >= 102u && ant.loco_clip <= 105u)) {
+        } else if ((ant.state == ants::sim::UnitState::Dead ||
+                    (ant.loco_clip >= 102u && ant.loco_clip <= 105u)) &&
+                   !ant.is_drowning && ant.state != ants::sim::UnitState::Drowning) {
             emit_death_burst(ant, wx, wz, out);
             ++out.counts.deaths;
         } else if (ant.state == ants::sim::UnitState::Drowning || ant.is_drowning) {

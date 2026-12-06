@@ -70,6 +70,9 @@ public:
     const CustomTeamColors& team_colors() const noexcept { return custom_team_colors_; }
     static std::array<std::array<float, 4>, 8> compute_team_ubo_data(const CustomTeamColors& overrides) noexcept;
     const GlModelAsset* model(ants::sim::AntType type, uint32_t lod = 0u) const noexcept;
+    const GlModelAsset* death_skull_model() const noexcept {
+        return death_skull_model_.valid() ? &death_skull_model_ : nullptr;
+    }
     static float class_scale_mul(ants::sim::AntType type) noexcept;
     const std::vector<InstanceData3D>& instances() const noexcept { return flat_instances_; }
     const std::vector<DrawGroup>& draw_groups() const noexcept { return draw_groups_; }
@@ -104,12 +107,14 @@ private:
 
     GlModelAsset models_[kAntClassCount][kLodCount];
     GlModelAsset ambient_bug_model_;
+    GlModelAsset death_skull_model_;
     // Per-pose-row model-space position of `"lunchbox_socket"` under `forearm_left` (exact GPU hand grip lock).
     std::vector<std::array<float, 3>> lunchbox_sockets_[kAntClassCount][kLodCount];
     GlUniformBuffer team_ubo_;
     CustomTeamColors custom_team_colors_{};
     std::array<std::vector<InstanceData3D>, kAntClassCount> buckets_;
     std::vector<InstanceData3D> ambient_bug_bucket_;
+    std::vector<InstanceData3D> death_skull_bucket_;
     std::vector<InstanceData3D> flat_instances_;
     std::vector<DrawGroup> draw_groups_;
     std::unordered_map<uint32_t, FlightTrack> flights_;

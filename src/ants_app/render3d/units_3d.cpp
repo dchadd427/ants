@@ -1,4 +1,6 @@
 #include "ants_app/render3d/units_3d.hpp"
+#include "ants_app/render3d/death_skull_3d.hpp"
+#include "ants_sim/effect_specs.hpp"
 #include "ants_sim/movement_tables.hpp"
 #include "cgltf.h"
 
@@ -200,6 +202,16 @@ const char* select_clip_name(const SceneAnt& ant,
     if (ant.is_powering_up()) {
         loops_out = true;
         return "idle";
+    }
+    const bool is_drowning = ant.is_drowning || ant.state == S::Drowning;
+    if (!is_drowning && (ant.state == S::Dead || (ant.loco_clip >= 102u && ant.loco_clip <= 105u))) {
+        static constexpr const char* kDeathClips[4] = {"death1", "death2", "death3", "death4"};
+        loops_out = false;
+        fallback_out = "blownup";
+        const uint32_t variant = (ant.loco_clip >= 102u && ant.loco_clip <= 105u)
+            ? static_cast<uint32_t>(ant.loco_clip - 102u)
+            : (ant.id & 3u);
+        return kDeathClips[variant & 3u];
     }
     if (ant.state == S::Burn || ant.burn_elapsed_ms >= 0) {
         loops_out = false;
@@ -531,6 +543,13 @@ bool UnitsRenderer3D::init(const ModelPack& ants_pack,
             vram_bytes_ += ambient_bug_model_.approx_vram_bytes();
         }
     }
+    // Upload 100% original procedural 3D PBR Skull & Crossbones for Stage 2 of land-death animations
+    {
+        const BakedGltfCpu skull_cpu = build_death_skull_cpu();
+        if (death_skull_model_.upload(skull_cpu, tex_lib, shared_instance_vbo)) {
+            vram_bytes_ += death_skull_model_.approx_vram_bytes();
+        }
+    }
     return true;
 }
 
@@ -544,6 +563,8 @@ void UnitsRenderer3D::shutdown() noexcept {
     }
     ambient_bug_model_.destroy();
     ambient_bug_bucket_.clear();
+    death_skull_model_.destroy();
+    death_skull_bucket_.clear();
     team_ubo_.destroy();
     flat_instances_.clear();
     draw_groups_.clear();
@@ -577,6 +598,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
     active_lod_ = (zoom >= kLodSwitchZoom) ? 0u : 1u;
     for (auto& b : buckets_) b.clear();
     ambient_bug_bucket_.clear();
+    death_skull_bucket_.clear();
     flat_instances_.clear();
     draw_groups_.clear();
 
@@ -699,6 +721,65 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             continue;
         }
 
+        // Two-stage land-death transformation (UnitState::Drowning stays 100% untouched):
+        //   Stage 1 (u = 0.00..0.40): fallen ant completes its existing Death1..Death4 lay-down
+        //     clip by u = 0.36, hides carried lunchbox at u >= 0.32, and shrinks smoothly into the
+        //     transformation burst across u = 0.32..0.40.
+        //   Stage 2 (u = 0.35..0.96): original procedural 3D PBR Skull & Crossbones pops out of
+        //     the smoke burst right over the fallen ant, holds camera-facing, then disintegrates
+        //     cleanly and disappears for u >= 0.96.
+        const bool is_drowning = ant.is_drowning || ant.state == ants::sim::UnitState::Drowning;
+        const bool is_land_death =
+            (ant.state == ants::sim::UnitState::Dead || (ant.loco_clip >= 102u && ant.loco_clip <= 105u)) &&
+            !is_drowning;
+        float death_u = 0.0f;
+        if (is_land_death) {
+            const uint32_t death_variant = (ant.loco_clip >= 102u && ant.loco_clip <= 105u)
+                ? static_cast<uint32_t>(ant.loco_clip - 102u)
+                : (ant.id & 3u);
+            const float dur_ms = static_cast<float>(ants::sim::effect_spec::kDeathMs[death_variant & 3u]);
+            death_u = static_cast<float>(ant.clip_elapsed_ms) / std::max(1.0f, dur_ms);
+
+            if (death_u >= 0.96f) {
+                continue;
+            }
+            if (death_u >= 0.35f && death_skull_model_.valid()) {
+                static constexpr const char* kSkullClips[4] = {"death1", "death2", "death3", "death4"};
+                const BakedClip* sclip = death_skull_model_.find_clip(kSkullClips[death_variant & 3u]);
+                const float skull_s = clamp01((death_u - 0.35f) / 0.61f);
+                float s_pose_row = 0.0f;
+                float s_max_row = 0.0f;
+                if (sclip != nullptr && sclip->frame_count > 1u) {
+                    s_pose_row = static_cast<float>(sclip->start_row) +
+                                 skull_s * static_cast<float>(sclip->frame_count - 1u);
+                    s_max_row = static_cast<float>(sclip->start_row + sclip->frame_count - 1u);
+                }
+                const float skull_wz = tz + kGroundAnchorZOffset;
+                float skull_hill_y = 0.0f;
+                for (const AnthillSurface& hill : anthills) {
+                    const float dome_y = anthill_surface_y(hill, tx, skull_wz);
+                    if (dome_y > skull_hill_y) skull_hill_y = dome_y;
+                }
+                InstanceData3D sk{};
+                sk.x = tx;
+                sk.y = skull_hill_y;
+                sk.z = skull_wz;
+                sk.yaw = 0.0f;  // always faces the 53 deg oblique camera cleanly
+                sk.pose_row = s_pose_row;
+                sk.clip_max_row = s_max_row;
+                sk.scale = kAntScale * (ant.type == ants::sim::AntType::Combat ? 1.08f : 0.92f);
+                sk.extra = 0.0f;
+                sk.team_id = 0.0f;
+                sk.allow_underwater = 0.0f;
+                sk.flags = 1.0f;  // fog_exempt: ant already strictly gated by health::ant_drawn
+                sk.phase = std::fmod(static_cast<float>(ant.id) * 0.37f, 1.0f);
+                death_skull_bucket_.push_back(sk);
+            }
+            if (death_u >= 0.40f) {
+                continue;
+            }
+        }
+
         // `getpow` (CHD 55): morph swaps rendered ant class cleanly at 50% (385 ms) inside golden cocoon
         ants::sim::AntType render_type = ant.type;
         float morph_scale_mul = 1.0f;
@@ -742,6 +823,9 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 const float phase = std::fmod(static_cast<float>(ant.id) * 0.61803399f, 1.0f);
                 const float local_t = std::fmod(std::max(0.0f, time_sec + phase * clip->duration), clip->duration);
                 clip_u = std::clamp(local_t / clip->duration, 0.0f, 1.0f);
+            } else if (is_land_death) {
+                // Stage 1: complete existing Death1..Death4 lay-down cleanly by u = 0.36
+                clip_u = clamp01(death_u / 0.36f);
             } else if (is_burn_overlay) {
                 const auto burn_mc = ants::sim::movement::action_clip(
                     ants::sim::movement::ActionClip::Burn, static_cast<uint8_t>(cls_idx), 0u, false);
@@ -780,6 +864,13 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                                 ant.state == ants::sim::UnitState::ExitingWater ||
                                 ant.state == ants::sim::UnitState::Drowning;
         float ant_scale = kAntScale * kAntClassScaleMul[cls_idx] * morph_scale_mul;
+        if (is_land_death && death_u > 0.32f) {
+            const float shrink = 1.0f - smooth01((death_u - 0.32f) / 0.08f);
+            if (shrink <= 0.01f) {
+                continue;
+            }
+            ant_scale *= shrink;
+        }
         float render_wx = tx;
         float render_wz = tz + (submerged ? 0.0f : kGroundAnchorZOffset);
         float hill_y = 0.0f;
@@ -980,7 +1071,9 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         }
 
         // Hide lunchbox smoothly before the ant pitches head-first into the dark crater throat
-        if (ant.is_holding && !submerged && !is_burn_overlay && burrow_depth < 0.18f) {
+        // or once the fallen ant begins morphing into the 3D Skull & Crossbones (u >= 0.32).
+        const bool hide_death_lunchbox = is_land_death && death_u >= 0.32f;
+        if (ant.is_holding && !submerged && !is_burn_overlay && !hide_death_lunchbox && burrow_depth < 0.18f) {
             const float box_fade = 1.0f - smooth01(burrow_depth / 0.18f);
             // Attach lunchbox top handle grip (`y = 0.698` in lunchbox.glb) directly inside the
             // animated `lunchbox_socket` node (under `forearm_left`) using exact GPU pose-row interpolation!
@@ -1144,6 +1237,12 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         const uint32_t count = static_cast<uint32_t>(ambient_bug_bucket_.size());
         flat_instances_.insert(flat_instances_.end(), ambient_bug_bucket_.begin(), ambient_bug_bucket_.end());
         draw_groups_.push_back(DrawGroup{&ambient_bug_model_, base, count});
+    }
+    if (!death_skull_bucket_.empty() && death_skull_model_.valid()) {
+        const uint32_t base = static_cast<uint32_t>(flat_instances_.size());
+        const uint32_t count = static_cast<uint32_t>(death_skull_bucket_.size());
+        flat_instances_.insert(flat_instances_.end(), death_skull_bucket_.begin(), death_skull_bucket_.end());
+        draw_groups_.push_back(DrawGroup{&death_skull_model_, base, count});
     }
 }
 
