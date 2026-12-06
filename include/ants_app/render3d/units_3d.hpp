@@ -103,11 +103,13 @@ private:
     };
 
     GlModelAsset models_[kAntClassCount][kLodCount];
+    GlModelAsset ambient_bug_model_;
     // Per-pose-row model-space position of `"lunchbox_socket"` under `forearm_left` (exact GPU hand grip lock).
     std::vector<std::array<float, 3>> lunchbox_sockets_[kAntClassCount][kLodCount];
     GlUniformBuffer team_ubo_;
     CustomTeamColors custom_team_colors_{};
     std::array<std::vector<InstanceData3D>, kAntClassCount> buckets_;
+    std::vector<InstanceData3D> ambient_bug_bucket_;
     std::vector<InstanceData3D> flat_instances_;
     std::vector<DrawGroup> draw_groups_;
     std::unordered_map<uint32_t, FlightTrack> flights_;

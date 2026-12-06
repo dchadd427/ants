@@ -288,6 +288,178 @@ const char* select_clip_name(const SceneAnt& ant,
     }
 }
 
+/// Builds a lightweight 100% procedural 3D realistic crawling backyard ant-bug mesh (horizontal
+/// 3-segment insect body: gaster + thorax + head, 2 antennae, and 6 splayed crawling legs split
+/// across 2 alternating tripod-gait rigid nodes) for ambient anthill mound swarms.
+BakedGltfCpu build_ambient_bug_cpu() {
+    BakedGltfCpu cpu{};
+    cpu.material_count = 1u;
+    // Glossy dark natural insect chitin; team_slot=2 tints subtly with the colony's dark chitin UBO
+    cpu.material_ubo.base_color[0][0] = 0.08f;
+    cpu.material_ubo.base_color[0][1] = 0.07f;
+    cpu.material_ubo.base_color[0][2] = 0.06f;
+    cpu.material_ubo.base_color[0][3] = 1.0f;
+    cpu.material_ubo.pbr[0][0] = 0.06f;  // metallic
+    cpu.material_ubo.pbr[0][1] = 0.34f;  // smooth glossy insect shell
+    cpu.material_ubo.pbr[0][2] = 0.0f;   // normalScale
+    cpu.material_ubo.pbr[0][3] = 2.0f;   // matKind = chitin
+
+    auto add_ellipsoid = [&](float cx, float cy, float cz, float rx, float ry, float rz,
+                             uint8_t node_idx, int seg_u, int seg_v) {
+        constexpr float kPi = 3.14159265358979323846f;
+        const uint32_t base = static_cast<uint32_t>(cpu.vertices.size());
+        for (int iv = 0; iv <= seg_v; ++iv) {
+            const float phi = -0.5f * kPi + kPi * (static_cast<float>(iv) / static_cast<float>(seg_v));
+            const float cphi = std::cos(phi);
+            const float sphi = std::sin(phi);
+            for (int iu = 0; iu <= seg_u; ++iu) {
+                const float th = 2.0f * kPi * (static_cast<float>(iu) / static_cast<float>(seg_u));
+                const float cth = std::cos(th);
+                const float sth = std::sin(th);
+                const float nx = cphi * cth / std::max(rx, 1e-4f);
+                const float ny = sphi / std::max(ry, 1e-4f);
+                const float nz = cphi * sth / std::max(rz, 1e-4f);
+                const float nlen = std::sqrt(nx * nx + ny * ny + nz * nz);
+                RigidVertex v{};
+                v.px = cx + rx * cphi * cth;
+                v.py = cy + ry * sphi;
+                v.pz = cz + rz * cphi * sth;
+                v.nx = (nlen > 1e-5f) ? (nx / nlen) : 0.0f;
+                v.ny = (nlen > 1e-5f) ? (ny / nlen) : 1.0f;
+                v.nz = (nlen > 1e-5f) ? (nz / nlen) : 0.0f;
+                v.node_idx = node_idx;
+                v.team_slot = 2u;  // dark chitin tint matching colony color
+                v.mat_idx = 0u;
+                cpu.vertices.push_back(v);
+            }
+        }
+        const uint32_t stride = static_cast<uint32_t>(seg_u + 1);
+        for (int iv = 0; iv < seg_v; ++iv) {
+            for (int iu = 0; iu < seg_u; ++iu) {
+                const uint32_t a = base + static_cast<uint32_t>(iv) * stride + static_cast<uint32_t>(iu);
+                const uint32_t b = a + 1u;
+                const uint32_t c = a + stride;
+                const uint32_t d = c + 1u;
+                cpu.indices.push_back(a); cpu.indices.push_back(c); cpu.indices.push_back(b);
+                cpu.indices.push_back(b); cpu.indices.push_back(c); cpu.indices.push_back(d);
+            }
+        }
+    };
+
+    auto add_strut = [&](float ax, float ay, float az, float bx, float by, float bz,
+                         float rad, uint8_t node_idx) {
+        const float dx = bx - ax, dy = by - ay, dz = bz - az;
+        const float len = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (len < 1e-4f) return;
+        const float fx = dx / len, fy = dy / len, fz = dz / len;
+        // Orthonormal frame around strut axis
+        float ux = (std::fabs(fy) < 0.9f) ? 0.0f : 1.0f;
+        float uy = (std::fabs(fy) < 0.9f) ? 1.0f : 0.0f;
+        float uz = 0.0f;
+        float rx = uy * fz - uz * fy, ry = uz * fx - ux * fz, rz = ux * fy - uy * fx;
+        const float rlen = std::sqrt(rx * rx + ry * ry + rz * rz);
+        rx /= std::max(rlen, 1e-5f); ry /= std::max(rlen, 1e-5f); rz /= std::max(rlen, 1e-5f);
+        ux = fy * rz - fz * ry; uy = fz * rx - fx * rz; uz = fx * ry - fy * rx;
+
+        constexpr int kSides = 4;
+        constexpr float kTwoPi = 6.28318530718f;
+        const uint32_t base = static_cast<uint32_t>(cpu.vertices.size());
+        for (int end = 0; end < 2; ++end) {
+            const float px = (end == 0) ? ax : bx;
+            const float py = (end == 0) ? ay : by;
+            const float pz = (end == 0) ? az : bz;
+            const float r_end = (end == 0) ? rad : (rad * 0.72f);
+            for (int s = 0; s < kSides; ++s) {
+                const float ang = kTwoPi * (static_cast<float>(s) / static_cast<float>(kSides));
+                const float cs = std::cos(ang), sn = std::sin(ang);
+                const float nx = rx * cs + ux * sn;
+                const float ny = ry * cs + uy * sn;
+                const float nz = rz * cs + uz * sn;
+                RigidVertex v{};
+                v.px = px + nx * r_end;
+                v.py = py + ny * r_end;
+                v.pz = pz + nz * r_end;
+                v.nx = nx; v.ny = ny; v.nz = nz;
+                v.node_idx = node_idx;
+                v.team_slot = 2u;
+                v.mat_idx = 0u;
+                cpu.vertices.push_back(v);
+            }
+        }
+        for (int s = 0; s < kSides; ++s) {
+            const uint32_t n = static_cast<uint32_t>((s + 1) % kSides);
+            const uint32_t a0 = base + static_cast<uint32_t>(s);
+            const uint32_t a1 = base + n;
+            const uint32_t b0 = base + static_cast<uint32_t>(kSides) + static_cast<uint32_t>(s);
+            const uint32_t b1 = base + static_cast<uint32_t>(kSides) + n;
+            cpu.indices.push_back(a0); cpu.indices.push_back(b0); cpu.indices.push_back(a1);
+            cpu.indices.push_back(a1); cpu.indices.push_back(b0); cpu.indices.push_back(b1);
+        }
+    };
+
+    // Node 0: Horizontal 3-segment real backyard ant body (facing +Z, flat on all 6 legs)
+    add_ellipsoid(0.0f, 0.115f, -0.34f, 0.145f, 0.105f, 0.225f, 0u, 8, 5);  // Gaster (abdomen)
+    add_ellipsoid(0.0f, 0.095f,  0.00f, 0.088f, 0.072f, 0.145f, 0u, 8, 4);  // Thorax (alitrunk)
+    add_ellipsoid(0.0f, 0.105f,  0.27f, 0.110f, 0.082f, 0.118f, 0u, 8, 4);  // Head
+    // Delicate splayed forward antennae
+    add_strut(-0.045f, 0.125f, 0.34f, -0.155f, 0.140f, 0.52f, 0.018f, 0u);
+    add_strut(+0.045f, 0.125f, 0.34f, +0.155f, 0.140f, 0.52f, 0.018f, 0u);
+
+    // 6 splayed insect legs split into alternating tripod gait nodes:
+    // Node 1 = Tripod A (Front-Left, Mid-Right, Rear-Left)
+    // Node 2 = Tripod B (Front-Right, Mid-Left, Rear-Right)
+    struct LegSpec { float sx; float z0; float kz; float fz; uint8_t node; };
+    static constexpr LegSpec kLegs[6] = {
+        {-1.0f, +0.08f, +0.20f, +0.34f, 1u},  // FL
+        {+1.0f, +0.08f, +0.20f, +0.34f, 2u},  // FR
+        {-1.0f,  0.00f,  0.00f, -0.02f, 2u},  // ML
+        {+1.0f,  0.00f,  0.00f, -0.02f, 1u},  // MR
+        {-1.0f, -0.08f, -0.24f, -0.40f, 1u},  // RL
+        {+1.0f, -0.08f, -0.24f, -0.40f, 2u},  // RR
+    };
+    for (const LegSpec& lg : kLegs) {
+        const float hx = lg.sx * 0.065f, hy = 0.085f, hz = lg.z0;
+        const float kx = lg.sx * 0.215f, ky = 0.125f, kz = lg.kz;
+        const float fx = lg.sx * 0.330f, fy = 0.004f, fz = lg.fz;
+        add_strut(hx, hy, hz, kx, ky, kz, 0.022f, lg.node);
+        add_strut(kx, ky, kz, fx, fy, fz, 0.018f, lg.node);
+    }
+
+    cpu.batches.push_back(BakedBatch{0u, static_cast<uint32_t>(cpu.indices.size()), false, false});
+    cpu.bbox_min = {-0.34f, 0.0f, -0.57f};
+    cpu.bbox_max = {+0.34f, 0.23f, +0.53f};
+    cpu.size = {0.68f, 0.23f, 1.10f};
+
+    // Bake 3 nodes x 9 pose rows (row 0 = rest, rows 1..8 = crisp alternating tripod scurry loop)
+    cpu.node_count = 3u;
+    cpu.pose_rows = 9u;
+    cpu.pose_rgba32f.resize(static_cast<size_t>(cpu.pose_rows) * cpu.node_count * 12u, 0.0f);
+    auto write_node_yaw_y = [&](uint32_t row, uint32_t node, float yaw_rad, float dy, float dz) {
+        const float cs = std::cos(yaw_rad);
+        const float sn = std::sin(yaw_rad);
+        float* p = cpu.pose_rgba32f.data() + (static_cast<size_t>(row) * cpu.node_count + node) * 12u;
+        p[0] = cs;   p[1] = 0.0f; p[2] = sn;   p[3] = 0.0f;
+        p[4] = 0.0f; p[5] = 1.0f; p[6] = 0.0f; p[7] = dy;
+        p[8] = -sn;  p[9] = 0.0f; p[10] = cs;  p[11] = dz;
+    };
+    write_node_yaw_y(0u, 0u, 0.0f, 0.0f, 0.0f);
+    write_node_yaw_y(0u, 1u, 0.0f, 0.0f, 0.0f);
+    write_node_yaw_y(0u, 2u, 0.0f, 0.0f, 0.0f);
+
+    constexpr float kTwoPi = 6.28318530718f;
+    for (uint32_t f = 0u; f < 8u; ++f) {
+        const float ph = kTwoPi * (static_cast<float>(f) / 7.0f);
+        const float s = std::sin(ph);
+        const float c = std::cos(ph);
+        // Subtle scurrying body wiggle + lively alternating tripod leg strides
+        write_node_yaw_y(1u + f, 0u, 0.055f * s, 0.008f * std::fabs(s), 0.0f);
+        write_node_yaw_y(1u + f, 1u, 0.24f * s, std::max(0.0f, c) * 0.024f, 0.045f * s);
+        write_node_yaw_y(1u + f, 2u, -0.24f * s, std::max(0.0f, -c) * 0.024f, -0.045f * s);
+    }
+    cpu.clips.push_back(BakedClip{"Walk", "walk", 1u, 8u, 0.28f, 28.0f});
+    return cpu;
+}
+
 }  // namespace
 
 UnitsRenderer3D::~UnitsRenderer3D() {
@@ -352,6 +524,13 @@ bool UnitsRenderer3D::init(const ModelPack& ants_pack,
             vram_bytes_ += models_[cls][lod].approx_vram_bytes();
         }
     }
+    // Upload lightweight procedural tiny 6-legged crawling insect ant for ambient anthill swarms
+    {
+        const BakedGltfCpu bug_cpu = build_ambient_bug_cpu();
+        if (ambient_bug_model_.upload(bug_cpu, tex_lib, shared_instance_vbo)) {
+            vram_bytes_ += ambient_bug_model_.approx_vram_bytes();
+        }
+    }
     return true;
 }
 
@@ -363,6 +542,8 @@ void UnitsRenderer3D::shutdown() noexcept {
         }
         buckets_[cls].clear();
     }
+    ambient_bug_model_.destroy();
+    ambient_bug_bucket_.clear();
     team_ubo_.destroy();
     flat_instances_.clear();
     draw_groups_.clear();
@@ -395,6 +576,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
     ++collect_epoch_;
     active_lod_ = (zoom >= kLodSwitchZoom) ? 0u : 1u;
     for (auto& b : buckets_) b.clear();
+    ambient_bug_bucket_.clear();
     flat_instances_.clear();
     draw_groups_.clear();
 
@@ -848,17 +1030,15 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         }
     }
 
-    // Ambient tiny background worker ants bustling around each visible anthill mound so every colony
-    // feels alive with a larger underground nest (batched directly into Worker instances: 0 extra draws!).
-    if (!anthills.empty() && models_[0][active_lod_].valid()) {
-        const GlModelAsset& worker_model = models_[0][active_lod_];
-        const BakedClip* walk_clip = worker_model.find_clip("walk");
+    // Ambient tiny realistic 6-legged backyard ant bugs scurrying all over each visible anthill mound
+    // so every nest looks genuinely alive with a bustling colony (1 single instanced draw call total!).
+    if (!anthills.empty() && ambient_bug_model_.valid()) {
+        const BakedClip* walk_clip = ambient_bug_model_.find_clip("walk");
         const float walk_start = walk_clip ? static_cast<float>(walk_clip->start_row) : 0.0f;
         const float walk_span = (walk_clip && walk_clip->frame_count > 1u)
             ? static_cast<float>(walk_clip->frame_count - 1u) : 0.0f;
         const float walk_max = walk_start + walk_span;
-        const float worker_min_y = worker_model.bbox_min()[1];
-        constexpr int kAmbientPerHill = 7;
+        constexpr int kBugsPerHill = 13;
         constexpr float kTwoPi = 6.28318530718f;
 
         for (const AnthillSurface& hill : anthills) {
@@ -866,23 +1046,24 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 hill.origin_z < min_tz - kCullMargin || hill.origin_z > max_tz + kCullMargin) {
                 continue;
             }
-            // Deterministic per-hill ambient worker trails crawling across slopes & ducking in/out of crater
-            for (int ai = 0; ai < kAmbientPerHill; ++ai) {
-                const uint32_t h = static_cast<uint32_t>(hill.team_id) * 97u + static_cast<uint32_t>(ai) * 31u + 13u;
+            for (int bi = 0; bi < kBugsPerHill; ++bi) {
+                const uint32_t h = static_cast<uint32_t>(hill.team_id) * 131u + static_cast<uint32_t>(bi) * 37u + 17u;
                 const float phase0 = static_cast<float>((h * 2654435761u) & 0xFFFFu) / 65536.0f;
-                const float period = 7.5f + static_cast<float>(ai % 4) * 2.1f + static_cast<float>(hill.team_id) * 0.45f;
-                const float dir_sgn = ((ai & 1) == 0) ? 1.0f : -1.0f;
-                const float base_ang = (static_cast<float>(ai) / static_cast<float>(kAmbientPerHill)) * kTwoPi +
-                                       static_cast<float>(hill.team_id) * 0.73f;
-                const float max_r = (0.21f + 0.095f * static_cast<float>((ai * 3) % 4) / 3.0f) * kHillScale;
+                const float phase1 = static_cast<float>(((h + 19u) * 2246822519u) & 0xFFFFu) / 65536.0f;
+                const float period = 6.2f + static_cast<float>(bi % 5) * 1.65f + phase1 * 1.2f;
+                const float dir_sgn = ((bi & 1) == 0) ? 1.0f : -1.0f;
+                const float base_ang = (static_cast<float>(bi) / static_cast<float>(kBugsPerHill)) * kTwoPi +
+                                       static_cast<float>(hill.team_id) * 0.91f;
+                const float max_r = (0.22f + 0.175f * phase1) * kHillScale;
 
                 auto eval_pos = [&](float t_eval, float& out_x, float& out_z, float& out_r) noexcept {
                     const float cyc = std::fmod(std::max(0.0f, t_eval / period + phase0), 1.0f);
-                    // Smooth out-and-back excursion: emerge from crater (r~0.04) -> forage along mound -> dive back in
+                    // Organic foraging trail: emerge from dark crater -> roam across dirt mound -> scurry back in
                     const float trip = 0.5f - 0.5f * std::cos(cyc * kTwoPi);
-                    const float r = lerpf(0.045f * kHillScale, max_r, std::pow(trip, 0.78f));
-                    const float sweep = base_ang + dir_sgn * (0.95f * cyc * kTwoPi * 0.36f +
-                                        0.38f * std::sin(cyc * kTwoPi * 2.0f + phase0 * kTwoPi));
+                    const float r = lerpf(0.042f * kHillScale, max_r, std::pow(trip, 0.72f));
+                    const float wander = 0.42f * std::sin(cyc * kTwoPi * 2.0f + phase1 * kTwoPi) +
+                                         0.18f * std::cos(cyc * kTwoPi * 3.0f + phase0 * kTwoPi);
+                    const float sweep = base_ang + dir_sgn * (0.85f * cyc * kTwoPi * 0.34f) + wander;
                     out_x = hill.crater_wx + std::cos(sweep) * r;
                     out_z = hill.crater_wz + std::sin(sweep) * r;
                     out_r = r;
@@ -891,39 +1072,38 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 float ax = 0.0f, az = 0.0f, ar = 0.0f;
                 float nx = 0.0f, nz = 0.0f, nr = 0.0f;
                 eval_pos(time_sec, ax, az, ar);
-                eval_pos(time_sec + 0.05f, nx, nz, nr);
+                eval_pos(time_sec + 0.04f, nx, nz, nr);
 
-                // Smoothly vanish once deep inside the dark crater mouth
-                const float crater_r = 0.118f * kHillScale;
-                const float hole_t = 1.0f - smooth01((ar - 0.055f * kHillScale) / (crater_r - 0.055f * kHillScale));
+                // Smoothly slip into and out of the dark crater opening
+                const float crater_r = 0.115f * kHillScale;
+                const float hole_t = 1.0f - smooth01((ar - 0.052f * kHillScale) / (crater_r - 0.052f * kHillScale));
                 if (hole_t > 0.94f) continue;
 
                 const float dx = nx - ax;
                 const float dz = nz - az;
-                const float seg_spd = std::hypot(dx, dz) / 0.05f;
-                const float yaw_amb = (seg_spd > 1e-4f) ? std::atan2(dx, dz) : base_ang;
+                const float seg_spd = std::hypot(dx, dz) / 0.04f;
+                const float yaw_bug = (seg_spd > 1e-4f) ? std::atan2(dx, dz) : base_ang;
 
-                // Keep ambient colony workers unmistakably tiny (~34% of hero ant scale) so players never
-                // confuse them with controllable units, and hug the sculpted anthill mound heightfield.
-                const float tiny_scale = kAntScale * (0.33f + 0.04f * static_cast<float>(ai % 3)) *
-                                         lerpf(1.0f, 0.58f, hole_t * hole_t);
-                const float surf_y = anthill_surface_y(hill, ax, az) - 0.24f * hole_t * hole_t;
-                const float stride_phase = std::fmod(std::max(0.0f, time_sec * (2.6f + seg_spd * 1.4f) + phase0), 1.0f);
+                // Small, natural backyard ant-bug size (~0.24..0.30 tiles long, crisp flat crawling silhouette)
+                const float bug_scale = (0.255f + 0.055f * static_cast<float>(bi % 3) * 0.5f) *
+                                        lerpf(1.0f, 0.65f, hole_t * hole_t);
+                const float surf_y = anthill_surface_y(hill, ax, az) + 0.012f - 0.22f * hole_t * hole_t;
+                const float stride_phase = std::fmod(std::max(0.0f, time_sec * (3.4f + seg_spd * 2.2f) + phase0), 1.0f);
 
                 InstanceData3D inst{};
                 inst.x = ax;
-                inst.y = -worker_min_y * tiny_scale + surf_y;
+                inst.y = surf_y;
                 inst.z = az;
-                inst.yaw = yaw_amb;
+                inst.yaw = yaw_bug;
                 inst.pose_row = walk_start + stride_phase * walk_span;
                 inst.clip_max_row = walk_max;
-                inst.scale = tiny_scale;
+                inst.scale = bug_scale;
                 inst.extra = 0.0f;
                 inst.team_id = static_cast<float>(hill.team_id & 3u);
                 inst.allow_underwater = 0.0f;
-                inst.flags = 0.0f;  // respect fog of war on enemy anthills
+                inst.flags = 0.0f;  // strictly respects fog of war on enemy anthills
                 inst.phase = phase0;
-                buckets_[0].push_back(inst);
+                ambient_bug_bucket_.push_back(inst);
             }
         }
     }
@@ -958,6 +1138,12 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             flat_instances_.insert(flat_instances_.end(), buckets_[cls].begin(), buckets_[cls].end());
             draw_groups_.push_back(DrawGroup{&models_[cls][active_lod_], base, count});
         }
+    }
+    if (!ambient_bug_bucket_.empty() && ambient_bug_model_.valid()) {
+        const uint32_t base = static_cast<uint32_t>(flat_instances_.size());
+        const uint32_t count = static_cast<uint32_t>(ambient_bug_bucket_.size());
+        flat_instances_.insert(flat_instances_.end(), ambient_bug_bucket_.begin(), ambient_bug_bucket_.end());
+        draw_groups_.push_back(DrawGroup{&ambient_bug_model_, base, count});
     }
 }
 

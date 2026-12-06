@@ -103,6 +103,24 @@ void quat_slerp(const float a[4], const float b[4], float u, float out[4]) noexc
 
 uint8_t extract_team_slot(const cgltf_data* data, const cgltf_material* mat, bool is_anthill) {
     if (mat == nullptr) return 0u;
+    if (mat->name != nullptr) {
+        const std::string_view n(mat->name);
+        if (n == "chitin_team") return 1u;
+        if (n == "chitin_dark") return 2u;
+        // Anthill-only custom colony recoloring slots (checked BEFORE extras.team_slot == 0,
+        // and active in shader ONLY when seat has a custom color override):
+        //   slot 3 = vivid waving colony banner flag, cap & primary team accents
+        //   slot 4 = earthen mound clay harmonized subtly toward the custom colony color
+        if (is_anthill) {
+            if (starts_with(n, "item_flag_") || n == "item_bottle_teal" ||
+                n == "item_sword_blue" || n == "item_plastic_blue" || n == "item_rubber_blue") {
+                return 3u;
+            }
+            if (n == "item_soil_mound" || n == "item_soil_pink" || n == "item_soil_grey") {
+                return 4u;
+            }
+        }
+    }
     if (mat->extras.data != nullptr) {
         const std::string_view ex(mat->extras.data);
         const size_t kpos = ex.find("\"team_slot\"");
@@ -131,23 +149,6 @@ uint8_t extract_team_slot(const cgltf_data* data, const cgltf_material* mat, boo
                         return static_cast<uint8_t>(ex[p] - '0');
                     }
                 }
-            }
-        }
-    }
-    if (mat->name != nullptr) {
-        const std::string_view n(mat->name);
-        if (n == "chitin_team") return 1u;
-        if (n == "chitin_dark") return 2u;
-        // Anthill-only custom colony recoloring slots (active only when seat has a custom color override):
-        //   slot 3 = vivid waving colony banner flag & primary team accents
-        //   slot 4 = earthen mound clay harmonized subtly toward the custom colony color
-        if (is_anthill) {
-            if (starts_with(n, "item_flag_") || n == "item_sword_blue" ||
-                n == "item_plastic_blue" || n == "item_rubber_blue") {
-                return 3u;
-            }
-            if (n == "item_soil_mound" || n == "item_soil_pink" || n == "item_soil_grey") {
-                return 4u;
             }
         }
     }
