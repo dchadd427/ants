@@ -114,14 +114,35 @@ bool Application::init(const ApplicationConfig& config) {
         return false;
     }
 
-    // 2. Load Master Asset Archive (ants.chd)
-    if (!assets_.load_from_file(config_.chd_path)) {
-        std::cerr << "[Application] Failed to load CHD archive: " << config_.chd_path << std::endl;
-        return false;
+    // 2. Load Asset Metadata / Archive:
+    //    3D mode is 100% decoupled from Original-Ants/ants.chd and loads only pixel-free animation/bounds
+    //    metadata from assets/metadata/anim_meta.bin. Classic 2D (--view 2d) loads the full CHD archive.
+    {
+        const bool prefer_meta = (config_.view_mode == ApplicationConfig::ViewMode::View3D);
+        bool loaded = false;
+        if (prefer_meta && std::filesystem::is_regular_file(config_.anim_meta_path)) {
+            loaded = assets_.load_metadata_file(config_.anim_meta_path);
+        }
+        if (!loaded) {
+            loaded = assets_.load_from_file(config_.chd_path);
+        }
+        if (!loaded && !prefer_meta && std::filesystem::is_regular_file(config_.anim_meta_path)) {
+            loaded = assets_.load_metadata_file(config_.anim_meta_path);
+        }
+        if (!loaded) {
+            std::cerr << "[Application] Failed to load asset metadata (" << config_.anim_meta_path
+                      << ") or archive (" << config_.chd_path << ")" << std::endl;
+            return false;
+        }
     }
 
-    // 3. Load Map Level: initialize the map list and map fetcher BEFORE prepare_replay() and --map loading so
-    //    community maps in map_cache_dir / Community-Maps / remote map server resolve seamlessly on every launch path.
+    // 3. Load Map Level: prefer standalone assets/maps, falling back to Original-Ants/Maps if needed.
+    if (!std::filesystem::is_directory(config_.maps_dir)) {
+        const std::string fallback_maps = config_.data_root + "Original-Ants/Maps";
+        if (std::filesystem::is_directory(fallback_maps)) {
+            config_.maps_dir = fallback_maps;
+        }
+    }
     map_select_.init(config_.maps_dir);
     map_select_3d_.init(config_.maps_dir, config_.data_root);
     start_menu_3d_.set_data_root(config_.data_root);

@@ -41,13 +41,12 @@ FROM ant-models-env AS ant-models
 
 WORKDIR /src
 
-# Only the inputs the 3D builders read: the original sprite archive/maps, community demo maps, public catalog/sprites (never docs/), atlas/art helpers, and 3D model/viewer sources.
-COPY Original-Ants/ants.chd /src/Original-Ants/ants.chd
-COPY Original-Ants/Maps/ /src/Original-Ants/Maps/
-COPY Community-Maps/*.lvl /src/Community-Maps/
-COPY asset_catalog/ /src/asset_catalog/
-COPY tools/front_page_art/artlib.py /src/tools/front_page_art/artlib.py
-COPY tools/map_atlas.py /src/tools/map_atlas.py
+# Only 100% standalone 3D inputs: pixel-free anim_meta.bin, procedural 3D PBR atlas/ground masks, official & community .LVL layouts, and 3D model/preview builders (ZERO Original-Ants/ants.chd or asset_catalog/).
+COPY assets/metadata/ /src/assets/metadata/
+COPY assets/ui_3d/mapmaker_atlas_3d/ /src/assets/ui_3d/mapmaker_atlas_3d/
+COPY assets/maps/ /src/assets/maps/
+COPY Community-Maps/*.lvl Community-Maps/*.LVL /src/Community-Maps/
+COPY tools/export_anim_meta.py tools/library_guard.py tools/render_map_preview_3d.py /src/tools/
 COPY tools/ant_models/ /src/tools/ant_models/
 RUN mkdir -p test_3d/models/items test_3d/models/demo && \
     python3 -m tools.ant_models.build_all --out test_3d/models --quiet && \
@@ -58,14 +57,12 @@ RUN mkdir -p test_3d/models/items test_3d/models/demo && \
     python3 -c 'import gzip, pathlib; [p.with_name(p.name+".gz").write_bytes(gzip.compress(p.read_bytes(), compresslevel=6, mtime=0)) for p in sorted(pathlib.Path("test_3d/models").rglob("*")) if p.is_file() and p.suffix in (".glb", ".json")]' && \
     test -s test_3d/compare.html && test -s test_3d/viewer.html && test -s test_3d/items.html && \
     test -s test_3d/demo.html && \
-    test -s test_3d/models/manifest.json && test -s test_3d/models/orig_sprites.json && \
+    test -s test_3d/models/manifest.json && \
     test -s test_3d/models/items/manifest.json && test -s test_3d/models/items/orig_items.json && \
     test -s test_3d/models/demo/maps.json && test -s test_3d/models/demo/ground.png && test -s test_3d/models/demo/ground_masks.png && \
     test -s test_3d/models/ants_3d_models.zip && test -s test_3d/models/ants_units_3d.zip && test -s test_3d/models/ants_items_3d.zip && \
     for c in worker combat thief bomber swimmer fire; do \
-        test -s "test_3d/models/${c}.glb" && test -s "test_3d/models/${c}.glb.gz" && \
-        test -s "test_3d/models/orig_sprites_extra_${c}.json" && \
-        test -s "test_3d/models/orig_sprites_extra_${c}.json.gz" || exit 1; \
+        test -s "test_3d/models/${c}.glb" && test -s "test_3d/models/${c}.glb.gz" || exit 1; \
     done
 
 # Build deterministic ANTS3DPK v1 game packs for the WebAssembly index.data bundle (kept outside assets/ so tools/web_without_docker.py's shared /src survives builder's stub cleanup, and stripped of *.gz since builder gzips index.data as a whole).
@@ -75,12 +72,17 @@ RUN python3 -m tools.ant_models.build_game_pack --out models_3d_pack --quiet && 
         test -s "models_3d_pack/${f}" || exit 1; \
     done
 
+# Render 100% original 3D community & official map previews (WebP + PNG) from .LVL layouts using our procedural 3D map atlas (ZERO legacy 2D previews).
+RUN python3 tools/render_map_preview_3d.py --batch-dir Community-Maps --batch-out community_previews_3d --size 300 --formats webp,png --atlas-dir assets/ui_3d/mapmaker_atlas_3d && \
+    python3 tools/render_map_preview_3d.py --batch-dir assets/maps --batch-out community_previews_3d --size 300 --formats webp,png --atlas-dir assets/ui_3d/mapmaker_atlas_3d && \
+    [ "$(find community_previews_3d -name '*.webp' | wc -l)" -ge 500 ]
+
 # =============================================================================
 # Stage 3: Build WebAssembly Target via Emscripten SDK
 # =============================================================================
 # The layers of this stage are ordered by how often their input changes, so that a release that changes no C++ does not compile the game again:
 #   1. the build files and the sources: the compile reads nothing else (CMakeLists.txt, cmake/, include/, src/, third_party/cgltf/; the web build has no mbedtls, sqlite or tools/ in it);
-#   2. the file VERSION, web/shell.html, Original-Ants/, assets/hud_art/, assets/ui_3d/, and assets/models_3d/ (from ant-models): only the link reads them (the page's template and the data package). They are stubs in layer 1, which compiles and links with them, and the
+#   2. the file VERSION, web/shell.html, assets/maps/, assets/audio/, assets/fonts/, assets/metadata/, assets/ui_3d/, and assets/models_3d/ (from ant-models): only the link reads them (the page's template and the data package). They are stubs in layer 1, which compiles and links with them, and the
 #      real ones replace them here: the version is a constant in a header that CMake generates from VERSION, so the few files that include it (the four files src/ants_app/application*.cpp, and the generated build id file) are compiled again,
 #      then the game is linked again (the map core is not: nothing of it reads these);
 #   3. everything else (the pages, the stamps, the changelog), below.
@@ -98,11 +100,14 @@ COPY third_party/cgltf/ ./third_party/cgltf/
 
 # The stubs of what only the link reads (CMake checks the format of VERSION, and the stub is a number that no release has, so that the guard below can tell it from the real one; emcc wants {{{ SCRIPT }}} in the template)
 RUN echo 999.999.999 > VERSION && \
-    mkdir -p web Original-Ants assets/hud_art assets/ui_3d assets/models_3d && \
+    mkdir -p web assets/maps assets/audio assets/fonts assets/metadata assets/ui_3d/cursors assets/models_3d && \
     echo '{{{ SCRIPT }}}' > web/shell.html && \
-    echo stub > Original-Ants/stub.txt && \
-    echo stub > assets/hud_art/stub.txt && \
-    echo stub > assets/ui_3d/stub.txt && \
+    echo stub > assets/maps/stub.txt && \
+    echo stub > assets/audio/stub.txt && \
+    echo stub > assets/fonts/stub.txt && \
+    echo stub > assets/metadata/anim_meta.bin && \
+    echo stub > assets/ui_3d/cursors/stub.txt && \
+    for f in ants_logo.png app_icon_3d.png btn_icons.png btn_primary_idle.png btn_primary_hover.png btn_secondary_idle.png btn_secondary_hover.png btn_rejoin_idle.png; do echo stub > "assets/ui_3d/${f}"; done && \
     for f in manifest_3d.json textures_3d.pack ants_3d.pack items_3d.pack terrain_3d.pack; do echo stub > "assets/models_3d/${f}"; done
 
 # Configure and compile using default Makefiles
@@ -117,11 +122,13 @@ RUN --mount=type=cache,target=/root/.ccache,id=ants-ccache-web \
 # The real version, template of the game page and data package: the link's outputs are removed so that CMake links again (it does not know that these are inputs of the link). The checks after the link look at
 # the product and not only at the header: the program holds the real version text and not the stub's, the data package is the real one (about 55 MB; the stub's is a few bytes) and the page is the real template (it still has the placeholders
 # that the stamps below fill in).
-RUN rm -rf VERSION web Original-Ants assets
+RUN rm -rf VERSION web assets
 COPY VERSION ./VERSION
 COPY web/shell.html ./web/shell.html
-COPY Original-Ants/ ./Original-Ants/
-COPY assets/hud_art/ ./assets/hud_art/
+COPY assets/maps/ ./assets/maps/
+COPY assets/audio/ ./assets/audio/
+COPY assets/fonts/ ./assets/fonts/
+COPY assets/metadata/ ./assets/metadata/
 COPY assets/ui_3d/ ./assets/ui_3d/
 COPY --from=ant-models /src/models_3d_pack/ ./assets/models_3d/
 RUN --mount=type=cache,target=/root/.ccache,id=ants-ccache-web \
@@ -220,7 +227,7 @@ RUN cd /src/changelog && \
     python3 changelog_to_html.py CHANGELOG.md changelog.html --version "${GAME_VERSION}" --build-id "${BUILD_ID}" --build-date "${BUILD_DATE}" --whats-new whats_new.json && \
     test -s changelog.html && test -s whats_new.json
 
-# The pages of the map library (docs/MAP_PAGES.md): one page for each map at /map/NAME and the index at /map-library, made by tools/map_pages.py (Python standard library only) from the six maps of /src/Original-Ants/Maps (the folder that the link above packed) and the players' maps of
+# The pages of the map library (docs/MAP_PAGES.md): one page for each map at /map/NAME and the index at /map-library, made by tools/map_pages.py (Python standard library only) from the six maps of /src/assets/maps (the folder that the link above packed) and the players' maps of
 # Community-Maps (read only; the pictures are the ones the runner stage below copies), from the template web/map_pages/page.html, with the same stamps as the other pages (the files of the layers above) and the site's address (web/SITE_ORIGIN, which
 # the tool checks). It also writes the other names of the maps that were shared under several (nginx/moved.map: a 301 each) and the addresses for the sitemap (addresses.txt, read by the layer after this one). After the compile layers, so that it
 # does not rebuild the game. The build stops if the tool fails, a page is missing or a slot of the template is left.
@@ -242,13 +249,6 @@ RUN ORIGIN="$(head -n 1 /src/web/SITE_ORIGIN | tr -d '[:space:]')" && \
     done && \
     test -s /src/robots.txt && test -s /src/sitemap.xml && test -s /src/sitemap-library.xml
 
-# The map maker's sprite atlas (docs/MAP_EDITOR.md, "Sprites"): the game's pictures of the ground and of the objects that the editor offers, in two small sheets and an index, made by tools/map_atlas.py (Python
-# standard library only) from the public decoded sprites and the animation table that the sprite viewer's data holds (asset_catalog/catalog_data.js); the repository keeps no generated picture. After the
-# compile layers, so that it does not rebuild the game.
-COPY asset_catalog/sprites/ /src/asset_catalog/sprites/
-COPY asset_catalog/catalog_data.js /src/asset_catalog/catalog_data.js
-COPY tools/map_atlas.py /src/tools/map_atlas.py
-RUN python3 tools/map_atlas.py mapmaker_atlas && test -s mapmaker_atlas/atlas.json && test -s mapmaker_atlas/ground.png && test -s mapmaker_atlas/objects.png
 
 # The skills that teach a person's own AI to make maps (docs/MAP_AI.md, "The skills"): the committed folders of ai_skills/ packed by tools/make_ai_skills.py --build (Python standard library only; it reads nothing but
 # ai_skills/, the tests hold the numbers inside the skills to their sources) into one zip for each skill, all.zip, the folders and index.json, served at /ai/skills/. After the compile layers, so that it does not rebuild the game.
@@ -298,13 +298,11 @@ COPY --from=builder /src/map_site/html/ /usr/share/nginx/html/
 COPY --from=builder /src/map_site/nginx/ /etc/nginx/ants-map-pages/
 COPY web/map_pages.css web/map_library.js web/map_plays.js /usr/share/nginx/html/
 
-# The players' maps for the browser (docs/SERVER.md "The list of maps"): the preview pictures (534 small WebP files) and the .lvl files themselves, served by docker/nginx.conf at /maps/previews/ and /maps/files/ from
-# a folder outside the web root, so that only those two locations can reach them. The six originals' pictures are the front page's own (web/front/): no second copy.
-# The six original maps (Original-Ants/Maps, read only) go into the same files folder, so that the Map Maker's "Start from a game map" can fetch them at /maps/files/ like any other map (the game server
-# serves only the players' maps that the maintainer approved, and the page's data package is the game's own). A test keeps their names apart from the players' (tests/scripts/test_nginx_original_maps.py).
-COPY Community-Maps/previews/ /srv/community-maps/previews/
+# The players' maps for the browser (docs/SERVER.md "The list of maps"): 100% original 3D preview pictures (generated in ant-models stage) and the .lvl files themselves, served by docker/nginx.conf at /maps/previews/, /maps/previews_3d/, and /maps/files/ from
+# a folder outside the web root, so that only those locations can reach them. The six originals' 3D previews are in web/front/ (and also present in /srv/community-maps/previews/ for /maps/previews_3d/).
+COPY --from=ant-models /src/community_previews_3d/ /srv/community-maps/previews/
 COPY Community-Maps/*.lvl Community-Maps/*.LVL /srv/community-maps/files/
-COPY Original-Ants/Maps/*.LVL /srv/community-maps/files/
+COPY assets/maps/*.LVL /srv/community-maps/files/
 
 # The match history and the replays (docs/private/REPLAYS_SERVER.md "The match pages", "Watching a replay"): the list of every match (matches.html) and one match (match.html), linked from
 # the header of the front page and the footers (with the site label, the version and the build put in), their stylesheet (matches.css), the stats sections of the match page (match_stats.js and match_stats.css), the map of deaths (death_map.js and death_map.css, also on the game page in replay mode), the activity curve of the game page's timeline (replay_activity.js and replay_activity.css), the play counter of the game page's replay mode (replay_plays.js, fetched by it for a kept recording only), the plays and hearts of the two pages (replay_likes.js) and the helpers
@@ -380,8 +378,6 @@ COPY web/home/ /usr/share/nginx/html/home/
 # The map maker (docs/MAP_EDITOR.md): web/mapmaker.html as the builder stage stamped it (build id, site label), with its scripts and style in web/front/ (copied above) and the map core's module (lvl_core.js, lvl_core.wasm and lvl_core_api.js, copied above)
 COPY --from=builder /src/mapmaker.html /usr/share/nginx/html/mapmaker.html
 
-# The map maker's sprite atlas (made in the builder stage; the page fetches it when the editor opens, and a few big toys one by one from /asset_catalog/sprites/, copied below): served at /mapmaker_atlas/
-COPY --from=builder /src/mapmaker_atlas/ /usr/share/nginx/html/mapmaker_atlas/
 # The map maker's 100% original 3D graphics atlas (made by tools/map_atlas_3d.py from procedural 3D models & PBR terrain): served at /mapmaker_atlas_3d/
 COPY assets/ui_3d/mapmaker_atlas_3d/ /usr/share/nginx/html/mapmaker_atlas_3d/
 
@@ -399,9 +395,6 @@ COPY --from=builder /src/changelog/changelog.html /src/changelog/whats_new.json 
 COPY --from=builder /src/robots.txt /src/sitemap.xml /usr/share/nginx/html/
 # The map pages have a sitemap of their own (robots.txt names it beside sitemap.xml: tools/seo_files.py), so that the two files above are what they were
 COPY --from=builder /src/sitemap-library.xml /usr/share/nginx/html/
-
-# Copy Asset Catalog & Viewer for reference on beta site
-COPY asset_catalog/ /usr/share/nginx/html/asset_catalog/
 
 # 3D Ant Models, Map Items & PBR Map Demo (/test_3d/)
 COPY --from=ant-models /src/test_3d/ /usr/share/nginx/html/test_3d/

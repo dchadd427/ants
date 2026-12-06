@@ -68,9 +68,9 @@ def quote(name):
 class TheLocations(unittest.TestCase):
     def test_the_four_locations_of_the_name_are_the_only_ones_and_no_pattern_location_could_catch_them(self):
         locations = re.findall(r"^\s*location\s+(.*?)\s*\{", CONF, re.M)
-        self.assertEqual([l for l in locations if "maps" in l], ["= /maps", "^~ /maps/previews/", "^~ /maps/files/", "^~ /maps/", "@maps_off", "= /maps/all", "= /test-maps", "@test_maps_off", "^~ /test-maps/"])       # (/maps/all: the newest version's list, docs/MAP_SUBMISSIONS.md; the three last are the test-map door's and its plain 404, tests/scripts/test_nginx_test_maps.py)
-        # (a regular-expression location would win over a prefix one only without ^~; the three prefix locations all have it, and an extension rule such as the one of images cannot answer first)
-        for header in ("location ^~ /maps/previews/ {", "location ^~ /maps/files/ {", "location ^~ /maps/ {"):
+        self.assertEqual([l for l in locations if "maps" in l], ["= /maps", "^~ /maps/previews_3d/", "^~ /maps/previews/", "^~ /maps/files/", "^~ /maps/", "@maps_off", "= /maps/all", "= /test-maps", "@test_maps_off", "^~ /test-maps/"])       # (/maps/previews_3d/ + /maps/previews/ both serve 3D previews; /maps/all: newest list)
+        # (a regular-expression location would win over a prefix one only without ^~; the prefix locations all have it, and an extension rule such as the one of images cannot answer first)
+        for header in ("location ^~ /maps/previews_3d/ {", "location ^~ /maps/previews/ {", "location ^~ /maps/files/ {", "location ^~ /maps/ {"):
             self.assertEqual(CONF.count(header), 1)
 
     def test_the_list_is_the_history_blocks_twin_but_for_its_own_checks_allowance_cache_and_fallback(self):
@@ -179,7 +179,7 @@ class TheLocations(unittest.TestCase):
 class TheBuildPutsThePicturesAndTheMapsWhereNginxLooks(unittest.TestCase):
     def test_the_web_image_copies_the_previews_and_the_level_files_outside_the_web_root(self):
         text = read("Dockerfile")
-        self.assertIn("COPY Community-Maps/previews/ /srv/community-maps/previews/", text)
+        self.assertIn("COPY --from=ant-models /src/community_previews_3d/ /srv/community-maps/previews/", text)
         self.assertRegex(text, r"COPY Community-Maps/\*\.lvl Community-Maps/\*\.LVL /srv/community-maps/files/")
         self.assertNotIn("/usr/share/nginx/html/maps", text)                                 # (no copy under the web root: only the two locations reach them)
         self.assertNotIn("COPY Community-Maps/ ", text)                                       # (the lists and the README are not served)

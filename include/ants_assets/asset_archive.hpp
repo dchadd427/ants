@@ -30,9 +30,13 @@ public:
     bool load_from_file(const std::string& chd_path);
     bool load_from_memory(const uint8_t* data, size_t size);
     bool load_chd(const std::string& path) { return load_from_file(path); }
+    /// Load pixel-free standalone animation/sprite-bounds metadata (`ANTSMETA` v1, e.g. `assets/metadata/anim_meta.bin`).
+    bool load_metadata_file(const std::string& meta_path);
+    bool load_metadata_memory(const uint8_t* data, size_t size);
 
     // State Query
     bool is_loaded() const noexcept { return loaded_; }
+    bool is_metadata_only() const noexcept { return metadata_only_; }
 
     // Master Palette (256 Colors)
     const std::array<ColorRGBA, 256>& get_palette() const noexcept { return palette_; }
@@ -91,6 +95,7 @@ private:
     void precompute_directional_animations();
 
     bool loaded_{false};
+    bool metadata_only_{false};
     CHDHeader header_{};
     std::array<ColorRGBA, 256> palette_{};
     std::vector<Sprite> sprites_;                   // 2,794 original sprites

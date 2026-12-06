@@ -32,7 +32,8 @@ import library_guard  # noqa: E402  (the owner's rule: nothing is written into t
 import seo_files  # noqa: E402  (the one check of the site's address)
 
 REPO = os.path.abspath(os.path.join(HERE, os.pardir))
-ORIGINALS_DIR = os.path.join(REPO, "Original-Ants", "Maps")
+_STANDALONE_MAPS_DIR = os.path.join(REPO, "assets", "maps")
+ORIGINALS_DIR = _STANDALONE_MAPS_DIR if os.path.isdir(_STANDALONE_MAPS_DIR) else os.path.join(REPO, "Original-Ants", "Maps")
 LIBRARY_DIR = os.path.join(REPO, "Community-Maps")
 TEMPLATE = os.path.join(REPO, "web", "map_pages", "page.html")
 LEDGER = os.path.join(HERE, "map_page_slugs.json")

@@ -663,25 +663,104 @@ def run_worker(atlas_dir: Path, default_size: int = 320) -> int:
     return 0
 
 
+def run_batch(
+    maps_dir: Path,
+    out_dir: Path,
+    atlas_dir: Path,
+    *,
+    size: int = 300,
+    formats: Tuple[str, ...] = ("webp",),
+    optimize: bool = False,
+) -> int:
+    """Batch-render all .lvl/.LVL files in `maps_dir` into `out_dir` using one loaded 3D atlas."""
+    library_guard.require_writable(str(out_dir / "probe.webp"))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    lvl_files = sorted(
+        p for p in Path(maps_dir).iterdir() if p.is_file() and p.suffix.lower() == ".lvl"
+    )
+    renderer = Atlas3DPreviewRenderer(atlas_dir)
+    t0 = time.perf_counter()
+    ok_count = 0
+    for lvl_p in lvl_files:
+        img, _meta = renderer.render_image(lvl_p, size=size)
+        stem = lvl_p.stem
+        for fmt in formats:
+            out_p = out_dir / f"{stem}.{fmt}"
+            if fmt == "webp":
+                img.save(out_p, format="WEBP", quality=86, method=4 if not optimize else 6)
+            else:
+                img.save(out_p, format="PNG", optimize=optimize, compress_level=6 if optimize else 3)
+        ok_count += 1
+    elapsed = time.perf_counter() - t0
+    sys.stdout.write(
+        json.dumps(
+            {
+                "ok": True,
+                "count": ok_count,
+                "formats": list(formats),
+                "out_dir": str(out_dir),
+                "seconds": round(elapsed, 2),
+            }
+        )
+        + "\n"
+    )
+    return 0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("positional_map", nargs="?", help="Optional positional .LVL map path (ants_thumb CLI compat)")
     parser.add_argument("--map", help="Path to a .LVL map file (single-map CLI mode)")
     parser.add_argument("--out", help="Output PNG/WebP file path (single-map CLI mode)")
     parser.add_argument("--size", type=int, default=320, help="Square preview output size in px (default: 320)")
     parser.add_argument("--atlas-dir", default=str(DEFAULT_ATLAS_DIR), help="Path to mapmaker_atlas_3d directory")
     parser.add_argument("--optimize", action="store_true", help="Use max PNG/WebP compression (for static repo assets)")
     parser.add_argument("--worker", action="store_true", help="Run persistent stdin/stdout JSON-line worker")
+    parser.add_argument("--batch-dir", help="Batch-render all .lvl files in this directory")
+    parser.add_argument("--batch-out", help="Output directory for --batch-dir")
+    parser.add_argument("--formats", default="webp", help="Comma-separated output formats for --batch-dir (webp,png)")
+    # Drop-in CLI compatibility with ants_server's --map-picture-program invocation
+    parser.add_argument("--chd", help="Ignored (or atlas.json/atlas-dir path) for ants_server compatibility")
+    parser.add_argument("--memory-mb", type=int, default=0, help="Ignored for ants_server compatibility")
+    parser.add_argument("--seconds", type=int, default=0, help="Ignored for ants_server compatibility")
+    parser.add_argument("--version", action="store_true", help="Print 3D previewer version and exit")
     args = parser.parse_args(argv)
 
-    if args.worker:
-        return run_worker(Path(args.atlas_dir), default_size=args.size)
+    if args.version:
+        sys.stdout.write("ants_thumb_3d 1\n")
+        return 0
 
-    if not args.map or not args.out:
-        parser.error("Either --worker or both --map and --out are required")
+    atlas_dir = Path(args.atlas_dir)
+    if args.chd:
+        chd_p = Path(args.chd)
+        if chd_p.is_dir() and (chd_p / "atlas.json").is_file():
+            atlas_dir = chd_p
+        elif chd_p.is_file() and chd_p.name == "atlas.json":
+            atlas_dir = chd_p.parent
+
+    if args.worker:
+        return run_worker(atlas_dir, default_size=args.size)
+
+    if args.batch_dir:
+        if not args.batch_out:
+            parser.error("--batch-dir requires --batch-out")
+        fmts = tuple(f.strip().lower() for f in args.formats.split(",") if f.strip()) or ("webp",)
+        return run_batch(
+            Path(args.batch_dir),
+            Path(args.batch_out),
+            atlas_dir,
+            size=args.size,
+            formats=fmts,
+            optimize=args.optimize,
+        )
+
+    map_path = args.map or args.positional_map
+    if not map_path or not args.out:
+        parser.error("Either --worker, --batch-dir, or both --map (or positional map) and --out are required")
 
     try:
-        renderer = Atlas3DPreviewRenderer(Path(args.atlas_dir))
-        res = renderer.render_to_file(Path(args.map), Path(args.out), size=args.size, optimize=args.optimize)
+        renderer = Atlas3DPreviewRenderer(atlas_dir)
+        res = renderer.render_to_file(Path(map_path), Path(args.out), size=args.size, optimize=args.optimize)
     except library_guard.LibraryRefused as err:
         sys.stderr.write(f"render_map_preview_3d: {err}\n")
         return 2

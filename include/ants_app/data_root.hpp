@@ -9,7 +9,8 @@
 
 namespace ants::app {
 
-/// The file whose presence makes a folder the data folder of the game.
+/// The files whose presence makes a folder the data folder of the game (3D standalone metadata or legacy archive).
+inline constexpr const char* kDataMarker3D = "assets/metadata/anim_meta.bin";
 inline constexpr const char* kDataMarker = "Original-Ants/ants.chd";
 
 /// The folder of the program as SDL tells it, with a closing separator: the folder of the executable, but the `Resources` folder of a macOS application bundle. "" when the system

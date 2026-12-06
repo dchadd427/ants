@@ -554,7 +554,7 @@
             edges();
             if (!win.MapSprites) { tools.use(win.MapGround, null); return note(flat); }
             sprites = win.MapSprites.create({
-                doc: doc, win: win, base: 'mapmaker_atlas_3d/', fallbackBase: 'mapmaker_atlas/', onChange: function () { canvas.redraw(); },
+                doc: doc, win: win, base: 'mapmaker_atlas_3d/', onChange: function () { canvas.redraw(); },
                 onReady: function () { canvas.setSprites(sprites); tools.use(win.MapGround, sprites); canvas.refreshMini(); },
                 onFail: function () { canvas.setSprites(null); tools.use(win.MapGround, null); note(flat); }
             });

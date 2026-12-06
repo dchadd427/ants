@@ -168,6 +168,7 @@ function createPreviewCache3D(options = {}) {
   }
 
   const mapSearchDirs = [
+    path.join(repoRoot, 'assets', 'maps'),
     path.join(repoRoot, 'Original-Ants', 'Maps'),
     path.join(repoRoot, 'Community-Maps'),
     ...extraMapDirs,

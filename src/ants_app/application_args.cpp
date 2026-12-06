@@ -48,6 +48,7 @@ void refuse_number(ApplicationConfig& cfg, const char* option, const char* text,
 void ApplicationConfig::use_data_root(const std::string& root) {
     const ApplicationConfig defaults{};
     data_root = root;
+    anim_meta_path = root + defaults.anim_meta_path;
     chd_path = root + defaults.chd_path;
     maps_dir = root + defaults.maps_dir;
     midi_path = root + defaults.midi_path;

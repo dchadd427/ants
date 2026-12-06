@@ -48,12 +48,12 @@
       {
         "from": "../assets",
         "to": "assets",
-        "filter": ["**/*"]
+        "filter": ["**/*", "!hud_art/**"]
       },
       {
         "from": "../Community-Maps",
         "to": "Community-Maps",
-        "filter": ["**/*"]
+        "filter": ["*.lvl", "*.LVL", "maps.json"]
       },
       {
         "from": "../web/front",

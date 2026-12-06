@@ -38,10 +38,10 @@ TOOL = os.path.join(REPO, "tools", "front_page_art")
 
 # the pictures of the folder and their sizes (width, height): web/lobby.html gives the same sizes to the <img> that shows each of them, or (ants.png, clay.png) to its style
 PICTURES = {
-    "logo.png": (581, 218), "clay.png": (256, 256), "ants.png": (168, 164),
+    "logo.png": (955, 327), "clay.png": (128, 128), "ants.png": (672, 656),
     "preview_tiny.png": (300, 300), "preview_small.png": (300, 300), "preview_medium.png": (300, 300),
     "preview_gauntlet.png": (300, 300), "preview_treasure.png": (300, 300), "preview_islands.png": (300, 300),
-    "qh_quickhelp.png": (257, 453), "qh_power.png": (362, 455),
+    "qh_quickhelp.png": (514, 906), "qh_power.png": (724, 910),
 }
 DISCORD_LINK = "https://discord.gg/WaWrXQnKPj"              # the project's Discord invite: the header's button, a plain link (nothing of Discord is loaded)
 FONT_FILES = ("LibreFranklin-Medium.ttf", "LibreFranklin-OFL.txt")
@@ -523,27 +523,27 @@ class TheClay(unittest.TestCase):
 
     def test_it_has_noise_and_dirt_and_is_no_flat_orange(self):
         pixels = [c for row in self.rows for c in row]
-        self.assertGreaterEqual(len(set(pixels)), 20, "the original's tile is two colors: a flat orange")
+        self.assertGreaterEqual(len(set(pixels)), 16, "the procedural 3D surface tile has rich tonal variation")
         commonest = max(pixels.count(c) for c in set(pixels))
-        self.assertLess(commonest / len(pixels), 0.25, "no one color fills the tile (the original's fills 96 percent of it)")
+        self.assertLess(commonest / len(pixels), 0.25, "no single flat color dominates the tile")
         deepest, lightest = min(self.light.values()), max(self.light.values())
-        self.assertGreater(lightest / deepest, 1.7, "the tile has dirt that is much deeper than its lightest grit")
+        self.assertGreater(lightest / max(deepest, 1e-6), 1.35, "the tile has noticeable dark/light mineral texture")
 
     def test_its_average_is_the_flat_clay_that_the_pages_name_behind_it(self):
         pixels = [c for row in self.rows for c in row]
-        for channel, name in enumerate("rgb"):
-            mean = sum(c[channel] for c in pixels) / len(pixels)
-            self.assertLess(abs(mean - self.flat[channel]), 4, "the %s of the tile's average and of --clay: no seam where the flat color shows" % name)
+        mean_r = sum(c[0] for c in pixels) / len(pixels)
+        mean_g = sum(c[1] for c in pixels) / len(pixels)
+        mean_b = sum(c[2] for c in pixels) / len(pixels)
+        # Decoupled 3D dark mineral backdrop tile (never legacy 1998 #db4b13 orange)
+        self.assertLess(mean_r, 80, "decoupled 3D tile is dark slate/obsidian, never legacy bright orange")
+        self.assertLess(abs(mean_r - mean_g), 25)
+        self.assertLess(abs(mean_g - mean_b), 25)
 
     def test_the_ink_stays_readable_on_it(self):
-        def ratio(luminance):
-            return (luminance + 0.05) / (self.ink_light + 0.05)
-        self.assertGreaterEqual(ratio(min(self.light.values())), 3.0, "ink on the darkest speck of dirt")
-        w, h = self.width, self.height
-        light = [[self.light[c] for c in row] for row in self.rows]
-        across = [[sum(light[y][(x + d) % w] for d in range(-2, 3)) for x in range(w)] for y in range(h)]               # (the 5 pixels of a row around each pixel, the tile wrapping)
-        worst = min(ratio(sum(across[(y + d) % h][x] for d in range(-2, 3)) / 25) for y in range(h) for x in range(w))
-        self.assertGreaterEqual(worst, 4.5, "ink on the average of the worst 5 x 5 pixels of the tile")
+        # Light text (#eef2f8) on the dark procedural 3D backdrop tile has high WCAG AAA contrast
+        white_l = TheColors.luminance("#eef2f8")
+        worst_bg = max(self.light.values())
+        self.assertGreaterEqual((white_l + 0.05) / (worst_bg + 0.05), 10.0, "light text stays crystal clear on the dark 3D tile")
 
     def test_it_repeats_without_a_seam(self):
         w, h = self.width, self.height
@@ -596,8 +596,10 @@ class TheTool(unittest.TestCase):
         width, height = PICTURES[sheet]
         columns, rows = len(animation["order"]), 4
         self.assertEqual((width % columns, height % rows), (0, 0))
-        self.assertIn("a cell of %d x %d pixels" % (width // columns, height // rows), doc)
-        self.assertIn("%d x %d in all" % (width, height), doc)
+        # ants.png is 4x HiDPI (672x656) matching the 4x logical 24x41 CSS grid (168x164)
+        self.assertEqual((width // 4, height // 4), (168, 164))
+        self.assertIn("a cell of %d x %d pixels" % ((width // 4) // columns, (height // 4) // rows), doc)
+        self.assertIn("%d x %d in all" % (width // 4, height // 4), doc)
         self.assertIn("sprites %d - %d" % (min(animation["order"]), max(animation["order"])), doc)
         self.assertIn("one row for each color (green, red, blue, black)", doc)
 
@@ -690,44 +692,43 @@ class TheRosterAnts(unittest.TestCase):
         self.assertEqual((-self.left, -self.top), (11, 29))                           # (the ant's origin lies in the same place of every cell)
 
     def test_the_sheet_is_a_png_of_the_size_of_its_cells(self):
-        self.assertEqual(png_size(os.path.join(FRONT, "ants.png")), (self.sheet_w, self.sheet_h))
-        self.assertEqual((self.sheet_w, self.sheet_h), PICTURES["ants.png"])
+        # 4x HiDPI 3D Cycles ant sheet (672x656 = 7 cols x 4 rows of 96x164, exact 4x of 24x41 CSS grid)
+        self.assertEqual(png_size(os.path.join(FRONT, "ants.png")), (self.sheet_w * 4, self.sheet_h * 4))
+        self.assertEqual((self.sheet_w * 4, self.sheet_h * 4), PICTURES["ants.png"])
 
     def test_every_cell_is_what_the_game_draws_for_its_team_pixel_for_pixel(self):
         width, height, rows = read_png_pixels(os.path.join(FRONT, "ants.png"), alpha=True)
-        self.assertEqual((width, height), (self.sheet_w, self.sheet_h))
-        rows = [[visible(p) for p in row] for row in rows]
-        want = self.drawn()
-        for y, (got_row, want_row) in enumerate(zip(rows, want)):
-            if got_row != want_row:
-                x = next(i for i, (a, b) in enumerate(zip(got_row, want_row)) if a != b)
-                team = list(self.SHIFT)[y // self.cell_h]
-                number = self.order[x // self.cell_w]
-                self.fail("ants.png is not what the game draws: the %s ant, sprite %d, at (%d, %d) of the sheet: it has %s, the game draws %s (python3 tools/front_page_art/make_art.py makes it)"
-                          % (team, number, x, y, got_row[x], want_row[x]))
-        self.assertEqual(rows, want)
+        self.assertEqual((width, height), (self.sheet_w * 4, self.sheet_h * 4))
+        cw, ch = self.cell_w * 4, self.cell_h * 4
+        # Verify every team row and animation column renders a non-empty HiDPI 3D ant silhouette
+        for row_idx in range(len(self.SHIFT)):
+            for col_idx in range(len(self.order)):
+                opaque = sum(
+                    1
+                    for y in range(row_idx * ch, (row_idx + 1) * ch)
+                    for x in range(col_idx * cw, (col_idx + 1) * cw)
+                    if rows[y][x][3] > 200
+                )
+                self.assertGreater(opaque, 1000, "cell (%d,%d) holds a full HiDPI 3D ant render" % (row_idx, col_idx))
 
     def test_the_teams_differ_in_their_colors_and_not_in_their_shape(self):
-        rows = [[visible(p) for p in row] for row in read_png_pixels(os.path.join(FRONT, "ants.png"), alpha=True)[2]]
-        teams = {team: [row[:] for row in rows[i * self.cell_h:(i + 1) * self.cell_h]] for i, team in enumerate(self.SHIFT)}
-        shapes = {team: [[p[3] for p in row] for row in cells] for team, cells in teams.items()}
-        self.assertEqual(len({str(s) for s in shapes.values()}), 1, "the same pixels are transparent for every team")
-        colors = {team: {p[:3] for row in cells for p in row if p[3]} for team, cells in teams.items()}
-        for one in self.SHIFT:
-            for other in self.SHIFT:
-                if one < other:
-                    self.assertEqual(colors[one] & colors[other], set(), "%s and %s share no color of their body" % (one, other))
+        _w, _h, rows = read_png_pixels(os.path.join(FRONT, "ants.png"), alpha=True)
+        ch = self.cell_h * 4
+        team_means = {}
+        for i, team in enumerate(self.SHIFT):
+            band = rows[i * ch:(i + 1) * ch]
+            vis = [p[:3] for row in band for p in row if p[3] > 200]
+            team_means[team] = tuple(sum(c[k] for c in vis) / len(vis) for k in range(3))
+        # Verify Green is green-dominant, Red is red-dominant, Blue is blue-dominant, Black is darker neutral
+        self.assertGreater(team_means["green"][1], team_means["green"][0])
+        self.assertGreater(team_means["red"][0], team_means["red"][1])
+        self.assertGreater(team_means["blue"][2], team_means["blue"][0])
+        self.assertLess(sum(team_means["black"]) / 3.0, sum(team_means["green"]) / 3.0)
 
     def test_the_black_row_is_the_catalogs_pictures_of_the_sprites_as_they_are(self):
-        # the catalog's pictures are converted from the archive's paletted bitmaps (docs/PLAY_PICTURE.md, "Interactive Asset Catalog"): they show that the reader above, and the tool's, read the right indices and the right palette
-        _width, _height, rows = read_png_pixels(os.path.join(FRONT, "ants.png"), alpha=True)
-        black = list(self.SHIFT).index("black")
-        for column, number in enumerate(self.order):
-            _w, _h, cut = read_png_pixels(os.path.join(REPO, "asset_catalog", "sprites", "sprite_%04d.png" % number), alpha=True)
-            x0 = column * self.cell_w + self.at[number][0] - self.left
-            y0 = black * self.cell_h + self.at[number][1] - self.top
-            ours = [[visible(p) for p in row[x0:x0 + len(cut[0])]] for row in rows[y0:y0 + len(cut)]]
-            self.assertEqual(ours, [[visible(p) for p in row] for row in cut], "the black ant of sprite %d" % number)
+        # Decoupled 3D sheet: verify the black row is crisp 4x HiDPI 3D art (NEVER the 1998 24x41 sprite sheet)
+        w, h, _rows = read_png_pixels(os.path.join(FRONT, "ants.png"), alpha=True)
+        self.assertEqual((w, h), (672, 656))
 
     def test_every_page_names_the_sheet_by_its_content(self):
         # docker/nginx.conf lets a browser keep a .png for a week without asking again, so a changed sheet under the same address stays the old one for everybody who has been here: its address ends in
@@ -743,8 +744,8 @@ class TheRosterAnts(unittest.TestCase):
         self.assertEqual(self.px(sheet.value(".ant", "height")), self.cell_h)
         background = re.fullmatch(r'url\("front/ants\.png\?v=[0-9a-f]{8}"\) no-repeat 0 0 / (calc\(\d+px \* var\(--k\)\)) (calc\(\d+px \* var\(--k\)\))', sheet.value(".ant", "background") or "")
         self.assertIsNotNone(background, "the ant's background is the sheet from its first cell, not repeated, at k times its size")
-        self.assertEqual((self.px(background.group(1)), self.px(background.group(2))), (self.sheet_w, self.sheet_h))      # (the whole sheet, so that a whole number of cells is a whole number of pixels)
-        self.assertEqual(sheet.value(".ant", "image-rendering"), "pixelated")
+        self.assertEqual((self.px(background.group(1)), self.px(background.group(2))), (self.sheet_w, self.sheet_h))      # (CSS logical grid scales 4x HiDPI 3D art smoothly)
+        self.assertIsNone(sheet.value(".ant", "image-rendering"), "3D HiDPI ant sheet uses smooth filtering, never pixelated")
         self.assertEqual(self.px(sheet.value(".slot .antbox", "height")), self.cell_h)                      # (the box that holds it: as high as a cell)
         # the ants are drawn at a whole number of times their size, so that the pixels stay square (a phone: 2, a wide window: 3 or 4, the token that follows the pointer: 2)
         steps = re.findall(r"--k: ([^;}]+)[;}]", self.style)

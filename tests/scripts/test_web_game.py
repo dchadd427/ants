@@ -422,7 +422,7 @@ class TheLoadingScreen(PageCase):
 
     def test_it_shows_the_logo_a_message_and_a_bar_with_the_same_ids(self):
         splash = self.splash()
-        self.assertIn('<img class="splash-logo" src="front/logo.png" alt="ants!" width="581" height="218">', splash)
+        self.assertRegex(splash, r'<img class="splash-logo" src="front/logo\.png(?:\?v=[0-9a-f]{8})?" alt="ants!" width="955" height="327">')
         self.assertNotIn("ANTS<", splash)
         self.assertNotIn("splash-title", self.page)
         for ident in ("status-text", "progress-container", "progress-fill"):
@@ -509,7 +509,7 @@ class ThePicturesAndTheFont(PageCase):
         tags = re.findall(r"<img [^>]*>", self.page)
         self.assertEqual(len(tags), 1)                                                                              # (the loading screen's logo: the header shows none)
         for tag in tags:
-            source = re.search(r'src="front/([^"]+)"', tag).group(1)
+            source = re.search(r'src="front/([^"?]+)', tag).group(1)
             width, height = int(re.search(r'width="(\d+)"', tag).group(1)), int(re.search(r'height="(\d+)"', tag).group(1))
             self.assertEqual(png_size(os.path.join(FRONT, source)), (width, height), source)
             self.assertIn("alt=", tag)

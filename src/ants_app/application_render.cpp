@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 
 #include "ants_app/application.hpp"
 #include "ants_app/hud_3d.hpp"
@@ -201,7 +202,8 @@ void Application::render_frame() {
 // FUN_0100e6ce: the intro (intro.mid, `play AntsMidi from 0 notify`) plays ONCE; its end (MM_MCINOTIFY) starts the random in-game pieces (update_music).
 void Application::start_intro_music() {
     music_open_ = true;
-    audio_mixer_.play_music(config_.data_root + "Original-Ants/INTRO.mp3", false);
+    const std::string standalone = config_.data_root + "assets/audio/music/INTRO.mp3";
+    audio_mixer_.play_music(std::filesystem::exists(standalone) ? standalone : (config_.data_root + "Original-Ants/INTRO.mp3"), false);
     if (config_.headless) {
         midi_player_.load_file(config_.midi_path);
         midi_player_.play(false);
@@ -231,7 +233,8 @@ void Application::play_next_ingame_music() {
     last_music_track_ = track;
 
     music_open_ = true;
-    audio_mixer_.play_music(config_.data_root + "Original-Ants/" + IN_GAME_TRACKS[track] + ".mp3", false);
+    const std::string standalone = config_.data_root + "assets/audio/music/" + IN_GAME_TRACKS[track] + ".mp3";
+    audio_mixer_.play_music(std::filesystem::exists(standalone) ? standalone : (config_.data_root + "Original-Ants/" + IN_GAME_TRACKS[track] + ".mp3"), false);
     if (config_.headless) {
         midi_player_.load_file(config_.data_root + "Original-Ants/" + IN_GAME_TRACKS[track] + ".MID");
         midi_player_.play(false);

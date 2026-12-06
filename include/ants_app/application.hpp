@@ -125,8 +125,9 @@ struct ApplicationConfig {
     bool view_mode_given{false};
     std::string lighting_preset{"day"};               // --lighting day|sunset|night|twilight|overcast (3D world lighting preset)
     CustomTeamColors custom_team_colors{};            // --team-colors RRGGBB,... (optional 3D colony RGB overrides; 2D Classic ignores)
+    std::string anim_meta_path{"assets/metadata/anim_meta.bin"};
     std::string chd_path{"Original-Ants/ants.chd"};
-    std::string maps_dir{"Original-Ants/Maps"};     // the folder whose `*.lvl` files are the map list (the original searches its Maps folder)
+    std::string maps_dir{"assets/maps"};            // official *.lvl maps (falls back to Original-Ants/Maps if absent)
     std::string map_server_url;                     // --map-server http(s)://... (desktop community map server; auto-derived from --join-url when empty)
     std::string map_cache_dir;                      // --map-cache DIR (writable community map cache; defaults to <settings_dir>/maps_cache on desktop)
     std::string default_map_path;                   // --map: the map of a game that starts without the setup screen; empty: the map that the setup screen highlights (TREASURE.LVL, else the first of the list)

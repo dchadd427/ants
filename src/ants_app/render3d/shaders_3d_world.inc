@@ -403,10 +403,27 @@ vec2 tgRotUv(vec2 uv, float q) {
 }
 
 float tgSlateCrack(vec2 aBase, vec2 uv, float rotQ, vec2 wp) {
-    vec2 warp = (vec2(tgNoise(wp * 4.2 + vec2(1.3, 5.7)), tgNoise(wp * 4.2 + vec2(8.9, 2.1))) - 0.5) * 0.15;
-    vec2 cuv = clamp(tgRotUv(uv + warp, rotQ), vec2(0.5 / 32.0), vec2(31.5 / 32.0));
-    float lum = dot(texture(u_atlasTex, (aBase + cuv) / u_atlasGrid).rgb, vec3(0.299, 0.587, 0.114));
-    return smoothstep(0.545, 0.405, lum);
+    // 100% procedural ridged slate-flagstone fissures (zero 1998 atlas dependency)
+    vec2 sp = wp * 1.18 + vec2(aBase.x * 0.13, aBase.y * 0.19);
+    vec2 warp = (vec2(tgNoise(sp * 3.1 + vec2(1.3, 5.7)), tgNoise(sp * 3.1 + vec2(8.9, 2.1))) - 0.5) * 0.24;
+    vec2 q = tgRotUv(sp + warp, rotQ);
+    vec2 cell = floor(q);
+    vec2 f = fract(q);
+    float d1 = 8.0, d2 = 8.0;
+    for (int j = -1; j <= 1; ++j) {
+        for (int i = -1; i <= 1; ++i) {
+            vec2 g = vec2(float(i), float(j));
+            vec2 h = vec2(tgHash(cell + g), tgHash(cell + g + vec2(17.3, 41.9)));
+            vec2 o = g + 0.16 + 0.68 * h - f;
+            float d = dot(o, o);
+            if (d < d1) { d2 = d1; d1 = d; }
+            else if (d < d2) { d2 = d; }
+        }
+    }
+    float edge = sqrt(d2) - sqrt(d1);
+    float major = 1.0 - smoothstep(0.028, 0.085, edge);
+    float fine = (1.0 - smoothstep(0.0, 0.14, abs(tgNoise(sp * 5.8 + warp * 2.5) - 0.5))) * 0.35;
+    return clamp(major + fine * (1.0 - major * 0.5), 0.0, 1.0);
 }
 
 // Manual 2x2 sub-texel bilinear depth-compare PCF (100% GL_NEAREST sampler2D compatible across OpenGL 3.3 Core & WebGL2).
@@ -952,7 +969,7 @@ void main() {
             rough = mix(rough, 0.92, scorch);
         }
     } else {
-        vec2 pxUv = clamp(localUv, vec2(0.5 / 32.0), vec2(31.5 / 32.0));
+        vec2 pxUv = clamp(localUv, vec2(0.5 / 64.0), vec2(63.5 / 64.0));
         vec3 texSrgb = texture(u_atlasTex, (vec2(aCol, aRow) + pxUv) / u_atlasGrid).rgb;
         albedo = tgToLinear(texSrgb);
         rough = 0.88;

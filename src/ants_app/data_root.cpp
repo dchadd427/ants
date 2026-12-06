@@ -35,15 +35,19 @@ std::string program_folder() {
 std::string find_data_root(const std::string& working_folder, const std::string& program_dir, std::string* unusable) {
     if (unusable != nullptr) unusable->clear();
     std::error_code ec;
-    const fs::path marker = fs::path(kDataMarker);
-    if (fs::exists((working_folder.empty() ? fs::path(".") : fs::u8path(working_folder)) / marker, ec)) return {};
+    const fs::path marker_3d = fs::path(kDataMarker3D);
+    const fs::path marker_chd = fs::path(kDataMarker);
+    auto has_data = [&](const fs::path& dir) -> bool {
+        return fs::exists(dir / marker_3d, ec) || fs::exists(dir / marker_chd, ec);
+    };
+    if (has_data(working_folder.empty() ? fs::path(".") : fs::u8path(working_folder))) return {};
     if (program_dir.empty()) return {};
     fs::path here = fs::u8path(program_dir);                      // (SDL's base path is UTF-8: MSVC reads a narrow string as the system's code page, so fs::path(program_dir) would name another folder)
     if (!here.has_filename()) here = here.parent_path();          // ("/x/bin/" names the folder bin: its parent_path is "/x/bin")
     if (here.empty()) return {};
     for (const fs::path& candidate : {here, here.parent_path()}) {
         if (candidate.empty()) continue;
-        if (!fs::exists(candidate / marker, ec)) continue;
+        if (!has_data(candidate)) continue;
         std::string root = (candidate / "").u8string();
 #if defined(_WIN32)
         // The limit: the game opens its files by narrow names (std::ifstream, fopen: the system's code page on Windows; SDL and SDL_ttf: UTF-8), and the two read a letter outside ASCII differently. So

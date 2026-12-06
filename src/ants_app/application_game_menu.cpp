@@ -4,6 +4,7 @@
 // hashes are what they were.
 
 #include <algorithm>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -39,6 +40,15 @@ void Application::load_game_menu_settings() {
 // The HUD art: the manifest is read once; the sheets are decoded when the renderer first needs the sheet of its output's scale (renderer_art.cpp), which preload_art does now, before the first match frame.
 // A folder without the art (a build that was moved without it) leaves the original's art, with a word on stderr; the setting is not changed by that.
 void Application::load_hud_art() {
+    if (renderer_ && renderer_->is_view_3d_active()) {
+        // 3D mode renders all HUD chrome & icons procedurally and never ships classic 2D hud_art sheets.
+        const std::string dialog_font = config_.data_root + "assets/fonts/LibreBaskerville-Regular.ttf";
+        if (std::filesystem::is_regular_file(dialog_font)) {
+            renderer_->set_dialog_font_path(dialog_font);
+        }
+        hud_.set_art(nullptr);
+        return;
+    }
     if (!hud_art_.load(config_.hud_art_dir) && menu_settings_.hud_art_new) {
         std::cerr << "[Application] The HUD art is not available (" << hud_art_.what() << "): the original's art is drawn" << std::endl;
     }
@@ -46,8 +56,11 @@ void Application::load_hud_art() {
 }
 
 void Application::apply_hud_art() {
-    // 3D mode always uses modern high-DPI cursors/art (never 1998 CHD sprites); 2D Classic respects hud_art_new.
-    const bool show = (menu_settings_.hud_art_new || (renderer_ && renderer_->is_view_3d_active())) && hud_art_.loaded();
+    if (renderer_ && renderer_->is_view_3d_active()) {
+        hud_.set_art(nullptr);
+        return;
+    }
+    const bool show = menu_settings_.hud_art_new && hud_art_.loaded();
     hud_.set_art(show ? &hud_art_ : nullptr);
     check_hud_art();
 }

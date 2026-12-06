@@ -120,7 +120,7 @@ class TheText(unittest.TestCase):
         body = stats.block_of(HEAD, "map $uri $ants_clean_address ")
         rules = dict(re.findall(r"^\s*(/\S*)\s+(/\S*);", body, re.M))
         want = {"/%s" % name: clean for clean, name in PAGES if clean not in KEPT_FILES}
-        want.update({"/index.html": "/", "/lobby.html": "/", "/watch.html": "/matches", "/asset_catalog/index.html": "/asset_catalog/", "/test_3d/compare.html": "/test_3d/"})      # (every page but the three kept files has its old address in the map)
+        want.update({"/index.html": "/", "/lobby.html": "/", "/watch.html": "/matches", "/test_3d/compare.html": "/test_3d/"})      # (every page but the three kept files has its old address in the map)
         self.assertEqual(rules, want)
         self.assertEqual(re.findall(r"^\s*default\s+(\S+);", body, re.M), ['""'])
         regex = re.findall(r'^\s*"(~[^"]*)"\s+(\S+);', body, re.M)

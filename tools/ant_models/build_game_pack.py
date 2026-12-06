@@ -8,7 +8,8 @@ companions, and `manifest_3d.json` under `assets/models_3d/` (gitignored):
                           all 88 clips intact, `team_slot` material tags (0/1/2)
   3. `items_3d.pack`    — all 221 map items (including 5 bridges) + `item_metrics.json`
                           computed at exact `kLift = 0.7535541` (`cot(53 deg)`)
-  4. `terrain_3d.pack`  — `ground.png` (239 original 32x32 tiles) + `ground_masks.png`
+  4. `terrain_3d.pack`  — procedural 3D PBR `ground.png` (239 64x64 tiles) +
+                          smooth RGBA biome weight masks `ground_masks.png`
 
 Flat Binary Wire Format (`ANTS3DPK` v1, all integers little-endian)
 -------------------------------------------------------------------
@@ -312,17 +313,20 @@ def compute_item_metrics(
     t4_entries: Sequence[Mapping[str, Any]],
     item_specs: Sequence[Any],
     item_sizes: Mapping[str, Sequence[float]],
-    sprites_dir: Path,
+    sprites_dir: Optional[Path] = None,
     *,
+    sprite_dims: Optional[Mapping[int, Tuple[int, int]]] = None,
     k_lift: float = K_LIFT,
     item_proj: Optional[Mapping[str, Sequence[float]]] = None,
 ) -> Dict[str, Any]:
-    """Compute exact 1998 sprite footprint, center anchor, and 1:1 3D scale using `k_lift`."""
+    """Compute exact gameplay sprite footprint, center anchor, and 1:1 3D scale using `k_lift`."""
     t4_by_name = {str(e["name"]).lower(): e for e in t4_entries}
-    png_dim_cache: Dict[int, Tuple[int, int]] = {}
+    png_dim_cache: Dict[int, Tuple[int, int]] = dict(sprite_dims) if sprite_dims is not None else {}
 
     def get_dims(sprite_idx: int) -> Tuple[int, int]:
         if sprite_idx not in png_dim_cache:
+            if sprites_dir is None:
+                raise KeyError(f"Missing sprite_dims entry for sprite index {sprite_idx}")
             png_dim_cache[sprite_idx] = _read_png_dims(sprites_dir / f"sprite_{sprite_idx:04d}.png")
         return png_dim_cache[sprite_idx]
 
@@ -447,39 +451,52 @@ def compute_item_metrics(
     }
 
 
-def _build_terrain_entries(repo_root: Path, t4_entries: Sequence[Mapping[str, Any]]) -> Dict[str, bytes]:
-    """Generate deterministic `ground.png` and `ground_masks.png` byte payloads."""
-    tools_dir = str(repo_root / "tools")
-    if tools_dir not in sys.path:
-        sys.path.insert(0, tools_dir)
-    import map_atlas  # type: ignore
-    try:
-        from .export_demo_maps import build_smooth_ground_masks
-    except ImportError:
-        from export_demo_maps import build_smooth_ground_masks  # type: ignore
+def _load_metadata_entries(repo_root: Path) -> Tuple[List[Dict[str, Any]], Dict[int, Tuple[int, int]]]:
+    """Load Table-4 animation bounds and Table-1 sprite dimensions from pixel-free `anim_meta.bin`."""
+    meta_path = repo_root / "assets" / "metadata" / "anim_meta.bin"
+    if meta_path.is_file():
+        tools_dir = str(repo_root)
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        from tools.export_anim_meta import read_anim_meta
 
-    sprites_dir = str(repo_root / "asset_catalog" / "sprites")
-    with tempfile.TemporaryDirectory(prefix="ants_terrain_pack_") as tmp:
-        old_argv = sys.argv
-        try:
-            sys.argv = ["map_atlas.py", tmp]
-            with contextlib.redirect_stdout(io.StringIO()):
-                map_atlas.main()
-        finally:
-            sys.argv = old_argv
-        ground_png = (Path(tmp) / "ground.png").read_bytes()
-        masks_path = os.path.join(tmp, "ground_masks.png")
-        build_smooth_ground_masks(
-            t4_entries,
-            sprites_dir,
-            masks_path,
-            atlas_cols=map_atlas.GROUND_COLUMNS,
-            tile_out=64,
-        )
-        ground_masks_png = Path(masks_path).read_bytes()
+        meta = read_anim_meta(meta_path)
+        sprite_dims = {int(s["id"]): (int(s["width"]), int(s["height"])) for s in meta["sprites"]}
+        t4_entries: List[Dict[str, Any]] = []
+        for anim in meta["animations"]:
+            subs = []
+            for sub in anim["subitems"]:
+                subs.append(
+                    {
+                        "bounds": {
+                            "left": int(sub["box_left"]),
+                            "top": int(sub["box_top"]),
+                            "right": int(sub["box_right"]),
+                            "bottom": int(sub["box_bottom"]),
+                        },
+                        "frames": sub["frames"],
+                    }
+                )
+            t4_entries.append({"id": int(anim["id"]), "name": str(anim["name"]), "subitems": subs})
+        return t4_entries, sprite_dims
+    try:
+        from .export_demo_maps import _load_t4_entries
+    except ImportError:
+        from export_demo_maps import _load_t4_entries  # type: ignore
+    return list(_load_t4_entries()), {}
+
+
+def _build_terrain_entries(repo_root: Path) -> Dict[str, bytes]:
+    """Assemble 100% original procedural 3D PBR `ground.png` + smooth biome `ground_masks.png`."""
+    ground_path = repo_root / "assets" / "ui_3d" / "mapmaker_atlas_3d" / "ground.png"
+    masks_path = repo_root / "assets" / "metadata" / "ground_masks.png"
+    if not masks_path.is_file():
+        raise FileNotFoundError(f"Missing standalone terrain biome masks: {masks_path}")
+    if not ground_path.is_file():
+        raise FileNotFoundError(f"Missing procedural 3D PBR ground atlas: {ground_path}")
     return {
-        "ground.png": ground_png,
-        "ground_masks.png": ground_masks_png,
+        "ground.png": ground_path.read_bytes(),
+        "ground_masks.png": masks_path.read_bytes(),
     }
 
 
@@ -492,14 +509,12 @@ def build_game_packs(
     """Build all 4 deterministic `.pack` + `.pack.gz` archives and `manifest_3d.json`."""
     try:
         from .build_all import build_scene_for
-        from .export_demo_maps import _load_t4_entries
         from .gltf_writer import scene_to_glb_bytes, validate_glb
         from .lod_profiles import lod_profile
         from .map_items import MAP_ITEM_SPECS, resolve_builder
         from .materials import TEAM_SLOT_DARK, TEAM_SLOT_FIXED, TEAM_SLOT_PRIMARY
     except ImportError:
         from build_all import build_scene_for  # type: ignore
-        from export_demo_maps import _load_t4_entries  # type: ignore
         from gltf_writer import scene_to_glb_bytes, validate_glb  # type: ignore
         from lod_profiles import lod_profile  # type: ignore
         from map_items import MAP_ITEM_SPECS, resolve_builder  # type: ignore
@@ -562,12 +577,13 @@ def build_game_packs(
             item_sizes[spec.id] = [float(v) for v in info["dimensions"]]
             item_proj[spec.id] = _glb_projected_bounds(glb, k_lift=K_LIFT)
 
-    t4_entries = _load_t4_entries()
+    t4_entries, sprite_dims = _load_metadata_entries(repo_root)
     metrics_doc = compute_item_metrics(
         t4_entries,
         MAP_ITEM_SPECS,
         item_sizes,
-        repo_root / "asset_catalog" / "sprites",
+        sprites_dir=None if sprite_dims else (repo_root / "asset_catalog" / "sprites"),
+        sprite_dims=sprite_dims if sprite_dims else None,
         k_lift=K_LIFT,
         item_proj=item_proj,
     )
@@ -575,8 +591,8 @@ def build_game_packs(
         json.dumps(metrics_doc, sort_keys=True, separators=(",", ":")).encode("utf-8") + b"\n"
     )
 
-    # 3. Build deterministic terrain pack (`ground.png` + `ground_masks.png`).
-    terrain_entries = _build_terrain_entries(repo_root, t4_entries)
+    # 3. Build deterministic terrain pack (100% procedural PBR `ground.png` + `ground_masks.png`).
+    terrain_entries = _build_terrain_entries(repo_root)
 
     # 4. Write all 4 packs + deterministic .pack.gz companions.
     pack_payloads: List[Tuple[str, Dict[str, bytes]]] = [

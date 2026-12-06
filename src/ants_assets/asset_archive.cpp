@@ -1,4 +1,6 @@
 #include "ants_assets/asset_archive.hpp"
+#include <cctype>
+#include <cstring>
 #include <fstream>
 #include <limits>
 
@@ -40,6 +42,7 @@ bool AssetArchive::load_from_file(const std::string& chd_path) {
 
 bool AssetArchive::load_from_memory(const uint8_t* data, size_t size) {
     loaded_ = false;
+    metadata_only_ = false;
 
     if (!CHDParser::parse_header(data, size, header_)) return false;
     if (!CHDParser::parse_palette(data, size, 28, palette_)) return false;
@@ -53,6 +56,128 @@ bool AssetArchive::load_from_memory(const uint8_t* data, size_t size) {
     precompute_directional_animations();
 
     loaded_ = true;
+    return true;
+}
+
+bool AssetArchive::load_metadata_file(const std::string& meta_path) {
+    std::ifstream file(meta_path, std::ios::binary | std::ios::ate);
+    if (!file.is_open()) return false;
+
+    const std::streamsize size = static_cast<std::streamsize>(file.tellg());
+    if (size < 24) return false;
+    file.seekg(0, std::ios::beg);
+
+    std::vector<uint8_t> buffer(static_cast<size_t>(size));
+    if (!file.read(reinterpret_cast<char*>(buffer.data()), size)) {
+        return false;
+    }
+
+    return load_metadata_memory(buffer.data(), buffer.size());
+}
+
+bool AssetArchive::load_metadata_memory(const uint8_t* data, size_t size) {
+    loaded_ = false;
+    metadata_only_ = false;
+    if (data == nullptr || size < 24) return false;
+    if (std::memcmp(data, "ANTSMETA", 8) != 0) return false;
+
+    size_t pos = 8;
+    auto read_u16 = [&](uint16_t& out) -> bool {
+        if (pos + 2 > size) return false;
+        out = static_cast<uint16_t>(static_cast<uint32_t>(data[pos]) |
+                                    (static_cast<uint32_t>(data[pos + 1]) << 8));
+        pos += 2;
+        return true;
+    };
+    auto read_u32 = [&](uint32_t& out) -> bool {
+        if (pos + 4 > size) return false;
+        out = static_cast<uint32_t>(data[pos]) |
+              (static_cast<uint32_t>(data[pos + 1]) << 8) |
+              (static_cast<uint32_t>(data[pos + 2]) << 16) |
+              (static_cast<uint32_t>(data[pos + 3]) << 24);
+        pos += 4;
+        return true;
+    };
+    auto read_i32 = [&](int32_t& out) -> bool {
+        uint32_t u = 0;
+        if (!read_u32(u)) return false;
+        std::memcpy(&out, &u, sizeof(out));
+        return true;
+    };
+    auto read_str = [&](std::string& out) -> bool {
+        uint16_t len = 0;
+        if (!read_u16(len) || pos + len > size) return false;
+        out.assign(reinterpret_cast<const char*>(data + pos), len);
+        pos += len;
+        return true;
+    };
+
+    uint32_t version = 0, sp_count = 0, tag_count = 0, anim_count = 0;
+    if (!read_u32(version) || version != 1u) return false;
+    if (!read_u32(sp_count) || !read_u32(tag_count) || !read_u32(anim_count)) return false;
+    if (sp_count > 65536u || tag_count > 4096u || anim_count > 65536u) return false;
+
+    std::vector<Sprite> new_sprites(sp_count);
+    for (uint32_t i = 0; i < sp_count; ++i) {
+        Sprite& sp = new_sprites[i];
+        if (!read_u32(sp.id) || !read_u32(sp.width) || !read_u32(sp.height) || !read_str(sp.name)) {
+            return false;
+        }
+        sp.filename = sp.name;
+        sp.pitch = 0;
+    }
+
+    std::vector<EventTag> new_tags(tag_count);
+    for (uint32_t i = 0; i < tag_count; ++i) {
+        EventTag& tag = new_tags[i];
+        if (!read_u32(tag.id) || !read_str(tag.name)) return false;
+        tag.tag_id = tag.id;
+    }
+
+    std::vector<AnimationSequence> new_anims(anim_count);
+    for (uint32_t i = 0; i < anim_count; ++i) {
+        AnimationSequence& anim = new_anims[i];
+        uint32_t sub_count = 0;
+        if (!read_u32(anim.id) || !read_u32(anim.flag1) || !read_u32(anim.flag2) ||
+            !read_u32(anim.flag3) || !read_str(anim.name) || !read_u32(sub_count)) {
+            return false;
+        }
+        if (static_cast<uint64_t>(sub_count) * 40u > size - pos) return false;
+        anim.subitems.resize(sub_count);
+        for (uint32_t s = 0; s < sub_count; ++s) {
+            AnimationSubItem& sub = anim.subitems[s];
+            uint32_t fr_count = 0;
+            if (!read_i32(sub.val1) || !read_i32(sub.val2) || !read_u32(sub.val3) ||
+                !read_i32(sub.box_left) || !read_i32(sub.box_top) ||
+                !read_i32(sub.box_right) || !read_i32(sub.box_bottom) ||
+                !read_u32(sub.flags) || !read_u32(sub.default_sp) || !read_u32(fr_count)) {
+                return false;
+            }
+            sub.v8 = sub.flags;
+            if (static_cast<uint64_t>(fr_count) * 12u > size - pos) return false;
+            sub.frames.resize(fr_count);
+            for (uint32_t f = 0; f < fr_count; ++f) {
+                AnimationFrame& fr = sub.frames[f];
+                if (!read_i32(fr.dx) || !read_i32(fr.dy) || !read_u32(fr.sprite_index)) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    header_ = CHDHeader{};
+    palette_.fill(ColorRGBA{});
+    sprites_ = std::move(new_sprites);
+    mirrored_sprites_.clear();
+    sounds_.clear();
+    tags_ = std::move(new_tags);
+    animations_ = std::move(new_anims);
+
+    build_index_tables();
+    precompute_directional_animations();
+
+    loaded_ = true;
+    metadata_only_ = true;
     return true;
 }
 
@@ -328,6 +453,9 @@ const Sprite& AssetArchive::get_directional_sprite(uint32_t base_sprite_id, Dire
 const Sprite& AssetArchive::get_mirrored_sprite(uint32_t base_sprite_id) const {
     if (base_sprite_id < mirrored_sprites_.size()) {
         return mirrored_sprites_[base_sprite_id];
+    }
+    if (metadata_only_ && base_sprite_id < sprites_.size()) {
+        return sprites_[base_sprite_id];
     }
     return EMPTY_SPRITE;
 }

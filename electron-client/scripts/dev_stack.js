@@ -448,10 +448,11 @@ function findServerBinary() {
 }
 
 function resolveMapsConfig() {
-  const officialDir = path.join(REPO_ROOT, 'Original-Ants', 'Maps');
+  const standaloneDir = path.join(REPO_ROOT, 'assets', 'maps');
+  const officialDir = fs.existsSync(standaloneDir) ? standaloneDir : path.join(REPO_ROOT, 'Original-Ants', 'Maps');
   const communityDir = path.join(REPO_ROOT, 'Community-Maps');
   const hasOfficial = fs.existsSync(officialDir);
-  const mapsDir = hasOfficial ? 'Original-Ants/Maps' : 'Community-Maps';
+  const mapsDir = hasOfficial ? path.relative(REPO_ROOT, officialDir) : 'Community-Maps';
   let demoMap = 'TREASURE.LVL';
   if (!hasOfficial && fs.existsSync(communityDir)) {
     const first = fs.readdirSync(communityDir).find((f) => /\.lvl$/i.test(f));
@@ -1790,29 +1791,27 @@ async function main() {
       if (handled) return;
     }
 
-    // 2. Local Community-Maps / Original-Ants map files & 3D/2D previews before falling back to ants_server approved maps
+    // 2. Local Community-Maps / standalone assets/maps files & 100% 3D previews before falling back to ants_server approved maps
     if ((req.method === 'GET' || req.method === 'HEAD') && p.startsWith('/maps/previews_3d/')) {
       const handled = await servePreview3DRequest(req, res, p.slice('/maps/previews_3d/'.length));
       if (handled) return;
     }
 
+    if ((req.method === 'GET' || req.method === 'HEAD') && p.startsWith('/maps/previews/')) {
+      const handled = await servePreview3DRequest(req, res, p.slice('/maps/previews/'.length));
+      if (handled) return;
+    }
+
     if ((req.method === 'GET' || req.method === 'HEAD') && p.startsWith('/maps/files/')) {
+      const standaloneMaps = path.join(REPO_ROOT, 'assets', 'maps');
       const handled = serveLocalMapFileRequest(
         req,
         res,
         p.slice('/maps/files/'.length),
         path.join(REPO_ROOT, 'Community-Maps'),
-        path.join(REPO_ROOT, 'Original-Ants', 'Maps')
+        fs.existsSync(standaloneMaps) ? standaloneMaps : path.join(REPO_ROOT, 'Original-Ants', 'Maps')
       );
       if (handled) return;
-    }
-
-    if (p.startsWith('/maps/previews/')) {
-      const target = resolveSafeSubpath(
-        path.join(REPO_ROOT, 'Community-Maps', 'previews'),
-        p.slice('/maps/previews/'.length)
-      );
-      if (target && serveStaticFile(res, target)) return;
     }
 
     // 2b. Replay/public door routes -> 127.0.0.1:4020

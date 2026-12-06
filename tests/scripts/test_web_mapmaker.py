@@ -1645,8 +1645,8 @@ class TheGroundAndTheSprites(unittest.TestCase):
             self.assertNotRegex(text, r"\.bytes\[[^\]]*\]\s*=[^=]|\.set\(|createObjectURL|indexedDB|localStorage|\.put\(", name + " reads the map and writes nothing")
         self.assertNotIn("XMLHttpRequest", sprites)
         self.assertEqual(re.findall(r"farBase \+ ", sprites), ["farBase + "], "the one request besides the atlas: a toy's own sprite file")
-        self.assertIn("'/asset_catalog/sprites/'", sprites)
-        self.assertIn("'mapmaker_atlas/'", sprites)
+        self.assertNotIn("'/asset_catalog/sprites/'", sprites)
+        self.assertIn("'mapmaker_atlas_3d/'", sprites)
 
 
 class TheImageCarriesThePage(unittest.TestCase):

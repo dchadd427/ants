@@ -100,7 +100,7 @@ class TheText(unittest.TestCase):
             self.assertNotIn(word, CONF)
 
     def test_the_two_page_blocks_take_the_headers_of_a_page_from_the_maps_and_the_map_maker_and_the_admin_page_keep_their_own(self):
-        for words in ("^~ /asset_catalog/", "^~ /test_3d/", "~* \\.(html|css|js)$"):
+        for words in ("^~ /test_3d/", "~* \\.(html|css|js)$"):
             block = dict(locations())[words]
             for header, variable in (("Content-Security-Policy", "$ants_csp"), ("X-Frame-Options", "$ants_frame_options"), ("Referrer-Policy", "$ants_referrer_policy"), ("Permissions-Policy", "$ants_permissions_policy")):
                 self.assertIn("add_header %s %s always;" % (header, variable), block, words)

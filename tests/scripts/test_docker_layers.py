@@ -151,7 +151,12 @@ class TheWebImage(unittest.TestCase):
         text = self.builder[stubs].text
         self.assertIn("web/shell.html", text)
         self.assertIn("{{{ SCRIPT }}}", text)                          # (emcc stops without it in the template)
-        self.assertIn("Original-Ants", text)
+        self.assertNotIn("Original-Ants", text)                        # (decoupled 3D WASM never packs Original-Ants or ants.chd)
+        self.assertNotIn("assets/hud_art", text)                       # (decoupled 3D WASM never packs classic 2D hud_art)
+        self.assertIn("assets/maps", text)
+        self.assertIn("assets/audio", text)
+        self.assertIn("assets/fonts", text)
+        self.assertIn("assets/metadata/anim_meta.bin", text)
         self.assertIn("assets/ui_3d", text)
         self.assertIn("assets/models_3d", text)
         self.assertRegex(STUB, r"^[0-9]+\.[0-9]+\.[0-9]+$")            # (the first line of VERSION must be MAJOR.MINOR.PATCH: CMakeLists.txt stops otherwise)
@@ -160,12 +165,12 @@ class TheWebImage(unittest.TestCase):
 
     def test_version_the_template_and_the_data_come_after_the_compile_and_before_the_link_that_reads_them(self):
         first, second = self.compile_index(0), self.compile_index(1)
-        for source, destination in (("VERSION", "./VERSION"), ("web/shell.html", "./web/shell.html"), ("Original-Ants/", "./Original-Ants/"), ("assets/hud_art/", "./assets/hud_art/"), ("assets/ui_3d/", "./assets/ui_3d/")):
+        for source, destination in (("VERSION", "./VERSION"), ("web/shell.html", "./web/shell.html"), ("assets/maps/", "./assets/maps/"), ("assets/audio/", "./assets/audio/"), ("assets/fonts/", "./assets/fonts/"), ("assets/metadata/", "./assets/metadata/"), ("assets/ui_3d/", "./assets/ui_3d/")):
             at = self.docker.index(self.builder, lambda s: s.op == "COPY" and s.words == [source, destination], "COPY " + source)
             self.assertTrue(first < at < second, "COPY %s is between the compile and the link" % source)
         models_at = self.docker.index(self.builder, lambda s: s.op == "COPY" and s.flags.get("from") == "ant-models" and s.words[-1] == "./assets/models_3d/", "COPY --from=ant-models ./assets/models_3d/")
         self.assertTrue(first < models_at < second, "COPY --from=ant-models ./assets/models_3d/ is between the compile and the link")
-        removal = self.docker.index(self.builder, lambda s: s.op == "RUN" and s.text.startswith("rm -rf VERSION web Original-Ants"), "the stubs are removed", after=first)
+        removal = self.docker.index(self.builder, lambda s: s.op == "RUN" and s.text.startswith("rm -rf VERSION web assets"), "the stubs are removed", after=first)
         self.assertLess(removal, self.docker.index(self.builder, lambda s: s.op == "COPY" and s.words[0] == "VERSION", "COPY VERSION", after=first), "the stubs go before the real files come (a COPY of a folder merges)")
 
     def test_the_link_is_made_again_with_the_outputs_removed_and_the_version_checked(self):
@@ -200,7 +205,7 @@ class TheWebImage(unittest.TestCase):
                                 ("the build id", lambda s: s.op == "RUN" and "resolve_build_id.sh" in s.text),
                                 ("the site placeholders", lambda s: s.op == "RUN" and "SITE_TITLE" in s.text),
                                 ("the changelog", lambda s: s.op == "COPY" and s.words[0] == "CHANGELOG.md"),
-                                ("the atlas", lambda s: s.op == "RUN" and "map_atlas.py" in s.text)):
+                                ("the AI skills", lambda s: s.op == "RUN" and "make_ai_skills.py" in s.text)):
             self.docker.index(late, predicate, what + " is after the link")
         order = [self.docker.index(self.builder, p, w, after=link) for w, p in (
             ("gzip", lambda s: s.op == "RUN" and "gzip -9 -n -k" in s.text),
@@ -211,7 +216,7 @@ class TheWebImage(unittest.TestCase):
             ("the build id", lambda s: s.op == "RUN" and "resolve_build_id.sh" in s.text),
             ("the site placeholders", lambda s: s.op == "RUN" and "SITE_TITLE" in s.text),
             ("the changelog", lambda s: s.op == "COPY" and s.words[0] == "CHANGELOG.md"),
-            ("the atlas", lambda s: s.op == "RUN" and "map_atlas.py" in s.text))]
+            ("the AI skills", lambda s: s.op == "RUN" and "make_ai_skills.py" in s.text))]
         self.assertEqual(order, sorted(order))
 
     def test_no_build_argument_and_no_page_is_known_before_the_link(self):
@@ -248,7 +253,7 @@ class TheWebImage(unittest.TestCase):
         outputs = sorted(w for s in self.runner if s.op == "COPY" and "from" in s.flags for w in s.words[:-1])
         self.assertEqual(outputs, sorted([
             "/src/build_web/src/ants_app/index.*", "/src/build_web/lvl_core/lvl_core.js", "/src/build_web/lvl_core/lvl_core.wasm", "/src/lobby.html", "/src/matches.html", "/src/match.html", "/src/legal.html",
-            "/src/mapmaker.html", "/src/mapmaker_atlas/", "/src/map_site/html/", "/src/map_site/nginx/", "/src/test_3d/", "/src/ai_site/ai/", "/src/changelog/changelog.html", "/src/changelog/whats_new.json", "/src/robots.txt", "/src/sitemap.xml", "/src/sitemap-library.xml", "/src/web/admin.html"]))
+            "/src/mapmaker.html", "/src/community_previews_3d/", "/src/map_site/html/", "/src/map_site/nginx/", "/src/test_3d/", "/src/ai_site/ai/", "/src/changelog/changelog.html", "/src/changelog/whats_new.json", "/src/robots.txt", "/src/sitemap.xml", "/src/sitemap-library.xml", "/src/web/admin.html"]))
         text = self.docker.text[re.search(r"(?m)^FROM nginx:alpine(@\S+)? AS runner", self.docker.text).start():]
         self.assertEqual(len(re.findall(r"(?m)^USER ", text)), 0)
         self.assertEqual(re.findall(r"(?m)^EXPOSE .*$", text), ["EXPOSE 80"])
@@ -347,10 +352,10 @@ class TheServerImage(unittest.TestCase):
         self.assertEqual(len(compiles), 2, "the compile with the stub version and the one with the real version")
         self.assertEqual(sources_before(self.builder, compiles[0]), ["CMakeLists.txt", "cmake/", "include/", "src/", "third_party/"])
         self.assertIn("-DANTS_BUILD_TOOLS=OFF", self.builder[compiles[0]].text)
-        for step in self.docker.steps:
+        for step in self.builder:
             if step.op == "COPY":
                 for source in step.words[:-1]:
-                    self.assertFalse(source.startswith("tools"), "tools/ is not copied: %s" % source)
+                    self.assertFalse(source.startswith("tools"), "tools/ is not copied into server builder: %s" % source)
 
     def test_the_version_comes_after_the_first_compile_and_before_the_build_id(self):
         first, second = self.compiles()
@@ -383,8 +388,8 @@ class TheServerImage(unittest.TestCase):
 
     def test_the_runner_stage_is_what_it_was(self):
         self.assertEqual(sorted(w for s in self.runner if s.op == "COPY" for w in s.words[:-1]),
-                         sorted(["Original-Ants/Maps/", "Original-Ants/ants.chd", "Community-Maps/*.lvl", "Community-Maps/*.LVL", "Community-Maps/maps.json", "Community-Maps/previews.json", "/src/build/src/ants_thumb/ants_thumb",
-                                 "/src/build/src/ants_server/ants_server"]))
+                         sorted(["assets/maps/", "assets/ui_3d/mapmaker_atlas_3d/", "Community-Maps/*.lvl", "Community-Maps/*.LVL", "Community-Maps/maps.json", "Community-Maps/previews.json",
+                                 "tools/render_map_preview_3d.py", "tools/library_guard.py", "/src/build/src/ants_server/ants_server"]))
         text = self.docker.text[re.search(r"(?m)^FROM debian:\d+-slim(@\S+)? AS runner", self.docker.text).start():]
         self.assertEqual(re.findall(r"(?m)^USER .*$", text), ["USER ants"])
         self.assertEqual(re.findall(r"(?m)^EXPOSE .*$", text), ["EXPOSE 4001 4002 4010 4020"])

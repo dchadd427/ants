@@ -43,9 +43,9 @@
         return Tiles.ground(tab, b[at] | (b[at + 1] << 8));
     }
 
-    // env: {doc, win, base ('mapmaker_atlas/'), far ('/asset_catalog/sprites/'), onChange() (a picture arrived: draw again), onReady(), onFail()}
+    // env: {doc, win, base ('mapmaker_atlas_3d/'), far (''), onChange() (a picture arrived: draw again), onReady(), onFail()}
     function create(env) {
-        var doc = env.doc, win = env.win, base = env.base || 'mapmaker_atlas/', fallbackBase = env.fallbackBase || null, farBase = env.far || '/asset_catalog/sprites/';
+        var doc = env.doc, win = env.win, base = env.base || 'mapmaker_atlas_3d/', fallbackBase = env.fallbackBase || null, farBase = env.far || '';
         var index = null, groundImg = null, objectsImg = null, ready = false, failed = false, farImgs = {}, tiles = [], atlasScale = 1;
         var layer = null, state = null, pending = [], everything = true, later = 0, pics = {}, picCount = 0;
 

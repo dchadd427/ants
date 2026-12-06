@@ -3,7 +3,7 @@ tools/size_limits.py, which reads this file when it is there and adds its names:
 tools/size_limits.py."""
 
 # the whole of web/front/ (pictures, font, scripts, style) and the map maker's own scripts and style, apart from the pictures
-FRONT_BUDGET = 1_900_000
+FRONT_BUDGET = 3_300_000
 EDITOR_BUDGET, EDITOR_GZIP_BUDGET = 430_000, 125_000
 # scripts that load on first use (raw bytes, gzipped; both files of a pair together unless a script is named alone)
 LAZY_BUDGET, LAZY_GZIP_BUDGET = 80_000, 25_500          # the three lazy map maker scripts together

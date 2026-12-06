@@ -162,6 +162,7 @@ async function ensureMapAvailable(mapName, baseUrl, extraOpts) {
   return ensureMapAvailableInDir(mapName, effectiveBaseUrl, {
     cacheDir,
     searchDirs: [
+      resolveResourcePath('assets', 'maps'),
       resolveResourcePath('Original-Ants', 'Maps'),
       resolveResourcePath('Community-Maps'),
       cacheDir,
@@ -415,7 +416,8 @@ function listLocalDiskMaps() {
     }
   };
 
-  scanDir(resolveResourcePath('Original-Ants', 'Maps'), 'official');
+  const standaloneMapsDir = resolveResourcePath('assets', 'maps');
+  scanDir(fs.existsSync(standaloneMapsDir) ? standaloneMapsDir : resolveResourcePath('Original-Ants', 'Maps'), 'official');
   scanDir(communityDir, 'community');
   scanDir(getMapsCacheDir(), 'community');
   return results;

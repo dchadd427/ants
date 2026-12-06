@@ -1559,6 +1559,76 @@ void test_suite_8_fuzzing(const std::string& chd_path, const std::string& map_di
     } TEST_END();
 }
 
+void test_suite_9_standalone_metadata(const std::string& chd_path) {
+    TEST_SUITE("Suite 9: Standalone Pixel-Free ANTSMETA v1 Metadata Parity (Decoupled 3D Runtime)");
+
+    const fs::path meta_path = fs::path(chd_path).parent_path().parent_path() / "assets" / "metadata" / "anim_meta.bin";
+    AssetArchive full;
+    AssetArchive meta;
+    ASSERT_TRUE(full.load_from_file(chd_path));
+    ASSERT_TRUE(fs::is_regular_file(meta_path));
+    ASSERT_TRUE(meta.load_metadata_file(meta_path.string()));
+
+    TEST_CASE("9.1 Zero Pixels & Zero Embedded Audio in Standalone Metadata") {
+        ASSERT_TRUE(meta.is_loaded());
+        ASSERT_TRUE(meta.is_metadata_only());
+        ASSERT_EQ(meta.sound_count(), 0u);
+        ASSERT_EQ(meta.sprite_count(), full.sprite_count());
+        ASSERT_EQ(meta.tag_count(), full.tag_count());
+        ASSERT_EQ(meta.animation_count(), full.animation_count());
+        for (uint32_t i = 0; i < meta.sprite_count(); ++i) {
+            const Sprite& ms = meta.get_sprite(i);
+            const Sprite& fs_sp = full.get_sprite(i);
+            ASSERT_TRUE(ms.pixels.empty());
+            ASSERT_EQ(ms.width, fs_sp.width);
+            ASSERT_EQ(ms.height, fs_sp.height);
+            ASSERT_EQ(ms.name, fs_sp.name);
+        }
+    } TEST_END();
+
+    TEST_CASE("9.2 Exact Table 3 & Table 4 Animation & Directional Mirroring Parity") {
+        for (uint32_t i = 0; i < meta.tag_count(); ++i) {
+            ASSERT_EQ(meta.get_tag(i).id, full.get_tag(i).id);
+            ASSERT_EQ(meta.get_tag(i).name, full.get_tag(i).name);
+        }
+        for (uint32_t i = 0; i < meta.animation_count(); ++i) {
+            const AnimationSequence& ma = meta.get_animation(i);
+            const AnimationSequence& fa = full.get_animation(i);
+            ASSERT_EQ(ma.name, fa.name);
+            ASSERT_EQ(ma.flag1, fa.flag1);
+            ASSERT_EQ(ma.flag2, fa.flag2);
+            ASSERT_EQ(ma.flag3, fa.flag3);
+            ASSERT_EQ(ma.subitems.size(), fa.subitems.size());
+            for (size_t s = 0; s < ma.subitems.size(); ++s) {
+                const auto& msub = ma.subitems[s];
+                const auto& fsub = fa.subitems[s];
+                ASSERT_EQ(msub.val1, fsub.val1);
+                ASSERT_EQ(msub.val2, fsub.val2);
+                ASSERT_EQ(msub.val3, fsub.val3);
+                ASSERT_EQ(msub.box_left, fsub.box_left);
+                ASSERT_EQ(msub.box_top, fsub.box_top);
+                ASSERT_EQ(msub.box_right, fsub.box_right);
+                ASSERT_EQ(msub.box_bottom, fsub.box_bottom);
+                ASSERT_EQ(msub.flags, fsub.flags);
+                ASSERT_EQ(msub.default_sp, fsub.default_sp);
+                ASSERT_EQ(msub.frames.size(), fsub.frames.size());
+                for (size_t f = 0; f < msub.frames.size(); ++f) {
+                    ASSERT_EQ(msub.frames[f].dx, fsub.frames[f].dx);
+                    ASSERT_EQ(msub.frames[f].dy, fsub.frames[f].dy);
+                    ASSERT_EQ(msub.frames[f].sprite_index, fsub.frames[f].sprite_index);
+                }
+            }
+        }
+        const auto* mw = meta.get_directional_animation("agwg", Direction::West);
+        const auto* fw = full.get_directional_animation("agwg", Direction::West);
+        ASSERT_TRUE(mw != nullptr && fw != nullptr);
+        ASSERT_EQ(mw->subitems.size(), fw->subitems.size());
+        if (!mw->subitems.empty() && !mw->subitems[0].frames.empty()) {
+            ASSERT_EQ(mw->subitems[0].frames[0].dx, fw->subitems[0].frames[0].dx);
+        }
+    } TEST_END();
+}
+
 // ============================================================================
 // Main Test Runner
 // ============================================================================
@@ -1591,6 +1661,7 @@ int main() {
     test_suite_6c_loader_parity(map_dir);
     test_suite_7_mirroring(chd_path);
     test_suite_8_fuzzing(chd_path, map_dir);
+    test_suite_9_standalone_metadata(chd_path);
 
     std::cout << "\n=======================================================\n"
               << " TEST SUMMARY\n"
