@@ -253,17 +253,29 @@
           if (Number.isInteger(opts.startWhen) && opts.startWhen >= 1 && opts.startWhen <= 4) {
             params.set('start', String(opts.startWhen));
           }
-          if (opts.name) params.set('name', String(opts.name));
+          if (opts.name) {
+            const cleanName = String(opts.name).trim();
+            if (cleanName) {
+              params.set('name', cleanName);
+              try { if (root.sessionStorage) root.sessionStorage.setItem('ants.joinas', cleanName); } catch (_err) {}
+            }
+          }
           const playUrl = `${baseUrl}/play?${params.toString()}`;
-          root.open(playUrl, '_blank', 'noopener,noreferrer');
+          root.location.href = playUrl;
           return { ok: true, mode: 'browser', url: playUrl };
         }
         const mapKey = mapKeyForWeb(opts.map) || 'treasure';
         const params = new URLSearchParams();
         params.set('map', mapKey);
-        if (opts.name) params.set('name', String(opts.name));
+        if (opts.name) {
+          const cleanName = String(opts.name).trim();
+          if (cleanName) {
+            params.set('name', cleanName);
+            try { if (root.sessionStorage) root.sessionStorage.setItem('ants.joinas', cleanName); } catch (_err) {}
+          }
+        }
         const localUrl = `${baseUrl}/play?${params.toString()}`;
-        root.open(localUrl, '_blank', 'noopener,noreferrer');
+        root.location.href = localUrl;
         return { ok: true, mode: 'browser', url: localUrl };
       },
       async pickBinary() { return { canceled: true, path: '' }; },

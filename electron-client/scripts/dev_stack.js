@@ -799,10 +799,13 @@ function createDevHub() {
     const currentUser = sanitizeUsername(cookies[COOKIE_NAME] || '');
 
     if (pathname === '/hub/me') {
+      const you = buildYouPayload(currentUser);
       sendJson(req, res, 200, {
+        login: true,
         authenticated: Boolean(currentUser),
         discordOAuth: discordCfg.enabled,
-        you: buildYouPayload(currentUser),
+        you: you ? { ...you, mod: isMod(you.role) } : null,
+        ...(currentUser ? { play: { name: currentUser } } : {}),
       });
       return true;
     }
