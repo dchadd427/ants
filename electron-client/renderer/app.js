@@ -105,7 +105,7 @@
 
   function toImageSrc(previewPath, mapName) {
     if (previewPath) {
-      if (previewPath.startsWith('http') || previewPath.startsWith('file://') || previewPath.startsWith('../')) return previewPath;
+      if (previewPath.startsWith('http') || previewPath.startsWith('file://') || previewPath.startsWith('../') || previewPath.startsWith('/')) return previewPath;
       const normalized = previewPath.replace(/\\/g, '/');
       return normalized.startsWith('/') ? `file://${normalized}` : `file:///${normalized}`;
     }

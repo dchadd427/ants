@@ -50,10 +50,59 @@ loadEnvFile(path.join(ELECTRON_DIR, '.env'));
 
 const HOST = '127.0.0.1';
 const PROXY_PORT = Number(process.env.ANTS_DEV_PORT || 8080);
+const WEB_UPSTREAM_PORT = Number(process.env.ANTS_WEB_UPSTREAM_PORT || 8088);
 const TCP_PORT = 4001;
 const WS_PORT = 4002;
 const CTL_PORT = 4010;
 const REPLAY_PORT = 4020;
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.wasm': 'application/wasm',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+};
+
+function serveStaticFile(res, filePath) {
+  try {
+    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) return false;
+    const ext = path.extname(filePath).toLowerCase();
+    const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+    const data = fs.readFileSync(filePath);
+    res.writeHead(200, {
+      'Content-Type': contentType,
+      'Cache-Control': 'no-cache, must-revalidate',
+      'Content-Length': data.length,
+    });
+    res.end(data);
+    return true;
+  } catch (_err) {
+    return false;
+  }
+}
+
+function resolveSafeSubpath(baseDir, urlSubpath) {
+  let decoded = '';
+  try {
+    decoded = decodeURIComponent(urlSubpath);
+  } catch (_err) {
+    return null;
+  }
+  const rel = decoded.replace(/^\/+/, '');
+  if (!rel || rel.includes('\0') || rel.includes('..')) return null;
+  const full = path.resolve(baseDir, rel);
+  const rootWithSep = baseDir.endsWith(path.sep) ? baseDir : baseDir + path.sep;
+  if (full !== baseDir && !full.startsWith(rootWithSep)) return null;
+  return full;
+}
 
 const SERVER_ONLY = process.argv.includes('--server-only');
 const IS_WIN = process.platform === 'win32';
@@ -1102,18 +1151,47 @@ async function main() {
       return;
     }
 
-    // 4. Root dev stack health/info
-    if (p === '/') {
+    // 4. Dev stack health/info
+    if (p === '/dev/health') {
       sendJson(req, res, 200, {
         ok: true,
         dev: true,
         serverUrl: `http://${HOST}:${PROXY_PORT}`,
-        endpoints: ['/lobbies', '/live', '/replays', '/history', '/maps', '/stats', '/busy', '/ws', '/hub/ws', '/hub/login', '/hub/me', '/hub/logout'],
+        webUpstream: `http://${HOST}:${WEB_UPSTREAM_PORT}`,
+        endpoints: ['/', '/play', '/lobbies', '/live', '/replays', '/history', '/maps', '/stats', '/busy', '/ws', '/hub/ws', '/hub/login', '/hub/me', '/hub/logout'],
       });
       return;
     }
 
-    sendJson(req, res, 404, { error: 'Not found', path: p });
+    // 5. Serve the NEW lobby UI directly in Chrome at http://127.0.0.1:8080/
+    if (p === '/' && !parsedUrl.searchParams.has('join')) {
+      if (serveStaticFile(res, path.join(ELECTRON_DIR, 'renderer', 'index.html'))) return;
+    }
+    if (
+      p === '/styles.css' ||
+      p === '/themes.css' ||
+      p === '/app.js' ||
+      p === '/platform_bridge.js' ||
+      p === '/match_history.js' ||
+      p === '/ui_modals.js'
+    ) {
+      if (serveStaticFile(res, path.join(ELECTRON_DIR, 'renderer', p.slice(1)))) return;
+    }
+    if (p === '/src/themes.js') {
+      if (serveStaticFile(res, path.join(ELECTRON_DIR, 'src', 'themes.js'))) return;
+    }
+    if (p.startsWith('/assets/')) {
+      const target = resolveSafeSubpath(path.join(REPO_ROOT, 'assets'), p.slice('/assets/'.length));
+      if (target && serveStaticFile(res, target)) return;
+    }
+    if (p.startsWith('/web/front/')) {
+      const target = resolveSafeSubpath(path.join(REPO_ROOT, 'web', 'front'), p.slice('/web/front/'.length));
+      if (target && serveStaticFile(res, target)) return;
+    }
+
+    // 6. Proxy WebAssembly game (/play, /index.wasm, /index.js, /index.data, /test_3d, etc.) -> local ants-beta Docker container
+    proxyHttp(req, res, WEB_UPSTREAM_PORT);
+    return;
   });
 
   httpServer.on('upgrade', (req, socket, head) => {
@@ -1172,6 +1250,8 @@ async function main() {
 
   const discordCfg = getDiscordOAuthConfig();
   console.log(`[dev_stack] Unified local server ready at http://${HOST}:${PROXY_PORT}`);
+  console.log(`[dev_stack]   Web Lobby: http://${HOST}:${PROXY_PORT}/ (new lobby UI in Chrome)`);
+  console.log(`[dev_stack]   WASM Game: http://${HOST}:${PROXY_PORT}/play -> ${HOST}:${WEB_UPSTREAM_PORT}`);
   console.log(`[dev_stack]   Game WS:   ws://${HOST}:${PROXY_PORT}/ws -> ${HOST}:${WS_PORT}`);
   console.log(`[dev_stack]   Dev Hub:   ws://${HOST}:${PROXY_PORT}/hub/ws (login: http://${HOST}:${PROXY_PORT}/hub/login)`);
   console.log(

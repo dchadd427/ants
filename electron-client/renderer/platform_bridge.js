@@ -2,6 +2,9 @@
   'use strict';
 
   const DEFAULT_SERVER_URL = 'https://beta.playants.org';
+  const IS_HTTP_ORIGIN = Boolean(root.location && /^https?:$/i.test(root.location.protocol) && root.location.origin);
+  const WEB_SERVER_URL = IS_HTTP_ORIGIN ? root.location.origin.replace(/\/+$/, '') : DEFAULT_SERVER_URL;
+  const IS_LOCAL_WEB_DEV = IS_HTTP_ORIGIN && /^(127\.0\.0\.1|localhost)$/i.test(root.location.hostname || '');
   const SETTINGS_STORAGE_KEY = 'ants_uncles_settings_v2';
   const GAME_SETTINGS_STORAGE_KEY = 'ants_uncles_game_settings_v1';
 
@@ -40,14 +43,39 @@
     quickHelp: true,
   };
 
+  const PREVIEW_BASE = IS_HTTP_ORIGIN ? '/web/front/' : '../../web/front/';
   const OFFICIAL_MAPS_FALLBACK = [
-    { name: 'TREASURE.LVL', displayName: 'Treasure', path: 'TREASURE.LVL', category: 'official', previewPath: '../../web/front/preview_treasure.png' },
-    { name: 'GAUNTLET.LVL', displayName: 'Gauntlet', path: 'GAUNTLET.LVL', category: 'official', previewPath: '../../web/front/preview_gauntlet.png' },
-    { name: 'ISLANDS.LVL', displayName: 'Islands', path: 'ISLANDS.LVL', category: 'official', previewPath: '../../web/front/preview_islands.png' },
-    { name: 'MEDIUM.LVL', displayName: 'Medium', path: 'MEDIUM.LVL', category: 'official', previewPath: '../../web/front/preview_medium.png' },
-    { name: 'SMALL.LVL', displayName: 'Small', path: 'SMALL.LVL', category: 'official', previewPath: '../../web/front/preview_small.png' },
-    { name: 'TINY.LVL', displayName: 'Tiny', path: 'TINY.LVL', category: 'official', previewPath: '../../web/front/preview_tiny.png' },
+    { name: 'TREASURE.LVL', displayName: 'Treasure', path: 'TREASURE.LVL', category: 'official', previewPath: `${PREVIEW_BASE}preview_treasure.png` },
+    { name: 'GAUNTLET.LVL', displayName: 'Gauntlet', path: 'GAUNTLET.LVL', category: 'official', previewPath: `${PREVIEW_BASE}preview_gauntlet.png` },
+    { name: 'ISLANDS.LVL', displayName: 'Islands', path: 'ISLANDS.LVL', category: 'official', previewPath: `${PREVIEW_BASE}preview_islands.png` },
+    { name: 'MEDIUM.LVL', displayName: 'Medium', path: 'MEDIUM.LVL', category: 'official', previewPath: `${PREVIEW_BASE}preview_medium.png` },
+    { name: 'SMALL.LVL', displayName: 'Small', path: 'SMALL.LVL', category: 'official', previewPath: `${PREVIEW_BASE}preview_small.png` },
+    { name: 'TINY.LVL', displayName: 'Tiny', path: 'TINY.LVL', category: 'official', previewPath: `${PREVIEW_BASE}preview_tiny.png` },
   ];
+
+  function buildBrowserFillBotsPlan(bots) {
+    if (!Array.isArray(bots) || bots.length === 0) return '';
+    const slots = ['none', 'none', 'none', 'none'];
+    let any = false;
+    for (const bot of bots) {
+      if (!bot || typeof bot !== 'object') continue;
+      if (!Number.isInteger(bot.seat) || bot.seat < 0 || bot.seat > 3) continue;
+      const lvl = typeof bot.level === 'string' ? bot.level.trim().toLowerCase() : '';
+      if (lvl === 'easy' || lvl === 'medium' || lvl === 'hard') {
+        slots[bot.seat] = lvl;
+        any = true;
+      }
+    }
+    return any ? slots.join(',') : '';
+  }
+
+  function mapKeyForWeb(mapName) {
+    const base = String(mapName || '').replace(/^.*[\\/]/, '').replace(/\.lvl$/i, '').toLowerCase();
+    if (base === 'tiny' || base === 'small' || base === 'medium' || base === 'gauntlet' || base === 'treasure' || base === 'islands') {
+      return base;
+    }
+    return '';
+  }
 
   function computeLobbyPool(takenCount, batchSize) {
     const size = Number.isInteger(batchSize) && batchSize > 0 ? batchSize : 50;
@@ -115,6 +143,13 @@
       async getPlatformInfo() {
         const w = (root.screen && root.screen.width) || 1920;
         const h = (root.screen && root.screen.height) || 1080;
+        let devUser = '';
+        if (IS_LOCAL_WEB_DEV) {
+          const me = await fetchJson(`${WEB_SERVER_URL}/hub/me`, 2000);
+          if (me.ok && me.data && me.data.you && me.data.you.name) {
+            devUser = String(me.data.you.name);
+          }
+        }
         return {
           os: 'web',
           arch: 'browser',
@@ -122,8 +157,9 @@
           binaryPath: '',
           dataRoot: '',
           settingsIniPath: '',
-          serverUrl: DEFAULT_SERVER_URL,
-          devMode: false,
+          serverUrl: WEB_SERVER_URL,
+          devMode: IS_LOCAL_WEB_DEV,
+          devUser,
           appVersion: '0.1.0',
           gameRunning: false,
         };
@@ -132,8 +168,8 @@
       async loadSettings() {
         const s = readJsonStorage(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS);
         s.theme = normalizeTheme(s.theme);
-        s.serverUrl = DEFAULT_SERVER_URL;
-        s.devMode = false;
+        s.serverUrl = WEB_SERVER_URL;
+        s.devMode = IS_LOCAL_WEB_DEV;
         return s;
       },
       async saveSettings(patch) {
@@ -143,14 +179,14 @@
         delete clean.devMode;
         const saved = writeJsonStorage(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS, clean);
         saved.theme = normalizeTheme(saved.theme);
-        saved.serverUrl = DEFAULT_SERVER_URL;
-        saved.devMode = false;
+        saved.serverUrl = WEB_SERVER_URL;
+        saved.devMode = IS_LOCAL_WEB_DEV;
         return saved;
       },
       async loadGameSettings() { return readJsonStorage(GAME_SETTINGS_STORAGE_KEY, DEFAULT_GAME_SETTINGS); },
       async saveGameSettings(patch) { return writeJsonStorage(GAME_SETTINGS_STORAGE_KEY, DEFAULT_GAME_SETTINGS, patch); },
       async fetchHubState() {
-        const baseUrl = DEFAULT_SERVER_URL;
+        const baseUrl = WEB_SERVER_URL;
         const [lobbiesRes, liveRes, statsRes] = await Promise.all([
           fetchJson(`${baseUrl}/lobbies`, 4000),
           fetchJson(`${baseUrl}/live`, 4000),
@@ -163,7 +199,7 @@
         return {
           online,
           serverUrl: baseUrl,
-          devMode: false,
+          devMode: IS_LOCAL_WEB_DEV,
           lobbies,
           live,
           stats,
@@ -173,7 +209,7 @@
         };
       },
       async fetchMatchHistory(options) {
-        const baseUrl = DEFAULT_SERVER_URL;
+        const baseUrl = WEB_SERVER_URL;
         const limit = options && Number.isInteger(options.limit) ? options.limit : 50;
         const historyRes = await fetchJson(`${baseUrl}/history?limit=${limit}`, 6000);
         if (historyRes.ok && historyRes.data && Array.isArray(historyRes.data.history)) {
@@ -186,38 +222,72 @@
         return { ok: false, source: 'none', serverUrl: baseUrl, items: [], total: 0, error: 'Match history is unavailable.' };
       },
       async launchGame(options) {
-        const baseUrl = DEFAULT_SERVER_URL;
-        if (options && options.liveId) {
-          const watchUrl = `${baseUrl}/play?live=${encodeURIComponent(options.liveId)}`;
+        const baseUrl = WEB_SERVER_URL;
+        const opts = options && typeof options === 'object' ? options : {};
+        if (opts.liveId) {
+          const watchUrl = `${baseUrl}/play?live=${encodeURIComponent(opts.liveId)}`;
           root.open(watchUrl, '_blank', 'noopener,noreferrer');
           return { ok: true, mode: 'browser', url: watchUrl };
         }
-        if (options && options.replayFile) {
-          const replayUrl = `${baseUrl}/play?replay=${encodeURIComponent(options.replayFile)}`;
+        if (opts.replayFile) {
+          const replayUrl = `${baseUrl}/play?replay=${encodeURIComponent(opts.replayFile)}`;
           root.open(replayUrl, '_blank', 'noopener,noreferrer');
           return { ok: true, mode: 'browser', url: replayUrl };
         }
-        if (options && options.joinUrl) {
-          root.open(options.joinUrl, '_blank', 'noopener,noreferrer');
-          return { ok: true, mode: 'browser', url: options.joinUrl };
+        if (opts.room || opts.joinUrl) {
+          const params = new URLSearchParams();
+          params.set('join', '/ws');
+          if (opts.room) params.set('room', String(opts.room));
+          const mapKey = mapKeyForWeb(opts.roomMap || opts.map);
+          if (mapKey) params.set('roommap', mapKey);
+          if (Number.isInteger(opts.roomSeats) && opts.roomSeats >= 2 && opts.roomSeats <= 4) {
+            params.set('roomseats', String(opts.roomSeats));
+          }
+          if (opts.roomTeams && opts.roomTeams !== 'ffa') params.set('roomteams', String(opts.roomTeams));
+          if (opts.roomLeaderStart) params.set('roomleaderstart', '1');
+          if (Number.isInteger(opts.seat) && opts.seat >= 0 && opts.seat <= 3) params.set('seat', String(opts.seat));
+          const fillPlan = typeof opts.fillBots === 'string' && opts.fillBots.trim()
+            ? opts.fillBots.trim()
+            : buildBrowserFillBotsPlan(opts.bots);
+          if (fillPlan) params.set('fill', fillPlan);
+          if (Number.isInteger(opts.startWhen) && opts.startWhen >= 1 && opts.startWhen <= 4) {
+            params.set('start', String(opts.startWhen));
+          }
+          if (opts.name) params.set('name', String(opts.name));
+          const playUrl = `${baseUrl}/play?${params.toString()}`;
+          root.open(playUrl, '_blank', 'noopener,noreferrer');
+          return { ok: true, mode: 'browser', url: playUrl };
         }
-        if (options && options.room) {
-          const roomUrl = `${baseUrl}/?room=${encodeURIComponent(options.room)}`;
-          root.open(roomUrl, '_blank', 'noopener,noreferrer');
-          return { ok: true, mode: 'browser', url: roomUrl };
-        }
-        const msg = 'Desktop binary launch requires the Ants & Uncles desktop client.';
-        statusListeners.forEach((fn) => fn({ state: 'error', error: msg }));
-        return { ok: false, error: msg };
+        const mapKey = mapKeyForWeb(opts.map) || 'treasure';
+        const params = new URLSearchParams();
+        params.set('map', mapKey);
+        if (opts.name) params.set('name', String(opts.name));
+        const localUrl = `${baseUrl}/play?${params.toString()}`;
+        root.open(localUrl, '_blank', 'noopener,noreferrer');
+        return { ok: true, mode: 'browser', url: localUrl };
       },
       async pickBinary() { return { canceled: true, path: '' }; },
       async loginDiscord() {
-        root.open(`${DEFAULT_SERVER_URL}/hub/login?next=home`, '_blank', 'noopener,noreferrer');
-        return { ok: true, mode: 'browser' };
+        const loginUrl = `${WEB_SERVER_URL}/hub/login?next=home`;
+        const popup = root.open(loginUrl, 'ants_discord_login', 'width=520,height=740,menubar=no,toolbar=no,status=no');
+        if (!popup) {
+          root.location.href = loginUrl;
+          return { ok: true, mode: 'browser' };
+        }
+        return new Promise((resolve) => {
+          const timer = setInterval(async () => {
+            if (!popup || popup.closed) {
+              clearInterval(timer);
+              const me = await fetchJson(`${WEB_SERVER_URL}/hub/me`, 2500);
+              const devUser = me.ok && me.data && me.data.you && me.data.you.name ? String(me.data.you.name) : '';
+              resolve({ ok: Boolean(devUser || (me.ok && me.data && me.data.authenticated)), devUser, mode: 'browser' });
+            }
+          }, 250);
+        });
       },
       async logoutDiscord() {
         try {
-          await fetch(`${DEFAULT_SERVER_URL}/hub/logout`, { method: 'POST', credentials: 'include' });
+          await fetch(`${WEB_SERVER_URL}/hub/logout`, { method: 'POST', credentials: 'include' });
         } catch (_err) {}
         return { ok: true };
       },
