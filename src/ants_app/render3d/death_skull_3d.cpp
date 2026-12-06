@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -16,18 +17,6 @@ namespace {
 constexpr float kPi = 3.14159265358979323846f;
 constexpr float kTwoPi = 6.28318530717958647692f;
 constexpr float kClipFps = 30.0f;
-
-// Base pitch (-28 deg around X) tilts the +Z skull face upward toward the 53 deg oblique camera
-// so eye sockets, nasal cavity, cheekbones, teeth, and crossed femurs read boldly at every zoom.
-constexpr float kEmblemTiltX = -0.48869219f;  // -28 degrees
-constexpr float kSkullCenterY = 0.54f;
-constexpr float kSkullCenterZ = 0.06f;
-constexpr float kJawHingeY = 0.40f;
-constexpr float kJawHingeZ = 0.09f;
-constexpr float kCrossCenterY = 0.44f;
-constexpr float kFemurFrontZ = -0.15f;
-constexpr float kFemurBackZ = -0.23f;
-constexpr float kFemurCrossAngle = 0.59341195f;  // 34 degrees
 
 inline float clamp01(float v) noexcept { return std::clamp(v, 0.0f, 1.0f); }
 
@@ -79,6 +68,11 @@ inline Vec3 rot_z(Vec3 v, float rad) noexcept {
     return {v.x * c - v.y * s, v.x * s + v.y * c, v.z};
 }
 
+// Applies exact glTF rotate_xyz(rx, ry, rz) = Rz * Ry * Rx (matches mesh_core.py / gameplay_clips.py).
+inline Vec3 rotate_xyz(Vec3 v, Vec3 e) noexcept {
+    return rot_z(rot_y(rot_x(v, e.x), e.y), e.z);
+}
+
 // Row-major 3x4 affine matrix: p' = M * p + t.
 struct Mat3x4 {
     float m[12]{
@@ -88,34 +82,33 @@ struct Mat3x4 {
     };
 };
 
-Mat3x4 make_trs(Vec3 t, float rx, float ry, float rz, float scale) noexcept {
-    const float s = std::max(scale, kDeathSkullMinSafeScale);
-    // Intrinsic Z -> X -> Y rotation order: R = Ry * Rx * Rz.
+// Builds TRS matrix using exact R = Rz * Ry * Rx (X first, then Y, then Z) to match gameplay_clips.py 1:1.
+Mat3x4 make_trs_xyz(Vec3 t, float rx, float ry, float rz, float scale) noexcept {
+    const float s = std::max(scale, kAntSkeletonMinSafeScale);
     const float cx = std::cos(rx), sx = std::sin(rx);
     const float cy = std::cos(ry), sy = std::sin(ry);
     const float cz = std::cos(rz), sz = std::sin(rz);
 
-    // Rz = [cz -sz 0; sz cz 0; 0 0 1]
-    // Rx * Rz:
-    const float a00 = cz,       a01 = -sz,      a02 = 0.0f;
-    const float a10 = cx * sz,  a11 = cx * cz,  a12 = -sx;
-    const float a20 = sx * sz,  a21 = sx * cz,  a22 = cx;
+    // Ry * Rx:
+    const float b00 = cy,       b01 = sy * sx,  b02 = sy * cx;
+    const float b10 = 0.0f,     b11 = cx,       b12 = -sx;
+    const float b20 = -sy,      b21 = cy * sx,  b22 = cy * cx;
 
-    // Ry * (Rx * Rz):
+    // Rz * (Ry * Rx):
     Mat3x4 out{};
-    out.m[0]  = (cy * a00 + sy * a20) * s;
-    out.m[1]  = (cy * a01 + sy * a21) * s;
-    out.m[2]  = (cy * a02 + sy * a22) * s;
+    out.m[0]  = (cz * b00 - sz * b10) * s;
+    out.m[1]  = (cz * b01 - sz * b11) * s;
+    out.m[2]  = (cz * b02 - sz * b12) * s;
     out.m[3]  = t.x;
 
-    out.m[4]  = a10 * s;
-    out.m[5]  = a11 * s;
-    out.m[6]  = a12 * s;
+    out.m[4]  = (sz * b00 + cz * b10) * s;
+    out.m[5]  = (sz * b01 + cz * b11) * s;
+    out.m[6]  = (sz * b02 + cz * b12) * s;
     out.m[7]  = t.y;
 
-    out.m[8]  = (-sy * a00 + cy * a20) * s;
-    out.m[9]  = (-sy * a01 + cy * a21) * s;
-    out.m[10] = (-sy * a02 + cy * a22) * s;
+    out.m[8]  = b20 * s;
+    out.m[9]  = b21 * s;
+    out.m[10] = b22 * s;
     out.m[11] = t.z;
     return out;
 }
@@ -137,6 +130,53 @@ Mat3x4 mul_mat3x4(const Mat3x4& a, const Mat3x4& b) noexcept {
             ar[3];
     }
     return r;
+}
+
+inline Vec3 xform_point(const Mat3x4& m, Vec3 p) noexcept {
+    return {
+        m.m[0] * p.x + m.m[1] * p.y + m.m[2] * p.z + m.m[3],
+        m.m[4] * p.x + m.m[5] * p.y + m.m[6] * p.z + m.m[7],
+        m.m[8] * p.x + m.m[9] * p.y + m.m[10] * p.z + m.m[11]
+    };
+}
+
+struct SkeletonAnchors {
+    Vec3 head{};
+    Vec3 jaw_rel{};
+    Vec3 thorax{};
+    Vec3 gaster{};
+    std::array<Vec3, 6> limb{};  // 0:ArmL, 1:ArmR, 2:MidL, 3:MidR, 4:RearL, 5:RearR
+    float com_y{0.43f};
+};
+
+SkeletonAnchors make_anchors(bool is_combat) noexcept {
+    SkeletonAnchors a{};
+    if (is_combat) {
+        a.head    = {0.0f, 0.80f, 0.11f};
+        a.jaw_rel = {0.0f, -0.115f, 0.068f};
+        a.thorax  = {0.0f, 0.50f, -0.02f};
+        a.gaster  = {0.0f, 0.25f, -0.12f};
+        a.limb[0] = {+0.275f, 0.625f, -0.010f};  // Arm L
+        a.limb[1] = {-0.275f, 0.625f, -0.010f};  // Arm R
+        a.limb[2] = {+0.145f, 0.285f, +0.025f};  // Mid Leg L
+        a.limb[3] = {-0.145f, 0.285f, +0.025f};  // Mid Leg R
+        a.limb[4] = {+0.135f, 0.265f, -0.055f};  // Rear Leg L
+        a.limb[5] = {-0.135f, 0.265f, -0.055f};  // Rear Leg R
+        a.com_y   = 0.40f;
+    } else {
+        a.head    = {0.0f, 0.70f, 0.03f};
+        a.jaw_rel = {0.0f, -0.105f, 0.058f};
+        a.thorax  = {0.0f, 0.39f, -0.01f};
+        a.gaster  = {0.0f, 0.26f, -0.09f};
+        a.limb[0] = {+0.092f, 0.460f, +0.012f};  // Arm L
+        a.limb[1] = {-0.092f, 0.460f, +0.012f};  // Arm R
+        a.limb[2] = {+0.074f, 0.295f, +0.015f};  // Mid Leg L
+        a.limb[3] = {-0.074f, 0.295f, +0.015f};  // Mid Leg R
+        a.limb[4] = {+0.070f, 0.275f, -0.045f};  // Rear Leg L
+        a.limb[5] = {-0.070f, 0.275f, -0.045f};  // Rear Leg R
+        a.com_y   = 0.43f;
+    }
+    return a;
 }
 
 class MeshBuilder {
@@ -162,8 +202,8 @@ public:
                     sphi / std::max(radii.y, 1e-4f),
                     cphi * sth / std::max(radii.z, 1e-4f)
                 };
-                local = rot_y(rot_x(rot_z(local, rot_rad.z), rot_rad.x), rot_rad.y);
-                nrm = normalize3(rot_y(rot_x(rot_z(nrm, rot_rad.z), rot_rad.x), rot_rad.y));
+                local = rotate_xyz(local, rot_rad);
+                nrm = normalize3(rotate_xyz(nrm, rot_rad));
                 push_vertex(center + local, nrm, node_idx, mat_idx);
             }
         }
@@ -180,9 +220,9 @@ public:
         }
     }
 
-    /// Adds the anatomically sculpted skull cranium dome with parietal fullness, temporal hollows,
-    /// brow fullness, and smooth recomputed vertex normals.
-    void add_sculpted_cranium(uint8_t node_idx, uint8_t mat_idx, int seg_u, int seg_v) {
+    /// Adds a sculpted rounded ant cranium dome with stylized cheeks and smooth recomputed normals.
+    void add_ant_cranium(Vec3 radii, bool is_combat, uint8_t node_idx, uint8_t mat_idx,
+                         int seg_u, int seg_v) {
         const uint32_t base = static_cast<uint32_t>(cpu_.vertices.size());
         const uint32_t stride = static_cast<uint32_t>(seg_u + 1);
 
@@ -196,31 +236,28 @@ public:
                 const float sy = sphi;
                 const float sz = cphi * std::sin(th);
 
-                // Base cranial proportions: broad domed top, gently tapered lower temple/base
-                float px = sx * 0.275f;
-                float py = 0.068f + sy * 0.258f;
-                float pz = -0.025f + sz * 0.242f;
+                float px = sx * radii.x;
+                float py = sy * radii.y;
+                float pz = sz * radii.z;
 
-                // Subtle wide parietal dome on upper hemisphere
-                const float upper_dome = smooth01((sy - 0.05f) / 0.65f);
-                px *= 1.0f + 0.075f * upper_dome;
-                pz *= 1.0f + 0.045f * upper_dome;
+                // Stylized broad heart/oval upper ant cranium tapering cleanly to lower jaw
+                const float upper_full = smooth01((sy - 0.04f) / 0.65f);
+                px *= 1.0f + (is_combat ? 0.08f : 0.06f) * upper_full;
 
-                // Crisp temporal narrowing on the lower-front sides for real skull silhouette
-                const float temple_x = smooth01((std::fabs(sx) - 0.52f) / 0.42f);
-                const float temple_y = 1.0f - smooth01((std::fabs(sy + 0.14f)) / 0.44f);
-                const float temple_z = smooth01((sz + 0.20f) / 0.70f);
-                px *= 1.0f - 0.16f * temple_x * temple_y * temple_z;
+                const float lower_taper = smooth01((-sy - 0.22f) / 0.72f);
+                px *= 1.0f - (is_combat ? 0.22f : 0.30f) * lower_taper;
+                pz *= 1.0f - 0.14f * lower_taper;
 
-                // Taper lower occipital base smoothly into the upper jaw/neck
-                const float lower_taper = smooth01((-sy - 0.25f) / 0.68f);
-                px *= 1.0f - 0.28f * lower_taper;
-                pz *= 1.0f - 0.18f * lower_taper;
+                // Subtle cheek/zygomatic flare just below eye level
+                const float cheek = (1.0f - smooth01(std::fabs(sy + 0.14f) / 0.38f)) *
+                                    smooth01((std::fabs(sx) - 0.50f) / 0.42f) *
+                                    smooth01((sz + 0.10f) / 0.75f);
+                px += (sx >= 0.0f ? 1.0f : -1.0f) * (is_combat ? 0.018f : 0.012f) * cheek;
 
-                // Slight forehead fullness above the eye sockets
-                const float brow_band = (1.0f - smooth01(std::fabs(sy - 0.22f) / 0.32f)) *
-                                        smooth01((sz - 0.45f) / 0.50f);
-                pz += 0.020f * brow_band;
+                // Gentle forehead ridge above eye sockets
+                const float brow = (1.0f - smooth01(std::fabs(sy - 0.24f) / 0.30f)) *
+                                   smooth01((sz - 0.42f) / 0.50f);
+                pz += (is_combat ? 0.026f : 0.014f) * brow;
 
                 push_vertex({px, py, pz}, {sx, sy, sz}, node_idx, mat_idx);
             }
@@ -237,12 +274,11 @@ public:
                 cpu_.indices.push_back(b); cpu_.indices.push_back(c); cpu_.indices.push_back(d);
             }
         }
-
         recompute_smooth_normals(base, static_cast<uint32_t>(cpu_.vertices.size()), idx_start,
                                  static_cast<uint32_t>(cpu_.indices.size()), stride, seg_u, seg_v);
     }
 
-    /// Adds a tapered cylindrical bone/strut segment from `a` to `b` with outward CCW winding.
+    /// Adds a tapered cylindrical bone segment from `a` to `b` with strictly outward CCW winding.
     void add_tapered_tube(Vec3 a, Vec3 b, float rad_a, float rad_b,
                           uint8_t node_idx, uint8_t mat_idx, int sides) {
         const Vec3 d = b - a;
@@ -269,74 +305,74 @@ public:
             const uint32_t a1 = base + next;
             const uint32_t b0 = base + static_cast<uint32_t>(sides) + static_cast<uint32_t>(s);
             const uint32_t b1 = base + static_cast<uint32_t>(sides) + next;
-            // (a1 - a0) x (b0 - a0) = (+u) x (+f) = +r (strictly outward CCW)
             cpu_.indices.push_back(a0); cpu_.indices.push_back(a1); cpu_.indices.push_back(b0);
             cpu_.indices.push_back(a1); cpu_.indices.push_back(b1); cpu_.indices.push_back(b0);
         }
     }
 
-    /// Adds an anatomically tapered horizontal femur centered at (0, 0, 0) along local X
-    /// with paired condyle knuckle bulbs at both ends (x = -0.50 and x = +0.50).
-    void add_femur(uint8_t node_idx, uint8_t mat_idx) {
-        static constexpr float kStationsX[7] = {
-            -0.46f, -0.34f, -0.17f, 0.00f, +0.17f, +0.34f, +0.46f
-        };
-        static constexpr float kStationsR[7] = {
-            0.068f, 0.052f, 0.044f, 0.041f, 0.044f, 0.052f, 0.068f
-        };
-        constexpr int kSides = 12;
-        const uint32_t base = static_cast<uint32_t>(cpu_.vertices.size());
-
-        // Shaft axis is +X, orthonormal radial plane is (Y, Z) with +Y x +Z = +X? Wait:
-        // Let r = (0, 1, 0), u = (0, 0, 1), f = (1, 0, 0): u x f = (0,0,1) x (1,0,0) = (0,1,0) = +r!
-        for (int st = 0; st < 7; ++st) {
-            const float x = kStationsX[st];
-            const float rad = kStationsR[st];
-            // Compute axial slope for smooth flared-shaft normals
-            const float dr = (st == 0) ? (kStationsR[1] - kStationsR[0]) / (kStationsX[1] - kStationsX[0])
-                           : (st == 6) ? (kStationsR[6] - kStationsR[5]) / (kStationsX[6] - kStationsX[5])
-                           : (kStationsR[st + 1] - kStationsR[st - 1]) / (kStationsX[st + 1] - kStationsX[st - 1]);
-            for (int s = 0; s < kSides; ++s) {
-                const float ang = kTwoPi * (static_cast<float>(s) / static_cast<float>(kSides));
-                const float cy = std::cos(ang);
-                const float cz = std::sin(ang);
-                const Vec3 pos{x, cy * rad, cz * rad * 0.92f};
-                const Vec3 nrm = normalize3({-dr, cy, cz / 0.92f});
-                push_vertex(pos, nrm, node_idx, mat_idx);
-            }
+    /// Adds a smooth polyline bone (ribs, curved antennae, jaw arcs) with spherical end caps.
+    void add_bone_polyline(const std::vector<Vec3>& pts, const std::vector<float>& rads,
+                           uint8_t node_idx, uint8_t mat_idx, int sides) {
+        if (pts.size() < 2u || pts.size() != rads.size()) return;
+        for (size_t i = 0u; i + 1u < pts.size(); ++i) {
+            add_tapered_tube(pts[i], pts[i + 1u], rads[i], rads[i + 1u], node_idx, mat_idx, sides);
         }
-        for (int st = 0; st < 6; ++st) {
-            const uint32_t r0 = base + static_cast<uint32_t>(st * kSides);
-            const uint32_t r1 = r0 + static_cast<uint32_t>(kSides);
-            for (int s = 0; s < kSides; ++s) {
-                const uint32_t next = static_cast<uint32_t>((s + 1) % kSides);
-                const uint32_t a0 = r0 + static_cast<uint32_t>(s);
-                const uint32_t a1 = r0 + next;
-                const uint32_t b0 = r1 + static_cast<uint32_t>(s);
-                const uint32_t b1 = r1 + next;
-                cpu_.indices.push_back(a0); cpu_.indices.push_back(a1); cpu_.indices.push_back(b0);
-                cpu_.indices.push_back(a1); cpu_.indices.push_back(b1); cpu_.indices.push_back(b0);
-            }
+        for (size_t i = 1u; i + 1u < pts.size(); ++i) {
+            const float r = rads[i] * 1.04f;
+            add_ellipsoid(pts[i], {r, r, r}, {0.0f, 0.0f, 0.0f}, node_idx, mat_idx, 6, 4);
         }
+        const float r0 = rads.front();
+        const float r1 = rads.back();
+        add_ellipsoid(pts.front(), {r0, r0, r0}, {0.0f, 0.0f, 0.0f}, node_idx, mat_idx, 6, 4);
+        add_ellipsoid(pts.back(),  {r1, r1, r1}, {0.0f, 0.0f, 0.0f}, node_idx, mat_idx, 6, 4);
+    }
 
-        // Paired sculpted condyle knuckle bulbs at both ends (iconic X-bone silhouette)
+    /// Adds one pair of curved horizontal ivory ribs arcing from spine to sternum around a ribcage.
+    void add_rib_pair(float y_back, float y_front, float z_back, float z_front,
+                      float half_w, float rib_r, uint8_t node_idx, uint8_t mat_idx) {
+        const float z_mid = 0.5f * (z_back + z_front);
+        const float y_mid = 0.5f * (y_back + y_front) - 0.008f;
         for (float side : {-1.0f, +1.0f}) {
-            add_ellipsoid({side * 0.445f, 0.0f, 0.0f}, {0.062f, 0.072f, 0.060f}, {0.0f, 0.0f, 0.0f},
-                          node_idx, mat_idx, 10, 6);
-            add_ellipsoid({side * 0.505f, +0.052f, 0.0f}, {0.074f, 0.068f, 0.066f}, {0.0f, 0.0f, side * 0.18f},
-                          node_idx, mat_idx, 10, 7);
-            add_ellipsoid({side * 0.505f, -0.052f, 0.0f}, {0.074f, 0.068f, 0.066f}, {0.0f, 0.0f, -side * 0.18f},
-                          node_idx, mat_idx, 10, 7);
+            std::vector<Vec3> pts = {
+                {side * 0.022f,          y_back,  z_back},
+                {side * (half_w * 0.72f), lerpf(y_back, y_mid, 0.5f), lerpf(z_back, z_mid, 0.45f) - 0.010f},
+                {side * half_w,          y_mid,   z_mid},
+                {side * (half_w * 0.78f), lerpf(y_mid, y_front, 0.6f), lerpf(z_mid, z_front, 0.75f)},
+                {side * 0.022f,          y_front, z_front},
+            };
+            std::vector<float> rads = {
+                rib_r * 0.90f, rib_r * 1.05f, rib_r * 1.12f, rib_r * 1.00f, rib_r * 0.86f
+            };
+            add_bone_polyline(pts, rads, node_idx, mat_idx, 7);
         }
     }
 
-    /// Adds a compact angular faceted bone shard centered around local (0, 0, 0).
-    void add_bone_shard(Vec3 radii, Vec3 tilt, uint8_t node_idx, uint8_t mat_idx) {
-        add_ellipsoid({0.0f, 0.0f, 0.0f}, radii, tilt, node_idx, mat_idx, 7, 5);
-        add_ellipsoid({radii.x * 0.45f, radii.y * 0.25f, 0.0f},
-                      {radii.x * 0.62f, radii.y * 0.55f, radii.z * 0.70f},
-                      {tilt.x + 0.3f, tilt.y - 0.2f, tilt.z + 0.5f},
-                      node_idx, mat_idx, 6, 4);
+    /// Adds an articulated 3-segment bone limb (femur + knuckle + tibia + knuckle + foot/paw)
+    /// anchored at local (0, 0, 0).
+    void add_bone_limb(Vec3 joint_mid, Vec3 joint_end, Vec3 tip_end,
+                       float rad_upper, float rad_lower, float knuckle_r,
+                       uint8_t node_idx) {
+        // Shoulder/hip socket cap (shaded aged ivory mat 2)
+        add_ellipsoid({0.0f, 0.0f, 0.0f}, {knuckle_r * 1.05f, knuckle_r * 1.05f, knuckle_r * 1.05f},
+                      {0.0f, 0.0f, 0.0f}, node_idx, 2u, 8, 5);
+        // Femur / Humerus (bright ivory mat 0, pinched slightly at mid-shaft)
+        const Vec3 mid_u = joint_mid * 0.5f;
+        add_tapered_tube({0.0f, 0.0f, 0.0f}, mid_u, rad_upper * 1.12f, rad_upper * 0.86f, node_idx, 0u, 8);
+        add_tapered_tube(mid_u, joint_mid, rad_upper * 0.86f, rad_upper * 1.10f, node_idx, 0u, 8);
+        // Knee / Elbow double knuckle bulb (aged ivory mat 2)
+        add_ellipsoid(joint_mid, {knuckle_r * 1.18f, knuckle_r * 1.08f, knuckle_r * 1.12f},
+                      {0.0f, 0.0f, 0.0f}, node_idx, 2u, 8, 6);
+        // Tibia / Forearm (bright ivory mat 0)
+        const Vec3 mid_l = (joint_mid + joint_end) * 0.5f;
+        add_tapered_tube(joint_mid, mid_l, rad_lower * 1.08f, rad_lower * 0.84f, node_idx, 0u, 8);
+        add_tapered_tube(mid_l, joint_end, rad_lower * 0.84f, rad_lower * 1.02f, node_idx, 0u, 8);
+        // Ankle / Wrist bulb (aged ivory mat 2)
+        add_ellipsoid(joint_end, {knuckle_r * 0.92f, knuckle_r * 0.88f, knuckle_r * 0.92f},
+                      {0.0f, 0.0f, 0.0f}, node_idx, 2u, 7, 5);
+        // Bony paw / foot + twin toe knuckles (bright ivory mat 0)
+        add_tapered_tube(joint_end, tip_end, rad_lower * 0.85f, rad_lower * 0.72f, node_idx, 0u, 7);
+        add_ellipsoid(tip_end, {knuckle_r * 1.10f, knuckle_r * 0.72f, knuckle_r * 1.18f},
+                      {0.0f, 0.0f, 0.0f}, node_idx, 0u, 7, 5);
     }
 
 private:
@@ -372,7 +408,6 @@ private:
             accum[i1 - v_begin] = accum[i1 - v_begin] + fn;
             accum[i2 - v_begin] = accum[i2 - v_begin] + fn;
         }
-        // Stitch seam vertices (iu == 0 and iu == seg_u) so no lighting crease appears at theta = 0
         for (int iv = 0; iv <= seg_v; ++iv) {
             const size_t left = static_cast<size_t>(iv) * stride;
             const size_t right = left + static_cast<size_t>(seg_u);
@@ -380,7 +415,6 @@ private:
             accum[left] = merged;
             accum[right] = merged;
         }
-        // Average north and south pole normals across the whole ring so the dome top has zero pinch
         for (int pole_iv : {0, seg_v}) {
             Vec3 pole_sum{0.0f, 0.0f, 0.0f};
             const size_t row_base = static_cast<size_t>(pole_iv) * stride;
@@ -391,7 +425,7 @@ private:
                 accum[row_base + static_cast<size_t>(iu)] = pole_sum;
             }
         }
-        for (size_t k = 0; k < count; ++k) {
+        for (size_t k = 0u; k < count; ++k) {
             const Vec3 n = normalize3(accum[k]);
             cpu_.vertices[v_begin + static_cast<uint32_t>(k)].nx = n.x;
             cpu_.vertices[v_begin + static_cast<uint32_t>(k)].ny = n.y;
@@ -402,246 +436,135 @@ private:
     BakedGltfCpu& cpu_;
 };
 
-// Evaluates all 8 node transforms for rest pose (variant < 0) or Stage 2 clip (variant 0..3, s in [0, 1]).
-std::array<Mat3x4, kDeathSkullNodeCount> eval_pose(int variant, float s) noexcept {
-    std::array<Mat3x4, kDeathSkullNodeCount> out{};
+// Evaluates all 10 node world-model matrices before automatic floor-clamping & sink offset.
+// variant < 0 -> upright rest pose; variant 0..3 -> exact Death1..Death4 fallen pose matching gameplay_clips.py.
+std::array<Mat3x4, kAntSkeletonNodeCount> eval_raw_pose(const SkeletonAnchors& anc,
+                                                        bool is_combat,
+                                                        int variant,
+                                                        float settle_t,
+                                                        float root_scale) noexcept {
+    std::array<Mat3x4, kAntSkeletonNodeCount> out{};
 
-    // Emblem shared pivot: tilts back -28 deg around X toward the 53 deg oblique camera.
-    float emb_tx = 0.0f;
-    float emb_ty = 0.0f;
-    float emb_tz = 0.0f;
-    float emb_rx = kEmblemTiltX;
-    float emb_ry = 0.0f;
-    float emb_rz = 0.0f;
-    float emb_scale = 1.0f;
+    Vec3 root_e{0.0f, 0.0f, 0.0f};
+    Vec3 root_off{0.0f, 0.0f, 0.0f};
+    Vec3 head_e{0.0f, 0.0f, 0.0f};
+    float jaw_open = 0.14f;
+    float gaster_rx = 0.0f;
 
-    // Crossed-femur scissor opening angle during pop-in
-    float cross_ang = kFemurCrossAngle;
+    // Per-limb local Euler rotations (0:ArmL, 1:ArmR, 2:MidL, 3:MidR, 4:RearL, 5:RearR)
+    std::array<Vec3, 6> limb_e{};
 
-    // Per-node overrides applied in emblem space or world space during disintegration
-    Vec3 skull_off{0.0f, 0.0f, 0.0f};
-    Vec3 skull_rot{0.0f, 0.0f, 0.0f};
-    float skull_sc = 1.0f;
+    const float limp = smooth01(settle_t);
+    const float arm_splay_mul = is_combat ? 0.68f : 1.0f;
 
-    Vec3 jaw_off{0.0f, 0.0f, 0.0f};
-    float jaw_open_rx = 0.04f;  // subtle menacing grin gap at rest
-    float jaw_rot_y = 0.0f;
-    float jaw_rot_z = 0.0f;
-    float jaw_sc = 1.0f;
-
-    std::array<Vec3, 2> bone_off{{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}}};
-    std::array<Vec3, 2> bone_rot{{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}}};
-    std::array<float, 2> bone_sc{1.0f, 1.0f};
-
-    std::array<Vec3, 4> shard_pos{{
-        {0.0f, kSkullCenterY, 0.0f},
-        {0.0f, kSkullCenterY, 0.0f},
-        {0.0f, kSkullCenterY, 0.0f},
-        {0.0f, kSkullCenterY, 0.0f}
-    }};
-    std::array<Vec3, 4> shard_rot{};
-    std::array<float, 4> shard_sc{
-        kDeathSkullMinSafeScale, kDeathSkullMinSafeScale,
-        kDeathSkullMinSafeScale, kDeathSkullMinSafeScale
-    };
-
-    if (variant >= 0) {
-        s = clamp01(s);
-
-        // 1. Shared Elastic Pop-In (s = 0.00..0.22): emerges out of the smoke puff right over the fallen ant
-        if (s < 0.22f) {
-            const float p = s / 0.22f;
-            const float rise = smooth01(p);
-            const float overshoot = std::sin(p * kPi) * 0.24f * (1.0f - 0.35f * p);
-            emb_scale = std::max(0.06f, lerpf(0.06f, 1.0f, rise) + overshoot);
-            emb_ty = lerpf(-0.14f, 0.0f, rise) + std::sin(p * kPi) * 0.07f;
-            emb_rz = std::sin(p * kTwoPi) * 0.14f * (1.0f - p);
-            cross_ang = lerpf(0.18f, kFemurCrossAngle, smooth01(p / 0.85f));
-        }
-
-        // 2. Living Hold Accent (s = 0.22..0.60) + 3. Distinct Variant Disintegrations (s = 0.60..1.00)
-        const float hold_u = clamp01((s - 0.22f) / 0.38f);
-        const float d_lin = clamp01((s - 0.60f) / 0.40f);
-        const float d_sm = smooth01(d_lin);
-
-        static constexpr float kShardDirX[4] = {-0.88f, +0.92f, -0.68f, +0.74f};
-        static constexpr float kShardDirZ[4] = {+0.54f, +0.46f, -0.62f, -0.58f};
-
-        if (variant == 0) {
-            // death1 (0.92s): rattle + jaw drop + radial outward scatter of crossbones & shards
-            if (s >= 0.22f && s < 0.60f) {
-                const float rattle_env = smooth01((hold_u - 0.55f) / 0.45f);
-                emb_rz += std::sin(hold_u * 6.0f * kPi) * 0.09f * rattle_env;
-                jaw_open_rx += 0.12f * rattle_env * (0.5f + 0.5f * std::sin(hold_u * 8.0f * kPi));
-            }
-            if (d_lin > 0.0f) {
-                const float shrink = 1.0f - smooth01((d_lin - 0.24f) / 0.76f);
-                const float rattle = std::sin(d_lin * 5.0f * kPi) * (1.0f - d_lin);
-                skull_off = {0.0f, 0.14f * std::sin(d_lin * kPi) - 0.10f * d_sm, -0.05f * d_sm};
-                skull_rot = {-0.26f * d_sm, 0.22f * rattle, 0.28f * d_sm + 0.18f * rattle};
-                skull_sc = std::max(kDeathSkullMinSafeScale, shrink);
-
-                jaw_open_rx += 0.64f * smooth01(d_lin / 0.45f);
-                jaw_off = {0.06f * d_sm, -0.18f * d_sm, 0.20f * d_sm};
-                jaw_rot_y = -0.35f * d_sm;
-                jaw_rot_z = 0.42f * d_sm;
-                jaw_sc = std::max(kDeathSkullMinSafeScale, 1.0f - smooth01((d_lin - 0.16f) / 0.84f));
-
-                for (size_t bi = 0u; bi < 2u; ++bi) {
-                    const float dir = (bi == 0u) ? +1.0f : -1.0f;
-                    const float arc_y = 0.24f * std::sin(d_lin * kPi) - 0.12f * d_sm;
-                    bone_off[bi] = {dir * 0.46f * d_sm, arc_y, (bi == 0u ? 0.16f : -0.18f) * d_sm};
-                    bone_rot[bi] = {dir * 0.42f * d_sm, dir * 0.78f * d_sm, dir * 1.15f * d_sm};
-                    bone_sc[bi] = std::max(kDeathSkullMinSafeScale, 1.0f - smooth01((d_lin - 0.20f) / 0.80f));
-                }
-
-                const float sh_pop = smooth01(d_lin / 0.16f) * (1.0f - smooth01((d_lin - 0.34f) / 0.66f));
-                for (size_t si = 0u; si < 4u; ++si) {
-                    const float dist = 0.56f * std::pow(d_lin, 0.72f);
-                    const float y = std::max(0.08f, kSkullCenterY + 0.34f * std::sin(d_lin * kPi) - 0.32f * d_lin * d_lin);
-                    shard_pos[si] = {kShardDirX[si] * dist, y, kShardDirZ[si] * dist};
-                    shard_rot[si] = {
-                        (si % 2u == 0u ? 1.0f : -1.0f) * 2.2f * d_lin,
-                        (si < 2u ? 1.0f : -1.0f) * 1.8f * d_lin,
-                        (si % 2u == 0u ? -1.0f : 1.0f) * 2.4f * d_lin
-                    };
-                    shard_sc[si] = std::max(kDeathSkullMinSafeScale, sh_pop * (0.95f + 0.12f * static_cast<float>(si % 2u)));
-                }
-            }
-        } else if (variant == 1) {
-            // death2 (1.00s): gentle ethereal sway & upward spirit ascent (+1.25 Y) shrinking cleanly away
-            if (s >= 0.22f && s < 0.60f) {
-                emb_ty += 0.055f * std::sin(hold_u * kPi);
-                emb_rz += 0.065f * std::sin(hold_u * kTwoPi);
-            }
-            if (d_lin > 0.0f) {
-                const float ascent = std::pow(d_lin, 1.12f);
-                const float fade = 1.0f - smooth01((d_lin - 0.22f) / 0.78f);
-                emb_tx += 0.13f * std::sin(d_lin * 2.4f * kPi) * (1.0f - 0.45f * d_lin);
-                emb_ty += 1.25f * ascent;
-                emb_rz += 0.16f * std::cos(d_lin * 2.4f * kPi) * (1.0f - 0.3f * d_lin);
-                emb_ry += 0.36f * std::sin(d_lin * 1.6f * kPi) * (1.0f - 0.4f * d_lin);
-                emb_scale *= std::max(kDeathSkullMinSafeScale, fade);
-
-                // Crossbones lag gently below the ascending spirit skull
-                for (size_t bi = 0u; bi < 2u; ++bi) {
-                    const float dir = (bi == 0u) ? +1.0f : -1.0f;
-                    bone_off[bi] = {dir * 0.14f * d_sm, -0.18f * d_sm, 0.0f};
-                    bone_rot[bi] = {0.0f, 0.0f, dir * 0.26f * d_sm};
-                }
-
-                // Ethereal floating spirit bone-motes spiraling gently upward
-                const float sh_pop = smooth01(d_lin / 0.18f) * (1.0f - smooth01((d_lin - 0.38f) / 0.62f));
-                for (size_t si = 0u; si < 4u; ++si) {
-                    const float ang = static_cast<float>(si) * (0.5f * kPi) + d_lin * 2.8f;
-                    const float rad = lerpf(0.16f, 0.36f, d_sm);
-                    const float y = kSkullCenterY + 1.30f * ascent + 0.14f * (static_cast<float>(si) - 1.0f) * d_sm;
-                    shard_pos[si] = {std::cos(ang) * rad, y, std::sin(ang) * rad};
-                    shard_rot[si] = {0.8f * d_lin, ang, 0.6f * d_lin};
-                    shard_sc[si] = std::max(kDeathSkullMinSafeScale, sh_pop * 0.72f);
-                }
-            }
-        } else if (variant == 2) {
-            // death3 (0.98s): crossbones drop & splay flat on the ground, skull tumbles/collapses down flat
-            if (s >= 0.22f && s < 0.60f) {
-                const float shiver = smooth01((hold_u - 0.50f) / 0.50f);
-                emb_rz += std::sin(hold_u * 7.0f * kPi) * 0.075f * shiver;
-            }
-            if (d_lin > 0.0f) {
-                const float drop = smooth01(d_lin / 0.48f);
-                const float bounce = std::sin(clamp01((d_lin - 0.36f) / 0.26f) * kPi) * 0.06f * (d_lin >= 0.36f && d_lin <= 0.62f ? 1.0f : 0.0f);
-                const float shrink = 1.0f - smooth01((d_lin - 0.44f) / 0.56f);
-
-                // Skull collapses downward onto the dirt (keeps lowest point >= 0.04 above ground)
-                skull_off = {0.06f * drop, -0.28f * drop + bounce, 0.10f * drop};
-                skull_rot = {0.58f * drop, 0.28f * drop, 0.44f * drop};
-                skull_sc = std::max(kDeathSkullMinSafeScale, shrink);
-
-                jaw_open_rx += 0.48f * drop;
-                jaw_off = {-0.08f * drop, -0.24f * drop, 0.22f * drop};
-                jaw_rot_y = 0.38f * drop;
-                jaw_rot_z = -0.32f * drop;
-                jaw_sc = std::max(kDeathSkullMinSafeScale, shrink);
-
-                // Crossbones drop & splay horizontally flat on the ground plane
-                for (size_t bi = 0u; bi < 2u; ++bi) {
-                    const float dir = (bi == 0u) ? +1.0f : -1.0f;
-                    bone_off[bi] = {dir * 0.22f * drop, -0.32f * drop, (bi == 0u ? 0.14f : -0.10f) * drop};
-                    bone_rot[bi] = {-1.02f * drop, dir * 0.34f * drop, dir * 0.45f * drop};
-                    bone_sc[bi] = std::max(kDeathSkullMinSafeScale, shrink);
-                }
-
-                // Bone dust pebbles skittering flat across the ground
-                const float sh_pop = smooth01(d_lin / 0.22f) * (1.0f - smooth01((d_lin - 0.46f) / 0.54f));
-                for (size_t si = 0u; si < 4u; ++si) {
-                    const float dist = 0.44f * smooth01(d_lin / 0.72f);
-                    const float y = std::max(0.07f, 0.24f * (1.0f - drop) + 0.08f + 0.08f * std::sin(d_lin * kPi));
-                    shard_pos[si] = {kShardDirX[si] * dist, y, kShardDirZ[si] * dist};
-                    shard_rot[si] = {1.5f * d_lin, 1.2f * d_lin, (si % 2u == 0u ? 1.0f : -1.0f) * 1.8f * d_lin};
-                    shard_sc[si] = std::max(kDeathSkullMinSafeScale, sh_pop * 0.85f);
-                }
-            }
-        } else {
-            // death4 (0.60s): snappy pop-in, quick wobble, and brisk upward shrink-poof vanish
-            if (s >= 0.22f && s < 0.60f) {
-                emb_rz += std::sin(hold_u * 3.0f * kPi) * 0.11f;
-                emb_scale *= 1.0f + 0.06f * std::sin(hold_u * 2.0f * kPi);
-            }
-            if (d_lin > 0.0f) {
-                const float puff = std::sin(clamp01(d_lin / 0.28f) * kPi) * 0.14f;
-                const float vanish = 1.0f - smooth01((d_lin - 0.16f) / 0.84f);
-                emb_ty += 0.56f * d_lin * d_lin;
-                emb_ry += 1.45f * d_sm;
-                emb_rz += 0.24f * std::sin(d_lin * 3.0f * kPi) * (1.0f - d_lin);
-                emb_scale = std::max(kDeathSkullMinSafeScale, (emb_scale + puff) * vanish);
-
-                const float sh_pop = smooth01(d_lin / 0.16f) * (1.0f - smooth01((d_lin - 0.28f) / 0.72f));
-                for (size_t si = 0u; si < 4u; ++si) {
-                    const float dist = 0.42f * std::pow(d_lin, 0.65f);
-                    const float y = kSkullCenterY + 0.36f * d_lin + 0.16f * std::sin(d_lin * kPi);
-                    shard_pos[si] = {kShardDirX[si] * dist, y, kShardDirZ[si] * dist};
-                    shard_rot[si] = {2.0f * d_lin, -1.6f * d_lin, 2.2f * d_lin};
-                    shard_sc[si] = std::max(kDeathSkullMinSafeScale, sh_pop * 0.88f);
-                }
-            }
-        }
+    if (variant == 0) {
+        // Death1: collapsed onto back — Rx(-1.56) rotates +Z face STRAIGHT UP toward +Y (sky),
+        // crown toward -Z, jaw/ribcage toward +Z (100% right-side-up!).
+        root_e = {-1.56f, +0.08f, +0.04f};
+        root_off = {0.0f, 0.0f, -0.16f};
+        head_e = {+0.08f * limp, 0.0f, 0.0f};  // keeps skull face looking straight up (+Y > 0.98)
+        jaw_open = 0.18f + 0.12f * limp;
+        gaster_rx = -0.14f;
+        // Limbs splayed relaxed out to the sides near the dirt
+        limb_e[0] = {-0.48f, -0.10f, +0.78f * arm_splay_mul};
+        limb_e[1] = {-0.44f, +0.12f, -0.74f * arm_splay_mul};
+        limb_e[2] = {-0.26f, +0.10f, +0.46f};
+        limb_e[3] = {-0.22f, -0.08f, -0.42f};
+        limb_e[4] = {+0.18f, +0.06f, +0.34f};
+        limb_e[5] = {+0.22f, -0.08f, -0.38f};
+    } else if (variant == 1) {
+        // Death2: sideways flank sprawl matching gameplay_clips.py (+0.08, +1.82, +1.54),
+        // with face naturally rolled skyward (+Y > 0.90) so eyes, jaw & antennae stay crisp!
+        root_e = {+0.08f, +1.82f, +1.54f};
+        root_off = {0.0f, 0.0f, -0.08f};
+        head_e = {+0.10f * limp, -0.10f, 0.0f};
+        jaw_open = 0.16f + 0.10f * limp;
+        gaster_rx = -0.12f;
+        limb_e[0] = {-0.36f, 0.0f, +0.62f * arm_splay_mul};
+        limb_e[1] = {-0.28f, 0.0f, -0.54f * arm_splay_mul};
+        limb_e[2] = {-0.18f, 0.0f, +0.38f};
+        limb_e[3] = {-0.14f, 0.0f, -0.34f};
+        limb_e[4] = {+0.14f, 0.0f, +0.30f};
+        limb_e[5] = {+0.18f, 0.0f, -0.28f};
+    } else if (variant == 2) {
+        // Death3: belly-up keel-over — Rx(-1.58) rotates +Z face STRAIGHT UP toward +Y (sky),
+        // with jaunty Death3 roll/yaw (-0.14, -0.20), 100% right-side-up!
+        root_e = {-1.58f, -0.14f, -0.20f};
+        root_off = {0.0f, 0.0f, -0.14f};
+        head_e = {+0.10f * limp, +0.04f, 0.0f};
+        jaw_open = 0.20f + 0.10f * limp;
+        gaster_rx = -0.16f;
+        limb_e[0] = {-0.42f, +0.08f, +0.66f * arm_splay_mul};
+        limb_e[1] = {-0.50f, -0.06f, -0.72f * arm_splay_mul};
+        limb_e[2] = {-0.30f, 0.0f, +0.52f};
+        limb_e[3] = {-0.24f, 0.0f, -0.46f};
+        limb_e[4] = {+0.24f, 0.0f, +0.40f};
+        limb_e[5] = {+0.20f, 0.0f, -0.36f};
+    } else if (variant == 3) {
+        // Death4: forward belly sprawl matching gameplay_clips.py (+1.50, +0.06, +0.08),
+        // dorsal spine & curved ivory ribs facing up, head turned onto its cheek (+1.76 rad yaw)
+        // so eye socket, teeth & bony antennae stay crisp and readable beside the ribcage!
+        root_e = {+1.50f, +0.06f, +0.08f};
+        root_off = {0.0f, 0.0f, +0.14f};
+        head_e = {-0.14f, +1.76f, -0.08f};
+        jaw_open = 0.16f + 0.08f * limp;
+        gaster_rx = -0.10f;
+        limb_e[0] = {+0.34f, 0.0f, +0.72f * arm_splay_mul};
+        limb_e[1] = {+0.30f, 0.0f, -0.68f * arm_splay_mul};
+        limb_e[2] = {+0.22f, 0.0f, +0.46f};
+        limb_e[3] = {+0.18f, 0.0f, -0.44f};
+        limb_e[4] = {-0.18f, 0.0f, +0.36f};
+        limb_e[5] = {-0.14f, 0.0f, -0.34f};
     }
 
-    // Build shared emblem parent transform centered around (0, kCrossCenterY, 0)
-    const Vec3 pivot{0.0f, kCrossCenterY, 0.0f};
-    const Mat3x4 emb_m = make_trs({pivot.x + emb_tx, pivot.y + emb_ty, pivot.z + emb_tz},
-                                  emb_rx, emb_ry, emb_rz, emb_scale);
+    // Rotate root around the ant's center-of-mass pivot (0, com_y, 0) just like gameplay_clips.py.
+    const Vec3 pivot{0.0f, anc.com_y, 0.0f};
+    const Mat3x4 to_pivot = make_trs_xyz({-pivot.x, -pivot.y, -pivot.z}, 0.0f, 0.0f, 0.0f, 1.0f);
+    const Mat3x4 rot_root = make_trs_xyz({pivot.x + root_off.x, pivot.y + root_off.y, pivot.z + root_off.z},
+                                         root_e.x, root_e.y, root_e.z, root_scale);
+    const Mat3x4 root_m = mul_mat3x4(rot_root, to_pivot);
 
-    // Node 0: Cranium + upper face/teeth (relative to emblem pivot)
-    const Vec3 skull_rel{skull_off.x, (kSkullCenterY - kCrossCenterY) + skull_off.y, kSkullCenterZ + skull_off.z};
-    out[0] = mul_mat3x4(emb_m, make_trs(skull_rel, skull_rot.x, skull_rot.y, skull_rot.z, skull_sc));
+    // Node 0: Ant Skull + Bony Antennae
+    const Mat3x4 head_m = mul_mat3x4(root_m, make_trs_xyz(anc.head, head_e.x, head_e.y, head_e.z, 1.0f));
+    out[0] = head_m;
 
-    // Node 1: Articulated mandible / lower jaw hinged cleanly underneath maxilla
-    const Vec3 jaw_rel{jaw_off.x, (kJawHingeY - kCrossCenterY) + jaw_off.y, kJawHingeZ + jaw_off.z};
-    out[1] = mul_mat3x4(emb_m, make_trs(jaw_rel, jaw_open_rx, jaw_rot_y, jaw_rot_z, jaw_sc));
+    // Node 1: Hinged Lower Jaw / Mandibles (parented cleanly to head)
+    out[1] = mul_mat3x4(head_m, make_trs_xyz(anc.jaw_rel, jaw_open, 0.0f, 0.0f, 1.0f));
 
-    // Node 2: Crossed femur A (/) slightly closer to skull
-    const Vec3 f0_rel{bone_off[0].x, bone_off[0].y, kFemurFrontZ + bone_off[0].z};
-    out[2] = mul_mat3x4(emb_m, make_trs(f0_rel, bone_rot[0].x, bone_rot[0].y, +cross_ang + bone_rot[0].z, bone_sc[0]));
+    // Node 2: Thorax Spine + Ribcage
+    out[2] = mul_mat3x4(root_m, make_trs_xyz(anc.thorax, 0.0f, 0.0f, 0.0f, 1.0f));
 
-    // Node 3: Crossed femur B (\) cleanly offset in -Z behind Node 2 to eliminate Z-fighting
-    const Vec3 f1_rel{bone_off[1].x, bone_off[1].y, kFemurBackZ + bone_off[1].z};
-    out[3] = mul_mat3x4(emb_m, make_trs(f1_rel, bone_rot[1].x, bone_rot[1].y, -cross_ang + bone_rot[1].z, bone_sc[1]));
+    // Node 3: Gaster Tail Spine + Rib Rings
+    out[3] = mul_mat3x4(root_m, make_trs_xyz(anc.gaster, gaster_rx, 0.0f, 0.0f, 1.0f));
 
-    // Nodes 4..7: Bone shards in world-aligned model space
-    for (size_t si = 0u; si < 4u; ++si) {
-        out[4u + si] = make_trs(
-            shard_pos[si], shard_rot[si].x, shard_rot[si].y, shard_rot[si].z, shard_sc[si]);
+    // Nodes 4..9: 6 Articulated Bone Limbs (Arm L/R, Mid Leg L/R, Rear Leg L/R)
+    for (size_t li = 0u; li < 6u; ++li) {
+        out[4u + li] = mul_mat3x4(root_m, make_trs_xyz(anc.limb[li], limb_e[li].x, limb_e[li].y, limb_e[li].z, 1.0f));
     }
 
     return out;
 }
 
+void measure_pose_y_bounds(const BakedGltfCpu& cpu,
+                           const std::array<Mat3x4, kAntSkeletonNodeCount>& mats,
+                           float& min_y_out,
+                           float& max_y_out) noexcept {
+    float lo = std::numeric_limits<float>::max();
+    float hi = -std::numeric_limits<float>::max();
+    for (const RigidVertex& v : cpu.vertices) {
+        const Vec3 p = xform_point(mats[static_cast<size_t>(v.node_idx)], {v.px, v.py, v.pz});
+        if (p.y < lo) lo = p.y;
+        if (p.y > hi) hi = p.y;
+    }
+    min_y_out = lo;
+    max_y_out = hi;
+}
+
 void write_pose_row(BakedGltfCpu& cpu, uint32_t row,
-                    const std::array<Mat3x4, kDeathSkullNodeCount>& mats) {
-    const size_t row_off = static_cast<size_t>(row) * kDeathSkullNodeCount * 12u;
-    for (uint32_t n = 0; n < kDeathSkullNodeCount; ++n) {
-        float* dst = cpu.pose_rgba32f.data() + row_off + static_cast<size_t>(n) * 12u;
+                    const std::array<Mat3x4, kAntSkeletonNodeCount>& mats) {
+    const size_t row_off = static_cast<size_t>(row) * kAntSkeletonNodeCount * 12u;
+    for (size_t n = 0u; n < kAntSkeletonNodeCount; ++n) {
+        float* dst = cpu.pose_rgba32f.data() + row_off + n * 12u;
         for (int k = 0; k < 12; ++k) {
             dst[k] = mats[n].m[k];
         }
@@ -650,169 +573,296 @@ void write_pose_row(BakedGltfCpu& cpu, uint32_t row,
 
 }  // namespace
 
-BakedGltfCpu build_death_skull_cpu() {
+BakedGltfCpu build_ant_skeleton_cpu(bool is_combat) {
     BakedGltfCpu cpu{};
-    cpu.material_count = kDeathSkullMaterialCount;
-    cpu.node_count = kDeathSkullNodeCount;
+    cpu.material_count = kAntSkeletonMaterialCount;
+    cpu.node_count = kAntSkeletonNodeCount;
 
     auto set_vec4 = [](float dst[4], float x, float y, float z, float w) noexcept {
         dst[0] = x; dst[1] = y; dst[2] = z; dst[3] = w;
     };
 
     // 3 strictly neutral PBR materials (team_slot = 0 on every vertex; matKind = 0 neutral dielectric)
-    // mat 0: sculpted warm ivory bone (bright skull face, teeth, bone shards)
+    // mat 0: sculpted warm ivory bone (cranium, curved ribs, teeth, limbs, antennae tip bulbs)
     set_vec4(cpu.material_ubo.base_color[0], 0.88f, 0.84f, 0.75f, 1.0f);
     set_vec4(cpu.material_ubo.pbr[0],        0.02f, 0.36f, 0.0f, 0.0f);
     set_vec4(cpu.material_ubo.emissive[0],   0.0f, 0.0f, 0.0f, 0.0f);
     set_vec4(cpu.material_ubo.tex_layers[0], 0.0f, 0.0f, 0.0f, 0.0f);
 
-    // mat 1: deep matte charcoal-black cavities (bold eye sockets, nasal cavity, tooth grooves)
+    // mat 1: deep matte charcoal (large oval eye sockets, nasal cavity, tooth grooves, dark rib/gaster cores)
     set_vec4(cpu.material_ubo.base_color[1], 0.008f, 0.009f, 0.012f, 1.0f);
     set_vec4(cpu.material_ubo.pbr[1],        0.00f, 0.94f, 0.0f, 0.0f);
     set_vec4(cpu.material_ubo.emissive[1],   0.0f, 0.0f, 0.0f, 0.0f);
     set_vec4(cpu.material_ubo.tex_layers[1], 0.0f, 0.0f, 0.0f, 0.0f);
 
-    // mat 2: warm shaded ivory (crossed femurs behind/below skull + shaded jaw underside)
+    // mat 2: warm shaded aged ivory (spine vertebrae, antennae stalks, elbow/knee knuckles & collars)
     set_vec4(cpu.material_ubo.base_color[2], 0.68f, 0.62f, 0.52f, 1.0f);
     set_vec4(cpu.material_ubo.pbr[2],        0.02f, 0.44f, 0.0f, 0.0f);
     set_vec4(cpu.material_ubo.emissive[2],   0.0f, 0.0f, 0.0f, 0.0f);
     set_vec4(cpu.material_ubo.tex_layers[2], 0.0f, 0.0f, 0.0f, 0.0f);
 
+    const SkeletonAnchors anc = make_anchors(is_combat);
     MeshBuilder mb(cpu);
 
     // =========================================================================
-    // Node 0: Sculpted Cranium, Brow Ridge, Cheekbones, Maxilla, Teeth & Sockets
+    // Node 0: Stylized Ant Skull Cranium, Large Dark Oval Eye Sockets, Teeth & Bony Antennae
     // =========================================================================
-    mb.add_sculpted_cranium(0u, 0u, 20, 14);
+    const Vec3 skull_r = is_combat ? Vec3{0.248f, 0.186f, 0.182f} : Vec3{0.218f, 0.174f, 0.168f};
+    mb.add_ant_cranium(skull_r, is_combat, 0u, 0u, 20, 14);
 
-    // Prominent supraorbital brow arches + glabella keystone (bold scowl framing the eye sockets)
-    mb.add_ellipsoid({-0.098f, +0.078f, +0.188f}, {0.095f, 0.042f, 0.064f},
-                     {0.08f, -0.22f, -0.16f}, 0u, 0u, 10, 6);
-    mb.add_ellipsoid({+0.098f, +0.078f, +0.188f}, {0.095f, 0.042f, 0.064f},
-                     {0.08f, +0.22f, +0.16f}, 0u, 0u, 10, 6);
-    mb.add_ellipsoid({0.0f, +0.068f, +0.200f}, {0.056f, 0.044f, 0.056f},
-                     {0.0f, 0.0f, 0.0f}, 0u, 0u, 8, 5);
+    // Stern angled brow ridge (bolder on Combat commando silhouette)
+    const float brow_y = is_combat ? 0.068f : 0.062f;
+    const float brow_z = skull_r.z * 0.80f;
+    const float brow_x = is_combat ? 0.098f : 0.088f;
+    const float brow_scowl = is_combat ? 0.24f : 0.10f;
+    mb.add_ellipsoid({-brow_x, brow_y, brow_z},
+                     {is_combat ? 0.086f : 0.072f, is_combat ? 0.036f : 0.028f, 0.048f},
+                     {0.06f, -0.22f, -brow_scowl}, 0u, 0u, 9, 6);
+    mb.add_ellipsoid({+brow_x, brow_y, brow_z},
+                     {is_combat ? 0.086f : 0.072f, is_combat ? 0.036f : 0.028f, 0.048f},
+                     {0.06f, +0.22f, +brow_scowl}, 0u, 0u, 9, 6);
 
-    // Sculpted zygomatic cheekbones + shaded zygomatic arches curving back toward temples
-    mb.add_ellipsoid({-0.176f, -0.052f, +0.148f}, {0.090f, 0.062f, 0.082f},
-                     {0.0f, -0.32f, +0.14f}, 0u, 0u, 10, 6);
-    mb.add_ellipsoid({+0.176f, -0.052f, +0.148f}, {0.090f, 0.062f, 0.082f},
-                     {0.0f, +0.32f, -0.14f}, 0u, 0u, 10, 6);
-    mb.add_tapered_tube({-0.190f, -0.048f, +0.125f}, {-0.212f, -0.022f, -0.045f},
-                        0.036f, 0.028f, 0u, 2u, 8);
-    mb.add_tapered_tube({+0.190f, -0.048f, +0.125f}, {+0.212f, -0.022f, -0.045f},
-                        0.036f, 0.028f, 0u, 2u, 8);
+    // Large unmistakable deep matte charcoal oval eye sockets positioned proudly on +Z face
+    const float eye_x = is_combat ? 0.098f : 0.088f;
+    const float eye_y = is_combat ? 0.002f : 0.004f;
+    const float eye_z = skull_r.z * 0.82f;
+    const Vec3 eye_r = is_combat ? Vec3{0.074f, 0.064f, 0.048f} : Vec3{0.068f, 0.062f, 0.045f};
+    mb.add_ellipsoid({-eye_x, eye_y, eye_z}, eye_r, {0.04f, -0.26f, -0.08f}, 0u, 1u, 12, 8);
+    mb.add_ellipsoid({+eye_x, eye_y, eye_z}, eye_r, {0.04f, +0.26f, +0.08f}, 0u, 1u, 12, 8);
 
-    // Nasal bridge ridge catching specular light cleanly between the two dark eyes
-    mb.add_ellipsoid({0.0f, -0.014f, +0.220f}, {0.026f, 0.038f, 0.034f},
-                     {-0.18f, 0.0f, 0.0f}, 0u, 0u, 8, 5);
+    // Subtle ivory nasal bridge + crisp tiny dark inverted-heart nasal cavity
+    const float nose_z = skull_r.z * 0.94f;
+    mb.add_ellipsoid({0.0f, -0.012f, nose_z - 0.004f}, {0.020f, 0.028f, 0.024f}, {0.0f, 0.0f, 0.0f}, 0u, 0u, 7, 5);
+    mb.add_ellipsoid({0.0f, -0.052f, nose_z + 0.004f}, {0.019f, 0.026f, 0.022f}, {0.0f, 0.0f, 0.0f}, 0u, 1u, 7, 5);
+    mb.add_ellipsoid({-0.016f, -0.070f, nose_z + 0.002f}, {0.017f, 0.024f, 0.020f}, {0.0f, -0.10f, +0.20f}, 0u, 1u, 7, 5);
+    mb.add_ellipsoid({+0.016f, -0.070f, nose_z + 0.002f}, {0.017f, 0.024f, 0.020f}, {0.0f, +0.10f, -0.20f}, 0u, 1u, 7, 5);
 
-    // Large, unmistakable deep matte charcoal-black oval eye sockets (positioned proudly so
-    // they read with crisp high contrast at both 1.0x gameplay zoom and 2.4x close-up!)
-    mb.add_ellipsoid({-0.102f, -0.002f, +0.198f}, {0.082f, 0.068f, 0.056f},
-                     {0.04f, -0.26f, -0.10f}, 0u, 1u, 12, 8);
-    mb.add_ellipsoid({+0.102f, -0.002f, +0.198f}, {0.082f, 0.068f, 0.056f},
-                     {0.04f, +0.26f, +0.10f}, 0u, 1u, 12, 8);
+    // Maxilla + dark oral cavity backing + gleaming upper tooth row with dark vertical grooves
+    const float jaw_w = is_combat ? 0.132f : 0.112f;
+    mb.add_ellipsoid({0.0f, -0.104f, skull_r.z * 0.56f}, {jaw_w, 0.052f, 0.082f}, {0.0f, 0.0f, 0.0f}, 0u, 0u, 10, 6);
+    mb.add_ellipsoid({0.0f, -0.134f, skull_r.z * 0.54f}, {jaw_w * 0.88f, 0.044f, 0.068f}, {0.0f, 0.0f, 0.0f}, 0u, 1u, 9, 6);
 
-    // Thin bright ivory lower orbital rims framing the bottom edge of each black socket
-    mb.add_ellipsoid({-0.112f, -0.066f, +0.192f}, {0.068f, 0.022f, 0.042f},
-                     {0.0f, -0.24f, +0.10f}, 0u, 0u, 8, 5);
-    mb.add_ellipsoid({+0.112f, -0.066f, +0.192f}, {0.068f, 0.022f, 0.042f},
-                     {0.0f, +0.24f, -0.10f}, 0u, 0u, 8, 5);
-
-    // Crisp inverted-heart dark nasal cavity dead-center below the eye sockets
-    mb.add_ellipsoid({0.0f, -0.056f, +0.228f}, {0.025f, 0.036f, 0.028f},
-                     {0.0f, 0.0f, 0.0f}, 0u, 1u, 8, 6);
-    mb.add_ellipsoid({-0.022f, -0.084f, +0.226f}, {0.024f, 0.036f, 0.028f},
-                     {0.0f, -0.10f, +0.22f}, 0u, 1u, 8, 6);
-    mb.add_ellipsoid({+0.022f, -0.084f, +0.226f}, {0.024f, 0.036f, 0.028f},
-                     {0.0f, +0.10f, -0.22f}, 0u, 1u, 8, 6);
-
-    // Maxilla (upper jaw bone) + dark mouth cavity backing plate
-    mb.add_ellipsoid({0.0f, -0.132f, +0.134f}, {0.156f, 0.072f, 0.108f},
-                     {0.0f, 0.0f, 0.0f}, 0u, 0u, 12, 8);
-    mb.add_ellipsoid({0.0f, -0.186f, +0.128f}, {0.136f, 0.064f, 0.088f},
-                     {0.0f, 0.0f, 0.0f}, 0u, 1u, 10, 6);
-
-    // 6 gleaming ivory upper teeth arranged along a curved dental arch
-    static constexpr float kUpperToothX[6] = {-0.108f, -0.066f, -0.023f, +0.023f, +0.066f, +0.108f};
-    static constexpr float kUpperToothZ[6] = {+0.184f, +0.212f, +0.226f, +0.226f, +0.212f, +0.184f};
-    for (int i = 0; i < 6; ++i) {
-        const float yaw_t = (kUpperToothX[i] / 0.11f) * 0.42f;
-        mb.add_ellipsoid({kUpperToothX[i], -0.196f, kUpperToothZ[i]},
-                         {0.017f, 0.044f, 0.024f}, {0.0f, yaw_t, 0.0f}, 0u, 0u, 7, 5);
-    }
-    // 5 crisp dark vertical tooth-divider grooves so the grin reads cleanly from oblique distance
-    static constexpr float kUpperGrooveX[5] = {-0.088f, -0.045f, 0.000f, +0.045f, +0.088f};
-    static constexpr float kUpperGrooveZ[5] = {+0.198f, +0.220f, +0.230f, +0.220f, +0.198f};
-    for (int i = 0; i < 5; ++i) {
-        mb.add_ellipsoid({kUpperGrooveX[i], -0.196f, kUpperGrooveZ[i]},
-                         {0.0085f, 0.046f, 0.022f}, {0.0f, 0.0f, 0.0f}, 0u, 1u, 6, 4);
-    }
-
-    // =========================================================================
-    // Node 1: Articulated Lower Jaw / Mandible (local origin = mandibular hinge)
-    // =========================================================================
-    // Bright ivory chin front + shaded warm ivory jaw rami & underside keel
-    mb.add_ellipsoid({0.0f, -0.128f, +0.132f}, {0.118f, 0.052f, 0.066f},
-                     {0.0f, 0.0f, 0.0f}, 1u, 0u, 10, 7);
-    mb.add_ellipsoid({0.0f, -0.146f, +0.100f}, {0.124f, 0.036f, 0.072f},
-                     {0.0f, 0.0f, 0.0f}, 1u, 2u, 10, 6);
-    mb.add_tapered_tube({-0.136f, -0.010f, +0.005f}, {-0.122f, -0.118f, +0.055f},
-                        0.034f, 0.038f, 1u, 2u, 8);
-    mb.add_tapered_tube({+0.136f, -0.010f, +0.005f}, {+0.122f, -0.118f, +0.055f},
-                        0.034f, 0.038f, 1u, 2u, 8);
-    mb.add_tapered_tube({-0.122f, -0.118f, +0.055f}, {-0.076f, -0.130f, +0.135f},
-                        0.038f, 0.034f, 1u, 2u, 8);
-    mb.add_tapered_tube({+0.122f, -0.118f, +0.055f}, {+0.076f, -0.130f, +0.135f},
-                        0.038f, 0.034f, 1u, 2u, 8);
-    // Dark inner jaw cavity + 4 gleaming lower teeth with crisp dividers
-    mb.add_ellipsoid({0.0f, -0.094f, +0.098f}, {0.102f, 0.032f, 0.056f},
-                     {0.0f, 0.0f, 0.0f}, 1u, 1u, 8, 5);
-    static constexpr float kLowerToothX[4] = {-0.068f, -0.023f, +0.023f, +0.068f};
-    static constexpr float kLowerToothZ[4] = {+0.162f, +0.178f, +0.178f, +0.162f};
+    static constexpr float kUpperToothFrac[4] = {-0.62f, -0.21f, +0.21f, +0.62f};
     for (int i = 0; i < 4; ++i) {
-        mb.add_ellipsoid({kLowerToothX[i], -0.086f, kLowerToothZ[i]},
-                         {0.016f, 0.034f, 0.022f}, {0.0f, 0.0f, 0.0f}, 1u, 0u, 7, 5);
+        const float tx = kUpperToothFrac[i] * jaw_w;
+        const float tz = skull_r.z * (0.86f - 0.12f * std::fabs(kUpperToothFrac[i]));
+        mb.add_ellipsoid({tx, -0.142f, tz}, {0.016f, 0.032f, 0.020f}, {0.0f, 0.0f, 0.0f}, 0u, 0u, 6, 4);
     }
-    static constexpr float kLowerGrooveX[3] = {-0.045f, 0.000f, +0.045f};
-    static constexpr float kLowerGrooveZ[3] = {+0.172f, +0.182f, +0.172f};
+    static constexpr float kUpperGrooveFrac[3] = {-0.41f, 0.0f, +0.41f};
     for (int i = 0; i < 3; ++i) {
-        mb.add_ellipsoid({kLowerGrooveX[i], -0.086f, kLowerGrooveZ[i]},
-                         {0.008f, 0.036f, 0.020f}, {0.0f, 0.0f, 0.0f}, 1u, 1u, 6, 4);
+        const float gx = kUpperGrooveFrac[i] * jaw_w;
+        const float gz = skull_r.z * (0.90f - 0.10f * std::fabs(kUpperGrooveFrac[i]));
+        mb.add_ellipsoid({gx, -0.142f, gz}, {0.008f, 0.034f, 0.018f}, {0.0f, 0.0f, 0.0f}, 0u, 1u, 6, 4);
+    }
+
+    // Two slender jointed bony antennae with aged-ivory stalks, knee joints & bright ivory tip bulbs
+    for (float side : {-1.0f, +1.0f}) {
+        const float ant_r = is_combat ? 0.017f : 0.0135f;
+        const Vec3 base_p = is_combat
+            ? Vec3{side * 0.078f, +0.150f, +0.062f}
+            : Vec3{side * 0.064f, +0.138f, +0.056f};
+        const Vec3 mid_p = is_combat
+            ? Vec3{side * 0.148f, +0.236f, +0.105f}
+            : Vec3{side * 0.132f, +0.258f, +0.112f};
+        const Vec3 tip_p = is_combat
+            ? Vec3{side * 0.210f, +0.218f, +0.165f}
+            : Vec3{side * 0.205f, +0.232f, +0.184f};
+        // Socket collar + lower stalk + elbow knuckle + upper stalk + rounded ivory tip bulb
+        mb.add_ellipsoid(base_p, {ant_r * 1.45f, ant_r * 1.15f, ant_r * 1.45f}, {0.0f, 0.0f, 0.0f}, 0u, 2u, 7, 5);
+        mb.add_tapered_tube(base_p, mid_p, ant_r * 1.10f, ant_r * 0.88f, 0u, 2u, 7);
+        mb.add_ellipsoid(mid_p, {ant_r * 1.32f, ant_r * 1.32f, ant_r * 1.32f}, {0.0f, 0.0f, 0.0f}, 0u, 0u, 7, 5);
+        mb.add_tapered_tube(mid_p, tip_p, ant_r * 0.88f, ant_r * 0.72f, 0u, 2u, 7);
+        mb.add_ellipsoid(tip_p, {ant_r * 1.65f, ant_r * 1.55f, ant_r * 1.65f}, {0.0f, 0.0f, 0.0f}, 0u, 0u, 8, 6);
     }
 
     // =========================================================================
-    // Nodes 2 & 3: Two Crossed Femurs (warm shaded ivory mat 2)
+    // Node 1: Hinged Bony Lower Jaw / Ant Mandibles (local origin = jaw hinge)
     // =========================================================================
-    mb.add_femur(2u, 2u);
-    mb.add_femur(3u, 2u);
+    const float mand_w = is_combat ? 0.116f : 0.094f;
+    mb.add_ellipsoid({0.0f, -0.072f, +0.080f}, {mand_w, 0.036f, 0.050f}, {0.0f, 0.0f, 0.0f}, 1u, 0u, 9, 6);
+    mb.add_ellipsoid({0.0f, -0.086f, +0.056f}, {mand_w * 0.96f, 0.026f, 0.052f}, {0.0f, 0.0f, 0.0f}, 1u, 2u, 8, 5);
+    mb.add_ellipsoid({0.0f, -0.052f, +0.058f}, {mand_w * 0.82f, 0.024f, 0.042f}, {0.0f, 0.0f, 0.0f}, 1u, 1u, 7, 5);
+    // Curved bony side mandibles (heavier lobster-pincer jaws when Combat)
+    const float pin_r = is_combat ? 0.028f : 0.020f;
+    for (float side : {-1.0f, +1.0f}) {
+        std::vector<Vec3> jaw_arc = {
+            {side * (mand_w * 1.02f), -0.012f, +0.004f},
+            {side * (mand_w * 0.98f), -0.068f, +0.048f},
+            {side * (mand_w * 0.72f), -0.074f, +0.106f},
+            {side * (mand_w * 0.24f), -0.072f, +0.132f},
+        };
+        std::vector<float> jaw_rad = {pin_r * 0.95f, pin_r * 1.10f, pin_r * 0.92f, pin_r * 0.56f};
+        mb.add_bone_polyline(jaw_arc, jaw_rad, 1u, 0u, 7);
+    }
 
     // =========================================================================
-    // Nodes 4..7: Four Sculpted Bone Shards (warm ivory mat 0)
+    // Node 2: Thorax Segmented Spine, Dark Chest Core & 4 Curved Ivory Rib Pairs
     // =========================================================================
-    mb.add_bone_shard({0.072f, 0.046f, 0.044f}, {0.20f, 0.30f, -0.15f}, 4u, 0u);
-    mb.add_bone_shard({0.064f, 0.052f, 0.040f}, {-0.25f, 0.40f, 0.22f}, 5u, 0u);
-    mb.add_bone_shard({0.078f, 0.042f, 0.046f}, {0.15f, -0.35f, 0.30f}, 6u, 0u);
-    mb.add_bone_shard({0.062f, 0.048f, 0.048f}, {-0.18f, -0.28f, -0.26f}, 7u, 0u);
+    if (is_combat) {
+        // Massive gorilla commando barrel ribcage
+        // Segmented dorsal spine vertebrae + thick neck joint & pelvic bridge (aged ivory mat 2)
+        for (int vi = 0; vi < 6; ++vi) {
+            const float vf = static_cast<float>(vi) / 5.0f;
+            const float vy = lerpf(-0.20f, +0.22f, vf);
+            const float vz = lerpf(-0.085f, -0.140f, std::sin(vf * kPi));
+            mb.add_ellipsoid({0.0f, vy, vz}, {0.046f, 0.036f, 0.046f}, {0.0f, 0.0f, 0.0f}, 2u, 2u, 8, 5);
+            // Dorsal spinous process ridge (reads sharply in belly-down Death4!)
+            mb.add_ellipsoid({0.0f, vy, vz - 0.042f}, {0.020f, 0.024f, 0.034f}, {0.0f, 0.0f, 0.0f}, 2u, 0u, 6, 4);
+        }
+        // Broad neck collar & shoulder clavicle yoke
+        mb.add_ellipsoid({0.0f, +0.235f, +0.045f}, {0.088f, 0.048f, 0.076f}, {0.26f, 0.0f, 0.0f}, 2u, 2u, 9, 6);
+        mb.add_tapered_tube({-0.255f, +0.125f, +0.015f}, {+0.255f, +0.125f, +0.015f}, 0.036f, 0.036f, 2u, 0u, 8);
+        // Dark matte charcoal inner chest core so every curved white barrel rib pops crisply
+        mb.add_ellipsoid({0.0f, +0.025f, -0.012f}, {0.188f, 0.155f, 0.118f}, {0.0f, 0.0f, 0.0f}, 2u, 1u, 12, 8);
+        // Sculpted central ivory sternum breastplate
+        mb.add_ellipsoid({0.0f, +0.035f, +0.132f}, {0.044f, 0.138f, 0.026f}, {0.08f, 0.0f, 0.0f}, 2u, 0u, 8, 6);
+        // 4 pairs of bold curved barrel thorax ribs
+        static constexpr float kRibY[4]     = {+0.135f, +0.058f, -0.020f, -0.098f};
+        static constexpr float kRibW[4]     = {0.255f,  0.268f,  0.232f,  0.184f};
+        static constexpr float kRibZBack[4] = {-0.125f, -0.138f, -0.128f, -0.105f};
+        static constexpr float kRibZFr[4]   = {+0.130f, +0.142f, +0.130f, +0.105f};
+        for (int ri = 0; ri < 4; ++ri) {
+            mb.add_rib_pair(kRibY[ri], kRibY[ri] - 0.012f, kRibZBack[ri], kRibZFr[ri],
+                            kRibW[ri], 0.024f, 2u, 0u);
+        }
+        // Heavy bony pelvis cradle
+        mb.add_ellipsoid({0.0f, -0.215f, -0.030f}, {0.148f, 0.056f, 0.096f}, {0.0f, 0.0f, 0.0f}, 2u, 2u, 10, 6);
+    } else {
+        // Athletic Standard ant ribcage matching base_ant.py proportions
+        for (int vi = 0; vi < 6; ++vi) {
+            const float vf = static_cast<float>(vi) / 5.0f;
+            const float vy = lerpf(-0.125f, +0.135f, vf);
+            const float vz = lerpf(-0.048f, -0.072f, std::sin(vf * kPi));
+            mb.add_ellipsoid({0.0f, vy, vz}, {0.028f, 0.024f, 0.028f}, {0.0f, 0.0f, 0.0f}, 2u, 2u, 7, 5);
+            mb.add_ellipsoid({0.0f, vy, vz - 0.026f}, {0.014f, 0.016f, 0.022f}, {0.0f, 0.0f, 0.0f}, 2u, 0u, 6, 4);
+        }
+        // Neck joint collar & slender clavicle bar
+        mb.add_ellipsoid({0.0f, +0.145f, +0.015f}, {0.046f, 0.036f, 0.046f}, {0.10f, 0.0f, 0.0f}, 2u, 2u, 8, 5);
+        mb.add_tapered_tube({-0.095f, +0.078f, +0.016f}, {+0.095f, +0.078f, +0.016f}, 0.020f, 0.020f, 2u, 0u, 7);
+        // Dark matte charcoal inner chest core so all 4 pairs of white thorax ribs stand out cleanly
+        mb.add_ellipsoid({0.0f, +0.008f, +0.002f}, {0.076f, 0.102f, 0.056f}, {0.0f, 0.0f, 0.0f}, 2u, 1u, 10, 8);
+        // Central ivory sternum bar
+        mb.add_ellipsoid({0.0f, +0.014f, +0.074f}, {0.024f, 0.094f, 0.018f}, {0.05f, 0.0f, 0.0f}, 2u, 0u, 7, 5);
+        // 4 pairs of curved gleaming ivory thorax ribs
+        static constexpr float kRibY[4]     = {+0.092f, +0.038f, -0.016f, -0.068f};
+        static constexpr float kRibW[4]     = {0.108f,  0.118f,  0.106f,  0.088f};
+        static constexpr float kRibZBack[4] = {-0.064f, -0.070f, -0.066f, -0.056f};
+        static constexpr float kRibZFr[4]   = {+0.072f, +0.080f, +0.074f, +0.062f};
+        for (int ri = 0; ri < 4; ++ri) {
+            mb.add_rib_pair(kRibY[ri], kRibY[ri] - 0.008f, kRibZBack[ri], kRibZFr[ri],
+                            kRibW[ri], 0.0165f, 2u, 0u);
+        }
+        // Compact bony pelvis / waist cradle
+        mb.add_ellipsoid({0.0f, -0.125f, -0.015f}, {0.076f, 0.036f, 0.056f}, {0.0f, 0.0f, 0.0f}, 2u, 2u, 8, 5);
+    }
+
+    // =========================================================================
+    // Node 3: Gaster / Abdomen Tail Spine, Dark Core & 4 Curved Ivory Rib Rings
+    // =========================================================================
+    {
+        const float g_sc = is_combat ? 1.14f : 1.00f;
+        // Curved segmented tail spine running from petiole (0,0,0) back-downward to gaster tip
+        static constexpr float kTailZ[5] = {0.00f, -0.065f, -0.135f, -0.205f, -0.265f};
+        static constexpr float kTailY[5] = {0.00f, -0.022f, -0.052f, -0.086f, -0.116f};
+        for (int ti = 0; ti < 5; ++ti) {
+            const float r = (ti == 4 ? 0.022f : 0.028f) * g_sc;
+            mb.add_ellipsoid({0.0f, kTailY[ti] * g_sc, kTailZ[ti] * g_sc},
+                             {r, r * 0.92f, r * 1.15f}, {0.32f, 0.0f, 0.0f}, 3u, 2u, 7, 5);
+        }
+        // Dark matte charcoal gaster inner core tucked inside the rib rings
+        mb.add_ellipsoid({0.0f, -0.058f * g_sc, -0.140f * g_sc},
+                         {0.084f * g_sc, 0.076f * g_sc, 0.112f * g_sc},
+                         {-0.30f, 0.0f, 0.0f}, 3u, 1u, 10, 7);
+
+        // 4 curved gleaming ivory gaster rib rings matching the ant's tucked abdomen silhouette
+        static constexpr float kRingZ[4] = {-0.052f, -0.112f, -0.172f, -0.226f};
+        static constexpr float kRingY[4] = {-0.022f, -0.048f, -0.074f, -0.098f};
+        static constexpr float kRingR[4] = {0.068f,  0.098f,  0.096f,  0.068f};
+        const float ring_thick = is_combat ? 0.0175f : 0.015f;
+        for (int ri = 0; ri < 4; ++ri) {
+            const float cy = kRingY[ri] * g_sc;
+            const float cz = kRingZ[ri] * g_sc;
+            const float rr = kRingR[ri] * g_sc;
+            constexpr int kArcSegs = 12;
+            std::vector<Vec3> ring_pts;
+            std::vector<float> ring_rads;
+            ring_pts.reserve(static_cast<size_t>(kArcSegs + 1));
+            ring_rads.reserve(static_cast<size_t>(kArcSegs + 1));
+            for (int k = 0; k <= kArcSegs; ++k) {
+                const float ang = kTwoPi * (static_cast<float>(k) / static_cast<float>(kArcSegs));
+                // Tilted ring plane normal along the gaster axis (-0.30 rad around X)
+                Vec3 p{std::cos(ang) * rr, std::sin(ang) * rr * 0.90f, 0.0f};
+                p = rot_x(p, -0.32f);
+                ring_pts.push_back({p.x, cy + p.y, cz + p.z});
+                ring_rads.push_back(ring_thick);
+            }
+            mb.add_bone_polyline(ring_pts, ring_rads, 3u, 0u, 6);
+        }
+    }
+
+    // =========================================================================
+    // Nodes 4..9: 6 Individual Articulated Bone Limbs (Arm L/R, Mid L/R, Rear L/R)
+    // =========================================================================
+    for (int side_idx = 0; side_idx < 2; ++side_idx) {
+        const float s = (side_idx == 0) ? +1.0f : -1.0f;
+        const uint8_t arm_node  = static_cast<uint8_t>(4 + side_idx);
+        const uint8_t mid_node  = static_cast<uint8_t>(6 + side_idx);
+        const uint8_t rear_node = static_cast<uint8_t>(8 + side_idx);
+
+        if (is_combat) {
+            // Sweeping chunky gorilla bone arms
+            mb.add_bone_limb({s * 0.185f, -0.145f, +0.055f},
+                             {s * 0.155f, -0.340f, +0.165f},
+                             {s * 0.125f, -0.405f, +0.215f},
+                             0.040f, 0.036f, 0.044f, arm_node);
+            // Stout crouched commando mid legs
+            mb.add_bone_limb({s * 0.140f, -0.055f, +0.085f},
+                             {s * 0.115f, -0.215f, +0.040f},
+                             {s * 0.145f, -0.255f, +0.125f},
+                             0.036f, 0.030f, 0.038f, mid_node);
+            // Stout crouched commando rear legs
+            mb.add_bone_limb({s * 0.145f, -0.045f, -0.085f},
+                             {s * 0.125f, -0.200f, -0.120f},
+                             {s * 0.155f, -0.240f, -0.055f},
+                             0.036f, 0.030f, 0.038f, rear_node);
+        } else {
+            // Sleek athletic insect bone arms
+            mb.add_bone_limb({s * 0.115f, -0.068f, +0.005f},
+                             {s * 0.095f, -0.115f, +0.118f},
+                             {s * 0.072f, -0.132f, +0.168f},
+                             0.023f, 0.019f, 0.026f, arm_node);
+            // Digitigrade insect mid legs
+            mb.add_bone_limb({s * 0.125f, -0.045f, +0.075f},
+                             {s * 0.105f, -0.215f, +0.035f},
+                             {s * 0.135f, -0.265f, +0.115f},
+                             0.024f, 0.019f, 0.026f, mid_node);
+            // Digitigrade insect rear legs
+            mb.add_bone_limb({s * 0.125f, -0.038f, -0.075f},
+                             {s * 0.110f, -0.200f, -0.110f},
+                             {s * 0.142f, -0.248f, -0.045f},
+                             0.024f, 0.019f, 0.026f, rear_node);
+        }
+    }
 
     cpu.batches.push_back(BakedBatch{0u, static_cast<uint32_t>(cpu.indices.size()), false, false});
-    cpu.bbox_min = {-0.58f, 0.00f, -0.42f};
-    cpu.bbox_max = {+0.58f, 0.96f, +0.42f};
+    cpu.bbox_min = is_combat ? std::array<float, 3>{-0.55f, 0.00f, -0.55f}
+                             : std::array<float, 3>{-0.42f, 0.00f, -0.45f};
+    cpu.bbox_max = is_combat ? std::array<float, 3>{+0.55f, 1.05f, +0.55f}
+                             : std::array<float, 3>{+0.42f, 0.98f, +0.45f};
 
     // =========================================================================
-    // Bake Row 0 (Rest Pose) + 4 GPU Pose Clips (death1..death4 at 30 fps)
+    // Bake Row 0 (Rest Pose) + 4 Ground-Absorption Clips (death1..death4 at 30 fps)
     // =========================================================================
-    static constexpr const char* kClipNames[kDeathSkullClipCount] = {
+    static constexpr const char* kClipNames[kAntSkeletonClipCount] = {
         "Death1", "Death2", "Death3", "Death4"
     };
-    static constexpr const char* kClipKeys[kDeathSkullClipCount] = {
+    static constexpr const char* kClipKeys[kAntSkeletonClipCount] = {
         "death1", "death2", "death3", "death4"
     };
 
-    std::array<uint32_t, kDeathSkullClipCount> clip_frames{};
+    std::array<uint32_t, kAntSkeletonClipCount> clip_frames{};
     uint32_t total_rows = 1u;  // row 0 = rest pose
-    for (uint32_t c = 0; c < kDeathSkullClipCount; ++c) {
+    for (uint32_t c = 0u; c < kAntSkeletonClipCount; ++c) {
         const float dur_sec = static_cast<float>(ants::sim::effect_spec::kDeathMs[c]) * 0.001f;
         const uint32_t frames = static_cast<uint32_t>(std::lround(dur_sec * kClipFps)) + 1u;
         clip_frames[c] = std::max<uint32_t>(frames, 2u);
@@ -820,15 +870,36 @@ BakedGltfCpu build_death_skull_cpu() {
     }
 
     cpu.pose_rows = total_rows;
-    cpu.pose_rgba32f.assign(static_cast<size_t>(total_rows) * kDeathSkullNodeCount * 12u, 0.0f);
+    cpu.pose_rgba32f.assign(static_cast<size_t>(total_rows) * kAntSkeletonNodeCount * 12u, 0.0f);
 
-    // Row 0: crisp bold rest pose
-    write_pose_row(cpu, 0u, eval_pose(-1, 0.0f));
+    // Row 0: grounded upright rest pose
+    {
+        auto rest_mats = eval_raw_pose(anc, is_combat, -1, 0.0f, 1.0f);
+        float lo_y = 0.0f, hi_y = 0.0f;
+        measure_pose_y_bounds(cpu, rest_mats, lo_y, hi_y);
+        const float lift = 0.015f - lo_y;
+        for (size_t n = 0u; n < kAntSkeletonNodeCount; ++n) {
+            rest_mats[n].m[7] += lift;
+        }
+        write_pose_row(cpu, 0u, rest_mats);
+    }
 
+    // For each Death1..Death4 clip, solve exact resting floor lift + guaranteed full-submersion sink depth
+    // so the skeleton rests cleanly at y >= 0.018 during hold (s = 0.14..0.44) and sinks smoothly
+    // beneath the terrain (y < -0.14, well past the -0.035 shader discard) by s = 1.00!
     uint32_t cur_row = 1u;
-    for (uint32_t c = 0; c < kDeathSkullClipCount; ++c) {
+    for (uint32_t c = 0u; c < kAntSkeletonClipCount; ++c) {
         const float dur_sec = static_cast<float>(ants::sim::effect_spec::kDeathMs[c]) * 0.001f;
         const uint32_t frames = clip_frames[c];
+
+        // Measure settled resting pose bounds for exact ground flush lift & full absorption depth
+        const auto hold_mats = eval_raw_pose(anc, is_combat, static_cast<int>(c), 1.0f, 1.0f);
+        float rest_lo = 0.0f, rest_hi = 0.0f;
+        measure_pose_y_bounds(cpu, hold_mats, rest_lo, rest_hi);
+        const float floor_lift = 0.018f - rest_lo;
+        const float settled_top_y = rest_hi + floor_lift;
+        const float full_sink_depth = std::max(0.62f, settled_top_y + 0.16f);
+
         BakedClip clip{};
         clip.name = kClipNames[c];
         clip.key_lower = kClipKeys[c];
@@ -838,9 +909,28 @@ BakedGltfCpu build_death_skull_cpu() {
         clip.sample_fps = kClipFps;
         cpu.clips.push_back(std::move(clip));
 
-        for (uint32_t f = 0; f < frames; ++f) {
+        for (uint32_t f = 0u; f < frames; ++f) {
             const float s = static_cast<float>(f) / static_cast<float>(frames - 1u);
-            write_pose_row(cpu, cur_row + f, eval_pose(static_cast<int>(c), s));
+
+            // Stage 2 Timeline across s in [0, 1]:
+            //   s = 0.00..0.14: Smooth materialization out of the morph flash (scale 0.80 -> 1.00, gentle settle)
+            //   s = 0.14..0.44: Clean full resting hold on the dirt (sink_y = 0, crisp soft shadows)
+            //   s = 0.44..1.00: Smooth straight-down ground absorption (sink_y = 0 -> -full_sink_depth, scale = 1.0)
+            const float mat_u = smooth01(s / 0.14f);
+            const float sc = lerpf(0.80f, 1.00f, mat_u);
+            const float settle_drop = (1.0f - mat_u) * 0.025f;
+            const float sink_u = clamp01((s - 0.44f) / 0.56f);
+            const float sink_y = -full_sink_depth * smooth01(sink_u);
+
+            auto mats = eval_raw_pose(anc, is_combat, static_cast<int>(c), mat_u, sc);
+            float frame_lo = 0.0f, frame_hi = 0.0f;
+            measure_pose_y_bounds(cpu, mats, frame_lo, frame_hi);
+            // Keep materialized rest pose grounded strictly at y = 0.018 + settle_drop, then descend by sink_y
+            const float y_shift = (0.018f - frame_lo) + settle_drop + sink_y;
+            for (size_t n = 0u; n < kAntSkeletonNodeCount; ++n) {
+                mats[n].m[7] += y_shift;
+            }
+            write_pose_row(cpu, cur_row + f, mats);
         }
         cur_row += frames;
     }

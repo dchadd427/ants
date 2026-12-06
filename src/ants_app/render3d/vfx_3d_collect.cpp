@@ -525,17 +525,17 @@ void emit_death_burst(const SceneAnt& ant, float x, float z, VfxFrameData& out) 
     const float u = clamp01(static_cast<float>(ant.clip_elapsed_ms) / dur);
     if (u >= 1.0f) return;
 
-    // Stage 1 (u = 0.00..0.32): super subtle low ground kick-up dust as the ant lays down
+    // Stage 1 (u = 0.00..0.30): super subtle low ground kick-up dust as the ant lays down
     // so the player clearly watches the ant collapse without visual clutter.
-    if (u < 0.32f) {
-        const float ku = u / 0.32f;
+    if (u < 0.30f) {
+        const float ku = u / 0.30f;
         const float env = smooth01(ku / 0.22f) * (1.0f - smooth01((ku - 0.45f) / 0.55f));
         for (int i = 0; i < 3; ++i) {
             const float ang = (static_cast<float>(i) / 3.0f) * kTwoPi +
                               hash01(ant.id * 17u + static_cast<uint32_t>(i)) * 0.9f;
             const float rad = lerpf(0.06f, 0.28f, std::pow(ku, 0.70f));
             out.alpha_billboards.push_back(VfxBillboard3D{
-                x + std::cos(ang) * rad, 0.08f + ku * 0.10f, z + std::sin(ang) * rad,
+                x + std::cos(ang) * rad, 0.08f + ku * 0.09f, z + std::sin(ang) * rad,
                 lerpf(0.10f, 0.20f, ku), ku, 1.0f, ang + ku * 1.4f,
                 hash01(ant.id * 29u + static_cast<uint32_t>(i)),
                 0.66f, 0.60f, 0.52f, env * 0.34f,
@@ -544,22 +544,22 @@ void emit_death_burst(const SceneAnt& ant, float x, float z, VfxFrameData& out) 
         }
     }
 
-    // Main transformation burst (u = 0.32..0.54): warm orange-gold fiery halo flash + soft
-    // white-grey smoke puff + warm TerrainGlow masking the fallen ant -> 3D Skull & Crossbones morph!
-    if (u >= 0.32f && u < 0.54f) {
-        const float mu = clamp01((u - 0.32f) / 0.22f);
+    // Main transformation burst (u = 0.32..0.50): warm amber-gold fiery rim flash + soft
+    // white-grey smoke puff + warm TerrainGlow masking the fallen ant -> 3D Ant Skeleton morph!
+    if (u >= 0.32f && u < 0.50f) {
+        const float mu = clamp01((u - 0.32f) / 0.18f);
         const float flash_env = std::sin(mu * kPi);
         const float smoke_env = smooth01(mu / 0.18f) * (1.0f - smooth01((mu - 0.42f) / 0.58f));
 
-        // Crisp warm orange-gold fiery rim flash + warm amber core pop right at the handoff
+        // Crisp warm amber-gold fiery rim flash + warm gold core pop right at the handoff
         out.additive_billboards.push_back(VfxBillboard3D{
-            x, 0.42f, z, lerpf(0.32f, 0.84f, flash_env),
+            x, 0.32f, z, lerpf(0.32f, 0.84f, flash_env),
             mu, 1.0f, mu * 2.4f, hash01(ant.id + 5u),
             1.00f, 0.56f, 0.14f, flash_env * 0.68f,
             2.0f, 8.0f, 0.42f, 0.0f
         });
         out.additive_billboards.push_back(VfxBillboard3D{
-            x, 0.44f, z, lerpf(0.18f, 0.48f, flash_env),
+            x, 0.34f, z, lerpf(0.18f, 0.48f, flash_env),
             mu, 1.0f, -mu * 1.8f, hash01(ant.id + 11u),
             1.00f, 0.82f, 0.42f, flash_env * 0.46f,
             2.0f, 6.0f, 0.34f, 0.0f
@@ -569,14 +569,14 @@ void emit_death_burst(const SceneAnt& ant, float x, float z, VfxFrameData& out) 
         for (int i = 0; i < 6; ++i) {
             const float ang = (static_cast<float>(i) / 6.0f) * kTwoPi +
                               hash01(ant.id * 19u + static_cast<uint32_t>(i)) * 0.45f;
-            const float rad = lerpf(0.10f, 0.56f, std::pow(mu, 0.65f));
-            const float py = 0.22f + std::sin(mu * kPi) * (0.28f + static_cast<float>(i % 3) * 0.09f);
+            const float rad = lerpf(0.10f, 0.54f, std::pow(mu, 0.65f));
+            const float py = 0.18f + std::sin(mu * kPi) * (0.24f + static_cast<float>(i % 3) * 0.08f);
             const float shade = lerpf(0.86f, 0.72f, mu);
             out.alpha_billboards.push_back(VfxBillboard3D{
                 x + std::cos(ang) * rad, py, z + std::sin(ang) * rad,
-                lerpf(0.24f, 0.44f, mu), mu, 1.0f, ang + mu * 2.2f,
+                lerpf(0.24f, 0.42f, mu), mu, 1.0f, ang + mu * 2.2f,
                 hash01(ant.id * 31u + static_cast<uint32_t>(i)),
-                shade, shade * 0.98f, shade * 0.94f, smoke_env * 0.76f,
+                shade, shade * 0.98f, shade * 0.94f, smoke_env * 0.74f,
                 1.0f, 0.0f, 0.0f, 0.0f
             });
         }
@@ -588,83 +588,25 @@ void emit_death_burst(const SceneAnt& ant, float x, float z, VfxFrameData& out) 
         });
     }
 
-    // Disintegration & vanish puffs (u = 0.68..1.00): variant-matched bone dust or rising spirit wisps
-    if (u >= 0.68f) {
-        const float du = clamp01((u - 0.68f) / 0.32f);
-        const float env = smooth01(du / 0.20f) * (1.0f - smooth01((du - 0.36f) / 0.64f));
-
-        if (variant == 1u) {
-            // death2: ethereal pale blue-white rising spirit wisps + gentle shimmer motes
-            for (int i = 0; i < 5; ++i) {
-                const float ang = (static_cast<float>(i) / 5.0f) * kTwoPi + du * 2.6f +
-                                  hash01(ant.id * 43u + static_cast<uint32_t>(i));
-                const float rad = lerpf(0.08f, 0.36f, du);
-                const float py = 0.52f + du * 1.15f + static_cast<float>(i % 3) * 0.10f;
-                out.alpha_billboards.push_back(VfxBillboard3D{
-                    x + std::cos(ang) * rad, py, z + std::sin(ang) * rad,
-                    lerpf(0.18f, 0.34f, du), du, 1.15f, ang * 0.5f,
-                    hash01(ant.id * 53u + static_cast<uint32_t>(i)),
-                    0.82f, 0.90f, 0.98f, env * 0.56f,
-                    1.0f, 0.0f, 0.0f, 0.0f
-                });
-            }
-            out.additive_billboards.push_back(VfxBillboard3D{
-                x, 0.72f + du * 1.10f, z, lerpf(0.18f, 0.44f, std::sin(du * kPi)),
-                du, 1.0f, du * 2.0f, hash01(ant.id + 71u),
-                0.78f, 0.90f, 1.00f, env * 0.48f,
-                2.0f, 6.0f, 0.35f, 0.0f
+    // Ground absorption seam dust (u = 0.58..0.98): soft warm earthy/sandy dust puffs curling
+    // low around the skeleton's ground perimeter (y ~ 0.06..0.16) as it sinks into the earth.
+    if (u >= 0.58f && u < 0.98f) {
+        const float su = clamp01((u - 0.58f) / 0.40f);
+        const float env = smooth01(su / 0.22f) * (1.0f - smooth01((su - 0.52f) / 0.48f));
+        const float ring_scale = (ant.type == ants::sim::AntType::Combat) ? 1.24f : 1.00f;
+        for (int i = 0; i < 6; ++i) {
+            const float ph = hash01(ant.id * 41u + static_cast<uint32_t>(i) * 13u);
+            const float ang = (static_cast<float>(i) / 6.0f) * kTwoPi + ph * 0.65f + su * 0.45f;
+            const float rad = lerpf(0.24f, 0.54f, std::pow(su, 0.72f)) * ring_scale;
+            const float curl_y = 0.06f + std::sin(clamp01(su * 1.15f - ph * 0.15f) * kPi) * 0.10f;
+            const float warm = lerpf(0.76f, 0.68f, ph);
+            out.alpha_billboards.push_back(VfxBillboard3D{
+                x + std::cos(ang) * rad, curl_y, z + std::sin(ang) * rad,
+                lerpf(0.16f, 0.32f, su) * (0.90f + 0.20f * ph),
+                su, 1.0f, ang + su * 1.8f, ph,
+                warm, warm * 0.91f, warm * 0.77f, env * 0.56f,
+                1.0f, 0.0f, 0.0f, 0.0f
             });
-        } else if (variant == 2u) {
-            // death3: low settling ivory-tan bone-dust clouds spreading flat across the dirt
-            for (int i = 0; i < 5; ++i) {
-                const float ang = (static_cast<float>(i) / 5.0f) * kTwoPi +
-                                  hash01(ant.id * 37u + static_cast<uint32_t>(i)) * 0.6f;
-                const float rad = lerpf(0.12f, 0.58f, std::pow(du, 0.68f));
-                const float py = 0.10f + std::sin(du * kPi) * 0.16f;
-                out.alpha_billboards.push_back(VfxBillboard3D{
-                    x + std::cos(ang) * rad, py, z + std::sin(ang) * rad,
-                    lerpf(0.18f, 0.36f, du), du, 1.0f, ang + du * 1.6f,
-                    hash01(ant.id * 47u + static_cast<uint32_t>(i)),
-                    0.78f, 0.73f, 0.64f, env * 0.64f,
-                    1.0f, 0.0f, 0.0f, 0.0f
-                });
-            }
-        } else if (variant == 3u) {
-            // death4: brisk compact upward ivory poof + crisp tiny golden-white vanish pop
-            for (int i = 0; i < 4; ++i) {
-                const float ang = (static_cast<float>(i) / 4.0f) * kTwoPi +
-                                  hash01(ant.id * 23u + static_cast<uint32_t>(i)) * 0.5f;
-                const float rad = lerpf(0.05f, 0.38f, du);
-                const float py = 0.44f + du * 0.52f;
-                out.alpha_billboards.push_back(VfxBillboard3D{
-                    x + std::cos(ang) * rad, py, z + std::sin(ang) * rad,
-                    lerpf(0.16f, 0.30f, du), du, 1.0f, ang + du * 3.0f,
-                    hash01(ant.id * 59u + static_cast<uint32_t>(i)),
-                    0.88f, 0.85f, 0.78f, env * 0.62f,
-                    1.0f, 0.0f, 0.0f, 0.0f
-                });
-            }
-            out.additive_billboards.push_back(VfxBillboard3D{
-                x, 0.56f + du * 0.40f, z, lerpf(0.14f, 0.44f, std::sin(du * kPi)),
-                du, 1.0f, du * 3.4f, hash01(ant.id + 83u),
-                1.00f, 0.92f, 0.70f, env * 0.65f,
-                2.0f, 6.0f, 0.38f, 0.0f
-            });
-        } else {
-            // death1: radial pale warm-ivory bone-dust puffs scattering with tumbling bones
-            for (int i = 0; i < 5; ++i) {
-                const float ang = (static_cast<float>(i) / 5.0f) * kTwoPi +
-                                  hash01(ant.id * 41u + static_cast<uint32_t>(i)) * 0.5f;
-                const float rad = lerpf(0.12f, 0.66f, std::pow(du, 0.65f));
-                const float py = 0.30f + std::sin(du * kPi) * (0.28f + static_cast<float>(i % 2) * 0.12f);
-                out.alpha_billboards.push_back(VfxBillboard3D{
-                    x + std::cos(ang) * rad, py, z + std::sin(ang) * rad,
-                    lerpf(0.18f, 0.34f, du), du, 1.0f, ang + du * 2.4f,
-                    hash01(ant.id * 61u + static_cast<uint32_t>(i)),
-                    0.85f, 0.81f, 0.73f, env * 0.64f,
-                    1.0f, 0.0f, 0.0f, 0.0f
-                });
-            }
         }
     }
 }
