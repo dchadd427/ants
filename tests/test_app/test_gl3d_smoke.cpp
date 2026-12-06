@@ -1169,6 +1169,81 @@ int main(int argc, char* argv[]) {
                 ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
             }
 
+            // Rear-view Walk QA screenshots across all 6 ant classes in BOTH LOD0 (zoom >= 0.75) and LOD1 (zoom < 0.75):
+            //   1. walk_back_all6_lod0.png    — all 6 classes walking North (row 0) & NorthEast (row 1) at zoom 1.95 (LOD0)
+            //   2. walk_back_closeup_lod0.png — tight close-up of Combat, Bomber & Thief rear backs walking N/NE (LOD0)
+            //   3. walk_back_all6_lod1.png    — all 6 classes walking North & NorthEast at zoom 0.70 (LOD1)
+            {
+                ants::sim::WorldState rworld = snap;
+                rworld.fog_of_war_enabled = false;
+                rworld.match_time_remaining_ms = 0u;
+                rworld.ants.clear();
+
+                static constexpr ants::sim::AntType kAllSix[6] = {
+                    ants::sim::AntType::Combat,
+                    ants::sim::AntType::Bomber,
+                    ants::sim::AntType::Thief,
+                    ants::sim::AntType::Fire,
+                    ants::sim::AntType::Swimmer,
+                    ants::sim::AntType::Worker
+                };
+                for (uint32_t row = 0u; row < 2u; ++row) {
+                    const uint8_t face = (row == 0u) ? 0u : 1u;  // 0=North (full back), 1=NorthEast (rear 3/4)
+                    for (uint32_t i = 0u; i < 6u; ++i) {
+                        ants::sim::AntSnapshot a{};
+                        a.id = 9200u + row * 10u + i;
+                        a.player_id = static_cast<uint8_t>((i + row) & 3u);
+                        a.type = kAllSix[i];
+                        a.state = ants::sim::UnitState::Walking;
+                        a.facing = face;
+                        a.tile_x = spot_x + static_cast<int32_t>(i);
+                        a.tile_y = spot_y + static_cast<int32_t>(row * 2u) - 1;
+                        a.px = spot_x * 32 + static_cast<int32_t>(i) * 44 + 16;
+                        a.py = a.tile_y * 32 + 16;
+                        a.hp = 10u;
+                        a.max_hp = 10u;
+                        a.loco_clip = 0x7FFEu;
+                        rworld.ants.push_back(a);
+                    }
+                }
+
+                // (1) All 6 classes rear Walk at LOD0 (zoom 1.95 >= 0.75)
+                renderer.camera().set_zoom(1.95f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
+                renderer.camera().center_on(spot_x * 32 + 126, spot_y * 32 + 16, level.width, level.height);
+                renderer.pin_animation_clock(340u);
+                renderer.begin_frame();
+                renderer.render_world(rworld, g_tr, -1, {}, false, false, -1, -1, -1, 0.0f);
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/walk_back_all6_lod0.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+                // (2) Close-up Walk stride frame 2 of Combat, Bomber & Thief backs (LOD0)
+                renderer.camera().set_zoom(2.0f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
+                renderer.camera().center_on(spot_x * 32 + 60, spot_y * 32 + 16, level.width, level.height);
+                renderer.pin_animation_clock(540u);
+                renderer.begin_frame();
+                renderer.render_world(rworld, g_tr, -1, {}, false, false, -1, -1, -1, 0.0f);
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/walk_back_closeup_lod0.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+                // (3) All 6 classes rear Walk at LOD1 (zoom 0.70 < kLodSwitchZoom 0.75)
+                renderer.camera().set_zoom(0.70f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
+                renderer.camera().center_on(spot_x * 32 + 126, spot_y * 32 + 16, level.width, level.height);
+                renderer.pin_animation_clock(340u);
+                renderer.begin_frame();
+                renderer.render_world(rworld, g_tr, -1, {}, false, false, -1, -1, -1, 0.0f);
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/walk_back_all6_lod1.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            }
+
             // Close-up Swimmer shoreline QA screenshots on ISLANDS.LVL:
             //   1. swimmer_shoreline_swim.png       — active freestyle swimming right beside South & side shore banks
             //   2. swimmer_shoreline_idle_hover.png — idle snorkel-hover (0..2.88 s) beside shore banks

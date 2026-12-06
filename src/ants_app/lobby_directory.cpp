@@ -297,7 +297,7 @@ bool LobbyDirectory::start(const std::string& base_url, int poll_interval_ms) {
 #else
     HttpBaseUrl parsed;
     std::string why;
-    if (!parse_http_base_url(base_url, parsed, why) || !is_http_origin_allowed(parsed)) {
+    if (!parse_http_base_url(base_url, parsed, why) || !is_http_origin_allowed(parsed) || !is_url_allowed_in_build(format_http_base_url(parsed))) {
         return false;
     }
     stop();

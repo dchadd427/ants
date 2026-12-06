@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('path');
+const { isLoopbackUrl } = require('./server_policy');
 
 const VALID_LIGHTING_PRESETS = new Set(['day', 'sunset', 'night', 'twilight', 'overcast']);
 const NAME_PASS_RE = /^[1-9][0-9]{0,11}\.[0-9a-f]{32}$/;
@@ -53,7 +54,7 @@ function normalizeTeamColorsSpec(teamColors) {
  * Normalize an HTTP(S) map server base URL for `--map-server`.
  * Returns empty string for missing, non-HTTP(S), or malformed URLs.
  */
-function normalizeMapServerUrl(rawUrl) {
+function normalizeMapServerUrl(rawUrl, policyOpts) {
   if (typeof rawUrl !== 'string') return '';
   const trimmed = rawUrl.trim();
   if (!trimmed) return '';
@@ -66,6 +67,10 @@ function normalizeMapServerUrl(rawUrl) {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return '';
   }
+  const allowLoopback = !(policyOpts && policyOpts.allowLoopback === false);
+  if (!allowLoopback && isLoopbackUrl(parsed.toString())) {
+    return '';
+  }
   parsed.search = '';
   parsed.hash = '';
   return parsed.toString().replace(/\/+$/, '');
@@ -73,14 +78,14 @@ function normalizeMapServerUrl(rawUrl) {
 
 /**
  * Convert an HTTP(S) or WS(S) server base URL into the ants_server WebSocket door URL
- * expected by `ants.exe --join-url`.
+ * expected by `ants.exe --join-url` or `--server`.
  *
  * Examples:
  *   http://127.0.0.1:8080     -> ws://127.0.0.1:8080/ws
  *   https://beta.playants.org -> wss://beta.playants.org/ws
  *   ws://127.0.0.1:8080/ws    -> ws://127.0.0.1:8080/ws
  */
-function toGameWsUrl(rawUrl) {
+function toGameWsUrl(rawUrl, policyOpts) {
   if (typeof rawUrl !== 'string') return '';
   const trimmed = rawUrl.trim();
   if (!trimmed) return '';
@@ -97,6 +102,11 @@ function toGameWsUrl(rawUrl) {
   } else if (parsed.protocol === 'https:') {
     parsed.protocol = 'wss:';
   } else if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') {
+    return '';
+  }
+
+  const allowLoopback = !(policyOpts && policyOpts.allowLoopback === false);
+  if (!allowLoopback && isLoopbackUrl(parsed.toString())) {
     return '';
   }
 
@@ -130,15 +140,21 @@ function buildFillBotsPlan(bots) {
 /**
  * Build the CLI argument list for launching native `ants` / `ants.exe`.
  */
-function buildGameArgs(options, settings) {
+function buildGameArgs(options, settings, policyOpts) {
   const opts = options && typeof options === 'object' ? options : {};
   const cfg = settings && typeof settings === 'object' ? settings : {};
+  const allowLoopback = !(
+    (policyOpts && policyOpts.allowLoopback === false) ||
+    opts.allowLoopback === false ||
+    cfg.allowLoopback === false
+  );
+  const urlPolicy = { allowLoopback };
   const args = [];
 
   const isReplay = typeof opts.replay === 'string' && opts.replay.trim().length > 0;
-  let joinUrl = typeof opts.joinUrl === 'string' && opts.joinUrl.trim() ? toGameWsUrl(opts.joinUrl) : '';
+  let joinUrl = typeof opts.joinUrl === 'string' && opts.joinUrl.trim() ? toGameWsUrl(opts.joinUrl, urlPolicy) : '';
   if (!joinUrl && !isReplay && typeof opts.server === 'string' && opts.server.trim() && typeof opts.room === 'string' && opts.room.trim()) {
-    joinUrl = toGameWsUrl(opts.server);
+    joinUrl = toGameWsUrl(opts.server, urlPolicy);
   }
   const isOnline = !isReplay && Boolean(joinUrl);
 
@@ -195,6 +211,12 @@ function buildGameArgs(options, settings) {
       args.push('--start-when', String(opts.startWhen));
     }
   } else {
+    if (typeof opts.server === 'string' && opts.server.trim()) {
+      const menuServerUrl = toGameWsUrl(opts.server, urlPolicy);
+      if (menuServerUrl) {
+        args.push('--server', menuServerUrl);
+      }
+    }
     if (typeof opts.map === 'string' && opts.map.trim()) {
       args.push('--map', opts.map.trim());
     }
@@ -241,7 +263,8 @@ function buildGameArgs(options, settings) {
       ? opts.mapServer
       : typeof cfg.mapServer === 'string'
       ? cfg.mapServer
-      : ''
+      : '',
+    urlPolicy
   );
   if (mapServer) {
     args.push('--map-server', mapServer);

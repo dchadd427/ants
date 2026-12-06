@@ -2093,6 +2093,116 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
             arm_mats = {p.material for p in scenes[cls_name].nodes["arm_left"]}
             self.assertIn("chitin_team", arm_mats, f"{cls_name} arm_left should use chitin_team for top-down readability")
 
+    @unittest.skipUnless(HAS_NUMPY, "numpy is needed")
+    def test_rear_back_gear_clearance_and_knee_cap_insets(self):
+        """Regression guard: rear/back gear clears body/head/pack and knees have inset shins in lod0 & lod1."""
+        import numpy as np
+        from tools.ant_models.ant_bomber import build_bomber
+        from tools.ant_models.ant_combat import build_combat
+        from tools.ant_models.ant_fire import build_fire
+        from tools.ant_models.ant_swimmer import build_swimmer
+        from tools.ant_models.ant_thief import build_thief
+        from tools.ant_models.ant_worker import build_worker
+
+        def _signed_dists(src_parts, tgt_parts):
+            sv = np.vstack([p.positions for p in src_parts]).astype(np.float64)
+            tv = np.vstack([p.positions for p in tgt_parts]).astype(np.float64)
+            tn = np.vstack([p.normals for p in tgt_parts]).astype(np.float64)
+            d2 = np.sum((sv[:, None, :] - tv[None, :, :]) ** 2, axis=2)
+            idx = np.argmin(d2, axis=1)
+            return np.einsum("ij,ij->i", sv - tv[idx], tn[idx])
+
+        def _parts_by_name(sc, exact=None, prefix=None):
+            wp = sc.world_parts()
+            if exact is not None:
+                return [p for p in wp if p.name == exact]
+            return [p for p in wp if p.name.startswith(prefix)]
+
+        for lod_name in ("lod0", "lod1"):
+            combat = build_combat(lod=lod_name)
+            cara = _parts_by_name(combat, exact="dorsal_carapace")
+            for strap in ("bandolier_strap_0", "bandolier_strap_1"):
+                sd = _signed_dists(_parts_by_name(combat, exact=strap), cara)
+                self.assertLessEqual(int(np.sum(sd < -0.005)), 2, f"combat {lod_name} {strap} clips dorsal_carapace")
+                self.assertGreaterEqual(float(np.percentile(sd, 10)), 0.0, f"combat {lod_name} {strap} p10 < 0")
+            sd_bkl = _signed_dists(_parts_by_name(combat, exact="buckle_frame_back"), cara)
+            self.assertGreater(float(sd_bkl.min()), 0.0, f"combat {lod_name} buckle_frame_back clips carapace")
+            sd_weave = _signed_dists(
+                _parts_by_name(combat, exact="bandolier_strap_1"),
+                _parts_by_name(combat, exact="bandolier_strap_0"),
+            )
+            self.assertGreater(float(np.percentile(sd_weave, 10)), 0.0, f"combat {lod_name} bandolier X weave clips")
+            arm_r = [p for p in combat.world_parts() if p.name in ("gorilla_upper_right", "deltoid_cap_right")]
+            sd_arm = _signed_dists(_parts_by_name(combat, exact="bicep_cloth_band"), arm_r)
+            self.assertGreaterEqual(float(np.percentile(sd_arm, 10)), -0.008, f"combat {lod_name} bicep_cloth_band buried")
+
+            bomber = build_bomber(lod=lod_name)
+            if lod_name == "lod0":
+                self.assertEqual(_parts_by_name(bomber, prefix="pack_holster_"), [], "bomber lod0 must omit coaxial holsters")
+                cup = _parts_by_name(bomber, exact="pack_bomb_0_cup_bot")[0]
+                drum = _parts_by_name(bomber, exact="pack_bomb_0_charge_drum")[0]
+                self.assertGreater(float(drum.bounds()[0][1]), float(cup.bounds()[0][1]) + 0.05)
+                ruck = _parts_by_name(bomber, exact="pack_rucksack_body")
+                for ci in ("pack_cinch_strap_0", "pack_cinch_strap_1"):
+                    sd_c = _signed_dists(_parts_by_name(bomber, exact=ci), ruck)
+                    self.assertEqual(int(np.sum(sd_c < -0.005)), 0, f"bomber lod0 {ci} clips rucksack")
+                sd_g = _signed_dists(_parts_by_name(bomber, exact="goggle_strap"), _parts_by_name(bomber, exact="cranium"))
+                self.assertGreaterEqual(float(np.percentile(sd_g, 10)), 0.0, "bomber lod0 goggle_strap clips cranium")
+            else:
+                cup_t = _parts_by_name(bomber, exact="pack_bomb_0_cup_team")[0]
+                drum = _parts_by_name(bomber, exact="pack_bomb_0_charge_drum")[0]
+                self.assertGreater(float(drum.bounds()[0][1]), float(cup_t.bounds()[0][1]) + 0.015)
+
+            thief = build_thief(lod=lod_name)
+            if lod_name == "lod0":
+                sd_rs = _signed_dists(_parts_by_name(thief, exact="rogue_crossbody_strap"), _parts_by_name(thief, exact="thorax_core"))
+                self.assertEqual(int(np.sum(sd_rs < -0.002)), 0, "thief lod0 rogue_crossbody_strap clips thorax")
+            else:
+                sd_bm = _signed_dists(_parts_by_name(thief, exact="bandit_mask"), _parts_by_name(thief, exact="cranium"))
+                self.assertEqual(int(np.sum(sd_bm < -0.005)), 0, "thief lod1 bandit_mask clips cranium")
+
+            swimmer = build_swimmer(lod=lod_name)
+            if lod_name == "lod0":
+                sd_ss = _signed_dists(_parts_by_name(swimmer, exact="scuba_strap"), _parts_by_name(swimmer, exact="cranium"))
+                self.assertEqual(int(np.sum(sd_ss < -0.002)), 0, "swimmer lod0 scuba_strap clips cranium")
+                boot = _parts_by_name(swimmer, exact="scuba_tank_boot")[0].bounds()
+                tank = _parts_by_name(swimmer, exact="scuba_tank_body")[0].bounds()
+                self.assertGreater(float(boot[1][0] - boot[0][0]), float(tank[1][0] - tank[0][0]) + 0.004)
+
+            fire = build_fire(lod=lod_name)
+            if lod_name == "lod0":
+                sd_fb = _signed_dists(_parts_by_name(fire, exact="fire_waist_belt"), _parts_by_name(fire, exact="thorax_core"))
+                self.assertEqual(int(np.sum(sd_fb < -0.002)), 0, "fire lod0 fire_waist_belt clips thorax")
+            else:
+                fb = _parts_by_name(fire, exact="fire_waist_belt")[0].bounds()
+                tx_v = _parts_by_name(fire, exact="thorax_core")[0].positions
+                band_v = tx_v[(tx_v[:, 1] >= fb[0][1]) & (tx_v[:, 1] <= fb[1][1])]
+                if len(band_v):
+                    self.assertGreater(float(fb[1][0] - fb[0][0]), float(band_v[:, 0].max() - band_v[:, 0].min()))
+
+            # Shared knee-cap inset check: proximal shin vertices stay strictly inside knee femur cap (no coplanar Z-fighting).
+            knee_specs = (
+                ("combat", lambda lod: combat, "leg_rear_left_limb", "leg_rear_left_shin"),
+                ("worker", build_worker, "leg_rear_left", "leg_rear_left_tarsus"),
+                ("fire", lambda lod: fire, "leg_rear_left", "leg_rear_left_tarsus"),
+                ("thief", lambda lod: thief, "leg_rear_left", "leg_rear_left_tarsus"),
+                ("swimmer", lambda lod: swimmer, "leg_rear_left", "leg_rear_left_tarsus"),
+            )
+            for cname, builder, fem_name, tib_name in knee_specs:
+                sc = builder(lod=lod_name)
+                fem = _parts_by_name(sc, exact=fem_name)[0].positions
+                tib = _parts_by_name(sc, exact=tib_name)[0].positions
+                knee_pt = tib[int(np.argmax(tib[:, 1]))]
+                f_ring = fem[np.linalg.norm(fem - knee_pt[None, :], axis=1) < 0.08]
+                t_ring = tib[np.linalg.norm(tib - knee_pt[None, :], axis=1) < 0.08]
+                self.assertGreater(len(f_ring), 0, f"{cname} {lod_name} missing femur knee ring")
+                self.assertGreater(len(t_ring), 0, f"{cname} {lod_name} missing shin knee ring")
+                self.assertLess(
+                    float(t_ring[:, 1].max()),
+                    float(f_ring[:, 1].max()) - 0.001,
+                    f"{cname} {lod_name} proximal shin knee cap not inset inside femur",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

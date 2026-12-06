@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "ants_app/start_menu.hpp"
 #include "ants_net/netgame.hpp"
 #include "ants_net/protocol.hpp"
 
@@ -322,7 +323,7 @@ std::unique_ptr<MapFetcher> make_native_map_fetcher(const std::string& base_url)
 #else
     HttpBaseUrl parsed;
     std::string why;
-    if (!parse_http_base_url(base_url, parsed, why)) return nullptr;
+    if (!parse_http_base_url(base_url, parsed, why) || !is_url_allowed_in_build(format_http_base_url(parsed))) return nullptr;
     return std::make_unique<HttpMapFetcher>(std::move(parsed));
 #endif
 }

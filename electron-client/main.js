@@ -11,6 +11,7 @@ const { app, BrowserWindow, ipcMain, dialog, screen, session, shell } = require(
 const { computeLobbyPool, DEFAULT_BASE_SIZE, DEFAULT_STEP_SIZE } = require('./src/lobby_pool');
 const { loadGameSettingsIni, saveGameSettingsIni, normalizeGraphicsQuality, parseIniText } = require('./src/settings_ini');
 const { buildGameArgs } = require('./src/launch_args');
+const { DEFAULT_SERVER_URL, isLoopbackUrl, resolveServerPolicy } = require('./src/server_policy');
 const { DEFAULT_THEME_ID, normalizeThemeId } = require('./src/themes');
 const {
   validMapName,
@@ -20,21 +21,19 @@ const {
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const ICON_PATH = path.join(REPO_ROOT, 'assets', 'ui_3d', 'app_icon_3d.png');
-const DEFAULT_SERVER_URL = 'https://beta.playants.org';
 const FETCH_TIMEOUT_MS = 4000;
 const DEEP_LINK_SCHEME = 'ants3d';
 const COMPANION_HOST = '127.0.0.1';
 const COMPANION_PORT = 41998;
-const COMPANION_ALLOWED_ORIGINS = new Set([
-  'http://127.0.0.1:8080',
-  'http://localhost:8080',
-  'https://beta.playants.org',
-]);
 
-const IS_DEV_SERVER =
-  process.env.ANTS_DEV_MODE === '1' &&
-  typeof process.env.ANTS_SERVER_URL === 'string' &&
-  process.env.ANTS_SERVER_URL.trim().length > 0;
+const IS_PACKAGED = Boolean(app && app.isPackaged);
+const SERVER_POLICY = resolveServerPolicy({
+  isPackaged: IS_PACKAGED,
+  env: process.env,
+  defaultServerUrl: DEFAULT_SERVER_URL,
+});
+const COMPANION_ALLOWED_ORIGINS = SERVER_POLICY.companionAllowedOrigins;
+const IS_DEV_SERVER = SERVER_POLICY.isDevServer;
 
 const DEFAULT_SETTINGS = {
   playerName: 'Player',
@@ -114,12 +113,11 @@ let pendingDeepLinkRoom = '';
 const devWatchers = [];
 
 function normalizeServerUrl(raw) {
-  const text = typeof raw === 'string' && raw.trim() ? raw.trim() : DEFAULT_SERVER_URL;
-  return text.replace(/\/+$/, '');
+  return SERVER_POLICY.normalizeServerUrl(raw);
 }
 
 function getActiveServerUrl() {
-  return normalizeServerUrl(IS_DEV_SERVER ? process.env.ANTS_SERVER_URL : DEFAULT_SERVER_URL);
+  return SERVER_POLICY.getActiveServerUrl();
 }
 
 function isExistingFile(filePath) {
@@ -986,6 +984,16 @@ async function launchGame(options) {
 
   const opts = options && typeof options === 'object' ? { ...options } : {};
   const baseUrl = getActiveServerUrl();
+  if (IS_PACKAGED) {
+    if (
+      (typeof opts.joinUrl === 'string' && isLoopbackUrl(opts.joinUrl)) ||
+      (typeof opts.server === 'string' && isLoopbackUrl(opts.server)) ||
+      (typeof opts.mapServer === 'string' && isLoopbackUrl(opts.mapServer))
+    ) {
+      return { ok: false, error: 'Local server connections are disabled in packaged builds.' };
+    }
+    opts.allowLoopback = false;
+  }
   const mapsCacheDir = getMapsCacheDir();
   let tempReplayPath = '';
   let stagedReplayBuffer = null;
@@ -1109,7 +1117,11 @@ async function launchGame(options) {
     }
   }
 
-  const args = buildGameArgs(opts, settings);
+  if (IS_DEV_SERVER && !isReplayLaunch && !isOnlineLaunch && !opts.server) {
+    opts.server = baseUrl;
+  }
+
+  const args = buildGameArgs(opts, settings, { allowLoopback: SERVER_POLICY.allowLoopback });
   const autoMinimize =
     typeof opts.autoMinimize === 'boolean'
       ? opts.autoMinimize

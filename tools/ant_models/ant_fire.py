@@ -657,19 +657,19 @@ def _build_fire_belt_and_holster(
             t = f * np.einsum("ij,ij->i", e2, q)
             hit = ok & (u >= -1e-6) & (vv >= -1e-6) & (u + vv <= 1.0 + 1e-6) & (t > 0.0)
             r_hit = float(np.max(t[hit])) if np.any(hit) else 0.068
-            p = origin + d * (r_hit + 0.0042)
+            p = origin + d * (r_hit + 0.0085)
             belt_pts.append((float(p[0]), float(p[1]), float(p[2])))
     else:
         for k in range(n_belt):
             ang = 2.0 * math.pi * k / n_belt
-            belt_pts.append((0.072 * math.sin(ang), belt_y, 0.076 * math.cos(ang)))
+            belt_pts.append((0.076 * math.sin(ang), belt_y, 0.080 * math.cos(ang)))
 
     if lod == "lod1":
-        belt_strap = rounded_box(0.156, 0.022, 0.160, bevel=0.0, name="fire_waist_belt", material="gear_dark").translate(float(tc[0]), belt_y, float(tc[2]))
+        belt_strap = rounded_box(0.164, 0.022, 0.180, bevel=0.0, name="fire_waist_belt", material="gear_dark").translate(float(tc[0]), belt_y, float(tc[2]) + 0.016)
     else:
         belt_strap = swept_tube(
             belt_pts,
-            (0.0115, 0.0056),
+            (0.0115, 0.0052),
             radial_segs=10,
             closed=True,
             cap_start=False,
@@ -681,7 +681,7 @@ def _build_fire_belt_and_holster(
 
     # Gleaming brass firefighter buckle centered cleanly on the front (+Z) of the waist belt.
     front_pt = max(belt_pts, key=lambda pt: pt[2])
-    bx, by, bz = front_pt[0], front_pt[1], front_pt[2] + 0.0035
+    bx, by, bz = front_pt[0], front_pt[1], front_pt[2] + 0.0065
     if lod == "showcase":
         scene.add(
             "fire_belt",

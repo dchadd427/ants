@@ -535,10 +535,10 @@ def _build_head(scene: SceneBuilder, blink: float) -> None:
 # Wide-sweeping curved gorilla arms, riveted gauntlets, short flowing legs
 # ---------------------------------------------------------------------------
 
-def _build_arms(scene: SceneBuilder) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def _build_arms(scene: SceneBuilder) -> Tuple[np.ndarray, np.ndarray, List[MeshPart], np.ndarray]:
     """Build clean, distinct sculpted muscular ape arms (zero stacked scales, rivets, or lumpy blobs!).
 
-    Returns `(right_bicep_center, right_bicep_tangent, right_arm_verts, shoulder_cap_verts)`.
+    Returns `(right_bicep_center, right_bicep_tangent, right_arm_parts, shoulder_cap_verts)`.
     """
     pts = [np.asarray(p, dtype=np.float64) for p in ARM_PTS_LEFT]
     sh, mid, el, wr, fi = pts
@@ -606,7 +606,7 @@ def _build_arms(scene: SceneBuilder) -> Tuple[np.ndarray, np.ndarray, np.ndarray
     idx = 13
     p_l = sampled[idx]
     t_l = _normalize(sampled[idx + 1] - sampled[idx - 1])
-    right_arm_verts = np.vstack([p.positions for p in u_r_parts + f_r_parts]).astype(np.float64)
+    right_arm_parts = u_r_parts + f_r_parts
     upper_arm_verts = np.vstack([p.positions for p in u_l_parts + u_r_parts]).astype(np.float64)
     shoulder_cap_verts = np.vstack([deltoid_l.positions, deltoid_r.positions, upper_arm_verts[upper_arm_verts[:, 1] > 0.56]])
 
@@ -621,7 +621,7 @@ def _build_arms(scene: SceneBuilder) -> Tuple[np.ndarray, np.ndarray, np.ndarray
         scene.add(node_n, [p.translate(-px, -py, -pz) for p in parts_list])
         scene.set_node_transform(node_n, translation=(px, py, pz))
 
-    return np.array([-p_l[0], p_l[1], p_l[2]]), _normalize(np.array([-t_l[0], t_l[1], t_l[2]])), right_arm_verts, shoulder_cap_verts
+    return np.array([-p_l[0], p_l[1], p_l[2]]), _normalize(np.array([-t_l[0], t_l[1], t_l[2]])), right_arm_parts, shoulder_cap_verts
 
 
 def _sturdy_foot(name: str) -> MeshPart:
@@ -648,15 +648,15 @@ def _build_flowing_leg(
     lod = get_lod()
     if lod == "lod1":
         fem_pts, fem_rads = [p_hip, p_knee], [(0.064, 0.068), (0.055, 0.060)]
-        tib_pts, tib_rads = [p_knee, p_ank, p_ft], [(0.055, 0.060), (0.041, 0.044), (0.043, 0.045)]
+        tib_pts, tib_rads = [p_knee, p_ank, p_ft], [(0.047, 0.051), (0.041, 0.044), (0.043, 0.045)]
     elif lod == "lod0":
         fem_pts, fem_rads = [p_hip, p_f1, p_knee], [(0.064, 0.068), (0.068, 0.074), (0.055, 0.060)]
-        tib_pts, tib_rads = [p_knee, p_t1, p_ank, p_ft], [(0.055, 0.060), (0.048, 0.052), (0.041, 0.044), (0.043, 0.045)]
+        tib_pts, tib_rads = [p_knee, p_t1, p_ank, p_ft], [(0.047, 0.051), (0.048, 0.052), (0.041, 0.044), (0.043, 0.045)]
     else:
         fem_pts = [p_hip, p_f1, pre_knee, p_knee]
         fem_rads = [(0.064, 0.068), (0.068, 0.074), (0.058, 0.063), (0.055, 0.060)]
         tib_pts = [p_knee, post_knee, p_t1, pre_ank, p_ank, p_ft]
-        tib_rads = [(0.055, 0.060), (0.052, 0.056), (0.048, 0.052), (0.043, 0.046), (0.041, 0.044), (0.043, 0.045)]
+        tib_rads = [(0.047, 0.051), (0.050, 0.054), (0.048, 0.052), (0.043, 0.046), (0.041, 0.044), (0.043, 0.045)]
     fem_tube = curved_tube(
         fem_pts, fem_rads, samples_per_seg=4, radial_segs=16, cap_rings=3,
         name=f"{node_name}_limb", material="chitin_dark",
@@ -734,46 +734,96 @@ def _conform_belt_to_torso(
     torso_verts: np.ndarray,
     torso_pivot: np.ndarray,
     clearance: float = 0.014,
+    *,
+    half_width: float = 0.096,
+    half_thickness: float = 0.014,
+    shoulder_verts: Optional[np.ndarray] = None,
 ) -> np.ndarray:
-    """Conform closed belt spline points cleanly outside the rounded dome torso (zero clipping)."""
-    v_rel = torso_verts - torso_pivot[None, :]
+    """Conform closed belt spline points cleanly outside the rounded dome torso across the full ribbon width.
+
+    `shoulder_verts` (deltoid tops) are only tested on the upper shoulder saddle (`y > 0.67`,
+    upward `out_n`) so lateral arm vertices never pull the under-armpit waist loop outward.
+    """
+    t_rel = torso_verts - torso_pivot[None, :]
+    all_verts = np.vstack([torso_verts, shoulder_verts]) if (shoulder_verts is not None and len(shoulder_verts) > 0) else torso_verts
+    a_rel = all_verts - torso_pivot[None, :]
+    n = len(pts)
+
+    def _ribbon_axes(points: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        ws = np.zeros((n, 3), dtype=np.float64)
+        os_ = np.zeros((n, 3), dtype=np.float64)
+        for i in range(n):
+            t = _normalize(points[(i + 1) % n] - points[(i - 1) % n])
+            o = _normalize(out_normals[i] - np.dot(out_normals[i], t) * t, (0.0, 0.0, 1.0))
+            w = _normalize(np.cross(o, t), (1.0, 0.0, 0.0))
+            o = _normalize(np.cross(t, w), (0.0, 1.0, 0.0))
+            ws[i] = w
+            os_[i] = o
+        return ws, os_
 
     def needed(points: np.ndarray, radius: float) -> np.ndarray:
-        out = np.full(len(points), np.nan)
-        for i, (p, o) in enumerate(zip(points, out_normals)):
-            sub = torso_verts[(v_rel @ o) > 0.05]
+        ws, os_ = _ribbon_axes(points)
+        out = np.full(n, np.nan)
+        lat_offsets = (-1.0, -0.5, 0.0, 0.5, 1.0)
+        for i in range(n):
+            p = points[i]
+            o = os_[i]
+            w = ws[i]
+            use_sh = (p[1] > 0.67) and (out_normals[i][1] > 0.35)
+            verts = all_verts if use_sh else torso_verts
+            v_rel = a_rel if use_sh else t_rel
+            sub = verts[(v_rel @ out_normals[i]) > 0.02]
             if len(sub) == 0:
                 continue
-            diff = sub - p[None, :]
-            proj = diff @ o
-            perp = diff - proj[:, None] * o[None, :]
-            near = np.sum(perp * perp, axis=1) < radius * radius
-            if np.any(near):
-                out[i] = float(np.max(proj[near]))
+            best = -1e9
+            found = False
+            # Test full ribbon width AND neighbor chord midpoints so neither lateral edges nor chords clip.
+            p_prev = 0.5 * (points[(i - 1) % n] + p)
+            p_next = 0.5 * (p + points[(i + 1) % n])
+            for base_p in (p, p_prev, p_next):
+                for frac in lat_offsets:
+                    q = base_p + (frac * half_width) * w
+                    diff = sub - q[None, :]
+                    proj = diff @ o
+                    perp = diff - proj[:, None] * o[None, :]
+                    near = (np.sum(perp * perp, axis=1) < radius * radius) & (proj < 0.14)
+                    if np.any(near):
+                        val = float(np.max(proj[near]))
+                        if val > best:
+                            best = val
+                            found = True
+            if found:
+                out[i] = best
         return out
 
-    raw = needed(pts, 0.056)
-    shifts = np.where(np.isnan(raw), 0.0, raw + clearance)
-    for _ in range(4):
-        shifts = 0.25 * np.roll(shifts, 1) + 0.50 * shifts + 0.25 * np.roll(shifts, -1)
+    margin = half_thickness + clearance
+    raw = needed(pts, 0.060)
+    shifts = np.where(np.isnan(raw), 0.0, np.maximum(0.0, raw + margin))
+    for _ in range(2):
+        smooth_s = 0.25 * np.roll(shifts, 1) + 0.50 * shifts + 0.25 * np.roll(shifts, -1)
+        shifts = np.maximum(shifts, smooth_s)
     moved = pts + shifts[:, None] * out_normals
-    extra = needed(moved, 0.052)
-    shifts += np.where(np.isnan(extra), 0.0, np.maximum(0.0, extra + 0.85 * clearance))
-    for _ in range(3):
-        shifts = 0.25 * np.roll(shifts, 1) + 0.50 * shifts + 0.25 * np.roll(shifts, -1)
+    extra = needed(moved, 0.056)
+    shifts += np.where(np.isnan(extra), 0.0, np.maximum(0.0, extra + margin))
+    smooth_s = 0.25 * np.roll(shifts, 1) + 0.50 * shifts + 0.25 * np.roll(shifts, -1)
+    shifts = np.maximum(shifts, smooth_s)
     return pts + shifts[:, None] * out_normals
 
 
 def _make_tactical_pouch(center: np.ndarray, width_dir: np.ndarray, out_n: np.ndarray, tangent: np.ndarray, label: str) -> List[MeshPart]:
     """One bold, chunky (~1.38x thicker/wider) gleaming metallic-gold tactical utility pouch (`acst301`)."""
     mat = _frame(center, width_dir, out_n, tangent)
-    body = rounded_box(0.158, 0.058, 0.072, bevel=0.013, segs=1, name=f"tactical_pouch_{label}", material="gear_gold_metal").transform(mat)
-    flap = rounded_box(0.162, 0.020, 0.054, bevel=0.006, segs=1, name=f"pouch_flap_{label}", material="gear_gold_metal").translate(0.0, 0.024, -0.005).transform(mat)
-    crease = rounded_box(0.152, 0.009, 0.010, bevel=0.002, segs=1, name=f"pouch_seam_{label}", material="gear_brass_trim").translate(0.0, 0.018, 0.020).transform(mat)
+    body = rounded_box(0.148, 0.044, 0.070, bevel=0.011, segs=1, name=f"tactical_pouch_{label}", material="gear_gold_metal").transform(mat)
+    flap = rounded_box(0.152, 0.018, 0.052, bevel=0.005, segs=1, name=f"pouch_flap_{label}", material="gear_gold_metal").translate(0.0, 0.018, -0.005).transform(mat)
+    crease = rounded_box(0.144, 0.008, 0.010, bevel=0.002, segs=1, name=f"pouch_seam_{label}", material="gear_brass_trim").translate(0.0, 0.014, 0.020).transform(mat)
     return [body, flap, crease]
 
 
-def _build_bandoliers(scene: SceneBuilder, torso_verts: np.ndarray) -> None:
+def _build_bandoliers(
+    scene: SceneBuilder,
+    torso_verts: np.ndarray,
+    shoulder_cap_verts: Optional[np.ndarray] = None,
+) -> None:
     """Two full closed 3D bold (~1.38x thicker/wider) diagonal crossed golden tactical sashes
     draping cleanly ON TOP OF the shoulders (covering shoulder tops, zero arm clipping!) and
     forming an unmistakable X across BOTH front chest/lower torso AND back (`acst301`/`701`).
@@ -785,11 +835,11 @@ def _build_bandoliers(scene: SceneBuilder, torso_verts: np.ndarray) -> None:
         (+0.278, 0.726, +0.154),  # draping boldly down front-left shoulder cap
         (+0.150, 0.624, +0.252),  # diagonal across left pectoral toward front X-center
         ( 0.000, 0.550, +0.274),  # FRONT X-JUNCTION CENTER on mid-chest
-        (-0.154, 0.490, +0.204),  # diagonal down across lower-right ribs (clears mid thigh!)
-        (-0.228, 0.474, +0.068),  # wrapping right waist cleanly ABOVE mid-hip & thigh
-        (-0.230, 0.472, -0.098),  # right flank cleanly ABOVE rear-hip & thigh
-        (-0.158, 0.490, -0.254),  # lower-right back rising diagonally
-        ( 0.000, 0.558, -0.332),  # REAR X-JUNCTION CENTER on mid-back
+        (-0.154, 0.528, +0.204),  # diagonal down across lower-right ribs (clears mid thigh!)
+        (-0.228, 0.520, +0.068),  # wrapping right waist cleanly ABOVE mid-hip & thigh
+        (-0.230, 0.520, -0.098),  # right flank cleanly ABOVE rear-hip & thigh
+        (-0.158, 0.528, -0.254),  # lower-right back rising diagonally
+        ( 0.000, 0.568, -0.332),  # REAR X-JUNCTION CENTER on mid-back
         (+0.160, 0.678, -0.278),  # diagonal up across upper-left back
         (+0.268, 0.782, -0.178),  # sweeping proudly up onto rear-left shoulder top
     ]
@@ -799,27 +849,36 @@ def _build_bandoliers(scene: SceneBuilder, torso_verts: np.ndarray) -> None:
     lod = get_lod()
     front_cross_pts: List[np.ndarray] = []
     back_cross_pts: List[np.ndarray] = []
-    belt_samples = 6 if lod == "showcase" else (4 if lod == "lod0" else 1)
-    belt_segs = 8 if lod == "showcase" else (6 if lod == "lod0" else 4)
+    belt_samples = 6 if lod == "showcase" else 4
+    belt_segs = 8 if lod == "showcase" else 6
+    ribbon_hw = 0.092
+    ribbon_ht = 0.014
+    belt_clear = 0.012 if lod == "lod1" else 0.008
 
     for s_idx, ctrl in enumerate((strap0_ctrl, strap1_ctrl)):
+        full_pts = catmull_rom_spline(np.asarray(ctrl, dtype=np.float64), samples_per_seg=belt_samples, closed=True)
         if lod == "lod1":
-            pts = np.asarray([ctrl[0], ctrl[2], ctrl[3], ctrl[5], ctrl[7], ctrl[8], ctrl[10]], dtype=np.float64)
+            # Keep 15 uniformly-spaced spline points in lod1 so curved back chords never dive into `body`.
+            sample_ids = np.linspace(0, len(full_pts), 15, endpoint=False).astype(int)
+            pts = full_pts[sample_ids]
         else:
-            pts = catmull_rom_spline(np.asarray(ctrl, dtype=np.float64), samples_per_seg=belt_samples, closed=True)
-        out_n = np.array([
-            _normalize(
-                p - pivot
-                + np.array([0.0, 0.46 * max(0.0, min(1.0, (p[1] - 0.62) / 0.22)), 0.0])
-                + np.array([0.0, 0.08 * max(0.0, min(1.0, (0.52 - p[1]) / 0.10)), 0.0])
-            )
-            for p in pts
-        ])
-        pts = _conform_belt_to_torso(pts, out_n, torso_verts, pivot, clearance=0.016)
-        # Subtle radial weave separation on Strap 1 across the front/back X crossings (zero z-fighting!).
+            pts = full_pts
+        out_n_list = []
+        for p in pts:
+            v = p - pivot + np.array([0.0, 0.46 * max(0.0, min(1.0, (p[1] - 0.62) / 0.22)), 0.0])
+            if p[1] < pivot[1]:
+                v[1] = max(0.0, v[1])
+            out_n_list.append(_normalize(v))
+        out_n = np.array(out_n_list)
+        pts = _conform_belt_to_torso(
+            pts, out_n, torso_verts, pivot,
+            clearance=belt_clear, half_width=ribbon_hw, half_thickness=ribbon_ht,
+            shoulder_verts=shoulder_cap_verts,
+        )
+        # Clean wide weave lift (> 2 * ribbon_ht across full overlap width) on Strap 1 so straps never Z-fight.
         if s_idx == 1:
-            cross_w = np.exp(-((pts[:, 0] / 0.10) ** 2)) * (np.abs(pts[:, 2]) > 0.15)
-            pts = pts + (0.0075 * cross_w)[:, None] * out_n
+            cross_w = np.exp(-((pts[:, 0] / 0.215) ** 2)) * (np.abs(pts[:, 2]) > 0.12)
+            pts = pts + (0.038 * cross_w)[:, None] * out_n
 
         n_pts = len(pts)
         scene.add(
@@ -827,8 +886,8 @@ def _build_bandoliers(scene: SceneBuilder, torso_verts: np.ndarray) -> None:
             _sculpted_ribbon_mesh(
                 pts,
                 out_n,
-                np.full(n_pts, 0.096),
-                np.full(n_pts, 0.019),
+                np.full(n_pts, ribbon_hw),
+                np.full(n_pts, ribbon_ht),
                 closed=True,
                 profile_segs=belt_segs,
                 name=f"bandolier_strap_{s_idx}",
@@ -850,6 +909,7 @@ def _build_bandoliers(scene: SceneBuilder, torso_verts: np.ndarray) -> None:
         cum = np.concatenate([[0.0], np.cumsum(seg_lens)])
         total = float(cum[-1])
         count = int(total / (0.092 if lod == "showcase" else 0.24))
+        pouch_offset = ribbon_ht + 0.026
         for k in range(count):
             s = (k + 0.5) * total / count
             i = int(np.searchsorted(cum, s, side="right") - 1) % n_pts
@@ -857,7 +917,7 @@ def _build_bandoliers(scene: SceneBuilder, torso_verts: np.ndarray) -> None:
             f = (s - cum[i]) / max(1e-8, float(seg_lens[i]))
             p = (1.0 - f) * pts[i] + f * pts[j]
             # Leave clean room for the bold front AND rear golden X-junction clasps.
-            if abs(p[0]) < 0.092 and (p[2] > 0.16 or p[2] < -0.20):
+            if abs(p[0]) < 0.125 and (p[2] > 0.16 or p[2] < -0.20):
                 continue
             t = _normalize((1.0 - f) * tangents[i] + f * tangents[j])
             o = _normalize((1.0 - f) * surf_n[i] + f * surf_n[j])
@@ -867,19 +927,19 @@ def _build_bandoliers(scene: SceneBuilder, torso_verts: np.ndarray) -> None:
                 w = -w
                 t = -t
             if lod == "showcase":
-                scene.add("gear_bandolier", _make_tactical_pouch(p + 0.028 * o, w, o, t, f"x{s_idx}_{k}"))
+                scene.add("gear_bandolier", _make_tactical_pouch(p + pouch_offset * o, w, o, t, f"x{s_idx}_{k}"))
             else:
-                mat = _frame(p + 0.028 * o, w, o, t)
-                scene.add("gear_bandolier", rounded_box(0.158, 0.058, 0.072, bevel=0.0, segs=1, name=f"tactical_pouch_x{s_idx}_{k}", material="gear_gold_metal").transform(mat))
+                mat = _frame(p + pouch_offset * o, w, o, t)
+                scene.add("gear_bandolier", rounded_box(0.132, 0.036, 0.062, bevel=0.0, segs=1, name=f"tactical_pouch_x{s_idx}_{k}", material="gear_gold_metal").transform(mat))
 
-    # Bold ~1.32x warm metallic-gold tactical X-junction clasps anchoring the crossed sashes on BOTH front & back.
-    front_pos = 0.5 * (front_cross_pts[0] + front_cross_pts[1]) + np.array([0.0, 0.0, +0.026])
-    back_pos = 0.5 * (back_cross_pts[0] + back_cross_pts[1]) + np.array([0.0, 0.0, -0.026])
+    # Bold warm metallic-gold tactical X-junction clasps anchored cleanly proud of outer Strap 1 on front & back.
+    front_pos = front_cross_pts[1] + np.array([0.0, 0.0, +(ribbon_ht + 0.021)])
+    back_pos = back_cross_pts[1] + np.array([0.0, 0.0, -(ribbon_ht + 0.021)])
     for side_tag, pos, rx_deg, z_sign in (("front", front_pos, 14.0, +1.0), ("back", back_pos, -14.0, -1.0)):
-        frame = rounded_box(0.176, 0.176, 0.048, bevel=0.015, segs=2, name=f"buckle_frame_{side_tag}", material="gear_gold_metal").rotate_xyz(rx=rx_deg, rz=45.0, degrees=True).translate(*pos)
+        frame = rounded_box(0.172, 0.172, 0.038, bevel=0.012, segs=2, name=f"buckle_frame_{side_tag}", material="gear_gold_metal").rotate_xyz(rx=rx_deg, rz=45.0, degrees=True).translate(*pos)
         if lod == "showcase":
-            recess = rounded_box(0.106, 0.106, 0.052, bevel=0.010, segs=1, name=f"buckle_recess_{side_tag}", material="gear_brass_trim").rotate_xyz(rx=rx_deg, rz=45.0, degrees=True).translate(*pos)
-            boss = superellipsoid(0.044, 0.044, 0.026, e1=0.74, e2=0.74, u_segs=14, v_segs=8, name=f"buckle_boss_{side_tag}", material="gear_gold_metal").rotate_xyz(rx=rx_deg, degrees=True).translate(pos[0], pos[1], pos[2] + z_sign * 0.024)
+            recess = rounded_box(0.104, 0.104, 0.042, bevel=0.008, segs=1, name=f"buckle_recess_{side_tag}", material="gear_brass_trim").rotate_xyz(rx=rx_deg, rz=45.0, degrees=True).translate(*pos)
+            boss = superellipsoid(0.044, 0.044, 0.024, e1=0.74, e2=0.74, u_segs=14, v_segs=8, name=f"buckle_boss_{side_tag}", material="gear_gold_metal").rotate_xyz(rx=rx_deg, degrees=True).translate(pos[0], pos[1], pos[2] + z_sign * 0.020)
             scene.add("gear_bandolier", [frame, recess, boss])
         else:
             scene.add("gear_bandolier", frame)
@@ -893,7 +953,7 @@ def _build_right_bicep_cloth(
     scene: SceneBuilder,
     center: np.ndarray,
     tangent: np.ndarray,
-    right_arm_verts: np.ndarray,
+    right_arm_parts: Sequence[MeshPart],
 ) -> None:
     """Hot-magenta (`bomb_charge`) cloth band conformed snugly 360 deg around the RIGHT (-X) arm
     with a real cinched outer knot and two crisp fluttering V-angled tails (matching `acst` sprites).
@@ -906,31 +966,46 @@ def _build_right_bicep_cloth(
     out_x = _normalize(np.cross(fwd, t))
 
     lod = get_lod()
-    n_ring = 26 if lod == "showcase" else (18 if lod == "lod0" else 5)
+    n_ring = 26 if lod == "showcase" else (18 if lod == "lod0" else 10)
     p_segs = 8 if lod == "showcase" else (6 if lod == "lod0" else 4)
     angs = np.linspace(0.0, 2.0 * math.pi, n_ring, endpoint=False)
     band_out = np.array([math.cos(a) * out_x + math.sin(a) * fwd for a in angs])
-    rel = right_arm_verts - center[None, :]
-    axial = rel @ t
-    near_band = np.abs(axial) < 0.056
-    sub = rel[near_band] if np.any(near_band) else rel
-    radii = np.full(n_ring, 0.096, dtype=np.float64)
+    # Exact ray-triangle radial cast across top/mid/bottom ribbon edges so even coarse lod1 bicep triangles never clip.
+    tri_list = [p.positions.astype(np.float64)[p.indices.reshape(-1, 3)] for p in right_arm_parts]
+    all_tris = np.vstack(tri_list)
+    v0, e1, e2 = all_tris[:, 0], all_tris[:, 1] - all_tris[:, 0], all_tris[:, 2] - all_tris[:, 0]
+    radii = np.full(n_ring, 0.118, dtype=np.float64)
     for i, d in enumerate(band_out):
-        proj = sub @ d
-        perp = sub - proj[:, None] * d[None, :] - (sub @ t)[:, None] * t[None, :]
-        in_wedge = (proj > 0.02) & (np.abs(perp @ np.cross(t, d)) < 0.034)
-        if np.any(in_wedge):
-            radii[i] = max(0.094, float(np.max(proj[in_wedge])))
-    for _ in range(3):
-        radii = 0.25 * np.roll(radii, 1) + 0.50 * radii + 0.25 * np.roll(radii, -1)
-    band_r = radii + 0.006  # snug proud wrap hugging the beefier bicep cleanly with zero clipping
+        h_v = np.cross(d[None, :], e2)
+        det = np.einsum("ij,ij->i", e1, h_v)
+        ok = np.abs(det) > 1e-10
+        inv_d = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+        best_r = 0.118
+        for s_ax in (-0.036, 0.0, +0.036):
+            org = center + s_ax * t
+            tv = org[None, :] - v0
+            u = inv_d * np.einsum("ij,ij->i", tv, h_v)
+            qv = np.cross(tv, e1)
+            v = inv_d * (qv @ d)
+            hit_t = inv_d * np.einsum("ij,ij->i", e2, qv)
+            hit = ok & (u >= -1e-5) & (v >= -1e-5) & (u + v <= 1.0 + 1e-5) & (hit_t > 0.02) & (hit_t < 0.25)
+            if np.any(hit):
+                best_r = max(best_r, float(np.max(hit_t[hit])))
+        radii[i] = best_r
+    for _ in range(2):
+        smooth_r = 0.25 * np.roll(radii, 1) + 0.50 * radii + 0.25 * np.roll(radii, -1)
+        radii = np.maximum(radii, smooth_r)
+    band_ht = 0.0075
+    # Account for inner ribbon half-thickness plus exact polygonal chord sag (`1 / cos(pi / n_ring)`).
+    chord_scale = 1.0 / math.cos(math.pi / n_ring)
+    band_r = radii * chord_scale + band_ht + (0.007 if lod == "lod1" else 0.004)
 
     # Main snug flat cloth wrap + subtle taut overlapping wrap-lap cinching cleanly into the knot.
     band_pts = center[None, :] + band_r[:, None] * band_out
     band_w = 0.031 - 0.008 * np.exp(-(((angs + math.pi) % (2.0 * math.pi) - math.pi) / 0.48) ** 2)
     scene.add(
         "gear_bow",
-        _sculpted_ribbon_mesh(band_pts, band_out, band_w, np.full(n_ring, 0.0095), closed=True, profile_segs=p_segs, name="bicep_cloth_band", material=cloth_mat),
+        _sculpted_ribbon_mesh(band_pts, band_out, band_w, np.full(n_ring, band_ht), closed=True, profile_segs=p_segs, name="bicep_cloth_band", material=cloth_mat),
     )
     if lod == "showcase":
         lap_shift = (0.011 * np.sin(angs))[:, None] * t[None, :]
@@ -942,7 +1017,7 @@ def _build_right_bicep_cloth(
 
     knot_dir = _normalize(0.56 * out_x - 0.83 * fwd)
     knot_idx = int(np.argmax(band_out @ knot_dir))
-    knot = band_pts[knot_idx] + 0.011 * knot_dir
+    knot = band_pts[knot_idx] + 0.018 * knot_dir
     up_v = _normalize(-t)
     back_dir = _normalize(-fwd)
     if lod != "lod1":
@@ -1179,10 +1254,10 @@ def build_combat(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuild
     scene = SceneBuilder(name="ant_combat")
     torso_verts = _build_torso(scene)
     _build_head(scene, blink)
-    cloth_ctr, cloth_tan, right_arm_verts, shoulder_cap_verts = _build_arms(scene)
+    cloth_ctr, cloth_tan, right_arm_parts, shoulder_cap_verts = _build_arms(scene)
     _build_legs(scene)
-    _build_bandoliers(scene, np.vstack([torso_verts, shoulder_cap_verts]))
-    _build_right_bicep_cloth(scene, cloth_ctr, cloth_tan, right_arm_verts)
+    _build_bandoliers(scene, torso_verts, shoulder_cap_verts)
+    _build_right_bicep_cloth(scene, cloth_ctr, cloth_tan, right_arm_parts)
 
     # Assemble clean hierarchical rig matching `base_ant.py` while keeping `legs` rooted on Y = 0.0!
     neck_pivot = (0.0, 0.768, 0.104)

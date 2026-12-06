@@ -170,7 +170,160 @@ bool local_host(const std::string& host) {
     return false;
 }
 
+std::string trim_ascii_ws(const std::string& s) {
+    const size_t a = s.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return std::string();
+    return s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1u);
+}
+
+bool parse_ipv4_dotted(const std::string& text, uint8_t out[4]) noexcept {
+    size_t i = 0u;
+    for (int part = 0; part < 4; ++part) {
+        if (i >= text.size() || text[i] < '0' || text[i] > '9') return false;
+        unsigned val = 0u;
+        size_t digits = 0u;
+        while (i < text.size() && text[i] >= '0' && text[i] <= '9') {
+            val = val * 10u + static_cast<unsigned>(text[i++] - '0');
+            if (++digits > 3u || val > 255u) return false;
+        }
+        out[part] = static_cast<uint8_t>(val);
+        if (part < 3) {
+            if (i >= text.size() || text[i] != '.') return false;
+            ++i;
+        }
+    }
+    return i == text.size();
+}
+
+int hex_nibble(char c) noexcept {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+bool parse_ipv6_bytes(const std::string& text, uint8_t out[16]) noexcept {
+    if (text.empty() || text.size() > 45u) return false;
+    uint16_t head[8] = {0};
+    uint16_t tail[8] = {0};
+    int head_n = 0;
+    int tail_n = 0;
+    bool compressed = false;
+    size_t i = 0u;
+    if (text.compare(0u, 2u, "::") == 0) { compressed = true; i = 2u; }
+    else if (text[0] == ':') return false;
+    bool need_group = i < text.size();
+    while (i < text.size()) {
+        uint16_t* dst = compressed ? tail : head;
+        int& cnt = compressed ? tail_n : head_n;
+        const size_t dot = text.find('.', i);
+        const size_t col = text.find(':', i);
+        if (dot != std::string::npos && (col == std::string::npos || dot < col)) {
+            uint8_t v4[4];
+            if (!parse_ipv4_dotted(text.substr(i), v4) || cnt + 2 > 8) return false;
+            dst[cnt++] = static_cast<uint16_t>((static_cast<unsigned>(v4[0]) << 8u) | v4[1]);
+            dst[cnt++] = static_cast<uint16_t>((static_cast<unsigned>(v4[2]) << 8u) | v4[3]);
+            i = text.size();
+            need_group = false;
+            break;
+        }
+        unsigned val = 0u;
+        size_t digits = 0u;
+        while (i < text.size() && hex_nibble(text[i]) >= 0) {
+            val = val * 16u + static_cast<unsigned>(hex_nibble(text[i++]));
+            if (++digits > 4u) return false;
+        }
+        if (digits == 0u || cnt >= 8) return false;
+        dst[cnt++] = static_cast<uint16_t>(val);
+        need_group = false;
+        if (i == text.size()) break;
+        if (text[i++] != ':') return false;
+        if (i < text.size() && text[i] == ':') {
+            if (compressed) return false;
+            compressed = true;
+            ++i;
+            if (i == text.size()) break;
+        } else {
+            need_group = true;
+            if (i == text.size()) return false;
+        }
+    }
+    if (need_group) return false;
+    const int total = head_n + tail_n;
+    if (compressed ? total > 7 : total != 8) return false;
+    uint16_t groups[8] = {0};
+    for (int k = 0; k < head_n; ++k) groups[k] = head[k];
+    for (int k = 0; k < tail_n; ++k) groups[8 - tail_n + k] = tail[k];
+    for (int k = 0; k < 8; ++k) {
+        out[2 * k] = static_cast<uint8_t>(groups[k] >> 8u);
+        out[2 * k + 1] = static_cast<uint8_t>(groups[k] & 0xFFu);
+    }
+    return true;
+}
+
 }  // anonymous namespace
+
+bool is_loopback_host(const std::string& host_in) {
+    std::string h = trim_ascii_ws(host_in);
+    if (h.size() >= 2u && h.front() == '[' && h.back() == ']') h = h.substr(1u, h.size() - 2u);
+    const size_t zone = h.find('%');
+    if (zone != std::string::npos) h.resize(zone);
+    while (!h.empty() && h.back() == '.') h.pop_back();
+    if (h.empty()) return false;
+    h = lower_text(std::move(h));
+    if (h == "localhost") return true;
+    if (h.size() > 10u && h.compare(h.size() - 10u, 10u, ".localhost") == 0) return true;
+    if (h.find(':') == std::string::npos) {
+        uint8_t v4[4];
+        if (parse_ipv4_dotted(h, v4)) {
+            return v4[0] == 127u || (v4[0] == 0u && v4[1] == 0u && v4[2] == 0u && v4[3] == 0u);
+        }
+        return false;
+    }
+    uint8_t b[16];
+    if (!parse_ipv6_bytes(h, b)) return false;
+    bool zeros15 = true;
+    for (int k = 0; k < 15; ++k) zeros15 = zeros15 && b[k] == 0u;
+    if (zeros15 && (b[15] == 0u || b[15] == 1u)) return true;
+    bool zeros10 = true;
+    for (int k = 0; k < 10; ++k) zeros10 = zeros10 && b[k] == 0u;
+    if (zeros10 && b[10] == 0xFFu && b[11] == 0xFFu) {
+        return b[12] == 127u || (b[12] == 0u && b[13] == 0u && b[14] == 0u && b[15] == 0u);
+    }
+    if (zeros10 && b[10] == 0u && b[11] == 0u && b[12] == 127u) return true;
+    return false;
+}
+
+bool is_server_allowed_in_build(const ServerAddress& server, bool release_build) {
+    return !release_build || !is_loopback_host(server.host);
+}
+
+bool is_url_allowed_in_build(const std::string& url, bool release_build) {
+    if (!release_build) return true;
+    const std::string s = trim_ascii_ws(url);
+    const size_t sep = s.find("://");
+    if (sep == std::string::npos) return false;
+    const std::string scheme = lower_text(s.substr(0u, sep));
+    if (scheme != "http" && scheme != "https" && scheme != "ws" && scheme != "wss") return false;
+    const size_t start = sep + 3u;
+    size_t end = s.find_first_of("/?#", start);
+    if (end == std::string::npos) end = s.size();
+    std::string authority = s.substr(start, end - start);
+    const size_t at = authority.rfind('@');
+    if (at != std::string::npos) authority = authority.substr(at + 1u);
+    if (authority.empty()) return false;
+    std::string host;
+    if (authority.front() == '[') {
+        const size_t close = authority.find(']');
+        if (close == std::string::npos || close <= 1u) return false;
+        host = authority.substr(0u, close + 1u);
+    } else {
+        const size_t colon = authority.find(':');
+        host = colon == std::string::npos ? authority : authority.substr(0u, colon);
+    }
+    if (host.empty()) return false;
+    return !is_loopback_host(host);
+}
 
 bool parse_server(const std::string& text_in, ServerAddress& out, std::string& why) {
     std::string text = trim_blanks(text_in);

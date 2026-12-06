@@ -1549,5 +1549,51 @@ void run_start_menu_hosting_tests() {
             ASSERT_EQ(req.type, MenuRequest::Type::Host);
             ASSERT_EQ(req.visibility, HostVisibility::Private);
         }
+        // Release-build loopback policy: is_loopback_host, is_server_allowed_in_build, is_url_allowed_in_build
+        {
+            for (const char* lb : {"localhost", "LOCALHOST", "localhost.", "sub.localhost", "api.dev.LOCALHOST.",
+                                   "127.0.0.1", "127.0.0.2", "127.255.255.254", "0.0.0.0",
+                                   "::1", "[::1]", "[::1%lo0]", "0:0:0:0:0:0:0:1", "0000:0000:0000:0000:0000:0000:0000:0001",
+                                   "::", "0:0:0:0:0:0:0:0", "::ffff:127.0.0.1", "[::ffff:127.1.2.3]", "::ffff:7f00:1",
+                                   "0:0:0:0:0:ffff:127.0.0.1", "::ffff:0.0.0.0", "  127.0.0.1  "}) {
+                ASSERT_TRUE(is_loopback_host(lb));
+            }
+            for (const char* non_lb : {"beta.playants.org", "playants.org", "localhost.example.com", "127.0.0.1.example.com",
+                                       "192.168.1.20", "10.0.0.5", "172.16.0.1", "8.8.8.8", "fe80::1", "2001:db8::1", ""}) {
+                ASSERT_FALSE(is_loopback_host(non_lb));
+            }
+            ServerAddress pub;
+            ASSERT_EQ(pub.host, std::string("beta.playants.org"));
+            ASSERT_TRUE(is_server_allowed_in_build(pub, false));
+            ASSERT_TRUE(is_server_allowed_in_build(pub, true));
+
+            ServerAddress lan;
+            std::string why;
+            ASSERT_TRUE(parse_server("192.168.1.20:4001", lan, why));
+            ASSERT_TRUE(is_server_allowed_in_build(lan, false));
+            ASSERT_TRUE(is_server_allowed_in_build(lan, true));
+
+            for (const char* lb_srv : {"ws://127.0.0.1:8080/ws", "ws://localhost:8080/ws", "ws://[::1]:8080/ws",
+                                       "127.0.0.1:4001", "localhost:4001", "[::1]:4001", "127.0.0.2:4001", "0.0.0.0:4001"}) {
+                ServerAddress s;
+                ASSERT_TRUE(parse_server(lb_srv, s, why));
+                ASSERT_TRUE(is_server_allowed_in_build(s, false));
+                ASSERT_FALSE(is_server_allowed_in_build(s, true));
+            }
+
+            for (const char* lb_url : {"http://127.0.0.1:8080", "https://localhost/api", "ws://127.0.0.1:8080/ws",
+                                       "wss://[::1]:443/ws", "http://sub.localhost:8080", "http://0.0.0.0:8080",
+                                       "wss://[::ffff:127.0.0.1]/ws", "http://user@127.0.0.1:8080"}) {
+                ASSERT_TRUE(is_url_allowed_in_build(lb_url, false));
+                ASSERT_FALSE(is_url_allowed_in_build(lb_url, true));
+            }
+            for (const char* ok_url : {"https://beta.playants.org", "wss://beta.playants.org/ws",
+                                       "http://192.168.1.20:8080", "wss://10.0.0.5:443/ws"}) {
+                ASSERT_TRUE(is_url_allowed_in_build(ok_url, false));
+                ASSERT_TRUE(is_url_allowed_in_build(ok_url, true));
+            }
+            ASSERT_FALSE(is_url_allowed_in_build("not-a-url", true));
+            ASSERT_FALSE(is_url_allowed_in_build("ftp://beta.playants.org", true));
+        }
     } TEST_END();
 }

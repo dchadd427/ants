@@ -444,7 +444,7 @@ def _build_unified_domino_mask(
     n_side = 12 if lod == "showcase" else (8 if lod == "lod0" else 3)
     m_ring = 4 * n_side
     n_rad = 6 if lod == "showcase" else (4 if lod == "lod0" else 1)
-    n_back = 36 if lod == "showcase" else (24 if lod == "lod0" else 6)
+    n_back = 36 if lod == "showcase" else (24 if lod == "lod0" else 12)
 
     # Build ordered CCW perimeter around Left Eye Patch [0, u_outer] x [v_bot(u), v_top(u)].
     perim_u = np.zeros(m_ring, dtype=np.float64)
@@ -623,10 +623,10 @@ def _build_unified_domino_mask(
         fold_amp = (0.0038 * wave1 + 0.0017 * wave2) * knot_prox * bridge_calm * (1.0 - 0.65 * eye_rim_w)
         fold_shade[i] = (0.65 * wave1 + 0.35 * wave2) * knot_prox * bridge_calm - 0.45 * outer_hem
 
-        base_standoff = 0.0155 - 0.0024 * eye_rim_w
+        base_standoff = (0.0205 if lod == "lod1" else 0.0155) - 0.0024 * eye_rim_w
         thick_out = base_standoff + hem_bead + hem_flare + fold_amp
-        # Inner surface hugs just inside/at the skull (`+0.0015` under outer hems -> real cloth edge shadow!).
-        in_offset = -0.0038 + 0.0050 * outer_hem
+        # Inner surface clears the cranium cleanly (+2.5 mm) so zero skull Z-fighting occurs from any angle.
+        in_offset = +0.0025 + 0.0030 * outer_hem
         pos_out[i] = hc + dirs[i] * (r_bridged[i] + thick_out)
         pos_in[i] = hc + dirs[i] * (r_bridged[i] + in_offset)
 
@@ -712,7 +712,13 @@ def _pleated_cloth_tail(
     if lod == "lod1":
         p0, p1 = np.asarray(control_pts[0], dtype=np.float64), np.asarray(control_pts[-1], dtype=np.float64)
         dv = p1 - p0
-        return rounded_box(max(0.03, abs(float(dv[0]))), max(0.03, abs(float(dv[1]))), max(0.03, abs(float(dv[2]))), bevel=0.0, name=name, material="gear_gold").translate(*(0.5 * (p0 + p1)))
+        t_len = max(0.05, float(np.linalg.norm(dv)))
+        tg = dv / t_len
+        o = _normalize(np.asarray(face_hint, dtype=np.float64) - np.dot(face_hint, tg) * tg, (0.0, 0.0, 1.0))
+        w = _normalize(np.cross(o, tg))
+        mat = np.eye(4, dtype=np.float64)
+        mat[:3, 0], mat[:3, 1], mat[:3, 2], mat[:3, 3] = w, np.cross(tg, w), tg, 0.44 * p0 + 0.56 * p1
+        return rounded_box(float(max(half_widths)) * 0.72, float(max(half_thicknesses)) * 1.7, t_len * 0.80, bevel=0.0, name=name, material="gear_gold").transform(mat)
     pts = catmull_rom_spline(control_pts, samples_per_seg=(7 if lod == "showcase" else 1), closed=False)
     n = len(pts)
     u = np.linspace(0.0, 1.0, n)
@@ -927,7 +933,7 @@ def _add_shifty_eyes(scene: SceneBuilder, anchors: dict, blink: float, gaze: flo
 def _sculpted_strap_loop(pts: np.ndarray, out_normals: np.ndarray, half_w: float, half_t: float, name: str) -> MeshPart:
     """Sweep a flat beveled closed leather crossbody strap flush to `out_normals`."""
     n = len(pts)
-    segs = 10 if get_lod() == "showcase" else 4
+    segs = 10 if get_lod() == "showcase" else 6
     angs = np.linspace(0.0, 2.0 * math.pi, segs, endpoint=False)
     cu = np.sign(np.cos(angs)) * (np.abs(np.cos(angs)) ** 0.65)
     su = np.sign(np.sin(angs)) * (np.abs(np.sin(angs)) ** 0.65)
@@ -984,14 +990,14 @@ def _add_rogue_strap_and_loot_pouch(scene: SceneBuilder, anchors: dict) -> None:
         smooth_r = radii.copy()
         for _ in range(2):
             smooth_r = 0.25 * np.roll(smooth_r, 1) + 0.50 * smooth_r + 0.25 * np.roll(smooth_r, -1)
-        fit_r = np.maximum(radii, smooth_r) + 0.0036
+        fit_r = np.maximum(radii, smooth_r) + (0.0052 if lod == "showcase" else 0.0095)
         pts = pivot[None, :] + dirs * fit_r[:, None]
         out_n = dirs
     else:
         pts = raw_pts
         out_n = np.array([_normalize(p - pivot) for p in pts], dtype=np.float64)
 
-    scene.add("gear_rogue", _sculpted_strap_loop(pts, out_n, half_w=0.0145, half_t=0.0046, name="rogue_crossbody_strap"))
+    scene.add("gear_rogue", _sculpted_strap_loop(pts, out_n, half_w=0.0140, half_t=0.0042, name="rogue_crossbody_strap"))
 
     # Crisp brass chest buckle + keeper bar seated flush on the front strap segment.
     front_idx = int(np.argmax(pts[:, 2]))

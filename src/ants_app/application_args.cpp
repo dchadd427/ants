@@ -147,7 +147,12 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                 if (!parse_http_base_url(raw, parsed_http, why)) {
                     if (cfg.startup_error.empty()) cfg.startup_error = "--map-server " + raw + ": " + why;
                 } else {
-                    cfg.map_server_url = format_http_base_url(parsed_http);
+                    const std::string normalized = format_http_base_url(parsed_http);
+                    if (!is_url_allowed_in_build(normalized)) {
+                        if (cfg.startup_error.empty()) cfg.startup_error = "--map-server " + raw + ": local/loopback server addresses are disabled in release builds";
+                    } else {
+                        cfg.map_server_url = normalized;
+                    }
                 }
             }
         } else if (std::strcmp(argv[i], "--map-cache") == 0) {
@@ -252,7 +257,16 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
             if (!net::parse_wss_url(cfg.net_url, parsed_url, url_why)) {
                 if (cfg.startup_error.empty()) cfg.startup_error = "--join-url " + cfg.net_url + ": " + url_why;
             } else {
-                cfg.net_url = net::wss_url_text(parsed_url);
+                const std::string normalized = net::wss_url_text(parsed_url);
+                if (!is_url_allowed_in_build(normalized)) {
+                    if (cfg.startup_error.empty()) cfg.startup_error = "--join-url " + cfg.net_url + ": local/loopback server addresses are disabled in release builds";
+                } else {
+                    cfg.net_url = normalized;
+                }
+            }
+#else
+            if (!is_url_allowed_in_build(cfg.net_url)) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--join-url " + cfg.net_url + ": local/loopback server addresses are disabled in release builds";
             }
 #endif
         } else if (std::strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
@@ -379,7 +393,11 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                 if (cfg.startup_error.empty()) cfg.startup_error = "--server needs HOST[:PORT] or wss://HOST/ws, e.g. --server wss://beta.playants.org/ws";
             } else {
                 cfg.server = argv[++i];
-                if (!parse_server(cfg.server, parsed, why) && cfg.startup_error.empty()) cfg.startup_error = "--server " + cfg.server + ": " + why;
+                if (!parse_server(cfg.server, parsed, why)) {
+                    if (cfg.startup_error.empty()) cfg.startup_error = "--server " + cfg.server + ": " + why;
+                } else if (!is_server_allowed_in_build(parsed)) {
+                    if (cfg.startup_error.empty()) cfg.startup_error = "--server " + cfg.server + ": local/loopback server addresses are disabled in release builds";
+                }
             }
         } else if (std::strcmp(argv[i], "--start-menu") == 0) {                // forces the start menu (also headless, with --screenshot: the tests and the screenshots)
             menu_forced = true;

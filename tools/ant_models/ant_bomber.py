@@ -318,8 +318,8 @@ def _build_goggles(
         scene.add("goggles", bridge_stud)
 
     # Compact metallic gold temple clasps & yellow strap tabs connecting the cans smoothly into the rear strap.
-    rx_strap = hrx + 0.005
-    rz_strap = hrz + 0.006
+    rx_strap = hrx + 0.014
+    rz_strap = hrz + 0.012
     strap_base_y = ey + 0.007
     if lod != "lod1":
         for side_sign, tag, eye_pos in ((+1.0, "left", eye_left), (-1.0, "right", eye_right)):
@@ -349,8 +349,9 @@ def _build_goggles(
             )
             scene.add("goggles", clasp)
 
-    # Bold yellow head strap hugging flush around Bomber's slimmed rear occiput (zero floating gap!).
-    rz_back_strap = (hz - head_back_z + 0.004) if head_back_z is not None else rz_strap
+    # Bold yellow head strap clearing Bomber's temples & rear occiput cleanly (zero Z-fighting!).
+    rx_strap_rear = hrx + 0.020
+    rz_back_strap = (hz - head_back_z + 0.019) if head_back_z is not None else (rz_strap + 0.012)
     strap_pts: List[Tuple[float, float, float]] = []
     n_arc = 28 if lod == "showcase" else (18 if lod == "lod0" else 5)
     start_ang = math.radians(52.0)
@@ -358,7 +359,8 @@ def _build_goggles(
     for i in range(n_arc + 1):
         ang = start_ang + (end_ang - start_ang) * (i / n_arc)
         ca = math.cos(ang)
-        rx_cur = rx_strap * (1.0 - 0.10 * (abs(ca) ** 1.4)) if ca < 0.0 else rx_strap
+        rear_w = max(0.0, -ca)
+        rx_cur = rx_strap + (rx_strap_rear - rx_strap) * (rear_w ** 0.7)
         rz_cur = rz_back_strap if ca < 0.0 else rz_strap
         sx = hx + rx_cur * _spow(math.sin(ang), 0.76)
         sz = hz + rz_cur * _spow(ca, 0.76)
@@ -368,7 +370,7 @@ def _build_goggles(
     if lod != "lod1":
         strap = swept_tube(
             strap_pts,
-            (0.022, 0.0105),
+            (0.020, 0.0075),
             radial_segs=12,
             cap_start=True,
             cap_end=True,
@@ -381,8 +383,8 @@ def _build_goggles(
 
     if lod != "lod1":
         rear_buckle = (
-            rounded_box(0.048, 0.044, 0.018, bevel=0.005, segs=3, name="goggle_rear_buckle", material="gear_gold_metal")
-            .translate(hx, strap_base_y + 0.006, hz - rz_back_strap - 0.002)
+            rounded_box(0.048, 0.044, 0.016, bevel=0.0045, segs=3, name="goggle_rear_buckle", material="gear_gold_metal")
+            .translate(hx, strap_base_y + 0.006, hz - rz_back_strap - 0.0085)
         )
         scene.add("goggles", rear_buckle)
 
@@ -404,15 +406,16 @@ def _build_cup_bomb(
         return (0.37 + 0.26 * u) * h
 
     if lod == "lod1":
-        parts.append(cylinder(0.50 * h, 0.42 * h, 1.84 * h, radial_segs=10, bevel=0.0, axis="y", name=f"{prefix}_charge_drum", material=_BOMB_CHARGE_MAT).translate(0.0, 0.94 * h, 0.0))
-        parts.append(cylinder(0.56 * h, 0.60 * h, 0.34 * h, radial_segs=10, bevel=0.0, axis="y", name=f"{prefix}_cup_team", material="chitin_team").translate(0.0, 0.56 * h, 0.0))
+        # Non-overlapping stacked team canister + bright magenta charge drum (zero coaxial Z-fighting).
+        parts.append(cylinder(0.54 * h, 0.58 * h, 0.44 * h, radial_segs=10, bevel=0.0, axis="y", name=f"{prefix}_cup_team", material="chitin_team").translate(0.0, 0.56 * h, 0.0))
+        parts.append(cylinder(0.48 * h, 0.42 * h, 1.09 * h, radial_segs=10, bevel=0.0, axis="y", name=f"{prefix}_charge_drum", material=_BOMB_CHARGE_MAT).translate(0.0, 1.335 * h, 0.0))
         return parts
     if lod == "lod0":
-        # Bold bright magenta/pink tapered dynamite charge rising proudly from the pack canister.
-        parts.append(cylinder(r_at(0.0), 0.56 * h, 0.98 * h, radial_segs=18, bevel=0.02 * h, axis="y", name=f"{prefix}_cup_bot", material=_BOMB_CUP_TRIM_MAT).translate(0.0, 0.49 * h, 0.0))
-        parts.append(cylinder(0.54 * h, 0.44 * h, 1.18 * h, radial_segs=20, bevel=0.04 * h, axis="y", name=f"{prefix}_charge_drum", material=_BOMB_CHARGE_MAT).translate(0.0, 1.32 * h, 0.0))
-        parts.append(cylinder(r_at(0.28) + 0.03 * h, r_at(0.74) + 0.03 * h, 0.38 * h, radial_segs=20, bevel=0.01 * h, axis="y", name=f"{prefix}_cup_team", material="chitin_team").translate(0.0, 0.54 * h, 0.0))
-        parts.append(cylinder(0.11 * h, 0.10 * h, 0.06 * h, radial_segs=12, bevel=0.008 * h, axis="y", name=f"{prefix}_fuse_socket", material="gear_gold_metal").translate(0.0, 1.91 * h, 0.0))
+        # Cleanly stacked non-overlapping canister + proud team band + magenta charge drum (matched 18 segs).
+        parts.append(cylinder(r_at(0.0), 0.55 * h, 0.98 * h, radial_segs=18, bevel=0.02 * h, axis="y", name=f"{prefix}_cup_bot", material=_BOMB_CUP_TRIM_MAT).translate(0.0, 0.49 * h, 0.0))
+        parts.append(cylinder(r_at(0.30) + 0.070 * h, r_at(0.74) + 0.070 * h, 0.40 * h, radial_segs=18, bevel=0.01 * h, axis="y", name=f"{prefix}_cup_team", material="chitin_team").translate(0.0, 0.54 * h, 0.0))
+        parts.append(cylinder(0.49 * h, 0.43 * h, 0.94 * h, radial_segs=18, bevel=0.03 * h, axis="y", name=f"{prefix}_charge_drum", material=_BOMB_CHARGE_MAT).translate(0.0, 1.455 * h, 0.0))
+        parts.append(cylinder(0.11 * h, 0.10 * h, 0.06 * h, radial_segs=12, bevel=0.008 * h, axis="y", name=f"{prefix}_fuse_socket", material="gear_gold_metal").translate(0.0, 1.92 * h, 0.0))
         if abs(fuse_curve_x) < 1e-4:
             f_pts = [(0.0, 1.90 * h, 0.0), (0.04 * h, 2.30 * h, -0.18 * h), (-0.02 * h, 2.70 * h, -0.40 * h), (0.01 * h, 3.08 * h, -0.72 * h)]
         else:
@@ -589,7 +592,10 @@ def _build_dynamite_pack(
     pack_rx = -0.36
     lod = get_lod()
 
-    pack_body = rounded_box(0.214, 0.184, 0.140, bevel=0.028, segs=4, name="pack_rucksack_body", material="prop_brown").rotate_xyz(rx=pack_rx).translate(bx, pack_y + 0.010, pack_z - 0.046)
+    if lod == "lod1":
+        pack_body = rounded_box(0.184, 0.160, 0.104, bevel=0.0, segs=1, name="pack_rucksack_body", material="prop_brown").rotate_xyz(rx=pack_rx).translate(bx, pack_y + 0.004, pack_z - 0.032)
+    else:
+        pack_body = rounded_box(0.214, 0.184, 0.140, bevel=0.028, segs=4, name="pack_rucksack_body", material="prop_brown").rotate_xyz(rx=pack_rx).translate(bx, pack_y + 0.010, pack_z - 0.046)
     scene.add("dynamite_pack", pack_body)
     if lod != "lod1":
         pack_base = rounded_box(0.198, 0.048, 0.128, bevel=0.015, segs=3, name="pack_base_boot", material="gear_dark").rotate_xyz(rx=pack_rx).translate(bx, pack_y - 0.072, pack_z - 0.018)
@@ -612,7 +618,7 @@ def _build_dynamite_pack(
                     (side_sign * 0.054, ty + 0.020, tz + 0.086),
                     (side_sign * 0.052, ty - 0.026, tz + 0.078),
                 ],
-                thorax_core, (tx, ty, tz), offset=0.0052,
+                thorax_core, (tx, ty, tz), offset=0.0135,
             )
             sh_pts = [upper_pack_anchor, *shoulder_mid] if lod == "showcase" else [upper_pack_anchor, shoulder_mid[1], shoulder_mid[3], shoulder_mid[4]]
             scene.add("dynamite_pack", curved_tube(sh_pts, (0.0092, 0.0135), samples_per_seg=4, radial_segs=10, cap_rings=2, name=f"harness_shoulder_{tag}", material="gear_dark"))
@@ -634,28 +640,31 @@ def _build_dynamite_pack(
     if lod != "lod1":
         belt_pts = _snap_pts_to_thorax(
             [(-0.062, ty - 0.022, tz + 0.056), (-0.038, ty - 0.022, tz + 0.084), (0.0, ty - 0.022, tz + 0.092), (0.038, ty - 0.022, tz + 0.084), (0.062, ty - 0.022, tz + 0.056)],
-            thorax_core, (tx, ty, tz), offset=0.0052,
+            thorax_core, (tx, ty, tz), offset=0.0115,
         )
         scene.add("dynamite_pack", curved_tube(belt_pts, (0.011, 0.0082), samples_per_seg=4, radial_segs=8, cap_rings=2, name="harness_chest_belt", material="gear_dark"))
 
-        for strap_idx, y_off, z_off in ((0, 0.040, -0.120), (1, -0.022, -0.124)):
+        for strap_idx, y_off, z_off in ((0, 0.048, -0.148), (1, -0.024, -0.162)):
             c_pts = [
-                (-0.124, pack_y + y_off - 0.012, pack_z - 0.038), (-0.104, pack_y + y_off + 0.008, pack_z + z_off + 0.024),
-                (0.0, pack_y + y_off + 0.016, pack_z + z_off), (+0.104, pack_y + y_off + 0.008, pack_z + z_off + 0.024),
-                (+0.124, pack_y + y_off - 0.012, pack_z - 0.038),
+                (-0.136, pack_y + y_off - 0.012, pack_z - 0.042), (-0.122, pack_y + y_off + 0.008, pack_z + z_off + 0.020),
+                (0.0, pack_y + y_off + 0.014, pack_z + z_off), (+0.122, pack_y + y_off + 0.008, pack_z + z_off + 0.020),
+                (+0.136, pack_y + y_off - 0.012, pack_z - 0.042),
             ]
-            scene.add("dynamite_pack", curved_tube(c_pts, (0.014, 0.0105), samples_per_seg=4, radial_segs=10, cap_rings=2, name=f"pack_cinch_strap_{strap_idx}", material="gear_dark"))
+            scene.add("dynamite_pack", curved_tube(c_pts, (0.013, 0.0095), samples_per_seg=4, radial_segs=10, cap_rings=2, name=f"pack_cinch_strap_{strap_idx}", material="gear_dark"))
 
-        scene.add("dynamite_pack", rounded_box(0.042, 0.036, 0.018, bevel=0.0055, segs=3, name="bomb_rack_buckle", material="gear_gold_metal").rotate_xyz(rx=pack_rx).translate(0.0, pack_y + 0.058, pack_z - 0.128))
+        scene.add("dynamite_pack", rounded_box(0.042, 0.036, 0.018, bevel=0.0055, segs=3, name="bomb_rack_buckle", material="gear_gold_metal").rotate_xyz(rx=pack_rx).translate(0.0, pack_y + 0.062, pack_z - 0.154))
 
-    # Seat 3 bold fanned magenta/pink cup-bombs into rucksack pockets (`pack_bomb_center` lets `PlantBomb` draw center bomb!).
+    # Seat 3 bold fanned magenta/pink cup-bombs snugly against rucksack (`pack_bomb_center` lets `PlantBomb` draw center bomb!).
+    side_out = 0.118 if lod == "lod1" else 0.128
+    side_z = -0.086 if lod == "lod1" else -0.080
+    ctr_z = -0.098 if lod == "lod1" else -0.094
     pack_specs = (
-        (+32.0, -24.0, -0.116, 0.046, -0.072, 0.104, -0.036, "dynamite_pack"),
-        (0.0, -26.0, 0.000, 0.072, -0.092, 0.108, 0.000, "pack_bomb_center"),
-        (-32.0, -24.0, +0.116, 0.046, -0.072, 0.104, +0.036, "dynamite_pack"),
+        (+32.0, -24.0, -side_out, 0.056 if lod == "lod1" else 0.058, side_z, 0.104, -0.036, "dynamite_pack"),
+        (0.0, -26.0, 0.000, 0.074, ctr_z, 0.108, 0.000, "pack_bomb_center"),
+        (-32.0, -24.0, +side_out, 0.056 if lod == "lod1" else 0.058, side_z, 0.104, +0.036, "dynamite_pack"),
     )
     for idx, (rz_deg, rx_deg, ox, oy, oz, cup_h, fuse_dx, target_node) in enumerate(pack_specs):
-        if lod != "lod1":
+        if lod == "showcase":
             scene.add("dynamite_pack", cylinder(0.50 * cup_h, 0.46 * cup_h, 0.046, radial_segs=16, bevel=0.006, axis="y", name=f"pack_holster_{idx}", material="gear_dark").rotate_xyz(rx=rx_deg, rz=rz_deg, degrees=True).translate(bx + ox, pack_y + oy, pack_z + oz))
         for part in _build_cup_bomb(f"pack_bomb_{idx}", cup_h, fuse_dx, lit=True, rivet_count=10):
             scene.add(target_node, part.rotate_xyz(rx=rx_deg, rz=rz_deg, degrees=True).translate(bx + ox, pack_y + oy, pack_z + oz))

@@ -175,6 +175,7 @@ The game reads no `ANTS_*` variable. The start scripts read these:
 | Variable | Read by | Default | Meaning |
 |---|---|---|---|
 | `ANTS_PORT` | `start_game.sh`, `start_game.bat` | `4001` | The TCP port of the room of the test rig (`--players N`, 2 to 4): window 0 hosts on it and the others join it. A single game does not read it: give `--host PORT` or `--join HOST:PORT`. |
+| `ANTS_NO_LOCAL_DEV` | `start_game.sh`, `start_game.bat` | not set | Set to `1` to disable the launchers' automatic `http://127.0.0.1:8080/dev/health` check so single-window launches connect directly to `beta.playants.org` even while a local dev stack is running. |
 | `ANTS_NAMES_SEED` | `start_game.sh` only | not set | Makes the random names of the rig's players repeatable: the same value gives the same names. `start_game.bat` has no such variable. |
 | `ANTS_CMAKE` | `start_game.sh` only | `cmake` | The cmake command that the script runs to configure and build the game. |
 
@@ -183,7 +184,7 @@ Other variables:
 - `USER`, else `USERNAME`: the game reads it for the default name of a local game, `user@machine`. The machine name is cut at its first dot, and the whole name at 32 printable characters. `Player` stands for the user when neither variable is set. See `--name`.
 - The dedicated game server reads `ANTS_SERVER_SECRET` (its own documentation).
 - The compose files of the images read variables of their own. `ANTS_PORT` there is the host port of the web page (`19980` by default), not the room's port. See [`BUILD_AND_RUN.md`](BUILD_AND_RUN.md) and the game server's documentation.
-- The `ANTS_*` names that CMake knows (`ANTS_BUILD_ID`, `ANTS_WERROR`, `ANTS_USE_CCACHE`, `ANTS_BUILD_APP`) are CMake options, set with `-D` when the build is configured, not environment variables of the game or the start scripts (`ANTS_BUILD_ID` is also read from the environment by `build_web.sh` and the compose files, which pass it to the Docker build as a build argument): [`BUILD_AND_RUN.md`](BUILD_AND_RUN.md).
+- The `ANTS_*` names that CMake knows (`ANTS_BUILD_ID`, `ANTS_WERROR`, `ANTS_USE_CCACHE`, `ANTS_BUILD_APP`, `ANTS_RELEASE_BUILD`) are CMake options, set with `-D` when the build is configured, not environment variables of the game or the start scripts (`ANTS_BUILD_ID` is also read from the environment by `build_web.sh` and the compose files, which pass it to the Docker build as a build argument): [`BUILD_AND_RUN.md`](BUILD_AND_RUN.md).
 - The test programs and scripts have variables of their own (for example `ANTS_TEST_FILTER`): [`TESTING.md`](TESTING.md).
 
 ## Examples

@@ -54,9 +54,13 @@ void Application::init_start_menu() {
     // The server: --server, else the stored `server`, else the public beta server
     ServerAddress server;
     std::string why;
-    if (!config_.server.empty() && parse_server(config_.server, server, why)) {
-        // (a command line that did not parse never gets here: parse_arguments refuses it)
+    if (!config_.server.empty() && parse_server(config_.server, server, why) && is_server_allowed_in_build(server)) {
+        // (a command line that did not parse or targeted loopback in a release build never gets here: parse_arguments refuses it)
     } else if (!settings.server.empty() && parse_server(settings.server, server, why)) {
+        if (!is_server_allowed_in_build(server)) {
+            std::cerr << "[Application] settings: local/loopback server '" << settings.server << "' is disabled in release builds. The default " << server_label(ServerAddress{}) << " is used." << std::endl;
+            server = ServerAddress{};
+        }
     } else {
         if (!settings.server.empty()) std::cerr << "[Application] settings: " << why << " The default " << server_label(ServerAddress{}) << " is used." << std::endl;
         server = ServerAddress{};
@@ -86,7 +90,7 @@ std::optional<RejoinOffer> Application::rejoin_offer() {
     for (const RejoinEntry& e : rejoin_store_->entries()) {                 // (newest first)
         ServerAddress server;
         std::string why;
-        if (!parse_server(e.server, server, why) || server_label(server) != e.server) continue;
+        if (!parse_server(e.server, server, why) || server_label(server) != e.server || !is_server_allowed_in_build(server)) continue;
         return RejoinOffer{e.room, e.seat, server};
     }
     return std::nullopt;

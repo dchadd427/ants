@@ -16,7 +16,7 @@
 #   so that `./start_game.sh --host --name Alice` and `./start_game.sh --join 192.168.1.20` still do what docs/COMMAND_LINE.md says. --bot cannot be combined with --players
 #   (the other windows are guests, and a guest runs no bots: a game against bots is one window; use --host --bot and let others join it)
 #
-# Environment: ANTS_PORT (the room's TCP port, default 4001), ANTS_NAMES_SEED (makes the random names repeatable), ANTS_CMAKE (the cmake command, default cmake).
+# Environment: ANTS_PORT (the room's TCP port, default 4001), ANTS_NAMES_SEED (makes the random names repeatable), ANTS_CMAKE (the cmake command, default cmake), ANTS_NO_LOCAL_DEV (set to 1 to skip probing http://127.0.0.1:8080/dev/health).
 #
 # Every start makes sure that the game is built (cmake --build build --target ants, incremental: quick when nothing changed) and stops with the compiler's messages when that fails, so a
 # game from an older build is never launched. --dry-run builds nothing.
@@ -140,6 +140,25 @@ if [ "$PLAYERS" -eq 1 ]; then
         [ "${#PASS[@]}" -gt 0 ] && printf ' %q' "${PASS[@]}"
         printf '\n'
         exit 0
+    fi
+    LOCAL_DEV_SKIP=0
+    if [ "${ANTS_NO_LOCAL_DEV:-0}" = "1" ]; then
+        LOCAL_DEV_SKIP=1
+    elif [ "${#PASS[@]}" -gt 0 ]; then
+        for arg in "${PASS[@]}"; do
+            case "$arg" in
+                --server|--join-url|--host|--join|--headless) LOCAL_DEV_SKIP=1 ;;
+            esac
+        done
+    fi
+    if [ "$LOCAL_DEV_SKIP" -eq 0 ] && command -v curl >/dev/null 2>&1; then
+        DEV_HEALTH="$(curl -fsS --connect-timeout 0.5 --max-time 0.5 http://127.0.0.1:8080/dev/health 2>/dev/null || true)"
+        case "$DEV_HEALTH" in
+            *'"ok":true'*'"webSource"'*|*'"webSource"'*'"ok":true'*)
+                echo "[LAUNCHER] Local dev stack detected at http://127.0.0.1:8080 -> using ws://127.0.0.1:8080/ws"
+                PASS+=(--server "ws://127.0.0.1:8080/ws")
+                ;;
+        esac
     fi
     echo "[LAUNCHER] Starting Ants..."
     echo ""

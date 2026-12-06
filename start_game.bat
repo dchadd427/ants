@@ -16,7 +16,7 @@ rem   --host, --join, --bot, --lan-list, --headless, --screenshot and --map are 
 rem   so that `start_game.bat --host --name Alice` and `start_game.bat --join 192.168.1.20` still do what docs/COMMAND_LINE.md says. --bot cannot be combined with
 rem   --players (the other windows are guests, and a guest runs no bots: a game against bots is one window; use --host --bot and let others join it)
 rem
-rem Environment: ANTS_PORT (the room's TCP port, default 4001).
+rem Environment: ANTS_PORT (the room's TCP port, default 4001), ANTS_NO_LOCAL_DEV (set to 1 to skip probing http://127.0.0.1:8080/dev/health).
 rem
 rem The windows do not grab the pointer: the game's own cursor shows only inside a window, the edge of the screen scrolls only the window the pointer is in,
 rem and only the window that has the focus makes sound (--audio-focus), so four games on one machine can be played one after the other.
@@ -139,6 +139,7 @@ if "%PLAYERS%"=="1" (
         echo %BIN%!PASS!
         exit /b 0
     )
+    call :probe_local_dev
     echo [LAUNCHER] Starting Ants...
     echo.
     "%BIN%"!PASS!
@@ -221,4 +222,18 @@ if "%~2"=="echo" (
 ) else (
     start "Ants - !WCOLOR!" "%BIN%" !WARGS!
 )
+exit /b 0
+
+rem :probe_local_dev - dev launcher helper: if a local Ants dev stack is serving /dev/health on 127.0.0.1:8080 and no explicit server/mode flag was given, pass --server ws://127.0.0.1:8080/ws
+:probe_local_dev
+if "%ANTS_NO_LOCAL_DEV%"=="1" exit /b 0
+for %%A in (!PASS!) do (
+    for %%O in (--server --join-url --host --join --headless) do if /i "%%~A"=="%%O" exit /b 0
+)
+where curl.exe >nul 2>nul
+if errorlevel 1 exit /b 0
+curl.exe -fsS --connect-timeout 0.5 --max-time 0.5 http://127.0.0.1:8080/dev/health 2>nul | findstr /c:"\"ok\":true" | findstr /c:"\"webSource\"" >nul 2>nul
+if errorlevel 1 exit /b 0
+echo [LAUNCHER] Local dev stack detected at http://127.0.0.1:8080 -^> using ws://127.0.0.1:8080/ws
+set "PASS=!PASS! --server ws://127.0.0.1:8080/ws"
 exit /b 0

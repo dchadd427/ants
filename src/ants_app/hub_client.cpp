@@ -20,6 +20,7 @@
   #include <SDL2/SDL.h>
 #endif
 
+#include "ants_app/start_menu.hpp"
 #include "ants_net/address.hpp"
 #include "ants_net/protocol.hpp"
 
@@ -986,7 +987,7 @@ bool HubClient::start(const std::string& base_url) {
 #else
     HttpBaseUrl parsed;
     std::string why;
-    if (!parse_http_base_url(base_url, parsed, why) || !is_http_origin_allowed(parsed)) {
+    if (!parse_http_base_url(base_url, parsed, why) || !is_http_origin_allowed(parsed) || !is_url_allowed_in_build(format_http_base_url(parsed))) {
         return false;
     }
     stop();

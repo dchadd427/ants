@@ -211,6 +211,7 @@ test('Security & workspace policy: zero forbidden brand terms, zero XSS sinks, z
     'preload.js',
     'scripts/dev_stack.js',
     'src/launch_args.js',
+    'src/server_policy.js',
     'src/lobby_teams.js',
     'src/map_cache.js',
     'src/map_catalog.js',

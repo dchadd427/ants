@@ -261,9 +261,9 @@ def _build_scuba_mask(
     )
     scene.add("scuba_mask", visor)
 
-    # 4. Wide snug dark rubber rear head strap hugging the exact soft-cube cranium contour (e2=0.76).
-    rx_strap = hrx + 0.010
-    rz_strap = hrz + 0.010
+    # 4. Wide snug dark rubber rear head strap clearing the soft-cube cranium contour (e2=0.76).
+    rx_strap = hrx + 0.022
+    rz_strap = hrz + 0.022
     strap_pts: List[Tuple[float, float, float]] = []
     n_arc = 28 if lod == "showcase" else (18 if lod == "lod0" else 5)
     start_ang = math.radians(52.0)
@@ -278,7 +278,7 @@ def _build_scuba_mask(
     if lod != "lod1":
         strap = swept_tube(
             strap_pts,
-            (0.038, 0.015),
+            (0.036, 0.011),
             radial_segs=12,
             cap_start=True,
             cap_end=True,
@@ -458,7 +458,7 @@ def _build_scuba_tank(
     parts.append(tank_body)
 
     if lod != "lod1":
-        parts.append(cylinder(0.057, 0.056, 0.038, radial_segs=22, bevel=0.006, axis="y", name="scuba_tank_boot", material="gear_dark").translate(0.0, -0.098, 0.0))
+        parts.append(cylinder(0.062, 0.061, 0.038, radial_segs=22, bevel=0.006, axis="y", name="scuba_tank_boot", material="gear_dark").translate(0.0, -0.100, 0.0))
         parts.append(rounded_box(0.044, 0.028, 0.032, bevel=0.006, segs=2, name="scuba_valve_block", material="gear_dark").translate(0.0, +0.172, 0.0))
     if lod == "showcase":
         for b_idx, by_off in enumerate((-0.028, +0.050)):
@@ -473,7 +473,7 @@ def _build_scuba_tank(
         scene.add("scuba_tank", part.rotate_xyz(rx=-22.0, degrees=True).translate(tank_x, tank_y, tank_z))
 
     if lod != "lod1":
-        scene.add("scuba_tank", rounded_box(0.118, 0.132, 0.056, bevel=0.012, segs=3, name="scuba_tank_bracket", material="gear_dark").rotate_xyz(rx=-22.0, degrees=True).translate(bx, tank_y - 0.004, bz - 0.040))
+        scene.add("scuba_tank", rounded_box(0.092, 0.120, 0.038, bevel=0.009, segs=3, name="scuba_tank_bracket", material="gear_dark").rotate_xyz(rx=-22.0, degrees=True).translate(bx, tank_y - 0.004, bz - 0.032))
     if lod == "showcase":
         for side_sign, tag in ((+1.0, "left"), (-1.0, "right")):
             h_pts = [
