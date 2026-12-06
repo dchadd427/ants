@@ -1395,6 +1395,40 @@ function configureMapMakerEmbedHeaders() {
   );
 }
 
+function configureDesktopGameWsHeaders() {
+  if (!session || !session.defaultSession || !session.defaultSession.webRequest) return;
+  let serverUrl;
+  try {
+    serverUrl = new URL(getActiveServerUrl());
+  } catch (_err) {
+    return;
+  }
+  const httpOrigin = serverUrl.origin;
+  const wsProto = serverUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+  const wsOrigin = `${wsProto}//${serverUrl.host}`;
+  if (!httpOrigin || !wsOrigin) return;
+
+  // Desktop Electron loads renderer/index.html over file://, which makes Chromium send
+  // "Origin: file://". Production nginx /ws explicitly allows desktop clients with no Origin
+  // header while refusing "file://"/"null" web origins; omit Chromium's file:// pseudo-origin
+  // so Electron identifies cleanly as a desktop program just like the native game binary.
+  session.defaultSession.webRequest.onBeforeSendHeaders(
+    { urls: [`${wsOrigin}/ws`, `${httpOrigin}/ws`], types: ['webSocket'] },
+    (details, callback) => {
+      const headers = details && details.requestHeaders ? { ...details.requestHeaders } : {};
+      for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() === 'origin') {
+          const val = String(headers[key] || '').trim().toLowerCase();
+          if (val === 'file://' || val === 'null' || val === '') {
+            delete headers[key];
+          }
+        }
+      }
+      callback({ requestHeaders: headers });
+    }
+  );
+}
+
 function registerIpcHandlers() {
   ipcMain.handle('platform:info', () => getPlatformInfo());
   ipcMain.handle('maps:list', () => listMaps());
@@ -1546,6 +1580,7 @@ if (!gotSingleInstanceLock) {
   app.whenReady().then(() => {
     registerProtocolClient();
     configureMapMakerEmbedHeaders();
+    configureDesktopGameWsHeaders();
     registerIpcHandlers();
     createWindow();
     startCompanionServer();

@@ -1347,6 +1347,12 @@
     state.lobbyClient = client;
     state.lobby.connecting = true;
     state.lobby.pendingVisibility = isJoining ? '' : visibility;
+    const connectUnlockTimer = setTimeout(() => {
+      if (client === state.lobbyClient && state.lobby.connecting) {
+        state.lobby.connecting = false;
+        if (state.activeView === 'lobby') updateLaunchSummary();
+      }
+    }, 3500);
 
     let createdOnServer = false;
     let initialSyncSent = false;
@@ -1390,6 +1396,7 @@
 
     client.on('welcome', (info) => {
       if (client !== state.lobbyClient) return;
+      clearTimeout(connectUnlockTimer);
       createdOnServer = Boolean(info && info.created);
       state.lobby.connected = true;
       state.lobby.connecting = false;
@@ -1398,6 +1405,10 @@
       }
       if (client.isLeader() && createdOnServer) {
         syncNewRoomIfLeader(client.room);
+      }
+      if (state.activeView === 'lobby') {
+        $('roomChatSub').textContent = `Room ${code} \u00b7 Live`;
+        updateLaunchSummary();
       }
       appendRoomChatLine(
         'System',
@@ -1557,8 +1568,25 @@
 
     client.on('status', (st) => {
       if (client !== state.lobbyClient) return;
-      if (st === 'offline' && state.activeView === 'lobby') {
-        $('roomChatSub').textContent = `Room ${code} \u00b7 Reconnecting...`;
+      if (st === 'offline') {
+        clearTimeout(connectUnlockTimer);
+        state.lobby.connected = false;
+        state.lobby.connecting = false;
+        if (state.activeView === 'lobby') {
+          $('roomChatSub').textContent = `Room ${code} \u00b7 Offline (Local launch ready)`;
+          updateLaunchSummary();
+        }
+      } else if (st === 'online') {
+        clearTimeout(connectUnlockTimer);
+        state.lobby.connecting = false;
+        if (state.activeView === 'lobby') {
+          $('roomChatSub').textContent = `Room ${code} \u00b7 Live`;
+          updateLaunchSummary();
+        }
+      } else if (st === 'closed' || st === 'refused' || st === 'removed' || st === 'superseded') {
+        clearTimeout(connectUnlockTimer);
+        state.lobby.connecting = false;
+        if (state.activeView === 'lobby') updateLaunchSummary();
       }
     });
 
