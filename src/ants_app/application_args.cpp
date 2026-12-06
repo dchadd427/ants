@@ -407,12 +407,12 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
     }
     if (cfg.alone && !cfg.bots.empty() && cfg.startup_error.empty()) cfg.startup_error = "--alone cannot be used with --bot: a game for one has no other player.";
     if (cfg.play_at_once) cfg.start_in_map_select = true;                      // (--map names the map; it would start it at once, without the screens and without the START's own path)
-#if !defined(__EMSCRIPTEN__)
-    // Interactive desktop launches (without --headless or explicit --view 2d) default to 3D mode (Gl2dBackend + Renderer3D).
+    // Interactive launches (desktop and Emscripten, without --headless or explicit --view 2d) default to 3D mode (Gl2dBackend + Renderer3D).
     if (!cfg.headless && !cfg.view_mode_given) {
         cfg.view_mode = ApplicationConfig::ViewMode::View3D;
         cfg.gl_backend = true;
     }
+#if !defined(__EMSCRIPTEN__)
     // Interactive desktop launches default to a 10-second pre-match countdown card (matching solo server rooms & web) unless overridden.
     if (!cfg.headless && !cfg.start_card_seconds_given && cfg.startup_error.empty()) {
         cfg.start_card_seconds = 10u;

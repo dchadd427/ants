@@ -99,8 +99,8 @@ class TheWebImage(unittest.TestCase):
         self.assertEqual(len(hits), 2, "one compile with the stubs and one link with the real files")
         return hits[nth]
 
-    def test_the_stages_are_the_two_compiler_images_the_warm_one_the_builder_the_3d_models_and_the_runner_in_that_order(self):
-        self.assertEqual([self.docker.names[i] for i in sorted(self.docker.names)], ["emsdk-amd64", "emsdk-arm64", "emsdk-warm", "builder", "ant-models-env", "ant-models", "runner"])
+    def test_the_stages_are_the_two_compiler_images_the_warm_one_the_3d_models_the_builder_and_the_runner_in_that_order(self):
+        self.assertEqual([self.docker.names[i] for i in sorted(self.docker.names)], ["emsdk-amd64", "emsdk-arm64", "emsdk-warm", "ant-models-env", "ant-models", "builder", "runner"])
         self.assertEqual(self.builder[0].words[0], "emsdk-warm", "the builder starts from the stage that has Emscripten's libraries")
         self.assertNotIn("python3-numpy", self.warm[1].text, "the Emscripten warm stage stays untouched by the 3D models stage")
         self.assertNotIn("python3-pil", self.warm[1].text, "the Emscripten warm stage stays untouched by the 3D models stage")
@@ -137,10 +137,10 @@ class TheWebImage(unittest.TestCase):
 
     def test_the_compile_reads_only_the_build_files_and_the_sources(self):
         compile_at = self.compile_index(0)
-        self.assertEqual(sources_before(self.builder, compile_at), ["CMakeLists.txt", "cmake/", "include/", "src/"])
+        self.assertEqual(sources_before(self.builder, compile_at), ["CMakeLists.txt", "cmake/", "include/", "src/", "third_party/cgltf/"])
         for step in self.builder[:compile_at + 1]:
             if step.op == "COPY":
-                for forbidden in ("VERSION", "web", "tools", "Original-Ants", "CHANGELOG", "asset_catalog", "docs", "third_party", "Community-Maps", "docker"):
+                for forbidden in ("VERSION", "web", "tools", "Original-Ants", "assets", "CHANGELOG", "asset_catalog", "docs", "third_party/mbedtls", "third_party/sqlite", "Community-Maps", "docker"):
                     for source in step.words[:-1]:
                         self.assertFalse(source.startswith(forbidden), "%s is copied before the compile" % source)
 
@@ -152,15 +152,19 @@ class TheWebImage(unittest.TestCase):
         self.assertIn("web/shell.html", text)
         self.assertIn("{{{ SCRIPT }}}", text)                          # (emcc stops without it in the template)
         self.assertIn("Original-Ants", text)
+        self.assertIn("assets/ui_3d", text)
+        self.assertIn("assets/models_3d", text)
         self.assertRegex(STUB, r"^[0-9]+\.[0-9]+\.[0-9]+$")            # (the first line of VERSION must be MAJOR.MINOR.PATCH: CMakeLists.txt stops otherwise)
         self.assertGreater(int(STUB.split(".")[0]), int(read("VERSION").split(".")[0]) + 100, "no release has the version of the stubs")
         self.assertNotIn("ANTS_SITE_LABEL", self.docker.text, "the site label is gone")
 
     def test_version_the_template_and_the_data_come_after_the_compile_and_before_the_link_that_reads_them(self):
         first, second = self.compile_index(0), self.compile_index(1)
-        for source, destination in (("VERSION", "./VERSION"), ("web/shell.html", "./web/shell.html"), ("Original-Ants/", "./Original-Ants/")):
+        for source, destination in (("VERSION", "./VERSION"), ("web/shell.html", "./web/shell.html"), ("Original-Ants/", "./Original-Ants/"), ("assets/hud_art/", "./assets/hud_art/"), ("assets/ui_3d/", "./assets/ui_3d/")):
             at = self.docker.index(self.builder, lambda s: s.op == "COPY" and s.words == [source, destination], "COPY " + source)
             self.assertTrue(first < at < second, "COPY %s is between the compile and the link" % source)
+        models_at = self.docker.index(self.builder, lambda s: s.op == "COPY" and s.flags.get("from") == "ant-models" and s.words[-1] == "./assets/models_3d/", "COPY --from=ant-models ./assets/models_3d/")
+        self.assertTrue(first < models_at < second, "COPY --from=ant-models ./assets/models_3d/ is between the compile and the link")
         removal = self.docker.index(self.builder, lambda s: s.op == "RUN" and s.text.startswith("rm -rf VERSION web Original-Ants"), "the stubs are removed", after=first)
         self.assertLess(removal, self.docker.index(self.builder, lambda s: s.op == "COPY" and s.words[0] == "VERSION", "COPY VERSION", after=first), "the stubs go before the real files come (a COPY of a folder merges)")
 
@@ -266,6 +270,7 @@ class TheWebImage(unittest.TestCase):
         self.assertIn("gzip.compress", run, "ant-models pre-compresses .glb and .json files for nginx gzip_static")
         self.assertIn(".glb", run)
         self.assertIn(".json", run)
+        self.assertIn("tools.ant_models.build_game_pack", run, "ant-models builds the ANTS3DPK v1 game packs for index.data")
 
     # The checks after the link look at the product. The part of the link's RUN after the build is run here, with sh, on small stand-ins of the files that the build makes (GNU stat, as in the image: Linux).
     def guard_after_the_link(self):
@@ -439,6 +444,7 @@ class TheFlagsOfThePreWarming(unittest.TestCase):
     def test_the_options_that_change_the_libraries_are_the_ones_of_the_game(self):
         for flag in re.findall(r"-s(?:ALLOW_MEMORY_GROWTH|WASM|FORCE_FILESYSTEM|INITIAL_MEMORY|MAXIMUM_MEMORY)=\d+", self.app_flags):
             self.assertIn(flag, self.game)
+        self.assertIn("-sMAX_WEBGL_VERSION=2", self.game)
         self.assertIn("-O3 -DNDEBUG", self.game, "a Release build of CMake")
         self.assertNotIn("-flto", self.game)
         self.assertNotIn("-fwasm-exceptions", self.game)

@@ -21,17 +21,66 @@ RUN apt-get update && \
 
 COPY docker/emsdk_warm.cpp /warm/emsdk_warm.cpp
 RUN cd /warm && \
-    em++ -O3 -DNDEBUG -std=c++17 emsdk_warm.cpp -sUSE_SDL=2 -sUSE_SDL_TTF=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=67108864 -sMAXIMUM_MEMORY=536870912 -sWASM=1 -sFORCE_FILESYSTEM=1 "-sEXPORTED_RUNTIME_METHODS=['FS','UTF8ToString']" -o warm_game.html && \
+    em++ -O3 -DNDEBUG -std=c++17 emsdk_warm.cpp -sUSE_SDL=2 -sUSE_SDL_TTF=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=536870912 -sWASM=1 -sFORCE_FILESYSTEM=1 "-sEXPORTED_RUNTIME_METHODS=['FS','UTF8ToString']" -o warm_game.html && \
     em++ -Oz -flto -fwasm-exceptions -std=c++17 -DWARM_CORE emsdk_warm.cpp --no-entry -sMODULARIZE=1 -sEXPORT_NAME=createWarm -sENVIRONMENT=web,worker,node -sFILESYSTEM=0 -sALLOW_MEMORY_GROWTH=1 -sMALLOC=emmalloc -sEXPORTED_FUNCTIONS=_warm_core -o warm_core.js && \
     test -s warm_game.wasm && test -s warm_core.wasm && \
     rm -rf /warm
 
 # =============================================================================
-# Stage 2: Build WebAssembly Target via Emscripten SDK
+# Stage 2: Stylized 3D Ant Models, Game Packs (ANTS3DPK), Map Items & PBR Demo (/test_3d/)
+# =============================================================================
+# Kept in its own small stage before builder so Emscripten's warm stage stays untouched and builder can COPY --from=ant-models.
+# Pinned by tag and digest (same Debian base as Dockerfile.server; Dependabot updates it weekly).
+FROM debian:13-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS ant-models-env
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends python3 python3-numpy python3-pil && \
+    rm -rf /var/lib/apt/lists/*
+
+FROM ant-models-env AS ant-models
+
+WORKDIR /src
+
+# Only the inputs the 3D builders read: the original sprite archive/maps, community demo maps, public catalog/sprites (never docs/), atlas/art helpers, and 3D model/viewer sources.
+COPY Original-Ants/ants.chd /src/Original-Ants/ants.chd
+COPY Original-Ants/Maps/ /src/Original-Ants/Maps/
+COPY Community-Maps/*.lvl /src/Community-Maps/
+COPY asset_catalog/ /src/asset_catalog/
+COPY tools/front_page_art/artlib.py /src/tools/front_page_art/artlib.py
+COPY tools/map_atlas.py /src/tools/map_atlas.py
+COPY tools/ant_models/ /src/tools/ant_models/
+RUN mkdir -p test_3d/models/items test_3d/models/demo && \
+    python3 -m tools.ant_models.build_all --out test_3d/models --quiet && \
+    python3 -m tools.ant_models.map_items.build_items --out test_3d/models/items && \
+    python3 tools/ant_models/export_demo_maps.py --out test_3d/models/demo --items-manifest test_3d/models/items/manifest.json && \
+    python3 tools/ant_models/package_models.py --models-dir test_3d/models --quiet && \
+    cp tools/ant_models/*.html tools/ant_models/*.css tools/ant_models/*.js test_3d/ && \
+    python3 -c 'import gzip, pathlib; [p.with_name(p.name+".gz").write_bytes(gzip.compress(p.read_bytes(), compresslevel=6, mtime=0)) for p in sorted(pathlib.Path("test_3d/models").rglob("*")) if p.is_file() and p.suffix in (".glb", ".json")]' && \
+    test -s test_3d/compare.html && test -s test_3d/viewer.html && test -s test_3d/items.html && \
+    test -s test_3d/demo.html && \
+    test -s test_3d/models/manifest.json && test -s test_3d/models/orig_sprites.json && \
+    test -s test_3d/models/items/manifest.json && test -s test_3d/models/items/orig_items.json && \
+    test -s test_3d/models/demo/maps.json && test -s test_3d/models/demo/ground.png && test -s test_3d/models/demo/ground_masks.png && \
+    test -s test_3d/models/ants_3d_models.zip && test -s test_3d/models/ants_units_3d.zip && test -s test_3d/models/ants_items_3d.zip && \
+    for c in worker combat thief bomber swimmer fire; do \
+        test -s "test_3d/models/${c}.glb" && test -s "test_3d/models/${c}.glb.gz" && \
+        test -s "test_3d/models/orig_sprites_extra_${c}.json" && \
+        test -s "test_3d/models/orig_sprites_extra_${c}.json.gz" || exit 1; \
+    done
+
+# Build deterministic ANTS3DPK v1 game packs for the WebAssembly index.data bundle (kept outside assets/ so tools/web_without_docker.py's shared /src survives builder's stub cleanup, and stripped of *.gz since builder gzips index.data as a whole).
+RUN python3 -m tools.ant_models.build_game_pack --out models_3d_pack --quiet && \
+    rm -f models_3d_pack/*.gz && \
+    for f in manifest_3d.json textures_3d.pack ants_3d.pack items_3d.pack terrain_3d.pack; do \
+        test -s "models_3d_pack/${f}" || exit 1; \
+    done
+
+# =============================================================================
+# Stage 3: Build WebAssembly Target via Emscripten SDK
 # =============================================================================
 # The layers of this stage are ordered by how often their input changes, so that a release that changes no C++ does not compile the game again:
 #   1. the build files and the sources: the compile reads nothing else (CMakeLists.txt, cmake/, include/, src/, third_party/cgltf/; the web build has no mbedtls, sqlite or tools/ in it);
-#   2. the file VERSION, web/shell.html, Original-Ants/ and assets/hud_art/ (the HUD's new pictures): only the link reads them (the page's template and the data package). They are stubs in layer 1, which compiles and links with them, and the
+#   2. the file VERSION, web/shell.html, Original-Ants/, assets/hud_art/, assets/ui_3d/, and assets/models_3d/ (from ant-models): only the link reads them (the page's template and the data package). They are stubs in layer 1, which compiles and links with them, and the
 #      real ones replace them here: the version is a constant in a header that CMake generates from VERSION, so the few files that include it (the four files src/ants_app/application*.cpp, and the generated build id file) are compiled again,
 #      then the game is linked again (the map core is not: nothing of it reads these);
 #   3. everything else (the pages, the stamps, the changelog), below.
@@ -48,7 +97,13 @@ COPY src/ ./src/
 COPY third_party/cgltf/ ./third_party/cgltf/
 
 # The stubs of what only the link reads (CMake checks the format of VERSION, and the stub is a number that no release has, so that the guard below can tell it from the real one; emcc wants {{{ SCRIPT }}} in the template)
-RUN echo 999.999.999 > VERSION && mkdir -p web Original-Ants assets/hud_art && echo '{{{ SCRIPT }}}' > web/shell.html && echo stub > Original-Ants/stub.txt && echo stub > assets/hud_art/stub.txt
+RUN echo 999.999.999 > VERSION && \
+    mkdir -p web Original-Ants assets/hud_art assets/ui_3d assets/models_3d && \
+    echo '{{{ SCRIPT }}}' > web/shell.html && \
+    echo stub > Original-Ants/stub.txt && \
+    echo stub > assets/hud_art/stub.txt && \
+    echo stub > assets/ui_3d/stub.txt && \
+    for f in manifest_3d.json textures_3d.pack ants_3d.pack items_3d.pack terrain_3d.pack; do echo stub > "assets/models_3d/${f}"; done
 
 # Configure and compile using default Makefiles
 RUN --mount=type=cache,target=/root/.ccache,id=ants-ccache-web \
@@ -59,14 +114,16 @@ RUN --mount=type=cache,target=/root/.ccache,id=ants-ccache-web \
     cmake --build build_web -j$(nproc) && \
     (ccache -s || true)
 
-# The real version, template of the game page and data package: the link's outputs are removed so that CMake links again (it does not know that these three are inputs of the link). The checks after the link look at
-# the product and not only at the header: the program holds the real version text and not the stub's, the data package is the real one (about 19 MB; the stub's is a few bytes) and the page is the real template (it still has the placeholders
+# The real version, template of the game page and data package: the link's outputs are removed so that CMake links again (it does not know that these are inputs of the link). The checks after the link look at
+# the product and not only at the header: the program holds the real version text and not the stub's, the data package is the real one (about 55 MB; the stub's is a few bytes) and the page is the real template (it still has the placeholders
 # that the stamps below fill in).
 RUN rm -rf VERSION web Original-Ants assets
 COPY VERSION ./VERSION
 COPY web/shell.html ./web/shell.html
 COPY Original-Ants/ ./Original-Ants/
 COPY assets/hud_art/ ./assets/hud_art/
+COPY assets/ui_3d/ ./assets/ui_3d/
+COPY --from=ant-models /src/models_3d_pack/ ./assets/models_3d/
 RUN --mount=type=cache,target=/root/.ccache,id=ants-ccache-web \
     if command -v ccache > /dev/null 2>&1; then export EM_COMPILER_WRAPPER="$(command -v ccache)"; ccache -z > /dev/null; fi && \
     rm -f build_web/src/ants_app/index.html build_web/src/ants_app/index.js build_web/src/ants_app/index.wasm build_web/src/ants_app/index.data && \
@@ -198,48 +255,6 @@ RUN python3 tools/map_atlas.py mapmaker_atlas && test -s mapmaker_atlas/atlas.js
 COPY ai_skills/ /src/ai_skills/
 COPY tools/make_ai_skills.py /src/tools/make_ai_skills.py
 RUN python3 tools/make_ai_skills.py --build ai_site && test -s ai_site/ai/skills/index.json && test -s ai_site/ai/skills/all.zip && test -s ai_site/ai/skills/ants-map-guide/SKILL.md
-
-# =============================================================================
-# Stage 3: Stylized 3D Ant Models, Map Items & PBR Demo (/test_3d/)
-# =============================================================================
-# Kept in its own small stage so Emscripten's warm and builder stages stay untouched.
-# Pinned by tag and digest (same Debian base as Dockerfile.server; Dependabot updates it weekly).
-FROM debian:13-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS ant-models-env
-
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends python3 python3-numpy python3-pil && \
-    rm -rf /var/lib/apt/lists/*
-
-FROM ant-models-env AS ant-models
-
-WORKDIR /src
-
-# Only the inputs the 3D builders read: the original sprite archive/maps, community demo maps, public catalog/sprites (never docs/), atlas/art helpers, and 3D model/viewer sources.
-COPY Original-Ants/ants.chd /src/Original-Ants/ants.chd
-COPY Original-Ants/Maps/ /src/Original-Ants/Maps/
-COPY Community-Maps/*.lvl /src/Community-Maps/
-COPY asset_catalog/ /src/asset_catalog/
-COPY tools/front_page_art/artlib.py /src/tools/front_page_art/artlib.py
-COPY tools/map_atlas.py /src/tools/map_atlas.py
-COPY tools/ant_models/ /src/tools/ant_models/
-RUN mkdir -p test_3d/models/items test_3d/models/demo && \
-    python3 -m tools.ant_models.build_all --out test_3d/models --quiet && \
-    python3 -m tools.ant_models.map_items.build_items --out test_3d/models/items && \
-    python3 tools/ant_models/export_demo_maps.py --out test_3d/models/demo --items-manifest test_3d/models/items/manifest.json && \
-    python3 tools/ant_models/package_models.py --models-dir test_3d/models --quiet && \
-    cp tools/ant_models/*.html tools/ant_models/*.css tools/ant_models/*.js test_3d/ && \
-    python3 -c 'import gzip, pathlib; [p.with_name(p.name+".gz").write_bytes(gzip.compress(p.read_bytes(), compresslevel=6, mtime=0)) for p in sorted(pathlib.Path("test_3d/models").rglob("*")) if p.is_file() and p.suffix in (".glb", ".json")]' && \
-    test -s test_3d/compare.html && test -s test_3d/viewer.html && test -s test_3d/items.html && \
-    test -s test_3d/demo.html && \
-    test -s test_3d/models/manifest.json && test -s test_3d/models/orig_sprites.json && \
-    test -s test_3d/models/items/manifest.json && test -s test_3d/models/items/orig_items.json && \
-    test -s test_3d/models/demo/maps.json && test -s test_3d/models/demo/ground.png && test -s test_3d/models/demo/ground_masks.png && \
-    test -s test_3d/models/ants_3d_models.zip && test -s test_3d/models/ants_units_3d.zip && test -s test_3d/models/ants_items_3d.zip && \
-    for c in worker combat thief bomber swimmer fire; do \
-        test -s "test_3d/models/${c}.glb" && test -s "test_3d/models/${c}.glb.gz" && \
-        test -s "test_3d/models/orig_sprites_extra_${c}.json" && \
-        test -s "test_3d/models/orig_sprites_extra_${c}.json.gz" || exit 1; \
-    done
 
 # =============================================================================
 # Stage 4: High-Performance Lightweight Nginx Web Server

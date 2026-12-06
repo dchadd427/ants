@@ -69,6 +69,41 @@
     return any ? slots.join(',') : '';
   }
 
+  function buildBrowserLocalBotsPlan(bots) {
+    if (typeof bots === 'string') {
+      const words = bots.trim().toLowerCase().split(',');
+      if (words.length === 1) {
+        return /^(easy|medium|hard)$/.test(words[0]) ? words[0] : '';
+      }
+      if (words.length === 3 && words.every((w) => /^(none|easy|medium|hard)$/.test(w)) && words.some((w) => w !== 'none')) {
+        return words.join(',');
+      }
+      return '';
+    }
+    if (!Array.isArray(bots) || bots.length === 0) return '';
+    const slots = ['none', 'none', 'none'];
+    const overflow = [];
+    let any = false;
+    for (const bot of bots) {
+      if (!bot || typeof bot !== 'object') continue;
+      const lvl = typeof bot.level === 'string' ? bot.level.trim().toLowerCase() : '';
+      if (lvl !== 'easy' && lvl !== 'medium' && lvl !== 'hard') continue;
+      if (Number.isInteger(bot.seat) && bot.seat >= 1 && bot.seat <= 3) {
+        slots[bot.seat - 1] = lvl;
+        any = true;
+      } else if (bot.seat === 0) {
+        overflow.push(lvl);
+      }
+    }
+    for (const lvl of overflow) {
+      const idx = slots.indexOf('none');
+      if (idx === -1) break;
+      slots[idx] = lvl;
+      any = true;
+    }
+    return any ? slots.join(',') : '';
+  }
+
   function mapKeyForWeb(mapName) {
     const base = String(mapName || '').replace(/^.*[\\/]/, '').replace(/\.lvl$/i, '').toLowerCase();
     if (base === 'tiny' || base === 'small' || base === 'medium' || base === 'gauntlet' || base === 'treasure' || base === 'islands') {
@@ -225,12 +260,12 @@
         const baseUrl = WEB_SERVER_URL;
         const opts = options && typeof options === 'object' ? options : {};
         if (opts.liveId) {
-          const watchUrl = `${baseUrl}/play?live=${encodeURIComponent(opts.liveId)}`;
+          const watchUrl = `${baseUrl}/play?live=${encodeURIComponent(opts.liveId)}&view=3d&hud-art=new`;
           root.open(watchUrl, '_blank', 'noopener,noreferrer');
           return { ok: true, mode: 'browser', url: watchUrl };
         }
         if (opts.replayFile) {
-          const replayUrl = `${baseUrl}/play?replay=${encodeURIComponent(opts.replayFile)}`;
+          const replayUrl = `${baseUrl}/play?replay=${encodeURIComponent(opts.replayFile)}&view=3d&hud-art=new`;
           root.open(replayUrl, '_blank', 'noopener,noreferrer');
           return { ok: true, mode: 'browser', url: replayUrl };
         }
@@ -260,6 +295,8 @@
               try { if (root.sessionStorage) root.sessionStorage.setItem('ants.joinas', cleanName); } catch (_err) {}
             }
           }
+          params.set('view', '3d');
+          params.set('hud-art', 'new');
           const playUrl = `${baseUrl}/play?${params.toString()}`;
           root.location.href = playUrl;
           return { ok: true, mode: 'browser', url: playUrl };
@@ -267,6 +304,9 @@
         const mapKey = mapKeyForWeb(opts.map) || 'treasure';
         const params = new URLSearchParams();
         params.set('map', mapKey);
+        const localBots = buildBrowserLocalBotsPlan(opts.bots);
+        if (localBots) params.set('bots', localBots);
+        if (opts.teams && opts.teams !== 'ffa') params.set('teams', String(opts.teams));
         if (opts.name) {
           const cleanName = String(opts.name).trim();
           if (cleanName) {
@@ -274,6 +314,8 @@
             try { if (root.sessionStorage) root.sessionStorage.setItem('ants.joinas', cleanName); } catch (_err) {}
           }
         }
+        params.set('view', '3d');
+        params.set('hud-art', 'new');
         const localUrl = `${baseUrl}/play?${params.toString()}`;
         root.location.href = localUrl;
         return { ok: true, mode: 'browser', url: localUrl };

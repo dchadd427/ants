@@ -97,7 +97,13 @@ bool Renderer3D::init(const std::string& data_root,
         return false;
     }
 
-    if (!bundle_.load_from_dir(models_dir, true, error_out)) {
+#if defined(__EMSCRIPTEN__)
+    // Emscripten preloaded index.data is already size-checked; skip synchronous 63 MB SHA-256 on browser main thread.
+    constexpr bool kVerifyPackHashes = false;
+#else
+    constexpr bool kVerifyPackHashes = true;
+#endif
+    if (!bundle_.load_from_dir(models_dir, kVerifyPackHashes, error_out)) {
         shutdown();
         return false;
     }
@@ -371,10 +377,9 @@ void Renderer3D::draw_model_pass(const GlModelAsset& asset,
         pbr_prog_.set_vec4("u_jelloWobble", 0.0f, 0.0f, 0.0f, 0.0f);
     }
 
-    if (pose_rows > 0u && asset.pose_tex() != 0u) {
-        gl::active_texture(gl::kTexture4);
-        gl::bind_texture(gl::kTexture2D, asset.pose_tex());
-    }
+    gl::active_texture(gl::kTexture4);
+    gl::bind_texture(gl::kTexture2D,
+                     (pose_rows > 0u && asset.pose_tex() != 0u) ? asset.pose_tex() : tex_lib_.fallback_white());
 
     bind_instance_attribs(asset, base_instance);
 
@@ -424,10 +429,9 @@ void Renderer3D::draw_shadow_pass(size_t items_offset,
         if (!asset.valid() || count == 0u) return;
         const uint32_t pose_rows = asset.pose_rows();
         shadow_prog_.set_int("u_poseRows", static_cast<int32_t>(pose_rows));
-        if (pose_rows > 0u && asset.pose_tex() != 0u) {
-            gl::active_texture(gl::kTexture4);
-            gl::bind_texture(gl::kTexture2D, asset.pose_tex());
-        }
+        gl::active_texture(gl::kTexture4);
+        gl::bind_texture(gl::kTexture2D,
+                         (pose_rows > 0u && asset.pose_tex() != 0u) ? asset.pose_tex() : tex_lib_.fallback_white());
         bind_instance_attribs(asset, base_inst);
         bool any_double = false;
         for (const GlDrawBatch& b : asset.batches()) {
@@ -633,6 +637,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
 
     const float shadow_texel = 1.0f / static_cast<float>(kShadowMapSize);
     const bool use_shadow = shadow_valid_ && shadow_tex_ != 0u;
+    const gl::GLuint shadow_bind_tex = use_shadow ? shadow_tex_ : tex_lib_.fallback_white();
     const bool fog_enabled = world.fog_of_war_enabled;
     const gl::GLuint fog_tex = terrain_.fog_tex() != 0u ? terrain_.fog_tex() : tex_lib_.fallback_white();
 
@@ -664,10 +669,10 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     // 4. Terrain Pass 0 (opaque land Y=0) + Pass 1 (recessed pond bed, shoreline banks & basin seal) + decorative outer meadow apron
     stats_.terrain_draw_calls += terrain_.draw_pass(
         0, view_proj, cached_light_vp_, view_dir, preset.terrain,
-        shadow_tex_, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr);
+        shadow_bind_tex, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr);
     stats_.terrain_draw_calls += terrain_.draw_pass(
         1, view_proj, cached_light_vp_, view_dir, preset.terrain,
-        shadow_tex_, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr);
+        shadow_bind_tex, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr);
 
     auto draw_meadow_apron = [&](float span_tiles, bool alpha_feather) {
         if (!apron_prog_ || sky_vao_ == 0u) return;
@@ -769,7 +774,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         gl::active_texture(gl::kTexture2);
         gl::bind_texture(gl::kTexture2DArray, tex_lib_.mr_array());
         gl::active_texture(gl::kTexture3);
-        gl::bind_texture(gl::kTexture2D, use_shadow ? shadow_tex_ : tex_lib_.fallback_white());
+        gl::bind_texture(gl::kTexture2D, shadow_bind_tex);
         gl::active_texture(gl::kTexture5);
         gl::bind_texture(gl::kTexture2D, fog_tex);
     };
@@ -860,7 +865,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     // 7. Terrain Pass 2 (translucent animated water surface Y=+0.004 over recessed pond bed & swimmers)
     stats_.terrain_draw_calls += terrain_.draw_pass(
         2, view_proj, cached_light_vp_, view_dir, preset.terrain,
-        shadow_tex_, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr);
+        shadow_bind_tex, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr);
 
     // 8. Blend 3D Ants + Blend 3D Items (glass, translucent jelly)
     if (!combined_instances_.empty()) {
@@ -912,8 +917,11 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     gl::bind_vertex_array(0u);
     gl::bind_buffer(gl::kArrayBuffer, 0u);
     gl::use_program(0u);
+    gl::active_texture(gl::kTexture5); gl::bind_texture(gl::kTexture2D, 0u);
+    gl::active_texture(gl::kTexture4); gl::bind_texture(gl::kTexture2D, 0u);
+    gl::active_texture(gl::kTexture3); gl::bind_texture(gl::kTexture2D, 0u);
     gl::active_texture(gl::kTexture2); gl::bind_texture(gl::kTexture2DArray, 0u);
-    gl::active_texture(gl::kTexture1); gl::bind_texture(gl::kTexture2DArray, 0u);
+    gl::active_texture(gl::kTexture1); gl::bind_texture(gl::kTexture2DArray, 0u); gl::bind_texture(gl::kTexture2D, 0u);
     gl::active_texture(gl::kTexture0); gl::bind_texture(gl::kTexture2DArray, 0u); gl::bind_texture(gl::kTexture2D, 0u);
 
     stats_.terrain_chunks_drawn = terrain_.visible_chunk_count();

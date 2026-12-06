@@ -479,9 +479,11 @@ void Application::enter_map_select() {
     if (use_ui_3d()) {
         sync_map_select_3d_settings();
         map_select_3d_.enter(!config_.headless);
-        const std::string chosen = map_select_3d_.selected_map_path();
-        menu_backdrop_3d_.activate(!chosen.empty() ? chosen : menu_showcase_map_path(),
-                                   ui_3d::MenuBackdrop3D::Mode::MapSelect);
+        if (!play_pending_) {
+            const std::string chosen = map_select_3d_.selected_map_path();
+            menu_backdrop_3d_.activate(!chosen.empty() ? chosen : menu_showcase_map_path(),
+                                       ui_3d::MenuBackdrop3D::Mode::MapSelect);
+        }
         if (mouse_has_moved_ && !pointer_outside_) {
             map_select_3d_.on_mouse_move(mouse_screen_x_, mouse_screen_y_, picture_.w, picture_.h);
         }
@@ -490,7 +492,11 @@ void Application::enter_map_select() {
     }
     if (play_pending_) {                                     // --play: the first visit of the setup screen is its START (the match, the dialog, the sounds); the way back after it is the screen
         play_pending_ = false;
-        start_game(config_.default_map_path);
+        if (!start_game(config_.default_map_path) && use_ui_3d()) {
+            const std::string chosen = map_select_3d_.selected_map_path();
+            menu_backdrop_3d_.activate(!chosen.empty() ? chosen : menu_showcase_map_path(),
+                                       ui_3d::MenuBackdrop3D::Mode::MapSelect);
+        }
     }
 }
 

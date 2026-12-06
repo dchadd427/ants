@@ -798,18 +798,20 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
         gl::depth_func(gl::kLess);
     }
 
+    const gl::GLuint shadow_bind_tex = shadow_tex != 0u ? shadow_tex : atlas_tex_;
+    const gl::GLuint fog_bind_tex = fog_tex_ != 0u ? fog_tex_ : atlas_tex_;
     ground_prog_.use();
     gl::active_texture(gl::kTexture0); gl::bind_texture(gl::kTexture2D, atlas_tex_);
     gl::active_texture(gl::kTexture1); gl::bind_texture(gl::kTexture2D, map_tex_);
     gl::active_texture(gl::kTexture2); gl::bind_texture(gl::kTexture2DArray, mask_array_);
-    gl::active_texture(gl::kTexture3); gl::bind_texture(gl::kTexture2D, shadow_tex);
-    gl::active_texture(gl::kTexture4); gl::bind_texture(gl::kTexture2D, fog_tex_);
+    gl::active_texture(gl::kTexture3); gl::bind_texture(gl::kTexture2D, shadow_bind_tex);
+    gl::active_texture(gl::kTexture4); gl::bind_texture(gl::kTexture2D, fog_bind_tex);
 
     ground_prog_.set_mat4("u_viewProj", view_proj);
     ground_prog_.set_mat4("u_lightViewProj", light_view_proj);
     ground_prog_.set_float("u_yOffset", y_off);
     ground_prog_.set_int("u_waterPass", pass);
-    ground_prog_.set_int("u_useShadowMap", use_shadow ? 1 : 0);
+    ground_prog_.set_int("u_useShadowMap", (use_shadow && shadow_tex != 0u) ? 1 : 0);
     ground_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
     ground_prog_.set_int("u_pbrFloor", 1);
     ground_prog_.set_vec2("u_mapSize", static_cast<float>(cols_), static_cast<float>(rows_));
