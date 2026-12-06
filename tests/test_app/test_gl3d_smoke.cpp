@@ -523,6 +523,40 @@ int main(int argc, char* argv[]) {
             ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);
         }
 
+        // Verify TINY.LVL seamless world-space slate rendering (0 GL errors, optional screenshot dump)
+        ants::assets::LevelData tiny_lvl;
+        if (tiny_lvl.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TINY.LVL")) {
+            ants::sim::SimulationEngine sim_tiny;
+            sim_tiny.init(tiny_lvl, 7u);
+            sim_tiny.tick();
+            renderer.set_level(tiny_lvl);
+            const auto& g_tiny = sim_tiny.grid();
+            int64_t sx = 0, sy = 0, scnt = 0;
+            for (uint32_t r = 0u; r < g_tiny.height(); ++r) {
+                for (uint32_t c = 0u; c < g_tiny.width(); ++c) {
+                    if (g_tiny.get_cell(c, r).surface_type == ants::sim::SurfaceType::Slate) {
+                        sx += static_cast<int64_t>(c) * 32 + 16;
+                        sy += static_cast<int64_t>(r) * 32 + 16;
+                        ++scnt;
+                    }
+                }
+            }
+            const auto tiny_view = renderer.layout().view();
+            renderer.camera().set_zoom(1.5f, tiny_view.w / 2, tiny_view.h / 2, tiny_lvl.width, tiny_lvl.height);
+            if (scnt > 0) {
+                renderer.camera().center_on(static_cast<int32_t>(sx / scnt), static_cast<int32_t>(sy / scnt), tiny_lvl.width, tiny_lvl.height);
+            }
+            renderer.pin_animation_clock(1000u);
+            renderer.begin_frame();
+            renderer.render_world(sim_tiny.get_world_state(), g_tiny, -1, {}, false, false, -1, -1, -1, 0.0f);
+            if (!dump_dir.empty()) {
+                renderer.request_screenshot(dump_dir + "/tiny_slate.png");
+            }
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);
+        }
+
         renderer.shutdown();
         SDL_DestroyWindow(win);
         SDL_Quit();

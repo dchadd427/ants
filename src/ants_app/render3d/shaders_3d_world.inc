@@ -418,35 +418,36 @@ vec4 tgRiverPebble(vec2 luv, vec2 ctr, vec2 rad, float cs, float sn, vec2 wp) {
     return vec4(lG.x * cs - lG.y * sn, lG.x * sn + lG.y * cs, mask, rimAo);
 }
 
-vec2 tgRotUv(vec2 uv, float q) {
-    if (q < 1.0) return uv;
-    if (q < 2.0) return vec2(1.0 - uv.y, uv.x);
-    if (q < 3.0) return vec2(1.0 - uv.x, 1.0 - uv.y);
-    return vec2(uv.y, 1.0 - uv.x);
-}
-
-float tgSlateCrack(vec2 aBase, vec2 uv, float rotQ, vec2 wp) {
-    // 100% procedural ridged slate-flagstone fissures (zero 1998 atlas dependency)
-    vec2 sp = wp * 1.18 + vec2(aBase.x * 0.13, aBase.y * 0.19);
-    vec2 warp = (vec2(tgNoise(sp * 3.1 + vec2(1.3, 5.7)), tgNoise(sp * 3.1 + vec2(8.9, 2.1))) - 0.5) * 0.24;
-    vec2 q = tgRotUv(sp + warp, rotQ);
+// Seamless world-space fractured slate flagstone: returns vec3(hairlineJoint, slabTint, surfaceHeight).
+vec3 tgSlateSurface(vec2 wp) {
+    vec2 sp = wp * 0.78;
+    vec2 warp = (vec2(tgNoise(sp * 2.2 + vec2(1.7, 5.3)), tgNoise(sp * 2.2 + vec2(8.3, 2.9))) - 0.5) * 0.16;
+    vec2 q = sp + warp;
     vec2 cell = floor(q);
     vec2 f = fract(q);
     float d1 = 8.0, d2 = 8.0;
+    float bestId = 0.5;
     for (int j = -1; j <= 1; ++j) {
         for (int i = -1; i <= 1; ++i) {
             vec2 g = vec2(float(i), float(j));
-            vec2 h = vec2(tgHash(cell + g), tgHash(cell + g + vec2(17.3, 41.9)));
+            vec2 h = tgHash2(cell + g);
             vec2 o = g + 0.16 + 0.68 * h - f;
             float d = dot(o, o);
-            if (d < d1) { d2 = d1; d1 = d; }
-            else if (d < d2) { d2 = d; }
+            if (d < d1) {
+                d2 = d1;
+                d1 = d;
+                bestId = fract(h.x * 7.31 + h.y * 13.17);
+            } else if (d < d2) {
+                d2 = d;
+            }
         }
     }
     float edge = sqrt(d2) - sqrt(d1);
-    float major = 1.0 - smoothstep(0.028, 0.085, edge);
-    float fine = (1.0 - smoothstep(0.0, 0.14, abs(tgNoise(sp * 5.8 + warp * 2.5) - 0.5))) * 0.35;
-    return clamp(major + fine * (1.0 - major * 0.5), 0.0, 1.0);
+    float joint = 1.0 - smoothstep(0.012, 0.042, edge);
+    float bevel = smoothstep(0.012, 0.090, edge);
+    mat2 sRot = mat2(0.86, 0.50, -0.50, 0.86);
+    float strata = tgNoise((sRot * wp) * vec2(1.4, 5.2) + vec2(bestId * 13.7, bestId * 7.1));
+    return vec3(joint, bestId, bevel * 0.72 + strata * 0.28);
 }
 #endif
 
@@ -793,6 +794,7 @@ void main() {
 
         vec3 colDirt = vec3(0.0), colMud = vec3(0.0), colSand = vec3(0.0), colSlate = vec3(0.0);
         float mudWet = 0.0, mudMicro = 0.5, mudFlow0 = 0.5, crack = 0.0, dune = 0.5;
+        float slateFiss = 0.0, slateH = 0.5;
         vec4 gCoarse = vec4(0.0);
 #ifndef ANTS_WEBGL
         vec4 gFine = vec4(0.0);
@@ -932,16 +934,23 @@ void main() {
             colSand = mix(colSand, vec3(0.41, 0.36, 0.30), sMulch * 0.15);
         }
         if (wL > 0.005) {
-            colSlate = mix(vec3(0.19, 0.20, 0.29), vec3(0.35, 0.36, 0.47), med * 0.65 + fine * 0.35);
-            colSlate = mix(colSlate, vec3(0.10, 0.11, 0.16), crack * 0.30);
-            colSlate = mix(colSlate, vec3(0.12, 0.20, 0.08), crack * smoothstep(0.45, 0.80, macro) * 0.26);
+            colSlate = mix(vec3(0.19, 0.20, 0.29), vec3(0.34, 0.35, 0.45), med * 0.65 + fine * 0.35);
+            if (u_quality >= 1 && aaPeb > 0.01) {
+                vec3 sl = tgSlateSurface(p);
+                slateFiss = sl.x * aaPeb;
+                slateH = sl.z;
+                colSlate *= (0.91 + 0.16 * sl.y) * (0.95 + 0.10 * sl.z);
+                colSlate = mix(colSlate, colSlate * vec3(0.56, 0.58, 0.64), slateFiss * 0.68);
+            }
+            colSlate = mix(colSlate, vec3(0.11, 0.12, 0.17), crack * 0.22);
+            colSlate = mix(colSlate, vec3(0.12, 0.20, 0.09), max(slateFiss * 0.50, crack) * smoothstep(0.50, 0.84, macro) * 0.26);
         }
 
         albedo = colDirt * wG + colMud * wM + colSand * wS + colSlate * wL;
         rough = wG * mix(0.89, 0.66, stoneMask * 0.60) + wM * mix(0.74, 0.34, mudWet) +
-                wS * mix(0.83, 0.68, stoneMask * 0.45) + wL * 0.60;
+                wS * mix(0.83, 0.68, stoneMask * 0.45) + wL * mix(0.58, 0.88, slateFiss * 0.75);
         specBoost = wG * mix(0.020, 0.052, stoneMask * 0.55) + wM * mix(0.038, 0.145, mudWet) +
-                    wS * mix(0.036, 0.056, stoneMask * 0.45) + wL * 0.075;
+                    wS * mix(0.036, 0.056, stoneMask * 0.45) + wL * mix(0.080, 0.028, slateFiss * 0.75);
 
         // Natural wet shoreline darkening & glossy damp bank right where soil/sand/mud meets water
         float wetNoise = (macro * 0.60 + med * 0.40 - 0.5) * 0.07;
@@ -961,7 +970,7 @@ void main() {
             gradZ = (hC - pbrMaskHeight(sampleMaskRaw(p + vec2(0.0, eps)))) * 1.65;
         }
         float microH = (wG * (fine * 0.10 + stoneHeight * 0.40) + wM * (mudMicro * 0.10 - 0.10) +
-                        wS * (dune * 0.07 + stoneHeight * 0.30 + 0.10) + wL * (fine * 0.09 + 0.16));
+                        wS * (dune * 0.07 + stoneHeight * 0.30 + 0.10) + wL * (fine * 0.08 + slateH * 0.42 + 0.10));
         vec2 dpx = dFdx(p), dpy = dFdy(p);
         float det = dpx.x * dpy.y - dpx.y * dpy.x;
         float dHx = dFdx(microH), dHy = dFdy(microH);
@@ -1022,24 +1031,6 @@ void main() {
             N = normalize(N + vec3(s1.x + s2.x, 0.0, s1.y + s2.y) * (2.8 * wS));
             rough = mix(rough, 0.38, pMask);
             specBoost = mix(specBoost, 0.14, pMask);
-        }
-
-        if (rawIdx > 141.5 && rawIdx < 148.5 && wL > 0.30) {
-            vec2 aBase = vec2(aCol, aRow);
-            float rotQ = floor(tgHash(cell + vec2(rawIdx * 0.37, 5.1)) * 4.0);
-            float dC = 0.042;
-            float c0 = tgSlateCrack(aBase, localUv, rotQ, p);
-            float cR = tgSlateCrack(aBase, localUv + vec2(dC, 0.0), rotQ, p + vec2(dC, 0.0));
-            float cU = tgSlateCrack(aBase, localUv + vec2(0.0, dC), rotQ, p + vec2(0.0, dC));
-            float cC = c0 * 0.64 + 0.18 * (cR + cU);
-            float fiss = clamp(max(smoothstep(0.20, 0.76, cC) * 0.80, crack * 0.48), 0.0, 1.0) * wL;
-            vec2 cBev = vec2(cR - c0, cU - c0) * (3.2 * wL);
-            N = normalize(N + vec3(cBev.x, 0.0, cBev.y));
-            float lip = smoothstep(0.06, 0.36, cC) * (1.0 - smoothstep(0.42, 0.84, cC)) *
-                        max(dot(normalize(vec3(cBev.x, 0.32, cBev.y)), u_keyDir), 0.0);
-            albedo = mix(albedo + vec3(0.115, 0.122, 0.145) * lip * wL, vec3(0.095, 0.105, 0.150), fiss * 0.62);
-            rough = mix(rough, 0.90, fiss);
-            specBoost = mix(specBoost, 0.025, fiss);
         }
 
         // Fire-wall scorch bed darkening + glowing ash seam beneath active fire walls
