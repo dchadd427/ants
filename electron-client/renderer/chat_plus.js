@@ -1,0 +1,2111 @@
+(function (root, factory) {
+  'use strict';
+  const api = factory(root);
+  if (typeof module === 'object' && module.exports) {
+    module.exports = api;
+  } else {
+    root.AntsChatPlus = api;
+  }
+})(typeof self !== 'undefined' ? self : globalThis, function (root) {
+  'use strict';
+
+  const ALLOWED_REACTIONS = Object.freeze([
+    '\ud83d\udc4d', // 👍
+    '\ud83d\udd25', // 🔥
+    '\ud83d\ude02', // 😂
+    '\ud83d\udc1c', // 🐜
+    '\ud83c\udfc6', // 🏆
+    '\ud83d\udc80', // 💀
+  ]);
+
+  const IGNORED_STORAGE_KEY = 'ants_chat_ignored_v1';
+  const MAX_INPUT_HISTORY = 50;
+  const GROUP_WINDOW_MS = 2 * 60 * 1000;
+
+  function isAdminRole(role) {
+    const r = String(role || '').toLowerCase();
+    return r === 'admin' || r === 'owner';
+  }
+
+  function isModRole(role) {
+    const r = String(role || '').toLowerCase();
+    return r === 'mod' || r === 'moderator' || isAdminRole(r);
+  }
+
+  function roleRank(role) {
+    const r = String(role || '').toLowerCase();
+    if (r === 'owner') return 4;
+    if (r === 'admin') return 3;
+    if (r === 'mod' || r === 'moderator') return 2;
+    return 0;
+  }
+
+  const COMMANDS = Object.freeze([
+    Object.freeze({ name: 'help', usage: '/help [cmd]', desc: 'Show available slash commands', category: 'chat', minRole: 'none', argType: '' }),
+    Object.freeze({ name: 'me', usage: '/me <action>', desc: 'Send an emote action line', category: 'chat', minRole: 'none', argType: '' }),
+    Object.freeze({ name: 'w', usage: '/w <player> <msg>', desc: 'Send a private whisper to a player', category: 'social', minRole: 'none', argType: 'player' }),
+    Object.freeze({ name: 'msg', usage: '/msg <player> <msg>', desc: 'Send a private direct message', category: 'social', minRole: 'none', argType: 'player' }),
+    Object.freeze({ name: 'r', usage: '/r <msg>', desc: 'Reply to the last player who whispered you', category: 'social', minRole: 'none', argType: '' }),
+    Object.freeze({ name: 'history', usage: '/history <player>', desc: 'Open match history filtered to a player', category: 'social', minRole: 'none', argType: 'player' }),
+    Object.freeze({ name: 'who', usage: '/who', desc: 'List online players in chat', category: 'social', minRole: 'none', argType: '' }),
+    Object.freeze({ name: 'online', usage: '/online', desc: 'Show online count and active lobbies', category: 'social', minRole: 'none', argType: '' }),
+    Object.freeze({ name: 'invite', usage: '/invite <player>', desc: 'Invite a player to your current lobby', category: 'lobby', minRole: 'none', argType: 'player' }),
+    Object.freeze({ name: 'host', usage: '/host [public|private]', desc: 'Host a new game lobby', category: 'lobby', minRole: 'none', argType: '' }),
+    Object.freeze({ name: 'join', usage: '/join <code>', desc: 'Join a game lobby by room code', category: 'lobby', minRole: 'none', argType: '' }),
+    Object.freeze({ name: 'roll', usage: '/roll [sides|NdM]', desc: 'Roll dice (default d100, e.g. 20 or 2d6)', category: 'fun', minRole: 'none', argType: '' }),
+    Object.freeze({ name: 'flip', usage: '/flip', desc: 'Flip a coin (Heads or Tails)', category: 'fun', minRole: 'none', argType: '' }),
+    Object.freeze({ name: 'shrug', usage: '/shrug [msg]', desc: 'Send a message with a shrug emoticon', category: 'fun', minRole: 'none', argType: '' }),
+    Object.freeze({ name: 'ignore', usage: '/ignore <player>', desc: 'Hide chat messages from a player locally', category: 'social', minRole: 'none', argType: 'player' }),
+    Object.freeze({ name: 'unignore', usage: '/unignore <player>', desc: 'Restore chat messages from an ignored player', category: 'social', minRole: 'none', argType: 'player' }),
+    Object.freeze({ name: 'ignored', usage: '/ignored', desc: 'List players you are currently ignoring', category: 'social', minRole: 'none', argType: '' }),
+    Object.freeze({ name: 'theme', usage: '/theme <id>', desc: 'Switch interface theme instantly', category: 'ui', minRole: 'none', argType: 'theme' }),
+    Object.freeze({ name: 'clear', usage: '/clear', desc: 'Clear your local chat view', category: 'chat', minRole: 'none', argType: '' }),
+
+    // Mod commands
+    Object.freeze({ name: 'mute', usage: '/mute <player> [mins]', desc: 'Mute a player in global chat (default 10m)', category: 'mod', minRole: 'mod', argType: 'player' }),
+    Object.freeze({ name: 'unmute', usage: '/unmute <player>', desc: 'Remove a chat mute from a player', category: 'mod', minRole: 'mod', argType: 'player' }),
+    Object.freeze({ name: 'kick', usage: '/kick <player>', desc: 'Disconnect a player from hub chat', category: 'mod', minRole: 'mod', argType: 'player' }),
+    Object.freeze({ name: 'announce', usage: '/announce <msg>', desc: 'Broadcast and pin an announcement', category: 'mod', minRole: 'mod', argType: '' }),
+    Object.freeze({ name: 'pin', usage: '/pin <msg>', desc: 'Pin an announcement banner in chat', category: 'mod', minRole: 'mod', argType: '' }),
+    Object.freeze({ name: 'unpin', usage: '/unpin', desc: 'Clear the pinned chat announcement', category: 'mod', minRole: 'mod', argType: '' }),
+    Object.freeze({ name: 'mutes', usage: '/mutes', desc: 'List currently muted players', category: 'mod', minRole: 'mod', argType: '' }),
+    Object.freeze({ name: 'rename', usage: '/rename <player> [new]', desc: 'Reset or rename a player', category: 'mod', minRole: 'mod', argType: 'player' }),
+    Object.freeze({ name: 'inspect', usage: '/inspect <player>', desc: 'Inspect player status, ping, and role', category: 'mod', minRole: 'mod', argType: 'player' }),
+    Object.freeze({ name: 'del', usage: '/del <id>', desc: 'Delete a chat message by ID', category: 'mod', minRole: 'mod', argType: '' }),
+
+    // Admin commands
+    Object.freeze({ name: 'ban', usage: '/ban <player>', desc: 'Ban a player from hub chat', category: 'admin', minRole: 'admin', argType: 'player' }),
+    Object.freeze({ name: 'unban', usage: '/unban <player>', desc: 'Lift a hub ban from a player', category: 'admin', minRole: 'admin', argType: 'player' }),
+    Object.freeze({ name: 'bans', usage: '/bans', desc: 'List currently banned players', category: 'admin', minRole: 'admin', argType: '' }),
+  ]);
+
+  function getVisibleCommands(role) {
+    const rank = roleRank(role);
+    return COMMANDS.filter((c) => {
+      if (c.minRole === 'admin') return rank >= 3;
+      if (c.minRole === 'mod') return rank >= 2;
+      return true;
+    });
+  }
+
+  function filterCommands(query, role) {
+    const visible = getVisibleCommands(role);
+    const q = String(query || '').trim().toLowerCase().replace(/^\/+/, '');
+    if (!q) return visible.slice();
+    const starts = [];
+    const includes = [];
+    for (const cmd of visible) {
+      if (cmd.name.startsWith(q)) {
+        starts.push(cmd);
+      } else if (
+        cmd.name.includes(q) ||
+        cmd.desc.toLowerCase().includes(q) ||
+        cmd.category.toLowerCase().includes(q)
+      ) {
+        includes.push(cmd);
+      }
+    }
+    return starts.concat(includes);
+  }
+
+  function parseSlashCommand(rawText) {
+    const text = String(rawText || '').trim();
+    if (!text.startsWith('/') || text.startsWith('//')) return null;
+    const body = text.slice(1).trim();
+    if (!body) return null;
+    const match = /^([a-zA-Z0-9_-]+)(?:\s+([\s\S]*))?$/.exec(body);
+    if (!match) return null;
+    return {
+      cmd: match[1].toLowerCase(),
+      args: (match[2] || '').trim(),
+      raw: text,
+    };
+  }
+
+  function splitTargetAndRest(rawArgs) {
+    const s = String(rawArgs || '').trim();
+    if (!s) return { target: '', rest: '' };
+    if (s.startsWith('"')) {
+      const end = s.indexOf('"', 1);
+      if (end > 1) {
+        return {
+          target: s.slice(1, end).trim().replace(/^@+/, ''),
+          rest: s.slice(end + 1).trim(),
+        };
+      }
+    }
+    const idx = s.search(/\s/);
+    if (idx === -1) {
+      return { target: s.replace(/^@+/, ''), rest: '' };
+    }
+    return {
+      target: s.slice(0, idx).trim().replace(/^@+/, ''),
+      rest: s.slice(idx + 1).trim(),
+    };
+  }
+
+  function formatPlayerTarget(name) {
+    const clean = String(name || '').trim();
+    if (!clean) return '';
+    return /\s/.test(clean) ? `"${clean}"` : clean;
+  }
+
+  function rollDiceSpec(spec, rng) {
+    const rand = typeof rng === 'function' ? rng : Math.random;
+    const raw = String(spec || '').trim().toLowerCase();
+    let count = 1;
+    let sides = 100;
+
+    if (!raw) {
+      count = 1;
+      sides = 100;
+    } else if (/^\d+$/.test(raw)) {
+      sides = Number(raw);
+    } else {
+      const m = /^(\d*)d(\d+)$/.exec(raw);
+      if (!m) {
+        return { error: 'Usage: /roll [sides|NdM] (e.g. /roll 20 or /roll 2d6)' };
+      }
+      count = m[1] ? Number(m[1]) : 1;
+      sides = Number(m[2]);
+    }
+
+    if (!Number.isInteger(count) || count < 1 || count > 20 || !Number.isInteger(sides) || sides < 2 || sides > 10000) {
+      return { error: 'Roll limits: 1-20 dice, 2-10000 sides.' };
+    }
+
+    const rolls = [];
+    let total = 0;
+    for (let i = 0; i < count; i++) {
+      const v = Math.floor(rand() * sides) + 1;
+      const clamped = Math.max(1, Math.min(sides, v));
+      rolls.push(clamped);
+      total += clamped;
+    }
+    const label = count === 1 ? `d${sides}` : `${count}d${sides}`;
+    const detail = count > 1 ? ` (${label}: ${rolls.join(' + ')})` : ` (${label})`;
+    return {
+      count,
+      sides,
+      label,
+      rolls,
+      total,
+      text: `rolled ${total}${detail}`,
+    };
+  }
+
+  function flipCoin(rng) {
+    const rand = typeof rng === 'function' ? rng : Math.random;
+    const result = rand() < 0.5 ? 'Heads' : 'Tails';
+    return {
+      result,
+      text: `flipped a coin: ${result}!`,
+    };
+  }
+
+  function detectAutocompleteContext(value, caretPos, role) {
+    const text = String(value || '');
+    const pos = typeof caretPos === 'number' && caretPos >= 0 && caretPos <= text.length ? caretPos : text.length;
+    const before = text.slice(0, pos);
+
+    // 1. Slash command name completion at start of input
+    if (before.startsWith('/') && !before.startsWith('//')) {
+      const cmdOnly = /^\/([a-zA-Z0-9_-]*)$/.exec(before);
+      if (cmdOnly) {
+        return {
+          kind: 'command',
+          query: cmdOnly[1].toLowerCase(),
+          replaceStart: 0,
+          replaceEnd: pos,
+        };
+      }
+
+      // 2. First-argument completion for player or theme commands
+      const argMatch = /^\/([a-zA-Z0-9_-]+)\s+([^\s"]*)$/.exec(before);
+      if (argMatch) {
+        const cmdName = argMatch[1].toLowerCase();
+        const visible = getVisibleCommands(role);
+        const cmdDef = visible.find((c) => c.name === cmdName);
+        if (cmdDef && cmdDef.argType === 'player') {
+          const rawArg = argMatch[2];
+          return {
+            kind: 'cmd-player',
+            cmd: cmdName,
+            query: rawArg.replace(/^@/, ''),
+            replaceStart: pos - rawArg.length,
+            replaceEnd: pos,
+          };
+        }
+        if (cmdDef && cmdDef.argType === 'theme') {
+          const rawArg = argMatch[2];
+          return {
+            kind: 'cmd-theme',
+            cmd: cmdName,
+            query: rawArg.toLowerCase(),
+            replaceStart: pos - rawArg.length,
+            replaceEnd: pos,
+          };
+        }
+      }
+    }
+
+    // 3. Inline @mention completion
+    const mentionMatch = /(^|\s)@([^\s@]{0,32})$/.exec(before);
+    if (mentionMatch) {
+      const q = mentionMatch[2];
+      return {
+        kind: 'mention',
+        query: q,
+        replaceStart: pos - q.length - 1,
+        replaceEnd: pos,
+      };
+    }
+
+    return null;
+  }
+
+  function matchMentionCandidates(query, candidates, selfName) {
+    const q = String(query || '').trim().toLowerCase();
+    const selfLower = String(selfName || '').trim().toLowerCase();
+    const dedup = new Map();
+
+    for (const raw of Array.isArray(candidates) ? candidates : []) {
+      const entry = typeof raw === 'string'
+        ? { name: raw, state: 'recent', role: 'none', detail: 'Recent in chat', isOnline: false }
+        : raw;
+      if (!entry || typeof entry.name !== 'string') continue;
+      const cleanName = entry.name.trim();
+      if (!cleanName || cleanName.toLowerCase() === 'system') continue;
+      const key = cleanName.toLowerCase();
+      const existing = dedup.get(key);
+      if (!existing || (entry.isOnline && !existing.isOnline)) {
+        dedup.set(key, {
+          name: cleanName,
+          state: entry.state || (entry.isOnline ? 'look' : 'recent'),
+          role: entry.role || 'none',
+          detail: entry.detail || (entry.isOnline ? 'Online' : 'Recent in chat'),
+          isOnline: Boolean(entry.isOnline),
+        });
+      }
+    }
+
+    const stateOrder = { play: 0, wait: 1, look: 2, recent: 3 };
+    const scored = [];
+    for (const item of dedup.values()) {
+      const lower = item.name.toLowerCase();
+      if (q && !lower.includes(q)) continue;
+      let matchRank = 2;
+      if (!q) matchRank = 1;
+      else if (lower === q) matchRank = 0;
+      else if (lower.startsWith(q)) matchRank = 0;
+      else matchRank = 1;
+      const selfPenalty = selfLower && lower === selfLower ? 1 : 0;
+      const stRank = Object.prototype.hasOwnProperty.call(stateOrder, item.state) ? stateOrder[item.state] : 3;
+      scored.push({ item, matchRank, selfPenalty, stRank });
+    }
+
+    scored.sort((a, b) => {
+      if (a.matchRank !== b.matchRank) return a.matchRank - b.matchRank;
+      if (a.selfPenalty !== b.selfPenalty) return a.selfPenalty - b.selfPenalty;
+      if (a.stRank !== b.stRank) return a.stRank - b.stRank;
+      return a.item.name.localeCompare(b.item.name, undefined, { sensitivity: 'base' });
+    });
+
+    return scored.slice(0, 8).map((s) => s.item);
+  }
+
+  function cleanSafeHttpUrl(raw) {
+    let url = String(raw || '');
+    let trailing = '';
+    while (url.length > 0 && /[.,!?;:'"]$/.test(url)) {
+      trailing = url.slice(-1) + trailing;
+      url = url.slice(0, -1);
+    }
+    while (url.endsWith(')')) {
+      const opens = (url.match(/\(/g) || []).length;
+      const closes = (url.match(/\)/g) || []).length;
+      if (closes > opens) {
+        trailing = ')' + trailing;
+        url = url.slice(0, -1);
+      } else {
+        break;
+      }
+    }
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      if (parsed.username || parsed.password) return null;
+      return { href: parsed.href, display: url, trailing };
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function tokenizeMessageText(text, knownNames, selfName) {
+    const str = String(text || '');
+    if (!str) return [];
+
+    const selfLower = String(selfName || '').trim().toLowerCase();
+    const knownList = Array.from(
+      new Set(
+        (Array.isArray(knownNames) ? knownNames : [])
+          .concat(selfName ? [selfName] : [])
+          .map((n) => String(n || '').trim())
+          .filter(Boolean)
+      )
+    ).sort((a, b) => b.length - a.length);
+
+    const tokenRe = /(https?:\/\/[^\s<>]+)|(\/match\?id=([A-Za-z0-9_-]{3,80}))|\b((?:room|bot)-[1-9][0-9]{0,4})\b|(^|[\s([{<])@([A-Za-z0-9_.-]{1,32})/gi;
+    const segments = [];
+    let cursor = 0;
+
+    function pushText(t) {
+      if (!t) return;
+      if (segments.length && segments[segments.length - 1].type === 'text') {
+        segments[segments.length - 1].text += t;
+      } else {
+        segments.push({ type: 'text', text: t });
+      }
+    }
+
+    let m;
+    while ((m = tokenRe.exec(str)) !== null) {
+      const matchStart = m.index;
+      if (matchStart > cursor) {
+        pushText(str.slice(cursor, matchStart));
+      }
+
+      if (m[1]) {
+        // HTTP/HTTPS URL (may also be a /match?id=... link)
+        const cleaned = cleanSafeHttpUrl(m[1]);
+        if (cleaned) {
+          let matchId = '';
+          try {
+            const u = new URL(cleaned.href);
+            if (u.pathname === '/match') {
+              const idParam = u.searchParams.get('id') || '';
+              if (/^[A-Za-z0-9_-]{3,80}$/.test(idParam)) matchId = idParam;
+            }
+          } catch (_err) {}
+          if (matchId) {
+            segments.push({ type: 'match', matchId, text: `/match?id=${matchId}`, href: cleaned.href });
+          } else {
+            segments.push({ type: 'url', href: cleaned.href, text: cleaned.display });
+          }
+          if (cleaned.trailing) pushText(cleaned.trailing);
+        } else {
+          pushText(m[1]);
+        }
+        cursor = tokenRe.lastIndex;
+      } else if (m[2] && m[3]) {
+        segments.push({ type: 'match', matchId: m[3], text: m[2] });
+        cursor = tokenRe.lastIndex;
+      } else if (m[4]) {
+        segments.push({ type: 'room', code: m[4].toLowerCase(), text: m[4] });
+        cursor = tokenRe.lastIndex;
+      } else if (m[6]) {
+        const lead = m[5] || '';
+        if (lead) pushText(lead);
+        const atPos = matchStart + lead.length;
+        const afterAt = str.slice(atPos + 1);
+
+        // Check longer multi-word known names first (e.g. @John Doe)
+        let matchedName = m[6];
+        for (const kn of knownList) {
+          if (afterAt.length >= kn.length && afterAt.slice(0, kn.length).toLowerCase() === kn.toLowerCase()) {
+            const boundary = afterAt.charAt(kn.length);
+            if (!boundary || /[\s.,!?;:)\]}]/.test(boundary)) {
+              matchedName = afterAt.slice(0, kn.length);
+              break;
+            }
+          }
+        }
+        const isSelf = Boolean(selfLower && matchedName.toLowerCase() === selfLower);
+        segments.push({
+          type: 'mention',
+          name: matchedName,
+          isSelf,
+          text: `@${matchedName}`,
+        });
+        cursor = atPos + 1 + matchedName.length;
+        tokenRe.lastIndex = cursor;
+      }
+    }
+
+    if (cursor < str.length) {
+      pushText(str.slice(cursor));
+    }
+    return segments;
+  }
+
+  function textMentionsUser(text, myName) {
+    const clean = String(myName || '').trim();
+    if (!clean) return false;
+    const segs = tokenizeMessageText(text, [clean], clean);
+    return segs.some((s) => s.type === 'mention' && s.isSelf);
+  }
+
+  function loadIgnoredPlayers(storage) {
+    const out = new Set();
+    try {
+      const store = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+      if (!store) return out;
+      const raw = store.getItem(IGNORED_STORAGE_KEY);
+      if (!raw) return out;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (typeof item === 'string' && item.trim()) {
+            out.add(item.trim().toLowerCase());
+          }
+        }
+      }
+    } catch (_err) {}
+    return out;
+  }
+
+  function saveIgnoredPlayers(ignoredSet, storage) {
+    try {
+      const store = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+      if (!store) return;
+      const arr = Array.from(ignoredSet || []).filter((s) => typeof s === 'string' && s.trim()).slice(0, 200);
+      store.setItem(IGNORED_STORAGE_KEY, JSON.stringify(arr));
+    } catch (_err) {}
+  }
+
+  function isPlayerIgnored(name, ignoredSet) {
+    const clean = String(name || '').trim().toLowerCase();
+    if (!clean || !ignoredSet) return false;
+    return ignoredSet.has(clean);
+  }
+
+  function buildPlayerContextActions(player, viewerCtx) {
+    const p = player && typeof player === 'object' ? player : {};
+    const v = viewerCtx && typeof viewerCtx === 'object' ? viewerCtx : {};
+    const targetName = String(p.name || '').trim();
+    if (!targetName || p.isBot) return [];
+
+    const selfLower = String(v.selfName || '').trim().toLowerCase();
+    const isSelf = Boolean(selfLower && targetName.toLowerCase() === selfLower);
+    const sections = [];
+
+    // 1. Primary social / match actions
+    const primary = [];
+    primary.push({ id: 'history', label: 'View Match History', icon: '\ud83d\udcca' });
+    if (!isSelf) {
+      primary.push({ id: 'mention', label: '@Mention in Chat', icon: '@' });
+      primary.push({ id: 'whisper', label: 'Whisper / DM', icon: '\u2709' });
+    }
+    if (!isSelf && v.inLobby && v.lobbyRoomCode) {
+      primary.push({ id: 'invite', label: 'Invite to Lobby', icon: '\ud83d\udce8' });
+    }
+    if (!isSelf && p.joinCode && !(v.inLobby && v.lobbyRoomCode === p.joinCode)) {
+      primary.push({
+        id: 'join',
+        label: p.slot ? `Join Lobby #${p.slot}` : 'Join Lobby',
+        icon: '\u25b6',
+        accent: true,
+      });
+    }
+    if (!isSelf && p.liveMatch) {
+      primary.push({
+        id: 'spectate',
+        label: 'Spectate Match',
+        icon: '\ud83d\udc41',
+        accent: true,
+      });
+    }
+    sections.push({ id: 'primary', items: primary });
+
+    // 2. Utility actions
+    const utility = [{ id: 'copy', label: 'Copy Name', icon: '\ud83d\udccb' }];
+    if (!isSelf) {
+      utility.push({
+        id: v.isIgnored ? 'unignore' : 'ignore',
+        label: v.isIgnored ? 'Unignore Player' : 'Ignore Player',
+        icon: v.isIgnored ? '\ud83d\udd0a' : '\ud83d\udeab',
+      });
+    }
+    sections.push({ id: 'utility', items: utility });
+
+    // 3. Lobby host controls (when right-clicking another player in your lobby)
+    if (!isSelf && p.isLobbySeat && v.inLobby && v.lobbyIsLeader && Number.isInteger(p.seatIndex)) {
+      sections.push({
+        id: 'lobby',
+        label: 'Lobby Host',
+        items: [{ id: 'lobby-kick', label: 'Kick from Lobby', icon: '\u2715', danger: true }],
+      });
+    }
+
+    // 4. Staff moderation actions (respecting role hierarchy)
+    const viewerRank = roleRank(v.selfRole);
+    const targetRank = roleRank(p.role);
+    const canModerateTarget =
+      !isSelf &&
+      viewerRank >= 2 &&
+      (viewerRank > targetRank || (v.devMode && viewerRank >= 3));
+
+    if (canModerateTarget) {
+      const modItems = [
+        { id: 'mute-5', label: 'Mute 5m', icon: '\ud83d\udd07' },
+        { id: 'mute-15', label: 'Mute 15m', icon: '\ud83d\udd07' },
+        { id: 'mute-60', label: 'Mute 1h', icon: '\ud83d\udd07' },
+        { id: 'unmute', label: 'Unmute', icon: '\ud83d\udd0a' },
+        { id: 'kick', label: 'Kick from Chat', icon: '\u23cf' },
+        { id: 'rename', label: 'Reset Name', icon: '\u270e' },
+        { id: 'inspect', label: 'Inspect', icon: '\ud83d\udd0d' },
+      ];
+      if (isAdminRole(v.selfRole)) {
+        modItems.push({ id: 'ban', label: 'Ban Player', icon: '\u26d4', danger: true });
+      }
+      sections.push({ id: 'moderation', label: 'Moderation', items: modItems });
+    }
+
+    return sections;
+  }
+
+  // ==================== DOM UI CONTROLLER ====================
+
+  function createEl(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function clearEl(node) {
+    while (node && node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function createChatPlusController(ctx) {
+    const ignored = loadIgnoredPlayers();
+    const inputHistories = { global: [], room: [] };
+    const feedScrollState = new WeakMap();
+    const messageElementsById = new Map();
+    let lastWhisperFrom = '';
+    let activeReply = null; // { id, author, text, channel }
+    let activeMenuEl = null;
+    let activeMenuCleanup = null;
+    let activeReactPickerEl = null;
+    let audioCtx = null;
+
+    function getSelfInfo() {
+      return (ctx && typeof ctx.getSelfInfo === 'function' ? ctx.getSelfInfo() : null) || {
+        name: 'Player',
+        role: 'none',
+        authenticated: false,
+        devMode: false,
+      };
+    }
+
+    function getLobbyInfo() {
+      return (ctx && typeof ctx.getLobbyInfo === 'function' ? ctx.getLobbyInfo() : null) || {
+        inLobby: false,
+        roomCode: '',
+        visibility: 'invite',
+        isLeader: false,
+      };
+    }
+
+    function playNotificationChime(kind) {
+      if (ctx && typeof ctx.isSoundMuted === 'function' && ctx.isSoundMuted()) return;
+      try {
+        const AudioCtor = root.AudioContext || root.webkitAudioContext;
+        if (!AudioCtor) return;
+        if (!audioCtx) audioCtx = new AudioCtor();
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+        }
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        const f1 = kind === 'whisper' ? 660 : 587.33;
+        const f2 = kind === 'whisper' ? 880 : 783.99;
+        osc.frequency.setValueAtTime(f1, now);
+        osc.frequency.setValueAtTime(f2, now + 0.065);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.045, now + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.2);
+      } catch (_err) {}
+    }
+
+    function gatherPlayerCandidates() {
+      const candidates = [];
+      const online = ctx && typeof ctx.getOnlinePlayers === 'function' ? ctx.getOnlinePlayers() : [];
+      for (const p of Array.isArray(online) ? online : []) {
+        if (!p || !p.name) continue;
+        candidates.push({
+          name: p.name,
+          state: p.state || p.status || 'look',
+          role: p.role || 'none',
+          detail: p.detail || 'Online',
+          joinCode: p.pub === false ? '' : (p.code || ''),
+          slot: p.slot || 0,
+          isOnline: true,
+        });
+      }
+      const lobbyPlayers = ctx && typeof ctx.getLobbyPlayers === 'function' ? ctx.getLobbyPlayers() : [];
+      for (const p of Array.isArray(lobbyPlayers) ? lobbyPlayers : []) {
+        if (!p || !p.name) continue;
+        candidates.push({
+          name: p.name,
+          state: 'wait',
+          role: p.role || 'none',
+          detail: 'In your lobby',
+          isOnline: true,
+        });
+      }
+      const recent = ctx && typeof ctx.getRecentChatAuthors === 'function' ? ctx.getRecentChatAuthors() : [];
+      for (const name of Array.isArray(recent) ? recent : []) {
+        if (!name) continue;
+        candidates.push({
+          name,
+          state: 'recent',
+          role: 'none',
+          detail: 'Recent in chat',
+          isOnline: false,
+        });
+      }
+      return candidates;
+    }
+
+    function findLiveMatchForPlayer(playerName) {
+      const lower = String(playerName || '').trim().toLowerCase();
+      if (!lower || !ctx || typeof ctx.getLiveMatches !== 'function') return null;
+      const matches = ctx.getLiveMatches();
+      for (const match of Array.isArray(matches) ? matches : []) {
+        if (!match || !Array.isArray(match.players)) continue;
+        for (const raw of match.players) {
+          const s = String(raw || '');
+          const m = /^(?:Green|Red|Blue|Black)\s*\((.*)\)$/i.exec(s);
+          const extracted = (m ? m[1] : s).trim().toLowerCase();
+          if (extracted === lower) return match;
+        }
+      }
+      return null;
+    }
+
+    function enrichPlayer(playerInfo) {
+      const base = typeof playerInfo === 'string' ? { name: playerInfo } : { ...(playerInfo || {}) };
+      const name = String(base.name || '').trim();
+      const lower = name.toLowerCase();
+      const online = ctx && typeof ctx.getOnlinePlayers === 'function' ? ctx.getOnlinePlayers() : [];
+      const foundOnline = (Array.isArray(online) ? online : []).find(
+        (p) => p && typeof p.name === 'string' && p.name.toLowerCase() === lower
+      );
+
+      if (foundOnline) {
+        if (!base.role || base.role === 'none') base.role = foundOnline.role || 'none';
+        if (!base.state) base.state = foundOnline.state || foundOnline.status || 'look';
+        if (!base.detail) base.detail = foundOnline.detail || '';
+        if (!base.joinCode && foundOnline.pub !== false && foundOnline.code) {
+          base.joinCode = foundOnline.code;
+        }
+        if (!base.slot && foundOnline.slot) base.slot = foundOnline.slot;
+      }
+
+      if (!base.liveMatch) {
+        const live = findLiveMatchForPlayer(name);
+        if (live) base.liveMatch = live;
+      }
+      return base;
+    }
+
+    function closeReactPicker() {
+      if (activeReactPickerEl && activeReactPickerEl.parentNode) {
+        activeReactPickerEl.parentNode.removeChild(activeReactPickerEl);
+      }
+      activeReactPickerEl = null;
+    }
+
+    function closePlayerMenu() {
+      if (typeof activeMenuCleanup === 'function') {
+        activeMenuCleanup();
+        activeMenuCleanup = null;
+      }
+      if (activeMenuEl && activeMenuEl.parentNode) {
+        activeMenuEl.parentNode.removeChild(activeMenuEl);
+      }
+      activeMenuEl = null;
+    }
+
+    function getActiveComposerInput() {
+      const roomInput = document.getElementById('roomChatInput');
+      const globalInput = document.getElementById('globalChatInput');
+      if (ctx && typeof ctx.getActiveChatTab === 'function' && ctx.getActiveChatTab() === 'room' && roomInput && !roomInput.closest('.hidden')) {
+        return roomInput;
+      }
+      return globalInput || roomInput;
+    }
+
+    function focusComposerWithText(prefix, replaceExisting) {
+      if (ctx && typeof ctx.ensureChatExpanded === 'function') {
+        ctx.ensureChatExpanded('global');
+      }
+      const input = document.getElementById('globalChatInput') || getActiveComposerInput();
+      if (!input) return;
+      if (replaceExisting) {
+        input.value = prefix;
+      } else {
+        const cur = input.value;
+        const spacer = cur && !/\s$/.test(cur) ? ' ' : '';
+        input.value = `${cur}${spacer}${prefix}`;
+      }
+      input.focus();
+      try {
+        input.setSelectionRange(input.value.length, input.value.length);
+      } catch (_err) {}
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    function sendHubSlash(cmdText) {
+      if (ctx && typeof ctx.sendWsFrame === 'function') {
+        const ok = ctx.sendWsFrame({ t: 'say', text: cmdText });
+        if (!ok && ctx.showToast) {
+          ctx.showToast('Sign in to global chat to run hub commands.', true);
+        }
+        return ok;
+      }
+      return false;
+    }
+
+    function invitePlayerToLobby(targetName) {
+      const lobby = getLobbyInfo();
+      const target = String(targetName || '').trim();
+      if (!target) return;
+      if (!lobby.inLobby || !lobby.roomCode) {
+        if (ctx && ctx.showToast) ctx.showToast('Open or join a lobby first to invite players.', true);
+        return;
+      }
+      const self = getSelfInfo();
+      if (self.authenticated && ctx && typeof ctx.sendWsFrame === 'function') {
+        const ok = ctx.sendWsFrame({
+          t: 'whisper',
+          to: target,
+          text: `Invited you to join their lobby (${lobby.visibility === 'public' ? 'Public' : 'Private'}).`,
+          inviteCode: lobby.roomCode,
+        });
+        if (ok) {
+          if (ctx.showToast) ctx.showToast(`Sent private lobby invite to ${target}.`);
+          return;
+        }
+      }
+      // Safe fallback: copy invite link to clipboard without leaking to public chat
+      const serverUrl = ctx && typeof ctx.getServerUrl === 'function' ? ctx.getServerUrl() : '';
+      const inviteUrl = serverUrl ? `${serverUrl}/?room=${encodeURIComponent(lobby.roomCode)}` : lobby.roomCode;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(inviteUrl).then(
+          () => ctx && ctx.showToast && ctx.showToast(`Copied invite link for ${target}.`),
+          () => ctx && ctx.showToast && ctx.showToast(`Room code for ${target}: ${lobby.roomCode}`)
+        );
+      } else if (ctx && ctx.showToast) {
+        ctx.showToast(`Room code for ${target}: ${lobby.roomCode}`);
+      }
+    }
+
+    function toggleIgnorePlayer(name, forceState) {
+      const clean = String(name || '').trim();
+      if (!clean) return false;
+      const lower = clean.toLowerCase();
+      const self = getSelfInfo();
+      if (self.name && lower === self.name.toLowerCase()) {
+        if (ctx && ctx.showToast) ctx.showToast('You cannot ignore yourself.', true);
+        return false;
+      }
+      const next = typeof forceState === 'boolean' ? forceState : !ignored.has(lower);
+      if (next) ignored.add(lower);
+      else ignored.delete(lower);
+      saveIgnoredPlayers(ignored);
+      if (ctx && typeof ctx.onIgnoreListChanged === 'function') ctx.onIgnoreListChanged();
+      if (ctx && ctx.showToast) {
+        ctx.showToast(next ? `Ignoring ${clean} in chat.` : `Unignored ${clean}.`);
+      }
+      return next;
+    }
+
+    function executePlayerAction(actionId, player) {
+      const name = String(player && player.name ? player.name : '').trim();
+      if (!name) return;
+      const targetToken = formatPlayerTarget(name);
+
+      if (actionId === 'history') {
+        if (ctx && typeof ctx.openPlayerHistory === 'function') ctx.openPlayerHistory(name);
+      } else if (actionId === 'mention') {
+        focusComposerWithText(`@${name} `, false);
+      } else if (actionId === 'whisper') {
+        focusComposerWithText(`/w ${targetToken} `, true);
+      } else if (actionId === 'invite') {
+        invitePlayerToLobby(name);
+      } else if (actionId === 'join') {
+        if (player.joinCode && ctx && typeof ctx.joinRoom === 'function') {
+          ctx.joinRoom(player.joinCode, player.slot || null);
+        }
+      } else if (actionId === 'spectate') {
+        if (player.liveMatch && ctx && typeof ctx.spectateLiveMatch === 'function') {
+          ctx.spectateLiveMatch(player.liveMatch);
+        }
+      } else if (actionId === 'copy') {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(name).then(
+            () => ctx && ctx.showToast && ctx.showToast(`Copied "${name}"`),
+            () => ctx && ctx.showToast && ctx.showToast(`Player: ${name}`)
+          );
+        } else if (ctx && ctx.showToast) {
+          ctx.showToast(`Player: ${name}`);
+        }
+      } else if (actionId === 'ignore') {
+        toggleIgnorePlayer(name, true);
+      } else if (actionId === 'unignore') {
+        toggleIgnorePlayer(name, false);
+      } else if (actionId === 'lobby-kick') {
+        if (ctx && typeof ctx.kickLobbySeat === 'function' && Number.isInteger(player.seatIndex)) {
+          ctx.kickLobbySeat(player.seatIndex, name);
+        }
+      } else if (actionId === 'mute-5') {
+        sendHubSlash(`/mute ${targetToken} 5`);
+      } else if (actionId === 'mute-15') {
+        sendHubSlash(`/mute ${targetToken} 15`);
+      } else if (actionId === 'mute-60') {
+        sendHubSlash(`/mute ${targetToken} 60`);
+      } else if (actionId === 'unmute') {
+        sendHubSlash(`/unmute ${targetToken}`);
+      } else if (actionId === 'kick') {
+        sendHubSlash(`/kick ${targetToken}`);
+      } else if (actionId === 'rename') {
+        sendHubSlash(`/rename ${targetToken}`);
+      } else if (actionId === 'inspect') {
+        sendHubSlash(`/inspect ${targetToken}`);
+      } else if (actionId === 'ban') {
+        sendHubSlash(`/ban ${targetToken}`);
+      }
+    }
+
+    function openPlayerMenu(playerInfo, eventOrAnchor) {
+      closePlayerMenu();
+      closeReactPicker();
+
+      const enriched = enrichPlayer(playerInfo);
+      const self = getSelfInfo();
+      const lobby = getLobbyInfo();
+      const sections = buildPlayerContextActions(enriched, {
+        selfName: self.name,
+        selfRole: self.role,
+        devMode: self.devMode,
+        inLobby: lobby.inLobby,
+        lobbyRoomCode: lobby.roomCode,
+        lobbyVisibility: lobby.visibility,
+        lobbyIsLeader: lobby.isLeader,
+        isIgnored: isPlayerIgnored(enriched.name, ignored),
+      });
+      if (!sections.length) return;
+
+      const menu = createEl('div', 'player-ctx-menu');
+      menu.setAttribute('role', 'menu');
+      menu.setAttribute('aria-label', `Actions for ${enriched.name}`);
+
+      // Header
+      const header = createEl('div', 'player-ctx-head');
+      const av = createEl('div', 'player-ctx-av', enriched.name.charAt(0).toUpperCase() || '?');
+      header.appendChild(av);
+      const meta = createEl('div', 'player-ctx-meta');
+      const nameRow = createEl('div', 'player-ctx-name');
+      nameRow.appendChild(document.createTextNode(enriched.name));
+      if (isAdminRole(enriched.role)) {
+        nameRow.appendChild(createEl('span', 'role-badge admin', 'ADMIN'));
+      } else if (isModRole(enriched.role)) {
+        nameRow.appendChild(createEl('span', 'role-badge mod', 'MOD'));
+      }
+      meta.appendChild(nameRow);
+      meta.appendChild(createEl('div', 'player-ctx-sub', enriched.detail || (enriched.state === 'play' ? 'In Match' : enriched.state === 'wait' ? 'In Lobby' : 'Player')));
+      header.appendChild(meta);
+      menu.appendChild(header);
+
+      const actionButtons = [];
+      sections.forEach((sec, secIdx) => {
+        if (secIdx > 0) menu.appendChild(createEl('div', 'player-ctx-sep'));
+        if (sec.label) menu.appendChild(createEl('div', 'player-ctx-sec-label', sec.label));
+        for (const item of sec.items) {
+          const btn = createEl(
+            'button',
+            `player-ctx-item${item.danger ? ' is-danger' : ''}${item.accent ? ' is-accent' : ''}`
+          );
+          btn.type = 'button';
+          btn.setAttribute('role', 'menuitem');
+          btn.dataset.actionId = item.id;
+          const iconSpan = createEl('span', 'player-ctx-icon', item.icon || '');
+          iconSpan.setAttribute('aria-hidden', 'true');
+          btn.appendChild(iconSpan);
+          btn.appendChild(createEl('span', 'player-ctx-label', item.label));
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            closePlayerMenu();
+            executePlayerAction(item.id, enriched);
+          });
+          actionButtons.push(btn);
+          menu.appendChild(btn);
+        }
+      });
+
+      document.body.appendChild(menu);
+      activeMenuEl = menu;
+
+      // Compute anchor position & clamp strictly within viewport
+      let x = 16;
+      let y = 16;
+      if (eventOrAnchor && typeof eventOrAnchor.clientX === 'number' && typeof eventOrAnchor.clientY === 'number' && (eventOrAnchor.clientX > 0 || eventOrAnchor.clientY > 0)) {
+        x = eventOrAnchor.clientX;
+        y = eventOrAnchor.clientY;
+      } else if (eventOrAnchor && typeof eventOrAnchor.getBoundingClientRect === 'function') {
+        const r = eventOrAnchor.getBoundingClientRect();
+        x = r.left;
+        y = r.bottom + 4;
+      } else if (eventOrAnchor && eventOrAnchor.currentTarget && typeof eventOrAnchor.currentTarget.getBoundingClientRect === 'function') {
+        const r = eventOrAnchor.currentTarget.getBoundingClientRect();
+        x = r.left;
+        y = r.bottom + 4;
+      }
+
+      const rect = menu.getBoundingClientRect();
+      const pad = 10;
+      const clampedX = Math.max(pad, Math.min(window.innerWidth - rect.width - pad, x));
+      const clampedY = Math.max(pad, Math.min(window.innerHeight - rect.height - pad, y));
+      menu.style.left = `${Math.round(clampedX)}px`;
+      menu.style.top = `${Math.round(clampedY)}px`;
+
+      let focusIdx = 0;
+      if (actionButtons[0]) actionButtons[0].focus({ preventScroll: true });
+
+      const onDocMouseDown = (ev) => {
+        if (activeMenuEl && !activeMenuEl.contains(ev.target)) {
+          closePlayerMenu();
+        }
+      };
+      const onDocKeyDown = (ev) => {
+        if (!activeMenuEl) return;
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closePlayerMenu();
+        } else if (ev.key === 'ArrowDown') {
+          ev.preventDefault();
+          focusIdx = (focusIdx + 1) % actionButtons.length;
+          if (actionButtons[focusIdx]) actionButtons[focusIdx].focus();
+        } else if (ev.key === 'ArrowUp') {
+          ev.preventDefault();
+          focusIdx = (focusIdx - 1 + actionButtons.length) % actionButtons.length;
+          if (actionButtons[focusIdx]) actionButtons[focusIdx].focus();
+        } else if (ev.key === 'Home') {
+          ev.preventDefault();
+          focusIdx = 0;
+          if (actionButtons[0]) actionButtons[0].focus();
+        } else if (ev.key === 'End') {
+          ev.preventDefault();
+          focusIdx = actionButtons.length - 1;
+          if (actionButtons[focusIdx]) actionButtons[focusIdx].focus();
+        }
+      };
+      const onDismiss = () => closePlayerMenu();
+
+      document.addEventListener('mousedown', onDocMouseDown, true);
+      document.addEventListener('keydown', onDocKeyDown, true);
+      window.addEventListener('resize', onDismiss);
+      window.addEventListener('scroll', onDismiss, true);
+      window.addEventListener('blur', onDismiss);
+
+      activeMenuCleanup = () => {
+        document.removeEventListener('mousedown', onDocMouseDown, true);
+        document.removeEventListener('keydown', onDocKeyDown, true);
+        window.removeEventListener('resize', onDismiss);
+        window.removeEventListener('scroll', onDismiss, true);
+        window.removeEventListener('blur', onDismiss);
+      };
+    }
+
+    // ==================== REPLY QUOTE BAR ====================
+    function renderReplyBar() {
+      const bar = document.getElementById('chatReplyBar');
+      if (!bar) return;
+      clearEl(bar);
+      if (!activeReply) {
+        bar.classList.add('hidden');
+        return;
+      }
+      bar.classList.remove('hidden');
+      const left = createEl('div', 'chat-reply-bar-info');
+      left.appendChild(createEl('span', 'chat-reply-bar-label', 'Replying to'));
+      left.appendChild(createEl('span', 'chat-reply-bar-author', activeReply.author));
+      if (activeReply.text) {
+        const snippet = activeReply.text.length > 90 ? `${activeReply.text.slice(0, 90)}\u2026` : activeReply.text;
+        left.appendChild(createEl('span', 'chat-reply-bar-snippet', snippet));
+      }
+      bar.appendChild(left);
+      const cancelBtn = createEl('button', 'chat-reply-bar-close', '\u00d7');
+      cancelBtn.type = 'button';
+      cancelBtn.title = 'Cancel reply (Esc)';
+      cancelBtn.setAttribute('aria-label', 'Cancel reply');
+      cancelBtn.addEventListener('click', () => clearActiveReply());
+      bar.appendChild(cancelBtn);
+    }
+
+    function setActiveReply(line, channel) {
+      if (!line || !line.author) return;
+      activeReply = {
+        id: Number.isInteger(line.id) && line.id > 0 ? line.id : null,
+        author: String(line.author).slice(0, 32),
+        text: String(line.text || '').slice(0, 140),
+        channel: channel || 'global',
+      };
+      renderReplyBar();
+      const input = channel === 'room' ? document.getElementById('roomChatInput') : document.getElementById('globalChatInput');
+      if (input) input.focus();
+    }
+
+    function clearActiveReply() {
+      if (!activeReply) return;
+      activeReply = null;
+      renderReplyBar();
+    }
+
+    // ==================== SLASH & @MENTION AUTOCOMPLETE + COMPOSER ====================
+    function attachComposer(opts) {
+      const input = opts && opts.input;
+      const form = opts && opts.form;
+      const channel = (opts && opts.channel) || 'global';
+      const charCountEl = opts && opts.charCountEl;
+      if (!input || !form) return null;
+
+      let popupEl = null;
+      let acItems = [];
+      let acContext = null;
+      let acSelectedIdx = 0;
+      let historyCursor = -1;
+      let historyDraft = '';
+
+      function ensurePopup() {
+        if (popupEl) return popupEl;
+        const dock = document.getElementById('chatFull') || form.parentElement || document.body;
+        popupEl = createEl('div', 'chat-ac-popup hidden');
+        popupEl.setAttribute('role', 'listbox');
+        dock.appendChild(popupEl);
+        return popupEl;
+      }
+
+      function closePopup() {
+        acItems = [];
+        acContext = null;
+        acSelectedIdx = 0;
+        if (popupEl) {
+          popupEl.classList.add('hidden');
+          clearEl(popupEl);
+        }
+      }
+
+      function updateCharCount() {
+        if (!charCountEl) return;
+        const max = Number(input.getAttribute('maxlength')) || 300;
+        const len = input.value.length;
+        const pct = max > 0 ? len / max : 0;
+        if (pct < 0.7) {
+          charCountEl.classList.add('hidden');
+          charCountEl.textContent = '';
+          return;
+        }
+        charCountEl.classList.remove('hidden');
+        charCountEl.textContent = `${len}/${max}`;
+        charCountEl.classList.toggle('is-warn', pct >= 0.9 && pct < 1);
+        charCountEl.classList.toggle('is-max', len >= max);
+      }
+
+      function applyAcSelection(item) {
+        if (!item || !acContext) return;
+        const val = input.value;
+        const before = val.slice(0, acContext.replaceStart);
+        const after = val.slice(acContext.replaceEnd);
+        let insertion = '';
+        if (acContext.kind === 'command') {
+          insertion = `/${item.name} `;
+        } else if (acContext.kind === 'cmd-player') {
+          insertion = `${formatPlayerTarget(item.name)} `;
+        } else if (acContext.kind === 'cmd-theme') {
+          insertion = `${item.id}`;
+        } else if (acContext.kind === 'mention') {
+          insertion = `@${item.name} `;
+        }
+        const nextVal = `${before}${insertion}${after}`;
+        const nextPos = before.length + insertion.length;
+        input.value = nextVal;
+        input.focus();
+        try {
+          input.setSelectionRange(nextPos, nextPos);
+        } catch (_err) {}
+        closePopup();
+        updateCharCount();
+        // Re-evaluate so e.g. `/w ` immediately offers player completion!
+        refreshPopup();
+      }
+
+      function renderPopup() {
+        const pop = ensurePopup();
+        clearEl(pop);
+        if (!acContext || !acItems.length) {
+          pop.classList.add('hidden');
+          return;
+        }
+
+        const headerLabel =
+          acContext.kind === 'command'
+            ? 'Slash Commands'
+            : acContext.kind === 'cmd-theme'
+            ? 'Themes'
+            : acContext.kind === 'cmd-player'
+            ? `Select Player for /${acContext.cmd}`
+            : 'Mention Player';
+
+        const head = createEl('div', 'chat-ac-head');
+        head.appendChild(createEl('span', 'chat-ac-title', headerLabel));
+        head.appendChild(createEl('span', 'chat-ac-hint', '\u2191\u2193 Navigate \u00b7 Tab/Enter Select \u00b7 Esc Close'));
+        pop.appendChild(head);
+
+        const list = createEl('div', 'chat-ac-list');
+        acItems.forEach((item, idx) => {
+          const row = createEl('button', `chat-ac-row${idx === acSelectedIdx ? ' is-active' : ''}`);
+          row.type = 'button';
+          row.setAttribute('role', 'option');
+          row.setAttribute('aria-selected', idx === acSelectedIdx ? 'true' : 'false');
+
+          if (acContext.kind === 'command') {
+            const left = createEl('div', 'chat-ac-main');
+            const cmdLine = createEl('div', 'chat-ac-cmd-line');
+            cmdLine.appendChild(createEl('span', 'chat-ac-cmd', `/${item.name}`));
+            const argPart = item.usage.slice(item.name.length + 1).trim();
+            if (argPart) cmdLine.appendChild(createEl('span', 'chat-ac-usage', argPart));
+            left.appendChild(cmdLine);
+            left.appendChild(createEl('div', 'chat-ac-desc', item.desc));
+            row.appendChild(left);
+            row.appendChild(createEl('span', `chat-ac-cat cat-${item.category}`, item.category));
+          } else if (acContext.kind === 'cmd-theme') {
+            const left = createEl('div', 'chat-ac-main');
+            const top = createEl('div', 'chat-ac-cmd-line');
+            top.appendChild(createEl('span', 'chat-ac-cmd', item.id));
+            top.appendChild(createEl('span', 'chat-ac-usage', item.name));
+            left.appendChild(top);
+            if (item.tagline) left.appendChild(createEl('div', 'chat-ac-desc', item.tagline));
+            row.appendChild(left);
+            const swWrap = createEl('span', 'chat-ac-swatches');
+            for (const sw of (item.swatches || []).slice(0, 4)) {
+              const dot = createEl('span', 'chat-ac-swatch');
+              dot.style.background = sw;
+              swWrap.appendChild(dot);
+            }
+            row.appendChild(swWrap);
+          } else {
+            const dotCls = item.state === 'play' ? 'play' : item.state === 'wait' ? 'wait' : item.isOnline ? 'look' : 'recent';
+            row.appendChild(createEl('span', `chat-ac-dot ${dotCls}`));
+            const left = createEl('div', 'chat-ac-main');
+            const nameLine = createEl('div', 'chat-ac-cmd-line');
+            nameLine.appendChild(createEl('span', 'chat-ac-cmd', item.name));
+            if (isAdminRole(item.role)) nameLine.appendChild(createEl('span', 'role-badge admin', 'ADMIN'));
+            else if (isModRole(item.role)) nameLine.appendChild(createEl('span', 'role-badge mod', 'MOD'));
+            left.appendChild(nameLine);
+            left.appendChild(createEl('div', 'chat-ac-desc', item.detail || 'Online'));
+            row.appendChild(left);
+          }
+
+          row.addEventListener('pointerdown', (ev) => {
+            ev.preventDefault();
+            applyAcSelection(item);
+          });
+          row.addEventListener('mouseenter', () => {
+            acSelectedIdx = idx;
+            list.querySelectorAll('.chat-ac-row').forEach((n, i) => {
+              n.classList.toggle('is-active', i === idx);
+              n.setAttribute('aria-selected', i === idx ? 'true' : 'false');
+            });
+          });
+          list.appendChild(row);
+        });
+
+        pop.appendChild(list);
+        pop.classList.remove('hidden');
+
+        // Keep active row visible inside scrollable list
+        const activeRow = list.children[acSelectedIdx];
+        if (activeRow && typeof activeRow.scrollIntoView === 'function') {
+          activeRow.scrollIntoView({ block: 'nearest' });
+        }
+      }
+
+      function refreshPopup() {
+        if (input.disabled) {
+          closePopup();
+          return;
+        }
+        const self = getSelfInfo();
+        const caret = typeof input.selectionStart === 'number' ? input.selectionStart : input.value.length;
+        const detected = detectAutocompleteContext(input.value, caret, self.role);
+        if (!detected) {
+          closePopup();
+          return;
+        }
+
+        let items = [];
+        if (detected.kind === 'command') {
+          items = filterCommands(detected.query, self.role).slice(0, 12);
+        } else if (detected.kind === 'cmd-player' || detected.kind === 'mention') {
+          items = matchMentionCandidates(detected.query, gatherPlayerCandidates(), self.name);
+        } else if (detected.kind === 'cmd-theme') {
+          const allThemes = (root.AntsThemes && Array.isArray(root.AntsThemes.THEMES)) ? root.AntsThemes.THEMES : [];
+          const q = detected.query;
+          items = allThemes
+            .filter((t) => !q || t.id.toLowerCase().includes(q) || t.name.toLowerCase().includes(q))
+            .slice(0, 10);
+        }
+
+        if (!items.length) {
+          closePopup();
+          return;
+        }
+        acContext = detected;
+        acItems = items;
+        if (acSelectedIdx >= acItems.length) acSelectedIdx = 0;
+        renderPopup();
+      }
+
+      input.addEventListener('input', () => {
+        historyCursor = -1;
+        updateCharCount();
+        refreshPopup();
+      });
+
+      input.addEventListener('click', () => refreshPopup());
+
+      input.addEventListener('blur', () => {
+        setTimeout(() => closePopup(), 120);
+      });
+
+      input.addEventListener('keydown', (ev) => {
+        if (acItems.length > 0 && acContext) {
+          if (ev.key === 'ArrowDown') {
+            ev.preventDefault();
+            acSelectedIdx = (acSelectedIdx + 1) % acItems.length;
+            renderPopup();
+            return;
+          }
+          if (ev.key === 'ArrowUp') {
+            ev.preventDefault();
+            acSelectedIdx = (acSelectedIdx - 1 + acItems.length) % acItems.length;
+            renderPopup();
+            return;
+          }
+          if (ev.key === 'Tab' || (ev.key === 'Enter' && !ev.shiftKey)) {
+            // If user typed a full exact slash command without args (like `/flip`, `/who`, `/clear`, `/unpin`), allow Enter to execute directly instead of adding a trailing space!
+            if (ev.key === 'Enter' && acContext.kind === 'command') {
+              const selected = acItems[acSelectedIdx];
+              const exactTyped = input.value.trim().toLowerCase();
+              const noArgCmds = new Set(['help', 'who', 'online', 'flip', 'shrug', 'roll', 'clear', 'ignored', 'host', 'unpin', 'mutes', 'bans']);
+              if (selected && exactTyped === `/${selected.name}` && noArgCmds.has(selected.name)) {
+                closePopup();
+                return; // let form submit execute
+              }
+            }
+            ev.preventDefault();
+            applyAcSelection(acItems[acSelectedIdx]);
+            return;
+          }
+          if (ev.key === 'Escape') {
+            ev.preventDefault();
+            closePopup();
+            return;
+          }
+        }
+
+        // Escape cancels active reply quote bar
+        if (ev.key === 'Escape' && activeReply && activeReply.channel === channel) {
+          ev.preventDefault();
+          clearActiveReply();
+          return;
+        }
+
+        // Input history recall with ArrowUp / ArrowDown
+        const hist = inputHistories[channel] || [];
+        if (ev.key === 'ArrowUp' && hist.length > 0 && (input.selectionStart === 0 || historyCursor !== -1)) {
+          if (historyCursor === -1) {
+            if (input.value && input.selectionStart !== 0) return;
+            historyDraft = input.value;
+            historyCursor = hist.length - 1;
+          } else if (historyCursor > 0) {
+            historyCursor--;
+          }
+          ev.preventDefault();
+          input.value = hist[historyCursor] || '';
+          try { input.setSelectionRange(input.value.length, input.value.length); } catch (_err) {}
+          updateCharCount();
+        } else if (ev.key === 'ArrowDown' && historyCursor !== -1) {
+          ev.preventDefault();
+          if (historyCursor < hist.length - 1) {
+            historyCursor++;
+            input.value = hist[historyCursor] || '';
+          } else {
+            historyCursor = -1;
+            input.value = historyDraft;
+          }
+          try { input.setSelectionRange(input.value.length, input.value.length); } catch (_err) {}
+          updateCharCount();
+        }
+      });
+
+      return {
+        recordHistory(text) {
+          const hist = inputHistories[channel];
+          if (!hist || !text) return;
+          if (hist[hist.length - 1] !== text) {
+            hist.push(text);
+            if (hist.length > MAX_INPUT_HISTORY) hist.shift();
+          }
+          historyCursor = -1;
+          historyDraft = '';
+          closePopup();
+          updateCharCount();
+        },
+        closePopup,
+        updateCharCount,
+      };
+    }
+
+    // ==================== SLASH COMMAND DISPATCHER ====================
+    function postLocalSystem(channel, text) {
+      if (channel === 'room' && ctx && typeof ctx.appendRoomSystemLine === 'function') {
+        ctx.appendRoomSystemLine(text);
+      } else if (ctx && typeof ctx.appendGlobalSystemLine === 'function') {
+        ctx.appendGlobalSystemLine(text);
+      }
+    }
+
+    function sendOrDisplayText(channel, text, extraPayload) {
+      if (channel === 'room') {
+        if (ctx && typeof ctx.sendRoomChatText === 'function') {
+          ctx.sendRoomChatText(text);
+        }
+        return;
+      }
+      const self = getSelfInfo();
+      if (self.authenticated && ctx && typeof ctx.sendWsFrame === 'function') {
+        const payload = { t: 'say', text, ...(extraPayload || {}) };
+        if (activeReply && activeReply.channel === 'global' && !payload.emote) {
+          payload.replyTo = {
+            ...(activeReply.id ? { id: activeReply.id } : {}),
+            author: activeReply.author,
+            text: activeReply.text,
+          };
+          clearActiveReply();
+        }
+        const ok = ctx.sendWsFrame(payload);
+        if (!ok) postLocalSystem('global', 'Chat is offline right now.');
+      } else if (ctx && typeof ctx.isWsConnected === 'function' && ctx.isWsConnected()) {
+        postLocalSystem('global', 'Sign in with Discord to send messages.');
+      } else {
+        postLocalSystem('global', 'Chat is offline right now.');
+      }
+    }
+
+    function handleComposerSubmit(channel, rawText) {
+      const trimmed = String(rawText || '').trim();
+      if (!trimmed) return true;
+
+      const parsed = parseSlashCommand(trimmed);
+      if (!parsed) {
+        const cleanText = trimmed.startsWith('//') ? trimmed.slice(1) : trimmed;
+        sendOrDisplayText(channel, cleanText);
+        return true;
+      }
+
+      const self = getSelfInfo();
+      const { cmd, args } = parsed;
+
+      if (cmd === 'help') {
+        const visible = getVisibleCommands(self.role);
+        if (args) {
+          const found = visible.find((c) => c.name === args.toLowerCase().replace(/^\/+/, ''));
+          if (found) {
+            postLocalSystem(channel, `${found.usage} \u2014 ${found.desc}`);
+            return true;
+          }
+        }
+        const list = visible.map((c) => `/${c.name}`).join(', ');
+        postLocalSystem(channel, `Commands (${visible.length}): ${list}. Type / to browse with autocomplete.`);
+        return true;
+      }
+
+      if (cmd === 'clear') {
+        if (ctx && typeof ctx.clearChatFeed === 'function') ctx.clearChatFeed(channel);
+        return true;
+      }
+
+      if (cmd === 'history') {
+        const { target } = splitTargetAndRest(args);
+        const name = target || self.name;
+        if (!name) {
+          postLocalSystem(channel, 'Usage: /history <player>');
+          return true;
+        }
+        if (ctx && typeof ctx.openPlayerHistory === 'function') {
+          ctx.openPlayerHistory(name);
+        }
+        return true;
+      }
+
+      if (cmd === 'who') {
+        const players = ctx && typeof ctx.getOnlinePlayers === 'function' ? ctx.getOnlinePlayers() : [];
+        if (!players.length) {
+          postLocalSystem(channel, 'No online players listed right now.');
+        } else {
+          const names = players.slice(0, 25).map((p) => p.name).join(', ');
+          const extra = players.length > 25 ? ` (+${players.length - 25} more)` : '';
+          postLocalSystem(channel, `Online (${players.length}): ${names}${extra}`);
+        }
+        return true;
+      }
+
+      if (cmd === 'online') {
+        const players = ctx && typeof ctx.getOnlinePlayers === 'function' ? ctx.getOnlinePlayers() : [];
+        const live = ctx && typeof ctx.getLiveMatches === 'function' ? ctx.getLiveMatches() : [];
+        const lobbies = ctx && typeof ctx.getPublicLobbies === 'function' ? ctx.getPublicLobbies() : [];
+        postLocalSystem(
+          channel,
+          `Hub status: ${players.length} online \u00b7 ${lobbies.length} open lobbies \u00b7 ${live.length} live matches.`
+        );
+        return true;
+      }
+
+      if (cmd === 'roll') {
+        const res = rollDiceSpec(args);
+        if (res.error) {
+          postLocalSystem(channel, res.error);
+          return true;
+        }
+        if (channel === 'global' && self.authenticated && ctx && typeof ctx.sendWsFrame === 'function') {
+          ctx.sendWsFrame({ t: 'say', text: res.text, emote: true });
+        } else if (channel === 'room') {
+          sendOrDisplayText('room', `* ${self.name} ${res.text}`);
+        } else {
+          postLocalSystem(channel, `${self.name} ${res.text}`);
+        }
+        return true;
+      }
+
+      if (cmd === 'flip') {
+        const res = flipCoin();
+        if (channel === 'global' && self.authenticated && ctx && typeof ctx.sendWsFrame === 'function') {
+          ctx.sendWsFrame({ t: 'say', text: res.text, emote: true });
+        } else if (channel === 'room') {
+          sendOrDisplayText('room', `* ${self.name} ${res.text}`);
+        } else {
+          postLocalSystem(channel, `${self.name} ${res.text}`);
+        }
+        return true;
+      }
+
+      if (cmd === 'shrug') {
+        const shrug = '\u00af\\_(\u30c4)_/\u00af';
+        const out = args ? `${args} ${shrug}` : shrug;
+        sendOrDisplayText(channel, out);
+        return true;
+      }
+
+      if (cmd === 'me') {
+        if (!args) {
+          postLocalSystem(channel, 'Usage: /me <action>');
+          return true;
+        }
+        if (channel === 'room') {
+          sendOrDisplayText('room', `* ${args}`);
+        } else {
+          sendOrDisplayText('global', args, { emote: true });
+        }
+        return true;
+      }
+
+      if (cmd === 'w' || cmd === 'msg') {
+        const { target, rest } = splitTargetAndRest(args);
+        if (!target || !rest) {
+          postLocalSystem(channel, `Usage: /${cmd} <player> <message>`);
+          return true;
+        }
+        if (!self.authenticated) {
+          postLocalSystem(channel, 'Sign in with Discord to send private whispers.');
+          return true;
+        }
+        if (ctx && typeof ctx.sendWsFrame === 'function') {
+          const ok = ctx.sendWsFrame({ t: 'whisper', to: target, text: rest });
+          if (!ok) postLocalSystem(channel, 'Chat is offline right now.');
+        }
+        return true;
+      }
+
+      if (cmd === 'r') {
+        if (!lastWhisperFrom) {
+          postLocalSystem(channel, 'No recent whisper to reply to.');
+          return true;
+        }
+        if (!args) {
+          postLocalSystem(channel, `Usage: /r <message> (replying to ${lastWhisperFrom})`);
+          return true;
+        }
+        if (!self.authenticated) {
+          postLocalSystem(channel, 'Sign in with Discord to send private whispers.');
+          return true;
+        }
+        if (ctx && typeof ctx.sendWsFrame === 'function') {
+          ctx.sendWsFrame({ t: 'whisper', to: lastWhisperFrom, text: args });
+        }
+        return true;
+      }
+
+      if (cmd === 'ignore') {
+        const { target } = splitTargetAndRest(args);
+        if (!target) {
+          postLocalSystem(channel, 'Usage: /ignore <player>');
+          return true;
+        }
+        toggleIgnorePlayer(target, true);
+        return true;
+      }
+
+      if (cmd === 'unignore') {
+        const { target } = splitTargetAndRest(args);
+        if (!target) {
+          postLocalSystem(channel, 'Usage: /unignore <player>');
+          return true;
+        }
+        toggleIgnorePlayer(target, false);
+        return true;
+      }
+
+      if (cmd === 'ignored') {
+        const list = Array.from(ignored);
+        postLocalSystem(channel, list.length ? `Ignored players (${list.length}): ${list.join(', ')}` : 'You are not ignoring anyone.');
+        return true;
+      }
+
+      if (cmd === 'invite') {
+        const { target } = splitTargetAndRest(args);
+        if (!target) {
+          postLocalSystem(channel, 'Usage: /invite <player>');
+          return true;
+        }
+        invitePlayerToLobby(target);
+        return true;
+      }
+
+      if (cmd === 'host') {
+        const mode = args.toLowerCase();
+        const vis = mode === 'private' || mode === 'invite' ? 'invite' : 'public';
+        if (ctx && typeof ctx.hostLobby === 'function') {
+          ctx.hostLobby(vis);
+        }
+        return true;
+      }
+
+      if (cmd === 'join') {
+        const code = args.split(/\s+/)[0] || '';
+        if (!code) {
+          postLocalSystem(channel, 'Usage: /join <room-code>');
+          return true;
+        }
+        if (ctx && typeof ctx.joinRoom === 'function') {
+          ctx.joinRoom(code, null);
+        }
+        return true;
+      }
+
+      if (cmd === 'theme') {
+        const themes = (root.AntsThemes && Array.isArray(root.AntsThemes.THEMES)) ? root.AntsThemes.THEMES : [];
+        const q = args.toLowerCase();
+        if (!q || q === 'list') {
+          postLocalSystem(channel, `Themes: ${themes.map((t) => t.id).join(', ')}`);
+          return true;
+        }
+        const exact = themes.find((t) => t.id.toLowerCase() === q || t.name.toLowerCase() === q);
+        const partial = exact || themes.find((t) => t.id.toLowerCase().includes(q) || t.name.toLowerCase().includes(q));
+        if (!partial) {
+          postLocalSystem(channel, `Theme "${args}" not found. Try /theme list.`);
+          return true;
+        }
+        if (ctx && typeof ctx.switchTheme === 'function') {
+          ctx.switchTheme(partial.id);
+        }
+        postLocalSystem(channel, `Switched theme to ${partial.name} (${partial.id}).`);
+        return true;
+      }
+
+      // Mod/Admin commands — forward to hub WS (authorized server-side as well)
+      const modSet = new Set(['mute', 'unmute', 'kick', 'announce', 'pin', 'unpin', 'mutes', 'rename', 'inspect', 'del']);
+      const adminSet = new Set(['ban', 'unban', 'bans']);
+      if (modSet.has(cmd) || adminSet.has(cmd)) {
+        const needed = adminSet.has(cmd) ? 3 : 2;
+        if (roleRank(self.role) < needed) {
+          postLocalSystem(channel, `/${cmd} requires ${adminSet.has(cmd) ? 'Admin' : 'Moderator'} permissions.`);
+          return true;
+        }
+        sendHubSlash(trimmed);
+        return true;
+      }
+
+      // Forward unknown slash commands to hub in global chat (or show helpful hint)
+      if (channel === 'global' && self.authenticated) {
+        sendHubSlash(trimmed);
+      } else {
+        postLocalSystem(channel, `Unknown command: /${cmd}. Type /help for available commands.`);
+      }
+      return true;
+    }
+
+    // ==================== RICH MESSAGE RENDERING ====================
+    function openReactPicker(msgId, anchorBtn) {
+      closeReactPicker();
+      if (!Number.isInteger(msgId) || msgId <= 0) return;
+
+      const picker = createEl('div', 'chat-react-picker');
+      picker.setAttribute('role', 'toolbar');
+      picker.setAttribute('aria-label', 'Add reaction');
+      for (const emoji of ALLOWED_REACTIONS) {
+        const btn = createEl('button', 'chat-react-opt', emoji);
+        btn.type = 'button';
+        btn.title = `React with ${emoji}`;
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          closeReactPicker();
+          if (ctx && typeof ctx.toggleReaction === 'function') {
+            ctx.toggleReaction(msgId, emoji);
+          }
+        });
+        picker.appendChild(btn);
+      }
+      document.body.appendChild(picker);
+      activeReactPickerEl = picker;
+
+      const aRect = anchorBtn.getBoundingClientRect();
+      const pRect = picker.getBoundingClientRect();
+      const left = Math.max(8, Math.min(window.innerWidth - pRect.width - 8, aRect.right - pRect.width));
+      const top = Math.max(8, aRect.top - pRect.height - 6);
+      picker.style.left = `${Math.round(left)}px`;
+      picker.style.top = `${Math.round(top)}px`;
+
+      const onDocDown = (ev) => {
+        if (activeReactPickerEl && !activeReactPickerEl.contains(ev.target)) {
+          closeReactPicker();
+          document.removeEventListener('mousedown', onDocDown, true);
+        }
+      };
+      document.addEventListener('mousedown', onDocDown, true);
+    }
+
+    function appendTokenizedText(container, text, knownNames, selfName) {
+      const segs = tokenizeMessageText(text, knownNames, selfName);
+      for (const seg of segs) {
+        if (seg.type === 'text') {
+          container.appendChild(document.createTextNode(seg.text));
+        } else if (seg.type === 'mention') {
+          const pill = createEl('button', `chat-mention-pill${seg.isSelf ? ' is-self' : ''}`, seg.text);
+          pill.type = 'button';
+          pill.title = `Right-click for ${seg.name} options, click to mention`;
+          pill.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            focusComposerWithText(`@${seg.name} `, false);
+          });
+          pill.addEventListener('contextmenu', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            openPlayerMenu({ name: seg.name }, ev);
+          });
+          container.appendChild(pill);
+        } else if (seg.type === 'room') {
+          const link = createEl('button', 'chat-room-link', seg.text);
+          link.type = 'button';
+          link.title = `Join public lobby ${seg.code}`;
+          link.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            if (ctx && typeof ctx.joinRoom === 'function') ctx.joinRoom(seg.code, null);
+          });
+          container.appendChild(link);
+        } else if (seg.type === 'match') {
+          const link = createEl('button', 'chat-match-link', `Match #${seg.matchId.slice(0, 12)}`);
+          link.type = 'button';
+          link.title = `Open Match Stats (${seg.matchId})`;
+          link.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            if (ctx && typeof ctx.openMatchById === 'function') ctx.openMatchById(seg.matchId);
+          });
+          container.appendChild(link);
+        } else if (seg.type === 'url') {
+          const a = createEl('a', 'chat-ext-link', seg.text);
+          a.href = seg.href;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          container.appendChild(a);
+        }
+      }
+    }
+
+    function flashMessageById(msgId) {
+      const elNode = messageElementsById.get(msgId);
+      if (!elNode || !document.contains(elNode)) return;
+      elNode.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      elNode.classList.add('is-flash');
+      setTimeout(() => elNode.classList.remove('is-flash'), 1100);
+    }
+
+    function renderMessageRow(line, prevLine, opts) {
+      const channel = (opts && opts.channel) || 'global';
+      const self = getSelfInfo();
+      const selfName = self.name || '';
+      const isSys = line.kind === 'sys' || line.sys === true;
+      const isWhisper = Boolean(line.whisper);
+      const isEmote = Boolean(line.emote);
+      const authorName = String(line.author || 'System');
+
+      // Filter ignored players (never hide system lines or own messages)
+      if (!isSys && authorName.toLowerCase() !== selfName.toLowerCase() && isPlayerIgnored(authorName, ignored)) {
+        return null;
+      }
+
+      const knownNames = (opts && opts.knownNames) || [];
+      const mentionsSelf = !isSys && textMentionsUser(line.text, selfName);
+
+      // Consecutive same-author grouping
+      const prevSameAuthor = Boolean(
+        prevLine &&
+        !isSys &&
+        !isWhisper &&
+        !isEmote &&
+        !line.replyTo &&
+        !prevLine.sys &&
+        prevLine.kind !== 'sys' &&
+        !prevLine.whisper &&
+        !prevLine.emote &&
+        String(prevLine.author || '').toLowerCase() === authorName.toLowerCase() &&
+        typeof line.tsMs === 'number' &&
+        typeof prevLine.tsMs === 'number' &&
+        line.tsMs - prevLine.tsMs <= GROUP_WINDOW_MS
+      );
+
+      const classes = ['chat-line', 'chat-line-rich'];
+      if (prevSameAuthor) classes.push('is-grouped');
+      if (mentionsSelf) classes.push('is-mention');
+      if (isWhisper) classes.push('is-whisper');
+      if (isEmote) classes.push('is-emote');
+      if (isSys) classes.push('is-sys');
+
+      const row = createEl('div', classes.join(' '));
+      if (Number.isInteger(line.id) && line.id > 0) {
+        row.dataset.msgId = String(line.id);
+        messageElementsById.set(line.id, row);
+      }
+
+      const bodyWrap = createEl('div', 'chat-line-content');
+
+      // Reply quote header
+      if (line.replyTo && line.replyTo.author) {
+        const quote = createEl('button', 'chat-reply-quote');
+        quote.type = 'button';
+        quote.appendChild(createEl('span', 'chat-reply-quote-arrow', '\u21b3'));
+        quote.appendChild(createEl('span', 'chat-reply-quote-author', line.replyTo.author));
+        if (line.replyTo.text) {
+          quote.appendChild(createEl('span', 'chat-reply-quote-text', line.replyTo.text));
+        }
+        quote.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          if (line.replyTo.id) flashMessageById(line.replyTo.id);
+        });
+        bodyWrap.appendChild(quote);
+      }
+
+      // Main line row
+      const mainLine = createEl('div', 'chat-line-main');
+      const tsEl = createEl('span', 'chat-ts', line.ts || '');
+      mainLine.appendChild(tsEl);
+
+      if (isWhisper) {
+        const isOutgoing = Boolean(selfName && String(line.from || '').toLowerCase() === selfName.toLowerCase());
+        const peerName = isOutgoing ? (line.to || 'Player') : (line.from || authorName);
+        const badge = createEl('span', 'chat-whisper-tag', isOutgoing ? `To ${peerName}` : `From ${peerName}`);
+        badge.title = 'Private whisper (right-click for player options)';
+        badge.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          focusComposerWithText(`/w ${formatPlayerTarget(peerName)} `, true);
+        });
+        badge.addEventListener('contextmenu', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          openPlayerMenu({ name: peerName }, ev);
+        });
+        mainLine.appendChild(badge);
+
+        const msgText = createEl('span', 'chat-text');
+        appendTokenizedText(msgText, line.text, knownNames, selfName);
+        if (line.inviteCode && !isOutgoing) {
+          const joinBtn = createEl('button', 'chat-invite-join-btn', 'Join Lobby');
+          joinBtn.type = 'button';
+          joinBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            if (ctx && typeof ctx.joinRoom === 'function') ctx.joinRoom(line.inviteCode, null);
+          });
+          msgText.appendChild(document.createTextNode(' '));
+          msgText.appendChild(joinBtn);
+        }
+        mainLine.appendChild(msgText);
+      } else if (isEmote) {
+        const emoteText = createEl('span', 'chat-text chat-emote-body');
+        const actorBtn = createEl('button', `chat-author-btn ${line.kind || ''}`.trim(), `* ${authorName}`);
+        actorBtn.type = 'button';
+        actorBtn.addEventListener('contextmenu', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          openPlayerMenu({ name: authorName, role: line.role }, ev);
+        });
+        actorBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          focusComposerWithText(`@${authorName} `, false);
+        });
+        emoteText.appendChild(actorBtn);
+        emoteText.appendChild(document.createTextNode(' '));
+        appendTokenizedText(emoteText, line.text, knownNames, selfName);
+        mainLine.appendChild(emoteText);
+      } else {
+        if (!prevSameAuthor) {
+          if (isSys) {
+            mainLine.appendChild(createEl('span', `chat-author ${line.kind || 'sys'}`.trim(), authorName));
+          } else {
+            const authorBtn = createEl('button', `chat-author chat-author-btn ${line.kind || ''}`.trim(), authorName);
+            authorBtn.type = 'button';
+            authorBtn.title = `Click to @mention ${authorName} \u00b7 Right-click for options`;
+            authorBtn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              focusComposerWithText(`@${authorName} `, false);
+            });
+            authorBtn.addEventListener('contextmenu', (ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              openPlayerMenu({ name: authorName, role: line.role }, ev);
+            });
+            authorBtn.addEventListener('keydown', (ev) => {
+              if ((ev.shiftKey && ev.key === 'F10') || ev.key === 'ContextMenu') {
+                ev.preventDefault();
+                openPlayerMenu({ name: authorName, role: line.role }, authorBtn);
+              }
+            });
+            mainLine.appendChild(authorBtn);
+
+            if (isAdminRole(line.role)) {
+              mainLine.appendChild(createEl('span', 'role-badge admin', 'ADMIN'));
+            } else if (isModRole(line.role) || line.mod) {
+              mainLine.appendChild(createEl('span', 'role-badge mod', 'MOD'));
+            }
+          }
+        }
+        const msgText = createEl('span', 'chat-text');
+        appendTokenizedText(msgText, line.text, knownNames, selfName);
+        mainLine.appendChild(msgText);
+      }
+
+      bodyWrap.appendChild(mainLine);
+
+      // Reactions row
+      const reactionsObj = line.reactions && typeof line.reactions === 'object' ? line.reactions : null;
+      if (reactionsObj && Object.keys(reactionsObj).length > 0 && Number.isInteger(line.id) && line.id > 0) {
+        const reactRow = createEl('div', 'chat-reactions-row');
+        for (const [emoji, users] of Object.entries(reactionsObj)) {
+          if (!Array.isArray(users) || users.length === 0) continue;
+          const isMine = Boolean(selfName && users.some((u) => String(u).toLowerCase() === selfName.toLowerCase()));
+          const pill = createEl('button', `chat-react-pill${isMine ? ' is-mine' : ''}`);
+          pill.type = 'button';
+          pill.title = `${users.join(', ')} reacted with ${emoji}`;
+          pill.appendChild(createEl('span', 'chat-react-emoji', emoji));
+          pill.appendChild(createEl('span', 'chat-react-count', String(users.length)));
+          pill.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            if (ctx && typeof ctx.toggleReaction === 'function') {
+              ctx.toggleReaction(line.id, emoji);
+            }
+          });
+          reactRow.appendChild(pill);
+        }
+        if (reactRow.firstChild) bodyWrap.appendChild(reactRow);
+      }
+
+      row.appendChild(bodyWrap);
+
+      // Hover action bar for non-system lines
+      if (!isSys) {
+        const actions = createEl('div', 'chat-msg-actions');
+        if (channel === 'global' && !isWhisper) {
+          const replyBtn = createEl('button', 'chat-msg-act-btn', '\u21a9');
+          replyBtn.type = 'button';
+          replyBtn.title = `Reply to ${authorName}`;
+          replyBtn.setAttribute('aria-label', `Reply to ${authorName}`);
+          replyBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            setActiveReply(line, channel);
+          });
+          actions.appendChild(replyBtn);
+
+          if (Number.isInteger(line.id) && line.id > 0) {
+            const reactBtn = createEl('button', 'chat-msg-act-btn', '\u263a');
+            reactBtn.type = 'button';
+            reactBtn.title = 'Add reaction';
+            reactBtn.setAttribute('aria-label', 'Add reaction');
+            reactBtn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              openReactPicker(line.id, reactBtn);
+            });
+            actions.appendChild(reactBtn);
+          }
+        }
+
+        const targetForMenu = isWhisper
+          ? (selfName && String(line.from || '').toLowerCase() === selfName.toLowerCase() ? line.to : line.from) || authorName
+          : authorName;
+        const moreBtn = createEl('button', 'chat-msg-act-btn', '\u22ef');
+        moreBtn.type = 'button';
+        moreBtn.title = `Player options for ${targetForMenu}`;
+        moreBtn.setAttribute('aria-label', `Player options for ${targetForMenu}`);
+        moreBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          openPlayerMenu({ name: targetForMenu, role: line.role }, moreBtn);
+        });
+        actions.appendChild(moreBtn);
+        row.appendChild(actions);
+      }
+
+      return row;
+    }
+
+    // ==================== SCROLL-UP JUMP BUTTON ====================
+    function isFeedNearBottom(feed) {
+      if (!feed) return true;
+      return feed.scrollHeight - feed.scrollTop - feed.clientHeight <= 42;
+    }
+
+    function bindFeedScroll(feed, jumpBtn) {
+      if (!feed) return;
+      const st = { pinned: true, unseen: 0, jumpBtn: jumpBtn || null };
+      feedScrollState.set(feed, st);
+
+      const updateBtn = () => {
+        if (!st.jumpBtn) return;
+        if (st.pinned || st.unseen <= 0) {
+          st.jumpBtn.classList.add('hidden');
+        } else {
+          st.jumpBtn.textContent = st.unseen === 1 ? '\u2193 1 new message' : `\u2193 ${st.unseen} new messages`;
+          st.jumpBtn.classList.remove('hidden');
+        }
+      };
+
+      feed.addEventListener('scroll', () => {
+        const near = isFeedNearBottom(feed);
+        st.pinned = near;
+        if (near) st.unseen = 0;
+        updateBtn();
+      });
+
+      if (jumpBtn) {
+        jumpBtn.addEventListener('click', () => {
+          st.pinned = true;
+          st.unseen = 0;
+          feed.scrollTop = feed.scrollHeight;
+          updateBtn();
+        });
+      }
+    }
+
+    function afterFeedRendered(feed, hadNewMessage) {
+      if (!feed) return;
+      const st = feedScrollState.get(feed);
+      if (!st) {
+        feed.scrollTop = feed.scrollHeight;
+        return;
+      }
+      if (st.pinned) {
+        feed.scrollTop = feed.scrollHeight;
+        st.unseen = 0;
+        if (st.jumpBtn) st.jumpBtn.classList.add('hidden');
+      } else if (hadNewMessage) {
+        st.unseen++;
+        if (st.jumpBtn) {
+          st.jumpBtn.textContent = st.unseen === 1 ? '\u2193 1 new message' : `\u2193 ${st.unseen} new messages`;
+          st.jumpBtn.classList.remove('hidden');
+        }
+      }
+    }
+
+    function noteIncomingWhisper(fromName) {
+      const self = getSelfInfo();
+      if (fromName && (!self.name || fromName.toLowerCase() !== self.name.toLowerCase())) {
+        lastWhisperFrom = fromName;
+        playNotificationChime('whisper');
+      }
+    }
+
+    function noteIncomingLine(line) {
+      const self = getSelfInfo();
+      if (!line || line.sys || line.kind === 'sys') return;
+      if (self.name && String(line.author || '').toLowerCase() === self.name.toLowerCase()) return;
+      if (isPlayerIgnored(line.author, ignored)) return;
+      if (textMentionsUser(line.text, self.name)) {
+        playNotificationChime('mention');
+      }
+    }
+
+    function getKnownNamesSnapshot() {
+      return gatherPlayerCandidates().map((c) => c.name);
+    }
+
+    return {
+      openPlayerMenu,
+      closePlayerMenu,
+      attachComposer,
+      handleComposerSubmit,
+      renderMessageRow,
+      bindFeedScroll,
+      afterFeedRendered,
+      setActiveReply,
+      clearActiveReply,
+      noteIncomingWhisper,
+      noteIncomingLine,
+      getKnownNamesSnapshot,
+      isPlayerIgnored: (name) => isPlayerIgnored(name, ignored),
+      getIgnoredList: () => Array.from(ignored),
+      getLastWhisperFrom: () => lastWhisperFrom,
+    };
+  }
+
+  return {
+    ALLOWED_REACTIONS,
+    COMMANDS,
+    IGNORED_STORAGE_KEY,
+    isAdminRole,
+    isModRole,
+    roleRank,
+    getVisibleCommands,
+    filterCommands,
+    parseSlashCommand,
+    splitTargetAndRest,
+    formatPlayerTarget,
+    rollDiceSpec,
+    flipCoin,
+    detectAutocompleteContext,
+    matchMentionCandidates,
+    tokenizeMessageText,
+    textMentionsUser,
+    loadIgnoredPlayers,
+    saveIgnoredPlayers,
+    isPlayerIgnored,
+    buildPlayerContextActions,
+    createChatPlusController,
+  };
+});

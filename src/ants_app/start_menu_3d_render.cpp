@@ -75,27 +75,11 @@ void draw_fallback_backdrop(IRenderer& renderer, int32_t cw, int32_t ch) {
 
 void draw_left_scrim(IRenderer& renderer, int32_t cw, int32_t ch) {
     // Smooth horizontal dark gradient scrim across the left 46% for effortless contrast behind logo + buttons.
-    const int32_t scrim_w = std::max(280, (cw * 46) / 100);
-    constexpr int32_t kBands = 72;
-    for (int32_t i = 0; i < kBands; ++i) {
-        const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(kBands);
-        const float inv = 1.0f - u;
-        const uint8_t alpha = static_cast<uint8_t>(std::lround(196.0f * inv * inv));
-        if (alpha == 0) continue;
-        const int32_t bx0 = (scrim_w * i) / kBands;
-        const int32_t bx1 = std::min(cw, (scrim_w * (i + 1)) / kBands);
-        if (bx1 > bx0) renderer.fill_rect(bx0, 0, bx1 - bx0, ch, ColorRGBA{6, 10, 14, alpha});
-    }
+    const int32_t scrim_w = std::min(cw, std::max(280, (cw * 46) / 100));
+    renderer.draw_gradient_h(0, 0, scrim_w, ch, ColorRGBA{6, 10, 14, 196});
     // Subtle bottom edge vignette strip.
     const int32_t bot_h = std::max(36, ch / 10);
-    constexpr int32_t kBotBands = 24;
-    for (int32_t i = 0; i < kBotBands; ++i) {
-        const float u = static_cast<float>(i + 1) / static_cast<float>(kBotBands);
-        const uint8_t a = static_cast<uint8_t>(std::lround(96.0f * u * u));
-        const int32_t y0 = ch - bot_h + (bot_h * i) / kBotBands;
-        const int32_t y1 = ch - bot_h + (bot_h * (i + 1)) / kBotBands;
-        if (y1 > y0) renderer.fill_rect(0, y0, cw, y1 - y0, ColorRGBA{4, 7, 10, a});
-    }
+    renderer.draw_gradient_v(0, ch - bot_h, cw, bot_h, ColorRGBA{4, 7, 10, 96}, true);
 }
 
 void draw_team_dot(IRenderer& renderer, int32_t cx, int32_t cy, uint8_t team) {
@@ -137,9 +121,10 @@ void draw_primary_button(IRenderer& renderer, const LayoutRect& r, const std::st
 }
 
 void draw_glass_menu_button(IRenderer& renderer, const LayoutRect& r, const std::string& label,
-                            float glow, bool pressed, bool accent_gold, bool destructive, FontSize font) {
+                            float glow, bool pressed, bool accent_gold, bool destructive, FontSize font,
+                            bool accent_emerald = false, const std::string& badge = {}) {
     if (r.w <= 2 || r.h <= 2) return;
-    const ColorRGBA accent = accent_gold ? kGold : (destructive ? kCrimsonRim : kGold);
+    const ColorRGBA accent = accent_gold ? kGold : (accent_emerald ? kEmeraldRim : (destructive ? kCrimsonRim : kGold));
     if (glow > 0.02f && !pressed) {
         const uint8_t halo_a = static_cast<uint8_t>(std::lround(46.0f * glow));
         renderer.fill_rect(r.x - 2, r.y - 2, r.w + 4, r.h + 4, with_alpha(accent, halo_a));
@@ -147,11 +132,11 @@ void draw_glass_menu_button(IRenderer& renderer, const LayoutRect& r, const std:
     const ColorRGBA bg = pressed ? kBtnPress : lerp_color(kBtnIdle, kBtnHover, glow);
     const ColorRGBA border = pressed
         ? accent
-        : lerp_color(accent_gold ? with_alpha(kGold, 155) : kGlassBorder, with_alpha(accent, 220), glow);
+        : lerp_color((accent_gold || accent_emerald) ? with_alpha(accent, 175) : kGlassBorder, with_alpha(accent, 225), glow);
     renderer.fill_rect(r.x, r.y, r.w, r.h, bg);
     renderer.draw_rect(r.x, r.y, r.w, r.h, border);
-    if (glow > 0.05f || accent_gold) {
-        const uint8_t bar_a = accent_gold ? uint8_t{230} : static_cast<uint8_t>(std::lround(230.0f * glow));
+    if (glow > 0.05f || accent_gold || accent_emerald) {
+        const uint8_t bar_a = (accent_gold || accent_emerald) ? uint8_t{230} : static_cast<uint8_t>(std::lround(230.0f * glow));
         renderer.fill_rect(r.x + 1, r.y + 1, 3, r.h - 2, with_alpha(accent, bar_a));
     }
     if (!pressed && r.w > 4) {
@@ -159,9 +144,23 @@ void draw_glass_menu_button(IRenderer& renderer, const LayoutRect& r, const std:
         renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, ColorRGBA{255, 255, 255, glint});
     }
 
+    int32_t right_lim = r.right() - 10;
+    if (!badge.empty() && r.w >= 150) {
+        const int32_t bw = std::clamp(renderer.get_text_width(badge, FontSize::Px10) + 14, 46, 74);
+        const int32_t bh = std::min(20, r.h - 10);
+        const LayoutRect br{r.right() - bw - 8, r.y + (r.h - bh) / 2, bw, bh};
+        renderer.fill_rect(br.x, br.y, br.w, br.h, ColorRGBA{22, 128, 72, 232});
+        renderer.draw_rect(br.x, br.y, br.w, br.h, with_alpha(kEmeraldRim, 195));
+        const int32_t btw = std::min(br.w - 6, renderer.get_text_width(badge, FontSize::Px10));
+        renderer.draw_text_squeezed(badge, br.x + (br.w - btw) / 2,
+                                    br.y + (br.h - font_cell_height(FontSize::Px10)) / 2,
+                                    ColorRGBA{242, 255, 246, 255}, FontSize::Px10, br.w - 6);
+        right_lim = br.x - 8;
+    }
+
     const ColorRGBA text_col = pressed ? accent
                                        : (accent_gold ? kGold : lerp_color(kTextPrimary, ColorRGBA{255, 255, 255, 255}, glow));
-    const int32_t max_w = std::max(8, r.w - 28);
+    const int32_t max_w = std::max(8, right_lim - (r.x + 18));
     const int32_t th = font_cell_height(font);
     const int32_t tx = r.x + 18;
     const int32_t ty = r.y + (r.h - th) / 2 + (pressed ? 1 : 0);
@@ -228,7 +227,8 @@ void draw_sculpted_main_button(IRenderer& renderer,
         if (b.primary) {
             draw_primary_button(renderer, r, b.label, glow, pressed, pulse, FontSize::Px18);
         } else {
-            draw_glass_menu_button(renderer, r, b.label, glow, pressed, b.accent_gold, b.destructive, FontSize::Px14);
+            draw_glass_menu_button(renderer, r, b.label, glow, pressed, b.accent_gold, b.destructive, FontSize::Px14,
+                                   b.accent_emerald, b.badge);
         }
         return;
     }
@@ -270,9 +270,31 @@ void draw_sculpted_main_button(IRenderer& renderer,
         renderer.fill_rect(inner_x, inner_y, 2, inner_h, with_alpha(kTerracottaAccent, bar_a));
     }
 
+    // Crisp emerald rim glaze for Online Lobbies (Preview 1 v2).
+    if (b.accent_emerald && inner_h > 8) {
+        const uint8_t rim_a = static_cast<uint8_t>(std::lround(135.0f + 95.0f * glow));
+        renderer.draw_rect(inner_x - 2, inner_y - 1, inner_w + 4, inner_h + 2, with_alpha(kEmeraldRim, rim_a));
+        renderer.fill_rect(inner_x - 2, inner_y - 1, 2, inner_h + 2, with_alpha(kEmeraldRim, 225));
+    }
+
     // Subtle grounded press shadow veil inside the recessed panel when held down.
     if (pressed && inner_w > 8 && inner_h > 6) {
         renderer.fill_rect(inner_x, inner_y, inner_w, inner_h, ColorRGBA{5, 8, 10, 44});
+    }
+
+    // Optional right-aligned emerald live count badge (e.g. "3 Open" on Online Lobbies).
+    int32_t text_right = inner_x + inner_w - 4;
+    if (!b.badge.empty() && inner_w >= 130) {
+        const int32_t bw = std::clamp(renderer.get_text_width(b.badge, FontSize::Px10) + 12, 44, 70);
+        const int32_t bh = std::clamp(inner_h - 2, 16, 20);
+        const LayoutRect br{inner_x + inner_w - bw - 2, face_cy - bh / 2, bw, bh};
+        renderer.fill_rect(br.x, br.y, br.w, br.h, ColorRGBA{22, 132, 74, 232});
+        renderer.draw_rect(br.x, br.y, br.w, br.h, with_alpha(kEmeraldRim, 200));
+        const int32_t btw = std::min(br.w - 6, renderer.get_text_width(b.badge, FontSize::Px10));
+        renderer.draw_text_squeezed(b.badge, br.x + (br.w - btw) / 2,
+                                    br.y + (br.h - font_cell_height(FontSize::Px10)) / 2,
+                                    ColorRGBA{244, 255, 248, 255}, FontSize::Px10, br.w - 6);
+        text_right = br.x - 6;
     }
 
     // Carved icon from assets/ui_3d/btn_icons.png (6 slots of 64x64) vertically centered in the recessed face.
@@ -297,7 +319,7 @@ void draw_sculpted_main_button(IRenderer& renderer,
     // Crisp shadowed label vertically centered in the recessed face with clean spacing after the carved icon.
     const FontSize font = b.primary ? FontSize::Px18 : FontSize::Px14;
     const int32_t text_x = drew_icon ? (icon_x + icon_sz + (b.primary ? 11 : 10)) : (inner_x + 4);
-    const int32_t max_w = std::max(8, (inner_x + inner_w) - text_x - 4);
+    const int32_t max_w = std::max(8, text_right - text_x);
     const int32_t th = font_cell_height(font);
     const int32_t text_y = face_cy - th / 2;
 
@@ -403,12 +425,28 @@ void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h
         renderer.set_origin(0, 0);
         renderer.set_alpha_scale(255);
 
+        // 4. Top-right Discord profile pill + right-half docked Ants & Uncles Lobby Chat card (Preview 1 v2).
+        if (online_hub_enabled_) {
+            renderer.set_alpha_scale(panel_alpha);
+            DiscordPillLayout pill{};
+            LayoutRect hub_panel{};
+            compute_hub_layout(canvas_w, canvas_h, pill, hub_panel, &renderer);
+            hub_chat_.render_discord_pill(renderer, pill);
+            hub_chat_.render_panel(renderer, hub_panel, HubChatPanelStyle::DockedCard);
+            renderer.set_alpha_scale(255);
+        }
+
         // Subtle dark-glass version pill bottom-right aligned cleanly behind CornerPlate's version text.
         if (!version_text_.empty()) {
             const int32_t vw = renderer.get_text_width(version_text_, FontSize::Px12);
             const LayoutRect pill{canvas_w - vw - 14, canvas_h - 16, vw + 12, 16};
             renderer.fill_rect(pill.x, pill.y, pill.w, pill.h, ColorRGBA{10, 15, 20, 186});
             renderer.draw_rect(pill.x, pill.y, pill.w, pill.h, ColorRGBA{160, 178, 198, 60});
+        }
+
+        // 5. Full-screen Discord Sign-In Handoff Modal overlay when active (Preview 4).
+        if (online_hub_enabled_ && hub_chat_.is_login_modal_open()) {
+            hub_chat_.render_login_modal(renderer, canvas_w, canvas_h);
         }
         return;
     }
@@ -517,13 +555,23 @@ void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h
         }
     }
 
-    const int32_t foot_y = card.bottom() - 22;
-    if (!server.empty()) {
-        renderer.draw_text_squeezed(server, card.x + 24, foot_y, kTextMuted, FontSize::Px12, card.w / 2 - 16);
-    }
-    if (!hint.empty()) {
-        const int32_t hw = std::min(card.w / 2, renderer.get_text_width(hint, FontSize::Px12));
-        renderer.draw_text_squeezed(hint, card.right() - hw - 24, foot_y, kTextMuted, FontSize::Px12, card.w / 2);
+    if (!server.empty() || !hint.empty()) {
+        const int32_t foot_top = card.bottom() - 34;
+        renderer.fill_rect(card.x + 16, foot_top, card.w - 32, 1, ColorRGBA{160, 178, 198, 48});
+        const int32_t foot_y = foot_top + (34 - font_cell_height(FontSize::Px12)) / 2;
+        int32_t server_used = 0;
+        if (!server.empty()) {
+            const int32_t max_sw = std::max(40, (card.w - 48) * 40 / 100);
+            server_used = std::min(max_sw, renderer.get_text_width(server, FontSize::Px12));
+            renderer.draw_text_squeezed(server, card.x + 24, foot_y, kTextMuted, FontSize::Px12, max_sw);
+        }
+        if (!hint.empty()) {
+            const int32_t max_hw = server.empty()
+                ? std::max(40, card.w - 48)
+                : std::max(40, card.w - 48 - server_used - 14);
+            const int32_t hw = std::min(max_hw, renderer.get_text_width(hint, FontSize::Px12));
+            renderer.draw_text_squeezed(hint, card.right() - hw - 24, foot_y, kTextMuted, FontSize::Px12, max_hw);
+        }
     }
 
     renderer.set_origin(0, 0);

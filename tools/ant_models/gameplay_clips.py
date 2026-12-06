@@ -5,8 +5,8 @@ Pure-stdlib safe on import (mirrors `hit_clips.py` / `shared_clips_hazards.py`).
 Adds the remaining 39 authentic 1998 / gameplay glTF clips across all 6 ant classes (bringing the
 full roster from 88 -> 127 clips):
 - All 6 classes:
-  - `"CarryWalk"` (`0.60 s`, seamless walk gait with left carry arm cradling `lunchbox_socket`)
-  - `"CarryIdle"` (`1.20 s`, calm breathing stance with raised carry arm & grounded leg flex)
+  - `"CarryWalk"` (`0.60 s`, seamless walk gait gripping & swinging the lunchbox beside the left hip)
+  - `"CarryIdle"` (`1.20 s`, calm breathing stance gripping the lunchbox handle firmly in the left hand)
   - `"Death1"` (`0.92 s`, CHD `death1` = 920 ms: dramatic backward stagger & collapse onto back)
   - `"Death2"` (`1.00 s`, CHD `death2` = 1000 ms: dizzy spin & sideways sprawl onto flank)
   - `"Death3"` (`0.98 s`, CHD `death3` = 980 ms: curled-up pop-hop & belly-up keel-over)
@@ -212,24 +212,47 @@ def _solve_root_channels_general(
 
 
 def add_lunchbox_socket(scene: SceneBuilder, ant_class: str) -> str:
-    """Attach empty `"lunchbox_socket"` transform node at the distal left hand tip under `forearm_left`."""
-    del ant_class
+    """Attach empty `"lunchbox_socket"` transform node inside the left hand's claw/fist grip pocket under `forearm_left`."""
     fore_node = "forearm_left"
-    if fore_node not in scene.nodes or not scene.get_node(fore_node):
+    parts = scene.get_node(fore_node) if fore_node in scene.nodes else []
+    if not parts:
         scene.nodes.setdefault(LUNCHBOX_SOCKET_NODE, [])
         scene.set_node_transform(LUNCHBOX_SOCKET_NODE, translation=(0.0, 0.0, 0.0))
         return LUNCHBOX_SOCKET_NODE
 
-    pts = np.vstack([np.asarray(p.positions, dtype=np.float64) for p in scene.get_node(fore_node)])
-    dists = np.linalg.norm(pts, axis=1)
-    tip_mask = dists >= float(dists.max()) * 0.94
-    tip = pts[tip_mask].mean(axis=0) if np.any(tip_mask) else pts[int(np.argmax(dists))]
+    # Place socket dead-center inside the gripping hand (between pincer claws or inside Combat's clenched fist)
+    # so the lunchbox handle bar sits physically wrapped by the fingers with zero floating gap across LOD0/LOD1.
+    claws = [p for p in parts if "hand_claw" in p.name]
+    fists = [p for p in parts if "fist" in p.name]
+    if claws:
+        c_pts = np.vstack([np.asarray(p.positions, dtype=np.float64) for p in claws])
+        c_mean = c_pts.mean(axis=0)
+        dists = np.linalg.norm(c_pts, axis=1)
+        c_tip = c_pts[dists >= float(dists.max()) * 0.92].mean(axis=0)
+        grip = 0.65 * c_mean + 0.35 * c_tip
+    elif fists:
+        f_pts = np.vstack([np.asarray(p.positions, dtype=np.float64) for p in fists])
+        mn, mx = f_pts.min(axis=0), f_pts.max(axis=0)
+        grip = np.array(
+            [
+                0.5 * (mn[0] + mx[0]),
+                mn[1] + 0.12 * (mx[1] - mn[1]),
+                mn[2] + 0.22 * (mx[2] - mn[2]),
+            ],
+            dtype=np.float64,
+        )
+    else:
+        pts = np.vstack([np.asarray(p.positions, dtype=np.float64) for p in parts])
+        dists = np.linalg.norm(pts, axis=1)
+        frac = 0.80 if ant_class == "combat" else 0.88
+        tip_mask = dists >= float(dists.max()) * frac
+        grip = pts[tip_mask].mean(axis=0) if np.any(tip_mask) else pts[int(np.argmax(dists))]
 
     scene.nodes[LUNCHBOX_SOCKET_NODE] = []
     scene.set_node_parent(LUNCHBOX_SOCKET_NODE, fore_node)
     scene.set_node_transform(
         LUNCHBOX_SOCKET_NODE,
-        translation=(round(float(tip[0]), 5), round(float(tip[1]), 5), round(float(tip[2]), 5)),
+        translation=(round(float(grip[0]), 5), round(float(grip[1]), 5), round(float(grip[2]), 5)),
         rotation=(0.0, 0.0, 0.0, 1.0),
         scale=(1.0, 1.0, 1.0),
     )
@@ -266,22 +289,44 @@ def apply_team_readability_polish(scene: SceneBuilder, ant_class: str) -> None:
 
 
 def _carry_arm_scales(ant_class: str) -> Tuple[float, float]:
-    """Return `(left_carry_scale, right_counter_scale)` tuned per ant silhouette."""
+    """Return `(left_carry_swing_scale, right_free_swing_scale)` tuned per ant silhouette."""
     if ant_class == "combat":
-        return 0.62, 0.58
+        return 0.56, 0.58
     if ant_class == "swimmer":
-        return 0.92, 0.42  # keep handheld yellow beach shovel well above legs & floor
+        return 0.95, 0.36  # keep right-hand yellow beach shovel cleanly above flippers & Y=0
     if ant_class == "fire":
-        return 0.92, 0.72
+        return 0.95, 0.62  # keep right-hand magnifying glass poised cleanly
     return 1.00, 0.95
 
 
+def _carry_left_grip_pose(ant_class: str) -> Tuple[Vec3, Vec3]:
+    """Return `(arm_left_base_euler, forearm_left_base_euler)` positioning the left hand beside the left hip.
+
+    Calibrated per class so `lunchbox_socket` (wrapped by the left hand's pincer claws / Combat fist)
+    sits cleanly outside the left hip (`x` clears thorax, legs, and Swimmer flippers with zero clipping)
+    and at `y ~= 0.41..0.48` so the carried lunchbox hangs naturally from the hand with bottom well above
+    Y=0 across the full stride.
+    """
+    if ant_class == "combat":
+        return (-0.66, +0.16, +0.12), (-0.80, +0.12, +0.04)
+    if ant_class == "fire":
+        return (-0.28, +0.64, +0.20), (+0.02, +0.64, +0.02)
+    if ant_class == "thief":
+        return (-0.30, +1.14, -0.34), (+0.02, +0.68, -0.06)
+    if ant_class == "bomber":
+        return (-0.26, +0.76, +0.08), (+0.04, +0.64, +0.02)
+    if ant_class == "swimmer":
+        return (-0.26, +0.72, +0.34), (+0.04, +0.84, +0.02)
+    return (-0.22, +0.76, +0.20), (+0.04, +0.64, +0.02)
+
+
 def _add_carry_walk(scene: SceneBuilder, ant_class: str) -> AnimationClip:
-    """Attach bold 0.60 s `"CarryWalk"` with exact hip-locked 4-leg stride + cradled carry arm."""
+    """Attach bold 0.60 s `"CarryWalk"` with hip-locked 4-leg stride & left-hand lunchbox grip swing."""
     dur = CARRY_WALK_DURATION
     n_steps = 24
     times = [round(dur * k / n_steps, 5) for k in range(n_steps + 1)]
     l_sc, r_sc = _carry_arm_scales(ant_class)
+    (al_rx, al_ry, al_rz), (fl_rx, fl_ry, fl_rz) = _carry_left_grip_pose(ant_class)
     bx, by, bz = _rest_t(scene, "upper_body")
 
     ub_t: List[Vec3] = []
@@ -302,20 +347,32 @@ def _add_carry_walk(scene: SceneBuilder, ant_class: str) -> AnimationClip:
         s1, c1 = math.sin(ph), math.cos(ph)
         s2, c2 = math.sin(2.0 * ph), math.cos(2.0 * ph)
         bob = 0.5 * (1.0 - c2)
-        ub_t.append((bx + 0.014 * s1, by - 0.012 + 0.042 * bob, bz + 0.014 + 0.010 * s2))
-        ub_d.append((+0.14 + 0.070 * bob, 0.125 * s1, -0.045 * s1))
-        hd_d.append((-0.10 - 0.045 * bob, -0.085 * s1, +0.032 * s1))
-        gs_d.append((-0.08 + 0.14 * c2, -0.12 * s1, 0.0))
-        # Left arm holds lunchbox aloft & forward with lively rhythmic carry bounce.
-        al_d.append((l_sc * (-0.56 - 0.08 * bob), l_sc * (-0.18 + 0.06 * s1), l_sc * (+0.22 + 0.05 * bob)))
-        fl_d.append((l_sc * (-0.42 - 0.06 * bob), l_sc * (+0.10), l_sc * (+0.08)))
-        # Right arm pumps briskly as walking counterweight.
-        ar_d.append((r_sc * (+0.08 + 0.68 * s1), r_sc * (-0.12 * c1), r_sc * (-0.16 - 0.08 * bob)))
-        fr_d.append((r_sc * (-0.22 + 0.24 * s1), 0.0, 0.0))
-        ant_l_d.append((-0.18 * c2, 0.0, +0.14 * s1))
-        ant_r_d.append((-0.18 * c2, 0.0, -0.14 * s1))
+        # Subtle counter-lean (-rz leans slightly right to counterbalance lunchbox weight on the left!)
+        ub_t.append((bx + 0.012 * s1, by - 0.010 + 0.038 * bob, bz + 0.010 + 0.008 * s2))
+        ub_d.append((+0.11 + 0.055 * bob, -0.105 * s1, +0.042 * s1 - 0.026))
+        hd_d.append((-0.08 - 0.036 * bob, +0.075 * s1, -0.030 * s1 + 0.018))
+        gs_d.append((-0.07 + 0.13 * c2, +0.10 * s1, 0.0))
+        # Left arm grips the lunchbox handle firmly beside the left hip (`lunchbox_socket` on `forearm_left`),
+        # swinging smoothly fore-and-aft (`-ry` drives the outstretched left hand forward along +Z as s1 > 0)
+        # while maintaining full lateral & vertical clearance so the lunchbox never clips legs or ground.
+        al_d.append((
+            al_rx - l_sc * (0.12 * s1 + 0.03 * abs(s1)),
+            al_ry - l_sc * 0.22 * s1,
+            al_rz + l_sc * (0.04 * bob + 0.03 * max(0.0, -s1)),
+        ))
+        fl_d.append((
+            fl_rx - l_sc * 0.05 * s1,
+            fl_ry - l_sc * 0.05 * s1,
+            fl_rz,
+        ))
+        # Right arm swings freely in natural walking counter-phase (forward when left lunchbox hand swings back).
+        r_swing = +0.68 * r_sc * s1
+        ar_d.append((r_swing, r_sc * (-0.12 * s1), r_sc * (-0.10 - 0.07 * c2)))
+        fr_d.append((r_sc * (-0.20 - 0.26 * max(0.0, -r_swing)), 0.0, 0.0))
+        ant_l_d.append((-0.16 * c2, 0.0, +0.12 * s1))
+        ant_r_d.append((-0.16 * c2, 0.0, -0.12 * s1))
         for idx_t, tn in enumerate(tail_nodes):
-            tail_d[tn].append((0.16 * s2, (0.24 if idx_t == 0 else -0.18) * s1, 0.0))
+            tail_d[tn].append((0.15 * s2, (0.22 if idx_t == 0 else -0.16) * s1, 0.0))
 
     ub_t[-1] = ub_t[0]
     ub_rs = _quat_track(_rest_r(scene, "upper_body"), ub_d)
@@ -346,11 +403,12 @@ def _add_carry_walk(scene: SceneBuilder, ant_class: str) -> AnimationClip:
 
 
 def _add_carry_idle(scene: SceneBuilder, ant_class: str) -> AnimationClip:
-    """Attach 1.20 s calm breathing `"CarryIdle"` with cradled left carry arm & planted feet."""
+    """Attach 1.20 s calm breathing `"CarryIdle"` firmly gripping the lunchbox handle in the left hand."""
     dur = CARRY_IDLE_DURATION
     n_steps = 8
     times = [round(dur * k / n_steps, 5) for k in range(n_steps + 1)]
     l_sc, r_sc = _carry_arm_scales(ant_class)
+    (al_rx, al_ry, al_rz), (fl_rx, fl_ry, fl_rz) = _carry_left_grip_pose(ant_class)
     bx, by, bz = _rest_t(scene, "upper_body")
 
     ub_t: List[Vec3] = []
@@ -368,14 +426,16 @@ def _add_carry_idle(scene: SceneBuilder, ant_class: str) -> AnimationClip:
         ph = 2.0 * math.pi * (k / n_steps)
         s1 = math.sin(ph)
         dip = 0.5 * (1.0 - math.cos(ph))
-        ub_t.append((bx + 0.005 * s1, by - 0.010 * dip, bz + 0.008))
-        ub_d.append((+0.07 + 0.025 * dip, 0.024 * s1, 0.018 * s1))
-        hd_d.append((-0.06 - 0.018 * dip, -0.065 * s1, -0.022 * s1))
-        gs_d.append((-0.04 + 0.032 * dip, 0.0, 0.0))
-        al_d.append((l_sc * (-0.52 - 0.035 * dip), l_sc * (-0.16), l_sc * (+0.20 + 0.025 * dip)))
-        fl_d.append((l_sc * (-0.40 - 0.030 * dip), l_sc * (+0.10), l_sc * (+0.08)))
-        ar_d.append((r_sc * (-0.04 + 0.04 * dip), 0.0, r_sc * (-0.12 - 0.03 * dip)))
-        fr_d.append((r_sc * (-0.10 - 0.03 * dip), 0.0, 0.0))
+        ub_t.append((bx + 0.004 * s1, by - 0.009 * dip, bz + 0.006))
+        ub_d.append((+0.05 + 0.022 * dip, -0.020 * s1, -0.024 - 0.014 * s1))
+        hd_d.append((-0.04 - 0.016 * dip, +0.058 * s1, +0.018 + 0.014 * s1))
+        gs_d.append((-0.04 + 0.030 * dip, 0.0, 0.0))
+        # Left arm holds the lunchbox handle firmly beside the left hip with gentle breathing heft.
+        al_d.append((al_rx - l_sc * 0.03 * s1, al_ry - l_sc * 0.02 * s1, al_rz + l_sc * 0.025 * dip))
+        fl_d.append((fl_rx - l_sc * 0.025 * dip, fl_ry, fl_rz))
+        # Right arm relaxed & balanced at the side (shovel/magnifying glass held steadily).
+        ar_d.append((r_sc * (-0.04 + 0.04 * dip), 0.0, r_sc * (-0.10 - 0.03 * dip)))
+        fr_d.append((r_sc * (-0.12 - 0.03 * dip), 0.0, 0.0))
         ant_l_d.append((0.045 * s1, 0.0, +0.025 * dip))
         ant_r_d.append((-0.045 * s1, 0.0, -0.025 * dip))
 
@@ -525,11 +585,32 @@ def _add_death_clips(scene: SceneBuilder, ant_class: str) -> List[AnimationClip]
 
 
 def _add_swimmer_idle_water(scene: SceneBuilder) -> AnimationClip:
-    """Attach Swimmer's authentic 1998 4.365 s (`astw301`) buoyant prone water-treading IdleWater loop."""
+    """Attach Swimmer's authentic 1998 4.365 s (`astw301`) snorkel-hover + upright head-peek IdleWater loop."""
     _ensure_hit_root(scene)
     dur = SWIMMER_EXTRA_DURATIONS["IdleWater"]
-    n_steps = 16
-    times = [round(dur * k / n_steps, 5) for k in range(n_steps + 1)]
+    # Exact 1998 `astw301` 85-subitem timing (4.365 s):
+    #   0.000..2.880 s (66%): prone snorkel-hover (yellow snorkel above water, body submerged underneath)
+    #   2.880..3.060 s (180 ms): smooth upright rise (sprites 2196 -> 2197)
+    #   3.060..4.185 s (1.125 s): vertical water-tread hold with head, yellow goggles, antennae & snorkel
+    #                             cleanly DRY above waterline while looking gently left & right (sprite 2198)
+    #   4.185..4.365 s (180 ms): smooth duck back down into prone snorkel-hover (sprites 2197 -> 2196)
+    times = [
+        0.00, 0.24, 0.48, 0.72, 0.96, 1.20, 1.44, 1.68, 1.92, 2.16, 2.40, 2.64, 2.88,
+        2.94, 3.00, 3.06,
+        3.22, 3.38, 3.54, 3.70, 3.86, 4.02, 4.185,
+        4.245, 4.305, round(dur, 5),
+    ]
+
+    def _smooth(x: float) -> float:
+        c = max(0.0, min(1.0, x))
+        return c * c * (3.0 - 2.0 * c)
+
+    def _lerp3(a: Vec3, b: Vec3, w: float) -> Vec3:
+        return (
+            a[0] + (b[0] - a[0]) * w,
+            a[1] + (b[1] - a[1]) * w,
+            a[2] + (b[2] - a[2]) * w,
+        )
 
     root_eulers: List[Vec3] = []
     root_z_com: List[float] = []
@@ -540,39 +621,93 @@ def _add_swimmer_idle_water(scene: SceneBuilder) -> AnimationClip:
     fl_d: List[Vec3] = []
     ar_d: List[Vec3] = []
     fr_d: List[Vec3] = []
+    ant_l_d: List[Vec3] = []
+    ant_r_d: List[Vec3] = []
     leg_d: Dict[str, List[Vec3]] = {n: [] for n in _LEG_NODES}
 
-    for k in range(n_steps + 1):
-        u = k / n_steps
-        w1 = 2.0 * math.pi * u
+    for t in times:
+        u = t / dur
         w2 = 4.0 * math.pi * u
         w4 = 8.0 * math.pi * u
-        s1, c1 = math.sin(w1), math.cos(w1)
-        s2, s4 = math.sin(w2), math.sin(w4)
-        # Buoyant horizontal tread with gentle 2-cycle wave bob & relaxed left/right look-around.
-        root_eulers.append((+1.14 + 0.045 * math.cos(w2), 0.10 * s1, 0.065 * s1))
-        root_z_com.append(0.014 * s2)
-        min_air_y.append(0.118 + 0.026 * s2)
-        head_d.append((-0.76 - 0.04 * math.cos(w2), 0.24 * s1, -0.05 * s1))
-        gaster_d.append((-0.30 + 0.08 * s2, 0.0, 0.0))
-        al_d.append((-0.56 + 0.24 * s2, -0.22 + 0.16 * c1, +0.44 + 0.14 * s2))
-        fl_d.append((-0.34 + 0.14 * s4, 0.0, +0.10))
-        ar_d.append((-0.82 + 0.08 * s2, +0.06, -0.18))
-        fr_d.append((-0.26 + 0.05 * s2, 0.0, 0.0))
+        w6 = 12.0 * math.pi * u
+        s2, c2 = math.sin(w2), math.cos(w2)
+        s4 = math.sin(w4)
+
+        if t <= 2.880:
+            peek = 0.0
+        elif t < 3.060:
+            peek = _smooth((t - 2.880) / 0.180)
+        elif t <= 4.185:
+            peek = 1.0
+        else:
+            peek = 1.0 - _smooth((t - 4.185) / 0.180)
+
+        peek_u = max(0.0, min(1.0, (t - 3.060) / 1.125))
+        look_s = math.sin(2.0 * math.pi * peek_u)
+        peek_bob = math.sin(4.0 * math.pi * peek_u)
+
+        # Prone snorkel-hover (peek = 0) smoothly pitches upright to vertical water-tread (peek = 1).
+        r_prone = (+1.14 + 0.040 * c2, 0.07 * s2, 0.05 * s2)
+        r_upright = (+0.10 + 0.030 * peek_bob, 0.06 * look_s, 0.035 * look_s)
+        root_eulers.append(_lerp3(r_prone, r_upright, peek))
+
+        root_z_com.append((1.0 - peek) * (0.012 * s2))
+        air_prone = 0.118 + 0.022 * s2
+        air_upright = 0.020 + 0.026 * peek_bob
+        min_air_y.append(air_prone + (air_upright - air_prone) * peek)
+
+        # Head levels upright & scans left/right above the waterline during the 1.125 s hold.
+        h_prone = (-0.76 - 0.035 * c2, 0.14 * s2, -0.04 * s2)
+        h_upright = (-0.08 + 0.04 * peek_bob, 0.34 * look_s, -0.05 * look_s)
+        head_d.append(_lerp3(h_prone, h_upright, peek))
+
+        g_prone = (-0.30 + 0.07 * s2, 0.0, 0.0)
+        g_upright = (-0.08 + 0.05 * peek_bob, 0.0, 0.0)
+        gaster_d.append(_lerp3(g_prone, g_upright, peek))
+
+        # Left arm sculls underwater to tread; right arm keeps yellow beach shovel tucked low underwater.
+        al_prone = (-0.56 + 0.22 * s2, -0.22 + 0.14 * c2, +0.44 + 0.12 * s2)
+        al_upright = (-0.18 + 0.18 * peek_bob, -0.10 + 0.16 * look_s, +0.34 + 0.14 * peek_bob)
+        al_d.append(_lerp3(al_prone, al_upright, peek))
+
+        fl_prone = (-0.34 + 0.14 * s4, 0.0, +0.10)
+        fl_upright = (-0.28 + 0.12 * peek_bob, 0.0, +0.14)
+        fl_d.append(_lerp3(fl_prone, fl_upright, peek))
+
+        ar_prone = (-0.82 + 0.08 * s2, +0.06, -0.18)
+        ar_upright = (+0.12 + 0.08 * peek_bob, +0.04, -0.22)
+        ar_d.append(_lerp3(ar_prone, ar_upright, peek))
+
+        fr_prone = (-0.26 + 0.05 * s2, 0.0, 0.0)
+        fr_upright = (-0.14 + 0.06 * peek_bob, 0.0, -0.06)
+        fr_d.append(_lerp3(fr_prone, fr_upright, peek))
+
+        ant_l_d.append(_lerp3((-0.18 + 0.06 * s2, 0.0, +0.05 * s2), (-0.08 + 0.09 * peek_bob, 0.0, +0.11 * look_s), peek))
+        ant_r_d.append(_lerp3((-0.18 - 0.06 * s2, 0.0, -0.05 * s2), (-0.08 - 0.09 * peek_bob, 0.0, -0.11 * look_s), peek))
+
         for ln, phase in (
             ("leg_mid_left", 0.0),
             ("leg_mid_right", math.pi),
             ("leg_rear_left", 0.5 * math.pi),
             ("leg_rear_right", 1.5 * math.pi),
         ):
-            leg_d[ln].append((+0.42 + 0.18 * math.sin(w4 + phase), 0.0, 0.0))
+            l_prone = (+0.42 + 0.16 * math.sin(w4 + phase), 0.0, 0.0)
+            l_upright = (+0.18 + 0.22 * math.sin(w6 + phase), 0.0, 0.0)
+            leg_d[ln].append(_lerp3(l_prone, l_upright, peek))
 
     channels: List[AnimationChannel] = [
         AnimationChannel("head_group", "rotation", list(times), _quat_track(_rest_r(scene, "head_group"), head_d)),
     ]
     if "gaster_group" in scene.nodes:
         channels.append(AnimationChannel("gaster_group", "rotation", list(times), _quat_track(_rest_r(scene, "gaster_group"), gaster_d)))
-    for node_n, deltas in (("arm_left", al_d), ("forearm_left", fl_d), ("arm_right", ar_d), ("forearm_right", fr_d)):
+    for node_n, deltas in (
+        ("arm_left", al_d),
+        ("forearm_left", fl_d),
+        ("arm_right", ar_d),
+        ("forearm_right", fr_d),
+        ("antenna_left", ant_l_d),
+        ("antenna_right", ant_r_d),
+    ):
         if node_n in scene.nodes and scene.get_node(node_n):
             channels.append(AnimationChannel(node_n, "rotation", list(times), _quat_track(_rest_r(scene, node_n), deltas)))
     for ln, deltas in leg_d.items():

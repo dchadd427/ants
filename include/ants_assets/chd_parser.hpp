@@ -70,8 +70,10 @@ struct Sprite {
 
     // Coordinate Pixel Accessor
     inline uint8_t get_pixel(uint32_t x, uint32_t y) const noexcept {
-        if (x >= width || y >= height) return CHD_COLOR_KEY_INDEX;
-        return pixels[y * pitch + x];
+        if (x >= width || y >= height || pitch == 0 || pixels.empty()) return CHD_COLOR_KEY_INDEX;
+        const uint64_t idx = static_cast<uint64_t>(y) * static_cast<uint64_t>(pitch) + static_cast<uint64_t>(x);
+        if (idx >= static_cast<uint64_t>(pixels.size())) return CHD_COLOR_KEY_INDEX;
+        return pixels[static_cast<size_t>(idx)];
     }
 
 

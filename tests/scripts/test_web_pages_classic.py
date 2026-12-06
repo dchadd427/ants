@@ -14,6 +14,7 @@ forgotten when the look moves on.
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,9 +27,24 @@ FRONT = os.path.join(REPO, "web", "front")
 PENDING = {
 }
 
+# Pages migrated to the shared 15-theme system (/site_theme_sync.js + /site_theme.css, or inline 15-theme tokens on web/shell.html) with zero legacy #db4b13 orange.
+THEMED = {
+    "web/404.html",
+    "web/50x.html",
+    "web/admin.html",
+    "web/legal.html",
+    "web/mapmaker.html",
+    "web/match.html",
+    "web/matches.html",
+    "web/shell.html",
+}
+
 # The colors that a page must share with the stylesheet to be in the look without linking it (the names of the front page's own :root).
 TOKENS = ("clay", "ink", "teal", "teal-hi", "teal-lo", "edge", "cream", "inset", "frame", "frame-hi", "frame-lo", "shadow", "gold", "bad-bg", "bad-ink", "bad-edge")
 LINK = re.compile(r'<link\b(?=[^>]*\brel="stylesheet")(?=[^>]*\bhref="/front/classic\.css")[^>]*>')
+THEME_CSS_LINK = re.compile(r'<link\b(?=[^>]*\brel="stylesheet")(?=[^>]*\bhref="/site_theme\.css")[^>]*>')
+THEME_SYNC_SCRIPT = re.compile(r'<script\b[^>]*\bsrc="/site_theme_sync\.js"[^>]*>')
+LEGACY_HEX = ("#db4b13", "#9d0d17", "#2b5f43")
 
 
 def read(*parts):
@@ -39,6 +55,30 @@ def read(*parts):
 def tokens_of(css):
     """{name: value} of the colors that a stylesheet or a page's inline style defines ("--clay: #db4b13;")."""
     return {m.group(1): m.group(2).lower() for m in re.finditer(r"--([a-z-]+):\s*(#[0-9a-fA-F]{6})\s*;", css)}
+
+
+def is_themed(page, name=""):
+    """(True, how) when a 15-theme migrated page obeys the new theme contract (zero legacy orange, synced 15-theme tokens), else (False, why)."""
+    clean = re.sub(r"<!--.*?-->", "", page, flags=re.S)
+    low = clean.lower()
+    for bad in LEGACY_HEX:
+        if bad in low:
+            return False, "still contains legacy color %s" % bad
+    sync_js = read("web", "site_theme_sync.js")
+    theme_ids = re.findall(r"'([a-z]+-[a-z]+)':\s*\{", sync_js)
+    if len(theme_ids) != 15:
+        return False, "web/site_theme_sync.js defines %d themes instead of 15" % len(theme_ids)
+    if name == "web/shell.html":
+        missing_css = [tid for tid in theme_ids if ('[data-theme="%s"]' % tid) not in clean]
+        missing_js = [tid for tid in theme_ids if ("'%s':" % tid) not in clean]
+        if missing_css or missing_js:
+            return False, "inline 15-theme shell is missing themes (css=%s js=%s)" % (missing_css[:3], missing_js[:3])
+        return True, "it carries all 15 inline themes with zero legacy orange"
+    if not THEME_SYNC_SCRIPT.search(clean):
+        return False, "missing <script src=\"/site_theme_sync.js\">"
+    if not THEME_CSS_LINK.search(clean):
+        return False, "missing <link rel=\"stylesheet\" href=\"/site_theme.css\">"
+    return True, "it links /site_theme_sync.js and /site_theme.css with zero legacy orange"
 
 
 def is_classic(page):
@@ -98,12 +138,16 @@ def pages():
 class TheSitesPages(unittest.TestCase):
     def test_the_pages_are_the_ones_that_the_image_serves(self):
         found = sorted(pages())
-        self.assertEqual(found, ["asset_catalog/index.html", "changelog.html (generated from CHANGELOG.md)", "web/404.html", "web/50x.html", "web/admin.html", "web/legal.html", "web/lobby.html", "web/map_pages/page.html", "web/mapmaker.html", "web/match.html", "web/matches.html", "web/shell.html"],
+        self.assertEqual(found, ["asset_catalog/index.html", "changelog.html (generated from CHANGELOG.md)", "web/404.html", "web/50x.html", "web/admin.html", "web/legal.html", "web/map_pages/page.html", "web/mapmaker.html", "web/match.html", "web/matches.html", "web/shell.html"],
                          "the site has a page that this list does not name (or lost one): a new page needs the Classic look too (link /front/classic.css), then name it here")
 
     def test_every_page_is_in_the_classic_look_but_the_pending_ones(self):
         for name, page in sorted(pages().items()):
             if name in PENDING:
+                continue
+            if name in THEMED:
+                ok, why = is_themed(page, name)
+                self.assertTrue(ok, "%s breaks the 15-theme contract: %s" % (name, why))
                 continue
             ok, why = is_classic(page)
             self.assertTrue(ok, "%s is not in the Classic look: %s. Link /front/classic.css (see web/front/classic.css), or add the page to PENDING with the reason." % (name, why))
@@ -136,13 +180,6 @@ class TheReleasePlates(unittest.TestCase):
 
 
 class TheInlineCopies(unittest.TestCase):
-    def test_the_front_pages_colors_are_the_stylesheets(self):
-        shared = tokens_of(read("web", "front", "classic.css"))
-        lobby = read("web", "lobby.html")
-        own = tokens_of(lobby[:lobby.index("</style>")])
-        for name in TOKENS:
-            self.assertEqual(own.get(name), shared[name], "--%s of web/lobby.html is not the stylesheet's" % name)
-
     def test_a_page_that_links_the_stylesheet_does_not_make_colors_of_its_own(self):
         shared = tokens_of(read("web", "front", "classic.css"))
         for name, page in sorted(pages().items()):
@@ -189,6 +226,51 @@ class TheCheckItself(unittest.TestCase):
         root = " ".join("--%s: %s;" % (t, shared[t]) for t in TOKENS)
         self.assertTrue(is_classic("<style>:root { %s }</style>" % root)[0])
         self.assertFalse(is_classic("<style>:root { %s }</style>" % root.replace(shared["gold"], "#e6b830"))[0])
+
+    def test_the_15_theme_check_catches_missing_sync_css_or_legacy_orange(self):
+        good = '<!DOCTYPE html><html><head><script src="/site_theme_sync.js"></script><link rel="stylesheet" href="/site_theme.css"></head><body></body></html>'
+        self.assertTrue(is_themed(good, "web/legal.html")[0])
+        self.assertFalse(is_themed(good.replace("/site_theme_sync.js", "/other.js"), "web/legal.html")[0])
+        self.assertFalse(is_themed(good.replace("/site_theme.css", "/other.css"), "web/legal.html")[0])
+        self.assertFalse(is_themed(good + "<style>body { background: #db4b13; }</style>", "web/legal.html")[0])
+
+
+class TheThemeSyncScript(unittest.TestCase):
+    def test_site_theme_sync_is_csp_safe_and_handles_query_and_postmessage(self):
+        src = read("web", "site_theme_sync.js")
+        for bad in ("eval(", "new Function", ".innerHTML", "document.write", "insertAdjacentHTML", "setAttribute('style'", 'setAttribute("style"'):
+            self.assertNotIn(bad, src, bad)
+        theme_ids = re.findall(r"'([a-z]+-[a-z]+)':\s*\{", src)
+        self.assertEqual(len(theme_ids), 15)
+        css = read("web", "site_theme.css")
+        for tid in theme_ids:
+            self.assertIn('[data-theme="%s"]' % tid, css, tid)
+        node = shutil.which("node")
+        if not node:
+            return
+        check = r"""
+const fs = require('fs'), vm = require('vm');
+const code = fs.readFileSync(process.argv[1], 'utf8');
+function run(search, stored) {
+  const listeners = {}, meta = { content: '' };
+  const doc = { documentElement: { dataset: {} }, querySelector: (s) => s === 'meta[name="theme-color"]' ? { setAttribute: (k, v) => { if (k === 'content') meta.content = v; } } : null };
+  const parentWin = {}, win = { location: { search }, localStorage: { getItem: () => stored }, addEventListener: (ev, fn) => { listeners[ev] = fn; }, parent: parentWin, opener: null };
+  vm.runInNewContext(code, { window: win, document: doc, URLSearchParams });
+  return { doc, meta, listeners, parentWin };
+}
+let e = run('?theme=sunlit-sandstone', JSON.stringify({ theme: 'crimson-swarm' }));
+if (e.doc.documentElement.dataset.theme !== 'sunlit-sandstone' || e.doc.documentElement.dataset.themeMode !== 'light' || e.meta.content !== '#f5efe2') process.exit(1);
+e = run('?theme=__proto__', JSON.stringify({ theme: 'emerald-canopy' }));
+if (e.doc.documentElement.dataset.theme !== 'emerald-canopy' || e.doc.documentElement.dataset.themeMode !== 'dark') process.exit(2);
+e.listeners.message({ source: e.parentWin, data: { type: 'ants-theme', theme: 'lavender-mist' } });
+if (e.doc.documentElement.dataset.theme !== 'lavender-mist' || e.doc.documentElement.dataset.themeMode !== 'light' || e.meta.content !== '#f6f3fb') process.exit(3);
+e.listeners.message({ source: e.parentWin, data: { type: 'ants-theme', theme: 'constructor' } });
+if (e.doc.documentElement.dataset.theme !== 'lavender-mist') process.exit(4);
+e.listeners.message({ source: {}, data: { type: 'ants-theme', theme: 'neon-cyber' } });
+if (e.doc.documentElement.dataset.theme !== 'lavender-mist') process.exit(5);
+"""
+        done = subprocess.run([node, "-e", check, os.path.join(REPO, "web", "site_theme_sync.js")], capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
 
 if __name__ == "__main__":

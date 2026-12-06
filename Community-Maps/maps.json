@@ -334,16 +334,6 @@
    "description": "!a tabletop area        ..."
   },
   {
-   "file": "'s 4 Player Royal.lvl",
-   "size": 19420,
-   "hash": "ecf2a87e8e984733",
-   "width": 31,
-   "height": 31,
-   "minutes": 30,
-   "players": 4,
-   "description": "'s 4 Player Royal"
-  },
-  {
    "file": "1v1TREASURE.LVL",
    "size": 26918,
    "hash": "c42cd3b61c122f88",
@@ -352,6 +342,16 @@
    "minutes": 10,
    "players": 4,
    "description": "^1v1 Persons Treasure..."
+  },
+  {
+   "file": "4 Player Royal.lvl",
+   "size": 19420,
+   "hash": "ecf2a87e8e984733",
+   "width": 31,
+   "height": 31,
+   "minutes": 30,
+   "players": 4,
+   "description": "'s 4 Player Royal"
   },
   {
    "file": "4cornersn3.lvl",

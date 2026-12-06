@@ -28,3 +28,10 @@ Original-Ants/chat.txt
 # Dockerfile.hub copies hub/ and nothing else; no bytecode of a local run goes into an image
 **/__pycache__
 **/*.pyc
+# Electron dependencies, packaging outputs, and local environment files never enter the Docker build context
+electron-client/node_modules
+electron-client/dist
+.env
+.env.*
+**/.env
+**/.env.*

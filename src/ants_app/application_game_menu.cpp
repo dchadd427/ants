@@ -4,12 +4,14 @@
 // hashes are what they were.
 
 #include <algorithm>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <string>
 
 #include "ants_app/application.hpp"
 #include "ants_app/game_menu.hpp"
+#include "ants_app/render3d/renderer_3d.hpp"
 #include "ants_app/version.hpp"
 
 #if defined(__EMSCRIPTEN__)
@@ -19,6 +21,17 @@ extern "C" {
 // Esc found nothing to cancel: the page's panel opens (a page without it, or an embedded frame, has no function of this name and Esc stays what it was). EM_JS and not EM_ASM: see application_sim.cpp.
 EM_JS(void, ants_ask_game_menu, (), {
     try { if (window.antsGameMenuAsk) window.antsGameMenuAsk(); } catch (e) {}
+});
+
+// Scale and cap the WebGL2 backing pixel budget per 3D quality tier so integrated/mobile GPUs hold 60 FPS
+// on 1080p/1440p/4K displays while keeping crisp aspect-locked output.
+// EM_JS and not EM_ASM: the $0 of EM_ASM is a warning under -Wpedantic.
+EM_JS(void, ants_set_web_render_scale, (double scale, int max_pixels), {
+    try {
+        if (typeof window !== "undefined" && typeof window.antsSetRenderScale === "function") {
+            window.antsSetRenderScale(scale, max_pixels);
+        }
+    } catch (e) {}
 });
 }
 #endif
@@ -31,13 +44,57 @@ void Application::load_game_menu_settings() {
     if (config_.hud_art_given) menu_settings_.hud_art_new = config_.hud_art_new;            // (--hud-art says it for this run; the settings file is not changed by it)
     if (config_.show_ping_given) menu_settings_.show_ping = config_.show_ping;              // (--show-ping likewise)
     if (config_.show_fps_given) menu_settings_.show_fps = config_.show_fps;                 // (--show-fps likewise)
+    if (config_.graphics_quality_given) menu_settings_.graphics_quality = std::clamp<int32_t>(config_.graphics_quality, 0, 2);
+    if (config_.shadows_given) menu_settings_.shadows = config_.shadows;
+    if (config_.zoom_enabled_given) menu_settings_.zoom_enabled = config_.zoom_enabled;
     hud_.set_ant_health(menu_settings_.ant_health);
     audio_mixer_.set_output_gain(menu_settings_.gain());
+    if (renderer_) renderer_->set_cursor_size_3d(menu_settings_.cursor_size);
+    apply_graphics_settings();
+    apply_zoom_preference();
+}
+
+void Application::apply_graphics_settings() {
+    const int32_t clamped = std::clamp<int32_t>(menu_settings_.graphics_quality, 0, 2);
+    menu_settings_.graphics_quality = clamped;
+    if (renderer_) {
+        renderer_->set_graphics_quality_3d(static_cast<render3d::GraphicsQuality>(clamped));
+        renderer_->set_shadows_3d(menu_settings_.shadows);
+    }
+#if defined(__EMSCRIPTEN__)
+    if (clamped == 0) {
+        ants_set_web_render_scale(0.70, 1280 * 720);
+    } else if (clamped == 1) {
+        ants_set_web_render_scale(1.0, 1600 * 900);
+    } else {
+        ants_set_web_render_scale(1.0, 1920 * 1080);
+    }
+#endif
+}
+
+void Application::apply_web_backing_size(int32_t width, int32_t height) {
+    if (!window_ || width < 1 || height < 1) return;
+    int cur_w = 0;
+    int cur_h = 0;
+    SDL_GetWindowSize(window_, &cur_w, &cur_h);
+    if (cur_w != width || cur_h != height) {
+        SDL_SetWindowSize(window_, width, height);
+        if (renderer_) renderer_->refit_canvas();
+    }
 }
 
 // The HUD art: the manifest is read once; the sheets are decoded when the renderer first needs the sheet of its output's scale (renderer_art.cpp), which preload_art does now, before the first match frame.
 // A folder without the art (a build that was moved without it) leaves the original's art, with a word on stderr; the setting is not changed by that.
 void Application::load_hud_art() {
+    if (renderer_ && renderer_->is_view_3d_active()) {
+        // 3D mode renders all HUD chrome & icons procedurally and never ships classic 2D hud_art sheets.
+        const std::string dialog_font = config_.data_root + "assets/fonts/LibreBaskerville-Regular.ttf";
+        if (std::filesystem::is_regular_file(dialog_font)) {
+            renderer_->set_dialog_font_path(dialog_font);
+        }
+        hud_.set_art(nullptr);
+        return;
+    }
     if (!hud_art_.load(config_.hud_art_dir) && menu_settings_.hud_art_new) {
         std::cerr << "[Application] The HUD art is not available (" << hud_art_.what() << "): the original's art is drawn" << std::endl;
     }
@@ -45,8 +102,11 @@ void Application::load_hud_art() {
 }
 
 void Application::apply_hud_art() {
-    // 3D mode always uses modern high-DPI cursors/art (never 1998 CHD sprites); 2D Classic respects hud_art_new.
-    const bool show = (menu_settings_.hud_art_new || (renderer_ && renderer_->is_view_3d_active())) && hud_art_.loaded();
+    if (renderer_ && renderer_->is_view_3d_active()) {
+        hud_.set_art(nullptr);
+        return;
+    }
+    const bool show = menu_settings_.hud_art_new && hud_art_.loaded();
     hud_.set_art(show ? &hud_art_ : nullptr);
     check_hud_art();
 }
@@ -96,8 +156,6 @@ public:
     explicit AppMenuHost(Application& app) : app_(app) {}
     int get(int what) override { return app_.game_menu_get(what); }
     bool set(int id, int value, bool save) override { return app_.game_menu_set(id, value, save); }
-    std::string text(int id) override { return app_.game_menu_text(id); }
-    void set_text(int id, const std::string& text) override { app_.game_menu_set_text(id, text); }
     bool act(int action) override { return app_.game_menu_do(action); }
     bool fullscreen() override { return app_.fullscreen_now(); }
     std::string version() override { return std::string("v") + std::string(ants::VERSION_STRING); }
@@ -113,6 +171,7 @@ void Application::make_game_menu_panel() {
     menu_panel_ = std::make_unique<GameMenuPanel>(*menu_host_);
     menu_panel_->set_on_close([this]() {
         menu_panel_from_start_menu_ = false;
+        if (menu_panel_) menu_panel_->set_from_start_menu(false);
         game_menu_set_open(false);
         hud_.set_menu_latched(false);
     });
@@ -121,6 +180,8 @@ void Application::make_game_menu_panel() {
 void Application::open_game_menu_panel() {
     if (!menu_panel_ || menu_panel_->is_open()) return;
     menu_panel_from_start_menu_ = false;
+    menu_panel_->set_style_3d(use_ui_3d());
+    menu_panel_->set_from_start_menu(false);
     menu_panel_->open(replay_mode_);
     game_menu_set_open(true);
     hud_.set_menu_latched(true);
@@ -129,6 +190,8 @@ void Application::open_game_menu_panel() {
 void Application::open_start_menu_options() {
     if (!menu_panel_ || menu_panel_->is_open()) return;
     menu_panel_from_start_menu_ = true;
+    menu_panel_->set_style_3d(use_ui_3d());
+    menu_panel_->set_from_start_menu(true);
     menu_panel_->open(false);
     menu_panel_->set_picture(picture_.w, picture_.h, renderer_ ? renderer_->output_scale() : 1.0);
     game_menu_set_open(true);
@@ -154,7 +217,6 @@ bool Application::feed_game_menu_panel(const SDL_Event& event) {
             menu_panel_->on_key(event.key.keysym.sym, event.key.repeat != 0);
             return true;
         case SDL_TEXTINPUT:
-            menu_panel_->on_text(event.text.text);
             return true;
         case SDL_MOUSEMOTION:
             mouse_screen_x_ = event.motion.x;
@@ -185,31 +247,10 @@ bool Application::feed_game_menu_panel(const SDL_Event& event) {
 
 void Application::render_game_menu_panel() {
     if (!menu_panel_ || !menu_panel_->is_open() || !renderer_) return;
+    menu_panel_->set_style_3d(use_ui_3d());
+    menu_panel_->set_from_start_menu(menu_panel_from_start_menu_);
     menu_panel_->set_picture(picture_.w, picture_.h, renderer_->output_scale());
     menu_panel_->render(*renderer_, hud_art_.loaded() ? &hud_art_ : nullptr, SDL_GetTicks());
-}
-
-// The text of a Quick Chat row, the original's "Quick Chat F9" .. "Quick Chat F12": the HUD keeps it (F9 - F12 say it)
-std::string Application::game_menu_text(int id) const {
-    if (id < game_menu::kQuickChat1 || id > game_menu::kQuickChat4) return std::string();
-    return hud_.get_quick_chat_key(static_cast<size_t>(id - game_menu::kQuickChat1));
-}
-
-void Application::game_menu_set_text(int id, const std::string& text) {
-    if (id < game_menu::kQuickChat1 || id > game_menu::kQuickChat4) return;
-    hud_.set_quick_chat(static_cast<size_t>(id - game_menu::kQuickChat1), text);
-}
-
-bool Application::game_menu_text_edit(int id, int index, int code) {
-    if (id < game_menu::kQuickChat1 || id > game_menu::kQuickChat4) return false;
-    std::string& text = menu_text_[static_cast<size_t>(id - game_menu::kQuickChat1)];
-    if (index < 0) {                                                  // the edit is over: the text is kept and written once
-        game_menu_set_text(id, text);
-        return true;
-    }
-    if (index == 0) text.clear();
-    if (code >= 0x20 && code <= 0x7e && text.size() < static_cast<size_t>(game_menu::kQuickChatMax)) text += static_cast<char>(code);
-    return true;
 }
 
 // -1: no match screen (the loading, the room, the results); 0: a match; 1: a recording or a live match that is watched
@@ -243,6 +284,7 @@ void Application::game_menu_set_open(bool open) {
         game_menu_closing_ = false;
         hud_.release_input();                                     // (a drag or a held button that began before the panel is not finished under it)
         cancel_touch_queued();
+        update_mouse_grab();
     } else if (game_menu_open_) {
         game_menu_closing_ = true;                                // the events that are queued now (the key that closed the panel) are the panel's: the game takes input again after this frame's events
     }
@@ -267,6 +309,7 @@ void Application::end_game_menu_frame() {
     if (game_menu_closing_) {
         game_menu_open_ = false;
         game_menu_closing_ = false;
+        update_mouse_grab();
     }
 }
 
@@ -287,9 +330,12 @@ int Application::game_menu_get(int what) {
         case gm::kShowPing:        return menu_settings_.show_ping ? 1 : 0;
         case gm::kShowFps:         return menu_settings_.show_fps ? 1 : 0;
         case gm::kHudArt:          return menu_settings_.hud_art_new ? 0 : 1;
+        case gm::kGraphicsQuality: return std::clamp<int32_t>(menu_settings_.graphics_quality, 0, 2);
+        case gm::kShadows:         return menu_settings_.shadows ? 1 : 0;
+        case gm::kZoomEnabled:     return menu_settings_.zoom_enabled ? 1 : 0;
+        case gm::kCursorSize:      return menu_settings_.cursor_size;
         case gm::kScroll:          return hud_.get_scroll_speed();
         case gm::kChat:            return hud_.is_chat_enabled() ? 1 : 0;
-        case gm::kQuickHelpAtStart: return hud_.is_quick_help_enabled() ? 1 : 0;
         default:                   return -1;
     }
 }
@@ -334,6 +380,29 @@ bool Application::game_menu_set(int id, int value, bool save) {
             menu_settings_.write(config_store_, id);
             apply_hud_art();
             return true;
+        case gm::kGraphicsQuality:
+            if (value < 0 || value > 2) return false;                                    // (Low, Medium, High)
+            menu_settings_.graphics_quality = value;
+            if (save) menu_settings_.write(config_store_, id);
+            apply_graphics_settings();
+            return true;
+        case gm::kShadows:
+            if (value != 0 && value != 1) return false;                                  // (neither On nor Off)
+            menu_settings_.shadows = value != 0;
+            if (save) menu_settings_.write(config_store_, id);
+            apply_graphics_settings();
+            return true;
+        case gm::kZoomEnabled:
+            if (value != 0 && value != 1) return false;                                  // (neither On nor Off)
+            menu_settings_.zoom_enabled = value != 0;
+            if (save) menu_settings_.write(config_store_, id);
+            apply_zoom_preference();
+            return true;
+        case gm::kCursorSize:
+            menu_settings_.cursor_size = std::clamp(value, 0, 99);
+            if (save) menu_settings_.write(config_store_, id);
+            if (renderer_) renderer_->set_cursor_size_3d(menu_settings_.cursor_size);
+            return true;
         case gm::kAntHealth:
         case gm::kHealthStyle: {
             const gm::Row* row = gm::find_row(id);
@@ -349,14 +418,23 @@ bool Application::game_menu_set(int id, int value, bool save) {
         case gm::kEffects:         hud_.set_option(OptionSetting::SoundVolume, value); return true;
         case gm::kScroll:          hud_.set_option(OptionSetting::ScrollSpeed, value); return true;
         case gm::kChat:            hud_.set_option(OptionSetting::Chat, value); return true;
-        case gm::kQuickHelpAtStart: hud_.set_option(OptionSetting::QuickHelp, value); return true;
         default:                   return false;
     }
 }
 
-// What the panel asks of the game: Leave game (the quit dialog's Yes), the original's quick help (F1) and, for the desktop's drawn panel, the window's fullscreen. Only on a match screen that no dialog covers.
+// What the panel asks of the game: Leave game (the quit dialog's Yes) and, for the desktop's drawn panel, the window's fullscreen. Only on a match screen that no dialog covers.
 bool Application::game_menu_do(int action) {
     namespace gm = game_menu;
+    if (action == gm::kActFullscreen) {                              // (the window's, not a seat's: a recording and the 3D Start Menu options panel have it too)
+        const bool from_start_menu = menu_panel_from_start_menu_ && state_ == AppState::StartMenu && use_ui_3d();
+        if (!from_start_menu && game_menu_where() < 0) return false;
+#if defined(__EMSCRIPTEN__)
+        return false;                                                // (the page's own: its Fullscreen button and the browser's permission)
+#else
+        toggle_fullscreen();
+        return true;
+#endif
+    }
     if (game_menu_where() < 0) return false;
     if (action == gm::kActLeave) {
         game_menu_open_ = false;
@@ -365,18 +443,7 @@ bool Application::game_menu_do(int action) {
         confirm_quit();
         return true;
     }
-    if (action == gm::kActFullscreen) {                              // (the window's, not a seat's: a recording has it too)
-#if defined(__EMSCRIPTEN__)
-        return false;                                                // (the page's own: its Fullscreen button and the browser's permission)
-#else
-        toggle_fullscreen();
-        return true;
-#endif
-    }
-    if (game_menu_needs_answer() || replay_mode_) return false;
-    if (action != gm::kActQuickHelp) return false;
-    hud_.open_quick_help();
-    return true;
+    return false;
 }
 
 const std::string& Application::game_menu_describe() {
@@ -411,18 +478,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ants_menu_set(int id, int value, int save) {
     return g_web_app != nullptr && g_web_app->game_menu_set(id, value, save != 0) ? 1 : 0;
 }
 
-// ... a Quick Chat text (game_menu::kQuickChat1 .. kQuickChat4): the code of its character `index` (-1 past the end) and, one character at a time, a new text: index 0 starts it, -1 keeps it; 1 when taken
-extern "C" EMSCRIPTEN_KEEPALIVE int ants_menu_text(int id, int index) {
-    if (g_web_app == nullptr || index < 0) return -1;
-    const std::string text = g_web_app->game_menu_text(id);
-    return static_cast<size_t>(index) < text.size() ? static_cast<unsigned char>(text[static_cast<size_t>(index)]) : -1;
-}
-
-extern "C" EMSCRIPTEN_KEEPALIVE int ants_menu_text_set(int id, int index, int code) {
-    return g_web_app != nullptr && g_web_app->game_menu_text_edit(id, index, code) ? 1 : 0;
-}
-
-// ... an act (game_menu::Action): Leave game, the quick help; 1 when the game did it
+// ... an act (game_menu::Action): Leave game; 1 when the game did it
 extern "C" EMSCRIPTEN_KEEPALIVE int ants_menu_do(int action) {
     return g_web_app != nullptr && g_web_app->game_menu_do(action) ? 1 : 0;
 }
@@ -430,5 +486,11 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ants_menu_do(int action) {
 // ... and the panel is up (1) or gone (0): while it is up the game ignores its keys, text, clicks, wheel and fingers, and does not scroll at the edges
 extern "C" EMSCRIPTEN_KEEPALIVE void ants_menu_open(int open) {
     if (g_web_app != nullptr) g_web_app->game_menu_set_open(open != 0);
+}
+
+// Updates the SDL window/canvas backing pixel dimensions on Web (used by Low 3D quality 0.75x render scale)
+// without altering CSS layout size or breaking pointer coordinate mapping.
+extern "C" EMSCRIPTEN_KEEPALIVE void ants_apply_canvas_size(int width, int height) {
+    if (g_web_app != nullptr) g_web_app->apply_web_backing_size(width, height);
 }
 #endif

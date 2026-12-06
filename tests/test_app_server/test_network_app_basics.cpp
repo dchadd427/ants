@@ -996,8 +996,13 @@ void run_bot_tests() {
         ASSERT_TRUE(duo.until([&]() { return app.sim().stats_manager().are_allies(1, 2) && bob.sim.stats_manager().are_allies(1, 2); }, 20000));
         ASSERT_EQ(count_of(transcript(), "teammate."), 0u);                                       // nothing was declined yet
         // the host asks Bob, and Bob (a person) says no: the original's text only
-        app.hud().request_team_up(app.sim(), 1);
-        ASSERT_TRUE(duo.until([&]() { return app.hud().alliance_dialog() == HUD::AllianceDialog::Waiting; }, 5000));
+        Command ask_bob;
+        ask_bob.type = CommandType::AllianceInvite;
+        ask_bob.issuer = 0;
+        ask_bob.other_player = 1;
+        ASSERT_EQ(app.net()->submit(ask_bob).status, sim::CommandResult::Status::Applied);
+        ASSERT_TRUE(duo.until([&]() { return bob.sim.get_world_state().pending_invite_from[1] == 0; }, 5000));
+        ASSERT_EQ(app.hud().alliance_dialog(), HUD::AllianceDialog::None);
         Command deny;
         deny.type = CommandType::AllianceDeny;
         deny.other_player = 0;
@@ -1007,7 +1012,11 @@ void run_bot_tests() {
         ASSERT_EQ(count_of(transcript(), "teammate."), 0u);
         ASSERT_EQ(count_of(transcript(), "three or more teams"), 0u);
         // the host asks the bot, which has Bob as its teammate: it declines, and the line names it as the room does
-        app.hud().request_team_up(app.sim(), 2);
+        Command ask_bot;
+        ask_bot.type = CommandType::AllianceInvite;
+        ask_bot.issuer = 0;
+        ask_bot.other_player = 2;
+        ASSERT_EQ(app.net()->submit(ask_bot).status, sim::CommandResult::Status::Applied);
         bool said_no = false;
         ASSERT_TRUE(duo.until([&]() {
             said_no = said_no || app.hud().status_line().text() == "Bot (Hard) rejected teaming up";
@@ -1471,7 +1480,6 @@ void run_guest_tests() {
         Application app;
         ASSERT_TRUE(start_three(host, bob, app, "Carol"));
         Trio trio{app, host, bob};
-        ViewportCamera& camera = app.renderer().camera();
         // The match opens with its "Get ready to play!" dialog and the host seals the first turn kDialogMs later; a command that reaches the host BEFORE that is discarded (protocol 12: no honest client sends one,
         // its dialog takes every click and key until its own first turn has run). So the offers of this test wait for the first tick of every machine, as a person's would: Bob and the host are bare
         // machines with no dialog, and the application's HUD is asked directly (a click would be swallowed by the dialog until then).
@@ -1481,17 +1489,18 @@ void run_guest_tests() {
         host.net.chat("secret plan", true);
         trio.step(600);
         ASSERT_FALSE(log_has(app.hud().get_chat_log(), "secret plan"));
-        // Bob offers the application's team a team: the offer goes through the turns and arrives as the original's question
+        // Bob offers the application's team a team: mid-game invitation dialog is suppressed, and direct sim accept makes the team everywhere
         Command invite;
         invite.type = CommandType::AllianceInvite;
         invite.other_player = 2;
         ASSERT_EQ(bob.net.submit(invite).status, sim::CommandResult::Status::Applied);
-        ASSERT_TRUE(trio.until([&]() { return app.hud().alliance_dialog() == HUD::AllianceDialog::Invitation; }, 5000));
-        ASSERT_EQ(app.hud().alliance_dialog_team(), 1);
-        ASSERT_EQ(app.hud().alliance_dialog_text(), "Bob (Red) invites you to form a team.  Would you like to accept?");
-        ASSERT_TRUE(app.hud().is_modal_open());
-        // Accept (A): the answer is a command of the application's seat; every machine makes the team at the same turn
-        app.hud().handle_key_down('a', app.sim(), camera);
+        ASSERT_TRUE(trio.until([&]() { return app.sim().get_world_state().pending_invite_from[2] == 1; }, 5000));
+        ASSERT_EQ(app.hud().alliance_dialog(), HUD::AllianceDialog::None);
+        Command accept;
+        accept.type = CommandType::AllianceAccept;
+        accept.issuer = 2;
+        accept.other_player = 1;
+        ASSERT_EQ(app.net()->submit(accept).status, sim::CommandResult::Status::Applied);
         ASSERT_EQ(app.hud().alliance_dialog(), HUD::AllianceDialog::None);
         ASSERT_TRUE(trio.until([&]() {
             return app.sim().stats_manager().are_allies(1, 2) && bob.sim.stats_manager().are_allies(1, 2) && host.sim.stats_manager().are_allies(1, 2);
@@ -1534,37 +1543,32 @@ void run_guest_tests() {
         Application app;
         ASSERT_TRUE(start_three(host, bob, app, "Carol"));
         Trio trio{app, host, bob};
-        ViewportCamera& camera = app.renderer().camera();
         // The match opens with its "Get ready to play!" dialog and the host seals the first turn kDialogMs later; a command that reaches the host BEFORE that is discarded (protocol 12: no honest client sends one,
         // its dialog takes every click and key until its own first turn has run). So the offers of this test wait for the first tick of every machine, as a person's would: Bob and the host are bare
         // machines with no dialog, and the application's HUD is asked directly (a click would be swallowed by the dialog until then).
         ASSERT_TRUE(trio.until([&]() { return app.sim().current_tick() > 0 && bob.sim.current_tick() > 0 && host.sim.current_tick() > 0; }, 8000));
         trio.step(1000);
-        app.hud().request_team_up(app.sim(), 1);                                          // the ally pedestal of Bob's hill
-        ASSERT_TRUE(trio.until([&]() { return app.hud().alliance_dialog() == HUD::AllianceDialog::Waiting; }, 5000));
-        ASSERT_EQ(app.hud().alliance_dialog_team(), 1);
-        ASSERT_EQ(app.hud().alliance_dialog_text(), "Waiting for Bob (Red) to respond to your offer to team up.");
-        ASSERT_TRUE(trio.until([&]() { return bob.sim.get_world_state().pending_invite_from[1] == 2; }, 3000));      // Bob's simulation holds the offer as well (the dialog follows the engine that is shown: it can stand ahead of Bob's by the turns in hand)
-        // Bob refuses: the waiting dialog closes, the status line says so
+        // Mid-game HUD team-up request is a no-op (teams are locked prior to match; no waiting dialog)
+        app.hud().request_team_up(app.sim(), 1);
+        trio.step(300);
+        ASSERT_EQ(app.hud().alliance_dialog(), HUD::AllianceDialog::None);
+        ASSERT_EQ(bob.sim.get_world_state().pending_invite_from[1], 255);
+        // Network-level alliance commands still synchronize deterministically across all peers
+        Command invite;
+        invite.type = CommandType::AllianceInvite;
+        invite.issuer = 2;
+        invite.other_player = 1;
+        ASSERT_EQ(app.net()->submit(invite).status, sim::CommandResult::Status::Applied);
+        ASSERT_TRUE(trio.until([&]() { return bob.sim.get_world_state().pending_invite_from[1] == 2; }, 5000));
+        ASSERT_EQ(app.hud().alliance_dialog(), HUD::AllianceDialog::None);
         Command deny;
         deny.type = CommandType::AllianceDeny;
         deny.other_player = 2;
         ASSERT_EQ(bob.net.submit(deny).status, sim::CommandResult::Status::Applied);
-        ASSERT_TRUE(trio.until([&]() { return app.hud().alliance_dialog() == HUD::AllianceDialog::None; }, 5000));
+        ASSERT_TRUE(trio.until([&]() { return bob.sim.get_world_state().pending_invite_from[1] == 255; }, 5000));
         trio.step(300);
         ASSERT_EQ(app.hud().status_line().text(), "Bob rejected teaming up");
         ASSERT_FALSE(app.sim().stats_manager().are_allies(1, 2));
-        ASSERT_EQ(app.hud().alliance_dialog(), HUD::AllianceDialog::None);
-        // again, and this time the application takes the offer back with W
-        app.hud().request_team_up(app.sim(), 1);
-        ASSERT_TRUE(trio.until([&]() { return app.hud().alliance_dialog() == HUD::AllianceDialog::Waiting; }, 5000));
-        app.hud().handle_key_down('w', app.sim(), camera);
-        ASSERT_EQ(app.hud().alliance_dialog(), HUD::AllianceDialog::None);
-        ASSERT_TRUE(trio.until([&]() {
-            return app.sim().get_world_state().pending_invite_from[1] == 255 && bob.sim.get_world_state().pending_invite_from[1] == 255 &&
-                   host.sim.get_world_state().pending_invite_from[1] == 255;
-        }, 5000));
-        trio.step(300);
         ASSERT_EQ(app.hud().alliance_dialog(), HUD::AllianceDialog::None);
         host.net.freeze();
         trio.step(3000);

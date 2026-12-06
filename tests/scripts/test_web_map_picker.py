@@ -32,29 +32,12 @@ def run_check(script=SCRIPT):
 class ThePage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.page = read("web", "lobby.html")
         cls.script = read("web", "front", "map_picker.js")
         cls.css = read("web", "front", "map_picker.css")
 
-    def test_one_card_with_a_button_opens_the_list(self):
-        for ident in ('id="change-map"', 'id="map-name"', 'id="map-facts"', 'id="picker-panel"'):
-            self.assertTrue(ident in self.page, ident)
-        for gone in ('id="prev"', 'id="next"', 'id="map"', 'id="browse"', 'Browse all maps'):
-            self.assertFalse(gone in self.page, gone)
-        self.assertTrue('aria-haspopup="dialog"' in self.page)
-        self.assertTrue('role="dialog" aria-modal="true"></div></div>' in self.page)                        # (the picker names it by its heading: aria-labelledby)
-        self.assertTrue("$('change-map').disabled = side.mapDisabled; $('change-map').hidden = !model || !!model.guest;" in self.page)      # (START pressed or the connection lost: off; a guest sees the card without the button)
-        self.assertTrue("$('change-map').addEventListener('click', changeMap);" in self.page)
-        self.assertTrue("$('preview').addEventListener('click', changeMap);" in self.page)      # (a tap on the picture does the same)
-        self.assertTrue("if (window.AntsMapPicker) { ensurePicker().open(model.mapFile); return; }" in self.page)      # (the script did not load: no ReferenceError, and the button steps through the six originals)
-        self.assertTrue("chooseMap(Rules.MAPS[(at + 1) % Rules.MAPS.length]);" in self.page)
-
     def test_the_card_says_the_kind_and_what_the_list_knows_of_the_map_and_nothing_more(self):
-        self.assertTrue("var e = picker && model && model.mapFile && !side.mapKey ? picker.find(model.mapFile) : null;" in self.page)      # (an original shows its kind only, with or without the list)
-        self.assertTrue("AntsMapPicker.factsOf(e, !side.mapKey)" in self.page)
         self.assertTrue("if (!m) return [community ? \"Players' map\" : 'Original'];" in self.script)             # (no entry yet: only the kind)
         self.assertTrue("if (m.players) out.push(" in self.script and "if (m.minutes) out.push(" in self.script and "if (m.width && m.height) out.push(" in self.script)      # (a number the list does not have is not shown)
-        self.assertTrue("room: function () { return model ? model.mapFile : ''; }, originals: Rules.MAPS });" in self.page)
 
     def test_the_list_has_two_headings_marks_the_rooms_map_and_has_a_preview_pane(self):
         for needle in ("title: 'The six originals'", "title: \"Players' maps\"", "'In this room'", "tag(' pk-here', 'In this room')", "parts.pane = el('div', 'pk-pane')", "'The map picked'"):
@@ -62,25 +45,6 @@ class ThePage(unittest.TestCase):
         for needle in (".pk-pane { display: none; }", "@media (min-width: 721px), (min-width: 560px) and (max-height: 500px) {", ".pk-foot { display: contents; }", ".pk-pane.pk-none > * { visibility: hidden; }",
                        ".pk-badge.pk-here {", "@media (max-height: 500px) and (min-width: 560px) {"):
             self.assertIn(needle, self.css, needle)
-
-    def test_only_the_host_opens_the_list_and_a_room_that_changes_hands_closes_it(self):
-        self.assertTrue("function isHost() { return !!(model && !model.guest && !model.starting); }" in self.page)           # (not a constant true)
-        self.assertTrue("if (side.mapDisabled && picker && picker.isOpen()) picker.close();" in self.page)
-
-    def test_the_page_behind_the_open_list_is_inert(self):
-        self.assertTrue("[document.querySelector('header.mast'), $('banner'), $('rejoin'), $('lobby'), $('footer-bar')].forEach(function (n) { if (on) n.setAttribute('inert', ''); else n.removeAttribute('inert'); });" in self.page)
-        self.assertTrue("onOpen: function () { inert(true); }, onClose: function () { inert(false); $('change-map').focus(); }," in self.page)
-        for ident in ('<header class="mast">', 'id="banner"', 'id="rejoin"', 'id="lobby"', 'id="footer-bar"'):
-            self.assertTrue(ident in self.page, ident)
-
-    def test_the_scripts_come_before_the_pages_own_in_this_order(self):
-        self.assertTrue('<script src="front/map_picker.js"></script>\n<script src="shapes.js"></script><script src="map_files.js"></script><script src="home/home.js"></script>\n<script>' in self.page)
-
-    def test_a_choice_sets_the_rooms_map_like_the_selector_and_warms_the_cache(self):
-        self.assertTrue("known ? !sendPlan({ map: known.key }) : !sendPlan({ file: entry.file })" in self.page)
-        self.assertTrue("canOpen: isHost, canChoose: isHost" in self.page)
-        self.assertTrue("AntsMapFiles.warm(window, file)" in self.page)
-        self.assertTrue("function changeMap() {" in self.page and "if (!isHost()) return;" in self.page)
 
     def test_the_list_is_fetched_once_and_a_failure_still_offers_the_six_originals(self):
         self.assertEqual(len(re.findall(r"opts\.fetch\('/maps/all'", self.script)), 1)
@@ -101,12 +65,6 @@ class ThePage(unittest.TestCase):
             self.assertTrue(re.search(r"\.pk-[\w-]+[^{]*\{[^}]*" + re.escape(token), self.css) is not None, token)
         self.assertTrue(re.search(r"https?://", self.script) is None)
         self.assertTrue(re.search(r"https?://|@import", self.css) is None)
-
-    def test_the_lists_rules_are_in_its_own_stylesheet_which_the_page_links_after_its_own_style(self):
-        """the rules of the map list left web/lobby.html for web/front/map_picker.css, which is linked after the page's <style>: a rule that wins a tie
-        by order (.pickhow .panel against .how .panel) still comes later, as it did"""
-        self.assertNotRegex(re.search(r"<style>.*?</style>", self.page, re.S).group(0), r"\.pk-|\.pickhow")
-        self.assertTrue(self.page.index('<link rel="stylesheet" href="front/map_picker.css">') > self.page.index("</style>"))
         for needle in (".pickhow .panel {", ".pk-row {", ".pk-grid {", ".pk-card {", ".pk-badge {", ".pk-note {", "@media (max-width: 720px)", ".pk-sorts { flex-wrap: nowrap; overflow-x: auto;"):
             self.assertIn(needle, self.css, needle)
 

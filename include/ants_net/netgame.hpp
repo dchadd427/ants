@@ -178,6 +178,11 @@ public:
     /// A block that net::valid_create_block() refuses is left out of the Hello. Both stay set for the way back's links.
     void set_platform(uint8_t platform) noexcept { platform_ = valid_platform(platform) ? platform : native_platform(); }
     uint8_t platform() const noexcept { return platform_; }
+    /// Protocol 16: whether the Hello identifies as a playing game (`kClientGame`, default) or a lobby page (`kClientPage`).
+    void set_client_kind(uint8_t kind) noexcept {
+        if (kind == kClientGame || kind == kClientPage) client_kind_ = kind;
+    }
+    uint8_t client_kind() const noexcept { return client_kind_; }
     void set_create(const CreateBlock& block) { create_ = block; }
     const std::optional<CreateBlock>& create() const noexcept { return create_; }
     /// Leaves for good: tells the others (a guest says Leave), closes every connection. The others see the host or the guest gone. This works in every state of the way back: a machine whose link is up
@@ -258,6 +263,24 @@ public:
     /// A client in the room (or loading the match) whose seat the last Room message names as the leader: the first player in a dedicated server's room, then, when
     /// it leaves, the earliest of those who are left (protocol 7). Never true for the host of a LAN room, and in a server's room that does not allow an early start.
     bool is_leader() const noexcept;
+    /// True when the Welcome reported that this client's Hello created the room (kWelcomeCreated, protocol 16).
+    bool created() const noexcept;
+    /// Read-only accessor for the server-assigned seat key (protocol 10/16, all zero when none; secret, never logged). Used for kClientPage -> kClientGame handover.
+    SeatKey seat_key() const noexcept;
+    /// Protocol 27: true when `seat` is a non-leader page guest in a lobby room who must say Ready before START.
+    bool must_ready(uint8_t seat) const noexcept;
+    /// Protocol 27: true when every guest who must say Ready in the lobby room is Ready (always true outside lobby rooms).
+    bool everyone_ready() const noexcept;
+    /// Protocol 16: leader of an open lobby room sets the map, per-seat plan, mode, fog, and teams (paced client-side under server flood budgets).
+    bool request_plan(const PlanMsg& plan);
+    /// Protocol 22: leader of an open lobby room toggles public listing vs private (paced client-side).
+    bool request_visibility(bool make_public);
+    /// Protocol 16: leader of an open lobby room kicks the human guest at `seat` (paced client-side).
+    bool request_remove(uint8_t seat);
+    /// Protocol 16/29: any seated player in an open lobby room updates their display name and optional Hub name pass (paced client-side).
+    bool request_name(const std::string& name, const std::string& pass = std::string());
+    /// Protocol 27: non-leader page guest in an open lobby room toggles Ready state (paced client-side).
+    bool request_ready(bool ready);
     /// The leader asks the server to start the match now with the players who are in the room (StartRequest). False (nothing is sent) when this machine is not the leader, the
     /// room is not open, or fewer than two players are in it: the same answer as the host's START gives when `start_match` refuses (the application plays the can't-go cue).
     /// True means the request was sent, not that the server will start: it starts at once when it can, otherwise nothing happens. It is also false while a SeatMove of this machine has not been
@@ -275,6 +298,11 @@ public:
     /// places; a person goes on round with every press, so every arrangement of the people can be had, in a full room too. The same conditions as request_move_seat(from, to) for the color that
     /// seat_move_target names.
     bool request_move_seat(uint8_t seat);
+    /// Direct / LAN host or server room leader moves human seat `from` to target color `to` (0..3).
+    /// For a LAN host (`is_host()`), invokes `HostLobby::move_seat_as_host(from, to)` directly (allowing the host to move
+    /// guests or its own host seat into Empty, Bot, Client, or Host slots, swapping planned fill bots when targeting an empty
+    /// seat, and updating `my_seat()` and `room()`). For a server room leader, delegates to `request_move_seat(from, to)`.
+    bool move_seat(uint8_t from, uint8_t to);
     /// The color that request_move_seat(seat) asks for: the first seat after `seat` (3 is followed by 0) that nobody holds, else the first after it that a guest holds; 255 when `seat` holds no
     /// person (a guest) or there is neither a free color nor another guest (the others are bots and the host)
     static uint8_t seat_move_target(const RoomMsg& room, uint8_t seat) noexcept;
@@ -559,7 +587,21 @@ private:
     JoinTarget target_;                     // client: how the first link was made (join, join_url)
     std::string name_pass_;                 // client: the hub's pass for the name (set_name_pass), told in every Hello
     uint8_t platform_{native_platform()};   // client: what the Hello says this machine is (set_platform)
+    uint8_t client_kind_{kClientGame};      // client: kClientGame or kClientPage (set_client_kind)
     std::optional<CreateBlock> create_;     // client: the room that the Hello would make when the server has none of this code (set_create)
+    struct ClientPacer {
+        uint32_t tokens_milli{0};
+        uint32_t last_ms{0};
+        bool armed{false};
+        void reset() noexcept { tokens_milli = 0; last_ms = 0; armed = false; }
+        bool take(uint32_t now_ms, uint32_t burst, uint32_t rate_milli_per_sec) noexcept;
+    };
+    ClientPacer pace_move_;
+    ClientPacer pace_plan_;
+    ClientPacer pace_rename_;
+    ClientPacer pace_remove_;
+    ClientPacer pace_visibility_;
+    ClientPacer pace_ready_;
     bool way_back_{false};                  // client: the session was built to come back by itself (a dedicated server's room that gave this machine a key)
     bool reload_used_{false};               // client: the BadRequest fallback (reload_after_bad_request) was taken in this match
     SeatKey join_key_{};                    // client: the key that the lobby's Hello showed (all zero: a new player)

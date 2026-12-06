@@ -229,6 +229,12 @@ class TheWorkflow(unittest.TestCase):
             self.assertIn("--licenses", packaging[0]["run"], system)
         self.assertNotIn("--licenses", "\n".join(scripts_of(self.jobs["linux"])), "a distribution's libraries have their copyright files in the package that owns them")
 
+    def test_every_system_builds_with_release_build_on_and_never_allows_dev_build(self):
+        for system in SYSTEMS:
+            text = "\n".join(scripts_of(self.jobs[system]))
+            self.assertIn("-DANTS_RELEASE_BUILD=ON", text, "%s: release download must hard-block loopback servers" % system)
+            self.assertNotIn("--allow-dev-build", text, "%s: release workflow must never bypass the release-build check" % system)
+
 
 if __name__ == "__main__":
     unittest.main()

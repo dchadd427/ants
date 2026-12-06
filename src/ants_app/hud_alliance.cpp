@@ -21,13 +21,8 @@ std::string HUD::alliance_color_word(uint8_t team) const {
     return sim::strings::color_name(static_cast<uint8_t>(3u - (team & 3u)));      // strings 100 - 103: black, blue, red, green by color index
 }
 
-bool HUD::ally_pedestal_possible(const sim::WorldState& world) const {
-    if (local_player_id_ < sim::MAX_PLAYERS && (world.dropped_mask & (1u << local_player_id_)) != 0) return false;
-    size_t live = 0;
-    for (const auto& hill : world.anthills) {
-        if (hill.team_id >= sim::MAX_PLAYERS || (world.dropped_mask & (1u << hill.team_id)) == 0) ++live;
-    }
-    return live > 2;
+bool HUD::ally_pedestal_possible(const sim::WorldState& /*world*/) const {
+    return false;
 }
 
 std::string HUD::alliance_name(uint8_t team) const {
@@ -72,44 +67,10 @@ void HUD::close_alliance_dialog() noexcept {
 // The dialogs follow the simulation's state, not an event, so that they are the same on every machine of a network match and a dialog cannot be missed.
 // An answer takes a few turns to reach the simulation in a network match: the question or the waiting dialog of an offer that was just answered does not
 // come back meanwhile (`suppressed_*`). The original closes the dialogs of a team that dropped out (FUN_0100c4ed); the simulation clears its offers then.
-void HUD::update_alliance_dialog(const sim::WorldState& world) {
-    const uint8_t me = local_player_id_;
-    if (me >= sim::MAX_PLAYERS) return;
-    if (suppressed_invite_from_ != 255 && world.pending_invite_from[me] != suppressed_invite_from_) suppressed_invite_from_ = 255;
-    if (suppressed_wait_for_ != 255 && world.pending_invite_from[suppressed_wait_for_] != me) suppressed_wait_for_ = 255;
-    switch (alliance_dialog_) {
-        case AllianceDialog::Invitation:
-            if (world.pending_invite_from[me] != alliance_other_) close_alliance_dialog();
-            break;
-        case AllianceDialog::Waiting:
-            if (alliance_other_ >= sim::MAX_PLAYERS || world.pending_invite_from[alliance_other_] != me) close_alliance_dialog();
-            break;
-        case AllianceDialog::BreakConfirm:
-            if (world.player_alliances[me] != alliance_other_) {                      // nothing left to break
-                close_alliance_dialog();
-                pending_break_ = PendingBreak{};
-            }
-            break;
-        case AllianceDialog::None:
-            break;
-    }
-    if (alliance_dialog_ != AllianceDialog::None || is_modal_open()) return;          // one dialog at a time, none over another
-    const uint8_t from = world.pending_invite_from[me];
-    if (from < sim::MAX_PLAYERS && from != suppressed_invite_from_) {
-        const uint8_t old_ally = world.player_alliances[me];
-        const bool replaces = old_ally < sim::MAX_PLAYERS && old_ally != from;       // string 2 when accepting ends the present team
-        open_alliance_dialog(AllianceDialog::Invitation, from,
-                             replaces ? sim::strings::format(sim::strings::kInviteBreakDialog, alliance_name(from), alliance_color_word(from),
-                                                             alliance_name(old_ally), alliance_color_word(old_ally))
-                                      : sim::strings::format(sim::strings::kInviteDialog, alliance_name(from), alliance_color_word(from)));
-        alliance_replaces_team_ = replaces;
-        return;
-    }
-    for (uint8_t t = 0; t < sim::MAX_PLAYERS; ++t) {
-        if (t != me && world.pending_invite_from[t] == me && t != suppressed_wait_for_) {
-            open_alliance_dialog(AllianceDialog::Waiting, t, sim::strings::format(sim::strings::kWaitingForAnswer, alliance_name(t), alliance_color_word(t)));
-            return;
-        }
+void HUD::update_alliance_dialog(const sim::WorldState& /*world*/) {
+    if (alliance_dialog_ != AllianceDialog::None) {
+        close_alliance_dialog();
+        pending_break_ = PendingBreak{};
     }
 }
 
@@ -180,22 +141,8 @@ void HUD::answer_alliance_dialog(sim::SimulationEngine& sim, bool yes) {
     }
 }
 
-void HUD::request_team_up(sim::SimulationEngine& sim, uint8_t target) {
-    const uint8_t me = local_player_id_;
-    if (me >= sim::MAX_PLAYERS || target >= sim::MAX_PLAYERS || target == me) return;
-    const uint8_t ally = sim.get_world_state().player_alliances[me];
-    if (ally < sim::MAX_PLAYERS) {                                                    // FUN_0100c7ac: with an ally the confirmation comes first
-        if (is_modal_open()) return;
-        pending_break_ = PendingBreak{PendingBreak::Action::Invite, target, {}, {}};
-        open_alliance_dialog(AllianceDialog::BreakConfirm, ally,
-                             sim::strings::format(sim::strings::kBreakTeamConfirm, alliance_name(ally), alliance_color_word(ally)));
-        return;
-    }
-    sim::Command invite;                                                              // FUN_0100c838(1): the offer goes out
-    invite.type = sim::CommandType::AllianceInvite;
-    invite.issuer = me;
-    invite.other_player = target;
-    submit_command(sim, invite);
+void HUD::request_team_up(sim::SimulationEngine& /*sim*/, uint8_t /*target*/) {
+    // Teams are selected prior to the match and stay locked for the whole game.
 }
 
 } // namespace ants::app

@@ -6,16 +6,21 @@
 #include "ants_app/gl_api.hpp"
 #include "ants_app/hud.hpp"
 #include "ants_app/png_encode.hpp"
+#include "ants_app/render3d/death_skull_3d.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
+#include "ants_app/render3d/units_3d.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_assets/asset_archive.hpp"
 #include "ants_assets/lvl_parser.hpp"
+#include "ants_sim/effect_specs.hpp"
+#include "ants_sim/movement_tables.hpp"
 #include "ants_sim/sim_engine.hpp"
 #include "ants_test_paths.hpp"
 #include "test_assert.hpp"
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -74,6 +79,116 @@ int main(int argc, char* argv[]) {
 
         Renderer3D r3d;
         ASSERT_FALSE(r3d.initialized());
+    } TEST_END();
+
+    TEST_CASE("Procedural Standard and Combat 3D Ant Skeletons have 3 neutral materials, 10 nodes, sky-facing heads, and full ground absorption") {
+        using namespace ants::app::render3d;
+
+        auto mat_det = [](const float* p) noexcept -> float {
+            const float c0x = p[0], c0y = p[4], c0z = p[8];
+            const float c1x = p[1], c1y = p[5], c1z = p[9];
+            const float c2x = p[2], c2y = p[6], c2z = p[10];
+            const float cx = c1y * c2z - c1z * c2y;
+            const float cy = c1z * c2x - c1x * c2z;
+            const float cz = c1x * c2y - c1y * c2x;
+            return c0x * cx + c0y * cy + c0z * cz;
+        };
+
+        float thorax_max_x[2] = {0.0f, 0.0f};
+        for (int variant_combat = 0; variant_combat < 2; ++variant_combat) {
+            const bool is_combat = (variant_combat == 1);
+            const BakedGltfCpu cpu = build_ant_skeleton_cpu(is_combat);
+            ASSERT_EQ(cpu.material_count, kAntSkeletonMaterialCount);
+            ASSERT_EQ(cpu.node_count, kAntSkeletonNodeCount);
+            ASSERT_EQ(cpu.clips.size(), kAntSkeletonClipCount);
+            ASSERT_GT(cpu.vertices.size(), 800u);
+            ASSERT_GT(cpu.indices.size(), 1800u);
+            ASSERT_EQ(cpu.indices.size() % 3u, 0u);
+            ASSERT_EQ(cpu.batches.size(), 1u);
+
+            // Verify 3 neutral PBR materials (ivory bone, charcoal cavities/cores, shaded aged ivory)
+            ASSERT_NEAR(cpu.material_ubo.base_color[0][0], 0.88f, 1e-3f);
+            ASSERT_NEAR(cpu.material_ubo.pbr[0][1], 0.36f, 1e-3f);
+            ASSERT_NEAR(cpu.material_ubo.base_color[1][0], 0.008f, 1e-3f);
+            ASSERT_NEAR(cpu.material_ubo.pbr[1][1], 0.94f, 1e-3f);
+            ASSERT_NEAR(cpu.material_ubo.base_color[2][0], 0.68f, 1e-3f);
+            ASSERT_NEAR(cpu.material_ubo.pbr[2][1], 0.44f, 1e-3f);
+            for (uint32_t m = 0u; m < kAntSkeletonMaterialCount; ++m) {
+                ASSERT_NEAR(cpu.material_ubo.pbr[m][3], 0.0f, 1e-4f);  // neutral matKind
+            }
+
+            // Verify every vertex is strictly neutral (team_slot == 0) with valid indices & unit normals
+            bool seen_mat[3] = {false, false, false};
+            bool seen_node[10] = {};
+            for (const RigidVertex& v : cpu.vertices) {
+                ASSERT_EQ(v.team_slot, 0u);
+                ASSERT_LT(v.mat_idx, kAntSkeletonMaterialCount);
+                ASSERT_LT(v.node_idx, kAntSkeletonNodeCount);
+                seen_mat[v.mat_idx] = true;
+                seen_node[v.node_idx] = true;
+                if (v.node_idx == 2u) {
+                    thorax_max_x[variant_combat] = std::max(thorax_max_x[variant_combat], std::fabs(v.px));
+                }
+                const float nlen = std::sqrt(v.nx * v.nx + v.ny * v.ny + v.nz * v.nz);
+                ASSERT_TRUE(std::isfinite(nlen));
+                ASSERT_NEAR(nlen, 1.0f, 0.02f);
+            }
+            for (int m = 0; m < 3; ++m) ASSERT_TRUE(seen_mat[m]);
+            for (int n = 0; n < 10; ++n) ASSERT_TRUE(seen_node[n]);
+
+            static constexpr const char* kKeys[4] = {"death1", "death2", "death3", "death4"};
+            const size_t row_stride = static_cast<size_t>(cpu.node_count) * 12u;
+            ASSERT_EQ(cpu.pose_rgba32f.size(), static_cast<size_t>(cpu.pose_rows) * row_stride);
+
+            for (uint32_t c = 0u; c < kAntSkeletonClipCount; ++c) {
+                const BakedClip& cl = cpu.clips[c];
+                ASSERT_EQ(cl.key_lower, std::string(kKeys[c]));
+                ASSERT_GT(cl.frame_count, 10u);
+                ASSERT_NEAR(cl.duration, static_cast<float>(ants::sim::effect_spec::kDeathMs[c]) * 0.001f, 1e-4f);
+                ASSERT_LE(cl.start_row + cl.frame_count, cpu.pose_rows);
+
+                // Verify hold pose (s ~= 0.33) & end absorption pose (s == 1.0)
+                const uint32_t hold_row = cl.start_row + cl.frame_count / 3u;
+                const uint32_t end_row = cl.start_row + cl.frame_count - 1u;
+                const float* head_hold = cpu.pose_rgba32f.data() + static_cast<size_t>(hold_row) * row_stride;
+                const float* head_end = cpu.pose_rgba32f.data() + static_cast<size_t>(end_row) * row_stride;
+
+                // CRITICAL: On back-lying deaths (death1 & death3), local +Z face vector (col 2: p[2],p[6],p[10])
+                // MUST point straight UP toward the sky (+Y > 0.90), and crown (+Y col 1: p[9]) toward -Z (< -0.80).
+                if (c == 0u || c == 2u) {
+                    ASSERT_GT(head_hold[6], 0.90f);
+                    ASSERT_LT(head_hold[9], -0.80f);
+                }
+                // Ground absorption: skeleton sinks cleanly straight downward (> 0.45 units) by clip end
+                ASSERT_LT(head_end[7] - head_hold[7], -0.45f);
+                // Every vertex at end_row must be cleanly below the -0.035 ground discard plane!
+                float end_max_y = -999.0f;
+                for (const RigidVertex& v : cpu.vertices) {
+                    const float* np = cpu.pose_rgba32f.data() + static_cast<size_t>(end_row) * row_stride +
+                                      static_cast<size_t>(v.node_idx) * 12u;
+                    const float wy = np[4] * v.px + np[5] * v.py + np[6] * v.pz + np[7];
+                    if (wy > end_max_y) end_max_y = wy;
+                }
+                ASSERT_LT(end_max_y, -0.05f);
+
+                for (uint32_t f = 0u; f < cl.frame_count; ++f) {
+                    const uint32_t row = cl.start_row + f;
+                    for (uint32_t n = 0u; n < cpu.node_count; ++n) {
+                        const float* pA = cpu.pose_rgba32f.data() + static_cast<size_t>(row) * row_stride + static_cast<size_t>(n) * 12u;
+                        for (int k = 0; k < 12; ++k) ASSERT_TRUE(std::isfinite(pA[k]));
+                        ASSERT_GT(mat_det(pA), 1e-10f);
+                        if (f + 1u < cl.frame_count) {
+                            const float* pB = cpu.pose_rgba32f.data() + static_cast<size_t>(row + 1u) * row_stride + static_cast<size_t>(n) * 12u;
+                            float mid[12]{};
+                            for (int k = 0; k < 12; ++k) mid[k] = 0.5f * (pA[k] + pB[k]);
+                            ASSERT_GT(mat_det(mid), 1e-10f);
+                        }
+                    }
+                }
+            }
+        }
+        // Combat skeleton barrel ribcage must be noticeably wider than Standard ant skeleton
+        ASSERT_GT(thorax_max_x[1], thorax_max_x[0] + 0.08f);
     } TEST_END();
 
     if (!require_gl && is_dummy_driver_env()) {
@@ -521,6 +636,840 @@ int main(int argc, char* argv[]) {
             renderer.end_frame();
             ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
             ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);
+        }
+
+        // Verify TINY.LVL seamless world-space slate rendering (0 GL errors, optional screenshot dump)
+        ants::assets::LevelData tiny_lvl;
+        if (tiny_lvl.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TINY.LVL")) {
+            ants::sim::SimulationEngine sim_tiny;
+            sim_tiny.init(tiny_lvl, 7u);
+            sim_tiny.tick();
+            renderer.set_level(tiny_lvl);
+            const auto& g_tiny = sim_tiny.grid();
+            int64_t sx = 0, sy = 0, scnt = 0;
+            for (uint32_t r = 0u; r < g_tiny.height(); ++r) {
+                for (uint32_t c = 0u; c < g_tiny.width(); ++c) {
+                    if (g_tiny.get_cell(c, r).surface_type == ants::sim::SurfaceType::Slate) {
+                        sx += static_cast<int64_t>(c) * 32 + 16;
+                        sy += static_cast<int64_t>(r) * 32 + 16;
+                        ++scnt;
+                    }
+                }
+            }
+            const auto tiny_view = renderer.layout().view();
+            renderer.camera().set_zoom(1.5f, tiny_view.w / 2, tiny_view.h / 2, tiny_lvl.width, tiny_lvl.height);
+            if (scnt > 0) {
+                renderer.camera().center_on(static_cast<int32_t>(sx / scnt), static_cast<int32_t>(sy / scnt), tiny_lvl.width, tiny_lvl.height);
+            }
+            renderer.pin_animation_clock(1000u);
+            renderer.begin_frame();
+            renderer.render_world(sim_tiny.get_world_state(), g_tiny, -1, {}, false, false, -1, -1, -1, 0.0f);
+            if (!dump_dir.empty()) {
+                renderer.request_screenshot(dump_dir + "/tiny_slate.png");
+            }
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);
+        }
+
+        // Verify 2-stage land-death transformation (Stage 1 lay-down -> Stage 2 body-matched
+        // Standard & Combat 3D Ant Skeletons inheriting ant yaw -> smooth ground absorption,
+        // lunchbox suppression, and drowning exclusion) + dump 4 close-up screenshots.
+        {
+            using namespace ants::app::render3d;
+
+            // Direct UnitsRenderer3D::collect() unit verification inside the live GL context
+            ModelPackBundle u_bundle;
+            ASSERT_TRUE(u_bundle.load_from_dir(models_dir, false, nullptr));
+            TextureLibrary3D u_tex;
+            ASSERT_TRUE(u_tex.init(nullptr));
+            ants::gl::GLuint u_inst_vbo = 0u;
+            ants::gl::gen_buffers(1, &u_inst_vbo);
+            ASSERT_NE(u_inst_vbo, 0u);
+            UnitsRenderer3D units_chk;
+            std::string u_err;
+            ASSERT_TRUE(units_chk.init(u_bundle.ants_pack(), u_tex, u_inst_vbo, &u_err));
+            ASSERT_TRUE(units_chk.ant_skeleton_model() != nullptr);
+            ASSERT_TRUE(units_chk.combat_skeleton_model() != nullptr);
+
+            auto run_death_collect = [&](ants::sim::AntType ant_type, uint8_t facing,
+                                         ants::sim::UnitState st, uint16_t clip_id, uint32_t elapsed_ms,
+                                         bool is_drowning, bool holding,
+                                         uint32_t& ant_cnt_out, uint32_t& std_skel_out,
+                                         uint32_t& cbt_skel_out, size_t& lunchbox_cnt_out,
+                                         float& skel_yaw_out) {
+                ants::app::SceneList sc{};
+                sc.map_width = 32u;
+                sc.map_height = 32u;
+                ants::app::SceneAnt sa{};
+                sa.id = 501u;
+                sa.player_id = 0u;
+                sa.type = ant_type;
+                sa.state = st;
+                sa.facing = facing;
+                sa.draw_x = 12 * 32 + 16;
+                sa.draw_y = 12 * 32 + 16;
+                sa.tile_x = 12;
+                sa.tile_y = 12;
+                sa.loco_clip = clip_id;
+                sa.clip_elapsed_ms = elapsed_ms;
+                sa.is_holding = holding;
+                sa.is_drowning = is_drowning;
+                sc.ants.push_back(sa);
+
+                std::vector<WaterRipple> rip;
+                std::vector<InstanceData3D> boxes;
+                units_chk.collect(sc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 1.0f, rip, boxes);
+
+                ant_cnt_out = 0u;
+                std_skel_out = 0u;
+                cbt_skel_out = 0u;
+                skel_yaw_out = -99.0f;
+                const GlModelAsset* ant_asset = units_chk.model(ant_type, 0u);
+                const GlModelAsset* std_asset = units_chk.ant_skeleton_model();
+                const GlModelAsset* cbt_asset = units_chk.combat_skeleton_model();
+                for (const auto& dg : units_chk.draw_groups()) {
+                    if (dg.asset == ant_asset) ant_cnt_out += dg.instance_count;
+                    if (dg.asset == std_asset) {
+                        std_skel_out += dg.instance_count;
+                        if (dg.instance_count > 0u) skel_yaw_out = units_chk.instances()[dg.base_instance].yaw;
+                    }
+                    if (dg.asset == cbt_asset) {
+                        cbt_skel_out += dg.instance_count;
+                        if (dg.instance_count > 0u) skel_yaw_out = units_chk.instances()[dg.base_instance].yaw;
+                    }
+                }
+                lunchbox_cnt_out = boxes.size();
+            };
+
+            uint32_t ant_cnt = 0u, std_cnt = 0u, cbt_cnt = 0u;
+            size_t box_cnt = 0u;
+            float sk_yaw = 0.0f;
+
+            // Stage 1 (u ~= 0.18, 165 ms of death1 = 920 ms): live Worker lays down, lunchbox visible, 0 skeletons
+            run_death_collect(ants::sim::AntType::Worker, 2u, ants::sim::UnitState::Dead, 102u, 165u,
+                              false, true, ant_cnt, std_cnt, cbt_cnt, box_cnt, sk_yaw);
+            ASSERT_EQ(ant_cnt, 1u);
+            ASSERT_EQ(std_cnt, 0u);
+            ASSERT_EQ(cbt_cnt, 0u);
+            ASSERT_EQ(box_cnt, 1u);
+
+            // Stage 2 peak (u ~= 0.58, 530 ms): Worker routes to Standard skeleton inheriting East yaw (+pi/2); ant & box GONE
+            run_death_collect(ants::sim::AntType::Worker, 2u, ants::sim::UnitState::Dead, 102u, 530u,
+                              false, true, ant_cnt, std_cnt, cbt_cnt, box_cnt, sk_yaw);
+            ASSERT_EQ(ant_cnt, 0u);
+            ASSERT_EQ(std_cnt, 1u);
+            ASSERT_EQ(cbt_cnt, 0u);
+            ASSERT_EQ(box_cnt, 0u);
+            ASSERT_NEAR(sk_yaw, 1.57079633f, 1e-4f);
+
+            // Stage 2 peak (u ~= 0.58, 530 ms): Combat routes to Combat skeleton inheriting West yaw (-pi/2)
+            run_death_collect(ants::sim::AntType::Combat, 6u, ants::sim::UnitState::Dead, 104u, 560u,
+                              false, false, ant_cnt, std_cnt, cbt_cnt, box_cnt, sk_yaw);
+            ASSERT_EQ(ant_cnt, 0u);
+            ASSERT_EQ(std_cnt, 0u);
+            ASSERT_EQ(cbt_cnt, 1u);
+            ASSERT_NEAR(sk_yaw, -1.57079633f, 1e-4f);
+
+            // End (u >= 0.98, 920 ms of death1): neither ant nor skeleton nor lunchbox drawn
+            run_death_collect(ants::sim::AntType::Worker, 2u, ants::sim::UnitState::Dead, 102u, 920u,
+                              false, true, ant_cnt, std_cnt, cbt_cnt, box_cnt, sk_yaw);
+            ASSERT_EQ(ant_cnt, 0u);
+            ASSERT_EQ(std_cnt, 0u);
+            ASSERT_EQ(cbt_cnt, 0u);
+            ASSERT_EQ(box_cnt, 0u);
+
+            // Drowning exclusion: UnitState::Drowning stays strictly on live ant model, ZERO skeletons
+            run_death_collect(ants::sim::AntType::Worker, 4u, ants::sim::UnitState::Drowning, 1005u, 530u,
+                              true, false, ant_cnt, std_cnt, cbt_cnt, box_cnt, sk_yaw);
+            ASSERT_EQ(ant_cnt, 1u);
+            ASSERT_EQ(std_cnt, 0u);
+            ASSERT_EQ(cbt_cnt, 0u);
+
+            // Verify 3D idle blinking across all 6 ant classes:
+            // At ant.id = 0, time_sec = 0.09 s -> blink_u = 0.50 -> maps directly onto closed-eyelid
+            // window t = 2.47 s (~rows 72..76 of 3.00 s "Blink"), then returns cleanly to "Idle" at 0.30 s.
+            for (uint32_t cls = 0u; cls < static_cast<uint32_t>(UnitsRenderer3D::kAntClassCount); ++cls) {
+                const auto atype = static_cast<ants::sim::AntType>(cls);
+                const GlModelAsset* amodel = units_chk.model(atype, 0u);
+                ASSERT_TRUE(amodel != nullptr);
+                const BakedClip* bclip = amodel->find_clip("blink");
+                const BakedClip* iclip = amodel->find_clip("idle");
+                ASSERT_TRUE(bclip != nullptr);
+                ASSERT_TRUE(iclip != nullptr);
+                ASSERT_GE(bclip->duration, 2.60f);
+
+                ants::app::SceneList bsc{};
+                bsc.map_width = 32u;
+                bsc.map_height = 32u;
+                ants::app::SceneAnt ba{};
+                ba.id = 0u;  // offset = 0 -> blink active on [0.00, 0.18 s], mid-blink at 0.09 s
+                ba.player_id = static_cast<uint8_t>(cls & 3u);
+                ba.type = atype;
+                ba.state = ants::sim::UnitState::Idle;
+                ba.facing = 4u;
+                ba.draw_x = 12 * 32 + 16;
+                ba.draw_y = 12 * 32 + 16;
+                ba.tile_x = 12;
+                ba.tile_y = 12;
+                ba.loco_clip = 0x7FFEu;
+                bsc.ants.push_back(ba);
+
+                std::vector<WaterRipple> rip;
+                std::vector<InstanceData3D> boxes;
+                units_chk.reset_flight_tracks();
+                units_chk.collect(bsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 0.09f, rip, boxes);
+                ASSERT_EQ(units_chk.instances().size(), 1u);
+                const float mid_row = units_chk.instances()[0].pose_row;
+                const float rel_row = mid_row - static_cast<float>(bclip->start_row);
+                ASSERT_GE(rel_row, 72.0f);
+                ASSERT_LE(rel_row, 76.0f);
+
+                // After 0.18 s blink window ends (t = 0.30 s), ant returns cleanly to Idle clip
+                units_chk.collect(bsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 0.30f, rip, boxes);
+                ASSERT_EQ(units_chk.instances().size(), 1u);
+                const float idle_row = units_chk.instances()[0].pose_row;
+                ASSERT_GE(idle_row, static_cast<float>(iclip->start_row));
+                ASSERT_LE(idle_row, static_cast<float>(iclip->start_row + iclip->frame_count - 1u));
+
+                // Carrying a lunchbox keeps carryidle (never drops arms for blink)
+                const BakedClip* cclip = amodel->find_clip("carryidle");
+                if (cclip != nullptr) {
+                    bsc.ants[0].is_holding = true;
+                    units_chk.collect(bsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 0.09f, rip, boxes);
+                    ASSERT_EQ(units_chk.instances().size(), 1u);
+                    const float carry_row = units_chk.instances()[0].pose_row;
+                    ASSERT_GE(carry_row, static_cast<float>(cclip->start_row));
+                    ASSERT_LE(carry_row, static_cast<float>(cclip->start_row + cclip->frame_count - 1u));
+                }
+            }
+
+            // Verify Swimmer water fixes:
+            //   1. Moving Swimmer (Walking + is_swimming) selects "swim" (never "walk"), cancels
+            //      strip_root_xz forward lurch so body stays tile-centered, and skims near waterline.
+            //   2. Idle Swimmer (Swimming / astw 1002..1006) selects "idlewater" across all directions
+            //      and rises smoothly from snorkel-hover (0..2.88 s) to upright head-peek (3.06..4.185 s).
+            //   3. DivingInWater / ExitingWater / water BuildingBridge interpolate depth smoothly.
+            //   4. Swim wake and head-peek surfacing ripple emit VFX without altering dsplashes count.
+            {
+                const GlModelAsset* sw_model = units_chk.model(ants::sim::AntType::Swimmer, 0u);
+                ASSERT_TRUE(sw_model != nullptr);
+                const BakedClip* swim_clip = sw_model->find_clip("swim");
+                const BakedClip* idlew_clip = sw_model->find_clip("idlewater");
+                const BakedClip* shovelw_clip = sw_model->find_clip("shovelwater");
+                ASSERT_TRUE(swim_clip != nullptr);
+                ASSERT_TRUE(idlew_clip != nullptr);
+                ASSERT_TRUE(shovelw_clip != nullptr);
+                ASSERT_NEAR(idlew_clip->duration, UnitsRenderer3D::kSwimmerIdleWaterDurationSec, 0.02f);
+
+                const float sw_scale = UnitsRenderer3D::kAntScale *
+                                       UnitsRenderer3D::class_scale_mul(ants::sim::AntType::Swimmer);
+                ants::app::SceneList wsc{};
+                wsc.map_width = 32u;
+                wsc.map_height = 32u;
+                ants::app::SceneAnt sw{};
+                sw.id = 0u;  // phase = 0 -> exact astw301 local_t == time_sec
+                sw.player_id = 0u;
+                sw.type = ants::sim::AntType::Swimmer;
+                sw.state = ants::sim::UnitState::Walking;
+                sw.is_swimming = true;
+                sw.facing = 4u;  // South (+Z)
+                sw.tile_x = 12;
+                sw.tile_y = 12;
+                sw.draw_x = 12 * 32 + 16;  // tx = 12.5
+                sw.draw_y = 12 * 32 + 16;  // tz = 12.5
+                sw.loco_clip = 997u;       // assw301
+                wsc.ants.push_back(sw);
+
+                std::vector<WaterRipple> rip;
+                std::vector<InstanceData3D> boxes;
+                units_chk.reset_flight_tracks();
+                units_chk.collect(wsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 0.24f, rip, boxes);
+                ASSERT_EQ(units_chk.instances().size(), 1u);
+                const auto& swim_inst = units_chk.instances()[0];
+                ASSERT_GE(swim_inst.pose_row, static_cast<float>(swim_clip->start_row));
+                ASSERT_LE(swim_inst.pose_row, static_cast<float>(swim_clip->start_row + swim_clip->frame_count - 1u));
+                ASSERT_NEAR(swim_inst.x, 12.5f, 1e-3f);
+                ASSERT_NEAR(swim_inst.z, 12.5f + UnitsRenderer3D::kSwimmerSubmergeParallaxZ - 0.42f * sw_scale, 0.02f);
+                ASSERT_NEAR(swim_inst.y, UnitsRenderer3D::kSwimmerSwimDepthFrac * sw_scale, 0.03f);
+                ASSERT_GT(swim_inst.allow_underwater, 0.5f);
+                ASSERT_EQ(rip.size(), 1u);
+                ASSERT_NEAR(rip[0].x, 12.5f, 1e-3f);
+                ASSERT_NEAR(rip[0].z, 12.5f, 1e-3f);
+
+                VfxFrameData vfx_swim{};
+                collect_vfx_frame(wsc, nullptr, 0.0f, 32.0f, 0.0f, 32.0f, 0.24f, nullptr, nullptr, vfx_swim);
+                ASSERT_GT(vfx_swim.alpha_billboards.size(), 0u);
+                ASSERT_GT(vfx_swim.alpha_discs.size(), 0u);
+                ASSERT_EQ(vfx_swim.counts.dsplashes, 0u);
+
+                // IdleWater across all astw direction clips (1002..1006): snorkel-hover (1.20 s) vs head-peek (3.60 s)
+                wsc.ants[0].state = ants::sim::UnitState::Swimming;
+                wsc.ants[0].loco_clip = 1002u;  // astw201 (non-1006 direction must also select idlewater!)
+                rip.clear();
+                units_chk.collect(wsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 1.20f, rip, boxes);
+                ASSERT_EQ(units_chk.instances().size(), 1u);
+                const auto hover_inst = units_chk.instances()[0];
+                ASSERT_GE(hover_inst.pose_row, static_cast<float>(idlew_clip->start_row));
+                ASSERT_LE(hover_inst.pose_row, static_cast<float>(idlew_clip->start_row + idlew_clip->frame_count - 1u));
+                ASSERT_NEAR(hover_inst.y, UnitsRenderer3D::kSwimmerIdleHoverDepthFrac * sw_scale, 0.03f);
+                ASSERT_NEAR(hover_inst.z, 12.5f + UnitsRenderer3D::kSwimmerSubmergeParallaxZ - 0.415f * sw_scale, 0.02f);
+
+                rip.clear();
+                units_chk.collect(wsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 3.60f, rip, boxes);
+                ASSERT_EQ(units_chk.instances().size(), 1u);
+                const auto peek_inst = units_chk.instances()[0];
+                ASSERT_GE(peek_inst.pose_row, static_cast<float>(idlew_clip->start_row));
+                ASSERT_LE(peek_inst.pose_row, static_cast<float>(idlew_clip->start_row + idlew_clip->frame_count - 1u));
+                ASSERT_NEAR(peek_inst.y, UnitsRenderer3D::kSwimmerIdlePeekDepthFrac * sw_scale, 0.03f);
+                ASSERT_GT(peek_inst.y, hover_inst.y + 0.20f);  // head + yellow goggles break cleanly dry above Y=+0.004
+                ASSERT_NEAR(peek_inst.z, 12.5f - 0.045f * sw_scale, 0.02f);
+
+                // Shoreline clearance: pushes inward away from South/North/East/West land edges and
+                // cancels cleanly inside narrow 1-tile channels bordered on opposite sides!
+                {
+                    ants::sim::WorldState shore_w{};
+                    shore_w.width = 8u;
+                    shore_w.height = 8u;
+                    shore_w.cells.resize(64u);
+                    for (auto& c : shore_w.cells) c.terrain_type = ants::sim::TERRAIN_WALKABLE;
+                    // Open 4x3 pond at x=[2..5], y=[2..4], plus 1-tile E-W canal at (6, 3) bordered N & S by land
+                    for (uint32_t r = 2u; r <= 4u; ++r) {
+                        for (uint32_t c = 2u; c <= 5u; ++c) {
+                            shore_w.cells[r * 8u + c].terrain_type = ants::sim::TERRAIN_WATER;
+                        }
+                    }
+                    shore_w.cells[3u * 8u + 6u].terrain_type = ants::sim::TERRAIN_WATER;
+                    shore_w.cells[3u * 8u + 7u].terrain_type = ants::sim::TERRAIN_WATER;
+
+                    const auto s_south = UnitsRenderer3D::compute_shoreline_clearance(&shore_w, 3.5f, 4.5f);
+                    ASSERT_LT(s_south.nudge_z, -0.20f);  // pushed North away from South land
+                    ASSERT_NEAR(s_south.parallax_z, UnitsRenderer3D::kSwimmerSubmergeParallaxZ, 1e-3f);
+
+                    const auto s_north = UnitsRenderer3D::compute_shoreline_clearance(&shore_w, 3.5f, 2.5f);
+                    ASSERT_GT(s_north.nudge_z, +0.20f);  // pushed South away from North land
+                    ASSERT_GT(s_north.parallax_z, -0.01f);  // North parallax suppressed next to North shore
+
+                    const auto s_open = UnitsRenderer3D::compute_shoreline_clearance(&shore_w, 3.5f, 3.5f);
+                    ASSERT_NEAR(s_open.nudge_x, 0.0f, 1e-3f);
+                    ASSERT_NEAR(s_open.nudge_z, 0.0f, 1e-3f);
+                    ASSERT_NEAR(s_open.parallax_z, UnitsRenderer3D::kSwimmerSubmergeParallaxZ, 1e-3f);
+
+                    const auto s_canal = UnitsRenderer3D::compute_shoreline_clearance(&shore_w, 6.5f, 3.5f);
+                    ASSERT_NEAR(s_canal.nudge_z, -0.02f, 0.03f);  // cancels cleanly dead-center in 1-tile canal
+                }
+
+                VfxFrameData vfx_peek{};
+                collect_vfx_frame(wsc, nullptr, 0.0f, 32.0f, 0.0f, 32.0f, 3.04f, nullptr, nullptr, vfx_peek);
+                ASSERT_GT(vfx_peek.alpha_discs.size(), 0u);
+                ASSERT_EQ(vfx_peek.counts.dsplashes, 0u);
+
+                // Smooth water transitions: Dive (land -> swim depth), Surface (water -> land), ShovelWater (chest-high)
+                wsc.ants[0].state = ants::sim::UnitState::DivingInWater;
+                wsc.ants[0].loco_clip = 987u;  // asdi301 (1040 ms)
+                wsc.ants[0].clip_elapsed_ms = 100u;
+                units_chk.collect(wsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 1.0f, rip, boxes);
+                ASSERT_NEAR(units_chk.instances()[0].y, 0.0f, 0.02f);
+                wsc.ants[0].clip_elapsed_ms = 980u;
+                units_chk.collect(wsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 1.0f, rip, boxes);
+                ASSERT_LT(units_chk.instances()[0].y, -0.90f);
+
+                wsc.ants[0].state = ants::sim::UnitState::ExitingWater;
+                wsc.ants[0].loco_clip = 992u;  // asgo301 (420 ms)
+                wsc.ants[0].clip_elapsed_ms = 10u;
+                units_chk.collect(wsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 1.0f, rip, boxes);
+                ASSERT_LT(units_chk.instances()[0].y, -0.60f);
+                wsc.ants[0].clip_elapsed_ms = 340u;
+                units_chk.collect(wsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 1.0f, rip, boxes);
+                ASSERT_NEAR(units_chk.instances()[0].y, 0.0f, 0.02f);
+
+                wsc.ants[0].state = ants::sim::UnitState::BuildingBridge;
+                wsc.ants[0].loco_clip = 1041u;  // asbbw301
+                wsc.ants[0].is_swimming = true;
+                units_chk.collect(wsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 1.0f, rip, boxes);
+                ASSERT_GE(units_chk.instances()[0].pose_row, static_cast<float>(shovelw_clip->start_row));
+                ASSERT_LE(units_chk.instances()[0].pose_row, static_cast<float>(shovelw_clip->start_row + shovelw_clip->frame_count - 1u));
+                ASSERT_NEAR(units_chk.instances()[0].y, UnitsRenderer3D::kSwimmerWorkDepthFrac * sw_scale, 0.03f);
+            }
+
+            units_chk.shutdown();
+            ants::gl::delete_buffers(1, &u_inst_vbo);
+            u_tex.shutdown();
+
+            // Live full-renderer close-up screenshots on TREASURE.LVL showing Worker (death1 back-lying),
+            // Combat (death3 bulky back-lying), Fire (death2 flank sprawl), and Bomber (death4 belly sprawl)
+            // across collapse, morph burst, peak skeleton hold, and half-submerged ground absorption!
+            renderer.set_level(level);
+            const auto& g_tr = sim.grid();
+            int32_t spot_x = static_cast<int32_t>(level.width / 2u);
+            int32_t spot_y = static_cast<int32_t>(level.height / 2u);
+            bool found_strip = false;
+            for (int32_t r = 6; r < static_cast<int32_t>(g_tr.height()) - 6 && !found_strip; ++r) {
+                for (int32_t c = 6; c < static_cast<int32_t>(g_tr.width()) - 12 && !found_strip; ++c) {
+                    bool ok = true;
+                    for (int32_t dy = -2; dy <= 2 && ok; ++dy) {
+                        for (int32_t dx = -1; dx <= 7 && ok; ++dx) {
+                            const auto& cell = g_tr.get_cell(static_cast<uint32_t>(c + dx), static_cast<uint32_t>(r + dy));
+                            if (cell.terrain_type != ants::sim::TERRAIN_WALKABLE ||
+                                cell.is_obstacle_overlay || cell.base_owner_team != 255u ||
+                                cell.interactive_id != ants::sim::TILE_EMPTY) {
+                                ok = false;
+                            }
+                        }
+                    }
+                    if (ok) {
+                        spot_x = c;
+                        spot_y = r;
+                        found_strip = true;
+                    }
+                }
+            }
+
+            auto make_dying_snap = [&](float norm_u) {
+                ants::sim::WorldState dw = snap;
+                dw.fog_of_war_enabled = false;
+                dw.match_time_remaining_ms = 0u;  // triggers fresh shadow pass on each captured pose
+                dw.ants.clear();
+                // Slot order: Worker(Death1 back), Combat(Death3 back), Fire(Death2 flank), Bomber(Death4 belly)
+                static constexpr ants::sim::AntType kTypes[4] = {
+                    ants::sim::AntType::Worker, ants::sim::AntType::Combat,
+                    ants::sim::AntType::Fire, ants::sim::AntType::Bomber
+                };
+                static constexpr uint32_t kVariants[4] = {0u, 2u, 1u, 3u};
+                static constexpr uint8_t kFacings[4] = {4u, 4u, 4u, 5u};
+                for (uint32_t idx = 0u; idx < 4u; ++idx) {
+                    const uint32_t v = kVariants[idx];
+                    const uint16_t clip_id = static_cast<uint16_t>(102u + v);
+                    const uint32_t target_ms = static_cast<uint32_t>(
+                        std::lround(norm_u * static_cast<float>(ants::sim::effect_spec::kDeathMs[v])));
+                    const auto mc = ants::sim::movement::clip_by_chd(clip_id, false);
+                    uint16_t f_idx = 0u;
+                    uint16_t left_ms = 0u;
+                    if (mc.valid() && mc.count > 0u) {
+                        uint32_t acc = 0u;
+                        f_idx = static_cast<uint16_t>(mc.count - 1u);
+                        for (uint16_t i = 0u; i < mc.count; ++i) {
+                            const uint32_t d = std::max<uint32_t>(1u, mc.duration(i));
+                            if (acc + d > target_ms) {
+                                f_idx = i;
+                                left_ms = static_cast<uint16_t>(acc + d - target_ms);
+                                break;
+                            }
+                            acc += d;
+                        }
+                    }
+                    ants::sim::AntSnapshot a{};
+                    a.id = 1200u + idx;
+                    a.player_id = static_cast<uint8_t>(idx);
+                    a.type = kTypes[idx];
+                    a.state = ants::sim::UnitState::Dead;
+                    a.facing = kFacings[idx];
+                    a.tile_x = spot_x + static_cast<int32_t>(idx) * 2;
+                    a.tile_y = spot_y;
+                    a.px = a.tile_x * 32 + 16;
+                    a.py = a.tile_y * 32 + 16;
+                    a.hp = 0u;
+                    a.max_hp = 10u;
+                    a.loco_clip = clip_id;
+                    a.loco_frame = f_idx;
+                    a.loco_left_ms = left_ms;
+                    a.is_holding = (idx == 0u || idx == 1u);
+                    dw.ants.push_back(a);
+                }
+                return dw;
+            };
+
+            const ants::app::ScreenLayout full_death = ants::app::ScreenLayout::full_bleed_size(960, 540);
+            renderer.set_layout(full_death);
+            renderer.camera().set_zoom(2.35f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
+            renderer.camera().center_on((spot_x + 3) * 32 + 16, spot_y * 32 + 16, level.width, level.height);
+
+            struct DeathShot { float u; uint32_t clock_ms; const char* fname; };
+            static constexpr DeathShot kShots[4] = {
+                {0.217f, 1500u, "/death_skull_stage1_collapse.png"},
+                {0.375f, 1650u, "/death_skull_morph_burst.png"},
+                {0.540f, 1850u, "/death_skull_stage2_peak.png"},
+                {0.800f, 2100u, "/death_skull_stage2_sinking.png"},
+            };
+            for (const DeathShot& sh : kShots) {
+                const auto dworld = make_dying_snap(sh.u);
+                renderer.pin_animation_clock(sh.clock_ms);
+                renderer.begin_frame();
+                renderer.render_world(dworld, g_tr, -1, {}, false, false, -1, -1, -1, 0.0f);
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + sh.fname);
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().deaths, 4u);
+            }
+
+            // Close-up mid-blink screenshot (ant_blink_closed.png):
+            // Far-left Worker has wide-open eyes for reference; the next 5 classes (Worker, Combat, Fire,
+            // Thief, Swimmer) are pinned at exact mid-blink (t = 0.09 s, blink_u ~= 0.50 -> t = 2.47 s closed eyelids).
+            {
+                ants::sim::WorldState bworld = snap;
+                bworld.fog_of_war_enabled = false;
+                bworld.match_time_remaining_ms = 0u;
+                bworld.ants.clear();
+
+                auto pick_blink_id = [](uint32_t start_id, bool want_closed) -> uint32_t {
+                    for (uint32_t id = start_id; id < start_id + 10000u; ++id) {
+                        const float period = 3.80f + static_cast<float>(id % 7u) * 0.10f;
+                        const float offset = std::fmod(static_cast<float>(id) * 1.37f, period);
+                        const float cyc = std::fmod(0.09f + offset, period);
+                        const float th_phase = std::fmod(static_cast<float>(id) * 0.61803399f, 1.0f);
+                        const int th_cycle = static_cast<int>(std::floor((0.09f + th_phase * 2.52f) / 2.52f));
+                        if (want_closed) {
+                            if (cyc >= 0.070f && cyc <= 0.110f && (th_cycle % 3) != 2) return id;
+                        } else {
+                            if (cyc >= 1.20f && cyc <= 2.40f) return id;
+                        }
+                    }
+                    return start_id;
+                };
+
+                static constexpr ants::sim::AntType kBlinkTypes[6] = {
+                    ants::sim::AntType::Worker,  // open-eye reference (far left)
+                    ants::sim::AntType::Worker,  // mid-blink
+                    ants::sim::AntType::Combat,  // mid-blink
+                    ants::sim::AntType::Fire,    // mid-blink
+                    ants::sim::AntType::Thief,   // mid-blink
+                    ants::sim::AntType::Swimmer  // mid-blink
+                };
+                uint32_t next_id = 0u;
+                for (uint32_t i = 0u; i < 6u; ++i) {
+                    const uint32_t chosen_id = pick_blink_id(next_id, i > 0u);
+                    next_id = chosen_id + 1u;
+                    ants::sim::AntSnapshot a{};
+                    a.id = chosen_id;
+                    a.player_id = static_cast<uint8_t>(i & 3u);
+                    a.type = kBlinkTypes[i];
+                    a.state = ants::sim::UnitState::Idle;
+                    a.facing = 4u;  // South: facing directly toward the camera
+                    a.tile_x = spot_x + static_cast<int32_t>(i);
+                    a.tile_y = spot_y;
+                    a.px = a.tile_x * 32 + 16;
+                    a.py = a.tile_y * 32 + 16;
+                    a.hp = 10u;
+                    a.max_hp = 10u;
+                    a.loco_clip = 0x7FFEu;
+                    bworld.ants.push_back(a);
+                }
+
+                renderer.camera().set_zoom(2.65f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
+                renderer.camera().center_on((spot_x + 2) * 32 + 32, spot_y * 32 + 16, level.width, level.height);
+                renderer.pin_animation_clock(90u);  // time_sec = 0.090 s -> exact mid-blink (t = 2.47 s)
+                renderer.begin_frame();
+                renderer.render_world(bworld, g_tr, -1, {}, false, false, -1, -1, -1, 0.0f);
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/ant_blink_closed.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            }
+
+            // Rear-view Walk QA screenshots across all 6 ant classes in BOTH LOD0 (zoom >= 0.75) and LOD1 (zoom < 0.75):
+            //   1. walk_back_all6_lod0.png    — all 6 classes walking North (row 0) & NorthEast (row 1) at zoom 1.95 (LOD0)
+            //   2. walk_back_closeup_lod0.png — tight close-up of Combat, Bomber & Thief rear backs walking N/NE (LOD0)
+            //   3. walk_back_all6_lod1.png    — all 6 classes walking North & NorthEast at zoom 0.70 (LOD1)
+            {
+                ants::sim::WorldState rworld = snap;
+                rworld.fog_of_war_enabled = false;
+                rworld.match_time_remaining_ms = 0u;
+                rworld.ants.clear();
+
+                static constexpr ants::sim::AntType kAllSix[6] = {
+                    ants::sim::AntType::Combat,
+                    ants::sim::AntType::Bomber,
+                    ants::sim::AntType::Thief,
+                    ants::sim::AntType::Fire,
+                    ants::sim::AntType::Swimmer,
+                    ants::sim::AntType::Worker
+                };
+                for (uint32_t row = 0u; row < 2u; ++row) {
+                    const uint8_t face = (row == 0u) ? 0u : 1u;  // 0=North (full back), 1=NorthEast (rear 3/4)
+                    for (uint32_t i = 0u; i < 6u; ++i) {
+                        ants::sim::AntSnapshot a{};
+                        a.id = 9200u + row * 10u + i;
+                        a.player_id = static_cast<uint8_t>((i + row) & 3u);
+                        a.type = kAllSix[i];
+                        a.state = ants::sim::UnitState::Walking;
+                        a.facing = face;
+                        a.tile_x = spot_x + static_cast<int32_t>(i);
+                        a.tile_y = spot_y + static_cast<int32_t>(row * 2u) - 1;
+                        a.px = spot_x * 32 + static_cast<int32_t>(i) * 44 + 16;
+                        a.py = a.tile_y * 32 + 16;
+                        a.hp = 10u;
+                        a.max_hp = 10u;
+                        a.loco_clip = 0x7FFEu;
+                        rworld.ants.push_back(a);
+                    }
+                }
+
+                // (1) All 6 classes rear Walk at LOD0 (zoom 1.95 >= 0.75)
+                renderer.camera().set_zoom(1.95f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
+                renderer.camera().center_on(spot_x * 32 + 126, spot_y * 32 + 16, level.width, level.height);
+                renderer.pin_animation_clock(340u);
+                renderer.begin_frame();
+                renderer.render_world(rworld, g_tr, -1, {}, false, false, -1, -1, -1, 0.0f);
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/walk_back_all6_lod0.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+                // (2) Close-up Walk stride frame 2 of Combat, Bomber & Thief backs (LOD0)
+                renderer.camera().set_zoom(2.0f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
+                renderer.camera().center_on(spot_x * 32 + 60, spot_y * 32 + 16, level.width, level.height);
+                renderer.pin_animation_clock(540u);
+                renderer.begin_frame();
+                renderer.render_world(rworld, g_tr, -1, {}, false, false, -1, -1, -1, 0.0f);
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/walk_back_closeup_lod0.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+                // (3) All 6 classes rear Walk at LOD1 (zoom 0.70 < kLodSwitchZoom 0.75)
+                renderer.camera().set_zoom(0.70f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
+                renderer.camera().center_on(spot_x * 32 + 126, spot_y * 32 + 16, level.width, level.height);
+                renderer.pin_animation_clock(340u);
+                renderer.begin_frame();
+                renderer.render_world(rworld, g_tr, -1, {}, false, false, -1, -1, -1, 0.0f);
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/walk_back_all6_lod1.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            }
+
+            // Close-up Swimmer shoreline QA screenshots on ISLANDS.LVL:
+            //   1. swimmer_shoreline_swim.png       — active freestyle swimming right beside South & side shore banks
+            //   2. swimmer_shoreline_idle_hover.png — idle snorkel-hover (0..2.88 s) beside shore banks
+            //   3. swimmer_shoreline_idle_peek.png  — idle upright head-peek (3.06..4.185 s, head & goggles dry above water)
+            ants::assets::LevelData islands_sw;
+            if (islands_sw.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/ISLANDS.LVL")) {
+                ants::sim::SimulationEngine sim_sw;
+                sim_sw.init(islands_sw, 19u);
+                sim_sw.tick();
+                renderer.set_level(islands_sw);
+                const auto& g_sw = sim_sw.grid();
+
+                // Locate a clean horizontal water strip immediately north of a solid land shoreline (hardest oblique case!)
+                int32_t bay_x = static_cast<int32_t>(islands_sw.width / 2u);
+                int32_t bay_y = static_cast<int32_t>(islands_sw.height / 2u);
+                bool found_bay = false;
+                for (int32_t r = 5; r < static_cast<int32_t>(g_sw.height()) - 5 && !found_bay; ++r) {
+                    for (int32_t c = 5; c < static_cast<int32_t>(g_sw.width()) - 8 && !found_bay; ++c) {
+                        bool ok = true;
+                        for (int32_t dx = 0; dx < 4 && ok; ++dx) {
+                            const auto& w0 = g_sw.get_cell(static_cast<uint32_t>(c + dx), static_cast<uint32_t>(r));
+                            const auto& w1 = g_sw.get_cell(static_cast<uint32_t>(c + dx), static_cast<uint32_t>(r - 1));
+                            const auto& land_s = g_sw.get_cell(static_cast<uint32_t>(c + dx), static_cast<uint32_t>(r + 1));
+                            if (w0.terrain_type != ants::sim::TERRAIN_WATER ||
+                                w1.terrain_type != ants::sim::TERRAIN_WATER ||
+                                land_s.terrain_type != ants::sim::TERRAIN_WALKABLE ||
+                                land_s.is_obstacle_overlay) {
+                                ok = false;
+                            }
+                        }
+                        if (ok) {
+                            bay_x = c;
+                            bay_y = r;
+                            found_bay = true;
+                        }
+                    }
+                }
+                ASSERT_TRUE(found_bay);
+
+                // Pick ant IDs whose golden-ratio phase places them cleanly near phase == 0 (within +-0.03)
+                // so pinning clock_ms puts all 4 shoreline swimmers cleanly in hover or full head-peek!
+                auto pick_swimmer_id = [](uint32_t start_id) -> uint32_t {
+                    for (uint32_t id = start_id; id < start_id + 2000u; ++id) {
+                        const float ph = std::fmod(static_cast<float>(id) * 0.61803399f, 1.0f);
+                        if (ph < 0.025f) return id;
+                    }
+                    return start_id;
+                };
+                uint32_t sw_ids[5] = {};
+                uint32_t cur_id = 0u;
+                for (size_t i = 0; i < 5u; ++i) {
+                    sw_ids[i] = pick_swimmer_id(cur_id);
+                    cur_id = sw_ids[i] + 1u;
+                }
+
+                // Also locate the nearest North shoreline water tile above the bay so we verify BOTH North & South banks!
+                int32_t north_y = bay_y - 1;
+                while (north_y > 2 &&
+                       g_sw.get_cell(static_cast<uint32_t>(bay_x + 2), static_cast<uint32_t>(north_y - 1)).terrain_type ==
+                           ants::sim::TERRAIN_WATER) {
+                    --north_y;
+                }
+
+                auto build_swimmer_world = [&](ants::sim::UnitState st, uint16_t loco_clip) {
+                    ants::sim::WorldState sw_w = sim_sw.get_world_state();
+                    sw_w.fog_of_war_enabled = false;
+                    sw_w.match_time_remaining_ms = 0u;
+                    sw_w.ants.clear();
+                    // 3 South-shore edge swimmers + 1 open-water swimmer + 1 North-shore edge swimmer (facing North!)
+                    const int32_t tx_arr[5] = {bay_x, bay_x + 1, bay_x + 2, bay_x + 3, bay_x + 2};
+                    const int32_t ty_arr[5] = {bay_y, bay_y, bay_y - 1, bay_y, north_y};
+                    static constexpr uint8_t kFace[5] = {4u, 2u, 4u, 6u, 0u};  // S, E, S, W, N (toward North bank!)
+                    for (size_t i = 0; i < 5u; ++i) {
+                        ants::sim::AntSnapshot a{};
+                        a.id = sw_ids[i];
+                        a.player_id = static_cast<uint8_t>(i & 3u);
+                        a.type = ants::sim::AntType::Swimmer;
+                        a.state = st;
+                        a.is_swimming = true;
+                        a.facing = kFace[i];
+                        a.tile_x = tx_arr[i];
+                        a.tile_y = ty_arr[i];
+                        a.px = a.tile_x * 32 + 16;
+                        a.py = a.tile_y * 32 + 16;
+                        a.hp = 10u;
+                        a.max_hp = 10u;
+                        a.loco_clip = loco_clip;
+                        sw_w.ants.push_back(a);
+                    }
+                    return sw_w;
+                };
+
+                renderer.camera().set_zoom(2.60f, full_death.view().w / 2, full_death.view().h / 2, islands_sw.width, islands_sw.height);
+                renderer.camera().center_on((bay_x + 1) * 32 + 32, bay_y * 32 + 8, islands_sw.width, islands_sw.height);
+
+                // (a) Active freestyle swimming beside South shore bank
+                {
+                    const auto swim_w = build_swimmer_world(ants::sim::UnitState::Walking, 997u);
+                    renderer.pin_animation_clock(120u);
+                    renderer.begin_frame();
+                    renderer.render_world(swim_w, g_sw, -1, {}, false, false, -1, -1, -1, 0.0f);
+                    if (!dump_dir.empty()) {
+                        renderer.request_screenshot(dump_dir + "/swimmer_shoreline_swim.png");
+                    }
+                    renderer.end_frame();
+                    ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                }
+                // (b) Idle snorkel-hover (t = 1.20 s -> snorkel dry above water, body submerged beneath)
+                {
+                    const auto hover_w = build_swimmer_world(ants::sim::UnitState::Swimming, 1006u);
+                    renderer.pin_animation_clock(1200u);
+                    renderer.begin_frame();
+                    renderer.render_world(hover_w, g_sw, -1, {}, false, false, -1, -1, -1, 0.0f);
+                    if (!dump_dir.empty()) {
+                        renderer.request_screenshot(dump_dir + "/swimmer_shoreline_idle_hover.png");
+                    }
+                    renderer.end_frame();
+                    ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                }
+                // (c) Idle upright head-peek (t = 3.16 s -> full head/goggles/antennae/snorkel dry + surfacing ring!)
+                {
+                    const auto peek_w = build_swimmer_world(ants::sim::UnitState::Swimming, 1006u);
+                    renderer.pin_animation_clock(3160u);
+                    renderer.begin_frame();
+                    renderer.render_world(peek_w, g_sw, -1, {}, false, false, -1, -1, -1, 0.0f);
+                    if (!dump_dir.empty()) {
+                        renderer.request_screenshot(dump_dir + "/swimmer_shoreline_idle_peek.png");
+                    }
+                    renderer.end_frame();
+                    ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                }
+
+                // Live-GL top-right real 3D `lunchbox.glb` carrying-food HUD badge QA screenshots:
+                //   1. hud_carry_badge_single.png — single carrying ant (icon-only 36x34 badge, zero text)
+                //   2. hud_carry_badge_group.png  — 4 selected ants with 2 carrying (70x34 badge + "2/4")
+                {
+                    ants::sim::WorldState cw = sim_sw.get_world_state();
+                    cw.fog_of_war_enabled = false;
+                    cw.match_time_remaining_ms = 245000u;
+                    cw.ants.clear();
+                    for (uint32_t i = 0u; i < 4u; ++i) {
+                        ants::sim::AntSnapshot a{};
+                        a.id = 8100u + i;
+                        a.player_id = 0u;
+                        a.type = ants::sim::AntType::Worker;
+                        a.state = ants::sim::UnitState::Idle;
+                        a.facing = 4u;
+                        a.tile_x = bay_x + static_cast<int32_t>(i);
+                        a.tile_y = bay_y + 1;
+                        a.px = a.tile_x * 32 + 16;
+                        a.py = a.tile_y * 32 + 16;
+                        a.hp = 10u;
+                        a.max_hp = 10u;
+                        a.is_holding = (i < 2u);
+                        cw.ants.push_back(a);
+                    }
+
+                    ants::app::HUD carry_hud;
+                    g_smoke_clock_ms = 2200u;
+                    carry_hud.set_ticks_function(&smoke_clock_ms);
+                    carry_hud.set_text_metrics(&renderer);
+                    carry_hud.set_layout(full_death);
+                    carry_hud.set_modern_3d_hud(true);
+                    carry_hud.init(0u);
+                    renderer.camera().set_zoom(1.25f, full_death.view().w / 2, full_death.view().h / 2, islands_sw.width, islands_sw.height);
+                    renderer.camera().center_on((bay_x + 1) * 32 + 16, (bay_y + 1) * 32 + 16, islands_sw.width, islands_sw.height);
+                    renderer.pin_animation_clock(2200u);
+
+                    auto read_rect_checksum = [&](const ants::app::LayoutRect& r) -> uint64_t {
+                        int32_t ow = 0, oh = 0;
+                        renderer.get_output_size(ow, oh);
+                        if (ow <= 0 || oh <= 0) return 0u;
+                        std::vector<uint8_t> rgba(static_cast<size_t>(ow) * static_cast<size_t>(oh) * 4u, 0u);
+                        if (!renderer.backend()->read_pixels_rgba(nullptr, rgba.data(), ow * 4)) return 0u;
+                        const int32_t x0 = std::clamp(r.x, 0, ow);
+                        const int32_t y0 = std::clamp(r.y, 0, oh);
+                        const int32_t x1 = std::clamp(r.right(), 0, ow);
+                        const int32_t y1 = std::clamp(r.bottom(), 0, oh);
+                        uint64_t acc = 0u;
+                        for (int32_t py = y0; py < y1; ++py) {
+                            for (int32_t px = x0; px < x1; ++px) {
+                                const size_t off = (static_cast<size_t>(py) * static_cast<size_t>(ow) + static_cast<size_t>(px)) * 4u;
+                                acc += static_cast<uint64_t>(rgba[off]) + static_cast<uint64_t>(rgba[off + 1u]) * 3u +
+                                       static_cast<uint64_t>(rgba[off + 2u]) * 7u;
+                            }
+                        }
+                        return acc;
+                    };
+
+                    // Baseline (unselected) checksum inside badge region
+                    carry_hud.clear_selection();
+                    renderer.begin_frame();
+                    renderer.render_world(cw, g_sw, -1, {}, false, false, -1, -1, -1, 0.0f);
+                    carry_hud.render(renderer, archive, cw, renderer.camera());
+                    const uint64_t base_sum = read_rect_checksum(carry_hud.hud_3d().layout().carry_icon_single);
+                    renderer.end_frame();
+                    ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+                    // (1) Single carrying ant -> icon-only 36x34 badge
+                    carry_hud.select_ant(8100u);
+                    renderer.begin_frame();
+                    renderer.render_world(cw, g_sw, 8100, {8100u}, false, false, -1, -1, -1, 0.0f);
+                    carry_hud.render(renderer, archive, cw, renderer.camera());
+                    const uint64_t single_sum = read_rect_checksum(carry_hud.hud_3d().layout().carry_icon_single);
+                    if (!dump_dir.empty()) {
+                        renderer.request_screenshot(dump_dir + "/hud_carry_badge_single.png");
+                    }
+                    renderer.end_frame();
+                    ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                    ASSERT_NE(single_sum, base_sum);
+
+                    // (2) Multi-select 4 ants with 2 carrying -> 70x34 badge with 3D lunchbox + "2/4"
+                    const std::vector<uint32_t> grp = {8100u, 8101u, 8102u, 8103u};
+                    carry_hud.set_selected_ant_ids(grp);
+                    renderer.begin_frame();
+                    renderer.render_world(cw, g_sw, 8100, grp, false, false, -1, -1, -1, 0.0f);
+                    carry_hud.render(renderer, archive, cw, renderer.camera());
+                    const uint64_t grp_sum = read_rect_checksum(carry_hud.hud_3d().layout().carry_icon_group);
+                    if (!dump_dir.empty()) {
+                        renderer.request_screenshot(dump_dir + "/hud_carry_badge_group.png");
+                    }
+                    renderer.end_frame();
+                    ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                    ASSERT_NE(grp_sum, 0u);
+                }
+            }
         }
 
         renderer.shutdown();

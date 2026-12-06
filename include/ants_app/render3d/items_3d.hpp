@@ -19,6 +19,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace ants::app::render3d {
@@ -30,7 +31,9 @@ public:
         uint32_t base_instance{0};
         uint32_t instance_count{0};
         bool skip_shadow{false};
+        bool is_grass{false};
         bool is_jello{false};
+        bool is_powerup{false};
     };
 
     ItemsRenderer3D() = default;
@@ -60,6 +63,16 @@ public:
     const std::vector<DrawGroup>& draw_groups() const noexcept { return draw_groups_; }
     const std::vector<FireEmitter3D>& fire_emitters() const noexcept { return fire_emitters_; }
     const std::vector<SparkEmitter3D>& spark_emitters() const noexcept { return spark_emitters_; }
+    const GlModelAsset* load_anthill_asset(uint8_t team_id,
+                                           const ModelPackBundle& bundle,
+                                           TextureLibrary3D& tex_lib,
+                                           gl::GLuint shared_instance_vbo,
+                                           float* scale_out = nullptr);
+    const GlModelAsset* load_item_asset_by_name(std::string_view lower_name,
+                                                const ModelPackBundle& bundle,
+                                                TextureLibrary3D& tex_lib,
+                                                gl::GLuint shared_instance_vbo,
+                                                float* scale_out = nullptr);
     uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
     size_t loaded_model_count() const noexcept { return loaded_count_; }
 
@@ -76,6 +89,8 @@ private:
     std::vector<std::unique_ptr<GlModelAsset>> models_;
     std::vector<uint8_t> load_attempted_;
     std::vector<uint8_t> skip_shadow_;
+    std::vector<uint8_t> is_grass_;
+    std::vector<uint8_t> is_powerup_;
     std::unordered_map<int32_t, std::vector<InstanceData3D>> buckets_;
     std::vector<int32_t> active_item_order_;
     std::vector<InstanceData3D> flat_instances_;
@@ -84,13 +99,14 @@ private:
     std::vector<SparkEmitter3D> spark_emitters_;
     std::unordered_map<uint64_t, float> fire_spawn_time_;
     std::unordered_map<uint64_t, float> bomb_spawn_time_;
+    std::unordered_set<uint64_t> emitted_anchors_;
+    std::unordered_set<uint64_t> active_fires_;
+    std::unordered_set<uint64_t> active_bombs_;
     uint32_t last_map_w_{0};
     uint32_t last_map_h_{0};
     float last_time_sec_{-1.0f};
     bool has_initial_frame_{false};
     int32_t lunchbox_item_idx_{-1};
-    int32_t dflower1_item_idx_{-1};
-    int32_t flower1_chd_id_{421};
     size_t loaded_count_{0};
     uint64_t vram_bytes_{0};
 };

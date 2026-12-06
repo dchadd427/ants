@@ -465,41 +465,8 @@ void test_dialogs_and_pages(const assets::AssetArchive& arc) {
         invite.other_player = 1;
         t.sim.apply_command(invite);
         hud.update(t.sim.get_world_state(), 1);
-        check(hud.alliance_dialog() == HUD::AllianceDialog::Invitation, at + "Bob sees the invitation of Alice");
-        // Accept is at (152, 260) 80 x 24 of the dialog: the press at the old place (without the move) is nothing, at its place on screen it accepts
-        auto press_release = [&](int32_t x, int32_t y) {
-            hud.handle_mouse_down(x, y, SDL_BUTTON_LEFT, t.sim, t.cam);
-            hud.handle_mouse_up(x, y, SDL_BUTTON_LEFT, t.sim, t.cam);
-            hud.update(t.sim.get_world_state(), 1);
-        };
-        if (!layout.is_classic()) {
-            press_release(152 + 10, 260 + 10);
-            check(hud.alliance_dialog() == HUD::AllianceDialog::Invitation && t.sim.get_world_state().player_alliances[1] != 0, at + "a click at the original's place of Accept does nothing");
-        }
-        {
-            Spy spy(arc);
-            g_clock = 5000;
-            hud.render(spy, arc, t.sim.get_world_state(), t.cam);
-            bool accept_drawn = false;
-            for (const Spy::Ev& e : spy.events) {
-                if (e.kind == Spy::Kind::Sprite && e.name == "accpt1.bmp") accept_drawn = e.x == 152 && e.y == 260 && e.ox == m.x && e.oy == m.y;
-            }
-            check(accept_drawn, at + "Accept is drawn at (152, 260) under the dialog origin");
-        }
-        hud.handle_mouse_motion(152 + m.x + 10, 260 + m.y + 10, t.sim, t.cam);                 // the hover picture of Accept, at its place on screen only
-        {
-            Spy hover(arc);
-            g_clock = 6000;
-            hud.render(hover, arc, t.sim.get_world_state(), t.cam);
-            check(hover.has_sprite_at("accpt2.bmp", 152, 260), at + "Accept shows its hover picture when the pointer is on it at its place on screen");
-            hud.handle_mouse_motion(152 + 10, 260 + 10, t.sim, t.cam);
-            Spy away(arc);
-            hud.render(away, arc, t.sim.get_world_state(), t.cam);
-            check(layout.is_classic() ? away.has_sprite_at("accpt2.bmp", 152, 260) : !away.has_sprite_at("accpt2.bmp", 152, 260), at + (layout.is_classic() ? "(the original's own place is its place)" : "... and not at the original's place of it"));
-            hud.handle_mouse_motion(152 + m.x + 10, 260 + m.y + 10, t.sim, t.cam);
-        }
-        press_release(152 + m.x + 10, 260 + m.y + 10);
-        check(t.sim.get_world_state().player_alliances[1] == 0 && t.sim.get_world_state().player_alliances[0] == 1, at + "a click at Accept's place on screen forms the team of Bob and Alice");
+        check(hud.alliance_dialog() == HUD::AllianceDialog::None, at + "mid-game alliance invitation dialog is suppressed");
+        (void)m;
     }
 
     // --- the quick help of the original during a match: its own pictures, drawn over the map view with the HUD around them

@@ -1,0 +1,1471 @@
+/* ==========================================================================
+   Ants & Uncles — Theme System (15 Cohesive Themes: 9 Dark + 6 Light)
+   Applied via document.documentElement.dataset.theme = '<id>'
+   ========================================================================== */
+
+/* 1. Colony Obsidian (Default — Deep Slate & Warm Amber Gold) */
+:root,
+[data-theme="colony-obsidian"] {
+  color-scheme: dark;
+  accent-color: var(--gold);
+  --bg: #070b10;
+  --bg-deep: #070b10;
+  --bg-elev: #0e151f;
+  --glass: rgba(11, 18, 27, 0.86);
+  --glass-solid: #0e1318;
+  --glass-card: rgba(16, 24, 35, 0.78);
+  --glass-hover: rgba(24, 36, 52, 0.92);
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --border-gold: rgba(240, 188, 86, 0.38);
+  --border-emerald: rgba(22, 138, 74, 0.55);
+  --gold: #f0bc56;
+  --gold-dim: #c6943a;
+  --accent: #f0bc56;
+  --accent-soft: rgba(240, 188, 86, 0.14);
+  --accent-glow: rgba(240, 188, 86, 0.42);
+  --emerald: #168a4a;
+  --emerald-hi: #1fa35a;
+  --clay: #c85224;
+  --text: #eef3f7;
+  --text-dim: #9ab0c2;
+  --text-muted: #677b8e;
+
+  --shell-bg:
+    radial-gradient(ellipse 900px 520px at 14% 8%, rgba(200, 82, 36, 0.17), transparent 65%),
+    radial-gradient(ellipse 820px 520px at 88% 92%, rgba(22, 138, 74, 0.18), transparent 65%),
+    radial-gradient(ellipse 600px 400px at 52% 45%, rgba(240, 188, 86, 0.05), transparent 70%),
+    linear-gradient(165deg, #0b121b 0%, #090e15 55%, #070b10 100%);
+  --topnav-bg: linear-gradient(180deg, rgba(14, 21, 31, 0.96) 0%, rgba(11, 18, 27, 0.9) 100%);
+  --topnav-border: rgba(240, 188, 86, 0.22);
+  --sidebar-bg: rgba(10, 15, 22, 0.88);
+  --chat-bg: rgba(9, 14, 21, 0.94);
+  --chat-border: rgba(240, 188, 86, 0.22);
+  --modal-bg: linear-gradient(165deg, #101824 0%, #0b1119 100%);
+  --modal-nav-bg: rgba(7, 11, 16, 0.45);
+  --modal-foot-bg: rgba(7, 11, 16, 0.65);
+  --input-bg: rgba(7, 11, 16, 0.92);
+  --card-surface: rgba(9, 14, 21, 0.85);
+  --slot-bg: linear-gradient(180deg, rgba(20, 27, 38, 0.86) 0%, rgba(12, 17, 25, 0.92) 100%);
+  --slot-hover-bg: linear-gradient(180deg, rgba(26, 36, 50, 0.94) 0%, rgba(15, 22, 32, 0.96) 100%);
+  --slot-list-bg: rgba(14, 21, 31, 0.42);
+  --slot-list-hover-bg: rgba(22, 34, 48, 0.72);
+  --slot-center-bg: rgba(7, 11, 16, 0.48);
+  --scrollbar-track: rgba(7, 11, 16, 0.4);
+  --scrollbar-thumb: rgba(154, 176, 194, 0.24);
+  --scrollbar-thumb-hover: rgba(240, 188, 86, 0.42);
+  --brand-bg: #140c0a;
+  --toast-bg: rgba(14, 21, 31, 0.96);
+  --splash-bg:
+    radial-gradient(ellipse 680px 420px at 50% 42%, rgba(240, 188, 86, 0.14), transparent 68%),
+    radial-gradient(ellipse 920px 560px at 22% 82%, rgba(22, 138, 74, 0.22), transparent 68%),
+    radial-gradient(ellipse 840px 520px at 80% 18%, rgba(200, 82, 36, 0.2), transparent 68%),
+    linear-gradient(168deg, #0b121b 0%, #080d14 55%, #06090e 100%);
+}
+
+/* 2. Amber Anthill (Warm Espresso Brown, Burnt Honey & Crimson Accents) */
+[data-theme="amber-anthill"] {
+  --bg: #120b07;
+  --bg-deep: #120b07;
+  --bg-elev: #21140d;
+  --glass: rgba(28, 17, 11, 0.9);
+  --glass-solid: #1a100a;
+  --glass-card: rgba(36, 22, 14, 0.82);
+  --glass-hover: rgba(50, 31, 19, 0.94);
+  --border: rgba(245, 186, 118, 0.12);
+  --border-strong: rgba(245, 186, 118, 0.22);
+  --border-gold: rgba(245, 166, 35, 0.44);
+  --border-emerald: rgba(200, 62, 43, 0.55);
+  --gold: #f5a623;
+  --gold-dim: #c97f14;
+  --accent: #f5a623;
+  --accent-soft: rgba(245, 166, 35, 0.16);
+  --accent-glow: rgba(245, 166, 35, 0.44);
+  --emerald: #b54224;
+  --emerald-hi: #d65531;
+  --clay: #c83e2b;
+  --text: #f7ede2;
+  --text-dim: #c8b09b;
+  --text-muted: #937864;
+
+  --shell-bg:
+    radial-gradient(ellipse 900px 540px at 16% 10%, rgba(200, 62, 43, 0.22), transparent 65%),
+    radial-gradient(ellipse 840px 540px at 86% 90%, rgba(245, 166, 35, 0.16), transparent 65%),
+    radial-gradient(ellipse 560px 360px at 50% 45%, rgba(168, 88, 32, 0.08), transparent 70%),
+    linear-gradient(165deg, #1b100a 0%, #150c08 55%, #120b07 100%);
+  --topnav-bg: linear-gradient(180deg, rgba(33, 20, 13, 0.97) 0%, rgba(24, 14, 9, 0.93) 100%);
+  --topnav-border: rgba(245, 166, 35, 0.28);
+  --sidebar-bg: rgba(22, 13, 8, 0.9);
+  --chat-bg: rgba(20, 12, 8, 0.95);
+  --chat-border: rgba(245, 166, 35, 0.26);
+  --modal-bg: linear-gradient(165deg, #24160e 0%, #170e09 100%);
+  --modal-nav-bg: rgba(15, 9, 6, 0.55);
+  --modal-foot-bg: rgba(15, 9, 6, 0.72);
+  --input-bg: rgba(15, 9, 6, 0.92);
+  --card-surface: rgba(24, 14, 9, 0.88);
+  --slot-bg: linear-gradient(180deg, rgba(38, 24, 15, 0.88) 0%, rgba(24, 14, 9, 0.94) 100%);
+  --slot-hover-bg: linear-gradient(180deg, rgba(52, 32, 20, 0.95) 0%, rgba(31, 18, 11, 0.97) 100%);
+  --slot-list-bg: rgba(31, 19, 12, 0.52);
+  --slot-list-hover-bg: rgba(46, 28, 17, 0.78);
+  --slot-center-bg: rgba(15, 9, 6, 0.55);
+  --scrollbar-track: rgba(18, 11, 7, 0.45);
+  --scrollbar-thumb: rgba(200, 154, 112, 0.28);
+  --scrollbar-thumb-hover: rgba(245, 166, 35, 0.52);
+  --brand-bg: #26120a;
+  --toast-bg: rgba(31, 19, 12, 0.97);
+  --splash-bg:
+    radial-gradient(ellipse 680px 420px at 50% 42%, rgba(245, 166, 35, 0.18), transparent 68%),
+    radial-gradient(ellipse 920px 560px at 22% 82%, rgba(200, 62, 43, 0.22), transparent 68%),
+    linear-gradient(168deg, #1b100a 0%, #140b07 55%, #0e0805 100%);
+}
+
+/* 3. Emerald Canopy (Deep Forest Pine, Jade & Glowing Moss) */
+[data-theme="emerald-canopy"] {
+  --bg: #05110c;
+  --bg-deep: #05110c;
+  --bg-elev: #0c2017;
+  --glass: rgba(9, 25, 18, 0.88);
+  --glass-solid: #0a1a13;
+  --glass-card: rgba(13, 33, 24, 0.8);
+  --glass-hover: rgba(19, 47, 34, 0.92);
+  --border: rgba(167, 243, 208, 0.1);
+  --border-strong: rgba(167, 243, 208, 0.18);
+  --border-gold: rgba(52, 211, 153, 0.42);
+  --border-emerald: rgba(163, 230, 53, 0.5);
+  --gold: #34d399;
+  --gold-dim: #10b981;
+  --accent: #34d399;
+  --accent-soft: rgba(52, 211, 153, 0.15);
+  --accent-glow: rgba(52, 211, 153, 0.42);
+  --emerald: #15803d;
+  --emerald-hi: #22c55e;
+  --clay: #a3e635;
+  --text: #eaf7f0;
+  --text-dim: #9ec4b2;
+  --text-muted: #658a78;
+
+  --shell-bg:
+    radial-gradient(ellipse 900px 540px at 14% 8%, rgba(163, 230, 53, 0.13), transparent 65%),
+    radial-gradient(ellipse 840px 540px at 88% 90%, rgba(16, 185, 129, 0.2), transparent 65%),
+    radial-gradient(ellipse 560px 360px at 50% 45%, rgba(52, 211, 153, 0.06), transparent 70%),
+    linear-gradient(165deg, #081a12 0%, #06140e 55%, #05110c 100%);
+  --topnav-bg: linear-gradient(180deg, rgba(11, 30, 22, 0.96) 0%, rgba(8, 22, 16, 0.92) 100%);
+  --topnav-border: rgba(52, 211, 153, 0.26);
+  --sidebar-bg: rgba(7, 20, 14, 0.9);
+  --chat-bg: rgba(7, 19, 14, 0.95);
+  --chat-border: rgba(52, 211, 153, 0.24);
+  --modal-bg: linear-gradient(165deg, #0d2319 0%, #081610 100%);
+  --modal-nav-bg: rgba(5, 15, 11, 0.52);
+  --modal-foot-bg: rgba(5, 15, 11, 0.72);
+  --input-bg: rgba(5, 14, 10, 0.92);
+  --card-surface: rgba(8, 22, 16, 0.86);
+  --slot-bg: linear-gradient(180deg, rgba(15, 38, 28, 0.88) 0%, rgba(9, 23, 17, 0.94) 100%);
+  --slot-hover-bg: linear-gradient(180deg, rgba(22, 54, 40, 0.94) 0%, rgba(12, 31, 22, 0.96) 100%);
+  --slot-list-bg: rgba(11, 28, 20, 0.48);
+  --slot-list-hover-bg: rgba(18, 44, 32, 0.76);
+  --slot-center-bg: rgba(5, 15, 10, 0.52);
+  --scrollbar-track: rgba(5, 17, 12, 0.45);
+  --scrollbar-thumb: rgba(110, 205, 165, 0.26);
+  --scrollbar-thumb-hover: rgba(52, 211, 153, 0.5);
+  --brand-bg: #081e14;
+  --toast-bg: rgba(11, 29, 21, 0.96);
+  --splash-bg:
+    radial-gradient(ellipse 680px 420px at 50% 42%, rgba(52, 211, 153, 0.16), transparent 68%),
+    radial-gradient(ellipse 920px 560px at 22% 82%, rgba(163, 230, 53, 0.16), transparent 68%),
+    linear-gradient(168deg, #081a12 0%, #05120c 55%, #040d09 100%);
+}
+
+/* 4. Crimson Swarm (Volcanic Charcoal, Blood Ruby & Ember Gold) */
+[data-theme="crimson-swarm"] {
+  --bg: #110709;
+  --bg-deep: #110709;
+  --bg-elev: #1f0e12;
+  --glass: rgba(26, 12, 16, 0.9);
+  --glass-solid: #170a0d;
+  --glass-card: rgba(34, 15, 20, 0.82);
+  --glass-hover: rgba(48, 21, 28, 0.94);
+  --border: rgba(253, 164, 175, 0.1);
+  --border-strong: rgba(253, 164, 175, 0.2);
+  --border-gold: rgba(244, 63, 94, 0.44);
+  --border-emerald: rgba(245, 158, 11, 0.52);
+  --gold: #f43f5e;
+  --gold-dim: #e11d48;
+  --accent: #f43f5e;
+  --accent-soft: rgba(244, 63, 94, 0.16);
+  --accent-glow: rgba(244, 63, 94, 0.45);
+  --emerald: #d97706;
+  --emerald-hi: #f59e0b;
+  --clay: #f59e0b;
+  --text: #f8ecee;
+  --text-dim: #c9a7ae;
+  --text-muted: #8f6c74;
+
+  --shell-bg:
+    radial-gradient(ellipse 900px 540px at 14% 8%, rgba(244, 63, 94, 0.2), transparent 65%),
+    radial-gradient(ellipse 840px 540px at 88% 90%, rgba(245, 158, 11, 0.14), transparent 65%),
+    radial-gradient(ellipse 560px 360px at 52% 45%, rgba(190, 18, 60, 0.08), transparent 70%),
+    linear-gradient(165deg, #190a0e 0%, #14080b 55%, #110709 100%);
+  --topnav-bg: linear-gradient(180deg, rgba(31, 14, 18, 0.97) 0%, rgba(22, 10, 13, 0.92) 100%);
+  --topnav-border: rgba(244, 63, 94, 0.28);
+  --sidebar-bg: rgba(20, 9, 12, 0.9);
+  --chat-bg: rgba(19, 8, 11, 0.95);
+  --chat-border: rgba(244, 63, 94, 0.26);
+  --modal-bg: linear-gradient(165deg, #220f14 0%, #15090c 100%);
+  --modal-nav-bg: rgba(14, 6, 8, 0.54);
+  --modal-foot-bg: rgba(14, 6, 8, 0.72);
+  --input-bg: rgba(14, 6, 8, 0.92);
+  --card-surface: rgba(23, 10, 14, 0.88);
+  --slot-bg: linear-gradient(180deg, rgba(38, 17, 23, 0.88) 0%, rgba(23, 10, 13, 0.94) 100%);
+  --slot-hover-bg: linear-gradient(180deg, rgba(52, 23, 31, 0.94) 0%, rgba(31, 13, 18, 0.96) 100%);
+  --slot-list-bg: rgba(29, 13, 17, 0.5);
+  --slot-list-hover-bg: rgba(45, 20, 26, 0.78);
+  --slot-center-bg: rgba(14, 6, 8, 0.54);
+  --scrollbar-track: rgba(17, 7, 9, 0.45);
+  --scrollbar-thumb: rgba(225, 138, 154, 0.26);
+  --scrollbar-thumb-hover: rgba(244, 63, 94, 0.52);
+  --brand-bg: #240a10;
+  --toast-bg: rgba(29, 13, 17, 0.97);
+  --splash-bg:
+    radial-gradient(ellipse 680px 420px at 50% 42%, rgba(244, 63, 94, 0.18), transparent 68%),
+    radial-gradient(ellipse 920px 560px at 22% 82%, rgba(245, 158, 11, 0.16), transparent 68%),
+    linear-gradient(168deg, #190a0e 0%, #13070a 55%, #0d0507 100%);
+}
+
+/* 5. Arctic Tundra (Midnight Frost, Glacier Cyan & Ice Silver) */
+[data-theme="arctic-tundra"] {
+  --bg: #060d17;
+  --bg-deep: #060d17;
+  --bg-elev: #0e1b2d;
+  --glass: rgba(11, 22, 37, 0.88);
+  --glass-solid: #0a1524;
+  --glass-card: rgba(15, 29, 48, 0.8);
+  --glass-hover: rgba(22, 42, 68, 0.92);
+  --border: rgba(186, 230, 253, 0.11);
+  --border-strong: rgba(186, 230, 253, 0.2);
+  --border-gold: rgba(56, 189, 248, 0.44);
+  --border-emerald: rgba(14, 165, 233, 0.52);
+  --gold: #38bdf8;
+  --gold-dim: #0284c7;
+  --accent: #38bdf8;
+  --accent-soft: rgba(56, 189, 248, 0.15);
+  --accent-glow: rgba(56, 189, 248, 0.44);
+  --emerald: #0284c7;
+  --emerald-hi: #0ea5e9;
+  --clay: #cbd5e1;
+  --text: #eef6ff;
+  --text-dim: #a3bed8;
+  --text-muted: #6c87a3;
+
+  --shell-bg:
+    radial-gradient(ellipse 900px 540px at 14% 8%, rgba(56, 189, 248, 0.18), transparent 65%),
+    radial-gradient(ellipse 840px 540px at 88% 90%, rgba(148, 163, 184, 0.14), transparent 65%),
+    radial-gradient(ellipse 560px 360px at 52% 45%, rgba(125, 211, 252, 0.06), transparent 70%),
+    linear-gradient(165deg, #0a1526 0%, #08111e 55%, #060d17 100%);
+  --topnav-bg: linear-gradient(180deg, rgba(14, 27, 45, 0.96) 0%, rgba(10, 20, 34, 0.92) 100%);
+  --topnav-border: rgba(56, 189, 248, 0.26);
+  --sidebar-bg: rgba(9, 18, 31, 0.9);
+  --chat-bg: rgba(8, 17, 29, 0.95);
+  --chat-border: rgba(56, 189, 248, 0.25);
+  --modal-bg: linear-gradient(165deg, #102036 0%, #091321 100%);
+  --modal-nav-bg: rgba(6, 13, 23, 0.52);
+  --modal-foot-bg: rgba(6, 13, 23, 0.72);
+  --input-bg: rgba(6, 13, 23, 0.92);
+  --card-surface: rgba(10, 20, 35, 0.88);
+  --slot-bg: linear-gradient(180deg, rgba(17, 33, 54, 0.88) 0%, rgba(10, 20, 34, 0.94) 100%);
+  --slot-hover-bg: linear-gradient(180deg, rgba(24, 46, 74, 0.94) 0%, rgba(14, 27, 45, 0.96) 100%);
+  --slot-list-bg: rgba(12, 24, 40, 0.48);
+  --slot-list-hover-bg: rgba(20, 38, 62, 0.76);
+  --slot-center-bg: rgba(6, 13, 23, 0.52);
+  --scrollbar-track: rgba(6, 13, 23, 0.45);
+  --scrollbar-thumb: rgba(148, 197, 235, 0.26);
+  --scrollbar-thumb-hover: rgba(56, 189, 248, 0.5);
+  --brand-bg: #0b192c;
+  --toast-bg: rgba(13, 25, 42, 0.97);
+  --splash-bg:
+    radial-gradient(ellipse 680px 420px at 50% 42%, rgba(56, 189, 248, 0.18), transparent 68%),
+    radial-gradient(ellipse 920px 560px at 22% 82%, rgba(203, 213, 225, 0.14), transparent 68%),
+    linear-gradient(168deg, #0a1526 0%, #07101c 55%, #050b14 100%);
+}
+
+/* 6. Neon Cyber (Obsidian Indigo, Electric Violet & Cyber Cyan) */
+[data-theme="neon-cyber"] {
+  --bg: #090714;
+  --bg-deep: #090714;
+  --bg-elev: #141029;
+  --glass: rgba(17, 13, 35, 0.9);
+  --glass-solid: #110d24;
+  --glass-card: rgba(22, 17, 45, 0.82);
+  --glass-hover: rgba(33, 25, 66, 0.94);
+  --border: rgba(196, 181, 253, 0.12);
+  --border-strong: rgba(196, 181, 253, 0.22);
+  --border-gold: rgba(168, 85, 247, 0.48);
+  --border-emerald: rgba(34, 211, 238, 0.52);
+  --gold: #c084fc;
+  --gold-dim: #9333ea;
+  --accent: #a855f7;
+  --accent-soft: rgba(168, 85, 247, 0.18);
+  --accent-glow: rgba(168, 85, 247, 0.48);
+  --emerald: #0891b2;
+  --emerald-hi: #22d3ee;
+  --clay: #22d3ee;
+  --text: #f2efff;
+  --text-dim: #b4a7d6;
+  --text-muted: #7c6ea3;
+
+  --shell-bg:
+    radial-gradient(ellipse 900px 540px at 14% 8%, rgba(168, 85, 247, 0.22), transparent 65%),
+    radial-gradient(ellipse 840px 540px at 88% 90%, rgba(34, 211, 238, 0.16), transparent 65%),
+    radial-gradient(ellipse 560px 360px at 52% 45%, rgba(139, 92, 246, 0.08), transparent 70%),
+    linear-gradient(165deg, #100c22 0%, #0c091a 55%, #090714 100%);
+  --topnav-bg: linear-gradient(180deg, rgba(20, 16, 41, 0.97) 0%, rgba(14, 11, 30, 0.93) 100%);
+  --topnav-border: rgba(168, 85, 247, 0.3);
+  --sidebar-bg: rgba(13, 10, 28, 0.91);
+  --chat-bg: rgba(12, 9, 26, 0.95);
+  --chat-border: rgba(168, 85, 247, 0.28);
+  --modal-bg: linear-gradient(165deg, #181333 0%, #0e0b1f 100%);
+  --modal-nav-bg: rgba(9, 7, 20, 0.54);
+  --modal-foot-bg: rgba(9, 7, 20, 0.72);
+  --input-bg: rgba(9, 7, 20, 0.92);
+  --card-surface: rgba(15, 11, 32, 0.88);
+  --slot-bg: linear-gradient(180deg, rgba(26, 20, 52, 0.88) 0%, rgba(15, 11, 31, 0.94) 100%);
+  --slot-hover-bg: linear-gradient(180deg, rgba(37, 28, 72, 0.94) 0%, rgba(21, 16, 43, 0.96) 100%);
+  --slot-list-bg: rgba(19, 15, 38, 0.5);
+  --slot-list-hover-bg: rgba(31, 24, 62, 0.78);
+  --slot-center-bg: rgba(9, 7, 20, 0.55);
+  --scrollbar-track: rgba(9, 7, 20, 0.45);
+  --scrollbar-thumb: rgba(168, 85, 247, 0.3);
+  --scrollbar-thumb-hover: rgba(34, 211, 238, 0.54);
+  --brand-bg: #170f2e;
+  --toast-bg: rgba(20, 15, 42, 0.97);
+  --splash-bg:
+    radial-gradient(ellipse 680px 420px at 50% 42%, rgba(168, 85, 247, 0.2), transparent 68%),
+    radial-gradient(ellipse 920px 560px at 22% 82%, rgba(34, 211, 238, 0.16), transparent 68%),
+    linear-gradient(168deg, #100c22 0%, #0b0818 55%, #070510 100%);
+}
+
+/* 7. Royal Sapphire (Deep Marine Sapphire, Brass Gold & Teal) */
+[data-theme="royal-sapphire"] {
+  color-scheme: dark;
+  --bg: #060d1c;
+  --bg-deep: #060d1c;
+  --bg-elev: #0e1b36;
+  --glass: rgba(10, 21, 44, 0.89);
+  --glass-solid: #0b162e;
+  --glass-card: rgba(15, 29, 58, 0.82);
+  --glass-hover: rgba(22, 42, 82, 0.94);
+  --border: rgba(191, 219, 254, 0.11);
+  --border-strong: rgba(191, 219, 254, 0.21);
+  --border-gold: rgba(234, 179, 8, 0.44);
+  --border-emerald: rgba(20, 184, 166, 0.54);
+  --gold: #eab308;
+  --gold-dim: #ca8a04;
+  --accent: #eab308;
+  --accent-soft: rgba(234, 179, 8, 0.16);
+  --accent-glow: rgba(234, 179, 8, 0.42);
+  --emerald: #0d9488;
+  --emerald-hi: #14b8a6;
+  --clay: #14b8a6;
+  --text: #eef4ff;
+  --text-dim: #9eb6d9;
+  --text-muted: #6982a8;
+
+  --shell-bg:
+    radial-gradient(ellipse 900px 540px at 14% 8%, rgba(234, 179, 8, 0.14), transparent 65%),
+    radial-gradient(ellipse 840px 540px at 88% 90%, rgba(20, 184, 166, 0.2), transparent 65%),
+    radial-gradient(ellipse 560px 360px at 52% 45%, rgba(59, 130, 246, 0.1), transparent 70%),
+    linear-gradient(165deg, #0b1730 0%, #081124 55%, #060d1c 100%);
+  --topnav-bg: linear-gradient(180deg, rgba(14, 27, 54, 0.97) 0%, rgba(10, 20, 41, 0.93) 100%);
+  --topnav-border: rgba(234, 179, 8, 0.28);
+  --sidebar-bg: rgba(9, 18, 37, 0.91);
+  --chat-bg: rgba(8, 17, 35, 0.95);
+  --chat-border: rgba(234, 179, 8, 0.26);
+  --modal-bg: linear-gradient(165deg, #102143 0%, #091329 100%);
+  --modal-nav-bg: rgba(6, 13, 28, 0.54);
+  --modal-foot-bg: rgba(6, 13, 28, 0.72);
+  --input-bg: rgba(6, 13, 28, 0.92);
+  --card-surface: rgba(10, 21, 44, 0.88);
+  --slot-bg: linear-gradient(180deg, rgba(17, 34, 68, 0.88) 0%, rgba(10, 21, 43, 0.94) 100%);
+  --slot-hover-bg: linear-gradient(180deg, rgba(25, 48, 94, 0.94) 0%, rgba(14, 29, 58, 0.96) 100%);
+  --slot-list-bg: rgba(13, 26, 52, 0.5);
+  --slot-list-hover-bg: rgba(21, 41, 80, 0.78);
+  --slot-center-bg: rgba(6, 13, 28, 0.54);
+  --scrollbar-track: rgba(6, 13, 28, 0.45);
+  --scrollbar-thumb: rgba(158, 182, 217, 0.28);
+  --scrollbar-thumb-hover: rgba(234, 179, 8, 0.52);
+  --brand-bg: #0b1833;
+  --toast-bg: rgba(13, 26, 52, 0.97);
+  --splash-bg:
+    radial-gradient(ellipse 680px 420px at 50% 42%, rgba(234, 179, 8, 0.16), transparent 68%),
+    radial-gradient(ellipse 920px 560px at 22% 82%, rgba(20, 184, 166, 0.18), transparent 68%),
+    linear-gradient(168deg, #0b1730 0%, #071022 55%, #050a16 100%);
+}
+
+/* 8. Volcanic Basalt (Basalt Smoke, Copper Bronze & Ember Amber) */
+[data-theme="volcanic-basalt"] {
+  color-scheme: dark;
+  --bg: #0e0c0c;
+  --bg-deep: #0e0c0c;
+  --bg-elev: #1c1817;
+  --glass: rgba(24, 20, 19, 0.9);
+  --glass-solid: #161312;
+  --glass-card: rgba(31, 27, 25, 0.82);
+  --glass-hover: rgba(45, 39, 36, 0.94);
+  --border: rgba(231, 213, 200, 0.11);
+  --border-strong: rgba(231, 213, 200, 0.21);
+  --border-gold: rgba(234, 124, 60, 0.46);
+  --border-emerald: rgba(245, 158, 11, 0.52);
+  --gold: #ea7c3c;
+  --gold-dim: #c86125;
+  --accent: #ea7c3c;
+  --accent-soft: rgba(234, 124, 60, 0.16);
+  --accent-glow: rgba(234, 124, 60, 0.44);
+  --emerald: #b45309;
+  --emerald-hi: #d97706;
+  --clay: #f59e0b;
+  --text: #f5efec;
+  --text-dim: #bfb2ab;
+  --text-muted: #887a73;
+
+  --shell-bg:
+    radial-gradient(ellipse 900px 540px at 14% 8%, rgba(234, 124, 60, 0.19), transparent 65%),
+    radial-gradient(ellipse 840px 540px at 88% 90%, rgba(245, 158, 11, 0.15), transparent 65%),
+    radial-gradient(ellipse 560px 360px at 52% 45%, rgba(180, 83, 9, 0.08), transparent 70%),
+    linear-gradient(165deg, #171413 0%, #12100f 55%, #0e0c0c 100%);
+  --topnav-bg: linear-gradient(180deg, rgba(28, 24, 23, 0.97) 0%, rgba(20, 17, 16, 0.93) 100%);
+  --topnav-border: rgba(234, 124, 60, 0.28);
+  --sidebar-bg: rgba(19, 16, 15, 0.91);
+  --chat-bg: rgba(18, 15, 14, 0.95);
+  --chat-border: rgba(234, 124, 60, 0.26);
+  --modal-bg: linear-gradient(165deg, #211c1b 0%, #141110 100%);
+  --modal-nav-bg: rgba(14, 12, 12, 0.54);
+  --modal-foot-bg: rgba(14, 12, 12, 0.72);
+  --input-bg: rgba(14, 12, 12, 0.92);
+  --card-surface: rgba(22, 19, 18, 0.88);
+  --slot-bg: linear-gradient(180deg, rgba(34, 29, 27, 0.88) 0%, rgba(21, 18, 17, 0.94) 100%);
+  --slot-hover-bg: linear-gradient(180deg, rgba(48, 41, 38, 0.94) 0%, rgba(29, 25, 23, 0.96) 100%);
+  --slot-list-bg: rgba(27, 23, 22, 0.5);
+  --slot-list-hover-bg: rgba(42, 36, 33, 0.78);
+  --slot-center-bg: rgba(14, 12, 12, 0.54);
+  --scrollbar-track: rgba(14, 12, 12, 0.45);
+  --scrollbar-thumb: rgba(191, 178, 171, 0.28);
+  --scrollbar-thumb-hover: rgba(234, 124, 60, 0.52);
+  --brand-bg: #201613;
+  --toast-bg: rgba(27, 23, 22, 0.97);
+  --splash-bg:
+    radial-gradient(ellipse 680px 420px at 50% 42%, rgba(234, 124, 60, 0.18), transparent 68%),
+    radial-gradient(ellipse 920px 560px at 22% 82%, rgba(245, 158, 11, 0.16), transparent 68%),
+    linear-gradient(168deg, #171413 0%, #110f0e 55%, #0c0a0a 100%);
+}
+
+/* 9. Mossy Hollow (Woodland Bark, Sage Fern & Clover Gold) */
+[data-theme="mossy-hollow"] {
+  color-scheme: dark;
+  --bg: #0b110a;
+  --bg-deep: #0b110a;
+  --bg-elev: #162214;
+  --glass: rgba(17, 27, 15, 0.89);
+  --glass-solid: #111b0f;
+  --glass-card: rgba(23, 36, 20, 0.82);
+  --glass-hover: rgba(33, 52, 29, 0.93);
+  --border: rgba(217, 249, 157, 0.1);
+  --border-strong: rgba(217, 249, 157, 0.2);
+  --border-gold: rgba(132, 204, 22, 0.44);
+  --border-emerald: rgba(234, 179, 8, 0.5);
+  --gold: #84cc16;
+  --gold-dim: #65a30d;
+  --accent: #84cc16;
+  --accent-soft: rgba(132, 204, 22, 0.15);
+  --accent-glow: rgba(132, 204, 22, 0.42);
+  --emerald: #4d7c0f;
+  --emerald-hi: #65a30d;
+  --clay: #eab308;
+  --text: #f1f7ed;
+  --text-dim: #a9bfa0;
+  --text-muted: #728a69;
+
+  --shell-bg:
+    radial-gradient(ellipse 900px 540px at 14% 8%, rgba(132, 204, 22, 0.15), transparent 65%),
+    radial-gradient(ellipse 840px 540px at 88% 90%, rgba(234, 179, 8, 0.14), transparent 65%),
+    radial-gradient(ellipse 560px 360px at 52% 45%, rgba(77, 124, 15, 0.09), transparent 70%),
+    linear-gradient(165deg, #121c10 0%, #0e160d 55%, #0b110a 100%);
+  --topnav-bg: linear-gradient(180deg, rgba(22, 34, 20, 0.97) 0%, rgba(15, 24, 14, 0.93) 100%);
+  --topnav-border: rgba(132, 204, 22, 0.28);
+  --sidebar-bg: rgba(14, 22, 13, 0.91);
+  --chat-bg: rgba(13, 21, 12, 0.95);
+  --chat-border: rgba(132, 204, 22, 0.26);
+  --modal-bg: linear-gradient(165deg, #192717 0%, #0f180e 100%);
+  --modal-nav-bg: rgba(11, 17, 10, 0.54);
+  --modal-foot-bg: rgba(11, 17, 10, 0.72);
+  --input-bg: rgba(11, 17, 10, 0.92);
+  --card-surface: rgba(16, 26, 15, 0.88);
+  --slot-bg: linear-gradient(180deg, rgba(26, 40, 23, 0.88) 0%, rgba(16, 25, 14, 0.94) 100%);
+  --slot-hover-bg: linear-gradient(180deg, rgba(36, 56, 32, 0.94) 0%, rgba(22, 35, 20, 0.96) 100%);
+  --slot-list-bg: rgba(20, 31, 18, 0.5);
+  --slot-list-hover-bg: rgba(31, 49, 28, 0.78);
+  --slot-center-bg: rgba(11, 17, 10, 0.54);
+  --scrollbar-track: rgba(11, 17, 10, 0.45);
+  --scrollbar-thumb: rgba(169, 191, 160, 0.28);
+  --scrollbar-thumb-hover: rgba(132, 204, 22, 0.52);
+  --brand-bg: #142112;
+  --toast-bg: rgba(20, 31, 18, 0.97);
+  --splash-bg:
+    radial-gradient(ellipse 680px 420px at 50% 42%, rgba(132, 204, 22, 0.16), transparent 68%),
+    radial-gradient(ellipse 920px 560px at 22% 82%, rgba(234, 179, 8, 0.15), transparent 68%),
+    linear-gradient(168deg, #121c10 0%, #0d150c 55%, #090e08 100%);
+}
+
+/* 10. Sunlit Sandstone (High-Contrast Warm Light Parchment & Terracotta/Forest) */
+[data-theme="sunlit-sandstone"] {
+  color-scheme: light;
+  --bg: #f5efe2;
+  --bg-deep: #f5efe2;
+  --bg-elev: #ebe2cf;
+  --glass: rgba(246, 240, 228, 0.94);
+  --glass-solid: #efe7d6;
+  --glass-card: rgba(252, 248, 240, 0.92);
+  --glass-hover: rgba(240, 232, 214, 0.98);
+  --border: rgba(68, 52, 34, 0.16);
+  --border-strong: rgba(68, 52, 34, 0.28);
+  --border-gold: rgba(184, 74, 30, 0.45);
+  --border-emerald: rgba(30, 111, 67, 0.5);
+  --gold: #b84a1e;
+  --gold-dim: #923814;
+  --accent: #b84a1e;
+  --accent-soft: rgba(184, 74, 30, 0.12);
+  --accent-glow: rgba(184, 74, 30, 0.32);
+  --emerald: #1e6f43;
+  --emerald-hi: #258752;
+  --clay: #b84a1e;
+  --text: #1f1a14;
+  --text-dim: #4b4034;
+  --text-muted: #6e6152;
+  --lt-shadow-sm: rgba(68, 52, 34, 0.1);
+  --lt-shadow-md: rgba(45, 34, 22, 0.22);
+  --lt-shadow-lg: rgba(45, 34, 22, 0.28);
+  --lt-tint-subtle: rgba(68, 52, 34, 0.04);
+  --lt-tint-soft: rgba(68, 52, 34, 0.06);
+  --lt-tint-hover: rgba(68, 52, 34, 0.08);
+  --lt-tint-strong: rgba(68, 52, 34, 0.12);
+  --lt-tint-pill: rgba(68, 52, 34, 0.09);
+  --lt-tint-pill-border: rgba(68, 52, 34, 0.18);
+  --lt-tint-switch: rgba(68, 52, 34, 0.22);
+  --lt-tint-switch-border: rgba(68, 52, 34, 0.34);
+  --lt-ink-border: rgba(31, 26, 20, 0.28);
+  --lt-ink-border-strong: rgba(31, 26, 20, 0.34);
+  --lt-accent-text: #923814;
+  --lt-accent-deep: #7c2d12;
+  --lt-accent-bg: rgba(184, 74, 30, 0.14);
+  --lt-accent-bg-soft: rgba(184, 74, 30, 0.1);
+  --lt-accent-border: rgba(184, 74, 30, 0.46);
+  --lt-emerald-text: #14532d;
+  --lt-emerald-bg: rgba(30, 111, 67, 0.14);
+  --lt-emerald-hover: rgba(30, 111, 67, 0.24);
+  --lt-emerald-border: rgba(30, 111, 67, 0.48);
+  --lt-locked-bg: rgba(232, 222, 203, 0.78);
+  --lt-hover-cta: rgba(245, 239, 226, 0.88);
+  --lt-thumb-bg: linear-gradient(135deg, #e7dcc6 0%, #d8c8ab 100%);
+  --lt-chip-bg: rgba(235, 226, 207, 0.85);
+  --lt-modal-backdrop: rgba(31, 26, 20, 0.45);
+  --lt-switch-knob: #fffdf8;
+
+  --shell-bg:
+    radial-gradient(ellipse 900px 540px at 14% 8%, rgba(184, 74, 30, 0.1), transparent 65%),
+    radial-gradient(ellipse 840px 540px at 88% 90%, rgba(30, 111, 67, 0.1), transparent 65%),
+    linear-gradient(165deg, #f8f3e8 0%, #f3ecdc 55%, #ece2ce 100%);
+  --topnav-bg: linear-gradient(180deg, rgba(252, 248, 240, 0.98) 0%, rgba(243, 236, 220, 0.96) 100%);
+  --topnav-border: rgba(184, 74, 30, 0.26);
+  --sidebar-bg: rgba(244, 237, 223, 0.95);
+  --chat-bg: rgba(248, 243, 232, 0.97);
+  --chat-border: rgba(184, 74, 30, 0.26);
+  --modal-bg: linear-gradient(165deg, #fbf7ee 0%, #efe6d4 100%);
+  --modal-nav-bg: rgba(235, 226, 207, 0.72);
+  --modal-foot-bg: rgba(235, 226, 207, 0.85);
+  --input-bg: #fffdf8;
+  --card-surface: rgba(255, 252, 245, 0.94);
+  --slot-bg: linear-gradient(180deg, rgba(253, 249, 242, 0.96) 0%, rgba(242, 234, 218, 0.96) 100%);
+  --slot-hover-bg: linear-gradient(180deg, #ffffff 0%, rgba(238, 228, 208, 0.98) 100%);
+  --slot-list-bg: rgba(252, 248, 240, 0.82);
+  --slot-list-hover-bg: rgba(242, 233, 214, 0.96);
+  --slot-center-bg: rgba(236, 227, 208, 0.65);
+  --scrollbar-track: rgba(226, 215, 194, 0.65);
+  --scrollbar-thumb: rgba(110, 97, 82, 0.34);
+  --scrollbar-thumb-hover: rgba(184, 74, 30, 0.56);
+  --brand-bg: #2c1c12;
+  --toast-bg: rgba(252, 248, 240, 0.98);
+  --splash-bg:
+    radial-gradient(ellipse 680px 420px at 50% 42%, rgba(184, 74, 30, 0.12), transparent 68%),
+    radial-gradient(ellipse 920px 560px at 22% 82%, rgba(30, 111, 67, 0.12), transparent 68%),
+    linear-gradient(168deg, #faf5ea 0%, #f1e8d6 55%, #e8dcc4 100%);
+}
+
+/* 11. Meadow Morning (Crisp Clover Cream, Botanical Emerald & Sunflower) */
+[data-theme="meadow-morning"] {
+  color-scheme: light;
+  --bg: #f4f8f1;
+  --bg-deep: #f4f8f1;
+  --bg-elev: #e7f0e2;
+  --glass: rgba(244, 248, 241, 0.94);
+  --glass-solid: #ebf3e6;
+  --glass-card: rgba(252, 254, 250, 0.94);
+  --glass-hover: rgba(232, 242, 226, 0.98);
+  --border: rgba(22, 62, 36, 0.15);
+  --border-strong: rgba(22, 62, 36, 0.27);
+  --border-gold: rgba(21, 128, 61, 0.45);
+  --border-emerald: rgba(202, 138, 4, 0.48);
+  --gold: #15803d;
+  --gold-dim: #166534;
+  --accent: #15803d;
+  --accent-soft: rgba(21, 128, 61, 0.12);
+  --accent-glow: rgba(21, 128, 61, 0.3);
+  --emerald: #15803d;
+  --emerald-hi: #16a34a;
+  --clay: #ca8a04;
+  --text: #132318;
+  --text-dim: #35503d;
+  --text-muted: #536e5b;
+  --lt-shadow-sm: rgba(22, 62, 36, 0.09);
+  --lt-shadow-md: rgba(19, 35, 24, 0.18);
+  --lt-shadow-lg: rgba(19, 35, 24, 0.24);
+  --lt-tint-subtle: rgba(22, 62, 36, 0.04);
+  --lt-tint-soft: rgba(22, 62, 36, 0.06);
+  --lt-tint-hover: rgba(22, 62, 36, 0.09);
+  --lt-tint-strong: rgba(22, 62, 36, 0.13);
+  --lt-tint-pill: rgba(22, 62, 36, 0.08);
+  --lt-tint-pill-border: rgba(22, 62, 36, 0.18);
+  --lt-tint-switch: rgba(22, 62, 36, 0.22);
+  --lt-tint-switch-border: rgba(22, 62, 36, 0.34);
+  --lt-ink-border: rgba(19, 35, 24, 0.28);
+  --lt-ink-border-strong: rgba(19, 35, 24, 0.35);
+  --lt-accent-text: #166534;
+  --lt-accent-deep: #14532d;
+  --lt-accent-bg: rgba(21, 128, 61, 0.13);
+  --lt-accent-bg-soft: rgba(21, 128, 61, 0.09);
+  --lt-accent-border: rgba(21, 128, 61, 0.45);
+  --lt-emerald-text: #14532d;
+  --lt-emerald-bg: rgba(21, 128, 61, 0.14);
+  --lt-emerald-hover: rgba(21, 128, 61, 0.24);
+  --lt-emerald-border: rgba(21, 128, 61, 0.48);
+  --lt-locked-bg: rgba(226, 237, 220, 0.8);
+  --lt-hover-cta: rgba(244, 248, 241, 0.9);
+  --lt-thumb-bg: linear-gradient(135deg, #e1ecd9 0%, #cfe0c4 100%);
+  --lt-chip-bg: rgba(231, 240, 226, 0.88);
+  --lt-modal-backdrop: rgba(19, 35, 24, 0.42);
+  --lt-switch-knob: #ffffff;
+
+  --shell-bg:
+    radial-gradient(ellipse 900px 540px at 14% 8%, rgba(21, 128, 61, 0.1), transparent 65%),
+    radial-gradient(ellipse 840px 540px at 88% 90%, rgba(202, 138, 4, 0.11), transparent 65%),
+    linear-gradient(165deg, #f8fbf6 0%, #f1f7ed 55%, #e5efe0 100%);
+  --topnav-bg: linear-gradient(180deg, rgba(252, 254, 250, 0.98) 0%, rgba(238, 246, 234, 0.96) 100%);
+  --topnav-border: rgba(21, 128, 61, 0.24);
+  --sidebar-bg: rgba(240, 247, 236, 0.95);
+  --chat-bg: rgba(246, 250, 243, 0.97);
+  --chat-border: rgba(21, 128, 61, 0.24);
+  --modal-bg: linear-gradient(165deg, #fbfdf9 0%, #ebf3e6 100%);
+  --modal-nav-bg: rgba(231, 240, 226, 0.72);
+  --modal-foot-bg: rgba(231, 240, 226, 0.86);
+  --input-bg: #ffffff;
+  --card-surface: rgba(253, 255, 252, 0.95);
+  --slot-bg: linear-gradient(180deg, rgba(252, 255, 250, 0.97) 0%, rgba(236, 245, 231, 0.96) 100%);
+  --slot-hover-bg: linear-gradient(180deg, #ffffff 0%, rgba(226, 239, 219, 0.98) 100%);
+  --slot-list-bg: rgba(250, 254, 248, 0.85);
+  --slot-list-hover-bg: rgba(232, 243, 226, 0.96);
+  --slot-center-bg: rgba(229, 239, 223, 0.65);
+  --scrollbar-track: rgba(218, 231, 211, 0.65);
+  --scrollbar-thumb: rgba(83, 110, 91, 0.34);
+  --scrollbar-thumb-hover: rgba(21, 128, 61, 0.54);
+  --brand-bg: #15301f;
+  --toast-bg: rgba(252, 255, 250, 0.98);
+  --splash-bg:
+    radial-gradient(ellipse 680px 420px at 50% 42%, rgba(21, 128, 61, 0.12), transparent 68%),
+    radial-gradient(ellipse 920px 560px at 22% 82%, rgba(202, 138, 4, 0.12), transparent 68%),
+    linear-gradient(168deg, #f9fcf7 0%, #edf5e8 55%, #e2edd9 100%);
+}
+
+/* 12. Picnic Linen (Soft Alabaster Linen, Berry Crimson & Forest Sage) */
+[data-theme="picnic-linen"] {
+  color-scheme: light;
+  --bg: #faf6f0;
+  --bg-deep: #faf6f0;
+  --bg-elev: #f0e7dc;
+  --glass: rgba(250, 246, 240, 0.94);
+  --glass-solid: #f3ece1;
+  --glass-card: rgba(255, 253, 250, 0.94);
+  --glass-hover: rgba(241, 231, 220, 0.98);
+  --border: rgba(74, 34, 44, 0.15);
+  --border-strong: rgba(74, 34, 44, 0.27);
+  --border-gold: rgba(190, 18, 60, 0.44);
+  --border-emerald: rgba(21, 128, 61, 0.48);
+  --gold: #be123c;
+  --gold-dim: #9f1239;
+  --accent: #be123c;
+  --accent-soft: rgba(190, 18, 60, 0.11);
+  --accent-glow: rgba(190, 18, 60, 0.3);
+  --emerald: #15803d;
+  --emerald-hi: #16a34a;
+  --clay: #be123c;
+  --text: #231418;
+  --text-dim: #543940;
+  --text-muted: #74575e;
+  --lt-shadow-sm: rgba(74, 34, 44, 0.09);
+  --lt-shadow-md: rgba(54, 24, 32, 0.18);
+  --lt-shadow-lg: rgba(54, 24, 32, 0.24);
+  --lt-tint-subtle: rgba(74, 34, 44, 0.04);
+  --lt-tint-soft: rgba(74, 34, 44, 0.06);
+  --lt-tint-hover: rgba(74, 34, 44, 0.09);
+  --lt-tint-strong: rgba(74, 34, 44, 0.13);
+  --lt-tint-pill: rgba(74, 34, 44, 0.08);
+  --lt-tint-pill-border: rgba(74, 34, 44, 0.18);
+  --lt-tint-switch: rgba(74, 34, 44, 0.22);
+  --lt-tint-switch-border: rgba(74, 34, 44, 0.34);
+  --lt-ink-border: rgba(35, 20, 24, 0.28);
+  --lt-ink-border-strong: rgba(35, 20, 24, 0.35);
+  --lt-accent-text: #9f1239;
+  --lt-accent-deep: #881337;
+  --lt-accent-bg: rgba(190, 18, 60, 0.12);
+  --lt-accent-bg-soft: rgba(190, 18, 60, 0.09);
+  --lt-accent-border: rgba(190, 18, 60, 0.44);
+  --lt-emerald-text: #14532d;
+  --lt-emerald-bg: rgba(21, 128, 61, 0.13);
+  --lt-emerald-hover: rgba(21, 128, 61, 0.23);
+  --lt-emerald-border: rgba(21, 128, 61, 0.46);
+  --lt-locked-bg: rgba(235, 224, 212, 0.8);
+  --lt-hover-cta: rgba(250, 246, 240, 0.9);
+  --lt-thumb-bg: linear-gradient(135deg, #efe3d7 0%, #e2d1c1 100%);
+  --lt-chip-bg: rgba(240, 231, 220, 0.88);
+  --lt-modal-backdrop: rgba(35, 20, 24, 0.42);
+  --lt-switch-knob: #fffdf9;
+
+  --shell-bg:
+    radial-gradient(ellipse 900px 540px at 14% 8%, rgba(190, 18, 60, 0.09), transparent 65%),
+    radial-gradient(ellipse 840px 540px at 88% 90%, rgba(21, 128, 61, 0.1), transparent 65%),
+    linear-gradient(165deg, #fdfaf6 0%, #f8f2ea 55%, #efe5d8 100%);
+  --topnav-bg: linear-gradient(180deg, rgba(255, 253, 250, 0.98) 0%, rgba(246, 238, 229, 0.96) 100%);
+  --topnav-border: rgba(190, 18, 60, 0.24);
+  --sidebar-bg: rgba(247, 240, 232, 0.95);
+  --chat-bg: rgba(252, 248, 242, 0.97);
+  --chat-border: rgba(190, 18, 60, 0.24);
+  --modal-bg: linear-gradient(165deg, #fffdfa 0%, #f3e9dd 100%);
+  --modal-nav-bg: rgba(240, 231, 220, 0.72);
+  --modal-foot-bg: rgba(240, 231, 220, 0.86);
+  --input-bg: #fffefb;
+  --card-surface: rgba(255, 253, 250, 0.95);
+  --slot-bg: linear-gradient(180deg, rgba(255, 253, 250, 0.97) 0%, rgba(245, 236, 226, 0.96) 100%);
+  --slot-hover-bg: linear-gradient(180deg, #ffffff 0%, rgba(238, 226, 213, 0.98) 100%);
+  --slot-list-bg: rgba(254, 251, 247, 0.85);
+  --slot-list-hover-bg: rgba(243, 232, 220, 0.96);
+  --slot-center-bg: rgba(238, 227, 215, 0.65);
+  --scrollbar-track: rgba(228, 216, 203, 0.65);
+  --scrollbar-thumb: rgba(116, 87, 94, 0.34);
+  --scrollbar-thumb-hover: rgba(190, 18, 60, 0.54);
+  --brand-bg: #36131c;
+  --toast-bg: rgba(255, 253, 250, 0.98);
+  --splash-bg:
+    radial-gradient(ellipse 680px 420px at 50% 42%, rgba(190, 18, 60, 0.11), transparent 68%),
+    radial-gradient(ellipse 920px 560px at 22% 82%, rgba(21, 128, 61, 0.11), transparent 68%),
+    linear-gradient(168deg, #fdfaf6 0%, #f4ebe0 55%, #ebdfd0 100%);
+}
+
+/* 13. Glacier Daylight (Bright Alpine Frost, Cobalt Blue & Steel Teal) */
+[data-theme="glacier-daylight"] {
+  color-scheme: light;
+  --bg: #f0f6fc;
+  --bg-deep: #f0f6fc;
+  --bg-elev: #e0ecf8;
+  --glass: rgba(240, 246, 252, 0.94);
+  --glass-solid: #e6f0fa;
+  --glass-card: rgba(250, 253, 255, 0.94);
+  --glass-hover: rgba(222, 236, 249, 0.98);
+  --border: rgba(15, 51, 86, 0.15);
+  --border-strong: rgba(15, 51, 86, 0.27);
+  --border-gold: rgba(3, 105, 161, 0.45);
+  --border-emerald: rgba(13, 148, 136, 0.48);
+  --gold: #0369a1;
+  --gold-dim: #075985;
+  --accent: #0369a1;
+  --accent-soft: rgba(3, 105, 161, 0.11);
+  --accent-glow: rgba(3, 105, 161, 0.3);
+  --emerald: #0f766e;
+  --emerald-hi: #0d9488;
+  --clay: #0d9488;
+  --text: #0f1f30;
+  --text-dim: #314d69;
+  --text-muted: #4e6a87;
+  --lt-shadow-sm: rgba(15, 51, 86, 0.09);
+  --lt-shadow-md: rgba(15, 31, 48, 0.18);
+  --lt-shadow-lg: rgba(15, 31, 48, 0.24);
+  --lt-tint-subtle: rgba(15, 51, 86, 0.04);
+  --lt-tint-soft: rgba(15, 51, 86, 0.06);
+  --lt-tint-hover: rgba(15, 51, 86, 0.09);
+  --lt-tint-strong: rgba(15, 51, 86, 0.13);
+  --lt-tint-pill: rgba(15, 51, 86, 0.08);
+  --lt-tint-pill-border: rgba(15, 51, 86, 0.18);
+  --lt-tint-switch: rgba(15, 51, 86, 0.22);
+  --lt-tint-switch-border: rgba(15, 51, 86, 0.34);
+  --lt-ink-border: rgba(15, 31, 48, 0.28);
+  --lt-ink-border-strong: rgba(15, 31, 48, 0.35);
+  --lt-accent-text: #075985;
+  --lt-accent-deep: #0c4a6e;
+  --lt-accent-bg: rgba(3, 105, 161, 0.12);
+  --lt-accent-bg-soft: rgba(3, 105, 161, 0.09);
+  --lt-accent-border: rgba(3, 105, 161, 0.45);
+  --lt-emerald-text: #115e59;
+  --lt-emerald-bg: rgba(13, 148, 136, 0.13);
+  --lt-emerald-hover: rgba(13, 148, 136, 0.23);
+  --lt-emerald-border: rgba(13, 148, 136, 0.48);
+  --lt-locked-bg: rgba(218, 232, 246, 0.8);
+  --lt-hover-cta: rgba(240, 246, 252, 0.9);
+  --lt-thumb-bg: linear-gradient(135deg, #d7e6f5 0%, #c1d7ee 100%);
+  --lt-chip-bg: rgba(224, 236, 248, 0.88);
+  --lt-modal-backdrop: rgba(15, 31, 48, 0.42);
+  --lt-switch-knob: #ffffff;
+
+  --shell-bg:
+    radial-gradient(ellipse 900px 540px at 14% 8%, rgba(3, 105, 161, 0.1), transparent 65%),
+    radial-gradient(ellipse 840px 540px at 88% 90%, rgba(13, 148, 136, 0.11), transparent 65%),
+    linear-gradient(165deg, #f6fafe 0%, #ecf4fb 55%, #dfebf7 100%);
+  --topnav-bg: linear-gradient(180deg, rgba(250, 253, 255, 0.98) 0%, rgba(232, 242, 252, 0.96) 100%);
+  --topnav-border: rgba(3, 105, 161, 0.24);
+  --sidebar-bg: rgba(235, 244, 252, 0.95);
+  --chat-bg: rgba(243, 249, 254, 0.97);
+  --chat-border: rgba(3, 105, 161, 0.24);
+  --modal-bg: linear-gradient(165deg, #f9fcff 0%, #e4effa 100%);
+  --modal-nav-bg: rgba(224, 236, 248, 0.72);
+  --modal-foot-bg: rgba(224, 236, 248, 0.86);
+  --input-bg: #ffffff;
+  --card-surface: rgba(252, 254, 255, 0.95);
+  --slot-bg: linear-gradient(180deg, rgba(251, 254, 255, 0.97) 0%, rgba(230, 241, 251, 0.96) 100%);
+  --slot-hover-bg: linear-gradient(180deg, #ffffff 0%, rgba(217, 233, 248, 0.98) 100%);
+  --slot-list-bg: rgba(248, 252, 255, 0.85);
+  --slot-list-hover-bg: rgba(225, 238, 250, 0.96);
+  --slot-center-bg: rgba(221, 234, 247, 0.65);
+  --scrollbar-track: rgba(210, 226, 242, 0.65);
+  --scrollbar-thumb: rgba(78, 106, 135, 0.34);
+  --scrollbar-thumb-hover: rgba(3, 105, 161, 0.54);
+  --brand-bg: #102a43;
+  --toast-bg: rgba(251, 254, 255, 0.98);
+  --splash-bg:
+    radial-gradient(ellipse 680px 420px at 50% 42%, rgba(3, 105, 161, 0.12), transparent 68%),
+    radial-gradient(ellipse 920px 560px at 22% 82%, rgba(13, 148, 136, 0.12), transparent 68%),
+    linear-gradient(168deg, #f6fafe 0%, #e8f1fa 55%, #dae8f6 100%);
+}
+
+/* 14. Honeycomb Ivory (Warm Ivory Nectar, Burnished Honey & Chestnut) */
+[data-theme="honeycomb-ivory"] {
+  color-scheme: light;
+  --bg: #fdf8ec;
+  --bg-deep: #fdf8ec;
+  --bg-elev: #f5ebd4;
+  --glass: rgba(253, 248, 236, 0.95);
+  --glass-solid: #f7efd9;
+  --glass-card: rgba(255, 253, 247, 0.95);
+  --glass-hover: rgba(245, 233, 206, 0.98);
+  --border: rgba(82, 54, 18, 0.16);
+  --border-strong: rgba(82, 54, 18, 0.28);
+  --border-gold: rgba(180, 83, 9, 0.46);
+  --border-emerald: rgba(21, 128, 61, 0.48);
+  --gold: #b45309;
+  --gold-dim: #92400e;
+  --accent: #b45309;
+  --accent-soft: rgba(180, 83, 9, 0.12);
+  --accent-glow: rgba(180, 83, 9, 0.3);
+  --emerald: #15803d;
+  --emerald-hi: #16a34a;
+  --clay: #92400e;
+  --text: #241a0d;
+  --text-dim: #54422a;
+  --text-muted: #725e42;
+  --lt-shadow-sm: rgba(82, 54, 18, 0.1);
+  --lt-shadow-md: rgba(58, 38, 12, 0.19);
+  --lt-shadow-lg: rgba(58, 38, 12, 0.25);
+  --lt-tint-subtle: rgba(82, 54, 18, 0.04);
+  --lt-tint-soft: rgba(82, 54, 18, 0.06);
+  --lt-tint-hover: rgba(82, 54, 18, 0.09);
+  --lt-tint-strong: rgba(82, 54, 18, 0.13);
+  --lt-tint-pill: rgba(82, 54, 18, 0.08);
+  --lt-tint-pill-border: rgba(82, 54, 18, 0.18);
+  --lt-tint-switch: rgba(82, 54, 18, 0.22);
+  --lt-tint-switch-border: rgba(82, 54, 18, 0.34);
+  --lt-ink-border: rgba(36, 26, 13, 0.28);
+  --lt-ink-border-strong: rgba(36, 26, 13, 0.35);
+  --lt-accent-text: #92400e;
+  --lt-accent-deep: #78350f;
+  --lt-accent-bg: rgba(180, 83, 9, 0.13);
+  --lt-accent-bg-soft: rgba(180, 83, 9, 0.09);
+  --lt-accent-border: rgba(180, 83, 9, 0.46);
+  --lt-emerald-text: #14532d;
+  --lt-emerald-bg: rgba(21, 128, 61, 0.13);
+  --lt-emerald-hover: rgba(21, 128, 61, 0.23);
+  --lt-emerald-border: rgba(21, 128, 61, 0.46);
+  --lt-locked-bg: rgba(240, 229, 204, 0.8);
+  --lt-hover-cta: rgba(253, 248, 236, 0.9);
+  --lt-thumb-bg: linear-gradient(135deg, #f2e4c4 0%, #e4d1a7 100%);
+  --lt-chip-bg: rgba(245, 235, 212, 0.88);
+  --lt-modal-backdrop: rgba(36, 26, 13, 0.42);
+  --lt-switch-knob: #fffdf7;
+
+  --shell-bg:
+    radial-gradient(ellipse 900px 540px at 14% 8%, rgba(180, 83, 9, 0.1), transparent 65%),
+    radial-gradient(ellipse 840px 540px at 88% 90%, rgba(21, 128, 61, 0.09), transparent 65%),
+    linear-gradient(165deg, #fffcf3 0%, #fbf3e2 55%, #f2e6cb 100%);
+  --topnav-bg: linear-gradient(180deg, rgba(255, 253, 247, 0.98) 0%, rgba(249, 240, 219, 0.96) 100%);
+  --topnav-border: rgba(180, 83, 9, 0.26);
+  --sidebar-bg: rgba(250, 243, 226, 0.95);
+  --chat-bg: rgba(253, 249, 238, 0.97);
+  --chat-border: rgba(180, 83, 9, 0.25);
+  --modal-bg: linear-gradient(165deg, #fffdf7 0%, #f5ead1 100%);
+  --modal-nav-bg: rgba(245, 235, 212, 0.72);
+  --modal-foot-bg: rgba(245, 235, 212, 0.86);
+  --input-bg: #fffef9;
+  --card-surface: rgba(255, 253, 248, 0.95);
+  --slot-bg: linear-gradient(180deg, rgba(255, 253, 247, 0.97) 0%, rgba(247, 237, 213, 0.96) 100%);
+  --slot-hover-bg: linear-gradient(180deg, #ffffff 0%, rgba(241, 228, 198, 0.98) 100%);
+  --slot-list-bg: rgba(255, 252, 244, 0.85);
+  --slot-list-hover-bg: rgba(246, 234, 207, 0.96);
+  --slot-center-bg: rgba(243, 231, 204, 0.65);
+  --scrollbar-track: rgba(235, 221, 190, 0.65);
+  --scrollbar-thumb: rgba(114, 94, 66, 0.34);
+  --scrollbar-thumb-hover: rgba(180, 83, 9, 0.56);
+  --brand-bg: #36220a;
+  --toast-bg: rgba(255, 253, 247, 0.98);
+  --splash-bg:
+    radial-gradient(ellipse 680px 420px at 50% 42%, rgba(180, 83, 9, 0.12), transparent 68%),
+    radial-gradient(ellipse 920px 560px at 22% 82%, rgba(21, 128, 61, 0.1), transparent 68%),
+    linear-gradient(168deg, #fffcf3 0%, #f7edd6 55%, #eedfb9 100%);
+}
+
+/* 15. Lavender Mist (Soft Lilac Quartz, Royal Plum & Violet Slate) */
+[data-theme="lavender-mist"] {
+  color-scheme: light;
+  --bg: #f6f3fb;
+  --bg-deep: #f6f3fb;
+  --bg-elev: #ebe4f6;
+  --glass: rgba(246, 243, 251, 0.94);
+  --glass-solid: #efe9f8;
+  --glass-card: rgba(253, 251, 255, 0.94);
+  --glass-hover: rgba(235, 226, 247, 0.98);
+  --border: rgba(60, 29, 92, 0.15);
+  --border-strong: rgba(60, 29, 92, 0.27);
+  --border-gold: rgba(126, 34, 206, 0.44);
+  --border-emerald: rgba(15, 118, 110, 0.48);
+  --gold: #7e22ce;
+  --gold-dim: #6b21a8;
+  --accent: #7e22ce;
+  --accent-soft: rgba(126, 34, 206, 0.11);
+  --accent-glow: rgba(126, 34, 206, 0.3);
+  --emerald: #0f766e;
+  --emerald-hi: #0d9488;
+  --clay: #7e22ce;
+  --text: #1e142c;
+  --text-dim: #4a3a61;
+  --text-muted: #695682;
+  --lt-shadow-sm: rgba(60, 29, 92, 0.09);
+  --lt-shadow-md: rgba(30, 20, 44, 0.18);
+  --lt-shadow-lg: rgba(30, 20, 44, 0.24);
+  --lt-tint-subtle: rgba(60, 29, 92, 0.04);
+  --lt-tint-soft: rgba(60, 29, 92, 0.06);
+  --lt-tint-hover: rgba(60, 29, 92, 0.09);
+  --lt-tint-strong: rgba(60, 29, 92, 0.13);
+  --lt-tint-pill: rgba(60, 29, 92, 0.08);
+  --lt-tint-pill-border: rgba(60, 29, 92, 0.18);
+  --lt-tint-switch: rgba(60, 29, 92, 0.22);
+  --lt-tint-switch-border: rgba(60, 29, 92, 0.34);
+  --lt-ink-border: rgba(30, 20, 44, 0.28);
+  --lt-ink-border-strong: rgba(30, 20, 44, 0.35);
+  --lt-accent-text: #6b21a8;
+  --lt-accent-deep: #581c87;
+  --lt-accent-bg: rgba(126, 34, 206, 0.12);
+  --lt-accent-bg-soft: rgba(126, 34, 206, 0.09);
+  --lt-accent-border: rgba(126, 34, 206, 0.44);
+  --lt-emerald-text: #115e59;
+  --lt-emerald-bg: rgba(15, 118, 110, 0.13);
+  --lt-emerald-hover: rgba(15, 118, 110, 0.23);
+  --lt-emerald-border: rgba(15, 118, 110, 0.46);
+  --lt-locked-bg: rgba(231, 222, 245, 0.8);
+  --lt-hover-cta: rgba(246, 243, 251, 0.9);
+  --lt-thumb-bg: linear-gradient(135deg, #e5dcf3 0%, #d4c6eb 100%);
+  --lt-chip-bg: rgba(235, 228, 246, 0.88);
+  --lt-modal-backdrop: rgba(30, 20, 44, 0.42);
+  --lt-switch-knob: #ffffff;
+
+  --shell-bg:
+    radial-gradient(ellipse 900px 540px at 14% 8%, rgba(126, 34, 206, 0.1), transparent 65%),
+    radial-gradient(ellipse 840px 540px at 88% 90%, rgba(15, 118, 110, 0.1), transparent 65%),
+    linear-gradient(165deg, #faf8fd 0%, #f3eef9 55%, #e8dff4 100%);
+  --topnav-bg: linear-gradient(180deg, rgba(253, 251, 255, 0.98) 0%, rgba(241, 235, 250, 0.96) 100%);
+  --topnav-border: rgba(126, 34, 206, 0.24);
+  --sidebar-bg: rgba(243, 238, 250, 0.95);
+  --chat-bg: rgba(248, 245, 253, 0.97);
+  --chat-border: rgba(126, 34, 206, 0.24);
+  --modal-bg: linear-gradient(165deg, #fcfaff 0%, #ede6f7 100%);
+  --modal-nav-bg: rgba(235, 228, 246, 0.72);
+  --modal-foot-bg: rgba(235, 228, 246, 0.86);
+  --input-bg: #ffffff;
+  --card-surface: rgba(254, 252, 255, 0.95);
+  --slot-bg: linear-gradient(180deg, rgba(253, 251, 255, 0.97) 0%, rgba(239, 232, 249, 0.96) 100%);
+  --slot-hover-bg: linear-gradient(180deg, #ffffff 0%, rgba(229, 219, 245, 0.98) 100%);
+  --slot-list-bg: rgba(251, 249, 255, 0.85);
+  --slot-list-hover-bg: rgba(236, 228, 248, 0.96);
+  --slot-center-bg: rgba(233, 225, 245, 0.65);
+  --scrollbar-track: rgba(223, 213, 239, 0.65);
+  --scrollbar-thumb: rgba(105, 86, 130, 0.34);
+  --scrollbar-thumb-hover: rgba(126, 34, 206, 0.54);
+  --brand-bg: #27153d;
+  --toast-bg: rgba(253, 251, 255, 0.98);
+  --splash-bg:
+    radial-gradient(ellipse 680px 420px at 50% 42%, rgba(126, 34, 206, 0.12), transparent 68%),
+    radial-gradient(ellipse 920px 560px at 22% 82%, rgba(15, 118, 110, 0.11), transparent 68%),
+    linear-gradient(168deg, #faf8fd 0%, #efe9f8 55%, #e3d9f2 100%);
+}
+
+/* ==========================================================================
+   Shared Theme Surface Bindings (All Themes)
+   ========================================================================== */
+
+[data-theme] .app-shell {
+  background: var(--shell-bg);
+}
+
+[data-theme] .topnav,
+[data-theme] .topbar {
+  background: var(--topnav-bg);
+  border-bottom-color: var(--topnav-border);
+}
+
+[data-theme] .brand-emblem {
+  background: var(--brand-bg);
+  border-color: var(--gold);
+  box-shadow: 0 0 18px var(--accent-glow);
+}
+
+[data-theme] .brand-word {
+  color: var(--gold);
+  text-shadow: 0 2px 10px var(--accent-soft);
+}
+
+[data-theme] .nav-tab.active::after {
+  background: var(--gold);
+  box-shadow: 0 0 12px var(--accent-glow);
+}
+
+[data-theme] .stats-chip,
+[data-theme] .seg-mini,
+[data-theme] .view-toggle,
+[data-theme] .vis-toggle,
+[data-theme] .room-code-pill {
+  background: var(--input-bg);
+  border-color: var(--border);
+}
+
+[data-theme] .room-code-pill {
+  border-color: var(--border-gold);
+}
+
+[data-theme] .profile-pill,
+[data-theme] .pill,
+[data-theme] .host-choice-card {
+  background: var(--glass-card);
+  border-color: var(--border);
+}
+
+[data-theme] .profile-pill:hover,
+[data-theme] .host-choice-card:hover {
+  background: var(--glass-hover);
+  border-color: var(--border-gold);
+}
+
+[data-theme] .pill.active,
+[data-theme] .seg-mini button.active,
+[data-theme] .view-toggle-btn.active,
+[data-theme] .chat-tab.active,
+[data-theme] .s-nav-item.active {
+  background: var(--accent-soft);
+  border-color: var(--border-gold);
+  color: var(--gold);
+}
+
+[data-theme] .sidebar {
+  background: var(--sidebar-bg);
+  border-left-color: var(--border);
+}
+
+[data-theme] .p-av {
+  background: var(--bg-elev);
+  border-color: var(--border-strong);
+}
+
+[data-theme] .p-dot {
+  border-color: var(--bg-elev);
+}
+
+[data-theme] .chat-dock {
+  background: var(--chat-bg);
+  border-top-color: var(--chat-border);
+}
+
+[data-theme] .chat-input-field,
+[data-theme] .code-input,
+[data-theme] .text-input,
+[data-theme] .ui-select {
+  background: var(--input-bg);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+[data-theme] .ui-select option {
+  background: var(--glass-solid);
+  color: var(--text);
+}
+
+[data-theme] .view-list .empty-slot {
+  background: var(--slot-list-bg);
+  border-color: var(--border-gold);
+}
+
+[data-theme] .view-list .empty-slot:hover {
+  background: var(--slot-list-hover-bg);
+  border-color: var(--gold);
+}
+
+[data-theme] .view-tiles .empty-slot {
+  background: var(--slot-bg);
+  border-color: var(--border-gold);
+}
+
+[data-theme] .view-tiles .empty-slot:hover {
+  background: var(--slot-hover-bg);
+  border-color: var(--gold);
+}
+
+[data-theme] .empty-slot-tile-center {
+  background: var(--slot-center-bg);
+  border-color: var(--border-gold);
+}
+
+[data-theme] .seat-card,
+[data-theme] .rule-box,
+[data-theme] .map-tile,
+[data-theme] .empty-state-box {
+  background: var(--card-surface);
+}
+
+[data-theme] .map-tile.selected {
+  border-color: var(--gold);
+  background: var(--accent-soft);
+  box-shadow: 0 0 14px var(--accent-glow);
+}
+
+[data-theme] .settings-modal,
+[data-theme] .prompt-modal {
+  background: var(--modal-bg);
+  border-color: var(--border-gold);
+}
+
+[data-theme] .settings-nav {
+  background: var(--modal-nav-bg);
+}
+
+[data-theme] .s-card {
+  background: var(--glass-card);
+  border-color: var(--border);
+}
+
+[data-theme] .seg-btn {
+  background: var(--input-bg);
+  border-color: var(--border);
+}
+
+[data-theme] .modal-foot {
+  background: var(--modal-foot-bg);
+}
+
+[data-theme] .toast {
+  background: var(--toast-bg);
+  border-color: var(--border-gold);
+}
+
+[data-theme] .splash-overlay {
+  background: var(--splash-bg);
+}
+
+[data-theme] .resize-handle-v:hover,
+[data-theme] .resize-handle-v.dragging,
+[data-theme] .resize-handle-h:hover,
+[data-theme] .resize-handle-h.dragging {
+  background: var(--accent-glow);
+}
+
+[data-theme] ::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+}
+
+[data-theme] ::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+}
+
+[data-theme] ::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+
+/* ==========================================================================
+   Light Theme Legibility & High-Contrast Overrides (All 6 Light Themes)
+   ========================================================================== */
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .topnav,
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .topbar {
+  box-shadow: 0 4px 18px var(--lt-shadow-sm);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .brand-word {
+  text-shadow: none;
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .dev-pill {
+  background: var(--lt-accent-bg);
+  border-color: var(--lt-accent-border);
+  color: var(--lt-accent-text);
+  box-shadow: none;
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .profile-sub {
+  color: var(--emerald);
+  font-weight: 600;
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .avatar::after {
+  border-color: var(--bg);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .btn-admin {
+  background: rgba(185, 28, 28, 0.12);
+  border-color: rgba(185, 28, 28, 0.45);
+  color: #991b1b;
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .btn-admin:hover {
+  background: rgba(185, 28, 28, 0.22);
+  color: #7f1d1d;
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .role-badge.admin {
+  background: rgba(185, 28, 28, 0.14);
+  border-color: rgba(185, 28, 28, 0.42);
+  color: #991b1b;
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .role-badge.mod {
+  background: var(--lt-accent-bg);
+  border-color: var(--lt-accent-border);
+  color: var(--lt-accent-text);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) :is(.count-badge, .p-join, .badge.open, .slot-dormant-pill, .plus-circle, .host-here-tag, .vis-opt.active) {
+  background: var(--lt-emerald-bg);
+  border-color: var(--lt-emerald-border);
+  color: var(--lt-emerald-text);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .p-join:hover {
+  background: var(--lt-emerald-hover);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .badge.live {
+  background: rgba(185, 28, 28, 0.13);
+  border-color: rgba(185, 28, 28, 0.42);
+  color: #991b1b;
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .badge.locked {
+  background: var(--lt-tint-strong);
+  border-color: var(--border-strong);
+  color: var(--text-dim);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .badge.mode {
+  background: var(--lt-accent-bg);
+  border-color: var(--lt-accent-border);
+  color: var(--lt-accent-text);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .btn-gold-outline {
+  background: var(--lt-accent-bg-soft);
+  border-color: var(--lt-accent-border);
+  color: var(--lt-accent-text);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .btn-spectate {
+  background: linear-gradient(180deg, #1d6f7a, #15535c);
+  border-color: #0f3f46;
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(21, 83, 92, 0.25);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .btn-ghost {
+  background: var(--lt-tint-soft);
+  border-color: var(--border-strong);
+  color: var(--text-dim);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .btn-ghost:hover:not(:disabled) {
+  background: var(--lt-tint-strong);
+  color: var(--text);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .btn-danger-ghost {
+  background: rgba(185, 28, 28, 0.1);
+  border-color: rgba(185, 28, 28, 0.4);
+  color: #991b1b;
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .p-row:nth-child(even) {
+  background: var(--lt-tint-subtle);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .p-status.play {
+  color: var(--lt-accent-text);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .p-status.wait {
+  color: #0369a1;
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .chat-head {
+  background: var(--lt-tint-subtle);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .chat-tab:hover {
+  background: var(--lt-tint-hover);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .chat-pinned-banner {
+  background: rgba(185, 28, 28, 0.1);
+  border-bottom-color: rgba(185, 28, 28, 0.28);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) :is(.chat-pinned-meta, .btn-pin-act) {
+  color: #991b1b;
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .chat-author {
+  color: var(--lt-emerald-text);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) :is(.chat-author.gold, .chat-author.sys) {
+  color: var(--lt-accent-text);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .chat-author.blue {
+  color: #0369a1;
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .chat-text {
+  color: var(--text);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) :is(.view-list .lobby-card.locked-card, .view-tiles .lobby-card.locked-card) {
+  background: var(--lt-locked-bg);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .slot-num-pill {
+  background: var(--lt-tint-pill);
+  border-color: var(--lt-tint-pill-border);
+  color: var(--text-dim);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .slot-hover-cta {
+  background: var(--lt-hover-cta);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) :is(.map-thumb-fallback, .history-thumb-fb, .map-tile-placeholder) {
+  background: var(--lt-thumb-bg);
+  border-color: var(--lt-accent-border);
+  color: var(--lt-accent-text);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .pip {
+  border-color: var(--lt-ink-border);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .pip.empty {
+  border-color: var(--lt-ink-border-strong);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .score-status-187 {
+  color: var(--lt-accent-text);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .sc-g { color: #15803d; }
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .sc-r { color: #b91c1c; }
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .sc-b { color: #1d4ed8; }
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .sc-k { color: #334155; }
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .copy-link-btn {
+  border-left-color: var(--border-strong);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .history-seat-chip {
+  background: var(--lt-chip-bg);
+  border-color: var(--border);
+  color: var(--text-dim);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .history-seat-chip.winner {
+  background: var(--lt-accent-bg);
+  border-color: var(--lt-accent-border);
+  color: var(--lt-accent-deep);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .modal-backdrop {
+  background: var(--lt-modal-backdrop);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) :is(.settings-modal, .prompt-modal) {
+  box-shadow: 0 24px 64px var(--lt-shadow-lg);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .modal-head {
+  background: var(--lt-tint-subtle);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) :is(.modal-close:hover, .s-nav-item:hover) {
+  background: var(--lt-tint-hover);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .seg-btn.active {
+  background: var(--lt-emerald-bg);
+  border-color: var(--emerald);
+  color: var(--lt-emerald-text);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .switch {
+  background: var(--lt-tint-switch);
+  border-color: var(--lt-tint-switch-border);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .switch::after {
+  background: var(--lt-switch-knob);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .switch.on {
+  background: var(--emerald);
+  border-color: var(--lt-emerald-text);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .toast {
+  box-shadow: 0 10px 28px var(--lt-shadow-md);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .toast.error {
+  border-color: rgba(185, 28, 28, 0.55);
+  color: #991b1b;
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .splash-status {
+  color: var(--text-dim);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .splash-track {
+  background: var(--lt-tint-strong);
+  border-color: var(--lt-accent-border);
+  box-shadow: none;
+}

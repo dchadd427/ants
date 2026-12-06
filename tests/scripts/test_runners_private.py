@@ -62,10 +62,6 @@ class PythonRunnerTables(unittest.TestCase):
     def test_the_long_mutation_classes_are_the_sharded_ones(self):
         self.assertEqual(sorted(rpt.SHARDS), [
             "test_web_admin.TheChecksAreNotVacuous",
-            "test_web_home_chat.TheChecksAreNotVacuous",
-            "test_web_home_games.TheChecksAreNotVacuous",
-            "test_web_home_mod.TheChecksAreNotVacuous",
-            "test_web_home_players.TheChecksAreNotVacuous",
             "test_web_mapmaker.TheCodeRuns",
             "test_web_mapmaker.TheGroundAndTheSprites",
         ])      # (test_run_python_tests.py checks what a sharded class must be)
@@ -75,8 +71,8 @@ class PythonRunnerTables(unittest.TestCase):
 
     def test_the_macos_job_keeps_what_the_macos_runners_taught_these_tests(self):
         left = {rpt.base_of(label) for label, _ in rpt.units(HERE, "tests.scripts")} - rpt.LINUX_ONLY
-        for prefix in ("test_hub_", "test_e2e_deadlines.", "test_measure_tick_rate.", "test_nginx_", "test_web_without_docker.", "test_web_home_chat.TheCodeRuns",
-                       "test_web_lobby_net.TheChecksThatNodeRuns", "test_web_lobby_chat.TheChecksThatNodeRuns", "test_web_rematch.TheChecksThatNodeRuns"):
+        for prefix in ("test_hub_", "test_e2e_deadlines.", "test_measure_tick_rate.", "test_nginx_", "test_web_without_docker.",
+                       "test_web_lobby_net.TheChecksThatNodeRuns", "test_web_rematch.TheChecksThatNodeRuns"):
             self.assertTrue([label for label in left if label.startswith(prefix)], "the macOS job would run nothing of " + prefix)
             self.assertFalse([label for label in rpt.LINUX_ONLY if label.startswith(prefix)], prefix + " is a lesson of the macOS runners: it stays on both")
 

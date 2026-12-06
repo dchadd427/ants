@@ -492,6 +492,7 @@ ctl::HttpResponse handle_public_live(const RoomManager& rooms, const ctl::HttpRe
             e.set("started", JsonValue::make_int(m.started));
             e.set("turns", JsonValue::make_int(m.turns));
             e.set("seconds", JsonValue::make_int(m.turns / net::kTurnsPerSecond));
+            if (m.slot > 0) e.set("slot", JsonValue::make_int(m.slot));
             JsonValue players = JsonValue::make_array();
             for (const std::string& p : m.players) players.push_back(JsonValue::make_string(p));
             e.set("players", std::move(players));
@@ -548,6 +549,7 @@ ctl::HttpResponse handle_public_lobbies(const RoomManager& rooms, const ctl::Htt
         e.set("free", JsonValue::make_int(l.free_colors));
         e.set("size", JsonValue::make_int(l.size));
         e.set("age", JsonValue::make_int(l.age_ms / 1000));
+        if (l.slot > 0) e.set("slot", JsonValue::make_int(l.slot));
         list.push_back(std::move(e));
     }
     const int64_t count = static_cast<int64_t>(list.items().size());
@@ -562,6 +564,7 @@ ctl::HttpResponse handle_public_lobbies(const RoomManager& rooms, const ctl::Htt
         e.set("bots", JsonValue::make_int(l.bots));
         e.set("free", JsonValue::make_int(l.free_colors));
         e.set("size", JsonValue::make_int(l.size));
+        if (l.slot > 0) e.set("slot", JsonValue::make_int(l.slot));
         list.push_back(std::move(e));
     }
     JsonValue o = JsonValue::make_object();

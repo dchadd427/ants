@@ -3,7 +3,11 @@
 // turn, the card is the wait made visible, with the chat open.
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdio>
+#include <ctime>
+#include <filesystem>
 #include <iostream>
 #include <random>
 
@@ -30,6 +34,131 @@ std::string chat_box_text(const net::ChatLine& line) {
     return (line.name.empty() ? "Seat " + std::to_string(static_cast<unsigned>(line.seat) + 1u) : line.name) + ": " + line.text;
 }
 
+#if !defined(__EMSCRIPTEN__)
+ui_3d::HubClientPlatform parse_hub_platform(const std::string& p) noexcept {
+    if (p == "web" || p == "browser") return ui_3d::HubClientPlatform::Web;
+    if (p == "desktop" || p == "native" || p == "windows" || p == "macos" || p == "linux") {
+        return ui_3d::HubClientPlatform::Desktop;
+    }
+    return ui_3d::HubClientPlatform::Unknown;
+}
+
+std::string format_hhmm(int64_t ts_ms) {
+    if (ts_ms <= 0) return {};
+    const std::time_t sec = static_cast<std::time_t>(ts_ms / 1000);
+    std::tm tm_buf{};
+#if defined(_WIN32)
+    if (localtime_s(&tm_buf, &sec) != 0) return {};
+#else
+    if (localtime_r(&sec, &tm_buf) == nullptr) return {};
+#endif
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%02d:%02d", tm_buf.tm_hour, tm_buf.tm_min);
+    return std::string(buf);
+}
+
+std::string format_map_title_clean(const std::string& map_file) {
+    if (map_file.empty()) return "TREASURE";
+    const size_t slash = map_file.find_last_of("/\\");
+    std::string stem = (slash == std::string::npos) ? map_file : map_file.substr(slash + 1u);
+    if (stem.size() >= 4u) {
+        std::string tail = stem.substr(stem.size() - 4u);
+        for (char& ch : tail) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (tail == ".lvl") stem.resize(stem.size() - 4u);
+    }
+    for (char& ch : stem) {
+        if (ch == '_' || ch == '-') ch = ' ';
+        else ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    }
+    return stem.empty() ? std::string("TREASURE") : stem;
+}
+
+std::string format_live_match_summary(const LiveMatchEntry& m) {
+    if (!m.players.empty() && m.players.size() == m.scores.size()) {
+        std::string out;
+        for (size_t i = 0; i < m.players.size(); ++i) {
+            if (i > 0u) out += " vs ";
+            out += m.players[i] + " " + std::to_string(m.scores[i]);
+        }
+        return out;
+    }
+    const size_t n = std::max<size_t>(2u, m.players.size());
+    return "Match in progress - " + std::to_string(n) + " Players";
+}
+
+ui_3d::LobbyDirectoryView build_lobby_directory_view(const LobbyDirectorySnapshot& dir, const HubSnapshot& hub) {
+    ui_3d::LobbyDirectoryView view{};
+    view.loading = dir.loading && !dir.loaded;
+    view.error_text = dir.ok ? std::string() : dir.error;
+    view.next_host_slot = static_cast<uint32_t>(std::max(1, dir.layout.first_available_slot));
+    view.open_count = static_cast<uint32_t>(std::max(0, dir.layout.open_public_count));
+    for (size_t i = 0u; i < 3u && i < dir.layout.empty_slot_numbers.size(); ++i) {
+        if (dir.layout.empty_slot_numbers[i] > 0) {
+            view.next_available_slots.push_back(static_cast<uint32_t>(dir.layout.empty_slot_numbers[i]));
+        }
+    }
+    auto host_platform_of = [&](const std::string& host_name) -> ui_3d::HubClientPlatform {
+        if (host_name.empty()) return ui_3d::HubClientPlatform::Unknown;
+        for (const HubOnlinePlayer& p : hub.players) {
+            if (p.name == host_name && !p.platform.empty()) return parse_hub_platform(p.platform);
+        }
+        return ui_3d::HubClientPlatform::Unknown;
+    };
+    std::vector<const LobbyEntry*> pub_rooms;
+    std::vector<const LobbyEntry*> priv_rooms;
+    for (const LobbyEntry& e : dir.layout.lobbies) {
+        if (e.is_private) priv_rooms.push_back(&e);
+        else pub_rooms.push_back(&e);
+    }
+    auto by_lobby_slot = [](const LobbyEntry* a, const LobbyEntry* b) { return a->slot < b->slot; };
+    std::sort(pub_rooms.begin(), pub_rooms.end(), by_lobby_slot);
+    std::sort(priv_rooms.begin(), priv_rooms.end(), by_lobby_slot);
+    auto push_lobby_card = [&](const LobbyEntry& e, ui_3d::LobbyCardKind kind) {
+        ui_3d::LobbyCardView card{};
+        card.kind = kind;
+        card.slot_number = static_cast<uint32_t>(std::max(1, e.slot));
+        card.room_code = e.is_private ? std::string() : e.code;
+        card.map_file = e.map;
+        card.map_title = format_map_title_clean(e.map);
+        card.host_name = e.host;
+        card.host_platform = host_platform_of(e.host);
+        card.people = static_cast<uint8_t>(std::clamp(e.people, 0, 4));
+        card.capacity = static_cast<uint8_t>(std::clamp(e.size, 2, 4));
+        card.game_mode = (e.mode == "187") ? uint8_t{1} : uint8_t{0};
+        card.fog_of_war = e.fog;
+        card.minutes = (e.age_seconds >= 60) ? static_cast<uint32_t>(e.age_seconds / 60) : 0u;
+        for (uint8_t s = 0; s < 4; ++s) {
+            card.seat_occupied[s] = (s < card.people);
+            card.seat_colors[s] = s;
+        }
+        view.cards.push_back(std::move(card));
+    };
+    for (const LobbyEntry* e : pub_rooms) push_lobby_card(*e, ui_3d::LobbyCardKind::OpenPublic);
+    for (const LobbyEntry* e : priv_rooms) push_lobby_card(*e, ui_3d::LobbyCardKind::LockedPrivate);
+
+    std::vector<const LiveMatchEntry*> live_sorted;
+    live_sorted.reserve(dir.layout.live.size());
+    for (const LiveMatchEntry& m : dir.layout.live) live_sorted.push_back(&m);
+    std::sort(live_sorted.begin(), live_sorted.end(), [](const LiveMatchEntry* a, const LiveMatchEntry* b) { return a->slot < b->slot; });
+    for (const LiveMatchEntry* m : live_sorted) {
+        ui_3d::LobbyCardView card{};
+        card.kind = ui_3d::LobbyCardKind::LiveMatch;
+        card.slot_number = static_cast<uint32_t>(std::max(1, m->slot));
+        card.room_code = m->id;
+        card.map_file = m->map;
+        card.map_title = format_map_title_clean(m->map);
+        card.people = static_cast<uint8_t>(std::clamp<size_t>(m->players.size(), 0u, 4u));
+        card.capacity = 4u;
+        card.game_mode = (m->mode == "187") ? uint8_t{1} : uint8_t{0};
+        card.elapsed_seconds = static_cast<uint32_t>(std::max(0, m->seconds));
+        card.live_summary = format_live_match_summary(*m);
+        view.cards.push_back(std::move(card));
+    }
+    view.active_count = static_cast<uint32_t>(view.cards.size());
+    return view;
+}
+#endif
+
 }  // anonymous namespace
 
 void Application::handle_net_events() {
@@ -50,7 +179,8 @@ void Application::handle_net_events() {
                 fill_specs_.clear();
                 break;
             case net::NetGame::Event::Type::RoomChanged:             // (protocol 14) a player that the leader moved takes the bot that was for its color: NetGame moves it in its plan when the room shows the
-                if (net_->is_leader()) config_.fill_bots = net_->fill_bots();      // move, and the application's copy of the plan, which the footer of the setup screen shows, follows
+                if (net_->is_leader() || net_->is_host()) config_.fill_bots = net_->fill_bots();      // move, and the application's copy of the plan, which the footer of the setup screen shows, follows
+                if (net_->my_seat() < sim::MAX_PLAYERS) local_player_id_ = net_->my_seat();
                 break;
             case net::NetGame::Event::Type::Chat:                    // (protocol 11) a line in the waiting room: the log of the program has it; the status line shows it for a few seconds
                 for (const std::string& text : room_chat_log_.take(net_->take_pregame_chat(), static_cast<uint32_t>(net_time_ms_))) {       // (a budget: a flooded room does not flood the log)
@@ -251,6 +381,18 @@ void Application::pump_network(float dt, double gap_seconds) {
     }
     if (state_ == AppState::MapSelect && net_->active()) {
         sync_room_view();
+        // Public lobby rooms expire from GET /lobbies after 30 min of idle: refresh every 15 min while the leader holds the room open.
+        if (net_->phase() == net::NetGame::Phase::Room && net_->is_leader() &&
+            net_->room().lobby() && net_->room().is_public() && !net_->room().starting()) {
+            const uint32_t now_ms = SDL_GetTicks();
+            if (last_public_refresh_ms_ == 0u) {
+                last_public_refresh_ms_ = now_ms;
+            } else if (static_cast<uint32_t>(now_ms - last_public_refresh_ms_) >= 15u * 60u * 1000u) {
+                if (net_->request_visibility(true)) last_public_refresh_ms_ = now_ms;
+            }
+        } else {
+            last_public_refresh_ms_ = 0u;
+        }
         // --start-when N (the web front page's card and the headless test clients give it): the leader of a server's room presses START, as a click or the S key would, once N players are in; again every second until the match starts
         // --say TEXT (a test hook): the line is said once, in the waiting room, as soon as two players are there to hear it
         if (!config_.net_say.empty() && !say_sent_ && net_->phase() == net::NetGame::Phase::Room && net_->my_seat() < 4) {
@@ -294,6 +436,10 @@ void Application::sync_room_view() {
         view.seats[own].thumb = MapSelectScreen::Thumb::Good;
     }
     view.map_file = room.map_name;                                           // a guest (and the leader of a server's room) shows the host's / the room's choice (an empty name before the first message)
+    if (!room.map_name.empty()) {
+        view.map_override_path = resolve_local_map_path(room.map_name, 0u);
+        view.map_downloading = view.map_override_path.empty() && is_map_fetching(room.map_name);
+    }
     if (room_chat_.is_open() && !room_chat_available()) close_room_chat();                      // (the room is gone, or the match has begun: nothing to say it to)
     const SetupChatLayout* chat_box = room_chat_box();
     if (room_chat_.is_open() && chat_box == nullptr) {                                           // (the classic page: while a line is typed the status line shows it, as a typed line: its end, in two lines)
@@ -350,10 +496,82 @@ void Application::sync_room_view() {
     if (!net_->is_host() && net_->phase() == net::NetGame::Phase::Room) {
         map_select_.follow_host_choice(room.map_name, room.fog);
     }
+    std::array<net::SlotState, 4> slot_states{};
+    if (net_->phase() == net::NetGame::Phase::Connecting || net_->phase() == net::NetGame::Phase::Failed) {
+        if (view.my_seat < 4) slot_states[view.my_seat] = view.is_host ? net::SlotState::Host : net::SlotState::Client;
+    } else {
+        for (size_t i = 0; i < 4; ++i) slot_states[i] = room.slots[i].state;
+    }
+    map_select_3d_.set_local_seat(view.my_seat);
+    map_select_3d_.set_room_view(view);
+    map_select_3d_.set_room_slot_states(slot_states);
+    {
+        ui_3d::LobbyRoomMeta meta{};
+        meta.lobby = room.lobby();
+        meta.starting = room.starting();
+        meta.is_public = room.is_public();
+        const std::string code = !current_room_code_.empty() ? current_room_code_ : net_->join_target().room;
+        meta.room_code = code;
+        meta.lobby_number = static_cast<uint32_t>(std::max(0, parse_room_slot(code)));
+        meta.teams_2v2 = room.teams().set;
+        int unready_count = 0;
+        std::string unready_name;
+        int web_launching = 0;
+        int participants = 0;
+        for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
+            const net::SlotState st = slot_states[s];
+            const bool human = (st == net::SlotState::Host || st == net::SlotState::Client);
+            const uint8_t plat = room.slots[s].platform;
+            ui_3d::LobbySeatMeta& sm = meta.seats[s];
+            sm.is_web = human && ((plat & net::kPlatformBrowser) != 0);
+            sm.is_desktop = human && !sm.is_web && (plat != 0 || s == view.my_seat);
+            sm.is_ready = room.seat_ready(s);
+            sm.needs_ready = net_->must_ready(s);
+            sm.is_leader = (s == room.leader);
+            sm.plan = room.plan[s];
+            if (human) {
+                ++participants;
+                if (room.starting() && !room.seat_in_game(s)) ++web_launching;
+            } else if (room.lobby() && !room.fog && net::plan_fill_level(room.plan[s]) != net::FillLevel::None) {
+                ++participants;
+            }
+            if (sm.needs_ready && !sm.is_ready) {
+                ++unready_count;
+                if (unready_name.empty()) {
+                    unready_name = !room.slots[s].name.empty() ? room.slots[s].name
+                                                               : ("Player " + std::to_string(static_cast<unsigned>(s) + 1u));
+                }
+            }
+        }
+        if (meta.lobby) {
+            if (meta.starting) {
+                meta.readiness_hint = web_launching > 0 ? "Starting - waiting for Web players..." : "Starting match...";
+            } else if (unready_count == 1) {
+                meta.readiness_hint = "Waiting for " + unready_name + " to Ready up";
+            } else if (unready_count > 1) {
+                meta.readiness_hint = "Waiting for " + std::to_string(unready_count) + " players to Ready up";
+            } else if (view.leader && participants < 2) {
+                meta.readiness_hint = "Add a bot or wait for another player to start";
+            }
+        }
+        map_select_3d_.set_lobby_room_meta(meta);
+    }
+    map_select_3d_.set_fog_of_war(room.fog);
+    map_select_3d_.set_game_mode(room.mode);
+    map_select_3d_.set_locked(map_select_.is_locked());
+    if (view.is_host || view.leader) {
+        std::array<SeatChoice, 4> seats{};
+        for (size_t s = 0; s < 4; ++s) {
+            switch (config_.fill_bots.level[s]) {
+                case net::FillLevel::Easy:   seats[s] = SeatChoice::Easy; break;
+                case net::FillLevel::Medium: seats[s] = SeatChoice::Medium; break;
+                case net::FillLevel::Hard:   seats[s] = SeatChoice::Hard; break;
+                case net::FillLevel::None:   seats[s] = SeatChoice::Empty; break;
+            }
+        }
+        map_select_3d_.set_seat_choices(seats);
+    }
     if (use_ui_3d()) {
-        map_select_3d_.set_room_view(view);
-        map_select_3d_.set_fog_of_war(room.fog);
-        map_select_3d_.set_locked(map_select_.is_locked());
         std::vector<ui_3d::RoomChatMessage> msgs;
         const std::vector<net::ChatLine>& said = net_->pregame_chat();
         const size_t start = said.size() > 64 ? (said.size() - 64) : 0u;
@@ -460,6 +678,29 @@ void Application::net_move_seat(uint8_t seat) {
     if (net_) net_->request_move_seat(seat);
 }
 
+// Targeted color move / swap from 3D Match Setup: a direct / LAN host acts immediately via HostLobby::move_seat_as_host,
+// while the leader of a server's room sends SeatMoveMsg(from, to, seating_hash).
+void Application::net_move_seat(uint8_t from, uint8_t to) {
+    if (!net_) return;
+    if (net_->is_host()) {
+        const bool to_was_bot = to < sim::MAX_PLAYERS && net_->room().slots[to].state == net::SlotState::Bot;
+        if (net_->move_seat(from, to)) {
+            if (to_was_bot) {
+                for (ai::BotSpec& b : config_.bots) {
+                    if (b.seat == to) b.seat = from;
+                }
+            }
+            config_.fill_bots = net_->fill_bots();
+            local_player_id_ = net_->my_seat();
+            map_select_.set_player_team(local_player_id_);
+            map_select_3d_.set_local_seat(local_player_id_);
+            sync_room_view();
+        }
+        return;
+    }
+    net_->request_move_seat(from, to);
+}
+
 // START on the setup screen of a room (host only): the map file's hash goes with the Start message so that every machine checks its own copy.
 void Application::net_start_from_setup(const std::string& map_path) {
     if (!net_ || !net_->is_host()) return;
@@ -503,7 +744,10 @@ void Application::net_end_session(const std::string& notice) {
     room_chat_press_taken_ = false;
     fill_specs_.clear();
     say_sent_ = false;
+    current_room_code_.clear();
+    last_public_refresh_ms_ = 0u;
     if (net_) net_->leave();
+    map_select_3d_.set_lobby_room_meta(ui_3d::LobbyRoomMeta{});
     hud_.set_command_sink(nullptr);
     finish_recording();                                       // (a match that was left, or lost, keeps its file when something happened in it)
     hud_.set_roster_mask(0x0F);
@@ -763,6 +1007,287 @@ bool Application::handle_connections_mouse(const SDL_MouseButtonEvent& button) {
     connections_press_ = false;
     if (there) connections_open_ = !connections_open_;
     return true;                                                         // (the release of a press that this took is nobody else's)
+}
+
+// ---- Native Ants & Uncles Hub & LobbyDirectory lifecycle and sync --------------------------------------------------
+
+bool Application::online_hub_active() const noexcept {
+#if defined(__EMSCRIPTEN__)
+    return false;
+#else
+    return menu_enabled_ && !config_.headless && use_ui_3d();
+#endif
+}
+
+std::string Application::online_services_base_url() const {
+    const ServerAddress& srv = start_menu_.server();
+    if (!srv.tcp) {
+        const std::string derived = derive_map_server_url(server_url(srv));
+        if (!derived.empty()) return derived;
+    }
+    if (!config_.map_server_url.empty()) return config_.map_server_url;
+    if (srv.tcp && (srv.host == "127.0.0.1" || srv.host == "localhost" || srv.host == "::1")) {
+        return "http://127.0.0.1:8080";
+    }
+    return "https://beta.playants.org";
+}
+
+void Application::start_online_services_if_needed() {
+    if (!online_hub_active()) return;
+    start_menu_.set_show_host_visibility(true);
+    start_menu_3d_.set_online_hub_enabled(true);
+    map_select_3d_.set_hub_enabled(true);
+    online_lobbies_3d_.set_host_private(start_menu_.settings().host_visibility == HostVisibility::Private);
+#if !defined(__EMSCRIPTEN__)
+    if (!online_hub_started_) {
+        const std::string base = online_services_base_url();
+        if (!base.empty()) {
+            hub_client_.start(base);
+            lobby_directory_.start(base);
+            online_hub_started_ = true;
+            last_hub_state_gen_ = 0u;
+            last_hub_chat_gen_ = 0u;
+            last_dir_gen_ = 0u;
+            last_dir_loading_ = false;
+            last_hub_error_key_.clear();
+            last_hub_presence_ = HubPresence{"", "", -1, false};
+        }
+    }
+#endif
+}
+
+void Application::stop_online_services() {
+#if !defined(__EMSCRIPTEN__)
+    if (online_hub_started_) {
+        hub_client_.stop();
+        lobby_directory_.stop();
+        online_hub_started_ = false;
+    }
+#endif
+}
+
+void Application::sync_hub_presence() {
+#if !defined(__EMSCRIPTEN__)
+    if (!online_hub_started_) return;
+    HubPresence want{};
+    if (state_ == AppState::Playing && !replay_mode_) {
+        want.at = "play";
+        want.map = std::filesystem::path(config_.default_map_path).filename().string();
+        want.slot = parse_room_slot(current_room_code_);
+        want.is_public = false;
+    } else if (state_ == AppState::MapSelect && network_active()) {
+        want.at = "wait";
+        want.map = net_->room().map_name;
+        want.slot = parse_room_slot(current_room_code_);
+        want.is_public = net_->room().is_public();
+    } else {
+        want.at = "look";
+    }
+    if (want != last_hub_presence_) {
+        last_hub_presence_ = want;
+        hub_client_.send_presence(want);
+    }
+#endif
+}
+
+void Application::sync_online_services() {
+#if !defined(__EMSCRIPTEN__)
+    if (!online_hub_started_) return;
+    const HubSnapshot hub = hub_client_.snapshot();
+    const std::string origin_url = online_services_base_url();
+
+    if (hub.state_generation != last_hub_state_gen_) {
+        last_hub_state_gen_ = hub.state_generation;
+
+        ui_3d::HubAccountView acct{};
+        acct.signed_in = hub.account.signed_in;
+        acct.verified = hub.account.signed_in;
+        acct.is_mod = hub.account.is_mod;
+        acct.display_name = hub.account.name;
+        acct.handle = hub.account.name;
+        acct.auth_origin = origin_url;
+        acct.hub_connected = (hub.ws_status == HubWsStatus::Connected);
+        acct.connection_status = (hub.ws_status == HubWsStatus::Connected)
+            ? "Connected"
+            : ((hub.ws_status == HubWsStatus::Connecting) ? "Connecting..." : "Reconnecting...");
+
+        std::vector<ui_3d::HubOnlinePlayerView> online_players;
+        online_players.reserve(hub.players.size());
+        for (const HubOnlinePlayer& p : hub.players) {
+            ui_3d::HubOnlinePlayerView v{};
+            v.name = p.name;
+            v.platform = parse_hub_platform(p.platform);
+            v.is_mod = p.is_mod;
+            v.is_verified = true;
+            if (p.at == "play") v.activity = "In Match";
+            else if (p.at == "wait" && p.slot > 0) v.activity = "Lobby #" + std::to_string(p.slot);
+            else if (p.at == "wait") v.activity = "In Room";
+            else v.activity = "Browsing";
+            online_players.push_back(std::move(v));
+        }
+
+        ui_3d::HubLoginModalState modal{};
+        modal.auth_origin = origin_url;
+        switch (hub.login.status) {
+            case HubLoginStatus::Starting:
+                modal.open = true;
+                modal.stage = ui_3d::HubLoginStage::Starting;
+                modal.status_text = "Starting Discord sign-in...";
+                break;
+            case HubLoginStatus::WaitingBrowser:
+                modal.open = true;
+                modal.stage = ui_3d::HubLoginStage::WaitingForBrowser;
+                modal.status_text = "Finish signing in with Discord in your browser.";
+                break;
+            case HubLoginStatus::Polling:
+                modal.open = true;
+                modal.stage = ui_3d::HubLoginStage::Finalizing;
+                modal.status_text = "Confirming Discord session...";
+                break;
+            case HubLoginStatus::Failed:
+                modal.open = true;
+                modal.stage = ui_3d::HubLoginStage::Error;
+                modal.status_text = hub.login.error.empty() ? "Discord sign-in failed. Please try again." : hub.login.error;
+                break;
+            case HubLoginStatus::Idle:
+            case HubLoginStatus::Completed:
+            case HubLoginStatus::Cancelled:
+                modal.open = false;
+                modal.stage = ui_3d::HubLoginStage::Idle;
+                break;
+        }
+
+        const uint32_t online_n = static_cast<uint32_t>(std::max(0, hub.online_count));
+        start_menu_3d_.set_hub_account(acct);
+        start_menu_3d_.set_hub_online_players(online_players);
+        start_menu_3d_.set_hub_online_count(online_n);
+        start_menu_3d_.set_hub_login_modal(modal);
+
+        online_lobbies_3d_.set_hub_account(acct);
+        online_lobbies_3d_.set_hub_online_players(online_players);
+        online_lobbies_3d_.set_hub_online_count(online_n);
+        online_lobbies_3d_.set_hub_login_modal(modal);
+
+        map_select_3d_.set_hub_account(acct);
+        map_select_3d_.set_hub_online_players(std::move(online_players));
+        map_select_3d_.set_hub_online_count(online_n);
+        map_select_3d_.set_hub_login_modal(modal);
+
+        if (hub.account.signed_in && !hub.account.name.empty() && !network_active() && player_name_ != hub.account.name) {
+            apply_player_name(hub.account.name);
+        }
+        if (hub.play_pass.valid() && hub.play_pass.pass != last_applied_play_pass_) {
+            last_applied_play_pass_ = hub.play_pass.pass;
+            if (net_ && net_->active() && net_->phase() == net::NetGame::Phase::Room &&
+                net_->room().lobby() && !net_->room().starting()) {
+                net_->request_name(hub.play_pass.name, hub.play_pass.pass);
+            }
+        }
+        const std::string err_key = hub.last_error_code + "|" + hub.last_error;
+        if (!hub.last_error_code.empty() && err_key != last_hub_error_key_) {
+            last_hub_error_key_ = err_key;
+            start_menu_3d_.note_hub_error(hub.last_error_code, 0u);
+            online_lobbies_3d_.note_hub_error(hub.last_error_code, 0u);
+            map_select_3d_.note_hub_error(hub.last_error_code, 0u);
+        }
+    }
+
+    if (hub.chat_generation != last_hub_chat_gen_) {
+        last_hub_chat_gen_ = hub.chat_generation;
+        std::vector<ui_3d::HubChatLineView> lines;
+        lines.reserve(hub.lines.size());
+        for (size_t i = 0u; i < hub.lines.size(); ++i) {
+            const HubChatLine& src = hub.lines[i];
+            ui_3d::HubChatLineView v{};
+            v.id = std::to_string(i + 1u);
+            v.timestamp = format_hhmm(src.ts_ms);
+            v.sender = src.who;
+            v.text = src.text;
+            v.platform = parse_hub_platform(src.platform);
+            v.is_mod = src.is_mod;
+            v.is_verified = !src.is_system && !src.who.empty();
+            v.is_system = src.is_system;
+            lines.push_back(std::move(v));
+        }
+        start_menu_3d_.set_hub_messages(lines);
+        online_lobbies_3d_.set_hub_messages(lines);
+        map_select_3d_.set_hub_messages(std::move(lines));
+    }
+
+    const LobbyDirectorySnapshot dir = lobby_directory_.snapshot();
+    if (dir.generation != last_dir_gen_ || dir.loading != last_dir_loading_) {
+        last_dir_gen_ = dir.generation;
+        last_dir_loading_ = dir.loading;
+        start_menu_3d_.set_open_lobby_count(static_cast<uint32_t>(std::max(0, dir.layout.open_public_count)));
+        online_lobbies_3d_.set_directory(build_lobby_directory_view(dir, hub));
+    }
+
+    sync_hub_presence();
+#endif
+}
+
+void Application::hub_action_send_chat(const std::string& text) {
+#if defined(__EMSCRIPTEN__)
+    (void)text;
+#else
+    if (!online_hub_started_) return;
+    const HubChatSendResult res = hub_client_.send_chat(text);
+    if (!res.queued) {
+        const std::string code = (res.retry_after_ms > 0u) ? "rate" : "login";
+        start_menu_3d_.note_hub_error(code, res.retry_after_ms);
+        online_lobbies_3d_.note_hub_error(code, res.retry_after_ms);
+        map_select_3d_.note_hub_error(code, res.retry_after_ms);
+    }
+#endif
+}
+
+void Application::hub_action_sign_in() {
+#if !defined(__EMSCRIPTEN__)
+    if (online_hub_started_) hub_client_.start_discord_login();
+#endif
+}
+
+void Application::hub_action_reopen_login() {
+#if !defined(__EMSCRIPTEN__)
+    if (online_hub_started_) hub_client_.reopen_login_browser();
+#endif
+}
+
+void Application::hub_action_cancel_login() {
+#if !defined(__EMSCRIPTEN__)
+    if (online_hub_started_) hub_client_.cancel_discord_login();
+#endif
+}
+
+void Application::hub_action_sign_out() {
+#if !defined(__EMSCRIPTEN__)
+    if (!online_hub_started_) return;
+    hub_client_.logout();
+    last_applied_play_pass_.clear();
+#endif
+}
+
+std::string Application::effective_online_player_name(const std::string& fallback) const {
+#if !defined(__EMSCRIPTEN__)
+    if (online_hub_started_) {
+        const HubPlayPass pp = hub_client_.play_pass();
+        if (pp.valid()) return pp.name;
+        const HubSnapshot snap = hub_client_.snapshot();
+        if (snap.account.signed_in && !snap.account.name.empty()) return snap.account.name;
+    }
+#endif
+    const std::string cleaned = clean_player_name(fallback);
+    return cleaned.empty() ? std::string("Player") : cleaned;
+}
+
+std::string Application::effective_name_pass(const std::string& player_name) const {
+#if !defined(__EMSCRIPTEN__)
+    if (online_hub_started_) {
+        const HubPlayPass pp = hub_client_.play_pass();
+        if (pp.valid() && pp.name == player_name) return pp.pass;
+    }
+#endif
+    return player_name == config_.player_name ? config_.name_pass : std::string();
 }
 
 }  // namespace ants::app

@@ -1,0 +1,288 @@
+#pragma once
+
+// Native Ants & Uncles Hub & Discord Auth client:
+// - OS-protected session token storage (Windows DPAPI CryptProtectData/CryptUnprotectData;
+//   POSIX 0600 file in SDL_GetPrefPath; NEVER stored in ants.cfg, logs, or CLI).
+// - Hub-mediated Discord OAuth2 desktop handoff (POST /hub/desktop/start -> origin check ->
+//   SDL_OpenURL -> poll POST /hub/desktop/poll -> GET /hub/desktop/me 90s refresh for
+//   Protocol 29 play.{name, pass} -> POST /hub/desktop/logout).
+// - Live /hub/ws RFC 6455 Text-frame (0x1) WebSocket client over ants_net TcpStream + TlsClient
+//   (read-only guest feed when signed out; Authorization: Bearer <32hex> when signed in;
+//   reconnect backoff, 25s keepalive ping, dual prod+dev JSON schema parsing, presence, and
+//   local soft rate-limit tracking).
+// Pure parsing, framing, and error-mapping helpers compile everywhere; native networking is
+// guarded with #if !defined(__EMSCRIPTEN__) with clean Emscripten stubs.
+
+#include <atomic>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+#include "ants_app/http_client.hpp"
+
+namespace ants::app {
+
+inline constexpr size_t kHubMaxChatLines = 200u;
+inline constexpr size_t kHubMaxMessageChars = 300u;
+inline constexpr size_t kHubMaxWsFrameBytes = 64u * 1024u;
+
+struct HubAccount {
+    bool signed_in{false};
+    std::string name;
+    std::string role;          // "mod", "admin", or ""
+    bool is_mod{false};
+};
+
+/// Protocol 29 server-verified name pass issued by the Hub (secret, never logged).
+struct HubPlayPass {
+    std::string name;
+    std::string pass;          // "<unix_ts>.<32hex>" (validated with net::valid_pass_shape)
+    bool valid() const noexcept { return !name.empty() && !pass.empty(); }
+};
+
+struct HubChatLine {
+    std::string who;
+    std::string text;
+    int64_t ts_ms{0};
+    bool is_mod{false};
+    bool is_system{false};
+    std::string platform;      // "desktop", "web", or ""
+};
+
+struct HubOnlinePlayer {
+    std::string name;
+    std::string at;            // "look", "wait", "play", or ""
+    std::string map;
+    int slot{0};
+    bool is_public{false};
+    bool is_mod{false};
+    std::string platform;
+};
+
+struct HubPresence {
+    std::string at{"look"};    // strictly "look", "wait", or "play"
+    std::string map;
+    int slot{0};
+    bool is_public{false};
+
+    bool operator==(const HubPresence& o) const noexcept {
+        return at == o.at && map == o.map && slot == o.slot && is_public == o.is_public;
+    }
+    bool operator!=(const HubPresence& o) const noexcept { return !(*this == o); }
+};
+
+enum class HubLoginStatus : uint8_t {
+    Idle = 0,
+    Starting,
+    WaitingBrowser,
+    Polling,
+    Completed,
+    Failed,
+    Cancelled,
+};
+
+struct HubLoginProgress {
+    HubLoginStatus status{HubLoginStatus::Idle};
+    std::string login_url;     // verified origin URL for "Reopen Browser"
+    std::string error;
+};
+
+enum class HubWsStatus : uint8_t {
+    Disconnected = 0,
+    Connecting,
+    Connected,
+};
+
+struct HubSnapshot {
+    bool running{false};
+    HubWsStatus ws_status{HubWsStatus::Disconnected};
+    HubAccount account{};
+    HubPlayPass play_pass{};
+    HubLoginProgress login{};
+    int online_count{0};
+    std::vector<HubChatLine> lines;
+    std::vector<HubOnlinePlayer> players;
+    std::string last_error;
+    std::string last_error_code;
+    uint64_t rate_limit_until_ms{0};
+    uint64_t chat_generation{0};
+    uint64_t state_generation{0};
+};
+
+struct HubChatSendResult {
+    bool queued{false};
+    uint32_t retry_after_ms{0};
+    std::string error;
+};
+
+// ---- Pure validation, protocol, and storage helpers ----
+
+/// True iff `token` is exactly 32 lowercase hexadecimal characters (`^[0-9a-f]{32}$`).
+bool is_valid_hub_session_token(std::string_view token) noexcept;
+
+/// Maps Hub error codes (`rate`, `quota`, `muted`, `banned`, `young`, `long`, `login`, `here`) to player-facing text.
+std::string map_hub_error_code(std::string_view code, std::string_view fallback_detail = {});
+
+/// Encodes an outgoing Hub chat frame: `{"t":"say","text":"..."}`.
+std::string hub_encode_say_json(std::string_view text);
+
+/// Encodes an outgoing Hub presence frame: `{"t":"here","at":"look|wait|play",...}`.
+std::string hub_encode_here_json(const HubPresence& presence);
+
+/// Parses a single Hub WebSocket JSON message (prod + dev schemas) and mutates `state`.
+bool hub_parse_ws_message(std::string_view json_text,
+                          HubSnapshot& state,
+                          uint64_t now_steady_ms,
+                          std::string* error = nullptr);
+
+/// Parses `/hub/desktop/me` or `/hub/desktop/poll` account + Protocol 29 `play.{name, pass}` fields.
+bool hub_parse_me_json(std::string_view json_text, HubAccount& account_out, HubPlayPass& play_out);
+
+/// Default OS-specific file path for the encrypted session token (`<SDL_GetPrefPath>/hub_session.dat`).
+std::string default_hub_token_store_path();
+
+/// Persists a validated 32-hex session token using OS protection (Windows DPAPI; POSIX 0600 file).
+bool hub_token_store_save(const std::string& path, const std::string& token, std::string* error = nullptr);
+
+/// Loads and validates a stored 32-hex session token (decrypting DPAPI on Windows).
+bool hub_token_store_load(const std::string& path, std::string& out_token, std::string* error = nullptr);
+
+/// Removes the stored token file cleanly.
+bool hub_token_store_clear(const std::string& path);
+
+/// Incremental RFC 6455 unmasked server Text-frame (0x1) parser (bounded to kHubMaxWsFrameBytes).
+class HubTextFrameParser {
+public:
+    enum class EventType : uint8_t { NeedMore, Text, Ping, Pong, Close, Error };
+    struct Event {
+        EventType type{EventType::NeedMore};
+        std::string text;
+        std::vector<uint8_t> payload;
+        uint16_t close_code{1000};
+    };
+
+    void reset() noexcept;
+    void feed(const uint8_t* data, size_t size);
+    Event next();
+
+private:
+    std::vector<uint8_t> buf_;
+    size_t offset_{0u};
+    bool fragmented_{false};
+    std::string assembled_;
+    bool done_{false};
+};
+
+// ---- Native Hub & Discord Auth Client ----
+
+class HubClient {
+public:
+    static constexpr int kMeRefreshIntervalMs = 90000;
+    static constexpr int kDesktopPollIntervalMs = 1500;
+    static constexpr int kWsPingIntervalMs = 25000;
+
+    HubClient();
+    ~HubClient();
+    HubClient(const HubClient&) = delete;
+    HubClient& operator=(const HubClient&) = delete;
+
+    /// Overrides the OS token storage path (tests should pass a temp path). Call before start().
+    void set_token_store_path(std::string path);
+
+    /// Overrides the external browser opener (defaults to SDL_OpenURL). Call before start().
+    void set_url_opener(std::function<bool(const std::string&)> opener);
+
+    /// Starts the background Hub worker (loads stored token, refreshes /hub/desktop/me, opens /hub/ws).
+    /// Requires https:// for remote hosts; allows http:// strictly for loopback.
+    bool start(const std::string& base_url);
+
+    /// Stops the background worker and closes any open WebSocket cleanly.
+    void stop();
+
+    /// Begins Discord OAuth2 desktop handoff (POST /hub/desktop/start -> verify origin -> open browser -> poll).
+    bool start_discord_login();
+
+    /// Re-opens the active verified Discord login URL in the default browser.
+    bool reopen_login_browser();
+
+    /// Cancels an in-progress Discord login handoff.
+    void cancel_discord_login();
+
+    /// Revokes the Hub session (POST /hub/desktop/logout), wipes OS token storage, and reconnects as guest.
+    void logout();
+
+    /// Triggers an immediate GET /hub/desktop/me refresh (e.g. before joining a match to obtain a fresh Protocol 29 pass).
+    void refresh_play_pass_now();
+
+    /// Sends a Hub lobby chat line. Guests are refused; signed-in players are soft rate-limited (10 burst, 2/s, 30s dup).
+    HubChatSendResult send_chat(const std::string& text);
+
+    /// Updates and broadcasts player presence ("look" | "wait" | "play") over /hub/ws.
+    void send_presence(const HubPresence& presence);
+
+    /// Thread-safe snapshot for the UI thread.
+    HubSnapshot snapshot() const;
+    HubPlayPass play_pass() const;
+    bool signed_in() const;
+    bool running() const noexcept;
+
+private:
+#if !defined(__EMSCRIPTEN__)
+    void worker_loop();
+    void do_refresh_me();
+    void do_logout();
+    void do_start_login();
+    void do_poll_login();
+    void cancel_login_locked(HubLoginStatus final_status, const std::string& err);
+#endif
+
+    mutable std::mutex mu_;
+    std::condition_variable cv_;
+    HttpBaseUrl base_{};
+    std::string token_store_path_;
+    std::function<bool(const std::string&)> url_opener_;
+
+    std::atomic<bool> stop_{true};
+    HubSnapshot snapshot_{};
+    std::string session_token_;         // secret 32-hex bearer token, never exposed in snapshot or logs
+
+    // Pending commands from UI thread -> worker thread.
+    bool cmd_start_login_{false};
+    bool cmd_cancel_login_{false};
+    bool cmd_logout_{false};
+    bool cmd_refresh_me_{false};
+#if !defined(__EMSCRIPTEN__)
+    bool cmd_reconnect_ws_{false};
+#endif
+    std::deque<std::string> out_ws_queue_;
+    bool has_presence_{false};
+    HubPresence presence_{};
+    bool presence_dirty_{false};
+
+    // Active desktop OAuth poll state (owned by worker thread).
+    std::string poll_token_;
+#if !defined(__EMSCRIPTEN__)
+    uint64_t login_expires_steady_ms_{0};
+    uint64_t next_poll_steady_ms_{0};
+    uint64_t next_me_refresh_steady_ms_{0};
+#endif
+
+    // Local soft rate limiter for outgoing Hub chat (burst 10, 2/s, 30s duplicate guard).
+    uint32_t chat_tokens_milli_{10000u};
+    uint64_t chat_last_refill_ms_{0};
+    std::string chat_last_text_;
+    uint64_t chat_last_text_ms_{0};
+
+#if !defined(__EMSCRIPTEN__)
+    std::thread worker_;
+#endif
+};
+
+}  // namespace ants::app

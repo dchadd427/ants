@@ -3,6 +3,7 @@
 #include "ants_app/renderer.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -178,7 +179,7 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
         }
         return true; // Consume all clicks while dialog is open
     }
-    if (show_match_start_modal_) return handle_countdown_mouse_down(x, y, button);          // (protocol 21: the countdown card, hud_match_start.cpp)
+    if (show_match_start_modal_) return handle_countdown_mouse_down(x, y, button, sim, camera);          // (protocol 21: the countdown card, hud_match_start.cpp)
 
     // ProcessInput (0x102737e) ignores mouse events while the input is locked (after Stop, FUN_01028bdd) and while the cursor is a scroll
     // arrow (mode 6); the strip test does not run while a button is captured
@@ -192,6 +193,18 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
     if (modern_3d_hud_) {
         const auto& world = world_of(sim);
         sync_hud_3d_world(world);
+        hud_3d::ReplayDockCommand dock_cmd{};
+        if (hud_3d_.handle_replay_mouse_down(x, y, button, dock_cmd)) {
+            hud_3d_pointer_captured_ = true;
+            if (dock_cmd.kind == hud_3d::ReplayDockCommandKind::None && button == SDL_BUTTON_LEFT &&
+                hud_3d_.replay_dock().is_captured() && !hud_3d_.replay_dock().is_scrubbing()) {
+                play_sfx(sim::SoundID::ButtonClick);
+            }
+            if (dock_cmd.kind != hud_3d::ReplayDockCommandKind::None && on_replay_dock_command_) {
+                on_replay_dock_command_(dock_cmd);
+            }
+            return true;
+        }
         const uint32_t eggs = (local_player_id_ < world.player_eggs.size()) ? world.player_eggs[local_player_id_] : 0u;
         const auto act = hud_3d_.handle_mouse_down(x, y, button, chat_writable(), is_on_team_, eggs, clock_ms());
         if (act == hud_3d::Action::OpenChatInput) {
@@ -411,6 +424,14 @@ bool HUD::handle_mouse_up(int32_t x, int32_t y, uint8_t button,
         if (left_release && was_3d) {
             const auto& world = world_of(sim);
             sync_hud_3d_world(world);
+            hud_3d::ReplayDockCommand dock_cmd{};
+            if (hud_3d_.handle_replay_mouse_up(x, y, button, dock_cmd)) {
+                if (dock_cmd.kind != hud_3d::ReplayDockCommandKind::None && on_replay_dock_command_) {
+                    on_replay_dock_command_(dock_cmd);
+                }
+                is_dragging_ = false;
+                return true;
+            }
             const uint32_t eggs = (local_player_id_ < world.player_eggs.size()) ? world.player_eggs[local_player_id_] : 0u;
             const auto act = hud_3d_.handle_mouse_up(x, y, button, chat_writable(), is_on_team_, eggs);
             switch (act) {
@@ -559,8 +580,13 @@ bool HUD::handle_mouse_motion(int32_t x, int32_t y, sim::SimulationEngine& sim, 
     }
 
     if (modern_3d_hud_) {
+        hud_3d::ReplayDockCommand dock_cmd{};
+        const bool over_dock = hud_3d_.handle_replay_mouse_motion(x, y, dock_cmd);
+        if (dock_cmd.kind != hud_3d::ReplayDockCommandKind::None && on_replay_dock_command_) {
+            on_replay_dock_command_(dock_cmd);
+        }
         const bool over_panel = hud_3d_.handle_mouse_motion(x, y);
-        if (hud_3d_pointer_captured_ || over_panel) return true;
+        if (hud_3d_pointer_captured_ || over_dock || over_panel) return true;
     }
 
     return false;
@@ -627,11 +653,22 @@ void HUD::sync_hud_3d_world(const sim::WorldState& world) noexcept {
 
 void HUD::pan_camera_to_minimap(ViewportCamera& camera, uint32_t map_w, uint32_t map_h, int32_t x, int32_t y) noexcept {
     if (map_w == 0 || map_h == 0) return;
+    const LayoutRect mini = minimap_rect_for_map(static_cast<int32_t>(map_w), static_cast<int32_t>(map_h));
+    if (camera.overscroll_px > 0 && mini.w > 0 && mini.h > 0) {
+        const double u = std::clamp(static_cast<double>(x - mini.x) / static_cast<double>(mini.w), 0.0, 1.0);
+        const double v = std::clamp(static_cast<double>(y - mini.y) / static_cast<double>(mini.h), 0.0, 1.0);
+        const double target_wx = u * static_cast<double>(map_w * TILE_SIZE);
+        const double target_wy = v * static_cast<double>(map_h * TILE_SIZE);
+        const double ox = target_wx - zoom::visible_exact(camera.viewport_w, camera.zoom) * 0.5;
+        const double oy = target_wy - zoom::visible_exact(camera.viewport_h, camera.zoom) * 0.5;
+        camera.set_origin(ox, oy, map_w, map_h);
+        return;
+    }
     const EdgeScroll step = minimap_scroll_step_px(
         x, y, camera.origin_screen_x(), camera.origin_screen_y(),
         zoom::map_screen(static_cast<int64_t>(map_w) * 32, camera.zoom),
         zoom::map_screen(static_cast<int64_t>(map_h) * 32, camera.zoom),
-        layout_, minimap_rect_for_map(static_cast<int32_t>(map_w), static_cast<int32_t>(map_h)));
+        layout_, mini);
     if (step.dx != 0 || step.dy != 0) {
         camera.scroll_screen(step.dx, step.dy, map_w, map_h);
     }
@@ -640,9 +677,15 @@ void HUD::pan_camera_to_minimap(ViewportCamera& camera, uint32_t map_w, uint32_t
 // The step of the edge scroll for the camera's zoom (edge_scroll.hpp): the origin and the map in SCREEN pixels at the zoom, the step in screen pixels. At the zoom 1 these are the
 // camera's world origin and the map's own size: the function that was always called.
 EdgeScroll HUD::edge_step(const ViewportCamera& camera, int32_t x, int32_t y, int32_t rate, int32_t map_tiles_w, int32_t map_tiles_h) const noexcept {
-    if (camera.zoom == zoom::kNormal) return edge_scroll_step(x, y, rate, camera.world_x, camera.world_y, map_tiles_w, map_tiles_h, layout_);
-    return edge_scroll_step_px(x, y, rate, camera.origin_screen_x(), camera.origin_screen_y(), zoom::map_screen(static_cast<int64_t>(map_tiles_w) * 32, camera.zoom),
-                               zoom::map_screen(static_cast<int64_t>(map_tiles_h) * 32, camera.zoom), layout_);
+    const int32_t margin_px = (camera.overscroll_px > 0)
+        ? static_cast<int32_t>(std::lround(static_cast<double>(camera.overscroll_px) * static_cast<double>(camera.zoom)))
+        : 0;
+    if (camera.zoom == zoom::kNormal && camera.overscroll_px == 0) {
+        return edge_scroll_step(x, y, rate, camera.world_x, camera.world_y, map_tiles_w, map_tiles_h, layout_, margin_px);
+    }
+    return edge_scroll_step_px(x, y, rate, camera.origin_screen_x(), camera.origin_screen_y(),
+                               zoom::map_screen(static_cast<int64_t>(map_tiles_w) * 32, camera.zoom),
+                               zoom::map_screen(static_cast<int64_t>(map_tiles_h) * 32, camera.zoom), layout_, margin_px);
 }
 
 } // namespace ants::app

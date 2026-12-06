@@ -4,11 +4,15 @@
 // strict owner exclusions (ZERO Move/Stop/PlantBomb/Attack or minimap +/- zoom widgets),
 // ANTS_CLASSIC_HUD=1 escape hatch, 0-regression 2D Classic layout, and live GL 3D HUD renders.
 
+#include "ants_app/application.hpp"
 #include "ants_app/gl_api.hpp"
 #include "ants_app/hud.hpp"
 #include "ants_app/hud_3d.hpp"
+#include "ants_app/tactical_ping.hpp"
+#include "ants_app/team_colors.hpp"
 #include "ants_app/render3d/camera_3d.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
+#include "ants_app/render3d/units_3d.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_assets/asset_archive.hpp"
 #include "ants_assets/lvl_parser.hpp"
@@ -63,6 +67,8 @@ public:
     std::vector<std::string> named_sprites;
     std::vector<uint8_t> last_rgba;
     std::vector<int32_t> alpha_scales;
+    std::vector<ants::assets::ColorRGBA> filled_colors;
+    std::vector<ants::app::LayoutRect> lunchbox_wells;
     int32_t last_rgba_w{0};
     int32_t last_rgba_h{0};
     int sprite_draws{0};
@@ -71,7 +77,10 @@ public:
 
     void draw_sprite(uint32_t, int32_t, int32_t, bool) override { ++sprite_draws; }
     void draw_named_sprite(const std::string& name, int32_t, int32_t, bool) override { named_sprites.push_back(name); }
-    void fill_rect(int32_t, int32_t, int32_t, int32_t, ants::assets::ColorRGBA) override { ++rect_fills; }
+    void fill_rect(int32_t, int32_t, int32_t, int32_t, ants::assets::ColorRGBA c) override {
+        ++rect_fills;
+        filled_colors.push_back(c);
+    }
     void draw_rect(int32_t, int32_t, int32_t, int32_t, ants::assets::ColorRGBA) override {}
     void draw_text(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA) override { texts.push_back(text); }
     void draw_text(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA, ants::app::FontSize) override {
@@ -82,6 +91,9 @@ public:
     }
     void set_hud_team(uint8_t) override {}
     void set_alpha_scale(int32_t alpha) override { alpha_scales.push_back(alpha); }
+    void draw_hud_lunchbox_icon(const ants::app::LayoutRect& well, float) override {
+        lunchbox_wells.push_back(well);
+    }
     void draw_rgba_image(int32_t, int32_t, int32_t w, int32_t h, const uint8_t* rgba) override {
         ++rgba_images;
         last_rgba_w = w;
@@ -111,6 +123,8 @@ public:
         named_sprites.clear();
         last_rgba.clear();
         alpha_scales.clear();
+        filled_colors.clear();
+        lunchbox_wells.clear();
         last_rgba_w = 0;
         last_rgba_h = 0;
         sprite_draws = 0;
@@ -338,14 +352,17 @@ int main(int argc, char* argv[]) {
         }
         ASSERT_GE(own_ids.size(), 2u);
 
-        // Select 1 own ant -> selection card becomes visible, NO order buttons, NO Hatch button
+        // Select 1 own ant -> NO bottom-center selection card (reclaimed viewport space!), NO order buttons, NO Hatch button
         hud.select_ant(own_ids[0]);
         rec.clear();
         hud.render(rec, archive, world, cam);
-        ASSERT_TRUE(hud.hud_3d().selection_visible());
+        ASSERT_FALSE(hud.hud_3d().selection_visible());
         ASSERT_FALSE(hud.hud_3d().hatch_visible());
-        ASSERT_TRUE(rec.has_text_substr("Ant"));
-        ASSERT_TRUE(rec.has_text_substr("/"));
+        ASSERT_TRUE(hud.over_map(480, 500));  // Bottom-center stays live battlefield even with ants selected!
+        ASSERT_FALSE(rec.has_text_substr("Worker"));
+        ASSERT_FALSE(rec.has_text_substr("Combat"));
+        ASSERT_FALSE(rec.has_text_substr("Bomber"));
+        ASSERT_FALSE(rec.has_text_substr("Selected"));
         ASSERT_FALSE(rec.has_text("Move"));
         ASSERT_FALSE(rec.has_text("Stop"));
         ASSERT_FALSE(rec.has_text("Plant Bomb"));
@@ -354,10 +371,9 @@ int main(int argc, char* argv[]) {
 
         // Strict input shielding on EVERY visible floating widget (selection preserved, zero click markers, zero drag start)
         const auto& l = hud.hud_3d().layout();
-        const std::array<std::pair<int32_t, int32_t>, 4> shield_pts = {{
+        const std::array<std::pair<int32_t, int32_t>, 3> shield_pts = {{
             {l.top_bar.x + 20, l.top_bar.y + 10},
             {l.chat_panel.x + 12, l.chat_panel.y + 12},
-            {l.selection_card.x + 20, l.selection_card.y + 20},
             {l.minimap_frame.x + 2, l.minimap_frame.y + 2},
         }};
         for (const auto& [px, py] : shield_pts) {
@@ -379,18 +395,25 @@ int main(int argc, char* argv[]) {
         click_at(hud, 760, 240, SDL_BUTTON_LEFT, sim, cam);
         ASSERT_EQ(click_markers, 1);
 
-        // Multi-selection shows "Squad (N)" and still ZERO order buttons
+        // Multi-selection also keeps bottom-center completely clear (NO Squad card, NO order buttons)
         hud.set_selected_ant_ids({own_ids[0], own_ids[1]});
         rec.clear();
         hud.render(rec, archive, world, cam);
-        ASSERT_TRUE(hud.hud_3d().selection_visible());
-        ASSERT_TRUE(rec.has_text("Squad (2)"));
+        ASSERT_FALSE(hud.hud_3d().selection_visible());
+        ASSERT_TRUE(hud.over_map(480, 500));
+        ASSERT_FALSE(rec.has_text("Squad (2)"));
         ASSERT_FALSE(rec.has_text("Move"));
         ASSERT_FALSE(rec.has_text("Stop"));
         ASSERT_FALSE(rec.has_text("Plant Bomb"));
         ASSERT_FALSE(rec.has_text("Attack"));
 
-        // Selecting enemy anthill keeps selection card hidden
+        // Selecting own anthill shows the Anthill Hatch card and shields clicks on it; enemy anthill stays hidden
+        hud.select_base(0);
+        rec.clear();
+        hud.render(rec, archive, world, cam);
+        ASSERT_TRUE(hud.hud_3d().selection_visible());
+        ASSERT_TRUE(hud.hud_3d().hatch_visible());
+        ASSERT_FALSE(hud.over_map(hud.hud_3d().layout().selection_card.x + 20, hud.hud_3d().layout().selection_card.y + 20));
         hud.select_base(1);
         hud.update(world, 1);
         ASSERT_FALSE(hud.hud_3d().selection_visible());
@@ -428,15 +451,14 @@ int main(int argc, char* argv[]) {
         click_at(hud, l.btn_options.x + l.btn_options.w / 2, l.btn_options.y + l.btn_options.h / 2, SDL_BUTTON_LEFT, sim, cam);
         ASSERT_EQ(options_clicks, 1);
 
-        // Quick Help (opened via Escape Menu Help button or F1) renders 100% procedurally with ZERO 1998 CHD sprites!
-        hud.handle_key_down(SDLK_F1, sim, cam);
-        ASSERT_TRUE(hud.is_quick_help_open());
-        RecordingRenderer help_rec;
-        hud.render(help_rec, archive, sim.get_world_state(), cam);
-        ASSERT_EQ(help_rec.sprite_draws, 0);
-        ASSERT_TRUE(help_rec.has_text("ANTS! QUICK HELP"));
-        ASSERT_TRUE(help_rec.has_text("Shift + Enter"));
-        hud.close_quick_help();
+        // Legacy Quick Help (F1) and Quick Chat (F9-F12) are disabled in 3D mode (regular Enter/Shift+Enter chat remains active)
+        ASSERT_FALSE(hud.handle_key_down(SDLK_F1, sim, cam));
+        ASSERT_FALSE(hud.is_quick_help_open());
+        ASSERT_FALSE(hud.handle_key_down(SDLK_F9, sim, cam));
+        ASSERT_FALSE(hud.handle_key_down(SDLK_F10, sim, cam));
+        ASSERT_FALSE(hud.handle_key_down(SDLK_F11, sim, cam));
+        ASSERT_FALSE(hud.handle_key_down(SDLK_F12, sim, cam));
+        ASSERT_TRUE(sent_chat.empty());
 
         // LoL-Style Chat Input Toggle: starts CLOSED; typing while closed is ignored!
         ASSERT_FALSE(hud.hud_3d().chat_input_open());
@@ -912,6 +934,356 @@ int main(int argc, char* argv[]) {
         renderer.shutdown();
         SDL_DestroyWindow(win);
         SDL_Quit();
+    } TEST_END();
+
+    // 7. LoL-style 4-way teammate tactical pings: wire encode/decode, radial slice selection, anti-spam rate limiter
+    TEST_CASE("Tactical pings: encode/decode, 4-quadrant wheel selection, and LoL anti-spam rate limiter") {
+        using namespace ants::app;
+
+        // Encode & decode round-trip for all 4 kinds
+        const std::array<std::pair<PingKind, const char*>, 4> cases = {{
+            {PingKind::Danger,     "~PING:D:42:18"},
+            {PingKind::Missing,    "~PING:M:0:63"},
+            {PingKind::Assistance, "~PING:H:19:7"},
+            {PingKind::Attack,     "~PING:A:127:99"},
+        }};
+        for (const auto& [expected_kind, expected_wire] : cases) {
+            PingKind decoded_kind = PingKind::Danger;
+            int32_t tx = -1;
+            int32_t ty = -1;
+            ASSERT_TRUE(is_ping_wire_message(expected_wire));
+            ASSERT_TRUE(decode_ping(expected_wire, &decoded_kind, &tx, &ty));
+            ASSERT_EQ(static_cast<int>(decoded_kind), static_cast<int>(expected_kind));
+            ASSERT_EQ(encode_ping(decoded_kind, tx, ty), std::string(expected_wire));
+            ASSERT_TRUE(ping_label(expected_kind)[0] != '\0');
+            ASSERT_TRUE(ping_glyph(expected_kind)[0] != '\0');
+            ASSERT_GT(ping_sound_id(expected_kind), 0u);
+        }
+
+        // Reject normal chat and malformed ping payloads
+        ASSERT_FALSE(is_ping_wire_message("hello teammate"));
+        ASSERT_FALSE(is_ping_wire_message("~PIN:D:1:2"));
+        PingKind bad_kind = PingKind::Danger;
+        int32_t bx = 0, by = 0;
+        ASSERT_FALSE(decode_ping("hello teammate", &bad_kind, &bx, &by));
+        ASSERT_FALSE(decode_ping("~PING:X:10:20", &bad_kind, &bx, &by));
+        ASSERT_FALSE(decode_ping("~PING:D:10", &bad_kind, &bx, &by));
+        ASSERT_FALSE(decode_ping("~PING:D:10:20:extra", &bad_kind, &bx, &by));
+        ASSERT_FALSE(decode_ping("~PING:D::20", &bad_kind, &bx, &by));
+        ASSERT_FALSE(decode_ping("~PING:D:abc:20", &bad_kind, &bx, &by));
+
+        // 4-quadrant radial wheel selection + deadzone (< 24 px)
+        bool dragged = true;
+        ASSERT_EQ(static_cast<int>(select_ping_slice(0, 0, &dragged)), static_cast<int>(PingKind::Danger));
+        ASSERT_FALSE(dragged);
+        ASSERT_EQ(static_cast<int>(select_ping_slice(10, -15, &dragged)), static_cast<int>(PingKind::Danger));
+        ASSERT_FALSE(dragged);
+
+        ASSERT_EQ(static_cast<int>(select_ping_slice(0, -40, &dragged)), static_cast<int>(PingKind::Danger));
+        ASSERT_TRUE(dragged);
+        ASSERT_EQ(static_cast<int>(select_ping_slice(-40, 5, &dragged)), static_cast<int>(PingKind::Missing));
+        ASSERT_TRUE(dragged);
+        ASSERT_EQ(static_cast<int>(select_ping_slice(45, -8, &dragged)), static_cast<int>(PingKind::Assistance));
+        ASSERT_TRUE(dragged);
+        ASSERT_EQ(static_cast<int>(select_ping_slice(6, 48, &dragged)), static_cast<int>(PingKind::Attack));
+        ASSERT_TRUE(dragged);
+
+        // LoL anti-spam rate limiter: 6-ping burst -> 7th triggers 5000 ms lockout -> refills cleanly after cooldown
+        PingRateLimiter limiter;
+        uint64_t lockout_ms = 999u;
+        for (int i = 0; i < 6; ++i) {
+            ASSERT_TRUE(limiter.try_consume(1000u + static_cast<uint64_t>(i) * 50u, &lockout_ms));
+            ASSERT_EQ(lockout_ms, 0u);
+        }
+        // 7th ping at t=1400ms is blocked and starts 5000ms lockout (until t=6400ms)
+        ASSERT_FALSE(limiter.try_consume(1400u, &lockout_ms));
+        ASSERT_EQ(lockout_ms, 5000u);
+        // Still blocked mid-lockout at t=4000ms (2400ms remaining)
+        ASSERT_FALSE(limiter.try_consume(4000u, &lockout_ms));
+        ASSERT_EQ(lockout_ms, 2400u);
+        // After cooldown expires at t=6400ms (5400ms elapsed since t=1000ms -> 1 token refilled), allowed again!
+        ASSERT_TRUE(limiter.try_consume(6400u, &lockout_ms));
+        ASSERT_EQ(lockout_ms, 0u);
+        // Immediate follow-up hits 0 tokens -> lockout again
+        ASSERT_FALSE(limiter.try_consume(6450u, &lockout_ms));
+        ASSERT_EQ(lockout_ms, 5000u);
+        // Long idle (+30s) refills back to full 6-ping burst
+        for (int i = 0; i < 6; ++i) {
+            ASSERT_TRUE(limiter.try_consume(40000u + static_cast<uint64_t>(i) * 10u, &lockout_ms));
+        }
+        ASSERT_FALSE(limiter.try_consume(40100u, &lockout_ms));
+    } TEST_END();
+
+    // 9. Custom Colony Colors: --team-colors CLI parsing, UnitsRenderer3D UBO palette derivation, HUD3D/ReplayDock3D/Minimap propagation
+    TEST_CASE("Custom colony colors: --team-colors CLI parsing, UnitsRenderer3D UBO derivation, and HUD3D/ReplayDock3D/Minimap propagation") {
+        using namespace ants::app;
+
+        // 9a. Valid full 4-color spec via CLI
+        {
+            char a0[] = "ants";
+            char a1[] = "--team-colors";
+            char a2[] = "9b59b6,f59e0b,06b6d4,ec4899";
+            char* av[] = {a0, a1, a2};
+            const ApplicationConfig cfg = Application::parse_arguments(3, av);
+            ASSERT_TRUE(cfg.startup_error.empty());
+            ASSERT_TRUE(cfg.custom_team_colors[0].has_value());
+            ASSERT_EQ(cfg.custom_team_colors[0]->r, 0x9Bu);
+            ASSERT_EQ(cfg.custom_team_colors[0]->g, 0x59u);
+            ASSERT_EQ(cfg.custom_team_colors[0]->b, 0xB6u);
+            ASSERT_EQ(cfg.custom_team_colors[1]->r, 0xF5u);
+            ASSERT_EQ(cfg.custom_team_colors[1]->g, 0x9Eu);
+            ASSERT_EQ(cfg.custom_team_colors[1]->b, 0x0Bu);
+            ASSERT_EQ(cfg.custom_team_colors[2]->r, 0x06u);
+            ASSERT_EQ(cfg.custom_team_colors[2]->g, 0xB6u);
+            ASSERT_EQ(cfg.custom_team_colors[2]->b, 0xD4u);
+            ASSERT_EQ(cfg.custom_team_colors[3]->r, 0xECu);
+            ASSERT_EQ(cfg.custom_team_colors[3]->g, 0x48u);
+            ASSERT_EQ(cfg.custom_team_colors[3]->b, 0x99u);
+        }
+
+        // 9b. Partial spec preserving default presets + optional '#' prefix
+        {
+            char a0[] = "ants";
+            char a1[] = "--team-colors";
+            char a2[] = ",,#9B59B6,f5b82e";
+            char* av[] = {a0, a1, a2};
+            const ApplicationConfig cfg = Application::parse_arguments(3, av);
+            ASSERT_TRUE(cfg.startup_error.empty());
+            ASSERT_FALSE(cfg.custom_team_colors[0].has_value());
+            ASSERT_FALSE(cfg.custom_team_colors[1].has_value());
+            ASSERT_TRUE(cfg.custom_team_colors[2].has_value());
+            ASSERT_EQ(cfg.custom_team_colors[2]->r, 0x9Bu);
+            ASSERT_TRUE(cfg.custom_team_colors[3].has_value());
+            ASSERT_EQ(cfg.custom_team_colors[3]->r, 0xF5u);
+            ASSERT_EQ(cfg.custom_team_colors[3]->g, 0xB8u);
+            ASSERT_EQ(cfg.custom_team_colors[3]->b, 0x2Eu);
+        }
+
+        // 9c. Malformed specs rejected cleanly
+        const std::array<const char*, 5> bad_specs = {{
+            "",
+            "fff",
+            "zzzzzz",
+            "##112233",
+            "112233,445566,778899,aabbcc,ddeeff"
+        }};
+        for (const char* bad : bad_specs) {
+            std::string why;
+            CustomTeamColors parsed{};
+            ASSERT_FALSE(team_colors::parse_spec(bad, parsed, &why));
+            ASSERT_FALSE(why.empty());
+        }
+        {
+            char a0[] = "ants";
+            char a1[] = "--team-colors";
+            char a2[] = "nothex";
+            char* av[] = {a0, a1, a2};
+            const ApplicationConfig cfg = Application::parse_arguments(3, av);
+            ASSERT_FALSE(cfg.startup_error.empty());
+        }
+
+        // 9d. UnitsRenderer3D linear TeamColorBlock UBO derivation (chitin_team 0..3 & chitin_dark 4..7 at 45% linear luminance)
+        const auto default_ubo = render3d::UnitsRenderer3D::compute_team_ubo_data(CustomTeamColors{});
+        CustomTeamColors partial{};
+        ASSERT_TRUE(team_colors::parse_spec("9b59b6,,06b6d4,", partial));
+        const auto custom_ubo = render3d::UnitsRenderer3D::compute_team_ubo_data(partial);
+        // Seat 1 & 3 untouched -> exact match to defaults
+        for (size_t c = 0u; c < 4u; ++c) {
+            ASSERT_NEAR(custom_ubo[1][c], default_ubo[1][c], 1e-6f);
+            ASSERT_NEAR(custom_ubo[5][c], default_ubo[5][c], 1e-6f);
+            ASSERT_NEAR(custom_ubo[3][c], default_ubo[3][c], 1e-6f);
+            ASSERT_NEAR(custom_ubo[7][c], default_ubo[7][c], 1e-6f);
+        }
+        // Seat 0 (#9b59b6) linear conversion, custom-flag (.w == 1), & 45% dark crevice contrast
+        ASSERT_NEAR(custom_ubo[0][0], team_colors::srgb_to_linear(0x9B / 255.0f), 1e-5f);
+        ASSERT_NEAR(custom_ubo[0][1], team_colors::srgb_to_linear(0x59 / 255.0f), 1e-5f);
+        ASSERT_NEAR(custom_ubo[0][2], team_colors::srgb_to_linear(0xB6 / 255.0f), 1e-5f);
+        ASSERT_NEAR(custom_ubo[0][3], 1.0f, 1e-6f);
+        ASSERT_NEAR(custom_ubo[1][3], 0.0f, 1e-6f);
+        ASSERT_NEAR(custom_ubo[4][0], custom_ubo[0][0] * 0.45f, 1e-5f);
+        ASSERT_NEAR(custom_ubo[4][1], custom_ubo[0][1] * 0.45f, 1e-5f);
+        ASSERT_NEAR(custom_ubo[4][2], custom_ubo[0][2] * 0.45f, 1e-5f);
+        ASSERT_NEAR(custom_ubo[4][3], 1.0f, 1e-6f);
+        // Dynamic human color names follow custom overrides instead of stale classic slot names
+        ASSERT_EQ(std::string(team_colors::color_name(0, partial)), "Purple");
+        ASSERT_EQ(std::string(team_colors::color_name(1, partial)), "Red");
+        ASSERT_EQ(std::string(team_colors::color_name(2, partial)), "Cyan");
+        ASSERT_EQ(std::string(team_colors::color_name(3, partial)), "Black");
+
+        // 9e. HUD / Hud3D / ReplayDock3D / Minimap color propagation
+        CustomTeamColors four{};
+        ASSERT_TRUE(team_colors::parse_spec("9b59b6,f59e0b,06b6d4,ec4899", four));
+        ants::sim::SimulationEngine sim;
+        sim.init(treasure, 77u);
+        for (int t = 0; t < 4; ++t) sim.tick();
+        const auto& world = sim.get_world_state();
+        const ScreenLayout full = ScreenLayout::full_bleed_size(960, 540);
+        ViewportCamera cam;
+        cam.set_view(full.view());
+
+        HUD hud;
+        hud.set_ticks_function(&fake_clock_ms);
+        hud.set_layout(full);
+        hud.set_modern_3d_hud(true);
+        hud.init(0);
+        hud.set_custom_team_colors(four);
+        ASSERT_TRUE(hud.hud_3d().custom_team_colors()[0].has_value());
+        ASSERT_TRUE(hud.hud_3d().replay_dock().custom_team_colors()[3].has_value());
+        ASSERT_EQ(hud.hud_3d().replay_dock().custom_team_colors()[3]->r, 0xECu);
+
+        hud_3d::ReplayDockState ds;
+        ds.visible = true;
+        ds.roster_mask = 0x0Fu;
+        ds.team_names = {"Purple", "Gold", "Cyan", "Pink"};
+        hud.set_replay_dock_state(ds);
+
+        RecordingRenderer rec;
+        hud.render(rec, archive, world, cam);
+        auto saw_rgb = [&](uint8_t r, uint8_t g, uint8_t b) {
+            for (const auto& c : rec.filled_colors) {
+                if (c.r == r && c.g == g && c.b == b) return true;
+            }
+            return false;
+        };
+        ASSERT_TRUE(saw_rgb(0x9Bu, 0x59u, 0xB6u));  // Purple score dot & dock pill
+        ASSERT_TRUE(saw_rgb(0xF5u, 0x9Eu, 0x0Bu));  // Gold score dot & dock pill
+        ASSERT_TRUE(saw_rgb(0x06u, 0xB6u, 0xD4u));  // Cyan score dot & dock pill
+        ASSERT_TRUE(saw_rgb(0xECu, 0x48u, 0x99u));  // Pink score dot & dock pill
+
+        // Minimap RGBA buffer also contains custom colony pixels (e.g. Purple anthill/ant dots)
+        bool minimap_has_purple = false;
+        for (size_t i = 0; i + 3u < rec.last_rgba.size(); i += 4u) {
+            if (rec.last_rgba[i] == 0x9Bu && rec.last_rgba[i + 1u] == 0x59u && rec.last_rgba[i + 2u] == 0xB6u) {
+                minimap_has_purple = true;
+                break;
+            }
+        }
+        ASSERT_TRUE(minimap_has_purple);
+
+        // 9f. Bottom status message toast is completely removed in 3D mode (e.g. "Ouch!", "Score going up...")
+        hud.post_status("Ouch!");
+        rec.clear();
+        hud.render(rec, archive, world, cam);
+        ASSERT_FALSE(rec.has_text_substr("Ouch!"));
+        hud.post_status("Score going up...");
+        rec.clear();
+        hud.render(rec, archive, world, cam);
+        ASSERT_FALSE(rec.has_text_substr("Score going up..."));
+    } TEST_END();
+
+    // 10. Ultra-compact top-right real 3D lunchbox.glb carrying indicator (zero "Carrying Food" text)
+    TEST_CASE("Ultra-compact top-right carrying badge uses real 3D lunchbox.glb with zero 'Carrying Food' text") {
+        using namespace ants::app;
+        const std::array<std::pair<int32_t, int32_t>, 4> sizes = {{
+            {640, 480}, {960, 540}, {1260, 540}, {1920, 540}
+        }};
+        for (const auto& [w, h] : sizes) {
+            const ScreenLayout full = ScreenLayout::full_bleed_size(w, h);
+            const hud_3d::Layout l = hud_3d::Layout::compute(full, 60, 60, true, false, false, false);
+            ASSERT_EQ(l.carry_badge_single.w, 36);
+            ASSERT_EQ(l.carry_badge_single.h, 34);
+            ASSERT_EQ(l.carry_badge_single.right(), l.top_bar.right());
+            ASSERT_EQ(l.carry_badge_single.y, l.top_bar.bottom() + 6);
+            ASSERT_EQ(l.carry_badge_group.w, 70);
+            ASSERT_EQ(l.carry_badge_group.h, 34);
+            ASSERT_EQ(l.carry_badge_group.right(), l.top_bar.right());
+            ASSERT_EQ(l.carry_badge_group.y, l.top_bar.bottom() + 6);
+            ASSERT_FALSE(rects_overlap(l.carry_badge_group, l.top_bar));
+            ASSERT_FALSE(rects_overlap(l.carry_badge_group, l.minimap_frame));
+            // Purely informational: does not shield battlefield clicks
+            ASSERT_FALSE(l.shields_point(l.carry_badge_single.x + 18, l.carry_badge_single.y + 17,
+                                         true, false, false, false, false));
+        }
+
+        const ScreenLayout full = ScreenLayout::full_bleed_size(960, 540);
+        hud_3d::Hud3D hud3d;
+        hud3d.sync_layout_only(full, 60, 60, 0u, true, false, false, -1);
+
+        ants::sim::WorldState w{};
+        w.width = 32u;
+        w.height = 32u;
+        auto make_ant = [](uint32_t id, uint8_t team, bool holding, uint16_t hp = 10u,
+                           ants::sim::UnitState st = ants::sim::UnitState::Idle) {
+            ants::sim::AntSnapshot a{};
+            a.id = id;
+            a.player_id = team;
+            a.type = ants::sim::AntType::Worker;
+            a.hp = hp;
+            a.max_hp = 10u;
+            a.state = st;
+            a.is_holding = holding;
+            return a;
+        };
+        w.ants.push_back(make_ant(101u, 0u, true));
+        w.ants.push_back(make_ant(102u, 0u, true));
+        w.ants.push_back(make_ant(103u, 0u, false));
+        w.ants.push_back(make_ant(104u, 0u, false));
+        w.ants.push_back(make_ant(105u, 0u, true, 0u, ants::sim::UnitState::Dead));
+        w.ants.push_back(make_ant(201u, 1u, true));  // enemy carrying ant
+
+        RecordingRenderer rec;
+        auto render_sel = [&](const std::vector<uint32_t>& ids, uint32_t single_id, int32_t base_team) {
+            rec.clear();
+            hud_3d::RenderParams rp{};
+            rp.local_team = 0u;
+            rp.roster_mask = 0x0Fu;
+            rp.selected_ant_id = single_id;
+            rp.selected_ant_ids = ids.empty() ? nullptr : &ids;
+            rp.selected_base_team_id = base_team;
+            rp.now_ms = 2400u;
+            hud3d.render(rec, w, rp, {});
+        };
+
+        // Unselected -> hidden
+        render_sel({}, 0u, -1);
+        ASSERT_EQ(rec.lunchbox_wells.size(), 0u);
+        ASSERT_FALSE(rec.has_text_substr("Carrying"));
+        ASSERT_FALSE(rec.has_text_substr("Food"));
+
+        // Selected non-carrying friendly ants -> hidden
+        render_sel({103u, 104u}, 103u, -1);
+        ASSERT_EQ(rec.lunchbox_wells.size(), 0u);
+
+        // Single selected carrying ant -> icon-only 36x34 badge, ZERO fraction / ZERO "Carrying Food" text!
+        render_sel({101u}, 101u, -1);
+        ASSERT_EQ(rec.lunchbox_wells.size(), 1u);
+        ASSERT_EQ(rec.lunchbox_wells[0].x, hud3d.layout().carry_icon_single.x);
+        ASSERT_EQ(rec.lunchbox_wells[0].y, hud3d.layout().carry_icon_single.y);
+        ASSERT_EQ(rec.lunchbox_wells[0].w, hud3d.layout().carry_icon_single.w);
+        ASSERT_FALSE(rec.has_text_substr("/"));
+        ASSERT_FALSE(rec.has_text_substr("Carrying"));
+        ASSERT_FALSE(rec.has_text_substr("Food"));
+
+        // Single selected via selected_ant_id fallback (no vector) -> also works cleanly
+        render_sel({}, 101u, -1);
+        ASSERT_EQ(rec.lunchbox_wells.size(), 1u);
+        ASSERT_EQ(rec.lunchbox_wells[0].w, hud3d.layout().carry_icon_single.w);
+
+        // Multi-select 4 friendly ants with 2 carrying -> 70x34 pill with 3D lunchbox + "2/4" (zero "Carrying Food" text!)
+        render_sel({101u, 102u, 103u, 104u}, 101u, -1);
+        ASSERT_EQ(rec.lunchbox_wells.size(), 1u);
+        ASSERT_EQ(rec.lunchbox_wells[0].x, hud3d.layout().carry_icon_group.x);
+        ASSERT_EQ(rec.lunchbox_wells[0].w, hud3d.layout().carry_icon_group.w);
+        ASSERT_TRUE(rec.has_text("2/4"));
+        ASSERT_FALSE(rec.has_text_substr("Carrying"));
+        ASSERT_FALSE(rec.has_text_substr("Food"));
+
+        // Multi-select all carrying -> "2/2"
+        render_sel({101u, 102u}, 101u, -1);
+        ASSERT_EQ(rec.lunchbox_wells.size(), 1u);
+        ASSERT_TRUE(rec.has_text("2/2"));
+
+        // Enemy carrying ant -> hidden
+        render_sel({201u}, 201u, -1);
+        ASSERT_EQ(rec.lunchbox_wells.size(), 0u);
+
+        // Dead friendly carrying ant -> hidden
+        render_sel({105u}, 105u, -1);
+        ASSERT_EQ(rec.lunchbox_wells.size(), 0u);
+
+        // Selected anthill -> hidden even if stale ant id is set
+        render_sel({101u}, 101u, 0);
+        ASSERT_EQ(rec.lunchbox_wells.size(), 0u);
     } TEST_END();
 
     std::cout << "test_hud_3d: " << g_test_count << " tests, " << g_assert_count

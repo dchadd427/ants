@@ -3,10 +3,14 @@
 // camera fly-in (including immediate click/wheel/key interruption and 0-regression 2D headless paths).
 
 #include "ants_app/application.hpp"
+#include "ants_app/chat_rate_limiter.hpp"
 #include "ants_app/gl_api.hpp"
+#include "ants_app/hub_chat_panel_3d.hpp"
 #include "ants_app/hud.hpp"
+#include "ants_app/map_preview.hpp"
 #include "ants_app/map_select_3d.hpp"
 #include "ants_app/menu_backdrop_3d.hpp"
+#include "ants_app/online_lobbies_3d.hpp"
 #include "ants_app/png_decode.hpp"
 #include "ants_app/render3d/camera_3d.hpp"
 #include "ants_app/render3d/model_pack.hpp"
@@ -21,6 +25,7 @@
 #include "test_assert.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -120,9 +125,15 @@ public:
         int32_t alpha_scale{255};
     };
 
+    struct RgbaImageCall {
+        int32_t x{0}, y{0}, w{0}, h{0};
+        std::vector<uint8_t> rgba;
+    };
+
     std::vector<std::string> texts;
     std::vector<PngCall> pngs;
     std::vector<RectCall> small_rects;
+    std::vector<RgbaImageCall> rgba_images;
     int rect_fills{0};
     int last_origin_x{0};
     int last_alpha{255};
@@ -146,6 +157,14 @@ public:
         texts.push_back(text);
     }
     void set_hud_team(uint8_t) override {}
+    void draw_rgba_image(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* rgba) override {
+        RgbaImageCall call{x, y, w, h, {}};
+        if (rgba != nullptr && w > 0 && h > 0) {
+            const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
+            call.rgba.assign(rgba, rgba + n);
+        }
+        rgba_images.push_back(std::move(call));
+    }
     bool query_png_size(const std::string& path, int32_t& out_w, int32_t& out_h) override {
         if (path.find("ants_logo.png") != std::string::npos) {
             out_w = 1024; out_h = 380; return true;
@@ -170,6 +189,7 @@ public:
         texts.clear();
         pngs.clear();
         small_rects.clear();
+        rgba_images.clear();
         rect_fills = 0;
     }
 };
@@ -415,16 +435,45 @@ int main(int argc, char* argv[]) {
         ms.on_mouse_up(lay.tab_rects[0].x + 10, lay.tab_rects[0].y + 8, SDL_BUTTON_LEFT, 960, 540);
         ASSERT_TRUE(ms.select_by_filename("TREASURE.LVL"));
 
-        // Dedicated ROOM CHAT card: click input, type message, click Send -> emits SendChat!
+        // Dedicated ROOM CHAT card: click input, Enter sends & KEEPS focus, empty Enter never fires StartMatch,
+        // Send click keeps focus, Esc & outside click unfocus cleanly!
         ms.on_mouse_down(lay.chat_input.x + 12, lay.chat_input.y + 10, SDL_BUTTON_LEFT, 960, 540);
         ASSERT_TRUE(ms.is_chat_focused());
         ms.on_text("Ready for TREASURE!");
         ASSERT_EQ(ms.chat_input_text(), std::string("Ready for TREASURE!"));
+        const auto enter_act = ms.on_key(SDLK_RETURN, 0, false);
+        ASSERT_EQ(enter_act.kind, ants::app::ui_3d::MapSelect3DActionKind::SendChat);
+        ASSERT_EQ(enter_act.text, std::string("Ready for TREASURE!"));
+        ASSERT_TRUE(ms.chat_input_text().empty());
+        ASSERT_TRUE(ms.is_chat_focused());
+        ms.append_local_chat("Player", enter_act.text, 0, false);
+
+        // Consecutive follow-up message with keypad Enter also keeps focus; empty Enter stays focused without StartMatch!
+        ms.on_text("Follow-up line!");
+        const auto kp_act = ms.on_key(SDLK_KP_ENTER, 0, false);
+        ASSERT_EQ(kp_act.kind, ants::app::ui_3d::MapSelect3DActionKind::SendChat);
+        ASSERT_EQ(kp_act.text, std::string("Follow-up line!"));
+        ASSERT_TRUE(ms.is_chat_focused());
+        const auto empty_enter = ms.on_key(SDLK_RETURN, 0, false);
+        ASSERT_EQ(empty_enter.kind, ants::app::ui_3d::MapSelect3DActionKind::None);
+        ASSERT_TRUE(ms.is_chat_focused());
+
+        // Clicking Send button sends AND keeps cursor focus inside Room Chat!
+        ms.on_text("Sent by button");
         ms.on_mouse_down(lay.chat_send.x + 10, lay.chat_send.y + 10, SDL_BUTTON_LEFT, 960, 540);
         const auto chat_act = ms.on_mouse_up(lay.chat_send.x + 10, lay.chat_send.y + 10, SDL_BUTTON_LEFT, 960, 540);
         ASSERT_EQ(chat_act.kind, ants::app::ui_3d::MapSelect3DActionKind::SendChat);
-        ASSERT_EQ(chat_act.text, std::string("Ready for TREASURE!"));
-        ms.append_local_chat("Player", chat_act.text, 0, false);
+        ASSERT_EQ(chat_act.text, std::string("Sent by button"));
+        ASSERT_TRUE(ms.is_chat_focused());
+
+        // Esc unfocuses chat without firing Back; T refocuses chat; clicking outside unfocuses cleanly!
+        const auto esc_act = ms.on_key(SDLK_ESCAPE, 0, false);
+        ASSERT_EQ(esc_act.kind, ants::app::ui_3d::MapSelect3DActionKind::None);
+        ASSERT_FALSE(ms.is_chat_focused());
+        ms.on_key(SDLK_t, 0, false);
+        ASSERT_TRUE(ms.is_chat_focused());
+        ms.on_mouse_down(lay.preview_well.x + 10, lay.preview_well.y + 10, SDL_BUTTON_LEFT, 960, 540);
+        ASSERT_FALSE(ms.is_chat_focused());
 
         // PLAYERS & BOTS: clicking seat 2 cycles Off -> Easy -> Medium -> Hard -> Off
         ms.set_seat_choices({ants::app::SeatChoice::Empty, ants::app::SeatChoice::Medium,
@@ -465,6 +514,285 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(rec.has_text_substr("3D Remake"));
 
         std::filesystem::remove_all(tmp_ext, ec);
+    } TEST_END();
+
+    // 4b. Direct Color-Picker Controls across Solo, Server Leader, LAN Host, and Non-Leader Guest + Solo Match Start as Blue
+    TEST_CASE("MapSelect3D color dots enforce non-overlap, solo/leader/host color moves, guest lockout, and solo match start as Blue") {
+        // Non-overlap geometry check at 960x540, 1280x720, and 2560x1440
+        for (const auto& dim : std::array<std::pair<int32_t, int32_t>, 3>{{{960, 540}, {1280, 720}, {2560, 1440}}}) {
+            const auto l = ants::app::ui_3d::MapSelect3DLayout::compute(dim.first, dim.second);
+            for (size_t s = 0; s < 4; ++s) {
+                ASSERT_GE(l.seat_color_trays[s].x, l.seat_rows[s].x + 24);
+                ASSERT_LE(l.seat_color_trays[s].right(), l.seat_rows[s].right());
+                for (size_t c = 0; c < 4; ++c) {
+                    const auto& d = l.seat_color_dots[s][c];
+                    ASSERT_GE(d.x, l.seat_color_trays[s].x);
+                    ASSERT_LE(d.right(), l.seat_color_trays[s].right());
+                    ASSERT_GE(d.y, l.seat_rows[s].y);
+                    ASSERT_LE(d.bottom(), l.seat_rows[s].bottom());
+                    if (c > 0) ASSERT_GT(d.x, l.seat_color_dots[s][c - 1].right());
+                }
+            }
+        }
+
+        const auto lay = ants::app::ui_3d::MapSelect3DLayout::compute(960, 540);
+        auto click_dot = [&](ants::app::ui_3d::MapSelect3D& ui, size_t seat, size_t target) {
+            const auto& d = lay.seat_color_dots[seat][target];
+            ui.on_mouse_down(d.x + d.w / 2, d.y + d.h / 2, SDL_BUTTON_LEFT, 960, 540);
+            return ui.on_mouse_up(d.x + d.w / 2, d.y + d.h / 2, SDL_BUTTON_LEFT, 960, 540);
+        };
+
+        // Solo mode: local seat shows 4 color dots; clicking target color emits MoveSeat(0, 2); same color emits None
+        ants::app::ui_3d::MapSelect3D ms;
+        ms.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps");
+        ms.enter(false);
+        ms.set_local_seat(0);
+        ASSERT_TRUE(ms.shows_color_picker(0));
+        ASSERT_FALSE(ms.shows_color_picker(1));
+        ASSERT_EQ(click_dot(ms, 0, 0).kind, ants::app::ui_3d::MapSelect3DActionKind::None);
+        const auto solo_mv = click_dot(ms, 0, 2);
+        ASSERT_EQ(solo_mv.kind, ants::app::ui_3d::MapSelect3DActionKind::MoveSeat);
+        ASSERT_EQ(solo_mv.seat, uint8_t{0});
+        ASSERT_EQ(solo_mv.value, uint8_t{2});
+
+        // Server Room Leader: human seats movable to Empty/Client, fixed bot target disabled
+        ants::app::MapSelectScreen::RoomView srv{};
+        srv.networked = true; srv.is_host = false; srv.leader = true; srv.my_seat = 0;
+        srv.seats[0] = {true, "Leader", ants::app::MapSelectScreen::Thumb::Good};
+        srv.seats[1] = {true, "Buddy", ants::app::MapSelectScreen::Thumb::Good};
+        srv.seats[2] = {true, "Bot (Hard)", ants::app::MapSelectScreen::Thumb::Good};
+        ms.set_room_view(srv);
+        ms.set_room_slot_states({ants::net::SlotState::Client, ants::net::SlotState::Client,
+                                 ants::net::SlotState::Bot, ants::net::SlotState::Empty});
+        ASSERT_TRUE(ms.shows_color_picker(0) && ms.shows_color_picker(1));
+        ASSERT_FALSE(ms.shows_color_picker(2) || ms.shows_color_picker(3));
+        ASSERT_FALSE(ms.can_move_seat(0, 2));  // fixed bot color cannot be taken on server room
+        ASSERT_EQ(click_dot(ms, 0, 2).kind, ants::app::ui_3d::MapSelect3DActionKind::None);
+        const auto lead_mv = click_dot(ms, 1, 3);
+        ASSERT_EQ(lead_mv.kind, ants::app::ui_3d::MapSelect3DActionKind::MoveSeat);
+        ASSERT_EQ(lead_mv.seat, uint8_t{1});
+        ASSERT_EQ(lead_mv.value, uint8_t{3});
+        const auto lead_sw = click_dot(ms, 0, 1);
+        ASSERT_EQ(lead_sw.kind, ants::app::ui_3d::MapSelect3DActionKind::MoveSeat);
+        ASSERT_EQ(lead_sw.seat, uint8_t{0});
+        ASSERT_EQ(lead_sw.value, uint8_t{1});
+
+        // LAN Host: can move BOTH host seat & guest seat to ANY target color (including Bot and Host)
+        ants::app::MapSelectScreen::RoomView lan = srv;
+        lan.is_host = true; lan.leader = false; lan.my_seat = 0;
+        ms.set_room_view(lan);
+        ms.set_room_slot_states({ants::net::SlotState::Host, ants::net::SlotState::Client,
+                                 ants::net::SlotState::Bot, ants::net::SlotState::Empty});
+        ASSERT_TRUE(ms.shows_color_picker(0) && ms.shows_color_picker(1));
+        ASSERT_TRUE(ms.can_move_seat(0, 2) && ms.can_move_seat(1, 0));
+        const auto host_mv = click_dot(ms, 0, 2);
+        ASSERT_EQ(host_mv.kind, ants::app::ui_3d::MapSelect3DActionKind::MoveSeat);
+        ASSERT_EQ(host_mv.seat, uint8_t{0});
+        ASSERT_EQ(host_mv.value, uint8_t{2});
+
+        // Strict non-leader Guest lockout: NO color dots, clicking any dot or row emits None and never mutates bots
+        ants::app::MapSelectScreen::RoomView gst = srv;
+        gst.is_host = false; gst.leader = false; gst.my_seat = 1;
+        ms.set_room_view(gst);
+        ms.set_seat_choices({ants::app::SeatChoice::Empty, ants::app::SeatChoice::Empty,
+                             ants::app::SeatChoice::Empty, ants::app::SeatChoice::Medium});
+        for (size_t s = 0; s < 4; ++s) {
+            ASSERT_FALSE(ms.shows_color_picker(static_cast<uint8_t>(s)));
+            for (size_t c = 0; c < 4; ++c) {
+                ASSERT_EQ(click_dot(ms, s, c).kind, ants::app::ui_3d::MapSelect3DActionKind::None);
+            }
+            ms.on_mouse_down(lay.seat_rows[s].x + 12, lay.seat_rows[s].y + 10, SDL_BUTTON_LEFT, 960, 540);
+            ASSERT_EQ(ms.on_mouse_up(lay.seat_rows[s].x + 12, lay.seat_rows[s].y + 10, SDL_BUTTON_LEFT, 960, 540).kind,
+                      ants::app::ui_3d::MapSelect3DActionKind::None);
+        }
+        ASSERT_EQ(ms.seat_choices()[3], ants::app::SeatChoice::Medium);
+
+        // End-to-end Solo Skirmish color switch Green -> Blue swaps bot cleanly and starts match as Blue!
+        ants::app::ApplicationConfig cfg;
+        cfg.headless = true;
+        cfg.start_in_map_select = true;
+        cfg.skip_intro = true;
+        cfg.local_player_id = 0;
+        cfg.bots = {ants::ai::BotSpec{2, "standard", ants::ai::Level::Hard}};
+        cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+        cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
+        ants::app::Application app;
+        ASSERT_TRUE(app.init(cfg));
+        app.sync_map_select_3d_settings();
+        ASSERT_EQ(app.local_player_id(), uint8_t{0});
+        ASSERT_EQ(app.map_select_3d().seat_choices()[2], ants::app::SeatChoice::Hard);
+        ants::app::ui_3d::MapSelect3DAction mv{};
+        mv.kind = ants::app::ui_3d::MapSelect3DActionKind::MoveSeat;
+        mv.seat = 0;
+        mv.value = 2;
+        app.apply_map_select_3d_action(mv);
+        ASSERT_EQ(app.local_player_id(), uint8_t{2});
+        ASSERT_EQ(app.map_select_3d().local_seat(), uint8_t{2});
+        ASSERT_EQ(app.map_select_3d().seat_choices()[0], ants::app::SeatChoice::Hard);
+        ASSERT_EQ(app.map_select_3d().seat_choices()[2], ants::app::SeatChoice::Empty);
+        ASSERT_TRUE(app.start_game(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL"));
+        ASSERT_EQ(app.state(), ants::app::AppState::Playing);
+        ASSERT_EQ(app.local_player_id(), uint8_t{2});
+        ASSERT_EQ(app.sim().roster_mask(), uint8_t{(1u << 2) | (1u << 0)});
+        ASSERT_TRUE(app.sim().grid().find_anthill(2) != nullptr);
+        ASSERT_TRUE(app.sim().grid().find_anthill(0) != nullptr);
+        ASSERT_TRUE(app.sim().grid().find_anthill(1) == nullptr);
+        app.shutdown();
+    } TEST_END();
+
+    // 4c. Standalone 3D metadata-only crash regression & procedural/pre-rendered 3D map previews (zero ants.chd dependency)
+    TEST_CASE("Metadata-only anim_meta.bin safely guards Sprite pixel access and renders non-black 3D map previews for official and community/synthetic maps") {
+        ants::assets::AssetArchive meta;
+        ASSERT_TRUE(meta.load_metadata_file("assets/metadata/anim_meta.bin"));
+        ASSERT_TRUE(meta.is_metadata_only());
+        ASSERT_GT(meta.sprite_count(), size_t{0});
+
+        // Guarded Sprite::to_rgba32(), Sprite::to_rgba(), and Sprite::create_horizontal_flip() never dereference null
+        bool checked_meta_sprite = false;
+        for (uint32_t i = 0; i < static_cast<uint32_t>(meta.sprite_count()); ++i) {
+            const auto& sp = meta.get_sprite(i);
+            if (sp.width > 0u && sp.height > 0u) {
+                ASSERT_TRUE(sp.pixels.empty());
+                ASSERT_EQ(sp.pitch, 0u);
+                ASSERT_EQ(sp.get_pixel(0u, 0u), ants::assets::CHD_COLOR_KEY_INDEX);
+                const auto rgba32 = sp.to_rgba32(meta.get_palette());
+                ASSERT_EQ(rgba32.size(), static_cast<size_t>(sp.width) * static_cast<size_t>(sp.height) * 4u);
+                bool all_zero = true;
+                for (uint8_t b : rgba32) {
+                    if (b != 0u) { all_zero = false; break; }
+                }
+                ASSERT_TRUE(all_zero);
+
+                const auto rgba = sp.to_rgba(meta.get_palette());
+                ASSERT_EQ(rgba.size(), static_cast<size_t>(sp.width) * static_cast<size_t>(sp.height));
+                bool all_transparent = true;
+                for (const auto& c : rgba) {
+                    if (c.a != 0u) { all_transparent = false; break; }
+                }
+                ASSERT_TRUE(all_transparent);
+
+                const auto flipped = sp.create_horizontal_flip(sp.id);
+                ASSERT_TRUE(flipped.pixels.empty());
+                ASSERT_EQ(flipped.pitch, 0u);
+                checked_meta_sprite = true;
+                break;
+            }
+        }
+        ASSERT_TRUE(checked_meta_sprite);
+
+        // Also guard a truncated sprite whose pixel buffer is shorter than height * pitch
+        {
+            ants::assets::Sprite truncated{};
+            truncated.width = 8u;
+            truncated.height = 8u;
+            truncated.pitch = 8u;
+            truncated.pixels.assign(16u, uint8_t{5});
+            ASSERT_EQ(truncated.get_pixel(0u, 7u), ants::assets::CHD_COLOR_KEY_INDEX);
+            const auto rgba32 = truncated.to_rgba32(meta.get_palette());
+            ASSERT_EQ(rgba32.size(), size_t{8u * 8u * 4u});
+            ASSERT_EQ(rgba32[3u], uint8_t{0});
+            const auto flipped = truncated.create_horizontal_flip(1u);
+            ASSERT_TRUE(flipped.pixels.empty());
+            ASSERT_EQ(flipped.pitch, 0u);
+        }
+
+        auto verify_non_black_preview = [&](const std::vector<uint8_t>& rgba, int32_t w, int32_t h) {
+            ASSERT_GT(w, 32);
+            ASSERT_GT(h, 32);
+            ASSERT_EQ(rgba.size(), static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
+            size_t lit = 0u;
+            bool all_opaque = true;
+            std::set<uint32_t> colors;
+            for (size_t i = 0; i < rgba.size(); i += 4u) {
+                if (rgba[i + 3u] != 255u) all_opaque = false;
+                if (rgba[i + 0u] > 18u || rgba[i + 1u] > 18u || rgba[i + 2u] > 18u) ++lit;
+                colors.insert((static_cast<uint32_t>(rgba[i + 0u] >> 3) << 10) |
+                              (static_cast<uint32_t>(rgba[i + 1u] >> 3) << 5) |
+                              static_cast<uint32_t>(rgba[i + 2u] >> 3));
+            }
+            ASSERT_TRUE(all_opaque);
+            ASSERT_GT(lit, (static_cast<size_t>(w) * static_cast<size_t>(h)) / 2u);
+            ASSERT_GT(colors.size(), size_t{25});
+        };
+
+        // Copy TREASURE.LVL under a custom stem with no pre-rendered PNG to exercise the procedural 3D preview path
+        const std::filesystem::path tmp_comm = std::filesystem::temp_directory_path() / "ants_test_meta_preview_comm";
+        std::error_code ec;
+        std::filesystem::remove_all(tmp_comm, ec);
+        std::filesystem::create_directories(tmp_comm, ec);
+        const std::filesystem::path synth_path = tmp_comm / "SYNTH_CUSTOM_ARENA.LVL";
+        std::filesystem::copy_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL",
+                                   synth_path, std::filesystem::copy_options::overwrite_existing, ec);
+        ASSERT_FALSE(ec);
+
+        ants::app::ui_3d::MapSelect3D ms;
+        ms.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps", "", tmp_comm.string());
+        ms.enter(false);
+
+        // Official map (TREASURE.LVL) via MapSelect3D::render() -> preview_for() loads pre-rendered 3D PNG cleanly
+        ASSERT_TRUE(ms.select_by_filename("TREASURE.LVL"));
+        RecordingRenderer rec;
+        ms.render(rec, meta, 960, 540);
+        ASSERT_EQ(rec.rgba_images.size(), size_t{1});
+        verify_non_black_preview(rec.rgba_images[0].rgba, rec.rgba_images[0].w, rec.rgba_images[0].h);
+        const std::vector<uint8_t> official_rgba = rec.rgba_images[0].rgba;
+
+        // Synthetic / community map (no pre-rendered PNG) via MapSelect3D::render() -> preview_for() -> render_map_preview_3d_in_box()
+        ASSERT_TRUE(ms.select_by_filename("SYNTH_CUSTOM_ARENA.LVL"));
+        rec.clear();
+        ms.render(rec, meta, 960, 540);
+        ASSERT_EQ(rec.rgba_images.size(), size_t{1});
+        verify_non_black_preview(rec.rgba_images[0].rgba, rec.rgba_images[0].w, rec.rgba_images[0].h);
+        ASSERT_TRUE(rec.rgba_images[0].rgba != official_rgba);
+
+        // Real community map from Community-Maps/ (when present) renders non-black with zero CHD dependency
+        {
+            ants::app::ui_3d::MapSelect3D ms_comm;
+            ms_comm.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps", "", "Community-Maps");
+            ms_comm.enter(false);
+            const auto& comm = ms_comm.entries_for(ants::app::ui_3d::MapCategory::Community);
+            if (!comm.empty()) {
+                ASSERT_TRUE(ms_comm.select_by_filename(comm[0].filename));
+                rec.clear();
+                ms_comm.render(rec, meta, 960, 540);
+                ASSERT_EQ(rec.rgba_images.size(), size_t{1});
+                verify_non_black_preview(rec.rgba_images[0].rgba, rec.rgba_images[0].w, rec.rgba_images[0].h);
+            }
+        }
+
+        // Direct procedural aerial 3D preview on a non-square cropped LevelData preserves exact aspect ratio
+        {
+            ants::assets::LevelData treasure;
+            ASSERT_TRUE(treasure.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL"));
+            ants::assets::LevelData cropped;
+            cropped.version = treasure.version;
+            cropped.game_mode = treasure.game_mode;
+            cropped.default_minutes = treasure.default_minutes;
+            cropped.tile_type_count = treasure.tile_type_count;
+            cropped.tile_dictionary = treasure.tile_dictionary;
+            cropped.width.val = 60u;
+            cropped.height.val = 36u;
+            cropped.layer1_terrain.resize(60u * 36u);
+            cropped.layer2_interactive.resize(60u * 36u);
+            for (uint32_t y = 0; y < 36u; ++y) {
+                for (uint32_t x = 0; x < 60u; ++x) {
+                    cropped.layer1_terrain[static_cast<size_t>(y) * 60u + x] = treasure.get_cell_layer1(x, y);
+                    cropped.layer2_interactive[static_cast<size_t>(y) * 60u + x] = treasure.get_cell_layer2(x, y);
+                }
+            }
+            for (const auto& sp : treasure.anthill_spawns) {
+                if (sp.x < 60u && sp.y < 36u) cropped.anthill_spawns.push_back(sp);
+            }
+            const ants::app::MapPreview pv3d = ants::app::render_map_preview_3d_in_box(cropped, 180);
+            ASSERT_TRUE(pv3d.valid());
+            ASSERT_EQ(pv3d.width, 180);
+            ASSERT_EQ(pv3d.height, 108);
+            ASSERT_EQ(pv3d.cols, 60u);
+            ASSERT_EQ(pv3d.rows, 36u);
+            verify_non_black_preview(pv3d.rgba, pv3d.width, pv3d.height);
+        }
+
+        std::filesystem::remove_all(tmp_comm, ec);
     } TEST_END();
 
     // 5. Smooth Transitions & ~1.1 s Opening Camera Fly-In + Interruption
@@ -766,6 +1094,42 @@ int main(int argc, char* argv[]) {
             }
             renderer.end_frame();
             ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+            // Capture dedicated lobby color-picker + active Room Chat showcase screenshot
+            ants::app::MapSelectScreen::RoomView host_room{};
+            host_room.networked = true;
+            host_room.is_host = true;
+            host_room.my_seat = 0;
+            host_room.map_file = "TREASURE.LVL";
+            host_room.seats[0] = {true, "Commander", ants::app::MapSelectScreen::Thumb::Good};
+            host_room.seats[1] = {true, "Valkyrie", ants::app::MapSelectScreen::Thumb::Good};
+            ms3d.set_local_seat(0);
+            ms3d.set_room_view(host_room);
+            ms3d.set_room_slot_states({ants::net::SlotState::Host, ants::net::SlotState::Client,
+                                       ants::net::SlotState::Empty, ants::net::SlotState::Empty});
+            ms3d.set_seat_choices({ants::app::SeatChoice::Empty, ants::app::SeatChoice::Empty,
+                                   ants::app::SeatChoice::Medium, ants::app::SeatChoice::Hard});
+            ms3d.set_network_chat({
+                {"Commander", "Click any color dot to switch colonies!", 0, false},
+                {"Valkyrie", "Moving me to Blue works great!", 1, false}
+            });
+            const auto lay_cap = ants::app::ui_3d::MapSelect3DLayout::compute(960, 540);
+            ms3d.on_mouse_down(lay_cap.chat_input.x + 12, lay_cap.chat_input.y + 10, SDL_BUTTON_LEFT, 960, 540);
+            ms3d.on_text("Ready to roll!");
+            // Hover Blue dot on Valkyrie's row to showcase live hover ring + target row highlight!
+            const auto& hover_dot = lay_cap.seat_color_dots[1][2];
+            ms3d.on_mouse_move(hover_dot.x + hover_dot.w / 2, hover_dot.y + hover_dot.h / 2, 960, 540);
+
+            renderer.begin_frame();
+            const bool live_bg2 = backdrop.render(renderer, 960, 540);
+            ASSERT_TRUE(live_bg2);
+            ms3d.render(renderer, archive, 960, 540, live_bg2);
+            verify_non_blank_gl_frame("MapSelect3DColorControls");
+            if (!dump_dir.empty()) {
+                renderer.request_screenshot(dump_dir + "/p11_lobby_color_controls.png");
+            }
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
         }
 
         // Clean handoff from live perspective flyover back to gameplay locked 53-degree orthographic Camera3D
@@ -832,6 +1196,54 @@ int main(int argc, char* argv[]) {
 
         renderer.shutdown();
         SDL_DestroyWindow(win);
+
+        // Live OpenGL Renderer initialized with metadata-only anim_meta.bin (exact Desktop Single Player path):
+        // TextureCache::get_sprite_texture and Renderer::render_world_image refuse cleanly without crashing,
+        // and MapSelect3D renders a crisp non-blank frame.
+        {
+            ants::assets::AssetArchive meta_arc;
+            ASSERT_TRUE(meta_arc.load_metadata_file("assets/metadata/anim_meta.bin"));
+            ASSERT_TRUE(meta_arc.is_metadata_only());
+
+            ants::app::Gl2dBackend::configure_gl_attributes();
+            SDL_Window* meta_win = SDL_CreateWindow("ants_meta_preview_test",
+                                                    SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
+                                                    1280, 720,
+                                                    SDL_WINDOW_HIDDEN | SDL_WINDOW_OPENGL);
+            ASSERT_TRUE(meta_win != nullptr);
+            if (meta_win != nullptr) {
+                ants::app::Renderer meta_renderer;
+                ASSERT_TRUE(meta_renderer.init(meta_win, meta_arc, ants::app::BackendKind::Gl2d));
+                SDL_GL_SetSwapInterval(0);
+                meta_renderer.set_canvas_size(960, 540);
+                meta_renderer.set_layout(ants::app::ScreenLayout::full_bleed_size(960, 540));
+                meta_renderer.set_level(treasure);
+
+                std::string meta_err_3d;
+                ASSERT_TRUE(meta_renderer.enable_view_3d(models_dir, &meta_err_3d));
+                ASSERT_TRUE(meta_renderer.is_view_3d_active());
+
+                ants::sim::SimulationEngine sim_check;
+                sim_check.init(treasure, 1u, 0x0F);
+                ants::app::WorldImage wimg;
+                std::string why;
+                ASSERT_FALSE(meta_renderer.render_world_image(treasure, sim_check.get_world_state(), sim_check.grid(), wimg, &why));
+                ASSERT_EQ(why, std::string("metadata-only archive has no 2D sprite pixels"));
+
+                ants::app::ui_3d::MapSelect3D ms_meta;
+                ms_meta.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps", "", "Community-Maps");
+                ms_meta.enter(false);
+                meta_renderer.begin_frame();
+                meta_renderer.draw_sprite(0u, 0, 0, false);  // must safely no-op via TextureCache::get_sprite_texture
+                ms_meta.render(meta_renderer, meta_arc, 960, 540, false);
+                meta_renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+                meta_renderer.shutdown();
+                SDL_DestroyWindow(meta_win);
+            }
+        }
+
         SDL_Quit();
     } TEST_END();
 
@@ -878,6 +1290,22 @@ int main(int argc, char* argv[]) {
         ASSERT_NEAR(app.opening_fly_in().target_zoom(), ants::app::zoom::series(-2), 1e-4f);
         ASSERT_LT(app.opening_fly_in().start_zoom(), app.opening_fly_in().target_zoom());
 
+        // 3D start camera fly-in target must center on local player's home anthill (seat 0 Green), not an enemy base!
+        {
+            const auto* green_hill = app.sim().grid().find_anthill(0);
+            ASSERT_TRUE(green_hill != nullptr);
+            const int32_t expected_cx = static_cast<int32_t>(green_hill->x + 2u) * ants::app::TILE_SIZE;
+            const int32_t expected_cy = static_cast<int32_t>(green_hill->y + 2u) * ants::app::TILE_SIZE;
+            int32_t sx = 0, sy = 0;
+            ASSERT_TRUE(app.renderer().camera().world_to_screen(expected_cx, expected_cy, sx, sy));
+            const double target_cx = app.opening_fly_in().target_origin_x() +
+                                     ants::app::zoom::visible_exact(app.renderer().camera().viewport_w, app.opening_fly_in().target_zoom()) * 0.5;
+            const double target_cy = app.opening_fly_in().target_origin_y() +
+                                     ants::app::zoom::visible_exact(app.renderer().camera().viewport_h, app.opening_fly_in().target_zoom()) * 0.5;
+            ASSERT_LT(std::abs(target_cx - static_cast<double>(expected_cx)), static_cast<double>(ants::app::TILE_SIZE));
+            ASSERT_LT(std::abs(target_cy - static_cast<double>(expected_cy)), static_cast<double>(ants::app::TILE_SIZE));
+        }
+
         // Step one frame, then push a mouse wheel event -> fly-in interrupts immediately!
         app.run_frame_with_delta(0.050f);
         ASSERT_TRUE(app.opening_fly_in().active());
@@ -889,6 +1317,41 @@ int main(int argc, char* argv[]) {
         app.run_frame_with_delta(0.016f);
         ASSERT_FALSE(app.opening_fly_in().active());
         ASSERT_TRUE(app.opening_fly_in().was_interrupted());
+
+        // After fly-in completes/interrupts, camera stays centered on seat 0 Green's home anthill
+        {
+            const auto* green_hill = app.sim().grid().find_anthill(0);
+            ASSERT_TRUE(green_hill != nullptr);
+            const int32_t expected_cx = static_cast<int32_t>(green_hill->x + 2u) * ants::app::TILE_SIZE;
+            const int32_t expected_cy = static_cast<int32_t>(green_hill->y + 2u) * ants::app::TILE_SIZE;
+            ASSERT_LT(std::abs(app.renderer().camera().centre_world_x() - expected_cx), ants::app::TILE_SIZE);
+            ASSERT_LT(std::abs(app.renderer().camera().centre_world_y() - expected_cy), ants::app::TILE_SIZE);
+        }
+
+        // Switch local player to seat 2 (Blue) and restart match -> camera centers on Blue's anthill during and after fly-in!
+        app.set_local_player(2);
+        ASSERT_TRUE(app.start_game(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL"));
+        ASSERT_TRUE(app.opening_fly_in().active());
+        {
+            const auto* blue_hill = app.sim().grid().find_anthill(2);
+            ASSERT_TRUE(blue_hill != nullptr);
+            const int32_t expected_cx = static_cast<int32_t>(blue_hill->x + 2u) * ants::app::TILE_SIZE;
+            const int32_t expected_cy = static_cast<int32_t>(blue_hill->y + 2u) * ants::app::TILE_SIZE;
+            // During opening fly-in: Blue's anthill is visible on screen and fly-in targets it
+            int32_t sx = 0, sy = 0;
+            ASSERT_TRUE(app.renderer().camera().world_to_screen(expected_cx, expected_cy, sx, sy));
+            const double target_cx = app.opening_fly_in().target_origin_x() +
+                                     ants::app::zoom::visible_exact(app.renderer().camera().viewport_w, app.opening_fly_in().target_zoom()) * 0.5;
+            const double target_cy = app.opening_fly_in().target_origin_y() +
+                                     ants::app::zoom::visible_exact(app.renderer().camera().viewport_h, app.opening_fly_in().target_zoom()) * 0.5;
+            ASSERT_LT(std::abs(target_cx - static_cast<double>(expected_cx)), static_cast<double>(ants::app::TILE_SIZE));
+            ASSERT_LT(std::abs(target_cy - static_cast<double>(expected_cy)), static_cast<double>(ants::app::TILE_SIZE));
+            // Advance past 1.1s fly-in duration -> lands cleanly centered on Blue's anthill
+            for (int step = 0; step < 12; ++step) app.run_frame_with_delta(0.12f);
+            ASSERT_FALSE(app.opening_fly_in().active());
+            ASSERT_LT(std::abs(app.renderer().camera().centre_world_x() - expected_cx), ants::app::TILE_SIZE);
+            ASSERT_LT(std::abs(app.renderer().camera().centre_world_y() - expected_cy), ants::app::TILE_SIZE);
+        }
 
         // Whole-map 3D zoom-out: zooms all the way out past map edges with centered camera!
         ASSERT_TRUE(app.zoom_fit().whole_map_3d);
@@ -902,6 +1365,351 @@ int main(int argc, char* argv[]) {
 
         app.shutdown();
         std::filesystem::remove(tmp_ini, ec);
+    } TEST_END();
+
+    // 9. ChatRateLimiter (Hub & Room/Match profiles) + HUD::send_chat soft rate-limit notice
+    TEST_CASE("ChatRateLimiter enforces Hub and Room/Match budgets and HUD::send_chat posts soft rate-limit feedback") {
+        ants::app::ChatRateLimiter hub(ants::app::ChatRateProfile::Hub);
+        const uint64_t t0 = 10000u;
+        for (int i = 0; i < 10; ++i) {
+            const auto v = hub.try_send("msg-" + std::to_string(i), t0);
+            ASSERT_TRUE(v.allowed);
+        }
+        const auto blocked = hub.try_send("msg-10", t0);
+        ASSERT_FALSE(blocked.allowed);
+        ASSERT_FALSE(blocked.duplicate);
+        ASSERT_EQ(blocked.retry_after_ms, 500u);
+        ASSERT_TRUE(blocked.message.find("Slow down") != std::string::npos);
+        ASSERT_TRUE(blocked.message.find("Rate limited") != std::string::npos);
+
+        // After 500 ms refill (2/s), repeating last message hits 30s dup guard without consuming a token
+        const auto dup = hub.try_send("  MSG-9  ", t0 + 500u);
+        ASSERT_FALSE(dup.allowed);
+        ASSERT_TRUE(dup.duplicate);
+        ASSERT_GT(dup.retry_after_ms, 20000u);
+        ASSERT_TRUE(hub.try_send("distinct line", t0 + 500u).allowed);
+
+        // Server error code mapping
+        ASSERT_TRUE(hub.note_server_error("muted", t0 + 600u).find("muted") != std::string::npos);
+        ASSERT_TRUE(hub.note_server_error("banned", t0 + 600u).find("cannot chat") != std::string::npos);
+        ASSERT_TRUE(hub.note_server_error("quota", t0 + 600u).find("quota") != std::string::npos);
+        ASSERT_TRUE(hub.note_server_error("young", t0 + 600u).find("7 days") != std::string::npos);
+        ASSERT_TRUE(hub.note_server_error("login", t0 + 600u).find("Sign in with Discord") != std::string::npos);
+        ASSERT_TRUE(hub.note_server_error("rate", t0 + 600u, 2000u).find("2s") != std::string::npos);
+
+        // Room/Match profile (burst 5, 1/s, allows repeated short callouts like "gg")
+        ants::app::ChatRateLimiter room(ants::app::ChatRateProfile::RoomOrMatch);
+        for (int i = 0; i < 5; ++i) ASSERT_TRUE(room.try_send("gg", 1000u).allowed);
+        const auto r6 = room.try_send("gg", 1000u);
+        ASSERT_FALSE(r6.allowed);
+        ASSERT_EQ(r6.retry_after_ms, 1000u);
+        ASSERT_TRUE(room.try_send("gg", 2000u).allowed);
+
+        // HUD::send_chat soft rate-limit feedback (posts status notice & preserves draft on 6th rapid send)
+        ants::app::HUD hud;
+        g_fake_clock_ms = 20000u;
+        hud.set_ticks_function(&fake_clock_ms);
+        hud.init(0, false);
+        int sent_count = 0;
+        hud.set_on_chat_send([&](const std::string&, bool) { ++sent_count; });
+        for (int i = 0; i < 5; ++i) {
+            hud.set_chat_input("callout " + std::to_string(i));
+            hud.send_chat(false);
+        }
+        ASSERT_EQ(sent_count, 5);
+        ASSERT_TRUE(hud.get_chat_input().empty());
+
+        hud.set_chat_input("rapid 6th");
+        hud.send_chat(false);
+        ASSERT_EQ(sent_count, 5);
+        ASSERT_EQ(hud.get_chat_input(), std::string("rapid 6th"));
+        ASSERT_TRUE(hud.status_line().text().find("Rate limited") != std::string::npos);
+
+        g_fake_clock_ms += 1000u;
+        hud.send_chat(false);
+        ASSERT_EQ(sent_count, 6);
+        ASSERT_TRUE(hud.get_chat_input().empty());
+    } TEST_END();
+
+    // 10. Reusable HubChatPanel3D: Guest lock, Discord pill (no server switcher), handoff modal, and signed-in composer
+    TEST_CASE("HubChatPanel3D renders guest moderation lock, Discord sign-in modal, verified pill, and rate-limited composer") {
+        ants::app::ui_3d::HubChatPanel3D panel;
+        panel.set_online_count(14u);
+        panel.append_message(ants::app::ui_3d::HubChatLineView{
+            "1", "12:48", "AdminAnt", "Welcome to Ants & Uncles!",
+            ants::app::ui_3d::HubClientPlatform::Unknown, true, true, false});
+        panel.append_message(ants::app::ui_3d::HubChatLineView{
+            "2", "12:49", "Maya", "Hosting Treasure in Lobby #1!",
+            ants::app::ui_3d::HubClientPlatform::Web, false, false, false});
+        panel.set_online_players({
+            {"AdminAnt", ants::app::ui_3d::HubClientPlatform::Desktop, true, true, "Browsing"},
+            {"Maya", ants::app::ui_3d::HubClientPlatform::Web, false, false, "In Lobby #1"}
+        });
+
+        RecordingRenderer rec;
+        const ants::app::LayoutRect card{500, 60, 420, 420};
+        panel.render_panel(rec, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard);
+        ASSERT_TRUE(rec.has_text("ANTS & UNCLES LOBBY"));
+        ASSERT_TRUE(rec.has_text("14 Online"));
+        ASSERT_TRUE(rec.has_text("Sign in with Discord to chat in Ants & Uncles Lobby"));
+        ASSERT_TRUE(rec.has_text("Sign in with Discord"));
+        ASSERT_TRUE(rec.has_text("[MOD]"));
+        ASSERT_TRUE(rec.has_text("[Web]:"));
+
+        const auto glay = ants::app::ui_3d::HubChatPanel3D::compute_layout(
+            card, ants::app::ui_3d::HubChatPanelStyle::DockedCard, false, false);
+        ASSERT_TRUE(panel.on_mouse_down(glay.guest_signin_btn.x + 12, glay.guest_signin_btn.y + 10,
+                                        SDL_BUTTON_LEFT, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard));
+        ASSERT_EQ(panel.on_mouse_up(glay.guest_signin_btn.x + 12, glay.guest_signin_btn.y + 10,
+                                    SDL_BUTTON_LEFT, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard).kind,
+                  ants::app::ui_3d::HubPanelActionKind::SignInWithDiscord);
+
+        // Switch to Online Players tab
+        ASSERT_TRUE(panel.on_mouse_down(glay.tab_online.x + 12, glay.tab_online.y + 10,
+                                        SDL_BUTTON_LEFT, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard));
+        panel.on_mouse_up(glay.tab_online.x + 12, glay.tab_online.y + 10,
+                          SDL_BUTTON_LEFT, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard);
+        ASSERT_EQ(panel.active_tab(), ants::app::ui_3d::HubChatTab::OnlinePlayers);
+        rec.clear();
+        panel.render_panel(rec, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard);
+        ASSERT_TRUE(rec.has_text("Maya"));
+        ASSERT_TRUE(rec.has_text("In Lobby #1"));
+        panel.set_active_tab(ants::app::ui_3d::HubChatTab::Chat);
+
+        // Discord Sign-In Handoff Modal
+        panel.set_login_modal(ants::app::ui_3d::HubLoginModalState{
+            true, ants::app::ui_3d::HubLoginStage::WaitingForBrowser, "https://beta.playants.org", {}});
+        rec.clear();
+        panel.render_login_modal(rec, 960, 540);
+        ASSERT_TRUE(rec.has_text("SIGN IN WITH DISCORD"));
+        ASSERT_TRUE(rec.has_text("Reopen Browser"));
+        ASSERT_TRUE(rec.has_text("Cancel"));
+        ASSERT_TRUE(rec.has_text_substr("Authenticating via https://beta.playants.org"));
+        ASSERT_TRUE(rec.has_text_substr("Ants never sees your Discord password"));
+        const auto mlay = ants::app::ui_3d::HubChatPanel3D::compute_login_modal_layout(960, 540);
+        ASSERT_TRUE(panel.on_modal_mouse_down(mlay.btn_reopen.x + 10, mlay.btn_reopen.y + 10, SDL_BUTTON_LEFT, 960, 540));
+        ASSERT_EQ(panel.on_modal_mouse_up(mlay.btn_reopen.x + 10, mlay.btn_reopen.y + 10, SDL_BUTTON_LEFT, 960, 540).kind,
+                  ants::app::ui_3d::HubPanelActionKind::ReopenLoginBrowser);
+        ASSERT_EQ(panel.on_modal_key(SDLK_ESCAPE, false).kind, ants::app::ui_3d::HubPanelActionKind::CancelLogin);
+        panel.set_login_modal(ants::app::ui_3d::HubLoginModalState{});
+
+        // Signed-in Verified Discord pill + rate-limited Hub composer
+        ants::app::ui_3d::HubAccountView acct{};
+        acct.signed_in = true;
+        acct.verified = true;
+        acct.display_name = "DChadd";
+        panel.set_account(acct);
+        const auto pill = panel.compute_discord_pill(944, 14, 34, false, &rec);
+        rec.clear();
+        panel.render_discord_pill(rec, pill);
+        ASSERT_TRUE(rec.has_text_substr("DChadd"));
+        ASSERT_TRUE(rec.has_text("Sign out"));
+        ASSERT_TRUE(panel.on_pill_mouse_down(pill.sign_out.x + 6, pill.sign_out.y + 6, SDL_BUTTON_LEFT, pill));
+        ASSERT_EQ(panel.on_pill_mouse_up(pill.sign_out.x + 6, pill.sign_out.y + 6, SDL_BUTTON_LEFT, pill).kind,
+                  ants::app::ui_3d::HubPanelActionKind::SignOut);
+
+        const auto slay = ants::app::ui_3d::HubChatPanel3D::compute_layout(
+            card, ants::app::ui_3d::HubChatPanelStyle::DockedCard, true, false);
+        ASSERT_TRUE(panel.on_mouse_down(slay.composer_input.x + 10, slay.composer_input.y + 10,
+                                        SDL_BUTTON_LEFT, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard));
+        ASSERT_TRUE(panel.is_input_focused());
+        ASSERT_TRUE(panel.on_text("Anyone down for 2v2?"));
+        const auto sent = panel.on_key(SDLK_RETURN, 0, false);
+        ASSERT_EQ(sent.kind, ants::app::ui_3d::HubPanelActionKind::SendHubChat);
+        ASSERT_EQ(sent.text, std::string("Anyone down for 2v2?"));
+        ASSERT_TRUE(panel.input_text().empty());
+
+        // Immediate duplicate shows cooldown toast and preserves draft
+        ASSERT_TRUE(panel.on_text("Anyone down for 2v2?"));
+        ASSERT_EQ(panel.on_key(SDLK_RETURN, 0, false).kind, ants::app::ui_3d::HubPanelActionKind::None);
+        ASSERT_EQ(panel.input_text(), std::string("Anyone down for 2v2?"));
+        ASSERT_FALSE(panel.active_rate_notice().empty());
+    } TEST_END();
+
+    // 11. OnlineLobbies3D browser: Open Public join, Locked Private secrecy, Live Match, Next Available tiles
+    TEST_CASE("OnlineLobbies3D renders cross-play room cards, hides private codes, and handles host/join/code actions") {
+        ants::app::ui_3d::OnlineLobbies3D ol;
+        ol.enter(false);
+        ants::app::ui_3d::LobbyDirectoryView dir{};
+        dir.next_host_slot = 5u;
+        dir.next_available_slots = {5u, 6u, 7u};
+        dir.open_count = 1u;
+        dir.active_count = 3u;
+
+        ants::app::ui_3d::LobbyCardView c_pub{};
+        c_pub.kind = ants::app::ui_3d::LobbyCardKind::OpenPublic;
+        c_pub.slot_number = 1u; c_pub.room_code = "room-1";
+        c_pub.map_file = "TREASURE.LVL"; c_pub.map_title = "TREASURE";
+        c_pub.host_name = "Maya"; c_pub.host_platform = ants::app::ui_3d::HubClientPlatform::Web;
+        c_pub.people = 1u; c_pub.capacity = 4u; c_pub.seat_occupied = {true, false, false, false};
+
+        ants::app::ui_3d::LobbyCardView c_priv{};
+        c_priv.kind = ants::app::ui_3d::LobbyCardKind::LockedPrivate;
+        c_priv.slot_number = 3u; c_priv.room_code = "p3-secret";
+        c_priv.map_file = "GAUNTLET.LVL"; c_priv.map_title = "GAUNTLET";
+        c_priv.host_name = "Kev"; c_priv.host_platform = ants::app::ui_3d::HubClientPlatform::Desktop;
+        c_priv.people = 2u; c_priv.capacity = 4u;
+
+        ants::app::ui_3d::LobbyCardView c_live{};
+        c_live.kind = ants::app::ui_3d::LobbyCardKind::LiveMatch;
+        c_live.slot_number = 4u; c_live.map_file = "ISLANDS.LVL"; c_live.map_title = "ISLANDS";
+        c_live.elapsed_seconds = 252u; c_live.live_summary = "Sam [Web] vs Alex [Desktop]";
+
+        dir.cards = {c_pub, c_priv, c_live};
+        ol.set_directory(dir);
+
+        RecordingRenderer rec;
+        ol.render(rec, 1280, 720, true);
+        ASSERT_TRUE(rec.has_text("ONLINE LOBBIES"));
+        ASSERT_TRUE(rec.has_text("TREASURE"));
+        ASSERT_TRUE(rec.has_text("Private"));
+        ASSERT_TRUE(rec.has_text("Code required"));
+        ASSERT_FALSE(rec.has_text_substr("p3-secret"));  // Private join code MUST never be displayed
+        ASSERT_TRUE(rec.has_text_substr("LIVE"));
+        ASSERT_TRUE(rec.has_text("In Progress"));
+        ASSERT_TRUE(rec.has_text("+ Lobby #5"));
+        ASSERT_TRUE(rec.has_text("+ Lobby #6"));
+        ASSERT_TRUE(rec.has_text("+ Lobby #7"));
+
+        const auto lay = ol.compute_layout(1280, 720, &rec);
+        ASSERT_TRUE(ol.on_mouse_down(lay.btn_vis_private.x + 8, lay.btn_vis_private.y + 8, SDL_BUTTON_LEFT, 1280, 720));
+        ol.on_mouse_up(lay.btn_vis_private.x + 8, lay.btn_vis_private.y + 8, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_TRUE(ol.is_host_private());
+
+        ASSERT_TRUE(ol.on_mouse_down(lay.btn_host_next.x + 12, lay.btn_host_next.y + 12, SDL_BUTTON_LEFT, 1280, 720));
+        const auto host_act = ol.on_mouse_up(lay.btn_host_next.x + 12, lay.btn_host_next.y + 12, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(host_act.kind, ants::app::ui_3d::OnlineLobbiesActionKind::HostNextAvailable);
+        ASSERT_EQ(host_act.slot, 5u);
+        ASSERT_TRUE(host_act.is_private);
+
+        ASSERT_TRUE(ol.on_mouse_down(lay.next_tiles[1].x + 12, lay.next_tiles[1].y + 10, SDL_BUTTON_LEFT, 1280, 720));
+        const auto tile_act = ol.on_mouse_up(lay.next_tiles[1].x + 12, lay.next_tiles[1].y + 10, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(tile_act.kind, ants::app::ui_3d::OnlineLobbiesActionKind::HostInSlot);
+        ASSERT_EQ(tile_act.slot, 6u);
+
+        ASSERT_TRUE(ol.on_mouse_down(lay.code_input.x + 10, lay.code_input.y + 10, SDL_BUTTON_LEFT, 1280, 720));
+        ol.on_text("p3-abc123");
+        const auto code_act = ol.on_key(SDLK_RETURN, 0, false);
+        ASSERT_EQ(code_act.kind, ants::app::ui_3d::OnlineLobbiesActionKind::JoinWithCode);
+        ASSERT_EQ(code_act.text, std::string("p3-abc123"));
+    } TEST_END();
+
+    // 12. Upgraded StartMenu3D (Preview 1 v2) & MapSelect3D Cross-Play Lobby (Preview 3)
+    TEST_CASE("StartMenu3D Preview 1 v2 and MapSelect3D Preview 3 support Online Lobbies, 5-state seat plans, Fog+Bots mutex, Kick, and 2-tab chat") {
+        // StartMenu3D with online hub enabled shows Online Lobbies [3 Open] + docked Hub panel
+        ants::app::StartMenu base;
+        base.set_wide_layout(true);
+        ants::app::ui_3d::StartMenu3D sm;
+        sm.enter(base, false);
+        sm.set_open_lobby_count(3u);
+
+        ants::app::LayoutRect logo{}, notice{}, ver{};
+        std::vector<ants::app::ui_3d::MainButtonLayout> btns;
+        sm.compute_main_layout(1280, 720, base, logo, btns, notice, ver);
+        ASSERT_EQ(btns.size(), size_t{6});
+        ASSERT_EQ(btns[0].id, ants::app::ui_3d::MainButtonId::SinglePlayer);
+        ASSERT_EQ(btns[1].id, ants::app::ui_3d::MainButtonId::OnlineLobbies);
+        ASSERT_EQ(btns[1].badge, std::string("3 Open"));
+        ASSERT_TRUE(sm.on_mouse_down(btns[1].rect.x + 12, btns[1].rect.y + 12, SDL_BUTTON_LEFT, 1280, 720, base));
+        ASSERT_EQ(sm.on_mouse_up(btns[1].rect.x + 12, btns[1].rect.y + 12, SDL_BUTTON_LEFT, 1280, 720, base),
+                  ants::app::ui_3d::StartMenuAction::OpenOnlineLobbies);
+
+        RecordingRenderer rec;
+        sm.render(rec, 1280, 720, base, true);
+        ASSERT_TRUE(!rec.pngs.empty() && rec.pngs[0].path.find("ants_logo.png") != std::string::npos);
+        ASSERT_TRUE(rec.has_text("Online Lobbies"));
+        ASSERT_TRUE(rec.has_text("3 Open"));
+        ASSERT_TRUE(rec.has_text("ANTS & UNCLES LOBBY"));
+
+        // MapSelect3D Cross-Play Lobby Room (Preview 3)
+        ants::assets::AssetArchive meta;
+        ASSERT_TRUE(meta.load_metadata_file("assets/metadata/anim_meta.bin"));
+        ants::app::ui_3d::MapSelect3D ms;
+        ms.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps", "", "Community-Maps");
+        ms.enter(false);
+
+        ants::app::MapSelectScreen::RoomView rv{};
+        rv.networked = true; rv.is_host = false; rv.leader = true; rv.my_seat = 0;
+        rv.seats[0] = {true, "DChadd", ants::app::MapSelectScreen::Thumb::Good};
+        rv.seats[1] = {true, "Maya", ants::app::MapSelectScreen::Thumb::Good};
+        ms.set_room_view(rv);
+        ms.set_room_slot_states({ants::net::SlotState::Client, ants::net::SlotState::Client,
+                                 ants::net::SlotState::Empty, ants::net::SlotState::Empty});
+
+        ants::app::ui_3d::LobbyRoomMeta lm{};
+        lm.lobby = true; lm.is_public = true; lm.lobby_number = 1u; lm.room_code = "room-1";
+        lm.readiness_hint = "All players ready";
+        lm.seats[0].is_desktop = true; lm.seats[0].is_leader = true;
+        lm.seats[1].is_web = true; lm.seats[1].is_ready = true;
+        lm.seats[2].plan = ants::net::PlanKind::Open;
+        lm.seats[3].plan = ants::net::PlanKind::Medium;
+        ms.set_lobby_room_meta(lm);
+        ms.append_hub_message(ants::app::ui_3d::HubChatLineView{
+            "1", "12:50", "Kev", "gg!", ants::app::ui_3d::HubClientPlatform::Desktop, false, false, false});
+        ASSERT_EQ(ms.hub_chat().unread_count(), 1u);
+
+        const auto lay = ants::app::ui_3d::MapSelect3DLayout::compute(1280, 720);
+        // Fog ON refused locally while seat 3 has a bot plan
+        ASSERT_TRUE(ms.on_mouse_down(lay.btn_fog_on.x + 8, lay.btn_fog_on.y + 8, SDL_BUTTON_LEFT, 1280, 720));
+        ASSERT_EQ(ms.on_mouse_up(lay.btn_fog_on.x + 8, lay.btn_fog_on.y + 8, SDL_BUTTON_LEFT, 1280, 720).kind,
+                  ants::app::ui_3d::MapSelect3DActionKind::None);
+        ASSERT_FALSE(ms.fog_of_war());
+        ASSERT_EQ(ms.notice(), std::string(ants::net::kNoticeFillFog));
+
+        // 5-state Seat Plan cycle on empty seat 2
+        for (uint8_t want : std::array<uint8_t, 5>{{1u, 2u, 3u, 4u, 0u}}) {
+            ASSERT_TRUE(ms.on_mouse_down(lay.seat_rows[2].x + 12, lay.seat_rows[2].y + 10, SDL_BUTTON_LEFT, 1280, 720));
+            const auto pa = ms.on_mouse_up(lay.seat_rows[2].x + 12, lay.seat_rows[2].y + 10, SDL_BUTTON_LEFT, 1280, 720);
+            ASSERT_EQ(pa.kind, ants::app::ui_3d::MapSelect3DActionKind::SeatPlanChanged);
+            ASSERT_EQ(pa.seat, uint8_t{2});
+            ASSERT_EQ(pa.value, want);
+        }
+
+        // Kick guest Maya on seat 1, toggle Teams 2v2, toggle Visibility Private, Copy code
+        ASSERT_TRUE(ms.can_kick_seat(1u));
+        ASSERT_FALSE(ms.can_kick_seat(0u));
+        ASSERT_TRUE(ms.on_mouse_down(lay.seat_kick_btns[1].x + 4, lay.seat_kick_btns[1].y + 4, SDL_BUTTON_LEFT, 1280, 720));
+        const auto ka = ms.on_mouse_up(lay.seat_kick_btns[1].x + 4, lay.seat_kick_btns[1].y + 4, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(ka.kind, ants::app::ui_3d::MapSelect3DActionKind::KickSeat);
+        ASSERT_EQ(ka.seat, uint8_t{1});
+
+        ASSERT_TRUE(ms.on_mouse_down(lay.btn_teams_2v2.x + 8, lay.btn_teams_2v2.y + 8, SDL_BUTTON_LEFT, 1280, 720));
+        const auto tma = ms.on_mouse_up(lay.btn_teams_2v2.x + 8, lay.btn_teams_2v2.y + 8, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(tma.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
+        ASSERT_TRUE(tma.flag);
+
+        ASSERT_TRUE(ms.on_mouse_down(lay.btn_vis_private.x + 8, lay.btn_vis_private.y + 8, SDL_BUTTON_LEFT, 1280, 720));
+        const auto va = ms.on_mouse_up(lay.btn_vis_private.x + 8, lay.btn_vis_private.y + 8, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(va.kind, ants::app::ui_3d::MapSelect3DActionKind::VisibilityChanged);
+        ASSERT_FALSE(va.flag);
+
+        ASSERT_TRUE(ms.on_mouse_down(lay.btn_copy_code.x + 8, lay.btn_copy_code.y + 6, SDL_BUTTON_LEFT, 1280, 720));
+        const auto ca = ms.on_mouse_up(lay.btn_copy_code.x + 8, lay.btn_copy_code.y + 6, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(ca.kind, ants::app::ui_3d::MapSelect3DActionKind::CopyRoomCode);
+        ASSERT_EQ(ca.text, std::string("room-1"));
+
+        rec.clear();
+        ms.render(rec, meta, 1280, 720, true);
+        ASSERT_TRUE(rec.has_text_substr("Lobby #1"));
+        ASSERT_TRUE(rec.has_text("Ants & Uncles Hub"));
+        ASSERT_TRUE(rec.has_text("Everyone can chat"));
+        ASSERT_TRUE(rec.has_text("Desktop"));
+        ASSERT_TRUE(rec.has_text("Leader"));
+        ASSERT_TRUE(rec.has_text("Web"));
+        ASSERT_TRUE(rec.has_text("Ready"));
+        ASSERT_TRUE(rec.has_text("Teams"));
+
+        // Switching to Hub tab clears unread count; starting lock shows waiting banner
+        ASSERT_TRUE(ms.on_mouse_down(lay.chat_tab_hub.x + 12, lay.chat_tab_hub.y + 10, SDL_BUTTON_LEFT, 1280, 720));
+        ms.on_mouse_up(lay.chat_tab_hub.x + 12, lay.chat_tab_hub.y + 10, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(ms.active_chat_tab(), ants::app::ui_3d::MatchChatTab::Hub);
+        ASSERT_EQ(ms.hub_chat().unread_count(), 0u);
+
+        lm.starting = true;
+        ms.set_lobby_room_meta(lm);
+        rec.clear();
+        ms.render(rec, meta, 1280, 720, true);
+        ASSERT_TRUE(rec.has_text_substr("waiting for Web players"));
     } TEST_END();
 
     std::cout << "test_ui_screens_3d: " << g_test_count << " tests, " << g_assert_count

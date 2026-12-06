@@ -18,22 +18,23 @@ import struct
 import sys
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-sys.path.insert(0, os.path.join(REPO, "tools"))
-import map_atlas  # noqa: E402
+if REPO not in sys.path:
+    sys.path.insert(0, REPO)
 
-GROUND_FIRST = map_atlas.GROUND_FIRST  # 431
-GROUND_LAST = map_atlas.GROUND_LAST    # 669
+GROUND_FIRST = 431
+GROUND_LAST = 669
+GROUND_COLUMNS = 16
 TILE_PX = 32.0
 START_MARKERS = {"BSTART": "black", "GSTART": "green", "USTART": "blue", "RSTART": "red"}
 HILL_TEAMS = {"BLACKHILL": "black", "GREENHILL": "green", "BLUEHILL": "blue", "REDHILL": "red"}
 
 MAPS_TO_EXPORT = [
-    ("treasure",   "Treasure Map", "Original-Ants/Maps/TREASURE.LVL"),
-    ("gauntlet",   "Gauntlet",     "Original-Ants/Maps/GAUNTLET.LVL"),
-    ("medium",     "Medium",       "Original-Ants/Maps/MEDIUM.LVL"),
-    ("small",      "Small Map",    "Original-Ants/Maps/SMALL.LVL"),
-    ("tiny",       "Tiny Arena",   "Original-Ants/Maps/TINY.LVL"),
-    ("islands",    "Islands",      "Original-Ants/Maps/ISLANDS.LVL"),
+    ("treasure",   "Treasure Map", "assets/maps/TREASURE.LVL"),
+    ("gauntlet",   "Gauntlet",     "assets/maps/GAUNTLET.LVL"),
+    ("medium",     "Medium",       "assets/maps/MEDIUM.LVL"),
+    ("small",      "Small Map",    "assets/maps/SMALL.LVL"),
+    ("tiny",       "Tiny Arena",   "assets/maps/TINY.LVL"),
+    ("islands",    "Islands",      "assets/maps/ISLANDS.LVL"),
     ("popcorn",    "Popcorn",      "Community-Maps/POPcOrN.lvl"),
     ("bombz_away", "Bombz Away",   "Community-Maps/Bombz Away.lvl"),
     ("hellraiser", "Hellraiser",   "Community-Maps/HELLRAISER.lvl"),
@@ -217,11 +218,11 @@ def read_png_dims(path):
     return struct.unpack(">II", head[16:24])
 
 
-def build_sprite_metrics(t4_entries, items_manifest, sprites_dir):
-    """Compute exact 1998 pixel box, anchor center offset (in tiles), and 1:1 3D scale per item."""
+def build_sprite_metrics(t4_entries, items_manifest, sprites_dir, sprite_dims=None):
+    """Compute exact gameplay footprint box, anchor center offset (in tiles), and 1:1 3D scale per item."""
     t4_by_name = {e["name"].lower(): e for e in t4_entries}
     metrics = {}
-    png_dim_cache = {}
+    png_dim_cache = dict(sprite_dims) if sprite_dims else {}
 
     def get_dims(sprite_idx):
         if sprite_idx not in png_dim_cache:
@@ -529,7 +530,27 @@ def _load_t4_entries_from_chd(chd_path: str) -> list:
 
 
 def _load_t4_entries() -> list:
-    """Load CHD Table-4 animation entries from docs JSON or directly from Original-Ants/ants.chd (for Docker builds without docs/)."""
+    """Load animation metadata from standalone pixel-free anim_meta.bin (or fallback sources)."""
+    meta_path = os.path.join(REPO, "assets", "metadata", "anim_meta.bin")
+    if os.path.isfile(meta_path):
+        from pathlib import Path
+        from tools.export_anim_meta import read_anim_meta
+        meta = read_anim_meta(Path(meta_path))
+        entries = []
+        for anim in meta["animations"]:
+            subs = []
+            for sub in anim["subitems"]:
+                subs.append({
+                    "bounds": {
+                        "left": int(sub["box_left"]),
+                        "top": int(sub["box_top"]),
+                        "right": int(sub["box_right"]),
+                        "bottom": int(sub["box_bottom"]),
+                    },
+                    "frames": sub["frames"],
+                })
+            entries.append({"entry_index": int(anim["id"]), "name": str(anim["name"]), "subitems": subs})
+        return entries
     t4_path = os.path.join(REPO, "docs", "chd_table4_animations.json")
     if os.path.isfile(t4_path):
         with open(t4_path, encoding="utf-8") as f:
@@ -565,38 +586,44 @@ def main():
     items_manifest_path = os.path.abspath(args.items_manifest)
 
     t4_entries = _load_t4_entries()
+    sprite_dims = None
+    meta_path = os.path.join(REPO, "assets", "metadata", "anim_meta.bin")
+    if os.path.isfile(meta_path):
+        from pathlib import Path
+        from tools.export_anim_meta import read_anim_meta
+        meta = read_anim_meta(Path(meta_path))
+        sprite_dims = {int(s["id"]): (int(s["width"]), int(s["height"])) for s in meta["sprites"]}
+
     with open(items_manifest_path, encoding="utf-8") as f:
         items_manifest = json.load(f)
 
-    # 1. Build ground.png (239 real 32x32 ground tiles, 16x15 grid) via map_atlas helpers
-    # Reuse map_atlas to generate ground.png directly into a temp dir, keeping ONLY ground.png!
-    import tempfile
-    with tempfile.TemporaryDirectory() as tmp:
-        old_argv = sys.argv
-        try:
-            sys.argv = ["map_atlas.py", tmp]
-            map_atlas.main()
-        finally:
-            sys.argv = old_argv
-        src_ground = os.path.join(tmp, "ground.png")
-        dst_ground = os.path.join(out_dir, "ground.png")
-        with open(src_ground, "rb") as sf, open(dst_ground, "wb") as df:
-            df.write(sf.read())
+    # 1. Copy 100% original procedural 3D PBR ground.png & smooth terrain biome ground_masks.png
+    import numpy as np
+    from PIL import Image
+    src_ground = os.path.join(REPO, "assets", "ui_3d", "mapmaker_atlas_3d", "ground.png")
+    dst_ground = os.path.join(out_dir, "ground.png")
+    with open(src_ground, "rb") as sf, open(dst_ground, "wb") as df:
+        df.write(sf.read())
 
-    # 1b. Build smooth 64x64 anti-aliased terrain-material weight atlas for new PBR lighting-reactive floor tiles
+    src_masks = os.path.join(REPO, "assets", "metadata", "ground_masks.png")
     dst_masks = os.path.join(out_dir, "ground_masks.png")
-    mask_atlas = build_smooth_ground_masks(t4_entries, sprites_dir, dst_masks, atlas_cols=map_atlas.GROUND_COLUMNS, tile_out=64)
+    with open(src_masks, "rb") as sf, open(dst_masks, "wb") as df:
+        df.write(sf.read())
+    mask_atlas = np.asarray(Image.open(dst_masks).convert("RGBA"), dtype=np.uint8)
 
     # 2. Export parsed classic .LVL maps + continuous cross-tile smoothed full-map terrain mask PNG per map
-    metrics = build_sprite_metrics(t4_entries, items_manifest, sprites_dir)
+    metrics = build_sprite_metrics(t4_entries, items_manifest, sprites_dir, sprite_dims=sprite_dims)
     maps_out = []
     for map_id, label, rel_path in MAPS_TO_EXPORT:
-        parsed = parse_lvl(os.path.join(REPO, rel_path), t4_entries, metrics)
+        full_path = os.path.join(REPO, rel_path)
+        if not os.path.isfile(full_path) and rel_path.startswith("assets/maps/"):
+            full_path = os.path.join(REPO, "Original-Ants", "Maps", os.path.basename(rel_path))
+        parsed = parse_lvl(full_path, t4_entries, metrics)
         parsed["id"] = map_id
         parsed["label"] = label
         parsed["file"] = os.path.basename(rel_path)
         mask_name = f"mask_{map_id}.png"
-        build_continuous_map_mask(parsed, mask_atlas, map_atlas.GROUND_COLUMNS, os.path.join(out_dir, mask_name))
+        build_continuous_map_mask(parsed, mask_atlas, GROUND_COLUMNS, os.path.join(out_dir, mask_name))
         parsed["mask"] = mask_name
         maps_out.append(parsed)
         print(
@@ -608,8 +635,8 @@ def main():
     payload = {
         "schema_version": 1,
         "tile_px": 32,
-        "atlas_cols": map_atlas.GROUND_COLUMNS,
-        "atlas_rows": (GROUND_LAST - GROUND_FIRST + 1 + map_atlas.GROUND_COLUMNS - 1) // map_atlas.GROUND_COLUMNS,
+        "atlas_cols": GROUND_COLUMNS,
+        "atlas_rows": (GROUND_LAST - GROUND_FIRST + 1 + GROUND_COLUMNS - 1) // GROUND_COLUMNS,
         "ground_first_id": GROUND_FIRST,
         "water_tile_index": 476 - GROUND_FIRST,
         "water_tile_indices": list(range(476 - GROUND_FIRST, 485 - GROUND_FIRST)),

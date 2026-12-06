@@ -45,11 +45,13 @@ add_library(ants_app STATIC
     render3d/gltf_asset.cpp
     render3d/gltf_gpu.cpp
     render3d/terrain_3d.cpp
+    render3d/death_skull_3d.cpp
     render3d/units_3d.cpp
     render3d/items_3d.cpp
     render3d/vfx_3d_collect.cpp
     render3d/vfx_3d.cpp
     render3d/renderer_3d.cpp
+    render3d/renderer_3d_showcase.cpp
     renderer.cpp
     renderer_textures.cpp
     renderer_health.cpp
@@ -67,6 +69,8 @@ add_library(ants_app STATIC
     hud.cpp
     hud_3d.cpp
     hud_3d_render.cpp
+    hud_replay_3d.cpp
+    hud_replay_3d_render.cpp
     hud_input.cpp
     hud_radar.cpp
     hud_match_start.cpp
@@ -86,6 +90,8 @@ add_library(ants_app STATIC
     pedestal.cpp
     ui_anim.cpp
     scorecard.cpp
+    scorecard_3d.cpp
+    scorecard_3d_render.cpp
     scorecard_layout.cpp
     scorecard_new.cpp
     match_report.cpp
@@ -104,11 +110,17 @@ add_library(ants_app STATIC
     start_menu_view.cpp
     start_menu_3d.cpp
     start_menu_3d_render.cpp
+    chat_rate_limiter.cpp
+    hub_chat_panel_3d.cpp
+    online_lobbies_3d.cpp
     menu_backdrop_3d.cpp
     touch_control.cpp
     touch_feedback.cpp
     room_chat.cpp
     host_lookup.cpp
+    http_client.cpp
+    lobby_directory.cpp
+    hub_client.cpp
     application.cpp
     application_args.cpp
     application_match.cpp
@@ -174,7 +186,7 @@ if(APPLE AND NOT EMSCRIPTEN)
 endif()
 
 if(WIN32)
-    target_link_libraries(ants_app PUBLIC ws2_32 winmm)
+    target_link_libraries(ants_app PUBLIC ws2_32 winmm crypt32)
 endif()
 
 set_target_properties(ants_app PROPERTIES
@@ -215,6 +227,6 @@ if(EMSCRIPTEN)
     set_target_properties(ants PROPERTIES
         OUTPUT_NAME "index"
         SUFFIX ".html"
-        LINK_FLAGS "-sUSE_SDL=2 -sUSE_SDL_TTF=2 ${ANTS_WEBGL_FLAGS} -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=67108864 -sMAXIMUM_MEMORY=536870912 -sWASM=1 -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=['FS','UTF8ToString'] --preload-file ${CMAKE_SOURCE_DIR}/Original-Ants@Original-Ants --preload-file ${CMAKE_SOURCE_DIR}/assets/hud_art@assets/hud_art --shell-file ${CMAKE_SOURCE_DIR}/web/shell.html"
+        LINK_FLAGS "-sUSE_SDL=2 -sUSE_SDL_TTF=2 ${ANTS_WEBGL_FLAGS} -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=536870912 -sWASM=1 -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=['FS','UTF8ToString'] --preload-file ${CMAKE_SOURCE_DIR}/assets/maps@assets/maps --preload-file ${CMAKE_SOURCE_DIR}/assets/audio@assets/audio --preload-file ${CMAKE_SOURCE_DIR}/assets/fonts@assets/fonts --preload-file ${CMAKE_SOURCE_DIR}/assets/metadata/anim_meta.bin@assets/metadata/anim_meta.bin --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/cursors@assets/ui_3d/cursors --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/ants_logo.png@assets/ui_3d/ants_logo.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/app_icon_3d.png@assets/ui_3d/app_icon_3d.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_icons.png@assets/ui_3d/btn_icons.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_primary_idle.png@assets/ui_3d/btn_primary_idle.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_primary_hover.png@assets/ui_3d/btn_primary_hover.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_secondary_idle.png@assets/ui_3d/btn_secondary_idle.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_secondary_hover.png@assets/ui_3d/btn_secondary_hover.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_rejoin_idle.png@assets/ui_3d/btn_rejoin_idle.png --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/manifest_3d.json@assets/models_3d/manifest_3d.json --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/textures_3d.pack@assets/models_3d/textures_3d.pack --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/ants_3d.pack@assets/models_3d/ants_3d.pack --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/items_3d.pack@assets/models_3d/items_3d.pack --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/terrain_3d.pack@assets/models_3d/terrain_3d.pack --shell-file ${CMAKE_SOURCE_DIR}/web/shell.html"
     )
 endif()

@@ -33,7 +33,7 @@ import re
 import sys
 import urllib.parse
 
-LOBBY = re.compile(r'id="?lobby"?[ >]')
+LOBBY = re.compile(r'id="?viewHub"?[ >]')
 GAME = re.compile(r'id="?game-stage"?')
 NOT_FOUND = re.compile(r'<h1>Page not found</h1>')           # (web/404.html: the page of an address that is nothing)
 
@@ -136,13 +136,25 @@ def main():
     status, headers, names, body = get("/front/LibreFranklin-OFL.txt")
     check(status == 200 and headers.get("content-type", "").startswith("text/plain") and not GAME.search(body) and not LOBBY.search(body) and not NOT_FOUND.search(body), "/front/LibreFranklin-OFL.txt is the licence text, not a page (%s, %s)" % (status, headers.get("content-type")))
     check(names.count("x-robots-tag") == 1 and headers.get("x-robots-tag") == "noindex", "/front/LibreFranklin-OFL.txt asks a search engine not to list it: X-Robots-Tag noindex, once (%s)" % headers.get("x-robots-tag"))
-    print("[web routes] the map maker's sprite atlas: its index and two sheets are files of the site, revalidated (never the week that other PNG files get), and an unknown name in the folder is a 404")
+    print("[web routes] the unified lobby UI assets: styles, scripts, /src/, /web/front/, /assets/ui_3d/, and /maps/previews_3d/")
+    for path, kind in (("/styles.css", "text/css"), ("/app.js", "javascript"), ("/platform_bridge.js", "javascript"), ("/src/themes.js", "javascript"), ("/src/lobby_pool.js", "javascript"), ("/web/front/lobby_net.js", "javascript"), ("/web/front/name_letters.js", "javascript")):
+        status, headers, names, body = get(path)
+        check(status == 200 and kind in headers.get("content-type", "") and not GAME.search(body) and not LOBBY.search(body), "%s is served as %s (%s, %s)" % (path, kind, status, headers.get("content-type")))
+        check(headers.get("cache-control") == "no-cache, must-revalidate" and names.count("cache-control") == 1 and "etag" in headers, "%s: Cache-Control is exactly one line, no-cache, must-revalidate, with an ETag (%s)" % (path, headers.get("cache-control")))
+    for path in ("/assets/ui_3d/app_icon_3d.png", "/assets/ui_3d/ants_logo.png", "/assets/ui_3d/lobby_art/ant_worker_green_l.png", "/assets/ui_3d/map_previews_3d/preview_treasure.png", "/web/front/preview_treasure.png",
+                 "/maps/previews_3d/TREASURE.LVL", "/maps/previews_3d/GAUNTLET.LVL", "/maps/previews_3d/ISLANDS.LVL", "/maps/previews_3d/MEDIUM.LVL", "/maps/previews_3d/SMALL.LVL", "/maps/previews_3d/TINY.LVL",
+                 "/maps/previews_3d/treasure.lvl", "/maps/previews_3d/preview_treasure.png", "/maps/previews_3d/PREVIEW_GAUNTLET.PNG", "/maps/previews_3d/Custom%20Arena.lvl"):
+        status, headers, names, body = get(path)
+        check(status == 200 and headers.get("content-type", "").split(";")[0] == "image/png" and not GAME.search(body), "%s is served as image/png (%s, %s)" % (path, status, headers.get("content-type")))
+    status, headers, names, body = get("/web/front/LibreFranklin-Medium.ttf")
+    check(status == 200 and not headers.get("content-type", "").startswith("text/html"), "/web/front/LibreFranklin-Medium.ttf is the font (%s, %s)" % (status, headers.get("content-type")))
+    print("[web routes] the map maker's 3D graphics atlas: its index and two sheets are files of the site, revalidated (never the week that other PNG files get), and an unknown name in the folder is a 404")
     for name, kind in (("atlas.json", "application/json"), ("ground.png", "image/png"), ("objects.png", "image/png")):
-        status, headers, names, body = get("/mapmaker_atlas/" + name)
-        check(status == 200 and headers.get("content-type", "").startswith(kind) and not GAME.search(body), "/mapmaker_atlas/%s is the file, not the page that an unknown address gets (%s, %s)" % (name, status, headers.get("content-type")))
-        check(headers.get("cache-control") == "no-cache, must-revalidate" and names.count("cache-control") == 1 and "etag" in headers, "/mapmaker_atlas/%s: Cache-Control is exactly one line, no-cache, must-revalidate, with an ETag (%s)" % (name, headers.get("cache-control")))
-    status, headers, names, body = get("/mapmaker_atlas/nothing.png")
-    check(status == 404 and not GAME.search(body), "/mapmaker_atlas/nothing.png is a 404 (%s)" % status)
+        status, headers, names, body = get("/mapmaker_atlas_3d/" + name)
+        check(status == 200 and headers.get("content-type", "").startswith(kind) and not GAME.search(body), "/mapmaker_atlas_3d/%s is the file, not the page that an unknown address gets (%s, %s)" % (name, status, headers.get("content-type")))
+        check(headers.get("cache-control") == "no-cache, must-revalidate" and names.count("cache-control") == 1 and "etag" in headers, "/mapmaker_atlas_3d/%s: Cache-Control is exactly one line, no-cache, must-revalidate, with an ETag (%s)" % (name, headers.get("cache-control")))
+    status, headers, names, body = get("/mapmaker_atlas_3d/nothing.png")
+    check(status == 404 and not GAME.search(body), "/mapmaker_atlas_3d/nothing.png is a 404 (%s)" % status)
     print("[web routes] the web app's manifest and an icon are files of the site, never the page that an unknown address gets")
     status, headers, names, body = get("/manifest.webmanifest")
     check(status == 200 and headers.get("content-type", "").split(";")[0] == "application/manifest+json" and '"name": "Ants!"' in body and not GAME.search(body),
@@ -159,11 +171,11 @@ def main():
     for path in ("/favicon.png?v=0", "/favicon.png", "/favicon.ico?v=0"):
         status, headers, names, body = get(path)
         check(status == 200 and not GAME.search(body) and not LOBBY.search(body) and (body[1:4] == "PNG" if ".png" in path else True), "%s is the browser-tab icon, with or without ?v= (%s, %s)" % (path, status, headers.get("content-type")))
-    for path in ("/changelog", "/legal", "/asset_catalog/"):
+    for path in ("/changelog", "/legal"):
         status, headers, names, body = get(path)
         page_headers(path, status, headers, names)
         check('href="/front/classic.css"' in body and not GAME.search(body) and not LOBBY.search(body), "%s is a page of its own that links the Classic stylesheet (not the game page, not the front page)" % path)
-    for path, want in (("/catalog", "/asset_catalog/"), ("/viewer", "/asset_catalog/"), ("/asset_catalog", "/asset_catalog/"), ("/test_3d", "/test_3d/"), ("/test_3d/compare.html", "/test_3d/")):
+    for path, want in (("/test_3d", "/test_3d/"), ("/test_3d/compare.html", "/test_3d/")):
         status, headers, names, body = get(path)
         check(status == 301 and headers.get("location") == want, "%s answers 301 to %s (%s %s)" % (path, want, status, headers.get("location")))
     status, headers, names, body = get("/test_3d/")
@@ -222,14 +234,12 @@ def main():
         for query in QUERIES + ("?join=/ws&room=abc",):
             status, headers, names, body = get(old + query)
             check(status == 301 and headers.get("location") == "/" + query, "%s%s answers 301 to /%s (%s)" % (old, query, query, headers.get("location")))
-    for written, want in (("/%70lay.html", "/play"), ("/./match.html", "/match"), ("/%6Cobby.html", "/"), ("//mapmaker.html", "/mapmaker"), ("/%61sset_catalog/index.html", "/asset_catalog/")):
+    for written, want in (("/%70lay.html", "/play"), ("/./match.html", "/match"), ("/%6Cobby.html", "/"), ("//mapmaker.html", "/mapmaker")):
         status, headers, names, body = get(written + "?x=1")
         check(status == 301 and headers.get("location") == want + "?x=1", "%s (an old address written another way) answers 301 to %s?x=1, as /play.html does (%s %s)" % (written, want, status, headers.get("location")))
     for query in QUERIES:
         status, headers, names, body = get("/watch.html" + query)
         check(status == 301 and headers.get("location") == "/matches" + query, "/watch.html%s answers 301 to /matches%s, the query kept (%s %s)" % (query, query, status, headers.get("location")))
-        status, headers, names, body = get("/asset_catalog/index.html" + query)
-        check(status == 301 and headers.get("location") == "/asset_catalog/" + query, "/asset_catalog/index.html%s answers 301 to /asset_catalog/%s, the query kept (%s %s)" % (query, query, status, headers.get("location")))
     check(bool(GAME.search(get("/?join=/ws&room=abc")[3])), "a link that was shared before (/?join=/ws&room=...) still opens the game page")
     check(bool(LOBBY.search(get("/?room=k7m2xq")[3])), "a room link (/?room=...) still opens the front page")
     print("[web routes] the page of the matches that run now is gone: its old addresses are a permanent redirect (301) to the front page with no query")
@@ -285,10 +295,10 @@ def main():
         status, headers, names, body = get(path)
         check(status == 404 and not NOT_FOUND.search(body) and not GAME.search(body) and not LOBBY.search(body) and "content-security-policy" not in headers, "%s is a short plain 404, not a page (%s)" % (path, status))
     print("[web routes] the pages and files that people have kept links to still open what they opened")
-    for path in ("/", "/play", "/matches", "/match", "/legal", "/changelog", "/mapmaker", "/asset_catalog/", "/manifest.webmanifest", "/favicon.png", "/front/classic.css"):
+    for path in ("/", "/play", "/matches", "/match", "/legal", "/changelog", "/mapmaker", "/manifest.webmanifest", "/favicon.png", "/front/classic.css"):
         status, headers, names, body = get(path)
         check(status == 200 and not NOT_FOUND.search(body), "%s still answers 200 and is not the page of a 404 (%s)" % (path, status))
-    for path, want in (("/play.html", "/play"), ("/index.html", "/"), ("/lobby.html", "/"), ("/four.html", "/"), ("/watch.html", "/matches"), ("/catalog", "/asset_catalog/"), ("/viewer", "/asset_catalog/")):
+    for path, want in (("/play.html", "/play"), ("/index.html", "/"), ("/lobby.html", "/"), ("/four.html", "/"), ("/watch.html", "/matches")):
         status, headers, names, body = get(path)
         check(status == 301 and headers.get("location") == want, "%s still goes to %s (%s %s)" % (path, want, status, headers.get("location")))
     print("[web routes] a file that is no address of the site is a plain 404: the admin page's, and the two pages of an error")

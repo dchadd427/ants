@@ -7,6 +7,11 @@
 #include <array>
 #include <mutex>
 #include <memory>
+#include <unordered_map>
+#if !defined(__EMSCRIPTEN__)
+  #include <atomic>
+  #include <thread>
+#endif
 
 #include "ants_assets/asset_archive.hpp"
 #include "ants_sim/sim_engine.hpp"
@@ -62,6 +67,8 @@ public:
 
     // Initialization
     bool init(const ants::assets::AssetArchive& archive, uint32_t output_sample_rate = AUDIO_DEFAULT_SAMPLE_RATE);
+    /// Load standalone 8-bit PCM WAV files (`sound_NNN_*.wav`) directly from a directory, with zero `ants.chd` dependency.
+    bool init_from_directory(const std::string& sfx_dir, uint32_t output_sample_rate = AUDIO_DEFAULT_SAMPLE_RATE);
     bool init_sdl_audio(uint16_t buffer_samples = 1024);
     void shutdown_sdl_audio();
 
@@ -114,6 +121,7 @@ public:
 
     // Background Music (Streaming MP3)
     bool play_music(const std::string& filepath, bool loop = true);
+    void preload_music_async(std::vector<std::string> filepaths);
     void stop_music();
     void pause_music();
     void resume_music();
@@ -142,9 +150,15 @@ public:
 
 private:
     int allocate_channel(uint8_t priority);
+    const ants::assets::SoundClip* lookup_clip(uint32_t sound_id) const noexcept;
+    void init_synth_ping_clips();
     void apply_law(MixerChannel& ch, bool snap = true) const;       // the caller holds the mutex; `snap`: the mixed gains take the law's at once (a sound's start, the option), else they ramp there
+    std::shared_ptr<const std::vector<uint8_t>> load_music_bytes(const std::string& filepath, std::string* resolved_path = nullptr);
+    void stop_music_preload() noexcept;
 
     const ants::assets::AssetArchive* archive_{nullptr};
+    std::vector<ants::assets::SoundClip> owned_clips_;
+    std::array<ants::assets::SoundClip, 4> synth_ping_clips_{};
     uint32_t output_sample_rate_{AUDIO_DEFAULT_SAMPLE_RATE};
     std::array<MixerChannel, AUDIO_MIXER_MAX_CHANNELS> channels_{};
 
@@ -164,6 +178,12 @@ private:
     std::unique_ptr<MusicStream> music_stream_;
 
     mutable std::mutex mixer_mutex_;
+    mutable std::mutex music_cache_mutex_;
+    std::unordered_map<std::string, std::shared_ptr<const std::vector<uint8_t>>> music_cache_;
+#if !defined(__EMSCRIPTEN__)
+    std::atomic<bool> preload_cancel_{false};
+    std::thread preload_thread_;
+#endif
 };
 
 } // namespace ants::app

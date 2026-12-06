@@ -56,7 +56,7 @@ class TheImageHoldsTheOriginals(unittest.TestCase):
         folder = image_files()
         for name in ORIGINALS:
             self.assertIn(name, folder, name + " is not copied into the web image's folder of map files")
-            self.assertEqual(folder[name], os.path.normpath(os.path.join(REPO, "Original-Ants", "Maps", name)), name)
+            self.assertEqual(folder[name], os.path.normpath(os.path.join(REPO, "assets", "maps", name)), name)
         self.assertIn("alias /srv/community-maps/files/;", maps.FILES)                       # (the folder of the Dockerfile is the one the location serves)
 
     def test_the_originals_are_exactly_the_files_of_original_ants_maps(self):

@@ -43,10 +43,10 @@
         return Tiles.ground(tab, b[at] | (b[at + 1] << 8));
     }
 
-    // env: {doc, win, base ('mapmaker_atlas/'), far ('/asset_catalog/sprites/'), onChange() (a picture arrived: draw again), onReady(), onFail()}
+    // env: {doc, win, base ('mapmaker_atlas_3d/'), far (''), onChange() (a picture arrived: draw again), onReady(), onFail()}
     function create(env) {
-        var doc = env.doc, win = env.win, base = env.base || 'mapmaker_atlas/', farBase = env.far || '/asset_catalog/sprites/';
-        var index = null, groundImg = null, objectsImg = null, ready = false, failed = false, farImgs = {}, tiles = [];
+        var doc = env.doc, win = env.win, base = env.base || 'mapmaker_atlas_3d/', fallbackBase = env.fallbackBase || null, farBase = env.far || '';
+        var index = null, groundImg = null, objectsImg = null, ready = false, failed = false, farImgs = {}, tiles = [], atlasScale = 1;
         var layer = null, state = null, pending = [], everything = true, later = 0, pics = {}, picCount = 0;
 
         function el(tag) { return doc.createElement(tag); }
@@ -59,17 +59,24 @@
             return img;
         }
 
-        function fail() { if (failed) return; failed = true; ready = false; Tiles.setAnimations(null); if (env.onFail) env.onFail(); }
+        function fail() {
+            if (failed) return;
+            if (fallbackBase) { base = fallbackBase; fallbackBase = null; tiles = []; pics = {}; picCount = 0; load(); return; }
+            failed = true; ready = false; Tiles.setAnimations(null); if (env.onFail) env.onFail();
+        }
 
         // Fetch the index and the two sheets; the average colors replace the flat ones when all three are in
         function load() {
             if (!win.fetch) return fail();
-            win.fetch(base + 'atlas.json').then(function (r) { if (!r.ok) throw new Error('atlas'); return r.json(); }).then(function (json) {
+            var curBase = base;
+            win.fetch(curBase + 'atlas.json').then(function (r) { if (!r.ok) throw new Error('atlas'); return r.json(); }).then(function (json) {
+                if (curBase !== base) return;
                 if (!json || json.v !== 1 || !json.ground || !json.objects) throw new Error('atlas');
-                var waiting = 2;
-                function one() { if (--waiting) return; index = json; Tiles.setAnimations(json.names); objectsAvg(); ready = true; everything = true; if (env.onReady) env.onReady(); }
-                groundImg = image(base + json.ground.png, one, fail);
-                objectsImg = image(base + json.objects.png, one, fail);
+                var waiting = 2, hitFail = false;
+                function onErr() { if (hitFail || curBase !== base) return; hitFail = true; fail(); }
+                function one() { if (hitFail || curBase !== base || --waiting) return; atlasScale = json.scale > 1 ? json.scale : 1; index = json; Tiles.setAnimations(json.names); objectsAvg(); ready = true; everything = true; if (env.onReady) env.onReady(); }
+                groundImg = image(curBase + json.ground.png, one, onErr);
+                objectsImg = image(curBase + json.objects.png, one, onErr);
             }).then(null, fail);
         }
 
@@ -91,9 +98,9 @@
             return entry;
         }
         function prepare(entry, k) {
-            var g = index.ground, ctx = entry.canvas.getContext('2d'), t = entry.t;
+            var g = index.ground, ctx = entry.canvas.getContext('2d'), t = entry.t, gc = CELL * atlasScale;
             ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-            ctx.drawImage(groundImg, (k % g.columns) * CELL, ((k / g.columns) | 0) * CELL, CELL, CELL, (k % g.columns) * t, ((k / g.columns) | 0) * t, t, t);
+            ctx.drawImage(groundImg, (k % g.columns) * gc, ((k / g.columns) | 0) * gc, gc, gc, (k % g.columns) * t, ((k / g.columns) | 0) * t, t, t);
             entry.done[k] = 1;
         }
 
@@ -103,10 +110,10 @@
             if (st.smooth && k >= 0 && k < g.count) { lctx.fillStyle = Tiles.css(id, EMPTY2, st.tab); lctx.fillRect(xa, ya, xb - xa, yb - ya); }
             else if (k >= 0 && k < g.count) {
                 if (sheet) { if (!sheet.done[k]) prepare(sheet, k); lctx.drawImage(sheet.canvas, (k % g.columns) * st.T, ((k / g.columns) | 0) * st.T, st.T, st.T, xa, ya, xb - xa, yb - ya); }
-                else lctx.drawImage(groundImg, (k % g.columns) * CELL, ((k / g.columns) | 0) * CELL, CELL, CELL, xa, ya, xb - xa, yb - ya);
+                else { var gc = CELL * atlasScale; lctx.drawImage(groundImg, (k % g.columns) * gc, ((k / g.columns) | 0) * gc, gc, gc, xa, ya, xb - xa, yb - ya); }
             } else if (st.tab) {          // (the dictionary draws nothing here, or a picture that is not a ground tile: over the black that the game leaves)
                 lctx.fillStyle = BACK; lctx.fillRect(xa, ya, xb - xa, yb - ya);
-                var p = a >= 0 ? pictureOf(a) : null, kk = st.S / CELL;
+                var p = a >= 0 ? pictureOf(a) : null, kk = st.S / (CELL * atlasScale);
                 if (p) lctx.drawImage(scaledPicture(p.key, p.img, p.sx, p.sy, p.sw, p.sh, Math.max(1, Math.round(p.sw * kk)), Math.max(1, Math.round(p.sh * kk))), Math.round(st.ox + c * st.S + p.ox * kk), Math.round(st.oy + r * st.S + p.oy * kk));
             } else { lctx.fillStyle = Tiles.css(id, EMPTY2); lctx.fillRect(xa, ya, xb - xa, yb - ya); }
         }
@@ -144,7 +151,7 @@
             if (state && state.S !== S) { pics = {}; picCount = 0; }
             if (layer.width !== lw || layer.height !== lh) { layer.width = lw; layer.height = lh; state = null; }
             var lctx = layer.getContext('2d'), sheet = T <= 64 ? scaled(T) : null;
-            lctx.imageSmoothingEnabled = T !== CELL;
+            lctx.imageSmoothingEnabled = T !== CELL * atlasScale;
             var dx = state ? st.ox - state.ox : 0, dy = state ? st.oy - state.oy : 0;
             if (everything || !state || state.file !== file || state.S !== S || Math.abs(dx) >= lw || Math.abs(dy) >= lh) {
                 paintRect(lctx, file, st, sheet, vis, 0, 0, lw, lh);
@@ -152,7 +159,7 @@
                 if (dx || dy) {
                     lctx.imageSmoothingEnabled = false;
                     lctx.drawImage(layer, dx, dy);
-                    lctx.imageSmoothingEnabled = T !== CELL;
+                    lctx.imageSmoothingEnabled = T !== CELL * atlasScale;
                     if (dx) paintRect(lctx, file, st, sheet, vis, dx > 0 ? 0 : lw + dx, 0, Math.abs(dx), lh);
                     if (dy) paintRect(lctx, file, st, sheet, vis, 0, dy > 0 ? 0 : lh + dy, lw, Math.abs(dy));
                 }
@@ -193,7 +200,7 @@
 
         // The anchored objects whose pictures reach into the pixel rectangle (x, y, w, h) of the layer, in row order: from the cells of the rectangle and a margin round them (a picture reaches beyond its cell)
         function objects(lctx, file, st, x, y, w, h) {
-            var S = st.S, k = S / CELL, items = index.objects.items, food = foodTiles(file), tab = st.tab, i, iw, ih, dx, dy;
+            var S = st.S, k = S / (CELL * atlasScale), items = index.objects.items, food = foodTiles(file), tab = st.tab, i, iw, ih, dx, dy;
             var r0 = Math.max(0, Math.floor((y - st.oy) / S) - REACH), r1 = Math.min(file.rows - 1, Math.ceil((y + h - st.oy) / S) + REACH);
             var c0 = Math.max(0, Math.floor((x - st.ox) / S) - REACH), c1 = Math.min(file.columns - 1, Math.ceil((x + w - st.ox) / S) + REACH);
             lctx.save(); lctx.beginPath(); lctx.rect(x, y, w, h); lctx.clip(); lctx.imageSmoothingEnabled = true; lctx.imageSmoothingQuality = 'medium';
@@ -223,7 +230,7 @@
         function ghost(ctx, view, w, h, id, row, column, file, kind) {
             var half = (id >= 404 && id <= 421 && id !== 409 && id !== 417 && id !== 418) ? 0.5 : 0, tab = file ? Tiles.tableOf(file) : null;
             var a = kind === 'plant' || (!kind && half) ? id : kind === 'pile' ? Tiles.stage(tab, id) : kind === 'obj' ? Tiles.object(tab, id) : Tiles.place(tab, id);
-            var it = a >= 0 ? index.objects.items[a] : null, s = view.scale, k = s / CELL; if (!it) return;
+            var it = a >= 0 ? index.objects.items[a] : null, s = view.scale, k = s / (CELL * atlasScale); if (!it) return;
 
             ctx.save(); ctx.globalAlpha = 0.62; ctx.imageSmoothingEnabled = true;
             ctx.drawImage(objectsImg, it[0], it[1], it[2], it[3], w / 2 + (column + half - view.cx) * s + it[4] * k, h / 2 + (row + half - view.cy) * s + it[5] * k, it[2] * k, it[3] * k);
@@ -233,14 +240,14 @@
         // The starting ants: the game's standing ant of the map's default type (or worker ant when none) in its team's color on its cell center, with a ring in the team's color at its feet (black has a thin white edge)
         function ants(ctx, view, file, w, h, vis) {
             var defSpec = file.defaultType && index.antTypes && index.antTypes[file.defaultType], byType = { 1: 64, 2: 66, 3: 63, 4: 62, 5: 65 };
-            var defIt = index.objects.items[defSpec ? defSpec.id : index.ant], defTeams = defSpec || index.ants, s = view.scale, k = s / CELL, x0 = w / 2 - view.cx * s, y0 = h / 2 - view.cy * s; if (!defIt) return;
+            var defIt = index.objects.items[defSpec ? defSpec.id : index.ant], defTeams = defSpec || index.ants, s = view.scale, rk = s / CELL, k = s / (CELL * atlasScale), x0 = w / 2 - view.cx * s, y0 = h / 2 - view.cy * s; if (!defIt) return;
 
             ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'medium';
             for (var i = 0; i < file.markers.length; i++) {
                 var m = file.markers[i];
                 if (m.row < vis.r0 - 2 || m.row > vis.r1 + 2 || m.column < vis.c0 - 2 || m.column > vis.c1 + 2) continue;
                 var mSpec = m.antType && index.antTypes && index.antTypes[byType[m.antType]], it = (mSpec && index.objects.items[mSpec.id]) || defIt, teamAnts = (mSpec && index.objects.items[mSpec.id]) ? mSpec : defTeams;
-                var cx = x0 + (m.column + 0.5) * s, ay = y0 + (m.row + 0.5) * s, cy = ay + 11 * k, rx = 12 * k, ry = 5.5 * k, line = Math.max(1.6, 2.4 * k), src = teamAnts && teamAnts[m.team] || it;
+                var cx = x0 + (m.column + 0.5) * s, ay = y0 + (m.row + 0.5) * s, cy = ay + 11 * rk, rx = 12 * rk, ry = 5.5 * rk, line = Math.max(1.6, 2.4 * rk), src = teamAnts && teamAnts[m.team] || it;
                 ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, 6.2832);
                 ctx.fillStyle = Tiles.TEAMS[m.team]; ctx.globalAlpha = 0.28; ctx.fill(); ctx.globalAlpha = 1;
                 if (m.team === 'black') { ctx.strokeStyle = '#f4ece2'; ctx.lineWidth = line + 2; ctx.stroke(); }
@@ -282,7 +289,12 @@
             if (!layer2) {
                 var k = id - g.first;
                 if (k < 0 || k >= g.count) return false;
-                ctx.drawImage(groundImg, (k % g.columns) * CELL, ((k / g.columns) | 0) * CELL, CELL, CELL, 0, 0, side, side);
+                if (atlasScale > 1) {
+                    var gc = CELL * atlasScale;
+                    ctx.drawImage(groundImg, (k % g.columns) * gc, ((k / g.columns) | 0) * gc, gc, gc, 0, 0, side, side);
+                } else {
+                    ctx.drawImage(groundImg, (k % g.columns) * CELL, ((k / g.columns) | 0) * CELL, CELL, CELL, 0, 0, side, side);
+                }
             } else {
                 it = index.objects.items[id];
                 if (!it) return false;
@@ -303,7 +315,8 @@
                 var g = index && index.ground, a = placing ? Tiles.place(tab, id) : Tiles.ground(tab, id), k = g ? a - g.first : -1;
                 if (ready && tab && a < 0) { ctx.fillStyle = BACK; ctx.fillRect(x, y, s, s); return true; }
                 if (!ready || k < 0 || k >= g.count) return false;
-                ctx.drawImage(groundImg, (k % g.columns) * CELL, ((k / g.columns) | 0) * CELL, CELL, CELL, x, y, s, s);
+                var gc = CELL * atlasScale;
+                ctx.drawImage(groundImg, (k % g.columns) * gc, ((k / g.columns) | 0) * gc, gc, gc, x, y, s, s);
                 return true;
             },
             // cells (indexes, row * columns + column) that changed: the ground layer paints them again in the next frame

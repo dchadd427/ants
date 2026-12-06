@@ -30,7 +30,6 @@ from private_files import needs  # noqa: E402
 ROOT = os.environ.get("ANTS_SHAPES_ROOT") or REPO          # (the mutants run this file on a copy of the files that it reads: tests/data/shape_table_mutants.json)
 SHAPES_JS = os.path.join(ROOT, "web", "shapes.js")
 SHELL = os.path.join(ROOT, "web", "shell.html")
-LOBBY = os.path.join(ROOT, "web", "lobby.html")
 MENU_JS = os.path.join(ROOT, "web", "game_menu.js")
 
 
@@ -109,14 +108,14 @@ class NoCopyOfTheListIsLeft(unittest.TestCase):
     def test_the_slot_and_the_replay_bar_take_their_widest_width_from_the_shapes_row(self):
         """The cap of the game area (1280 CSS pixels, 1920 for 32:9) is the custom property --stage-max that the script sets from the row; no rule of the style says a width of its own."""
         page = read("web", "shell.html")
-        stage = page[page.index("        #game-stage {\n"):page.index("        /* The field that a phone's keyboard types into")]
+        stage = page[page.index("        #game-stage {\n"):page.index("        #chat-keys {\n")]
         self.assertIn("width: min(100%, var(--stage-max), calc((100vh - var(--chrome)) * var(--ar-w) / var(--ar-h)));", stage)
         self.assertIn("width: min(100%, var(--stage-max), calc((100dvh - var(--chrome)) * var(--ar-w) / var(--ar-h)));", stage)
         self.assertNotIn("1280px", stage)
         self.assertIn("--stage-max: 1280px;", page)                                                          # (the 16:9 default until the script sets the shape's own)
 
     def test_the_pages_keep_no_table_of_steps_and_no_rule_of_a_shape_in_their_style(self):
-        for path in (SHELL, LOBBY, MENU_JS):
+        for path in (SHELL, MENU_JS):
             if not os.path.isfile(path):                                                                     # (the front page is the site's: a tree without it checks the others)
                 continue
             text = read(os.path.relpath(path, ROOT))
@@ -183,13 +182,6 @@ class ThePagesLoadTheTable(unittest.TestCase):
         self.assertEqual(shell.count('<script src="shape_picker.js"></script>'), 1)
         self.assertLess(shell.index('<script src="shapes.js">'), shell.index('<script src="shape_picker.js">'))
         self.assertLess(shell.index('<script src="shape_picker.js">'), shell.index("var ANTS_PAGE = (function"))
-
-    @needs("web/lobby.html")
-    def test_the_front_page_loads_the_table_before_its_own_code_and_keeps_its_native_dropdown(self):
-        lobby = read("web", "lobby.html")
-        self.assertEqual(lobby.count('<script src="shapes.js"></script>'), 1)
-        self.assertLess(lobby.index('<script src="shapes.js">'), lobby.index("SHAPES_BEGIN"))
-        self.assertNotIn("shape_picker.js", lobby, "the front page keeps its native dropdown: it is never fullscreen")
 
     def test_the_games_page_exports_read_the_table(self):
         game = read("src", "ants_app", "application.cpp")

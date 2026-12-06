@@ -44,11 +44,9 @@ artwork, sounds, music and maps are not covered by it: they belong to their copy
 
 ### Libre Franklin (font)
 
-- Where: `Original-Ants/LibreFranklin-Medium.ttf` (the labels) and `Original-Ants/LibreFranklin-Black.ttf` (the numbers over the world and the scores), with their licence in
-  `Original-Ants/LibreFranklin-OFL.txt`. The web build preloads these files with the rest of the folder `Original-Ants`. The pages serve a copy of the font, with the same licence text beside it, from
-  `web/front/` (`LibreFranklin-Medium.ttf`, `LibreFranklin-OFL.txt`).
+- Where: `assets/fonts/LibreFranklin-Medium.ttf` and `assets/fonts/LibreFranklin-Black.ttf` (with `assets/fonts/LibreFranklin-OFL.txt`), plus the legacy copy in `Original-Ants/` and the web copy in `web/front/` (`LibreFranklin-Medium.ttf`, `LibreFranklin-OFL.txt`).
 - What: Libre Franklin, Copyright 2020 The Libre Franklin Project Authors, <https://github.com/googlefonts/Libre-Franklin>.
-- Licence: SIL Open Font License, Version 1.1. The full text is in `Original-Ants/LibreFranklin-OFL.txt`; it covers every weight of the family, and it stays together with the fonts.
+- License: SIL Open Font License, Version 1.1. The full text is in `assets/fonts/LibreFranklin-OFL.txt` (and `Original-Ants/LibreFranklin-OFL.txt`); it covers every weight of the family and stays together with the fonts.
 
 ### Libre Baskerville and Lora (fonts of the HUD art)
 
@@ -84,3 +82,17 @@ artwork, sounds, music and maps are not covered by it: they belong to their copy
     of FreeType and HarfBuzz built in. The texts are the files of those sources.
   - Linux download: the program's own libraries that a desktop may not have, taken from the Ubuntu 22.04 packages that the release is built with (SDL2, SDL2_ttf and what they need:
     FreeType, HarfBuzz and, as `ldd` lists them, the others they link); the text of each is the copyright file of the Debian package that owns the library.
+
+### Electron, Chromium, and Node.js (desktop hub client)
+
+- Used by: the **Ants & Uncles** desktop launcher and lobby hub (`electron-client/`).
+- What: Electron (<https://www.electronjs.org/>), which bundles Chromium (<https://www.chromium.org/>) and Node.js (<https://nodejs.org/>).
+- License: Electron is licensed under the MIT License; Chromium is licensed under a BSD-3-Clause license and other open-source licenses; Node.js is licensed under the MIT License. Full license texts are shipped with Electron builds (`LICENSE`, `LICENSES.chromium.html`).
+
+## Community Maps
+
+### Community-Maps (`Community-Maps/`)
+
+- Where: `Community-Maps/*.lvl`, `Community-Maps/maps.json`, and generated preview thumbnails in `Community-Maps/previews/`.
+- What: player-created maps curated for *Ants* and *Ants 3D*.
+- Attribution: each community map is credited to its respective creator as recorded in `Community-Maps/maps.json`. If you created a map here and want attribution updated or the map removed, open an issue at the project repository.

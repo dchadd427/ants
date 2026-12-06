@@ -5,7 +5,8 @@ per-file line limits while staying pure-stdlib safe on import (CI without numpy)
 
 Exact 1998 CHD ability animations (`docs/chd_table4_animations.json`):
 - Thief  `"Steal"`      (`atcr501`, 33 frames, 3.51 s):
-    low sneaky lookout -> crouch & pry anthill -> scoop stolen golden food loot -> triumphant pop-up
+    sly lookout -> crouch & yank bottlecap open -> explosive backward fly-back arc ->
+    snappy spring-up & fast headfirst torpedo dive into hole -> underground -> quick pop-out hop
 - Bomber `"PlantBomb"`  (`absb`, 17 frames, 1.36 s):
     reach behind shoulder -> pull cup-bomb forward & inspect -> crouch & plant on ground -> hop upright
 - Bomber `"DefuseBomb"` (`abdb`, 12 frames, 1.10 s):
@@ -24,7 +25,8 @@ except ImportError:  # pragma: no cover - pure-stdlib import safety for CI
 if np is not None:
     try:
         from .base_ant import sync_leg_flex_to_clip
-        from .gameplay_clips import add_gameplay_clips
+        from .gameplay_clips import _solve_root_channels_general, add_gameplay_clips
+        from .leg_rig import _quat_conj, _quat_rotate, leg_rig_info
         from .mesh_core import (
             AnimationChannel,
             AnimationClip,
@@ -43,7 +45,8 @@ if np is not None:
         )
     except ImportError:
         from base_ant import sync_leg_flex_to_clip  # type: ignore
-        from gameplay_clips import add_gameplay_clips  # type: ignore
+        from gameplay_clips import _solve_root_channels_general, add_gameplay_clips  # type: ignore
+        from leg_rig import _quat_conj, _quat_rotate, leg_rig_info  # type: ignore
         from mesh_core import (  # type: ignore
             AnimationChannel,
             AnimationClip,
@@ -138,80 +141,154 @@ def _add_thief_loot_prop(scene: SceneBuilder) -> Tuple[str, Vec3]:
 
 
 def _add_thief_steal(scene: SceneBuilder) -> AnimationClip:
-    """Attach Thief's authentic 1998 3.51s (`atcr501`, 33f) sneaky anthill-steal `"Steal"` clip."""
+    """Attach Thief's authentic 1998 3.51 s (`atcr501`, 33f) fly-back & fast headfirst dive `"Steal"` clip.
+
+    Faithfully matches every 1998 `atcr501` frame & audio cue (`steala`/`stealb`/`stealc`) and the
+    3D anthill bottlecap `Raid` hinge timeline (`items_anthills.py`):
+    - 0.00..0.80 s (f00-f06): sneaky lookout glances left/right beside the bottlecap
+    - 0.80..1.78 s (f07-f18): two big crouch-and-yank tugs prying the bottlecap loose
+    - 1.78..2.30 s (f19-f23, steala): cap pops open -> explosive airborne FLY-BACK & crouched skid landing
+    - 2.30..2.78 s (f24-f28, stealb): instant spring-up -> FAST headfirst Superman torpedo dive down the hole!
+    - 2.78..3.22 s (f29): tucked underground rummaging inside enemy anthill (smoothly rolls upright)
+    - 3.22..3.51 s (f30-f32, stealc): snappy pop-out hop onto surface just before cap slams shut
+    """
     ensure_ability_root(scene)
     loot_node, _ = _add_thief_loot_prop(scene)
 
-    # Keyframes aligned to the 3.51 s `atcr501` story beats with exact loop closure at 3.51 s:
-    # 0.00 rest -> 0.22..0.88 sly left/right lookout -> 1.12..1.98 crouch & pry anthill ->
-    # 2.25..2.58 reach deep & scoop golden loot -> 2.86..3.18 triumphant pop-up -> 3.36..3.51 stash & rest.
     times = [
-        0.00, 0.22, 0.48, 0.72, 0.92,
-        1.16, 1.40, 1.66, 1.92,
-        2.16, 2.40, 2.62,
-        2.86, 3.04, 3.22, 3.38, 3.51,
+        0.00, 0.24, 0.50, 0.76,   # 0..3:  sneaky lookout left/right
+        0.98, 1.22, 1.44, 1.66,   # 4..7:  pry #1, yank #1, re-grip, straining yank #2 (cap breaks loose at 1.62s!)
+        1.78, 1.94, 2.08, 2.22,   # 8..11: CAP POPS OPEN -> explosive airborne FLY-BACK -> crouched skid landing!
+        2.38, 2.50, 2.62, 2.72,   # 12..15: instant spring-up -> FAST headfirst Superman torpedo dive straight into pit!
+        2.80, 2.98, 3.16,         # 16..18: feet vanish straight down -> underground tuck-roll turning upright
+        3.29, 3.40, 3.51,         # 19..21: snappy pop-out hop -> agile landing -> clean rest closure
     ]
-    n_kf = len(times)
     bx, by, bz = rest_t(scene, "upper_body")
+    two_pi = 2.0 * math.pi
+
+    # Root COM pitch/roll/yaw (rx < 0 = iconic backward fly-back recoil; rx > 0 = fast headfirst torpedo dive -> 2*pi rest).
+    root_eulers: List[Vec3] = [
+        (0.00,  0.00,  0.00),      # 0:  0.00 rest
+        (0.00,  0.00,  0.00),      # 1:  0.24 lookout left
+        (0.00,  0.00,  0.00),      # 2:  0.50 lookout right
+        (0.00,  0.00,  0.00),      # 3:  0.76 crouch ready
+        (+0.16, 0.00,  0.00),      # 4:  0.98 lean forward gripping cap rim
+        (-0.22, 0.00,  0.00),      # 5:  1.22 yank #1 backward!
+        (+0.20, 0.00,  0.00),      # 6:  1.44 re-grip low under cap lip
+        (-0.34, 0.00,  0.00),      # 7:  1.66 straining yank #2 (heels braced as cap snaps!)
+        (-0.68, 0.04, -0.06),      # 8:  1.78 BLASTED UP & BACK off popping cap!
+        (-0.96, 0.05, +0.06),      # 9:  1.94 midair fly-back apex (startled face & yellow bandana readable!)
+        (-0.64, 0.02, -0.04),      # 10: 2.08 arcing down backward
+        (-0.14, 0.00,  0.00),      # 11: 2.22 lands crouched far back from hole!
+        (+0.34, 0.00,  0.00),      # 12: 2.38 coiled spring-up lunge forward!
+        (+1.48, 0.00,  0.00),      # 13: 2.50 FAST horizontal headfirst Superman torpedo!
+        (+2.38, 0.00,  0.00),      # 14: 2.62 steep headfirst dive straight into pit center!
+        (+2.86, 0.00,  0.00),      # 15: 2.72 near-vertical plunge (torso inside pit, kicking legs up!)
+        (+3.02, 0.00,  0.00),      # 16: 2.80 vertical plunge (foot tips vanishing straight down pit!)
+        (+4.10, 0.00,  0.00),      # 17: 2.98 underground tuck-roll
+        (+5.55, 0.00,  0.00),      # 18: 3.16 underground turning upright
+        (two_pi - 0.24, 0.0, 0.0), # 19: 3.29 bursts up & out of hole!
+        (two_pi + 0.08, 0.0, 0.0), # 20: 3.40 agile landing outside closing cap
+        (two_pi, 0.00, 0.00),      # 21: 3.51 exact rest closure (0 mod 2*pi)
+    ]
+    # Standalone viewer Z arc (stripped in live game by strip_root_xz so units_3d.cpp drives exact hill coords).
+    root_z_com: List[float] = [
+        0.00, 0.00, 0.00, 0.02,
+        +0.06, -0.06, +0.08, -0.10,
+        -0.24, -0.40, -0.46, -0.48,
+        -0.38, -0.08, +0.14, +0.20,
+        +0.20, +0.20, +0.14,
+        +0.06, +0.02, 0.00,
+    ]
+    min_air_y: List[float] = [
+        0.000, 0.000, 0.000, 0.000,
+        0.000, 0.000, 0.000, 0.000,
+        0.280, 0.420, 0.160, 0.000,
+        0.060, 0.280, 0.060, 0.000,
+        0.000, 0.000, 0.000,
+        0.180, 0.015, 0.000,
+    ]
 
     ub_d: List[Vec3] = [
-        (0.000,  0.000,  0.000),  # 0.00 rest
-        (0.000, -0.022, +0.010),  # 0.22 sly crouch, glance left
-        (0.000, -0.026, +0.012),  # 0.48 glance sharp right
-        (0.000, -0.024, +0.012),  # 0.72 quick left check
-        (0.000, -0.036, +0.018),  # 0.92 duck down toward burrow
-        (0.000, -0.052, +0.028),  # 1.16 crouch & pry #1
-        (0.000, -0.046, +0.024),  # 1.40 check over right shoulder
-        (0.000, -0.056, +0.030),  # 1.66 crouch & pry #2
-        (0.000, -0.048, +0.026),  # 1.92 check over left shoulder
-        (0.000, -0.020, +0.008),  # 2.16 hatch pops open recoil!
-        (0.000, -0.060, +0.036),  # 2.40 reach deep into burrow
-        (0.000, -0.056, +0.034),  # 2.62 grab golden food crumb
-        (0.000, +0.012, -0.006),  # 2.86 triumphant upright pop-up!
-        (0.000, +0.016, -0.008),  # 3.04 hold loot high & proud
-        (0.000, -0.008, +0.004),  # 3.22 tuck loot into belt pouch
-        (0.000, -0.004, +0.002),  # 3.38 settling down
-        (0.000,  0.000,  0.000),  # 3.51 exact rest wrap
+        (0.000,  0.000,  0.000),  # 0
+        (0.000, -0.024, +0.010),  # 1 lookout left
+        (0.000, -0.026, +0.012),  # 2 lookout right
+        (0.000, -0.038, +0.018),  # 3 crouch ready
+        (0.000, -0.056, +0.032),  # 4 reach low for cap
+        (0.000, -0.016, -0.018),  # 5 yank #1
+        (0.000, -0.060, +0.036),  # 6 re-grip low
+        (0.000, -0.012, -0.024),  # 7 straining yank #2
+        (0.000, +0.010, -0.010),  # 8 blasted up & back
+        (0.000, +0.012, -0.012),  # 9 fly-back apex
+        (0.000, -0.010,  0.000),  # 10 arcing down
+        (0.000, -0.054, +0.024),  # 11 crouched skid landing!
+        (0.000, -0.026, +0.026),  # 12 spring-up coil!
+        (0.000, +0.012, +0.020),  # 13 stretched Superman torpedo!
+        (0.000, +0.014, +0.022),  # 14 steep headfirst dive!
+        (0.000, +0.010, +0.018),  # 15 near-vertical plunge!
+        (0.000, +0.008, +0.014),  # 16 vertical plunge!
+        (0.000, -0.018,  0.000),  # 17 underground tuck
+        (0.000, -0.014,  0.000),  # 18 underground turn
+        (0.000, +0.014, -0.006),  # 19 pop-out hop!
+        (0.000, -0.012, +0.006),  # 20 agile landing
+        (0.000,  0.000,  0.000),  # 21 exact rest
     ]
     ub_eulers: List[Vec3] = [
-        ( 0.00,  0.00,  0.00),
-        (+0.22, +0.28, -0.10),
-        (+0.26, -0.32, +0.10),
-        (+0.24, +0.24, -0.08),
-        (+0.44,  0.00,  0.00),
-        (+0.68, +0.16, -0.08),
-        (+0.54, -0.22, +0.10),
-        (+0.76, -0.16, +0.08),
-        (+0.56, +0.22, -0.10),
-        (+0.16,  0.00,  0.00),
-        (+0.86,  0.00,  0.00),
-        (+0.78,  0.00,  0.00),
-        (-0.20, +0.16, -0.08),
-        (-0.22, -0.16, +0.08),
-        (+0.08,  0.00,  0.00),
-        (+0.03,  0.00,  0.00),
-        ( 0.00,  0.00,  0.00),
+        ( 0.00,  0.00,  0.00),    # 0
+        (+0.24, +0.30, -0.10),    # 1 lookout left
+        (+0.26, -0.34, +0.10),    # 2 lookout right
+        (+0.44,  0.00,  0.00),    # 3 crouch ready
+        (+0.62, +0.08, -0.04),    # 4 grip cap rim
+        (-0.18, -0.06, +0.04),    # 5 yank #1 back
+        (+0.68, -0.08, +0.04),    # 6 re-grip low
+        (-0.24, +0.06, -0.04),    # 7 straining yank #2
+        (-0.18, +0.08, -0.08),    # 8 fly-back launch
+        (-0.22, -0.08, +0.08),    # 9 fly-back apex arch
+        (+0.06,  0.00,  0.00),    # 10 bracing for landing
+        (+0.50,  0.00,  0.00),    # 11 deep crouched landing
+        (+0.30,  0.00,  0.00),    # 12 launching forward
+        (-0.14,  0.00,  0.00),    # 13 arched streamlined Superman torpedo!
+        (-0.12,  0.00,  0.00),    # 14 streamlined headfirst dive!
+        (-0.08,  0.00,  0.00),    # 15 near-vertical plunge
+        (-0.06,  0.00,  0.00),    # 16 vertical plunge
+        (+0.24,  0.00,  0.00),    # 17 underground tuck
+        (+0.18,  0.00,  0.00),    # 18 underground ready
+        (-0.16, +0.12, -0.06),    # 19 triumphant pop-out
+        (+0.10, -0.06,  0.00),    # 20 settle
+        ( 0.00,  0.00,  0.00),    # 21 exact rest
     ]
     head_eulers: List[Vec3] = [
-        ( 0.00,  0.00,  0.00),
-        (-0.10, +0.74, -0.12),  # sharp wide lookout left
-        (-0.10, -0.78, +0.12),  # sharp wide lookout right
-        (-0.08, +0.62, -0.10),  # quick check left
-        (+0.14,  0.00,  0.00),
-        (+0.18, -0.18, +0.08),
-        (-0.12, -0.68, +0.14),  # peek over shoulder
-        (+0.20, +0.18, -0.08),
-        (-0.12, +0.68, -0.14),  # peek other shoulder
-        (-0.24,  0.00,  0.00),  # startled pop as bottlecap opens!
-        (+0.22,  0.00,  0.00),  # eyes locked on golden loot
-        (+0.12,  0.00,  0.00),
-        (-0.20, +0.24, -0.10),  # proud victory grin!
-        (-0.22, -0.24, +0.10),
-        (+0.06,  0.00,  0.00),
-        ( 0.00,  0.00,  0.00),
-        ( 0.00,  0.00,  0.00),
+        ( 0.00,  0.00,  0.00),    # 0
+        (-0.10, +0.82, -0.14),    # 1 sharp lookout left
+        (-0.10, -0.84, +0.14),    # 2 sharp lookout right
+        (+0.12,  0.00,  0.00),    # 3 locked on bottlecap
+        (+0.16, -0.10, +0.04),    # 4 peering at cap lip
+        (-0.22,  0.00,  0.00),    # 5 gritting teeth yanking #1
+        (+0.18, +0.10, -0.04),    # 6 re-grip
+        (-0.28,  0.00,  0.00),    # 7 straining yank #2!
+        (+0.18, +0.12, -0.10),    # 8 startled wide-eyed glancing back at popping cap!
+        (+0.24, -0.12, +0.10),    # 9 midair surprise (face tilted toward hole/camera!)
+        (+0.28,  0.00,  0.00),    # 10 spotting landing
+        (-0.32,  0.00,  0.00),    # 11 crouched eyes locked on open hole!
+        (-0.36,  0.00,  0.00),    # 12 eyes locked on hole at takeoff
+        (-0.42,  0.00,  0.00),    # 13 looking straight into hole during torpedo dive!
+        (-0.26,  0.00,  0.00),    # 14 aiming nose-first down pit
+        (+0.06,  0.00,  0.00),    # 15 plunging straight nose-first down pit
+        (+0.10,  0.00,  0.00),    # 16 vertical plunge
+        (+0.20,  0.00,  0.00),    # 17 tucked
+        (+0.10,  0.00,  0.00),    # 18 ready
+        (-0.20, +0.18, -0.08),    # 19 smug grin popping out!
+        (-0.04,  0.00,  0.00),    # 20 land
+        ( 0.00,  0.00,  0.00),    # 21 rest
     ]
-    gaster_rx = [0.00, -0.14, -0.16, -0.14, -0.24, -0.36, -0.30, -0.40, -0.30, +0.10, -0.44, -0.38, +0.20, +0.22, -0.06, -0.02, 0.00]
+    gaster_rx = [
+        0.00, -0.14, -0.16, -0.24,
+        -0.34, +0.14, -0.38, +0.18,
+        +0.26, +0.32, +0.16, -0.28,
+        -0.16, +0.28, +0.34, +0.36,
+        +0.34, -0.22, -0.16,
+        +0.18, -0.06, 0.00,
+    ]
 
     channels: List[AnimationChannel] = [
         AnimationChannel("upper_body", "translation", list(times), [(bx + dx, by + dy, bz + dz) for dx, dy, dz in ub_d]),
@@ -220,110 +297,152 @@ def _add_thief_steal(scene: SceneBuilder) -> AnimationClip:
     ]
     if "gaster_group" in scene.nodes:
         channels.append(
-            AnimationChannel("gaster_group", "rotation", list(times), quat_track(rest_r(scene, "gaster_group"), [(rx, 0.0, 0.0) for rx in gaster_rx]))
+            AnimationChannel(
+                "gaster_group",
+                "rotation",
+                list(times),
+                quat_track(rest_r(scene, "gaster_group"), [(rx, 0.0, 0.0) for rx in gaster_rx]),
+            )
         )
 
-    # Celebratory unmistakable vertical hop on root when Thief pops up hoisting the golden loot (2.86..3.04 s).
-    root_t: List[Vec3] = [(0.0, 0.0, 0.0)] * n_kf
-    root_t[12] = (0.0, 0.145, 0.0)
-    root_t[13] = (0.0, 0.115, 0.0)
-    root_t[14] = (0.0, 0.028, 0.0)
-    channels.append(AnimationChannel("root", "translation", list(times), root_t))
-
-    # Expressive sneaking, prying, scooping, and triumphant loot-lifting arms.
+    # Arms: pry/yank cap -> flung wide flailing in fly-back -> streamlined straight forward in Superman headfirst dive!
     for side, tag in ((+1.0, "left"), (-1.0, "right")):
         arm_n = f"arm_{tag}"
         fore_n = f"forearm_{tag}"
         if arm_n in scene.nodes:
             a_del = [
-                ( 0.00,  0.00,  0.00),
-                (-0.14, +side * 0.14, +side * 0.16),
-                (-0.14, -side * 0.14, +side * 0.18),
-                (-0.16, +side * 0.10, +side * 0.16),
-                (-0.24, +side * 0.18, +side * 0.12),
-                (-0.36, +side * 0.28, -side * 0.06),  # pry #1
-                (-0.24, +side * 0.18, +side * 0.14),
-                (-0.42, +side * 0.30, -side * 0.08),  # pry #2
-                (-0.26, +side * 0.18, +side * 0.14),
-                (-0.32, -side * 0.20, +side * 0.44),  # startle wide
-                (-0.48, +side * 0.32, -side * 0.12),  # scoop deep
-                (-0.42, +side * 0.34, -side * 0.14),  # clasp loot
-                (-0.78, +side * 0.28, +side * 0.12),  # lift loot high!
-                (-0.82, +side * 0.28, +side * 0.14),  # show off loot!
-                (-0.18, +side * 0.20, -side * 0.08),  # stash in pouch
-                (-0.06, +side * 0.06,  0.00),
-                ( 0.00,  0.00,  0.00),
+                ( 0.00,  0.00,  0.00),                 # 0 rest
+                (-0.14, +side * 0.14, +side * 0.16),   # 1 lookout left
+                (-0.14, -side * 0.14, +side * 0.18),   # 2 lookout right
+                (-0.22, +side * 0.16, +side * 0.12),   # 3 crouch ready
+                (-0.28, -side * 0.24, -side * 0.10),   # 4 reach forward gripping cap
+                (-0.46, -side * 0.28, +side * 0.14),   # 5 yank #1 pulling toward chest!
+                (-0.30, -side * 0.26, -side * 0.12),   # 6 re-grip low
+                (-0.56, -side * 0.30, +side * 0.18),   # 7 straining yank #2!
+                (-0.92, +side * 0.36, +side * 0.68),   # 8 FLUNG WIDE in air during fly-back!
+                (-1.06, +side * 0.42, +side * 0.82),   # 9 arms flailing high at fly-back apex!
+                (-0.58, +side * 0.22, +side * 0.52),   # 10 catching balance descending
+                (-0.18, +side * 0.14, +side * 0.28),   # 11 braced in crouched landing
+                (+0.44, +side * 0.18, +side * 0.24),   # 12 arms swept back coiling for dive launch!
+                (-1.38, -side * 0.28, -side * 0.18),   # 13 SUPERMAN ARMS STREAMLINED STRAIGHT PAST HEAD!
+                (-1.46, -side * 0.30, -side * 0.20),   # 14 streamlined headfirst dive!
+                (-1.44, -side * 0.28, -side * 0.18),   # 15 near-vertical plunge!
+                (-1.40, -side * 0.26, -side * 0.16),   # 16 vertical plunge!
+                (-0.36, -side * 0.18, +side * 0.08),   # 17 tucked underground
+                (-0.28, -side * 0.14, +side * 0.08),   # 18 ready to burst up
+                (-0.72, +side * 0.24, +side * 0.46),   # 19 triumphant pop-out hop!
+                (-0.14, +side * 0.08, +side * 0.12),   # 20 land
+                ( 0.00,  0.00,  0.00),                 # 21 rest
             ]
             channels.append(AnimationChannel(arm_n, "rotation", list(times), quat_track(rest_r(scene, arm_n), a_del)))
         if fore_n in scene.nodes:
             f_del = [
-                ( 0.00, 0.00, 0.00),
-                (-0.10, -side * 0.08, 0.00),
-                (-0.10, +side * 0.08, 0.00),
-                (-0.10, -side * 0.06, 0.00),
-                (-0.18, -side * 0.12, 0.00),
-                (-0.28, -side * 0.20, 0.00),
-                (-0.16, -side * 0.10, 0.00),
-                (-0.32, -side * 0.22, 0.00),
-                (-0.16, -side * 0.10, 0.00),
-                (-0.20, +side * 0.14, 0.00),
-                (-0.36, -side * 0.26, 0.00),
-                (-0.34, -side * 0.28, 0.00),
-                (-0.46, -side * 0.24, 0.00),
-                (-0.48, -side * 0.24, 0.00),
-                (-0.14, -side * 0.12, 0.00),
-                (-0.04, -side * 0.04, 0.00),
-                ( 0.00, 0.00, 0.00),
+                ( 0.00,  0.00, 0.00),                  # 0
+                (-0.10, -side * 0.08, 0.00),           # 1
+                (-0.10, +side * 0.08, 0.00),           # 2
+                (-0.16, -side * 0.10, 0.00),           # 3
+                (+0.18, -side * 0.18, 0.00),           # 4 grip rim
+                (-0.44, -side * 0.22, 0.00),           # 5 pull hard #1
+                (+0.22, -side * 0.20, 0.00),           # 6 re-grip
+                (-0.52, -side * 0.24, 0.00),           # 7 pull hard #2
+                (-0.28, +side * 0.18, 0.00),           # 8 flailing in fly-back
+                (-0.22, +side * 0.24, 0.00),           # 9 flailing apex
+                (-0.16, +side * 0.12, 0.00),           # 10 descending
+                (-0.12,  0.00, 0.00),                  # 11 crouched land
+                (+0.20,  0.00, 0.00),                  # 12 launch coil
+                (-0.18, -side * 0.12, 0.00),           # 13 straight Superman extension!
+                (-0.14, -side * 0.12, 0.00),           # 14 straight dive!
+                (-0.12, -side * 0.10, 0.00),           # 15 straight plunge!
+                (-0.10, -side * 0.08, 0.00),           # 16 vertical plunge!
+                (-0.30,  0.00, 0.00),                  # 17 tucked
+                (-0.24,  0.00, 0.00),                  # 18 ready
+                (-0.32, +side * 0.12, 0.00),           # 19 pop-out!
+                (-0.08,  0.00, 0.00),                  # 20 land
+                ( 0.00,  0.00, 0.00),                  # 21 rest
             ]
             channels.append(AnimationChannel(fore_n, "rotation", list(times), quat_track(rest_r(scene, fore_n), f_del)))
 
-    # Lively bandana tail sway & antenna twitch tracking Thief's glances & triumphant pop.
-    for node_n, amp in (("bandana_tails", 1.0), ("bandana_tail_lower", 1.2)):
+    # Hip-locked expressive legs: planted during lookout/pry -> frantic air-kicks in fly-back ->
+    # streamlined trailing behind in Superman headfirst dive & vertical kicking plunge!
+    rig_by_name = {item[0]: item for item in leg_rig_info(scene)}
+    leg_tracks: Dict[str, List[Vec3]] = {
+        "leg_mid_left": [
+            (0.00, 0.0, 0.0), (0.00, 0.0, 0.0), (0.00, 0.0, 0.0), (0.00, 0.0, 0.0),
+            (0.00, 0.0, 0.0), (-0.12, 0.0, 0.0), (0.00, 0.0, 0.0), (-0.18, 0.0, 0.0),
+            (-0.56, 0.0, +0.26), (-0.34, 0.0, +0.34), (-0.42, 0.0, +0.18), (-0.16, 0.0, +0.10),
+            (+0.28, 0.0, +0.06), (+0.68, 0.0, +0.06), (+0.78, 0.0, +0.04), (+0.52, 0.0, +0.08),
+            (+0.86, 0.0, +0.04), (-0.24, 0.0, 0.0), (-0.14, 0.0, 0.0),
+            (+0.32, 0.0, +0.14), (0.00, 0.0, 0.0), (0.00, 0.0, 0.0),
+        ],
+        "leg_mid_right": [
+            (0.00, 0.0, 0.0), (0.00, 0.0, 0.0), (0.00, 0.0, 0.0), (0.00, 0.0, 0.0),
+            (0.00, 0.0, 0.0), (-0.12, 0.0, 0.0), (0.00, 0.0, 0.0), (-0.18, 0.0, 0.0),
+            (-0.30, 0.0, -0.26), (-0.64, 0.0, -0.34), (-0.28, 0.0, -0.18), (-0.16, 0.0, -0.10),
+            (+0.28, 0.0, -0.06), (+0.74, 0.0, -0.06), (+0.68, 0.0, -0.04), (+0.86, 0.0, -0.08),
+            (+0.56, 0.0, -0.04), (-0.24, 0.0, 0.0), (-0.14, 0.0, 0.0),
+            (+0.26, 0.0, -0.14), (0.00, 0.0, 0.0), (0.00, 0.0, 0.0),
+        ],
+        "leg_rear_left": [
+            (0.00, 0.0, 0.0), (0.00, 0.0, 0.0), (0.00, 0.0, 0.0), (0.00, 0.0, 0.0),
+            (0.00, 0.0, 0.0), (+0.10, 0.0, 0.0), (0.00, 0.0, 0.0), (+0.16, 0.0, 0.0),
+            (-0.22, 0.0, +0.28), (-0.54, 0.0, +0.32), (-0.26, 0.0, +0.16), (-0.12, 0.0, +0.08),
+            (+0.38, 0.0, +0.06), (+0.80, 0.0, +0.04), (+0.88, 0.0, +0.04), (+0.92, 0.0, +0.06),
+            (+0.72, 0.0, +0.04), (-0.22, 0.0, 0.0), (-0.12, 0.0, 0.0),
+            (+0.36, 0.0, +0.12), (0.00, 0.0, 0.0), (0.00, 0.0, 0.0),
+        ],
+        "leg_rear_right": [
+            (0.00, 0.0, 0.0), (0.00, 0.0, 0.0), (0.00, 0.0, 0.0), (0.00, 0.0, 0.0),
+            (0.00, 0.0, 0.0), (+0.10, 0.0, 0.0), (0.00, 0.0, 0.0), (+0.16, 0.0, 0.0),
+            (-0.52, 0.0, -0.28), (-0.28, 0.0, -0.32), (-0.40, 0.0, -0.16), (-0.12, 0.0, -0.08),
+            (+0.38, 0.0, -0.06), (+0.74, 0.0, -0.04), (+0.92, 0.0, -0.04), (+0.64, 0.0, -0.06),
+            (+0.94, 0.0, -0.04), (-0.22, 0.0, 0.0), (-0.12, 0.0, 0.0),
+            (+0.40, 0.0, -0.12), (0.00, 0.0, 0.0), (0.00, 0.0, 0.0),
+        ],
+    }
+    for ln, deltas in leg_tracks.items():
+        if ln in scene.nodes and scene.get_node(ln):
+            r0 = rest_r(scene, ln)
+            t0 = np.asarray(rest_t(scene, ln), dtype=np.float64)
+            xf_l = scene.get_node_transform(ln)
+            s0 = np.asarray(xf_l.scale if xf_l is not None else (1.0, 1.0, 1.0), dtype=np.float64)
+            q_list = quat_track(r0, deltas)
+            channels.append(AnimationChannel(ln, "rotation", list(times), q_list))
+            rig_entry = rig_by_name.get(ln)
+            if rig_entry is not None:
+                hip_w = rig_entry[2]
+                hip_loc = _quat_rotate(_quat_conj(r0), hip_w - t0) / np.where(np.abs(s0) > 1e-8, s0, 1.0)
+                t_list = [tuple(float(c) for c in (hip_w - _quat_rotate(q, hip_loc * s0))) for q in q_list]
+                t_list[-1] = t_list[0]
+                channels.append(AnimationChannel(ln, "translation", list(times), t_list))
+
+    # Lively bandana tail streaming & antenna whip tracking glances, fly-back air rush, and headfirst dive!
+    for node_n, amp in (("bandana_tails", 1.0), ("bandana_tail_lower", 1.25)):
         if node_n in scene.nodes:
-            b_del = [
-                (0.0, -0.35 * amp * hy, +0.25 * amp * hy)
-                for _, hy, _ in head_eulers
-            ]
+            b_del = []
+            for idx_k, (_, hy, _) in enumerate(head_eulers):
+                air_rx = +0.55 * amp if idx_k in (8, 9, 10) else (-0.42 * amp if idx_k in (13, 14, 15, 16) else 0.0)
+                b_del.append((air_rx, -0.35 * amp * hy, +0.25 * amp * hy))
             channels.append(AnimationChannel(node_n, "rotation", list(times), quat_track(rest_r(scene, node_n), b_del)))
     for node_n, side in (("antenna_left", +1.0), ("antenna_right", -1.0)):
         if node_n in scene.nodes and scene.get_node(node_n):
             ant_del = [
-                (-0.22 * urx, 0.0, side * 0.14 * hy)
+                (-0.24 * urx, 0.0, side * 0.14 * hy)
                 for (urx, _, _), (_, hy, _) in zip(ub_eulers, head_eulers)
             ]
             channels.append(AnimationChannel(node_n, "rotation", list(times), quat_track(rest_r(scene, node_n), ant_del)))
 
-    # Reveal golden food loot crumb ONLY between scoop (2.40 s) and stash (3.22 s); hidden at 1e-4 otherwise!
-    loot_pos: List[Vec3] = [
-        (0.0, 0.000, 0.000),  # 0.00 hidden inside thorax
-        (0.0, 0.000, 0.000),
-        (0.0, 0.000, 0.000),
-        (0.0, 0.000, 0.000),
-        (0.0, 0.000, 0.000),
-        (0.0, 0.000, 0.000),
-        (0.0, 0.000, 0.000),
-        (0.0, 0.000, 0.000),
-        (0.0, 0.000, 0.000),
-        (0.0, 0.000, 0.000),
-        (0.0, -0.015, +0.205),  # 2.40 emerging at hands in burrow
-        (0.0, +0.040, +0.225),  # 2.62 clasped firmly in hands
-        (0.0, +0.245, +0.215),  # 2.86 hoisted high above shoulders!
-        (0.0, +0.260, +0.205),  # 3.04 held proudly aloft!
-        (0.0, +0.045, +0.135),  # 3.22 tucked toward belt pouch
-        (0.0, 0.000, 0.000),
-        (0.0, 0.000, 0.000),
-    ]
-    loot_sc: List[Vec3] = [
-        _TINY, _TINY, _TINY, _TINY, _TINY,
-        _TINY, _TINY, _TINY, _TINY,
-        _TINY, (0.70, 0.70, 0.70), (1.18, 1.18, 1.18),
-        (1.32, 1.32, 1.32), (1.28, 1.28, 1.28), (0.45, 0.45, 0.45), _TINY, _TINY,
-    ]
+    # Keep hidden golden food-loot crumb strictly hidden at rest & during fly-back/dive; brief flash on pop-out!
+    loot_pos: List[Vec3] = [(0.0, 0.0, 0.0)] * len(times)
+    loot_sc: List[Vec3] = [_TINY] * len(times)
+    loot_pos[19] = (0.0, +0.225, +0.210)
+    loot_sc[19] = (1.18, 1.18, 1.18)
+    loot_pos[20] = (0.0, +0.055, +0.145)
+    loot_sc[20] = (0.55, 0.55, 0.55)
     channels.append(AnimationChannel(loot_node, "translation", list(times), loot_pos))
     channels.append(AnimationChannel(loot_node, "scale", list(times), loot_sc))
 
     clip = scene.add_animation("Steal", channels, replace=True)
-    sync_leg_flex_to_clip(scene, "Steal", knee_bow=1.05, splay=0.25, swivel=0.0)
+    _solve_root_channels_general(scene, clip, times, root_eulers, root_z_com, min_air_y, com_y=0.43, close_loop=True)
     return clip
 
 

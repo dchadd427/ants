@@ -21,8 +21,8 @@ constexpr size_t kMaxBatchQuads = 4096;
 constexpr size_t kMaxBatchVerts = kMaxBatchQuads * 6;
 
 #if defined(__EMSCRIPTEN__)
-  #define ANTS_GLSL_VERT_HEADER "#version 300 es\n"
-  #define ANTS_GLSL_FRAG_HEADER "#version 300 es\nprecision mediump float;\n"
+  #define ANTS_GLSL_VERT_HEADER "#version 300 es\nprecision highp float;\n"
+  #define ANTS_GLSL_FRAG_HEADER "#version 300 es\nprecision highp float;\nprecision highp sampler2D;\n"
 #else
   #define ANTS_GLSL_VERT_HEADER "#version 330 core\n"
   #define ANTS_GLSL_FRAG_HEADER "#version 330 core\n"
@@ -112,7 +112,14 @@ void Gl2dBackend::configure_gl_attributes() noexcept {
     SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
+#if defined(__EMSCRIPTEN__)
+    // Request an opaque, non-MSAA WebGL2 canvas backbuffer to avoid premultiplied-alpha compositing and MSAA resolve overhead.
+    SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 0);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
+#else
     SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
+#endif
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 }
@@ -230,7 +237,10 @@ bool Gl2dBackend::init(SDL_Window* window) {
         shutdown();
         return false;
     }
-    SDL_GL_SetSwapInterval(1);
+    // Prefer adaptive VSync (avoids halving FPS to 30 when a frame barely misses vblank); fall back to standard VSync.
+    if (SDL_GL_SetSwapInterval(-1) != 0) {
+        SDL_GL_SetSwapInterval(1);
+    }
 
     std::string missing;
     if (!gl::load(&missing)) {
@@ -275,6 +285,7 @@ bool Gl2dBackend::init(SDL_Window* window) {
     gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kRgba8), 1, 1, 0, gl::kRgba, gl::kUnsignedByte, white);
     gl::bind_texture(gl::kTexture2D, 0);
 
+    gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
     gl::disable(gl::kDepthTest);
     gl::disable(gl::kCullFace);
     batch_.reserve(1024);
@@ -474,7 +485,12 @@ bool Gl2dBackend::update_texture_rgba(TextureHandle tex, const uint8_t* rgba_pix
     gl::active_texture(gl::kTexture0);
     gl::bind_texture(gl::kTexture2D, t->gl_tex);
     gl::pixel_store_i(gl::kUnpackAlignment, 1);
-    gl::tex_sub_image_2d(gl::kTexture2D, 0, 0, 0, t->w, t->h, gl::kRgba, gl::kUnsignedByte, upload_ptr);
+    if (t->gl_fbo == 0u) {
+        // Re-specifying level 0 lets the driver orphan in-flight texture storage instead of stalling on prior-frame reads.
+        gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kRgba8), t->w, t->h, 0, gl::kRgba, gl::kUnsignedByte, upload_ptr);
+    } else {
+        gl::tex_sub_image_2d(gl::kTexture2D, 0, 0, 0, t->w, t->h, gl::kRgba, gl::kUnsignedByte, upload_ptr);
+    }
     gl::bind_texture(gl::kTexture2D, 0);
     return true;
 }
@@ -635,6 +651,7 @@ void Gl2dBackend::flush() {
     float flip_y = 1.0f;
     apply_viewport_and_scissor(proj_w, proj_h, flip_y);
 
+    gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
     gl::disable(gl::kDepthTest);
     gl::disable(gl::kCullFace);
     if (batch_blend_ == BlendMode::Blend) {
@@ -699,12 +716,20 @@ void Gl2dBackend::push_quad(uint32_t gl_tex, BlendMode blend, ScaleMode scale,
 void Gl2dBackend::clear(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     if (gl_ctx_ == nullptr) return;
     flush();
+    gl::bind_framebuffer(gl::kFramebuffer, active_fbo());
+    gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
     gl::disable(gl::kScissorTest);
     gl::clear_color(static_cast<float>(r) / 255.0f,
                     static_cast<float>(g) / 255.0f,
                     static_cast<float>(b) / 255.0f,
                     static_cast<float>(a) / 255.0f);
-    gl::clear(gl::kColorBufferBit);
+    if (!current_target_) {
+        gl::depth_mask(gl::kTrue);
+        gl::clear_depth(1.0f);
+        gl::clear(gl::kColorBufferBit | gl::kDepthBufferBit);
+    } else {
+        gl::clear(gl::kColorBufferBit);
+    }
 }
 
 void Gl2dBackend::fill_rect(const SDL_Rect& rect, Color4u8 color, BlendMode blend) {

@@ -1,4 +1,5 @@
 #include "ants_app/audio_mixer.hpp"
+#include "ants_app/tactical_ping.hpp"
 
 #include <cmath>
 #include <cstring>
@@ -16,6 +17,8 @@
 #endif
 
 #include <fstream>
+#include <filesystem>
+#include <cctype>
 
 // dr_mp3 is third-party code: its implementation is compiled without the warnings that the game's own code is held to. The pragmas are GCC / Clang
 // only (MSVC warns C4068 about a pragma it does not know; its /W4 set is configured in CMakeLists.txt).
@@ -35,7 +38,7 @@
 namespace ants::app {
 
 struct AudioMixer::MusicStream {
-    std::vector<uint8_t> file_data;
+    std::shared_ptr<const std::vector<uint8_t>> file_data;
     drmp3 decoder{};
     bool is_open{false};
     bool is_playing{false};
@@ -53,7 +56,7 @@ struct AudioMixer::MusicStream {
             drmp3_uninit(&decoder);
             is_open = false;
         }
-        file_data.clear();
+        file_data.reset();
         is_playing = false;
         is_paused = false;
         is_fading = false;
@@ -72,18 +75,32 @@ static void sdl_audio_callback(void* userdata, uint8_t* stream, int len) {
     mixer->mix_samples_i16(reinterpret_cast<int16_t*>(stream), num_frames);
 }
 
-AudioMixer::AudioMixer() : music_stream_(std::make_unique<MusicStream>()) {}
+AudioMixer::AudioMixer() : music_stream_(std::make_unique<MusicStream>()) {
+    init_synth_ping_clips();
+}
 
 AudioMixer::~AudioMixer() {
+    stop_music_preload();
     shutdown_sdl_audio();
     music_stream_.reset();
 }
 
 AudioMixer::AudioMixer(AudioMixer&& other) noexcept {
-    std::lock_guard<std::mutex> lock(other.mixer_mutex_);
+    other.stop_music_preload();
+    std::scoped_lock lock(other.mixer_mutex_, other.music_cache_mutex_);
     archive_ = other.archive_;
+    owned_clips_ = std::move(other.owned_clips_);
+    synth_ping_clips_ = std::move(other.synth_ping_clips_);
     output_sample_rate_ = other.output_sample_rate_;
     channels_ = other.channels_;
+    for (auto& ch : channels_) {
+        for (size_t k = 0; k < synth_ping_clips_.size(); ++k) {
+            if (ch.clip == &other.synth_ping_clips_[k]) {
+                ch.clip = &synth_ping_clips_[k];
+                break;
+            }
+        }
+    }
     listener_x_ = other.listener_x_;
     listener_y_ = other.listener_y_;
     master_volume_ = other.master_volume_;
@@ -93,18 +110,34 @@ AudioMixer::AudioMixer(AudioMixer&& other) noexcept {
     headless_mode_ = other.headless_mode_;
     sdl_audio_device_ = other.sdl_audio_device_;
     music_stream_ = std::move(other.music_stream_);
+    music_cache_ = std::move(other.music_cache_);
 
     other.archive_ = nullptr;
     other.sdl_audio_device_ = 0;
+    for (auto& ch : other.channels_) {
+        ch.active = false;
+        ch.clip = nullptr;
+    }
 }
 
 AudioMixer& AudioMixer::operator=(AudioMixer&& other) noexcept {
     if (this != &other) {
         shutdown_sdl_audio();
-        std::scoped_lock lock(mixer_mutex_, other.mixer_mutex_);
+        other.stop_music_preload();
+        std::scoped_lock lock(mixer_mutex_, other.mixer_mutex_, music_cache_mutex_, other.music_cache_mutex_);
         archive_ = other.archive_;
+        owned_clips_ = std::move(other.owned_clips_);
+        synth_ping_clips_ = std::move(other.synth_ping_clips_);
         output_sample_rate_ = other.output_sample_rate_;
         channels_ = other.channels_;
+        for (auto& ch : channels_) {
+            for (size_t k = 0; k < synth_ping_clips_.size(); ++k) {
+                if (ch.clip == &other.synth_ping_clips_[k]) {
+                    ch.clip = &synth_ping_clips_[k];
+                    break;
+                }
+            }
+        }
         listener_x_ = other.listener_x_;
         listener_y_ = other.listener_y_;
         master_volume_ = other.master_volume_;
@@ -114,9 +147,14 @@ AudioMixer& AudioMixer::operator=(AudioMixer&& other) noexcept {
         headless_mode_ = other.headless_mode_;
         sdl_audio_device_ = other.sdl_audio_device_;
         music_stream_ = std::move(other.music_stream_);
+        music_cache_ = std::move(other.music_cache_);
 
         other.archive_ = nullptr;
         other.sdl_audio_device_ = 0;
+        for (auto& ch : other.channels_) {
+            ch.active = false;
+            ch.clip = nullptr;
+        }
     }
     return *this;
 }
@@ -124,12 +162,277 @@ AudioMixer& AudioMixer::operator=(AudioMixer&& other) noexcept {
 bool AudioMixer::init(const ants::assets::AssetArchive& archive, uint32_t output_sample_rate) {
     std::lock_guard<std::mutex> lock(mixer_mutex_);
     archive_ = &archive;
+    owned_clips_.clear();
     output_sample_rate_ = output_sample_rate;
     for (auto& ch : channels_) {
         ch.active = false;
         ch.clip = nullptr;
     }
     return true;
+}
+
+namespace {
+
+uint16_t read_le16(const uint8_t* p) noexcept {
+    return static_cast<uint16_t>(static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8));
+}
+
+uint32_t read_le32(const uint8_t* p) noexcept {
+    return static_cast<uint32_t>(p[0]) |
+           (static_cast<uint32_t>(p[1]) << 8) |
+           (static_cast<uint32_t>(p[2]) << 16) |
+           (static_cast<uint32_t>(p[3]) << 24);
+}
+
+bool parse_wav_file(const std::filesystem::path& path, uint32_t sound_id, ants::assets::SoundClip& out) {
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
+    if (!f.is_open()) return false;
+    const std::streampos end_pos = f.tellg();
+    if (end_pos < std::streampos{44}) return false;
+    std::vector<uint8_t> buf(static_cast<size_t>(end_pos));
+    f.seekg(0, std::ios::beg);
+    if (!f.read(reinterpret_cast<char*>(buf.data()), end_pos)) return false;
+
+    if (std::memcmp(buf.data(), "RIFF", 4) != 0 || std::memcmp(buf.data() + 8, "WAVE", 4) != 0) {
+        return false;
+    }
+
+    ants::assets::WaveFormat fmt{};
+    bool has_fmt = false;
+    bool has_data = false;
+    std::vector<uint8_t> pcm;
+
+    size_t pos = 12;
+    while (pos + 8 <= buf.size()) {
+        const uint8_t* hdr = buf.data() + pos;
+        const uint32_t chunk_size = read_le32(hdr + 4);
+        pos += 8;
+        if (pos + chunk_size > buf.size()) break;
+
+        if (std::memcmp(hdr, "fmt ", 4) == 0 && chunk_size >= 16) {
+            fmt.format_tag = read_le16(buf.data() + pos);
+            fmt.channels = read_le16(buf.data() + pos + 2);
+            fmt.samples_per_sec = read_le32(buf.data() + pos + 4);
+            fmt.avg_bytes_per_sec = read_le32(buf.data() + pos + 8);
+            fmt.block_align = read_le16(buf.data() + pos + 12);
+            fmt.bits_per_sample = read_le16(buf.data() + pos + 14);
+            has_fmt = true;
+        } else if (std::memcmp(hdr, "data", 4) == 0 && chunk_size > 0) {
+            pcm.assign(buf.begin() + static_cast<std::ptrdiff_t>(pos),
+                       buf.begin() + static_cast<std::ptrdiff_t>(pos + chunk_size));
+            has_data = true;
+        }
+        pos += chunk_size + (chunk_size & 1u);
+    }
+
+    if (!has_fmt || !has_data || fmt.format_tag != 1 || fmt.channels != 1 ||
+        fmt.bits_per_sample != 8 || fmt.samples_per_sec == 0) {
+        return false;
+    }
+
+    out.id = sound_id;
+    out.name = path.filename().string();
+    out.filename = out.name;
+    out.format = fmt;
+    out.pcm_data = std::move(pcm);
+    return true;
+}
+
+bool parse_sound_index(const std::string& filename, uint32_t& out_id) noexcept {
+    // Expects "sound_NNN_*.wav" or "sound_NNN.wav"
+    if (filename.size() < 13) return false;
+    if (filename.compare(0, 6, "sound_") != 0) return false;
+    std::string ext = filename.substr(filename.size() - 4);
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (ext != ".wav") return false;
+
+    size_t i = 6;
+    uint32_t id = 0;
+    size_t digits = 0;
+    while (i < filename.size() && std::isdigit(static_cast<unsigned char>(filename[i]))) {
+        id = id * 10u + static_cast<uint32_t>(filename[i] - '0');
+        ++digits;
+        ++i;
+        if (id > 1024u) return false;
+    }
+    if (digits == 0 || (i < filename.size() && filename[i] != '_' && filename[i] != '.')) return false;
+    out_id = id;
+    return true;
+}
+
+size_t clip_sample_count(const ants::assets::SoundClip& clip) noexcept {
+    return (clip.format.bits_per_sample == 16) ? (clip.pcm_data.size() / 2u) : clip.pcm_data.size();
+}
+
+ants::assets::SoundClip build_synth_clip(uint32_t sound_id,
+                                         const char* name,
+                                         const std::vector<float>& samples,
+                                         uint32_t sample_rate) {
+    ants::assets::SoundClip clip{};
+    clip.id = sound_id;
+    clip.name = name;
+    clip.filename = name;
+    clip.format.format_tag = 1;
+    clip.format.channels = 1;
+    clip.format.samples_per_sec = sample_rate;
+    clip.format.bits_per_sample = 16;
+    clip.format.block_align = 2;
+    clip.format.avg_bytes_per_sec = sample_rate * 2u;
+
+    // Normalize with gentle soft-clipping and click-free fade-out tail.
+    float peak = 0.0f;
+    for (float s : samples) {
+        const float a = std::fabs(s);
+        if (a > peak) peak = a;
+    }
+    const float norm = (peak > 1e-5f) ? (0.86f / peak) : 1.0f;
+    const size_t n = samples.size();
+    const size_t fade_len = std::min<size_t>(n, static_cast<size_t>(sample_rate / 80u));
+    clip.pcm_data.resize(n * 2u);
+    for (size_t i = 0; i < n; ++i) {
+        float env = 1.0f;
+        if (i + fade_len >= n && fade_len > 0u) {
+            env = static_cast<float>(n - 1u - i) / static_cast<float>(fade_len);
+        }
+        const float x = std::tanh(samples[i] * norm * 1.12f) * env;
+        const int32_t q = std::clamp(static_cast<int32_t>(std::lround(x * 32767.0f)), -32768, 32767);
+        const uint16_t u = static_cast<uint16_t>(static_cast<int16_t>(q));
+        clip.pcm_data[i * 2u + 0u] = static_cast<uint8_t>(u & 0xFFu);
+        clip.pcm_data[i * 2u + 1u] = static_cast<uint8_t>((u >> 8u) & 0xFFu);
+    }
+    return clip;
+}
+
+}  // namespace
+
+void AudioMixer::init_synth_ping_clips() {
+    constexpr uint32_t kRate = 44100u;
+    constexpr double kTwoPi = 6.28318530717958647692;
+
+    auto add_tone = [&](std::vector<float>& buf,
+                        double start_sec,
+                        double dur_sec,
+                        double freq_start,
+                        double freq_end,
+                        double glide_sec,
+                        double attack_sec,
+                        double decay_tau,
+                        double amp,
+                        double h2_amp,
+                        double h3_amp) {
+        const size_t i0 = static_cast<size_t>(std::max(0.0, start_sec * static_cast<double>(kRate)));
+        const size_t len = static_cast<size_t>(std::max(0.0, dur_sec * static_cast<double>(kRate)));
+        const size_t i1 = std::min(buf.size(), i0 + len);
+        double phase = 0.0;
+        for (size_t i = i0; i < i1; ++i) {
+            const double lt = static_cast<double>(i - i0) / static_cast<double>(kRate);
+            const double g = (glide_sec > 1e-6) ? std::min(1.0, lt / glide_sec) : 1.0;
+            const double smooth_g = g * g * (3.0 - 2.0 * g);
+            const double freq = freq_start + (freq_end - freq_start) * smooth_g;
+            phase += (kTwoPi * freq) / static_cast<double>(kRate);
+            const double atk = (attack_sec > 1e-6) ? std::min(1.0, lt / attack_sec) : 1.0;
+            const double dec = std::exp(-lt / decay_tau);
+            // Smooth end taper over final 12 ms so notes never click.
+            const double rem = dur_sec - lt;
+            const double tail = (rem < 0.012) ? std::max(0.0, rem / 0.012) : 1.0;
+            const double wave = std::sin(phase)
+                              + h2_amp * std::sin(phase * 2.0) * std::exp(-lt / (decay_tau * 0.65))
+                              + h3_amp * std::sin(phase * 3.01) * std::exp(-lt / (decay_tau * 0.35));
+            buf[i] += static_cast<float>(amp * atk * dec * tail * wave);
+        }
+    };
+
+    // 0: Danger (!) — Urgent tactical twin radar alert chime (sharp B5 double-ping with punchy low anchor).
+    {
+        std::vector<float> buf(static_cast<size_t>(0.48 * static_cast<double>(kRate)), 0.0f);
+        add_tone(buf, 0.000, 0.16, 932.33, 987.77, 0.014, 0.003, 0.068, 0.72, 0.30, 0.14);
+        add_tone(buf, 0.000, 0.09, 246.94, 220.00, 0.030, 0.002, 0.030, 0.28, 0.10, 0.00);
+        add_tone(buf, 0.125, 0.34, 987.77, 1046.50, 0.016, 0.003, 0.115, 0.88, 0.34, 0.18);
+        add_tone(buf, 0.125, 0.24, 1479.98, 1567.98, 0.016, 0.004, 0.075, 0.24, 0.08, 0.00);
+        add_tone(buf, 0.125, 0.10, 261.63, 246.94, 0.030, 0.002, 0.035, 0.30, 0.08, 0.00);
+        synth_ping_clips_[0] = build_synth_clip(kPingSoundDanger, "ping_danger", buf, kRate);
+    }
+
+    // 1: Missing (?) — Rising questioning sonar bell chime (F#5 -> A5 -> D6 upward inflection).
+    {
+        std::vector<float> buf(static_cast<size_t>(0.54 * static_cast<double>(kRate)), 0.0f);
+        add_tone(buf, 0.000, 0.20, 739.99, 880.00, 0.055, 0.004, 0.085, 0.70, 0.22, 0.08);
+        add_tone(buf, 0.125, 0.40, 1108.73, 1244.51, 0.045, 0.004, 0.150, 0.85, 0.28, 0.12);
+        add_tone(buf, 0.125, 0.28, 1760.00, 1864.66, 0.045, 0.005, 0.085, 0.20, 0.06, 0.00);
+        synth_ping_clips_[1] = build_synth_clip(kPingSoundMissing, "ping_missing", buf, kRate);
+    }
+
+    // 2: Assistance (+) — Bright 3-note rising support beacon (C6 -> E6 -> G6 crystalline triad).
+    {
+        std::vector<float> buf(static_cast<size_t>(0.58 * static_cast<double>(kRate)), 0.0f);
+        add_tone(buf, 0.000, 0.22, 1046.50, 1046.50, 0.001, 0.004, 0.090, 0.62, 0.18, 0.06);
+        add_tone(buf, 0.075, 0.26, 1318.51, 1318.51, 0.001, 0.004, 0.110, 0.68, 0.20, 0.07);
+        add_tone(buf, 0.150, 0.42, 1567.98, 1567.98, 0.001, 0.004, 0.165, 0.80, 0.22, 0.08);
+        add_tone(buf, 0.150, 0.36, 523.25, 523.25, 0.001, 0.006, 0.150, 0.30, 0.10, 0.00);
+        synth_ping_clips_[2] = build_synth_clip(kPingSoundAssistance, "ping_assist", buf, kRate);
+    }
+
+    // 3: Attack (X) — Assertive target-lock double-strike chime (crisp metallic lock + A5/E6 power sting).
+    {
+        std::vector<float> buf(static_cast<size_t>(0.48 * static_cast<double>(kRate)), 0.0f);
+        add_tone(buf, 0.000, 0.05, 1680.00, 560.00, 0.018, 0.0015, 0.018, 0.55, 0.25, 0.12);
+        add_tone(buf, 0.000, 0.14, 659.25, 659.25, 0.001, 0.0025, 0.060, 0.66, 0.28, 0.14);
+        add_tone(buf, 0.000, 0.09, 220.00, 185.00, 0.025, 0.002, 0.032, 0.38, 0.12, 0.00);
+        add_tone(buf, 0.105, 0.36, 880.00, 880.00, 0.001, 0.0025, 0.135, 0.84, 0.32, 0.16);
+        add_tone(buf, 0.105, 0.28, 1318.51, 1318.51, 0.001, 0.003, 0.105, 0.42, 0.14, 0.06);
+        add_tone(buf, 0.105, 0.16, 440.00, 440.00, 0.001, 0.002, 0.065, 0.36, 0.14, 0.00);
+        synth_ping_clips_[3] = build_synth_clip(kPingSoundAttack, "ping_attack", buf, kRate);
+    }
+}
+
+bool AudioMixer::init_from_directory(const std::string& sfx_dir, uint32_t output_sample_rate) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path dir = fs::u8path(sfx_dir);
+    if (!fs::is_directory(dir, ec)) return false;
+
+    std::vector<ants::assets::SoundClip> loaded;
+    size_t count = 0;
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        if (ec) break;
+        if (!entry.is_regular_file(ec)) continue;
+        uint32_t id = 0;
+        if (!parse_sound_index(entry.path().filename().string(), id)) continue;
+        ants::assets::SoundClip clip;
+        if (!parse_wav_file(entry.path(), id, clip)) continue;
+        if (id >= loaded.size()) loaded.resize(static_cast<size_t>(id) + 1u);
+        loaded[id] = std::move(clip);
+        ++count;
+    }
+    if (count == 0) return false;
+
+    std::lock_guard<std::mutex> lock(mixer_mutex_);
+    for (auto& ch : channels_) {
+        ch.active = false;
+        ch.clip = nullptr;
+    }
+    owned_clips_ = std::move(loaded);
+    archive_ = nullptr;
+    output_sample_rate_ = output_sample_rate;
+    return true;
+}
+
+const ants::assets::SoundClip* AudioMixer::lookup_clip(uint32_t sound_id) const noexcept {
+    if (sound_id >= kPingSoundBase && sound_id < kPingSoundBase + synth_ping_clips_.size()) {
+        const auto& clip = synth_ping_clips_[sound_id - kPingSoundBase];
+        return clip.pcm_data.empty() ? nullptr : &clip;
+    }
+    if (!owned_clips_.empty()) {
+        if (sound_id < owned_clips_.size() && !owned_clips_[sound_id].pcm_data.empty()) {
+            return &owned_clips_[sound_id];
+        }
+        return nullptr;
+    }
+    if (archive_ && sound_id < archive_->sound_count()) {
+        const auto& clip = archive_->get_sound(sound_id);
+        return clip.pcm_data.empty() ? nullptr : &clip;
+    }
+    return nullptr;
 }
 
 bool AudioMixer::init_sdl_audio(uint16_t buffer_samples) {
@@ -164,6 +467,7 @@ bool AudioMixer::init_sdl_audio(uint16_t buffer_samples) {
 }
 
 void AudioMixer::shutdown_sdl_audio() {
+    stop_music_preload();
 #if defined(SDL_INIT_AUDIO)
     if (sdl_audio_device_ != 0) {
         SDL_CloseAudioDevice(sdl_audio_device_);
@@ -188,10 +492,12 @@ int AudioMixer::allocate_channel(uint8_t priority) {
             min_prio = channels_[i].priority;
             lowest_idx = static_cast<int>(i);
             if (channels_[i].clip && !channels_[i].clip->pcm_data.empty()) {
-                max_progress = channels_[i].cursor / static_cast<double>(channels_[i].clip->pcm_data.size());
+                const size_t sc = clip_sample_count(*channels_[i].clip);
+                if (sc > 0u) max_progress = channels_[i].cursor / static_cast<double>(sc);
             }
         } else if (channels_[i].priority == min_prio && channels_[i].clip && !channels_[i].clip->pcm_data.empty()) {
-            double prog = channels_[i].cursor / static_cast<double>(channels_[i].clip->pcm_data.size());
+            const size_t sc = clip_sample_count(*channels_[i].clip);
+            double prog = (sc > 0u) ? (channels_[i].cursor / static_cast<double>(sc)) : 1.0;
             if (prog > max_progress) {
                 max_progress = prog;
                 lowest_idx = static_cast<int>(i);
@@ -208,9 +514,9 @@ int AudioMixer::allocate_channel(uint8_t priority) {
 }
 
 int AudioMixer::play_sfx(uint32_t sound_id, float volume, uint8_t priority, bool loop, uint32_t owner) {
-    if (!archive_ || sound_id >= archive_->sound_count()) return -1;
-    const auto& clip = archive_->get_sound(sound_id);
-    if (clip.pcm_data.empty()) return -1;
+    const ants::assets::SoundClip* clip_ptr = lookup_clip(sound_id);
+    if (!clip_ptr) return -1;
+    const auto& clip = *clip_ptr;
 
     std::lock_guard<std::mutex> lock(mixer_mutex_);
     int ch_idx = allocate_channel(priority);
@@ -233,9 +539,9 @@ int AudioMixer::play_sfx(uint32_t sound_id, float volume, uint8_t priority, bool
 }
 
 int AudioMixer::play_spatial(uint32_t sound_id, int32_t world_x, int32_t world_y, uint8_t priority, float volume, bool loop, uint32_t owner) {
-    if (!archive_ || sound_id >= archive_->sound_count()) return -1;
-    const auto& clip = archive_->get_sound(sound_id);
-    if (clip.pcm_data.empty()) return -1;
+    const ants::assets::SoundClip* clip_ptr = lookup_clip(sound_id);
+    if (!clip_ptr) return -1;
+    const auto& clip = *clip_ptr;
 
     std::lock_guard<std::mutex> lock(mixer_mutex_);
     if (sound_volume_ <= 0) return -1;                 // the option at 0 is -100 dB: nothing to hear, nothing to occupy a channel with
@@ -419,72 +725,182 @@ void AudioMixer::ingest_simulation_events(const std::vector<ants::sim::AudioEven
     }
 }
 
-bool AudioMixer::play_music(const std::string& filepath, bool loop) {
-    std::lock_guard<std::mutex> lock(mixer_mutex_);
-    if (!music_stream_) {
-        music_stream_ = std::make_unique<MusicStream>();
+void AudioMixer::stop_music_preload() noexcept {
+#if !defined(__EMSCRIPTEN__)
+    preload_cancel_.store(true, std::memory_order_relaxed);
+    if (preload_thread_.joinable()) {
+        preload_thread_.join();
     }
-    music_stream_->cleanup();
+#endif
+}
+
+std::shared_ptr<const std::vector<uint8_t>> AudioMixer::load_music_bytes(const std::string& filepath, std::string* resolved_path) {
+    {
+        std::lock_guard<std::mutex> lock(music_cache_mutex_);
+        const auto it = music_cache_.find(filepath);
+        if (it != music_cache_.end()) {
+            if (resolved_path) *resolved_path = filepath;
+            return it->second;
+        }
+    }
 
     std::string candidate = filepath;
     std::ifstream f(candidate, std::ios::binary | std::ios::ate);
     if (!f.is_open()) {
-        std::string fb1 = std::string("Original-Ants/") + filepath;
-        f.open(fb1, std::ios::binary | std::ios::ate);
-        if (f.is_open()) {
-            candidate = fb1;
-        } else {
-            std::string fb2 = std::string("../") + filepath;
-            f.open(fb2, std::ios::binary | std::ios::ate);
+        const std::string base = std::filesystem::path(filepath).filename().string();
+        const std::array<std::string, 4> fallbacks = {
+            std::string("assets/audio/music/") + base,
+            std::string("Original-Ants/") + base,
+            std::string("Original-Ants/") + filepath,
+            std::string("../") + filepath
+        };
+        for (const std::string& fb : fallbacks) {
+            f.open(fb, std::ios::binary | std::ios::ate);
             if (f.is_open()) {
-                candidate = fb2;
+                candidate = fb;
+                break;
             }
         }
     }
 
     if (!f.is_open()) {
+        return nullptr;
+    }
+
+    const std::streampos end_pos = f.tellg();
+    if (end_pos < std::streampos{0}) {
+        return nullptr;
+    }
+    const std::streamsize size = static_cast<std::streamsize>(end_pos);
+    f.seekg(0, std::ios::beg);
+    auto bytes = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(size));
+    if (size > 0 && !f.read(reinterpret_cast<char*>(bytes->data()), size)) {
+        return nullptr;
+    }
+    f.close();
+    if (resolved_path) *resolved_path = candidate;
+
+    std::shared_ptr<const std::vector<uint8_t>> result = std::move(bytes);
+    if (!result->empty()) {
+        std::lock_guard<std::mutex> lock(music_cache_mutex_);
+        auto [it, inserted] = music_cache_.emplace(filepath, result);
+        (void)inserted;
+        if (candidate != filepath) {
+            music_cache_.emplace(candidate, it->second);
+        }
+        return it->second;
+    }
+    return result;
+}
+
+void AudioMixer::preload_music_async(std::vector<std::string> filepaths) {
+#if defined(__EMSCRIPTEN__)
+    (void)filepaths;
+    return;
+#else
+    if (headless_mode_ || filepaths.empty()) return;
+    stop_music_preload();
+    preload_cancel_.store(false, std::memory_order_relaxed);
+    preload_thread_ = std::thread([this, paths = std::move(filepaths)]() {
+        for (const std::string& path : paths) {
+            if (preload_cancel_.load(std::memory_order_relaxed)) break;
+            if (path.empty()) continue;
+            (void)load_music_bytes(path);
+        }
+    });
+#endif
+}
+
+bool AudioMixer::play_music(const std::string& filepath, bool loop) {
+    std::string resolved = filepath;
+    std::shared_ptr<const std::vector<uint8_t>> bytes = load_music_bytes(filepath, &resolved);
+
+    if (!bytes) {
         if (headless_mode_) {
-            music_stream_->is_playing = true;
-            music_stream_->loop = loop;
-            music_stream_->filepath = filepath;
+            auto next = std::make_unique<MusicStream>();
+            next->is_playing = true;
+            next->loop = loop;
+            next->filepath = filepath;
+
+            std::unique_ptr<MusicStream> old;
+            {
+                std::lock_guard<std::mutex> lock(mixer_mutex_);
+                if (music_stream_) {
+                    next->volume = music_stream_->volume;
+                }
+                old = std::move(music_stream_);
+                music_stream_ = std::move(next);
+            }
             return true;
+        }
+
+        auto stopped = std::make_unique<MusicStream>();
+        std::unique_ptr<MusicStream> old;
+        {
+            std::lock_guard<std::mutex> lock(mixer_mutex_);
+            if (music_stream_) {
+                stopped->volume = music_stream_->volume;
+                stopped->filepath = music_stream_->filepath;
+            }
+            old = std::move(music_stream_);
+            music_stream_ = std::move(stopped);
         }
         std::cerr << "[AudioMixer] Failed to open music file: " << filepath << "\n";
         return false;
     }
 
-    std::streamsize size = static_cast<std::streamsize>(f.tellg());
-    f.seekg(0, std::ios::beg);
-    music_stream_->file_data.resize(static_cast<size_t>(size));
-    if (!f.read(reinterpret_cast<char*>(music_stream_->file_data.data()), size)) {
-        music_stream_->file_data.clear();
-        return false;
-    }
-    f.close();
-
-    if (!drmp3_init_memory(&music_stream_->decoder,
-                           music_stream_->file_data.data(),
-                           music_stream_->file_data.size(),
+    auto next = std::make_unique<MusicStream>();
+    next->file_data = std::move(bytes);
+    if (!drmp3_init_memory(&next->decoder,
+                           next->file_data->data(),
+                           next->file_data->size(),
                            nullptr)) {
-        music_stream_->file_data.clear();
-        std::cerr << "[AudioMixer] Failed to decode MP3 header: " << candidate << "\n";
+        auto stopped = std::make_unique<MusicStream>();
+        std::unique_ptr<MusicStream> old;
+        {
+            std::lock_guard<std::mutex> lock(mixer_mutex_);
+            if (music_stream_) {
+                stopped->volume = music_stream_->volume;
+                stopped->filepath = music_stream_->filepath;
+            }
+            old = std::move(music_stream_);
+            music_stream_ = std::move(stopped);
+        }
+        std::cerr << "[AudioMixer] Failed to decode MP3 header: " << resolved << "\n";
         return false;
     }
 
-    music_stream_->is_open = true;
-    music_stream_->is_playing = true;
-    music_stream_->is_paused = false;
-    music_stream_->loop = loop;
-    music_stream_->fade_volume = 1.0f;
-    music_stream_->is_fading = false;
-    music_stream_->filepath = filepath;
+    next->is_open = true;
+    next->is_playing = true;
+    next->is_paused = false;
+    next->loop = loop;
+    next->fade_volume = 1.0f;
+    next->is_fading = false;
+    next->filepath = filepath;
+
+    std::unique_ptr<MusicStream> old;
+    {
+        std::lock_guard<std::mutex> lock(mixer_mutex_);
+        if (music_stream_) {
+            next->volume = music_stream_->volume;
+        }
+        old = std::move(music_stream_);
+        music_stream_ = std::move(next);
+    }
     return true;
 }
 
 void AudioMixer::stop_music() {
-    std::lock_guard<std::mutex> lock(mixer_mutex_);
-    if (music_stream_) {
-        music_stream_->cleanup();
+    auto stopped = std::make_unique<MusicStream>();
+    std::unique_ptr<MusicStream> old;
+    {
+        std::lock_guard<std::mutex> lock(mixer_mutex_);
+        if (music_stream_) {
+            stopped->volume = music_stream_->volume;
+            stopped->filepath = music_stream_->filepath;
+        }
+        old = std::move(music_stream_);
+        music_stream_ = std::move(stopped);
     }
 }
 
@@ -623,16 +1039,31 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
                 if (!ch.active || !ch.clip || ch.clip->pcm_data.empty()) continue;
 
                 const auto& data = ch.clip->pcm_data;
+                const bool is_16bit = (ch.clip->format.bits_per_sample == 16);
+                const size_t total_samples = is_16bit ? (data.size() / 2u) : data.size();
                 size_t idx0 = static_cast<size_t>(ch.cursor);
                 double frac = ch.cursor - static_cast<double>(idx0);
 
-                if (idx0 < data.size()) {
-                    uint8_t b0 = data[idx0];
-                    uint8_t b1 = (idx0 + 1 < data.size()) ? data[idx0 + 1] : b0;
-
-                    // 8-bit unsigned PCM to normalized float [-1.0f, 1.0f]
-                    float s0 = (static_cast<float>(b0) - 128.0f) / 128.0f;
-                    float s1 = (static_cast<float>(b1) - 128.0f) / 128.0f;
+                if (idx0 < total_samples) {
+                    float s0 = 0.0f;
+                    float s1 = 0.0f;
+                    if (is_16bit) {
+                        const size_t idx1 = (idx0 + 1u < total_samples) ? (idx0 + 1u) : idx0;
+                        const int16_t v0 = static_cast<int16_t>(
+                            static_cast<uint16_t>(data[idx0 * 2u]) |
+                            (static_cast<uint16_t>(data[idx0 * 2u + 1u]) << 8u));
+                        const int16_t v1 = static_cast<int16_t>(
+                            static_cast<uint16_t>(data[idx1 * 2u]) |
+                            (static_cast<uint16_t>(data[idx1 * 2u + 1u]) << 8u));
+                        s0 = static_cast<float>(v0) / 32768.0f;
+                        s1 = static_cast<float>(v1) / 32768.0f;
+                    } else {
+                        uint8_t b0 = data[idx0];
+                        uint8_t b1 = (idx0 + 1u < total_samples) ? data[idx0 + 1u] : b0;
+                        // 8-bit unsigned PCM to normalized float [-1.0f, 1.0f]
+                        s0 = (static_cast<float>(b0) - 128.0f) / 128.0f;
+                        s1 = (static_cast<float>(b1) - 128.0f) / 128.0f;
+                    }
                     float sample = static_cast<float>((1.0 - frac) * static_cast<double>(s0) + frac * static_cast<double>(s1));
 
                     ch.mix_left += std::clamp(ch.vol_left - ch.mix_left, -ramp_step, ramp_step);
@@ -641,9 +1072,9 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
                     mix_r += sample * ch.mix_right;
 
                     ch.cursor += ch.rate_step;
-                    if (ch.cursor >= static_cast<double>(data.size())) {
+                    if (ch.cursor >= static_cast<double>(total_samples)) {
                         if (ch.loop) {
-                            ch.cursor -= static_cast<double>(data.size());
+                            ch.cursor -= static_cast<double>(total_samples);
                         } else {
                             ch.active = false;
                         }

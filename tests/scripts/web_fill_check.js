@@ -1,8 +1,8 @@
 // Runs the page's own code that validates ?fill=, ?teams=, ?start=, ?roommap=, ?roomseats=, ?roomleaderstart= and ?platform= on tables of addresses' values (tests/scripts/test_ants_server.sh): web/shell.html's
 // antsFillArg / antsFillPlanArg / antsTeamsArg / antsStartArg / antsRoomMapArg / antsRoomSeatsArg / antsRoomLeaderStartArg / antsPlatformArg (what may reach the game's arguments as --fill-bots, --teams, --start-when,
-// --room-map, --room-seats, --room-leader-start and --platform; ?roomteams= is read by antsTeamsArg, like ?teams=) and web/lobby.html's validFill (what may go into the address of a game on this computer). The functions are cut
-// out of the pages between their marker comments and run as they are.
-// usage: node web_fill_check.js web/shell.html web/lobby.html     (exit 0: every row of the table holds; the first differing row is printed)
+// --room-map, --room-seats, --room-leader-start and --platform; ?roomteams= is read by antsTeamsArg, like ?teams=). The functions are cut
+// out of the page between their marker comments and run as they are.
+// usage: node web_fill_check.js web/shell.html     (exit 0: every row of the table holds; the first differing row is printed)
 'use strict';
 const fs = require('fs');
 
@@ -101,8 +101,8 @@ const run = (label, fn, rows) => {
     }
 };
 let functionCount = 0;
-for (const [path, begin, end, names] of [[process.argv[2], 'ANTS_FILL_BEGIN', 'ANTS_FILL_END', ['antsFillArg', 'antsFillPlanArg', 'antsTeamsArg', 'antsStartArg', 'antsRoomMapArg', 'antsRoomSeatsArg', 'antsRoomLeaderStartArg', 'antsPlatformArg']], [process.argv[3], 'FILL_BEGIN', 'FILL_END', ['validFill']]]) {
-    if (!path) { console.log('usage: web_fill_check.js shell.html lobby.html'); process.exit(2); }
+for (const [path, begin, end, names] of [[process.argv[2], 'ANTS_FILL_BEGIN', 'ANTS_FILL_END', ['antsFillArg', 'antsFillPlanArg', 'antsTeamsArg', 'antsStartArg', 'antsRoomMapArg', 'antsRoomSeatsArg', 'antsRoomLeaderStartArg', 'antsPlatformArg']]]) {
+    if (!path) { console.log('usage: web_fill_check.js shell.html'); process.exit(2); }
     let fns;
     try { fns = extract(path, begin, end, names); } catch (e) { console.log('FAIL ' + e.message); failed++; continue; }
     functionCount += names.length;
@@ -118,9 +118,8 @@ for (const [path, begin, end, names] of [[process.argv[2], 'ANTS_FILL_BEGIN', 'A
     // (the room's teams are read by the one function of ?teams=: the same table, whatever the parameter is called)
 }
 // The meeting of ?fill= and the mouse-wheel zoom in one page (web/shell.html carries both): the page cancels the wheel and Safari's pinch over the game's CANVAS only (nothing on window,
-// document or body, so the title, the selector and the guide scroll as usual) and the game's own wheel handler has the page to itself; web/lobby.html (the front page) has no wheel
-// handler of its own, the page scrolls as usual. The setup screen's chat input is drawn on the canvas by the game: nothing of the page's is added for it.
-for (const [path, isShell] of [[process.argv[2], true], [process.argv[3], false]]) {
+// document or body, so the title, the selector and the guide scroll as usual) and the game's own wheel handler has the page to itself. The setup screen's chat input is drawn on the canvas by the game: nothing of the page's is added for it.
+for (const [path, isShell] of [[process.argv[2], true]]) {
     const text = fs.readFileSync(path, 'utf8');
     const receivers = [...text.matchAll(/([A-Za-z_$][\w$.]*)\.addEventListener\(\s*['"](wheel|mousewheel|DOMMouseScroll|gesturestart|gesturechange|gestureend)['"]/g)].map((m) => m[1] + ':' + m[2]);
     const onattr = /\bonwheel\b|\bonmousewheel\b/.test(text);

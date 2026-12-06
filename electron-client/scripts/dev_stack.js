@@ -1,0 +1,2765 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * Unified Local Dev Stack for Ants & Uncles Electron Client
+ *
+ * Usage:
+ *   npm run dev          -> starts ants_server + proxy/hub on 127.0.0.1:8080 + Electron
+ *   npm run dev:server   -> starts ants_server + proxy/hub on 127.0.0.1:8080 (no Electron)
+ */
+
+const crypto = require('crypto');
+const fs = require('fs');
+const http = require('http');
+const https = require('https');
+const net = require('net');
+const path = require('path');
+const { spawn, execFileSync } = require('child_process');
+const { WebSocketServer } = require('ws');
+const { validMapName, findMapFileInDir } = require('../src/map_cache');
+
+const ELECTRON_DIR = path.resolve(__dirname, '..');
+const REPO_ROOT = path.resolve(ELECTRON_DIR, '..');
+
+function loadEnvFile(filePath) {
+  if (!fs.existsSync(filePath)) return;
+  let content = '';
+  try {
+    content = fs.readFileSync(filePath, 'utf8');
+  } catch (_err) {
+    return;
+  }
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+    if (process.env[key] !== undefined && process.env[key] !== '') continue;
+    let val = line.slice(eq + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    process.env[key] = val;
+  }
+}
+
+loadEnvFile(path.join(ELECTRON_DIR, '.env.local'));
+loadEnvFile(path.join(ELECTRON_DIR, '.env'));
+
+const HOST = '127.0.0.1';
+const LISTEN_HOST = process.env.ANTS_DEV_LISTEN_HOST || '0.0.0.0';
+const PROXY_PORT = Number(process.env.ANTS_DEV_PORT || 8080);
+const WEB_UPSTREAM_PORT = Number(process.env.ANTS_WEB_UPSTREAM_PORT || 8088);
+const WEB_DIST_DIR = process.env.ANTS_WEB_DIST_DIR || path.join(REPO_ROOT, 'build_web', 'web_dist');
+const TCP_PORT = 4001;
+const WS_PORT = 4002;
+const CTL_PORT = 4010;
+const REPLAY_PORT = 4020;
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.wasm': 'application/wasm',
+  '.data': 'application/octet-stream',
+  '.webmanifest': 'application/manifest+json',
+  '.txt': 'text/plain; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
+  '.zip': 'application/zip',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+};
+
+function hasLocalWebDist(distDir) {
+  try {
+    return fs.existsSync(path.join(distDir, 'play.html')) && fs.existsSync(path.join(distDir, 'index.wasm'));
+  } catch (_err) {
+    return false;
+  }
+}
+
+function serveWebDistRequest(req, res, pathname, parsedUrl, distDir) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+  let relPath = pathname;
+  if (relPath === '/test_3d') {
+    res.writeHead(301, { Location: '/test_3d/' + (parsedUrl.search || '') });
+    res.end();
+    return true;
+  }
+  if (relPath === '/' || relPath === '/play' || relPath === '/play.html') {
+    relPath = '/play.html';
+  } else if (relPath === '/changelog' || relPath === '/legal' || relPath === '/mapmaker') {
+    relPath = `${relPath}.html`;
+  } else if (relPath.endsWith('/')) {
+    relPath = `${relPath}index.html`;
+  }
+  const target = resolveSafeSubpath(distDir, relPath);
+  if (!target) return false;
+  try {
+    if (!fs.existsSync(target) || !fs.statSync(target).isFile()) return false;
+    const ext = path.extname(target).toLowerCase();
+    const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+    const acceptEnc = String(req.headers['accept-encoding'] || '').toLowerCase();
+    const gzPath = `${target}.gz`;
+    const useGz = acceptEnc.includes('gzip') && fs.existsSync(gzPath) && fs.statSync(gzPath).isFile();
+    const servePath = useGz ? gzPath : target;
+    const stat = fs.statSync(servePath);
+    const headers = {
+      'Content-Type': contentType,
+      'Cache-Control': 'no-cache, must-revalidate',
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Cross-Origin-Embedder-Policy': 'require-corp',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Length': stat.size,
+    };
+    if (useGz) {
+      headers['Content-Encoding'] = 'gzip';
+      headers['Vary'] = 'Accept-Encoding';
+    }
+    res.writeHead(200, headers);
+    if (req.method === 'HEAD') {
+      res.end();
+      return true;
+    }
+    fs.createReadStream(servePath).pipe(res);
+    return true;
+  } catch (_err) {
+    return false;
+  }
+}
+
+function serveStaticFile(res, filePath) {
+  try {
+    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) return false;
+    const ext = path.extname(filePath).toLowerCase();
+    const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+    const data = fs.readFileSync(filePath);
+    res.writeHead(200, {
+      'Content-Type': contentType,
+      'Cache-Control': 'no-cache, must-revalidate',
+      'Content-Length': data.length,
+    });
+    res.end(data);
+    return true;
+  } catch (_err) {
+    return false;
+  }
+}
+
+function resolveSafeSubpath(baseDir, urlSubpath) {
+  let decoded = '';
+  try {
+    decoded = decodeURIComponent(urlSubpath);
+  } catch (_err) {
+    return null;
+  }
+  if (!decoded || decoded.includes('\0') || decoded.includes('\\')) return null;
+  const rel = decoded.replace(/^\/+/, '');
+  if (!rel) return null;
+  const segments = rel.split('/');
+  if (segments.some((seg) => !seg || seg === '.' || seg === '..')) return null;
+  const resolvedBase = path.resolve(baseDir);
+  const full = path.resolve(resolvedBase, rel);
+  const rootWithSep = resolvedBase.endsWith(path.sep) ? resolvedBase : resolvedBase + path.sep;
+  if (full !== resolvedBase && !full.startsWith(rootWithSep)) return null;
+  return full;
+}
+
+/**
+ * Resolve a GET /maps/files/<rawSubpath> request against local Community-Maps
+ * and Original-Ants/Maps folders with strict percent-decoding, validMapName,
+ * traversal rejection via resolveSafeSubpath, and exact or case-insensitive match.
+ *
+ * Returns:
+ *   - { status: 'found', filePath, decoded }
+ *   - { status: 'miss', decoded }    -> valid map name not on local disk (fall through to upstream ants_server)
+ *   - { status: 'invalid' }          -> bad percent-encoding, traversal, or invalid map filename (return 404)
+ */
+function resolveLocalMapFile(rawUrlSubpath, communityDir, officialDir) {
+  if (typeof rawUrlSubpath !== 'string' || !rawUrlSubpath) {
+    return { status: 'invalid' };
+  }
+  let decoded = '';
+  try {
+    decoded = decodeURIComponent(rawUrlSubpath);
+  } catch (_err) {
+    return { status: 'invalid' };
+  }
+  if (!decoded || decoded.includes('\0') || decoded.includes('/') || decoded.includes('\\')) {
+    return { status: 'invalid' };
+  }
+  if (!validMapName(decoded)) {
+    return { status: 'invalid' };
+  }
+
+  const dirs = [
+    communityDir || path.join(REPO_ROOT, 'Community-Maps'),
+    officialDir || path.join(REPO_ROOT, 'Original-Ants', 'Maps'),
+  ];
+  for (const dir of dirs) {
+    const exactTarget = resolveSafeSubpath(dir, rawUrlSubpath);
+    if (exactTarget) {
+      try {
+        if (fs.existsSync(exactTarget) && fs.statSync(exactTarget).isFile()) {
+          return { status: 'found', filePath: exactTarget, decoded };
+        }
+      } catch (_err) {}
+    }
+    const ciMatch = findMapFileInDir(dir, decoded);
+    if (ciMatch) {
+      const verified = resolveSafeSubpath(dir, encodeURIComponent(path.basename(ciMatch)));
+      if (verified) {
+        return { status: 'found', filePath: verified, decoded };
+      }
+    }
+  }
+  return { status: 'miss', decoded };
+}
+
+function extractPreview3DStem(rawName) {
+  if (typeof rawName !== 'string') return '';
+  let base = rawName.trim();
+  if (!base || base.includes('\0') || base.includes('/') || base.includes('\\')) return '';
+  base = base.replace(/\.(?:lvl|png|webp|jpg|jpeg)$/i, '');
+  base = base.replace(/^preview_/i, '');
+  return /^[A-Za-z0-9_-]{1,64}$/.test(base) ? base.toLowerCase() : '';
+}
+
+function resolvePreview3DMapName(decodedName) {
+  if (typeof decodedName !== 'string') return '';
+  const trimmed = decodedName.trim();
+  if (!trimmed || trimmed.includes('\0') || trimmed.includes('/') || trimmed.includes('\\')) return '';
+  if (validMapName(trimmed)) return trimmed;
+  const withoutImgExt = trimmed.replace(/\.(?:png|webp|jpg|jpeg)$/i, '');
+  if (validMapName(withoutImgExt)) return withoutImgExt;
+  const withLvl = /\.lvl$/i.test(withoutImgExt) ? withoutImgExt : `${withoutImgExt}.lvl`;
+  return validMapName(withLvl) ? withLvl : '';
+}
+
+let previewCache3DInstance = null;
+let previewCache3DLoadAttempted = false;
+
+function getPreviewCache3D(opts) {
+  const customCache = opts && opts.previewCache;
+  if (customCache) return customCache;
+  if (previewCache3DInstance) return previewCache3DInstance;
+  if (previewCache3DLoadAttempted) return null;
+  previewCache3DLoadAttempted = true;
+  try {
+    const mod = require('../src/preview_cache_3d');
+    if (mod && typeof mod.createPreviewCache3D === 'function') {
+      previewCache3DInstance = mod.createPreviewCache3D({
+        repoRoot: (opts && opts.repoRoot) || REPO_ROOT,
+        cacheDir: (opts && opts.cacheDir) || path.join(REPO_ROOT, '.local-server', 'previews_3d'),
+        size: 320,
+        maxConcurrent: 1,
+      });
+    }
+  } catch (_err) {
+    previewCache3DInstance = null;
+  }
+  return previewCache3DInstance;
+}
+
+function closePreviewCache3D() {
+  const inst = previewCache3DInstance;
+  previewCache3DInstance = null;
+  previewCache3DLoadAttempted = false;
+  if (!inst) return;
+  try {
+    if (typeof inst.close === 'function') Promise.resolve(inst.close()).catch(() => {});
+    else if (typeof inst.destroy === 'function') Promise.resolve(inst.destroy()).catch(() => {});
+    else if (typeof inst.dispose === 'function') Promise.resolve(inst.dispose()).catch(() => {});
+    else if (typeof inst.shutdown === 'function') Promise.resolve(inst.shutdown()).catch(() => {});
+  } catch (_err) {}
+}
+
+function sendImmutableImageFile(req, res, filePath, contentType) {
+  try {
+    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) return false;
+    const data = fs.readFileSync(filePath);
+    addCorsHeaders(req, res);
+    res.writeHead(200, {
+      'Content-Type': contentType || 'image/png',
+      'Cache-Control': 'public, max-age=31536000, immutable',
+      'Content-Length': data.length,
+    });
+    res.end(req.method === 'HEAD' ? undefined : data);
+    return true;
+  } catch (_err) {
+    return false;
+  }
+}
+
+async function servePreview3DRequest(req, res, rawUrlSubpath, opts) {
+  const options = opts && typeof opts === 'object' ? opts : {};
+  const official3DDir =
+    options.official3DDir || path.join(options.repoRoot || REPO_ROOT, 'assets', 'ui_3d', 'map_previews_3d');
+
+  const send404 = () => {
+    addCorsHeaders(req, res);
+    res.writeHead(404, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+    res.end(req.method === 'HEAD' ? undefined : 'Not found');
+    return true;
+  };
+
+  if (typeof rawUrlSubpath !== 'string' || !rawUrlSubpath) return send404();
+
+  let decoded = '';
+  try {
+    decoded = decodeURIComponent(rawUrlSubpath);
+  } catch (_err) {
+    return send404();
+  }
+  if (!decoded || decoded.includes('\0') || decoded.includes('/') || decoded.includes('\\')) {
+    return send404();
+  }
+
+  // 1. Instant static serve for pre-rendered official 3D previews
+  const stem = extractPreview3DStem(decoded);
+  if (stem) {
+    const staticFile = resolveSafeSubpath(official3DDir, `preview_${stem}.png`);
+    if (staticFile && sendImmutableImageFile(req, res, staticFile, 'image/png')) {
+      return true;
+    }
+  }
+
+  // 2. On-demand cached 3D preview via preview_cache_3d.js
+  const mapName = resolvePreview3DMapName(decoded);
+  if (!mapName) return send404();
+
+  const cache = getPreviewCache3D(options);
+  if (cache && typeof cache.getOrRenderPreview === 'function') {
+    try {
+      const rendered = await cache.getOrRenderPreview(mapName);
+      if (rendered && rendered.ok && typeof rendered.filePath === 'string' && rendered.filePath) {
+        if (sendImmutableImageFile(req, res, rendered.filePath, rendered.contentType || 'image/png')) {
+          return true;
+        }
+      }
+    } catch (_err) {
+      // Fall through cleanly to 404 so client <img onerror> falls back to legacy 2D preview.
+    }
+  }
+
+  return send404();
+}
+
+function serveLocalMapFileRequest(req, res, rawUrlSubpath, communityDir, officialDir) {
+  const result = resolveLocalMapFile(rawUrlSubpath, communityDir, officialDir);
+  if (result.status === 'invalid') {
+    addCorsHeaders(req, res);
+    res.writeHead(404, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+    res.end('Not found');
+    return true;
+  }
+  if (result.status === 'found') {
+    try {
+      const data = fs.readFileSync(result.filePath);
+      addCorsHeaders(req, res);
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Cache-Control': 'no-cache, must-revalidate',
+        'Content-Length': data.length,
+      });
+      res.end(req.method === 'HEAD' ? undefined : data);
+      return true;
+    } catch (_err) {
+      return false;
+    }
+  }
+  return false;
+}
+
+const SERVER_ONLY = process.argv.includes('--server-only');
+const IS_WIN = process.platform === 'win32';
+const COOKIE_NAME = 'ants_dev_user';
+const OAUTH_STATE_COOKIE = 'ants_dev_oauth_state';
+const ELECTRON_RELAUNCH_CODE = 42;
+const MAX_CHAT_HISTORY = 50;
+const DEV_PROFILES_PATH = path.join(REPO_ROOT, '.local-server', 'results', 'dev-profiles.json');
+
+function getDiscordOAuthConfig() {
+  const clientId = String(process.env.ANTS_HUB_DISCORD_CLIENT_ID || '').trim();
+  const clientSecret = String(process.env.ANTS_HUB_DISCORD_CLIENT_SECRET || '').trim();
+  const redirectUri =
+    String(process.env.ANTS_HUB_DISCORD_REDIRECT_URI || '').trim() ||
+    `http://${HOST}:${PROXY_PORT}/hub/callback`;
+  const botToken = String(process.env.ANTS_HUB_DISCORD_BOT_TOKEN || '').trim();
+  const guildId = String(process.env.ANTS_HUB_DISCORD_GUILD || '').trim().replace(/[^0-9]/g, '');
+  const adminRoleId = String(process.env.ANTS_HUB_ROLE_ADMIN || '').trim().replace(/[^0-9]/g, '');
+  const modRoleId = String(process.env.ANTS_HUB_ROLE_MOD || '').trim().replace(/[^0-9]/g, '');
+  const ownerId = String(process.env.ANTS_HUB_OWNER || '').trim().replace(/[^0-9]/g, '');
+  const rolesConfigured = Boolean((botToken && guildId && (adminRoleId || modRoleId)) || ownerId);
+  return {
+    enabled: Boolean(clientId && clientSecret),
+    clientId,
+    clientSecret,
+    redirectUri,
+    botToken,
+    guildId,
+    adminRoleId,
+    modRoleId,
+    ownerId,
+    rolesConfigured,
+  };
+}
+
+async function resolveDiscordRole(userId, cfg) {
+  if (cfg.ownerId && userId === cfg.ownerId) return 'admin';
+  if (cfg.botToken && cfg.guildId && (cfg.adminRoleId || cfg.modRoleId) && userId) {
+    try {
+      const res = await httpsRequestJson(
+        `https://discord.com/api/v10/guilds/${cfg.guildId}/members/${userId}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bot ${cfg.botToken}`,
+            Accept: 'application/json',
+          },
+        }
+      );
+      if (res.status === 200 && res.json && Array.isArray(res.json.roles)) {
+        const roles = res.json.roles.map(String);
+        if (cfg.adminRoleId && roles.includes(cfg.adminRoleId)) return 'admin';
+        if (cfg.modRoleId && roles.includes(cfg.modRoleId)) return 'mod';
+        return 'none';
+      }
+      if (res.status === 404) return 'none';
+      console.warn(`[dev_stack] Discord role lookup returned HTTP ${res.status} — defaulting to none.`);
+      return 'none';
+    } catch (err) {
+      console.warn('[dev_stack] Discord role lookup failed:', err && err.message ? err.message : String(err));
+      return 'none';
+    }
+  }
+  const fallback = String(process.env.ANTS_HUB_DEV_ROLE || 'admin').trim().toLowerCase();
+  if (fallback === 'admin' || fallback === 'mod' || fallback === 'none') return fallback;
+  return 'admin';
+}
+
+function httpsRequestJson(urlStr, options, bodyStr) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(urlStr);
+    const req = https.request(
+      {
+        hostname: parsed.hostname,
+        port: parsed.port || 443,
+        path: parsed.pathname + parsed.search,
+        method: (options && options.method) || 'GET',
+        headers: (options && options.headers) || {},
+        timeout: 6000,
+      },
+      (res) => {
+        const chunks = [];
+        let total = 0;
+        res.on('data', (chunk) => {
+          total += chunk.length;
+          if (total <= 65536) chunks.push(chunk);
+        });
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          let json = null;
+          try {
+            json = JSON.parse(text);
+          } catch (_err) {}
+          resolve({ status: res.statusCode || 0, json, text });
+        });
+      }
+    );
+    req.on('timeout', () => {
+      req.destroy(new Error('Discord request timed out'));
+    });
+    req.on('error', reject);
+    if (bodyStr) req.write(bodyStr);
+    req.end();
+  });
+}
+
+// ---- Helpers ----------------------------------------------------------------
+
+function findServerBinary() {
+  const candidates = IS_WIN
+    ? [
+        path.join(REPO_ROOT, 'build', 'src', 'ants_server', 'Release', 'ants_server.exe'),
+        path.join(REPO_ROOT, 'build', 'src', 'ants_server', 'ants_server.exe'),
+        path.join(REPO_ROOT, 'build', 'src', 'ants_server', 'Debug', 'ants_server.exe'),
+      ]
+    : [
+        path.join(REPO_ROOT, 'build', 'src', 'ants_server', 'ants_server'),
+        path.join(REPO_ROOT, 'build', 'src', 'ants_server', 'Release', 'ants_server'),
+      ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+function resolveMapsConfig() {
+  const standaloneDir = path.join(REPO_ROOT, 'assets', 'maps');
+  const officialDir = fs.existsSync(standaloneDir) ? standaloneDir : path.join(REPO_ROOT, 'Original-Ants', 'Maps');
+  const communityDir = path.join(REPO_ROOT, 'Community-Maps');
+  const hasOfficial = fs.existsSync(officialDir);
+  const mapsDir = hasOfficial ? path.relative(REPO_ROOT, officialDir) : 'Community-Maps';
+  let demoMap = 'TREASURE.LVL';
+  if (!hasOfficial && fs.existsSync(communityDir)) {
+    const first = fs.readdirSync(communityDir).find((f) => /\.lvl$/i.test(f));
+    if (first) demoMap = first;
+  }
+  return { mapsDir, communityDir: 'Community-Maps', demoMap };
+}
+
+function parseCookies(header) {
+  const out = {};
+  if (!header || typeof header !== 'string') return out;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch (_err) {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+function sanitizeRoomCode(raw) {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.trim();
+  return /^[A-Za-z0-9_-]{1,32}$/.test(cleaned) ? cleaned : '';
+}
+
+function sanitizeRoomColors(raw) {
+  if (!Array.isArray(raw)) return null;
+  const out = ['', '', '', ''];
+  for (let i = 0; i < 4; i++) {
+    const val = typeof raw[i] === 'string' ? raw[i].trim() : '';
+    out[i] = /^#[0-9a-fA-F]{6}$/.test(val) ? val.toLowerCase() : '';
+  }
+  return out;
+}
+
+function sanitizeUsername(raw) {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.replace(/[^\x20-\x7e]/g, '').trim().slice(0, 24);
+  return cleaned;
+}
+
+function escapeHtml(text) {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function addCorsHeaders(req, res) {
+  const origin = req.headers.origin;
+  if (origin) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Vary', 'Origin');
+  } else {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept');
+}
+
+function sendJson(req, res, statusCode, obj, extraHeaders) {
+  addCorsHeaders(req, res);
+  const body = JSON.stringify(obj);
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...(extraHeaders || {}),
+  });
+  res.end(body);
+}
+
+function sendHtml(req, res, statusCode, html, extraHeaders) {
+  addCorsHeaders(req, res);
+  res.writeHead(statusCode, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...(extraHeaders || {}),
+  });
+  res.end(html);
+}
+
+function readRequestBody(req, maxBytes) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total <= maxBytes) chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', () => resolve(''));
+  });
+}
+
+function waitForPort(port, pathToProbe, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  return new Promise((resolve) => {
+    function probe() {
+      const req = http.get({ host: HOST, port, path: pathToProbe, timeout: 1000 }, (res) => {
+        res.resume();
+        resolve(true);
+      });
+      req.on('error', () => {
+        if (Date.now() >= deadline) return resolve(false);
+        setTimeout(probe, 200);
+      });
+      req.on('timeout', () => {
+        req.destroy();
+        if (Date.now() >= deadline) return resolve(false);
+        setTimeout(probe, 200);
+      });
+    }
+    probe();
+  });
+}
+
+// ---- HTTP & WS Proxy --------------------------------------------------------
+
+function proxyHttp(req, res, targetPort) {
+  addCorsHeaders(req, res);
+  const headers = { ...req.headers, host: `${HOST}:${targetPort}` };
+  const upstream = http.request(
+    {
+      hostname: HOST,
+      port: targetPort,
+      path: req.url,
+      method: req.method,
+      headers,
+    },
+    (upRes) => {
+      const outHeaders = { ...upRes.headers };
+      delete outHeaders['access-control-allow-origin'];
+      delete outHeaders['access-control-allow-credentials'];
+      res.writeHead(upRes.statusCode || 502, outHeaders);
+      upRes.pipe(res);
+    }
+  );
+  upstream.on('error', (err) => {
+    if (!res.headersSent) {
+      sendJson(req, res, 502, { error: 'Upstream unavailable', detail: err.message });
+    } else {
+      res.end();
+    }
+  });
+  req.pipe(upstream);
+}
+
+function proxyRawWebSocket(req, clientSocket, head, targetPort) {
+  const upstream = net.connect(targetPort, HOST, () => {
+    let raw = `${req.method} ${req.url} HTTP/${req.httpVersion}\r\n`;
+    for (let i = 0; i < req.rawHeaders.length; i += 2) {
+      const name = req.rawHeaders[i];
+      const value = req.rawHeaders[i + 1];
+      if (name.toLowerCase() === 'host') {
+        raw += `Host: ${HOST}:${targetPort}\r\n`;
+      } else {
+        raw += `${name}: ${value}\r\n`;
+      }
+    }
+    raw += '\r\n';
+    upstream.write(raw);
+    if (head && head.length > 0) upstream.write(head);
+    upstream.pipe(clientSocket);
+    clientSocket.pipe(upstream);
+  });
+
+  const cleanup = () => {
+    if (!upstream.destroyed) upstream.destroy();
+    if (!clientSocket.destroyed) clientSocket.destroy();
+  };
+  upstream.on('error', cleanup);
+  clientSocket.on('error', cleanup);
+  upstream.on('close', cleanup);
+  clientSocket.on('close', cleanup);
+}
+
+// ---- Local Dev Hub (JSON v1 Protocol + Dev Login) ---------------------------
+
+const ALLOWED_REACTIONS = new Set(['\ud83d\udc4d', '\ud83d\udd25', '\ud83d\ude02', '\ud83d\udc1c', '\ud83c\udfc6', '\ud83d\udc80']);
+const MAX_REACTION_TRACKED_MESSAGES = 200;
+const DEV_WS_MAX_PAYLOAD = 16384;
+const DEV_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const DEV_DESKTOP_START_TTL_MS = 5 * 60 * 1000;
+const DEV_DESKTOP_PICKUP_TTL_MS = 60 * 1000;
+const DEV_DESKTOP_PENDING_MAX = 2000;
+const DEV_NAME_PASS_TTL_S = 120;
+const HEX_32_RE = /^[0-9a-f]{32}$/;
+const HEX_64_RE = /^[0-9a-f]{64}$/;
+const BEARER_32_RE = /^Bearer ([0-9a-f]{32})$/;
+const VALID_HERE_AT = new Set(['look', 'wait', 'play']);
+
+function sha256Hex(value) {
+  return crypto.createHash('sha256').update(String(value), 'ascii').digest('hex');
+}
+
+function timingSafeHexEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length || a.length === 0) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(a, 'ascii'), Buffer.from(b, 'ascii'));
+  } catch (_err) {
+    return false;
+  }
+}
+
+function makeNamePass(name, gateSecret, nowSec) {
+  const secret = typeof gateSecret === 'string' ? gateSecret.trim() : '';
+  const cleanName = typeof name === 'string' ? name : '';
+  if (!secret || secret.length < 32 || !cleanName) return '';
+  const key = crypto.createHmac('sha256', Buffer.from(secret, 'ascii')).update('ants-name-pass-v1', 'ascii').digest();
+  const exp = (Number.isFinite(nowSec) ? Math.floor(nowSec) : Math.floor(Date.now() / 1000)) + DEV_NAME_PASS_TTL_S;
+  const msg = Buffer.concat([
+    Buffer.from('name1\0', 'ascii'),
+    Buffer.from(String(exp), 'ascii'),
+    Buffer.from('\0', 'ascii'),
+    Buffer.from(cleanName, 'utf8'),
+  ]);
+  const mac = crypto.createHmac('sha256', key).update(msg).digest('hex').slice(0, 32);
+  return `${exp}.${mac}`;
+}
+
+function createTokenBucket(burst, refillMs, nowFn) {
+  let tokens = burst;
+  let lastAt = nowFn();
+  return {
+    take(cost = 1) {
+      const now = nowFn();
+      if (now > lastAt && refillMs > 0) {
+        tokens = Math.min(burst, tokens + (now - lastAt) / refillMs);
+        lastAt = now;
+      }
+      if (tokens < cost) return false;
+      tokens -= cost;
+      return true;
+    },
+  };
+}
+
+function createRateMap(burst, refillMs, nowFn) {
+  const buckets = new Map();
+  return {
+    take(key) {
+      const k = String(key || 'unknown');
+      let b = buckets.get(k);
+      if (!b) {
+        if (buckets.size >= 4096) {
+          const first = buckets.keys().next().value;
+          if (first !== undefined) buckets.delete(first);
+        }
+        b = createTokenBucket(burst, refillMs, nowFn);
+        buckets.set(k, b);
+      }
+      return b.take(1);
+    },
+  };
+}
+
+function createAccountChatLimiter(opts, nowFn) {
+  const burst = Number.isFinite(opts.chatBurst) ? opts.chatBurst : 10;
+  const refillMs = Number.isFinite(opts.chatRefillMs) ? opts.chatRefillMs : 500;
+  const dupWindowMs = Number.isFinite(opts.dupWindowMs) ? opts.dupWindowMs : 30000;
+  const states = new Map(); // lowerUser -> { bucket, lastText, lastAt }
+  return {
+    check(user, text) {
+      const key = String(user || '').toLowerCase();
+      let st = states.get(key);
+      if (!st) {
+        st = { bucket: createTokenBucket(burst, refillMs, nowFn), lastText: '', lastAt: 0 };
+        states.set(key, st);
+      }
+      const now = nowFn();
+      const normText = typeof text === 'string' ? text.trim() : '';
+      if (normText && dupWindowMs > 0 && st.lastText === normText && now - st.lastAt < dupWindowMs) {
+        return 'duplicate';
+      }
+      if (!st.bucket.take(1)) {
+        return 'rate';
+      }
+      if (normText) {
+        st.lastText = normText;
+        st.lastAt = now;
+      }
+      return 'ok';
+    },
+  };
+}
+
+function clientAddressOf(req) {
+  const xca = req && req.headers ? req.headers['x-client-address'] : '';
+  if (typeof xca === 'string' && xca.trim()) return xca.trim().slice(0, 64);
+  return (req && req.socket && req.socket.remoteAddress) || '127.0.0.1';
+}
+
+function safeOriginForRequest(req) {
+  const host = req && req.headers && typeof req.headers.host === 'string' ? req.headers.host.trim() : '';
+  if (/^(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?$/i.test(host)) {
+    return `http://${host}`;
+  }
+  return `http://${HOST}:${PROXY_PORT}`;
+}
+
+function sanitizeReplyTo(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const rawAuthor = typeof raw.author === 'string' ? raw.author : (typeof raw.name === 'string' ? raw.name : '');
+  const author = rawAuthor
+    ? rawAuthor.replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 32)
+    : '';
+  if (!author) return null;
+  const text = typeof raw.text === 'string'
+    ? raw.text.replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 140)
+    : '';
+  const id = Number.isInteger(raw.id) && raw.id > 0 ? raw.id : null;
+  return id ? { id, author, text } : { author, text };
+}
+
+function parseSlashTargetArgs(argRest) {
+  const s = String(argRest || '').trim();
+  if (!s) return { target: '', rest: '' };
+  if (s.startsWith('"')) {
+    const endQuote = s.indexOf('"', 1);
+    if (endQuote > 1) {
+      return {
+        target: s.slice(1, endQuote).trim(),
+        rest: s.slice(endQuote + 1).trim(),
+      };
+    }
+  }
+  const spaceIdx = s.search(/\s/);
+  if (spaceIdx === -1) return { target: s, rest: '' };
+  return {
+    target: s.slice(0, spaceIdx).trim(),
+    rest: s.slice(spaceIdx + 1).trim(),
+  };
+}
+
+function createDevHub(hubOpts) {
+  const opts = hubOpts && typeof hubOpts === 'object' ? hubOpts : {};
+  const roleOverrides = opts.roles && typeof opts.roles === 'object' ? opts.roles : null;
+  const nowFn = typeof opts.now === 'function' ? opts.now : () => Date.now();
+  const rateOpts = opts.rateLimits && typeof opts.rateLimits === 'object' ? opts.rateLimits : {};
+  const discordCfg = opts.discordCfg || getDiscordOAuthConfig();
+  const cookieSecret =
+    typeof opts.cookieSecret === 'string' && opts.cookieSecret.length >= 32
+      ? opts.cookieSecret
+      : crypto.randomBytes(32).toString('hex');
+  const gateSecret =
+    typeof opts.adminGateSecret === 'string' && opts.adminGateSecret.trim().length >= 32
+      ? opts.adminGateSecret.trim()
+      : (process.env.ANTS_ADMIN_GATE_SECRET || '').trim().length >= 32
+      ? process.env.ANTS_ADMIN_GATE_SECRET.trim()
+      : crypto.randomBytes(32).toString('hex');
+  const wss = new WebSocketServer({ noServer: true, maxPayload: DEV_WS_MAX_PAYLOAD });
+  const clients = new Map(); // ws -> { id, user, sessionKey, here, colorRoom, pingMs, frames, strikes }
+  const sessions = new Map(); // sha256(token) -> { user, exp }
+  const desktopCodes = new Map(); // sha256(loginCode) -> { exp, pollKey }
+  const desktopPolls = new Map(); // sha256(pollToken) -> { exp, codeKey, done, token }
+  const chatLimiter = createAccountChatLimiter(rateOpts, nowFn);
+  const rateDesktopStart = createRateMap(
+    Number.isFinite(rateOpts.desktopStartBurst) ? rateOpts.desktopStartBurst : 10,
+    Number.isFinite(rateOpts.desktopStartRefillMs) ? rateOpts.desktopStartRefillMs : 6000,
+    nowFn
+  );
+  const rateDesktopPoll = createRateMap(
+    Number.isFinite(rateOpts.desktopPollBurst) ? rateOpts.desktopPollBurst : 15,
+    Number.isFinite(rateOpts.desktopPollRefillMs) ? rateOpts.desktopPollRefillMs : 1000,
+    nowFn
+  );
+  const rateSession = createRateMap(
+    Number.isFinite(rateOpts.sessionBurst) ? rateOpts.sessionBurst : 20,
+    Number.isFinite(rateOpts.sessionRefillMs) ? rateOpts.sessionRefillMs : 3000,
+    nowFn
+  );
+  const rateLogin = createRateMap(
+    Number.isFinite(rateOpts.loginBurst) ? rateOpts.loginBurst : 10,
+    Number.isFinite(rateOpts.loginRefillMs) ? rateOpts.loginRefillMs : 6000,
+    nowFn
+  );
+  const frameBurst = Number.isFinite(rateOpts.frameBurst) ? rateOpts.frameBurst : 10;
+  const frameRefillMs = Number.isFinite(rateOpts.frameRefillMs) ? rateOpts.frameRefillMs : 200;
+  const maxViolations = Number.isFinite(rateOpts.violations) ? rateOpts.violations : 20;
+  const violationWindowMs = Number.isFinite(rateOpts.violationWindowMs) ? rateOpts.violationWindowMs : 60000;
+  const userProfiles = new Map(); // user -> { name, avatar, role }
+  try {
+    if (fs.existsSync(DEV_PROFILES_PATH)) {
+      const saved = JSON.parse(fs.readFileSync(DEV_PROFILES_PATH, 'utf8'));
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+        for (const [k, v] of Object.entries(saved)) {
+          if (v && typeof v.name === 'string') {
+            userProfiles.set(k, {
+              name: v.name,
+              avatar: typeof v.avatar === 'string' ? v.avatar : '',
+              role: typeof v.role === 'string' ? v.role : 'dev',
+            });
+          }
+        }
+      }
+    }
+  } catch (_err) {}
+
+  function saveUserProfiles() {
+    try {
+      fs.mkdirSync(path.dirname(DEV_PROFILES_PATH), { recursive: true });
+      const obj = {};
+      for (const [k, v] of userProfiles.entries()) obj[k] = v;
+      fs.writeFileSync(DEV_PROFILES_PATH, JSON.stringify(obj, null, 2), 'utf8');
+    } catch (_err) {}
+  }
+  const oauthStates = new Map(); // state -> { exp, nonce, desktopCodeKey }
+  const completedNonces = new Map(); // nonce -> { exp, user }
+  let nextMsgId = 1;
+  const chatHistory = [
+    {
+      id: nextMsgId++,
+      who: 'System',
+      name: 'System',
+      text: 'Local Dev Hub connected (127.0.0.1:' + PROXY_PORT + ').',
+      sys: true,
+      at: Math.floor(nowFn() / 1000),
+    },
+  ];
+  const messageReactions = new Map(); // msgId -> Map<emoji, Set<userName>>
+  const mutedUsers = new Map(); // lowercase name -> expiresAtMs
+  const bannedUsers = new Set(); // lowercase name
+  const roomColors = new Map(); // roomCode -> [hexOrEmpty x 4]
+  let pinnedAnnouncement = null;
+  let nextClientId = 1;
+
+  function signSessionToken(token) {
+    const sig = crypto.createHmac('sha256', cookieSecret).update(token, 'ascii').digest('hex').slice(0, 32);
+    return `${token}.${sig}`;
+  }
+
+  function createSessionForUser(user) {
+    const clean = sanitizeUsername(user);
+    if (!clean) return '';
+    const token = crypto.randomBytes(16).toString('hex');
+    const key = sha256Hex(token);
+    const now = nowFn();
+    // Enforce max 10 active sessions per user (matching prod hub/limits.py)
+    const userKeys = [];
+    for (const [k, v] of sessions.entries()) {
+      if (v.exp <= now) {
+        sessions.delete(k);
+      } else if (v.user.toLowerCase() === clean.toLowerCase()) {
+        userKeys.push(k);
+      }
+    }
+    while (userKeys.length >= 10) {
+      const oldKey = userKeys.shift();
+      sessions.delete(oldKey);
+    }
+    sessions.set(key, { user: clean, exp: now + DEV_SESSION_TTL_MS });
+    return token;
+  }
+
+  function resolveSessionToken(token) {
+    if (typeof token !== 'string' || !HEX_32_RE.test(token)) return null;
+    const key = sha256Hex(token);
+    const row = sessions.get(key);
+    if (!row) return null;
+    if (row.exp <= nowFn()) {
+      sessions.delete(key);
+      return null;
+    }
+    return { user: row.user, sessionKey: key };
+  }
+
+  function resolveSignedCookie(rawCookieVal) {
+    if (typeof rawCookieVal !== 'string' || !rawCookieVal) return null;
+    const dot = rawCookieVal.indexOf('.');
+    if (dot !== 32 || rawCookieVal.length !== 65) return null;
+    const token = rawCookieVal.slice(0, 32);
+    const sig = rawCookieVal.slice(33);
+    if (!HEX_32_RE.test(token) || !HEX_32_RE.test(sig)) return null;
+    const expected = crypto.createHmac('sha256', cookieSecret).update(token, 'ascii').digest('hex').slice(0, 32);
+    if (!timingSafeHexEqual(sig, expected)) return null;
+    return resolveSessionToken(token);
+  }
+
+  function extractBearerToken(req) {
+    const raw = req && req.headers && typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
+    const m = BEARER_32_RE.exec(raw);
+    return m ? m[1] : '';
+  }
+
+  function closeSessionSockets(sessionKey) {
+    if (!sessionKey) return;
+    for (const [peerWs, peerInfo] of clients.entries()) {
+      if (peerInfo.sessionKey === sessionKey) {
+        try { peerWs.close(1000, 'logged out'); } catch (_err) {}
+      }
+    }
+  }
+
+  function pruneDesktopHandoffs() {
+    const now = nowFn();
+    for (const [k, v] of desktopCodes.entries()) {
+      if (v.exp <= now) desktopCodes.delete(k);
+    }
+    for (const [k, v] of desktopPolls.entries()) {
+      if (v.exp <= now) {
+        desktopPolls.delete(k);
+        desktopCodes.delete(v.codeKey);
+      }
+    }
+  }
+
+  function buildPlayPayload(user) {
+    if (!user) return undefined;
+    const pass = makeNamePass(user, gateSecret, Math.floor(nowFn() / 1000));
+    return pass ? { name: user, pass } : { name: user };
+  }
+
+  function recordStrike(ws, info) {
+    const now = nowFn();
+    if (!info.strikes) info.strikes = [];
+    info.strikes.push(now);
+    const cutoff = now - violationWindowMs;
+    while (info.strikes.length > 0 && info.strikes[0] < cutoff) {
+      info.strikes.shift();
+    }
+    if (info.strikes.length >= maxViolations) {
+      try { ws.close(1008, 'too many mistakes'); } catch (_err) {}
+      return true;
+    }
+    return false;
+  }
+
+  function serializeReactions(msgId) {
+    const byEmoji = messageReactions.get(msgId);
+    if (!byEmoji || byEmoji.size === 0) return {};
+    const out = {};
+    for (const [emoji, users] of byEmoji.entries()) {
+      if (users && users.size > 0) out[emoji] = Array.from(users);
+    }
+    return out;
+  }
+
+  function findSocketsForUser(targetName) {
+    const lower = String(targetName || '').trim().toLowerCase();
+    if (!lower) return [];
+    const matched = [];
+    for (const [peerWs, peerInfo] of clients.entries()) {
+      if (peerInfo.user && peerInfo.user.toLowerCase() === lower) {
+        matched.push([peerWs, peerInfo]);
+      }
+    }
+    return matched;
+  }
+
+  function recordAndBroadcastLine(opts) {
+    const id = nextMsgId++;
+    const at = Math.floor(nowFn() / 1000);
+    const author = String(opts.who || opts.name || 'Player');
+    const entry = {
+      id,
+      who: author,
+      name: author,
+      text: String(opts.text || ''),
+      at,
+    };
+    if (opts.role) entry.role = opts.role;
+    if (opts.mod) entry.mod = true;
+    if (opts.sys) entry.sys = true;
+    if (opts.emote) entry.emote = true;
+    if (opts.replyTo) entry.replyTo = opts.replyTo;
+    chatHistory.push(entry);
+    if (chatHistory.length > MAX_CHAT_HISTORY) chatHistory.shift();
+    broadcast({ t: 'line', ...entry });
+    return entry;
+  }
+
+  function deliverWhisper(senderWs, senderInfo, targetRaw, textRaw, inviteCodeRaw) {
+    if (!senderInfo.user) {
+      sendWs(senderWs, { t: 'err', code: 'login' });
+      recordStrike(senderWs, senderInfo);
+      return;
+    }
+    const lowerSender = senderInfo.user.toLowerCase();
+    if (bannedUsers.has(lowerSender)) {
+      sendWs(senderWs, { t: 'err', code: 'banned' });
+      return;
+    }
+    const muteExp = mutedUsers.get(lowerSender) || 0;
+    if (muteExp > nowFn()) {
+      sendWs(senderWs, { t: 'err', code: 'muted' });
+      return;
+    }
+    const target = typeof targetRaw === 'string' ? targetRaw.replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 32) : '';
+    const text = typeof textRaw === 'string' ? textRaw.replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 280) : '';
+    if (!target || !text) {
+      sendWs(senderWs, { t: 'reply', c: 'w', r: 'usage', text: 'Usage: /w PLAYER MESSAGE' });
+      return;
+    }
+    const rl = chatLimiter.check(senderInfo.user, `w:${target.toLowerCase()}:${text}`);
+    if (rl !== 'ok') {
+      sendWs(senderWs, { t: 'err', code: 'rate' });
+      return;
+    }
+    if (target.toLowerCase() === lowerSender) {
+      sendWs(senderWs, { t: 'reply', c: 'w', r: 'self', text: 'You cannot whisper yourself.' });
+      return;
+    }
+    const recipientSockets = findSocketsForUser(target);
+    if (!recipientSockets.length) {
+      sendWs(senderWs, { t: 'reply', c: 'w', r: 'nobody', text: `${target} is not online right now.` });
+      return;
+    }
+    const recipientName = recipientSockets[0][1].user;
+    const cleanInvite = sanitizeRoomCode(inviteCodeRaw);
+    const payload = {
+      t: 'whisper',
+      id: nextMsgId++,
+      from: senderInfo.user,
+      to: recipientName,
+      text,
+      at: Math.floor(Date.now() / 1000),
+    };
+    if (cleanInvite) payload.inviteCode = cleanInvite;
+
+    // Deliver strictly to sender sockets and recipient sockets — NEVER broadcast.
+    const delivered = new Set();
+    for (const [peerWs] of findSocketsForUser(senderInfo.user)) {
+      if (!delivered.has(peerWs)) {
+        delivered.add(peerWs);
+        sendWs(peerWs, payload);
+      }
+    }
+    if (!delivered.has(senderWs)) {
+      delivered.add(senderWs);
+      sendWs(senderWs, payload);
+    }
+    for (const [peerWs] of recipientSockets) {
+      if (!delivered.has(peerWs)) {
+        delivered.add(peerWs);
+        sendWs(peerWs, payload);
+      }
+    }
+  }
+
+  function roleOfUser(user) {
+    if (!user) return 'none';
+    if (roleOverrides && typeof roleOverrides[user] === 'string') return roleOverrides[user];
+    const profile = userProfiles.get(user);
+    if (profile && typeof profile.role === 'string' && profile.role !== 'dev') return profile.role;
+    const fallback = String(opts.defaultRole || process.env.ANTS_HUB_DEV_ROLE || 'admin').trim().toLowerCase();
+    return fallback === 'admin' || fallback === 'mod' || fallback === 'none' ? fallback : 'admin';
+  }
+
+  function isAdmin(role) { return role === 'admin' || role === 'owner'; }
+  function isMod(role) { return role === 'mod' || isAdmin(role); }
+
+  function pruneOAuthStates() {
+    const now = Date.now();
+    for (const [k, entry] of oauthStates.entries()) {
+      if (!entry || entry.exp <= now) oauthStates.delete(k);
+    }
+    for (const [k, entry] of completedNonces.entries()) {
+      if (!entry || entry.exp <= now) completedNonces.delete(k);
+    }
+    if (oauthStates.size > 500) oauthStates.clear();
+    if (completedNonces.size > 500) completedNonces.clear();
+  }
+
+  function buildYouPayload(user) {
+    if (!user) return null;
+    const profile = userProfiles.get(user);
+    const resolvedRole = roleOfUser(user);
+    if (profile) {
+      return {
+        name: profile.name,
+        role: resolvedRole,
+        ...(profile.avatar ? { avatar: profile.avatar } : {}),
+      };
+    }
+    return { name: user, role: resolvedRole };
+  }
+
+  function formatHubMapLabel(rawMap) {
+    if (typeof rawMap !== 'string' || !rawMap.trim()) return '';
+    const base = rawMap.trim().replace(/^.*[\\/]/, '').replace(/\.lvl$/i, '');
+    if (!base) return '';
+    if (base === base.toUpperCase() && /^[A-Z0-9 _-]+$/.test(base)) {
+      return base
+        .toLowerCase()
+        .replace(/(^|\s|[_-])([a-z])/g, (_m, sep, ch) => sep + ch.toUpperCase());
+    }
+    return base;
+  }
+
+  function buildPlayersList() {
+    const byName = new Map();
+    const statePriority = { play: 3, wait: 2, look: 1 };
+
+    for (const info of clients.values()) {
+      if (!info.user) continue;
+      const existing = byName.get(info.user);
+      const profile = userProfiles.get(info.user);
+      const here = info.here && typeof info.here === 'object' ? info.here : { at: 'home' };
+      const rawAt = typeof here.at === 'string' ? here.at.trim().toLowerCase() : 'home';
+
+      let playerState = 'look';
+      if (rawAt === 'play' || rawAt === 'game') playerState = 'play';
+      else if (rawAt === 'wait' || rawAt === 'lobby' || rawAt === 'room') playerState = 'wait';
+
+      const mapLabel = formatHubMapLabel(here.map || '');
+      const slotNum = Number.isInteger(here.slot) && here.slot > 0 ? here.slot : 0;
+      const isPublic = typeof here.pub === 'boolean' ? here.pub : undefined;
+
+      let detail = 'Looking for a game';
+      if (playerState === 'play') {
+        detail = mapLabel ? `Playing \u00b7 ${mapLabel}` : 'Playing';
+      } else if (playerState === 'wait') {
+        if (isPublic === false) {
+          detail = 'Private Lobby';
+        } else if (slotNum > 0 && mapLabel) {
+          detail = `Lobby #${slotNum} \u00b7 ${mapLabel}`;
+        } else if (slotNum > 0) {
+          detail = `Lobby #${slotNum}`;
+        } else if (mapLabel) {
+          detail = `In Lobby \u00b7 ${mapLabel}`;
+        } else {
+          detail = 'In Lobby';
+        }
+      }
+
+      const entry = {
+        name: info.user,
+        role: (profile && profile.role) || 'dev',
+        ...(profile && profile.avatar ? { avatar: profile.avatar } : {}),
+        at: rawAt || 'home',
+        state: playerState,
+        ...(here.map ? { map: here.map } : {}),
+        ...(slotNum > 0 ? { slot: slotNum } : {}),
+        ...(isPublic !== false && typeof here.code === 'string' && here.code ? { code: here.code } : {}),
+        ...(isPublic !== undefined ? { pub: isPublic } : {}),
+        ...(typeof info.pingMs === 'number' ? { ping: info.pingMs } : {}),
+        detail,
+      };
+
+      const existingPriority = existing ? statePriority[existing.state] || 0 : 0;
+      const nextPriority = statePriority[entry.state] || 0;
+      if (!existing || nextPriority > existingPriority) {
+        if (existing && entry.ping === undefined && typeof existing.ping === 'number') {
+          entry.ping = existing.ping;
+        }
+        byName.set(info.user, entry);
+      } else if (existing && existing.ping === undefined && typeof entry.ping === 'number') {
+        existing.ping = entry.ping;
+      }
+    }
+    return Array.from(byName.values());
+  }
+
+  function sendWs(ws, payload) {
+    if (ws.readyState === ws.OPEN) {
+      try {
+        ws.send(JSON.stringify(payload));
+      } catch (_err) {}
+    }
+  }
+
+  function broadcast(payload) {
+    const encoded = JSON.stringify(payload);
+    for (const ws of clients.keys()) {
+      if (ws.readyState === ws.OPEN) {
+        try {
+          ws.send(encoded);
+        } catch (_err) {}
+      }
+    }
+  }
+
+  function buildWhoPayload(players) {
+    let guests = 0;
+    for (const info of clients.values()) {
+      if (!info.user) guests++;
+    }
+    const rows = players.map((p, idx) => ({
+      i: idx + 1,
+      name: p.name,
+      at: p.state || 'look',
+      role: p.role || 'none',
+      ...(isMod(p.role) ? { mod: true } : {}),
+      ...(p.avatar ? { avatar: p.avatar } : {}),
+      ...(typeof p.pub === 'boolean' ? { pub: p.pub } : {}),
+      ...(p.map ? { map: p.map } : {}),
+      ...(p.slot ? { slot: p.slot } : {}),
+      ...(p.code ? { code: p.code } : {}),
+    }));
+    return { t: 'who', full: true, n: rows.length, g: guests, more: 0, rows };
+  }
+
+  function broadcastPresence() {
+    const players = buildPlayersList();
+    broadcast({ t: 'online', n: clients.size, count: clients.size, online: clients.size, players });
+    broadcast(buildWhoPayload(players));
+  }
+
+  wss.on('connection', (ws, req) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const hasOrigin = req.headers.origin !== undefined;
+    const hasCookie = req.headers.cookie !== undefined;
+    const hasSecFetch = req.headers['sec-fetch-site'] !== undefined;
+    let resolved = null;
+    if (!hasOrigin && !hasCookie && !hasSecFetch) {
+      // Native desktop handshake: authenticate ONLY via Bearer session token (or guest if absent).
+      const bearer = extractBearerToken(req);
+      if (bearer) resolved = resolveSessionToken(bearer);
+    } else if (hasCookie) {
+      // Browser/Electron handshake: authenticate ONLY via HMAC-signed dev session cookie (never ?user=).
+      resolved = resolveSignedCookie(cookies[COOKIE_NAME] || '');
+    }
+    const user = resolved ? resolved.user : '';
+    const sessionKey = resolved ? resolved.sessionKey : '';
+    const info = {
+      id: nextClientId++,
+      user,
+      sessionKey,
+      here: { at: 'look' },
+      colorRoom: '',
+      pingMs: null,
+      frames: createTokenBucket(frameBurst, frameRefillMs, nowFn),
+      strikes: [],
+    };
+    clients.set(ws, info);
+
+    sendWs(ws, {
+      t: 'welcome',
+      v: 1,
+      login: true,
+      presence: true,
+      you: buildYouPayload(user),
+      online: clients.size,
+      players: buildPlayersList(),
+      history: chatHistory.slice(-MAX_CHAT_HISTORY),
+      pin: pinnedAnnouncement,
+    });
+    broadcastPresence();
+
+    ws.on('message', (raw) => {
+      if (!info.frames.take(1)) {
+        recordStrike(ws, info);
+        return;
+      }
+      let msg;
+      try {
+        msg = JSON.parse(String(raw));
+      } catch (_err) {
+        recordStrike(ws, info);
+        return;
+      }
+      if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string') {
+        recordStrike(ws, info);
+        return;
+      }
+
+      if (msg.t === 'ping') {
+        const pong = { t: 'pong', n: clients.size };
+        if (typeof msg.ts === 'number' && Number.isFinite(msg.ts)) pong.ts = msg.ts;
+        sendWs(ws, pong);
+        return;
+      }
+      if (msg.t === 'you') {
+        sendWs(ws, { t: 'you', you: buildYouPayload(info.user) });
+        return;
+      }
+      if (msg.t === 'who') {
+        const players = buildPlayersList();
+        sendWs(ws, buildWhoPayload(players));
+        sendWs(ws, { t: 'players', players, count: clients.size, online: clients.size });
+        return;
+      }
+      if (msg.t === 'here') {
+        if (!info.user) {
+          sendWs(ws, { t: 'err', code: 'login' });
+          recordStrike(ws, info);
+          return;
+        }
+        const rawAt = typeof msg.at === 'string' ? msg.at.trim().toLowerCase() : 'look';
+        const normAt = rawAt === 'home' ? 'look' : rawAt;
+        if (!VALID_HERE_AT.has(normAt)) {
+          sendWs(ws, { t: 'err', code: 'here' });
+          recordStrike(ws, info);
+          return;
+        }
+        const nextHere = { at: normAt };
+        if (typeof msg.pub === 'boolean') nextHere.pub = msg.pub;
+        if (typeof msg.solo === 'boolean') nextHere.solo = msg.solo;
+        if (typeof msg.map === 'string' && msg.map.length <= 64) nextHere.map = msg.map;
+        if (typeof msg.n === 'number') nextHere.n = msg.n;
+        if (typeof msg.of === 'number') nextHere.of = msg.of;
+        if (Number.isInteger(msg.slot) && msg.slot > 0) nextHere.slot = msg.slot;
+        if (typeof msg.code === 'string' && msg.code.length <= 32) {
+          const cleanCode = msg.code.trim();
+          if (/^[A-Za-z0-9_-]{1,32}$/.test(cleanCode)) nextHere.code = cleanCode;
+        }
+        if (typeof msg.ping === 'number' && Number.isFinite(msg.ping) && msg.ping >= 0 && msg.ping <= 9999) {
+          info.pingMs = Math.round(msg.ping);
+        }
+        info.here = nextHere;
+        broadcastPresence();
+        return;
+      }
+      if (msg.t === 'room_colors_sync') {
+        const room = sanitizeRoomCode(msg.room);
+        info.colorRoom = room;
+        if (room) {
+          const saved = roomColors.get(room) || ['', '', '', ''];
+          sendWs(ws, { t: 'room_colors', room, colors: saved.slice() });
+        }
+        return;
+      }
+      if (msg.t === 'room_colors') {
+        const room = sanitizeRoomCode(msg.room);
+        const colors = sanitizeRoomColors(msg.colors);
+        if (!room || !colors) return;
+        info.colorRoom = room;
+        const hasAny = colors.some((c) => Boolean(c));
+        if (!hasAny) {
+          roomColors.delete(room);
+        } else {
+          if (!roomColors.has(room) && roomColors.size >= 500) {
+            const oldestKey = roomColors.keys().next().value;
+            if (oldestKey !== undefined) roomColors.delete(oldestKey);
+          }
+          roomColors.set(room, colors);
+        }
+        const payload = { t: 'room_colors', room, colors };
+        for (const [peerWs, peerInfo] of clients.entries()) {
+          if (peerInfo.colorRoom === room || (peerInfo.here && peerInfo.here.code === room)) {
+            sendWs(peerWs, payload);
+          }
+        }
+        return;
+      }
+      if (msg.t === 'whisper') {
+        deliverWhisper(ws, info, msg.to, msg.text, msg.inviteCode);
+        return;
+      }
+      if (msg.t === 'react') {
+        if (!info.user) {
+          sendWs(ws, { t: 'err', code: 'login' });
+          recordStrike(ws, info);
+          return;
+        }
+        const lowerUser = info.user.toLowerCase();
+        if (bannedUsers.has(lowerUser)) {
+          sendWs(ws, { t: 'err', code: 'banned' });
+          return;
+        }
+        const msgId = Number(msg.id);
+        const emoji = typeof msg.emoji === 'string' ? msg.emoji : '';
+        if (!Number.isInteger(msgId) || msgId <= 0 || !ALLOWED_REACTIONS.has(emoji)) return;
+        const rl = chatLimiter.check(info.user, '');
+        if (rl !== 'ok') {
+          sendWs(ws, { t: 'err', code: 'rate' });
+          return;
+        }
+
+        let byEmoji = messageReactions.get(msgId);
+        if (!byEmoji) {
+          if (messageReactions.size >= MAX_REACTION_TRACKED_MESSAGES) {
+            const oldestId = messageReactions.keys().next().value;
+            if (oldestId !== undefined) messageReactions.delete(oldestId);
+          }
+          byEmoji = new Map();
+          messageReactions.set(msgId, byEmoji);
+        }
+        let users = byEmoji.get(emoji);
+        if (!users) {
+          users = new Set();
+          byEmoji.set(emoji, users);
+        }
+        if (users.has(info.user)) users.delete(info.user);
+        else users.add(info.user);
+        if (users.size === 0) byEmoji.delete(emoji);
+
+        const serialized = serializeReactions(msgId);
+        const histEntry = chatHistory.find((entry) => entry && entry.id === msgId);
+        if (histEntry) {
+          if (Object.keys(serialized).length > 0) histEntry.reactions = serialized;
+          else delete histEntry.reactions;
+        }
+        broadcast({ t: 'react', id: msgId, reactions: serialized });
+        return;
+      }
+      if (msg.t === 'say') {
+        if (!info.user) {
+          sendWs(ws, { t: 'err', code: 'login' });
+          recordStrike(ws, info);
+          return;
+        }
+        const rawText = typeof msg.text === 'string' ? msg.text.replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 300) : '';
+        if (!rawText) {
+          sendWs(ws, { t: 'err', code: 'empty' });
+          return;
+        }
+        const lowerUser = info.user.toLowerCase();
+        if (bannedUsers.has(lowerUser)) {
+          sendWs(ws, { t: 'err', code: 'banned' });
+          return;
+        }
+        const muteExp = mutedUsers.get(lowerUser) || 0;
+        if (muteExp > nowFn()) {
+          sendWs(ws, { t: 'err', code: 'muted' });
+          return;
+        }
+
+        const role = roleOfUser(info.user);
+        const replyTo = sanitizeReplyTo(msg.replyTo);
+        if (rawText.startsWith('/') && !rawText.startsWith('//')) {
+          const parts = rawText.slice(1).trim().split(/\s+/);
+          const cmd = (parts[0] || '').toLowerCase();
+          const argRest = rawText.slice(1 + cmd.length).trim();
+          if (cmd === 'help') {
+            const cmds = isAdmin(role)
+              ? '/help, /me ACTION, /w NAME MSG, /invite NAME [CODE], /pin TEXT, /unpin, /announce MSG, /mute NAME MIN, /unmute NAME, /kick NAME, /rename NAME [NEW], /inspect NAME, /del ID, /ban NAME, /unban NAME, /mutes, /bans'
+              : isMod(role)
+              ? '/help, /me ACTION, /w NAME MSG, /invite NAME [CODE], /pin TEXT, /unpin, /announce MSG, /mute NAME MIN, /unmute NAME, /kick NAME, /rename NAME [NEW], /inspect NAME, /del ID, /mutes'
+              : '/help, /me ACTION, /w NAME MSG, /invite NAME [CODE]';
+            sendWs(ws, { t: 'reply', c: 'help', r: 'list', text: `Available commands: ${cmds}` });
+            return;
+          }
+          if (cmd === 'me') {
+            if (!argRest) {
+              sendWs(ws, { t: 'reply', c: 'me', r: 'usage', text: 'Usage: /me ACTION' });
+              return;
+            }
+            const rl = chatLimiter.check(info.user, `/me ${argRest.slice(0, 280)}`);
+            if (rl !== 'ok') {
+              sendWs(ws, { t: 'err', code: 'rate' });
+              return;
+            }
+            recordAndBroadcastLine({
+              name: info.user,
+              text: argRest.slice(0, 280),
+              role,
+              mod: isMod(role),
+              emote: true,
+            });
+            return;
+          }
+          if (cmd === 'w' || cmd === 'msg') {
+            const parsed = parseSlashTargetArgs(argRest);
+            deliverWhisper(ws, info, parsed.target, parsed.rest, '');
+            return;
+          }
+          if (cmd === 'invite') {
+            const parsed = parseSlashTargetArgs(argRest);
+            const code = sanitizeRoomCode(parsed.rest);
+            const inviteText = code
+              ? `Invited you to join lobby ${code}.`
+              : 'Invited you to join a match!';
+            deliverWhisper(ws, info, parsed.target, inviteText, code);
+            return;
+          }
+          if (cmd === 'announce' && isMod(role)) {
+            if (!argRest) {
+              sendWs(ws, { t: 'reply', c: 'announce', r: 'usage', text: 'Usage: /announce MESSAGE' });
+              return;
+            }
+            const cleanAnnounce = argRest.slice(0, 240);
+            pinnedAnnouncement = { text: cleanAnnounce, by: info.user, at: Math.floor(Date.now() / 1000) };
+            broadcast({ t: 'pin', text: pinnedAnnouncement.text, by: pinnedAnnouncement.by });
+            recordAndBroadcastLine({
+              name: 'Announcement',
+              text: `${info.user}: ${cleanAnnounce}`,
+              sys: true,
+            });
+            sendWs(ws, { t: 'ok', action: 'announce', text: 'Announcement broadcast and pinned.' });
+            return;
+          }
+          if (cmd === 'pin' && isMod(role)) {
+            if (!argRest) {
+              sendWs(ws, { t: 'reply', c: 'pin', r: 'usage', text: 'Usage: /pin ANNOUNCEMENT TEXT' });
+              return;
+            }
+            pinnedAnnouncement = { text: argRest.slice(0, 240), by: info.user, at: Math.floor(Date.now() / 1000) };
+            broadcast({ t: 'pin', text: pinnedAnnouncement.text, by: pinnedAnnouncement.by });
+            sendWs(ws, { t: 'ok', action: 'pin', text: 'Announcement pinned.' });
+            return;
+          }
+          if (cmd === 'unpin' && isMod(role)) {
+            pinnedAnnouncement = null;
+            broadcast({ t: 'pin', text: '', by: '' });
+            sendWs(ws, { t: 'ok', action: 'unpin', text: 'Pinned announcement cleared.' });
+            return;
+          }
+          if (cmd === 'del' && isMod(role)) {
+            const targetId = Number(parts[1]);
+            if (!Number.isInteger(targetId) || targetId <= 0) {
+              sendWs(ws, { t: 'reply', c: 'del', r: 'usage', text: 'Usage: /del MESSAGE_ID' });
+              return;
+            }
+            const idx = chatHistory.findIndex((entry) => entry && entry.id === targetId);
+            if (idx !== -1) chatHistory.splice(idx, 1);
+            messageReactions.delete(targetId);
+            broadcast({ t: 'del', id: targetId });
+            sendWs(ws, { t: 'ok', action: 'del', text: `Deleted message #${targetId}.` });
+            return;
+          }
+          if (cmd === 'mute' && isMod(role)) {
+            const parsed = parseSlashTargetArgs(argRest);
+            const target = parsed.target;
+            const mins = Math.max(1, Math.min(10080, Number(parsed.rest) || 10));
+            if (!target) {
+              sendWs(ws, { t: 'reply', c: 'mute', r: 'usage', text: 'Usage: /mute NAME MINUTES' });
+              return;
+            }
+            if (target.toLowerCase() === lowerUser) {
+              sendWs(ws, { t: 'reply', c: 'mute', r: 'self', text: 'You cannot mute yourself.' });
+              return;
+            }
+            mutedUsers.set(target.toLowerCase(), Date.now() + mins * 60 * 1000);
+            sendWs(ws, { t: 'ok', action: 'mute', text: `Muted ${target} for ${mins} min.` });
+            return;
+          }
+          if (cmd === 'unmute' && isMod(role)) {
+            const parsed = parseSlashTargetArgs(argRest);
+            const target = parsed.target;
+            if (!target) {
+              sendWs(ws, { t: 'reply', c: 'unmute', r: 'usage', text: 'Usage: /unmute NAME' });
+              return;
+            }
+            mutedUsers.delete(target.toLowerCase());
+            sendWs(ws, { t: 'ok', action: 'unmute', text: `Unmuted ${target}.` });
+            return;
+          }
+          if (cmd === 'mutes' && isMod(role)) {
+            const now = Date.now();
+            const active = [];
+            for (const [k, exp] of mutedUsers.entries()) {
+              if (exp > now) active.push(`${k} (${Math.ceil((exp - now) / 60000)}m)`);
+            }
+            sendWs(ws, { t: 'reply', c: 'mutes', r: 'ok', text: active.length ? `Muted: ${active.join(', ')}` : 'No active mutes.' });
+            return;
+          }
+          if (cmd === 'kick' && isMod(role)) {
+            const parsed = parseSlashTargetArgs(argRest);
+            const target = parsed.target;
+            if (!target) {
+              sendWs(ws, { t: 'reply', c: 'kick', r: 'usage', text: 'Usage: /kick NAME' });
+              return;
+            }
+            if (target.toLowerCase() === lowerUser) {
+              sendWs(ws, { t: 'reply', c: 'kick', r: 'self', text: 'You cannot kick yourself.' });
+              return;
+            }
+            let kicked = 0;
+            for (const [clientWs] of findSocketsForUser(target)) {
+              try { clientWs.close(4001, 'Kicked'); } catch (_err) {}
+              kicked++;
+            }
+            sendWs(ws, { t: 'ok', action: 'kick', text: kicked ? `Kicked ${target}.` : `User ${target} not online.` });
+            return;
+          }
+          if (cmd === 'rename' && isMod(role)) {
+            const parsed = parseSlashTargetArgs(argRest);
+            const target = parsed.target;
+            if (!target) {
+              sendWs(ws, { t: 'reply', c: 'rename', r: 'usage', text: 'Usage: /rename NAME [NEW_NAME]' });
+              return;
+            }
+            const nextName = sanitizeUsername(parsed.rest) || `Player_${Math.floor(1000 + Math.random() * 9000)}`;
+            const matched = findSocketsForUser(target);
+            if (!matched.length) {
+              sendWs(ws, { t: 'reply', c: 'rename', r: 'nobody', text: `User ${target} is not online.` });
+              return;
+            }
+            for (const [clientWs, clientInfo] of matched) {
+              clientInfo.user = nextName;
+              sendWs(clientWs, { t: 'you', you: buildYouPayload(nextName) });
+            }
+            broadcastPresence();
+            sendWs(ws, { t: 'ok', action: 'rename', text: `Renamed ${target} to ${nextName}.` });
+            return;
+          }
+          if (cmd === 'inspect' && isMod(role)) {
+            const parsed = parseSlashTargetArgs(argRest);
+            const target = parsed.target;
+            if (!target) {
+              sendWs(ws, { t: 'reply', c: 'inspect', r: 'usage', text: 'Usage: /inspect NAME' });
+              return;
+            }
+            const matched = findSocketsForUser(target);
+            const lowerTarget = target.toLowerCase();
+            const isMuted = (mutedUsers.get(lowerTarget) || 0) > Date.now();
+            const isBanned = bannedUsers.has(lowerTarget);
+            if (!matched.length) {
+              sendWs(ws, {
+                t: 'reply',
+                c: 'inspect',
+                r: 'ok',
+                text: `${target}: offline · muted=${isMuted ? 'yes' : 'no'} · banned=${isBanned ? 'yes' : 'no'}`,
+              });
+              return;
+            }
+            const sample = matched[0][1];
+            const hereAt = (sample.here && sample.here.at) || 'home';
+            const pingStr = typeof sample.pingMs === 'number' ? `${sample.pingMs}ms` : 'n/a';
+            const targetRole = roleOfUser(sample.user);
+            sendWs(ws, {
+              t: 'reply',
+              c: 'inspect',
+              r: 'ok',
+              text: `${sample.user}: online (${matched.length} conn) · role=${targetRole} · state=${hereAt} · ping=${pingStr} · muted=${isMuted ? 'yes' : 'no'} · banned=${isBanned ? 'yes' : 'no'}`,
+            });
+            return;
+          }
+          if (cmd === 'ban' && isAdmin(role)) {
+            const parsed = parseSlashTargetArgs(argRest);
+            const target = parsed.target;
+            if (!target) {
+              sendWs(ws, { t: 'reply', c: 'ban', r: 'usage', text: 'Usage: /ban NAME' });
+              return;
+            }
+            if (target.toLowerCase() === lowerUser) {
+              sendWs(ws, { t: 'reply', c: 'ban', r: 'self', text: 'You cannot ban yourself.' });
+              return;
+            }
+            bannedUsers.add(target.toLowerCase());
+            for (const [clientWs] of findSocketsForUser(target)) {
+              try { clientWs.close(4003, 'Banned'); } catch (_err) {}
+            }
+            sendWs(ws, { t: 'ok', action: 'ban', text: `Banned ${target}.` });
+            return;
+          }
+          if (cmd === 'unban' && isAdmin(role)) {
+            const parsed = parseSlashTargetArgs(argRest);
+            const target = parsed.target;
+            if (!target) {
+              sendWs(ws, { t: 'reply', c: 'unban', r: 'usage', text: 'Usage: /unban NAME' });
+              return;
+            }
+            bannedUsers.delete(target.toLowerCase());
+            sendWs(ws, { t: 'ok', action: 'unban', text: `Unbanned ${target}.` });
+            return;
+          }
+          if (cmd === 'bans' && isAdmin(role)) {
+            const list = Array.from(bannedUsers);
+            sendWs(ws, { t: 'reply', c: 'bans', r: 'ok', text: list.length ? `Banned: ${list.join(', ')}` : 'No active bans.' });
+            return;
+          }
+          sendWs(ws, { t: 'reply', c: 'unknown', r: 'unknown', text: `Unknown or unauthorized command: /${cmd}` });
+          return;
+        }
+
+        const text = rawText.startsWith('//') ? rawText.slice(1) : rawText;
+        const rl = chatLimiter.check(info.user, text);
+        if (rl !== 'ok') {
+          sendWs(ws, { t: 'err', code: 'rate' });
+          return;
+        }
+        recordAndBroadcastLine({
+          name: info.user,
+          text,
+          role,
+          mod: isMod(role),
+          emote: msg.emote === true,
+          replyTo,
+        });
+      }
+    });
+
+    ws.on('close', () => {
+      clients.delete(ws);
+      broadcastPresence();
+    });
+    ws.on('error', () => {
+      clients.delete(ws);
+    });
+  });
+
+  function renderLoginHtml(currentUser, desktopCode) {
+    const presets = ['DevAlice', 'DevBob', 'DevCharlie', 'TestPlayer'];
+    const hiddenDesktop = desktopCode
+      ? `<input type="hidden" name="desktop" value="${escapeHtml(desktopCode)}" />`
+      : '';
+    const presetButtons = presets
+      .map(
+        (name) =>
+          `<button type="submit" name="user" value="${escapeHtml(name)}" class="preset">${escapeHtml(name)}</button>`
+      )
+      .join('');
+    return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Local Dev Login — Ants &amp; Uncles</title>
+<style>
+  body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:#0c121a; color:#eef3f8; display:flex; align-items:center; justify-content:center; min-height:100vh; }
+  .card { width:380px; background:#141d29; border:1px solid rgba(240,188,86,.35); border-radius:12px; padding:24px; box-shadow:0 16px 40px rgba(0,0,0,.45); }
+  .badge { display:inline-block; background:rgba(240,188,86,.18); color:#f0bc56; border:1px solid rgba(240,188,86,.45); border-radius:999px; padding:3px 10px; font-size:11px; font-weight:700; letter-spacing:.06em; }
+  h1 { margin:12px 0 6px; font-size:20px; }
+  p { margin:0 0 16px; font-size:13px; color:#9eb0c4; }
+  .presets { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:16px; }
+  button { cursor:pointer; border-radius:8px; font-size:13px; font-weight:600; padding:10px 12px; transition:.15s; }
+  .preset { background:#1d2a3a; color:#eef3f8; border:1px solid rgba(160,178,198,.25); }
+  .preset:hover { background:#26384d; border-color:#f0bc56; }
+  .row { display:flex; gap:8px; }
+  input { flex:1; background:#0a1017; color:#fff; border:1px solid rgba(160,178,198,.3); border-radius:8px; padding:10px 12px; font-size:13px; }
+  .primary { background:#1c9c56; color:#fff; border:1px solid #5ee298; }
+  .primary:hover { background:#23b665; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <span class="badge">DEV HUB · 127.0.0.1:${PROXY_PORT}</span>
+    <h1>${desktopCode ? 'Desktop App Dev Sign-In' : 'Instant Dev Sign-In'}</h1>
+    <p>${currentUser ? `Currently signed in as <strong>${escapeHtml(currentUser)}</strong>.` : 'Pick a test identity or enter any username to sign into the local Dev Hub.'}</p>
+    <form method="POST" action="/hub/login">
+      ${hiddenDesktop}
+      <div class="presets">${presetButtons}</div>
+    </form>
+    <form method="POST" action="/hub/login" class="row">
+      ${hiddenDesktop}
+      <input type="text" name="user" maxlength="24" placeholder="Custom username..." required autofocus />
+      <button type="submit" class="primary">Sign In</button>
+    </form>
+  </div>
+</body>
+</html>`;
+  }
+
+  function renderDesktopDoneHtml() {
+    return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Signed In — Ants &amp; Uncles</title>
+<style>
+  body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:#0c121a; color:#eef3f8; display:flex; align-items:center; justify-content:center; min-height:100vh; text-align:center; }
+  .card { background:#141d29; border:1px solid rgba(94,226,152,.4); border-radius:12px; padding:24px 32px; }
+  h1 { margin:0 0 8px; font-size:18px; color:#7cf2ad; }
+  p { margin:0; font-size:13px; color:#9eb0c4; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>Signed in — return to Ants</h1>
+    <p>You can close this tab and return to the Ants desktop app.</p>
+  </div>
+</body>
+</html>`;
+  }
+
+  function renderDoneHtml(user) {
+    return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Signed In — Ants &amp; Uncles Dev Hub</title>
+<style>
+  body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:#0c121a; color:#eef3f8; display:flex; align-items:center; justify-content:center; min-height:100vh; text-align:center; }
+  .card { background:#141d29; border:1px solid rgba(94,226,152,.4); border-radius:12px; padding:24px 32px; }
+  h1 { margin:0 0 8px; font-size:18px; color:#7cf2ad; }
+  p { margin:0; font-size:13px; color:#9eb0c4; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>Signed in as ${escapeHtml(user)}</h1>
+    <p>Closing popup... You can close this window if it stays open.</p>
+  </div>
+  <script>try { window.close(); } catch (e) {}</script>
+</body>
+</html>`;
+  }
+
+  function sendDesktopJson(res, status, data, extraHeaders = {}) {
+    const body = JSON.stringify(data);
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Length': Buffer.byteLength(body),
+      ...extraHeaders,
+    });
+    res.end(body);
+  }
+
+  function completeDesktopHandoff(desktopCodeKey, user) {
+    pruneDesktopHandoffs();
+    const codeEntry = desktopCodes.get(desktopCodeKey);
+    desktopCodes.delete(desktopCodeKey);
+    if (!codeEntry || codeEntry.exp <= nowFn()) return false;
+    const pollEntry = desktopPolls.get(codeEntry.pollKey);
+    if (!pollEntry || pollEntry.done || pollEntry.exp <= nowFn()) return false;
+    const token = createSessionForUser(user);
+    if (!token) return false;
+    pollEntry.done = true;
+    pollEntry.token = token;
+    pollEntry.exp = nowFn() + DEV_DESKTOP_PICKUP_TTL_MS;
+    return true;
+  }
+
+  async function handleHttp(req, res, parsedUrl) {
+    const pathname = parsedUrl.pathname;
+    const addr = clientAddressOf(req);
+    const cookies = parseCookies(req.headers.cookie);
+    const cookieSession = resolveSignedCookie(cookies[COOKIE_NAME] || '');
+    const currentUser = cookieSession ? cookieSession.user : '';
+
+    if (pathname.startsWith('/hub/desktop/')) {
+      if (parsedUrl.search) {
+        sendDesktopJson(res, 404, { error: 'not_found' });
+        return true;
+      }
+      if (req.headers.origin !== undefined || req.headers['sec-fetch-site'] !== undefined || req.headers.cookie !== undefined) {
+        sendDesktopJson(res, 403, { error: 'origin' });
+        return true;
+      }
+      if (pathname === '/hub/desktop/start') {
+        if (req.method !== 'POST') {
+          sendDesktopJson(res, 405, { error: 'method' }, { Allow: 'POST' });
+          return true;
+        }
+        if (!rateDesktopStart.take(addr)) {
+          sendDesktopJson(res, 429, { error: 'rate' }, { 'Retry-After': '6' });
+          return true;
+        }
+        const rawBody = await readRequestBody(req, 512);
+        if (rawBody.trim()) {
+          try {
+            const parsed = JSON.parse(rawBody);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+              sendDesktopJson(res, 400, { error: 'body' });
+              return true;
+            }
+          } catch (_err) {
+            sendDesktopJson(res, 400, { error: 'body' });
+            return true;
+          }
+        }
+        pruneDesktopHandoffs();
+        const pollToken = crypto.randomBytes(32).toString('hex');
+        const loginCode = crypto.randomBytes(16).toString('hex');
+        const pollKey = sha256Hex(pollToken);
+        const codeKey = sha256Hex(loginCode);
+        const exp = nowFn() + DEV_DESKTOP_START_TTL_MS;
+        desktopCodes.set(codeKey, { exp, pollKey });
+        desktopPolls.set(pollKey, { exp, codeKey, done: false, token: null });
+        while (desktopPolls.size > DEV_DESKTOP_PENDING_MAX) {
+          const oldest = desktopPolls.keys().next().value;
+          const dropped = desktopPolls.get(oldest);
+          desktopPolls.delete(oldest);
+          if (dropped) desktopCodes.delete(dropped.codeKey);
+        }
+        sendDesktopJson(res, 200, {
+          login_url: `${safeOriginForRequest(req)}/hub/login?desktop=${loginCode}`,
+          poll_token: pollToken,
+          expires_in: Math.floor(DEV_DESKTOP_START_TTL_MS / 1000),
+        });
+        return true;
+      }
+
+      if (pathname === '/hub/desktop/poll') {
+        if (req.method !== 'POST') {
+          sendDesktopJson(res, 405, { error: 'method' }, { Allow: 'POST' });
+          return true;
+        }
+        if (!rateDesktopPoll.take(addr)) {
+          sendDesktopJson(res, 429, { error: 'rate' }, { 'Retry-After': '2' });
+          return true;
+        }
+        const ctype = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+        if (ctype !== 'application/json') {
+          sendDesktopJson(res, 415, { error: 'type' });
+          return true;
+        }
+        let body;
+        try {
+          const rawBody = await readRequestBody(req, 512);
+          body = JSON.parse(rawBody);
+        } catch (_err) {
+          sendDesktopJson(res, 400, { error: 'body' });
+          return true;
+        }
+        const pollToken = body && typeof body === 'object' ? body.poll_token : null;
+        if (typeof pollToken !== 'string' || !HEX_64_RE.test(pollToken)) {
+          sendDesktopJson(res, 400, { error: 'poll_token' });
+          return true;
+        }
+        pruneDesktopHandoffs();
+        const pollKey = sha256Hex(pollToken);
+        const entry = desktopPolls.get(pollKey);
+        if (!entry || entry.exp <= nowFn()) {
+          desktopPolls.delete(pollKey);
+          sendDesktopJson(res, 404, { error: 'expired' });
+          return true;
+        }
+        if (!entry.done) {
+          sendDesktopJson(res, 200, { done: false });
+          return true;
+        }
+        desktopPolls.delete(pollKey);
+        desktopCodes.delete(entry.codeKey);
+        const resolved = resolveSessionToken(entry.token);
+        if (!resolved) {
+          sendDesktopJson(res, 404, { error: 'expired' });
+          return true;
+        }
+        const you = buildYouPayload(resolved.user);
+        sendDesktopJson(res, 200, {
+          done: true,
+          token: entry.token,
+          you: you ? { ...you, mod: isMod(you.role) } : null,
+          play: buildPlayPayload(resolved.user),
+        });
+        return true;
+      }
+
+      if (pathname === '/hub/desktop/me') {
+        if (req.method !== 'GET') {
+          sendDesktopJson(res, 405, { error: 'method' }, { Allow: 'GET' });
+          return true;
+        }
+        if (!rateSession.take(addr)) {
+          sendDesktopJson(res, 429, { error: 'rate' }, { 'Retry-After': '5' });
+          return true;
+        }
+        const token = extractBearerToken(req);
+        const resolved = resolveSessionToken(token);
+        if (!resolved) {
+          sendDesktopJson(res, 401, { error: 'login' });
+          return true;
+        }
+        const you = buildYouPayload(resolved.user);
+        sendDesktopJson(res, 200, {
+          login: true,
+          you: you ? { ...you, mod: isMod(you.role) } : null,
+          play: buildPlayPayload(resolved.user),
+        });
+        return true;
+      }
+
+      if (pathname === '/hub/desktop/logout') {
+        if (req.method !== 'POST') {
+          sendDesktopJson(res, 405, { error: 'method' }, { Allow: 'POST' });
+          return true;
+        }
+        if (!rateSession.take(addr)) {
+          sendDesktopJson(res, 429, { error: 'rate' }, { 'Retry-After': '5' });
+          return true;
+        }
+        const token = extractBearerToken(req);
+        if (!token) {
+          sendDesktopJson(res, 401, { error: 'login' });
+          return true;
+        }
+        const key = sha256Hex(token);
+        sessions.delete(key);
+        closeSessionSockets(key);
+        sendDesktopJson(res, 200, { ok: true });
+        return true;
+      }
+
+      sendDesktopJson(res, 404, { error: 'not_found' });
+      return true;
+    }
+
+    if (pathname === '/hub/me') {
+      const you = buildYouPayload(currentUser);
+      sendJson(req, res, 200, {
+        login: true,
+        authenticated: Boolean(currentUser),
+        discordOAuth: discordCfg.enabled,
+        you: you ? { ...you, mod: isMod(you.role) } : null,
+        ...(currentUser ? { play: buildPlayPayload(currentUser) } : {}),
+      });
+      return true;
+    }
+
+    if (pathname === '/hub/auth-poll') {
+      pruneOAuthStates();
+      const nonce = (parsedUrl.searchParams.get('nonce') || '').trim();
+      if (nonce && completedNonces.has(nonce)) {
+        const entry = completedNonces.get(nonce);
+        completedNonces.delete(nonce);
+        sendJson(req, res, 200, { done: true, user: entry.user });
+        return true;
+      }
+      sendJson(req, res, 200, { done: false });
+      return true;
+    }
+
+    if (pathname === '/hub/logout') {
+      if (cookieSession) {
+        sessions.delete(cookieSession.sessionKey);
+        closeSessionSockets(cookieSession.sessionKey);
+      }
+      sendJson(req, res, 200, { ok: true }, {
+        'Set-Cookie': `${COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`,
+      });
+      return true;
+    }
+
+    if (pathname === '/hub/done') {
+      sendHtml(req, res, 200, renderDoneHtml(currentUser || 'DevUser'));
+      return true;
+    }
+
+    if (pathname === '/hub/callback') {
+      if (!rateLogin.take(addr)) {
+        sendHtml(req, res, 429, renderDoneHtml('Too many tries, wait a minute'));
+        return true;
+      }
+      if (!discordCfg.enabled) {
+        sendHtml(req, res, 400, renderDoneHtml('Discord OAuth is not configured'));
+        return true;
+      }
+      const errParam = parsedUrl.searchParams.get('error');
+      const code = parsedUrl.searchParams.get('code') || '';
+      const state = parsedUrl.searchParams.get('state') || '';
+      const cookieState = cookies[OAUTH_STATE_COOKIE] || '';
+      pruneOAuthStates();
+      const stateEntry = state ? oauthStates.get(state) : null;
+      const validState = Boolean(state && cookieState && state === cookieState && stateEntry);
+      if (state) oauthStates.delete(state);
+
+      if (errParam || !code || !validState) {
+        sendHtml(
+          req,
+          res,
+          400,
+          `<!doctype html><html><body style="background:#0c121a;color:#eef3f8;font-family:system-ui;display:flex;align-items:center;justify-content:center;min-height:100vh;"><div><h2>Discord login canceled or invalid</h2><p><a href="/hub/login" style="color:#f0bc56;">Try again</a> · <a href="/hub/login?dev=1" style="color:#9eb0c4;">Use dev presets</a></p></div></body></html>`,
+          { 'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax` }
+        );
+        return true;
+      }
+
+      try {
+        const tokenBody = new URLSearchParams({
+          client_id: discordCfg.clientId,
+          client_secret: discordCfg.clientSecret,
+          grant_type: 'authorization_code',
+          code,
+          redirect_uri: discordCfg.redirectUri,
+        }).toString();
+
+        const tokenRes = await httpsRequestJson(
+          'https://discord.com/api/v10/oauth2/token',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              'Content-Length': Buffer.byteLength(tokenBody),
+            },
+          },
+          tokenBody
+        );
+
+        const accessToken = tokenRes.status === 200 && tokenRes.json && typeof tokenRes.json.access_token === 'string'
+          ? tokenRes.json.access_token
+          : '';
+        if (!accessToken) {
+          throw new Error(`Discord token exchange failed (HTTP ${tokenRes.status})`);
+        }
+
+        const meRes = await httpsRequestJson('https://discord.com/api/v10/users/@me', {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            Accept: 'application/json',
+          },
+        });
+        if (meRes.status !== 200 || !meRes.json || !meRes.json.id) {
+          throw new Error(`Discord profile lookup failed (HTTP ${meRes.status})`);
+        }
+
+        const displayName = sanitizeUsername(meRes.json.global_name || meRes.json.username || 'DiscordUser');
+        const userId = String(meRes.json.id).replace(/[^0-9]/g, '');
+        const avatarHash = typeof meRes.json.avatar === 'string' ? meRes.json.avatar.replace(/[^A-Za-z0-9_]/g, '') : '';
+        const avatarUrl =
+          userId && avatarHash
+            ? `https://cdn.discordapp.com/avatars/${userId}/${avatarHash}.png?size=64`
+            : '';
+
+        const resolvedRole = await resolveDiscordRole(userId, discordCfg);
+        const profile = { name: displayName, avatar: avatarUrl, role: resolvedRole };
+        userProfiles.set(displayName, profile);
+        saveUserProfiles();
+        if (stateEntry && stateEntry.desktopCodeKey) {
+          const completed = completeDesktopHandoff(stateEntry.desktopCodeKey, displayName);
+          sendHtml(
+            req,
+            res,
+            completed ? 200 : 400,
+            completed
+              ? renderDesktopDoneHtml()
+              : `<!doctype html><html><body style="background:#0c121a;color:#eef3f8;font-family:system-ui;display:flex;align-items:center;justify-content:center;min-height:100vh;"><div><h2>That login has run out</h2><p>Return to Ants and start sign-in again.</p></div></body></html>`,
+            { 'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax` }
+          );
+          return true;
+        }
+        const sessionToken = createSessionForUser(displayName);
+        if (stateEntry && stateEntry.nonce) {
+          completedNonces.set(stateEntry.nonce, { exp: nowFn() + 5 * 60 * 1000, user: profile });
+        }
+        addCorsHeaders(req, res);
+        res.writeHead(302, {
+          'Set-Cookie': [
+            `${COOKIE_NAME}=${signSessionToken(sessionToken)}; Path=/; Max-Age=604800; HttpOnly; SameSite=Lax`,
+            `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`,
+          ],
+          Location: '/hub/done',
+          'Cache-Control': 'no-store',
+        });
+        res.end();
+        return true;
+      } catch (err) {
+        console.error('[dev_stack] Discord OAuth callback error:', err && err.message ? err.message : String(err));
+        sendHtml(
+          req,
+          res,
+          502,
+          `<!doctype html><html><body style="background:#0c121a;color:#eef3f8;font-family:system-ui;display:flex;align-items:center;justify-content:center;min-height:100vh;"><div><h2>Discord login unavailable</h2><p>${escapeHtml(err && err.message ? err.message : 'Check your Discord app credentials and redirect URI.')}</p><p><a href="/hub/login?dev=1" style="color:#f0bc56;">Use dev presets instead</a></p></div></body></html>`,
+          { 'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax` }
+        );
+        return true;
+      }
+    }
+
+    if (pathname === '/hub/login' || pathname === '/hub/login/select') {
+      if (!rateLogin.take(addr)) {
+        sendHtml(req, res, 429, renderDoneHtml('Too many tries, wait a minute'));
+        return true;
+      }
+      const forceDevPresets = parsedUrl.searchParams.get('dev') === '1';
+      let desktopCode = (parsedUrl.searchParams.get('desktop') || '').trim();
+      let desktopCodeKey = '';
+      if (desktopCode) {
+        pruneDesktopHandoffs();
+        const candidateKey = HEX_32_RE.test(desktopCode) ? sha256Hex(desktopCode) : '';
+        const codeEntry = candidateKey ? desktopCodes.get(candidateKey) : null;
+        if (!codeEntry || codeEntry.exp <= nowFn() || !desktopPolls.has(codeEntry.pollKey)) {
+          sendHtml(
+            req,
+            res,
+            400,
+            `<!doctype html><html><body style="background:#0c121a;color:#eef3f8;font-family:system-ui;display:flex;align-items:center;justify-content:center;min-height:100vh;"><div><h2>That login has run out</h2><p>Return to Ants and start sign-in again.</p></div></body></html>`
+          );
+          return true;
+        }
+        desktopCodeKey = candidateKey;
+      }
+
+      if (discordCfg.enabled && !forceDevPresets && req.method === 'GET' && !parsedUrl.searchParams.has('user')) {
+        pruneOAuthStates();
+        const state = crypto.randomBytes(16).toString('hex');
+        const nonce = (parsedUrl.searchParams.get('nonce') || '').replace(/[^a-fA-F0-9_-]/g, '').slice(0, 64);
+        oauthStates.set(state, { exp: nowFn() + 10 * 60 * 1000, nonce, desktopCodeKey });
+        const authUrl = new URL('https://discord.com/oauth2/authorize');
+        authUrl.searchParams.set('client_id', discordCfg.clientId);
+        authUrl.searchParams.set('response_type', 'code');
+        authUrl.searchParams.set('scope', 'identify');
+        authUrl.searchParams.set('redirect_uri', discordCfg.redirectUri);
+        authUrl.searchParams.set('state', state);
+        addCorsHeaders(req, res);
+        res.writeHead(302, {
+          'Set-Cookie': `${OAUTH_STATE_COOKIE}=${state}; Path=/; Max-Age=600; HttpOnly; SameSite=Lax`,
+          Location: authUrl.toString(),
+          'Cache-Control': 'no-store',
+        });
+        res.end();
+        return true;
+      }
+
+      let chosen = '';
+      if (req.method === 'POST') {
+        const body = await readRequestBody(req, 4096);
+        const params = new URLSearchParams(body);
+        chosen = sanitizeUsername(params.get('user') || params.get('username') || '');
+        if (!desktopCode && params.get('desktop')) {
+          desktopCode = String(params.get('desktop') || '').trim();
+          pruneDesktopHandoffs();
+          const candidateKey = HEX_32_RE.test(desktopCode) ? sha256Hex(desktopCode) : '';
+          const codeEntry = candidateKey ? desktopCodes.get(candidateKey) : null;
+          if (!codeEntry || codeEntry.exp <= nowFn() || !desktopPolls.has(codeEntry.pollKey)) {
+            sendHtml(
+              req,
+              res,
+              400,
+              `<!doctype html><html><body style="background:#0c121a;color:#eef3f8;font-family:system-ui;display:flex;align-items:center;justify-content:center;min-height:100vh;"><div><h2>That login has run out</h2><p>Return to Ants and start sign-in again.</p></div></body></html>`
+            );
+            return true;
+          }
+          desktopCodeKey = candidateKey;
+        }
+      } else if (parsedUrl.searchParams.has('user')) {
+        chosen = sanitizeUsername(parsedUrl.searchParams.get('user') || '');
+      }
+
+      if (chosen) {
+        if (desktopCodeKey) {
+          const completed = completeDesktopHandoff(desktopCodeKey, chosen);
+          sendHtml(req, res, completed ? 200 : 400, completed ? renderDesktopDoneHtml() : renderDoneHtml('Login expired'));
+          return true;
+        }
+        const sessionToken = createSessionForUser(chosen);
+        addCorsHeaders(req, res);
+        res.writeHead(302, {
+          'Set-Cookie': `${COOKIE_NAME}=${signSessionToken(sessionToken)}; Path=/; Max-Age=604800; HttpOnly; SameSite=Lax`,
+          Location: '/hub/done',
+          'Cache-Control': 'no-store',
+        });
+        res.end();
+        return true;
+      }
+
+      sendHtml(req, res, 200, renderLoginHtml(currentUser, desktopCode));
+      return true;
+    }
+
+    return false;
+  }
+
+  function handleUpgrade(req, socket, head) {
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit('connection', ws, req);
+    });
+  }
+
+  function close() {
+    for (const ws of clients.keys()) {
+      try {
+        ws.terminate();
+      } catch (_err) {}
+    }
+    clients.clear();
+    try {
+      wss.close();
+    } catch (_err) {}
+  }
+
+  return {
+    handleHttp,
+    handleUpgrade,
+    close,
+    issueSessionToken: createSessionForUser,
+    issueSignedCookie: (user) => {
+      const token = createSessionForUser(user);
+      return token ? `${COOKIE_NAME}=${signSessionToken(token)}` : '';
+    },
+    gateSecret,
+  };
+}
+
+// ---- Process Management -----------------------------------------------------
+
+function killTree(child) {
+  if (!child || child.exitCode !== null || !child.pid) return;
+  try {
+    if (IS_WIN) {
+      execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+    } else {
+      child.kill('SIGTERM');
+    }
+  } catch (_err) {
+    try {
+      child.kill('SIGKILL');
+    } catch (_err2) {}
+  }
+}
+
+function spawnElectron() {
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  env.ANTS_DEV_MODE = '1';
+  env.ANTS_SERVER_URL = `http://${HOST}:${PROXY_PORT}`;
+
+  try {
+    const electronExe = require('electron');
+    if (typeof electronExe === 'string' && fs.existsSync(electronExe)) {
+      return spawn(electronExe, ['.'], {
+        cwd: ELECTRON_DIR,
+        env,
+        stdio: 'inherit',
+        shell: false,
+      });
+    }
+  } catch (_err) {
+    // Fall back to .bin launcher below if electron package resolution fails.
+  }
+
+  const localBin = path.join(ELECTRON_DIR, 'node_modules', '.bin', IS_WIN ? 'electron.cmd' : 'electron');
+  if (fs.existsSync(localBin)) {
+    if (IS_WIN) {
+      return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', localBin, '.'], {
+        cwd: ELECTRON_DIR,
+        env,
+        stdio: 'inherit',
+        shell: false,
+      });
+    }
+    return spawn(localBin, ['.'], {
+      cwd: ELECTRON_DIR,
+      env,
+      stdio: 'inherit',
+      shell: false,
+    });
+  }
+  return spawn(IS_WIN ? (process.env.ComSpec || 'cmd.exe') : 'npx', IS_WIN ? ['/d', '/s', '/c', 'npx', 'electron', '.'] : ['electron', '.'], {
+    cwd: ELECTRON_DIR,
+    env,
+    stdio: 'inherit',
+    shell: false,
+  });
+}
+
+// ---- Main -------------------------------------------------------------------
+
+async function main() {
+  const serverBin = findServerBinary();
+  if (!serverBin) {
+    console.error('[dev_stack] Could not find ants_server binary. Build it first:');
+    console.error('  cmake --build build --config Release --target ants_server -j8');
+    process.exit(1);
+  }
+
+  const resultsDir = path.join(REPO_ROOT, '.local-server', 'results');
+  fs.mkdirSync(resultsDir, { recursive: true });
+
+  const { mapsDir, communityDir, demoMap } = resolveMapsConfig();
+  const serverArgs = [
+    '--maps', mapsDir,
+    '--community-maps', communityDir,
+    '--port', String(TCP_PORT),
+    '--ws-port', String(WS_PORT),
+    '--ctl-port', String(CTL_PORT),
+    '--replay-port', String(REPLAY_PORT),
+    '--demo-rooms', '64',
+    '--demo-map', demoMap,
+    '--demo-lobbies', '150',
+    '--replay-demo',
+    '--no-address-limits',
+    '--results-dir', '.local-server/results',
+  ];
+
+  const devAdminGateSecret =
+    (process.env.ANTS_ADMIN_GATE_SECRET || '').trim().length >= 32
+      ? process.env.ANTS_ADMIN_GATE_SECRET.trim()
+      : crypto.randomBytes(32).toString('hex');
+
+  console.log(`[dev_stack] Starting ants_server: ${path.relative(REPO_ROOT, serverBin)}`);
+  const serverProc = spawn(serverBin, serverArgs, {
+    cwd: REPO_ROOT,
+    env: { ...process.env, ANTS_ADMIN_GATE_SECRET: devAdminGateSecret },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  serverProc.stdout.on('data', (d) => process.stdout.write(`[ants_server] ${d}`));
+  serverProc.stderr.on('data', (d) => process.stderr.write(`[ants_server] ${d}`));
+
+  const devHub = createDevHub({ adminGateSecret: devAdminGateSecret });
+  let electronProc = null;
+  let shuttingDown = false;
+
+  const httpServer = http.createServer(async (req, res) => {
+    if (req.method === 'OPTIONS') {
+      addCorsHeaders(req, res);
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(req.url, `http://${HOST}:${PROXY_PORT}`);
+    } catch (_err) {
+      sendJson(req, res, 400, { error: 'Bad request' });
+      return;
+    }
+
+    const p = parsedUrl.pathname;
+
+    // 1. Built-in Local Dev Hub HTTP endpoints
+    if (p.startsWith('/hub/')) {
+      const handled = await devHub.handleHttp(req, res, parsedUrl);
+      if (handled) return;
+    }
+
+    // 2. Local Community-Maps / standalone assets/maps files & 100% 3D previews before falling back to ants_server approved maps
+    if ((req.method === 'GET' || req.method === 'HEAD') && p.startsWith('/maps/previews_3d/')) {
+      const handled = await servePreview3DRequest(req, res, p.slice('/maps/previews_3d/'.length));
+      if (handled) return;
+    }
+
+    if ((req.method === 'GET' || req.method === 'HEAD') && p.startsWith('/maps/previews/')) {
+      const handled = await servePreview3DRequest(req, res, p.slice('/maps/previews/'.length));
+      if (handled) return;
+    }
+
+    if ((req.method === 'GET' || req.method === 'HEAD') && p.startsWith('/maps/files/')) {
+      const standaloneMaps = path.join(REPO_ROOT, 'assets', 'maps');
+      const handled = serveLocalMapFileRequest(
+        req,
+        res,
+        p.slice('/maps/files/'.length),
+        path.join(REPO_ROOT, 'Community-Maps'),
+        fs.existsSync(standaloneMaps) ? standaloneMaps : path.join(REPO_ROOT, 'Original-Ants', 'Maps')
+      );
+      if (handled) return;
+    }
+
+    // 2b. Replay/public door routes -> 127.0.0.1:4020
+    if (
+      p === '/lobbies' ||
+      p === '/live' || p.startsWith('/live/') ||
+      p === '/replays' || p.startsWith('/replays/') ||
+      p === '/history' || p.startsWith('/history/') ||
+      p === '/maps' || p.startsWith('/maps/')
+    ) {
+      proxyHttp(req, res, REPLAY_PORT);
+      return;
+    }
+
+    // 3. Game WS door status routes -> 127.0.0.1:4002
+    if (p === '/stats' || p === '/busy') {
+      proxyHttp(req, res, WS_PORT);
+      return;
+    }
+
+    // 4. Dev stack health/info
+    if (p === '/dev/health') {
+      const localWeb = hasLocalWebDist(WEB_DIST_DIR);
+      sendJson(req, res, 200, {
+        ok: true,
+        dev: true,
+        serverUrl: `http://${HOST}:${PROXY_PORT}`,
+        webSource: localWeb ? 'local-dist' : `http://${HOST}:${WEB_UPSTREAM_PORT}`,
+        endpoints: ['/', '/play', '/lobbies', '/live', '/replays', '/history', '/maps', '/maps/previews_3d/', '/stats', '/busy', '/ws', '/hub/ws', '/hub/login', '/hub/me', '/hub/logout'],
+      });
+      return;
+    }
+
+    // 5. Serve the NEW lobby UI directly in Chrome at http://127.0.0.1:8080/
+    if (p === '/' && !parsedUrl.searchParams.has('join')) {
+      if (serveStaticFile(res, path.join(ELECTRON_DIR, 'renderer', 'index.html'))) return;
+    }
+    if (
+      p === '/styles.css' ||
+      p === '/themes.css' ||
+      p === '/map_picker.css' ||
+      p === '/match_detail.css' ||
+      p === '/chat_plus.css' ||
+      p === '/app.js' ||
+      p === '/platform_bridge.js' ||
+      p === '/match_detail.js' ||
+      p === '/match_history.js' ||
+      p === '/map_picker.js' ||
+      p === '/chat_plus.js' ||
+      p === '/ui_modals.js'
+    ) {
+      if (serveStaticFile(res, path.join(ELECTRON_DIR, 'renderer', p.slice(1)))) return;
+    }
+    if (p === '/matches') {
+      if (serveStaticFile(res, path.join(REPO_ROOT, 'web', 'matches.html'))) return;
+    }
+    if (p === '/match') {
+      if (serveStaticFile(res, path.join(REPO_ROOT, 'web', 'match.html'))) return;
+    }
+    if (
+      p === '/site_theme.css' ||
+      p === '/site_theme_sync.js' ||
+      p === '/matches.css' ||
+      p === '/match_stats.css' ||
+      p === '/match_stats.js' ||
+      p === '/death_map.css' ||
+      p === '/death_map.js' ||
+      p === '/history_page.js' ||
+      p === '/replay_activity.js' ||
+      p === '/replay_page.js' ||
+      p === '/replay_likes.js' ||
+      p === '/local_time.js' ||
+      p === '/site_nav.css' ||
+      p === '/site_nav.js' ||
+      p === '/update_notice.css' ||
+      p === '/update_notice.js' ||
+      p === '/analytics.js'
+    ) {
+      if (serveStaticFile(res, path.join(REPO_ROOT, 'web', p.slice(1)))) return;
+    }
+    if (p === '/src/themes.js' || p === '/src/lobby_pool.js' || p === '/src/lobby_teams.js' || p === '/src/map_catalog.js') {
+      if (serveStaticFile(res, path.join(ELECTRON_DIR, 'src', p.slice('/src/'.length)))) return;
+    }
+    if (p.startsWith('/mapmaker_atlas_3d/')) {
+      const target = resolveSafeSubpath(
+        path.join(REPO_ROOT, 'assets', 'ui_3d', 'mapmaker_atlas_3d'),
+        p.slice('/mapmaker_atlas_3d/'.length)
+      );
+      if (target && serveStaticFile(res, target)) return;
+    }
+    if (p.startsWith('/assets/')) {
+      const target = resolveSafeSubpath(path.join(REPO_ROOT, 'assets'), p.slice('/assets/'.length));
+      if (target && serveStaticFile(res, target)) return;
+    }
+    if (p.startsWith('/web/front/')) {
+      const target = resolveSafeSubpath(path.join(REPO_ROOT, 'web', 'front'), p.slice('/web/front/'.length));
+      if (target && serveStaticFile(res, target)) return;
+    }
+    if (p.startsWith('/front/')) {
+      const target = resolveSafeSubpath(path.join(REPO_ROOT, 'web', 'front'), p.slice('/front/'.length));
+      if (target && serveStaticFile(res, target)) return;
+    }
+
+    // 6. Serve WebAssembly game (/play, /index.wasm, /index.js, /index.data, etc.) directly from local build_web/web_dist
+    // (single-port :8080 dev server — falls back to WEB_UPSTREAM_PORT only when local dist has not been extracted)
+    if (hasLocalWebDist(WEB_DIST_DIR)) {
+      if (serveWebDistRequest(req, res, p, parsedUrl, WEB_DIST_DIR)) return;
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not found');
+      return;
+    }
+    proxyHttp(req, res, WEB_UPSTREAM_PORT);
+    return;
+  });
+
+  httpServer.on('upgrade', (req, socket, head) => {
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(req.url, `http://${HOST}:${PROXY_PORT}`);
+    } catch (_err) {
+      socket.destroy();
+      return;
+    }
+    const p = parsedUrl.pathname;
+    if (p === '/hub/ws') {
+      devHub.handleUpgrade(req, socket, head);
+      return;
+    }
+    if (p === '/ws') {
+      proxyRawWebSocket(req, socket, head, WS_PORT);
+      return;
+    }
+    socket.destroy();
+  });
+
+  function shutdown(exitCode) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log('\n[dev_stack] Shutting down cleanly...');
+    closePreviewCache3D();
+    devHub.close();
+    try {
+      httpServer.close();
+    } catch (_err) {}
+    if (electronProc) killTree(electronProc);
+    killTree(serverProc);
+    process.exit(typeof exitCode === 'number' ? exitCode : 0);
+  }
+
+  process.on('SIGINT', () => shutdown(0));
+  process.on('SIGTERM', () => shutdown(0));
+  serverProc.on('exit', (code) => {
+    if (!shuttingDown) {
+      console.error(`[dev_stack] ants_server exited unexpectedly (code ${code}).`);
+      shutdown(code || 1);
+    }
+  });
+
+  await new Promise((resolve, reject) => {
+    httpServer.once('error', reject);
+    httpServer.listen(PROXY_PORT, LISTEN_HOST, resolve);
+  });
+
+  const ready = await waitForPort(REPLAY_PORT, '/lobbies', 10000);
+  if (!ready) {
+    console.error('[dev_stack] Timed out waiting for ants_server on port ' + REPLAY_PORT);
+    shutdown(1);
+    return;
+  }
+
+  const discordCfg = getDiscordOAuthConfig();
+  const localWeb = hasLocalWebDist(WEB_DIST_DIR);
+  console.log(`[dev_stack] Unified local server ready at http://${HOST}:${PROXY_PORT}`);
+  console.log(`[dev_stack]   Web Lobby: http://${HOST}:${PROXY_PORT}/ (new lobby UI in Chrome)`);
+  console.log(
+    localWeb
+      ? `[dev_stack]   WASM Game: http://${HOST}:${PROXY_PORT}/play (serving local build_web/web_dist — single port)`
+      : `[dev_stack]   WASM Game: http://${HOST}:${PROXY_PORT}/play -> ${HOST}:${WEB_UPSTREAM_PORT}`
+  );
+  console.log(`[dev_stack]   Game WS:   ws://${HOST}:${PROXY_PORT}/ws -> ${HOST}:${WS_PORT}`);
+  console.log(`[dev_stack]   Dev Hub:   ws://${HOST}:${PROXY_PORT}/hub/ws (login: http://${HOST}:${PROXY_PORT}/hub/login)`);
+  console.log(
+    discordCfg.enabled
+      ? `[dev_stack]   Discord:   REAL OAuth enabled (redirect: ${discordCfg.redirectUri}; roles: ${discordCfg.rolesConfigured ? 'guild lookup active' : 'local dev fallback'})`
+      : `[dev_stack]   Discord:   Dev presets mode (set ANTS_HUB_DISCORD_CLIENT_ID & ANTS_HUB_DISCORD_CLIENT_SECRET in electron-client/.env.local to test real Discord)`
+  );
+  console.log(`[dev_stack]   API Proxy: /lobbies, /live, /replays, /history, /maps -> ${HOST}:${REPLAY_PORT}`);
+
+  if (SERVER_ONLY) {
+    console.log('[dev_stack] Running in --server-only mode. Press Ctrl+C to stop.');
+    return;
+  }
+
+  function startElectronClient() {
+    console.log('[dev_stack] Launching Electron client...');
+    electronProc = spawnElectron();
+    electronProc.on('exit', (code) => {
+      if (shuttingDown) return;
+      if (code === ELECTRON_RELAUNCH_CODE) {
+        console.log('[dev_stack] Electron requested reload — respawning client (keeping server alive)...');
+        startElectronClient();
+        return;
+      }
+      console.log(`[dev_stack] Electron exited (code ${code}).`);
+      shutdown(code || 0);
+    });
+  }
+
+  startElectronClient();
+}
+
+if (require.main === module) {
+  main().catch((err) => {
+    console.error('[dev_stack] Fatal error:', err);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  resolveSafeSubpath,
+  hasLocalWebDist,
+  serveWebDistRequest,
+  resolveLocalMapFile,
+  serveLocalMapFileRequest,
+  extractPreview3DStem,
+  resolvePreview3DMapName,
+  servePreview3DRequest,
+  closePreviewCache3D,
+  sanitizeRoomCode,
+  sanitizeRoomColors,
+  ALLOWED_REACTIONS,
+  sanitizeReplyTo,
+  parseSlashTargetArgs,
+  makeNamePass,
+  createDevHub,
+};

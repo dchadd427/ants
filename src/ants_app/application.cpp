@@ -7,6 +7,7 @@
 #include <iostream>
 #include <algorithm>
 #include <cstdlib>
+#include <filesystem>
 #if defined(__EMSCRIPTEN__)
   #include <emscripten.h>
   #include <emscripten/html5.h>                                  // the page's visibility (a hidden page runs no frames, see Application::set_page_hidden)
@@ -113,23 +114,70 @@ bool Application::init(const ApplicationConfig& config) {
         return false;
     }
 
-    // 2. Load Master Asset Archive (ants.chd)
-    if (!assets_.load_from_file(config_.chd_path)) {
-        std::cerr << "[Application] Failed to load CHD archive: " << config_.chd_path << std::endl;
-        return false;
+    // 2. Load Asset Metadata / Archive:
+    //    3D mode is 100% decoupled from Original-Ants/ants.chd and loads only pixel-free animation/bounds
+    //    metadata from assets/metadata/anim_meta.bin. Classic 2D (--view 2d) loads the full CHD archive.
+    {
+        const bool prefer_meta = (config_.view_mode == ApplicationConfig::ViewMode::View3D);
+        bool loaded = false;
+        if (prefer_meta && std::filesystem::is_regular_file(config_.anim_meta_path)) {
+            loaded = assets_.load_metadata_file(config_.anim_meta_path);
+        }
+        if (!loaded) {
+            loaded = assets_.load_from_file(config_.chd_path);
+        }
+        if (!loaded && !prefer_meta && std::filesystem::is_regular_file(config_.anim_meta_path)) {
+            loaded = assets_.load_metadata_file(config_.anim_meta_path);
+        }
+        if (!loaded) {
+            std::cerr << "[Application] Failed to load asset metadata (" << config_.anim_meta_path
+                      << ") or archive (" << config_.chd_path << ")" << std::endl;
+            return false;
+        }
+    }
+
+    // 3. Load Map Level: prefer standalone assets/maps, falling back to Original-Ants/Maps if needed.
+    if (!std::filesystem::is_directory(config_.maps_dir)) {
+        const std::string fallback_maps = config_.data_root + "Original-Ants/Maps";
+        if (std::filesystem::is_directory(fallback_maps)) {
+            config_.maps_dir = fallback_maps;
+        }
+    }
+    map_select_.init(config_.maps_dir);
+    map_select_3d_.init(config_.maps_dir, config_.data_root);
+    start_menu_3d_.set_data_root(config_.data_root);
+    start_menu_3d_.set_version_text(std::string(ants::VERSION_STRING));
+    online_lobbies_3d_.set_data_root(config_.data_root);
+    online_lobbies_3d_.set_version_text(std::string(ants::VERSION_STRING));
+    if (!map_fetcher_) {
+        map_fetcher_ = make_web_map_fetcher();                           // (the browser: the players' maps come from the site, application_maps.cpp)
+#if !defined(__EMSCRIPTEN__)
+        if (!map_fetcher_) {
+            const std::string server_url = effective_map_server_url();
+            if (!server_url.empty()) {
+                map_fetcher_ = make_native_map_fetcher(server_url);
+                map_fetcher_base_url_ = server_url;
+            }
+        }
+#endif
     }
 
     // A replay (--replay): the file is read and checked here, before any screen; whatever is wrong with it is the replay's failure, the game starts either way (the page tells the player)
     if (!config_.replay_path.empty()) prepare_replay();
 
-    // 3. Load Map Level: the list is what the Maps folder holds; a game that starts without the setup screen plays --map, else the map that the setup screen highlights (TREASURE.LVL when the folder
-    // holds it, else the first map of the list: MapSelectScreen::init)
-    map_select_.init(config_.maps_dir);
-    map_select_3d_.init(config_.maps_dir, config_.data_root);
-    start_menu_3d_.set_data_root(config_.data_root);
-    start_menu_3d_.set_version_text(std::string(ants::VERSION_STRING));
-    if (!map_fetcher_) map_fetcher_ = make_web_map_fetcher();            // (the browser: the players' maps come from the site, application_maps.cpp)
-    if (config_.default_map_path.empty()) config_.default_map_path = map_select_.get_selected_map_path();
+    if (config_.default_map_path.empty()) {
+        config_.default_map_path = map_select_.get_selected_map_path();
+    } else if (!std::filesystem::is_regular_file(config_.default_map_path)) {
+        std::string resolved = resolve_local_map_path(config_.default_map_path, 0u);
+        if (resolved.empty()) {
+            const std::string base_name = std::filesystem::path(config_.default_map_path).filename().string();
+            std::string dl_err;
+            (void)fetch_map_blocking(base_name, 0u, resolved, dl_err);
+        }
+        if (!resolved.empty()) {
+            config_.default_map_path = std::move(resolved);
+        }
+    }
     if (config_.default_map_path.empty()) {
         std::cerr << "[Application] There is no map (*.lvl) in " << config_.maps_dir << std::endl;
         return false;
@@ -161,15 +209,30 @@ bool Application::init(const ApplicationConfig& config) {
         sim_.init(current_level_, config_.random_seed);
     }
 
-    // 5. Initialize Audio Subsystem
+    // 5. Initialize Audio Subsystem (prefer standalone assets/audio/sfx/, fallback to ants.chd Table 2)
     audio_mixer_.set_headless_mode(config_.headless);
-    audio_mixer_.init(assets_);
+    if (!audio_mixer_.init_from_directory(config_.data_root + "assets/audio/sfx")) {
+        audio_mixer_.init(assets_);
+    }
     if (!config_.headless) {
         audio_mixer_.init_sdl_audio(1024);
+        auto pick_music = [&](const char* filename) {
+            const std::string standalone = config_.data_root + "assets/audio/music/" + filename;
+            if (std::filesystem::exists(standalone)) return standalone;
+            return config_.data_root + "Original-Ants/" + filename;
+        };
+        audio_mixer_.preload_music_async({
+            pick_music("INTRO.mp3"),
+            pick_music("ANTS2A.mp3"),
+            pick_music("ANTS2B.mp3"),
+            pick_music("ANTSFUN3.mp3")
+        });
     }
 
     midi_player_.set_headless_mode(config_.headless);
-    midi_player_.load_file(config_.midi_path);
+    if (config_.headless) {
+        midi_player_.load_file(config_.midi_path);
+    }
 
     // The settings that the program remembers (the original reads its profile in the world's constructor, FUN_0100a2c9): loaded before anything is applied, the aspect among them;
     // a headless run keeps them in memory only unless --settings names a file
@@ -177,10 +240,19 @@ bool Application::init(const ApplicationConfig& config) {
     config_store_.load();
     choose_aspect();
     choose_zoom();
+    choose_fullscreen();
     make_rejoin_store();
 
     // 6 & 7. Create Desktop Window and Initialize Renderer (with automatic fallback from Gl2dBackend to Sdl2dBackend)
-    uint32_t base_win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+    uint32_t base_win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
+#if defined(__EMSCRIPTEN__)
+    // Keep 2D pixel art crisp at HiDPI; render 3D WebGL2 at 1x CSS viewport resolution to avoid 4x fragment overdraw.
+    if (config_.view_mode != ApplicationConfig::ViewMode::View3D) {
+        base_win_flags |= SDL_WINDOW_ALLOW_HIGHDPI;
+    }
+#else
+    base_win_flags |= SDL_WINDOW_ALLOW_HIGHDPI;
+#endif
     if (config_.fullscreen) base_win_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
     if (config_.headless)   base_win_flags = SDL_WINDOW_HIDDEN;
 
@@ -220,6 +292,7 @@ bool Application::init(const ApplicationConfig& config) {
 
         renderer_ = std::make_unique<Renderer>();
         renderer_->set_data_root(config_.data_root);
+        renderer_->set_hardware_cursor_enabled(!config_.headless);
         if (!renderer_->init(window_, assets_, use_gl ? BackendKind::Gl2d : BackendKind::Sdl2d)) {
             renderer_.reset();
             SDL_DestroyWindow(window_);
@@ -251,11 +324,16 @@ bool Application::init(const ApplicationConfig& config) {
     renderer_->set_picture(picture_);
     renderer_->set_layout(layout_);
     renderer_->set_level(current_level_);
+    renderer_->set_lighting_preset_3d(config_.lighting_preset);
+    renderer_->set_custom_team_colors(config_.custom_team_colors);
 
     if (config_.view_mode == ApplicationConfig::ViewMode::View3D) {
         std::string err_3d;
         if (!renderer_->enable_view_3d({}, &err_3d)) {
             std::cerr << "[Application] 3D view unavailable (" << err_3d << "); falling back to 2D view" << std::endl;
+        } else if (!config_.headless && renderer_->uses_hardware_cursor_3d()) {
+            SDL_ShowCursor(SDL_ENABLE);
+            if (!pointer_outside_) renderer_->apply_hardware_cursor_3d(CursorType::Normal);
         }
     }
 
@@ -267,6 +345,7 @@ bool Application::init(const ApplicationConfig& config) {
     hud_.set_layout(layout_);
     hud_.set_game_mode(sim_.game_mode());
     hud_.init(0);
+    hud_.set_custom_team_colors(config_.custom_team_colors);
     hud_.options().load(config_store_);
     hud_.set_config_store(&config_store_);
     load_game_menu_settings();                                        // (Master volume, Mute and the hit point numbers: application_game_menu.cpp)
@@ -395,7 +474,15 @@ bool Application::init(const ApplicationConfig& config) {
             if (net::parse_wss_url(config_.net_url, written, why)) config_.net_url = net::wss_url_text(written);
         }
 #endif
-        if (!host_role && !config_.net_room.empty() && rejoin_store_) {
+        bool explicit_seat_key = false;
+        if (!host_role && !config_.net_seat_key_hex.empty()) {
+            net::SeatKey parsed_key{};
+            if (rejoin_key_from_hex(config_.net_seat_key_hex, parsed_key)) {
+                join_key = parsed_key;
+                explicit_seat_key = true;
+            }
+        }
+        if (!explicit_seat_key && !host_role && !config_.net_room.empty() && rejoin_store_) {
             const std::string server = rejoin_server_text(config_.net_address, config_.net_port, config_.net_url);
             if (const std::optional<RejoinEntry> kept = rejoin_store_->find(server, config_.net_room, config_.net_seat)) {
                 join_key = kept->key;
@@ -435,6 +522,7 @@ bool Application::init(const ApplicationConfig& config) {
         attach_net();
         if (net_->is_host() && config_.game_mode != 0) net_->set_mode(config_.game_mode);       // (--game-mode: the room's Start carries it to every machine)
         if (net_->is_host() && !map_select_.get_maps().empty()) net_->set_map(map_select_.get_maps()[static_cast<size_t>(map_select_.get_selected_index())].filename);
+        current_room_code_ = config_.net_room;
         sync_room_view();
     } else {
         // the names of a local game (the local player's own name too); a bot is called "Bot (Medium)" unless -N / --team-name says otherwise
@@ -446,6 +534,7 @@ bool Application::init(const ApplicationConfig& config) {
     menu_enabled_ = config_.start_menu && config_.start_in_map_select && !networked;
 #endif
     if (menu_enabled_) init_start_menu();
+    start_online_services_if_needed();
     play_pending_ = config_.play_at_once && !networked && !menu_enabled_;      // --play: a game of this machine, without the menu, starts its map at the first visit of the setup screen
 
     // --audio-focus: a window that opened behind the others never receives "focus lost": it starts silent and holds its music until it gets the focus
@@ -507,6 +596,8 @@ bool Application::init(const ApplicationConfig& config) {
             scorecard_.set_shown_teams(local_roster_);
             start_local_bots(config_.random_seed);                   // (nothing without bots)
         }
+        apply_match_fullscreen(true);
+        update_mouse_grab();
     } else {
         if (!config_.skip_intro && !config_.headless && !use_ui_3d()) {
             state_ = AppState::Loading;
@@ -547,8 +638,10 @@ bool Application::init(const ApplicationConfig& config) {
 
 void Application::shutdown() {
     is_running_ = false;
+    flush_pending_zoom_save();
     finish_recording();                                   // (a match that the program ends in the middle of: its file, as for any match that is left)
     if (menu_enabled_) start_menu_.flush();
+    stop_online_services();
 #if defined(__APPLE__) && !defined(__EMSCRIPTEN__)
     if (presentation_hidden_) {                           // (closed inside a fullscreen Space that the game made the Dock and the menu bar leave: the system's own behaviour comes back)
         presentation_hidden_ = false;
@@ -617,16 +710,24 @@ void Application::run_frame_with_delta(float delta_time) {
     }
 
     handle_events();
+    if (zoom_save_pending_) {
+        zoom_save_idle_sec_ += delta_time;
+        if (zoom_save_idle_sec_ >= 0.5f) {
+            flush_pending_zoom_save();
+        }
+    }
     update_game_menu_panel();
 
+    update_smooth_zoom(delta_time);
     enforce_zoom_limits();                      // the camera's zoom is one that is allowed and drawn (never below the map's limit; no offscreen target: 1)
     update_opening_fly_in(delta_time);          // presentation-only ~1.1 s 3D opening camera zoom-in & HUD slide-in
 
     handle_camera_panning(delta_time);
 
     pump_network(net_delta_time);               // a network match has no pause: it keeps running while the window is in the background
+    sync_online_services();
 
-    if (state_ == AppState::StartMenu && use_ui_3d()) {
+    if ((state_ == AppState::StartMenu || state_ == AppState::OnlineLobbies) && use_ui_3d()) {
         menu_backdrop_3d_.update(delta_time);
     }
     if (state_ == AppState::MapSelect) {
@@ -646,6 +747,8 @@ void Application::run_frame_with_delta(float delta_time) {
     if (!is_paused_) {
         update_simulation(delta_time);
     }
+
+    update_mouse_grab();
 
     if (!config_.screenshot_path.empty()) {
         if (--config_.screenshot_frames == 1) {
@@ -972,12 +1075,25 @@ int Application::run() {
 
         run_frame_with_delta(delta_time);
 
-        // 60 FPS target frame limiter (~16.666 ms per frame)
+        // 60 FPS target frame limiter (~16.666 ms per frame) only when VSync is not pacing the swap.
         if (!config_.headless) {
-            uint64_t frame_end = SDL_GetPerformanceCounter();
-            float elapsed_ms = (static_cast<float>(frame_end - current_time) * 1000.0f) / static_cast<float>(perf_freq);
-            if (elapsed_ms < 16.666f) {
-                SDL_Delay(static_cast<uint32_t>(16.666f - elapsed_ms));
+            bool vsync_active = false;
+            if (renderer_) {
+                if (renderer_->backend_kind() == BackendKind::Gl2d) {
+                    vsync_active = (SDL_GL_GetSwapInterval() != 0);
+                } else if (SDL_Renderer* sdl_r = renderer_->get_sdl_renderer()) {
+                    SDL_RendererInfo info{};
+                    if (SDL_GetRendererInfo(sdl_r, &info) == 0) {
+                        vsync_active = (info.flags & SDL_RENDERER_PRESENTVSYNC) != 0;
+                    }
+                }
+            }
+            if (!vsync_active) {
+                uint64_t frame_end = SDL_GetPerformanceCounter();
+                float elapsed_ms = (static_cast<float>(frame_end - current_time) * 1000.0f) / static_cast<float>(perf_freq);
+                if (elapsed_ms < 16.666f) {
+                    SDL_Delay(static_cast<uint32_t>(16.666f - elapsed_ms));
+                }
             }
         }
     }

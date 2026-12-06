@@ -4,17 +4,429 @@
 #include "ants_app/hud.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_app/text_layout.hpp"
+#include "ants_app/unit_pen.hpp"
 #include "ants_net/latency.hpp"
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <string>
 
 namespace ants::app {
+
+namespace {
+
+using assets::ColorRGBA;
+
+constexpr ColorRGBA kObsidianFill{11, 18, 27, 238};
+constexpr ColorRGBA kObsidianDeep{7, 11, 18, 245};
+constexpr ColorRGBA kObsidianHeader{16, 24, 36, 245};
+constexpr ColorRGBA kGoldAccent{229, 185, 84, 255};
+constexpr ColorRGBA kGoldBright{248, 214, 108, 255};
+constexpr ColorRGBA kGoldGlint{255, 242, 188, 240};
+constexpr ColorRGBA kTextPrimary{242, 246, 252, 255};
+constexpr ColorRGBA kTextSecondary{182, 198, 216, 238};
+constexpr ColorRGBA kTextMuted{136, 154, 176, 215};
+
+ColorRGBA rgba_with_alpha(ColorRGBA c, uint8_t a) noexcept {
+    return ColorRGBA{c.r, c.g, c.b, a};
+}
+
+void draw_corner_brackets_3d(IRenderer& renderer, const LayoutRect& r, int32_t arm) {
+    if (r.w < arm * 2 + 4 || r.h < arm * 2 + 4) return;
+    const ColorRGBA gold = rgba_with_alpha(kGoldAccent, 235);
+    const ColorRGBA shadow{3, 6, 11, 195};
+    // Top-left
+    renderer.fill_rect(r.x - 1, r.y - 1, arm + 2, 3, shadow);
+    renderer.fill_rect(r.x - 1, r.y - 1, 3, arm + 2, shadow);
+    renderer.fill_rect(r.x + 1, r.y, arm - 1, 2, gold);
+    renderer.fill_rect(r.x, r.y + 1, 2, arm - 1, gold);
+    renderer.fill_rect(r.x + 1, r.y + 1, 1, 1, kGoldGlint);
+    // Top-right
+    renderer.fill_rect(r.right() - arm - 1, r.y - 1, arm + 2, 3, shadow);
+    renderer.fill_rect(r.right() - 2, r.y - 1, 3, arm + 2, shadow);
+    renderer.fill_rect(r.right() - arm, r.y, arm - 1, 2, gold);
+    renderer.fill_rect(r.right() - 2, r.y + 1, 2, arm - 1, gold);
+    renderer.fill_rect(r.right() - 2, r.y + 1, 1, 1, kGoldGlint);
+    // Bottom-left
+    renderer.fill_rect(r.x - 1, r.bottom() - 2, arm + 2, 3, shadow);
+    renderer.fill_rect(r.x - 1, r.bottom() - arm - 1, 3, arm + 2, shadow);
+    renderer.fill_rect(r.x + 1, r.bottom() - 2, arm - 1, 2, gold);
+    renderer.fill_rect(r.x, r.bottom() - arm, 2, arm - 1, gold);
+    renderer.fill_rect(r.x + 1, r.bottom() - 2, 1, 1, kGoldGlint);
+    // Bottom-right
+    renderer.fill_rect(r.right() - arm - 1, r.bottom() - 2, arm + 2, 3, shadow);
+    renderer.fill_rect(r.right() - 2, r.bottom() - arm - 1, 3, arm + 2, shadow);
+    renderer.fill_rect(r.right() - arm, r.bottom() - 2, arm - 1, 2, gold);
+    renderer.fill_rect(r.right() - 2, r.bottom() - arm, 2, arm - 1, gold);
+    renderer.fill_rect(r.right() - 2, r.bottom() - 2, 1, 1, kGoldGlint);
+}
+
+/// 100% original procedural tactical colony crest emblem (zero 1998 CHD sprites).
+void draw_colony_crest_3d(IRenderer& renderer, const LayoutRect& box, uint8_t team,
+                          const CustomTeamColors& custom) {
+    const size_t t = static_cast<size_t>(team & 3u);
+    const ColorRGBA accent = team_colors::accent(team, custom);
+    const ColorRGBA core = team_colors::core(team, custom);
+    const bool classic_black = (t == 3u && !custom[3].has_value());
+
+    renderer.fill_rect(box.x, box.y, box.w, box.h, kObsidianDeep);
+    renderer.draw_gradient_v(box.x + 1, box.y + 1, box.w - 2, box.h / 2, rgba_with_alpha(accent, 44), false);
+    renderer.draw_rect(box.x, box.y, box.w, box.h, rgba_with_alpha(accent, 210));
+    renderer.fill_rect(box.x + 1, box.y + 1, 3, box.h - 2, accent);
+    renderer.fill_rect(box.x + 4, box.y + 1, box.w - 5, 1, ColorRGBA{255, 255, 255, 34});
+
+    // Stylized geometric 3-segment ant emblem centered in the medallion
+    const int32_t cx = box.x + 2 + (box.w - 2) / 2;
+    const int32_t cy = box.y + box.h / 2;
+    const ColorRGBA rim = classic_black ? ColorRGBA{214, 222, 236, 255} : accent;
+
+    // Subtle dark drop halo
+    renderer.fill_rect(cx - 5, cy - 11, 10, 24, ColorRGBA{3, 6, 10, 175});
+    // Antennae
+    renderer.fill_rect(cx - 5, cy - 13, 2, 3, rim);
+    renderer.fill_rect(cx - 3, cy - 11, 2, 2, rim);
+    renderer.fill_rect(cx + 3, cy - 13, 2, 3, rim);
+    renderer.fill_rect(cx + 1, cy - 11, 2, 2, rim);
+    // Head
+    renderer.fill_rect(cx - 4, cy - 9, 8, 6, rim);
+    renderer.fill_rect(cx - 3, cy - 8, 6, 4, core);
+    renderer.fill_rect(cx - 2, cy - 8, 2, 1, ColorRGBA{255, 255, 255, 165});
+    // Thorax + legs
+    renderer.fill_rect(cx - 8, cy - 3, 16, 2, rim);
+    renderer.fill_rect(cx - 9, cy + 1, 18, 2, rim);
+    renderer.fill_rect(cx - 3, cy - 3, 6, 6, rim);
+    renderer.fill_rect(cx - 2, cy - 2, 4, 4, core);
+    // Gaster (abdomen)
+    renderer.fill_rect(cx - 5, cy + 3, 10, 8, rim);
+    renderer.fill_rect(cx - 4, cy + 4, 8, 6, core);
+    renderer.fill_rect(cx - 3, cy + 11, 6, 2, rim);
+    renderer.fill_rect(cx - 2, cy + 5, 3, 1, ColorRGBA{255, 255, 255, 130});
+}
+
+void draw_team_pill_3d(IRenderer& renderer, const LayoutRect& r, uint8_t team,
+                       const CustomTeamColors& custom) {
+    const size_t t = static_cast<size_t>(team & 3u);
+    const bool classic_black = (t == 3u && !custom[3].has_value());
+    renderer.fill_rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, ColorRGBA{3, 6, 10, 220});
+    renderer.fill_rect(r.x, r.y, r.w, r.h, team_colors::accent(team, custom));
+    if (r.w > 4 && r.h > 4) {
+        renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, team_colors::core(team, custom));
+        renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1,
+                           ColorRGBA{255, 255, 255, classic_black ? uint8_t{110} : uint8_t{165}});
+    }
+}
+
+void render_match_start_modal_3d(IRenderer& renderer,
+                                 const LayoutRect& view,
+                                 uint8_t local_team,
+                                 uint32_t modal_ticks,
+                                 bool until_dismissed,
+                                 const CustomTeamColors& custom) {
+    const int32_t card_w = std::min<int32_t>(376, std::max<int32_t>(280, view.w - 24));
+    const int32_t card_h = std::min<int32_t>(224, std::max<int32_t>(188, view.h - 24));
+    const LayoutRect card{
+        view.x + (view.w - card_w) / 2,
+        view.y + (view.h - card_h) / 2,
+        card_w,
+        card_h
+    };
+
+    const size_t team = static_cast<size_t>(local_team & 3u);
+    const ColorRGBA accent = team_colors::accent(local_team, custom);
+
+    // Obsidian glass card + drop shadow + gold accent header bar
+    renderer.fill_rect(card.x - 4, card.y - 2, card.w + 8, card.h + 8, ColorRGBA{2, 5, 10, 175});
+    renderer.fill_rect(card.x, card.y, card.w, card.h, kObsidianFill);
+    renderer.fill_rect(card.x + 1, card.y + 1, card.w - 2, 48, kObsidianHeader);
+    renderer.draw_gradient_v(card.x + 1, card.y + 3, card.w - 2, 44, rgba_with_alpha(kGoldAccent, 26), false);
+    renderer.fill_rect(card.x + 1, card.y + 1, card.w - 2, 2, kGoldAccent);
+    renderer.draw_rect(card.x, card.y, card.w, card.h, rgba_with_alpha(kGoldAccent, 224));
+    draw_corner_brackets_3d(renderer, card, 11);
+
+    // Header title
+    const std::string title = "Get ready to play!";
+    const int32_t title_w = std::min(card.w - 28, renderer.get_text_width(title, FontSize::Px24));
+    renderer.draw_text_squeezed(title, card.x + (card.w - title_w) / 2, card.y + 14,
+                                kGoldBright, FontSize::Px24, card.w - 28);
+    renderer.fill_rect(card.x + 18, card.y + 50, card.w - 36, 1, rgba_with_alpha(kGoldAccent, 72));
+
+    // Centered Team Color Emblem Badge
+    const int32_t badge_w = std::min<int32_t>(264, card.w - 36);
+    const int32_t badge_h = 62;
+    const LayoutRect badge{card.x + (card.w - badge_w) / 2, card.y + 68, badge_w, badge_h};
+    renderer.fill_rect(badge.x - 1, badge.y - 1, badge.w + 2, badge.h + 2, ColorRGBA{3, 6, 10, 210});
+    renderer.fill_rect(badge.x, badge.y, badge.w, badge.h, ColorRGBA{15, 22, 33, 240});
+    renderer.draw_gradient_h(badge.x + 1, badge.y + 1, 96, badge.h - 2, rgba_with_alpha(accent, 34), false);
+    renderer.draw_rect(badge.x, badge.y, badge.w, badge.h, rgba_with_alpha(accent, 175));
+    renderer.fill_rect(badge.x + 1, badge.y + 1, badge.w - 2, 1, ColorRGBA{255, 255, 255, 28});
+
+    const LayoutRect crest{badge.x + 10, badge.y + 9, 44, 44};
+    draw_colony_crest_3d(renderer, crest, local_team, custom);
+
+    const int32_t info_x = crest.right() + 14;
+    const int32_t info_w = std::max(40, badge.right() - 12 - info_x);
+    renderer.draw_text_squeezed("YOU ARE PLAYING AS", info_x, badge.y + 12, kTextMuted, FontSize::Px10, info_w);
+    const std::string team_label = std::string(team_colors::color_name(local_team, custom)) + " Ants";
+    renderer.draw_text_squeezed(team_label, info_x, badge.y + 28,
+                                (team == 3u && !custom[3].has_value()) ? kTextPrimary : accent, FontSize::Px20, info_w);
+
+    // Pulsing Ready Bar
+    const int32_t bar_w = card.w - 64;
+    const LayoutRect bar{card.x + (card.w - bar_w) / 2, badge.bottom() + 24, bar_w, 7};
+    renderer.fill_rect(bar.x - 1, bar.y - 1, bar.w + 2, bar.h + 2, ColorRGBA{3, 6, 10, 220});
+    renderer.fill_rect(bar.x, bar.y, bar.w, bar.h, kObsidianDeep);
+    renderer.draw_rect(bar.x, bar.y, bar.w, bar.h, ColorRGBA{148, 168, 192, 74});
+
+    const float t_sec = static_cast<float>(modal_ticks) * 0.05f;
+    const float pulse = 0.5f + 0.5f * std::sin(t_sec * 4.4f);
+    const int32_t inner_w = std::max(1, bar.w - 2);
+    if (!until_dismissed) {
+        const float frac = std::clamp(
+            static_cast<float>(modal_ticks) / static_cast<float>(std::max<uint32_t>(1u, HUD::kMatchStartModalSteps)),
+            0.0f, 1.0f);
+        const int32_t fill_w = std::max<int32_t>(2, static_cast<int32_t>(std::lround(static_cast<float>(inner_w) * frac)));
+        renderer.fill_rect(bar.x + 1, bar.y + 1, fill_w, bar.h - 2, kGoldAccent);
+        const int32_t tip_w = std::min<int32_t>(fill_w, 22);
+        const uint8_t glow_a = static_cast<uint8_t>(std::lround(110.0f + 125.0f * pulse));
+        renderer.draw_gradient_h(bar.x + 1 + fill_w - tip_w, bar.y + 1, tip_w, bar.h - 2,
+                                 rgba_with_alpha(kGoldGlint, glow_a), true);
+    } else {
+        const float sweep = 0.5f - 0.5f * std::cos(t_sec * 2.6f);
+        const int32_t seg_w = std::max<int32_t>(28, inner_w / 3);
+        const int32_t seg_x = bar.x + 1 + static_cast<int32_t>(std::lround(static_cast<float>(inner_w - seg_w) * sweep));
+        const uint8_t seg_a = static_cast<uint8_t>(std::lround(175.0f + 75.0f * pulse));
+        renderer.fill_rect(seg_x, bar.y + 1, seg_w, bar.h - 2, rgba_with_alpha(kGoldAccent, seg_a));
+        renderer.fill_rect(seg_x + seg_w / 4, bar.y + 1, std::max(4, seg_w / 2), 2, rgba_with_alpha(kGoldGlint, 220));
+    }
+
+    // Footer status
+    const std::string footer = "Waiting for others...";
+    const int32_t foot_w = std::min(card.w - 32, renderer.get_text_width(footer, FontSize::Px14));
+    renderer.draw_text_squeezed(footer, card.x + (card.w - foot_w) / 2, bar.bottom() + 14,
+                                kTextSecondary, FontSize::Px14, card.w - 32);
+}
+
+void render_match_countdown_3d(IRenderer& renderer,
+                               const CountdownCard& card,
+                               uint8_t local_team,
+                               int64_t ms_left,
+                               uint32_t modal_ticks,
+                               const std::array<CountdownSeat, 4>& seats,
+                               bool chat_enabled,
+                               int32_t card_look,
+                               int32_t front_opacity,
+                               int32_t mouse_x,
+                               int32_t mouse_y,
+                               bool button_pressed,
+                               const CustomTeamColors& custom) {
+    const LayoutRect& c = card.card;
+    const UnitPen pen(renderer, card.scale.f);
+    const size_t my_team = static_cast<size_t>(local_team & 3u);
+
+    // 1. Obsidian Glass Card Shell (fades cleanly while the player pans/looks around the 3D map)
+    const int32_t back_alpha = 255 - card_look * (255 - kCardBackSeeThrough) / 255;
+    renderer.set_alpha_scale(back_alpha);
+
+    renderer.fill_rect(c.x - 4, c.y - 2, c.w + 8, c.h + 8, ColorRGBA{2, 5, 10, 175});
+    renderer.fill_rect(c.x, c.y, c.w, c.h, kObsidianFill);
+
+    // Header band & top warm-gold sheen
+    const LayoutRect header = card.rect(1, 1, kCardW - 2, 60);
+    renderer.fill_rect(header.x, header.y, header.w, header.h, kObsidianHeader);
+    renderer.draw_gradient_v(header.x, header.y + 2, header.w, std::max(8, header.h - 4),
+                             rgba_with_alpha(kGoldAccent, 24), false);
+    renderer.fill_rect(c.x + 1, c.y + 1, c.w - 2, std::max(2, static_cast<int32_t>(std::lround(2.0 * card.scale.f))),
+                       kGoldAccent);
+
+    // Crisp gold outer frame & chamfered corner brackets
+    renderer.draw_rect(c.x, c.y, c.w, c.h, rgba_with_alpha(kGoldAccent, 224));
+    const int32_t arm = std::max<int32_t>(8, static_cast<int32_t>(std::lround(11.0 * card.scale.f)));
+    draw_corner_brackets_3d(renderer, c, arm);
+
+    // Subtle hairline dividers separating header and footer
+    const LayoutRect div_top = card.rect(18, 61, kCardW - 36, 1);
+    const LayoutRect div_bot = card.rect(18, 188, kCardW - 36, 1);
+    renderer.fill_rect(div_top.x, div_top.y, div_top.w, std::max(1, div_top.h), rgba_with_alpha(kGoldAccent, 76));
+    renderer.fill_rect(div_bot.x, div_bot.y, div_bot.w, std::max(1, div_bot.h), ColorRGBA{148, 168, 192, 58});
+
+    // 2. Foreground Content (stays sharp & high-contrast even when looking around)
+    renderer.set_alpha_scale(front_opacity);
+
+    // Header title + local team subtitle with color pip
+    pen.draw("Get ready to play!", c.x + c.w / 2, card.y(29.5), kGoldBright, 19.5, 1);
+
+    const std::string sub = std::string("You are the ") + team_colors::color_name(local_team, custom) + " Ants.";
+    const int32_t sub_w = pen.width(sub, 12.0);
+    const int32_t pip_sz = std::max<int32_t>(7, static_cast<int32_t>(std::lround(8.0 * card.scale.f)));
+    const int32_t pip_gap = std::max<int32_t>(5, static_cast<int32_t>(std::lround(6.0 * card.scale.f)));
+    const int32_t sub_left = c.x + (c.w - (pip_sz + pip_gap + sub_w)) / 2;
+    const LayoutRect sub_pip{sub_left, card.y(49.5) - pip_sz + 1, pip_sz, pip_sz};
+    draw_team_pill_3d(renderer, sub_pip, local_team, custom);
+    pen.draw(sub, sub_pip.right() + pip_gap, card.y(49.5), kTextPrimary, 12.0, 0);
+
+    // Left column: Glowing Gold Countdown Numeral Box (`card.well`) with subtle progress fill bar
+    const LayoutRect& w = card.well;
+    renderer.fill_rect(w.x - 1, w.y - 1, w.w + 2, w.h + 2, ColorRGBA{3, 6, 10, 225});
+    renderer.fill_rect(w.x, w.y, w.w, w.h, kObsidianDeep);
+    renderer.draw_gradient_v(w.x + 1, w.y + 1, w.w - 2, std::max(8, w.h / 2),
+                             rgba_with_alpha(kGoldAccent, 30), false);
+    renderer.draw_gradient_v(w.x + 1, w.y + w.h / 2, w.w - 2, std::max(8, w.h - w.h / 2 - 1),
+                             rgba_with_alpha(kGoldAccent, 18), true);
+    renderer.draw_rect(w.x, w.y, w.w, w.h, rgba_with_alpha(kGoldAccent, 190));
+    renderer.fill_rect(w.x + 1, w.y + 1, w.w - 2, 1, ColorRGBA{255, 240, 190, 56});
+
+    const int32_t shown = countdown_seconds_shown(ms_left);
+    const std::string count_str = std::to_string(shown);
+    const int32_t well_mid = card.x(kCardWell.x + kCardWell.w / 2.0);
+    pen.draw(count_str, well_mid + 1, card.y(kCardWell.y + 70.0) + 1, ColorRGBA{4, 7, 12, 220}, 74.0, 1);
+    pen.draw(count_str, well_mid, card.y(kCardWell.y + 69.0), kGoldBright, 74.0, 1);
+    pen.draw(countdown_caption(shown == 0), well_mid, card.y(kCardWell.y + kCardWell.h - 15.0), kTextSecondary, 9.8, 1);
+
+    // Subtle countdown progress bar inside bottom of numeral box
+    const LayoutRect pbar = card.rect(kCardWell.x + 8, kCardWell.y + kCardWell.h - 8, kCardWell.w - 16, 4);
+    const int32_t pbar_h = std::max<int32_t>(3, pbar.h);
+    renderer.fill_rect(pbar.x, pbar.y, pbar.w, pbar_h, ColorRGBA{16, 24, 34, 230});
+    renderer.draw_rect(pbar.x, pbar.y, pbar.w, pbar_h, ColorRGBA{140, 160, 185, 64});
+    const double elapsed_ms = static_cast<double>(modal_ticks) * 50.0;
+    const double rem_ms = static_cast<double>(std::max<int64_t>(0, ms_left));
+    const double total_ms = std::max(1000.0, elapsed_ms + rem_ms);
+    const double frac = std::clamp(rem_ms / total_ms, 0.0, 1.0);
+    const int32_t fill_w = static_cast<int32_t>(std::lround(static_cast<double>(std::max(0, pbar.w - 2)) * frac));
+    if (fill_w > 0) {
+        renderer.fill_rect(pbar.x + 1, pbar.y + 1, fill_w, std::max(1, pbar_h - 2), kGoldAccent);
+        const int32_t glint_w = std::min<int32_t>(fill_w, std::max<int32_t>(6, pbar.w / 6));
+        renderer.draw_gradient_h(pbar.x + 1 + fill_w - glint_w, pbar.y + 1, glint_w, std::max(1, pbar_h - 2),
+                                 rgba_with_alpha(kGoldGlint, 185), true);
+    }
+
+    // Right column: Modern Dark Seat Rows with team pills, "(you)" tag, bot/in badges, color-coded ping
+    size_t line = 0;
+    for (size_t seat = 0; seat < 4 && line < card.rows; ++seat) {
+        const CountdownSeat& who = seats[seat];
+        if (!who.plays) continue;
+        const int32_t ry = card.row_y[line];
+        const LayoutRect& r = card.row[line];
+        const bool mine = (seat == my_team && !who.computer);
+        const ColorRGBA seat_accent = team_colors::accent(static_cast<uint8_t>(seat), custom);
+
+        renderer.fill_rect(r.x, r.y, r.w, r.h,
+                           mine ? ColorRGBA{19, 29, 43, 240} : ColorRGBA{14, 21, 31, 228});
+        renderer.draw_gradient_h(r.x + 1, r.y + 1, std::min(r.w - 2, std::max(18, r.w / 5)), r.h - 2,
+                                 rgba_with_alpha(seat_accent, mine ? uint8_t{36} : uint8_t{20}), false);
+        renderer.draw_rect(r.x, r.y, r.w, r.h,
+                           mine ? rgba_with_alpha(kGoldAccent, 175) : ColorRGBA{138, 160, 186, 62});
+
+        // Left vertical team accent bar + team color pill
+        const int32_t stripe_w = std::max<int32_t>(2, static_cast<int32_t>(std::lround(3.0 * card.scale.f)));
+        renderer.fill_rect(r.x + 1, r.y + 1, stripe_w, std::max(1, r.h - 2), seat_accent);
+        const LayoutRect pill = card.rect(kCardRowX + 8, ry + 5, 11, 11);
+        draw_team_pill_3d(renderer, pill, static_cast<uint8_t>(seat), custom);
+
+        const CountdownRowWords words = countdown_row_words(who, mine, team_colors::color_name(static_cast<uint8_t>(seat), custom));
+        const int32_t pad_r = std::max<int32_t>(5, static_cast<int32_t>(std::lround(6.0 * card.scale.f)));
+        int32_t cursor_right = r.right() - pad_r;
+
+        // Color-coded ping ms readout (network games)
+        if (!words.ping.empty()) {
+            const int32_t ping_w = pen.width(words.ping, 11.2);
+            pen.draw(words.ping, cursor_right, card.y(ry + 14.8),
+                     ping_color(who.ping_ms >= 0 ? who.ping_ms : -1), 11.2, 2);
+            cursor_right -= ping_w + std::max<int32_t>(6, static_cast<int32_t>(std::lround(7.0 * card.scale.f)));
+        }
+
+        // Compact status badge pill ("in", "server", "bot", "bot, Hard")
+        if (!words.tag.empty()) {
+            const int32_t tag_tw = pen.width(words.tag, 9.6);
+            const int32_t pad_x = std::max<int32_t>(4, static_cast<int32_t>(std::lround(5.0 * card.scale.f)));
+            const int32_t badge_w = tag_tw + pad_x * 2;
+            const int32_t badge_h = std::max<int32_t>(11, r.h - std::max<int32_t>(4, static_cast<int32_t>(std::lround(6.0 * card.scale.f))));
+            const LayoutRect tag_box{cursor_right - badge_w, r.y + (r.h - badge_h) / 2, badge_w, badge_h};
+
+            ColorRGBA bg{18, 36, 50, 232};
+            ColorRGBA border{96, 164, 216, 140};
+            ColorRGBA fg{170, 214, 244, 245};
+            if (who.computer) {
+                bg = ColorRGBA{34, 30, 20, 228};
+                border = rgba_with_alpha(kGoldAccent, 138);
+                fg = ColorRGBA{242, 210, 128, 255};
+            } else if (!who.shows_ping) {
+                bg = ColorRGBA{16, 48, 36, 236};
+                border = ColorRGBA{66, 204, 132, 175};
+                fg = ColorRGBA{140, 244, 186, 255};
+            }
+            renderer.fill_rect(tag_box.x, tag_box.y, tag_box.w, tag_box.h, bg);
+            renderer.draw_rect(tag_box.x, tag_box.y, tag_box.w, tag_box.h, border);
+            pen.draw(words.tag, tag_box.x + tag_box.w / 2, card.y(ry + 14.2), fg, 9.6, 1);
+            cursor_right = tag_box.x - std::max<int32_t>(6, static_cast<int32_t>(std::lround(7.0 * card.scale.f)));
+        }
+
+        // Player name (includes "(you)" for local human player)
+        const int32_t name_left = pill.right() + std::max<int32_t>(6, static_cast<int32_t>(std::lround(7.0 * card.scale.f)));
+        const int32_t name_room = std::max<int32_t>(24, cursor_right - name_left);
+        const ColorRGBA name_col = mine ? ColorRGBA{255, 255, 255, 255} : kTextPrimary;
+        pen.draw(pen.fit(words.name, name_room, 12.6), name_left, card.y(ry + 15.2), name_col, 12.6, 0);
+        ++line;
+    }
+
+    // Bottom footer hint (never collides with Fullscreen button)
+    size_t people_in = 0;
+    for (const CountdownSeat& who : seats) people_in += (who.plays && !who.computer) ? 1u : 0u;
+    const std::string hint = people_in <= 1
+        ? "Get ready. Fullscreen is one press away."
+        : (chat_enabled ? "Everybody is in. Say hello in the chat." : "Everybody is in. The match starts soon.");
+    const int32_t hint_x = card.x(24);
+    const int32_t hint_room = std::max<int32_t>(80, card.button.x - hint_x - 10);
+    pen.draw(pen.fit(hint, hint_room, 11.2), hint_x, card.y(210.5), kTextSecondary, 11.2, 0);
+
+#if !defined(__EMSCRIPTEN__)
+    // Sleek emerald/slate Fullscreen button positioned strictly at card.button (== countdown_button_rect())
+    const LayoutRect& f = card.button;
+    const bool hovered = f.contains(mouse_x, mouse_y);
+    ColorRGBA btn_bg{20, 68, 54, 242};
+    ColorRGBA btn_border{74, 206, 146, 200};
+    ColorRGBA btn_text{240, 248, 244, 255};
+    if (button_pressed) {
+        btn_bg = ColorRGBA{14, 46, 36, 248};
+        btn_border = kGoldAccent;
+        btn_text = kGoldBright;
+    } else if (hovered) {
+        btn_bg = ColorRGBA{28, 96, 74, 248};
+        btn_border = kGoldAccent;
+        btn_text = ColorRGBA{255, 255, 255, 255};
+    }
+    renderer.fill_rect(f.x - 1, f.y - 1, f.w + 2, f.h + 2, ColorRGBA{3, 6, 10, 210});
+    renderer.fill_rect(f.x, f.y, f.w, f.h, btn_bg);
+    if (!button_pressed && f.w > 4) {
+        renderer.draw_gradient_v(f.x + 1, f.y + 1, f.w - 2, std::max(3, f.h / 2),
+                                 ColorRGBA{255, 255, 255, hovered ? uint8_t{36} : uint8_t{22}}, false);
+        renderer.fill_rect(f.x + 1, f.y + 1, f.w - 2, 1,
+                           ColorRGBA{255, 255, 255, hovered ? uint8_t{64} : uint8_t{38}});
+    }
+    renderer.draw_rect(f.x, f.y, f.w, f.h, btn_border);
+    pen.draw("Fullscreen", f.x + f.w / 2, card.y(kCardButton.y + 15.0) + (button_pressed ? 1 : 0),
+             btn_text, 11.4, 1);
+#else
+    (void)mouse_x;
+    (void)mouse_y;
+    (void)button_pressed;
+#endif
+}
+
+}  // namespace
 
 void HUD::render_match_start_modal(IRenderer& renderer, const assets::AssetArchive& assets) {
     if (match_countdown_) {                       // protocol 21: the card, in the picture's own pixels in the middle of the map view (the caller's offset is the original dialog's)
         renderer.set_origin(0, 0);
         render_match_countdown(renderer, assets);                                 // (it lays the see-through of a card that the player looks round over what it draws)
         renderer.set_alpha_scale(255);
+        return;
+    }
+    if (modern_3d_hud_) {
+        renderer.set_origin(0, 0);
+        render_match_start_modal_3d(renderer, layout_.view(), local_player_id_,
+                                    match_start_modal_ticks_, match_start_modal_until_dismissed_,
+                                    custom_team_colors_);
         return;
     }
     // Start modal (Ants.exe 0x1017127): std_dialg at origin (100,100), one wrapped centred label (string 105) in the
@@ -63,7 +475,7 @@ bool HUD::handle_countdown_key(int32_t key, uint16_t mod, bool repeat) {
     }
     switch (key) {
         case SDLK_F9: case SDLK_F10: case SDLK_F11: case SDLK_F12:
-            if (!repeat && options_.chat) trigger_quick_chat(static_cast<size_t>(key - SDLK_F9));
+            if (!modern_3d_hud_ && !repeat && options_.chat) trigger_quick_chat(static_cast<size_t>(key - SDLK_F9));
             return true;
         case SDLK_RETURN: case SDLK_KP_ENTER:
             if (!repeat || !modern_3d_hud_) send_chat_message(shift);
@@ -87,6 +499,15 @@ bool HUD::handle_countdown_key(int32_t key, uint16_t mod, bool repeat) {
 // orange of the dialog, the thin green frame, the dark violet letters (#1F1733), and the black boxes of the setup screens for the count and the colors.
 void HUD::render_match_countdown(IRenderer& renderer, const assets::AssetArchive& assets) {
     card_output_scale_ = renderer.output_scale();
+    if (modern_3d_hud_) {
+        card_new_look_ = true;
+        const CountdownCard card = countdown_card_now();
+        render_match_countdown_3d(renderer, card, local_player_id_, match_countdown_left_ms_,
+                                  match_start_modal_ticks_, countdown_seats_, options_.chat,
+                                  card_look_, countdown_card_opacity(), mouse_x_, mouse_y_,
+                                  countdown_button_pressed_, custom_team_colors_);
+        return;
+    }
     card_new_look_ = art_ != nullptr && window_pieces(assets).countdown;
     if (card_new_look_) {                                              // the new look: render_match_countdown_new (hud_windows.cpp)
         render_match_countdown_new(renderer, assets);
@@ -178,8 +599,12 @@ CountdownCard HUD::countdown_card_now() const noexcept {
 
 // A press while the card is up (protocol 21): nothing of the match is in reach (a press on the map takes hold of the ground, on the minimap moves the view), the chat's buttons, Quit and Fullscreen are. The
 // press only captures the button; the release acts on it.
-bool HUD::handle_countdown_mouse_down(int32_t x, int32_t y, uint8_t button) {
+bool HUD::handle_countdown_mouse_down(int32_t x, int32_t y, uint8_t button, sim::SimulationEngine& sim, ViewportCamera& camera) {
     if (button != SDL_BUTTON_LEFT) return true;
+    if (radar_map_w_ == 0 && radar_map_h_ == 0 && sim.grid().width() > 0 && sim.grid().height() > 0) {
+        radar_map_w_ = sim.grid().width();
+        radar_map_h_ = sim.grid().height();
+    }
     if (quit_button_.contains(x, y)) {
         quit_button_.is_pressed = true;
         play_sfx(sim::SoundID::ButtonClick);
@@ -193,7 +618,10 @@ bool HUD::handle_countdown_mouse_down(int32_t x, int32_t y, uint8_t button) {
         countdown_button_pressed_ = true;
         play_sfx(sim::SoundID::ButtonClick);
     } else if (over_minimap(x, y)) {                  // looking around (countdown_takes_camera): the view follows the pointer on the minimap while the button is held, as in the match
-        if (countdown_takes_camera()) is_radar_dragging_ = true;
+        if (countdown_takes_camera()) {
+            is_radar_dragging_ = true;
+            if (modern_3d_hud_) pan_camera_to_minimap(camera, sim.grid().width(), sim.grid().height(), x, y);
+        }
     } else if (over_map(x, y)) {                      // a press on the map takes hold of the ground: nothing is picked, nothing is ordered
         if (countdown_takes_camera()) {
             look_dragging_ = true;

@@ -44,7 +44,7 @@ def changelog_page():
 
 # the public pages: every address of the site that carries the update notice, except the admin page
 # (the game page and the Map Maker as the browser builds them: the site's hooks write the counter's tag where their own stands, before the update notice's, two scripts that know nothing of each other)
-PUBLIC = {"lobby": read("web", "lobby.html"), "game": site_pages.expanded("web", "shell.html"), "matches": read("web", "matches.html"), "match": read("web", "match.html"), "legal": read("web", "legal.html"),
+PUBLIC = {"game": site_pages.expanded("web", "shell.html"), "matches": read("web", "matches.html"), "match": read("web", "match.html"), "legal": read("web", "legal.html"),
           "mapmaker": site_pages.expanded("web", "mapmaker.html"), "map page": read("web", "map_pages", "page.html"), "changelog": changelog_page()}
 WRITTEN_BY_THE_HOOKS = ("game", "mapmaker")
 

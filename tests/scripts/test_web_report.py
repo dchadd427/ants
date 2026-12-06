@@ -17,7 +17,6 @@ import unittest
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SHELL = os.path.join(REPO, "web", "shell.html")
 HOOKS = os.path.join(REPO, "web", "site", "site_hooks.js")
-LOBBY = os.path.join(REPO, "web", "lobby.html")
 CHECK_JS = os.path.join(REPO, "tests", "scripts", "web_report_check.js")
 
 
@@ -77,8 +76,7 @@ class ThePage(unittest.TestCase):
         hooks = read("web", "site", "site_hooks.js")
         self.assertEqual(hooks.count("/stats/local"), 1)                                    # ... and one place posts a report
         self.assertIn("win.fetch('/stats/local', { method: 'POST', keepalive: true })", hooks)
-        lobby = read("web", "lobby.html") if os.path.exists(LOBBY) else ""
-        self.assertNotIn("/stats/local", lobby)
+        self.assertNotIn("/stats/local", read("electron-client", "renderer", "app.js"))
 
     def test_nothing_else_of_the_site_posts_a_report(self):
         for name in ("Dockerfile", os.path.join("docker", "nginx.conf")):

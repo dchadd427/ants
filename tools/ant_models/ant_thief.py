@@ -79,10 +79,10 @@ _LID_REST_DROOP = 0.0
 _THIEF_BLINK_ANGLE = EYELID_CLOSED_ANGLE + 0.04
 
 # Agile upright sneaking stance (`0.032` light knee flex instead of deep squat) paired with
-# `_THIEF_HEAD_SCALE = 0.81` and `_THIEF_UNIFORM_SCALE = 1.010` matching 1998 `atst901` (`0.96x` Worker).
+# `_THIEF_HEAD_SCALE = 0.88` and `_THIEF_UNIFORM_SCALE = 1.035` matching 1998 `atst901`/`atst301`.
 THIEF_CROUCH = 0.032
-_THIEF_HEAD_SCALE = 0.81
-_THIEF_UNIFORM_SCALE = 1.010
+_THIEF_HEAD_SCALE = 0.88
+_THIEF_UNIFORM_SCALE = 1.035
 _KNOT_THETA = math.radians(78.0)
 
 # Nimble forward-reaching sneaky rogue arms matching `ORIG atst901`/`atst301`, cleanly above knees.
@@ -159,10 +159,10 @@ def _thief_head_deform(pos: np.ndarray) -> np.ndarray:
     p[:, 2] += 0.009 * brow_shelf
 
     socket = (
-        np.exp(-(((ax - 0.074) / 0.052) ** 2 + ((y + 0.012) / 0.050) ** 2))
+        np.exp(-(((ax - 0.080) / 0.052) ** 2 + ((y + 0.012) / 0.050) ** 2))
         * np.clip((z - 0.02) / 0.13, 0.0, 1.0)
     )
-    p[:, 2] -= 0.040 * socket
+    p[:, 2] -= 0.042 * socket
 
     seam_stem = np.exp(-((ax / 0.014) ** 2)) * np.exp(-(((y - 0.050) / 0.042) ** 2)) * front_mask
     branch_x = 0.014 + np.clip(y - 0.054, 0.0, 0.08) * 0.88
@@ -175,17 +175,24 @@ def _thief_head_deform(pos: np.ndarray) -> np.ndarray:
     radial = p / np.maximum(1e-6, np.linalg.norm(p, axis=1, keepdims=True))
     p -= (0.0044 * np.maximum(seam_stem, 0.65 * seam_branch))[:, None] * radial
 
-    # 3. Sleek cheekbones tapering cleanly into a sharp sneaky lower jaw.
+    # 3. Fuller cheeky heart/pear cheekbones tapering cleanly into Thief's sneaky lower jaw.
+    upper_cheek = (
+        np.exp(-(((ax - 0.156) / 0.064) ** 2 + ((y - 0.022) / 0.054) ** 2))
+        * np.clip((z + 0.05) / 0.16, 0.0, 1.0)
+    )
+    p[:, 0] += np.sign(x) * 0.0085 * upper_cheek
+    p[:, 2] += 0.0035 * upper_cheek
+
     cheek = (
-        np.exp(-(((ax - 0.118) / 0.050) ** 2 + ((y + 0.022) / 0.038) ** 2))
+        np.exp(-(((ax - 0.142) / 0.060) ** 2 + ((y + 0.028) / 0.046) ** 2))
         * np.clip((z + 0.02) / 0.14, 0.0, 1.0)
     )
-    p[:, 0] += np.sign(x) * 0.006 * cheek
-    p[:, 2] += 0.005 * cheek
+    p[:, 0] += np.sign(x) * 0.0115 * cheek
+    p[:, 2] += 0.0085 * cheek
 
-    lower = np.clip((-y - 0.012) / 0.136, 0.0, 1.0)
-    p[:, 0] *= 1.0 - 0.28 * (lower ** 1.28)
-    p[:, 2] *= 1.0 - 0.16 * (lower ** 1.32)
+    lower = np.clip((-y - 0.024) / 0.136, 0.0, 1.0)
+    p[:, 0] *= 1.0 - 0.22 * (lower ** 1.32)
+    p[:, 2] *= 1.0 - 0.14 * (lower ** 1.35)
 
     # Clean, smooth lower chin (zero bulbous beak or double-chin lump).
     clypeus = np.exp(-((x / 0.046) ** 2)) * np.exp(-(((y + 0.084) / 0.034) ** 2)) * front_mask
@@ -206,13 +213,13 @@ def _paint_thief_cranium_colors(cranium: MeshPart) -> MeshPart:
     ax = np.abs(x)
     front_mask = np.clip((z - 0.01) / 0.14, 0.0, 1.0)
     socket_ring = (
-        np.exp(-(((ax - 0.074) / 0.052) ** 2 + ((y + 0.012) / 0.054) ** 2))
+        np.exp(-(((ax - 0.080) / 0.054) ** 2 + ((y + 0.012) / 0.054) ** 2))
         * np.clip((z - 0.02) / 0.12, 0.0, 1.0)
     )
     seam_stem = np.exp(-((ax / 0.016) ** 1.5)) * np.exp(-(((y - 0.058) / 0.048) ** 2)) * front_mask
     mouth_shadow = np.exp(-((ax / 0.064) ** 2 + ((y + 0.118) / 0.040) ** 2)) * front_mask
-    cheek_hi = np.exp(-(((ax - 0.102) / 0.052) ** 2 + ((y + 0.036) / 0.042) ** 2)) * front_mask
-    brow_hi = np.exp(-(((ax - 0.074) / 0.048) ** 2 + ((y - 0.064) / 0.026) ** 2)) * front_mask
+    cheek_hi = np.exp(-(((ax - 0.124) / 0.058) ** 2 + ((y + 0.036) / 0.046) ** 2)) * front_mask
+    brow_hi = np.exp(-(((ax - 0.080) / 0.050) ** 2 + ((y - 0.064) / 0.026) ** 2)) * front_mask
     lum = (
         0.89
         + 0.09 * cheek_hi
@@ -231,10 +238,10 @@ def _refit_thief_head(scene: SceneBuilder, anchors: dict) -> MeshPart:
     scale tusks to 0.78x flush under jaw, sweep antennae back, and recess 0.82x eyes deeply flush.
     """
     hx, hy, hz = anchors["head_center"]
-    # Sleek, agile oval-shield roguish skull (`rx=0.184, ry=0.158, rz=0.174`, `e1=0.72, e2=0.84`)
-    # — balanced slimmer width (never pancake-wide) while keeping Thief's sly bandana silhouette!
+    # Wide cheeky heart/pear roguish skull (`rx=0.208, ry=0.162, rz=0.176`, `e1=0.72, e2=0.82`)
+    # matching the fuller 1998 sprite cranium & Thief's sly bandana silhouette across all 8 directions.
     cranium = (
-        superellipsoid(0.184, 0.158, 0.174, e1=0.72, e2=0.84, u_segs=38, v_segs=30, name="cranium", material="chitin_team")
+        superellipsoid(0.208, 0.162, 0.176, e1=0.72, e2=0.82, u_segs=38, v_segs=30, name="cranium", material="chitin_team")
         .deform(_thief_head_deform)
     )
     cranium = _paint_thief_cranium_colors(cranium).translate(hx, hy, hz)
@@ -288,7 +295,7 @@ def _refit_thief_head(scene: SceneBuilder, anchors: dict) -> MeshPart:
         (
             "antenna_left",
             "left",
-            (+0.076, hy + 0.128, hz + 0.022),
+            (+0.082, hy + 0.132, hz + 0.022),
             [
                 (-0.005, -0.024, 0.002),
                 (0.000, 0.000, 0.000),
@@ -302,7 +309,7 @@ def _refit_thief_head(scene: SceneBuilder, anchors: dict) -> MeshPart:
         (
             "antenna_right",
             "right",
-            (-0.076, hy + 0.128, hz + 0.020),
+            (-0.082, hy + 0.132, hz + 0.020),
             [
                 (+0.005, -0.024, 0.002),
                 (0.000, 0.000, 0.000),
@@ -324,22 +331,22 @@ def _refit_thief_head(scene: SceneBuilder, anchors: dict) -> MeshPart:
         rel = np.asarray(base_w, dtype=np.float64) - neck_vec
         scene.set_node_transform(node_name, translation=(float(rel[0]), float(rel[1]), float(rel[2])))
 
-    # Recess Thief's compact eyes deeply and flush inside the slimmer skull's orbital hollows.
+    # Recess Thief's compact eyes deeply and flush inside the widened skull's orbital hollows.
     eye_y = hy - 0.012
-    eye_z = hz + 0.118
-    anchors["eye_left"] = (0.074, eye_y, eye_z)
-    anchors["eye_right"] = (-0.074, eye_y, eye_z)
+    eye_z = hz + 0.120
+    anchors["eye_left"] = (0.080, eye_y, eye_z)
+    anchors["eye_right"] = (-0.080, eye_y, eye_z)
     anchors["eye_center"] = (0.0, eye_y, eye_z + 0.010)
     return cranium
 
 
 def _mask_v_limits(theta: float) -> Tuple[float, float]:
-    """Outer bottom/top elevation bounds for Thief's sleek, high-riding domino mask + headband."""
+    """Outer bottom/top elevation bounds for Thief's chunky, high-riding domino mask + headband."""
     a = abs(math.atan2(math.sin(theta), math.cos(theta)))
-    v_top = 0.485 + 0.080 * math.exp(-((a / 1.15) ** 2))
-    cheek_dip = -0.320 * math.exp(-(((a - 0.54) / 0.36) ** 2))
-    nose_dip = -0.155 * math.exp(-((a / 0.24) ** 2))
-    v_bot = -0.095 + cheek_dip + nose_dip
+    v_top = 0.520 + 0.075 * math.exp(-((a / 1.15) ** 2))
+    cheek_dip = -0.300 * math.exp(-(((a - 0.54) / 0.36) ** 2))
+    nose_dip = -0.145 * math.exp(-((a / 0.24) ** 2))
+    v_bot = -0.145 + cheek_dip + nose_dip
     return v_bot, v_top
 
 
@@ -357,7 +364,7 @@ def _spherical_eye_cap(
     """Closed curved elliptical cap hugging a sphere of `radius` around +Z (zero flat rim poke-out)."""
     lod = get_lod()
     if lod == "lod0":
-        u_segs, v_segs = min(u_segs, 10), min(v_segs, 2)
+        u_segs, v_segs = min(u_segs, 16), min(v_segs, 4)
     elif lod == "lod1":
         u_segs, v_segs = min(u_segs, 8), 1
     phis = np.linspace(0.0, 1.0, v_segs + 1)[1:]
@@ -434,10 +441,10 @@ def _build_unified_domino_mask(
 
     lod = get_lod()
     u_outer = 1.18
-    n_side = 12 if lod == "showcase" else (5 if lod == "lod0" else 3)
+    n_side = 12 if lod == "showcase" else (8 if lod == "lod0" else 3)
     m_ring = 4 * n_side
-    n_rad = 6 if lod == "showcase" else (2 if lod == "lod0" else 1)
-    n_back = 36 if lod == "showcase" else (12 if lod == "lod0" else 6)
+    n_rad = 6 if lod == "showcase" else (4 if lod == "lod0" else 1)
+    n_back = 36 if lod == "showcase" else (24 if lod == "lod0" else 12)
 
     # Build ordered CCW perimeter around Left Eye Patch [0, u_outer] x [v_bot(u), v_top(u)].
     perim_u = np.zeros(m_ring, dtype=np.float64)
@@ -479,7 +486,7 @@ def _build_unified_domino_mask(
             mid = 0.5 * (lo + hi)
             uu, vv = u_eye + mid * du_n, v_eye + mid * dv_n
             d = _direction(uu, vv)
-            p_surf = hc + d * (caster.radius(d) + 0.0085)
+            p_surf = hc + d * (caster.radius(d) + 0.0105)
             if float(np.linalg.norm(p_surf - eye_l)) < target_clear:
                 lo = mid
             else:
@@ -600,8 +607,8 @@ def _build_unified_domino_mask(
         hem_dist = min(v_norm, 1.0 - v_norm)
         outer_hem = max(0.0, 1.0 - hem_dist / 0.14)
         # Subtle outward cloth-hem lift & rolled folded border so top/bottom edges cast real shadow!
-        hem_bead = 0.0034 * math.sin(min(1.0, hem_dist / 0.14) * 0.5 * math.pi) * outer_hem
-        hem_flare = 0.0040 * (outer_hem ** 1.6)
+        hem_bead = 0.0038 * math.sin(min(1.0, hem_dist / 0.14) * 0.5 * math.pi) * outer_hem
+        hem_flare = 0.0044 * (outer_hem ** 1.6)
         # Keep eye cutout openings neatly trimmed (`is_boundary_hint == 0` while away from outer hems).
         eye_rim_w = 1.0 - max(0.0, min(1.0, is_boundary_hint[i])) if hem_dist > 0.12 else 0.0
 
@@ -616,10 +623,10 @@ def _build_unified_domino_mask(
         fold_amp = (0.0038 * wave1 + 0.0017 * wave2) * knot_prox * bridge_calm * (1.0 - 0.65 * eye_rim_w)
         fold_shade[i] = (0.65 * wave1 + 0.35 * wave2) * knot_prox * bridge_calm - 0.45 * outer_hem
 
-        base_standoff = 0.0128 - 0.0024 * eye_rim_w
+        base_standoff = (0.0205 if lod == "lod1" else 0.0155) - 0.0024 * eye_rim_w
         thick_out = base_standoff + hem_bead + hem_flare + fold_amp
-        # Inner surface hugs just inside/at the skull (`+0.0015` under outer hems -> real cloth edge shadow!).
-        in_offset = -0.0038 + 0.0050 * outer_hem
+        # Inner surface clears the cranium cleanly (+2.5 mm) so zero skull Z-fighting occurs from any angle.
+        in_offset = +0.0025 + 0.0030 * outer_hem
         pos_out[i] = hc + dirs[i] * (r_bridged[i] + thick_out)
         pos_in[i] = hc + dirs[i] * (r_bridged[i] + in_offset)
 
@@ -705,7 +712,13 @@ def _pleated_cloth_tail(
     if lod == "lod1":
         p0, p1 = np.asarray(control_pts[0], dtype=np.float64), np.asarray(control_pts[-1], dtype=np.float64)
         dv = p1 - p0
-        return rounded_box(max(0.03, abs(float(dv[0]))), max(0.03, abs(float(dv[1]))), max(0.03, abs(float(dv[2]))), bevel=0.0, name=name, material="gear_gold").translate(*(0.5 * (p0 + p1)))
+        t_len = max(0.05, float(np.linalg.norm(dv)))
+        tg = dv / t_len
+        o = _normalize(np.asarray(face_hint, dtype=np.float64) - np.dot(face_hint, tg) * tg, (0.0, 0.0, 1.0))
+        w = _normalize(np.cross(o, tg))
+        mat = np.eye(4, dtype=np.float64)
+        mat[:3, 0], mat[:3, 1], mat[:3, 2], mat[:3, 3] = w, np.cross(tg, w), tg, 0.44 * p0 + 0.56 * p1
+        return rounded_box(float(max(half_widths)) * 0.72, float(max(half_thicknesses)) * 1.7, t_len * 0.80, bevel=0.0, name=name, material="gear_gold").transform(mat)
     pts = catmull_rom_spline(control_pts, samples_per_seg=(7 if lod == "showcase" else 1), closed=False)
     n = len(pts)
     u = np.linspace(0.0, 1.0, n)
@@ -714,7 +727,7 @@ def _pleated_cloth_tail(
     twists = np.radians(np.linspace(twist_deg[0], twist_deg[1], n))
     tangents = np.array([_normalize(pts[min(i + 1, n - 1)] - pts[max(i - 1, 0)]) for i in range(n)])
 
-    segs = 16 if lod == "showcase" else (6 if lod == "lod0" else 4)
+    segs = 16 if lod == "showcase" else (12 if lod == "lod0" else 4)
     angs = np.linspace(0.0, 2.0 * math.pi, segs, endpoint=False)
     cu = np.sign(np.cos(angs)) * (np.abs(np.cos(angs)) ** 0.72)
     # Subtle longitudinal cloth pleat crease along the broad ribbon faces.
@@ -766,58 +779,58 @@ def _pleated_cloth_tail(
 
 
 def _add_knot_and_tails(scene: SceneBuilder, caster: _CraniumCaster) -> None:
-    """Build the crisp left-temple knot and two wide V-fanned upward-sweeping cloth tails."""
+    """Build the chunky left-temple knot and two bold, wide V-fanned upward-sweeping cloth tails."""
     theta = _KNOT_THETA
     e_b, e_t = _mask_v_limits(theta)
     d = _direction(theta, 0.64 * (e_b + e_t) + 0.06)
-    knot = caster.center + d * (caster.radius(d) + 0.022)
+    knot = caster.center + d * (caster.radius(d) + 0.026)
 
     scene.add(
         "gear_bandana",
-        superellipsoid(0.036, 0.032, 0.034, e1=0.72, e2=0.76, u_segs=18, v_segs=14, name="bandana_knot", material="gear_gold")
+        superellipsoid(0.044, 0.039, 0.042, e1=0.72, e2=0.76, u_segs=18, v_segs=14, name="bandana_knot", material="gear_gold")
         .rotate_xyz(rx=0.10, ry=-0.16, rz=0.22)
         .translate(knot),
     )
     if get_lod() == "showcase":
         scene.add(
             "gear_bandana",
-            torus_arc(0.027, 0.0082, u_segs=18, v_segs=8, plane="xy", name="knot_cinch_fold", material="gear_gold")
+            torus_arc(0.033, 0.0100, u_segs=18, v_segs=8, plane="xy", name="knot_cinch_fold", material="gear_gold")
             .rotate_xyz(rx=0.14, ry=1.42, rz=0.22)
-            .translate(knot + 0.007 * d),
+            .translate(knot + 0.0085 * d),
         )
 
     up = np.array([0.0, 1.0, 0.0])
     out = np.array([1.0, 0.0, 0.0])
     fwd = np.array([0.0, 0.0, 1.0])
 
-    # Crisp open V-fan with tall upward-forward crescent upper plume & wide out-right lower flap:
-    # flares in an open V in 301 S & 701 N, curls tall UP-RIGHT in 901 E, AND lifts cleanly UP-LEFT in W!
+    # Bold open V-fan (~20% longer, ~25% wider) with tall upward-forward crescent upper plume &
+    # wide out-right lower flap: reads clearly across all 8 compass directions.
     upper = [
-        knot - 0.006 * out + 0.008 * up,
-        knot + 0.044 * out + 0.058 * up + 0.016 * fwd,
-        knot + 0.078 * out + 0.124 * up + 0.036 * fwd,
-        knot + 0.092 * out + 0.178 * up + 0.058 * fwd,
-        knot + 0.094 * out + 0.212 * up + 0.076 * fwd,
+        knot - 0.006 * out + 0.010 * up,
+        knot + 0.053 * out + 0.070 * up + 0.019 * fwd,
+        knot + 0.094 * out + 0.149 * up + 0.043 * fwd,
+        knot + 0.110 * out + 0.214 * up + 0.070 * fwd,
+        knot + 0.113 * out + 0.254 * up + 0.091 * fwd,
     ]
     lower = [
-        knot - 0.006 * out - 0.006 * up,
-        knot + 0.056 * out + 0.006 * up + 0.018 * fwd,
-        knot + 0.114 * out + 0.022 * up + 0.038 * fwd,
-        knot + 0.156 * out + 0.042 * up + 0.056 * fwd,
-        knot + 0.180 * out + 0.058 * up + 0.072 * fwd,
+        knot - 0.006 * out - 0.008 * up,
+        knot + 0.067 * out + 0.007 * up + 0.022 * fwd,
+        knot + 0.137 * out + 0.026 * up + 0.046 * fwd,
+        knot + 0.187 * out + 0.050 * up + 0.067 * fwd,
+        knot + 0.216 * out + 0.070 * up + 0.086 * fwd,
     ]
     tail_u = _pleated_cloth_tail(
         upper,
-        half_widths=[0.020, 0.046, 0.060, 0.048, 0.014],
-        half_thicknesses=[0.0085, 0.0088, 0.0080, 0.0066, 0.0046],
+        half_widths=[0.025, 0.058, 0.075, 0.060, 0.018],
+        half_thicknesses=[0.0095, 0.0098, 0.0090, 0.0074, 0.0052],
         face_hint=(0.56, 0.18, 0.81),
         twist_deg=(-12.0, 18.0),
         name="bandana_tail_upper",
     ).translate(-knot)
     tail_l = _pleated_cloth_tail(
         lower,
-        half_widths=[0.020, 0.046, 0.062, 0.050, 0.014],
-        half_thicknesses=[0.0085, 0.0088, 0.0080, 0.0066, 0.0046],
+        half_widths=[0.025, 0.058, 0.078, 0.062, 0.018],
+        half_thicknesses=[0.0095, 0.0098, 0.0090, 0.0074, 0.0052],
         face_hint=(0.36, 0.52, 0.77),
         twist_deg=(8.0, -14.0),
         name="bandana_tail_lower",
@@ -920,7 +933,7 @@ def _add_shifty_eyes(scene: SceneBuilder, anchors: dict, blink: float, gaze: flo
 def _sculpted_strap_loop(pts: np.ndarray, out_normals: np.ndarray, half_w: float, half_t: float, name: str) -> MeshPart:
     """Sweep a flat beveled closed leather crossbody strap flush to `out_normals`."""
     n = len(pts)
-    segs = 10 if get_lod() == "showcase" else 4
+    segs = 10 if get_lod() == "showcase" else 6
     angs = np.linspace(0.0, 2.0 * math.pi, segs, endpoint=False)
     cu = np.sign(np.cos(angs)) * (np.abs(np.cos(angs)) ** 0.65)
     su = np.sign(np.sin(angs)) * (np.abs(np.sin(angs)) ** 0.65)
@@ -977,14 +990,14 @@ def _add_rogue_strap_and_loot_pouch(scene: SceneBuilder, anchors: dict) -> None:
         smooth_r = radii.copy()
         for _ in range(2):
             smooth_r = 0.25 * np.roll(smooth_r, 1) + 0.50 * smooth_r + 0.25 * np.roll(smooth_r, -1)
-        fit_r = np.maximum(radii, smooth_r) + 0.0036
+        fit_r = np.maximum(radii, smooth_r) + (0.0052 if lod == "showcase" else 0.0095)
         pts = pivot[None, :] + dirs * fit_r[:, None]
         out_n = dirs
     else:
         pts = raw_pts
         out_n = np.array([_normalize(p - pivot) for p in pts], dtype=np.float64)
 
-    scene.add("gear_rogue", _sculpted_strap_loop(pts, out_n, half_w=0.0145, half_t=0.0046, name="rogue_crossbody_strap"))
+    scene.add("gear_rogue", _sculpted_strap_loop(pts, out_n, half_w=0.0140, half_t=0.0042, name="rogue_crossbody_strap"))
 
     # Crisp brass chest buckle + keeper bar seated flush on the front strap segment.
     front_idx = int(np.argmax(pts[:, 2]))

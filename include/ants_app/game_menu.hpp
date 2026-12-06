@@ -14,9 +14,9 @@ namespace ants::app::game_menu {
 
 // The settings menu that Esc, Ctrl+O and the Options button open in a match (docs/GAME_MENU.md): the model, with no window and no SDL, so that a test can run it. It is the ONE list of rows (what a row is called,
 // what it says, its range and default, which screens show it) that every skin of the menu draws: the page's panel (web/game_menu.js) gets it as one JSON text from describe_json(), and the desktop game's
-// drawn panel (game_menu_panel.hpp) reads the same table. The values live where they always did (the original's sound, scroll and chat options, the four quick chat texts, the zoom, the picture's shape, the
-// fullscreen of the page): a row names its value, the skin shows it and asks the game to change it. Nine values are new: Master volume, Mute, the two of the ant health marks, the damage and heal numbers,
-// Show FPS, Show ping and the HUD art, kept in MenuSettings.
+// drawn panel (game_menu_panel.hpp) reads the same table. The values live where they always did (the original's sound, scroll and chat options, the zoom, the picture's shape, the
+// fullscreen of the page): a row names its value, the skin shows it and asks the game to change it. Ten values are new: Master volume, Mute, the two of the ant health marks, the damage and heal numbers,
+// Show FPS, Show ping, the HUD art, 3D Graphics quality, Shadows and Map zoom, kept in MenuSettings.
 
 enum RowId : int {
     kMaster = 1,            // Master volume: multiplies every sound and the music; the original's Sound Volume and Music Volume stay as they are
@@ -29,29 +29,37 @@ enum RowId : int {
     kAntHealth = 8,         // which ants wear a health mark (Hurt ants, All ants, Off: health::When; Ctrl+L flips Off and the last other choice), remembered
     kScroll = 9,            // the original's Scroll Speed
     kChat = 10,             // the original's Participate In Chat
-    kQuickHelpAtStart = 11, // the original's Show Quick Help at Startup
-    kQuickHelp = 12,        // opens the original's quick help (F1)
     kVersion = 14,          // the version of the game (the skin knows it)
     kHealthStyle = 15,      // what the mark looks like (Bar, Number: health::Style), remembered
     kHealthChanges = 16,    // the damage and heal numbers over the ants (On, Off), remembered; no key
     kHudArt = 17,           // the look of the match screen's frame, buttons and pedestals (New, Classic: hud_art.hpp), remembered; no key
     kShowPing = 18,         // "ping NN ms" in the corner of a network game (On, Off: latency_corner.hpp), remembered; no key; in a match of a seat, not in a recording
     kShowFps = 19,          // the frame rate and its graph in the corner (On, Off), remembered; no key; off until a player switches it on; the version stays
-    kQuickChat1 = 20,       // the four quick chat texts that F9 - F12 say to everybody (the original's "Quick Chat F9" .. "Quick Chat F12"), up to 100 printable ASCII characters each; ids 20 - 23: text rows
-    kQuickChat4 = 23,
-    kQuickChatNote = 24,    // the line at the top of the Quick Chat section (no value)
+    kCursorSize = 25,       // 3D pointer size slider (0..99, default 50 = 32 px @ 1x DPI), remembered; live-updating
+    kGraphicsQuality = 26,  // 3D graphics quality preset (Low, Medium, High; default Medium on web, High on desktop), remembered; live-updating
+    kShadows = 27,          // 3D dynamic sun shadows (On, Off; default On), remembered; live-updating
+    kZoomEnabled = 28,      // Map wheel/pinch zoom enabled (On, Off; default On; Off locks view to original 1:1 FOV), remembered; live-updating
 };
-inline constexpr int kQuickChatMax = 100;           // the longest quick chat text (the original's profile reader takes 100 characters)
+#if defined(__EMSCRIPTEN__)
+inline constexpr int32_t kDefaultGraphicsQuality = 1;  // Medium
+#else
+inline constexpr int32_t kDefaultGraphicsQuality = 2;  // High
+#endif
 
-// What the skin may ask of the game besides reading and changing a row (ants_menu_do): Leave game, the quick help (F1), and, for the desktop's drawn panel, the window's fullscreen (the page does its own)
-enum Action : int { kActLeave = 1, kActQuickHelp = 2, kActFullscreen = 3 };
+/// Parses a 3D graphics quality word ("low", "medium", "high", or "0", "1", "2"; case-insensitive). Leaves `out` unchanged on failure.
+bool parse_graphics_quality(const std::string& text, int32_t& out) noexcept;
+/// Canonical settings word ("low", "medium", "high") for a clamped graphics quality value (0..2).
+const char* graphics_quality_word(int32_t quality) noexcept;
+
+// What the skin may ask of the game besides reading and changing a row (ants_menu_do): Leave game and, for the desktop's drawn panel, the window's fullscreen (the page does its own)
+enum Action : int { kActLeave = 1, kActFullscreen = 3 };
 
 // What the skin may read besides a row (ants_menu_get): 100 where the menu stands (-1: not now, 0: a match, 1: a recording or a live match that is watched), 101 whether something needs an answer
 // first (a dialog of the match, a vote, a lost link, the results: the menu closes), 102 what Leave game would do (LeaveKind)
 enum Fact : int { kFactWhere = 100, kFactNeedsAnswer = 101, kFactLeave = 102 };
 
-enum class Section : uint8_t { Sound, Video, Controls, Game, QuickChat };
-enum class Kind : uint8_t { Slider, Switch, Choice, Button, Info, Text };
+enum class Section : uint8_t { Sound, Video, Controls, Game };
+enum class Kind : uint8_t { Slider, Switch, Choice, Button, Info };
 
 enum Show : uint8_t {
     kShowWatch = 1,         // also in a recording or a live match that is watched (no seat, no sides: the Game section stays out)
@@ -138,11 +146,15 @@ struct MenuSettings {
     bool hud_art_new{true};         // the HUD art (docs/VIEW_AND_HUD.md, "HUD art"): the new pictures until a player chooses the original's own
     bool show_ping{false};          // "ping NN ms" in the corner of a network game (docs/MULTIPLAYER.md): off until a player switches it on
     bool show_fps{false};           // the frame rate and its graph in the corner: off until a player switches it on (the version stays)
+    int32_t cursor_size{50};        // 3D pointer size slider, 0 .. 99 (0 -> 18 px, 50 -> 32 px, 99 -> 64 px @ 1x DPI)
+    int32_t graphics_quality{kDefaultGraphicsQuality};  // 3D graphics quality preset: 0 = Low, 1 = Medium, 2 = High (default Medium on web, High on desktop)
+    bool shadows{true};             // 3D dynamic sun shadows: on until a player switches them off
+    bool zoom_enabled{true};        // map wheel and pinch zoom: on until a player switches it off (Off locks to original 1:1 FOV)
 
-    static const char* key(int row_id) noexcept;                        // "master", "mute", "ant_health", "ant_health_style", "health_changes", "show_ping", "hud_art" ("" for any other row)
+    static const char* key(int row_id) noexcept;                        // "master", "mute", "ant_health", "ant_health_style", "health_changes", "show_ping", "show_fps", "hud_art", "cursor_size", "graphics_quality", "shadows", "zoom_enabled" ("" for any other row)
     /// An old `hp_numbers=off` (the numbers that this setting replaces) is read as Off when `ant_health` was never written; every other old value, and none, is the default (hurt ants, a bar)
     void load(const ConfigStore& store);
-    void write(ConfigStore& store, int row_id) const;                   // writes one of the seven
+    void write(ConfigStore& store, int row_id) const;                   // writes one of the MenuSettings keys
     /// The gain that master and mute give the whole mix: 0 when muted, else master (99 and 100 are the full volume) over 99
     float gain() const noexcept;
 };

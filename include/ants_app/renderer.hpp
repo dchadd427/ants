@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -37,6 +38,7 @@
 #include "ants_app/render3d/camera_3d.hpp"
 #include "ants_app/scene_list.hpp"
 #include "ants_app/screen_layout.hpp"
+#include "ants_app/team_colors.hpp"
 #include "ants_app/view_zoom.hpp"
 #include "ants_assets/asset_archive.hpp"
 #include "ants_assets/lvl_parser.hpp"
@@ -50,6 +52,10 @@ class Art;
 
 namespace render3d {
 class Renderer3D;
+struct PodiumStageParams;
+struct AntPortraitRequest;
+enum class LightingPreset : uint8_t;
+enum class GraphicsQuality : uint8_t;
 }
 
 /// The size of a text is the original's: a GDI font cell height in pixels. Ants.exe creates its "Franklin Gothic Medium" fonts with `lfHeight` = the
@@ -92,7 +98,8 @@ enum class CursorType : uint8_t {
     ScrollSW = 10,   // Mode 6 dir 5: CUR_SW (Anim 52)
     ScrollW = 11,    // Mode 6 dir 6: CUR_W (Anim 50)
     ScrollNW = 12,   // Mode 6 dir 7: CUR_NW (Anim 47)
-    Food = 13        // Mode 7: c_food (Anim 54)
+    Food = 13,       // Mode 7: c_food (Anim 54)
+    Ping = 14        // Tactical ping reticle (3D mode)
 };
 
 // Authentic Virtual Canvas Constants: the original's screen (ScreenLayout::classic(); the renderer's own canvas is set with Renderer::set_canvas_size)
@@ -156,6 +163,8 @@ struct ViewportCamera {
     /// fixed on that axis; false (the default) puts it at the view's top left corner. The original's own view is smaller than its smallest map, so nothing of it ever shows there and the
     /// classic camera keeps the old rule (the fingerprints of the classic picture pin it); Renderer::set_layout sets this for every layout that is not the original's.
     bool centre_small_maps{false};
+    /// Extra world-pixel overscroll margin past map edges for 3D camera panning into the grassy meadow apron (0 in 2D Classic).
+    int32_t overscroll_px{0};
     /// The zoom of the view: screen pixels per world pixel, one of the levels that view_zoom.hpp offers (from the map's limit up to 2; 1 is the original's picture). Everything that converts
     /// between the screen and the world reads it.
     float zoom{zoom::kNormal};
@@ -175,14 +184,14 @@ struct ViewportCamera {
     /// The world pixel under the CENTRE of the screen pixel that is `offset` screen pixels right of / below the view's corner (what a click, the cursor and the corners of a rubber band mean). At the
     /// zoom 1 it is the whole origin plus the offset (the input code has always done that sum with `world_x`, which is what the tests of the classic picture set); at another zoom it is
     /// zoom::world_at: the origin plus the offset and half a pixel over the zoom.
-    int32_t world_x_at(int32_t offset) const noexcept { return zoom == zoom::kNormal ? world_x + offset : zoom::world_at(static_cast<double>(x), zoom, offset); }
-    int32_t world_y_at(int32_t offset) const noexcept { return zoom == zoom::kNormal ? world_y + offset : zoom::world_at(static_cast<double>(y), zoom, offset); }
+    int32_t world_x_at(int32_t offset) const noexcept { return (zoom == zoom::kNormal && overscroll_px == 0) ? world_x + offset : zoom::world_at(static_cast<double>(x), zoom, offset); }
+    int32_t world_y_at(int32_t offset) const noexcept { return (zoom == zoom::kNormal && overscroll_px == 0) ? world_y + offset : zoom::world_at(static_cast<double>(y), zoom, offset); }
     /// The origin in screen pixels at the zoom (world pixels times the zoom): the edge scroll's and the minimap's numbers (edge_scroll.hpp). At the zoom 1 it is world_x / world_y.
-    int32_t origin_screen_x() const noexcept { return zoom == zoom::kNormal ? world_x : static_cast<int32_t>(std::lround(static_cast<double>(x) * static_cast<double>(zoom))); }
-    int32_t origin_screen_y() const noexcept { return zoom == zoom::kNormal ? world_y : static_cast<int32_t>(std::lround(static_cast<double>(y) * static_cast<double>(zoom))); }
+    int32_t origin_screen_x() const noexcept { return (zoom == zoom::kNormal && overscroll_px == 0) ? world_x : static_cast<int32_t>(std::lround(static_cast<double>(x) * static_cast<double>(zoom))); }
+    int32_t origin_screen_y() const noexcept { return (zoom == zoom::kNormal && overscroll_px == 0) ? world_y : static_cast<int32_t>(std::lround(static_cast<double>(y) * static_cast<double>(zoom))); }
     /// The world point in the middle of the view (the sound's listener)
-    int32_t centre_world_x() const noexcept { return zoom == zoom::kNormal ? world_x + viewport_w / 2 : static_cast<int32_t>(std::floor(static_cast<double>(x) + zoom::visible_exact(viewport_w, zoom) / 2.0)); }
-    int32_t centre_world_y() const noexcept { return zoom == zoom::kNormal ? world_y + viewport_h / 2 : static_cast<int32_t>(std::floor(static_cast<double>(y) + zoom::visible_exact(viewport_h, zoom) / 2.0)); }
+    int32_t centre_world_x() const noexcept { return (zoom == zoom::kNormal && overscroll_px == 0) ? world_x + viewport_w / 2 : static_cast<int32_t>(std::floor(static_cast<double>(x) + zoom::visible_exact(viewport_w, zoom) / 2.0)); }
+    int32_t centre_world_y() const noexcept { return (zoom == zoom::kNormal && overscroll_px == 0) ? world_y + viewport_h / 2 : static_cast<int32_t>(std::floor(static_cast<double>(y) + zoom::visible_exact(viewport_h, zoom) / 2.0)); }
 
     /// Moves the view by whole WORLD pixels (the scroll steps of the original's input task at the zoom 1) and keeps it inside the map.
     void scroll_pixels(int32_t dx, int32_t dy, uint32_t map_w, uint32_t map_h) {
@@ -194,6 +203,12 @@ struct ViewportCamera {
     void scroll_screen(int32_t dx, int32_t dy, uint32_t map_w, uint32_t map_h) {
         x += static_cast<float>(dx) / zoom;
         y += static_cast<float>(dy) / zoom;
+        clamp_to_bounds(map_w, map_h);
+    }
+    /// Moves the view by continuous fractional SCREEN pixels (smooth 60-144+ Hz 3D edge scrolling and dragging).
+    void scroll_screen_f(float dx, float dy, uint32_t map_w, uint32_t map_h) {
+        x += dx / zoom;
+        y += dy / zoom;
         clamp_to_bounds(map_w, map_h);
     }
     /// Puts the origin at a world point (on the grid of the zoom, inside the map): the start view, a test
@@ -248,6 +263,28 @@ public:
     virtual void set_alpha_scale(int32_t alpha) { (void)alpha; }
     virtual void fill_rect(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color) = 0;
     virtual void draw_rect(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color) = 0;
+    /// Horizontal quadratic-falloff `(1-t)^2` alpha gradient from `color.a` at left to `0` at right (or right->left when `reverse`).
+    /// Default 1px-step fallback for mock renderers in unit tests; `Renderer` overrides with a single GPU-filtered ramp draw call.
+    virtual void draw_gradient_h(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color, bool reverse = false) {
+        if (w <= 0 || h <= 0 || color.a == 0) return;
+        for (int32_t i = 0; i < w; ++i) {
+            const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(w);
+            const float t = reverse ? u : (1.0f - u);
+            const uint8_t a = static_cast<uint8_t>(std::lround(static_cast<float>(color.a) * t * t));
+            if (a > 0) fill_rect(x + i, y, 1, h, ants::assets::ColorRGBA{color.r, color.g, color.b, a});
+        }
+    }
+    /// Vertical quadratic-falloff `(1-t)^2` alpha gradient from `color.a` at top to `0` at bottom (or bottom->top when `reverse`).
+    /// Default 1px-step fallback for mock renderers in unit tests; `Renderer` overrides with a single GPU-filtered ramp draw call.
+    virtual void draw_gradient_v(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color, bool reverse = false) {
+        if (w <= 0 || h <= 0 || color.a == 0) return;
+        for (int32_t j = 0; j < h; ++j) {
+            const float u = (static_cast<float>(j) + 0.5f) / static_cast<float>(h);
+            const float t = reverse ? u : (1.0f - u);
+            const uint8_t a = static_cast<uint8_t>(std::lround(static_cast<float>(color.a) * t * t));
+            if (a > 0) fill_rect(x, y + j, w, 1, ants::assets::ColorRGBA{color.r, color.g, color.b, a});
+        }
+    }
     virtual void draw_text(const std::string& text, int32_t x, int32_t y, ants::assets::ColorRGBA color) = 0;
     virtual void draw_text(const std::string& text, int32_t x, int32_t y, ants::assets::ColorRGBA color, FontSize size) {
         (void)size;
@@ -312,6 +349,12 @@ public:
             }
         }
     }
+    /// Cached variant of draw_rgba_image: a nonzero `revision` matching the last uploaded image skips the GPU upload.
+    /// Default fallback forwards to draw_rgba_image so mock IRenderers in tests require no changes.
+    virtual void draw_rgba_image_cached(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* rgba, uint64_t revision) {
+        (void)revision;
+        draw_rgba_image(x, y, w, h, rgba);
+    }
     /// The same for a picture whose pixels may be see-through (alpha 0 .. 255 laid over what is there): the windows' pictures that the game cuts out of the original's bitmaps and the pieces of the original's
     /// corner. The default draws a pixel at a time, as draw_rgba_image's does.
     virtual void draw_rgba_blended(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* rgba) {
@@ -321,6 +364,18 @@ public:
                 if (px[3] != 0) fill_rect(x + i, y + j, 1, 1, ants::assets::ColorRGBA{px[0], px[1], px[2], px[3]});
             }
         }
+    }
+    /// Draws a tightly packed RGBA8 image of `tex_w x tex_h` pixels (typically HiDPI / supersampled)
+    /// into logical canvas rectangle `(dx, dy, dw, dh)` with alpha blending and linear filtering.
+    /// A nonzero `revision` matching the last uploaded image in `slot` skips the GPU texture upload.
+    /// Default fallback for mock/headless renderers is a no-op so unit tests require no overrides.
+    virtual void draw_rgba_scaled_blended(int32_t dx, int32_t dy, int32_t dw, int32_t dh,
+                                          int32_t tex_w, int32_t tex_h,
+                                          const uint8_t* rgba,
+                                          uint64_t revision = 0u,
+                                          uint32_t slot = 0u) {
+        (void)dx; (void)dy; (void)dw; (void)dh;
+        (void)tex_w; (void)tex_h; (void)rgba; (void)revision; (void)slot;
     }
     /// Draws a cached 8-bit PNG file scaled from source rect `(sx, sy, sw, sh)` (full image when sw<=0||sh<=0)
     /// into `(dx, dy, dw, dh)` with linear filtering and active alpha_scale. Returns true if drawn.
@@ -344,6 +399,21 @@ public:
         (void)level; (void)world; (void)grid; (void)out; (void)max_side;
         if (why != nullptr) *why = "this renderer draws no offscreen images";
         return false;
+    }
+    /// Live 3D showcase helpers (overridden by Renderer when Renderer3D is active; default false in 2D/headless).
+    virtual bool render_3d_podium_stage(const render3d::PodiumStageParams& params) {
+        (void)params;
+        return false;
+    }
+    virtual bool render_3d_ant_portraits(const std::vector<render3d::AntPortraitRequest>& requests) {
+        (void)requests;
+        return false;
+    }
+    /// Draws the real 3D `lunchbox.glb` model inside a HUD badge well using scoped studio lighting
+    /// (overridden by Renderer when Renderer3D is active; default no-op in 2D/headless).
+    virtual void draw_hud_lunchbox_icon(const LayoutRect& well, float time_sec) {
+        (void)well;
+        (void)time_sec;
     }
 };
 
@@ -482,6 +552,11 @@ public:
     /// the output's scale is not the sheet's (a window of another size), nearest when it is (a copy that is exact). (renderer_art.cpp)
     void draw_art(const hud_art::Art& art, int32_t sprite, int32_t x, int32_t y, int32_t w, int32_t h, int32_t sx, int32_t sy, int32_t sw, int32_t sh) override;
     void draw_rgba_blended(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* rgba) override;
+    void draw_rgba_scaled_blended(int32_t dx, int32_t dy, int32_t dw, int32_t dh,
+                                  int32_t tex_w, int32_t tex_h,
+                                  const uint8_t* rgba,
+                                  uint64_t revision = 0u,
+                                  uint32_t slot = 0u) override;
     bool draw_png_file(const std::string& path,
                        int32_t dx, int32_t dy, int32_t dw, int32_t dh,
                        int32_t sx = 0, int32_t sy = 0, int32_t sw = 0, int32_t sh = 0) override;
@@ -506,6 +581,8 @@ public:
     const LayoutPoint& origin() const noexcept { return origin_; }
     void fill_rect(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color) override;
     void draw_rect(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color) override;
+    void draw_gradient_h(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color, bool reverse = false) override;
+    void draw_gradient_v(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color, bool reverse = false) override;
     void draw_text(const std::string& text, int32_t x, int32_t y, ants::assets::ColorRGBA color) override;
     void draw_text(const std::string& text, int32_t x, int32_t y, ants::assets::ColorRGBA color, FontSize size) override;
     void draw_text_squeezed(const std::string& text, int32_t x, int32_t y, ants::assets::ColorRGBA color, FontSize size, int32_t max_width) override;
@@ -568,6 +645,7 @@ public:
     static constexpr int32_t kFixedCellW = 8;
     static constexpr int32_t kFixedCellH = 15;
     void draw_rgba_image(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* rgba) override;
+    void draw_rgba_image_cached(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* rgba, uint64_t revision) override;
 
     // Camera Accessors
     ViewportCamera& camera() noexcept { return camera_; }
@@ -576,6 +654,16 @@ public:
     bool enable_view_3d(const std::string& override_models_dir = {}, std::string* error_out = nullptr);
     void disable_view_3d() noexcept;
     bool is_view_3d_active() const noexcept { return view_3d_active_; }
+    static bool parse_lighting_preset(const std::string& name, render3d::LightingPreset& out) noexcept;
+    void set_lighting_preset_3d(render3d::LightingPreset preset) noexcept { lighting_preset_3d_ = preset; }
+    bool set_lighting_preset_3d(const std::string& name) noexcept;
+    render3d::LightingPreset lighting_preset_3d() const noexcept { return lighting_preset_3d_; }
+    void set_graphics_quality_3d(render3d::GraphicsQuality quality) noexcept { graphics_quality_3d_ = quality; }
+    render3d::GraphicsQuality graphics_quality_3d() const noexcept { return graphics_quality_3d_; }
+    void set_shadows_3d(bool enabled) noexcept { shadows_enabled_3d_ = enabled; }
+    bool shadows_3d() const noexcept { return shadows_enabled_3d_; }
+    void set_custom_team_colors(const CustomTeamColors& overrides);
+    const CustomTeamColors& custom_team_colors() const noexcept { return custom_team_colors_; }
     void set_flyover_camera(const render3d::FlyoverCamera3D& cam) noexcept { flyover_camera_ = cam; }
     void clear_flyover_camera() noexcept { flyover_camera_ = render3d::FlyoverCamera3D{}; }
     const render3d::FlyoverCamera3D& flyover_camera() const noexcept { return flyover_camera_; }
@@ -606,6 +694,9 @@ public:
     /// tiles). Nothing of the live game changes: the level that the renderer shows, the camera, the layout, the picture and the clip are put back (the preview of a map does not touch a match).
     bool render_world_image(const ants::assets::LevelData& level, const ants::sim::WorldState& world, const ants::sim::Grid& grid, WorldImage& out, std::string* why = nullptr,
                             int32_t max_side = 0) override;
+    bool render_3d_podium_stage(const render3d::PodiumStageParams& params) override;
+    bool render_3d_ant_portraits(const std::vector<render3d::AntPortraitRequest>& requests) override;
+    void draw_hud_lunchbox_icon(const LayoutRect& well, float time_sec) override;
     static size_t get_anim_subitem_by_time(const ants::assets::AnimationSequence& seq, uint32_t now_ms);
 
     // Template animation clock (terrain, objects). It starts at set_level(); tests can pin it to a fixed ms value.
@@ -625,6 +716,13 @@ public:
     /// The game's own pointer at the click point (screen_x, screen_y): the original's sprites, or, when `art` is given (the HUD art that is in use: hud_art.hpp), its cursor of the same name drawn from
     /// the sheet of the output's scale. The art's cursor is used only while it keeps the original's click point, frame times and sprite sizes (hud_art::cursor_fits); otherwise the original's is drawn.
     void render_software_cursor(CursorType type, int32_t screen_x, int32_t screen_y, uint32_t anim_tick = 0, const hud_art::Art* art = nullptr);
+    /// Custom 3D OS hardware cursor controls (zero-latency native cursor on desktop; software texture fallback on web/headless).
+    void set_hardware_cursor_enabled(bool enabled) noexcept { hw_cursor_allowed_ = enabled; }
+    void set_cursor_size_3d(int slider_val);
+    int cursor_size_3d() const noexcept { return cursor_size_3d_; }
+    bool uses_hardware_cursor_3d() const noexcept;
+    void apply_hardware_cursor_3d(CursorType type);
+    void restore_default_cursor() noexcept;
 
 private:
     void render_terrain_layer1(const SceneList& scene);
@@ -713,7 +811,7 @@ private:
     TextureHandle rgba_texture_{};         // streaming texture for draw_rgba_image
     uint64_t art_generation_{0};                           // the HUD art that art_textures_ were made from (hud_art::Art::generation; 0: none)
     uint64_t cursor_art_generation_{0};                    // the HUD art that cursor_art_fit_ was asked for
-    std::array<int8_t, 14> cursor_art_fit_{};              // for each CursorType: whether that art's cursor fits the original's (-1: not asked yet, 0: no, 1: yes)
+    std::array<int8_t, 15> cursor_art_fit_{};              // for each CursorType: whether that art's cursor fits the original's (-1: not asked yet, 0: no, 1: yes)
     std::array<bool, 6> art_failed_{};                     // a sheet that could not be read or made a texture: said once, and not tried again until another set comes
     std::array<TextureHandle, 6> art_textures_{};          // its sheets at 1x, 2x and 3x (then the second sheet's, if the set has one), made when first needed
     int32_t art_texture_limit_{0};                         // (for the tests) the largest side of a texture that is made; 0: the device's own
@@ -722,8 +820,16 @@ private:
     int32_t art_scale_for_output(double* out = nullptr) const;
     std::array<TextureHandle, 12> fixed_glyphs_{};   // draw_fixed_text: '0' .. '9', '-' and '+', built on first use
     std::unordered_map<uint64_t, TextureHandle> blend_textures_;   // draw_rgba_blended: one for each different picture (by what it holds)
+    struct ScaledRgbaSlot {
+        TextureHandle texture{};
+        int32_t w{0};
+        int32_t h{0};
+        uint64_t rev{0};
+    };
+    std::unordered_map<uint32_t, ScaledRgbaSlot> scaled_rgba_slots_;   // draw_rgba_scaled_blended: independent cached HiDPI streaming slots
     int32_t rgba_texture_w_{0};
     int32_t rgba_texture_h_{0};
+    uint64_t rgba_texture_rev_{0};
     const ants::assets::AssetArchive* archive_{nullptr};
     std::unique_ptr<TextureCache> texture_cache_;
     ViewportCamera camera_;
@@ -890,6 +996,10 @@ private:
     std::unique_ptr<render3d::Renderer3D> renderer_3d_;
     bool view_3d_active_{false};
     bool in_world_image_{false};
+    render3d::LightingPreset lighting_preset_3d_{};
+    render3d::GraphicsQuality graphics_quality_3d_{};
+    bool shadows_enabled_3d_{true};
+    CustomTeamColors custom_team_colors_{};
     render3d::FlyoverCamera3D flyover_camera_{};
     struct CachedPngTexture {
         TextureHandle texture{};
@@ -899,6 +1009,22 @@ private:
     };
     std::unordered_map<std::string, CachedPngTexture> png_textures_;
     const CachedPngTexture* load_png_texture(const std::string& path);
+    // Lazily-cached 256x1 / 1x256 linear-filtered quadratic alpha ramps: [0]=H fwd, [1]=H rev, [2]=V fwd, [3]=V rev.
+    std::array<TextureHandle, 4> gradient_textures_{};
+    TextureHandle ensure_gradient_texture(bool vertical, bool reverse);
+    void draw_gradient(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color, bool vertical, bool reverse);
+    // Custom 3D cursor assets (assets/ui_3d/cursors/*.png): OS hardware cursors on desktop + linear GPU textures on web/headless.
+    static constexpr size_t kCursorTypeCount = 15;
+    bool hw_cursor_allowed_{false};
+    bool cursors_3d_loaded_{false};
+    bool hw_cursors_ready_{false};
+    int32_t hw_cursor_applied_{-1};
+    int cursor_size_3d_{50};  // 0..99 slider (0 -> 18 px, 50 -> 32 px, 99 -> 64 px @ 1x DPI)
+    std::array<SDL_Cursor*, kCursorTypeCount> hw_cursors_3d_{};
+    std::array<TextureHandle, kCursorTypeCount> sw_cursors_3d_{};
+    void ensure_cursors_3d_loaded();
+    void drop_cursors_3d() noexcept;
+    bool draw_cursor_3d_texture(CursorType type, int32_t screen_x, int32_t screen_y);
 };
 
 } // namespace ants::app

@@ -1,0 +1,41 @@
+'use strict';
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('antsBridge', {
+  getPlatformInfo: () => ipcRenderer.invoke('platform:info'),
+  listMaps: () => ipcRenderer.invoke('maps:list'),
+  fetchMatchHistory: (options) => ipcRenderer.invoke('history:fetch', options),
+  fetchMatchDetail: (id) => ipcRenderer.invoke('history:detail', id),
+  fetchDeathMap: (mapName) => ipcRenderer.invoke('history:deaths', mapName),
+  onDeeplinkJoin: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('deeplink:join', listener);
+    return () => ipcRenderer.removeListener('deeplink:join', listener);
+  },
+  loadSettings: () => ipcRenderer.invoke('settings:load'),
+  saveSettings: (patch) => ipcRenderer.invoke('settings:save', patch),
+  loadGameSettings: () => ipcRenderer.invoke('gameSettings:load'),
+  saveGameSettings: (patch) => ipcRenderer.invoke('gameSettings:save', patch),
+  fetchHubState: () => ipcRenderer.invoke('hub:fetchState'),
+  loginDiscord: () => ipcRenderer.invoke('auth:loginDiscord'),
+  logoutDiscord: () => ipcRenderer.invoke('auth:logoutDiscord'),
+  checkForUpdates: () => ipcRenderer.invoke('updater:check'),
+  installUpdate: () => ipcRenderer.invoke('updater:install'),
+  onUpdaterStatus: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('updater:status', listener);
+    return () => ipcRenderer.removeListener('updater:status', listener);
+  },
+  launchGame: (options) => ipcRenderer.invoke('game:launch', options),
+  pickBinary: () => ipcRenderer.invoke('dialog:pickBinary'),
+  onGameStatus: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('game:status', listener);
+    return () => ipcRenderer.removeListener('game:status', listener);
+  },
+  windowControl: (action) => ipcRenderer.send('window:control', action),
+});

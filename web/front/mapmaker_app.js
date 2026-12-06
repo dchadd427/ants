@@ -56,7 +56,7 @@
     function showFacts() {
         var f = map.file, kind = f.kind;
         $('map-name').value = map.name;
-        doc.title = map.name + ' - Map maker - Ants (1998)';
+        doc.title = map.name + ' - Map maker - Ants!';
         var rules = kind === 'extended' ? f.rules : 0;
         setTags('top-tags', kind); setTags('side-tags', kind, rules); fillRules($('side-rules'), rules);
         $('s-rows').textContent = f.rows; $('s-cols').textContent = f.columns;
@@ -393,8 +393,8 @@
             onCopy: function (rec) { if (!dialogs.isOpen()) convertOr(function () { if (!dialogs.isOpen()) converterOf().copy(read(rec)); }); },
             onNew: function () { if (!dialogs.isOpen()) ACTIONS['new'](); },
             onBack: function () { if (dialogs.isOpen()) return; mine.hide(); var b = doc.querySelector('[data-act="mine"]'); (b && b.offsetParent ? b : doc.querySelector('[data-act="menu"]')).focus(); },
-            onShow: function () { $('top').hidden = $('body').hidden = true; doc.title = 'My maps - Map maker - Ants (1998)'; },
-            onHide: function () { $('top').hidden = $('body').hidden = false; doc.title = map.name + ' - Map maker - Ants (1998)'; }
+            onShow: function () { $('top').hidden = $('body').hidden = true; doc.title = 'My maps - Map maker - Ants!'; },
+            onHide: function () { $('top').hidden = $('body').hidden = false; doc.title = map.name + ' - Map maker - Ants!'; }
         };
     }
 
@@ -499,7 +499,7 @@
             b.disabled = false;
         });
         $('map-name').disabled = false;
-        $('map-name').addEventListener('input', function () { map.name = $('map-name').value; doc.title = map.name + ' - Map maker - Ants (1998)'; });
+        $('map-name').addEventListener('input', function () { map.name = $('map-name').value; doc.title = map.name + ' - Map maker - Ants!'; });
         $('file-in').addEventListener('change', function () { var f = $('file-in').files[0]; $('file-in').value = ''; if (f) openFile(f); });
         $('boot').hidden = true;
         var made = core.blank(31, 31, GROUND, EGGS, MINUTES, 'new_map');
@@ -554,7 +554,7 @@
             edges();
             if (!win.MapSprites) { tools.use(win.MapGround, null); return note(flat); }
             sprites = win.MapSprites.create({
-                doc: doc, win: win, onChange: function () { canvas.redraw(); },
+                doc: doc, win: win, base: 'mapmaker_atlas_3d/', onChange: function () { canvas.redraw(); },
                 onReady: function () { canvas.setSprites(sprites); tools.use(win.MapGround, sprites); canvas.refreshMini(); },
                 onFail: function () { canvas.setSprites(null); tools.use(win.MapGround, null); note(flat); }
             });

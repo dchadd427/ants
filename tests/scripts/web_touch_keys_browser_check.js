@@ -4,7 +4,7 @@
 //   * upright (390 x 844, 360 x 640, 320 x 568): seven buttons, one row under the picture (All ants on a row of its own under 364 px, the other six three to a row under 294), every target at least 44 x 44 CSS px with at least 6 px between, and the picture's box is
 //     the size that it has with the buttons off (the row takes no room from it);
 //   * All ants picks the ants (the count is the game's own), None clears, Home picks the hill, Next picks one ant and moves the view, Stop leaves the selection as it is, None is dimmed with nothing picked and
-//     then sends nothing, More opens the list and a choice sends its key (Quick help opens the game's dialog, and the buttons are hidden while it is up and come back when it closes);
+//     then sends nothing, More opens the list and a choice sends its key;
 //   * a tap on a button is no tap on the game: the touch model's counters, the pointer and what is picked are as before when a button that changes nothing is tapped;
 //   * the settings panel hides the buttons while it is up (a tap on the gear, then Resume); the Touch buttons row turns them off and on, remembered under ants.touchkeys;
 //   * sideways (844 x 390, 740 x 360, 667 x 375) in the page: one column in the page's free margin left of the stage, the picture exactly the size it has with the buttons off; in fullscreen (the
@@ -131,18 +131,15 @@ async function run(engine) {
         await tap(page, 'all');
         const moreBtn = await rect(page, '.tk-morebtn');
         await page.touchscreen.tap(moreBtn.x + moreBtn.w / 2, moreBtn.y + moreBtn.h / 2); await sleep(500);
-        ok(tag + 'More opens a list of seven', await page.evaluate(() => { const m = document.querySelector('.tk-more'); return !m.hidden && getComputedStyle(m).display !== 'none' && m.children.length === 7; }));
+        ok(tag + 'More opens a list of two', await page.evaluate(() => { const m = document.querySelector('.tk-more'); return !m.hidden && getComputedStyle(m).display !== 'none' && m.children.length === 2; }));
         const items = await page.evaluate(() => [].map.call(document.querySelectorAll('.tk-more .tk-btn'), (b) => { const r = b.getBoundingClientRect(); return [r.width, r.height]; }));
         ok(tag + 'every item of the list is at least 44 x 44', items.every((r) => r[0] >= 43.9 && r[1] >= 43.9), items);
         await shot(page, 'upright_more.png');
         const sel = await probes(page);
-        const help = await rect(page, '.tk-more [data-key=help]');
-        await page.touchscreen.tap(help.x + help.w / 2, help.y + help.h / 2); await sleep(900);
+        const health = await rect(page, '.tk-more [data-key=health]');
+        await page.touchscreen.tap(health.x + health.w / 2, health.y + health.h / 2); await sleep(900);
         const d = await probes(page);
-        expect(tag + 'Quick help sends F1: the game\'s dialog is open and the selection is as it was', [d.dialog, d.sel], [1, sel.sel]);
-        ok(tag + '...the list closed after the choice and the buttons are hidden while the dialog is up', !(await bar(page)).shown);
-        await page.keyboard.press('Escape'); await sleep(900);
-        expect(tag + '...Esc closes the dialog and the buttons are back', [(await probes(page)).dialog, (await bar(page)).shown], [0, true]);
+        expect(tag + 'Health marks sends Ctrl+L: the selection is as it was and the list closed', [d.sel, await page.evaluate(() => document.querySelector('.tk-more').hidden)], [sel.sel, true]);
         // the settings panel
         const gear = await rect(page, '#settings-btn');
         await page.touchscreen.tap(gear.x + gear.w / 2, gear.y + gear.h / 2); await sleep(1000);

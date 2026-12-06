@@ -246,11 +246,15 @@ class Stand(quick_http.QuickThreadingHTTPServer):
 
 def mini_conf(tmp, port, hub_port, stand_port, dead_port, error_level="error"):
     """The real text of the zones, the maps and the blocks in a small server: the hub's name is this machine's port, the game server's is a stand-in's, and the logs are real files."""
-    zones = "\n  ".join(re.findall(r"limit_req_zone \$binary_remote_addr zone=ants_hub_(?:login|callback|session|req):[^;]+;", HEAD) + re.findall(r"limit_conn_zone \$binary_remote_addr zone=ants_hub_conn:[^;]+;", HEAD))
+    zones = "\n  ".join(re.findall(r"limit_req_zone \$binary_remote_addr zone=ants_hub_(?:login|callback|session|req|desktop_start|desktop_poll):[^;]+;", HEAD) + re.findall(r"limit_conn_zone \$binary_remote_addr zone=ants_hub_conn:[^;]+;", HEAD))
     zones += "\n  " + re.search(r"log_format ants_noquery [^;]+;", HEAD).group(0)
     zones += "\n  map $request_uri $ants_path {%s}" % stats.block_of(HEAD, "map $request_uri $ants_path ")                              # (the format writes the path that was asked for)
     zones += "\n  map \"$http_origin|$host\" $ants_ws_origin_ok {%s}" % stats.block_of(HEAD, "map \"$http_origin|$host\" $ants_ws_origin_ok ")      # (the game door refuses the origin of another site)
-    maps = "\n  ".join("map $http_cookie $%s {%s}" % (name, stats.block_of(HEAD, "map $http_cookie $%s " % name)) for name in ("hub_cookie_session", "hub_cookie_state"))
+    maps = "\n  ".join(
+        ["map $http_cookie $%s {%s}" % (name, stats.block_of(HEAD, "map $http_cookie $%s " % name)) for name in ("hub_cookie_session", "hub_cookie_state", "hub_has_cookie")]
+        + ["map $http_authorization $hub_bearer_session {%s}" % stats.block_of(HEAD, "map $http_authorization $hub_bearer_session ")]
+        + ['map "$http_origin|$http_cookie|$http_sec_fetch_site|$http_authorization" $hub_ws_authorization {%s}' % stats.block_of(HEAD, 'map "$http_origin|$http_cookie|$http_sec_fetch_site|$http_authorization" $hub_ws_authorization ')]
+    )
 
     def block(header, where):
         text = stats.block_of(CONF, header)

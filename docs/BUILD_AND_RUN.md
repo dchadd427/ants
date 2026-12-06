@@ -75,7 +75,8 @@ To build and launch the desktop game in one step, from the repository folder:
 On Windows the same is `start_game.bat`, with the same options. `start_game.bat` mirrors the shell script, but no automated test runs it (one test only reads the text of its banner): if it misbehaves, its `--dry-run` output shows what it would start.
 
 - The script builds the game every time it starts: an incremental build of the target `ants`, quick when nothing changed. When the configure or the build fails it stops with the compiler's messages, so it never starts a game from an older build.
-- With no options it opens one game with the start menu, then the original's screens as always ([`CONTROLS.md`](CONTROLS.md#which-command-lines-show-the-menu) says which options skip the menu).
+- With no options it opens one game with the start menu, then the original's screens as always ([`CONTROLS.md`](CONTROLS.md#which-command-lines-show-the-menu) says which options skip the menu). When a local dev stack (`electron-client/scripts/dev_stack.js`) is running on `http://127.0.0.1:8080`, single-window non-dry-run launches automatically pass `--server ws://127.0.0.1:8080/ws` unless `--server`, `--join-url`, `--host`, `--join`, `--headless`, or `ANTS_NO_LOCAL_DEV=1` is set (`ants` itself never probes localhost).
+- Release/packaged builds configured with `-DANTS_RELEASE_BUILD=ON` (used by release workflows and required by `tools/package_game.py` unless `--allow-dev-build` is passed) hard-block all loopback/local server addresses across CLI flags, `ants.cfg`, `rejoin.txt`, and HTTP/WebSocket clients. Packaged Electron (`app.isPackaged`) likewise ignores `ANTS_DEV_MODE` / `ANTS_SERVER_URL` and clamps loopback URLs to `https://beta.playants.org`.
 - Every other argument goes to every window it starts: they are the game's own options ([`COMMAND_LINE.md`](COMMAND_LINE.md)).
 
 | Command | What starts |
@@ -95,7 +96,7 @@ On Windows the same is `start_game.bat`, with the same options. `start_game.bat`
 
 A game's own options given without `--players` (`--host`, `--join`, `--bot`, `--lan-list`, `--headless`, `--screenshot`, `--map`) make it a single game: `./start_game.sh --host --name Alice` is one window. `--bot` cannot be combined with `--players 2` to `--players 4`: the extra windows are guests, and a guest runs no bots. For a game against bots use one window (`./start_game.sh --bot 1:medium`), or `--host --bot 2:medium` and let others join.
 
-The scripts read three environment variables: `ANTS_PORT` (the rig's room, port 4001 unless set), and `ANTS_NAMES_SEED` and `ANTS_CMAKE` (`start_game.sh` only). They are in [`COMMAND_LINE.md`](COMMAND_LINE.md#environment-variables).
+The scripts read four environment variables: `ANTS_PORT` (the rig's room, port 4001 unless set), `ANTS_NO_LOCAL_DEV` (`1` disables automatic `127.0.0.1:8080` dev-stack forwarding), and `ANTS_NAMES_SEED` and `ANTS_CMAKE` (`start_game.sh` only). They are in [`COMMAND_LINE.md`](COMMAND_LINE.md#environment-variables).
 
 ### Manual CMake Build
 

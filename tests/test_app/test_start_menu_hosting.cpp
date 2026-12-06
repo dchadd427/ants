@@ -1490,4 +1490,110 @@ void run_start_menu_hosting_tests() {
         d.menu.show_main();
         ASSERT_EQ(d.menu.selected(), MenuId::Single);
     } TEST_END();
+
+    TEST_CASE("M13.1 Cross-play server & menu model: loopback ws:// is accepted via --server while remote ws:// stays rejected; HostVisibility and OpenLobbies work without altering classic 2D layouts") {
+        // Loopback ws:// accepted and round-tripped; remote ws:// rejected with encryption notice
+        const char* loopback_ws[] = {"ws://127.0.0.1:8080/ws", "ws://localhost:8080/ws", "ws://[::1]:8080/ws", "ws://127.0.0.1/ws"};
+        for (const char* text : loopback_ws) {
+            ServerAddress s;
+            std::string why;
+            ASSERT_TRUE(parse_server(text, s, why));
+            ASSERT_FALSE(s.tcp);
+            ASSERT_FALSE(s.tls);
+            ServerAddress back;
+            ASSERT_TRUE(parse_server(server_label(s), back, why));
+            ASSERT_TRUE(back == s);
+            ASSERT_EQ(server_url(s), std::string(text));
+        }
+        {
+            ServerAddress s;
+            std::string why;
+            ASSERT_TRUE(parse_server("ws://127.0.0.1:8080/ws", s, why));
+            ASSERT_EQ(server_display(s), std::string("127.0.0.1:8080"));
+            ASSERT_FALSE(parse_server("ws://beta.playants.org/ws", s, why));
+            ASSERT_TRUE(why.find("not encrypted") != std::string::npos);
+        }
+        // HostVisibility default, persistence, cycler opt-in, and MenuRequest carry-through
+        {
+            TempDir temp;
+            ConfigStore store;
+            store.set_location(temp.file("settings.ini"));
+            MenuSettings s;
+            ASSERT_EQ(s.host_visibility, HostVisibility::Public);
+            s.host_visibility = HostVisibility::Private;
+            s.write(store, MenuSetting::HostVisibility);
+            ASSERT_EQ(store.get_string("host_visibility", "", 32), std::string("private"));
+            MenuSettings loaded;
+            loaded.load(store);
+            ASSERT_EQ(loaded.host_visibility, HostVisibility::Private);
+            store.set_string("host_visibility", "bogus");
+            loaded.load(store);
+            ASSERT_EQ(loaded.host_visibility, HostVisibility::Public);
+        }
+        {
+            Rig r;
+            ASSERT_EQ(r.menu.host_visibility(), HostVisibility::Public);
+            r.menu.open_online_lobbies();
+            ASSERT_EQ(r.take().type, MenuRequest::Type::OpenLobbies);
+
+            r.menu.set_show_host_visibility(true);
+            r.to_panel(MenuId::HostOnline);
+            ASSERT_TRUE(r.exists(MenuId::HostVisibility));
+            ASSERT_EQ(r.element(MenuId::HostVisibility).value, std::string("Public"));
+            r.click(MenuId::HostVisibility);
+            ASSERT_EQ(r.element(MenuId::HostVisibility).value, std::string("Private"));
+            ASSERT_EQ(r.menu.host_visibility(), HostVisibility::Private);
+            ASSERT_TRUE(!r.changes.empty() && r.changes.back() == MenuSetting::HostVisibility);
+            r.click(MenuId::Host);
+            const MenuRequest req = r.take();
+            ASSERT_EQ(req.type, MenuRequest::Type::Host);
+            ASSERT_EQ(req.visibility, HostVisibility::Private);
+        }
+        // Release-build loopback policy: is_loopback_host, is_server_allowed_in_build, is_url_allowed_in_build
+        {
+            for (const char* lb : {"localhost", "LOCALHOST", "localhost.", "sub.localhost", "api.dev.LOCALHOST.",
+                                   "127.0.0.1", "127.0.0.2", "127.255.255.254", "0.0.0.0",
+                                   "::1", "[::1]", "[::1%lo0]", "0:0:0:0:0:0:0:1", "0000:0000:0000:0000:0000:0000:0000:0001",
+                                   "::", "0:0:0:0:0:0:0:0", "::ffff:127.0.0.1", "[::ffff:127.1.2.3]", "::ffff:7f00:1",
+                                   "0:0:0:0:0:ffff:127.0.0.1", "::ffff:0.0.0.0", "  127.0.0.1  "}) {
+                ASSERT_TRUE(is_loopback_host(lb));
+            }
+            for (const char* non_lb : {"beta.playants.org", "playants.org", "localhost.example.com", "127.0.0.1.example.com",
+                                       "192.168.1.20", "10.0.0.5", "172.16.0.1", "8.8.8.8", "fe80::1", "2001:db8::1", ""}) {
+                ASSERT_FALSE(is_loopback_host(non_lb));
+            }
+            ServerAddress pub;
+            ASSERT_EQ(pub.host, std::string("beta.playants.org"));
+            ASSERT_TRUE(is_server_allowed_in_build(pub, false));
+            ASSERT_TRUE(is_server_allowed_in_build(pub, true));
+
+            ServerAddress lan;
+            std::string why;
+            ASSERT_TRUE(parse_server("192.168.1.20:4001", lan, why));
+            ASSERT_TRUE(is_server_allowed_in_build(lan, false));
+            ASSERT_TRUE(is_server_allowed_in_build(lan, true));
+
+            for (const char* lb_srv : {"ws://127.0.0.1:8080/ws", "ws://localhost:8080/ws", "ws://[::1]:8080/ws",
+                                       "127.0.0.1:4001", "localhost:4001", "[::1]:4001", "127.0.0.2:4001", "0.0.0.0:4001"}) {
+                ServerAddress s;
+                ASSERT_TRUE(parse_server(lb_srv, s, why));
+                ASSERT_TRUE(is_server_allowed_in_build(s, false));
+                ASSERT_FALSE(is_server_allowed_in_build(s, true));
+            }
+
+            for (const char* lb_url : {"http://127.0.0.1:8080", "https://localhost/api", "ws://127.0.0.1:8080/ws",
+                                       "wss://[::1]:443/ws", "http://sub.localhost:8080", "http://0.0.0.0:8080",
+                                       "wss://[::ffff:127.0.0.1]/ws", "http://user@127.0.0.1:8080"}) {
+                ASSERT_TRUE(is_url_allowed_in_build(lb_url, false));
+                ASSERT_FALSE(is_url_allowed_in_build(lb_url, true));
+            }
+            for (const char* ok_url : {"https://beta.playants.org", "wss://beta.playants.org/ws",
+                                       "http://192.168.1.20:8080", "wss://10.0.0.5:443/ws"}) {
+                ASSERT_TRUE(is_url_allowed_in_build(ok_url, false));
+                ASSERT_TRUE(is_url_allowed_in_build(ok_url, true));
+            }
+            ASSERT_FALSE(is_url_allowed_in_build("not-a-url", true));
+            ASSERT_FALSE(is_url_allowed_in_build("ftp://beta.playants.org", true));
+        }
+    } TEST_END();
 }

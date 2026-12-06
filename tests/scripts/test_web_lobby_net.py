@@ -103,8 +103,7 @@ class TheBudgetChecksAreNotVacuous(unittest.TestCase):
     """the mutants of tests/data/lobby_budget_mutants.json (the list that tools/mutate.py runs too, with `--keep-going --jobs 1`) on a COPY of the files, one at a time: each must make the client check fail
     (a command that exits non-zero), and the copy with nothing changed must pass, so that a failure is the change's. The chat's own are in lobby_chat_mutants.json (test_web_lobby_chat.py)."""
 
-    FILES = ("web/front/lobby_net.js", "web/rejoin_key.js", "web/alert_core.js", "tests/scripts/web_lobby_client_check.js", "tests/data/lobby_messages.txt", "include/ants_net/flood.hpp",      # (the check reads the golden messages and, from the header, the server's limits)
-             "web/lobby.html", "web/local_time.js", "tests/scripts/quiet_time.js", "web/shell.html", "web/front/lobby_rules.js", "web/front/name_letters.js", "web/front/player_name.js", "web/front/lobby_chat.js", "web/front/rematch.js", "web/front/game_modes.js", "web/front/game_type.js", "web/front/room_fog.js", "web/front/room_sheet.js", "web/front/seat_menu.js", "web/shapes.js", "tests/scripts/web_name_check.js", "tests/scripts/web_page_harness.js", "web/home/home.js", "web/home/games.js", "web/home/alerts.js", "web/home/alerts.css")      # (and the page in a fake browser: a team press that the page's pace refuses)
+    FILES = ("web/front/lobby_net.js", "web/front/name_letters.js", "tests/scripts/web_lobby_client_check.js", "tests/data/lobby_messages.txt", "include/ants_net/flood.hpp")      # (the check reads the golden messages and, from the header, the server's limits)
 
     @classmethod
     def setUpClass(cls):
@@ -134,8 +133,6 @@ class TheBudgetChecksAreNotVacuous(unittest.TestCase):
         for kind in ("move", "plan", "rename", "remove", "ready"):
             for needed in ("at_the_servers_own_bucket", "burst_without_reserve", "rate_without_margin", "rate_a_little_fast", "rate_too_slow", "burst_of_one"):
                 self.assertIn("net_%s_%s" % (kind, needed), ids, "every kind needs the proof of its pace and its margin under the server's: " + kind)
-        for needed in ("page_team_press_ignores_the_refusal", "page_team_press_keeps_the_press_that_the_pace_refused"):
-            self.assertIn(needed, ids, "a team press that the page's pace refuses must show the room's teams: " + needed)
 
     def test_every_mutant_is_seen(self):
         missed = []
@@ -176,30 +173,29 @@ class ThePublicRoomChecksAreNotVacuous(TheBudgetChecksAreNotVacuous):
             self.assertIn(needed, ids)
 
 
-@unittest.skipUnless(NODE, "node is not installed: the page's side of ready up was NOT run (tests/scripts/web_lobby_net_check.js, web_lobby_client_check.js, web_lobby_rules_check.js, web_name_check.js)")
+@unittest.skipUnless(NODE, "node is not installed: the page's side of ready up was NOT run (tests/scripts/web_lobby_net_check.js, web_lobby_client_check.js)")
 class TheReadyChecksAreNotVacuous(TheBudgetChecksAreNotVacuous):
-    """the mutants of ready up in the page (the ones of tests/data/ready_up_mutants.json that change a file of web/: the codec, the page's request and its START that waits, the cards and the line under START, the
-    press; the C++ ones need a build and are run by tools/mutate.py) on a COPY of the files, as the class above does for the paces; the same three tests run on this list."""
+    """the mutants of ready up in web/front/lobby_net.js (the ones of tests/data/ready_up_mutants.json that change lobby_net.js: the codec, the page's request and its START that waits;
+    the C++ ones need a build and are run by tools/mutate.py) on a COPY of the files, as the class above does for the paces; the same three tests run on this list."""
 
-    FILES = TheBudgetChecksAreNotVacuous.FILES + ("tests/scripts/web_lobby_net_check.js", "tests/scripts/web_lobby_rules_check.js", "web/home/roomchat.js", "web/home/roomchat.css", "web/home/room.css")
+    FILES = TheBudgetChecksAreNotVacuous.FILES + ("tests/scripts/web_lobby_net_check.js",)
 
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
         import mutant_specs  # noqa: E402  (here and not at the top: the copies in which the mutants run have this file but not that one)
-        cls.spec = {"mutants": [m for m in mutant_specs.load(os.path.join(REPO, "tests", "data", "ready_up_mutants.json"))["mutants"] if m["file"].startswith("web/") and "web_lobby_rules_check" not in m["test"]]}      # (the rules' own are run in test_web_lobby_rules.py)
+        cls.spec = {"mutants": [m for m in mutant_specs.load(os.path.join(REPO, "tests", "data", "ready_up_mutants.json"))["mutants"] if m["file"] == "web/front/lobby_net.js"]}
 
     def test_the_list_is_whole(self):
         ids = [m["id"] for m in self.spec["mutants"]]
         self.assertEqual(len(ids), len(set(ids)), "an id twice")
-        for needed in ("page_host_must_ready", "page_a_game_must_ready", "page_start_ignores_ready", "page_the_leader_may_ready", "page_codec_mark_for_the_leader", "page_press_ready_sends_nothing"):
+        for needed in ("page_host_must_ready", "page_a_game_must_ready", "page_start_ignores_ready", "page_the_leader_may_ready", "page_codec_mark_for_the_leader"):
             self.assertIn(needed, ids)
 
 
-@unittest.skipUnless(NODE, "node is not installed: the page that comes back to its room was NOT run (tests/scripts/web_lobby_client_check.js, web_name_check.js)")
+@unittest.skipUnless(NODE, "node is not installed: the page that comes back to its room was NOT run (tests/scripts/web_lobby_client_check.js)")
 class TheReturnChecksAreNotVacuous(TheBudgetChecksAreNotVacuous):
-    """the mutants of tests/data/lobby_return_mutants.json (the Welcome that says "replaced", the note that a page leaves when it goes, and what the front page does with them: docs/PLAY_IN_BROWSER.md, "Going
-    away and coming back") on a COPY of the files, as the class above does for the paces; the same three tests run on this list. The real server's own scenarios (web_lobby_server_check.js 5b and 5c) are run by test_ants_server.sh."""
+    """the mutants of tests/data/lobby_return_mutants.json (the Welcome that says "replaced" and the note that a page leaves when it goes in web/front/lobby_net.js) on a COPY of the files, as the class above does for the paces; the same three tests run on this list."""
 
     @classmethod
     def setUpClass(cls):
@@ -210,9 +206,7 @@ class TheReturnChecksAreNotVacuous(TheBudgetChecksAreNotVacuous):
     def test_the_list_is_whole(self):
         ids = [m["id"] for m in self.spec["mutants"]]
         self.assertEqual(len(ids), len(set(ids)), "an id twice")
-        for needed in ("net_replaced_never_said", "net_replaced_for_every_key", "net_seat_memory_a_little_long", "net_seat_memory_never_old", "net_seat_memory_any_server", "page_replaced_keeps_the_host_claim",
-                       "page_replaced_says_nothing", "page_gone_room_of_a_key_is_silent", "page_gone_room_in_a_restart_speaks", "page_memory_is_not_read", "page_memory_before_the_session",
-                       "page_memory_written_on_the_way_to_a_game", "page_memory_not_written_at_pagehide", "page_memory_kept_when_the_seat_is_given_up", "page_memory_of_another_room_dropped"):
+        for needed in ("net_replaced_never_said", "net_replaced_for_every_key", "net_seat_memory_a_little_long", "net_seat_memory_never_old", "net_seat_memory_any_server"):
             self.assertIn(needed, ids)
 
 

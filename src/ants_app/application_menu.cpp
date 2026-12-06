@@ -2,11 +2,13 @@
 // make, the way into the original's screens, and the way back after a network game. The menu is part of a run only when ApplicationConfig::start_menu says so
 // (parse_arguments: a native game started without a mode on the command line); every other run has none of this code on its path.
 
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <random>
 
 #include "ants_app/application.hpp"
+#include "ants_app/tactical_ping.hpp"
 #include "ants_app/version.hpp"
 #include "ants_sim/sim_engine.hpp"
 
@@ -52,9 +54,13 @@ void Application::init_start_menu() {
     // The server: --server, else the stored `server`, else the public beta server
     ServerAddress server;
     std::string why;
-    if (!config_.server.empty() && parse_server(config_.server, server, why)) {
-        // (a command line that did not parse never gets here: parse_arguments refuses it)
+    if (!config_.server.empty() && parse_server(config_.server, server, why) && is_server_allowed_in_build(server)) {
+        // (a command line that did not parse or targeted loopback in a release build never gets here: parse_arguments refuses it)
     } else if (!settings.server.empty() && parse_server(settings.server, server, why)) {
+        if (!is_server_allowed_in_build(server)) {
+            std::cerr << "[Application] settings: local/loopback server '" << settings.server << "' is disabled in release builds. The default " << server_label(ServerAddress{}) << " is used." << std::endl;
+            server = ServerAddress{};
+        }
     } else {
         if (!settings.server.empty()) std::cerr << "[Application] settings: " << why << " The default " << server_label(ServerAddress{}) << " is used." << std::endl;
         server = ServerAddress{};
@@ -84,7 +90,7 @@ std::optional<RejoinOffer> Application::rejoin_offer() {
     for (const RejoinEntry& e : rejoin_store_->entries()) {                 // (newest first)
         ServerAddress server;
         std::string why;
-        if (!parse_server(e.server, server, why) || server_label(server) != e.server) continue;
+        if (!parse_server(e.server, server, why) || server_label(server) != e.server || !is_server_allowed_in_build(server)) continue;
         return RejoinOffer{e.room, e.seat, server};
     }
     return std::nullopt;
@@ -95,6 +101,8 @@ void Application::enter_start_menu(const std::string& notice) {
     state_ = AppState::StartMenu;
     opening_fly_in_.reset();
     scorecard_vignette_.reset();
+    apply_match_fullscreen(false);
+    update_mouse_grab();
     start_menu_.set_rejoin(rejoin_offer());
     start_menu_.show_main(notice);
     if (use_ui_3d()) {
@@ -106,6 +114,79 @@ void Application::enter_start_menu(const std::string& notice) {
         return;
     }
     if (mouse_has_moved_ && !pointer_outside_) start_menu_.on_mouse_move(mouse_screen_x_, mouse_screen_y_);
+}
+
+void Application::enter_online_lobbies(const std::string& notice) {
+    state_ = AppState::OnlineLobbies;
+    opening_fly_in_.reset();
+    scorecard_vignette_.reset();
+    apply_match_fullscreen(false);
+    update_mouse_grab();
+    update_picture();
+    online_lobbies_3d_.set_host_private(start_menu_.settings().host_visibility == HostVisibility::Private);
+    online_lobbies_3d_.set_status_notice(notice);
+    online_lobbies_3d_.enter(!config_.headless);
+    menu_backdrop_3d_.activate(menu_showcase_map_path(), ui_3d::MenuBackdrop3D::Mode::StartMenu);
+#if !defined(__EMSCRIPTEN__)
+    if (lobby_directory_.running()) lobby_directory_.refresh_now();
+#endif
+    if (mouse_has_moved_ && !pointer_outside_) {
+        online_lobbies_3d_.on_mouse_move(mouse_screen_x_, mouse_screen_y_, picture_.w, picture_.h);
+    }
+}
+
+void Application::apply_online_lobbies_action(const ui_3d::OnlineLobbiesAction& act) {
+    switch (act.kind) {
+        case ui_3d::OnlineLobbiesActionKind::None:
+            break;
+        case ui_3d::OnlineLobbiesActionKind::Back:
+            abort_menu_connection();
+            enter_start_menu();
+            break;
+        case ui_3d::OnlineLobbiesActionKind::Refresh:
+            online_lobbies_3d_.set_status_notice("Refreshing...");
+#if !defined(__EMSCRIPTEN__)
+            if (lobby_directory_.running()) lobby_directory_.refresh_now();
+#endif
+            break;
+        case ui_3d::OnlineLobbiesActionKind::HostNextAvailable:
+        case ui_3d::OnlineLobbiesActionKind::HostInSlot: {
+            start_menu_.set_host_visibility(act.is_private ? HostVisibility::Private : HostVisibility::Public);
+            const MenuSettings& s = start_menu_.settings();
+            const std::string name = effective_online_player_name(start_menu_.name());
+            begin_lobby_host(static_cast<int>(act.slot), act.is_private, s.host_map, 4, s.host_fill, s.host_teams, name);
+            break;
+        }
+        case ui_3d::OnlineLobbiesActionKind::JoinRoom:
+        case ui_3d::OnlineLobbiesActionKind::JoinWithCode: {
+            std::string clean_code;
+            std::string why;
+            if (!check_room_code(act.text, clean_code, why)) {
+                online_lobbies_3d_.set_status_notice(why);
+                break;
+            }
+            set_fill_bots(net::FillLevel::None);
+            set_start_teams(LocalTeams{});
+            const std::string name = effective_online_player_name(start_menu_.name());
+            begin_lobby_join(clean_code, name);
+            break;
+        }
+        case ui_3d::OnlineLobbiesActionKind::SendHubChat:
+            hub_action_send_chat(act.text);
+            break;
+        case ui_3d::OnlineLobbiesActionKind::SignInWithDiscord:
+            hub_action_sign_in();
+            break;
+        case ui_3d::OnlineLobbiesActionKind::SignOutDiscord:
+            hub_action_sign_out();
+            break;
+        case ui_3d::OnlineLobbiesActionKind::ReopenDiscordLogin:
+            hub_action_reopen_login();
+            break;
+        case ui_3d::OnlineLobbiesActionKind::CancelDiscordLogin:
+            hub_action_cancel_login();
+            break;
+    }
 }
 
 void Application::handle_menu_event(const SDL_Event& event) {
@@ -128,6 +209,10 @@ void Application::handle_menu_event(const SDL_Event& event) {
                 act = start_menu_3d_.on_mouse_up(event.button.x, event.button.y, event.button.button,
                                                  picture_.w, picture_.h, start_menu_);
                 break;
+            case SDL_MOUSEWHEEL:
+                start_menu_3d_.on_mouse_wheel(event.wheel.y, mouse_screen_x_, mouse_screen_y_,
+                                              picture_.w, picture_.h, start_menu_);
+                break;
             case SDL_KEYDOWN:
                 act = start_menu_3d_.on_key(event.key.keysym.sym, static_cast<uint16_t>(event.key.keysym.mod),
                                             event.key.repeat != 0, start_menu_);
@@ -138,17 +223,42 @@ void Application::handle_menu_event(const SDL_Event& event) {
             default:
                 break;
         }
-        if (act == ui_3d::StartMenuAction::EnterSingleMapSelect) {
-            MenuRequest req{};
-            req.type = MenuRequest::Type::Single;
-            req.name = clean_player_name(start_menu_.name());
-            req.bots = start_menu_.bots();
-            req.teams = start_menu_.teams();
-            menu_start_single(req);
-        } else if (act == ui_3d::StartMenuAction::OpenOptions) {
-            open_start_menu_options();
-        } else if (act == ui_3d::StartMenuAction::Quit) {
-            quit();
+        switch (act) {
+            case ui_3d::StartMenuAction::None:
+                break;
+            case ui_3d::StartMenuAction::EnterSingleMapSelect: {
+                MenuRequest req{};
+                req.type = MenuRequest::Type::Single;
+                req.name = clean_player_name(start_menu_.name());
+                req.bots = start_menu_.bots();
+                req.teams = start_menu_.teams();
+                menu_start_single(req);
+                break;
+            }
+            case ui_3d::StartMenuAction::OpenOnlineLobbies:
+                enter_online_lobbies();
+                break;
+            case ui_3d::StartMenuAction::OpenOptions:
+                open_start_menu_options();
+                break;
+            case ui_3d::StartMenuAction::Quit:
+                quit();
+                break;
+            case ui_3d::StartMenuAction::SendHubChat:
+                hub_action_send_chat(start_menu_3d_.take_pending_hub_chat());
+                break;
+            case ui_3d::StartMenuAction::SignInWithDiscord:
+                hub_action_sign_in();
+                break;
+            case ui_3d::StartMenuAction::SignOutDiscord:
+                hub_action_sign_out();
+                break;
+            case ui_3d::StartMenuAction::ReopenDiscordLogin:
+                hub_action_reopen_login();
+                break;
+            case ui_3d::StartMenuAction::CancelDiscordLogin:
+                hub_action_cancel_login();
+                break;
         }
         return;
     }
@@ -182,12 +292,18 @@ void Application::handle_menu_event(const SDL_Event& event) {
 
 // Once per frame (pump_network): the menu's clock, what it asked for, and the connection that its Join or Host started
 void Application::update_start_menu(float dt) {
-    if (state_ != AppState::StartMenu) return;
-    start_menu_.update(dt);
-    if (use_ui_3d()) start_menu_3d_.update(dt, start_menu_);
-    const MenuRequest request = start_menu_.take_request();
-    if (request.type != MenuRequest::Type::None) process_menu_request(request);
-    if (state_ == AppState::StartMenu && menu_conn_.stage != MenuConnection::Stage::None) {
+    if (state_ == AppState::StartMenu) {
+        start_menu_.update(dt);
+        if (use_ui_3d()) start_menu_3d_.update(dt, start_menu_);
+        const MenuRequest request = start_menu_.take_request();
+        if (request.type != MenuRequest::Type::None) process_menu_request(request);
+    } else if (state_ == AppState::OnlineLobbies) {
+        online_lobbies_3d_.update(dt);
+    } else {
+        return;
+    }
+    if ((state_ == AppState::StartMenu || state_ == AppState::OnlineLobbies) &&
+        menu_conn_.stage != MenuConnection::Stage::None) {
         menu_conn_.elapsed_ms += static_cast<double>(dt) * 1000.0;
         pump_menu_connection();
     }
@@ -200,15 +316,26 @@ void Application::process_menu_request(const MenuRequest& request) {
         case MenuRequest::Type::Quit:
             quit();
             break;
+        case MenuRequest::Type::OpenLobbies:
+            enter_online_lobbies();
+            break;
         case MenuRequest::Type::Single:
             menu_start_single(request);
             break;
-        case MenuRequest::Type::Join:
+        case MenuRequest::Type::Join: {
             set_fill_bots(net::FillLevel::None);                          // (a player who joins fills nothing: only the leader's START seats bots, and the room's choice is its host's)
             set_start_teams(LocalTeams{});                                // (and chooses no teams)
-            begin_menu_connection(false, request.room, request.name, 0, 0);
+            const std::string name = online_hub_started_ ? effective_online_player_name(request.name) : request.name;
+            begin_menu_connection(false, request.room, name, 0, 0);
             break;
+        }
         case MenuRequest::Type::Host: {
+            if (use_ui_3d()) {
+                const std::string name = online_hub_started_ ? effective_online_player_name(request.name) : request.name;
+                begin_lobby_host(0, request.visibility == HostVisibility::Private, request.map, request.players,
+                                 request.fill, request.teams, name);
+                break;
+            }
             set_fill_bots(request.fill);                                  // the Host panel's seat rows: this player leads the room it makes, and its START carries the levels
             set_start_teams(LocalTeams{});                                // (the Teams choice is not the START's: it is in the room's create block, below, and the room makes the teams every time)
             static std::random_device entropy;
@@ -241,6 +368,126 @@ void Application::process_menu_request(const MenuRequest& request) {
 
 // ---- the connection --------------------------------------------------------------------------------------------------------------------------------
 
+void Application::begin_lobby_host(int slot, bool is_private, int map_idx, int players,
+                                   const net::FillPlan& fill, const LocalTeams& teams, const std::string& name) {
+    const bool from_lobbies = (state_ == AppState::OnlineLobbies);
+    abort_menu_connection();
+    set_fill_bots(fill);
+    set_start_teams(LocalTeams{});
+    const int start_slot = (slot > 0) ? slot : std::max(1, lobby_directory_.first_available_slot());
+    const std::string code = room_code_for_slot(start_slot, is_private, config_.room_code_random);
+    // Protocol 16 lobby rooms always declare 4 seats with kCreateLeaderStarts | kCreateLobby.
+    net::CreateBlock block = make_create_block(menu_map(static_cast<size_t>(map_idx)), 4, teams, true);
+    block.flags = static_cast<uint8_t>(block.flags | net::kCreateLobby);
+
+    menu_conn_ = MenuConnection{};
+    menu_conn_.stage = MenuConnection::Stage::Lookup;
+    menu_conn_.hosting = true;
+    menu_conn_.lobby_bootstrap = true;
+    menu_conn_.from_online_lobbies = from_lobbies;
+    menu_conn_.want_public = !is_private;
+    menu_conn_.host_slot = start_slot;
+    menu_conn_.host_retries = 0;
+    menu_conn_.room = code;
+    menu_conn_.name = name;
+    menu_conn_.server = start_menu_.server();
+    menu_conn_.label = server_display(menu_conn_.server);
+    menu_conn_.players = std::clamp(players, 2, 4);
+    menu_conn_.map = map_idx;
+    menu_conn_.create = block;
+    menu_conn_.initial_fill = fill;
+    menu_conn_.initial_teams = teams;
+    retarget_map_fetcher_for_server(menu_conn_.server);
+    if (from_lobbies) {
+        online_lobbies_3d_.set_status_notice("Creating Lobby #" + std::to_string(start_slot) + "...");
+    }
+    host_lookup_.start(menu_conn_.server.host, config_.host_resolver, config_.host_launcher);
+}
+
+void Application::begin_lobby_join(const std::string& room_code, const std::string& name) {
+    const bool from_lobbies = (state_ == AppState::OnlineLobbies);
+    begin_menu_connection(false, room_code, name, 0, 0);
+    menu_conn_.from_online_lobbies = from_lobbies;
+    if (from_lobbies) {
+        online_lobbies_3d_.set_status_notice("Joining " + room_code + "...");
+    }
+}
+
+bool Application::start_bootstrap_connect() {
+    menu_conn_.bootstrap_net = std::make_unique<net::NetGame>(sim_);
+    menu_conn_.bootstrap_net->set_client_kind(net::kClientPage);
+    if (config_.net_platform != 0) menu_conn_.bootstrap_net->set_platform(config_.net_platform);
+    if (menu_conn_.create) menu_conn_.bootstrap_net->set_create(*menu_conn_.create);
+    if (!config_.net_extra_ca_pem.empty()) menu_conn_.bootstrap_net->set_extra_trusted_ca_pem(config_.net_extra_ca_pem);
+    menu_conn_.bootstrap_net->set_name_pass(effective_name_pass(menu_conn_.name));
+    const bool ok = menu_conn_.server.tcp
+        ? menu_conn_.bootstrap_net->join(menu_conn_.resolved_address, menu_conn_.server.port, menu_conn_.name,
+                                         uint8_t{255}, menu_conn_.room)
+        : menu_conn_.bootstrap_net->join_url(server_url(menu_conn_.server), menu_conn_.name, uint8_t{255},
+                                             menu_conn_.room, std::string(), net::SeatKey{}, menu_conn_.resolved_address);
+    if (!ok) {
+        const std::string err = menu_conn_.bootstrap_net->join_refusal().empty()
+            ? unreachable_text(menu_conn_.label)
+            : menu_conn_.bootstrap_net->join_refusal();
+        menu_connection_failed(err);
+        return false;
+    }
+    menu_conn_.stage = MenuConnection::Stage::BootstrapJoining;
+    return true;
+}
+
+bool Application::start_takeover_connect(uint8_t seat, const net::SeatKey& key) {
+    net_ = std::make_unique<net::NetGame>(sim_);
+    net_time_ms_ = 0.0;
+    attach_net();
+    net_->set_client_kind(net::kClientGame);
+    if (config_.net_platform != 0) net_->set_platform(config_.net_platform);
+    if (!config_.net_extra_ca_pem.empty()) net_->set_extra_trusted_ca_pem(config_.net_extra_ca_pem);
+    net_->set_name_pass(effective_name_pass(menu_conn_.name));
+    const bool ok = menu_conn_.server.tcp
+        ? net_->join(menu_conn_.resolved_address, menu_conn_.server.port, menu_conn_.name, seat,
+                     menu_conn_.room, std::string(), key)
+        : net_->join_url(server_url(menu_conn_.server), menu_conn_.name, seat, menu_conn_.room,
+                         std::string(), key, menu_conn_.resolved_address);
+    if (!ok) {
+        const std::string err = net_->join_refusal().empty() ? unreachable_text(menu_conn_.label) : net_->join_refusal();
+        menu_connection_failed(err);
+        return false;
+    }
+    menu_conn_.stage = MenuConnection::Stage::TakeoverJoining;
+    return true;
+}
+
+void Application::send_initial_lobby_plan_and_visibility() {
+    if (!net_ || !net_->active() || net_->phase() != net::NetGame::Phase::Room ||
+        !net_->room().lobby() || !net_->is_leader()) {
+        return;
+    }
+    const net::RoomMsg& room = net_->room();
+    net::PlanMsg plan{};
+    plan.map_name = !room.map_name.empty() ? room.map_name
+                                           : (menu_conn_.create ? menu_conn_.create->map_name : std::string());
+    for (size_t s = 0; s < sim::MAX_PLAYERS; ++s) {
+        if (room.slots[s].state != net::SlotState::Empty) {
+            plan.plan[s] = net::PlanKind::Open;
+        } else {
+            switch (menu_conn_.initial_fill.level[s]) {
+                case net::FillLevel::Easy:   plan.plan[s] = net::PlanKind::Easy; break;
+                case net::FillLevel::Medium: plan.plan[s] = net::PlanKind::Medium; break;
+                case net::FillLevel::Hard:   plan.plan[s] = net::PlanKind::Hard; break;
+                case net::FillLevel::None:   plan.plan[s] = net::PlanKind::Open; break;
+            }
+        }
+    }
+    plan.set_teams(menu_conn_.initial_teams);
+    plan.mode = config_.game_mode;
+    plan.fog = map_select_.is_fog_of_war_enabled();
+    if (plan.fog && plan.has_bot()) plan.fog = false;
+    net_->request_plan(plan);
+    net_->request_visibility(menu_conn_.want_public);
+    if (menu_conn_.want_public) last_public_refresh_ms_ = SDL_GetTicks();
+}
+
 // Join (hosting false: the room is the code that the player typed) and Host (hosting true: the code is a new random one, and the Hello carries the create block that the server makes the room from): the
 // same path as `--join HOST:PORT --room CODE --name NAME [--room-map M --room-seats N]`, after the server's name has been looked up on a worker thread (the window stays alive; Esc cancels)
 void Application::begin_menu_connection(bool hosting, const std::string& room, const std::string& name, int players, int map, const RejoinEntry* rejoin, const ServerAddress* server,
@@ -261,6 +508,7 @@ void Application::begin_menu_connection(bool hosting, const std::string& room, c
         menu_conn_.seat = rejoin->seat;
         menu_conn_.key = rejoin->key;
     }
+    retarget_map_fetcher_for_server(menu_conn_.server);
     host_lookup_.start(menu_conn_.server.host, config_.host_resolver, config_.host_launcher);
 }
 
@@ -277,7 +525,12 @@ void Application::begin_menu_rejoin(const MenuRequest& request) {
 
 void Application::menu_connection_failed(const std::string& message) {
     const std::string text = message;
+    const bool stay_on_lobbies = menu_conn_.from_online_lobbies || (state_ == AppState::OnlineLobbies);
     abort_menu_connection();
+    if (stay_on_lobbies) {
+        online_lobbies_3d_.set_status_notice(text);
+        return;
+    }
     start_menu_.connection_failed(text);
     start_menu_.set_rejoin(rejoin_offer());                                  // (a refusal of a rejoin may have let go of the key: the first panel offers what is left)
 }
@@ -285,6 +538,12 @@ void Application::menu_connection_failed(const std::string& message) {
 // Nothing of an attempt stays: the lookup is given up, the connection is closed, the title is the program's again
 void Application::abort_menu_connection() {
     host_lookup_.cancel();
+    if (menu_conn_.bootstrap_net) {
+        if (menu_conn_.stage == MenuConnection::Stage::BootstrapJoining) {
+            menu_conn_.bootstrap_net->leave();
+        }
+        menu_conn_.bootstrap_net.reset();
+    }
     if (net_) {
         net_->leave();
         net_.reset();
@@ -297,7 +556,9 @@ void Application::pump_menu_connection() {
     using Stage = MenuConnection::Stage;
     // The most the menu waits for a server that has not answered (a name that does not resolve, a connection that is neither made nor refused, a server that never says Welcome): the
     // player is told and may try again. (A player who is in the room already has nothing to wait for.)
-    if ((menu_conn_.stage == Stage::Lookup || menu_conn_.stage == Stage::Joining) && menu_conn_.elapsed_ms > static_cast<double>(config_.menu_connect_timeout_ms)) {
+    const bool waiting_connect = (menu_conn_.stage == Stage::Lookup || menu_conn_.stage == Stage::Joining ||
+                                  menu_conn_.stage == Stage::BootstrapJoining || menu_conn_.stage == Stage::TakeoverJoining);
+    if (waiting_connect && menu_conn_.elapsed_ms > static_cast<double>(config_.menu_connect_timeout_ms)) {
         menu_connection_failed(no_answer_text(menu_conn_.label));
         return;
     }
@@ -312,6 +573,11 @@ void Application::pump_menu_connection() {
                 else menu_connection_failed("Cannot find " + menu_conn_.server.host + ": the name is not known. Check the server's name and your connection.");
                 break;
             }
+            menu_conn_.resolved_address = host_lookup_.address();
+            if (menu_conn_.lobby_bootstrap) {
+                start_bootstrap_connect();
+                break;
+            }
             net_ = std::make_unique<net::NetGame>(sim_);
             net_time_ms_ = 0.0;
             attach_net();                                                    // (a guest announces nothing on the LAN: only a host's room does, so neither the announcement nor its version is set)
@@ -320,15 +586,131 @@ void Application::pump_menu_connection() {
             if (!config_.net_extra_ca_pem.empty()) net_->set_extra_trusted_ca_pem(config_.net_extra_ca_pem);
             // An encrypted door (the default) joins by its wss URL with the address that the lookup gave; the certificate is checked for the name. A plain TCP server joins by that address.
             const uint8_t seat = menu_conn_.rejoin ? menu_conn_.seat : uint8_t{255};
-            net_->set_name_pass(menu_conn_.name == config_.player_name ? config_.name_pass : std::string());        // (protocol 29: the hub's pass belongs to the name that --name gave; a name typed in the menu has none)
-            const bool joined = menu_conn_.server.tcp ? net_->join(host_lookup_.address(), menu_conn_.server.port, menu_conn_.name, seat, menu_conn_.room, std::string(), menu_conn_.key)
-                                                      : net_->join_url(server_url(menu_conn_.server), menu_conn_.name, seat, menu_conn_.room, std::string(), menu_conn_.key, host_lookup_.address());
+            net_->set_name_pass(effective_name_pass(menu_conn_.name));        // (protocol 29: verified Hub play pass when signed in, else --name-pass if matching --name)
+            const bool joined = menu_conn_.server.tcp ? net_->join(menu_conn_.resolved_address, menu_conn_.server.port, menu_conn_.name, seat, menu_conn_.room, std::string(), menu_conn_.key)
+                                                      : net_->join_url(server_url(menu_conn_.server), menu_conn_.name, seat, menu_conn_.room, std::string(), menu_conn_.key, menu_conn_.resolved_address);
             if (!joined) {
                 // (no link could be made for the address: the same to the player as a server that does not answer; a refusal that has its own words, a plain link to the Internet or a TLS client that cannot start, says them)
                 menu_connection_failed(net_->join_refusal().empty() ? unreachable_text(menu_conn_.label) : net_->join_refusal());
                 break;
             }
             menu_conn_.stage = Stage::Joining;
+            break;
+        }
+        case Stage::BootstrapJoining: {
+            if (!menu_conn_.bootstrap_net) {
+                menu_connection_failed("The connection to " + menu_conn_.label + " failed.");
+                break;
+            }
+            menu_conn_.bootstrap_net->update(static_cast<uint32_t>(menu_conn_.elapsed_ms));
+            auto retry_next_slot = [&]() {
+                if (menu_conn_.bootstrap_net) {
+                    menu_conn_.bootstrap_net->leave();
+                    menu_conn_.bootstrap_net.reset();
+                }
+                if (menu_conn_.host_retries >= 8) {
+                    menu_connection_failed("Nearby lobby slots are busy right now. Please try again.");
+                    return;
+                }
+                ++menu_conn_.host_retries;
+                ++menu_conn_.host_slot;
+                menu_conn_.room = room_code_for_slot(menu_conn_.host_slot, !menu_conn_.want_public, config_.room_code_random);
+                if (menu_conn_.from_online_lobbies) {
+                    online_lobbies_3d_.set_status_notice("Trying Lobby #" + std::to_string(menu_conn_.host_slot) + "...");
+                }
+                start_bootstrap_connect();
+            };
+            switch (menu_conn_.bootstrap_net->phase()) {
+                case net::NetGame::Phase::Room: {
+                    if (!menu_conn_.bootstrap_net->created()) {
+                        retry_next_slot();
+                        break;
+                    }
+                    // Hand over the newly created lobby seat cleanly: keep bootstrap_net open until kClientGame takes over.
+                    const uint8_t seat = menu_conn_.bootstrap_net->my_seat();
+                    const net::SeatKey key = menu_conn_.bootstrap_net->seat_key();
+                    start_takeover_connect(seat, key);
+                    break;
+                }
+                case net::NetGame::Phase::Failed: {
+                    const net::NetGame::FailReason fr = menu_conn_.bootstrap_net->fail_reason();
+                    const net::RejectReason rr = menu_conn_.bootstrap_net->reject_reason();
+                    if (fr == net::NetGame::FailReason::Rejected &&
+                        (rr == net::RejectReason::Full || rr == net::RejectReason::MatchRunning)) {
+                        retry_next_slot();
+                        break;
+                    }
+                    if (fr == net::NetGame::FailReason::Rejected && rr == net::RejectReason::NoSuchRoom && !menu_conn_.fallback_legacy) {
+                        // Legacy test server without lobby rooms (--demo-lobbies 0): fall back cleanly to plain room creation.
+                        menu_conn_.bootstrap_net.reset();
+                        menu_conn_.lobby_bootstrap = false;
+                        menu_conn_.fallback_legacy = true;
+                        static std::random_device entropy;
+                        const std::function<uint32_t()> random = config_.room_code_random
+                            ? config_.room_code_random
+                            : std::function<uint32_t()>([]() { return static_cast<uint32_t>(entropy()); });
+                        menu_conn_.room = make_room_code(random);
+                        menu_conn_.create = make_create_block(menu_map(static_cast<size_t>(menu_conn_.map)), menu_conn_.players, menu_conn_.initial_teams);
+                        net_ = std::make_unique<net::NetGame>(sim_);
+                        net_time_ms_ = 0.0;
+                        attach_net();
+                        if (config_.net_platform != 0) net_->set_platform(config_.net_platform);
+                        net_->set_create(*menu_conn_.create);
+                        if (!config_.net_extra_ca_pem.empty()) net_->set_extra_trusted_ca_pem(config_.net_extra_ca_pem);
+                        net_->set_name_pass(effective_name_pass(menu_conn_.name));
+                        const bool joined = menu_conn_.server.tcp
+                            ? net_->join(menu_conn_.resolved_address, menu_conn_.server.port, menu_conn_.name, uint8_t{255}, menu_conn_.room)
+                            : net_->join_url(server_url(menu_conn_.server), menu_conn_.name, uint8_t{255}, menu_conn_.room,
+                                             std::string(), net::SeatKey{}, menu_conn_.resolved_address);
+                        if (!joined) {
+                            menu_connection_failed(net_->join_refusal().empty() ? unreachable_text(menu_conn_.label) : net_->join_refusal());
+                            break;
+                        }
+                        menu_conn_.stage = Stage::Joining;
+                        break;
+                    }
+                    menu_connection_failed(menu_failure_text(menu_conn_.bootstrap_net.get()));
+                    break;
+                }
+                case net::NetGame::Phase::Connecting:
+                    break;
+                default:
+                    menu_connection_failed("The connection to " + menu_conn_.label + " was lost before the lobby opened.");
+                    break;
+            }
+            break;
+        }
+        case Stage::TakeoverJoining: {
+            if (menu_conn_.bootstrap_net) {
+                menu_conn_.bootstrap_net->update(static_cast<uint32_t>(menu_conn_.elapsed_ms));
+            }
+            if (!net_) {
+                menu_connection_failed("The connection to " + menu_conn_.label + " failed.");
+                break;
+            }
+            switch (net_->phase()) {
+                case net::NetGame::Phase::Room: {
+                    menu_conn_.bootstrap_net.reset();
+                    send_initial_lobby_plan_and_visibility();
+                    current_room_code_ = menu_conn_.room;
+                    apply_player_name(menu_conn_.name);
+                    set_window_title((config_.title.empty() ? std::string("Ants") : config_.title) + " - room " + menu_conn_.room);
+                    menu_conn_ = MenuConnection{};
+                    show_opening_screens();
+#if !defined(__EMSCRIPTEN__)
+                    if (lobby_directory_.running()) lobby_directory_.refresh_now();
+#endif
+                    break;
+                }
+                case net::NetGame::Phase::Failed:
+                    menu_connection_failed(menu_failure_text());
+                    break;
+                case net::NetGame::Phase::Connecting:
+                    break;
+                default:
+                    menu_connection_failed("The connection to " + menu_conn_.label + " was lost during lobby handover.");
+                    break;
+            }
             break;
         }
         case Stage::Joining: {
@@ -385,9 +767,10 @@ void Application::menu_connected() {
         menu_connection_failed(std::string("This server does not offer the ") + wanted.name + " map (its room is on " + net_->room().map_name + "). Choose another map.");
         return;
     }
+    current_room_code_ = menu_conn_.room;
     apply_player_name(menu_conn_.name);
     set_window_title((config_.title.empty() ? std::string("Ants") : config_.title) + " - room " + menu_conn_.room);
-    if (menu_conn_.hosting) {
+    if (menu_conn_.hosting && !use_ui_3d()) {
         menu_conn_.stage = MenuConnection::Stage::InRoom;
         int players = 0;
         for (const auto& slot : net_->room().slots) players += slot.state != net::SlotState::Empty ? 1 : 0;
@@ -400,6 +783,7 @@ void Application::menu_connected() {
 
 // A rejoin is under way: the room has given this machine its seat and the match from the server's log (the net's events, StartRequested and Begun, take it from here: Application::net_begin_match)
 void Application::menu_rejoined() {
+    current_room_code_ = menu_conn_.room;
     apply_player_name(menu_conn_.name);
     set_window_title((config_.title.empty() ? std::string("Ants") : config_.title) + " - room " + menu_conn_.room);
     menu_conn_.stage = MenuConnection::Stage::None;
@@ -416,13 +800,14 @@ bool Application::room_has_chosen_map() const {
 }
 
 // What a failed join says, in the menu's words: every reason the server can send (Reject) and every way the connection can fail before the room
-std::string Application::menu_failure_text() const {
+std::string Application::menu_failure_text(const net::NetGame* source) const {
     const std::string& server = menu_conn_.label;
-    if (!net_) return "The connection to " + server + " failed.";
-    if (menu_conn_.rejoin && net_->fail_reason() == net::NetGame::FailReason::Rejected) return net_->status_text();      // the words of the way back (NetGame::way_back_text): the seat was dropped, the match is over, the server does not hold the seat ...
-    switch (net_->fail_reason()) {
+    const net::NetGame* ng = source != nullptr ? source : net_.get();
+    if (!ng) return "The connection to " + server + " failed.";
+    if (menu_conn_.rejoin && ng->fail_reason() == net::NetGame::FailReason::Rejected) return ng->status_text();      // the words of the way back (NetGame::way_back_text): the seat was dropped, the match is over, the server does not hold the seat ...
+    switch (ng->fail_reason()) {
         case net::NetGame::FailReason::Unreachable: {
-            const std::string cause = net_->link_failure_text();                  // (an encrypted link says why it was not made: a certificate that is not trusted, ...)
+            const std::string cause = ng->link_failure_text();                  // (an encrypted link says why it was not made: a certificate that is not trusted, ...)
             return cause.empty() ? unreachable_text(server) : cause;
         }
         case net::NetGame::FailReason::NoAnswer:
@@ -432,7 +817,7 @@ std::string Application::menu_failure_text() const {
         case net::NetGame::FailReason::Closed:
             return "The server closed the room.";
         case net::NetGame::FailReason::Rejected:
-            switch (net_->reject_reason()) {
+            switch (ng->reject_reason()) {
                 case net::RejectReason::Full:
                     return "The room " + menu_conn_.room + " is full: all its seats are taken.";
                 case net::RejectReason::VersionMismatch:
@@ -458,7 +843,7 @@ std::string Application::menu_failure_text() const {
         case net::NetGame::FailReason::None:
             break;
     }
-    return "Could not join " + server + ": " + net_->status_text();
+    return "Could not join " + server + ": " + ng->status_text();
 }
 
 // ---- the way into the original's screens and the way back ----------------------------------------------------------------------------------
@@ -490,12 +875,17 @@ void Application::return_to_start_menu(const std::string& notice_in) {
         net_.reset();
     }
     net_notice_.clear();
+    current_room_code_.clear();
+    last_public_refresh_ms_ = 0u;
     menu_conn_ = MenuConnection{};                                           // (a match that began while the room's code was on the screen left its attempt at InRoom; no lookup runs then)
     scorecard_.hide();
     apply_player_name(local_player_name_);
     set_local_player(config_.local_player_id < 4 ? config_.local_player_id : uint8_t{0});      // (the HUD's init closes the quit dialog, the quick help and the options, and forgets the match's chat and selection)
     set_window_title(config_.title);
     enter_start_menu(notice);
+#if !defined(__EMSCRIPTEN__)
+    if (lobby_directory_.running()) lobby_directory_.refresh_now();
+#endif
     start_intro_music();
 }
 
@@ -521,12 +911,51 @@ void Application::attach_net() {
         live_stats_.on_turn(turn, sim_);
     });
     net_->set_on_wake([this]() { background_pump(); });                            // the browser build: a message of the server wakes a hidden page (docs/NETWORK_PORT.md)
-    net_->set_on_chat([this](const net::ChatMsg& m) {
+    auto remote_ping_limiters = std::make_shared<std::array<PingRateLimiter, 4>>();
+    auto local_ping_limiter = std::make_shared<PingRateLimiter>();
+    net_->set_on_chat([this, remote_ping_limiters](const net::ChatMsg& m) {
         if (m.sender == local_player_id_ || m.sender >= 4) return;                // the own text is in the log already
+        if (m.team && is_ping_wire_message(m.text)) {
+            PingKind kind = PingKind::Danger;
+            int32_t tx = 0;
+            int32_t ty = 0;
+            if (!decode_ping(m.text, &kind, &tx, &ty)) return;
+            if (sim_.alliance_of(m.sender) != local_player_id_) return;
+            const int32_t gw = static_cast<int32_t>(sim_.grid().width());
+            const int32_t gh = static_cast<int32_t>(sim_.grid().height());
+            if (tx < 0 || ty < 0 || tx >= gw || ty >= gh) return;
+            const uint64_t now_ms = static_cast<uint64_t>(SDL_GetTicks());
+            if (!(*remote_ping_limiters)[m.sender].try_consume(now_ms)) return;
+            const float wx = (static_cast<float>(tx) + 0.5f) * static_cast<float>(TILE_SIZE);
+            const float wy = (static_cast<float>(ty) + 0.5f) * static_cast<float>(TILE_SIZE);
+            hud_.add_tactical_ping(kind, m.sender, sim_.get_player_name(m.sender), wx, wy);
+            audio_mixer_.play_sfx(ping_sound_id(kind), 0.75f, 200, false, 0);
+            return;
+        }
         hud_.receive_chat_message(m.sender, sim_.get_player_name(m.sender), m.text, m.team, sim_.get_world_state());
     });
     hud_.set_on_chat_send([this](const std::string& text, bool team) {
         if (network_active()) net_->chat(text, team);
+    });
+    hud_.set_ping_callback([this, local_ping_limiter](PingKind kind, float wx, float wy) {
+        const uint64_t now_ms = static_cast<uint64_t>(SDL_GetTicks());
+        uint64_t lockout_ms = 0u;
+        if (!local_ping_limiter->try_consume(now_ms, &lockout_ms)) {
+            hud_.post_status("Wait before pinging again.", true);
+            return;
+        }
+        const int32_t gw = static_cast<int32_t>(std::max<uint32_t>(1u, sim_.grid().width()));
+        const int32_t gh = static_cast<int32_t>(std::max<uint32_t>(1u, sim_.grid().height()));
+        const int32_t tx = std::clamp(static_cast<int32_t>(wx) / TILE_SIZE, 0, gw - 1);
+        const int32_t ty = std::clamp(static_cast<int32_t>(wy) / TILE_SIZE, 0, gh - 1);
+        const float snapped_wx = (static_cast<float>(tx) + 0.5f) * static_cast<float>(TILE_SIZE);
+        const float snapped_wy = (static_cast<float>(ty) + 0.5f) * static_cast<float>(TILE_SIZE);
+        const uint8_t sender = local_player_id_ < 4 ? local_player_id_ : 0u;
+        hud_.add_tactical_ping(kind, sender, sim_.get_player_name(sender), snapped_wx, snapped_wy);
+        audio_mixer_.play_sfx(ping_sound_id(kind), 0.75f, 200, false, 0);
+        if (network_active()) {
+            net_->chat(encode_ping(kind, tx, ty), true);
+        }
     });
 }
 
@@ -630,9 +1059,32 @@ void Application::sync_map_select_3d_settings() {
     }
     map_select_3d_.set_seat_choices(seats);
     map_select_3d_.set_room_view(map_select_.room());
+    if (network_active()) {
+        std::array<net::SlotState, 4> slot_states{};
+        if (net_->phase() == net::NetGame::Phase::Connecting || net_->phase() == net::NetGame::Phase::Failed) {
+            if (own < 4) slot_states[own] = net_->is_host() ? net::SlotState::Host : net::SlotState::Client;
+        } else {
+            for (size_t s = 0; s < 4; ++s) slot_states[s] = net_->room().slots[s].state;
+        }
+        map_select_3d_.set_room_slot_states(slot_states);
+    }
 }
 
 void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act) {
+    auto leads_lobby = [&]() -> bool {
+        return net_ && net_->active() && net_->is_leader() && net_->room().lobby() && !net_->room().starting();
+    };
+    auto build_lobby_plan = [&]() -> net::PlanMsg {
+        const net::RoomMsg& room = net_->room();
+        net::PlanMsg plan{};
+        plan.map_name = room.map_name;
+        plan.plan = room.plan;
+        plan.team_a = room.team_a;
+        plan.team_b = room.team_b;
+        plan.mode = room.mode;
+        plan.fog = room.fog;
+        return plan;
+    };
     switch (act.kind) {
         case ui_3d::MapSelect3DActionKind::None:
             break;
@@ -656,7 +1108,13 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
             if (use_ui_3d()) {
                 menu_backdrop_3d_.select_map(map_select_3d_.selected_map_path(), ui_3d::MenuBackdrop3D::Mode::MapSelect);
             }
-            if (net_ && net_->is_host()) net_->set_map(act.text);
+            if (net_ && net_->is_host()) {
+                net_->set_map(act.text);
+            } else if (leads_lobby()) {
+                net::PlanMsg plan = build_lobby_plan();
+                plan.map_name = act.text;
+                net_->request_plan(plan);
+            }
             break;
         }
         case ui_3d::MapSelect3DActionKind::FogChanged: {
@@ -668,14 +1126,88 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
                     map_select_.set_fog_of_war(false);
                     map_select_3d_.set_fog_of_war(false);
                 }
+            } else if (leads_lobby()) {
+                net::PlanMsg plan = build_lobby_plan();
+                plan.fog = act.flag;
+                if (plan.fog && plan.has_bot()) {
+                    for (net::PlanKind& pk : plan.plan) {
+                        if (net::plan_fill_level(pk) != net::FillLevel::None) pk = net::PlanKind::Open;
+                    }
+                }
+                net_->request_plan(plan);
             }
             break;
         }
         case ui_3d::MapSelect3DActionKind::ModeChanged: {
             config_.game_mode = act.value;
-            if (net_ && net_->is_host()) net_->set_mode(act.value);
+            if (net_ && net_->is_host()) {
+                net_->set_mode(act.value);
+            } else if (leads_lobby()) {
+                net::PlanMsg plan = build_lobby_plan();
+                plan.mode = act.value;
+                net_->request_plan(plan);
+            }
             break;
         }
+        case ui_3d::MapSelect3DActionKind::TeamsChanged: {
+            map_select_3d_.set_notice(std::string());
+            const LocalTeams teams = act.flag ? LocalTeams{true, 0, 1} : LocalTeams{};
+            if (leads_lobby()) {
+                net::PlanMsg plan = build_lobby_plan();
+                plan.set_teams(teams);
+                net_->request_plan(plan);
+            } else {
+                set_start_teams(teams);
+            }
+            break;
+        }
+        case ui_3d::MapSelect3DActionKind::SeatPlanChanged: {
+            map_select_3d_.set_notice(std::string());
+            if (leads_lobby() && act.seat < sim::MAX_PLAYERS && act.value <= net::kPlanKindLast) {
+                net::PlanMsg plan = build_lobby_plan();
+                plan.plan[act.seat] = static_cast<net::PlanKind>(act.value);
+                if (plan.fog && plan.has_bot()) plan.fog = false;
+                net_->request_plan(plan);
+            }
+            break;
+        }
+        case ui_3d::MapSelect3DActionKind::VisibilityChanged: {
+            if (leads_lobby()) {
+                if (net_->request_visibility(act.flag) && act.flag) {
+                    last_public_refresh_ms_ = SDL_GetTicks();
+                }
+            }
+            break;
+        }
+        case ui_3d::MapSelect3DActionKind::KickSeat: {
+            if (leads_lobby() && act.seat < sim::MAX_PLAYERS) {
+                net_->request_remove(act.seat);
+            }
+            break;
+        }
+        case ui_3d::MapSelect3DActionKind::CopyRoomCode: {
+            if (!act.text.empty()) {
+                const bool copied = config_.clipboard_set ? config_.clipboard_set(act.text)
+                                                          : (SDL_SetClipboardText(act.text.c_str()) == 0);
+                if (copied) map_select_3d_.set_notice("Copied room code: " + act.text);
+            }
+            break;
+        }
+        case ui_3d::MapSelect3DActionKind::SendHubChat:
+            hub_action_send_chat(act.text);
+            break;
+        case ui_3d::MapSelect3DActionKind::SignInWithDiscord:
+            hub_action_sign_in();
+            break;
+        case ui_3d::MapSelect3DActionKind::SignOutDiscord:
+            hub_action_sign_out();
+            break;
+        case ui_3d::MapSelect3DActionKind::ReopenDiscordLogin:
+            hub_action_reopen_login();
+            break;
+        case ui_3d::MapSelect3DActionKind::CancelDiscordLogin:
+            hub_action_cancel_login();
+            break;
         case ui_3d::MapSelect3DActionKind::SeatBotChanged: {
             map_select_3d_.set_notice(std::string());
             const auto seats = map_select_3d_.seat_choices();
@@ -709,9 +1241,52 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
             }
             break;
         }
-        case ui_3d::MapSelect3DActionKind::MoveSeat:
-            net_move_seat(act.seat);
+        case ui_3d::MapSelect3DActionKind::MoveSeat: {
+            map_select_3d_.set_notice(std::string());
+            const uint8_t from = act.seat;
+            const uint8_t to = act.value;
+            if (from >= 4 || to >= 4 || from == to) break;
+            if (network_active()) {
+                net_move_seat(from, to);
+                break;
+            }
+            if (from != local_player_id_) break;
+            auto seats = map_select_3d_.seat_choices();
+            seats[from] = SeatChoice::Empty;
+            std::swap(seats[from], seats[to]);
+            seats[to] = SeatChoice::Empty;
+            local_player_id_ = to;
+            config_.local_player_id = to;
+            sim_.set_viewing_player_id(to);
+            map_select_.set_player_team(to);
+            map_select_3d_.set_local_seat(to);
+            map_select_3d_.set_seat_choices(seats);
+            if (renderer_) renderer_->set_hud_team(to);
+            if (config_.teams.set) {
+                const auto moved = [from, to](uint8_t s) { return s == from ? to : (s == to ? from : s); };
+                const uint8_t a = moved(config_.teams.a);
+                const uint8_t b = moved(config_.teams.b);
+                config_.teams.a = std::min(a, b);
+                config_.teams.b = std::max(a, b);
+            }
+            config_.bots.clear();
+            for (uint8_t s = 0; s < 4; ++s) {
+                if (s == to || seats[s] == SeatChoice::Empty) continue;
+                ai::Level lvl = ai::Level::Medium;
+                if (seats[s] == SeatChoice::Easy) lvl = ai::Level::Easy;
+                else if (seats[s] == SeatChoice::Hard) lvl = ai::Level::Hard;
+                config_.bots.push_back(ai::BotSpec{s, "standard", lvl});
+            }
+            local_roster_ = config_.bots.empty() ? uint8_t{0x0F} : bot_roster(to);
+            apply_team_names(config_.bots.empty() ? config_.team_names : local_team_names(), uint8_t{0x0F});
+            start_menu_.set_own_seat(to);
+            MenuSettings updated = start_menu_.settings();
+            updated.seats = seats;
+            updated.teams = config_.teams;
+            updated.write(config_store_, MenuSetting::Bots);
+            start_menu_.set_settings(updated);
             break;
+        }
         case ui_3d::MapSelect3DActionKind::SendChat:
             if (network_active()) {
                 net_->chat(act.text);
@@ -729,44 +1304,6 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
             }
             break;
         }
-    }
-}
-
-void Application::handle_map_select_3d_event(const SDL_Event& event) {
-    ui_3d::MapSelect3DAction act{};
-    switch (event.type) {
-        case SDL_MOUSEMOTION:
-            note_pointer(event.motion.x, event.motion.y);
-            map_select_3d_.on_mouse_move(event.motion.x, event.motion.y, picture_.w, picture_.h);
-            break;
-        case SDL_MOUSEBUTTONDOWN:
-            note_pointer(event.button.x, event.button.y);
-            if (event.button.button == SDL_BUTTON_LEFT && swallow_the_rest_of_a_click(event.button.clicks, event.button.timestamp)) {
-                map_select_3d_.on_mouse_move(event.button.x, event.button.y, picture_.w, picture_.h);
-                break;
-            }
-            if (map_select_3d_.on_mouse_down(event.button.x, event.button.y, event.button.button, picture_.w, picture_.h)) {
-                play_ui_sound(sim::SoundID::ButtonClick);
-            }
-            break;
-        case SDL_MOUSEBUTTONUP:
-            note_pointer(event.button.x, event.button.y);
-            act = map_select_3d_.on_mouse_up(event.button.x, event.button.y, event.button.button, picture_.w, picture_.h);
-            break;
-        case SDL_MOUSEWHEEL:
-            map_select_3d_.on_mouse_wheel(event.wheel.y, mouse_screen_x_, mouse_screen_y_, picture_.w, picture_.h);
-            break;
-        case SDL_KEYDOWN:
-            act = map_select_3d_.on_key(event.key.keysym.sym, static_cast<uint16_t>(event.key.keysym.mod), event.key.repeat != 0);
-            break;
-        case SDL_TEXTINPUT:
-            map_select_3d_.on_text(event.text.text);
-            break;
-        default:
-            break;
-    }
-    if (act.kind != ui_3d::MapSelect3DActionKind::None) {
-        apply_map_select_3d_action(act);
     }
 }
 

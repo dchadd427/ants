@@ -68,8 +68,9 @@ class TheGameSide(unittest.TestCase):
         self.assertRegex(body, r"#if defined\(__EMSCRIPTEN__\)\s+return std::make_unique<WebMapFetcher>\(\);\s+#else\s+return nullptr;")
 
     def test_the_game_asks_in_the_room_without_a_hash_and_at_the_start_with_the_hash_and_waits(self):
-        self.assertRegex(self.maps, r"map_fetcher_->request\(config_\.maps_dir, name, 0\)")
-        self.assertRegex(self.maps, r"map_fetcher_->request\(config_\.maps_dir, start\.map_name, start\.map_hash\)")
+        self.assertRegex(self.maps, r"#if defined\(__EMSCRIPTEN__\)\s+return config_\.maps_dir;")
+        self.assertRegex(self.maps, r"map_fetcher_->request\((?:config_\.maps_dir|effective_map_cache_dir\(\)), name, 0u?\)")
+        self.assertRegex(self.maps, r"map_fetcher_->request\((?:config_\.maps_dir|effective_map_cache_dir\(\)), start\.map_name, start\.map_hash\)")
         self.assertTrue("State::Pending) return;" in self.maps)                                       # the lock-step never waits inside a call
         self.assertTrue("report_loaded(false, status.message)" in self.maps)                          # a map that cannot be had: the start is failed for this machine, with the reason
         self.assertTrue("net_finish_load();" in self.maps)                                            # the hash of the Start is checked by the game as ever, on the file that is here

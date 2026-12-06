@@ -140,8 +140,11 @@ uniform vec3 u_spotParams;
 uniform vec4 u_lightMix;
 uniform float u_rimBoost;
 uniform float u_shadowTexel;
+uniform float u_shadowStrength;
+uniform float u_shadowSoftness;
 uniform int u_isOrtho;
 uniform int u_useShadowMap;
+uniform int u_quality;
 uniform int u_fogEnabled;
 uniform vec2 u_mapSize;
 uniform vec4 u_flyoverFog;
@@ -150,27 +153,61 @@ uniform mat4 u_lightViewProj;
 uniform sampler2DArray u_baseArray;
 uniform sampler2DArray u_normalArray;
 uniform sampler2DArray u_mrArray;
-uniform sampler2D u_shadowMap;
+uniform sampler2DShadow u_shadowMap;
 uniform sampler2D u_fogTex;
 out vec4 fragColor;
 
+// Hardware 2x2 bilinear depth-compare PCF (single TMU fetch) + quality-scaled IGN Poisson disk.
 float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
-    vec4 lp = u_lightViewProj * vec4(wp + N * 0.032, 1.0);
+    float softRaw = max(u_shadowSoftness, 1.0);
+#ifdef ANTS_WEBGL
+    float softCap = (u_quality <= 0) ? 1.0 : ((u_quality == 1) ? 1.85 : 2.50);
+#else
+    float softCap = (u_quality <= 0) ? 1.0 : ((u_quality == 1) ? 1.85 : 5.50);
+#endif
+    float soft = min(softRaw, softCap);
+    vec4 lp = u_lightViewProj * vec4(wp + N * (0.032 + 0.008 * (soft - 1.0)), 1.0);
     vec3 proj = lp.xyz / lp.w * 0.5 + 0.5;
     if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z >= 0.999) return 1.0;
-    float bias = max(0.00095 * (1.0 - max(dot(N, L), 0.0)), 0.00055);
-    float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
-    float ca = cos(ang) * u_shadowTexel * 1.15;
-    float sa = sin(ang) * u_shadowTexel * 1.15;
-    vec2 r0 = vec2(ca - sa, sa + ca) * 0.65;
-    vec2 r1 = vec2(-sa - ca, ca - sa) * 0.65;
+#ifdef ANTS_WEBGL
+    float bias = max(0.00075 * (1.0 - max(dot(N, L), 0.0)), 0.00045) + 0.00014 * (soft - 1.0);
+#else
+    float bias = max(0.00065 * (1.0 - max(dot(N, L), 0.0)), 0.00035) + 0.00012 * (soft - 1.0);
+#endif
     float z = proj.z - bias;
+    if (u_quality <= 0) {
+        return texture(u_shadowMap, vec3(proj.xy, z));
+    }
+    float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+    float cs = cos(ang);
+    float sn = sin(ang);
+    mat2 rot = mat2(cs, sn, -sn, cs);
+    if (u_quality == 1) {
+        vec2 off = rot * vec2(0.62, 0.36) * (u_shadowTexel * 1.15 * soft);
+        return 0.5 * (texture(u_shadowMap, vec3(proj.xy + off, z)) +
+                      texture(u_shadowMap, vec3(proj.xy - off, z)));
+    }
+#ifdef ANTS_WEBGL
+    float rad = u_shadowTexel * 1.45 * soft;
     float vis = 0.0;
-    vis += (z <= texture(u_shadowMap, proj.xy + r0).r) ? 1.0 : 0.0;
-    vis += (z <= texture(u_shadowMap, proj.xy - r0).r) ? 1.0 : 0.0;
-    vis += (z <= texture(u_shadowMap, proj.xy + r1).r) ? 1.0 : 0.0;
-    vis += (z <= texture(u_shadowMap, proj.xy - r1).r) ? 1.0 : 0.0;
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2(-0.68, -0.34) * rad, z));
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2( 0.34, -0.68) * rad, z));
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2( 0.68,  0.34) * rad, z));
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2(-0.34,  0.68) * rad, z));
     return vis * 0.25;
+#else
+    float rad = u_shadowTexel * 1.65 * soft;
+    float vis = texture(u_shadowMap, vec3(proj.xy, z));
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2( 0.96,  0.14) * rad, z));
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2(-0.92, -0.26) * rad, z));
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2( 0.18,  0.94) * rad, z));
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2(-0.22, -0.95) * rad, z));
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2( 0.62, -0.64) * rad, z));
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2(-0.64,  0.60) * rad, z));
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2( 0.44,  0.36) * rad, z));
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2(-0.42, -0.38) * rad, z));
+    return vis * (1.0 / 9.0);
+#endif
 }
 
 vec3 applyNormalMap(vec3 N, vec3 pos, vec2 uv, float normLayer, float normScale, out float slope) {
@@ -205,8 +242,13 @@ float G_Smith(float NoV, float NoL, float r) {
     float k = ((r + 1.0) * (r + 1.0)) / 8.0;
     return (NoV / (NoV * (1.0 - k) + k + 1e-6)) * (NoL / (NoL * (1.0 - k) + k + 1e-6));
 }
+float pow5(float x) {
+    float c = clamp(x, 0.0, 1.0);
+    float c2 = c * c;
+    return c2 * c2 * c;
+}
 vec3 F_Schlick(float c, vec3 F0) {
-    return F0 + (1.0 - F0) * pow(clamp(1.0 - c, 0.0, 1.0), 5.0);
+    return F0 + (1.0 - F0) * pow5(1.0 - c);
 }
 
 vec3 studioEnv(vec3 R, float rough) {
@@ -215,6 +257,18 @@ vec3 studioEnv(vec3 R, float rough) {
     vec3 darkGround = u_groundColor * mix(0.56, 0.30, sharp);
     vec3 skyBand = u_skyColor * mix(1.08, 1.04, sharp);
     vec3 env = mix(darkGround, skyBand, smoothstep(mix(0.14, 0.30, sharp), mix(0.84, 0.68, sharp), upT));
+#ifdef ANTS_WEBGL
+    float keyDotR = max(dot(R, u_keyDir), 0.0);
+    float k2 = keyDotR * keyDotR;
+    float k8 = k2 * k2 * k2 * k2;
+    float keySoft = smoothstep(0.66, 0.96, keyDotR) * 1.15 + k8 * k8 * 1.35 * sharp;
+    float rimDotR = max(dot(R, u_rimDir), 0.0);
+    float rimSoft = smoothstep(0.68, 0.95, rimDotR) * 0.52;
+    float bandGlow = smoothstep(0.42, 0.88, R.y) * (0.34 + 0.48 * sharp);
+    return env + u_envKeyTint * (keySoft * sharp + bandGlow * 0.65)
+               + u_envFillTint * (bandGlow * 0.22)
+               + u_envRimTint * rimSoft * sharp;
+#else
     float horizonTrough = exp(-abs(R.y + 0.08) * mix(4.0, 10.0, sharp));
     env *= (1.0 - horizonTrough * 0.34 * sharp);
     float glintExp = mix(18.0, 260.0, sharp);
@@ -226,6 +280,7 @@ vec3 studioEnv(vec3 R, float rough) {
     return env + u_envKeyTint * (keySoft * sharp + (stripeA + stripeB) * (0.28 + 0.58 * sharp))
                + u_envFillTint * (fillStrip * sharp + stripeB * 0.24)
                + u_envRimTint * rimSoft * sharp;
+#endif
 }
 
 vec3 evalLight(vec3 L, vec3 lCol, vec3 N, vec3 V, vec3 albedo, float met, float rough,
@@ -239,15 +294,30 @@ vec3 evalLight(vec3 L, vec3 lCol, vec3 N, vec3 V, vec3 albedo, float met, float 
     vec3 F = F_Schlick(HoV, F0);
     vec3 spec = (D_GGX(NoH, max(rough * rough, 0.032)) * G_Smith(NoV, NoL, rough) * F) / (4.0 * NoV * NoL + 1e-4);
     vec3 diff = (vec3(1.0) - F) * (1.0 - met) * albedo / PI;
-    float coatA = max(coatRough * coatRough, 0.018);
-    float coat = coatW * (D_GGX(NoH, coatA) * G_Smith(NoV, NoL, coatRough) * (0.04 + 0.96 * pow(1.0 - HoV, 5.0))) / (4.0 * NoV * NoL + 1e-4);
+    float coat = 0.0;
+    if (coatW > 0.005) {
+        float coatA = max(coatRough * coatRough, 0.018);
+        coat = coatW * (D_GGX(NoH, coatA) * G_Smith(NoV, NoL, coatRough) * (0.04 + 0.96 * pow5(1.0 - HoV))) / (4.0 * NoV * NoL + 1e-4);
+    }
     vec3 specTerm = (spec + coatTint * coat) * lCol * NoL;
     specAcc += specTerm;
     return diff * lCol * NoL + specTerm;
 }
 
+vec3 evalDiffuseFill(vec3 L, vec3 lCol, vec3 N, vec3 albedo, float met) {
+    float NoL = max(dot(N, L), 0.0);
+    return albedo * ((1.0 - met) * (1.0 / PI) * NoL) * lCol;
+}
+
 vec3 acesFilm(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
-vec3 linearToSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }
+vec3 linearToSrgb(vec3 c) {
+#ifdef ANTS_WEBGL
+    vec3 s = sqrt(max(c, vec3(0.0)));
+    return clamp(s * (1.138 - 0.138 * s), 0.0, 1.0);
+#else
+    return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+#endif
+}
 
 float hash31(vec3 p) {
     vec3 q = fract(p * 0.1031);
@@ -264,7 +334,7 @@ float vnoise3(vec3 p) {
     return mix(mix(n00, n10, f.y), mix(n01, n11, f.y), f.z);
 }
 float fbm3(vec3 p) { return vnoise3(p) * 0.65 + vnoise3(p * 2.13 + vec3(13.7, 7.1, 4.3)) * 0.35; }
-
+)GLSL" R"GLSL(
 void main() {
     if (v_allowUnderwater < 0.5 && v_worldPos.y < -0.035) discard;
 
@@ -293,6 +363,18 @@ void main() {
         vec3 tc = u_teamColors[4 + tid].rgb;
         float tLuma = dot(tc, vec3(0.2126, 0.7152, 0.0722));
         baseCol = mix(vec3(tLuma), tc, 0.84);
+    } else if (v_teamSlot == 3u && u_teamColors[tid].a > 0.5) {
+        // Custom-colored anthill waving pennant flag & team trim accents
+        vec3 tc = u_teamColors[tid].rgb;
+        float tLuma = dot(tc, vec3(0.2126, 0.7152, 0.0722));
+        baseCol = mix(vec3(tLuma), tc, 0.94);
+    } else if (v_teamSlot == 4u && u_teamColors[tid].a > 0.5) {
+        // Custom-colored anthill sculpted clay mound: neutralize classic soil tint, then harmonize with colony hue
+        vec3 tc = u_teamColors[tid].rgb;
+        float soilLuma = clamp(dot(baseCol, vec3(0.2126, 0.7152, 0.0722)), 0.16, 0.52);
+        vec3 neutralEarth = vec3(soilLuma * 1.10, soilLuma * 0.94, soilLuma * 0.80);
+        vec3 colonyEarth = clamp(tc * 0.78 + vec3(0.055), vec3(0.03), vec3(0.95));
+        baseCol = mix(neutralEarth, colonyEarth, 0.44);
     }
     float alpha = matBase.a;
     float metallic = matPbr.x;
@@ -304,12 +386,23 @@ void main() {
     vec3 N = normalize(v_worldNormal);
     if (!gl_FrontFacing) N = -N;
     float normSlope = 0.0;
+#ifdef ANTS_WEBGL
+    if (u_quality >= 1 && hasNorm == 1 && normScale > 0.0) {
+        N = applyNormalMap(N, v_worldPos, v_uv, matLayers.y, normScale, normSlope);
+    }
+#else
     if (hasNorm == 1 && normScale > 0.0) {
         N = applyNormalMap(N, v_worldPos, v_uv, matLayers.y, normScale, normSlope);
     }
+#endif
 
     float stoneGrain = 0.5, stoneFine = 0.5;
-    if (matKind == 5) {
+#ifdef ANTS_WEBGL
+    bool doProcNoise = (u_quality >= 2);
+#else
+    bool doProcNoise = true;
+#endif
+    if (doProcNoise && matKind == 5) {
         stoneGrain = fbm3(v_worldPos * 16.0);
         stoneFine = vnoise3(v_worldPos * 48.0);
         float g0 = vnoise3(v_worldPos * 22.0);
@@ -317,7 +410,7 @@ void main() {
         float gz = vnoise3(v_worldPos * 22.0 + vec3(0.0, 0.0, 0.02)) - g0;
         float pert = mix(0.32, 0.14, 1.0 - smoothstep(0.38, 0.72, roughness));
         N = normalize(N + vec3(-gx, 0.0, -gz) * pert);
-    } else if (matKind == 6) {
+    } else if (doProcNoise && matKind == 6) {
         float r0 = vnoise3(v_worldPos * 24.0);
         float ripX = vnoise3(v_worldPos * 24.0 + vec3(0.02, 0.0, 0.0)) - r0;
         float ripZ = vnoise3(v_worldPos * 24.0 + vec3(0.0, 0.0, 0.02)) - r0;
@@ -329,9 +422,9 @@ void main() {
     vec4 mrSample = texture(u_mrArray, vec3(v_uv, matLayers.z));
     float rough = clamp(roughness * mrSample.g, 0.04, 0.98);
     float met = clamp(metallic * mrSample.b, 0.0, 1.0);
-    if (matKind == 5) {
+    if (doProcNoise && matKind == 5) {
         rough = clamp(rough + (stoneGrain - 0.5) * 0.14 + (stoneFine - 0.5) * 0.08, 0.46, 0.96);
-    } else if (matKind == 4) {
+    } else if (doProcNoise && matKind == 4) {
         rough = clamp(rough + (vnoise3(v_worldPos * 42.0) - 0.5) * 0.10, 0.12, 0.96);
     }
 
@@ -340,9 +433,9 @@ void main() {
         float pitDepth = smoothstep(0.56, 0.96, mrSample.g);
         microCav = clamp(1.0 - (pitDepth * 0.58 + clamp(normSlope, 0.0, 1.0) * 0.56) * mix(0.22, 0.05, met), 0.74, 1.0);
     }
-    if (matKind == 5) {
+    if (doProcNoise && matKind == 5) {
         microCav *= mix(0.86, 1.08, stoneGrain) * mix(0.93, 1.06, stoneFine);
-    } else if (matKind == 4) {
+    } else if (doProcNoise && matKind == 4) {
         microCav *= mix(0.92, 1.05, vnoise3(v_worldPos * 32.0));
     }
 
@@ -363,14 +456,24 @@ void main() {
     float keyDot = max(dot(N, u_keyDir), 0.0);
     float spotFocus = mix(u_spotParams.x, u_spotParams.y, pow(keyDot, u_spotParams.z));
     float shadowVis = (u_useShadowMap != 0 && keyDot > 0.0) ? samplePbrShadow(v_worldPos, N, u_keyDir) : 1.0;
-    float keyShadowMul = mix(0.24, 1.0, shadowVis);
+    float keyShadowMul = mix(1.0 - clamp(u_shadowStrength, 0.0, 0.92), 1.0, shadowVis);
     vec3 F0 = mix(vec3(0.045), albedo, met);
     vec3 specAcc = vec3(0.0);
-    vec3 Lo = evalLight(u_keyDir, u_keyColor * spotFocus * keyShadowMul, N, V, albedo, met, rough, F0, keyCoat, coatR, coatTint, specAcc)
-            + evalLight(u_fillDir, u_fillColor, N, V, albedo, met, rough, F0, coatW * 0.22, coatR, coatTint, specAcc)
+    vec3 Lo = evalLight(u_keyDir, u_keyColor * spotFocus * keyShadowMul, N, V, albedo, met, rough, F0, keyCoat, coatR, coatTint, specAcc);
+#ifdef ANTS_WEBGL
+    if (u_quality >= 2) {
+        Lo += evalLight(u_fillDir, u_fillColor, N, V, albedo, met, rough, F0, coatW * 0.22, coatR, coatTint, specAcc)
             + evalLight(u_rimDir, u_rimColor, N, V, albedo, met, rough, F0, coatW * 0.28, coatR, coatTint, specAcc);
+    } else {
+        Lo += evalDiffuseFill(u_fillDir, u_fillColor, N, albedo, met)
+            + evalDiffuseFill(u_rimDir, u_rimColor, N, albedo, met);
+    }
+#else
+    Lo += evalLight(u_fillDir, u_fillColor, N, V, albedo, met, rough, F0, coatW * 0.22, coatR, coatTint, specAcc)
+        + evalLight(u_rimDir, u_rimColor, N, V, albedo, met, rough, F0, coatW * 0.28, coatR, coatTint, specAcc);
+#endif
 
-    if (matKind == 5) {
+    if (doProcNoise && matKind == 5) {
         vec3 Hk = normalize(V + u_keyDir);
         float glintMask = smoothstep(0.82, 0.96, vnoise3(v_worldPos * 105.0));
         Lo += u_keyColor * pow(max(dot(N, Hk), 0.0), 112.0) * glintMask * 0.28;
@@ -385,15 +488,25 @@ void main() {
 
     vec3 R = reflect(-V, N);
     float NoV = max(dot(N, V), 0.0);
+    float omV5 = pow5(1.0 - NoV);
+#ifdef ANTS_WEBGL
+    float specOccl = (u_quality >= 2)
+        ? clamp(pow(NoV + aoScalar, exp2(-16.0 * rough - 1.0)) - 1.0 + aoScalar, 0.0, 1.0)
+        : clamp(aoScalar + NoV * (1.0 - rough) * 0.35, 0.0, 1.0);
+#else
     float specOccl = clamp(pow(NoV + aoScalar, exp2(-16.0 * rough - 1.0)) - 1.0 + aoScalar, 0.0, 1.0);
+#endif
     float sunLitTerm = shadowVis * smoothstep(-0.12, 0.36, dot(N, u_keyDir));
     vec3 coolShadowTint = mix(vec3(0.84, 0.91, 1.12), vec3(1.0), sunLitTerm);
     vec3 ambDiff = mix(u_groundColor * 0.88, u_skyColor * 1.08, N.y * 0.5 + 0.5) * coolShadowTint * albedo * (1.0 - met) * 0.25 * u_lightMix.x * aoEff * geoAo;
     float envAtten = (1.0 - rough) * (1.0 - rough);
-    vec3 F_env = F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(1.0 - NoV, 5.0);
+    vec3 F_env = F0 + (max(vec3(1.0 - rough), F0) - F0) * omV5;
     vec3 envSpec = studioEnv(R, rough) * F_env * mix(0.10, 0.84, envAtten) * mix(envAtten, 1.0, met) * specOccl * geoAo * u_lightMix.y;
-    vec3 envCoat = studioEnv(R, coatR) * coatTint * ((0.04 + 0.96 * pow(1.0 - NoV, 5.0)) * coatW) *
-                   (matKind == 2 ? 0.02 : (matKind == 6 ? 0.34 : 0.24)) * specOccl * u_lightMix.y;
+    vec3 envCoat = vec3(0.0);
+    if (coatW > 0.005) {
+        envCoat = studioEnv(R, coatR) * coatTint * ((0.04 + 0.96 * omV5) * coatW) *
+                  (matKind == 2 ? 0.02 : (matKind == 6 ? 0.34 : 0.24)) * specOccl * u_lightMix.y;
+    }
 
     vec3 sssBounce = vec3(0.0);
     float rawKeyN = dot(N, u_keyDir);
@@ -532,6 +645,7 @@ in float v_fogExempt;
 uniform sampler2D u_fogTex;
 uniform vec2 u_mapSize;
 uniform int u_fogEnabled;
+uniform float u_contactAlpha;
 out vec4 fragColor;
 
 void main() {
@@ -545,7 +659,7 @@ void main() {
         if (fogVis < 0.005) discard;
     }
     float falloff = exp(-r2 * 3.1) * (1.0 - smoothstep(0.62, 1.0, r2));
-    fragColor = vec4(0.045, 0.065, 0.115, falloff * 0.36 * fogVis);
+    fragColor = vec4(0.045, 0.065, 0.115, falloff * u_contactAlpha * fogVis);
 }
 )GLSL";
 

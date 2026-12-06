@@ -133,7 +133,7 @@ def _build_crisp_lettuce_sheet(
     seed: float = 0.0,
 ) -> MeshPart:
     """Build one realistic organic crinkled iceberg/green-leaf lettuce blade with pale crisp ribs & ruffled torn edges."""
-    nu, nv = (6, 5) if get_lod() == "item_game" else (18, 14)
+    nu, nv = 18, 14
     us = np.linspace(-1.0, 1.0, nu)
     vs = np.linspace(0.0, 1.0, nv)
 
@@ -562,9 +562,8 @@ def _build_burger(stage: int) -> SceneBuilder:
 
     # 8. Delicate scattered warm-ivory toasted sesame seeds nestled flush onto the bun crown (excluded cleanly from bites!).
     golden_angle = 2.39996323
-    n_seeds = 16 if get_lod() == "item_game" else 40
-    for i in range(n_seeds):
-        f = (i + 0.5) / float(n_seeds)
+    for i in range(40):
+        f = (i + 0.5) / 40.0
         r_frac = 0.80 * math.sqrt(f)
         th = i * golden_angle
         sx = 0.336 * r_frac * math.cos(th)
@@ -1019,8 +1018,6 @@ def _build_fried_chicken_drumstick(stage: int) -> SceneBuilder:
         spine_pts = [(0.000, 0.082, -0.240), (0.006, 0.094, -0.105), (0.010, 0.102, +0.055), (0.006, 0.094, +0.195), (0.002, 0.086, +0.250)]
         spine_rads = [(0.040, 0.038), (0.066, 0.058), (0.084, 0.072), (0.062, 0.054), (0.032, 0.030)]
         z_flake_hi, n_flakes = +0.235, 42
-    if get_lod() == "item_game":
-        n_flakes = max(14, n_flakes // 3)
 
     z_knots = np.array([pt[2] for pt in spine_pts], dtype=np.float64)
     x_knots = np.array([pt[0] for pt in spine_pts], dtype=np.float64)

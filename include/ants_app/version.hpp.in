@@ -15,6 +15,9 @@ inline constexpr int VERSION_MAJOR = @ANTS_VERSION_MAJOR@;
 inline constexpr int VERSION_MINOR = @ANTS_VERSION_MINOR@;
 inline constexpr int VERSION_PATCH = @ANTS_VERSION_PATCH@;
 
+// True when configured with -DANTS_RELEASE_BUILD=ON (release/packaged builds): hard-blocks loopback/local dev server addresses.
+inline constexpr bool RELEASE_BUILD = @ANTS_RELEASE_BUILD_BOOL@;
+
 // Which build this is: the short git commit of a build made in a git checkout, else the build argument of the Docker images (-DANTS_BUILD_ID), else
 // "unknown". It is shown in `ants --version`, the game server's `--version` and its start-up line, never in the corner plate. Defined in a
 // generated source file (not here) so that a new commit recompiles one tiny file instead of everything that includes this header.

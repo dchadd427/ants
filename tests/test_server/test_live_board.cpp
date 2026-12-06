@@ -731,6 +731,22 @@ int main() {
         ASSERT_TRUE(board.list().size() == 1 && board.list()[0].id == shown_id);
     } TEST_END();
 
+    TEST_CASE("LB1.12 Optional 1-Based Lobby Slot Number Is Preserved Per Live Match (0 When Unnumbered)") {
+        Clock clock;
+        LiveBoard board([&clock]() { return clock.now; });
+        Rec unnumbered(f, 20), slot3(f, 20), slot7(f, 20);
+        const std::string id0 = board.begin(*unnumbered.rec, 0);
+        clock.now += 1;
+        const std::string id3 = board.begin(*slot3.rec, 1, 3);
+        clock.now += 1;
+        const std::string id7 = board.begin(*slot7.rec, 2, 7);
+        const std::vector<LiveMatch> list = board.list();
+        ASSERT_EQ(list.size(), size_t{3});
+        ASSERT_TRUE(list[0].id == id7 && list[0].slot == 7u);
+        ASSERT_TRUE(list[1].id == id3 && list[1].slot == 3u);
+        ASSERT_TRUE(list[2].id == id0 && list[2].slot == 0u);
+    } TEST_END();
+
     std::cout << "\n=======================================================\n Total Test Cases: " << g_test_count << "\n Total Assertions: " << g_assert_count << "\n Failed:           " << g_test_failures
               << "\n=======================================================\n";
     return g_test_failures == 0 ? 0 : 1;

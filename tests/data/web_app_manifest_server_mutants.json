@@ -2,13 +2,6 @@
  "note": "The private half of tests/data/web_app_manifest_mutants.json (tools/mutate.py runs it together with the public half): the mutants of files that are not in the public repository, and the ones that only a test that is not there catches. Mutants of the installable web app (docs/INSTALL_AS_APP.md): the manifest's fields, the icons and their digits, the budgets, the two that would register a service worker, and the one exact nginx location of the manifest (its type, caching, headers and fallback; the pages' policy unchanged), for tools/mutate.py (docs/WORKFLOW.md, 'Mutation checks'). Run from the checkout: python3 tools/mutate.py tests/data/web_app_manifest_mutants.json --keep-going --jobs 1. The nginx mutants need the program nginx installed (tests/scripts/test_nginx_headers.py runs the real file and catches them by a real answer); the others are caught by tests/scripts/test_web_app_manifest.py.",
  "mutants": [
   {
-   "id": "service_worker_registered",
-   "file": "web/lobby.html",
-   "old": "<link rel=\"manifest\" href=\"/manifest.webmanifest\">\n",
-   "new": "<link rel=\"manifest\" href=\"/manifest.webmanifest\">\n    <script>navigator.serviceWorker.register(\"/sw.js\");</script>\n",
-   "test": "python3 -I tests/scripts/test_web_app_manifest.py -f"
-  },
-  {
    "id": "manifest_location_missing",
    "file": "docker/nginx.conf",
    "old": "    location = /manifest.webmanifest {\n        root /usr/share/nginx/html;\n        default_type application/manifest+json;\n",
@@ -91,13 +84,6 @@
    "old": "    location ~* \\.(png|jpg|jpeg|gif|ico|bmp)$ {\n        add_header Cache-Control \"public, max-age=604800, no-transform\";",
    "new": "    location ~* \\.(png|jpg|jpeg|gif|ico|bmp)$ {\n        add_header Cache-Control \"public, max-age=60, no-transform\";",
    "test": "python3 -I tests/scripts/test_nginx_headers.py -f"
-  },
-  {
-   "id": "favicon_digits_stale",
-   "file": "web/lobby.html",
-   "old": "/favicon.png?v=9ea2152a",
-   "new": "/favicon.png?v=f34bea04",
-   "test": "python3 -I tests/scripts/test_web_app_manifest.py -f"
   },
   {
    "id": "favicon_link_without_digits",

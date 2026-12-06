@@ -89,12 +89,61 @@ double distance(double ax, double ay, double bx, double by) { return std::hypot(
 }  // namespace
 
 void AutoCamera::set_mode(CameraMode mode) {
-    if (mode == mode_) return;
-    mode_ = mode;
-    resume_ = mode_ == CameraMode::Auto;
-    if (mode_ == CameraMode::Manual) {
+    if (mode == CameraMode::Manual) {
+        if (mode_ == CameraMode::Manual && follow_player_ < 0) return;
+        mode_ = CameraMode::Manual;
+        follow_player_ = -1;
+        resume_ = false;
         locked_ = false;
         vel_ = Point{};
+        return;
+    }
+    if (mode_ == CameraMode::Auto && follow_player_ < 0) return;
+    mode_ = CameraMode::Auto;
+    follow_player_ = -1;
+    locked_ = false;
+    quiet_since_ms_ = -1.0;
+    resume_ = true;
+}
+
+FollowTarget AutoCamera::follow_target() const noexcept {
+    if (mode_ == CameraMode::Manual) return FollowTarget::Free;
+    if (follow_player_ >= 0 && follow_player_ < static_cast<int>(sim::MAX_PLAYERS)) {
+        return static_cast<FollowTarget>(follow_player_);
+    }
+    return FollowTarget::Auto;
+}
+
+void AutoCamera::set_follow_target(FollowTarget target) {
+    if (target == FollowTarget::Free) {
+        set_mode(CameraMode::Manual);
+        return;
+    }
+    if (target == FollowTarget::Auto) {
+        set_mode(CameraMode::Auto);
+        return;
+    }
+    const int seat = static_cast<int>(target);
+    if (seat < 0 || seat >= static_cast<int>(sim::MAX_PLAYERS)) {
+        set_mode(CameraMode::Auto);
+        return;
+    }
+    if (mode_ == CameraMode::Auto && follow_player_ == seat) return;
+    mode_ = CameraMode::Auto;
+    follow_player_ = seat;
+    locked_ = false;
+    quiet_since_ms_ = -1.0;
+    vel_ = Point{};
+    resume_ = true;
+}
+
+void AutoCamera::set_follow_player(int value) {
+    if (value <= static_cast<int>(FollowTarget::Free)) {
+        set_follow_target(FollowTarget::Free);
+    } else if (value == static_cast<int>(FollowTarget::Auto)) {
+        set_follow_target(FollowTarget::Auto);
+    } else if (value >= 0 && value < static_cast<int>(sim::MAX_PLAYERS)) {
+        set_follow_target(static_cast<FollowTarget>(value));
     }
 }
 
@@ -106,6 +155,8 @@ bool AutoCamera::take() {
 
 void AutoCamera::reset() {
     events_.clear();
+    player_orders_.clear();
+    last_order_ms_.fill(-1.0);
     sources_.clear();
     seen_.clear();
     fog_ = false;
@@ -118,7 +169,7 @@ void AutoCamera::reset() {
     locks_ = 0;
     has_target_ = false;
     vel_ = Point{};
-    resume_ = false;
+    resume_ = has_follow_player();
     look_ms_ = 0.0;
 }
 
@@ -135,7 +186,7 @@ bool AutoCamera::visible(double x, double y) const noexcept {
 }
 
 void AutoCamera::add(const Event& e, bool big) {
-    if (speed_ >= kBigOnlySpeed && !big) return;
+    if (follow_player_ < 0 && speed_ >= kBigOnlySpeed && !big) return;
     if (!visible(e.x, e.y)) return;
     events_.push_back(e);
     last_action_ = Point{e.x, e.y};
@@ -143,13 +194,16 @@ void AutoCamera::add(const Event& e, bool big) {
     if (events_.size() > kMostEvents) events_.erase(events_.begin(), events_.begin() + static_cast<std::ptrdiff_t>(events_.size() - kMostEvents));
 }
 
-void AutoCamera::add_at(uint32_t ant, double x, double y, float weight, bool fight, bool big) {
+void AutoCamera::add_at(uint32_t ant, double x, double y, float weight, bool fight, bool big,
+                        uint8_t team_hint, uint8_t secondary_hint) {
     Event e;
     e.ant = ant;
     e.x = x;
     e.y = y;
     e.weight = weight;
     e.fight = fight;
+    e.team = team_hint;
+    e.secondary_team = secondary_hint;
     e.at_ms = now_ms_;
     if (ant != 0) {
         const auto it = seen_.find(ant);
@@ -158,17 +212,163 @@ void AutoCamera::add_at(uint32_t ant, double x, double y, float weight, bool fig
     add(e, big);
 }
 
+void AutoCamera::add_player_order(const Event& e) {
+    if (!visible(e.x, e.y)) return;
+    player_orders_.push_back(e);
+    if (player_orders_.size() > kMostPlayerOrders) {
+        player_orders_.erase(player_orders_.begin(),
+                             player_orders_.begin() + static_cast<std::ptrdiff_t>(player_orders_.size() - kMostPlayerOrders));
+    }
+}
+
 void AutoCamera::observe_cue(const sim::AudioEvent& cue) {
     if (cue.stop) return;
     CueWeight w{};
     if (!cue_weight(cue.sound_id, w)) return;
     if (w.at_hill) {
         if (cue.target_player >= hills_.size()) return;
-        add_at(0, hills_[cue.target_player].x, hills_[cue.target_player].y, w.weight, w.fight, w.big);
+        add_at(0, hills_[cue.target_player].x, hills_[cue.target_player].y, w.weight, w.fight, w.big,
+               cue.target_player, 255);
         return;
     }
     const uint32_t ant = w.ant ? cue.owner : 0u;                                       // (0: nobody)
-    add_at(ant, static_cast<double>(cue.world_x), static_cast<double>(cue.world_y), w.weight, w.fight, w.big);
+    uint8_t team_hint = 255;
+    uint8_t secondary_hint = 255;
+    if (cue.owner != 0) {
+        const auto it = seen_.find(cue.owner);
+        if (it != seen_.end()) team_hint = it->second.team;
+    }
+    if (team_hint == 255 && cue.target_player < sim::MAX_PLAYERS) {
+        team_hint = cue.target_player;
+    }
+    // Attribute hill-centric cues (thefts & hill score changes) to both the hill's owner and any nearby acting ant.
+    namespace S = sim::SoundID;
+    const double wx = static_cast<double>(cue.world_x);
+    const double wy = static_cast<double>(cue.world_y);
+    if (cue.sound_id == S::ThiefDive || cue.sound_id == S::ThiefEmerge ||
+        cue.sound_id == S::BaseScoreDn || cue.sound_id == S::BaseScoreUp) {
+        double best_d = 160.0;
+        uint8_t hill_team = 255;
+        for (size_t h = 0; h < hills_.size() && h < sim::MAX_PLAYERS; ++h) {
+            if (hills_[h].x == 0.0 && hills_[h].y == 0.0) continue;
+            const double d = distance(wx, wy, hills_[h].x, hills_[h].y);
+            if (d <= best_d) {
+                best_d = d;
+                hill_team = static_cast<uint8_t>(h);
+            }
+        }
+        if (hill_team < sim::MAX_PLAYERS) {
+            if (team_hint == 255) team_hint = hill_team;
+            else if (team_hint != hill_team) secondary_hint = hill_team;
+        }
+        if (cue.sound_id == S::ThiefDive || cue.sound_id == S::ThiefEmerge) {
+            uint32_t best_id = UINT32_MAX;
+            uint8_t actor_team = 255;
+            for (const auto& [id, s] : seen_) {
+                if (s.dead || s.team >= sim::MAX_PLAYERS || s.team == hill_team) continue;
+                if (distance(wx, wy, static_cast<double>(s.x), static_cast<double>(s.y)) <= 128.0 && id < best_id) {
+                    best_id = id;
+                    actor_team = s.team;
+                }
+            }
+            if (actor_team < sim::MAX_PLAYERS) {
+                if (team_hint == 255) team_hint = actor_team;
+                else if (team_hint != actor_team) secondary_hint = actor_team;
+            }
+        }
+    }
+    add_at(ant, wx, wy, w.weight, w.fight, w.big, team_hint, secondary_hint);
+}
+
+void AutoCamera::observe_command(const sim::Command& cmd) {
+    if (cmd.issuer >= sim::MAX_PLAYERS) return;
+    double tx = 0.0;
+    double ty = 0.0;
+    float weight = 0.0f;
+    bool fight = false;
+    bool has_place = false;
+    switch (cmd.type) {
+        case sim::CommandType::GroupAttack:
+            tx = static_cast<double>(cmd.tile_x) * 32.0 + 16.0;
+            ty = static_cast<double>(cmd.tile_y) * 32.0 + 16.0;
+            weight = kOrderAttack;
+            fight = true;
+            has_place = true;
+            break;
+        case sim::CommandType::GroupSpecial:
+            tx = static_cast<double>(cmd.tile_x) * 32.0 + 16.0;
+            ty = static_cast<double>(cmd.tile_y) * 32.0 + 16.0;
+            weight = kOrderSpecial;
+            has_place = true;
+            break;
+        case sim::CommandType::GroupMove:
+            tx = static_cast<double>(cmd.tile_x) * 32.0 + 16.0;
+            ty = static_cast<double>(cmd.tile_y) * 32.0 + 16.0;
+            weight = kOrderMove;
+            has_place = true;
+            break;
+        case sim::CommandType::Hatch:
+            if (cmd.issuer < hills_.size() && (hills_[cmd.issuer].x != 0.0 || hills_[cmd.issuer].y != 0.0)) {
+                tx = hills_[cmd.issuer].x;
+                ty = hills_[cmd.issuer].y;
+                weight = kOrderHatch;
+                has_place = true;
+            }
+            break;
+        case sim::CommandType::Stop: {
+            double sx = 0.0;
+            double sy = 0.0;
+            int count = 0;
+            for (const uint32_t id : cmd.ants) {
+                const auto it = seen_.find(id);
+                if (it != seen_.end() && it->second.team == cmd.issuer && !it->second.dead) {
+                    sx += static_cast<double>(it->second.x);
+                    sy += static_cast<double>(it->second.y);
+                    ++count;
+                }
+            }
+            if (count > 0) {
+                tx = sx / static_cast<double>(count);
+                ty = sy / static_cast<double>(count);
+                weight = kOrderStop;
+                has_place = true;
+            }
+            break;
+        }
+        default:
+            return;
+    }
+    if (!has_place) return;
+    Event place;
+    place.ant = 0;
+    place.x = tx;
+    place.y = ty;
+    place.weight = weight;
+    place.fight = fight;
+    place.team = cmd.issuer;
+    place.at_ms = now_ms_;
+    add_player_order(place);
+    last_order_ms_[cmd.issuer] = now_ms_;
+
+    // Attach lightweight tracking markers to up to 6 ordered ants so the camera follows moving squads smoothly.
+    if (sim::is_group_order(cmd.type)) {
+        size_t attached = 0;
+        for (const uint32_t id : cmd.ants) {
+            if (attached >= 6u) break;
+            const auto it = seen_.find(id);
+            if (it == seen_.end() || it->second.team != cmd.issuer || it->second.dead) continue;
+            Event trail;
+            trail.ant = id;
+            trail.x = static_cast<double>(it->second.x);
+            trail.y = static_cast<double>(it->second.y);
+            trail.weight = kOrderAnt;
+            trail.fight = fight;
+            trail.team = cmd.issuer;
+            trail.at_ms = now_ms_;
+            add_player_order(trail);
+            ++attached;
+        }
+    }
 }
 
 void AutoCamera::observe_world(const sim::WorldState& world) {
@@ -190,14 +390,19 @@ void AutoCamera::observe_world(const sim::WorldState& world) {
         now.team = ant.player_id;
         now.dead = ant.hp == 0 || ant.state == sim::UnitState::Dead;
         now.drowning = ant.is_drowning || ant.state == sim::UnitState::Drowning;
-        next_[ant.id] = now;
+        now.carrying = ant.is_holding;
+        now.busy = (ant.action != 0);
         const auto before = seen_.find(ant.id);
+        if (before != seen_.end() && !now.dead && !now.drowning) {
+            now.moving = (now.x != before->second.x || now.y != before->second.y);
+        }
+        next_[ant.id] = now;
         if (before == seen_.end() || before->second.dead || before->second.drowning || now.drowning) continue;
         if (now.hp < before->second.hp) {
-            add_at(ant.id, ant.px, ant.py, kHit, true, false);
+            add_at(ant.id, ant.px, ant.py, kHit, true, false, ant.player_id, 255);
         }
         if (now.dead) {                                                                // (it lies there for a moment, then it is gone)
-            add_at(ant.id, ant.px, ant.py, kDeath, true, true);
+            add_at(ant.id, ant.px, ant.py, kDeath, true, true, ant.player_id, 255);
             ++deaths_;
         }
     }
@@ -210,37 +415,123 @@ double AutoCamera::influence(const Event& e) const noexcept {
     return static_cast<double>(e.weight) * (1.0 - age / kWindowMs);
 }
 
+bool AutoCamera::near_player_presence(double x, double y, uint8_t player) const noexcept {
+    if (player < hills_.size() && (hills_[player].x != 0.0 || hills_[player].y != 0.0)) {
+        if (distance(x, y, hills_[player].x, hills_[player].y) <= kRadius) return true;
+    }
+    for (const auto& [id, s] : seen_) {
+        (void)id;
+        if (s.team != player) continue;
+        if (distance(x, y, static_cast<double>(s.x), static_cast<double>(s.y)) <= kRadius) return true;
+    }
+    return false;
+}
+
+bool AutoCamera::event_belongs_to_player(const Event& e, uint8_t player) const noexcept {
+    uint8_t team = e.team;
+    if (e.ant != 0) {
+        const auto it = seen_.find(e.ant);
+        if (it != seen_.end()) team = it->second.team;
+    }
+    if (team == player || e.secondary_team == player) return true;
+    if (team < sim::MAX_PLAYERS) {
+        // Enemy fight/kill directly beside player's own ants or hill is an active skirmish involving this player.
+        return e.fight && near_player_presence(e.x, e.y, player);
+    }
+    return near_player_presence(e.x, e.y, player);                                     // neutral world cue (explosion/brawl/fire) right next to player's ants or hill
+}
+
+bool AutoCamera::player_fallback_point(uint8_t player, Point& out) const noexcept {
+    struct Cand {
+        uint32_t id;
+        double x;
+        double y;
+        bool active;
+    };
+    std::vector<Cand> cands;
+    for (const auto& [id, s] : seen_) {
+        if (s.team != player || s.dead || s.drowning) continue;
+        const double sx = static_cast<double>(s.x);
+        const double sy = static_cast<double>(s.y);
+        if (!visible(sx, sy)) continue;
+        cands.push_back(Cand{id, sx, sy, s.moving || s.carrying || s.busy});
+    }
+    std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.id < b.id; });
+    auto pick_cluster = [&](bool active_only) -> bool {
+        double best_score = 0.0;
+        Point best_pt{};
+        bool found = false;
+        for (const Cand& c : cands) {
+            if (active_only && !c.active) continue;
+            double score = 0.0;
+            double sx = 0.0;
+            double sy = 0.0;
+            for (const Cand& other : cands) {
+                if (active_only && !other.active) continue;
+                if (distance(c.x, c.y, other.x, other.y) <= kRadius) {
+                    const double w = other.active ? 2.0 : 1.0;
+                    score += w;
+                    sx += other.x * w;
+                    sy += other.y * w;
+                }
+            }
+            if (score > best_score) {
+                best_score = score;
+                best_pt = Point{sx / score, sy / score};
+                found = true;
+            }
+        }
+        if (found) out = best_pt;
+        return found;
+    };
+    if (pick_cluster(true)) return true;
+    if (pick_cluster(false)) return true;
+    if (player < hills_.size() && (hills_[player].x != 0.0 || hills_[player].y != 0.0) &&
+        visible(hills_[player].x, hills_[player].y)) {
+        out = hills_[player];
+        return true;
+    }
+    return false;
+}
+
 void AutoCamera::gather() {
     sources_.clear();
     std::unordered_map<uint32_t, size_t> of_ant;                                       // (only looked up, never walked: the order of the sources is the order of the events)
-    for (const Event& e : events_) {
-        const double inf = influence(e);
-        if (inf <= 0.0) continue;
-        if (e.ant == 0) {
-            sources_.push_back(Source{e.x, e.y, inf, 0.0, 255, false});
-            continue;
+    const bool filter_player = has_follow_player();
+    const uint8_t player = filter_player ? static_cast<uint8_t>(follow_player_) : uint8_t{255};
+    auto ingest = [&](const std::vector<Event>& list) {
+        for (const Event& e : list) {
+            const double inf = influence(e);
+            if (inf <= 0.0) continue;
+            if (filter_player && !event_belongs_to_player(e, player)) continue;
+            if (e.ant == 0) {
+                sources_.push_back(Source{e.x, e.y, inf, 0.0, e.team, false});
+                continue;
+            }
+            const auto found = of_ant.find(e.ant);
+            size_t at = 0;
+            if (found == of_ant.end()) {
+                at = sources_.size();
+                of_ant[e.ant] = at;
+                sources_.push_back(Source{e.x, e.y, 0.0, 0.0, e.team, true});
+            } else {
+                at = found->second;
+            }
+            Source& s = sources_[at];
+            s.score += inf;
+            if (e.fight) s.fight += inf;
+            s.x = e.x;                                                                 // (the place of the ant's latest event ... )
+            s.y = e.y;
+            const auto here = seen_.find(e.ant);
+            if (here != seen_.end()) {                                                 // ... unless the ant is in the world: then where it is now (the camera follows the ants), and its side
+                s.x = static_cast<double>(here->second.x);
+                s.y = static_cast<double>(here->second.y);
+                s.team = here->second.team;
+            }
         }
-        const auto found = of_ant.find(e.ant);
-        size_t at = 0;
-        if (found == of_ant.end()) {
-            at = sources_.size();
-            of_ant[e.ant] = at;
-            sources_.push_back(Source{e.x, e.y, 0.0, 0.0, e.team, true});
-        } else {
-            at = found->second;
-        }
-        Source& s = sources_[at];
-        s.score += inf;
-        if (e.fight) s.fight += inf;
-        s.x = e.x;                                                                     // (the place of the ant's latest event ... )
-        s.y = e.y;
-        const auto here = seen_.find(e.ant);
-        if (here != seen_.end()) {                                                     // ... unless the ant is in the world: then where it is now (the camera follows the ants), and its side
-            s.x = static_cast<double>(here->second.x);
-            s.y = static_cast<double>(here->second.y);
-            s.team = here->second.team;
-        }
-    }
+    };
+    ingest(events_);
+    if (filter_player) ingest(player_orders_);
     sources_.erase(std::remove_if(sources_.begin(), sources_.end(), [this](const Source& s) { return !visible(s.x, s.y); }), sources_.end());
 }
 
@@ -287,7 +578,8 @@ bool AutoCamera::best_disc(Disc& out, Point& at) const {
 }
 
 bool AutoCamera::hot_spot(Point& out) const {
-    if (!has_best_ || best_.score < kQuietScore) return false;
+    const double thresh = has_follow_player() ? kPlayerQuietScore : kQuietScore;
+    if (!has_best_ || best_.score < thresh) return false;
     out = best_at_;
     return true;
 }
@@ -318,6 +610,64 @@ void AutoCamera::look(const Point& cam) {
     gather();
     has_best_ = best_disc(best_, best_at_);
     if (mode_ != CameraMode::Auto) return;
+
+    if (has_follow_player()) {
+        const uint8_t player = static_cast<uint8_t>(follow_player_);
+        if (resume_) {
+            resume_ = false;
+            Point fb;
+            if (has_best_ && best_.score >= kPlayerEngageScore) {
+                lock_on(best_at_, cam);
+            } else if (player_fallback_point(player, fb)) {
+                target_ = fb;
+                has_target_ = true;
+                pos_ = cam;
+            }
+            return;
+        }
+        if (!locked_) {
+            Point fb;
+            if (has_best_ && best_.score >= kPlayerEngageScore) {
+                lock_on(best_at_, cam);
+            } else if (player_fallback_point(player, fb)) {
+                if (!has_target_) {
+                    target_ = fb;
+                    has_target_ = true;
+                    pos_ = cam;
+                } else {
+                    target_.x += (fb.x - target_.x) * kFollow;
+                    target_.y += (fb.y - target_.y) * kFollow;
+                }
+            }
+            return;
+        }
+
+        Disc here = disc(anchor_.x, anchor_.y);
+        if (here.any) {
+            anchor_.x += (here.cx - anchor_.x) * kFollow;
+            anchor_.y += (here.cy - anchor_.y) * kFollow;
+            here = disc(anchor_.x, anchor_.y);
+        }
+        if (here.score < kPlayerQuietScore) {
+            if (quiet_since_ms_ < 0.0) quiet_since_ms_ = now_ms_;
+        } else {
+            quiet_since_ms_ = -1.0;
+        }
+        const double held = now_ms_ - lock_since_ms_;
+        const bool elsewhere = has_best_ && distance(best_at_.x, best_at_.y, anchor_.x, anchor_.y) > kRadius;
+        const bool fresh_order = last_order_ms_[player] > lock_since_ms_ && (now_ms_ - last_order_ms_[player]) <= 1200.0;
+        if (elsewhere && held >= kPlayerMinSwitchMs && fresh_order && best_.score >= static_cast<double>(kOrderMove) * 0.65) {
+            lock_on(best_at_, cam);
+            return;
+        }
+        if (held < kPlayerDwellMs) return;
+        if (elsewhere && best_.score >= kClearlyBusier * std::max(here.score, kPlayerEngageScore)) {
+            lock_on(best_at_, cam);
+        } else if (quiet_since_ms_ >= 0.0 && now_ms_ - quiet_since_ms_ >= kPlayerDieOutMs) {
+            locked_ = false;
+        }
+        return;
+    }
 
     if (resume_) {                                                                     // the button: to the busiest place now, else to where the last thing happened
         resume_ = false;
@@ -389,6 +739,7 @@ void AutoCamera::chase(double dt_s) {
 bool AutoCamera::step(double dt_ms, const Point& cam, bool zoomed, Point& out) {
     now_ms_ += dt_ms;
     events_.erase(std::remove_if(events_.begin(), events_.end(), [&](const Event& e) { return now_ms_ - e.at_ms >= kWindowMs; }), events_.end());
+    player_orders_.erase(std::remove_if(player_orders_.begin(), player_orders_.end(), [&](const Event& e) { return now_ms_ - e.at_ms >= kWindowMs; }), player_orders_.end());
     look_ms_ += dt_ms;
     if (look_ms_ >= kEvalMs) {
         look_ms_ = 0.0;

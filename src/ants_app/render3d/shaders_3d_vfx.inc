@@ -339,39 +339,39 @@ void main() {
         float r = length(v_uv);
         if (r > 1.0) discard;
         float ang = atan(v_uv.y, v_uv.x);
-        float rays = pow(abs(cos(ang * 3.0 + rnd * 6.283)), 12.0) * 0.26 + pow(abs(cos(ang * 5.0 - t * 5.0)), 16.0) * 0.18;
-        float core = exp(-r * r * 14.0);
-        float corona = exp(-r * r * 4.2) * (0.44 + rays);
-        float intensity = clamp(core * 1.05 + corona, 0.0, 1.0);
+        float rays = pow(abs(cos(ang * 3.0 + rnd * 6.283)), 10.0) * 0.42 + pow(abs(cos(ang * 5.0 - t * 7.5)), 14.0) * 0.30;
+        float core = exp(-r * r * 11.5);
+        float corona = exp(-r * r * 3.6) * (0.58 + rays);
+        float intensity = clamp(core * 1.25 + corona, 0.0, 1.0);
         if (intensity < 0.02) discard;
-        float heat = clamp(core * 0.90 + corona * 0.45, 0.0, 1.0);
-        fragColor = vec4(sparkColor(heat), clamp(intensity * 0.68 * v_intensity, 0.0, 0.80) * fogVis);
+        float heat = clamp(core * 0.96 + corona * 0.52, 0.0, 1.0);
+        fragColor = vec4(sparkColor(heat), clamp(intensity * 0.88 * v_intensity, 0.0, 0.96) * fogVis);
         return;
     }
     if (kind < 2.5) {
-        float headDist = length(vec2(v_uv.x * 1.20, (v_uv.y - 0.55) * 1.8));
+        float headDist = length(vec2(v_uv.x * 1.15, (v_uv.y - 0.55) * 1.7));
         float tailProfile = smoothstep(-1.0, 0.65, v_uv.y) * smoothstep(1.0, 0.55, v_uv.y);
-        float widthMask = exp(-v_uv.x * v_uv.x * mix(8.5, 3.8, clamp(v_uv.y * 0.5 + 0.5, 0.0, 1.0)));
+        float widthMask = exp(-v_uv.x * v_uv.x * mix(7.0, 3.2, clamp(v_uv.y * 0.5 + 0.5, 0.0, 1.0)));
         float body = widthMask * tailProfile;
-        float head = exp(-headDist * headDist * 6.5);
-        float flicker = 0.58 + 0.42 * sin(t * 32.0 + rnd * 89.0);
-        float life = smoothstep(0.0, 0.07, age) * pow(1.0 - smoothstep(0.36, 1.0, age), 1.45);
-        float a = clamp((head * 0.92 + body * 0.68) * life * flicker * v_intensity, 0.0, 0.88) * fogVis;
+        float head = exp(-headDist * headDist * 5.5);
+        float flicker = 0.68 + 0.32 * sin(t * 36.0 + rnd * 89.0);
+        float life = smoothstep(0.0, 0.06, age) * pow(1.0 - smoothstep(0.38, 1.0, age), 1.35);
+        float a = clamp((head * 1.05 + body * 0.82) * life * flicker * v_intensity, 0.0, 0.96) * fogVis;
         if (a < 0.015) discard;
-        float heat = clamp((1.0 - age * 0.78) * 0.58 + head * 0.42 + max(0.0, v_uv.y) * 0.14, 0.0, 1.0);
+        float heat = clamp((1.0 - age * 0.72) * 0.64 + head * 0.46 + max(0.0, v_uv.y) * 0.16, 0.0, 1.0);
         fragColor = vec4(sparkColor(heat), a);
         return;
     }
 
     float r = length(v_uv);
     if (r > 1.0) discard;
-    float star = max(exp(-abs(v_uv.x) * 10.0) * exp(-abs(v_uv.y) * 2.6),
-                     exp(-abs(v_uv.y) * 10.0) * exp(-abs(v_uv.x) * 2.6));
-    float dotC = exp(-r * r * 14.0);
-    float fade = smoothstep(0.0, 0.12, age) * (1.0 - smoothstep(0.24, 0.80, age));
-    float a = clamp((dotC + star * 0.68) * fade * 0.82 * v_intensity, 0.0, 0.86) * fogVis;
+    float star = max(exp(-abs(v_uv.x) * 8.5) * exp(-abs(v_uv.y) * 2.2),
+                     exp(-abs(v_uv.y) * 8.5) * exp(-abs(v_uv.x) * 2.2));
+    float dotC = exp(-r * r * 12.0);
+    float fade = smoothstep(0.0, 0.10, age) * (1.0 - smoothstep(0.28, 0.84, age));
+    float a = clamp((dotC + star * 0.82) * fade * 0.94 * v_intensity, 0.0, 0.96) * fogVis;
     if (a < 0.02) discard;
-    fragColor = vec4(sparkColor(clamp(0.55 + dotC * 0.45 - age * 0.35, 0.0, 1.0)), a);
+    fragColor = vec4(sparkColor(clamp(0.62 + dotC * 0.42 - age * 0.30, 0.0, 1.0)), a);
 }
 )GLSL";
 

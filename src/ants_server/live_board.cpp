@@ -67,7 +67,7 @@ void LiveBoard::forget_old() {
     }
 }
 
-std::string LiveBoard::begin(const replay::Recorder& recorder, unsigned people) {
+std::string LiveBoard::begin(const replay::Recorder& recorder, unsigned people, uint32_t slot) {
     forget_old();
     const replay::Header& head = recorder.replay().head;
     if (head.fog) return std::string();                          // (Fog of War hides the other sides from a player: a snapshot that anybody can read while the match runs would show them. The match is public when it is over, like any other.)
@@ -99,6 +99,7 @@ std::string LiveBoard::begin(const replay::Recorder& recorder, unsigned people) 
     match.mode = head.mode;
     match.roster = head.roster;
     match.started = now;
+    match.slot = slot;
     match.delay_turns = people >= kDelayMinPeople ? delay_s_ * static_cast<uint32_t>(net::kTurnsPerSecond) : 0u;       // (fixed here, from the seats at the start: nothing that happens in the match changes it)
     for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
         if ((head.roster & (1u << seat)) != 0) match.players.push_back(replay::seat_label(head, seat));
@@ -163,6 +164,7 @@ std::vector<LiveMatch> LiveBoard::list() const {
         m.scores = it->scores;
         m.started = it->started;
         m.turns = it->recorder->turns();
+        m.slot = it->slot;
         m.players = it->players;
         out.push_back(std::move(m));
     }

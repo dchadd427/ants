@@ -1,5 +1,5 @@
 // The settings menu of the game page (docs/GAME_MENU.md; the game's side: src/ants_app/application_game_menu.cpp and its one table of rows, game_menu.hpp).
-// Esc with nothing to cancel, Ctrl+O, the game's Options button or a Settings button open a panel over the running game: Sound, Video, Controls, Game, Quick Chat, Resume and Leave game.
+// Esc with nothing to cancel, Ctrl+O, the game's Options button or a Settings button open a panel over the running game: Sound, Video, Controls, Game, Resume and Leave game.
 //   * The rows come from the game as one JSON text (Module._ants_menu_describe): this script draws what the table says. A row's value is read with Module._ants_menu_get and changed with Module._ants_menu_set;
 //     Fullscreen, Picture shape and Fullscreen mouse are the page's own (the mouse is its object `lock`, and the shape is its function `pickShape`: one function for the selector, the address and the stored choice). The Picture shape is the page's
 //     picker (`page.picker`, web/shape_picker.js: the game's own row only says how many shapes there are); a choice changes the running game's picture at once and the panel stays open. The Controls list is data of this file.
@@ -189,27 +189,6 @@
             return wrap;
         }
 
-        // A text row (the four quick chat messages): a text field of printable ASCII, at most row.max characters, written to the game as it is typed
-        function readText(id) { var s = '', c, i = 0; while (i <= 100 && (c = call('_ants_menu_text', id, i)) >= 0) { s += String.fromCharCode(c); i++; } return s; }
-        function writeText(id, s) { for (var i = 0; i < s.length; i++) call('_ants_menu_text_set', id, i, s.charCodeAt(i)); if (!s.length) call('_ants_menu_text_set', id, 0, 0); call('_ants_menu_text_set', id, -1, 0); }       // (index 0 starts the text, -1 keeps it)
-        function textField(row, labelId) {
-            var wrap = el('div', 'gm-ctl gm-text'), input = el('input');
-            input.type = 'text';
-            input.maxLength = row.max;
-            input.value = readText(row.id);
-            input.setAttribute('aria-labelledby', labelId);
-            input.setAttribute('autocomplete', 'off');
-            input.setAttribute('autocapitalize', 'sentences');
-            input.spellcheck = false;
-            input.addEventListener('input', function () {
-                var clean = input.value.replace(/[^\x20-\x7e]/g, '').slice(0, row.max);
-                if (clean !== input.value) input.value = clean;
-                writeText(row.id, clean);
-            });
-            wrap.appendChild(input);
-            return wrap;
-        }
-
         function action(row, labelId) {
             var b = el('button', 'btn gm-act', row.words[0]);
             b.type = 'button';
@@ -219,8 +198,6 @@
                 state.fsWords = row.words;
                 b.textContent = row.words[page.isFullscreen && page.isFullscreen() ? 1 : 0];
                 b.addEventListener('click', function () { if (page.isFullscreen()) page.leave(); else page.enter(); });
-            } else {
-                b.addEventListener('click', function () { close({ relock: false }); call('_ants_menu_do', 2); });       // (the quick help: the one button that is the game's)
             }
             return b;
         }
@@ -240,7 +217,6 @@
             else if (row.kind === 'switch') control = choice(row, id, mine.read, mine.write, [1, 0]);
             else if (row.kind === 'choice') control = own && own.dropdown ? dropdown(row, id, own) : choice(row, id, (own || mine).read, (own || mine).write, row.words.map(function (w, i) { return i; }));
             else if (row.kind === 'button') control = action(row, id);
-            else if (row.kind === 'text') control = textField(row, id);
             else { control = el('div', 'gm-ctl gm-info', row.key === 'version' ? (page.version || '') : ''); }
             line.appendChild(control);
             return line;

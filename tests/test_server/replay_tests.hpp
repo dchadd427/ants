@@ -1739,4 +1739,78 @@ void run_replay_tests() {
         ASSERT_FALSE(plays_out(no_teams, wrong));
         ASSERT_TRUE(!wrong.ok && wrong.first_bad_turn > 0 && wrong.first_bad_turn <= 2 * replay::kHashPeriodTurns);
     } TEST_END();
+
+    TEST_CASE("S3.372 GET /live Emits \"slot\" For Numbered Public, Private And Bot Rooms Without Leaking Any Private Room Code, And Omits \"slot\" For Unnumbered Rooms") {
+        ReplayClock clock;
+        ServerLimits limits;
+        limits.demo_rooms = 8;
+        limits.demo_lobbies = 16;
+        limits.demo_map = "TINY.LVL";
+        limits.demo_maps = {"TINY.LVL"};
+        World w(limits);
+        std::string why;
+        ASSERT_TRUE(w.mgr.enable_replays(replay_config("live-slots", &clock), true, why));
+
+        // 1. Public numbered room (`room-5`)
+        RoomSpec pub = spec_of("room-5", 2);
+        pub.bots = {ai::BotSpec{1, "standard", ai::Level::Medium}};
+        ASSERT_TRUE(w.mgr.create_room(pub, w.now).ok);
+        w.connect("PubHost", "room-5");
+
+        // 2. Private numbered room (`p9-hidden88`)
+        RoomSpec priv = spec_of("p9-hidden88", 2);
+        priv.bots = {ai::BotSpec{1, "standard", ai::Level::Medium}};
+        ASSERT_TRUE(w.mgr.create_room(priv, w.now).ok);
+        w.connect("PrivHost", "p9-hidden88");
+
+        // 3. Unnumbered room (`UNNUM-1`)
+        RoomSpec raw = spec_of("UNNUM-1", 2);
+        raw.bots = {ai::BotSpec{1, "standard", ai::Level::Medium}};
+        ASSERT_TRUE(w.mgr.create_room(raw, w.now).ok);
+        w.connect("RawHost", "UNNUM-1");
+
+        // 4. Bot numbered room (`bot-3`)
+        RoomSpec bot = spec_of("bot-3", 2);
+        bot.bots = {ai::BotSpec{0, "standard", ai::Level::Medium}, ai::BotSpec{1, "standard", ai::Level::Hard}};
+        bot.bots_only = true;
+        bot.early_start = false;
+        bot.reconnect = false;
+        bot.wait_ms = 1000;
+        ASSERT_TRUE(w.mgr.create_room(bot, w.now).ok);
+
+        w.run(1500 + 5000 + 3000);
+        for (const char* code : {"room-5", "p9-hidden88", "UNNUM-1", "bot-3"}) {
+            ASSERT_MSG(w.status(code).state == RoomState::Running, code);
+        }
+
+        const ctl::HttpResponse resp = public_call(w.mgr, "GET", "/live");
+        ASSERT_EQ(resp.status, 200);
+        // Privacy invariant: private room code and secret suffix must NEVER appear in GET /live
+        ASSERT_TRUE(resp.body.find("p9-hidden88") == std::string::npos);
+        ASSERT_TRUE(resp.body.find("hidden88") == std::string::npos);
+        ASSERT_TRUE(resp.body.find("\"code\"") == std::string::npos);
+
+        const ctl::JsonValue list = replay_json_of(resp);
+        ASSERT_EQ(list.get("live").size(), size_t{4});
+        bool saw_pub5 = false, saw_priv9 = false, saw_raw = false, saw_bot3 = false;
+        for (size_t i = 0; i < list.get("live").size(); ++i) {
+            const ctl::JsonValue& e = list.get("live").at(i);
+            ASSERT_FALSE(e.has("code"));
+            const std::string& p0 = e.get("players").at(0).str();
+            if (p0.find("PubHost") != std::string::npos) {
+                ASSERT_TRUE(e.has("slot") && e.get("slot").as_int_or(-1) == 5);
+                saw_pub5 = true;
+            } else if (p0.find("PrivHost") != std::string::npos) {
+                ASSERT_TRUE(e.has("slot") && e.get("slot").as_int_or(-1) == 9);
+                saw_priv9 = true;
+            } else if (p0.find("RawHost") != std::string::npos) {
+                ASSERT_FALSE(e.has("slot"));
+                saw_raw = true;
+            } else {
+                ASSERT_TRUE(e.has("slot") && e.get("slot").as_int_or(-1) == 3);
+                saw_bot3 = true;
+            }
+        }
+        ASSERT_TRUE(saw_pub5 && saw_priv9 && saw_raw && saw_bot3);
+    } TEST_END();
 }

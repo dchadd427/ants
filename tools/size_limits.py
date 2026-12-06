@@ -41,10 +41,10 @@ WAKE_LOCK_BUDGET, WAKE_LOCK_GZIP_BUDGET = 8_100, 2_900   # the screen lock of a 
 TOUCH_KEYS_BUDGET, TOUCH_KEYS_GZIP_BUDGET = 35_700, 11_200   # the hotkey buttons of a touch screen, with the Shift button (web/touch_keys.js and web/touch_keys.css together)
 # the script that asks for the name of the person who plays (web/front/player_name.js)
 SCRIPT_BUDGET, SCRIPT_GZIP_BUDGET = 17_000, 5_600
-# the installable web app (web/app/, web/manifest.webmanifest): the four icons together (measured 5,922 bytes: the original game's icon, 12 colors and fine detail), and the manifest (measured 1,166, revalidated on every visit)
-APP_ICONS_BUDGET = 6_500
-# the browser-tab icon (web/favicon.png 527 bytes + web/favicon.ico 1,530 bytes: the original game's icon at 32 and 64 px)
-FAVICON_BUDGET = 2_300
+# the installable web app (web/app/, web/manifest.webmanifest): the four Cycles 3D icons together (measured 372,491 bytes) and the manifest
+APP_ICONS_BUDGET = 420_000
+# the browser-tab 3D icon (web/favicon.png + multi-size web/favicon.ico, measured 101,047 bytes)
+FAVICON_BUDGET = 120_000
 APP_MANIFEST_BUDGET = 1_300
 # the game page's part of the bar (web/game_bar.js and web/game_bar.css together)
 GAME_BAR_BUDGET, GAME_BAR_GZIP_BUDGET = 12_800, 4_250

@@ -108,18 +108,16 @@ class TheChecksAreNotVacuous(unittest.TestCase):
     """the mutants of tests/data/player_name_mutants.json on a COPY of the files, one at a time: each must make its command fail (a command that exits non-zero), and the copy with nothing changed must
     pass, so that a failure is the change's. The whole list runs with tools/mutate.py; the quick tier runs the ones of QUICK (every rule has one) and keeps the list well made."""
 
-    FILES = ("tools/size_limits.py", "web/front/name_letters.js", "web/front/player_name.js", "web/lobby.html", "web/local_time.js", "tests/scripts/quiet_time.js", "web/rejoin_key.js", "web/alert_core.js", "web/shell.html", "web/front/lobby_rules.js", "web/front/lobby_net.js", "web/front/lobby_chat.js", "web/front/rematch.js", "web/front/game_modes.js", "web/front/game_type.js", "web/front/room_fog.js", "web/front/room_sheet.js", "web/front/seat_menu.js",
-             "web/shapes.js", "web/home/home.js", "web/home/games.js", "web/home/alerts.js", "web/home/alerts.css", "tests/scripts/web_player_name_check.js", "tests/scripts/web_name_check.js", "tests/scripts/web_page_harness.js")       # (the files that are in the tree: the pages of a site are the site's)
+    FILES = ("tools/size_limits.py", "web/front/name_letters.js", "web/front/player_name.js", "web/local_time.js", "tests/scripts/quiet_time.js", "web/rejoin_key.js", "web/alert_core.js", "web/shell.html", "web/front/lobby_rules.js", "web/front/lobby_net.js", "web/front/lobby_chat.js", "web/front/rematch.js", "web/front/game_modes.js", "web/front/game_type.js", "web/front/room_fog.js", "web/front/room_sheet.js", "web/front/seat_menu.js",
+             "web/shapes.js", "tests/scripts/web_player_name_check.js")       # (the files that are in the tree: the pages of a site are the site's)
     QUICK = ("fit_without_nfc", "fit_keeps_what_the_wire_refuses", "fit_cuts_a_long_name", "fit_ignores_the_checker", "me_prefers_the_other_name", "me_guest_is_failed", "guest_five_digits", "guest_not_kept_in_storage",
              "login_not_asked_again", "guest_answer_cached_again", "question_not_shared", "known_for_a_login", "no_limit_on_the_wait", "late_answer_is_heard", "not_found_is_a_failure", "request_without_the_cookie", "clock_called_as_a_method")
-    QUICK_PAGES = ("take_back_keeps_the_guest_name", "page_seat_connects_without_the_name", "page_name_of_a_new_seat_is_the_rooms", "page_connect_skips_open", "page_rejoin_with_a_name", "page_card_not_read_only", "name_block_lobby_goes_on_without_the_button",
-                   "name_block_lobby_hands_on_what_was_typed", "shell_gate_gives_no_name_to_the_game")                  # (the mutants of the pages' use of the script: the half of the list that has the front page)
 
     @classmethod
     def setUpClass(cls):
         import mutant_specs  # noqa: E402  (both halves of the list, a tree that has the second)
         cls.spec = mutant_specs.load(SPEC)
-        cls.quick = cls.QUICK + (cls.QUICK_PAGES if present("tests/data/player_name_server_mutants.json") else ())
+        cls.quick = cls.QUICK
         cls.folder = tempfile.mkdtemp(prefix="ants_player_name_mutants.")
         for name in cls.FILES:
             if not os.path.isfile(os.path.join(REPO, *name.split("/"))):

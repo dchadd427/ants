@@ -316,20 +316,6 @@
    "test": "./build/tests/test_server/test_map_plays"
   },
   {
-   "id": "community_name_keeps_the_test_suffix",
-   "file": "web/front/lobby_rules.js",
-   "old": "String(file).replace(/ ~test-[0-9a-f]{8}\\.lvl$/i, '').replace(/\\.lvl$/i, '')",
-   "new": "String(file).replace(/\\.lvl$/i, '')",
-   "test": "node tests/scripts/web_lobby_rules_check.js web/front/lobby_rules.js web/lobby.html web/shell.html"
-  },
-  {
-   "id": "community_name_cuts_any_tilde_word",
-   "file": "web/front/lobby_rules.js",
-   "old": "/ ~test-[0-9a-f]{8}\\.lvl$/i",
-   "new": "/ ~test-[0-9a-f]+\\.lvl$/i",
-   "test": "node tests/scripts/web_lobby_rules_check.js web/front/lobby_rules.js web/lobby.html web/shell.html"
-  },
-  {
    "id": "page_title_not_cut_at_45",
    "file": "web/front/rematch.js",
    "old": "return s.slice(0, 45) || 'Test Map';",

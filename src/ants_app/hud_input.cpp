@@ -24,6 +24,28 @@ const assets::AnthillSpawn* hill_at(const sim::WorldState& world, int32_t tx, in
     return nullptr;
 }
 
+sim::TileCoord nudge_outside_hill(const sim::Grid& grid, const assets::AnthillSpawn& hill, sim::TileCoord tile) {
+    const int32_t bx = static_cast<int32_t>(hill.x);
+    const int32_t by = static_cast<int32_t>(hill.y);
+    sim::TileCoord best = tile;
+    int32_t best_dist = 0x7fffffff;
+    for (int32_t y = by - 1; y <= by + 4; ++y) {
+        for (int32_t x = bx - 1; x <= bx + 4; ++x) {
+            if (x >= bx && x <= bx + 3 && y >= by && y <= by + 3) continue;
+            const sim::TileCoord c{x, y};
+            if (!grid.in_bounds(c)) continue;
+            const int32_t dx = x - tile.x;
+            const int32_t dy = y - tile.y;
+            const int32_t d2 = dx * dx + dy * dy;
+            if (d2 < best_dist) {
+                best_dist = d2;
+                best = c;
+            }
+        }
+    }
+    return best;
+}
+
 }  // namespace
 
 // ------------------------------------------------------------------------------------------------
@@ -113,6 +135,10 @@ bool HUD::special_target(const sim::SimulationEngine* query, const sim::WorldSta
     // thing FUN_01026f91 does): a Bomber, Fire or Swimmer ant that is busy counts as a worker, which has no special target
     sim::AntType type = sim::AntType::Worker;
     if (query == nullptr || !homogeneous_type(world, type, true)) return false;
+    const uint8_t ally = local_player_id_ < world.player_alliances.size() ? world.player_alliances[local_player_id_] : uint8_t{255};
+    if (type == sim::AntType::Thief && ally < sim::MAX_PLAYERS) {
+        if (const assets::AnthillSpawn* hill = hill_at(world, tile.x, tile.y); hill != nullptr && hill->team_id == ally) return false;
+    }
     if (slot_latched_[1] && query->is_special_target_valid(type, tile, false, local_player_id_)) return true;
     return panel == PanelMode::OneAnt && query->is_special_target_valid(type, tile, true, local_player_id_);
 }
@@ -203,9 +229,11 @@ CursorType HUD::evaluate_cursor(int32_t screen_x, int32_t screen_y, const sim::W
         return current_cursor_;
     }
     if (ant != nullptr) {
+        const uint8_t ally = local_player_id_ < world.player_alliances.size() ? world.player_alliances[local_player_id_] : uint8_t{255};
         if (ant->player_id == local_player_id_) current_cursor_ = CursorType::Select;
+        else if (ally < sim::MAX_PLAYERS && ant->player_id == ally) current_cursor_ = CursorType::Move;
         else if (hill != nullptr) current_cursor_ = CursorType::Move;                         // an enemy ant on a hill tile: move
-        else current_cursor_ = CursorType::Attack;                                            // every other player's ant, allies included
+        else current_cursor_ = CursorType::Attack;
         return current_cursor_;
     }
     // no ant: a valid special target shows the target cursor
@@ -273,28 +301,28 @@ uint32_t HUD::order_selected(sim::SimulationEngine& sim, sim::TileCoord tile, bo
     sim::AntType common = sim::AntType::Worker;
     slot2_attack_kind_ = panel_mode(world) == PanelMode::OneAnt && homogeneous_type(world, common) && common == sim::AntType::Combat;     // panel 4 has no slot 2
 
-    // An attack on the ally's ant or hill is not carried out at once: the ant asks first (FUN_0101ffab, called from the attack order FUN_0101fc50):
-    // "Doing this will break your team with ...". Yes ends the team and gives the order (FUN_01020076), No drops it. (The original keeps the order of
-    // the first ant only; here the whole group's order waits for the answer.)
+    // Teams are locked for the whole match: never break an alliance or attack/raid a teammate.
+    // Ordering onto an allied ant or allied anthill is treated as a plain walk command (ants_sim
+    // automatically routes to the next available tile around an occupied ally tile; for an allied
+    // anthill we nudge the target just outside the 4x4 hill footprint so ants walk next to it).
     const uint8_t ally = local_player_id_ < world.player_alliances.size() ? world.player_alliances[local_player_id_] : uint8_t{255};
-    if (attack && ally < sim::MAX_PLAYERS) {
-        bool at_ally = false;
-        for (const auto& a : world.ants) at_ally = at_ally || (a.player_id == ally && a.tile_x == tile.x && a.tile_y == tile.y);
-        const sim::WorldState& drawn = world_of(sim);                                                    // (the ally's ant where the picture draws it, too: the click picked it there)
-        if (&drawn != &world) {
-            for (const auto& a : drawn.ants) at_ally = at_ally || (a.player_id == ally && a.tile_x == tile.x && a.tile_y == tile.y);
-        }
-        for (const auto& hill : world.anthills) {
-            at_ally = at_ally || (hill.team_id == ally && tile.x >= static_cast<int32_t>(hill.x) && tile.x <= static_cast<int32_t>(hill.x) + 3 &&
-                                  tile.y >= static_cast<int32_t>(hill.y) && tile.y <= static_cast<int32_t>(hill.y) + 3);
-        }
-        if (at_ally) {
-            if (!is_modal_open()) {
-                pending_break_ = PendingBreak{PendingBreak::Action::Attack, ally, tile, targets};
-                open_alliance_dialog(AllianceDialog::BreakConfirm, ally,
-                                     sim::strings::format(sim::strings::kBreakTeamConfirm, alliance_name(ally), alliance_color_word(ally)));
+    if (ally < sim::MAX_PLAYERS) {
+        const assets::AnthillSpawn* allied_hill = hill_at(world, tile.x, tile.y);
+        if (allied_hill != nullptr && allied_hill->team_id == ally) {
+            attack = false;
+            special = false;
+            tile = nudge_outside_hill(sim.grid(), *allied_hill, tile);
+        } else if (attack) {
+            bool at_ally = false;
+            for (const auto& a : world.ants) at_ally = at_ally || (a.player_id == ally && a.tile_x == tile.x && a.tile_y == tile.y);
+            const sim::WorldState& drawn = world_of(sim);
+            if (&drawn != &world) {
+                for (const auto& a : drawn.ants) at_ally = at_ally || (a.player_id == ally && a.tile_x == tile.x && a.tile_y == tile.y);
             }
-            return 0;
+            if (at_ally) {
+                attack = false;
+                special = false;
+            }
         }
     }
     return issue_group_order(sim, tile, special, attack, targets);
@@ -536,10 +564,14 @@ void HUD::pointer_right_click(sim::SimulationEngine& sim, ViewportCamera& camera
     const sim::TileCoord tile{world_x / 32, world_y / 32};
     spawn_click_marker(world_x, world_y);                       // the marker is always spawned
     // modes 3, 4 and 7: a move for several ants and for a worker / combat ant (or a mixed group), otherwise the ability of the ant's type; the type is the one of flag 1
-    // (0x1027da6, 0x1027db3): a busy bomber, fire ant or swimmer is asked as a worker and gets the plain move
+    // (0x1027da6, 0x1027db3): a busy bomber, fire ant or swimmer is asked as a worker and gets the plain move.
+    // Right-clicking an allied ant always issues a plain move (never a special ability on top of the ally).
+    const uint8_t ally = local_player_id_ < world.player_alliances.size() ? world.player_alliances[local_player_id_] : uint8_t{255};
+    const sim::AntSnapshot* pressed_ant = pick_ant_at(world, world_x, world_y);
+    const bool on_ally_ant = pressed_ant != nullptr && ally < sim::MAX_PLAYERS && pressed_ant->player_id == ally;
     sim::AntType type = sim::AntType::Worker;
     const bool homogeneous = homogeneous_type(world, type, true);
-    const bool move = panel == PanelMode::Ants || !homogeneous || type == sim::AntType::Worker || type == sim::AntType::Combat;
+    const bool move = on_ally_ant || panel == PanelMode::Ants || !homogeneous || type == sim::AntType::Worker || type == sim::AntType::Combat;
     order_selected(sim, tile, !move, false);
 }
 

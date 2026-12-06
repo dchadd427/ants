@@ -222,8 +222,13 @@ def build_all_items(out_dir: Path, only: Optional[Sequence[str]] = None) -> Dict
 
     ordered_rows = [existing_items[s.id] for s in MAP_ITEM_SPECS if s.id in existing_items]
     orig_path = out_dir / "orig_items.json"
-    orig_bundle = build_orig_items_bundle(MAP_ITEM_SPECS, orig_path)
-    print(f"  [ok] orig_items   -> {orig_path.name} ({orig_path.stat().st_size:,} B, {orig_bundle['item_count']} items)")
+    sprites_dir = _repo_root() / "asset_catalog" / "sprites"
+    if sprites_dir.is_dir():
+        orig_bundle = build_orig_items_bundle(MAP_ITEM_SPECS, orig_path)
+        print(f"  [ok] orig_items   -> {orig_path.name} ({orig_path.stat().st_size:,} B, {orig_bundle['item_count']} items)")
+    else:
+        orig_path.write_text('{"schema_version":1,"item_count":0,"items":{}}\n', encoding="utf-8")
+        print(f"  [ok] orig_items   -> {orig_path.name} (decoupled 3D-only stub)")
 
     # Compute deterministic content hash for cache busting & live reload.
     h = hashlib.sha256()

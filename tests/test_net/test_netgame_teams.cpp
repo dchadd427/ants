@@ -783,6 +783,61 @@ void run_seat_move_tests() {
         }
     } TEST_END();
 
+    TEST_CASE("N3.40b Direct LAN Host Moves Own Seat & Guests (NetGame::move_seat) And Plays A Full Lockstep Match With Host Seated At Blue (Seat 2) With Zero Desyncs") {
+        Table t;
+        ASSERT_TRUE(make_room(t, 2));  // Host Alice@0, Bob@1, Carol@2
+        Machine& host = *t.machines[0];
+        Machine& bob = *t.machines[1];
+        Machine& carol = *t.machines[2];
+        host.net.set_map("TINY.LVL");
+        host.net.set_fill_bots(FillPlan(std::array<FillLevel, 4>{FillLevel::None, FillLevel::None, FillLevel::None, FillLevel::Easy}));
+
+        // Guests cannot call move_seat in a LAN room
+        ASSERT_FALSE(bob.net.move_seat(1, 3));
+        ASSERT_FALSE(carol.net.move_seat(2, 0));
+
+        // Host moves itself 0 -> 3 (swapping planned Easy bot from Black 3 -> Green 0)
+        ASSERT_TRUE(host.net.move_seat(0, 3));
+        ASSERT_EQ(host.net.my_seat(), uint8_t{3});
+        ASSERT_EQ(host.net.fill_bots().level[0], FillLevel::Easy);
+        ASSERT_EQ(host.net.fill_bots().level[3], FillLevel::None);
+        ASSERT_TRUE(t.run_until([&]() { return bob.net.room().slots[3].state == SlotState::Host && carol.net.room().slots[3].state == SlotState::Host; }, 3000));
+
+        // Host moves Bob 1 -> 0 (planned Easy bot follows to Red 1), then swaps Host 3 <-> Carol 2 (Host at Blue 2!)
+        ASSERT_TRUE(host.net.move_seat(1, 0));
+        ASSERT_EQ(host.net.fill_bots().level[1], FillLevel::Easy);
+        ASSERT_TRUE(host.net.move_seat(3, 2));
+        ASSERT_EQ(host.net.my_seat(), uint8_t{2});
+        ASSERT_TRUE(t.run_until([&]() { return bob.net.my_seat() == 0 && carol.net.my_seat() == 3 && bob.net.room().slots[2].state == SlotState::Host; }, 3000));
+
+        // Fill bots seats Easy bot in Red 1, then start & run lockstep match with Host in seat 2
+        ASSERT_EQ(host.net.fill_bots(host.net.fill_bots()), size_t{1});
+        uint64_t hash = 0;
+        ASSERT_TRUE(hash_file(maps_dir() + "TINY.LVL", hash));
+        ASSERT_TRUE(host.net.start_match(88, hash));
+        ASSERT_TRUE(t.run_until([&]() { return everybody_running(t); }, kUntilRunning));
+        ASSERT_EQ(host.net.host_seat(), uint8_t{2});
+        ASSERT_EQ(bob.net.host_seat(), uint8_t{2});
+        ASSERT_EQ(carol.net.host_seat(), uint8_t{2});
+        ASSERT_EQ(host.net.my_seat(), uint8_t{2});
+        ASSERT_EQ(bob.net.my_seat(), uint8_t{0});
+        ASSERT_EQ(carol.net.my_seat(), uint8_t{3});
+        ASSERT_EQ(host.sim.roster_mask(), uint8_t{0x0F});
+
+        const uint32_t host_ant = first_ant(host, 2);
+        const uint32_t bob_ant = first_ant(bob, 0);
+        int16_t hx = 0, hy = 0, bx = 0, by = 0;
+        ASSERT_TRUE(host_ant != 0 && open_goal_near_hill(host.sim, 2, hx, hy));
+        ASSERT_TRUE(bob_ant != 0 && open_goal_near_hill(bob.sim, 0, bx, by));
+        ASSERT_EQ(host.net.submit(order(2, host_ant, hx, hy)).status, sim::CommandResult::Status::Applied);
+        ASSERT_EQ(bob.net.submit(order(0, bob_ant, bx, by)).status, sim::CommandResult::Status::Applied);
+        t.run(2500);
+        host.net.freeze();
+        t.run(1500);
+        ASSERT_TRUE(all_equal(t));
+        for (auto& m : t.machines) ASSERT_FALSE(m->net.desynced());
+    } TEST_END();
+
     TEST_CASE("N3.41 Protocol 17, The Game Mode Of A Game On The Local Network: The Host Sets It In The Room (Every Guest Is Shown It; A Mode This Build Does Not Know And A Call After The Start Change Nothing), The Start Carries It To Every Machine, Each Makes Its Engine With It Before The First Init, And Three Machines Play It 20 Seconds Identical (No Food On The Map); A Room Left At The Original's Mode Plays The Original's Game") {
         Table t;
         ASSERT_TRUE(make_room(t, 2));

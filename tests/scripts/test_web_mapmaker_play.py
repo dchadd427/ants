@@ -115,7 +115,7 @@ class ThePlayChecks(unittest.TestCase):
         spec = mutant_specs.load(os.path.join(REPO, "tests", "data", "mapmaker_play_mutants.json"))
         tests = {m["test"] for m in spec["mutants"]}
         checks = {"node tests/scripts/web_mapmaker_play_check.js", "python3 -m unittest tests.scripts.test_web_mapmaker_play.ThePageWiring"}
-        site_checks = {"node tests/scripts/web_lobby_check.js web/shell.html web/lobby.html", "python3 -m unittest tests.scripts.test_web_report.ThePagesOwnCode"}       # (of the mutants that tests/data/mapmaker_play_server_mutants.json holds, a tree that has them)
+        site_checks = {"python3 -m unittest tests.scripts.test_web_report.ThePagesOwnCode"}       # (of the mutants that tests/data/mapmaker_play_server_mutants.json holds, a tree that has them)
         self.assertEqual(tests, checks | site_checks if present("tests/data/mapmaker_play_server_mutants.json") else checks)
         for m in spec["mutants"]:
             if m["file"] in ("web/shell.html", "web/front/mapmaker_app.js", "web/mapmaker.html", "web/front/mapmaker_dialog.js"):

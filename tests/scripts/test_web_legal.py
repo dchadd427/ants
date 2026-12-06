@@ -28,7 +28,7 @@ NOTICE = (
     'It is provided "as is", with no warranty of any kind, express or implied.',
     "Its authors are not liable for any damage, data loss or other problem from using it, including online play, the bots, the website and the servers.",
     "There is no promise that the online servers will be up: they may be slow, down, restarted or shut down at any time, with no notice.",
-    "It is an unofficial fan remake of the 1998 game Ants, not affiliated with or endorsed by the authors or owners of the original game.",
+    "It is an unofficial fan remake of the classic game Ants, not affiliated with or endorsed by the authors or owners of the original game.",
 )
 
 
@@ -105,11 +105,14 @@ class TheLegalPage(unittest.TestCase):
 
     def test_it_is_a_page_in_the_changelog_pages_look(self):
         self.assertTrue(self.page.startswith("<!DOCTYPE html>"))
-        self.assertRegex(self.page, r"<title>[^<]+ \u2014 Ants \(1998\)</title>")                      # (the form of every title: tests/scripts/test_web_seo.py reads them all)
+        self.assertRegex(self.page, r"<title>[^<]+ \u2014 Ants!</title>")                               # (the form of every title: tests/scripts/test_web_seo.py reads them all)
+        self.assertNotIn("1998", self.page)
         self.assertIn('<link rel="stylesheet" href="/front/classic.css">', self.page)
+        self.assertIn('<link rel="stylesheet" href="/site_theme.css">', self.page)
+        self.assertNotIn("#db4b13", self.page.lower())
         self.assertIn('<div class="pt"><h1>Legal</h1><p>', self.page)
         self.assertIn('<link rel="stylesheet" href="/site_nav.css">', self.page)
-        self.assertEqual(re.findall(r"<script[^>]*>", self.page), ['<script src="/local_time.js">', '<script src="/site_nav.js">', '<script src="/update_notice.js">', '<script src="/analytics.js">'])               # (the site bar's Menu, the update notice and the counter: no other script)
+        self.assertEqual(re.findall(r"<script[^>]*>", self.page), ['<script src="/site_theme_sync.js">', '<script src="/local_time.js">', '<script src="/site_nav.js">', '<script src="/update_notice.js">', '<script src="/analytics.js">'])               # (theme sync, the site bar's Menu, the update notice and the counter: no other script)
         self.assertIn('<header class="sb" data-live="menu" ', self.page)
         self.assertEqual(re.findall(r'<nav aria-label="Pages">(.*?)</nav>', self.page, re.S)[0].count('aria-current'), 0)      # (Legal is not one of the bar's five: it is in the Menu)
         self.assertEqual(sorted(set(re.findall(r"@@\w+@@", self.page)) - {"@@SITE_ORIGIN@@"}), ["@@BUILD_DATE@@", "@@BUILD_ID@@", "@@GAME_VERSION@@"])      # (what the build fills in: the bar's three stamps, for the last line of the Menu; and the site's address, which the head names)
@@ -125,7 +128,7 @@ class TheLegalPage(unittest.TestCase):
             "a protocol-relative style sheet": ('<link rel="stylesheet" href="/front/classic.css">', '<link rel="stylesheet" href="/front/classic.css"><link rel="stylesheet" href="//cdn.example/x.css">', "//cdn.example/x.css"),
             "a protocol-relative image": ('<div class="pt">', '<img src="//cdn.example/logo.png"><div class="pt">', "//cdn.example/logo.png"),
             "an image of another site": ('<div class="pt">', '<img src="https://cdn.example/logo.png"><div class="pt">', "https://cdn.example/logo.png"),
-            "a plain http address": ('<link rel="icon" type="image/png" href="/favicon.png?v=9ea2152a">', '<link rel="icon" type="image/png" href="http://cdn.example/f.png">', "http://cdn.example/f.png"),
+            "a plain http address": ('<link rel="icon" type="image/png" href="/favicon.png?v=1860f9fd">', '<link rel="icon" type="image/png" href="http://cdn.example/f.png">', "http://cdn.example/f.png"),
             "an address that only starts like the repository's": ('href="https://github.com/dchadd427/ants/issues"', 'href="https://github.com/dchadd427/ants.evil.example/issues"', "ants.evil.example"),
             "an @import of a quoted address": ("main { margin: 26px 0 32px; }", '@import "https://cdn.example/x.css";\nmain { margin: 26px 0 32px; }', "@import"),
             "an @import url()": ("main { margin: 26px 0 32px; }", "@import url(//cdn.example/x.css);\nmain { margin: 26px 0 32px; }", "@import"),
@@ -276,7 +279,7 @@ class TheLegalPage(unittest.TestCase):
 
     def test_it_carries_the_credit_line_that_the_footer_had(self):
         code = self.main[self.main.index('<section class="panel" id="code">'):]
-        self.assertIn("Ants 1998 Native Engine Remake &amp; Port &bull; Built with C++17, WebAssembly &amp; SDL2", code)
+        self.assertIn("Ants! Native Engine &bull; Built with C++17, WebAssembly &amp; SDL2", code)
 
 
 class TheReadme(unittest.TestCase):
@@ -300,9 +303,7 @@ class TheFooterLinks(unittest.TestCase):
         cls.pages = pages_with_a_footer()
 
     def test_the_pages_with_a_footer_are_the_ones_this_test_knows(self):
-        names = sorted(self.pages)
-        self.assertIn("lobby.html", names)
-        self.assertEqual(names, ["lobby.html"])                                                                    # (the game page has the bar: its Menu has the Legal link, tests/scripts/test_web_site_nav.py)
+        self.assertEqual(sorted(self.pages), [])                                                                   # (every web/*.html page uses the site bar whose Menu has Legal, tests/scripts/test_web_site_nav.py)
 
     def test_every_footer_ends_with_the_legal_link_in_a_new_tab(self):
         for name, page in sorted(self.pages.items()):

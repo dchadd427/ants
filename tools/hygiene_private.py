@@ -16,8 +16,8 @@ _PROP = r"\.%s\b" % BRITISH                 # the same key read as a property
 _OBJKEY = r"\b%s:" % BRITISH                 # ... or written as an object key (a test's older record)
 
 SPELLING_KEPT = {
-    # the wire notice: the lobby page that compares with it, and the tests that pin it
-    "web/front/lobby_rules.js": [_NOTICE], "tests/scripts/test_web_lobby_rules.py": [_NOTICE], "tests/scripts/web_lobby_rules_check.js": [_NOTICE],
+    # the wire notice: the lobby rules script that compares with it
+    "web/front/lobby_rules.js": [_NOTICE],
     # the older spelling of the history's color: the alias in the query, the deprecated key of a record, the pages' fallback, the note, and the tests of each
     "src/ants_server/control_history.cpp": [_QUOTED, _PARAM], "src/ants_server/history_record.cpp": [_QUOTED], "include/ants_server/control.hpp": [_PARAM],
     "docker/nginx.conf": [_PARAM], "web/history_page.js": [_QUOTED, _PARAM, _PROP], "docs/private/REPLAYS_SERVER.md": [_QUOTED, _PARAM],

@@ -170,7 +170,160 @@ bool local_host(const std::string& host) {
     return false;
 }
 
+std::string trim_ascii_ws(const std::string& s) {
+    const size_t a = s.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return std::string();
+    return s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1u);
+}
+
+bool parse_ipv4_dotted(const std::string& text, uint8_t out[4]) noexcept {
+    size_t i = 0u;
+    for (int part = 0; part < 4; ++part) {
+        if (i >= text.size() || text[i] < '0' || text[i] > '9') return false;
+        unsigned val = 0u;
+        size_t digits = 0u;
+        while (i < text.size() && text[i] >= '0' && text[i] <= '9') {
+            val = val * 10u + static_cast<unsigned>(text[i++] - '0');
+            if (++digits > 3u || val > 255u) return false;
+        }
+        out[part] = static_cast<uint8_t>(val);
+        if (part < 3) {
+            if (i >= text.size() || text[i] != '.') return false;
+            ++i;
+        }
+    }
+    return i == text.size();
+}
+
+int hex_nibble(char c) noexcept {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+bool parse_ipv6_bytes(const std::string& text, uint8_t out[16]) noexcept {
+    if (text.empty() || text.size() > 45u) return false;
+    uint16_t head[8] = {0};
+    uint16_t tail[8] = {0};
+    int head_n = 0;
+    int tail_n = 0;
+    bool compressed = false;
+    size_t i = 0u;
+    if (text.compare(0u, 2u, "::") == 0) { compressed = true; i = 2u; }
+    else if (text[0] == ':') return false;
+    bool need_group = i < text.size();
+    while (i < text.size()) {
+        uint16_t* dst = compressed ? tail : head;
+        int& cnt = compressed ? tail_n : head_n;
+        const size_t dot = text.find('.', i);
+        const size_t col = text.find(':', i);
+        if (dot != std::string::npos && (col == std::string::npos || dot < col)) {
+            uint8_t v4[4];
+            if (!parse_ipv4_dotted(text.substr(i), v4) || cnt + 2 > 8) return false;
+            dst[cnt++] = static_cast<uint16_t>((static_cast<unsigned>(v4[0]) << 8u) | v4[1]);
+            dst[cnt++] = static_cast<uint16_t>((static_cast<unsigned>(v4[2]) << 8u) | v4[3]);
+            i = text.size();
+            need_group = false;
+            break;
+        }
+        unsigned val = 0u;
+        size_t digits = 0u;
+        while (i < text.size() && hex_nibble(text[i]) >= 0) {
+            val = val * 16u + static_cast<unsigned>(hex_nibble(text[i++]));
+            if (++digits > 4u) return false;
+        }
+        if (digits == 0u || cnt >= 8) return false;
+        dst[cnt++] = static_cast<uint16_t>(val);
+        need_group = false;
+        if (i == text.size()) break;
+        if (text[i++] != ':') return false;
+        if (i < text.size() && text[i] == ':') {
+            if (compressed) return false;
+            compressed = true;
+            ++i;
+            if (i == text.size()) break;
+        } else {
+            need_group = true;
+            if (i == text.size()) return false;
+        }
+    }
+    if (need_group) return false;
+    const int total = head_n + tail_n;
+    if (compressed ? total > 7 : total != 8) return false;
+    uint16_t groups[8] = {0};
+    for (int k = 0; k < head_n; ++k) groups[k] = head[k];
+    for (int k = 0; k < tail_n; ++k) groups[8 - tail_n + k] = tail[k];
+    for (int k = 0; k < 8; ++k) {
+        out[2 * k] = static_cast<uint8_t>(groups[k] >> 8u);
+        out[2 * k + 1] = static_cast<uint8_t>(groups[k] & 0xFFu);
+    }
+    return true;
+}
+
 }  // anonymous namespace
+
+bool is_loopback_host(const std::string& host_in) {
+    std::string h = trim_ascii_ws(host_in);
+    if (h.size() >= 2u && h.front() == '[' && h.back() == ']') h = h.substr(1u, h.size() - 2u);
+    const size_t zone = h.find('%');
+    if (zone != std::string::npos) h.resize(zone);
+    while (!h.empty() && h.back() == '.') h.pop_back();
+    if (h.empty()) return false;
+    h = lower_text(std::move(h));
+    if (h == "localhost") return true;
+    if (h.size() > 10u && h.compare(h.size() - 10u, 10u, ".localhost") == 0) return true;
+    if (h.find(':') == std::string::npos) {
+        uint8_t v4[4];
+        if (parse_ipv4_dotted(h, v4)) {
+            return v4[0] == 127u || (v4[0] == 0u && v4[1] == 0u && v4[2] == 0u && v4[3] == 0u);
+        }
+        return false;
+    }
+    uint8_t b[16];
+    if (!parse_ipv6_bytes(h, b)) return false;
+    bool zeros15 = true;
+    for (int k = 0; k < 15; ++k) zeros15 = zeros15 && b[k] == 0u;
+    if (zeros15 && (b[15] == 0u || b[15] == 1u)) return true;
+    bool zeros10 = true;
+    for (int k = 0; k < 10; ++k) zeros10 = zeros10 && b[k] == 0u;
+    if (zeros10 && b[10] == 0xFFu && b[11] == 0xFFu) {
+        return b[12] == 127u || (b[12] == 0u && b[13] == 0u && b[14] == 0u && b[15] == 0u);
+    }
+    if (zeros10 && b[10] == 0u && b[11] == 0u && b[12] == 127u) return true;
+    return false;
+}
+
+bool is_server_allowed_in_build(const ServerAddress& server, bool release_build) {
+    return !release_build || !is_loopback_host(server.host);
+}
+
+bool is_url_allowed_in_build(const std::string& url, bool release_build) {
+    if (!release_build) return true;
+    const std::string s = trim_ascii_ws(url);
+    const size_t sep = s.find("://");
+    if (sep == std::string::npos) return false;
+    const std::string scheme = lower_text(s.substr(0u, sep));
+    if (scheme != "http" && scheme != "https" && scheme != "ws" && scheme != "wss") return false;
+    const size_t start = sep + 3u;
+    size_t end = s.find_first_of("/?#", start);
+    if (end == std::string::npos) end = s.size();
+    std::string authority = s.substr(start, end - start);
+    const size_t at = authority.rfind('@');
+    if (at != std::string::npos) authority = authority.substr(at + 1u);
+    if (authority.empty()) return false;
+    std::string host;
+    if (authority.front() == '[') {
+        const size_t close = authority.find(']');
+        if (close == std::string::npos || close <= 1u) return false;
+        host = authority.substr(0u, close + 1u);
+    } else {
+        const size_t colon = authority.find(':');
+        host = colon == std::string::npos ? authority : authority.substr(0u, colon);
+    }
+    if (host.empty()) return false;
+    return !is_loopback_host(host);
+}
 
 bool parse_server(const std::string& text_in, ServerAddress& out, std::string& why) {
     std::string text = trim_blanks(text_in);
@@ -186,7 +339,7 @@ bool parse_server(const std::string& text_in, ServerAddress& out, std::string& w
     }
     std::string lower_head = text.substr(0, 6);
     for (char& c : lower_head) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    if (lower_head == "wss://") {                                  // the encrypted door, written out
+    if (lower_head == "wss://" || lower_head.compare(0, 5, "ws://") == 0) {     // wss:// anywhere, or ws:// strictly for loopback (127.0.0.1, localhost, ::1)
         net::WssUrl url;
         if (!net::parse_wss_url(text, url, why)) {
             why = "The server '" + text + "': " + why;
@@ -196,9 +349,10 @@ bool parse_server(const std::string& text_in, ServerAddress& out, std::string& w
         out.port = url.port;
         out.tcp = false;
         out.path = url.target;
+        out.tls = url.tls;
         return true;
     }
-    if (lower_head.compare(0, 5, "ws://") == 0 || lower_head.compare(0, 4, "ws:/") == 0) {
+    if (lower_head.compare(0, 4, "ws:/") == 0) {
         why = "The server '" + text + "' is not encrypted: write wss://HOST/ws (the game sends no chat line or seat key over an unencrypted WebSocket).";
         return false;
     }
@@ -290,6 +444,7 @@ bool parse_server(const std::string& text_in, ServerAddress& out, std::string& w
     out.port = port;
     out.tcp = tcp;
     out.path = kDefaultServerPath;
+    out.tls = !tcp;
     return true;
 }
 
@@ -299,6 +454,7 @@ std::string server_url(const ServerAddress& server) {
     url.host = server.host;
     url.port = server.port;
     url.target = server.path;
+    url.tls = server.tls;
     return net::wss_url_text(url);
 }
 
@@ -306,7 +462,8 @@ std::string server_display(const ServerAddress& server) {
     const bool v6 = server.host.find(':') != std::string::npos;
     std::string out = v6 ? "[" + server.host + "]" : server.host;
     if (server.tcp) return out + ":" + std::to_string(server.port);
-    if (server.port != kDefaultServerPort) out += ":" + std::to_string(server.port);
+    const uint16_t def_port = server.tls ? kDefaultServerPort : net::kWsDefaultPort;
+    if (server.port != def_port) out += ":" + std::to_string(server.port);
     if (server.path != kDefaultServerPath) out += server.path;
     return out;
 }
@@ -316,6 +473,10 @@ std::string server_label(const ServerAddress& server) {
     const bool v6 = server.host.find(':') != std::string::npos;
     const std::string plain = (v6 ? "[" + server.host + "]" : server.host) + ":" + std::to_string(server.port);
     return local_host(server.host) ? plain : "tcp://" + plain;
+}
+
+const char* host_visibility_text(HostVisibility visibility) noexcept {
+    return visibility == HostVisibility::Private ? "Private" : "Public";
 }
 
 const char* seat_choice_text(SeatChoice choice) noexcept {
@@ -472,6 +633,9 @@ void MenuSettings::load(const ConfigStore& store) {
     parse_local_teams(trim_blanks(store.get_string(kKeyHostTeams, std::string(), 8)), host_teams, why);
     teams = LocalTeams{};                                                           // (the same for the single-player panel's choice)
     parse_local_teams(trim_blanks(store.get_string(kKeyTeams, std::string(), 8)), teams, why);
+    std::string vis = trim_blanks(store.get_string(kKeyHostVisibility, std::string(), 16));
+    for (char& c : vis) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    host_visibility = (vis == "private") ? HostVisibility::Private : HostVisibility::Public;
 }
 
 void MenuSettings::write(ConfigStore& store, MenuSetting setting) const {
@@ -499,6 +663,9 @@ void MenuSettings::write(ConfigStore& store, MenuSetting setting) const {
             break;
         case MenuSetting::HostTeams:
             store.set_string(kKeyHostTeams, local_teams_text(host_teams));
+            break;
+        case MenuSetting::HostVisibility:
+            store.set_string(kKeyHostVisibility, host_visibility == HostVisibility::Private ? "private" : "public");
             break;
     }
 }
@@ -589,6 +756,22 @@ LocalTeams StartMenu::host_teams() const { return offered_teams(settings_.host_t
 std::string StartMenu::host_teams_text(const LocalTeams& teams, int players) {
     const int count = std::clamp(players, 2, 4);
     return sim::start_teams_title(teams, static_cast<uint8_t>((1u << count) - 1u));
+}
+
+void StartMenu::set_host_visibility(HostVisibility visibility) {
+    if (settings_.host_visibility == visibility) return;
+    settings_.host_visibility = visibility;
+    notify(MenuSetting::HostVisibility);
+}
+
+void StartMenu::toggle_host_visibility() {
+    set_host_visibility(settings_.host_visibility == HostVisibility::Public ? HostVisibility::Private : HostVisibility::Public);
+}
+
+void StartMenu::open_online_lobbies() {
+    flush();
+    message_.clear();
+    request(MenuRequest::Type::OpenLobbies);
 }
 
 std::vector<size_t> StartMenu::other_seats() const {
@@ -871,6 +1054,7 @@ std::vector<MenuElement> StartMenu::elements() const {
                 row(std::string(sim::strings::color_name(static_cast<uint8_t>(3 - seat))) + " at START", host_seat_id(static_cast<size_t>(seat)), fill_seat_text(settings_.host_fill.level[static_cast<size_t>(seat)]));
             }
             if (players >= 3) row("Teams", MenuId::HostTeams, host_teams_text(host_teams(), players));
+            if (show_host_visibility_) row("Visibility", MenuId::HostVisibility, host_visibility_text(settings_.host_visibility));
             // under the rows: what the bots do (the standard bot gathers, raids and fights back: docs/BOTS.md)
             MenuElement caption = control(MenuId::None, MenuKind::Text, ButtonRect{kHostControlX, y + 1, kHostControlW, 14}, kFillCaption, FontSize::Px14);
             caption.tone = MenuTone::Dim;
@@ -1005,7 +1189,7 @@ std::string* StartMenu::field_text(MenuId id) noexcept {
 
 bool StartMenu::is_cycler(MenuId id) noexcept {
     size_t seat = 0;
-    return (id >= MenuId::Seat0 && id <= MenuId::Seat3) || id == MenuId::Teams || id == MenuId::HostMap || id == MenuId::HostPlayers || id == MenuId::HostTeams || host_seat_of(id, seat);
+    return (id >= MenuId::Seat0 && id <= MenuId::Seat3) || id == MenuId::Teams || id == MenuId::HostMap || id == MenuId::HostPlayers || id == MenuId::HostTeams || id == MenuId::HostVisibility || host_seat_of(id, seat);
 }
 
 void StartMenu::cycle(MenuId id, int delta) {
@@ -1053,6 +1237,8 @@ void StartMenu::cycle(MenuId id, int delta) {
         }
         settings_.host_teams = choices[(at + (delta >= 0 ? 1 : choices.size() - 1)) % choices.size()];
         notify(MenuSetting::HostTeams);
+    } else if (id == MenuId::HostVisibility) {
+        toggle_host_visibility();
     }
 }
 
@@ -1093,6 +1279,7 @@ void StartMenu::try_host() {
     const int players = settings_.host_players;
     const net::FillPlan fill = host_fill();
     const LocalTeams teams = host_teams();
+    const HostVisibility visibility = settings_.host_visibility;
     go(MenuPanel::Connecting);
     request(MenuRequest::Type::Host);
     request_.name = clean_name;
@@ -1100,6 +1287,7 @@ void StartMenu::try_host() {
     request_.players = players;
     request_.fill = fill;
     request_.teams = teams;
+    request_.visibility = visibility;
 }
 
 // "Rejoin your match": the room, the seat and the server are the offer's; the name is the panel's when it is one the server would take (else the game's own "Player": the key decides the seat)
@@ -1173,7 +1361,9 @@ void StartMenu::activate(MenuId id) {
         case MenuId::HostSeat1:
         case MenuId::HostSeat2:
         case MenuId::HostSeat3:
-        case MenuId::HostTeams: cycle(id, 1); break;
+        case MenuId::HostTeams:
+        case MenuId::HostVisibility: cycle(id, 1); break;
+        case MenuId::OnlineLobbies: open_online_lobbies(); break;
         case MenuId::Continue:
         case MenuId::SingleName: try_single(); break;
         case MenuId::Name:

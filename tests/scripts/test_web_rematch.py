@@ -30,7 +30,6 @@ REMATCH = os.path.join(FRONT, "rematch.js")
 CSS = os.path.join(FRONT, "rematch.css")
 NET = os.path.join(FRONT, "lobby_net.js")
 GOLDEN = os.path.join(REPO, "tests", "data", "match_over.txt")
-LOBBY = os.path.join(REPO, "web", "lobby.html")
 SHELL = os.path.join(REPO, "web", "shell.html")
 NODE = shutil.which("node")
 
@@ -84,7 +83,6 @@ class ThePages(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.shell = read(SHELL)
-        cls.lobby = read(LOBBY)
 
     def test_the_game_page_has_the_strip_under_the_picture(self):
         page = self.shell
@@ -107,26 +105,6 @@ class ThePages(unittest.TestCase):
         page = self.shell
         self.assertIn("observer.observe(document.getElementById('rematch'));", page)       # (the height it takes is measured in tests/scripts/web_picture_in_settings_check.js: strip shown, the picture, the strip and the room under it in the window)
         self.assertIn("function relayout() { try { win.dispatchEvent(new win.Event('resize')); }", read(REMATCH))
-
-    def test_the_front_page_loads_the_strip_and_uses_it(self):
-        page = self.lobby
-        self.assertIn('<link rel="stylesheet" href="front/rematch.css">', page)
-        self.assertLess(page.index('<script src="front/lobby_rules.js"></script>'), page.index('<script src="front/rematch.js"></script>'))
-        self.assertIn('<p class="go-status" id="go-status" role="status"></p>', page)
-        self.assertIn("var Rematch = window.AntsRematch, Modes = window.AntsGameModes,", page)
-        self.assertIn('<div class="screen" id="screen">', page)
-        self.assertIn("Rematch.frontStrip({ doc: document, before: $('screen'),", page)
-        self.assertIn("back = Rematch.readBack(window.sessionStorage, stored.code, Date.now());", page)
-        self.assertIn("community: communityOf, back: back }", page)
-        self.assertIn("setText($('go-status'), side.status);", page)
-        self.assertIn("showBanner('host', { guest: !e.you, leaver: e.before, host: e.name, back: e.back })", page)
-
-    def test_the_front_page_lets_the_match_go_at_start_and_for_another_room(self):
-        page = self.lobby
-        self.assertIn("forgetSession(); leaveBack();              // (Back from the match makes a room again", page)
-        self.assertIn("function startOwn(kind) {\n            forgetSession(); leaveBack();", page)
-        self.assertIn("c.on('gone', mine(function () { lastStarting = false; leaveBack(); }));", page)
-        self.assertIn("if (back && p.code !== back.code) leaveBack();", page)
 
 
 class TheStylesheet(unittest.TestCase):
@@ -154,7 +132,7 @@ class TheStylesheet(unittest.TestCase):
 @unittest.skipUnless(NODE, "node is not installed: the rematch's pages were NOT run (tests/scripts/web_rematch_check.js)")
 class TheChecksThatNodeRuns(unittest.TestCase):
     def test_the_strips_keep_to_the_tables_and_the_fake_pages(self):
-        status, out = run_node(CHECK, REMATCH, NET, GOLDEN, LOBBY)
+        status, out = run_node(CHECK, REMATCH, NET, GOLDEN)
         self.assertEqual(status, 0, out[-6000:])
         self.assertRegex(out, r"\b[1-9][0-9]* checks, 0 failed")
 
@@ -169,9 +147,9 @@ class TheChecksAreNotVacuous(unittest.TestCase):
     """the mutants of tests/data/rematch_mutants.json that need no build, on a COPY of the files, one at a time: each must make its check fail (a command that exits non-zero), and the copy with
     nothing changed must pass, so that a failure is the change's"""
 
-    FILES = ("web/front/rematch.js", "web/front/lobby_net.js", "web/front/lobby_rules.js", "web/front/name_letters.js", "web/front/player_name.js", "web/front/lobby_chat.js", "web/front/game_modes.js", "web/front/game_type.js", "web/front/room_fog.js", "web/front/room_sheet.js", "web/front/seat_menu.js", "web/lobby.html", "web/local_time.js", "tests/scripts/quiet_time.js", "web/rejoin_key.js", "web/alert_core.js", "web/shell.html", "web/shapes.js", "tests/data/match_over.txt", "tests/data/replay_players.txt", "tests/data/lobby_messages.txt", "tests/data/ping_quality_table.json",
-             "tests/scripts/web_rematch_check.js", "tests/scripts/web_lobby_rules_check.js", "tests/scripts/web_lobby_client_check.js", "tests/scripts/web_lobby_net_check.js", "tests/scripts/web_name_check.js", "tests/scripts/web_page_harness.js", "web/home/home.js", "web/home/games.js", "web/home/alerts.js", "web/home/alerts.css",
-             "include/ants_net/flood.hpp", "include/ants_net/protocol.hpp")      # (the client check reads the server's limits, the rules check the server's sentences and the table of the ping scale)
+    FILES = ("web/front/rematch.js", "web/front/lobby_net.js", "web/front/name_letters.js", "web/front/player_name.js", "web/rejoin_key.js", "web/alert_core.js", "web/shell.html", "web/shapes.js", "tests/data/match_over.txt", "tests/data/replay_players.txt", "tests/data/lobby_messages.txt", "tests/data/ping_quality_table.json",
+             "tests/scripts/web_rematch_check.js", "tests/scripts/web_lobby_client_check.js", "tests/scripts/web_lobby_net_check.js",
+             "include/ants_net/flood.hpp", "include/ants_net/protocol.hpp")
 
     @classmethod
     def setUpClass(cls):
@@ -211,7 +189,7 @@ class TheChecksAreNotVacuous(unittest.TestCase):
         self.assertGreaterEqual(len(ids) - len(self.pages), 25, "the server's, the room's and the game's own mutants (run by tools/mutate.py)")
         for needed in ("lobby_reserved_seat_leads", "lobby_start_while_reserved", "lobby_newcomer_before_anybody_is_back", "lobby_desktop_seat_kept", "lobby_reservation_ends_early", "server_no_rematch",
                        "server_rematch_after_any_end", "server_rematch_without_a_place", "app_page_told_after_the_key_is_gone", "page_back_says_leave", "page_desktop_on_the_results_screen",
-                       "net_key_only_takes_another_seat", "rules_desktop_on_the_results_screen", "rules_note_for_a_player"):
+                       "net_key_only_takes_another_seat"):
             self.assertIn(needed, ids)
         for m in self.spec["mutants"]:
             self.assertEqual(read(os.path.join(REPO, *m["file"].split("/"))).count(m["old"]), 1, "%s: the text to change is not in %s exactly once" % (m["id"], m["file"]))

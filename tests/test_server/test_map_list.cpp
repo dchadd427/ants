@@ -397,6 +397,77 @@ int main() {
         mgr.disable_history();
     } TEST_END();
 
+    TEST_CASE("ML3.3 MapStore::list_json & GET /maps/all plays: case-insensitive file names, uppercase hex hashes, and unrecorded-hash rows sum accurately while mismatched non-zero hashes stay 0") {
+        MapStore store(maps_dir());
+        store.scan();
+        MapEntry tiny, small, treasure;
+        ASSERT_TRUE(store.find("TINY.LVL", tiny) && store.find("SMALL.LVL", small) && store.find("TREASURE.LVL", treasure));
+
+        std::string upper_tiny_hash = map_hash_text(tiny.hash);
+        for (char& c : upper_tiny_hash) {
+            if (c >= 'a' && c <= 'f') c = static_cast<char>(c - 'a' + 'A');
+        }
+
+        std::vector<MapPlays> rows;
+        rows.push_back(MapPlays{"TINY.LVL", map_hash_text(tiny.hash), 4, kT0});
+        rows.push_back(MapPlays{"tiny.lvl", upper_tiny_hash, 3, kT0 + 10});                 // case-insensitive name + uppercase hex hash
+        rows.push_back(MapPlays{"Tiny.Lvl", "", 2, kT0 + 20});                              // unrecorded (empty) hash
+        rows.push_back(MapPlays{"TINY.LVL", "0000000000000000", 1, kT0 + 30});              // unrecorded (zero) hash
+        rows.push_back(MapPlays{"SMALL.LVL", "0000000000000001", 9, kT0 + 40});             // distinct non-zero hash -> must stay 0
+        rows.push_back(MapPlays{"treasure.lvl", "0000000000000000", 5, kT0 + 50});          // unrecorded hash only
+
+        for (const bool with_extended : {false, true}) {
+            const ctl::JsonValue list = parse_text(store.list_json(&rows, with_extended));
+            ASSERT_EQ(list.get("format").as_int_or(0), with_extended ? int64_t{2} : int64_t{1});
+            ASSERT_EQ(entry_of(list, "TINY.LVL")->get("plays").as_int_or(-1), int64_t{10});
+            ASSERT_EQ(entry_of(list, "SMALL.LVL")->get("plays").as_int_or(-1), int64_t{0});
+            ASSERT_EQ(entry_of(list, "TREASURE.LVL")->get("plays").as_int_or(-1), int64_t{5});
+            ASSERT_EQ(entry_of(list, "ISLANDS.LVL")->get("plays").as_int_or(-1), int64_t{0});
+            if (with_extended) ASSERT_EQ(entry_of(list, "TINY.LVL")->get("kind").str(), std::string("classic"));
+        }
+
+        // End-to-end check on both GET /maps and GET /maps/all with live HistoryStore
+        TempDir t;
+        db::Database database;
+        ASSERT_TRUE(open_server_db(database, (t.path / "ants.db").string()));
+        RoomManager mgr{MapStore(maps_dir())};
+        std::string why;
+        ASSERT_TRUE(mgr.enable_history(database, why));
+        HistoryRecord rec;
+        rec.id = id_at(kT0, "TINY");
+        rec.ended_s = kT0;
+        rec.map = "tiny.lvl";                                                               // lower-case variant recorded in history
+        rec.map_hash = tiny.hash;
+        rec.game = "v0.12.0-test";
+        rec.turns = 900;
+        rec.finished = true;
+        rec.mode = "highest-score";
+        rec.format = "1v1";
+        rec.computers_only = false;
+        for (uint8_t i = 0; i < 2; ++i) {
+            HistorySeat s;
+            s.seat = i;
+            s.name = i == 0 ? "Ann" : "Bob";
+            rec.seats.push_back(s);
+            HistoryRow row;
+            row.seats.push_back(i);
+            row.winner = i == 0;
+            rec.rows.push_back(row);
+        }
+        ASSERT_TRUE(mgr.history_store()->put(rec, why));
+        for (const char* path : {"/maps", "/maps/all"}) {
+            ctl::HttpRequest rq;
+            rq.method = "GET";
+            rq.path = path;
+            const ctl::HttpResponse r = handle_public_replays(mgr, rq, 0);
+            ASSERT_EQ(r.status, 200);
+            const ctl::JsonValue j = parse_text(r.body);
+            ASSERT_EQ(entry_of(j, "TINY.LVL")->get("plays").as_int_or(-1), int64_t{1});
+            ASSERT_EQ(entry_of(j, "SMALL.LVL")->get("plays").as_int_or(-1), int64_t{0});
+        }
+        mgr.disable_history();
+    } TEST_END();
+
     TEST_CASE("ML4.1 The lobby may choose any map of the store (more than the 64 of --demo-maps, the community folder too, any letter case); the six originals stay as they were; a name that cannot be a file is refused") {
         ServerLimits limits;
         limits.demo_map = "TREASURE.LVL";

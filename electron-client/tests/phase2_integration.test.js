@@ -1,0 +1,726 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const CLIENT_DIR = path.resolve(__dirname, '..');
+const REPO_ROOT = path.resolve(CLIENT_DIR, '..');
+const RENDERER_DIR = path.join(CLIENT_DIR, 'renderer');
+
+function readText(relFromClient) {
+  return fs.readFileSync(path.join(CLIENT_DIR, relFromClient), 'utf8');
+}
+
+const EXPECTED_12_ALL_ANT_FILES = [
+  'ant_worker_green_l.png',
+  'ant_worker_blue_r.png',
+  'ant_combat_red_r.png',
+  'ant_combat_black_l.png',
+  'ant_thief_blue_l.png',
+  'ant_thief_green_r.png',
+  'ant_bomber_black_r.png',
+  'ant_bomber_red_l.png',
+  'ant_swimmer_blue_r.png',
+  'ant_swimmer_green_l.png',
+  'ant_fire_red_l.png',
+  'ant_fire_black_r.png',
+];
+
+test('QA #1 (HIGH): app.js fails closed when joining rooms and only broadcasts code for server-confirmed public rooms', () => {
+  const appJs = readText('renderer/app.js');
+
+  // joinOnlineRoom must pass visibility: 'invite' (fail-closed)
+  const joinMatch = /async function joinOnlineRoom[\s\S]*?openUnifiedLobby\(\{([\s\S]*?)\}\);/.exec(appJs);
+  assert.ok(joinMatch, 'joinOnlineRoom -> openUnifiedLobby call found');
+  assert.match(joinMatch[1], /visibility:\s*['"]invite['"]/, 'joinOnlineRoom must fail closed with visibility: invite');
+
+  // openUnifiedLobby must force invite when isJoining is true
+  const openMatch = /function openUnifiedLobby[\s\S]*?const vis = ([^;]+);/.exec(appJs);
+  assert.ok(openMatch, 'openUnifiedLobby visibility computation found');
+  assert.match(openMatch[1], /isJoining\s*\?\s*['"]invite['"]/, 'openUnifiedLobby must force invite while joining');
+
+  // sendHubPresence must gate code strictly on serverRoom.isPublic === true
+  const presenceMatch = /function sendHubPresence[\s\S]*?\n  \}/.exec(appJs);
+  assert.ok(presenceMatch, 'sendHubPresence found');
+  assert.match(
+    presenceMatch[0],
+    /state\.lobby\.connected\s*&&\s*state\.lobby\.serverRoom\s*&&\s*state\.lobby\.serverRoom\.isPublic\s*===\s*true/,
+    'sendHubPresence must confirm state.lobby.connected && state.lobby.serverRoom && state.lobby.serverRoom.isPublic === true'
+  );
+
+  // sendCustomPresence must require payload.pub === true before emitting code
+  const customMatch = /function sendCustomPresence[\s\S]*?\n  \}/.exec(appJs);
+  assert.ok(customMatch, 'sendCustomPresence found');
+  assert.match(customMatch[0], /payload\.pub\s*===\s*true/, 'sendCustomPresence must require payload.pub === true to attach code');
+});
+
+test('QA #2 (MEDIUM): package.json bundles web/front scripts, font, and previews in extraResources', () => {
+  const pkg = JSON.parse(readText('package.json'));
+  const extras = pkg.build && Array.isArray(pkg.build.extraResources) ? pkg.build.extraResources : [];
+  const webFront = extras.find((entry) => entry && entry.from === '../web/front' && entry.to === 'web/front');
+  assert.ok(webFront, 'extraResources must include ../web/front -> web/front');
+  assert.ok(Array.isArray(webFront.filter), 'web/front extraResources must define filter array');
+  for (const required of ['name_letters.js', 'lobby_net.js', 'LibreFranklin-Medium.ttf', 'preview_*.png']) {
+    assert.ok(webFront.filter.includes(required), `web/front filter must include ${required}`);
+  }
+
+  for (const file of ['name_letters.js', 'lobby_net.js', 'LibreFranklin-Medium.ttf', 'preview_treasure.png']) {
+    assert.ok(fs.existsSync(path.join(REPO_ROOT, 'web', 'front', file)), `web/front/${file} must exist on disk`);
+  }
+});
+
+test('QA #3 (LOW) & #28: main.js enforces POST-only + origin check on /open and embeds /mapmaker cleanly', () => {
+  const mainJs = readText('main.js');
+
+  const openBlock = /if \(pathname === ['"]\/open['"]\) \{[\s\S]*?replyJson\(req, res, 404/.exec(mainJs);
+  assert.ok(openBlock, '/open companion route found');
+  assert.match(openBlock[0], /403/, '/open must reject disallowed origins with HTTP 403');
+  assert.match(openBlock[0], /req\.method !== ['"]POST['"]/, '/open must be POST-only');
+  assert.match(openBlock[0], /405/, '/open must return HTTP 405 for non-POST methods');
+
+  assert.match(mainJs, /function configureMapMakerEmbedHeaders\(/, 'main.js must define configureMapMakerEmbedHeaders');
+  assert.match(mainJs, /\/mapmaker\*/, 'configureMapMakerEmbedHeaders must scope strictly to /mapmaker*');
+  assert.match(mainJs, /types:\s*\['subFrame'\]/, 'configureMapMakerEmbedHeaders must scope strictly to subFrame');
+  assert.match(mainJs, /configureMapMakerEmbedHeaders\(\);/, 'configureMapMakerEmbedHeaders must be invoked on startup');
+});
+
+test('index.html loads Map Picker & Match Detail modules, preserves 32 px cursor placeholder, and has unique DOM IDs', () => {
+  const html = readText('renderer/index.html');
+
+  for (const asset of [
+    'href="map_picker.css"',
+    'href="match_detail.css"',
+    'href="chat_plus.css"',
+    'src="../src/lobby_teams.js"',
+    'src="../src/map_catalog.js"',
+    'src="map_picker.js"',
+    'src="match_detail.js"',
+    'src="match_history.js"',
+    'src="chat_plus.js"',
+  ]) {
+    assert.ok(html.includes(asset), `index.html must include ${asset}`);
+  }
+
+  assert.ok(html.indexOf('src="match_detail.js"') < html.indexOf('src="match_history.js"'), 'match_detail.js must load before match_history.js');
+  assert.ok(html.indexOf('src="../src/map_catalog.js"') < html.indexOf('src="map_picker.js"'), 'map_catalog.js must load before map_picker.js');
+
+  assert.ok(html.includes('id="mapPickerMount"'), 'index.html must mount AntsMapPicker via #mapPickerMount');
+  assert.ok(html.includes('id="customTeamsBar"'), 'index.html must include #customTeamsBar');
+  assert.ok(html.includes('id="lobbyReadySummaryPill"'), 'index.html must include #lobbyReadySummaryPill');
+  assert.ok(html.includes('id="historyDetail"'), 'index.html must provide #historyDetail host');
+  assert.ok(html.includes('id="sidebarAntShowcase"'), 'index.html must provide #sidebarAntShowcase');
+  assert.match(html, /id="valCursorSize"[^>]*>32 px</, 'valCursorSize placeholder must remain 32 px');
+
+  // Verify zero duplicate DOM IDs
+  const idRegex = /\bid="([^"]+)"/g;
+  const seen = new Set();
+  const duplicates = [];
+  let match;
+  while ((match = idRegex.exec(html)) !== null) {
+    if (seen.has(match[1])) duplicates.push(match[1]);
+    seen.add(match[1]);
+  }
+  assert.deepEqual(duplicates, [], `index.html has duplicate IDs: ${duplicates.join(', ')}`);
+});
+
+test('dev_stack.js serves Map Picker, Match Detail, /matches, /match, /front/, and /maps/previews/ (.webp)', () => {
+  const devStack = readText('scripts/dev_stack.js');
+  for (const route of [
+    "'.webp': 'image/webp'",
+    "'/map_picker.css'",
+    "'/map_picker.js'",
+    "'/match_detail.css'",
+    "'/match_detail.js'",
+    "'/chat_plus.css'",
+    "'/chat_plus.js'",
+    "'/src/lobby_teams.js'",
+    "'/src/map_catalog.js'",
+    "ANTS_DEV_LISTEN_HOST || '0.0.0.0'",
+    "'/matches'",
+    "'/match'",
+    "'/maps/files/'",
+    "'/maps/previews/'",
+    "'/front/'",
+  ]) {
+    assert.ok(devStack.includes(route), `dev_stack.js must support ${route}`);
+  }
+});
+
+test('main.js, preload.js, platform_bridge.js, and match_detail.js share compatible fetchMatchDetail & fetchDeathMap bridges', () => {
+  const preloadJs = readText('preload.js');
+  const mainJs = readText('main.js');
+  const bridgeJs = readText('renderer/platform_bridge.js');
+  const detailJs = readText('renderer/match_detail.js');
+
+  assert.ok(preloadJs.includes("ipcRenderer.invoke('history:detail'"), 'preload.js exposes fetchMatchDetail');
+  assert.ok(preloadJs.includes("ipcRenderer.invoke('history:deaths'"), 'preload.js exposes fetchDeathMap');
+  assert.ok(mainJs.includes("ipcMain.handle('history:detail'"), 'main.js registers history:detail IPC');
+  assert.ok(mainJs.includes("ipcMain.handle('history:deaths'"), 'main.js registers history:deaths IPC');
+
+  assert.ok(bridgeJs.includes('async fetchMatchDetail('), 'platform_bridge.js web bridge implements fetchMatchDetail');
+  assert.ok(bridgeJs.includes('async fetchDeathMap('), 'platform_bridge.js web bridge implements fetchDeathMap');
+  assert.ok(bridgeJs.includes('/maps/all'), 'platform_bridge.js web bridge queries /maps/all');
+  assert.ok(mainJs.includes('/maps/all'), 'main.js listMaps queries /maps/all');
+
+  assert.ok(detailJs.includes('opts.platform.fetchMatchDetail'), 'match_detail.js integrates platform.fetchMatchDetail');
+  assert.ok(detailJs.includes('opts.platform.fetchDeathMap'), 'match_detail.js integrates platform.fetchDeathMap');
+});
+
+test('Lobby tiles and right-hand sidebar showcase use ONLY the 12 all-ant 3D renders with zero props', () => {
+  const appJs = readText('renderer/app.js');
+
+  const tileBlock = /const LOBBY_TILE_ART = \[([\s\S]*?)\];/.exec(appJs);
+  assert.ok(tileBlock, 'LOBBY_TILE_ART array found in app.js');
+  const tileFiles = Array.from(tileBlock[1].matchAll(/'([^']+\.png)'/g), (m) => m[1]);
+  assert.deepEqual(tileFiles, EXPECTED_12_ALL_ANT_FILES, 'LOBBY_TILE_ART must match exact 12 all-ant filenames');
+  assert.ok(!tileFiles.some((f) => f.startsWith('prop_')), 'LOBBY_TILE_ART must contain zero prop images');
+
+  const showcaseBlock = /const SIDEBAR_ANT_SHOWCASE = \[([\s\S]*?)\];/.exec(appJs);
+  assert.ok(showcaseBlock, 'SIDEBAR_ANT_SHOWCASE found in app.js');
+  const showcaseFiles = Array.from(showcaseBlock[1].matchAll(/'([^']+\.png)'/g), (m) => m[1]);
+  assert.ok(showcaseFiles.length >= 4, 'SIDEBAR_ANT_SHOWCASE must define multiple contrasting ant pairs');
+  for (const f of showcaseFiles) {
+    assert.ok(EXPECTED_12_ALL_ANT_FILES.includes(f), `Sidebar showcase references valid all-ant file ${f}`);
+  }
+
+  const artDir = path.join(REPO_ROOT, 'assets', 'ui_3d', 'lobby_art');
+  if (fs.existsSync(artDir)) {
+    const diskFiles = fs.readdirSync(artDir).filter((f) => f.endsWith('.png'));
+    for (const f of EXPECTED_12_ALL_ANT_FILES) {
+      assert.ok(diskFiles.includes(f), `assets/ui_3d/lobby_art/${f} must exist on disk`);
+    }
+    assert.deepEqual(
+      diskFiles.filter((f) => f.startsWith('prop_')),
+      [],
+      'zero prop_*.png files may remain in assets/ui_3d/lobby_art/'
+    );
+  }
+
+  // Also verify Map Maker iframe URL passes ?theme= alongside postMessage (#28)
+  assert.match(appJs, /\/mapmaker\?theme=\$\{themeParam\}/, 'app.js must pass ?theme= when loading #mapMakerFrame');
+});
+
+test('Security & workspace policy: zero forbidden brand terms, zero XSS sinks, zero legacy orange', () => {
+  const forbidden = ['m', 'i', 'c', 'r', 'o', 's', 'o', 'f', 't'].join('');
+  const forbiddenRe = new RegExp(forbidden, 'i');
+
+  const jsFiles = [
+    'main.js',
+    'preload.js',
+    'scripts/dev_stack.js',
+    'src/launch_args.js',
+    'src/server_policy.js',
+    'src/lobby_teams.js',
+    'src/map_cache.js',
+    'src/map_catalog.js',
+    'renderer/app.js',
+    'renderer/chat_plus.js',
+    'renderer/map_picker.js',
+    'renderer/match_detail.js',
+    'renderer/match_history.js',
+    'renderer/platform_bridge.js',
+    'renderer/ui_modals.js',
+  ];
+
+  for (const rel of jsFiles) {
+    const src = readText(rel);
+    assert.ok(!forbiddenRe.test(src), `${rel} must not contain forbidden brand string`);
+  }
+
+  const rendererJsFiles = [
+    'renderer/app.js',
+    'renderer/chat_plus.js',
+    'renderer/map_picker.js',
+    'renderer/match_detail.js',
+    'renderer/match_history.js',
+    'renderer/platform_bridge.js',
+    'renderer/ui_modals.js',
+  ];
+  for (const rel of rendererJsFiles) {
+    const src = readText(rel);
+    assert.ok(!/\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/.test(src), `${rel} must have zero HTML injection sinks`);
+  }
+
+  for (const cssRel of ['renderer/chat_plus.css', 'renderer/map_picker.css', 'renderer/match_detail.css', 'renderer/styles.css']) {
+    const css = readText(cssRel);
+    assert.ok(!forbiddenRe.test(css), `${cssRel} must not contain forbidden brand string`);
+    assert.ok(!/#db4b13/i.test(css), `${cssRel} must not contain legacy #db4b13 orange`);
+  }
+});
+
+test('#63 & #64 & #66: Host colony color matrix, /hub/ws room_colors sync, 0xFFFF RTT filter, Custom Teams, and Ready Up', async () => {
+  const appJs = readText('renderer/app.js');
+  const bridgeJs = readText('renderer/platform_bridge.js');
+  const devStackMod = require('../scripts/dev_stack');
+
+  // #63: 4 classic presets + custom color button to the right + 8 curated swatches + native color input + Reset to classic + lobbyClient.move
+  for (const hex of ['#22c55e', '#ef4444', '#3b82f6', '#3a3f4a']) {
+    assert.ok(appJs.includes(hex), `app.js must define classic preset ${hex}`);
+  }
+  for (const hex of ['#9b59b6', '#06b6d4', '#f59e0b', '#ec4899', '#14b8a6', '#f97316', '#84cc16', '#cbd5e1']) {
+    assert.ok(appJs.includes(hex), `app.js must define curated custom swatch ${hex}`);
+  }
+  assert.ok(appJs.includes('color-preset-btn'), 'app.js renders classic preset swatch buttons');
+  assert.ok(appJs.includes('color-custom-btn'), 'app.js renders custom color button to the right of presets');
+  assert.ok(appJs.includes("nativeInput.type = 'color'"), 'app.js includes full-spectrum native color input');
+  assert.ok(appJs.includes('Reset to ${meta.shortName}'), 'app.js includes Reset to classic color button');
+  assert.ok(appJs.includes('Host controls colony colors'), 'app.js shows read-only guest tooltip');
+  assert.ok(appJs.includes('state.lobbyClient.move('), 'app.js wires host seat swap via lobbyClient.move');
+  assert.ok(appJs.includes("t: 'room_colors'"), 'app.js broadcasts room_colors over /hub/ws');
+  assert.ok(appJs.includes("t: 'room_colors_sync'"), 'app.js requests room_colors_sync on join');
+  assert.ok(appJs.includes('teamColors:'), 'app.js forwards teamColors on launch paths');
+  assert.ok(bridgeJs.includes('&team_colors='), 'platform_bridge.js appends &team_colors= to web /play launches');
+
+  // #63: dev_stack.js sanitizeRoomColors strict validation
+  assert.deepEqual(
+    devStackMod.sanitizeRoomColors(['#9B59B6', 'nothex', '#06b6d4', '123456']),
+    ['#9b59b6', '', '#06b6d4', '']
+  );
+  assert.equal(devStackMod.sanitizeRoomColors('bad'), null);
+
+  // #63: Live /hub/ws room_colors scoping check (echoes to room peers ONLY, never leaks private rooms to outsiders)
+  const http = require('node:http');
+  const { WebSocket } = require('ws');
+  const hub = devStackMod.createDevHub();
+  const srv = http.createServer();
+  srv.on('upgrade', (req, socket, head) => hub.handleUpgrade(req, socket, head));
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const port = srv.address().port;
+
+  const connectClient = (user) =>
+    new Promise((resolve, reject) => {
+      const token = hub.issueSessionToken(user);
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/hub/ws`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const msgs = [];
+      ws.on('message', (d) => {
+        try { msgs.push(JSON.parse(String(d))); } catch (_err) {}
+      });
+      ws.once('open', () => resolve({ ws, msgs }));
+      ws.once('error', reject);
+    });
+
+  try {
+    const host = await connectClient('HostAlice');
+    const guest = await connectClient('GuestBob');
+    const outsider = await connectClient('OutsiderEve');
+
+    guest.ws.send(JSON.stringify({ t: 'room_colors_sync', room: 'p1-secret' }));
+    await new Promise((r) => setTimeout(r, 40));
+
+    host.ws.send(JSON.stringify({
+      t: 'room_colors',
+      room: 'p1-secret',
+      colors: ['#9B59B6', 'evil<script>', '#06b6d4', ''],
+    }));
+    await new Promise((r) => setTimeout(r, 60));
+
+    const guestColorMsg = guest.msgs.filter((m) => m.t === 'room_colors').pop();
+    assert.ok(guestColorMsg, 'guest subscribed to room must receive room_colors');
+    assert.deepEqual(guestColorMsg.colors, ['#9b59b6', '', '#06b6d4', '']);
+
+    // Outsider in another room (or home) must NEVER receive p1-secret's room_colors
+    const leakedToOutsider = outsider.msgs.some((m) => m.t === 'room_colors' && m.room === 'p1-secret');
+    assert.equal(leakedToOutsider, false, 'room_colors must never leak to unrelated hub clients');
+
+    // Late joiner syncing room gets stored colors
+    const lateJoiner = await connectClient('LateCara');
+    lateJoiner.ws.send(JSON.stringify({ t: 'room_colors_sync', room: 'p1-secret' }));
+    await new Promise((r) => setTimeout(r, 50));
+    const lateMsg = lateJoiner.msgs.filter((m) => m.t === 'room_colors').pop();
+    assert.deepEqual(lateMsg && lateMsg.colors, ['#9b59b6', '', '#06b6d4', '']);
+
+    host.ws.close();
+    guest.ws.close();
+    outsider.ws.close();
+    lateJoiner.ws.close();
+  } finally {
+    hub.close();
+    await new Promise((resolve) => srv.close(resolve));
+  }
+
+  // #64: RTT 0xFFFF (65535) sentinel filtered cleanly while allowing 0 ms (<1 ms) + hub fallback + measuring label
+  assert.match(appJs, /RTT_UNKNOWN_SENTINEL\s*=\s*0xffff/i, 'app.js defines RTT_UNKNOWN_SENTINEL = 0xffff');
+  assert.match(appJs, /function normalizePingMs\(/, 'app.js defines normalizePingMs');
+  assert.match(appJs, /raw >= RTT_UNKNOWN_SENTINEL \|\| raw > 9999/, 'normalizePingMs filters out 0xFFFF and >9999');
+  assert.ok(appJs.includes("Ping: measuring..."), 'lobby seat rows show Ping: measuring... when unknown');
+  assert.ok(appJs.includes('lookupHubPlayerPing('), 'lobby seat rows fall back to live /hub/ws ping');
+  assert.ok(appJs.includes('rtt: normalizePingMs(slot.rtt)'), 'applyServerRoomToState uses normalizePingMs on slot.rtt');
+
+  // Prod Hub wire schema fixes, locked guest Hub composer, and Electron --name-pass wiring
+  assert.ok(appJs.includes("h.who || h.name || 'Player'"), 'app.js history reads prod msg.who || msg.name');
+  assert.ok(appJs.includes("msg.who || msg.name || 'Player'"), 'app.js lines read prod msg.who || msg.name');
+  assert.ok(appJs.includes("typeof msg.n === 'number'"), 'app.js online handler reads prod msg.n');
+  assert.ok(appJs.includes("msg.t === 'who'"), 'app.js handles prod t:who presence snapshots/diffs');
+  assert.ok(appJs.includes("sendCustomPresence({ at: 'look' }"), 'app.js sends valid prod at:look instead of at:home');
+  assert.ok(!appJs.includes('?user=${encodeURIComponent(state.devUser)}'), 'app.js no longer passes ?user= query spoof');
+  assert.ok(appJs.includes('globalChatAuthLock') && appJs.includes('Sign in with Discord to chat'), 'app.js visibly locks Hub chat for unauthenticated guests');
+  const mainJs = readText('main.js');
+  assert.ok(mainJs.includes('fetchHubPlayIdentity') && mainJs.includes('opts.namePass'), 'main.js fetches /hub/me play.pass for online launches');
+
+  // Evaluate normalizePingMs semantics directly
+  const normMatch = /function normalizePingMs\(raw\) \{[\s\S]*?\n  \}/.exec(appJs);
+  assert.ok(normMatch, 'extract normalizePingMs body');
+  const normalizePingMs = new Function('RTT_UNKNOWN_SENTINEL', `${normMatch[0]}; return normalizePingMs;`)(0xffff);
+  assert.equal(normalizePingMs(0xffff), null, '0xFFFF sentinel must map to null');
+  assert.equal(normalizePingMs(65535), null, '65535 must map to null');
+  assert.equal(normalizePingMs(10000), null, '>9999 must map to null');
+  assert.equal(normalizePingMs(-1), null, 'negative ping must map to null');
+  assert.equal(normalizePingMs(NaN), null, 'NaN must map to null');
+  assert.equal(normalizePingMs(0), 0, 'valid 0 ms localhost ping must be preserved');
+  assert.equal(normalizePingMs(42.4), 42, 'normal ping rounds cleanly');
+
+  // #66: Public visibility recovery + Custom Teams + Prominent Ready Up controls
+  assert.ok(appJs.includes('shouldForcePublicSync'), 'app.js uses shouldForcePublicSync for public lobby recovery');
+  assert.ok(appJs.includes('seat-team-pill'), 'app.js renders per-seat team pills');
+  assert.ok(appJs.includes('seat-ready-toggle-btn'), 'app.js renders inline guest READY UP button on seat row');
+  assert.ok(appJs.includes('toggleGuestReady'), 'app.js wires guest ready toggle to setReady');
+  assert.ok(appJs.includes('lobbyReadySummaryPill'), 'app.js updates Ready X / Y summary pill');
+});
+
+test('#77 & #85: Mobile responsive layout, slide-over Players drawer, safe-area 100dvh, and LAN origin support', () => {
+  const html = readText('renderer/index.html');
+  const stylesCss = readText('renderer/styles.css');
+  const mapPickerCss = readText('renderer/map_picker.css');
+  const matchDetailCss = readText('renderer/match_detail.css');
+  const chatPlusCss = readText('renderer/chat_plus.css');
+  const bridgeJs = readText('renderer/platform_bridge.js');
+  const appJs = readText('renderer/app.js');
+
+  // Mobile viewport & drawer controls in index.html
+  assert.ok(html.includes('viewport-fit=cover'), 'index.html enables viewport-fit=cover for mobile safe areas');
+  assert.ok(html.includes('id="btnMobilePlayers"'), 'index.html includes mobile Players drawer toggle');
+  assert.ok(html.includes('id="mobileOnlineCount"'), 'index.html includes live mobile online counter');
+  assert.ok(html.includes('id="mobileDrawerBackdrop"'), 'index.html includes mobile drawer backdrop');
+  assert.ok(html.includes('id="btnCloseMobileSidebar"'), 'index.html includes mobile drawer close button');
+  assert.ok(html.includes('id="historyPlayerFilterBar"'), 'index.html includes Match History player filter bar');
+  assert.ok(html.includes('id="btnChatJumpLatest"'), 'index.html includes scroll-up jump button');
+  assert.ok(html.includes('id="chatReplyBar"'), 'index.html includes reply quote bar');
+
+  // Responsive breakpoints & safe-area layout rules
+  assert.ok(stylesCss.includes('100dvh'), 'styles.css uses 100dvh for mobile browser chrome safety');
+  assert.ok(stylesCss.includes('env(safe-area-inset-bottom'), 'styles.css respects bottom safe-area inset');
+  assert.ok(stylesCss.includes('@media (max-width: 960px)'), 'styles.css defines <= 960px tablet/mobile drawer layout');
+  assert.ok(stylesCss.includes('@media (max-width: 640px)'), 'styles.css defines <= 640px phone layout');
+  assert.ok(stylesCss.includes('.sidebar.drawer-open'), 'styles.css styles slide-over Players drawer');
+
+  assert.ok(mapPickerCss.includes('@media (max-width: 960px)'), 'map_picker.css defines mobile responsive rules');
+  assert.ok(mapPickerCss.includes('overflow-x: auto'), 'map_picker.css makes filter chips horizontally scrollable on mobile');
+  assert.ok(matchDetailCss.includes('@media (max-width: 640px)'), 'match_detail.css adapts match stats for phones');
+  assert.ok(chatPlusCss.includes('@media (max-width: 640px)'), 'chat_plus.css clamps popups & menus on phones');
+
+  // LAN origin support (RFC1918 private IPs + window.location.origin)
+  assert.ok(bridgeJs.includes('root.location.origin'), 'platform_bridge.js uses window.location.origin for web server URLs');
+  assert.ok(bridgeJs.includes('192\\.168\\.'), 'platform_bridge.js recognizes RFC1918 LAN dev hosts');
+  assert.ok(appJs.includes('setMobilePlayersDrawer'), 'app.js wires mobile slide-over Players drawer');
+});
+
+test('Compact Zero-Scroll Lobby, Click-to-Open / Auto-Close Map Picker Modal, and START GAME offline unlock', () => {
+  const html = readText('renderer/index.html');
+  const stylesCss = readText('renderer/styles.css');
+  const appJs = readText('renderer/app.js');
+  const mainJs = readText('main.js');
+
+  // Compact Selected Map Card + Click-to-Open Map Picker Modal in index.html
+  for (const id of [
+    'lobbySelectedMapCard',
+    'lobbySelectedMapImg',
+    'lobbySelectedMapTitle',
+    'btnOpenMapPicker',
+    'btnQuickRandomMap',
+    'lobbyMapGuestHint',
+    'mapPickerModal',
+    'btnCloseMapPicker',
+    'mapPickerMount',
+    'mapCatalogCountBadge',
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), `index.html must define #${id}`);
+  }
+
+  // #mapPickerModal must be collapsed/hidden by default (native <dialog> without open attribute)
+  const dialogTagMatch = /<dialog\b[^>]*id="mapPickerModal"[^>]*>/i.exec(html);
+  assert.ok(dialogTagMatch, 'index.html must define <dialog id="mapPickerModal">');
+  assert.ok(!/\bopen\b/i.test(dialogTagMatch[0]), '#mapPickerModal must be closed/collapsed by default');
+  assert.match(dialogTagMatch[0], /closedby="any"/i, '#mapPickerModal must enable light-dismiss via closedby="any"');
+
+  // Compact layout & modal CSS rules
+  assert.ok(stylesCss.includes('.lobby-grid'), 'styles.css styles compact .lobby-grid');
+  assert.ok(stylesCss.includes('@container (min-width: 550px)'), 'styles.css adapts seats to 2x2 and rules to 4-col on desktop');
+  assert.ok(stylesCss.includes('width: min(1060px, 94vw);'), 'styles.css sizes map picker modal spaciously');
+  assert.ok(stylesCss.includes('height: min(760px, 88vh);'), 'styles.css bounds map picker modal height');
+  assert.ok(stylesCss.includes('overscroll-behavior: contain'), 'styles.css prevents scroll chaining under modal dialog');
+
+  // Auto-close on map selection + Safari light-dismiss fallback + START GAME offline unlock in app.js
+  const pickerCreateBlock = /function ensureMapPicker\(\) \{[\s\S]*?\n  \}/.exec(appJs);
+  assert.ok(pickerCreateBlock, 'ensureMapPicker function found in app.js');
+  assert.ok(pickerCreateBlock[0].includes('closeMapPickerModal()'), 'Selecting a map inside AntsMapPicker must auto-close #mapPickerModal');
+  assert.ok(pickerCreateBlock[0].includes('renderSelectedMapCard()'), 'Selecting a map must immediately update #lobbySelectedMapCard');
+  assert.ok(pickerCreateBlock[0].includes('getFallbackImageSrc:'), 'AntsMapPicker must wire 2D fallback image resolver');
+  assert.ok(appJs.includes('openMapPickerModal'), 'app.js implements openMapPickerModal');
+  assert.ok(appJs.includes('pickQuickRandomMap'), 'app.js implements quick random map button');
+  assert.ok(appJs.includes("'closedBy' in HTMLDialogElement.prototype"), 'app.js includes Safari fallback for dialog closedby');
+
+  // Preserve START GAME offline unlock fix in app.js + configureDesktopGameWsHeaders in main.js
+  assert.ok(appJs.includes('connectUnlockTimer'), 'app.js preserves connectUnlockTimer unlock guard for START GAME');
+  assert.match(
+    appJs,
+    /st === ['"]offline['"][\s\S]{0,200}state\.lobby\.connecting = false/,
+    'app.js clears state.lobby.connecting on offline status so START GAME stays unlocked'
+  );
+  assert.match(mainJs, /function configureDesktopGameWsHeaders\(/, 'main.js preserves configureDesktopGameWsHeaders()');
+  assert.match(mainJs, /configureDesktopGameWsHeaders\(\);/, 'main.js invokes configureDesktopGameWsHeaders() on startup');
+});
+
+test('On-demand cached 3D map previews (/maps/previews_3d/) in dev_stack.js, main.js, platform_bridge.js, app.js, and map_picker.js', async () => {
+  const os = require('node:os');
+  const devStackSrc = readText('scripts/dev_stack.js');
+  const mainJs = readText('main.js');
+  const bridgeJs = readText('renderer/platform_bridge.js');
+  const appJs = readText('renderer/app.js');
+  const devStackMod = require('../scripts/dev_stack');
+
+  // Route & cleanup wiring checks
+  const idx3d = devStackSrc.indexOf("p.startsWith('/maps/previews_3d/')");
+  const idxProxy = devStackSrc.indexOf("p === '/maps' || p.startsWith('/maps/')");
+  assert.ok(idx3d > 0 && idxProxy > idx3d, 'dev_stack.js must handle /maps/previews_3d/ before /maps/ proxy');
+  assert.ok(devStackSrc.includes('closePreviewCache3D();'), 'dev_stack.js cleans up preview cache worker on shutdown()');
+  assert.ok(mainJs.includes('function resolveMapPreviewPath('), 'main.js defines resolveMapPreviewPath');
+  assert.ok(mainJs.includes("'map_previews_3d'"), 'main.js checks assets/ui_3d/map_previews_3d first');
+  assert.ok(bridgeJs.includes('/maps/previews_3d/'), 'platform_bridge.js prefers /maps/previews_3d/');
+  assert.ok(appJs.includes('/maps/previews_3d/'), 'app.js prefers /maps/previews_3d/');
+  assert.ok(appJs.includes('toFallbackImageSrc'), 'app.js defines legacy 2D fallback resolver');
+
+  // Exercise servePreview3DRequest directly (traversal rejection, static official serve, on-demand cache, clean 404 fallback)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-prev3d-test-'));
+  const official3DDir = path.join(tmpDir, 'official3d');
+  const renderedDir = path.join(tmpDir, 'cache');
+  fs.mkdirSync(official3DDir, { recursive: true });
+  fs.mkdirSync(renderedDir, { recursive: true });
+
+  const fakeOfficialPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  const fakeCommunityPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 4, 5, 6, 7]);
+  fs.writeFileSync(path.join(official3DDir, 'preview_treasure.png'), fakeOfficialPng);
+  const renderedPath = path.join(renderedDir, 'CustomArena.png');
+  fs.writeFileSync(renderedPath, fakeCommunityPng);
+
+  const makeMockRes = () => {
+    const out = { status: 0, headers: {}, body: null };
+    return {
+      out,
+      setHeader(k, v) { out.headers[k.toLowerCase()] = v; },
+      writeHead(code, hdrs) {
+        out.status = code;
+        if (hdrs) {
+          for (const [k, v] of Object.entries(hdrs)) out.headers[k.toLowerCase()] = v;
+        }
+      },
+      end(data) { out.body = data === undefined ? null : Buffer.isBuffer(data) ? data : Buffer.from(String(data)); },
+    };
+  };
+
+  try {
+    // 1. Path traversal rejected with 404 + no-store
+    const rTrav = makeMockRes();
+    await devStackMod.servePreview3DRequest({ method: 'GET', headers: {} }, rTrav, '..%2Fsecret.png', {
+      official3DDir,
+      previewCache: { async getOrRenderPreview() { throw new Error('must not be called'); } },
+    });
+    assert.equal(rTrav.out.status, 404);
+    assert.equal(rTrav.out.headers['cache-control'], 'no-store');
+
+    // 2. Official static 3D PNG served directly with immutable Cache-Control
+    const rOff = makeMockRes();
+    await devStackMod.servePreview3DRequest({ method: 'GET', headers: {} }, rOff, 'TREASURE.LVL', {
+      official3DDir,
+      previewCache: { async getOrRenderPreview() { throw new Error('must not call renderer for official pre-rendered PNG'); } },
+    });
+    assert.equal(rOff.out.status, 200);
+    assert.equal(rOff.out.headers['content-type'], 'image/png');
+    assert.equal(rOff.out.headers['cache-control'], 'public, max-age=31536000, immutable');
+    assert.deepEqual(rOff.out.body, fakeOfficialPng);
+
+    // 3. Community map calls previewCache.getOrRenderPreview and serves immutable PNG
+    const seenCalls = [];
+    const rComm = makeMockRes();
+    await devStackMod.servePreview3DRequest({ method: 'GET', headers: {} }, rComm, 'CustomArena.lvl', {
+      official3DDir,
+      previewCache: {
+        async getOrRenderPreview(name) {
+          seenCalls.push(name);
+          return { ok: true, filePath: renderedPath, cached: false, contentType: 'image/png' };
+        },
+      },
+    });
+    assert.deepEqual(seenCalls, ['CustomArena.lvl']);
+    assert.equal(rComm.out.status, 200);
+    assert.equal(rComm.out.headers['cache-control'], 'public, max-age=31536000, immutable');
+    assert.deepEqual(rComm.out.body, fakeCommunityPng);
+
+    // 4. Failed render cleanly returns 404 + no-store (never immutable)
+    const rFail = makeMockRes();
+    await devStackMod.servePreview3DRequest({ method: 'GET', headers: {} }, rFail, 'MissingMap.lvl', {
+      official3DDir,
+      previewCache: { async getOrRenderPreview() { return { ok: false }; } },
+    });
+    assert.equal(rFail.out.status, 404);
+    assert.equal(rFail.out.headers['cache-control'], 'no-store');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // Exercise AntsMapPicker 3D -> 2D -> initials automatic <img onerror> fallback chain
+  const MapPicker = require('../renderer/map_picker');
+  const mockListeners = [];
+  class MiniNode {
+    constructor(tag, doc) {
+      this.tagName = String(tag || 'DIV').toUpperCase();
+      this.ownerDocument = doc;
+      this.childNodes = [];
+      this.parentNode = null;
+      this.dataset = {};
+      this.listeners = {};
+      this.textContent = '';
+      this.className = '';
+      this.src = '';
+      this.classList = {
+        set: new Set(),
+        add(...ns) { ns.forEach((n) => n && this.set.add(n)); },
+        remove(...ns) { ns.forEach((n) => this.set.delete(n)); },
+        toggle(n, f) { const on = f !== undefined ? Boolean(f) : !this.set.has(n); if (on) this.set.add(n); else this.set.delete(n); return on; },
+        contains(n) { return this.set.has(n); },
+      };
+    }
+    get firstChild() { return this.childNodes[0] || null; }
+    appendChild(c) {
+      if (c.tagName === '#FRAGMENT') { c.childNodes.slice().forEach((n) => this.appendChild(n)); c.childNodes = []; return c; }
+      c.parentNode = this; this.childNodes.push(c); return c;
+    }
+    removeChild(c) { const i = this.childNodes.indexOf(c); if (i !== -1) { this.childNodes.splice(i, 1); c.parentNode = null; } return c; }
+    replaceChild(n, o) { const i = this.childNodes.indexOf(o); if (i !== -1) { this.childNodes[i] = n; n.parentNode = this; o.parentNode = null; } return o; }
+    setAttribute() {}
+    removeAttribute() {}
+    addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); mockListeners.push([this, t, fn]); }
+    removeEventListener() {}
+    findAll(pred, out = []) { if (pred(this)) out.push(this); this.childNodes.forEach((c) => c.findAll(pred, out)); return out; }
+  }
+  const doc = {
+    createElement(t) { return new MiniNode(t, doc); },
+    createElementNS(_ns, t) { return new MiniNode(t, doc); },
+    createDocumentFragment() { return new MiniNode('#FRAGMENT', doc); },
+  };
+  const mount = doc.createElement('div');
+  const picker = MapPicker.create({
+    container: mount,
+    getImageSrc: (m) => `http://127.0.0.1:8080/maps/previews_3d/${encodeURIComponent(m.file)}`,
+    getFallbackImageSrc: (m) => m.thumb,
+  });
+  picker.setMaps([{ file: 'TestMap.lvl', width: 40, height: 40, thumb: 'http://127.0.0.1:8080/maps/previews/TestMap.webp' }]);
+  const cardImgs = mount.findAll((n) => n.tagName === 'IMG' && n.className === 'amp-card-img');
+  assert.equal(cardImgs.length, 1);
+  assert.equal(cardImgs[0].src, 'http://127.0.0.1:8080/maps/previews_3d/TestMap.lvl');
+  // First error falls back to 2D thumb
+  cardImgs[0].listeners.error.forEach((fn) => fn());
+  assert.equal(cardImgs[0].src, 'http://127.0.0.1:8080/maps/previews/TestMap.webp');
+  assert.ok(cardImgs[0].parentNode, 'img stays mounted after switching to 2D fallback');
+  // Second error falls back to stylized initials tile
+  cardImgs[0].listeners.error.forEach((fn) => fn());
+  assert.equal(cardImgs[0].parentNode, null, 'img replaced with initials fallback after both 3D and 2D fail');
+  picker.destroy();
+});
+
+test('Custom colony colors dynamically update seat & team labels instead of classic Red/Blue/Black Colony', () => {
+  const appJs = readText('renderer/app.js');
+
+  assert.match(appJs, /function describeColorName\(hex\)/, 'app.js defines describeColorName');
+  assert.match(appJs, /function getSeatColorShortName\(seatIdx\)/, 'app.js defines getSeatColorShortName');
+  assert.match(appJs, /function getSeatColonyName\(seatIdx\)/, 'app.js defines getSeatColonyName');
+  assert.ok(appJs.includes("el('span', 'seat-colony-name', getSeatColonyName(idx))"), 'renderSeatCards uses dynamic getSeatColonyName(idx)');
+  assert.ok(appJs.includes('colonyNameEl.textContent = getSeatColonyName(idx)'), 'applySeatCardAccentStyle live-updates .seat-colony-name');
+  assert.ok(appJs.includes('SEAT_META.map((_, i) => getSeatColorShortName(i))'), 'renderCustomTeamsBar uses dynamic custom color names');
+  assert.ok(appJs.includes('popTitle.textContent = `${dynamicName} Color`'), 'color popover title dynamically updates with custom color name');
+
+  const sanitizeMatch = /function sanitizeCustomColorHex\(raw\) \{[\s\S]*?\n  \}/.exec(appJs);
+  const describeMatch = /function describeColorName\(hex\) \{[\s\S]*?\n  \}/.exec(appJs);
+  assert.ok(sanitizeMatch && describeMatch, 'extract sanitizeCustomColorHex and describeColorName');
+  const describeColorName = new Function(`${sanitizeMatch[0]}\n${describeMatch[0]}\nreturn describeColorName;`)();
+
+  // Verify all 8 curated custom swatches map to accurate human color names (never stale classic names)
+  const expectedSwatches = [
+    ['#9b59b6', 'Purple'],
+    ['#06b6d4', 'Cyan'],
+    ['#f59e0b', 'Gold'],
+    ['#ec4899', 'Pink'],
+    ['#14b8a6', 'Teal'],
+    ['#f97316', 'Orange'],
+    ['#84cc16', 'Lime'],
+    ['#cbd5e1', 'Silver'],
+  ];
+  for (const [hex, expected] of expectedSwatches) {
+    assert.equal(describeColorName(hex), expected, `${hex} must resolve to ${expected}`);
+  }
+
+  // Verify additional HSL buckets (achromatic, brown, crimson, mint, blue, indigo, violet, magenta, yellow)
+  assert.equal(describeColorName('#000000'), 'Black');
+  assert.equal(describeColorName('#2b2b2b'), 'Charcoal');
+  assert.equal(describeColorName('#808080'), 'Gray');
+  assert.equal(describeColorName('#ffffff'), 'White');
+  assert.equal(describeColorName('#5c3a21'), 'Brown');
+  assert.equal(describeColorName('#8b0000'), 'Crimson');
+  assert.equal(describeColorName('#98ff98'), 'Mint');
+  assert.equal(describeColorName('#1d4ed8'), 'Blue');
+  assert.equal(describeColorName('#5b21b6'), 'Indigo');
+  assert.equal(describeColorName('#d8b4fe'), 'Violet');
+  assert.equal(describeColorName('#ff00ff'), 'Magenta');
+  assert.equal(describeColorName('#facc15'), 'Gold');
+  assert.equal(describeColorName('#ffff00'), 'Yellow');
+});
+
+test('Mobile 3-tab bottom bar (#mobileBottomTabs) & single-pane phone layout (<= 768px / <= 500px height)', () => {
+  const html = readText('renderer/index.html');
+  const stylesCss = readText('renderer/styles.css');
+  const appJs = readText('renderer/app.js');
+
+  // 1. Markup: #mobileBottomTabs with 3 equal tabs, dynamic games label, unread chat badge, live players count badge
+  for (const snippet of [
+    'id="mobileBottomTabs"',
+    'role="tablist"',
+    'id="mobileTabGames"',
+    'data-mobile-tab="games"',
+    'id="mobileTabGamesLabel"',
+    'id="mobileTabChat"',
+    'data-mobile-tab="chat"',
+    'id="mobileTabChatBadge"',
+    'id="mobileTabPlayers"',
+    'data-mobile-tab="players"',
+    'id="mobileTabPlayersBadge"',
+  ]) {
+    assert.ok(html.includes(snippet), `index.html must include ${snippet}`);
+  }
+
+  // 2. CSS: hidden on desktop, single-pane switching on <= 768px or <= 500px height, safe-area inset, >= 48px targets, zero overlap wrapping
+  assert.match(stylesCss, /\.mobile-tab-bar\s*\{\s*display:\s*none;/, 'mobile bottom tab bar must stay hidden on desktop');
+  assert.ok(stylesCss.includes('@media (max-width: 768px), (max-height: 500px)'), 'styles.css defines beta-style phone & landscape breakpoint');
+  assert.ok(stylesCss.includes('body[data-mobile-tab="chat"] #chatFull'), 'styles.css expands #chatFull full-height when Chat tab active');
+  assert.ok(stylesCss.includes('body[data-mobile-tab="players"] #rightSidebar'), 'styles.css shows #rightSidebar full-height when Players tab active');
+  assert.ok(stylesCss.includes('body:not([data-mobile-tab="chat"]):not([data-mobile-tab="players"]) #chatFull'), 'styles.css hides chat & sidebar when Games tab active');
+  assert.ok(stylesCss.includes('min-height: 48px;'), 'styles.css enforces >= 48px touch target height on mobile bottom tabs');
+  assert.ok(stylesCss.includes('max(6px, env(safe-area-inset-bottom'), 'styles.css pads mobile bottom bar above safe-area inset');
+  assert.ok(stylesCss.includes('.mobile-tab-bar {'), 'styles.css styles .mobile-tab-bar');
+  assert.ok(stylesCss.includes('@media (max-height: 500px)'), 'styles.css compacts top & bottom bars on landscape phones');
+
+  // 3. JS: setMobileTab, dynamic Games/Room/History/Maps label, unread chat counter + reset, players badge sync
+  assert.match(appJs, /function isMobileTabMode\(/, 'app.js defines isMobileTabMode()');
+  assert.match(appJs, /function updateMobileTabLabels\(/, 'app.js defines updateMobileTabLabels()');
+  assert.match(appJs, /function updateMobileTabBadges\(/, 'app.js defines updateMobileTabBadges()');
+  assert.match(appJs, /function setMobileTab\(tab\)/, 'app.js defines setMobileTab(tab)');
+  assert.ok(appJs.includes('document.body.dataset.mobileTab = next;'), 'setMobileTab syncs document.body.dataset.mobileTab');
+  assert.ok(appJs.includes("lbl.textContent = 'Room'"), 'mobile Games tab switches label to Room inside lobby');
+  assert.ok(appJs.includes("lbl.textContent = 'History'"), 'mobile Games tab switches label to History inside match history');
+  assert.ok(appJs.includes("lbl.textContent = 'Maps'"), 'mobile Games tab switches label to Maps inside map maker');
+  assert.ok(appJs.includes('state.mobileChatUnread++'), 'incoming chat increments mobile unread counter when not on chat tab');
+  assert.ok(appJs.includes('state.mobileChatUnread = 0;'), 'tapping Chat tab resets mobile unread counter to 0');
+  assert.ok(appJs.includes("const mobBottomTabs = $('mobileBottomTabs');"), 'wireEvents binds click handlers on #mobileBottomTabs');
+});

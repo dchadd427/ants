@@ -735,10 +735,10 @@ void run_suite_7_input_controls() {
             return n + count_of(log, "News Flash: \n");                                                   // (a flash with no text is a line of the log too: it counts as a note that must not be there)
         };
 
-        {   // one bot: two teams play, the alliance would end the match at once. The player asks through the HUD (the pedestal's request), the bot says no, the game says why
+        {   // one bot: two teams play, the alliance would end the match at once. The invite is sent, the bot says no, the game says why
             Application app;
             ASSERT_TRUE(start(app, {bot(1)}));
-            app.hud().request_team_up(app.sim(), 1);
+            ASSERT_TRUE(invite(app, 0, 1));
             ASSERT_EQ(app.sim().get_world_state().pending_invite_from[1], 0);
             ASSERT_TRUE(run_until(app, [&] { return count_of(transcript(app), two_left) > 0; }, 400));
             ASSERT_EQ(app.hud().status_line().text(), std::string("Bot (Medium) rejected teaming up"));    // the original's text, unchanged, is the status of this very tick
@@ -765,7 +765,7 @@ void run_suite_7_input_controls() {
             Application app;
             ASSERT_TRUE(start(app, {bot(1), bot(2), bot(3)}, {"", "", "Maple", ""}));
             app.sim().form_alliance(2, 3);
-            app.hud().request_team_up(app.sim(), 2);
+            ASSERT_TRUE(invite(app, 0, 2));
             ASSERT_TRUE(run_until(app, [&] { return count_of(transcript(app), "Maple already has a teammate.") > 0; }, 400));
             ASSERT_EQ(app.hud().status_line().text(), std::string("Maple rejected teaming up"));
             ASSERT_EQ(notes_in(transcript(app)), 1u);
@@ -774,7 +774,7 @@ void run_suite_7_input_controls() {
         {   // the worker bot (the tournaments' yardstick) never teams up: its own line, although the standard rule would accept in this world of four teams
             Application app;
             ASSERT_TRUE(start(app, {bot(1, "worker"), bot(2), bot(3)}));
-            app.hud().request_team_up(app.sim(), 1);
+            ASSERT_TRUE(invite(app, 0, 1));
             ASSERT_TRUE(run_until(app, [&] { return count_of(transcript(app), never) > 0; }, 400));
             ASSERT_EQ(app.hud().status_line().text(), std::string("Bot (Worker) rejected teaming up"));
             ASSERT_EQ(notes_in(transcript(app)), 1u);
@@ -783,7 +783,7 @@ void run_suite_7_input_controls() {
         {   // a bot that accepts: the original's texts only (the team is made), no line of ours
             Application app;
             ASSERT_TRUE(start(app, {bot(1), bot(2), bot(3)}));
-            app.hud().request_team_up(app.sim(), 1);
+            ASSERT_TRUE(invite(app, 0, 1));
             ASSERT_TRUE(run_until(app, [&] { return app.sim().get_world_state().player_alliances[0] == 1; }, 400));
             for (int t = 0; t < 20; ++t) app.update_simulation(0.05f);
             ASSERT_EQ(notes_in(transcript(app)), 0u);
@@ -814,7 +814,7 @@ void run_suite_7_input_controls() {
             Application app;
             ASSERT_TRUE(start(app, {bot(1), bot(2), bot(3)}));
             ASSERT_EQ(app.sim().get_player_name(0), std::string(32, 'u'));
-            app.hud().request_team_up(app.sim(), 1);
+            ASSERT_TRUE(invite(app, 0, 1));
             ASSERT_TRUE(run_until(app, [&] { return app.sim().get_world_state().player_alliances[0] == 1; }, 400));
             for (int t = 0; t < 20; ++t) app.update_simulation(0.05f);
             ASSERT_EQ(count_of(transcript(app), "are a team now!"), 1u);
@@ -1636,6 +1636,94 @@ void run_suite_7_input_controls() {
             app.shutdown();
         }
         std::error_code ignore;
+        std::filesystem::remove(settings, ignore);
+    } TEST_END();
+
+    TEST_CASE("7.8g Match Fullscreen Default, Windowed Persistence, And Active-Match Windowed Mouse Capture") {
+        const std::filesystem::path settings = temp_path_of_this_run("ants_match_fs_grab").replace_extension(".ini");
+        std::error_code ignore;
+        std::filesystem::remove(settings, ignore);
+        const std::string tiny = "Original-Ants/Maps/TINY.LVL";
+        auto is_fs = [](SDL_Window* w) { return (SDL_GetWindowFlags(w) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0; };
+        auto asked = [](SDL_Window* w) { return (SDL_GetWindowFlags(w) & SDL_WINDOW_MOUSE_GRABBED) != 0; };
+        auto open = [&](Application& app, bool windowed_cli = false, bool grid = false) {
+            SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+            SDL_SetHint(SDL_HINT_AUDIODRIVER, "dummy");
+            ApplicationConfig cfg;
+            cfg.headless = false;
+            cfg.skip_intro = true;
+            cfg.start_in_map_select = true;
+            cfg.settings_path = settings.string();
+            if (windowed_cli) {
+                cfg.fullscreen = false;
+                cfg.fullscreen_given = true;
+            }
+            if (grid) {
+                cfg.grid_cols = 2;
+                cfg.grid_rows = 2;
+                cfg.grid_cell = 0;
+            }
+            return app.init(cfg);
+        };
+        {   // 1. Default: menus stay windowed (free mouse); starting a match enters fullscreen + grabs; returning to MapSelect restores windowed + frees mouse
+            Application app;
+            ASSERT_TRUE(open(app));
+            SDL_Window* window = SDL_GetWindowFromID(1);
+            ASSERT_TRUE(window != nullptr);
+            ASSERT_FALSE(is_fs(window));
+            ASSERT_FALSE(asked(window));
+            ASSERT_TRUE(app.start_game(tiny));
+            ASSERT_TRUE(is_fs(window));
+            ASSERT_TRUE(asked(window));
+            app.return_to_map_select();
+            ASSERT_FALSE(is_fs(window));
+            ASSERT_FALSE(asked(window));
+            // 2. Switching to windowed during a match persists fullscreen=off and captures the mouse while playing (releasing on Esc menu and on return to menus)
+            ASSERT_TRUE(app.start_game(tiny));
+            ASSERT_TRUE(is_fs(window));
+            ASSERT_FALSE(app.toggle_fullscreen());
+            ASSERT_FALSE(is_fs(window));
+            ASSERT_TRUE(asked(window));                                            // active windowed match captures mouse
+            app.game_menu_set_open(true);
+            ASSERT_FALSE(asked(window));                                           // Esc menu releases mouse in windowed mode
+            app.game_menu_set_open(false);
+            app.run_frame_with_delta(0.001f);
+            ASSERT_TRUE(asked(window));                                            // closing Esc menu re-captures mouse
+            app.return_to_map_select();
+            ASSERT_FALSE(asked(window));                                           // returning to MapSelect releases mouse
+            app.shutdown();
+        }
+        {   // 3. Next launch remembers fullscreen=off: match stays windowed and still captures the mouse during active gameplay
+            Application app;
+            ASSERT_TRUE(open(app));
+            SDL_Window* window = SDL_GetWindowFromID(1);
+            ASSERT_TRUE(window != nullptr);
+            ASSERT_TRUE(app.start_game(tiny));
+            ASSERT_FALSE(is_fs(window));
+            ASSERT_TRUE(asked(window));
+            ASSERT_TRUE(app.toggle_fullscreen());                                  // switch back to fullscreen=on
+            app.shutdown();
+        }
+        {   // 4. --windowed overrides saved fullscreen=on for this run without clobbering it, while still capturing mouse in match
+            Application app;
+            ASSERT_TRUE(open(app, true, false));
+            SDL_Window* window = SDL_GetWindowFromID(1);
+            ASSERT_TRUE(window != nullptr);
+            ASSERT_TRUE(app.start_game(tiny));
+            ASSERT_FALSE(is_fs(window));
+            ASSERT_TRUE(asked(window));
+            app.shutdown();
+        }
+        {   // 5. --grid test rig neither auto-fullscreens nor grabs in windowed mode
+            Application app;
+            ASSERT_TRUE(open(app, false, true));
+            SDL_Window* window = SDL_GetWindowFromID(1);
+            ASSERT_TRUE(window != nullptr);
+            ASSERT_TRUE(app.start_game(tiny));
+            ASSERT_FALSE(is_fs(window));
+            ASSERT_FALSE(asked(window));
+            app.shutdown();
+        }
         std::filesystem::remove(settings, ignore);
     } TEST_END();
 

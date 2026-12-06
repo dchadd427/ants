@@ -64,7 +64,8 @@ Layout Layout::compute(const ScreenLayout& screen,
                        bool chat_writable,
                        bool chat_input_open,
                        bool selection_visible,
-                       bool hatch_visible) noexcept {
+                       bool hatch_visible,
+                       bool replay_dock_visible) noexcept {
     Layout out;
     const int32_t W = std::max(screen.width, ScreenLayout::kClassicWidth);
     const int32_t H = std::max(screen.height, ScreenLayout::kClassicHeight);
@@ -100,6 +101,16 @@ Layout Layout::compute(const ScreenLayout& screen,
     cx += timer_w + kDivSpan;
     out.btn_options = LayoutRect{cx, out.top_bar.y + (kTopH - kGearH) / 2, kGearW, kGearH};
 
+    // 1b. Ultra-compact Top-Right Carrying Food Badge (6 px below top_bar, flush right; purely informational).
+    constexpr int32_t kCarryH = 34;
+    constexpr int32_t kCarrySingleW = 36;
+    constexpr int32_t kCarryGroupW = 70;
+    const int32_t carry_y = out.top_bar.bottom() + 6;
+    out.carry_badge_single = LayoutRect{out.top_bar.right() - kCarrySingleW, carry_y, kCarrySingleW, kCarryH};
+    out.carry_icon_single = LayoutRect{out.carry_badge_single.x + 3, out.carry_badge_single.y + 3, 30, 28};
+    out.carry_badge_group = LayoutRect{out.top_bar.right() - kCarryGroupW, carry_y, kCarryGroupW, kCarryH};
+    out.carry_icon_group = LayoutRect{out.carry_badge_group.x + 4, out.carry_badge_group.y + 3, 28, 28};
+
     // 2. Bottom-Right Framed Tactical Minimap (crisp & compact; NO +/- zoom buttons!)
     constexpr int32_t kFramePad = 5;
     constexpr int32_t kHeaderH = 14;
@@ -134,8 +145,8 @@ Layout Layout::compute(const ScreenLayout& screen,
     constexpr int32_t kChipH = 20;
     out.chat_chip = LayoutRect{kMargin, H - kBottomMargin - kChipH, chip_w, kChipH};
 
-    // 4. Bottom-Center Minimal Selection Card (+ clean Hatch button right beside it on own Anthill ONLY;
-    //    NO Move / Stop / Plant Bomb / Attack buttons!)
+    // 4. Bottom-Center Own-Anthill Card + Hatch Button (ONLY shown when own Anthill is selected;
+    //    NEVER shown for selected ants so bottom-center battlefield stays 100% open!)
     if (selection_visible) {
         const int32_t card_w = compact ? 192 : 228;
         const int32_t card_h = 54;
@@ -158,6 +169,38 @@ Layout Layout::compute(const ScreenLayout& screen,
         }
     }
 
+    // 5. Bottom-Center Unified 3D Replay & Live Spectate Control Dock (shown only in Replay / Live Spectate mode).
+    //    Fits seamlessly between Bottom-Left Chat and Bottom-Right Minimap with zero overlap at all aspect ratios.
+    if (replay_dock_visible) {
+        constexpr int32_t kDockH = 96;
+        const int32_t dock_y = H - kBottomMargin - kDockH;
+        if (!compact) {
+            // Keep read-only spectate chat compact so the centered dock has generous room without shifting on chat fade.
+            if (!chat_writable && out.chat_panel.w > 192) {
+                out.chat_panel.w = 192;
+                out.chat_feed.w = 192 - 12;
+            }
+            const int32_t left_bound = out.chat_panel.right() + 8;
+            const int32_t right_bound = out.minimap_frame.x - 8;
+            const int32_t corridor_w = std::max(280, right_bound - left_bound);
+            const int32_t pref_w = std::clamp(W - 420, 480, 620);
+            const int32_t dock_w = std::min(pref_w, corridor_w);
+            int32_t dock_x = (W - dock_w) / 2;
+            if (dock_x < left_bound || dock_x + dock_w > right_bound) {
+                dock_x = left_bound + std::max(0, (corridor_w - dock_w) / 2);
+            }
+            out.replay_dock = LayoutRect{dock_x, dock_y, dock_w, kDockH};
+        } else {
+            // Narrow 4:3 screens (e.g. 640x480): place dock flush bottom-left beside minimap and stack chat cleanly above it.
+            const int32_t dock_w = std::max(260, out.minimap_frame.x - 8 - kMargin);
+            out.replay_dock = LayoutRect{kMargin, dock_y, dock_w, kDockH};
+            const int32_t old_chat_y = out.chat_panel.y;
+            out.chat_panel.y = out.replay_dock.y - 6 - out.chat_panel.h;
+            out.chat_feed.y += (out.chat_panel.y - old_chat_y);
+            out.chat_chip.y = out.replay_dock.y - 6 - out.chat_chip.h;
+        }
+    }
+
     return out;
 }
 
@@ -166,7 +209,8 @@ bool Layout::shields_point(int32_t x,
                            bool chat_visible,
                            bool selection_visible,
                            bool hatch_visible,
-                           bool chat_auto_hidden) const noexcept {
+                           bool chat_auto_hidden,
+                           bool replay_dock_visible) const noexcept {
     if (top_bar.contains(x, y)) return true;
     if (chat_visible) {
         if (!chat_auto_hidden && chat_panel.contains(x, y)) return true;
@@ -174,6 +218,7 @@ bool Layout::shields_point(int32_t x,
     }
     if (selection_visible && selection_card.contains(x, y)) return true;
     if (selection_visible && hatch_visible && btn_hatch.contains(x, y)) return true;
+    if (replay_dock_visible && replay_dock.contains(x, y)) return true;
     if (minimap_frame.contains(x, y)) return true;
     return false;
 }
@@ -201,6 +246,8 @@ void Hud3D::reset_match_state() noexcept {
     last_now_ms_ = 0;
     chat_last_item_count_ = 0;
     chat_alpha_ = 1.0f;
+    replay_dock_state_ = ReplayDockState{};
+    replay_dock_.reset();
 }
 
 void Hud3D::recompute_chat_alpha(uint32_t now_ms) noexcept {
@@ -311,14 +358,19 @@ void Hud3D::sync_layout_only(const ScreenLayout& screen,
                              bool has_chat_entries,
                              bool has_selected_ants,
                              int32_t selected_base_team_id) noexcept {
+    (void)has_selected_ants;
     local_team_ = local_team;
-    const bool own_hill = (selected_base_team_id >= 0 && selected_base_team_id == static_cast<int32_t>(local_team));
-    selection_visible_ = has_selected_ants || own_hill;
+    const bool own_hill = !replay_dock_state_.visible &&
+                          (selected_base_team_id >= 0 && selected_base_team_id == static_cast<int32_t>(local_team));
+    selection_visible_ = own_hill;
     hatch_visible_ = own_hill;
     if (!chat_writable) chat_input_open_ = false;
     chat_visible_ = chat_writable || has_chat_entries;
     layout_ = Layout::compute(screen, map_w, map_h, chat_writable, chat_input_open_,
-                              selection_visible_, hatch_visible_);
+                              selection_visible_, hatch_visible_, replay_dock_state_.visible);
+    if (replay_dock_state_.visible) {
+        replay_dock_.set_bounds(layout_.replay_dock, replay_dock_state_.roster_mask, replay_dock_state_.is_live);
+    }
 }
 
 void Hud3D::sync_world(const ScreenLayout& screen,
@@ -331,34 +383,15 @@ void Hud3D::sync_world(const ScreenLayout& screen,
                        bool has_chat_entries,
                        int32_t map_w,
                        int32_t map_h) noexcept {
+    (void)selected_ant_id;
+    (void)selected_ant_ids;
     local_team_ = local_team;
     local_ally_ = (local_team < world.player_alliances.size()) ? world.player_alliances[local_team] : uint8_t{255};
     if (local_ally_ >= 4 || local_ally_ == local_team) local_ally_ = 255;
 
-    bool has_live_ant = false;
-    if (selected_base_team_id < 0) {
-        if (!selected_ant_ids.empty()) {
-            for (uint32_t id : selected_ant_ids) {
-                for (const auto& ant : world.ants) {
-                    if (ant.id == id) {
-                        has_live_ant = true;
-                        break;
-                    }
-                }
-                if (has_live_ant) break;
-            }
-        } else if (selected_ant_id != 0) {
-            for (const auto& ant : world.ants) {
-                if (ant.id == selected_ant_id) {
-                    has_live_ant = true;
-                    break;
-                }
-            }
-        }
-    }
-
-    const bool own_hill = (selected_base_team_id >= 0 && selected_base_team_id == static_cast<int32_t>(local_team));
-    selection_visible_ = has_live_ant || own_hill;
+    const bool own_hill = !replay_dock_state_.visible &&
+                          (selected_base_team_id >= 0 && selected_base_team_id == static_cast<int32_t>(local_team));
+    selection_visible_ = own_hill;
     hatch_visible_ = own_hill;
     if (!chat_writable) chat_input_open_ = false;
     chat_visible_ = chat_writable || has_chat_entries;
@@ -366,7 +399,52 @@ void Hud3D::sync_world(const ScreenLayout& screen,
     const int32_t mw = map_w > 0 ? map_w : static_cast<int32_t>(world.width);
     const int32_t mh = map_h > 0 ? map_h : static_cast<int32_t>(world.height);
     layout_ = Layout::compute(screen, mw, mh, chat_writable, chat_input_open_,
-                              selection_visible_, hatch_visible_);
+                              selection_visible_, hatch_visible_, replay_dock_state_.visible);
+    if (replay_dock_state_.visible) {
+        replay_dock_.set_bounds(layout_.replay_dock, replay_dock_state_.roster_mask, replay_dock_state_.is_live);
+    }
+}
+
+void Hud3D::set_replay_dock_state(const ReplayDockState& state) noexcept {
+    const bool visibility_changed = (replay_dock_state_.visible != state.visible);
+    replay_dock_state_ = state;
+    if (!state.visible) {
+        replay_dock_.reset();
+    } else if (layout_.replay_dock.w > 0 && layout_.replay_dock.h > 0) {
+        replay_dock_.set_bounds(layout_.replay_dock, state.roster_mask, state.is_live);
+    }
+    if (visibility_changed && layout_.canvas.w > 0 && layout_.canvas.h > 0) {
+        const ScreenLayout screen = ScreenLayout::full_bleed_size(layout_.canvas.w, layout_.canvas.h);
+        layout_ = Layout::compute(screen, 0, 0, chat_visible_ && !state.visible, chat_input_open_,
+                                  selection_visible_, hatch_visible_, state.visible);
+        if (state.visible) {
+            replay_dock_.set_bounds(layout_.replay_dock, state.roster_mask, state.is_live);
+        }
+    }
+}
+
+bool Hud3D::handle_replay_mouse_down(int32_t x, int32_t y, uint8_t button, ReplayDockCommand& out_cmd) noexcept {
+    if (!replay_dock_state_.visible) {
+        out_cmd = ReplayDockCommand{};
+        return false;
+    }
+    return replay_dock_.handle_mouse_down(x, y, button, replay_dock_state_, out_cmd);
+}
+
+bool Hud3D::handle_replay_mouse_up(int32_t x, int32_t y, uint8_t button, ReplayDockCommand& out_cmd) noexcept {
+    if (!replay_dock_state_.visible && !replay_dock_.is_captured()) {
+        out_cmd = ReplayDockCommand{};
+        return false;
+    }
+    return replay_dock_.handle_mouse_up(x, y, button, replay_dock_state_, out_cmd);
+}
+
+bool Hud3D::handle_replay_mouse_motion(int32_t x, int32_t y, ReplayDockCommand& out_cmd) noexcept {
+    if (!replay_dock_state_.visible && !replay_dock_.is_captured()) {
+        out_cmd = ReplayDockCommand{};
+        return false;
+    }
+    return replay_dock_.handle_mouse_motion(x, y, replay_dock_state_, out_cmd);
 }
 
 LayoutRect Hud3D::minimap_rect_for_map(const ScreenLayout& screen, int32_t map_w, int32_t map_h) const noexcept {
@@ -374,16 +452,17 @@ LayoutRect Hud3D::minimap_rect_for_map(const ScreenLayout& screen, int32_t map_w
         return Layout::fit_radar_rect(layout_.minimap_well, map_w, map_h);
     }
     const Layout tmp = Layout::compute(screen, map_w, map_h, chat_visible_, chat_input_open_,
-                                       selection_visible_, hatch_visible_);
+                                       selection_visible_, hatch_visible_, replay_dock_state_.visible);
     return tmp.minimap_radar;
 }
 
 bool Hud3D::is_any_button_pressed() const noexcept {
-    return pressed_ != Control::None;
+    return pressed_ != Control::None || replay_dock_.is_captured();
 }
 
 void Hud3D::cancel_press() noexcept {
     pressed_ = Control::None;
+    replay_dock_.cancel_press();
 }
 
 LayoutRect Hud3D::control_rect(Control ctrl) const noexcept {

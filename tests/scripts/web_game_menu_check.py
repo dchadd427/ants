@@ -508,16 +508,13 @@ def computer(p, args, check):
     time.sleep(0.6)
     check(not p.state()["fullscreen"] and not p.state()["open"], "(back in the window, the panel closed)")
 
-    # ---- a dialog that needs its answer
+    # ---- Game tab has no legacy Quick help button
     p.esc()
     check(p.state()["open"], "(the panel again)")
     p.tab_to("game")
-    p.click_text(".gm-act", "Open (F1)")
-    time.sleep(0.8)
-    s = p.state()
-    check(not s["open"] and s["modal"] == 1, "the quick help, opened from the panel, closes it (the dialog has the screen)")
+    check(tab.ev("document.querySelectorAll('.gm-act').length") == 0, "the Game section has no legacy Quick help button")
     p.esc()
-    check(p.state()["modal"] == 0, "(the quick help is closed)")
+    check(not p.state()["open"], "(the panel closed)")
 
     # ---- Leave game: a forfeit
     p.esc()

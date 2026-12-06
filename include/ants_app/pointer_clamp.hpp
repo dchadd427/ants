@@ -70,15 +70,16 @@ inline bool pointer_gone_after(const SDL_Event& e, bool outside_window) {
     return e.type == SDL_MOUSEBUTTONUP && (outside_window || e.button.which == SDL_TOUCH_MOUSEID);
 }
 
-/// The game asks SDL to grab the pointer (it cannot leave the window) while the window is fullscreen, never in a headless run. Fullscreen is SDL's own
-/// (`--fullscreen`: SDL_WINDOW_FULLSCREEN or SDL_WINDOW_FULLSCREEN_DESKTOP) or the operating system's (`os_fullscreen`: a macOS fullscreen Space entered with
-/// the green button or Cmd+Ctrl+F, which SDL does not flag). A maximized window is not fullscreen: its taskbar, Dock and second monitor stay reachable.
-/// The focus is not an input: SDL applies a grab that was asked for only while the window has the input focus, lets go when another window takes it and
-/// grabs again when it returns (SDL_UpdateWindowGrab). So the request follows fullscreen alone, and the caller compares it with SDL's request flag, not with
-/// the grab SDL holds: that one is "no" while another window has the focus, so a request compared with it would stay standing when the window leaves
+/// The game asks SDL to grab the pointer (it cannot leave the window) while the window is fullscreen or during an active windowed match (`active_match_windowed`),
+/// never in a headless run. Fullscreen is SDL's own (`--fullscreen` or match fullscreen: SDL_WINDOW_FULLSCREEN / SDL_WINDOW_FULLSCREEN_DESKTOP) or the operating system's
+/// (`os_fullscreen`: a macOS fullscreen Space entered with the green button or Cmd+Ctrl+F, which SDL does not flag). On menus, modals, or the Esc Game Menu in windowed mode,
+/// `active_match_windowed` is false so the taskbar, Dock, and other windows stay reachable.
+/// The focus is not an input: SDL applies a grab that was asked for only while the window has the input focus, lets go when another window takes it (Alt+Tab) and
+/// grabs again when it returns (SDL_UpdateWindowGrab). So the request follows fullscreen and active-match state alone, and the caller compares it with SDL's request flag,
+/// not with the grab SDL holds: that one is "no" while another window has the focus, so a request compared with it would stay standing when the window leaves
 /// fullscreen in the background, and SDL would grab a plain window when the focus came back.
-inline bool wants_mouse_grab(bool sdl_fullscreen, bool os_fullscreen, bool headless) {
-    return !headless && (sdl_fullscreen || os_fullscreen);
+inline bool wants_mouse_grab(bool sdl_fullscreen, bool os_fullscreen, bool headless, bool active_match_windowed = false) {
+    return !headless && (sdl_fullscreen || os_fullscreen || active_match_windowed);
 }
 
 /// The Dock and the menu bar of macOS stay away from a fullscreen game (reported: they came up whenever the pointer touched the bottom or the top edge of the screen).

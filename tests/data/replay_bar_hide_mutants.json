@@ -156,8 +156,8 @@
   {
    "id": "handle_is_narrow",
    "file": "web/shell.html",
-   "old": "width: 44px; height: 14px; padding: 0;",
-   "new": "width: 30px; height: 14px; padding: 0;",
+   "old": "width: 48px; height: 16px; padding: 2px 0 0;",
+   "new": "width: 30px; height: 16px; padding: 2px 0 0;",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
    "why": "the handle would be too small to hit"
   },

@@ -437,8 +437,17 @@ uint64_t MapStore::cells_of(const std::string& name) const { return counts_of(na
 
 std::string MapStore::list_json(const std::vector<MapPlays>* plays, bool with_extended) const {
     std::map<std::pair<std::string, std::string>, int64_t> counts;
+    std::map<std::string, int64_t> unhashed_counts;
     if (plays != nullptr) {
-        for (const MapPlays& p : *plays) counts[{lower(p.map), p.hash}] += p.plays;       // (a recording that names a map in another letter case counts for the map, as the lobby finds it)
+        for (const MapPlays& p : *plays) {
+            const std::string name = lower(p.map);
+            const std::string hash = lower(p.hash);
+            if (hash.empty() || hash == "0000000000000000") {
+                unhashed_counts[name] += p.plays;       // (a legacy or unhashed row counts for the map by case-insensitive file name)
+            } else {
+                counts[{name, hash}] += p.plays;       // (a recording that names a map in another letter case counts for the map, as the lobby finds it)
+            }
+        }
     }
     ctl::JsonValue maps = ctl::JsonValue::make_array();
     std::vector<const MapListing*> shown;
@@ -455,8 +464,13 @@ std::string MapStore::list_json(const std::vector<MapPlays>* plays, bool with_ex
         o.set("minutes", ctl::JsonValue::make_int(m.minutes));
         o.set("players", ctl::JsonValue::make_int(m.players));
         o.set("description", ctl::JsonValue::make_string(m.description));
-        const auto found = counts.find({lower(m.file), map_hash_text(m.hash)});
-        o.set("plays", ctl::JsonValue::make_int(found == counts.end() ? 0 : found->second));
+        const std::string key_name = lower(m.file);
+        int64_t play_count = 0;
+        const auto found = counts.find({key_name, map_hash_text(m.hash)});
+        if (found != counts.end()) play_count += found->second;
+        const auto found_unhashed = unhashed_counts.find(key_name);
+        if (found_unhashed != unhashed_counts.end()) play_count += found_unhashed->second;
+        o.set("plays", ctl::JsonValue::make_int(play_count));
         if (!m.thumb.empty()) o.set("thumb", ctl::JsonValue::make_string(m.thumb));
         if (m.original) o.set("original", ctl::JsonValue::make_bool(true));
         if (m.approved) o.set("maker", ctl::JsonValue::make_string(m.maker));

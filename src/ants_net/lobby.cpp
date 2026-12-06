@@ -372,6 +372,34 @@ bool HostLobby::move_seat(uint8_t from, uint8_t to) {
     return true;
 }
 
+bool HostLobby::can_move_seat_as_host(uint8_t from, uint8_t to) const noexcept {
+    if (cfg_.host_seat >= sim::MAX_PLAYERS || phase_ != Phase::Room || starting_.active) return false;
+    if (from >= sim::MAX_PLAYERS || to >= sim::MAX_PLAYERS || from == to) return false;
+    return room_.slots[from].state == SlotState::Host || room_.slots[from].state == SlotState::Client;
+}
+
+bool HostLobby::move_seat_as_host(uint8_t from, uint8_t to) {
+    if (!can_move_seat_as_host(from, to)) return false;
+    const bool from_was_client = room_.slots[from].state == SlotState::Client;
+    const bool to_was_client = room_.slots[to].state == SlotState::Client;
+    std::swap(guests_[from], guests_[to]);
+    std::swap(room_.slots[from], room_.slots[to]);
+    if (cfg_.host_seat == from) cfg_.host_seat = to;
+    else if (cfg_.host_seat == to) cfg_.host_seat = from;
+    if (cfg_.lobby_room) {
+        std::swap(room_.plan[from], room_.plan[to]);
+        swap_team_seats(room_.team_a, room_.team_b, from, to);
+    }
+    ++seat_moves_;
+    elect_leader();
+    broadcast_room();
+    const std::string& host_name = room_.slots[cfg_.host_seat].name;
+    const std::string who = host_name.empty() ? std::string("Host") : host_name;
+    if (from_was_client) notify(to, who + " moved you to " + seat_color_word(to) + ".");
+    if (to_was_client) notify(from, who + " moved you to " + seat_color_word(from) + ".");
+    return true;
+}
+
 void HostLobby::violation(uint8_t seat) {
     if (++guests_[seat].violations >= cfg_.violation_limit) remove_guest(seat, true, RejectReason::BadRequest);
 }

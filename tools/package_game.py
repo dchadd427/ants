@@ -125,6 +125,21 @@ def read_build(build_dir: Path, version: str) -> str:
     return found.group(1)
 
 
+def check_release_build(build_dir: Path) -> None:
+    """Refuses a build whose generated/ants_app/version.hpp explicitly sets RELEASE_BUILD = false, so local/loopback server access never ships in a release download."""
+    header = build_dir / "generated" / "ants_app" / "version.hpp"
+    try:
+        built = header.read_text(encoding="utf-8")
+    except OSError:
+        return
+    match = re.search(r"\bRELEASE_BUILD\s*=\s*(true|false)\b", built)
+    if match and match.group(1) == "false":
+        raise PackageError(
+            "%s was built with ANTS_RELEASE_BUILD=OFF (RELEASE_BUILD = false): configure with -DANTS_RELEASE_BUILD=ON for a release download (or pass --allow-dev-build for local testing)"
+            % build_dir
+        )
+
+
 def tracked_paths(repo: Path) -> set[str] | None:
     """The files that git tracks under what a download is made from (paths relative to `repo`, forward slashes), when `repo` is a git checkout; None when it is not (a source tree that was
     unpacked from an archive, or made by a test). In a checkout a file that only lies in the working folder (the original program in Original-Ants/, a draft) is not one of them, so it never ships."""
@@ -868,6 +883,8 @@ def package(args) -> int:
         if binary is None:
             raise PackageError("%s holds no program of the game (src/ants_app/%s): build the target ants first" % (build_dir, "ants.exe" if os_name == "windows" else "ants"))
         build_id = args.build_id or read_build(build_dir, version)
+        if not args.allow_dev_build:
+            check_release_build(build_dir)
     if args.arch:
         arch = args.arch
     elif os_name == "macos" and binary is not None and shutil.which("lipo"):
@@ -1113,6 +1130,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--repo", default=str(REPO), help=argparse.SUPPRESS)
     p.add_argument("--stage-only", action="store_true", help="leave the unpacked folder and make no archive")
     p.add_argument("--dry-run", action="store_true", help="list what the archive would hold and make nothing")
+    p.add_argument("--allow-dev-build", action="store_true", help="allow packaging a build configured with ANTS_RELEASE_BUILD=OFF (for local testing only)")
     c = sub.add_parser("check", help="unpack a download, start it from another folder and check what it does")
     c.add_argument("archive")
     m = sub.add_parser("manifest", help="write SHA256SUMS and latest.json for the packages of a folder")

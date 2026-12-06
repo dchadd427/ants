@@ -39,6 +39,10 @@ void ScorecardModal::set_wide_layout(bool wide) {
 
 // The Leave button's rectangles: the original's pictures (the new page's buttons: update_new_buttons); a button whose rectangles did not change keeps its state
 void ScorecardModal::update_button() {
+    if (mode_3d_) {
+        update_buttons_3d();
+        return;
+    }
     if (new_look_) {
         update_new_buttons();
         return;
@@ -151,6 +155,7 @@ std::string ScorecardModal::headline_187() const {
 
 bool ScorecardModal::handle_mouse_down(int32_t x, int32_t y) {
     if (!is_active_) return false;
+    if (mode_3d_) return handle_mouse_down_3d(x, y);
     if (new_look_) return new_mouse_down(x, y);
 
     if (phase_ == Phase::Rows && quit_.on_press(x, y)) {
@@ -163,6 +168,7 @@ bool ScorecardModal::handle_mouse_down(int32_t x, int32_t y) {
 
 bool ScorecardModal::handle_mouse_up(int32_t x, int32_t y) {
     if (!is_active_) return false;
+    if (mode_3d_) return handle_mouse_up_3d(x, y);
     if (new_look_) return new_mouse_up(x, y);
 
     if (phase_ == Phase::Rows && quit_.on_release(x, y)) {      // the callback runs at the release, on the button, while it is still captured
@@ -175,6 +181,10 @@ bool ScorecardModal::handle_mouse_up(int32_t x, int32_t y) {
 
 void ScorecardModal::handle_mouse_motion(int32_t x, int32_t y) {
     if (!is_active_) return;
+    if (mode_3d_) {
+        handle_mouse_motion_3d(x, y);
+        return;
+    }
     if (new_look_) {
         new_mouse_motion(x, y);
         return;
@@ -198,6 +208,10 @@ void ScorecardModal::draw_portrait(IRenderer& renderer, const assets::AssetArchi
 
 void ScorecardModal::render(IRenderer& renderer, const assets::AssetArchive& assets) {
     if (!is_active_) return;
+    if (mode_3d_) {
+        render_3d(renderer, assets);
+        return;
+    }
     if (new_look_) {
         render_new(renderer, assets);
         return;

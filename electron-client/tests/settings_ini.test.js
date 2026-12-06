@@ -1,0 +1,109 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {
+  DEFAULT_GAME_SETTINGS,
+  parseIniText,
+  loadGameSettingsIni,
+  saveGameSettingsIni,
+} = require('../src/settings_ini');
+
+test('returns defaults when settings.ini does not exist', () => {
+  const missing = path.join(os.tmpdir(), `ants-nonexistent-${Date.now()}.ini`);
+  const loaded = loadGameSettingsIni(missing);
+  assert.deepEqual(loaded, DEFAULT_GAME_SETTINGS);
+});
+
+test('saves and reloads settings.ini while preserving unknown keys', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-ini-test-'));
+  const iniPath = path.join(dir, 'settings.ini');
+  try {
+    fs.writeFileSync(iniPath, 'custom_key=keep_me\nQuick Chat F9=Attack!\n', 'utf8');
+
+    const saved = saveGameSettingsIni(iniPath, {
+      master: 75,
+      mute: true,
+      soundVolume: 80,
+      musicVolume: 40,
+      fullscreen: false,
+      aspect: '21:9',
+      graphicsQuality: 'low',
+      shadows: false,
+      showFps: true,
+      showPing: true,
+      scrollSpeed: 70,
+      cursorSize: 64,
+      antHealth: 'all',
+      antHealthStyle: 'number',
+      healthChanges: false,
+      chat: false,
+      name: 'Commander',
+    });
+
+    assert.equal(saved.master, 75);
+    assert.equal(saved.mute, true);
+    assert.equal(saved.soundVolume, 80);
+    assert.equal(saved.musicVolume, 40);
+    assert.equal(saved.fullscreen, false);
+    assert.equal(saved.aspect, '21:9');
+    assert.equal(saved.graphicsQuality, 'low');
+    assert.equal(saved.shadows, false);
+    assert.equal(saved.showFps, true);
+    assert.equal(saved.showPing, true);
+    assert.equal(saved.scrollSpeed, 70);
+    assert.equal(saved.cursorSize, 64);
+    assert.equal(saved.antHealth, 'all');
+    assert.equal(saved.antHealthStyle, 'number');
+    assert.equal(saved.healthChanges, false);
+    assert.equal(saved.chat, false);
+
+    const raw = fs.readFileSync(iniPath, 'utf8');
+    const parsed = parseIniText(raw);
+    assert.equal(parsed.get('custom_key'), 'keep_me');
+    assert.equal(parsed.get('Quick Chat F9'), 'Attack!');
+    assert.equal(parsed.get('name'), 'Commander');
+    assert.equal(parsed.get('Sound Volume'), '80');
+    assert.equal(parsed.get('Music Volume'), '40');
+    assert.equal(parsed.get('Scroll Speed'), '70');
+    assert.equal(parsed.get('Participate In Chat'), '0');
+    assert.equal(parsed.get('fullscreen'), 'off');
+    assert.equal(parsed.get('graphics_quality'), 'low');
+    assert.equal(parsed.get('shadows'), 'off');
+    assert.equal(parsed.get('mute'), 'on');
+
+    const reloaded = loadGameSettingsIni(iniPath);
+    assert.deepEqual(reloaded, saved);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('parses numeric and case-insensitive graphics_quality and shadows values with safe fallbacks', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-ini-gfx-'));
+  const iniPath = path.join(dir, 'settings.ini');
+  try {
+    fs.writeFileSync(iniPath, 'graphics_quality=1\nshadows=0\nzoom_enabled=off\n', 'utf8');
+    let loaded = loadGameSettingsIni(iniPath);
+    assert.equal(loaded.graphicsQuality, 'medium');
+    assert.equal(loaded.shadows, false);
+    assert.equal(loaded.zoomEnabled, false);
+
+    fs.writeFileSync(iniPath, 'graphics_quality=0\nshadows=on\nzoom_enabled=1\n', 'utf8');
+    loaded = loadGameSettingsIni(iniPath);
+    assert.equal(loaded.graphicsQuality, 'low');
+    assert.equal(loaded.shadows, true);
+    assert.equal(loaded.zoomEnabled, true);
+
+    fs.writeFileSync(iniPath, 'graphics_quality=ultra\nshadows=maybe\nzoom_enabled=maybe\n', 'utf8');
+    loaded = loadGameSettingsIni(iniPath);
+    assert.equal(loaded.graphicsQuality, 'high');
+    assert.equal(loaded.shadows, true);
+    assert.equal(loaded.zoomEnabled, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -11,7 +11,7 @@ globalThis.AntsNameLetters = require(require('path').resolve(__dirname, '..', '.
 const path = require('path');
 
 const [rematchPath, netPath, goldenPath, lobbyPath] = process.argv.slice(2);
-if (!rematchPath || !netPath || !goldenPath || !lobbyPath) { console.log('usage: web_rematch_check.js rematch.js lobby_net.js match_over.txt lobby.html'); process.exit(2); }
+if (!rematchPath || !netPath || !goldenPath) { console.log('usage: web_rematch_check.js rematch.js lobby_net.js match_over.txt [lobby.html]'); process.exit(2); }
 process.on('uncaughtException', (e) => { console.log('FAIL the check stopped on an error: ' + (e && e.stack || e)); process.exit(1); });
 process.on('unhandledRejection', (e) => { console.log('FAIL the check stopped on an error: ' + (e && e.stack || e)); process.exit(1); });
 
@@ -42,14 +42,14 @@ Object.keys(RAW).forEach((k) => {
     R[k] = typeof RAW[k] === 'function' ? function () { called[k] = (called[k] || 0) + 1; return RAW[k].apply(this, arguments); } : RAW[k];
 });
 const golden = {};
-fs.readFileSync(goldenPath, 'utf8').split('\n').forEach((line) => {
+fs.readFileSync(goldenPath, 'utf8').split(/\r?\n/).forEach((line) => {
     if (!line || line[0] === '#') return;
     const blank = line.indexOf(' ');
     golden[line.slice(0, blank)] = line.slice(blank + 1);
 });
 // tests/data/replay_players.txt (beside match_over.txt): the names of a match by seat and the labels that the server's public list of replays gives its players (test_server S3.202 holds them to the server)
 const listed = [];
-fs.readFileSync(path.join(path.dirname(goldenPath), 'replay_players.txt'), 'utf8').split('\n').forEach((line) => {
+fs.readFileSync(path.join(path.dirname(goldenPath), 'replay_players.txt'), 'utf8').split(/\r?\n/).forEach((line) => {
     if (!line || line[0] === '#') return;
     const [names, labels] = line.split(' => ');
     listed.push({ names: names.split('|'), labels: labels.split('|') });
@@ -138,8 +138,10 @@ async function main() {
         'frontStrip', 'gamePage', 'handOver', 'overNote', 'parseOver', 'placeOf', 'platformOf', 'readBack', 'seatKey', 'statsHref', 'takeOver', 'winnerWords']);
     same('the three keys of this tab\'s session storage', [R.BACK_KEY, R.LOBBY_KEY, R.OVER_KEY], ['ants.back', 'ants.lobby', 'ants.over']);
     same('the results screen asks for its seat two seconds after the game said that the match is over (the server ends the match in a pass of its own)', R.ASK_AFTER_MS, 2000);
-    check('the front page tells the strip when it made its room again (a room that the page made again has the default map: web/lobby.html onWelcome)', /if \(e\.created\) \{ newRoom = true; backBar\.remade\(\); \}/.test(fs.readFileSync(lobbyPath, 'utf8')));
-    check('the front page keeps its room under the same key (web/lobby.html LOBBY_KEY): the hand-over is the front page\'s own entry', fs.readFileSync(lobbyPath, 'utf8').indexOf("var LOBBY_KEY = 'ants.lobby';") !== -1);
+    if (lobbyPath && fs.existsSync(lobbyPath)) {
+        check('the front page tells the strip when it made its room again (a room that the page made again has the default map: web/lobby.html onWelcome)', /if \(e\.created\) \{ newRoom = true; backBar\.remade\(\); \}/.test(fs.readFileSync(lobbyPath, 'utf8')));
+        check('the front page keeps its room under the same key (web/lobby.html LOBBY_KEY): the hand-over is the front page\'s own entry', fs.readFileSync(lobbyPath, 'utf8').indexOf("var LOBBY_KEY = 'ants.lobby';") !== -1);
+    }
     same('the colors of the seats and the dots of the strips (picture R1: green, red, blue, black)', [R.COLORS, R.DOTS], [['Green', 'Red', 'Blue', 'Black'], ['#2e8f56', '#b43a4c', '#5a56c8', '#4a4a50']]);
 
     // ---- 1. what the game says (tests/data/match_over.txt: the game's own text, test_network_app N5.99) ---------------------------------------------------------------------------------------------------

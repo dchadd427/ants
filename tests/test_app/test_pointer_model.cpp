@@ -186,7 +186,7 @@ void test_cursor_with_own_ants() {
         expect_cursor((w + "own ant").c_str(), f.cursor_tile(12, 10), CursorType::Select);
         expect_cursor((w + "the selected ant itself").c_str(), f.cursor_tile(10, 10), CursorType::Select);
         expect_cursor((w + "enemy ant").c_str(), f.cursor_tile(25, 15), CursorType::Attack);
-        expect_cursor((w + "allied ant: no alliance test, attack").c_str(), f.cursor_tile(27, 15), CursorType::Attack);
+        expect_cursor((w + "allied ant: move, never attack").c_str(), f.cursor_tile(27, 15), CursorType::Move);
         expect_cursor((w + "food (lunchbox)").c_str(), f.cursor_tile(30, 30), CursorType::Food);
         expect_cursor((w + "own hill").c_str(), f.cursor_tile(5, 5), CursorType::Move);
         expect_cursor((w + "own ant on the own hill: the hill wins").c_str(), f.cursor_tile(3, 3), CursorType::Move);
@@ -2209,6 +2209,9 @@ void test_pillarbox() {
     check(wants_mouse_grab(true, false, false) && wants_mouse_grab(false, true, false), "SDL's fullscreen (--fullscreen) grabs, and so does a macOS fullscreen Space");
     check(!wants_mouse_grab(false, false, false), "a window (also a maximized one: that is not fullscreen) does not grab");
     check(!wants_mouse_grab(true, true, true), "a headless run never grabs");
+    check(wants_mouse_grab(false, false, false, true), "an active windowed match grabs the pointer so edge scrolling works");
+    check(!wants_mouse_grab(false, false, false, false), "a windowed menu or Esc overlay does not grab");
+    check(!wants_mouse_grab(false, false, true, true), "a headless active match never grabs");
 
     // The Dock and the menu bar of macOS (reported after play: they came up whenever the pointer touched the bottom or top edge of a fullscreen screen). SDL's own fullscreen already has them hidden for good
     // (its window delegate asks for FullScreen | HideDock | HideMenuBar when the window has SDL's flag), so the game asks only for the fullscreen Space that SDL's flags do not describe (the

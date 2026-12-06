@@ -149,27 +149,6 @@
    "test": "python3 -I tests/scripts/test_nginx_clean_urls.py -f"
   },
   {
-   "id": "watch_link_with_html",
-   "file": "web/home/games.js",
-   "old": "go.setAttribute('href', '/play?live=' + encodeURIComponent(e.id));",
-   "new": "go.setAttribute('href', '/play.html?live=' + encodeURIComponent(e.id));",
-   "test": "python3 -I tests/scripts/test_nginx_clean_urls.py -f"
-  },
-  {
-   "id": "local_game_page_with_html",
-   "file": "web/lobby.html",
-   "old": "var LOCAL_PAGE = 'play';",
-   "new": "var LOCAL_PAGE = 'play.html';",
-   "test": "python3 -I tests/scripts/test_nginx_clean_urls.py -f"
-  },
-  {
-   "id": "menu_link_with_html",
-   "file": "web/home/home.js",
-   "old": "['Matches', '/matches']",
-   "new": "['Matches', '/matches.html']",
-   "test": "python3 -I tests/scripts/test_nginx_clean_urls.py -f"
-  },
-  {
    "id": "share_link_with_html",
    "file": "web/shell.html",
    "old": "window.location.origin + (FILE ? '/play?replay='",

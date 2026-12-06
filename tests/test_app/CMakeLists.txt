@@ -1735,3 +1735,119 @@ endif()
 
 add_test(NAME test_ui_screens_3d COMMAND test_ui_screens_3d)
 set_tests_properties(test_ui_screens_3d PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# 3D Scorecard & Match Stats redesign (live .glb podium anthills, live .glb ant portraits, all 6 variations)
+add_executable(test_scorecard_3d
+    test_scorecard_3d.cpp
+)
+
+target_include_directories(test_scorecard_3d PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_scorecard_3d PRIVATE
+    ants_app
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_scorecard_3d PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_scorecard_3d PRIVATE ws2_32 winmm)
+endif()
+
+add_test(NAME test_scorecard_3d COMMAND test_scorecard_3d)
+set_tests_properties(test_scorecard_3d PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Replay Director: Player Action Follow-Cam lock, YouTube-style Activity Scrubber Graph, and native 3D Replay/Live Spectate dock
+add_executable(test_replay_director
+    test_replay_director.cpp
+)
+
+target_include_directories(test_replay_director PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_replay_director PRIVATE
+    ants_app
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_replay_director PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_replay_director PRIVATE ws2_32 winmm)
+endif()
+
+add_test(NAME test_replay_director COMMAND test_replay_director)
+set_tests_properties(test_replay_director PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Shared HTTP/HTTPS client, JSON helpers, LobbyDirectory slot layout & live loopback poller
+add_executable(test_lobby_directory
+    test_lobby_directory.cpp
+)
+
+target_include_directories(test_lobby_directory PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_lobby_directory PRIVATE
+    ants_app
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_lobby_directory PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_lobby_directory PRIVATE ws2_32 winmm crypt32)
+endif()
+
+add_test(NAME test_lobby_directory COMMAND test_lobby_directory)
+set_tests_properties(test_lobby_directory PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Native Hub & Discord OAuth desktop client: OS token storage (DPAPI/0600), WS text framing, prod+dev schema parsing, and live loopback handoff
+add_executable(test_hub_client
+    test_hub_client.cpp
+)
+
+target_include_directories(test_hub_client PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_hub_client PRIVATE
+    ants_app
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_hub_client PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_hub_client PRIVATE ws2_32 winmm crypt32)
+endif()
+
+add_test(NAME test_hub_client COMMAND test_hub_client)
+set_tests_properties(test_hub_client PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

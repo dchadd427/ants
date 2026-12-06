@@ -1,4 +1,5 @@
 #include "ants_app/hud_3d.hpp"
+#include "ants_app/hud.hpp"
 
 #include <algorithm>
 #include <array>
@@ -24,13 +25,9 @@ constexpr ColorRGBA kDivider{148, 166, 186, 44};
 
 constexpr ColorRGBA kAmber{240, 188, 86, 255};
 constexpr ColorRGBA kTextPrimary{240, 245, 250, 255};
-constexpr ColorRGBA kTextSecondary{176, 190, 206, 235};
 constexpr ColorRGBA kTextMuted{122, 136, 152, 190};
 
 constexpr ColorRGBA kEmeraldFill{28, 178, 98, 255};
-constexpr ColorRGBA kEmeraldSheen{96, 236, 158, 215};
-constexpr ColorRGBA kHpMidFill{236, 178, 56, 255};
-constexpr ColorRGBA kHpLowFill{226, 74, 78, 255};
 constexpr ColorRGBA kAllyBadgeBorder{88, 228, 158, 190};
 constexpr ColorRGBA kAllyBadgeText{134, 246, 188, 255};
 
@@ -38,23 +35,6 @@ constexpr ColorRGBA kBtnIdle{22, 30, 38, 210};
 constexpr ColorRGBA kBtnHover{34, 46, 58, 232};
 constexpr ColorRGBA kBtnPress{12, 18, 24, 240};
 constexpr ColorRGBA kBtnActive{52, 42, 22, 228};
-
-// Team accent colors: 0=Green, 1=Red, 2=Blue, 3=Black (high-contrast slate/silver rim on dark glass).
-constexpr std::array<ColorRGBA, 4> kTeamAccent = {{
-    ColorRGBA{56, 208, 118, 255},   // Green
-    ColorRGBA{234, 78, 86, 255},    // Red
-    ColorRGBA{82, 152, 252, 255},   // Blue
-    ColorRGBA{176, 184, 198, 255},  // Black (bright obsidian-silver accent)
-}};
-
-constexpr std::array<ColorRGBA, 4> kTeamCore = {{
-    ColorRGBA{44, 188, 102, 255},
-    ColorRGBA{222, 62, 72, 255},
-    ColorRGBA{66, 136, 244, 255},
-    ColorRGBA{54, 60, 72, 255},
-}};
-
-constexpr std::array<const char*, 4> kTeamColorNames = {{"Green", "Red", "Blue", "Black"}};
 
 ColorRGBA with_alpha(ColorRGBA c, uint8_t a) noexcept {
     return ColorRGBA{c.r, c.g, c.b, a};
@@ -73,24 +53,107 @@ void draw_glass_panel(IRenderer& renderer, const LayoutRect& r, ColorRGBA fill =
     }
 }
 
-/// Draws a crisp 100% procedural 8-tooth Gear icon button (zero 1998 sprites) that opens the Escape / Game Menu.
+/// Rasterizes a crisp 4x4 supersampled 8-tooth machined mechanical cogwheel (16x16 RGBA)
+/// with flat-topped trapezoidal teeth, thick solid gear ring, clean circular axle bore,
+/// subtle top-lit metallic bevel, and soft 1px drop shadow (zero 1998 sprites, zero spiky dots).
+const std::array<uint8_t, 16u * 16u * 4u>& gear_icon_rgba(int state_idx, ColorRGBA fg) noexcept {
+    struct Entry {
+        bool ready{false};
+        ColorRGBA fg{};
+        std::array<uint8_t, 16u * 16u * 4u> px{};
+    };
+    static std::array<Entry, 4> cache{};
+    const size_t slot = static_cast<size_t>(std::clamp(state_idx, 0, 3));
+    Entry& e = cache[slot];
+    if (e.ready && e.fg.r == fg.r && e.fg.g == fg.g && e.fg.b == fg.b && e.fg.a == fg.a) {
+        return e.px;
+    }
+
+    constexpr int kSz = 16;
+    constexpr float kCx = 7.5f;
+    constexpr float kCy = 7.5f;
+    constexpr float kPi = 3.14159265358979323846f;
+    constexpr float kTwoPi = 2.0f * kPi;
+    constexpr float kSector = kTwoPi / 8.0f;  // 8 evenly-spaced mechanical teeth
+
+    auto inside_gear = [](float dx, float dy) noexcept -> bool {
+        const float r = std::sqrt(dx * dx + dy * dy);
+        // Clean circular center axle cutout
+        if (r < 2.25f) return false;
+        // Thick, solid circular cog body ring
+        if (r <= 4.85f) return true;
+        if (r > 6.95f) return false;
+        // 8 chunky flat-topped trapezoidal teeth seamlessly joined to the body ring
+        float ang = std::atan2(dy, dx);
+        if (ang < 0.0f) ang += kTwoPi;
+        const float rel = std::fmod(ang + kSector * 0.5f, kSector) - kSector * 0.5f;
+        const float u = std::clamp((r - 4.85f) / (6.95f - 4.85f), 0.0f, 1.0f);
+        // Wide root tapering slightly to a crisp machined flat tip
+        const float half_w = 0.255f - 0.075f * u;
+        return std::fabs(rel) <= half_w;
+    };
+
+    for (int py = 0; py < kSz; ++py) {
+        for (int px_i = 0; px_i < kSz; ++px_i) {
+            int hits = 0;
+            int sh_hits = 0;
+            for (int sy = 0; sy < 4; ++sy) {
+                for (int sx = 0; sx < 4; ++sx) {
+                    const float fx = static_cast<float>(px_i) + (static_cast<float>(sx) + 0.5f) * 0.25f - kCx;
+                    const float fy = static_cast<float>(py) + (static_cast<float>(sy) + 0.5f) * 0.25f - kCy;
+                    if (inside_gear(fx, fy)) ++hits;
+                    if (inside_gear(fx, fy - 0.85f)) ++sh_hits;
+                }
+            }
+            const float cov = static_cast<float>(hits) / 16.0f;
+            const float sh_cov = static_cast<float>(sh_hits) / 16.0f * (1.0f - cov);
+            // Gentle top-to-bottom metallic bevel shading across the gear face
+            const float grad = std::clamp(1.09f - 0.18f * (static_cast<float>(py) / 15.0f), 0.88f, 1.12f);
+            const float r_fg = std::min(255.0f, static_cast<float>(fg.r) * grad);
+            const float g_fg = std::min(255.0f, static_cast<float>(fg.g) * grad);
+            const float b_fg = std::min(255.0f, static_cast<float>(fg.b) * grad);
+            const float a_fg = cov * (static_cast<float>(fg.a) / 255.0f);
+            const float a_sh = sh_cov * 0.62f;
+            const float a_out = a_fg + a_sh * (1.0f - a_fg);
+            const size_t off = static_cast<size_t>((py * kSz + px_i) * 4);
+            if (a_out > 1e-4f) {
+                const float inv = 1.0f / a_out;
+                e.px[off + 0] = static_cast<uint8_t>(std::clamp(std::lround((r_fg * a_fg + 5.0f * a_sh * (1.0f - a_fg)) * inv), 0L, 255L));
+                e.px[off + 1] = static_cast<uint8_t>(std::clamp(std::lround((g_fg * a_fg + 8.0f * a_sh * (1.0f - a_fg)) * inv), 0L, 255L));
+                e.px[off + 2] = static_cast<uint8_t>(std::clamp(std::lround((b_fg * a_fg + 12.0f * a_sh * (1.0f - a_fg)) * inv), 0L, 255L));
+                e.px[off + 3] = static_cast<uint8_t>(std::clamp(std::lround(a_out * 255.0f), 0L, 255L));
+            } else {
+                e.px[off + 0] = e.px[off + 1] = e.px[off + 2] = e.px[off + 3] = 0u;
+            }
+        }
+    }
+    e.fg = fg;
+    e.ready = true;
+    return e.px;
+}
+
+/// Draws a crisp 100% procedural 8-tooth machined Gear icon button (zero 1998 sprites) that opens the Escape / Game Menu.
 void draw_gear_button(IRenderer& renderer, const LayoutRect& r, bool hovered, bool pressed, bool active) {
     if (r.w <= 4 || r.h <= 4) return;
     ColorRGBA bg = kBtnIdle;
     ColorRGBA border = ColorRGBA{148, 166, 186, 56};
     ColorRGBA fg = ColorRGBA{214, 224, 236, 240};
+    int state_idx = 0;
     if (pressed) {
         bg = kBtnPress;
         border = kAmber;
         fg = kAmber;
+        state_idx = 3;
     } else if (active) {
         bg = kBtnActive;
         border = kAmber;
         fg = kAmber;
+        state_idx = 2;
     } else if (hovered) {
         bg = kBtnHover;
         border = with_alpha(kAmber, 200);
         fg = ColorRGBA{252, 226, 152, 255};
+        state_idx = 1;
     }
 
     renderer.fill_rect(r.x, r.y, r.w, r.h, bg);
@@ -100,34 +163,10 @@ void draw_gear_button(IRenderer& renderer, const LayoutRect& r, bool hovered, bo
                            ColorRGBA{255, 255, 255, hovered ? uint8_t{36} : uint8_t{18}});
     }
 
-    const int32_t cx = r.x + r.w / 2;
-    const int32_t cy = r.y + r.h / 2 + (pressed ? 1 : 0);
-
-    // Subtle dark drop shadow behind gear silhouette
-    const ColorRGBA shadow{4, 7, 10, 160};
-    renderer.fill_rect(cx - 4, cy - 3, 9, 8, shadow);
-    renderer.fill_rect(cx - 3, cy - 4, 7, 10, shadow);
-
-    // 8 procedural gear teeth (N, S, E, W, NE, NW, SE, SW)
-    renderer.fill_rect(cx - 1, cy - 6, 2, 2, fg);   // N
-    renderer.fill_rect(cx - 1, cy + 4, 2, 2, fg);   // S
-    renderer.fill_rect(cx - 6, cy - 1, 2, 2, fg);   // W
-    renderer.fill_rect(cx + 4, cy - 1, 2, 2, fg);   // E
-    renderer.fill_rect(cx - 5, cy - 5, 2, 2, fg);   // NW
-    renderer.fill_rect(cx + 3, cy - 5, 2, 2, fg);   // NE
-    renderer.fill_rect(cx - 5, cy + 3, 2, 2, fg);   // SW
-    renderer.fill_rect(cx + 3, cy + 3, 2, 2, fg);   // SE
-
-    // Smooth circular gear ring
-    renderer.fill_rect(cx - 3, cy - 4, 6, 8, fg);
-    renderer.fill_rect(cx - 4, cy - 3, 8, 6, fg);
-
-    // Center axle cutout
-    renderer.fill_rect(cx - 2, cy - 2, 4, 4, bg);
-    renderer.draw_rect(cx - 2, cy - 2, 4, 4, ColorRGBA{8, 12, 16, 180});
-
-    // Subtle specular glint on upper-left rim
-    renderer.fill_rect(cx - 2, cy - 4, 3, 1, ColorRGBA{255, 255, 255, hovered || active ? uint8_t{120} : uint8_t{72}});
+    const int32_t gx = r.x + (r.w - 16) / 2;
+    const int32_t gy = r.y + (r.h - 16) / 2 + (pressed ? 1 : 0);
+    const auto& rgba = gear_icon_rgba(state_idx, fg);
+    renderer.draw_rgba_blended(gx, gy, 16, 16, rgba.data());
 }
 
 /// Draws the unobtrusive translucent corner chip shown while 3D chat is auto-hidden.
@@ -232,26 +271,27 @@ void draw_glass_button(IRenderer& renderer,
 }
 
 /// Draws a crisp circular team dot (8x8 octagonal circle with rim & specular glint).
-void draw_team_dot(IRenderer& renderer, int32_t cx, int32_t cy, uint8_t team, bool dimmed) {
+void draw_team_dot(IRenderer& renderer, int32_t cx, int32_t cy, uint8_t team, bool dimmed,
+                   const CustomTeamColors& custom) {
     const size_t t = static_cast<size_t>(team & 3u);
-    ColorRGBA rim = dimmed ? ColorRGBA{76, 84, 96, 150} : kTeamAccent[t];
-    ColorRGBA core = dimmed ? ColorRGBA{42, 48, 56, 150} : kTeamCore[t];
+    const bool classic_black = (t == 3u && !custom[3].has_value());
+    ColorRGBA rim = dimmed ? ColorRGBA{76, 84, 96, 150} : team_colors::accent(team, custom);
+    ColorRGBA core = dimmed ? ColorRGBA{42, 48, 56, 150} : team_colors::core(team, custom);
     renderer.fill_rect(cx - 3, cy - 4, 6, 8, ColorRGBA{4, 7, 10, 220});
     renderer.fill_rect(cx - 4, cy - 3, 8, 6, ColorRGBA{4, 7, 10, 220});
     renderer.fill_rect(cx - 2, cy - 3, 4, 6, rim);
     renderer.fill_rect(cx - 3, cy - 2, 6, 4, rim);
     renderer.fill_rect(cx - 2, cy - 2, 4, 4, core);
     if (!dimmed) {
-        const uint8_t glint_a = (t == 3u) ? uint8_t{105} : uint8_t{165};
-        renderer.fill_rect(cx - 1, cy - 2, (t == 3u) ? 1 : 2, 1, ColorRGBA{255, 255, 255, glint_a});
+        const uint8_t glint_a = classic_black ? uint8_t{105} : uint8_t{165};
+        renderer.fill_rect(cx - 1, cy - 2, classic_black ? 1 : 2, 1, ColorRGBA{255, 255, 255, glint_a});
     }
 }
 
-/// Draws a crisp geometric class/entity emblem inside the 38x38 selection badge.
-void draw_class_emblem(IRenderer& renderer, const LayoutRect& box, int kind, uint8_t team) {
-    // kind: 0..5 = AntType (Worker, Bomber, Fire, Thief, Combat, Swimmer), 6 = Squad, 7 = Anthill
-    const size_t t = static_cast<size_t>(team & 3u);
-    const ColorRGBA accent = kTeamAccent[t];
+/// Draws the sculpted earthen mound + golden egg emblem inside the 38x38 own-Anthill badge.
+void draw_anthill_emblem(IRenderer& renderer, const LayoutRect& box, uint8_t team,
+                         const CustomTeamColors& custom) {
+    const ColorRGBA accent = team_colors::accent(team, custom);
     renderer.fill_rect(box.x, box.y, box.w, box.h, kGlassDeep);
     renderer.draw_rect(box.x, box.y, box.w, box.h, with_alpha(accent, 180));
     renderer.fill_rect(box.x + 1, box.y + 1, 3, box.h - 2, accent);
@@ -259,183 +299,50 @@ void draw_class_emblem(IRenderer& renderer, const LayoutRect& box, int kind, uin
 
     const int32_t cx = box.x + 2 + (box.w - 2) / 2;
     const int32_t cy = box.y + box.h / 2;
-
-    switch (kind) {
-        case 0: {  // Worker: golden harvest crate emblem
-            renderer.fill_rect(cx - 7, cy - 5, 14, 10, ColorRGBA{226, 178, 72, 235});
-            renderer.draw_rect(cx - 7, cy - 5, 14, 10, ColorRGBA{255, 226, 142, 255});
-            renderer.fill_rect(cx - 4, cy - 8, 8, 3, ColorRGBA{242, 204, 108, 255});
-            renderer.fill_rect(cx - 2, cy - 2, 4, 4, ColorRGBA{90, 56, 20, 220});
-            break;
-        }
-        case 1: {  // Bomber: dark bomb orb + glowing amber fuse spark
-            renderer.fill_rect(cx - 6, cy - 4, 12, 10, ColorRGBA{40, 44, 54, 255});
-            renderer.fill_rect(cx - 4, cy - 6, 8, 14, ColorRGBA{40, 44, 54, 255});
-            renderer.draw_rect(cx - 5, cy - 5, 10, 12, ColorRGBA{176, 186, 204, 160});
-            renderer.fill_rect(cx - 3, cy - 3, 3, 3, ColorRGBA{214, 72, 152, 220});
-            renderer.fill_rect(cx + 2, cy - 9, 4, 3, ColorRGBA{248, 210, 88, 255});
-            renderer.fill_rect(cx + 4, cy - 11, 3, 3, ColorRGBA{255, 118, 48, 255});
-            break;
-        }
-        case 2: {  // Fire: layered stylized flame
-            renderer.fill_rect(cx - 6, cy - 1, 12, 8, ColorRGBA{236, 86, 36, 255});
-            renderer.fill_rect(cx - 4, cy - 6, 8, 12, ColorRGBA{246, 134, 42, 255});
-            renderer.fill_rect(cx - 2, cy - 10, 4, 12, ColorRGBA{255, 208, 74, 255});
-            renderer.fill_rect(cx - 1, cy - 3, 3, 6, ColorRGBA{255, 246, 190, 255});
-            break;
-        }
-        case 3: {  // Thief: sleek crimson-gold mask + eye slits
-            renderer.fill_rect(cx - 8, cy - 5, 16, 10, ColorRGBA{36, 40, 50, 255});
-            renderer.draw_rect(cx - 8, cy - 5, 16, 10, ColorRGBA{226, 178, 74, 220});
-            renderer.fill_rect(cx - 5, cy - 2, 4, 3, ColorRGBA{248, 228, 156, 255});
-            renderer.fill_rect(cx + 1, cy - 2, 4, 3, ColorRGBA{248, 228, 156, 255});
-            renderer.fill_rect(cx - 4, cy + 4, 8, 2, ColorRGBA{216, 72, 78, 230});
-            break;
-        }
-        case 4: {  // Combat: armored shield crest
-            renderer.fill_rect(cx - 7, cy - 8, 14, 11, ColorRGBA{174, 186, 204, 245});
-            renderer.fill_rect(cx - 5, cy + 3, 10, 4, ColorRGBA{148, 160, 178, 245});
-            renderer.fill_rect(cx - 3, cy + 7, 6, 2, ColorRGBA{124, 136, 154, 245});
-            renderer.fill_rect(cx - 5, cy - 6, 10, 9, accent);
-            renderer.fill_rect(cx - 1, cy - 6, 2, 11, ColorRGBA{248, 214, 112, 255});
-            renderer.fill_rect(cx - 5, cy - 2, 10, 2, ColorRGBA{248, 214, 112, 255});
-            break;
-        }
-        case 5: {  // Swimmer: scuba visor + aqua wave
-            renderer.fill_rect(cx - 8, cy - 6, 16, 7, ColorRGBA{244, 198, 56, 255});
-            renderer.fill_rect(cx - 6, cy - 4, 12, 4, ColorRGBA{74, 196, 232, 255});
-            renderer.fill_rect(cx + 7, cy - 10, 2, 9, ColorRGBA{244, 198, 56, 255});
-            renderer.fill_rect(cx - 8, cy + 4, 16, 3, ColorRGBA{58, 168, 226, 230});
-            renderer.fill_rect(cx - 5, cy + 7, 10, 2, ColorRGBA{128, 216, 248, 220});
-            break;
-        }
-        case 6: {  // Squad: triple-unit chevron formation
-            draw_team_dot(renderer, cx, cy - 5, team, false);
-            draw_team_dot(renderer, cx - 6, cy + 4, team, false);
-            draw_team_dot(renderer, cx + 6, cy + 4, team, false);
-            break;
-        }
-        default: {  // Anthill: sculpted earthen mound + golden egg
-            renderer.fill_rect(cx - 9, cy + 2, 18, 6, ColorRGBA{142, 102, 62, 255});
-            renderer.fill_rect(cx - 7, cy - 2, 14, 5, ColorRGBA{168, 122, 74, 255});
-            renderer.fill_rect(cx - 4, cy - 5, 8, 4, ColorRGBA{186, 138, 86, 255});
-            renderer.fill_rect(cx - 2, cy - 3, 4, 3, ColorRGBA{28, 20, 14, 240});
-            renderer.fill_rect(cx - 3, cy - 9, 6, 5, ColorRGBA{246, 214, 118, 255});
-            renderer.fill_rect(cx - 2, cy - 10, 4, 2, ColorRGBA{255, 242, 186, 255});
-            break;
-        }
-    }
+    renderer.fill_rect(cx - 9, cy + 2, 18, 6, ColorRGBA{142, 102, 62, 255});
+    renderer.fill_rect(cx - 7, cy - 2, 14, 5, ColorRGBA{168, 122, 74, 255});
+    renderer.fill_rect(cx - 4, cy - 5, 8, 4, ColorRGBA{186, 138, 86, 255});
+    renderer.fill_rect(cx - 2, cy - 3, 4, 3, ColorRGBA{28, 20, 14, 240});
+    renderer.fill_rect(cx - 3, cy - 9, 6, 5, ColorRGBA{246, 214, 118, 255});
+    renderer.fill_rect(cx - 2, cy - 10, 4, 2, ColorRGBA{255, 242, 186, 255});
 }
 
-const char* ant_type_title(sim::AntType type) noexcept {
-    switch (type) {
-        case sim::AntType::Worker:  return "Worker Ant";
-        case sim::AntType::Bomber:  return "Bomber Ant";
-        case sim::AntType::Fire:    return "Fire Ant";
-        case sim::AntType::Thief:   return "Thief Ant";
-        case sim::AntType::Combat:  return "Combat Ant";
-        case sim::AntType::Swimmer: return "Swimmer Ant";
-    }
-    return "Ant";
-}
+struct SelectedCarrySummary {
+    uint32_t selected_friendly{0u};
+    uint32_t carrying_count{0u};
+};
 
-const char* ant_state_subtitle(const sim::AntSnapshot& ant) noexcept {
-    if (ant.is_holding) return "Carrying Food";
-    switch (ant.state) {
-        case sim::UnitState::Walking:           return "Moving";
-        case sim::UnitState::Attacking:         return "Fighting";
-        case sim::UnitState::HarvestingFood:    return "Gathering";
-        case sim::UnitState::PlantingBomb:      return "Planting Bomb";
-        case sim::UnitState::DefusingBomb:      return "Defusing Bomb";
-        case sim::UnitState::PlacingFire:       return "Igniting Fire";
-        case sim::UnitState::ExtinguishingFire: return "Extinguishing";
-        case sim::UnitState::Infiltrating:      return "Raiding Hill";
-        case sim::UnitState::Swimming:          return "Swimming";
-        case sim::UnitState::DivingInWater:     return "Diving";
-        case sim::UnitState::ExitingWater:      return "Surfacing";
-        case sim::UnitState::BuildingBridge:    return "Building Bridge";
-        case sim::UnitState::DemolishingBridge: return "Demolishing Bridge";
-        case sim::UnitState::Stunned:           return "Stunned";
-        case sim::UnitState::Flinch:            return "Under Attack";
-        case sim::UnitState::Knockback:         return "Knocked Back";
-        case sim::UnitState::Burn:              return "Burning";
-        case sim::UnitState::Drowning:          return "Drowning";
-        case sim::UnitState::EnteringBase:      return "Entering Hill";
-        case sim::UnitState::PoweringUp:        return "Powering Up";
-        case sim::UnitState::CantGo:            return "Path Blocked";
-        case sim::UnitState::Dead:              return "Fallen";
-        case sim::UnitState::Idle:
-        case sim::UnitState::GuardIdle:         return "Ready";
-    }
-    return "Ready";
-}
+SelectedCarrySummary summarize_selected_carrying(const sim::WorldState& world,
+                                                 const RenderParams& params) noexcept {
+    SelectedCarrySummary out{};
+    if (params.selected_base_team_id >= 0) return out;
+    const bool has_vec = (params.selected_ant_ids != nullptr && !params.selected_ant_ids->empty());
+    if (!has_vec && params.selected_ant_id == 0u) return out;
 
-int32_t max_hp_for_ant(const sim::AntSnapshot& ant) noexcept {
-    if (ant.max_hp > 0) return static_cast<int32_t>(ant.max_hp);
-    return ant.type == sim::AntType::Combat ? 150 : 100;
+    auto is_selected = [&](uint32_t id) noexcept -> bool {
+        if (has_vec) {
+            return std::find(params.selected_ant_ids->begin(), params.selected_ant_ids->end(), id) !=
+                   params.selected_ant_ids->end();
+        }
+        return id == params.selected_ant_id;
+    };
+
+    for (const sim::AntSnapshot& a : world.ants) {
+        if (a.hp == 0u || a.state == sim::UnitState::Dead ||
+            a.state == sim::UnitState::Drowning || a.is_drowning) {
+            continue;
+        }
+        if (a.player_id != params.local_team) continue;
+        if (!is_selected(a.id)) continue;
+        ++out.selected_friendly;
+        if (a.is_holding) {
+            ++out.carrying_count;
+        }
+    }
+    return out;
 }
 
 }  // namespace
-
-void render_quick_help_card(IRenderer& renderer, bool return_hovered, bool return_pressed) {
-    const LayoutRect card{12, 12, 626, 464};
-    draw_glass_panel(renderer, card, ColorRGBA{12, 17, 23, 240}, with_alpha(kAmber, 165));
-    draw_corner_brackets(renderer, card, 12, with_alpha(kAmber, 220),
-                         ColorRGBA{255, 240, 184, 240}, ColorRGBA{4, 7, 10, 180});
-
-    renderer.draw_text("ANTS! QUICK HELP", card.x + 22, card.y + 18, kAmber, FontSize::Px20);
-    renderer.draw_text("Press F1, Esc, or Enter to close", card.right() - 210, card.y + 24, kTextMuted, FontSize::Px12);
-    renderer.fill_rect(card.x + 20, card.y + 46, card.w - 40, 1, kDivider);
-
-    struct HelpRow {
-        const char* key;
-        const char* desc;
-    };
-    constexpr std::array<HelpRow, 9> kControls = {{
-        {"Left Click / Drag",  "Select an ant, anthill, or box-select a squad"},
-        {"Right Click",        "Move, gather food, attack enemy, or use special ability"},
-        {"Mouse Wheel / Pinch","Zoom smoothly in or out across the entire battlefield"},
-        {"Screen Edges",       "Pan the camera smoothly around the map"},
-        {"Enter",              "Open Team chat (or send & close / close empty chat)"},
-        {"Shift + Enter",      "Open or send All chat to every colony"},
-        {"Esc / Gear Icon",    "Deselect units, close chat, or open Settings & Help menu"},
-        {"Ctrl + A / H / S",   "Select all ants / Home anthill / Stop selected ants"},
-        {"Ctrl + N / P / L",   "Cycle ants (Next / Prev) / Toggle health bars"},
-    }};
-
-    int32_t y = card.y + 58;
-    renderer.draw_text("CONTROLS & SHORTCUTS", card.x + 22, y, kAmber, FontSize::Px12);
-    y += 18;
-    for (const auto& row : kControls) {
-        renderer.draw_text(row.key, card.x + 24, y, kTextPrimary, FontSize::Px12);
-        renderer.draw_text(row.desc, card.x + 178, y, kTextSecondary, FontSize::Px12);
-        y += 18;
-    }
-
-    y += 8;
-    renderer.fill_rect(card.x + 20, y, card.w - 40, 1, kDivider);
-    y += 10;
-    renderer.draw_text("COLONY ROLES", card.x + 22, y, kAmber, FontSize::Px12);
-    y += 18;
-    constexpr std::array<HelpRow, 6> kRoles = {{
-        {"Worker",  "Harvests food & returns it to your anthill for score and eggs"},
-        {"Bomber",  "Plants hidden team bombs and defuses enemy bombs"},
-        {"Fire Ant","Ignites firewalls to block paths and extinguishes flames"},
-        {"Thief",   "Infiltrates enemy anthills to steal stored food"},
-        {"Combat",  "Heavy armored fighter with extra health and melee power"},
-        {"Swimmer", "Crosses water, builds wooden bridges, and demolishes enemy bridges"},
-    }};
-    for (const auto& r : kRoles) {
-        renderer.draw_text(r.key, card.x + 24, y, kEmeraldSheen, FontSize::Px12);
-        renderer.draw_text(r.desc, card.x + 104, y, kTextSecondary, FontSize::Px12);
-        y += 17;
-    }
-
-    // Aligned with HUD::quick_help_return_ hit rect (529, 437, 98, 26) in 640x480 window coordinates.
-    const LayoutRect ret_btn{529, 437, 98, 26};
-    draw_glass_button(renderer, ret_btn, "Return", return_hovered, return_pressed, false,
-                      true, FontSize::Px14, kAmber);
-}
 
 void Hud3D::render(IRenderer& renderer,
                    const sim::WorldState& world,
@@ -471,11 +378,15 @@ void Hud3D::render(IRenderer& renderer,
             const bool exists = ((params.roster_mask >> t) & 1u) != 0;
             const bool dropped = ((world.dropped_mask >> t) & 1u) != 0;
             const bool active_team = exists && !dropped;
-            const bool is_local = (t == params.local_team);
-            const bool is_ally = (!is_local && local_ally_ < 4 && local_ally_ == t && active_team);
+            const bool spectating_dock = replay_dock_state_.visible;
+            const int followed_seat = static_cast<int>(replay_dock_state_.follow_target);
+            const bool is_local = spectating_dock
+                ? (followed_seat >= 0 && followed_seat == static_cast<int>(t))
+                : (t == params.local_team);
+            const bool is_ally = (!spectating_dock && !is_local && local_ally_ < 4 && local_ally_ == t && active_team);
 
             if (is_local) {
-                const ColorRGBA ta = kTeamAccent[t];
+                const ColorRGBA ta = team_colors::accent(t, custom_team_colors_);
                 renderer.fill_rect(pr.x, pr.y, pr.w, pr.h, ColorRGBA{ta.r, ta.g, ta.b, 38});
                 renderer.draw_rect(pr.x, pr.y, pr.w, pr.h, with_alpha(kAmber, 215));
                 renderer.fill_rect(pr.x + 1, pr.y + 1, pr.w - 2, 1, ta);
@@ -489,7 +400,7 @@ void Hud3D::render(IRenderer& renderer,
                                    ColorRGBA{140, 158, 178, active_team ? uint8_t{40} : uint8_t{20}});
             }
 
-            draw_team_dot(renderer, pr.x + 7, pr.y + pr.h / 2, t, !active_team);
+            draw_team_dot(renderer, pr.x + 7, pr.y + pr.h / 2, t, !active_team, custom_team_colors_);
 
             const int32_t score = (t < world.player_scores.size()) ? std::clamp(world.player_scores[t], 0, 999999) : 0;
             const std::string score_str = active_team ? std::to_string(score) : "-";
@@ -518,6 +429,32 @@ void Hud3D::render(IRenderer& renderer,
 
         draw_gear_button(renderer, layout_.btn_options,
                          hovered_ == Control::Options, pressed_ == Control::Options, params.menu_latched);
+
+        // 1b. Ultra-compact top-right real 3D `lunchbox.glb` carrying badge (zero "Carrying Food" text!)
+        const SelectedCarrySummary carry = summarize_selected_carrying(world, params);
+        if (carry.carrying_count > 0u && carry.selected_friendly > 0u) {
+            const bool group_mode = (carry.selected_friendly >= 2u);
+            const LayoutRect& badge = group_mode ? layout_.carry_badge_group : layout_.carry_badge_single;
+            const LayoutRect& well = group_mode ? layout_.carry_icon_group : layout_.carry_icon_single;
+            draw_glass_panel(renderer, badge, ColorRGBA{12, 17, 22, 218}, with_alpha(kAmber, 210));
+            if (badge.w > 4) {
+                renderer.fill_rect(badge.x + 2, badge.bottom() - 2, badge.w - 4, 1, with_alpha(kAmber, 95));
+            }
+            renderer.fill_rect(well.x, well.y, well.w, well.h, ColorRGBA{8, 12, 17, 132});
+            renderer.draw_hud_lunchbox_icon(well, static_cast<float>(params.now_ms) * 0.001f);
+            if (group_mode) {
+                const int32_t div_x = well.right() + 2;
+                renderer.fill_rect(div_x, badge.y + 6, 1, badge.h - 12, kDivider);
+                const std::string frac = std::to_string(carry.carrying_count) + "/" +
+                                         std::to_string(carry.selected_friendly);
+                const int32_t tx_min = div_x + 3;
+                const int32_t avail_w = std::max(12, badge.right() - 4 - tx_min);
+                const int32_t fw = std::min(avail_w, renderer.get_text_width(frac, FontSize::Px14));
+                const int32_t fy = badge.y + (badge.h - font_cell_height(FontSize::Px14)) / 2;
+                renderer.draw_text_squeezed(frac, tx_min + (avail_w - fw) / 2, fy,
+                                            ColorRGBA{255, 246, 216, 255}, FontSize::Px14, avail_w);
+            }
+        }
     }
 
     // 2. Bottom-Left Auto-Hiding Translucent Chat Feed + Toggleable LoL-Style Input Bar
@@ -556,7 +493,7 @@ void Hud3D::render(IRenderer& renderer,
                     ColorRGBA hdr_col = kAmber;
                     if (item.color <= 3) {
                         const uint8_t team_idx = static_cast<uint8_t>(3u - (item.color & 3u));
-                        hdr_col = kTeamAccent[team_idx];
+                        hdr_col = team_colors::accent(team_idx, custom_team_colors_);
                     } else if (item.color == 4) {
                         hdr_col = kAmber;
                     }
@@ -615,22 +552,8 @@ void Hud3D::render(IRenderer& renderer,
         }
     }
 
-    // 3. Optional non-interactive status toast (centered cleanly above bottom-center card)
-    if (params.status_visible && !params.status_text.empty()) {
-        if (animating_in) renderer.set_origin(0, static_cast<int32_t>(std::lround(24.0f * off)));
-        const int32_t tw = std::min(300, renderer.get_text_width(params.status_text, FontSize::Px12));
-        const int32_t toast_w = tw + 20;
-        const int32_t toast_h = 20;
-        const int32_t base_y = selection_visible_ ? layout_.selection_card.y : (layout_.canvas.h - 16);
-        const LayoutRect toast{(layout_.canvas.w - toast_w) / 2, base_y - toast_h - 6, toast_w, toast_h};
-        draw_glass_panel(renderer, toast, ColorRGBA{14, 19, 24, 188}, with_alpha(kAmber, 130));
-        renderer.draw_text_squeezed(params.status_text, toast.x + 10,
-                                    toast.y + (toast.h - font_cell_height(FontSize::Px12)) / 2,
-                                    kAmber, FontSize::Px12, toast_w - 20);
-    }
-
-    // 4. Bottom-Center Minimal Selection Card (ONLY visible when 1+ ants or own anthill selected)
-    if (selection_visible_) {
+    // 3. Bottom-Center Own-Anthill Card + Hatch Button (ONLY visible when own anthill selected; ZERO ant-selection tray, ZERO bottom status toast)
+    if (selection_visible_ && hatch_visible_) {
         if (animating_in) renderer.set_origin(0, static_cast<int32_t>(std::lround(28.0f * off)));
         const LayoutRect& card = layout_.selection_card;
         draw_glass_panel(renderer, card);
@@ -639,134 +562,48 @@ void Hud3D::render(IRenderer& renderer,
         const int32_t info_x = badge.right() + 9;
         const int32_t info_w = std::max(40, card.right() - 10 - info_x);
 
-        if (hatch_visible_) {
-            const uint32_t eggs = (params.local_team < world.player_eggs.size())
-                ? world.player_eggs[params.local_team] : 0u;
-            draw_class_emblem(renderer, badge, 7, params.local_team);
+        const uint32_t eggs = (params.local_team < world.player_eggs.size())
+            ? world.player_eggs[params.local_team] : 0u;
+        draw_anthill_emblem(renderer, badge, params.local_team, custom_team_colors_);
 
-            const std::string title = std::string(kTeamColorNames[params.local_team & 3u]) + " Anthill";
-            const std::string sub = (eggs > 0) ? ("Eggs Ready: " + std::to_string(eggs)) : "No Eggs Available";
-            renderer.draw_text_squeezed(title, info_x, card.y + 7, kTextPrimary, FontSize::Px14, info_w);
-            renderer.draw_text_squeezed(sub, info_x, card.y + 23, eggs > 0 ? kAmber : kTextMuted, FontSize::Px10, info_w);
+        const std::string title = std::string(team_colors::color_name(params.local_team, custom_team_colors_)) + " Anthill";
+        const std::string sub = (eggs > 0) ? ("Eggs Ready: " + std::to_string(eggs)) : "No Eggs Available";
+        renderer.draw_text_squeezed(title, info_x, card.y + 7, kTextPrimary, FontSize::Px14, info_w);
+        renderer.draw_text_squeezed(sub, info_x, card.y + 23, eggs > 0 ? kAmber : kTextMuted, FontSize::Px10, info_w);
 
-            const LayoutRect bar{info_x, card.y + 37, info_w, 9};
-            renderer.fill_rect(bar.x, bar.y, bar.w, bar.h, kGlassDeep);
-            renderer.draw_rect(bar.x, bar.y, bar.w, bar.h, kGlassBorder);
-            const uint32_t shown_eggs = std::min<uint32_t>(eggs, 9u);
-            const int32_t inner_w = bar.w - 4;
-            const int32_t pip_gap = 2;
-            const int32_t pip_w = std::max(3, (inner_w - pip_gap * 8) / 9);
-            for (uint32_t i = 0; i < 9u; ++i) {
-                const int32_t ex = bar.x + 2 + static_cast<int32_t>(i) * (pip_w + pip_gap);
-                const ColorRGBA col = (i < shown_eggs) ? kEmeraldFill : ColorRGBA{34, 44, 54, 150};
-                renderer.fill_rect(ex, bar.y + 2, pip_w, bar.h - 4, col);
-            }
-
-            const bool can_hatch = (eggs > 0);
-            const bool hatch_pressed = (pressed_ == Control::Hatch) || (params.now_ms < hatch_flash_until_ms_);
-            const LayoutRect& hb = layout_.btn_hatch;
-            draw_glass_panel(renderer, hb,
-                             !can_hatch ? ColorRGBA{14, 19, 24, 165}
-                                        : (hatch_pressed ? kBtnPress : (hovered_ == Control::Hatch ? kBtnHover : kGlassFill)),
-                             can_hatch ? (hovered_ == Control::Hatch || hatch_pressed ? kAmber : kEmeraldFill)
-                                       : kGlassBorder);
-            const int32_t ex = hb.x + hb.w / 2;
-            const int32_t ey = hb.y + 17;
-            const ColorRGBA egg_col = can_hatch ? kAmber : kTextMuted;
-            renderer.fill_rect(ex - 4, ey - 5, 8, 10, egg_col);
-            renderer.fill_rect(ex - 5, ey - 2, 10, 6, egg_col);
-            renderer.fill_rect(ex - 2, ey - 7, 4, 2, egg_col);
-            if (can_hatch) {
-                renderer.fill_rect(ex - 2, ey - 4, 2, 3, ColorRGBA{255, 246, 206, 230});
-            }
-            const int32_t hw = renderer.get_text_width("Hatch", FontSize::Px12);
-            renderer.draw_text("Hatch", hb.x + (hb.w - hw) / 2, hb.y + 33 + (hatch_pressed ? 1 : 0),
-                               can_hatch ? kTextPrimary : kTextMuted, FontSize::Px12);
-        } else {
-            std::vector<const sim::AntSnapshot*> sel;
-            if (params.selected_ant_ids != nullptr && !params.selected_ant_ids->empty()) {
-                for (uint32_t id : *params.selected_ant_ids) {
-                    for (const auto& a : world.ants) {
-                        if (a.id == id) {
-                            sel.push_back(&a);
-                            break;
-                        }
-                    }
-                }
-            } else if (params.selected_ant_id != 0) {
-                for (const auto& a : world.ants) {
-                    if (a.id == params.selected_ant_id) {
-                        sel.push_back(&a);
-                        break;
-                    }
-                }
-            }
-
-            if (!sel.empty()) {
-                const bool multi = (sel.size() > 1);
-                const sim::AntSnapshot* lead = sel.front();
-                const uint8_t unit_team = lead->player_id;
-                draw_class_emblem(renderer, badge, multi ? 6 : static_cast<int>(lead->type), unit_team);
-
-                std::string title;
-                std::string subtitle;
-                int32_t cur_hp = 0;
-                int32_t max_hp = 0;
-                bool carrying_highlight = false;
-
-                if (!multi) {
-                    title = ant_type_title(lead->type);
-                    if (unit_team != params.local_team) {
-                        title = std::string(kTeamColorNames[unit_team & 3u]) + " " + title;
-                    }
-                    subtitle = ant_state_subtitle(*lead);
-                    carrying_highlight = lead->is_holding;
-                    cur_hp = std::max<int32_t>(0, static_cast<int32_t>(lead->hp));
-                    max_hp = std::max<int32_t>(1, max_hp_for_ant(*lead));
-                } else {
-                    title = "Squad (" + std::to_string(sel.size()) + ")";
-                    size_t carrying = 0;
-                    bool same_type = true;
-                    for (const sim::AntSnapshot* a : sel) {
-                        if (a->is_holding) ++carrying;
-                        if (a->type != lead->type) same_type = false;
-                        cur_hp += std::max<int32_t>(0, static_cast<int32_t>(a->hp));
-                        max_hp += std::max<int32_t>(1, max_hp_for_ant(*a));
-                    }
-                    if (carrying > 0) {
-                        subtitle = std::to_string(carrying) + " Carrying Food";
-                        carrying_highlight = true;
-                    } else if (same_type) {
-                        subtitle = std::string(ant_type_title(lead->type)) + "s";
-                    } else {
-                        subtitle = "Mixed Colony Squad";
-                    }
-                }
-
-                renderer.draw_text_squeezed(title, info_x, card.y + 6, kTextPrimary, FontSize::Px14, info_w);
-                renderer.draw_text_squeezed(subtitle, info_x, card.y + 22,
-                                            carrying_highlight ? kAmber : kTextSecondary, FontSize::Px10, info_w);
-
-                const LayoutRect bar{info_x, card.y + 36, info_w, 11};
-                renderer.fill_rect(bar.x, bar.y, bar.w, bar.h, kGlassDeep);
-                const float frac = std::clamp(static_cast<float>(cur_hp) / static_cast<float>(std::max(1, max_hp)), 0.0f, 1.0f);
-                const int32_t fill_w = static_cast<int32_t>(static_cast<float>(bar.w - 2) * frac + 0.5f);
-                const ColorRGBA hp_col = (frac > 0.50f) ? kEmeraldFill : ((frac > 0.25f) ? kHpMidFill : kHpLowFill);
-                if (fill_w > 0) {
-                    renderer.fill_rect(bar.x + 1, bar.y + 1, fill_w, bar.h - 2, hp_col);
-                    renderer.fill_rect(bar.x + 1, bar.y + 1, fill_w, 2,
-                                       (frac > 0.50f) ? kEmeraldSheen : ColorRGBA{255, 255, 255, 70});
-                }
-                renderer.draw_rect(bar.x, bar.y, bar.w, bar.h, ColorRGBA{168, 192, 184, 96});
-
-                const std::string hp_txt = std::to_string(cur_hp) + " / " + std::to_string(max_hp);
-                const int32_t hpw = renderer.get_text_width(hp_txt, FontSize::Px10);
-                const int32_t hpx = bar.x + std::max(2, (bar.w - hpw) / 2);
-                const int32_t hpy = bar.y + (bar.h - font_cell_height(FontSize::Px10)) / 2;
-                renderer.draw_text_squeezed(hp_txt, hpx + 1, hpy + 1, ColorRGBA{4, 10, 8, 225}, FontSize::Px10, bar.w - 4);
-                renderer.draw_text_squeezed(hp_txt, hpx, hpy, ColorRGBA{255, 255, 255, 255}, FontSize::Px10, bar.w - 4);
-            }
+        const LayoutRect bar{info_x, card.y + 37, info_w, 9};
+        renderer.fill_rect(bar.x, bar.y, bar.w, bar.h, kGlassDeep);
+        renderer.draw_rect(bar.x, bar.y, bar.w, bar.h, kGlassBorder);
+        const uint32_t shown_eggs = std::min<uint32_t>(eggs, 9u);
+        const int32_t inner_w = bar.w - 4;
+        const int32_t pip_gap = 2;
+        const int32_t pip_w = std::max(3, (inner_w - pip_gap * 8) / 9);
+        for (uint32_t i = 0; i < 9u; ++i) {
+            const int32_t ex = bar.x + 2 + static_cast<int32_t>(i) * (pip_w + pip_gap);
+            const ColorRGBA col = (i < shown_eggs) ? kEmeraldFill : ColorRGBA{34, 44, 54, 150};
+            renderer.fill_rect(ex, bar.y + 2, pip_w, bar.h - 4, col);
         }
+
+        const bool can_hatch = (eggs > 0);
+        const bool hatch_pressed = (pressed_ == Control::Hatch) || (params.now_ms < hatch_flash_until_ms_);
+        const LayoutRect& hb = layout_.btn_hatch;
+        draw_glass_panel(renderer, hb,
+                         !can_hatch ? ColorRGBA{14, 19, 24, 165}
+                                    : (hatch_pressed ? kBtnPress : (hovered_ == Control::Hatch ? kBtnHover : kGlassFill)),
+                         can_hatch ? (hovered_ == Control::Hatch || hatch_pressed ? kAmber : kEmeraldFill)
+                                   : kGlassBorder);
+        const int32_t ex = hb.x + hb.w / 2;
+        const int32_t ey = hb.y + 17;
+        const ColorRGBA egg_col = can_hatch ? kAmber : kTextMuted;
+        renderer.fill_rect(ex - 4, ey - 5, 8, 10, egg_col);
+        renderer.fill_rect(ex - 5, ey - 2, 10, 6, egg_col);
+        renderer.fill_rect(ex - 2, ey - 7, 4, 2, egg_col);
+        if (can_hatch) {
+            renderer.fill_rect(ex - 2, ey - 4, 2, 3, ColorRGBA{255, 246, 206, 230});
+        }
+        const int32_t hw = renderer.get_text_width("Hatch", FontSize::Px12);
+        renderer.draw_text("Hatch", hb.x + (hb.w - hw) / 2, hb.y + 33 + (hatch_pressed ? 1 : 0),
+                           can_hatch ? kTextPrimary : kTextMuted, FontSize::Px12);
     }
 
     // 5. Bottom-Right Framed Modern Tactical Minimap (chamfered gold bezel; NO +/- zoom buttons!)
@@ -811,6 +648,12 @@ void Hud3D::render(IRenderer& renderer,
                              ColorRGBA{4, 7, 11, 185});
     }
 
+    // 6. Bottom-Center Unified 3D Replay & Live Spectate Control Dock + YouTube-Style Activity Scrubber Graph
+    if (replay_dock_state_.visible) {
+        if (animating_in) renderer.set_origin(0, static_cast<int32_t>(std::lround(28.0f * off)));
+        replay_dock_.render(renderer, replay_dock_state_, params.now_ms);
+    }
+
     if (animating_in) {
         renderer.set_origin(0, 0);
         renderer.set_alpha_scale(255);
@@ -818,3 +661,233 @@ void Hud3D::render(IRenderer& renderer,
 }
 
 }  // namespace ants::app::hud_3d
+
+namespace ants::app {
+
+namespace {
+
+using assets::ColorRGBA;
+
+ColorRGBA ping_with_alpha(ColorRGBA c, uint8_t a) noexcept {
+    return ColorRGBA{c.r, c.g, c.b, a};
+}
+
+void draw_pulse_ring(IRenderer& renderer, int32_t cx, int32_t cy, float radius,
+                     int32_t thickness, int32_t segments, ColorRGBA color) {
+    if (color.a == 0 || radius < 1.0f) return;
+    constexpr float kTwoPi = 6.28318530718f;
+    const int32_t half = thickness / 2;
+    for (int32_t i = 0; i < segments; ++i) {
+        const float angle = kTwoPi * (static_cast<float>(i) / static_cast<float>(segments));
+        const int32_t px = cx + static_cast<int32_t>(std::lround(std::cos(angle) * radius)) - half;
+        const int32_t py = cy + static_cast<int32_t>(std::lround(std::sin(angle) * radius)) - half;
+        renderer.fill_rect(px, py, thickness, thickness, color);
+    }
+}
+
+void draw_ping_icon(IRenderer& renderer, PingKind kind, int32_t cx, int32_t cy, ColorRGBA col) {
+    const ColorRGBA shadow{4, 7, 10, static_cast<uint8_t>((static_cast<uint32_t>(col.a) * 190u) / 255u)};
+    auto draw_shape = [&](int32_t ox, int32_t oy, ColorRGBA c) {
+        switch (kind) {
+            case PingKind::Danger:
+                // Bold exclamation mark '!'
+                renderer.fill_rect(ox - 1, oy - 6, 3, 7, c);
+                renderer.fill_rect(ox - 1, oy + 3, 3, 3, c);
+                break;
+            case PingKind::Missing:
+                // Bold question mark '?'
+                renderer.fill_rect(ox - 3, oy - 6, 6, 2, c);
+                renderer.fill_rect(ox - 4, oy - 5, 2, 2, c);
+                renderer.fill_rect(ox + 2, oy - 5, 2, 4, c);
+                renderer.fill_rect(ox - 1, oy - 1, 3, 2, c);
+                renderer.fill_rect(ox - 1, oy + 1, 2, 1, c);
+                renderer.fill_rect(ox - 1, oy + 3, 3, 3, c);
+                break;
+            case PingKind::Assistance:
+                // Bold medical/assist cross '+'
+                renderer.fill_rect(ox - 1, oy - 5, 3, 11, c);
+                renderer.fill_rect(ox - 5, oy - 1, 11, 3, c);
+                break;
+            case PingKind::Attack:
+                // Bold crossed-blades / target 'X'
+                for (int32_t d = -4; d <= 4; ++d) {
+                    renderer.fill_rect(ox + d - 1, oy + d - 1, 2, 2, c);
+                    renderer.fill_rect(ox + d - 1, oy - d - 1, 2, 2, c);
+                }
+                renderer.fill_rect(ox - 1, oy - 1, 3, 3, c);
+                break;
+        }
+    };
+    draw_shape(cx + 1, cy + 1, shadow);
+    draw_shape(cx, cy, col);
+}
+
+void draw_line_dots(IRenderer& renderer, int32_t x0, int32_t y0, int32_t x1, int32_t y1, ColorRGBA color) {
+    const int32_t dx = x1 - x0;
+    const int32_t dy = y1 - y0;
+    const int32_t steps = std::max(1, std::max(std::abs(dx), std::abs(dy)) / 2);
+    for (int32_t i = 0; i <= steps; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(steps);
+        const int32_t px = x0 + static_cast<int32_t>(std::lround(static_cast<float>(dx) * t));
+        const int32_t py = y0 + static_cast<int32_t>(std::lround(static_cast<float>(dy) * t));
+        renderer.fill_rect(px - 1, py - 1, 2, 2, color);
+    }
+}
+
+}  // namespace
+
+void HUD::render_tactical_pings(IRenderer& renderer, const ViewportCamera& camera) const {
+    if (tactical_pings_.empty()) return;
+    const LayoutRect view = layout_.view();
+    if (view.w <= 0 || view.h <= 0) return;
+
+    renderer.set_clip_rect(view.x, view.y, view.w, view.h);
+    for (const TacticalPing& p : tactical_pings_) {
+        const uint64_t age_ms = (ping_clock_ms_ >= p.created_ms) ? (ping_clock_ms_ - p.created_ms) : 0u;
+        if (age_ms > kPingDurationMs) continue;
+
+        int32_t sx = 0;
+        int32_t sy = 0;
+        if (!camera.world_to_screen(static_cast<int32_t>(std::lround(p.world_x)),
+                                    static_cast<int32_t>(std::lround(p.world_y)),
+                                    sx, sy)) {
+            continue;
+        }
+
+        const float progress = static_cast<float>(age_ms) / static_cast<float>(kPingDurationMs);
+        const float fade = (progress < 0.72f) ? 1.0f : std::clamp((1.0f - progress) / 0.28f, 0.0f, 1.0f);
+        const ColorRGBA col = ping_color(p.kind);
+
+        // Two staggered expanding pulse rings
+        for (int32_t ring_i = 0; ring_i < 2; ++ring_i) {
+            const float phase = std::fmod(progress * 2.25f + static_cast<float>(ring_i) * 0.5f, 1.0f);
+            const float radius = 9.0f + phase * 34.0f;
+            const float ring_fade = (1.0f - phase) * (1.0f - phase) * fade;
+            const uint8_t ring_a = static_cast<uint8_t>(std::lround(225.0f * ring_fade));
+            draw_pulse_ring(renderer, sx, sy, radius, 2, 44, ping_with_alpha(col, ring_a));
+        }
+
+        // Ground anchor dot
+        const uint8_t solid_a = static_cast<uint8_t>(std::lround(255.0f * fade));
+        renderer.fill_rect(sx - 3, sy - 3, 6, 6, ColorRGBA{4, 7, 10, static_cast<uint8_t>(std::lround(210.0f * fade))});
+        renderer.fill_rect(sx - 2, sy - 2, 4, 4, ping_with_alpha(col, solid_a));
+
+        // Animated drop-in + gentle hover beacon badge
+        const float drop_t = std::clamp(static_cast<float>(age_ms) / 180.0f, 0.0f, 1.0f);
+        const float drop_ease = 1.0f - (1.0f - drop_t) * (1.0f - drop_t);
+        const float bob = std::sin(progress * 10.0f) * 2.0f;
+        const int32_t badge_y = sy - 26 - static_cast<int32_t>(std::lround((1.0f - drop_ease) * 14.0f - bob));
+
+        // Vertical glowing stem from ground dot up to beacon
+        if (badge_y + 12 < sy - 2) {
+            renderer.fill_rect(sx - 1, badge_y + 12, 2, (sy - 2) - (badge_y + 12),
+                               ping_with_alpha(col, static_cast<uint8_t>(std::lround(165.0f * fade))));
+        }
+
+        // Frosted dark-glass beacon badge with colored rim
+        constexpr int32_t kBadgeW = 24;
+        constexpr int32_t kBadgeH = 24;
+        const int32_t bx = sx - kBadgeW / 2;
+        const int32_t by = badge_y - kBadgeH / 2;
+        renderer.fill_rect(bx - 1, by - 1, kBadgeW + 2, kBadgeH + 2,
+                           ColorRGBA{4, 7, 10, static_cast<uint8_t>(std::lround(190.0f * fade))});
+        renderer.fill_rect(bx, by, kBadgeW, kBadgeH,
+                           ColorRGBA{14, 19, 24, static_cast<uint8_t>(std::lround(224.0f * fade))});
+        renderer.draw_rect(bx, by, kBadgeW, kBadgeH,
+                           ping_with_alpha(col, static_cast<uint8_t>(std::lround(240.0f * fade))));
+        renderer.fill_rect(bx + 1, by + 1, kBadgeW - 2, 1,
+                           ColorRGBA{255, 255, 255, static_cast<uint8_t>(std::lround(48.0f * fade))});
+        draw_ping_icon(renderer, p.kind, sx, badge_y, ping_with_alpha(col, solid_a));
+
+        // Compact sender name pill below ground dot
+        if (!p.sender_name.empty()) {
+            const int32_t max_tw = 92;
+            const int32_t tw = std::min(max_tw, renderer.get_text_width(p.sender_name, FontSize::Px10));
+            const int32_t pill_w = tw + 10;
+            const int32_t pill_h = 14;
+            const int32_t px = sx - pill_w / 2;
+            const int32_t py = sy + 7;
+            renderer.fill_rect(px, py, pill_w, pill_h,
+                               ColorRGBA{10, 14, 19, static_cast<uint8_t>(std::lround(196.0f * fade))});
+            renderer.draw_rect(px, py, pill_w, pill_h,
+                               ping_with_alpha(col, static_cast<uint8_t>(std::lround(150.0f * fade))));
+            renderer.draw_text_squeezed(p.sender_name, px + 5, py + 2,
+                                        ColorRGBA{242, 246, 250, solid_a}, FontSize::Px10, max_tw);
+        }
+    }
+    renderer.clear_clip_rect();
+}
+
+void HUD::render_ping_wheel(IRenderer& renderer) const {
+    if (!ping_wheel_.active) return;
+
+    const int32_t margin_x = 96;
+    const int32_t margin_y = 74;
+    const int32_t cx = std::clamp(ping_wheel_.anchor_x, margin_x, std::max(margin_x, layout_.width - margin_x));
+    const int32_t cy = std::clamp(ping_wheel_.anchor_y, margin_y, std::max(margin_y, layout_.height - margin_y));
+
+    // Outer subtle frosted ring + deadzone ring
+    draw_pulse_ring(renderer, cx, cy, 56.0f, 2, 56, ColorRGBA{160, 178, 198, 72});
+    draw_pulse_ring(renderer, cx, cy, static_cast<float>(kPingWheelDeadzonePx), 1, 36, ColorRGBA{160, 178, 198, 92});
+
+    // Drag vector line from center toward pointer (clamped to wheel radius)
+    if (ping_wheel_.dragged) {
+        const float dx = static_cast<float>(ping_wheel_.cur_x - ping_wheel_.anchor_x);
+        const float dy = static_cast<float>(ping_wheel_.cur_y - ping_wheel_.anchor_y);
+        const float len = std::hypot(dx, dy);
+        if (len > 1.0f) {
+            const float clamped = std::min(len, 52.0f);
+            const int32_t tx = cx + static_cast<int32_t>(std::lround((dx / len) * clamped));
+            const int32_t ty = cy + static_cast<int32_t>(std::lround((dy / len) * clamped));
+            const ColorRGBA sel_col = ping_color(ping_wheel_.selected);
+            draw_line_dots(renderer, cx, cy, tx, ty, ping_with_alpha(sel_col, 220));
+            renderer.fill_rect(tx - 3, ty - 3, 6, 6, sel_col);
+        }
+    }
+
+    // 4 directional frosted dark-glass slice cards: Up=Danger, Left=Missing, Right=Assistance, Down=Attack
+    struct SliceCard {
+        PingKind kind;
+        int32_t ox;
+        int32_t oy;
+    };
+    static constexpr std::array<SliceCard, 4> kSlices = {{
+        {PingKind::Danger,      0, -52},
+        {PingKind::Missing,   -64,   0},
+        {PingKind::Assistance, 64,   0},
+        {PingKind::Attack,      0,  52},
+    }};
+
+    constexpr int32_t kSliceW = 64;
+    constexpr int32_t kSliceH = 34;
+    for (const SliceCard& s : kSlices) {
+        const bool selected = (ping_wheel_.selected == s.kind) &&
+                              (ping_wheel_.dragged || s.kind == PingKind::Danger);
+        const ColorRGBA col = ping_color(s.kind);
+        const int32_t x = cx + s.ox - kSliceW / 2;
+        const int32_t y = cy + s.oy - kSliceH / 2;
+
+        renderer.fill_rect(x - 1, y - 1, kSliceW + 2, kSliceH + 2, ColorRGBA{4, 7, 10, selected ? uint8_t{215} : uint8_t{160}});
+        renderer.fill_rect(x, y, kSliceW, kSliceH, selected ? ColorRGBA{24, 34, 44, 238} : ColorRGBA{12, 17, 22, 206});
+        renderer.draw_rect(x, y, kSliceW, kSliceH, selected ? col : ColorRGBA{150, 168, 188, 90});
+        if (selected) {
+            renderer.fill_rect(x + 1, y + 1, kSliceW - 2, 2, ping_with_alpha(col, 190));
+        }
+
+        draw_ping_icon(renderer, s.kind, x + kSliceW / 2, y + 12,
+                       selected ? col : ping_with_alpha(col, 195));
+        const char* lbl = ping_label(s.kind);
+        const int32_t lw = renderer.get_text_width(lbl, FontSize::Px10);
+        renderer.draw_text(lbl, x + (kSliceW - lw) / 2, y + 21,
+                           selected ? ColorRGBA{248, 250, 252, 255} : ColorRGBA{176, 190, 206, 210},
+                           FontSize::Px10);
+    }
+
+    // Center confirmation hub
+    const ColorRGBA hub_col = ping_color(ping_wheel_.selected);
+    renderer.fill_rect(cx - 11, cy - 11, 22, 22, ColorRGBA{10, 14, 19, 232});
+    renderer.draw_rect(cx - 11, cy - 11, 22, 22, hub_col);
+    draw_ping_icon(renderer, ping_wheel_.selected, cx, cy, hub_col);
+}
+
+}  // namespace ants::app

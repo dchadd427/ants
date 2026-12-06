@@ -66,6 +66,29 @@ void ViewportCamera::center_on(int32_t world_px, int32_t world_py, uint32_t map_
 void ViewportCamera::clamp_to_bounds(uint32_t map_w, uint32_t map_h) {
     const int32_t map_px_w = static_cast<int32_t>(map_w * TILE_SIZE);
     const int32_t map_px_h = static_cast<int32_t>(map_h * TILE_SIZE);
+    if (overscroll_px > 0) {
+        // 3D mode: unlimited continuous sub-pixel camera positioning across the map + grassy meadow apron.
+        const double ov = static_cast<double>(overscroll_px);
+        const double vis_w = zoom::visible_exact(viewport_w, zoom);
+        const double vis_h = zoom::visible_exact(viewport_h, zoom);
+        if (static_cast<double>(map_px_w) + 2.0 * ov > vis_w) {
+            const double lo = -ov;
+            const double hi = static_cast<double>(map_px_w) + ov - vis_w;
+            x = static_cast<float>(std::clamp(static_cast<double>(x), lo, hi));
+        } else {
+            x = centre_small_maps ? static_cast<float>((static_cast<double>(map_px_w) - vis_w) * 0.5) : 0.0f;
+        }
+        if (static_cast<double>(map_px_h) + 2.0 * ov > vis_h) {
+            const double lo = -ov;
+            const double hi = static_cast<double>(map_px_h) + ov - vis_h;
+            y = static_cast<float>(std::clamp(static_cast<double>(y), lo, hi));
+        } else {
+            y = centre_small_maps ? static_cast<float>((static_cast<double>(map_px_h) - vis_h) * 0.5) : 0.0f;
+        }
+        world_x = static_cast<int32_t>(std::floor(x));
+        world_y = static_cast<int32_t>(std::floor(y));
+        return;
+    }
     if (zoom == zoom::kNormal) {
         if (map_px_w > viewport_w) x = std::clamp(x, 0.0f, static_cast<float>(map_px_w - viewport_w));
         else x = centre_small_maps ? static_cast<float>((map_px_w - viewport_w) / 2) : 0.0f;
@@ -83,6 +106,17 @@ void ViewportCamera::clamp_to_bounds(uint32_t map_w, uint32_t map_h) {
 
 void ViewportCamera::set_zoom(float level, int32_t anchor_dx, int32_t anchor_dy, uint32_t map_w, uint32_t map_h) {
     if (!(level >= zoom::kSmallest && level <= zoom::kIn)) return;          // (also a NaN)
+    if (overscroll_px > 0) {
+        const double ax = static_cast<double>(anchor_dx);
+        const double ay = static_cast<double>(anchor_dy);
+        const double raw_x = static_cast<double>(x) + ax / static_cast<double>(zoom) - ax / static_cast<double>(level);
+        const double raw_y = static_cast<double>(y) + ay / static_cast<double>(zoom) - ay / static_cast<double>(level);
+        zoom = level;
+        x = static_cast<float>(raw_x);
+        y = static_cast<float>(raw_y);
+        clamp_to_bounds(map_w, map_h);
+        return;
+    }
     zoom::Camera from;
     from.x = static_cast<double>(zoom == zoom::kNormal ? static_cast<float>(world_x) : x);        // (at the zoom 1 the origin that the input code reads is world_x)
     from.y = static_cast<double>(zoom == zoom::kNormal ? static_cast<float>(world_y) : y);
@@ -96,7 +130,7 @@ void ViewportCamera::set_zoom(float level, int32_t anchor_dx, int32_t anchor_dy,
 }
 
 bool ViewportCamera::world_to_screen(int32_t wx, int32_t wy, int32_t& sx, int32_t& sy) const noexcept {
-    if (zoom == zoom::kNormal) {
+    if (zoom == zoom::kNormal && overscroll_px == 0) {
         sx = view_x + (wx - static_cast<int32_t>(x));
         sy = view_y + (wy - static_cast<int32_t>(y));
         return (sx >= view_x - TILE_SIZE && sx <= view_x + viewport_w &&
@@ -115,7 +149,7 @@ bool ViewportCamera::screen_to_world(int32_t sx, int32_t sy, int32_t& wx, int32_
         sy < view_y || sy >= view_y + viewport_h) {
         return false;
     }
-    if (zoom == zoom::kNormal) {
+    if (zoom == zoom::kNormal && overscroll_px == 0) {
         wx = static_cast<int32_t>(x) + (sx - view_x);
         wy = static_cast<int32_t>(y) + (sy - view_y);
     } else {
@@ -130,7 +164,8 @@ bool ViewportCamera::screen_to_world(int32_t sx, int32_t sy, int32_t& wx, int32_
 // Renderer Implementation
 // ============================================================================
 
-Renderer::Renderer() = default;
+Renderer::Renderer()
+    : graphics_quality_3d_(render3d::kDefaultGraphicsQuality) {}
 
 Renderer::~Renderer() {
     shutdown();
@@ -174,6 +209,7 @@ bool Renderer::init(SDL_Window* window,
         // the same Franklin Gothic; the rest are system fonts for a build without it. Every size is opened by its cell height (see below), so the
         // layout is right with any of them.
         const std::vector<std::string> font_candidates = {
+            data_root_ + "assets/fonts/LibreFranklin-Medium.ttf",
             data_root_ + "Original-Ants/Franklin Gothic Medium.ttf",
             data_root_ + "Original-Ants/framd.ttf",
             "C:\\Windows\\Fonts\\framd.ttf",
@@ -215,9 +251,12 @@ bool Renderer::init(SDL_Window* window,
                 }
             }
         }
-        // The numbers (hit points, damage and heal, scores) use the heavy face: Libre Franklin Black, bundled beside the Medium (same family and licence), a thick outline round it. Without that file they use
+        // The numbers (hit points, damage and heal, scores) use the heavy face: Libre Franklin Black, bundled beside the Medium (same family and license), a thick outline round it. Without that file they use
         // the face that draw_text uses (the Medium on a normal install), with the same outline; with no face at all the classic digits are drawn.
-        number_path_ = choose_number_face(ttf_path_, data_root_ + "Original-Ants/LibreFranklin-Black.ttf");
+        number_path_ = choose_number_face(ttf_path_, data_root_ + "assets/fonts/LibreFranklin-Black.ttf");
+        if (number_path_ == ttf_path_) {
+            number_path_ = choose_number_face(ttf_path_, data_root_ + "Original-Ants/LibreFranklin-Black.ttf");
+        }
         if (number_path_ != ttf_path_) std::cout << "[Renderer] Numbers font: " << number_path_ << std::endl;
     }
 #endif
@@ -249,10 +288,22 @@ void Renderer::shutdown() {
         backend_->destroy_texture(rgba_texture_);
     }
     rgba_texture_ = TextureHandle{};
+    rgba_texture_w_ = 0;
+    rgba_texture_h_ = 0;
+    rgba_texture_rev_ = 0u;
     if (backend_) {
         for (auto& pair : blend_textures_) backend_->destroy_texture(pair.second);
+        for (auto& pair : scaled_rgba_slots_) {
+            if (pair.second.texture) backend_->destroy_texture(pair.second.texture);
+        }
     }
     blend_textures_.clear();
+    scaled_rgba_slots_.clear();
+    for (TextureHandle& tex : gradient_textures_) {
+        if (tex && backend_) backend_->destroy_texture(tex);
+        tex = TextureHandle{};
+    }
+    drop_cursors_3d();
     drop_art_textures();
     for (PassTexture& t : pass_levels_) destroy_texture(t);
     pass_levels_.clear();
@@ -277,6 +328,7 @@ void Renderer::shutdown() {
         renderer_3d_.reset();
     }
     view_3d_active_ = false;
+    camera_.overscroll_px = 0;
     backend_.reset();
     archive_ = nullptr;
 }
@@ -293,11 +345,15 @@ bool Renderer::enable_view_3d(const std::string& override_models_dir, std::strin
         if (!renderer_3d_->init(data_root_, override_models_dir, error_out)) {
             renderer_3d_.reset();
             view_3d_active_ = false;
+            camera_.overscroll_px = 0;
             return false;
         }
     }
+    renderer_3d_->set_team_colors(custom_team_colors_);
     view_3d_active_ = true;
+    ensure_cursors_3d_loaded();
     camera_.centre_small_maps = true;
+    camera_.overscroll_px = 6 * TILE_SIZE;
     if (map_width_ > 0 && map_height_ > 0) camera_.clamp_to_bounds(map_width_, map_height_);
     renderer_3d_->on_level_changed();
     return true;
@@ -305,6 +361,104 @@ bool Renderer::enable_view_3d(const std::string& override_models_dir, std::strin
 
 void Renderer::disable_view_3d() noexcept {
     view_3d_active_ = false;
+    restore_default_cursor();
+    camera_.centre_small_maps = !layout_.is_classic();
+    camera_.overscroll_px = 0;
+    if (map_width_ > 0 && map_height_ > 0) camera_.clamp_to_bounds(map_width_, map_height_);
+}
+
+void Renderer::set_custom_team_colors(const CustomTeamColors& overrides) {
+    custom_team_colors_ = overrides;
+    if (renderer_3d_) {
+        renderer_3d_->set_team_colors(overrides);
+    }
+}
+
+bool Renderer::parse_lighting_preset(const std::string& name, render3d::LightingPreset& out) noexcept {
+    const auto iequals = [&](const char* target) noexcept {
+        size_t i = 0;
+        for (; i < name.size() && target[i] != '\0'; ++i) {
+            if (std::tolower(static_cast<unsigned char>(name[i])) != static_cast<unsigned char>(target[i])) {
+                return false;
+            }
+        }
+        return i == name.size() && target[i] == '\0';
+    };
+    if (iequals("day")) {
+        out = render3d::LightingPreset::Day;
+        return true;
+    }
+    if (iequals("sunset")) {
+        out = render3d::LightingPreset::Sunset;
+        return true;
+    }
+    if (iequals("night")) {
+        out = render3d::LightingPreset::Night;
+        return true;
+    }
+    if (iequals("twilight")) {
+        out = render3d::LightingPreset::Twilight;
+        return true;
+    }
+    if (iequals("overcast")) {
+        out = render3d::LightingPreset::Overcast;
+        return true;
+    }
+    return false;
+}
+
+bool Renderer::set_lighting_preset_3d(const std::string& name) noexcept {
+    render3d::LightingPreset parsed = render3d::LightingPreset::Day;
+    if (!parse_lighting_preset(name, parsed)) return false;
+    lighting_preset_3d_ = parsed;
+    return true;
+}
+
+bool Renderer::render_3d_podium_stage(const render3d::PodiumStageParams& params) {
+    if (!backend_ || !view_3d_active_ || !renderer_3d_ || !renderer_3d_->initialized() ||
+        in_world_target_ || backend_->get_render_target()) {
+        return false;
+    }
+    backend_->flush_batch();
+    render3d::PodiumStageParams filled = params;
+    filled.canvas_w = canvas_w_;
+    filled.canvas_h = canvas_h_;
+    backend_->get_output_size(filled.output_w, filled.output_h);
+    filled.picture = picture_;
+    if (filled.viewport_rect.w <= 0 || filled.viewport_rect.h <= 0) {
+        filled.viewport_rect = LayoutRect{0, 0, picture_.w, picture_.h};
+    }
+    renderer_3d_->render_podium_stage(filled);
+    restore_clip();
+    return true;
+}
+
+bool Renderer::render_3d_ant_portraits(const std::vector<render3d::AntPortraitRequest>& requests) {
+    if (requests.empty() || !backend_ || !view_3d_active_ || !renderer_3d_ || !renderer_3d_->initialized() ||
+        in_world_target_ || backend_->get_render_target()) {
+        return false;
+    }
+    backend_->flush_batch();
+    int32_t out_w = 0;
+    int32_t out_h = 0;
+    backend_->get_output_size(out_w, out_h);
+    renderer_3d_->render_ant_portraits(requests, canvas_w_, canvas_h_, out_w, out_h, picture_);
+    restore_clip();
+    return true;
+}
+
+void Renderer::draw_hud_lunchbox_icon(const LayoutRect& well, float time_sec) {
+    if (well.w <= 2 || well.h <= 2 || alpha_scale_ < 32 || !backend_ || !view_3d_active_ ||
+        !renderer_3d_ || !renderer_3d_->initialized() || in_world_target_ || backend_->get_render_target()) {
+        return;
+    }
+    backend_->flush_batch();
+    int32_t out_w = 0;
+    int32_t out_h = 0;
+    backend_->get_output_size(out_w, out_h);
+    const LayoutRect shifted{well.x + origin_.x, well.y + origin_.y, well.w, well.h};
+    renderer_3d_->render_hud_lunchbox_icon(shifted, time_sec, canvas_w_, canvas_h_, out_w, out_h, picture_);
+    restore_clip();
 }
 
 void Renderer::set_canvas_size(int32_t w, int32_t h) {
@@ -342,6 +496,7 @@ void Renderer::set_layout(const ScreenLayout& layout) {
     layout_ = layout;
     camera_.set_view(layout_.view());
     camera_.centre_small_maps = !layout_.is_classic() || view_3d_active_;                                // (wide/3D views centre maps smaller than the viewport)
+    camera_.overscroll_px = view_3d_active_ ? (6 * TILE_SIZE) : 0;
     if (map_width_ > 0 && map_height_ > 0) camera_.clamp_to_bounds(map_width_, map_height_);       // a bigger view may not show more than the map has
 }
 
@@ -480,12 +635,15 @@ void Renderer::render_world(const ants::sim::WorldState& world,
         vp.view_y = flyover ? 0 : camera_.view_y;
         vp.viewport_w = flyover ? picture_.w : camera_.viewport_w;
         vp.viewport_h = flyover ? picture_.h : camera_.viewport_h;
-        vp.cam_x_px = (camera_.zoom == zoom::kNormal) ? static_cast<float>(camera_.world_x) : camera_.x;
-        vp.cam_y_px = (camera_.zoom == zoom::kNormal) ? static_cast<float>(camera_.world_y) : camera_.y;
+        vp.cam_x_px = (camera_.zoom == zoom::kNormal && camera_.overscroll_px == 0) ? static_cast<float>(camera_.world_x) : camera_.x;
+        vp.cam_y_px = (camera_.zoom == zoom::kNormal && camera_.overscroll_px == 0) ? static_cast<float>(camera_.world_y) : camera_.y;
         vp.zoom = camera_.zoom;
         vp.hud_team_id = hud_team_id_;
         vp.time_sec = static_cast<float>(template_now_ms_) * 0.001f;
         vp.show_tile_grid = show_tile_grid;
+        vp.lighting_preset = lighting_preset_3d_;
+        vp.graphics_quality = graphics_quality_3d_;
+        vp.shadows_enabled = shadows_enabled_3d_;
         vp.flyover = flyover_camera_;
 
         renderer_3d_->render_world(world, grid, archive_, scene_cache_, scene_list_, vp);
@@ -850,15 +1008,25 @@ void Renderer::draw_sprite_region(uint32_t sprite_id, int32_t x, int32_t y, int3
 }
 
 void Renderer::draw_rgba_image(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* rgba) {
+    draw_rgba_image_cached(x, y, w, h, rgba, 0u);
+}
+
+void Renderer::draw_rgba_image_cached(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* rgba, uint64_t revision) {
     if (!backend_ || !rgba || w <= 0 || h <= 0) return;
+    bool recreated = false;
     if (!rgba_texture_ || rgba_texture_w_ != w || rgba_texture_h_ != h) {
         if (rgba_texture_) backend_->destroy_texture(rgba_texture_);
         rgba_texture_ = backend_->create_texture_rgba(w, h, TextureAccess::Streaming);
         rgba_texture_w_ = w;
         rgba_texture_h_ = h;
+        rgba_texture_rev_ = 0u;
+        recreated = true;
     }
     if (!rgba_texture_) return;
-    backend_->update_texture_rgba(rgba_texture_, rgba, w * 4);
+    if (recreated || revision == 0u || revision != rgba_texture_rev_) {
+        const bool updated = backend_->update_texture_rgba(rgba_texture_, rgba, w * 4);
+        rgba_texture_rev_ = updated ? revision : 0u;
+    }
     const SDL_Rect dst = placed(x, y, w, h);
     backend_->copy(rgba_texture_, nullptr, &dst);
 }
@@ -882,6 +1050,35 @@ void Renderer::draw_rgba_blended(int32_t x, int32_t y, int32_t w, int32_t h, con
     }
     const SDL_Rect dst = placed(x, y, w, h);
     copy_scaled(it->second, nullptr, &dst);
+}
+
+void Renderer::draw_rgba_scaled_blended(int32_t dx, int32_t dy, int32_t dw, int32_t dh,
+                                        int32_t tex_w, int32_t tex_h,
+                                        const uint8_t* rgba,
+                                        uint64_t revision,
+                                        uint32_t slot) {
+    if (!backend_ || !rgba || dw <= 0 || dh <= 0 || tex_w <= 0 || tex_h <= 0) return;
+    ScaledRgbaSlot& entry = scaled_rgba_slots_[slot];
+    bool recreated = false;
+    if (!entry.texture || entry.w != tex_w || entry.h != tex_h) {
+        if (entry.texture) backend_->destroy_texture(entry.texture);
+        entry.texture = backend_->create_texture_rgba(tex_w, tex_h, TextureAccess::Streaming);
+        entry.w = tex_w;
+        entry.h = tex_h;
+        entry.rev = 0u;
+        recreated = true;
+        if (entry.texture) {
+            backend_->set_texture_blend_mode(entry.texture, BlendMode::Blend);
+            backend_->set_texture_scale_mode(entry.texture, ScaleMode::Linear);
+        }
+    }
+    if (!entry.texture) return;
+    if (recreated || revision == 0u || revision != entry.rev) {
+        const bool updated = backend_->update_texture_rgba(entry.texture, rgba, tex_w * 4);
+        entry.rev = updated ? revision : 0u;
+    }
+    const SDL_Rect dst = placed(dx, dy, dw, dh);
+    copy_scaled(entry.texture, nullptr, &dst);
 }
 
 void Renderer::draw_named_sprite(const std::string& name, int32_t x, int32_t y, bool mirrored) {
@@ -916,6 +1113,57 @@ void Renderer::draw_rect(int32_t x, int32_t y, int32_t w, int32_t h, ants::asset
     color.a = scaled_alpha(color.a);
     const SDL_Rect rect = placed(x, y, w, h);
     backend_->draw_rect(rect, Color4u8{color.r, color.g, color.b, color.a}, color.a < 255 ? BlendMode::Blend : BlendMode::None);
+}
+
+TextureHandle Renderer::ensure_gradient_texture(bool vertical, bool reverse) {
+    const size_t idx = (vertical ? 2u : 0u) + (reverse ? 1u : 0u);
+    if (gradient_textures_[idx]) return gradient_textures_[idx];
+    if (!backend_) return TextureHandle{};
+
+    constexpr int32_t kSteps = 256;
+    std::array<uint8_t, static_cast<size_t>(kSteps) * 4u> rgba{};
+    for (int32_t i = 0; i < kSteps; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kSteps - 1);
+        const float f = reverse ? t : (1.0f - t);
+        const uint8_t alpha = static_cast<uint8_t>(std::lround(255.0f * f * f));
+        const size_t off = static_cast<size_t>(i) * 4u;
+        rgba[off + 0u] = 255u;
+        rgba[off + 1u] = 255u;
+        rgba[off + 2u] = 255u;
+        rgba[off + 3u] = alpha;
+    }
+
+    const int32_t tex_w = vertical ? 1 : kSteps;
+    const int32_t tex_h = vertical ? kSteps : 1;
+    const TextureHandle tex = backend_->create_texture_rgba(tex_w, tex_h, TextureAccess::Static, rgba.data(), tex_w * 4);
+    if (!tex) return TextureHandle{};
+    backend_->set_texture_blend_mode(tex, BlendMode::Blend);
+    backend_->set_texture_scale_mode(tex, ScaleMode::Linear);
+    gradient_textures_[idx] = tex;
+    return tex;
+}
+
+void Renderer::draw_gradient(int32_t x, int32_t y, int32_t w, int32_t h,
+                             ants::assets::ColorRGBA color, bool vertical, bool reverse) {
+    if (!backend_ || w <= 0 || h <= 0) return;
+    const uint8_t alpha = scaled_alpha(color.a);
+    if (alpha == 0) return;
+    const TextureHandle tex = ensure_gradient_texture(vertical, reverse);
+    if (!tex) return;
+    backend_->set_texture_color_mod(tex, color.r, color.g, color.b);
+    backend_->set_texture_alpha_mod(tex, alpha);
+    const SDL_Rect dst = placed(x, y, w, h);
+    backend_->copy(tex, nullptr, &dst);
+}
+
+void Renderer::draw_gradient_h(int32_t x, int32_t y, int32_t w, int32_t h,
+                               ants::assets::ColorRGBA color, bool reverse) {
+    draw_gradient(x, y, w, h, color, false, reverse);
+}
+
+void Renderer::draw_gradient_v(int32_t x, int32_t y, int32_t w, int32_t h,
+                               ants::assets::ColorRGBA color, bool reverse) {
+    draw_gradient(x, y, w, h, color, true, reverse);
 }
 
 // The screenshot is the picture as the window shows it: the canvas scaled into the window (CanvasLayout::fit), without the black bars around it.

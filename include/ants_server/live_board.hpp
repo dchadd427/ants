@@ -60,6 +60,7 @@ struct LiveMatch {
     LiveScores scores;                               // the score boxes as the room last sampled them (`known` false: not yet)
     int64_t started{0};                              // seconds since 1970 UTC when the recording began
     uint32_t turns{0};                               // the turns run so far
+    uint32_t slot{0};                                // optional 1-based lobby slot number (0 when unnumbered)
     std::vector<std::string> players;                // the seats that play, "Green (Ann)", "Green" (no name) or "Red (Bot (Medium))", in seat order
 };
 
@@ -104,7 +105,7 @@ public:
     /// Registers a match whose recording has just begun (no turn has run). `people` is how many of the seats that play are held by people (not computer players), counted by the room from its seats at the moment it
     /// starts the match: two or more make the match one that is shown late, and the board never counts again. The recorder must stay alive until end() is called with the id. Returns the id; empty when the match cannot
     /// be named (every one of the 9999 ids of its second is taken) or is played with Fog of War (what the other sides do is hidden from a player, and a live view would not hide it), and then it is not on the board.
-    std::string begin(const replay::Recorder& recorder, unsigned people);
+    std::string begin(const replay::Recorder& recorder, unsigned people, uint32_t slot = 0);
     /// The room's sample of the score boxes of the match `id` (Room::publish_live_scores): the list shows it from now on, in place of the one before. An id that is not on the board (Fog of War, a match that is over, a made-up
     /// one) is ignored: nothing is made for it. The numbers are clamped to the box's range, and a seat that plays no part in the match keeps no number.
     void set_scores(const std::string& id, const LiveScores& scores);
@@ -134,6 +135,7 @@ private:
         uint8_t roster{0};
         LiveScores scores;
         int64_t started{0};
+        uint32_t slot{0};
         std::vector<std::string> players;
         const replay::Recorder* recorder{nullptr};
         uint32_t delay_turns{0};                     // how late the match is shown, in turns: fixed when it began, from the people at its start

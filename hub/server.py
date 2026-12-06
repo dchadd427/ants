@@ -15,6 +15,7 @@ from .log import Log
 
 WS_PATH = "/hub/ws"
 PICTURE_PREFIX = "/hub/pic/"                          # the pictures (hub/pictures.py): one route for every path under it, which shapes the name itself
+DESKTOP_PREFIX = "/hub/desktop/"                      # the native desktop login handoff and Bearer session routes (hub/login.py)
 HEALTH_PATH = "/hub/healthz"
 
 
@@ -218,6 +219,8 @@ class Hub:
                 return await self.likes_page(request, writer)
             if request.split()[0] == imgdoor.UP_PATH:
                 return await self.image_page(request, reader, writer)
+            if request.split()[0].startswith(DESKTOP_PREFIX):
+                return await self.desktop_page(request, reader, writer)
             route = self.routes.get(request.split()[0])
             if route is None and request.split()[0].startswith(PICTURE_PREFIX):
                 route = getattr(self.sessions, "picture_route", None)
@@ -288,15 +291,30 @@ class Hub:
         """The upload of an image (hub/imgdoor.py): the body is read there, after the cheap checks; the answer ends the connection, and the place of the connection is kept until it is answered."""
         writer.write(await self.image_door.serve(request, reader, self.address_of(request.headers, writer)))
 
+    async def desktop_page(self, request, reader, writer):
+        """The native desktop login handoff and Bearer session routes (hub/login.py): body (if any) is read there after cheap checks; 404 when Discord login is not on."""
+        serve = getattr(self.sessions, "desktop_serve", None)
+        if serve is None:
+            raise http.HttpError(404, "not_found")
+        writer.write(await serve(request, reader, self.address_of(request.headers, writer)))
+
     async def upgrade(self, request, reader, writer):
         """Check the handshake and take the socket in: an HttpError says no; otherwise the 101 and the welcome are written and the Peer is returned."""
         h = request.headers
         if request.method != "GET":
             raise http.HttpError(405, "method", {"Allow": "GET"})
-        if not self.cfg.origin or h.get("origin") != self.cfg.origin:
+        if not self.cfg.origin:
             raise http.HttpError(403, "origin")
-        if h.get("sec-fetch-site", "same-origin") != "same-origin":          # (a browser that says that the page is of another site: its Origin was the site's, but this is not the site's page)
-            raise http.HttpError(403, "fetch_site")
+        if "origin" in h:
+            if h.get("origin") != self.cfg.origin:
+                raise http.HttpError(403, "origin")
+            if h.get("sec-fetch-site", "same-origin") != "same-origin":      # (a browser that says that the page is of another site: its Origin was the site's, but this is not the site's page)
+                raise http.HttpError(403, "fetch_site")
+        else:
+            # Native desktop handshake: browsers always send Origin on WebSocket upgrades.
+            # Require no Cookie and no Sec-Fetch-Site so browser credentials can never be sent without Origin.
+            if "cookie" in h or "sec-fetch-site" in h:
+                raise http.HttpError(403, "origin")
         if h.get("content-length", "0") != "0" or "transfer-encoding" in h:
             raise http.HttpError(400, "body")
         if h.get("upgrade", "").lower() != "websocket" or not request.has_token("connection", "upgrade"):

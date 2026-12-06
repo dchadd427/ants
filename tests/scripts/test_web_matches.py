@@ -125,8 +125,13 @@ class TheCommonFiles(unittest.TestCase):
         self.assertEqual(len(re.findall(r"\bbody \{", css)), 1)
         self.assertIn("@media (max-width: 720px)", css)
         self.assertNotIn("@import", css)
+        self.assertNotIn("#db4b13", css.lower())
         for name in PAGES:
-            self.assertEqual(len(re.findall(r"<style>", read("web", name))), 1, name)                    # (only the colors: test_web_pages_classic.py keeps them the same as web/front/classic.css)
+            page = read("web", name)
+            self.assertEqual(len(re.findall(r"<style>", page)), 0, name)                    # (colors come from shared /site_theme.css + /site_theme_sync.js)
+            self.assertIn('<script src="/site_theme_sync.js"></script>', page, name)
+            self.assertIn('<link rel="stylesheet" href="/site_theme.css">', page, name)
+            self.assertNotIn("#db4b13", page.lower(), name)
 
 
 class TheListPage(unittest.TestCase):

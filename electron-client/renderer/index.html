@@ -1,0 +1,925 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Ants &amp; Uncles</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="themes.css" />
+  <link rel="stylesheet" href="map_picker.css" />
+  <link rel="stylesheet" href="match_detail.css" />
+  <link rel="stylesheet" href="chat_plus.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Navigation Bar -->
+    <header class="topnav">
+      <div class="nav-left">
+        <div id="brandHome" class="brand-lockup" title="Ants &amp; Uncles Home">
+          <div class="brand-emblem">
+            <img src="../../assets/ui_3d/app_icon_3d.png" alt="Ants &amp; Uncles" />
+          </div>
+          <span class="brand-word">Ants &amp; Uncles</span>
+        </div>
+
+        <button id="btnPlay" class="play-cta" type="button">
+          <span aria-hidden="true">&#9654;</span>
+          <span>PLAY</span>
+        </button>
+
+        <nav class="nav-tabs" aria-label="Main navigation">
+          <button id="tabLobbies" class="nav-tab active" type="button" data-view="hub">Lobbies</button>
+          <button id="tabHistory" class="nav-tab" type="button" data-view="history">Match History</button>
+          <button id="tabMapMaker" class="nav-tab" type="button" data-view="mapmaker">Map Maker</button>
+        </nav>
+      </div>
+
+      <div class="nav-right">
+        <span id="devServerBadge" class="dev-pill hidden" title="Connected to local development server">
+          DEV &middot; localhost:8080
+        </span>
+
+        <button id="btnUpdateReady" class="btn-update-pill hidden" type="button" title="Restart to install update">
+          &#8635; Update Ready &mdash; Restart
+        </button>
+
+        <div id="webDesktopAppCta" class="web-app-cta hidden">
+          <button id="btnOpenDesktopApp" class="btn-sm btn-emerald hidden" type="button" title="Switch to the running Ants &amp; Uncles desktop app">
+            Open Desktop App
+          </button>
+          <a id="btnDownloadDesktopApp" class="btn-sm btn-gold-outline" href="https://github.com/dchadd427/ants-3d/releases/latest" target="_blank" rel="noopener noreferrer" title="Download the native 3D Ants &amp; Uncles desktop app">
+            Download App
+          </a>
+          <button id="btnLaunchInstalledApp" class="btn-app-link" type="button" title="Open installed desktop app via ants3d://">
+            Open Installed App
+          </button>
+        </div>
+
+        <div id="navStatsChip" class="stats-chip" title="Live server status">
+          <span id="navConnDot" class="dot-live"></span>
+          <span><b id="navMatchesCount">0</b> live</span>
+          <span style="opacity:.35">&middot;</span>
+          <span><b id="navOnlineCount">0</b> online</span>
+        </div>
+
+        <button id="btnMobilePlayers" class="btn-mobile-players" type="button" title="Online Players" aria-label="Toggle Online Players" aria-expanded="false">
+          <span aria-hidden="true">&#128101;</span>
+          <span id="mobileOnlineCount">0</span>
+        </button>
+
+        <button id="btnAdminPanel" class="btn-sm btn-admin hidden" type="button" title="Admin &amp; Moderation">
+          Admin
+        </button>
+
+        <button id="btnDiscordLogin" class="btn-sm btn-discord" type="button" title="Sign in with Discord for Global Chat">
+          Sign in with Discord
+        </button>
+
+        <button id="profilePill" class="profile-pill" type="button" title="Settings &amp; Profile">
+          <div id="profileAvatar" class="avatar">P</div>
+          <div class="profile-meta">
+            <span id="profileName" class="profile-name">Player</span>
+            <span id="profileStatus" class="profile-sub">Online</span>
+          </div>
+        </button>
+
+        <button id="btnDiscordLogout" class="btn-sm btn-ghost btn-signout hidden" type="button" title="Sign out of Discord">
+          Sign Out
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <div class="workspace">
+      <div class="center-col">
+        <!-- ==================== VIEW 1: MAIN HUB LOBBIES ==================== -->
+        <main id="viewHub" class="main-stage view-tiles">
+          <div class="hub-toolbar">
+            <div class="filter-pills" id="hubFilterPills">
+              <button class="pill active" type="button" data-filter="all">All</button>
+              <button class="pill" type="button" data-filter="open">Open &amp; Waiting (<span id="countOpenPill">0</span>)</button>
+              <button class="pill" type="button" data-filter="empty">Empty Rooms (<span id="countEmptyPill">50</span>)</button>
+              <button class="pill" type="button" data-filter="live">In-Progress (<span id="countLivePill">0</span>)</button>
+            </div>
+            <div class="hub-actions">
+              <div class="view-toggle" id="hubViewToggle" role="group" aria-label="Lobby layout">
+                <button class="view-toggle-btn" type="button" data-vmode="list" title="Compact List View">List</button>
+                <button class="view-toggle-btn active" type="button" data-vmode="tiles" title="Big Square Tile View">Tiles</button>
+              </div>
+              <input id="joinCodeInput" class="code-input" type="text" maxlength="32" placeholder="Room code..." autocomplete="off" />
+              <button id="btnQuickJoin" class="btn-sm btn-gold-outline" type="button">Quick Join</button>
+              <button id="btnQuickHost" class="btn-sm btn-emerald" type="button">+ Host Game</button>
+            </div>
+          </div>
+
+          <section id="openGamesSection">
+            <div class="section-head">
+              <div class="section-label">
+                <span class="bar open"></span>
+                <span>Open &amp; Waiting Rooms</span>
+              </div>
+            </div>
+            <div id="openGamesGrid" class="lobby-list-container"></div>
+          </section>
+
+          <section id="emptyRoomsSection">
+            <div class="section-head">
+              <div class="section-label">
+                <span class="bar"></span>
+                <span>Empty Rooms</span>
+              </div>
+            </div>
+            <div id="emptyRoomsGrid" class="empty-list-container"></div>
+          </section>
+
+          <section id="liveGamesSection">
+            <div class="section-head">
+              <div class="section-label">
+                <span class="bar live"></span>
+                <span>In-Progress Live Games</span>
+              </div>
+            </div>
+            <div id="liveGamesGrid" class="lobby-list-container"></div>
+          </section>
+        </main>
+
+        <!-- ==================== VIEW 2: UNIFIED GAME LOBBY ==================== -->
+        <main id="viewLobby" class="main-stage lobby-stage hidden">
+          <div class="room-header">
+            <div class="room-title-block">
+              <div class="room-title-text">
+                <div class="room-name-row">
+                  <span id="lobbyTitle">Player's Game Lobby</span>
+                  <span id="lobbyVisBadge" class="badge open">Public Game</span>
+                  <span id="lobbyModeBadge" class="badge mode">Highest Score</span>
+                </div>
+                <div id="lobbySubtitle" class="room-sub">Configure seats, teams, and map &mdash; then click START GAME.</div>
+              </div>
+              <div id="roomCodePill" class="room-code-pill hidden">
+                <span id="roomCodeText">CODE: ----</span>
+                <button id="btnCopyInvite" class="copy-link-btn" type="button">Copy Link</button>
+              </div>
+            </div>
+
+            <div class="room-header-actions">
+              <div class="vis-toggle" id="lobbyVisToggle" role="group" aria-label="Lobby visibility">
+                <button class="vis-opt active" type="button" data-vis="public">Public Game</button>
+                <button class="vis-opt" type="button" data-vis="invite">Private Game</button>
+              </div>
+              <button id="btnLeaveLobby" class="btn-sm btn-danger-ghost" type="button">Leave Lobby</button>
+            </div>
+          </div>
+
+          <div class="split-2 lobby-grid">
+            <div class="lobby-left-col">
+              <div class="panel-box lobby-config-panel">
+                <div class="section-head" style="margin-bottom:0;">
+                  <div class="section-label">
+                    <span class="bar open"></span>
+                    <span>Colony Seats (4 Colors)</span>
+                  </div>
+                  <span id="seatSummaryNote" class="section-note">1 Human &middot; 3 Open</span>
+                </div>
+
+                <div id="seatGrid" class="seat-grid"></div>
+
+                <div class="rules-bar">
+                  <div class="rule-box">
+                    <label class="rule-label" for="lobbyTeamsSelect">Teams</label>
+                    <select id="lobbyTeamsSelect" class="ui-select">
+                      <option value="ffa">Free-for-All</option>
+                      <option value="custom">Custom Teams</option>
+                    </select>
+                  </div>
+                  <div class="rule-box">
+                    <label class="rule-label" for="lobbyModeSelect">Game Mode</label>
+                    <select id="lobbyModeSelect" class="ui-select">
+                      <option value="highest-score">Highest Score</option>
+                      <option value="187">187</option>
+                    </select>
+                  </div>
+                  <div class="rule-box">
+                    <label class="rule-label" for="lobbyLightingSelect">Lighting</label>
+                    <select id="lobbyLightingSelect" class="ui-select">
+                      <option value="day" selected>Daylight</option>
+                      <option value="sunset">Golden Sunset</option>
+                      <option value="night">Moonlit Night</option>
+                      <option value="twilight">Dusk &amp; Twilight</option>
+                      <option value="overcast">Overcast Morning</option>
+                    </select>
+                  </div>
+                  <div class="rule-box">
+                    <label class="rule-label" for="lobbyCountdownSelect">Countdown</label>
+                    <select id="lobbyCountdownSelect" class="ui-select">
+                      <option value="0">Instant (0s)</option>
+                      <option value="5">5 seconds</option>
+                      <option value="10" selected>10 seconds</option>
+                      <option value="15">15 seconds</option>
+                      <option value="30">30 seconds</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div id="customTeamsBar" class="custom-teams-bar hidden" aria-label="Custom team pairings">
+                  <div class="custom-teams-head">
+                    <span class="custom-teams-title">Team Pairing</span>
+                    <span id="customTeamsSummary" class="custom-teams-summary">Green + Red vs Blue + Black</span>
+                  </div>
+                  <div id="customTeamsChips" class="custom-teams-chips"></div>
+                </div>
+
+                <div class="launch-footer">
+                  <div class="launch-info">
+                    <div class="launch-info-left">
+                      <span id="launchSummaryText">Treasure &middot; Fullscreen</span>
+                      <span id="launchStatusBadge" class="launch-status-ok">Returns to hub on exit</span>
+                    </div>
+                    <span id="lobbyReadySummaryPill" class="ready-summary-pill hidden">Ready: 1 / 1</span>
+                  </div>
+                  <button id="btnStartGame" class="launch-btn-big" type="button">
+                    <span aria-hidden="true">&#9654;</span>
+                    <span>START GAME</span>
+                  </button>
+                  <button id="btnLobbyReady" class="launch-btn-ready hidden" type="button">
+                    <span id="lobbyReadyLabel">READY UP</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <aside class="panel-box lobby-map-panel">
+              <div class="section-head" style="margin-bottom:0;">
+                <div class="section-label">
+                  <span class="bar"></span>
+                  <span>Selected Map</span>
+                </div>
+                <span id="lobbyMapCountBadge" class="section-note">Loading maps&hellip;</span>
+              </div>
+
+              <div id="lobbySelectedMapCard" class="selected-map-card" role="button" tabindex="0" aria-label="Change selected map">
+                <div id="lobbySelectedMapMedia" class="selected-map-media">
+                  <img id="lobbySelectedMapImg" class="selected-map-img" src="" alt="Selected map preview" />
+                  <div id="lobbySelectedMapFallback" class="selected-map-fallback hidden" aria-hidden="true">
+                    <span id="lobbySelectedMapInitials" class="selected-map-initials">TR</span>
+                    <span id="lobbySelectedMapDimsFb" class="selected-map-dims-fb"></span>
+                  </div>
+                  <span id="lobbySelectedMapCatBadge" class="selected-map-cat-badge is-official">Official</span>
+                  <span id="lobbySelectedMapPlaysBadge" class="selected-map-plays-badge">&#9654; 0 plays</span>
+                  <div class="selected-map-overlay-cue" aria-hidden="true">
+                    <span id="lobbySelectedMapCueLabel">Click to Change Map</span>
+                  </div>
+                </div>
+
+                <div class="selected-map-info">
+                  <div class="selected-map-title-row">
+                    <span id="lobbySelectedMapTitle" class="selected-map-title">Treasure</span>
+                    <span id="lobbySelectedMapWarnBadge" class="selected-map-warn-badge hidden"></span>
+                  </div>
+                  <div id="lobbySelectedMapSpecs" class="selected-map-specs"></div>
+                  <div id="lobbySelectedMapDesc" class="selected-map-desc hidden"></div>
+                </div>
+              </div>
+
+              <div class="selected-map-actions">
+                <button id="btnOpenMapPicker" class="btn-sm btn-gold-outline selected-map-change-btn" type="button">
+                  <span id="btnOpenMapPickerLabel">Change Map</span>
+                </button>
+                <button id="btnQuickRandomMap" class="btn-sm btn-ghost selected-map-random-btn" type="button" title="Pick a random map">
+                  <span>Random</span>
+                </button>
+              </div>
+              <div id="lobbyMapGuestHint" class="selected-map-guest-hint hidden">Host picks the map</div>
+            </aside>
+          </div>
+        </main>
+
+        <!-- ==================== VIEW 3: SERVER MATCH HISTORY ==================== -->
+        <main id="viewHistory" class="main-stage hidden">
+          <div id="historyListHeader" class="section-head">
+            <div class="section-label">
+              <span class="bar"></span>
+              <span>Match History</span>
+            </div>
+            <button id="btnRefreshHistory" class="btn-sm btn-gold-outline" type="button">Refresh</button>
+          </div>
+          <div id="historyPlayerFilterBar" class="history-filter-bar hidden"></div>
+          <div id="historyList" class="history-list"></div>
+          <div id="historyDetail" class="history-detail-host hidden"></div>
+        </main>
+
+        <!-- ==================== VIEW 4: EMBEDDED MAP MAKER ==================== -->
+        <section id="viewMapMaker" class="main-stage mapmaker-stage hidden" aria-label="Map Maker">
+          <iframe id="mapMakerFrame" class="mapmaker-frame" title="Ants Map Maker" src="about:blank"></iframe>
+        </section>
+
+        <!-- ==================== BOTTOM 2-TAB CHAT DOCK ==================== -->
+        <div id="chatResizeHandle" class="resize-handle-h" title="Drag to resize chat"></div>
+        <section id="chatFull" class="chat-dock">
+          <div class="chat-head">
+            <div class="chat-head-left">
+              <div class="chat-tabs" role="tablist" aria-label="Chat channels">
+                <button id="chatTabGlobal" class="chat-tab active" type="button" role="tab" aria-selected="true" data-chattab="global">
+                  <span>Ants &amp; Uncles</span>
+                  <span id="badgeGlobalUnread" class="tab-unread-badge hidden">0</span>
+                </button>
+                <button id="chatTabRoom" class="chat-tab hidden" type="button" role="tab" aria-selected="false" data-chattab="room">
+                  <span>Room Chat</span>
+                  <span id="badgeRoomUnread" class="tab-unread-badge hidden">0</span>
+                </button>
+              </div>
+              <span id="globalChatStatus" class="chat-sub">Connecting...</span>
+              <span id="roomChatSub" class="chat-sub hidden">Room chat</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <button id="btnToggleChatChime" class="cp-chime-btn" type="button" title="Mention &amp; whisper chime: On" aria-label="Toggle mention chime" aria-pressed="true">&#9834;</button>
+              <button id="btnCollapseChat" class="btn-sm btn-ghost" type="button" style="height:22px;padding:0 8px;font-size:10px;">Collapse</button>
+            </div>
+          </div>
+          <div id="chatPinnedBanner" class="chat-pinned-banner hidden">
+            <div class="chat-pinned-body">
+              <span id="chatPinnedMeta" class="chat-pinned-meta">Pinned</span>
+              <span id="chatPinnedText" class="chat-pinned-text"></span>
+            </div>
+            <div class="chat-pinned-actions">
+              <button id="btnUnpinChat" class="btn-pin-act hidden" type="button">UNPIN</button>
+              <button id="btnDismissPin" class="btn-pin-act" type="button" aria-label="Dismiss">&times;</button>
+            </div>
+          </div>
+          <div class="chat-feed-wrap">
+            <div id="globalChatFeed" class="chat-feed"></div>
+            <div id="roomChatFeed" class="chat-feed hidden"></div>
+            <button id="btnChatJumpLatest" class="chat-jump-btn hidden" type="button">&#8595; New messages</button>
+          </div>
+          <div id="chatReplyBar" class="chat-reply-bar hidden"></div>
+          <form id="globalChatForm" class="chat-input-bar" autocomplete="off">
+            <input id="globalChatInput" class="chat-input-field" type="text" maxlength="300" placeholder="Message Ants &amp; Uncles... (/ commands, @ mention)" />
+            <span id="globalChatCharCount" class="chat-char-count hidden"></span>
+            <button id="globalChatSendBtn" class="btn-sm btn-emerald" type="submit">Send</button>
+          </form>
+          <form id="roomChatForm" class="chat-input-bar hidden" autocomplete="off">
+            <input id="roomChatInput" class="chat-input-field" type="text" maxlength="100" placeholder="Message room... (/ commands, @ mention)" />
+            <span id="roomChatCharCount" class="chat-char-count hidden"></span>
+            <button class="btn-sm btn-emerald" type="submit">Send</button>
+          </form>
+        </section>
+
+        <section id="chatCompact" class="chat-dock compact hidden">
+          <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+            <span class="chat-title">&#9650; Ants &amp; Uncles Chat</span>
+            <span id="chatUnreadBadge" class="badge open hidden">0 Unread</span>
+            <span id="chatCompactPreview" style="font-size:12px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+              Global chat minimized
+            </span>
+          </div>
+          <button id="btnExpandChat" class="btn-sm btn-ghost" type="button">Expand Chat</button>
+        </section>
+      </div>
+
+      <div id="sidebarResizeHandle" class="resize-handle-v" title="Drag to resize sidebar"></div>
+      <div id="mobileDrawerBackdrop" class="mobile-drawer-backdrop hidden" aria-hidden="true"></div>
+
+      <!-- ==================== RIGHT ONLINE PLAYERS SIDEBAR ==================== -->
+      <aside id="rightSidebar" class="sidebar">
+        <div class="sidebar-head">
+          <div class="sidebar-title-row">
+            <span class="sidebar-title">Online Players</span>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span id="sidebarOnlineBadge" class="count-badge">0</span>
+              <button id="btnCloseMobileSidebar" class="btn-close-drawer" type="button" aria-label="Close Players Drawer">&times;</button>
+            </div>
+          </div>
+          <div class="seg-mini" id="sidebarFilterTabs">
+            <button class="active" type="button" data-pfilter="all">Everyone</button>
+            <button type="button" data-pfilter="active">Active</button>
+          </div>
+        </div>
+
+        <div id="playerList" class="player-list"></div>
+
+        <div id="sidebarAntShowcase" class="sidebar-ant-showcase" role="button" tabindex="0" title="Click to cycle 3D colony showcase">
+          <div id="sidebarShowcaseStage" class="sidebar-showcase-stage" aria-hidden="true"></div>
+          <div class="sidebar-showcase-meta">
+            <span id="sidebarShowcaseTag" class="sidebar-showcase-tag">Colony Vanguard</span>
+            <span id="sidebarShowcaseLabel" class="sidebar-showcase-label">3D Ant Forces</span>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- ==================== MOBILE 3-TAB BOTTOM NAVIGATION (<= 768px / <= 500px height) ==================== -->
+    <nav id="mobileBottomTabs" class="mobile-tab-bar" role="tablist" aria-label="Mobile sections">
+      <button id="mobileTabGames" class="mobile-tab-btn active" type="button" role="tab" aria-selected="true" data-mobile-tab="games">
+        <svg class="mobile-tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+          <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+          <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+          <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+        </svg>
+        <span id="mobileTabGamesLabel" class="mobile-tab-label">Games</span>
+      </button>
+
+      <button id="mobileTabChat" class="mobile-tab-btn" type="button" role="tab" aria-selected="false" data-mobile-tab="chat">
+        <svg class="mobile-tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+        </svg>
+        <span class="mobile-tab-label">Chat</span>
+        <span id="mobileTabChatBadge" class="mobile-tab-badge is-unread hidden">0</span>
+      </button>
+
+      <button id="mobileTabPlayers" class="mobile-tab-btn" type="button" role="tab" aria-selected="false" data-mobile-tab="players">
+        <svg class="mobile-tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+          <circle cx="9" cy="7" r="4"></circle>
+          <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+          <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+        </svg>
+        <span class="mobile-tab-label">Players</span>
+        <span id="mobileTabPlayersBadge" class="mobile-tab-badge is-count">0</span>
+      </button>
+    </nav>
+
+    <!-- ==================== SETTINGS & PROFILE MODAL ==================== -->
+    <div id="settingsOverlay" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+      <div class="settings-modal">
+        <div class="modal-head">
+          <div class="modal-head-left">
+            <div class="modal-head-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+              </svg>
+            </div>
+            <div>
+              <span id="settingsModalTitle" class="modal-title">Settings &amp; Profile</span>
+              <div class="modal-subtitle">Personalize themes, audio, display, controls, and client profile</div>
+            </div>
+          </div>
+          <button id="btnCloseSettings" class="modal-close" type="button" aria-label="Close settings">&times;</button>
+        </div>
+
+        <div class="modal-body">
+          <nav class="settings-nav" id="settingsNav" aria-label="Settings categories">
+            <button class="s-nav-item active" type="button" data-stab="appearance">
+              <svg class="s-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="13.5" cy="6.5" r="1.5"></circle>
+                <circle cx="17.5" cy="10.5" r="1.5"></circle>
+                <circle cx="8.5" cy="7.5" r="1.5"></circle>
+                <circle cx="6.5" cy="12.5" r="1.5"></circle>
+                <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6z"></path>
+              </svg>
+              <span>Appearance</span>
+            </button>
+            <button class="s-nav-item" type="button" data-stab="audio">
+              <svg class="s-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+              </svg>
+              <span>Audio</span>
+            </button>
+            <button class="s-nav-item" type="button" data-stab="video">
+              <svg class="s-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+                <line x1="8" y1="21" x2="16" y2="21"></line>
+                <line x1="12" y1="17" x2="12" y2="21"></line>
+              </svg>
+              <span>Video &amp; Display</span>
+            </button>
+            <button class="s-nav-item" type="button" data-stab="gameplay">
+              <svg class="s-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="6" y1="12" x2="10" y2="12"></line>
+                <line x1="8" y1="10" x2="8" y2="14"></line>
+                <line x1="15" y1="13" x2="15.01" y2="13"></line>
+                <line x1="18" y1="11" x2="18.01" y2="11"></line>
+                <rect x="2" y="6" width="20" height="12" rx="4"></rect>
+              </svg>
+              <span>Gameplay &amp; Controls</span>
+            </button>
+            <button class="s-nav-item" type="button" data-stab="account">
+              <svg class="s-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                <circle cx="12" cy="7" r="4"></circle>
+              </svg>
+              <span>Profile &amp; Updates</span>
+            </button>
+            <button class="s-nav-item" type="button" data-stab="credits">
+              <svg class="s-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"></circle>
+                <line x1="12" y1="16" x2="12" y2="12"></line>
+                <line x1="12" y1="8" x2="12.01" y2="8"></line>
+              </svg>
+              <span>Credits</span>
+            </button>
+          </nav>
+
+          <div class="settings-content">
+            <!-- Appearance Tab -->
+            <div id="stabAppearance" class="settings-pane">
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Hub Theme</div>
+                    <div class="s-card-desc">Click any theme to live-preview across the entire hub. Save to keep your choice.</div>
+                  </div>
+                  <span id="activeThemeBadge" class="theme-current-pill">Colony Obsidian</span>
+                </div>
+                <div id="themeGrid" class="theme-grid" role="radiogroup" aria-label="Choose hub theme"></div>
+              </div>
+            </div>
+
+            <!-- Audio Tab -->
+            <div id="stabAudio" class="settings-pane hidden">
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Audio Levels</div>
+                    <div class="s-card-desc">Synced directly with the game&rsquo;s settings.ini audio mix.</div>
+                  </div>
+                </div>
+                <div class="toggle-row">
+                  <div>
+                    <div class="toggle-title">Mute All Audio</div>
+                    <div class="toggle-sub">Silence all in-game sound effects and music</div>
+                  </div>
+                  <button id="toggleAudioMute" class="switch toggle-switch" type="button" role="switch" aria-checked="false"></button>
+                </div>
+                <div class="s-divider"></div>
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <label class="rule-label" for="sliderMasterVol">Master Volume</label>
+                    <span id="valMasterVol" class="slider-val">100%</span>
+                  </div>
+                  <input id="sliderMasterVol" class="ui-range" type="range" min="0" max="100" value="100" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <label class="rule-label" for="sliderSoundVol">Sound Effects</label>
+                    <span id="valSoundVol" class="slider-val">100%</span>
+                  </div>
+                  <input id="sliderSoundVol" class="ui-range" type="range" min="0" max="100" value="100" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <label class="rule-label" for="sliderMusicVol">Music Volume</label>
+                    <span id="valMusicVol" class="slider-val">65%</span>
+                  </div>
+                  <input id="sliderMusicVol" class="ui-range" type="range" min="0" max="100" value="65" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Video & Display Tab -->
+            <div id="stabVideo" class="settings-pane hidden">
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Display &amp; Window</div>
+                    <div class="s-card-desc">Configure screen mode, resolution, monitor target, and aspect ratio.</div>
+                  </div>
+                </div>
+                <div class="seg-2" id="setDisplayModeGroup">
+                  <button class="seg-btn active" type="button" data-value="fullscreen">Fullscreen</button>
+                  <button class="seg-btn" type="button" data-value="windowed">Windowed</button>
+                </div>
+                <div class="field-grid-2">
+                  <div class="s-field">
+                    <label class="rule-label" for="setResolution">Windowed Resolution</label>
+                    <select id="setResolution" class="ui-select">
+                      <option value="1280x720">1280 &times; 720 (HD)</option>
+                      <option value="1600x900">1600 &times; 900 (HD+)</option>
+                      <option value="1920x1080">1920 &times; 1080 (Full HD)</option>
+                      <option value="2560x1440">2560 &times; 1440 (QHD)</option>
+                      <option value="3840x2160">3840 &times; 2160 (4K UHD)</option>
+                    </select>
+                  </div>
+                  <div class="s-field">
+                    <label class="rule-label" for="setMonitor">Target Monitor</label>
+                    <select id="setMonitor" class="ui-select"></select>
+                  </div>
+                </div>
+                <div class="s-field">
+                  <label class="rule-label" for="setAspectRatio">Aspect Ratio</label>
+                  <select id="setAspectRatio" class="ui-select">
+                    <option value="16:9">16:9 (Widescreen)</option>
+                    <option value="16:10">16:10</option>
+                    <option value="3:2">3:2</option>
+                    <option value="4:3">4:3</option>
+                    <option value="20:9">20:9 (Ultrawide)</option>
+                    <option value="21:9">21:9 (Ultrawide)</option>
+                    <option value="32:9">32:9 (Super Ultrawide)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">3D Graphics</div>
+                    <div class="s-card-desc">Tune 3D shadow resolution, shader detail, and dynamic sun shadows.</div>
+                  </div>
+                </div>
+                <div class="s-field">
+                  <label class="rule-label">3D Graphics Quality</label>
+                  <div class="seg-2" id="setGraphicsQualityGroup" style="grid-template-columns: repeat(3, 1fr);">
+                    <button class="seg-btn" type="button" data-value="low">Low</button>
+                    <button class="seg-btn" type="button" data-value="medium">Medium</button>
+                    <button class="seg-btn active" type="button" data-value="high">High</button>
+                  </div>
+                </div>
+                <div class="s-divider"></div>
+                <div class="toggle-row">
+                  <div>
+                    <div class="toggle-title">Shadows</div>
+                    <div class="toggle-sub">Dynamic 3D sun shadows under ants, hills, and plants</div>
+                  </div>
+                  <button id="toggleShadows" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
+                </div>
+              </div>
+
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Overlays &amp; Hub Behavior</div>
+                    <div class="s-card-desc">Performance telemetry and desktop launcher behavior.</div>
+                  </div>
+                </div>
+                <div class="field-grid-2">
+                  <div class="toggle-row toggle-box">
+                    <div>
+                      <div class="toggle-title">Show FPS</div>
+                      <div class="toggle-sub">Frame rate counter in match</div>
+                    </div>
+                    <button id="toggleShowFps" class="switch toggle-switch" type="button" role="switch" aria-checked="false"></button>
+                  </div>
+                  <div class="toggle-row toggle-box">
+                    <div>
+                      <div class="toggle-title">Show Ping</div>
+                      <div class="toggle-sub">Network latency in match</div>
+                    </div>
+                    <button id="toggleShowPing" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
+                  </div>
+                </div>
+                <div class="s-divider"></div>
+                <div class="toggle-row">
+                  <div>
+                    <div class="toggle-title">Auto-minimize hub on launch</div>
+                    <div class="toggle-sub">Minimize while playing and restore when match ends</div>
+                  </div>
+                  <button id="toggleAutoMinimize" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Gameplay & Controls Tab -->
+            <div id="stabGameplay" class="settings-pane hidden">
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Camera &amp; Cursor</div>
+                    <div class="s-card-desc">Tune map scrolling responsiveness and cursor scale.</div>
+                  </div>
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <label class="rule-label" for="sliderScrollSpeed">Camera Scroll Speed</label>
+                    <span id="valScrollSpeed" class="slider-val">50</span>
+                  </div>
+                  <input id="sliderScrollSpeed" class="ui-range" type="range" min="0" max="99" value="50" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <label class="rule-label" for="sliderCursorSize">Cursor Size</label>
+                    <span id="valCursorSize" class="slider-val">32 px</span>
+                  </div>
+                  <input id="sliderCursorSize" class="ui-range" type="range" min="0" max="99" value="50" />
+                </div>
+                <div class="s-divider"></div>
+                <div class="toggle-row">
+                  <div>
+                    <div class="toggle-title">Map Zoom</div>
+                    <div class="toggle-sub">Allow wheel and pinch zoom; Off locks view to the original 1:1 field of view</div>
+                  </div>
+                  <button id="toggleMapZoom" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
+                </div>
+              </div>
+
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Unit Health &amp; In-Game UI</div>
+                    <div class="s-card-desc">Control health indicators, floating combat text, and match chat.</div>
+                  </div>
+                </div>
+                <div class="field-grid-2">
+                  <div class="s-field">
+                    <label class="rule-label" for="setAntHealth">Ant Health Indicators</label>
+                    <select id="setAntHealth" class="ui-select">
+                      <option value="hurt">Hurt Ants Only</option>
+                      <option value="all">Always Show</option>
+                      <option value="off">Off</option>
+                    </select>
+                  </div>
+                  <div class="s-field">
+                    <label class="rule-label" for="setHealthStyle">Indicator Style</label>
+                    <select id="setHealthStyle" class="ui-select">
+                      <option value="bar">Health Bar</option>
+                      <option value="number">Numeric HP</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="s-divider"></div>
+                <div class="toggle-row">
+                  <div>
+                    <div class="toggle-title">Floating Damage / Heal Numbers</div>
+                    <div class="toggle-sub">Show hit and heal numbers above ants</div>
+                  </div>
+                  <button id="toggleHealthChanges" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
+                </div>
+                <div class="toggle-row">
+                  <div>
+                    <div class="toggle-title">Participate in In-Game Chat</div>
+                    <div class="toggle-sub">Display and send match chat messages</div>
+                  </div>
+                  <button id="toggleInGameChat" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Profile & Updates Tab -->
+            <div id="stabAccount" class="settings-pane hidden">
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Player Profile</div>
+                    <div class="s-card-desc">Your display name in lobbies and offline or unlinked matches.</div>
+                  </div>
+                </div>
+                <div class="s-field">
+                  <label class="rule-label" for="setPlayerName">Display Name</label>
+                  <input id="setPlayerName" class="text-input" type="text" maxlength="32" placeholder="Your in-game name" />
+                </div>
+              </div>
+
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Client Updates</div>
+                    <div class="s-card-desc">Stay current with the latest hub and engine improvements.</div>
+                  </div>
+                </div>
+                <div class="s-update-row">
+                  <div>
+                    <div class="toggle-title">Ants &amp; Uncles <span id="settingsAppVersion" class="mono version-chip">v0.1.0</span></div>
+                    <div id="updaterStatusLabel" class="toggle-sub">Automatic updates enabled for packaged releases.</div>
+                  </div>
+                  <button id="btnCheckUpdates" class="btn-sm btn-gold-outline" type="button">Check for Updates</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Credits Tab -->
+            <div id="stabCredits" class="settings-pane hidden">
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Open-Source Libraries &amp; Fonts</div>
+                    <div class="s-card-desc">Ants &amp; Uncles is built with these open-source projects.</div>
+                  </div>
+                </div>
+                <div class="credit-list">
+                  <div class="credit-item">
+                    <div class="credit-name"><strong>Libre Franklin</strong> <span class="credit-license">SIL Open Font License 1.1</span></div>
+                    <div class="toggle-sub">The Libre Franklin Project Authors (UI &amp; in-game typography)</div>
+                  </div>
+                  <div class="credit-item">
+                    <div class="credit-name"><strong>SDL2 &amp; SDL2_ttf</strong> <span class="credit-license">zlib License</span></div>
+                    <div class="toggle-sub">Simple DirectMedia Layer, FreeType, and HarfBuzz</div>
+                  </div>
+                  <div class="credit-item">
+                    <div class="credit-name"><strong>dr_mp3</strong> <span class="credit-license">MIT-0 / Public Domain</span></div>
+                    <div class="toggle-sub">David Reid (MP3 audio decoding)</div>
+                  </div>
+                  <div class="credit-item">
+                    <div class="credit-name"><strong>Mbed TLS &amp; cgltf</strong> <span class="credit-license">Apache-2.0 / MIT</span></div>
+                    <div class="toggle-sub">TLS/X.509 networking and glTF 2.0 3D asset parsing</div>
+                  </div>
+                  <div class="credit-item">
+                    <div class="credit-name"><strong>Electron, Chromium &amp; Node.js</strong> <span class="credit-license">MIT / BSD-3-Clause</span></div>
+                    <div class="toggle-sub">Desktop client runtime powering Ants &amp; Uncles</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-foot">
+          <button id="btnResetSettings" class="btn-sm btn-ghost modal-foot-btn" type="button">Reset to Defaults</button>
+          <div class="modal-foot-actions">
+            <button id="btnCancelSettings" class="btn-sm btn-ghost modal-foot-btn" type="button">Cancel</button>
+            <button id="btnSaveSettings" class="btn-sm btn-emerald modal-foot-btn modal-save-btn" type="button">Save &amp; Apply</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== FIRST-TIME SET YOUR USERNAME MODAL ==================== -->
+    <div id="usernameOverlay" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="usernameModalTitle">
+      <div class="prompt-modal">
+        <div class="modal-head">
+          <span id="usernameModalTitle" class="modal-title">Set Your Username</span>
+        </div>
+        <div class="prompt-body">
+          <p class="prompt-desc">Choose a display name for lobbies and matches, or sign in with Discord to chat and sync your identity.</p>
+          <form id="firstUsernameForm" class="prompt-form" autocomplete="off">
+            <label class="rule-label" for="firstUsernameInput">Username</label>
+            <input id="firstUsernameInput" class="text-input" type="text" maxlength="24" placeholder="Enter your username..." />
+            <button id="btnSaveFirstUsername" class="btn-sm btn-emerald prompt-btn-full" type="submit">Continue</button>
+          </form>
+          <div class="prompt-divider"><span>or</span></div>
+          <button id="btnFirstDiscordLogin" class="btn-sm btn-discord prompt-btn-full" type="button">Sign in with Discord</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== HOST GAME PROMPT MODAL ==================== -->
+    <div id="hostPromptOverlay" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="hostPromptTitle">
+      <div class="prompt-modal">
+        <div class="modal-head">
+          <span id="hostPromptTitle" class="modal-title">Host a Game</span>
+          <button id="btnCloseHostPrompt" class="modal-close" type="button" aria-label="Close">&times;</button>
+        </div>
+        <div class="prompt-body">
+          <p class="prompt-desc">How would you like to host this match?</p>
+          <div class="host-choice-list">
+            <button id="btnHostPublic" class="host-choice-card" type="button">
+              <div class="host-choice-title">Public Game</div>
+              <div class="host-choice-sub">Listed in Open &amp; Waiting Rooms so anyone can join.</div>
+            </button>
+            <button id="btnHostPrivate" class="host-choice-card" type="button">
+              <div class="host-choice-title">Private Game</div>
+              <div class="host-choice-sub">Invite-only room with a shareable room code.</div>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== MAP PICKER MODAL (CLICK-TO-OPEN, AUTO-CLOSE) ==================== -->
+    <dialog id="mapPickerModal" class="map-picker-dialog" closedby="any" aria-labelledby="mapPickerModalTitle">
+      <div class="modal-head map-picker-modal-head">
+        <div class="modal-head-left">
+          <div class="modal-head-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon>
+              <line x1="8" y1="2" x2="8" y2="18"></line>
+              <line x1="16" y1="6" x2="16" y2="22"></line>
+            </svg>
+          </div>
+          <div>
+            <h1 id="mapPickerModalTitle" class="modal-title">Choose Map</h1>
+            <div id="mapPickerModalSubtitle" class="modal-subtitle">Select a map to update your lobby and close automatically</div>
+          </div>
+        </div>
+        <div class="map-picker-modal-head-right">
+          <span id="mapCatalogCountBadge" class="theme-current-pill">Loading maps&hellip;</span>
+          <button id="btnCloseMapPicker" class="modal-close" type="button" aria-label="Close map picker">&times;</button>
+        </div>
+      </div>
+      <div class="map-picker-modal-body">
+        <div id="mapPickerMount" class="map-picker-mount"></div>
+      </div>
+    </dialog>
+
+    <!-- ==================== STARTUP SPLASH (~1s) ==================== -->
+    <div id="splashOverlay" class="splash-overlay">
+      <div class="splash-logo-wrap">
+        <img src="../../assets/ui_3d/ants_logo.png" alt="ants!" />
+      </div>
+      <div class="splash-loader">
+        <div class="splash-track">
+          <div id="splashBar" class="splash-bar"></div>
+        </div>
+        <div class="splash-status">Connecting to Ants &amp; Uncles&hellip;</div>
+      </div>
+    </div>
+
+    <!-- Toast Notifications -->
+    <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+  </div>
+
+  <script src="../src/themes.js"></script>
+  <script src="../src/lobby_pool.js"></script>
+  <script src="../src/lobby_teams.js"></script>
+  <script src="../src/map_catalog.js"></script>
+  <script src="../../web/front/name_letters.js"></script>
+  <script src="../../web/front/lobby_net.js"></script>
+  <script src="platform_bridge.js"></script>
+  <script src="map_picker.js"></script>
+  <script src="match_detail.js"></script>
+  <script src="match_history.js"></script>
+  <script src="ui_modals.js"></script>
+  <script src="chat_plus.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -21,6 +21,32 @@ constexpr uint32_t kMaxFailedStarts = 5;             // a room whose start is ca
 int64_t micros_since(std::chrono::steady_clock::time_point began) { return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began).count(); }
 }  // namespace
 
+uint32_t room_slot_of_code(const std::string& code) noexcept {
+    if (code.size() < 2) return 0;
+    auto parse_pos_uint = [](const std::string& s, size_t pos, size_t end) noexcept -> uint32_t {
+        if (pos >= end || end - pos > 6 || s[pos] < '1' || s[pos] > '9') return 0;
+        uint32_t v = 0;
+        for (size_t i = pos; i < end; ++i) {
+            if (s[i] < '0' || s[i] > '9') return 0;
+            v = v * 10u + static_cast<uint32_t>(s[i] - '0');
+        }
+        return v;
+    };
+    if (code.size() > 5 && code.compare(0, 5, "room-") == 0) {
+        return parse_pos_uint(code, 5, code.size());
+    }
+    if (code.size() > 4 && code.compare(0, 4, "bot-") == 0) {
+        return parse_pos_uint(code, 4, code.size());
+    }
+    if (code[0] == 'p') {
+        const size_t dash = code.find('-', 1);
+        if (dash != std::string::npos && dash > 1 && dash + 1 < code.size()) {
+            return parse_pos_uint(code, 1, dash);
+        }
+    }
+    return 0;
+}
+
 const char* room_state_name(RoomState state) noexcept {
     switch (state) {
         case RoomState::Waiting: return "waiting";
@@ -860,7 +886,7 @@ void Room::replay_begin(const net::StartMsg& start) {
             const net::SlotState state = lobby_.room().slots[seat].state;
             if ((start.roster & (1u << seat)) != 0 && (state == net::SlotState::Host || state == net::SlotState::Client)) ++people;
         }
-        live_id_ = live_board_->begin(*recorder_, people);           // (from now on a visitor can watch the match, late when people play it: live_board.hpp)
+        live_id_ = live_board_->begin(*recorder_, people, room_slot_of_code(spec_.code));           // (from now on a visitor can watch the match, late when people play it: live_board.hpp)
     }
 }
 
@@ -1235,6 +1261,7 @@ void Room::list_seats(ListedSeats& out, size_t free_now) const {
     out.bots = static_cast<uint8_t>(lobby_.bot_colors());
     out.free_colors = static_cast<uint8_t>(free_now);
     out.size = static_cast<uint8_t>(lobby_.match_colors());
+    out.slot = room_slot_of_code(spec_.code);
 }
 
 // A public lobby room that a newcomer can join now (room.hpp).

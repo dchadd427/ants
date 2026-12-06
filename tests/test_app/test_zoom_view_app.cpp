@@ -207,12 +207,9 @@ void test_app_wheel() {
             app.sim().form_alliance(0, 2);
             app.sim().tick();
             app.hud().request_team_up(app.sim(), 1);
-            check(app.hud().alliance_dialog() == HUD::AllianceDialog::BreakConfirm, pic + "(an alliance question is open)");
+            check(app.hud().alliance_dialog() == HUD::AllianceDialog::None, pic + "(mid-game alliance dialog suppressed)");
             notch(app, +1);
-            check(app.zoom() == 1.0f, pic + "no zoom with an alliance question open");
-            app.hud().handle_key_down('n', app.sim(), app.renderer().camera());
-            notch(app, +1);
-            check(app.zoom() == in1, pic + "... and zoom when everything is closed again");
+            check(app.zoom() == in1, pic + "... and zoom remains allowed");
             notch(app, -1);
             // the results screen
             app.scorecard().show(app.sim().get_world_state().match_result, 0);
@@ -678,6 +675,40 @@ void test_app_guards() {
             app.renderer().camera().set_zoom(2.0f, view.w / 2, view.h / 2, app.sim().grid().width(), app.sim().grid().height());
             app.run_frame_with_delta(0.016f);
             check(app.zoom() == 2.0f, "(clamp) 2 is the most, and is left alone");
+
+            // 4. Map zoom preference (game_menu::kZoomEnabled): Off locks to original 1:1 FOV and ignores wheel/API; On restores remembered zoom
+            check(app.game_menu_get(game_menu::kZoomEnabled) == 1, "(zoom_enabled) on by default");
+            check(app.set_zoom(0.5f, view.x + 200, view.y + 150) && app.zoom() == 0.5f, "(zoom_enabled) zoomed out to 0.5 while enabled");
+            check(app.game_menu_set(game_menu::kZoomEnabled, 0, true), "(zoom_enabled) toggled Off");
+            check(app.zoom() == 1.0f && app.zoom_limits() == zoom::Limits::only_normal() && app.zoom_levels() == only_one,
+                  "(zoom_enabled) Off locks immediately to original 1:1 FOV");
+            check(app.remembered_zoom() == 0.5f, "(zoom_enabled) preserves remembered zoom while disabled");
+            app.note_pointer(view.x + 200, view.y + 150);
+            notch(app, -1);
+            notch(app, +1);
+            check(app.zoom() == 1.0f && !app.view_zoom_allowed(view.x + 200, view.y + 150), "(zoom_enabled) wheel and view_zoom_allowed blocked when Off");
+            check(!app.set_zoom(0.5f, view.x + 200, view.y + 150) && !app.step_zoom(-1, view.x + 200, view.y + 150) && app.zoom() == 1.0f,
+                  "(zoom_enabled) set_zoom and step_zoom stay locked at 1.0 when Off");
+            check(app.game_menu_set(game_menu::kZoomEnabled, 1, true), "(zoom_enabled) toggled back On");
+            check(app.zoom() == 0.5f && app.zoom_limits() == zoom::Limits::any(), "(zoom_enabled) On restores remembered zoom and unlocks limits");
+            notch(app, +1);
+            check(app.zoom() > 0.5f, "(zoom_enabled) wheel zooms again after re-enabling");
+
+            // 5. Continuous sub-pixel 3D camera panning & arbitrary zoom (overscroll_px > 0)
+            ViewportCamera cam3d = app.renderer().camera();
+            cam3d.overscroll_px = 6 * TILE_SIZE;
+            cam3d.zoom = 1.0f;
+            cam3d.set_origin(120.0, 140.0, app.sim().grid().width(), app.sim().grid().height());
+            cam3d.scroll_screen_f(1.37f, -2.63f, app.sim().grid().width(), app.sim().grid().height());
+            check(std::fabs(cam3d.x - 121.37f) < 1e-3f && std::fabs(cam3d.y - 137.37f) < 1e-3f,
+                  "(3d smooth pan) preserves continuous sub-pixel coordinates without snapping");
+            cam3d.set_zoom(0.8342f, view.w / 2, view.h / 2, app.sim().grid().width(), app.sim().grid().height());
+            check(std::fabs(cam3d.zoom - 0.8342f) < 1e-5f, "(3d smooth zoom) preserves arbitrary continuous zoom level");
+            cam3d.scroll_screen_f(0.5f, 0.25f, app.sim().grid().width(), app.sim().grid().height());
+            const float expected_dx = 0.5f / 0.8342f;
+            const float expected_dy = 0.25f / 0.8342f;
+            check(expected_dx > 0.59f && expected_dy > 0.29f && std::isfinite(cam3d.x) && std::isfinite(cam3d.y),
+                  "(3d smooth pan) fractional scroll at continuous zoom stays finite and sub-pixel");
         }
     }
 }

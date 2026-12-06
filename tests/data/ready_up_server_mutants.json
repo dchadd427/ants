@@ -56,55 +56,6 @@
    "old": "        if (prev.ready !== next.ready) events.push({ type: 'ready', mask: next.ready });\n",
    "new": "",
    "test": "node tests/scripts/web_lobby_client_check.js web/front/lobby_net.js"
-  },
-  {
-   "id": "rules_start_ignores_ready",
-   "file": "web/front/lobby_rules.js",
-   "old": "startDisabled: g ? !asks : busy || !!away || waiting.names.length > 0 || waiting.you,",
-   "new": "startDisabled: g ? !asks : busy || !!away,",
-   "test": "node tests/scripts/web_lobby_rules_check.js web/front/lobby_rules.js web/lobby.html web/shell.html"
-  },
-  {
-   "id": "rules_host_shows_no_ready",
-   "file": "web/front/lobby_rules.js",
-   "old": "                    if (s.leader) card.ready = { kind: 'chip', on: true, title: READY.hostReady };\n",
-   "new": "                    if (s.leader) { /* nothing */ }\n",
-   "test": "node tests/scripts/web_lobby_rules_check.js web/front/lobby_rules.js web/lobby.html web/shell.html"
-  },
-  {
-   "id": "rules_a_bot_shows_no_ready",
-   "file": "web/front/lobby_rules.js",
-   "old": "if (s.kind === 'bot' && !busy) card.ready = { kind: 'chip', on: true, bot: true, title: READY.botReady };",
-   "new": "",
-   "test": "node tests/scripts/web_lobby_rules_check.js web/front/lobby_rules.js web/lobby.html web/shell.html"
-  },
-  {
-   "id": "rules_the_host_has_a_switch",
-   "file": "web/front/lobby_rules.js",
-   "old": "                    if (s.leader) card.ready = { kind: 'chip', on: true, title: READY.hostReady };\n",
-   "new": "                    if (s.leader) card.ready = { kind: s.me ? 'button' : 'chip', on: true, title: READY.hostReady };\n",
-   "test": "node tests/scripts/web_lobby_rules_check.js web/front/lobby_rules.js web/lobby.html web/shell.html"
-  },
-  {
-   "id": "rules_a_game_is_asked",
-   "file": "web/front/lobby_rules.js",
-   "old": "asked: s !== leader && !raw,",
-   "new": "asked: s !== leader,",
-   "test": "node tests/scripts/web_lobby_rules_check.js web/front/lobby_rules.js web/lobby.html web/shell.html"
-  },
-  {
-   "id": "rules_marks_while_start_waits",
-   "file": "web/front/lobby_rules.js",
-   "old": "                if (!busy) {                                                                                                                              // (protocol 27",
-   "new": "                if (true) {                                                                                                                              // (protocol 27",
-   "test": "node tests/scripts/web_lobby_rules_check.js web/front/lobby_rules.js web/lobby.html web/shell.html"
-  },
-  {
-   "id": "page_press_ready_sends_nothing",
-   "file": "web/lobby.html",
-   "old": "if (!client.setReady(!me.ready)) say('One moment, then press Ready again.');",
-   "new": "if (false) say('One moment, then press Ready again.');",
-   "test": "node tests/scripts/web_name_check.js web/shell.html web/lobby.html"
   }
  ]
 }

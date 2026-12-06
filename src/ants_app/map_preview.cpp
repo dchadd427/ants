@@ -1,11 +1,16 @@
 #include "ants_app/map_preview.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdlib>
 #include <memory>
 
 #include "ants_app/minimap_tables.hpp"
 #include "ants_app/renderer.hpp"
+#include "ants_app/team_colors.hpp"
 #include "ants_sim/grid.hpp"
+#include "ants_sim/movement_tables.hpp"
 #include "ants_sim/sim_engine.hpp"
 
 namespace ants::app {
@@ -311,6 +316,642 @@ MapPreview render_map_preview(const assets::LevelData& level, const std::array<a
 
 MapPreview render_map_preview_in_box(const assets::LevelData& level, const std::array<assets::ColorRGBA, 256>& palette, int32_t inner) {
     return render_map_preview(level, palette, map_preview_size(level.width(), level.height(), inner));
+}
+
+namespace {
+
+struct PreviewRgb {
+    uint8_t r;
+    uint8_t g;
+    uint8_t b;
+};
+
+inline uint8_t preview_clamp_u8(int32_t v) noexcept {
+    return static_cast<uint8_t>(std::clamp<int32_t>(v, 0, 255));
+}
+
+inline PreviewRgb preview_lerp_rgb(PreviewRgb a, PreviewRgb b, float t) noexcept {
+    const float u = std::clamp(t, 0.0f, 1.0f);
+    return PreviewRgb{
+        preview_clamp_u8(static_cast<int32_t>(std::lround(static_cast<float>(a.r) + (static_cast<float>(b.r) - static_cast<float>(a.r)) * u))),
+        preview_clamp_u8(static_cast<int32_t>(std::lround(static_cast<float>(a.g) + (static_cast<float>(b.g) - static_cast<float>(a.g)) * u))),
+        preview_clamp_u8(static_cast<int32_t>(std::lround(static_cast<float>(a.b) + (static_cast<float>(b.b) - static_cast<float>(a.b)) * u))),
+    };
+}
+
+inline PreviewRgb preview_shade_rgb(PreviewRgb c, int32_t delta) noexcept {
+    return PreviewRgb{
+        preview_clamp_u8(static_cast<int32_t>(c.r) + delta),
+        preview_clamp_u8(static_cast<int32_t>(c.g) + delta),
+        preview_clamp_u8(static_cast<int32_t>(c.b) + delta),
+    };
+}
+
+inline PreviewRgb preview_to_rgb(assets::ColorRGBA c) noexcept {
+    return PreviewRgb{c.r, c.g, c.b};
+}
+
+inline float preview_hash2d_01(int32_t x, int32_t y, uint32_t seed) noexcept {
+    uint32_t h = static_cast<uint32_t>(x) * 374761393u + static_cast<uint32_t>(y) * 668265263u + seed * 1442695041u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    h ^= (h >> 16u);
+    return static_cast<float>(h & 0xFFFFu) / 65535.0f;
+}
+
+inline float preview_value_noise_2d(float x, float y, uint32_t seed) noexcept {
+    const int32_t x0 = static_cast<int32_t>(std::floor(x));
+    const int32_t y0 = static_cast<int32_t>(std::floor(y));
+    const float fx = x - static_cast<float>(x0);
+    const float fy = y - static_cast<float>(y0);
+    const float ux = fx * fx * (3.0f - 2.0f * fx);
+    const float uy = fy * fy * (3.0f - 2.0f * fy);
+    const float a = preview_hash2d_01(x0, y0, seed);
+    const float b = preview_hash2d_01(x0 + 1, y0, seed);
+    const float c = preview_hash2d_01(x0, y0 + 1, seed);
+    const float d = preview_hash2d_01(x0 + 1, y0 + 1, seed);
+    const float top = a + (b - a) * ux;
+    const float bot = c + (d - c) * ux;
+    return top + (bot - top) * uy;
+}
+
+inline float preview_smoothstep(float edge0, float edge1, float x) noexcept {
+    const float denom = edge1 - edge0;
+    if (std::abs(denom) < 1e-6f) return x >= edge1 ? 1.0f : 0.0f;
+    const float t = std::clamp((x - edge0) / denom, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+inline uint8_t preview_terrain_class_3d(const sim::TileCell& cell) noexcept {
+    if (cell.terrain_type == sim::TERRAIN_WATER || cell.surface_type == sim::SurfaceType::Water) return 2u;
+    if (cell.is_mud || cell.surface_type == sim::SurfaceType::Mud) return 3u;
+    if (cell.surface_type == sim::SurfaceType::Slate) return 1u;
+    if (cell.surface_type == sim::SurfaceType::Gravel) return 4u;
+    return 0u;
+}
+
+inline bool preview_is_foliage_tile(uint16_t id) noexcept {
+    return (id >= 323u && id <= 326u) || (id >= 404u && id <= 421u) || (id >= 1320u && id <= 1329u);
+}
+
+inline bool preview_is_flower_tile(uint16_t id) noexcept {
+    return (id >= 410u && id <= 416u) || id == 420u || id == 421u;
+}
+
+inline bool preview_is_clover_tile(uint16_t id) noexcept {
+    return id >= 404u && id <= 408u;
+}
+
+inline bool preview_is_rock_tile(uint16_t id) noexcept {
+    return (id >= 287u && id <= 310u) || id == 1334u;
+}
+
+inline bool preview_is_start_marker_tile(uint16_t id) noexcept {
+    return id >= 152u && id <= 155u;
+}
+
+inline bool preview_is_anthill_tile(uint16_t id) noexcept {
+    return id >= 245u && id <= 248u;
+}
+
+inline void preview_set_px(std::vector<uint8_t>& rgba, int32_t rw, int32_t rh, int32_t x, int32_t y, PreviewRgb col) noexcept {
+    if (x < 0 || y < 0 || x >= rw || y >= rh) return;
+    const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(rw) + static_cast<size_t>(x)) * 4u;
+    rgba[idx + 0u] = col.r;
+    rgba[idx + 1u] = col.g;
+    rgba[idx + 2u] = col.b;
+    rgba[idx + 3u] = 255u;
+}
+
+inline void preview_blend_px(std::vector<uint8_t>& rgba, int32_t rw, int32_t rh,
+                             int32_t x, int32_t y, PreviewRgb col, uint8_t alpha) noexcept {
+    if (x < 0 || y < 0 || x >= rw || y >= rh || alpha == 0u) return;
+    const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(rw) + static_cast<size_t>(x)) * 4u;
+    const int32_t a = static_cast<int32_t>(alpha);
+    const int32_t inv = 255 - a;
+    rgba[idx + 0u] = static_cast<uint8_t>((static_cast<int32_t>(col.r) * a + static_cast<int32_t>(rgba[idx + 0u]) * inv + 127) / 255);
+    rgba[idx + 1u] = static_cast<uint8_t>((static_cast<int32_t>(col.g) * a + static_cast<int32_t>(rgba[idx + 1u]) * inv + 127) / 255);
+    rgba[idx + 2u] = static_cast<uint8_t>((static_cast<int32_t>(col.b) * a + static_cast<int32_t>(rgba[idx + 2u]) * inv + 127) / 255);
+    rgba[idx + 3u] = 255u;
+}
+
+void draw_preview_3d_anthill(std::vector<uint8_t>& rgba, int32_t rw, int32_t rh,
+                             int32_t cx, int32_t cy, uint8_t team_id, int32_t radius) noexcept {
+    const size_t t = static_cast<size_t>(team_id & 3u);
+    const bool is_black = (t == 3u);
+    const PreviewRgb team_fill = preview_to_rgb(team_colors::minimap_fill(team_id));
+    const PreviewRgb team_rim = preview_to_rgb(team_colors::minimap_rim(team_id));
+    const PreviewRgb team_deep = preview_to_rgb(team_colors::minimap_deep(team_id));
+    constexpr PreviewRgb kOutline{7, 11, 16};
+
+    const int32_t body_manh = radius + 1;
+    const int32_t halo_r = radius + 1;
+    const int32_t halo_manh = radius + 2;
+
+    // Soft SE ground drop shadow beneath the raised anthill mound
+    for (int32_t dy = -radius; dy <= radius; ++dy) {
+        for (int32_t dx = -radius; dx <= radius; ++dx) {
+            if (std::abs(dx) + std::abs(dy) > body_manh) continue;
+            preview_blend_px(rgba, rw, rh, cx + dx + 2, cy + dy + 2, kOutline, 46u);
+            preview_blend_px(rgba, rw, rh, cx + dx + 1, cy + dy + 1, kOutline, 96u);
+        }
+    }
+
+    // 1px dark octagonal outline halo
+    for (int32_t dy = -halo_r; dy <= halo_r; ++dy) {
+        for (int32_t dx = -halo_r; dx <= halo_r; ++dx) {
+            const int32_t adx = std::abs(dx);
+            const int32_t ady = std::abs(dy);
+            if (adx + ady > halo_manh) continue;
+            if (adx <= radius && ady <= radius && adx + ady <= body_manh) continue;
+            preview_blend_px(rgba, rw, rh, cx + dx, cy + dy, kOutline, 235u);
+        }
+    }
+
+    // Crisp octagonal fort/mound body
+    const PreviewRgb fill = is_black ? team_rim : team_fill;
+    const PreviewRgb inner_col = is_black ? team_fill : team_deep;
+    const PreviewRgb hi = is_black ? PreviewRgb{255, 255, 255} : team_rim;
+
+    for (int32_t dy = -radius; dy <= radius; ++dy) {
+        for (int32_t dx = -radius; dx <= radius; ++dx) {
+            const int32_t adx = std::abs(dx);
+            const int32_t ady = std::abs(dy);
+            if (adx + ady > body_manh) continue;
+            PreviewRgb col = fill;
+            if (is_black) {
+                if (adx <= 1 && ady <= 1) {
+                    col = (dx == 0 && dy == 0) ? hi : inner_col;
+                }
+            } else {
+                if (dx == 0 && dy == 0) {
+                    col = inner_col;
+                } else if (dx <= 0 && dy <= 0 && (adx + ady) <= radius) {
+                    col = hi;
+                } else if (dx == radius || dy == radius) {
+                    col = preview_shade_rgb(fill, -26);
+                }
+            }
+            preview_set_px(rgba, rw, rh, cx + dx, cy + dy, col);
+        }
+    }
+}
+
+}  // namespace
+
+MapPreview render_map_preview_3d_in_box(const assets::LevelData& level, int32_t inner) {
+    MapPreview out;
+    sim::Grid grid;
+    if (inner <= 0 || !grid.init_from_level(level)) return out;
+    const int32_t map_w = static_cast<int32_t>(grid.width());
+    const int32_t map_h = static_cast<int32_t>(grid.height());
+    if (map_w <= 0 || map_h <= 0) return out;
+
+    const MapPreviewSize fit = map_preview_fit(grid.width(), grid.height(), inner);
+    if (fit.width <= 0 || fit.height <= 0) return out;
+
+    const int32_t rw = fit.width;
+    const int32_t rh = fit.height;
+    const size_t pixel_count = static_cast<size_t>(rw) * static_cast<size_t>(rh);
+
+    out.width = rw;
+    out.height = rh;
+    out.scale = 0;
+    out.sampled = false;
+    out.cols = grid.width();
+    out.rows = grid.height();
+    out.players = static_cast<uint32_t>(grid.anthills().size());
+    out.rendered = false;
+    out.rgba.assign(pixel_count * 4u, 255u);
+
+    const size_t stride = static_cast<size_t>(map_w);
+    const size_t total_cells = stride * static_cast<size_t>(map_h);
+    std::vector<uint8_t> cls_grid(total_cells, 0u);
+    std::vector<uint8_t> obstacle_grid(total_cells, 0u);
+    std::vector<uint8_t> water_dist_chamfer(total_cells, 0u);
+    std::vector<float> elev(total_cells, 0.18f);
+    std::vector<uint8_t> wet_bank(total_cells, 0u);
+    std::vector<uint8_t> stone_edge(total_cells, 0u);
+
+    for (int32_t cy = 0; cy < map_h; ++cy) {
+        for (int32_t cx = 0; cx < map_w; ++cx) {
+            const size_t idx = static_cast<size_t>(cy) * stride + static_cast<size_t>(cx);
+            const sim::TileCell& cell = grid.get_cell(static_cast<uint32_t>(cx), static_cast<uint32_t>(cy));
+            const uint8_t c = preview_terrain_class_3d(cell);
+            cls_grid[idx] = c;
+            obstacle_grid[idx] = (cell.terrain_type == sim::TERRAIN_OBSTACLE || cell.is_obstacle_overlay) ? uint8_t{1} : uint8_t{0};
+            water_dist_chamfer[idx] = (c == 2u) ? uint8_t{24} : uint8_t{0};
+        }
+    }
+
+    // 2-pass Chamfer 3-4 shore distance transform for smooth circular bathymetric water depth
+    for (int32_t cy = 0; cy < map_h; ++cy) {
+        for (int32_t cx = 0; cx < map_w; ++cx) {
+            const size_t idx = static_cast<size_t>(cy) * stride + static_cast<size_t>(cx);
+            if (water_dist_chamfer[idx] == 0u) continue;
+            int32_t d = static_cast<int32_t>(water_dist_chamfer[idx]);
+            if (cx > 0) d = std::min(d, static_cast<int32_t>(water_dist_chamfer[idx - 1u]) + 3);
+            if (cy > 0) d = std::min(d, static_cast<int32_t>(water_dist_chamfer[idx - stride]) + 3);
+            if (cx > 0 && cy > 0) d = std::min(d, static_cast<int32_t>(water_dist_chamfer[idx - stride - 1u]) + 4);
+            if (cx + 1 < map_w && cy > 0) d = std::min(d, static_cast<int32_t>(water_dist_chamfer[idx - stride + 1u]) + 4);
+            water_dist_chamfer[idx] = static_cast<uint8_t>(std::min(d, 24));
+        }
+    }
+    for (int32_t cy = map_h - 1; cy >= 0; --cy) {
+        for (int32_t cx = map_w - 1; cx >= 0; --cx) {
+            const size_t idx = static_cast<size_t>(cy) * stride + static_cast<size_t>(cx);
+            if (water_dist_chamfer[idx] == 0u) continue;
+            int32_t d = static_cast<int32_t>(water_dist_chamfer[idx]);
+            if (cx + 1 < map_w) d = std::min(d, static_cast<int32_t>(water_dist_chamfer[idx + 1u]) + 3);
+            if (cy + 1 < map_h) d = std::min(d, static_cast<int32_t>(water_dist_chamfer[idx + stride]) + 3);
+            if (cx + 1 < map_w && cy + 1 < map_h) d = std::min(d, static_cast<int32_t>(water_dist_chamfer[idx + stride + 1u]) + 4);
+            if (cx > 0 && cy + 1 < map_h) d = std::min(d, static_cast<int32_t>(water_dist_chamfer[idx + stride - 1u]) + 4);
+            water_dist_chamfer[idx] = static_cast<uint8_t>(std::min(d, 24));
+        }
+    }
+
+    // Continuous elevation, wet shoreline proximity, and mossy stone-edge mask
+    for (int32_t cy = 0; cy < map_h; ++cy) {
+        for (int32_t cx = 0; cx < map_w; ++cx) {
+            const size_t idx = static_cast<size_t>(cy) * stride + static_cast<size_t>(cx);
+            const uint8_t c = cls_grid[idx];
+            if (obstacle_grid[idx] != 0u) {
+                elev[idx] = 1.05f;
+            } else {
+                switch (c) {
+                    case 2u: {
+                        const float depth_frac = std::min(static_cast<float>(water_dist_chamfer[idx]) / 12.0f, 1.0f);
+                        elev[idx] = -0.95f - 0.25f * depth_frac;
+                        break;
+                    }
+                    case 3u: elev[idx] = -0.22f; break;
+                    case 4u: elev[idx] = 0.06f; break;
+                    case 1u: elev[idx] = 0.68f; break;
+                    default: elev[idx] = 0.18f; break;
+                }
+            }
+
+            if (c != 2u) {
+                bool adj_water = false;
+                bool adj_stone = false;
+                for (int32_t dy = -1; dy <= 1; ++dy) {
+                    const int32_t ny = cy + dy;
+                    if (ny < 0 || ny >= map_h) continue;
+                    for (int32_t dx = -1; dx <= 1; ++dx) {
+                        if (dx == 0 && dy == 0) continue;
+                        const int32_t nx = cx + dx;
+                        if (nx < 0 || nx >= map_w) continue;
+                        const size_t nidx = static_cast<size_t>(ny) * stride + static_cast<size_t>(nx);
+                        if (cls_grid[nidx] == 2u) adj_water = true;
+                        if (cls_grid[nidx] == 1u || obstacle_grid[nidx] != 0u) adj_stone = true;
+                    }
+                }
+                wet_bank[idx] = adj_water ? uint8_t{1} : uint8_t{0};
+                if (c == 0u || c == 4u) {
+                    stone_edge[idx] = adj_stone ? uint8_t{1} : uint8_t{0};
+                }
+            }
+        }
+    }
+
+    auto sample_elev = [&](float fx, float fy) -> float {
+        const float gx = std::clamp(fx, 0.0f, static_cast<float>(map_w - 1));
+        const float gy = std::clamp(fy, 0.0f, static_cast<float>(map_h - 1));
+        const int32_t x0 = static_cast<int32_t>(std::floor(gx));
+        const int32_t y0 = static_cast<int32_t>(std::floor(gy));
+        const int32_t x1 = std::min(x0 + 1, map_w - 1);
+        const int32_t y1 = std::min(y0 + 1, map_h - 1);
+        const float tx = gx - static_cast<float>(x0);
+        const float ty = gy - static_cast<float>(y0);
+        const float e00 = elev[static_cast<size_t>(y0) * stride + static_cast<size_t>(x0)];
+        const float e10 = elev[static_cast<size_t>(y0) * stride + static_cast<size_t>(x1)];
+        const float e01 = elev[static_cast<size_t>(y1) * stride + static_cast<size_t>(x0)];
+        const float e11 = elev[static_cast<size_t>(y1) * stride + static_cast<size_t>(x1)];
+        const float top = e00 + (e10 - e00) * tx;
+        const float bot = e01 + (e11 - e01) * tx;
+        return top + (bot - top) * ty;
+    };
+
+    auto sample_water_dist = [&](float fx, float fy) -> float {
+        const float gx = std::clamp(fx, 0.0f, static_cast<float>(map_w - 1));
+        const float gy = std::clamp(fy, 0.0f, static_cast<float>(map_h - 1));
+        const int32_t x0 = static_cast<int32_t>(std::floor(gx));
+        const int32_t y0 = static_cast<int32_t>(std::floor(gy));
+        const int32_t x1 = std::min(x0 + 1, map_w - 1);
+        const int32_t y1 = std::min(y0 + 1, map_h - 1);
+        const float tx = gx - static_cast<float>(x0);
+        const float ty = gy - static_cast<float>(y0);
+        const float d00 = static_cast<float>(water_dist_chamfer[static_cast<size_t>(y0) * stride + static_cast<size_t>(x0)]) / 3.0f;
+        const float d10 = static_cast<float>(water_dist_chamfer[static_cast<size_t>(y0) * stride + static_cast<size_t>(x1)]) / 3.0f;
+        const float d01 = static_cast<float>(water_dist_chamfer[static_cast<size_t>(y1) * stride + static_cast<size_t>(x0)]) / 3.0f;
+        const float d11 = static_cast<float>(water_dist_chamfer[static_cast<size_t>(y1) * stride + static_cast<size_t>(x1)]) / 3.0f;
+        const float top = d00 + (d10 - d00) * tx;
+        const float bot = d01 + (d11 - d01) * tx;
+        return top + (bot - top) * ty;
+    };
+
+    // Pass 1: Aerial 3D terrain biome base with organic mottling, relief shading, and bathymetric water
+    const uint32_t map_seed = grid.width() * 73856093u ^ grid.height() * 19349663u;
+    for (int32_t y = 0; y < rh; ++y) {
+        const float fy = (static_cast<float>(y) + 0.5f) * static_cast<float>(map_h) / static_cast<float>(rh) - 0.5f;
+        const float gy = std::clamp(fy, 0.0f, static_cast<float>(map_h - 1));
+        const int32_t y0 = static_cast<int32_t>(std::floor(gy));
+        const int32_t y1 = std::min(y0 + 1, map_h - 1);
+        const float ty = gy - static_cast<float>(y0);
+        for (int32_t x = 0; x < rw; ++x) {
+            const float fx = (static_cast<float>(x) + 0.5f) * static_cast<float>(map_w) / static_cast<float>(rw) - 0.5f;
+            const float gx = std::clamp(fx, 0.0f, static_cast<float>(map_w - 1));
+            const int32_t x0 = static_cast<int32_t>(std::floor(gx));
+            const int32_t x1 = std::min(x0 + 1, map_w - 1);
+            const float tx = gx - static_cast<float>(x0);
+
+            const float w00 = (1.0f - tx) * (1.0f - ty);
+            const float w10 = tx * (1.0f - ty);
+            const float w01 = (1.0f - tx) * ty;
+            const float w11 = tx * ty;
+
+            const size_t i00 = static_cast<size_t>(y0) * stride + static_cast<size_t>(x0);
+            const size_t i10 = static_cast<size_t>(y0) * stride + static_cast<size_t>(x1);
+            const size_t i01 = static_cast<size_t>(y1) * stride + static_cast<size_t>(x0);
+            const size_t i11 = static_cast<size_t>(y1) * stride + static_cast<size_t>(x1);
+
+            std::array<float, 5> w_cls = {{0.0f, 0.0f, 0.0f, 0.0f, 0.0f}};
+            w_cls[static_cast<size_t>(cls_grid[i00])] += w00;
+            w_cls[static_cast<size_t>(cls_grid[i10])] += w10;
+            w_cls[static_cast<size_t>(cls_grid[i01])] += w01;
+            w_cls[static_cast<size_t>(cls_grid[i11])] += w11;
+
+            const float w_earth = w_cls[0];
+            const float w_slate = w_cls[1];
+            const float w_water = w_cls[2];
+            const float w_mud = w_cls[3];
+            const float w_gravel = w_cls[4];
+            const float w_wet = static_cast<float>(wet_bank[i00]) * w00 + static_cast<float>(wet_bank[i10]) * w10 +
+                                static_cast<float>(wet_bank[i01]) * w01 + static_cast<float>(wet_bank[i11]) * w11;
+            const float w_moss = static_cast<float>(stone_edge[i00]) * w00 + static_cast<float>(stone_edge[i10]) * w10 +
+                                 static_cast<float>(stone_edge[i01]) * w01 + static_cast<float>(stone_edge[i11]) * w11;
+
+            const float n_macro = preview_value_noise_2d(fx * 0.28f, fy * 0.28f, map_seed);
+            const float n_mid = preview_value_noise_2d(fx * 0.85f, fy * 0.85f, map_seed + 17u);
+            const float n_fine = preview_value_noise_2d(static_cast<float>(x) * 0.72f, static_cast<float>(y) * 0.72f, map_seed + 53u);
+            const float mottle = n_macro * 0.52f + n_mid * 0.32f + n_fine * 0.16f;
+            const float coast_warp = (n_mid - 0.5f) * 0.12f + (n_fine - 0.5f) * 0.04f;
+
+            // Rich sunlit garden 3D biome palette (zero CHD palette dependency)
+            PreviewRgb earth_col = preview_lerp_rgb(PreviewRgb{132, 138, 100}, PreviewRgb{148, 134, 104}, mottle);
+            if (w_moss > 0.01f) {
+                earth_col = preview_lerp_rgb(earth_col, PreviewRgb{98, 124, 82}, std::clamp(w_moss * 0.34f, 0.0f, 0.34f));
+            }
+            PreviewRgb gravel_col = preview_lerp_rgb(PreviewRgb{156, 142, 114}, PreviewRgb{174, 158, 128}, mottle);
+            gravel_col = preview_shade_rgb(gravel_col, static_cast<int32_t>(std::lround((n_fine - 0.5f) * 10.0f)));
+            const PreviewRgb mud_col = preview_lerp_rgb(PreviewRgb{68, 72, 77}, PreviewRgb{86, 90, 96}, mottle);
+            const PreviewRgb slate_col = preview_lerp_rgb(PreviewRgb{88, 98, 116}, PreviewRgb{110, 120, 138}, n_mid * 0.55f + n_fine * 0.45f);
+
+            const float w_land_raw = w_earth + w_gravel + w_mud + w_slate;
+            PreviewRgb land_col = earth_col;
+            if (w_land_raw > 0.001f) {
+                const float base_sum = w_earth + w_gravel;
+                if (base_sum > 0.001f) {
+                    land_col = preview_lerp_rgb(earth_col, gravel_col, w_gravel / base_sum);
+                } else {
+                    land_col = (w_mud >= w_slate) ? mud_col : slate_col;
+                }
+                if (w_mud > 0.001f) {
+                    const float mud_t = preview_smoothstep(0.10f, 0.90f, (w_mud / w_land_raw) + coast_warp * 0.5f);
+                    land_col = preview_lerp_rgb(land_col, mud_col, mud_t);
+                }
+                if (w_slate > 0.001f) {
+                    const float slate_t = preview_smoothstep(0.18f, 0.82f, (w_slate / w_land_raw) + coast_warp * 0.4f);
+                    land_col = preview_lerp_rgb(land_col, slate_col, slate_t);
+                }
+            }
+
+            const float shore_wet = std::clamp(w_water * 1.45f + w_wet * 0.48f, 0.0f, 1.0f);
+            if (shore_wet > 0.02f) {
+                land_col = preview_lerp_rgb(land_col, PreviewRgb{74, 72, 58}, shore_wet * 0.40f);
+            }
+
+            const float e_nw = sample_elev(fx - 0.65f, fy - 0.65f);
+            const float e_se = sample_elev(fx + 0.65f, fy + 0.65f);
+            const float slope = e_se - e_nw;
+            const int32_t land_shade = std::clamp(
+                static_cast<int32_t>(std::lround(slope * 18.0f + (n_fine - 0.5f) * 5.0f)), -22, 18);
+            land_col = preview_shade_rgb(land_col, land_shade);
+
+            const float water_alpha = (w_water > 0.001f)
+                ? preview_smoothstep(0.38f, 0.60f, w_water + coast_warp)
+                : 0.0f;
+
+            PreviewRgb col = land_col;
+            if (water_alpha > 0.001f) {
+                const float d_smooth = sample_water_dist(fx, fy);
+                const float t_mid = std::clamp((d_smooth - 0.45f) / 1.55f, 0.0f, 1.0f);
+                const float t_deep = std::clamp((d_smooth - 1.85f) / 1.95f, 0.0f, 1.0f);
+                PreviewRgb water_col = preview_lerp_rgb(PreviewRgb{52, 146, 200}, PreviewRgb{30, 94, 162}, t_mid);
+                water_col = preview_lerp_rgb(water_col, PreviewRgb{18, 52, 116}, t_deep);
+
+                if (d_smooth < 1.25f) {
+                    const float foam = preview_smoothstep(1.22f, 0.40f, d_smooth) * (0.16f + 0.24f * n_mid);
+                    water_col = preview_lerp_rgb(water_col, PreviewRgb{140, 212, 236}, std::clamp(foam, 0.0f, 0.34f));
+                }
+
+                const float ripple = preview_value_noise_2d(fx * 1.45f + fy * 0.35f, fy * 3.1f - fx * 0.25f, map_seed + 91u);
+                const int32_t water_shade = std::clamp(static_cast<int32_t>(std::lround(slope * 9.0f)), -12, 8) +
+                                            static_cast<int32_t>(std::lround((ripple - 0.5f) * 12.0f));
+                water_col = preview_shade_rgb(water_col, water_shade);
+                col = preview_lerp_rgb(land_col, water_col, water_alpha);
+            }
+
+            preview_set_px(out.rgba, rw, rh, x, y, col);
+        }
+    }
+
+    // Pass 2: Visible map objects (rocks, obstacles, bridges, food, power-ups, foliage) with soft SE drop shadows
+    constexpr uint16_t kPreviewTerrainObstacle = 0x7FFDu;
+    std::vector<uint16_t> vis_obj(pixel_count, kMinimapNoObject);
+    for (int32_t y = 0; y < rh; ++y) {
+        const int32_t cy = std::min<int32_t>(map_h - 1, static_cast<int32_t>(static_cast<int64_t>(y) * map_h / rh));
+        for (int32_t x = 0; x < rw; ++x) {
+            const int32_t cx = std::min<int32_t>(map_w - 1, static_cast<int32_t>(static_cast<int64_t>(x) * map_w / rw));
+            const sim::TileCell& cell = grid.get_cell(static_cast<uint32_t>(cx), static_cast<uint32_t>(cy));
+            const uint16_t id = minimap_object_id(cell);
+            const size_t pidx = static_cast<size_t>(y) * static_cast<size_t>(rw) + static_cast<size_t>(x);
+
+            if (id != kMinimapNoObject && !minimap_is_bomb(id) && !preview_is_start_marker_tile(id)) {
+                const uint8_t flags = sim::movement::tile_flags_of(id);
+                const bool is_bridge = sim::movement::is_bridge_tile(id);
+                const bool is_fire = (id == sim::TILE_FIREWALL);
+                const bool is_food = ((flags & sim::movement::kTileFlagFood) != 0u) || (id == sim::TILE_LUNCHBOX) || cell.has_food();
+                const bool is_powerup = ((flags & sim::movement::kTileFlagPowerUp) != 0u) || cell.has_powerup();
+                const bool is_hill = preview_is_anthill_tile(id);
+                const bool is_foliage = preview_is_foliage_tile(id);
+                const bool known_obj = minimap_object_entry(id) != 0u || cell.is_obstacle_overlay;
+                if (is_bridge || is_fire || is_food || is_powerup || is_hill || is_foliage || known_obj) {
+                    vis_obj[pidx] = id;
+                    continue;
+                }
+            }
+            if (cell.terrain_type == sim::TERRAIN_OBSTACLE) {
+                vis_obj[pidx] = kPreviewTerrainObstacle;
+            }
+        }
+    }
+
+    constexpr PreviewRgb kGroundShadow{14, 18, 22};
+    for (int32_t y = 0; y < rh; ++y) {
+        for (int32_t x = 0; x < rw; ++x) {
+            const uint16_t id = vis_obj[static_cast<size_t>(y) * static_cast<size_t>(rw) + static_cast<size_t>(x)];
+            if (id == kMinimapNoObject || id == sim::TILE_FIREWALL) continue;
+            if (id != kPreviewTerrainObstacle && (sim::movement::tile_flags_of(id) & sim::movement::kTileFlagPowerUp) != 0u) continue;
+            const int32_t sx1 = x + 1, sy1 = y + 1;
+            if (sx1 < rw && sy1 < rh && vis_obj[static_cast<size_t>(sy1) * static_cast<size_t>(rw) + static_cast<size_t>(sx1)] == kMinimapNoObject) {
+                preview_blend_px(out.rgba, rw, rh, sx1, sy1, kGroundShadow, 78u);
+            }
+            const int32_t sx2 = x + 2, sy2 = y + 2;
+            if (sx2 < rw && sy2 < rh && vis_obj[static_cast<size_t>(sy2) * static_cast<size_t>(rw) + static_cast<size_t>(sx2)] == kMinimapNoObject) {
+                preview_blend_px(out.rgba, rw, rh, sx2, sy2, kGroundShadow, 34u);
+            }
+        }
+    }
+
+    auto cell_has_same_obj = [&](int32_t nx, int32_t ny, uint16_t id) -> bool {
+        if (nx < 0 || ny < 0 || nx >= map_w || ny >= map_h) return false;
+        const sim::TileCell& nc = grid.get_cell(static_cast<uint32_t>(nx), static_cast<uint32_t>(ny));
+        if (id == kPreviewTerrainObstacle) return nc.terrain_type == sim::TERRAIN_OBSTACLE;
+        return minimap_object_id(nc) == id;
+    };
+
+    for (int32_t y = 0; y < rh; ++y) {
+        const int32_t cy = std::min<int32_t>(map_h - 1, static_cast<int32_t>(static_cast<int64_t>(y) * map_h / rh));
+        for (int32_t x = 0; x < rw; ++x) {
+            const uint16_t id = vis_obj[static_cast<size_t>(y) * static_cast<size_t>(rw) + static_cast<size_t>(x)];
+            if (id == kMinimapNoObject) continue;
+            const int32_t cx = std::min<int32_t>(map_w - 1, static_cast<int32_t>(static_cast<int64_t>(x) * map_w / rw));
+            const float micro = preview_hash2d_01(x, y, 31u);
+            const bool nw_edge = !cell_has_same_obj(cx - 1, cy, id) || !cell_has_same_obj(cx, cy - 1, id);
+            const bool se_edge = !cell_has_same_obj(cx + 1, cy, id) || !cell_has_same_obj(cx, cy + 1, id);
+
+            if (id == kPreviewTerrainObstacle) {
+                PreviewRgb col = preview_lerp_rgb(PreviewRgb{74, 80, 92}, PreviewRgb{96, 104, 118}, micro);
+                if (nw_edge) col = preview_shade_rgb(col, 18);
+                else if (se_edge) col = preview_shade_rgb(col, -22);
+                preview_set_px(out.rgba, rw, rh, x, y, col);
+                continue;
+            }
+
+            const sim::TileCell& cell = grid.get_cell(static_cast<uint32_t>(cx), static_cast<uint32_t>(cy));
+            const uint8_t flags = sim::movement::tile_flags_of(id);
+            const bool is_bridge = sim::movement::is_bridge_tile(id);
+            const bool is_fire = (id == sim::TILE_FIREWALL);
+            const bool is_food = ((flags & sim::movement::kTileFlagFood) != 0u) || (id == sim::TILE_LUNCHBOX) || cell.has_food();
+            const bool is_powerup = ((flags & sim::movement::kTileFlagPowerUp) != 0u) || cell.has_powerup();
+            const bool is_hill = preview_is_anthill_tile(id);
+            const bool is_foliage = preview_is_foliage_tile(id);
+
+            if (is_bridge) {
+                const float plank = (((x + y) & 1) == 0) ? 0.65f : 0.35f;
+                PreviewRgb col = preview_lerp_rgb(PreviewRgb{152, 112, 66}, PreviewRgb{178, 136, 86}, micro * 0.55f + plank * 0.45f);
+                if (nw_edge) col = preview_shade_rgb(col, 14);
+                else if (se_edge) col = preview_shade_rgb(col, -20);
+                preview_set_px(out.rgba, rw, rh, x, y, col);
+            } else if (is_fire) {
+                const PreviewRgb col = (!nw_edge && !se_edge)
+                    ? PreviewRgb{255, 202, 76}
+                    : preview_lerp_rgb(PreviewRgb{238, 110, 34}, PreviewRgb{252, 148, 52}, micro);
+                preview_set_px(out.rgba, rw, rh, x, y, col);
+            } else if (is_food) {
+                PreviewRgb col = preview_lerp_rgb(PreviewRgb{230, 178, 68}, PreviewRgb{246, 202, 92}, micro);
+                if (nw_edge) col = PreviewRgb{252, 220, 122};
+                else if (se_edge) col = PreviewRgb{194, 142, 46};
+                preview_set_px(out.rgba, rw, rh, x, y, col);
+            } else if (is_powerup) {
+                const PreviewRgb col = nw_edge ? PreviewRgb{156, 246, 252} : PreviewRgb{74, 218, 236};
+                preview_set_px(out.rgba, rw, rh, x, y, col);
+            } else if (is_hill) {
+                const uint8_t hill_team = static_cast<uint8_t>(248u - id);
+                const PreviewRgb base = preview_lerp_rgb(PreviewRgb{106, 86, 62}, preview_to_rgb(team_colors::minimap_fill(hill_team)), 0.30f);
+                preview_set_px(out.rgba, rw, rh, x, y, base);
+            } else if (is_foliage) {
+                PreviewRgb col = preview_lerp_rgb(PreviewRgb{52, 118, 56}, PreviewRgb{76, 152, 72}, micro);
+                if (nw_edge) col = preview_shade_rgb(col, 12);
+                else if (se_edge) col = preview_shade_rgb(col, -18);
+                preview_blend_px(out.rgba, rw, rh, x, y, col, 228u);
+            } else if (preview_is_rock_tile(id)) {
+                PreviewRgb col = preview_lerp_rgb(PreviewRgb{86, 94, 108}, PreviewRgb{108, 116, 132}, micro);
+                if (nw_edge) col = preview_shade_rgb(col, 20);
+                else if (se_edge) col = preview_shade_rgb(col, -24);
+                preview_set_px(out.rgba, rw, rh, x, y, col);
+            } else {
+                PreviewRgb col = preview_lerp_rgb(PreviewRgb{112, 100, 86}, PreviewRgb{134, 120, 104}, micro);
+                if (nw_edge) col = preview_shade_rgb(col, 16);
+                else if (se_edge) col = preview_shade_rgb(col, -20);
+                preview_set_px(out.rgba, rw, rh, x, y, col);
+            }
+        }
+    }
+
+    // Pass 3: Lush shaded foliage canopies for map plants (flowers & clovers)
+    const int64_t world_w_px = static_cast<int64_t>(map_w) * 32;
+    const int64_t world_h_px = static_cast<int64_t>(map_h) * 32;
+    auto to_img_x = [&](int64_t wx) -> int32_t { return static_cast<int32_t>(wx * rw / world_w_px); };
+    auto to_img_y = [&](int64_t wy) -> int32_t { return static_cast<int32_t>(wy * rh / world_h_px); };
+
+    constexpr std::array<PreviewRgb, 4> kFlowerPetals = {{
+        PreviewRgb{238, 134, 174},
+        PreviewRgb{246, 208, 86},
+        PreviewRgb{194, 156, 238},
+        PreviewRgb{244, 242, 232},
+    }};
+    for (const auto& plant : grid.plants()) {
+        const uint16_t entry = minimap_object_entry(plant.tile_id);
+        if ((entry >> 8u) == 0u) continue;
+        const int32_t px = to_img_x(static_cast<int64_t>(plant.x) * 32 + 16);
+        const int32_t py = to_img_y(static_cast<int64_t>(plant.y) * 32 + 16);
+        const bool is_flower = preview_is_flower_tile(plant.tile_id);
+        const bool is_clover = preview_is_clover_tile(plant.tile_id);
+
+        preview_blend_px(out.rgba, rw, rh, px + 1, py + 2, PreviewRgb{16, 24, 18}, 64u);
+        preview_blend_px(out.rgba, rw, rh, px + 2, py + 1, PreviewRgb{16, 24, 18}, 52u);
+
+        if (is_clover) {
+            preview_blend_px(out.rgba, rw, rh, px - 1, py - 1, PreviewRgb{56, 124, 58}, 145u);
+            preview_blend_px(out.rgba, rw, rh, px,     py - 1, PreviewRgb{58, 130, 60}, 180u);
+            preview_blend_px(out.rgba, rw, rh, px - 1, py,     PreviewRgb{50, 118, 54}, 175u);
+            preview_blend_px(out.rgba, rw, rh, px,     py,     PreviewRgb{42, 108, 48}, 215u);
+            preview_blend_px(out.rgba, rw, rh, px + 1, py,     PreviewRgb{34, 92, 42},  170u);
+            preview_blend_px(out.rgba, rw, rh, px,     py + 1, PreviewRgb{30, 84, 38},  170u);
+            preview_blend_px(out.rgba, rw, rh, px + 1, py + 1, PreviewRgb{26, 74, 34},  120u);
+        } else {
+            preview_blend_px(out.rgba, rw, rh, px - 1, py - 1, PreviewRgb{78, 160, 78}, 140u);
+            preview_blend_px(out.rgba, rw, rh, px,     py - 1, PreviewRgb{74, 154, 74}, 185u);
+            preview_blend_px(out.rgba, rw, rh, px - 1, py,     PreviewRgb{66, 144, 68}, 180u);
+            preview_blend_px(out.rgba, rw, rh, px,     py,     PreviewRgb{56, 134, 62}, 215u);
+            preview_blend_px(out.rgba, rw, rh, px + 1, py,     PreviewRgb{44, 112, 50}, 170u);
+            preview_blend_px(out.rgba, rw, rh, px,     py + 1, PreviewRgb{40, 102, 46}, 170u);
+            preview_blend_px(out.rgba, rw, rh, px + 1, py + 1, PreviewRgb{32, 86, 38},  120u);
+
+            if (is_flower) {
+                const uint32_t p_hash = static_cast<uint32_t>(plant.tile_id) * 2654435761u ^
+                                        (static_cast<uint32_t>(plant.x) * 31u + static_cast<uint32_t>(plant.y) * 17u);
+                const PreviewRgb petal = kFlowerPetals[static_cast<size_t>(p_hash & 3u)];
+                preview_blend_px(out.rgba, rw, rh, px, py, petal, 210u);
+                if ((p_hash & 4u) != 0u) {
+                    preview_blend_px(out.rgba, rw, rh, px - 1, py, petal, 120u);
+                } else {
+                    preview_blend_px(out.rgba, rw, rh, px, py - 1, petal, 120u);
+                }
+            }
+        }
+    }
+
+    // Pass 4: High-contrast octagonal team anthill markers
+    const int32_t hill_radius = (std::min(rw, rh) >= 140) ? 3 : 2;
+    for (const auto& hill : grid.anthills()) {
+        const int32_t hx = std::clamp(to_img_x(static_cast<int64_t>(hill.x) * 32 + 64), 0, rw - 1);
+        const int32_t hy = std::clamp(to_img_y(static_cast<int64_t>(hill.y) * 32 + 64), 0, rh - 1);
+        draw_preview_3d_anthill(out.rgba, rw, rh, hx, hy, hill.team_id, hill_radius);
+    }
+
+    return out;
 }
 
 std::string map_preview_caption(const MapPreview& preview) {

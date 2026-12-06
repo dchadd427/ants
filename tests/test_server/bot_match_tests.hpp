@@ -670,4 +670,65 @@ void run_bot_match_tests() {
             }
         }
     } TEST_END();
+
+    TEST_CASE("S3.184i RoomManager::start_bot_match Picks The Lowest Unoccupied Numbered Lobby Slot, Respecting Public Lobbies, Private Lobbies And Running Matches, And Reuses Freed Slots") {
+        ReplayClock clock;
+        ServerLimits limits;
+        limits.demo_rooms = 16;
+        limits.demo_lobbies = 32;
+        limits.demo_map = "TINY.LVL";
+        limits.demo_maps = {"TINY.LVL"};
+        World w(limits);
+        std::string why;
+        ASSERT_TRUE(w.mgr.enable_replays(replay_config("botmatch-slots", &clock), true, why));
+        w.mgr.seed_bot_matches(42u);
+
+        // Occupy slot 2 with a public lobby and slot 3 with a private lobby, and slot 4 with a bot-4 room
+        Client& pub2 = w.connect_page("PubTwo", "room-2", lobby_block_of());
+        w.connect_page("PrivThree", "p3-secret42", lobby_block_of());
+        ASSERT_TRUE(w.mgr.create_room(bots_only_spec("bot-4", 2), w.now).ok);
+        w.run(300);
+        pub2.lobby->request_visibility(true);
+        w.run(300);
+
+        // First bot match picks lowest free slot: room-1
+        BotMatchSpec tiny;
+        tiny.map = "TINY.LVL";
+        tiny.bots = 2;
+        std::string code1, code2, code3, reason;
+        ASSERT_TRUE(w.mgr.start_bot_match(w.now, tiny, code1, reason));
+        ASSERT_EQ(code1, std::string("room-1"));
+
+        // Second bot match skips occupied slots 1 (bot), 2 (public lobby), 3 (private lobby p3-), 4 (bot-4) -> room-5
+        ASSERT_TRUE(w.mgr.start_bot_match(w.now, tiny, code2, reason));
+        ASSERT_EQ(code2, std::string("room-5"));
+
+        // Third picks room-6
+        ASSERT_TRUE(w.mgr.start_bot_match(w.now, tiny, code3, reason));
+        ASSERT_EQ(code3, std::string("room-6"));
+
+        // Once running, GET /live reports their numbered slots (1, 5, 6)
+        ASSERT_TRUE(run_until(w, [&] { return w.status(code1).state == RoomState::Running; }, 12000));
+        const ctl::JsonValue live = replay_json_of(public_call(w.mgr, "GET", "/live"));
+        bool found_slot1 = false;
+        for (size_t i = 0; i < live.get("live").size(); ++i) {
+            if (live.get("live").at(i).get("slot").as_int_or(0) == 1) found_slot1 = true;
+        }
+        ASSERT_TRUE(found_slot1);
+
+        // Stop room-1: while still within keep_ms, a human lobby page can immediately reclaim room-1 without a 30s ghost failure
+        ASSERT_TRUE(w.mgr.stop_bot_match(code1, w.now));
+        ASSERT_EQ(w.status(code1).state, RoomState::Failed);
+        Client& reclaimer = w.connect_page("Reclaimer", "room-1", lobby_block_of());
+        w.run(300);
+        ASSERT_TRUE(reclaimer.lobby->phase() == net::ClientLobby::Phase::InRoom);
+        ASSERT_TRUE(w.status("room-1").lobby && w.status("room-1").state == RoomState::Waiting);
+
+        // Now close room-5 and let it expire past keep_ms (30s): next bot match reuses lowest free slot room-5
+        ASSERT_TRUE(w.mgr.stop_bot_match(code2, w.now));
+        w.run(31000);
+        std::string code4;
+        ASSERT_TRUE(w.mgr.start_bot_match(w.now, tiny, code4, reason));
+        ASSERT_EQ(code4, std::string("room-5"));
+    } TEST_END();
 }

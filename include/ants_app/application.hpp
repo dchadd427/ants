@@ -27,9 +27,11 @@
 #include "ants_net/cue_router.hpp"
 #include "ants_net/latency.hpp"
 #include "ants_net/netgame.hpp"
+#include "ants_replay/match_stats.hpp"
 #include "ants_replay/recorder.hpp"
 #include "ants_sim/sim_engine.hpp"
 #include "ants_app/renderer.hpp"
+#include "ants_app/team_colors.hpp"
 #include "ants_app/hud.hpp"
 #include "ants_app/scorecard.hpp"
 #include "ants_app/screen_button.hpp"
@@ -54,6 +56,9 @@
 #include "ants_app/net_overlay.hpp"
 #include "ants_app/rejoin_store.hpp"
 #include "ants_app/host_lookup.hpp"
+#include "ants_app/hub_client.hpp"
+#include "ants_app/lobby_directory.hpp"
+#include "ants_app/online_lobbies_3d.hpp"
 #include "ants_app/start_menu.hpp"
 #include "ants_app/start_menu_3d.hpp"
 #include "ants_app/ui_transition.hpp"
@@ -72,7 +77,8 @@ enum class AppState {
     QuickHelp,
     MapSelect,
     Playing,
-    StartMenu     // the desktop start menu (start_menu.hpp): after the loading screen, before the quick help, in a native game started without a mode
+    StartMenu,     // the desktop start menu (start_menu.hpp): after the loading screen, before the quick help, in a native game started without a mode
+    OnlineLobbies  // the 3D cross-play Online Lobbies browser & Ants & Uncles Hub screen (online_lobbies_3d.hpp)
 };
 
 struct ApplicationConfig {
@@ -80,6 +86,7 @@ struct ApplicationConfig {
     int window_width{1280};  // the classic canvas at 2x: the size that the window is created with; a 16:9 game is given its own first window right after (apply_window_layout)
     int window_height{960};
     bool fullscreen{false};
+    bool fullscreen_given{false};  // --fullscreen or --windowed passed on the command line (overrides the remembered `fullscreen` setting for this run)
     /// --aspect NAME, a name of a row of the shape table (canvas_layout.hpp kAspectTable: 4:3, 3:2, 16:10, 16:9, 20:9, 21:9, 32:9) (the settings key `aspect` when the command line does not say): the shape of the picture (the web page's selector changes it while the game runs:
     /// Application::set_aspect). 4:3 is the original's fixed 640 x 480 canvas; every other row is 960 x 540 or more (3:2 960 x 640, 16:10 960 x 600, 20:9 1200 x 540, 21:9 1260 x 540, 32:9 1920 x 540: the 16:9 match screen with a taller or a wider map view; each page is the
     /// 960 x 540 one, centred in the canvas); 16:9 is a fixed 960 x 540 canvas, in which the match screen is the wide frame (a 762 x 500 map view, the right panel pinned to the right edge: shell_layout.hpp) and every screen outside a match is
@@ -120,8 +127,22 @@ struct ApplicationConfig {
     enum class ViewMode : uint8_t { View2D, View3D };
     ViewMode view_mode{ViewMode::View2D};
     bool view_mode_given{false};
+    std::string lighting_preset{"day"};               // --lighting day|sunset|night|twilight|overcast (3D world lighting preset)
+    /// --quality low | medium | high (the settings key `graphics_quality` when the command line does not say): 3D graphics quality (0 = Low, 1 = Medium, 2 = High).
+    int32_t graphics_quality{game_menu::kDefaultGraphicsQuality};
+    bool graphics_quality_given{false};
+    /// --no-shadows / --shadows on | off (the settings key `shadows` when the command line does not say): 3D dynamic sun shadows.
+    bool shadows{true};
+    bool shadows_given{false};
+    /// --no-zoom / --zoom-enabled on | off (the settings key `zoom_enabled` when the command line does not say): allows map zoom (Off locks to original 1:1 FOV).
+    bool zoom_enabled{true};
+    bool zoom_enabled_given{false};
+    CustomTeamColors custom_team_colors{};            // --team-colors RRGGBB,... (optional 3D colony RGB overrides; 2D Classic ignores)
+    std::string anim_meta_path{"assets/metadata/anim_meta.bin"};
     std::string chd_path{"Original-Ants/ants.chd"};
-    std::string maps_dir{"Original-Ants/Maps"};     // the folder whose `*.lvl` files are the map list (the original searches its Maps folder)
+    std::string maps_dir{"assets/maps"};            // official *.lvl maps (falls back to Original-Ants/Maps if absent)
+    std::string map_server_url;                     // --map-server http(s)://... (desktop community map server; auto-derived from --join-url when empty)
+    std::string map_cache_dir;                      // --map-cache DIR (writable community map cache; defaults to <settings_dir>/maps_cache on desktop)
     std::string default_map_path;                   // --map: the map of a game that starts without the setup screen; empty: the map that the setup screen highlights (TREASURE.LVL, else the first of the list)
     std::string midi_path{"Original-Ants/INTRO.MID"};
     /// The folder that holds `Original-Ants/` and `assets/` for a game that was unpacked from a download (data_root.hpp), with a closing separator; empty: they are relative to the working folder, as they
@@ -144,6 +165,7 @@ struct ApplicationConfig {
     /// the "Get ready" dialog, instead of that dialog's 5 s; the simulation waits for it as it waits for the dialog. 0 keeps the dialog. Only a game that starts a match here (a game of a room,
     /// a rejoin and a recording have no such start).
     uint32_t start_card_seconds{0};
+    bool start_card_seconds_given{false};
     bool skip_intro{false};
     std::string screenshot_path{""};
     int screenshot_frames{5};
@@ -165,6 +187,7 @@ struct ApplicationConfig {
     uint16_t lan_port{net::kLanDiscoveryPort};  // the UDP port on which an open room announces itself to the local network (--lan-port N; 0 = not at all, --no-lan)
     std::string net_room;                       // Join: the room of a server (--room CODE); "" for a LAN / direct host
     std::string net_token;                      // Join: the credential that came with the room code (--token T)
+    std::string net_seat_key_hex;               // Join: explicit 32-hex seat rejoin key (--seat-key HEX) for lobby handover
     uint8_t net_seat{255};                      // Join: the seat asked for (--seat N, 0 .. 3: the colors green, red, blue, black); 255: any free seat
     /// --start-when N (1 .. 4; 0 = off, the default): when this game leads a server's room it presses START itself (the S key of the setup screen, the same path as a click) once N
     /// players are in the room, again every second until the match starts. The web front page's card gives it to the game of a match (1 + the card's Friend rows: the START of the
@@ -317,6 +340,10 @@ public:
     bool window_icon_set() const noexcept { return window_icon_set_; }
     /// The keys, the text and the mouse of the start menu (what the event loop does with an event while the menu is up; public for the tests)
     void handle_menu_event(const SDL_Event& event);
+    /// Syncs and applies 3D Match Setup actions (public for unit and integration tests).
+    void sync_map_select_3d_settings();
+    void handle_map_select_3d_event(const SDL_Event& event);
+    void apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act);
     bool start_game(const std::string& map_path);
     void return_to_map_select();
     MapSelectScreen& map_select() noexcept { return map_select_; }
@@ -341,6 +368,8 @@ public:
     void replay_control(ReplayControl what, int value);
     /// The recording as the file says it (null when there is none)
     const replay::Replay* replay_file() const noexcept { return replay_file_.get(); }
+    /// Computed smooth activity curve above the replay/live-spectate playhead (tests & 3D HUD dock)
+    const hud_3d::ReplayActivityCurve& replay_activity_curve() const noexcept { return replay_activity_curve_; }
     /// The results' Play of the game: Watch opens the recording of the game on this computer that just ended at `turn` (the viewer's own jump: a moment's wait on a long match); only where it has one (the desktop game, not a
     /// match of a room, not a recording that is being watched from a file, and not the web build, which keeps no file). The viewer's end page is the match's own results again, with the report that was counted (the
     /// honors, the Play of the game with Watch, Match stats). Leave Game from there is what it is in a viewer: the program ends.
@@ -443,15 +472,12 @@ public:
     void game_menu_set_open(bool open);
     bool game_menu_is_open() const noexcept { return game_menu_open_; }
     const std::string& game_menu_describe();
-    /// The text of a Quick Chat row (game_menu::kQuickChat1 .. kQuickChat4) and a change of it (printable ASCII, at most 100 characters; it is kept and written to the profile)
-    std::string game_menu_text(int id) const;
-    void game_menu_set_text(int id, const std::string& text);
-    /// The page types a Quick Chat text one character at a time (ants_menu_text_set): `index` 0 starts the text, a character code adds one (printable ASCII only), -1 keeps the text that was made
-    bool game_menu_text_edit(int id, int index, int code);
     /// The desktop's drawn panel (game_menu_panel.hpp): it opens with Esc, Ctrl+O and the Options button where the browser has the page's own; the same rules say when it may open and when it closes
     GameMenuPanel& game_menu_panel() noexcept { return *menu_panel_; }
     void open_game_menu_panel();
     const game_menu::MenuSettings& menu_settings() const noexcept { return menu_settings_; }
+    /// Updates the SDL window/canvas backing pixel dimensions on Web without changing CSS layout size.
+    void apply_web_backing_size(int32_t width, int32_t height);
     const hud_art::Art& hud_art() const noexcept { return hud_art_; }
     const health::ChangeTracker& health_changes() const noexcept { return health_changes_; }      // the live damage and heal numbers (empty while the setting is Off)
     /// A PHONE'S KEYBOARD for the match's chat box (application_touch.cpp; the page, web/shell.html "ANTS_CHAT", opens the browser's keyboard when a finger taps the box and hands the game what
@@ -549,7 +575,10 @@ public:
     /// for that time as well (NetGame::note_gap).
     void pump_network(float dt, double gap_seconds = 0.0);
     /// Where a map that the folder does not hold comes from (the web build's is made at init; null: the folder is all there is). Public for the tests, which put a fake in its place.
-    void set_map_fetcher(std::unique_ptr<MapFetcher> fetcher) { map_fetcher_ = std::move(fetcher); }
+    void set_map_fetcher(std::unique_ptr<MapFetcher> fetcher) {
+        map_fetcher_ = std::move(fetcher);
+        map_fetcher_injected_ = (map_fetcher_ != nullptr);
+    }
     /// What the player feels of an order while the prediction is on, from the frame that took it to the end of the frame that shows it (net::FeltDelayMeter); public for the tests
     const net::FeltDelayMeter& felt_delay() const noexcept { return felt_delay_; }
     /// The delay of the player's orders as the browser measurement of the prediction reads it (nothing: a dash): what the player feels of an order while the prediction is on, the network's delay otherwise
@@ -762,6 +791,7 @@ private:
     void touch_feedback();                                   // the hold's feedback (a buzz where the browser has one)
     void render_touch_feedback();                            // the ring around a finger that may become a hold and the pulse after one (touch_feedback.hpp), over the match and under the pointer
     void apply_pending_music();                           // what a hidden page's steps left for the ears: the music of a match that began, ended or was lost meanwhile
+    void flush_pending_zoom_save();                       // writes debounced zoom level to settings.ini after idle or on shutdown
     void note_hidden_period();                            // the page is shown again: the console's line about the period
     void play_effect(uint32_t sound_id, uint32_t owner = 0);   // a sound effect that no tick makes: none in a background step
     void play_ui_sound(uint32_t sound_id);
@@ -772,6 +802,12 @@ private:
     ScreenLayout layout_{ScreenLayout::classic()};       // the picture that the match screen is: the HUD, the renderer's view, the edge scroll, the pointer's limits
     Aspect aspect_{Aspect::Classic4x3};
     float zoom_wanted_{zoom::kNormal};                    // the level the player chose last: remembered in the settings (key `zoom`), what the next match starts with
+    bool smooth_zoom_active_{false};                      // active smooth log-space zoom glide in 3D mode
+    float zoom_target_{zoom::kNormal};                    // target continuous zoom level during smooth 3D wheel zoom
+    int32_t zoom_anchor_x_{0};                            // picture-space pointer anchor for smooth 3D zoom
+    int32_t zoom_anchor_y_{0};
+    bool zoom_save_pending_{false};                       // debounced settings.ini write for zoom changes (flushed after 0.5 s idle or on shutdown)
+    float zoom_save_idle_sec_{0.0f};
     zoom::WheelAccumulator wheel_;                        // the wheel's precise deltas
     LayoutRect picture_{0, 0, ScreenLayout::kClassicWidth, ScreenLayout::kClassicHeight};     // where the picture that is on screen sits in the canvas (picture_for_state: the whole canvas, in every screen)
     AppState state_{AppState::MapSelect};
@@ -790,6 +826,7 @@ private:
 
     MapSelectScreen map_select_;
     ui_3d::StartMenu3D start_menu_3d_;
+    ui_3d::OnlineLobbies3D online_lobbies_3d_;
     ui_3d::MapSelect3D map_select_3d_;
     ui_3d::MenuBackdrop3D menu_backdrop_3d_;
     ui_3d::OpeningFlyIn opening_fly_in_;
@@ -816,10 +853,19 @@ private:
     bool game_menu_closing_{false};                       // ... and is closed: input comes back after this frame's events
     std::unique_ptr<GameMenuHost> menu_host_;             // what the drawn panel asks of the game
     std::unique_ptr<GameMenuPanel> menu_panel_;           // the desktop's settings menu (game_menu_panel.hpp)
-    std::array<std::string, 4> menu_text_;                // a Quick Chat text that the page is typing (game_menu_text_edit)
     bool replay_live_{false};                             // --replay-live: it follows a recording that is still being made (until the file is complete or the page says LiveOver)
+#if !defined(__EMSCRIPTEN__)
+    float replay_live_poll_accum_{0.0f};                  // desktop --replay-live: seconds since last disk poll of config_.replay_path
+    uintmax_t replay_live_last_size_{0};                  // last observed byte size of config_.replay_path
+    int64_t replay_live_last_mtime_{0};                   // last observed mtime count of config_.replay_path
+    bool replay_live_initial_jump_done_{false};           // interactive desktop --replay-live jumps once to the live edge on first start
+#endif
     std::unique_ptr<replay::Replay> replay_file_;         // its file (null: it could not be read)
     ants::assets::LevelData replay_level_;                // its map, as the file names it
+    ants::assets::LevelData replay_stats_level_;          // roster-filtered map kept alive for incremental StatsPlayback
+    std::unique_ptr<replay::StatsPlayback> replay_stats_pass_;  // declared AFTER replay_file_ & replay_stats_level_ so destroyed first
+    hud_3d::ReplayActivityCurve replay_activity_curve_;   // YouTube "Most Replayed" smooth curve above playhead
+    uint32_t replay_activity_built_turns_{0u};            // total_turns of the file when replay_activity_curve_ was built
     ReplayFailure replay_failure_{ReplayFailure::None};
     std::string replay_failure_text_;
     size_t replay_next_{0};                               // the next order of the file to give
@@ -895,19 +941,41 @@ private:
     bool catch_up_backlog_{false};                        // this machine has caught up: the sounds that the engine queued meanwhile are dropped with the first live tick (post_tick)
     std::string net_notice_;
     std::unique_ptr<MapFetcher> map_fetcher_;             // see set_map_fetcher
+    bool map_fetcher_injected_{false};                    // true when a test injected map_fetcher_ via set_map_fetcher()
+    std::string map_fetcher_base_url_;                    // HTTP(S) origin currently bound to native map_fetcher_
     std::string map_wait_;                                // the Start's map that is being fetched (the match loads when it is here), else empty
     std::string map_asked_;                               // the room's map that was asked for ahead of the Start
+    bool map_asked_failed_{false};                        // true if the last fetch attempt for map_asked_ failed
     std::string player_name_;
     std::string local_player_name_;                       // the name of a local game (the system user, --name): what a single-player game after a network game shows again
     std::string window_title_;                            // what the window's title says now
     bool window_icon_set_{false};                         // init() gave the window the original's icon (app_icon.hpp)
     StartMenu start_menu_;                                // the desktop start menu: its model (always there; it is part of a run only when menu_enabled_)
     HostLookup host_lookup_;                              // the menu's name lookup, on a worker thread
+    HubClient hub_client_;                                // native Ants & Uncles Hub chat, presence & Discord auth worker
+    LobbyDirectory lobby_directory_;                      // background GET /lobbies + GET /live slot poller
+    bool online_hub_started_{false};                      // true once hub_client_ & lobby_directory_ were started in interactive 3D mode
+    uint64_t last_hub_state_gen_{0};                      // last HubSnapshot::state_generation pushed to 3D screens
+    uint64_t last_hub_chat_gen_{0};                       // last HubSnapshot::chat_generation pushed to 3D screens
+    uint64_t last_dir_gen_{0};                            // last LobbyDirectorySnapshot::generation pushed to 3D screens
+    bool last_dir_loading_{false};                        // last LobbyDirectorySnapshot::loading pushed to OnlineLobbies3D
+    std::string last_hub_error_key_;                      // dedup key for Hub error toast forwarding
+    HubPresence last_hub_presence_{"", "", -1, false};    // last presence sent to /hub/ws (sentinel forces first send)
+    std::string last_applied_play_pass_;                  // last Protocol 29 play.pass applied in-room
+    std::string current_room_code_;                       // active server room code (host, join, rejoin, or --room)
+    uint32_t last_public_refresh_ms_{0};                  // SDL_GetTicks() of last 15-min public lobby visibility refresh
     bool menu_enabled_{false};                            // this run shows the start menu: a network game that ends brings the player back to it
     struct MenuConnection {                               // the menu's join or host attempt
-        enum class Stage : uint8_t { None, Lookup, Joining, InRoom };
+        enum class Stage : uint8_t { None, Lookup, BootstrapJoining, TakeoverJoining, Joining, InRoom };
         Stage stage{Stage::None};
         bool hosting{false};
+        bool lobby_bootstrap{false};                      // true when hosting a Protocol 16 cross-play lobby (kClientPage -> kClientGame take_over)
+        bool from_online_lobbies{false};                  // true when started from AppState::OnlineLobbies (errors stay there)
+        bool want_public{true};                           // lobby visibility requested after takeover
+        int host_slot{0};                                 // current 1-based lobby slot attempted during bootstrap
+        int host_retries{0};                              // number of busy-slot retries attempted (cap 8)
+        bool fallback_legacy{false};                      // true after falling back to legacy plain room create on NoSuchRoom
+        std::string resolved_address;                     // cached IP from host_lookup_ reused across slot retries and takeover
         std::string room;                                 // the code
         std::string name;
         std::string label;                                // the server as the player reads it
@@ -915,6 +983,9 @@ private:
         int players{4};                                   // hosting: the seats of the room
         int map{0};                                       // hosting: the index of the map that the player chose (menu_map)
         std::optional<net::CreateBlock> create;           // hosting: the room that the server makes from the first Hello (protocol 15: make_create_block of the Host panel's choices)
+        net::FillPlan initial_fill{};                     // lobby bootstrap: initial bot fill plan sent in PlanMsg after takeover
+        LocalTeams initial_teams{};                       // lobby bootstrap: initial teams sent in PlanMsg after takeover
+        std::unique_ptr<net::NetGame> bootstrap_net;      // temporary kClientPage connection held open until kClientGame take_over completes
         double elapsed_ms{0.0};                           // how long the attempt has taken (its time limit, menu_connect_timeout_ms)
         bool rejoin{false};                               // "Rejoin your match": the join shows the key of the seat that this machine had (the room is `room`, the server is `server`, which need not be the menu's own)
         uint8_t seat{255};                                // ... that seat
@@ -941,7 +1012,10 @@ private:
     void load_hud_art();                                  // reads the HUD art's manifest from config_.hud_art_dir (a folder without it leaves the original's art) and applies the setting
     void apply_hud_art();                                 // gives the HUD the art while the setting is New and it is loaded, else none
     void check_hud_art();                                 // the HUD has the art only while the sheet of the output's scale is a texture (else the original's art, with a word on stderr)
-    void load_game_menu_settings();                       // the settings menu's new settings (game_menu::MenuSettings) from the settings file; the HUD's ant health marks and the mixer take them
+    void load_game_menu_settings();                       // the settings menu's new settings (game_menu::MenuSettings) from the settings file; the HUD's ant health marks, mixer and 3D renderer take them
+    void apply_graphics_settings();                       // applies menu_settings_.graphics_quality and menu_settings_.shadows to the 3D renderer (and WebGL backing scale on Emscripten)
+    void apply_zoom_preference();                         // applies menu_settings_.zoom_enabled (Off locks view immediately to original 1:1 FOV)
+    void update_smooth_zoom(float dt);                    // advances smooth 3D wheel zoom interpolation toward zoom_target_
     void sync_game_menu_settings();                       // Ctrl+L flipped the ant health marks: remembered
     int game_menu_where() const;                          // -1 no match screen, 0 a match, 1 a recording or a live match that is watched
     bool game_menu_needs_answer() const;                  // a dialog, a vote or a lost link comes first
@@ -954,11 +1028,32 @@ private:
     bool feed_game_menu_panel(const SDL_Event& event);    // an event of the window while the panel is up: the panel's (true when it was one that the panel takes)
     void render_game_menu_panel();                           // the panel was closed: the game takes input again after the events of this frame
 
-    // The desktop start menu (application_menu.cpp)
+    // The desktop start menu, Online Lobbies & Hub integration (application_menu.cpp)
     void init_start_menu();                               // the menu's settings, server, clipboard and callbacks (when this run has a menu)
+    bool online_hub_active() const noexcept;              // true in interactive native 3D mode with start menu enabled
+    std::string online_services_base_url() const;         // HTTP(S) base URL derived from start_menu_.server() for Hub & LobbyDirectory
+    void start_online_services_if_needed();               // starts hub_client_ and lobby_directory_ in interactive native 3D mode
+    void stop_online_services();                          // stops hub_client_ and lobby_directory_ cleanly on shutdown
+    void sync_online_services();                          // per-frame sync of HubSnapshot, LobbyDirectorySnapshot, presence & Protocol 29 play pass
+    void sync_hub_presence();                             // updates /hub/ws presence ("look" | "wait" | "play") on state transitions
+    void hub_action_send_chat(const std::string& text);
+    void hub_action_sign_in();
+    void hub_action_reopen_login();
+    void hub_action_cancel_login();
+    void hub_action_sign_out();
+    std::string effective_online_player_name(const std::string& fallback) const;
+    std::string effective_name_pass(const std::string& player_name) const;
     void enter_start_menu(const std::string& notice = std::string());   // state StartMenu, the first panel (with a line of notice when there is one)
+    void enter_online_lobbies(const std::string& notice = std::string()); // state OnlineLobbies, the 3D cross-play lobby browser & Hub chat
+    void handle_online_lobbies_event(const SDL_Event& event);
+    void apply_online_lobbies_action(const ui_3d::OnlineLobbiesAction& act);
     void update_start_menu(float dt);                     // the menu's clock, what it asked for, its connection (once per frame, from pump_network)
     void process_menu_request(const MenuRequest& request);
+    void begin_lobby_host(int slot, bool is_private, int map_idx, int players, const net::FillPlan& fill, const LocalTeams& teams, const std::string& name);
+    void begin_lobby_join(const std::string& room_code, const std::string& name);
+    bool start_bootstrap_connect();
+    bool start_takeover_connect(uint8_t seat, const net::SeatKey& key);
+    void send_initial_lobby_plan_and_visibility();
     void begin_menu_connection(bool hosting, const std::string& room, const std::string& name, int players, int map, const RejoinEntry* rejoin = nullptr, const ServerAddress* server = nullptr,
                                const net::CreateBlock* create = nullptr);
     void begin_menu_rejoin(const MenuRequest& request);   // "Rejoin your match": the key of the offer's seat, from the store, joins that room on that server
@@ -969,7 +1064,7 @@ private:
     void menu_connected();                                // the player is in the server's room
     void menu_rejoined();                                 // a rejoin is under way: the match begins by itself (the net's events), not through the room's screens
     void menu_start_single(const MenuRequest& request);
-    std::string menu_failure_text() const;                // what a failed join says, in the menu's words
+    std::string menu_failure_text(const net::NetGame* source = nullptr) const;  // what a failed join says, in the menu's words
     bool room_has_chosen_map() const;                     // hosting: the room that the server made is on the map that the player chose
     void show_opening_screens();                          // after the menu (or the loading screen of a game without one): the quick help when the option asks for it, else the setup screen
     void return_to_start_menu(const std::string& notice); // a network game is over (left, ended, lost): back to the menu, nothing of it stays
@@ -985,6 +1080,13 @@ private:
     void net_load_match();                                // the host said Start: load the map (a map that is not in the maps folder is fetched first: map_fetcher_), initialise the simulation, report
     void net_finish_load();                               // the map file is here: check its hash, load it, report (net_load_match, poll_map_fetch)
     void poll_map_fetch();                                // once a frame of a room: the room's map is asked for ahead of the Start, and a Start that waits for its map is carried on or failed
+    std::string effective_map_server_url() const;         // --map-server, else http(s)://host[:port] derived from --join-url / --server
+    void retarget_map_fetcher_for_server(const ServerAddress& server); // binds native map_fetcher_ to target server's HTTP(S) origin before online host/join
+    std::string effective_map_cache_dir() const;          // --map-cache, else <settings_dir>/maps_cache on desktop (maps_dir on web / bare headless)
+    std::vector<std::string> map_search_dirs() const;     // maps_dir -> map_cache_dir -> <data_root>/Community-Maps
+    std::string resolve_local_map_path(const std::string& name_or_path, uint64_t expected_hash = 0) const;
+    bool fetch_map_blocking(const std::string& map_name, uint64_t expected_hash, std::string& out_path, std::string& error_out);
+    bool is_map_fetching(const std::string& map_name) const;
     void net_begin_match(bool rejoin = false, uint8_t countdown_seconds = 0);   // everybody loaded: the match runs on this machine (a rejoin: it was given a match that runs, see NetGame::Event::rejoin; `countdown_seconds`: protocol 21, the Begin said the first turn is held that long)
     void begin_net_countdown(uint8_t seconds);            // the countdown card of a room with two or more people: the count, the colors, the chat (hud.hpp start_match_countdown)
     void begin_local_countdown(uint8_t roster, uint32_t seconds);   // a game on this computer with --start-card-seconds: the countdown card, counted in the dialog's own 50 ms steps (tick_local_countdown), closed at 0
@@ -994,6 +1096,7 @@ private:
     void net_start_from_setup(const std::string& map_path);
     void net_request_start();                             // START of the leader of a server's room: the request goes to the server; the can't-go cue when there is nobody to play with
     void net_move_seat(uint8_t seat);                     // a press on a player's row of the leader's screen (protocol 14): the request goes to the server, and the plan's bots follow the room's answer
+    void net_move_seat(uint8_t from, uint8_t to);         // targeted color move / swap from 3D Match Setup (direct host via NetGame::move_seat, or server leader via SeatMoveMsg)
     void sync_room_view();
     void render_net_overlay();
     void render_catch_up_screen();                        // the loading screen's picture with "Catching up N%" instead of the match (page_layout.hpp)
@@ -1060,7 +1163,12 @@ private:
     void apply_match_zoom();                              // a match starts: the camera takes the remembered level if the kind of match and the map offer it, else 1
     void enforce_zoom_limits();                           // every frame: the camera's zoom inside zoom_limits() and the map's limit (no zoom while the offscreen target cannot be made), one report when that failure begins
     bool zoom_failure_reported_{false};                   // enforce_zoom_limits has said that the target cannot be made (for this failure)
-    void update_mouse_grab();                             // fullscreen (SDL's or a macOS Space): SDL keeps the pointer in the window while it has the focus (native builds)
+    void choose_fullscreen();                             // --fullscreen / --windowed, else the settings' key `fullscreen` (default: on for matches, menus stay windowed)
+    void apply_match_fullscreen(bool enter);              // enters borderless fullscreen when a match starts (unless windowed mode is chosen) and restores windowed menus on return
+    bool active_match_windowed_grab() const noexcept;     // true when an interactive non-grid match is actively playing with no menu/modal open (confines mouse in windowed mode)
+    void update_mouse_grab();                             // fullscreen or active windowed match: SDL keeps the pointer in the window while focused (native builds)
+    bool match_fullscreen_wanted_{true};                  // remembered display preference for matches (persisted under `fullscreen=on|off`)
+    bool auto_fullscreen_active_{false};                  // true when fullscreen was entered automatically on match start so returning to menus restores windowed mode
     bool page_fullscreen_{false};                         // the browser build: the page's fullscreen, as the page says it (ants_set_page_fullscreen)
 #if defined(__APPLE__)
     bool presentation_hidden_{false};                     // macOS: the game has made the Dock and the menu bar leave the fullscreen Space that the window is in (update_mouse_grab gives them back)
@@ -1069,14 +1177,16 @@ private:
     void track_look_around();                             // the countdown card: when the view moved since the last frame the card turns see-through (application_view.cpp)
     void update_auto_camera(float dt);                    // a replay's frame: the camera model moves the view (Auto) and the minimap's ring shows the busiest place (application_view.cpp)
     void take_camera();                                   // the viewer moved the view by hand (the edge of the screen, the minimap, two fingers): Manual
+    void rebuild_replay_activity_curve(bool start_stats_pass = true);
+    void step_replay_activity_pass();
+    void sync_replay_dock_hud();
+    void handle_replay_dock_command(const hud_3d::ReplayDockCommand& cmd);
+    bool handle_replay_key_down(const SDL_KeyboardEvent& key);
     void show_start_view();                               // the view at the start of a match: scrolled just far enough to show the square around the hill's anchor tile
     void begin_opening_fly_in(bool bypass);               // ~1.1 s presentation-only smooth zoom-in camera fly-in onto local home anthill at 3D match start
     void update_opening_fly_in(float dt);
     void interrupt_opening_fly_in();                      // immediately cancels fly-in and snaps camera to live control on click/wheel/drag/key
     void open_start_menu_options();                       // opens GameMenuPanel over the 3D Start Menu
-    void sync_map_select_3d_settings();
-    void handle_map_select_3d_event(const SDL_Event& event);
-    void apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act);
     std::string menu_showcase_map_path() const;
     void enter_map_select();                              // the setup screen is created (again): its labels stay empty until its refresh
 

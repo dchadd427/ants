@@ -1,0 +1,382 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  toGameWsUrl,
+  normalizeMapServerUrl,
+  normalizeTeamColorsSpec,
+  buildFillBotsPlan,
+  buildGameArgs,
+} = require('../src/launch_args');
+
+const BASE_SETTINGS = {
+  playerName: 'Player',
+  displayMode: 'fullscreen',
+  resolution: '1920x1080',
+  displayIndex: 0,
+  showFps: false,
+  showPing: true,
+  startCardSeconds: 10,
+};
+
+test('toGameWsUrl converts http/https/ws/wss URLs to /ws door URL', () => {
+  assert.equal(toGameWsUrl('http://127.0.0.1:8080'), 'ws://127.0.0.1:8080/ws');
+  assert.equal(toGameWsUrl('http://127.0.0.1:8080/'), 'ws://127.0.0.1:8080/ws');
+  assert.equal(toGameWsUrl('https://beta.playants.org'), 'wss://beta.playants.org/ws');
+  assert.equal(toGameWsUrl('ws://127.0.0.1:8080/ws'), 'ws://127.0.0.1:8080/ws');
+  assert.equal(toGameWsUrl('wss://beta.playants.org/ws/'), 'wss://beta.playants.org/ws');
+  assert.equal(toGameWsUrl('not-a-url'), '');
+});
+
+test('buildFillBotsPlan encodes 4-seat bot levels', () => {
+  assert.equal(buildFillBotsPlan([]), '');
+  assert.equal(buildFillBotsPlan([{ seat: 1, level: 'hard' }]), 'none,hard,none,none');
+  assert.equal(
+    buildFillBotsPlan([
+      { seat: 1, level: 'easy' },
+      { seat: 3, level: 'medium' },
+    ]),
+    'none,easy,none,medium'
+  );
+});
+
+test('buildGameArgs builds online Public/Private room creation flags without local-only flags', () => {
+  const args = buildGameArgs(
+    {
+      joinUrl: 'http://127.0.0.1:8080',
+      room: 'nz3-d22',
+      seat: 0,
+      roomMap: 'C:\\GitHub\\Ants-3D\\Original-Ants\\Maps\\TINY.LVL',
+      roomSeats: 2,
+      roomTeams: 'ffa',
+      roomLeaderStart: true,
+      startWhen: 1,
+      bots: [{ seat: 1, level: 'hard' }],
+      fullscreen: true,
+      display: 0,
+    },
+    BASE_SETTINGS
+  );
+
+  assert.ok(args.includes('--join-url'));
+  assert.equal(args[args.indexOf('--join-url') + 1], 'ws://127.0.0.1:8080/ws');
+  assert.equal(args[args.indexOf('--room') + 1], 'nz3-d22');
+  assert.equal(args[args.indexOf('--seat') + 1], '0');
+  assert.equal(args[args.indexOf('--room-map') + 1], 'TINY.LVL');
+  assert.equal(args[args.indexOf('--room-seats') + 1], '2');
+  assert.equal(args[args.indexOf('--room-teams') + 1], 'ffa');
+  assert.ok(args.includes('--room-leader-start'));
+  assert.equal(args[args.indexOf('--fill-bots') + 1], 'none,hard,none,none');
+  assert.equal(args[args.indexOf('--start-when') + 1], '1');
+
+  // Must never include local-only or invalid flags alongside --join-url
+  assert.ok(!args.includes('--server'));
+  assert.ok(!args.includes('--map'));
+  assert.ok(!args.includes('--player'));
+  assert.ok(!args.includes('--bot'));
+  assert.ok(!args.includes('--game-mode'));
+  assert.ok(!args.includes('--start-card-seconds'));
+});
+
+test('buildGameArgs converts legacy opts.server + opts.room into --join-url', () => {
+  const args = buildGameArgs(
+    {
+      server: 'https://beta.playants.org',
+      room: 'abc-123',
+    },
+    BASE_SETTINGS
+  );
+  assert.equal(args[args.indexOf('--join-url') + 1], 'wss://beta.playants.org/ws');
+  assert.equal(args[args.indexOf('--room') + 1], 'abc-123');
+  assert.ok(!args.includes('--server'));
+});
+
+test('buildGameArgs preserves Solo (Bots) local launch flags', () => {
+  const args = buildGameArgs(
+    {
+      map: 'C:\\GitHub\\Ants-3D\\Original-Ants\\Maps\\TINY.LVL',
+      player: 0,
+      bots: [{ seat: 1, level: 'hard' }],
+      teams: 'ffa',
+      gameMode: 'highest-score',
+      startCardSeconds: 10,
+    },
+    BASE_SETTINGS
+  );
+  assert.equal(args[args.indexOf('--map') + 1], 'C:\\GitHub\\Ants-3D\\Original-Ants\\Maps\\TINY.LVL');
+  assert.equal(args[args.indexOf('--player') + 1], '0');
+  assert.equal(args[args.indexOf('--bot') + 1], '1:hard');
+  assert.equal(args[args.indexOf('--teams') + 1], 'ffa');
+  assert.equal(args[args.indexOf('--game-mode') + 1], 'highest-score');
+  assert.equal(args[args.indexOf('--start-card-seconds') + 1], '10');
+  assert.ok(!args.includes('--join-url'));
+});
+
+test('buildGameArgs preserves replay and live spectate flags', () => {
+  const args = buildGameArgs(
+    {
+      replay: 'C:\\Temp\\live.antsrep',
+      replayLive: true,
+    },
+    BASE_SETTINGS
+  );
+  assert.equal(args[args.indexOf('--replay') + 1], 'C:\\Temp\\live.antsrep');
+  assert.ok(args.includes('--replay-live'));
+  assert.ok(!args.includes('--join-url'));
+  assert.ok(!args.includes('--map'));
+});
+
+test('buildGameArgs passes --seat-key for valid 32-hex keys when online and ignores invalid or offline keys', () => {
+  const validKey = 'A1B2C3D4E5F60718293A4B5C6D7E8F90';
+  const onlineArgs = buildGameArgs(
+    {
+      joinUrl: 'http://127.0.0.1:8080',
+      room: 'room-1',
+      seat: 2,
+      seatKey: `  ${validKey}  `,
+    },
+    BASE_SETTINGS
+  );
+  assert.ok(onlineArgs.includes('--seat-key'));
+  assert.equal(onlineArgs[onlineArgs.indexOf('--seat-key') + 1], validKey.toLowerCase());
+
+  const badKeys = ['', 'short', 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz', '0'.repeat(32)];
+  for (const bad of badKeys) {
+    const args = buildGameArgs(
+      {
+        joinUrl: 'http://127.0.0.1:8080',
+        room: 'room-1',
+        seatKey: bad,
+      },
+      BASE_SETTINGS
+    );
+    assert.ok(!args.includes('--seat-key'), `expected invalid seatKey "${bad}" to be ignored`);
+  }
+
+  const offlineArgs = buildGameArgs(
+    {
+      map: 'TREASURE.LVL',
+      seatKey: validKey,
+    },
+    BASE_SETTINGS
+  );
+  assert.ok(!offlineArgs.includes('--seat-key'));
+});
+
+test('buildGameArgs passes --name-pass for valid Protocol 29 passes when online and ignores invalid or offline passes', () => {
+  const validPass = '1893456000.0123456789abcdef0123456789abcdef';
+  const onlineArgs = buildGameArgs(
+    {
+      joinUrl: 'https://beta.playants.org',
+      room: 'room-1',
+      name: 'Alice',
+      namePass: `  ${validPass}  `,
+    },
+    BASE_SETTINGS
+  );
+  assert.ok(onlineArgs.includes('--name-pass'));
+  assert.equal(onlineArgs[onlineArgs.indexOf('--name-pass') + 1], validPass);
+  assert.equal(onlineArgs[onlineArgs.indexOf('--name') + 1], 'Alice');
+
+  const badPasses = [
+    '',
+    '0.0123456789abcdef0123456789abcdef',
+    '1893456000.0123456789ABCDEF0123456789ABCDEF',
+    '1893456000.short',
+    'not-a-pass',
+    '1893456000.0123456789abcdef0123456789abcdef --extra',
+  ];
+  for (const bad of badPasses) {
+    const args = buildGameArgs(
+      {
+        joinUrl: 'https://beta.playants.org',
+        room: 'room-1',
+        namePass: bad,
+      },
+      BASE_SETTINGS
+    );
+    assert.ok(!args.includes('--name-pass'), `expected invalid namePass "${bad}" to be ignored`);
+  }
+
+  const offlineArgs = buildGameArgs(
+    {
+      map: 'TREASURE.LVL',
+      namePass: validPass,
+    },
+    BASE_SETTINGS
+  );
+  assert.ok(!offlineArgs.includes('--name-pass'));
+});
+
+test('buildGameArgs passes --lighting preset for both online and offline launches and ignores invalid values', () => {
+  const presets = ['day', 'sunset', 'night', 'twilight', 'overcast'];
+  for (const preset of presets) {
+    const onlineArgs = buildGameArgs(
+      {
+        joinUrl: 'https://beta.playants.org',
+        room: 'room-4',
+        lighting: preset.toUpperCase(),
+      },
+      BASE_SETTINGS
+    );
+    assert.equal(onlineArgs[onlineArgs.indexOf('--lighting') + 1], preset);
+
+    const offlineArgs = buildGameArgs(
+      {
+        map: 'TREASURE.LVL',
+        lighting: preset,
+      },
+      BASE_SETTINGS
+    );
+    assert.equal(offlineArgs[offlineArgs.indexOf('--lighting') + 1], preset);
+  }
+
+  const invalidArgs = buildGameArgs(
+    {
+      map: 'TREASURE.LVL',
+      lighting: 'neon-disco',
+    },
+    BASE_SETTINGS
+  );
+  assert.ok(!invalidArgs.includes('--lighting'));
+});
+
+test('buildGameArgs extracts roomMap basename for both POSIX and Windows paths', () => {
+  const posixArgs = buildGameArgs(
+    {
+      joinUrl: 'http://127.0.0.1:8080',
+      room: 'room-2',
+      roomMap: '/Users/dev/Desktop/Ants-3D/ants-server/Original-Ants/Maps/TREASURE.LVL',
+    },
+    BASE_SETTINGS
+  );
+  assert.equal(posixArgs[posixArgs.indexOf('--room-map') + 1], 'TREASURE.LVL');
+
+  const winArgs = buildGameArgs(
+    {
+      joinUrl: 'http://127.0.0.1:8080',
+      room: 'room-3',
+      roomMap: 'C:\\Users\\Dev\\Ants-3D\\Community-Maps\\MyArena.lvl',
+    },
+    BASE_SETTINGS
+  );
+  assert.equal(winArgs[winArgs.indexOf('--room-map') + 1], 'MyArena.lvl');
+});
+
+test('buildGameArgs passes --map-server and --map-cache across online, offline, replay, and live launches', () => {
+  const scenarios = [
+    { joinUrl: 'http://127.0.0.1:8080', room: 'room-1', mapServer: 'http://127.0.0.1:8080/', mapCache: '/tmp/maps-cache' },
+    { map: '/tmp/maps-cache/Arena.lvl', player: 0, mapServer: 'https://beta.playants.org/', mapCache: 'C:\\Ants\\maps-cache' },
+    { replay: '/tmp/match.antsrep', mapServer: 'https://beta.playants.org', mapCache: '/var/cache/ants' },
+    { replay: '/tmp/live.antsrep', replayLive: true, mapServer: 'http://127.0.0.1:8080', mapCache: '/var/cache/ants' },
+  ];
+
+  for (const opts of scenarios) {
+    const args = buildGameArgs(opts, BASE_SETTINGS);
+    assert.ok(args.includes('--map-server'), 'expected --map-server to be included');
+    assert.equal(args[args.indexOf('--map-server') + 1], opts.mapServer.replace(/\/+$/, ''));
+    assert.ok(args.includes('--map-cache'), 'expected --map-cache to be included');
+    assert.equal(args[args.indexOf('--map-cache') + 1], opts.mapCache);
+  }
+
+  assert.equal(normalizeMapServerUrl('ftp://bad.example.com'), '');
+  assert.equal(normalizeMapServerUrl('javascript:alert(1)'), '');
+  const badArgs = buildGameArgs(
+    { map: 'TREASURE.LVL', mapServer: 'ws://127.0.0.1:8080/ws', mapCache: '   ' },
+    BASE_SETTINGS
+  );
+  assert.ok(!badArgs.includes('--map-server'));
+  assert.ok(!badArgs.includes('--map-cache'));
+});
+
+test('normalizeTeamColorsSpec and buildGameArgs emit --team-colors for valid hex specs and safely ignore invalid values', () => {
+  assert.equal(normalizeTeamColorsSpec(['', '', '#9B59B6', 'f59e0b']), ',,9b59b6,f59e0b');
+  assert.equal(normalizeTeamColorsSpec(['#22c55e', '#e83a30', '#9b59b6', '#f5b82e']), '22c55e,e83a30,9b59b6,f5b82e');
+  assert.equal(normalizeTeamColorsSpec(',,#06B6D4,'), ',,06b6d4,');
+  assert.equal(normalizeTeamColorsSpec(['', '', '', '']), '');
+  assert.equal(normalizeTeamColorsSpec(['nothex', '#123', '#zzzzzz', '1234567']), '');
+  assert.equal(normalizeTeamColorsSpec(['bad', '#14b8a6', 'xyz', '#EC4899']), ',14b8a6,,ec4899');
+
+  const onlineArgs = buildGameArgs(
+    {
+      joinUrl: 'http://127.0.0.1:8080',
+      room: 'room-1',
+      teamColors: ['', '', '#9b59b6', '#f59e0b'],
+    },
+    BASE_SETTINGS
+  );
+  assert.ok(onlineArgs.includes('--team-colors'));
+  assert.equal(onlineArgs[onlineArgs.indexOf('--team-colors') + 1], ',,9b59b6,f59e0b');
+
+  const soloArgs = buildGameArgs(
+    {
+      map: 'TREASURE.LVL',
+      teams: '0+3',
+      teamColors: ['#9B59B6', '', '', '#06B6D4'],
+    },
+    BASE_SETTINGS
+  );
+  assert.equal(soloArgs[soloArgs.indexOf('--teams') + 1], '0+3');
+  assert.equal(soloArgs[soloArgs.indexOf('--team-colors') + 1], '9b59b6,,,06b6d4');
+
+  const invalidArgs = buildGameArgs(
+    {
+      map: 'TREASURE.LVL',
+      teamColors: ['red', '#fff', '', 'javascript:1'],
+    },
+    BASE_SETTINGS
+  );
+  assert.ok(!invalidArgs.includes('--team-colors'));
+});
+
+test('buildGameArgs emits --quality and --no-shadows from options or settings and ignores invalid values', () => {
+  for (const level of ['low', 'medium', 'high']) {
+    const args = buildGameArgs(
+      { map: 'TREASURE.LVL', graphicsQuality: level.toUpperCase(), shadows: false },
+      BASE_SETTINGS
+    );
+    assert.equal(args[args.indexOf('--quality') + 1], level);
+    assert.ok(args.includes('--no-shadows'));
+  }
+
+  const fromSettings = buildGameArgs(
+    { map: 'TREASURE.LVL' },
+    { ...BASE_SETTINGS, graphicsQuality: 'medium', shadows: false }
+  );
+  assert.equal(fromSettings[fromSettings.indexOf('--quality') + 1], 'medium');
+  assert.ok(fromSettings.includes('--no-shadows'));
+
+  const overrideShadowsOn = buildGameArgs(
+    { map: 'TREASURE.LVL', graphicsQuality: 'high', shadows: true },
+    { ...BASE_SETTINGS, graphicsQuality: 'low', shadows: false }
+  );
+  assert.equal(overrideShadowsOn[overrideShadowsOn.indexOf('--quality') + 1], 'high');
+  assert.ok(!overrideShadowsOn.includes('--no-shadows'));
+
+  const invalidQuality = buildGameArgs(
+    { map: 'TREASURE.LVL', graphicsQuality: 'ultra' },
+    BASE_SETTINGS
+  );
+  assert.ok(!invalidQuality.includes('--quality'));
+  assert.ok(!invalidQuality.includes('--no-shadows'));
+  assert.ok(!invalidQuality.includes('--no-zoom'));
+
+  const noZoomFromOpts = buildGameArgs(
+    { map: 'TREASURE.LVL', zoomEnabled: false },
+    BASE_SETTINGS
+  );
+  assert.ok(noZoomFromOpts.includes('--no-zoom'));
+
+  const noZoomFromSettings = buildGameArgs(
+    { map: 'TREASURE.LVL' },
+    { ...BASE_SETTINGS, zoomEnabled: false }
+  );
+  assert.ok(noZoomFromSettings.includes('--no-zoom'));
+
+  const zoomOverrideOn = buildGameArgs(
+    { map: 'TREASURE.LVL', zoomEnabled: true },
+    { ...BASE_SETTINGS, zoomEnabled: false }
+  );
+  assert.ok(!zoomOverrideOn.includes('--no-zoom'));
+});

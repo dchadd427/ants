@@ -101,14 +101,15 @@ class TheStrip(unittest.TestCase):
             lacks(self, bad, script)
 
     def test_the_style_has_the_veil_that_never_catches_the_pointer_the_phone_button_and_the_light_of_the_strip(self):
-        for rule in (".dropveil { position: fixed; inset: 0; z-index: 60;", "pointer-events: none; }", ".opener.drag { border-color: var(--gold); }", ".opener.drag .drop { border-color: var(--gold);",
-                     "@media (hover: none) and (pointer: coarse) { .dropveil { display: none; } }", "    .opener .btn { width: 100%; margin-bottom: 0; }", "#open-note .btn .ic, .opener .btn .ic { margin-left: 2px; }", ".opener .btn { margin-bottom: 4px; }", "#open-note:not([hidden]) + .panel { margin-top: 14px; }", "#open-note + .panel { margin-top: 22px; }"):
+        for rule in (".dropveil { position: fixed; inset: 0; z-index: 60;", "pointer-events: none; }", ".opener.drag { border-color: var(--gold, #f0bc56); }", ".opener.drag .drop { border-color: var(--gold, #f0bc56);",
+                     "@media (hover: none) and (pointer: coarse) { .dropveil { display: none; } }", "    .opener .btn { width: 100%; margin-bottom: 0; }", "#open-note .btn .ic, .opener .btn .ic { margin-left: 2px; }", ".opener .btn { margin-bottom: 0; }", "#open-note:not([hidden]) + .panel { margin-top: 14px; }", "#open-note + .panel { margin-top: 20px; }"):
             has(self, rule, self.css)
         veil = self.css[self.css.index(".dropveil {"):]
         self.assertIn("pointer-events: none", veil[:veil.index("}")])
         phone = self.css[self.css.rindex("@media (max-width: 720px) {"):]                                  # (the phone's block of the list's own parts, the last one)
         has(self, ".opener .drop { flex-direction: column; align-items: stretch;", phone[:700])
-        self.assertEqual(len(re.findall(r"<style>", self.page)), 1)
+        self.assertEqual(len(re.findall(r"<style>", self.page)), 0)
+        self.assertIn('<link rel="stylesheet" href="/site_theme.css">', self.page)
 
 
 class ThePlayer(unittest.TestCase):
@@ -188,8 +189,8 @@ class ThePlayer(unittest.TestCase):
 
     def test_nothing_in_the_game_page_can_make_it_scroll_sideways_for_a_name_that_cannot_wrap_and_a_file_name_is_a_unit(self):
         has(self, ".rhead { flex: 1 1 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px;", self.page)           # (the chips: the track may be as narrow as the window)
-        has(self, "gap: 0 14px; color: var(--ink); overflow-wrap: anywhere; }", self.page)                                                    # (the title: the map's name and the file's)
-        has(self, ".rm-card p { margin: 0 0 10px; font-size: 16px; line-height: 1.4; color: var(--ink); overflow-wrap: anywhere; }", self.page)  # (the cards: the map's name, the reason)
+        has(self, "gap: 0 12px; color: var(--text); overflow-wrap: anywhere; }", self.page)                                                    # (the title: the map's name and the file's)
+        has(self, ".rm-card p { margin: 0 0 10px; font-size: 14.5px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }", self.page)  # (the cards: the map's name, the reason)
         script = read("web", "replay_page.js")
         has(self, "if (name) small.appendChild(mk(doc, 'bdi', '', name));", script)                      # (a name that reads right to left is a unit: the length after it stays after it)
         lacks(self, "' ' + [name, seconds", script)
@@ -199,9 +200,9 @@ class ThePlayer(unittest.TestCase):
         for bad in ("fetch(", "XMLHttpRequest", "sendBeacon", "FormData", "WebSocket", "importScripts", "postMessage", "window.open", "innerHTML", "insertAdjacentHTML", "outerHTML", "document.write", "eval(", "new Function"):
             lacks(self, bad, text)
 
-    @needs("web/lobby.html", "web/match.html")
+    @needs("web/match.html")
     def test_only_these_places_of_a_page_of_the_site_know_the_address_local(self):
-        for name in ("lobby.html", "match.html"):
+        for name in ("match.html",):
             self.assertNotIn("local=", read("web", name), name)
 
 
@@ -249,7 +250,7 @@ class TheChecksAreNotVacuous(unittest.TestCase):
     with nothing changed must pass"""
     FILES = ("web/replay_page.js", "web/matches.html", "web/matches.css", "web/shell.html", "web/map_files.js", "docs/REPLAYS.md", "docs/ARCHITECTURE.md", "tools/check_hygiene.py", ".gitattributes",
              "include/ants_replay/replay.hpp", "src/ants_replay/player.cpp", "src/ants_sim/movement_tables_data.inc",
-             "web/lobby.html", "web/match.html",
+             "web/match.html",
              "tests/scripts/web_replay_open_check.js", "tests/scripts/web_map_files_check.js", "tests/scripts/replay_file_tools.js", "tests/scripts/test_web_replay_open.py", "tests/scripts/private_files.py", "tests/scripts/web_seam_check.js", "web/site_hooks.js",
              "tests/data/replay_bots_tiny.antsrep", "tests/data/replay_head.hex", "tests/data/replay_tmap.hex", "Community-Maps/eze jungal.lvl") + tuple("Original-Ants/Maps/%s.LVL" % m for m in ("TINY", "SMALL", "MEDIUM", "GAUNTLET", "TREASURE", "ISLANDS")) + tuple("Community-Maps/" + n for n in sorted(os.listdir(os.path.join(REPO, "Community-Maps"))) if n.lower().endswith(".lvl") and n != "eze jungal.lvl")       # (the library, for the check that no map of it is refused)
 

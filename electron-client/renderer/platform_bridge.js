@@ -1,0 +1,697 @@
+(function (root) {
+  'use strict';
+
+  const DEFAULT_SERVER_URL = 'https://beta.playants.org';
+  const IS_HTTP_ORIGIN = Boolean(root.location && /^https?:$/i.test(root.location.protocol) && root.location.origin);
+  const WEB_SERVER_URL = IS_HTTP_ORIGIN ? root.location.origin.replace(/\/+$/, '') : DEFAULT_SERVER_URL;
+  const IS_LOCAL_WEB_DEV = IS_HTTP_ORIGIN && /^(127\.0\.0\.1|localhost|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|[^.]+\.local)$/i.test(root.location.hostname || '');
+  const SETTINGS_STORAGE_KEY = 'ants_uncles_settings_v2';
+  const GAME_SETTINGS_STORAGE_KEY = 'ants_uncles_game_settings_v1';
+  const HAS_ELECTRON_BRIDGE =
+    typeof root.antsBridge === 'object' &&
+    root.antsBridge !== null &&
+    typeof root.antsBridge.getPlatformInfo === 'function';
+  const DEFAULT_GRAPHICS_QUALITY = HAS_ELECTRON_BRIDGE ? 'high' : 'medium';
+
+  const DEFAULT_SETTINGS = {
+    playerName: 'Player',
+    usernameConfigured: false,
+    lobbyViewMode: 'tiles',
+    theme: 'colony-obsidian',
+    serverUrl: DEFAULT_SERVER_URL,
+    devMode: false,
+    gameBinaryPath: '',
+    displayMode: 'fullscreen',
+    resolution: '1920x1080',
+    displayIndex: 0,
+    graphicsQuality: DEFAULT_GRAPHICS_QUALITY,
+    shadows: true,
+    zoomEnabled: true,
+    showFps: false,
+    showPing: true,
+    autoMinimizeOnLaunch: true,
+    startCardSeconds: 10,
+  };
+
+  const DEFAULT_GAME_SETTINGS = {
+    master: 100,
+    mute: false,
+    soundVolume: 100,
+    musicVolume: 65,
+    fullscreen: true,
+    aspect: '16:9',
+    graphicsQuality: DEFAULT_GRAPHICS_QUALITY,
+    shadows: true,
+    zoomEnabled: true,
+    showFps: false,
+    showPing: false,
+    scrollSpeed: 50,
+    cursorSize: 50,
+    antHealth: 'hurt',
+    antHealthStyle: 'bar',
+    healthChanges: true,
+    chat: true,
+  };
+
+  const PREVIEW_BASE = IS_HTTP_ORIGIN ? '/web/front/' : '../../web/front/';
+  const PREVIEW_3D_BASE = IS_HTTP_ORIGIN ? '/maps/previews_3d/' : '../../assets/ui_3d/map_previews_3d/';
+  const OFFICIAL_MAPS_FALLBACK = [
+    { file: 'TREASURE.LVL', name: 'TREASURE.LVL', displayName: 'Treasure', path: 'TREASURE.LVL', category: 'official', original: true, width: 60, height: 60, minutes: 20, players: 4, plays: 0, previewPath: IS_HTTP_ORIGIN ? `${PREVIEW_3D_BASE}TREASURE.LVL` : `${PREVIEW_3D_BASE}preview_treasure.png`, thumb: `${PREVIEW_BASE}preview_treasure.png` },
+    { file: 'GAUNTLET.LVL', name: 'GAUNTLET.LVL', displayName: 'Gauntlet', path: 'GAUNTLET.LVL', category: 'official', original: true, width: 60, height: 60, minutes: 20, players: 4, plays: 0, previewPath: IS_HTTP_ORIGIN ? `${PREVIEW_3D_BASE}GAUNTLET.LVL` : `${PREVIEW_3D_BASE}preview_gauntlet.png`, thumb: `${PREVIEW_BASE}preview_gauntlet.png` },
+    { file: 'ISLANDS.LVL', name: 'ISLANDS.LVL', displayName: 'Islands', path: 'ISLANDS.LVL', category: 'official', original: true, width: 60, height: 60, minutes: 20, players: 4, plays: 0, previewPath: IS_HTTP_ORIGIN ? `${PREVIEW_3D_BASE}ISLANDS.LVL` : `${PREVIEW_3D_BASE}preview_islands.png`, thumb: `${PREVIEW_BASE}preview_islands.png` },
+    { file: 'MEDIUM.LVL', name: 'MEDIUM.LVL', displayName: 'Medium', path: 'MEDIUM.LVL', category: 'official', original: true, width: 40, height: 40, minutes: 15, players: 4, plays: 0, previewPath: IS_HTTP_ORIGIN ? `${PREVIEW_3D_BASE}MEDIUM.LVL` : `${PREVIEW_3D_BASE}preview_medium.png`, thumb: `${PREVIEW_BASE}preview_medium.png` },
+    { file: 'SMALL.LVL', name: 'SMALL.LVL', displayName: 'Small', path: 'SMALL.LVL', category: 'official', original: true, width: 31, height: 31, minutes: 12, players: 4, plays: 0, previewPath: IS_HTTP_ORIGIN ? `${PREVIEW_3D_BASE}SMALL.LVL` : `${PREVIEW_3D_BASE}preview_small.png`, thumb: `${PREVIEW_BASE}preview_small.png` },
+    { file: 'TINY.LVL', name: 'TINY.LVL', displayName: 'Tiny', path: 'TINY.LVL', category: 'official', original: true, width: 20, height: 20, minutes: 10, players: 4, plays: 0, previewPath: IS_HTTP_ORIGIN ? `${PREVIEW_3D_BASE}TINY.LVL` : `${PREVIEW_3D_BASE}preview_tiny.png`, thumb: `${PREVIEW_BASE}preview_tiny.png` },
+  ];
+
+  function percentEncodeMapParam(name) {
+    const s = String(name || '');
+    let out = '';
+    for (let i = 0; i < s.length; i++) {
+      const ch = s.charAt(i);
+      if (/[A-Za-z0-9\-._~]/.test(ch)) {
+        out += ch;
+      } else {
+        const code = s.charCodeAt(i);
+        if (code <= 0x7f) {
+          out += '%' + code.toString(16).toUpperCase().padStart(2, '0');
+        } else {
+          out += encodeURIComponent(ch);
+        }
+      }
+    }
+    return out;
+  }
+
+  function formatDisplayFromFile(fileName, isOriginal) {
+    const base = String(fileName || '').replace(/^.*[\\/]/, '').replace(/\.lvl$/i, '').trim();
+    if (!base) return 'Unknown Map';
+    if (isOriginal || (base === base.toUpperCase() && /^[A-Z0-9 _-]+$/.test(base))) {
+      return base
+        .toLowerCase()
+        .replace(/(^|\s|[_-])([a-z])/g, (_m, sep, ch) => sep + ch.toUpperCase());
+    }
+    return base;
+  }
+
+  function mapServerEntryToClient(raw, baseUrl) {
+    if (!raw || typeof raw !== 'object') return null;
+    const file = typeof raw.file === 'string' ? raw.file : typeof raw.name === 'string' ? raw.name : '';
+    if (!file) return null;
+    const isOriginal = raw.original === true;
+    const maker = typeof raw.maker === 'string' ? raw.maker : '';
+    const rawThumb = typeof raw.thumb === 'string' ? raw.thumb.trim() : '';
+    const resolvedThumb = rawThumb
+      ? (/^https?:\/\//i.test(rawThumb) ? rawThumb : (rawThumb.startsWith('/') && baseUrl ? `${baseUrl}${rawThumb}` : rawThumb))
+      : '';
+    const preview3d = baseUrl ? `${baseUrl}/maps/previews_3d/${encodeURIComponent(file)}` : resolvedThumb;
+    return {
+      file,
+      name: file,
+      displayName: formatDisplayFromFile(file, isOriginal),
+      path: file,
+      category: isOriginal ? 'official' : maker ? 'approved' : 'community',
+      original: isOriginal,
+      approved: Boolean(maker),
+      width: typeof raw.width === 'number' ? raw.width : 0,
+      height: typeof raw.height === 'number' ? raw.height : 0,
+      minutes: typeof raw.minutes === 'number' ? raw.minutes : 0,
+      players: typeof raw.players === 'number' ? raw.players : 4,
+      plays: typeof raw.plays === 'number' && Number.isFinite(raw.plays) ? Math.max(0, Math.floor(raw.plays)) : 0,
+      description: typeof raw.description === 'string' ? raw.description : '',
+      maker,
+      kind: typeof raw.kind === 'string' ? raw.kind : 'classic',
+      online: raw.online !== false,
+      online_why: typeof raw.online_why === 'string' ? raw.online_why : '',
+      heavy: raw.heavy === true,
+      thumb: resolvedThumb,
+      previewPath: preview3d || resolvedThumb,
+    };
+  }
+
+  function buildBrowserFillBotsPlan(bots) {
+    if (!Array.isArray(bots) || bots.length === 0) return '';
+    const slots = ['none', 'none', 'none', 'none'];
+    let any = false;
+    for (const bot of bots) {
+      if (!bot || typeof bot !== 'object') continue;
+      if (!Number.isInteger(bot.seat) || bot.seat < 0 || bot.seat > 3) continue;
+      const lvl = typeof bot.level === 'string' ? bot.level.trim().toLowerCase() : '';
+      if (lvl === 'easy' || lvl === 'medium' || lvl === 'hard') {
+        slots[bot.seat] = lvl;
+        any = true;
+      }
+    }
+    return any ? slots.join(',') : '';
+  }
+
+  function buildBrowserLocalBotsPlan(bots) {
+    if (typeof bots === 'string') {
+      const words = bots.trim().toLowerCase().split(',');
+      if (words.length === 1) {
+        return /^(easy|medium|hard)$/.test(words[0]) ? words[0] : '';
+      }
+      if (words.length === 3 && words.every((w) => /^(none|easy|medium|hard)$/.test(w)) && words.some((w) => w !== 'none')) {
+        return words.join(',');
+      }
+      return '';
+    }
+    if (!Array.isArray(bots) || bots.length === 0) return '';
+    const slots = ['none', 'none', 'none'];
+    const overflow = [];
+    let any = false;
+    for (const bot of bots) {
+      if (!bot || typeof bot !== 'object') continue;
+      const lvl = typeof bot.level === 'string' ? bot.level.trim().toLowerCase() : '';
+      if (lvl !== 'easy' && lvl !== 'medium' && lvl !== 'hard') continue;
+      if (Number.isInteger(bot.seat) && bot.seat >= 1 && bot.seat <= 3) {
+        slots[bot.seat - 1] = lvl;
+        any = true;
+      } else if (bot.seat === 0) {
+        overflow.push(lvl);
+      }
+    }
+    for (const lvl of overflow) {
+      const idx = slots.indexOf('none');
+      if (idx === -1) break;
+      slots[idx] = lvl;
+      any = true;
+    }
+    return any ? slots.join(',') : '';
+  }
+
+  function mapKeyForWeb(mapName) {
+    const base = String(mapName || '').replace(/^.*[\\/]/, '').replace(/\.lvl$/i, '').toLowerCase();
+    if (base === 'tiny' || base === 'small' || base === 'medium' || base === 'gauntlet' || base === 'treasure' || base === 'islands') {
+      return base;
+    }
+    return '';
+  }
+
+  function computeLobbyPool(takenCount, baseSize, stepSize) {
+    if (root.AntsLobbyPool && typeof root.AntsLobbyPool.computeLobbyPool === 'function') {
+      return root.AntsLobbyPool.computeLobbyPool(takenCount, baseSize, stepSize);
+    }
+    const base = Number.isInteger(baseSize) && baseSize > 0 ? baseSize : 50;
+    const step = Number.isInteger(stepSize) && stepSize > 0 ? stepSize : 10;
+    const taken = typeof takenCount === 'number' && Number.isFinite(takenCount) && takenCount > 0 ? Math.floor(takenCount) : 0;
+    const totalSlots = taken < base ? base : base + (Math.floor((taken - base) / step) + 1) * step;
+    return { totalSlots, takenCount: taken, emptySlots: totalSlots - taken };
+  }
+
+  function parseRoomSlot(code) {
+    if (root.AntsLobbyPool && typeof root.AntsLobbyPool.parseRoomSlot === 'function') {
+      return root.AntsLobbyPool.parseRoomSlot(code);
+    }
+    if (typeof code !== 'string') return 0;
+    const s = code.trim().toLowerCase();
+    const m = /^(?:room|bot)-([1-9][0-9]{0,5})$/.exec(s) || /^p([1-9][0-9]{0,5})-[a-z0-9_-]+$/.exec(s);
+    return m ? Number(m[1]) || 0 : 0;
+  }
+
+  function roomCodeForSlot(slotNumber, isPrivate) {
+    if (root.AntsLobbyPool && typeof root.AntsLobbyPool.roomCodeForSlot === 'function') {
+      return root.AntsLobbyPool.roomCodeForSlot(slotNumber, isPrivate);
+    }
+    const slot = Number.isInteger(slotNumber) && slotNumber >= 1 ? slotNumber : 1;
+    if (!isPrivate) return `room-${slot}`;
+    const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+    let suffix = '';
+    for (let i = 0; i < 6; i++) suffix += chars[Math.floor(Math.random() * chars.length)];
+    return `p${slot}-${suffix}`;
+  }
+
+  function computeSlotLayout(lobbies, live, baseSize, stepSize) {
+    if (root.AntsLobbyPool && typeof root.AntsLobbyPool.computeSlotLayout === 'function') {
+      return root.AntsLobbyPool.computeSlotLayout(lobbies, live, baseSize, stepSize);
+    }
+    const lobbyList = Array.isArray(lobbies) ? lobbies : [];
+    const liveList = Array.isArray(live) ? live : [];
+    const pool = computeLobbyPool(lobbyList.length + liveList.length, baseSize, stepSize);
+    const emptySlotNumbers = [];
+    for (let n = pool.takenCount + 1; n <= pool.totalSlots; n++) emptySlotNumbers.push(n);
+    return {
+      ...pool,
+      emptySlotNumbers,
+      occupiedSlots: [],
+      firstAvailableSlot: pool.takenCount + 1,
+      lobbies: lobbyList.map((r, i) => ({ ...r, slot: i + 1 })),
+      live: liveList.map((m, i) => ({ ...m, slot: lobbyList.length + i + 1 })),
+    };
+  }
+
+  function normalizeLightingPreset(raw) {
+    if (typeof raw !== 'string') return '';
+    const v = raw.trim().toLowerCase();
+    return v === 'day' || v === 'sunset' || v === 'night' || v === 'twilight' || v === 'overcast' ? v : '';
+  }
+
+  function normalizeGraphicsQuality(raw) {
+    if (typeof raw !== 'string' && typeof raw !== 'number') return '';
+    const v = String(raw).trim().toLowerCase();
+    if (v === 'low' || v === '0') return 'low';
+    if (v === 'medium' || v === '1') return 'medium';
+    if (v === 'high' || v === '2') return 'high';
+    return '';
+  }
+
+  function normalizeTeamColorsSpec(teamColors) {
+    let rawSlots = null;
+    if (Array.isArray(teamColors)) {
+      rawSlots = teamColors.slice(0, 4);
+    } else if (typeof teamColors === 'string' && teamColors.trim()) {
+      rawSlots = teamColors.split(',').slice(0, 4);
+    } else {
+      return '';
+    }
+    const slots = ['', '', '', ''];
+    let any = false;
+    for (let i = 0; i < 4; i++) {
+      const raw = typeof rawSlots[i] === 'string' ? rawSlots[i].trim() : '';
+      if (!raw) continue;
+      const stripped = raw.startsWith('#') ? raw.slice(1) : raw;
+      if (/^[0-9a-fA-F]{6}$/.test(stripped)) {
+        slots[i] = stripped.toLowerCase();
+        any = true;
+      }
+    }
+    return any ? slots.join(',') : '';
+  }
+
+  function subscribeDeeplinkEvent(callback) {
+    if (typeof callback !== 'function') return () => {};
+    const onEvent = (ev) => {
+      const detail = ev && ev.detail;
+      const room = typeof detail === 'string' ? detail : detail && typeof detail.room === 'string' ? detail.room : '';
+      if (room) callback(room);
+    };
+    if (typeof root.addEventListener === 'function') {
+      root.addEventListener('ants:deeplink-join', onEvent);
+      return () => root.removeEventListener('ants:deeplink-join', onEvent);
+    }
+    return () => {};
+  }
+
+  function normalizeTheme(raw) {
+    if (root.AntsThemes && typeof root.AntsThemes.normalizeThemeId === 'function') {
+      return root.AntsThemes.normalizeThemeId(raw);
+    }
+    return typeof raw === 'string' && raw.trim() ? raw.trim() : 'colony-obsidian';
+  }
+
+  function normalizeServerUrl(raw) {
+    const fallback = IS_HTTP_ORIGIN ? WEB_SERVER_URL : DEFAULT_SERVER_URL;
+    const text = typeof raw === 'string' && raw.trim() ? raw.trim() : fallback;
+    return text.replace(/\/+$/, '');
+  }
+
+  function createWebBridge() {
+    const statusListeners = new Set();
+
+    function readJsonStorage(key, defaults) {
+      try {
+        const raw = root.localStorage ? root.localStorage.getItem(key) : null;
+        if (!raw) return { ...defaults };
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return { ...defaults, ...parsed };
+        }
+      } catch (_err) {}
+      return { ...defaults };
+    }
+
+    function writeJsonStorage(key, defaults, patch) {
+      const next = { ...readJsonStorage(key, defaults), ...(patch && typeof patch === 'object' ? patch : {}) };
+      try {
+        if (root.localStorage) root.localStorage.setItem(key, JSON.stringify(next));
+      } catch (_err) {}
+      return next;
+    }
+
+    async function fetchJson(url, timeoutMs) {
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), timeoutMs || 4000) : null;
+      try {
+        const res = await fetch(url, {
+          method: 'GET',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+          signal: controller ? controller.signal : undefined,
+        });
+        if (!res.ok) return { ok: false, data: null };
+        return { ok: true, data: await res.json() };
+      } catch (err) {
+        return { ok: false, data: null, error: err && err.message ? err.message : String(err) };
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+
+    return {
+      isElectron: false,
+      async getPlatformInfo() {
+        const w = (root.screen && root.screen.width) || 1920;
+        const h = (root.screen && root.screen.height) || 1080;
+        let devUser = '';
+        if (IS_LOCAL_WEB_DEV) {
+          const me = await fetchJson(`${WEB_SERVER_URL}/hub/me`, 2000);
+          if (me.ok && me.data && me.data.you && me.data.you.name) {
+            devUser = String(me.data.you.name);
+          }
+        }
+        return {
+          os: 'web',
+          arch: 'browser',
+          displays: [{ index: 0, id: 0, label: 'Browser Viewport', width: w, height: h, scaleFactor: root.devicePixelRatio || 1, primary: true }],
+          binaryPath: '',
+          dataRoot: '',
+          settingsIniPath: '',
+          serverUrl: WEB_SERVER_URL,
+          devMode: IS_LOCAL_WEB_DEV,
+          devUser,
+          appVersion: '0.1.0',
+          gameRunning: false,
+        };
+      },
+      async listMaps() {
+        const baseUrl = WEB_SERVER_URL;
+        let res = await fetchJson(`${baseUrl}/maps/all`, 4500);
+        if (!res.ok || !res.data || !Array.isArray(res.data.maps)) {
+          res = await fetchJson(`${baseUrl}/maps`, 4500);
+        }
+        if (res.ok && res.data && Array.isArray(res.data.maps) && res.data.maps.length > 0) {
+          const out = [];
+          for (const raw of res.data.maps) {
+            const entry = mapServerEntryToClient(raw, baseUrl);
+            if (entry) out.push(entry);
+          }
+          if (out.length > 0) return out;
+        }
+        return OFFICIAL_MAPS_FALLBACK.map((m) => ({ ...m }));
+      },
+      async loadSettings() {
+        const s = readJsonStorage(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS);
+        s.theme = normalizeTheme(s.theme);
+        s.serverUrl = WEB_SERVER_URL;
+        s.devMode = IS_LOCAL_WEB_DEV;
+        return s;
+      },
+      async saveSettings(patch) {
+        const clean = patch && typeof patch === 'object' ? { ...patch } : {};
+        if (clean.theme !== undefined) clean.theme = normalizeTheme(clean.theme);
+        delete clean.serverUrl;
+        delete clean.devMode;
+        const saved = writeJsonStorage(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS, clean);
+        saved.theme = normalizeTheme(saved.theme);
+        saved.serverUrl = WEB_SERVER_URL;
+        saved.devMode = IS_LOCAL_WEB_DEV;
+        return saved;
+      },
+      async loadGameSettings() { return readJsonStorage(GAME_SETTINGS_STORAGE_KEY, DEFAULT_GAME_SETTINGS); },
+      async saveGameSettings(patch) { return writeJsonStorage(GAME_SETTINGS_STORAGE_KEY, DEFAULT_GAME_SETTINGS, patch); },
+      async fetchHubState() {
+        const baseUrl = WEB_SERVER_URL;
+        const [lobbiesRes, liveRes, statsRes] = await Promise.all([
+          fetchJson(`${baseUrl}/lobbies`, 4000),
+          fetchJson(`${baseUrl}/live`, 4000),
+          fetchJson(`${baseUrl}/stats`, 4000),
+        ]);
+        const online = lobbiesRes.ok || liveRes.ok || statsRes.ok;
+        const lobbies = lobbiesRes.ok && lobbiesRes.data && Array.isArray(lobbiesRes.data.lobbies) ? lobbiesRes.data.lobbies : [];
+        const live = liveRes.ok && liveRes.data && Array.isArray(liveRes.data.live) ? liveRes.data.live : [];
+        const stats = statsRes.ok && statsRes.data && typeof statsRes.data === 'object' ? statsRes.data : null;
+        return {
+          online,
+          serverUrl: baseUrl,
+          devMode: IS_LOCAL_WEB_DEV,
+          lobbies,
+          live,
+          stats,
+          pool: computeLobbyPool(lobbies.length + live.length, 50, 10),
+          fetchedAt: Date.now(),
+          error: online ? '' : lobbiesRes.error || liveRes.error || statsRes.error || 'Offline',
+        };
+      },
+      async fetchMatchHistory(options) {
+        const baseUrl = WEB_SERVER_URL;
+        const limit = options && Number.isInteger(options.limit) ? options.limit : 50;
+        const historyRes = await fetchJson(`${baseUrl}/history?limit=${limit}`, 6000);
+        if (historyRes.ok && historyRes.data && Array.isArray(historyRes.data.history)) {
+          return { ok: true, source: 'history', serverUrl: baseUrl, items: historyRes.data.history, total: historyRes.data.total || historyRes.data.history.length, error: '' };
+        }
+        const replaysRes = await fetchJson(`${baseUrl}/replays`, 6000);
+        if (replaysRes.ok && replaysRes.data && Array.isArray(replaysRes.data.replays)) {
+          return { ok: true, source: 'replays', serverUrl: baseUrl, items: replaysRes.data.replays, total: replaysRes.data.count || replaysRes.data.replays.length, error: '' };
+        }
+        return { ok: false, source: 'none', serverUrl: baseUrl, items: [], total: 0, error: 'Match history is unavailable.' };
+      },
+      async fetchMatchDetail(matchId) {
+        const baseUrl = WEB_SERVER_URL;
+        const cleanId = typeof matchId === 'string' ? matchId.trim() : '';
+        if (!cleanId) return { ok: false, status: 400, serverUrl: baseUrl, record: null, error: 'Missing match ID.' };
+        const res = await fetchJson(`${baseUrl}/history/${encodeURIComponent(cleanId)}`, 6000);
+        if (res.ok && res.data && typeof res.data === 'object') {
+          return { ok: true, status: 200, serverUrl: baseUrl, data: res.data, record: res.data, error: '' };
+        }
+        return { ok: false, status: 0, serverUrl: baseUrl, data: null, record: null, error: res.error || 'Match stats are unavailable.' };
+      },
+      async fetchDeathMap(mapName) {
+        const baseUrl = WEB_SERVER_URL;
+        const cleanMap = typeof mapName === 'string' ? mapName.trim() : '';
+        if (!cleanMap) return { ok: false, status: 400, serverUrl: baseUrl, deaths: null, error: 'Missing map name.' };
+        const res = await fetchJson(`${baseUrl}/history/deaths?map=${percentEncodeMapParam(cleanMap)}`, 6000);
+        if (res.ok && res.data && typeof res.data === 'object') {
+          return { ok: true, status: 200, serverUrl: baseUrl, deaths: res.data, data: res.data, error: '' };
+        }
+        return { ok: false, status: 0, serverUrl: baseUrl, deaths: null, data: null, error: res.error || 'Death map data is unavailable.' };
+      },
+      async launchGame(options) {
+        const baseUrl = WEB_SERVER_URL;
+        const opts = options && typeof options === 'object' ? options : {};
+        const storedGame = readJsonStorage(GAME_SETTINGS_STORAGE_KEY, DEFAULT_GAME_SETTINGS);
+        const lighting = normalizeLightingPreset(opts.lighting);
+        const graphicsQuality = normalizeGraphicsQuality(
+          opts.graphicsQuality !== undefined ? opts.graphicsQuality : storedGame.graphicsQuality
+        );
+        const shadowsEnabled =
+          typeof opts.shadows === 'boolean' ? opts.shadows : storedGame.shadows !== false;
+        const zoomEnabled =
+          typeof opts.zoomEnabled === 'boolean' ? opts.zoomEnabled : storedGame.zoomEnabled !== false;
+        const appendGraphicsParams = (params) => {
+          if (graphicsQuality) params.set('quality', graphicsQuality);
+          params.set('shadows', shadowsEnabled ? 'on' : 'off');
+          params.set('zoom_enabled', zoomEnabled ? 'on' : 'off');
+        };
+        const teamColorsSpec = normalizeTeamColorsSpec(opts.teamColors);
+        const teamColorsSuffix = teamColorsSpec ? `&team_colors=${encodeURIComponent(teamColorsSpec)}` : '';
+        if (opts.liveId) {
+          const params = new URLSearchParams();
+          params.set('live', String(opts.liveId));
+          if (lighting) params.set('lighting', lighting);
+          appendGraphicsParams(params);
+          params.set('view', '3d');
+          params.set('hud-art', 'new');
+          const watchUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
+          const opened = root.open(watchUrl, '_blank', 'noopener,noreferrer');
+          if (!opened) root.location.href = watchUrl;
+          return { ok: true, mode: 'browser', url: watchUrl };
+        }
+        if (opts.replayFile) {
+          const params = new URLSearchParams();
+          params.set('replay', String(opts.replayFile));
+          if (lighting) params.set('lighting', lighting);
+          appendGraphicsParams(params);
+          params.set('view', '3d');
+          params.set('hud-art', 'new');
+          const replayUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
+          const opened = root.open(replayUrl, '_blank', 'noopener,noreferrer');
+          if (!opened) root.location.href = replayUrl;
+          return { ok: true, mode: 'browser', url: replayUrl };
+        }
+        if (opts.room || opts.joinUrl) {
+          if (
+            opts.rejoinEntry &&
+            typeof opts.rejoinEntry === 'object' &&
+            typeof opts.rejoinEntry.name === 'string' &&
+            typeof opts.rejoinEntry.text === 'string'
+          ) {
+            try {
+              if (root.localStorage) {
+                root.localStorage.setItem(opts.rejoinEntry.name, opts.rejoinEntry.text);
+              }
+            } catch (_err) {}
+          } else if (
+            typeof opts.seatKey === 'string' &&
+            /^[0-9a-fA-F]{32}$/.test(opts.seatKey.trim()) &&
+            !/^0+$/.test(opts.seatKey.trim()) &&
+            typeof opts.room === 'string' &&
+            opts.room.trim() &&
+            Number.isInteger(opts.seat) &&
+            opts.seat >= 0 &&
+            opts.seat <= 3
+          ) {
+            try {
+              if (root.localStorage) {
+                const wsAddr = baseUrl.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://') + '/ws';
+                const keyName = `ants.rejoin.${opts.room.trim()}.${opts.seat}`;
+                const keyPayload = JSON.stringify({
+                  k: opts.seatKey.trim().toLowerCase(),
+                  s: wsAddr,
+                  t: Date.now(),
+                });
+                root.localStorage.setItem(keyName, keyPayload);
+              }
+            } catch (_err) {}
+          }
+          const params = new URLSearchParams();
+          params.set('join', '/ws');
+          if (opts.room) params.set('room', String(opts.room));
+          const mapKey = mapKeyForWeb(opts.roomMap || opts.map);
+          if (mapKey) params.set('roommap', mapKey);
+          if (Number.isInteger(opts.roomSeats) && opts.roomSeats >= 2 && opts.roomSeats <= 4) {
+            params.set('roomseats', String(opts.roomSeats));
+          }
+          if (opts.roomTeams && opts.roomTeams !== 'ffa') params.set('roomteams', String(opts.roomTeams));
+          if (opts.roomLeaderStart) params.set('roomleaderstart', '1');
+          if (Number.isInteger(opts.seat) && opts.seat >= 0 && opts.seat <= 3) params.set('seat', String(opts.seat));
+          const fillPlan = typeof opts.fillBots === 'string' && opts.fillBots.trim()
+            ? opts.fillBots.trim()
+            : buildBrowserFillBotsPlan(opts.bots);
+          if (fillPlan) params.set('fill', fillPlan);
+          if (Number.isInteger(opts.startWhen) && opts.startWhen >= 1 && opts.startWhen <= 4) {
+            params.set('start', String(opts.startWhen));
+          }
+          if (opts.name) {
+            const cleanName = String(opts.name).trim();
+            if (cleanName) {
+              params.set('name', cleanName);
+              try { if (root.sessionStorage) root.sessionStorage.setItem('ants.joinas', cleanName); } catch (_err) {}
+            }
+          }
+          if (lighting) params.set('lighting', lighting);
+          appendGraphicsParams(params);
+          params.set('view', '3d');
+          params.set('hud-art', 'new');
+          const playUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
+          root.location.href = playUrl;
+          return { ok: true, mode: 'browser', url: playUrl };
+        }
+        const mapKey = mapKeyForWeb(opts.map) || 'treasure';
+        const params = new URLSearchParams();
+        params.set('map', mapKey);
+        const localBots = buildBrowserLocalBotsPlan(opts.bots);
+        if (localBots) params.set('bots', localBots);
+        if (opts.teams && opts.teams !== 'ffa') params.set('teams', String(opts.teams));
+        if (opts.name) {
+          const cleanName = String(opts.name).trim();
+          if (cleanName) {
+            params.set('name', cleanName);
+            try { if (root.sessionStorage) root.sessionStorage.setItem('ants.joinas', cleanName); } catch (_err) {}
+          }
+        }
+        if (lighting) params.set('lighting', lighting);
+        appendGraphicsParams(params);
+        params.set('view', '3d');
+        params.set('hud-art', 'new');
+        const localUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
+        root.location.href = localUrl;
+        return { ok: true, mode: 'browser', url: localUrl };
+      },
+      async pickBinary() { return { canceled: true, path: '' }; },
+      async loginDiscord() {
+        const loginUrl = `${WEB_SERVER_URL}/hub/login?next=home`;
+        const popup = root.open(loginUrl, 'ants_discord_login', 'width=520,height=740,menubar=no,toolbar=no,status=no');
+        if (!popup) {
+          root.location.href = loginUrl;
+          return { ok: true, mode: 'browser' };
+        }
+        return new Promise((resolve) => {
+          const timer = setInterval(async () => {
+            if (!popup || popup.closed) {
+              clearInterval(timer);
+              const me = await fetchJson(`${WEB_SERVER_URL}/hub/me`, 2500);
+              const devUser = me.ok && me.data && me.data.you && me.data.you.name ? String(me.data.you.name) : '';
+              resolve({ ok: Boolean(devUser || (me.ok && me.data && me.data.authenticated)), devUser, mode: 'browser' });
+            }
+          }, 250);
+        });
+      },
+      async logoutDiscord() {
+        try {
+          await fetch(`${WEB_SERVER_URL}/hub/logout`, { method: 'POST', credentials: 'include' });
+        } catch (_err) {}
+        return { ok: true };
+      },
+      async checkForUpdates() { return { ok: true, status: 'dev', version: '0.1.0' }; },
+      async installUpdate() { return { ok: false, error: 'Desktop updates require the installed client.' }; },
+      onUpdaterStatus() { return () => {}; },
+      onGameStatus(callback) {
+        if (typeof callback !== 'function') return () => {};
+        statusListeners.add(callback);
+        return () => statusListeners.delete(callback);
+      },
+      onDeeplinkJoin(callback) {
+        return subscribeDeeplinkEvent(callback);
+      },
+      windowControl() {},
+    };
+  }
+
+  function createElectronAdapter(bridge) {
+    return {
+      isElectron: true,
+      getPlatformInfo: () => bridge.getPlatformInfo(),
+      listMaps: () => bridge.listMaps(),
+      fetchMatchHistory: (options) => bridge.fetchMatchHistory(options),
+      fetchMatchDetail: (id) =>
+        typeof bridge.fetchMatchDetail === 'function'
+          ? bridge.fetchMatchDetail(id)
+          : bridge.fetchMatchHistory({ action: 'detail', id }),
+      fetchDeathMap: (mapName) =>
+        typeof bridge.fetchDeathMap === 'function'
+          ? bridge.fetchDeathMap(mapName)
+          : bridge.fetchMatchHistory({ action: 'deaths', map: mapName }),
+      loadSettings: () => bridge.loadSettings(),
+      saveSettings: (patch) => bridge.saveSettings(patch),
+      loadGameSettings: () => bridge.loadGameSettings(),
+      saveGameSettings: (patch) => bridge.saveGameSettings(patch),
+      fetchHubState: () => bridge.fetchHubState(),
+      loginDiscord: () => (typeof bridge.loginDiscord === 'function' ? bridge.loginDiscord() : Promise.resolve({ ok: false })),
+      logoutDiscord: () => (typeof bridge.logoutDiscord === 'function' ? bridge.logoutDiscord() : Promise.resolve({ ok: false })),
+      checkForUpdates: () => (typeof bridge.checkForUpdates === 'function' ? bridge.checkForUpdates() : Promise.resolve({ ok: true, status: 'dev' })),
+      installUpdate: () => (typeof bridge.installUpdate === 'function' ? bridge.installUpdate() : Promise.resolve({ ok: false })),
+      onUpdaterStatus: (callback) => (typeof bridge.onUpdaterStatus === 'function' ? bridge.onUpdaterStatus(callback) : () => {}),
+      launchGame: (options) => bridge.launchGame(options),
+      pickBinary: () => bridge.pickBinary(),
+      onGameStatus: (callback) => bridge.onGameStatus(callback),
+      onDeeplinkJoin: (callback) => {
+        if (typeof callback !== 'function') return () => {};
+        const unsubEvent = subscribeDeeplinkEvent(callback);
+        const unsubIpc = typeof bridge.onDeeplinkJoin === 'function'
+          ? bridge.onDeeplinkJoin((payload) => {
+              const room = typeof payload === 'string' ? payload : payload && typeof payload.room === 'string' ? payload.room : '';
+              if (room) callback(room);
+            })
+          : () => {};
+        return () => {
+          unsubEvent();
+          unsubIpc();
+        };
+      },
+      windowControl: (action) => (typeof bridge.windowControl === 'function' ? bridge.windowControl(action) : undefined),
+    };
+  }
+
+  const adapter = HAS_ELECTRON_BRIDGE ? createElectronAdapter(root.antsBridge) : createWebBridge();
+  adapter.computeLobbyPool = computeLobbyPool;
+  adapter.parseRoomSlot = parseRoomSlot;
+  adapter.roomCodeForSlot = roomCodeForSlot;
+  adapter.computeSlotLayout = computeSlotLayout;
+  adapter.lobbyPool = root.AntsLobbyPool || null;
+  adapter.normalizeServerUrl = normalizeServerUrl;
+  adapter.normalizeTeamColorsSpec = normalizeTeamColorsSpec;
+  adapter.DEFAULT_SETTINGS = { ...DEFAULT_SETTINGS };
+  adapter.DEFAULT_GAME_SETTINGS = { ...DEFAULT_GAME_SETTINGS };
+
+  root.AntsPlatform = adapter;
+})(window);

@@ -226,23 +226,23 @@ PAGE = """<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>What\u2019s new \u2014 Ants (1998)</title>
-<meta name="description" content="What changed in each version of the Ants (1998) remake: new features, fixes and changes to the rules, newest first.">
+<title>What\u2019s new \u2014 Ants!</title>
+<meta name="description" content="What changed in each version of Ants!: new features, fixes and changes to the rules, newest first.">
 <link rel="canonical" href="@@SITE_ORIGIN@@/changelog">
-<meta property="og:site_name" content="Ants (1998)">
+<meta property="og:site_name" content="Ants!">
 <meta property="og:type" content="website">
-<meta property="og:title" content="What\u2019s new \u2014 Ants (1998)">
-<meta property="og:description" content="What changed in each version of the Ants (1998) remake: new features, fixes and changes to the rules, newest first.">
+<meta property="og:title" content="What\u2019s new \u2014 Ants!">
+<meta property="og:description" content="What changed in each version of Ants!: new features, fixes and changes to the rules, newest first.">
 <meta property="og:url" content="@@SITE_ORIGIN@@/changelog">
 <meta property="og:image" content="@@SITE_ORIGIN@@/front/preview_treasure.png">
 <meta property="og:image:width" content="300">
 <meta property="og:image:height" content="300">
 <meta property="og:image:alt" content="The Treasure map of Ants, seen from above.">
 <meta name="twitter:card" content="summary">
-<link rel="icon" type="image/png" href="/favicon.png?v=9ea2152a">
+<link rel="icon" type="image/png" href="/favicon.png?v=1860f9fd">
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#2b5f43">
-<link rel="apple-touch-icon" href="/app/apple-touch-icon.png?v=82bef672">
+<link rel="apple-touch-icon" href="/app/apple-touch-icon.png?v=3ac4510d">
 <meta name="apple-mobile-web-app-title" content="Ants!">
 <link rel="preload" href="/front/LibreFranklin-Medium.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="stylesheet" href="/front/classic.css">

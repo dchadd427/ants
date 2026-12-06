@@ -48,13 +48,97 @@ void Application::apply_match_zoom() {
         hud_.set_layout(layout_);
     }
     hud_.set_map_name(!config_.default_map_path.empty() ? config_.default_map_path : current_level_.description);
-    renderer_->camera().zoom = zoom::level_for_match(zoom_wanted_, zoom_fit(), zoom_limits());
+    const zoom::Fit fit = zoom_fit();
+    const zoom::Limits limits = zoom_limits();
+    if (renderer_->is_view_3d_active()) {
+        const float bottom = std::max(zoom::floor_zoom(fit), limits.min_zoom);
+        const float top = std::min(limits.max_zoom, zoom::kIn);
+        const float desired = std::isfinite(zoom_wanted_) && zoom_wanted_ > 0.0f ? zoom_wanted_ : zoom::kNormal;
+        const float target = std::clamp(desired, std::min(bottom, top), top);
+        renderer_->camera().zoom = target;
+        zoom_target_ = target;
+    } else {
+        renderer_->camera().zoom = zoom::level_for_match(zoom_wanted_, fit, limits);
+        zoom_target_ = renderer_->camera().zoom;
+    }
+    smooth_zoom_active_ = false;
 }
 
-// Every player of a match has the same levels (FAIRNESS, application.hpp): the zoom is the view's own. Only a renderer that cannot make the offscreen target is limited: it draws the zoom 1.
+// Every player of a match has the same levels (FAIRNESS, application.hpp): the zoom is the view's own.
+// Only a renderer that cannot make the offscreen target — or a player who switched Map zoom Off — is locked to 1 (original FOV).
 zoom::Limits Application::zoom_limits() const noexcept {
+    if (!menu_settings_.zoom_enabled) return zoom::Limits::only_normal();
     if (renderer_ && renderer_->world_target_failed()) return zoom::Limits::only_normal();      // (a zoom is drawn through the target: with none there is only the original's picture)
     return zoom::Limits::any();
+}
+
+void Application::apply_zoom_preference() {
+    smooth_zoom_active_ = false;
+    wheel_.reset();
+    if (!renderer_) return;
+    if (!menu_settings_.zoom_enabled) {
+        zoom_target_ = zoom::kNormal;
+        if (state_ == AppState::Playing) {
+            if (opening_fly_in_.active()) {
+                opening_fly_in_.reset();
+                hud_.set_hud_3d_entrance_progress(1.0f);
+            }
+            const LayoutRect view = layout_.view();
+            renderer_->camera().set_zoom(zoom::kNormal, view.w / 2, view.h / 2,
+                                         current_level_.width(), current_level_.height());
+        } else {
+            renderer_->camera().zoom = zoom::kNormal;
+        }
+        return;
+    }
+    if (state_ == AppState::Playing) {
+        const zoom::Fit fit = zoom_fit();
+        const zoom::Limits limits = zoom_limits();
+        const float bottom = std::max(zoom::floor_zoom(fit), limits.min_zoom);
+        const float top = std::min(limits.max_zoom, zoom::kIn);
+        const float desired = renderer_->is_view_3d_active()
+            ? std::clamp(std::isfinite(zoom_wanted_) && zoom_wanted_ > 0.0f ? zoom_wanted_ : zoom::kNormal,
+                         std::min(bottom, top), top)
+            : zoom::level_for_match(zoom_wanted_, fit, limits);
+        zoom_target_ = desired;
+        const LayoutRect view = layout_.view();
+        renderer_->camera().set_zoom(desired, view.w / 2, view.h / 2,
+                                     current_level_.width(), current_level_.height());
+    }
+}
+
+void Application::update_smooth_zoom(float dt) {
+    if (!smooth_zoom_active_ || !renderer_ || state_ != AppState::Playing || !menu_settings_.zoom_enabled ||
+        !renderer_->is_view_3d_active() || opening_fly_in_.active()) {
+        smooth_zoom_active_ = false;
+        return;
+    }
+    ViewportCamera& camera = renderer_->camera();
+    const zoom::Limits limits = zoom_limits();
+    const float bottom = std::max(zoom::floor_zoom(zoom_fit()), limits.min_zoom);
+    const float top = std::min(limits.max_zoom, zoom::kIn);
+    const float target = std::clamp(zoom_target_, std::min(bottom, top), top);
+    zoom_target_ = target;
+    const float cur = camera.zoom;
+    float next = target;
+    if (std::fabs(target - cur) > 1e-4f && dt > 0.0f) {
+        const float alpha = 1.0f - std::exp(-std::clamp(dt, 0.0f, 0.1f) * 18.0f);
+        const double log_cur = std::log(static_cast<double>(std::max(cur, zoom::kSmallest)));
+        const double log_tgt = std::log(static_cast<double>(std::max(target, zoom::kSmallest)));
+        next = static_cast<float>(std::exp(log_cur + (log_tgt - log_cur) * static_cast<double>(alpha)));
+        if (std::fabs(next - target) <= 1e-4f) {
+            next = target;
+            smooth_zoom_active_ = false;
+        }
+    } else {
+        smooth_zoom_active_ = false;
+    }
+    if (next != cur) {
+        const LayoutRect view = layout_.view();
+        const int32_t dx = std::clamp(zoom_anchor_x_ - view.x, 0, std::max(0, view.w - 1));
+        const int32_t dy = std::clamp(zoom_anchor_y_ - view.y, 0, std::max(0, view.h - 1));
+        camera.set_zoom(next, dx, dy, current_level_.width(), current_level_.height());
+    }
 }
 
 zoom::Fit Application::zoom_fit() const noexcept {
@@ -91,6 +175,8 @@ void Application::enforce_zoom_limits() {
     const float top = std::min(limits.max_zoom, zoom::kIn);
     const float held = std::clamp(camera.zoom, std::min(bottom, top), top);
     if (held == camera.zoom) return;
+    smooth_zoom_active_ = false;
+    zoom_target_ = held;
     const LayoutRect view = layout_.view();
     camera.set_zoom(held, view.w / 2, view.h / 2, current_level_.width(), current_level_.height());
 }
@@ -100,35 +186,65 @@ std::vector<float> Application::zoom_levels() const {
     return zoom::levels(zoom_fit(), zoom_limits());
 }
 
-// The zoom API (application.hpp): to the nearest of the offered levels, keeping the world point under the screen pixel (anchor_x, anchor_y) of the picture under it as far as the map's edges allow
+// The zoom API (application.hpp): continuous clamping in 3D mode (unlimited zoom positions), or nearest offered level in 2D Classic,
+// keeping the world point under the screen pixel (anchor_x, anchor_y) of the picture under it as far as the map's edges allow.
 bool Application::set_zoom(float level, int32_t anchor_x, int32_t anchor_y) {
     if (!renderer_ || state_ != AppState::Playing) return false;
     if (!std::isfinite(level) || level <= 0.0f) return false;
+    smooth_zoom_active_ = false;
     ViewportCamera& camera = renderer_->camera();
-    const float target = zoom::nearest(level, zoom::levels(zoom_fit(), zoom_limits()));
-    if (target == camera.zoom) return false;
+    const zoom::Fit fit = zoom_fit();
+    const zoom::Limits limits = zoom_limits();
+    float target = zoom::kNormal;
+    if (renderer_->is_view_3d_active()) {
+        const float bottom = std::max(zoom::floor_zoom(fit), limits.min_zoom);
+        const float top = std::min(limits.max_zoom, zoom::kIn);
+        target = std::clamp(level, std::min(bottom, top), top);
+    } else {
+        target = zoom::nearest(level, zoom::levels(fit, limits));
+    }
+    zoom_target_ = target;
+    if (std::fabs(target - camera.zoom) <= 1e-6f) return false;
     const LayoutRect view = layout_.view();
     const int32_t dx = std::clamp(anchor_x - view.x, 0, std::max(0, view.w - 1));
     const int32_t dy = std::clamp(anchor_y - view.y, 0, std::max(0, view.h - 1));
     camera.set_zoom(target, dx, dy, current_level_.width(), current_level_.height());
-    zoom_wanted_ = target;                                                // remembered: the next match starts with it
-    config_store_.set_string("zoom", zoom::level_name(target));
+    if (menu_settings_.zoom_enabled) {
+        zoom_wanted_ = target;                                                // remembered: the next match starts with it
+        if (config_.headless) {
+            config_store_.set_string("zoom", zoom::level_name(target));
+        } else {
+            zoom_save_pending_ = true;
+            zoom_save_idle_sec_ = 0.0f;
+        }
+    }
     return true;
 }
 
+void Application::flush_pending_zoom_save() {
+    if (!zoom_save_pending_) return;
+    zoom_save_pending_ = false;
+    zoom_save_idle_sec_ = 0.0f;
+    config_store_.set_string("zoom", zoom::level_name(zoom_wanted_));
+}
+
 bool Application::step_zoom(int direction, int32_t anchor_x, int32_t anchor_y) {
-    if (!renderer_) return false;
+    if (!renderer_ || direction == 0) return false;
+    if (renderer_->is_view_3d_active()) {
+        const float base = smooth_zoom_active_ ? zoom_target_ : renderer_->camera().zoom;
+        const float next = static_cast<float>(static_cast<double>(base) * std::pow(2.0, static_cast<double>(direction) * 0.18));
+        return set_zoom(next, anchor_x, anchor_y);
+    }
     const float next = zoom::step(renderer_->camera().zoom, direction, zoom_fit(), zoom_limits());
     return set_zoom(next, anchor_x, anchor_y);
 }
 
 bool Application::view_zoom_allowed(int32_t x, int32_t y) const {
-    return renderer_ != nullptr && state_ == AppState::Playing && !scorecard_.is_open() && !catch_up_screen_active() && !pointer_outside_ && hud_.view_zoom_allowed() && hud_.over_map(x, y);
+    return menu_settings_.zoom_enabled && renderer_ != nullptr && state_ == AppState::Playing && !scorecard_.is_open() && !catch_up_screen_active() && !pointer_outside_ && hud_.view_zoom_allowed() && hud_.over_map(x, y);
 }
 
-// SDL_MOUSEWHEEL over the map view: the wheel rolled away zooms in, towards the pointer, one level per notch (a trackpad's small deltas add up; zoom::wheel_amount undoes the system's
-// "natural scrolling" flip, so rolled away is in whatever the setting). For real window events, sync the live cursor position so a trackpad scroll without prior mouse motion never
-// gets blocked by a stale pointer_outside_ flag.
+// SDL_MOUSEWHEEL over the map view: in 3D mode applies continuous multiplicative zoom with silky log-space glide
+// (zero notch discretization); in 2D Classic accumulates whole steps on the discrete zoom ladder.
 void Application::handle_mouse_wheel(const SDL_MouseWheelEvent& wheel) {
     if (window_ != nullptr && wheel.windowID != 0 && wheel.windowID == SDL_GetWindowID(window_)) {
         int win_w = 0;
@@ -165,15 +281,51 @@ void Application::handle_mouse_wheel(const SDL_MouseWheelEvent& wheel) {
     if (std::isfinite(amount) && std::fabs(amount) > 0.0 && std::fabs(amount) < 0.25) {
         amount *= 3.0;
     }
+    if (renderer_->is_view_3d_active()) {
+        if (std::isfinite(amount) && std::fabs(amount) > 1e-6) {
+            const zoom::Limits limits = zoom_limits();
+            const float bottom = std::max(zoom::floor_zoom(zoom_fit()), limits.min_zoom);
+            const float top = std::min(limits.max_zoom, zoom::kIn);
+            const float base = smooth_zoom_active_ ? zoom_target_ : renderer_->camera().zoom;
+            const double factor = std::pow(2.0, std::clamp(amount, -6.0, 6.0) * 0.18);
+            const float next = std::clamp(static_cast<float>(static_cast<double>(base) * factor),
+                                          std::min(bottom, top), top);
+            zoom_target_ = next;
+            zoom_wanted_ = next;
+            zoom_anchor_x_ = mouse_screen_x_;
+            zoom_anchor_y_ = mouse_screen_y_;
+            if (config_.headless) {
+                set_zoom(next, mouse_screen_x_, mouse_screen_y_);
+            } else {
+                smooth_zoom_active_ = true;
+                zoom_save_pending_ = true;
+                zoom_save_idle_sec_ = 0.0f;
+            }
+        }
+        return;
+    }
     int steps = wheel_.feed(amount, wheel.timestamp);
     for (; steps > 0; --steps) step_zoom(+1, mouse_screen_x_, mouse_screen_y_);
     for (; steps < 0; ++steps) step_zoom(-1, mouse_screen_x_, mouse_screen_y_);
 }
 
-// The INPUT task of the original runs every 50 ms (Ants.exe 0x100ae26): the edge strips and the minimap drag move the view in whole pixel
-// steps at that rate (edge_scroll.hpp). Panning is strictly mouse-driven; keyboard keys do not scroll.
+// Camera panning: in interactive 3D mode integrates continuous per-frame sub-pixel edge scrolling at the exact Scroll Speed
+// rate (eliminating 20 Hz teleporting); in 2D Classic and headless runs preserves the original 50 ms INPUT task (Ants.exe 0x100ae26).
 void Application::handle_camera_panning(float dt) {
     if (state_ == AppState::MapSelect || scorecard_.is_open() || opening_fly_in_.active()) return;
+    if (renderer_ && renderer_->is_view_3d_active() && !config_.headless) {
+        input_accumulator_ = 0.0f;
+        if (state_ != AppState::Playing || !mouse_has_moved_ || pointer_outside_ || catch_up_screen_active() || game_menu_open_) return;
+        if (mouse_screen_x_ < 0 || mouse_screen_x_ >= layout_.width || mouse_screen_y_ < 0 || mouse_screen_y_ >= layout_.height) return;
+        const float clamped_dt = std::clamp(dt, 0.0f, 0.1f);
+        if (clamped_dt <= 0.0f) return;
+        ViewportCamera& camera = renderer_->camera();
+        const float was_x = camera.x;
+        const float was_y = camera.y;
+        hud_.input_tick_smooth(camera, current_level_.width(), current_level_.height(), mouse_screen_x_, mouse_screen_y_, clamped_dt);
+        if (replay_mode_ && (camera.x != was_x || camera.y != was_y)) take_camera();
+        return;
+    }
     input_accumulator_ += dt;
     while (input_accumulator_ >= 0.050f) {
         input_accumulator_ -= 0.050f;
@@ -190,7 +342,7 @@ void Application::handle_camera_panning(float dt) {
 // The countdown card (protocol 21) is see-through while the player moves the view. Whatever moved it (the edge strips, a drag, the minimap, the wheel, two fingers), the camera is where it was at the
 // last frame or it is not: the first frame of the card only learns the place.
 void Application::track_look_around() {
-    if (!renderer_ || !hud_.is_match_countdown_active()) {
+    if (!renderer_ || !hud_.is_match_countdown_active() || opening_fly_in_.active()) {
         look_seen_ = false;
         return;
     }
@@ -202,9 +354,33 @@ void Application::track_look_around() {
     look_seen_ = true;
 }
 
-// The view at the start (docs 5.44): from the map's corner just far enough to show the square around the anchor tile of the local team's hill (edge_scroll.hpp)
+// The view at the start (docs 5.44): in 2D Classic, from the map's corner just far enough to show the square around the anchor tile of the local team's hill (edge_scroll.hpp);
+// in 3D full-bleed widescreen, centered directly on the local team's 4 x 4 home anthill so wide zoomed-out views never focus an enemy base.
 void Application::show_start_view() {
     if (!renderer_) return;
+    ViewportCamera& camera = renderer_->camera();
+    if (renderer_->is_view_3d_active()) {
+        double focus_wx = static_cast<double>(current_level_.width()) * static_cast<double>(TILE_SIZE) * 0.5;
+        double focus_wy = static_cast<double>(current_level_.height()) * static_cast<double>(TILE_SIZE) * 0.5;
+        if (const auto* base = sim_.grid().find_anthill(local_player_id_)) {
+            focus_wx = static_cast<double>(base->x + 2u) * static_cast<double>(TILE_SIZE);
+            focus_wy = static_cast<double>(base->y + 2u) * static_cast<double>(TILE_SIZE);
+        } else if (!current_level_.anthill_spawns.empty()) {
+            focus_wx = (static_cast<double>(current_level_.anthill_spawns[0].x) + 0.5) * static_cast<double>(TILE_SIZE);
+            focus_wy = (static_cast<double>(current_level_.anthill_spawns[0].y) + 0.5) * static_cast<double>(TILE_SIZE);
+        }
+        const LayoutRect view = layout_.view();
+        const int64_t map_px_w = static_cast<int64_t>(current_level_.width()) * TILE_SIZE;
+        const int64_t map_px_h = static_cast<int64_t>(current_level_.height()) * TILE_SIZE;
+        const double vis_w = zoom::visible_exact(view.w, camera.zoom);
+        const double vis_h = zoom::visible_exact(view.h, camera.zoom);
+        const double ox = zoom::clamp_origin(focus_wx - vis_w * 0.5, camera.zoom, view.w, map_px_w, camera.centre_small_maps);
+        const double oy = zoom::clamp_origin(focus_wy - vis_h * 0.5, camera.zoom, view.h, map_px_h, camera.centre_small_maps);
+        camera.x = 0.0f;
+        camera.y = 0.0f;
+        camera.set_origin(ox, oy, current_level_.width(), current_level_.height());
+        return;
+    }
     int32_t tx = 0;
     int32_t ty = 0;
     if (const auto* base = sim_.grid().find_anthill(local_player_id_)) {
@@ -214,7 +390,6 @@ void Application::show_start_view() {
         tx = current_level_.anthill_spawns[0].x;
         ty = current_level_.anthill_spawns[0].y;
     }
-    ViewportCamera& camera = renderer_->camera();
     int32_t ox = 0;
     int32_t oy = 0;
     start_view_origin(tx, ty, static_cast<int32_t>(current_level_.width()), static_cast<int32_t>(current_level_.height()), ox, oy, layout_, camera.zoom);      // (the world that the view shows at its zoom)
@@ -230,24 +405,22 @@ void Application::begin_opening_fly_in(bool bypass) {
         hud_.set_hud_3d_entrance_progress(1.0f);
         return;
     }
-    int32_t tx = static_cast<int32_t>(current_level_.width() / 2);
-    int32_t ty = static_cast<int32_t>(current_level_.height() / 2);
+    double focus_wx = static_cast<double>(current_level_.width()) * static_cast<double>(TILE_SIZE) * 0.5;
+    double focus_wy = static_cast<double>(current_level_.height()) * static_cast<double>(TILE_SIZE) * 0.5;
     if (const auto* base = sim_.grid().find_anthill(local_player_id_)) {
-        tx = base->x + 1;
-        ty = base->y + 1;
+        focus_wx = static_cast<double>(base->x + 2u) * static_cast<double>(TILE_SIZE);
+        focus_wy = static_cast<double>(base->y + 2u) * static_cast<double>(TILE_SIZE);
     } else if (!current_level_.anthill_spawns.empty()) {
-        tx = current_level_.anthill_spawns[0].x;
-        ty = current_level_.anthill_spawns[0].y;
+        focus_wx = (static_cast<double>(current_level_.anthill_spawns[0].x) + 0.5) * static_cast<double>(TILE_SIZE);
+        focus_wy = (static_cast<double>(current_level_.anthill_spawns[0].y) + 0.5) * static_cast<double>(TILE_SIZE);
     }
     ViewportCamera& cam = renderer_->camera();
-    const double target_ox = (cam.zoom == zoom::kNormal) ? static_cast<double>(cam.world_x) : static_cast<double>(cam.x);
-    const double target_oy = (cam.zoom == zoom::kNormal) ? static_cast<double>(cam.world_y) : static_cast<double>(cam.y);
-    const double focus_wx = (static_cast<double>(tx) + 0.5) * static_cast<double>(TILE_SIZE);
-    const double focus_wy = (static_cast<double>(ty) + 0.5) * static_cast<double>(TILE_SIZE);
+    const double target_ox = (cam.zoom == zoom::kNormal && cam.overscroll_px == 0) ? static_cast<double>(cam.world_x) : static_cast<double>(cam.x);
+    const double target_oy = (cam.zoom == zoom::kNormal && cam.overscroll_px == 0) ? static_cast<double>(cam.world_y) : static_cast<double>(cam.y);
 
     opening_fly_in_.begin(cam.zoom, target_ox, target_oy, focus_wx, focus_wy,
                           layout_.view(), current_level_.width(), current_level_.height(),
-                          renderer_->max_world_extent(), cam.centre_small_maps, bypass);
+                          renderer_->max_world_extent(), cam.centre_small_maps, bypass || !menu_settings_.zoom_enabled);
     if (opening_fly_in_.active()) {
         double ox = target_ox;
         double oy = target_oy;
@@ -296,7 +469,10 @@ void Application::interrupt_opening_fly_in() {
 
 // The viewer took the view: Manual, and the page is told (ReplayValue::CameraTaken counts it, and says so once in a visit)
 void Application::take_camera() {
-    if (replay_mode_ && auto_camera_.take()) ++camera_taken_;
+    if (replay_mode_ && auto_camera_.take()) {
+        ++camera_taken_;
+        sync_replay_dock_hud();
+    }
 }
 
 // A frame of a replay: the model says where the view should be (Auto: it is locked on the biggest action and glides along with it; a zoom of the viewer's is followed by a glide back to the place, at
@@ -366,8 +542,8 @@ bool Application::set_aspect(Aspect aspect) {
 // 640 x 480 canvas the original's own pages are the whole canvas
 LayoutRect Application::picture_for_state() const {
     if (match_running()) return canvas().centred(layout_.width, layout_.height);
-    if (scorecard_.is_open() && scorecard_.new_look()) return canvas().rect();            // (the new results page is made for the whole canvas, whatever its shape: scorecard_layout.hpp)
-    if (use_ui_3d() && (state_ == AppState::StartMenu || state_ == AppState::MapSelect)) return canvas().rect();
+    if (scorecard_.is_open() && (scorecard_.new_look() || scorecard_.mode_3d())) return canvas().rect();  // (the new/3D results page fills the whole canvas)
+    if (use_ui_3d() && (state_ == AppState::StartMenu || state_ == AppState::OnlineLobbies || state_ == AppState::MapSelect)) return canvas().rect();
     return canvas().page();
 }
 
@@ -379,8 +555,8 @@ bool Application::page_up() const {
 // The frame rate, the version and the network's readout stand in the corner of the picture that is up: the canvas's corner in a match (the viewport: the same in every layout), and on a page the
 // page's own corner, which is the canvas's where the page is the canvas (16:9, 4:3) and the 960 x 540 page's in the other wide shapes, so that the readout is never in the black beside a page
 LayoutRect Application::corner_area() const {
-    if (use_ui_3d() && (state_ == AppState::StartMenu || state_ == AppState::MapSelect)) return canvas().rect();
-    return page_up() && !(scorecard_.is_open() && scorecard_.new_look()) ? canvas().page() : canvas().rect();
+    if (use_ui_3d() && (state_ == AppState::StartMenu || state_ == AppState::OnlineLobbies || state_ == AppState::MapSelect)) return canvas().rect();
+    return page_up() && !(scorecard_.is_open() && (scorecard_.new_look() || scorecard_.mode_3d())) ? canvas().page() : canvas().rect();
 }
 
 // The setup screen has a wide version for the 16:9 canvas of 960 x 540, which is also the page of every bigger canvas of the shape table (CanvasLayout::page: centred in them); any other canvas draws the original's page
@@ -402,6 +578,7 @@ bool Application::wide_pages() const {
 void Application::update_picture() {
     map_select_.set_wide_layout(wide_setup());                                              // (the screen is drawn and answers the pointer as its wide version when the canvas is 960 x 540)
     const bool wide = wide_pages();
+    scorecard_.set_mode_3d(use_ui_3d());                                                    // (modern frosted-glass 3D scorecard with live .glb podium & portraits in 3D mode)
     scorecard_.set_art(hud_.art());                                                         // (the results screen has the HUD's art: the new page, or the original's when the art is Classic or cannot be used)
     scorecard_.set_screen(canvas().width, canvas().height, renderer_ ? renderer_->output_scale() : 1.0);       // (the new results page is laid out for the canvas and its output)
     scorecard_.set_wide_layout(wide);                                                       // (so are the results, the start menu and the quick help's button: they stand where the wide pages put them)

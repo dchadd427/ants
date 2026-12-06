@@ -1,6 +1,6 @@
 // The touch buttons for the game's hotkeys (docs/TOUCH.md "The hotkey buttons", docs/CONTROLS.md "Touch Controls").
 // A phone has no Ctrl+A. During a match that this player plays, on a device whose primary pointer is touch, the page shows a few real buttons that press the same keys a keyboard would:
-// All ants (Ctrl+A), Stop (Ctrl+S), Home (Ctrl+H), Next (Ctrl+N), None (Esc), Shift (below) and More (Previous ant Ctrl+P, Health marks Ctrl+L, Quick help F1, Quick chat 1 - 4 F9 - F12).
+// All ants (Ctrl+A), Stop (Ctrl+S), Home (Ctrl+H), Next (Ctrl+N), None (Esc), Shift (below) and More (Previous ant Ctrl+P, Health marks Ctrl+L).
 //   * A press is the key events of a keyboard on the game's canvas, in a keyboard's order and nothing more: for a Ctrl chord keydown Control, keydown letter, keyup letter, keyup Control (key, code,
 //     keyCode and which, ctrlKey on the letter and on the first lift); for a single key a keydown and a keyup. They bubble through the document (the settings panel's key guard sees them) to the
 //     window, where the game's window system listens. One press is one key: the buttons act on `click` (never on a finger that rests), and the events are never repeats.
@@ -32,7 +32,6 @@
     var POLL_MS = 250;
     var CTRL = { key: 'Control', code: 'ControlLeft', vk: 17, loc: 1 };
     function letter(c) { return { key: c, code: 'Key' + c.toUpperCase(), vk: c.toUpperCase().charCodeAt(0), loc: 0 }; }
-    function fn(n) { return { key: 'F' + n, code: 'F' + n, vk: 111 + n, loc: 0 }; }
     var ESC = { key: 'Escape', code: 'Escape', vk: 27, loc: 0 };
     var SHIFT = { key: 'Shift', code: 'ShiftLeft', vk: 16, loc: 1 };
     var SETTLE_MS = 120;                 // Shift goes up this long after the last finger left the picture
@@ -49,12 +48,7 @@
     ];
     var MORE = [
         { id: 'prev', text: 'Previous ant', name: 'Select the previous ant', k: letter('p'), ctrl: true },
-        { id: 'health', text: 'Health marks', name: 'Health marks on or off', k: letter('l'), ctrl: true },
-        { id: 'help', text: 'Quick help', name: 'Quick help', k: fn(1), ctrl: false },
-        { id: 'chat1', text: 'Quick chat 1', name: 'Quick chat 1', k: fn(9), ctrl: false },
-        { id: 'chat2', text: 'Quick chat 2', name: 'Quick chat 2', k: fn(10), ctrl: false },
-        { id: 'chat3', text: 'Quick chat 3', name: 'Quick chat 3', k: fn(11), ctrl: false },
-        { id: 'chat4', text: 'Quick chat 4', name: 'Quick chat 4', k: fn(12), ctrl: false }
+        { id: 'health', text: 'Health marks', name: 'Health marks on or off', k: letter('l'), ctrl: true }
     ];
 
     // The remembered choice: only "off" turns the buttons off (a missing or other value is on)

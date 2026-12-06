@@ -83,6 +83,7 @@ bool load(std::string* missing_out) {
     load_one("glBlendEquation", f.BlendEquation);
     load_one("glDepthMask", f.DepthMask);
     load_one("glDepthFunc", f.DepthFunc);
+    load_one("glDepthRange", f.DepthRange);
     load_one("glCullFace", f.CullFace);
     load_one("glFrontFace", f.FrontFace);
     load_one("glPolygonOffset", f.PolygonOffset);

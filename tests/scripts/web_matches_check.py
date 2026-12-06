@@ -612,7 +612,7 @@ def main():
             tab = new_tab()
             open_page(tab, "/match?id=" + ID_DOLLAR)
             until(tab, "!!document.getElementById('board')")
-            check(tab.ev("document.title") == "Ant$&s$'x, 1 v 1 — Ants (1998)" and tab.ev("document.querySelector('#result h1').firstChild.textContent") == "Ant$&s$'x", "a map name made of replace patterns is text in the title and the heading (%r)" % tab.ev("document.title"))
+            check(tab.ev("document.title") == "Ant$&s$'x, 1 v 1 — Ants!" and tab.ev("document.querySelector('#result h1').firstChild.textContent") == "Ant$&s$'x", "a map name made of replace patterns is text in the title and the heading (%r)" % tab.ev("document.title"))
             tab.close()
             tab = new_tab()
             open_page(tab, "/matches?q=quin")

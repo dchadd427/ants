@@ -221,12 +221,20 @@ void run_suite_10_egg_economy_incubation_teamup_abilities() {
         hud.handle_mouse_up(495, 165, 1, sim, camera);
         ASSERT_FALSE(proposal_sound());
 
-        // A third player's hill makes the pedestal appear: the click proposes the alliance
+        // Even with three players, teams are locked prior to the match: there is no mid-game ally pedestal
         sim.grid_mut().set_anthill(2, TileCoord{14, 14});
         sim.tick();                                            // the world snapshot is rebuilt with the third hill
         hud.select_base(1);
         hud.handle_mouse_down(495, 165, 1, sim, camera);      // slot 1: (482, 152) - (525, 225)
         hud.handle_mouse_up(495, 165, 1, sim, camera);
+        ASSERT_FALSE(proposal_sound());
+
+        // Sim-level alliance commands still work (used by pre-game team setup and replays)
+        Command invite;
+        invite.type = CommandType::AllianceInvite;
+        invite.issuer = 0;
+        invite.other_player = 1;
+        ASSERT_TRUE(sim.apply_command(invite).accepted());
         ASSERT_TRUE(proposal_sound());
 
         // Nobody answers: there is no computer opponent that accepts the invitation, it stays open
@@ -248,7 +256,7 @@ void run_suite_10_egg_economy_incubation_teamup_abilities() {
         ASSERT_EQ(ws_allied.player_alliances[0], 1u);
         ASSERT_EQ(ws_allied.player_alliances[1], 0u);
 
-        // Allied with the owner: the pedestal is gone, its place does nothing (the alliance is left through the ally attack dialog)
+        // Allied with the owner: the pedestal is absent, its place does nothing
         hud.update(sim.get_world_state(), 1);
         hud.select_base(1);
         hud.handle_mouse_down(495, 165, 1, sim, camera);

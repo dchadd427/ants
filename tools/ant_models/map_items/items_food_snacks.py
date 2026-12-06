@@ -212,8 +212,7 @@ def _bend_peeled_lid_point(s: float, thickness_off: float, *, bend_r: float = 0.
 
 def _build_half_peeled_aluminum_lid(name: str, *, r_lid: float, y_seat: float, crease_yaw_deg: float = +24.0) -> List[MeshPart]:
     """Authentic 1998 half-peeled aluminum pull-tab lid: right half sealed flat inside rim, left half bent cleanly up with D-ring pull-tab!"""
-    is_game = get_lod() == "item_game"
-    n_s, n_t = (12, 10) if is_game else (40, 32)
+    n_s, n_t = 40, 32
     half_th = 0.0044
     verts, uvs, cols, tris = [], [], [], []
     s_vals = np.linspace(-1.0, 1.0, n_s + 1)
@@ -286,15 +285,15 @@ def _build_half_peeled_aluminum_lid(name: str, *, r_lid: float, y_seat: float, c
     tab_nose = rounded_box(0.010, 0.044, 0.058, bevel=0.003, segs=2, name=f"{name}_tab_nose", material="item_chrome_polished").rotate_xyz(rx=36.0, ry=-16.0, rz=-18.0, degrees=True).translate(sa + 0.012, ya + 0.018, -0.042)
     # Sleek elongated flat-profile stamped aluminum D-ring loop tilted steeply down-right matching `#357..360`!
     ring_pts: List[Tuple[float, float, float]] = []
-    n_rp = 14 if is_game else 28
+    n_rp = 28
     for i in range(n_rp + 1):
         a = 2.0 * math.pi * i / float(n_rp)
         ring_pts.append((0.080 * math.cos(a), 0.044 * math.sin(a), 0.0))
     pull_ring = curved_tube(
         ring_pts,
         [0.0110] * len(ring_pts),
-        samples_per_seg=1 if is_game else 2,
-        radial_segs=7 if is_game else 12,
+        samples_per_seg=2,
+        radial_segs=12,
         cap_start=False,
         cap_end=False,
         name=f"{name}_pull_ring",
@@ -318,8 +317,7 @@ def _build_potted_meat(name: str, stage: int) -> SceneBuilder:
     h_can = 0.278
 
     # 1. Outer royal-blue vintage 'Potted Meat' paper label wrapping cleanly around the tin cup!
-    is_game = get_lod() == "item_game"
-    n_rad, n_y = (20, 2) if is_game else (48, 12)
+    n_rad, n_y = 48, 12
     verts, uvs, tris = [], [], []
     for iy in range(n_y + 1):
         vf = iy / float(n_y)
@@ -414,8 +412,7 @@ def _build_potted_meat(name: str, stage: int) -> SceneBuilder:
             loaf.positions = pm.astype(np.float32)
             loaf.normals = recompute_smooth_normals(loaf.positions, loaf.indices)
             meat_parts.append(tint_part(loaf, _spam_tint))
-            morsel_step = 2 if is_game else 1
-            for k in range(0, 22, morsel_step):
+            for k in range(22):
                 a = math.pi * 0.42 + (k / 21.0) * (math.pi * 1.02) + 0.14 * math.sin(k * 2.7)
                 rr = 0.040 + 0.148 * math.sqrt(((k * 7 + 3) % 22 + 0.5) / 22.0)
                 mx, mz = rr * math.cos(a), rr * math.sin(a)
@@ -430,7 +427,7 @@ def _build_potted_meat(name: str, stage: int) -> SceneBuilder:
             loaf.positions = pm.astype(np.float32)
             loaf.normals = recompute_smooth_normals(loaf.positions, loaf.indices)
             meat_parts.append(tint_part(loaf, _spam_tint))
-            for k in range(0, 16, 2 if is_game else 1):
+            for k in range(16):
                 a = math.pi * 0.44 + (k / 15.0) * (math.pi * 0.98)
                 rr = 0.038 + 0.135 * math.sqrt(((k * 5 + 2) % 16 + 0.5) / 16.0)
                 mx, mz = rr * math.cos(a), rr * math.sin(a)
@@ -828,7 +825,7 @@ def _saltine_slab(name: str, *, bite_notches: Sequence[Tuple[float, float, float
     """High-res toasted pale-ivory square saltine with 36x36 crisp recessed docker dimples, oven blisters & jagged bites!"""
     parts: List[MeshPart] = []
     half = 0.255
-    n_g = 14 if get_lod() == "item_game" else 36
+    n_g = 36
     holes = [
         (ix * 0.135, iz * 0.135) for ix in (-1, 0, 1) for iz in (-1, 0, 1)
     ] + [
@@ -1002,7 +999,7 @@ def _ritz_disc(name: str, stage: int) -> List[MeshPart]:
     """High-res 22-tooth scalloped golden-butter Ritz cracker with REAL 3D recessed toasted docker holes & jagged bites!"""
     parts: List[MeshPart] = []
     r_base = 0.288
-    n_rings, n_ang = (5, 28) if get_lod() == "item_game" else (16, 88)
+    n_rings, n_ang = (12, 64) if get_lod() == "item_game" else (16, 88)
     dh_coords = [(0.205 * math.cos(k * 2.0 * math.pi / 7.0 + 0.35), 0.205 * math.sin(k * 2.0 * math.pi / 7.0 + 0.35)) for k in range(7)] + [(0.0, 0.0)]
 
     def _bound_r(ang: float) -> Tuple[float, float]:
@@ -1095,14 +1092,13 @@ def _build_swirl_cracker(name: str, stage: int) -> SceneBuilder:
     parts.extend(_ritz_disc(name, stage))
 
     # Sharp 5-ridge wide flat star-nozzle ribbon spiral (ZERO smooth turd coil!) sitting snugly on top of the Ritz cracker!
-    is_game = get_lod() == "item_game"
     swirl_kw = dict(
-        n_flutes=6 if is_game else 10,
+        n_flutes=10,
         flute_depth=0.48,
         width_ratio=1.52,
         height_ratio=0.60,
-        samples_per_seg=2 if is_game else 7,
-        radial_segs=16 if is_game else 52,
+        samples_per_seg=7,
+        radial_segs=52,
         valley_rgb=(0.36, 0.22, 0.14),
         mid_rgb=(0.86, 0.72, 0.58),
         crest_rgb=(1.00, 0.95, 0.86),

@@ -159,27 +159,34 @@ def _head_sculpt_fn(pos: np.ndarray) -> np.ndarray:
 
     # 2. Clean shallow orbital cups so the simple round eyes nestle flush into the smooth face.
     socket = (
-        np.exp(-(((ax - 0.083) / 0.062) ** 2 + ((y - 0.002) / 0.062) ** 2))
+        np.exp(-(((ax - 0.089) / 0.064) ** 2 + ((y - 0.002) / 0.062) ** 2))
         * np.clip((z - 0.040) / 0.115, 0.0, 1.0)
     )
     p[:, 2] -= 0.0085 * socket
     brow_crest = (
-        np.exp(-(((ax - 0.082) / 0.056) ** 2 + ((y - 0.068) / 0.028) ** 2))
+        np.exp(-(((ax - 0.089) / 0.058) ** 2 + ((y - 0.066) / 0.028) ** 2))
         * front_mask
     )
     p[:, 2] += 0.0025 * brow_crest
     p[:, 1] += 0.0010 * brow_crest
 
-    # 3. Soft plump lower-cheek swell + gentle chin rounding (zero alien chin pinch!).
+    # 3. Broad heart/pear-shaped upper cheeks & forehead tapering gently down to a rounded jaw.
+    upper_cheek = (
+        np.exp(-(((ax - 0.168) / 0.074) ** 2 + ((y - 0.026) / 0.064) ** 2))
+        * np.clip((z + 0.060) / 0.175, 0.0, 1.0)
+    )
+    p[:, 0] += np.sign(x) * 0.0110 * upper_cheek
+    p[:, 2] += 0.0040 * upper_cheek
+
     cheek = (
-        np.exp(-(((ax - 0.145) / 0.068) ** 2 + ((y + 0.056) / 0.054) ** 2))
+        np.exp(-(((ax - 0.156) / 0.068) ** 2 + ((y + 0.052) / 0.054) ** 2))
         * np.clip((z + 0.025) / 0.150, 0.0, 1.0)
     )
-    p[:, 0] += np.sign(x) * 0.0075 * cheek
+    p[:, 0] += np.sign(x) * 0.0080 * cheek
     p[:, 2] += 0.0060 * cheek
 
-    lower = np.clip((-y - 0.058) / 0.152, 0.0, 1.0)
-    p[:, 0] *= 1.0 - 0.12 * (lower ** 1.70)
+    lower = np.clip((-y - 0.048) / 0.148, 0.0, 1.0)
+    p[:, 0] *= 1.0 - 0.17 * (lower ** 1.65)
     p[:, 2] *= 1.0 - 0.08 * (lower ** 1.60)
 
     clypeus = np.exp(-((x / 0.046) ** 2)) * np.exp(-((y + 0.098) / 0.046) ** 2) * front_mask
@@ -204,12 +211,12 @@ def _paint_cranium_colors(cranium: MeshPart) -> MeshPart:
     front_mask = np.clip((z - 0.010) / 0.148, 0.0, 1.0)
 
     socket_ring = (
-        np.exp(-(((ax - 0.083) / 0.070) ** 2 + ((y - 0.002) / 0.070) ** 2))
+        np.exp(-(((ax - 0.089) / 0.070) ** 2 + ((y - 0.002) / 0.070) ** 2))
         * np.clip((z - 0.032) / 0.124, 0.0, 1.0)
     )
     mouth_shadow = np.exp(-((ax / 0.072) ** 2 + ((y + 0.138) / 0.046) ** 2)) * front_mask
-    cheek_hi = np.exp(-(((ax - 0.112) / 0.064) ** 2 + ((y + 0.066) / 0.052) ** 2)) * front_mask
-    brow_hi = np.exp(-(((ax - 0.082) / 0.056) ** 2 + ((y - 0.076) / 0.032) ** 2)) * front_mask
+    cheek_hi = np.exp(-(((ax - 0.122) / 0.066) ** 2 + ((y + 0.060) / 0.052) ** 2)) * front_mask
+    brow_hi = np.exp(-(((ax - 0.089) / 0.058) ** 2 + ((y - 0.074) / 0.032) ** 2)) * front_mask
 
     lum = (
         0.92
@@ -277,7 +284,7 @@ def _build_mandibles(scene: SceneBuilder, head_center: Tuple[float, float, float
         scene.add_mirrored("mandibles", p.translate(-jaw_hinge[0], -jaw_hinge[1], -jaw_hinge[2]))
     scene.set_node_transform("mandibles", translation=jaw_hinge)
 
-    if lod == "showcase":
+    if lod != "lod1":
         mouth_cleft = (
             ellipsoid(0.032, 0.018, 0.022, u_segs=14, v_segs=8, name="mouth_cleft", material="gear_dark")
             .translate(0.0, hy - 0.132, hz + 0.126)
@@ -288,7 +295,7 @@ def _build_mandibles(scene: SceneBuilder, head_center: Tuple[float, float, float
 def _build_head(scene: SceneBuilder, head_center: Tuple[float, float, float], head_tilt_x: float) -> None:
     hx, hy, hz = head_center
     cranium = (
-        superellipsoid(0.200, 0.188, 0.178, e1=0.72, e2=0.76, u_segs=40, v_segs=30, name="cranium", material="chitin_team")
+        superellipsoid(0.224, 0.180, 0.172, e1=0.72, e2=0.76, u_segs=40, v_segs=30, name="cranium", material="chitin_team")
         .deform(_head_sculpt_fn)
     )
     cranium = _paint_cranium_colors(cranium).rotate_xyz(rx=head_tilt_x).translate(hx, hy, hz)
@@ -334,8 +341,8 @@ def _build_eyelid_shell(name: str, yaw_y: float, *, scale: float = 1.0, aspect: 
         r_yz,
         thickness=0.0028 * s,
         start_phi=0.04,
-        u_segs=28 if lod == "showcase" else 16,
-        v_segs=12 if lod == "showcase" else 8,
+        u_segs=28,
+        v_segs=12,
         name=name,
         material="chitin_team",
     )
@@ -375,8 +382,8 @@ def _build_eyes(
     s_r = max(0.70, min(1.35, float(eye_scale_right)))
     a_l = max(0.75, min(1.40, float(eye_aspect_left)))
     a_r = max(0.75, min(1.40, float(eye_aspect_right)))
-    eye_x_l = 0.0830 + 0.076 * (s_l - 1.0)
-    eye_x_r = -(0.0830 + 0.076 * (s_r - 1.0))
+    eye_x_l = 0.0890 + 0.076 * (s_l - 1.0)
+    eye_x_r = -(0.0890 + 0.076 * (s_r - 1.0))
     # Bottom-anchor vertical aspect stretch so a taller eye rises upward above a shared pupil/cheek baseline.
     eye_y_l = eye_y_base + 0.45 * 0.0710 * s_l * (a_l - 1.0)
     eye_y_r = eye_y_base + 0.45 * 0.0710 * s_r * (a_r - 1.0)
@@ -408,7 +415,7 @@ def _build_eyes(
             .translate(ex, ey, eye_z)
         )
         eye_parts: List[MeshPart] = [sclera, pupil]
-        if lod == "showcase":
+        if lod != "lod1":
             socket_rim = (
                 torus_arc(0.0675 * s, 0.0032 * s, u_segs=26, v_segs=10, plane="xy", name=f"eye_socket_rim_{tag}", material="gear_dark")
                 .scale(0.97, 1.03 * a, 0.85)
@@ -416,6 +423,8 @@ def _build_eyes(
                 .rotate_xyz(rx=eye_rx, ry=yaw)
                 .translate(ex, ey, eye_z)
             )
+            eye_parts = [socket_rim, sclera, pupil]
+        if lod == "showcase":
             limbal = (
                 ellipsoid(0.0372 * ps * s, 0.0398 * ps * s * a_p, 0.0265 * ps * s, u_segs=22, v_segs=12, name=f"limbal_{tag}", material="eye_limbal")
                 .translate(-side * 0.0018 * s, 0.0010 * s + dy_p, 0.0392 * s + z_shift)
@@ -431,7 +440,7 @@ def _build_eyes(
                 .translate(ex, ey, eye_z)
             )
             eye_parts = [socket_rim, sclera, limbal, iris, pupil]
-        if lod == "showcase":
+        if lod != "lod1":
             gs = 0.72 + 0.28 * ps
             glint_main = (
                 ellipsoid(0.0052 * gs * s, 0.0056 * gs * s, 0.0020 * s, u_segs=12, v_segs=10, name=f"catchlight_main_{tag}", material="eye_catchlight")
@@ -474,7 +483,7 @@ def _build_eyes(
             )
             scene.add("eyes", brow_cap)
 
-        if include_brows and lod == "showcase":
+        if include_brows and lod != "lod1":
             lid_pts = [
                 (ex - side * 0.052 * s, ey + 0.072 * s * a, eye_z + 0.018 * s),
                 (ex, ey + 0.081 * s * a, eye_z + 0.020 * s),
@@ -514,7 +523,7 @@ def _build_antennae(
     """Build smooth continuous flowing insect antennae with organic left/right character asymmetry."""
     _, hy, hz = head_center
     a = max(-1.0, min(1.0, float(antenna_asymmetry)))
-    base_l = (0.092, hy + 0.155, hz + 0.022)
+    base_l = (0.098, hy + 0.148, hz + 0.022)
     base_r = (-base_l[0], base_l[1], base_l[2])
     rads = [
         (0.020, 0.020),
@@ -1186,7 +1195,7 @@ def build_base_ant(
     c = max(0.0, min(0.24, float(crouch)))
     sa = max(-1.0, min(1.0, float(stance_asymmetry)))
     head_center = (0.0, 0.692 - c, 0.024)
-    head_radii = (0.200, 0.188, 0.178)
+    head_radii = (0.224, 0.180, 0.172)
 
     _build_head(scene, head_center, head_tilt_x)
     s_l = max(0.70, min(1.35, float(eye_scale_left)))
@@ -1196,8 +1205,8 @@ def build_base_ant(
     ey_l = head_center[1] + 0.002 + 0.45 * 0.0710 * s_l * (a_l - 1.0)
     ey_r = head_center[1] + 0.002 + 0.45 * 0.0710 * s_r * (a_r - 1.0)
     eye_anchors: Dict[str, Any] = {
-        "eye_left": (0.0830 + 0.076 * (s_l - 1.0), ey_l, head_center[2] + 0.140),
-        "eye_right": (-(0.0830 + 0.076 * (s_r - 1.0)), ey_r, head_center[2] + 0.140),
+        "eye_left": (0.0890 + 0.076 * (s_l - 1.0), ey_l, head_center[2] + 0.140),
+        "eye_right": (-(0.0890 + 0.076 * (s_r - 1.0)), ey_r, head_center[2] + 0.140),
         "eye_center": (0.0, 0.5 * (ey_l + ey_r), head_center[2] + 0.155),
         "eye_radius": 0.071 * max(s_l * max(1.0, a_l), s_r * max(1.0, a_r)),
         "eyelid_outer_radius": max(_eyelid_outer_radius(s_l, a_l), _eyelid_outer_radius(s_r, a_r)),
@@ -1220,8 +1229,8 @@ def build_base_ant(
         )
 
     ant_anchors = {
-        "antenna_base_left": (0.092, head_center[1] + 0.155, head_center[2] + 0.022),
-        "antenna_base_right": (-0.092, head_center[1] + 0.155, head_center[2] + 0.022),
+        "antenna_base_left": (0.098, head_center[1] + 0.148, head_center[2] + 0.022),
+        "antenna_base_right": (-0.098, head_center[1] + 0.148, head_center[2] + 0.022),
     }
     if include_antennae:
         ant_anchors = _build_antennae(scene, head_center, antenna_asymmetry=antenna_asymmetry)
@@ -1272,7 +1281,7 @@ def build_base_ant(
         "head_top": (head_center[0], head_center[1] + head_radii[1], head_center[2]),
         "head_front": (head_center[0], head_center[1], head_center[2] + head_radii[2]),
         "head_back": (head_center[0], head_center[1], head_center[2] - head_radii[2]),
-        "head_radius": 0.200,
+        "head_radius": 0.224,
         "head_radii": head_radii,
         "brow_y": head_center[1] + 0.076,
         "ground_y": 0.0,

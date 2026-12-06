@@ -883,12 +883,14 @@ class ThePage(unittest.TestCase):
     def test_the_page_is_in_the_classic_look_and_has_one_title_and_its_own_style(self):
         self.assertIn('<link rel="stylesheet" href="/front/classic.css">\n<link rel="stylesheet" href="/front/mapmaker.css">', self.page)
         self.assertEqual(self.page.count("<title>"), 1)
-        self.assertRegex(self.page, r"<title>[^<]+ \u2014 Ants \(1998\)</title>")                      # (the form of every title: tests/scripts/test_web_seo.py reads them all)
+        self.assertRegex(self.page, r"<title>[^<]+ \u2014 Ants!</title>")                               # (the form of every title: tests/scripts/test_web_seo.py reads them all)
         self.assertNotIn("<style", self.page, "the page's style is web/front/mapmaker.css")
         self.assertIn('name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"', self.page)
 
     def test_the_scripts_are_loaded_in_their_order_with_the_core_first_and_the_app_last(self):
         tags = re.findall(r'<script src="([^"]+)"></script>', self.page)
+        self.assertEqual(tags[:1], ["/site_theme_sync.js"], "the 15-theme sync runs first in the head")
+        tags = tags[1:]
         self.assertEqual(tags[-1:], ["update_notice.js"], "the update notice comes after the editor's own scripts")
         tags = tags[:-1]
         self.assertEqual(len(re.findall(r'<script src="/?site_hooks\.js" data-page="mapmaker"></script>', self.page)), 2, "the hooks of a site (the stub, when there is none): in the head and before the editor's own scripts (tests/scripts/test_web_seam.py)")
@@ -897,7 +899,7 @@ class ThePage(unittest.TestCase):
         order = [tags.index(name) for name in wanted]
         self.assertEqual(order, sorted(order), "the core first, then the helpers before the dialogs, the canvas and the app (the app last)")
         self.assertEqual(tags[-1], "front/mapmaker_app.js")
-        self.assertEqual(self.page.count("<script"), len(tags) + 1 + 2, "no inline script (and the update notice's, and the two tags of the site's hooks)")
+        self.assertEqual(self.page.count("<script"), len(tags) + 1 + 1 + 2, "no inline script (plus theme sync, update notice, and the two tags of the site's hooks)")
         self.assertLess(self.page.index("front/mapmaker_app.js"), self.page.index("</body>"))
 
     def test_every_id_that_the_code_asks_for_is_in_the_page_once(self):
@@ -1190,7 +1192,7 @@ class ThePage(unittest.TestCase):
         self.assertIn("@media (max-width: 600px) {", self.css)
         self.assertIn("@media (min-width: 601px) and (max-height: 450px) {", self.css)
         self.assertIn("@media (max-width: 359px) { .tags .tag-ext, .tags .badge-nv { display: none; } .tags .tag-join { display: inline-block; } }", self.css)
-        defined = set(re.findall(r"--([a-z-]+):", read("web", "front", "classic.css") + self.css))
+        defined = set(re.findall(r"--([a-z-]+):", read("web", "front", "classic.css") + read("web", "site_theme.css") + self.css))
         used = set(re.findall(r"var\(--([a-z-]+)", self.css))
         self.assertEqual(sorted(used - defined), [])
         self.assertRegex(self.css, r"\.cv canvas\.map \{[^}]*touch-action: none;")
@@ -1587,7 +1589,7 @@ class TheGroundAndTheSprites(unittest.TestCase):
         self.assertRegex(css, r"\.mmgrip \{[^}]*cursor: grab", "the grip is the one thing that drags")
         self.assertRegex(css, r"\.mmgrip, \.mmbtn, \.mmshow \{[^}]*touch-action: none", "a finger on the grip drags the box, not the page")
         self.assertRegex(css, r"\.mmbtn::after \{[^}]*inset: -8px", "the small buttons are 44 pixels high to a finger (their width is what the box leaves)")
-        self.assertRegex(css, r"\.mmbtn\[aria-pressed=\"true\"\] \{[^}]*color: #1b1608", "the locked button has dark text on its gold")
+        self.assertRegex(css, r"\.mmbtn\[aria-pressed=\"true\"\] \{[^}]*color: (?:var\(--on-gold,\s*#110d05\)|#1b1608)", "the locked button has dark text on its gold")
         self.assertRegex(css, r"\.mmshow \{[^}]*min-height: 44px", "the Show map button is 44 pixels")
         self.assertRegex(css, r"\.mmgrip:focus-visible, \.mmbtn:focus-visible, \.mmshow:focus-visible \{ outline: 2px solid var\(--gold\)", "a visible focus")
         mini = read("web", "front", "mapmaker_minimap.js")
@@ -1643,8 +1645,8 @@ class TheGroundAndTheSprites(unittest.TestCase):
             self.assertNotRegex(text, r"\.bytes\[[^\]]*\]\s*=[^=]|\.set\(|createObjectURL|indexedDB|localStorage|\.put\(", name + " reads the map and writes nothing")
         self.assertNotIn("XMLHttpRequest", sprites)
         self.assertEqual(re.findall(r"farBase \+ ", sprites), ["farBase + "], "the one request besides the atlas: a toy's own sprite file")
-        self.assertIn("'/asset_catalog/sprites/'", sprites)
-        self.assertIn("'mapmaker_atlas/'", sprites)
+        self.assertNotIn("'/asset_catalog/sprites/'", sprites)
+        self.assertIn("'mapmaker_atlas_3d/'", sprites)
 
 
 class TheImageCarriesThePage(unittest.TestCase):

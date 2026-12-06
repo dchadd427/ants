@@ -61,6 +61,10 @@ MapPreview render_map_preview(const assets::LevelData& level, const std::array<a
 /// ... in a box of inner x inner pixels (map_preview_size)
 MapPreview render_map_preview_in_box(const assets::LevelData& level, const std::array<assets::ColorRGBA, 256>& palette, int32_t inner);
 
+/// Standalone procedural aerial 3D map preview rendered directly from `level` using modern 3D terrain biome colors, shaded obstacles, food, plants, and team anthill markers (zero CHD palette
+/// or GPU dependency). Aspect-preserving fit inside an `inner` x `inner` box (map_preview_fit).
+MapPreview render_map_preview_3d_in_box(const assets::LevelData& level, int32_t inner);
+
 /// The size of the picture of a world in a box of inner x inner pixels that keeps the map's proportion: the longer side of the map is exactly `inner` pixels, the shorter one is rounded down
 /// (at least 1). A map of cols x rows cells is as big as its world pixels (cols * 32 x rows * 32) in proportion, so the cells are enough. An empty size for an empty map or a box without room.
 /// width / height only: scale 0, not sampled.

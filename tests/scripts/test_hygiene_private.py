@@ -42,13 +42,13 @@ class Spelling(Tree):
         self.assertEqual(len(out), 2 + 4 * len(page_forms))
         self.assertTrue(all(o.split(":")[0] != "web/history_page.js" for o in out))
 
-    def test_the_wire_notice_is_kept_in_the_lobby_page_and_its_tests_only(self):
+    def test_the_wire_notice_is_kept_in_the_lobby_rules_only(self):
         notice = "This map cannot be played with these %ss." % self.UK
-        for rel in ("include/ants_net/protocol.hpp", "web/front/lobby_rules.js", "tests/scripts/test_web_lobby_rules.py", "tests/scripts/web_lobby_rules_check.js"):
+        for rel in ("include/ants_net/protocol.hpp", "web/front/lobby_rules.js"):
             self.put(rel, notice + "\n")
         self.assertEqual(ch.check_spelling(self.root, self.files()), [])
-        self.put("web/lobby.html", notice + "\n")                                         # the notice is not allowed in a page that does not compare with it
-        self.assertEqual([x.split(":")[0] for x in ch.check_spelling(self.root, self.files())], ["web/lobby.html"])
+        self.put("web/shell.html", notice + "\n")                                         # the notice is not allowed in a page that does not compare with it
+        self.assertEqual([x.split(":")[0] for x in ch.check_spelling(self.root, self.files())], ["web/shell.html"])
 
 
 class Vendored(Tree):

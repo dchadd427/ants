@@ -11,6 +11,7 @@
 #include "ants_sim/sim_engine.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -27,6 +28,7 @@ struct TerrainLighting {
     float light_mix[4]{0.92f, 1.00f, 1.06f, 0.0f};
     float grid_color[3]{0.05f, 0.07f, 0.06f};
     float shadow_strength{0.76f};
+    float shadow_softness{1.0f};
     float grid_alpha{0.0f};
 };
 
@@ -52,10 +54,10 @@ class TerrainRenderer3D {
 public:
     static constexpr int32_t kChunkTiles = 32;
     static constexpr int32_t kChunkHalo = 2;
-    static constexpr int32_t kChunkPpt = 12;  // 12 px/tile -> (32+4)*12 = 432x432 per array layer
-    static constexpr int32_t kChunkTexSize = (kChunkTiles + kChunkHalo * 2) * kChunkPpt;  // 432
-    static constexpr int32_t kMaxDesktopSlots = 64;
-    static constexpr int32_t kMaxWebSlots = 32;
+    static constexpr int32_t kChunkPpt = 24;  // 24 px/tile -> (32+4)*24 = 864x864 per array layer (2x sharp biome contours)
+    static constexpr int32_t kChunkTexSize = (kChunkTiles + kChunkHalo * 2) * kChunkPpt;  // 864
+    static constexpr int32_t kMaxDesktopSlots = 48;
+    static constexpr int32_t kMaxWebSlots = 24;
 
     TerrainRenderer3D() = default;
     ~TerrainRenderer3D();
@@ -72,7 +74,8 @@ public:
     void sync_map_and_fog(const ants::sim::Grid& grid,
                           const ants::sim::WorldState& world,
                           const std::vector<int32_t>& tile_anim_id,
-                          bool level_set);
+                          bool level_set,
+                          uint8_t hud_team_id = 0u);
 
     /// Ensures all chunks intersecting `[min_tx..max_tx] x [min_tz..max_tz]` are baked in the LRU array.
     void prepare_visible_chunks(float min_tx, float max_tx, float min_tz, float max_tz,
@@ -92,7 +95,8 @@ public:
                        float time_sec,
                        const std::vector<TerrainGlow>& glows,
                        const std::vector<WaterRipple>& ripples,
-                       const TerrainFlyoverParams* flyover = nullptr);
+                       const TerrainFlyoverParams* flyover = nullptr,
+                       int quality = 2);
 
     gl::GLuint fog_tex() const noexcept { return fog_tex_; }
     uint32_t map_cols() const noexcept { return cols_; }
@@ -119,6 +123,15 @@ private:
         float sw{0.0f};
         float sh{0.0f};
         float layer{0.0f};
+        float mx{0.0f};
+        float my{0.0f};
+    };
+
+    struct WaterSpan {
+        float ox{0.0f};
+        float oy{0.0f};
+        float sw{0.0f};
+        float sh{0.0f};
     };
 
     bool ensure_mask_cache(uint32_t cols, uint32_t rows);
@@ -127,7 +140,9 @@ private:
     void destroy_pond_banks() noexcept;
     void destroy_map_resources() noexcept;
 
-    GlShaderProgram ground_prog_;
+    GlShaderProgram land_prog_;
+    GlShaderProgram bed_prog_;
+    GlShaderProgram water_prog_;
     GlShaderProgram bank_prog_;
     GlShaderProgram basin_prog_;
     GlShaderProgram stitch_prog_;
@@ -146,6 +161,7 @@ private:
     uint64_t bank_vram_bytes_{0};
     gl::GLuint atlas_tex_{0};
     gl::GLuint mask_atlas_tex_{0};
+    gl::GLuint noise_tex_{0};
     gl::GLuint map_tex_{0};
     gl::GLuint fog_tex_{0};
 
@@ -158,7 +174,7 @@ private:
     std::vector<VisibleChunk> visible_chunks_;
     std::vector<ChunkInstance> chunk_instances_;
     std::vector<ChunkInstance> water_chunk_instances_;
-    std::vector<uint8_t> chunk_has_water_;
+    std::vector<std::vector<WaterSpan>> chunk_water_spans_;
     int32_t chunks_x_{0};
     int32_t chunks_y_{0};
 
@@ -172,6 +188,15 @@ private:
     std::vector<uint8_t> scratch_fog_bytes_;
     bool map_uploaded_{false};
     bool fog_uploaded_{false};
+    uint32_t last_sync_match_ms_{UINT32_MAX};
+    bool last_sync_fog_{false};
+    bool last_sync_level_set_{false};
+    uint8_t last_sync_hud_team_{255u};
+    uintptr_t last_sync_grid_data_{0u};
+    uintptr_t last_sync_tile_anim_data_{0u};
+    size_t last_sync_tile_anim_size_{0u};
+    uintptr_t last_sync_fog_data_{0u};
+    size_t last_sync_fog_size_{0u};
     uint64_t vram_bytes_{0};
     uint64_t static_vram_bytes_{0};
 };

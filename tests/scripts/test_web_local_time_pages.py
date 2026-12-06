@@ -19,7 +19,7 @@ import site_pages  # noqa: E402  (the pages as a browser sees them once the site
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SCRIPT_TAG = re.compile(r'<script\b[^>]*\bsrc="([^"]+)"')
-LAZY = {"home/home.js": ["home/chat.js", "home/cmds.js", "home/names.js"], "mapmaker_site.js": ["front/mapmaker_submit.js", "front/mapmaker_ai.js"]}      # (a script that loads others when they are needed)
+LAZY = {"mapmaker_site.js": ["front/mapmaker_submit.js", "front/mapmaker_ai.js"]}      # (a script that loads others when they are needed)
 
 
 def read(*parts):
@@ -47,7 +47,7 @@ def pages():
         import changelog_to_html
     finally:
         sys.path.pop(0)
-    out = {name: read("web", name + ".html") for name in ("matches", "match", "legal", "admin", "lobby")}
+    out = {name: read("web", name + ".html") for name in ("matches", "match", "legal", "admin")}
     out["map page"] = read("web", "map_pages", "page.html")
     out["game page"] = site_pages.expanded("web", "shell.html")
     out["Map Maker"] = site_pages.expanded("web", "mapmaker.html")
@@ -69,7 +69,7 @@ class EveryPageLoadsTheFormatterBeforeWhatUsesIt(unittest.TestCase):
                 self.assertLess(mine[0], min(users), "the formatter comes before the first script that calls it: %s" % [sources[i] if i < len(sources) else "(the page's own code)" for i in users])
 
     def test_a_page_that_calls_the_formatter_in_its_own_code_loads_it_before_that_code(self):
-        for name in ("lobby", "matches", "match"):
+        for name in ("matches", "match"):
             page = read("web", name + ".html")
             own = [m for m in re.finditer(r"<script>(.*?)</script>", page, re.S) if "AntsTime" in m.group(1)]
             self.assertTrue(own, name)
@@ -77,7 +77,7 @@ class EveryPageLoadsTheFormatterBeforeWhatUsesIt(unittest.TestCase):
 
     def test_the_bar_and_the_footers_write_the_build_stamp_through_the_formatter(self):
         self.assertIn("AntsTime.stampText", read("web", "site_nav.js"))
-        for name in ("lobby", "shell"):
+        for name in ("shell",):
             self.assertIn("AntsTime.stampNode(", read("web", name + ".html"), name)
 
 

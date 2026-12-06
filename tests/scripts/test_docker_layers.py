@@ -99,8 +99,8 @@ class TheWebImage(unittest.TestCase):
         self.assertEqual(len(hits), 2, "one compile with the stubs and one link with the real files")
         return hits[nth]
 
-    def test_the_stages_are_the_two_compiler_images_the_warm_one_the_builder_the_3d_models_and_the_runner_in_that_order(self):
-        self.assertEqual([self.docker.names[i] for i in sorted(self.docker.names)], ["emsdk-amd64", "emsdk-arm64", "emsdk-warm", "builder", "ant-models-env", "ant-models", "runner"])
+    def test_the_stages_are_the_two_compiler_images_the_warm_one_the_3d_models_the_builder_and_the_runner_in_that_order(self):
+        self.assertEqual([self.docker.names[i] for i in sorted(self.docker.names)], ["emsdk-amd64", "emsdk-arm64", "emsdk-warm", "ant-models-env", "ant-models", "builder", "runner"])
         self.assertEqual(self.builder[0].words[0], "emsdk-warm", "the builder starts from the stage that has Emscripten's libraries")
         self.assertNotIn("python3-numpy", self.warm[1].text, "the Emscripten warm stage stays untouched by the 3D models stage")
         self.assertNotIn("python3-pil", self.warm[1].text, "the Emscripten warm stage stays untouched by the 3D models stage")
@@ -137,10 +137,10 @@ class TheWebImage(unittest.TestCase):
 
     def test_the_compile_reads_only_the_build_files_and_the_sources(self):
         compile_at = self.compile_index(0)
-        self.assertEqual(sources_before(self.builder, compile_at), ["CMakeLists.txt", "cmake/", "include/", "src/"])
+        self.assertEqual(sources_before(self.builder, compile_at), ["CMakeLists.txt", "cmake/", "include/", "src/", "third_party/cgltf/"])
         for step in self.builder[:compile_at + 1]:
             if step.op == "COPY":
-                for forbidden in ("VERSION", "web", "tools", "Original-Ants", "CHANGELOG", "asset_catalog", "docs", "third_party", "Community-Maps", "docker"):
+                for forbidden in ("VERSION", "web", "tools", "Original-Ants", "assets", "CHANGELOG", "asset_catalog", "docs", "third_party/mbedtls", "third_party/sqlite", "Community-Maps", "docker"):
                     for source in step.words[:-1]:
                         self.assertFalse(source.startswith(forbidden), "%s is copied before the compile" % source)
 
@@ -151,17 +151,26 @@ class TheWebImage(unittest.TestCase):
         text = self.builder[stubs].text
         self.assertIn("web/shell.html", text)
         self.assertIn("{{{ SCRIPT }}}", text)                          # (emcc stops without it in the template)
-        self.assertIn("Original-Ants", text)
+        self.assertNotIn("Original-Ants", text)                        # (decoupled 3D WASM never packs Original-Ants or ants.chd)
+        self.assertNotIn("assets/hud_art", text)                       # (decoupled 3D WASM never packs classic 2D hud_art)
+        self.assertIn("assets/maps", text)
+        self.assertIn("assets/audio", text)
+        self.assertIn("assets/fonts", text)
+        self.assertIn("assets/metadata/anim_meta.bin", text)
+        self.assertIn("assets/ui_3d", text)
+        self.assertIn("assets/models_3d", text)
         self.assertRegex(STUB, r"^[0-9]+\.[0-9]+\.[0-9]+$")            # (the first line of VERSION must be MAJOR.MINOR.PATCH: CMakeLists.txt stops otherwise)
         self.assertGreater(int(STUB.split(".")[0]), int(read("VERSION").split(".")[0]) + 100, "no release has the version of the stubs")
         self.assertNotIn("ANTS_SITE_LABEL", self.docker.text, "the site label is gone")
 
     def test_version_the_template_and_the_data_come_after_the_compile_and_before_the_link_that_reads_them(self):
         first, second = self.compile_index(0), self.compile_index(1)
-        for source, destination in (("VERSION", "./VERSION"), ("web/shell.html", "./web/shell.html"), ("Original-Ants/", "./Original-Ants/")):
+        for source, destination in (("VERSION", "./VERSION"), ("web/shell.html", "./web/shell.html"), ("assets/maps/", "./assets/maps/"), ("assets/audio/", "./assets/audio/"), ("assets/fonts/", "./assets/fonts/"), ("assets/metadata/", "./assets/metadata/"), ("assets/ui_3d/", "./assets/ui_3d/")):
             at = self.docker.index(self.builder, lambda s: s.op == "COPY" and s.words == [source, destination], "COPY " + source)
             self.assertTrue(first < at < second, "COPY %s is between the compile and the link" % source)
-        removal = self.docker.index(self.builder, lambda s: s.op == "RUN" and s.text.startswith("rm -rf VERSION web Original-Ants"), "the stubs are removed", after=first)
+        models_at = self.docker.index(self.builder, lambda s: s.op == "COPY" and s.flags.get("from") == "ant-models" and s.words[-1] == "./assets/models_3d/", "COPY --from=ant-models ./assets/models_3d/")
+        self.assertTrue(first < models_at < second, "COPY --from=ant-models ./assets/models_3d/ is between the compile and the link")
+        removal = self.docker.index(self.builder, lambda s: s.op == "RUN" and s.text.startswith("rm -rf VERSION web assets"), "the stubs are removed", after=first)
         self.assertLess(removal, self.docker.index(self.builder, lambda s: s.op == "COPY" and s.words[0] == "VERSION", "COPY VERSION", after=first), "the stubs go before the real files come (a COPY of a folder merges)")
 
     def test_the_link_is_made_again_with_the_outputs_removed_and_the_version_checked(self):
@@ -196,7 +205,7 @@ class TheWebImage(unittest.TestCase):
                                 ("the build id", lambda s: s.op == "RUN" and "resolve_build_id.sh" in s.text),
                                 ("the site placeholders", lambda s: s.op == "RUN" and "SITE_TITLE" in s.text),
                                 ("the changelog", lambda s: s.op == "COPY" and s.words[0] == "CHANGELOG.md"),
-                                ("the atlas", lambda s: s.op == "RUN" and "map_atlas.py" in s.text)):
+                                ("the AI skills", lambda s: s.op == "RUN" and "make_ai_skills.py" in s.text)):
             self.docker.index(late, predicate, what + " is after the link")
         order = [self.docker.index(self.builder, p, w, after=link) for w, p in (
             ("gzip", lambda s: s.op == "RUN" and "gzip -9 -n -k" in s.text),
@@ -207,7 +216,7 @@ class TheWebImage(unittest.TestCase):
             ("the build id", lambda s: s.op == "RUN" and "resolve_build_id.sh" in s.text),
             ("the site placeholders", lambda s: s.op == "RUN" and "SITE_TITLE" in s.text),
             ("the changelog", lambda s: s.op == "COPY" and s.words[0] == "CHANGELOG.md"),
-            ("the atlas", lambda s: s.op == "RUN" and "map_atlas.py" in s.text))]
+            ("the AI skills", lambda s: s.op == "RUN" and "make_ai_skills.py" in s.text))]
         self.assertEqual(order, sorted(order))
 
     def test_no_build_argument_and_no_page_is_known_before_the_link(self):
@@ -224,7 +233,8 @@ class TheWebImage(unittest.TestCase):
 
     def test_the_stamps_go_into_the_game_page_that_the_link_made_not_into_the_template(self):
         stamp = [s for s in self.builder if s.op == "RUN" and "@@BUILD_TIMESTAMP@@" in s.text][0].text
-        self.assertIn("build_web/src/ants_app/index.html web/lobby.html web/matches.html web/match.html web/legal.html web/mapmaker.html", stamp)
+        self.assertIn("build_web/src/ants_app/index.html web/matches.html web/match.html web/legal.html web/mapmaker.html", stamp)
+        self.assertNotIn("web/lobby.html", stamp)
         self.assertNotIn("web/shell.html", stamp)
         self.assertIn("@@GAME_VERSION@@", stamp)
         self.assertIn("MAPMAKER_VERSION", stamp)
@@ -243,8 +253,12 @@ class TheWebImage(unittest.TestCase):
     def test_the_runner_stage_copies_the_same_builder_outputs_and_runs_as_before(self):
         outputs = sorted(w for s in self.runner if s.op == "COPY" and "from" in s.flags for w in s.words[:-1])
         self.assertEqual(outputs, sorted([
-            "/src/build_web/src/ants_app/index.*", "/src/build_web/lvl_core/lvl_core.js", "/src/build_web/lvl_core/lvl_core.wasm", "/src/lobby.html", "/src/matches.html", "/src/match.html", "/src/legal.html",
-            "/src/mapmaker.html", "/src/mapmaker_atlas/", "/src/map_site/html/", "/src/map_site/nginx/", "/src/test_3d/", "/src/ai_site/ai/", "/src/changelog/changelog.html", "/src/changelog/whats_new.json", "/src/robots.txt", "/src/sitemap.xml", "/src/sitemap-library.xml", "/src/web/admin.html"]))
+            "/src/build_web/src/ants_app/index.*", "/src/build_web/lvl_core/lvl_core.js", "/src/build_web/lvl_core/lvl_core.wasm", "/src/matches.html", "/src/match.html", "/src/legal.html",
+            "/src/mapmaker.html", "/src/community_previews_3d/", "/src/map_site/html/", "/src/map_site/nginx/", "/src/test_3d/", "/src/ai_site/ai/", "/src/changelog/changelog.html", "/src/changelog/whats_new.json", "/src/robots.txt", "/src/sitemap.xml", "/src/sitemap-library.xml", "/src/web/admin.html"]))
+        ctx_copies = [w for s in self.runner if s.op == "COPY" and "from" not in s.flags for w in s.words[:-1]]
+        for needed in ("electron-client/renderer/index.html", "electron-client/renderer/app.js", "electron-client/renderer/platform_bridge.js", "electron-client/src/themes.js", "assets/ui_3d/app_icon_3d.png", "assets/ui_3d/ants_logo.png", "assets/ui_3d/lobby_art/", "assets/ui_3d/map_previews_3d/"):
+            self.assertIn(needed, ctx_copies, needed)
+        self.assertNotIn("web/home/", ctx_copies)
         text = self.docker.text[re.search(r"(?m)^FROM nginx:alpine(@\S+)? AS runner", self.docker.text).start():]
         self.assertEqual(len(re.findall(r"(?m)^USER ", text)), 0)
         self.assertEqual(re.findall(r"(?m)^EXPOSE .*$", text), ["EXPOSE 80"])
@@ -266,6 +280,7 @@ class TheWebImage(unittest.TestCase):
         self.assertIn("gzip.compress", run, "ant-models pre-compresses .glb and .json files for nginx gzip_static")
         self.assertIn(".glb", run)
         self.assertIn(".json", run)
+        self.assertIn("tools.ant_models.build_game_pack", run, "ant-models builds the ANTS3DPK v1 game packs for index.data")
 
     # The checks after the link look at the product. The part of the link's RUN after the build is run here, with sh, on small stand-ins of the files that the build makes (GNU stat, as in the image: Linux).
     def guard_after_the_link(self):
@@ -342,10 +357,10 @@ class TheServerImage(unittest.TestCase):
         self.assertEqual(len(compiles), 2, "the compile with the stub version and the one with the real version")
         self.assertEqual(sources_before(self.builder, compiles[0]), ["CMakeLists.txt", "cmake/", "include/", "src/", "third_party/"])
         self.assertIn("-DANTS_BUILD_TOOLS=OFF", self.builder[compiles[0]].text)
-        for step in self.docker.steps:
+        for step in self.builder:
             if step.op == "COPY":
                 for source in step.words[:-1]:
-                    self.assertFalse(source.startswith("tools"), "tools/ is not copied: %s" % source)
+                    self.assertFalse(source.startswith("tools"), "tools/ is not copied into server builder: %s" % source)
 
     def test_the_version_comes_after_the_first_compile_and_before_the_build_id(self):
         first, second = self.compiles()
@@ -378,8 +393,8 @@ class TheServerImage(unittest.TestCase):
 
     def test_the_runner_stage_is_what_it_was(self):
         self.assertEqual(sorted(w for s in self.runner if s.op == "COPY" for w in s.words[:-1]),
-                         sorted(["Original-Ants/Maps/", "Original-Ants/ants.chd", "Community-Maps/*.lvl", "Community-Maps/*.LVL", "Community-Maps/maps.json", "Community-Maps/previews.json", "/src/build/src/ants_thumb/ants_thumb",
-                                 "/src/build/src/ants_server/ants_server"]))
+                         sorted(["assets/maps/", "assets/ui_3d/mapmaker_atlas_3d/", "Community-Maps/*.lvl", "Community-Maps/*.LVL", "Community-Maps/maps.json", "Community-Maps/previews.json",
+                                 "tools/render_map_preview_3d.py", "tools/library_guard.py", "/src/build/src/ants_server/ants_server"]))
         text = self.docker.text[re.search(r"(?m)^FROM debian:\d+-slim(@\S+)? AS runner", self.docker.text).start():]
         self.assertEqual(re.findall(r"(?m)^USER .*$", text), ["USER ants"])
         self.assertEqual(re.findall(r"(?m)^EXPOSE .*$", text), ["EXPOSE 4001 4002 4010 4020"])
@@ -401,14 +416,17 @@ class TheServerImage(unittest.TestCase):
             fragment = fragment.replace("/src/build/src/ants_server/ants_server", program).replace("/src/gitinfo/VERSION", os.path.join(tmp, "gitinfo", "VERSION")).replace("/src/VERSION", os.path.join(tmp, "VERSION"))
             return subprocess.run(["sh", "-c", fragment], capture_output=True, text=True, timeout=60).returncode
 
+    @LINUX_ONLY
     def test_the_last_step_passes_the_program_that_says_the_real_version(self):
         self.assertEqual(self.run_guard("ants_server v0.16.0 build abc1234 (network protocol 3)"), 0)
         self.assertEqual(self.run_guard("ants_server v12.3.4 build unknown (network protocol 3)", real="12.3.4"), 0)
 
+    @LINUX_ONLY
     def test_the_last_step_stops_a_program_that_still_has_the_stubs_version(self):
         """If COPY VERSION of the version layer were lost, the file VERSION would still be the stub and the program would agree with it: the truth is the copy of the build id's layer."""
         self.assertNotEqual(self.run_guard("ants_server v%s build abc1234 (network protocol 3)" % STUB), 0)
 
+    @LINUX_ONLY
     def test_the_last_step_stops_a_program_that_says_another_version_or_nothing(self):
         self.assertNotEqual(self.run_guard("ants_server v0.15.9 build abc1234 (network protocol 3)"), 0)
         self.assertNotEqual(self.run_guard("ants_server v0.16.01 build abc1234"), 0)
@@ -439,6 +457,7 @@ class TheFlagsOfThePreWarming(unittest.TestCase):
     def test_the_options_that_change_the_libraries_are_the_ones_of_the_game(self):
         for flag in re.findall(r"-s(?:ALLOW_MEMORY_GROWTH|WASM|FORCE_FILESYSTEM|INITIAL_MEMORY|MAXIMUM_MEMORY)=\d+", self.app_flags):
             self.assertIn(flag, self.game)
+        self.assertIn("-sMAX_WEBGL_VERSION=2", self.game)
         self.assertIn("-O3 -DNDEBUG", self.game, "a Release build of CMake")
         self.assertNotIn("-flto", self.game)
         self.assertNotIn("-fwasm-exceptions", self.game)

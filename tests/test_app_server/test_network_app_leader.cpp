@@ -987,6 +987,67 @@ void run_leader_tests() {
         }
     } TEST_END();
 
+    TEST_CASE("N5.107 3D Match Setup Color Controls: Server Leader Targeted SeatMove + Guest Lockout, And LAN Host Moving Own Seat Onto Bot + Moving Guest All The Way Into A Running Match") {
+        // 1. Server room leader targeted MoveSeat(from, to) & non-leader guest lockout via MapSelect3D
+        {
+            Server server;
+            ASSERT_TRUE(server.make_room("COLOR-3D", 4));
+            Application leader;
+            ASSERT_TRUE(leader.init(join_config(server, "COLOR-3D", "Lea")));
+            Application guest;
+            ASSERT_TRUE(guest.init(join_config(server, "COLOR-3D", "Gus")));
+            Hall hall{server, &leader, {}, &guest};
+            ASSERT_TRUE(hall.until([&]() { return leader.net()->phase() == net::NetGame::Phase::Room && guest.net()->phase() == net::NetGame::Phase::Room && leader.net()->room().slots[1].state == net::SlotState::Client; }, 8000));
+            hall.step(100);
+            ASSERT_TRUE(leader.map_select_3d().shows_color_picker(0) && leader.map_select_3d().shows_color_picker(1));
+            ASSERT_FALSE(guest.map_select_3d().shows_color_picker(0) || guest.map_select_3d().shows_color_picker(1));
+            // Guest clicking color dot does nothing
+            const auto lay = ui_3d::MapSelect3DLayout::compute(960, 540);
+            const auto& gdot = lay.seat_color_dots[1][3];
+            guest.map_select_3d().on_mouse_down(gdot.x + gdot.w / 2, gdot.y + gdot.h / 2, SDL_BUTTON_LEFT, 960, 540);
+            ASSERT_EQ(guest.map_select_3d().on_mouse_up(gdot.x + gdot.w / 2, gdot.y + gdot.h / 2, SDL_BUTTON_LEFT, 960, 540).kind, ui_3d::MapSelect3DActionKind::None);
+            // Leader directly moves Gus 1 -> 3
+            ui_3d::MapSelect3DAction mv{};
+            mv.kind = ui_3d::MapSelect3DActionKind::MoveSeat;
+            mv.seat = 1; mv.value = 3;
+            leader.apply_map_select_3d_action(mv);
+            ASSERT_TRUE(hall.until([&]() { return guest.net()->my_seat() == 3 && leader.net()->room().slots[3].name == "Gus"; }, 8000));
+            ASSERT_EQ(server.status("COLOR-3D").seat_moves, 1u);
+            ASSERT_EQ(server.status("COLOR-3D").ignored_seat_moves, 0u);
+        }
+        // 2. LAN host moves own seat onto pre-seated Bot (Hard) and moves guest to Black, then starts match
+        {
+            ApplicationConfig hcfg = headless_config();
+            hcfg.net_role = ApplicationConfig::NetRole::Host;
+            hcfg.net_port = 0;
+            hcfg.net_loopback_only = true;
+            hcfg.player_name = "Alice";
+            hcfg.bots = {ai::BotSpec{2, "standard", ai::Level::Hard}};
+            Application host;
+            ASSERT_TRUE(host.init(hcfg));
+            Peer bob;
+            ASSERT_TRUE(bob.net.join("127.0.0.1", host.net()->listen_port(), "Bob"));
+            Duo duo{host, bob};
+            ASSERT_TRUE(duo.until([&]() { return host.net()->room().slots[1].state == net::SlotState::Client && host.net()->can_start(); }, 8000));
+            host.run_frame_with_delta(0.016f);
+            ASSERT_TRUE(host.map_select_3d().shows_color_picker(0) && host.map_select_3d().shows_color_picker(1));
+            ASSERT_FALSE(host.map_select_3d().shows_color_picker(2));
+            host.apply_map_select_3d_action(ui_3d::MapSelect3DAction{ui_3d::MapSelect3DActionKind::MoveSeat, "", false, 0, 2});
+            host.apply_map_select_3d_action(ui_3d::MapSelect3DAction{ui_3d::MapSelect3DActionKind::MoveSeat, "", false, 1, 3});
+            ASSERT_TRUE(duo.until([&]() { return bob.net.my_seat() == 3 && bob.net.room().slots[2].state == net::SlotState::Host; }, 5000));
+            ASSERT_EQ(host.local_player_id(), uint8_t{2});
+            ASSERT_EQ(host.net()->my_seat(), uint8_t{2});
+            host.apply_map_select_3d_action(ui_3d::MapSelect3DAction{ui_3d::MapSelect3DActionKind::StartMatch, maps_dir() + "TINY.LVL", false, 0, 0});
+            ASSERT_TRUE(duo.until([&]() { return host.state() == AppState::Playing && bob.net.phase() == net::NetGame::Phase::Playing; }, 12000));
+            ASSERT_EQ(host.local_player_id(), uint8_t{2});
+            ASSERT_EQ(bob.net.host_seat(), uint8_t{2});
+            ASSERT_EQ(host.sim().roster_mask(), uint8_t{(1u << 0) | (1u << 2) | (1u << 3)});
+            duo.step(2000);
+            ASSERT_TRUE(host.sim().state_hash() == bob.sim.state_hash());
+            ASSERT_FALSE(host.net()->desynced() || bob.net.desynced());
+        }
+    } TEST_END();
+
     TEST_CASE("N5.75 The \"Get Ready\" Dialog In A Server's Room (Protocol 12): A Leader Who Starts A Room With Bots Sees The Dialog For The 5 s Before The Referee's First Turn, Up Exactly While No Tick Has Run And Gone The Step The First One Ran; The Referee Seals Nothing And Runs Nothing Meanwhile, The Screen Says Nothing, The Bots Look And Send Nothing; A Click Selects Nothing Until It Is Gone") {
         Server server;
         ASSERT_TRUE(server.make_room("DIALOG-APP", 4));

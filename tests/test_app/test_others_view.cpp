@@ -399,19 +399,17 @@ int main(int argc, char* argv[]) {
             hud.handle_mouse_up(x, y, SDL_BUTTON_RIGHT, predicted, cam, 0);
         };
         hud.select_ant(mine);
-        ASSERT_TRUE(hud.evaluate_cursor(drawn_ally.px - cam.world_x + HUD::PLAYFIELD_X, drawn_ally.py - 8 - cam.world_y + HUD::PLAYFIELD_Y, world, predicted.grid(), cam) == CursorType::Attack);
-        right_click(drawn_ally);                                                             // the ally's ant is where the picture draws it; the predicted engine has no ant there, or anywhere
-        ASSERT_EQ(hud.alliance_dialog(), HUD::AllianceDialog::BreakConfirm);
-        ASSERT_TRUE(sink.log.empty());
+        ASSERT_TRUE(hud.evaluate_cursor(drawn_ally.px - cam.world_x + HUD::PLAYFIELD_X, drawn_ally.py - 8 - cam.world_y + HUD::PLAYFIELD_Y, world, predicted.grid(), cam) == CursorType::Move);
+        right_click(drawn_ally);                                                             // teams are locked: clicking an ally walks instead of opening BreakConfirm
+        ASSERT_EQ(hud.alliance_dialog(), HUD::AllianceDialog::None);
         ASSERT_TRUE(predicted.stats_manager().are_allies(0, 1));
-        hud.handle_key_down('n', predicted, cam);
-        ASSERT_EQ(hud.alliance_dialog(), HUD::AllianceDialog::None);
-        ASSERT_TRUE(sink.log.empty() && predicted.stats_manager().are_allies(0, 1));
-        hud.select_ant(mine);
-        right_click(drawn_foe);                                                              // an ant of a seat that is no ally's: the order goes out, no question
-        ASSERT_EQ(hud.alliance_dialog(), HUD::AllianceDialog::None);
         ASSERT_EQ(sink.log.size(), 1u);
-        ASSERT_TRUE(sink.log[0].type == sim::CommandType::GroupAttack && sink.log[0].tile_x == drawn_foe.tile_x && sink.log[0].tile_y == drawn_foe.tile_y);
+        ASSERT_TRUE(sink.log[0].type == sim::CommandType::GroupMove && sink.log[0].tile_x == drawn_ally.tile_x && sink.log[0].tile_y == drawn_ally.tile_y);
+        hud.select_ant(mine);
+        right_click(drawn_foe);                                                              // an ant of a seat that is no ally's: the attack order goes out
+        ASSERT_EQ(hud.alliance_dialog(), HUD::AllianceDialog::None);
+        ASSERT_EQ(sink.log.size(), 2u);
+        ASSERT_TRUE(sink.log[1].type == sim::CommandType::GroupAttack && sink.log[1].tile_x == drawn_foe.tile_x && sink.log[1].tile_y == drawn_foe.tile_y);
     } TEST_END();
 
     std::cout << "\n=======================================================\n"

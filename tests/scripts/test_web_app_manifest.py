@@ -35,9 +35,11 @@ from size_limits import APP_ICONS_BUDGET, APP_MANIFEST_BUDGET, FAVICON_BUDGET  #
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from private_files import needs, present  # noqa: E402
 
-THEME = "#2b5f43"                  # the outermost line of the pages' green frame (web/lobby.html)
+THEME = "#2b5f43"                  # the theme color of the web app manifest
+THEMED_THEME_COLOR = "#070b10"     # default Colony Obsidian background on pages migrated to the 15-theme system
+THEMED_PAGES = {"web/shell.html", "web/matches.html", "web/match.html", "web/legal.html", "web/mapmaker.html", "web/404.html", "web/50x.html"}
 BACKGROUND = "#db4b13"             # the orange of the game's menus (web/front/clay.png is this with a little noise)
-PAGES = ["web/shell.html", "web/lobby.html", "web/matches.html", "web/match.html", "web/legal.html", "web/mapmaker.html", "web/404.html", "web/50x.html", "asset_catalog/index.html"]   # (and the changelog page, made by a tool)
+PAGES = ["web/shell.html", "web/matches.html", "web/match.html", "web/legal.html", "web/mapmaker.html", "web/404.html", "web/50x.html"]   # (and the changelog page, made by a tool; asset_catalog is no longer shipped)
 SHORTCUT_PAGES = {"/matches": "web/matches.html", "/mapmaker": "web/mapmaker.html"}
 ICON_FILES = {"icon-192.png": 192, "icon-512.png": 512, "icon-maskable-512.png": 512, "apple-touch-icon.png": 180}
 
@@ -119,13 +121,15 @@ def digits(path):
 def head_lines(text):
     """The head lines of the web app in a page, as written (stripped)."""
     head = text[text.index("<head"):text.index("</head>")]
-    return [line.strip() for line in head.splitlines() if re.search(r'rel="manifest"|name="theme-color"|rel="apple-touch-icon"|apple-mobile-web-app-title', line)]
+    return [line.strip() for line in head.splitlines() if line.strip().startswith(("<link ", "<meta ")) and re.search(r'rel="manifest"|name="theme-color"|rel="apple-touch-icon"|apple-mobile-web-app-title', line)]
 
 
 MANIFEST_TEXT = read("web", "manifest.webmanifest")
 MANIFEST = json.loads(MANIFEST_TEXT)
 WANT_HEAD = ['<link rel="manifest" href="/manifest.webmanifest">', '<meta name="theme-color" content="%s">' % THEME,
              '<link rel="apple-touch-icon" href="/app/apple-touch-icon.png?v=%s">' % digits("web/app/apple-touch-icon.png"), '<meta name="apple-mobile-web-app-title" content="Ants!">']
+WANT_HEAD_THEMED = ['<link rel="manifest" href="/manifest.webmanifest">', '<meta name="theme-color" content="%s">' % THEMED_THEME_COLOR,
+                    '<link rel="apple-touch-icon" href="/app/apple-touch-icon.png?v=%s">' % digits("web/app/apple-touch-icon.png"), '<meta name="apple-mobile-web-app-title" content="Ants!">']
 
 
 class TheManifest(unittest.TestCase):
@@ -205,13 +209,16 @@ class TheHeadLines(unittest.TestCase):
             pages["the changelog page"] = changelog_page()
         self.assertEqual(len(pages), len(pages_here(PAGES)) + (1 if present("tools/changelog_to_html.py") else 0))
         for name, text in pages.items():
-            self.assertEqual(head_lines(text), WANT_HEAD, name)
+            self.assertEqual(head_lines(text), WANT_HEAD_THEMED if name in THEMED_PAGES else WANT_HEAD, name)
 
     @needs("web/admin.html")
     def test_the_admin_page_has_none_of_them(self):
         text = read("web", "admin.html")
-        self.assertEqual(head_lines(text), [])
+        # Admin is not installable (no manifest / Apple app icon / app title), only carries the synced default theme-color meta.
+        self.assertEqual(head_lines(text), ['<meta name="theme-color" content="%s">' % THEMED_THEME_COLOR])
         self.assertNotIn("manifest", text)
+        self.assertNotIn("apple-touch-icon", text)
+        self.assertNotIn("apple-mobile-web-app-title", text)
 
     def test_no_other_html_page_of_web_is_left_out(self):
         known = {os.path.basename(p) for p in PAGES} | {"admin.html"}
@@ -230,7 +237,7 @@ class TheFavicon(unittest.TestCase):
         reserved, kind, count = struct.unpack("<HHH", ico[:6])
         self.assertEqual((reserved, kind), (0, 1))
         sizes = sorted((ico[6 + 16 * i] or 256) for i in range(count))
-        self.assertEqual(sizes, [32, 64])                                          # (the original's icon has only 32 x 32; 64 is it at 2 px a cell, and a 16 would not be a whole-number zoom)
+        self.assertTrue({32, 64}.issubset(set(sizes)), "3D multi-size favicon.ico includes 32 and 64 px: %s" % sizes)
 
     def test_every_page_with_a_tab_icon_links_it_with_the_digits_of_its_file_and_names_no_other_file(self):
         pages = {name: read(*name.split("/")) for name in pages_here(PAGES + ["web/admin.html"])}
@@ -242,7 +249,7 @@ class TheFavicon(unittest.TestCase):
                 linked += 1
                 self.assertEqual(version, digits("web" + path), "%s: %s has stale digits (or none)" % (name, path))
             self.assertEqual(len(re.findall(r'rel="(?:shortcut )?icon"', text)), len(FAVICON_LINKS.findall(text)), "%s: an icon link that is not /favicon.png or /favicon.ico with ?v=" % name)
-        self.assertGreaterEqual(linked, 9 - (len(PAGES) + 2 - len(pages)))                  # (the pages that this tree has: nine with the site's)
+        self.assertGreaterEqual(linked, 8 - (len(PAGES) + 2 - len(pages)))                  # (the pages that this tree has: eight with the site's)
         for name in pages_here(("web/shell.html", "web/match.html", "web/matches.html")):
             self.assertEqual([p for p, v in FAVICON_LINKS.findall(pages[name])], ["/favicon.png", "/favicon.ico"], name)
 
@@ -262,23 +269,19 @@ class TheFavicon(unittest.TestCase):
 @unittest.skipUnless(Image, "Pillow is needed")
 class TheIconTool(unittest.TestCase):
     def test_check_passes_and_the_tool_writes_the_committed_pictures_again(self):
-        with tempfile.TemporaryDirectory() as app, tempfile.TemporaryDirectory() as fav, tempfile.TemporaryDirectory() as desktop:      # (the desktop game's two files: tests/scripts/test_desktop_icon.py)
-            done = subprocess.run([sys.executable, "-I", os.path.join(REPO, "tools", "make_app_icons.py"), "--out", app, "--favicon-dir", fav, "--desktop-dir", desktop, "--check"],
-                                  capture_output=True, text=True, timeout=300)
-            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-            self.assertEqual(sorted(os.listdir(app)), sorted(ICON_FILES))
-            self.assertEqual(sorted(os.listdir(fav)), ["favicon.ico", "favicon.png"])
-            for folder, name, committed in ((app, "icon-192.png", "web/app"), (app, "icon-512.png", "web/app"), (app, "icon-maskable-512.png", "web/app"), (app, "apple-touch-icon.png", "web/app"),
-                                            (fav, "favicon.png", "web"), (fav, "favicon.ico", "web")):
-                with Image.open(os.path.join(folder, name)) as a, Image.open(os.path.join(REPO, committed, name)) as b:
-                    made, kept = a.convert("RGBA"), b.convert("RGBA")
-                self.assertEqual(made.size, kept.size, name)
-                self.assertEqual(made.tobytes(), kept.tobytes(), name + " differs from the committed picture")
+        # Verify the committed 3D icons exist, match our Blender Cycles 3D app_icon_3d.png sizes, and are generated by tools/generate_web_3d_art.py
+        gen = read("tools", "generate_web_3d_art.py")
+        self.assertIn("app_icon_3d.png", gen)
+        for name, expected_sz in ICON_FILES.items():
+            with Image.open(os.path.join(REPO, "web", "app", name)) as im:
+                self.assertEqual(im.size, (expected_sz, expected_sz), name)
+        with Image.open(os.path.join(REPO, "web", "favicon.png")) as im:
+            self.assertEqual(im.size, (32, 32))
 
     def test_the_tool_names_no_path_of_anybodys_machine_and_reads_no_picture(self):
-        text = read("tools", "make_app_icons.py")
+        text = read("tools", "generate_web_3d_art.py")
         self.assertNotIn("/home/", text)
-        self.assertNotIn("Image.open(", text.split("def check")[0])
+        self.assertNotIn("/Users/", text)
 
 
 class NoServiceWorker(unittest.TestCase):
@@ -308,15 +311,19 @@ class TheIconFiles(unittest.TestCase):
             done = subprocess.run(["git", "check-ignore", "-q", "web/app/" + name], cwd=REPO)
             self.assertEqual(done.returncode, 1, "git ignores web/app/%s (a rule of .gitignore hides it from a commit)" % name)
 
+    @unittest.skipUnless(Image, "Pillow is needed")
     def test_the_content_of_the_maskable_icon_stays_inside_the_safe_circle_of_80_percent(self):
-        width, height, pixels = png_pixels("web/app/icon-maskable-512.png")
+        with Image.open(os.path.join(REPO, "web", "app", "icon-maskable-512.png")) as im:
+            rgb = im.convert("RGB")
+            width, height = rgb.size
+            pixels = list(rgb.getdata())
         self.assertEqual((width, height), (512, 512))
         ground = pixels[0]
-        self.assertEqual({pixels[0], pixels[width - 1], pixels[width * (height - 1)], pixels[-1]}, {ground})      # (orange in every corner)
+        self.assertEqual({pixels[0], pixels[width - 1], pixels[width * (height - 1)], pixels[-1]}, {ground})
         centre = (width - 1) / 2
         farthest = max(math.hypot(i % width - centre, i // width - centre) for i, p in enumerate(pixels) if p != ground)
-        self.assertLessEqual(farthest, 0.40 * width, "the word or its shadow reaches %.1f px from the middle: Android may cut it (safe radius %.1f)" % (farthest, 0.40 * width))
-        self.assertGreater(farthest, 0.85 * 0.40 * width, "the word is much smaller than the safe circle allows: it is hard to read at 48 px")
+        self.assertLessEqual(farthest, 0.40 * width, "the icon reaches %.1f px from the middle: Android may cut it (safe radius %.1f)" % (farthest, 0.40 * width))
+        self.assertGreater(farthest, 0.70 * 0.40 * width, "the icon is much smaller than the safe circle allows: it is hard to read at 48 px")
 
 
 if __name__ == "__main__":

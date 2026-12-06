@@ -43,7 +43,7 @@ TOOL = os.path.join(REPO, "tools", "map_pages.py")
 ORIGIN = "https://site.example"
 LEDGER = os.path.join(REPO, "tools", "map_page_slugs.json")
 NGINX_PAGE = re.search(r'location ~ "(\^/map/[^"]*)" \{', read_text(os.path.join(REPO, "docker", "nginx.conf"))).group(1).replace("\\z", "\\Z")       # (the one pattern that nginx serves a map page by)
-TITLE = re.compile(r"^(?P<page>.+) — Ants \(1998\)$")
+TITLE = re.compile(r"^(?P<page>.+) — Ants!$")
 
 
 def read(*parts):
@@ -674,7 +674,7 @@ class TheTextOfAPlayerIsData(unittest.TestCase):
         m = fake("N" * 60 + ".lvl", "x" * 27, data=b"long")
         mp.plan([m])
         self.assertLessEqual(len(mp.title_of(m)), 70)
-        self.assertTrue(mp.title_of(m).endswith(" (player map, 31 x 31) — Ants (1998)"))
+        self.assertTrue(mp.title_of(m).endswith(" (player map, 31 x 31) — Ants!"))
         self.assertLessEqual(len(mp.description_of(m)), 175)
         huge = fake("H" * 200 + ".lvl", "x", data=b"huge")
         self.assertLessEqual(len(mp.description_of(huge)), 175)

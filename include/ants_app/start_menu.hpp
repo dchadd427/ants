@@ -32,6 +32,7 @@
 #include "ants_app/local_teams.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_app/screen_button.hpp"
+#include "ants_app/version.hpp"
 #include "ants_assets/asset_archive.hpp"
 #include "ants_net/protocol.hpp"
 
@@ -46,13 +47,18 @@ inline constexpr uint16_t kDefaultServerPort = 443;
 inline constexpr const char* kDefaultServerPath = "/ws";
 inline constexpr uint16_t kLocalServerPort = 4001;
 
-/// A server as the menu writes it: wss://host[:port][/path] (`tcp` false: the encrypted door, the default) or host[:port] of a server's plain TCP game port (`tcp` true)
+/// A server as the menu writes it: wss://host[:port][/path] (`tcp` false, `tls` true: the encrypted door, the default),
+/// loopback-only ws://host[:port][/path] (`tcp` false, `tls` false: local dev via --server),
+/// or host[:port] of a server's plain TCP game port (`tcp` true)
 struct ServerAddress {
     std::string host{kDefaultServerHost};
     uint16_t port{kDefaultServerPort};
     bool tcp{false};                                           // plain TCP to a server on this machine or the local network (never to the Internet: NetGame::join refuses it)
-    std::string path{kDefaultServerPath};                      // the encrypted door's path (and query); not used for TCP
-    bool operator==(const ServerAddress& o) const noexcept { return host == o.host && port == o.port && tcp == o.tcp && (tcp || path == o.path); }
+    std::string path{kDefaultServerPath};                      // the WebSocket door's path (and query); not used for TCP
+    bool tls{true};                                            // true for wss://; false only for loopback ws:// (127.0.0.1, localhost, ::1)
+    bool operator==(const ServerAddress& o) const noexcept {
+        return host == o.host && port == o.port && tcp == o.tcp && (tcp || (tls == o.tls && path == o.path));
+    }
 };
 
 /// What a player may write for a server, and what it means:
@@ -72,6 +78,14 @@ std::string server_url(const ServerAddress& server);
 /// What the screens call the server in their lines ("Server: beta.playants.org", "Connecting to beta.playants.org..."): the host of an encrypted door that has the default port and path (the host with ":port" and
 /// the path when it has others), host:port for plain TCP. Not a key: server_label is the written form that names the server for the rejoin keys.
 std::string server_display(const ServerAddress& server);
+
+/// True when `host` names a loopback or unspecified local-machine address (localhost, *.localhost, 127.0.0.0/8, 0.0.0.0, ::1, ::, expanded IPv6 forms, IPv4-mapped ::ffff:127.* / ::ffff:0.0.0.0).
+/// Public domains and private LAN IPs (192.168.x.x, 10.x.x.x, 172.16-31.x.x, fe80::/10) return false.
+bool is_loopback_host(const std::string& host);
+/// True when `server` is permitted in this build: always true for dev builds; false for loopback hosts in release builds (-DANTS_RELEASE_BUILD=ON).
+bool is_server_allowed_in_build(const ServerAddress& server, bool release_build = ants::RELEASE_BUILD);
+/// True when `url` (http(s):// or ws(s)://) is permitted in this build: always true for dev builds; false for loopback hosts (or malformed URLs) in release builds (-DANTS_RELEASE_BUILD=ON).
+bool is_url_allowed_in_build(const std::string& url, bool release_build = ants::RELEASE_BUILD);
 
 /// A match that this machine can take its seat in again: the first panel's "Rejoin your match (CODE)" (the newest key that the application's store holds for a server that the menu can reach: a
 /// room's code, the seat, and where the room is). The owner (Application::enter_start_menu) gives it; a menu that is given none has the panel it always had.
@@ -140,8 +154,12 @@ bool check_player_name(const std::string& raw, std::string& clean, std::string& 
 /// digits, '-' and '_'. The case is NEVER changed: the server's codes are case sensitive ("k7m2xq" and "K7M2XQ" are two different rooms).
 bool check_room_code(const std::string& raw, std::string& clean, std::string& why);
 
+/// Visibility of a hosted online lobby room: Public (listed on GET /lobbies, `room-<N>`) or Private (locked slot placeholder, `p<N>-<rand6>`).
+enum class HostVisibility : uint8_t { Public = 0, Private = 1 };
+const char* host_visibility_text(HostVisibility visibility) noexcept;
+
 /// Which of the remembered values changed (the owner stores that one: one file write per change)
-enum class MenuSetting : uint8_t { Name, Bots, HostMap, HostPlayers, HostFill, Teams, HostTeams };
+enum class MenuSetting : uint8_t { Name, Bots, HostMap, HostPlayers, HostFill, Teams, HostTeams, HostVisibility };
 
 /// The values of the menu that the program remembers in its settings file (config_store.hpp), under the remake's own keys (the original's nine entries keep their names): `name`,
 /// `bots` (four words by seat: off, easy, medium, hard), `teams` (ffa, or the player's seat and a bot's seat as A+B: the single-player panel's Teams choice), `host_map` (a map key), `host_players` (2 - 4),
@@ -156,6 +174,7 @@ struct MenuSettings {
     int host_players{4};                                // 2 - 4
     net::FillPlan host_fill{};                          // the bots that the leader's START seats in the empty seats, a level for each seat (none: the match starts with the people who are there); seat 0 is the leader's: always none
     LocalTeams host_teams{};                            // the Host panel's Teams choice (free for all until one is stored); only a choice that the room's player count offers counts (StartMenu::host_teams)
+    HostVisibility host_visibility{HostVisibility::Public};
 
     static constexpr const char* kKeyName = "name";
     static constexpr const char* kKeyServer = "server";
@@ -165,6 +184,7 @@ struct MenuSettings {
     static constexpr const char* kKeyHostPlayers = "host_players";
     static constexpr const char* kKeyHostFill = "host_fill";
     static constexpr const char* kKeyHostTeams = "host_teams";
+    static constexpr const char* kKeyHostVisibility = "host_visibility";
 
     /// Reads the stored values with the rules of the store (printable text cut to its maximum, numbers in their range, anything else is the default)
     void load(const ConfigStore& store);
@@ -190,7 +210,9 @@ enum class MenuId : uint8_t {
     SingleName,                                         // single player: the player's name (the same text as Name and HostName: one remembered name)
     HostSeat2, HostSeat3,                               // host: the Blue and the Black seat's rows (a room of three or four players)
     HostTeams,                                          // host: the room's teams (a room of three or four players)
-    Rejoin                                              // the first panel, only while the application offers a match to take the seat in again
+    Rejoin,                                             // the first panel, only while the application offers a match to take the seat in again
+    OnlineLobbies,                                      // opens the cross-play Online Lobbies browser (3D Start Menu & programmatic trigger)
+    HostVisibility                                      // host: Public vs Private room visibility cycler
 };
 
 enum class MenuKind : uint8_t {
@@ -230,7 +252,7 @@ struct MenuElement {
 
 /// What the menu asks the application to do (take_request)
 struct MenuRequest {
-    enum class Type : uint8_t { None, Quit, Single, Join, Host, Cancel, EnterRoom, LeaveRoom, Rejoin };
+    enum class Type : uint8_t { None, Quit, Single, Join, Host, Cancel, EnterRoom, LeaveRoom, Rejoin, OpenLobbies };
     Type type{Type::None};
     std::string name;                         // Join, Host, Single: the player's name (cleaned: the same rule for all three)
     std::string room;                         // Join: the room code (cleaned); Rejoin: the room's code of the offer
@@ -241,6 +263,7 @@ struct MenuRequest {
     net::FillPlan fill{};                     // Host: the bots that START seats in the empty seats, a level for each seat (Application::set_fill_bots before the connection is made): the seats 1 .. players - 1 that the panel shows, none elsewhere
     std::vector<ai::BotSpec> bots;            // Single: the computer players, by seat
     LocalTeams teams;                         // Single: the teams of the game (free for all unless the Teams choice says otherwise): Application::menu_start_single; Host: the teams that START makes (Application::set_start_teams)
+    HostVisibility visibility{HostVisibility::Public};  // Host: Public (`room-<N>`) vs Private (`p<N>-<rand6>`)
 };
 
 class StartMenu {
@@ -355,6 +378,15 @@ public:
     LocalTeams host_teams() const;
     /// What the Host panel's Teams cycler shows for a choice in a room of `players`: "Free for all", "Green + Red against Blue + Black"
     static std::string host_teams_text(const LocalTeams& teams, int players);
+    /// Visibility chosen for the hosted online room (Public by default, or Private).
+    HostVisibility host_visibility() const noexcept { return settings_.host_visibility; }
+    void set_host_visibility(HostVisibility visibility);
+    void toggle_host_visibility();
+    /// Emits MenuRequest::Type::OpenLobbies (e.g. from the 3D Start Menu Online Lobbies button).
+    void open_online_lobbies();
+    /// Optional opt-in to display the HostVisibility cycler on MenuPanel::Host (off by default to preserve classic 2D 640x480 geometry).
+    void set_show_host_visibility(bool show) noexcept { show_host_visibility_ = show; }
+    bool show_host_visibility() const noexcept { return show_host_visibility_; }
     /// The panel that Join or Host started from (what a failure or a cancel returns to)
     MenuPanel connect_origin() const noexcept { return origin_; }
     bool copied() const noexcept { return copied_ms_ > 0.0; }
@@ -425,6 +457,7 @@ private:
     int room_players_{1};
     int room_capacity_{4};
     bool wide_{false};                                      // the picture is the 16:9 one: the elements are moved (set_wide_layout)
+    bool show_host_visibility_{false};                      // optional HostVisibility row on MenuPanel::Host (default false preserves classic 2D layout)
     bool all_selected_{false};                              // the focused field's text is selected
     bool name_dirty_{false};                                // the name changed and is not written yet (flush)
     double panel_since_ms_{-1.0e9};                         // when the current panel appeared (the menu's clock)

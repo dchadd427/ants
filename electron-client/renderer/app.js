@@ -1,0 +1,4668 @@
+(function () {
+  'use strict';
+
+  const platform = window.AntsPlatform;
+  const POLL_INTERVAL_MS = 2000;
+  const POOL_BASE_SIZE = 50;
+  const POOL_STEP_SIZE = 10;
+  const MAX_CHAT_LINES = 100;
+  const HUB_PING_INTERVAL_MS = 10000;
+  const DESKTOP_BEACON_URL = 'http://127.0.0.1:41998';
+
+  const RTT_UNKNOWN_SENTINEL = 0xffff;
+
+  const SEAT_META = [
+    { index: 0, name: 'Green Colony', shortName: 'Green', cls: 'green', swatch: 'g', hex: '#22c55e' },
+    { index: 1, name: 'Red Colony', shortName: 'Red', cls: 'red', swatch: 'r', hex: '#ef4444' },
+    { index: 2, name: 'Blue Colony', shortName: 'Blue', cls: 'blue', swatch: 'b', hex: '#3b82f6' },
+    { index: 3, name: 'Black Colony', shortName: 'Black', cls: 'black', swatch: 'k', hex: '#3a3f4a' },
+  ];
+
+  const CUSTOM_COLOR_SWATCHES = [
+    { name: 'Royal Purple', hex: '#9b59b6' },
+    { name: 'Cyan', hex: '#06b6d4' },
+    { name: 'Gold', hex: '#f59e0b' },
+    { name: 'Hot Pink', hex: '#ec4899' },
+    { name: 'Teal', hex: '#14b8a6' },
+    { name: 'Tangerine', hex: '#f97316' },
+    { name: 'Lime', hex: '#84cc16' },
+    { name: 'Silver', hex: '#cbd5e1' },
+  ];
+
+  const LOBBY_TILE_ART = [
+    'ant_worker_green_l.png',
+    'ant_worker_blue_r.png',
+    'ant_combat_red_r.png',
+    'ant_combat_black_l.png',
+    'ant_thief_blue_l.png',
+    'ant_thief_green_r.png',
+    'ant_bomber_black_r.png',
+    'ant_bomber_red_l.png',
+    'ant_swimmer_blue_r.png',
+    'ant_swimmer_green_l.png',
+    'ant_fire_red_l.png',
+    'ant_fire_black_r.png',
+  ];
+
+  const SIDEBAR_ANT_SHOWCASE = [
+    { primary: 'ant_fire_red_l.png', flank: 'ant_worker_blue_r.png', tag: 'Colony Vanguard', label: 'Red Fire \u00b7 Blue Worker' },
+    { primary: 'ant_combat_black_l.png', flank: 'ant_thief_green_r.png', tag: 'Raid Squad', label: 'Black Combat \u00b7 Green Thief' },
+    { primary: 'ant_bomber_red_l.png', flank: 'ant_swimmer_blue_r.png', tag: 'Siege Specialists', label: 'Red Bomber \u00b7 Blue Swimmer' },
+    { primary: 'ant_thief_blue_l.png', flank: 'ant_fire_black_r.png', tag: 'Shadow Strike', label: 'Blue Thief \u00b7 Black Fire' },
+    { primary: 'ant_swimmer_green_l.png', flank: 'ant_combat_red_r.png', tag: 'River Assault', label: 'Green Swimmer \u00b7 Red Combat' },
+    { primary: 'ant_worker_green_l.png', flank: 'ant_bomber_black_r.png', tag: 'Colony Core', label: 'Green Worker \u00b7 Black Bomber' },
+  ];
+
+  const LIGHTING_LABELS = {
+    day: 'Daylight',
+    sunset: 'Golden Sunset',
+    night: 'Moonlit Night',
+    twilight: 'Dusk & Twilight',
+    overcast: 'Overcast Morning',
+  };
+
+  function createDefaultSeats() {
+    return [{ role: 'you' }, { role: 'open' }, { role: 'open' }, { role: 'open' }];
+  }
+
+  function computeSlotLayoutSafe(lobbies, live) {
+    if (window.AntsLobbyPool && typeof window.AntsLobbyPool.computeSlotLayout === 'function') {
+      return window.AntsLobbyPool.computeSlotLayout(lobbies, live, POOL_BASE_SIZE, POOL_STEP_SIZE);
+    }
+    if (typeof platform.computeSlotLayout === 'function') {
+      return platform.computeSlotLayout(lobbies, live, POOL_BASE_SIZE, POOL_STEP_SIZE);
+    }
+    const pool = platform.computeLobbyPool((lobbies ? lobbies.length : 0) + (live ? live.length : 0), POOL_BASE_SIZE, POOL_STEP_SIZE);
+    const emptySlotNumbers = [];
+    for (let n = pool.takenCount + 1; n <= pool.totalSlots; n++) emptySlotNumbers.push(n);
+    return {
+      ...pool,
+      emptySlotNumbers,
+      occupiedSlots: [],
+      firstAvailableSlot: pool.takenCount + 1,
+      lobbies: (lobbies || []).map((r, i) => ({ ...r, slot: i + 1 })),
+      live: (live || []).map((m, i) => ({ ...m, slot: (lobbies || []).length + i + 1 })),
+    };
+  }
+
+  function parseRoomSlotSafe(code) {
+    if (window.AntsLobbyPool && typeof window.AntsLobbyPool.parseRoomSlot === 'function') {
+      return window.AntsLobbyPool.parseRoomSlot(code);
+    }
+    if (typeof platform.parseRoomSlot === 'function') return platform.parseRoomSlot(code);
+    return 0;
+  }
+
+  function roomCodeForSlotSafe(slotNumber, isPrivate) {
+    if (window.AntsLobbyPool && typeof window.AntsLobbyPool.roomCodeForSlot === 'function') {
+      return window.AntsLobbyPool.roomCodeForSlot(slotNumber, isPrivate);
+    }
+    if (typeof platform.roomCodeForSlot === 'function') {
+      return platform.roomCodeForSlot(slotNumber, isPrivate);
+    }
+    return isPrivate ? `p${slotNumber || 1}-${generateRoomCode().replace(/-/g, '')}` : `room-${slotNumber || 1}`;
+  }
+
+  function lobbyArtSrcForFile(file) {
+    return `${platform.isElectron ? '../../assets/ui_3d/lobby_art/' : '/assets/ui_3d/lobby_art/'}${file}`;
+  }
+
+  function lobbyArtSrcForSlot(slotNumber) {
+    const num = Number.isInteger(slotNumber) && slotNumber >= 1 ? slotNumber : 1;
+    const file = LOBBY_TILE_ART[(num - 1) % LOBBY_TILE_ART.length];
+    return lobbyArtSrcForFile(file);
+  }
+
+  function buildTileArtImg(slotNumber) {
+    const img = el('img', 'tile-art-bg');
+    img.src = lobbyArtSrcForSlot(slotNumber);
+    img.alt = '';
+    img.loading = 'lazy';
+    img.setAttribute('aria-hidden', 'true');
+    img.onerror = () => { img.style.display = 'none'; };
+    return img;
+  }
+
+  function toGameWsUrl(rawUrl) {
+    const base = platform.normalizeServerUrl(rawUrl);
+    if (!base) return '';
+    return base.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://') + '/ws';
+  }
+
+  function getLocalPlatformByte() {
+    const NET = window.AntsLobbyNet;
+    if (!NET || !NET.OS) return 0;
+    const osInfo = state.platformInfo && state.platformInfo.os ? String(state.platformInfo.os).toLowerCase() : '';
+    if (platform.isElectron) {
+      if (osInfo === 'win32') return NET.OS.Windows;
+      if (osInfo === 'darwin') return NET.OS.Macos;
+      if (osInfo === 'linux') return NET.OS.Linux;
+      return NET.OS.Other;
+    }
+    const ua = (navigator.userAgent || '').toLowerCase();
+    let baseOs = NET.OS.Other;
+    if (ua.includes('win')) baseOs = NET.OS.Windows;
+    else if (ua.includes('mac')) baseOs = NET.OS.Macos;
+    else if (ua.includes('linux')) baseOs = NET.OS.Linux;
+    return baseOs | (NET.PLATFORM_BROWSER || 0x10);
+  }
+
+  function normalizePingMs(raw) {
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) return null;
+    if (raw < 0 || raw >= RTT_UNKNOWN_SENTINEL || raw > 9999) return null;
+    return Math.round(raw);
+  }
+
+  function sanitizeCustomColorHex(raw) {
+    if (typeof raw !== 'string') return '';
+    const v = raw.trim();
+    return /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : '';
+  }
+
+  function sanitizeCustomColorsArray(raw) {
+    const out = ['', '', '', ''];
+    if (!Array.isArray(raw)) return out;
+    for (let i = 0; i < 4; i++) {
+      out[i] = sanitizeCustomColorHex(raw[i]);
+    }
+    return out;
+  }
+
+  function hexToRgba(hex, alpha) {
+    const clean = sanitizeCustomColorHex(hex);
+    if (!clean) return '';
+    const r = parseInt(clean.slice(1, 3), 16);
+    const g = parseInt(clean.slice(3, 5), 16);
+    const b = parseInt(clean.slice(5, 7), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+
+  function describeColorName(hex) {
+    const clean = sanitizeCustomColorHex(hex);
+    if (!clean) return '';
+    const r = parseInt(clean.slice(1, 3), 16) / 255;
+    const g = parseInt(clean.slice(3, 5), 16) / 255;
+    const b = parseInt(clean.slice(5, 7), 16) / 255;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const d = max - min;
+    const l = (max + min) / 2;
+    const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+
+    if (s < 0.12 || d < 0.09) {
+      if (l < 0.14) return 'Black';
+      if (l < 0.30) return 'Charcoal';
+      if (l < 0.62) return 'Gray';
+      if (l < 0.86) return 'Silver';
+      return 'White';
+    }
+
+    let h = 0;
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+
+    if (h >= 12 && h < 48 && l < 0.38 && s < 0.65) return 'Brown';
+    if (h < 12 || h >= 346) return l > 0.66 ? 'Pink' : (l < 0.36 ? 'Crimson' : 'Red');
+    if (h < 22) return l > 0.60 ? 'Coral' : 'Orange';
+    if (h < 36) return 'Orange';
+    if (h < 50) return 'Gold';
+    if (h < 68) return 'Yellow';
+    if (h < 95) return 'Lime';
+    if (h < 152) return l > 0.68 ? 'Mint' : 'Green';
+    if (h < 178) return 'Teal';
+    if (h < 200) return 'Cyan';
+    if (h < 222) return 'Sky';
+    if (h < 248) return 'Blue';
+    if (h < 268) return 'Indigo';
+    if (h < 296) return l > 0.62 ? 'Violet' : 'Purple';
+    if (h < 326) return 'Magenta';
+    return 'Pink';
+  }
+
+  function getSeatColorShortName(seatIdx) {
+    const meta = SEAT_META[seatIdx] || SEAT_META[0];
+    const customHex = sanitizeCustomColorHex(state.lobby && state.lobby.customColors && state.lobby.customColors[seatIdx]);
+    if (customHex) {
+      return describeColorName(customHex) || meta.shortName;
+    }
+    return meta.shortName;
+  }
+
+  function getSeatColonyName(seatIdx) {
+    const meta = SEAT_META[seatIdx] || SEAT_META[0];
+    const customHex = sanitizeCustomColorHex(state.lobby && state.lobby.customColors && state.lobby.customColors[seatIdx]);
+    if (customHex) {
+      const label = describeColorName(customHex);
+      if (label) return `${label} Colony`;
+    }
+    return meta.name;
+  }
+
+  function buildPingBars(pingMs, unknownLabel) {
+    const rounded = normalizePingMs(pingMs);
+    let cls = 'ping-unknown';
+    if (rounded !== null) {
+      if (rounded <= 50) cls = 'ping-good';
+      else if (rounded <= 100) cls = 'ping-ok';
+      else if (rounded <= 180) cls = 'ping-fair';
+      else cls = 'ping-poor';
+    }
+    const wrap = el('span', `ping-bars ${cls}`);
+    const tooltip =
+      rounded !== null
+        ? rounded === 0
+          ? 'Ping: <1 ms'
+          : `Ping: ${rounded} ms`
+        : unknownLabel || 'Ping: --';
+    wrap.title = tooltip;
+    wrap.setAttribute('aria-label', tooltip);
+    for (let i = 0; i < 4; i++) wrap.appendChild(document.createElement('i'));
+    return { node: wrap, tooltip };
+  }
+
+  const OFFICIAL_PREVIEW_3D_MAP = {
+    'treasure.lvl': 'preview_treasure.png',
+    'gauntlet.lvl': 'preview_gauntlet.png',
+    'islands.lvl': 'preview_islands.png',
+    'medium.lvl': 'preview_medium.png',
+    'small.lvl': 'preview_small.png',
+    'tiny.lvl': 'preview_tiny.png',
+  };
+
+  const OFFICIAL_PREVIEW_FALLBACK = {
+    'treasure.lvl': '../../web/front/preview_treasure.png',
+    'gauntlet.lvl': '../../web/front/preview_gauntlet.png',
+    'islands.lvl': '../../web/front/preview_islands.png',
+    'medium.lvl': '../../web/front/preview_medium.png',
+    'small.lvl': '../../web/front/preview_small.png',
+    'tiny.lvl': '../../web/front/preview_tiny.png',
+  };
+
+  const state = {
+    activeView: 'hub',
+    hubFilter: 'all',
+    lobbyViewMode: 'list',
+    sidebarFilter: 'all',
+    chatExpanded: true,
+    activeChatTab: 'global',
+    chatUnread: 0,
+    roomChatUnread: 0,
+    chatScrollTop: { global: null, room: null },
+    discordUser: null,
+    updaterStatus: { status: 'idle', version: '' },
+    gameRunning: false,
+    platformInfo: { os: 'web', displays: [], binaryPath: '', serverUrl: platform.DEFAULT_SETTINGS.serverUrl, devMode: false },
+    settings: { ...platform.DEFAULT_SETTINGS },
+    maps: [],
+    lastMapsRefreshAt: 0,
+    mapPickerCtrl: null,
+    selectedMapImgSeq: 0,
+    sidebarShowcaseIdx: 0,
+    sidebarShowcaseTimer: null,
+    hub: {
+      online: false,
+      serverUrl: platform.DEFAULT_SETTINGS.serverUrl,
+      devMode: false,
+      lobbies: [],
+      live: [],
+      stats: null,
+      pool: platform.computeLobbyPool(0, POOL_BASE_SIZE, POOL_STEP_SIZE),
+      layout: computeSlotLayoutSafe([], []),
+      error: '',
+    },
+    lobby: {
+      visibility: 'public',
+      pendingVisibility: '',
+      roomCode: '',
+      slotNumber: null,
+      teams: 'ffa',
+      teamA: 255,
+      teamB: 255,
+      gameMode: 'highest-score',
+      lighting: 'day',
+      countdown: 10,
+      selectedMapName: 'TREASURE.LVL',
+      seats: createDefaultSeats(),
+      customColors: ['', '', '', ''],
+      chatLines: [],
+      connected: false,
+      connecting: false,
+      isLeader: true,
+      youSeat: 0,
+      leaderSeat: 0,
+      ready: false,
+      serverRoom: null,
+      joinMode: false,
+      starting: false,
+    },
+    colorPopover: { seatIdx: -1, el: null, anchor: null, onOutside: null, onKey: null, broadcastTimer: null },
+    lobbyClient: null,
+    planSyncTimer: null,
+    mapMakerLoadedUrl: '',
+    ws: null,
+    wsConnected: false,
+    wsAuthenticated: false,
+    wsReconnectTimer: null,
+    wsBackoffMs: 1500,
+    wsPingTimer: null,
+    wsPingSentAt: 0,
+    myPingMs: null,
+    lastPresenceKey: '',
+    desktopAppDetected: false,
+    lastBeaconProbeAt: 0,
+    globalChatLines: [],
+    onlinePlayers: [],
+    onlineCount: 0,
+    chatChimeMuted: false,
+    mobilePlayersDrawerOpen: false,
+    mobileTab: 'games',
+    mobileChatUnread: 0,
+    pollTimer: null,
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function clearNode(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function formatTime(ms) {
+    const d = ms ? new Date(ms) : new Date();
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  function formatMatchClock(seconds) {
+    const s = Math.max(0, Math.floor(Number(seconds) || 0));
+    return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+  }
+
+  function formatHostFromUrl(url) {
+    try {
+      return new URL(url).host;
+    } catch (_err) {
+      return String(url || 'beta.playants.org').replace(/^https?:\/\//i, '');
+    }
+  }
+
+  function findMapInCatalog(mapName) {
+    const key = String(mapName || '').trim().toLowerCase();
+    if (!key) return null;
+    for (let i = 0; i < state.maps.length; i++) {
+      const m = state.maps[i];
+      if (!m) continue;
+      const mf = String(m.file || m.name || '').toLowerCase();
+      if (mf === key || mf === `${key}.lvl`) return m;
+    }
+    return null;
+  }
+
+  function isValidPreviewMapFile(raw) {
+    if (typeof raw !== 'string') return false;
+    const s = raw.trim();
+    if (!s || s.length > 96) return false;
+    if (/[\/\\:*?"<>|\x00-\x1f]/.test(s) || s.startsWith('.')) return false;
+    return true;
+  }
+
+  function normalizePreviewUrl(raw) {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    if (/^javascript:/i.test(trimmed)) return '';
+    if (/^(?:https?:\/\/|file:\/\/)/i.test(trimmed)) return trimmed;
+    if (trimmed.startsWith('../')) return trimmed;
+    if (trimmed.startsWith('/')) {
+      if (platform.isElectron && /^\/(?:maps|front|web|assets)\//i.test(trimmed)) {
+        const base = platform.normalizeServerUrl(state.settings.serverUrl);
+        return base ? `${base}${trimmed}` : trimmed;
+      }
+      return trimmed;
+    }
+    if (/^[A-Za-z]:[\\/]/.test(trimmed)) {
+      return `file:///${trimmed.replace(/\\/g, '/')}`;
+    }
+    return '';
+  }
+
+  function is3DPreviewUrl(url) {
+    return typeof url === 'string' && /(?:map_previews_3d\/|\/maps\/previews_3d\/)/i.test(url);
+  }
+
+  function toFallbackImageSrc(previewPath, mapName) {
+    const raw = typeof previewPath === 'string' ? previewPath.trim() : '';
+    if (raw && !is3DPreviewUrl(raw)) {
+      const norm = normalizePreviewUrl(raw);
+      if (norm) return norm;
+    }
+    const found = mapName ? findMapInCatalog(mapName) : null;
+    if (found) {
+      const thumbRaw = String(found.thumb || '').trim();
+      if (thumbRaw && !is3DPreviewUrl(thumbRaw)) {
+        const normThumb = normalizePreviewUrl(thumbRaw);
+        if (normThumb) return normThumb;
+      }
+      const prevRaw = String(found.previewPath || '').trim();
+      if (prevRaw && !is3DPreviewUrl(prevRaw)) {
+        const normPrev = normalizePreviewUrl(prevRaw);
+        if (normPrev) return normPrev;
+      }
+    }
+    const lower = String((found && (found.file || found.name)) || mapName || '').trim().toLowerCase();
+    const key = lower.endsWith('.lvl') ? lower : (lower ? `${lower}.lvl` : '');
+    const fb = OFFICIAL_PREVIEW_FALLBACK[key] || '';
+    if (fb) return platform.isElectron ? fb : fb.replace(/^\.\.\/\.\.\//, '/');
+    return '';
+  }
+
+  function toImageSrc(previewPath, mapName) {
+    const raw = typeof previewPath === 'string' ? previewPath.trim() : '';
+    if (raw && is3DPreviewUrl(raw)) {
+      const norm = normalizePreviewUrl(raw);
+      if (norm) return norm;
+    }
+    const found = mapName ? findMapInCatalog(mapName) : null;
+    const mapFile = String((found && (found.file || found.name)) || mapName || '').trim();
+    const lower = mapFile.toLowerCase();
+    const officialKey = lower.endsWith('.lvl') ? lower : (lower ? `${lower}.lvl` : '');
+
+    if (platform.isElectron) {
+      if (found && found.previewPath && is3DPreviewUrl(found.previewPath)) {
+        const normFound = normalizePreviewUrl(found.previewPath);
+        if (normFound) return normFound;
+      }
+      if (OFFICIAL_PREVIEW_3D_MAP[officialKey]) {
+        return `../../assets/ui_3d/map_previews_3d/${OFFICIAL_PREVIEW_3D_MAP[officialKey]}`;
+      }
+    }
+
+    if (isValidPreviewMapFile(mapFile)) {
+      const base = platform.normalizeServerUrl(state.settings.serverUrl);
+      if (base) {
+        return `${base}/maps/previews_3d/${encodeURIComponent(mapFile)}`;
+      }
+    }
+
+    return toFallbackImageSrc(previewPath, mapName);
+  }
+
+  function formatMapLabel(mapFile) {
+    const found = findMapInCatalog(mapFile);
+    if (found && found.displayName) return found.displayName;
+    const base = String(mapFile || 'Unknown').replace(/\.lvl$/i, '');
+    return base === base.toUpperCase()
+      ? base.toLowerCase().replace(/(^|\s|[_-])([a-z])/g, (_m, sep, ch) => sep + ch.toUpperCase())
+      : base;
+  }
+
+  function generateRoomCode() {
+    const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+    const part = (len) => Array.from({ length: len }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+    return `${part(3)}-${part(3)}`;
+  }
+
+  function showToast(message, isError) {
+    const toast = el('div', isError ? 'toast error' : 'toast', message);
+    $('toastContainer').appendChild(toast);
+    setTimeout(() => { if (toast.parentNode) toast.parentNode.removeChild(toast); }, 3600);
+  }
+
+  function createEyeIconSvg() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2.2');
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', 'M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12z');
+    const circle = document.createElementNS(ns, 'circle');
+    circle.setAttribute('cx', '12');
+    circle.setAttribute('cy', '12');
+    circle.setAttribute('r', '3');
+    svg.appendChild(path);
+    svg.appendChild(circle);
+    return svg;
+  }
+
+  function getActivePlayerName() {
+    if (state.wsAuthenticated && state.discordUser && state.discordUser.name) {
+      return state.discordUser.name;
+    }
+    if (state.platformInfo && state.platformInfo.devMode && state.devUser) {
+      return state.devUser;
+    }
+    return state.settings.playerName || 'Player';
+  }
+
+  function buildCommonDisplayLaunchOpts() {
+    return {
+      name: getActivePlayerName(),
+      fullscreen: state.settings.displayMode !== 'windowed',
+      windowed: state.settings.displayMode === 'windowed',
+      windowSize: state.settings.resolution,
+      display: Number(state.settings.displayIndex) || 0,
+      graphicsQuality: state.settings.graphicsQuality || platform.DEFAULT_SETTINGS.graphicsQuality,
+      shadows: state.settings.shadows !== false,
+      zoomEnabled: state.settings.zoomEnabled !== false,
+      showFps: Boolean(state.settings.showFps),
+      showPing: Boolean(state.settings.showPing),
+      autoMinimize: state.settings.autoMinimizeOnLaunch !== false,
+    };
+  }
+
+  const historyCtrl = window.AntsMatchHistory.createMatchHistoryController({
+    platform,
+    toImageSrc,
+    formatMapLabel,
+    showToast,
+    buildDisplayLaunchOpts: buildCommonDisplayLaunchOpts,
+    getServerUrl: () => platform.normalizeServerUrl(state.settings.serverUrl),
+    getMaps: () => state.maps,
+    onPlayerContextMenu: (playerInfo, ev) => {
+      if (chatPlusCtrl) chatPlusCtrl.openPlayerMenu(playerInfo, ev);
+    },
+  });
+
+  function sendHubWsFrame(obj) {
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return false;
+    try {
+      state.ws.send(JSON.stringify(obj));
+      return true;
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function applyLocalReactionToggle(msgId, emoji) {
+    const line = state.globalChatLines.find((l) => l && l.id === msgId);
+    if (!line) return;
+    const me = getActivePlayerName();
+    if (!line.reactions || typeof line.reactions !== 'object') line.reactions = {};
+    const list = Array.isArray(line.reactions[emoji]) ? line.reactions[emoji].slice() : [];
+    const idx = list.findIndex((u) => String(u).toLowerCase() === me.toLowerCase());
+    if (idx >= 0) list.splice(idx, 1);
+    else list.push(me);
+    if (list.length > 0) line.reactions[emoji] = list;
+    else delete line.reactions[emoji];
+    renderGlobalChat(false);
+  }
+
+  function sendRoomChatTextDirect(rawText) {
+    const clean = String(rawText || '').trim();
+    if (!clean) return;
+    if (state.lobbyClient && state.lobbyClient.canAct()) {
+      const asciiText = clean.replace(/[^\x20-\x7e]/g, ' ').trim().slice(0, 100);
+      if (!asciiText) return;
+      const ok = state.lobbyClient.say(asciiText);
+      if (!ok) showToast('Message throttled — please wait a second.', true);
+      return;
+    }
+    appendRoomChatLine(getActivePlayerName(), clean, 'gold');
+  }
+
+  function isMobileTabMode() {
+    if (typeof window === 'undefined') return false;
+    return window.innerWidth <= 768 || window.innerHeight <= 500;
+  }
+
+  function updateMobileTabLabels() {
+    const lbl = $('mobileTabGamesLabel');
+    if (!lbl) return;
+    if (state.activeView === 'lobby') lbl.textContent = 'Room';
+    else if (state.activeView === 'history') lbl.textContent = 'History';
+    else if (state.activeView === 'mapmaker') lbl.textContent = 'Maps';
+    else lbl.textContent = 'Games';
+  }
+
+  function updateMobileTabBadges() {
+    const chatBadge = $('mobileTabChatBadge');
+    if (chatBadge) {
+      const count = state.mobileTab === 'chat' ? 0 : Math.max(0, state.mobileChatUnread || 0);
+      if (count > 0) {
+        chatBadge.textContent = count > 99 ? '99+' : String(count);
+        chatBadge.classList.remove('hidden');
+      } else {
+        chatBadge.textContent = '0';
+        chatBadge.classList.add('hidden');
+      }
+    }
+    const playersBadge = $('mobileTabPlayersBadge');
+    if (playersBadge) {
+      const statsOnline = state.hub && state.hub.stats && typeof state.hub.stats.online === 'number' ? state.hub.stats.online : 0;
+      const displayOnline = state.onlineCount > 0 ? state.onlineCount : statsOnline;
+      playersBadge.textContent = displayOnline > 99 ? '99+' : String(displayOnline);
+    }
+  }
+
+  function setMobileTab(tab) {
+    const next = tab === 'chat' || tab === 'players' ? tab : 'games';
+    state.mobileTab = next;
+    if (document.body) {
+      document.body.dataset.mobileTab = next;
+    }
+    const nav = $('mobileBottomTabs');
+    if (nav) {
+      nav.querySelectorAll('[data-mobile-tab]').forEach((btn) => {
+        const active = btn.dataset.mobileTab === next;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+    }
+    if (next === 'chat') {
+      state.mobileChatUnread = 0;
+      state.chatExpanded = true;
+      if (state.activeChatTab === 'room') state.roomChatUnread = 0;
+      else state.chatUnread = 0;
+      updateChatDockVisibility();
+      const feed = state.activeChatTab === 'room' ? $('roomChatFeed') : $('globalChatFeed');
+      if (feed) {
+        requestAnimationFrame(() => {
+          feed.scrollTop = feed.scrollHeight;
+        });
+      }
+    }
+    if (next !== 'players' && state.mobilePlayersDrawerOpen) {
+      state.mobilePlayersDrawerOpen = false;
+      const sidebar = $('rightSidebar');
+      const backdrop = $('mobileDrawerBackdrop');
+      const toggleBtn = $('btnMobilePlayers');
+      if (sidebar) sidebar.classList.remove('drawer-open');
+      if (backdrop) backdrop.classList.add('hidden');
+      if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'false');
+    }
+    updateMobileTabBadges();
+  }
+
+  function setMobilePlayersDrawer(open) {
+    const next = Boolean(open);
+    if (isMobileTabMode()) {
+      if (next) setMobileTab('players');
+      else if (state.mobileTab === 'players') setMobileTab('games');
+      state.mobilePlayersDrawerOpen = false;
+      return;
+    }
+    state.mobilePlayersDrawerOpen = next;
+    const sidebar = $('rightSidebar');
+    const backdrop = $('mobileDrawerBackdrop');
+    const toggleBtn = $('btnMobilePlayers');
+    if (sidebar) sidebar.classList.toggle('drawer-open', next);
+    if (backdrop) backdrop.classList.toggle('hidden', !next);
+    if (toggleBtn) toggleBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
+  }
+
+  function loadChatChimePref() {
+    try {
+      state.chatChimeMuted = localStorage.getItem('ants_chat_chime_muted_v1') === '1';
+    } catch (_err) {
+      state.chatChimeMuted = false;
+    }
+    syncChatChimeButton();
+  }
+
+  function syncChatChimeButton() {
+    const btn = $('btnToggleChatChime');
+    if (!btn) return;
+    const muted = Boolean(state.chatChimeMuted);
+    btn.classList.toggle('is-muted', muted);
+    btn.setAttribute('aria-pressed', muted ? 'false' : 'true');
+    btn.title = muted ? 'Mention & whisper chime: Muted (click to enable)' : 'Mention & whisper chime: On (click to mute)';
+  }
+
+  const chatPlusCtrl = window.AntsChatPlus
+    ? window.AntsChatPlus.createChatPlusController({
+        getSelfInfo: () => ({
+          name: getActivePlayerName(),
+          role: state.wsAuthenticated && state.discordUser ? state.discordUser.role || 'none' : 'none',
+          authenticated: Boolean(state.wsAuthenticated),
+          devMode: Boolean(state.platformInfo && state.platformInfo.devMode),
+        }),
+        getLobbyInfo: () => ({
+          inLobby: Boolean(state.activeView === 'lobby' && state.lobby.roomCode),
+          roomCode: state.lobby.roomCode || '',
+          visibility: state.lobby.visibility || 'invite',
+          isLeader: Boolean(!state.lobby.connected || state.lobby.isLeader),
+        }),
+        getOnlinePlayers: () => state.onlinePlayers,
+        getLobbyPlayers: () => {
+          const out = [];
+          const selfName = getActivePlayerName();
+          for (const seat of state.lobby.seats) {
+            if (!seat) continue;
+            if (seat.role === 'human' && seat.name) out.push({ name: seat.name, state: 'wait' });
+            else if (seat.role === 'you') out.push({ name: seat.name || selfName, state: 'wait' });
+          }
+          return out;
+        },
+        getRecentChatAuthors: () => {
+          const names = [];
+          for (const l of state.globalChatLines.slice(-40)) {
+            if (l && l.author && !l.sys && l.kind !== 'sys') names.push(l.author);
+          }
+          for (const l of state.lobby.chatLines.slice(-20)) {
+            if (l && l.author && l.kind !== 'sys') names.push(l.author);
+          }
+          return names;
+        },
+        getLiveMatches: () => state.hub.live,
+        getPublicLobbies: () => state.hub.lobbies.filter((r) => r && !r.private),
+        getServerUrl: () => platform.normalizeServerUrl(state.settings.serverUrl),
+        getActiveChatTab: () => state.activeChatTab,
+        isWsConnected: () => Boolean(state.wsConnected && state.ws && state.ws.readyState === WebSocket.OPEN),
+        isSoundMuted: () => Boolean(state.chatChimeMuted),
+        ensureChatExpanded: (tab) => {
+          setMobilePlayersDrawer(false);
+          state.chatExpanded = true;
+          if (tab === 'global' || (tab === 'room' && state.activeView === 'lobby')) {
+            setActiveChatTab(tab);
+          } else {
+            updateChatDockVisibility();
+          }
+          if (isMobileTabMode()) setMobileTab('chat');
+        },
+        sendWsFrame: sendHubWsFrame,
+        sendRoomChatText: sendRoomChatTextDirect,
+        appendGlobalSystemLine: (text) => appendGlobalChatLine('System', text, 'sys'),
+        appendRoomSystemLine: (text) => appendRoomChatLine('System', text, 'sys'),
+        clearChatFeed: (channel) => {
+          if (channel === 'room') {
+            state.lobby.chatLines = [];
+            renderRoomChat(false);
+          } else {
+            state.globalChatLines = [];
+            renderGlobalChat(false);
+          }
+        },
+        openPlayerHistory: (playerName) => {
+          setMobilePlayersDrawer(false);
+          if (typeof historyCtrl.setPlayerFilter === 'function') {
+            historyCtrl.setPlayerFilter(playerName);
+          }
+          setActiveView('history');
+        },
+        openMatchById: (matchId) => {
+          setMobilePlayersDrawer(false);
+          setActiveView('history');
+          if (typeof historyCtrl.openMatch === 'function') {
+            historyCtrl.openMatch(matchId);
+          }
+        },
+        joinRoom: (code, slot) => {
+          setMobilePlayersDrawer(false);
+          joinOnlineRoom(code, slot);
+        },
+        spectateLiveMatch: (match) => {
+          setMobilePlayersDrawer(false);
+          spectateLiveMatch(match);
+        },
+        hostLobby: (visibility) => {
+          setMobilePlayersDrawer(false);
+          const nextSlot = (state.hub.layout && state.hub.layout.firstAvailableSlot) || 1;
+          openUnifiedLobby({ visibility: visibility === 'invite' ? 'invite' : 'public', slotNumber: nextSlot });
+        },
+        kickLobbySeat: (seatIdx) => {
+          if (state.lobbyClient && state.lobbyClient.canAct()) {
+            state.lobbyClient.remove(seatIdx, state.lobbyClient.guardNow());
+          }
+        },
+        switchTheme: (themeId) => {
+          state.settings.theme = applyTheme(themeId);
+          platform.saveSettings({ theme: state.settings.theme }).catch(() => {});
+        },
+        toggleReaction: (msgId, emoji) => {
+          if (state.wsAuthenticated && sendHubWsFrame({ t: 'react', id: msgId, emoji })) {
+            return;
+          }
+          applyLocalReactionToggle(msgId, emoji);
+        },
+        onIgnoreListChanged: () => {
+          renderGlobalChat(false);
+          renderRoomChat(false);
+        },
+        showToast,
+      })
+    : null;
+
+  let globalComposerCtrl = null;
+  let roomComposerCtrl = null;
+
+  function applyTheme(themeId) {
+    const themesApi = window.AntsThemes;
+    const normalized = themesApi && typeof themesApi.normalizeThemeId === 'function'
+      ? themesApi.normalizeThemeId(themeId)
+      : (typeof themeId === 'string' && themeId.trim() ? themeId.trim() : 'colony-obsidian');
+    document.documentElement.dataset.theme = normalized;
+    syncThemeToMapMakerFrame(normalized);
+    return normalized;
+  }
+
+  function syncThemeToMapMakerFrame(themeId) {
+    const frame = $('mapMakerFrame');
+    if (!frame || !frame.contentWindow || !state.mapMakerLoadedUrl) return;
+    try {
+      frame.contentWindow.postMessage({ type: 'ants-theme', theme: themeId }, '*');
+    } catch (_err) {}
+  }
+
+  const modalsCtrl = window.AntsModals.createModalsController({
+    platform,
+    showToast,
+    getSettings: () => state.settings,
+    getPlatformInfo: () => state.platformInfo,
+    isHubOnline: () => state.hub.online,
+    isDiscordSignedIn: () => Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name),
+    openUnifiedLobby: (opts) => openUnifiedLobby(opts),
+    triggerDiscordLogin: () => handleDiscordLogin(),
+    onSettingsSaved: (nextSettings) => {
+      state.settings = { ...platform.DEFAULT_SETTINGS, ...(nextSettings || {}) };
+      state.settings.theme = applyTheme(state.settings.theme);
+      if (state.lobbyClient && state.lobbyClient.canAct()) {
+        state.lobbyClient.rename(getActivePlayerName());
+      }
+      updateProfileHeader();
+      updateLaunchSummary();
+      if (state.activeView === 'lobby') renderLobbyView();
+    },
+  });
+
+  // ==================== STARTUP SPLASH (~1s) ====================
+  function runStartupSplash() {
+    const overlay = $('splashOverlay');
+    requestAnimationFrame(() => { $('splashBar').style.width = '100%'; });
+    setTimeout(() => {
+      overlay.classList.add('fade-out');
+      setTimeout(() => {
+        overlay.classList.add('hidden');
+        modalsCtrl.maybePromptFirstUsername();
+      }, 360);
+    }, 950);
+  }
+
+  // ==================== DEV INDICATOR & NAVIGATION ====================
+  function updateDevBadge() {
+    const badge = $('devServerBadge');
+    const isDev = Boolean(state.platformInfo.devMode || state.settings.devMode);
+    if (isDev) {
+      badge.textContent = `DEV \u00b7 ${formatHostFromUrl(state.settings.serverUrl)}`;
+      badge.classList.remove('hidden');
+    } else {
+      badge.classList.add('hidden');
+    }
+  }
+
+  function applyLobbyViewMode(mode, persist) {
+    const next = mode === 'tiles' ? 'tiles' : 'list';
+    state.lobbyViewMode = next;
+    const hub = $('viewHub');
+    hub.classList.toggle('view-list', next === 'list');
+    hub.classList.toggle('view-tiles', next === 'tiles');
+    $('hubViewToggle').querySelectorAll('.view-toggle-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.vmode === next);
+    });
+    if (persist) {
+      platform.saveSettings({ lobbyViewMode: next }).catch(() => {});
+    }
+  }
+
+  function setActiveView(view) {
+    if (view === 'mapmaker' && !platform.isElectron) {
+      window.location.href = '/mapmaker';
+      return;
+    }
+
+    if (view !== 'lobby') {
+      closeColorPopover();
+      closeMapPickerModal();
+    }
+    setMobilePlayersDrawer(false);
+    if (chatPlusCtrl) chatPlusCtrl.closePlayerMenu();
+    state.activeView = view;
+    $('viewHub').classList.toggle('hidden', view !== 'hub');
+    $('viewLobby').classList.toggle('hidden', view !== 'lobby');
+    $('viewHistory').classList.toggle('hidden', view !== 'history');
+    const mmView = $('viewMapMaker');
+    if (mmView) mmView.classList.toggle('hidden', view !== 'mapmaker');
+
+    $('tabLobbies').classList.toggle('active', view === 'hub');
+    $('tabHistory').classList.toggle('active', view === 'history');
+    const mmTab = $('tabMapMaker');
+    if (mmTab) mmTab.classList.toggle('active', view === 'mapmaker');
+    $('btnPlay').classList.toggle('active-gold', view === 'lobby');
+
+    if (view === 'lobby') {
+      renderLobbyView();
+      setActiveChatTab('room');
+      if (state.maps.length <= 6 || Date.now() - state.lastMapsRefreshAt > 30000) {
+        refreshMapCatalog();
+      }
+    } else {
+      setActiveChatTab('global');
+    }
+    if (view === 'history') historyCtrl.refresh();
+    if (view === 'mapmaker') {
+      const frame = $('mapMakerFrame');
+      const base = platform.normalizeServerUrl(state.settings.serverUrl);
+      const themeParam = encodeURIComponent(state.settings.theme || 'colony-obsidian');
+      const targetUrl = `${base}/mapmaker?theme=${themeParam}`;
+      if (frame && state.mapMakerLoadedUrl !== base) {
+        state.mapMakerLoadedUrl = base;
+        frame.src = targetUrl;
+      }
+      syncThemeToMapMakerFrame(state.settings.theme);
+    }
+    updateChatDockVisibility();
+    updateProfileHeader();
+    updateMobileTabLabels();
+    if (isMobileTabMode()) {
+      setMobileTab('games');
+    }
+  }
+
+  function isAdminRole(role) {
+    const r = String(role || '').toLowerCase();
+    return r === 'admin' || r === 'owner';
+  }
+
+  function isModRole(role) {
+    const r = String(role || '').toLowerCase();
+    return r === 'mod' || r === 'moderator' || isAdminRole(r);
+  }
+
+  function appendRoleBadge(parent, role) {
+    if (isAdminRole(role)) {
+      parent.appendChild(el('span', 'role-badge admin', 'ADMIN'));
+    } else if (isModRole(role)) {
+      parent.appendChild(el('span', 'role-badge mod', 'MOD'));
+    }
+  }
+
+  function ensureGlobalChatAuthLock() {
+    let lockBar = $('globalChatAuthLock');
+    if (lockBar) return lockBar;
+    const form = $('globalChatForm');
+    if (!form || !form.parentNode) return null;
+    lockBar = el('div', 'chat-input-bar chat-auth-lock hidden');
+    lockBar.id = 'globalChatAuthLock';
+    lockBar.style.display = 'flex';
+    lockBar.style.alignItems = 'center';
+    lockBar.style.justifyContent = 'space-between';
+    lockBar.style.gap = '10px';
+    lockBar.style.padding = '8px 12px';
+    lockBar.style.borderTop = '1px solid rgba(88, 101, 242, 0.45)';
+    lockBar.style.background = 'rgba(13, 20, 29, 0.85)';
+
+    const copy = el('div', 'chat-auth-lock-copy');
+    copy.style.display = 'flex';
+    copy.style.flexDirection = 'column';
+    copy.style.gap = '2px';
+    copy.style.minWidth = '0';
+
+    const title = el('span', 'chat-auth-lock-title', 'Sign in with Discord to chat in Ants & Uncles Lobby');
+    title.style.fontSize = '12px';
+    title.style.fontWeight = '700';
+    title.style.color = '#f0bc56';
+
+    const sub = el('span', 'chat-auth-lock-sub', 'Required for community moderation · Room chat is always open to guests');
+    sub.style.fontSize = '11px';
+    sub.style.color = 'var(--text-dim, #9eb0c4)';
+
+    copy.appendChild(title);
+    copy.appendChild(sub);
+
+    const signInBtn = el('button', 'btn-sm', 'Sign in with Discord');
+    signInBtn.id = 'btnGlobalChatDiscordSignIn';
+    signInBtn.type = 'button';
+    signInBtn.style.background = '#5865F2';
+    signInBtn.style.borderColor = '#5865F2';
+    signInBtn.style.color = '#ffffff';
+    signInBtn.style.fontWeight = '700';
+    signInBtn.style.flexShrink = '0';
+    signInBtn.addEventListener('click', handleDiscordLogin);
+
+    lockBar.appendChild(copy);
+    lockBar.appendChild(signInBtn);
+    form.parentNode.insertBefore(lockBar, form.nextSibling);
+    return lockBar;
+  }
+
+  function syncGlobalChatAuthLock() {
+    const signedIn = Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name);
+    const inLobby = state.activeView === 'lobby';
+    const isRoom = state.activeChatTab === 'room' && inLobby;
+    const form = $('globalChatForm');
+    const input = $('globalChatInput');
+    const sendBtn = $('globalChatSendBtn');
+    const lockBar = ensureGlobalChatAuthLock();
+
+    if (input) {
+      input.disabled = !signedIn;
+      input.placeholder = signedIn
+        ? `Message Ants & Uncles as ${getActivePlayerName()}... (/ commands, @ mention)`
+        : 'Sign in with Discord to chat in Ants & Uncles Lobby';
+    }
+    if (sendBtn) {
+      sendBtn.disabled = !signedIn;
+      sendBtn.classList.toggle('hidden', !signedIn);
+    }
+    if (form) {
+      form.classList.toggle('hidden', isRoom || !signedIn);
+    }
+    if (lockBar) {
+      lockBar.classList.toggle('hidden', isRoom || signedIn);
+      lockBar.style.display = (isRoom || signedIn) ? 'none' : 'flex';
+    }
+  }
+
+  function updateProfileHeader() {
+    const signedIn = Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name);
+    const name = getActivePlayerName();
+    const role = signedIn ? (state.discordUser.role || 'none') : 'none';
+    const nameEl = $('profileName');
+    clearNode(nameEl);
+    nameEl.appendChild(document.createTextNode(name));
+    appendRoleBadge(nameEl, role);
+    const adminBtn = $('btnAdminPanel');
+    if (adminBtn) adminBtn.classList.toggle('hidden', !isAdminRole(role));
+    const avatarEl = $('profileAvatar');
+    clearNode(avatarEl);
+    if (signedIn && state.discordUser.avatarUrl) {
+      const img = el('img');
+      img.src = state.discordUser.avatarUrl;
+      img.alt = name;
+      img.onerror = () => {
+        clearNode(avatarEl);
+        avatarEl.textContent = name.charAt(0).toUpperCase() || 'P';
+      };
+      avatarEl.appendChild(img);
+    } else {
+      avatarEl.textContent = name.charAt(0).toUpperCase() || 'P';
+    }
+    let statusText = signedIn ? 'Discord' : 'Online';
+    if (state.gameRunning) statusText = 'In Match';
+    else if (state.activeView === 'lobby') statusText = 'In Lobby';
+    else if (!state.hub.online && !state.wsConnected) statusText = 'Offline';
+    $('profileStatus').textContent = statusText;
+
+    $('btnDiscordLogin').classList.toggle('hidden', signedIn);
+    $('btnDiscordLogout').classList.toggle('hidden', !signedIn);
+    syncGlobalChatAuthLock();
+  }
+
+  function setActiveChatTab(tab) {
+    const nextTab = tab === 'room' && state.activeView === 'lobby' ? 'room' : 'global';
+    const prevTab = state.activeChatTab;
+    const prevFeed = prevTab === 'room' ? $('roomChatFeed') : $('globalChatFeed');
+    if (prevFeed) state.chatScrollTop[prevTab] = prevFeed.scrollTop;
+
+    state.activeChatTab = nextTab;
+    if (nextTab === 'global') state.chatUnread = 0;
+    else state.roomChatUnread = 0;
+
+    updateChatDockVisibility();
+    const nextFeed = nextTab === 'room' ? $('roomChatFeed') : $('globalChatFeed');
+    if (nextFeed) {
+      if (typeof state.chatScrollTop[nextTab] === 'number') nextFeed.scrollTop = state.chatScrollTop[nextTab];
+      else nextFeed.scrollTop = nextFeed.scrollHeight;
+    }
+  }
+
+  function renderPinnedBanner() {
+    const banner = $('chatPinnedBanner');
+    if (!banner) return;
+    const pin = state.pinnedAnnouncement;
+    if (!pin || !pin.text || state.pinDismissedText === pin.text) {
+      banner.classList.add('hidden');
+      return;
+    }
+    const role = state.wsAuthenticated && state.discordUser ? state.discordUser.role : 'none';
+    $('chatPinnedMeta').textContent = pin.by ? `${pin.by} (Pinned)` : 'Pinned Announcement';
+    $('chatPinnedText').textContent = pin.text;
+    $('btnUnpinChat').classList.toggle('hidden', !isModRole(role));
+    banner.classList.remove('hidden');
+  }
+
+  function updateChatDockVisibility() {
+    const inLobby = state.activeView === 'lobby';
+    if (!inLobby && state.activeChatTab === 'room') state.activeChatTab = 'global';
+    const isRoom = state.activeChatTab === 'room' && inLobby;
+
+    $('chatFull').classList.toggle('hidden', !state.chatExpanded);
+    $('chatCompact').classList.toggle('hidden', state.chatExpanded);
+    const handle = $('chatResizeHandle');
+    if (handle) handle.classList.toggle('hidden', !state.chatExpanded);
+    $('chatTabRoom').classList.toggle('hidden', !inLobby);
+    $('chatTabGlobal').classList.toggle('active', !isRoom);
+    $('chatTabGlobal').setAttribute('aria-selected', !isRoom ? 'true' : 'false');
+    $('chatTabRoom').classList.toggle('active', isRoom);
+    $('chatTabRoom').setAttribute('aria-selected', isRoom ? 'true' : 'false');
+
+    $('globalChatFeed').classList.toggle('hidden', isRoom);
+    $('roomChatFeed').classList.toggle('hidden', !isRoom);
+    syncGlobalChatAuthLock();
+    $('roomChatForm').classList.toggle('hidden', !isRoom);
+    $('globalChatStatus').classList.toggle('hidden', isRoom);
+    $('roomChatSub').classList.toggle('hidden', !isRoom);
+
+    const gBadge = $('badgeGlobalUnread');
+    if (state.chatUnread > 0 && isRoom) { gBadge.textContent = String(state.chatUnread); gBadge.classList.remove('hidden'); }
+    else gBadge.classList.add('hidden');
+
+    const rBadge = $('badgeRoomUnread');
+    if (state.roomChatUnread > 0 && !isRoom && inLobby) { rBadge.textContent = String(state.roomChatUnread); rBadge.classList.remove('hidden'); }
+    else rBadge.classList.add('hidden');
+
+    const totalUnread = state.chatUnread + (inLobby ? state.roomChatUnread : 0);
+    const badge = $('chatUnreadBadge');
+    if (totalUnread > 0 && !state.chatExpanded) { badge.textContent = `${totalUnread} Unread`; badge.classList.remove('hidden'); }
+    else badge.classList.add('hidden');
+  }
+
+  // ==================== HUB POLLING & RENDERING ====================
+  async function pollHubState() {
+    try {
+      const result = await platform.fetchHubState();
+      const lobbies = Array.isArray(result.lobbies) ? result.lobbies : [];
+      const live = Array.isArray(result.live) ? result.live : [];
+      const layout = computeSlotLayoutSafe(lobbies, live);
+      const pool = {
+        totalSlots: layout.totalSlots,
+        takenCount: layout.takenCount,
+        emptySlots: layout.emptySlots,
+      };
+      state.hub = {
+        online: Boolean(result.online),
+        serverUrl: result.serverUrl || state.settings.serverUrl,
+        devMode: Boolean(result.devMode),
+        lobbies,
+        live,
+        stats: result.stats || null,
+        pool,
+        layout,
+        error: result.error || '',
+      };
+    } catch (_err) {
+      state.hub.online = false;
+    }
+    renderHubView();
+    renderSidebarPlayers();
+    updateNavStats();
+    updateProfileHeader();
+  }
+
+  function updateNavStats() {
+    const statsOnline = state.hub.stats && typeof state.hub.stats.online === 'number' ? state.hub.stats.online : 0;
+    const displayOnline = state.onlineCount > 0 ? state.onlineCount : statsOnline;
+    const connected = state.hub.online || state.wsConnected;
+
+    $('navMatchesCount').textContent = String(state.hub.live.length);
+    $('navOnlineCount').textContent = String(displayOnline);
+    $('navConnDot').classList.toggle('offline', !connected);
+    $('sidebarOnlineBadge').textContent = String(displayOnline);
+    const mobCount = $('mobileOnlineCount');
+    if (mobCount) mobCount.textContent = String(displayOnline);
+    updateMobileTabBadges();
+    const connLabel = $('sidebarConnLabel');
+    if (connLabel) {
+      connLabel.textContent = connected ? 'Connected' : 'Offline';
+      connLabel.style.color = connected ? '#7cd8a3' : '#94a3b8';
+    }
+  }
+
+  function renderHubView() {
+    const layout = computeSlotLayoutSafe(state.hub.lobbies, state.hub.live);
+    state.hub.layout = layout;
+    state.hub.pool = {
+      totalSlots: layout.totalSlots,
+      takenCount: layout.takenCount,
+      emptySlots: layout.emptySlots,
+    };
+
+    $('countOpenPill').textContent = String(layout.lobbies.length);
+    $('countEmptyPill').textContent = String(layout.emptySlots);
+    $('countLivePill').textContent = String(layout.live.length);
+
+    const f = state.hubFilter;
+    const showOpen = (f === 'all' && layout.lobbies.length > 0) || f === 'open';
+    const showEmpty = f === 'all' || f === 'empty';
+    const showLive = (f === 'all' && layout.live.length > 0) || f === 'live';
+    $('openGamesSection').classList.toggle('hidden', !showOpen);
+    $('emptyRoomsSection').classList.toggle('hidden', !showEmpty);
+    $('liveGamesSection').classList.toggle('hidden', !showLive);
+
+    renderOpenGames(layout.lobbies);
+    renderEmptyRoomsPool(layout);
+    renderLiveGames(layout.live);
+  }
+
+  function buildMapThumb(mapName) {
+    const primarySrc = toImageSrc('', mapName);
+    const fallbackSrc = toFallbackImageSrc('', mapName);
+    const initialSrc = primarySrc || fallbackSrc;
+    if (initialSrc) {
+      const img = el('img', 'map-thumb');
+      img.src = initialSrc;
+      img.alt = formatMapLabel(mapName);
+      let triedFallback = initialSrc === fallbackSrc;
+      img.onerror = () => {
+        if (!triedFallback && fallbackSrc && fallbackSrc !== initialSrc) {
+          triedFallback = true;
+          img.src = fallbackSrc;
+          return;
+        }
+        const fb = el('div', 'map-thumb-fallback', formatMapLabel(mapName).slice(0, 2).toUpperCase());
+        if (img.parentNode) img.parentNode.replaceChild(fb, img);
+      };
+      return img;
+    }
+    return el('div', 'map-thumb-fallback', formatMapLabel(mapName).slice(0, 2).toUpperCase());
+  }
+
+  function renderOpenGames(lobbies) {
+    const container = $('openGamesGrid');
+    clearNode(container);
+
+    if (!lobbies.length) {
+      const box = el('div', 'empty-state-box');
+      box.style.gridColumn = '1 / -1';
+      box.appendChild(el('span', '', state.hub.online
+        ? 'No open rooms waiting right now. Host one in an empty room below!'
+        : 'Server offline — host a Private game with bots below.'));
+      const btn = el('button', 'btn-sm btn-emerald', '+ Host Game');
+      btn.type = 'button';
+      btn.addEventListener('click', () => modalsCtrl.openHostPrompt(null));
+      box.appendChild(btn);
+      container.appendChild(box);
+      return;
+    }
+
+    const colors = ['g', 'r', 'b', 'k'];
+    for (const room of lobbies) {
+      const isPrivate = room && room.private === true;
+      const slotNum = Number.isInteger(room.slot) && room.slot >= 1 ? room.slot : 1;
+      const card = el('div', isPrivate ? 'lobby-card locked-card' : 'lobby-card open-card');
+      card.appendChild(buildTileArtImg(slotNum));
+      card.appendChild(buildMapThumb(room.map));
+
+      const body = el('div', 'card-body');
+      const primary = el('div', 'card-primary');
+      const top = el('div', 'card-top');
+      const titleGroup = el('div', 'card-title-group');
+      titleGroup.appendChild(el('span', 'slot-num-pill', `Lobby #${slotNum}`));
+      titleGroup.appendChild(el('span', 'card-map', formatMapLabel(room.map)));
+      top.appendChild(titleGroup);
+
+      const people = Number(room.people) || 0;
+      const bots = Number(room.bots) || 0;
+      const size = Number(room.size) || 4;
+      const filled = Math.min(size, people + bots);
+
+      if (isPrivate) top.appendChild(el('span', 'badge locked', 'Private'));
+      else if (room.mode === '187') top.appendChild(el('span', 'badge mode', '187'));
+      else top.appendChild(el('span', 'badge open', `${filled}/${size}`));
+      primary.appendChild(top);
+
+      const meta = el('div', 'card-meta');
+      const hostSpan = el('span');
+      hostSpan.appendChild(el('b', '', room.host || 'Player'));
+      meta.appendChild(hostSpan);
+      meta.appendChild(document.createTextNode(' \u00b7 '));
+      const modeLabel = room.mode === '187' ? 'Mode 187' : 'Highest Score';
+      meta.appendChild(el('span', '', room.fog ? `${modeLabel} \u00b7 Fog` : modeLabel));
+      primary.appendChild(meta);
+      body.appendChild(primary);
+
+      const right = el('div', 'card-right');
+      const pips = el('div', 'seat-pips');
+      for (let i = 0; i < size; i++) {
+        const cls = i < people ? `pip ${colors[i % 4]}` : i < people + bots ? `pip ${colors[i % 4]} bot` : 'pip empty';
+        pips.appendChild(el('span', cls));
+      }
+      right.appendChild(pips);
+
+      if (isPrivate) {
+        right.appendChild(el('span', 'section-note', 'Code required'));
+      } else {
+        const joinBtn = el('button', 'btn-sm btn-emerald', 'Join');
+        joinBtn.type = 'button';
+        joinBtn.style.cssText = 'height:24px;padding:0 10px;font-size:10px;';
+        joinBtn.addEventListener('click', () => joinOnlineRoom(room.code, slotNum));
+        right.appendChild(joinBtn);
+      }
+      body.appendChild(right);
+      card.appendChild(body);
+      container.appendChild(card);
+    }
+  }
+
+  function renderEmptyRoomsPool(layout) {
+    const container = $('emptyRoomsGrid');
+    clearNode(container);
+
+    const slotNumbers = Array.isArray(layout && layout.emptySlotNumbers) ? layout.emptySlotNumbers : [];
+    for (const slotNumber of slotNumbers) {
+      const slot = el('div', 'empty-slot');
+      slot.tabIndex = 0;
+      slot.setAttribute('role', 'button');
+      slot.setAttribute('aria-label', `Host in Lobby ${slotNumber}`);
+      slot.appendChild(buildTileArtImg(slotNumber));
+
+      // Compact row (shown in List view)
+      const listRow = el('div', 'empty-slot-list-row');
+      const left = el('div', 'empty-slot-left');
+      left.appendChild(el('div', 'plus-circle', '+'));
+      left.appendChild(el('div', 'empty-title', `Lobby #${slotNumber}`));
+      listRow.appendChild(left);
+      listRow.appendChild(el('span', 'host-here-tag', '+ Host here'));
+      slot.appendChild(listRow);
+
+      // Big square card (shown in Tiles view)
+      const tileHead = el('div', 'empty-slot-tile-head');
+      const titleWrap = el('div', 'empty-slot-tile-title-wrap');
+      titleWrap.appendChild(el('span', 'slot-num-pill', `#${slotNumber}`));
+      titleWrap.appendChild(el('span', 'empty-title', `Lobby ${slotNumber}`));
+      tileHead.appendChild(titleWrap);
+      tileHead.appendChild(el('span', 'slot-dormant-pill', '\u2022 OPEN'));
+      slot.appendChild(tileHead);
+
+      const tileCenter = el('div', 'empty-slot-tile-center');
+      tileCenter.appendChild(el('div', 'slot-colony-label', 'OPEN COLONY'));
+      tileCenter.appendChild(el('div', 'slot-colony-sub', '4 Ant Slots Available'));
+      const hoverCta = el('div', 'slot-hover-cta');
+      hoverCta.appendChild(el('span', '', 'HOST LOBBY'));
+      tileCenter.appendChild(hoverCta);
+      slot.appendChild(tileCenter);
+
+      const tileFoot = el('div', 'empty-slot-tile-foot');
+      const pips = el('div', 'seat-pips');
+      for (let s = 0; s < 4; s++) pips.appendChild(el('span', 'pip empty'));
+      tileFoot.appendChild(pips);
+      tileFoot.appendChild(el('span', 'slot-ants-count', '0/4 ANTS'));
+      slot.appendChild(tileFoot);
+
+      const openHandler = () => modalsCtrl.openHostPrompt(slotNumber);
+      slot.addEventListener('click', openHandler);
+      slot.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openHandler(); }
+      });
+      container.appendChild(slot);
+    }
+  }
+
+  function renderLiveGames(liveList) {
+    const container = $('liveGamesGrid');
+    clearNode(container);
+
+    if (!liveList.length) {
+      const box = el('div', 'empty-state-box');
+      box.style.gridColumn = '1 / -1';
+      box.appendChild(el('span', '', 'No live matches in progress right now.'));
+      container.appendChild(box);
+      return;
+    }
+
+    const scoreCls = ['sc-g', 'sc-r', 'sc-b', 'sc-k'];
+    for (const match of liveList) {
+      const slotNum = Number.isInteger(match.slot) && match.slot >= 1 ? match.slot : 1;
+      const card = el('div', 'lobby-card live-card');
+      card.appendChild(buildTileArtImg(slotNum));
+      card.appendChild(buildMapThumb(match.map));
+
+      const body = el('div', 'card-body');
+      const primary = el('div', 'card-primary');
+      const top = el('div', 'card-top');
+      const titleGroup = el('div', 'card-title-group');
+      titleGroup.appendChild(el('span', 'slot-num-pill', `Lobby #${slotNum}`));
+      titleGroup.appendChild(el('span', 'card-map', formatMapLabel(match.map)));
+      top.appendChild(titleGroup);
+
+      const liveBadge = el('span', 'badge live');
+      liveBadge.appendChild(el('span', 'dot-red'));
+      const secs = typeof match.seconds === 'number' ? match.seconds : typeof match.turns === 'number' ? match.turns / 20 : 0;
+      liveBadge.appendChild(document.createTextNode(formatMatchClock(secs)));
+      top.appendChild(liveBadge);
+      primary.appendChild(top);
+
+      const players = Array.isArray(match.players) ? match.players : [];
+      const is187 = match.mode === '187';
+      primary.appendChild(el('div', 'card-meta', `${players.length || 2} Players \u00b7 ${is187 ? 'Mode 187' : 'Highest Score'}`));
+      body.appendChild(primary);
+
+      const right = el('div', 'card-right');
+      const scoresWrap = el('div', 'score-strip');
+      if (is187) {
+        const activeCount = players.length || (Array.isArray(match.scores) ? match.scores.length : 2);
+        scoresWrap.appendChild(el('span', 'score-status-187', `Last Colony Standing \u00b7 ${activeCount} active`));
+      } else if (Array.isArray(match.scores) && match.scores.length) {
+        match.scores.slice(0, 4).forEach((sc, idx) => {
+          const val = typeof sc === 'number' ? sc.toLocaleString() : '-';
+          scoresWrap.appendChild(el('span', scoreCls[idx % 4], val));
+        });
+      } else {
+        scoresWrap.appendChild(el('span', '', 'In progress'));
+      }
+      right.appendChild(scoresWrap);
+
+      const specBtn = el('button', 'btn-sm btn-spectate');
+      specBtn.type = 'button';
+      specBtn.style.cssText = 'height:24px;padding:0 10px;font-size:10px;';
+      specBtn.appendChild(createEyeIconSvg());
+      specBtn.appendChild(document.createTextNode('Spectate'));
+      specBtn.addEventListener('click', () => spectateLiveMatch(match));
+      right.appendChild(specBtn);
+
+      body.appendChild(right);
+      card.appendChild(body);
+      container.appendChild(card);
+    }
+  }
+
+  // ==================== UNIFIED GAME LOBBY (REAL-TIME /ws SYNC) ====================
+  function disconnectLobbyClient(mode) {
+    if (state.planSyncTimer) {
+      clearTimeout(state.planSyncTimer);
+      state.planSyncTimer = null;
+    }
+    const client = state.lobbyClient;
+    state.lobbyClient = null;
+    if (client) {
+      try {
+        if (mode === 'drop') client.drop();
+        else client.leave();
+      } catch (_err) {}
+    }
+    state.lobby.connected = false;
+    state.lobby.connecting = false;
+    state.lobby.serverRoom = null;
+    state.lobby.starting = false;
+    state.lobby.pendingVisibility = '';
+  }
+
+  function buildPlanKindsFromSeats() {
+    const NET = window.AntsLobbyNet;
+    const PLAN = NET ? NET.PLAN : { Open: 0, Easy: 1, Medium: 2, Hard: 3, Nobody: 4 };
+    return state.lobby.seats.map((seat) => {
+      if (!seat) return PLAN.Open;
+      if (seat.role === 'bot-easy') return PLAN.Easy;
+      if (seat.role === 'bot-medium') return PLAN.Medium;
+      if (seat.role === 'bot-hard') return PLAN.Hard;
+      if (seat.role === 'empty') return PLAN.Nobody;
+      return PLAN.Open;
+    });
+  }
+
+  function getTeamsApi() {
+    return window.AntsLobbyTeams || null;
+  }
+
+  function getActiveSeatIndices() {
+    const api = getTeamsApi();
+    if (api && typeof api.activeSeatsFromSeats === 'function') {
+      return api.activeSeatsFromSeats(state.lobby.seats);
+    }
+    const out = [];
+    for (let i = 0; i < 4; i++) {
+      const s = state.lobby.seats[i];
+      if (!s || s.role !== 'empty') out.push(i);
+    }
+    return out;
+  }
+
+  function ensureCustomTeamPair(activeSeats) {
+    const api = getTeamsApi();
+    const active = Array.isArray(activeSeats) ? activeSeats : getActiveSeatIndices();
+    if (api && typeof api.coercePairToActiveSeats === 'function') {
+      const [a, b] = api.coercePairToActiveSeats(active, state.lobby.teamA, state.lobby.teamB);
+      state.lobby.teamA = a;
+      state.lobby.teamB = b;
+      return [a, b];
+    }
+    const a = active.length >= 2 ? active[0] : 0;
+    const b = active.length >= 2 ? active[1] : 1;
+    state.lobby.teamA = a;
+    state.lobby.teamB = b;
+    return [a, b];
+  }
+
+  function pushLobbyPlan(overrides) {
+    const NET = window.AntsLobbyNet;
+    const client = state.lobbyClient;
+    if (!NET || !client || !client.canAct() || !client.isLeader()) return false;
+
+    const patch = overrides && typeof overrides === 'object' ? overrides : {};
+    const mapRaw = patch.map !== undefined ? patch.map : state.lobby.selectedMapName;
+    const mapFile = NET.validMapName(mapRaw) ? mapRaw : '';
+    const kinds = Array.isArray(patch.kinds) ? patch.kinds : buildPlanKindsFromSeats();
+    const teamsMode = patch.teams !== undefined ? patch.teams : state.lobby.teams;
+    const room = state.lobby.serverRoom;
+    let teamA = NET.NO_TEAM;
+    let teamB = NET.NO_TEAM;
+    if (teamsMode === 'custom' || teamsMode === '2v2') {
+      const api = getTeamsApi();
+      const active = getActiveSeatIndices();
+      const candA = patch.teamA !== undefined ? patch.teamA : state.lobby.teamA;
+      const candB = patch.teamB !== undefined ? patch.teamB : state.lobby.teamB;
+      if (api && api.validTeamPair(candA, candB) && active.includes(candA) && active.includes(candB)) {
+        teamA = candA;
+        teamB = candB;
+      } else if (room && room.teamA !== NET.NO_TEAM && room.teamB !== NET.NO_TEAM && patch.teams === undefined) {
+        teamA = room.teamA;
+        teamB = room.teamB;
+      } else {
+        const [defA, defB] = ensureCustomTeamPair(active);
+        teamA = defA;
+        teamB = defB;
+      }
+      state.lobby.teamA = teamA;
+      state.lobby.teamB = teamB;
+    } else {
+      state.lobby.teamA = NET.NO_TEAM;
+      state.lobby.teamB = NET.NO_TEAM;
+    }
+    const gameMode = (patch.gameMode !== undefined ? patch.gameMode : state.lobby.gameMode) === '187' ? 1 : 0;
+    const hasBots = kinds.some((k) => k >= NET.PLAN.Easy && k <= NET.PLAN.Hard);
+    const fog = hasBots ? false : Boolean(room && room.fog);
+
+    const ok = client.setPlan({ map: mapFile, kinds, teamA, teamB, mode: gameMode, fog });
+    if (!ok && !state.planSyncTimer) {
+      state.planSyncTimer = setTimeout(() => {
+        state.planSyncTimer = null;
+        pushLobbyPlan();
+      }, 360);
+    }
+    return ok;
+  }
+
+  function applyServerRoomToState(room) {
+    const NET = window.AntsLobbyNet;
+    if (!NET || !room) return;
+    state.lobby.connected = true;
+    state.lobby.connecting = false;
+    state.lobby.serverRoom = room;
+    state.lobby.youSeat = room.you !== 255 ? room.you : state.lobby.youSeat;
+    state.lobby.leaderSeat = room.leader;
+    state.lobby.isLeader = room.you !== 255 && room.leader === room.you;
+    state.lobby.ready = room.you !== 255 && ((room.ready >> room.you) & 1) === 1;
+
+    const serverVis = room.isPublic ? 'public' : 'invite';
+    if (!state.lobby.pendingVisibility || state.lobby.pendingVisibility === serverVis) {
+      state.lobby.visibility = serverVis;
+      state.lobby.pendingVisibility = '';
+    }
+
+    if (room.map) {
+      state.lobby.selectedMapName = room.map;
+    }
+    state.lobby.gameMode = room.mode === 1 ? '187' : 'highest-score';
+    if (room.teamA !== NET.NO_TEAM && room.teamB !== NET.NO_TEAM) {
+      state.lobby.teams = 'custom';
+      state.lobby.teamA = room.teamA;
+      state.lobby.teamB = room.teamB;
+    } else {
+      state.lobby.teams = 'ffa';
+      state.lobby.teamA = NET.NO_TEAM;
+      state.lobby.teamB = NET.NO_TEAM;
+    }
+
+    const nextSeats = [];
+    for (let s = 0; s < 4; s++) {
+      const slot = room.slots[s];
+      const planKind = room.plan[s];
+      if (slot && (slot.state === NET.SLOT.Client || slot.state === NET.SLOT.Host)) {
+        const isYou = s === room.you;
+        nextSeats.push({
+          role: isYou ? 'you' : 'human',
+          name: slot.name || (isYou ? getActivePlayerName() : SEAT_META[s].name),
+          rtt: normalizePingMs(slot.rtt),
+          isLeader: s === room.leader,
+          ready: ((room.ready >> s) & 1) === 1,
+          inGame: ((room.inGame >> s) & 1) === 1,
+          mustReady: NET.mustReady(room, s),
+        });
+      } else if (planKind === NET.PLAN.Easy) {
+        nextSeats.push({ role: 'bot-easy' });
+      } else if (planKind === NET.PLAN.Medium) {
+        nextSeats.push({ role: 'bot-medium' });
+      } else if (planKind === NET.PLAN.Hard) {
+        nextSeats.push({ role: 'bot-hard' });
+      } else if (planKind === NET.PLAN.Nobody) {
+        nextSeats.push({ role: 'empty' });
+      } else {
+        nextSeats.push({ role: 'open' });
+      }
+    }
+    state.lobby.seats = nextSeats;
+  }
+
+  function connectLobbyClient({ code, visibility, isJoining }) {
+    const NET = window.AntsLobbyNet;
+    if (!NET) return;
+
+    const wsUrl = toGameWsUrl(state.settings.serverUrl);
+    if (!wsUrl) return;
+
+    const client = new NET.LobbyClient({
+      url: wsUrl,
+      code,
+      map: state.lobby.selectedMapName,
+      name: getActivePlayerName(),
+      join: Boolean(isJoining),
+      platform: getLocalPlatformByte(),
+    });
+    state.lobbyClient = client;
+    state.lobby.connecting = true;
+    state.lobby.pendingVisibility = isJoining ? '' : visibility;
+    const connectUnlockTimer = setTimeout(() => {
+      if (client === state.lobbyClient && state.lobby.connecting) {
+        state.lobby.connecting = false;
+        if (state.activeView === 'lobby') updateLaunchSummary();
+      }
+    }, 3500);
+
+    let createdOnServer = false;
+    let initialSyncSent = false;
+    let lastPublicSyncAt = 0;
+
+    const syncNewRoomIfLeader = (room) => {
+      if (isJoining || !client.canAct() || !client.isLeader()) return;
+      if (!initialSyncSent && createdOnServer) {
+        initialSyncSent = true;
+        client.setPublic(visibility === 'public');
+        pushLobbyPlan();
+        setTimeout(() => pollHubState(), 250);
+        return;
+      }
+      // Recover public visibility even when reclaiming an unexpired numbered slot (created === false).
+      const api = getTeamsApi();
+      const needPublic = api && typeof api.shouldForcePublicSync === 'function'
+        ? api.shouldForcePublicSync({
+            isJoining,
+            canAct: client.canAct(),
+            isLeader: client.isLeader(),
+            desiredVisibility: state.lobby.visibility,
+            pendingVisibility: state.lobby.pendingVisibility,
+            serverRoom: room,
+          })
+        : Boolean(
+            state.lobby.visibility === 'public' &&
+            room &&
+            !room.isPublic &&
+            state.lobby.pendingVisibility !== 'invite'
+          );
+      if (needPublic && Date.now() - lastPublicSyncAt > 1200) {
+        lastPublicSyncAt = Date.now();
+        initialSyncSent = true;
+        state.lobby.pendingVisibility = 'public';
+        client.setPublic(true);
+        pushLobbyPlan();
+        setTimeout(() => pollHubState(), 250);
+      }
+    };
+
+    client.on('welcome', (info) => {
+      if (client !== state.lobbyClient) return;
+      clearTimeout(connectUnlockTimer);
+      createdOnServer = Boolean(info && info.created);
+      state.lobby.connected = true;
+      state.lobby.connecting = false;
+      if (info && typeof info.seat === 'number' && info.seat >= 0) {
+        state.lobby.youSeat = info.seat;
+      }
+      if (client.isLeader() && createdOnServer) {
+        syncNewRoomIfLeader(client.room);
+      }
+      if (state.activeView === 'lobby') {
+        $('roomChatSub').textContent = `Room ${code} \u00b7 Live`;
+        updateLaunchSummary();
+      }
+      appendRoomChatLine(
+        'System',
+        createdOnServer
+          ? `Lobby ${code} is live. Waiting for players or configure bots, then click START GAME.`
+          : `Joined lobby ${code}.`,
+        'sys'
+      );
+      pollHubState();
+      sendHubPresence(true);
+      if (isJoining) sendRoomColorsSync(code);
+      else if (state.lobby.customColors.some(Boolean)) broadcastRoomColors();
+      else sendRoomColorsSync(code);
+    });
+
+    client.on('room', (room) => {
+      if (client !== state.lobbyClient) return;
+      syncNewRoomIfLeader(room);
+      applyServerRoomToState(room);
+      if (state.activeView === 'lobby') {
+        renderLobbyView();
+      }
+      sendHubPresence();
+    });
+
+    client.on('joined', (ev) => {
+      if (client !== state.lobbyClient || !ev) return;
+      const color = SEAT_META[ev.seat] ? SEAT_META[ev.seat].name : `Seat ${ev.seat + 1}`;
+      appendRoomChatLine('System', `${ev.name || 'Player'} joined ${color}.`, 'sys');
+      pollHubState();
+    });
+
+    client.on('left', (ev) => {
+      if (client !== state.lobbyClient || !ev) return;
+      appendRoomChatLine('System', `${ev.name || 'Player'} left the lobby.`, 'sys');
+      pollHubState();
+    });
+
+    client.on('host', (ev) => {
+      if (client !== state.lobbyClient || !ev) return;
+      appendRoomChatLine('System', ev.you ? 'You are now the lobby leader.' : `${ev.name || 'Player'} is now the lobby leader.`, 'sys');
+    });
+
+    client.on('chat', (ev) => {
+      if (client !== state.lobbyClient || !ev) return;
+      const r = state.lobby.serverRoom;
+      const author = (r && r.slots && r.slots[ev.sender] && r.slots[ev.sender].name) || (SEAT_META[ev.sender] && SEAT_META[ev.sender].name) || 'Player';
+      const kind = ev.sender === state.lobby.youSeat ? 'gold' : 'blue';
+      appendRoomChatLine(author, ev.text, kind);
+    });
+
+    client.on('notice', (ev) => {
+      if (client !== state.lobbyClient || !ev || !ev.text) return;
+      appendRoomChatLine('Room', ev.text, 'sys');
+    });
+
+    client.on('starting', async () => {
+      if (client !== state.lobbyClient || state.lobby.starting) return;
+      state.lobby.starting = true;
+      const seat = client.seat;
+      const seatKey = client.keyBytes ? NET.hexOf(client.keyBytes) : '';
+      const rejoinEntry = client.rejoinEntry();
+      const roomCode = client.code || state.lobby.roomCode;
+      const launchMap = state.lobby.selectedMapName;
+      const launchSlot = state.lobby.slotNumber;
+      const launchPub = state.lobby.visibility === 'public';
+      const launchLighting = state.lobby.lighting;
+      const launchTeamColors = state.lobby.customColors.slice();
+
+      // Quiet disconnect so ants_server holds the reserved seat for our key.
+      closeColorPopover();
+      closeMapPickerModal();
+      disconnectLobbyClient('drop');
+
+      appendRoomChatLine('System', `Match starting on ${formatMapLabel(launchMap)}...`, 'sys');
+      sendCustomPresence({
+        at: 'play',
+        map: launchMap,
+        slot: launchSlot,
+        pub: launchPub,
+      });
+
+      const res = await platform.launchGame({
+        ...buildCommonDisplayLaunchOpts(),
+        joinUrl: platform.normalizeServerUrl(state.settings.serverUrl),
+        room: roomCode,
+        seat,
+        seatKey,
+        rejoinEntry,
+        prefetchMap: launchMap,
+        lighting: launchLighting,
+        teamColors: launchTeamColors,
+        name: getActivePlayerName(),
+      });
+      if (!res || !res.ok) {
+        showToast((res && res.error) || 'Failed to launch game.', true);
+      } else {
+        showToast('Match launched!');
+      }
+      pollHubState();
+    });
+
+    client.on('removed', () => {
+      if (client !== state.lobbyClient) return;
+      closeColorPopover();
+      closeMapPickerModal();
+      disconnectLobbyClient('drop');
+      sendRoomColorsSync('');
+      state.lobby.roomCode = '';
+      state.lobby.slotNumber = null;
+      state.lobby.customColors = ['', '', '', ''];
+      showToast('You were removed from the lobby by the host.', true);
+      setActiveView('hub');
+      sendHubPresence(true);
+      pollHubState();
+    });
+
+    client.on('refused', (ev) => {
+      if (client !== state.lobbyClient) return;
+      const reason = ev && typeof ev.reason === 'number' ? ev.reason : 0;
+      disconnectLobbyClient('drop');
+
+      if (isJoining && reason === NET.REJECT.MatchRunning) {
+        showToast(`Match in ${code} is already running — launching game to join/rejoin...`);
+        platform.launchGame({
+          ...buildCommonDisplayLaunchOpts(),
+          joinUrl: platform.normalizeServerUrl(state.settings.serverUrl),
+          room: code,
+          ...(state.lobby.selectedMapName ? { prefetchMap: state.lobby.selectedMapName } : {}),
+          lighting: state.lobby.lighting,
+          teamColors: state.lobby.customColors.slice(),
+          name: getActivePlayerName(),
+        });
+        state.lobby.roomCode = '';
+        state.lobby.slotNumber = null;
+        setActiveView('hub');
+        sendHubPresence(true);
+        return;
+      }
+
+      const reasonMessages = {
+        [NET.REJECT.Full]: `Room "${code}" is full.`,
+        [NET.REJECT.NoSuchRoom]: `Room "${code}" was not found.`,
+        [NET.REJECT.VersionMismatch]: 'Client protocol version does not match the server.',
+        [NET.REJECT.BadRequest]: 'Room request was rejected by the server.',
+        [NET.REJECT.MatchRunning]: `Match in "${code}" is already in progress.`,
+      };
+      const errMsg = reasonMessages[reason] || (ev && ev.error) || `Could not connect to room ${code}.`;
+      showToast(errMsg, true);
+      if (isJoining) {
+        state.lobby.roomCode = '';
+        state.lobby.slotNumber = null;
+        setActiveView('hub');
+      } else {
+        renderLobbyView();
+      }
+      sendHubPresence(true);
+    });
+
+    client.on('status', (st) => {
+      if (client !== state.lobbyClient) return;
+      if (st === 'offline') {
+        clearTimeout(connectUnlockTimer);
+        state.lobby.connected = false;
+        state.lobby.connecting = false;
+        if (state.activeView === 'lobby') {
+          $('roomChatSub').textContent = `Room ${code} \u00b7 Offline (Local launch ready)`;
+          updateLaunchSummary();
+        }
+      } else if (st === 'online') {
+        clearTimeout(connectUnlockTimer);
+        state.lobby.connecting = false;
+        if (state.activeView === 'lobby') {
+          $('roomChatSub').textContent = `Room ${code} \u00b7 Live`;
+          updateLaunchSummary();
+        }
+      } else if (st === 'closed' || st === 'refused' || st === 'removed' || st === 'superseded') {
+        clearTimeout(connectUnlockTimer);
+        state.lobby.connecting = false;
+        if (state.activeView === 'lobby') updateLaunchSummary();
+      }
+    });
+
+    client.connect();
+  }
+
+  function openUnifiedLobby(opts) {
+    const options = opts || {};
+    const joinCode = typeof options.joinCode === 'string' ? options.joinCode.trim().toLowerCase() : '';
+    const isJoining = Boolean(joinCode);
+    // Fail closed to private ('invite') whenever joining until server Room confirms room.isPublic === true.
+    const vis = isJoining ? 'invite' : (options.visibility === 'invite' ? 'invite' : 'public');
+
+    closeColorPopover();
+    closeMapPickerModal();
+    disconnectLobbyClient('leave');
+
+    const layout = state.hub.layout || computeSlotLayoutSafe(state.hub.lobbies, state.hub.live);
+    let slot = Number.isInteger(options.slotNumber) && options.slotNumber >= 1 ? options.slotNumber : null;
+    if (!slot && isJoining) {
+      const parsed = parseRoomSlotSafe(joinCode);
+      if (parsed >= 1) slot = parsed;
+    }
+    if (!slot && !isJoining) {
+      slot = layout.firstAvailableSlot || 1;
+    }
+
+    const code = isJoining ? joinCode : roomCodeForSlotSafe(slot, vis === 'invite');
+
+    state.lobby.visibility = vis;
+    state.lobby.pendingVisibility = '';
+    state.lobby.slotNumber = slot;
+    state.lobby.roomCode = code;
+    state.lobby.joinMode = isJoining;
+    state.lobby.teams = 'ffa';
+    state.lobby.teamA = 255;
+    state.lobby.teamB = 255;
+    state.lobby.gameMode = 'highest-score';
+    state.lobby.seats = createDefaultSeats();
+    state.lobby.customColors = ['', '', '', ''];
+    state.lobby.chatLines = [];
+    state.lobby.connected = false;
+    state.lobby.connecting = false;
+    state.lobby.isLeader = !isJoining;
+    state.lobby.youSeat = 0;
+    state.lobby.leaderSeat = 0;
+    state.lobby.ready = false;
+    state.lobby.serverRoom = null;
+    state.lobby.starting = false;
+
+    const canConnectOnline = Boolean(window.AntsLobbyNet) && (state.hub.online || state.wsConnected || isJoining);
+    if (canConnectOnline) {
+      connectLobbyClient({ code, visibility: vis, isJoining });
+    } else {
+      appendRoomChatLine('System', 'Offline lobby ready. Pick bots, rules, and map, then click START GAME.', 'sys');
+    }
+
+    setActiveView('lobby');
+    sendHubPresence(true);
+    if (code) {
+      if (isJoining) sendRoomColorsSync(code);
+      else broadcastRoomColors();
+    }
+  }
+
+  function leaveLobby() {
+    closeColorPopover();
+    closeMapPickerModal();
+    disconnectLobbyClient('leave');
+    sendRoomColorsSync('');
+    state.lobby.roomCode = '';
+    state.lobby.slotNumber = null;
+    state.lobby.joinMode = false;
+    state.lobby.isLeader = true;
+    state.lobby.ready = false;
+    state.lobby.teams = 'ffa';
+    state.lobby.teamA = 255;
+    state.lobby.teamB = 255;
+    state.lobby.seats = createDefaultSeats();
+    state.lobby.customColors = ['', '', '', ''];
+    setActiveView('hub');
+    sendHubPresence(true);
+    setTimeout(() => pollHubState(), 200);
+  }
+
+  function appendRoomChatLine(author, text, kind) {
+    const now = Date.now();
+    state.lobby.chatLines.push({ ts: formatTime(now), tsMs: now, author, text, kind: kind || '', sys: kind === 'sys' });
+    if (state.lobby.chatLines.length > MAX_CHAT_LINES) state.lobby.chatLines.shift();
+    if (!state.chatExpanded || state.activeChatTab !== 'room') {
+      state.roomChatUnread++;
+      updateChatDockVisibility();
+    }
+    if (state.mobileTab !== 'chat') {
+      state.mobileChatUnread++;
+      updateMobileTabBadges();
+    }
+    renderRoomChat(true);
+  }
+
+  function renderRoomChat(hadNewMessage) {
+    const feed = $('roomChatFeed');
+    clearNode(feed);
+    const knownNames = chatPlusCtrl ? chatPlusCtrl.getKnownNamesSnapshot() : [];
+    let prevVisible = null;
+    for (const line of state.lobby.chatLines) {
+      if (chatPlusCtrl) {
+        const row = chatPlusCtrl.renderMessageRow(line, prevVisible, { channel: 'room', knownNames });
+        if (row) {
+          feed.appendChild(row);
+          prevVisible = line;
+        }
+      } else {
+        const row = el('div', 'chat-line');
+        row.appendChild(el('span', 'chat-ts', line.ts));
+        row.appendChild(el('span', `chat-author ${line.kind || ''}`.trim(), line.author));
+        row.appendChild(el('span', 'chat-text', line.text));
+        feed.appendChild(row);
+      }
+    }
+    if (chatPlusCtrl) chatPlusCtrl.afterFeedRendered(feed, Boolean(hadNewMessage));
+    else feed.scrollTop = feed.scrollHeight;
+  }
+
+  function renderLobbyView() {
+    const isConnected = state.lobby.connected;
+    const isLeader = !isConnected || state.lobby.isLeader;
+    const room = state.lobby.serverRoom;
+    let hostName = getActivePlayerName();
+    if (isConnected && room && room.leader !== 255 && room.slots[room.leader] && room.slots[room.leader].name) {
+      hostName = room.slots[room.leader].name;
+    }
+
+    const vis = state.lobby.visibility;
+    const slotSuffix = state.lobby.slotNumber ? ` (Room #${state.lobby.slotNumber})` : '';
+    $('lobbyTitle').textContent = `${hostName}'s Game Lobby${slotSuffix}`;
+
+    const visBadge = $('lobbyVisBadge');
+    const connStateTag = state.lobby.connecting ? ' \u00b7 Connecting...' : (isConnected ? '' : ' \u00b7 Offline');
+    if (vis === 'public') {
+      visBadge.className = 'badge open';
+      visBadge.textContent = 'Public Game';
+      $('lobbySubtitle').textContent = isLeader
+        ? 'Listed in Open & Waiting Rooms so players can join, or fill seats with bots.'
+        : 'Joined public lobby — click READY when you are ready for the host to start.';
+      $('roomCodePill').classList.remove('hidden');
+      $('roomCodeText').textContent = `CODE: ${state.lobby.roomCode}`;
+      $('roomChatSub').textContent = `Room ${state.lobby.roomCode} \u00b7 Public${connStateTag}`;
+    } else {
+      visBadge.className = 'badge locked';
+      visBadge.textContent = 'Private Game';
+      $('lobbySubtitle').textContent = isLeader
+        ? 'Share the room code or invite link so friends can join, or fill seats with bots.'
+        : 'Joined private lobby — click READY when you are ready for the host to start.';
+      $('roomCodePill').classList.remove('hidden');
+      $('roomCodeText').textContent = `CODE: ${state.lobby.roomCode}`;
+      $('roomChatSub').textContent = `Room ${state.lobby.roomCode} \u00b7 Private${connStateTag}`;
+    }
+
+    $('lobbyModeBadge').textContent = state.lobby.gameMode === '187' ? '187' : 'Highest Score';
+    $('lobbyVisToggle').querySelectorAll('.vis-opt').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.vis === vis);
+      btn.disabled = !isLeader;
+    });
+    $('lobbyTeamsSelect').value = state.lobby.teams === 'custom' ? 'custom' : 'ffa';
+    $('lobbyTeamsSelect').disabled = !isLeader;
+    $('lobbyModeSelect').value = state.lobby.gameMode;
+    $('lobbyModeSelect').disabled = !isLeader;
+    const lightSel = $('lobbyLightingSelect');
+    if (lightSel) lightSel.value = state.lobby.lighting || 'day';
+    $('lobbyCountdownSelect').value = String(state.lobby.countdown);
+    $('lobbyCountdownSelect').disabled = isConnected;
+
+    renderSeatCards();
+    renderCustomTeamsBar();
+    renderSelectedMapCard();
+    renderMapPicker();
+    renderRoomChat();
+    updateLaunchSummary();
+  }
+
+  function toggleGuestReady() {
+    if (!state.lobbyClient || !state.lobbyClient.canAct()) return;
+    const ok = state.lobbyClient.setReady(!state.lobby.ready);
+    if (!ok) showToast('Wait a moment before toggling Ready again.', true);
+  }
+
+  function handleSeatTeamToggle(seatIdx) {
+    const isConnected = state.lobby.connected;
+    const isLeader = !isConnected || state.lobby.isLeader;
+    if (!isLeader || state.lobby.teams !== 'custom') return;
+    const api = getTeamsApi();
+    const active = getActiveSeatIndices();
+    if (!api || active.length < 3) return;
+    const [nextA, nextB] = api.toggleSeatTeam(seatIdx, active, state.lobby.teamA, state.lobby.teamB);
+    state.lobby.teamA = nextA;
+    state.lobby.teamB = nextB;
+    pushLobbyPlan({ teams: 'custom', teamA: nextA, teamB: nextB });
+    renderSeatCards();
+    renderCustomTeamsBar();
+    updateLaunchSummary();
+  }
+
+  function renderCustomTeamsBar() {
+    const bar = $('customTeamsBar');
+    if (!bar) return;
+    if (state.lobby.teams !== 'custom') {
+      bar.classList.add('hidden');
+      return;
+    }
+    bar.classList.remove('hidden');
+    const isConnected = state.lobby.connected;
+    const isLeader = !isConnected || state.lobby.isLeader;
+    const api = getTeamsApi();
+    const active = getActiveSeatIndices();
+    if (active.length >= 3) {
+      ensureCustomTeamPair(active);
+    }
+    const labels = SEAT_META.map((_, i) => getSeatColorShortName(i));
+    const summaryEl = $('customTeamsSummary');
+    if (summaryEl) {
+      summaryEl.textContent = api
+        ? api.formatTeamsSummary(active, state.lobby.teamA, state.lobby.teamB, labels)
+        : 'Custom Teams';
+    }
+    const chipsEl = $('customTeamsChips');
+    if (!chipsEl) return;
+    clearNode(chipsEl);
+    if (!api) return;
+    const presets = api.getQuickTeamPresets(active, labels);
+    if (presets.length === 0) {
+      chipsEl.appendChild(el('span', 'section-note', 'Enable at least 3 colony seats for custom team pairings.'));
+      return;
+    }
+    for (const preset of presets) {
+      const activeNow = api.isPresetActive(preset, state.lobby.teamA, state.lobby.teamB, active);
+      const chip = el('button', `team-chip-btn${activeNow ? ' is-active' : ''}`, preset.label);
+      chip.type = 'button';
+      chip.disabled = !isLeader;
+      chip.title = isLeader ? `Set teams: ${preset.label}` : 'Host controls team pairings';
+      chip.addEventListener('click', () => {
+        if (!isLeader) return;
+        state.lobby.teamA = preset.a;
+        state.lobby.teamB = preset.b;
+        pushLobbyPlan({ teams: 'custom', teamA: preset.a, teamB: preset.b });
+        renderSeatCards();
+        renderCustomTeamsBar();
+        updateLaunchSummary();
+      });
+      chipsEl.appendChild(chip);
+    }
+  }
+
+  function lookupHubPlayerPing(playerName) {
+    if (typeof playerName !== 'string' || !playerName.trim()) return null;
+    const target = playerName.trim().toLowerCase();
+    const lists = [state.onlinePlayers, state.hub && state.hub.players];
+    for (const list of lists) {
+      if (!Array.isArray(list)) continue;
+      for (const p of list) {
+        if (p && typeof p.name === 'string' && p.name.trim().toLowerCase() === target) {
+          const val = normalizePingMs(p.ping);
+          if (val !== null) return val;
+        }
+      }
+    }
+    return null;
+  }
+
+  function sendRoomColorsSync(roomCode) {
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+    const clean = typeof roomCode === 'string' ? roomCode.trim() : '';
+    try {
+      state.ws.send(JSON.stringify({ t: 'room_colors_sync', room: clean }));
+    } catch (_err) {}
+  }
+
+  function broadcastRoomColors() {
+    const room = state.lobby.roomCode;
+    if (!room || !state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+    const isLeader = !state.lobby.connected || state.lobby.isLeader;
+    if (!isLeader) return;
+    const colors = sanitizeCustomColorsArray(state.lobby.customColors);
+    try {
+      state.ws.send(JSON.stringify({ t: 'room_colors', room, colors }));
+    } catch (_err) {}
+  }
+
+  function scheduleBroadcastRoomColors() {
+    if (state.colorPopover.broadcastTimer) {
+      clearTimeout(state.colorPopover.broadcastTimer);
+    }
+    state.colorPopover.broadcastTimer = setTimeout(() => {
+      state.colorPopover.broadcastTimer = null;
+      broadcastRoomColors();
+    }, 80);
+  }
+
+  function closeColorPopover() {
+    const pop = state.colorPopover;
+    if (pop.broadcastTimer) {
+      clearTimeout(pop.broadcastTimer);
+      pop.broadcastTimer = null;
+    }
+    if (pop.onOutside) {
+      document.removeEventListener('mousedown', pop.onOutside, true);
+      pop.onOutside = null;
+    }
+    if (pop.onKey) {
+      document.removeEventListener('keydown', pop.onKey, true);
+      pop.onKey = null;
+    }
+    if (pop.el && pop.el.parentNode) {
+      pop.el.parentNode.removeChild(pop.el);
+    }
+    pop.el = null;
+    pop.anchor = null;
+    pop.seatIdx = -1;
+  }
+
+  function applySeatCardAccentStyle(card, idx) {
+    const meta = SEAT_META[idx];
+    const customHex = sanitizeCustomColorHex(state.lobby.customColors[idx]);
+    const activeHex = customHex || meta.hex;
+    card.style.setProperty('--seat-accent', activeHex);
+    card.style.setProperty('--seat-accent-border', hexToRgba(activeHex, customHex ? 0.65 : 0.48));
+    card.style.setProperty('--seat-accent-glow', hexToRgba(activeHex, customHex ? 0.14 : 0.08));
+    card.classList.toggle('has-custom-color', Boolean(customHex));
+
+    const swatch = card.querySelector('.seat-color .swatch');
+    if (swatch) {
+      swatch.style.background = activeHex;
+      swatch.style.borderColor = customHex ? 'rgba(255, 255, 255, 0.35)' : '';
+    }
+    const colonyNameEl = card.querySelector('.seat-colony-name');
+    if (colonyNameEl) {
+      colonyNameEl.textContent = getSeatColonyName(idx);
+    }
+    const teamPill = card.querySelector('.seat-team-pill');
+    if (teamPill) {
+      const isLeaderNow = !state.lobby.connected || state.lobby.isLeader;
+      teamPill.title = isLeaderNow ? `Click to switch ${getSeatColorShortName(idx)} team` : 'Host controls team assignments';
+      teamPill.setAttribute('aria-label', `${getSeatColonyName(idx)}: ${teamPill.textContent || ''}`);
+    }
+    const hexTag = card.querySelector('.seat-custom-hex');
+    if (hexTag) {
+      if (customHex) {
+        hexTag.textContent = customHex.toUpperCase();
+        hexTag.classList.remove('hidden');
+      } else {
+        hexTag.textContent = '';
+        hexTag.classList.add('hidden');
+      }
+    }
+    const presetBtns = card.querySelectorAll('.color-preset-btn');
+    presetBtns.forEach((b) => {
+      const target = Number(b.dataset.target);
+      b.classList.toggle('active', !customHex && target === idx);
+    });
+    const customBtn = card.querySelector('.color-custom-btn');
+    if (customBtn) {
+      customBtn.classList.toggle('is-custom', Boolean(customHex));
+      customBtn.classList.toggle('active', Boolean(customHex));
+      customBtn.style.setProperty('--custom-color', customHex || '');
+    }
+  }
+
+  function setSeatCustomColor(seatIdx, hexValue, immediateBroadcast) {
+    const isLeader = !state.lobby.connected || state.lobby.isLeader;
+    if (!isLeader || seatIdx < 0 || seatIdx > 3) return;
+    const clean = sanitizeCustomColorHex(hexValue);
+    state.lobby.customColors[seatIdx] = clean;
+
+    const card = $('seatGrid') ? $('seatGrid').querySelector(`.seat-card[data-seat="${seatIdx}"]`) : null;
+    if (card) {
+      applySeatCardAccentStyle(card, seatIdx);
+      if (state.lobby.teams === 'custom') renderCustomTeamsBar();
+    } else {
+      renderSeatCards();
+      if (state.lobby.teams === 'custom') renderCustomTeamsBar();
+    }
+
+    if (immediateBroadcast) {
+      if (state.colorPopover.broadcastTimer) {
+        clearTimeout(state.colorPopover.broadcastTimer);
+        state.colorPopover.broadcastTimer = null;
+      }
+      broadcastRoomColors();
+    } else {
+      scheduleBroadcastRoomColors();
+    }
+  }
+
+  function swapCustomColors(a, b) {
+    const tmp = state.lobby.customColors[a] || '';
+    state.lobby.customColors[a] = state.lobby.customColors[b] || '';
+    state.lobby.customColors[b] = tmp;
+  }
+
+  function handleSeatPresetClick(seatIdx, targetSeat) {
+    const isConnected = state.lobby.connected;
+    const isLeader = !isConnected || state.lobby.isLeader;
+    if (!isLeader) return;
+    closeColorPopover();
+
+    // Clicking the seat's own current classic preset resets any custom color override back to default.
+    if (targetSeat === seatIdx) {
+      if (state.lobby.customColors[seatIdx]) {
+        state.lobby.customColors[seatIdx] = '';
+        broadcastRoomColors();
+        renderSeatCards();
+        if (state.lobby.teams === 'custom') renderCustomTeamsBar();
+      }
+      return;
+    }
+
+    if (isConnected && state.lobbyClient && state.lobbyClient.canAct()) {
+      const fromSeat = state.lobby.seats[seatIdx];
+      const toSeat = state.lobby.seats[targetSeat];
+      const fromIsHuman = fromSeat && (fromSeat.role === 'you' || fromSeat.role === 'human');
+      const toIsHuman = toSeat && (toSeat.role === 'you' || toSeat.role === 'human');
+
+      if (fromIsHuman) {
+        const ok = state.lobbyClient.move(seatIdx, targetSeat, state.lobbyClient.guardNow());
+        if (ok) {
+          swapCustomColors(seatIdx, targetSeat);
+          broadcastRoomColors();
+        } else {
+          showToast('Wait a moment before moving seats again.', true);
+        }
+        return;
+      }
+      if (toIsHuman) {
+        const ok = state.lobbyClient.move(targetSeat, seatIdx, state.lobbyClient.guardNow());
+        if (ok) {
+          swapCustomColors(seatIdx, targetSeat);
+          broadcastRoomColors();
+        } else {
+          showToast('Wait a moment before moving seats again.', true);
+        }
+        return;
+      }
+
+      // Neither seat holds an online human: swap bot/open/empty seat plan + custom colors.
+      const tmpSeat = state.lobby.seats[seatIdx];
+      state.lobby.seats[seatIdx] = state.lobby.seats[targetSeat];
+      state.lobby.seats[targetSeat] = tmpSeat;
+      swapCustomColors(seatIdx, targetSeat);
+      pushLobbyPlan();
+      broadcastRoomColors();
+      renderSeatCards();
+      if (state.lobby.teams === 'custom') renderCustomTeamsBar();
+      updateLaunchSummary();
+      return;
+    }
+
+    // Offline/local room: swap seat entries and custom colors directly.
+    const tmpSeat = state.lobby.seats[seatIdx];
+    state.lobby.seats[seatIdx] = state.lobby.seats[targetSeat];
+    state.lobby.seats[targetSeat] = tmpSeat;
+    swapCustomColors(seatIdx, targetSeat);
+    renderSeatCards();
+    if (state.lobby.teams === 'custom') renderCustomTeamsBar();
+    updateLaunchSummary();
+  }
+
+  function openColorPopover(seatIdx, anchorBtn) {
+    const isLeader = !state.lobby.connected || state.lobby.isLeader;
+    if (!isLeader || !anchorBtn) return;
+
+    if (state.colorPopover.seatIdx === seatIdx && state.colorPopover.el) {
+      closeColorPopover();
+      return;
+    }
+    closeColorPopover();
+
+    const meta = SEAT_META[seatIdx];
+    const currentCustom = sanitizeCustomColorHex(state.lobby.customColors[seatIdx]);
+    const pop = el('div', 'color-popover');
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', `${meta.name} custom color picker`);
+
+    const head = el('div', 'color-popover-head');
+    const popTitle = el('span', 'color-popover-title', `${getSeatColonyName(seatIdx)} Color`);
+    head.appendChild(popTitle);
+    const closeBtn = el('button', 'color-popover-close', '\u00d7');
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', 'Close color picker');
+    closeBtn.addEventListener('click', closeColorPopover);
+    head.appendChild(closeBtn);
+    pop.appendChild(head);
+
+    const swatchGrid = el('div', 'color-popover-swatches');
+    const swatchBtns = [];
+
+    const pickerRow = el('div', 'color-popover-picker-row');
+    const nativeInput = el('input', 'color-native-input');
+    nativeInput.type = 'color';
+    nativeInput.value = currentCustom || meta.hex;
+    nativeInput.setAttribute('aria-label', `Pick any RGB color for ${getSeatColonyName(seatIdx)}`);
+
+    const hexReadout = el('span', 'color-hex-readout', (currentCustom || meta.hex).toUpperCase());
+
+    const syncPopoverUi = (activeHex) => {
+      const normalized = sanitizeCustomColorHex(activeHex);
+      const displayHex = normalized || meta.hex;
+      const dynamicName = normalized ? `${describeColorName(normalized) || meta.shortName} Colony` : meta.name;
+      popTitle.textContent = `${dynamicName} Color`;
+      nativeInput.value = displayHex;
+      hexReadout.textContent = normalized ? normalized.toUpperCase() : `Classic (${meta.shortName})`;
+      swatchBtns.forEach(({ btn, hex }) => {
+        btn.classList.toggle('active', normalized === hex);
+      });
+    };
+
+    for (const sw of CUSTOM_COLOR_SWATCHES) {
+      const b = el('button', 'color-popover-swatch');
+      b.type = 'button';
+      b.style.background = sw.hex;
+      b.title = `${sw.name} (${sw.hex.toUpperCase()})`;
+      b.setAttribute('aria-label', `${sw.name} ${sw.hex}`);
+      if (currentCustom === sw.hex) b.classList.add('active');
+      b.addEventListener('click', () => {
+        setSeatCustomColor(seatIdx, sw.hex, true);
+        syncPopoverUi(sw.hex);
+      });
+      swatchBtns.push({ btn: b, hex: sw.hex });
+      swatchGrid.appendChild(b);
+    }
+    pop.appendChild(swatchGrid);
+
+    nativeInput.addEventListener('input', () => {
+      const nextHex = sanitizeCustomColorHex(nativeInput.value);
+      if (!nextHex) return;
+      setSeatCustomColor(seatIdx, nextHex, false);
+      syncPopoverUi(nextHex);
+    });
+    nativeInput.addEventListener('change', () => {
+      const nextHex = sanitizeCustomColorHex(nativeInput.value);
+      if (!nextHex) return;
+      setSeatCustomColor(seatIdx, nextHex, true);
+      syncPopoverUi(nextHex);
+    });
+
+    pickerRow.appendChild(nativeInput);
+    pickerRow.appendChild(hexReadout);
+    pop.appendChild(pickerRow);
+
+    const foot = el('div', 'color-popover-foot');
+    const resetBtn = el('button', 'color-reset-btn', `Reset to ${meta.shortName}`);
+    resetBtn.type = 'button';
+    resetBtn.title = `Reset Preset to classic ${meta.shortName}`;
+    resetBtn.addEventListener('click', () => {
+      setSeatCustomColor(seatIdx, '', true);
+      closeColorPopover();
+    });
+    foot.appendChild(resetBtn);
+    pop.appendChild(foot);
+
+    syncPopoverUi(currentCustom);
+    document.body.appendChild(pop);
+
+    const rect = anchorBtn.getBoundingClientRect();
+    const popRect = pop.getBoundingClientRect();
+    let left = rect.right + 10;
+    if (left + popRect.width > window.innerWidth - 12) {
+      left = Math.max(12, rect.left - popRect.width - 10);
+    }
+    let top = rect.top - 10;
+    if (top + popRect.height > window.innerHeight - 12) {
+      top = Math.max(12, window.innerHeight - popRect.height - 12);
+    }
+    if (top < 12) top = 12;
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+
+    const onOutside = (ev) => {
+      if (!pop.contains(ev.target) && !anchorBtn.contains(ev.target)) {
+        closeColorPopover();
+      }
+    };
+    const onKey = (ev) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        closeColorPopover();
+      }
+    };
+    document.addEventListener('mousedown', onOutside, true);
+    document.addEventListener('keydown', onKey, true);
+
+    state.colorPopover.seatIdx = seatIdx;
+    state.colorPopover.el = pop;
+    state.colorPopover.anchor = anchorBtn;
+    state.colorPopover.onOutside = onOutside;
+    state.colorPopover.onKey = onKey;
+  }
+
+  function buildSeatColorControlBar(seatIdx, isLeader) {
+    const customHex = sanitizeCustomColorHex(state.lobby.customColors[seatIdx]);
+    const bar = el('div', 'seat-color-bar');
+    bar.setAttribute('role', 'group');
+    bar.setAttribute('aria-label', `${SEAT_META[seatIdx].name} color controls`);
+
+    for (const preset of SEAT_META) {
+      const btn = el('button', `color-preset-btn swatch-${preset.swatch}`);
+      btn.type = 'button';
+      btn.dataset.seat = String(seatIdx);
+      btn.dataset.target = String(preset.index);
+      btn.style.background = preset.hex;
+      const isActive = !customHex && preset.index === seatIdx;
+      if (isActive) btn.classList.add('active');
+      if (!isLeader) {
+        btn.disabled = true;
+        btn.title = 'Host controls colony colors';
+      } else if (preset.index === seatIdx) {
+        btn.title = customHex ? `Reset to classic ${preset.shortName}` : `${preset.name} (active)`;
+      } else {
+        btn.title = `Move seat to ${preset.name}`;
+      }
+      btn.setAttribute('aria-label', btn.title);
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        handleSeatPresetClick(seatIdx, preset.index);
+      });
+      bar.appendChild(btn);
+    }
+
+    bar.appendChild(el('span', 'color-bar-sep'));
+
+    const customBtn = el('button', `color-custom-btn${customHex ? ' is-custom active' : ''}`);
+    customBtn.type = 'button';
+    customBtn.dataset.seat = String(seatIdx);
+    if (customHex) {
+      customBtn.style.setProperty('--custom-color', customHex);
+    }
+    if (!isLeader) {
+      customBtn.disabled = true;
+      customBtn.title = customHex
+        ? `Host controls colony colors (Custom ${customHex.toUpperCase()})`
+        : 'Host controls colony colors';
+    } else {
+      customBtn.title = customHex
+        ? `Custom color ${customHex.toUpperCase()} — click to change`
+        : 'Choose custom colony color';
+    }
+    customBtn.setAttribute('aria-label', customBtn.title);
+    customBtn.appendChild(el('span', 'color-custom-dot'));
+    customBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      openColorPopover(seatIdx, customBtn);
+    });
+    bar.appendChild(customBtn);
+
+    return bar;
+  }
+
+  function renderSeatCards() {
+    const grid = $('seatGrid');
+    clearNode(grid);
+    const playerName = getActivePlayerName();
+    const isConnected = state.lobby.connected;
+    const isLeader = !isConnected || state.lobby.isLeader;
+    if (!isLeader && state.colorPopover.el) {
+      closeColorPopover();
+    }
+    let humanCount = 0;
+    let botCount = 0;
+    let openCount = 0;
+
+    const badgeMap = {
+      you: ['badge open', 'You'],
+      human: ['badge open', 'Player'],
+      open: ['badge open', 'Open'],
+      'bot-easy': ['badge mode', 'Bot \u00b7 Easy'],
+      'bot-medium': ['badge mode', 'Bot \u00b7 Med'],
+      'bot-hard': ['badge mode', 'Bot \u00b7 Hard'],
+      empty: ['badge locked', 'None'],
+    };
+
+    SEAT_META.forEach((meta, idx) => {
+      const seat = state.lobby.seats[idx] || { role: 'open' };
+      const customHex = sanitizeCustomColorHex(state.lobby.customColors[idx]);
+      if (seat.role === 'you' || seat.role === 'human') humanCount++;
+      else if (seat.role.startsWith('bot-')) botCount++;
+      else if (seat.role === 'open') openCount++;
+
+      const card = el('div', `seat-card ${meta.cls}${seat.role === 'empty' || seat.role === 'open' ? ' is-empty' : ''}`);
+      card.dataset.seat = String(idx);
+
+      const head = el('div', 'seat-head');
+      const colorWrap = el('div', 'seat-color');
+      colorWrap.appendChild(el('span', `swatch ${meta.swatch}`));
+      colorWrap.appendChild(el('span', 'seat-colony-name', getSeatColonyName(idx)));
+      const hexTag = el('span', `seat-custom-hex${customHex ? '' : ' hidden'}`, customHex ? customHex.toUpperCase() : '');
+      colorWrap.appendChild(hexTag);
+      head.appendChild(colorWrap);
+
+      const headRight = el('div', 'seat-head-right');
+      const teamsApi = getTeamsApi();
+      const activeSeatIndices = getActiveSeatIndices();
+      if (state.lobby.teams === 'custom' && seat.role !== 'empty' && teamsApi && activeSeatIndices.length >= 3) {
+        const [pairA, pairB] = ensureCustomTeamPair(activeSeatIndices);
+        const assignment = teamsApi.getSeatTeamAssignment(idx, activeSeatIndices, pairA, pairB);
+        if (assignment !== 'none') {
+          const teamText = assignment === 'team1' ? 'Team 1' : assignment === 'solo' ? 'Solo' : 'Team 2';
+          const teamCls = assignment === 'team1' ? 'team-1' : assignment === 'solo' ? 'team-solo' : 'team-2';
+          const teamPill = el('button', `seat-team-pill ${teamCls}`, teamText);
+          teamPill.type = 'button';
+          teamPill.disabled = !isLeader;
+          teamPill.title = isLeader ? `Click to switch ${getSeatColorShortName(idx)} team` : 'Host controls team assignments';
+          teamPill.setAttribute('aria-label', `${getSeatColonyName(idx)}: ${teamText}`);
+          teamPill.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            handleSeatTeamToggle(idx);
+          });
+          headRight.appendChild(teamPill);
+        }
+      }
+
+      let seatPingTooltip = '';
+      if (seat.role === 'you' || seat.role === 'human') {
+        const directPing = normalizePingMs(seat.rtt);
+        const ownPing = seat.role === 'you' ? normalizePingMs(state.myPingMs) : null;
+        const hubPing = lookupHubPlayerPing(seat.name || (seat.role === 'you' ? playerName : ''));
+        const pingVal = directPing !== null ? directPing : (ownPing !== null ? ownPing : hubPing);
+        const { node: bars, tooltip } = buildPingBars(pingVal, 'Ping: measuring...');
+        seatPingTooltip = tooltip;
+        card.title = tooltip;
+        headRight.appendChild(bars);
+        if (seat.isLeader && isConnected) {
+          headRight.appendChild(el('span', 'badge mode seat-status-badge', seat.role === 'you' ? 'Host \u00b7 You' : 'Host'));
+        } else if (seat.role === 'you' && isConnected && !isLeader && seat.mustReady) {
+          const rowReadyBtn = el(
+            'button',
+            `seat-ready-toggle-btn${seat.ready ? ' is-ready' : ''}`,
+            seat.ready ? 'READY \u2713' : 'READY UP'
+          );
+          rowReadyBtn.type = 'button';
+          rowReadyBtn.disabled = state.gameRunning || state.lobby.starting;
+          rowReadyBtn.title = seat.ready ? 'Click to unready' : 'Click to signal the host you are ready';
+          rowReadyBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            toggleGuestReady();
+          });
+          headRight.appendChild(rowReadyBtn);
+        } else if (seat.ready) {
+          headRight.appendChild(el('span', 'badge open seat-status-badge is-ready', 'Ready \u2713'));
+        } else if (seat.mustReady) {
+          headRight.appendChild(el('span', 'badge not-ready seat-status-badge', 'Not Ready'));
+        } else {
+          const [bCls, bLbl] = badgeMap[seat.role] || badgeMap.empty;
+          headRight.appendChild(el('span', `${bCls} seat-status-badge`, bLbl));
+        }
+      } else {
+        const [bCls, bLbl] = badgeMap[seat.role] || badgeMap.empty;
+        headRight.appendChild(el('span', `${bCls} seat-status-badge`, bLbl));
+      }
+      head.appendChild(headRight);
+      card.appendChild(head);
+
+      const controlRow = el('div', 'seat-controls-row');
+      const colorBar = buildSeatColorControlBar(idx, isLeader);
+
+      if (seat.role === 'you' && chatPlusCtrl) {
+        const selfSeatName = seat.name || playerName;
+        card.classList.add('has-player-menu');
+        card.addEventListener('contextmenu', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          chatPlusCtrl.openPlayerMenu({ name: selfSeatName, state: 'wait', detail: 'In your lobby (You)', isLobbySeat: true, seatIndex: idx }, ev);
+        });
+      }
+
+      // Occupied by another online human player
+      if (seat.role === 'human') {
+        const occupantName = seat.name || 'Player';
+        const seatPlayerInfo = {
+          name: occupantName,
+          state: 'wait',
+          detail: 'In your lobby',
+          isLobbySeat: true,
+          seatIndex: idx,
+        };
+        card.classList.add('has-player-menu');
+        card.addEventListener('contextmenu', (ev) => {
+          if (chatPlusCtrl) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            chatPlusCtrl.openPlayerMenu(seatPlayerInfo, ev);
+          }
+        });
+
+        const bar = el('div', 'seat-occupant-bar');
+        const nameSpan = el('span', 'seat-occupant-name', occupantName);
+        nameSpan.title = seatPingTooltip ? `${seatPingTooltip} \u00b7 Right-click for options` : 'Right-click for player options';
+        bar.appendChild(nameSpan);
+
+        const actions = el('div', 'seat-occupant-actions');
+        if (isLeader && state.lobbyClient && state.lobbyClient.canAct()) {
+          const swapBtn = el('button', 'seat-mini-btn', 'Swap');
+          swapBtn.type = 'button';
+          swapBtn.title = `Swap seats with ${occupantName}`;
+          swapBtn.addEventListener('click', () => {
+            if (!state.lobbyClient) return;
+            const ok = state.lobbyClient.move(state.lobby.youSeat, idx, state.lobbyClient.guardNow());
+            if (ok) {
+              swapCustomColors(state.lobby.youSeat, idx);
+              broadcastRoomColors();
+            }
+          });
+          actions.appendChild(swapBtn);
+
+          const kickBtn = el('button', 'seat-mini-btn danger', 'Kick');
+          kickBtn.type = 'button';
+          kickBtn.title = `Remove ${occupantName} from lobby`;
+          kickBtn.addEventListener('click', () => {
+            if (!state.lobbyClient) return;
+            state.lobbyClient.remove(idx, state.lobbyClient.guardNow());
+          });
+          actions.appendChild(kickBtn);
+        }
+        if (chatPlusCtrl) {
+          const menuBtn = el('button', 'seat-mini-btn', '\u22ef');
+          menuBtn.type = 'button';
+          menuBtn.title = `Player actions for ${occupantName}`;
+          menuBtn.setAttribute('aria-label', `Player actions for ${occupantName}`);
+          menuBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            chatPlusCtrl.openPlayerMenu(seatPlayerInfo, menuBtn);
+          });
+          actions.appendChild(menuBtn);
+        }
+        if (actions.firstChild) bar.appendChild(actions);
+
+        controlRow.appendChild(bar);
+        controlRow.appendChild(colorBar);
+        card.appendChild(controlRow);
+        applySeatCardAccentStyle(card, idx);
+        grid.appendChild(card);
+        return;
+      }
+
+      // Non-leader guest sees read-only occupant summary + read-only color bar for all seats
+      if (!isLeader) {
+        const labelMap = {
+          you: `${seat.name || playerName} (You)`,
+          open: 'Open Seat (Online Player)',
+          'bot-easy': 'Bot (Easy)',
+          'bot-medium': 'Bot (Medium)',
+          'bot-hard': 'Bot (Hard)',
+          empty: 'None',
+        };
+        const bar = el('div', 'seat-occupant-bar');
+        const nameSpan = el('span', 'seat-occupant-name', labelMap[seat.role] || 'None');
+        if (seatPingTooltip) nameSpan.title = seatPingTooltip;
+        bar.appendChild(nameSpan);
+        controlRow.appendChild(bar);
+        controlRow.appendChild(colorBar);
+        card.appendChild(controlRow);
+        applySeatCardAccentStyle(card, idx);
+        grid.appendChild(card);
+        return;
+      }
+
+      const sel = el('select', 'ui-select');
+      sel.setAttribute('aria-label', `${getSeatColonyName(idx)} occupant`);
+      const options = [
+        { value: 'you', label: `${playerName} (You)` },
+        { value: 'open', label: 'Open Seat (Online Player)' },
+        { value: 'bot-easy', label: 'Bot (Easy)' },
+        { value: 'bot-medium', label: 'Bot (Medium)' },
+        { value: 'bot-hard', label: 'Bot (Hard)' },
+        { value: 'empty', label: 'None' },
+      ];
+      for (const opt of options) {
+        const o = el('option', '', opt.label);
+        o.value = opt.value;
+        if (seat.role === opt.value) o.selected = true;
+        sel.appendChild(o);
+      }
+
+      sel.addEventListener('change', () => {
+        const nextVal = sel.value;
+        if (isConnected && state.lobbyClient && state.lobbyClient.canAct()) {
+          if (nextVal === 'you') {
+            const ok = state.lobbyClient.move(state.lobby.youSeat, idx, state.lobbyClient.guardNow());
+            if (ok) {
+              swapCustomColors(state.lobby.youSeat, idx);
+              broadcastRoomColors();
+            }
+            return;
+          }
+          if (seat.role === 'you') {
+            const targetSeat = state.lobby.seats.findIndex((s, i) => i !== idx && s.role !== 'human');
+            if (targetSeat >= 0) {
+              const ok = state.lobbyClient.move(idx, targetSeat, state.lobbyClient.guardNow());
+              if (ok) {
+                swapCustomColors(idx, targetSeat);
+                broadcastRoomColors();
+              }
+            } else {
+              renderSeatCards();
+            }
+            return;
+          }
+          seat.role = nextVal;
+          if (state.lobby.teams === 'custom') ensureCustomTeamPair();
+          pushLobbyPlan();
+          renderSeatCards();
+          renderCustomTeamsBar();
+          updateLaunchSummary();
+          return;
+        }
+
+        // Offline local seat editing
+        if (nextVal === 'you') {
+          state.lobby.seats.forEach((s, otherIdx) => { if (otherIdx !== idx && s.role === 'you') s.role = 'open'; });
+        } else if (seat.role === 'you') {
+          state.lobby.seats[idx === 0 ? 1 : 0].role = 'you';
+        }
+        seat.role = nextVal;
+        if (state.lobby.teams === 'custom') ensureCustomTeamPair();
+        renderSeatCards();
+        renderCustomTeamsBar();
+        updateLaunchSummary();
+      });
+
+      controlRow.appendChild(sel);
+      controlRow.appendChild(colorBar);
+      card.appendChild(controlRow);
+      applySeatCardAccentStyle(card, idx);
+      grid.appendChild(card);
+    });
+
+    const parts = [`${humanCount} Human${humanCount === 1 ? '' : 's'}`];
+    if (botCount > 0) parts.push(`${botCount} Bot${botCount === 1 ? '' : 's'}`);
+    if (openCount > 0) parts.push(`${openCount} Open`);
+    $('seatSummaryNote').textContent = parts.join(' \u00b7 ');
+  }
+
+  function getSelectedMapMetadata() {
+    const raw = findMapInCatalog(state.lobby.selectedMapName);
+    const catalog = window.AntsMapCatalog;
+    if (raw && catalog && typeof catalog.normalizeMapEntry === 'function') {
+      const norm = catalog.normalizeMapEntry(raw);
+      if (norm) return norm;
+    }
+    if (raw) return raw;
+    const file = state.lobby.selectedMapName || 'TREASURE.LVL';
+    return {
+      file,
+      name: file,
+      displayName: formatMapLabel(file),
+      category: 'official',
+      original: true,
+      width: 0,
+      height: 0,
+      sizeTier: 'unknown',
+      players: 4,
+      minutes: 0,
+      plays: 0,
+      maker: '',
+      description: '',
+      online: true,
+      onlineWhy: '',
+      heavy: false,
+      thumb: '',
+      previewPath: '',
+    };
+  }
+
+  function renderSelectedMapCard() {
+    const card = $('lobbySelectedMapCard');
+    if (!card) return;
+    const isConnected = state.lobby.connected;
+    const isLeader = !isConnected || state.lobby.isLeader;
+    const map = getSelectedMapMetadata();
+    const catalog = window.AntsMapCatalog;
+
+    card.classList.toggle('is-interactive', isLeader);
+    card.classList.toggle('is-readonly', !isLeader);
+    card.setAttribute('tabindex', isLeader ? '0' : '-1');
+    card.setAttribute('aria-label', isLeader ? `Selected map ${map.displayName}. Click to change map.` : `Selected map ${map.displayName}. Host chooses the map.`);
+
+    const openBtn = $('btnOpenMapPicker');
+    const openLbl = $('btnOpenMapPickerLabel');
+    if (openLbl) openLbl.textContent = isLeader ? 'Change Map' : 'Browse Maps';
+    if (openBtn) openBtn.title = isLeader ? 'Open map picker' : 'Browse available maps (read-only)';
+
+    const randBtn = $('btnQuickRandomMap');
+    if (randBtn) {
+      randBtn.classList.toggle('hidden', !isLeader);
+      randBtn.disabled = !isLeader || state.maps.length <= 1;
+    }
+    const guestHint = $('lobbyMapGuestHint');
+    if (guestHint) guestHint.classList.toggle('hidden', isLeader);
+
+    const titleEl = $('lobbySelectedMapTitle');
+    if (titleEl) {
+      titleEl.textContent = map.displayName || formatMapLabel(map.file);
+      titleEl.title = map.file || '';
+    }
+
+    const catEl = $('lobbySelectedMapCatBadge');
+    if (catEl) {
+      const cat = map.category === 'official' ? 'official' : map.category === 'approved' ? 'approved' : 'community';
+      catEl.className = `selected-map-cat-badge is-${cat}`;
+      catEl.textContent = cat === 'official' ? 'Official' : cat === 'approved' ? 'Approved' : 'Community';
+    }
+
+    const playsEl = $('lobbySelectedMapPlaysBadge');
+    if (playsEl) {
+      const plays = typeof map.plays === 'number' && Number.isFinite(map.plays) ? Math.max(0, Math.floor(map.plays)) : 0;
+      playsEl.className = plays >= 10
+        ? 'selected-map-plays-badge is-hot'
+        : plays > 0
+          ? 'selected-map-plays-badge is-played'
+          : 'selected-map-plays-badge';
+      const playsText = catalog && typeof catalog.formatPlaysLabel === 'function'
+        ? catalog.formatPlaysLabel(plays)
+        : (plays === 1 ? '1 play' : `${plays} plays`);
+      playsEl.textContent = `\u25b6 ${playsText}`;
+    }
+
+    const warnEl = $('lobbySelectedMapWarnBadge');
+    if (warnEl) {
+      if (map.online === false) {
+        warnEl.textContent = 'Offline Only';
+        warnEl.title = map.onlineWhy ? `Not eligible for online rooms (${map.onlineWhy})` : 'Offline only';
+        warnEl.classList.remove('hidden');
+      } else if (map.heavy) {
+        warnEl.textContent = 'Heavy';
+        warnEl.title = 'High starting ant count';
+        warnEl.classList.remove('hidden');
+      } else {
+        warnEl.textContent = '';
+        warnEl.classList.add('hidden');
+      }
+    }
+
+    const specsEl = $('lobbySelectedMapSpecs');
+    if (specsEl) {
+      clearNode(specsEl);
+      const tierLabel = catalog && typeof catalog.sizeTierLabel === 'function'
+        ? catalog.sizeTierLabel(map.sizeTier)
+        : '';
+      if (map.width > 0 && map.height > 0) {
+        const dimLabel = tierLabel && tierLabel !== 'Unknown'
+          ? `${map.width}\u00d7${map.height} \u00b7 ${tierLabel}`
+          : `${map.width}\u00d7${map.height}`;
+        specsEl.appendChild(el('span', 'selected-map-spec-pill', dimLabel));
+      } else if (tierLabel && tierLabel !== 'Unknown') {
+        specsEl.appendChild(el('span', 'selected-map-spec-pill', tierLabel));
+      }
+      if (map.players > 0) {
+        specsEl.appendChild(el('span', 'selected-map-spec-pill', `${map.players}P`));
+      }
+      if (map.minutes > 0) {
+        specsEl.appendChild(el('span', 'selected-map-spec-pill', `${map.minutes} min`));
+      }
+      if (map.maker) {
+        specsEl.appendChild(el('span', 'selected-map-spec-pill is-maker', `by ${map.maker}`));
+      }
+    }
+
+    const descEl = $('lobbySelectedMapDesc');
+    if (descEl) {
+      const desc = typeof map.description === 'string' ? map.description.trim() : '';
+      if (desc) {
+        descEl.textContent = desc;
+        descEl.title = desc;
+        descEl.classList.remove('hidden');
+      } else {
+        descEl.textContent = '';
+        descEl.classList.add('hidden');
+      }
+    }
+
+    const img = $('lobbySelectedMapImg');
+    const fb = $('lobbySelectedMapFallback');
+    const fbInit = $('lobbySelectedMapInitials');
+    const fbDims = $('lobbySelectedMapDimsFb');
+    if (img && fb) {
+      const cleanName = String(map.displayName || map.file || '??').replace(/[^A-Za-z0-9 ]+/g, ' ').trim();
+      const parts = cleanName.split(/\s+/).filter(Boolean);
+      const initials = parts.length >= 2 ? (parts[0][0] + parts[1][0]).toUpperCase() : (cleanName.slice(0, 2).toUpperCase() || '??');
+      if (fbInit) fbInit.textContent = initials;
+      if (fbDims) fbDims.textContent = map.width > 0 && map.height > 0 ? `${map.width}\u00d7${map.height}` : '';
+
+      const seq = ++state.selectedMapImgSeq;
+      const primarySrc = toImageSrc(map.previewPath, map.file || map.name);
+      const fallbackSrc = toFallbackImageSrc(map.thumb, map.file || map.name);
+      const initialSrc = primarySrc || fallbackSrc;
+
+      if (!initialSrc) {
+        img.classList.add('hidden');
+        fb.classList.remove('hidden');
+      } else {
+        let triedFallback = initialSrc === fallbackSrc;
+        img.onload = () => {
+          if (seq !== state.selectedMapImgSeq) return;
+          img.classList.remove('hidden');
+          fb.classList.add('hidden');
+        };
+        img.onerror = () => {
+          if (seq !== state.selectedMapImgSeq) return;
+          if (!triedFallback && fallbackSrc && fallbackSrc !== initialSrc) {
+            triedFallback = true;
+            img.src = fallbackSrc;
+            return;
+          }
+          img.classList.add('hidden');
+          fb.classList.remove('hidden');
+        };
+        img.alt = map.displayName || formatMapLabel(map.file);
+        img.classList.remove('hidden');
+        fb.classList.add('hidden');
+        if (img.getAttribute('src') !== initialSrc) {
+          img.src = initialSrc;
+        }
+      }
+    }
+  }
+
+  function openMapPickerModal() {
+    const modal = $('mapPickerModal');
+    if (!modal) return;
+    closeColorPopover();
+
+    const isLeader = !state.lobby.connected || state.lobby.isLeader;
+    const titleEl = $('mapPickerModalTitle');
+    const subEl = $('mapPickerModalSubtitle');
+    if (titleEl) titleEl.textContent = isLeader ? 'Choose Map' : 'Browse Maps';
+    if (subEl) {
+      subEl.textContent = isLeader
+        ? 'Select a map to update your lobby and close automatically'
+        : 'Host controls map selection \u2014 browsing catalog in read-only mode';
+    }
+
+    const picker = ensureMapPicker();
+    if (picker) {
+      picker.setDisabled(!isLeader);
+      picker.setSelected(state.lobby.selectedMapName);
+    }
+
+    if (!modal.open) {
+      if (typeof modal.showModal === 'function') {
+        modal.showModal();
+      } else {
+        modal.setAttribute('open', '');
+      }
+    }
+
+    if (picker && typeof picker.focusSearch === 'function' && window.innerWidth > 960) {
+      requestAnimationFrame(() => picker.focusSearch());
+    }
+  }
+
+  function closeMapPickerModal() {
+    const modal = $('mapPickerModal');
+    if (!modal) return;
+    if (modal.open) {
+      if (typeof modal.close === 'function') modal.close();
+      else modal.removeAttribute('open');
+    }
+  }
+
+  function pickQuickRandomMap() {
+    const isConnected = state.lobby.connected;
+    const isLeader = !isConnected || state.lobby.isLeader;
+    if (!isLeader || !state.maps.length) return;
+    const currentKey = String(state.lobby.selectedMapName || '').toLowerCase();
+    let pool = isConnected ? state.maps.filter((m) => m && m.online !== false) : state.maps.slice();
+    if (!pool.length) pool = state.maps.slice();
+    const others = pool.length > 1
+      ? pool.filter((m) => String(m.file || m.name || '').toLowerCase() !== currentKey)
+      : pool;
+    const chosen = others[Math.floor(Math.random() * others.length)] || pool[0];
+    if (!chosen) return;
+    const nextFile = chosen.file || chosen.name;
+    if (!nextFile) return;
+    state.lobby.selectedMapName = nextFile;
+    if (state.mapPickerCtrl) state.mapPickerCtrl.setSelected(nextFile);
+    pushLobbyPlan({ map: nextFile });
+    renderSelectedMapCard();
+    updateLaunchSummary();
+    sendHubPresence();
+    showToast(`Map set to ${chosen.displayName || formatMapLabel(nextFile)}`);
+  }
+
+  function ensureMapPicker() {
+    if (state.mapPickerCtrl) return state.mapPickerCtrl;
+    const mount = $('mapPickerMount');
+    if (!mount || !window.AntsMapPicker || typeof window.AntsMapPicker.create !== 'function') {
+      return null;
+    }
+    state.mapPickerCtrl = window.AntsMapPicker.create({
+      container: mount,
+      getImageSrc: (map) => toImageSrc(map && map.previewPath, map && (map.file || map.name)),
+      getFallbackImageSrc: (map) => toFallbackImageSrc(map && map.thumb, map && (map.file || map.name)),
+      onSelect: (map) => {
+        if (!map) return;
+        const isLeader = !state.lobby.connected || state.lobby.isLeader;
+        if (!isLeader) return;
+        const nextFile = map.file || map.name;
+        if (!nextFile) return;
+        state.lobby.selectedMapName = nextFile;
+        pushLobbyPlan({ map: nextFile });
+        renderSelectedMapCard();
+        updateLaunchSummary();
+        sendHubPresence();
+        closeMapPickerModal();
+      },
+    });
+    return state.mapPickerCtrl;
+  }
+
+  function syncMapPickerCatalog() {
+    const countLabel = `${state.maps.length} ${state.maps.length === 1 ? 'map' : 'maps'}`;
+    const badge = $('mapCatalogCountBadge');
+    if (badge) badge.textContent = countLabel;
+    const lobbyBadge = $('lobbyMapCountBadge');
+    if (lobbyBadge) lobbyBadge.textContent = countLabel;
+    const picker = ensureMapPicker();
+    if (picker) {
+      picker.setMaps(state.maps);
+    }
+    if (!findMapInCatalog(state.lobby.selectedMapName) && state.maps.length > 0) {
+      state.lobby.selectedMapName = state.maps[0].file || state.maps[0].name;
+    }
+    if (picker) picker.setSelected(state.lobby.selectedMapName);
+    renderSelectedMapCard();
+  }
+
+  async function refreshMapCatalog() {
+    try {
+      const maps = await platform.listMaps();
+      if (Array.isArray(maps) && maps.length > 0) {
+        state.maps = maps;
+        state.lastMapsRefreshAt = Date.now();
+        syncMapPickerCatalog();
+        updateLaunchSummary();
+      }
+    } catch (_err) {}
+  }
+
+  function renderMapPicker() {
+    const picker = ensureMapPicker();
+    if (!picker) return;
+    const isLeader = !state.lobby.connected || state.lobby.isLeader;
+    if (state.maps.length > 0 && !findMapInCatalog(state.lobby.selectedMapName)) {
+      state.lobby.selectedMapName = state.maps[0].file || state.maps[0].name;
+    }
+    picker.setDisabled(!isLeader);
+    picker.setSelected(state.lobby.selectedMapName);
+  }
+
+  function updateLaunchSummary() {
+    const mapObj = findMapInCatalog(state.lobby.selectedMapName);
+    const mapLabel = mapObj ? mapObj.displayName : formatMapLabel(state.lobby.selectedMapName);
+    const lightLabel = LIGHTING_LABELS[state.lobby.lighting] || 'Daylight';
+    const dispLabel = state.settings.displayMode === 'windowed' ? `Windowed ${state.settings.resolution}` : 'Fullscreen';
+    $('launchSummaryText').textContent = `${mapLabel} \u00b7 ${lightLabel} \u00b7 ${dispLabel}`;
+
+    const isConnected = state.lobby.connected;
+    const isLeader = !isConnected || state.lobby.isLeader;
+    const startBtn = $('btnStartGame');
+    const readyBtn = $('btnLobbyReady');
+    const readyLbl = $('lobbyReadyLabel');
+    const readyPill = $('lobbyReadySummaryPill');
+    const teamsApi = getTeamsApi();
+    const readyInfo = teamsApi && typeof teamsApi.computeReadySummary === 'function'
+      ? teamsApi.computeReadySummary(state.lobby.seats, isConnected, SEAT_META.map((_, i) => getSeatColorShortName(i)))
+      : { totalGuests: 0, readyGuests: 0, waitingNames: [], allReady: true };
+
+    if (readyPill) {
+      if (isConnected && readyInfo.totalGuests > 0) {
+        readyPill.classList.remove('hidden');
+        readyPill.classList.toggle('all-ready', readyInfo.allReady);
+        readyPill.classList.toggle('waiting', !readyInfo.allReady);
+        readyPill.textContent = readyInfo.allReady
+          ? `Ready: ${readyInfo.readyGuests} / ${readyInfo.totalGuests} \u2713`
+          : `Ready: ${readyInfo.readyGuests} / ${readyInfo.totalGuests}`;
+        readyPill.title = readyInfo.allReady
+          ? 'All players are ready to launch'
+          : `Waiting for: ${readyInfo.waitingNames.join(', ')}`;
+      } else {
+        readyPill.classList.add('hidden');
+      }
+    }
+
+    if (isConnected && !isLeader) {
+      startBtn.classList.add('hidden');
+      if (readyBtn) {
+        readyBtn.classList.remove('hidden');
+        readyBtn.disabled = state.gameRunning || state.lobby.starting;
+        readyBtn.classList.toggle('is-ready', Boolean(state.lobby.ready));
+        if (readyLbl) readyLbl.textContent = state.lobby.ready ? 'READY \u2713' : 'READY UP';
+      }
+      if (!state.gameRunning) {
+        $('launchStatusBadge').textContent = state.lobby.ready ? 'Ready! Waiting for host to start...' : 'Click READY UP to signal host';
+      }
+    } else {
+      startBtn.classList.remove('hidden');
+      if (readyBtn) readyBtn.classList.add('hidden');
+      let waitingNames = readyInfo.waitingNames.slice();
+      if (waitingNames.length === 0 && isConnected && window.AntsLobbyNet && state.lobby.serverRoom) {
+        const waitSeats = window.AntsLobbyNet.waitingFor(state.lobby.serverRoom);
+        waitingNames = waitSeats.map((s) => (state.lobby.serverRoom.slots[s] && state.lobby.serverRoom.slots[s].name) || SEAT_META[s].name);
+      }
+      startBtn.disabled = state.gameRunning || state.lobby.starting || state.lobby.connecting;
+      if (!state.gameRunning) {
+        $('launchStatusBadge').textContent = waitingNames.length
+          ? `Waiting for Ready: ${waitingNames.join(', ')}`
+          : (isConnected && readyInfo.totalGuests > 0 ? 'All players Ready \u2014 click START GAME!' : 'Returns to hub on exit');
+      }
+    }
+  }
+
+  // ==================== GAME LAUNCH ACTIONS ====================
+  async function launchFromLobby() {
+    const NET = window.AntsLobbyNet;
+    const mapObj = findMapInCatalog(state.lobby.selectedMapName);
+    const mapArg = mapObj ? mapObj.path || mapObj.file || mapObj.name : state.lobby.selectedMapName;
+
+    let playerSeat = 0;
+    let humanCount = 0;
+    const bots = [];
+    state.lobby.seats.forEach((seat, idx) => {
+      if (seat.role === 'you') { playerSeat = idx; humanCount++; }
+      else if (seat.role === 'human') humanCount++;
+      else if (seat.role.startsWith('bot-')) bots.push({ seat: idx, level: seat.role.slice(4) });
+    });
+
+    // Connected to live server lobby over /ws
+    if (state.lobbyClient && state.lobbyClient.canAct()) {
+      if (!state.lobbyClient.isLeader()) {
+        showToast('Only the lobby leader can start the match.', true);
+        return;
+      }
+      const totalPlayers = humanCount + bots.length;
+      if (totalPlayers >= 2) {
+        if (NET && state.lobby.serverRoom) {
+          const unready = NET.waitingFor(state.lobby.serverRoom);
+          if (unready.length > 0) {
+            const names = unready.map((s) => (state.lobby.serverRoom.slots[s] && state.lobby.serverRoom.slots[s].name) || SEAT_META[s].name);
+            showToast(`Waiting for ${names.join(', ')} to Ready up.`, true);
+            return;
+          }
+        }
+        const sent = state.lobbyClient.start();
+        if (!sent) {
+          showToast('Unable to start match right now — wait a moment and try again.', true);
+        } else {
+          appendRoomChatLine('System', 'Starting match for all players...', 'sys');
+        }
+        return;
+      }
+
+      // Single player with no bots/opponents: leave the online room and run a solo practice match locally.
+      const launchTeamColors = state.lobby.customColors.slice();
+      closeColorPopover();
+      disconnectLobbyClient('leave');
+      sendCustomPresence({ at: 'play', map: state.lobby.selectedMapName, slot: state.lobby.slotNumber, pub: false });
+      const soloRes = await platform.launchGame({
+        ...buildCommonDisplayLaunchOpts(),
+        map: mapArg,
+        player: playerSeat,
+        alone: true,
+        teams: 'ffa',
+        gameMode: state.lobby.gameMode,
+        startCardSeconds: Number(state.lobby.countdown),
+        lighting: state.lobby.lighting,
+        teamColors: launchTeamColors,
+      });
+      if (!soloRes || !soloRes.ok) showToast((soloRes && soloRes.error) || 'Failed to launch game.', true);
+      else showToast('Solo match launched!');
+      pollHubState();
+      return;
+    }
+
+    // Offline local solo / bots fallback
+    closeColorPopover();
+    const teamsApi = getTeamsApi();
+    let localTeamsArg = 'ffa';
+    if (state.lobby.teams === 'custom') {
+      const [a, b] = ensureCustomTeamPair();
+      localTeamsArg = teamsApi ? teamsApi.formatTeamsCliArg(a, b) : `${a}+${b}`;
+    }
+    const opts = {
+      ...buildCommonDisplayLaunchOpts(),
+      map: mapArg,
+      player: playerSeat,
+      startCardSeconds: Number(state.lobby.countdown),
+      teams: localTeamsArg,
+      gameMode: state.lobby.gameMode,
+      lighting: state.lobby.lighting,
+      teamColors: state.lobby.customColors.slice(),
+    };
+    if (bots.length === 0) opts.alone = true;
+    else opts.bots = bots;
+
+    appendRoomChatLine('System', `Launching ${formatMapLabel(state.lobby.selectedMapName)}...`, 'sys');
+    const res = await platform.launchGame(opts);
+    if (!res || !res.ok) showToast((res && res.error) || 'Failed to launch game.', true);
+    else showToast('Match launched!');
+  }
+
+  async function joinOnlineRoom(code, slotNumber) {
+    const clean = String(code || '').trim().toLowerCase().replace(/\s+/g, '-');
+    if (!clean) { showToast('Enter a room code to join.', true); return; }
+    if (window.AntsLobbyNet) {
+      openUnifiedLobby({
+        visibility: 'invite',
+        joinCode: clean,
+        slotNumber: Number.isInteger(slotNumber) && slotNumber >= 1 ? slotNumber : (parseRoomSlotSafe(clean) || null),
+      });
+      return;
+    }
+    const res = await platform.launchGame({
+      ...buildCommonDisplayLaunchOpts(),
+      joinUrl: platform.normalizeServerUrl(state.settings.serverUrl),
+      room: clean,
+      lighting: state.lobby.lighting,
+    });
+    if (!res || !res.ok) showToast((res && res.error) || `Could not join room ${clean}.`, true);
+    else showToast(`Joining room ${clean}...`);
+  }
+
+  async function spectateLiveMatch(match) {
+    if (!match || !match.id) return;
+    const res = await platform.launchGame({
+      ...buildCommonDisplayLaunchOpts(),
+      liveId: match.id,
+      lighting: state.lobby.lighting,
+    });
+    if (!res || !res.ok) {
+      showToast((res && res.error) || `Live match stream unavailable for ${formatMapLabel(match.map)}.`, true);
+    } else {
+      showToast(`Spectating ${formatMapLabel(match.map)}...`);
+    }
+  }
+
+  // ==================== GLOBAL CHAT & ONLINE PLAYERS ====================
+  function buildHubWsUrl() {
+    return platform.normalizeServerUrl(state.settings.serverUrl).replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://') + '/hub/ws';
+  }
+
+  function applyWhoRowsMessage(msg) {
+    if (!state.whoRowsById || msg.full === true) {
+      state.whoRowsById = new Map();
+    }
+    if (Array.isArray(msg.gone)) {
+      for (const id of msg.gone) state.whoRowsById.delete(id);
+    }
+    if (Array.isArray(msg.rows)) {
+      for (const row of msg.rows) {
+        if (!row || typeof row !== 'object' || typeof row.name !== 'string') continue;
+        const key = row.i !== undefined ? row.i : row.name.toLowerCase();
+        const at = typeof row.at === 'string' ? row.at.toLowerCase() : 'look';
+        if (at === 'away') {
+          state.whoRowsById.delete(key);
+          continue;
+        }
+        state.whoRowsById.set(key, {
+          name: row.name,
+          role: row.role || (row.mod ? 'mod' : 'none'),
+          at,
+          state: at,
+          ...(row.avatar ? { avatar: row.avatar } : row.pic ? { pic: row.pic } : {}),
+          ...(typeof row.pub === 'boolean' ? { pub: row.pub } : {}),
+          ...(typeof row.map === 'string' && row.map ? { map: row.map } : {}),
+          ...(Number.isInteger(row.slot) && row.slot > 0 ? { slot: row.slot } : {}),
+          ...(typeof row.code === 'string' && row.code ? { code: row.code } : {}),
+        });
+      }
+    }
+    state.onlinePlayers = Array.from(state.whoRowsById.values());
+    if (typeof msg.n === 'number') {
+      const guests = typeof msg.g === 'number' ? msg.g : 0;
+      state.onlineCount = Math.max(state.onlinePlayers.length, msg.n + guests);
+      updateNavStats();
+    }
+    renderSidebarPlayers();
+    if (state.activeView === 'lobby' && !state.colorPopover.el) renderSeatCards();
+  }
+
+  function describeHubError(code) {
+    switch (String(code || '')) {
+      case 'login': return 'Sign in with Discord to send messages.';
+      case 'rate': return 'Slow down — you are sending messages too quickly.';
+      case 'quota': return 'You reached your hourly or daily chat limit.';
+      case 'muted': return 'You are currently muted in global chat.';
+      case 'banned': return 'Your account cannot send messages in global chat.';
+      case 'young': return 'Your Discord account must be at least 7 days old to chat.';
+      case 'long': return 'That message is too long.';
+      case 'empty': return 'Cannot send an empty message.';
+      default: return `Chat notice: ${code || 'not sent'}`;
+    }
+  }
+
+  function appendGlobalChatLine(author, text, kind, tsMs, skipUnread, extra) {
+    const resolvedMs = typeof tsMs === 'number' && Number.isFinite(tsMs) ? tsMs : Date.now();
+    const meta = extra && typeof extra === 'object' ? extra : {};
+    const entry = {
+      id: Number.isInteger(meta.id) && meta.id > 0 ? meta.id : undefined,
+      ts: formatTime(resolvedMs),
+      tsMs: resolvedMs,
+      author: String(author || 'System'),
+      text: String(text || ''),
+      kind: kind || '',
+      role: meta.role || '',
+      mod: Boolean(meta.mod),
+      sys: Boolean(meta.sys || kind === 'sys'),
+      emote: Boolean(meta.emote),
+      replyTo: meta.replyTo || null,
+      reactions: meta.reactions && typeof meta.reactions === 'object' ? meta.reactions : {},
+      whisper: Boolean(meta.whisper),
+      from: meta.from || '',
+      to: meta.to || '',
+      inviteCode: meta.inviteCode || '',
+    };
+    state.globalChatLines.push(entry);
+    if (state.globalChatLines.length > MAX_CHAT_LINES) state.globalChatLines.shift();
+    if (!skipUnread) {
+      if (chatPlusCtrl) {
+        if (entry.whisper) chatPlusCtrl.noteIncomingWhisper(entry.from);
+        else chatPlusCtrl.noteIncomingLine(entry);
+      }
+      if (!state.chatExpanded || state.activeChatTab !== 'global') {
+        state.chatUnread++;
+        updateChatDockVisibility();
+      }
+      if (state.mobileTab !== 'chat') {
+        state.mobileChatUnread++;
+        updateMobileTabBadges();
+      }
+    }
+    const previewLabel = entry.whisper
+      ? `Whisper (${entry.from || entry.author}): ${entry.text}`
+      : `${entry.author}: ${entry.text}`;
+    $('chatCompactPreview').textContent = previewLabel;
+    renderGlobalChat(!skipUnread);
+  }
+
+  function renderGlobalChat(hadNewMessage) {
+    const feed = $('globalChatFeed');
+    clearNode(feed);
+    const lines = state.globalChatLines.length
+      ? state.globalChatLines
+      : [{ ts: formatTime(Date.now()), tsMs: Date.now(), author: 'System', text: 'Welcome to Ants & Uncles Global Chat. Type / for commands or @ to mention a player.', kind: 'sys', sys: true }];
+    const knownNames = chatPlusCtrl ? chatPlusCtrl.getKnownNamesSnapshot() : [];
+    let prevVisible = null;
+    for (const line of lines) {
+      if (chatPlusCtrl) {
+        const row = chatPlusCtrl.renderMessageRow(line, prevVisible, { channel: 'global', knownNames });
+        if (row) {
+          feed.appendChild(row);
+          prevVisible = line;
+        }
+      } else {
+        const row = el('div', 'chat-line');
+        row.appendChild(el('span', 'chat-ts', line.ts));
+        row.appendChild(el('span', `chat-author ${line.kind || ''}`.trim(), line.author));
+        row.appendChild(el('span', 'chat-text', line.text));
+        feed.appendChild(row);
+      }
+    }
+    if (chatPlusCtrl) chatPlusCtrl.afterFeedRendered(feed, Boolean(hadNewMessage));
+    else feed.scrollTop = feed.scrollHeight;
+  }
+
+  function disconnectGlobalChat() {
+    if (state.wsReconnectTimer) { clearTimeout(state.wsReconnectTimer); state.wsReconnectTimer = null; }
+    if (state.wsPingTimer) { clearInterval(state.wsPingTimer); state.wsPingTimer = null; }
+    if (state.ws) {
+      try { state.ws.onopen = state.ws.onmessage = state.ws.onclose = state.ws.onerror = null; state.ws.close(); } catch (_err) {}
+      state.ws = null;
+    }
+    state.wsConnected = false;
+    state.wsAuthenticated = false;
+  }
+
+  function scheduleChatReconnect() {
+    if (state.wsReconnectTimer) return;
+    const wait = state.wsBackoffMs;
+    state.wsBackoffMs = Math.min(30000, Math.floor(state.wsBackoffMs * 1.6));
+    state.wsReconnectTimer = setTimeout(() => { state.wsReconnectTimer = null; connectGlobalChat(); }, wait);
+  }
+
+  function sendHubPing() {
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+      state.wsPingSentAt = Date.now();
+      try {
+        state.ws.send(JSON.stringify({ t: 'ping', ts: state.wsPingSentAt }));
+      } catch (_err) {}
+    }
+  }
+
+  function sendCustomPresence(patch, force) {
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN || !state.wsAuthenticated) return;
+    const rawAt = (patch && typeof patch.at === 'string' ? patch.at.trim().toLowerCase() : '') || 'look';
+    const at = rawAt === 'home' ? 'look' : (rawAt === 'wait' || rawAt === 'play' ? rawAt : 'look');
+    const payload = { t: 'here', at };
+    if (patch && typeof patch.pub === 'boolean') payload.pub = patch.pub;
+    if (patch && typeof patch.map === 'string' && patch.map) payload.map = patch.map;
+    if (patch && Number.isInteger(patch.slot) && patch.slot > 0) payload.slot = patch.slot;
+    if (patch && typeof patch.code === 'string' && patch.code && payload.pub === true) payload.code = patch.code;
+    if (typeof state.myPingMs === 'number' && Number.isFinite(state.myPingMs)) {
+      payload.ping = Math.max(0, Math.min(9999, Math.round(state.myPingMs)));
+    }
+    const serialized = JSON.stringify(payload);
+    if (!force && serialized === state.lastPresenceKey) return;
+    state.lastPresenceKey = serialized;
+    try { state.ws.send(serialized); } catch (_err) {}
+  }
+
+  function sendHubPresence(force) {
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN || !state.wsAuthenticated) return;
+    const isConfirmedPublic = Boolean(
+      state.lobby.connected &&
+      state.lobby.serverRoom &&
+      state.lobby.serverRoom.isPublic === true
+    );
+    if (state.gameRunning) {
+      sendCustomPresence({
+        at: 'play',
+        map: state.lobby.selectedMapName || '',
+        slot: state.lobby.slotNumber || 0,
+        pub: isConfirmedPublic,
+      }, force);
+      return;
+    }
+    if ((state.lobbyClient || state.activeView === 'lobby') && state.lobby.roomCode) {
+      sendCustomPresence({
+        at: 'wait',
+        map: state.lobby.selectedMapName || '',
+        slot: state.lobby.slotNumber || 0,
+        pub: isConfirmedPublic,
+        code: isConfirmedPublic ? state.lobby.roomCode : '',
+      }, force);
+      return;
+    }
+    sendCustomPresence({ at: 'look' }, force);
+  }
+
+  function connectGlobalChat() {
+    disconnectGlobalChat();
+    state.lastPresenceKey = '';
+    $('globalChatStatus').textContent = 'Connecting...';
+    let ws;
+    try { ws = new WebSocket(buildHubWsUrl()); } catch (_err) {
+      $('globalChatStatus').textContent = 'Offline';
+      scheduleChatReconnect();
+      return;
+    }
+    state.ws = ws;
+
+    ws.onopen = () => {
+      state.wsConnected = true;
+      state.wsBackoffMs = 1500;
+      $('globalChatStatus').textContent = 'Connected';
+      updateNavStats();
+      sendHubPing();
+      try { ws.send(JSON.stringify({ t: 'who' })); } catch (_err) {}
+      sendHubPresence(true);
+      if (state.activeView === 'lobby' && state.lobby.roomCode) {
+        if ((!state.lobby.connected || state.lobby.isLeader) && state.lobby.customColors.some(Boolean)) {
+          broadcastRoomColors();
+        } else {
+          sendRoomColorsSync(state.lobby.roomCode);
+        }
+      }
+      state.wsPingTimer = setInterval(sendHubPing, HUB_PING_INTERVAL_MS);
+    };
+
+    ws.onmessage = (ev) => {
+      if (typeof ev.data !== 'string' || ev.data.length > 240000) return;
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch (_err) { return; }
+      if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string') return;
+
+      if (msg.t === 'pong') {
+        const sent = typeof msg.ts === 'number' && msg.ts > 0 ? msg.ts : state.wsPingSentAt;
+        if (sent > 0) {
+          const rtt = Math.max(0, Math.min(9999, Math.round(Date.now() - sent)));
+          const prev = state.myPingMs;
+          state.myPingMs = rtt;
+          if (prev === null || Math.abs(rtt - prev) >= 5) {
+            sendHubPresence(true);
+          }
+          renderSidebarPlayers();
+        }
+        return;
+      }
+
+      if (msg.t === 'welcome') {
+        state.wsAuthenticated = Boolean(msg.you && msg.you.name);
+        if (state.wsAuthenticated) {
+          const base = platform.normalizeServerUrl(state.settings.serverUrl);
+          const pic = msg.you.pic || msg.you.avatar || '';
+          const avatarUrl = pic
+            ? (String(pic).startsWith('http') ? String(pic) : `${base}/hub/pic/${encodeURIComponent(String(pic))}.png`)
+            : '';
+          state.discordUser = { name: msg.you.name, role: msg.you.role || 'none', avatarUrl };
+          modalsCtrl.closeUsernameModal();
+        } else {
+          state.discordUser = null;
+        }
+        if (typeof msg.online === 'number') state.onlineCount = msg.online;
+        if (Array.isArray(msg.history)) {
+          state.globalChatLines = [];
+          for (const h of msg.history.slice(-50)) {
+            if (h && typeof h.text === 'string') {
+              appendGlobalChatLine(
+                h.who || h.name || 'Player',
+                h.text,
+                h.sys ? 'sys' : h.mod ? 'gold' : '',
+                typeof h.at === 'number' ? h.at * 1000 : Date.now(),
+                true,
+                {
+                  id: h.id,
+                  role: h.role || '',
+                  mod: Boolean(h.mod),
+                  sys: Boolean(h.sys),
+                  emote: Boolean(h.emote),
+                  replyTo: h.replyTo || null,
+                  reactions: h.reactions || {},
+                }
+              );
+            }
+          }
+        }
+        if (Array.isArray(msg.players)) { state.onlinePlayers = msg.players; renderSidebarPlayers(); }
+        if (msg.pin && typeof msg.pin.text === 'string') {
+          state.pinnedAnnouncement = msg.pin;
+          state.pinDismissedText = '';
+        } else if (msg.pin === null) {
+          state.pinnedAnnouncement = null;
+        }
+        renderPinnedBanner();
+        updateProfileHeader();
+        updateNavStats();
+        sendHubPresence(true);
+        if (state.activeView === 'lobby') renderLobbyView();
+      } else if (msg.t === 'you') {
+        if (msg.you && msg.you.name) {
+          state.wsAuthenticated = true;
+          const base = platform.normalizeServerUrl(state.settings.serverUrl);
+          const pic = msg.you.pic || msg.you.avatar || '';
+          const avatarUrl = pic
+            ? (/^https?:\/\//i.test(String(pic)) ? String(pic) : `${base}/hub/pic/${encodeURIComponent(String(pic))}.png`)
+            : (state.discordUser && state.discordUser.avatarUrl) || '';
+          state.discordUser = { name: msg.you.name, role: msg.you.role || 'none', avatarUrl };
+        } else {
+          state.wsAuthenticated = false;
+          state.discordUser = null;
+        }
+        renderPinnedBanner();
+        updateProfileHeader();
+        renderSidebarPlayers();
+      } else if (msg.t === 'cmds' && Array.isArray(msg.rows)) {
+        state.hubCommands = msg.rows;
+      } else if (msg.t === 'pin') {
+        state.pinnedAnnouncement = msg.text ? { text: msg.text, by: msg.by || 'Staff' } : null;
+        state.pinDismissedText = '';
+        renderPinnedBanner();
+      } else if (msg.t === 'del' && typeof msg.id === 'number') {
+        state.globalChatLines = state.globalChatLines.filter((l) => l.id !== msg.id);
+        renderGlobalChat();
+      } else if (msg.t === 'reply') {
+        const text = msg.text || (msg.c === 'help' ? 'Commands: /help, /pin TEXT, /unpin, /mute NAME MIN, /unmute NAME, /kick NAME, /ban NAME, /unban NAME, /mutes, /bans' : `/${msg.c || 'cmd'}: ${msg.r || 'done'}`);
+        appendGlobalChatLine('System', text, 'sys');
+      } else if (msg.t === 'ok') {
+        appendGlobalChatLine('System', msg.text || `Done (${msg.action || 'ok'}).`, 'sys');
+      } else if (msg.t === 'line' && typeof msg.text === 'string') {
+        appendGlobalChatLine(
+          msg.who || msg.name || 'Player',
+          msg.text,
+          msg.sys ? 'sys' : msg.mod ? 'gold' : '',
+          typeof msg.at === 'number' ? msg.at * 1000 : Date.now(),
+          false,
+          {
+            id: msg.id,
+            role: msg.role || '',
+            mod: Boolean(msg.mod),
+            sys: Boolean(msg.sys),
+            emote: Boolean(msg.emote),
+            replyTo: msg.replyTo || null,
+            reactions: msg.reactions || {},
+          }
+        );
+      } else if (msg.t === 'whisper' && typeof msg.text === 'string') {
+        appendGlobalChatLine(
+          msg.from || 'Player',
+          msg.text,
+          'whisper',
+          typeof msg.at === 'number' ? msg.at * 1000 : Date.now(),
+          false,
+          {
+            id: msg.id,
+            whisper: true,
+            from: msg.from || 'Player',
+            to: msg.to || getActivePlayerName(),
+            inviteCode: msg.inviteCode || '',
+          }
+        );
+      } else if (msg.t === 'react' && Number.isInteger(msg.id) && msg.reactions && typeof msg.reactions === 'object') {
+        const targetLine = state.globalChatLines.find((l) => l && l.id === msg.id);
+        if (targetLine) {
+          targetLine.reactions = msg.reactions;
+          renderGlobalChat(false);
+        }
+      } else if (msg.t === 'online') {
+        if (typeof msg.n === 'number') state.onlineCount = msg.n;
+        else if (typeof msg.count === 'number') state.onlineCount = msg.count;
+        else if (typeof msg.online === 'number') state.onlineCount = msg.online;
+        if (Array.isArray(msg.players)) {
+          state.onlinePlayers = msg.players;
+          renderSidebarPlayers();
+          if (state.activeView === 'lobby' && !state.colorPopover.el) renderSeatCards();
+        }
+        updateNavStats();
+      } else if (msg.t === 'who') {
+        applyWhoRowsMessage(msg);
+      } else if (msg.t === 'players' && Array.isArray(msg.players)) {
+        state.onlinePlayers = msg.players;
+        renderSidebarPlayers();
+        if (state.activeView === 'lobby' && !state.colorPopover.el) renderSeatCards();
+      } else if (msg.t === 'room_colors' && typeof msg.room === 'string' && Array.isArray(msg.colors)) {
+        if (state.lobby.roomCode && msg.room === state.lobby.roomCode) {
+          const nextColors = sanitizeCustomColorsArray(msg.colors);
+          const changed = nextColors.some((c, i) => c !== (state.lobby.customColors[i] || ''));
+          if (changed) {
+            state.lobby.customColors = nextColors;
+            if (state.activeView === 'lobby') {
+              const grid = $('seatGrid');
+              if (state.colorPopover.el && grid) {
+                for (let i = 0; i < 4; i++) {
+                  const card = grid.querySelector(`.seat-card[data-seat="${i}"]`);
+                  if (card) applySeatCardAccentStyle(card, i);
+                }
+                if (state.lobby.teams === 'custom') renderCustomTeamsBar();
+              } else {
+                renderSeatCards();
+                if (state.lobby.teams === 'custom') renderCustomTeamsBar();
+              }
+            }
+          }
+        }
+      } else if (msg.t === 'err') {
+        appendGlobalChatLine('System', describeHubError(msg.code), 'sys');
+      }
+    };
+
+    ws.onclose = () => {
+      state.wsConnected = false;
+      state.wsAuthenticated = false;
+      state.discordUser = null;
+      $('globalChatStatus').textContent = 'Reconnecting...';
+      updateProfileHeader();
+      updateNavStats();
+      scheduleChatReconnect();
+    };
+  }
+
+  async function handleDiscordLogin() {
+    const res = await platform.loginDiscord();
+    if (res && res.ok) {
+      if (res.devUser) state.devUser = res.devUser;
+      showToast(res.devUser ? `Signed in as ${res.devUser}!` : 'Signed in with Discord!');
+      updateProfileHeader();
+      if (state.activeView === 'lobby') renderLobbyView();
+      connectGlobalChat();
+      return true;
+    }
+    if (res && !res.canceled && res.error) showToast(res.error, true);
+    return false;
+  }
+
+  async function handleDiscordLogout() {
+    await platform.logoutDiscord();
+    state.devUser = '';
+    state.wsAuthenticated = false;
+    state.discordUser = null;
+    updateProfileHeader();
+    if (state.activeView === 'lobby') renderLobbyView();
+    showToast('Signed out.');
+    connectGlobalChat();
+  }
+
+  function applyUpdaterStatus(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    state.updaterStatus = payload;
+    const statusLabel = $('updaterStatusLabel');
+    const pill = $('btnUpdateReady');
+    const st = payload.status || 'idle';
+    if (st === 'checking' && statusLabel) statusLabel.textContent = 'Checking for updates...';
+    else if (st === 'available' && statusLabel) statusLabel.textContent = `Update v${payload.version || ''} found. Downloading...`;
+    else if (st === 'downloading' && statusLabel) statusLabel.textContent = `Downloading update (${payload.percent || 0}%)...`;
+    else if (st === 'downloaded') {
+      if (statusLabel) statusLabel.textContent = `Update v${payload.version || ''} ready to install.`;
+      if (pill) pill.classList.remove('hidden');
+      showToast(`Update v${payload.version || ''} ready — click Update Ready to restart.`);
+    } else if (st === 'not-available' && statusLabel) {
+      statusLabel.textContent = `Up to date (v${payload.version || state.platformInfo.appVersion || '0.1.0'}).`;
+    } else if (st === 'dev' && statusLabel) {
+      statusLabel.textContent = `Development build (v${payload.version || state.platformInfo.appVersion || '0.1.0'}).`;
+    } else if (st === 'error' && statusLabel) {
+      statusLabel.textContent = payload.error || 'Could not check for updates.';
+    }
+  }
+
+  function resolvePlayerPresence(p) {
+    const st = String((p && (p.state || p.status || p.at)) || 'look').toLowerCase();
+    const mapLabel = p && p.map ? formatMapLabel(p.map) : '';
+    const slotNum = p && Number.isInteger(p.slot) && p.slot > 0 ? p.slot : 0;
+
+    if (st.includes('play') || st.includes('game')) {
+      return {
+        dotCls: 'play',
+        statusCls: 'play',
+        isActive: true,
+        detail: (p && p.detail) || (mapLabel ? `Playing \u00b7 ${mapLabel}` : 'Playing'),
+        joinCode: '',
+        slot: slotNum,
+      };
+    }
+    if (st.includes('wait') || st.includes('room') || st.includes('lobby')) {
+      const isPrivate = p && p.pub === false;
+      let detail = (p && p.detail) || '';
+      if (!detail) {
+        if (isPrivate) detail = 'Private Lobby';
+        else if (slotNum > 0 && mapLabel) detail = `Lobby #${slotNum} \u00b7 ${mapLabel}`;
+        else if (slotNum > 0) detail = `Lobby #${slotNum}`;
+        else if (mapLabel) detail = `In Lobby \u00b7 ${mapLabel}`;
+        else detail = 'In Lobby';
+      }
+      return {
+        dotCls: 'wait',
+        statusCls: 'wait',
+        isActive: true,
+        detail,
+        joinCode: !isPrivate && p && typeof p.code === 'string' && p.code ? p.code : '',
+        slot: slotNum,
+      };
+    }
+    return {
+      dotCls: 'look',
+      statusCls: '',
+      isActive: false,
+      detail: (p && p.detail) || 'Looking for a game',
+      joinCode: '',
+      slot: 0,
+    };
+  }
+
+  function renderSidebarPlayers() {
+    const list = $('playerList');
+    clearNode(list);
+    const admins = [];
+    const mods = [];
+    const playing = [];
+    const waiting = [];
+    const looking = [];
+
+    if (state.onlinePlayers.length > 0) {
+      for (const p of state.onlinePlayers) {
+        if (!p || typeof p.name !== 'string') continue;
+        const pres = resolvePlayerPresence(p);
+        const enriched = { ...p, _pres: pres };
+        if (isAdminRole(p.role)) {
+          if (state.sidebarFilter !== 'active' || pres.isActive) admins.push(enriched);
+          continue;
+        }
+        if (isModRole(p.role)) {
+          if (state.sidebarFilter !== 'active' || pres.isActive) mods.push(enriched);
+          continue;
+        }
+        if (pres.dotCls === 'play') playing.push(enriched);
+        else if (pres.dotCls === 'wait') waiting.push(enriched);
+        else looking.push(enriched);
+      }
+    } else {
+      for (const match of state.hub.live) {
+        const mapLabel = formatMapLabel(match.map);
+        for (const raw of Array.isArray(match.players) ? match.players : []) {
+          const m = /^(Green|Red|Blue|Black)(?: \((.*)\))?$/.exec(String(raw));
+          const name = m ? m[2] || m[1] : String(raw);
+          if (!/\(bot/i.test(name)) {
+            playing.push({
+              name,
+              state: 'play',
+              map: match.map,
+              detail: `Playing \u00b7 ${mapLabel}`,
+              _pres: { dotCls: 'play', statusCls: 'play', isActive: true, detail: `Playing \u00b7 ${mapLabel}`, joinCode: '', slot: match.slot || 0 },
+            });
+          }
+        }
+      }
+      for (const room of state.hub.lobbies) {
+        const slotNum = Number.isInteger(room.slot) && room.slot > 0 ? room.slot : parseRoomSlotSafe(room.code);
+        const detail = room.private
+          ? 'Private Lobby'
+          : (slotNum > 0 ? `Lobby #${slotNum} \u00b7 ${formatMapLabel(room.map)}` : `${formatMapLabel(room.map)} \u00b7 ${room.people || 1}/${room.size || 4}`);
+        waiting.push({
+          name: room.host || 'Host',
+          state: 'wait',
+          pub: !room.private,
+          slot: slotNum,
+          detail,
+          code: room.private ? '' : room.code,
+          _pres: { dotCls: 'wait', statusCls: 'wait', isActive: true, detail, joinCode: room.private ? '' : room.code, slot: slotNum },
+        });
+      }
+    }
+
+    const myNameLower = getActivePlayerName().toLowerCase();
+
+    const renderGroup = (title, items) => {
+      if (!items.length) return;
+      const group = el('div');
+      const head = el('div', 'p-group-label');
+      head.appendChild(el('span', '', title));
+      head.appendChild(el('span', '', String(items.length)));
+      group.appendChild(head);
+
+      const baseUrl = platform.normalizeServerUrl(state.settings.serverUrl);
+      for (const item of items.slice(0, 30)) {
+        const pres = item._pres || resolvePlayerPresence(item);
+        const row = el('div', 'p-row is-interactive');
+        row.setAttribute('tabindex', '0');
+        const directPing = normalizePingMs(item.ping);
+        const pingVal = directPing !== null
+          ? directPing
+          : (item.name && item.name.toLowerCase() === myNameLower ? normalizePingMs(state.myPingMs) : null);
+        const { node: pingBars, tooltip: pingTooltip } = buildPingBars(pingVal);
+        row.title = `${pingTooltip} \u00b7 Right-click for options`;
+        const playerMenuPayload = {
+          name: item.name || 'Player',
+          role: item.role || 'none',
+          state: pres.dotCls,
+          detail: pres.detail,
+          joinCode: pres.joinCode || '',
+          slot: pres.slot || 0,
+        };
+        if (chatPlusCtrl) {
+          row.addEventListener('contextmenu', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            chatPlusCtrl.openPlayerMenu(playerMenuPayload, ev);
+          });
+          row.addEventListener('keydown', (ev) => {
+            if ((ev.shiftKey && ev.key === 'F10') || ev.key === 'ContextMenu') {
+              ev.preventDefault();
+              chatPlusCtrl.openPlayerMenu(playerMenuPayload, row);
+            }
+          });
+        }
+
+        const initial = (item.name || '?').charAt(0).toUpperCase();
+        const av = el('div', 'p-av');
+        const rawPic = item.pic || item.avatar || (state.discordUser && state.discordUser.name === item.name ? state.discordUser.avatarUrl : '');
+        const avatarUrl = rawPic
+          ? (/^https?:\/\//i.test(String(rawPic)) ? String(rawPic) : `${baseUrl}/hub/pic/${encodeURIComponent(String(rawPic))}.png`)
+          : '';
+        if (avatarUrl) {
+          const img = el('img');
+          img.src = avatarUrl;
+          img.alt = item.name || '';
+          img.onerror = () => {
+            img.remove();
+            av.insertBefore(document.createTextNode(initial), av.firstChild);
+          };
+          av.appendChild(img);
+        } else {
+          av.appendChild(document.createTextNode(initial));
+        }
+        av.appendChild(el('span', `p-dot ${pres.dotCls}`));
+        row.appendChild(av);
+
+        const info = el('div', 'p-info');
+        const nameEl = el('div', 'p-name');
+        nameEl.title = pingTooltip;
+        nameEl.appendChild(document.createTextNode(item.name || 'Player'));
+        appendRoleBadge(nameEl, item.role);
+        info.appendChild(nameEl);
+        info.appendChild(el('div', `p-status ${pres.statusCls}`.trim(), pres.detail));
+        row.appendChild(info);
+
+        const rightMeta = el('div', 'p-right-meta');
+        rightMeta.appendChild(pingBars);
+
+        const canJoinRoom = Boolean(pres.joinCode) && !(state.activeView === 'lobby' && state.lobby.roomCode === pres.joinCode);
+        if (canJoinRoom) {
+          const joinBtn = el('button', 'p-join', 'Join');
+          joinBtn.type = 'button';
+          joinBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            setMobilePlayersDrawer(false);
+            joinOnlineRoom(pres.joinCode, pres.slot || null);
+          });
+          rightMeta.appendChild(joinBtn);
+        }
+        if (chatPlusCtrl) {
+          const moreBtn = el('button', 'p-more-btn', '\u22ef');
+          moreBtn.type = 'button';
+          moreBtn.title = `Player actions for ${item.name || 'Player'}`;
+          moreBtn.setAttribute('aria-label', `Player actions for ${item.name || 'Player'}`);
+          moreBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            chatPlusCtrl.openPlayerMenu(playerMenuPayload, moreBtn);
+          });
+          rightMeta.appendChild(moreBtn);
+        }
+        row.appendChild(rightMeta);
+        group.appendChild(row);
+      }
+      list.appendChild(group);
+    };
+
+    renderGroup('Administrators', admins);
+    renderGroup('Moderators', mods);
+    renderGroup('Playing', playing);
+    renderGroup('Waiting', waiting);
+    if (state.sidebarFilter !== 'active') renderGroup('Looking', looking);
+
+    if (!list.firstChild) {
+      const empty = el('div', 'p-status', state.hub.online || state.wsConnected ? 'No players listed right now.' : 'Offline — Bot matches available.');
+      empty.style.padding = '12px 4px';
+      list.appendChild(empty);
+    }
+  }
+
+  function renderSidebarAntShowcase() {
+    const stage = $('sidebarShowcaseStage');
+    const tagEl = $('sidebarShowcaseTag');
+    const labelEl = $('sidebarShowcaseLabel');
+    if (!stage || !SIDEBAR_ANT_SHOWCASE.length) return;
+    const item = SIDEBAR_ANT_SHOWCASE[state.sidebarShowcaseIdx % SIDEBAR_ANT_SHOWCASE.length];
+    clearNode(stage);
+
+    const flankImg = el('img', 'sidebar-ant-flank');
+    flankImg.src = lobbyArtSrcForFile(item.flank);
+    flankImg.alt = '';
+    flankImg.loading = 'lazy';
+    flankImg.setAttribute('aria-hidden', 'true');
+    flankImg.onerror = () => { flankImg.style.display = 'none'; };
+    stage.appendChild(flankImg);
+
+    const primaryImg = el('img', 'sidebar-ant-primary');
+    primaryImg.src = lobbyArtSrcForFile(item.primary);
+    primaryImg.alt = '';
+    primaryImg.loading = 'lazy';
+    primaryImg.setAttribute('aria-hidden', 'true');
+    primaryImg.onerror = () => { primaryImg.style.display = 'none'; };
+    stage.appendChild(primaryImg);
+
+    if (tagEl) tagEl.textContent = item.tag;
+    if (labelEl) labelEl.textContent = item.label;
+  }
+
+  function initSidebarAntShowcase() {
+    renderSidebarAntShowcase();
+    const box = $('sidebarAntShowcase');
+    const cycleNext = () => {
+      state.sidebarShowcaseIdx = (state.sidebarShowcaseIdx + 1) % SIDEBAR_ANT_SHOWCASE.length;
+      renderSidebarAntShowcase();
+    };
+    if (box) {
+      box.addEventListener('click', cycleNext);
+      box.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          cycleNext();
+        }
+      });
+    }
+    if (state.sidebarShowcaseTimer) clearInterval(state.sidebarShowcaseTimer);
+    state.sidebarShowcaseTimer = setInterval(() => {
+      if (!document.hidden) cycleNext();
+    }, 16000);
+  }
+
+  // ==================== WEB DESKTOP APP DETECTION ====================
+  function detectWebDownloadLabel() {
+    const ua = (navigator.userAgent || '').toLowerCase();
+    if (ua.includes('mac os') || ua.includes('macintosh')) return 'Download for macOS';
+    if (ua.includes('win')) return 'Download for Windows';
+    if (ua.includes('linux') && !ua.includes('android')) return 'Download for Linux';
+    return 'Download App';
+  }
+
+  function renderWebDesktopAppCta() {
+    const wrap = $('webDesktopAppCta');
+    if (!wrap || platform.isElectron) return;
+    wrap.classList.remove('hidden');
+    const openBtn = $('btnOpenDesktopApp');
+    const dlBtn = $('btnDownloadDesktopApp');
+    const installedBtn = $('btnLaunchInstalledApp');
+    if (dlBtn) dlBtn.textContent = detectWebDownloadLabel();
+    if (openBtn) openBtn.classList.toggle('hidden', !state.desktopAppDetected);
+    if (dlBtn) dlBtn.classList.toggle('hidden', state.desktopAppDetected);
+    if (installedBtn) installedBtn.classList.toggle('hidden', state.desktopAppDetected);
+  }
+
+  async function probeLocalDesktopApp(force) {
+    if (platform.isElectron) return;
+    const host = window.location && window.location.hostname ? window.location.hostname.toLowerCase() : '';
+    const isLoopback = host === '127.0.0.1' || host === 'localhost';
+    const isCoarsePointer = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse) and (max-width: 960px)').matches;
+    if (!isLoopback || isCoarsePointer) {
+      state.desktopAppDetected = false;
+      renderWebDesktopAppCta();
+      return;
+    }
+    const now = Date.now();
+    if (!force && now - state.lastBeaconProbeAt < 5000) return;
+    state.lastBeaconProbeAt = now;
+
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 800) : null;
+    try {
+      const res = await fetch(`${DESKTOP_BEACON_URL}/ping`, {
+        method: 'GET',
+        mode: 'cors',
+        cache: 'no-store',
+        signal: controller ? controller.signal : undefined,
+      });
+      if (res && res.ok) {
+        const data = await res.json().catch(() => null);
+        state.desktopAppDetected = Boolean(data && data.ok);
+      } else {
+        state.desktopAppDetected = false;
+      }
+    } catch (_err) {
+      state.desktopAppDetected = false;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    renderWebDesktopAppCta();
+  }
+
+  async function openInstalledDesktopApp() {
+    const currentRoom = state.activeView === 'lobby' && state.lobby.roomCode ? state.lobby.roomCode : '';
+    const deepLink = currentRoom ? `ants3d://join/${encodeURIComponent(currentRoom)}` : 'ants3d://open';
+    const openEndpoint = currentRoom
+      ? `${DESKTOP_BEACON_URL}/open?room=${encodeURIComponent(currentRoom)}`
+      : `${DESKTOP_BEACON_URL}/open`;
+
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 1000) : null;
+    try {
+      const res = await fetch(openEndpoint, {
+        method: 'POST',
+        mode: 'cors',
+        cache: 'no-store',
+        signal: controller ? controller.signal : undefined,
+      });
+      if (res && res.ok) {
+        showToast('Switched to Ants & Uncles Desktop App.');
+        return;
+      }
+    } catch (_err) {
+      // Fall back to custom URL scheme below.
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    window.location.href = deepLink;
+  }
+
+  // ==================== EVENT WIRING ====================
+  function wireEvents() {
+    $('brandHome').addEventListener('click', () => setActiveView('hub'));
+    $('btnPlay').addEventListener('click', () => {
+      if (state.lobbyClient && state.lobby.roomCode && state.activeView !== 'lobby') {
+        setActiveView('lobby');
+        return;
+      }
+      if (state.activeView === 'lobby' && state.lobbyClient) return;
+      modalsCtrl.openHostPrompt(null);
+    });
+    $('tabLobbies').addEventListener('click', () => setActiveView('hub'));
+    $('tabHistory').addEventListener('click', () => {
+      if (state.activeView === 'history' && typeof historyCtrl.closeMatch === 'function' && typeof historyCtrl.getActiveMatchId === 'function' && historyCtrl.getActiveMatchId()) {
+        historyCtrl.closeMatch();
+        return;
+      }
+      setActiveView('history');
+    });
+    const tabMapMaker = $('tabMapMaker');
+    if (tabMapMaker) tabMapMaker.addEventListener('click', () => setActiveView('mapmaker'));
+    const mmFrame = $('mapMakerFrame');
+    if (mmFrame) {
+      mmFrame.addEventListener('load', () => syncThemeToMapMakerFrame(state.settings.theme));
+    }
+    $('profilePill').addEventListener('click', () => modalsCtrl.openSettingsModal('appearance'));
+
+    const openDesktopBtn = $('btnOpenDesktopApp');
+    if (openDesktopBtn) openDesktopBtn.addEventListener('click', openInstalledDesktopApp);
+    const launchInstalledBtn = $('btnLaunchInstalledApp');
+    if (launchInstalledBtn) {
+      launchInstalledBtn.addEventListener('click', () => {
+        const currentRoom = state.activeView === 'lobby' && state.lobby.roomCode ? state.lobby.roomCode : '';
+        window.location.href = currentRoom ? `ants3d://join/${encodeURIComponent(currentRoom)}` : 'ants3d://open';
+      });
+    }
+
+    $('hubFilterPills').querySelectorAll('.pill').forEach((pill) => {
+      pill.addEventListener('click', () => {
+        state.hubFilter = pill.dataset.filter || 'all';
+        $('hubFilterPills').querySelectorAll('.pill').forEach((p) => p.classList.toggle('active', p === pill));
+        renderHubView();
+      });
+    });
+
+    $('hubViewToggle').querySelectorAll('.view-toggle-btn').forEach((btn) => {
+      btn.addEventListener('click', () => applyLobbyViewMode(btn.dataset.vmode, true));
+    });
+
+    $('btnQuickJoin').addEventListener('click', () => {
+      const code = $('joinCodeInput').value.trim();
+      if (code) joinOnlineRoom(code);
+      else {
+        const list = (state.hub.layout && state.hub.layout.lobbies) || state.hub.lobbies;
+        const firstOpen = list.find((r) => !r.private && r.code);
+        if (firstOpen) joinOnlineRoom(firstOpen.code, firstOpen.slot || null);
+        else showToast('No open rooms to quick-join. Enter a room code or host a game!', true);
+      }
+    });
+    $('joinCodeInput').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('btnQuickJoin').click(); } });
+    $('btnQuickHost').addEventListener('click', () => modalsCtrl.openHostPrompt(null));
+
+    $('lobbyVisToggle').querySelectorAll('.vis-opt').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (state.lobby.connected && !state.lobby.isLeader) return;
+        const nextVis = btn.dataset.vis === 'invite' ? 'invite' : 'public';
+        state.lobby.visibility = nextVis;
+        if (state.lobbyClient && state.lobbyClient.canAct() && state.lobbyClient.isLeader()) {
+          state.lobby.pendingVisibility = nextVis;
+          state.lobbyClient.setPublic(nextVis === 'public');
+          setTimeout(() => pollHubState(), 250);
+        } else if (!state.lobby.roomCode) {
+          state.lobby.roomCode = roomCodeForSlotSafe(state.lobby.slotNumber || 1, nextVis === 'invite');
+        }
+        renderLobbyView();
+        sendHubPresence(true);
+      });
+    });
+    $('btnLeaveLobby').addEventListener('click', leaveLobby);
+    $('btnCopyInvite').addEventListener('click', async () => {
+      const url = `${platform.normalizeServerUrl(state.settings.serverUrl)}/?room=${encodeURIComponent(state.lobby.roomCode)}`;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(url);
+          showToast(`Invite link copied (${state.lobby.roomCode})`);
+          return;
+        }
+      } catch (_err) {}
+      showToast(`Room code: ${state.lobby.roomCode}`);
+    });
+
+    $('lobbyTeamsSelect').addEventListener('change', (ev) => {
+      if (state.lobby.connected && !state.lobby.isLeader) return;
+      const nextMode = ev.target.value === 'custom' ? 'custom' : 'ffa';
+      state.lobby.teams = nextMode;
+      if (nextMode === 'custom') {
+        const [a, b] = ensureCustomTeamPair();
+        pushLobbyPlan({ teams: 'custom', teamA: a, teamB: b });
+      } else {
+        state.lobby.teamA = 255;
+        state.lobby.teamB = 255;
+        pushLobbyPlan({ teams: 'ffa', teamA: 255, teamB: 255 });
+      }
+      renderSeatCards();
+      renderCustomTeamsBar();
+      updateLaunchSummary();
+    });
+    $('lobbyModeSelect').addEventListener('change', (ev) => {
+      if (state.lobby.connected && !state.lobby.isLeader) return;
+      state.lobby.gameMode = ev.target.value;
+      $('lobbyModeBadge').textContent = state.lobby.gameMode === '187' ? '187' : 'Highest Score';
+      pushLobbyPlan({ gameMode: state.lobby.gameMode });
+    });
+    const lightingSel = $('lobbyLightingSelect');
+    if (lightingSel) {
+      lightingSel.addEventListener('change', (ev) => {
+        state.lobby.lighting = ev.target.value || 'day';
+        updateLaunchSummary();
+      });
+    }
+    $('lobbyCountdownSelect').addEventListener('change', (ev) => { state.lobby.countdown = Number(ev.target.value); });
+
+    $('btnStartGame').addEventListener('click', launchFromLobby);
+    const readyBtn = $('btnLobbyReady');
+    if (readyBtn) {
+      readyBtn.addEventListener('click', toggleGuestReady);
+    }
+
+    // Compact Selected Map Card + Click-to-Open / Auto-Close Map Picker Modal
+    const selectedMapCard = $('lobbySelectedMapCard');
+    if (selectedMapCard) {
+      selectedMapCard.addEventListener('click', () => {
+        const isLeader = !state.lobby.connected || state.lobby.isLeader;
+        if (isLeader) openMapPickerModal();
+      });
+      selectedMapCard.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          const isLeader = !state.lobby.connected || state.lobby.isLeader;
+          if (!isLeader) return;
+          ev.preventDefault();
+          openMapPickerModal();
+        }
+      });
+    }
+    const openMapPickerBtn = $('btnOpenMapPicker');
+    if (openMapPickerBtn) {
+      openMapPickerBtn.addEventListener('click', () => openMapPickerModal());
+    }
+    const quickRandomMapBtn = $('btnQuickRandomMap');
+    if (quickRandomMapBtn) {
+      quickRandomMapBtn.addEventListener('click', () => pickQuickRandomMap());
+    }
+    const closeMapPickerBtn = $('btnCloseMapPicker');
+    if (closeMapPickerBtn) {
+      closeMapPickerBtn.addEventListener('click', () => closeMapPickerModal());
+    }
+    const mapPickerModal = $('mapPickerModal');
+    if (mapPickerModal) {
+      mapPickerModal.addEventListener('cancel', (ev) => {
+        const active = document.activeElement;
+        if (active && active.classList && active.classList.contains('amp-search-input') && active.value) {
+          ev.preventDefault();
+          active.value = '';
+          active.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      });
+      // Fallback light-dismiss for browsers without native <dialog closedby="any">
+      if (typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
+        let pressedOutside = false;
+        const isOutside = (ev) => {
+          const r = mapPickerModal.getBoundingClientRect();
+          return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+        };
+        mapPickerModal.addEventListener('pointerdown', (ev) => {
+          pressedOutside = mapPickerModal.open && isOutside(ev);
+        });
+        mapPickerModal.addEventListener('pointerup', (ev) => {
+          if (pressedOutside && mapPickerModal.open && isOutside(ev)) {
+            closeMapPickerModal();
+          }
+          pressedOutside = false;
+        });
+      }
+    }
+
+    $('roomChatForm').addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const raw = $('roomChatInput').value.trim();
+      if (!raw) return;
+      $('roomChatInput').value = '';
+      if (roomComposerCtrl) roomComposerCtrl.recordHistory(raw);
+      if (chatPlusCtrl) {
+        chatPlusCtrl.handleComposerSubmit('room', raw);
+        return;
+      }
+      sendRoomChatTextDirect(raw);
+    });
+
+    if (chatPlusCtrl) {
+      globalComposerCtrl = chatPlusCtrl.attachComposer({
+        input: $('globalChatInput'),
+        form: $('globalChatForm'),
+        channel: 'global',
+        charCountEl: $('globalChatCharCount'),
+      });
+      roomComposerCtrl = chatPlusCtrl.attachComposer({
+        input: $('roomChatInput'),
+        form: $('roomChatForm'),
+        channel: 'room',
+        charCountEl: $('roomChatCharCount'),
+      });
+      chatPlusCtrl.bindFeedScroll($('globalChatFeed'), $('btnChatJumpLatest'));
+      chatPlusCtrl.bindFeedScroll($('roomChatFeed'), null);
+    }
+
+    const chimeBtn = $('btnToggleChatChime');
+    if (chimeBtn) {
+      chimeBtn.addEventListener('click', () => {
+        state.chatChimeMuted = !state.chatChimeMuted;
+        try { localStorage.setItem('ants_chat_chime_muted_v1', state.chatChimeMuted ? '1' : '0'); } catch (_err) {}
+        syncChatChimeButton();
+        showToast(state.chatChimeMuted ? 'Mention & whisper chime muted.' : 'Mention & whisper chime enabled.');
+      });
+    }
+
+    const mobBottomTabs = $('mobileBottomTabs');
+    if (mobBottomTabs) {
+      mobBottomTabs.querySelectorAll('[data-mobile-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => setMobileTab(btn.dataset.mobileTab || 'games'));
+      });
+    }
+    const mobPlayersBtn = $('btnMobilePlayers');
+    if (mobPlayersBtn) {
+      mobPlayersBtn.addEventListener('click', () => setMobilePlayersDrawer(!state.mobilePlayersDrawerOpen));
+    }
+    const closeMobBtn = $('btnCloseMobileSidebar');
+    if (closeMobBtn) {
+      closeMobBtn.addEventListener('click', () => setMobilePlayersDrawer(false));
+    }
+    const mobBackdrop = $('mobileDrawerBackdrop');
+    if (mobBackdrop) {
+      mobBackdrop.addEventListener('click', () => setMobilePlayersDrawer(false));
+    }
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && state.mobilePlayersDrawerOpen) {
+        setMobilePlayersDrawer(false);
+      }
+    });
+    window.addEventListener('resize', () => {
+      if (state.mobilePlayersDrawerOpen && window.innerWidth > 960) {
+        setMobilePlayersDrawer(false);
+      }
+    });
+
+    $('btnCollapseChat').addEventListener('click', () => { state.chatExpanded = false; updateChatDockVisibility(); });
+    $('btnExpandChat').addEventListener('click', () => {
+      state.chatExpanded = true;
+      if (state.activeChatTab === 'room') state.roomChatUnread = 0;
+      else state.chatUnread = 0;
+      updateChatDockVisibility();
+    });
+    $('chatTabGlobal').addEventListener('click', () => setActiveChatTab('global'));
+    $('chatTabRoom').addEventListener('click', () => setActiveChatTab('room'));
+    $('btnDiscordLogin').addEventListener('click', handleDiscordLogin);
+    $('btnDiscordLogout').addEventListener('click', handleDiscordLogout);
+    const adminBtn = $('btnAdminPanel');
+    if (adminBtn) {
+      adminBtn.addEventListener('click', () => {
+        const base = platform.normalizeServerUrl(state.settings.serverUrl);
+        if (state.platformInfo && state.platformInfo.devMode) {
+          appendGlobalChatLine('System', 'Admin commands: /help, /pin TEXT, /unpin, /mute NAME MIN, /unmute NAME, /kick NAME, /ban NAME, /unban NAME, /mutes, /bans', 'sys');
+          state.chatExpanded = true;
+          updateChatDockVisibility();
+          $('globalChatInput').focus();
+          showToast('Admin commands listed in Global Chat.');
+        } else {
+          window.open(`${base}/admin`, '_blank', 'noopener,noreferrer');
+        }
+      });
+    }
+    const unpinBtn = $('btnUnpinChat');
+    if (unpinBtn) {
+      unpinBtn.addEventListener('click', () => {
+        if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+          try { state.ws.send(JSON.stringify({ t: 'say', text: '/unpin' })); } catch (_err) {}
+        }
+      });
+    }
+    const dismissPinBtn = $('btnDismissPin');
+    if (dismissPinBtn) {
+      dismissPinBtn.addEventListener('click', () => {
+        if (state.pinnedAnnouncement) state.pinDismissedText = state.pinnedAnnouncement.text;
+        renderPinnedBanner();
+      });
+    }
+
+    // Resizable sidebar & chat dock
+    (function wireResizeHandles() {
+      const sidebar = $('rightSidebar');
+      const sbHandle = $('sidebarResizeHandle');
+      const chatDock = $('chatFull');
+      const chHandle = $('chatResizeHandle');
+
+      try {
+        const savedSb = Number(localStorage.getItem('ants_sidebar_width'));
+        if (sidebar && savedSb >= 200 && savedSb <= 460) sidebar.style.width = `${savedSb}px`;
+        const savedCh = Number(localStorage.getItem('ants_chat_height'));
+        if (chatDock && savedCh >= 120 && savedCh <= 440) chatDock.style.height = `${savedCh}px`;
+      } catch (_err) {}
+
+      if (sbHandle && sidebar) {
+        sbHandle.addEventListener('mousedown', (ev) => {
+          ev.preventDefault();
+          sbHandle.classList.add('dragging');
+          const startX = ev.clientX;
+          const startW = sidebar.getBoundingClientRect().width;
+          const onMove = (e) => {
+            const nextW = Math.max(200, Math.min(460, Math.round(startW - (e.clientX - startX))));
+            sidebar.style.width = `${nextW}px`;
+          };
+          const onUp = () => {
+            sbHandle.classList.remove('dragging');
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+            try { localStorage.setItem('ants_sidebar_width', String(Math.round(sidebar.getBoundingClientRect().width))); } catch (_err) {}
+          };
+          window.addEventListener('mousemove', onMove);
+          window.addEventListener('mouseup', onUp);
+        });
+      }
+
+      if (chHandle && chatDock) {
+        chHandle.addEventListener('mousedown', (ev) => {
+          ev.preventDefault();
+          chHandle.classList.add('dragging');
+          const startY = ev.clientY;
+          const startH = chatDock.getBoundingClientRect().height;
+          const onMove = (e) => {
+            const nextH = Math.max(120, Math.min(440, Math.round(startH - (e.clientY - startY))));
+            chatDock.style.height = `${nextH}px`;
+          };
+          const onUp = () => {
+            chHandle.classList.remove('dragging');
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+            try { localStorage.setItem('ants_chat_height', String(Math.round(chatDock.getBoundingClientRect().height))); } catch (_err) {}
+          };
+          window.addEventListener('mousemove', onMove);
+          window.addEventListener('mouseup', onUp);
+        });
+      }
+    })();
+    $('btnCheckUpdates').addEventListener('click', async () => {
+      const res = await platform.checkForUpdates();
+      if (res) applyUpdaterStatus(res);
+    });
+    $('btnUpdateReady').addEventListener('click', () => { platform.installUpdate(); });
+    platform.onUpdaterStatus(applyUpdaterStatus);
+
+    $('globalChatForm').addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const text = $('globalChatInput').value.trim();
+      if (!text) return;
+      $('globalChatInput').value = '';
+      if (globalComposerCtrl) globalComposerCtrl.recordHistory(text);
+      if (chatPlusCtrl) {
+        chatPlusCtrl.handleComposerSubmit('global', text);
+        return;
+      }
+      if (state.ws && state.ws.readyState === WebSocket.OPEN && state.wsAuthenticated) {
+        try { state.ws.send(JSON.stringify({ t: 'say', text })); } catch (_err) { showToast('Could not send message.', true); }
+      } else if (state.wsConnected && !state.wsAuthenticated) {
+        appendGlobalChatLine('System', 'Sign in with Discord to send messages.', 'sys');
+      } else {
+        appendGlobalChatLine('System', 'Chat is offline right now.', 'sys');
+      }
+    });
+
+    $('sidebarFilterTabs').querySelectorAll('button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.sidebarFilter = btn.dataset.pfilter || 'all';
+        $('sidebarFilterTabs').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
+        renderSidebarPlayers();
+      });
+    });
+
+    $('btnRefreshHistory').addEventListener('click', () => historyCtrl.refresh());
+    modalsCtrl.wireModalEvents();
+
+    platform.onGameStatus((payload) => {
+      if (!payload || typeof payload !== 'object') return;
+      if (payload.state === 'running') {
+        state.gameRunning = true;
+        $('launchStatusBadge').textContent = 'Game running...';
+        sendHubPresence(true);
+      } else if (payload.state === 'exited') {
+        state.gameRunning = false;
+        $('launchStatusBadge').textContent = 'Returns to hub on exit';
+        if (state.activeView === 'lobby' && !state.lobbyClient) {
+          state.lobby.roomCode = '';
+          state.lobby.slotNumber = null;
+          setActiveView('hub');
+        }
+        sendHubPresence(true);
+        pollHubState();
+        if (payload.code && payload.code !== 0) {
+          showToast(payload.error || `Game exited unexpectedly (code ${payload.code}).`, true);
+        } else {
+          showToast('Returned to Ants & Uncles hub.');
+        }
+        if (state.activeView === 'history') historyCtrl.refresh();
+        refreshMapCatalog();
+      } else if (payload.state === 'error') {
+        state.gameRunning = false;
+        $('launchStatusBadge').textContent = 'Launch failed';
+        sendHubPresence(true);
+        showToast(payload.error || 'Game launch error.', true);
+      }
+      updateProfileHeader();
+      updateLaunchSummary();
+    });
+
+    if (typeof platform.onDeeplinkJoin === 'function') {
+      platform.onDeeplinkJoin((room) => {
+        if (room) joinOnlineRoom(room);
+      });
+    }
+
+    if (!platform.isElectron) {
+      window.addEventListener('focus', () => probeLocalDesktopApp(false));
+    }
+
+    window.addEventListener('beforeunload', () => {
+      if (state.lobbyClient && !state.lobby.starting) {
+        disconnectLobbyClient('leave');
+      }
+    });
+  }
+
+  // ==================== BOOTSTRAP ====================
+  async function init() {
+    applyTheme(state.settings.theme);
+    loadChatChimePref();
+    wireEvents();
+    updateMobileTabLabels();
+    setMobileTab('games');
+    updateChatDockVisibility();
+    const [info, loadedSettings, maps] = await Promise.all([
+      platform.getPlatformInfo().catch(() => state.platformInfo),
+      platform.loadSettings().catch(() => platform.DEFAULT_SETTINGS),
+      platform.listMaps().catch(() => []),
+    ]);
+
+    state.platformInfo = info || state.platformInfo;
+    state.devUser = (state.platformInfo && state.platformInfo.devUser) || '';
+    state.settings = { ...platform.DEFAULT_SETTINGS, ...(loadedSettings || {}) };
+    state.settings.theme = applyTheme(state.settings.theme);
+    state.lobby.countdown = Number.isInteger(state.settings.startCardSeconds) ? state.settings.startCardSeconds : 10;
+    state.maps = Array.isArray(maps) ? maps : [];
+    state.lastMapsRefreshAt = Date.now();
+    syncMapPickerCatalog();
+
+    updateDevBadge();
+    applyLobbyViewMode(state.settings.lobbyViewMode || 'tiles', false);
+    updateProfileHeader();
+    renderGlobalChat();
+    renderHubView();
+    renderSidebarPlayers();
+    initSidebarAntShowcase();
+    runStartupSplash();
+
+    if (!platform.isElectron) {
+      renderWebDesktopAppCta();
+      probeLocalDesktopApp(true);
+    }
+
+    pollHubState();
+    state.pollTimer = setInterval(pollHubState, POLL_INTERVAL_MS);
+    connectGlobalChat();
+
+    if (!platform.isElectron && window.location && window.location.search) {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const roomParam = (params.get('room') || '').trim();
+        if (roomParam) {
+          joinOnlineRoom(roomParam);
+        }
+      } catch (_err) {}
+    }
+  }
+
+  init();
+})();

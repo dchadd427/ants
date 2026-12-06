@@ -691,7 +691,7 @@ int main() {
             }
         });
         std::cout << "\n    " << changed.size() << " maps: water 476 " << water476 << " cells, mud " << mud << ", dirt 559 " << dirt559 << ", flag 0x100 " << flag100 << ", id 1 " << id1 << ", id 2 " << id2 << "\n";
-        const std::set<std::string> want = {"!TurtleWorld.lvl", "#Turtle World.lvl", "'s 4 Player Royal.lvl", "Bloom.lvl", "Gant2.lvl", "Sand Box.lvl", "SandBox.lvl", "Turtle World.lvl", "Turtle.lvl", "Wata fight.LVL",
+        const std::set<std::string> want = {"!TurtleWorld.lvl", "#Turtle World.lvl", "4 Player Royal.lvl", "Bloom.lvl", "Gant2.lvl", "Sand Box.lvl", "SandBox.lvl", "Turtle World.lvl", "Turtle.lvl", "Wata fight.LVL",
                                             "eze jungal.lvl", "gant 2.lvl", "gauntlet2.lvl", "sand-box.lvl"};
         CHECK(changed == want);
         CHECK(water476 == 960);

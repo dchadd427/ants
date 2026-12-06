@@ -6,24 +6,24 @@
 .sb .sbchev { font-size: 24px; line-height: 1; margin-top: -3px; }
 .sb nav { display: none; }
 .sb .sbgrow { flex: 1 1 0; }
-.sb .sblive { gap: 9px; background-color: #5a1015; border-color: #2a0509; box-shadow: var(--bevel-sm), 2px 3px 0 #3a070b; }
+.sb .sblive { gap: 9px; background-color: var(--live-bg, rgba(220, 38, 38, 0.16)); border-color: var(--live-border, rgba(248, 113, 113, 0.5)); color: var(--live-text, #fecaca); box-shadow: var(--bevel-sm); }
 .sb .sblive::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: #ff5a4f; box-shadow: 0 0 7px rgba(255, 90, 79, .95); flex: none; }
 .sb .sbtn { min-width: 46px; padding: 0; }
-.sb .sbbars, .sb .sbbars::before, .sb .sbbars::after { display: block; width: 18px; height: 3px; background: var(--cream); border-radius: 1px; }
+.sb .sbbars, .sb .sbbars::before, .sb .sbbars::after { display: block; width: 18px; height: 3px; background: var(--text, var(--cream)); border-radius: 1px; }
 .sb .sbbars { position: relative; }
 .sb .sbbars::before, .sb .sbbars::after { content: ""; position: absolute; left: 0; }
 .sb .sbbars::before { top: -6px; } .sb .sbbars::after { top: 6px; }
-.sb .sbtn[aria-expanded="true"], .sb nav [aria-current] { background-color: #0b1a17; box-shadow: inset 0 0 0 2px var(--frame-hi), 3px 4px 0 var(--shadow); }
+.sb .sbtn[aria-expanded="true"], .sb nav [aria-current] { background-color: var(--accent-soft, rgba(240, 188, 86, 0.14)); border-color: var(--border-gold, var(--frame-hi)); box-shadow: inset 0 0 0 1px var(--border-gold, var(--frame-hi)); }
 .sb .sbtn[aria-expanded="true"] .sbbars, .sb .sbtn[aria-expanded="true"] .sbbars::before, .sb .sbtn[aria-expanded="true"] .sbbars::after { background: var(--gold); }
 .sb nav [aria-current] { color: var(--gold); }
 .sb .dc { flex: none; }
-.sbm { position: fixed; right: 10px; z-index: 60; width: min(316px, calc(100vw - 20px)); overflow-y: auto; overscroll-behavior: contain; padding: 6px 16px 12px; color: var(--cream); background: #050b0e; border: 3px solid var(--frame); border-color: var(--frame-hi) var(--frame-lo) var(--frame-lo) var(--frame-hi); border-radius: 4px; box-shadow: 0 0 0 2px var(--edge), 3px 4px 0 2px var(--shadow); }
-.sbm a { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: 0 4px; font-size: 18px; text-decoration: none; color: var(--cream); border-bottom: 1px solid #1d3a31; }
-.sbm a:hover { background: #0e1f1b; }
+.sbm { position: fixed; right: 10px; z-index: 60; width: min(316px, calc(100vw - 20px)); overflow-y: auto; overscroll-behavior: contain; padding: 8px 14px 12px; color: var(--text, var(--cream)); background: var(--modal-bg, #0e151f); border: 1px solid var(--border-gold, var(--frame)); border-radius: 12px; box-shadow: var(--shadow-pop, 0 18px 48px rgba(0, 0, 0, .5)); }
+.sbm a { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: 0 8px; font-size: 17px; text-decoration: none; color: var(--text, var(--cream)); border-bottom: 1px solid var(--border, rgba(255, 255, 255, .1)); border-radius: 6px; }
+.sbm a:hover { background: var(--glass-hover, rgba(24, 36, 52, .92)); }
 .sbm a[aria-current] { color: var(--gold); }
 .sbm .sbsmall { display: flex; flex-wrap: wrap; gap: 0 18px; padding: 6px 0 2px; }
-.sbm .sbsmall a { min-height: 44px; padding: 0 2px; font-size: 15px; text-decoration: underline; text-underline-offset: 3px; color: #a8cfc0; border: 0; }
-.sbm .sbver { margin: 4px 0 0; padding: 8px 4px 0; font-size: 13px; line-height: 1.3; color: #8fb3a5; border-top: 1px solid #1d3a31; overflow-wrap: anywhere; }
+.sbm .sbsmall a { min-height: 44px; padding: 0 2px; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; color: var(--text-dim, #9ab0c2); border: 0; }
+.sbm .sbver { margin: 4px 0 0; padding: 8px 4px 0; font-size: 13px; line-height: 1.3; color: var(--text-muted, #6c8094); border-top: 1px solid var(--border, rgba(255, 255, 255, .1)); overflow-wrap: anywhere; }
 .pt { margin: 4px 0 14px; }
 .pt h1 { font-size: 26px; font-weight: 500; line-height: 1.2; }
 .pt p { font-size: 15px; line-height: 1.3; max-width: 70ch; }

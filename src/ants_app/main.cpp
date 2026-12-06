@@ -7,6 +7,14 @@
 #include "ants_net/protocol.hpp"
 #endif
 
+#if defined(_WIN32)
+// Request the discrete GPU on NVIDIA Optimus and AMD PowerXpress hybrid-graphics laptops.
+extern "C" {
+__declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+#endif
+
 int main(int argc, char* argv[]) {
 #if !defined(__EMSCRIPTEN__)
     for (int i = 1; i < argc; ++i) {

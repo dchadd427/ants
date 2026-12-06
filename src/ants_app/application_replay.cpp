@@ -235,6 +235,9 @@ void Application::prepare_replay() {
 
 // The bytes of a recording are decoded and checked (the rules, the map, the roster): the file is shown, or replay_failure_ says why not
 void Application::load_replay(const std::vector<uint8_t>& bytes) {
+    replay_stats_pass_.reset();
+    replay_activity_curve_.clear();
+    replay_activity_built_turns_ = 0u;
     replay_failure_ = ReplayFailure::None;
     replay_failure_text_.clear();
     replay_file_.reset();
@@ -254,7 +257,25 @@ void Application::load_replay(const std::vector<uint8_t>& bytes) {
         replay_file_ = std::move(replay);                                  // (its head is shown: the page says who recorded it)
         return;
     }
-    if (!replay::load_map_or_embedded(*replay, std::vector<std::string>{config_.maps_dir}, replay_level_, why)) {       // (the maps folder, else the map that the file carries: a match on a test map)
+    std::vector<std::string> dirs = map_search_dirs();
+    bool map_ok = replay::load_map_or_embedded(*replay, dirs, replay_level_, why);
+    if (!map_ok && replay->embedded_map.empty()) {
+        // Try case-insensitive local resolution across Original-Ants/Maps, map_cache_dir, Community-Maps,
+        // and if still absent on desktop, auto-download from map server into map_cache_dir.
+        std::string resolved = resolve_local_map_path(replay->head.map_name, replay->head.map_hash);
+        if (resolved.empty()) {
+            std::string dl_err;
+            (void)fetch_map_blocking(replay->head.map_name, replay->head.map_hash, resolved, dl_err);
+        }
+        if (!resolved.empty()) {
+            uint64_t disk_hash = 0u;
+            if (net::hash_file(resolved, disk_hash) && disk_hash == replay->head.map_hash &&
+                replay_level_.load_from_file(resolved, nullptr, assets::LevelLimits::for_play_extended())) {
+                map_ok = true;
+            }
+        }
+    }
+    if (!map_ok) {       // (the maps folders, cache, or embedded map)
         replay_failure_ = ReplayFailure::NoMap;
         replay_failure_text_ = why;
         replay_file_ = std::move(replay);
@@ -298,6 +319,7 @@ int Application::replay_value(ReplayValue what) const noexcept {
         case ReplayValue::JumpTarget: return static_cast<int>(replay_jump_target_);
         case ReplayValue::Camera: return auto_camera_.mode() == CameraMode::Auto ? 1 : 0;
         case ReplayValue::CameraTaken: return camera_taken_;
+        case ReplayValue::FollowPlayer: return auto_camera_.follow_player();
     }
     return 0;
 }
@@ -343,7 +365,27 @@ void Application::start_replay() {
     replay_jumping_ = false;
     replay_jump_from_ = 0;
     replay_jump_target_ = 0;
+    hud_.set_on_replay_dock_command([this](const hud_3d::ReplayDockCommand& cmd) { handle_replay_dock_command(cmd); });
+    if (replay_activity_curve_.empty() || replay_activity_built_turns_ != replay_file_->total_turns) {
+        rebuild_replay_activity_curve(true);
+    }
     enter_match(true);                                                     // (the HUD and the scorecard are new, the music starts, no start dialog and no start sound)
+    sync_replay_dock_hud();
+#if !defined(__EMSCRIPTEN__)
+    if (replay_live_ && !config_.headless && !replay_live_initial_jump_done_) {
+        replay_live_initial_jump_done_ = true;
+        replay_live_poll_accum_ = 0.0f;
+        std::error_code ec;
+        const uintmax_t sz = fs::file_size(config_.replay_path, ec);
+        if (!ec) replay_live_last_size_ = sz;
+        const auto mt = fs::last_write_time(config_.replay_path, ec);
+        if (!ec) replay_live_last_mtime_ = static_cast<int64_t>(mt.time_since_epoch().count());
+        const uint32_t live_edge = replay_limit();
+        if (live_edge > 0u) {
+            replay_jump_to(live_edge);
+        }
+    }
+#endif
     report_replay_to_page();
 }
 
@@ -389,7 +431,17 @@ void Application::replay_control(ReplayControl what, int value) {
         case ReplayControl::Extend: replay_extend(); break;
         case ReplayControl::LiveOver: replay_live_ = false; break;
         case ReplayControl::SetCamera: auto_camera_.set_mode(value != 0 ? CameraMode::Auto : CameraMode::Manual); break;
+        case ReplayControl::SetFollowPlayer:
+            if (value >= 0 && value < static_cast<int>(sim::MAX_PLAYERS)) {
+                if (((replay_file_->head.roster >> value) & 1u) != 0) {
+                    auto_camera_.set_follow_player(value);
+                }
+            } else {
+                auto_camera_.set_follow_player(value);
+            }
+            break;
     }
+    sync_replay_dock_hud();
 }
 
 // The turns that may be played now: the file's end, and while the game follows a match that goes on, kLiveHoldTurns short of it (the picture would stand still between two copies of the match if it ran up to the newest turn)
@@ -417,7 +469,10 @@ void Application::replay_extend() {
     std::string why;
     if (bytes.empty() || !replay::decode(bytes.data(), bytes.size(), *later, why) || !continues(*replay_file_, *later)) return;
     if (later->complete) replay_live_ = false;
+    replay_stats_pass_.reset();
     replay_file_ = std::move(later);
+    rebuild_replay_activity_curve(true);
+    sync_replay_dock_hud();
 }
 
 // What a turn of the file does: its orders in the order they stand, then the tick. A turn with a picture is what a frame shows (post_tick); a turn of a jump is only played (the sounds and news are told once at the end).
@@ -425,7 +480,11 @@ bool Application::replay_turn(bool picture) {
     const replay::Replay& file = *replay_file_;
     const uint32_t turn = turn_of(sim_);
     if (turn >= replay_limit()) return false;
-    for (; replay_next_ < file.commands.size() && file.commands[replay_next_].turn == turn; ++replay_next_) sim_.apply_command(file.commands[replay_next_].command);
+    for (; replay_next_ < file.commands.size() && file.commands[replay_next_].turn == turn; ++replay_next_) {
+        const sim::Command& cmd = file.commands[replay_next_].command;
+        if (picture) auto_camera_.observe_command(cmd);
+        sim_.apply_command(cmd);
+    }
     sim_.tick();
     const uint32_t done = turn + 1;
     const uint32_t period = file.head.hash_period;
@@ -460,8 +519,30 @@ void Application::replay_ends() {
 }
 
 void Application::run_replay(float dt) {
-    if (!replay_file_ || replay_failure_ != ReplayFailure::None || replay_cut_) return;
+    if (!replay_file_ || replay_failure_ != ReplayFailure::None || replay_cut_) {
+        sync_replay_dock_hud();
+        return;
+    }
+#if !defined(__EMSCRIPTEN__)
+    if (replay_live_ && !config_.headless && !config_.replay_path.empty()) {
+        replay_live_poll_accum_ += dt;
+        if (replay_live_poll_accum_ >= 1.5f) {
+            replay_live_poll_accum_ = 0.0f;
+            std::error_code ec;
+            const uintmax_t sz = fs::file_size(config_.replay_path, ec);
+            const bool have_sz = !ec;
+            const auto mt = fs::last_write_time(config_.replay_path, ec);
+            const int64_t mtime = !ec ? static_cast<int64_t>(mt.time_since_epoch().count()) : replay_live_last_mtime_;
+            if ((have_sz && sz != replay_live_last_size_) || mtime != replay_live_last_mtime_) {
+                if (have_sz) replay_live_last_size_ = sz;
+                replay_live_last_mtime_ = mtime;
+                replay_extend();
+            }
+        }
+    }
+#endif
     const replay::Replay& file = *replay_file_;
+    step_replay_activity_pass();
     if (replay_jumping_) {
         for (uint32_t n = 0; n < kJumpTurnsPerFrame && turn_of(sim_) < replay_jump_target_; ++n) {
             if (!replay_turn(false)) break;
@@ -476,9 +557,13 @@ void Application::run_replay(float dt) {
             tick_accumulator_ = 0.0f;
             if (!replay_live_ && turn_of(sim_) >= file.total_turns) replay_ends();
         }
+        sync_replay_dock_hud();
         return;
     }
-    if (replay_paused_ || sim_.is_match_over()) return;
+    if (replay_paused_ || sim_.is_match_over()) {
+        sync_replay_dock_hud();
+        return;
+    }
     tick_accumulator_ += dt * replay_speed_;
     while (tick_accumulator_ >= 0.050f) {
         tick_accumulator_ -= 0.050f;
@@ -486,6 +571,178 @@ void Application::run_replay(float dt) {
     }
     if (replay_live_ && turn_of(sim_) >= replay_limit()) tick_accumulator_ = 0.0f;       // (waiting for the next copy: the time that passes meanwhile is not owed, or the picture would rush when it comes)
     if (replay_failure_ == ReplayFailure::None && !replay_live_ && turn_of(sim_) >= file.total_turns && !replay_cut_ && !sim_.is_match_over()) replay_ends();
+    sync_replay_dock_hud();
+}
+
+void Application::rebuild_replay_activity_curve(bool start_stats_pass) {
+    replay_stats_pass_.reset();
+    if (!replay_file_ || replay_failure_ != ReplayFailure::None) {
+        replay_activity_curve_.clear();
+        replay_activity_built_turns_ = 0u;
+        return;
+    }
+    // Instant command-based curve on frame 1 (zero UI stall), upgraded asynchronously/incrementally by StatsPlayback.
+    // Preserve an existing full-stats curve during live-match extensions so long matches never flicker while updating.
+    if (replay_activity_curve_.empty() || !replay_activity_curve_.has_full_stats()) {
+        replay_activity_curve_ = hud_3d::ReplayActivityCurve::from_commands(*replay_file_);
+    }
+    replay_activity_built_turns_ = replay_file_->total_turns;
+    if (!start_stats_pass || replay_file_->total_turns == 0u) return;
+
+    replay_stats_level_ = replay_level_;
+    const uint8_t roster = replay_file_->head.roster;
+    if ((roster & 0x0Fu) != 0x0Fu) {
+        replay_stats_level_ = replay_stats_level_.for_roster(roster);
+    }
+    replay_stats_pass_ = std::make_unique<replay::StatsPlayback>(*replay_file_, replay_stats_level_);
+    // For short/medium matches (<= 3 minutes), complete the combat stats pass immediately so full peaks appear on frame 1.
+    if (replay_file_->total_turns <= 3600u) {
+        replay_stats_pass_->advance(replay_file_->total_turns + 1u);
+        if (replay_stats_pass_->done()) {
+            const replay::StatsPlay sp = replay_stats_pass_->take();
+            if (sp.stats.ok) {
+                replay_activity_curve_ = hud_3d::ReplayActivityCurve::from_match_stats(sp.stats, replay_file_.get());
+            }
+            replay_stats_pass_.reset();
+        }
+    }
+}
+
+void Application::step_replay_activity_pass() {
+    if (!replay_stats_pass_ || !replay_file_) return;
+    constexpr uint32_t kBudgetTurnsPerFrame = 600u;
+    if (replay_stats_pass_->advance(kBudgetTurnsPerFrame) || replay_stats_pass_->done()) {
+        const replay::StatsPlay sp = replay_stats_pass_->take();
+        if (sp.stats.ok) {
+            replay_activity_curve_ = hud_3d::ReplayActivityCurve::from_match_stats(sp.stats, replay_file_.get());
+        }
+        replay_stats_pass_.reset();
+    }
+}
+
+void Application::sync_replay_dock_hud() {
+    if (!replay_mode_ || !replay_file_ || replay_failure_ != ReplayFailure::None || scorecard_.is_open()) {
+        if (hud_.hud_3d().replay_dock_visible()) {
+            hud_.set_replay_dock_state(hud_3d::ReplayDockState{});
+        }
+        return;
+    }
+    hud_3d::ReplayDockState ds;
+    ds.visible = true;
+    ds.is_live = replay_live_;
+    ds.state = replay_state();
+    ds.turn = turn_of(sim_);
+    ds.total_turns = replay_file_->total_turns;
+    ds.limit_turns = replay_limit();
+    ds.jump_target = replay_jump_target_;
+    ds.jump_percent = replay_value(ReplayValue::JumpPercent);
+    ds.speed_100 = replay_value(ReplayValue::Speed);
+    const uint32_t cur_ref = (ds.state == ReplayState::Jumping) ? ds.jump_target : ds.turn;
+    const uint32_t live_gap = (ds.limit_turns > cur_ref) ? (ds.limit_turns - cur_ref) : 0u;
+    ds.at_live_edge = replay_live_ && ds.state == ReplayState::Playing && live_gap <= 60u;
+    ds.follow_target = auto_camera_.follow_target();
+    ds.roster_mask = replay_file_->head.roster;
+    ds.team_names = replay_file_->head.names;
+    ds.activity = &replay_activity_curve_;
+    hud_.set_replay_dock_state(ds);
+}
+
+void Application::handle_replay_dock_command(const hud_3d::ReplayDockCommand& cmd) {
+    if (!replay_mode_ || !replay_file_ || replay_failure_ != ReplayFailure::None) return;
+    switch (cmd.kind) {
+        case hud_3d::ReplayDockCommandKind::TogglePause:
+            replay_control(ReplayControl::TogglePause, 0);
+            break;
+        case hud_3d::ReplayDockCommandKind::Restart:
+            replay_control(ReplayControl::Restart, 0);
+            break;
+        case hud_3d::ReplayDockCommandKind::SeekTurn:
+            replay_control(ReplayControl::Seek, std::max(0, cmd.value));
+            break;
+        case hud_3d::ReplayDockCommandKind::JumpRelativeSec: {
+            const int64_t base = static_cast<int64_t>(replay_jumping_ ? replay_jump_target_ : turn_of(sim_));
+            const int64_t delta = static_cast<int64_t>(cmd.value) * static_cast<int64_t>(net::kTurnsPerSecond);
+            const int64_t target = std::clamp<int64_t>(base + delta, 0, static_cast<int64_t>(replay_limit()));
+            replay_control(ReplayControl::Seek, static_cast<int>(target));
+            break;
+        }
+        case hud_3d::ReplayDockCommandKind::SetSpeed100:
+            replay_control(ReplayControl::SetSpeed, cmd.value);
+            break;
+        case hud_3d::ReplayDockCommandKind::JumpToLive:
+            replay_control(ReplayControl::SetPaused, 0);
+            replay_control(ReplayControl::SetSpeed, 100);
+            replay_control(ReplayControl::Seek, static_cast<int>(replay_limit()));
+            break;
+        case hud_3d::ReplayDockCommandKind::SetFollowTarget:
+            replay_control(ReplayControl::SetFollowPlayer, cmd.value);
+            break;
+        case hud_3d::ReplayDockCommandKind::None:
+            break;
+    }
+}
+
+bool Application::handle_replay_key_down(const SDL_KeyboardEvent& key) {
+    if (!replay_mode_ || !replay_file_ || replay_failure_ != ReplayFailure::None) return false;
+    if (hud_.is_modal_open() || scorecard_.is_open()) return false;
+    const bool ctrl_or_gui = (key.keysym.mod & KMOD_CTRL) != 0 || (key.keysym.mod & KMOD_GUI) != 0;
+    if (ctrl_or_gui) return false;
+
+    const SDL_Keycode sym = key.keysym.sym;
+    if (sym == SDLK_SPACE) {
+        if (key.repeat == 0) {
+            const ReplayState st = replay_state();
+            if (st == ReplayState::Ended || st == ReplayState::CutShort) {
+                replay_control(ReplayControl::Restart, 0);
+            } else {
+                replay_control(ReplayControl::TogglePause, 0);
+            }
+        }
+        return true;
+    }
+    if (sym == SDLK_LEFT) {
+        handle_replay_dock_command(hud_3d::ReplayDockCommand{hud_3d::ReplayDockCommandKind::JumpRelativeSec, -10});
+        return true;
+    }
+    if (sym == SDLK_RIGHT) {
+        handle_replay_dock_command(hud_3d::ReplayDockCommand{hud_3d::ReplayDockCommandKind::JumpRelativeSec, 10});
+        return true;
+    }
+    if (key.repeat == 0) {
+        if (sym == SDLK_1 || sym == SDLK_KP_1) {
+            replay_control(ReplayControl::SetFollowPlayer, 0);
+            return true;
+        }
+        if (sym == SDLK_2 || sym == SDLK_KP_2) {
+            replay_control(ReplayControl::SetFollowPlayer, 1);
+            return true;
+        }
+        if (sym == SDLK_3 || sym == SDLK_KP_3) {
+            replay_control(ReplayControl::SetFollowPlayer, 2);
+            return true;
+        }
+        if (sym == SDLK_4 || sym == SDLK_KP_4) {
+            replay_control(ReplayControl::SetFollowPlayer, 3);
+            return true;
+        }
+        if (sym == SDLK_0 || sym == SDLK_KP_0 || sym == SDLK_a) {
+            replay_control(ReplayControl::SetFollowPlayer, static_cast<int>(FollowTarget::Auto));
+            return true;
+        }
+        if (sym == SDLK_f) {
+            replay_control(ReplayControl::SetFollowPlayer, static_cast<int>(FollowTarget::Free));
+            return true;
+        }
+        if (sym == SDLK_l && replay_live_) {
+            handle_replay_dock_command(hud_3d::ReplayDockCommand{hud_3d::ReplayDockCommandKind::JumpToLive, 0});
+            return true;
+        }
+        if (sym == SDLK_ESCAPE && auto_camera_.has_follow_player()) {
+            replay_control(ReplayControl::SetFollowPlayer, static_cast<int>(FollowTarget::Free));
+            return true;
+        }
+    }
+    return false;
 }
 
 // The results' Play of the game (scorecard.hpp, set_on_watch): the desktop game keeps the file of a game on this computer in memory (last_replay_), and the viewer can jump to a turn. A match of a room has no

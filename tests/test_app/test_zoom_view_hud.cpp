@@ -504,10 +504,8 @@ void test_hud_gating(const assets::AssetArchive& arc) {
         HudRig r(arc, true);
         r.sim.form_alliance(0, 2);
         r.sim.tick();
-        r.hud.request_team_up(r.sim, 1);                              // with an ally the offer asks first: "Doing this will break your team ..."
-        check(r.hud.alliance_dialog() == HUD::AllianceDialog::BreakConfirm && !r.hud.view_zoom_allowed(), "not while an alliance dialog is open");
-        r.hud.handle_key_down('n', r.sim, r.camera);                  // No
-        check(r.hud.alliance_dialog() == HUD::AllianceDialog::None && r.hud.view_zoom_allowed(), "... and again after it is answered");
+        r.hud.request_team_up(r.sim, 1);                              // mid-game alliance dialog is suppressed
+        check(r.hud.alliance_dialog() == HUD::AllianceDialog::None && r.hud.view_zoom_allowed(), "mid-game alliance request does not open a dialog or block zoom");
     }
     {   // a press on the map is a rubber band; on the minimap a drag; on a button a captured button; the right button on the map a capture; the chat log a drag
         HudRig r(arc, true);

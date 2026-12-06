@@ -161,7 +161,7 @@ def _palmate_contour(phi: float, *, spread: float = 1.0) -> float:
 
 def _build_palmate_leaf_mesh(name: str, *, spread: float = 1.0, edge_curl: float = 0.036) -> MeshPart:
     """Build a single continuous closed 3D deeply-serrated 3-lobed maple/grapevine leaf sheet (`leaf1`, `leaf2`)."""
-    n_ang, n_rad = (36, 3) if get_lod() == "item_game" else (156, 12)
+    n_ang, n_rad = (112, 9) if get_lod() == "item_game" else (156, 12)
     phis = np.linspace(-math.pi, math.pi, n_ang, endpoint=False)
     r_max_arr = np.array([_palmate_contour(float(p), spread=spread) for p in phis], dtype=np.float64)
     side_ang = 1.04 * (0.94 + 0.06 * spread)
@@ -280,21 +280,20 @@ def _build_palmate_maple(
     )
     parts.extend([stem, foot])
 
-    if get_lod() != "item_game":
-        side_ang = 1.04 * (0.94 + 0.06 * spread)
-        for ang, ln, tag in ((0.0, 0.36, "c"), (-side_ang, 0.26, "l"), (+side_ang, 0.26, "r")):
-            rib = tint_part(
-                curved_tube(
-                    [(0.0, 0.024, -0.025), (0.48 * ln * math.sin(ang), 0.036, -0.085 - 0.48 * ln * math.cos(ang)), (ln * math.sin(ang), 0.048, -0.085 - ln * math.cos(ang))],
-                    [0.0082, 0.0052, 0.0018],
-                    samples_per_seg=4,
-                    radial_segs=8,
-                    name=f"{name}_vein_{tag}",
-                    material="item_leaf_bright",
-                ),
-                lambda p, _n: np.tile(np.array([[0.86, 1.00, 0.42]], dtype=np.float64), (len(p), 1)),
-            )
-            parts.append(rib)
+    side_ang = 1.04 * (0.94 + 0.06 * spread)
+    for ang, ln, tag in ((0.0, 0.36, "c"), (-side_ang, 0.26, "l"), (+side_ang, 0.26, "r")):
+        rib = tint_part(
+            curved_tube(
+                [(0.0, 0.024, -0.025), (0.48 * ln * math.sin(ang), 0.036, -0.085 - 0.48 * ln * math.cos(ang)), (ln * math.sin(ang), 0.048, -0.085 - ln * math.cos(ang))],
+                [0.0082, 0.0052, 0.0018],
+                samples_per_seg=4,
+                radial_segs=8,
+                name=f"{name}_vein_{tag}",
+                material="item_leaf_bright",
+            ),
+            lambda p, _n: np.tile(np.array([[0.86, 1.00, 0.42]], dtype=np.float64), (len(p), 1)),
+        )
+        parts.append(rib)
 
     for p in parts:
         sc.add("leaf", p.rotate_xyz(rx=tilt_deg, ry=yaw_deg, degrees=True))
@@ -392,7 +391,7 @@ def build_leaf4() -> SceneBuilder:
         "item_leaf4",
         yaw_deg=+10.0,
         length=0.78,
-        width_scale=0.78,
+        width_scale=0.96,
         spine_bend=-0.042,
         left_lobes=((0.20, 0.105, 0.060), (0.44, 0.145, 0.064), (0.67, 0.135, 0.064), (0.85, 0.095, 0.055)),
         right_lobes=((0.28, 0.120, 0.064), (0.54, 0.145, 0.066), (0.78, 0.115, 0.060)),
@@ -564,8 +563,6 @@ def _add_snapped_wood_end(
     )
     parts.append(core)
 
-    if get_lod() == "item_game":
-        return
     # Three sharp staggered wood splinters breaking off diagonally from the heartwood core!
     for k, (ang, ln_mul, r_mul) in enumerate(((0.4 + seed, 1.55, 0.32), (2.5 + seed, 1.25, 0.26), (4.6 + seed, 1.05, 0.24))):
         off = side * (math.cos(ang) * radius * 0.42) + ortho * (math.sin(ang) * radius * 0.36)
@@ -1025,9 +1022,8 @@ def _build_starflower(name: str, *, petal_mat: str, petal_count: int, tilt_deg: 
         )
         head_parts.append(pet)
 
-    n_stam = 4 if get_lod() == "item_game" else 7
-    for k in range(n_stam):
-        ang = 2.0 * math.pi * k / float(n_stam) + 0.4
+    for k in range(7):
+        ang = 2.0 * math.pi * k / 7.0 + 0.4
         r_tip = 0.098 if k % 2 else 0.072
         h_tip = 0.085 if k % 2 else 0.118
         fil = curved_tube(
@@ -1120,16 +1116,15 @@ def _build_purple_lily_base(
     for k in range(5):
         ang = 2.0 * math.pi * k / 5.0 + math.pi
         pet = (
-            _sculpt_lily_petal(f"lily_petal_{k}", length=0.315, width=0.165, material=petal_mat)
+            _sculpt_lily_petal(f"lily_petal_{k}", length=0.340, width=0.175, material=petal_mat)
             .rotate_xyz(rx=0.18, ry=ang)
             .translate(0.022 * math.sin(ang), 0.005 * (k % 2), 0.022 * math.cos(ang))
         )
         head_parts.append(pet)
 
     if with_stamens:
-        n_ls = 3 if get_lod() == "item_game" else 5
-        for k in range(n_ls):
-            ang = 2.0 * math.pi * k / float(n_ls) + 0.35
+        for k in range(5):
+            ang = 2.0 * math.pi * k / 5.0 + 0.35
             fil = curved_tube(
                 [(0.0, 0.018, 0.0), (0.055 * math.sin(ang), 0.095, 0.055 * math.cos(ang)), (0.110 * math.sin(ang), 0.125, 0.110 * math.cos(ang))],
                 [0.007, 0.005, 0.005],

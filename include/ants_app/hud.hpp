@@ -27,6 +27,7 @@
 #include "ants_app/screen_layout.hpp"
 #include "ants_app/shell_layout.hpp"
 #include "ants_app/status_line.hpp"
+#include "ants_app/tactical_ping.hpp"
 #include "ants_app/window_art.hpp"
 
 namespace ants::app {
@@ -108,6 +109,20 @@ public:
     const std::string& map_name() const noexcept { return hud_3d_.map_name(); }
     void set_hud_3d_entrance_progress(float progress) noexcept { hud_3d_.set_entrance_progress(progress); }
     const hud_3d::Hud3D& hud_3d() const noexcept { return hud_3d_; }
+    void set_replay_dock_state(const hud_3d::ReplayDockState& state) noexcept {
+        hud_3d_.set_replay_dock_state(state);
+        sync_hud_3d_layout();
+    }
+    void set_on_replay_dock_command(std::function<void(const hud_3d::ReplayDockCommand&)> cb) {
+        on_replay_dock_command_ = std::move(cb);
+    }
+    void set_custom_team_colors(const CustomTeamColors& colors) noexcept {
+        custom_team_colors_ = colors;
+        hud_3d_.set_custom_team_colors(colors);
+        radar_3d_cache_w_ = 0;
+        radar_3d_frame_valid_ = false;
+    }
+    const CustomTeamColors& custom_team_colors() const noexcept { return custom_team_colors_; }
     /// The rectangles that the layout places (for the widescreen work and the tests); the pedestal buttons are the pedestal slots' rectangles too
     const UIButton& help_button() const noexcept { return help_button_; }
     const UIButton& options_button() const noexcept { return options_button_; }
@@ -186,6 +201,19 @@ public:
     void spawn_click_marker(int32_t world_x, int32_t world_y) {
         if (on_spawn_click_marker_) on_spawn_click_marker_(world_x, world_y);
     }
+
+    // 4-way League-of-Legends-style teammate tactical pings
+    void set_ping_callback(std::function<void(PingKind, float, float)> cb) { ping_cb_ = std::move(cb); }
+    void add_tactical_ping(PingKind kind, uint8_t sender, std::string sender_name, float world_x, float world_y);
+    void toggle_quick_ping() noexcept { quick_ping_armed_ = !quick_ping_armed_; }
+    bool is_quick_ping_armed() const noexcept { return quick_ping_armed_; }
+    bool is_ping_wheel_active() const noexcept { return ping_wheel_.active; }
+    void begin_ping_wheel(int32_t sx, int32_t sy, float wx, float wy, bool from_minimap);
+    void update_ping_wheel(int32_t sx, int32_t sy);
+    void finish_ping_wheel();
+    void cancel_ping_wheel() noexcept;
+    const std::vector<TacticalPing>& tactical_pings() const noexcept { return tactical_pings_; }
+    const PingWheelState& ping_wheel() const noexcept { return ping_wheel_; }
 
     // Chat System & Text Input: the chat box is always active while the option "Participate In Chat" is on (there is no focus)
     const std::string& get_chat_input() const noexcept { return chat_input_; }
@@ -312,6 +340,8 @@ public:
     // Input task (Ants.exe INPUT, every 50 ms): edge scrolling with the pointer and the minimap drag; see edge_scroll.hpp. `map_w` / `map_h`
     // are the map's size in tiles. Returns true when the view moved. Nothing happens while a dialog is open or the left button is captured.
     bool input_tick(ViewportCamera& camera, uint32_t map_w, uint32_t map_h, int32_t mouse_x, int32_t mouse_y);
+    /// Continuous per-frame smooth edge scrolling and minimap panning for 3D mode (integrates dt at the same scroll rate as 50 ms classic ticks).
+    bool input_tick_smooth(ViewportCamera& camera, uint32_t map_w, uint32_t map_h, int32_t mouse_x, int32_t mouse_y, float dt);
     /// The countdown card is the only dialog that is up (protocol 21): the chat is open behind it
     bool countdown_takes_chat() const noexcept {
         return show_match_start_modal_ && match_countdown_ && !show_quit_dialog_ && !show_quick_help_ && alliance_dialog_ == AllianceDialog::None;
@@ -336,7 +366,7 @@ public:
     /// button's press there) is no reason to refuse: the gesture ends it (cancel_press). Any other press (a button, the minimap, the chat log) still is.
     bool view_gesture_allowed() const noexcept {
         return (!is_modal_open() || countdown_takes_camera()) && !chat_dragging_ && !is_radar_dragging_ && right_capture_ != 2 && !help_button_.is_pressed && !options_button_.is_pressed && !quit_button_.is_pressed && !fullscreen_button_.is_pressed &&
-               !send_to_button_.is_pressed && !team_button_.is_pressed;
+               !send_to_button_.is_pressed && !team_button_.is_pressed && !(modern_3d_hud_ && hud_3d_.replay_dock().is_captured());
     }
     /// A replay is for looking: the picture is not a place to click. With this on nothing can be picked (no click, no drag box, no corner marks, no Move and Stop buttons, no order markers, no
     /// ant voice, no Ctrl+A / H / N / P, no inspect panel) and the pointer over the map is the plain arrow; the minimap, the edge scroll, the zoom and the buttons work as ever. Only a replay
@@ -358,10 +388,10 @@ public:
     void cancel_press() noexcept;
 
     // Status line (Ants.exe PostStatus): one slot, 5 s life, flash flag; see status_line.hpp
-    void post_status(const std::string& text, bool flash = false) { status_line_.post(text, flash); }
+    void post_status(const std::string& text, bool flash = false) { status_is_selection_ = false; status_line_.post(text, flash); }
     /// Posts the original's text of a string id (flash flag from the table); `arg` fills its `%s`.
     void post_status_id(uint16_t string_id, const std::string& arg = {});
-    void clear_status() { status_line_.clear(); }
+    void clear_status() { status_is_selection_ = false; status_line_.clear(); }
     const StatusLine& status_line() const noexcept { return status_line_; }
 
     // Pointer model (Ants.exe FUN_0102737e / FUN_01027530 / FUN_010277f4 / FUN_01027b51 / FUN_01026aa3): the cursor mode decides what a
@@ -579,7 +609,7 @@ private:
     void render_match_countdown(IRenderer& renderer, const assets::AssetArchive& assets);
     CountdownCard countdown_card_now() const noexcept;            // the new card at this frame's scale and for the players that it lists
     bool handle_countdown_key(int32_t key, uint16_t mod, bool repeat);
-    bool handle_countdown_mouse_down(int32_t x, int32_t y, uint8_t button);
+    bool handle_countdown_mouse_down(int32_t x, int32_t y, uint8_t button, sim::SimulationEngine& sim, ViewportCamera& camera);
     bool handle_countdown_mouse_up(int32_t x, int32_t y, bool left_release, bool fire_quit, bool fire_all, bool fire_team);
     void render_top_bar(IRenderer& renderer, const assets::AssetArchive& assets, const sim::WorldState& world);
     void render_radar(IRenderer& renderer, const assets::AssetArchive& assets, const sim::WorldState& world, const ViewportCamera& camera);
@@ -736,6 +766,26 @@ private:
     uint32_t radar_3d_map_w_{0};
     uint32_t radar_3d_map_h_{0};
     uint64_t radar_3d_terrain_hash_{0};
+    struct RadarAntDot {
+        int32_t x{0};
+        int32_t y{0};
+        uint8_t team{0};
+    };
+    std::vector<uint8_t> radar_3d_frame_rgba_;
+    std::vector<uint16_t> radar_3d_vis_obj_;
+    std::vector<RadarAntDot> radar_3d_visible_ants_;
+    uint64_t radar_3d_frame_rev_{0};
+    uint64_t radar_3d_frame_tick_{0};
+    uint64_t radar_3d_frame_ants_hash_{0};
+    uint32_t radar_3d_frame_time_ms_{0};
+    size_t radar_3d_frame_fog_size_{0};
+    size_t radar_3d_frame_ants_count_{0};
+    size_t radar_3d_frame_plants_count_{0};
+    size_t radar_3d_frame_hills_count_{0};
+    std::array<uint8_t, sim::MAX_PLAYERS> radar_3d_frame_alliances_{};
+    uint8_t radar_3d_frame_local_player_{0};
+    bool radar_3d_frame_fog_{false};
+    bool radar_3d_frame_valid_{false};
 
     PedestalSlot left_pedestal_;
     PedestalSlot right_pedestal_;
@@ -763,6 +813,7 @@ private:
 
     // News Flash FIFO queue
     StatusLine status_line_{};
+    bool status_is_selection_{false};
     // A selection change decides the status text at the next update(): 6..11 for exactly one own ant, 12 for several, otherwise
     // the text is cleared (SetPanelMode, Ants.exe FUN_01027f07). Every selection change posts it, the additions and removals with
     // shift included (they pass 0 as the last argument); the death of a selected ant and the alliance refresh keep the text.
@@ -880,6 +931,19 @@ private:
     bool modern_3d_hud_{false};
     bool hud_3d_pointer_captured_{false};
     hud_3d::Hud3D hud_3d_{};
+    CustomTeamColors custom_team_colors_{};
+    std::function<void(const hud_3d::ReplayDockCommand&)> on_replay_dock_command_{nullptr};
+
+    // Tactical ping state & rendering helpers
+    void render_tactical_pings(IRenderer& renderer, const ViewportCamera& camera) const;
+    void render_ping_wheel(IRenderer& renderer) const;
+    void render_radar_pings(IRenderer& renderer, int32_t rx, int32_t ry, int32_t rw, int32_t rh,
+                            int64_t world_w_px, int64_t world_h_px) const;
+    std::vector<TacticalPing> tactical_pings_;
+    PingWheelState ping_wheel_{};
+    bool quick_ping_armed_{false};
+    uint64_t ping_clock_ms_{0};
+    std::function<void(PingKind, float, float)> ping_cb_{nullptr};
 };
 
 } // namespace ants::app

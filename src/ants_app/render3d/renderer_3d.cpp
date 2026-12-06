@@ -36,6 +36,143 @@ void normalize3(float v[3]) noexcept {
     }
 }
 
+void set3(float dst[3], float x, float y, float z) noexcept {
+    dst[0] = x;
+    dst[1] = y;
+    dst[2] = z;
+}
+
+void set4(float dst[4], float x, float y, float z, float w) noexcept {
+    dst[0] = x;
+    dst[1] = y;
+    dst[2] = z;
+    dst[3] = w;
+}
+
+void dir_from_az_el_deg(float az_deg, float el_deg, float out[3]) noexcept {
+    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+    const float az = az_deg * kDegToRad;
+    const float el = el_deg * kDegToRad;
+    const float ce = std::cos(el);
+    out[0] = std::cos(az) * ce;
+    out[1] = std::sin(el);
+    out[2] = std::sin(az) * ce;
+    normalize3(out);
+}
+
+void sync_fill_and_rim_from_key(PbrLightingPreset& p, float key_az_deg, float fill_el_deg, float rim_el_deg) noexcept {
+    // Complementary cool sky fill ~148 deg opposite sun, crisp backlight rim ~162 deg opposite
+    dir_from_az_el_deg(key_az_deg + 148.0f, fill_el_deg, p.terrain.fill_dir);
+    dir_from_az_el_deg(key_az_deg - 158.0f, rim_el_deg, p.rim_dir);
+}
+
+/// Builds one of the 5 lighting presets with a distinct solar/lunar direction AND smooth
+/// dynamic time-of-day solar arc (`progress` in `[0, 1]` across the match duration) so
+/// shadows, specular highlights, and warm/cool atmosphere evolve naturally as a match plays out.
+PbrLightingPreset make_lighting_preset(LightingPreset preset, float progress) noexcept {
+    const float u = std::clamp(progress, 0.0f, 1.0f);
+    PbrLightingPreset p{};
+    switch (preset) {
+        case LightingPreset::Day: {
+            // Morning East-Southeast -> High Midday Sun -> Warm Late Afternoon West-Southwest
+            const float az = 128.0f + 98.0f * u;  // 128 deg (ESE) -> 226 deg (SW)
+            const float el = 41.0f + 16.0f * std::sin(u * 3.14159265f) - 7.0f * u;  // 41 -> 53 -> 34 deg
+            dir_from_az_el_deg(az, el, p.terrain.key_dir);
+            sync_fill_and_rim_from_key(p, az, 46.0f, 26.0f);
+            // Subtle warm late-afternoon golden shift as match nears finish
+            const float warm = u * u;
+            p.terrain.key_color[0] *= (1.0f + 0.08f * warm);
+            p.terrain.key_color[1] *= (1.0f - 0.03f * warm);
+            p.terrain.key_color[2] *= (1.0f - 0.14f * warm);
+            return p;
+        }
+        case LightingPreset::Sunset: {
+            // Dramatic low Western Golden Hour sinking smoothly toward deep amber horizon
+            const float az = 212.0f + 46.0f * u;  // 212 deg (WSW) -> 258 deg (W)
+            const float el = 27.0f - 9.0f * u;    // 27 deg -> 18 deg long dramatic shadows
+            dir_from_az_el_deg(az, el, p.terrain.key_dir);
+            sync_fill_and_rim_from_key(p, az, 38.0f, 22.0f);
+            set3(p.terrain.key_color, 4.10f + 0.25f * u, 2.35f - 0.30f * u, 1.38f - 0.30f * u);
+            set3(p.terrain.fill_color, 0.42f, 0.30f, 0.56f + 0.08f * u);
+            set3(p.terrain.sky_color, 0.62f - 0.08f * u, 0.44f - 0.06f * u, 0.64f + 0.06f * u);
+            set3(p.terrain.ground_color, 0.28f, 0.19f, 0.15f);
+            p.terrain.shadow_strength = 0.70f;
+            p.terrain.shadow_softness = 1.50f;
+            set3(p.rim_color, 0.96f, 0.58f, 0.44f);
+            set3(p.env_key_tint, 1.35f, 0.86f, 0.52f);
+            set3(p.env_fill_tint, 0.58f, 0.40f, 0.72f);
+            set3(p.env_rim_tint, 1.08f, 0.68f, 0.54f);
+            p.rim_boost = 1.08f;
+            return p;
+        }
+        case LightingPreset::Night: {
+            // Crisp silver-blue full moon arcing from Northeast -> North-Northwest
+            const float az = -32.0f - 62.0f * u;  // -32 deg (NE) -> -94 deg (N/NNW)
+            const float el = 38.0f + 13.0f * std::sin(u * 3.14159265f);  // 38 -> 51 -> 38 deg
+            dir_from_az_el_deg(az, el, p.terrain.key_dir);
+            sync_fill_and_rim_from_key(p, az, 34.0f, 28.0f);
+            set3(p.terrain.key_color, 1.25f, 1.55f, 2.35f);
+            set3(p.terrain.fill_color, 0.14f, 0.20f, 0.42f);
+            set3(p.terrain.sky_color, 0.14f, 0.24f, 0.50f);
+            set3(p.terrain.ground_color, 0.08f, 0.10f, 0.16f);
+            set4(p.terrain.light_mix, 0.72f, 0.88f, 0.92f, 0.0f);
+            set4(p.light_mix, 0.72f, 0.88f, 0.92f, 0.0f);
+            set3(p.terrain.grid_color, 0.18f, 0.24f, 0.36f);
+            p.terrain.shadow_strength = 0.50f;
+            p.terrain.shadow_softness = 2.70f;
+            set3(p.rim_color, 0.48f, 0.68f, 1.14f);
+            set3(p.env_key_tint, 0.58f, 0.72f, 1.12f);
+            set3(p.env_fill_tint, 0.20f, 0.30f, 0.62f);
+            set3(p.env_rim_tint, 0.54f, 0.74f, 1.18f);
+            p.rim_boost = 1.22f;
+            return p;
+        }
+        case LightingPreset::Twilight: {
+            // Rose-violet dusk light sweeping across the Northwest horizon toward indigo blue hour
+            const float az = -126.0f - 44.0f * u;  // -126 deg (WNW) -> -170 deg (W)
+            const float el = 29.0f - 8.0f * u;     // 29 deg -> 21 deg
+            dir_from_az_el_deg(az, el, p.terrain.key_dir);
+            sync_fill_and_rim_from_key(p, az, 40.0f, 25.0f);
+            set3(p.terrain.key_color, 2.65f - 0.35f * u, 1.75f - 0.15f * u, 1.85f + 0.20f * u);
+            set3(p.terrain.fill_color, 0.32f, 0.34f, 0.72f);
+            set3(p.terrain.sky_color, 0.36f - 0.06f * u, 0.36f - 0.04f * u, 0.74f);
+            set3(p.terrain.ground_color, 0.16f, 0.14f, 0.22f);
+            set4(p.terrain.light_mix, 0.82f, 0.92f, 0.98f, 0.0f);
+            set4(p.light_mix, 0.82f, 0.92f, 0.98f, 0.0f);
+            p.terrain.shadow_strength = 0.54f;
+            p.terrain.shadow_softness = 2.35f;
+            set3(p.rim_color, 0.78f, 0.62f, 1.06f);
+            set3(p.env_key_tint, 1.08f, 0.76f, 0.84f);
+            set3(p.env_fill_tint, 0.44f, 0.46f, 0.88f);
+            set3(p.env_rim_tint, 0.86f, 0.70f, 1.12f);
+            p.rim_boost = 1.10f;
+            return p;
+        }
+        case LightingPreset::Overcast: {
+            // High diffused southern-to-southeastern cloud break drifting softly overhead
+            const float az = 48.0f + 58.0f * u;   // 48 deg (SE) -> 106 deg (S)
+            const float el = 56.0f + 8.0f * std::sin(u * 3.14159265f);  // 56 -> 64 -> 56 deg
+            dir_from_az_el_deg(az, el, p.terrain.key_dir);
+            sync_fill_and_rim_from_key(p, az, 52.0f, 34.0f);
+            set3(p.terrain.key_color, 2.35f, 2.48f, 2.62f);
+            set3(p.terrain.fill_color, 0.48f, 0.58f, 0.72f);
+            set3(p.terrain.sky_color, 0.68f, 0.78f, 0.90f);
+            set3(p.terrain.ground_color, 0.25f, 0.26f, 0.27f);
+            set4(p.terrain.light_mix, 1.05f, 0.88f, 1.02f, 0.0f);
+            set4(p.light_mix, 1.05f, 0.88f, 1.02f, 0.0f);
+            p.terrain.shadow_strength = 0.38f;
+            p.terrain.shadow_softness = 3.20f;
+            set3(p.rim_color, 0.68f, 0.78f, 0.90f);
+            set3(p.env_key_tint, 0.94f, 0.98f, 1.04f);
+            set3(p.env_fill_tint, 0.58f, 0.68f, 0.80f);
+            set3(p.env_rim_tint, 0.76f, 0.84f, 0.94f);
+            p.rim_boost = 0.78f;
+            return p;
+        }
+    }
+    return p;
+}
+
 void cross3(const float a[3], const float b[3], float out[3]) noexcept {
     out[0] = a[1] * b[2] - a[2] * b[1];
     out[1] = a[2] * b[0] - a[0] * b[2];
@@ -97,7 +234,13 @@ bool Renderer3D::init(const std::string& data_root,
         return false;
     }
 
-    if (!bundle_.load_from_dir(models_dir, true, error_out)) {
+#if defined(__EMSCRIPTEN__)
+    // Emscripten preloaded index.data is already size-checked; skip synchronous 63 MB SHA-256 on browser main thread.
+    constexpr bool kVerifyPackHashes = false;
+#else
+    constexpr bool kVerifyPackHashes = true;
+#endif
+    if (!bundle_.load_from_dir(models_dir, kVerifyPackHashes, error_out)) {
         shutdown();
         return false;
     }
@@ -186,6 +329,7 @@ bool Renderer3D::init(const std::string& data_root,
         shutdown();
         return false;
     }
+    units_.set_team_colors(custom_team_colors_);
 
     if (!items_.init(bundle_, tex_lib_, instance_vbo_)) {
         if (error_out != nullptr) *error_out = "failed to initialize 3D item renderer";
@@ -198,9 +342,12 @@ bool Renderer3D::init(const std::string& data_root,
         return false;
     }
 
+    // Always initialize the 1x1 depth-compare fallback texture so sampler2DShadow stays valid when shadows are disabled.
+    init_shadow_fallback();
+
     // Shadow map is optional: if an exotic driver rejects depth-only FBO, proceed gracefully without shadows.
     std::string shadow_err;
-    if (!init_shadow_target(&shadow_err)) {
+    if (!init_shadow_target(shadow_map_size_for(kDefaultGraphicsQuality), &shadow_err)) {
         destroy_shadow_target();
     }
 
@@ -222,17 +369,21 @@ void Renderer3D::shutdown() noexcept {
     sky_prog_.destroy();
     apron_prog_.destroy();
     if (gl::loaded()) {
+        if (shadow_fallback_tex_ != 0u) gl::delete_textures(1, &shadow_fallback_tex_);
         if (sky_vao_ != 0u) gl::delete_vertex_arrays(1, &sky_vao_);
         if (contact_vbo_ != 0u) gl::delete_buffers(1, &contact_vbo_);
         if (contact_vao_ != 0u) gl::delete_vertex_arrays(1, &contact_vao_);
         if (instance_vbo_ != 0u) gl::delete_buffers(1, &instance_vbo_);
     }
+    shadow_fallback_tex_ = 0u;
     sky_vao_ = contact_vbo_ = contact_vao_ = instance_vbo_ = 0u;
     instance_vbo_cap_ = 0u;
     combined_instances_.clear();
     vfx_data_.clear();
     bundle_.clear();
     shadow_valid_ = false;
+    shadow_target_failed_ = false;
+    failed_shadow_size_ = 0;
     frame_id_ = 0u;
     stats_ = Render3DStats{};
 }
@@ -243,6 +394,20 @@ void Renderer3D::on_level_changed() noexcept {
     shadow_valid_ = false;
     last_shadow_cx_ = last_shadow_cz_ = -1e9f;
     last_shadow_half_ = -1.0f;
+    last_shadow_match_ms_ = UINT32_MAX;
+    last_shadow_fog_ = false;
+    last_shadow_hud_team_ = 255u;
+    last_shadow_lighting_ = LightingPreset::Day;
+    last_shadow_quality_ = kDefaultGraphicsQuality;
+    last_shadow_grass_ = false;
+    last_shadow_units_ = 0u;
+    last_shadow_items_ = 0u;
+    last_shadow_pose_hash_ = 0u;
+}
+
+void Renderer3D::set_team_colors(const CustomTeamColors& overrides) {
+    custom_team_colors_ = overrides;
+    units_.set_team_colors(overrides);
 }
 
 uint64_t Renderer3D::approx_vram_bytes() const noexcept {
@@ -253,13 +418,53 @@ uint64_t Renderer3D::approx_vram_bytes() const noexcept {
                    + tex_lib_.approx_vram_bytes()
                    + instance_vbo_cap_ * sizeof(InstanceData3D);
     if (shadow_tex_ != 0u) {
-        total += static_cast<uint64_t>(kShadowMapSize) * static_cast<uint64_t>(kShadowMapSize) * 4u;
+        total += static_cast<uint64_t>(shadow_map_size_) * static_cast<uint64_t>(shadow_map_size_) * 4u;
     }
     return total;
 }
 
-bool Renderer3D::init_shadow_target(std::string* error_out) {
+bool Renderer3D::init_shadow_fallback() {
+    if (shadow_fallback_tex_ != 0u) return true;
+    gl::gen_textures(1, &shadow_fallback_tex_);
+    if (shadow_fallback_tex_ == 0u) return false;
+
+    gl::bind_texture(gl::kTexture2D, shadow_fallback_tex_);
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMinFilter, static_cast<gl::GLint>(gl::kLinear));
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kLinear));
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapS, static_cast<gl::GLint>(gl::kClampToEdge));
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapT, static_cast<gl::GLint>(gl::kClampToEdge));
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureCompareMode, static_cast<gl::GLint>(gl::kCompareRefToTexture));
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureCompareFunc, static_cast<gl::GLint>(gl::kLequal));
+    gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kDepthComponent24),
+                     1, 1, 0, gl::kDepthComponent, gl::kUnsignedInt, nullptr);
+    gl::bind_texture(gl::kTexture2D, 0u);
+
+    gl::GLuint tmp_fbo = 0u;
+    gl::gen_framebuffers(1, &tmp_fbo);
+    if (tmp_fbo != 0u) {
+        gl::bind_framebuffer(gl::kFramebuffer, tmp_fbo);
+        gl::framebuffer_texture_2d(gl::kFramebuffer, gl::kDepthAttachment, gl::kTexture2D, shadow_fallback_tex_, 0);
+        const gl::GLenum none_buf = gl::kNone;
+        gl::draw_buffers(1, &none_buf);
+        gl::read_buffer(gl::kNone);
+        if (gl::check_framebuffer_status(gl::kFramebuffer) == gl::kFramebufferComplete) {
+            gl::viewport(0, 0, 1, 1);
+            gl::disable(gl::kScissorTest);
+            gl::depth_mask(gl::kTrue);
+            gl::clear_depth(1.0f);
+            gl::clear(gl::kDepthBufferBit);
+        }
+        gl::bind_framebuffer(gl::kFramebuffer, 0u);
+        gl::delete_framebuffers(1, &tmp_fbo);
+    }
+    return true;
+}
+
+bool Renderer3D::init_shadow_target(int32_t size, std::string* error_out) {
     destroy_shadow_target();
+    const int32_t target_size = std::clamp(size, 256, 4096);
+    shadow_target_failed_ = true;
+    failed_shadow_size_ = target_size;
     gl::gen_textures(1, &shadow_tex_);
     gl::gen_framebuffers(1, &shadow_fbo_);
     if (shadow_tex_ == 0u || shadow_fbo_ == 0u) {
@@ -268,12 +473,14 @@ bool Renderer3D::init_shadow_target(std::string* error_out) {
     }
 
     gl::bind_texture(gl::kTexture2D, shadow_tex_);
-    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMinFilter, static_cast<gl::GLint>(gl::kNearest));
-    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kNearest));
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMinFilter, static_cast<gl::GLint>(gl::kLinear));
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kLinear));
     gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapS, static_cast<gl::GLint>(gl::kClampToEdge));
     gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapT, static_cast<gl::GLint>(gl::kClampToEdge));
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureCompareMode, static_cast<gl::GLint>(gl::kCompareRefToTexture));
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureCompareFunc, static_cast<gl::GLint>(gl::kLequal));
     gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kDepthComponent24),
-                     kShadowMapSize, kShadowMapSize, 0,
+                     target_size, target_size, 0,
                      gl::kDepthComponent, gl::kUnsignedInt, nullptr);
     gl::bind_texture(gl::kTexture2D, 0u);
 
@@ -283,11 +490,21 @@ bool Renderer3D::init_shadow_target(std::string* error_out) {
     gl::draw_buffers(1, &none_buf);
     gl::read_buffer(gl::kNone);
     const gl::GLenum status = gl::check_framebuffer_status(gl::kFramebuffer);
+    if (status == gl::kFramebufferComplete) {
+        gl::viewport(0, 0, target_size, target_size);
+        gl::disable(gl::kScissorTest);
+        gl::depth_mask(gl::kTrue);
+        gl::clear_depth(1.0f);
+        gl::clear(gl::kDepthBufferBit);
+    }
     gl::bind_framebuffer(gl::kFramebuffer, 0u);
     if (status != gl::kFramebufferComplete) {
         if (error_out != nullptr) *error_out = "shadow FBO incomplete";
         return false;
     }
+    shadow_map_size_ = target_size;
+    shadow_target_failed_ = false;
+    failed_shadow_size_ = 0;
     return true;
 }
 
@@ -299,6 +516,17 @@ void Renderer3D::destroy_shadow_target() noexcept {
     shadow_fbo_ = 0u;
     shadow_tex_ = 0u;
     shadow_valid_ = false;
+    last_shadow_cx_ = last_shadow_cz_ = -1e9f;
+    last_shadow_half_ = -1.0f;
+    last_shadow_match_ms_ = UINT32_MAX;
+    last_shadow_fog_ = false;
+    last_shadow_hud_team_ = 255u;
+    last_shadow_lighting_ = LightingPreset::Day;
+    last_shadow_quality_ = kDefaultGraphicsQuality;
+    last_shadow_grass_ = false;
+    last_shadow_units_ = 0u;
+    last_shadow_items_ = 0u;
+    last_shadow_pose_hash_ = 0u;
 }
 
 void Renderer3D::upload_instances(size_t& items_offset_out) {
@@ -371,10 +599,9 @@ void Renderer3D::draw_model_pass(const GlModelAsset& asset,
         pbr_prog_.set_vec4("u_jelloWobble", 0.0f, 0.0f, 0.0f, 0.0f);
     }
 
-    if (pose_rows > 0u && asset.pose_tex() != 0u) {
-        gl::active_texture(gl::kTexture4);
-        gl::bind_texture(gl::kTexture2D, asset.pose_tex());
-    }
+    gl::active_texture(gl::kTexture4);
+    gl::bind_texture(gl::kTexture2D,
+                     (pose_rows > 0u && asset.pose_tex() != 0u) ? asset.pose_tex() : tex_lib_.fallback_white());
 
     bind_instance_attribs(asset, base_instance);
 
@@ -398,11 +625,12 @@ void Renderer3D::draw_model_pass(const GlModelAsset& asset,
 }
 
 void Renderer3D::draw_shadow_pass(size_t items_offset,
-                                  const float light_view_proj[16]) {
+                                  const float light_view_proj[16],
+                                  bool include_grass) {
     if (shadow_fbo_ == 0u || shadow_tex_ == 0u) return;
 
     gl::bind_framebuffer(gl::kFramebuffer, shadow_fbo_);
-    gl::viewport(0, 0, kShadowMapSize, kShadowMapSize);
+    gl::viewport(0, 0, shadow_map_size_, shadow_map_size_);
     gl::disable(gl::kScissorTest);
     gl::disable(gl::kBlend);
     gl::enable(gl::kCullFace);
@@ -424,10 +652,9 @@ void Renderer3D::draw_shadow_pass(size_t items_offset,
         if (!asset.valid() || count == 0u) return;
         const uint32_t pose_rows = asset.pose_rows();
         shadow_prog_.set_int("u_poseRows", static_cast<int32_t>(pose_rows));
-        if (pose_rows > 0u && asset.pose_tex() != 0u) {
-            gl::active_texture(gl::kTexture4);
-            gl::bind_texture(gl::kTexture2D, asset.pose_tex());
-        }
+        gl::active_texture(gl::kTexture4);
+        gl::bind_texture(gl::kTexture2D,
+                         (pose_rows > 0u && asset.pose_tex() != 0u) ? asset.pose_tex() : tex_lib_.fallback_white());
         bind_instance_attribs(asset, base_inst);
         bool any_double = false;
         for (const GlDrawBatch& b : asset.batches()) {
@@ -467,7 +694,7 @@ void Renderer3D::draw_shadow_pass(size_t items_offset,
         }
     }
     for (const auto& g : items_.draw_groups()) {
-        if (g.asset != nullptr && !g.skip_shadow) {
+        if (g.asset != nullptr && !g.skip_shadow && (include_grass || !g.is_grass)) {
             draw_asset_shadow(*g.asset,
                               static_cast<uint32_t>(items_offset) + g.base_instance,
                               g.instance_count);
@@ -574,14 +801,14 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     }
 
     // 1. Sync map/fog & collect visible fog-gated 3D instances and VFX
-    terrain_.sync_map_and_fog(grid, world, level_cache.tile_anim_id, level_cache.valid);
+    terrain_.sync_map_and_fog(grid, world, level_cache.tile_anim_id, level_cache.valid, view.hud_team_id);
     terrain_.prepare_visible_chunks(min_tx, max_tx, min_tz, max_tz, frame_id_, 0u);
 
     glows_.clear();
     ripples_.clear();
     carried_lunchboxes_.clear();
 
-    units_.collect(scene, z, min_tx, max_tx, min_tz, max_tz, view.time_sec, ripples_, carried_lunchboxes_);
+    units_.collect(scene, z, min_tx, max_tx, min_tz, max_tz, view.time_sec, ripples_, carried_lunchboxes_, &grid);
     items_.collect(bundle_, tex_lib_, instance_vbo_, world, archive, scene, view.hud_team_id,
                    min_tx, max_tx, min_tz, max_tz, view.time_sec, carried_lunchboxes_);
 
@@ -604,19 +831,105 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     size_t items_offset = 0u;
     upload_instances(items_offset);
 
-    PbrLightingPreset preset{};
+    // Track match start duration to smoothly arc the sun/moon across the sky as the match progresses.
+    float solar_progress = 0.0f;
+    if (world.match_time_remaining_ms > 0u) {
+        if (world.match_time_remaining_ms > match_start_ms_) {
+            match_start_ms_ = world.match_time_remaining_ms;
+        }
+        const uint32_t denom = std::max<uint32_t>(match_start_ms_, 60000u);
+        solar_progress = std::clamp(
+            1.0f - static_cast<float>(world.match_time_remaining_ms) / static_cast<float>(denom),
+            0.0f, 1.0f);
+    } else if (view.time_sec > 0.0f) {
+        // Gentle slow breathing cycle in menus / zero-timer showcase views
+        solar_progress = 0.5f - 0.5f * std::cos(view.time_sec * 0.015f);
+    }
+    PbrLightingPreset preset = make_lighting_preset(view.lighting_preset, solar_progress);
     preset.terrain.grid_alpha = view.show_tile_grid ? 0.30f : 0.0f;
 
-    // 2. Per-frame, tightly camera-focused, strictly fog-gated shadow depth pass (zero shadow lag)
-    const float shadow_half = std::clamp(std::max(half_w, half_h) * 1.18f + 3.0f, 9.0f, 38.0f);
-    if (shadow_fbo_ != 0u && shadow_tex_ != 0u) {
-        build_shadow_light_vp(preset.terrain.key_dir, cx, cz, shadow_half, kShadowMapSize, cached_light_vp_);
-        draw_shadow_pass(items_offset, cached_light_vp_);
-        last_shadow_cx_ = cx;
-        last_shadow_cz_ = cz;
-        last_shadow_half_ = shadow_half;
-        last_shadow_frame_ = frame_id_;
-        stats_.shadow_updated_this_frame = true;
+    // 2. Camera- and sim-tick-cached, strictly fog-gated shadow depth pass (gated by quality & shadows toggle)
+    const int32_t quality_int = std::clamp(static_cast<int32_t>(view.graphics_quality), 0, 2);
+    const bool include_grass_shadows = (view.graphics_quality >= GraphicsQuality::High);
+    if (view.shadows_enabled) {
+        const int32_t desired_shadow_size = shadow_map_size_for(view.graphics_quality);
+        const bool failed_this_size = shadow_target_failed_ && failed_shadow_size_ == desired_shadow_size;
+        if (!failed_this_size && (shadow_fbo_ == 0u || shadow_tex_ == 0u || shadow_map_size_ != desired_shadow_size)) {
+            std::string shadow_err;
+            if (!init_shadow_target(desired_shadow_size, &shadow_err)) {
+                destroy_shadow_target();
+            }
+        }
+    }
+    const float shadow_half = std::clamp(std::max(half_w, half_h) * 1.10f + 2.5f, 8.0f, 34.0f);
+    if (view.shadows_enabled && shadow_fbo_ != 0u && shadow_tex_ != 0u) {
+        const size_t unit_count = units_.instances().size();
+        const size_t item_count = items_.instances().size();
+        uint64_t pose_hash = 14695981039346656037ull;
+        if (world.match_time_remaining_ms == 0u) {
+            for (const InstanceData3D& inst : units_.instances()) {
+                const uint64_t qx = static_cast<uint64_t>(static_cast<int32_t>(std::floor(inst.x * 8.0f)));
+                const uint64_t qz = static_cast<uint64_t>(static_cast<int32_t>(std::floor(inst.z * 8.0f)));
+                const uint64_t qy = static_cast<uint64_t>(static_cast<int32_t>(std::floor(inst.yaw * 8.0f)));
+                const uint64_t qp = static_cast<uint64_t>(static_cast<int32_t>(std::floor(inst.pose_row * 2.0f)));
+                pose_hash ^= (qx * 0x9E3779B97F4A7C15ull) ^ (qz * 0xBF58476D1CE4E5B9ull) ^
+                             (qy * 0x94D049BB133111EBull) ^ qp;
+                pose_hash *= 1099511628211ull;
+            }
+        }
+        const float sun_delta =
+            std::fabs(preset.terrain.key_dir[0] - last_shadow_key_dir_[0]) +
+            std::fabs(preset.terrain.key_dir[1] - last_shadow_key_dir_[1]) +
+            std::fabs(preset.terrain.key_dir[2] - last_shadow_key_dir_[2]);
+#if defined(__EMSCRIPTEN__)
+        // Throttle shadow depth map re-renders on WebGL2 to 10 Hz when the camera is stationary
+        // (cuts periodic 20 Hz shadow spikes in half while keeping moving ant shadows crisp).
+        const uint32_t match_delta_ms = (world.match_time_remaining_ms > last_shadow_match_ms_)
+            ? (world.match_time_remaining_ms - last_shadow_match_ms_)
+            : (last_shadow_match_ms_ - world.match_time_remaining_ms);
+        const bool sim_unchanged = (world.match_time_remaining_ms > 0u)
+            ? (last_shadow_match_ms_ != UINT32_MAX && match_delta_ms < 100u)
+            : (last_shadow_match_ms_ == 0u && pose_hash == last_shadow_pose_hash_);
+#else
+        const bool sim_unchanged = (world.match_time_remaining_ms > 0u)
+            ? (world.match_time_remaining_ms == last_shadow_match_ms_)
+            : (last_shadow_match_ms_ == 0u && pose_hash == last_shadow_pose_hash_);
+#endif
+        const bool shadow_unchanged =
+            shadow_valid_ && !flyover &&
+            sim_unchanged &&
+            world.fog_of_war_enabled == last_shadow_fog_ &&
+            view.hud_team_id == last_shadow_hud_team_ &&
+            view.lighting_preset == last_shadow_lighting_ &&
+            view.graphics_quality == last_shadow_quality_ &&
+            include_grass_shadows == last_shadow_grass_ &&
+            sun_delta <= 0.003f &&
+            unit_count == last_shadow_units_ &&
+            item_count == last_shadow_items_ &&
+            std::fabs(cx - last_shadow_cx_) <= 0.45f &&
+            std::fabs(cz - last_shadow_cz_) <= 0.45f &&
+            std::fabs(shadow_half - last_shadow_half_) <= 0.08f;
+        if (!shadow_unchanged) {
+            build_shadow_light_vp(preset.terrain.key_dir, cx, cz, shadow_half, shadow_map_size_, cached_light_vp_);
+            draw_shadow_pass(items_offset, cached_light_vp_, include_grass_shadows);
+            last_shadow_cx_ = cx;
+            last_shadow_cz_ = cz;
+            last_shadow_half_ = shadow_half;
+            last_shadow_frame_ = frame_id_;
+            last_shadow_match_ms_ = world.match_time_remaining_ms;
+            last_shadow_key_dir_[0] = preset.terrain.key_dir[0];
+            last_shadow_key_dir_[1] = preset.terrain.key_dir[1];
+            last_shadow_key_dir_[2] = preset.terrain.key_dir[2];
+            last_shadow_fog_ = world.fog_of_war_enabled;
+            last_shadow_hud_team_ = view.hud_team_id;
+            last_shadow_lighting_ = view.lighting_preset;
+            last_shadow_quality_ = view.graphics_quality;
+            last_shadow_grass_ = include_grass_shadows;
+            last_shadow_units_ = unit_count;
+            last_shadow_items_ = item_count;
+            last_shadow_pose_hash_ = pose_hash;
+            stats_.shadow_updated_this_frame = true;
+        }
     }
 
     // 3. Configure main viewport & hard GL scissor to full 3D map viewport, clear depth within scissor
@@ -631,8 +944,14 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     gl::depth_mask(gl::kTrue);
     gl::depth_func(gl::kLess);
 
-    const float shadow_texel = 1.0f / static_cast<float>(kShadowMapSize);
-    const bool use_shadow = shadow_valid_ && shadow_tex_ != 0u;
+    const float shadow_texel = 1.0f / static_cast<float>(std::max(1, shadow_map_size_));
+    const float shadow_res_scale = static_cast<float>(std::max(1, shadow_map_size_)) / 2048.0f;
+    preset.terrain.shadow_softness = 1.0f + std::max(0.0f, preset.terrain.shadow_softness - 1.0f) * shadow_res_scale;
+    const float contact_shadow_alpha = std::clamp(0.20f + 0.21f * preset.terrain.shadow_strength, 0.24f, 0.36f);
+    const bool use_shadow = view.shadows_enabled && shadow_valid_ && shadow_tex_ != 0u;
+    const gl::GLuint shadow_bind_tex = use_shadow
+        ? shadow_tex_
+        : (shadow_fallback_tex_ != 0u ? shadow_fallback_tex_ : tex_lib_.fallback_white());
     const bool fog_enabled = world.fog_of_war_enabled;
     const gl::GLuint fog_tex = terrain_.fog_tex() != 0u ? terrain_.fog_tex() : tex_lib_.fallback_white();
 
@@ -664,10 +983,10 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     // 4. Terrain Pass 0 (opaque land Y=0) + Pass 1 (recessed pond bed, shoreline banks & basin seal) + decorative outer meadow apron
     stats_.terrain_draw_calls += terrain_.draw_pass(
         0, view_proj, cached_light_vp_, view_dir, preset.terrain,
-        shadow_tex_, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr);
+        shadow_bind_tex, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, quality_int);
     stats_.terrain_draw_calls += terrain_.draw_pass(
         1, view_proj, cached_light_vp_, view_dir, preset.terrain,
-        shadow_tex_, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr);
+        shadow_bind_tex, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, quality_int);
 
     auto draw_meadow_apron = [&](float span_tiles, bool alpha_feather) {
         if (!apron_prog_ || sky_vao_ == 0u) return;
@@ -721,6 +1040,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         contact_shadow_prog_.set_mat4("u_viewProj", view_proj);
         contact_shadow_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
         contact_shadow_prog_.set_vec2("u_mapSize", map_w, map_h);
+        contact_shadow_prog_.set_float("u_contactAlpha", contact_shadow_alpha);
         gl::active_texture(gl::kTexture5);
         gl::bind_texture(gl::kTexture2D, fog_tex);
 
@@ -754,8 +1074,11 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         pbr_prog_.set_vec4("u_lightMix", preset.light_mix[0], preset.light_mix[1], preset.light_mix[2], preset.light_mix[3]);
         pbr_prog_.set_float("u_rimBoost", preset.rim_boost);
         pbr_prog_.set_float("u_shadowTexel", shadow_texel);
+        pbr_prog_.set_float("u_shadowStrength", preset.terrain.shadow_strength);
+        pbr_prog_.set_float("u_shadowSoftness", preset.terrain.shadow_softness);
         pbr_prog_.set_int("u_isOrtho", is_ortho);
         pbr_prog_.set_int("u_useShadowMap", use_shadow ? 1 : 0);
+        pbr_prog_.set_int("u_quality", quality_int);
         pbr_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
         pbr_prog_.set_vec2("u_mapSize", map_w, map_h);
         pbr_prog_.set_vec4("u_flyoverFog", fly_fog4);
@@ -769,12 +1092,12 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         gl::active_texture(gl::kTexture2);
         gl::bind_texture(gl::kTexture2DArray, tex_lib_.mr_array());
         gl::active_texture(gl::kTexture3);
-        gl::bind_texture(gl::kTexture2D, use_shadow ? shadow_tex_ : tex_lib_.fallback_white());
+        gl::bind_texture(gl::kTexture2D, shadow_bind_tex);
         gl::active_texture(gl::kTexture5);
         gl::bind_texture(gl::kTexture2D, fog_tex);
     };
 
-    // 6. Opaque 3D Items + Opaque 3D Ants (natural 3D depth occlusion)
+    // 6. Opaque 3D Items + Power-Ups (top prop layer under ants) + Opaque 3D Ants
     if (!items_.draw_groups().empty() || !units_.draw_groups().empty()) {
         gl::disable(gl::kBlend);
         gl::enable(gl::kDepthTest);
@@ -782,12 +1105,44 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         gl::depth_func(gl::kLess);
         setup_pbr_program();
 
+        // 6a. Static props & structures (bolts, food, hills, bombs, firewall, lunchboxes)
+        bool has_powerups = false;
         for (const auto& g : items_.draw_groups()) {
-            if (g.asset != nullptr) {
-                draw_model_pass(*g.asset, static_cast<uint32_t>(items_offset) + g.base_instance,
-                                g.instance_count, false, g.is_jello, view.time_sec, stats_.item_draw_calls);
+            if (g.asset == nullptr) continue;
+            if (g.is_powerup) {
+                has_powerups = true;
+                continue;
+            }
+            draw_model_pass(*g.asset, static_cast<uint32_t>(items_offset) + g.base_instance,
+                            g.instance_count, false, g.is_jello, view.time_sec, stats_.item_draw_calls);
+        }
+
+        // 6b. Power-ups: punch a far-plane depth hole over static props, then render at real low depth
+        // so power-ups sit cleanly above bolts/ground props with full 3D self-occlusion and strictly under ants.
+        if (has_powerups) {
+            gl::color_mask(gl::kFalse, gl::kFalse, gl::kFalse, gl::kFalse);
+            gl::depth_mask(gl::kTrue);
+            gl::depth_func(gl::kAlways);
+            gl::depth_range(1.0f, 1.0f);
+            uint32_t punch_draws = 0u;
+            for (const auto& g : items_.draw_groups()) {
+                if (g.asset != nullptr && g.is_powerup) {
+                    draw_model_pass(*g.asset, static_cast<uint32_t>(items_offset) + g.base_instance,
+                                    g.instance_count, false, g.is_jello, view.time_sec, punch_draws);
+                }
+            }
+            gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
+            gl::depth_func(gl::kLess);
+            gl::depth_range(0.0f, 1.0f);
+            for (const auto& g : items_.draw_groups()) {
+                if (g.asset != nullptr && g.is_powerup) {
+                    draw_model_pass(*g.asset, static_cast<uint32_t>(items_offset) + g.base_instance,
+                                    g.instance_count, false, g.is_jello, view.time_sec, stats_.item_draw_calls);
+                }
             }
         }
+
+        // 6c. Opaque 3D Ants (win depth over power-ups while occluding normally against hills/walls)
         for (const auto& g : units_.draw_groups()) {
             if (g.asset != nullptr) {
                 draw_model_pass(*g.asset, g.base_instance, g.instance_count, false, false, view.time_sec, stats_.unit_draw_calls);
@@ -828,7 +1183,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     // 7. Terrain Pass 2 (translucent animated water surface Y=+0.004 over recessed pond bed & swimmers)
     stats_.terrain_draw_calls += terrain_.draw_pass(
         2, view_proj, cached_light_vp_, view_dir, preset.terrain,
-        shadow_tex_, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr);
+        shadow_bind_tex, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, quality_int);
 
     // 8. Blend 3D Ants + Blend 3D Items (glass, translucent jelly)
     if (!combined_instances_.empty()) {
@@ -869,6 +1224,8 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         &stats_.fire_spark_draw_calls);
 
     // 10. Cleanly restore GL state for subsequent 2D overlays & HUD
+    gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
+    gl::depth_range(0.0f, 1.0f);
     gl::disable(gl::kDepthTest);
     gl::disable(gl::kCullFace);
     gl::disable(gl::kPolygonOffsetFill);
@@ -880,8 +1237,11 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     gl::bind_vertex_array(0u);
     gl::bind_buffer(gl::kArrayBuffer, 0u);
     gl::use_program(0u);
+    gl::active_texture(gl::kTexture5); gl::bind_texture(gl::kTexture2D, 0u);
+    gl::active_texture(gl::kTexture4); gl::bind_texture(gl::kTexture2D, 0u);
+    gl::active_texture(gl::kTexture3); gl::bind_texture(gl::kTexture2D, 0u);
     gl::active_texture(gl::kTexture2); gl::bind_texture(gl::kTexture2DArray, 0u);
-    gl::active_texture(gl::kTexture1); gl::bind_texture(gl::kTexture2DArray, 0u);
+    gl::active_texture(gl::kTexture1); gl::bind_texture(gl::kTexture2DArray, 0u); gl::bind_texture(gl::kTexture2D, 0u);
     gl::active_texture(gl::kTexture0); gl::bind_texture(gl::kTexture2DArray, 0u); gl::bind_texture(gl::kTexture2D, 0u);
 
     stats_.terrain_chunks_drawn = terrain_.visible_chunk_count();

@@ -45,6 +45,10 @@ std::vector<FootprintOffset> compute_object_footprint(const AssetArchive& archiv
     // The first part of the frame (the head of the part list, 0x10298fc): the part's image at the anchor plus its offset
     const AnimationFrame& part = sub.frames.front();
     const Sprite& sp = archive.get_sprite(part.sprite_index);
+    if (sp.width == 0 || sp.height == 0 || sp.pitch == 0 || sp.pitch < sp.width || sp.pixels.empty() ||
+        static_cast<uint64_t>(sp.height) * static_cast<uint64_t>(sp.pitch) > static_cast<uint64_t>(sp.pixels.size())) {
+        return out;
+    }
     const Rect part_rect{part.dx + ox, part.dy + ox, part.dx + static_cast<int32_t>(sp.width) + ox,
                          part.dy + static_cast<int32_t>(sp.height) + ox};
     for (int32_t r = r0; r < r1; ++r) {

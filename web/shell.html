@@ -3,51 +3,824 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>Play — Ants (1998)@@SITE_TITLE@@</title>
-    <meta name="description" content="The game page of the Ants (1998) remake: play a match, or watch a live match or a replay, in your browser.">
+    <title>Play — Ants!@@SITE_TITLE@@</title>
+    <meta name="description" content="The game page of Ants!: play a match, or watch a live match or a replay, in your browser.">
     <meta name="robots" content="noindex, follow">
     <link rel="canonical" href="@@SITE_ORIGIN@@/play">
-    <meta property="og:site_name" content="Ants (1998)">
+    <meta property="og:site_name" content="Ants!">
     <meta property="og:type" content="website">
-    <meta property="og:title" content="Play — Ants (1998)">
-    <meta property="og:description" content="The game page of the Ants (1998) remake: play a match, or watch a live match or a replay, in your browser.">
+    <meta property="og:title" content="Play — Ants!">
+    <meta property="og:description" content="The game page of Ants!: play a match, or watch a live match or a replay, in your browser.">
     <meta property="og:image" content="@@SITE_ORIGIN@@/front/preview_treasure.png">
     <meta property="og:image:width" content="300">
     <meta property="og:image:height" content="300">
     <meta property="og:image:alt" content="The Treasure map of Ants, seen from above.">
     <meta name="twitter:card" content="summary">
-    <link rel="icon" type="image/png" href="/favicon.png?v=9ea2152a">
+    <link rel="icon" type="image/png" href="/favicon.png?v=1860f9fd">
     <link rel="manifest" href="/manifest.webmanifest">
-    <meta name="theme-color" content="#2b5f43">
-    <link rel="apple-touch-icon" href="/app/apple-touch-icon.png?v=82bef672">
+    <meta name="color-scheme" content="dark light">
+    <meta name="theme-color" content="#070b10">
+    <link rel="apple-touch-icon" href="/app/apple-touch-icon.png?v=3ac4510d">
     <meta name="apple-mobile-web-app-title" content="Ants!">
-    <link rel="shortcut icon" href="/favicon.ico?v=67dc022d">
+    <link rel="shortcut icon" href="/favicon.ico?v=b2aac3b9">
     <link rel="preload" href="front/LibreFranklin-Medium.ttf" as="font" type="font/ttf" crossorigin>
+    <script>
+        (function () {
+            var ANTS_THEMES = {
+                'colony-obsidian':  { bg: '#070b10', light: false },
+                'amber-anthill':    { bg: '#120b07', light: false },
+                'emerald-canopy':   { bg: '#05110c', light: false },
+                'crimson-swarm':    { bg: '#110709', light: false },
+                'arctic-tundra':    { bg: '#060d17', light: false },
+                'neon-cyber':       { bg: '#090714', light: false },
+                'royal-sapphire':   { bg: '#060d1c', light: false },
+                'volcanic-basalt':  { bg: '#0e0c0c', light: false },
+                'mossy-hollow':     { bg: '#0b110a', light: false },
+                'sunlit-sandstone': { bg: '#f5efe2', light: true },
+                'meadow-morning':   { bg: '#f4f8f1', light: true },
+                'picnic-linen':     { bg: '#faf6f0', light: true },
+                'glacier-daylight': { bg: '#f0f6fc', light: true },
+                'honeycomb-ivory':  { bg: '#fdf8ec', light: true },
+                'lavender-mist':    { bg: '#f6f3fb', light: true }
+            };
+            function applyTheme(raw) {
+                var candidate = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+                var theme = Object.prototype.hasOwnProperty.call(ANTS_THEMES, candidate) ? candidate : 'colony-obsidian';
+                var entry = ANTS_THEMES[theme];
+                document.documentElement.dataset.theme = theme;
+                document.documentElement.dataset.themeMode = entry.light ? 'light' : 'dark';
+                var meta = document.querySelector('meta[name="theme-color"]');
+                if (meta) meta.setAttribute('content', entry.bg);
+            }
+            var initial = 'colony-obsidian';
+            try {
+                var stored = window.localStorage.getItem('ants_uncles_settings_v2');
+                if (stored) {
+                    var parsed = JSON.parse(stored);
+                    if (parsed && typeof parsed.theme === 'string') initial = parsed.theme;
+                }
+            } catch (e) { /* private window or unavailable storage: keep default theme */ }
+            applyTheme(initial);
+            try {
+                window.addEventListener('storage', function (ev) {
+                    if (!ev || ev.key !== 'ants_uncles_settings_v2') return;
+                    if (!ev.newValue) { applyTheme('colony-obsidian'); return; }
+                    try {
+                        var next = JSON.parse(ev.newValue);
+                        if (next && typeof next.theme === 'string') applyTheme(next.theme);
+                    } catch (e) { /* ignore malformed storage update */ }
+                });
+            } catch (e) { /* storage listener unavailable */ }
+        })();
+    </script>
     <script src="site_hooks.js" data-page="play"></script><link rel="stylesheet" href="game_bar.css"><link rel="stylesheet" href="front/rematch.css"><link rel="stylesheet" href="touch_keys.css"><link rel="stylesheet" href="update_notice.css">
     <style>
-        /* The look of the front page, which is the look of the 1998 game's own menus: the orange clay, the thin green frame, teal bevelled buttons with a red shadow, black
-           inset boxes, the game's own font (Libre Franklin, SIL OFL) and the "ants!" logo, all from web/front/. The colors are the front page's, token for token (tests/scripts/test_web_game.py
-           compares them). The picture sits in the same frame as the front page's map preview and its games. */
+        /* ==========================================================================
+           Ants & Uncles — 15-Theme Modern Glass Game Shell (9 Dark + 6 Light)
+           Mirrors electron-client/renderer/themes.css via documentElement.dataset.theme
+           ========================================================================== */
         @font-face { font-family: "Libre Franklin"; src: url("front/LibreFranklin-Medium.ttf") format("truetype"); font-weight: 400 700; font-style: normal; font-display: swap; }
-        :root {
-            --clay: #db4b13;        /* the orange of every menu screen */
-            --ink: #0c0805;
-            --teal: #2b6357;        /* the menu buttons */
-            --teal-hi: #2f6f5a;     /* the hovered button */
-            --teal-lo: #17382f; --edge: #050a08; --cream: #f4ece2;
-            --inset: #070b0f;       /* the black boxes of the setup screen */
-            --frame: #2b6b4f; --frame-hi: #3b976f; --frame-lo: #13634b;
-            --shadow: #9d0d17;      /* the red shadow under every picture */
-            --weave: repeating-linear-gradient(45deg, rgba(255, 255, 255, .03) 0 1px, rgba(255, 255, 255, 0) 1px 4px), repeating-linear-gradient(-45deg, rgba(0, 0, 0, .12) 0 1px, rgba(0, 0, 0, 0) 1px 4px);   /* the faint canvas weave of the teal buttons: a light and a dark diagonal line pattern, 4 px apart */
-            --sheen: var(--weave), linear-gradient(180deg, rgba(255, 255, 255, .12) 0, rgba(255, 255, 255, 0) 18%, rgba(0, 0, 0, .28) 100%);   /* the weave and a soft light from above; the light is gone by 18% of the height, so the words stay on a plain face */
-            --bevel: inset 0 0 0 1px rgba(255, 255, 255, .38), inset 0 0 0 3px rgba(0, 0, 0, .38), inset 0 -4px 0 3px rgba(0, 0, 0, .14);   /* the double frame of a teal button: a light line inside the dark edge, then a dark groove (-sm: the smaller buttons'; -dn: pressed in) */
-            --bevel-sm: inset 0 0 0 1px rgba(255, 255, 255, .38), inset 0 0 0 3px rgba(0, 0, 0, .38), inset 0 -3px 0 3px rgba(0, 0, 0, .14); --bevel-dn: inset 0 0 0 1px rgba(0, 0, 0, .5), inset 0 5px 8px 1px rgba(0, 0, 0, .65), inset 0 -1px 0 rgba(255, 255, 255, .22); --btn-text: 0 1px 0 rgba(0, 0, 0, .6);   /* -sm: the small buttons' frame; -dn: pressed in; --btn-text: the shadow under the words (forced-colors turns it off) */
-            --gold: #f6d058;
-            --bad-bg: #3b0d10; --bad-ink: #ffe4de; --bad-edge: #ff7a6b;
-            --side: 30px;           /* the page's side space: the frame (10 px) and room for the red shadow of the picture's ring */
-            --reach: 14px;          /* how far the picture's ring and its red shadow reach below the box (its box-shadow: 6 px down and 8 px of spread) */
+
+        /* 1. Colony Obsidian (Default — Deep Slate & Warm Amber Gold) */
+        :root,
+        [data-theme="colony-obsidian"] {
+            color-scheme: dark;
+            accent-color: var(--gold);
+            --bg: #070b10;
+            --bg-deep: #070b10;
+            --bg-elev: #0e151f;
+            --glass: rgba(11, 18, 27, 0.86);
+            --glass-solid: #0e1318;
+            --glass-card: rgba(16, 24, 35, 0.78);
+            --glass-hover: rgba(24, 36, 52, 0.92);
+            --border: rgba(255, 255, 255, 0.08);
+            --border-strong: rgba(255, 255, 255, 0.14);
+            --border-gold: rgba(240, 188, 86, 0.38);
+            --border-emerald: rgba(22, 138, 74, 0.55);
+            --gold: #f0bc56;
+            --gold-dim: #c6943a;
+            --accent: #f0bc56;
+            --accent-soft: rgba(240, 188, 86, 0.14);
+            --accent-glow: rgba(240, 188, 86, 0.42);
+            --emerald: #168a4a;
+            --emerald-hi: #1fa35a;
+            --clay: #c85224;
+            --text: #eef3f7;
+            --text-dim: #9ab0c2;
+            --text-muted: #677b8e;
+            --shell-bg:
+                radial-gradient(ellipse 900px 520px at 14% 8%, rgba(200, 82, 36, 0.17), transparent 65%),
+                radial-gradient(ellipse 820px 520px at 88% 92%, rgba(22, 138, 74, 0.18), transparent 65%),
+                radial-gradient(ellipse 600px 400px at 52% 45%, rgba(240, 188, 86, 0.05), transparent 70%),
+                linear-gradient(165deg, #0b121b 0%, #090e15 55%, #070b10 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(14, 21, 31, 0.96) 0%, rgba(11, 18, 27, 0.9) 100%);
+            --topnav-border: rgba(240, 188, 86, 0.22);
+            --modal-bg: linear-gradient(165deg, #101824 0%, #0b1119 100%);
+            --input-bg: rgba(7, 11, 16, 0.92);
+            --card-surface: rgba(9, 14, 21, 0.85);
+            --toast-bg: rgba(14, 21, 31, 0.96);
+            --scrollbar-track: rgba(7, 11, 16, 0.4);
+            --scrollbar-thumb: rgba(154, 176, 194, 0.24);
+            --scrollbar-thumb-hover: rgba(240, 188, 86, 0.42);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(240, 188, 86, 0.14), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(22, 138, 74, 0.22), transparent 68%),
+                radial-gradient(ellipse 840px 520px at 80% 18%, rgba(200, 82, 36, 0.2), transparent 68%),
+                linear-gradient(168deg, #0b121b 0%, #080d14 55%, #06090e 100%);
+
+            /* Semantic shell accents & companion stylesheet bridges */
+            --strong-accent: #7cd8a3;
+            --modal-backdrop: rgba(4, 7, 11, 0.78);
+            --shadow-card: 0 12px 34px rgba(0, 0, 0, 0.42);
+            --shadow-stage: 0 20px 60px rgba(0, 0, 0, 0.6);
+            --live-bg: rgba(220, 38, 38, 0.16);
+            --live-border: rgba(248, 113, 113, 0.48);
+            --live-text: #fecaca;
+            --shift-on-text: #0b1119;
+            --bad-bg: rgba(220, 38, 38, 0.16);
+            --bad-ink: #fecaca;
+            --bad-edge: #ef4444;
+            --ink: var(--text);
+            --cream: var(--text);
+            --muted: var(--text-dim);
+            --inset: var(--card-surface);
+            --teal: var(--glass-card);
+            --teal-hi: var(--glass-hover);
+            --teal-lo: var(--bg-elev);
+            --frame: var(--border-gold);
+            --frame-hi: var(--border-gold);
+            --frame-lo: var(--border-strong);
+            --edge: var(--border-strong);
+            --shadow: rgba(0, 0, 0, 0.35);
+            --weave: linear-gradient(#0000, #0000);
+            --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(0, 0, 0, 0.08) 100%);
+            --bevel: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+            --bevel-sm: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+            --bevel-dn: inset 0 2px 6px rgba(0, 0, 0, 0.35);
+            --btn-text: none;
+            --side: 24px;
+            --reach: 12px;
+            --chrome: 120px;
+            --ar-w: 16;
+            --ar-h: 9;
+            --stage-max: 1280px;
+            --c-green: #4ade80;
+            --c-red: #f87171;
+            --c-blue: #60a5fa;
+            --c-black: #cbd5e1;
         }
-        @media (forced-colors: active) { :root { --weave: linear-gradient(#0000, #0000); --sheen: linear-gradient(#0000, #0000); --btn-text: none; } }
+
+        /* 2. Amber Anthill (Warm Espresso, Burnt Honey & Crimson Accents) */
+        [data-theme="amber-anthill"] {
+            --bg: #120b07;
+            --bg-deep: #120b07;
+            --bg-elev: #21140d;
+            --glass: rgba(28, 17, 11, 0.9);
+            --glass-solid: #1a100a;
+            --glass-card: rgba(36, 22, 14, 0.82);
+            --glass-hover: rgba(50, 31, 19, 0.94);
+            --border: rgba(245, 186, 118, 0.12);
+            --border-strong: rgba(245, 186, 118, 0.22);
+            --border-gold: rgba(245, 166, 35, 0.44);
+            --border-emerald: rgba(200, 62, 43, 0.55);
+            --gold: #f5a623;
+            --gold-dim: #c97f14;
+            --accent: #f5a623;
+            --accent-soft: rgba(245, 166, 35, 0.16);
+            --accent-glow: rgba(245, 166, 35, 0.44);
+            --emerald: #b54224;
+            --emerald-hi: #d65531;
+            --clay: #c83e2b;
+            --text: #f7ede2;
+            --text-dim: #c8b09b;
+            --text-muted: #937864;
+            --strong-accent: #fbbf24;
+            --shell-bg:
+                radial-gradient(ellipse 900px 540px at 16% 10%, rgba(200, 62, 43, 0.22), transparent 65%),
+                radial-gradient(ellipse 840px 540px at 86% 90%, rgba(245, 166, 35, 0.16), transparent 65%),
+                radial-gradient(ellipse 560px 360px at 50% 45%, rgba(168, 88, 32, 0.08), transparent 70%),
+                linear-gradient(165deg, #1b100a 0%, #150c08 55%, #120b07 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(33, 20, 13, 0.97) 0%, rgba(24, 14, 9, 0.93) 100%);
+            --topnav-border: rgba(245, 166, 35, 0.28);
+            --modal-bg: linear-gradient(165deg, #24160e 0%, #170e09 100%);
+            --input-bg: rgba(15, 9, 6, 0.92);
+            --card-surface: rgba(24, 14, 9, 0.88);
+            --toast-bg: rgba(31, 19, 12, 0.97);
+            --scrollbar-track: rgba(18, 11, 7, 0.45);
+            --scrollbar-thumb: rgba(200, 154, 112, 0.28);
+            --scrollbar-thumb-hover: rgba(245, 166, 35, 0.52);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(245, 166, 35, 0.18), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(200, 62, 43, 0.22), transparent 68%),
+                linear-gradient(168deg, #1b100a 0%, #140b07 55%, #0e0805 100%);
+        }
+
+        /* 3. Emerald Canopy (Deep Forest Pine, Jade & Glowing Moss) */
+        [data-theme="emerald-canopy"] {
+            --bg: #05110c;
+            --bg-deep: #05110c;
+            --bg-elev: #0c2017;
+            --glass: rgba(9, 25, 18, 0.88);
+            --glass-solid: #0a1a13;
+            --glass-card: rgba(13, 33, 24, 0.8);
+            --glass-hover: rgba(19, 47, 34, 0.92);
+            --border: rgba(167, 243, 208, 0.1);
+            --border-strong: rgba(167, 243, 208, 0.18);
+            --border-gold: rgba(52, 211, 153, 0.42);
+            --border-emerald: rgba(163, 230, 53, 0.5);
+            --gold: #34d399;
+            --gold-dim: #10b981;
+            --accent: #34d399;
+            --accent-soft: rgba(52, 211, 153, 0.15);
+            --accent-glow: rgba(52, 211, 153, 0.42);
+            --emerald: #15803d;
+            --emerald-hi: #22c55e;
+            --clay: #a3e635;
+            --text: #eaf7f0;
+            --text-dim: #9ec4b2;
+            --text-muted: #658a78;
+            --strong-accent: #a3e635;
+            --shell-bg:
+                radial-gradient(ellipse 900px 540px at 14% 8%, rgba(163, 230, 53, 0.13), transparent 65%),
+                radial-gradient(ellipse 840px 540px at 88% 90%, rgba(16, 185, 129, 0.2), transparent 65%),
+                radial-gradient(ellipse 560px 360px at 50% 45%, rgba(52, 211, 153, 0.06), transparent 70%),
+                linear-gradient(165deg, #081a12 0%, #06140e 55%, #05110c 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(11, 30, 22, 0.96) 0%, rgba(8, 22, 16, 0.92) 100%);
+            --topnav-border: rgba(52, 211, 153, 0.26);
+            --modal-bg: linear-gradient(165deg, #0d2319 0%, #081610 100%);
+            --input-bg: rgba(5, 14, 10, 0.92);
+            --card-surface: rgba(8, 22, 16, 0.86);
+            --toast-bg: rgba(11, 29, 21, 0.96);
+            --scrollbar-track: rgba(5, 17, 12, 0.45);
+            --scrollbar-thumb: rgba(110, 205, 165, 0.26);
+            --scrollbar-thumb-hover: rgba(52, 211, 153, 0.5);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(52, 211, 153, 0.16), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(163, 230, 53, 0.16), transparent 68%),
+                linear-gradient(168deg, #081a12 0%, #05120c 55%, #040d09 100%);
+        }
+
+        /* 4. Crimson Swarm (Volcanic Charcoal, Blood Ruby & Ember Gold) */
+        [data-theme="crimson-swarm"] {
+            --bg: #110709;
+            --bg-deep: #110709;
+            --bg-elev: #1f0e12;
+            --glass: rgba(26, 12, 16, 0.9);
+            --glass-solid: #170a0d;
+            --glass-card: rgba(34, 15, 20, 0.82);
+            --glass-hover: rgba(48, 21, 28, 0.94);
+            --border: rgba(253, 164, 175, 0.1);
+            --border-strong: rgba(253, 164, 175, 0.2);
+            --border-gold: rgba(244, 63, 94, 0.44);
+            --border-emerald: rgba(245, 158, 11, 0.52);
+            --gold: #f43f5e;
+            --gold-dim: #e11d48;
+            --accent: #f43f5e;
+            --accent-soft: rgba(244, 63, 94, 0.16);
+            --accent-glow: rgba(244, 63, 94, 0.45);
+            --emerald: #d97706;
+            --emerald-hi: #f59e0b;
+            --clay: #f59e0b;
+            --text: #f8ecee;
+            --text-dim: #c9a7ae;
+            --text-muted: #8f6c74;
+            --strong-accent: #fbbf24;
+            --shell-bg:
+                radial-gradient(ellipse 900px 540px at 14% 8%, rgba(244, 63, 94, 0.2), transparent 65%),
+                radial-gradient(ellipse 840px 540px at 88% 90%, rgba(245, 158, 11, 0.14), transparent 65%),
+                radial-gradient(ellipse 560px 360px at 52% 45%, rgba(190, 18, 60, 0.08), transparent 70%),
+                linear-gradient(165deg, #190a0e 0%, #14080b 55%, #110709 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(31, 14, 18, 0.97) 0%, rgba(22, 10, 13, 0.92) 100%);
+            --topnav-border: rgba(244, 63, 94, 0.28);
+            --modal-bg: linear-gradient(165deg, #220f14 0%, #15090c 100%);
+            --input-bg: rgba(14, 6, 8, 0.92);
+            --card-surface: rgba(23, 10, 14, 0.88);
+            --toast-bg: rgba(29, 13, 17, 0.97);
+            --scrollbar-track: rgba(17, 7, 9, 0.45);
+            --scrollbar-thumb: rgba(225, 138, 154, 0.26);
+            --scrollbar-thumb-hover: rgba(244, 63, 94, 0.52);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(244, 63, 94, 0.18), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(245, 158, 11, 0.16), transparent 68%),
+                linear-gradient(168deg, #190a0e 0%, #13070a 55%, #0d0507 100%);
+        }
+
+        /* 5. Arctic Tundra (Midnight Frost, Glacier Cyan & Ice Silver) */
+        [data-theme="arctic-tundra"] {
+            --bg: #060d17;
+            --bg-deep: #060d17;
+            --bg-elev: #0e1b2d;
+            --glass: rgba(11, 22, 37, 0.88);
+            --glass-solid: #0a1524;
+            --glass-card: rgba(15, 29, 48, 0.8);
+            --glass-hover: rgba(22, 42, 68, 0.92);
+            --border: rgba(186, 230, 253, 0.11);
+            --border-strong: rgba(186, 230, 253, 0.2);
+            --border-gold: rgba(56, 189, 248, 0.44);
+            --border-emerald: rgba(14, 165, 233, 0.52);
+            --gold: #38bdf8;
+            --gold-dim: #0284c7;
+            --accent: #38bdf8;
+            --accent-soft: rgba(56, 189, 248, 0.15);
+            --accent-glow: rgba(56, 189, 248, 0.44);
+            --emerald: #0284c7;
+            --emerald-hi: #0ea5e9;
+            --clay: #cbd5e1;
+            --text: #eef6ff;
+            --text-dim: #a3bed8;
+            --text-muted: #6c87a3;
+            --strong-accent: #7dd3fc;
+            --shell-bg:
+                radial-gradient(ellipse 900px 540px at 14% 8%, rgba(56, 189, 248, 0.18), transparent 65%),
+                radial-gradient(ellipse 840px 540px at 88% 90%, rgba(148, 163, 184, 0.14), transparent 65%),
+                radial-gradient(ellipse 560px 360px at 52% 45%, rgba(125, 211, 252, 0.06), transparent 70%),
+                linear-gradient(165deg, #0a1526 0%, #08111e 55%, #060d17 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(14, 27, 45, 0.96) 0%, rgba(10, 20, 34, 0.92) 100%);
+            --topnav-border: rgba(56, 189, 248, 0.26);
+            --modal-bg: linear-gradient(165deg, #102036 0%, #091321 100%);
+            --input-bg: rgba(6, 13, 23, 0.92);
+            --card-surface: rgba(10, 20, 35, 0.88);
+            --toast-bg: rgba(13, 25, 42, 0.97);
+            --scrollbar-track: rgba(6, 13, 23, 0.45);
+            --scrollbar-thumb: rgba(148, 197, 235, 0.26);
+            --scrollbar-thumb-hover: rgba(56, 189, 248, 0.5);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(56, 189, 248, 0.18), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(203, 213, 225, 0.14), transparent 68%),
+                linear-gradient(168deg, #0a1526 0%, #07101c 55%, #050b14 100%);
+        }
+
+        /* 6. Neon Cyber (Obsidian Indigo, Electric Violet & Cyber Cyan) */
+        [data-theme="neon-cyber"] {
+            --bg: #090714;
+            --bg-deep: #090714;
+            --bg-elev: #141029;
+            --glass: rgba(17, 13, 35, 0.9);
+            --glass-solid: #110d24;
+            --glass-card: rgba(22, 17, 45, 0.82);
+            --glass-hover: rgba(33, 25, 66, 0.94);
+            --border: rgba(196, 181, 253, 0.12);
+            --border-strong: rgba(196, 181, 253, 0.22);
+            --border-gold: rgba(168, 85, 247, 0.48);
+            --border-emerald: rgba(34, 211, 238, 0.52);
+            --gold: #c084fc;
+            --gold-dim: #9333ea;
+            --accent: #a855f7;
+            --accent-soft: rgba(168, 85, 247, 0.18);
+            --accent-glow: rgba(168, 85, 247, 0.48);
+            --emerald: #0891b2;
+            --emerald-hi: #22d3ee;
+            --clay: #22d3ee;
+            --text: #f2efff;
+            --text-dim: #b4a7d6;
+            --text-muted: #7c6ea3;
+            --strong-accent: #67e8f9;
+            --shell-bg:
+                radial-gradient(ellipse 900px 540px at 14% 8%, rgba(168, 85, 247, 0.22), transparent 65%),
+                radial-gradient(ellipse 840px 540px at 88% 90%, rgba(34, 211, 238, 0.16), transparent 65%),
+                radial-gradient(ellipse 560px 360px at 52% 45%, rgba(139, 92, 246, 0.08), transparent 70%),
+                linear-gradient(165deg, #100c22 0%, #0c091a 55%, #090714 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(20, 16, 41, 0.97) 0%, rgba(14, 11, 30, 0.93) 100%);
+            --topnav-border: rgba(168, 85, 247, 0.3);
+            --modal-bg: linear-gradient(165deg, #181333 0%, #0e0b1f 100%);
+            --input-bg: rgba(9, 7, 20, 0.92);
+            --card-surface: rgba(15, 11, 32, 0.88);
+            --toast-bg: rgba(20, 15, 42, 0.97);
+            --scrollbar-track: rgba(9, 7, 20, 0.45);
+            --scrollbar-thumb: rgba(168, 85, 247, 0.3);
+            --scrollbar-thumb-hover: rgba(34, 211, 238, 0.54);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(168, 85, 247, 0.2), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(34, 211, 238, 0.16), transparent 68%),
+                linear-gradient(168deg, #100c22 0%, #0b0818 55%, #070510 100%);
+        }
+
+        /* 7. Royal Sapphire (Deep Marine Sapphire, Brass Gold & Teal) */
+        [data-theme="royal-sapphire"] {
+            --bg: #060d1c;
+            --bg-deep: #060d1c;
+            --bg-elev: #0e1b36;
+            --glass: rgba(10, 21, 44, 0.89);
+            --glass-solid: #0b162e;
+            --glass-card: rgba(15, 29, 58, 0.82);
+            --glass-hover: rgba(22, 42, 82, 0.94);
+            --border: rgba(191, 219, 254, 0.11);
+            --border-strong: rgba(191, 219, 254, 0.21);
+            --border-gold: rgba(234, 179, 8, 0.44);
+            --border-emerald: rgba(20, 184, 166, 0.54);
+            --gold: #eab308;
+            --gold-dim: #ca8a04;
+            --accent: #eab308;
+            --accent-soft: rgba(234, 179, 8, 0.16);
+            --accent-glow: rgba(234, 179, 8, 0.42);
+            --emerald: #0d9488;
+            --emerald-hi: #14b8a6;
+            --clay: #14b8a6;
+            --text: #eef4ff;
+            --text-dim: #9eb6d9;
+            --text-muted: #6982a8;
+            --strong-accent: #2dd4bf;
+            --shell-bg:
+                radial-gradient(ellipse 900px 540px at 14% 8%, rgba(234, 179, 8, 0.14), transparent 65%),
+                radial-gradient(ellipse 840px 540px at 88% 90%, rgba(20, 184, 166, 0.2), transparent 65%),
+                radial-gradient(ellipse 560px 360px at 52% 45%, rgba(59, 130, 246, 0.1), transparent 70%),
+                linear-gradient(165deg, #0b1730 0%, #081124 55%, #060d1c 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(14, 27, 54, 0.97) 0%, rgba(10, 20, 41, 0.93) 100%);
+            --topnav-border: rgba(234, 179, 8, 0.28);
+            --modal-bg: linear-gradient(165deg, #102143 0%, #091329 100%);
+            --input-bg: rgba(6, 13, 28, 0.92);
+            --card-surface: rgba(10, 21, 44, 0.88);
+            --toast-bg: rgba(13, 26, 52, 0.97);
+            --scrollbar-track: rgba(6, 13, 28, 0.45);
+            --scrollbar-thumb: rgba(158, 182, 217, 0.28);
+            --scrollbar-thumb-hover: rgba(234, 179, 8, 0.52);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(234, 179, 8, 0.16), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(20, 184, 166, 0.18), transparent 68%),
+                linear-gradient(168deg, #0b1730 0%, #071022 55%, #050a16 100%);
+        }
+
+        /* 8. Volcanic Basalt (Basalt Smoke, Copper Bronze & Ember Amber) */
+        [data-theme="volcanic-basalt"] {
+            --bg: #0e0c0c;
+            --bg-deep: #0e0c0c;
+            --bg-elev: #1c1817;
+            --glass: rgba(24, 20, 19, 0.9);
+            --glass-solid: #161312;
+            --glass-card: rgba(31, 27, 25, 0.82);
+            --glass-hover: rgba(45, 39, 36, 0.94);
+            --border: rgba(231, 213, 200, 0.11);
+            --border-strong: rgba(231, 213, 200, 0.21);
+            --border-gold: rgba(234, 124, 60, 0.46);
+            --border-emerald: rgba(245, 158, 11, 0.52);
+            --gold: #ea7c3c;
+            --gold-dim: #c86125;
+            --accent: #ea7c3c;
+            --accent-soft: rgba(234, 124, 60, 0.16);
+            --accent-glow: rgba(234, 124, 60, 0.44);
+            --emerald: #b45309;
+            --emerald-hi: #d97706;
+            --clay: #f59e0b;
+            --text: #f5efec;
+            --text-dim: #bfb2ab;
+            --text-muted: #887a73;
+            --strong-accent: #fbbf24;
+            --shell-bg:
+                radial-gradient(ellipse 900px 540px at 14% 8%, rgba(234, 124, 60, 0.19), transparent 65%),
+                radial-gradient(ellipse 840px 540px at 88% 90%, rgba(245, 158, 11, 0.15), transparent 65%),
+                radial-gradient(ellipse 560px 360px at 52% 45%, rgba(180, 83, 9, 0.08), transparent 70%),
+                linear-gradient(165deg, #171413 0%, #12100f 55%, #0e0c0c 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(28, 24, 23, 0.97) 0%, rgba(20, 17, 16, 0.93) 100%);
+            --topnav-border: rgba(234, 124, 60, 0.28);
+            --modal-bg: linear-gradient(165deg, #211c1b 0%, #141110 100%);
+            --input-bg: rgba(14, 12, 12, 0.92);
+            --card-surface: rgba(22, 19, 18, 0.88);
+            --toast-bg: rgba(27, 23, 22, 0.97);
+            --scrollbar-track: rgba(14, 12, 12, 0.45);
+            --scrollbar-thumb: rgba(191, 178, 171, 0.28);
+            --scrollbar-thumb-hover: rgba(234, 124, 60, 0.52);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(234, 124, 60, 0.18), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(245, 158, 11, 0.16), transparent 68%),
+                linear-gradient(168deg, #171413 0%, #110f0e 55%, #0c0a0a 100%);
+        }
+
+        /* 9. Mossy Hollow (Woodland Bark, Sage Fern & Clover Gold) */
+        [data-theme="mossy-hollow"] {
+            --bg: #0b110a;
+            --bg-deep: #0b110a;
+            --bg-elev: #162214;
+            --glass: rgba(17, 27, 15, 0.89);
+            --glass-solid: #111b0f;
+            --glass-card: rgba(23, 36, 20, 0.82);
+            --glass-hover: rgba(33, 52, 29, 0.93);
+            --border: rgba(217, 249, 157, 0.1);
+            --border-strong: rgba(217, 249, 157, 0.2);
+            --border-gold: rgba(132, 204, 22, 0.44);
+            --border-emerald: rgba(234, 179, 8, 0.5);
+            --gold: #84cc16;
+            --gold-dim: #65a30d;
+            --accent: #84cc16;
+            --accent-soft: rgba(132, 204, 22, 0.15);
+            --accent-glow: rgba(132, 204, 22, 0.42);
+            --emerald: #4d7c0f;
+            --emerald-hi: #65a30d;
+            --clay: #eab308;
+            --text: #f1f7ed;
+            --text-dim: #a9bfa0;
+            --text-muted: #728a69;
+            --strong-accent: #facc15;
+            --shell-bg:
+                radial-gradient(ellipse 900px 540px at 14% 8%, rgba(132, 204, 22, 0.15), transparent 65%),
+                radial-gradient(ellipse 840px 540px at 88% 90%, rgba(234, 179, 8, 0.14), transparent 65%),
+                radial-gradient(ellipse 560px 360px at 52% 45%, rgba(77, 124, 15, 0.09), transparent 70%),
+                linear-gradient(165deg, #121c10 0%, #0e160d 55%, #0b110a 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(22, 34, 20, 0.97) 0%, rgba(15, 24, 14, 0.93) 100%);
+            --topnav-border: rgba(132, 204, 22, 0.28);
+            --modal-bg: linear-gradient(165deg, #192717 0%, #0f180e 100%);
+            --input-bg: rgba(11, 17, 10, 0.92);
+            --card-surface: rgba(16, 26, 15, 0.88);
+            --toast-bg: rgba(20, 31, 18, 0.97);
+            --scrollbar-track: rgba(11, 17, 10, 0.45);
+            --scrollbar-thumb: rgba(169, 191, 160, 0.28);
+            --scrollbar-thumb-hover: rgba(132, 204, 22, 0.52);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(132, 204, 22, 0.16), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(234, 179, 8, 0.15), transparent 68%),
+                linear-gradient(168deg, #121c10 0%, #0d150c 55%, #090e08 100%);
+        }
+
+        /* Shared Light-Mode Shell Tokens (All 6 Light Themes) */
+        :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) {
+            color-scheme: light;
+            --modal-backdrop: rgba(31, 26, 20, 0.45);
+            --shadow-card: 0 8px 24px rgba(30, 32, 42, 0.11);
+            --shadow-stage: 0 18px 46px rgba(30, 32, 42, 0.18);
+            --live-bg: rgba(185, 28, 28, 0.12);
+            --live-border: rgba(185, 28, 28, 0.42);
+            --live-text: #991b1b;
+            --shift-on-text: #ffffff;
+            --bad-bg: rgba(185, 28, 28, 0.1);
+            --bad-ink: #991b1b;
+            --bad-edge: #b91c1c;
+            --shadow: rgba(30, 32, 42, 0.13);
+            --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.48) 0%, rgba(30, 32, 42, 0.04) 100%);
+            --bevel: inset 0 1px 0 rgba(255, 255, 255, 0.68);
+            --bevel-sm: inset 0 1px 0 rgba(255, 255, 255, 0.68);
+            --bevel-dn: inset 0 2px 5px rgba(30, 32, 42, 0.15);
+            --c-green: #15803d;
+            --c-red: #b91c1c;
+            --c-blue: #1d4ed8;
+            --c-black: #334155;
+        }
+
+        /* 10. Sunlit Sandstone (High-Contrast Warm Light Parchment & Forest) */
+        [data-theme="sunlit-sandstone"] {
+            --bg: #f5efe2;
+            --bg-deep: #f5efe2;
+            --bg-elev: #ebe2cf;
+            --glass: rgba(246, 240, 228, 0.94);
+            --glass-solid: #efe7d6;
+            --glass-card: rgba(252, 248, 240, 0.92);
+            --glass-hover: rgba(240, 232, 214, 0.98);
+            --border: rgba(68, 52, 34, 0.16);
+            --border-strong: rgba(68, 52, 34, 0.28);
+            --border-gold: rgba(184, 74, 30, 0.45);
+            --border-emerald: rgba(30, 111, 67, 0.5);
+            --gold: #b84a1e;
+            --gold-dim: #923814;
+            --accent: #b84a1e;
+            --accent-soft: rgba(184, 74, 30, 0.12);
+            --accent-glow: rgba(184, 74, 30, 0.32);
+            --emerald: #1e6f43;
+            --emerald-hi: #258752;
+            --clay: #b84a1e;
+            --text: #1f1a14;
+            --text-dim: #4b4034;
+            --text-muted: #6e6152;
+            --strong-accent: #14532d;
+            --shell-bg:
+                radial-gradient(ellipse 900px 540px at 14% 8%, rgba(184, 74, 30, 0.1), transparent 65%),
+                radial-gradient(ellipse 840px 540px at 88% 90%, rgba(30, 111, 67, 0.1), transparent 65%),
+                linear-gradient(165deg, #f8f3e8 0%, #f3ecdc 55%, #ece2ce 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(252, 248, 240, 0.98) 0%, rgba(243, 236, 220, 0.96) 100%);
+            --topnav-border: rgba(184, 74, 30, 0.26);
+            --modal-bg: linear-gradient(165deg, #fbf7ee 0%, #efe6d4 100%);
+            --input-bg: #fffdf8;
+            --card-surface: rgba(255, 252, 245, 0.94);
+            --toast-bg: rgba(252, 248, 240, 0.98);
+            --scrollbar-track: rgba(226, 215, 194, 0.65);
+            --scrollbar-thumb: rgba(110, 97, 82, 0.34);
+            --scrollbar-thumb-hover: rgba(184, 74, 30, 0.56);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(184, 74, 30, 0.12), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(30, 111, 67, 0.12), transparent 68%),
+                linear-gradient(168deg, #faf5ea 0%, #f1e8d6 55%, #e8dcc4 100%);
+        }
+
+        /* 11. Meadow Morning (Crisp Clover Cream, Botanical Emerald & Sunflower) */
+        [data-theme="meadow-morning"] {
+            --bg: #f4f8f1;
+            --bg-deep: #f4f8f1;
+            --bg-elev: #e7f0e2;
+            --glass: rgba(244, 248, 241, 0.94);
+            --glass-solid: #ebf3e6;
+            --glass-card: rgba(252, 254, 250, 0.94);
+            --glass-hover: rgba(232, 242, 226, 0.98);
+            --border: rgba(22, 62, 36, 0.15);
+            --border-strong: rgba(22, 62, 36, 0.27);
+            --border-gold: rgba(21, 128, 61, 0.45);
+            --border-emerald: rgba(202, 138, 4, 0.48);
+            --gold: #15803d;
+            --gold-dim: #166534;
+            --accent: #15803d;
+            --accent-soft: rgba(21, 128, 61, 0.12);
+            --accent-glow: rgba(21, 128, 61, 0.3);
+            --emerald: #15803d;
+            --emerald-hi: #16a34a;
+            --clay: #ca8a04;
+            --text: #132318;
+            --text-dim: #35503d;
+            --text-muted: #536e5b;
+            --strong-accent: #a16207;
+            --shell-bg:
+                radial-gradient(ellipse 900px 540px at 14% 8%, rgba(21, 128, 61, 0.1), transparent 65%),
+                radial-gradient(ellipse 840px 540px at 88% 90%, rgba(202, 138, 4, 0.11), transparent 65%),
+                linear-gradient(165deg, #f8fbf6 0%, #f1f7ed 55%, #e5efe0 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(252, 254, 250, 0.98) 0%, rgba(238, 246, 234, 0.96) 100%);
+            --topnav-border: rgba(21, 128, 61, 0.24);
+            --modal-bg: linear-gradient(165deg, #fbfdf9 0%, #ebf3e6 100%);
+            --input-bg: #ffffff;
+            --card-surface: rgba(253, 255, 252, 0.95);
+            --toast-bg: rgba(252, 255, 250, 0.98);
+            --scrollbar-track: rgba(218, 231, 211, 0.65);
+            --scrollbar-thumb: rgba(83, 110, 91, 0.34);
+            --scrollbar-thumb-hover: rgba(21, 128, 61, 0.54);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(21, 128, 61, 0.12), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(202, 138, 4, 0.12), transparent 68%),
+                linear-gradient(168deg, #f9fcf7 0%, #edf5e8 55%, #e2edd9 100%);
+        }
+
+        /* 12. Picnic Linen (Soft Alabaster Linen, Berry Crimson & Forest Sage) */
+        [data-theme="picnic-linen"] {
+            --bg: #faf6f0;
+            --bg-deep: #faf6f0;
+            --bg-elev: #f0e7dc;
+            --glass: rgba(250, 246, 240, 0.94);
+            --glass-solid: #f3ece1;
+            --glass-card: rgba(255, 253, 250, 0.94);
+            --glass-hover: rgba(241, 231, 220, 0.98);
+            --border: rgba(74, 34, 44, 0.15);
+            --border-strong: rgba(74, 34, 44, 0.27);
+            --border-gold: rgba(190, 18, 60, 0.44);
+            --border-emerald: rgba(21, 128, 61, 0.48);
+            --gold: #be123c;
+            --gold-dim: #9f1239;
+            --accent: #be123c;
+            --accent-soft: rgba(190, 18, 60, 0.11);
+            --accent-glow: rgba(190, 18, 60, 0.3);
+            --emerald: #15803d;
+            --emerald-hi: #16a34a;
+            --clay: #be123c;
+            --text: #231418;
+            --text-dim: #543940;
+            --text-muted: #74575e;
+            --strong-accent: #166534;
+            --shell-bg:
+                radial-gradient(ellipse 900px 540px at 14% 8%, rgba(190, 18, 60, 0.09), transparent 65%),
+                radial-gradient(ellipse 840px 540px at 88% 90%, rgba(21, 128, 61, 0.1), transparent 65%),
+                linear-gradient(165deg, #fdfaf6 0%, #f8f2ea 55%, #efe5d8 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(255, 253, 250, 0.98) 0%, rgba(246, 238, 229, 0.96) 100%);
+            --topnav-border: rgba(190, 18, 60, 0.24);
+            --modal-bg: linear-gradient(165deg, #fffdfa 0%, #f3e9dd 100%);
+            --input-bg: #fffefb;
+            --card-surface: rgba(255, 253, 250, 0.95);
+            --toast-bg: rgba(255, 253, 250, 0.98);
+            --scrollbar-track: rgba(228, 216, 203, 0.65);
+            --scrollbar-thumb: rgba(116, 87, 94, 0.34);
+            --scrollbar-thumb-hover: rgba(190, 18, 60, 0.54);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(190, 18, 60, 0.11), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(21, 128, 61, 0.11), transparent 68%),
+                linear-gradient(168deg, #fdfaf6 0%, #f4ebe0 55%, #ebdfd0 100%);
+        }
+
+        /* 13. Glacier Daylight (Bright Alpine Frost, Cobalt Blue & Steel Teal) */
+        [data-theme="glacier-daylight"] {
+            --bg: #f0f6fc;
+            --bg-deep: #f0f6fc;
+            --bg-elev: #e0ecf8;
+            --glass: rgba(240, 246, 252, 0.94);
+            --glass-solid: #e6f0fa;
+            --glass-card: rgba(250, 253, 255, 0.94);
+            --glass-hover: rgba(222, 236, 249, 0.98);
+            --border: rgba(15, 51, 86, 0.15);
+            --border-strong: rgba(15, 51, 86, 0.27);
+            --border-gold: rgba(3, 105, 161, 0.45);
+            --border-emerald: rgba(13, 148, 136, 0.48);
+            --gold: #0369a1;
+            --gold-dim: #075985;
+            --accent: #0369a1;
+            --accent-soft: rgba(3, 105, 161, 0.11);
+            --accent-glow: rgba(3, 105, 161, 0.3);
+            --emerald: #0f766e;
+            --emerald-hi: #0d9488;
+            --clay: #0d9488;
+            --text: #0f1f30;
+            --text-dim: #314d69;
+            --text-muted: #4e6a87;
+            --strong-accent: #0f766e;
+            --shell-bg:
+                radial-gradient(ellipse 900px 540px at 14% 8%, rgba(3, 105, 161, 0.1), transparent 65%),
+                radial-gradient(ellipse 840px 540px at 88% 90%, rgba(13, 148, 136, 0.11), transparent 65%),
+                linear-gradient(165deg, #f6fafe 0%, #ecf4fb 55%, #dfebf7 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(250, 253, 255, 0.98) 0%, rgba(232, 242, 252, 0.96) 100%);
+            --topnav-border: rgba(3, 105, 161, 0.24);
+            --modal-bg: linear-gradient(165deg, #f9fcff 0%, #e4effa 100%);
+            --input-bg: #ffffff;
+            --card-surface: rgba(252, 254, 255, 0.95);
+            --toast-bg: rgba(251, 254, 255, 0.98);
+            --scrollbar-track: rgba(210, 226, 242, 0.65);
+            --scrollbar-thumb: rgba(78, 106, 135, 0.34);
+            --scrollbar-thumb-hover: rgba(3, 105, 161, 0.54);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(3, 105, 161, 0.12), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(13, 148, 136, 0.12), transparent 68%),
+                linear-gradient(168deg, #f6fafe 0%, #e8f1fa 55%, #dae8f6 100%);
+        }
+
+        /* 14. Honeycomb Ivory (Warm Ivory Nectar, Burnished Honey & Chestnut) */
+        [data-theme="honeycomb-ivory"] {
+            --bg: #fdf8ec;
+            --bg-deep: #fdf8ec;
+            --bg-elev: #f5ebd4;
+            --glass: rgba(253, 248, 236, 0.95);
+            --glass-solid: #f7efd9;
+            --glass-card: rgba(255, 253, 247, 0.95);
+            --glass-hover: rgba(245, 233, 206, 0.98);
+            --border: rgba(82, 54, 18, 0.16);
+            --border-strong: rgba(82, 54, 18, 0.28);
+            --border-gold: rgba(180, 83, 9, 0.46);
+            --border-emerald: rgba(21, 128, 61, 0.48);
+            --gold: #b45309;
+            --gold-dim: #92400e;
+            --accent: #b45309;
+            --accent-soft: rgba(180, 83, 9, 0.12);
+            --accent-glow: rgba(180, 83, 9, 0.3);
+            --emerald: #15803d;
+            --emerald-hi: #16a34a;
+            --clay: #92400e;
+            --text: #241a0d;
+            --text-dim: #54422a;
+            --text-muted: #725e42;
+            --strong-accent: #166534;
+            --shell-bg:
+                radial-gradient(ellipse 900px 540px at 14% 8%, rgba(180, 83, 9, 0.1), transparent 65%),
+                radial-gradient(ellipse 840px 540px at 88% 90%, rgba(21, 128, 61, 0.09), transparent 65%),
+                linear-gradient(165deg, #fffcf3 0%, #fbf3e2 55%, #f2e6cb 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(255, 253, 247, 0.98) 0%, rgba(249, 240, 219, 0.96) 100%);
+            --topnav-border: rgba(180, 83, 9, 0.26);
+            --modal-bg: linear-gradient(165deg, #fffdf7 0%, #f5ead1 100%);
+            --input-bg: #fffef9;
+            --card-surface: rgba(255, 253, 248, 0.95);
+            --toast-bg: rgba(255, 253, 247, 0.98);
+            --scrollbar-track: rgba(235, 221, 190, 0.65);
+            --scrollbar-thumb: rgba(114, 94, 66, 0.34);
+            --scrollbar-thumb-hover: rgba(180, 83, 9, 0.56);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(180, 83, 9, 0.12), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(21, 128, 61, 0.1), transparent 68%),
+                linear-gradient(168deg, #fffcf3 0%, #f7edd6 55%, #eedfb9 100%);
+        }
+
+        /* 15. Lavender Mist (Soft Lilac Quartz, Royal Plum & Violet Slate) */
+        [data-theme="lavender-mist"] {
+            --bg: #f6f3fb;
+            --bg-deep: #f6f3fb;
+            --bg-elev: #ebe4f6;
+            --glass: rgba(246, 243, 251, 0.94);
+            --glass-solid: #efe9f8;
+            --glass-card: rgba(253, 251, 255, 0.94);
+            --glass-hover: rgba(235, 226, 247, 0.98);
+            --border: rgba(60, 29, 92, 0.15);
+            --border-strong: rgba(60, 29, 92, 0.27);
+            --border-gold: rgba(126, 34, 206, 0.44);
+            --border-emerald: rgba(15, 118, 110, 0.48);
+            --gold: #7e22ce;
+            --gold-dim: #6b21a8;
+            --accent: #7e22ce;
+            --accent-soft: rgba(126, 34, 206, 0.11);
+            --accent-glow: rgba(126, 34, 206, 0.3);
+            --emerald: #0f766e;
+            --emerald-hi: #0d9488;
+            --clay: #7e22ce;
+            --text: #1e142c;
+            --text-dim: #4a3a61;
+            --text-muted: #695682;
+            --strong-accent: #0f766e;
+            --shell-bg:
+                radial-gradient(ellipse 900px 540px at 14% 8%, rgba(126, 34, 206, 0.1), transparent 65%),
+                radial-gradient(ellipse 840px 540px at 88% 90%, rgba(15, 118, 110, 0.1), transparent 65%),
+                linear-gradient(165deg, #faf8fd 0%, #f3eef9 55%, #e8dff4 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(253, 251, 255, 0.98) 0%, rgba(241, 235, 250, 0.96) 100%);
+            --topnav-border: rgba(126, 34, 206, 0.24);
+            --modal-bg: linear-gradient(165deg, #fcfaff 0%, #ede6f7 100%);
+            --input-bg: #ffffff;
+            --card-surface: rgba(254, 252, 255, 0.95);
+            --toast-bg: rgba(253, 251, 255, 0.98);
+            --scrollbar-track: rgba(223, 213, 239, 0.65);
+            --scrollbar-thumb: rgba(105, 86, 130, 0.34);
+            --scrollbar-thumb-hover: rgba(126, 34, 206, 0.54);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(126, 34, 206, 0.12), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(15, 118, 110, 0.11), transparent 68%),
+                linear-gradient(168deg, #faf8fd 0%, #efe9f8 55%, #e3d9f2 100%);
+        }
+
+        @media (forced-colors: active) {
+            :root { --weave: linear-gradient(#0000, #0000); --sheen: linear-gradient(#0000, #0000); --btn-text: none; }
+        }
 
         * {
             box-sizing: border-box;
@@ -64,11 +837,13 @@
 
         .sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-        /* A TOUCH SCREEN. The game reads its fingers itself (SDL's touch events, Application::feed_touch: a tap is a left click, a hold a right click, two fingers move and zoom the map): the browser
-           must leave them alone. The canvas has touch-action none (below); everything else on the page keeps its panning and its pinch but no double-tap zoom (manipulation: iOS Safari ignores
-           user-scalable=no); and a pull down past the top of the page does not reload it (Android's Chrome) nor does a swipe past the end pass to another scroller (overscroll-behavior-y: none, the
-           vertical axis only: it does not stop the page's own scrolling, the guide below the game scrolls as ever, and a desktop trackpad's horizontal swipe, back and forward, is as it was). */
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: var(--scrollbar-track); }
+        ::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 999px; }
+        ::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); }
+
         html {
+            background: var(--bg-deep);
             touch-action: manipulation;
             overscroll-behavior-y: none;
         }
@@ -76,10 +851,12 @@
         body {
             position: relative;
             overscroll-behavior-y: none;
-            background: var(--clay) url("front/clay.png?v=ef1e7ee6");
-            color: var(--ink);
-            font: 500 16px/1.45 "Libre Franklin", "Franklin Gothic Medium", "Liberation Sans", Arial, sans-serif;
+            background: var(--shell-bg);
+            background-attachment: fixed;
+            color: var(--text);
+            font: 500 15px/1.45 "Libre Franklin", "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
             font-synthesis: none;
+            -webkit-font-smoothing: antialiased;
             -webkit-text-size-adjust: 100%;
             display: flex;
             flex-direction: column;
@@ -87,105 +864,235 @@
             justify-content: flex-start;
             min-height: 100vh;
             min-height: 100dvh;
-            padding: max(16px, env(safe-area-inset-top)) max(var(--side), env(safe-area-inset-right)) 0 max(var(--side), env(safe-area-inset-left));
+            padding: max(14px, env(safe-area-inset-top)) max(var(--side), env(safe-area-inset-right)) 0 max(var(--side), env(safe-area-inset-left));
             overflow-x: hidden;
-        }
-
-        /* the thin green frame around the whole page, with its red line, as on every screen of the game (over the page, so it takes no room) */
-        body::after {
-            content: "";
-            position: absolute;
-            inset: 0;
-            pointer-events: none;
-            z-index: 20;
-            box-shadow: inset 0 0 0 5px #2b5f43, inset 0 0 0 7px var(--frame-lo), inset 0 0 0 10px rgba(157, 13, 23, .9);
         }
 
         a {
             color: inherit;
         }
 
-        /* the bevelled teal button of the game's menus (the front page's .btn) */
+        /* Sleek themed glass buttons */
         .btn {
             display: inline-flex;
             align-items: center;
             justify-content: center;
             gap: 8px;
-            min-height: 44px;
-            padding: 8px 18px;
+            min-height: 40px;
+            padding: 7px 16px;
             font: inherit;
-            font-size: 16px;
+            font-size: 14px;
+            font-weight: 600;
             line-height: 1.1;
             text-decoration: none;
             cursor: pointer;
-            color: var(--cream); text-shadow: var(--btn-text);
-            background: var(--sheen) var(--teal);
-            border: 2px solid var(--edge);
+            color: var(--text);
+            text-shadow: none;
+            background: var(--glass-card);
+            border: 1px solid var(--border-strong);
             border-radius: 8px;
-            box-shadow: var(--bevel), 3px 4px 0 var(--shadow);
+            box-shadow: var(--bevel);
+            transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease, transform 0.1s ease;
             touch-action: manipulation;
             -webkit-tap-highlight-color: transparent;
         }
 
         .btn.sm {
-            min-height: 38px;
-            padding: 6px 14px;
-            font-size: 15px;
+            min-height: 36px;
+            padding: 6px 13px;
+            font-size: 13.5px;
         }
 
         @media (hover: hover) {
-            .btn:hover {
-                background-color: var(--teal-hi);
+            .btn:hover:not([disabled]) {
+                background: var(--glass-hover);
+                border-color: var(--border-gold);
+                color: var(--text);
             }
         }
 
         .btn:active:not([disabled]) {
-            transform: translate(3px, 4px);
-            box-shadow: var(--bevel-dn), 0 0 0 var(--shadow);
+            transform: translateY(1px);
+            background: var(--accent-soft);
+            border-color: var(--gold);
+            box-shadow: var(--bevel-dn);
+        }
+
+        .btn[disabled] {
+            opacity: 0.48;
+            cursor: not-allowed;
         }
 
         a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible {
-            outline: 3px solid var(--gold);
-            outline-offset: 3px;
+            outline: 2px solid var(--gold);
+            outline-offset: 2px;
         }
 
-        /* the banner of the menus: a wide teal plate with a gold title */
+        /* Section / modal banner header */
         .banner {
             display: block;
             text-align: center;
-            font-size: 26px;
-            font-weight: 500;
-            line-height: 1.1;
-            padding: 9px 18px;
-            color: var(--cream);
-            background: var(--sheen) var(--teal);
-            border: 2px solid var(--edge);
-            border-radius: 8px;
-            box-shadow: var(--bevel), 3px 4px 0 var(--shadow);
+            font-size: 18px;
+            font-weight: 800;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            line-height: 1.2;
+            padding: 10px 18px;
+            color: var(--gold);
+            background: var(--glass);
+            border: 1px solid var(--border-gold);
+            border-radius: 10px;
+            box-shadow: var(--shadow-card);
         }
 
-        /* the bar at the top (the site's own, and game_bar.css for what is the game page's own); the buttons of its tools show a short word on a narrow window */
         .btn-text-short {
             display: none;
         }
 
-        /* The picture starts in 16:9 here and the script picks Automatic's shape, the one nearest to the screen for the way it is held (the game's 16:9 canvas is 960 x 540; "Classic 4:3" is the original's 640 x 480 and is chosen with ?aspect=4:3 or the Picture shape row of the settings menu).
-           Two boxes: #game-stage is the SLOT, sized by CSS alone (width: the page's column, at most 1280 px, and what the height of the window leaves after the page's
-           own header, the room under the box and, in a recording, its bar, so the whole picture fits the window; --chrome is that height, measured by the script below, 120 px until then) and the element that goes
-           fullscreen; #game-container is the picture's box inside it, sized by the script to the exact pixels of the picture (a whole number of 16 x 9 canvas pixels, so
-           that the canvas the game makes has exactly the shape of its picture and the game shows no black bar of its own), centred in the slot. The ring around the box is
-           a shadow, not a border, so that the box has no frame inside it: the front page's frame of a picture (green between two black lines, and the red shadow). */
-        :root {
-            --chrome: 120px;
-            /* the shape's ratio and widest slot: 16:9 until the script sets the shape's own (web/shapes.js's table, ANTS_PAGE.slotVars, on <body>); the stage and the replay bar read them */
-            --ar-w: 16;
-            --ar-h: 9;
-            --stage-max: 1280px;
+        /* Top bar (header.sb — site_nav.css + game_bar.css themed overrides) */
+        [data-theme] header.sb {
+            width: 100%;
+            max-width: 1280px;
+            min-height: 52px;
+            margin: 0 0 14px;
+            padding: 6px 12px;
+            background: var(--topnav-bg);
+            border: 1px solid var(--topnav-border);
+            border-radius: 12px;
+            box-shadow: var(--shadow-card);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            justify-content: flex-start;
         }
 
+        [data-theme] .sb .btn {
+            min-height: 38px;
+            padding: 6px 13px;
+            font-size: 13.5px;
+        }
+
+        [data-theme] .sb .sbtn {
+            min-width: 40px;
+            padding: 0;
+        }
+
+        [data-theme] .sb .sbbars,
+        [data-theme] .sb .sbbars::before,
+        [data-theme] .sb .sbbars::after {
+            background: var(--text);
+            height: 2px;
+            border-radius: 2px;
+        }
+
+        [data-theme] .sb .sbtn[aria-expanded="true"],
+        [data-theme] .sb nav [aria-current] {
+            background: var(--accent-soft);
+            border-color: var(--border-gold);
+            color: var(--gold);
+            box-shadow: 0 0 12px var(--accent-soft);
+        }
+
+        [data-theme] .sb .sbtn[aria-expanded="true"] .sbbars,
+        [data-theme] .sb .sbtn[aria-expanded="true"] .sbbars::before,
+        [data-theme] .sb .sbtn[aria-expanded="true"] .sbbars::after {
+            background: var(--gold);
+        }
+
+        [data-theme] .sb .sblive {
+            background: var(--live-bg);
+            border-color: var(--live-border);
+            color: var(--live-text);
+            box-shadow: none;
+        }
+
+        [data-theme] .sb #fullscreen-btn {
+            background: linear-gradient(180deg, var(--emerald-hi), var(--emerald));
+            border-color: var(--border-emerald);
+            color: #ffffff;
+            font-weight: 700;
+        }
+
+        @media (hover: hover) {
+            [data-theme] .sb #fullscreen-btn:hover {
+                filter: brightness(1.08);
+                border-color: var(--gold);
+                color: #ffffff;
+            }
+        }
+
+        [data-theme] .sbm {
+            padding: 8px 14px 12px;
+            color: var(--text);
+            background: var(--modal-bg);
+            border: 1px solid var(--border-gold);
+            border-radius: 12px;
+            box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+        }
+
+        [data-theme] .sbm a {
+            min-height: 44px;
+            padding: 0 8px;
+            font-size: 15px;
+            font-weight: 600;
+            color: var(--text);
+            border-bottom: 1px solid var(--border);
+            border-radius: 6px;
+        }
+
+        [data-theme] .sbm a:hover {
+            background: var(--glass-hover);
+        }
+
+        [data-theme] .sbm a[aria-current] {
+            color: var(--gold);
+        }
+
+        [data-theme] .sbm .sbsmall a {
+            min-height: 38px;
+            font-size: 13.5px;
+            color: var(--text-dim);
+            border: 0;
+        }
+
+        [data-theme] .sbm .sbsmall a:hover {
+            color: var(--gold);
+            background: transparent;
+        }
+
+        [data-theme] .sbm .sbver {
+            color: var(--text-muted);
+            border-top: 1px solid var(--border);
+            font-size: 12px;
+        }
+
+        [data-theme] .sbm .gb-note {
+            color: var(--text);
+            background: var(--accent-soft);
+            border-left: 3px solid var(--gold);
+            border-radius: 6px;
+            font-size: 13px;
+        }
+
+        [data-theme] .gb-ask {
+            background: var(--modal-backdrop);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+        }
+
+        [data-theme] .gb-card {
+            padding: 20px 22px;
+            color: var(--text);
+            background: var(--modal-bg);
+            border: 1.5px solid var(--border-gold);
+            border-radius: 14px;
+            box-shadow: 0 24px 68px rgba(0, 0, 0, 0.55);
+        }
+
+        /* Game stage & canvas */
         #game-stage {
             position: relative;
-            /* a long press on the game is no callout, no magnifier, no text selection and no grey flash */
             -webkit-touch-callout: none;
             -webkit-user-select: none;
             user-select: none;
@@ -198,19 +1105,17 @@
             align-items: center;
             justify-content: center;
         }
-        /* an installed window: the smaller of the two heights (the units may report more than the window shows), so the bar under the picture stays in view */
-        @supports (height: 100svh) { @media (display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui) { #game-stage { width: min(100%, var(--stage-max), calc((min(100dvh, 100svh) - var(--chrome)) * var(--ar-w) / var(--ar-h))); } } }
+        @supports (height: 100svh) {
+            @media (display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui) {
+                #game-stage { width: min(100%, var(--stage-max), calc((min(100dvh, 100svh) - var(--chrome)) * var(--ar-w) / var(--ar-h))); }
+            }
+        }
 
-        /* A game (not a recording, whose bar is under the picture) has the ring's reach and the page's side space under the picture, so that the whole framed box is in the window, with the same room under it as beside it
-           (the game's bottom rows hold the score counters, and a phone's gesture area is there: env(safe-area-inset-bottom)); measureChrome counts it */
         #game-stage { margin-bottom: var(--stage-gap, 0px); }
         body:not(.replay) { --stage-gap: calc(var(--reach) + max(var(--side), env(safe-area-inset-bottom, 0px))); }
-        /* With the rematch strip shown (measureChrome sets the class) the room belongs under the strip, the last thing of the column: the gap between the picture and the strip stays the strip's own 16 px */
         body.strip-shown { --stage-gap: 0px; }
         body.strip-shown .rematch { margin-bottom: calc(6px + max(var(--side), env(safe-area-inset-bottom, 0px))); }
 
-        /* The field that a phone's keyboard types into (ANTS_CHAT in the script): over the box that was tapped (the chat box), there but not seen (opacity 0,
-           not display: none: a hidden field cannot be focused), taking no tap itself, and 16px so that iOS does not zoom the page when it is focused. The script places it over the box when the keyboard opens. */
         #chat-keys {
             position: absolute;
             left: 0;
@@ -233,17 +1138,15 @@
         #game-container {
             position: relative;
             flex: 0 0 auto;
-            width: 100%;                                /* until the script sizes it */
+            width: 100%;
             height: 100%;
             background: #000;
-            box-shadow: 0 0 0 3px var(--edge), 0 0 0 6px var(--frame), 0 0 0 8px var(--edge), 4px 6px 0 8px var(--shadow);
+            border-radius: 10px;
+            box-shadow: 0 0 0 1px var(--border-gold), var(--shadow-stage);
             overflow: hidden;
-            isolation: isolate;                         /* (the loading screen's z-index stays in here: the bar's Menu is above the picture) */
+            isolation: isolate;
         }
 
-        /* Fullscreen (the browser's, on the stage) and the page's own fullscreen where the browser has none (an iPhone): the stage fills the screen, black, and the script
-           sizes the box to the largest picture that fits, centred; the bars of a screen of another shape are the stage's black. The pointer over a bar is the game's pointer at the
-           picture's edge (see "The pointer in fullscreen" in the script), and the game draws its own cursor there: the browser's arrow is hidden over the bars as it is over the picture. */
         #game-stage:fullscreen,
         #game-stage:-webkit-full-screen,
         #game-stage.pseudo-fullscreen {
@@ -261,7 +1164,7 @@
         #game-stage.pseudo-fullscreen {
             position: fixed;
             inset: 0;
-            height: auto;                               /* (the box between the four edges: no unit that may report more than the window shows) */
+            height: auto;
             z-index: 1000;
             padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
         }
@@ -279,7 +1182,6 @@
             width: 100%;
         }
 
-        /* The way out of the page's own fullscreen (the browser's fullscreen has its own: Esc, or a swipe) */
         #pseudo-exit {
             display: none;
         }
@@ -288,7 +1190,7 @@
             display: flex;
             position: absolute;
             top: max(8px, env(safe-area-inset-top));
-            right: max(8px, calc((env(safe-area-inset-right) - 44px) / 2));      /* (in the black margin that a notch's safe area leaves, centered; over the picture's corner on a screen with none) */
+            right: max(8px, calc((env(safe-area-inset-right) - 44px) / 2));
             z-index: 1001;
             width: 44px;
             height: 44px;
@@ -297,94 +1199,113 @@
             font-size: 1.4rem;
             line-height: 1;
             color: #fff;
-            background: rgba(0, 0, 0, 0.55);
-            border: 1px solid rgba(255, 255, 255, 0.35);
+            background: rgba(11, 18, 27, 0.72);
+            border: 1px solid rgba(255, 255, 255, 0.3);
             border-radius: 22px;
+            backdrop-filter: blur(8px);
             cursor: pointer;
             touch-action: manipulation;
             -webkit-tap-highlight-color: transparent;
         }
 
+        /* 3D WebGL2 renders smoothly with auto filtering; classic ?view=2d opts into crisp pixel art */
         canvas.emscripten {
             position: absolute;
             inset: 0;
             width: 100%;
             height: 100%;
             display: block;
-            image-rendering: -moz-crisp-edges;
-            image-rendering: -webkit-crisp-edges;
-            image-rendering: pixelated;
-            image-rendering: crisp-edges;
+            image-rendering: auto;
             outline: none;
-            touch-action: none;                         /* the game's own fingers (see "A TOUCH SCREEN" above): the browser neither scrolls nor zooms for a finger on the canvas */
+            touch-action: none;
             -webkit-touch-callout: none;
             -webkit-tap-highlight-color: transparent;
         }
 
-        /* The two-state buttons of the game (Fog of War On / Off): a pair, the chosen one pressed in (the recording's speed buttons are such a pair). */
+        body.view-2d canvas.emscripten {
+            image-rendering: -moz-crisp-edges;
+            image-rendering: -webkit-crisp-edges;
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+        }
+
+        /* Segmented controls (speed buttons, radio groups) */
         .seg {
             display: inline-flex;
-            gap: 6px;
+            gap: 4px;
+            padding: 3px;
+            background: var(--input-bg);
+            border: 1px solid var(--border);
+            border-radius: 9px;
         }
 
         .seg button {
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            min-width: 42px;
-            min-height: 36px;
-            padding: 7px 12px;
+            min-width: 38px;
+            min-height: 32px;
+            padding: 5px 10px;
             font: inherit;
-            font-size: 15px;
+            font-size: 13.5px;
+            font-weight: 600;
             line-height: 1.1;
             cursor: pointer;
-            color: var(--cream);
-            background: var(--sheen) var(--teal);
-            border: 2px solid var(--edge);
-            border-radius: 8px;
-            box-shadow: var(--bevel-sm), 2px 3px 0 var(--shadow);
+            color: var(--text-dim);
+            background: transparent;
+            border: 1px solid transparent;
+            border-radius: 6px;
+            transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
             touch-action: manipulation;
             -webkit-tap-highlight-color: transparent;
         }
 
-        /* The picture's dropdown (web/shape_picker.js: a button and a list of the table's rows, made by the script, so that it works in fullscreen and under a locked mouse; in a recording's Picture window and in the
-           settings menu) and the quiet line under it that names the shape that fills the computer's screen (the script shows it). */
-        .pick { position: relative; display: inline-flex; min-width: 0; }
-        .pick::after { content: ""; position: absolute; right: 16px; top: calc(50% - 6px); width: 7px; height: 7px; border: solid var(--cream); border-width: 0 2px 2px 0; transform: rotate(45deg); pointer-events: none; }
-        .pick-select {
-            appearance: none; -webkit-appearance: none; width: min(370px, 100%); min-width: 0; min-height: 38px; padding: 6px 40px 6px 14px; font: inherit; font-size: 15px; line-height: 1.1; color: var(--cream); text-align: left; white-space: nowrap; overflow: hidden;
-            background: var(--sheen) var(--teal); border: 2px solid var(--edge); border-radius: 8px; box-shadow: var(--bevel-sm), 2px 3px 0 var(--shadow); cursor: pointer; text-overflow: ellipsis; touch-action: manipulation;
-        }
-        .pick-list { position: fixed; left: 0; top: 0; z-index: 80; box-sizing: border-box; margin: 0; padding: 4px 0; list-style: none; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; font-size: 15px; line-height: 1.1; color: var(--cream); background: #102b25; border: 2px solid var(--edge); border-radius: 8px; box-shadow: 0 8px 20px rgba(0, 0, 0, .55), 2px 3px 0 var(--shadow); }
-        .pick-opt { display: flex; align-items: center; min-height: 38px; padding: 6px 14px; white-space: nowrap; cursor: pointer; touch-action: manipulation; } .pick-opt.act { background: var(--sheen) var(--teal); } .pick-opt[aria-selected="true"] { color: #f6dc86; } .pick-opt[aria-selected="true"]::after { content: "\2713"; margin-left: auto; padding-left: 14px; } @media (pointer: coarse) { .pick-opt { min-height: 44px; } } @media (forced-colors: active) { .pick-opt.act { outline: 2px solid Highlight; outline-offset: -2px; } }
-        .fit-note { position: absolute; left: 4px; top: 100%; margin-top: 6px; white-space: nowrap; font-size: 13px; line-height: 1.2; color: var(--ink); pointer-events: none; }
-        .fit-note[hidden] { display: none; }
-        @media (hover: hover) { .pick-select:hover { background-color: var(--teal-hi); } }
-
         .seg button[aria-checked="true"] {
-            color: #f6dc86;
-            background: #102b25;
-            transform: translate(1px, 2px);
-            box-shadow: inset 0 2px 0 #000, inset 0 0 0 1px #0a1a16, 1px 1px 0 var(--shadow);
+            color: var(--gold);
+            background: var(--accent-soft);
+            border-color: var(--border-gold);
             cursor: default;
         }
 
         @media (hover: hover) {
             .seg button[aria-checked="false"]:hover {
-                background-color: var(--teal-hi);
+                background: var(--glass-hover);
+                color: var(--text);
             }
         }
 
-        /* The loading screen: shows the download of the game's data and goes away by itself when the game is ready (there is no start button; a failure puts its
-           message here and the button of that message must work, see showCacheError). It takes no clicks and no keys while it is up. */
+        /* Picture shape dropdown (web/shape_picker.js) */
+        .pick { position: relative; display: inline-flex; min-width: 0; }
+        .pick::after { content: ""; position: absolute; right: 15px; top: calc(50% - 5px); width: 7px; height: 7px; border: solid var(--text-dim); border-width: 0 2px 2px 0; transform: rotate(45deg); pointer-events: none; }
+        .pick-select {
+            appearance: none; -webkit-appearance: none; width: min(370px, 100%); min-width: 0; min-height: 38px; padding: 6px 38px 6px 14px; font: inherit; font-size: 14px; font-weight: 600; line-height: 1.1; color: var(--text); text-align: left; white-space: nowrap; overflow: hidden;
+            background: var(--input-bg); border: 1px solid var(--border-strong); border-radius: 8px; cursor: pointer; text-overflow: ellipsis; touch-action: manipulation;
+            transition: border-color 0.14s ease, background 0.14s ease;
+        }
+        .pick-list {
+            position: fixed; left: 0; top: 0; z-index: 80; box-sizing: border-box; margin: 0; padding: 6px; list-style: none; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+            font-size: 14px; line-height: 1.15; color: var(--text); background: var(--modal-bg); border: 1px solid var(--border-gold); border-radius: 10px; box-shadow: 0 16px 42px rgba(0, 0, 0, 0.5);
+        }
+        .pick-opt { display: flex; align-items: center; min-height: 36px; padding: 6px 12px; border-radius: 6px; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
+        .pick-opt.act { background: var(--glass-hover); }
+        .pick-opt[aria-selected="true"] { color: var(--gold); background: var(--accent-soft); font-weight: 700; }
+        .pick-opt[aria-selected="true"]::after { content: "\2713"; margin-left: auto; padding-left: 14px; }
+        @media (pointer: coarse) { .pick-opt { min-height: 44px; } }
+        @media (forced-colors: active) { .pick-opt.act { outline: 2px solid Highlight; outline-offset: -2px; } }
+        .fit-note { position: absolute; left: 4px; top: 100%; margin-top: 6px; white-space: nowrap; font-size: 12.5px; line-height: 1.2; color: var(--text-dim); pointer-events: none; }
+        .fit-note[hidden] { display: none; }
+        @media (hover: hover) { .pick-select:hover { border-color: var(--border-gold); background: var(--glass-hover); } }
+
+        /* Loading overlay & splash card */
         #splash-overlay {
             position: absolute;
             inset: 0;
-            background: var(--clay) url("front/clay.png?v=ef1e7ee6");
+            background: var(--splash-bg);
             display: flex;
             flex-direction: column;
             align-items: center;
             justify-content: center;
+            padding: 20px;
             z-index: 50;
             pointer-events: none;
             transition: opacity 0.3s ease;
@@ -394,8 +1315,88 @@
             pointer-events: auto;
         }
 
-        /* The name step of a link that somebody shared (see runNameStep): a card over the whole page, so that it fits any screen (the loading screen's box of a phone held upright is small). The game
-           does not start, and so does not connect, before its button (or Enter). Its look is the front page's name step: a banner, the black field, the teal button. */
+        .splash-card {
+            text-align: center;
+            padding: 26px 30px;
+            width: min(440px, 92%);
+            background: var(--glass);
+            border: 1px solid var(--border-gold);
+            border-radius: 16px;
+            box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+        }
+
+        .splash-logo {
+            display: block;
+            width: min(230px, 64%);
+            height: auto;
+            margin: 0 auto 18px;
+            filter: drop-shadow(0 10px 26px rgba(0, 0, 0, 0.5)) drop-shadow(0 0 24px var(--accent-soft));
+        }
+
+        #splash-overlay.failed .splash-logo {
+            display: none;
+        }
+
+        #splash-overlay.quiet .splash-status { visibility: hidden; }
+        #splash-overlay.quiet .progress-bar-container { display: none !important; }
+
+        .splash-status {
+            font-size: 14px;
+            font-weight: 600;
+            letter-spacing: 0.02em;
+            color: var(--text-dim);
+            margin-bottom: 14px;
+            min-height: 22px;
+        }
+
+        .progress-bar-container {
+            width: min(320px, 100%);
+            height: 8px;
+            background: var(--input-bg);
+            border: 1px solid var(--border-gold);
+            border-radius: 999px;
+            box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
+            overflow: hidden;
+            margin: 0 auto 6px;
+            display: none;
+        }
+
+        .progress-bar-fill {
+            width: 0%;
+            height: 100%;
+            border-radius: 999px;
+            background: linear-gradient(90deg, var(--emerald) 0%, var(--emerald-hi) 48%, var(--gold) 100%);
+            box-shadow: 0 0 12px var(--accent-glow);
+            transition: width 0.15s ease;
+        }
+
+        .load-failure {
+            margin-top: 6px;
+            padding: 14px 16px 16px;
+            text-align: center;
+            color: var(--bad-ink);
+            background: var(--bad-bg);
+            border: 1px solid var(--bad-edge);
+            border-left: 4px solid var(--bad-edge);
+            border-radius: 10px;
+        }
+
+        .load-failure-title {
+            font-size: 15px;
+            font-weight: 700;
+            margin-bottom: 6px;
+            color: var(--text);
+        }
+
+        .load-failure-detail {
+            font-size: 13.5px;
+            line-height: 1.4;
+            margin-bottom: 14px;
+        }
+
+        /* Join name modal & replay notice modal */
         .name-modal {
             position: fixed;
             inset: 0;
@@ -404,149 +1405,114 @@
             align-items: center;
             justify-content: center;
             padding: 24px;
-            background: rgba(12, 8, 5, 0.78);
+            background: var(--modal-backdrop);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
         }
         .name-modal[hidden] { display: none; }
         .name-step {
-            padding: 18px 20px 16px;
-            width: min(420px, 100%);
+            padding: 22px 24px 20px;
+            width: min(440px, 100%);
             max-height: 100%;
             overflow-y: auto;
             text-align: left;
-            background: var(--clay) url("front/clay.png?v=ef1e7ee6");
-            border: 3px solid var(--edge);
-            box-shadow: 0 0 0 3px var(--frame), 0 0 0 5px var(--edge), 4px 6px 0 5px var(--shadow);
+            color: var(--text);
+            background: var(--modal-bg);
+            border: 1.5px solid var(--border-gold);
+            border-radius: 14px;
+            box-shadow: 0 24px 72px rgba(0, 0, 0, 0.55);
         }
-        .name-step-title { margin-bottom: 14px; padding: 7px 16px; font-size: 22px; text-align: left; color: var(--gold); text-shadow: 0 2px 0 #0b2a22; overflow-wrap: anywhere; }
-        .name-step label { display: block; font-size: 16px; margin-bottom: 6px; color: var(--ink); }
-        .name-step-row { display: flex; gap: 14px; align-items: center; }
+        .name-step-title {
+            margin-bottom: 16px;
+            padding: 10px 14px;
+            font-size: 17px;
+            font-weight: 800;
+            text-align: left;
+            color: var(--gold);
+            background: var(--accent-soft);
+            border: 1px solid var(--border-gold);
+            border-radius: 9px;
+            box-shadow: none;
+            text-shadow: none;
+            overflow-wrap: anywhere;
+        }
+        .name-step label {
+            display: block;
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            margin-bottom: 6px;
+            color: var(--text-dim);
+        }
+        .name-step-row { display: flex; gap: 10px; align-items: center; }
         .name-step input {
             flex: 1 1 auto;
             min-width: 0;
-            min-height: 44px;
+            min-height: 42px;
             padding: 8px 14px;
             font: inherit;
-            font-size: 16px;
-            color: var(--cream);
-            background: var(--inset);
-            border: 3px solid var(--frame);
-            border-color: var(--frame-hi) var(--frame-lo) var(--frame-lo) var(--frame-hi);
-            border-radius: 4px;
-            box-shadow: 0 0 0 2px var(--edge), 3px 4px 0 2px var(--shadow);
+            font-size: 15px;
+            color: var(--text);
+            background: var(--input-bg);
+            border: 1px solid var(--border-strong);
+            border-radius: 8px;
+            box-shadow: none;
             cursor: default;
         }
-        .name-step-msg { margin-top: 12px; padding: 6px 10px; font-size: 14px; line-height: 1.3; color: var(--bad-ink); background: var(--bad-bg); border: 2px solid var(--edge); border-left: 6px solid var(--bad-edge); border-radius: 3px; }
+        .name-step input:focus {
+            border-color: var(--gold);
+            outline: none;
+        }
+        #name-step-go {
+            min-height: 42px;
+            padding: 8px 20px;
+            background: linear-gradient(180deg, var(--emerald-hi), var(--emerald));
+            border-color: var(--border-emerald);
+            color: #ffffff;
+            font-weight: 700;
+        }
+        @media (hover: hover) {
+            #name-step-go:hover { filter: brightness(1.08); border-color: var(--gold); color: #ffffff; }
+        }
+        .name-step-msg { margin-top: 12px; padding: 8px 12px; font-size: 13.5px; line-height: 1.35; color: var(--bad-ink); background: var(--bad-bg); border: 1px solid var(--bad-edge); border-left: 4px solid var(--bad-edge); border-radius: 8px; }
         .name-step-msg:empty { display: none; }
-        .name-step-hint { margin-top: 12px; font-size: 14px; line-height: 1.35; color: var(--ink); }
-        .name-step-hint a { color: var(--ink); text-decoration: underline; }
-        .name-step-notice { margin-top: 8px; }
-        .name-step-back { margin-top: 14px; }
-
-        .splash-card {
-            text-align: center;
-            padding: 12px 24px;
-            width: min(440px, 100%);
-        }
-
-        .splash-logo {
-            display: block;
-            width: min(240px, 60%);
-            height: auto;
-            margin: 0 auto 12px;
-        }
-
-        #splash-overlay.failed .splash-logo {
-            display: none;
-        }
-
-        /* behind the card of a replay that cannot be shown: the clay and the logo, with no loading words and no bar */
-        #splash-overlay.quiet .splash-status { visibility: hidden; }
-        #splash-overlay.quiet .progress-bar-container { display: none !important; }
-
-        .splash-status {
-            font-size: 16px;
-            color: var(--ink);
-            margin-bottom: 16px;
-            min-height: 24px;
-        }
-
-        /* the progress bar: a teal bar in a black inset box of the front page's kind */
-        .progress-bar-container {
-            width: min(280px, 80%);
-            height: 20px;
-            background: var(--inset);
-            border: 3px solid var(--frame);
-            border-color: var(--frame-hi) var(--frame-lo) var(--frame-lo) var(--frame-hi);
-            border-radius: 4px;
-            box-shadow: 0 0 0 2px var(--edge), 3px 4px 0 2px var(--shadow);
-            overflow: hidden;
-            margin: 0 auto 16px auto;
-            display: none;
-        }
-
-        .progress-bar-fill {
-            width: 0%;
-            height: 100%;
-            background: var(--teal);
-            box-shadow: inset 0 1px 0 #f4f4ff, inset 0 -3px 0 var(--teal-lo);
-            transition: width 0.15s ease;
-        }
-
-        /* what the loading screen says when the game cannot be loaded (showCacheError, showDownloadError): the front page's notice with the teal button */
-        .load-failure {
-            margin-top: 8px;
-            padding: 10px 14px 14px;
-            text-align: center;
-            color: var(--bad-ink);
-            background: var(--bad-bg);
-            border: 2px solid var(--edge);
-            border-left: 6px solid var(--bad-edge);
-            border-radius: 3px;
-        }
-
-        .load-failure-title {
-            font-size: 16px;
-            margin-bottom: 6px;
-            color: #fff;
-        }
-
-        .load-failure-detail {
-            font-size: 14px;
-            line-height: 1.3;
-            margin-bottom: 12px;
-        }
+        .name-step-hint { margin-top: 12px; font-size: 13px; line-height: 1.45; color: var(--text-dim); }
+        .name-step-hint a { color: var(--gold); text-decoration: underline; text-underline-offset: 2px; }
+        .name-step-notice { margin-top: 8px; color: var(--text-muted); font-size: 12.5px; }
+        .name-step-back { margin-top: 16px; }
 
         /* Mobile Orientation Tip Banner */
         .mobile-tip-banner {
             display: none;
             width: 100%;
             max-width: 1280px;
-            margin: 8px 0 22px;
-            padding: 8px 8px 8px 14px;
-            font-size: 14px;
-            line-height: 1.3;
-            color: var(--gold);
-            background: var(--inset);
-            border: 2px solid var(--edge);
-            border-radius: 3px;
-            box-shadow: inset 0 0 0 1px var(--frame-lo), 2px 3px 0 var(--shadow);
+            margin: 8px 0 18px;
+            padding: 10px 12px 10px 16px;
+            font-size: 13.5px;
+            line-height: 1.35;
+            color: var(--text);
+            background: var(--glass-card);
+            border: 1px solid var(--border-gold);
+            border-radius: 10px;
+            box-shadow: var(--shadow-card);
             align-items: center;
             justify-content: space-between;
             gap: 10px;
         }
 
         .mobile-tip-banner strong {
-            font-weight: 500;
-            color: #fff;
+            font-weight: 700;
+            color: var(--gold);
         }
 
         .mobile-tip-banner button.tip-close {
-            min-width: 36px;
-            min-height: 36px;
+            min-width: 34px;
+            min-height: 34px;
             background: none;
             border: none;
-            color: var(--gold);
-            font-size: 1.4rem;
+            color: var(--text-dim);
+            font-size: 1.35rem;
             cursor: pointer;
             line-height: 1;
             touch-action: manipulation;
@@ -558,11 +1524,11 @@
             }
         }
 
-        /* Controls & Guide: the six panels in one black box of the setup screen's kind */
+        /* How to Play & Controls panel */
         .info-panel-wrapper {
             width: 100%;
             max-width: 1280px;
-            margin: 14px 0 30px;
+            margin: 14px 0 36px;
         }
 
         .info-panel-header {
@@ -571,12 +1537,15 @@
             align-items: center;
             justify-content: space-between;
             gap: 12px;
-            margin-bottom: 18px;
+            margin-bottom: 14px;
         }
 
         .info-panel-title {
             flex: 1 1 auto;
-            font-size: 24px;
+            font-size: 16px;
+            text-align: left;
+            padding: 11px 18px;
+            border-radius: 12px;
         }
 
         button.guide-toggle-btn {
@@ -586,22 +1555,27 @@
 
         #info-panel {
             width: 100%;
-            padding: 20px 24px;
+            padding: 20px;
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-            gap: 18px 28px;
-            font-size: 15px;
-            color: var(--cream);
-            background: var(--inset);
-            border: 3px solid var(--frame);
-            border-color: var(--frame-hi) var(--frame-lo) var(--frame-lo) var(--frame-hi);
-            border-radius: 4px;
-            box-shadow: 0 0 0 2px var(--edge), 3px 4px 0 2px var(--shadow);
+            grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+            gap: 16px;
+            font-size: 14px;
+            color: var(--text);
+            background: var(--glass);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            box-shadow: var(--shadow-card);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
         }
 
         details.info-col {
             display: flex;
             flex-direction: column;
+            background: var(--card-surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 14px 16px;
         }
 
         details.info-col summary {
@@ -616,9 +1590,11 @@
 
         details.info-col summary h3 {
             color: var(--gold);
-            font-size: 17px;
-            font-weight: 500;
-            margin-bottom: 6px;
+            font-size: 13.5px;
+            font-weight: 800;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            margin-bottom: 10px;
             display: flex;
             align-items: center;
             gap: 6px;
@@ -626,42 +1602,45 @@
 
         .info-col ul {
             list-style: none;
-            line-height: 1.5;
+            line-height: 1.55;
+            color: var(--text-dim);
         }
 
         .info-col li strong {
-            font-weight: 500;
-            color: #a6e8c6;
+            font-weight: 700;
+            color: var(--strong-accent);
         }
 
         .info-col li em {
             font-style: normal;
-            color: #fff;
+            font-weight: 600;
+            color: var(--text);
         }
 
         .info-col li {
-            margin-bottom: 4px;
+            margin-bottom: 6px;
         }
 
         .info-col li.note {
-            font-size: 13.5px;
-            margin-top: 6px;
-            color: #b9cfc5;
+            font-size: 13px;
+            margin-top: 8px;
+            color: var(--text-muted);
         }
 
         kbd {
             font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-            font-size: 0.85em;
-            color: var(--cream);
-            background: #0e1a17;
-            border: 1px solid var(--frame-lo);
+            font-size: 0.84em;
+            font-weight: 600;
+            color: var(--text);
+            background: var(--input-bg);
+            border: 1px solid var(--border-strong);
             border-bottom-width: 2px;
-            border-radius: 3px;
-            padding: 0 5px;
+            border-radius: 5px;
+            padding: 1px 6px;
             white-space: nowrap;
         }
 
-        /* Mobile specific layout: the guide's panels are folded; the first one is open */
+        /* Mobile accordion layout for controls guide */
         @media (max-width: 640px) {
             button.guide-toggle-btn {
                 display: inline-flex;
@@ -670,21 +1649,21 @@
             #info-panel {
                 display: flex;
                 flex-direction: column;
-                gap: 14px;
+                gap: 10px;
                 background: transparent;
                 border: none;
                 border-radius: 0;
                 box-shadow: none;
+                backdrop-filter: none;
                 padding: 0;
             }
 
             details.info-col {
-                background: var(--inset);
-                border: 3px solid var(--frame);
-                border-color: var(--frame-hi) var(--frame-lo) var(--frame-lo) var(--frame-hi);
-                border-radius: 4px;
-                box-shadow: 0 0 0 2px var(--edge), 3px 4px 0 2px var(--shadow);
-                color: var(--cream);
+                background: var(--glass);
+                border: 1px solid var(--border);
+                border-radius: 10px;
+                box-shadow: var(--shadow-card);
+                padding: 0;
                 overflow: hidden;
             }
 
@@ -694,7 +1673,7 @@
                 display: flex;
                 align-items: center;
                 justify-content: space-between;
-                padding: 10px 14px;
+                padding: 12px 14px;
                 min-height: 44px;
                 touch-action: manipulation;
                 -webkit-tap-highlight-color: transparent;
@@ -703,7 +1682,7 @@
 
             details.info-col summary h3 {
                 margin-bottom: 0;
-                font-size: 16px;
+                font-size: 13.5px;
             }
 
             details.info-col summary::after {
@@ -717,33 +1696,33 @@
             }
 
             details.info-col .info-content {
-                padding: 6px 14px 12px 14px;
-                border-top: 1px solid var(--frame-lo);
+                padding: 10px 14px 14px;
+                border-top: 1px solid var(--border);
             }
         }
 
-        /* A narrow window (a phone held upright): the bar is one row (game_bar.css), and the ring of the picture is thinner */
         @media (max-width: 700px) {
             :root {
-                --side: 20px;
-                --reach: 9px;       /* (the thinner ring: 4 px down and 5 px of spread) */
+                --side: 14px;
+                --reach: 8px;
             }
 
             body {
-                padding-top: max(14px, env(safe-area-inset-top));
+                padding-top: max(10px, env(safe-area-inset-top));
+            }
+
+            [data-theme] header.sb {
+                padding: 6px 10px;
+                margin-bottom: 12px;
             }
 
             .btn.sm {
-                min-height: 42px;
+                min-height: 40px;
                 padding: 6px 12px;
             }
 
-            #game-container {
-                box-shadow: 0 0 0 2px var(--edge), 0 0 0 4px var(--frame), 0 0 0 5px var(--edge), 3px 4px 0 5px var(--shadow);
-            }
-
             .info-panel-title {
-                font-size: 20px;
+                font-size: 15px;
             }
         }
 
@@ -757,202 +1736,227 @@
             .btn.sm { padding: 6px 8px; }
         }
 
-        /* A window that is wide and short (a phone on its side): small buttons, so that the picture gets the height */
         @media (min-width: 701px) and (max-height: 520px) {
             body {
                 padding-top: max(8px, env(safe-area-inset-top));
             }
 
-            body::after {
-                box-shadow: inset 0 0 0 4px #2b5f43, inset 0 0 0 6px var(--frame-lo);
+            [data-theme] header.sb {
+                min-height: 42px;
+                padding: 4px 10px;
+                margin-bottom: 10px;
             }
 
             .btn.sm {
                 min-height: 30px;
                 padding: 3px 9px;
-                font-size: 13px;
+                font-size: 12.5px;
             }
 
             .seg button {
-                min-height: 30px;
-                padding: 4px 10px;
-                font-size: 14px;
+                min-height: 28px;
+                padding: 3px 9px;
+                font-size: 13px;
             }
         }
 
-        /* Wide windows: the six guide panels in two rows of three */
         @media (min-width: 1100px) {
             #info-panel {
                 grid-template-columns: repeat(3, minmax(0, 1fr));
             }
         }
 
-        /* ================= REPLAY MODE (docs/REPLAYS.md "Watching"): the page opened as play?replay=<file>. Everything above is the game page as it is; this block and the markup marked "rep-only"
-           are the new part. The page puts `replay` on <body> (the first line of the body) and the pieces that belong to the other mode are hidden here. ================= */
-        :root { --muted: #8fb3a6; --c-green: #79bf93; --c-red: #d4707f; --c-blue: #8f8fd6; --c-black: #b3afb9; }
+        /* ================= REPLAY & LIVE MODE (play?replay=<file> / play?live=<id>) ================= */
         body:not(.replay) .rep-only { display: none !important; }
         body.replay .info-panel-wrapper { display: none !important; }
         .rtag[hidden], .endnote[hidden], .veil[hidden], .rbar[hidden], .rm-modal[hidden], .toast[hidden], .livenow[hidden], .jtl[hidden], .rew[hidden], .redge[hidden], .rhandle[hidden], .rnote[hidden] { display: none !important; }
 
-        /* the bar: what is playing, and a few buttons (game_bar.css has the bar's own rules) */
         .rhead { flex: 1 1 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; line-height: 1.15; align-content: center; }
-        .rhead h2 { font-size: 26px; font-weight: 500; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; color: var(--ink); overflow-wrap: anywhere; }
-        .rhead h2 small { font-size: 15px; font-weight: 500; }
+        .rhead h2 { font-size: 20px; font-weight: 700; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; color: var(--text); overflow-wrap: anywhere; }
+        .rhead h2 small { font-size: 13.5px; font-weight: 500; color: var(--text-dim); }
         .chips { list-style: none; display: flex; flex-wrap: wrap; gap: 5px 7px; }
-        .chip { --c: #7d8a84; display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; padding: 1px 10px 1px 7px; font-size: 14px; line-height: 1.5; color: var(--cream); background: #0d171f; border: 1px solid #1c3a30; border-radius: 3px; white-space: nowrap; }
-        .chip i { width: 12px; height: 12px; border-radius: 2px; background: var(--c); box-shadow: 0 0 0 1px #000; flex: none; }
+        .chip { --c: #7d8a84; display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; padding: 2px 10px 2px 7px; font-size: 13px; line-height: 1.45; color: var(--text); background: var(--input-bg); border: 1px solid var(--border-strong); border-radius: 999px; white-space: nowrap; }
+        .chip i { width: 10px; height: 10px; border-radius: 50%; background: var(--c); flex: none; }
         .chip .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
         .chip[data-c="Green"] { --c: var(--c-green); } .chip[data-c="Red"] { --c: var(--c-red); } .chip[data-c="Blue"] { --c: var(--c-blue); } .chip[data-c="Black"] { --c: var(--c-black); }
-        .pill { display: inline-block; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; line-height: 1.5; padding: 0 6px; border-radius: 3px; vertical-align: 2px; white-space: nowrap; }
-        .pill.cut { color: #f2c48c; background: #2a1d08; border: 1px solid #6b4a14; } .pill.own { color: var(--cream); background: #10281f; border: 1px solid var(--frame); }
+        .pill { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; line-height: 1.5; padding: 1px 7px; border-radius: 999px; vertical-align: 2px; white-space: nowrap; }
+        .pill.cut { color: var(--gold); background: var(--accent-soft); border: 1px solid var(--border-gold); }
+        .pill.own { color: var(--text); background: var(--glass-card); border: 1px solid var(--border-gold); }
 
-        /* on the picture: what the page says over the game (small, so that the game's own bars stay clear). The REPLAY tag is not here: it rides with the bar (below), so nothing of it lies over the game */
         body.replay #game-container { container-type: inline-size; }
-        .endnote { position: absolute; left: 3%; right: 3%; width: fit-content; margin: 0 auto; top: 4cqw; z-index: 4; padding: .7cqw 1.6cqw; font-size: max(11px, 1.5cqw); line-height: 1.35; text-align: center; color: var(--cream); background: var(--inset); border: 3px solid var(--gold); border-radius: 4px; box-shadow: 0 0 0 2px var(--edge), 3px 4px 0 2px var(--shadow); pointer-events: none; }
-        .veil { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(5, 10, 8, .55); z-index: 4; }
-        .veil .card { display: grid; gap: 10px; justify-items: center; padding: 14px 24px 16px; min-width: min(78%, 330px); font-size: max(12px, 1.8cqw); color: var(--cream); background: var(--inset); border: 3px solid var(--frame); border-color: var(--frame-hi) var(--frame-lo) var(--frame-lo) var(--frame-hi); border-radius: 4px; box-shadow: 0 0 0 2px var(--edge), 3px 4px 0 2px var(--shadow); }
-        .veil .progress-bar-container { display: block; width: 100%; height: 16px; margin: 0; }
-        .standby .card { text-align: center; } .standby .card b { font-size: 1.25em; font-weight: 500; } .standby .card span { max-width: 30em; }
+        .endnote { position: absolute; left: 3%; right: 3%; width: fit-content; margin: 0 auto; top: 4cqw; z-index: 4; padding: .7cqw 1.6cqw; font-size: max(11px, 1.5cqw); line-height: 1.35; text-align: center; color: #eef3f7; background: rgba(11, 18, 27, 0.9); border: 1.5px solid var(--gold); border-radius: 10px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45); backdrop-filter: blur(10px); pointer-events: none; }
+        .veil { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(4, 7, 11, 0.62); backdrop-filter: blur(4px); z-index: 4; }
+        .veil .card { display: grid; gap: 12px; justify-items: center; padding: 18px 26px 20px; min-width: min(78%, 340px); font-size: max(12px, 1.7cqw); color: var(--text); background: var(--modal-bg); border: 1px solid var(--border-gold); border-radius: 14px; box-shadow: 0 20px 52px rgba(0, 0, 0, 0.5); }
+        .veil .progress-bar-container { display: block; width: 100%; height: 8px; margin: 0; }
+        .standby .card { text-align: center; } .standby .card b { font-size: 1.2em; font-weight: 700; color: var(--gold); } .standby .card span { max-width: 30em; color: var(--text-dim); }
 
-        /* the replay bar: under the picture, the same width as the picture */
-        .rbar { position: relative; width: min(100%, var(--stage-max), calc((100vh - var(--chrome)) * var(--ar-w) / var(--ar-h))); width: min(100%, var(--stage-max), calc((100dvh - var(--chrome)) * var(--ar-w) / var(--ar-h))); min-width: min(100%, 320px); margin: 49px 0 10px; padding: 0 4px; display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto auto auto auto; grid-template-areas: "play rew tl clock cam speed pic fsx"; gap: 0 18px; align-items: center; color: var(--ink); cursor: default; container: rbar / inline-size; } .rbar:where(:not(.islive)) { gap: 0 8px; }
-        @supports (height: 100svh) { @media (display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui) { .rbar { width: min(100%, var(--stage-max), calc((min(100dvh, 100svh) - var(--chrome)) * var(--ar-w) / var(--ar-h))); } } }
-        /* the bar is as wide as the picture, whatever its shape (the same custom properties as #game-stage above; the bar follows the stage in the page, and floats over it in fullscreen, where .over has its own width) */
+        /* Replay bar */
+        .rbar {
+            position: relative;
+            width: min(100%, var(--stage-max), calc((100vh - var(--chrome)) * var(--ar-w) / var(--ar-h)));
+            width: min(100%, var(--stage-max), calc((100dvh - var(--chrome)) * var(--ar-w) / var(--ar-h)));
+            min-width: min(100%, 320px);
+            margin: 44px 0 12px;
+            padding: 10px 14px;
+            background: var(--glass);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            box-shadow: var(--shadow-card);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            display: grid;
+            grid-template-columns: auto auto minmax(0, 1fr) auto auto auto auto auto;
+            grid-template-areas: "play rew tl clock cam speed pic fsx";
+            gap: 0 14px;
+            align-items: center;
+            color: var(--text);
+            cursor: default;
+            container: rbar / inline-size;
+        }
+        .rbar:where(:not(.islive)) { gap: 0 8px; }
+        @supports (height: 100svh) {
+            @media (display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui) {
+                .rbar { width: min(100%, var(--stage-max), calc((min(100dvh, 100svh) - var(--chrome)) * var(--ar-w) / var(--ar-h))); }
+            }
+        }
         body:not(.replay) .rbar { display: none; }
-        .rbar .rplay { grid-area: play; min-width: 64px; min-height: 50px; padding: 6px 14px; } .rbar .rew { grid-area: rew; flex-direction: column; gap: 1px; } @media (min-width: 421px) and (max-width: 1100px) { .rbar .rew { min-width: 44px; padding: 6px 8px; } }
-        .rbar .rplay svg { width: 24px; height: 24px; fill: currentColor; display: block; }
-        .rbar .rplay .lbl { font-size: 16px; } .rbar .rew .n { font-size: 12px; line-height: 1; font-weight: 700; letter-spacing: .02em; }
-        .tl { grid-area: tl; position: relative; height: 52px; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; }
-        .tl .rail { position: absolute; left: 11px; right: 11px; top: 0; bottom: 0; }
-        .tl .track { position: absolute; left: 0; right: 0; top: 9px; height: 20px; background: var(--inset); border: 3px solid var(--frame); border-color: var(--frame-hi) var(--frame-lo) var(--frame-lo) var(--frame-hi); border-radius: 4px; box-shadow: 0 0 0 2px var(--edge), 3px 4px 0 2px var(--shadow); overflow: hidden; }
-        .tl .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--teal); box-shadow: inset 0 1px 0 #f4f4ff, inset 0 -3px 0 var(--teal-lo); }
-        .tl .ticks { position: absolute; left: 0; right: 0; top: 40px; height: 10px; }
-        .tl .tick { position: absolute; top: 0; width: 2px; height: 5px; margin-left: -1px; background: rgba(12, 8, 5, .55); }
-        .tl .tick.m5 { height: 9px; background: var(--ink); }
-        .tl .thumb { position: absolute; top: 1px; left: 0; width: 22px; height: 36px; margin-left: -11px; background: var(--sheen) var(--teal); border: 2px solid var(--edge); border-radius: 5px; box-shadow: var(--bevel-sm), 2px 3px 0 var(--shadow); }
-        .tl:focus-visible { outline: none; } .tl:focus-visible .thumb { outline: 3px solid var(--gold); outline-offset: 2px; }
-        .clock { grid-area: clock; font-variant-numeric: tabular-nums; font-size: 20px; white-space: nowrap; text-align: right; min-width: 118px; }
-        .clock small { font-size: 17px; opacity: .72; }
-        /* a replay's bar on a computer (wider than 700 px): the timeline has a row of its own, as on a phone, so that it is as wide as the picture (beside the buttons it kept 0 - 330 px) and the activity curve above it has
-           room (the site's activity curve); a live bar and the fullscreen bar keep their one row, and the Settings button is the gear alone (a phone's gear lies above the bar, game_menu.css) */
+        .rbar .rplay { grid-area: play; min-width: 58px; min-height: 44px; padding: 6px 14px; }
+        .rbar .rew { grid-area: rew; flex-direction: column; gap: 1px; }
+        @media (min-width: 421px) and (max-width: 1100px) { .rbar .rew { min-width: 44px; padding: 6px 8px; } }
+        .rbar .rplay svg { width: 22px; height: 22px; fill: currentColor; display: block; }
+        .rbar .rplay .lbl { font-size: 14px; } .rbar .rew .n { font-size: 11px; line-height: 1; font-weight: 700; letter-spacing: .02em; }
+        .tl { grid-area: tl; position: relative; height: 48px; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; }
+        .tl .rail { position: absolute; left: 10px; right: 10px; top: 0; bottom: 0; }
+        .tl .track { position: absolute; left: 0; right: 0; top: 12px; height: 12px; background: var(--input-bg); border: 1px solid var(--border-strong); border-radius: 999px; overflow: hidden; }
+        .tl .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: linear-gradient(90deg, var(--emerald), var(--gold)); border-radius: 999px; }
+        .tl .ticks { position: absolute; left: 0; right: 0; top: 34px; height: 10px; }
+        .tl .tick { position: absolute; top: 0; width: 1.5px; height: 5px; margin-left: -1px; background: var(--border-strong); }
+        .tl .tick.m5 { height: 9px; background: var(--text-dim); }
+        .tl .thumb { position: absolute; top: 5px; left: 0; width: 18px; height: 26px; margin-left: -9px; background: var(--gold); border: 2px solid var(--bg-deep); border-radius: 999px; box-shadow: 0 2px 10px var(--accent-glow); }
+        .tl:focus-visible { outline: none; } .tl:focus-visible .thumb { outline: 2px solid var(--gold); outline-offset: 2px; }
+        .clock { grid-area: clock; font-variant-numeric: tabular-nums; font-size: 17px; white-space: nowrap; text-align: right; min-width: 112px; color: var(--text); }
+        .clock small { font-size: 14.5px; color: var(--text-dim); }
         @media (min-width: 701px) {
-            .rbar:not(.over):not(.islive) { grid-template-columns: auto auto 1fr auto auto auto auto; grid-template-areas: "tl tl tl tl tl tl tl" "play rew clock cam speed pic set"; gap: 4px 8px; }
-            .rbar:not(.over):not(.islive) .clock { text-align: left; padding-left: 12px; min-width: max-content; }
-            .rbar:not(.over):not(.islive) .gm-bar { grid-area: set; min-width: 44px; justify-content: center; }
+            .rbar:not(.over):not(.islive) { grid-template-columns: auto auto 1fr auto auto auto auto; grid-template-areas: "tl tl tl tl tl tl tl" "play rew clock cam speed pic set"; gap: 6px 8px; }
+            .rbar:not(.over):not(.islive) .clock { text-align: left; padding-left: 10px; min-width: max-content; }
+            .rbar:not(.over):not(.islive) .gm-bar { grid-area: set; min-width: 40px; justify-content: center; }
             .rbar:not(.over):not(.islive) .gm-bar .gm-txt { display: none; }
         }
         .rbar .speed { grid-area: speed; }
-        /* the camera button (Auto camera lit, Manual camera plain; docs/REPLAYS.md "Camera"): an icon and a word; the word goes where the bar is narrower than 900 px (the button keeps its name for a screen reader), and in fullscreen only the icon stays */
-        .rbar .camb { grid-area: cam; min-height: 36px; white-space: nowrap; } .rbar .camb .ic-man, .rbar .camb[data-mode="manual"] .ic-auto { display: none; } .rbar .camb[data-mode="manual"] .ic-man { display: block; }
-        .rbar .camb svg { width: 20px; height: 20px; flex: none; display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; } .rbar .camb .ic-auto circle:last-of-type { fill: currentColor; stroke: none; }
-        .rbar .camb[data-mode="auto"], .rbar .camb[data-mode="auto"]:hover { color: #f6dc86; background: #102b25; transform: translate(1px, 2px); box-shadow: inset 0 2px 0 #000, inset 0 0 0 1px #0a1a16, 1px 1px 0 var(--shadow); }
+        .rbar .camb { grid-area: cam; min-height: 36px; white-space: nowrap; }
+        .rbar .camb .ic-man, .rbar .camb[data-mode="manual"] .ic-auto { display: none; }
+        .rbar .camb[data-mode="manual"] .ic-man { display: block; }
+        .rbar .camb svg { width: 18px; height: 18px; flex: none; display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+        .rbar .camb .ic-auto circle:last-of-type { fill: currentColor; stroke: none; }
+        .rbar .camb[data-mode="auto"], .rbar .camb[data-mode="auto"]:hover { color: var(--gold); background: var(--accent-soft); border-color: var(--border-gold); }
         @container rbar (max-width: 899px) { .rbar .camb .lbl { display: none; } }
-        /* the Picture button (spectators choose the picture's shape, as the players do in the settings menu) and the small window above it with the dropdown of the shapes (the page's own .pick and .fit-note; the padding under it is the room for the line) */
         .rbar .picwrap { grid-area: pic; position: relative; }
         .rbar .picwrap > .btn { min-height: 36px; }
-        .picpop { position: absolute; right: 0; box-sizing: border-box; width: max-content; max-width: calc(100vw - 44px); bottom: calc(100% + 12px); z-index: 70; display: grid; gap: 8px; justify-items: start; padding: 12px 16px 32px; white-space: nowrap; color: var(--cream); background: rgba(7, 11, 15, .94); border: 3px solid var(--frame); border-radius: 4px; box-shadow: 0 0 0 2px var(--edge), 3px 4px 0 2px var(--shadow); }
+        .picpop { position: absolute; right: 0; box-sizing: border-box; width: max-content; max-width: calc(100vw - 44px); bottom: calc(100% + 12px); z-index: 70; display: grid; gap: 8px; justify-items: start; padding: 14px 16px 32px; white-space: nowrap; color: var(--text); background: var(--modal-bg); border: 1px solid var(--border-gold); border-radius: 12px; box-shadow: 0 18px 46px rgba(0, 0, 0, 0.5); }
         .picpop[hidden] { display: none; }
-        .picpop h3 { font-size: 15px; font-weight: 500; }
-        .picpop .pick-select { width: min(300px, calc(100vw - 88px)); }         /* (a window under about 380 px wide: the dropdown narrows, and the window stays on the screen) */
-        .picpop .fit-note { color: var(--cream); }
-        .rbar .fsx { grid-area: fsx; display: none; min-width: 44px; padding: 6px 10px; }
-        .rbar .fsx svg { width: 22px; height: 22px; fill: currentColor; display: block; }
+        .picpop h3 { font-size: 13px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--gold); }
+        .picpop .pick-select { width: min(300px, calc(100vw - 88px)); }
+        .picpop .fit-note { color: var(--text-dim); }
+        .rbar .fsx { grid-area: fsx; display: none; min-width: 40px; padding: 6px 10px; }
+        .rbar .fsx svg { width: 20px; height: 20px; fill: currentColor; display: block; }
 
-        /* the REPLAY / LIVE tag: just above the bar, in the room that the bar's top margin makes (never over the picture); in fullscreen it lies over the picture's bottom edge with the bar and goes with it. Its sizes are
-           pixels: it is outside the picture's box, whose width the picture's own sizes follow */
-        .rtag { position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: 8px; padding: 1px 10px; font-size: 13px; line-height: 1.5; white-space: nowrap; color: var(--cream); background: rgba(5, 10, 8, .86); border: 2px solid var(--edge); border-radius: 4px; box-shadow: 0 0 0 1px var(--frame); pointer-events: none; }
-        .rtag b { font-weight: 500; letter-spacing: .16em; color: var(--gold); }
+        .rtag { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: 8px; padding: 3px 12px; font-size: 12px; font-weight: 700; line-height: 1.5; white-space: nowrap; color: var(--text); background: var(--glass); border: 1px solid var(--border-gold); border-radius: 999px; box-shadow: var(--shadow-card); pointer-events: none; }
+        .rtag b { font-weight: 800; letter-spacing: .14em; color: var(--gold); }
         .rtag span { font-variant-numeric: tabular-nums; }
-        /* the tab on the bar's top edge (fullscreen only): a tap hides the bar, like a swipe down on it */
         .rtab { display: none; }
-        .rtab svg { width: 20px; height: 12px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; display: block; }
-        /* the strip along the bottom edge of a fullscreen page where a finger calls the bar back (a tap, or a swipe up); nothing is drawn on it, and it is there only while the bar is away and the last touch was a finger */
+        .rtab svg { width: 20px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; display: block; }
         .redge { position: absolute; left: 0; right: 0; bottom: 0; height: calc(56px + env(safe-area-inset-bottom, 0px)); z-index: 59; touch-action: none; }
-        .rnote b { font-weight: 500; color: var(--gold); } .rnote.camnote { bottom: calc(6% + env(safe-area-inset-bottom, 0px)); } .rnote.camnote.up { bottom: 110px; }
-        .rnote { position: absolute; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 70; width: max-content; max-width: 94%; padding: 3px 12px; font-size: 13px; line-height: 1.4; text-align: center; color: var(--cream); background: rgba(5, 10, 8, .88); border: 2px solid var(--edge); border-radius: 4px; box-shadow: 0 0 0 1px var(--frame); pointer-events: none; }
+        .rnote b { font-weight: 700; color: var(--gold); }
+        .rnote.camnote { bottom: calc(6% + env(safe-area-inset-bottom, 0px)); }
+        .rnote.camnote.up { bottom: 110px; }
+        .rnote { position: absolute; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 70; width: max-content; max-width: 94%; padding: 5px 14px; font-size: 13px; line-height: 1.4; text-align: center; color: #eef3f7; background: rgba(11, 18, 27, 0.9); border: 1px solid var(--border-gold); border-radius: 999px; pointer-events: none; }
 
-        /* a message in place of the picture: the card of the name step (a card over the whole page, so that it fits any screen) */
-        .rm-card p { margin: 0 0 10px; font-size: 16px; line-height: 1.4; color: var(--ink); overflow-wrap: anywhere; }
-        .rm-card p b { font-weight: 500; color: #fff; }
-        .rm-card .rm-why { margin: 2px 0 12px; padding: 6px 10px; font-size: 14px; line-height: 1.3; color: var(--bad-ink); background: var(--bad-bg); border: 2px solid var(--edge); border-left: 6px solid var(--bad-edge); border-radius: 3px; }
-        .rm-card .rm-sub { font-size: 15px; }
-        .rm-btns { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
+        /* Replay error / notice modal card */
+        .rm-card p { margin: 0 0 10px; font-size: 14.5px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
+        .rm-card p b { font-weight: 700; color: var(--gold); }
+        .rm-card .rm-why { margin: 4px 0 12px; padding: 8px 12px; font-size: 13.5px; line-height: 1.35; color: var(--bad-ink); background: var(--bad-bg); border: 1px solid var(--bad-edge); border-left: 4px solid var(--bad-edge); border-radius: 8px; }
+        .rm-card .rm-sub { font-size: 13.5px; color: var(--text-dim); }
+        .rm-btns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
         .rm-btns .btn { flex: 1 1 auto; }
-        .toast { position: fixed; left: 50%; bottom: 74px; transform: translateX(-50%); z-index: 1100; background: #0b1117; color: var(--cream); border: 3px solid var(--gold); border-radius: 6px; padding: 10px 18px; max-width: min(520px, 92vw); text-align: center; box-shadow: 0 8px 20px rgba(0, 0, 0, .5); }
+        .toast { position: fixed; left: 50%; bottom: 74px; transform: translateX(-50%); z-index: 1100; background: var(--toast-bg); color: var(--text); border: 1px solid var(--border-gold); border-radius: 10px; padding: 10px 18px; max-width: min(520px, 92vw); text-align: center; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); backdrop-filter: blur(10px); }
 
-        /* fullscreen: the bar lies over the bottom of the picture (the page moves it into the picture's box) and goes away by itself while the pointer rests */
-        .rbar.over { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); width: min(94%, 1180px); min-width: 0; margin: 0; padding: 8px 16px; color: var(--cream); background: rgba(7, 11, 15, .9); border: 3px solid var(--frame); border-radius: 4px; box-shadow: 0 0 0 2px var(--edge); z-index: 60; transition: opacity .25s ease, transform .2s ease; }
+        /* Fullscreen floating replay bar */
+        .rbar.over { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); width: min(94%, 1180px); min-width: 0; margin: 0; padding: 10px 16px; color: var(--text); background: var(--glass); border: 1px solid var(--border-gold); border-radius: 14px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55); z-index: 60; transition: opacity .25s ease, transform .2s ease; }
         .rbar.over.idle { opacity: 0; pointer-events: none; }
-        /* hidden by the viewer (the chevron or the B key): the bar is not there at all (no hit, no focus) until the handle, the key or the mouse resting at the bottom edge calls it (docs/REPLAYS.md "Hiding the bar") */
         .rbar.over.gone { opacity: 0; visibility: hidden; pointer-events: none; transform: translateX(-50%) translateY(14px); transition: opacity .2s ease, transform .2s ease, visibility 0s .2s; }
-        .rhandle { position: absolute; left: 50%; bottom: env(safe-area-inset-bottom, 0px); transform: translateX(-50%); z-index: 61; display: flex; align-items: flex-start; justify-content: center; width: 44px; height: 14px; padding: 0; color: var(--cream); background: rgba(7, 11, 15, .9); border: 2px solid var(--frame); border-bottom: 0; border-radius: 8px 8px 0 0; cursor: pointer; touch-action: none; }
-        .rhandle::before { content: ""; position: absolute; left: -12px; right: -12px; top: -30px; bottom: 0; } .rhandle svg { width: 18px; height: 9px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; display: block; } .rhandle:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
-        @media (prefers-reduced-motion: reduce) { .rbar.over, .rbar.over.gone { transition: none; } } @media (forced-colors: active) { .rhandle { color: ButtonText; background: ButtonFace; border-color: ButtonText; } .rhandle:focus-visible { outline-color: Highlight; } }
-        .rbar.over { touch-action: none; }                                      /* (a swipe down on the bar is the page's: the browser does not take it for a scroll) */
-        .rbar.over .rtag { left: 14px; transform: none; font-size: 14px; }
-        .rbar.over .rtab { display: flex; position: absolute; left: 50%; bottom: calc(100% + 3px); transform: translateX(-50%); width: 60px; height: 20px; align-items: center; justify-content: center; padding: 0; color: var(--cream); background: rgba(7, 11, 15, .9); border: 3px solid var(--frame); border-bottom: 0; border-radius: 9px 9px 0 0; cursor: pointer; touch-action: manipulation; }
-        .rbar.over .rtab:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+        .rhandle { position: absolute; left: 50%; bottom: env(safe-area-inset-bottom, 0px); transform: translateX(-50%); z-index: 61; display: flex; align-items: flex-start; justify-content: center; width: 48px; height: 16px; padding: 2px 0 0; color: var(--text); background: var(--glass); border: 1px solid var(--border-gold); border-bottom: 0; border-radius: 10px 10px 0 0; cursor: pointer; touch-action: none; }
+        .rhandle::before { content: ""; position: absolute; left: -12px; right: -12px; top: -30px; bottom: 0; }
+        .rhandle svg { width: 18px; height: 9px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; display: block; }
+        .rhandle:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+        @media (prefers-reduced-motion: reduce) { .rbar.over, .rbar.over.gone { transition: none; } }
+        @media (forced-colors: active) { .rhandle { color: ButtonText; background: ButtonFace; border-color: ButtonText; } .rhandle:focus-visible { outline-color: Highlight; } }
+        .rbar.over { touch-action: none; }
+        .rbar.over .rtag { left: 14px; transform: none; font-size: 12.5px; }
+        .rbar.over .rtab { display: flex; position: absolute; left: 50%; bottom: calc(100% + 1px); transform: translateX(-50%); width: 58px; height: 20px; align-items: center; justify-content: center; padding: 0; color: var(--text); background: var(--glass); border: 1px solid var(--border-gold); border-bottom: 0; border-radius: 10px 10px 0 0; cursor: pointer; touch-action: manipulation; }
+        .rbar.over .rtab:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
         .rbar.over .fsx { display: inline-flex; }
-        .rbar.over .camb { min-width: 44px; padding: 6px 10px; } .rbar.over .camb .lbl { display: none; }
-        .rbar.over .tl .tick { background: #486a5f; } .rbar.over .tl .tick.m5 { background: var(--muted); }
+        .rbar.over .camb { min-width: 40px; padding: 6px 10px; } .rbar.over .camb .lbl { display: none; }
 
-        /* a narrow window (a phone upright): the title goes to a row of its own, and the bar to three rows */
         @media (max-width: 700px) {
             body.replay header { flex-wrap: wrap; }
             .rhead { order: 3; flex: 1 1 100%; }
-            .rhead h2 { font-size: 22px; } .rhead h2 small { font-size: 14px; }
-            .rtag { font-size: 12px; bottom: calc(100% + 5px); }
-            .rbar.over .rtab { left: auto; right: 14px; transform: none; }          /* (the tag at the left can be long, and a phone upright has no room for the tab in the middle) */
-            .rbar { margin: 45px 0 8px; padding: 0; grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "tl tl tl tl" "play rew clock pic" "speed speed speed speed" "cam cam cam cam"; gap: 4px 12px; } .rbar:where(:not(.islive)) { gap: 4px 8px; }
-            .rbar:not(.over) .camb { justify-self: stretch; min-height: 44px; font-size: 18px; } .rbar:not(.over) .camb .lbl { display: inline; }
+            .rhead h2 { font-size: 18px; } .rhead h2 small { font-size: 13px; }
+            .rtag { font-size: 11px; bottom: calc(100% + 6px); }
+            .rbar.over .rtab { left: auto; right: 14px; transform: none; }
+            .rbar { margin: 42px 0 8px; padding: 8px 10px; grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "tl tl tl tl" "play rew clock pic" "speed speed speed speed" "cam cam cam cam"; gap: 6px 10px; }
+            .rbar:where(:not(.islive)) { gap: 6px 8px; }
+            .rbar:not(.over) .camb { justify-self: stretch; min-height: 42px; font-size: 15px; } .rbar:not(.over) .camb .lbl { display: inline; }
             .rbar.over { grid-template-columns: auto auto minmax(0, 1fr) auto auto auto; grid-template-areas: "tl tl tl tl tl tl" "play rew clock cam pic fsx" "speed speed speed speed speed speed"; }
-            .rbar .clock { text-align: left; font-size: 19px; } @media (max-width: 520px) { .rbar:not(.islive) .clock { min-width: 0; font-size: clamp(14px, 4.4vw, 19px); } .rbar.over { grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "tl tl tl tl" "play rew clock clock" "speed speed speed speed" "cam pic pic fsx"; } .rbar.over .camb { justify-self: start; } .rbar.over .picwrap { justify-self: end; } } @media (max-width: 420px) { .rbar:not(.over) { grid-template-areas: "tl tl tl tl" "play rew clock clock" "speed speed speed speed" "cam cam cam pic"; } }
-            .rbar .speed { justify-self: stretch; display: flex; } .rbar .speed button { flex: 1 1 0; min-width: 0; min-height: 40px; }
-            .rbar:not(.over) .speed button, .rbar:not(.over) .picwrap > .btn, .rbar:not(.over) .jtl { min-height: 44px; }          /* (a finger's size, every button of the bar in the page: a phone's bar has no smaller one) */
-        }
-        /* a phone on its side, or any short window: the title keeps one row, and in fullscreen the bar is one thin row */
-        @media (max-height: 520px) {
-            #r-meta { display: none; }
-            .rbar { width: 100%; max-width: 1280px; margin-top: 43px; }
-            .rtag { font-size: 11px; bottom: calc(100% + 5px); }
-            .rbar.over .rtag { font-size: 13px; }
-            .rhead h2 { font-size: 20px; } .rhead h2 small { font-size: 13px; }
-            .rbar.over { grid-template-columns: auto auto minmax(0, 1fr) auto auto auto auto auto; grid-template-areas: "play rew tl clock cam speed pic fsx"; bottom: 8px; gap: 0 10px; padding: 4px 10px; width: 96%; }
-            .rbar.over .clock { text-align: right; font-size: 14px; min-width: 0; }
-            .rbar.over .speed { justify-self: auto; display: inline-flex; } .rbar.over .speed button { flex: none; min-width: 34px; min-height: 32px; font-size: 14px; padding: 3px 6px; }
-            .rbar.over .rplay { min-width: 48px; min-height: 40px; padding: 4px 10px; } .rbar.over .rplay svg { width: 20px; height: 20px; }
-            .rbar.over .picwrap > .btn { min-height: 32px; padding: 3px 8px; font-size: 14px; }
-            .rbar.over .tl { height: 40px; } .rbar.over .tl .ticks { display: none; } .rbar.over .tl .track { top: 8px; }
-            .rbar.over .tl .thumb { height: 30px; }
+            .rbar .clock { text-align: left; font-size: 16px; }
+            @media (max-width: 520px) {
+                .rbar:not(.islive) .clock { min-width: 0; font-size: clamp(13px, 4vw, 16px); }
+                .rbar.over { grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "tl tl tl tl" "play rew clock clock" "speed speed speed speed" "cam pic pic fsx"; }
+                .rbar.over .camb { justify-self: start; } .rbar.over .picwrap { justify-self: end; }
+            }
+            @media (max-width: 420px) {
+                .rbar:not(.over) { grid-template-areas: "tl tl tl tl" "play rew clock clock" "speed speed speed speed" "cam cam cam pic"; }
+            }
+            .rbar .speed { justify-self: stretch; display: flex; } .rbar .speed button { flex: 1 1 0; min-width: 0; min-height: 38px; }
+            .rbar:not(.over) .speed button, .rbar:not(.over) .picwrap > .btn, .rbar:not(.over) .jtl { min-height: 42px; }
         }
 
-        /* ================= LIVE (docs/REPLAYS.md "Watching a live match"): the page opened as play?live=<id>, a match that is still being played. The bar and the header are the replay's; the red LIVE marks, the
-           notch at the present and the button that jumps to it are the new part. `live` is on <body> and `islive` on the bar while the page follows the match; `nodl` is on <body> when there is no file to download ================= */
-        .pill.lv { color: #ffc3bd; background: #3a0d11; border: 1px solid #9d0d17; letter-spacing: .1em; }
-        .pill.lv::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #ff5a4f; box-shadow: 0 0 6px rgba(255, 90, 79, .9); }
-        .rhead h2 .pill.lv { font-size: 13px; vertical-align: 3px; }
+        @media (max-height: 520px) {
+            #r-meta { display: none; }
+            .rbar { width: 100%; max-width: 1280px; margin-top: 40px; }
+            .rtag { font-size: 11px; bottom: calc(100% + 5px); }
+            .rbar.over .rtag { font-size: 12px; }
+            .rhead h2 { font-size: 17px; } .rhead h2 small { font-size: 12.5px; }
+            .rbar.over { grid-template-columns: auto auto minmax(0, 1fr) auto auto auto auto auto; grid-template-areas: "play rew tl clock cam speed pic fsx"; bottom: 8px; gap: 0 8px; padding: 6px 10px; width: 96%; }
+            .rbar.over .clock { text-align: right; font-size: 13.5px; min-width: 0; }
+            .rbar.over .speed { justify-self: auto; display: inline-flex; } .rbar.over .speed button { flex: none; min-width: 32px; min-height: 30px; font-size: 13px; padding: 3px 6px; }
+            .rbar.over .rplay { min-width: 46px; min-height: 36px; padding: 4px 10px; } .rbar.over .rplay svg { width: 18px; height: 18px; }
+            .rbar.over .picwrap > .btn { min-height: 30px; padding: 3px 8px; font-size: 13px; }
+            .rbar.over .tl { height: 36px; } .rbar.over .tl .ticks { display: none; } .rbar.over .tl .track { top: 12px; }
+            .rbar.over .tl .thumb { height: 22px; top: 7px; }
+        }
+
+        /* Live match badges & live bar layout */
+        .pill.lv { color: var(--live-text); background: var(--live-bg); border: 1px solid var(--live-border); letter-spacing: .1em; }
+        .pill.lv::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 7px rgba(239, 68, 68, 0.9); }
+        .rhead h2 .pill.lv { font-size: 11px; vertical-align: 2px; }
         body.live [data-dl], body.nodl [data-dl], body.ownfile [data-dl], body.ownfile #copy-btn, body.ownfile #stats-btn { display: none !important; }
-        .rtag.lv b { color: #ff8c84; }
-        .rtag.lv b::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: #ff5a4f; box-shadow: 0 0 6px rgba(255, 90, 79, .9); }
-        .tl .edge { display: none; position: absolute; right: 0; top: 0; bottom: 0; width: 6px; background: #ff5a4f; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), inset 0 -3px 0 #9d0d17; }
+        .rtag.lv b { color: #f87171; }
+        .rtag.lv b::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 7px rgba(239, 68, 68, 0.9); }
+        .tl .edge { display: none; position: absolute; right: 0; top: 0; bottom: 0; width: 6px; background: #ef4444; }
         .rbar.islive .tl .edge { display: block; }
         .rbar .livebox { grid-area: live; display: none; }
         .rbar.islive { grid-template-columns: auto minmax(0, 1fr) auto auto auto auto auto auto; grid-template-areas: "play tl clock live cam speed pic fsx"; }
         .rbar.islive .livebox { display: flex; align-items: center; }
         .rbar.islive .clock { min-width: 0; }
-        .livenow { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; padding: 4px 14px; font-size: 15px; letter-spacing: .12em; text-transform: uppercase; color: #ffc3bd; background: #3a0d11; border: 2px solid var(--edge); border-radius: 8px; box-shadow: inset 0 0 0 1px #9d0d17; }
-        .livenow::before, .jtl::before { content: ""; width: 10px; height: 10px; flex: none; border-radius: 50%; background: #ff5a4f; box-shadow: 0 0 0 1px #000, 0 0 6px rgba(255, 90, 79, .9); }
-        .rbar.over .livenow { background: rgba(58, 13, 17, .9); }
+        .livenow { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 4px 12px; font-size: 12.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--live-text); background: var(--live-bg); border: 1px solid var(--live-border); border-radius: 999px; }
+        .livenow::before, .jtl::before { content: ""; width: 8px; height: 8px; flex: none; border-radius: 50%; background: #ef4444; box-shadow: 0 0 7px rgba(239, 68, 68, 0.9); }
         @media (max-width: 700px) {
             .rbar.islive { grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: "tl tl tl tl" "play clock live pic" "speed speed speed speed" "cam cam cam cam"; }
             .rbar.over.islive { grid-template-columns: auto minmax(0, 1fr) auto auto auto auto; grid-template-areas: "tl tl tl tl tl tl" "play clock live cam pic fsx" "speed speed speed speed speed speed"; }
             .rbar.islive .clock { text-align: left; }
         }
-        /* a phone upright (under 500 px; the page's bar, not the fullscreen one): Play, the clock and the live button are one row that wraps by itself. The clock keeps all of its width, whatever it says and in
-           whatever font, and when the live button does not fit beside it, it goes to a row of its own under it. Picture is beside the camera button, as in a recording's bar (the four of them in the one row were
-           wider than the bar from 320 to about 490 px: the live button lay over the clock) */
         @media (max-width: 499px) {
-            .rbar.islive:not(.over) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+            .rbar.islive:not(.over) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
             .rbar.islive:not(.over) .tl { order: 1; flex: 0 0 100%; }
             .rbar.islive:not(.over) .rplay { order: 2; flex: none; }
             .rbar.islive:not(.over) .clock { order: 3; flex: 1 1 auto; min-width: max-content; }
@@ -963,26 +1967,89 @@
         }
         @media (max-height: 520px) {
             .rbar.over.islive { grid-template-columns: auto minmax(0, 1fr) auto auto auto auto auto auto; grid-template-areas: "play tl clock live cam speed pic fsx"; }
-            .rbar.over.islive .livenow, .rbar.over.islive .jtl { min-height: 32px; padding: 3px 10px; font-size: 14px; }
+            .rbar.over.islive .livenow, .rbar.over.islive .jtl { min-height: 30px; padding: 3px 10px; font-size: 12.5px; }
         }
-        /* middle widths (a tablet's window, a short landscape phone in fullscreen): the timeline keeps a usable width: a live bar takes the phone's rows, and a short fullscreen bar puts the timeline on a row of its own */
         @media (min-width: 701px) and (max-width: 1000px) {
-            .rbar.islive { grid-template-columns: auto minmax(0, 1fr) auto auto auto; grid-template-areas: "tl tl tl tl tl" "play clock live pic fsx" "speed speed speed speed speed" "cam cam cam cam cam"; gap: 4px 12px; padding: 0; }
-            .rbar.islive:not(.over) .camb { justify-self: stretch; min-height: 44px; } .rbar.islive:not(.over) .camb .lbl { display: inline; }
+            .rbar.islive { grid-template-columns: auto minmax(0, 1fr) auto auto auto; grid-template-areas: "tl tl tl tl tl" "play clock live pic fsx" "speed speed speed speed speed" "cam cam cam cam cam"; gap: 6px 10px; }
+            .rbar.islive:not(.over) .camb { justify-self: stretch; min-height: 42px; } .rbar.islive:not(.over) .camb .lbl { display: inline; }
             .rbar.over.islive { grid-template-columns: auto minmax(0, 1fr) auto auto auto auto; grid-template-areas: "tl tl tl tl tl tl" "play clock live cam pic fsx" "speed speed speed speed speed speed"; }
         }
         @media (max-height: 520px) and (max-width: 1000px) {
-            .rbar.over { grid-template-columns: auto auto minmax(0, 1fr) auto auto auto auto; grid-template-areas: "tl tl tl tl tl tl tl" "play rew clock cam speed pic fsx"; gap: 2px 8px; }
+            .rbar.over { grid-template-columns: auto auto minmax(0, 1fr) auto auto auto auto; grid-template-areas: "tl tl tl tl tl tl tl" "play rew clock cam speed pic fsx"; gap: 4px 8px; }
             .rbar.over.islive { grid-template-columns: auto minmax(0, 1fr) auto auto auto auto; grid-template-areas: "tl tl tl tl tl tl" "play clock live cam pic fsx" "speed speed speed speed speed speed"; }
             .rbar.over .clock { text-align: left; }
         }
+
+        /* Companion stylesheet themed overrides (rematch, settings menu, match stats, touch keys, update notice) */
+        [data-theme] .rematch {
+            color: var(--text);
+            background: var(--glass);
+            border: 1.5px solid var(--border-gold);
+            border-radius: 14px;
+            box-shadow: var(--shadow-card);
+            backdrop-filter: blur(12px);
+        }
+        [data-theme] .rmt-chip { background: var(--input-bg); border: 1px solid var(--border-strong); color: var(--text); }
+        [data-theme] .rmt-chip.away { color: var(--text-muted); }
+
+        [data-theme] .gm-scrim { background: var(--modal-backdrop); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+        [data-theme] .gm-panel {
+            color: var(--text);
+            background: var(--modal-bg);
+            border: 1.5px solid var(--border-gold);
+            border-radius: 16px;
+            box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+        }
+        [data-theme] .gm-title.banner { background: var(--accent-soft); border: 1px solid var(--border-gold); color: var(--gold); box-shadow: none; font-size: 20px; padding: 8px 18px; }
+        [data-theme] .gm-tag { color: var(--text-dim); border-color: var(--border-strong); background: var(--glass-card); }
+        [data-theme] .gm-kbd { color: var(--text); background: var(--input-bg); border: 1px solid var(--border-strong); box-shadow: none; }
+        [data-theme] .gm-pane { background: var(--card-surface); border: 1px solid var(--border); border-radius: 12px; }
+        [data-theme] .gm-row { border-top-color: var(--border); }
+        [data-theme] .gm-hint, [data-theme] .gm-fits, [data-theme] .gm-plus, [data-theme] .gm-fine { color: var(--text-dim); }
+        [data-theme] .gm-tab.on, [data-theme] .gm-opt.on { color: var(--gold); background: var(--accent-soft); border-color: var(--border-gold); transform: none; box-shadow: none; }
+        [data-theme] .gm-text input { color: var(--text); background: var(--input-bg); border: 1px solid var(--border-strong); box-shadow: none; }
+        [data-theme] .gm-text input:focus { border-color: var(--gold); }
+        [data-theme] .gm-note { background: var(--card-surface); border: 1px solid var(--border); color: var(--text-dim); border-radius: 10px; }
+        [data-theme] .gm-leave { background: var(--live-bg); border: 1px solid var(--live-border); color: var(--live-text); box-shadow: none; }
+        [data-theme] .gm-back { background: var(--glass-card); border: 1px solid var(--border-strong); color: var(--text); box-shadow: none; }
+        [data-theme] .gm-ask { background: var(--modal-bg); border: 1.5px solid var(--bad-edge); border-radius: 14px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6); }
+        [data-theme] .gm-ask-t { color: var(--bad-edge); font-weight: 800; }
+        [data-theme] .gm-ask-n { color: var(--text-dim); }
+        [data-theme] .gm-slide input[type=range]::-webkit-slider-runnable-track { height: 8px; background: linear-gradient(90deg, var(--gold) var(--f, 0%), var(--input-bg) var(--f, 0%)); border: 1px solid var(--border-strong); border-radius: 999px; }
+        [data-theme] .gm-slide input[type=range]::-moz-range-track { height: 8px; background: var(--input-bg); border: 1px solid var(--border-strong); border-radius: 999px; }
+        [data-theme] .gm-slide input[type=range]::-moz-range-progress { height: 8px; background: var(--gold); border-radius: 999px; }
+        [data-theme] .gm-slide input[type=range]::-webkit-slider-thumb { width: 18px; height: 18px; margin-top: -6px; background: var(--gold); border: 2px solid var(--bg-elev); border-radius: 50%; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); }
+        [data-theme] .gm-slide input[type=range]::-moz-range-thumb { width: 16px; height: 16px; background: var(--gold); border: 2px solid var(--bg-elev); border-radius: 50%; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); }
+
+        [data-theme] .mstats { color: var(--text); background: var(--modal-bg); border: 1px solid var(--border-gold); border-radius: 14px; box-shadow: var(--shadow-card); }
+        [data-theme] .mstats td, [data-theme] .mstats .sc, [data-theme] .mstats .x { background: var(--card-surface); border-color: var(--border); color: var(--text); }
+        [data-theme] .mstats tr.tot td, [data-theme] .mstats .sc.tot { background: var(--input-bg); color: var(--text-dim); }
+        [data-theme] .mstats tr.w td, [data-theme] .mstats .sc.w { background: var(--accent-soft); border-color: var(--border-gold); }
+        [data-theme] .mstats .mv span, [data-theme] .mstats .sc.tot .c b { color: var(--text-dim); }
+
+        [data-theme] #touch-keys .tk-more { background: var(--modal-bg); border: 1px solid var(--border-gold); border-radius: 12px; box-shadow: var(--shadow-card); }
+        [data-theme] #touch-keys .tk-shift[aria-pressed="true"] { background-color: var(--gold); border-color: var(--gold); color: var(--shift-on-text); text-shadow: none; }
+        [data-theme] #touch-keys .tk-shift[data-state="locked"] { box-shadow: 0 0 0 2px var(--text), 0 0 12px var(--accent-glow); }
+        [data-theme] #touch-keys .tk-shift[data-state="locked"]::after { background: var(--shift-on-text); }
+
+        [data-theme] .upd-strip { background: var(--glass); border: 1px solid var(--border-gold); border-radius: 12px; box-shadow: var(--shadow-card); color: var(--text); }
+        [data-theme] .upd .u-b { background: var(--glass-card); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: none; text-shadow: none; color: var(--text); }
+        [data-theme] .upd .u-b.u-go { background: linear-gradient(180deg, var(--emerald-hi), var(--emerald)); border-color: var(--border-emerald); color: #ffffff; }
+
+        /* Light themes (all 6 light palettes) crisp contrast polish */
+        :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .splash-card { box-shadow: 0 18px 46px rgba(30, 32, 42, 0.15); }
+        :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .splash-logo { filter: drop-shadow(0 8px 18px rgba(30, 32, 42, 0.22)); }
+        :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) :is(.name-step, .sbm, .gb-card, .picpop, .pick-list, .gm-panel) { box-shadow: 0 20px 56px rgba(30, 32, 42, 0.2); }
+        :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .rtag.lv b { color: #b91c1c; }
+        :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .load-failure-title { color: #7f1d1d; }
+        :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .gm-new { color: #ffffff; }
     </style>
 </head>
 <body>
     <script>if (/(^|[?&])(replay|live|local)=/.test(window.location.search)) document.body.className += ' replay'; if (/(^|[?&])replay=/.test(window.location.search) && /(^|[?&])embed=1(&|$)/.test(window.location.search)) document.body.className += ' embed'; if (/(^|[?&])local=/.test(window.location.search) && !/(^|[?&])replay=/.test(window.location.search)) document.body.className += ' ownfile';</script>
 
     <header class="sb" data-live="menu" data-version="@@GAME_VERSION@@" data-build="@@BUILD_ID@@" data-built="@@BUILD_DATE@@">
-        <h1 class="sr">Ants (1998)</h1>
+        <h1 class="sr">Ants!</h1>
         <a class="btn sbhome" href="/" id="menu-btn" title="Home: play on this computer, host a match or join one"><span class="sbchev" aria-hidden="true">&lsaquo;</span>Home</a>
         <nav aria-label="Pages"><a class="btn" href="/">Home</a><a class="btn" href="/matches">Matches</a><a class="btn" href="/mapmaker">Map maker</a><a class="btn sbdc" href="https://discord.gg/WaWrXQnKPj" target="_blank" rel="noopener noreferrer" aria-label="Discord server"><svg class="dc" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path fill="currentColor" d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a></nav>
         <a href="/matches" id="all-btn" class="btn rep-only" title="Back to the list of matches"><span class="btn-text">&lsaquo; All matches</span><span class="btn-text-short">&lsaquo; Matches</span></a>
@@ -1008,7 +2075,7 @@
 
             <div id="splash-overlay">
                 <div class="splash-card">
-                    <img class="splash-logo" src="front/logo.png" alt="ants!" width="581" height="218">
+                    <img class="splash-logo" src="front/logo.png?v=e07d358b" alt="ants!" width="955" height="327">
                     <div class="splash-status" id="status-text">Loading game assets...</div>
                     <div class="progress-bar-container" id="progress-container">
                         <div class="progress-bar-fill" id="progress-fill"></div>
@@ -1120,8 +2187,8 @@
                         <li><kbd>A</kbd>&#8197;select all your ants &bull;&#8197;<kbd>S</kbd>&#8197;stop the selected ants</li>
                         <li><kbd>L</kbd>&#8197;show / hide ant health marks</li>
                         <li><kbd>O</kbd>&#8197;options &bull;&#8197;<kbd>Q</kbd>&#8197;quit dialog</li>
-                        <li><kbd>Esc</kbd>&#8197;deselect, then the settings menu &bull;&#8197;<kbd>F1</kbd>&#8197;quick help</li>
-                        <li><strong>Chat:</strong>&#8197;just type;&#8197;<kbd>Enter</kbd>&#8197;sends.&#8197;<kbd>F9</kbd>&ndash;<kbd>F12</kbd>&#8197;send the four quick chat texts (edit them in Options).</li>
+                        <li><kbd>Esc</kbd>&#8197;deselect, then the settings menu</li>
+                        <li><strong>Chat:</strong>&#8197;press&#8197;<kbd>Enter</kbd>&#8197;to type and send (<kbd>Shift</kbd>+<kbd>Enter</kbd>&#8197;for All chat).</li>
                         <li><strong>Setup screen:</strong>&#8197;<kbd>&uarr;</kbd>&#8197;/&#8197;<kbd>&darr;</kbd>&#8197;pick the map,&#8197;<kbd>Enter</kbd>&#8197;or&#8197;<kbd>S</kbd>&#8197;starts,&#8197;<kbd>Q</kbd>&#8197;or&#8197;<kbd>X</kbd>&#8197;leaves.</li>
                         <li class="note">Browsers keep some Ctrl shortcuts for themselves (Ctrl+N opens a window on Windows and Linux); the on-screen buttons always work.</li>
                     </ul>
@@ -1705,6 +2772,43 @@
             try { window.history.replaceState(null, '', window.location.pathname + changed + window.location.hash); } catch (e) { /* the address stays as it is */ }
         };
         // ANTS_PAGE_END
+        // Render view ('3d' default, or '2d'), HUD art ('new' default, or 'classic'), lighting preset, graphics quality, shadows, and custom team colors from the page address.
+        (function () {
+            var q = null;
+            try { q = new URLSearchParams(window.location.search); } catch (e) { /* no address to read */ }
+            var rawView = q ? String(q.get('view') || '').trim().toLowerCase() : '';
+            var rawHud = q ? String(q.get('hud-art') || '').trim().toLowerCase() : '';
+            var rawLighting = q ? String(q.get('lighting') || '').trim().toLowerCase() : '';
+            var rawQuality = q ? String(q.get('quality') || '').trim().toLowerCase() : '';
+            var rawShadows = q ? String(q.get('shadows') || '').trim().toLowerCase() : '';
+            var rawZoomEnabled = q ? String(q.get('zoom_enabled') || '').trim().toLowerCase() : '';
+            var rawTeamColors = q ? String(q.get('team_colors') || '').trim() : '';
+            var view = rawView === '2d' ? '2d' : '3d';
+            var hudArt = rawHud === 'classic' ? 'classic' : 'new';
+            ANTS_ARGS.push('--view', view, '--hud-art', hudArt);
+            if (/^(day|sunset|night|twilight|overcast)$/.test(rawLighting)) {
+                ANTS_ARGS.push('--lighting', rawLighting);
+            }
+            if (/^(low|medium|high)$/.test(rawQuality)) {
+                ANTS_ARGS.push('--quality', rawQuality);
+            }
+            if (/^(off|0|false|no)$/.test(rawShadows)) {
+                ANTS_ARGS.push('--no-shadows');
+            } else if (/^(on|1|true|yes)$/.test(rawShadows)) {
+                ANTS_ARGS.push('--shadows', 'on');
+            }
+            if (/^(off|0|false|no)$/.test(rawZoomEnabled)) {
+                ANTS_ARGS.push('--no-zoom');
+            } else if (/^(on|1|true|yes)$/.test(rawZoomEnabled)) {
+                ANTS_ARGS.push('--zoom-enabled', 'on');
+            }
+            if (rawTeamColors && /^([0-9a-fA-F]{6})?(,([0-9a-fA-F]{6})?){0,3}$/.test(rawTeamColors) && /[0-9a-fA-F]{6}/.test(rawTeamColors)) {
+                ANTS_ARGS.push('--team-colors', rawTeamColors);
+            }
+            if (view === '2d' && document.body && document.body.classList) {
+                document.body.classList.add('view-2d');
+            }
+        })();
         if (window.AntsRematch) AntsRematch.gamePage({ win: window, doc: document, Net: window.AntsLobbyNet, host: document.getElementById('rematch') });      // the rematch: when the match of a lobby room is over (window.antsMatchOver), the strip under the picture (web/front/rematch.js)
         if (antsSite.onPageStart) antsSite.onPageStart({ win: window, args: ANTS_ARGS, replay: ANTS_REPLAY_MODE, test: !!ANTS_TEST });      // (the site's hook: what it does with a visit is the site's own business)
         // NAME_BEGIN (a test runs this block; the front page and web/shell.html carry the same text)
@@ -1838,6 +2942,7 @@
                 // first press, see the audio block below)
                 isReadyToPlay = true;
                 antsSyncAspect();                                            // (a picture that was chosen while the game was starting)
+                if (typeof layoutBox === 'function') layoutBox(true);        // apply 3D WebGL2 render scale & pixel cap once Module is ready
                 antsLoadGameMenu();                                          // (the settings menu's panel: Esc opens it; the frame of a match page has it too)
                 clearTimeout(window.antsStartWatchdog);
                 progressContainer.style.display = 'none';
@@ -1882,6 +2987,28 @@
             },
             canvas: (function() {
                 var c = document.getElementById('canvas');
+                if (c && typeof c.getContext === 'function') {
+                    var origGetContext = c.getContext;
+                    c.getContext = function(type, attrs) {
+                        if (type === 'webgl2' || type === 'webgl') {
+                            var merged = {};
+                            if (attrs && typeof attrs === 'object') {
+                                for (var k in attrs) {
+                                    if (Object.prototype.hasOwnProperty.call(attrs, k)) {
+                                        merged[k] = attrs[k];
+                                    }
+                                }
+                            }
+                            merged.powerPreference = 'high-performance';
+                            merged.antialias = false;
+                            merged.alpha = false;
+                            // Keep synchronized double-buffered compositing: desynchronized:true causes rapid mid-frame black flashes on mobile browsers (Android SurfaceControl / Adreno / Mali).
+                            merged.desynchronized = false;
+                            return origGetContext.call(this, type, merged);
+                        }
+                        return origGetContext.apply(this, arguments);
+                    };
+                }
                 c.addEventListener("webglcontextlost", function(e) {
                     alert('WebGL context lost. Please reload the page.');
                     e.preventDefault();
@@ -2139,6 +3266,21 @@
             }
         }
 
+        var webRenderScale = 1.0;
+        var webMaxPixels = 1600 * 900;
+        window.antsSetRenderScale = function (scale, maxPixels) {
+            var n = Number(scale);
+            if (!isFinite(n)) n = 1.0;
+            n = Math.max(0.5, Math.min(1.0, n));
+            var mp = (arguments.length >= 2 && maxPixels !== undefined && maxPixels !== null) ? Number(maxPixels) : webMaxPixels;
+            if (!isFinite(mp) || mp <= 0) mp = 1920 * 1080;
+            mp = Math.max(640 * 360, Math.min(3840 * 2160, Math.round(mp)));
+            if (Math.abs(n - webRenderScale) < 1e-4 && mp === webMaxPixels) return;
+            webRenderScale = n;
+            webMaxPixels = mp;
+            layoutBox(true);
+        };
+
         // Size the box to the exact pixels of the picture (ANTS_PAGE.fitBox) and tell the game when they changed (or always, with `force`)
         function layoutBox(force) {
             var style = window.getComputedStyle(stageElement);
@@ -2146,16 +3288,40 @@
             var availH = stageElement.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0);
             if (!(availW > 0 && availH > 0)) return;
             var dpr = window.devicePixelRatio || 1;
-            var fit = ANTS_PAGE.fitBox(availW, availH, dpr, ANTS_ASPECT);
-            var key = fit.bw + 'x' + fit.bh + '@' + dpr;
-            boxElement.style.width = fit.cssW + 'px';
-            boxElement.style.height = fit.cssH + 'px';
+            var is3dView = typeof document !== 'undefined' && document && document.body && document.body.classList && !document.body.classList.contains('view-2d');
+            var effectiveDpr = is3dView ? 1 : dpr;
+            var renderScale = (is3dView && typeof webRenderScale === 'number') ? webRenderScale : 1.0;
+            var fit = ANTS_PAGE.fitBox(availW, availH, effectiveDpr, ANTS_ASPECT);
+            var key = fit.bw + 'x' + fit.bh + '@' + effectiveDpr + ':' + renderScale + ':' + webMaxPixels;
+            var cssW = fit.cssW + 'px';
+            var cssH = fit.cssH + 'px';
+            if (boxElement.style.width !== cssW) boxElement.style.width = cssW;
+            if (boxElement.style.height !== cssH) boxElement.style.height = cssH;
             var told = false;
             if (force || key !== pageBoxKey) {
                 pageBoxKey = key;
                 pageDispatching = true;
                 try { window.dispatchEvent(new Event('resize')); } finally { pageDispatching = false; }
                 told = true;
+            }
+            if (is3dView && typeof canvas !== 'undefined' && canvas) {
+                var scaledW = Math.max(1, Math.round(fit.cssW * renderScale));
+                var scaledH = Math.max(1, Math.round(fit.cssH * renderScale));
+                if (typeof webMaxPixels === 'number' && webMaxPixels > 0 && scaledW * scaledH > webMaxPixels) {
+                    var capFactor = Math.sqrt(webMaxPixels / (scaledW * scaledH));
+                    scaledW = Math.max(1, Math.round(scaledW * capFactor));
+                    scaledH = Math.max(1, Math.round(scaledH * capFactor));
+                }
+                if (typeof isReadyToPlay !== 'undefined' && isReadyToPlay && typeof Module !== 'undefined' && Module && typeof Module._ants_apply_canvas_size === 'function') {
+                    Module._ants_apply_canvas_size(scaledW, scaledH);
+                    if (canvas.style) {
+                        if (canvas.style.width) canvas.style.width = '';
+                        if (canvas.style.height) canvas.style.height = '';
+                    }
+                } else if (scaledW !== fit.bw || scaledH !== fit.bh) {
+                    if (canvas.width !== scaledW) canvas.width = scaledW;
+                    if (canvas.height !== scaledH) canvas.height = scaledH;
+                }
             }
             snapBox();
             if (told) keepLockedCursor();                                   // (the game's cursor of a locked pointer stays on the same place of the picture: see "The pointer in fullscreen")
@@ -2184,9 +3350,19 @@
             measureChrome();
             layoutBox(force);
         }
-        window.addEventListener('resize', function () { if (!pageDispatching) relayout(false); });
+        var relayoutRaf = 0;
+        function scheduleRelayout() {
+            if (relayoutRaf) return;
+            var raf = window.requestAnimationFrame;
+            if (typeof raf === 'function') {
+                relayoutRaf = raf(function () { relayoutRaf = 0; relayout(false); });
+            } else {
+                relayout(false);
+            }
+        }
+        window.addEventListener('resize', function () { if (!pageDispatching) scheduleRelayout(); });
         if (window.ResizeObserver) {
-            var observer = new ResizeObserver(function () { relayout(false); });
+            var observer = new ResizeObserver(function () { scheduleRelayout(); });
             observer.observe(stageElement);
             observer.observe(document.querySelector('header'));
             observer.observe(document.getElementById('rematch'));
@@ -2196,22 +3372,26 @@
             document.addEventListener(name, function () {
                 // the size of the stage follows the change at once in some browsers and a moment later in others (and `resize` is not always sent): ask again as it settles
                 relayout(true);
-                setTimeout(function () { relayout(true); }, 150);
+                setTimeout(function () { relayout(false); }, 150);
                 setTimeout(function () { relayout(false); }, 600);
             });
         });
+        var lastWatchedDpr = window.devicePixelRatio || 1;
         (function watchDeviceRatio() {                                      // the page zoomed, or moved to a screen of another density
             if (!window.matchMedia) return;
             var query = window.matchMedia('(resolution: ' + (window.devicePixelRatio || 1) + 'dppx)');
-            var again = function () { relayout(true); watchDeviceRatio(); };
+            var again = function () {
+                var now = window.devicePixelRatio || 1;
+                if (now !== lastWatchedDpr) { lastWatchedDpr = now; relayout(true); }
+                watchDeviceRatio();
+            };
             if (query.addEventListener) query.addEventListener('change', again, { once: true });
             else if (query.addListener) query.addListener(again);
         })();
         (function pollDeviceRatio() {                                       // (where the media query does not report a change: some browsers and emulations)
-            var last = window.devicePixelRatio || 1;
             setInterval(function () {
                 var now = window.devicePixelRatio || 1;
-                if (now !== last) { last = now; relayout(true); }
+                if (now !== lastWatchedDpr) { lastWatchedDpr = now; relayout(true); }
             }, 500);
         })();
         relayout(true);
@@ -2228,7 +3408,7 @@
             if (!on) window.scrollTo(0, 0);
             if (!on) fullscreenEnded();
             relayout(true);
-            setTimeout(function () { relayout(true); }, 150);
+            setTimeout(function () { relayout(false); }, 150);
         }
         function enterFullscreen() {
             var request = stageElement.requestFullscreen || stageElement.webkitRequestFullscreen;
@@ -2692,7 +3872,8 @@
                 var id = nextId++;
                 var again = function (timestamp) {
                     if (!(id in live)) return;                              // cancelled
-                    if (accept(timestamp)) { delete live[id]; callback(timestamp); } else { live[id] = realRequest(again); }
+                    var is3d = document.body && document.body.classList && !document.body.classList.contains('view-2d');
+                    if (is3d || accept(timestamp)) { delete live[id]; callback(timestamp); } else { live[id] = realRequest(again); }
                 };
                 live[id] = realRequest(again);
                 return id;
@@ -2859,7 +4040,7 @@
         // where the box is, Module._ants_chat_probe, and whether it takes text now). What is typed is MIRRORED into the game's own line (Module._ants_chat_do: clear, then the printable ASCII
         // characters, at most 100: the game's rules stay the game's, and a character it refuses is taken out of the field), Enter sends the line as a keyboard's Enter does and closes the keyboard,
         // Esc, a tap anywhere else on the game, and a box that stops taking text (a dialog, the end of the match) close it too. The field's keys never reach the game's own key handler
-        // (stopPropagation: the text would be typed twice). The Quick Chat texts (F9 - F12) are edited in the settings menu's own page, which has real text fields. Desktop: nothing changes, the
+        // (stopPropagation: the text would be typed twice). Desktop: nothing changes, the
         // field is focused by a finger only.
         (function () {
             var input = document.getElementById('chat-keys');
@@ -3740,7 +4921,7 @@
     </script>
     <!-- END replay glue -->
     <script>
-        // ---- The game's data (index.data, about 15 MB) ----
+        // ---- The game's data (index.data, about 55 MB with 3D asset packs) ----
         // The file packager in index.js downloads it with an XMLHttpRequest and throws when that fails; several games on one page (the front page used to frame two or four) asked for the same file at the same
         // moment and one of them was refused by the browser's cache (net::ERR_CACHE_WRITE_FAILURE in Chromium), after which its card said "Downloading data (0%)" for ever. So the
         // page downloads the data itself, with fetch: the first try with the browser's cache (a repeat visit costs a 304), the retries (up to 3, after 0.4, 1.2 and 3 seconds)
@@ -3755,7 +4936,7 @@
         (function() {
             var DATA_URL = Module.locateFile('index.data', '');
             var RETRY_DELAYS = [400, 1200, 3000];
-            var DEFAULT_SIZE = 14650810;                                    // (only to scale the bar when the server compresses and says no length; the real size is remembered below)
+            var DEFAULT_SIZE = 55600000;                                    // (only to scale the bar when the server compresses and says no length; the real size is remembered below)
             var START_TIMEOUT_MS = (typeof window.ANTS_START_TIMEOUT_MS === 'number' && window.ANTS_START_TIMEOUT_MS > 0) ? window.ANTS_START_TIMEOUT_MS : 60000;
             var SCRIPT_URL = 'index.js?v=' + ANTS_BUILD_VER;
 

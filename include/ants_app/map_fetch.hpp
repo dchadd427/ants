@@ -1,9 +1,14 @@
 #pragma once
-// Getting a map file that this machine does not have (the web build: the players' maps are not in the page's virtual file system, which holds the six originals only; web/map_files.js fetches the
-// one that a room plays from the site, checks its hash and writes it into the maps folder). The game never waits inside a call: it asks, polls once a frame and goes on with the network.
+// Getting a map file that this machine does not have:
+// - Web build (__EMSCRIPTEN__): web/map_files.js fetches from the site into the virtual maps folder.
+// - Native desktop (!__EMSCRIPTEN__): HttpMapFetcher downloads over HTTP/HTTPS via ants_app/http_client.hpp
+//   on a background worker thread, checks FNV-1a 64 hash, and atomically writes into the writable maps cache folder.
+// The game never waits inside request() or status(): it asks, polls once a frame, and goes on with the network.
 #include <cstdint>
 #include <memory>
 #include <string>
+
+#include "ants_app/http_client.hpp"
 
 namespace ants::app {
 
@@ -23,7 +28,11 @@ public:
     virtual Status status(const std::string& name) = 0;
 };
 
-/// The browser's fetcher (map_fetch.cpp); null in every other build, where the maps folder is all there is
+/// The browser's fetcher (map_fetch.cpp); null in native builds.
 std::unique_ptr<MapFetcher> make_web_map_fetcher();
+
+/// Native desktop HTTP/HTTPS fetcher downloading `<base_url>/maps/files/<encoded_name>` asynchronously via http_client.
+/// Returns nullptr on Emscripten or when `base_url` is not a valid http(s):// URL.
+std::unique_ptr<MapFetcher> make_native_map_fetcher(const std::string& base_url);
 
 }  // namespace ants::app

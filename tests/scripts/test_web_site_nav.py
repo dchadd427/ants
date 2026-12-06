@@ -136,34 +136,16 @@ class ThePages(unittest.TestCase):
         self.assertNotIn("/admin", JS)
 
 
-class TheHomeMenu(unittest.TestCase):
-    """The Menu of the front page (web/home/home.js) and the bar's (web/site_nav.js) name the same links, in the same order."""
-
-    def home_lists(self):
-        text = read("web", "home", "home.js")
-        main = re.search(r"var MENU_MAIN = \[(.*?)\];", text).group(1)
-        small = re.search(r"var MENU_SMALL = \[(.*?)\];", text).group(1)
-        return js_pairs(main), js_pairs(small)
+class TheMenuLinks(unittest.TestCase):
+    """The bar's row and Menu (web/site_nav.js) name the same links in the same order."""
 
     def test_the_main_links_are_the_row_and_the_small_ones_are_the_same_list(self):
-        main, small = self.home_lists()
-        self.assertEqual([m for m in main if m[1]], [("Home", "/"), ("Matches", "/matches"), ("Map maker", "/mapmaker"), ("Discord server", DISCORD)])
-        self.assertEqual([m[1] for m in main if m[1]], ROW)
-        self.assertEqual(small, SMALL)
         js_small = re.search(r"var SMALL = \[(.*?)\];", JS).group(1)
         self.assertEqual(js_pairs(js_small), SMALL)
         for name, (page, marked, live) in PAGES.items():
             nav = re.search(r'<nav aria-label="Pages">(.*?)</nav>', bar_of(page).group(2), re.S).group(1)
             labels = [re.sub(r"<[^>]*>", "", x).strip() or "Discord server" for x in re.findall(r"<a [^>]*>(.*?)</a>", nav, re.S)]
             self.assertEqual(labels, ["Home", "Matches", "Map maker", "Discord server"], name)
-        self.assertEqual([m[0] for m in main if m[1]][:1], ["Home"], "Home is the first item")
-
-    def test_home_marks_itself_and_its_menu_has_no_live_entry(self):
-        text = read("web", "home", "home.js")
-        self.assertIn("item.setAttribute('aria-current', 'page')", text)
-        css = read("web", "home", "home.css")
-        self.assertIn(".hmenubox a[aria-current] { color: var(--gold); }", css)
-        self.assertNotIn("live-now", text)                                                                    # (the front page lists the matches that run now itself: its Menu has no entry for them, and no mark)
 
 
 class TheFiles(unittest.TestCase):
@@ -341,8 +323,7 @@ class TheMenusLastLine(unittest.TestCase):
             if not name.startswith("shell"):
                 self.assertEqual(result["versionIds"], [], name)                                              # (the game page keeps the hidden stamp that the image build reads)
 
-    def test_the_front_page_keeps_its_footer_with_the_version_line_and_the_game_page_has_none(self):
-        self.assertEqual(len(re.findall(r"<footer\b", read("web", "lobby.html"))), 1)
+    def test_the_game_page_has_no_footer(self):
         self.assertEqual(len(re.findall(r"<footer\b", read("web", "shell.html"))), 0)
 
 
@@ -461,7 +442,7 @@ class TheLiveMark(unittest.TestCase):
             self.assertEqual([i["cls"] for i in result["items"] if "12" in i["text"]], [], page)
 
     def test_the_front_page_has_no_mark_and_no_bar_script(self):
-        page = read("web", "lobby.html")
+        page = read("electron-client", "renderer", "index.html")
         self.assertNotIn("sblive", page)
         self.assertNotIn("site_nav.js", page)
 

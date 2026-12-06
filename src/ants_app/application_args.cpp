@@ -1,6 +1,7 @@
 // The command line of the game (application.hpp, ApplicationConfig): every option of the program, what it sets and which combinations it refuses.
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <climits>
 #include <cstdlib>
@@ -47,6 +48,7 @@ void refuse_number(ApplicationConfig& cfg, const char* option, const char* text,
 void ApplicationConfig::use_data_root(const std::string& root) {
     const ApplicationConfig defaults{};
     data_root = root;
+    anim_meta_path = root + defaults.anim_meta_path;
     chd_path = root + defaults.chd_path;
     maps_dir = root + defaults.maps_dir;
     midi_path = root + defaults.midi_path;
@@ -80,6 +82,86 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                 cfg.view_mode_given = true;
                 if (cfg.view_mode == ApplicationConfig::ViewMode::View3D) cfg.gl_backend = true;
             }
+        } else if (std::strcmp(argv[i], "--lighting") == 0) {
+            if (i + 1 >= argc) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--lighting needs day, sunset, night, twilight or overcast";
+            } else {
+                std::string preset_text = argv[++i];
+                for (char& ch : preset_text) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                render3d::LightingPreset parsed_preset{};
+                if (!Renderer::parse_lighting_preset(preset_text, parsed_preset)) {
+                    if (cfg.startup_error.empty()) cfg.startup_error = "--lighting needs day, sunset, night, twilight or overcast, not \"" + std::string(argv[i]) + "\"";
+                } else {
+                    cfg.lighting_preset = preset_text;
+                }
+            }
+        } else if (std::strcmp(argv[i], "--quality") == 0) {
+            int32_t parsed_quality = game_menu::kDefaultGraphicsQuality;
+            if (i + 1 >= argc || !game_menu::parse_graphics_quality(argv[i + 1], parsed_quality)) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--quality needs low, medium or high";
+                if (i + 1 < argc) ++i;
+            } else {
+                ++i;
+                cfg.graphics_quality = parsed_quality;
+                cfg.graphics_quality_given = true;
+            }
+        } else if (std::strcmp(argv[i], "--no-shadows") == 0) {
+            cfg.shadows = false;
+            cfg.shadows_given = true;
+        } else if (std::strcmp(argv[i], "--shadows") == 0) {
+            if (i + 1 >= argc || !parse_switch(argv[i + 1], cfg.shadows)) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--shadows needs on or off";
+                if (i + 1 < argc) ++i;
+            } else {
+                ++i;
+                cfg.shadows_given = true;
+            }
+        } else if (std::strcmp(argv[i], "--no-zoom") == 0) {
+            cfg.zoom_enabled = false;
+            cfg.zoom_enabled_given = true;
+        } else if (std::strcmp(argv[i], "--zoom-enabled") == 0) {
+            if (i + 1 >= argc || !parse_switch(argv[i + 1], cfg.zoom_enabled)) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--zoom-enabled needs on or off";
+                if (i + 1 < argc) ++i;
+            } else {
+                ++i;
+                cfg.zoom_enabled_given = true;
+            }
+        } else if (std::strcmp(argv[i], "--team-colors") == 0) {
+            if (i + 1 >= argc) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--team-colors needs 1 to 4 comma-separated 6-digit hex colors (e.g. 9b59b6,f59e0b,06b6d4,ec4899)";
+            } else {
+                const std::string spec = argv[++i];
+                std::string why;
+                if (!team_colors::parse_spec(spec, cfg.custom_team_colors, &why)) {
+                    if (cfg.startup_error.empty()) cfg.startup_error = "--team-colors " + spec + ": " + why;
+                }
+            }
+        } else if (std::strcmp(argv[i], "--map-server") == 0) {
+            if (i + 1 >= argc) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--map-server needs an http:// or https:// URL";
+            } else {
+                const std::string raw = argv[++i];
+                HttpBaseUrl parsed_http;
+                std::string why;
+                if (!parse_http_base_url(raw, parsed_http, why)) {
+                    if (cfg.startup_error.empty()) cfg.startup_error = "--map-server " + raw + ": " + why;
+                } else {
+                    const std::string normalized = format_http_base_url(parsed_http);
+                    if (!is_url_allowed_in_build(normalized)) {
+                        if (cfg.startup_error.empty()) cfg.startup_error = "--map-server " + raw + ": local/loopback server addresses are disabled in release builds";
+                    } else {
+                        cfg.map_server_url = normalized;
+                    }
+                }
+            }
+        } else if (std::strcmp(argv[i], "--map-cache") == 0) {
+            if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--map-cache needs a directory path";
+                if (i + 1 < argc) ++i;
+            } else {
+                cfg.map_cache_dir = argv[++i];
+            }
         } else if (std::strcmp(argv[i], "--map") == 0 && i + 1 < argc) {
             cfg.default_map_path = argv[++i];
             cfg.start_in_map_select = false;
@@ -92,6 +174,10 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
             else refuse_number(cfg, "--seed", argv[i], "a whole number from 0 to 4294967295");
         } else if (std::strcmp(argv[i], "--fullscreen") == 0) {
             cfg.fullscreen = true;
+            cfg.fullscreen_given = true;
+        } else if (std::strcmp(argv[i], "--windowed") == 0) {
+            cfg.fullscreen = false;
+            cfg.fullscreen_given = true;
         } else if (std::strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
             cfg.screenshot_path = argv[++i];
             mode_given = true;
@@ -164,14 +250,23 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
         } else if (std::strcmp(argv[i], "--join-url") == 0 && i + 1 < argc) {
             cfg.net_role = ApplicationConfig::NetRole::Join;
             mode_given = true;
-            cfg.net_url = argv[++i];                                           // through a game server's WebSocket door: wss:// (the web build also takes ws://)
+            cfg.net_url = argv[++i];                                           // through a game server's WebSocket door: wss:// (or loopback-only ws://127.0.0.1 / ws://localhost)
 #ifndef __EMSCRIPTEN__
-            net::WssUrl parsed_url;                                            // the desktop game speaks the encrypted door only; the one written form is what the rejoin keys call the server
+            net::WssUrl parsed_url;                                            // remote hosts require wss://; loopback ws:// is allowed for local dev; the one written form is what the rejoin keys call the server
             std::string url_why;
             if (!net::parse_wss_url(cfg.net_url, parsed_url, url_why)) {
                 if (cfg.startup_error.empty()) cfg.startup_error = "--join-url " + cfg.net_url + ": " + url_why;
             } else {
-                cfg.net_url = net::wss_url_text(parsed_url);
+                const std::string normalized = net::wss_url_text(parsed_url);
+                if (!is_url_allowed_in_build(normalized)) {
+                    if (cfg.startup_error.empty()) cfg.startup_error = "--join-url " + cfg.net_url + ": local/loopback server addresses are disabled in release builds";
+                } else {
+                    cfg.net_url = normalized;
+                }
+            }
+#else
+            if (!is_url_allowed_in_build(cfg.net_url)) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--join-url " + cfg.net_url + ": local/loopback server addresses are disabled in release builds";
             }
 #endif
         } else if (std::strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
@@ -193,6 +288,19 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
         } else if (std::strcmp(argv[i], "--token") == 0 && i + 1 < argc) {
             cfg.net_token = argv[++i];
             mode_given = true;
+        } else if (std::strcmp(argv[i], "--seat-key") == 0) {
+            if (i + 1 >= argc) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--seat-key needs a 32-character hexadecimal seat key";
+            } else {
+                const std::string hex = argv[++i];
+                net::SeatKey parsed_key{};
+                if (!rejoin_key_from_hex(hex, parsed_key)) {
+                    if (cfg.startup_error.empty()) cfg.startup_error = "--seat-key needs a valid non-zero 32-character hexadecimal seat key";
+                } else {
+                    cfg.net_seat_key_hex = rejoin_key_hex(parsed_key);
+                }
+                mode_given = true;
+            }
         } else if (std::strcmp(argv[i], "--seat") == 0 && i + 1 < argc) {
             const int seat = std::atoi(argv[++i]);                             // the color to sit in: 0 green, 1 red, 2 blue, 3 black
             if (seat >= 0 && seat < 4) cfg.net_seat = static_cast<uint8_t>(seat);
@@ -285,7 +393,11 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                 if (cfg.startup_error.empty()) cfg.startup_error = "--server needs HOST[:PORT] or wss://HOST/ws, e.g. --server wss://beta.playants.org/ws";
             } else {
                 cfg.server = argv[++i];
-                if (!parse_server(cfg.server, parsed, why) && cfg.startup_error.empty()) cfg.startup_error = "--server " + cfg.server + ": " + why;
+                if (!parse_server(cfg.server, parsed, why)) {
+                    if (cfg.startup_error.empty()) cfg.startup_error = "--server " + cfg.server + ": " + why;
+                } else if (!is_server_allowed_in_build(parsed)) {
+                    if (cfg.startup_error.empty()) cfg.startup_error = "--server " + cfg.server + ": local/loopback server addresses are disabled in release builds";
+                }
             }
         } else if (std::strcmp(argv[i], "--start-menu") == 0) {                // forces the start menu (also headless, with --screenshot: the tests and the screenshots)
             menu_forced = true;
@@ -364,6 +476,7 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
         } else if (std::strcmp(argv[i], "--replay-live") == 0) {               // the file of --replay is a copy of a match that is still going on (ApplicationConfig::replay_live)
             cfg.replay_live = true;
         } else if (std::strcmp(argv[i], "--start-card-seconds") == 0) {        // the countdown card of a game on this computer, in whole seconds (ApplicationConfig::start_card_seconds)
+            cfg.start_card_seconds_given = true;
             char* end = nullptr;
             const long n = i + 1 < argc ? std::strtol(argv[i + 1], &end, 10) : -1;
             if (i + 1 >= argc || end == argv[i + 1] || *end != '\0' || n < 0 || n > 60) {
@@ -402,11 +515,15 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
     }
     if (cfg.alone && !cfg.bots.empty() && cfg.startup_error.empty()) cfg.startup_error = "--alone cannot be used with --bot: a game for one has no other player.";
     if (cfg.play_at_once) cfg.start_in_map_select = true;                      // (--map names the map; it would start it at once, without the screens and without the START's own path)
-#if !defined(__EMSCRIPTEN__)
-    // Interactive desktop launches (without --headless or explicit --view 2d) default to 3D mode (Gl2dBackend + Renderer3D).
+    // Interactive launches (desktop and Emscripten, without --headless or explicit --view 2d) default to 3D mode (Gl2dBackend + Renderer3D).
     if (!cfg.headless && !cfg.view_mode_given) {
         cfg.view_mode = ApplicationConfig::ViewMode::View3D;
         cfg.gl_backend = true;
+    }
+#if !defined(__EMSCRIPTEN__)
+    // Interactive desktop launches default to a 10-second pre-match countdown card (matching solo server rooms & web) unless overridden.
+    if (!cfg.headless && !cfg.start_card_seconds_given && cfg.startup_error.empty()) {
+        cfg.start_card_seconds = 10u;
     }
     if (menu_forced) {
         // The menu comes first and chooses the match: an option that starts a match or a room at once cannot be combined with it, nor can --alone, which decides who plays (the menu's Single player does)

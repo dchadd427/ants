@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 
 #include "ants_app/application.hpp"
 #include "ants_app/hud_3d.hpp"
@@ -79,6 +80,9 @@ void Application::render_frame() {
         } else {
             render_start_menu(*renderer_, assets_, start_menu_);
         }
+    } else if (state_ == AppState::OnlineLobbies) {
+        const bool live_bg = menu_backdrop_3d_.render(*renderer_, picture_.w, picture_.h);
+        online_lobbies_3d_.render(*renderer_, picture_.w, picture_.h, live_bg);
     } else if (state_ == AppState::MapSelect) {
         if (use_ui_3d()) {
             const bool live_bg = menu_backdrop_3d_.render(*renderer_, picture_.w, picture_.h);
@@ -87,7 +91,9 @@ void Application::render_frame() {
             map_select_.render(*renderer_, assets_);
         }
     } else if (scorecard_.is_open()) {
-        if (use_ui_3d() && scorecard_vignette_.active()) {
+        if (scorecard_.mode_3d()) {
+            scorecard_.render(*renderer_, assets_);
+        } else if (use_ui_3d() && scorecard_vignette_.active()) {
             sim::SimulationEngine& view = view_sim();
             const auto& world = shown_world();
             renderer_->render_world(world, view.grid(), -1, {}, false, false, -1, -1, -1, tick_accumulator_);
@@ -126,6 +132,7 @@ void Application::render_frame() {
                                 mouse_screen_x_, mouse_screen_y_,
                                 hud_.get_selected_base_team_id(),
                                 tick_accumulator_);
+        if (replay_mode_) sync_replay_dock_hud();
         hud_.render(*renderer_, assets_, world, renderer_->camera());
         render_net_overlay();
         render_game_menu_panel();                            // (the desktop's settings menu, over everything of the match)
@@ -173,11 +180,23 @@ void Application::render_frame() {
     render_touch_feedback();                                 // (the ring of a coming hold: over everything of the picture, under the pointer)
     CursorType cur = CursorType::Normal;
     if (state_ == AppState::Playing && !scorecard_.is_open() && !catch_up_screen_active() && !game_menu_open_) {         // (the catch-up screen has no map to point at, nor has a settings panel)
-        sim::SimulationEngine& view = view_sim();
-        hud_.set_sim_query(&view);                           // (the cursor's special-target question is asked of the picture's own engine)
-        cur = hud_.evaluate_cursor(mouse_screen_x_, mouse_screen_y_, shown_world(), view.grid(), renderer_->camera());
+        if (hud_.is_quick_ping_armed() || hud_.is_ping_wheel_active()) {
+            cur = CursorType::Ping;
+        } else {
+            sim::SimulationEngine& view = view_sim();
+            hud_.set_sim_query(&view);                           // (the cursor's special-target question is asked of the picture's own engine)
+            cur = hud_.evaluate_cursor(mouse_screen_x_, mouse_screen_y_, shown_world(), view.grid(), renderer_->camera());
+        }
     }
-    if (!pointer_outside_) renderer_->render_software_cursor(cur, mouse_screen_x_, mouse_screen_y_, static_cast<uint32_t>(sim_.current_tick()), hud_.art());       // (the art's pointers while the HUD art is New and usable)
+    if (renderer_->uses_hardware_cursor_3d()) {
+        if (!pointer_outside_) {
+            renderer_->apply_hardware_cursor_3d(cur);
+        } else {
+            renderer_->restore_default_cursor();
+        }
+    } else if (!pointer_outside_) {
+        renderer_->render_software_cursor(cur, mouse_screen_x_, mouse_screen_y_, static_cast<uint32_t>(sim_.current_tick()), hud_.art());       // (the art's pointers while the HUD art is New and usable)
+    }
 
     renderer_->end_frame();
     felt_delay_.on_frame_end(frame_ms());                    // (an order whose effect is in this frame is felt now)
@@ -186,9 +205,10 @@ void Application::render_frame() {
 // FUN_0100e6ce: the intro (intro.mid, `play AntsMidi from 0 notify`) plays ONCE; its end (MM_MCINOTIFY) starts the random in-game pieces (update_music).
 void Application::start_intro_music() {
     music_open_ = true;
-    midi_player_.load_file(config_.midi_path);
-    audio_mixer_.play_music(config_.data_root + "Original-Ants/INTRO.mp3", false);
+    const std::string standalone = config_.data_root + "assets/audio/music/INTRO.mp3";
+    audio_mixer_.play_music(std::filesystem::exists(standalone) ? standalone : (config_.data_root + "Original-Ants/INTRO.mp3"), false);
     if (config_.headless) {
+        midi_player_.load_file(config_.midi_path);
         midi_player_.play(false);
     }
     if (music_held_) hold_music(true);                       // a window without the focus starts nothing audible
@@ -216,9 +236,10 @@ void Application::play_next_ingame_music() {
     last_music_track_ = track;
 
     music_open_ = true;
-    audio_mixer_.play_music(config_.data_root + "Original-Ants/" + IN_GAME_TRACKS[track] + ".mp3", false);
-    midi_player_.load_file(config_.data_root + "Original-Ants/" + IN_GAME_TRACKS[track] + ".MID");
+    const std::string standalone = config_.data_root + "assets/audio/music/" + IN_GAME_TRACKS[track] + ".mp3";
+    audio_mixer_.play_music(std::filesystem::exists(standalone) ? standalone : (config_.data_root + "Original-Ants/" + IN_GAME_TRACKS[track] + ".mp3"), false);
     if (config_.headless) {
+        midi_player_.load_file(config_.data_root + "Original-Ants/" + IN_GAME_TRACKS[track] + ".MID");
         midi_player_.play(false);
     }
     if (music_held_) hold_music(true);

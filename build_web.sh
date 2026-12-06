@@ -33,6 +33,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_DIR="${SCRIPT_DIR}/build_web"
 DIST_DIR="${SCRIPT_DIR}/dist"
 
+if [ -f "${SCRIPT_DIR}/tools/ant_models/build_game_pack.py" ] && ( \
+   [ ! -s "${SCRIPT_DIR}/assets/models_3d/manifest_3d.json" ] || \
+   [ ! -s "${SCRIPT_DIR}/assets/models_3d/textures_3d.pack" ] || \
+   [ ! -s "${SCRIPT_DIR}/assets/models_3d/ants_3d.pack" ] || \
+   [ ! -s "${SCRIPT_DIR}/assets/models_3d/items_3d.pack" ] || \
+   [ ! -s "${SCRIPT_DIR}/assets/models_3d/terrain_3d.pack" ] ); then
+    echo "==> Building 3D model packs (assets/models_3d)..."
+    (cd "${SCRIPT_DIR}" && python3 -m tools.ant_models.build_game_pack --out assets/models_3d --quiet)
+fi
+
 echo "==> Configuring CMake with Emscripten..."
 emcmake cmake -B "${BUILD_DIR}" \
     -DCMAKE_BUILD_TYPE=Release \
@@ -55,6 +65,7 @@ printf 'GAME_VERSION=%q\nBUILD_ID=%q\nBUILD_DATE=%q\nSITE_ORIGIN=%q\n' "${GAME_V
 sed -e "s/@@GAME_VERSION@@/${GAME_VERSION}/g" -e "s/@@BUILD_ID@@/${BUILD_ID}/g" -e "s/@@BUILD_DATE@@/${BUILD_DATE}/g" -e "s/@@SITE_TITLE@@//g" -e "s/@@SITE_FOOTER@@//g" -e "s|@@SITE_ORIGIN@@|${SITE_ORIGIN}|g" "${BUILD_DIR}/src/ants_app/index.html" > "${DIST_DIR}/index.html"
 cp -f "${DIST_DIR}/index.html" "${DIST_DIR}/play.html"            # the game page at its own path (the games on this computer), as the image has it
 cp -f "${SCRIPT_DIR}/web/site_hooks.js" "${DIST_DIR}/"                                                                                                                                         # the seam between the pages and a site (docs/PLAY_IN_BROWSER.md): the stub, which does nothing (a site's build puts its own file in its place)
+cp -f "${SCRIPT_DIR}/web/site_theme.css" "${SCRIPT_DIR}/web/site_theme_sync.js" "${DIST_DIR}/"                                                                                  # shared 15-theme stylesheet and synchronous theme switcher
 cp -f "${SCRIPT_DIR}/web/update_notice.css" "${SCRIPT_DIR}/web/update_notice.js" "${DIST_DIR}/"                                                                           # the strip and the window of a new version (the image also has /whats_new.json, made from CHANGELOG.md: this folder has none, so the pages stay silent)
 cp -f "${SCRIPT_DIR}/web/game_bar.css" "${SCRIPT_DIR}/web/game_bar.js" "${DIST_DIR}/"                                                                                    # the game page's part of the bar (its rules, the links that ask first, the keys)
 cp -f "${SCRIPT_DIR}/web/replay_page.js" "${DIST_DIR}/"                                                                                                                                             # ... and the helpers they share with the game page
@@ -84,6 +95,10 @@ cp -f "${SCRIPT_DIR}/web/app"/* "${DIST_DIR}/app/"                  # ... and it
 mkdir -p "${DIST_DIR}/asset_catalog"
 cp -R "${SCRIPT_DIR}/asset_catalog/." "${DIST_DIR}/asset_catalog/"        # the sprite and sound catalog (/asset_catalog/) and the few big toys that the map maker fetches one by one
 python3 "${SCRIPT_DIR}/tools/map_atlas.py" "${DIST_DIR}/mapmaker_atlas"        # the map maker's sprite atlas (docs/MAP_EDITOR.md, "Sprites")
+if [ -d "${SCRIPT_DIR}/assets/ui_3d/mapmaker_atlas_3d" ]; then
+    mkdir -p "${DIST_DIR}/mapmaker_atlas_3d"
+    cp -R "${SCRIPT_DIR}/assets/ui_3d/mapmaker_atlas_3d/." "${DIST_DIR}/mapmaker_atlas_3d/"
+fi
 
 echo "========================================================"
 echo " Build Succeeded! Web distribution ready in: ${DIST_DIR}"

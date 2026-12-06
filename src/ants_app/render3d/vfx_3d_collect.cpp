@@ -1,4 +1,5 @@
 #include "ants_app/render3d/vfx_3d.hpp"
+#include "ants_app/render3d/units_3d.hpp"
 #include "ants_sim/effect_specs.hpp"
 
 #include <algorithm>
@@ -50,15 +51,6 @@ void powerup_ring_rgb(uint8_t ptype, float out_rgb[3]) noexcept {
         case 4u: out_rgb[0] = 1.00f; out_rgb[1] = 0.24f; out_rgb[2] = 0.42f; break;
         case 5u: out_rgb[0] = 0.20f; out_rgb[1] = 0.84f; out_rgb[2] = 1.00f; break;
         default: out_rgb[0] = 1.00f; out_rgb[1] = 0.86f; out_rgb[2] = 0.30f; break;
-    }
-}
-
-void team_burst_rgb(uint8_t team_id, float out_rgb[3]) noexcept {
-    switch (team_id & 3u) {
-        case 0u: out_rgb[0] = 0.34f; out_rgb[1] = 0.88f; out_rgb[2] = 0.52f; break;  // Green
-        case 1u: out_rgb[0] = 0.96f; out_rgb[1] = 0.30f; out_rgb[2] = 0.28f; break;  // Red
-        case 2u: out_rgb[0] = 0.36f; out_rgb[1] = 0.58f; out_rgb[2] = 1.00f; break;  // Blue
-        default: out_rgb[0] = 0.72f; out_rgb[1] = 0.76f; out_rgb[2] = 0.86f; break;  // Black/Slate
     }
 }
 
@@ -351,43 +343,127 @@ void emit_sputter_steam(float x, float z, uint32_t elapsed_ms, uint32_t duration
     }
 }
 
-void emit_water_splash(float x, float z, uint32_t elapsed_ms, uint32_t duration_ms, VfxFrameData& out) {
+void emit_water_splash(float x, float z, uint32_t elapsed_ms, uint32_t duration_ms, VfxFrameData& out,
+                       float scale = 1.0f, uint32_t seed_salt = 0u) {
     const float dur = static_cast<float>(duration_ms > 0u ? duration_ms : ants::sim::effect_spec::kDsplashMs);
     const float u = clamp01(static_cast<float>(elapsed_ms) / dur);
     if (u >= 1.0f) return;
 
     const uint32_t base_seed = static_cast<uint32_t>(std::lround(x * 61.0f)) ^
-                               (static_cast<uint32_t>(std::lround(z * 113.0f)) << 11);
+                               (static_cast<uint32_t>(std::lround(z * 113.0f)) << 11) ^ seed_salt;
 
-    const float ra = smooth01(u / 0.12f) * (1.0f - smooth01((u - 0.30f) / 0.70f));
+    // 1. Primary crisp white-foam expanding splash ring on water surface
+    const float ra = smooth01(u / 0.10f) * (1.0f - smooth01((u - 0.28f) / 0.72f));
     if (ra > 0.02f) {
         out.alpha_discs.push_back(VfxGroundDisc3D{
-            x, 0.024f, z, lerpf(0.28f, 1.25f, std::pow(u, 0.65f)),
-            u, u * 0.8f, lerpf(0.14f, 0.06f, u), hash01(base_seed + 1u),
-            0.84f, 0.95f, 1.00f, ra * 0.90f,
+            x, 0.024f, z, lerpf(0.28f, 1.38f, std::pow(u, 0.62f)) * scale,
+            u, u * 0.9f, lerpf(0.16f, 0.06f, u), hash01(base_seed + 1u),
+            0.88f, 0.97f, 1.00f, ra * 0.94f,
             4.0f, 0.0f, 0.0f, 0.0f
         });
     }
+    // 2. Trailing secondary ripple ring (slightly delayed for realistic multi-wave splash)
+    if (u > 0.14f) {
+        const float u2 = clamp01((u - 0.14f) / 0.86f);
+        const float ra2 = smooth01(u2 / 0.14f) * (1.0f - smooth01((u2 - 0.25f) / 0.75f));
+        if (ra2 > 0.02f) {
+            out.alpha_discs.push_back(VfxGroundDisc3D{
+                x, 0.022f, z, lerpf(0.18f, 1.05f, std::pow(u2, 0.68f)) * scale,
+                u2, u2 * 0.7f, lerpf(0.12f, 0.05f, u2), hash01(base_seed + 9u),
+                0.78f, 0.94f, 1.00f, ra2 * 0.76f,
+                4.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+    }
 
-    const float t = u * 0.52f;
-    for (int i = 0; i < 10; ++i) {
-        const float ang = (static_cast<float>(i) / 10.0f) * kTwoPi + hash01(base_seed + 17u + static_cast<uint32_t>(i)) * 0.4f;
-        const float spd_h = 0.85f + hash01(base_seed + 37u + static_cast<uint32_t>(i)) * 1.05f;
-        const float spd_y = 2.20f + hash01(base_seed + 53u + static_cast<uint32_t>(i)) * 1.45f;
-        const float py = 0.06f + spd_y * t - 5.4f * t * t;
+    // 3. Upward central splash crown plume right at impact (first 55% of splash)
+    if (u < 0.58f) {
+        const float cu = clamp01(u / 0.58f);
+        const float env = std::sin(cu * kPi);
+        for (int k = 0; k < 4; ++k) {
+            const float ang = static_cast<float>(k) * (kPi * 0.5f) + hash01(base_seed + 5u + static_cast<uint32_t>(k)) * 0.5f;
+            const float rad = (0.08f + cu * 0.26f) * scale;
+            const float py = (0.14f + env * 0.44f) * scale;
+            out.alpha_billboards.push_back(VfxBillboard3D{
+                x + std::cos(ang) * rad, py, z + std::sin(ang) * rad,
+                (0.18f + 0.14f * env) * scale, cu, 1.55f, ang * 0.25f, hash01(base_seed + 13u + static_cast<uint32_t>(k)),
+                0.88f, 0.96f, 1.00f, env * 0.84f,
+                3.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+    }
+
+    // 4. High-arcing ballistic water droplets fanning outward in 360 degrees
+    const float t = u * 0.56f;
+    for (int i = 0; i < 14; ++i) {
+        const float ang = (static_cast<float>(i) / 14.0f) * kTwoPi + hash01(base_seed + 17u + static_cast<uint32_t>(i)) * 0.38f;
+        const float spd_h = (0.85f + hash01(base_seed + 37u + static_cast<uint32_t>(i)) * 1.15f) * scale;
+        const float spd_y = (2.35f + hash01(base_seed + 53u + static_cast<uint32_t>(i)) * 1.65f) * scale;
+        const float py = 0.06f + spd_y * t - 5.6f * t * t;
         if (py < 0.01f) continue;
-        const float vy = spd_y - 10.8f * t;
+        const float vy = spd_y - 11.2f * t;
         const float spin = std::atan2(std::cos(ang) * spd_h, vy);
         out.alpha_billboards.push_back(VfxBillboard3D{
             x + std::cos(ang) * spd_h * t, py, z + std::sin(ang) * spd_h * t,
-            0.13f * (1.0f - u * 0.35f), u, 1.9f, spin, hash01(base_seed + 71u + static_cast<uint32_t>(i)),
-            0.78f, 0.94f, 1.00f, (1.0f - u * 0.75f) * 0.92f,
+            (0.14f + 0.04f * hash01(base_seed + 97u + static_cast<uint32_t>(i))) * (1.0f - u * 0.32f) * scale,
+            u, 1.95f, spin, hash01(base_seed + 71u + static_cast<uint32_t>(i)),
+            0.84f, 0.96f, 1.00f, (1.0f - u * 0.72f) * 0.95f,
             3.0f, 0.0f, 0.0f, 0.0f
         });
     }
 
     if (out.ripples.size() < 16u) {
-        out.ripples.push_back(WaterRipple{x, z, u * 0.5f, 1.10f});
+        out.ripples.push_back(WaterRipple{x, z, u * 0.5f, 1.18f * scale});
+    }
+}
+
+void emit_drowning_thrash_splash(const SceneAnt& ant, float x, float z, VfxFrameData& out) {
+    const uint32_t ms = ant.clip_elapsed_ms;
+    // 1. Immediate dramatic impact splash when ant hits the water (knocked/blown/dropped in)
+    if (ms < 580u) {
+        emit_water_splash(x, z, ms, 580u, out, 1.15f, ant.id * 37u + 101u);
+    }
+    // 2. Rhythmic frantic thrashing bursts & foaming ripples as the ant struggles and sinks
+    constexpr uint32_t kBurstPeriodMs = 340u;
+    if (ms >= 220u && ms < 1380u) {
+        const uint32_t rel = ms - 220u;
+        const uint32_t cycle = rel / kBurstPeriodMs;
+        const uint32_t local_ms = rel % kBurstPeriodMs;
+        const float decay = clamp01(1.0f - static_cast<float>(ms - 220u) / 1180.0f);
+        const float bu = clamp01(static_cast<float>(local_ms) / static_cast<float>(kBurstPeriodMs));
+        const uint32_t bseed = ant.id * 97u + cycle * 43u + 503u;
+        const float jx = (hash01(bseed) - 0.5f) * 0.24f;
+        const float jz = (hash01(bseed + 3u) - 0.5f) * 0.24f;
+
+        const float ra = smooth01(bu / 0.14f) * (1.0f - smooth01((bu - 0.30f) / 0.70f)) * (0.55f + 0.45f * decay);
+        if (ra > 0.02f) {
+            out.alpha_discs.push_back(VfxGroundDisc3D{
+                x + jx, 0.025f, z + jz, lerpf(0.22f, 0.96f, std::pow(bu, 0.65f)) * (0.75f + 0.25f * decay),
+                bu, bu * 0.9f, lerpf(0.15f, 0.06f, bu), hash01(bseed + 7u),
+                0.86f, 0.96f, 1.00f, ra * 0.88f,
+                4.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+        const float t = bu * 0.38f;
+        for (int i = 0; i < 7; ++i) {
+            const float ang = (static_cast<float>(i) / 7.0f) * kTwoPi + hash01(bseed + 19u + static_cast<uint32_t>(i)) * 0.55f;
+            const float spd_h = 0.65f + hash01(bseed + 31u + static_cast<uint32_t>(i)) * 0.85f;
+            const float spd_y = (1.65f + hash01(bseed + 47u + static_cast<uint32_t>(i)) * 1.15f) * (0.65f + 0.35f * decay);
+            const float py = 0.05f + spd_y * t - 5.8f * t * t;
+            if (py < 0.01f) continue;
+            const float vy = spd_y - 11.6f * t;
+            const float spin = std::atan2(std::cos(ang) * spd_h, vy);
+            out.alpha_billboards.push_back(VfxBillboard3D{
+                x + jx + std::cos(ang) * spd_h * t, py, z + jz + std::sin(ang) * spd_h * t,
+                0.12f * (1.0f - bu * 0.35f) * (0.70f + 0.30f * decay), bu, 1.85f, spin,
+                hash01(bseed + 61u + static_cast<uint32_t>(i)),
+                0.84f, 0.96f, 1.00f, (1.0f - bu * 0.72f) * 0.88f * (0.60f + 0.40f * decay),
+                3.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+        if (out.ripples.size() < 16u) {
+            out.ripples.push_back(WaterRipple{x + jx, z + jz, bu * 0.45f, 0.95f * decay});
+        }
     }
 }
 
@@ -450,30 +526,89 @@ void emit_death_burst(const SceneAnt& ant, float x, float z, VfxFrameData& out) 
     const float u = clamp01(static_cast<float>(ant.clip_elapsed_ms) / dur);
     if (u >= 1.0f) return;
 
-    float rgb[3]{};
-    team_burst_rgb(ant.player_id, rgb);
+    // Stage 1 (u = 0.00..0.30): super subtle low ground kick-up dust as the ant lays down
+    // so the player clearly watches the ant collapse without visual clutter.
+    if (u < 0.30f) {
+        const float ku = u / 0.30f;
+        const float env = smooth01(ku / 0.22f) * (1.0f - smooth01((ku - 0.45f) / 0.55f));
+        for (int i = 0; i < 3; ++i) {
+            const float ang = (static_cast<float>(i) / 3.0f) * kTwoPi +
+                              hash01(ant.id * 17u + static_cast<uint32_t>(i)) * 0.9f;
+            const float rad = lerpf(0.06f, 0.28f, std::pow(ku, 0.70f));
+            out.alpha_billboards.push_back(VfxBillboard3D{
+                x + std::cos(ang) * rad, 0.08f + ku * 0.09f, z + std::sin(ang) * rad,
+                lerpf(0.10f, 0.20f, ku), ku, 1.0f, ang + ku * 1.4f,
+                hash01(ant.id * 29u + static_cast<uint32_t>(i)),
+                0.66f, 0.60f, 0.52f, env * 0.34f,
+                1.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+    }
 
-    if (u < 0.28f) {
-        const float fu = u / 0.28f;
+    // Main transformation burst (u = 0.32..0.50): warm amber-gold fiery rim flash + soft
+    // white-grey smoke puff + warm TerrainGlow masking the fallen ant -> 3D Ant Skeleton morph!
+    if (u >= 0.32f && u < 0.50f) {
+        const float mu = clamp01((u - 0.32f) / 0.18f);
+        const float flash_env = std::sin(mu * kPi);
+        const float smoke_env = smooth01(mu / 0.18f) * (1.0f - smooth01((mu - 0.42f) / 0.58f));
+
+        // Crisp warm amber-gold fiery rim flash + warm gold core pop right at the handoff
         out.additive_billboards.push_back(VfxBillboard3D{
-            x, 0.40f, z, lerpf(0.24f, 0.72f, std::sin(fu * kPi)),
-            fu, 1.0f, fu * 3.0f, hash01(ant.id + 5u),
-            rgb[0], rgb[1], rgb[2], (1.0f - fu) * 0.85f,
-            2.0f, 8.0f, 0.45f, 0.0f
+            x, 0.32f, z, lerpf(0.32f, 0.84f, flash_env),
+            mu, 1.0f, mu * 2.4f, hash01(ant.id + 5u),
+            1.00f, 0.56f, 0.14f, flash_env * 0.68f,
+            2.0f, 8.0f, 0.42f, 0.0f
+        });
+        out.additive_billboards.push_back(VfxBillboard3D{
+            x, 0.34f, z, lerpf(0.18f, 0.48f, flash_env),
+            mu, 1.0f, -mu * 1.8f, hash01(ant.id + 11u),
+            1.00f, 0.82f, 0.42f, flash_env * 0.46f,
+            2.0f, 6.0f, 0.34f, 0.0f
+        });
+
+        // Soft warm-white / light-grey transformation smoke puff ring wrapping the morph
+        for (int i = 0; i < 6; ++i) {
+            const float ang = (static_cast<float>(i) / 6.0f) * kTwoPi +
+                              hash01(ant.id * 19u + static_cast<uint32_t>(i)) * 0.45f;
+            const float rad = lerpf(0.10f, 0.54f, std::pow(mu, 0.65f));
+            const float py = 0.18f + std::sin(mu * kPi) * (0.24f + static_cast<float>(i % 3) * 0.08f);
+            const float shade = lerpf(0.86f, 0.72f, mu);
+            out.alpha_billboards.push_back(VfxBillboard3D{
+                x + std::cos(ang) * rad, py, z + std::sin(ang) * rad,
+                lerpf(0.24f, 0.42f, mu), mu, 1.0f, ang + mu * 2.2f,
+                hash01(ant.id * 31u + static_cast<uint32_t>(i)),
+                shade, shade * 0.98f, shade * 0.94f, smoke_env * 0.74f,
+                1.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+
+        // Brief warm orange-gold ground glow lighting the terrain beneath the morph burst
+        out.glows.push_back(VfxGlowCandidate{
+            TerrainGlow{x, z, 1.55f, flash_env * 0.82f, 1.65f, 0.94f, 0.30f},
+            42.0f
         });
     }
 
-    for (int i = 0; i < 6; ++i) {
-        const float ang = (static_cast<float>(i) / 6.0f) * kTwoPi + hash01(ant.id * 19u + static_cast<uint32_t>(i)) * 0.4f;
-        const float rad = lerpf(0.08f, 0.72f, std::pow(u, 0.65f));
-        const float py = 0.25f + std::sin(u * kPi) * (0.48f + static_cast<float>(i % 3) * 0.16f);
-        const float env = smooth01(u / 0.14f) * (1.0f - smooth01((u - 0.35f) / 0.65f));
-        out.alpha_billboards.push_back(VfxBillboard3D{
-            x + std::cos(ang) * rad, py, z + std::sin(ang) * rad, lerpf(0.20f, 0.42f, u),
-            u, 1.0f, ang + u * 2.5f, hash01(ant.id * 31u + static_cast<uint32_t>(i)),
-            lerpf(rgb[0], 0.82f, 0.48f), lerpf(rgb[1], 0.80f, 0.48f), lerpf(rgb[2], 0.76f, 0.48f), env * 0.76f,
-            1.0f, 0.0f, 0.0f, 0.0f
-        });
+    // Ground absorption seam dust (u = 0.58..0.98): soft warm earthy/sandy dust puffs curling
+    // low around the skeleton's ground perimeter (y ~ 0.06..0.16) as it sinks into the earth.
+    if (u >= 0.58f && u < 0.98f) {
+        const float su = clamp01((u - 0.58f) / 0.40f);
+        const float env = smooth01(su / 0.22f) * (1.0f - smooth01((su - 0.52f) / 0.48f));
+        const float ring_scale = (ant.type == ants::sim::AntType::Combat) ? 1.24f : 1.00f;
+        for (int i = 0; i < 6; ++i) {
+            const float ph = hash01(ant.id * 41u + static_cast<uint32_t>(i) * 13u);
+            const float ang = (static_cast<float>(i) / 6.0f) * kTwoPi + ph * 0.65f + su * 0.45f;
+            const float rad = lerpf(0.24f, 0.54f, std::pow(su, 0.72f)) * ring_scale;
+            const float curl_y = 0.06f + std::sin(clamp01(su * 1.15f - ph * 0.15f) * kPi) * 0.10f;
+            const float warm = lerpf(0.76f, 0.68f, ph);
+            out.alpha_billboards.push_back(VfxBillboard3D{
+                x + std::cos(ang) * rad, curl_y, z + std::sin(ang) * rad,
+                lerpf(0.16f, 0.32f, su) * (0.90f + 0.20f * ph),
+                su, 1.0f, ang + su * 1.8f, ph,
+                warm, warm * 0.91f, warm * 0.77f, env * 0.56f,
+                1.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
     }
 }
 
@@ -526,6 +661,105 @@ void emit_getpow_cocoon(const SceneAnt& ant, float x, float z, VfxFrameData& out
 // 8-way compass tile step matching ants_sim/movement_tables.hpp (0=N..7=NW)
 constexpr int32_t kFacingDx[8] = {0, 1, 1, 1, 0, -1, -1, -1};
 constexpr int32_t kFacingDz[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
+
+void emit_swim_wake(const SceneAnt& ant, float x, float z, float time_sec, VfxFrameData& out) {
+    const size_t dir = static_cast<size_t>(ant.facing & 7u);
+    float fx = static_cast<float>(kFacingDx[dir]);
+    float fz = static_cast<float>(kFacingDz[dir]);
+    const float flen = std::hypot(fx, fz);
+    if (flen > 1e-4f) {
+        fx /= flen;
+        fz /= flen;
+    } else {
+        fz = 1.0f;
+    }
+    const float rx = -fz;
+    const float rz = fx;
+    const float phase = hash01(ant.id * 53u + 17u);
+
+    // Subtle trailing V-wake foam & surface bubbles behind an actively swimming Swimmer (0.48 s stroke rhythm)
+    for (int i = 0; i < 4; ++i) {
+        const float u = std::fmod(std::max(0.0f, time_sec * 2.08f + phase + static_cast<float>(i) * 0.25f), 1.0f);
+        const float side = ((i & 1) == 0) ? 1.0f : -1.0f;
+        const float back = lerpf(0.16f, 0.66f, u);
+        const float lat = side * lerpf(0.06f, 0.22f, u);
+        const float env = smooth01(u / 0.16f) * (1.0f - smooth01((u - 0.35f) / 0.65f));
+        if (env <= 0.02f) continue;
+        const float bx = x - fx * back + rx * lat;
+        const float bz = z - fz * back + rz * lat;
+        out.alpha_billboards.push_back(VfxBillboard3D{
+            bx, 0.024f + std::sin(u * kPi) * 0.026f, bz,
+            lerpf(0.085f, 0.165f, u), u, 1.0f, u * 1.4f + side * 0.5f,
+            hash01(ant.id * 29u + static_cast<uint32_t>(i) * 11u),
+            0.86f, 0.96f, 1.00f, env * 0.50f,
+            1.0f, 0.0f, 0.0f, 0.0f
+        });
+    }
+
+    // Gentle trailing surface foam ring right behind the kicking flippers
+    const float ru = std::fmod(std::max(0.0f, time_sec * 1.65f + phase), 1.0f);
+    const float ra = smooth01(ru / 0.16f) * (1.0f - smooth01((ru - 0.28f) / 0.72f));
+    if (ra > 0.02f) {
+        out.alpha_discs.push_back(VfxGroundDisc3D{
+            x - fx * lerpf(0.14f, 0.36f, ru), 0.020f, z - fz * lerpf(0.14f, 0.36f, ru),
+            lerpf(0.16f, 0.50f, std::pow(ru, 0.68f)),
+            ru, ru * 0.8f, lerpf(0.13f, 0.05f, ru), phase,
+            0.84f, 0.96f, 1.00f, ra * 0.44f,
+            4.0f, 0.0f, 0.0f, 0.0f
+        });
+    }
+}
+
+void emit_swimmer_head_peek_ripple(const SceneAnt& ant, float x, float z, float time_sec, VfxFrameData& out) {
+    const float clip_u = UnitsRenderer3D::swimmer_idle_water_clip_u(ant.id, time_sec);
+    const float local_t = clip_u * UnitsRenderer3D::kSwimmerIdleWaterDurationSec;
+    const uint32_t seed = ant.id * 71u + 313u;
+
+    // Surfacing head-peek ring + tiny water droplets as head & goggles break above Y = +0.004 (2.88..3.42 s)
+    if (local_t >= 2.880f && local_t < 3.420f) {
+        const float u = clamp01((local_t - 2.880f) / 0.540f);
+        const float ra = smooth01(u / 0.14f) * (1.0f - smooth01((u - 0.30f) / 0.70f));
+        if (ra > 0.02f) {
+            out.alpha_discs.push_back(VfxGroundDisc3D{
+                x, 0.022f, z, lerpf(0.20f, 0.82f, std::pow(u, 0.65f)),
+                u, u * 0.7f, lerpf(0.14f, 0.05f, u), hash01(seed + 1u),
+                0.86f, 0.97f, 1.00f, ra * 0.72f,
+                4.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+        if (u < 0.75f) {
+            const float dt = u * 0.42f;
+            for (int i = 0; i < 4; ++i) {
+                const float ang = (static_cast<float>(i) / 4.0f) * kTwoPi +
+                                  hash01(seed + 11u + static_cast<uint32_t>(i)) * 0.7f;
+                const float spd_h = 0.42f + hash01(seed + 23u + static_cast<uint32_t>(i)) * 0.36f;
+                const float spd_y = 1.25f + hash01(seed + 37u + static_cast<uint32_t>(i)) * 0.45f;
+                const float py = 0.08f + spd_y * dt - 5.2f * dt * dt;
+                if (py < 0.02f) continue;
+                const float vy = spd_y - 10.4f * dt;
+                out.alpha_billboards.push_back(VfxBillboard3D{
+                    x + std::cos(ang) * spd_h * dt, py, z + std::sin(ang) * spd_h * dt,
+                    0.075f * (1.0f - u * 0.35f), u, 1.65f, std::atan2(std::cos(ang) * spd_h, vy),
+                    hash01(seed + 53u + static_cast<uint32_t>(i)),
+                    0.86f, 0.97f, 1.00f, (1.0f - u / 0.75f) * 0.74f,
+                    3.0f, 0.0f, 0.0f, 0.0f
+                });
+            }
+        }
+    } else if (local_t >= 4.185f) {
+        // Gentle closing collar ring when the Swimmer ducks back beneath the water
+        const float u = clamp01((local_t - 4.185f) / 0.180f);
+        const float ra = smooth01(u / 0.22f) * (1.0f - smooth01((u - 0.38f) / 0.62f));
+        if (ra > 0.02f) {
+            out.alpha_discs.push_back(VfxGroundDisc3D{
+                x, 0.021f, z, lerpf(0.18f, 0.56f, std::pow(u, 0.70f)),
+                u, u * 0.6f, lerpf(0.12f, 0.05f, u), hash01(seed + 71u),
+                0.82f, 0.95f, 1.00f, ra * 0.48f,
+                4.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+    }
+}
 
 void emit_fire_preignition(const SceneAnt& ant,
                            float fx, float fz,
@@ -707,6 +941,12 @@ void collect_vfx_frame(const SceneList& scene,
             if (!in_view(se.x, se.z) || !tile_visible(world_fog_guard, se.x, se.z)) continue;
             out.spark_emitters.push_back(se);
             ++out.counts.bomb_sparks;
+            // Subtle warm crackling fuse glint cast onto ground around each armed bomb
+            const float flk = 0.78f + 0.22f * std::sin(time_sec * 27.0f + se.seed * 61.0f);
+            out.glows.push_back(VfxGlowCandidate{
+                TerrainGlow{se.x, se.z, 1.05f, 0.48f * flk, 1.75f, 0.82f, 0.20f},
+                18.0f
+            });
         }
     } else {
         for (const SceneStructure& s : scene.structures) {
@@ -715,8 +955,13 @@ void collect_vfx_frame(const SceneList& scene,
             const float wz = static_cast<float>(s.anchor_row) + 0.72f;
             if (!in_view(wx, wz) || !tile_visible(world_fog_guard, wx, wz)) continue;
             const float seed = hash01(static_cast<uint32_t>(s.anchor_col * 31 + s.anchor_row * 73));
-            out.spark_emitters.push_back(SparkEmitter3D{wx, 0.55f, wz, 0.055f, time_sec, seed, 1.0f, 0.0f});
+            out.spark_emitters.push_back(SparkEmitter3D{wx, 0.58f, wz, 0.095f, time_sec, seed, 1.45f, 0.0f});
             ++out.counts.bomb_sparks;
+            const float flk = 0.78f + 0.22f * std::sin(time_sec * 27.0f + seed * 61.0f);
+            out.glows.push_back(VfxGlowCandidate{
+                TerrainGlow{wx, wz, 1.05f, 0.48f * flk, 1.75f, 0.82f, 0.20f},
+                18.0f
+            });
         }
     }
 
@@ -807,10 +1052,36 @@ void collect_vfx_frame(const SceneList& scene,
         if (ant.is_powering_up()) {
             emit_getpow_cocoon(ant, wx, wz, out);
             ++out.counts.getpows;
-        } else if (ant.state == ants::sim::UnitState::Dead ||
-                   (ant.loco_clip >= 102u && ant.loco_clip <= 105u)) {
+        } else if ((ant.state == ants::sim::UnitState::Dead ||
+                    (ant.loco_clip >= 102u && ant.loco_clip <= 105u)) &&
+                   !ant.is_drowning && ant.state != ants::sim::UnitState::Drowning) {
             emit_death_burst(ant, wx, wz, out);
             ++out.counts.deaths;
+        } else if (ant.state == ants::sim::UnitState::Drowning || ant.is_drowning) {
+            // Impact plunge splash + frantic thrashing water bursts when knocked/dropped into water
+            emit_drowning_thrash_splash(ant, wx, wz, out);
+            ++out.counts.dsplashes;
+        } else if (ant.state == ants::sim::UnitState::DivingInWater) {
+            // Swimmer leaping/diving into the pond: crisp plunge splash right as swimmer breaks surface
+            constexpr uint32_t kDiveSplashDelayMs = 80u;
+            if (ant.clip_elapsed_ms >= kDiveSplashDelayMs && ant.clip_elapsed_ms < kDiveSplashDelayMs + 560u) {
+                emit_water_splash(wx, wz, ant.clip_elapsed_ms - kDiveSplashDelayMs, 560u, out, 1.05f, ant.id * 29u + 7u);
+                ++out.counts.dsplashes;
+            }
+        } else if (ant.state == ants::sim::UnitState::ExitingWater) {
+            // Swimmer climbing/bursting back out of water onto shore: crisp trailing water splash
+            if (ant.clip_elapsed_ms < 460u) {
+                emit_water_splash(wx, wz, ant.clip_elapsed_ms, 460u, out, 0.84f, ant.id * 41u + 19u);
+                ++out.counts.dsplashes;
+            }
+        } else if (ant.state == ants::sim::UnitState::Walking && ant.is_swimming) {
+            const auto shore = UnitsRenderer3D::compute_shoreline_clearance(world_fog_guard, wx, wz);
+            emit_swim_wake(ant, wx + shore.nudge_x, wz + shore.nudge_z, time_sec, out);
+        } else if (ant.state == ants::sim::UnitState::Swimming ||
+                   ((ant.state == ants::sim::UnitState::Idle || ant.state == ants::sim::UnitState::GuardIdle) &&
+                    ant.is_swimming)) {
+            const auto shore = UnitsRenderer3D::compute_shoreline_clearance(world_fog_guard, wx, wz);
+            emit_swimmer_head_peek_ripple(ant, wx + shore.nudge_x, wz + shore.nudge_z, time_sec, out);
         } else if (ant.state == ants::sim::UnitState::PlacingFire) {
             const uint8_t dir = ant.facing & 7u;
             const int32_t tc = ant.tile_x + kFacingDx[dir];

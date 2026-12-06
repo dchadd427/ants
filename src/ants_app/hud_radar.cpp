@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace ants::app {
@@ -64,6 +66,13 @@ inline float value_noise_2d(float x, float y, uint32_t seed) noexcept {
     return top + (bot - top) * uy;
 }
 
+inline float smoothstep_f(float edge0, float edge1, float x) noexcept {
+    const float denom = edge1 - edge0;
+    if (std::abs(denom) < 1e-6f) return x >= edge1 ? 1.0f : 0.0f;
+    const float t = std::clamp((x - edge0) / denom, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
 inline uint8_t modern_terrain_class(const sim::TileCell& cell) noexcept {
     if (cell.terrain_type == sim::TERRAIN_WATER || cell.surface_type == sim::SurfaceType::Water) return 2u;
     if (cell.is_mud || cell.surface_type == sim::SurfaceType::Mud) return 3u;
@@ -76,6 +85,14 @@ inline bool is_foliage_tile(uint16_t id) noexcept {
     return (id >= 323u && id <= 326u) ||
            (id >= 404u && id <= 421u) ||
            (id >= 1320u && id <= 1329u);
+}
+
+inline bool is_flower_tile(uint16_t id) noexcept {
+    return (id >= 410u && id <= 416u) || id == 420u || id == 421u;
+}
+
+inline bool is_clover_tile(uint16_t id) noexcept {
+    return id >= 404u && id <= 408u;
 }
 
 inline bool is_rock_tile(uint16_t id) noexcept {
@@ -123,33 +140,31 @@ inline Rgb apply_fog_shroud(Rgb c, bool frontier) noexcept {
     return lerp_rgb(kShroud, desat, frontier ? 0.44f : 0.22f);
 }
 
-constexpr std::array<Rgb, 4> kModernTeamFill = {{
-    Rgb{56, 216, 120},   // 0: Green (#38D878)
-    Rgb{242, 76, 84},    // 1: Red   (#F24C54)
-    Rgb{76, 152, 255},   // 2: Blue  (#4C98FF)
-    Rgb{30, 34, 42},     // 3: Black core (#1E222A, framed with silver-slate rim #E2E8F2)
-}};
-
-constexpr std::array<Rgb, 4> kModernTeamRim = {{
-    Rgb{140, 246, 182},  // 0: Green bright highlight
-    Rgb{255, 158, 164},  // 1: Red bright highlight
-    Rgb{160, 204, 255},  // 2: Blue bright highlight
-    Rgb{226, 232, 242},  // 3: Black high-contrast silver-slate rim (#E2E8F2)
-}};
-
-constexpr std::array<Rgb, 4> kModernTeamDeep = {{
-    Rgb{28, 134, 72},    // 0: Green deep crest
-    Rgb{164, 34, 44},    // 1: Red deep crest
-    Rgb{34, 92, 186},    // 2: Blue deep crest
-    Rgb{18, 22, 28},     // 3: Black deep core
-}};
+inline Rgb to_rgb(assets::ColorRGBA c) noexcept {
+    return Rgb{c.r, c.g, c.b};
+}
 
 void draw_modern_anthill_emblem(std::vector<uint8_t>& rgba, int32_t rw, int32_t rh,
-                                int32_t cx, int32_t cy, uint8_t team_id, bool in_fog) noexcept {
+                                int32_t cx, int32_t cy, uint8_t team_id, bool in_fog,
+                                const CustomTeamColors& custom) noexcept {
     const size_t t = static_cast<size_t>(team_id & 3u);
-    const bool is_black = (t == 3u);
+    const bool is_black = (t == 3u && !custom[3].has_value());
+    const Rgb team_fill = to_rgb(team_colors::minimap_fill(team_id, custom));
+    const Rgb team_rim = to_rgb(team_colors::minimap_rim(team_id, custom));
+    const Rgb team_deep = to_rgb(team_colors::minimap_deep(team_id, custom));
     constexpr Rgb kOutline{7, 11, 16};
     const uint8_t outline_a = in_fog ? uint8_t{205} : uint8_t{235};
+
+    // Soft SE ground drop shadow beneath the raised anthill mound
+    const uint8_t shadow_a = in_fog ? uint8_t{60} : uint8_t{92};
+    const uint8_t penumbra_a = in_fog ? uint8_t{28} : uint8_t{44};
+    for (int32_t dy = -2; dy <= 2; ++dy) {
+        for (int32_t dx = -2; dx <= 2; ++dx) {
+            if (std::abs(dx) + std::abs(dy) > 3) continue;
+            blend_rgba_px(rgba, rw, rh, cx + dx + 2, cy + dy + 2, kOutline, penumbra_a);
+            blend_rgba_px(rgba, rw, rh, cx + dx + 1, cy + dy + 1, kOutline, shadow_a);
+        }
+    }
 
     // 1px dark octagonal outline halo around 5x5 fort emblem
     for (int32_t dy = -3; dy <= 3; ++dy) {
@@ -163,9 +178,9 @@ void draw_modern_anthill_emblem(std::vector<uint8_t>& rgba, int32_t rw, int32_t 
     }
 
     // Crisp 5x5 octagonal fort/mound body
-    const Rgb fill = is_black ? kModernTeamRim[t] : kModernTeamFill[t];
-    const Rgb inner = is_black ? kModernTeamFill[t] : kModernTeamDeep[t];
-    const Rgb hi = is_black ? Rgb{255, 255, 255} : kModernTeamRim[t];
+    const Rgb fill = is_black ? team_rim : team_fill;
+    const Rgb inner = is_black ? team_fill : team_deep;
+    const Rgb hi = is_black ? Rgb{255, 255, 255} : team_rim;
     const uint8_t body_a = in_fog ? uint8_t{218} : uint8_t{255};
 
     for (int32_t dy = -2; dy <= 2; ++dy) {
@@ -208,11 +223,14 @@ void draw_modern_ant_halo(std::vector<uint8_t>& rgba, int32_t rw, int32_t rh, in
 }
 
 void draw_modern_ant_dot(std::vector<uint8_t>& rgba, int32_t rw, int32_t rh,
-                         int32_t cx, int32_t cy, uint8_t team_id) noexcept {
+                         int32_t cx, int32_t cy, uint8_t team_id,
+                         const CustomTeamColors& custom) noexcept {
     const size_t t = static_cast<size_t>(team_id & 3u);
-    const bool is_black = (t == 3u);
-    const Rgb outer = is_black ? kModernTeamRim[t] : kModernTeamFill[t];
-    const Rgb center = is_black ? kModernTeamFill[t] : kModernTeamRim[t];
+    const bool is_black = (t == 3u && !custom[3].has_value());
+    const Rgb team_fill = to_rgb(team_colors::minimap_fill(team_id, custom));
+    const Rgb team_rim = to_rgb(team_colors::minimap_rim(team_id, custom));
+    const Rgb outer = is_black ? team_rim : team_fill;
+    const Rgb center = is_black ? team_fill : team_rim;
     for (int32_t dy = -1; dy <= 1; ++dy) {
         for (int32_t dx = -1; dx <= 1; ++dx) {
             const bool is_center = (dx == 0 && dy == 0);
@@ -232,6 +250,24 @@ uint64_t hash_modern_terrain(const sim::WorldState& world) noexcept {
         h = (h ^ tag) * 1099511628211ull;
     }
     return h;
+}
+
+uint64_t hash_modern_ants(const std::vector<sim::AntSnapshot>& ants) noexcept {
+    uint64_t h = 14695981039346656037ull;
+    for (const auto& ant : ants) {
+        h = (h ^ static_cast<uint64_t>(ant.id)) * 1099511628211ull;
+        h = (h ^ static_cast<uint64_t>(static_cast<uint32_t>(ant.px))) * 1099511628211ull;
+        h = (h ^ static_cast<uint64_t>(static_cast<uint32_t>(ant.py))) * 1099511628211ull;
+        h = (h ^ static_cast<uint64_t>(ant.player_id)) * 1099511628211ull;
+    }
+    return h;
+}
+
+uint64_t next_radar_revision() noexcept {
+    static std::atomic<uint64_t> counter{1u};
+    uint64_t rev = counter.fetch_add(1u, std::memory_order_relaxed);
+    if (rev == 0u) rev = counter.fetch_add(1u, std::memory_order_relaxed);
+    return rev;
 }
 
 }  // namespace
@@ -445,6 +481,12 @@ void HUD::render_radar_in_rect(IRenderer& renderer, const assets::AssetArchive& 
             }
         }
     }
+
+    if (!tactical_pings_.empty()) {
+        renderer.set_clip_rect(rx, ry, rw, rh);
+        render_radar_pings(renderer, rx, ry, rw, rh, world_w_px, world_h_px);
+        renderer.clear_clip_rect();
+    }
 }
 
 void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& world,
@@ -464,11 +506,41 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
     radar_map_w_ = world.width;
     radar_map_h_ = world.height;
 
-    // 1. Cached shaded sRGB terrain base (gravel, silty gray mud, deep-to-shallow sapphire water, slate bevels)
+    const int64_t world_w_px = static_cast<int64_t>(map_w) * 32;
+    const int64_t world_h_px = static_cast<int64_t>(map_h) * 32;
+    auto to_image_x = [&](int64_t world_px) -> int32_t { return static_cast<int32_t>(world_px * rw / world_w_px); };
+    auto to_image_y = [&](int64_t world_px) -> int32_t { return static_cast<int32_t>(world_px * rh / world_h_px); };
+
+    const uint64_t sim_tick = (sim_query_ != nullptr) ? sim_query_->current_tick()
+                                                      : std::numeric_limits<uint64_t>::max();
+    const uint64_t ants_hash = hash_modern_ants(world.ants);
+    const bool frame_cache_hit =
+        radar_3d_frame_valid_ &&
+        radar_3d_frame_rev_ != 0u &&
+        radar_3d_map_w_ == world.width &&
+        radar_3d_map_h_ == world.height &&
+        radar_3d_cache_w_ == static_cast<uint32_t>(rw) &&
+        radar_3d_cache_h_ == static_cast<uint32_t>(rh) &&
+        radar_3d_base_rgba_.size() == pixel_count * 4u &&
+        radar_3d_frame_rgba_.size() == pixel_count * 4u &&
+        radar_3d_frame_tick_ == sim_tick &&
+        radar_3d_frame_time_ms_ == world.match_time_remaining_ms &&
+        radar_3d_frame_fog_ == world.fog_of_war_enabled &&
+        radar_3d_frame_fog_size_ == world.fog_revealed.size() &&
+        radar_3d_frame_local_player_ == local_player_id_ &&
+        radar_3d_frame_ants_count_ == world.ants.size() &&
+        radar_3d_frame_plants_count_ == world.plants.size() &&
+        radar_3d_frame_hills_count_ == world.anthills.size() &&
+        radar_3d_frame_alliances_ == world.player_alliances &&
+        radar_3d_frame_ants_hash_ == ants_hash;
+
+    if (!frame_cache_hit) {
+    // 1. Cached aerial miniature-garden terrain base (sub-tile bilinear biome blending, bathymetric water, relief shading)
     const uint64_t terrain_hash = hash_modern_terrain(world);
     if (radar_3d_map_w_ != world.width || radar_3d_map_h_ != world.height ||
         radar_3d_cache_w_ != static_cast<uint32_t>(rw) || radar_3d_cache_h_ != static_cast<uint32_t>(rh) ||
         radar_3d_terrain_hash_ != terrain_hash || radar_3d_base_rgba_.size() != pixel_count * 4u) {
+        radar_3d_frame_valid_ = false;
         radar_3d_map_w_ = world.width;
         radar_3d_map_h_ = world.height;
         radar_3d_cache_w_ = static_cast<uint32_t>(rw);
@@ -478,9 +550,11 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
 
         const size_t total_cells = static_cast<size_t>(map_w) * static_cast<size_t>(map_h);
         std::vector<uint8_t> cls_grid(total_cells, 0u);
-        std::vector<uint8_t> water_dist(total_cells, 0u);
-        std::vector<float> elev(total_cells, 0.15f);
+        std::vector<uint8_t> obstacle_grid(total_cells, 0u);
+        std::vector<uint8_t> water_dist_chamfer(total_cells, 0u);
+        std::vector<float> elev(total_cells, 0.18f);
         std::vector<uint8_t> wet_bank(total_cells, 0u);
+        std::vector<uint8_t> stone_edge(total_cells, 0u);
 
         for (int32_t cy = 0; cy < map_h; ++cy) {
             for (int32_t cx = 0; cx < map_w; ++cx) {
@@ -488,54 +562,98 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
                 const auto& cell = world.cells[idx];
                 const uint8_t c = modern_terrain_class(cell);
                 cls_grid[idx] = c;
-                water_dist[idx] = (c == 2u) ? uint8_t{6} : uint8_t{0};
-                if (cell.terrain_type == sim::TERRAIN_OBSTACLE) {
-                    elev[idx] = 1.0f;
+                obstacle_grid[idx] = (cell.terrain_type == sim::TERRAIN_OBSTACLE) ? uint8_t{1} : uint8_t{0};
+                water_dist_chamfer[idx] = (c == 2u) ? uint8_t{24} : uint8_t{0};
+            }
+        }
+
+        // 2-pass Chamfer 3-4 shore distance transform for smooth, circular bathymetric gradients
+        const size_t stride = static_cast<size_t>(map_w);
+        for (int32_t cy = 0; cy < map_h; ++cy) {
+            for (int32_t cx = 0; cx < map_w; ++cx) {
+                const size_t idx = static_cast<size_t>(cy) * stride + static_cast<size_t>(cx);
+                if (water_dist_chamfer[idx] == 0u) continue;
+                uint8_t d = water_dist_chamfer[idx];
+                if (cx > 0) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist_chamfer[idx - 1u] + 3u));
+                if (cy > 0) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist_chamfer[idx - stride] + 3u));
+                if (cx > 0 && cy > 0) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist_chamfer[idx - stride - 1u] + 4u));
+                if (cx + 1 < map_w && cy > 0) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist_chamfer[idx - stride + 1u] + 4u));
+                water_dist_chamfer[idx] = std::min<uint8_t>(d, uint8_t{24});
+            }
+        }
+        for (int32_t cy = map_h - 1; cy >= 0; --cy) {
+            for (int32_t cx = map_w - 1; cx >= 0; --cx) {
+                const size_t idx = static_cast<size_t>(cy) * stride + static_cast<size_t>(cx);
+                if (water_dist_chamfer[idx] == 0u) continue;
+                uint8_t d = water_dist_chamfer[idx];
+                if (cx + 1 < map_w) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist_chamfer[idx + 1u] + 3u));
+                if (cy + 1 < map_h) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist_chamfer[idx + stride] + 3u));
+                if (cx + 1 < map_w && cy + 1 < map_h) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist_chamfer[idx + stride + 1u] + 4u));
+                if (cx > 0 && cy + 1 < map_h) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist_chamfer[idx + stride - 1u] + 4u));
+                water_dist_chamfer[idx] = std::min<uint8_t>(d, uint8_t{24});
+            }
+        }
+
+        // Compute continuous elevation, wet-bank proximity, and mossy stone-edge mask
+        for (int32_t cy = 0; cy < map_h; ++cy) {
+            for (int32_t cx = 0; cx < map_w; ++cx) {
+                const size_t idx = static_cast<size_t>(cy) * stride + static_cast<size_t>(cx);
+                const uint8_t c = cls_grid[idx];
+                if (obstacle_grid[idx] != 0u) {
+                    elev[idx] = 1.05f;
                 } else {
                     switch (c) {
-                        case 2u: elev[idx] = -1.0f; break;
-                        case 3u: elev[idx] = -0.25f; break;
-                        case 4u: elev[idx] = 0.05f; break;
-                        case 1u: elev[idx] = 0.65f; break;
-                        default: elev[idx] = 0.15f; break;
+                        case 2u: {
+                            const float depth_frac = std::min(static_cast<float>(water_dist_chamfer[idx]) / 12.0f, 1.0f);
+                            elev[idx] = -0.95f - 0.25f * depth_frac;
+                            break;
+                        }
+                        case 3u: elev[idx] = -0.22f; break;
+                        case 4u: elev[idx] = 0.06f; break;
+                        case 1u: elev[idx] = 0.68f; break;
+                        default: elev[idx] = 0.18f; break;
+                    }
+                }
+
+                if (c != 2u) {
+                    bool adj_water = false;
+                    bool adj_stone = false;
+                    for (int32_t dy = -1; dy <= 1; ++dy) {
+                        const int32_t ny = cy + dy;
+                        if (ny < 0 || ny >= map_h) continue;
+                        for (int32_t dx = -1; dx <= 1; ++dx) {
+                            if (dx == 0 && dy == 0) continue;
+                            const int32_t nx = cx + dx;
+                            if (nx < 0 || nx >= map_w) continue;
+                            const size_t nidx = static_cast<size_t>(ny) * stride + static_cast<size_t>(nx);
+                            if (cls_grid[nidx] == 2u) adj_water = true;
+                            if (cls_grid[nidx] == 1u || obstacle_grid[nidx] != 0u) adj_stone = true;
+                        }
+                    }
+                    wet_bank[idx] = adj_water ? uint8_t{1} : uint8_t{0};
+                    if (c == 0u || c == 4u) {
+                        stone_edge[idx] = adj_stone ? uint8_t{1} : uint8_t{0};
                     }
                 }
             }
         }
 
-        // Exact 2-pass Manhattan shore distance field for smooth deep-to-shallow water gradients
-        for (int32_t cy = 0; cy < map_h; ++cy) {
-            for (int32_t cx = 0; cx < map_w; ++cx) {
-                const size_t idx = static_cast<size_t>(cy) * static_cast<size_t>(map_w) + static_cast<size_t>(cx);
-                if (water_dist[idx] == 0u) continue;
-                uint8_t d = water_dist[idx];
-                if (cx > 0) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist[idx - 1u] + 1u));
-                if (cy > 0) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist[idx - static_cast<size_t>(map_w)] + 1u));
-                water_dist[idx] = std::min<uint8_t>(d, 6u);
-            }
-        }
-        for (int32_t cy = map_h - 1; cy >= 0; --cy) {
-            for (int32_t cx = map_w - 1; cx >= 0; --cx) {
-                const size_t idx = static_cast<size_t>(cy) * static_cast<size_t>(map_w) + static_cast<size_t>(cx);
-                if (water_dist[idx] == 0u) {
-                    const bool adj_w = (cx > 0 && cls_grid[idx - 1u] == 2u) ||
-                                       (cx + 1 < map_w && cls_grid[idx + 1u] == 2u) ||
-                                       (cy > 0 && cls_grid[idx - static_cast<size_t>(map_w)] == 2u) ||
-                                       (cy + 1 < map_h && cls_grid[idx + static_cast<size_t>(map_w)] == 2u);
-                    wet_bank[idx] = adj_w ? uint8_t{1} : uint8_t{0};
-                    continue;
-                }
-                uint8_t d = water_dist[idx];
-                if (cx + 1 < map_w) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist[idx + 1u] + 1u));
-                if (cy + 1 < map_h) d = std::min<uint8_t>(d, static_cast<uint8_t>(water_dist[idx + static_cast<size_t>(map_w)] + 1u));
-                water_dist[idx] = std::min<uint8_t>(d, 6u);
-            }
-        }
-
-        auto sample_elev = [&](int32_t cx, int32_t cy) -> float {
-            const int32_t sx = std::clamp(cx, 0, map_w - 1);
-            const int32_t sy = std::clamp(cy, 0, map_h - 1);
-            return elev[static_cast<size_t>(sy) * static_cast<size_t>(map_w) + static_cast<size_t>(sx)];
+        auto sample_elev_bilinear = [&](float fx, float fy) -> float {
+            const float gx = std::clamp(fx, 0.0f, static_cast<float>(map_w - 1));
+            const float gy = std::clamp(fy, 0.0f, static_cast<float>(map_h - 1));
+            const int32_t x0 = static_cast<int32_t>(std::floor(gx));
+            const int32_t y0 = static_cast<int32_t>(std::floor(gy));
+            const int32_t x1 = std::min(x0 + 1, map_w - 1);
+            const int32_t y1 = std::min(y0 + 1, map_h - 1);
+            const float tx = gx - static_cast<float>(x0);
+            const float ty = gy - static_cast<float>(y0);
+            const float e00 = elev[static_cast<size_t>(y0) * stride + static_cast<size_t>(x0)];
+            const float e10 = elev[static_cast<size_t>(y0) * stride + static_cast<size_t>(x1)];
+            const float e01 = elev[static_cast<size_t>(y1) * stride + static_cast<size_t>(x0)];
+            const float e11 = elev[static_cast<size_t>(y1) * stride + static_cast<size_t>(x1)];
+            const float top = e00 + (e10 - e00) * tx;
+            const float bot = e01 + (e11 - e01) * tx;
+            return top + (bot - top) * ty;
         };
         auto sample_water_dist = [&](float fx, float fy) -> float {
             const float gx = std::clamp(fx, 0.0f, static_cast<float>(map_w - 1));
@@ -546,10 +664,10 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
             const int32_t y1 = std::min(y0 + 1, map_h - 1);
             const float tx = gx - static_cast<float>(x0);
             const float ty = gy - static_cast<float>(y0);
-            const float d00 = static_cast<float>(water_dist[static_cast<size_t>(y0) * static_cast<size_t>(map_w) + static_cast<size_t>(x0)]);
-            const float d10 = static_cast<float>(water_dist[static_cast<size_t>(y0) * static_cast<size_t>(map_w) + static_cast<size_t>(x1)]);
-            const float d01 = static_cast<float>(water_dist[static_cast<size_t>(y1) * static_cast<size_t>(map_w) + static_cast<size_t>(x0)]);
-            const float d11 = static_cast<float>(water_dist[static_cast<size_t>(y1) * static_cast<size_t>(map_w) + static_cast<size_t>(x1)]);
+            const float d00 = static_cast<float>(water_dist_chamfer[static_cast<size_t>(y0) * stride + static_cast<size_t>(x0)]) / 3.0f;
+            const float d10 = static_cast<float>(water_dist_chamfer[static_cast<size_t>(y0) * stride + static_cast<size_t>(x1)]) / 3.0f;
+            const float d01 = static_cast<float>(water_dist_chamfer[static_cast<size_t>(y1) * stride + static_cast<size_t>(x0)]) / 3.0f;
+            const float d11 = static_cast<float>(water_dist_chamfer[static_cast<size_t>(y1) * stride + static_cast<size_t>(x1)]) / 3.0f;
             const float top = d00 + (d10 - d00) * tx;
             const float bot = d01 + (d11 - d01) * tx;
             return top + (bot - top) * ty;
@@ -558,64 +676,128 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
         const uint32_t map_seed = world.width * 73856093u ^ world.height * 19349663u;
         for (int32_t y = 0; y < rh; ++y) {
             const float fy = (static_cast<float>(y) + 0.5f) * static_cast<float>(map_h) / static_cast<float>(rh) - 0.5f;
-            const int32_t cy = std::min<int32_t>(map_h - 1, y * map_h / rh);
+            const float gy = std::clamp(fy, 0.0f, static_cast<float>(map_h - 1));
+            const int32_t y0 = static_cast<int32_t>(std::floor(gy));
+            const int32_t y1 = std::min(y0 + 1, map_h - 1);
+            const float ty = gy - static_cast<float>(y0);
             for (int32_t x = 0; x < rw; ++x) {
                 const float fx = (static_cast<float>(x) + 0.5f) * static_cast<float>(map_w) / static_cast<float>(rw) - 0.5f;
-                const int32_t cx = std::min<int32_t>(map_w - 1, x * map_w / rw);
-                const size_t cidx = static_cast<size_t>(cy) * static_cast<size_t>(map_w) + static_cast<size_t>(cx);
-                const uint8_t cls = cls_grid[cidx];
+                const float gx = std::clamp(fx, 0.0f, static_cast<float>(map_w - 1));
+                const int32_t x0 = static_cast<int32_t>(std::floor(gx));
+                const int32_t x1 = std::min(x0 + 1, map_w - 1);
+                const float tx = gx - static_cast<float>(x0);
 
-                const float n_coarse = value_noise_2d(static_cast<float>(x) * 0.22f, static_cast<float>(y) * 0.22f, map_seed);
-                const float n_fine = value_noise_2d(static_cast<float>(x) * 0.65f, static_cast<float>(y) * 0.65f, map_seed + 17u);
-                const float grain = n_coarse * 0.65f + n_fine * 0.35f;
+                const float w00 = (1.0f - tx) * (1.0f - ty);
+                const float w10 = tx * (1.0f - ty);
+                const float w01 = (1.0f - tx) * ty;
+                const float w11 = tx * ty;
 
-                Rgb col{148, 133, 111};
-                if (cls == 2u) {
-                    // Royal-sapphire deep water (#183B78) brightening to shallow shore blue (#2A5EA8)
+                const size_t i00 = static_cast<size_t>(y0) * stride + static_cast<size_t>(x0);
+                const size_t i10 = static_cast<size_t>(y0) * stride + static_cast<size_t>(x1);
+                const size_t i01 = static_cast<size_t>(y1) * stride + static_cast<size_t>(x0);
+                const size_t i11 = static_cast<size_t>(y1) * stride + static_cast<size_t>(x1);
+
+                std::array<float, 5> w_cls = {{0.0f, 0.0f, 0.0f, 0.0f, 0.0f}};
+                w_cls[static_cast<size_t>(cls_grid[i00])] += w00;
+                w_cls[static_cast<size_t>(cls_grid[i10])] += w10;
+                w_cls[static_cast<size_t>(cls_grid[i01])] += w01;
+                w_cls[static_cast<size_t>(cls_grid[i11])] += w11;
+
+                const float w_earth = w_cls[0];
+                const float w_slate = w_cls[1];
+                const float w_water = w_cls[2];
+                const float w_mud = w_cls[3];
+                const float w_gravel = w_cls[4];
+                const float w_wet = static_cast<float>(wet_bank[i00]) * w00 + static_cast<float>(wet_bank[i10]) * w10 +
+                                    static_cast<float>(wet_bank[i01]) * w01 + static_cast<float>(wet_bank[i11]) * w11;
+                const float w_moss = static_cast<float>(stone_edge[i00]) * w00 + static_cast<float>(stone_edge[i10]) * w10 +
+                                     static_cast<float>(stone_edge[i01]) * w01 + static_cast<float>(stone_edge[i11]) * w11;
+
+                // 3-octave organic soil/meadow mottling & fine sandy grain
+                const float n_macro = value_noise_2d(fx * 0.28f, fy * 0.28f, map_seed);
+                const float n_mid = value_noise_2d(fx * 0.85f, fy * 0.85f, map_seed + 17u);
+                const float n_fine = value_noise_2d(static_cast<float>(x) * 0.72f, static_cast<float>(y) * 0.72f, map_seed + 53u);
+                const float mottle = n_macro * 0.52f + n_mid * 0.32f + n_fine * 0.16f;
+                const float coast_warp = (n_mid - 0.5f) * 0.12f + (n_fine - 0.5f) * 0.04f;
+
+                // Natural miniature-garden biome palette
+                Rgb earth_col = lerp_rgb(Rgb{130, 136, 98}, Rgb{144, 130, 102}, mottle);
+                if (w_moss > 0.01f) {
+                    earth_col = lerp_rgb(earth_col, Rgb{100, 122, 82}, std::clamp(w_moss * 0.34f, 0.0f, 0.34f));
+                }
+                Rgb gravel_col = lerp_rgb(Rgb{152, 138, 112}, Rgb{168, 154, 126}, mottle);
+                gravel_col = shade_rgb(gravel_col, static_cast<int32_t>(std::lround((n_fine - 0.5f) * 10.0f)));
+                const Rgb mud_col = lerp_rgb(Rgb{68, 72, 77}, Rgb{85, 89, 95}, mottle);
+                const Rgb slate_col = lerp_rgb(Rgb{88, 97, 114}, Rgb{108, 118, 136}, n_mid * 0.55f + n_fine * 0.45f);
+
+                // Smooth sub-tile land biome blending (organic mud borders, paths, and stone ledges)
+                const float w_land_raw = w_earth + w_gravel + w_mud + w_slate;
+                Rgb land_col = earth_col;
+                if (w_land_raw > 0.001f) {
+                    const float base_sum = w_earth + w_gravel;
+                    if (base_sum > 0.001f) {
+                        land_col = lerp_rgb(earth_col, gravel_col, w_gravel / base_sum);
+                    } else {
+                        land_col = (w_mud >= w_slate) ? mud_col : slate_col;
+                    }
+                    if (w_mud > 0.001f) {
+                        const float mud_t = smoothstep_f(0.10f, 0.90f, (w_mud / w_land_raw) + coast_warp * 0.5f);
+                        land_col = lerp_rgb(land_col, mud_col, mud_t);
+                    }
+                    if (w_slate > 0.001f) {
+                        const float slate_t = smoothstep_f(0.18f, 0.82f, (w_slate / w_land_raw) + coast_warp * 0.4f);
+                        land_col = lerp_rgb(land_col, slate_col, slate_t);
+                    }
+                }
+
+                // Crisp wet-bank soil darkening along water shorelines
+                const float shore_wet = std::clamp(w_water * 1.45f + w_wet * 0.48f, 0.0f, 1.0f);
+                if (shore_wet > 0.02f) {
+                    land_col = lerp_rgb(land_col, Rgb{74, 72, 58}, shore_wet * 0.40f);
+                }
+
+                // Soft NW -> SE directional terrain relief shading from continuous bilinear elevation
+                const float e_nw = sample_elev_bilinear(fx - 0.65f, fy - 0.65f);
+                const float e_se = sample_elev_bilinear(fx + 0.65f, fy + 0.65f);
+                const float slope = e_se - e_nw;
+                const int32_t land_shade = std::clamp(
+                    static_cast<int32_t>(std::lround(slope * 18.0f + (n_fine - 0.5f) * 5.0f)), -22, 18);
+                land_col = shade_rgb(land_col, land_shade);
+
+                // Smooth bathymetric shallow-turquoise to deep-sapphire water with shoreline foam & ripple sheen
+                const float water_alpha = (w_water > 0.001f)
+                    ? smoothstep_f(0.38f, 0.60f, w_water + coast_warp)
+                    : 0.0f;
+
+                Rgb col = land_col;
+                if (water_alpha > 0.001f) {
                     const float d_smooth = sample_water_dist(fx, fy);
-                    const float depth_t = std::clamp((d_smooth - 0.55f) / 3.1f, 0.0f, 1.0f);
-                    col = lerp_rgb(Rgb{42, 94, 168}, Rgb{24, 59, 120}, depth_t);
-                    if (d_smooth < 1.15f) {
-                        const float shore_glint = (1.15f - d_smooth) / 0.60f;
-                        col = lerp_rgb(col, Rgb{56, 118, 192}, std::clamp(shore_glint * 0.42f, 0.0f, 0.42f));
+                    const float t_mid = std::clamp((d_smooth - 0.45f) / 1.55f, 0.0f, 1.0f);
+                    const float t_deep = std::clamp((d_smooth - 1.85f) / 1.95f, 0.0f, 1.0f);
+                    Rgb water_col = lerp_rgb(Rgb{52, 144, 198}, Rgb{30, 92, 160}, t_mid);
+                    water_col = lerp_rgb(water_col, Rgb{18, 52, 114}, t_deep);
+
+                    if (d_smooth < 1.25f) {
+                        const float foam = smoothstep_f(1.22f, 0.40f, d_smooth) * (0.16f + 0.24f * n_mid);
+                        water_col = lerp_rgb(water_col, Rgb{138, 210, 234}, std::clamp(foam, 0.0f, 0.34f));
                     }
-                    col = shade_rgb(col, static_cast<int32_t>(std::lround((grain - 0.5f) * 8.0f)));
-                } else if (cls == 3u) {
-                    // Cool dark silty gray mud (#484B50 - #54585E)
-                    col = lerp_rgb(Rgb{72, 75, 80}, Rgb{84, 88, 94}, grain);
-                } else if (cls == 1u) {
-                    // Slate / stone ledge (#606878)
-                    col = lerp_rgb(Rgb{90, 98, 114}, Rgb{104, 112, 130}, grain);
-                } else if (cls == 4u) {
-                    // Subtle warm earthy dirt/gravel variation
-                    col = lerp_rgb(Rgb{148, 132, 108}, Rgb{162, 146, 121}, grain);
-                } else {
-                    // Varied gravelly earth (#8E7F69 - #9B8C75)
-                    col = lerp_rgb(Rgb{142, 127, 105}, Rgb{155, 140, 117}, grain);
+
+                    const float ripple = value_noise_2d(fx * 1.45f + fy * 0.35f, fy * 3.1f - fx * 0.25f, map_seed + 91u);
+                    const int32_t water_shade = std::clamp(static_cast<int32_t>(std::lround(slope * 9.0f)), -12, 8) +
+                                                static_cast<int32_t>(std::lround((ripple - 0.5f) * 12.0f));
+                    water_col = shade_rgb(water_col, water_shade);
+                    col = lerp_rgb(land_col, water_col, water_alpha);
                 }
 
-                // Directional NW hill-shading & coastline bank contour
-                const float hc = elev[cidx];
-                const float nw_slope = (hc - sample_elev(cx - 1, cy)) + (hc - sample_elev(cx, cy - 1));
-                const float se_slope = (hc - sample_elev(cx + 1, cy)) + (hc - sample_elev(cx, cy + 1));
-                int32_t shade = static_cast<int32_t>(std::lround(nw_slope * 13.0f - se_slope * 5.0f));
-                if (cls == 2u) {
-                    // Subtle bank shadow cast into water on NW shoreline
-                    shade = std::clamp(shade, -18, 8);
-                } else {
-                    shade = std::clamp(shade, -20, 18);
-                    if (wet_bank[cidx] != 0u) {
-                        shade -= 12;
-                    }
-                }
-                col = shade_rgb(col, shade);
                 set_rgba_px(radar_3d_base_rgba_, rw, rh, x, y, col);
             }
         }
     }
 
-    // 2. Per-frame dynamic tactical layer: objects, foliage/plants, fog shroud, anthills, ants
-    std::vector<uint8_t> rgba = radar_3d_base_rgba_;
+    // 2. Per-tick dynamic tactical layer: visible object mask, soft SE drop shadows, objects, foliage/plants, fog shroud, anthills, ants
+    radar_3d_frame_rgba_.resize(radar_3d_base_rgba_.size());
+    std::copy(radar_3d_base_rgba_.begin(), radar_3d_base_rgba_.end(), radar_3d_frame_rgba_.begin());
+    std::vector<uint8_t>& rgba = radar_3d_frame_rgba_;
     const bool fog = world.fog_of_war_enabled;
 
     auto cell_has_same_obj = [&](int32_t nx, int32_t ny, uint16_t id) -> bool {
@@ -624,6 +806,9 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
         return minimap_object_id(nc) == id;
     };
 
+    // Pass 2a: Collect strictly fog- and bomb-fair visible object IDs per minimap pixel
+    radar_3d_vis_obj_.assign(pixel_count, kMinimapNoObject);
+    std::vector<uint16_t>& vis_obj = radar_3d_vis_obj_;
     for (int32_t y = 0; y < rh; ++y) {
         const int32_t cy = std::min<int32_t>(map_h - 1, y * map_h / rh);
         for (int32_t x = 0; x < rw; ++x) {
@@ -651,69 +836,144 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
             if (!is_bridge && !is_fire && !is_food && !is_powerup && !is_hill && !is_foliage && !known_obj) {
                 continue;  // Invisible placeholders (e.g. TILE_RESERVED) stay terrain-colored
             }
+            vis_obj[static_cast<size_t>(y) * static_cast<size_t>(rw) + static_cast<size_t>(x)] = id;
+        }
+    }
+
+    // Pass 2b: Cast soft SE ground drop shadows beneath visible raised objects (rocks, toys, food, bridges, foliage)
+    constexpr Rgb kGroundShadow{14, 18, 22};
+    for (int32_t y = 0; y < rh; ++y) {
+        for (int32_t x = 0; x < rw; ++x) {
+            const uint16_t id = vis_obj[static_cast<size_t>(y) * static_cast<size_t>(rw) + static_cast<size_t>(x)];
+            if (id == kMinimapNoObject || id == sim::TILE_FIREWALL) continue;
+            const uint8_t flags = sim::movement::tile_flags_of(id);
+            if ((flags & sim::movement::kTileFlagPowerUp) != 0u) continue;
+            const int32_t sx1 = x + 1, sy1 = y + 1;
+            if (sx1 < rw && sy1 < rh &&
+                vis_obj[static_cast<size_t>(sy1) * static_cast<size_t>(rw) + static_cast<size_t>(sx1)] == kMinimapNoObject) {
+                blend_rgba_px(rgba, rw, rh, sx1, sy1, kGroundShadow, 78u);
+            }
+            const int32_t sx2 = x + 2, sy2 = y + 2;
+            if (sx2 < rw && sy2 < rh &&
+                vis_obj[static_cast<size_t>(sy2) * static_cast<size_t>(rw) + static_cast<size_t>(sx2)] == kMinimapNoObject) {
+                blend_rgba_px(rgba, rw, rh, sx2, sy2, kGroundShadow, 34u);
+            }
+        }
+    }
+
+    // Pass 2c: Draw crisp sunlit/beveled visible objects on top of terrain + drop shadows
+    for (int32_t y = 0; y < rh; ++y) {
+        const int32_t cy = std::min<int32_t>(map_h - 1, y * map_h / rh);
+        for (int32_t x = 0; x < rw; ++x) {
+            const uint16_t id = vis_obj[static_cast<size_t>(y) * static_cast<size_t>(rw) + static_cast<size_t>(x)];
+            if (id == kMinimapNoObject) continue;
+            const int32_t cx = std::min<int32_t>(map_w - 1, x * map_w / rw);
+            const uint8_t flags = sim::movement::tile_flags_of(id);
+
+            const bool is_bridge = sim::movement::is_bridge_tile(id);
+            const bool is_fire = (id == sim::TILE_FIREWALL);
+            const bool is_food = ((flags & sim::movement::kTileFlagFood) != 0u) || (id == sim::TILE_LUNCHBOX);
+            const bool is_powerup = (flags & sim::movement::kTileFlagPowerUp) != 0u;
+            const bool is_hill = is_anthill_tile(id);
+            const bool is_foliage = is_foliage_tile(id);
 
             const float micro = hash2d_01(x, y, 31u);
             const bool nw_edge = !cell_has_same_obj(cx - 1, cy, id) || !cell_has_same_obj(cx, cy - 1, id);
             const bool se_edge = !cell_has_same_obj(cx + 1, cy, id) || !cell_has_same_obj(cx, cy + 1, id);
 
             if (is_bridge) {
-                Rgb col = lerp_rgb(Rgb{150, 112, 66}, Rgb{174, 134, 84}, micro);
+                const float plank = (((x + y) & 1) == 0) ? 0.65f : 0.35f;
+                Rgb col = lerp_rgb(Rgb{152, 112, 66}, Rgb{178, 136, 86}, micro * 0.55f + plank * 0.45f);
                 if (nw_edge) col = shade_rgb(col, 14);
                 else if (se_edge) col = shade_rgb(col, -20);
                 set_rgba_px(rgba, rw, rh, x, y, col);
             } else if (is_fire) {
                 const Rgb col = (!nw_edge && !se_edge)
-                    ? Rgb{255, 198, 76}
-                    : lerp_rgb(Rgb{238, 108, 34}, Rgb{250, 144, 52}, micro);
+                    ? Rgb{255, 202, 76}
+                    : lerp_rgb(Rgb{238, 110, 34}, Rgb{252, 148, 52}, micro);
                 set_rgba_px(rgba, rw, rh, x, y, col);
             } else if (is_food) {
-                Rgb col = lerp_rgb(Rgb{226, 174, 68}, Rgb{242, 194, 88}, micro);
-                if (nw_edge) col = Rgb{250, 214, 118};
-                else if (se_edge) col = Rgb{188, 136, 44};
+                Rgb col = lerp_rgb(Rgb{228, 176, 68}, Rgb{244, 198, 90}, micro);
+                if (nw_edge) col = Rgb{252, 218, 120};
+                else if (se_edge) col = Rgb{192, 140, 46};
                 set_rgba_px(rgba, rw, rh, x, y, col);
             } else if (is_powerup) {
-                const Rgb col = nw_edge ? Rgb{148, 244, 250} : Rgb{74, 216, 232};
+                const Rgb col = nw_edge ? Rgb{156, 246, 252} : Rgb{74, 218, 236};
                 set_rgba_px(rgba, rw, rh, x, y, col);
             } else if (is_hill) {
                 const uint8_t hill_team = static_cast<uint8_t>(248u - id);  // 248=Green(0),247=Red(1),246=Blue(2),245=Black(3)
-                const Rgb base = lerp_rgb(Rgb{106, 86, 62}, kModernTeamFill[static_cast<size_t>(hill_team & 3u)], 0.28f);
+                const Rgb base = lerp_rgb(Rgb{106, 86, 62}, to_rgb(team_colors::minimap_fill(hill_team, custom_team_colors_)), 0.28f);
                 set_rgba_px(rgba, rw, rh, x, y, base);
             } else if (is_foliage) {
-                Rgb col = lerp_rgb(Rgb{58, 124, 62}, Rgb{77, 152, 76}, micro);
-                if (nw_edge) col = shade_rgb(col, 10);
-                else if (se_edge) col = shade_rgb(col, -16);
-                blend_rgba_px(rgba, rw, rh, x, y, col, 224u);
+                Rgb col = lerp_rgb(Rgb{52, 118, 56}, Rgb{76, 152, 72}, micro);
+                if (nw_edge) col = shade_rgb(col, 12);
+                else if (se_edge) col = shade_rgb(col, -18);
+                blend_rgba_px(rgba, rw, rh, x, y, col, 228u);
             } else if (is_rock_tile(id)) {
-                Rgb col = lerp_rgb(Rgb{92, 100, 114}, Rgb{108, 116, 132}, micro);
-                if (nw_edge) col = shade_rgb(col, 18);
-                else if (se_edge) col = shade_rgb(col, -22);
+                Rgb col = lerp_rgb(Rgb{94, 102, 116}, Rgb{114, 122, 138}, micro);
+                if (nw_edge) col = shade_rgb(col, 20);
+                else if (se_edge) col = shade_rgb(col, -24);
                 set_rgba_px(rgba, rw, rh, x, y, col);
             } else {
                 // Toys / decorative static obstacles
-                Rgb col = lerp_rgb(Rgb{114, 104, 92}, Rgb{132, 120, 106}, micro);
-                if (nw_edge) col = shade_rgb(col, 14);
-                else if (se_edge) col = shade_rgb(col, -18);
+                Rgb col = lerp_rgb(Rgb{118, 106, 92}, Rgb{138, 124, 108}, micro);
+                if (nw_edge) col = shade_rgb(col, 16);
+                else if (se_edge) col = shade_rgb(col, -20);
                 set_rgba_px(rgba, rw, rh, x, y, col);
             }
         }
     }
 
-    const int64_t world_w_px = static_cast<int64_t>(map_w) * 32;
-    const int64_t world_h_px = static_cast<int64_t>(map_h) * 32;
-    auto to_image_x = [&](int64_t world_px) -> int32_t { return static_cast<int32_t>(world_px * rw / world_w_px); };
-    auto to_image_y = [&](int64_t world_px) -> int32_t { return static_cast<int32_t>(world_px * rh / world_h_px); };
-
-    // 3. Lush blended map plants (flowers & clovers) integrated softly before fog shroud
+    // 3. Lush multi-pixel shaded foliage canopies for map plants (flowers with subtle petal flecks & deep clover clusters)
+    constexpr std::array<Rgb, 4> kFlowerPetals = {{
+        Rgb{238, 134, 174},  // Soft rose pink
+        Rgb{246, 208, 86},   // Sunlit buttercup gold
+        Rgb{194, 156, 238},  // Delicate garden lavender
+        Rgb{244, 242, 232},  // Crisp daisy white
+    }};
     for (const auto& plant : world.plants) {
         const uint16_t entry = minimap_object_entry(plant.tile_id);
         if ((entry >> 8u) == 0u) continue;
         const int32_t px = to_image_x(static_cast<int64_t>(plant.x) * 32 + 16);
         const int32_t py = to_image_y(static_cast<int64_t>(plant.y) * 32 + 16);
-        blend_rgba_px(rgba, rw, rh, px, py, Rgb{82, 158, 80}, 195u);
-        blend_rgba_px(rgba, rw, rh, px - 1, py, Rgb{60, 126, 62}, 135u);
-        blend_rgba_px(rgba, rw, rh, px + 1, py, Rgb{52, 114, 56}, 135u);
-        blend_rgba_px(rgba, rw, rh, px, py - 1, Rgb{64, 134, 66}, 135u);
-        blend_rgba_px(rgba, rw, rh, px, py + 1, Rgb{46, 102, 50}, 135u);
+        const bool is_flower = is_flower_tile(plant.tile_id);
+        const bool is_clover = is_clover_tile(plant.tile_id);
+
+        // Soft SE leaf shadow
+        blend_rgba_px(rgba, rw, rh, px + 1, py + 2, Rgb{16, 24, 18}, 64u);
+        blend_rgba_px(rgba, rw, rh, px + 2, py + 1, Rgb{16, 24, 18}, 52u);
+
+        if (is_clover) {
+            // Darker emerald clover clusters with shaded foliage depth
+            blend_rgba_px(rgba, rw, rh, px - 1, py - 1, Rgb{56, 124, 58}, 145u);
+            blend_rgba_px(rgba, rw, rh, px,     py - 1, Rgb{58, 130, 60}, 180u);
+            blend_rgba_px(rgba, rw, rh, px - 1, py,     Rgb{50, 118, 54}, 175u);
+            blend_rgba_px(rgba, rw, rh, px,     py,     Rgb{42, 108, 48}, 215u);
+            blend_rgba_px(rgba, rw, rh, px + 1, py,     Rgb{34, 92, 42},  170u);
+            blend_rgba_px(rgba, rw, rh, px,     py + 1, Rgb{30, 84, 38},  170u);
+            blend_rgba_px(rgba, rw, rh, px + 1, py + 1, Rgb{26, 74, 34},  120u);
+        } else {
+            // Rich sunlit foliage canopy (flowers & garden shrubs)
+            blend_rgba_px(rgba, rw, rh, px - 1, py - 1, Rgb{78, 160, 78}, 140u);
+            blend_rgba_px(rgba, rw, rh, px,     py - 1, Rgb{74, 154, 74}, 185u);
+            blend_rgba_px(rgba, rw, rh, px - 1, py,     Rgb{66, 144, 68}, 180u);
+            blend_rgba_px(rgba, rw, rh, px,     py,     Rgb{56, 134, 62}, 215u);
+            blend_rgba_px(rgba, rw, rh, px + 1, py,     Rgb{44, 112, 50}, 170u);
+            blend_rgba_px(rgba, rw, rh, px,     py + 1, Rgb{40, 102, 46}, 170u);
+            blend_rgba_px(rgba, rw, rh, px + 1, py + 1, Rgb{32, 86, 38},  120u);
+
+            if (is_flower) {
+                const uint32_t p_hash = static_cast<uint32_t>(plant.tile_id) * 2654435761u ^
+                                        (static_cast<uint32_t>(plant.x) * 31u + static_cast<uint32_t>(plant.y) * 17u);
+                const Rgb petal = kFlowerPetals[static_cast<size_t>(p_hash & 3u)];
+                blend_rgba_px(rgba, rw, rh, px, py, petal, 210u);
+                if ((p_hash & 4u) != 0u) {
+                    blend_rgba_px(rgba, rw, rh, px - 1, py, petal, 120u);
+                } else {
+                    blend_rgba_px(rgba, rw, rh, px, py - 1, petal, 120u);
+                }
+            }
+        }
     }
 
     // 4. Deep-midnight Fog of War shroud with 1px soft frontier transition
@@ -747,17 +1007,14 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
         const int32_t hy = std::clamp(to_image_y(static_cast<int64_t>(hill.y) * 32 + 64), 3, std::max(3, rh - 4));
         const bool hill_in_fog = fog && !world.is_tile_revealed(static_cast<int32_t>(hill.x) + 1,
                                                                  static_cast<int32_t>(hill.y) + 1);
-        draw_modern_anthill_emblem(rgba, rw, rh, hx, hy, hill.team_id, hill_in_fog);
+        draw_modern_anthill_emblem(rgba, rw, rh, hx, hy, hill.team_id, hill_in_fog, custom_team_colors_);
     }
 
     // 6. Crisp 3x3 haloed tactical Ant dots (strictly respecting fog; halos pass first, local ants on top)
-    struct TacticalDot {
-        int32_t x;
-        int32_t y;
-        uint8_t team;
-    };
-    std::vector<TacticalDot> visible_ants;
-    visible_ants.reserve(world.ants.size());
+    radar_3d_visible_ants_.clear();
+    if (radar_3d_visible_ants_.capacity() < world.ants.size()) {
+        radar_3d_visible_ants_.reserve(world.ants.size());
+    }
     const uint8_t ally = local_player_id_ < world.player_alliances.size() ? world.player_alliances[local_player_id_] : uint8_t{255};
     for (const auto& ant : world.ants) {
         if (fog && ant.player_id != local_player_id_ && ant.player_id != ally &&
@@ -766,19 +1023,33 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
         }
         const int32_t ax = std::clamp(to_image_x(ant.px), 1, std::max(1, rw - 2));
         const int32_t ay = std::clamp(to_image_y(ant.py), 1, std::max(1, rh - 2));
-        visible_ants.push_back(TacticalDot{ax, ay, ant.player_id});
+        radar_3d_visible_ants_.push_back(RadarAntDot{ax, ay, ant.player_id});
     }
-    for (const TacticalDot& d : visible_ants) {
+    for (const RadarAntDot& d : radar_3d_visible_ants_) {
         draw_modern_ant_halo(rgba, rw, rh, d.x, d.y);
     }
-    for (const TacticalDot& d : visible_ants) {
-        if (d.team != local_player_id_) draw_modern_ant_dot(rgba, rw, rh, d.x, d.y, d.team);
+    for (const RadarAntDot& d : radar_3d_visible_ants_) {
+        if (d.team != local_player_id_) draw_modern_ant_dot(rgba, rw, rh, d.x, d.y, d.team, custom_team_colors_);
     }
-    for (const TacticalDot& d : visible_ants) {
-        if (d.team == local_player_id_) draw_modern_ant_dot(rgba, rw, rh, d.x, d.y, d.team);
+    for (const RadarAntDot& d : radar_3d_visible_ants_) {
+        if (d.team == local_player_id_) draw_modern_ant_dot(rgba, rw, rh, d.x, d.y, d.team, custom_team_colors_);
     }
 
-    renderer.draw_rgba_image(rx, ry, rw, rh, rgba.data());
+    radar_3d_frame_tick_ = sim_tick;
+    radar_3d_frame_time_ms_ = world.match_time_remaining_ms;
+    radar_3d_frame_fog_ = fog;
+    radar_3d_frame_fog_size_ = world.fog_revealed.size();
+    radar_3d_frame_local_player_ = local_player_id_;
+    radar_3d_frame_ants_count_ = world.ants.size();
+    radar_3d_frame_plants_count_ = world.plants.size();
+    radar_3d_frame_hills_count_ = world.anthills.size();
+    radar_3d_frame_alliances_ = world.player_alliances;
+    radar_3d_frame_ants_hash_ = ants_hash;
+    radar_3d_frame_rev_ = next_radar_revision();
+    radar_3d_frame_valid_ = true;
+    }
+
+    renderer.draw_rgba_image_cached(rx, ry, rw, rh, radar_3d_frame_rgba_.data(), radar_3d_frame_rev_);
 
     // 7. Crisp double-framed warm-white/gold Camera Viewport Box + optional Replay Ring
     renderer.set_clip_rect(rx, ry, rw, rh);
@@ -847,7 +1118,48 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
             }
         }
     }
+    if (!tactical_pings_.empty()) {
+        render_radar_pings(renderer, rx, ry, rw, rh, world_w_px, world_h_px);
+    }
     renderer.clear_clip_rect();
+}
+
+void HUD::render_radar_pings(IRenderer& renderer, int32_t rx, int32_t ry, int32_t rw, int32_t rh,
+                             int64_t world_w_px, int64_t world_h_px) const {
+    if (tactical_pings_.empty() || rw <= 0 || rh <= 0 || world_w_px <= 0 || world_h_px <= 0) return;
+    constexpr float kTwoPi = 6.28318530718f;
+    for (const TacticalPing& p : tactical_pings_) {
+        const uint64_t age_ms = (ping_clock_ms_ >= p.created_ms) ? (ping_clock_ms_ - p.created_ms) : 0u;
+        if (age_ms > kPingDurationMs) continue;
+
+        const float progress = static_cast<float>(age_ms) / static_cast<float>(kPingDurationMs);
+        const float fade = (progress < 0.72f) ? 1.0f : std::clamp((1.0f - progress) / 0.28f, 0.0f, 1.0f);
+        const assets::ColorRGBA col = ping_color(p.kind);
+
+        const int32_t px = rx + std::clamp(static_cast<int32_t>((static_cast<int64_t>(std::lround(p.world_x)) * rw) / world_w_px), 0, rw - 1);
+        const int32_t py = ry + std::clamp(static_cast<int32_t>((static_cast<int64_t>(std::lround(p.world_y)) * rh) / world_h_px), 0, rh - 1);
+
+        // Two staggered expanding pulse rings on the minimap
+        for (int32_t ring_i = 0; ring_i < 2; ++ring_i) {
+            const float phase = std::fmod(progress * 2.5f + static_cast<float>(ring_i) * 0.5f, 1.0f);
+            const float radius = 2.5f + phase * 13.0f;
+            const uint8_t ring_a = static_cast<uint8_t>(std::lround(235.0f * (1.0f - phase) * fade));
+            if (ring_a == 0) continue;
+            const assets::ColorRGBA rc{col.r, col.g, col.b, ring_a};
+            constexpr int32_t kSegs = 24;
+            for (int32_t i = 0; i < kSegs; ++i) {
+                const float angle = kTwoPi * (static_cast<float>(i) / static_cast<float>(kSegs));
+                const int32_t x = px + static_cast<int32_t>(std::lround(std::cos(angle) * radius));
+                const int32_t y = py + static_cast<int32_t>(std::lround(std::sin(angle) * radius));
+                renderer.fill_rect(x, y, 1, 1, rc);
+            }
+        }
+
+        // High-contrast center ping dot
+        const uint8_t solid_a = static_cast<uint8_t>(std::lround(255.0f * fade));
+        renderer.fill_rect(px - 2, py - 2, 5, 5, assets::ColorRGBA{4, 7, 10, static_cast<uint8_t>(std::lround(220.0f * fade))});
+        renderer.fill_rect(px - 1, py - 1, 3, 3, assets::ColorRGBA{col.r, col.g, col.b, solid_a});
+    }
 }
 
 }  // namespace ants::app

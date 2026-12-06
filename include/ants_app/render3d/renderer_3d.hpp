@@ -21,6 +21,7 @@
 #include "ants_sim/sim_engine.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -43,6 +44,26 @@ struct Render3DStats {
     bool shadow_updated_this_frame{false};
 };
 
+enum class LightingPreset : uint8_t {
+    Day = 0,
+    Sunset = 1,
+    Night = 2,
+    Twilight = 3,
+    Overcast = 4
+};
+
+enum class GraphicsQuality : uint8_t {
+    Low = 0,
+    Medium = 1,
+    High = 2
+};
+
+#if defined(__EMSCRIPTEN__)
+inline constexpr GraphicsQuality kDefaultGraphicsQuality = GraphicsQuality::Medium;
+#else
+inline constexpr GraphicsQuality kDefaultGraphicsQuality = GraphicsQuality::High;
+#endif
+
 struct Render3DViewParams {
     int32_t canvas_w{640};
     int32_t canvas_h{480};
@@ -60,7 +81,40 @@ struct Render3DViewParams {
     uint8_t hud_team_id{0};
     float time_sec{0.0f};
     bool show_tile_grid{false};
+    LightingPreset lighting_preset{LightingPreset::Day};
+    GraphicsQuality graphics_quality{kDefaultGraphicsQuality};
+    bool shadows_enabled{true};
     FlyoverCamera3D flyover{};
+};
+
+/// Parameters for rendering the live 3D post-match victory/defeat podium stage using real .glb anthill(s) & ants.
+struct PodiumStageParams {
+    int32_t canvas_w{960};
+    int32_t canvas_h{540};
+    int32_t output_w{960};
+    int32_t output_h{540};
+    LayoutRect picture{0, 0, 960, 540};
+    LayoutRect viewport_rect{0, 0, 960, 540};
+    uint8_t winner_team_a{0};
+    uint8_t winner_team_b{255};  // < 4 for allied victory (renders both allied hills & celebrating squads)
+    bool victory{true};          // Golden-hour sunlight vs twilight-amber dusk
+    bool waiting{false};
+    bool stats_page{false};
+    float time_sec{0.0f};
+    float stage_focus_x{0.46f};  // NDC X where diorama center projects (+0.46 = right showcase zone, 0.0 = centered)
+    float stage_focus_y{0.18f};  // NDC Y where diorama center projects (+0.18 = upper-right above honors cards)
+};
+
+/// Request to render one live animated real .glb 3D ant portrait directly into a frosted-glass UI medallion.
+struct AntPortraitRequest {
+    LayoutRect rect{};  // Destination rect in picture (canvas) coordinates
+    uint8_t team_id{0};
+    ants::sim::AntType ant_type{ants::sim::AntType::Combat};
+    float time_sec{0.0f};
+    float yaw_deg{20.0f};
+    float phase_offset{0.0f};
+    bool head_closeup{false};
+    bool celebrate{false};
 };
 
 class Renderer3D {
@@ -70,7 +124,29 @@ public:
     static constexpr float kSin53 = kSinTheta;
     static constexpr float kCos53 = kCosTheta;
     static constexpr float kLift = render3d::kLift;
-    static constexpr int32_t kShadowMapSize = 1536;
+#if defined(__EMSCRIPTEN__)
+    static constexpr int32_t kShadowMapSize = 1024;
+#else
+    static constexpr int32_t kShadowMapSize = 4096;
+#endif
+
+    static constexpr int32_t shadow_map_size_for(GraphicsQuality quality) noexcept {
+#if defined(__EMSCRIPTEN__)
+        switch (quality) {
+            case GraphicsQuality::Low:    return 512;
+            case GraphicsQuality::Medium: return 768;
+            case GraphicsQuality::High:   return 1024;
+        }
+        return 768;
+#else
+        switch (quality) {
+            case GraphicsQuality::Low:    return 1024;
+            case GraphicsQuality::Medium: return 2048;
+            case GraphicsQuality::High:   return 4096;
+        }
+        return 4096;
+#endif
+    }
 
     Renderer3D() = default;
     ~Renderer3D();
@@ -88,6 +164,10 @@ public:
 
     void on_level_changed() noexcept;
 
+    /// Sets optional custom RGB colony color overrides and updates the live GPU TeamColorBlock UBO.
+    void set_team_colors(const CustomTeamColors& overrides);
+    const CustomTeamColors& team_colors() const noexcept { return custom_team_colors_; }
+
     /// Renders the complete 3D world inside `view.covered`, restoring all GL state for subsequent 2D overlays.
     void render_world(const ants::sim::WorldState& world,
                       const ants::sim::Grid& grid,
@@ -96,13 +176,37 @@ public:
                       const SceneList& scene,
                       const Render3DViewParams& view);
 
+    /// Renders a live real-time 3D perspective podium stage (physical sky, sunlit/dusk meadow, winner's real .glb
+    /// anthill(s) and celebrating animated .glb ant squad(s)) behind the frosted-glass Scorecard UI.
+    void render_podium_stage(const PodiumStageParams& params);
+
+    /// Renders crisp live animated real .glb 3D ant portraits directly into frosted-glass UI medallions
+    /// using scoped glViewport/glScissor + depth-only clear so they composite cleanly inside cards.
+    void render_ant_portraits(const std::vector<AntPortraitRequest>& requests,
+                              int32_t canvas_w,
+                              int32_t canvas_h,
+                              int32_t output_w,
+                              int32_t output_h,
+                              const LayoutRect& picture);
+
+    /// Renders the real `lunchbox.glb` 3D model inside a compact HUD badge well with studio 3-point lighting
+    /// and a scoped depth-only clear so it composites cleanly over the frosted-glass badge.
+    void render_hud_lunchbox_icon(const LayoutRect& well,
+                                  float time_sec,
+                                  int32_t canvas_w,
+                                  int32_t canvas_h,
+                                  int32_t output_w,
+                                  int32_t output_h,
+                                  const LayoutRect& picture);
+
     const Render3DStats& last_stats() const noexcept { return stats_; }
     const VfxFrameStats& last_vfx_stats() const noexcept { return vfx_data_.counts; }
     const std::string& assets_dir() const noexcept { return bundle_.directory(); }
     uint64_t approx_vram_bytes() const noexcept;
 
 private:
-    bool init_shadow_target(std::string* error_out);
+    bool init_shadow_target(int32_t size, std::string* error_out);
+    bool init_shadow_fallback();
     void destroy_shadow_target() noexcept;
     void upload_instances(size_t& items_offset_out);
     void bind_instance_attribs(const GlModelAsset& asset, uint32_t base_instance);
@@ -114,12 +218,14 @@ private:
                          float time_sec,
                          uint32_t& draw_calls_io);
     void draw_shadow_pass(size_t items_offset,
-                          const float light_view_proj[16]);
+                          const float light_view_proj[16],
+                          bool include_grass);
 
     ModelPackBundle bundle_;
     TextureLibrary3D tex_lib_;
     TerrainRenderer3D terrain_;
     UnitsRenderer3D units_;
+    CustomTeamColors custom_team_colors_{};
     ItemsRenderer3D items_;
     VfxRenderer3D vfx_;
 
@@ -138,12 +244,27 @@ private:
 
     gl::GLuint shadow_fbo_{0};
     gl::GLuint shadow_tex_{0};
+    gl::GLuint shadow_fallback_tex_{0};
+    int32_t shadow_map_size_{shadow_map_size_for(kDefaultGraphicsQuality)};
     float cached_light_vp_[16]{};
     float last_shadow_cx_{-1e9f};
     float last_shadow_cz_{-1e9f};
     float last_shadow_half_{-1.0f};
     uint64_t last_shadow_frame_{0};
+    uint32_t last_shadow_match_ms_{UINT32_MAX};
+    uint32_t match_start_ms_{0};
+    float last_shadow_key_dir_[3]{0.0f, 1.0f, 0.0f};
+    bool last_shadow_fog_{false};
+    uint8_t last_shadow_hud_team_{255u};
+    LightingPreset last_shadow_lighting_{LightingPreset::Day};
+    GraphicsQuality last_shadow_quality_{kDefaultGraphicsQuality};
+    bool last_shadow_grass_{false};
+    size_t last_shadow_units_{0};
+    size_t last_shadow_items_{0};
+    uint64_t last_shadow_pose_hash_{0};
     bool shadow_valid_{false};
+    bool shadow_target_failed_{false};
+    int32_t failed_shadow_size_{0};
 
     std::vector<TerrainGlow> glows_;
     std::vector<WaterRipple> ripples_;

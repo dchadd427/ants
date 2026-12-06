@@ -7,6 +7,8 @@
 #include <filesystem>
 #include <fstream>
 
+#include "ants_ai/bot_names.hpp"
+#include "ants_app/png_decode.hpp"
 #include "ants_assets/lvl_parser.hpp"
 
 namespace fs = std::filesystem;
@@ -42,6 +44,71 @@ uint16_t read_le_u16(const uint8_t* p) noexcept {
     return static_cast<uint16_t>(static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8));
 }
 
+bool is_safe_preview_stem(const std::string& stem) noexcept {
+    if (stem.empty() || stem.size() > 64u) return false;
+    for (char ch : stem) {
+        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+bool read_png_bytes(const std::string& path, std::vector<uint8_t>& out) {
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (!in) return false;
+    const std::streamsize sz = static_cast<std::streamsize>(in.tellg());
+    constexpr std::streamsize kMaxPreviewPngBytes = 16 * 1024 * 1024;
+    if (sz <= 0 || sz > kMaxPreviewPngBytes) return false;
+    in.seekg(0, std::ios::beg);
+    out.resize(static_cast<size_t>(sz));
+    return static_cast<bool>(in.read(reinterpret_cast<char*>(out.data()), sz));
+}
+
+MapPreview load_prerendered_3d_preview(const std::string& data_root, const std::string& filename,
+                                       uint32_t cols, uint32_t rows, uint32_t players, int32_t inner) {
+    if (inner <= 0 || filename.empty()) return MapPreview{};
+    const std::string base = fs::path(filename).filename().string();
+    const std::string stem = to_lower_ascii(strip_lvl_ext(base));
+    if (!is_safe_preview_stem(stem)) return MapPreview{};
+
+    const std::string rel = "assets/ui_3d/map_previews_3d/preview_" + stem + ".png";
+    std::string full_path = rel;
+    if (!data_root.empty()) {
+        full_path = data_root;
+        if (full_path.back() != '/' && full_path.back() != '\\') full_path.push_back('/');
+        full_path += rel;
+    }
+
+    std::vector<uint8_t> bytes;
+    if (!read_png_bytes(full_path, bytes)) {
+        if (full_path == rel || !read_png_bytes(rel, bytes)) return MapPreview{};
+    }
+
+    DecodedImage img;
+    if (!decode_png_rgba(bytes.data(), bytes.size(), img) || img.width <= 0 || img.height <= 0 ||
+        img.rgba.size() != static_cast<size_t>(img.width) * static_cast<size_t>(img.height) * 4u) {
+        return MapPreview{};
+    }
+
+    const uint32_t fit_cols = cols > 0u ? cols : static_cast<uint32_t>(img.width);
+    const uint32_t fit_rows = rows > 0u ? rows : static_cast<uint32_t>(img.height);
+    const MapPreviewSize fit = map_preview_fit(fit_cols, fit_rows, inner);
+    if (fit.width <= 0 || fit.height <= 0) return MapPreview{};
+
+    std::vector<uint8_t> scaled = box_downscale(img.rgba.data(), img.width, img.height, fit.width, fit.height);
+    if (scaled.empty()) return MapPreview{};
+
+    MapPreview out;
+    out.width = fit.width;
+    out.height = fit.height;
+    out.cols = cols;
+    out.rows = rows;
+    out.players = players;
+    out.rendered = true;
+    out.rgba = std::move(scaled);
+    return out;
+}
+
 }  // namespace
 
 // ============================================================================
@@ -56,7 +123,16 @@ MapSelect3DLayout MapSelect3DLayout::compute(int32_t canvas_w, int32_t canvas_h)
     const int32_t header_h = 38;
 
     lay.header_bar = LayoutRect{pad, pad, canvas_w - pad * 2, header_h};
-    lay.btn_back = LayoutRect{lay.header_bar.right() - 78, lay.header_bar.y + 6, 72, 26};
+    lay.btn_back = LayoutRect{lay.header_bar.right() - 74, lay.header_bar.y + 6, 68, 26};
+
+    // Lobby header controls (Preview 3): Lobby #N pill -> Code pill + Copy -> leader Visibility [Public | Private]
+    const int32_t code_x = lay.header_bar.x + 282;
+    const int32_t code_w = 152;
+    lay.header_code_pill = LayoutRect{code_x, lay.header_bar.y + 7, code_w, 24};
+    lay.btn_copy_code = LayoutRect{lay.header_code_pill.right() - 44, lay.header_code_pill.y + 2, 42, 20};
+    const int32_t vis_x = lay.header_code_pill.right() + 68;
+    lay.btn_vis_public = LayoutRect{vis_x, lay.header_bar.y + 7, 54, 24};
+    lay.btn_vis_private = LayoutRect{lay.btn_vis_public.right() + 2, lay.header_bar.y + 7, 54, 24};
 
     const int32_t body_y = lay.header_bar.bottom() + 10;
     const int32_t body_h = std::max(180, canvas_h - body_y - pad);
@@ -94,44 +170,64 @@ MapSelect3DLayout MapSelect3DLayout::compute(int32_t canvas_w, int32_t canvas_h)
     lay.map_scrollbar = LayoutRect{lay.left_card.right() - tab_pad - 6, list_y, 6, list_h};
     lay.map_list = LayoutRect{left_x + tab_pad, list_y, left_w - tab_pad * 2 - 10, list_h};
 
-    // Center column: Stacked Map Preview Card (~57%) + ROOM CHAT Card (~43%)
+    // Center column: Stacked Map Preview Card (~55%) + 2-Tab ROOM / HUB CHAT Card (~45%)
     const int32_t stack_gap = 10;
-    const int32_t preview_h = std::max(140, ((body_h - stack_gap) * 57) / 100);
-    const int32_t chat_h = std::max(110, body_h - stack_gap - preview_h);
+    const int32_t preview_h = std::max(140, ((body_h - stack_gap) * 55) / 100);
+    const int32_t chat_h = std::max(120, body_h - stack_gap - preview_h);
 
     lay.preview_card = LayoutRect{center_x, body_y, center_w, preview_h};
     const int32_t preview_footer_h = 44;
     lay.preview_well = LayoutRect{center_x + 10, body_y + 10, center_w - 20, std::max(64, preview_h - preview_footer_h - 16)};
 
     lay.chat_card = LayoutRect{center_x, lay.preview_card.bottom() + stack_gap, center_w, chat_h};
-    const int32_t chat_head_h = 26;
+    const int32_t chat_head_h = (chat_h >= 175) ? 32 : 26;
+    const int32_t half_chat_w = center_w / 2;
+    lay.chat_tab_room = LayoutRect{center_x, lay.chat_card.y, half_chat_w, chat_head_h};
+    lay.chat_tab_hub = LayoutRect{center_x + half_chat_w, lay.chat_card.y, center_w - half_chat_w, chat_head_h};
+    lay.chat_hub_body = LayoutRect{center_x, lay.chat_card.y + chat_head_h, center_w, std::max(48, chat_h - chat_head_h)};
     lay.chat_pill_all = LayoutRect{lay.chat_card.right() - 48, lay.chat_card.y + 5, 38, 18};
     const int32_t send_w = 56;
     const int32_t input_h = 26;
     const int32_t input_y = lay.chat_card.bottom() - input_h - 8;
     lay.chat_input = LayoutRect{center_x + 10, input_y, std::max(60, center_w - 20 - send_w - 6), input_h};
     lay.chat_send = LayoutRect{lay.chat_input.right() + 6, input_y, send_w, input_h};
-    lay.chat_feed = LayoutRect{center_x + 10, lay.chat_card.y + chat_head_h + 2, center_w - 20,
-                               std::max(28, input_y - (lay.chat_card.y + chat_head_h + 8))};
+    lay.chat_rate_toast = LayoutRect{center_x + 10, input_y - 25, center_w - 20, 21};
+    lay.chat_feed = LayoutRect{center_x + 10, lay.chat_card.y + chat_head_h + 4, center_w - 20,
+                               std::max(28, input_y - (lay.chat_card.y + chat_head_h + 10))};
 
     // Right column: Match Settings Card (PLAYERS & BOTS + RULES + START MATCH)
     lay.right_card = LayoutRect{right_x, body_y, right_w, body_h};
     const int32_t rpad = 12;
     const int32_t inner_w = right_w - rpad * 2;
-    int32_t ry = body_y + 30;  // below "PLAYERS & BOTS" header
+    int32_t ry = body_y + 28;  // below "PLAYERS & BOTS" header
 
-    const int32_t seat_h = 28;
-    const int32_t seat_gap = 5;
+    const int32_t seat_h = 31;
+    const int32_t seat_gap = 4;
     const int32_t pill_w = std::clamp((inner_w * 46) / 100, 92, 124);
+    const int32_t dot_w = 18;
+    const int32_t dot_h = 20;
+    const int32_t dot_gap = 3;
+    const int32_t tray_pad = 4;
+    const int32_t dots_total_w = 4 * dot_w + 3 * dot_gap;
+    const int32_t tray_w = dots_total_w + tray_pad * 2;
     for (int i = 0; i < 4; ++i) {
-        lay.seat_rows[static_cast<size_t>(i)] = LayoutRect{right_x + rpad, ry, inner_w, seat_h};
-        lay.seat_pills[static_cast<size_t>(i)] = LayoutRect{right_x + right_w - rpad - pill_w - 4, ry + 3, pill_w, seat_h - 6};
+        const size_t si = static_cast<size_t>(i);
+        lay.seat_rows[si] = LayoutRect{right_x + rpad, ry, inner_w, seat_h};
+        lay.seat_pills[si] = LayoutRect{right_x + right_w - rpad - pill_w - 4, ry + 4, pill_w, seat_h - 8};
+        lay.seat_kick_btns[si] = LayoutRect{right_x + right_w - rpad - 22, ry + (seat_h - 18) / 2, 18, 18};
+        const int32_t tray_x = right_x + right_w - rpad - tray_w - 4;
+        lay.seat_color_trays[si] = LayoutRect{tray_x, ry + 4, tray_w, seat_h - 8};
+        const int32_t dot_y = ry + (seat_h - dot_h) / 2;
+        for (int c = 0; c < 4; ++c) {
+            lay.seat_color_dots[si][static_cast<size_t>(c)] =
+                LayoutRect{tray_x + tray_pad + c * (dot_w + dot_gap), dot_y, dot_w, dot_h};
+        }
         ry += seat_h + seat_gap;
     }
 
-    ry += 28;  // divider + "RULES" section header
-    const int32_t rule_h = 26;
-    const int32_t rule_gap = 7;
+    ry += 24;  // divider + "RULES" section header
+    const int32_t rule_h = 24;
+    const int32_t rule_gap = 5;
     const int32_t ctrl_w = std::clamp((inner_w * 56) / 100, 118, 168);
     const int32_t ctrl_x = right_x + right_w - rpad - ctrl_w;
 
@@ -139,8 +235,15 @@ MapSelect3DLayout MapSelect3DLayout::compute(int32_t canvas_w, int32_t canvas_h)
     lay.rule_mode_row = LayoutRect{right_x + rpad, ry, inner_w, rule_h};
     const int32_t mode_w1 = (ctrl_w * 58) / 100;
     const int32_t mode_w2 = ctrl_w - mode_w1 - 4;
-    lay.btn_mode_score = LayoutRect{ctrl_x, ry + 2, mode_w1, rule_h - 4};
-    lay.btn_mode_187 = LayoutRect{ctrl_x + mode_w1 + 4, ry + 2, mode_w2, rule_h - 4};
+    lay.btn_mode_score = LayoutRect{ctrl_x, ry + 1, mode_w1, rule_h - 2};
+    lay.btn_mode_187 = LayoutRect{ctrl_x + mode_w1 + 4, ry + 1, mode_w2, rule_h - 2};
+    ry += rule_h + rule_gap;
+
+    // Teams: FFA | 2v2
+    lay.rule_teams_row = LayoutRect{right_x + rpad, ry, inner_w, rule_h};
+    const int32_t team_w = (ctrl_w - 4) / 2;
+    lay.btn_teams_ffa = LayoutRect{ctrl_x, ry + 1, team_w, rule_h - 2};
+    lay.btn_teams_2v2 = LayoutRect{ctrl_x + team_w + 4, ry + 1, ctrl_w - team_w - 4, rule_h - 2};
     ry += rule_h + rule_gap;
 
     // Time Limit (readout pill)
@@ -150,12 +253,12 @@ MapSelect3DLayout MapSelect3DLayout::compute(int32_t canvas_w, int32_t canvas_h)
     // Fog of War: On | Off (STRICTLY NO 2D Classic toggle!)
     lay.rule_fog_row = LayoutRect{right_x + rpad, ry, inner_w, rule_h};
     const int32_t fog_w = (ctrl_w - 4) / 2;
-    lay.btn_fog_on = LayoutRect{ctrl_x, ry + 2, fog_w, rule_h - 4};
-    lay.btn_fog_off = LayoutRect{ctrl_x + fog_w + 4, ry + 2, ctrl_w - fog_w - 4, rule_h - 4};
+    lay.btn_fog_on = LayoutRect{ctrl_x, ry + 1, fog_w, rule_h - 2};
+    lay.btn_fog_off = LayoutRect{ctrl_x + fog_w + 4, ry + 1, ctrl_w - fog_w - 4, rule_h - 2};
 
-    const int32_t start_h = 40;
-    lay.btn_start = LayoutRect{right_x + rpad, lay.right_card.bottom() - start_h - 12, inner_w, start_h};
-    lay.notice_box = LayoutRect{right_x + rpad, lay.btn_start.y - 32, inner_w, 26};
+    const int32_t start_h = 38;
+    lay.btn_start = LayoutRect{right_x + rpad, lay.right_card.bottom() - start_h - 10, inner_w, start_h};
+    lay.notice_box = LayoutRect{right_x + rpad, lay.btn_start.y - 30, inner_w, 24};
     return lay;
 }
 
@@ -333,18 +436,163 @@ void MapSelect3D::enter(bool animate) noexcept {
     hovered_ = HitTarget{};
     pressed_ = HitTarget{};
     locked_ = false;
+    chat_tab_ = MatchChatTab::Room;
+    hub_chat_.set_input_focused(false);
+    room_rate_limiter_.reset();
     if (animate) transition_.trigger(1.0f);
     else transition_.snap_complete();
 }
 
 void MapSelect3D::set_room_view(const MapSelectScreen::RoomView& room) {
+    const std::string prev_map = room_.map_file;
     room_ = room;
-    if (!room_.map_file.empty() && (is_guest() || leads_server_room())) {
+    has_room_slot_states_ = false;
+    room_slot_states_.fill(net::SlotState::Empty);
+    if (!room_.networked) {
+        lobby_meta_ = LobbyRoomMeta{};
+    }
+    if (!room_.map_file.empty() && (is_guest() || leads_server_room()) &&
+        (room_.map_file != prev_map || selected_map_filename() != room_.map_file)) {
         select_by_filename(room_.map_file);
     }
     if (!room_.status.empty() && !room_.status_input) {
         notice_ = room_.status;
     }
+}
+
+void MapSelect3D::set_room_slot_states(const std::array<net::SlotState, 4>& states) noexcept {
+    room_slot_states_ = states;
+    has_room_slot_states_ = true;
+}
+
+void MapSelect3D::set_lobby_room_meta(const LobbyRoomMeta& meta) {
+    lobby_meta_ = meta;
+    if (meta.lobby) hub_enabled_ = true;
+}
+
+void MapSelect3D::set_active_chat_tab(MatchChatTab tab) noexcept {
+    if (chat_tab_ == tab) return;
+    chat_tab_ = tab;
+    if (tab == MatchChatTab::Hub) {
+        if (focus_ == Focus::Chat) focus_ = Focus::None;
+        hub_chat_.clear_unread();
+    } else {
+        hub_chat_.set_input_focused(false);
+    }
+}
+
+bool MapSelect3D::lobby_has_any_bot() const noexcept {
+    for (uint8_t s = 0; s < 4; ++s) {
+        if (is_fixed_bot_seat(s)) return true;
+        if (!is_occupied_human(s)) {
+            const net::PlanKind pk = lobby_meta_.seats[s].plan;
+            if (pk == net::PlanKind::Easy || pk == net::PlanKind::Medium || pk == net::PlanKind::Hard) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool MapSelect3D::can_kick_seat(uint8_t seat) const noexcept {
+    return leads_open_lobby() && seat < 4 && seat != room_.my_seat && is_occupied_human(seat);
+}
+
+LayoutRect MapSelect3D::effective_color_tray(uint8_t seat, const MapSelect3DLayout& lay) const noexcept {
+    if (seat >= 4) return LayoutRect{};
+    LayoutRect r = lay.seat_color_trays[seat];
+    if (can_kick_seat(seat)) r.x -= 22;
+    return r;
+}
+
+LayoutRect MapSelect3D::effective_color_dot(uint8_t seat, uint8_t target, const MapSelect3DLayout& lay) const noexcept {
+    if (seat >= 4 || target >= 4) return LayoutRect{};
+    LayoutRect r = lay.seat_color_dots[seat][target];
+    if (can_kick_seat(seat)) r.x -= 22;
+    return r;
+}
+
+DiscordPillLayout MapSelect3D::compute_header_discord_pill(const MapSelect3DLayout& lay,
+                                                           const IRenderer* metrics) const noexcept {
+    return hub_chat_.compute_discord_pill(lay.btn_back.x - 8, lay.header_bar.y + 6, 26, true, metrics);
+}
+
+MapSelect3DAction MapSelect3D::translate_hub_action(const HubPanelAction& act) {
+    MapSelect3DAction out{};
+    switch (act.kind) {
+        case HubPanelActionKind::SendHubChat:
+            out.kind = MapSelect3DActionKind::SendHubChat;
+            out.text = act.text;
+            break;
+        case HubPanelActionKind::SignInWithDiscord:
+            out.kind = MapSelect3DActionKind::SignInWithDiscord;
+            break;
+        case HubPanelActionKind::SignOut:
+            out.kind = MapSelect3DActionKind::SignOutDiscord;
+            break;
+        case HubPanelActionKind::ReopenLoginBrowser:
+            out.kind = MapSelect3DActionKind::ReopenDiscordLogin;
+            break;
+        case HubPanelActionKind::CancelLogin:
+            out.kind = MapSelect3DActionKind::CancelDiscordLogin;
+            break;
+        case HubPanelActionKind::None:
+            break;
+    }
+    return out;
+}
+
+MapSelect3DAction MapSelect3D::submit_room_chat() {
+    MapSelect3DAction act{};
+    if (chat_input_.empty()) return act;
+    const ChatRateVerdict verdict = room_rate_limiter_.try_send(chat_input_, static_cast<uint64_t>(clock_ms_));
+    if (!verdict.allowed) {
+        return act;  // Keep draft text intact while showing the amber rate-limit cooldown toast.
+    }
+    act.kind = MapSelect3DActionKind::SendChat;
+    act.text = chat_input_;
+    chat_input_.clear();
+    return act;
+}
+
+net::SlotState MapSelect3D::effective_slot_state(uint8_t seat) const noexcept {
+    if (seat >= 4 || !room_.networked) return net::SlotState::Empty;
+    if (has_room_slot_states_) return room_slot_states_[seat];
+    if (!room_.seats[seat].occupied) return net::SlotState::Empty;
+    if (ai::is_reserved_bot_name(room_.seats[seat].name)) return net::SlotState::Bot;
+    if (room_.is_host && seat == room_.my_seat) return net::SlotState::Host;
+    return net::SlotState::Client;
+}
+
+bool MapSelect3D::is_occupied_human(uint8_t seat) const noexcept {
+    if (seat >= 4) return false;
+    if (!room_.networked) return seat == local_seat_;
+    const net::SlotState st = effective_slot_state(seat);
+    return st == net::SlotState::Host || st == net::SlotState::Client;
+}
+
+bool MapSelect3D::is_fixed_bot_seat(uint8_t seat) const noexcept {
+    return seat < 4 && room_.networked && effective_slot_state(seat) == net::SlotState::Bot;
+}
+
+bool MapSelect3D::shows_color_picker(uint8_t seat) const noexcept {
+    if (locked_ || lobby_meta_.starting || seat >= 4) return false;
+    if (!room_.networked) return seat == local_seat_;
+    if (is_guest()) return false;
+    if (room_.is_host) return is_occupied_human(seat);
+    if (leads_server_room()) return effective_slot_state(seat) == net::SlotState::Client;
+    return false;
+}
+
+bool MapSelect3D::can_move_seat(uint8_t from, uint8_t to) const noexcept {
+    if (from >= 4 || to >= 4 || from == to) return false;
+    if (!shows_color_picker(from)) return false;
+    if (!room_.networked || room_.is_host) return true;
+    if (leads_server_room()) {
+        const net::SlotState dst = effective_slot_state(to);
+        return dst == net::SlotState::Empty || dst == net::SlotState::Client;
+    }
+    return false;
 }
 
 void MapSelect3D::set_network_chat(std::vector<RoomChatMessage> messages) {
@@ -466,6 +714,9 @@ void MapSelect3D::update(float dt_seconds) noexcept {
     pulse_sec_ += dt;
     swallow_t_char_ = false;
     transition_.update(dt);
+    if (hub_enabled_) {
+        hub_chat_.update(dt);
+    }
 
     const float target_start = (hovered_.kind == HitKind::StartMatch && can_start_match()) ? 1.0f : 0.0f;
     const float rate = dt * 8.0f;
@@ -475,6 +726,15 @@ void MapSelect3D::update(float dt_seconds) noexcept {
 
 MapSelect3D::HitTarget MapSelect3D::hit_test(int32_t x, int32_t y, const MapSelect3DLayout& lay) const noexcept {
     if (lay.btn_back.contains(x, y)) return HitTarget{HitKind::Back, -1};
+    if (room_.networked && lobby_meta_.lobby) {
+        if (!lobby_meta_.room_code.empty() && lay.btn_copy_code.contains(x, y)) {
+            return HitTarget{HitKind::CopyCode, -1};
+        }
+        if (leads_open_lobby()) {
+            if (lay.btn_vis_public.contains(x, y)) return HitTarget{HitKind::VisPublic, -1};
+            if (lay.btn_vis_private.contains(x, y)) return HitTarget{HitKind::VisPrivate, -1};
+        }
+    }
     for (int i = 0; i < 3; ++i) {
         if (lay.tab_rects[static_cast<size_t>(i)].contains(x, y)) {
             return HitTarget{static_cast<HitKind>(static_cast<uint8_t>(HitKind::Tab0) + i), -1};
@@ -489,15 +749,35 @@ MapSelect3D::HitTarget MapSelect3D::hit_test(int32_t x, int32_t y, const MapSele
             return HitTarget{HitKind::MapRow, idx};
         }
     }
-    if (lay.chat_input.contains(x, y)) return HitTarget{HitKind::ChatInput, -1};
-    if (lay.chat_send.contains(x, y)) return HitTarget{HitKind::ChatSend, -1};
+    if (hub_enabled_) {
+        if (lay.chat_tab_room.contains(x, y)) return HitTarget{HitKind::ChatTabRoom, -1};
+        if (lay.chat_tab_hub.contains(x, y)) return HitTarget{HitKind::ChatTabHub, -1};
+    }
+    if (!hub_enabled_ || chat_tab_ == MatchChatTab::Room) {
+        if (lay.chat_input.contains(x, y)) return HitTarget{HitKind::ChatInput, -1};
+        if (lay.chat_send.contains(x, y)) return HitTarget{HitKind::ChatSend, -1};
+    }
     for (int i = 0; i < 4; ++i) {
-        if (lay.seat_rows[static_cast<size_t>(i)].contains(x, y)) {
-            return HitTarget{static_cast<HitKind>(static_cast<uint8_t>(HitKind::SeatRow0) + i), i};
+        const size_t si = static_cast<size_t>(i);
+        const uint8_t seat = static_cast<uint8_t>(i);
+        if (can_kick_seat(seat) && lay.seat_kick_btns[si].contains(x, y)) {
+            return HitTarget{HitKind::SeatKick, i, -1};
+        }
+        if (shows_color_picker(seat)) {
+            for (int c = 0; c < 4; ++c) {
+                if (effective_color_dot(seat, static_cast<uint8_t>(c), lay).contains(x, y)) {
+                    return HitTarget{HitKind::SeatColorDot, i, c};
+                }
+            }
+        }
+        if (lay.seat_rows[si].contains(x, y)) {
+            return HitTarget{static_cast<HitKind>(static_cast<uint8_t>(HitKind::SeatRow0) + i), i, -1};
         }
     }
     if (lay.btn_mode_score.contains(x, y)) return HitTarget{HitKind::ModeScore, -1};
     if (lay.btn_mode_187.contains(x, y)) return HitTarget{HitKind::Mode187, -1};
+    if (lay.btn_teams_ffa.contains(x, y)) return HitTarget{HitKind::TeamsFfa, -1};
+    if (lay.btn_teams_2v2.contains(x, y)) return HitTarget{HitKind::Teams2v2, -1};
     if (lay.btn_fog_on.contains(x, y)) return HitTarget{HitKind::FogOn, -1};
     if (lay.btn_fog_off.contains(x, y)) return HitTarget{HitKind::FogOff, -1};
     if (lay.btn_start.contains(x, y)) return HitTarget{HitKind::StartMatch, -1};
@@ -505,40 +785,99 @@ MapSelect3D::HitTarget MapSelect3D::hit_test(int32_t x, int32_t y, const MapSele
 }
 
 void MapSelect3D::on_mouse_move(int32_t x, int32_t y, int32_t canvas_w, int32_t canvas_h) {
+    if (hub_enabled_ && hub_chat_.is_login_modal_open()) {
+        hub_chat_.on_modal_mouse_move(x, y, canvas_w, canvas_h);
+        return;
+    }
     const MapSelect3DLayout lay = MapSelect3DLayout::compute(canvas_w, canvas_h);
     last_list_h_ = lay.map_list.h;
     last_row_h_ = lay.map_row_h;
     hovered_ = hit_test(x, y, lay);
+    if (hub_enabled_) {
+        hub_chat_.on_pill_mouse_move(x, y, compute_header_discord_pill(lay));
+        if (chat_tab_ == MatchChatTab::Hub) {
+            hub_chat_.on_mouse_move(x, y, lay.chat_hub_body, HubChatPanelStyle::EmbeddedInRoom);
+        }
+    }
 }
 
 bool MapSelect3D::on_mouse_down(int32_t x, int32_t y, uint8_t button, int32_t canvas_w, int32_t canvas_h) {
+    if (hub_enabled_ && hub_chat_.is_login_modal_open()) {
+        return hub_chat_.on_modal_mouse_down(x, y, button, canvas_w, canvas_h);
+    }
     if (button != SDL_BUTTON_LEFT) return false;
     const MapSelect3DLayout lay = MapSelect3DLayout::compute(canvas_w, canvas_h);
     last_list_h_ = lay.map_list.h;
     last_row_h_ = lay.map_row_h;
+
+    if (hub_enabled_) {
+        const DiscordPillLayout pill = compute_header_discord_pill(lay);
+        if (hub_chat_.on_pill_mouse_down(x, y, button, pill)) {
+            focus_ = Focus::None;
+            hub_chat_.set_input_focused(false);
+            pressed_ = HitTarget{};
+            return true;
+        }
+        if (chat_tab_ == MatchChatTab::Hub && lay.chat_hub_body.contains(x, y)) {
+            focus_ = Focus::None;
+            pressed_ = HitTarget{};
+            return hub_chat_.on_mouse_down(x, y, button, lay.chat_hub_body, HubChatPanelStyle::EmbeddedInRoom);
+        }
+        hub_chat_.set_input_focused(false);
+    }
+
     hovered_ = hit_test(x, y, lay);
     pressed_ = hovered_;
 
     if (hovered_.kind == HitKind::SearchBox) {
         focus_ = Focus::Search;
+        swallow_t_char_ = false;
         return true;
     }
-    if (hovered_.kind == HitKind::ChatInput) {
+    if (hovered_.kind == HitKind::ChatInput || hovered_.kind == HitKind::ChatSend) {
         focus_ = Focus::Chat;
+        swallow_t_char_ = false;
         return true;
     }
-    if (hovered_.kind != HitKind::ChatSend) {
-        focus_ = Focus::None;
+    focus_ = Focus::None;
+    swallow_t_char_ = false;
+    if (hovered_.kind == HitKind::SeatKick) {
+        return can_kick_seat(static_cast<uint8_t>(hovered_.row_index));
+    }
+    if (hovered_.kind == HitKind::SeatColorDot) {
+        return can_move_seat(static_cast<uint8_t>(hovered_.row_index), static_cast<uint8_t>(hovered_.sub_index));
+    }
+    if (hovered_.kind >= HitKind::SeatRow0 && hovered_.kind <= HitKind::SeatRow3) {
+        const uint8_t seat = static_cast<uint8_t>(hovered_.row_index);
+        if (locked_ || lobby_meta_.starting || is_guest() || seat >= 4) return false;
+        if (room_.networked) {
+            if (lobby_meta_.lobby) return !is_occupied_human(seat) && leads_open_lobby();
+            return !room_.seats[seat].occupied && (room_.is_host || room_.leader);
+        }
+        return seat != local_seat_;
     }
     return hovered_.kind != HitKind::None;
 }
 
 MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button, int32_t canvas_w, int32_t canvas_h) {
     MapSelect3DAction act{};
+    if (hub_enabled_ && hub_chat_.is_login_modal_open()) {
+        return translate_hub_action(hub_chat_.on_modal_mouse_up(x, y, button, canvas_w, canvas_h));
+    }
     if (button != SDL_BUTTON_LEFT) return act;
     const MapSelect3DLayout lay = MapSelect3DLayout::compute(canvas_w, canvas_h);
     last_list_h_ = lay.map_list.h;
     last_row_h_ = lay.map_row_h;
+
+    if (hub_enabled_) {
+        const HubPanelAction pill_act = hub_chat_.on_pill_mouse_up(x, y, button, compute_header_discord_pill(lay));
+        if (pill_act.kind != HubPanelActionKind::None) return translate_hub_action(pill_act);
+        if (chat_tab_ == MatchChatTab::Hub) {
+            const HubPanelAction hub_act = hub_chat_.on_mouse_up(x, y, button, lay.chat_hub_body,
+                                                                 HubChatPanelStyle::EmbeddedInRoom);
+            if (hub_act.kind != HubPanelActionKind::None) return translate_hub_action(hub_act);
+        }
+    }
 
     const HitTarget was = pressed_;
     pressed_ = HitTarget{};
@@ -549,6 +888,27 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
     switch (now.kind) {
         case HitKind::Back:
             act.kind = MapSelect3DActionKind::Back;
+            return act;
+        case HitKind::CopyCode:
+            if (!lobby_meta_.room_code.empty()) {
+                copy_feedback_until_ms_ = clock_ms_ + 2000.0;
+                act.kind = MapSelect3DActionKind::CopyRoomCode;
+                act.text = lobby_meta_.room_code;
+            }
+            return act;
+        case HitKind::VisPublic:
+            if (leads_open_lobby() && !lobby_meta_.is_public) {
+                lobby_meta_.is_public = true;
+                act.kind = MapSelect3DActionKind::VisibilityChanged;
+                act.flag = true;
+            }
+            return act;
+        case HitKind::VisPrivate:
+            if (leads_open_lobby() && lobby_meta_.is_public) {
+                lobby_meta_.is_public = false;
+                act.kind = MapSelect3DActionKind::VisibilityChanged;
+                act.flag = false;
+            }
             return act;
         case HitKind::Tab0:
             set_category(MapCategory::Original);
@@ -574,11 +934,31 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
             }
             return act;
         }
+        case HitKind::ChatTabRoom:
+            set_active_chat_tab(MatchChatTab::Room);
+            return act;
+        case HitKind::ChatTabHub:
+            set_active_chat_tab(MatchChatTab::Hub);
+            return act;
         case HitKind::ChatSend: {
-            if (!chat_input_.empty()) {
-                act.kind = MapSelect3DActionKind::SendChat;
-                act.text = chat_input_;
-                chat_input_.clear();
+            focus_ = Focus::Chat;
+            return submit_room_chat();
+        }
+        case HitKind::SeatKick: {
+            const uint8_t seat = static_cast<uint8_t>(now.row_index);
+            if (can_kick_seat(seat)) {
+                act.kind = MapSelect3DActionKind::KickSeat;
+                act.seat = seat;
+            }
+            return act;
+        }
+        case HitKind::SeatColorDot: {
+            const uint8_t from = static_cast<uint8_t>(now.row_index);
+            const uint8_t to = static_cast<uint8_t>(now.sub_index);
+            if (can_move_seat(from, to)) {
+                act.kind = MapSelect3DActionKind::MoveSeat;
+                act.seat = from;
+                act.value = to;
             }
             return act;
         }
@@ -587,15 +967,24 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
         case HitKind::SeatRow2:
         case HitKind::SeatRow3: {
             const uint8_t seat = static_cast<uint8_t>(now.row_index);
-            if (locked_ || seat >= 4) return act;
-            if (room_.networked) {
-                if (room_.seats[seat].occupied) {
-                    if (leads_server_room()) {
-                        act.kind = MapSelect3DActionKind::MoveSeat;
-                        act.seat = seat;
-                    }
-                    return act;
+            if (locked_ || lobby_meta_.starting || is_guest() || seat >= 4) return act;
+            if (room_.networked && lobby_meta_.lobby) {
+                if (is_occupied_human(seat) || !leads_open_lobby()) return act;
+                const uint8_t cur = static_cast<uint8_t>(lobby_meta_.seats[seat].plan);
+                uint8_t next = static_cast<uint8_t>((cur + 1u) % (net::kPlanKindLast + 1u));
+                if (fog_of_war_ && next >= static_cast<uint8_t>(net::PlanKind::Easy) &&
+                    next <= static_cast<uint8_t>(net::PlanKind::Hard)) {
+                    next = static_cast<uint8_t>(net::PlanKind::Nobody);
+                    notice_ = "Turn off Fog of War to add bots.";
                 }
+                lobby_meta_.seats[seat].plan = static_cast<net::PlanKind>(next);
+                act.kind = MapSelect3DActionKind::SeatPlanChanged;
+                act.seat = seat;
+                act.value = next;
+                return act;
+            }
+            if (room_.networked) {
+                if (room_.seats[seat].occupied) return act;
                 if (room_.is_host || room_.leader) {
                     const uint8_t next = static_cast<uint8_t>((static_cast<uint8_t>(seat_choices_[seat]) + 1u) % kSeatChoiceCount);
                     seat_choices_[seat] = static_cast<SeatChoice>(next);
@@ -627,8 +1016,26 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
                 act.value = 1;
             }
             return act;
+        case HitKind::TeamsFfa:
+            if (can_change_rules() && lobby_meta_.teams_2v2) {
+                lobby_meta_.teams_2v2 = false;
+                act.kind = MapSelect3DActionKind::TeamsChanged;
+                act.flag = false;
+            }
+            return act;
+        case HitKind::Teams2v2:
+            if (can_change_rules() && !lobby_meta_.teams_2v2) {
+                lobby_meta_.teams_2v2 = true;
+                act.kind = MapSelect3DActionKind::TeamsChanged;
+                act.flag = true;
+            }
+            return act;
         case HitKind::FogOn:
             if (can_change_rules() && !fog_of_war_) {
+                if (room_.networked && lobby_meta_.lobby && lobby_has_any_bot()) {
+                    notice_ = net::kNoticeFillFog;
+                    return act;
+                }
                 fog_of_war_ = true;
                 act.kind = MapSelect3DActionKind::FogChanged;
                 act.flag = true;
@@ -653,10 +1060,14 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
 }
 
 void MapSelect3D::on_mouse_wheel(int32_t wheel_y, int32_t x, int32_t y, int32_t canvas_w, int32_t canvas_h) {
-    if (wheel_y == 0) return;
+    if (wheel_y == 0 || (hub_enabled_ && hub_chat_.is_login_modal_open())) return;
     const MapSelect3DLayout lay = MapSelect3DLayout::compute(canvas_w, canvas_h);
     last_list_h_ = lay.map_list.h;
     last_row_h_ = lay.map_row_h;
+    if (hub_enabled_ && chat_tab_ == MatchChatTab::Hub &&
+        hub_chat_.on_mouse_wheel(wheel_y, x, y, lay.chat_hub_body, HubChatPanelStyle::EmbeddedInRoom)) {
+        return;
+    }
     if (lay.left_card.contains(x, y)) {
         scroll_px_ -= wheel_y * lay.map_row_h * 2;
         clamp_scroll(lay.map_list.h, lay.map_row_h);
@@ -665,6 +1076,12 @@ void MapSelect3D::on_mouse_wheel(int32_t wheel_y, int32_t x, int32_t y, int32_t 
 
 MapSelect3DAction MapSelect3D::on_key(SDL_Keycode key, uint16_t modifiers, bool repeat) {
     MapSelect3DAction act{};
+    if (hub_enabled_ && hub_chat_.is_login_modal_open()) {
+        return translate_hub_action(hub_chat_.on_modal_key(key, repeat));
+    }
+    if (hub_enabled_ && chat_tab_ == MatchChatTab::Hub && hub_chat_.is_input_focused()) {
+        return translate_hub_action(hub_chat_.on_key(key, modifiers, repeat));
+    }
     const bool accel = (modifiers & (KMOD_CTRL | KMOD_GUI)) != 0;
 
     if (focus_ == Focus::Search) {
@@ -692,27 +1109,25 @@ MapSelect3DAction MapSelect3D::on_key(SDL_Keycode key, uint16_t modifiers, bool 
     if (focus_ == Focus::Chat) {
         if (key == SDLK_ESCAPE) {
             focus_ = Focus::None;
+            swallow_t_char_ = false;
             return act;
         }
         if (key == SDLK_BACKSPACE) {
+            swallow_t_char_ = false;
             if (accel) chat_input_.clear();
             else if (!chat_input_.empty()) chat_input_.pop_back();
             return act;
         }
         if (!repeat && (key == SDLK_RETURN || key == SDLK_KP_ENTER)) {
-            if (!chat_input_.empty()) {
-                act.kind = MapSelect3DActionKind::SendChat;
-                act.text = chat_input_;
-                chat_input_.clear();
-            }
-            focus_ = Focus::None;
-            return act;
+            swallow_t_char_ = false;
+            return submit_room_chat();
         }
         return act;
     }
 
     // Unfocused screen navigation keys.
     if (!repeat && key == SDLK_t && !accel && (modifiers & KMOD_ALT) == 0) {
+        chat_tab_ = MatchChatTab::Room;
         focus_ = Focus::Chat;
         swallow_t_char_ = true;
         return act;
@@ -742,6 +1157,11 @@ MapSelect3DAction MapSelect3D::on_key(SDL_Keycode key, uint16_t modifiers, bool 
 }
 
 void MapSelect3D::on_text(const std::string& text) {
+    if (hub_enabled_ && hub_chat_.is_login_modal_open()) return;
+    if (hub_enabled_ && chat_tab_ == MatchChatTab::Hub && hub_chat_.is_input_focused()) {
+        hub_chat_.on_text(text);
+        return;
+    }
     if (focus_ == Focus::None) return;
     if (focus_ == Focus::Chat && swallow_t_char_ && (text == "t" || text == "T")) {
         swallow_t_char_ = false;
@@ -790,9 +1210,22 @@ const MapPreview* MapSelect3D::preview_for(const MapCatalogEntry& entry, int32_t
         for (int t = 0; t < 4; ++t) cnt += ((mask >> t) & 1u) ? 1u : 0u;
         slot.players = cnt > 0 ? cnt : uint8_t{4};
 
-        std::string why;
-        slot.preview = render_map_preview_world(renderer, level, inner, &why);
+        const std::string fname = !entry.filename.empty()
+            ? entry.filename
+            : fs::path(entry.full_path).filename().string();
+
+        if (!archive.is_metadata_only()) {
+            std::string why;
+            slot.preview = render_map_preview_world(renderer, level, inner, &why);
+        }
         if (!slot.preview.valid()) {
+            slot.preview = load_prerendered_3d_preview(data_root_, fname, level.width(), level.height(),
+                                                       static_cast<uint32_t>(slot.players), inner);
+        }
+        if (!slot.preview.valid()) {
+            slot.preview = render_map_preview_3d_in_box(level, inner);
+        }
+        if (!slot.preview.valid() && !archive.is_metadata_only()) {
             slot.preview = render_map_preview_in_box(level, archive.get_palette(), inner);
         }
     }

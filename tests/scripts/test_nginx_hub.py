@@ -45,7 +45,7 @@ class TheText(unittest.TestCase):
         locations = re.findall(r"^\s*location\s+(.*?)\s*\{", CONF, re.M)
         self.assertEqual([l for l in locations if "hub" in l].count("= /hub/ws"), 1)
         self.assertEqual(sorted(l for l in locations if "hub" in l and "/hub/pic" not in l and "/hub/img/" not in l and "/hub/ai" not in l),                       # (the pages of the login and the admin's gate are tests/scripts/test_nginx_hub_login.py, the like gate's is tests/scripts/test_nginx_replay_counts.py, the pictures' door test_nginx_hub_pic.py, the images' two doors test_nginx_hub_img.py, the doors of the AI keys test_nginx_hub_ai.py)
-                         sorted(["= /hub/ws", "@hub_off", "= /hub/login", "= /hub/callback", "= /hub/me", "= /hub/logout", "= /hub/forget", "@hub_page_off", "@hub_page_limit", "@hub_page_site", "= /hub/admin/gate", "= /hub/likes/gate", "= /hub/admin/api", "^~ /hub/admin/api/", "= /hub/a", "/hub/", "~* ^/hub/.*\\.(html|css|js|txt)$"]))        # (the last two are the plain 404 of every other address under /hub/ and of a file of a page's kind or a text file there, tests/scripts/test_nginx_headers.py and web_routes_check.py run them; /hub/ has no ^~ so that the regular expressions of the pictures and images are tried first)
+                         sorted(["= /hub/ws", "@hub_off", "= /hub/login", "= /hub/callback", "= /hub/me", "= /hub/logout", "= /hub/forget", "= /hub/desktop/start", "= /hub/desktop/poll", "= /hub/desktop/me", "= /hub/desktop/logout", "@hub_page_off", "@hub_page_limit", "@hub_page_site", "= /hub/admin/gate", "= /hub/likes/gate", "= /hub/admin/api", "^~ /hub/admin/api/", "= /hub/a", "/hub/", "~* ^/hub/.*\\.(html|css|js|txt)$"]))        # (the last two are the plain 404 of every other address under /hub/ and of a file of a page's kind or a text file there, tests/scripts/test_nginx_headers.py and web_routes_check.py run them; /hub/ has no ^~ so that the regular expressions of the pictures and images are tried first)
         self.assertTrue(HUB and OFF)
 
     def test_only_a_get_without_a_query_goes_through_and_the_checks_come_first(self):
@@ -106,12 +106,42 @@ class TheText(unittest.TestCase):
     def test_only_these_headers_go_on(self):
         self.assertIn("proxy_pass_request_headers off;", HUB)
         sent = re.findall(r"proxy_set_header ([A-Za-z-]+) ", HUB)
-        self.assertEqual(sorted(sent), sorted(["Upgrade", "Connection", "Host", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Origin", "Cookie", "Sec-Fetch-Site", "X-Client-Address", "Content-Length"]))
+        self.assertEqual(sorted(sent), sorted(["Upgrade", "Connection", "Host", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Origin", "Cookie", "Authorization", "Sec-Fetch-Site", "X-Client-Address", "Content-Length"]))
         self.assertIn("proxy_set_header X-Client-Address $remote_addr;", HUB)
         self.assertIn("proxy_set_header Origin $http_origin;", HUB)
+        self.assertIn("proxy_set_header Authorization $hub_ws_authorization;", HUB)
         self.assertIn("proxy_pass_request_body off;", HUB)
-        for forbidden in ("proxy_cache", "add_header", "rewrite", "alias", "root", "try_files", "sub_filter", "X-Forwarded", "proxy_set_header Authorization"):
+        self.assertRegex(HEAD, r'map "\$http_origin\|\$http_cookie\|\$http_sec_fetch_site\|\$http_authorization" \$hub_ws_authorization \{[^}]*Bearer \[0-9a-f\]\{32\}')
+        for forbidden in ("proxy_cache", "add_header", "rewrite", "alias", "root", "try_files", "sub_filter", "X-Forwarded", "$http_authorization;"):
             self.assertNotIn(forbidden, HUB, forbidden)
+
+    def test_desktop_oauth_and_bearer_routes_are_strictly_gated_and_rate_limited(self):
+        self.assertRegex(HEAD, r"limit_req_zone \$binary_remote_addr zone=ants_hub_desktop_start:1m rate=10r/m;")
+        self.assertRegex(HEAD, r"limit_req_zone \$binary_remote_addr zone=ants_hub_desktop_poll:1m rate=60r/m;")
+        self.assertRegex(HEAD, r"map \$http_authorization \$hub_bearer_session \{[^}]*Bearer \[0-9a-f\]\{32\}")
+        self.assertRegex(HEAD, r"map \$http_cookie \$hub_has_cookie \{")
+        for path, method, zone, burst, need_auth in (
+            ("/hub/desktop/start", "POST", "ants_hub_desktop_start", 5, False),
+            ("/hub/desktop/poll", "POST", "ants_hub_desktop_poll", 10, False),
+            ("/hub/desktop/me", "GET", "ants_hub_session", 10, True),
+            ("/hub/desktop/logout", "POST", "ants_hub_session", 10, True),
+        ):
+            blk = stats.block_of(CONF, "location = %s " % path)
+            self.assertTrue(blk, path)
+            self.assertIn("if ($request_method != %s) { return 405; }" % method, blk, path)
+            self.assertIn("if ($is_args) { return 404; }", blk, path)
+            self.assertIn('if ($http_origin != "") { return 403; }', blk, path)
+            self.assertIn('if ($http_sec_fetch_site != "") { return 403; }', blk, path)
+            self.assertIn("if ($hub_has_cookie = 1) { return 403; }", blk, path)
+            self.assertIn("access_log off;", blk, path)
+            self.assertIn("limit_req zone=%s burst=%d nodelay;" % (zone, burst), blk, path)
+            self.assertIn("limit_req_status 429;", blk, path)
+            self.assertIn("proxy_pass_request_headers off;", blk, path)
+            self.assertNotIn("proxy_set_header Cookie", blk, path)
+            if need_auth:
+                self.assertIn("proxy_set_header Authorization $hub_bearer_session;", blk, path)
+            else:
+                self.assertNotIn("Authorization", blk, path)
 
     def test_the_hub_door_is_not_a_second_way_into_the_game(self):
         self.assertNotIn("4002", HUB)
@@ -174,7 +204,11 @@ class TheBlockRuns(unittest.TestCase):
     def start_nginx(cls, hub_port, drop=()):
         """nginx with the real text of the zones and the block; `drop` names directives to cut out (the tests of one limit do not want the other in the way)."""
         port = free_port()
-        zones = "\n  ".join(re.findall(r"limit_(?:conn|req)_zone \$binary_remote_addr zone=ants_hub_(?:conn|req):[^;]+;", HEAD) + ["map $http_cookie $hub_cookie_session {%s}" % stats.block_of(HEAD, "map $http_cookie $hub_cookie_session ")])
+        zones = "\n  ".join(
+            re.findall(r"limit_(?:conn|req)_zone \$binary_remote_addr zone=ants_hub_(?:conn|req):[^;]+;", HEAD)
+            + ["map $http_cookie $hub_cookie_session {%s}" % stats.block_of(HEAD, "map $http_cookie $hub_cookie_session ")]
+            + ['map "$http_origin|$http_cookie|$http_sec_fetch_site|$http_authorization" $hub_ws_authorization {%s}' % stats.block_of(HEAD, 'map "$http_origin|$http_cookie|$http_sec_fetch_site|$http_authorization" $hub_ws_authorization ')]
+        )
         assert zones.count("limit_") == 2, zones
         block = HUB.replace("resolver 127.0.0.11 valid=10s ipv6=off;", "").replace("set $ants_hub ants-hub:4040;", "set $ants_hub 127.0.0.1:%d;" % hub_port)
         for directive in drop:

@@ -4,21 +4,128 @@
 // this file draws strictly from SceneList.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <fstream>
 #include <string>
 #include <vector>
 
 #include "ants_app/health_marks.hpp"
 #include "ants_app/hud_art.hpp"
+#include "ants_app/png_decode.hpp"
 #include "ants_app/render3d/vfx_3d.hpp"
 #include "ants_app/renderer.hpp"
+
+#if defined(__EMSCRIPTEN__)
+  #include <emscripten.h>
+
+extern "C" {
+EM_JS(int, ants_web_pointer_locked, (), {
+    try {
+        return (typeof document !== "undefined" &&
+                (document.pointerLockElement || document.webkitPointerLockElement || document.mozPointerLockElement))
+            ? 1 : 0;
+    } catch (e) {
+        return 0;
+    }
+});
+
+EM_JS(int, ants_web_cursor_bake, (int idx, const uint8_t* rgba, int w, int h, int target_px, int hot_x, int hot_y), {
+    try {
+        if (typeof document === "undefined" || typeof window === "undefined") return 0;
+        if (idx < 0 || !rgba || w <= 0 || h <= 0) return 0;
+        var size = Math.max(16, Math.min(64, target_px | 0));
+        var hx = Math.max(0, Math.min(size - 1, hot_x | 0));
+        var hy = Math.max(0, Math.min(size - 1, hot_y | 0));
+        var heap = (typeof Module !== "undefined" && Module.HEAPU8)
+            ? Module.HEAPU8
+            : (typeof HEAPU8 !== "undefined" ? HEAPU8 : null);
+        if (!heap) return 0;
+        var ptr = rgba >>> 0;
+        var byteLen = w * h * 4;
+        if (ptr + byteLen > heap.length) return 0;
+
+        var srcCanvas = document.createElement("canvas");
+        srcCanvas.width = w;
+        srcCanvas.height = h;
+        var srcCtx = srcCanvas.getContext("2d");
+        if (!srcCtx) return 0;
+        var imgData = srcCtx.createImageData(w, h);
+        imgData.data.set(heap.subarray(ptr, ptr + byteLen));
+        srcCtx.putImageData(imgData, 0, 0);
+
+        var dstCanvas = document.createElement("canvas");
+        dstCanvas.width = size;
+        dstCanvas.height = size;
+        var dstCtx = dstCanvas.getContext("2d");
+        if (!dstCtx) return 0;
+        dstCtx.imageSmoothingEnabled = true;
+        if ("imageSmoothingQuality" in dstCtx) dstCtx.imageSmoothingQuality = "high";
+        dstCtx.clearRect(0, 0, size, size);
+        dstCtx.drawImage(srcCanvas, 0, 0, w, h, 0, 0, size, size);
+
+        var dataUrl = dstCanvas.toDataURL("image/png");
+        if (!dataUrl || dataUrl.indexOf("data:image/png") !== 0) return 0;
+        if (!window._antsWebCursors) window._antsWebCursors = {};
+        var q = String.fromCharCode(34);
+        window._antsWebCursors[idx] = "url(" + q + dataUrl + q + ") " + hx + " " + hy + ", auto";
+        return 1;
+    } catch (e) {
+        return 0;
+    }
+});
+
+EM_JS(void, ants_web_cursor_apply, (int idx), {
+    try {
+        if (typeof document === "undefined" || typeof window === "undefined") return;
+        if (document.pointerLockElement || document.webkitPointerLockElement || document.mozPointerLockElement) return;
+        var cursors = window._antsWebCursors;
+        if (!cursors) return;
+        var cssVal = cursors[idx] || cursors[0];
+        if (!cssVal) return;
+        var canvas = document.getElementById("canvas") || (typeof Module !== "undefined" ? Module.canvas : null);
+        if (!canvas || !canvas.style) return;
+        var cur = canvas.style.cursor;
+        if (window._antsWebCursorApplied !== cssVal || !cur || cur === "default" || cur === "none" || cur === "auto") {
+            canvas.style.cursor = cssVal;
+            window._antsWebCursorApplied = cssVal;
+        }
+    } catch (e) {}
+});
+
+EM_JS(void, ants_web_cursor_restore, (), {
+    try {
+        if (typeof window !== "undefined") window._antsWebCursorApplied = "";
+        if (typeof document === "undefined") return;
+        var canvas = document.getElementById("canvas") || (typeof Module !== "undefined" ? Module.canvas : null);
+        if (canvas && canvas.style && canvas.style.cursor !== "") {
+            canvas.style.cursor = "";
+        }
+    } catch (e) {}
+});
+
+EM_JS(void, ants_web_cursor_clear, (), {
+    try {
+        if (typeof window !== "undefined") {
+            window._antsWebCursors = {};
+            window._antsWebCursorApplied = "";
+        }
+        if (typeof document === "undefined") return;
+        var canvas = document.getElementById("canvas") || (typeof Module !== "undefined" ? Module.canvas : null);
+        if (canvas && canvas.style && canvas.style.cursor !== "") {
+            canvas.style.cursor = "";
+        }
+    } catch (e) {}
+});
+}
+#endif
 
 namespace ants::app {
 
 namespace {
 
-// 100% original procedural 3D-HUD tactical corner brackets for selected ants and anthills.
+// 100% original procedural 3D-HUD static tactical corner brackets for selected ants and anthills.
 // Replaces all 1998 CHD `ears`/`hillears` bitmap sprites in 3D mode (2D Classic never calls this).
 void draw_modern_brackets_3d(IRenderBackend2D& backend,
                              const LayoutRect& picture,
@@ -30,24 +137,18 @@ void draw_modern_brackets_3d(IRenderBackend2D& backend,
                              float half_w,
                              float half_h,
                              float zoom,
-                             uint32_t elapsed_ms,
                              Color4u8 core_color,
                              Color4u8 accent_color,
                              bool is_hill) {
     const float z = std::max(0.15f, zoom);
     const float z_ui = std::clamp(z, 0.55f, 1.75f);
-    // Subtle ~1.3-1.8 px breathing pulse synced to the selection clock.
-    constexpr float kTwoPi = 6.28318530717958647692f;
-    const float phase = static_cast<float>(elapsed_ms % 1400u) * (kTwoPi / 1400.0f);
-    const float pulse = 0.5f + 0.5f * std::sin(phase);
-    const float expand = (is_hill ? 1.8f : 1.3f) * pulse * std::clamp(z, 0.55f, 1.55f);
 
     const int32_t ox = picture.x + origin.x;
     const int32_t oy = picture.y + origin.y;
-    const int32_t x0 = ox + static_cast<int32_t>(std::lround(static_cast<float>(sx) + (cx_off - half_w) * z - expand));
-    const int32_t x1 = ox + static_cast<int32_t>(std::lround(static_cast<float>(sx) + (cx_off + half_w) * z + expand));
-    const int32_t y0 = oy + static_cast<int32_t>(std::lround(static_cast<float>(sy) + (cy_off - half_h) * z - expand));
-    const int32_t y1 = oy + static_cast<int32_t>(std::lround(static_cast<float>(sy) + (cy_off + half_h) * z + expand));
+    const int32_t x0 = ox + static_cast<int32_t>(std::lround(static_cast<float>(sx) + (cx_off - half_w) * z));
+    const int32_t x1 = ox + static_cast<int32_t>(std::lround(static_cast<float>(sx) + (cx_off + half_w) * z));
+    const int32_t y0 = oy + static_cast<int32_t>(std::lround(static_cast<float>(sy) + (cy_off - half_h) * z));
+    const int32_t y1 = oy + static_cast<int32_t>(std::lround(static_cast<float>(sy) + (cy_off + half_h) * z));
     if (x1 - x0 < 8 || y1 - y0 < 8) return;
 
     const int32_t thick = std::clamp(static_cast<int32_t>(std::lround((is_hill ? 3.0f : 2.2f) * z_ui)),
@@ -145,11 +246,333 @@ void draw_procedural_cursor_3d(IRenderBackend2D& backend,
     }
 }
 
+struct Cursor3dDef {
+    const char* file;
+    float hot_u;  // normalized hotspot X in [0, 1] (resolution-independent for 64x64 / 96x96 masters)
+    float hot_v;  // normalized hotspot Y in [0, 1]
+};
+
+constexpr std::array<Cursor3dDef, 15> kCursor3dDefs = {{
+    {"normal.png",     0.0625f,  0.0625f},  // 0: Normal
+    {"select.png",     0.5f,     0.5f},     // 1: Select
+    {"move.png",       0.5f,     0.5f},     // 2: Move
+    {"target.png",     0.5f,     0.5f},     // 3: ThiefTarget / Target
+    {"attack.png",     0.5f,     0.5f},     // 4: Attack
+    {"scroll_n.png",   0.5f,     0.09375f}, // 5: ScrollN
+    {"scroll_ne.png",  0.90625f, 0.09375f}, // 6: ScrollNE
+    {"scroll_e.png",   0.90625f, 0.5f},     // 7: ScrollE
+    {"scroll_se.png",  0.90625f, 0.90625f}, // 8: ScrollSE
+    {"scroll_s.png",   0.5f,     0.90625f}, // 9: ScrollS
+    {"scroll_sw.png",  0.09375f, 0.90625f}, // 10: ScrollSW
+    {"scroll_w.png",   0.09375f, 0.5f},     // 11: ScrollW
+    {"scroll_nw.png",  0.09375f, 0.09375f}, // 12: ScrollNW
+    {"food.png",       0.5f,     0.5f},     // 13: Food
+    {"ping.png",       0.5f,     0.5f},     // 14: Ping
+}};
+
+int32_t cursor_logical_px(int slider_val) noexcept {
+    const int v = std::clamp(slider_val, 0, 99);
+    // Default (50) -> crisp 32 px matching classic RTS pointer scale; range 18..64 px.
+    if (v <= 50) {
+        return 18 + static_cast<int32_t>(std::lround(static_cast<double>(v) * (14.0 / 50.0)));
+    }
+    return 32 + static_cast<int32_t>(std::lround(static_cast<double>(v - 50) * (32.0 / 49.0)));
+}
+
+bool load_cursor_png_file(const std::string& path, DecodedImage& out) {
+    if (path.empty()) return false;
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (!in) return false;
+    const std::streamoff pos = in.tellg();
+    if (pos <= 0 || pos > 4 * 1024 * 1024) return false;
+    const auto sz = static_cast<std::streamsize>(pos);
+    std::vector<uint8_t> bytes(static_cast<size_t>(sz));
+    in.seekg(0, std::ios::beg);
+    if (!in.read(reinterpret_cast<char*>(bytes.data()), sz)) return false;
+    return decode_png_rgba(bytes.data(), bytes.size(), out);
+}
+
+#if !defined(__EMSCRIPTEN__)
+std::vector<uint8_t> scale_rgba_bilinear(const uint8_t* src, int32_t sw, int32_t sh, int32_t dw, int32_t dh) {
+    std::vector<uint8_t> dst(static_cast<size_t>(dw) * static_cast<size_t>(dh) * 4u, 0u);
+    if (sw == dw && sh == dh) {
+        std::copy_n(src, dst.size(), dst.data());
+        return dst;
+    }
+    // Box/area filter when downscaling (e.g. 96x96 master -> 32x32 cursor) for crisp anti-aliased edges.
+    if (sw > dw && sh > dh) {
+        const float sx_scale = static_cast<float>(sw) / static_cast<float>(dw);
+        const float sy_scale = static_cast<float>(sh) / static_cast<float>(dh);
+        for (int32_t y = 0; y < dh; ++y) {
+            const float sy0 = static_cast<float>(y) * sy_scale;
+            const float sy1 = static_cast<float>(y + 1) * sy_scale;
+            const int32_t iy0 = std::clamp(static_cast<int32_t>(std::floor(sy0)), 0, sh - 1);
+            const int32_t iy1 = std::clamp(static_cast<int32_t>(std::ceil(sy1)), iy0 + 1, sh);
+            for (int32_t x = 0; x < dw; ++x) {
+                const float sx0 = static_cast<float>(x) * sx_scale;
+                const float sx1 = static_cast<float>(x + 1) * sx_scale;
+                const int32_t ix0 = std::clamp(static_cast<int32_t>(std::floor(sx0)), 0, sw - 1);
+                const int32_t ix1 = std::clamp(static_cast<int32_t>(std::ceil(sx1)), ix0 + 1, sw);
+                float r_sum = 0.0f, g_sum = 0.0f, b_sum = 0.0f, a_sum = 0.0f, w_sum = 0.0f;
+                for (int32_t iy = iy0; iy < iy1; ++iy) {
+                    const float wy = std::min(sy1, static_cast<float>(iy + 1)) - std::max(sy0, static_cast<float>(iy));
+                    for (int32_t ix = ix0; ix < ix1; ++ix) {
+                        const float wx = std::min(sx1, static_cast<float>(ix + 1)) - std::max(sx0, static_cast<float>(ix));
+                        const float w = wx * wy;
+                        const size_t si = (static_cast<size_t>(iy) * static_cast<size_t>(sw) + static_cast<size_t>(ix)) * 4u;
+                        const float a = static_cast<float>(src[si + 3]) * (1.0f / 255.0f);
+                        const float wa = w * a;
+                        r_sum += static_cast<float>(src[si + 0]) * wa;
+                        g_sum += static_cast<float>(src[si + 1]) * wa;
+                        b_sum += static_cast<float>(src[si + 2]) * wa;
+                        a_sum += a * w;
+                        w_sum += w;
+                    }
+                }
+                const size_t o = (static_cast<size_t>(y) * static_cast<size_t>(dw) + static_cast<size_t>(x)) * 4u;
+                const float out_a = (w_sum > 0.0f) ? (a_sum / w_sum) : 0.0f;
+                if (a_sum > 1e-5f) {
+                    dst[o + 0] = static_cast<uint8_t>(std::clamp(static_cast<int32_t>(std::lround(r_sum / a_sum)), 0, 255));
+                    dst[o + 1] = static_cast<uint8_t>(std::clamp(static_cast<int32_t>(std::lround(g_sum / a_sum)), 0, 255));
+                    dst[o + 2] = static_cast<uint8_t>(std::clamp(static_cast<int32_t>(std::lround(b_sum / a_sum)), 0, 255));
+                }
+                dst[o + 3] = static_cast<uint8_t>(std::clamp(static_cast<int32_t>(std::lround(out_a * 255.0f)), 0, 255));
+            }
+        }
+        return dst;
+    }
+    for (int32_t y = 0; y < dh; ++y) {
+        const float fy = (static_cast<float>(y) + 0.5f) * static_cast<float>(sh) / static_cast<float>(dh) - 0.5f;
+        const int32_t y0 = std::clamp(static_cast<int32_t>(std::floor(fy)), 0, sh - 1);
+        const int32_t y1 = std::min(y0 + 1, sh - 1);
+        const float ty = std::clamp(fy - static_cast<float>(y0), 0.0f, 1.0f);
+        for (int32_t x = 0; x < dw; ++x) {
+            const float fx = (static_cast<float>(x) + 0.5f) * static_cast<float>(sw) / static_cast<float>(dw) - 0.5f;
+            const int32_t x0 = std::clamp(static_cast<int32_t>(std::floor(fx)), 0, sw - 1);
+            const int32_t x1 = std::min(x0 + 1, sw - 1);
+            const float tx = std::clamp(fx - static_cast<float>(x0), 0.0f, 1.0f);
+
+            const size_t i00 = (static_cast<size_t>(y0) * static_cast<size_t>(sw) + static_cast<size_t>(x0)) * 4u;
+            const size_t i10 = (static_cast<size_t>(y0) * static_cast<size_t>(sw) + static_cast<size_t>(x1)) * 4u;
+            const size_t i01 = (static_cast<size_t>(y1) * static_cast<size_t>(sw) + static_cast<size_t>(x0)) * 4u;
+            const size_t i11 = (static_cast<size_t>(y1) * static_cast<size_t>(sw) + static_cast<size_t>(x1)) * 4u;
+            const size_t o = (static_cast<size_t>(y) * static_cast<size_t>(dw) + static_cast<size_t>(x)) * 4u;
+            for (size_t c = 0; c < 4u; ++c) {
+                const float top = src[i00 + c] + (src[i10 + c] - src[i00 + c]) * tx;
+                const float bot = src[i01 + c] + (src[i11 + c] - src[i01 + c]) * tx;
+                const float val = top + (bot - top) * ty;
+                dst[o + c] = static_cast<uint8_t>(std::clamp(static_cast<int32_t>(std::lround(val)), 0, 255));
+            }
+        }
+    }
+    return dst;
+}
+#endif
+
 }  // namespace
 
+bool Renderer::uses_hardware_cursor_3d() const noexcept {
+#if defined(__EMSCRIPTEN__)
+    return view_3d_active_ && hw_cursors_ready_ && (ants_web_pointer_locked() == 0);
+#else
+    return view_3d_active_ && hw_cursors_ready_;
+#endif
+}
+
+void Renderer::ensure_cursors_3d_loaded() {
+    if (cursors_3d_loaded_ || !backend_) return;
+    cursors_3d_loaded_ = true;
+
+    const int32_t base_px = cursor_logical_px(cursor_size_3d_);
+    int32_t target_px = base_px;
+#if !defined(__EMSCRIPTEN__)
+    if (hw_cursor_allowed_) {
+#if defined(__APPLE__)
+        // On macOS, SDL_CreateColorCursor passes surface dimensions to Cocoa NSCursor
+        // in logical points and the OS applies Retina scaling automatically; multiplying
+        // by out_w/win_w here double-scales cursors to 2x on Retina displays.
+        target_px = std::clamp(base_px, int32_t{16}, int32_t{96});
+#else
+        int32_t out_w = 0, out_h = 0, win_w = 0, win_h = 0;
+        backend_->get_output_size(out_w, out_h);
+        backend_->get_window_size(win_w, win_h);
+        const double dpi = (win_w > 0 && out_w > 0) ? (static_cast<double>(out_w) / static_cast<double>(win_w)) : 1.0;
+        target_px = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(base_px) * std::clamp(dpi, 1.0, 2.0))), 16, 128);
+#endif
+    }
+#else
+    if (hw_cursor_allowed_) {
+        target_px = std::clamp(base_px, int32_t{16}, int32_t{64});
+    }
+    bool web_normal_baked = false;
+#endif
+
+    for (size_t i = 0; i < kCursorTypeCount; ++i) {
+        const Cursor3dDef& def = kCursor3dDefs[i];
+        DecodedImage img{};
+        const std::string rel = std::string("assets/ui_3d/cursors/") + def.file;
+        bool ok = load_cursor_png_file(data_root_ + rel, img);
+        if (!ok && !data_root_.empty()) ok = load_cursor_png_file(rel, img);
+        if (!ok || img.width <= 0 || img.height <= 0) continue;
+
+        const TextureHandle tex = backend_->create_texture_rgba(img.width, img.height, TextureAccess::Static,
+                                                                img.rgba.data(), img.width * 4);
+        if (tex) {
+            backend_->set_texture_blend_mode(tex, BlendMode::Blend);
+            backend_->set_texture_scale_mode(tex, ScaleMode::Linear);
+            sw_cursors_3d_[i] = tex;
+        }
+
+        if (hw_cursor_allowed_) {
+            const int32_t hx = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(def.hot_u) * static_cast<double>(target_px))), 0, target_px - 1);
+            const int32_t hy = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(def.hot_v) * static_cast<double>(target_px))), 0, target_px - 1);
+#if !defined(__EMSCRIPTEN__)
+            std::vector<uint8_t> scaled = scale_rgba_bilinear(img.rgba.data(), img.width, img.height, target_px, target_px);
+            SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormatFrom(
+                scaled.data(), target_px, target_px, 32, target_px * 4, SDL_PIXELFORMAT_RGBA32);
+            if (surf != nullptr) {
+                hw_cursors_3d_[i] = SDL_CreateColorCursor(surf, hx, hy);
+                SDL_FreeSurface(surf);
+            }
+#else
+            if (img.rgba.size() >= static_cast<size_t>(img.width) * static_cast<size_t>(img.height) * 4u &&
+                ants_web_cursor_bake(static_cast<int>(i), img.rgba.data(),
+                                     static_cast<int>(img.width), static_cast<int>(img.height),
+                                     static_cast<int>(target_px), static_cast<int>(hx), static_cast<int>(hy)) != 0) {
+                if (i == 0u) web_normal_baked = true;
+            }
+#endif
+        }
+    }
+
+#if !defined(__EMSCRIPTEN__)
+    hw_cursors_ready_ = hw_cursor_allowed_ && (hw_cursors_3d_[0] != nullptr);
+#else
+    hw_cursors_ready_ = hw_cursor_allowed_ && web_normal_baked;
+#endif
+}
+
+void Renderer::set_cursor_size_3d(int slider_val) {
+    const int clamped = std::clamp(slider_val, 0, 99);
+    if (clamped == cursor_size_3d_) return;
+    cursor_size_3d_ = clamped;
+    if (!cursors_3d_loaded_) return;
+    const int32_t prev_applied = hw_cursor_applied_;
+    drop_cursors_3d();
+    ensure_cursors_3d_loaded();
+    if (prev_applied >= 0 && uses_hardware_cursor_3d()) {
+        apply_hardware_cursor_3d(static_cast<CursorType>(prev_applied));
+    }
+}
+
+void Renderer::drop_cursors_3d() noexcept {
+    restore_default_cursor();
+#if defined(__EMSCRIPTEN__)
+    ants_web_cursor_clear();
+#endif
+    for (SDL_Cursor*& c : hw_cursors_3d_) {
+        if (c != nullptr) {
+            SDL_FreeCursor(c);
+            c = nullptr;
+        }
+    }
+    for (TextureHandle& tex : sw_cursors_3d_) {
+        if (tex && backend_) backend_->destroy_texture(tex);
+        tex = TextureHandle{};
+    }
+    cursors_3d_loaded_ = false;
+    hw_cursors_ready_ = false;
+    hw_cursor_applied_ = -1;
+}
+
+void Renderer::apply_hardware_cursor_3d(CursorType type) {
+#if defined(__EMSCRIPTEN__)
+    if (!view_3d_active_ || !hw_cursors_ready_) return;
+    if (ants_web_pointer_locked() != 0) {
+        ants_web_cursor_restore();
+        hw_cursor_applied_ = -1;
+        return;
+    }
+    size_t idx = static_cast<size_t>(type);
+    if (idx >= kCursorTypeCount) idx = 0;
+    ants_web_cursor_apply(static_cast<int>(idx));
+    hw_cursor_applied_ = static_cast<int32_t>(idx);
+#else
+    if (!uses_hardware_cursor_3d()) return;
+    size_t idx = static_cast<size_t>(type);
+    if (idx >= kCursorTypeCount) idx = 0;
+    if (static_cast<int32_t>(idx) == hw_cursor_applied_) return;
+    SDL_Cursor* cur = hw_cursors_3d_[idx] != nullptr ? hw_cursors_3d_[idx] : hw_cursors_3d_[0];
+    if (cur != nullptr) {
+        SDL_SetCursor(cur);
+        hw_cursor_applied_ = static_cast<int32_t>(idx);
+    }
+#endif
+}
+
+void Renderer::restore_default_cursor() noexcept {
+    if (hw_cursor_applied_ >= 0) {
+#if defined(__EMSCRIPTEN__)
+        ants_web_cursor_restore();
+#else
+        SDL_SetCursor(SDL_GetDefaultCursor());
+#endif
+        hw_cursor_applied_ = -1;
+    }
+}
+
+bool Renderer::draw_cursor_3d_texture(CursorType type, int32_t screen_x, int32_t screen_y) {
+    if (!backend_) return false;
+    size_t idx = static_cast<size_t>(type);
+    if (idx >= kCursorTypeCount) idx = 0;
+    const TextureHandle tex = sw_cursors_3d_[idx] ? sw_cursors_3d_[idx] : sw_cursors_3d_[0];
+    if (!tex) return false;
+    const Cursor3dDef& def = sw_cursors_3d_[idx] ? kCursor3dDefs[idx] : kCursor3dDefs[0];
+    const int32_t logical_px = cursor_logical_px(cursor_size_3d_);
+    int32_t win_w = 0, win_h = 0;
+    backend_->get_window_size(win_w, win_h);
+    double css_scale = 1.0;
+    if (win_w > 0 && win_h > 0 && canvas_w_ > 0 && canvas_h_ > 0) {
+        css_scale = std::min(static_cast<double>(win_w) / static_cast<double>(canvas_w_),
+                             static_cast<double>(win_h) / static_cast<double>(canvas_h_));
+    } else if (canvas_w_ > 0 && canvas_h_ > 0) {
+        int32_t out_w = 0, out_h = 0;
+        backend_->get_output_size(out_w, out_h);
+        if (out_w > 0 && out_h > 0) {
+            css_scale = std::min(static_cast<double>(out_w) / static_cast<double>(canvas_w_),
+                                 static_cast<double>(out_h) / static_cast<double>(canvas_h_));
+        }
+    }
+    const int32_t draw_px = std::clamp(
+        static_cast<int32_t>(std::lround(static_cast<double>(logical_px) / std::max(1.0, css_scale))),
+        int32_t{14}, int32_t{96});
+    const int32_t hot_x = static_cast<int32_t>(std::lround(static_cast<double>(def.hot_u) * static_cast<double>(draw_px)));
+    const int32_t hot_y = static_cast<int32_t>(std::lround(static_cast<double>(def.hot_v) * static_cast<double>(draw_px)));
+    const SDL_Rect dst = placed(screen_x - hot_x, screen_y - hot_y, draw_px, draw_px);
+    backend_->copy(tex, nullptr, &dst);
+    return true;
+}
+
 void Renderer::render_software_cursor(CursorType type, int32_t screen_x, int32_t screen_y, uint32_t anim_tick, const hud_art::Art* art) {
-    if (!archive_ || !texture_cache_ || !backend_) return;
+    if (!backend_) return;
     (void)anim_tick;
+
+    if (view_3d_active_) {
+#if defined(__EMSCRIPTEN__)
+        // Clear any previously applied inline CSS cursor when falling back to the 3D
+        // software cursor (for example during fullscreen pointer lock) so unlocking
+        // immediately re-applies and fullscreen cursor hiding stays intact.
+        if (hw_cursor_applied_ >= 0) {
+            restore_default_cursor();
+        }
+#endif
+        ensure_cursors_3d_loaded();
+        if (draw_cursor_3d_texture(type, screen_x, screen_y)) return;
+        draw_procedural_cursor_3d(*backend_, picture_, origin_, type, screen_x, screen_y);
+        return;
+    }
+
+    if (!archive_ || !texture_cache_) return;
 
     uint32_t anim_id = 41; // c_normal
     switch (type) {
@@ -274,12 +697,17 @@ void Renderer::draw_single_ant(const SceneAnt& ant) {
 
 void Renderer::draw_anthill_selection_brackets(int32_t cx, int32_t cy, uint32_t elapsed_ms) {
     if (view_3d_active_ && backend_) {
-        // 100% original modern emerald-gold tactical corner brackets for selected 3D anthills.
-        const Color4u8 hill_emerald{76, 235, 152, 255};
+        // 100% original modern tactical corner brackets for selected 3D anthills (respecting custom team color when set).
+        const size_t t = static_cast<size_t>(hud_team_id_ & 3u);
+        Color4u8 hill_core{76, 235, 152, 255};
+        if (custom_team_colors_[t].has_value()) {
+            const assets::ColorRGBA c = *custom_team_colors_[t];
+            hill_core = Color4u8{c.r, c.g, c.b, 255};
+        }
         const Color4u8 hill_gold{244, 198, 96, 245};
         draw_modern_brackets_3d(*backend_, picture_, origin_, cx, cy,
                                 0.0f, 4.0f, 62.0f, 60.0f, camera_.zoom,
-                                elapsed_ms, hill_emerald, hill_gold, true);
+                                hill_core, hill_gold, true);
         return;
     }
     if (archive_ && texture_cache_ && 59 < archive_->animation_count()) {
@@ -517,7 +945,7 @@ void Renderer::draw_overlays(const SceneList& scene, bool skip_3d_vfx) {
                     const float half_h = is_submerged ? 16.0f : (is_combat ? 28.5f : 25.0f);
                     draw_modern_brackets_3d(*backend_, picture_, origin_, sx, sy,
                                             0.0f, cy_off, half_w, half_h, camera_.zoom,
-                                            mk.elapsed_ms, bracket_color, Color4u8{0, 0, 0, 0}, false);
+                                            bracket_color, Color4u8{0, 0, 0, 0}, false);
                     break;
                 }
                 if (!archive_ || !texture_cache_) break;

@@ -50,17 +50,20 @@ bool ItemsRenderer3D::init(const ModelPackBundle& bundle,
     models_.resize(n);
     load_attempted_.assign(n, 0u);
     skip_shadow_.assign(n, 0u);
+    is_grass_.assign(n, 0u);
+    is_powerup_.assign(n, 0u);
     for (size_t i = 0; i < n; ++i) {
         const ItemMetric& m = bundle.item_metrics()[i];
-        if (starts_with(m.key_lower, "grass") ||
-            starts_with(m.key_lower, "clover") ||
-            starts_with(m.key_lower, "puddle") ||
+        if (m.chd_id == kPowerupChdId[1] || m.chd_id == kPowerupChdId[2] ||
+            m.chd_id == kPowerupChdId[3] || m.chd_id == kPowerupChdId[4] ||
+            m.chd_id == kPowerupChdId[5]) {
+            is_powerup_[i] = 1u;
+        }
+        if (starts_with(m.key_lower, "grass")) {
+            is_grass_[i] = 1u;
+        }
+        if (starts_with(m.key_lower, "puddle") ||
             starts_with(m.key_lower, "spill") ||
-            starts_with(m.key_lower, "leaf") ||
-            starts_with(m.key_lower, "ivy") ||
-            starts_with(m.key_lower, "smlrock") ||
-            starts_with(m.key_lower, "pebble") ||
-            starts_with(m.key_lower, "stick") ||
             starts_with(m.key_lower, "bridge") ||
             m.key_lower == "wallup04") {
             skip_shadow_[i] = 1u;
@@ -68,10 +71,6 @@ bool ItemsRenderer3D::init(const ModelPackBundle& bundle,
     }
     lunchbox_item_idx_ = bundle.find_item_index_by_chd_id(kLunchboxChdId);
     if (lunchbox_item_idx_ < 0) lunchbox_item_idx_ = bundle.find_item_index_by_name("lunchbox");
-    dflower1_item_idx_ = bundle.find_item_index_by_name("dflower1");
-    if (const ItemMetric* fl = bundle.find_item_by_name("flower1")) {
-        flower1_chd_id_ = fl->chd_id;
-    }
     return n > 0u;
 }
 
@@ -79,6 +78,8 @@ void ItemsRenderer3D::shutdown() noexcept {
     models_.clear();
     load_attempted_.clear();
     skip_shadow_.clear();
+    is_grass_.clear();
+    is_powerup_.clear();
     buckets_.clear();
     active_item_order_.clear();
     flat_instances_.clear();
@@ -87,12 +88,14 @@ void ItemsRenderer3D::shutdown() noexcept {
     spark_emitters_.clear();
     fire_spawn_time_.clear();
     bomb_spawn_time_.clear();
+    emitted_anchors_.clear();
+    active_fires_.clear();
+    active_bombs_.clear();
     last_map_w_ = 0u;
     last_map_h_ = 0u;
     last_time_sec_ = -1.0f;
     has_initial_frame_ = false;
     lunchbox_item_idx_ = -1;
-    dflower1_item_idx_ = -1;
     loaded_count_ = 0u;
     vram_bytes_ = 0u;
 }
@@ -126,6 +129,34 @@ const GlModelAsset* ItemsRenderer3D::ensure_loaded(int32_t item_idx,
     ++loaded_count_;
     models_[idx] = std::move(asset);
     return models_[idx].get();
+}
+
+const GlModelAsset* ItemsRenderer3D::load_anthill_asset(uint8_t team_id,
+                                                        const ModelPackBundle& bundle,
+                                                        TextureLibrary3D& tex_lib,
+                                                        gl::GLuint shared_instance_vbo,
+                                                        float* scale_out) {
+    const int32_t item_idx = bundle.find_item_index_by_chd_id(kHillChdId[team_id & 3u]);
+    if (item_idx < 0) return nullptr;
+    const GlModelAsset* asset = ensure_loaded(item_idx, bundle, tex_lib, shared_instance_vbo);
+    if (asset != nullptr && scale_out != nullptr) {
+        *scale_out = bundle.item_metrics()[static_cast<size_t>(item_idx)].scale;
+    }
+    return asset;
+}
+
+const GlModelAsset* ItemsRenderer3D::load_item_asset_by_name(std::string_view lower_name,
+                                                             const ModelPackBundle& bundle,
+                                                             TextureLibrary3D& tex_lib,
+                                                             gl::GLuint shared_instance_vbo,
+                                                             float* scale_out) {
+    const int32_t item_idx = bundle.find_item_index_by_name(lower_name);
+    if (item_idx < 0) return nullptr;
+    const GlModelAsset* asset = ensure_loaded(item_idx, bundle, tex_lib, shared_instance_vbo);
+    if (asset != nullptr && scale_out != nullptr) {
+        *scale_out = bundle.item_metrics()[static_cast<size_t>(item_idx)].scale;
+    }
+    return asset;
 }
 
 int32_t ItemsRenderer3D::resolve_item_index(int32_t anim_id,
@@ -186,7 +217,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                          bool fog_exempt,
                          bool loop_clip = true,
                          float max_clip_sec = -1.0f,
-                         float fire_grow = 1.0f) {
+                         float fire_grow = 1.0f,
+                         uint8_t team_id = 0u) {
         const GlModelAsset* asset = ensure_loaded(item_idx, bundle, tex_lib, shared_instance_vbo);
         if (asset == nullptr) return;
         const size_t uidx = static_cast<size_t>(item_idx);
@@ -238,9 +270,9 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             const float sx = wx + rx * sc;
             const float sy = wy + sc_pt[1] * sc;
             const float sz = wz + rz * sc;
-            const float srad = std::max(0.03f, asset->spark_radius() * sc);
+            const float srad = std::max(0.085f, asset->spark_radius() * sc * 2.15f);
             const float seed = std::fmod(std::fabs(wx * 0.37f + wz * 0.71f), 1.0f);
-            spark_emitters_.push_back(SparkEmitter3D{sx, sy, sz, srad, time_sec, seed, 1.0f, 0.0f});
+            spark_emitters_.push_back(SparkEmitter3D{sx, sy, sz, srad, time_sec, seed, 1.45f, 0.0f});
         }
 
         if (!asset->batches().empty()) {
@@ -253,7 +285,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             inst.clip_max_row = clip_max_row;
             inst.scale = sc;
             inst.extra = asset->is_jello() ? std::max(0.12f, asset->size()[1]) : 0.0f;
-            inst.team_id = 0.0f;
+            inst.team_id = static_cast<float>(team_id & 3u);
             inst.allow_underwater = 0.0f;
             inst.flags = fog_exempt ? 1.0f : 0.0f;
             inst.phase = 0.0f;
@@ -279,26 +311,20 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         }
     }
 
-    // Active flower dropper anchor tiles so flower1 upgrades to animated dflower1
-    std::unordered_set<uint64_t> dropper_tiles;
-    for (const auto& fd : world.flower_droppers) {
-        dropper_tiles.insert(pack_cell_key(fd.x, fd.y));
-    }
-
     // 1. Layer-2 structures & runtime items strictly from SceneList (single source of truth for fog + quirks)
-    std::unordered_set<uint64_t> emitted_anchors;
-    std::unordered_set<uint64_t> active_fires;
-    std::unordered_set<uint64_t> active_bombs;
+    emitted_anchors_.clear();
+    active_fires_.clear();
+    active_bombs_.clear();
     for (const SceneStructure& s : scene.structures) {
         if (s.kind == SceneStructureKind::FireWall) {
             const uint64_t fkey = pack_cell_key(s.anchor_col, s.anchor_row);
-            active_fires.insert(fkey);
+            active_fires_.insert(fkey);
             if (fire_spawn_time_.find(fkey) == fire_spawn_time_.end()) {
                 fire_spawn_time_[fkey] = has_initial_frame_ ? time_sec : (time_sec - 10.0f);
             }
         } else if (s.kind == SceneStructureKind::Bomb) {
             const uint64_t bkey = pack_cell_key(s.anchor_col, s.anchor_row);
-            active_bombs.insert(bkey);
+            active_bombs_.insert(bkey);
             if (bomb_spawn_time_.find(bkey) == bomb_spawn_time_.end()) {
                 bomb_spawn_time_[bkey] = has_initial_frame_ ? time_sec : (time_sec - 10.0f);
             }
@@ -311,27 +337,45 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             case SceneStructureKind::StaticObject:
             case SceneStructureKind::Food: {
                 const uint64_t akey = pack_cell_key(s.anchor_col, s.anchor_row);
-                if (!emitted_anchors.insert(akey).second) break;
+                if (!emitted_anchors_.insert(akey).second) break;
                 int32_t item_idx = resolve_item_index(s.anim_id, bundle, archive);
                 if (item_idx < 0 && s.tile_id != 0x7FFEu) {
                     item_idx = bundle.find_item_index_by_chd_id(static_cast<int32_t>(s.tile_id));
                 }
                 if (item_idx >= 0) {
                     const float phase = std::fmod(static_cast<float>(s.anchor_col * 7 + s.anchor_row * 13) * 0.29f, 1.3f);
-                    emit_item(item_idx, ac, ar, 0.0f, 0.0f, 1.0f, "idle", time_sec + phase, false);
+                    // Keep multi-tile grass hedges strictly inside their authentic 1998 tile footprint
+                    // (avoid oblique kLift southward shift spilling grass blades onto adjacent food like fdfrl1).
+                    float dz_adj = 0.0f;
+                    float sc_adj = 1.0f;
+                    const int32_t chd = bundle.item_metrics()[static_cast<size_t>(item_idx)].chd_id;
+                    if (chd == 1324) {         // grassmed1 (horizontal hedge)
+                        dz_adj = -0.40f;
+                        sc_adj = 0.96f;
+                    } else if (chd == 1326) {  // grassmed2 (vertical hedge — stays north of row+4 food!)
+                        dz_adj = -0.44f;
+                        sc_adj = 0.90f;
+                    } else if (chd == 1327) {  // grassmed3 (SW-NE diagonal hedge)
+                        dz_adj = -0.46f;
+                        sc_adj = 0.94f;
+                    } else if (chd == 1329) {  // grassmed4 (NW-SE diagonal hedge)
+                        dz_adj = -0.44f;
+                        sc_adj = 0.94f;
+                    }
+                    emit_item(item_idx, ac, ar + dz_adj, 0.0f, 0.0f, sc_adj, "idle", time_sec + phase, false);
                 }
                 break;
             }
             case SceneStructureKind::Anthill: {
                 const uint64_t akey = pack_cell_key(s.anchor_col, s.anchor_row);
-                if (!emitted_anchors.insert(akey).second) break;
+                if (!emitted_anchors_.insert(akey).second) break;
                 const size_t t = static_cast<size_t>(s.team_or_kind & 3u);
                 const int32_t item_idx = bundle.find_item_index_by_chd_id(kHillChdId[t]);
                 if (item_idx >= 0) {
                     emit_item(item_idx, ac, ar, 0.0f, 0.0f, 1.0f,
                               hill_raided[t] ? "raid" : "idle",
                               hill_raided[t] ? hill_raid_sec[t] : (time_sec + static_cast<float>(t) * 0.4f),
-                              false, !hill_raided[t]);
+                              false, !hill_raided[t], -1.0f, 1.0f, static_cast<uint8_t>(t));
                 }
                 break;
             }
@@ -363,8 +407,11 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                     const float settle = (age < 0.26f)
                         ? (1.0f + 0.09f * std::exp(-age * 14.0f) * std::sin(age * 28.0f))
                         : 1.0f;
+                    // Subtle +24% readability scale (~0.46 tiles wide, cleanly within 1 tile) so team color pops at gameplay zoom
+                    const float bomb_scale = 1.24f * settle;
                     const float phase = std::fmod(static_cast<float>(s.anchor_col * 3 + s.anchor_row * 7) * 0.43f, 1.5f);
-                    emit_item(item_idx, ac, ar, 0.0f, 0.0f, settle, "idle", time_sec + phase, true);
+                    emit_item(item_idx, ac, ar, 0.0f, 0.0f, bomb_scale, "idle", time_sec + phase, true,
+                              true, -1.0f, 1.0f, static_cast<uint8_t>(bteam));
                 }
                 break;
             }
@@ -394,11 +441,11 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
 
     // Prune cleared fire/bomb cells so re-igniting or re-planting the same tile transitions cleanly
     for (auto it = fire_spawn_time_.begin(); it != fire_spawn_time_.end(); ) {
-        if (active_fires.find(it->first) == active_fires.end()) it = fire_spawn_time_.erase(it);
+        if (active_fires_.find(it->first) == active_fires_.end()) it = fire_spawn_time_.erase(it);
         else ++it;
     }
     for (auto it = bomb_spawn_time_.begin(); it != bomb_spawn_time_.end(); ) {
-        if (active_bombs.find(it->first) == active_bombs.end()) it = bomb_spawn_time_.erase(it);
+        if (active_bombs_.find(it->first) == active_bombs_.end()) it = bomb_spawn_time_.erase(it);
         else ++it;
     }
     has_initial_frame_ = true;
@@ -416,7 +463,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             static_cast<uint32_t>(tr) >= scene.map_height) {
             continue;
         }
-        if (active_bombs.find(pack_cell_key(tc, tr)) != active_bombs.end()) continue;
+        if (active_bombs_.find(pack_cell_key(tc, tr)) != active_bombs_.end()) continue;
         if (world.fog_of_war_enabled && !world.is_tile_revealed(tc, tr)) continue;
         const float ftc = static_cast<float>(tc);
         const float ftr = static_cast<float>(tr);
@@ -434,26 +481,22 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         const float anchor_x = lerpf(start_x, ftc, ease);
         const float anchor_z = lerpf(start_z, ftr, ease);
         const float y_lift = 0.34f * rem * rem + 0.06f * std::sin(du * 3.14159265f);
-        const float sc_mul = lerpf(0.76f, 1.00f, ease);
+        const float sc_mul = lerpf(0.88f, 1.24f, ease);
         const float phase = std::fmod(static_cast<float>(tc * 3 + tr * 7) * 0.43f, 1.5f);
-        emit_item(item_idx, anchor_x, anchor_z, 0.0f, y_lift, sc_mul, "idle", time_sec + phase, true);
+        emit_item(item_idx, anchor_x, anchor_z, 0.0f, y_lift, sc_mul, "idle", time_sec + phase, true,
+                  true, -1.0f, 1.0f, static_cast<uint8_t>(bteam));
     }
 
-    // 2. Object-list plants (Block-1 clovers, flowers, droppers) from SceneList
+    // 2. Object-list plants (Block-1 clovers, flowers, droppers) from SceneList —
+    // strictly honor the map's actual animation ID (421 flower1 stays still; 420 dflower1 dances).
     for (const ScenePlant& spr : scene.plants) {
         const float tx = static_cast<float>(spr.px) / 32.0f;
         const float tz = static_cast<float>(spr.py) / 32.0f;
         if (tx < min_tx - 5.0f || tx > max_tx + 5.0f || tz < min_tz - 5.0f || tz > max_tz + 5.0f) continue;
 
-        int32_t item_idx = -1;
         const int32_t cell_c = static_cast<int32_t>(spr.col);
         const int32_t cell_r = static_cast<int32_t>(spr.row);
-        if (spr.anim_id == flower1_chd_id_ && dflower1_item_idx_ >= 0 &&
-            dropper_tiles.find(pack_cell_key(cell_c, cell_r)) != dropper_tiles.end()) {
-            item_idx = dflower1_item_idx_;
-        } else {
-            item_idx = resolve_item_index(spr.anim_id, bundle, archive);
-        }
+        const int32_t item_idx = resolve_item_index(spr.anim_id, bundle, archive);
         if (item_idx >= 0) {
             const float phase = std::fmod(static_cast<float>(cell_c * 9 + cell_r * 5) * 0.37f, 2.0f);
             emit_item(item_idx, tx - 0.5f, tz - 0.5f, 0.0f, 0.0f, 1.0f, "idle", time_sec + phase, false);
@@ -494,7 +537,9 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             base,
             count,
             skip_shadow_[static_cast<size_t>(item_idx)] != 0u,
-            asset->is_jello()
+            is_grass_[static_cast<size_t>(item_idx)] != 0u,
+            asset->is_jello(),
+            is_powerup_[static_cast<size_t>(item_idx)] != 0u
         });
     }
 }

@@ -122,20 +122,6 @@
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_web_site_nav"
   },
   {
-   "id": "home_does_not_mark_itself",
-   "file": "web/home/home.js",
-   "old": "item.setAttribute('aria-current', 'page');",
-   "new": "",
-   "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_web_site_nav"
-  },
-  {
-   "id": "home_menu_orders_differ",
-   "file": "web/home/home.js",
-   "old": "['What\\u2019s new', '/changelog'], ['GitHub'",
-   "new": "['GitHub'",
-   "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_web_site_nav"
-  },
-  {
    "id": "the_image_does_not_copy_the_script",
    "file": "Dockerfile",
    "old": "COPY web/site_nav.js /usr/share/nginx/html/site_nav.js\n",

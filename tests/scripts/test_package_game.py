@@ -251,6 +251,20 @@ class TheWindowsDownload(Folders):
         make_build(self.build, os_name="linux")
         self.assertNotEqual(self.package("linux", "--runtime", "static").returncode, 0)     # (a runtime of a Windows program says nothing about another system's)
 
+    def test_a_dev_build_with_release_build_false_is_refused_unless_allow_dev_build_is_passed(self):
+        version_hpp = os.path.join(self.build, "generated", "ants_app", "version.hpp")
+        write(version_hpp, 'inline constexpr std::string_view VERSION_STRING = "v1.2.3";\ninline constexpr bool RELEASE_BUILD = false;\n')
+        refused = self.package("windows")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("ANTS_RELEASE_BUILD=ON", refused.stderr)
+        self.assertFalse(os.path.exists(self.out) and os.listdir(self.out))
+        allowed = self.package("windows", "--allow-dev-build")
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+        shutil.rmtree(self.out)
+        write(version_hpp, 'inline constexpr std::string_view VERSION_STRING = "v1.2.3";\ninline constexpr bool RELEASE_BUILD = true;\n')
+        released = self.package("windows")
+        self.assertEqual(released.returncode, 0, released.stderr)
+
 
 class TheDryRun(Folders):
     def test_it_lists_the_files_of_every_system_and_makes_nothing_even_where_nothing_is_built(self):
@@ -751,7 +765,7 @@ class ThePackagedGame(unittest.TestCase):
         if os_name == "windows":
             make_licenses(os.path.join(cls.tmp.name, "license-texts"), ("SDL2", "SDL2_ttf", "freetype", "harfbuzz"))
             cls.licenses = ["--licenses", os.path.join(cls.tmp.name, "license-texts")]
-        result = run_tool("package", "--os", os_name, "--build-dir", os.path.join(REPO, "build"), "--out", cls.out, "--stage-only", *cls.licenses)
+        result = run_tool("package", "--os", os_name, "--build-dir", os.path.join(REPO, "build"), "--out", cls.out, "--stage-only", "--allow-dev-build", *cls.licenses)
         if result.returncode != 0:
             raise AssertionError(result.stdout + result.stderr)
         cls.folder = result.stdout.strip().splitlines()[-1].split("staged: ", 1)[1]
@@ -809,7 +823,7 @@ class ThePackagedGame(unittest.TestCase):
 
     def test_the_whole_download_of_this_system_passes_the_check_that_a_release_makes(self):
         out = os.path.join(self.tmp.name, "whole")
-        made = run_tool("package", "--os", pg.default_os(), "--build-dir", os.path.join(REPO, "build"), "--out", out, *self.licenses)
+        made = run_tool("package", "--os", pg.default_os(), "--build-dir", os.path.join(REPO, "build"), "--out", out, "--allow-dev-build", *self.licenses)
         self.assertEqual(made.returncode, 0, made.stderr)
         archives = [n for n in os.listdir(out) if pg.PACKAGE_NAME.match(n)]
         self.assertEqual(len(archives), 1)

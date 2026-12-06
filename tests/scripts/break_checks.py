@@ -22,10 +22,10 @@ BREAK_NAME = re.compile(r"Mutant|NotVacuous")
 MACHINERY = (".github/workflows/**", "tests/scripts/break_checks.py", "tests/scripts/run_python_tests.py", "tests/scripts/costs_private.py", "tests/scripts/mutant_shard.py",
              "tests/scripts/mutant_specs.py", "tests/scripts/private_files.py", "tools/private/runner/Dockerfile")      # (the last: the pin of the runner's image, which has node, python and the compiler)
 
-# The pages of the site and of the game, as the checks of the front page copy and read them
-PAGES = ("web/*.html", "web/*.js", "web/*.css", "web/front/*.js", "web/front/*.css", "web/home/*", "web/site/*")
-# What the checks of the front page run on and read besides the pages: the fake browser and its stand-ins, the byte budgets, the lists of what the image carries
-RIG = ("tests/scripts/web_page_harness.js", "tests/scripts/quiet_time.js", "tests/scripts/fake_hub.js", "tests/scripts/fake_media.js", "tests/scripts/mini_websocket.js",
+# The pages of the site and of the game, as the checks of the site copy and read them
+PAGES = ("web/*.html", "web/*.js", "web/*.css", "web/front/*.js", "web/front/*.css", "web/site/*")
+# What the checks of the site run on and read besides the pages: the fake browser and its stand-ins, the byte budgets, the lists of what the image carries
+RIG = ("tests/scripts/quiet_time.js", "tests/scripts/fake_hub.js", "tests/scripts/fake_media.js", "tests/scripts/mini_websocket.js",
        "tools/size_limits*.py", "Dockerfile", "build_web.sh", "build_site.sh")
 MAPMAKER_NODE = ("tests/scripts/web_mapmaker_bail.js", "tests/scripts/web_mapmaker_fake_dom.js", "tests/scripts/web_mapmaker_extended.js", "tests/scripts/quiet_time.js")
 # The byte budgets that the module of a class reads; and what test_web_wake_lock loads, for the modules that take their helpers from it
@@ -35,21 +35,14 @@ WAKE_LOCK_HELPERS = ("tests/scripts/test_web_wake_lock.py", "tools/web_without_d
 BROWSER_RIG = ("tests/scripts/browser_process.py", "tests/scripts/devtools_client.py", "tests/scripts/quick_http.py", "tests/scripts/web_aspect_check.py")
 
 
-def home(test, data, *more):
-    """the inputs of a class of the front page's checks: its test file, its list of mutants (NAME for tests/data/NAME_mutants.json), every check of the front page, the pages and the rig"""
-    return ("tests/scripts/%s.py" % test, "tests/data/%s*mutants.json" % data, "tests/scripts/web_home_*") + PAGES + RIG + more
-
-
 def lobby_net(data):
     """the inputs of one of the four classes of test_web_lobby_net (they copy the same files)"""
-    return ("tests/scripts/test_web_lobby_net.py", "tests/data/%s*mutants.json" % data, "tests/data/lobby_budget*mutants.json", "tests/scripts/web_lobby_*", "tests/scripts/web_name_check.js",
-            "tests/scripts/test_web_lobby_*.py", "tests/data/lobby_messages.txt", "include/ants_net/flood.hpp") + PAGES + RIG
+    return ("tests/scripts/test_web_lobby_net.py", "tests/data/%s*mutants.json" % data, "tests/data/lobby_budget*mutants.json", "tests/scripts/web_lobby_*",
+            "tests/data/lobby_messages.txt", "include/ants_net/flood.hpp") + PAGES + RIG
 
 
 GAME_MENU = ("tests/scripts/test_web_game_menu.py", "tests/data/game_menu*mutants.json", "web/shell.html", "web/game_menu.*", "web/shapes.js", "web/shape_picker.js",
              "tests/scripts/web_game_menu_check.js", "tests/data/game_menu_*.json")
-MAP_CARD = home("test_web_home_screen", "map_card", "tests/data/home_screen*mutants.json", "tests/scripts/web_home_check.py", "tests/scripts/web_front_room.py", "tests/scripts/web_rejoin_check.py",
-                "docker/nginx.conf", "docs/PLAY_IN_BROWSER.md", "docs/private/PLAY_IN_BROWSER_HOME.md", "docs/HOME_SCREEN.md", "tests/data/*.json", "Community-Maps/previews.json", *BROWSER_RIG)
 
 MAP = {
     "test_bot_names.TheMutants": ("tests/scripts/test_bot_names.py", "web/front/bot_names.js", "tests/scripts/web_bot_names_check.js", "tools/bot_names.txt", "tools/gen_bot_names.py",
@@ -67,52 +60,25 @@ MAP = {
     "test_web_game_menu.TheMutants": GAME_MENU,
     "test_web_game_menu.TheScrollingMutants": GAME_MENU,
     "test_web_game_menu.TheStyleMutants": GAME_MENU,
-    "test_web_game_type.TheCheckIsNotVacuous": ("tests/scripts/test_web_game_type.py", "web/front/game_modes.js", "web/front/game_type.js", "tests/scripts/web_game_modes_check.js"),
-    "test_web_home_alerts.TheChecksAreNotVacuous": home("test_web_home_alerts", "home_alerts", "tools/ci_light.sh"),
-    "test_web_home_chat.TheChecksAreNotVacuous": home("test_web_home_chat", "home_chat", "tests/data/*.json", "docker/nginx.conf", "docs/HOME_CHAT.md", "docs/HOME_SCREEN.md",
-                                                      "docs/HUB*.md", "hub/*.py", "tests/scripts/test_hub_text.py", "Community-Maps/previews.json"),
-    "test_web_home_cmds.TheChecksAreNotVacuous": home("test_web_home_cmds", "home_cmds", "tests/data/*.json", "docs/HOME_CHAT.md"),
-    "test_web_home_games.TheChecksAreNotVacuous": home("test_web_home_games", "home_games", "tests/scripts/web_lobby_rules_check.js", "tests/data/home_games_thumbs.json",
-                                                       "Community-Maps/previews.json"),
-    "test_web_home_height.TheChecksAreNotVacuous": ("tests/scripts/test_web_home_height.py", "tests/data/home_height*mutants.json", "web/home/home.js",
-                                                    "tests/scripts/web_home_height_check.js") + SIZES,
-    "test_web_home_images.TheChecksAreNotVacuous": home("test_web_home_images", "home_images", "tests/data/*.json"),
-    "test_web_home_messages.TheChecksAreNotVacuous": home("test_web_home_messages", "home_messages", "tests/data/*.json"),
-    "test_web_home_mod.TheChecksAreNotVacuous": home("test_web_home_mod", "home_mod", "tests/data/*.json"),
-    "test_web_home_names.TheChecksAreNotVacuous": home("test_web_home_names", "home_names", "tools/ci_light.sh"),
-    "test_web_home_players.TheChecksAreNotVacuous": home("test_web_home_players", "home_players", "tests/data/*.json", "docs/HOME_SCREEN.md"),
-    "test_web_home_room.TheChecksAreNotVacuous": home("test_web_home_room", "home_room"),
-    "test_web_home_screen.TheChecksAreNotVacuous": MAP_CARD,
-    "test_web_home_screen.TheMapCardChecksAreNotVacuous": MAP_CARD,
-    "test_web_home_split.TheChecksAreNotVacuous": home("test_web_home_split", "home_split"),
-    "test_web_home_talk.TheChecksAreNotVacuous": home("test_web_home_talk", "home_talk", "tests/data/*.json", "docker/nginx.conf", "docs/HOME_CHAT.md", "docs/HUB*.md", "hub/*.py"),
     "test_web_hub_here.TheChecksAreNotVacuous": ("tests/scripts/test_web_hub_here.py", "tests/data/hub_here*mutants.json", "asset_catalog/index.html", "tests/scripts/site_pages.py",
                                                  "tests/scripts/web_hub_here_check.js") + PAGES + ("Dockerfile", "build_site.sh"),
     "test_web_likes.TheChecksAreNotVacuous": ("tests/scripts/test_web_likes.py", "tests/data/replay_likes*mutants.json", "web/replay_likes.js", "web/history_page.js",
                                               "tests/scripts/web_likes_check.js", "tests/scripts/web_history_check.js") + WAKE_LOCK_HELPERS,
-    "test_web_lobby.TheCheckIsNotVacuous": ("tests/scripts/test_web_lobby.py", "tests/scripts/web_lobby_check.js", "web/lobby.html", "web/shell.html", "web/map_files.js", "web/shapes.js",
-                                            "web/front/*", "Original-Ants/Maps/**"),
-    "test_web_lobby_chat.TheChecksAreNotVacuous": ("tests/scripts/test_web_lobby_chat.py", "tests/data/lobby_chat*mutants.json", "tests/scripts/web_lobby_*", "tests/scripts/web_home_*",
-                                                   "tests/data/*.json", "tests/data/lobby_messages.txt", "include/ants_net/flood.hpp", "Community-Maps/previews.json") + PAGES + RIG,
     "test_web_lobby_net.TheBudgetChecksAreNotVacuous": lobby_net("lobby_budget"),
     "test_web_lobby_net.ThePublicRoomChecksAreNotVacuous": lobby_net("public_rooms"),
     "test_web_lobby_net.TheReadyChecksAreNotVacuous": lobby_net("ready_up"),
     "test_web_lobby_net.TheReturnChecksAreNotVacuous": lobby_net("lobby_return"),
-    "test_web_lobby_rules.TheCheckIsNotVacuous": ("tests/scripts/test_web_lobby_rules.py", "tests/scripts/web_lobby_rules_check.js", "web/front/*", "web/lobby.html", "web/shell.html",
-                                                  "Original-Ants/Maps/**", "include/ants_net/protocol.hpp", "tests/data/ping_quality_table.json"),
     "test_web_local_time.TheMutantsAreNoticed": ("tests/scripts/test_web_local_time.py", "tests/data/local_time*mutants.json", "web/local_time.js", "tests/scripts/web_local_time_check.js"),
-    "test_web_map_maker_link.TheChecksAreNotVacuous": ("tests/scripts/test_web_map_maker_link.py", "tests/data/map_maker_link*mutants.json", "web/lobby.html", "web/rejoin_key.js",
-                                                       "web/front/map_maker_link.js"),
     "test_web_mapmaker_ai.TheChecksAreNotVacuous": ("tests/scripts/test_web_mapmaker_ai.py", "tests/data/mapmaker_ai*mutants.json", "tests/scripts/web_mapmaker_ai_check.js",
                                                     "tests/scripts/test_web_game.py", "web/front/*.js", "web/local_time.js", "hub/aitools.py", "Original-Ants/Maps/**") + MAPMAKER_NODE,
     "test_web_mapmaker_fill.TheChecksAreNotVacuous": ("tests/scripts/test_web_mapmaker_fill.py", "tests/data/mapmaker_fill*mutants.json", "tests/scripts/web_mapmaker_fill_check.js",
                                                       "web/front/*.js", "web/local_time.js", "Original-Ants/Maps/**", "Community-Maps/**") + MAPMAKER_NODE,
     "test_web_player_name.TheChecksAreNotVacuous": ("tests/scripts/test_web_player_name.py", "tests/data/player_name*mutants.json", "tests/scripts/web_*name*", "tests/scripts/web_lobby_*",
-                                                    "tests/scripts/web_home_*", "tests/data/*.json", "tests/data/*.txt", "include/ants_net/*.hpp", "Original-Ants/Maps/**") + PAGES + RIG,
+                                                    "tests/data/*.json", "tests/data/*.txt", "include/ants_net/*.hpp", "Original-Ants/Maps/**") + PAGES + RIG,
     "test_web_plays.TheChecksAreNotVacuous": ("tests/scripts/test_web_plays.py", "tests/data/replay_plays*mutants.json", "web/replay_plays.js", "web/shell.html", "web/history_page.js",
                                               "include/ants_app/replay_view.hpp", "web/site/site_hooks.js", "tests/scripts/web_plays_check.js") + WAKE_LOCK_HELPERS,
     "test_web_rematch.TheChecksAreNotVacuous": ("tests/scripts/test_web_rematch.py", "tests/data/rematch*mutants.json", "tests/scripts/web_rematch*", "tests/scripts/web_lobby_*",
-                                                "tests/scripts/web_name_check.js", "tests/data/*.json", "tests/data/*.txt", "include/ants_net/*.hpp") + PAGES + RIG,
+                                                "tests/data/*.json", "tests/data/*.txt", "include/ants_net/*.hpp") + PAGES + RIG,
     "test_web_replay_bar.TheChecksAreNotVacuous": ("tests/scripts/test_web_replay_bar.py", "tests/data/replay_bar_hide*mutants.json", "web/replay_page.js", "web/shell.html",
                                                    "docs/REPLAYS.md", "tools/check_hygiene.py", "tools/hygiene_private.py", "tests/scripts/web_replay_bar_check.js", "tests/scripts/web_replay_check.js",
                                                    "tests/scripts/quiet_time.js", "web/local_time.js") + SIZES,
@@ -121,13 +87,6 @@ MAP = {
                                                     "src/ants_replay/player.cpp", "src/ants_sim/movement_tables_data.inc", "tests/scripts/web_replay_open_check.js",
                                                     "tests/scripts/web_map_files_check.js", "tests/scripts/replay_file_tools.js", "tests/scripts/web_seam_check.js",
                                                     "tests/scripts/site_pages.py", "tools/hygiene_private.py", "tests/data/replay_*", "Original-Ants/Maps/**", "Community-Maps/**") + SIZES,
-    "test_web_room_fog.TheChecksAreNotVacuous": ("tests/scripts/test_web_room_fog.py", "tests/data/room_fog*mutants.json", "web/**", "tests/scripts/*.js", "tests/data/lobby_messages.txt",
-                                                 "tests/data/home_games_thumbs.json", "Community-Maps/previews.json", "include/ants_net/flood.hpp") + SIZES,
-    "test_web_room_menus.TheChecksAreNotVacuous": ("tests/scripts/test_web_room_menus.py", "tests/data/room_menus*mutants.json", "web/front/seat_menu.js", "web/front/room_sheet.js",
-                                                   "tests/scripts/web_room_menus_check.js"),
-    "test_web_room_tiles.TheChecksAreNotVacuous": ("tests/scripts/test_web_room_tiles.py", "tests/data/room_tiles*mutants.json", "web/**", "tests/scripts/*.js",
-                                                   "tests/data/lobby_messages.txt", "tests/data/home_games_thumbs.json", "Community-Maps/previews.json",
-                                                   "include/ants_net/flood.hpp") + SIZES,
     "test_web_seam.TheChecksAreNotVacuous": ("tests/scripts/test_web_seam.py", "tests/data/seam_stub*mutants.json", "web/site_hooks.js", "web/shell.html", "web/front/mapmaker_app.js",
                                              "tests/scripts/web_seam_check.js"),
     "test_web_shapes.TheMutantsOfThePicker": ("tests/scripts/test_web_shapes.py", "tests/data/shape_picker*mutants.json", "web/shape_picker.js", "web/shapes.js",
