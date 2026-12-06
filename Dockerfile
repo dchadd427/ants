@@ -30,7 +30,7 @@ RUN cd /warm && \
 # Stage 2: Build WebAssembly Target via Emscripten SDK
 # =============================================================================
 # The layers of this stage are ordered by how often their input changes, so that a release that changes no C++ does not compile the game again:
-#   1. the build files and the sources: the compile reads nothing else (CMakeLists.txt, cmake/, include/, src/; the web build has no third_party/ and no tools/ in it);
+#   1. the build files and the sources: the compile reads nothing else (CMakeLists.txt, cmake/, include/, src/, third_party/cgltf/; the web build has no mbedtls, sqlite or tools/ in it);
 #   2. the file VERSION, web/shell.html, Original-Ants/ and assets/hud_art/ (the HUD's new pictures): only the link reads them (the page's template and the data package). They are stubs in layer 1, which compiles and links with them, and the
 #      real ones replace them here: the version is a constant in a header that CMake generates from VERSION, so the few files that include it (the four files src/ants_app/application*.cpp, and the generated build id file) are compiled again,
 #      then the game is linked again (the map core is not: nothing of it reads these);
@@ -45,6 +45,7 @@ COPY CMakeLists.txt ./
 COPY cmake/ ./cmake/
 COPY include/ ./include/
 COPY src/ ./src/
+COPY third_party/cgltf/ ./third_party/cgltf/
 
 # The stubs of what only the link reads (CMake checks the format of VERSION, and the stub is a number that no release has, so that the guard below can tell it from the real one; emcc wants {{{ SCRIPT }}} in the template)
 RUN echo 999.999.999 > VERSION && mkdir -p web Original-Ants assets/hud_art && echo '{{{ SCRIPT }}}' > web/shell.html && echo stub > Original-Ants/stub.txt && echo stub > assets/hud_art/stub.txt
