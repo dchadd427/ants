@@ -403,6 +403,15 @@ void TerrainRenderer3D::destroy_map_resources() noexcept {
     fog_bytes_.clear();
     scratch_fog_bytes_.clear();
     map_uploaded_ = fog_uploaded_ = false;
+    last_sync_match_ms_ = UINT32_MAX;
+    last_sync_fog_ = false;
+    last_sync_level_set_ = false;
+    last_sync_hud_team_ = 255u;
+    last_sync_grid_data_ = 0u;
+    last_sync_tile_anim_data_ = 0u;
+    last_sync_tile_anim_size_ = 0u;
+    last_sync_fog_data_ = 0u;
+    last_sync_fog_size_ = 0u;
     vram_bytes_ = static_vram_bytes_;
 }
 
@@ -437,6 +446,15 @@ void TerrainRenderer3D::shutdown() noexcept {
 void TerrainRenderer3D::invalidate_map() noexcept {
     map_uploaded_ = false;
     fog_uploaded_ = false;
+    last_sync_match_ms_ = UINT32_MAX;
+    last_sync_fog_ = false;
+    last_sync_level_set_ = false;
+    last_sync_hud_team_ = 255u;
+    last_sync_grid_data_ = 0u;
+    last_sync_tile_anim_data_ = 0u;
+    last_sync_tile_anim_size_ = 0u;
+    last_sync_fog_data_ = 0u;
+    last_sync_fog_size_ = 0u;
     for (ChunkSlot& s : lru_) {
         s.cx = -1;
         s.cy = -1;
@@ -476,12 +494,32 @@ bool TerrainRenderer3D::ensure_mask_cache(uint32_t cols, uint32_t rows) {
 void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
                                          const ants::sim::WorldState& world,
                                          const std::vector<int32_t>& tile_anim_id,
-                                         bool level_set) {
+                                         bool level_set,
+                                         uint8_t hud_team_id) {
     const uint32_t cols = grid.width();
     const uint32_t rows = grid.height();
     if (cols == 0u || rows == 0u) return;
 
+    const uintptr_t grid_data = reinterpret_cast<uintptr_t>(grid.cells().data());
+    const uintptr_t tile_anim_data = reinterpret_cast<uintptr_t>(tile_anim_id.data());
+    const size_t tile_anim_size = tile_anim_id.size();
+    const uintptr_t fog_data = world.fog_of_war_enabled ? reinterpret_cast<uintptr_t>(world.fog_revealed.data()) : 0u;
+    const size_t fog_size = world.fog_of_war_enabled ? world.fog_revealed.size() : 0u;
+
     const bool resized = (cols != cols_ || rows != rows_);
+    if (!resized && map_uploaded_ && fog_uploaded_ &&
+        world.match_time_remaining_ms > 0u &&
+        world.match_time_remaining_ms == last_sync_match_ms_ &&
+        world.fog_of_war_enabled == last_sync_fog_ &&
+        level_set == last_sync_level_set_ &&
+        hud_team_id == last_sync_hud_team_ &&
+        grid_data == last_sync_grid_data_ &&
+        tile_anim_data == last_sync_tile_anim_data_ &&
+        tile_anim_size == last_sync_tile_anim_size_ &&
+        fog_data == last_sync_fog_data_ &&
+        fog_size == last_sync_fog_size_) {
+        return;
+    }
     if (resized) {
         destroy_map_resources();
         cols_ = cols;
@@ -627,6 +665,15 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
         gl::bind_texture(gl::kTexture2D, 0u);
         fog_uploaded_ = true;
     }
+    last_sync_match_ms_ = world.match_time_remaining_ms;
+    last_sync_fog_ = world.fog_of_war_enabled;
+    last_sync_level_set_ = level_set;
+    last_sync_hud_team_ = hud_team_id;
+    last_sync_grid_data_ = grid_data;
+    last_sync_tile_anim_data_ = tile_anim_data;
+    last_sync_tile_anim_size_ = tile_anim_size;
+    last_sync_fog_data_ = fog_data;
+    last_sync_fog_size_ = fog_size;
 }
 
 void TerrainRenderer3D::bake_chunk_into_slot(int32_t cx, int32_t cy, int32_t slot) {

@@ -249,6 +249,11 @@ void Renderer3D::on_level_changed() noexcept {
     shadow_valid_ = false;
     last_shadow_cx_ = last_shadow_cz_ = -1e9f;
     last_shadow_half_ = -1.0f;
+    last_shadow_match_ms_ = UINT32_MAX;
+    last_shadow_fog_ = false;
+    last_shadow_hud_team_ = 255u;
+    last_shadow_units_ = 0u;
+    last_shadow_items_ = 0u;
 }
 
 uint64_t Renderer3D::approx_vram_bytes() const noexcept {
@@ -305,6 +310,13 @@ void Renderer3D::destroy_shadow_target() noexcept {
     shadow_fbo_ = 0u;
     shadow_tex_ = 0u;
     shadow_valid_ = false;
+    last_shadow_cx_ = last_shadow_cz_ = -1e9f;
+    last_shadow_half_ = -1.0f;
+    last_shadow_match_ms_ = UINT32_MAX;
+    last_shadow_fog_ = false;
+    last_shadow_hud_team_ = 255u;
+    last_shadow_units_ = 0u;
+    last_shadow_items_ = 0u;
 }
 
 void Renderer3D::upload_instances(size_t& items_offset_out) {
@@ -578,7 +590,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     }
 
     // 1. Sync map/fog & collect visible fog-gated 3D instances and VFX
-    terrain_.sync_map_and_fog(grid, world, level_cache.tile_anim_id, level_cache.valid);
+    terrain_.sync_map_and_fog(grid, world, level_cache.tile_anim_id, level_cache.valid, view.hud_team_id);
     terrain_.prepare_visible_chunks(min_tx, max_tx, min_tz, max_tz, frame_id_, 0u);
 
     glows_.clear();
@@ -611,16 +623,36 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     PbrLightingPreset preset{};
     preset.terrain.grid_alpha = view.show_tile_grid ? 0.30f : 0.0f;
 
-    // 2. Per-frame, tightly camera-focused, strictly fog-gated shadow depth pass (zero shadow lag)
+    // 2. Camera- and sim-tick-cached, strictly fog-gated shadow depth pass
     const float shadow_half = std::clamp(std::max(half_w, half_h) * 1.18f + 3.0f, 9.0f, 38.0f);
     if (shadow_fbo_ != 0u && shadow_tex_ != 0u) {
-        build_shadow_light_vp(preset.terrain.key_dir, cx, cz, shadow_half, kShadowMapSize, cached_light_vp_);
-        draw_shadow_pass(items_offset, cached_light_vp_);
-        last_shadow_cx_ = cx;
-        last_shadow_cz_ = cz;
-        last_shadow_half_ = shadow_half;
-        last_shadow_frame_ = frame_id_;
-        stats_.shadow_updated_this_frame = true;
+        const size_t unit_count = units_.instances().size();
+        const size_t item_count = items_.instances().size();
+        const bool shadow_unchanged =
+            shadow_valid_ && !flyover &&
+            world.match_time_remaining_ms > 0u &&
+            world.match_time_remaining_ms == last_shadow_match_ms_ &&
+            world.fog_of_war_enabled == last_shadow_fog_ &&
+            view.hud_team_id == last_shadow_hud_team_ &&
+            unit_count == last_shadow_units_ &&
+            item_count == last_shadow_items_ &&
+            std::fabs(cx - last_shadow_cx_) <= 0.02f &&
+            std::fabs(cz - last_shadow_cz_) <= 0.02f &&
+            std::fabs(shadow_half - last_shadow_half_) <= 0.02f;
+        if (!shadow_unchanged) {
+            build_shadow_light_vp(preset.terrain.key_dir, cx, cz, shadow_half, kShadowMapSize, cached_light_vp_);
+            draw_shadow_pass(items_offset, cached_light_vp_);
+            last_shadow_cx_ = cx;
+            last_shadow_cz_ = cz;
+            last_shadow_half_ = shadow_half;
+            last_shadow_frame_ = frame_id_;
+            last_shadow_match_ms_ = world.match_time_remaining_ms;
+            last_shadow_fog_ = world.fog_of_war_enabled;
+            last_shadow_hud_team_ = view.hud_team_id;
+            last_shadow_units_ = unit_count;
+            last_shadow_items_ = item_count;
+            stats_.shadow_updated_this_frame = true;
+        }
     }
 
     // 3. Configure main viewport & hard GL scissor to full 3D map viewport, clear depth within scissor

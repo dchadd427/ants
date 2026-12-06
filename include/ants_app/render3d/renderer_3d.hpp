@@ -21,6 +21,7 @@
 #include "ants_sim/sim_engine.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -100,7 +101,11 @@ public:
     static constexpr float kSin53 = kSinTheta;
     static constexpr float kCos53 = kCosTheta;
     static constexpr float kLift = render3d::kLift;
+#if defined(__EMSCRIPTEN__)
+    static constexpr int32_t kShadowMapSize = 1024;
+#else
     static constexpr int32_t kShadowMapSize = 1536;
+#endif
 
     Renderer3D() = default;
     ~Renderer3D();
@@ -186,6 +191,11 @@ private:
     float last_shadow_cz_{-1e9f};
     float last_shadow_half_{-1.0f};
     uint64_t last_shadow_frame_{0};
+    uint32_t last_shadow_match_ms_{UINT32_MAX};
+    bool last_shadow_fog_{false};
+    uint8_t last_shadow_hud_team_{255u};
+    size_t last_shadow_units_{0};
+    size_t last_shadow_items_{0};
     bool shadow_valid_{false};
 
     std::vector<TerrainGlow> glows_;

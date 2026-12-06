@@ -750,6 +750,26 @@ private:
     uint32_t radar_3d_map_w_{0};
     uint32_t radar_3d_map_h_{0};
     uint64_t radar_3d_terrain_hash_{0};
+    struct RadarAntDot {
+        int32_t x{0};
+        int32_t y{0};
+        uint8_t team{0};
+    };
+    std::vector<uint8_t> radar_3d_frame_rgba_;
+    std::vector<uint16_t> radar_3d_vis_obj_;
+    std::vector<RadarAntDot> radar_3d_visible_ants_;
+    uint64_t radar_3d_frame_rev_{0};
+    uint64_t radar_3d_frame_tick_{0};
+    uint64_t radar_3d_frame_ants_hash_{0};
+    uint32_t radar_3d_frame_time_ms_{0};
+    size_t radar_3d_frame_fog_size_{0};
+    size_t radar_3d_frame_ants_count_{0};
+    size_t radar_3d_frame_plants_count_{0};
+    size_t radar_3d_frame_hills_count_{0};
+    std::array<uint8_t, sim::MAX_PLAYERS> radar_3d_frame_alliances_{};
+    uint8_t radar_3d_frame_local_player_{0};
+    bool radar_3d_frame_fog_{false};
+    bool radar_3d_frame_valid_{false};
 
     PedestalSlot left_pedestal_;
     PedestalSlot right_pedestal_;

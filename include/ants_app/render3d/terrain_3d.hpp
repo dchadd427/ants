@@ -11,6 +11,7 @@
 #include "ants_sim/sim_engine.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -72,7 +73,8 @@ public:
     void sync_map_and_fog(const ants::sim::Grid& grid,
                           const ants::sim::WorldState& world,
                           const std::vector<int32_t>& tile_anim_id,
-                          bool level_set);
+                          bool level_set,
+                          uint8_t hud_team_id = 0u);
 
     /// Ensures all chunks intersecting `[min_tx..max_tx] x [min_tz..max_tz]` are baked in the LRU array.
     void prepare_visible_chunks(float min_tx, float max_tx, float min_tz, float max_tz,
@@ -172,6 +174,15 @@ private:
     std::vector<uint8_t> scratch_fog_bytes_;
     bool map_uploaded_{false};
     bool fog_uploaded_{false};
+    uint32_t last_sync_match_ms_{UINT32_MAX};
+    bool last_sync_fog_{false};
+    bool last_sync_level_set_{false};
+    uint8_t last_sync_hud_team_{255u};
+    uintptr_t last_sync_grid_data_{0u};
+    uintptr_t last_sync_tile_anim_data_{0u};
+    size_t last_sync_tile_anim_size_{0u};
+    uintptr_t last_sync_fog_data_{0u};
+    size_t last_sync_fog_size_{0u};
     uint64_t vram_bytes_{0};
     uint64_t static_vram_bytes_{0};
 };

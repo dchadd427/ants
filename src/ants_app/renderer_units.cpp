@@ -337,9 +337,26 @@ bool Renderer::draw_cursor_3d_texture(CursorType type, int32_t screen_x, int32_t
     if (!tex) return false;
     const Cursor3dDef& def = sw_cursors_3d_[idx] ? kCursor3dDefs[idx] : kCursor3dDefs[0];
     const int32_t logical_px = cursor_logical_px(cursor_size_3d_);
-    const int32_t hot_x = static_cast<int32_t>(std::lround(static_cast<double>(def.hot_u) * static_cast<double>(logical_px)));
-    const int32_t hot_y = static_cast<int32_t>(std::lround(static_cast<double>(def.hot_v) * static_cast<double>(logical_px)));
-    const SDL_Rect dst = placed(screen_x - hot_x, screen_y - hot_y, logical_px, logical_px);
+    int32_t win_w = 0, win_h = 0;
+    backend_->get_window_size(win_w, win_h);
+    double css_scale = 1.0;
+    if (win_w > 0 && win_h > 0 && canvas_w_ > 0 && canvas_h_ > 0) {
+        css_scale = std::min(static_cast<double>(win_w) / static_cast<double>(canvas_w_),
+                             static_cast<double>(win_h) / static_cast<double>(canvas_h_));
+    } else if (canvas_w_ > 0 && canvas_h_ > 0) {
+        int32_t out_w = 0, out_h = 0;
+        backend_->get_output_size(out_w, out_h);
+        if (out_w > 0 && out_h > 0) {
+            css_scale = std::min(static_cast<double>(out_w) / static_cast<double>(canvas_w_),
+                                 static_cast<double>(out_h) / static_cast<double>(canvas_h_));
+        }
+    }
+    const int32_t draw_px = std::clamp(
+        static_cast<int32_t>(std::lround(static_cast<double>(logical_px) / std::max(1.0, css_scale))),
+        int32_t{14}, int32_t{96});
+    const int32_t hot_x = static_cast<int32_t>(std::lround(static_cast<double>(def.hot_u) * static_cast<double>(draw_px)));
+    const int32_t hot_y = static_cast<int32_t>(std::lround(static_cast<double>(def.hot_v) * static_cast<double>(draw_px)));
+    const SDL_Rect dst = placed(screen_x - hot_x, screen_y - hot_y, draw_px, draw_px);
     backend_->copy(tex, nullptr, &dst);
     return true;
 }

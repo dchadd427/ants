@@ -163,14 +163,18 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
     float ca = cos(ang) * u_shadowTexel * 1.15;
     float sa = sin(ang) * u_shadowTexel * 1.15;
     vec2 r0 = vec2(ca - sa, sa + ca) * 0.65;
-    vec2 r1 = vec2(-sa - ca, ca - sa) * 0.65;
     float z = proj.z - bias;
     float vis = 0.0;
     vis += (z <= texture(u_shadowMap, proj.xy + r0).r) ? 1.0 : 0.0;
     vis += (z <= texture(u_shadowMap, proj.xy - r0).r) ? 1.0 : 0.0;
+#ifdef ANTS_WEBGL
+    return vis * 0.5;
+#else
+    vec2 r1 = vec2(-sa - ca, ca - sa) * 0.65;
     vis += (z <= texture(u_shadowMap, proj.xy + r1).r) ? 1.0 : 0.0;
     vis += (z <= texture(u_shadowMap, proj.xy - r1).r) ? 1.0 : 0.0;
     return vis * 0.25;
+#endif
 }
 
 vec3 applyNormalMap(vec3 N, vec3 pos, vec2 uv, float normLayer, float normScale, out float slope) {

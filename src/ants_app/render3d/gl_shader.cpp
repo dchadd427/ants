@@ -85,6 +85,7 @@ std::string preprocess_glsl(const char* body, ShaderStage stage, bool es300, con
             out += "precision highp int;\n";
             out += "precision highp sampler2D;\n";
         }
+        out += "#define ANTS_WEBGL 1\n";
     } else {
         out += "#version 330 core\n";
     }

@@ -340,6 +340,12 @@ public:
             }
         }
     }
+    /// Cached variant of draw_rgba_image: a nonzero `revision` matching the last uploaded image skips the GPU upload.
+    /// Default fallback forwards to draw_rgba_image so mock IRenderers in tests require no changes.
+    virtual void draw_rgba_image_cached(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* rgba, uint64_t revision) {
+        (void)revision;
+        draw_rgba_image(x, y, w, h, rgba);
+    }
     /// The same for a picture whose pixels may be see-through (alpha 0 .. 255 laid over what is there): the windows' pictures that the game cuts out of the original's bitmaps and the pieces of the original's
     /// corner. The default draws a pixel at a time, as draw_rgba_image's does.
     virtual void draw_rgba_blended(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* rgba) {
@@ -607,6 +613,7 @@ public:
     static constexpr int32_t kFixedCellW = 8;
     static constexpr int32_t kFixedCellH = 15;
     void draw_rgba_image(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* rgba) override;
+    void draw_rgba_image_cached(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* rgba, uint64_t revision) override;
 
     // Camera Accessors
     ViewportCamera& camera() noexcept { return camera_; }
@@ -772,6 +779,7 @@ private:
     std::unordered_map<uint64_t, TextureHandle> blend_textures_;   // draw_rgba_blended: one for each different picture (by what it holds)
     int32_t rgba_texture_w_{0};
     int32_t rgba_texture_h_{0};
+    uint64_t rgba_texture_rev_{0};
     const ants::assets::AssetArchive* archive_{nullptr};
     std::unique_ptr<TextureCache> texture_cache_;
     ViewportCamera camera_;

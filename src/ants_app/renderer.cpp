@@ -304,6 +304,9 @@ void Renderer::shutdown() {
         backend_->destroy_texture(rgba_texture_);
     }
     rgba_texture_ = TextureHandle{};
+    rgba_texture_w_ = 0;
+    rgba_texture_h_ = 0;
+    rgba_texture_rev_ = 0u;
     if (backend_) {
         for (auto& pair : blend_textures_) backend_->destroy_texture(pair.second);
     }
@@ -952,15 +955,25 @@ void Renderer::draw_sprite_region(uint32_t sprite_id, int32_t x, int32_t y, int3
 }
 
 void Renderer::draw_rgba_image(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* rgba) {
+    draw_rgba_image_cached(x, y, w, h, rgba, 0u);
+}
+
+void Renderer::draw_rgba_image_cached(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* rgba, uint64_t revision) {
     if (!backend_ || !rgba || w <= 0 || h <= 0) return;
+    bool recreated = false;
     if (!rgba_texture_ || rgba_texture_w_ != w || rgba_texture_h_ != h) {
         if (rgba_texture_) backend_->destroy_texture(rgba_texture_);
         rgba_texture_ = backend_->create_texture_rgba(w, h, TextureAccess::Streaming);
         rgba_texture_w_ = w;
         rgba_texture_h_ = h;
+        rgba_texture_rev_ = 0u;
+        recreated = true;
     }
     if (!rgba_texture_) return;
-    backend_->update_texture_rgba(rgba_texture_, rgba, w * 4);
+    if (recreated || revision == 0u || revision != rgba_texture_rev_) {
+        const bool updated = backend_->update_texture_rgba(rgba_texture_, rgba, w * 4);
+        rgba_texture_rev_ = updated ? revision : 0u;
+    }
     const SDL_Rect dst = placed(x, y, w, h);
     backend_->copy(rgba_texture_, nullptr, &dst);
 }

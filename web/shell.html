@@ -2593,6 +2593,27 @@
             },
             canvas: (function() {
                 var c = document.getElementById('canvas');
+                if (c && typeof c.getContext === 'function') {
+                    var origGetContext = c.getContext;
+                    c.getContext = function(type, attrs) {
+                        if (type === 'webgl2' || type === 'webgl') {
+                            var merged = {};
+                            if (attrs && typeof attrs === 'object') {
+                                for (var k in attrs) {
+                                    if (Object.prototype.hasOwnProperty.call(attrs, k)) {
+                                        merged[k] = attrs[k];
+                                    }
+                                }
+                            }
+                            merged.powerPreference = 'high-performance';
+                            merged.antialias = false;
+                            merged.alpha = false;
+                            merged.desynchronized = true;
+                            return origGetContext.call(this, type, merged);
+                        }
+                        return origGetContext.apply(this, arguments);
+                    };
+                }
                 c.addEventListener("webglcontextlost", function(e) {
                     alert('WebGL context lost. Please reload the page.');
                     e.preventDefault();
@@ -2857,8 +2878,10 @@
             var availH = stageElement.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0);
             if (!(availW > 0 && availH > 0)) return;
             var dpr = window.devicePixelRatio || 1;
-            var fit = ANTS_PAGE.fitBox(availW, availH, dpr, ANTS_ASPECT);
-            var key = fit.bw + 'x' + fit.bh + '@' + dpr;
+            var is3dView = typeof document !== 'undefined' && document && document.body && document.body.classList && !document.body.classList.contains('view-2d');
+            var effectiveDpr = is3dView ? 1 : dpr;
+            var fit = ANTS_PAGE.fitBox(availW, availH, effectiveDpr, ANTS_ASPECT);
+            var key = fit.bw + 'x' + fit.bh + '@' + effectiveDpr;
             boxElement.style.width = fit.cssW + 'px';
             boxElement.style.height = fit.cssH + 'px';
             var told = false;
@@ -3403,7 +3426,8 @@
                 var id = nextId++;
                 var again = function (timestamp) {
                     if (!(id in live)) return;                              // cancelled
-                    if (accept(timestamp)) { delete live[id]; callback(timestamp); } else { live[id] = realRequest(again); }
+                    var is3d = document.body && document.body.classList && !document.body.classList.contains('view-2d');
+                    if (is3d || accept(timestamp)) { delete live[id]; callback(timestamp); } else { live[id] = realRequest(again); }
                 };
                 live[id] = realRequest(again);
                 return id;

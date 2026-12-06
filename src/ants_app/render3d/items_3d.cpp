@@ -58,8 +58,7 @@ bool ItemsRenderer3D::init(const ModelPackBundle& bundle,
             m.chd_id == kPowerupChdId[5]) {
             is_powerup_[i] = 1u;
         }
-        if (starts_with(m.key_lower, "grass") ||
-            starts_with(m.key_lower, "clover") ||
+        if (starts_with(m.key_lower, "clover") ||
             starts_with(m.key_lower, "puddle") ||
             starts_with(m.key_lower, "spill") ||
             starts_with(m.key_lower, "leaf") ||

@@ -113,8 +113,10 @@ void Gl2dBackend::configure_gl_attributes() noexcept {
     SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
 #if defined(__EMSCRIPTEN__)
-    // Request an opaque WebGL2 canvas backbuffer to avoid premultiplied-alpha compositing overhead/artifacts.
+    // Request an opaque, non-MSAA WebGL2 canvas backbuffer to avoid premultiplied-alpha compositing and MSAA resolve overhead.
     SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 0);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
 #else
     SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
 #endif

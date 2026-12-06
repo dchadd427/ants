@@ -164,14 +164,14 @@
   "picture": "#pikmin_icy_water_style.webp",
   "encoding": "webp-300-q85"
  },
- "'s 4 Player Royal.lvl": {
-  "hash": "ecf2a87e8e984733",
-  "picture": "'s 4 Player Royal.webp",
-  "encoding": "webp-300-q85"
- },
  "1v1TREASURE.LVL": {
   "hash": "c42cd3b61c122f88",
   "picture": "1v1TREASURE.webp",
+  "encoding": "webp-300-q85"
+ },
+ "4 Player Royal.lvl": {
+  "hash": "ecf2a87e8e984733",
+  "picture": "4 Player Royal.webp",
   "encoding": "webp-300-q85"
  },
  "4cornersn3.lvl": {

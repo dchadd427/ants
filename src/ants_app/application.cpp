@@ -197,7 +197,15 @@ bool Application::init(const ApplicationConfig& config) {
     make_rejoin_store();
 
     // 6 & 7. Create Desktop Window and Initialize Renderer (with automatic fallback from Gl2dBackend to Sdl2dBackend)
-    uint32_t base_win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+    uint32_t base_win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
+#if defined(__EMSCRIPTEN__)
+    // Keep 2D pixel art crisp at HiDPI; render 3D WebGL2 at 1x CSS viewport resolution to avoid 4x fragment overdraw.
+    if (config_.view_mode != ApplicationConfig::ViewMode::View3D) {
+        base_win_flags |= SDL_WINDOW_ALLOW_HIGHDPI;
+    }
+#else
+    base_win_flags |= SDL_WINDOW_ALLOW_HIGHDPI;
+#endif
     if (config_.fullscreen) base_win_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
     if (config_.headless)   base_win_flags = SDL_WINDOW_HIDDEN;
 

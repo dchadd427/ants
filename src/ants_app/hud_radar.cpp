@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace ants::app {
@@ -260,6 +262,24 @@ uint64_t hash_modern_terrain(const sim::WorldState& world) noexcept {
     return h;
 }
 
+uint64_t hash_modern_ants(const std::vector<sim::AntSnapshot>& ants) noexcept {
+    uint64_t h = 14695981039346656037ull;
+    for (const auto& ant : ants) {
+        h = (h ^ static_cast<uint64_t>(ant.id)) * 1099511628211ull;
+        h = (h ^ static_cast<uint64_t>(static_cast<uint32_t>(ant.px))) * 1099511628211ull;
+        h = (h ^ static_cast<uint64_t>(static_cast<uint32_t>(ant.py))) * 1099511628211ull;
+        h = (h ^ static_cast<uint64_t>(ant.player_id)) * 1099511628211ull;
+    }
+    return h;
+}
+
+uint64_t next_radar_revision() noexcept {
+    static std::atomic<uint64_t> counter{1u};
+    uint64_t rev = counter.fetch_add(1u, std::memory_order_relaxed);
+    if (rev == 0u) rev = counter.fetch_add(1u, std::memory_order_relaxed);
+    return rev;
+}
+
 }  // namespace
 
 void HUD::render_radar(IRenderer& renderer, const assets::AssetArchive& archive,
@@ -496,11 +516,41 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
     radar_map_w_ = world.width;
     radar_map_h_ = world.height;
 
+    const int64_t world_w_px = static_cast<int64_t>(map_w) * 32;
+    const int64_t world_h_px = static_cast<int64_t>(map_h) * 32;
+    auto to_image_x = [&](int64_t world_px) -> int32_t { return static_cast<int32_t>(world_px * rw / world_w_px); };
+    auto to_image_y = [&](int64_t world_px) -> int32_t { return static_cast<int32_t>(world_px * rh / world_h_px); };
+
+    const uint64_t sim_tick = (sim_query_ != nullptr) ? sim_query_->current_tick()
+                                                      : std::numeric_limits<uint64_t>::max();
+    const uint64_t ants_hash = hash_modern_ants(world.ants);
+    const bool frame_cache_hit =
+        radar_3d_frame_valid_ &&
+        radar_3d_frame_rev_ != 0u &&
+        radar_3d_map_w_ == world.width &&
+        radar_3d_map_h_ == world.height &&
+        radar_3d_cache_w_ == static_cast<uint32_t>(rw) &&
+        radar_3d_cache_h_ == static_cast<uint32_t>(rh) &&
+        radar_3d_base_rgba_.size() == pixel_count * 4u &&
+        radar_3d_frame_rgba_.size() == pixel_count * 4u &&
+        radar_3d_frame_tick_ == sim_tick &&
+        radar_3d_frame_time_ms_ == world.match_time_remaining_ms &&
+        radar_3d_frame_fog_ == world.fog_of_war_enabled &&
+        radar_3d_frame_fog_size_ == world.fog_revealed.size() &&
+        radar_3d_frame_local_player_ == local_player_id_ &&
+        radar_3d_frame_ants_count_ == world.ants.size() &&
+        radar_3d_frame_plants_count_ == world.plants.size() &&
+        radar_3d_frame_hills_count_ == world.anthills.size() &&
+        radar_3d_frame_alliances_ == world.player_alliances &&
+        radar_3d_frame_ants_hash_ == ants_hash;
+
+    if (!frame_cache_hit) {
     // 1. Cached aerial miniature-garden terrain base (sub-tile bilinear biome blending, bathymetric water, relief shading)
     const uint64_t terrain_hash = hash_modern_terrain(world);
     if (radar_3d_map_w_ != world.width || radar_3d_map_h_ != world.height ||
         radar_3d_cache_w_ != static_cast<uint32_t>(rw) || radar_3d_cache_h_ != static_cast<uint32_t>(rh) ||
         radar_3d_terrain_hash_ != terrain_hash || radar_3d_base_rgba_.size() != pixel_count * 4u) {
+        radar_3d_frame_valid_ = false;
         radar_3d_map_w_ = world.width;
         radar_3d_map_h_ = world.height;
         radar_3d_cache_w_ = static_cast<uint32_t>(rw);
@@ -754,8 +804,10 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
         }
     }
 
-    // 2. Per-frame dynamic tactical layer: visible object mask, soft SE drop shadows, objects, foliage/plants, fog shroud, anthills, ants
-    std::vector<uint8_t> rgba = radar_3d_base_rgba_;
+    // 2. Per-tick dynamic tactical layer: visible object mask, soft SE drop shadows, objects, foliage/plants, fog shroud, anthills, ants
+    radar_3d_frame_rgba_.resize(radar_3d_base_rgba_.size());
+    std::copy(radar_3d_base_rgba_.begin(), radar_3d_base_rgba_.end(), radar_3d_frame_rgba_.begin());
+    std::vector<uint8_t>& rgba = radar_3d_frame_rgba_;
     const bool fog = world.fog_of_war_enabled;
 
     auto cell_has_same_obj = [&](int32_t nx, int32_t ny, uint16_t id) -> bool {
@@ -765,7 +817,8 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
     };
 
     // Pass 2a: Collect strictly fog- and bomb-fair visible object IDs per minimap pixel
-    std::vector<uint16_t> vis_obj(pixel_count, kMinimapNoObject);
+    radar_3d_vis_obj_.assign(pixel_count, kMinimapNoObject);
+    std::vector<uint16_t>& vis_obj = radar_3d_vis_obj_;
     for (int32_t y = 0; y < rh; ++y) {
         const int32_t cy = std::min<int32_t>(map_h - 1, y * map_h / rh);
         for (int32_t x = 0; x < rw; ++x) {
@@ -881,11 +934,6 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
         }
     }
 
-    const int64_t world_w_px = static_cast<int64_t>(map_w) * 32;
-    const int64_t world_h_px = static_cast<int64_t>(map_h) * 32;
-    auto to_image_x = [&](int64_t world_px) -> int32_t { return static_cast<int32_t>(world_px * rw / world_w_px); };
-    auto to_image_y = [&](int64_t world_px) -> int32_t { return static_cast<int32_t>(world_px * rh / world_h_px); };
-
     // 3. Lush multi-pixel shaded foliage canopies for map plants (flowers with subtle petal flecks & deep clover clusters)
     constexpr std::array<Rgb, 4> kFlowerPetals = {{
         Rgb{238, 134, 174},  // Soft rose pink
@@ -973,13 +1021,10 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
     }
 
     // 6. Crisp 3x3 haloed tactical Ant dots (strictly respecting fog; halos pass first, local ants on top)
-    struct TacticalDot {
-        int32_t x;
-        int32_t y;
-        uint8_t team;
-    };
-    std::vector<TacticalDot> visible_ants;
-    visible_ants.reserve(world.ants.size());
+    radar_3d_visible_ants_.clear();
+    if (radar_3d_visible_ants_.capacity() < world.ants.size()) {
+        radar_3d_visible_ants_.reserve(world.ants.size());
+    }
     const uint8_t ally = local_player_id_ < world.player_alliances.size() ? world.player_alliances[local_player_id_] : uint8_t{255};
     for (const auto& ant : world.ants) {
         if (fog && ant.player_id != local_player_id_ && ant.player_id != ally &&
@@ -988,19 +1033,33 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
         }
         const int32_t ax = std::clamp(to_image_x(ant.px), 1, std::max(1, rw - 2));
         const int32_t ay = std::clamp(to_image_y(ant.py), 1, std::max(1, rh - 2));
-        visible_ants.push_back(TacticalDot{ax, ay, ant.player_id});
+        radar_3d_visible_ants_.push_back(RadarAntDot{ax, ay, ant.player_id});
     }
-    for (const TacticalDot& d : visible_ants) {
+    for (const RadarAntDot& d : radar_3d_visible_ants_) {
         draw_modern_ant_halo(rgba, rw, rh, d.x, d.y);
     }
-    for (const TacticalDot& d : visible_ants) {
+    for (const RadarAntDot& d : radar_3d_visible_ants_) {
         if (d.team != local_player_id_) draw_modern_ant_dot(rgba, rw, rh, d.x, d.y, d.team);
     }
-    for (const TacticalDot& d : visible_ants) {
+    for (const RadarAntDot& d : radar_3d_visible_ants_) {
         if (d.team == local_player_id_) draw_modern_ant_dot(rgba, rw, rh, d.x, d.y, d.team);
     }
 
-    renderer.draw_rgba_image(rx, ry, rw, rh, rgba.data());
+    radar_3d_frame_tick_ = sim_tick;
+    radar_3d_frame_time_ms_ = world.match_time_remaining_ms;
+    radar_3d_frame_fog_ = fog;
+    radar_3d_frame_fog_size_ = world.fog_revealed.size();
+    radar_3d_frame_local_player_ = local_player_id_;
+    radar_3d_frame_ants_count_ = world.ants.size();
+    radar_3d_frame_plants_count_ = world.plants.size();
+    radar_3d_frame_hills_count_ = world.anthills.size();
+    radar_3d_frame_alliances_ = world.player_alliances;
+    radar_3d_frame_ants_hash_ = ants_hash;
+    radar_3d_frame_rev_ = next_radar_revision();
+    radar_3d_frame_valid_ = true;
+    }
+
+    renderer.draw_rgba_image_cached(rx, ry, rw, rh, radar_3d_frame_rgba_.data(), radar_3d_frame_rev_);
 
     // 7. Crisp double-framed warm-white/gold Camera Viewport Box + optional Replay Ring
     renderer.set_clip_rect(rx, ry, rw, rh);

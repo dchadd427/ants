@@ -196,11 +196,15 @@ vec4 sampleMaskRaw(vec2 wp) {
 }
 
 vec4 sampleMask(vec2 wp) {
+#ifdef ANTS_WEBGL
+    return sampleMaskRaw(wp);
+#else
     vec4 raw = sampleMaskRaw(wp);
     float total = raw.r + raw.g + raw.b + raw.a;
     if (total < 0.002 || max(max(raw.r, raw.g), max(raw.b, raw.a)) > 0.998) return raw;
     vec2 mw = (vec2(tgNoise(wp * 1.65 + vec2(3.1, 1.7)), tgNoise(wp * 1.65 + vec2(11.4, 7.9))) - 0.5) * 0.055;
     return sampleMaskRaw(wp + mw);
+#endif
 }
 
 float pbrMaskHeight(vec4 m) {
@@ -323,13 +327,17 @@ float sampleTileShadow(vec3 wp) {
     float ca = cos(ang) * r;
     float sa = sin(ang) * r;
     vec2 d0 = vec2(ca - sa, sa + ca) * 0.65;
-    vec2 d1 = vec2(-sa - ca, ca - sa) * 0.65;
     float vis = 0.0;
     vis += (z <= texture(u_shadowMap, proj.xy + d0).r) ? 1.0 : 0.0;
     vis += (z <= texture(u_shadowMap, proj.xy - d0).r) ? 1.0 : 0.0;
+#ifdef ANTS_WEBGL
+    return vis * 0.5;
+#else
+    vec2 d1 = vec2(-sa - ca, ca - sa) * 0.65;
     vis += (z <= texture(u_shadowMap, proj.xy + d1).r) ? 1.0 : 0.0;
     vis += (z <= texture(u_shadowMap, proj.xy - d1).r) ? 1.0 : 0.0;
     return vis * 0.25;
+#endif
 }
 
 float sampleFogVis(vec2 wp) {
@@ -372,7 +380,9 @@ void main() {
     float fw = max(length(fwidth(p)), 1e-4);
     float aaFine = 1.0 - smoothstep(0.025, 0.095, fw);
     float aaPeb = 1.0 - smoothstep(0.040, 0.140, fw);
+#ifndef ANTS_WEBGL
     float aaSpark = 1.0 - smoothstep(0.008, 0.030, fw);
+#endif
 
     // Pass 1: recessed royal-sapphire pond bed with sandy shallows and animated underwater caustics
     if (u_waterPass == 1) {
@@ -426,13 +436,19 @@ void main() {
         float swell = tgNoise(p * 0.52 + vec2(u_time * 0.12, u_time * 0.08));
         vec2 rUv1 = mat2(0.80, 0.60, -0.60, 0.80) * p * 0.92 + vec2(-u_time * 0.16, u_time * 0.12) + vec2(swell, -swell) * 0.40;
         vec2 rUv2 = mat2(0.62, -0.78, 0.78, 0.62) * p * 1.58 + vec2(u_time * 0.20, -u_time * 0.14) + vec2(-swell, swell) * 0.30;
+        float eW = 0.085;
+#ifdef ANTS_WEBGL
+        float hC = tgNoise(rUv1) * 0.66 + tgNoise(rUv2) * 0.34;
+        float hX = tgNoise(rUv1 + vec2(eW, 0.0)) * 0.66 + tgNoise(rUv2 + vec2(eW, 0.0)) * 0.34;
+        float hZ = tgNoise(rUv1 + vec2(0.0, eW)) * 0.66 + tgNoise(rUv2 + vec2(0.0, eW)) * 0.34;
+#else
         vec2 rUv3 = mat2(0.94, -0.34, 0.34, 0.94) * p * 3.35 + vec2(-u_time * 0.34, -u_time * 0.26) + vec2(swell, swell) * 0.22;
         float w3 = 0.18 * aaPeb;
-        float eW = 0.085;
         float eW3 = 0.060;
         float hC = tgNoise(rUv1) * 0.54 + tgNoise(rUv2) * 0.28 + tgNoise(rUv3) * w3;
         float hX = tgNoise(rUv1 + vec2(eW, 0.0)) * 0.54 + tgNoise(rUv2 + vec2(eW, 0.0)) * 0.28 + tgNoise(rUv3 + vec2(eW3, 0.0)) * w3;
         float hZ = tgNoise(rUv1 + vec2(0.0, eW)) * 0.54 + tgNoise(rUv2 + vec2(0.0, eW)) * 0.28 + tgNoise(rUv3 + vec2(0.0, eW3)) * w3;
+#endif
         N = normalize(vec3((hC - hX) * 0.66, 1.0, (hC - hZ) * 0.66));
 
         vec3 shallowCol = vec3(0.004, 0.054, 0.168);
@@ -448,23 +464,25 @@ void main() {
         float shoreBreak = smoothstep(0.36, 0.80, tgNoise(p * 2.5 + vec2(u_time * 0.20, -u_time * 0.16)));
         float foam = (u_pbrFloor != 0) ? (shoreBand * (0.20 + 0.80 * shoreBreak) * 0.16) : 0.0;
 
-        for (int i = 0; i < 8; ++i) {
-            if (i >= u_rippleCount) break;
-            vec4 rp = u_ripples[i];
-            float d = length(p - rp.xy);
-            float maxR = max(rp.w, 0.55);
-            if (d < maxR) {
-                float collar = smoothstep(0.22, 0.05, d) * smoothstep(0.01, 0.04, d);
-                float splashNoise = 0.48 + 0.52 * tgNoise(p * 7.5 + vec2(u_time * 1.4, -u_time * 1.1));
-                float r1 = fract(u_time * 0.92 + rp.z) * maxR;
-                float r2 = fract(u_time * 0.92 + rp.z + 0.5) * maxR;
-                float ring1 = exp(-pow((d - r1) / 0.055, 2.0)) * (1.0 - r1 / maxR);
-                float ring2 = exp(-pow((d - r2) / 0.055, 2.0)) * (1.0 - r2 / maxR);
-                float wake = clamp(collar * splashNoise * 0.58 + (ring1 + ring2) * 0.78, 0.0, 1.0);
-                foam = max(foam, wake);
-                if (d > 0.02) {
-                    vec2 rDir = (p - rp.xy) / d;
-                    N = normalize(N + vec3(rDir.x, 0.0, rDir.y) * ((ring1 + ring2) * 0.28));
+        if (u_rippleCount > 0) {
+            for (int i = 0; i < 8; ++i) {
+                if (i >= u_rippleCount) break;
+                vec4 rp = u_ripples[i];
+                float d = length(p - rp.xy);
+                float maxR = max(rp.w, 0.55);
+                if (d < maxR) {
+                    float collar = smoothstep(0.22, 0.05, d) * smoothstep(0.01, 0.04, d);
+                    float splashNoise = 0.48 + 0.52 * tgNoise(p * 7.5 + vec2(u_time * 1.4, -u_time * 1.1));
+                    float r1 = fract(u_time * 0.92 + rp.z) * maxR;
+                    float r2 = fract(u_time * 0.92 + rp.z + 0.5) * maxR;
+                    float ring1 = exp(-pow((d - r1) / 0.055, 2.0)) * (1.0 - r1 / maxR);
+                    float ring2 = exp(-pow((d - r2) / 0.055, 2.0)) * (1.0 - r2 / maxR);
+                    float wake = clamp(collar * splashNoise * 0.58 + (ring1 + ring2) * 0.78, 0.0, 1.0);
+                    foam = max(foam, wake);
+                    if (d > 0.02) {
+                        vec2 rDir = (p - rp.xy) / d;
+                        N = normalize(N + vec3(rDir.x, 0.0, rDir.y) * ((ring1 + ring2) * 0.28));
+                    }
                 }
             }
         }
@@ -483,8 +501,12 @@ void main() {
         mat2 rRot = mat2(0.80, 0.60, -0.60, 0.80);
         vec2 reflCloudUv = rRot * (p * 0.048 + R.xz * 0.85 + N.xz * 0.34) - vec2(u_time * 0.028, u_time * 0.016);
         float rcA = tgNoise(reflCloudUv);
+#ifdef ANTS_WEBGL
+        float reflCloud = smoothstep(0.44, 0.78, rcA);
+#else
         float rcB = tgNoise(mat2(0.54, -0.84, 0.84, 0.54) * reflCloudUv * 2.08 + vec2(4.7, 9.3));
         float reflCloud = smoothstep(0.44, 0.78, rcA * 0.66 + rcB * 0.34);
+#endif
         vec3 reflEnv = mix(reflSky, vec3(1.12, 1.07, 0.99), reflCloud * 0.76) * mix(0.70, 1.0, sh);
         float reflMask = smoothstep(0.10, 0.60, wNear);
 
@@ -500,12 +522,14 @@ void main() {
         lit += reflEnv * fres * reflMask * 0.44 * u_lightMix.x + u_keyColor * (spec + sunGlint);
         vec3 foamCol = mix(vec3(0.28, 0.62, 0.90), vec3(0.92, 0.97, 1.0), foam * 0.78);
         lit = mix(lit, foamCol * max(0.32, dot(u_keyColor, vec3(0.3, 0.5, 0.2)) * 0.34 + 0.28), foam * 0.84);
-        for (int i = 0; i < 8; ++i) {
-            if (i >= u_glowCount) break;
-            vec4 glw = u_glows[i];
-            float gd = length(p - glw.xy) / max(glw.z, 0.25);
-            float flick = 0.86 + 0.14 * sin(u_time * 10.5 + float(i) * 2.3);
-            lit += (albedo + vec3(0.06)) * u_glowColors[i] * exp(-gd * gd * 2.1) * glw.w * flick;
+        if (u_glowCount > 0) {
+            for (int i = 0; i < 8; ++i) {
+                if (i >= u_glowCount) break;
+                vec4 glw = u_glows[i];
+                float gd = length(p - glw.xy) / max(glw.z, 0.25);
+                float flick = 0.86 + 0.14 * sin(u_time * 10.5 + float(i) * 2.3);
+                lit += (albedo + vec3(0.06)) * u_glowColors[i] * exp(-gd * gd * 2.1) * glw.w * flick;
+            }
         }
         vec3 outCol = applyFlyoverHaze(tgToSrgb(tgAces(lit * 1.06 * u_lightMix.z)), v_worldPos);
         if (u_gridAlpha > 0.001) {
@@ -541,17 +565,26 @@ void main() {
 
         vec3 colDirt = vec3(0.0), colMud = vec3(0.0), colSand = vec3(0.0), colSlate = vec3(0.0);
         float mudWet = 0.0, mudMicro = 0.5, mudFlow0 = 0.5, crack = 0.0, dune = 0.5;
-        vec4 gCoarse = vec4(0.0), gFine = vec4(0.0);
+        vec4 gCoarse = vec4(0.0);
+#ifndef ANTS_WEBGL
+        vec4 gFine = vec4(0.0);
+#endif
         float stoneHeight = 0.0, stoneMask = 0.0;
         if ((wG > 0.005 || wL > 0.005) && aaPeb > 0.005) {
             crack = pow(clamp(1.0 - abs(2.0 * tgNoise(p * 4.4 + vec2(med * 1.15, -macro * 0.8)) - 1.0), 0.0, 1.0), 7.5) * aaPeb;
         }
         if (wG > 0.005 || wS > 0.005) {
             float gZone = smoothstep(0.24, 0.78, broad * 0.55 + patchTone * 0.45);
+#ifdef ANTS_WEBGL
+            if (aaPeb > 0.05) gCoarse = tgGravelLayer(p * 5.2, mix(0.28, 0.76, gZone));
+            stoneHeight = gCoarse.y * aaPeb * 0.22;
+            stoneMask = clamp(gCoarse.x * aaPeb * 0.78, 0.0, 1.0);
+#else
             if (aaPeb > 0.005) gCoarse = tgGravelLayer(p * 5.2, mix(0.28, 0.76, gZone));
             if (aaFine > 0.005) gFine = tgGravelLayer(p * 11.4 + vec2(7.3, 11.9), mix(0.38, 0.84, gZone));
             stoneHeight = gCoarse.y * aaPeb * 0.22 + gFine.y * aaFine * 0.10;
             stoneMask = clamp(gCoarse.x * aaPeb * 0.78 + gFine.x * aaFine * 0.36, 0.0, 1.0);
+#endif
         }
 )GLSL" R"GLSL(        if (wG > 0.005) {
             float mottle = macro * 0.55 + med * 0.45;
@@ -563,21 +596,32 @@ void main() {
             colDirt = mix(colDirt, vec3(0.405, 0.316, 0.236), smoothstep(0.56, 0.88, broad * 0.65 + mottle * 0.35) * 0.36);
             colDirt *= (0.91 + 0.16 * mottle);
             vec3 cCol = tgGravelColor(gCoarse.z) * (0.86 + 0.24 * gCoarse.y);
+#ifdef ANTS_WEBGL
+            colDirt *= (1.0 - gCoarse.w * aaPeb * 0.10);
+            colDirt = mix(colDirt, cCol, gCoarse.x * aaPeb * 0.28);
+#else
             vec3 fCol = mix(tgGravelColor(gFine.z), colDirt, 0.30) * (0.88 + 0.20 * gFine.y);
             colDirt *= (1.0 - gCoarse.w * aaPeb * 0.10 - gFine.w * aaFine * 0.06);
             colDirt = mix(colDirt, fCol, gFine.x * aaFine * 0.16);
             colDirt = mix(colDirt, cCol, gCoarse.x * aaPeb * 0.28);
+#endif
             colDirt = mix(colDirt, vec3(0.135, 0.095, 0.070), mulch * 0.13 + crack * 0.13);
             colDirt = mix(colDirt, vec3(0.105, 0.195, 0.055), edgeMoss * 0.28) * (0.95 + 0.10 * fine);
         }
         if (wM > 0.005) {
             vec2 mR1 = mat2(0.84, 0.54, -0.54, 0.84) * p, mR2 = mat2(0.56, -0.83, 0.83, 0.56) * p;
-            float slosh = u_time * 0.12, rIn = 0.78;
+            float slosh = u_time * 0.12;
+#ifdef ANTS_WEBGL
+            float noWat = 1.0 - smoothstep(0.08, 0.42, waterW);
+            float deepCore = smoothstep(0.32, 0.88, wM) * noWat;
+#else
+            float rIn = 0.78;
             vec4 ma = sampleMaskRaw(p + vec2(rIn, 0.0)), mb = sampleMaskRaw(p + vec2(-rIn, 0.0));
             vec4 mc = sampleMaskRaw(p + vec2(0.0, rIn)), md = sampleMaskRaw(p + vec2(0.0, -rIn));
             float avgM = 0.25 * (ma.r + mb.r + mc.r + md.r), minM = min(min(ma.r, mb.r), min(mc.r, md.r));
             float noWat = 1.0 - smoothstep(0.08, 0.42, max(waterW, 0.25 * (ma.a + mb.a + mc.a + md.a)));
             float deepCore = smoothstep(0.42, 0.94, minM * 0.60 + avgM * 0.40 + (tgNoise(mR1 * 1.45 + vec2(2.3, 5.1)) - 0.5) * 0.20) * noWat;
+#endif
             mudFlow0 = tgNoise(mR1 * vec2(1.45, 1.95) + vec2(broad * 0.55 + slosh, macro * 0.45 - slosh * 0.6 + 2.4));
             float flowB = tgNoise(mR2 * vec2(1.85, 2.35) + vec2(-mudFlow0 * 0.75 - slosh * 0.5, broad * 0.42 + 5.1));
             float ooze = mudFlow0 * 0.54 + flowB * 0.46;
@@ -596,7 +640,9 @@ void main() {
             vec3 sandWarm = mix(vec3(0.52, 0.46, 0.39), vec3(0.73, 0.66, 0.57), dune * 0.34 + macro * 0.42 + broad * 0.24);
             colSand = mix(sandWarm, vec3(0.56, 0.53, 0.49), smoothstep(0.42, 0.80, patchTone) * 0.35) * (0.94 + 0.12 * fine);
             colSand *= (1.0 - gCoarse.w * aaPeb * 0.08);
+#ifndef ANTS_WEBGL
             colSand = mix(colSand, mix(tgGravelColor(gFine.z), vec3(0.66, 0.62, 0.56), 0.45), gFine.x * aaFine * 0.14);
+#endif
             colSand = mix(colSand, mix(tgGravelColor(gCoarse.z), vec3(0.68, 0.64, 0.58), 0.38), gCoarse.x * aaPeb * 0.20);
             colSand = mix(colSand, vec3(0.41, 0.36, 0.30), sMulch * 0.15);
         }
@@ -636,6 +682,7 @@ void main() {
             ? clamp(vec2(dpy.y * dHx - dpx.y * dHy, -dpy.x * dHx + dpx.x * dHy) / det * (0.085 * aaPeb), vec2(-0.34), vec2(0.34))
             : vec2(0.0);
         N = normalize(vec3(gradX - microGrad.x, 1.0, gradZ - microGrad.y));
+#ifndef ANTS_WEBGL
         if (wM > 0.01) {
             float eM = 0.08, slosh = u_time * 0.12, wAmp = 0.32 * (0.45 + 0.55 * mudWet);
             mat2 mRot = mat2(0.84, 0.54, -0.54, 0.84);
@@ -643,6 +690,7 @@ void main() {
             float mXh = tgNoise((mRot * (p + vec2(eM, 0.0))) * mSc + mWarp), mZh = tgNoise((mRot * (p + vec2(0.0, eM))) * mSc + mWarp);
             N = normalize(N + vec3((mudFlow0 - mXh) * wAmp, 0.0, (mudFlow0 - mZh) * wAmp) * wM);
         }
+#endif
         float slope = clamp(length(N.xz), 0.0, 1.0);
         float ledgeFace = smoothstep(0.08, 0.45, wL) * (1.0 - smoothstep(0.56, 0.92, wL));
         float ledgeBaseAo = smoothstep(0.01, 0.16, wL) * (1.0 - smoothstep(0.22, 0.50, wL));
@@ -651,7 +699,7 @@ void main() {
         rough = mix(rough, 0.58, mudEdge * 0.38); specBoost = mix(specBoost, 0.068, mudEdge * 0.35);
         albedo = mix(albedo, vec3(0.145, 0.152, 0.215), ledgeFace * 0.38);
 
-        if (((rawIdx > 8.5 && rawIdx < 12.5) || (rawIdx > 228.5 && rawIdx < 238.5)) && wM > 0.30) {
+)GLSL" R"GLSL(        if (((rawIdx > 8.5 && rawIdx < 12.5) || (rawIdx > 228.5 && rawIdx < 238.5)) && wM > 0.30) {
             float h1 = tgHash(cell + vec2(rawIdx * 0.13, 1.7));
             float h2 = tgHash(cell + vec2(3.1, rawIdx * 0.19));
             vec4 bub;
@@ -724,8 +772,12 @@ void main() {
     mat2 cRot = mat2(0.80, 0.60, -0.60, 0.80);
     vec2 cloudP = cRot * (p * 0.046) - vec2(u_time * 0.030, u_time * 0.017);
     float cA = tgNoise(cloudP);
+#ifdef ANTS_WEBGL
+    float canopy = smoothstep(0.32, 0.74, cA);
+#else
     float cB = tgNoise(mat2(0.54, -0.84, 0.84, 0.54) * cloudP * 2.05 + vec2(5.7, 11.3));
     float canopy = smoothstep(0.32, 0.74, cA * 0.66 + cB * 0.34);
+#endif
     float dappleSun = mix(0.78, 1.14, canopy);
     vec3 dappleTint = mix(vec3(0.91, 0.96, 1.08), vec3(1.07, 1.01, 0.91), canopy);
 
@@ -742,20 +794,26 @@ void main() {
         float NoV = max(dot(N, V), 0.05);
         float fres = 0.04 + 0.96 * pow(1.0 - NoV, 5.0);
         float ggx = tgDggx(NoH, max(rough * rough, 0.035));
+#ifdef ANTS_WEBGL
+        float sandSparkle = 0.0;
+#else
         float sandSparkle = m0.g > 0.05 ? (m0.g * smoothstep(0.86, 0.97, tgNoise(p * 62.0)) * pow(NoH, 32.0) * 0.42 * aaSpark) : 0.0;
+#endif
         float mudGloss = mudSheen * pow(NoH, 44.0) * 0.11 * NoL;
         lit += u_keyColor * (ggx * specBoost * 0.045 * NoL + sandSparkle + mudGloss) * sh;
         lit += (u_skyColor * fres * specBoost * 0.08 + u_skyColor * vec3(0.75, 0.78, 0.80) * mudSheen * (0.008 * (0.40 + 0.60 * fres) * (0.45 + 0.55 * sh))) * u_lightMix.x;
     }
 
-    for (int i = 0; i < 8; ++i) {
-        if (i >= u_glowCount) break;
-        vec4 glw = u_glows[i];
-        float d = length(p - glw.xy) / max(glw.z, 0.25);
-        float flick = 0.86 + 0.14 * sin(u_time * 10.5 + float(i) * 2.3);
-        vec3 gDir = normalize(vec3(glw.x - p.x, 0.9, glw.y - p.y));
-        float gWrap = 0.65 + 0.35 * max(dot(N, gDir), 0.0);
-        lit += (albedo + vec3(0.05)) * u_glowColors[i] * exp(-d * d * 2.1) * glw.w * flick * gWrap;
+    if (u_glowCount > 0) {
+        for (int i = 0; i < 8; ++i) {
+            if (i >= u_glowCount) break;
+            vec4 glw = u_glows[i];
+            float d = length(p - glw.xy) / max(glw.z, 0.25);
+            float flick = 0.86 + 0.14 * sin(u_time * 10.5 + float(i) * 2.3);
+            vec3 gDir = normalize(vec3(glw.x - p.x, 0.9, glw.y - p.y));
+            float gWrap = 0.65 + 0.35 * max(dot(N, gDir), 0.0);
+            lit += (albedo + vec3(0.05)) * u_glowColors[i] * exp(-d * d * 2.1) * glw.w * flick * gWrap;
+        }
     }
 
     vec3 outCol = applyFlyoverHaze(tgToSrgb(tgAces(lit * 1.06 * u_lightMix.z)), v_worldPos);
