@@ -45,13 +45,77 @@
 
   const PREVIEW_BASE = IS_HTTP_ORIGIN ? '/web/front/' : '../../web/front/';
   const OFFICIAL_MAPS_FALLBACK = [
-    { name: 'TREASURE.LVL', displayName: 'Treasure', path: 'TREASURE.LVL', category: 'official', previewPath: `${PREVIEW_BASE}preview_treasure.png` },
-    { name: 'GAUNTLET.LVL', displayName: 'Gauntlet', path: 'GAUNTLET.LVL', category: 'official', previewPath: `${PREVIEW_BASE}preview_gauntlet.png` },
-    { name: 'ISLANDS.LVL', displayName: 'Islands', path: 'ISLANDS.LVL', category: 'official', previewPath: `${PREVIEW_BASE}preview_islands.png` },
-    { name: 'MEDIUM.LVL', displayName: 'Medium', path: 'MEDIUM.LVL', category: 'official', previewPath: `${PREVIEW_BASE}preview_medium.png` },
-    { name: 'SMALL.LVL', displayName: 'Small', path: 'SMALL.LVL', category: 'official', previewPath: `${PREVIEW_BASE}preview_small.png` },
-    { name: 'TINY.LVL', displayName: 'Tiny', path: 'TINY.LVL', category: 'official', previewPath: `${PREVIEW_BASE}preview_tiny.png` },
+    { file: 'TREASURE.LVL', name: 'TREASURE.LVL', displayName: 'Treasure', path: 'TREASURE.LVL', category: 'official', original: true, width: 60, height: 60, minutes: 20, players: 4, plays: 0, previewPath: `${PREVIEW_BASE}preview_treasure.png`, thumb: `${PREVIEW_BASE}preview_treasure.png` },
+    { file: 'GAUNTLET.LVL', name: 'GAUNTLET.LVL', displayName: 'Gauntlet', path: 'GAUNTLET.LVL', category: 'official', original: true, width: 60, height: 60, minutes: 20, players: 4, plays: 0, previewPath: `${PREVIEW_BASE}preview_gauntlet.png`, thumb: `${PREVIEW_BASE}preview_gauntlet.png` },
+    { file: 'ISLANDS.LVL', name: 'ISLANDS.LVL', displayName: 'Islands', path: 'ISLANDS.LVL', category: 'official', original: true, width: 60, height: 60, minutes: 20, players: 4, plays: 0, previewPath: `${PREVIEW_BASE}preview_islands.png`, thumb: `${PREVIEW_BASE}preview_islands.png` },
+    { file: 'MEDIUM.LVL', name: 'MEDIUM.LVL', displayName: 'Medium', path: 'MEDIUM.LVL', category: 'official', original: true, width: 40, height: 40, minutes: 15, players: 4, plays: 0, previewPath: `${PREVIEW_BASE}preview_medium.png`, thumb: `${PREVIEW_BASE}preview_medium.png` },
+    { file: 'SMALL.LVL', name: 'SMALL.LVL', displayName: 'Small', path: 'SMALL.LVL', category: 'official', original: true, width: 31, height: 31, minutes: 12, players: 4, plays: 0, previewPath: `${PREVIEW_BASE}preview_small.png`, thumb: `${PREVIEW_BASE}preview_small.png` },
+    { file: 'TINY.LVL', name: 'TINY.LVL', displayName: 'Tiny', path: 'TINY.LVL', category: 'official', original: true, width: 20, height: 20, minutes: 10, players: 4, plays: 0, previewPath: `${PREVIEW_BASE}preview_tiny.png`, thumb: `${PREVIEW_BASE}preview_tiny.png` },
   ];
+
+  function percentEncodeMapParam(name) {
+    const s = String(name || '');
+    let out = '';
+    for (let i = 0; i < s.length; i++) {
+      const ch = s.charAt(i);
+      if (/[A-Za-z0-9\-._~]/.test(ch)) {
+        out += ch;
+      } else {
+        const code = s.charCodeAt(i);
+        if (code <= 0x7f) {
+          out += '%' + code.toString(16).toUpperCase().padStart(2, '0');
+        } else {
+          out += encodeURIComponent(ch);
+        }
+      }
+    }
+    return out;
+  }
+
+  function formatDisplayFromFile(fileName, isOriginal) {
+    const base = String(fileName || '').replace(/^.*[\\/]/, '').replace(/\.lvl$/i, '').trim();
+    if (!base) return 'Unknown Map';
+    if (isOriginal || (base === base.toUpperCase() && /^[A-Z0-9 _-]+$/.test(base))) {
+      return base
+        .toLowerCase()
+        .replace(/(^|\s|[_-])([a-z])/g, (_m, sep, ch) => sep + ch.toUpperCase());
+    }
+    return base;
+  }
+
+  function mapServerEntryToClient(raw, baseUrl) {
+    if (!raw || typeof raw !== 'object') return null;
+    const file = typeof raw.file === 'string' ? raw.file : typeof raw.name === 'string' ? raw.name : '';
+    if (!file) return null;
+    const isOriginal = raw.original === true;
+    const maker = typeof raw.maker === 'string' ? raw.maker : '';
+    const rawThumb = typeof raw.thumb === 'string' ? raw.thumb.trim() : '';
+    const resolvedThumb = rawThumb
+      ? (/^https?:\/\//i.test(rawThumb) ? rawThumb : (rawThumb.startsWith('/') && baseUrl ? `${baseUrl}${rawThumb}` : rawThumb))
+      : '';
+    return {
+      file,
+      name: file,
+      displayName: formatDisplayFromFile(file, isOriginal),
+      path: file,
+      category: isOriginal ? 'official' : maker ? 'approved' : 'community',
+      original: isOriginal,
+      approved: Boolean(maker),
+      width: typeof raw.width === 'number' ? raw.width : 0,
+      height: typeof raw.height === 'number' ? raw.height : 0,
+      minutes: typeof raw.minutes === 'number' ? raw.minutes : 0,
+      players: typeof raw.players === 'number' ? raw.players : 4,
+      plays: typeof raw.plays === 'number' && Number.isFinite(raw.plays) ? Math.max(0, Math.floor(raw.plays)) : 0,
+      description: typeof raw.description === 'string' ? raw.description : '',
+      maker,
+      kind: typeof raw.kind === 'string' ? raw.kind : 'classic',
+      online: raw.online !== false,
+      online_why: typeof raw.online_why === 'string' ? raw.online_why : '',
+      heavy: raw.heavy === true,
+      thumb: resolvedThumb,
+      previewPath: resolvedThumb,
+    };
+  }
 
   function buildBrowserFillBotsPlan(bots) {
     if (!Array.isArray(bots) || bots.length === 0) return '';
@@ -112,11 +176,76 @@
     return '';
   }
 
-  function computeLobbyPool(takenCount, batchSize) {
-    const size = Number.isInteger(batchSize) && batchSize > 0 ? batchSize : 50;
+  function computeLobbyPool(takenCount, baseSize, stepSize) {
+    if (root.AntsLobbyPool && typeof root.AntsLobbyPool.computeLobbyPool === 'function') {
+      return root.AntsLobbyPool.computeLobbyPool(takenCount, baseSize, stepSize);
+    }
+    const base = Number.isInteger(baseSize) && baseSize > 0 ? baseSize : 50;
+    const step = Number.isInteger(stepSize) && stepSize > 0 ? stepSize : 10;
     const taken = typeof takenCount === 'number' && Number.isFinite(takenCount) && takenCount > 0 ? Math.floor(takenCount) : 0;
-    const totalSlots = (Math.floor(taken / size) + 1) * size;
+    const totalSlots = taken < base ? base : base + (Math.floor((taken - base) / step) + 1) * step;
     return { totalSlots, takenCount: taken, emptySlots: totalSlots - taken };
+  }
+
+  function parseRoomSlot(code) {
+    if (root.AntsLobbyPool && typeof root.AntsLobbyPool.parseRoomSlot === 'function') {
+      return root.AntsLobbyPool.parseRoomSlot(code);
+    }
+    if (typeof code !== 'string') return 0;
+    const s = code.trim().toLowerCase();
+    const m = /^(?:room|bot)-([1-9][0-9]{0,5})$/.exec(s) || /^p([1-9][0-9]{0,5})-[a-z0-9_-]+$/.exec(s);
+    return m ? Number(m[1]) || 0 : 0;
+  }
+
+  function roomCodeForSlot(slotNumber, isPrivate) {
+    if (root.AntsLobbyPool && typeof root.AntsLobbyPool.roomCodeForSlot === 'function') {
+      return root.AntsLobbyPool.roomCodeForSlot(slotNumber, isPrivate);
+    }
+    const slot = Number.isInteger(slotNumber) && slotNumber >= 1 ? slotNumber : 1;
+    if (!isPrivate) return `room-${slot}`;
+    const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+    let suffix = '';
+    for (let i = 0; i < 6; i++) suffix += chars[Math.floor(Math.random() * chars.length)];
+    return `p${slot}-${suffix}`;
+  }
+
+  function computeSlotLayout(lobbies, live, baseSize, stepSize) {
+    if (root.AntsLobbyPool && typeof root.AntsLobbyPool.computeSlotLayout === 'function') {
+      return root.AntsLobbyPool.computeSlotLayout(lobbies, live, baseSize, stepSize);
+    }
+    const lobbyList = Array.isArray(lobbies) ? lobbies : [];
+    const liveList = Array.isArray(live) ? live : [];
+    const pool = computeLobbyPool(lobbyList.length + liveList.length, baseSize, stepSize);
+    const emptySlotNumbers = [];
+    for (let n = pool.takenCount + 1; n <= pool.totalSlots; n++) emptySlotNumbers.push(n);
+    return {
+      ...pool,
+      emptySlotNumbers,
+      occupiedSlots: [],
+      firstAvailableSlot: pool.takenCount + 1,
+      lobbies: lobbyList.map((r, i) => ({ ...r, slot: i + 1 })),
+      live: liveList.map((m, i) => ({ ...m, slot: lobbyList.length + i + 1 })),
+    };
+  }
+
+  function normalizeLightingPreset(raw) {
+    if (typeof raw !== 'string') return '';
+    const v = raw.trim().toLowerCase();
+    return v === 'day' || v === 'sunset' || v === 'night' || v === 'twilight' || v === 'overcast' ? v : '';
+  }
+
+  function subscribeDeeplinkEvent(callback) {
+    if (typeof callback !== 'function') return () => {};
+    const onEvent = (ev) => {
+      const detail = ev && ev.detail;
+      const room = typeof detail === 'string' ? detail : detail && typeof detail.room === 'string' ? detail.room : '';
+      if (room) callback(room);
+    };
+    if (typeof root.addEventListener === 'function') {
+      root.addEventListener('ants:deeplink-join', onEvent);
+      return () => root.removeEventListener('ants:deeplink-join', onEvent);
+    }
+    return () => {};
   }
 
   function normalizeTheme(raw) {
@@ -199,7 +328,22 @@
           gameRunning: false,
         };
       },
-      async listMaps() { return OFFICIAL_MAPS_FALLBACK.map((m) => ({ ...m })); },
+      async listMaps() {
+        const baseUrl = WEB_SERVER_URL;
+        let res = await fetchJson(`${baseUrl}/maps/all`, 4500);
+        if (!res.ok || !res.data || !Array.isArray(res.data.maps)) {
+          res = await fetchJson(`${baseUrl}/maps`, 4500);
+        }
+        if (res.ok && res.data && Array.isArray(res.data.maps) && res.data.maps.length > 0) {
+          const out = [];
+          for (const raw of res.data.maps) {
+            const entry = mapServerEntryToClient(raw, baseUrl);
+            if (entry) out.push(entry);
+          }
+          if (out.length > 0) return out;
+        }
+        return OFFICIAL_MAPS_FALLBACK.map((m) => ({ ...m }));
+      },
       async loadSettings() {
         const s = readJsonStorage(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS);
         s.theme = normalizeTheme(s.theme);
@@ -238,7 +382,7 @@
           lobbies,
           live,
           stats,
-          pool: computeLobbyPool(lobbies.length + live.length, 50),
+          pool: computeLobbyPool(lobbies.length + live.length, 50, 10),
           fetchedAt: Date.now(),
           error: online ? '' : lobbiesRes.error || liveRes.error || statsRes.error || 'Offline',
         };
@@ -256,20 +400,85 @@
         }
         return { ok: false, source: 'none', serverUrl: baseUrl, items: [], total: 0, error: 'Match history is unavailable.' };
       },
+      async fetchMatchDetail(matchId) {
+        const baseUrl = WEB_SERVER_URL;
+        const cleanId = typeof matchId === 'string' ? matchId.trim() : '';
+        if (!cleanId) return { ok: false, status: 400, serverUrl: baseUrl, record: null, error: 'Missing match ID.' };
+        const res = await fetchJson(`${baseUrl}/history/${encodeURIComponent(cleanId)}`, 6000);
+        if (res.ok && res.data && typeof res.data === 'object') {
+          return { ok: true, status: 200, serverUrl: baseUrl, data: res.data, record: res.data, error: '' };
+        }
+        return { ok: false, status: 0, serverUrl: baseUrl, data: null, record: null, error: res.error || 'Match stats are unavailable.' };
+      },
+      async fetchDeathMap(mapName) {
+        const baseUrl = WEB_SERVER_URL;
+        const cleanMap = typeof mapName === 'string' ? mapName.trim() : '';
+        if (!cleanMap) return { ok: false, status: 400, serverUrl: baseUrl, deaths: null, error: 'Missing map name.' };
+        const res = await fetchJson(`${baseUrl}/history/deaths?map=${percentEncodeMapParam(cleanMap)}`, 6000);
+        if (res.ok && res.data && typeof res.data === 'object') {
+          return { ok: true, status: 200, serverUrl: baseUrl, deaths: res.data, data: res.data, error: '' };
+        }
+        return { ok: false, status: 0, serverUrl: baseUrl, deaths: null, data: null, error: res.error || 'Death map data is unavailable.' };
+      },
       async launchGame(options) {
         const baseUrl = WEB_SERVER_URL;
         const opts = options && typeof options === 'object' ? options : {};
+        const lighting = normalizeLightingPreset(opts.lighting);
         if (opts.liveId) {
-          const watchUrl = `${baseUrl}/play?live=${encodeURIComponent(opts.liveId)}&view=3d&hud-art=new`;
+          const params = new URLSearchParams();
+          params.set('live', String(opts.liveId));
+          if (lighting) params.set('lighting', lighting);
+          params.set('view', '3d');
+          params.set('hud-art', 'new');
+          const watchUrl = `${baseUrl}/play?${params.toString()}`;
           root.open(watchUrl, '_blank', 'noopener,noreferrer');
           return { ok: true, mode: 'browser', url: watchUrl };
         }
         if (opts.replayFile) {
-          const replayUrl = `${baseUrl}/play?replay=${encodeURIComponent(opts.replayFile)}&view=3d&hud-art=new`;
+          const params = new URLSearchParams();
+          params.set('replay', String(opts.replayFile));
+          if (lighting) params.set('lighting', lighting);
+          params.set('view', '3d');
+          params.set('hud-art', 'new');
+          const replayUrl = `${baseUrl}/play?${params.toString()}`;
           root.open(replayUrl, '_blank', 'noopener,noreferrer');
           return { ok: true, mode: 'browser', url: replayUrl };
         }
         if (opts.room || opts.joinUrl) {
+          if (
+            opts.rejoinEntry &&
+            typeof opts.rejoinEntry === 'object' &&
+            typeof opts.rejoinEntry.name === 'string' &&
+            typeof opts.rejoinEntry.text === 'string'
+          ) {
+            try {
+              if (root.localStorage) {
+                root.localStorage.setItem(opts.rejoinEntry.name, opts.rejoinEntry.text);
+              }
+            } catch (_err) {}
+          } else if (
+            typeof opts.seatKey === 'string' &&
+            /^[0-9a-fA-F]{32}$/.test(opts.seatKey.trim()) &&
+            !/^0+$/.test(opts.seatKey.trim()) &&
+            typeof opts.room === 'string' &&
+            opts.room.trim() &&
+            Number.isInteger(opts.seat) &&
+            opts.seat >= 0 &&
+            opts.seat <= 3
+          ) {
+            try {
+              if (root.localStorage) {
+                const wsAddr = baseUrl.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://') + '/ws';
+                const keyName = `ants.rejoin.${opts.room.trim()}.${opts.seat}`;
+                const keyPayload = JSON.stringify({
+                  k: opts.seatKey.trim().toLowerCase(),
+                  s: wsAddr,
+                  t: Date.now(),
+                });
+                root.localStorage.setItem(keyName, keyPayload);
+              }
+            } catch (_err) {}
+          }
           const params = new URLSearchParams();
           params.set('join', '/ws');
           if (opts.room) params.set('room', String(opts.room));
@@ -295,6 +504,7 @@
               try { if (root.sessionStorage) root.sessionStorage.setItem('ants.joinas', cleanName); } catch (_err) {}
             }
           }
+          if (lighting) params.set('lighting', lighting);
           params.set('view', '3d');
           params.set('hud-art', 'new');
           const playUrl = `${baseUrl}/play?${params.toString()}`;
@@ -314,6 +524,7 @@
             try { if (root.sessionStorage) root.sessionStorage.setItem('ants.joinas', cleanName); } catch (_err) {}
           }
         }
+        if (lighting) params.set('lighting', lighting);
         params.set('view', '3d');
         params.set('hud-art', 'new');
         const localUrl = `${baseUrl}/play?${params.toString()}`;
@@ -353,6 +564,9 @@
         statusListeners.add(callback);
         return () => statusListeners.delete(callback);
       },
+      onDeeplinkJoin(callback) {
+        return subscribeDeeplinkEvent(callback);
+      },
       windowControl() {},
     };
   }
@@ -363,6 +577,14 @@
       getPlatformInfo: () => bridge.getPlatformInfo(),
       listMaps: () => bridge.listMaps(),
       fetchMatchHistory: (options) => bridge.fetchMatchHistory(options),
+      fetchMatchDetail: (id) =>
+        typeof bridge.fetchMatchDetail === 'function'
+          ? bridge.fetchMatchDetail(id)
+          : bridge.fetchMatchHistory({ action: 'detail', id }),
+      fetchDeathMap: (mapName) =>
+        typeof bridge.fetchDeathMap === 'function'
+          ? bridge.fetchDeathMap(mapName)
+          : bridge.fetchMatchHistory({ action: 'deaths', map: mapName }),
       loadSettings: () => bridge.loadSettings(),
       saveSettings: (patch) => bridge.saveSettings(patch),
       loadGameSettings: () => bridge.loadGameSettings(),
@@ -376,6 +598,20 @@
       launchGame: (options) => bridge.launchGame(options),
       pickBinary: () => bridge.pickBinary(),
       onGameStatus: (callback) => bridge.onGameStatus(callback),
+      onDeeplinkJoin: (callback) => {
+        if (typeof callback !== 'function') return () => {};
+        const unsubEvent = subscribeDeeplinkEvent(callback);
+        const unsubIpc = typeof bridge.onDeeplinkJoin === 'function'
+          ? bridge.onDeeplinkJoin((payload) => {
+              const room = typeof payload === 'string' ? payload : payload && typeof payload.room === 'string' ? payload.room : '';
+              if (room) callback(room);
+            })
+          : () => {};
+        return () => {
+          unsubEvent();
+          unsubIpc();
+        };
+      },
       windowControl: (action) => (typeof bridge.windowControl === 'function' ? bridge.windowControl(action) : undefined),
     };
   }
@@ -383,6 +619,10 @@
   const hasElectronBridge = typeof root.antsBridge === 'object' && root.antsBridge !== null && typeof root.antsBridge.getPlatformInfo === 'function';
   const adapter = hasElectronBridge ? createElectronAdapter(root.antsBridge) : createWebBridge();
   adapter.computeLobbyPool = computeLobbyPool;
+  adapter.parseRoomSlot = parseRoomSlot;
+  adapter.roomCodeForSlot = roomCodeForSlot;
+  adapter.computeSlotLayout = computeSlotLayout;
+  adapter.lobbyPool = root.AntsLobbyPool || null;
   adapter.normalizeServerUrl = normalizeServerUrl;
   adapter.DEFAULT_SETTINGS = { ...DEFAULT_SETTINGS };
   adapter.DEFAULT_GAME_SETTINGS = { ...DEFAULT_GAME_SETTINGS };

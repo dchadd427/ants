@@ -6,6 +6,14 @@ contextBridge.exposeInMainWorld('antsBridge', {
   getPlatformInfo: () => ipcRenderer.invoke('platform:info'),
   listMaps: () => ipcRenderer.invoke('maps:list'),
   fetchMatchHistory: (options) => ipcRenderer.invoke('history:fetch', options),
+  fetchMatchDetail: (id) => ipcRenderer.invoke('history:detail', id),
+  fetchDeathMap: (mapName) => ipcRenderer.invoke('history:deaths', mapName),
+  onDeeplinkJoin: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('deeplink:join', listener);
+    return () => ipcRenderer.removeListener('deeplink:join', listener);
+  },
   loadSettings: () => ipcRenderer.invoke('settings:load'),
   saveSettings: (patch) => ipcRenderer.invoke('settings:save', patch),
   loadGameSettings: () => ipcRenderer.invoke('gameSettings:load'),

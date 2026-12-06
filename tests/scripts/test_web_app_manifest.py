@@ -35,7 +35,9 @@ from size_limits import APP_ICONS_BUDGET, APP_MANIFEST_BUDGET, FAVICON_BUDGET  #
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from private_files import needs, present  # noqa: E402
 
-THEME = "#2b5f43"                  # the outermost line of the pages' green frame (web/lobby.html)
+THEME = "#2b5f43"                  # the outermost line of the classic front page's green frame (web/lobby.html)
+THEMED_THEME_COLOR = "#070b10"     # default Colony Obsidian background on pages migrated to the 15-theme system
+THEMED_PAGES = {"web/shell.html", "web/matches.html", "web/match.html", "web/legal.html", "web/mapmaker.html", "web/404.html", "web/50x.html"}
 BACKGROUND = "#db4b13"             # the orange of the game's menus (web/front/clay.png is this with a little noise)
 PAGES = ["web/shell.html", "web/lobby.html", "web/matches.html", "web/match.html", "web/legal.html", "web/mapmaker.html", "web/404.html", "web/50x.html", "asset_catalog/index.html"]   # (and the changelog page, made by a tool)
 SHORTCUT_PAGES = {"/matches": "web/matches.html", "/mapmaker": "web/mapmaker.html"}
@@ -119,13 +121,15 @@ def digits(path):
 def head_lines(text):
     """The head lines of the web app in a page, as written (stripped)."""
     head = text[text.index("<head"):text.index("</head>")]
-    return [line.strip() for line in head.splitlines() if re.search(r'rel="manifest"|name="theme-color"|rel="apple-touch-icon"|apple-mobile-web-app-title', line)]
+    return [line.strip() for line in head.splitlines() if line.strip().startswith(("<link ", "<meta ")) and re.search(r'rel="manifest"|name="theme-color"|rel="apple-touch-icon"|apple-mobile-web-app-title', line)]
 
 
 MANIFEST_TEXT = read("web", "manifest.webmanifest")
 MANIFEST = json.loads(MANIFEST_TEXT)
 WANT_HEAD = ['<link rel="manifest" href="/manifest.webmanifest">', '<meta name="theme-color" content="%s">' % THEME,
              '<link rel="apple-touch-icon" href="/app/apple-touch-icon.png?v=%s">' % digits("web/app/apple-touch-icon.png"), '<meta name="apple-mobile-web-app-title" content="Ants!">']
+WANT_HEAD_THEMED = ['<link rel="manifest" href="/manifest.webmanifest">', '<meta name="theme-color" content="%s">' % THEMED_THEME_COLOR,
+                    '<link rel="apple-touch-icon" href="/app/apple-touch-icon.png?v=%s">' % digits("web/app/apple-touch-icon.png"), '<meta name="apple-mobile-web-app-title" content="Ants!">']
 
 
 class TheManifest(unittest.TestCase):
@@ -205,13 +209,16 @@ class TheHeadLines(unittest.TestCase):
             pages["the changelog page"] = changelog_page()
         self.assertEqual(len(pages), len(pages_here(PAGES)) + (1 if present("tools/changelog_to_html.py") else 0))
         for name, text in pages.items():
-            self.assertEqual(head_lines(text), WANT_HEAD, name)
+            self.assertEqual(head_lines(text), WANT_HEAD_THEMED if name in THEMED_PAGES else WANT_HEAD, name)
 
     @needs("web/admin.html")
     def test_the_admin_page_has_none_of_them(self):
         text = read("web", "admin.html")
-        self.assertEqual(head_lines(text), [])
+        # Admin is not installable (no manifest / Apple app icon / app title), only carries the synced default theme-color meta.
+        self.assertEqual(head_lines(text), ['<meta name="theme-color" content="%s">' % THEMED_THEME_COLOR])
         self.assertNotIn("manifest", text)
+        self.assertNotIn("apple-touch-icon", text)
+        self.assertNotIn("apple-mobile-web-app-title", text)
 
     def test_no_other_html_page_of_web_is_left_out(self):
         known = {os.path.basename(p) for p in PAGES} | {"admin.html"}

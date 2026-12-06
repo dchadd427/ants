@@ -1,5 +1,6 @@
 #include "ants_app/render3d/units_3d.hpp"
 #include "ants_sim/movement_tables.hpp"
+#include "cgltf.h"
 
 #include <algorithm>
 #include <cmath>
@@ -55,6 +56,44 @@ float srgb_to_linear(float c) noexcept {
 float clamp01(float v) noexcept { return std::clamp(v, 0.0f, 1.0f); }
 float smooth01(float v) noexcept { const float c = clamp01(v); return c * c * (3.0f - 2.0f * c); }
 float lerpf(float a, float b, float u) noexcept { return a + (b - a) * u; }
+
+// Extracts per-pose-row model-space position of `"lunchbox_socket"` from the baked RGBA32F pose texture.
+std::vector<std::array<float, 3>> extract_lunchbox_socket_rows(const uint8_t* glb_bytes,
+                                                               size_t glb_size,
+                                                               const BakedGltfCpu& cpu) {
+    std::vector<std::array<float, 3>> rows;
+    if (glb_bytes == nullptr || glb_size < 20u || cpu.node_count == 0u || cpu.pose_rows == 0u) {
+        return rows;
+    }
+    cgltf_options opts{};
+    cgltf_data* data = nullptr;
+    if (cgltf_parse(&opts, glb_bytes, glb_size, &data) != cgltf_result_success || data == nullptr) {
+        return rows;
+    }
+    int32_t sock_idx = -1;
+    const size_t limit = std::min<size_t>(data->nodes_count, cpu.node_count);
+    for (size_t i = 0; i < limit; ++i) {
+        if (data->nodes[i].name != nullptr && std::strcmp(data->nodes[i].name, "lunchbox_socket") == 0) {
+            sock_idx = static_cast<int32_t>(i);
+            break;
+        }
+    }
+    cgltf_free(data);
+    if (sock_idx < 0) {
+        return rows;
+    }
+    const size_t row_floats = static_cast<size_t>(cpu.node_count) * 12u;
+    const size_t node_off = static_cast<size_t>(sock_idx) * 12u;
+    if (cpu.pose_rgba32f.size() < static_cast<size_t>(cpu.pose_rows) * row_floats) {
+        return rows;
+    }
+    rows.resize(cpu.pose_rows);
+    for (uint32_t r = 0; r < cpu.pose_rows; ++r) {
+        const float* n = cpu.pose_rgba32f.data() + static_cast<size_t>(r) * row_floats + node_off;
+        rows[r] = {n[3], n[7], n[11]};
+    }
+    return rows;
+}
 
 // Canonical 3D anthill mound heightfield matching the 4x4 volcano anthill geometry
 // (anchor (ac, ar) == entrance tile (bx+1, by+1); model origin at (ac+1, 0, ar+1), scale 4.0).
@@ -318,6 +357,7 @@ bool UnitsRenderer3D::init(const ModelPack& ants_pack,
                 shutdown();
                 return false;
             }
+            lunchbox_sockets_[cls][lod] = extract_lunchbox_socket_rows(ptr, sz, cpu);
             vram_bytes_ += models_[cls][lod].approx_vram_bytes();
         }
     }
@@ -328,6 +368,7 @@ void UnitsRenderer3D::shutdown() noexcept {
     for (size_t cls = 0; cls < kAntClassCount; ++cls) {
         for (size_t lod = 0; lod < kLodCount; ++lod) {
             models_[cls][lod].destroy();
+            lunchbox_sockets_[cls][lod].clear();
         }
         buckets_[cls].clear();
     }
@@ -600,43 +641,109 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                     break;
                 }
                 if (is_infiltrating && dist_cap < 2.25f) {
-                    // Authentic 1998 4-phase Thief Raid (atcr501, 3.51s) synced to the hinged bottlecap:
-                    // Phase 1 (0.00..0.52): creep/pry outside bottlecap facing it as cap flips open
-                    // Phase 2 (0.52..0.74): parabolic arc-leap into bottlecap hole & plunge underground (steala.wav)
-                    // Phase 3 (0.74..0.87): completely underground rummaging inside enemy anthill (stealb.wav)
-                    // Phase 4 (0.87..1.00): pop back up out of bottlecap onto surface before cap slams shut (stealc.wav)
-                    const float stand_wx = hill.cap_wx + 0.12f;
-                    const float stand_wz = hill.cap_wz + 0.18f;
-                    const float stand_y = std::max(anthill_surface_y(hill, stand_wx, stand_wz), 0.14f) + 0.04f;
-                    const float hole_y = std::max(anthill_surface_y(hill, hill.cap_wx, hill.cap_wz), 0.16f);
+                    // Authentic 1998 Thief Raid (`atcr501`, 3.51s) synced 1:1 to `Steal` clip & hinged bottlecap:
+                    // Phase 1 (0.00..1.66s): lookout + two straining pry-yanks right outside the bottlecap rim
+                    // Phase 2 (1.66..2.22s): cap pops open -> EXPLOSIVE FLY-BACK arc away from the hole (steala.wav)
+                    // Phase 3 (2.22..2.38s): crouched landing recoil & coiled spring-up far back from hole
+                    // Phase 4 (2.38..2.80s): FAST headfirst Superman torpedo dive straight down into dark pit (stealb.wav)
+                    // Phase 5 (2.80..3.22s): completely underground rummaging inside enemy anthill
+                    // Phase 6 (3.22..3.51s): snappy pop-out hop straight out of pit before cap slams shut (stealc.wav)
+                    const float stand_wx = hill.cap_wx + 0.44f;
+                    const float stand_wz = hill.cap_wz + 0.26f;
                     yaw = std::atan2(hill.cap_wx - stand_wx, hill.cap_wz - stand_wz);
+                    const float back_x = -std::sin(yaw);
+                    const float back_z = -std::cos(yaw);
+                    // Dead-center of dark circular pit mouth (slightly SE of exact center to stay well clear of NW hinge).
+                    const float pit_wx = hill.cap_wx + back_x * 0.08f;
+                    const float pit_wz = hill.cap_wz + back_z * 0.08f;
+                    const float flyback_wx = stand_wx + back_x * 0.86f;
+                    const float flyback_wz = stand_wz + back_z * 0.86f;
+                    const float stand_y = std::max(anthill_surface_y(hill, stand_wx, stand_wz), 0.12f) + 0.02f;
+                    const float flyback_y = anthill_surface_y(hill, flyback_wx, flyback_wz);
+                    const float hole_y = std::max(anthill_surface_y(hill, pit_wx, pit_wz), 0.16f);
+                    const float t_sec = clip_u * 3.51f;
 
-                    if (clip_u < 0.52f) {
-                        render_wx = stand_wx;
-                        render_wz = stand_wz;
-                        hill_y = stand_y;
-                    } else if (clip_u < 0.74f) {
-                        const float t = smooth01((clip_u - 0.52f) / 0.22f);
-                        render_wx = lerpf(stand_wx, hill.cap_wx, t);
-                        render_wz = lerpf(stand_wz, hill.cap_wz, t);
-                        burrow_depth = smooth01((clip_u - 0.59f) / 0.15f);
-                        const float leap_arc = 0.28f * std::sin(std::clamp((clip_u - 0.52f) / 0.14f, 0.0f, 1.0f) * 3.14159265f);
-                        ant_scale *= lerpf(1.0f, 0.48f, burrow_depth * burrow_depth);
-                        hill_y = lerpf(stand_y, hole_y, t) + leap_arc - 0.34f * burrow_depth;
-                    } else if (clip_u < 0.87f) {
-                        render_wx = hill.cap_wx;
-                        render_wz = hill.cap_wz;
+                    // Piecewise-linear pitch matching `Steal` root_eulers so we compensate `strip_root_xz`
+                    // foot-pivot displacement and keep Thief's COM & head aimed dead-center into the dark pit!
+                    auto sample_steal_pitch = [](float t) noexcept -> float {
+                        static constexpr float kT[12] = {
+                            1.44f, 1.66f, 1.78f, 1.94f, 2.08f, 2.22f,
+                            2.38f, 2.50f, 2.62f, 2.72f, 2.80f, 3.22f
+                        };
+                        static constexpr float kRx[12] = {
+                            +0.20f, -0.34f, -0.68f, -0.96f, -0.64f, -0.14f,
+                            +0.34f, +1.48f, +2.38f, +2.86f, +3.02f, +3.02f
+                        };
+                        if (t <= kT[0]) return 0.0f;
+                        for (int i = 0; i < 11; ++i) {
+                            if (t <= kT[i + 1]) {
+                                const float frac = (t - kT[i]) / std::max(1e-4f, kT[i + 1] - kT[i]);
+                                return lerpf(kRx[i], kRx[i + 1], frac);
+                            }
+                        }
+                        return 0.0f;
+                    };
+
+                    if (t_sec < 1.66f) {
+                        // Subtle pull-back brace during Yank #1 (1.06..1.36s) and Straining Yank #2 (1.46..1.66s).
+                        float pull_back = 0.0f;
+                        if (t_sec >= 1.06f && t_sec < 1.36f) {
+                            pull_back = 0.08f * std::sin(((t_sec - 1.06f) / 0.30f) * 3.14159265f);
+                        } else if (t_sec >= 1.46f) {
+                            pull_back = 0.14f * smooth01((t_sec - 1.46f) / 0.20f);
+                        }
+                        render_wx = stand_wx + back_x * pull_back;
+                        render_wz = stand_wz + back_z * pull_back;
+                        hill_y = std::max(anthill_surface_y(hill, render_wx, render_wz), 0.08f) + 0.02f;
+                    } else if (t_sec < 2.22f) {
+                        // Explosive fly-back off the snapping bottlecap! COM glides smoothly back while clip flips in air.
+                        const float u = clamp01((t_sec - 1.66f) / 0.56f);
+                        const float fly_t = 1.0f - (1.0f - u) * (1.0f - u);
+                        const float com_wx = lerpf(stand_wx + back_x * 0.14f, flyback_wx, fly_t);
+                        const float com_wz = lerpf(stand_wz + back_z * 0.14f, flyback_wz, fly_t);
+                        const float com_comp = 0.43f * std::sin(sample_steal_pitch(t_sec)) * ant_scale;
+                        render_wx = com_wx + back_x * com_comp;
+                        render_wz = com_wz + back_z * com_comp;
+                        const float slope_clear = 0.06f * std::sin(u * 3.14159265f);
+                        hill_y = lerpf(stand_y, flyback_y, fly_t) + slope_clear;
+                    } else if (t_sec < 2.38f) {
+                        // Crisp crouched landing beat & spring-up coil before rocketing into the dive!
+                        const float u = smooth01((t_sec - 2.22f) / 0.16f);
+                        const float com_wx = lerpf(flyback_wx, flyback_wx - back_x * 0.10f, u);
+                        const float com_wz = lerpf(flyback_wz, flyback_wz - back_z * 0.10f, u);
+                        const float com_comp = 0.43f * std::sin(sample_steal_pitch(t_sec)) * ant_scale;
+                        render_wx = com_wx + back_x * com_comp;
+                        render_wz = com_wz + back_z * com_comp;
+                        hill_y = anthill_surface_y(hill, com_wx, com_wz);
+                    } else if (t_sec < 2.80f) {
+                        // FAST headfirst Superman torpedo dive straight down into the open dark bottlecap pit!
+                        // Keeps Thief near full size (no toy shrinking) while dropping deep into the opaque pit
+                        // so head -> torso -> kicking legs vanish naturally into the dark opening just like 1998!
+                        const float u = clamp01((t_sec - 2.38f) / 0.42f);
+                        const float dive_t = smooth01(u / 0.78f);
+                        const float com_wx = lerpf(flyback_wx - back_x * 0.10f, pit_wx, dive_t);
+                        const float com_wz = lerpf(flyback_wz - back_z * 0.10f, pit_wz, dive_t);
+                        burrow_depth = smooth01((t_sec - 2.56f) / 0.24f);
+                        ant_scale *= lerpf(1.0f, 0.78f, burrow_depth * burrow_depth);
+                        const float com_comp = 0.43f * std::sin(sample_steal_pitch(t_sec)) * ant_scale;
+                        render_wx = com_wx + back_x * com_comp;
+                        render_wz = com_wz + back_z * com_comp;
+                        const float dive_arc = 0.12f * std::sin(clamp01(u / 0.60f) * 3.14159265f);
+                        hill_y = lerpf(flyback_y, hole_y, dive_t) + dive_arc - 1.18f * burrow_depth;
+                    } else if (t_sec < 3.22f) {
+                        render_wx = pit_wx;
+                        render_wz = pit_wz;
                         burrow_depth = 1.0f;
-                        ant_scale *= 0.48f;
-                        hill_y = hole_y - 0.34f;
+                        ant_scale *= 0.78f;
+                        hill_y = hole_y - 1.18f;
                     } else {
-                        const float t = smooth01((clip_u - 0.87f) / 0.13f);
-                        render_wx = lerpf(hill.cap_wx, stand_wx, t);
-                        render_wz = lerpf(hill.cap_wz, stand_wz, t);
-                        burrow_depth = 1.0f - smooth01((clip_u - 0.87f) / 0.08f);
-                        const float pop_arc = 0.18f * std::sin(t * 3.14159265f);
-                        ant_scale *= lerpf(1.0f, 0.48f, burrow_depth * burrow_depth);
-                        hill_y = lerpf(hole_y, stand_y, t) + pop_arc - 0.34f * burrow_depth;
+                        // Snappy pop-out hop straight up out of dark pit right before bottlecap slams shut!
+                        const float u = smooth01((t_sec - 3.22f) / 0.29f);
+                        render_wx = lerpf(pit_wx, stand_wx, u);
+                        render_wz = lerpf(pit_wz, stand_wz, u);
+                        burrow_depth = 1.0f - smooth01((t_sec - 3.22f) / 0.14f);
+                        ant_scale *= lerpf(1.0f, 0.78f, burrow_depth * burrow_depth);
+                        hill_y = lerpf(hole_y, stand_y, u) - 0.96f * burrow_depth;
                     }
                     break;
                 }
@@ -683,32 +790,46 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         }
 
         if (ant.is_holding && !submerged && !is_burn_overlay && burrow_depth < 0.35f) {
-            const float carry_mul = ant_scale / 1.15f;
             const float box_fade = 1.0f - smooth01((burrow_depth - 0.10f) / 0.25f);
-            const float fx = std::sin(yaw);
-            const float fz = std::cos(yaw);
-            const float rx = -std::cos(yaw);
-            const float rz = std::sin(yaw);
+            // Attach lunchbox top handle grip (`y = 0.698` in lunchbox.glb) directly inside the
+            // animated `lunchbox_socket` node (under `forearm_left`) using exact GPU pose-row interpolation!
+            constexpr float kLunchboxHandleGripY = 0.698f;
+            // +114 deg cancels lunchbox.glb's -24 deg bake -> +90 deg so handle runs front-to-back & clasp faces outward.
+            constexpr float kLunchboxSideYawOffset = 1.98967535f;
+            const float box_scale = 0.455f * ant_scale * box_fade;
 
-            const bool is_combat = (ant.type == ants::sim::AntType::Combat);
-            const bool walking_now = is_walk_clip || (ant.state == ants::sim::UnitState::Walking);
-            const float phi = walk_phase * 6.2831853f;
-            const float swing = walking_now ? std::sin(phi) : 0.0f;
-            const float fwd_off = is_combat
-                ? (0.24f + (walking_now ? (0.16f * swing) : 0.0f)) * carry_mul
-                : (walking_now ? (0.14f * swing) : 0.04f) * carry_mul;
-            const float side_off = (is_combat ? 0.52f : 0.28f) * carry_mul;
-            const float base_y = (is_combat ? 0.22f : 0.16f) * carry_mul * box_fade;
-            const float arc_lift = walking_now ? (0.03f * carry_mul * swing * swing) : 0.0f;
+            const auto& sock_rows = lunchbox_sockets_[cls_idx][active_lod_];
+            float mp_x = (ant.type == ants::sim::AntType::Combat) ? 0.46f : 0.26f;
+            float mp_y = 0.41f;
+            float mp_z = (ant.type == ants::sim::AntType::Combat) ? 0.40f : 0.16f;
+            if (!sock_rows.empty()) {
+                const int max_r = static_cast<int>(sock_rows.size()) - 1;
+                const float pr = std::clamp(pose_row, 0.0f, static_cast<float>(max_r));
+                const int rA = static_cast<int>(std::floor(pr));
+                const int rCap = std::clamp(static_cast<int>(std::floor(clip_max_row + 0.5f)), rA, max_r);
+                const int rB = std::min(rA + 1, rCap);
+                const float frac = pr - std::floor(pr);
+                const auto& pA = sock_rows[static_cast<size_t>(rA)];
+                const auto& pB = sock_rows[static_cast<size_t>(rB)];
+                mp_x = lerpf(pA[0], pB[0], frac);
+                mp_y = lerpf(pA[1], pB[1], frac);
+                mp_z = lerpf(pA[2], pB[2], frac);
+            }
+
+            const float cs = std::cos(yaw);
+            const float sn = std::sin(yaw);
+            const float sock_wx = render_wx + (mp_x * cs + mp_z * sn) * ant_scale;
+            const float sock_wy = y_base + mp_y * ant_scale;
+            const float sock_wz = render_wz + (-mp_x * sn + mp_z * cs) * ant_scale;
 
             InstanceData3D box{};
-            box.x = render_wx + rx * side_off + fx * fwd_off;
-            box.y = hill_y + base_y + arc_lift;
-            box.z = render_wz + rz * side_off + fz * fwd_off;
-            box.yaw = yaw + 1.57079633f;
+            box.x = sock_wx;
+            box.y = std::max(hill_y + 0.015f, sock_wy - kLunchboxHandleGripY * box_scale);
+            box.z = sock_wz;
+            box.yaw = yaw + kLunchboxSideYawOffset;
             box.pose_row = 0.0f;
             box.clip_max_row = 0.0f;
-            box.scale = (is_combat ? 0.70f : 0.56f) * carry_mul * box_fade;
+            box.scale = box_scale;
             box.extra = 0.0f;
             box.team_id = 0.0f;
             box.allow_underwater = 0.0f;

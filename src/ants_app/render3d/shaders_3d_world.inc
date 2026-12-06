@@ -315,12 +315,13 @@ float tgSlateCrack(vec2 aBase, vec2 uv, float rotQ, vec2 wp) {
     return smoothstep(0.545, 0.405, lum);
 }
 
-// Crisp 4-tap rotated PCF (interleaved gradient noise rotation): smoother penumbras at <45% bandwidth of 9-tap!
+// Smooth 9-tap (3x3) PCF on desktop (4096x4096 shadow map); fast 2-tap rotated PCF on WebGL2.
 float sampleTileShadow(vec3 wp) {
     if (u_useShadowMap == 0) return 1.0;
     vec4 lp = u_lightViewProj * vec4(wp, 1.0);
     vec3 proj = lp.xyz / lp.w * 0.5 + 0.5;
     if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z >= 0.999) return 1.0;
+#ifdef ANTS_WEBGL
     float z = proj.z - 0.00075;
     float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
     float r = u_shadowTexel * 1.18;
@@ -330,13 +331,18 @@ float sampleTileShadow(vec3 wp) {
     float vis = 0.0;
     vis += (z <= texture(u_shadowMap, proj.xy + d0).r) ? 1.0 : 0.0;
     vis += (z <= texture(u_shadowMap, proj.xy - d0).r) ? 1.0 : 0.0;
-#ifdef ANTS_WEBGL
     return vis * 0.5;
 #else
-    vec2 d1 = vec2(-sa - ca, ca - sa) * 0.65;
-    vis += (z <= texture(u_shadowMap, proj.xy + d1).r) ? 1.0 : 0.0;
-    vis += (z <= texture(u_shadowMap, proj.xy - d1).r) ? 1.0 : 0.0;
-    return vis * 0.25;
+    float z = proj.z - 0.00045;
+    float stepT = u_shadowTexel * 1.05;
+    float vis = 0.0;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            vec2 off = vec2(float(dx), float(dy)) * stepT;
+            vis += (z <= texture(u_shadowMap, proj.xy + off).r) ? 1.0 : 0.0;
+        }
+    }
+    return vis * (1.0 / 9.0);
 #endif
 }
 

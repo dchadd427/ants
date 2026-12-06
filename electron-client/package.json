@@ -21,6 +21,12 @@
   "build": {
     "appId": "org.playants.ants-and-uncles",
     "productName": "Ants & Uncles",
+    "protocols": [
+      {
+        "name": "Ants & Uncles",
+        "schemes": ["ants3d"]
+      }
+    ],
     "publish": [
       {
         "provider": "github",
@@ -48,6 +54,11 @@
         "from": "../Community-Maps",
         "to": "Community-Maps",
         "filter": ["**/*"]
+      },
+      {
+        "from": "../web/front",
+        "to": "web/front",
+        "filter": ["name_letters.js", "lobby_net.js", "LibreFranklin-Medium.ttf", "preview_*.png"]
       }
     ],
     "win": {

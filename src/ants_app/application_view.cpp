@@ -329,7 +329,10 @@ void Application::interrupt_opening_fly_in() {
 
 // The viewer took the view: Manual, and the page is told (ReplayValue::CameraTaken counts it, and says so once in a visit)
 void Application::take_camera() {
-    if (replay_mode_ && auto_camera_.take()) ++camera_taken_;
+    if (replay_mode_ && auto_camera_.take()) {
+        ++camera_taken_;
+        sync_replay_dock_hud();
+    }
 }
 
 // A frame of a replay: the model says where the view should be (Auto: it is locked on the biggest action and glides along with it; a zoom of the viewer's is followed by a glide back to the place, at

@@ -144,7 +144,7 @@
   {
    "id": "the_live_row_is_one_row_of_four_on_a_narrow_phone",
    "file": "web/shell.html",
-   "old": "            .rbar.islive:not(.over) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }\n",
+   "old": "            .rbar.islive:not(.over) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }\n",
    "new": "",
    "test": "node tests/scripts/web_game_bar_check.js web/game_bar.js web/game_bar.css web/shell.html web/site_nav.js web/site_nav.css"
   },
@@ -158,7 +158,7 @@
   {
    "id": "a_button_of_the_bar_is_smaller_than_a_finger",
    "file": "web/shell.html",
-   "old": ".rbar:not(.over) .speed button, .rbar:not(.over) .picwrap > .btn, .rbar:not(.over) .jtl { min-height: 44px; }",
+   "old": ".rbar:not(.over) .speed button, .rbar:not(.over) .picwrap > .btn, .rbar:not(.over) .jtl { min-height: 42px; }",
    "new": ".rbar:not(.over) .speed button, .rbar:not(.over) .picwrap > .btn, .rbar:not(.over) .jtl { min-height: 36px; }",
    "test": "node tests/scripts/web_game_bar_check.js web/game_bar.js web/game_bar.css web/shell.html web/site_nav.js web/site_nav.css"
   }

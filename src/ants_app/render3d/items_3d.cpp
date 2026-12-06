@@ -58,14 +58,8 @@ bool ItemsRenderer3D::init(const ModelPackBundle& bundle,
             m.chd_id == kPowerupChdId[5]) {
             is_powerup_[i] = 1u;
         }
-        if (starts_with(m.key_lower, "clover") ||
-            starts_with(m.key_lower, "puddle") ||
+        if (starts_with(m.key_lower, "puddle") ||
             starts_with(m.key_lower, "spill") ||
-            starts_with(m.key_lower, "leaf") ||
-            starts_with(m.key_lower, "ivy") ||
-            starts_with(m.key_lower, "smlrock") ||
-            starts_with(m.key_lower, "pebble") ||
-            starts_with(m.key_lower, "stick") ||
             starts_with(m.key_lower, "bridge") ||
             m.key_lower == "wallup04") {
             skip_shadow_[i] = 1u;

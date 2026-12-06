@@ -1,12 +1,14 @@
 'use strict';
 
 const crypto = require('crypto');
+const http = require('http');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const { pathToFileURL } = require('url');
 const { spawn } = require('child_process');
 const { app, BrowserWindow, ipcMain, dialog, screen, session, shell } = require('electron');
-const { computeLobbyPool, DEFAULT_BATCH_SIZE } = require('./src/lobby_pool');
+const { computeLobbyPool, DEFAULT_BASE_SIZE, DEFAULT_STEP_SIZE } = require('./src/lobby_pool');
 const { loadGameSettingsIni, saveGameSettingsIni } = require('./src/settings_ini');
 const { buildGameArgs } = require('./src/launch_args');
 const { DEFAULT_THEME_ID, normalizeThemeId } = require('./src/themes');
@@ -15,6 +17,14 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const ICON_PATH = path.join(REPO_ROOT, 'assets', 'ui_3d', 'app_icon_3d.png');
 const DEFAULT_SERVER_URL = 'https://beta.playants.org';
 const FETCH_TIMEOUT_MS = 4000;
+const DEEP_LINK_SCHEME = 'ants3d';
+const COMPANION_HOST = '127.0.0.1';
+const COMPANION_PORT = 41998;
+const COMPANION_ALLOWED_ORIGINS = new Set([
+  'http://127.0.0.1:8080',
+  'http://localhost:8080',
+  'https://beta.playants.org',
+]);
 
 const IS_DEV_SERVER =
   process.env.ANTS_DEV_MODE === '1' &&
@@ -45,11 +55,54 @@ const OFFICIAL_PREVIEW_MAP = {
   'islands.lvl': 'preview_islands.png',
 };
 
+const OFFICIAL_FALLBACK_DIMS = {
+  'tiny.lvl': { width: 20, height: 20, minutes: 10, players: 4 },
+  'small.lvl': { width: 31, height: 31, minutes: 12, players: 4 },
+  'medium.lvl': { width: 40, height: 40, minutes: 15, players: 4 },
+  'gauntlet.lvl': { width: 60, height: 60, minutes: 20, players: 4 },
+  'treasure.lvl': { width: 60, height: 60, minutes: 20, players: 4 },
+  'islands.lvl': { width: 60, height: 60, minutes: 20, players: 4 },
+};
+
+function resolveResourcePath(...segments) {
+  if (app && app.isPackaged && process.resourcesPath) {
+    const packaged = path.join(process.resourcesPath, ...segments);
+    if (fs.existsSync(packaged)) return packaged;
+  }
+  return path.join(REPO_ROOT, ...segments);
+}
+
+function percentEncodeMapParam(name) {
+  const s = String(name || '');
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charAt(i);
+    if (/[A-Za-z0-9\-._~]/.test(ch)) {
+      out += ch;
+    } else {
+      const code = s.charCodeAt(i);
+      if (code <= 0x7f) {
+        out += '%' + code.toString(16).toUpperCase().padStart(2, '0');
+      } else {
+        out += encodeURIComponent(ch);
+      }
+    }
+  }
+  return out;
+}
+
+function isCompanionOriginAllowed(originHeader) {
+  if (typeof originHeader !== 'string' || !originHeader.trim()) return true;
+  return COMPANION_ALLOWED_ORIGINS.has(originHeader.trim());
+}
+
 let mainWindow = null;
 let activeGameChild = null;
 let authWindow = null;
 let autoUpdaterInstance = null;
 let updaterWired = false;
+let companionServer = null;
+let pendingDeepLinkRoom = '';
 const devWatchers = [];
 
 function normalizeServerUrl(raw) {
@@ -203,8 +256,44 @@ function formatMapDisplayName(fileName) {
   return base;
 }
 
-function listMaps() {
+function readLocalCommunityCatalog(communityDir) {
+  const described = new Map();
+  const pictured = new Map();
+  try {
+    const mapsJsonPath = path.join(communityDir, 'maps.json');
+    if (isExistingFile(mapsJsonPath)) {
+      const parsed = JSON.parse(fs.readFileSync(mapsJsonPath, 'utf8'));
+      const list = parsed && Array.isArray(parsed.maps) ? parsed.maps : [];
+      for (const m of list) {
+        if (m && typeof m.file === 'string') {
+          described.set(m.file.toLowerCase(), m);
+        }
+      }
+    }
+  } catch (_err) {}
+  try {
+    const previewsJsonPath = path.join(communityDir, 'previews.json');
+    if (isExistingFile(previewsJsonPath)) {
+      const parsed = JSON.parse(fs.readFileSync(previewsJsonPath, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [fileName, info] of Object.entries(parsed)) {
+          if (info && typeof info.picture === 'string') {
+            pictured.set(fileName.toLowerCase(), info.picture);
+          }
+        }
+      }
+    }
+  } catch (_err) {}
+  return { described, pictured };
+}
+
+function listLocalDiskMaps() {
   const results = [];
+  const webFrontDir = resolveResourcePath('web', 'front');
+  const communityDir = resolveResourcePath('Community-Maps');
+  const communityPreviewsDir = path.join(communityDir, 'previews');
+  const { described, pictured } = readLocalCommunityCatalog(communityDir);
+
   const scanDir = (dirPath, category) => {
     if (!fs.existsSync(dirPath)) return;
     let entries = [];
@@ -216,33 +305,130 @@ function listMaps() {
     for (const entry of entries) {
       if (!entry.isFile() || !/\.lvl$/i.test(entry.name)) continue;
       const lower = entry.name.toLowerCase();
-      const previewFile = OFFICIAL_PREVIEW_MAP[lower] || '';
-      const previewAbs = previewFile
-        ? path.join(REPO_ROOT, 'web', 'front', previewFile)
-        : '';
+      let previewUrl = '';
+      if (OFFICIAL_PREVIEW_MAP[lower]) {
+        const candidate = path.join(webFrontDir, OFFICIAL_PREVIEW_MAP[lower]);
+        if (isExistingFile(candidate)) previewUrl = pathToFileURL(candidate).href;
+      } else if (pictured.has(lower)) {
+        const picName = path.basename(pictured.get(lower));
+        const candidate = path.join(communityPreviewsDir, picName);
+        if (isExistingFile(candidate)) previewUrl = pathToFileURL(candidate).href;
+      }
+
+      const meta = described.get(lower) || OFFICIAL_FALLBACK_DIMS[lower] || null;
       results.push({
+        file: entry.name,
         name: entry.name,
         displayName: formatMapDisplayName(entry.name),
         path: path.join(dirPath, entry.name),
         category,
-        previewPath: isExistingFile(previewAbs) ? previewAbs : '',
+        original: category === 'official' && Boolean(OFFICIAL_PREVIEW_MAP[lower]),
+        width: meta && typeof meta.width === 'number' ? meta.width : 0,
+        height: meta && typeof meta.height === 'number' ? meta.height : 0,
+        minutes: meta && typeof meta.minutes === 'number' ? meta.minutes : 0,
+        players: meta && typeof meta.players === 'number' ? meta.players : 4,
+        plays: 0,
+        description: meta && typeof meta.description === 'string' ? meta.description : '',
+        maker: '',
+        kind: 'classic',
+        online: true,
+        online_why: '',
+        heavy: false,
+        thumb: '',
+        previewPath: previewUrl,
       });
     }
   };
 
-  scanDir(path.join(REPO_ROOT, 'Original-Ants', 'Maps'), 'official');
-  scanDir(path.join(REPO_ROOT, 'Community-Maps'), 'community');
+  scanDir(resolveResourcePath('Original-Ants', 'Maps'), 'official');
+  scanDir(communityDir, 'community');
+  return results;
+}
 
-  const officialOrder = ['treasure.lvl', 'gauntlet.lvl', 'islands.lvl', 'medium.lvl', 'small.lvl', 'tiny.lvl'];
-  results.sort((a, b) => {
-    if (a.category !== b.category) return a.category === 'official' ? -1 : 1;
-    if (a.category === 'official') {
-      const ia = officialOrder.indexOf(a.name.toLowerCase());
-      const ib = officialOrder.indexOf(b.name.toLowerCase());
-      if (ia !== -1 || ib !== -1) {
-        return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+async function listMaps() {
+  const localMaps = listLocalDiskMaps();
+  const byKey = new Map();
+  for (const m of localMaps) {
+    byKey.set(m.file.toLowerCase(), m);
+  }
+
+  const baseUrl = getActiveServerUrl();
+  let serverRes = await fetchJsonWithTimeout(`${baseUrl}/maps/all`, 3500);
+  if (!serverRes.ok || !serverRes.data || !Array.isArray(serverRes.data.maps)) {
+    serverRes = await fetchJsonWithTimeout(`${baseUrl}/maps`, 3500);
+  }
+
+  const resolveThumbUrl = (thumb) => {
+    if (typeof thumb !== 'string' || !thumb.trim()) return '';
+    const t = thumb.trim();
+    if (/^https?:\/\//i.test(t)) return t;
+    if (t.startsWith('/')) return `${baseUrl}${t}`;
+    return '';
+  };
+
+  if (serverRes.ok && serverRes.data && Array.isArray(serverRes.data.maps)) {
+    for (const raw of serverRes.data.maps) {
+      if (!raw || typeof raw !== 'object') continue;
+      const file = typeof raw.file === 'string' ? raw.file : typeof raw.name === 'string' ? raw.name : '';
+      if (!file) continue;
+      const key = file.toLowerCase();
+      const existing = byKey.get(key);
+      const isOriginal = raw.original === true || Boolean(OFFICIAL_PREVIEW_MAP[key]);
+      const maker = typeof raw.maker === 'string' ? raw.maker : '';
+      const serverThumb = resolveThumbUrl(raw.thumb);
+      const category = isOriginal ? 'official' : maker ? 'approved' : 'community';
+
+      if (existing) {
+        existing.file = file;
+        existing.name = file;
+        existing.original = isOriginal;
+        existing.category = category;
+        if (typeof raw.width === 'number' && raw.width > 0) existing.width = raw.width;
+        if (typeof raw.height === 'number' && raw.height > 0) existing.height = raw.height;
+        if (typeof raw.minutes === 'number' && raw.minutes > 0) existing.minutes = raw.minutes;
+        if (typeof raw.players === 'number' && raw.players > 0) existing.players = raw.players;
+        if (typeof raw.plays === 'number' && Number.isFinite(raw.plays)) existing.plays = Math.max(0, Math.floor(raw.plays));
+        if (typeof raw.description === 'string' && raw.description.trim()) existing.description = raw.description;
+        if (maker) existing.maker = maker;
+        if (typeof raw.kind === 'string' && raw.kind) existing.kind = raw.kind;
+        if (typeof raw.online === 'boolean') existing.online = raw.online;
+        if (typeof raw.online_why === 'string') existing.online_why = raw.online_why;
+        if (typeof raw.heavy === 'boolean') existing.heavy = raw.heavy;
+        if (serverThumb) {
+          existing.thumb = serverThumb;
+          if (!existing.previewPath) existing.previewPath = serverThumb;
+        }
+      } else {
+        byKey.set(key, {
+          file,
+          name: file,
+          displayName: formatMapDisplayName(file),
+          path: '',
+          category,
+          original: isOriginal,
+          width: typeof raw.width === 'number' ? raw.width : 0,
+          height: typeof raw.height === 'number' ? raw.height : 0,
+          minutes: typeof raw.minutes === 'number' ? raw.minutes : 0,
+          players: typeof raw.players === 'number' ? raw.players : 4,
+          plays: typeof raw.plays === 'number' && Number.isFinite(raw.plays) ? Math.max(0, Math.floor(raw.plays)) : 0,
+          description: typeof raw.description === 'string' ? raw.description : '',
+          maker,
+          kind: typeof raw.kind === 'string' ? raw.kind : 'classic',
+          online: raw.online !== false,
+          online_why: typeof raw.online_why === 'string' ? raw.online_why : '',
+          heavy: raw.heavy === true,
+          thumb: serverThumb,
+          previewPath: serverThumb,
+        });
       }
     }
+  }
+
+  const results = Array.from(byKey.values());
+  results.sort((a, b) => {
+    const playDiff = (b.plays || 0) - (a.plays || 0);
+    if (playDiff !== 0) return playDiff;
+    if (Boolean(a.original) !== Boolean(b.original)) return a.original ? -1 : 1;
     return a.displayName.localeCompare(b.displayName);
   });
 
@@ -292,7 +478,7 @@ async function fetchHubState() {
   const stats = statsRes.ok && statsRes.data && typeof statsRes.data === 'object' ? statsRes.data : null;
 
   const takenCount = lobbies.length + live.length;
-  const pool = computeLobbyPool(takenCount, DEFAULT_BATCH_SIZE);
+  const pool = computeLobbyPool(takenCount, DEFAULT_BASE_SIZE || 50, DEFAULT_STEP_SIZE || 10);
 
   return {
     online,
@@ -307,7 +493,55 @@ async function fetchHubState() {
   };
 }
 
+async function fetchMatchDetail(matchId) {
+  const baseUrl = getActiveServerUrl();
+  const cleanId = typeof matchId === 'string' ? matchId.trim() : '';
+  if (!cleanId || !/^[A-Za-z0-9._-]{1,80}$/.test(cleanId)) {
+    return { ok: false, status: 400, serverUrl: baseUrl, record: null, error: 'Invalid match ID.' };
+  }
+  const res = await fetchJsonWithTimeout(`${baseUrl}/history/${encodeURIComponent(cleanId)}`, 6000);
+  if (res.ok && res.data && typeof res.data === 'object') {
+    return { ok: true, status: res.status || 200, serverUrl: baseUrl, data: res.data, record: res.data, error: '' };
+  }
+  return {
+    ok: false,
+    status: res.status || 0,
+    serverUrl: baseUrl,
+    data: null,
+    record: null,
+    error: (res.data && typeof res.data.error === 'string' && res.data.error) || res.error || 'Match stats are unavailable.',
+  };
+}
+
+async function fetchDeathMap(mapName) {
+  const baseUrl = getActiveServerUrl();
+  const cleanMap = typeof mapName === 'string' ? mapName.trim() : '';
+  if (!cleanMap || cleanMap.length > 80) {
+    return { ok: false, status: 400, serverUrl: baseUrl, deaths: null, error: 'Invalid map name.' };
+  }
+  const res = await fetchJsonWithTimeout(`${baseUrl}/history/deaths?map=${percentEncodeMapParam(cleanMap)}`, 6000);
+  if (res.ok && res.data && typeof res.data === 'object') {
+    return { ok: true, status: res.status || 200, serverUrl: baseUrl, deaths: res.data, data: res.data, error: '' };
+  }
+  return {
+    ok: false,
+    status: res.status || 0,
+    serverUrl: baseUrl,
+    deaths: null,
+    data: null,
+    error: res.error || 'Death map data is unavailable.',
+  };
+}
+
 async function fetchMatchHistory(options) {
+  if (options && typeof options === 'object') {
+    if (options.action === 'detail' || typeof options.matchId === 'string') {
+      return fetchMatchDetail(options.id || options.matchId);
+    }
+    if (options.action === 'deaths' || typeof options.deathsMap === 'string') {
+      return fetchDeathMap(options.map || options.deathsMap);
+    }
+  }
   const baseUrl = getActiveServerUrl();
   const limit =
     options && Number.isInteger(options.limit) && options.limit >= 1 && options.limit <= 100
@@ -359,6 +593,210 @@ function restoreMainWindow() {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+}
+
+function sanitizeDeepLinkRoom(raw) {
+  if (typeof raw !== 'string') return '';
+  const clean = raw.trim().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32);
+  return clean;
+}
+
+function parseDeepLinkUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!/^ants3d:\/\//i.test(trimmed)) return null;
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch (_err) {
+    return null;
+  }
+  const host = (parsed.hostname || '').toLowerCase();
+  const pathParts = (parsed.pathname || '')
+    .split('/')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (host === 'join') {
+    const room = sanitizeDeepLinkRoom(pathParts[0] || parsed.searchParams.get('room') || '');
+    return { action: 'join', room };
+  }
+  if (host === 'open' || host === '') {
+    const room = sanitizeDeepLinkRoom(parsed.searchParams.get('room') || '');
+    return { action: room ? 'join' : 'open', room };
+  }
+  const fallbackRoom = sanitizeDeepLinkRoom(parsed.searchParams.get('room') || '');
+  return { action: fallbackRoom ? 'join' : 'open', room: fallbackRoom };
+}
+
+function extractDeepLinkFromArgv(argv) {
+  if (!Array.isArray(argv)) return '';
+  for (const arg of argv) {
+    if (typeof arg === 'string' && /^ants3d:\/\//i.test(arg.trim())) {
+      return arg.trim();
+    }
+  }
+  return '';
+}
+
+function dispatchDeepLinkRoom(roomCode) {
+  const cleanRoom = sanitizeDeepLinkRoom(roomCode);
+  restoreMainWindow();
+  if (!cleanRoom) return;
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isLoadingMainFrame()) {
+    mainWindow.webContents.send('deeplink:join', { room: cleanRoom });
+    mainWindow.webContents
+      .executeJavaScript(
+        `window.dispatchEvent(new CustomEvent('ants:deeplink-join', { detail: ${JSON.stringify({ room: cleanRoom })} }));`
+      )
+      .catch(() => {});
+  } else {
+    pendingDeepLinkRoom = cleanRoom;
+  }
+}
+
+function handleDeepLinkUrl(rawUrl) {
+  const parsed = parseDeepLinkUrl(rawUrl);
+  if (!parsed) return false;
+  if (parsed.room) {
+    dispatchDeepLinkRoom(parsed.room);
+  } else {
+    restoreMainWindow();
+  }
+  return true;
+}
+
+function registerProtocolClient() {
+  try {
+    if (process.defaultApp && process.argv.length >= 2) {
+      app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME, process.execPath, [path.resolve(process.argv[1])]);
+    } else {
+      app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME);
+    }
+  } catch (_err) {
+    // Non-fatal on environments that restrict custom URL registration.
+  }
+}
+
+function startCompanionServer() {
+  if (companionServer) return;
+
+  const applyCors = (req, res) => {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (origin && COMPANION_ALLOWED_ORIGINS.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept');
+    if (req.headers['access-control-request-private-network'] === 'true') {
+      res.setHeader('Access-Control-Allow-Private-Network', 'true');
+    }
+  };
+
+  const replyJson = (req, res, statusCode, payload) => {
+    applyCors(req, res);
+    const body = JSON.stringify(payload);
+    res.writeHead(statusCode, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Content-Length': Buffer.byteLength(body),
+    });
+    res.end(body);
+  };
+
+  const server = http.createServer((req, res) => {
+    if (req.method === 'OPTIONS') {
+      applyCors(req, res);
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(req.url || '/', `http://${COMPANION_HOST}:${COMPANION_PORT}`);
+    } catch (_err) {
+      replyJson(req, res, 400, { ok: false, error: 'Bad request' });
+      return;
+    }
+
+    const pathname = parsedUrl.pathname;
+    if (req.method === 'GET' && pathname === '/ping') {
+      replyJson(req, res, 200, {
+        ok: true,
+        app: 'ants-and-uncles',
+        version: app.getVersion(),
+        platform: process.platform,
+      });
+      return;
+    }
+
+    if (pathname === '/open') {
+      const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+      if (origin && !isCompanionOriginAllowed(origin)) {
+        replyJson(req, res, 403, { ok: false, error: 'Forbidden origin' });
+        return;
+      }
+      if (req.method !== 'POST') {
+        res.setHeader('Allow', 'POST, OPTIONS');
+        replyJson(req, res, 405, { ok: false, error: 'Method not allowed' });
+        return;
+      }
+
+      const queryRoom = sanitizeDeepLinkRoom(parsedUrl.searchParams.get('room') || '');
+      if (queryRoom) {
+        dispatchDeepLinkRoom(queryRoom);
+        replyJson(req, res, 200, { ok: true, focused: true, room: queryRoom });
+        return;
+      }
+
+      const chunks = [];
+      let total = 0;
+      req.on('data', (chunk) => {
+        total += chunk.length;
+        if (total <= 4096) chunks.push(chunk);
+      });
+      req.on('end', () => {
+        let bodyRoom = '';
+        try {
+          const raw = Buffer.concat(chunks).toString('utf8').trim();
+          if (raw) {
+            const data = JSON.parse(raw);
+            if (data && typeof data.room === 'string') {
+              bodyRoom = sanitizeDeepLinkRoom(data.room);
+            }
+          }
+        } catch (_err) {}
+        if (bodyRoom) dispatchDeepLinkRoom(bodyRoom);
+        else restoreMainWindow();
+        replyJson(req, res, 200, { ok: true, focused: true, room: bodyRoom });
+      });
+      req.on('error', () => {
+        restoreMainWindow();
+        replyJson(req, res, 200, { ok: true, focused: true, room: '' });
+      });
+      return;
+    }
+
+    replyJson(req, res, 404, { ok: false, error: 'Not found' });
+  });
+
+  server.on('error', (err) => {
+    if (err && err.code === 'EADDRINUSE') {
+      // Quietly ignore if another instance already holds 127.0.0.1:41998.
+      companionServer = null;
+      return;
+    }
+    companionServer = null;
+  });
+
+  try {
+    server.listen(COMPANION_PORT, COMPANION_HOST, () => {
+      companionServer = server;
+    });
+  } catch (_err) {
+    companionServer = null;
+  }
 }
 
 async function fetchBinaryBytes(url, timeoutMs) {
@@ -620,6 +1058,13 @@ function createWindow() {
   });
 
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  mainWindow.webContents.on('did-finish-load', () => {
+    if (pendingDeepLinkRoom) {
+      const room = pendingDeepLinkRoom;
+      pendingDeepLinkRoom = '';
+      dispatchDeepLinkRoom(room);
+    }
+  });
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -832,10 +1277,43 @@ async function logoutDiscord() {
   return { ok: true };
 }
 
+function configureMapMakerEmbedHeaders() {
+  if (!session || !session.defaultSession || !session.defaultSession.webRequest) return;
+  let serverOrigin = '';
+  try {
+    serverOrigin = new URL(getActiveServerUrl()).origin;
+  } catch (_err) {
+    return;
+  }
+  if (!serverOrigin) return;
+
+  session.defaultSession.webRequest.onHeadersReceived(
+    { urls: [`${serverOrigin}/mapmaker*`], types: ['subFrame'] },
+    (details, callback) => {
+      const headers = details && details.responseHeaders ? { ...details.responseHeaders } : {};
+      for (const key of Object.keys(headers)) {
+        const lower = key.toLowerCase();
+        if (lower === 'x-frame-options') {
+          delete headers[key];
+        } else if (lower === 'content-security-policy' && Array.isArray(headers[key])) {
+          headers[key] = headers[key].map((val) =>
+            typeof val === 'string'
+              ? val.replace(/\bframe-ancestors\s+'none'/gi, 'frame-ancestors *')
+              : val
+          );
+        }
+      }
+      callback({ responseHeaders: headers });
+    }
+  );
+}
+
 function registerIpcHandlers() {
   ipcMain.handle('platform:info', () => getPlatformInfo());
   ipcMain.handle('maps:list', () => listMaps());
   ipcMain.handle('history:fetch', (_event, options) => fetchMatchHistory(options));
+  ipcMain.handle('history:detail', (_event, id) => fetchMatchDetail(id));
+  ipcMain.handle('history:deaths', (_event, mapName) => fetchDeathMap(mapName));
   ipcMain.handle('settings:load', () => loadSettings());
   ipcMain.handle('settings:save', (_event, patch) => saveSettings(patch));
   ipcMain.handle('gameSettings:load', () => loadGameSettingsIni(getGameSettingsIniPath()));
@@ -906,8 +1384,18 @@ const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    restoreMainWindow();
+  app.on('open-url', (event, url) => {
+    event.preventDefault();
+    handleDeepLinkUrl(url);
+  });
+
+  app.on('second-instance', (_event, commandLine) => {
+    const deepUrl = extractDeepLinkFromArgv(commandLine);
+    if (deepUrl) {
+      handleDeepLinkUrl(deepUrl);
+    } else {
+      restoreMainWindow();
+    }
   });
 
   function setupDevAutoReload() {
@@ -969,9 +1457,18 @@ if (!gotSingleInstanceLock) {
   }
 
   app.whenReady().then(() => {
+    registerProtocolClient();
+    configureMapMakerEmbedHeaders();
     registerIpcHandlers();
     createWindow();
+    startCompanionServer();
     setupDevAutoReload();
+
+    const initialDeepLink = extractDeepLinkFromArgv(process.argv);
+    if (initialDeepLink) {
+      handleDeepLinkUrl(initialDeepLink);
+    }
+
     if (app.isPackaged) {
       const updater = setupAutoUpdater();
       if (updater) {
@@ -984,6 +1481,13 @@ if (!gotSingleInstanceLock) {
         createWindow();
       }
     });
+  });
+
+  app.on('will-quit', () => {
+    if (companionServer) {
+      try { companionServer.close(); } catch (_err) {}
+      companionServer = null;
+    }
   });
 
   app.on('window-all-closed', () => {

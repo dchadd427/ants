@@ -22,7 +22,8 @@
 
   function cursorSizeToPx(raw) {
     const v = Math.max(0, Math.min(99, Number(raw) || 0));
-    return Math.round(32 + (v / 99) * 64);
+    if (v <= 50) return Math.round(18 + (v / 50) * 14);
+    return Math.round(32 + ((v - 50) / 49) * 32);
   }
 
   function normalizeThemeId(raw) {
@@ -230,11 +231,6 @@
 
       // Profile & Updates
       $('setPlayerName').value = s.playerName || '';
-      const binInput = $('setGameBinaryPath');
-      if (binInput) {
-        binInput.value = s.gameBinaryPath || '';
-        binInput.placeholder = (info && info.binaryPath) ? info.binaryPath : 'Auto-detected game binary';
-      }
       $('settingsAppVersion').textContent = `v${(info && info.appVersion) || '0.1.0'}`;
     }
 
@@ -275,8 +271,6 @@
       const playerName = $('setPlayerName').value.trim() || 'Player';
       const isFullscreen = settingsDraft.displayMode !== 'windowed';
       const chosenTheme = normalizeThemeId(settingsDraft.theme);
-      const binInput = $('setGameBinaryPath');
-      const gameBinaryPath = binInput ? binInput.value.trim() : (settingsDraft.gameBinaryPath || '');
 
       const gamePatch = {
         master: Number($('sliderMasterVol').value),
@@ -300,7 +294,7 @@
       const clientPatch = {
         ...settingsDraft,
         theme: chosenTheme,
-        gameBinaryPath,
+        gameBinaryPath: '',
         displayMode: isFullscreen ? 'fullscreen' : 'windowed',
         resolution: $('setResolution').value,
         displayIndex: Number($('setMonitor').value) || 0,
@@ -373,28 +367,6 @@
       $('settingsNav').querySelectorAll('.s-nav-item').forEach((btn) => {
         btn.addEventListener('click', () => setSettingsTab(btn.dataset.stab || 'appearance'));
       });
-
-      const pickBinaryBtn = $('btnPickBinary');
-      if (pickBinaryBtn) {
-        pickBinaryBtn.addEventListener('click', async () => {
-          try {
-            const res = await ctx.platform.pickBinary();
-            if (res && !res.canceled && res.path) {
-              settingsDraft.gameBinaryPath = res.path;
-              const binInput = $('setGameBinaryPath');
-              if (binInput) binInput.value = res.path;
-            }
-          } catch (_err) {}
-        });
-      }
-      const clearBinaryBtn = $('btnClearBinary');
-      if (clearBinaryBtn) {
-        clearBinaryBtn.addEventListener('click', () => {
-          settingsDraft.gameBinaryPath = '';
-          const binInput = $('setGameBinaryPath');
-          if (binInput) binInput.value = '';
-        });
-      }
 
       // Audio controls
       $('toggleAudioMute').addEventListener('click', () => {

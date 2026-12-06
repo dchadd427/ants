@@ -18,24 +18,27 @@
 <meta name="twitter:card" content="summary">
 <link rel="icon" type="image/png" href="/favicon.png?v=9ea2152a">
 <link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#2b5f43">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#070b10">
 <link rel="apple-touch-icon" href="/app/apple-touch-icon.png?v=82bef672">
 <meta name="apple-mobile-web-app-title" content="Ants!">
 <link rel="preload" href="/front/LibreFranklin-Medium.ttf" as="font" type="font/ttf" crossorigin>
+<script src="/site_theme_sync.js"></script>
 <link rel="stylesheet" href="/front/classic.css">
 <link rel="stylesheet" href="/site_nav.css">
 <link rel="stylesheet" href="/update_notice.css">
+<link rel="stylesheet" href="/site_theme.css">
 <style>
 main { margin: 26px 0 32px; }
-.panel { margin: 0 0 22px; padding: 16px 22px; overflow-wrap: anywhere; }
+.panel { margin: 0 0 20px; padding: 18px 24px; overflow-wrap: anywhere; }
 .panel > :last-child { margin-bottom: 0; }
-.panel p { margin: 0 0 10px; font-size: 16px; line-height: 1.55; }
-.panel strong { font-weight: 500; color: #fff; -webkit-text-stroke: .5px currentColor; }
-.panel a { color: var(--mint); text-underline-offset: 2px; }
-.panel a:hover { color: #fff; }
-.panel code { color: #d7f3e5; background: #0d1a16; border: 1px solid #1d4a3a; border-radius: 3px; padding: 0 4px; }
-section h2 { margin: 0 0 8px; font-size: 20px; font-weight: 500; line-height: 1.5; color: var(--gold); }
-.panel p.small { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 14px; line-height: 1.5; }
+.panel p { margin: 0 0 10px; font-size: 16px; line-height: 1.55; color: var(--text); }
+.panel strong { font-weight: 700; color: var(--text); }
+.panel a { color: var(--link); text-underline-offset: 2px; }
+.panel a:hover { color: var(--gold); }
+.panel code { color: var(--text); background: var(--input-bg); border: 1px solid var(--border-strong); border-radius: 5px; padding: 1px 6px; }
+section h2 { margin: 0 0 8px; font-size: 20px; font-weight: 700; line-height: 1.45; color: var(--gold); }
+.panel p.small { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); color: var(--text-dim); font-size: 14px; line-height: 1.5; }
 @media (max-width: 700px) {
     main { margin: 16px 0 24px; }
     .panel { padding: 14px 14px; }

@@ -40,7 +40,7 @@ enum RowId : int {
     kQuickChat1 = 20,       // the four quick chat texts that F9 - F12 say to everybody (the original's "Quick Chat F9" .. "Quick Chat F12"), up to 100 printable ASCII characters each; ids 20 - 23: text rows
     kQuickChat4 = 23,
     kQuickChatNote = 24,    // the line at the top of the Quick Chat section (no value)
-    kCursorSize = 25,       // 3D pointer size slider (0..99, default 50 = 64 px @ 1x DPI), remembered; live-updating
+    kCursorSize = 25,       // 3D pointer size slider (0..99, default 50 = 32 px @ 1x DPI), remembered; live-updating
 };
 inline constexpr int kQuickChatMax = 100;           // the longest quick chat text (the original's profile reader takes 100 characters)
 
@@ -139,7 +139,7 @@ struct MenuSettings {
     bool hud_art_new{true};         // the HUD art (docs/VIEW_AND_HUD.md, "HUD art"): the new pictures until a player chooses the original's own
     bool show_ping{false};          // "ping NN ms" in the corner of a network game (docs/MULTIPLAYER.md): off until a player switches it on
     bool show_fps{false};           // the frame rate and its graph in the corner: off until a player switches it on (the version stays)
-    int32_t cursor_size{50};        // 3D pointer size slider, 0 .. 99 (0 -> 32 px, 50 -> 64 px, 99 -> 96 px @ 1x DPI)
+    int32_t cursor_size{50};        // 3D pointer size slider, 0 .. 99 (0 -> 18 px, 50 -> 32 px, 99 -> 64 px @ 1x DPI)
 
     static const char* key(int row_id) noexcept;                        // "master", "mute", "ant_health", "ant_health_style", "health_changes", "show_ping", "hud_art" ("" for any other row)
     /// An old `hp_numbers=off` (the numbers that this setting replaces) is read as Off when `ant_health` was never written; every other old value, and none, is the default (hurt ants, a bar)

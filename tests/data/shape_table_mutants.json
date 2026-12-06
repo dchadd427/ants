@@ -269,8 +269,8 @@
     {
       "id": "page_stage_cap_fixed_at_1280",
       "file": "web/shell.html",
-      "old": "            width: min(100%, var(--stage-max), calc((100vh - var(--chrome)) * var(--ar-w) / var(--ar-h)));\n            width: min(100%, var(--stage-max), calc((100dvh - var(--chrome)) * var(--ar-w) / var(--ar-h)));\n            min-width",
-      "new": "            width: min(100%, 1280px, calc((100vh - var(--chrome)) * var(--ar-w) / var(--ar-h)));\n            width: min(100%, 1280px, calc((100dvh - var(--chrome)) * var(--ar-w) / var(--ar-h)));\n            min-width",
+      "old": "            -webkit-tap-highlight-color: transparent;\n            width: min(100%, var(--stage-max), calc((100vh - var(--chrome)) * var(--ar-w) / var(--ar-h)));\n            width: min(100%, var(--stage-max), calc((100dvh - var(--chrome)) * var(--ar-w) / var(--ar-h)));\n            min-width",
+      "new": "            -webkit-tap-highlight-color: transparent;\n            width: min(100%, 1280px, calc((100vh - var(--chrome)) * var(--ar-w) / var(--ar-h)));\n            width: min(100%, 1280px, calc((100dvh - var(--chrome)) * var(--ar-w) / var(--ar-h)));\n            min-width",
       "test": "python3 tests/scripts/test_web_shapes.py TheTwoTablesAgree NoCopyOfTheListIsLeft TheDropdownsAreTheTable ThePagesLoadTheTable TheTablesFunctions"
     },
     {

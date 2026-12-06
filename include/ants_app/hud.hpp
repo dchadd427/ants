@@ -109,6 +109,13 @@ public:
     const std::string& map_name() const noexcept { return hud_3d_.map_name(); }
     void set_hud_3d_entrance_progress(float progress) noexcept { hud_3d_.set_entrance_progress(progress); }
     const hud_3d::Hud3D& hud_3d() const noexcept { return hud_3d_; }
+    void set_replay_dock_state(const hud_3d::ReplayDockState& state) noexcept {
+        hud_3d_.set_replay_dock_state(state);
+        sync_hud_3d_layout();
+    }
+    void set_on_replay_dock_command(std::function<void(const hud_3d::ReplayDockCommand&)> cb) {
+        on_replay_dock_command_ = std::move(cb);
+    }
     /// The rectangles that the layout places (for the widescreen work and the tests); the pedestal buttons are the pedestal slots' rectangles too
     const UIButton& help_button() const noexcept { return help_button_; }
     const UIButton& options_button() const noexcept { return options_button_; }
@@ -350,7 +357,7 @@ public:
     /// button's press there) is no reason to refuse: the gesture ends it (cancel_press). Any other press (a button, the minimap, the chat log) still is.
     bool view_gesture_allowed() const noexcept {
         return (!is_modal_open() || countdown_takes_camera()) && !chat_dragging_ && !is_radar_dragging_ && right_capture_ != 2 && !help_button_.is_pressed && !options_button_.is_pressed && !quit_button_.is_pressed && !fullscreen_button_.is_pressed &&
-               !send_to_button_.is_pressed && !team_button_.is_pressed;
+               !send_to_button_.is_pressed && !team_button_.is_pressed && !(modern_3d_hud_ && hud_3d_.replay_dock().is_captured());
     }
     /// A replay is for looking: the picture is not a place to click. With this on nothing can be picked (no click, no drag box, no corner marks, no Move and Stop buttons, no order markers, no
     /// ant voice, no Ctrl+A / H / N / P, no inspect panel) and the pointer over the map is the plain arrow; the minimap, the edge scroll, the zoom and the buttons work as ever. Only a replay
@@ -915,6 +922,7 @@ private:
     bool modern_3d_hud_{false};
     bool hud_3d_pointer_captured_{false};
     hud_3d::Hud3D hud_3d_{};
+    std::function<void(const hud_3d::ReplayDockCommand&)> on_replay_dock_command_{nullptr};
 
     // Tactical ping state & rendering helpers
     void render_tactical_pings(IRenderer& renderer, const ViewportCamera& camera) const;

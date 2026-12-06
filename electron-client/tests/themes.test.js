@@ -12,15 +12,32 @@ const EXPECTED_IDS = [
   'crimson-swarm',
   'arctic-tundra',
   'neon-cyber',
+  'royal-sapphire',
+  'volcanic-basalt',
+  'mossy-hollow',
   'sunlit-sandstone',
+  'meadow-morning',
+  'picnic-linen',
+  'glacier-daylight',
+  'honeycomb-ivory',
+  'lavender-mist',
 ];
 
-test('exports 7 distinct themes with colony-obsidian as default', () => {
+const EXPECTED_LIGHT_IDS = [
+  'sunlit-sandstone',
+  'meadow-morning',
+  'picnic-linen',
+  'glacier-daylight',
+  'honeycomb-ivory',
+  'lavender-mist',
+];
+
+test('exports 15 distinct themes with colony-obsidian as default', () => {
   assert.equal(DEFAULT_THEME_ID, 'colony-obsidian');
-  assert.equal(THEMES.length, 7);
+  assert.equal(THEMES.length, 15);
 
   const ids = THEMES.map((t) => t.id);
-  assert.equal(new Set(ids).size, 7);
+  assert.equal(new Set(ids).size, 15);
   assert.deepEqual(ids, EXPECTED_IDS);
 });
 
@@ -41,7 +58,10 @@ test('every theme has valid metadata, light flag, and 4 hex swatches', () => {
   }
 
   const lightThemes = THEMES.filter((t) => t.isLight).map((t) => t.id);
-  assert.deepEqual(lightThemes, ['sunlit-sandstone']);
+  const darkThemes = THEMES.filter((t) => !t.isLight).map((t) => t.id);
+  assert.equal(darkThemes.length, 9);
+  assert.ok(lightThemes.length >= 6, 'must define at least 6 light themes');
+  assert.deepEqual(lightThemes, EXPECTED_LIGHT_IDS);
 });
 
 test('normalizeThemeId accepts valid IDs and trims/lowercases them', () => {
@@ -71,5 +91,8 @@ test('normalizeThemeId falls back to default for invalid, empty, and non-string 
 
 test('getThemeById returns the matching theme or default fallback', () => {
   assert.equal(getThemeById('arctic-tundra').name, 'Arctic Tundra');
+  assert.equal(getThemeById('royal-sapphire').name, 'Royal Sapphire');
+  assert.equal(getThemeById('meadow-morning').isLight, true);
+  assert.equal(getThemeById('lavender-mist').name, 'Lavender Mist');
   assert.equal(getThemeById('not-a-theme').id, DEFAULT_THEME_ID);
 });

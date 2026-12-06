@@ -6,6 +6,8 @@
   <title>Ants &amp; Uncles</title>
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="themes.css" />
+  <link rel="stylesheet" href="map_picker.css" />
+  <link rel="stylesheet" href="match_detail.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -27,6 +29,7 @@
         <nav class="nav-tabs" aria-label="Main navigation">
           <button id="tabLobbies" class="nav-tab active" type="button" data-view="hub">Lobbies</button>
           <button id="tabHistory" class="nav-tab" type="button" data-view="history">Match History</button>
+          <button id="tabMapMaker" class="nav-tab" type="button" data-view="mapmaker">Map Maker</button>
         </nav>
       </div>
 
@@ -38,6 +41,18 @@
         <button id="btnUpdateReady" class="btn-update-pill hidden" type="button" title="Restart to install update">
           &#8635; Update Ready &mdash; Restart
         </button>
+
+        <div id="webDesktopAppCta" class="web-app-cta hidden">
+          <button id="btnOpenDesktopApp" class="btn-sm btn-emerald hidden" type="button" title="Switch to the running Ants &amp; Uncles desktop app">
+            Open Desktop App
+          </button>
+          <a id="btnDownloadDesktopApp" class="btn-sm btn-gold-outline" href="https://github.com/dchadd427/ants-3d/releases/latest" target="_blank" rel="noopener noreferrer" title="Download the native 3D Ants &amp; Uncles desktop app">
+            Download App
+          </a>
+          <button id="btnLaunchInstalledApp" class="btn-app-link" type="button" title="Open installed desktop app via ants3d://">
+            Open Installed App
+          </button>
+        </div>
 
         <div id="navStatsChip" class="stats-chip" title="Live server status">
           <span id="navConnDot" class="dot-live"></span>
@@ -151,13 +166,13 @@
 
           <div class="split-2">
             <div class="lobby-left-col">
-              <div class="panel-box" style="flex:0 0 auto;">
+              <div class="panel-box lobby-config-panel">
                 <div class="section-head" style="margin-bottom:0;">
                   <div class="section-label">
                     <span class="bar open"></span>
                     <span>Colony Seats (4 Colors)</span>
                   </div>
-                  <span id="seatSummaryNote" class="section-note">1 Human &middot; 1 Bot</span>
+                  <span id="seatSummaryNote" class="section-note">1 Human &middot; 3 Open</span>
                 </div>
 
                 <div id="seatGrid" class="seat-grid"></div>
@@ -178,6 +193,16 @@
                     </select>
                   </div>
                   <div class="rule-box">
+                    <label class="rule-label" for="lobbyLightingSelect">Lighting</label>
+                    <select id="lobbyLightingSelect" class="ui-select">
+                      <option value="day" selected>Daylight</option>
+                      <option value="sunset">Golden Sunset</option>
+                      <option value="night">Moonlit Night</option>
+                      <option value="twilight">Dusk &amp; Twilight</option>
+                      <option value="overcast">Overcast Morning</option>
+                    </select>
+                  </div>
+                  <div class="rule-box">
                     <label class="rule-label" for="lobbyCountdownSelect">Countdown</label>
                     <select id="lobbyCountdownSelect" class="ui-select">
                       <option value="0">Instant (0s)</option>
@@ -188,40 +213,40 @@
                     </select>
                   </div>
                 </div>
+
+                <div class="launch-footer">
+                  <div class="launch-info">
+                    <span id="launchSummaryText">Treasure &middot; Fullscreen</span>
+                    <span id="launchStatusBadge" class="launch-status-ok">Returns to hub on exit</span>
+                  </div>
+                  <button id="btnStartGame" class="launch-btn-big" type="button">
+                    <span aria-hidden="true">&#9654;</span>
+                    <span>START GAME</span>
+                  </button>
+                  <button id="btnLobbyReady" class="launch-btn-ready hidden" type="button">
+                    <span id="lobbyReadyLabel">READY</span>
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div class="panel-box">
+            <div class="panel-box map-picker-panel">
               <div class="section-head" style="margin-bottom:0;">
                 <div class="section-label">
                   <span class="bar"></span>
                   <span>Map Picker</span>
                 </div>
-                <div class="seg-mini" id="mapCategoryTabs" style="width:186px;">
-                  <button class="active" type="button" data-cat="official">Official</button>
-                  <button type="button" data-cat="community">Community</button>
-                </div>
+                <span id="mapCatalogCountBadge" class="section-note">Loading maps&hellip;</span>
               </div>
 
-              <div id="mapGrid" class="map-grid"></div>
-
-              <div class="launch-footer">
-                <div class="launch-info">
-                  <span id="launchSummaryText">Treasure &middot; Fullscreen</span>
-                  <span id="launchStatusBadge" style="color:#7cd8a3;">Returns to hub on exit</span>
-                </div>
-                <button id="btnStartGame" class="launch-btn-big" type="button">
-                  <span aria-hidden="true">&#9654;</span>
-                  <span>START GAME</span>
-                </button>
-              </div>
+              <div id="mapPickerMount" class="map-picker-mount"></div>
             </div>
           </div>
         </main>
 
         <!-- ==================== VIEW 3: SERVER MATCH HISTORY ==================== -->
         <main id="viewHistory" class="main-stage hidden">
-          <div class="section-head">
+          <div id="historyListHeader" class="section-head">
             <div class="section-label">
               <span class="bar"></span>
               <span>Match History</span>
@@ -229,7 +254,13 @@
             <button id="btnRefreshHistory" class="btn-sm btn-gold-outline" type="button">Refresh</button>
           </div>
           <div id="historyList" class="history-list"></div>
+          <div id="historyDetail" class="history-detail-host hidden"></div>
         </main>
+
+        <!-- ==================== VIEW 4: EMBEDDED MAP MAKER ==================== -->
+        <section id="viewMapMaker" class="main-stage mapmaker-stage hidden" aria-label="Map Maker">
+          <iframe id="mapMakerFrame" class="mapmaker-frame" title="Ants Map Maker" src="about:blank"></iframe>
+        </section>
 
         <!-- ==================== BOTTOM 2-TAB CHAT DOCK ==================== -->
         <div id="chatResizeHandle" class="resize-handle-h" title="Drag to resize chat"></div>
@@ -304,9 +335,12 @@
 
         <div id="playerList" class="player-list"></div>
 
-        <div class="sidebar-foot">
-          <span>Ants &amp; Uncles</span>
-          <span id="sidebarConnLabel" style="color:#7cd8a3;">Connecting...</span>
+        <div id="sidebarAntShowcase" class="sidebar-ant-showcase" role="button" tabindex="0" title="Click to cycle 3D colony showcase">
+          <div id="sidebarShowcaseStage" class="sidebar-showcase-stage" aria-hidden="true"></div>
+          <div class="sidebar-showcase-meta">
+            <span id="sidebarShowcaseTag" class="sidebar-showcase-tag">Colony Vanguard</span>
+            <span id="sidebarShowcaseLabel" class="sidebar-showcase-label">3D Ant Forces</span>
+          </div>
         </div>
       </aside>
     </div>
@@ -537,7 +571,7 @@
                 <div class="slider-row">
                   <div class="slider-head">
                     <label class="rule-label" for="sliderCursorSize">Cursor Size</label>
-                    <span id="valCursorSize" class="slider-val">64 px</span>
+                    <span id="valCursorSize" class="slider-val">32 px</span>
                   </div>
                   <input id="sliderCursorSize" class="ui-range" type="range" min="0" max="99" value="50" />
                 </div>
@@ -604,20 +638,6 @@
                 <div class="s-field">
                   <label class="rule-label" for="setPlayerName">Display Name</label>
                   <input id="setPlayerName" class="text-input" type="text" maxlength="32" placeholder="Your in-game name" />
-                </div>
-              </div>
-
-              <div class="s-card">
-                <div class="s-card-head">
-                  <div>
-                    <div class="s-card-title">Game Executable</div>
-                    <div class="s-card-desc">Leave blank to auto-detect the bundled Ants binary.</div>
-                  </div>
-                </div>
-                <div class="s-binary-row">
-                  <input id="setGameBinaryPath" class="text-input mono" type="text" placeholder="Auto-detected game binary" />
-                  <button id="btnPickBinary" class="btn-sm btn-gold-outline" type="button">Browse&hellip;</button>
-                  <button id="btnClearBinary" class="btn-sm btn-ghost" type="button">Auto</button>
                 </div>
               </div>
 
@@ -744,7 +764,13 @@
   </div>
 
   <script src="../src/themes.js"></script>
+  <script src="../src/lobby_pool.js"></script>
+  <script src="../src/map_catalog.js"></script>
+  <script src="../../web/front/name_letters.js"></script>
+  <script src="../../web/front/lobby_net.js"></script>
   <script src="platform_bridge.js"></script>
+  <script src="map_picker.js"></script>
+  <script src="match_detail.js"></script>
   <script src="match_history.js"></script>
   <script src="ui_modals.js"></script>
   <script src="app.js"></script>

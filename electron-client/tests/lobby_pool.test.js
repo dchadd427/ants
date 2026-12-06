@@ -2,9 +2,19 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { computeLobbyPool, DEFAULT_BATCH_SIZE } = require('../src/lobby_pool');
+const {
+  computeLobbyPool,
+  parseRoomSlot,
+  roomCodeForSlot,
+  computeSlotLayout,
+  DEFAULT_BASE_SIZE,
+  DEFAULT_STEP_SIZE,
+  DEFAULT_BATCH_SIZE,
+} = require('../src/lobby_pool');
 
 test('defaults to 50 total slots when 0 lobbies are taken', () => {
+  assert.equal(DEFAULT_BASE_SIZE, 50);
+  assert.equal(DEFAULT_STEP_SIZE, 10);
   assert.equal(DEFAULT_BATCH_SIZE, 50);
   assert.deepEqual(computeLobbyPool(0), {
     totalSlots: 50,
@@ -13,80 +23,87 @@ test('defaults to 50 total slots when 0 lobbies are taken', () => {
   });
 });
 
-test('deducts taken lobbies from the initial 50-slot pool up to 49 taken', () => {
-  assert.deepEqual(computeLobbyPool(1), {
-    totalSlots: 50,
-    takenCount: 1,
-    emptySlots: 49,
-  });
-  assert.deepEqual(computeLobbyPool(25), {
-    totalSlots: 50,
-    takenCount: 25,
-    emptySlots: 25,
-  });
-  assert.deepEqual(computeLobbyPool(49), {
-    totalSlots: 50,
-    takenCount: 49,
-    emptySlots: 1,
-  });
+test('stays at 50 total slots while fewer than 50 rooms are taken', () => {
+  assert.deepEqual(computeLobbyPool(1), { totalSlots: 50, takenCount: 1, emptySlots: 49 });
+  assert.deepEqual(computeLobbyPool(25), { totalSlots: 50, takenCount: 25, emptySlots: 25 });
+  assert.deepEqual(computeLobbyPool(49), { totalSlots: 50, takenCount: 49, emptySlots: 1 });
 });
 
-test('expands to 100 total slots when all 50 slots fill up', () => {
-  assert.deepEqual(computeLobbyPool(50), {
-    totalSlots: 100,
-    takenCount: 50,
-    emptySlots: 50,
-  });
-  assert.deepEqual(computeLobbyPool(51), {
-    totalSlots: 100,
-    takenCount: 51,
-    emptySlots: 49,
-  });
-  assert.deepEqual(computeLobbyPool(99), {
-    totalSlots: 100,
-    takenCount: 99,
-    emptySlots: 1,
-  });
+test('adds 10 rooms each time the pool fills (50 -> 60 -> 70 -> 80)', () => {
+  assert.deepEqual(computeLobbyPool(50), { totalSlots: 60, takenCount: 50, emptySlots: 10 });
+  assert.deepEqual(computeLobbyPool(51), { totalSlots: 60, takenCount: 51, emptySlots: 9 });
+  assert.deepEqual(computeLobbyPool(59), { totalSlots: 60, takenCount: 59, emptySlots: 1 });
+  assert.deepEqual(computeLobbyPool(60), { totalSlots: 70, takenCount: 60, emptySlots: 10 });
+  assert.deepEqual(computeLobbyPool(69), { totalSlots: 70, takenCount: 69, emptySlots: 1 });
+  assert.deepEqual(computeLobbyPool(70), { totalSlots: 80, takenCount: 70, emptySlots: 10 });
 });
 
-test('expands cleanly at 100 and 149 taken', () => {
-  assert.deepEqual(computeLobbyPool(100), {
-    totalSlots: 150,
-    takenCount: 100,
-    emptySlots: 50,
-  });
-  assert.deepEqual(computeLobbyPool(149), {
-    totalSlots: 150,
-    takenCount: 149,
-    emptySlots: 1,
-  });
+test('returns to 50 when taken dips back below 50', () => {
+  assert.equal(computeLobbyPool(60).totalSlots, 70);
+  assert.equal(computeLobbyPool(50).totalSlots, 60);
+  assert.equal(computeLobbyPool(49).totalSlots, 50);
+  assert.equal(computeLobbyPool(12).totalSlots, 50);
 });
 
 test('handles negative, NaN, float, and non-numeric inputs safely', () => {
   assert.deepEqual(computeLobbyPool(-5), { totalSlots: 50, takenCount: 0, emptySlots: 50 });
   assert.deepEqual(computeLobbyPool(Number.NaN), { totalSlots: 50, takenCount: 0, emptySlots: 50 });
-  assert.deepEqual(computeLobbyPool(Number.POSITIVE_INFINITY), {
-    totalSlots: 50,
-    takenCount: 0,
-    emptySlots: 50,
-  });
+  assert.deepEqual(computeLobbyPool(Number.POSITIVE_INFINITY), { totalSlots: 50, takenCount: 0, emptySlots: 50 });
   assert.deepEqual(computeLobbyPool(49.9), { totalSlots: 50, takenCount: 49, emptySlots: 1 });
   assert.deepEqual(computeLobbyPool('invalid'), { totalSlots: 50, takenCount: 0, emptySlots: 50 });
 });
 
-test('supports custom batchSize and falls back to 50 for invalid batchSize', () => {
-  assert.deepEqual(computeLobbyPool(9, 10), { totalSlots: 10, takenCount: 9, emptySlots: 1 });
-  assert.deepEqual(computeLobbyPool(10, 10), { totalSlots: 20, takenCount: 10, emptySlots: 10 });
-  assert.deepEqual(computeLobbyPool(50, 0), { totalSlots: 100, takenCount: 50, emptySlots: 50 });
-  assert.deepEqual(computeLobbyPool(50, -10), { totalSlots: 100, takenCount: 50, emptySlots: 50 });
+test('supports custom baseSize/stepSize and falls back to 50/10 for invalid values', () => {
+  assert.deepEqual(computeLobbyPool(9, 10, 5), { totalSlots: 10, takenCount: 9, emptySlots: 1 });
+  assert.deepEqual(computeLobbyPool(10, 10, 5), { totalSlots: 15, takenCount: 10, emptySlots: 5 });
+  assert.deepEqual(computeLobbyPool(50, 0, -5), { totalSlots: 60, takenCount: 50, emptySlots: 10 });
 });
 
 test('maintains pool invariants across 0..200 taken slots', () => {
   for (let taken = 0; taken <= 200; taken += 1) {
-    const pool = computeLobbyPool(taken, 50);
+    const pool = computeLobbyPool(taken, 50, 10);
     assert.equal(pool.takenCount, taken);
     assert.equal(pool.totalSlots, pool.takenCount + pool.emptySlots);
-    assert.equal(pool.totalSlots % 50, 0);
-    assert.ok(pool.emptySlots >= 1 && pool.emptySlots <= 50);
+    assert.ok(pool.totalSlots >= 50);
+    assert.equal((pool.totalSlots - 50) % 10, 0);
+    assert.ok(pool.emptySlots >= 1);
+    if (taken >= 50) assert.ok(pool.emptySlots <= 10);
   }
+});
+
+test('parseRoomSlot and roomCodeForSlot encode and decode numbered slots', () => {
+  assert.equal(parseRoomSlot('room-1'), 1);
+  assert.equal(parseRoomSlot('room-42'), 42);
+  assert.equal(parseRoomSlot('p7-abc123'), 7);
+  assert.equal(parseRoomSlot('bot-12'), 12);
+  assert.equal(parseRoomSlot('abc-def'), 0);
+  assert.equal(parseRoomSlot('room-0'), 0);
+
+  const pubCode = roomCodeForSlot(5, false);
+  assert.equal(pubCode, 'room-5');
+  assert.equal(parseRoomSlot(pubCode), 5);
+
+  const privCode = roomCodeForSlot(9, true);
+  assert.match(privCode, /^p9-[a-z0-9]{6}$/);
+  assert.equal(parseRoomSlot(privCode), 9);
+});
+
+test('computeSlotLayout picks first available slot and excludes occupied slots from emptySlotNumbers', () => {
+  const layout = computeSlotLayout(
+    [
+      { code: 'room-1', host: 'Alice', map: 'TREASURE.LVL' },
+      { private: true, slot: 3, host: 'Bob', map: 'TINY.LVL' },
+    ],
+    [{ id: 'TINY-20261205-000000Z', slot: 4, map: 'TINY.LVL' }]
+  );
+  assert.equal(layout.totalSlots, 50);
+  assert.equal(layout.takenCount, 3);
+  assert.equal(layout.emptySlots, 47);
+  assert.equal(layout.firstAvailableSlot, 2);
+  assert.deepEqual(layout.occupiedSlots, [1, 3, 4]);
+  assert.ok(!layout.emptySlotNumbers.includes(1));
+  assert.ok(layout.emptySlotNumbers.includes(2));
+  assert.ok(!layout.emptySlotNumbers.includes(3));
+  assert.ok(!layout.emptySlotNumbers.includes(4));
+  assert.ok(layout.emptySlotNumbers.includes(50));
 });

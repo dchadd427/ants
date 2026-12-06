@@ -128,6 +128,7 @@ void Application::render_frame() {
                                 mouse_screen_x_, mouse_screen_y_,
                                 hud_.get_selected_base_team_id(),
                                 tick_accumulator_);
+        if (replay_mode_) sync_replay_dock_hud();
         hud_.render(*renderer_, assets_, world, renderer_->camera());
         render_net_overlay();
         render_game_menu_panel();                            // (the desktop's settings menu, over everything of the match)

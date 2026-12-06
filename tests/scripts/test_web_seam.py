@@ -41,7 +41,20 @@ def public_files():
     if not os.path.exists(exporter):
         return None
     done = subprocess.run([sys.executable, exporter, "--repo", REPO, "--list", "public"], capture_output=True, text=True)
-    return set(line for line in done.stdout.split("\n") if line)
+    found = set(line for line in done.stdout.split("\n") if line)
+    sys.path.insert(0, os.path.join(REPO, "export"))
+    try:
+        import classify
+        allow = classify.read_list(os.path.join(REPO, "export", "allowlist.txt"))
+        private = classify.read_list(os.path.join(REPO, "export", "private.txt"))
+        for root, _, names in os.walk(os.path.join(REPO, "web")):
+            for n in names:
+                rel = os.path.relpath(os.path.join(root, n), REPO).replace(os.sep, "/")
+                if rel not in found and classify.in_list(allow, rel) and not classify.in_list(private, rel):
+                    found.add(rel)
+    finally:
+        sys.path.pop(0)
+    return found
 
 
 def named_files(page, text):

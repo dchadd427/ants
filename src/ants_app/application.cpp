@@ -277,6 +277,7 @@ bool Application::init(const ApplicationConfig& config) {
     renderer_->set_picture(picture_);
     renderer_->set_layout(layout_);
     renderer_->set_level(current_level_);
+    renderer_->set_lighting_preset_3d(config_.lighting_preset);
 
     if (config_.view_mode == ApplicationConfig::ViewMode::View3D) {
         std::string err_3d;
@@ -424,7 +425,15 @@ bool Application::init(const ApplicationConfig& config) {
             if (net::parse_wss_url(config_.net_url, written, why)) config_.net_url = net::wss_url_text(written);
         }
 #endif
-        if (!host_role && !config_.net_room.empty() && rejoin_store_) {
+        bool explicit_seat_key = false;
+        if (!host_role && !config_.net_seat_key_hex.empty()) {
+            net::SeatKey parsed_key{};
+            if (rejoin_key_from_hex(config_.net_seat_key_hex, parsed_key)) {
+                join_key = parsed_key;
+                explicit_seat_key = true;
+            }
+        }
+        if (!explicit_seat_key && !host_role && !config_.net_room.empty() && rejoin_store_) {
             const std::string server = rejoin_server_text(config_.net_address, config_.net_port, config_.net_url);
             if (const std::optional<RejoinEntry> kept = rejoin_store_->find(server, config_.net_room, config_.net_seat)) {
                 join_key = kept->key;

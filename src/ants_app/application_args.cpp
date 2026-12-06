@@ -1,6 +1,7 @@
 // The command line of the game (application.hpp, ApplicationConfig): every option of the program, what it sets and which combinations it refuses.
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <climits>
 #include <cstdlib>
@@ -79,6 +80,19 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                 cfg.view_mode = std::strcmp(argv[++i], "3d") == 0 ? ApplicationConfig::ViewMode::View3D : ApplicationConfig::ViewMode::View2D;
                 cfg.view_mode_given = true;
                 if (cfg.view_mode == ApplicationConfig::ViewMode::View3D) cfg.gl_backend = true;
+            }
+        } else if (std::strcmp(argv[i], "--lighting") == 0) {
+            if (i + 1 >= argc) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--lighting needs day, sunset, night, twilight or overcast";
+            } else {
+                std::string preset_text = argv[++i];
+                for (char& ch : preset_text) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                render3d::LightingPreset parsed_preset{};
+                if (!Renderer::parse_lighting_preset(preset_text, parsed_preset)) {
+                    if (cfg.startup_error.empty()) cfg.startup_error = "--lighting needs day, sunset, night, twilight or overcast, not \"" + std::string(argv[i]) + "\"";
+                } else {
+                    cfg.lighting_preset = preset_text;
+                }
             }
         } else if (std::strcmp(argv[i], "--map") == 0 && i + 1 < argc) {
             cfg.default_map_path = argv[++i];
@@ -197,6 +211,19 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
         } else if (std::strcmp(argv[i], "--token") == 0 && i + 1 < argc) {
             cfg.net_token = argv[++i];
             mode_given = true;
+        } else if (std::strcmp(argv[i], "--seat-key") == 0) {
+            if (i + 1 >= argc) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--seat-key needs a 32-character hexadecimal seat key";
+            } else {
+                const std::string hex = argv[++i];
+                net::SeatKey parsed_key{};
+                if (!rejoin_key_from_hex(hex, parsed_key)) {
+                    if (cfg.startup_error.empty()) cfg.startup_error = "--seat-key needs a valid non-zero 32-character hexadecimal seat key";
+                } else {
+                    cfg.net_seat_key_hex = rejoin_key_hex(parsed_key);
+                }
+                mode_given = true;
+            }
         } else if (std::strcmp(argv[i], "--seat") == 0 && i + 1 < argc) {
             const int seat = std::atoi(argv[++i]);                             // the color to sit in: 0 green, 1 red, 2 blue, 3 black
             if (seat >= 0 && seat < 4) cfg.net_seat = static_cast<uint8_t>(seat);

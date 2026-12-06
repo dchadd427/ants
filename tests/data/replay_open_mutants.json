@@ -508,16 +508,16 @@
   {
    "id": "the_title_cannot_wrap",
    "file": "web/shell.html",
-   "old": "gap: 0 14px; color: var(--ink); overflow-wrap: anywhere; }",
-   "new": "gap: 0 14px; color: var(--ink); }",
+   "old": "gap: 0 12px; color: var(--text); overflow-wrap: anywhere; }",
+   "new": "gap: 0 12px; color: var(--text); }",
    "test": "python3 tests/scripts/test_web_replay_open.py ThePlayer",
    "why": "a file name of 100 characters or a map name of 59 makes the page scroll sideways on a phone"
   },
   {
    "id": "the_text_of_a_card_cannot_wrap",
    "file": "web/shell.html",
-   "old": ".rm-card p { margin: 0 0 10px; font-size: 16px; line-height: 1.4; color: var(--ink); overflow-wrap: anywhere; }",
-   "new": ".rm-card p { margin: 0 0 10px; font-size: 16px; line-height: 1.4; color: var(--ink); }",
+   "old": ".rm-card p { margin: 0 0 10px; font-size: 14.5px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }",
+   "new": ".rm-card p { margin: 0 0 10px; font-size: 14.5px; line-height: 1.45; color: var(--text); }",
    "test": "python3 tests/scripts/test_web_replay_open.py ThePlayer",
    "why": "the name of a map in a card makes the page scroll sideways on a phone"
   },

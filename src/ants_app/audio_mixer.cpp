@@ -1,4 +1,5 @@
 #include "ants_app/audio_mixer.hpp"
+#include "ants_app/tactical_ping.hpp"
 
 #include <cmath>
 #include <cstring>
@@ -74,7 +75,9 @@ static void sdl_audio_callback(void* userdata, uint8_t* stream, int len) {
     mixer->mix_samples_i16(reinterpret_cast<int16_t*>(stream), num_frames);
 }
 
-AudioMixer::AudioMixer() : music_stream_(std::make_unique<MusicStream>()) {}
+AudioMixer::AudioMixer() : music_stream_(std::make_unique<MusicStream>()) {
+    init_synth_ping_clips();
+}
 
 AudioMixer::~AudioMixer() {
     stop_music_preload();
@@ -87,8 +90,17 @@ AudioMixer::AudioMixer(AudioMixer&& other) noexcept {
     std::scoped_lock lock(other.mixer_mutex_, other.music_cache_mutex_);
     archive_ = other.archive_;
     owned_clips_ = std::move(other.owned_clips_);
+    synth_ping_clips_ = std::move(other.synth_ping_clips_);
     output_sample_rate_ = other.output_sample_rate_;
     channels_ = other.channels_;
+    for (auto& ch : channels_) {
+        for (size_t k = 0; k < synth_ping_clips_.size(); ++k) {
+            if (ch.clip == &other.synth_ping_clips_[k]) {
+                ch.clip = &synth_ping_clips_[k];
+                break;
+            }
+        }
+    }
     listener_x_ = other.listener_x_;
     listener_y_ = other.listener_y_;
     master_volume_ = other.master_volume_;
@@ -102,6 +114,10 @@ AudioMixer::AudioMixer(AudioMixer&& other) noexcept {
 
     other.archive_ = nullptr;
     other.sdl_audio_device_ = 0;
+    for (auto& ch : other.channels_) {
+        ch.active = false;
+        ch.clip = nullptr;
+    }
 }
 
 AudioMixer& AudioMixer::operator=(AudioMixer&& other) noexcept {
@@ -110,8 +126,18 @@ AudioMixer& AudioMixer::operator=(AudioMixer&& other) noexcept {
         other.stop_music_preload();
         std::scoped_lock lock(mixer_mutex_, other.mixer_mutex_, music_cache_mutex_, other.music_cache_mutex_);
         archive_ = other.archive_;
+        owned_clips_ = std::move(other.owned_clips_);
+        synth_ping_clips_ = std::move(other.synth_ping_clips_);
         output_sample_rate_ = other.output_sample_rate_;
         channels_ = other.channels_;
+        for (auto& ch : channels_) {
+            for (size_t k = 0; k < synth_ping_clips_.size(); ++k) {
+                if (ch.clip == &other.synth_ping_clips_[k]) {
+                    ch.clip = &synth_ping_clips_[k];
+                    break;
+                }
+            }
+        }
         listener_x_ = other.listener_x_;
         listener_y_ = other.listener_y_;
         master_volume_ = other.master_volume_;
@@ -125,6 +151,10 @@ AudioMixer& AudioMixer::operator=(AudioMixer&& other) noexcept {
 
         other.archive_ = nullptr;
         other.sdl_audio_device_ = 0;
+        for (auto& ch : other.channels_) {
+            ch.active = false;
+            ch.clip = nullptr;
+        }
     }
     return *this;
 }
@@ -230,7 +260,130 @@ bool parse_sound_index(const std::string& filename, uint32_t& out_id) noexcept {
     return true;
 }
 
+size_t clip_sample_count(const ants::assets::SoundClip& clip) noexcept {
+    return (clip.format.bits_per_sample == 16) ? (clip.pcm_data.size() / 2u) : clip.pcm_data.size();
+}
+
+ants::assets::SoundClip build_synth_clip(uint32_t sound_id,
+                                         const char* name,
+                                         const std::vector<float>& samples,
+                                         uint32_t sample_rate) {
+    ants::assets::SoundClip clip{};
+    clip.id = sound_id;
+    clip.name = name;
+    clip.filename = name;
+    clip.format.format_tag = 1;
+    clip.format.channels = 1;
+    clip.format.samples_per_sec = sample_rate;
+    clip.format.bits_per_sample = 16;
+    clip.format.block_align = 2;
+    clip.format.avg_bytes_per_sec = sample_rate * 2u;
+
+    // Normalize with gentle soft-clipping and click-free fade-out tail.
+    float peak = 0.0f;
+    for (float s : samples) {
+        const float a = std::fabs(s);
+        if (a > peak) peak = a;
+    }
+    const float norm = (peak > 1e-5f) ? (0.86f / peak) : 1.0f;
+    const size_t n = samples.size();
+    const size_t fade_len = std::min<size_t>(n, static_cast<size_t>(sample_rate / 80u));
+    clip.pcm_data.resize(n * 2u);
+    for (size_t i = 0; i < n; ++i) {
+        float env = 1.0f;
+        if (i + fade_len >= n && fade_len > 0u) {
+            env = static_cast<float>(n - 1u - i) / static_cast<float>(fade_len);
+        }
+        const float x = std::tanh(samples[i] * norm * 1.12f) * env;
+        const int32_t q = std::clamp(static_cast<int32_t>(std::lround(x * 32767.0f)), -32768, 32767);
+        const uint16_t u = static_cast<uint16_t>(static_cast<int16_t>(q));
+        clip.pcm_data[i * 2u + 0u] = static_cast<uint8_t>(u & 0xFFu);
+        clip.pcm_data[i * 2u + 1u] = static_cast<uint8_t>((u >> 8u) & 0xFFu);
+    }
+    return clip;
+}
+
 }  // namespace
+
+void AudioMixer::init_synth_ping_clips() {
+    constexpr uint32_t kRate = 44100u;
+    constexpr double kTwoPi = 6.28318530717958647692;
+
+    auto add_tone = [&](std::vector<float>& buf,
+                        double start_sec,
+                        double dur_sec,
+                        double freq_start,
+                        double freq_end,
+                        double glide_sec,
+                        double attack_sec,
+                        double decay_tau,
+                        double amp,
+                        double h2_amp,
+                        double h3_amp) {
+        const size_t i0 = static_cast<size_t>(std::max(0.0, start_sec * static_cast<double>(kRate)));
+        const size_t len = static_cast<size_t>(std::max(0.0, dur_sec * static_cast<double>(kRate)));
+        const size_t i1 = std::min(buf.size(), i0 + len);
+        double phase = 0.0;
+        for (size_t i = i0; i < i1; ++i) {
+            const double lt = static_cast<double>(i - i0) / static_cast<double>(kRate);
+            const double g = (glide_sec > 1e-6) ? std::min(1.0, lt / glide_sec) : 1.0;
+            const double smooth_g = g * g * (3.0 - 2.0 * g);
+            const double freq = freq_start + (freq_end - freq_start) * smooth_g;
+            phase += (kTwoPi * freq) / static_cast<double>(kRate);
+            const double atk = (attack_sec > 1e-6) ? std::min(1.0, lt / attack_sec) : 1.0;
+            const double dec = std::exp(-lt / decay_tau);
+            // Smooth end taper over final 12 ms so notes never click.
+            const double rem = dur_sec - lt;
+            const double tail = (rem < 0.012) ? std::max(0.0, rem / 0.012) : 1.0;
+            const double wave = std::sin(phase)
+                              + h2_amp * std::sin(phase * 2.0) * std::exp(-lt / (decay_tau * 0.65))
+                              + h3_amp * std::sin(phase * 3.01) * std::exp(-lt / (decay_tau * 0.35));
+            buf[i] += static_cast<float>(amp * atk * dec * tail * wave);
+        }
+    };
+
+    // 0: Danger (!) — Urgent tactical twin radar alert chime (sharp B5 double-ping with punchy low anchor).
+    {
+        std::vector<float> buf(static_cast<size_t>(0.48 * static_cast<double>(kRate)), 0.0f);
+        add_tone(buf, 0.000, 0.16, 932.33, 987.77, 0.014, 0.003, 0.068, 0.72, 0.30, 0.14);
+        add_tone(buf, 0.000, 0.09, 246.94, 220.00, 0.030, 0.002, 0.030, 0.28, 0.10, 0.00);
+        add_tone(buf, 0.125, 0.34, 987.77, 1046.50, 0.016, 0.003, 0.115, 0.88, 0.34, 0.18);
+        add_tone(buf, 0.125, 0.24, 1479.98, 1567.98, 0.016, 0.004, 0.075, 0.24, 0.08, 0.00);
+        add_tone(buf, 0.125, 0.10, 261.63, 246.94, 0.030, 0.002, 0.035, 0.30, 0.08, 0.00);
+        synth_ping_clips_[0] = build_synth_clip(kPingSoundDanger, "ping_danger", buf, kRate);
+    }
+
+    // 1: Missing (?) — Rising questioning sonar bell chime (F#5 -> A5 -> D6 upward inflection).
+    {
+        std::vector<float> buf(static_cast<size_t>(0.54 * static_cast<double>(kRate)), 0.0f);
+        add_tone(buf, 0.000, 0.20, 739.99, 880.00, 0.055, 0.004, 0.085, 0.70, 0.22, 0.08);
+        add_tone(buf, 0.125, 0.40, 1108.73, 1244.51, 0.045, 0.004, 0.150, 0.85, 0.28, 0.12);
+        add_tone(buf, 0.125, 0.28, 1760.00, 1864.66, 0.045, 0.005, 0.085, 0.20, 0.06, 0.00);
+        synth_ping_clips_[1] = build_synth_clip(kPingSoundMissing, "ping_missing", buf, kRate);
+    }
+
+    // 2: Assistance (+) — Bright 3-note rising support beacon (C6 -> E6 -> G6 crystalline triad).
+    {
+        std::vector<float> buf(static_cast<size_t>(0.58 * static_cast<double>(kRate)), 0.0f);
+        add_tone(buf, 0.000, 0.22, 1046.50, 1046.50, 0.001, 0.004, 0.090, 0.62, 0.18, 0.06);
+        add_tone(buf, 0.075, 0.26, 1318.51, 1318.51, 0.001, 0.004, 0.110, 0.68, 0.20, 0.07);
+        add_tone(buf, 0.150, 0.42, 1567.98, 1567.98, 0.001, 0.004, 0.165, 0.80, 0.22, 0.08);
+        add_tone(buf, 0.150, 0.36, 523.25, 523.25, 0.001, 0.006, 0.150, 0.30, 0.10, 0.00);
+        synth_ping_clips_[2] = build_synth_clip(kPingSoundAssistance, "ping_assist", buf, kRate);
+    }
+
+    // 3: Attack (X) — Assertive target-lock double-strike chime (crisp metallic lock + A5/E6 power sting).
+    {
+        std::vector<float> buf(static_cast<size_t>(0.48 * static_cast<double>(kRate)), 0.0f);
+        add_tone(buf, 0.000, 0.05, 1680.00, 560.00, 0.018, 0.0015, 0.018, 0.55, 0.25, 0.12);
+        add_tone(buf, 0.000, 0.14, 659.25, 659.25, 0.001, 0.0025, 0.060, 0.66, 0.28, 0.14);
+        add_tone(buf, 0.000, 0.09, 220.00, 185.00, 0.025, 0.002, 0.032, 0.38, 0.12, 0.00);
+        add_tone(buf, 0.105, 0.36, 880.00, 880.00, 0.001, 0.0025, 0.135, 0.84, 0.32, 0.16);
+        add_tone(buf, 0.105, 0.28, 1318.51, 1318.51, 0.001, 0.003, 0.105, 0.42, 0.14, 0.06);
+        add_tone(buf, 0.105, 0.16, 440.00, 440.00, 0.001, 0.002, 0.065, 0.36, 0.14, 0.00);
+        synth_ping_clips_[3] = build_synth_clip(kPingSoundAttack, "ping_attack", buf, kRate);
+    }
+}
 
 bool AudioMixer::init_from_directory(const std::string& sfx_dir, uint32_t output_sample_rate) {
     namespace fs = std::filesystem;
@@ -265,6 +418,10 @@ bool AudioMixer::init_from_directory(const std::string& sfx_dir, uint32_t output
 }
 
 const ants::assets::SoundClip* AudioMixer::lookup_clip(uint32_t sound_id) const noexcept {
+    if (sound_id >= kPingSoundBase && sound_id < kPingSoundBase + synth_ping_clips_.size()) {
+        const auto& clip = synth_ping_clips_[sound_id - kPingSoundBase];
+        return clip.pcm_data.empty() ? nullptr : &clip;
+    }
     if (!owned_clips_.empty()) {
         if (sound_id < owned_clips_.size() && !owned_clips_[sound_id].pcm_data.empty()) {
             return &owned_clips_[sound_id];
@@ -335,10 +492,12 @@ int AudioMixer::allocate_channel(uint8_t priority) {
             min_prio = channels_[i].priority;
             lowest_idx = static_cast<int>(i);
             if (channels_[i].clip && !channels_[i].clip->pcm_data.empty()) {
-                max_progress = channels_[i].cursor / static_cast<double>(channels_[i].clip->pcm_data.size());
+                const size_t sc = clip_sample_count(*channels_[i].clip);
+                if (sc > 0u) max_progress = channels_[i].cursor / static_cast<double>(sc);
             }
         } else if (channels_[i].priority == min_prio && channels_[i].clip && !channels_[i].clip->pcm_data.empty()) {
-            double prog = channels_[i].cursor / static_cast<double>(channels_[i].clip->pcm_data.size());
+            const size_t sc = clip_sample_count(*channels_[i].clip);
+            double prog = (sc > 0u) ? (channels_[i].cursor / static_cast<double>(sc)) : 1.0;
             if (prog > max_progress) {
                 max_progress = prog;
                 lowest_idx = static_cast<int>(i);
@@ -880,16 +1039,31 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
                 if (!ch.active || !ch.clip || ch.clip->pcm_data.empty()) continue;
 
                 const auto& data = ch.clip->pcm_data;
+                const bool is_16bit = (ch.clip->format.bits_per_sample == 16);
+                const size_t total_samples = is_16bit ? (data.size() / 2u) : data.size();
                 size_t idx0 = static_cast<size_t>(ch.cursor);
                 double frac = ch.cursor - static_cast<double>(idx0);
 
-                if (idx0 < data.size()) {
-                    uint8_t b0 = data[idx0];
-                    uint8_t b1 = (idx0 + 1 < data.size()) ? data[idx0 + 1] : b0;
-
-                    // 8-bit unsigned PCM to normalized float [-1.0f, 1.0f]
-                    float s0 = (static_cast<float>(b0) - 128.0f) / 128.0f;
-                    float s1 = (static_cast<float>(b1) - 128.0f) / 128.0f;
+                if (idx0 < total_samples) {
+                    float s0 = 0.0f;
+                    float s1 = 0.0f;
+                    if (is_16bit) {
+                        const size_t idx1 = (idx0 + 1u < total_samples) ? (idx0 + 1u) : idx0;
+                        const int16_t v0 = static_cast<int16_t>(
+                            static_cast<uint16_t>(data[idx0 * 2u]) |
+                            (static_cast<uint16_t>(data[idx0 * 2u + 1u]) << 8u));
+                        const int16_t v1 = static_cast<int16_t>(
+                            static_cast<uint16_t>(data[idx1 * 2u]) |
+                            (static_cast<uint16_t>(data[idx1 * 2u + 1u]) << 8u));
+                        s0 = static_cast<float>(v0) / 32768.0f;
+                        s1 = static_cast<float>(v1) / 32768.0f;
+                    } else {
+                        uint8_t b0 = data[idx0];
+                        uint8_t b1 = (idx0 + 1u < total_samples) ? data[idx0 + 1u] : b0;
+                        // 8-bit unsigned PCM to normalized float [-1.0f, 1.0f]
+                        s0 = (static_cast<float>(b0) - 128.0f) / 128.0f;
+                        s1 = (static_cast<float>(b1) - 128.0f) / 128.0f;
+                    }
                     float sample = static_cast<float>((1.0 - frac) * static_cast<double>(s0) + frac * static_cast<double>(s1));
 
                     ch.mix_left += std::clamp(ch.vol_left - ch.mix_left, -ramp_step, ramp_step);
@@ -898,9 +1072,9 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
                     mix_r += sample * ch.mix_right;
 
                     ch.cursor += ch.rate_step;
-                    if (ch.cursor >= static_cast<double>(data.size())) {
+                    if (ch.cursor >= static_cast<double>(total_samples)) {
                         if (ch.loop) {
-                            ch.cursor -= static_cast<double>(data.size());
+                            ch.cursor -= static_cast<double>(total_samples);
                         } else {
                             ch.active = false;
                         }

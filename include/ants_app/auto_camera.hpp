@@ -13,16 +13,35 @@
 //
 // Every number that tunes this is in the block "The numbers" below, and nowhere else.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
 
+#include "ants_sim/command.hpp"
 #include "ants_sim/sim_engine.hpp"
 
 namespace ants::app {
 
 enum class CameraMode : int { Manual = 0, Auto = 1 };
+
+/// Unified replay & live-spectate camera director target:
+///   Free   (-2): Manual camera (viewer has full control).
+///   Auto   (-1): All-players Auto Director (follows the biggest action across all colonies).
+///   Player0..3 (0..3): Player Action Follow-Cam locked onto that colony (Green/Red/Blue/Black).
+enum class FollowTarget : int {
+    Free = -2,
+    Auto = -1,
+    Player0 = 0,
+    Player1 = 1,
+    Player2 = 2,
+    Player3 = 3,
+};
+
+inline constexpr FollowTarget follow_player_target(uint8_t seat) noexcept {
+    return seat < sim::MAX_PLAYERS ? static_cast<FollowTarget>(static_cast<int>(seat)) : FollowTarget::Auto;
+}
 
 class AutoCamera {
 public:
@@ -36,6 +55,20 @@ public:
     static constexpr double kSmoothMs = 600.0;       // the spring: about how long a move takes to arrive (a critically damped spring, no overshoot)
     static constexpr double kMaxSpeed = 1400.0;      // ... and the fastest the view moves, in world pixels a second (a trip across the map takes a few seconds, not a blink)
     static constexpr double kFollow = 0.4;           // each look moves the locked place this part of the way to where its ants are now (a smooth follow, not a jump)
+
+    /// Player Action Follow-Cam tuning (when locked onto a specific colony 0..3)
+    static constexpr double kPlayerDwellMs = 2400.0;       // hysteresis dwell between two competing spots for the same player
+    static constexpr double kPlayerMinSwitchMs = 900.0;    // minimum time before briskly jumping to a brand-new player order/fight
+    static constexpr double kPlayerDieOutMs = 2200.0;      // quiet time before drifting to player's moving ants / home hill
+    static constexpr double kPlayerEngageScore = 4.0;      // lower engage threshold when watching a single player's actions
+    static constexpr double kPlayerQuietScore = 1.5;       // quiet threshold in player-locked mode
+    static constexpr float kOrderAttack = 15.0f;           // player issued GroupAttack order
+    static constexpr float kOrderSpecial = 13.0f;          // player issued GroupSpecial (bomb/fire/raid/bridge) order
+    static constexpr float kOrderMove = 10.0f;             // player issued GroupMove order
+    static constexpr float kOrderHatch = 8.0f;             // player hatched a new ant at their hill
+    static constexpr float kOrderStop = 5.0f;              // player stopped a squad
+    static constexpr float kOrderAnt = 3.5f;               // ant-attached trail weight for recently ordered ants
+    static constexpr size_t kMostPlayerOrders = 128;       // bounded history of recent player commands for follow-cam
 
     /// Space and score
     static constexpr double kRadius = 224.0;         // world pixels (seven tiles): events this close to a place are that place's action
@@ -82,12 +115,22 @@ public:
     };
 
     CameraMode mode() const noexcept { return mode_; }
-    /// Manual stops the moves. Auto starts them again: the view glides to the busiest place now (else to the last action) and locks on it.
+    /// Manual stops the moves. Auto starts them again (all-players Auto Director; clears any player lock).
     void set_mode(CameraMode mode);
-    /// The viewer took the camera (the pointer at the edge, the minimap, two fingers): Manual. True when it was Auto.
+    /// Unified director target: Free (-2), Auto (-1), or Player0..Player3 (0..3).
+    FollowTarget follow_target() const noexcept;
+    /// Integer form of follow_target() matching ReplayValue::FollowPlayer (-2=Free, -1=Auto, 0..3=Player).
+    int follow_player() const noexcept { return static_cast<int>(follow_target()); }
+    /// True when locked onto a specific colony seat (0..3).
+    bool has_follow_player() const noexcept { return mode_ == CameraMode::Auto && follow_player_ >= 0 && follow_player_ < static_cast<int>(sim::MAX_PLAYERS); }
+    /// Switches director target between Free, Auto, and Player(0..3) with immediate smooth transition.
+    void set_follow_target(FollowTarget target);
+    /// Integer setter matching ReplayControl::SetFollowPlayer (-2=Free, -1=Auto, 0..3=Player).
+    void set_follow_player(int value);
+    /// The viewer took the camera (the pointer at the edge, the minimap, two fingers): Manual/Free. True when Auto or Player-locked.
     bool take();
 
-    /// A new match, or a jump that played turns nobody saw: every event is forgotten (the mode stays)
+    /// A new match, or a jump that played turns nobody saw: every event is forgotten (the mode & follow target stay)
     void reset();
     /// The hills of the match (the centre of each, by seat): where a base alarm or a raid on a base is
     void set_hills(const std::vector<Point>& centres);
@@ -97,6 +140,8 @@ public:
 
     /// One cue of the engine (the sound it starts says what happened, its place where, its owner which ant). Cues that mean nothing for the camera are ignored.
     void observe_cue(const sim::AudioEvent& cue);
+    /// One command issued by a player (Move, Attack, Special, Stop, Hatch): tracked exclusively when locked onto that player's actions.
+    void observe_command(const sim::Command& cmd);
     /// The world after a turn: an ant whose hit points fell was hit, an ant that is dead died. Where the world has a Fog of War, only what is on a revealed tile is seen (a replay has none).
     void observe_world(const sim::WorldState& world);
 
@@ -119,7 +164,7 @@ public:
     /// Is the view still on its way to the place (it moves faster than a drift, or is not there yet)?
     bool gliding() const noexcept;
     /// Is the minimum stay on the place not over yet?
-    bool holding() const noexcept { return locked_ && now_ms_ - lock_since_ms_ < kDwellMs; }
+    bool holding() const noexcept { return locked_ && now_ms_ - lock_since_ms_ < (has_follow_player() ? kPlayerDwellMs : kDwellMs); }
     /// The events that still count (faded ones are gone)
     size_t events() const noexcept { return events_.size(); }
     /// How many deaths the camera has seen in this match (an ant that died, not one that drowned)
@@ -133,6 +178,7 @@ private:
         float weight{0.0f};
         bool fight{false};        // a hit, a blow or a kill: the ants of it are fighters
         uint8_t team{255};
+        uint8_t secondary_team{255};  // optional second involved seat (e.g. thief raiding a hill)
         double at_ms{0.0};
     };
     struct Seen {
@@ -142,6 +188,9 @@ private:
         uint8_t team{255};
         bool dead{false};
         bool drowning{false};
+        bool moving{false};
+        bool carrying{false};
+        bool busy{false};
     };
     /// One thing that has action at the moment: an ant (all its events together, at the place where it is now) or a place
     struct Source {
@@ -161,9 +210,14 @@ private:
     };
 
     void add(const Event& e, bool big);
-    void add_at(uint32_t ant, double x, double y, float weight, bool fight, bool big);
+    void add_at(uint32_t ant, double x, double y, float weight, bool fight, bool big,
+                uint8_t team_hint = 255, uint8_t secondary_hint = 255);
+    void add_player_order(const Event& e);
     bool visible(double x, double y) const noexcept;
     double influence(const Event& e) const noexcept;
+    bool near_player_presence(double x, double y, uint8_t player) const noexcept;
+    bool event_belongs_to_player(const Event& e, uint8_t player) const noexcept;
+    bool player_fallback_point(uint8_t player, Point& out) const noexcept;
     void gather();                              // the sources now
     Disc disc(double x, double y) const noexcept;
     bool best_disc(Disc& out, Point& at) const;
@@ -172,10 +226,13 @@ private:
     void chase(double dt_s);
 
     CameraMode mode_{CameraMode::Auto};
+    int follow_player_{-1};                     // -1 = all-players Auto Director; 0..3 = locked colony seat
     float speed_{1.0f};
     double now_ms_{0.0};
     double look_ms_{0.0};
     std::vector<Event> events_;
+    std::vector<Event> player_orders_;          // recent player commands (used exclusively when follow_player_ >= 0)
+    std::array<double, sim::MAX_PLAYERS> last_order_ms_{{-1.0, -1.0, -1.0, -1.0}};
     std::vector<Source> sources_;
     std::vector<Point> hills_;
     std::unordered_map<uint32_t, Seen> seen_;

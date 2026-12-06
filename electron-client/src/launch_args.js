@@ -2,6 +2,8 @@
 
 const path = require('path');
 
+const VALID_LIGHTING_PRESETS = new Set(['day', 'sunset', 'night', 'twilight', 'overcast']);
+
 /**
  * Convert an HTTP(S) or WS(S) server base URL into the ants_server WebSocket door URL
  * expected by `ants.exe --join-url`.
@@ -92,6 +94,12 @@ function buildGameArgs(options, settings) {
     if (typeof opts.token === 'string' && opts.token.trim()) {
       args.push('--token', opts.token.trim());
     }
+    if (typeof opts.seatKey === 'string') {
+      const cleanKey = opts.seatKey.trim().toLowerCase();
+      if (/^[0-9a-f]{32}$/.test(cleanKey) && !/^0{32}$/.test(cleanKey)) {
+        args.push('--seat-key', cleanKey);
+      }
+    }
     if (typeof opts.roomMap === 'string' && opts.roomMap.trim()) {
       const baseName = path.win32.basename(opts.roomMap.trim());
       if (baseName) args.push('--room-map', baseName);
@@ -160,6 +168,13 @@ function buildGameArgs(options, settings) {
   // Always launch in 3D mode with Modern HUD.
   args.push('--view', '3d');
   args.push('--hud-art', 'new');
+
+  if (typeof opts.lighting === 'string') {
+    const preset = opts.lighting.trim().toLowerCase();
+    if (VALID_LIGHTING_PRESETS.has(preset)) {
+      args.push('--lighting', preset);
+    }
+  }
 
   const wantFullscreen =
     opts.fullscreen === true

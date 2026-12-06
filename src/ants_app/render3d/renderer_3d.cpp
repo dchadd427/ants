@@ -36,6 +36,95 @@ void normalize3(float v[3]) noexcept {
     }
 }
 
+void set3(float dst[3], float x, float y, float z) noexcept {
+    dst[0] = x;
+    dst[1] = y;
+    dst[2] = z;
+}
+
+void set4(float dst[4], float x, float y, float z, float w) noexcept {
+    dst[0] = x;
+    dst[1] = y;
+    dst[2] = z;
+    dst[3] = w;
+}
+
+PbrLightingPreset make_lighting_preset(LightingPreset preset) noexcept {
+    PbrLightingPreset p{};
+    switch (preset) {
+        case LightingPreset::Day:
+            return p;
+        case LightingPreset::Sunset:
+            set3(p.terrain.key_dir, -0.76f, 0.34f, -0.55f);
+            normalize3(p.terrain.key_dir);
+            set3(p.terrain.key_color, 4.10f, 2.35f, 1.38f);
+            set3(p.terrain.fill_color, 0.42f, 0.30f, 0.56f);
+            set3(p.terrain.sky_color, 0.62f, 0.44f, 0.64f);
+            set3(p.terrain.ground_color, 0.28f, 0.19f, 0.15f);
+            p.terrain.shadow_strength = 0.80f;
+            set3(p.rim_color, 0.96f, 0.58f, 0.44f);
+            set3(p.env_key_tint, 1.35f, 0.86f, 0.52f);
+            set3(p.env_fill_tint, 0.58f, 0.40f, 0.72f);
+            set3(p.env_rim_tint, 1.08f, 0.68f, 0.54f);
+            p.rim_boost = 1.08f;
+            return p;
+        case LightingPreset::Night:
+            set3(p.terrain.key_dir, 0.48f, 0.66f, -0.58f);
+            normalize3(p.terrain.key_dir);
+            set3(p.terrain.fill_dir, -0.52f, 0.48f, 0.70f);
+            normalize3(p.terrain.fill_dir);
+            set3(p.terrain.key_color, 1.25f, 1.55f, 2.35f);
+            set3(p.terrain.fill_color, 0.14f, 0.20f, 0.42f);
+            set3(p.terrain.sky_color, 0.14f, 0.24f, 0.50f);
+            set3(p.terrain.ground_color, 0.08f, 0.10f, 0.16f);
+            set4(p.terrain.light_mix, 0.72f, 0.88f, 0.92f, 0.0f);
+            set4(p.light_mix, 0.72f, 0.88f, 0.92f, 0.0f);
+            set3(p.terrain.grid_color, 0.18f, 0.24f, 0.36f);
+            p.terrain.shadow_strength = 0.82f;
+            set3(p.rim_dir, -0.46f, 0.44f, -0.77f);
+            normalize3(p.rim_dir);
+            set3(p.rim_color, 0.48f, 0.68f, 1.14f);
+            set3(p.env_key_tint, 0.58f, 0.72f, 1.12f);
+            set3(p.env_fill_tint, 0.20f, 0.30f, 0.62f);
+            set3(p.env_rim_tint, 0.54f, 0.74f, 1.18f);
+            p.rim_boost = 1.22f;
+            return p;
+        case LightingPreset::Twilight:
+            set3(p.terrain.key_dir, -0.68f, 0.42f, -0.60f);
+            normalize3(p.terrain.key_dir);
+            set3(p.terrain.key_color, 2.65f, 1.75f, 1.85f);
+            set3(p.terrain.fill_color, 0.32f, 0.34f, 0.72f);
+            set3(p.terrain.sky_color, 0.36f, 0.36f, 0.74f);
+            set3(p.terrain.ground_color, 0.16f, 0.14f, 0.22f);
+            set4(p.terrain.light_mix, 0.82f, 0.92f, 0.98f, 0.0f);
+            set4(p.light_mix, 0.82f, 0.92f, 0.98f, 0.0f);
+            p.terrain.shadow_strength = 0.78f;
+            set3(p.rim_color, 0.78f, 0.62f, 1.06f);
+            set3(p.env_key_tint, 1.08f, 0.76f, 0.84f);
+            set3(p.env_fill_tint, 0.44f, 0.46f, 0.88f);
+            set3(p.env_rim_tint, 0.86f, 0.70f, 1.12f);
+            p.rim_boost = 1.10f;
+            return p;
+        case LightingPreset::Overcast:
+            set3(p.terrain.key_dir, -0.35f, 0.86f, -0.37f);
+            normalize3(p.terrain.key_dir);
+            set3(p.terrain.key_color, 2.35f, 2.48f, 2.62f);
+            set3(p.terrain.fill_color, 0.48f, 0.58f, 0.72f);
+            set3(p.terrain.sky_color, 0.68f, 0.78f, 0.90f);
+            set3(p.terrain.ground_color, 0.25f, 0.26f, 0.27f);
+            set4(p.terrain.light_mix, 1.05f, 0.88f, 1.02f, 0.0f);
+            set4(p.light_mix, 1.05f, 0.88f, 1.02f, 0.0f);
+            p.terrain.shadow_strength = 0.48f;
+            set3(p.rim_color, 0.68f, 0.78f, 0.90f);
+            set3(p.env_key_tint, 0.94f, 0.98f, 1.04f);
+            set3(p.env_fill_tint, 0.58f, 0.68f, 0.80f);
+            set3(p.env_rim_tint, 0.76f, 0.84f, 0.94f);
+            p.rim_boost = 0.78f;
+            return p;
+    }
+    return p;
+}
+
 void cross3(const float a[3], const float b[3], float out[3]) noexcept {
     out[0] = a[1] * b[2] - a[2] * b[1];
     out[1] = a[2] * b[0] - a[0] * b[2];
@@ -252,6 +341,7 @@ void Renderer3D::on_level_changed() noexcept {
     last_shadow_match_ms_ = UINT32_MAX;
     last_shadow_fog_ = false;
     last_shadow_hud_team_ = 255u;
+    last_shadow_lighting_ = LightingPreset::Day;
     last_shadow_units_ = 0u;
     last_shadow_items_ = 0u;
 }
@@ -315,6 +405,7 @@ void Renderer3D::destroy_shadow_target() noexcept {
     last_shadow_match_ms_ = UINT32_MAX;
     last_shadow_fog_ = false;
     last_shadow_hud_team_ = 255u;
+    last_shadow_lighting_ = LightingPreset::Day;
     last_shadow_units_ = 0u;
     last_shadow_items_ = 0u;
 }
@@ -620,11 +711,11 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     size_t items_offset = 0u;
     upload_instances(items_offset);
 
-    PbrLightingPreset preset{};
+    PbrLightingPreset preset = make_lighting_preset(view.lighting_preset);
     preset.terrain.grid_alpha = view.show_tile_grid ? 0.30f : 0.0f;
 
     // 2. Camera- and sim-tick-cached, strictly fog-gated shadow depth pass
-    const float shadow_half = std::clamp(std::max(half_w, half_h) * 1.18f + 3.0f, 9.0f, 38.0f);
+    const float shadow_half = std::clamp(std::max(half_w, half_h) * 1.10f + 2.5f, 8.0f, 34.0f);
     if (shadow_fbo_ != 0u && shadow_tex_ != 0u) {
         const size_t unit_count = units_.instances().size();
         const size_t item_count = items_.instances().size();
@@ -634,6 +725,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             world.match_time_remaining_ms == last_shadow_match_ms_ &&
             world.fog_of_war_enabled == last_shadow_fog_ &&
             view.hud_team_id == last_shadow_hud_team_ &&
+            view.lighting_preset == last_shadow_lighting_ &&
             unit_count == last_shadow_units_ &&
             item_count == last_shadow_items_ &&
             std::fabs(cx - last_shadow_cx_) <= 0.02f &&
@@ -649,6 +741,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             last_shadow_match_ms_ = world.match_time_remaining_ms;
             last_shadow_fog_ = world.fog_of_war_enabled;
             last_shadow_hud_team_ = view.hud_team_id;
+            last_shadow_lighting_ = view.lighting_preset;
             last_shadow_units_ = unit_count;
             last_shadow_items_ = item_count;
             stats_.shadow_updated_this_frame = true;

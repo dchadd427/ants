@@ -610,6 +610,11 @@ void Application::handle_key_down(const SDL_KeyboardEvent& key) {
         return;
     }
 
+    // Replay & Live Spectate keyboard shortcuts (Space play/pause, Left/Right +/-10s, 1-4 player lock, 0/A Auto, F/Esc clear lock)
+    if (replay_mode_ && !hud_.is_modal_open() && handle_replay_key_down(key)) {
+        return;
+    }
+
     // Only the original's keys exist (HUD::handle_key_down, FUN_0102609a): there are no screenshot, tile grid, mute, team switch or fullscreen keys.
 
     // Printable keys reach the always-active chat box as text input events (SDL_TEXTINPUT); the key event only carries the control keys. A dialog

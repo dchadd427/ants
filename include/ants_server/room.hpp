@@ -205,6 +205,9 @@ struct RoomRow {
     bool winner{false};
 };
 
+/// Extracts a 1-based lobby slot number from a structured room code (`room-N`, `pN-<suffix>`, or `bot-N`), or 0 if unnumbered.
+uint32_t room_slot_of_code(const std::string& code) noexcept;
+
 /// What the list of games says of a lobby room that a newcomer could join: the leader's name, the map's file name, the game mode, Fog of War and the seats. Public and private rooms share it. It has no member for a code, a key or an id: a row that is
 /// made of nothing else cannot carry what leads to the room.
 struct ListedSeats {
@@ -216,6 +219,7 @@ struct ListedSeats {
     uint8_t bots{0};                        // the colors that nobody holds and the plan gives to a bot
     uint8_t free_colors{0};                 // the colors that a newcomer can take (nobody holds them and the plan calls them Open)
     uint8_t size{0};                        // the colors in the match: people + bots + free_colors (a color that nobody holds and the plan calls Nobody is not)
+    uint32_t slot{0};                       // optional 1-based lobby slot number (0 when unnumbered)
 };
 
 /// One row of the public list of games (GET /lobbies, docs/SERVER.md "Lobby rooms"; Room::listing): a public lobby room that a newcomer can join now. Only what the list shows: the room's code (the link, public on purpose), the

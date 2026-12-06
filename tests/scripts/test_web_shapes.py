@@ -109,7 +109,7 @@ class NoCopyOfTheListIsLeft(unittest.TestCase):
     def test_the_slot_and_the_replay_bar_take_their_widest_width_from_the_shapes_row(self):
         """The cap of the game area (1280 CSS pixels, 1920 for 32:9) is the custom property --stage-max that the script sets from the row; no rule of the style says a width of its own."""
         page = read("web", "shell.html")
-        stage = page[page.index("        #game-stage {\n"):page.index("        /* The field that a phone's keyboard types into")]
+        stage = page[page.index("        #game-stage {\n"):page.index("        #chat-keys {\n")]
         self.assertIn("width: min(100%, var(--stage-max), calc((100vh - var(--chrome)) * var(--ar-w) / var(--ar-h)));", stage)
         self.assertIn("width: min(100%, var(--stage-max), calc((100dvh - var(--chrome)) * var(--ar-w) / var(--ar-h)));", stage)
         self.assertNotIn("1280px", stage)

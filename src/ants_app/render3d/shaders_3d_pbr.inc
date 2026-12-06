@@ -158,6 +158,7 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
     vec4 lp = u_lightViewProj * vec4(wp + N * 0.032, 1.0);
     vec3 proj = lp.xyz / lp.w * 0.5 + 0.5;
     if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z >= 0.999) return 1.0;
+#ifdef ANTS_WEBGL
     float bias = max(0.00095 * (1.0 - max(dot(N, L), 0.0)), 0.00055);
     float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
     float ca = cos(ang) * u_shadowTexel * 1.15;
@@ -167,13 +168,19 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
     float vis = 0.0;
     vis += (z <= texture(u_shadowMap, proj.xy + r0).r) ? 1.0 : 0.0;
     vis += (z <= texture(u_shadowMap, proj.xy - r0).r) ? 1.0 : 0.0;
-#ifdef ANTS_WEBGL
     return vis * 0.5;
 #else
-    vec2 r1 = vec2(-sa - ca, ca - sa) * 0.65;
-    vis += (z <= texture(u_shadowMap, proj.xy + r1).r) ? 1.0 : 0.0;
-    vis += (z <= texture(u_shadowMap, proj.xy - r1).r) ? 1.0 : 0.0;
-    return vis * 0.25;
+    float bias = max(0.00065 * (1.0 - max(dot(N, L), 0.0)), 0.00035);
+    float z = proj.z - bias;
+    float stepT = u_shadowTexel * 1.05;
+    float vis = 0.0;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            vec2 off = vec2(float(dx), float(dy)) * stepT;
+            vis += (z <= texture(u_shadowMap, proj.xy + off).r) ? 1.0 : 0.0;
+        }
+    }
+    return vis * (1.0 / 9.0);
 #endif
 }
 

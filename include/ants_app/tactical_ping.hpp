@@ -219,15 +219,21 @@ inline const char* ping_glyph(PingKind kind) noexcept {
     return "!";
 }
 
-// Existing ants.chd SoundID cues for crisp non-spatial ping audio feedback.
+// Custom synthesized tactical ping sound IDs (generated at 44.1 kHz 16-bit PCM by AudioMixer).
+inline constexpr uint32_t kPingSoundBase = 10001u;
+inline constexpr uint32_t kPingSoundDanger = kPingSoundBase + 0u;
+inline constexpr uint32_t kPingSoundMissing = kPingSoundBase + 1u;
+inline constexpr uint32_t kPingSoundAssistance = kPingSoundBase + 2u;
+inline constexpr uint32_t kPingSoundAttack = kPingSoundBase + 3u;
+
 inline uint32_t ping_sound_id(PingKind kind) noexcept {
     switch (kind) {
-        case PingKind::Danger:     return 44u;  // SoundID::Countdown
-        case PingKind::Missing:    return 2u;   // SoundID::PowerUpChime
-        case PingKind::Assistance: return 1u;   // SoundID::PowerUpHeal
-        case PingKind::Attack:     return 51u;  // SoundID::AlliancePro
+        case PingKind::Danger:     return kPingSoundDanger;
+        case PingKind::Missing:    return kPingSoundMissing;
+        case PingKind::Assistance: return kPingSoundAssistance;
+        case PingKind::Attack:     return kPingSoundAttack;
     }
-    return 44u;
+    return kPingSoundDanger;
 }
 
 }  // namespace ants::app

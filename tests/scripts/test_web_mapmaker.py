@@ -889,6 +889,8 @@ class ThePage(unittest.TestCase):
 
     def test_the_scripts_are_loaded_in_their_order_with_the_core_first_and_the_app_last(self):
         tags = re.findall(r'<script src="([^"]+)"></script>', self.page)
+        self.assertEqual(tags[:1], ["/site_theme_sync.js"], "the 15-theme sync runs first in the head")
+        tags = tags[1:]
         self.assertEqual(tags[-1:], ["update_notice.js"], "the update notice comes after the editor's own scripts")
         tags = tags[:-1]
         self.assertEqual(len(re.findall(r'<script src="/?site_hooks\.js" data-page="mapmaker"></script>', self.page)), 2, "the hooks of a site (the stub, when there is none): in the head and before the editor's own scripts (tests/scripts/test_web_seam.py)")
@@ -897,7 +899,7 @@ class ThePage(unittest.TestCase):
         order = [tags.index(name) for name in wanted]
         self.assertEqual(order, sorted(order), "the core first, then the helpers before the dialogs, the canvas and the app (the app last)")
         self.assertEqual(tags[-1], "front/mapmaker_app.js")
-        self.assertEqual(self.page.count("<script"), len(tags) + 1 + 2, "no inline script (and the update notice's, and the two tags of the site's hooks)")
+        self.assertEqual(self.page.count("<script"), len(tags) + 1 + 1 + 2, "no inline script (plus theme sync, update notice, and the two tags of the site's hooks)")
         self.assertLess(self.page.index("front/mapmaker_app.js"), self.page.index("</body>"))
 
     def test_every_id_that_the_code_asks_for_is_in_the_page_once(self):
@@ -1190,7 +1192,7 @@ class ThePage(unittest.TestCase):
         self.assertIn("@media (max-width: 600px) {", self.css)
         self.assertIn("@media (min-width: 601px) and (max-height: 450px) {", self.css)
         self.assertIn("@media (max-width: 359px) { .tags .tag-ext, .tags .badge-nv { display: none; } .tags .tag-join { display: inline-block; } }", self.css)
-        defined = set(re.findall(r"--([a-z-]+):", read("web", "front", "classic.css") + self.css))
+        defined = set(re.findall(r"--([a-z-]+):", read("web", "front", "classic.css") + read("web", "site_theme.css") + self.css))
         used = set(re.findall(r"var\(--([a-z-]+)", self.css))
         self.assertEqual(sorted(used - defined), [])
         self.assertRegex(self.css, r"\.cv canvas\.map \{[^}]*touch-action: none;")

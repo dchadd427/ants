@@ -62,6 +62,7 @@ const MIME_TYPES = {
   '.js': 'application/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.png': 'image/png',
+  '.webp': 'image/webp',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.svg': 'image/svg+xml',
@@ -479,21 +480,77 @@ function createDevHub() {
     return { name: user, role: 'dev' };
   }
 
+  function formatHubMapLabel(rawMap) {
+    if (typeof rawMap !== 'string' || !rawMap.trim()) return '';
+    const base = rawMap.trim().replace(/^.*[\\/]/, '').replace(/\.lvl$/i, '');
+    if (!base) return '';
+    if (base === base.toUpperCase() && /^[A-Z0-9 _-]+$/.test(base)) {
+      return base
+        .toLowerCase()
+        .replace(/(^|\s|[_-])([a-z])/g, (_m, sep, ch) => sep + ch.toUpperCase());
+    }
+    return base;
+  }
+
   function buildPlayersList() {
     const byName = new Map();
+    const statePriority = { play: 3, wait: 2, look: 1 };
+
     for (const info of clients.values()) {
       if (!info.user) continue;
       const existing = byName.get(info.user);
       const profile = userProfiles.get(info.user);
+      const here = info.here && typeof info.here === 'object' ? info.here : { at: 'home' };
+      const rawAt = typeof here.at === 'string' ? here.at.trim().toLowerCase() : 'home';
+
+      let playerState = 'look';
+      if (rawAt === 'play' || rawAt === 'game') playerState = 'play';
+      else if (rawAt === 'wait' || rawAt === 'lobby' || rawAt === 'room') playerState = 'wait';
+
+      const mapLabel = formatHubMapLabel(here.map || '');
+      const slotNum = Number.isInteger(here.slot) && here.slot > 0 ? here.slot : 0;
+      const isPublic = typeof here.pub === 'boolean' ? here.pub : undefined;
+
+      let detail = 'Looking for a game';
+      if (playerState === 'play') {
+        detail = mapLabel ? `Playing \u00b7 ${mapLabel}` : 'Playing';
+      } else if (playerState === 'wait') {
+        if (isPublic === false) {
+          detail = 'Private Lobby';
+        } else if (slotNum > 0 && mapLabel) {
+          detail = `Lobby #${slotNum} \u00b7 ${mapLabel}`;
+        } else if (slotNum > 0) {
+          detail = `Lobby #${slotNum}`;
+        } else if (mapLabel) {
+          detail = `In Lobby \u00b7 ${mapLabel}`;
+        } else {
+          detail = 'In Lobby';
+        }
+      }
+
       const entry = {
         name: info.user,
         role: (profile && profile.role) || 'dev',
         ...(profile && profile.avatar ? { avatar: profile.avatar } : {}),
-        at: info.here ? info.here.at || 'home' : 'home',
-        ...(info.here || {}),
+        at: rawAt || 'home',
+        state: playerState,
+        ...(here.map ? { map: here.map } : {}),
+        ...(slotNum > 0 ? { slot: slotNum } : {}),
+        ...(isPublic !== false && typeof here.code === 'string' && here.code ? { code: here.code } : {}),
+        ...(isPublic !== undefined ? { pub: isPublic } : {}),
+        ...(typeof info.pingMs === 'number' ? { ping: info.pingMs } : {}),
+        detail,
       };
-      if (!existing || entry.at === 'play') {
+
+      const existingPriority = existing ? statePriority[existing.state] || 0 : 0;
+      const nextPriority = statePriority[entry.state] || 0;
+      if (!existing || nextPriority > existingPriority) {
+        if (existing && entry.ping === undefined && typeof existing.ping === 'number') {
+          entry.ping = existing.ping;
+        }
         byName.set(info.user, entry);
+      } else if (existing && existing.ping === undefined && typeof entry.ping === 'number') {
+        existing.ping = entry.ping;
       }
     }
     return Array.from(byName.values());
@@ -531,7 +588,7 @@ function createDevHub() {
       queryUser = parsed.searchParams.get('user') || '';
     } catch (_err) {}
     const user = sanitizeUsername(cookies[COOKIE_NAME] || queryUser || '');
-    const info = { id: nextClientId++, user, here: { at: 'home' } };
+    const info = { id: nextClientId++, user, here: { at: 'home' }, pingMs: null };
     clients.set(ws, info);
 
     sendWs(ws, {
@@ -556,7 +613,9 @@ function createDevHub() {
       if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string') return;
 
       if (msg.t === 'ping') {
-        sendWs(ws, { t: 'pong' });
+        const pong = { t: 'pong' };
+        if (typeof msg.ts === 'number' && Number.isFinite(msg.ts)) pong.ts = msg.ts;
+        sendWs(ws, pong);
         return;
       }
       if (msg.t === 'you') {
@@ -575,6 +634,14 @@ function createDevHub() {
         if (typeof msg.map === 'string' && msg.map.length <= 64) nextHere.map = msg.map;
         if (typeof msg.n === 'number') nextHere.n = msg.n;
         if (typeof msg.of === 'number') nextHere.of = msg.of;
+        if (Number.isInteger(msg.slot) && msg.slot > 0) nextHere.slot = msg.slot;
+        if (typeof msg.code === 'string' && msg.code.length <= 32) {
+          const cleanCode = msg.code.trim();
+          if (/^[A-Za-z0-9_-]{1,32}$/.test(cleanCode)) nextHere.code = cleanCode;
+        }
+        if (typeof msg.ping === 'number' && Number.isFinite(msg.ping) && msg.ping >= 0 && msg.ping <= 9999) {
+          info.pingMs = Math.round(msg.ping);
+        }
         info.here = nextHere;
         broadcastPresence();
         return;
@@ -1136,7 +1203,16 @@ async function main() {
       if (handled) return;
     }
 
-    // 2. Replay/public door routes -> 127.0.0.1:4020
+    // 2. Local Community-Maps previews before falling back to ants_server approved/test previews
+    if (p.startsWith('/maps/previews/')) {
+      const target = resolveSafeSubpath(
+        path.join(REPO_ROOT, 'Community-Maps', 'previews'),
+        p.slice('/maps/previews/'.length)
+      );
+      if (target && serveStaticFile(res, target)) return;
+    }
+
+    // 2b. Replay/public door routes -> 127.0.0.1:4020
     if (
       p === '/lobbies' ||
       p === '/live' || p.startsWith('/live/') ||
@@ -1173,15 +1249,46 @@ async function main() {
     if (
       p === '/styles.css' ||
       p === '/themes.css' ||
+      p === '/map_picker.css' ||
+      p === '/match_detail.css' ||
       p === '/app.js' ||
       p === '/platform_bridge.js' ||
+      p === '/match_detail.js' ||
       p === '/match_history.js' ||
+      p === '/map_picker.js' ||
       p === '/ui_modals.js'
     ) {
       if (serveStaticFile(res, path.join(ELECTRON_DIR, 'renderer', p.slice(1)))) return;
     }
-    if (p === '/src/themes.js') {
-      if (serveStaticFile(res, path.join(ELECTRON_DIR, 'src', 'themes.js'))) return;
+    if (p === '/matches') {
+      if (serveStaticFile(res, path.join(REPO_ROOT, 'web', 'matches.html'))) return;
+    }
+    if (p === '/match') {
+      if (serveStaticFile(res, path.join(REPO_ROOT, 'web', 'match.html'))) return;
+    }
+    if (
+      p === '/site_theme.css' ||
+      p === '/site_theme_sync.js' ||
+      p === '/matches.css' ||
+      p === '/match_stats.css' ||
+      p === '/match_stats.js' ||
+      p === '/death_map.css' ||
+      p === '/death_map.js' ||
+      p === '/history_page.js' ||
+      p === '/replay_activity.js' ||
+      p === '/replay_page.js' ||
+      p === '/replay_likes.js' ||
+      p === '/local_time.js' ||
+      p === '/site_nav.css' ||
+      p === '/site_nav.js' ||
+      p === '/update_notice.css' ||
+      p === '/update_notice.js' ||
+      p === '/analytics.js'
+    ) {
+      if (serveStaticFile(res, path.join(REPO_ROOT, 'web', p.slice(1)))) return;
+    }
+    if (p === '/src/themes.js' || p === '/src/lobby_pool.js' || p === '/src/map_catalog.js') {
+      if (serveStaticFile(res, path.join(ELECTRON_DIR, 'src', p.slice('/src/'.length)))) return;
     }
     if (p.startsWith('/assets/')) {
       const target = resolveSafeSubpath(path.join(REPO_ROOT, 'assets'), p.slice('/assets/'.length));
@@ -1189,6 +1296,10 @@ async function main() {
     }
     if (p.startsWith('/web/front/')) {
       const target = resolveSafeSubpath(path.join(REPO_ROOT, 'web', 'front'), p.slice('/web/front/'.length));
+      if (target && serveStaticFile(res, target)) return;
+    }
+    if (p.startsWith('/front/')) {
+      const target = resolveSafeSubpath(path.join(REPO_ROOT, 'web', 'front'), p.slice('/front/'.length));
       if (target && serveStaticFile(res, target)) return;
     }
 

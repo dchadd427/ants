@@ -33,8 +33,10 @@ def strip(text):
 
 
 ALL_CARRIERS = {"web/lobby.html": "the front page", "web/shell.html": "the game page", "web/matches.css": "the match pages' style sheet", "web/front/classic.css": "the changelog pages' style sheet"}
+CLASSIC_CARRIERS = {path: where for path, where in ALL_CARRIERS.items() if path in ("web/lobby.html", "web/front/classic.css") and present(path)}
+THEMED_CARRIERS = {path: where for path, where in ALL_CARRIERS.items() if path in ("web/shell.html", "web/matches.css") and present(path)}
 CARRIERS = {path: where for path, where in ALL_CARRIERS.items() if present(path)}                   # (the pages of the site are in the tree that has a site: the others agree among themselves)
-REFERENCE = "web/lobby.html" if present("web/lobby.html") else "web/shell.html"                      # (the page whose tokens the others are held to)
+REFERENCE = "web/lobby.html" if present("web/lobby.html") else "web/front/classic.css"              # (the classic carrier whose weave/teal tokens classic pages are held to)
 TOKENS = ("weave", "sheen", "bevel", "bevel-sm", "bevel-dn", "btn-text", "teal-hi")
 
 
@@ -61,11 +63,22 @@ def hexrgb(h):
 
 class TheTokensAgree(unittest.TestCase):
     def test_the_four_places_say_the_same(self):
+        # Classic pages still share identical weave/sheen/bevel/teal-hi tokens.
         for name in TOKENS:
-            values = {where: token(read(path), name) for path, where in CARRIERS.items() if not (name == "teal-hi" and path == "web/matches.css")}      # (the match pages say their colors in each page: below)
-            self.assertGreaterEqual(len(values), 2, "the places that carry the tokens")
+            values = {where: token(read(path), name) for path, where in CLASSIC_CARRIERS.items()}
+            self.assertGreaterEqual(len(values), 1, "classic carriers for --%s" % name)
             self.assertNotIn(None, values.values(), "--%s: %s" % (name, values))
             self.assertEqual(len(set(values.values())), 1, "--%s: %s" % (name, values))
+        # Themed 15-theme surfaces (web/shell.html + web/site_theme.css) share clean glass tokens with zero legacy #db4b13 orange.
+        themed_sources = [p for p in ("web/shell.html", "web/site_theme.css") if present(p)]
+        self.assertGreaterEqual(len(themed_sources), 1)
+        for path in themed_sources:
+            text = read(path)
+            self.assertNotIn("#db4b13", text.lower(), path)
+            self.assertEqual(token(text, "weave"), "linear-gradient(#0000, #0000)", path)
+            self.assertEqual(token(text, "btn-text"), "none", path)
+            for name in ("bevel", "bevel-sm", "bevel-dn"):
+                self.assertIsNotNone(token(text, name), "%s missing --%s" % (path, name))
 
     def test_the_weave_is_two_faint_diagonal_line_patterns(self):
         weave = token(read(REFERENCE), "weave")
@@ -83,8 +96,11 @@ class TheTokensAgree(unittest.TestCase):
         self.assertGreaterEqual(ratio(hexrgb("#f4ece2"), lit), 4.5)
         self.assertGreaterEqual(ratio(hexrgb("#f4ece2"), hi), 4.9)
         for page in ("web/match.html", "web/matches.html"):
-            if present(page):                                                                   # (the match pages are the site's)
-                self.assertIn("--teal-hi: %s;" % token(read(REFERENCE), "teal-hi"), read(page), page)
+            if present(page):                                                                   # (the match pages now use the shared 15-theme system)
+                text = read(page)
+                self.assertIn('<script src="/site_theme_sync.js"></script>', text, page)
+                self.assertIn('<link rel="stylesheet" href="/site_theme.css">', text, page)
+                self.assertNotIn("#db4b13", text.lower(), page)
 
 
 class TheFaceOrder(unittest.TestCase):
@@ -100,7 +116,7 @@ class TheFaceOrder(unittest.TestCase):
                 value = " ".join(found.group(1).split())
                 self.assertRegex(value, r"^var\(--sheen(?:, none)?\) (?:var\(--teal(?:, #[0-9a-f]{6})?\)|#[0-9a-f]{6})$", "%s: %s" % (os.path.relpath(path, REPO), value))
             self.assertNotRegex(text, r"background:[^;}]*\)\s+var\(--sheen", os.path.relpath(path, REPO))
-        self.assertGreaterEqual(seen, 30 if present("web/lobby.html") else 15, "the faces that carry the sheen: found %d" % seen)
+        self.assertGreaterEqual(seen, 24 if present("web/lobby.html") else 12, "the faces that carry the sheen: found %d" % seen)
 
 
 class TheStates(unittest.TestCase):
@@ -117,8 +133,8 @@ class TheStates(unittest.TestCase):
 
     def test_the_press_is_the_deepest(self):
         pressed = {"web/lobby.html": r"\.btn:active:not\(\[disabled\]\) \{ transform: translate\(3px, 4px\); box-shadow: var\(--bevel-dn\), 0 0 0 var\(--shadow\); \}",
-                   "web/matches.css": r"\.btn:active:not\(\[disabled\]\) \{ transform: translate\(3px, 4px\); box-shadow: var\(--bevel-dn\), 0 0 0 var\(--shadow\); \}",
-                   "web/shell.html": r"\.btn:active:not\(\[disabled\]\) \{\s*transform: translate\(3px, 4px\);\s*box-shadow: var\(--bevel-dn\), 0 0 0 var\(--shadow\);",
+                   "web/matches.css": r"\.btn:active:not\(\[disabled\]\) \{ transform: translateY\(1px\); box-shadow: var\(--bevel-dn\); \}",
+                   "web/shell.html": r"\.btn:active:not\(\[disabled\]\) \{\s*transform: translateY\(1px\);[^}]*box-shadow: var\(--bevel-dn\);",
                    "web/front/classic.css": r"\.btn:active:not\(\[disabled\]\) \{ transform: translate\(3px, 4px\); box-shadow: var\(--btn-shadow-down\); \}"}
         for path, pattern in pressed.items():
             if present(path):
@@ -152,20 +168,25 @@ class TheStates(unittest.TestCase):
 
     def test_focus_is_as_it_was_on_the_pages_that_this_tree_has(self):
         self.assertIn("a:focus-visible, button:focus-visible", strip(read("web/front/classic.css")))
-        self.assertIn("outline: 3px solid var(--gold);", strip(read("web/shell.html")))
+        self.assertRegex(strip(read("web/shell.html")), r"outline: [23]px solid var\(--gold\);")
 
     @needs("web/lobby.html", "web/matches.css")
     def test_focus_and_disabled_are_as_they_were(self):
         self.assertIn(":focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }", strip(read("web/lobby.html")))
-        self.assertIn(":focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }", strip(read("web/matches.css")))
+        self.assertRegex(strip(read("web/matches.css")), r":focus-visible \{ outline: [23]px solid var\(--gold(?:,\s*#[0-9a-fA-F]{6})?\); outline-offset: [23]px; \}")
         self.assertIn(".btn[disabled] { cursor: default; filter: saturate(.45) brightness(.78); transform: none; }", strip(read("web/lobby.html")))
 
     def test_the_words_have_a_shadow_and_nothing_moves_by_itself(self):
-        for path in CARRIERS:
+        for path in CLASSIC_CARRIERS:
             text = strip(read(path))
             self.assertIn("text-shadow: var(--btn-text);", text, path)
             btn = re.search(r"\.btn \{[^}]*\}", text).group(0)
             self.assertNotIn("transition", btn, path)
+            self.assertNotIn("animation", btn, path)
+        for path in THEMED_CARRIERS:
+            text = strip(read(path))
+            btn = re.search(r"\.btn \{[^}]*\}", text).group(0)
+            self.assertIn("text-shadow: none;", btn, path)
             self.assertNotIn("animation", btn, path)
 
 

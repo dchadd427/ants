@@ -361,8 +361,12 @@ void Hud3D::render(IRenderer& renderer,
             const bool exists = ((params.roster_mask >> t) & 1u) != 0;
             const bool dropped = ((world.dropped_mask >> t) & 1u) != 0;
             const bool active_team = exists && !dropped;
-            const bool is_local = (t == params.local_team);
-            const bool is_ally = (!is_local && local_ally_ < 4 && local_ally_ == t && active_team);
+            const bool spectating_dock = replay_dock_state_.visible;
+            const int followed_seat = static_cast<int>(replay_dock_state_.follow_target);
+            const bool is_local = spectating_dock
+                ? (followed_seat >= 0 && followed_seat == static_cast<int>(t))
+                : (t == params.local_team);
+            const bool is_ally = (!spectating_dock && !is_local && local_ally_ < 4 && local_ally_ == t && active_team);
 
             if (is_local) {
                 const ColorRGBA ta = kTeamAccent[t];
@@ -511,7 +515,9 @@ void Hud3D::render(IRenderer& renderer,
         const int32_t tw = std::min(300, renderer.get_text_width(params.status_text, FontSize::Px12));
         const int32_t toast_w = tw + 20;
         const int32_t toast_h = 20;
-        const int32_t base_y = selection_visible_ ? layout_.selection_card.y : (layout_.canvas.h - 16);
+        const int32_t base_y = replay_dock_state_.visible
+            ? (layout_.replay_dock.y - ((replay_dock_.is_scrubbing() || replay_dock_.is_scrub_hovered()) ? 24 : 0))
+            : (selection_visible_ ? layout_.selection_card.y : (layout_.canvas.h - 16));
         const LayoutRect toast{(layout_.canvas.w - toast_w) / 2, base_y - toast_h - 6, toast_w, toast_h};
         draw_glass_panel(renderer, toast, ColorRGBA{14, 19, 24, 188}, with_alpha(kAmber, 130));
         renderer.draw_text_squeezed(params.status_text, toast.x + 10,
@@ -613,6 +619,12 @@ void Hud3D::render(IRenderer& renderer,
                              with_alpha(kAmber, 218),
                              ColorRGBA{255, 236, 174, 240},
                              ColorRGBA{4, 7, 11, 185});
+    }
+
+    // 6. Bottom-Center Unified 3D Replay & Live Spectate Control Dock + YouTube-Style Activity Scrubber Graph
+    if (replay_dock_state_.visible) {
+        if (animating_in) renderer.set_origin(0, static_cast<int32_t>(std::lround(28.0f * off)));
+        replay_dock_.render(renderer, replay_dock_state_, params.now_ms);
     }
 
     if (animating_in) {

@@ -44,6 +44,14 @@ struct Render3DStats {
     bool shadow_updated_this_frame{false};
 };
 
+enum class LightingPreset : uint8_t {
+    Day = 0,
+    Sunset = 1,
+    Night = 2,
+    Twilight = 3,
+    Overcast = 4
+};
+
 struct Render3DViewParams {
     int32_t canvas_w{640};
     int32_t canvas_h{480};
@@ -61,6 +69,7 @@ struct Render3DViewParams {
     uint8_t hud_team_id{0};
     float time_sec{0.0f};
     bool show_tile_grid{false};
+    LightingPreset lighting_preset{LightingPreset::Day};
     FlyoverCamera3D flyover{};
 };
 
@@ -104,7 +113,7 @@ public:
 #if defined(__EMSCRIPTEN__)
     static constexpr int32_t kShadowMapSize = 1024;
 #else
-    static constexpr int32_t kShadowMapSize = 1536;
+    static constexpr int32_t kShadowMapSize = 4096;
 #endif
 
     Renderer3D() = default;
@@ -194,6 +203,7 @@ private:
     uint32_t last_shadow_match_ms_{UINT32_MAX};
     bool last_shadow_fog_{false};
     uint8_t last_shadow_hud_team_{255u};
+    LightingPreset last_shadow_lighting_{LightingPreset::Day};
     size_t last_shadow_units_{0};
     size_t last_shadow_items_{0};
     bool shadow_valid_{false};

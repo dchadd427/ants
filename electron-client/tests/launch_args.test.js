@@ -120,3 +120,95 @@ test('buildGameArgs preserves replay and live spectate flags', () => {
   assert.ok(!args.includes('--join-url'));
   assert.ok(!args.includes('--map'));
 });
+
+test('buildGameArgs passes --seat-key for valid 32-hex keys when online and ignores invalid or offline keys', () => {
+  const validKey = 'A1B2C3D4E5F60718293A4B5C6D7E8F90';
+  const onlineArgs = buildGameArgs(
+    {
+      joinUrl: 'http://127.0.0.1:8080',
+      room: 'room-1',
+      seat: 2,
+      seatKey: `  ${validKey}  `,
+    },
+    BASE_SETTINGS
+  );
+  assert.ok(onlineArgs.includes('--seat-key'));
+  assert.equal(onlineArgs[onlineArgs.indexOf('--seat-key') + 1], validKey.toLowerCase());
+
+  const badKeys = ['', 'short', 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz', '0'.repeat(32)];
+  for (const bad of badKeys) {
+    const args = buildGameArgs(
+      {
+        joinUrl: 'http://127.0.0.1:8080',
+        room: 'room-1',
+        seatKey: bad,
+      },
+      BASE_SETTINGS
+    );
+    assert.ok(!args.includes('--seat-key'), `expected invalid seatKey "${bad}" to be ignored`);
+  }
+
+  const offlineArgs = buildGameArgs(
+    {
+      map: 'TREASURE.LVL',
+      seatKey: validKey,
+    },
+    BASE_SETTINGS
+  );
+  assert.ok(!offlineArgs.includes('--seat-key'));
+});
+
+test('buildGameArgs passes --lighting preset for both online and offline launches and ignores invalid values', () => {
+  const presets = ['day', 'sunset', 'night', 'twilight', 'overcast'];
+  for (const preset of presets) {
+    const onlineArgs = buildGameArgs(
+      {
+        joinUrl: 'https://beta.playants.org',
+        room: 'room-4',
+        lighting: preset.toUpperCase(),
+      },
+      BASE_SETTINGS
+    );
+    assert.equal(onlineArgs[onlineArgs.indexOf('--lighting') + 1], preset);
+
+    const offlineArgs = buildGameArgs(
+      {
+        map: 'TREASURE.LVL',
+        lighting: preset,
+      },
+      BASE_SETTINGS
+    );
+    assert.equal(offlineArgs[offlineArgs.indexOf('--lighting') + 1], preset);
+  }
+
+  const invalidArgs = buildGameArgs(
+    {
+      map: 'TREASURE.LVL',
+      lighting: 'neon-disco',
+    },
+    BASE_SETTINGS
+  );
+  assert.ok(!invalidArgs.includes('--lighting'));
+});
+
+test('buildGameArgs extracts roomMap basename for both POSIX and Windows paths', () => {
+  const posixArgs = buildGameArgs(
+    {
+      joinUrl: 'http://127.0.0.1:8080',
+      room: 'room-2',
+      roomMap: '/Users/dev/Desktop/Ants-3D/ants-server/Original-Ants/Maps/TREASURE.LVL',
+    },
+    BASE_SETTINGS
+  );
+  assert.equal(posixArgs[posixArgs.indexOf('--room-map') + 1], 'TREASURE.LVL');
+
+  const winArgs = buildGameArgs(
+    {
+      joinUrl: 'http://127.0.0.1:8080',
+      room: 'room-3',
+      roomMap: 'C:\\Users\\Dev\\Ants-3D\\Community-Maps\\MyArena.lvl',
+    },
+    BASE_SETTINGS
+  );
+  assert.equal(winArgs[winArgs.indexOf('--room-map') + 1], 'MyArena.lvl');
+});

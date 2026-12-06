@@ -873,4 +873,73 @@ void run_public_room_tests() {
             ASSERT_TRUE(r.body.find("prv0") == std::string::npos);
         }
     } TEST_END();
+
+    TEST_CASE("S3.370 Numbered Room Slot Parsing (room_slot_of_code): Extracts 1-Based Slots For room-N, pN-<suffix> And bot-N, And Returns 0 For Invalid Or Unnumbered Codes") {
+        ASSERT_EQ(room_slot_of_code("room-1"), 1u);
+        ASSERT_EQ(room_slot_of_code("room-42"), 42u);
+        ASSERT_EQ(room_slot_of_code("room-999999"), 999999u);
+        ASSERT_EQ(room_slot_of_code("p7-abc123"), 7u);
+        ASSERT_EQ(room_slot_of_code("p12-x"), 12u);
+        ASSERT_EQ(room_slot_of_code("p9-secret-tag"), 9u);
+        ASSERT_EQ(room_slot_of_code("bot-3"), 3u);
+        ASSERT_EQ(room_slot_of_code("bot-100"), 100u);
+        for (const char* bad : {"", "p", "room-", "room-0", "room-01", "room-1000000", "room-1a", "room--1",
+                                "bot-", "bot-0", "bot-05", "bot-3x",
+                                "p0-abc", "p07-abc", "p7-", "p-abc", "p7abc", "p1000000-x",
+                                "gam00001", "ROOM-1", "BOT-3", "P7-abc"}) {
+            ASSERT_EQ(room_slot_of_code(bad), 0u);
+        }
+    } TEST_END();
+
+    TEST_CASE("S3.371 GET /lobbies Emits \"slot\" For Both Public And Private Numbered Lobbies Without Leaking \"code\" On Private Rooms, And Omits \"slot\" For Unnumbered Rooms") {
+        World w(public_limits());
+        Client& pub_num = w.connect_page("PubFour", "room-4", lobby_block_of());
+        Client& pub_raw = w.connect_page("PubRaw", "gam00009", lobby_block_of());
+        w.connect_page("PrivSeven", "p7-secret99", lobby_block_of());
+        w.connect_page("PrivTwo", "p2-hidden42", lobby_block_of());
+        w.connect_page("PrivRaw", "unnum002", lobby_block_of());
+        w.run(300);
+        say_visibility(w, pub_num, true);
+        say_visibility(w, pub_raw, true);
+
+        const ctl::HttpResponse resp = door(w, "GET");
+        ASSERT_EQ(resp.status, 200);
+        // Privacy invariant: neither private room code nor secret suffix may ever appear in GET /lobbies
+        ASSERT_TRUE(resp.body.find("p7-secret99") == std::string::npos);
+        ASSERT_TRUE(resp.body.find("secret99") == std::string::npos);
+        ASSERT_TRUE(resp.body.find("p2-hidden42") == std::string::npos);
+        ASSERT_TRUE(resp.body.find("hidden42") == std::string::npos);
+        ASSERT_TRUE(resp.body.find("unnum002") == std::string::npos);
+
+        const ctl::JsonValue list = list_of(w);
+        ASSERT_EQ(list.get("count").as_int_or(-1), int64_t{2});
+        ASSERT_EQ(list.get("lobbies").size(), size_t{5});
+
+        const ctl::JsonValue r4 = row_of(w, "room-4");
+        ASSERT_TRUE(r4.has("code") && r4.get("code").str() == "room-4");
+        ASSERT_TRUE(r4.has("slot") && r4.get("slot").as_int_or(-1) == 4);
+
+        const ctl::JsonValue r_raw = row_of(w, "gam00009");
+        ASSERT_TRUE(r_raw.has("code") && !r_raw.has("slot"));
+
+        const std::vector<ctl::JsonValue> locked = locked_of(list);
+        ASSERT_EQ(locked.size(), size_t{3});
+        bool saw_slot7 = false, saw_slot2 = false, saw_raw = false;
+        for (const ctl::JsonValue& row : locked) {
+            ASSERT_TRUE(row.get("private").as_bool_or(false));
+            ASSERT_FALSE(row.has("code"));
+            const std::string host = row.get("host").str();
+            if (host == "PrivSeven") {
+                ASSERT_TRUE(row.has("slot") && row.get("slot").as_int_or(-1) == 7);
+                saw_slot7 = true;
+            } else if (host == "PrivTwo") {
+                ASSERT_TRUE(row.has("slot") && row.get("slot").as_int_or(-1) == 2);
+                saw_slot2 = true;
+            } else if (host == "PrivRaw") {
+                ASSERT_FALSE(row.has("slot"));
+                saw_raw = true;
+            }
+        }
+        ASSERT_TRUE(saw_slot7 && saw_slot2 && saw_raw);
+    } TEST_END();
 }

@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "ants_app/hud_replay_3d.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_app/screen_layout.hpp"
 #include "ants_sim/sim_engine.hpp"
@@ -59,6 +60,7 @@ struct Layout {
 
     LayoutRect selection_card{};
     LayoutRect btn_hatch{};
+    LayoutRect replay_dock{};
 
     LayoutRect minimap_frame{};
     LayoutRect minimap_header{};
@@ -73,7 +75,8 @@ struct Layout {
                           bool chat_writable,
                           bool chat_input_open,
                           bool selection_visible,
-                          bool hatch_visible) noexcept;
+                          bool hatch_visible,
+                          bool replay_dock_visible = false) noexcept;
 
     /// Returns true if (x, y) lands inside any currently visible floating HUD panel (shields battlefield input).
     bool shields_point(int32_t x,
@@ -81,7 +84,8 @@ struct Layout {
                        bool chat_visible,
                        bool selection_visible,
                        bool hatch_visible,
-                       bool chat_auto_hidden = false) const noexcept;
+                       bool chat_auto_hidden = false,
+                       bool replay_dock_visible = false) const noexcept;
 };
 
 /// Action emitted by Hud3D pointer handlers for HUD to execute cleanly through its existing pipelines.
@@ -189,6 +193,15 @@ public:
     bool hatch_visible() const noexcept { return hatch_visible_; }
     bool chat_visible() const noexcept { return chat_visible_; }
 
+    /// Replay & Live Spectate unified 3D dock state & controls.
+    void set_replay_dock_state(const ReplayDockState& state) noexcept;
+    const ReplayDockState& replay_dock_state() const noexcept { return replay_dock_state_; }
+    bool replay_dock_visible() const noexcept { return replay_dock_state_.visible; }
+    const ReplayDock3D& replay_dock() const noexcept { return replay_dock_; }
+    bool handle_replay_mouse_down(int32_t x, int32_t y, uint8_t button, ReplayDockCommand& out_cmd) noexcept;
+    bool handle_replay_mouse_up(int32_t x, int32_t y, uint8_t button, ReplayDockCommand& out_cmd) noexcept;
+    bool handle_replay_mouse_motion(int32_t x, int32_t y, ReplayDockCommand& out_cmd) noexcept;
+
     /// Active Enter-key channel target: defaults to Team when allied unless switched to All (e.g. Shift+Enter).
     bool chat_target_team(bool is_on_team) const noexcept {
         if (!is_on_team) return false;
@@ -196,7 +209,8 @@ public:
     }
 
     bool shields_point(int32_t x, int32_t y) const noexcept {
-        return layout_.shields_point(x, y, chat_visible_, selection_visible_, hatch_visible_, chat_auto_hidden());
+        return layout_.shields_point(x, y, chat_visible_, selection_visible_, hatch_visible_,
+                                     chat_auto_hidden(), replay_dock_state_.visible);
     }
 
     bool is_any_button_pressed() const noexcept;
@@ -260,6 +274,8 @@ private:
     size_t chat_last_item_count_{0};
     float chat_alpha_{1.0f};
     float entrance_progress_{1.0f};
+    ReplayDockState replay_dock_state_{};
+    ReplayDock3D replay_dock_{};
 };
 
 }  // namespace hud_3d

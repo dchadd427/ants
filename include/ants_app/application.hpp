@@ -27,6 +27,7 @@
 #include "ants_net/cue_router.hpp"
 #include "ants_net/latency.hpp"
 #include "ants_net/netgame.hpp"
+#include "ants_replay/match_stats.hpp"
 #include "ants_replay/recorder.hpp"
 #include "ants_sim/sim_engine.hpp"
 #include "ants_app/renderer.hpp"
@@ -121,6 +122,7 @@ struct ApplicationConfig {
     enum class ViewMode : uint8_t { View2D, View3D };
     ViewMode view_mode{ViewMode::View2D};
     bool view_mode_given{false};
+    std::string lighting_preset{"day"};               // --lighting day|sunset|night|twilight|overcast (3D world lighting preset)
     std::string chd_path{"Original-Ants/ants.chd"};
     std::string maps_dir{"Original-Ants/Maps"};     // the folder whose `*.lvl` files are the map list (the original searches its Maps folder)
     std::string default_map_path;                   // --map: the map of a game that starts without the setup screen; empty: the map that the setup screen highlights (TREASURE.LVL, else the first of the list)
@@ -167,6 +169,7 @@ struct ApplicationConfig {
     uint16_t lan_port{net::kLanDiscoveryPort};  // the UDP port on which an open room announces itself to the local network (--lan-port N; 0 = not at all, --no-lan)
     std::string net_room;                       // Join: the room of a server (--room CODE); "" for a LAN / direct host
     std::string net_token;                      // Join: the credential that came with the room code (--token T)
+    std::string net_seat_key_hex;               // Join: explicit 32-hex seat rejoin key (--seat-key HEX) for lobby handover
     uint8_t net_seat{255};                      // Join: the seat asked for (--seat N, 0 .. 3: the colors green, red, blue, black); 255: any free seat
     /// --start-when N (1 .. 4; 0 = off, the default): when this game leads a server's room it presses START itself (the S key of the setup screen, the same path as a click) once N
     /// players are in the room, again every second until the match starts. The web front page's card gives it to the game of a match (1 + the card's Friend rows: the START of the
@@ -347,6 +350,8 @@ public:
     void replay_control(ReplayControl what, int value);
     /// The recording as the file says it (null when there is none)
     const replay::Replay* replay_file() const noexcept { return replay_file_.get(); }
+    /// Computed smooth activity curve above the replay/live-spectate playhead (tests & 3D HUD dock)
+    const hud_3d::ReplayActivityCurve& replay_activity_curve() const noexcept { return replay_activity_curve_; }
     /// The results' Play of the game: Watch opens the recording of the game on this computer that just ended at `turn` (the viewer's own jump: a moment's wait on a long match); only where it has one (the desktop game, not a
     /// match of a room, not a recording that is being watched from a file, and not the web build, which keeps no file). The viewer's end page is the match's own results again, with the report that was counted (the
     /// honors, the Play of the game with Watch, Match stats). Leave Game from there is what it is in a viewer: the program ends.
@@ -835,6 +840,10 @@ private:
 #endif
     std::unique_ptr<replay::Replay> replay_file_;         // its file (null: it could not be read)
     ants::assets::LevelData replay_level_;                // its map, as the file names it
+    ants::assets::LevelData replay_stats_level_;          // roster-filtered map kept alive for incremental StatsPlayback
+    std::unique_ptr<replay::StatsPlayback> replay_stats_pass_;  // declared AFTER replay_file_ & replay_stats_level_ so destroyed first
+    hud_3d::ReplayActivityCurve replay_activity_curve_;   // YouTube "Most Replayed" smooth curve above playhead
+    uint32_t replay_activity_built_turns_{0u};            // total_turns of the file when replay_activity_curve_ was built
     ReplayFailure replay_failure_{ReplayFailure::None};
     std::string replay_failure_text_;
     size_t replay_next_{0};                               // the next order of the file to give
@@ -1090,6 +1099,11 @@ private:
     void track_look_around();                             // the countdown card: when the view moved since the last frame the card turns see-through (application_view.cpp)
     void update_auto_camera(float dt);                    // a replay's frame: the camera model moves the view (Auto) and the minimap's ring shows the busiest place (application_view.cpp)
     void take_camera();                                   // the viewer moved the view by hand (the edge of the screen, the minimap, two fingers): Manual
+    void rebuild_replay_activity_curve(bool start_stats_pass = true);
+    void step_replay_activity_pass();
+    void sync_replay_dock_hud();
+    void handle_replay_dock_command(const hud_3d::ReplayDockCommand& cmd);
+    bool handle_replay_key_down(const SDL_KeyboardEvent& key);
     void show_start_view();                               // the view at the start of a match: scrolled just far enough to show the square around the hill's anchor tile
     void begin_opening_fly_in(bool bypass);               // ~1.1 s presentation-only smooth zoom-in camera fly-in onto local home anthill at 3D match start
     void update_opening_fly_in(float dt);

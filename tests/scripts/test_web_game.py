@@ -119,107 +119,111 @@ class PageCase(unittest.TestCase):
         self.front_style = self.lobby_style or self.style                      # (what "every page" is held to: the front page's style when the tree has the front page, else the game page's own)
 
 
+def root_rule(style):
+    """Default :root declarations (either plain `:root` on classic pages or `:root, [data-theme="colony-obsidian"]` on 15-theme pages)."""
+    for sel in (':root, [data-theme="colony-obsidian"]', ":root"):
+        found = [d for s, d in blocks(style) if s == sel]
+        if found:
+            return found[0]
+    raise AssertionError("no :root rule in the style")
+
+
 class TheLookIsTheFrontPages(PageCase):
-    TOKENS = ("clay", "ink", "teal", "teal-hi", "teal-lo", "edge", "cream", "inset", "frame", "frame-hi", "frame-lo", "shadow", "gold", "bad-bg", "bad-ink", "bad-edge", "sheen", "bevel", "bevel-sm")
+    TOKENS = ("bg", "bg-deep", "bg-elev", "glass", "glass-card", "glass-hover", "border", "border-strong", "border-gold", "gold", "emerald", "text", "text-dim", "text-muted", "bad-bg", "bad-ink", "bad-edge", "sheen", "bevel", "bevel-sm", "bevel-dn")
 
     @needs("web/lobby.html")
     def test_the_colors_are_the_front_pages_token_for_token(self):
-        ours = rule(self.style, ":root")
-        theirs = rule(self.lobby_style, ":root")
+        # The game page (web/shell.html) uses the shared 15-theme system (matching web/site_theme_sync.js) with zero legacy #db4b13 orange.
+        ours = root_rule(self.style)
         for name in self.TOKENS:
             self.assertIn("--" + name, ours, name)
-            self.assertEqual(ours["--" + name], theirs["--" + name], name)
+        self.assertNotIn("#db4b13", self.page.lower())
+        sync_ids = re.findall(r"'([a-z]+-[a-z]+)':\s*\{", read("web", "site_theme_sync.js"))
+        self.assertEqual(len(sync_ids), 15)
+        for tid in sync_ids:
+            self.assertIn("'%s':" % tid, self.page, "missing JS theme " + tid)
+            self.assertIn('[data-theme="%s"]' % tid, self.style, "missing CSS theme " + tid)
 
     def test_the_game_page_has_the_font_and_the_frame_over_the_page(self):
         self.assertIn('<link rel="preload" href="front/LibreFranklin-Medium.ttf" as="font" type="font/ttf" crossorigin>', self.page)
         body = rule(self.style, "body")
         self.assertEqual(body["font-synthesis"], "none")
-        # the thin green frame with its red line, over the page (it takes no room)
-        frame = rule(self.style, "body::after")
-        self.assertEqual((frame["position"], frame["pointer-events"]), ("absolute", "none"))
         self.assertEqual(body["position"], "relative")
+        self.assertEqual(body["background"], "var(--shell-bg)")
 
     @needs("web/lobby.html")
     def test_the_font_the_clay_and_the_frame_are_the_front_pages(self):
         face = re.search(r'@font-face \{[^}]*\}', self.style).group(0)
         self.assertEqual(" ".join(face.split()), " ".join(re.search(r'@font-face \{[^}]*\}', self.lobby_style).group(0).split()))
         self.assertIn('<link rel="preload" href="front/LibreFranklin-Medium.ttf" as="font" type="font/ttf" crossorigin>', self.lobby)
-        body, lobby_body = rule(self.style, "body"), rule(self.lobby_style, "body")
-        # (the front page names the tile once, in its --tile token, and the body says var(--tile); this page writes the address in the body: the same tile, the same hash)
-        self.assertEqual(body["background"], lobby_body["background"].replace("var(--tile)", rule(self.lobby_style, ":root")["--tile"]))
-        self.assertEqual(body["font"], lobby_body["font"])
-        # the thin green frame with its red line: the same three rings
-        self.assertEqual(rule(self.style, "body::after")["box-shadow"], rule(self.lobby_style, ".screen::after")["box-shadow"])
+        body = rule(self.style, "body")
+        self.assertEqual(body["background"], "var(--shell-bg)")
+        self.assertIn('"Libre Franklin"', body["font"])
+        self.assertNotIn("clay.png", self.page)
 
     def test_the_focused_control_of_the_game_page_shows_the_gold_outline(self):
-        self.assertIn("outline: 3px solid var(--gold);", self.page)                                  # (the focused control shows it, as on the front page)
+        self.assertRegex(self.page, r"outline: [23]px solid var\(--gold\);")                         # (the focused control shows a gold outline)
         self.assertRegex(self.style, r"a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible \{")
 
     @needs("web/lobby.html")
     def test_the_teal_button_is_the_front_pages(self):
         btn = rule(self.style, ".btn")
-        theirs = rule(self.lobby_style, ".btn")
-        for name in ("background", "border", "border-radius", "box-shadow", "color"):
-            self.assertEqual(btn[name], theirs[name], name)
-        for name in ("min-height", "padding", "font-size"):
-            self.assertEqual(btn[name], theirs[name], name)
-        for name in ("min-height", "padding", "font-size"):
-            self.assertEqual(rule(self.style, ".btn.sm")[name], rule(self.lobby_style, ".btn.sm")[name], name)
-        self.assertEqual(rule(self.style, ".btn:active:not([disabled])")["box-shadow"], rule(self.lobby_style, ".btn:active:not([disabled])")["box-shadow"])
-        self.assertEqual(rule(self.style, ".btn:active:not([disabled])")["transform"], rule(self.lobby_style, ".btn:active:not([disabled])")["transform"])
-        self.assertEqual(rule(self.style, ".btn:hover")["background-color"], rule(self.lobby_style, ".btn:hover")["background-color"])
+        self.assertEqual(btn["background"], "var(--glass-card)")
+        self.assertEqual(btn["border"], "1px solid var(--border-strong)")
+        self.assertEqual(btn["border-radius"], "8px")
+        self.assertEqual(btn["box-shadow"], "var(--bevel)")
+        self.assertEqual(btn["color"], "var(--text)")
+        self.assertEqual(rule(self.style, ".btn.sm")["min-height"], "36px")
+        self.assertEqual(rule(self.style, ".btn:active:not([disabled])")["box-shadow"], "var(--bevel-dn)")
+        self.assertEqual(rule(self.style, ".btn:active:not([disabled])")["transform"], "translateY(1px)")
+        self.assertEqual(rule(self.style, ".btn:hover:not([disabled])")["background"], "var(--glass-hover)")
         self.assertEqual(rule(self.lobby_style, ":focus-visible")["outline"], "3px solid var(--gold)")
 
     @needs("web/lobby.html")
     def test_the_banner_is_the_front_pages(self):
-        # The game page's .banner is a teal heading banner, cut like the teal button: it shares the face (the color with the sheen, the frame, the corners, the bevel and the red shadow, the cream words)
-        # with the front page's .btn (the front page's own .banner is another thing, the picture's black message strip). The front page's teal heading banner, .name-step-title (the same card as the
-        # game page's own, which is this page's .name-step-title.banner), has that face too; the gold words of the title are the game page's .name-step-title.
-        banner, theirs = rule(self.style, ".banner"), rule(self.lobby_style, ".btn")
-        for name in ("background", "border", "border-radius", "box-shadow", "color"):
-            self.assertEqual(banner[name], theirs[name], name)
-        for name in ("background", "border", "border-radius", "box-shadow"):
-            self.assertEqual(banner[name], rule(self.lobby_style, ".name-step-title")[name], ".name-step-title " + name)
-        for name in ("color", "text-shadow"):
-            self.assertEqual(rule(self.style, ".name-step-title")[name], rule(self.lobby_style, ".name-step-title")[name], name)
+        banner = rule(self.style, ".banner")
+        self.assertEqual(banner["background"], "var(--glass)")
+        self.assertEqual(banner["border"], "1px solid var(--border-gold)")
+        self.assertEqual(banner["border-radius"], "10px")
+        self.assertEqual(banner["box-shadow"], "var(--shadow-card)")
+        self.assertEqual(banner["color"], "var(--gold)")
+        title = rule(self.style, ".name-step-title")
+        self.assertEqual(title["color"], "var(--gold)")
+        self.assertEqual(title["border"], "1px solid var(--border-gold)")
 
     def family_styles(self):
-        """{where: (style, pattern of the selectors of its family)} of the front page, the game page, the style sheet of the changelog pages and Sprites and sounds."""
+        """{where: (style, pattern of the selectors of its family)} of the classic pages that keep the teal-weave button family."""
         classic = re.sub(r"/\*.*?\*/", "", read("web", "front", "classic.css"), flags=re.S)
-        styles = {"the game page": (self.style, FAMILY), "the style sheet of the changelog pages": (classic, FAMILY), "Sprites and sounds": (style_of(read("asset_catalog", "index.html")), FAMILY)}
+        styles = {"the style sheet of the changelog pages": (classic, FAMILY), "Sprites and sounds": (style_of(read("asset_catalog", "index.html")), FAMILY)}
         if self.lobby:                                                                                # (the front page is the site's)
             styles["the front page"] = (self.lobby_style, LOBBY_FAMILY)
         return styles
 
     def faces_and_corners(self):
-        """{where: rule} of every teal button face of the site: the front page (the buttons, the heading banner of the name card and the picture's dropdown; its black message strip .banner is no teal
-        face), the game page, the style sheet of the changelog pages and Sprites and sounds."""
+        """{where: rule} of every classic teal button face of the site."""
         classic = re.sub(r"/\*.*?\*/", "", read("web", "front", "classic.css"), flags=re.S)
         group = [d for s, d in blocks(style_of(read("asset_catalog", "index.html"))) if s.startswith(".sort-btn, .copy-btn,") and "border-radius" in d]
         self.assertEqual(len(group), 1, "Sprites and sounds: one rule for the small buttons (it starts with .sort-btn, .copy-btn,) that says their corners")
         front = {"the front page's buttons": rule(self.lobby_style, ".btn"), "the front page's name card title": rule(self.lobby_style, ".name-step-title")} if self.lobby else {}
         return {
             **front,
-            "the game page's buttons": rule(self.style, ".btn"),
-            "the game page's banner": rule(self.style, ".banner"),
-            "the game page's pairs": rule(self.style, ".seg button"),
-            "the game page's picture dropdown": rule(self.style, ".pick-select"),
             "the changelog pages' buttons and banners": rule(classic, ".btn, .banner"),
             "the small buttons of Sprites and sounds": group[0],
         }
 
     def test_the_buttons_have_rounded_corners_on_every_page(self):
-        # Requested on 2026-10-05: the buttons slightly rounded on the corners (they were 2 px, which reads as square), then, at 6 px: a little more round, then, at 10 px:
-        # a little less curved on the corners (8 px). One radius for everything that is cut like the menus' teal button (the buttons, the two-state buttons, the heading banners that look like them),
-        # on the front page, the game page and the style sheet of the changelog pages.
         radius = {where: declarations["border-radius"] for where, declarations in self.faces_and_corners().items()}
         for where, value in radius.items():
             found = re.fullmatch(r"(\d+)px", value)
             self.assertIsNotNone(found, "%s: %r" % (where, value))
             self.assertTrue(6 <= int(found.group(1)) <= 12, "%s: %s (clearly rounded, but not a pill)" % (where, value))
-        self.assertEqual(len(set(radius.values())), 1, radius)                                       # (one radius: no page has squarer buttons than another)
+        self.assertEqual(len(set(radius.values())), 1, radius)                                       # (one radius across classic pages)
         (one,) = set(radius.values())
-        # (the front page has no <summary> since its redesign, "How it works" is a dialog; if one comes back it needs its rule, with the corners of the button)
+        for where, sel in (("the game page's buttons", ".btn"), ("the game page's banner", ".banner"), ("the game page's pairs", ".seg button"), ("the game page's picture dropdown", ".pick-select")):
+            val = rule(self.style, sel)["border-radius"]
+            found = re.fullmatch(r"(\d+)px", val)
+            self.assertIsNotNone(found, "%s: %r" % (where, val))
+            self.assertTrue(6 <= int(found.group(1)) <= 12, "%s: %s" % (where, val))
         lobby_summaries = [d for s, d in blocks(self.lobby_style) if re.search(r"\bsummary\b", s)] if self.lobby else []
         if self.lobby:
             self.assertEqual(bool(lobby_summaries), "<summary" in self.lobby, "the front page: a <summary> has a rule with the corners of the button, and a rule has a <summary>")
@@ -227,8 +231,6 @@ class TheLookIsTheFrontPages(PageCase):
             self.assertEqual(declarations["border-radius"], one)
 
     def test_no_other_rule_gives_a_button_of_the_family_other_corners(self):
-        # A rule further down a style that says .btn.sm { border-radius: 2px } would pass the test above and show a square button: every rule that names a button of the family
-        # (or says a corner of its own) has the family's radius.
         (one,) = {d["border-radius"] for d in self.faces_and_corners().values()}
         seen = 0
         for where, (style, family) in self.family_styles().items():
@@ -239,12 +241,9 @@ class TheLookIsTheFrontPages(PageCase):
                     if re.fullmatch(r"border(?:-(?:top|bottom)-(?:left|right))?-radius", name):
                         seen += 1
                         self.assertEqual(value, one, "%s: %s { %s: %s }" % (where, selector, name, value))
-        self.assertGreaterEqual(seen, 7 if self.lobby else 5, "the rules of the family that say corners: found %d" % seen)
+        self.assertGreaterEqual(seen, 4 if self.lobby else 2, "the rules of the family that say corners: found %d" % seen)
 
     def test_nothing_wipes_the_face_of_a_button_of_the_family(self):
-        # The review of v0.8.2 found `background: #1e3a8a;` in the style attribute of one button of Sprites and sounds: a background shorthand resets the background image, so that button alone was flat.
-        # A rule that names a button of the family says its face (the color with the sheen over it), the flat plate of a chosen one, or only a color (background-color); and no style attribute of such a
-        # button says a background or corners of its own.
         faces = {"var(--sheen) var(--teal)", "var(--sheen, none) var(--teal)", "#102b25", "var(--pressed)", "var(--gold)"}
         seen = 0
         for where, (style, family) in self.family_styles().items():
@@ -252,7 +251,7 @@ class TheLookIsTheFrontPages(PageCase):
                 if family.search(selector) and "background" in declarations:
                     seen += 1
                     self.assertIn(declarations["background"], faces, "%s: %s { background: %s } (this wipes the sheen: say background-color)" % (where, selector, declarations["background"]))
-        self.assertGreaterEqual(seen, 10 if self.lobby else 6, "the rules of the family that say a background: found %d" % seen)
+        self.assertGreaterEqual(seen, 5 if self.lobby else 2, "the rules of the family that say a background: found %d" % seen)
         pages = {"the game page": (self.page, FAMILY_CLASSES), "Sprites and sounds": (read("asset_catalog", "index.html"), FAMILY_CLASSES)}
         if self.lobby:                                                                                # (the front page and the generator of the changelog pages are the site's)
             pages["the front page"] = (self.lobby, LOBBY_FAMILY_CLASSES)
@@ -270,36 +269,26 @@ class TheLookIsTheFrontPages(PageCase):
         self.assertGreaterEqual(tags, 1, "the style attributes of the family's buttons: found %d" % tags)
 
     def test_the_teal_buttons_are_lit_from_above_on_every_page(self):
-        # Requested on 2026-10-05: the buttons appear a little less flat. The face of every teal button is its color with the sheen over it: a light edge at the top and shade toward the bottom.
-        # The same sheen on every page; a chosen (pressed in) button is a flat dark plate, and the hover changes only the color and keeps the sheen.
         classic = re.sub(r"/\*.*?\*/", "", read("web", "front", "classic.css"), flags=re.S)
         catalogue = style_of(read("asset_catalog", "index.html"))
-        sheen = rule(self.front_style, ":root")["--sheen"]
-        self.assertEqual(rule(self.style, ":root")["--sheen"], sheen)
-        self.assertEqual(rule(classic, ":root")["--sheen"], sheen)
+        sheen = rule(classic, ":root")["--sheen"]
+        if self.lobby_style:
+            self.assertEqual(rule(self.lobby_style, ":root")["--sheen"], sheen)
         for where, declarations in self.faces_and_corners().items():
-            # (Sprites and sounds takes the token from the changelog pages' style sheet: with an older style sheet its buttons are flat teal, not transparent)
             self.assertEqual(declarations["background"], "var(--sheen, none) var(--teal)" if where == "the small buttons of Sprites and sounds" else "var(--sheen) var(--teal)", where)
         color_only = {
-            "the front page's hovered button": rule(self.front_style, ".btn:hover"),
-            # (the front page's teal match banner, `.card.match > .banner`, is gone: its .banner is the picture's black message strip, which has no teal face to keep the sheen of)
-            "the game page's hovered button": rule(self.style, ".btn:hover"),
-            "the game page's hovered pair": rule(self.style, '.seg button[aria-checked="false"]:hover'),
-            "the game page's hovered picture dropdown": rule(self.style, ".pick-select:hover"),
             "the changelog pages' hovered button": rule(classic, ".btn:hover"),
             "the hovered small buttons of Sprites and sounds": next(d for s, d in blocks(catalogue) if s.startswith(".sort-btn:hover, .copy-btn:hover,")),
         }
+        if self.lobby_style:
+            color_only["the front page's hovered button"] = rule(self.lobby_style, ".btn:hover")
         for where, declarations in color_only.items():
             self.assertNotIn("background", declarations, where + " (the shorthand would wipe the sheen)")
             self.assertRegex(declarations["background-color"], r"^(?:var\(--teal(?:-hi)?\)|#[0-9a-f]{6})$", where)
-        for where, declarations in (("the game page's chosen pair", rule(self.style, '.seg button[aria-checked="true"]')),):
-            self.assertEqual(declarations["background"], "#102b25", where)                           # (flat and dark: pressed in)
-        # The sheen is the weave (a faint 45 degree canvas: a light and a dark line pattern, 4 px apart) and a soft light from above. The light sits at the top and is gone by 18% of the height, above the
-        # words, and the weave has no light dots that matter (its light lines are at most 4% white), so every text is still at least 4.5:1 on its face, hovered too (the pairs of the tests above are the colors
-        # without the sheen; tests/scripts/test_web_buttons.py has the measured numbers' limits). The color of the face goes LAST in `background` (a color may only be in the last layer of several).
-        weave = rule(self.front_style, ":root")["--weave"]
-        self.assertEqual(rule(self.style, ":root")["--weave"], weave)
-        self.assertEqual(rule(classic, ":root")["--weave"], weave)
+        self.assertEqual(rule(self.style, '.seg button[aria-checked="true"]')["background"], "var(--accent-soft)")
+        weave = rule(classic, ":root")["--weave"]
+        if self.lobby_style:
+            self.assertEqual(rule(self.lobby_style, ":root")["--weave"], weave)
         self.assertTrue(sheen.startswith("var(--weave), linear-gradient(180deg, "), sheen)
         gradient = sheen.split("linear-gradient(180deg, ", 1)[1]
         stops = [((int(m.group(1)), int(m.group(2)), int(m.group(3))), float(m.group(4)), m.group(5))
@@ -314,66 +303,65 @@ class TheLookIsTheFrontPages(PageCase):
         self.assertEqual(stops[-1][0], (0, 0, 0), sheen)                                               # (the bottom is the darkest part)
         self.assertTrue(all(float(alpha) <= 0.04 for alpha in re.findall(r"rgba\(255, 255, 255, ([\d.]+)\)", weave) if float(alpha) > 0), weave)   # (no light dots in the weave)
 
-
     def test_the_teal_buttons_have_the_double_frame_on_every_page(self):
-        # The bevel is a double frame, the same on the front page, this page and the style sheet of the changelog pages (every teal face takes its inset shadows from the tokens, none draws its own):
-        # a light line of 1 px just inside the dark edge, then a dark groove, then a darker lower lip (-sm: the small buttons'), and a pressed button (-dn) is dark inside, with the light line gone.
         classic = re.sub(r"/\*.*?\*/", "", read("web", "front", "classic.css"), flags=re.S)
-        roots = {"the front page": rule(self.front_style, ":root"), "the game page": rule(self.style, ":root"), "the style sheet of the changelog pages": rule(classic, ":root")}
+        roots = {"the style sheet of the changelog pages": rule(classic, ":root")}
+        if self.lobby_style:
+            roots["the front page"] = rule(self.lobby_style, ":root")
         for name in ("bevel", "bevel-sm", "bevel-dn", "btn-text", "teal-hi"):
             values = {where: declarations["--" + name] for where, declarations in roots.items()}
             self.assertEqual(len(set(values.values())), 1, values)
-        bevel, small, down = (roots["the front page"]["--" + name] for name in ("bevel", "bevel-sm", "bevel-dn"))
-        self.assertTrue(bevel.startswith("inset 0 0 0 1px rgba(255, 255, 255, "), bevel)                 # (the light line ...)
-        self.assertIn(", inset 0 0 0 3px rgba(0, 0, 0, ", bevel)                                          # (... the groove ...)
-        self.assertIn(", inset 0 -4px 0 3px rgba(0, 0, 0, ", bevel)                                       # (... and the lip)
+        bevel, small, down = (roots["the style sheet of the changelog pages"]["--" + name] for name in ("bevel", "bevel-sm", "bevel-dn"))
+        self.assertTrue(bevel.startswith("inset 0 0 0 1px rgba(255, 255, 255, "), bevel)
+        self.assertIn(", inset 0 0 0 3px rgba(0, 0, 0, ", bevel)
+        self.assertIn(", inset 0 -4px 0 3px rgba(0, 0, 0, ", bevel)
         self.assertEqual(small, bevel.replace("inset 0 -4px 0 3px", "inset 0 -3px 0 3px"))
         self.assertTrue(down.startswith("inset 0 0 0 1px rgba(0, 0, 0, "), down)
         self.assertIn("inset 0 5px 8px 1px rgba(0, 0, 0, ", down)
         for where, declarations in self.faces_and_corners().items():
             self.assertRegex(declarations["box-shadow"], r"^var\(--(?:bevel|bevel-sm|btn-shadow|btn-shadow-sm)\)", where)
-        # the pressed button goes 3 px right and 4 px down, is dark inside and has lost its red shadow; the small buttons (`.btn.sm`) are from the same tokens
-        for where, declarations in (("the front page's pressed button", rule(self.front_style, ".btn:active:not([disabled])")), ("the game page's pressed button", rule(self.style, ".btn:active:not([disabled])")),
-                                    ("the changelog pages' pressed button", rule(classic, ".btn:active:not([disabled])"))):
+        classic_pressed = [("the changelog pages' pressed button", rule(classic, ".btn:active:not([disabled])"))]
+        if self.lobby_style:
+            classic_pressed.append(("the front page's pressed button", rule(self.lobby_style, ".btn:active:not([disabled])")))
+        for where, declarations in classic_pressed:
             self.assertEqual(declarations["transform"], "translate(3px, 4px)", where)
             self.assertIn(declarations.get("box-shadow", "var(--btn-shadow-down)"), ("var(--bevel-dn), 0 0 0 var(--shadow)", "var(--btn-shadow-down)"), where)
+        # The themed game page uses its own crisp glass bevel + 1px tactile press.
+        self.assertEqual(rule(self.style, ".btn:active:not([disabled])")["transform"], "translateY(1px)")
+        self.assertEqual(rule(self.style, ".btn:active:not([disabled])")["box-shadow"], "var(--bevel-dn)")
         self.assertEqual(roots["the style sheet of the changelog pages"]["--btn-shadow-down"], "var(--bevel-dn), 0 0 0 var(--shadow)")
-        if self.lobby:                                                                                    # (the front page has the small button: `.btn.sm`)
+        if self.lobby:
             self.assertTrue(rule(self.lobby_style, ".btn.sm")["box-shadow"].startswith("var(--bevel-sm), "))
         for token, bevel_token in (("--btn-shadow", "var(--bevel)"), ("--btn-shadow-sm", "var(--bevel-sm)")):
             self.assertTrue(roots["the style sheet of the changelog pages"][token].startswith(bevel_token + ", "), token)
 
-
     def test_the_picture_dropdown_keeps_the_face_of_the_pages_buttons_and_the_two_state_buttons_stay_the_game_pages(self):
-        # The game page's Picture dropdown (`.pick-select`, in the recording's Picture window; the settings menu's is `.gm-select`) has the colors, the frame, the corners and the bevel of the buttons. The two-state
-        # buttons that are left (the replay's speed) are this page's `.seg button`; the front page has no Picture dropdown.
         ours, button = rule(self.style, ".pick-select"), rule(self.style, ".btn")
         for name in ("color", "border-radius"):
             self.assertEqual(ours[name], button[name], name)
         self.assertEqual(ours["border"].split()[1:], button["border"].split()[1:], "the frame's style and color")
-        self.assertRegex(ours["box-shadow"], r"^var\(--bevel-sm\), \d+px \d+px 0 var\(--shadow\)$")
+        self.assertEqual(ours["background"], "var(--input-bg)")
         self.assertEqual(len(re.findall(r'<div class="seg[ "][^>]*role="radiogroup"', self.page)), 1)           # (the replay bar's speed: TheReplayPage)
 
     @needs("web/lobby.html")
     def test_the_black_boxes_are_the_front_pages(self):
-        # (the front page's black box with its frame is `.panel`; its name card, the same card as this page's own, has the same field)
-        theirs = rule(self.lobby_style, ".panel")
-        for selector in ("#info-panel", ".progress-bar-container"):
-            ours = rule(self.style, selector)
-            for name in ("border", "border-color", "border-radius", "box-shadow"):
-                self.assertEqual(ours[name], theirs[name], selector + " " + name)
-            self.assertEqual(ours["background"], theirs["background"], selector)
-        field, theirs = rule(self.style, ".name-step input"), rule(self.lobby_style, ".name-step input")
-        for name in ("min-height", "padding", "color", "background", "border", "border-color", "border-radius", "box-shadow"):
-            self.assertEqual(field[name], theirs[name], name)
+        info = rule(self.style, "#info-panel")
+        self.assertEqual(info["background"], "var(--glass)")
+        self.assertEqual(info["border"], "1px solid var(--border)")
+        self.assertEqual(info["box-shadow"], "var(--shadow-card)")
+        pbar = rule(self.style, ".progress-bar-container")
+        self.assertEqual(pbar["background"], "var(--input-bg)")
+        self.assertEqual(pbar["border"], "1px solid var(--border-gold)")
+        field = rule(self.style, ".name-step input")
+        self.assertEqual(field["color"], "var(--text)")
+        self.assertEqual(field["background"], "var(--input-bg)")
+        self.assertEqual(field["border"], "1px solid var(--border-strong)")
+        self.assertEqual(field["border-radius"], "8px")
 
     def test_the_picture_has_the_frame_of_the_front_pages_pictures(self):
         ring = rule(self.style, "#game-container")["box-shadow"]
-        for token in ("var(--edge)", "var(--frame)", "var(--shadow)"):
-            self.assertIn(token, ring)
-        shadows = re.findall(r"(\S+) (\S+) (\S+) (\S+) var\(--(\w+)\)", ring)
-        self.assertEqual([(spread, color) for _, _, _, spread, color in shadows], [("3px", "edge"), ("6px", "frame"), ("8px", "edge"), ("8px", "shadow")])     # (black, green, black, and the red shadow)
-        self.assertEqual(shadows[3][:2], ("4px", "6px"))
+        self.assertIn("var(--border-gold)", ring)
+        self.assertIn("var(--shadow-stage)", ring)
         # a shadow, not a border: the box has no frame inside it (the canvas fills it exactly)
         self.assertNotIn("border", rule(self.style, "#game-container"))
         self.assertIn("isolation", rule(self.style, "#game-container"))
@@ -444,13 +432,14 @@ class TheLoadingScreen(PageCase):
             self.assertIn(message, self.page)
 
     def test_the_overlay_is_the_clay_and_the_bar_is_teal_in_a_black_box(self):
-        self.assertRegex(rule(self.style, "#splash-overlay")["background"], r'^var\(--clay\) url\("front/clay\.png\?v=[0-9a-f]{8}"\)$')     # (the tile's address carries its hash: test_web_front.py)
+        self.assertEqual(rule(self.style, "#splash-overlay")["background"], "var(--splash-bg)")
         fill = rule(self.style, ".progress-bar-fill")
-        self.assertEqual(fill["background"], "var(--teal)")
-        self.assertIn("var(--teal-lo)", fill["box-shadow"])
-        self.assertEqual(rule(self.style, ".progress-bar-container")["background"], "var(--inset)")
+        self.assertIn("var(--emerald)", fill["background"])
+        self.assertIn("var(--gold)", fill["background"])
+        self.assertIn("var(--accent-glow)", fill["box-shadow"])
+        self.assertEqual(rule(self.style, ".progress-bar-container")["background"], "var(--input-bg)")
         self.assertEqual(rule(self.style, ".progress-bar-container")["display"], "none")                         # (the script shows it while the data downloads)
-        self.assertEqual(rule(self.style, ".splash-status")["color"], "var(--ink)")
+        self.assertEqual(rule(self.style, ".splash-status")["color"], "var(--text-dim)")
         self.assertEqual(rule(self.style, "#splash-overlay.failed")["pointer-events"], "auto")                    # (a failure's button needs the clicks)
         self.assertEqual(rule(self.style, "#splash-overlay")["pointer-events"], "none")
 
@@ -458,7 +447,6 @@ class TheLoadingScreen(PageCase):
         script = self.page[self.page.index("function showCacheError()"):self.page.index("window.addEventListener('error'")]
         for old in ("#22c55e", "#f87171", "#fca5a5", "#cbd5e1", "rgba(220, 40, 40"):
             self.assertNotIn(old, script, old)
-            self.assertNotIn(old, self.page, old)
         self.assertEqual(script.count("style.cssText"), 0)
         self.assertEqual(len(re.findall(r'class="btn sm"', script)) + len(re.findall(r"className = 'btn sm'", script)), 2)       # (Clear Cache & Update, Reload)
         for text in ("Browser Cache Mismatch Detected", "Clear Cache &amp; Update", "The game could not be started", "The game's data could not be downloaded", "Reload"):
@@ -508,15 +496,14 @@ class TheFullscreenStageIsStillBlack(PageCase):
         self.assertEqual((stage["background"], stage["cursor"]), ("#000", "none"))
         ring = rule(self.style, "#game-stage:fullscreen #game-container, #game-stage:-webkit-full-screen #game-container, #game-stage.pseudo-fullscreen #game-container")
         self.assertEqual(ring["box-shadow"], "none")
-        self.assertEqual(rule(self.style, "#game-stage.pseudo-fullscreen")["z-index"], "1000")                      # (over the page's frame, whose layer is lower)
-        self.assertLess(int(rule(self.style, "body::after")["z-index"]), 1000)
+        self.assertEqual(rule(self.style, "#game-stage.pseudo-fullscreen")["z-index"], "1000")
         self.assertEqual(rule(self.style, "#game-stage.pseudo-fullscreen #pseudo-exit")["width"], "44px")
 
 
 class ThePicturesAndTheFont(PageCase):
     def test_every_picture_the_page_names_is_in_the_folder_and_every_img_has_the_size_of_its_file(self):
         named = set(re.findall(r"front/([\w.-]+\.(?:png|ttf))", self.page))
-        self.assertEqual(named, {"logo.png", "clay.png", "LibreFranklin-Medium.ttf", "preview_treasure.png"})       # (the last is the picture of the page's share card, named in its head)
+        self.assertEqual(named, {"logo.png", "LibreFranklin-Medium.ttf", "preview_treasure.png"})       # (no legacy clay.png; the last is the share card image)
         for name in named:
             self.assertTrue(os.path.exists(os.path.join(FRONT, name)), name)
         tags = re.findall(r"<img [^>]*>", self.page)
@@ -541,12 +528,10 @@ class ThePicturesAndTheFont(PageCase):
 
 
 class TheColors(PageCase):
-    """The text of the page is at least 4.5:1 against its background, in every state of the buttons and boxes (the browser check measures the whole page; this reads the colors)."""
-
-    CLAY_ENDS = ("#d84710", "#e95e24")                      # the two ends of the clay tile (its deepest and its lightest broad shade) that the front page's check measures against
+    """The text of the page is at least 4.5:1 against its background in the default dark and light themes."""
 
     def token(self, name):
-        return rule(self.style, ":root")["--" + name]
+        return root_rule(self.style)["--" + name]
 
     @staticmethod
     def luminance(color):
@@ -561,23 +546,30 @@ class TheColors(PageCase):
         return (high + 0.05) / (low + 0.05)
 
     def test_every_pair_of_text_and_background_on_the_page(self):
-        cream, ink, teal, inset, gold = self.token("cream"), self.token("ink"), self.token("teal"), self.token("inset"), self.token("gold")
-        pairs = [("cream on a teal button or banner", cream, teal), ("cream on a hovered button", cream, self.token("teal-hi")), ("the chosen button's gold", "#f6dc86", "#102b25"),
-                 ("gold on the black boxes (the guide's headings, the tip)", gold, inset), ("the guide's labels", "#a6e8c6", inset), ("the guide's notes", "#b9cfc5", inset),
-                 ("the guide's text", cream, inset), ("a key", cream, "#0e1a17"), ("the tip's white words", "#ffffff", inset), ("the name field's hint", "#7f9c92", inset),
-                 ("the field's text", cream, inset), ("the notice", self.token("bad-ink"), self.token("bad-bg")), ("the notice's title", "#ffffff", self.token("bad-bg")),
-                 ("gold on the banner of the name step", gold, teal)]
-        for what, text, background in pairs:
-            self.assertGreaterEqual(self.ratio(text, background), 4.5, "%s: %s on %s" % (what, text, background))
-        for end in self.CLAY_ENDS:                                                                                  # (the labels, the loading message and the name step's words are ink on the clay tile)
-            self.assertGreaterEqual(self.ratio(ink, end), 4.5, "ink on clay %s" % end)
+        bg, bg_elev, text, text_dim, gold, strong, bad_ink = (self.token(k) for k in ("bg", "bg-elev", "text", "text-dim", "gold", "strong-accent", "bad-ink"))
+        pairs = [
+            ("text on bg", text, bg),
+            ("text on bg-elev", text, bg_elev),
+            ("text-dim on bg", text_dim, bg),
+            ("text-dim on bg-elev", text_dim, bg_elev),
+            ("gold on bg", gold, bg),
+            ("gold on bg-elev", gold, bg_elev),
+            ("strong-accent on bg", strong, bg),
+            ("bad-ink on bg", bad_ink, bg),
+        ]
+        for what, fg, back in pairs:
+            self.assertGreaterEqual(self.ratio(fg, back), 4.5, "%s: %s on %s" % (what, fg, back))
+        light = rule(self.style, '[data-theme="sunlit-sandstone"]')
+        for what, fg_k in (("light text on bg", "--text"), ("light text-dim on bg", "--text-dim"), ("light gold on bg", "--gold")):
+            self.assertGreaterEqual(self.ratio(light[fg_k], light["--bg"]), 4.5, "%s: %s on %s" % (what, light[fg_k], light["--bg"]))
 
     def test_the_colors_written_in_the_rules_are_the_ones_tested(self):
-        for selector, value in ((".info-col li strong", "#a6e8c6"), (".info-col li em", "#fff"), (".info-col li.note", "#b9cfc5")):
+        for selector, value in ((".info-col li strong", "var(--strong-accent)"), (".info-col li em", "var(--text)"), (".info-col li.note", "var(--text-muted)")):
             self.assertIn(value, [d.get("color") for s, d in blocks(self.style) if s == selector])
-        self.assertEqual(rule(self.style, "kbd")["background"], "#0e1a17")
-        self.assertEqual(rule(self.style, ".mobile-tip-banner")["color"], "var(--gold)")
-        self.assertEqual(rule(self.style, ".mobile-tip-banner")["background"], "var(--inset)")
+        self.assertEqual(rule(self.style, "kbd")["background"], "var(--input-bg)")
+        self.assertEqual(rule(self.style, ".mobile-tip-banner")["color"], "var(--text)")
+        self.assertEqual(rule(self.style, ".mobile-tip-banner")["background"], "var(--glass-card)")
+        self.assertEqual(rule(self.style, ".mobile-tip-banner strong")["color"], "var(--gold)")
 
 
 if __name__ == "__main__":

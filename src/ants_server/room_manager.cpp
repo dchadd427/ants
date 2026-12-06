@@ -549,7 +549,7 @@ void RoomManager::route_hello(std::unique_ptr<net::Connection> connection, const
     // A Hello that shows a key is a player who comes back to a match: never a newcomer. It does not make a public room and does not replace an ended one (the match of its key is over: NoSuchRoom,
     // and its machine lets the key go); the review found a stale key that opened a new, empty room of the same code and left the player alone in it.
     const bool keyed = !net::key_is_zero(hello.key);
-    if (ended && !keyed && hello.create.has_value() && it->second->public_room() && limits_.demo_rooms > 0) {
+    if (ended && !keyed && hello.create.has_value() && (it->second->public_room() || (it->second->bots_only() && net::public_room_code(hello.room))) && limits_.demo_rooms > 0) {
         // A public room that is over is forgotten at once when somebody comes back to its code with a create block (a late friend, a reload, a rematch with the same
         // link: the link carries the block): its end is reported, and the Hello makes a new room below
         if (!it->second->end_reported()) {
@@ -1198,7 +1198,9 @@ std::vector<PrivateListing> RoomManager::private_lobbies() const {
         if (a.mode != b.mode) return a.mode < b.mode;
         if (a.bots != b.bots) return a.bots < b.bots;
         if (a.free_colors != b.free_colors) return a.free_colors < b.free_colors;
-        return a.size < b.size;
+        if (a.size != b.size) return a.size < b.size;
+        if (a.fog != b.fog) return a.fog < b.fog;
+        return a.slot < b.slot;
     });
     if (list.size() > kMaxListedLobbies) list.resize(kMaxListedLobbies);
     return list;

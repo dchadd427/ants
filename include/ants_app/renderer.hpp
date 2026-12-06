@@ -53,6 +53,7 @@ namespace render3d {
 class Renderer3D;
 struct PodiumStageParams;
 struct AntPortraitRequest;
+enum class LightingPreset : uint8_t;
 }
 
 /// The size of a text is the original's: a GDI font cell height in pixels. Ants.exe creates its "Franklin Gothic Medium" fonts with `lfHeight` = the
@@ -622,6 +623,10 @@ public:
     bool enable_view_3d(const std::string& override_models_dir = {}, std::string* error_out = nullptr);
     void disable_view_3d() noexcept;
     bool is_view_3d_active() const noexcept { return view_3d_active_; }
+    static bool parse_lighting_preset(const std::string& name, render3d::LightingPreset& out) noexcept;
+    void set_lighting_preset_3d(render3d::LightingPreset preset) noexcept { lighting_preset_3d_ = preset; }
+    bool set_lighting_preset_3d(const std::string& name) noexcept;
+    render3d::LightingPreset lighting_preset_3d() const noexcept { return lighting_preset_3d_; }
     void set_flyover_camera(const render3d::FlyoverCamera3D& cam) noexcept { flyover_camera_ = cam; }
     void clear_flyover_camera() noexcept { flyover_camera_ = render3d::FlyoverCamera3D{}; }
     const render3d::FlyoverCamera3D& flyover_camera() const noexcept { return flyover_camera_; }
@@ -946,6 +951,7 @@ private:
     std::unique_ptr<render3d::Renderer3D> renderer_3d_;
     bool view_3d_active_{false};
     bool in_world_image_{false};
+    render3d::LightingPreset lighting_preset_3d_{};
     render3d::FlyoverCamera3D flyover_camera_{};
     struct CachedPngTexture {
         TextureHandle texture{};
@@ -965,7 +971,7 @@ private:
     bool cursors_3d_loaded_{false};
     bool hw_cursors_ready_{false};
     int32_t hw_cursor_applied_{-1};
-    int cursor_size_3d_{50};  // 0..99 slider (0 -> 32 px, 50 -> 64 px, 99 -> 96 px @ 1x DPI)
+    int cursor_size_3d_{50};  // 0..99 slider (0 -> 18 px, 50 -> 32 px, 99 -> 64 px @ 1x DPI)
     std::array<SDL_Cursor*, kCursorTypeCount> hw_cursors_3d_{};
     std::array<TextureHandle, kCursorTypeCount> sw_cursors_3d_{};
     void ensure_cursors_3d_loaded();

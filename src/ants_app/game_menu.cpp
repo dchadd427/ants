@@ -47,7 +47,7 @@ constexpr std::array<Row, 24> kRows = {{
     {kShowPing, "show_ping", Section::Video, Kind::Switch, 0, 1, 0, kBoth | kShowNew, "Show ping", "Your ping to the server, in network games. Click or tap it to see everyone's.", "On|Off"},
     {kHudArt, "hud_art", Section::Video, Kind::Choice, 0, 1, 0, kBoth | kShowWatch | kShowNew, "HUD art", "The look of the frame, buttons and panel around the map: the new pictures, or the original's own", "New|Classic"},
     {kScroll, "scroll", Section::Video, Kind::Slider, 0, 99, 50, kBoth | kShowWatch, "Map scroll speed", "Edge scrolling; the original's \"Scroll Speed\"", ""},
-    {kCursorSize, "cursor_size", Section::Video, Kind::Slider, 0, 99, 50, kBoth | kShowWatch | kShowLive | kShowNew, "Cursor size", "Size of the 3D pointer (32 to 96 px)", ""},
+    {kCursorSize, "cursor_size", Section::Video, Kind::Slider, 0, 99, 50, kBoth | kShowWatch | kShowLive | kShowNew, "Cursor size", "Size of the 3D pointer (18 to 64 px)", ""},
     {kChat, "chat", Section::Game, Kind::Switch, 0, 1, 1, kBoth, "Participate in chat", "The original's option", "On|Off"},
     {kQuickHelpAtStart, "quickhelp_start", Section::Game, Kind::Switch, 0, 1, 1, kBoth, "Show quick help at startup", "The original's option", "On|Off"},
     {kQuickHelp, "quickhelp", Section::Game, Kind::Button, 0, 0, 0, kBoth, "Quick help", "", "Open (F1)"},
@@ -326,7 +326,7 @@ void MenuSettings::load(const ConfigStore& store) {
     show_ping = store.get_string(key(kShowPing), "off", 8) == "on";                          // (a word that is not "on", or none: off)
     show_fps = store.get_string(key(kShowFps), "off", 8) == "on";                            // (likewise)
     hud_art_new = store.get_string(key(kHudArt), "new", 8) != "classic";                      // (a word that is not "classic", or none: the new pictures)
-    cursor_size = store.get_int(key(kCursorSize), 50, 0, 100);                                // (0 .. 99: 0 -> 32 px, 50 -> 64 px, 99 -> 96 px)
+    cursor_size = store.get_int(key(kCursorSize), 50, 0, 100);                                // (0 .. 99: 0 -> 18 px, 50 -> 32 px, 99 -> 64 px)
 }
 
 void MenuSettings::write(ConfigStore& store, int row_id) const {

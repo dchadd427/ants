@@ -42,7 +42,7 @@ class PagesMarkupStartsIn16x9AndTheScriptPicks(unittest.TestCase):
         page = read(SHELL)
         self.assertIn('<div id="game-stage" data-aspect="16:9">', page)
         self.assertNotIn("data-aspect=\"4:3\" aria-checked", page)                                          # (the buttons of the old selector are gone: a dropdown that the script fills)
-        self.assertRegex(page, r":root \{\s*--chrome: \d+px;[^}]*--ar-w: 16;\s*--ar-h: 9;\s*--stage-max: 1280px;")      # the slot's own shape; the script sets the other shapes' numbers (web/shapes.js's rows: slotVars), a rule for each shape is gone
+        self.assertRegex(page, r":root[^{]*\{[^}]*--chrome: \d+px;[^}]*--ar-w: 16;\s*--ar-h: 9;\s*--stage-max: 1280px;")      # the slot's own shape; the script sets the other shapes' numbers (web/shapes.js's rows: slotVars), a rule for each shape is gone
         self.assertNotIn('#game-stage[data-aspect=', page)
         self.assertIn("var ANTS_ASPECT = '16:9';", page)
         self.assertIn("ANTS_PAGE.resolveAspect(fromAddress, remembered, AntsShapes.automatic(window))", page)

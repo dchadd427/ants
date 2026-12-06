@@ -378,6 +378,46 @@ void Renderer::disable_view_3d() noexcept {
     if (map_width_ > 0 && map_height_ > 0) camera_.clamp_to_bounds(map_width_, map_height_);
 }
 
+bool Renderer::parse_lighting_preset(const std::string& name, render3d::LightingPreset& out) noexcept {
+    const auto iequals = [&](const char* target) noexcept {
+        size_t i = 0;
+        for (; i < name.size() && target[i] != '\0'; ++i) {
+            if (std::tolower(static_cast<unsigned char>(name[i])) != static_cast<unsigned char>(target[i])) {
+                return false;
+            }
+        }
+        return i == name.size() && target[i] == '\0';
+    };
+    if (iequals("day")) {
+        out = render3d::LightingPreset::Day;
+        return true;
+    }
+    if (iequals("sunset")) {
+        out = render3d::LightingPreset::Sunset;
+        return true;
+    }
+    if (iequals("night")) {
+        out = render3d::LightingPreset::Night;
+        return true;
+    }
+    if (iequals("twilight")) {
+        out = render3d::LightingPreset::Twilight;
+        return true;
+    }
+    if (iequals("overcast")) {
+        out = render3d::LightingPreset::Overcast;
+        return true;
+    }
+    return false;
+}
+
+bool Renderer::set_lighting_preset_3d(const std::string& name) noexcept {
+    render3d::LightingPreset parsed = render3d::LightingPreset::Day;
+    if (!parse_lighting_preset(name, parsed)) return false;
+    lighting_preset_3d_ = parsed;
+    return true;
+}
+
 bool Renderer::render_3d_podium_stage(const render3d::PodiumStageParams& params) {
     if (!backend_ || !view_3d_active_ || !renderer_3d_ || !renderer_3d_->initialized() ||
         in_world_target_ || backend_->get_render_target()) {
@@ -591,6 +631,7 @@ void Renderer::render_world(const ants::sim::WorldState& world,
         vp.hud_team_id = hud_team_id_;
         vp.time_sec = static_cast<float>(template_now_ms_) * 0.001f;
         vp.show_tile_grid = show_tile_grid;
+        vp.lighting_preset = lighting_preset_3d_;
         vp.flyover = flyover_camera_;
 
         renderer_3d_->render_world(world, grid, archive_, scene_cache_, scene_list_, vp);

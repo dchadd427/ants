@@ -151,12 +151,14 @@ public:
 private:
     int allocate_channel(uint8_t priority);
     const ants::assets::SoundClip* lookup_clip(uint32_t sound_id) const noexcept;
+    void init_synth_ping_clips();
     void apply_law(MixerChannel& ch, bool snap = true) const;       // the caller holds the mutex; `snap`: the mixed gains take the law's at once (a sound's start, the option), else they ramp there
     std::shared_ptr<const std::vector<uint8_t>> load_music_bytes(const std::string& filepath, std::string* resolved_path = nullptr);
     void stop_music_preload() noexcept;
 
     const ants::assets::AssetArchive* archive_{nullptr};
     std::vector<ants::assets::SoundClip> owned_clips_;
+    std::array<ants::assets::SoundClip, 4> synth_ping_clips_{};
     uint32_t output_sample_rate_{AUDIO_DEFAULT_SAMPLE_RATE};
     std::array<MixerChannel, AUDIO_MIXER_MAX_CHANNELS> channels_{};
 

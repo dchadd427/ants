@@ -416,6 +416,31 @@ bool RoomManager::start_bot_match(uint32_t now_ms, const BotMatchSpec& choice, s
     spec.run_ms = std::max<uint32_t>(25u, minutes[picked] + 5u) * 60u * 1000u;      // (this is only the room's own guard: it must not end a match before the map's own limit, 6 to 20 minutes on the maps of these lists)
     spec.keep_ms = 30u * 1000u;
     spec.start_hold_ms = bot_gap_pending_ && !net::time_reached(now_ms, next_bot_start_ms_) ? next_bot_start_ms_ - now_ms : 0u;      // (one after another, kBotStartGapMs apart)
+    // Place scheduled / admin bot matches into the next available numbered lobby slot (`room-1`, `room-2`, ...).
+    {
+        std::set<uint32_t> occupied;
+        for (const auto& kv : rooms_) {
+            const RoomState st = kv.second->state();
+            if (st == RoomState::Finished || st == RoomState::Failed) continue;
+            const uint32_t s = room_slot_of_code(kv.first);
+            if (s > 0) occupied.insert(s);
+        }
+        for (const LiveMatch& lm : live_board_.list()) {
+            if (lm.slot > 0) occupied.insert(lm.slot);
+        }
+        for (const Restoring& r : restoring_) {
+            const uint32_t s = room_slot_of_code(r.code);
+            if (s > 0) occupied.insert(s);
+        }
+        for (uint32_t slot = 1; slot <= 999999u; ++slot) {
+            if (occupied.count(slot) != 0) continue;
+            std::string candidate = "room-" + std::to_string(slot);
+            if (rooms_.find(candidate) == rooms_.end() && !restoring_has(candidate)) {
+                spec.code = std::move(candidate);
+                break;
+            }
+        }
+    }
     const uint8_t made_mode = spec.mode;
     const bool made_keep = spec.keep_replay;
     const uint32_t hold = spec.start_hold_ms;

@@ -18,28 +18,39 @@
     <meta name="twitter:card" content="summary">
     <link rel="icon" type="image/png" href="/favicon.png?v=9ea2152a">
     <link rel="manifest" href="/manifest.webmanifest">
-    <meta name="theme-color" content="#2b5f43">
+    <meta name="color-scheme" content="dark light">
+    <meta name="theme-color" content="#070b10">
     <link rel="apple-touch-icon" href="/app/apple-touch-icon.png?v=82bef672">
     <meta name="apple-mobile-web-app-title" content="Ants!">
     <link rel="shortcut icon" href="/favicon.ico?v=67dc022d">
     <link rel="preload" href="front/LibreFranklin-Medium.ttf" as="font" type="font/ttf" crossorigin>
     <script>
         (function () {
-            var THEME_BG = {
-                'colony-obsidian': '#070b10',
-                'amber-anthill': '#120b07',
-                'emerald-canopy': '#05110c',
-                'crimson-swarm': '#110709',
-                'arctic-tundra': '#060d17',
-                'neon-cyber': '#090714',
-                'sunlit-sandstone': '#f5efe2'
+            var ANTS_THEMES = {
+                'colony-obsidian':  { bg: '#070b10', light: false },
+                'amber-anthill':    { bg: '#120b07', light: false },
+                'emerald-canopy':   { bg: '#05110c', light: false },
+                'crimson-swarm':    { bg: '#110709', light: false },
+                'arctic-tundra':    { bg: '#060d17', light: false },
+                'neon-cyber':       { bg: '#090714', light: false },
+                'royal-sapphire':   { bg: '#060d1c', light: false },
+                'volcanic-basalt':  { bg: '#0e0c0c', light: false },
+                'mossy-hollow':     { bg: '#0b110a', light: false },
+                'sunlit-sandstone': { bg: '#f5efe2', light: true },
+                'meadow-morning':   { bg: '#f4f8f1', light: true },
+                'picnic-linen':     { bg: '#faf6f0', light: true },
+                'glacier-daylight': { bg: '#f0f6fc', light: true },
+                'honeycomb-ivory':  { bg: '#fdf8ec', light: true },
+                'lavender-mist':    { bg: '#f6f3fb', light: true }
             };
             function applyTheme(raw) {
                 var candidate = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-                var theme = Object.prototype.hasOwnProperty.call(THEME_BG, candidate) ? candidate : 'colony-obsidian';
+                var theme = Object.prototype.hasOwnProperty.call(ANTS_THEMES, candidate) ? candidate : 'colony-obsidian';
+                var entry = ANTS_THEMES[theme];
                 document.documentElement.dataset.theme = theme;
+                document.documentElement.dataset.themeMode = entry.light ? 'light' : 'dark';
                 var meta = document.querySelector('meta[name="theme-color"]');
-                if (meta) meta.setAttribute('content', THEME_BG[theme]);
+                if (meta) meta.setAttribute('content', entry.bg);
             }
             var initial = 'colony-obsidian';
             try {
@@ -52,7 +63,8 @@
             applyTheme(initial);
             try {
                 window.addEventListener('storage', function (ev) {
-                    if (!ev || ev.key !== 'ants_uncles_settings_v2' || !ev.newValue) return;
+                    if (!ev || ev.key !== 'ants_uncles_settings_v2') return;
+                    if (!ev.newValue) { applyTheme('colony-obsidian'); return; }
                     try {
                         var next = JSON.parse(ev.newValue);
                         if (next && typeof next.theme === 'string') applyTheme(next.theme);
@@ -64,7 +76,7 @@
     <script src="site_hooks.js" data-page="play"></script><link rel="stylesheet" href="game_bar.css"><link rel="stylesheet" href="front/rematch.css"><link rel="stylesheet" href="touch_keys.css"><link rel="stylesheet" href="update_notice.css">
     <style>
         /* ==========================================================================
-           Ants & Uncles — 7-Theme Modern Glass Game Shell
+           Ants & Uncles — 15-Theme Modern Glass Game Shell (9 Dark + 6 Light)
            Mirrors electron-client/renderer/themes.css via documentElement.dataset.theme
            ========================================================================== */
         @font-face { font-family: "Libre Franklin"; src: url("front/LibreFranklin-Medium.ttf") format("truetype"); font-weight: 400 700; font-style: normal; font-display: swap; }
@@ -72,6 +84,8 @@
         /* 1. Colony Obsidian (Default — Deep Slate & Warm Amber Gold) */
         :root,
         [data-theme="colony-obsidian"] {
+            color-scheme: dark;
+            accent-color: var(--gold);
             --bg: #070b10;
             --bg-deep: #070b10;
             --bg-elev: #0e151f;
@@ -381,7 +395,166 @@
                 linear-gradient(168deg, #100c22 0%, #0b0818 55%, #070510 100%);
         }
 
-        /* 7. Sunlit Sandstone (High-Contrast Warm Light Parchment & Forest) */
+        /* 7. Royal Sapphire (Deep Marine Sapphire, Brass Gold & Teal) */
+        [data-theme="royal-sapphire"] {
+            --bg: #060d1c;
+            --bg-deep: #060d1c;
+            --bg-elev: #0e1b36;
+            --glass: rgba(10, 21, 44, 0.89);
+            --glass-solid: #0b162e;
+            --glass-card: rgba(15, 29, 58, 0.82);
+            --glass-hover: rgba(22, 42, 82, 0.94);
+            --border: rgba(191, 219, 254, 0.11);
+            --border-strong: rgba(191, 219, 254, 0.21);
+            --border-gold: rgba(234, 179, 8, 0.44);
+            --border-emerald: rgba(20, 184, 166, 0.54);
+            --gold: #eab308;
+            --gold-dim: #ca8a04;
+            --accent: #eab308;
+            --accent-soft: rgba(234, 179, 8, 0.16);
+            --accent-glow: rgba(234, 179, 8, 0.42);
+            --emerald: #0d9488;
+            --emerald-hi: #14b8a6;
+            --clay: #14b8a6;
+            --text: #eef4ff;
+            --text-dim: #9eb6d9;
+            --text-muted: #6982a8;
+            --strong-accent: #2dd4bf;
+            --shell-bg:
+                radial-gradient(ellipse 900px 540px at 14% 8%, rgba(234, 179, 8, 0.14), transparent 65%),
+                radial-gradient(ellipse 840px 540px at 88% 90%, rgba(20, 184, 166, 0.2), transparent 65%),
+                radial-gradient(ellipse 560px 360px at 52% 45%, rgba(59, 130, 246, 0.1), transparent 70%),
+                linear-gradient(165deg, #0b1730 0%, #081124 55%, #060d1c 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(14, 27, 54, 0.97) 0%, rgba(10, 20, 41, 0.93) 100%);
+            --topnav-border: rgba(234, 179, 8, 0.28);
+            --modal-bg: linear-gradient(165deg, #102143 0%, #091329 100%);
+            --input-bg: rgba(6, 13, 28, 0.92);
+            --card-surface: rgba(10, 21, 44, 0.88);
+            --toast-bg: rgba(13, 26, 52, 0.97);
+            --scrollbar-track: rgba(6, 13, 28, 0.45);
+            --scrollbar-thumb: rgba(158, 182, 217, 0.28);
+            --scrollbar-thumb-hover: rgba(234, 179, 8, 0.52);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(234, 179, 8, 0.16), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(20, 184, 166, 0.18), transparent 68%),
+                linear-gradient(168deg, #0b1730 0%, #071022 55%, #050a16 100%);
+        }
+
+        /* 8. Volcanic Basalt (Basalt Smoke, Copper Bronze & Ember Amber) */
+        [data-theme="volcanic-basalt"] {
+            --bg: #0e0c0c;
+            --bg-deep: #0e0c0c;
+            --bg-elev: #1c1817;
+            --glass: rgba(24, 20, 19, 0.9);
+            --glass-solid: #161312;
+            --glass-card: rgba(31, 27, 25, 0.82);
+            --glass-hover: rgba(45, 39, 36, 0.94);
+            --border: rgba(231, 213, 200, 0.11);
+            --border-strong: rgba(231, 213, 200, 0.21);
+            --border-gold: rgba(234, 124, 60, 0.46);
+            --border-emerald: rgba(245, 158, 11, 0.52);
+            --gold: #ea7c3c;
+            --gold-dim: #c86125;
+            --accent: #ea7c3c;
+            --accent-soft: rgba(234, 124, 60, 0.16);
+            --accent-glow: rgba(234, 124, 60, 0.44);
+            --emerald: #b45309;
+            --emerald-hi: #d97706;
+            --clay: #f59e0b;
+            --text: #f5efec;
+            --text-dim: #bfb2ab;
+            --text-muted: #887a73;
+            --strong-accent: #fbbf24;
+            --shell-bg:
+                radial-gradient(ellipse 900px 540px at 14% 8%, rgba(234, 124, 60, 0.19), transparent 65%),
+                radial-gradient(ellipse 840px 540px at 88% 90%, rgba(245, 158, 11, 0.15), transparent 65%),
+                radial-gradient(ellipse 560px 360px at 52% 45%, rgba(180, 83, 9, 0.08), transparent 70%),
+                linear-gradient(165deg, #171413 0%, #12100f 55%, #0e0c0c 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(28, 24, 23, 0.97) 0%, rgba(20, 17, 16, 0.93) 100%);
+            --topnav-border: rgba(234, 124, 60, 0.28);
+            --modal-bg: linear-gradient(165deg, #211c1b 0%, #141110 100%);
+            --input-bg: rgba(14, 12, 12, 0.92);
+            --card-surface: rgba(22, 19, 18, 0.88);
+            --toast-bg: rgba(27, 23, 22, 0.97);
+            --scrollbar-track: rgba(14, 12, 12, 0.45);
+            --scrollbar-thumb: rgba(191, 178, 171, 0.28);
+            --scrollbar-thumb-hover: rgba(234, 124, 60, 0.52);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(234, 124, 60, 0.18), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(245, 158, 11, 0.16), transparent 68%),
+                linear-gradient(168deg, #171413 0%, #110f0e 55%, #0c0a0a 100%);
+        }
+
+        /* 9. Mossy Hollow (Woodland Bark, Sage Fern & Clover Gold) */
+        [data-theme="mossy-hollow"] {
+            --bg: #0b110a;
+            --bg-deep: #0b110a;
+            --bg-elev: #162214;
+            --glass: rgba(17, 27, 15, 0.89);
+            --glass-solid: #111b0f;
+            --glass-card: rgba(23, 36, 20, 0.82);
+            --glass-hover: rgba(33, 52, 29, 0.93);
+            --border: rgba(217, 249, 157, 0.1);
+            --border-strong: rgba(217, 249, 157, 0.2);
+            --border-gold: rgba(132, 204, 22, 0.44);
+            --border-emerald: rgba(234, 179, 8, 0.5);
+            --gold: #84cc16;
+            --gold-dim: #65a30d;
+            --accent: #84cc16;
+            --accent-soft: rgba(132, 204, 22, 0.15);
+            --accent-glow: rgba(132, 204, 22, 0.42);
+            --emerald: #4d7c0f;
+            --emerald-hi: #65a30d;
+            --clay: #eab308;
+            --text: #f1f7ed;
+            --text-dim: #a9bfa0;
+            --text-muted: #728a69;
+            --strong-accent: #facc15;
+            --shell-bg:
+                radial-gradient(ellipse 900px 540px at 14% 8%, rgba(132, 204, 22, 0.15), transparent 65%),
+                radial-gradient(ellipse 840px 540px at 88% 90%, rgba(234, 179, 8, 0.14), transparent 65%),
+                radial-gradient(ellipse 560px 360px at 52% 45%, rgba(77, 124, 15, 0.09), transparent 70%),
+                linear-gradient(165deg, #121c10 0%, #0e160d 55%, #0b110a 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(22, 34, 20, 0.97) 0%, rgba(15, 24, 14, 0.93) 100%);
+            --topnav-border: rgba(132, 204, 22, 0.28);
+            --modal-bg: linear-gradient(165deg, #192717 0%, #0f180e 100%);
+            --input-bg: rgba(11, 17, 10, 0.92);
+            --card-surface: rgba(16, 26, 15, 0.88);
+            --toast-bg: rgba(20, 31, 18, 0.97);
+            --scrollbar-track: rgba(11, 17, 10, 0.45);
+            --scrollbar-thumb: rgba(169, 191, 160, 0.28);
+            --scrollbar-thumb-hover: rgba(132, 204, 22, 0.52);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(132, 204, 22, 0.16), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(234, 179, 8, 0.15), transparent 68%),
+                linear-gradient(168deg, #121c10 0%, #0d150c 55%, #090e08 100%);
+        }
+
+        /* Shared Light-Mode Shell Tokens (All 6 Light Themes) */
+        :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) {
+            color-scheme: light;
+            --modal-backdrop: rgba(31, 26, 20, 0.45);
+            --shadow-card: 0 8px 24px rgba(30, 32, 42, 0.11);
+            --shadow-stage: 0 18px 46px rgba(30, 32, 42, 0.18);
+            --live-bg: rgba(185, 28, 28, 0.12);
+            --live-border: rgba(185, 28, 28, 0.42);
+            --live-text: #991b1b;
+            --shift-on-text: #ffffff;
+            --bad-bg: rgba(185, 28, 28, 0.1);
+            --bad-ink: #991b1b;
+            --bad-edge: #b91c1c;
+            --shadow: rgba(30, 32, 42, 0.13);
+            --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.48) 0%, rgba(30, 32, 42, 0.04) 100%);
+            --bevel: inset 0 1px 0 rgba(255, 255, 255, 0.68);
+            --bevel-sm: inset 0 1px 0 rgba(255, 255, 255, 0.68);
+            --bevel-dn: inset 0 2px 5px rgba(30, 32, 42, 0.15);
+            --c-green: #15803d;
+            --c-red: #b91c1c;
+            --c-blue: #1d4ed8;
+            --c-black: #334155;
+        }
+
+        /* 10. Sunlit Sandstone (High-Contrast Warm Light Parchment & Forest) */
         [data-theme="sunlit-sandstone"] {
             --bg: #f5efe2;
             --bg-deep: #f5efe2;
@@ -406,25 +579,6 @@
             --text-dim: #4b4034;
             --text-muted: #6e6152;
             --strong-accent: #14532d;
-            --modal-backdrop: rgba(31, 26, 20, 0.45);
-            --shadow-card: 0 8px 24px rgba(45, 34, 22, 0.12);
-            --shadow-stage: 0 18px 46px rgba(45, 34, 22, 0.2);
-            --live-bg: rgba(185, 28, 28, 0.12);
-            --live-border: rgba(185, 28, 28, 0.42);
-            --live-text: #991b1b;
-            --shift-on-text: #ffffff;
-            --bad-bg: rgba(185, 28, 28, 0.1);
-            --bad-ink: #991b1b;
-            --bad-edge: #b91c1c;
-            --shadow: rgba(45, 34, 22, 0.14);
-            --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.45) 0%, rgba(68, 52, 34, 0.04) 100%);
-            --bevel: inset 0 1px 0 rgba(255, 255, 255, 0.65);
-            --bevel-sm: inset 0 1px 0 rgba(255, 255, 255, 0.65);
-            --bevel-dn: inset 0 2px 5px rgba(68, 52, 34, 0.16);
-            --c-green: #15803d;
-            --c-red: #b91c1c;
-            --c-blue: #1d4ed8;
-            --c-black: #334155;
             --shell-bg:
                 radial-gradient(ellipse 900px 540px at 14% 8%, rgba(184, 74, 30, 0.1), transparent 65%),
                 radial-gradient(ellipse 840px 540px at 88% 90%, rgba(30, 111, 67, 0.1), transparent 65%),
@@ -442,6 +596,226 @@
                 radial-gradient(ellipse 680px 420px at 50% 42%, rgba(184, 74, 30, 0.12), transparent 68%),
                 radial-gradient(ellipse 920px 560px at 22% 82%, rgba(30, 111, 67, 0.12), transparent 68%),
                 linear-gradient(168deg, #faf5ea 0%, #f1e8d6 55%, #e8dcc4 100%);
+        }
+
+        /* 11. Meadow Morning (Crisp Clover Cream, Botanical Emerald & Sunflower) */
+        [data-theme="meadow-morning"] {
+            --bg: #f4f8f1;
+            --bg-deep: #f4f8f1;
+            --bg-elev: #e7f0e2;
+            --glass: rgba(244, 248, 241, 0.94);
+            --glass-solid: #ebf3e6;
+            --glass-card: rgba(252, 254, 250, 0.94);
+            --glass-hover: rgba(232, 242, 226, 0.98);
+            --border: rgba(22, 62, 36, 0.15);
+            --border-strong: rgba(22, 62, 36, 0.27);
+            --border-gold: rgba(21, 128, 61, 0.45);
+            --border-emerald: rgba(202, 138, 4, 0.48);
+            --gold: #15803d;
+            --gold-dim: #166534;
+            --accent: #15803d;
+            --accent-soft: rgba(21, 128, 61, 0.12);
+            --accent-glow: rgba(21, 128, 61, 0.3);
+            --emerald: #15803d;
+            --emerald-hi: #16a34a;
+            --clay: #ca8a04;
+            --text: #132318;
+            --text-dim: #35503d;
+            --text-muted: #536e5b;
+            --strong-accent: #a16207;
+            --shell-bg:
+                radial-gradient(ellipse 900px 540px at 14% 8%, rgba(21, 128, 61, 0.1), transparent 65%),
+                radial-gradient(ellipse 840px 540px at 88% 90%, rgba(202, 138, 4, 0.11), transparent 65%),
+                linear-gradient(165deg, #f8fbf6 0%, #f1f7ed 55%, #e5efe0 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(252, 254, 250, 0.98) 0%, rgba(238, 246, 234, 0.96) 100%);
+            --topnav-border: rgba(21, 128, 61, 0.24);
+            --modal-bg: linear-gradient(165deg, #fbfdf9 0%, #ebf3e6 100%);
+            --input-bg: #ffffff;
+            --card-surface: rgba(253, 255, 252, 0.95);
+            --toast-bg: rgba(252, 255, 250, 0.98);
+            --scrollbar-track: rgba(218, 231, 211, 0.65);
+            --scrollbar-thumb: rgba(83, 110, 91, 0.34);
+            --scrollbar-thumb-hover: rgba(21, 128, 61, 0.54);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(21, 128, 61, 0.12), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(202, 138, 4, 0.12), transparent 68%),
+                linear-gradient(168deg, #f9fcf7 0%, #edf5e8 55%, #e2edd9 100%);
+        }
+
+        /* 12. Picnic Linen (Soft Alabaster Linen, Berry Crimson & Forest Sage) */
+        [data-theme="picnic-linen"] {
+            --bg: #faf6f0;
+            --bg-deep: #faf6f0;
+            --bg-elev: #f0e7dc;
+            --glass: rgba(250, 246, 240, 0.94);
+            --glass-solid: #f3ece1;
+            --glass-card: rgba(255, 253, 250, 0.94);
+            --glass-hover: rgba(241, 231, 220, 0.98);
+            --border: rgba(74, 34, 44, 0.15);
+            --border-strong: rgba(74, 34, 44, 0.27);
+            --border-gold: rgba(190, 18, 60, 0.44);
+            --border-emerald: rgba(21, 128, 61, 0.48);
+            --gold: #be123c;
+            --gold-dim: #9f1239;
+            --accent: #be123c;
+            --accent-soft: rgba(190, 18, 60, 0.11);
+            --accent-glow: rgba(190, 18, 60, 0.3);
+            --emerald: #15803d;
+            --emerald-hi: #16a34a;
+            --clay: #be123c;
+            --text: #231418;
+            --text-dim: #543940;
+            --text-muted: #74575e;
+            --strong-accent: #166534;
+            --shell-bg:
+                radial-gradient(ellipse 900px 540px at 14% 8%, rgba(190, 18, 60, 0.09), transparent 65%),
+                radial-gradient(ellipse 840px 540px at 88% 90%, rgba(21, 128, 61, 0.1), transparent 65%),
+                linear-gradient(165deg, #fdfaf6 0%, #f8f2ea 55%, #efe5d8 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(255, 253, 250, 0.98) 0%, rgba(246, 238, 229, 0.96) 100%);
+            --topnav-border: rgba(190, 18, 60, 0.24);
+            --modal-bg: linear-gradient(165deg, #fffdfa 0%, #f3e9dd 100%);
+            --input-bg: #fffefb;
+            --card-surface: rgba(255, 253, 250, 0.95);
+            --toast-bg: rgba(255, 253, 250, 0.98);
+            --scrollbar-track: rgba(228, 216, 203, 0.65);
+            --scrollbar-thumb: rgba(116, 87, 94, 0.34);
+            --scrollbar-thumb-hover: rgba(190, 18, 60, 0.54);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(190, 18, 60, 0.11), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(21, 128, 61, 0.11), transparent 68%),
+                linear-gradient(168deg, #fdfaf6 0%, #f4ebe0 55%, #ebdfd0 100%);
+        }
+
+        /* 13. Glacier Daylight (Bright Alpine Frost, Cobalt Blue & Steel Teal) */
+        [data-theme="glacier-daylight"] {
+            --bg: #f0f6fc;
+            --bg-deep: #f0f6fc;
+            --bg-elev: #e0ecf8;
+            --glass: rgba(240, 246, 252, 0.94);
+            --glass-solid: #e6f0fa;
+            --glass-card: rgba(250, 253, 255, 0.94);
+            --glass-hover: rgba(222, 236, 249, 0.98);
+            --border: rgba(15, 51, 86, 0.15);
+            --border-strong: rgba(15, 51, 86, 0.27);
+            --border-gold: rgba(3, 105, 161, 0.45);
+            --border-emerald: rgba(13, 148, 136, 0.48);
+            --gold: #0369a1;
+            --gold-dim: #075985;
+            --accent: #0369a1;
+            --accent-soft: rgba(3, 105, 161, 0.11);
+            --accent-glow: rgba(3, 105, 161, 0.3);
+            --emerald: #0f766e;
+            --emerald-hi: #0d9488;
+            --clay: #0d9488;
+            --text: #0f1f30;
+            --text-dim: #314d69;
+            --text-muted: #4e6a87;
+            --strong-accent: #0f766e;
+            --shell-bg:
+                radial-gradient(ellipse 900px 540px at 14% 8%, rgba(3, 105, 161, 0.1), transparent 65%),
+                radial-gradient(ellipse 840px 540px at 88% 90%, rgba(13, 148, 136, 0.11), transparent 65%),
+                linear-gradient(165deg, #f6fafe 0%, #ecf4fb 55%, #dfebf7 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(250, 253, 255, 0.98) 0%, rgba(232, 242, 252, 0.96) 100%);
+            --topnav-border: rgba(3, 105, 161, 0.24);
+            --modal-bg: linear-gradient(165deg, #f9fcff 0%, #e4effa 100%);
+            --input-bg: #ffffff;
+            --card-surface: rgba(252, 254, 255, 0.95);
+            --toast-bg: rgba(251, 254, 255, 0.98);
+            --scrollbar-track: rgba(210, 226, 242, 0.65);
+            --scrollbar-thumb: rgba(78, 106, 135, 0.34);
+            --scrollbar-thumb-hover: rgba(3, 105, 161, 0.54);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(3, 105, 161, 0.12), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(13, 148, 136, 0.12), transparent 68%),
+                linear-gradient(168deg, #f6fafe 0%, #e8f1fa 55%, #dae8f6 100%);
+        }
+
+        /* 14. Honeycomb Ivory (Warm Ivory Nectar, Burnished Honey & Chestnut) */
+        [data-theme="honeycomb-ivory"] {
+            --bg: #fdf8ec;
+            --bg-deep: #fdf8ec;
+            --bg-elev: #f5ebd4;
+            --glass: rgba(253, 248, 236, 0.95);
+            --glass-solid: #f7efd9;
+            --glass-card: rgba(255, 253, 247, 0.95);
+            --glass-hover: rgba(245, 233, 206, 0.98);
+            --border: rgba(82, 54, 18, 0.16);
+            --border-strong: rgba(82, 54, 18, 0.28);
+            --border-gold: rgba(180, 83, 9, 0.46);
+            --border-emerald: rgba(21, 128, 61, 0.48);
+            --gold: #b45309;
+            --gold-dim: #92400e;
+            --accent: #b45309;
+            --accent-soft: rgba(180, 83, 9, 0.12);
+            --accent-glow: rgba(180, 83, 9, 0.3);
+            --emerald: #15803d;
+            --emerald-hi: #16a34a;
+            --clay: #92400e;
+            --text: #241a0d;
+            --text-dim: #54422a;
+            --text-muted: #725e42;
+            --strong-accent: #166534;
+            --shell-bg:
+                radial-gradient(ellipse 900px 540px at 14% 8%, rgba(180, 83, 9, 0.1), transparent 65%),
+                radial-gradient(ellipse 840px 540px at 88% 90%, rgba(21, 128, 61, 0.09), transparent 65%),
+                linear-gradient(165deg, #fffcf3 0%, #fbf3e2 55%, #f2e6cb 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(255, 253, 247, 0.98) 0%, rgba(249, 240, 219, 0.96) 100%);
+            --topnav-border: rgba(180, 83, 9, 0.26);
+            --modal-bg: linear-gradient(165deg, #fffdf7 0%, #f5ead1 100%);
+            --input-bg: #fffef9;
+            --card-surface: rgba(255, 253, 248, 0.95);
+            --toast-bg: rgba(255, 253, 247, 0.98);
+            --scrollbar-track: rgba(235, 221, 190, 0.65);
+            --scrollbar-thumb: rgba(114, 94, 66, 0.34);
+            --scrollbar-thumb-hover: rgba(180, 83, 9, 0.56);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(180, 83, 9, 0.12), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(21, 128, 61, 0.1), transparent 68%),
+                linear-gradient(168deg, #fffcf3 0%, #f7edd6 55%, #eedfb9 100%);
+        }
+
+        /* 15. Lavender Mist (Soft Lilac Quartz, Royal Plum & Violet Slate) */
+        [data-theme="lavender-mist"] {
+            --bg: #f6f3fb;
+            --bg-deep: #f6f3fb;
+            --bg-elev: #ebe4f6;
+            --glass: rgba(246, 243, 251, 0.94);
+            --glass-solid: #efe9f8;
+            --glass-card: rgba(253, 251, 255, 0.94);
+            --glass-hover: rgba(235, 226, 247, 0.98);
+            --border: rgba(60, 29, 92, 0.15);
+            --border-strong: rgba(60, 29, 92, 0.27);
+            --border-gold: rgba(126, 34, 206, 0.44);
+            --border-emerald: rgba(15, 118, 110, 0.48);
+            --gold: #7e22ce;
+            --gold-dim: #6b21a8;
+            --accent: #7e22ce;
+            --accent-soft: rgba(126, 34, 206, 0.11);
+            --accent-glow: rgba(126, 34, 206, 0.3);
+            --emerald: #0f766e;
+            --emerald-hi: #0d9488;
+            --clay: #7e22ce;
+            --text: #1e142c;
+            --text-dim: #4a3a61;
+            --text-muted: #695682;
+            --strong-accent: #0f766e;
+            --shell-bg:
+                radial-gradient(ellipse 900px 540px at 14% 8%, rgba(126, 34, 206, 0.1), transparent 65%),
+                radial-gradient(ellipse 840px 540px at 88% 90%, rgba(15, 118, 110, 0.1), transparent 65%),
+                linear-gradient(165deg, #faf8fd 0%, #f3eef9 55%, #e8dff4 100%);
+            --topnav-bg: linear-gradient(180deg, rgba(253, 251, 255, 0.98) 0%, rgba(241, 235, 250, 0.96) 100%);
+            --topnav-border: rgba(126, 34, 206, 0.24);
+            --modal-bg: linear-gradient(165deg, #fcfaff 0%, #ede6f7 100%);
+            --input-bg: #ffffff;
+            --card-surface: rgba(254, 252, 255, 0.95);
+            --toast-bg: rgba(253, 251, 255, 0.98);
+            --scrollbar-track: rgba(223, 213, 239, 0.65);
+            --scrollbar-thumb: rgba(105, 86, 130, 0.34);
+            --scrollbar-thumb-hover: rgba(126, 34, 206, 0.54);
+            --splash-bg:
+                radial-gradient(ellipse 680px 420px at 50% 42%, rgba(126, 34, 206, 0.12), transparent 68%),
+                radial-gradient(ellipse 920px 560px at 22% 82%, rgba(15, 118, 110, 0.11), transparent 68%),
+                linear-gradient(168deg, #faf8fd 0%, #efe9f8 55%, #e3d9f2 100%);
         }
 
         @media (forced-colors: active) {
@@ -1662,18 +2036,13 @@
         [data-theme] .upd .u-b { background: var(--glass-card); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: none; text-shadow: none; color: var(--text); }
         [data-theme] .upd .u-b.u-go { background: linear-gradient(180deg, var(--emerald-hi), var(--emerald)); border-color: var(--border-emerald); color: #ffffff; }
 
-        /* Light theme (Sunlit Sandstone) crisp contrast polish */
-        [data-theme="sunlit-sandstone"] .splash-card { box-shadow: 0 18px 46px rgba(45, 34, 22, 0.16); }
-        [data-theme="sunlit-sandstone"] .splash-logo { filter: drop-shadow(0 8px 18px rgba(45, 34, 22, 0.25)); }
-        [data-theme="sunlit-sandstone"] .name-step,
-        [data-theme="sunlit-sandstone"] .sbm,
-        [data-theme="sunlit-sandstone"] .gb-card,
-        [data-theme="sunlit-sandstone"] .picpop,
-        [data-theme="sunlit-sandstone"] .pick-list,
-        [data-theme="sunlit-sandstone"] .gm-panel { box-shadow: 0 20px 56px rgba(45, 34, 22, 0.22); }
-        [data-theme="sunlit-sandstone"] .rtag.lv b { color: #b91c1c; }
-        [data-theme="sunlit-sandstone"] .load-failure-title { color: #7f1d1d; }
-        [data-theme="sunlit-sandstone"] .gm-new { color: #ffffff; }
+        /* Light themes (all 6 light palettes) crisp contrast polish */
+        :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .splash-card { box-shadow: 0 18px 46px rgba(30, 32, 42, 0.15); }
+        :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .splash-logo { filter: drop-shadow(0 8px 18px rgba(30, 32, 42, 0.22)); }
+        :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) :is(.name-step, .sbm, .gb-card, .picpop, .pick-list, .gm-panel) { box-shadow: 0 20px 56px rgba(30, 32, 42, 0.2); }
+        :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .rtag.lv b { color: #b91c1c; }
+        :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .load-failure-title { color: #7f1d1d; }
+        :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .gm-new { color: #ffffff; }
     </style>
 </head>
 <body>
@@ -2403,15 +2772,19 @@
             try { window.history.replaceState(null, '', window.location.pathname + changed + window.location.hash); } catch (e) { /* the address stays as it is */ }
         };
         // ANTS_PAGE_END
-        // Render view ('3d' default, or '2d') and HUD art ('new' default, or 'classic') from the page address.
+        // Render view ('3d' default, or '2d'), HUD art ('new' default, or 'classic'), and lighting preset from the page address.
         (function () {
             var q = null;
             try { q = new URLSearchParams(window.location.search); } catch (e) { /* no address to read */ }
             var rawView = q ? String(q.get('view') || '').trim().toLowerCase() : '';
             var rawHud = q ? String(q.get('hud-art') || '').trim().toLowerCase() : '';
+            var rawLighting = q ? String(q.get('lighting') || '').trim().toLowerCase() : '';
             var view = rawView === '2d' ? '2d' : '3d';
             var hudArt = rawHud === 'classic' ? 'classic' : 'new';
             ANTS_ARGS.push('--view', view, '--hud-art', hudArt);
+            if (/^(day|sunset|night|twilight|overcast)$/.test(rawLighting)) {
+                ANTS_ARGS.push('--lighting', rawLighting);
+            }
             if (view === '2d' && document.body && document.body.classList) {
                 document.body.classList.add('view-2d');
             }

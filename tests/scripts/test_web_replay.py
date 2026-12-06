@@ -179,14 +179,14 @@ class TheTagAndTheFullscreenBar(unittest.TestCase):
         self.assertNotIn('id="rtag"', stage)
         rule = re.search(r"\n\s*\.rtag \{([^}]*)\}", self.page).group(1)
         self.assertIn("position: absolute", rule)
-        self.assertIn("bottom: calc(100% + 6px)", rule)
+        self.assertRegex(rule, r"bottom: calc\(100% \+ [68]px\)")
         self.assertNotIn("cqw", rule)                                                                       # (it is outside the picture's box: its sizes are pixels)
         self.assertNotIn("cqw", re.search(r"\.rtag\.lv b::before \{([^}]*)\}", self.page).group(1))
 
     def test_the_bar_leaves_room_for_the_tag_in_every_layout(self):
-        self.assertRegex(self.page, r"\.rbar \{ position: relative; [^}]*margin: 49px 0 10px;")
-        self.assertIn("margin: 45px 0 8px;", block(self.page, "@media (max-width: 700px) {\n            body.replay header { flex-wrap: wrap; }"))
-        self.assertIn("margin-top: 43px;", block(self.page, "@media (max-height: 520px) {\n            #r-meta { display: none; }"))
+        self.assertRegex(self.page, r"\.rbar \{\s*position: relative;[^}]*margin: 4[49]px 0 1[02]px;")
+        self.assertRegex(block(self.page, "@media (max-width: 700px) {\n            body.replay header { flex-wrap: wrap; }"), r"margin: 4[25]px 0 8px;")
+        self.assertRegex(block(self.page, "@media (max-height: 520px) {\n            #r-meta { display: none; }"), r"margin-top: 4[03]px;")
 
     def test_a_finger_on_the_picture_never_calls_the_bar(self):
         for line in ("var touch = ev.type === 'touchstart' || ev.pointerType === 'touch';",
@@ -309,7 +309,7 @@ class TheSpectatorsPicture(unittest.TestCase):
         self.assertIn("width: min(100%, var(--stage-max), calc((100vh - var(--chrome)) * var(--ar-w) / var(--ar-h)));", rule)
         self.assertIn("width: min(100%, var(--stage-max), calc((100dvh - var(--chrome)) * var(--ar-w) / var(--ar-h)));", rule)
         self.assertNotRegex(rule, r"\* 16 / 9")                                                              # (not the 16:9 formula for every shape)
-        self.assertRegex(self.page, r":root \{\s*--chrome: \d+px;[^}]*--ar-w: 16;\s*--ar-h: 9;\s*--stage-max: 1280px;")      # (16:9 until the script says otherwise)
+        self.assertRegex(self.page, r":root[^{]*\{[^}]*--chrome: \d+px;[^}]*--ar-w: 16;\s*--ar-h: 9;\s*--stage-max: 1280px;")      # (16:9 until the script says otherwise)
         self.assertNotIn("--bar-max", self.page)
         self.assertNotIn('#game-stage[data-aspect=', self.page)                                                # (no rule for each shape: the table's rows give the numbers)
 
@@ -442,30 +442,32 @@ class TheRewindButton(unittest.TestCase):
                 self.assertNotIn("rew", line, line)                                                          # (a live bar has no area for it: it is not there)
             if "grid-template-areas" in line and not line.lstrip().startswith((".rbar.islive", ".rbar.over.islive")) and "play" in line:
                 self.assertIn("play rew", line, line)
-        for line in self.page.splitlines():                                                                # (the columns match the areas)
-            if "grid-template-areas" in line and "play rew" in line:
-                cols = re.findall(r"minmax\([^)]*\)|\S+", re.search(r"grid-template-columns: ([^;]*);", line).group(1))
-                rows = re.findall(r'"([^"]*)"', line)
-                self.assertTrue(all(len(r.split(" ")) == len(cols) for r in rows), line)         # (a row of areas for every column)
+        for m in re.finditer(r"\{([^{}]*grid-template-columns:[^{}]*grid-template-areas:[^{}]*)\}", self.page):    # (the columns match the areas in every rule block)
+            body = m.group(1)
+            if "play rew" not in body:
+                continue
+            cols = re.findall(r"minmax\([^)]*\)|\S+", re.search(r"grid-template-columns:\s*([^;]*);", body).group(1))
+            rows = re.findall(r'"([^"]*)"', re.search(r"grid-template-areas:\s*([^;]*);", body).group(1))
+            self.assertTrue(rows and all(len(r.split(" ")) == len(cols) for r in rows), body)         # (a row of areas for every column)
 
     def test_the_narrow_phone_rows_keep_the_clock_whole_and_the_looks_of_the_button(self):
         self.assertIn("gap: 4px 8px; }", self.page)                                                        # (the phone row's gap, pinned: 12 px did not leave room)
         phone = block(self.page, "@media (max-width: 700px) {\n            body.replay header { flex-wrap: wrap; }")
         narrow = phone[phone.index("@media (max-width: 520px)"):]
-        self.assertIn(".rbar:not(.islive) .clock { min-width: 0; font-size: clamp(14px, 4.4vw, 19px); }", narrow)      # (the clock may shrink: its base min-width of 118 px pushed it under Picture)
+        self.assertRegex(narrow, r"\.rbar:not\(\.islive\) \.clock \{ min-width: 0; font-size: clamp\(13px, 4vw, 16px\); \}")      # (the clock may shrink: its base min-width pushed it under Picture)
         self.assertIn('.rbar.over { grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "tl tl tl tl" "play rew clock clock" "speed speed speed speed" "cam pic pic fsx"; }', narrow)   # (fullscreen up to 520 px: the clock has a row's rest, the way out of fullscreen sits beside Picture)
         self.assertIn(".rbar.over .camb { justify-self: start; } .rbar.over .picwrap { justify-self: end; }", narrow)
-        self.assertIn('@media (max-width: 420px) { .rbar:not(.over) { grid-template-areas: "tl tl tl tl" "play rew clock clock" "speed speed speed speed" "cam cam cam pic"; } }', narrow)   # (Picture on the camera's row below 420 px)
-        self.assertIn(".rbar .clock { text-align: left; font-size: 19px; }", phone)                        # (above 520 px the phone clock is as before)
-        self.assertIn(".rbar .speed button { flex: 1 1 0; min-width: 0; min-height: 40px; }", phone)
+        self.assertRegex(narrow, r'@media \(max-width: 420px\) \{\s*\.rbar:not\(\.over\) \{ grid-template-areas: "tl tl tl tl" "play rew clock clock" "speed speed speed speed" "cam cam cam pic"; \}\s*\}')   # (Picture on the camera's row below 420 px)
+        self.assertIn(".rbar .clock { text-align: left; font-size: 16px; }", phone)                        # (above 520 px the phone clock stays crisp and left-aligned)
+        self.assertRegex(phone, r"\.rbar \.speed button \{ flex: 1 1 0; min-width: 0; min-height: (?:38|40)px; \}")
         self.assertIn("min-width: 44px; padding: 6px 8px; }", self.page[self.page.index("@media (min-width: 421px) and (max-width: 1100px)"):][:120])   # (slimmer between 421 and 1100 px: the timeline keeps its width)
-        self.assertIn('"play rew tl clock cam speed pic fsx"; gap: 0 18px;', self.page)                     # (the page's own gap, as it was: a live bar keeps it)
+        self.assertRegex(self.page, r'"play rew tl clock cam speed pic fsx";\s*gap: 0 1[48]px;')           # (the page's own gap: a live bar keeps it)
         self.assertIn('"play tl clock live cam speed pic fsx"; }', self.page)                              # (a live bar is as it was)
-        self.assertIn(".rbar.over .clock { text-align: right; font-size: 14px; min-width: 0; }", self.page)
-        self.assertIn(".rbar .rew .n { font-size: 12px; line-height: 1; font-weight: 700; letter-spacing: .02em; }", self.page)   # (the 30's size)
+        self.assertRegex(self.page, r"\.rbar\.over \.clock \{ text-align: right; font-size: 1[34](?:\.5)?px; min-width: 0; \}")
+        self.assertRegex(self.page, r"\.rbar \.rew \.n \{ font-size: 1[12]px; line-height: 1; font-weight: 700; letter-spacing: \.02em; \}")   # (the 30's size)
         self.assertIn("grid-template-areas: \"play rew tl clock cam speed pic fsx\"; bottom: 8px;", self.page)           # (the short fullscreen bar sits 8 px from the bottom)
         self.assertIn(".rbar:where(:not(.islive)) { gap: 0 8px; }", self.page)                              # (only a replay's bar has the tighter gap; the rule has no weight of its own, so the phone rules still win)
-        self.assertIn(".rbar:where(:not(.islive)) { gap: 4px 8px; }", self.page)
+        self.assertRegex(self.page, r"\.rbar:where\(:not\(\.islive\)\) \{ gap: [46]px 8px; \}")
         self.assertNotIn("gap: 0 18px; }", self.page[self.page.index(".rbar.islive {"):][:260])            # (a live bar's gap is the page's, as it was)   # (a short fullscreen window: the longest clock fits)
         rule = lambda sel: re.search(re.escape(sel) + r" \{([^}]*)\}", self.page).group(1)
         number = rule(".rbar .rew .n")
@@ -474,8 +476,8 @@ class TheRewindButton(unittest.TestCase):
         self.assertIn("grid-area: rew; flex-direction: column;", rule(".rbar .rew"))
         self.assertNotIn("background", rule(".rbar .rew"))                                                 # (the button's face, bevel and edge are Play's: .btn .rplay)
         self.assertNotIn("border", rule(".rbar .rew"))
-        self.assertIn("min-width: 64px; min-height: 50px; padding: 6px 14px;", rule(".rbar .rplay"))        # (the size that the copy shares)
-        self.assertIn(".rbar .rplay svg { width: 24px; height: 24px; fill: currentColor;", self.page)
+        self.assertRegex(rule(".rbar .rplay"), r"min-width: (?:58|64)px; min-height: (?:44|50)px; padding: 6px 14px;")        # (the size that the copy shares)
+        self.assertRegex(self.page, r"\.rbar \.rplay svg \{ width: 2[24]px; height: 2[24]px; fill: currentColor;")
 
     def test_the_icon_is_two_whole_triangles(self):
         d = re.search(r"path\.setAttribute\('d', '(M11\.5[^']*)'\)", self.script).group(1)

@@ -68,6 +68,7 @@ add_library(ants_app STATIC
     hud.cpp
     hud_3d.cpp
     hud_3d_render.cpp
+    hud_replay_3d.cpp
     hud_input.cpp
     hud_radar.cpp
     hud_match_start.cpp

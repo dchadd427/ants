@@ -314,6 +314,9 @@ COPY --from=builder /src/match.html /usr/share/nginx/html/match.html
 COPY web/matches.css /usr/share/nginx/html/matches.css
 COPY web/site_nav.css /usr/share/nginx/html/site_nav.css
 COPY web/site_nav.js /usr/share/nginx/html/site_nav.js
+# Shared 15-theme stylesheet and synchronous theme-sync script for all web pages
+COPY web/site_theme.css /usr/share/nginx/html/site_theme.css
+COPY web/site_theme_sync.js /usr/share/nginx/html/site_theme_sync.js
 # The seam between the pages and the site (docs/PLAY_IN_BROWSER.md, "The seam to a site"): web/site_hooks.js is the stub that a tree without a site serves; this image serves the site's own half in its place, and the Map Maker's
 # part of the site beside it (both at the root of the site), so that the pages name no file of the site
 COPY web/site/site_hooks.js /usr/share/nginx/html/site_hooks.js

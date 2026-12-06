@@ -98,6 +98,8 @@ private:
     };
 
     GlModelAsset models_[kAntClassCount][kLodCount];
+    // Per-pose-row model-space position of `"lunchbox_socket"` under `forearm_left` (exact GPU hand grip lock).
+    std::vector<std::array<float, 3>> lunchbox_sockets_[kAntClassCount][kLodCount];
     GlUniformBuffer team_ubo_;
     std::array<std::vector<InstanceData3D>, kAntClassCount> buckets_;
     std::vector<InstanceData3D> flat_instances_;

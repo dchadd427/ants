@@ -1,5 +1,6 @@
 // Application integration tests: suites 1 - 6 and 9 (software surface, camera, HUD and radar, audio mixer, MIDI player, scorecard, gameplay mechanics and options)
 #include "app_integration_fixtures.hpp"
+#include "ants_app/tactical_ping.hpp"
 
 // ============================================================================
 // SUITE 1: 640x480 Software Surface & Compositing
@@ -323,6 +324,143 @@ void run_suite_3_hud_and_radar() {
 // ============================================================================
 void run_suite_4_audio_mixer() {
     TEST_SUITE("Suite 4: 32-Channel Audio Mixer & Spatial Audio");
+
+    TEST_CASE("4.0 Custom Synthesized Tactical Ping Audio (No ants.chd Required)") {
+        constexpr std::array<PingKind, 4> kKinds = {
+            PingKind::Danger,
+            PingKind::Missing,
+            PingKind::Assistance,
+            PingKind::Attack,
+        };
+        constexpr std::array<uint32_t, 4> kExpectedIds = {
+            kPingSoundDanger,
+            kPingSoundMissing,
+            kPingSoundAssistance,
+            kPingSoundAttack,
+        };
+
+        for (size_t i = 0; i < kKinds.size(); ++i) {
+            ASSERT_EQ(ping_sound_id(kKinds[i]), kExpectedIds[i]);
+            for (size_t j = i + 1; j < kKinds.size(); ++j) {
+                ASSERT_NE(ping_sound_id(kKinds[i]), ping_sound_id(kKinds[j]));
+            }
+        }
+
+        // Out-of-range ping ID must be rejected when no archive is loaded.
+        {
+            AudioMixer probe;
+            probe.set_headless_mode(true);
+            ASSERT_EQ(probe.play_sfx(kPingSoundBase + 4u, 1.0f, 200, false, 0), -1);
+            ASSERT_EQ(probe.active_channel_count(), 0u);
+        }
+
+        std::array<std::vector<int16_t>, 4> waveforms{};
+        constexpr size_t kChunkFrames = 441u;      // 10 ms at 44.1 kHz
+        constexpr size_t kMaxChunks = 62u;         // 0.62 s ceiling (all pings <= 0.58 s)
+
+        for (size_t k = 0; k < kKinds.size(); ++k) {
+            AudioMixer mixer;
+            mixer.set_headless_mode(true);
+            // Deliberately do NOT call mixer.init(archive) or init_from_directory()!
+
+            const int ch = mixer.play_sfx(ping_sound_id(kKinds[k]), 1.0f, 200, false, 0);
+            ASSERT_GE(ch, 0);
+            ASSERT_TRUE(mixer.is_channel_active(ch));
+            ASSERT_EQ(mixer.active_channel_count(), 1u);
+
+            std::vector<int16_t>& mono = waveforms[k];
+            mono.reserve(kChunkFrames * kMaxChunks);
+
+            size_t chunks_active = 0u;
+            size_t non_zero_frames = 0u;
+            int32_t peak_abs = 0;
+            bool finished = false;
+
+            for (size_t c = 0; c < kMaxChunks; ++c) {
+                const std::vector<int16_t> pcm = mixer.render_frames(kChunkFrames);
+                ASSERT_EQ(pcm.size(), kChunkFrames * 2u);
+                for (size_t f = 0; f < kChunkFrames; ++f) {
+                    const int16_t l = pcm[f * 2u + 0u];
+                    const int16_t r = pcm[f * 2u + 1u];
+                    ASSERT_EQ(l, r);  // Non-spatial UI cue: identical stereo channels
+                    const int32_t a = std::abs(static_cast<int32_t>(l));
+                    ASSERT_LT(a, 32700);  // Headroom margin: zero hard clipping
+                    if (a > 0) ++non_zero_frames;
+                    if (a > peak_abs) peak_abs = a;
+                    mono.push_back(l);
+                }
+                ++chunks_active;
+                if (!mixer.is_channel_active(ch)) {
+                    finished = true;
+                    break;
+                }
+            }
+
+            ASSERT_TRUE(finished);
+            ASSERT_EQ(mixer.active_channel_count(), 0u);
+            ASSERT_GE(chunks_active, 45u);  // >= 0.45 s audible chime
+            ASSERT_LE(chunks_active, 60u);  // Finishes cleanly within 0.60 s
+            ASSERT_GT(non_zero_frames, 15000u);
+            ASSERT_GT(peak_abs, 15000);     // Strong, clean signal level
+            ASSERT_EQ(mono.front(), 0);     // Click-free zero onset
+            ASSERT_LT(std::abs(static_cast<int32_t>(mono.back())), 128);  // Click-free tail
+
+            // Subsequent frames after finish must be exact silence.
+            const std::vector<int16_t> after = mixer.render_frames(256u);
+            for (int16_t s : after) {
+                ASSERT_EQ(s, 0);
+            }
+        }
+
+        // All 4 ping waveforms must be mutually distinct.
+        for (size_t a = 0; a < waveforms.size(); ++a) {
+            for (size_t b = a + 1; b < waveforms.size(); ++b) {
+                const size_t n = std::min(waveforms[a].size(), waveforms[b].size());
+                ASSERT_GT(n, 18000u);
+                size_t diff_count = 0u;
+                int32_t max_diff = 0;
+                for (size_t i = 0; i < n; ++i) {
+                    const int32_t d = std::abs(static_cast<int32_t>(waveforms[a][i]) - static_cast<int32_t>(waveforms[b][i]));
+                    if (d > 64) ++diff_count;
+                    if (d > max_diff) max_diff = d;
+                }
+                ASSERT_GT(diff_count, 10000u);
+                ASSERT_GT(max_diff, 5000);
+            }
+        }
+
+        // Moving an AudioMixer while a synthesized ping is playing must remap the clip pointer safely.
+        {
+            AudioMixer src;
+            src.set_headless_mode(true);
+            const int ch = src.play_sfx(kPingSoundAttack, 0.75f, 200, false, 0);
+            ASSERT_GE(ch, 0);
+            (void)src.render_frames(1024u);
+            ASSERT_TRUE(src.is_channel_active(ch));
+
+            AudioMixer dst(std::move(src));
+            ASSERT_EQ(src.active_channel_count(), 0u);
+            ASSERT_TRUE(dst.is_channel_active(ch));
+            const std::vector<int16_t> after_move = dst.render_frames(2048u);
+            int32_t peak_after_move = 0;
+            for (int16_t s : after_move) {
+                peak_after_move = std::max(peak_after_move, std::abs(static_cast<int32_t>(s)));
+            }
+            ASSERT_GT(peak_after_move, 2000);
+
+            AudioMixer assigned;
+            assigned.set_headless_mode(true);
+            assigned = std::move(dst);
+            ASSERT_EQ(dst.active_channel_count(), 0u);
+            ASSERT_TRUE(assigned.is_channel_active(ch));
+            const std::vector<int16_t> after_assign = assigned.render_frames(2048u);
+            int32_t peak_after_assign = 0;
+            for (int16_t s : after_assign) {
+                peak_after_assign = std::max(peak_after_assign, std::abs(static_cast<int32_t>(s)));
+            }
+            ASSERT_GT(peak_after_assign, 1000);
+        }
+    } TEST_END();
 
     AssetArchive archive;
     std::string chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";

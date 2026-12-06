@@ -1764,3 +1764,32 @@ endif()
 
 add_test(NAME test_scorecard_3d COMMAND test_scorecard_3d)
 set_tests_properties(test_scorecard_3d PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Replay Director: Player Action Follow-Cam lock, YouTube-style Activity Scrubber Graph, and native 3D Replay/Live Spectate dock
+add_executable(test_replay_director
+    test_replay_director.cpp
+)
+
+target_include_directories(test_replay_director PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_replay_director PRIVATE
+    ants_app
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_replay_director PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_replay_director PRIVATE ws2_32 winmm)
+endif()
+
+add_test(NAME test_replay_director COMMAND test_replay_director)
+set_tests_properties(test_replay_director PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

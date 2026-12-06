@@ -174,7 +174,11 @@ constexpr std::array<Cursor3dDef, 15> kCursor3dDefs = {{
 
 int32_t cursor_logical_px(int slider_val) noexcept {
     const int v = std::clamp(slider_val, 0, 99);
-    return 32 + static_cast<int32_t>(std::lround(static_cast<double>(v) * (64.0 / 99.0)));
+    // Default (50) -> crisp 32 px matching classic RTS pointer scale; range 18..64 px.
+    if (v <= 50) {
+        return 18 + static_cast<int32_t>(std::lround(static_cast<double>(v) * (14.0 / 50.0)));
+    }
+    return 32 + static_cast<int32_t>(std::lround(static_cast<double>(v - 50) * (32.0 / 49.0)));
 }
 
 bool load_cursor_png_file(const std::string& path, DecodedImage& out) {
@@ -194,6 +198,48 @@ std::vector<uint8_t> scale_rgba_bilinear(const uint8_t* src, int32_t sw, int32_t
     std::vector<uint8_t> dst(static_cast<size_t>(dw) * static_cast<size_t>(dh) * 4u, 0u);
     if (sw == dw && sh == dh) {
         std::copy_n(src, dst.size(), dst.data());
+        return dst;
+    }
+    // Box/area filter when downscaling (e.g. 96x96 master -> 32x32 cursor) for crisp anti-aliased edges.
+    if (sw > dw && sh > dh) {
+        const float sx_scale = static_cast<float>(sw) / static_cast<float>(dw);
+        const float sy_scale = static_cast<float>(sh) / static_cast<float>(dh);
+        for (int32_t y = 0; y < dh; ++y) {
+            const float sy0 = static_cast<float>(y) * sy_scale;
+            const float sy1 = static_cast<float>(y + 1) * sy_scale;
+            const int32_t iy0 = std::clamp(static_cast<int32_t>(std::floor(sy0)), 0, sh - 1);
+            const int32_t iy1 = std::clamp(static_cast<int32_t>(std::ceil(sy1)), iy0 + 1, sh);
+            for (int32_t x = 0; x < dw; ++x) {
+                const float sx0 = static_cast<float>(x) * sx_scale;
+                const float sx1 = static_cast<float>(x + 1) * sx_scale;
+                const int32_t ix0 = std::clamp(static_cast<int32_t>(std::floor(sx0)), 0, sw - 1);
+                const int32_t ix1 = std::clamp(static_cast<int32_t>(std::ceil(sx1)), ix0 + 1, sw);
+                float r_sum = 0.0f, g_sum = 0.0f, b_sum = 0.0f, a_sum = 0.0f, w_sum = 0.0f;
+                for (int32_t iy = iy0; iy < iy1; ++iy) {
+                    const float wy = std::min(sy1, static_cast<float>(iy + 1)) - std::max(sy0, static_cast<float>(iy));
+                    for (int32_t ix = ix0; ix < ix1; ++ix) {
+                        const float wx = std::min(sx1, static_cast<float>(ix + 1)) - std::max(sx0, static_cast<float>(ix));
+                        const float w = wx * wy;
+                        const size_t si = (static_cast<size_t>(iy) * static_cast<size_t>(sw) + static_cast<size_t>(ix)) * 4u;
+                        const float a = static_cast<float>(src[si + 3]) * (1.0f / 255.0f);
+                        const float wa = w * a;
+                        r_sum += static_cast<float>(src[si + 0]) * wa;
+                        g_sum += static_cast<float>(src[si + 1]) * wa;
+                        b_sum += static_cast<float>(src[si + 2]) * wa;
+                        a_sum += a * w;
+                        w_sum += w;
+                    }
+                }
+                const size_t o = (static_cast<size_t>(y) * static_cast<size_t>(dw) + static_cast<size_t>(x)) * 4u;
+                const float out_a = (w_sum > 0.0f) ? (a_sum / w_sum) : 0.0f;
+                if (a_sum > 1e-5f) {
+                    dst[o + 0] = static_cast<uint8_t>(std::clamp(static_cast<int32_t>(std::lround(r_sum / a_sum)), 0, 255));
+                    dst[o + 1] = static_cast<uint8_t>(std::clamp(static_cast<int32_t>(std::lround(g_sum / a_sum)), 0, 255));
+                    dst[o + 2] = static_cast<uint8_t>(std::clamp(static_cast<int32_t>(std::lround(b_sum / a_sum)), 0, 255));
+                }
+                dst[o + 3] = static_cast<uint8_t>(std::clamp(static_cast<int32_t>(std::lround(out_a * 255.0f)), 0, 255));
+            }
+        }
         return dst;
     }
     for (int32_t y = 0; y < dh; ++y) {
@@ -238,13 +284,13 @@ void Renderer::ensure_cursors_3d_loaded() {
         // On macOS, SDL_CreateColorCursor passes surface dimensions to Cocoa NSCursor
         // in logical points and the OS applies Retina scaling automatically; multiplying
         // by out_w/win_w here double-scales cursors to 2x on Retina displays.
-        target_px = std::clamp(base_px, int32_t{24}, int32_t{96});
+        target_px = std::clamp(base_px, int32_t{16}, int32_t{96});
 #else
         int32_t out_w = 0, out_h = 0, win_w = 0, win_h = 0;
         backend_->get_output_size(out_w, out_h);
         backend_->get_window_size(win_w, win_h);
         const double dpi = (win_w > 0 && out_w > 0) ? (static_cast<double>(out_w) / static_cast<double>(win_w)) : 1.0;
-        target_px = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(base_px) * std::clamp(dpi, 1.0, 2.0))), 24, 128);
+        target_px = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(base_px) * std::clamp(dpi, 1.0, 2.0))), 16, 128);
 #endif
     }
 #endif

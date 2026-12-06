@@ -193,6 +193,18 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
     if (modern_3d_hud_) {
         const auto& world = world_of(sim);
         sync_hud_3d_world(world);
+        hud_3d::ReplayDockCommand dock_cmd{};
+        if (hud_3d_.handle_replay_mouse_down(x, y, button, dock_cmd)) {
+            hud_3d_pointer_captured_ = true;
+            if (dock_cmd.kind == hud_3d::ReplayDockCommandKind::None && button == SDL_BUTTON_LEFT &&
+                hud_3d_.replay_dock().is_captured() && !hud_3d_.replay_dock().is_scrubbing()) {
+                play_sfx(sim::SoundID::ButtonClick);
+            }
+            if (dock_cmd.kind != hud_3d::ReplayDockCommandKind::None && on_replay_dock_command_) {
+                on_replay_dock_command_(dock_cmd);
+            }
+            return true;
+        }
         const uint32_t eggs = (local_player_id_ < world.player_eggs.size()) ? world.player_eggs[local_player_id_] : 0u;
         const auto act = hud_3d_.handle_mouse_down(x, y, button, chat_writable(), is_on_team_, eggs, clock_ms());
         if (act == hud_3d::Action::OpenChatInput) {
@@ -412,6 +424,14 @@ bool HUD::handle_mouse_up(int32_t x, int32_t y, uint8_t button,
         if (left_release && was_3d) {
             const auto& world = world_of(sim);
             sync_hud_3d_world(world);
+            hud_3d::ReplayDockCommand dock_cmd{};
+            if (hud_3d_.handle_replay_mouse_up(x, y, button, dock_cmd)) {
+                if (dock_cmd.kind != hud_3d::ReplayDockCommandKind::None && on_replay_dock_command_) {
+                    on_replay_dock_command_(dock_cmd);
+                }
+                is_dragging_ = false;
+                return true;
+            }
             const uint32_t eggs = (local_player_id_ < world.player_eggs.size()) ? world.player_eggs[local_player_id_] : 0u;
             const auto act = hud_3d_.handle_mouse_up(x, y, button, chat_writable(), is_on_team_, eggs);
             switch (act) {
@@ -560,8 +580,13 @@ bool HUD::handle_mouse_motion(int32_t x, int32_t y, sim::SimulationEngine& sim, 
     }
 
     if (modern_3d_hud_) {
+        hud_3d::ReplayDockCommand dock_cmd{};
+        const bool over_dock = hud_3d_.handle_replay_mouse_motion(x, y, dock_cmd);
+        if (dock_cmd.kind != hud_3d::ReplayDockCommandKind::None && on_replay_dock_command_) {
+            on_replay_dock_command_(dock_cmd);
+        }
         const bool over_panel = hud_3d_.handle_mouse_motion(x, y);
-        if (hud_3d_pointer_captured_ || over_panel) return true;
+        if (hud_3d_pointer_captured_ || over_dock || over_panel) return true;
     }
 
     return false;
