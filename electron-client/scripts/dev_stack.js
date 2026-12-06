@@ -162,6 +162,138 @@ function resolveLocalMapFile(rawUrlSubpath, communityDir, officialDir) {
   return { status: 'miss', decoded };
 }
 
+function extractPreview3DStem(rawName) {
+  if (typeof rawName !== 'string') return '';
+  let base = rawName.trim();
+  if (!base || base.includes('\0') || base.includes('/') || base.includes('\\')) return '';
+  base = base.replace(/\.(?:lvl|png|webp|jpg|jpeg)$/i, '');
+  base = base.replace(/^preview_/i, '');
+  return /^[A-Za-z0-9_-]{1,64}$/.test(base) ? base.toLowerCase() : '';
+}
+
+function resolvePreview3DMapName(decodedName) {
+  if (typeof decodedName !== 'string') return '';
+  const trimmed = decodedName.trim();
+  if (!trimmed || trimmed.includes('\0') || trimmed.includes('/') || trimmed.includes('\\')) return '';
+  if (validMapName(trimmed)) return trimmed;
+  const withoutImgExt = trimmed.replace(/\.(?:png|webp|jpg|jpeg)$/i, '');
+  if (validMapName(withoutImgExt)) return withoutImgExt;
+  const withLvl = /\.lvl$/i.test(withoutImgExt) ? withoutImgExt : `${withoutImgExt}.lvl`;
+  return validMapName(withLvl) ? withLvl : '';
+}
+
+let previewCache3DInstance = null;
+let previewCache3DLoadAttempted = false;
+
+function getPreviewCache3D(opts) {
+  const customCache = opts && opts.previewCache;
+  if (customCache) return customCache;
+  if (previewCache3DInstance) return previewCache3DInstance;
+  if (previewCache3DLoadAttempted) return null;
+  previewCache3DLoadAttempted = true;
+  try {
+    const mod = require('../src/preview_cache_3d');
+    if (mod && typeof mod.createPreviewCache3D === 'function') {
+      previewCache3DInstance = mod.createPreviewCache3D({
+        repoRoot: (opts && opts.repoRoot) || REPO_ROOT,
+        cacheDir: (opts && opts.cacheDir) || path.join(REPO_ROOT, '.local-server', 'previews_3d'),
+        size: 320,
+        maxConcurrent: 1,
+      });
+    }
+  } catch (_err) {
+    previewCache3DInstance = null;
+  }
+  return previewCache3DInstance;
+}
+
+function closePreviewCache3D() {
+  const inst = previewCache3DInstance;
+  previewCache3DInstance = null;
+  previewCache3DLoadAttempted = false;
+  if (!inst) return;
+  try {
+    if (typeof inst.close === 'function') Promise.resolve(inst.close()).catch(() => {});
+    else if (typeof inst.destroy === 'function') Promise.resolve(inst.destroy()).catch(() => {});
+    else if (typeof inst.dispose === 'function') Promise.resolve(inst.dispose()).catch(() => {});
+    else if (typeof inst.shutdown === 'function') Promise.resolve(inst.shutdown()).catch(() => {});
+  } catch (_err) {}
+}
+
+function sendImmutableImageFile(req, res, filePath, contentType) {
+  try {
+    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) return false;
+    const data = fs.readFileSync(filePath);
+    addCorsHeaders(req, res);
+    res.writeHead(200, {
+      'Content-Type': contentType || 'image/png',
+      'Cache-Control': 'public, max-age=31536000, immutable',
+      'Content-Length': data.length,
+    });
+    res.end(req.method === 'HEAD' ? undefined : data);
+    return true;
+  } catch (_err) {
+    return false;
+  }
+}
+
+async function servePreview3DRequest(req, res, rawUrlSubpath, opts) {
+  const options = opts && typeof opts === 'object' ? opts : {};
+  const official3DDir =
+    options.official3DDir || path.join(options.repoRoot || REPO_ROOT, 'assets', 'ui_3d', 'map_previews_3d');
+
+  const send404 = () => {
+    addCorsHeaders(req, res);
+    res.writeHead(404, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+    res.end(req.method === 'HEAD' ? undefined : 'Not found');
+    return true;
+  };
+
+  if (typeof rawUrlSubpath !== 'string' || !rawUrlSubpath) return send404();
+
+  let decoded = '';
+  try {
+    decoded = decodeURIComponent(rawUrlSubpath);
+  } catch (_err) {
+    return send404();
+  }
+  if (!decoded || decoded.includes('\0') || decoded.includes('/') || decoded.includes('\\')) {
+    return send404();
+  }
+
+  // 1. Instant static serve for pre-rendered official 3D previews
+  const stem = extractPreview3DStem(decoded);
+  if (stem) {
+    const staticFile = resolveSafeSubpath(official3DDir, `preview_${stem}.png`);
+    if (staticFile && sendImmutableImageFile(req, res, staticFile, 'image/png')) {
+      return true;
+    }
+  }
+
+  // 2. On-demand cached 3D preview via preview_cache_3d.js
+  const mapName = resolvePreview3DMapName(decoded);
+  if (!mapName) return send404();
+
+  const cache = getPreviewCache3D(options);
+  if (cache && typeof cache.getOrRenderPreview === 'function') {
+    try {
+      const rendered = await cache.getOrRenderPreview(mapName);
+      if (rendered && rendered.ok && typeof rendered.filePath === 'string' && rendered.filePath) {
+        if (sendImmutableImageFile(req, res, rendered.filePath, rendered.contentType || 'image/png')) {
+          return true;
+        }
+      }
+    } catch (_err) {
+      // Fall through cleanly to 404 so client <img onerror> falls back to legacy 2D preview.
+    }
+  }
+
+  return send404();
+}
+
 function serveLocalMapFileRequest(req, res, rawUrlSubpath, communityDir, officialDir) {
   const result = resolveLocalMapFile(rawUrlSubpath, communityDir, officialDir);
   if (result.status === 'invalid') {
@@ -1658,7 +1790,12 @@ async function main() {
       if (handled) return;
     }
 
-    // 2. Local Community-Maps / Original-Ants map files & previews before falling back to ants_server approved maps
+    // 2. Local Community-Maps / Original-Ants map files & 3D/2D previews before falling back to ants_server approved maps
+    if ((req.method === 'GET' || req.method === 'HEAD') && p.startsWith('/maps/previews_3d/')) {
+      const handled = await servePreview3DRequest(req, res, p.slice('/maps/previews_3d/'.length));
+      if (handled) return;
+    }
+
     if ((req.method === 'GET' || req.method === 'HEAD') && p.startsWith('/maps/files/')) {
       const handled = serveLocalMapFileRequest(
         req,
@@ -1703,7 +1840,7 @@ async function main() {
         dev: true,
         serverUrl: `http://${HOST}:${PROXY_PORT}`,
         webUpstream: `http://${HOST}:${WEB_UPSTREAM_PORT}`,
-        endpoints: ['/', '/play', '/lobbies', '/live', '/replays', '/history', '/maps', '/stats', '/busy', '/ws', '/hub/ws', '/hub/login', '/hub/me', '/hub/logout'],
+        endpoints: ['/', '/play', '/lobbies', '/live', '/replays', '/history', '/maps', '/maps/previews_3d/', '/stats', '/busy', '/ws', '/hub/ws', '/hub/login', '/hub/me', '/hub/logout'],
       });
       return;
     }
@@ -1807,6 +1944,7 @@ async function main() {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log('\n[dev_stack] Shutting down cleanly...');
+    closePreviewCache3D();
     devHub.close();
     try {
       httpServer.close();
@@ -1884,6 +2022,10 @@ module.exports = {
   resolveSafeSubpath,
   resolveLocalMapFile,
   serveLocalMapFileRequest,
+  extractPreview3DStem,
+  resolvePreview3DMapName,
+  servePreview3DRequest,
+  closePreviewCache3D,
   sanitizeRoomCode,
   sanitizeRoomColors,
   ALLOWED_REACTIONS,

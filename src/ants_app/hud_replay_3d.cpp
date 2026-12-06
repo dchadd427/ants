@@ -36,7 +36,6 @@ constexpr ColorRGBA kBtnPress{10, 16, 22, 244};
 constexpr ColorRGBA kBtnActiveGold{54, 42, 18, 236};
 constexpr ColorRGBA kBtnActiveRed{64, 20, 26, 236};
 
-constexpr std::array<const char*, 4> kTeamColorNames = {{"Green", "Red", "Blue", "Black"}};
 constexpr std::array<const char*, 5> kSpeedLabels = {{"0.5x", "1x", "2x", "4x", "8x"}};
 
 ColorRGBA with_alpha(ColorRGBA c, uint8_t a) noexcept {
@@ -167,12 +166,14 @@ void draw_oct_circle(IRenderer& renderer, int32_t cx, int32_t cy, int32_t r, Col
     renderer.fill_rect(cx - r, cy - r + 1, r * 2, r * 2 - 2, col);
 }
 
-std::string short_colony_label(uint8_t seat, const std::array<std::string, 4>& team_names) {
+std::string short_colony_label(uint8_t seat,
+                               const std::array<std::string, 4>& team_names,
+                               const CustomTeamColors& custom) {
     const size_t idx = static_cast<size_t>(seat & 3u);
     std::string raw = team_names[idx];
     while (!raw.empty() && raw.front() == ' ') raw.erase(raw.begin());
     while (!raw.empty() && raw.back() == ' ') raw.pop_back();
-    if (raw.empty()) return std::string(kTeamColorNames[idx]);
+    if (raw.empty()) return std::string(team_colors::color_name(seat, custom));
     if (raw.size() > 10) raw.resize(10);
     return raw;
 }
@@ -928,7 +929,7 @@ void ReplayDock3D::render(IRenderer& renderer, const ReplayDockState& state, uin
             if (((state.roster_mask >> s) & 1u) == 0) continue;
             const Control c = static_cast<Control>(static_cast<uint8_t>(Control::Player0) + s);
             const bool is_locked = (state.follow_target == static_cast<FollowTarget>(static_cast<int>(s)));
-            const std::string lbl = short_colony_label(s, state.team_names);
+            const std::string lbl = short_colony_label(s, state.team_names, custom_team_colors_);
             draw_cam_pill(layout_.btn_players[s], c, lbl, is_locked,
                           team_colors::accent(s, custom_team_colors_), static_cast<int>(s));
         }

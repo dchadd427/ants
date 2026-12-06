@@ -206,6 +206,8 @@ private:
     float last_shadow_half_{-1.0f};
     uint64_t last_shadow_frame_{0};
     uint32_t last_shadow_match_ms_{UINT32_MAX};
+    uint32_t match_start_ms_{0};
+    float last_shadow_key_dir_[3]{0.0f, 1.0f, 0.0f};
     bool last_shadow_fog_{false};
     uint8_t last_shadow_hud_team_{255u};
     LightingPreset last_shadow_lighting_{LightingPreset::Day};

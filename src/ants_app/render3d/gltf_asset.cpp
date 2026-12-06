@@ -101,7 +101,7 @@ void quat_slerp(const float a[4], const float b[4], float u, float out[4]) noexc
     out[3] = rw * inv_l;
 }
 
-uint8_t extract_team_slot(const cgltf_data* data, const cgltf_material* mat) {
+uint8_t extract_team_slot(const cgltf_data* data, const cgltf_material* mat, bool is_anthill) {
     if (mat == nullptr) return 0u;
     if (mat->extras.data != nullptr) {
         const std::string_view ex(mat->extras.data);
@@ -135,8 +135,21 @@ uint8_t extract_team_slot(const cgltf_data* data, const cgltf_material* mat) {
         }
     }
     if (mat->name != nullptr) {
-        if (std::strcmp(mat->name, "chitin_team") == 0) return 1u;
-        if (std::strcmp(mat->name, "chitin_dark") == 0) return 2u;
+        const std::string_view n(mat->name);
+        if (n == "chitin_team") return 1u;
+        if (n == "chitin_dark") return 2u;
+        // Anthill-only custom colony recoloring slots (active only when seat has a custom color override):
+        //   slot 3 = vivid waving colony banner flag & primary team accents
+        //   slot 4 = earthen mound clay harmonized subtly toward the custom colony color
+        if (is_anthill) {
+            if (starts_with(n, "item_flag_") || n == "item_sword_blue" ||
+                n == "item_plastic_blue" || n == "item_rubber_blue") {
+                return 3u;
+            }
+            if (n == "item_soil_mound" || n == "item_soil_pink" || n == "item_soil_grey") {
+                return 4u;
+            }
+        }
     }
     return 0u;
 }
@@ -419,6 +432,18 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
         emb_out = img_embedded_idx[static_cast<size_t>(idx)];
     };
 
+    bool is_anthill_model = false;
+    for (size_t ni = 0; ni < data->nodes_count; ++ni) {
+        if (data->nodes[ni].name != nullptr) {
+            const std::string_view nn(data->nodes[ni].name);
+            if (nn == "anthill" || nn == "item_greenhill" || nn == "item_redhill" ||
+                nn == "item_bluehill" || nn == "item_blackhill") {
+                is_anthill_model = true;
+                break;
+            }
+        }
+    }
+
     if (data->materials_count == 0u) {
         out.material_ubo.base_color[0][0] = 0.75f;
         out.material_ubo.base_color[0][1] = 0.78f;
@@ -452,7 +477,7 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             const bool has_norm = !tref.normal_uri.empty() || tref.emb_normal >= 0;
             const float norm_scale = has_norm ? (cm.normal_texture.scale > 0.0f ? cm.normal_texture.scale : 1.0f) : 0.0f;
 
-            info.team_slot = extract_team_slot(data, &cm);
+            info.team_slot = extract_team_slot(data, &cm, is_anthill_model);
             info.is_blend = (cm.alpha_mode == cgltf_alpha_mode_blend) || (bc[3] < 0.99f);
             info.double_sided = (cm.double_sided != 0) || info.is_blend;
             if (!info.is_blend && (mname == "glass_tinted" || mname == "glass_clear")) {

@@ -97,7 +97,6 @@ private:
     std::vector<SparkEmitter3D> spark_emitters_;
     std::unordered_map<uint64_t, float> fire_spawn_time_;
     std::unordered_map<uint64_t, float> bomb_spawn_time_;
-    std::unordered_set<uint64_t> dropper_tiles_;
     std::unordered_set<uint64_t> emitted_anchors_;
     std::unordered_set<uint64_t> active_fires_;
     std::unordered_set<uint64_t> active_bombs_;
@@ -106,8 +105,6 @@ private:
     float last_time_sec_{-1.0f};
     bool has_initial_frame_{false};
     int32_t lunchbox_item_idx_{-1};
-    int32_t dflower1_item_idx_{-1};
-    int32_t flower1_chd_id_{421};
     size_t loaded_count_{0};
     uint64_t vram_bytes_{0};
 };

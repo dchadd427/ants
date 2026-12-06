@@ -44,13 +44,14 @@
   };
 
   const PREVIEW_BASE = IS_HTTP_ORIGIN ? '/web/front/' : '../../web/front/';
+  const PREVIEW_3D_BASE = IS_HTTP_ORIGIN ? '/maps/previews_3d/' : '../../assets/ui_3d/map_previews_3d/';
   const OFFICIAL_MAPS_FALLBACK = [
-    { file: 'TREASURE.LVL', name: 'TREASURE.LVL', displayName: 'Treasure', path: 'TREASURE.LVL', category: 'official', original: true, width: 60, height: 60, minutes: 20, players: 4, plays: 0, previewPath: `${PREVIEW_BASE}preview_treasure.png`, thumb: `${PREVIEW_BASE}preview_treasure.png` },
-    { file: 'GAUNTLET.LVL', name: 'GAUNTLET.LVL', displayName: 'Gauntlet', path: 'GAUNTLET.LVL', category: 'official', original: true, width: 60, height: 60, minutes: 20, players: 4, plays: 0, previewPath: `${PREVIEW_BASE}preview_gauntlet.png`, thumb: `${PREVIEW_BASE}preview_gauntlet.png` },
-    { file: 'ISLANDS.LVL', name: 'ISLANDS.LVL', displayName: 'Islands', path: 'ISLANDS.LVL', category: 'official', original: true, width: 60, height: 60, minutes: 20, players: 4, plays: 0, previewPath: `${PREVIEW_BASE}preview_islands.png`, thumb: `${PREVIEW_BASE}preview_islands.png` },
-    { file: 'MEDIUM.LVL', name: 'MEDIUM.LVL', displayName: 'Medium', path: 'MEDIUM.LVL', category: 'official', original: true, width: 40, height: 40, minutes: 15, players: 4, plays: 0, previewPath: `${PREVIEW_BASE}preview_medium.png`, thumb: `${PREVIEW_BASE}preview_medium.png` },
-    { file: 'SMALL.LVL', name: 'SMALL.LVL', displayName: 'Small', path: 'SMALL.LVL', category: 'official', original: true, width: 31, height: 31, minutes: 12, players: 4, plays: 0, previewPath: `${PREVIEW_BASE}preview_small.png`, thumb: `${PREVIEW_BASE}preview_small.png` },
-    { file: 'TINY.LVL', name: 'TINY.LVL', displayName: 'Tiny', path: 'TINY.LVL', category: 'official', original: true, width: 20, height: 20, minutes: 10, players: 4, plays: 0, previewPath: `${PREVIEW_BASE}preview_tiny.png`, thumb: `${PREVIEW_BASE}preview_tiny.png` },
+    { file: 'TREASURE.LVL', name: 'TREASURE.LVL', displayName: 'Treasure', path: 'TREASURE.LVL', category: 'official', original: true, width: 60, height: 60, minutes: 20, players: 4, plays: 0, previewPath: IS_HTTP_ORIGIN ? `${PREVIEW_3D_BASE}TREASURE.LVL` : `${PREVIEW_3D_BASE}preview_treasure.png`, thumb: `${PREVIEW_BASE}preview_treasure.png` },
+    { file: 'GAUNTLET.LVL', name: 'GAUNTLET.LVL', displayName: 'Gauntlet', path: 'GAUNTLET.LVL', category: 'official', original: true, width: 60, height: 60, minutes: 20, players: 4, plays: 0, previewPath: IS_HTTP_ORIGIN ? `${PREVIEW_3D_BASE}GAUNTLET.LVL` : `${PREVIEW_3D_BASE}preview_gauntlet.png`, thumb: `${PREVIEW_BASE}preview_gauntlet.png` },
+    { file: 'ISLANDS.LVL', name: 'ISLANDS.LVL', displayName: 'Islands', path: 'ISLANDS.LVL', category: 'official', original: true, width: 60, height: 60, minutes: 20, players: 4, plays: 0, previewPath: IS_HTTP_ORIGIN ? `${PREVIEW_3D_BASE}ISLANDS.LVL` : `${PREVIEW_3D_BASE}preview_islands.png`, thumb: `${PREVIEW_BASE}preview_islands.png` },
+    { file: 'MEDIUM.LVL', name: 'MEDIUM.LVL', displayName: 'Medium', path: 'MEDIUM.LVL', category: 'official', original: true, width: 40, height: 40, minutes: 15, players: 4, plays: 0, previewPath: IS_HTTP_ORIGIN ? `${PREVIEW_3D_BASE}MEDIUM.LVL` : `${PREVIEW_3D_BASE}preview_medium.png`, thumb: `${PREVIEW_BASE}preview_medium.png` },
+    { file: 'SMALL.LVL', name: 'SMALL.LVL', displayName: 'Small', path: 'SMALL.LVL', category: 'official', original: true, width: 31, height: 31, minutes: 12, players: 4, plays: 0, previewPath: IS_HTTP_ORIGIN ? `${PREVIEW_3D_BASE}SMALL.LVL` : `${PREVIEW_3D_BASE}preview_small.png`, thumb: `${PREVIEW_BASE}preview_small.png` },
+    { file: 'TINY.LVL', name: 'TINY.LVL', displayName: 'Tiny', path: 'TINY.LVL', category: 'official', original: true, width: 20, height: 20, minutes: 10, players: 4, plays: 0, previewPath: IS_HTTP_ORIGIN ? `${PREVIEW_3D_BASE}TINY.LVL` : `${PREVIEW_3D_BASE}preview_tiny.png`, thumb: `${PREVIEW_BASE}preview_tiny.png` },
   ];
 
   function percentEncodeMapParam(name) {
@@ -93,6 +94,7 @@
     const resolvedThumb = rawThumb
       ? (/^https?:\/\//i.test(rawThumb) ? rawThumb : (rawThumb.startsWith('/') && baseUrl ? `${baseUrl}${rawThumb}` : rawThumb))
       : '';
+    const preview3d = baseUrl ? `${baseUrl}/maps/previews_3d/${encodeURIComponent(file)}` : resolvedThumb;
     return {
       file,
       name: file,
@@ -113,7 +115,7 @@
       online_why: typeof raw.online_why === 'string' ? raw.online_why : '',
       heavy: raw.heavy === true,
       thumb: resolvedThumb,
-      previewPath: resolvedThumb,
+      previewPath: preview3d || resolvedThumb,
     };
   }
 

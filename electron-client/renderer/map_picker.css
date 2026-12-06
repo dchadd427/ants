@@ -73,8 +73,8 @@
 }
 
 .amp-hero-media {
-  width: 136px;
-  height: 88px;
+  width: 96px;
+  height: 96px;
   border-radius: 8px;
   overflow: hidden;
   flex-shrink: 0;
@@ -633,7 +633,7 @@
 .amp-card-media {
   position: relative;
   width: 100%;
-  aspect-ratio: 16 / 10;
+  aspect-ratio: 1 / 1;
   border-radius: 6px;
   overflow: hidden;
   background: var(--bg-elev, var(--bg-deep));
@@ -802,9 +802,9 @@
 }
 
 .amp-cards.is-list .amp-card-media {
-  width: 56px;
-  height: 36px;
-  aspect-ratio: auto;
+  width: 40px;
+  height: 40px;
+  aspect-ratio: 1 / 1;
   border-radius: 5px;
 }
 

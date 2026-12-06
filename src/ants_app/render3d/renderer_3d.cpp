@@ -49,17 +49,52 @@ void set4(float dst[4], float x, float y, float z, float w) noexcept {
     dst[3] = w;
 }
 
-PbrLightingPreset make_lighting_preset(LightingPreset preset) noexcept {
+void dir_from_az_el_deg(float az_deg, float el_deg, float out[3]) noexcept {
+    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+    const float az = az_deg * kDegToRad;
+    const float el = el_deg * kDegToRad;
+    const float ce = std::cos(el);
+    out[0] = std::cos(az) * ce;
+    out[1] = std::sin(el);
+    out[2] = std::sin(az) * ce;
+    normalize3(out);
+}
+
+void sync_fill_and_rim_from_key(PbrLightingPreset& p, float key_az_deg, float fill_el_deg, float rim_el_deg) noexcept {
+    // Complementary cool sky fill ~148 deg opposite sun, crisp backlight rim ~162 deg opposite
+    dir_from_az_el_deg(key_az_deg + 148.0f, fill_el_deg, p.terrain.fill_dir);
+    dir_from_az_el_deg(key_az_deg - 158.0f, rim_el_deg, p.rim_dir);
+}
+
+/// Builds one of the 5 lighting presets with a distinct solar/lunar direction AND smooth
+/// dynamic time-of-day solar arc (`progress` in `[0, 1]` across the match duration) so
+/// shadows, specular highlights, and warm/cool atmosphere evolve naturally as a match plays out.
+PbrLightingPreset make_lighting_preset(LightingPreset preset, float progress) noexcept {
+    const float u = std::clamp(progress, 0.0f, 1.0f);
     PbrLightingPreset p{};
     switch (preset) {
-        case LightingPreset::Day:
+        case LightingPreset::Day: {
+            // Morning East-Southeast -> High Midday Sun -> Warm Late Afternoon West-Southwest
+            const float az = 128.0f + 98.0f * u;  // 128 deg (ESE) -> 226 deg (SW)
+            const float el = 41.0f + 16.0f * std::sin(u * 3.14159265f) - 7.0f * u;  // 41 -> 53 -> 34 deg
+            dir_from_az_el_deg(az, el, p.terrain.key_dir);
+            sync_fill_and_rim_from_key(p, az, 46.0f, 26.0f);
+            // Subtle warm late-afternoon golden shift as match nears finish
+            const float warm = u * u;
+            p.terrain.key_color[0] *= (1.0f + 0.08f * warm);
+            p.terrain.key_color[1] *= (1.0f - 0.03f * warm);
+            p.terrain.key_color[2] *= (1.0f - 0.14f * warm);
             return p;
-        case LightingPreset::Sunset:
-            set3(p.terrain.key_dir, -0.76f, 0.34f, -0.55f);
-            normalize3(p.terrain.key_dir);
-            set3(p.terrain.key_color, 4.10f, 2.35f, 1.38f);
-            set3(p.terrain.fill_color, 0.42f, 0.30f, 0.56f);
-            set3(p.terrain.sky_color, 0.62f, 0.44f, 0.64f);
+        }
+        case LightingPreset::Sunset: {
+            // Dramatic low Western Golden Hour sinking smoothly toward deep amber horizon
+            const float az = 212.0f + 46.0f * u;  // 212 deg (WSW) -> 258 deg (W)
+            const float el = 27.0f - 9.0f * u;    // 27 deg -> 18 deg long dramatic shadows
+            dir_from_az_el_deg(az, el, p.terrain.key_dir);
+            sync_fill_and_rim_from_key(p, az, 38.0f, 22.0f);
+            set3(p.terrain.key_color, 4.10f + 0.25f * u, 2.35f - 0.30f * u, 1.38f - 0.30f * u);
+            set3(p.terrain.fill_color, 0.42f, 0.30f, 0.56f + 0.08f * u);
+            set3(p.terrain.sky_color, 0.62f - 0.08f * u, 0.44f - 0.06f * u, 0.64f + 0.06f * u);
             set3(p.terrain.ground_color, 0.28f, 0.19f, 0.15f);
             p.terrain.shadow_strength = 0.80f;
             set3(p.rim_color, 0.96f, 0.58f, 0.44f);
@@ -68,11 +103,13 @@ PbrLightingPreset make_lighting_preset(LightingPreset preset) noexcept {
             set3(p.env_rim_tint, 1.08f, 0.68f, 0.54f);
             p.rim_boost = 1.08f;
             return p;
-        case LightingPreset::Night:
-            set3(p.terrain.key_dir, 0.48f, 0.66f, -0.58f);
-            normalize3(p.terrain.key_dir);
-            set3(p.terrain.fill_dir, -0.52f, 0.48f, 0.70f);
-            normalize3(p.terrain.fill_dir);
+        }
+        case LightingPreset::Night: {
+            // Crisp silver-blue full moon arcing from Northeast -> North-Northwest
+            const float az = -32.0f - 62.0f * u;  // -32 deg (NE) -> -94 deg (N/NNW)
+            const float el = 38.0f + 13.0f * std::sin(u * 3.14159265f);  // 38 -> 51 -> 38 deg
+            dir_from_az_el_deg(az, el, p.terrain.key_dir);
+            sync_fill_and_rim_from_key(p, az, 34.0f, 28.0f);
             set3(p.terrain.key_color, 1.25f, 1.55f, 2.35f);
             set3(p.terrain.fill_color, 0.14f, 0.20f, 0.42f);
             set3(p.terrain.sky_color, 0.14f, 0.24f, 0.50f);
@@ -81,20 +118,22 @@ PbrLightingPreset make_lighting_preset(LightingPreset preset) noexcept {
             set4(p.light_mix, 0.72f, 0.88f, 0.92f, 0.0f);
             set3(p.terrain.grid_color, 0.18f, 0.24f, 0.36f);
             p.terrain.shadow_strength = 0.82f;
-            set3(p.rim_dir, -0.46f, 0.44f, -0.77f);
-            normalize3(p.rim_dir);
             set3(p.rim_color, 0.48f, 0.68f, 1.14f);
             set3(p.env_key_tint, 0.58f, 0.72f, 1.12f);
             set3(p.env_fill_tint, 0.20f, 0.30f, 0.62f);
             set3(p.env_rim_tint, 0.54f, 0.74f, 1.18f);
             p.rim_boost = 1.22f;
             return p;
-        case LightingPreset::Twilight:
-            set3(p.terrain.key_dir, -0.68f, 0.42f, -0.60f);
-            normalize3(p.terrain.key_dir);
-            set3(p.terrain.key_color, 2.65f, 1.75f, 1.85f);
+        }
+        case LightingPreset::Twilight: {
+            // Rose-violet dusk light sweeping across the Northwest horizon toward indigo blue hour
+            const float az = -126.0f - 44.0f * u;  // -126 deg (WNW) -> -170 deg (W)
+            const float el = 29.0f - 8.0f * u;     // 29 deg -> 21 deg
+            dir_from_az_el_deg(az, el, p.terrain.key_dir);
+            sync_fill_and_rim_from_key(p, az, 40.0f, 25.0f);
+            set3(p.terrain.key_color, 2.65f - 0.35f * u, 1.75f - 0.15f * u, 1.85f + 0.20f * u);
             set3(p.terrain.fill_color, 0.32f, 0.34f, 0.72f);
-            set3(p.terrain.sky_color, 0.36f, 0.36f, 0.74f);
+            set3(p.terrain.sky_color, 0.36f - 0.06f * u, 0.36f - 0.04f * u, 0.74f);
             set3(p.terrain.ground_color, 0.16f, 0.14f, 0.22f);
             set4(p.terrain.light_mix, 0.82f, 0.92f, 0.98f, 0.0f);
             set4(p.light_mix, 0.82f, 0.92f, 0.98f, 0.0f);
@@ -105,9 +144,13 @@ PbrLightingPreset make_lighting_preset(LightingPreset preset) noexcept {
             set3(p.env_rim_tint, 0.86f, 0.70f, 1.12f);
             p.rim_boost = 1.10f;
             return p;
-        case LightingPreset::Overcast:
-            set3(p.terrain.key_dir, -0.35f, 0.86f, -0.37f);
-            normalize3(p.terrain.key_dir);
+        }
+        case LightingPreset::Overcast: {
+            // High diffused southern-to-southeastern cloud break drifting softly overhead
+            const float az = 48.0f + 58.0f * u;   // 48 deg (SE) -> 106 deg (S)
+            const float el = 56.0f + 8.0f * std::sin(u * 3.14159265f);  // 56 -> 64 -> 56 deg
+            dir_from_az_el_deg(az, el, p.terrain.key_dir);
+            sync_fill_and_rim_from_key(p, az, 52.0f, 34.0f);
             set3(p.terrain.key_color, 2.35f, 2.48f, 2.62f);
             set3(p.terrain.fill_color, 0.48f, 0.58f, 0.72f);
             set3(p.terrain.sky_color, 0.68f, 0.78f, 0.90f);
@@ -121,6 +164,7 @@ PbrLightingPreset make_lighting_preset(LightingPreset preset) noexcept {
             set3(p.env_rim_tint, 0.76f, 0.84f, 0.94f);
             p.rim_boost = 0.78f;
             return p;
+        }
     }
     return p;
 }
@@ -717,7 +761,21 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     size_t items_offset = 0u;
     upload_instances(items_offset);
 
-    PbrLightingPreset preset = make_lighting_preset(view.lighting_preset);
+    // Track match start duration to smoothly arc the sun/moon across the sky as the match progresses.
+    float solar_progress = 0.0f;
+    if (world.match_time_remaining_ms > 0u) {
+        if (world.match_time_remaining_ms > match_start_ms_) {
+            match_start_ms_ = world.match_time_remaining_ms;
+        }
+        const uint32_t denom = std::max<uint32_t>(match_start_ms_, 60000u);
+        solar_progress = std::clamp(
+            1.0f - static_cast<float>(world.match_time_remaining_ms) / static_cast<float>(denom),
+            0.0f, 1.0f);
+    } else if (view.time_sec > 0.0f) {
+        // Gentle slow breathing cycle in menus / zero-timer showcase views
+        solar_progress = 0.5f - 0.5f * std::cos(view.time_sec * 0.015f);
+    }
+    PbrLightingPreset preset = make_lighting_preset(view.lighting_preset, solar_progress);
     preset.terrain.grid_alpha = view.show_tile_grid ? 0.30f : 0.0f;
 
     // 2. Camera- and sim-tick-cached, strictly fog-gated shadow depth pass
@@ -725,6 +783,10 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     if (shadow_fbo_ != 0u && shadow_tex_ != 0u) {
         const size_t unit_count = units_.instances().size();
         const size_t item_count = items_.instances().size();
+        const float sun_delta =
+            std::fabs(preset.terrain.key_dir[0] - last_shadow_key_dir_[0]) +
+            std::fabs(preset.terrain.key_dir[1] - last_shadow_key_dir_[1]) +
+            std::fabs(preset.terrain.key_dir[2] - last_shadow_key_dir_[2]);
         const bool shadow_unchanged =
             shadow_valid_ && !flyover &&
             world.match_time_remaining_ms > 0u &&
@@ -732,6 +794,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             world.fog_of_war_enabled == last_shadow_fog_ &&
             view.hud_team_id == last_shadow_hud_team_ &&
             view.lighting_preset == last_shadow_lighting_ &&
+            sun_delta <= 0.003f &&
             unit_count == last_shadow_units_ &&
             item_count == last_shadow_items_ &&
             std::fabs(cx - last_shadow_cx_) <= 0.02f &&
@@ -745,6 +808,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             last_shadow_half_ = shadow_half;
             last_shadow_frame_ = frame_id_;
             last_shadow_match_ms_ = world.match_time_remaining_ms;
+            last_shadow_key_dir_[0] = preset.terrain.key_dir[0];
+            last_shadow_key_dir_[1] = preset.terrain.key_dir[1];
+            last_shadow_key_dir_[2] = preset.terrain.key_dir[2];
             last_shadow_fog_ = world.fog_of_war_enabled;
             last_shadow_hud_team_ = view.hud_team_id;
             last_shadow_lighting_ = view.lighting_preset;

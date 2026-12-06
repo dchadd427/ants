@@ -177,6 +177,70 @@
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
   }
 
+  function describeColorName(hex) {
+    const clean = sanitizeCustomColorHex(hex);
+    if (!clean) return '';
+    const r = parseInt(clean.slice(1, 3), 16) / 255;
+    const g = parseInt(clean.slice(3, 5), 16) / 255;
+    const b = parseInt(clean.slice(5, 7), 16) / 255;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const d = max - min;
+    const l = (max + min) / 2;
+    const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+
+    if (s < 0.12 || d < 0.09) {
+      if (l < 0.14) return 'Black';
+      if (l < 0.30) return 'Charcoal';
+      if (l < 0.62) return 'Gray';
+      if (l < 0.86) return 'Silver';
+      return 'White';
+    }
+
+    let h = 0;
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+
+    if (h >= 12 && h < 48 && l < 0.38 && s < 0.65) return 'Brown';
+    if (h < 12 || h >= 346) return l > 0.66 ? 'Pink' : (l < 0.36 ? 'Crimson' : 'Red');
+    if (h < 22) return l > 0.60 ? 'Coral' : 'Orange';
+    if (h < 36) return 'Orange';
+    if (h < 50) return 'Gold';
+    if (h < 68) return 'Yellow';
+    if (h < 95) return 'Lime';
+    if (h < 152) return l > 0.68 ? 'Mint' : 'Green';
+    if (h < 178) return 'Teal';
+    if (h < 200) return 'Cyan';
+    if (h < 222) return 'Sky';
+    if (h < 248) return 'Blue';
+    if (h < 268) return 'Indigo';
+    if (h < 296) return l > 0.62 ? 'Violet' : 'Purple';
+    if (h < 326) return 'Magenta';
+    return 'Pink';
+  }
+
+  function getSeatColorShortName(seatIdx) {
+    const meta = SEAT_META[seatIdx] || SEAT_META[0];
+    const customHex = sanitizeCustomColorHex(state.lobby && state.lobby.customColors && state.lobby.customColors[seatIdx]);
+    if (customHex) {
+      return describeColorName(customHex) || meta.shortName;
+    }
+    return meta.shortName;
+  }
+
+  function getSeatColonyName(seatIdx) {
+    const meta = SEAT_META[seatIdx] || SEAT_META[0];
+    const customHex = sanitizeCustomColorHex(state.lobby && state.lobby.customColors && state.lobby.customColors[seatIdx]);
+    if (customHex) {
+      const label = describeColorName(customHex);
+      if (label) return `${label} Colony`;
+    }
+    return meta.name;
+  }
+
   function buildPingBars(pingMs, unknownLabel) {
     const rounded = normalizePingMs(pingMs);
     let cls = 'ping-unknown';
@@ -198,6 +262,15 @@
     for (let i = 0; i < 4; i++) wrap.appendChild(document.createElement('i'));
     return { node: wrap, tooltip };
   }
+
+  const OFFICIAL_PREVIEW_3D_MAP = {
+    'treasure.lvl': 'preview_treasure.png',
+    'gauntlet.lvl': 'preview_gauntlet.png',
+    'islands.lvl': 'preview_islands.png',
+    'medium.lvl': 'preview_medium.png',
+    'small.lvl': 'preview_small.png',
+    'tiny.lvl': 'preview_tiny.png',
+  };
 
   const OFFICIAL_PREVIEW_FALLBACK = {
     'treasure.lvl': '../../web/front/preview_treasure.png',
@@ -226,6 +299,7 @@
     maps: [],
     lastMapsRefreshAt: 0,
     mapPickerCtrl: null,
+    selectedMapImgSeq: 0,
     sidebarShowcaseIdx: 0,
     sidebarShowcaseTimer: null,
     hub: {
@@ -284,6 +358,8 @@
     onlineCount: 0,
     chatChimeMuted: false,
     mobilePlayersDrawerOpen: false,
+    mobileTab: 'games',
+    mobileChatUnread: 0,
     pollTimer: null,
   };
 
@@ -330,28 +406,93 @@
     return null;
   }
 
-  function toImageSrc(previewPath, mapName) {
-    let raw = typeof previewPath === 'string' ? previewPath.trim() : '';
-    if (!raw && mapName) {
-      const found = findMapInCatalog(mapName);
-      if (found) raw = String(found.previewPath || found.thumb || '').trim();
-    }
-    if (raw) {
-      if (/^(?:https?:\/\/|file:\/\/)/i.test(raw)) return raw;
-      if (raw.startsWith('../')) return raw;
-      if (raw.startsWith('/')) {
-        if (platform.isElectron && (/^\/(?:maps|front|web)\//i.test(raw))) {
-          const base = platform.normalizeServerUrl(state.settings.serverUrl);
-          return base ? `${base}${raw}` : raw;
-        }
-        return raw;
+  function isValidPreviewMapFile(raw) {
+    if (typeof raw !== 'string') return false;
+    const s = raw.trim();
+    if (!s || s.length > 96) return false;
+    if (/[\/\\:*?"<>|\x00-\x1f]/.test(s) || s.startsWith('.')) return false;
+    return true;
+  }
+
+  function normalizePreviewUrl(raw) {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    if (/^javascript:/i.test(trimmed)) return '';
+    if (/^(?:https?:\/\/|file:\/\/)/i.test(trimmed)) return trimmed;
+    if (trimmed.startsWith('../')) return trimmed;
+    if (trimmed.startsWith('/')) {
+      if (platform.isElectron && /^\/(?:maps|front|web|assets)\//i.test(trimmed)) {
+        const base = platform.normalizeServerUrl(state.settings.serverUrl);
+        return base ? `${base}${trimmed}` : trimmed;
       }
-      const normalized = raw.replace(/\\/g, '/');
-      return normalized.startsWith('/') ? `file://${normalized}` : `file:///${normalized}`;
+      return trimmed;
     }
-    const fb = OFFICIAL_PREVIEW_FALLBACK[String(mapName || '').toLowerCase()] || '';
+    if (/^[A-Za-z]:[\\/]/.test(trimmed)) {
+      return `file:///${trimmed.replace(/\\/g, '/')}`;
+    }
+    return '';
+  }
+
+  function is3DPreviewUrl(url) {
+    return typeof url === 'string' && /(?:map_previews_3d\/|\/maps\/previews_3d\/)/i.test(url);
+  }
+
+  function toFallbackImageSrc(previewPath, mapName) {
+    const raw = typeof previewPath === 'string' ? previewPath.trim() : '';
+    if (raw && !is3DPreviewUrl(raw)) {
+      const norm = normalizePreviewUrl(raw);
+      if (norm) return norm;
+    }
+    const found = mapName ? findMapInCatalog(mapName) : null;
+    if (found) {
+      const thumbRaw = String(found.thumb || '').trim();
+      if (thumbRaw && !is3DPreviewUrl(thumbRaw)) {
+        const normThumb = normalizePreviewUrl(thumbRaw);
+        if (normThumb) return normThumb;
+      }
+      const prevRaw = String(found.previewPath || '').trim();
+      if (prevRaw && !is3DPreviewUrl(prevRaw)) {
+        const normPrev = normalizePreviewUrl(prevRaw);
+        if (normPrev) return normPrev;
+      }
+    }
+    const lower = String((found && (found.file || found.name)) || mapName || '').trim().toLowerCase();
+    const key = lower.endsWith('.lvl') ? lower : (lower ? `${lower}.lvl` : '');
+    const fb = OFFICIAL_PREVIEW_FALLBACK[key] || '';
     if (fb) return platform.isElectron ? fb : fb.replace(/^\.\.\/\.\.\//, '/');
     return '';
+  }
+
+  function toImageSrc(previewPath, mapName) {
+    const raw = typeof previewPath === 'string' ? previewPath.trim() : '';
+    if (raw && is3DPreviewUrl(raw)) {
+      const norm = normalizePreviewUrl(raw);
+      if (norm) return norm;
+    }
+    const found = mapName ? findMapInCatalog(mapName) : null;
+    const mapFile = String((found && (found.file || found.name)) || mapName || '').trim();
+    const lower = mapFile.toLowerCase();
+    const officialKey = lower.endsWith('.lvl') ? lower : (lower ? `${lower}.lvl` : '');
+
+    if (platform.isElectron) {
+      if (found && found.previewPath && is3DPreviewUrl(found.previewPath)) {
+        const normFound = normalizePreviewUrl(found.previewPath);
+        if (normFound) return normFound;
+      }
+      if (OFFICIAL_PREVIEW_3D_MAP[officialKey]) {
+        return `../../assets/ui_3d/map_previews_3d/${OFFICIAL_PREVIEW_3D_MAP[officialKey]}`;
+      }
+    }
+
+    if (isValidPreviewMapFile(mapFile)) {
+      const base = platform.normalizeServerUrl(state.settings.serverUrl);
+      if (base) {
+        return `${base}/maps/previews_3d/${encodeURIComponent(mapFile)}`;
+      }
+    }
+
+    return toFallbackImageSrc(previewPath, mapName);
   }
 
   function formatMapLabel(mapFile) {
@@ -466,8 +607,87 @@
     appendRoomChatLine(getActivePlayerName(), clean, 'gold');
   }
 
+  function isMobileTabMode() {
+    if (typeof window === 'undefined') return false;
+    return window.innerWidth <= 768 || window.innerHeight <= 500;
+  }
+
+  function updateMobileTabLabels() {
+    const lbl = $('mobileTabGamesLabel');
+    if (!lbl) return;
+    if (state.activeView === 'lobby') lbl.textContent = 'Room';
+    else if (state.activeView === 'history') lbl.textContent = 'History';
+    else if (state.activeView === 'mapmaker') lbl.textContent = 'Maps';
+    else lbl.textContent = 'Games';
+  }
+
+  function updateMobileTabBadges() {
+    const chatBadge = $('mobileTabChatBadge');
+    if (chatBadge) {
+      const count = state.mobileTab === 'chat' ? 0 : Math.max(0, state.mobileChatUnread || 0);
+      if (count > 0) {
+        chatBadge.textContent = count > 99 ? '99+' : String(count);
+        chatBadge.classList.remove('hidden');
+      } else {
+        chatBadge.textContent = '0';
+        chatBadge.classList.add('hidden');
+      }
+    }
+    const playersBadge = $('mobileTabPlayersBadge');
+    if (playersBadge) {
+      const statsOnline = state.hub && state.hub.stats && typeof state.hub.stats.online === 'number' ? state.hub.stats.online : 0;
+      const displayOnline = state.onlineCount > 0 ? state.onlineCount : statsOnline;
+      playersBadge.textContent = displayOnline > 99 ? '99+' : String(displayOnline);
+    }
+  }
+
+  function setMobileTab(tab) {
+    const next = tab === 'chat' || tab === 'players' ? tab : 'games';
+    state.mobileTab = next;
+    if (document.body) {
+      document.body.dataset.mobileTab = next;
+    }
+    const nav = $('mobileBottomTabs');
+    if (nav) {
+      nav.querySelectorAll('[data-mobile-tab]').forEach((btn) => {
+        const active = btn.dataset.mobileTab === next;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+    }
+    if (next === 'chat') {
+      state.mobileChatUnread = 0;
+      state.chatExpanded = true;
+      if (state.activeChatTab === 'room') state.roomChatUnread = 0;
+      else state.chatUnread = 0;
+      updateChatDockVisibility();
+      const feed = state.activeChatTab === 'room' ? $('roomChatFeed') : $('globalChatFeed');
+      if (feed) {
+        requestAnimationFrame(() => {
+          feed.scrollTop = feed.scrollHeight;
+        });
+      }
+    }
+    if (next !== 'players' && state.mobilePlayersDrawerOpen) {
+      state.mobilePlayersDrawerOpen = false;
+      const sidebar = $('rightSidebar');
+      const backdrop = $('mobileDrawerBackdrop');
+      const toggleBtn = $('btnMobilePlayers');
+      if (sidebar) sidebar.classList.remove('drawer-open');
+      if (backdrop) backdrop.classList.add('hidden');
+      if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'false');
+    }
+    updateMobileTabBadges();
+  }
+
   function setMobilePlayersDrawer(open) {
     const next = Boolean(open);
+    if (isMobileTabMode()) {
+      if (next) setMobileTab('players');
+      else if (state.mobileTab === 'players') setMobileTab('games');
+      state.mobilePlayersDrawerOpen = false;
+      return;
+    }
     state.mobilePlayersDrawerOpen = next;
     const sidebar = $('rightSidebar');
     const backdrop = $('mobileDrawerBackdrop');
@@ -544,6 +764,7 @@
           } else {
             updateChatDockVisibility();
           }
+          if (isMobileTabMode()) setMobileTab('chat');
         },
         sendWsFrame: sendHubWsFrame,
         sendRoomChatText: sendRoomChatTextDirect,
@@ -695,7 +916,10 @@
       return;
     }
 
-    if (view !== 'lobby') closeColorPopover();
+    if (view !== 'lobby') {
+      closeColorPopover();
+      closeMapPickerModal();
+    }
     setMobilePlayersDrawer(false);
     if (chatPlusCtrl) chatPlusCtrl.closePlayerMenu();
     state.activeView = view;
@@ -734,6 +958,10 @@
     }
     updateChatDockVisibility();
     updateProfileHeader();
+    updateMobileTabLabels();
+    if (isMobileTabMode()) {
+      setMobileTab('games');
+    }
   }
 
   function isAdminRole(role) {
@@ -905,6 +1133,7 @@
     $('sidebarOnlineBadge').textContent = String(displayOnline);
     const mobCount = $('mobileOnlineCount');
     if (mobCount) mobCount.textContent = String(displayOnline);
+    updateMobileTabBadges();
     const connLabel = $('sidebarConnLabel');
     if (connLabel) {
       connLabel.textContent = connected ? 'Connected' : 'Offline';
@@ -939,12 +1168,20 @@
   }
 
   function buildMapThumb(mapName) {
-    const src = toImageSrc('', mapName);
-    if (src) {
+    const primarySrc = toImageSrc('', mapName);
+    const fallbackSrc = toFallbackImageSrc('', mapName);
+    const initialSrc = primarySrc || fallbackSrc;
+    if (initialSrc) {
       const img = el('img', 'map-thumb');
-      img.src = src;
+      img.src = initialSrc;
       img.alt = formatMapLabel(mapName);
+      let triedFallback = initialSrc === fallbackSrc;
       img.onerror = () => {
+        if (!triedFallback && fallbackSrc && fallbackSrc !== initialSrc) {
+          triedFallback = true;
+          img.src = fallbackSrc;
+          return;
+        }
         const fb = el('div', 'map-thumb-fallback', formatMapLabel(mapName).slice(0, 2).toUpperCase());
         if (img.parentNode) img.parentNode.replaceChild(fb, img);
       };
@@ -1480,6 +1717,7 @@
 
       // Quiet disconnect so ants_server holds the reserved seat for our key.
       closeColorPopover();
+      closeMapPickerModal();
       disconnectLobbyClient('drop');
 
       appendRoomChatLine('System', `Match starting on ${formatMapLabel(launchMap)}...`, 'sys');
@@ -1513,6 +1751,7 @@
     client.on('removed', () => {
       if (client !== state.lobbyClient) return;
       closeColorPopover();
+      closeMapPickerModal();
       disconnectLobbyClient('drop');
       sendRoomColorsSync('');
       state.lobby.roomCode = '';
@@ -1601,6 +1840,7 @@
     const vis = isJoining ? 'invite' : (options.visibility === 'invite' ? 'invite' : 'public');
 
     closeColorPopover();
+    closeMapPickerModal();
     disconnectLobbyClient('leave');
 
     const layout = state.hub.layout || computeSlotLayoutSafe(state.hub.lobbies, state.hub.live);
@@ -1653,6 +1893,7 @@
 
   function leaveLobby() {
     closeColorPopover();
+    closeMapPickerModal();
     disconnectLobbyClient('leave');
     sendRoomColorsSync('');
     state.lobby.roomCode = '';
@@ -1677,6 +1918,10 @@
     if (!state.chatExpanded || state.activeChatTab !== 'room') {
       state.roomChatUnread++;
       updateChatDockVisibility();
+    }
+    if (state.mobileTab !== 'chat') {
+      state.mobileChatUnread++;
+      updateMobileTabBadges();
     }
     renderRoomChat(true);
   }
@@ -1756,6 +2001,7 @@
 
     renderSeatCards();
     renderCustomTeamsBar();
+    renderSelectedMapCard();
     renderMapPicker();
     renderRoomChat();
     updateLaunchSummary();
@@ -1798,7 +2044,7 @@
     if (active.length >= 3) {
       ensureCustomTeamPair(active);
     }
-    const labels = SEAT_META.map((m) => m.shortName);
+    const labels = SEAT_META.map((_, i) => getSeatColorShortName(i));
     const summaryEl = $('customTeamsSummary');
     if (summaryEl) {
       summaryEl.textContent = api
@@ -1914,6 +2160,16 @@
       swatch.style.background = activeHex;
       swatch.style.borderColor = customHex ? 'rgba(255, 255, 255, 0.35)' : '';
     }
+    const colonyNameEl = card.querySelector('.seat-colony-name');
+    if (colonyNameEl) {
+      colonyNameEl.textContent = getSeatColonyName(idx);
+    }
+    const teamPill = card.querySelector('.seat-team-pill');
+    if (teamPill) {
+      const isLeaderNow = !state.lobby.connected || state.lobby.isLeader;
+      teamPill.title = isLeaderNow ? `Click to switch ${getSeatColorShortName(idx)} team` : 'Host controls team assignments';
+      teamPill.setAttribute('aria-label', `${getSeatColonyName(idx)}: ${teamPill.textContent || ''}`);
+    }
     const hexTag = card.querySelector('.seat-custom-hex');
     if (hexTag) {
       if (customHex) {
@@ -1946,8 +2202,10 @@
     const card = $('seatGrid') ? $('seatGrid').querySelector(`.seat-card[data-seat="${seatIdx}"]`) : null;
     if (card) {
       applySeatCardAccentStyle(card, seatIdx);
+      if (state.lobby.teams === 'custom') renderCustomTeamsBar();
     } else {
       renderSeatCards();
+      if (state.lobby.teams === 'custom') renderCustomTeamsBar();
     }
 
     if (immediateBroadcast) {
@@ -1979,6 +2237,7 @@
         state.lobby.customColors[seatIdx] = '';
         broadcastRoomColors();
         renderSeatCards();
+        if (state.lobby.teams === 'custom') renderCustomTeamsBar();
       }
       return;
     }
@@ -2018,6 +2277,7 @@
       pushLobbyPlan();
       broadcastRoomColors();
       renderSeatCards();
+      if (state.lobby.teams === 'custom') renderCustomTeamsBar();
       updateLaunchSummary();
       return;
     }
@@ -2028,6 +2288,7 @@
     state.lobby.seats[targetSeat] = tmpSeat;
     swapCustomColors(seatIdx, targetSeat);
     renderSeatCards();
+    if (state.lobby.teams === 'custom') renderCustomTeamsBar();
     updateLaunchSummary();
   }
 
@@ -2048,7 +2309,8 @@
     pop.setAttribute('aria-label', `${meta.name} custom color picker`);
 
     const head = el('div', 'color-popover-head');
-    head.appendChild(el('span', 'color-popover-title', `${meta.shortName} Colony Color`));
+    const popTitle = el('span', 'color-popover-title', `${getSeatColonyName(seatIdx)} Color`);
+    head.appendChild(popTitle);
     const closeBtn = el('button', 'color-popover-close', '\u00d7');
     closeBtn.type = 'button';
     closeBtn.setAttribute('aria-label', 'Close color picker');
@@ -2063,13 +2325,15 @@
     const nativeInput = el('input', 'color-native-input');
     nativeInput.type = 'color';
     nativeInput.value = currentCustom || meta.hex;
-    nativeInput.setAttribute('aria-label', `Pick any RGB color for ${meta.name}`);
+    nativeInput.setAttribute('aria-label', `Pick any RGB color for ${getSeatColonyName(seatIdx)}`);
 
     const hexReadout = el('span', 'color-hex-readout', (currentCustom || meta.hex).toUpperCase());
 
     const syncPopoverUi = (activeHex) => {
       const normalized = sanitizeCustomColorHex(activeHex);
       const displayHex = normalized || meta.hex;
+      const dynamicName = normalized ? `${describeColorName(normalized) || meta.shortName} Colony` : meta.name;
+      popTitle.textContent = `${dynamicName} Color`;
       nativeInput.value = displayHex;
       hexReadout.textContent = normalized ? normalized.toUpperCase() : `Classic (${meta.shortName})`;
       swatchBtns.forEach(({ btn, hex }) => {
@@ -2111,8 +2375,9 @@
     pop.appendChild(pickerRow);
 
     const foot = el('div', 'color-popover-foot');
-    const resetBtn = el('button', 'color-reset-btn', 'Reset Preset');
+    const resetBtn = el('button', 'color-reset-btn', `Reset to ${meta.shortName}`);
     resetBtn.type = 'button';
+    resetBtn.title = `Reset Preset to classic ${meta.shortName}`;
     resetBtn.addEventListener('click', () => {
       setSeatCustomColor(seatIdx, '', true);
       closeColorPopover();
@@ -2253,7 +2518,7 @@
       const head = el('div', 'seat-head');
       const colorWrap = el('div', 'seat-color');
       colorWrap.appendChild(el('span', `swatch ${meta.swatch}`));
-      colorWrap.appendChild(el('span', 'seat-colony-name', meta.name));
+      colorWrap.appendChild(el('span', 'seat-colony-name', getSeatColonyName(idx)));
       const hexTag = el('span', `seat-custom-hex${customHex ? '' : ' hidden'}`, customHex ? customHex.toUpperCase() : '');
       colorWrap.appendChild(hexTag);
       head.appendChild(colorWrap);
@@ -2270,8 +2535,8 @@
           const teamPill = el('button', `seat-team-pill ${teamCls}`, teamText);
           teamPill.type = 'button';
           teamPill.disabled = !isLeader;
-          teamPill.title = isLeader ? `Click to switch ${meta.shortName} team` : 'Host controls team assignments';
-          teamPill.setAttribute('aria-label', `${meta.name}: ${teamText}`);
+          teamPill.title = isLeader ? `Click to switch ${getSeatColorShortName(idx)} team` : 'Host controls team assignments';
+          teamPill.setAttribute('aria-label', `${getSeatColonyName(idx)}: ${teamText}`);
           teamPill.addEventListener('click', (ev) => {
             ev.stopPropagation();
             handleSeatTeamToggle(idx);
@@ -2426,7 +2691,7 @@
       }
 
       const sel = el('select', 'ui-select');
-      sel.setAttribute('aria-label', `${meta.name} occupant`);
+      sel.setAttribute('aria-label', `${getSeatColonyName(idx)} occupant`);
       const options = [
         { value: 'you', label: `${playerName} (You)` },
         { value: 'open', label: 'Open Seat (Online Player)' },
@@ -2501,6 +2766,256 @@
     $('seatSummaryNote').textContent = parts.join(' \u00b7 ');
   }
 
+  function getSelectedMapMetadata() {
+    const raw = findMapInCatalog(state.lobby.selectedMapName);
+    const catalog = window.AntsMapCatalog;
+    if (raw && catalog && typeof catalog.normalizeMapEntry === 'function') {
+      const norm = catalog.normalizeMapEntry(raw);
+      if (norm) return norm;
+    }
+    if (raw) return raw;
+    const file = state.lobby.selectedMapName || 'TREASURE.LVL';
+    return {
+      file,
+      name: file,
+      displayName: formatMapLabel(file),
+      category: 'official',
+      original: true,
+      width: 0,
+      height: 0,
+      sizeTier: 'unknown',
+      players: 4,
+      minutes: 0,
+      plays: 0,
+      maker: '',
+      description: '',
+      online: true,
+      onlineWhy: '',
+      heavy: false,
+      thumb: '',
+      previewPath: '',
+    };
+  }
+
+  function renderSelectedMapCard() {
+    const card = $('lobbySelectedMapCard');
+    if (!card) return;
+    const isConnected = state.lobby.connected;
+    const isLeader = !isConnected || state.lobby.isLeader;
+    const map = getSelectedMapMetadata();
+    const catalog = window.AntsMapCatalog;
+
+    card.classList.toggle('is-interactive', isLeader);
+    card.classList.toggle('is-readonly', !isLeader);
+    card.setAttribute('tabindex', isLeader ? '0' : '-1');
+    card.setAttribute('aria-label', isLeader ? `Selected map ${map.displayName}. Click to change map.` : `Selected map ${map.displayName}. Host chooses the map.`);
+
+    const openBtn = $('btnOpenMapPicker');
+    const openLbl = $('btnOpenMapPickerLabel');
+    if (openLbl) openLbl.textContent = isLeader ? 'Change Map' : 'Browse Maps';
+    if (openBtn) openBtn.title = isLeader ? 'Open map picker' : 'Browse available maps (read-only)';
+
+    const randBtn = $('btnQuickRandomMap');
+    if (randBtn) {
+      randBtn.classList.toggle('hidden', !isLeader);
+      randBtn.disabled = !isLeader || state.maps.length <= 1;
+    }
+    const guestHint = $('lobbyMapGuestHint');
+    if (guestHint) guestHint.classList.toggle('hidden', isLeader);
+
+    const titleEl = $('lobbySelectedMapTitle');
+    if (titleEl) {
+      titleEl.textContent = map.displayName || formatMapLabel(map.file);
+      titleEl.title = map.file || '';
+    }
+
+    const catEl = $('lobbySelectedMapCatBadge');
+    if (catEl) {
+      const cat = map.category === 'official' ? 'official' : map.category === 'approved' ? 'approved' : 'community';
+      catEl.className = `selected-map-cat-badge is-${cat}`;
+      catEl.textContent = cat === 'official' ? 'Official' : cat === 'approved' ? 'Approved' : 'Community';
+    }
+
+    const playsEl = $('lobbySelectedMapPlaysBadge');
+    if (playsEl) {
+      const plays = typeof map.plays === 'number' && Number.isFinite(map.plays) ? Math.max(0, Math.floor(map.plays)) : 0;
+      playsEl.className = plays >= 10
+        ? 'selected-map-plays-badge is-hot'
+        : plays > 0
+          ? 'selected-map-plays-badge is-played'
+          : 'selected-map-plays-badge';
+      const playsText = catalog && typeof catalog.formatPlaysLabel === 'function'
+        ? catalog.formatPlaysLabel(plays)
+        : (plays === 1 ? '1 play' : `${plays} plays`);
+      playsEl.textContent = `\u25b6 ${playsText}`;
+    }
+
+    const warnEl = $('lobbySelectedMapWarnBadge');
+    if (warnEl) {
+      if (map.online === false) {
+        warnEl.textContent = 'Offline Only';
+        warnEl.title = map.onlineWhy ? `Not eligible for online rooms (${map.onlineWhy})` : 'Offline only';
+        warnEl.classList.remove('hidden');
+      } else if (map.heavy) {
+        warnEl.textContent = 'Heavy';
+        warnEl.title = 'High starting ant count';
+        warnEl.classList.remove('hidden');
+      } else {
+        warnEl.textContent = '';
+        warnEl.classList.add('hidden');
+      }
+    }
+
+    const specsEl = $('lobbySelectedMapSpecs');
+    if (specsEl) {
+      clearNode(specsEl);
+      const tierLabel = catalog && typeof catalog.sizeTierLabel === 'function'
+        ? catalog.sizeTierLabel(map.sizeTier)
+        : '';
+      if (map.width > 0 && map.height > 0) {
+        const dimLabel = tierLabel && tierLabel !== 'Unknown'
+          ? `${map.width}\u00d7${map.height} \u00b7 ${tierLabel}`
+          : `${map.width}\u00d7${map.height}`;
+        specsEl.appendChild(el('span', 'selected-map-spec-pill', dimLabel));
+      } else if (tierLabel && tierLabel !== 'Unknown') {
+        specsEl.appendChild(el('span', 'selected-map-spec-pill', tierLabel));
+      }
+      if (map.players > 0) {
+        specsEl.appendChild(el('span', 'selected-map-spec-pill', `${map.players}P`));
+      }
+      if (map.minutes > 0) {
+        specsEl.appendChild(el('span', 'selected-map-spec-pill', `${map.minutes} min`));
+      }
+      if (map.maker) {
+        specsEl.appendChild(el('span', 'selected-map-spec-pill is-maker', `by ${map.maker}`));
+      }
+    }
+
+    const descEl = $('lobbySelectedMapDesc');
+    if (descEl) {
+      const desc = typeof map.description === 'string' ? map.description.trim() : '';
+      if (desc) {
+        descEl.textContent = desc;
+        descEl.title = desc;
+        descEl.classList.remove('hidden');
+      } else {
+        descEl.textContent = '';
+        descEl.classList.add('hidden');
+      }
+    }
+
+    const img = $('lobbySelectedMapImg');
+    const fb = $('lobbySelectedMapFallback');
+    const fbInit = $('lobbySelectedMapInitials');
+    const fbDims = $('lobbySelectedMapDimsFb');
+    if (img && fb) {
+      const cleanName = String(map.displayName || map.file || '??').replace(/[^A-Za-z0-9 ]+/g, ' ').trim();
+      const parts = cleanName.split(/\s+/).filter(Boolean);
+      const initials = parts.length >= 2 ? (parts[0][0] + parts[1][0]).toUpperCase() : (cleanName.slice(0, 2).toUpperCase() || '??');
+      if (fbInit) fbInit.textContent = initials;
+      if (fbDims) fbDims.textContent = map.width > 0 && map.height > 0 ? `${map.width}\u00d7${map.height}` : '';
+
+      const seq = ++state.selectedMapImgSeq;
+      const primarySrc = toImageSrc(map.previewPath, map.file || map.name);
+      const fallbackSrc = toFallbackImageSrc(map.thumb, map.file || map.name);
+      const initialSrc = primarySrc || fallbackSrc;
+
+      if (!initialSrc) {
+        img.classList.add('hidden');
+        fb.classList.remove('hidden');
+      } else {
+        let triedFallback = initialSrc === fallbackSrc;
+        img.onload = () => {
+          if (seq !== state.selectedMapImgSeq) return;
+          img.classList.remove('hidden');
+          fb.classList.add('hidden');
+        };
+        img.onerror = () => {
+          if (seq !== state.selectedMapImgSeq) return;
+          if (!triedFallback && fallbackSrc && fallbackSrc !== initialSrc) {
+            triedFallback = true;
+            img.src = fallbackSrc;
+            return;
+          }
+          img.classList.add('hidden');
+          fb.classList.remove('hidden');
+        };
+        img.alt = map.displayName || formatMapLabel(map.file);
+        img.classList.remove('hidden');
+        fb.classList.add('hidden');
+        if (img.getAttribute('src') !== initialSrc) {
+          img.src = initialSrc;
+        }
+      }
+    }
+  }
+
+  function openMapPickerModal() {
+    const modal = $('mapPickerModal');
+    if (!modal) return;
+    closeColorPopover();
+
+    const isLeader = !state.lobby.connected || state.lobby.isLeader;
+    const titleEl = $('mapPickerModalTitle');
+    const subEl = $('mapPickerModalSubtitle');
+    if (titleEl) titleEl.textContent = isLeader ? 'Choose Map' : 'Browse Maps';
+    if (subEl) {
+      subEl.textContent = isLeader
+        ? 'Select a map to update your lobby and close automatically'
+        : 'Host controls map selection \u2014 browsing catalog in read-only mode';
+    }
+
+    const picker = ensureMapPicker();
+    if (picker) {
+      picker.setDisabled(!isLeader);
+      picker.setSelected(state.lobby.selectedMapName);
+    }
+
+    if (!modal.open) {
+      if (typeof modal.showModal === 'function') {
+        modal.showModal();
+      } else {
+        modal.setAttribute('open', '');
+      }
+    }
+
+    if (picker && typeof picker.focusSearch === 'function' && window.innerWidth > 960) {
+      requestAnimationFrame(() => picker.focusSearch());
+    }
+  }
+
+  function closeMapPickerModal() {
+    const modal = $('mapPickerModal');
+    if (!modal) return;
+    if (modal.open) {
+      if (typeof modal.close === 'function') modal.close();
+      else modal.removeAttribute('open');
+    }
+  }
+
+  function pickQuickRandomMap() {
+    const isConnected = state.lobby.connected;
+    const isLeader = !isConnected || state.lobby.isLeader;
+    if (!isLeader || !state.maps.length) return;
+    const currentKey = String(state.lobby.selectedMapName || '').toLowerCase();
+    let pool = isConnected ? state.maps.filter((m) => m && m.online !== false) : state.maps.slice();
+    if (!pool.length) pool = state.maps.slice();
+    const others = pool.length > 1
+      ? pool.filter((m) => String(m.file || m.name || '').toLowerCase() !== currentKey)
+      : pool;
+    const chosen = others[Math.floor(Math.random() * others.length)] || pool[0];
+    if (!chosen) return;
+    const nextFile = chosen.file || chosen.name;
+    if (!nextFile) return;
+    state.lobby.selectedMapName = nextFile;
+    if (state.mapPickerCtrl) state.mapPickerCtrl.setSelected(nextFile);
+    pushLobbyPlan({ map: nextFile });
+    renderSelectedMapCard();
+    updateLaunchSummary();
+    sendHubPresence();
+    showToast(`Map set to ${chosen.displayName || formatMapLabel(nextFile)}`);
+  }
+
   function ensureMapPicker() {
     if (state.mapPickerCtrl) return state.mapPickerCtrl;
     const mount = $('mapPickerMount');
@@ -2509,7 +3024,8 @@
     }
     state.mapPickerCtrl = window.AntsMapPicker.create({
       container: mount,
-      getImageSrc: (map) => toImageSrc(map && (map.previewPath || map.thumb), map && (map.file || map.name)),
+      getImageSrc: (map) => toImageSrc(map && map.previewPath, map && (map.file || map.name)),
+      getFallbackImageSrc: (map) => toFallbackImageSrc(map && map.thumb, map && (map.file || map.name)),
       onSelect: (map) => {
         if (!map) return;
         const isLeader = !state.lobby.connected || state.lobby.isLeader;
@@ -2518,25 +3034,30 @@
         if (!nextFile) return;
         state.lobby.selectedMapName = nextFile;
         pushLobbyPlan({ map: nextFile });
+        renderSelectedMapCard();
         updateLaunchSummary();
         sendHubPresence();
+        closeMapPickerModal();
       },
     });
     return state.mapPickerCtrl;
   }
 
   function syncMapPickerCatalog() {
+    const countLabel = `${state.maps.length} ${state.maps.length === 1 ? 'map' : 'maps'}`;
     const badge = $('mapCatalogCountBadge');
-    if (badge) {
-      badge.textContent = `${state.maps.length} ${state.maps.length === 1 ? 'map' : 'maps'}`;
-    }
+    if (badge) badge.textContent = countLabel;
+    const lobbyBadge = $('lobbyMapCountBadge');
+    if (lobbyBadge) lobbyBadge.textContent = countLabel;
     const picker = ensureMapPicker();
-    if (!picker) return;
-    picker.setMaps(state.maps);
+    if (picker) {
+      picker.setMaps(state.maps);
+    }
     if (!findMapInCatalog(state.lobby.selectedMapName) && state.maps.length > 0) {
       state.lobby.selectedMapName = state.maps[0].file || state.maps[0].name;
     }
-    picker.setSelected(state.lobby.selectedMapName);
+    if (picker) picker.setSelected(state.lobby.selectedMapName);
+    renderSelectedMapCard();
   }
 
   async function refreshMapCatalog() {
@@ -2577,7 +3098,7 @@
     const readyPill = $('lobbyReadySummaryPill');
     const teamsApi = getTeamsApi();
     const readyInfo = teamsApi && typeof teamsApi.computeReadySummary === 'function'
-      ? teamsApi.computeReadySummary(state.lobby.seats, isConnected, SEAT_META.map((m) => m.shortName))
+      ? teamsApi.computeReadySummary(state.lobby.seats, isConnected, SEAT_META.map((_, i) => getSeatColorShortName(i)))
       : { totalGuests: 0, readyGuests: 0, waitingNames: [], allReady: true };
 
     if (readyPill) {
@@ -2788,6 +3309,10 @@
       if (!state.chatExpanded || state.activeChatTab !== 'global') {
         state.chatUnread++;
         updateChatDockVisibility();
+      }
+      if (state.mobileTab !== 'chat') {
+        state.mobileChatUnread++;
+        updateMobileTabBadges();
       }
     }
     const previewLabel = entry.whisper
@@ -3088,8 +3613,10 @@
                   const card = grid.querySelector(`.seat-card[data-seat="${i}"]`);
                   if (card) applySeatCardAccentStyle(card, i);
                 }
+                if (state.lobby.teams === 'custom') renderCustomTeamsBar();
               } else {
                 renderSeatCards();
+                if (state.lobby.teams === 'custom') renderCustomTeamsBar();
               }
             }
           }
@@ -3644,6 +4171,63 @@
       readyBtn.addEventListener('click', toggleGuestReady);
     }
 
+    // Compact Selected Map Card + Click-to-Open / Auto-Close Map Picker Modal
+    const selectedMapCard = $('lobbySelectedMapCard');
+    if (selectedMapCard) {
+      selectedMapCard.addEventListener('click', () => {
+        const isLeader = !state.lobby.connected || state.lobby.isLeader;
+        if (isLeader) openMapPickerModal();
+      });
+      selectedMapCard.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          const isLeader = !state.lobby.connected || state.lobby.isLeader;
+          if (!isLeader) return;
+          ev.preventDefault();
+          openMapPickerModal();
+        }
+      });
+    }
+    const openMapPickerBtn = $('btnOpenMapPicker');
+    if (openMapPickerBtn) {
+      openMapPickerBtn.addEventListener('click', () => openMapPickerModal());
+    }
+    const quickRandomMapBtn = $('btnQuickRandomMap');
+    if (quickRandomMapBtn) {
+      quickRandomMapBtn.addEventListener('click', () => pickQuickRandomMap());
+    }
+    const closeMapPickerBtn = $('btnCloseMapPicker');
+    if (closeMapPickerBtn) {
+      closeMapPickerBtn.addEventListener('click', () => closeMapPickerModal());
+    }
+    const mapPickerModal = $('mapPickerModal');
+    if (mapPickerModal) {
+      mapPickerModal.addEventListener('cancel', (ev) => {
+        const active = document.activeElement;
+        if (active && active.classList && active.classList.contains('amp-search-input') && active.value) {
+          ev.preventDefault();
+          active.value = '';
+          active.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      });
+      // Fallback light-dismiss for browsers without native <dialog closedby="any">
+      if (typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
+        let pressedOutside = false;
+        const isOutside = (ev) => {
+          const r = mapPickerModal.getBoundingClientRect();
+          return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+        };
+        mapPickerModal.addEventListener('pointerdown', (ev) => {
+          pressedOutside = mapPickerModal.open && isOutside(ev);
+        });
+        mapPickerModal.addEventListener('pointerup', (ev) => {
+          if (pressedOutside && mapPickerModal.open && isOutside(ev)) {
+            closeMapPickerModal();
+          }
+          pressedOutside = false;
+        });
+      }
+    }
+
     $('roomChatForm').addEventListener('submit', (ev) => {
       ev.preventDefault();
       const raw = $('roomChatInput').value.trim();
@@ -3684,6 +4268,12 @@
       });
     }
 
+    const mobBottomTabs = $('mobileBottomTabs');
+    if (mobBottomTabs) {
+      mobBottomTabs.querySelectorAll('[data-mobile-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => setMobileTab(btn.dataset.mobileTab || 'games'));
+      });
+    }
     const mobPlayersBtn = $('btnMobilePlayers');
     if (mobPlayersBtn) {
       mobPlayersBtn.addEventListener('click', () => setMobilePlayersDrawer(!state.mobilePlayersDrawerOpen));
@@ -3896,10 +4486,9 @@
   async function init() {
     applyTheme(state.settings.theme);
     loadChatChimePref();
-    if (typeof window !== 'undefined' && window.innerWidth <= 640) {
-      state.chatExpanded = false;
-    }
     wireEvents();
+    updateMobileTabLabels();
+    setMobileTab('games');
     updateChatDockVisibility();
     const [info, loadedSettings, maps] = await Promise.all([
       platform.getPlatformInfo().catch(() => state.platformInfo),

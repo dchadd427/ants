@@ -144,10 +144,10 @@
         </main>
 
         <!-- ==================== VIEW 2: UNIFIED GAME LOBBY ==================== -->
-        <main id="viewLobby" class="main-stage hidden">
+        <main id="viewLobby" class="main-stage lobby-stage hidden">
           <div class="room-header">
             <div class="room-title-block">
-              <div>
+              <div class="room-title-text">
                 <div class="room-name-row">
                   <span id="lobbyTitle">Player's Game Lobby</span>
                   <span id="lobbyVisBadge" class="badge open">Public Game</span>
@@ -161,7 +161,7 @@
               </div>
             </div>
 
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div class="room-header-actions">
               <div class="vis-toggle" id="lobbyVisToggle" role="group" aria-label="Lobby visibility">
                 <button class="vis-opt active" type="button" data-vis="public">Public Game</button>
                 <button class="vis-opt" type="button" data-vis="invite">Private Game</button>
@@ -170,7 +170,7 @@
             </div>
           </div>
 
-          <div class="split-2">
+          <div class="split-2 lobby-grid">
             <div class="lobby-left-col">
               <div class="panel-box lobby-config-panel">
                 <div class="section-head" style="margin-bottom:0;">
@@ -247,17 +247,49 @@
               </div>
             </div>
 
-            <div class="panel-box map-picker-panel">
+            <aside class="panel-box lobby-map-panel">
               <div class="section-head" style="margin-bottom:0;">
                 <div class="section-label">
                   <span class="bar"></span>
-                  <span>Map Picker</span>
+                  <span>Selected Map</span>
                 </div>
-                <span id="mapCatalogCountBadge" class="section-note">Loading maps&hellip;</span>
+                <span id="lobbyMapCountBadge" class="section-note">Loading maps&hellip;</span>
               </div>
 
-              <div id="mapPickerMount" class="map-picker-mount"></div>
-            </div>
+              <div id="lobbySelectedMapCard" class="selected-map-card" role="button" tabindex="0" aria-label="Change selected map">
+                <div id="lobbySelectedMapMedia" class="selected-map-media">
+                  <img id="lobbySelectedMapImg" class="selected-map-img" src="" alt="Selected map preview" />
+                  <div id="lobbySelectedMapFallback" class="selected-map-fallback hidden" aria-hidden="true">
+                    <span id="lobbySelectedMapInitials" class="selected-map-initials">TR</span>
+                    <span id="lobbySelectedMapDimsFb" class="selected-map-dims-fb"></span>
+                  </div>
+                  <span id="lobbySelectedMapCatBadge" class="selected-map-cat-badge is-official">Official</span>
+                  <span id="lobbySelectedMapPlaysBadge" class="selected-map-plays-badge">&#9654; 0 plays</span>
+                  <div class="selected-map-overlay-cue" aria-hidden="true">
+                    <span id="lobbySelectedMapCueLabel">Click to Change Map</span>
+                  </div>
+                </div>
+
+                <div class="selected-map-info">
+                  <div class="selected-map-title-row">
+                    <span id="lobbySelectedMapTitle" class="selected-map-title">Treasure</span>
+                    <span id="lobbySelectedMapWarnBadge" class="selected-map-warn-badge hidden"></span>
+                  </div>
+                  <div id="lobbySelectedMapSpecs" class="selected-map-specs"></div>
+                  <div id="lobbySelectedMapDesc" class="selected-map-desc hidden"></div>
+                </div>
+              </div>
+
+              <div class="selected-map-actions">
+                <button id="btnOpenMapPicker" class="btn-sm btn-gold-outline selected-map-change-btn" type="button">
+                  <span id="btnOpenMapPickerLabel">Change Map</span>
+                </button>
+                <button id="btnQuickRandomMap" class="btn-sm btn-ghost selected-map-random-btn" type="button" title="Pick a random map">
+                  <span>Random</span>
+                </button>
+              </div>
+              <div id="lobbyMapGuestHint" class="selected-map-guest-hint hidden">Host picks the map</div>
+            </aside>
           </div>
         </main>
 
@@ -373,6 +405,38 @@
         </div>
       </aside>
     </div>
+
+    <!-- ==================== MOBILE 3-TAB BOTTOM NAVIGATION (<= 768px / <= 500px height) ==================== -->
+    <nav id="mobileBottomTabs" class="mobile-tab-bar" role="tablist" aria-label="Mobile sections">
+      <button id="mobileTabGames" class="mobile-tab-btn active" type="button" role="tab" aria-selected="true" data-mobile-tab="games">
+        <svg class="mobile-tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+          <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+          <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+          <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+        </svg>
+        <span id="mobileTabGamesLabel" class="mobile-tab-label">Games</span>
+      </button>
+
+      <button id="mobileTabChat" class="mobile-tab-btn" type="button" role="tab" aria-selected="false" data-mobile-tab="chat">
+        <svg class="mobile-tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+        </svg>
+        <span class="mobile-tab-label">Chat</span>
+        <span id="mobileTabChatBadge" class="mobile-tab-badge is-unread hidden">0</span>
+      </button>
+
+      <button id="mobileTabPlayers" class="mobile-tab-btn" type="button" role="tab" aria-selected="false" data-mobile-tab="players">
+        <svg class="mobile-tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+          <circle cx="9" cy="7" r="4"></circle>
+          <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+          <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+        </svg>
+        <span class="mobile-tab-label">Players</span>
+        <span id="mobileTabPlayersBadge" class="mobile-tab-badge is-count">0</span>
+      </button>
+    </nav>
 
     <!-- ==================== SETTINGS & PROFILE MODAL ==================== -->
     <div id="settingsOverlay" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
@@ -774,6 +838,32 @@
         </div>
       </div>
     </div>
+
+    <!-- ==================== MAP PICKER MODAL (CLICK-TO-OPEN, AUTO-CLOSE) ==================== -->
+    <dialog id="mapPickerModal" class="map-picker-dialog" closedby="any" aria-labelledby="mapPickerModalTitle">
+      <div class="modal-head map-picker-modal-head">
+        <div class="modal-head-left">
+          <div class="modal-head-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon>
+              <line x1="8" y1="2" x2="8" y2="18"></line>
+              <line x1="16" y1="6" x2="16" y2="22"></line>
+            </svg>
+          </div>
+          <div>
+            <h1 id="mapPickerModalTitle" class="modal-title">Choose Map</h1>
+            <div id="mapPickerModalSubtitle" class="modal-subtitle">Select a map to update your lobby and close automatically</div>
+          </div>
+        </div>
+        <div class="map-picker-modal-head-right">
+          <span id="mapCatalogCountBadge" class="theme-current-pill">Loading maps&hellip;</span>
+          <button id="btnCloseMapPicker" class="modal-close" type="button" aria-label="Close map picker">&times;</button>
+        </div>
+      </div>
+      <div class="map-picker-modal-body">
+        <div id="mapPickerMount" class="map-picker-mount"></div>
+      </div>
+    </dialog>
 
     <!-- ==================== STARTUP SPLASH (~1s) ==================== -->
     <div id="splashOverlay" class="splash-overlay">

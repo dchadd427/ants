@@ -320,6 +320,18 @@ void main() {
         vec3 tc = u_teamColors[4 + tid].rgb;
         float tLuma = dot(tc, vec3(0.2126, 0.7152, 0.0722));
         baseCol = mix(vec3(tLuma), tc, 0.84);
+    } else if (v_teamSlot == 3u && u_teamColors[tid].a > 0.5) {
+        // Custom-colored anthill waving pennant flag & team trim accents
+        vec3 tc = u_teamColors[tid].rgb;
+        float tLuma = dot(tc, vec3(0.2126, 0.7152, 0.0722));
+        baseCol = mix(vec3(tLuma), tc, 0.94);
+    } else if (v_teamSlot == 4u && u_teamColors[tid].a > 0.5) {
+        // Custom-colored anthill sculpted clay mound: neutralize classic soil tint, then harmonize with colony hue
+        vec3 tc = u_teamColors[tid].rgb;
+        float soilLuma = clamp(dot(baseCol, vec3(0.2126, 0.7152, 0.0722)), 0.16, 0.52);
+        vec3 neutralEarth = vec3(soilLuma * 1.10, soilLuma * 0.94, soilLuma * 0.80);
+        vec3 colonyEarth = clamp(tc * 0.78 + vec3(0.055), vec3(0.03), vec3(0.95));
+        baseCol = mix(neutralEarth, colonyEarth, 0.44);
     }
     float alpha = matBase.a;
     float metallic = matPbr.x;

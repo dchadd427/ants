@@ -67,10 +67,6 @@ bool ItemsRenderer3D::init(const ModelPackBundle& bundle,
     }
     lunchbox_item_idx_ = bundle.find_item_index_by_chd_id(kLunchboxChdId);
     if (lunchbox_item_idx_ < 0) lunchbox_item_idx_ = bundle.find_item_index_by_name("lunchbox");
-    dflower1_item_idx_ = bundle.find_item_index_by_name("dflower1");
-    if (const ItemMetric* fl = bundle.find_item_by_name("flower1")) {
-        flower1_chd_id_ = fl->chd_id;
-    }
     return n > 0u;
 }
 
@@ -87,7 +83,6 @@ void ItemsRenderer3D::shutdown() noexcept {
     spark_emitters_.clear();
     fire_spawn_time_.clear();
     bomb_spawn_time_.clear();
-    dropper_tiles_.clear();
     emitted_anchors_.clear();
     active_fires_.clear();
     active_bombs_.clear();
@@ -96,7 +91,6 @@ void ItemsRenderer3D::shutdown() noexcept {
     last_time_sec_ = -1.0f;
     has_initial_frame_ = false;
     lunchbox_item_idx_ = -1;
-    dflower1_item_idx_ = -1;
     loaded_count_ = 0u;
     vram_bytes_ = 0u;
 }
@@ -271,9 +265,9 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             const float sx = wx + rx * sc;
             const float sy = wy + sc_pt[1] * sc;
             const float sz = wz + rz * sc;
-            const float srad = std::max(0.03f, asset->spark_radius() * sc);
+            const float srad = std::max(0.085f, asset->spark_radius() * sc * 2.15f);
             const float seed = std::fmod(std::fabs(wx * 0.37f + wz * 0.71f), 1.0f);
-            spark_emitters_.push_back(SparkEmitter3D{sx, sy, sz, srad, time_sec, seed, 1.0f, 0.0f});
+            spark_emitters_.push_back(SparkEmitter3D{sx, sy, sz, srad, time_sec, seed, 1.45f, 0.0f});
         }
 
         if (!asset->batches().empty()) {
@@ -312,12 +306,6 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         }
     }
 
-    // Active flower dropper anchor tiles so flower1 upgrades to animated dflower1
-    dropper_tiles_.clear();
-    for (const auto& fd : world.flower_droppers) {
-        dropper_tiles_.insert(pack_cell_key(fd.x, fd.y));
-    }
-
     // 1. Layer-2 structures & runtime items strictly from SceneList (single source of truth for fog + quirks)
     emitted_anchors_.clear();
     active_fires_.clear();
@@ -351,7 +339,25 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                 }
                 if (item_idx >= 0) {
                     const float phase = std::fmod(static_cast<float>(s.anchor_col * 7 + s.anchor_row * 13) * 0.29f, 1.3f);
-                    emit_item(item_idx, ac, ar, 0.0f, 0.0f, 1.0f, "idle", time_sec + phase, false);
+                    // Keep multi-tile grass hedges strictly inside their authentic 1998 tile footprint
+                    // (avoid oblique kLift southward shift spilling grass blades onto adjacent food like fdfrl1).
+                    float dz_adj = 0.0f;
+                    float sc_adj = 1.0f;
+                    const int32_t chd = bundle.item_metrics()[static_cast<size_t>(item_idx)].chd_id;
+                    if (chd == 1324) {         // grassmed1 (horizontal hedge)
+                        dz_adj = -0.40f;
+                        sc_adj = 0.96f;
+                    } else if (chd == 1326) {  // grassmed2 (vertical hedge — stays north of row+4 food!)
+                        dz_adj = -0.44f;
+                        sc_adj = 0.90f;
+                    } else if (chd == 1327) {  // grassmed3 (SW-NE diagonal hedge)
+                        dz_adj = -0.46f;
+                        sc_adj = 0.94f;
+                    } else if (chd == 1329) {  // grassmed4 (NW-SE diagonal hedge)
+                        dz_adj = -0.44f;
+                        sc_adj = 0.94f;
+                    }
+                    emit_item(item_idx, ac, ar + dz_adj, 0.0f, 0.0f, sc_adj, "idle", time_sec + phase, false);
                 }
                 break;
             }
@@ -364,7 +370,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                     emit_item(item_idx, ac, ar, 0.0f, 0.0f, 1.0f,
                               hill_raided[t] ? "raid" : "idle",
                               hill_raided[t] ? hill_raid_sec[t] : (time_sec + static_cast<float>(t) * 0.4f),
-                              false, !hill_raided[t]);
+                              false, !hill_raided[t], -1.0f, 1.0f, static_cast<uint8_t>(t));
                 }
                 break;
             }
@@ -476,21 +482,16 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                   true, -1.0f, 1.0f, static_cast<uint8_t>(bteam));
     }
 
-    // 2. Object-list plants (Block-1 clovers, flowers, droppers) from SceneList
+    // 2. Object-list plants (Block-1 clovers, flowers, droppers) from SceneList —
+    // strictly honor the map's actual animation ID (421 flower1 stays still; 420 dflower1 dances).
     for (const ScenePlant& spr : scene.plants) {
         const float tx = static_cast<float>(spr.px) / 32.0f;
         const float tz = static_cast<float>(spr.py) / 32.0f;
         if (tx < min_tx - 5.0f || tx > max_tx + 5.0f || tz < min_tz - 5.0f || tz > max_tz + 5.0f) continue;
 
-        int32_t item_idx = -1;
         const int32_t cell_c = static_cast<int32_t>(spr.col);
         const int32_t cell_r = static_cast<int32_t>(spr.row);
-        if (spr.anim_id == flower1_chd_id_ && dflower1_item_idx_ >= 0 &&
-            dropper_tiles_.find(pack_cell_key(cell_c, cell_r)) != dropper_tiles_.end()) {
-            item_idx = dflower1_item_idx_;
-        } else {
-            item_idx = resolve_item_index(spr.anim_id, bundle, archive);
-        }
+        const int32_t item_idx = resolve_item_index(spr.anim_id, bundle, archive);
         if (item_idx >= 0) {
             const float phase = std::fmod(static_cast<float>(cell_c * 9 + cell_r * 5) * 0.37f, 2.0f);
             emit_item(item_idx, tx - 0.5f, tz - 0.5f, 0.0f, 0.0f, 1.0f, "idle", time_sec + phase, false);

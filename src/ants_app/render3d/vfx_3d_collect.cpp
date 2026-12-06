@@ -351,43 +351,127 @@ void emit_sputter_steam(float x, float z, uint32_t elapsed_ms, uint32_t duration
     }
 }
 
-void emit_water_splash(float x, float z, uint32_t elapsed_ms, uint32_t duration_ms, VfxFrameData& out) {
+void emit_water_splash(float x, float z, uint32_t elapsed_ms, uint32_t duration_ms, VfxFrameData& out,
+                       float scale = 1.0f, uint32_t seed_salt = 0u) {
     const float dur = static_cast<float>(duration_ms > 0u ? duration_ms : ants::sim::effect_spec::kDsplashMs);
     const float u = clamp01(static_cast<float>(elapsed_ms) / dur);
     if (u >= 1.0f) return;
 
     const uint32_t base_seed = static_cast<uint32_t>(std::lround(x * 61.0f)) ^
-                               (static_cast<uint32_t>(std::lround(z * 113.0f)) << 11);
+                               (static_cast<uint32_t>(std::lround(z * 113.0f)) << 11) ^ seed_salt;
 
-    const float ra = smooth01(u / 0.12f) * (1.0f - smooth01((u - 0.30f) / 0.70f));
+    // 1. Primary crisp white-foam expanding splash ring on water surface
+    const float ra = smooth01(u / 0.10f) * (1.0f - smooth01((u - 0.28f) / 0.72f));
     if (ra > 0.02f) {
         out.alpha_discs.push_back(VfxGroundDisc3D{
-            x, 0.024f, z, lerpf(0.28f, 1.25f, std::pow(u, 0.65f)),
-            u, u * 0.8f, lerpf(0.14f, 0.06f, u), hash01(base_seed + 1u),
-            0.84f, 0.95f, 1.00f, ra * 0.90f,
+            x, 0.024f, z, lerpf(0.28f, 1.38f, std::pow(u, 0.62f)) * scale,
+            u, u * 0.9f, lerpf(0.16f, 0.06f, u), hash01(base_seed + 1u),
+            0.88f, 0.97f, 1.00f, ra * 0.94f,
             4.0f, 0.0f, 0.0f, 0.0f
         });
     }
+    // 2. Trailing secondary ripple ring (slightly delayed for realistic multi-wave splash)
+    if (u > 0.14f) {
+        const float u2 = clamp01((u - 0.14f) / 0.86f);
+        const float ra2 = smooth01(u2 / 0.14f) * (1.0f - smooth01((u2 - 0.25f) / 0.75f));
+        if (ra2 > 0.02f) {
+            out.alpha_discs.push_back(VfxGroundDisc3D{
+                x, 0.022f, z, lerpf(0.18f, 1.05f, std::pow(u2, 0.68f)) * scale,
+                u2, u2 * 0.7f, lerpf(0.12f, 0.05f, u2), hash01(base_seed + 9u),
+                0.78f, 0.94f, 1.00f, ra2 * 0.76f,
+                4.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+    }
 
-    const float t = u * 0.52f;
-    for (int i = 0; i < 10; ++i) {
-        const float ang = (static_cast<float>(i) / 10.0f) * kTwoPi + hash01(base_seed + 17u + static_cast<uint32_t>(i)) * 0.4f;
-        const float spd_h = 0.85f + hash01(base_seed + 37u + static_cast<uint32_t>(i)) * 1.05f;
-        const float spd_y = 2.20f + hash01(base_seed + 53u + static_cast<uint32_t>(i)) * 1.45f;
-        const float py = 0.06f + spd_y * t - 5.4f * t * t;
+    // 3. Upward central splash crown plume right at impact (first 55% of splash)
+    if (u < 0.58f) {
+        const float cu = clamp01(u / 0.58f);
+        const float env = std::sin(cu * kPi);
+        for (int k = 0; k < 4; ++k) {
+            const float ang = static_cast<float>(k) * (kPi * 0.5f) + hash01(base_seed + 5u + static_cast<uint32_t>(k)) * 0.5f;
+            const float rad = (0.08f + cu * 0.26f) * scale;
+            const float py = (0.14f + env * 0.44f) * scale;
+            out.alpha_billboards.push_back(VfxBillboard3D{
+                x + std::cos(ang) * rad, py, z + std::sin(ang) * rad,
+                (0.18f + 0.14f * env) * scale, cu, 1.55f, ang * 0.25f, hash01(base_seed + 13u + static_cast<uint32_t>(k)),
+                0.88f, 0.96f, 1.00f, env * 0.84f,
+                3.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+    }
+
+    // 4. High-arcing ballistic water droplets fanning outward in 360 degrees
+    const float t = u * 0.56f;
+    for (int i = 0; i < 14; ++i) {
+        const float ang = (static_cast<float>(i) / 14.0f) * kTwoPi + hash01(base_seed + 17u + static_cast<uint32_t>(i)) * 0.38f;
+        const float spd_h = (0.85f + hash01(base_seed + 37u + static_cast<uint32_t>(i)) * 1.15f) * scale;
+        const float spd_y = (2.35f + hash01(base_seed + 53u + static_cast<uint32_t>(i)) * 1.65f) * scale;
+        const float py = 0.06f + spd_y * t - 5.6f * t * t;
         if (py < 0.01f) continue;
-        const float vy = spd_y - 10.8f * t;
+        const float vy = spd_y - 11.2f * t;
         const float spin = std::atan2(std::cos(ang) * spd_h, vy);
         out.alpha_billboards.push_back(VfxBillboard3D{
             x + std::cos(ang) * spd_h * t, py, z + std::sin(ang) * spd_h * t,
-            0.13f * (1.0f - u * 0.35f), u, 1.9f, spin, hash01(base_seed + 71u + static_cast<uint32_t>(i)),
-            0.78f, 0.94f, 1.00f, (1.0f - u * 0.75f) * 0.92f,
+            (0.14f + 0.04f * hash01(base_seed + 97u + static_cast<uint32_t>(i))) * (1.0f - u * 0.32f) * scale,
+            u, 1.95f, spin, hash01(base_seed + 71u + static_cast<uint32_t>(i)),
+            0.84f, 0.96f, 1.00f, (1.0f - u * 0.72f) * 0.95f,
             3.0f, 0.0f, 0.0f, 0.0f
         });
     }
 
     if (out.ripples.size() < 16u) {
-        out.ripples.push_back(WaterRipple{x, z, u * 0.5f, 1.10f});
+        out.ripples.push_back(WaterRipple{x, z, u * 0.5f, 1.18f * scale});
+    }
+}
+
+void emit_drowning_thrash_splash(const SceneAnt& ant, float x, float z, VfxFrameData& out) {
+    const uint32_t ms = ant.clip_elapsed_ms;
+    // 1. Immediate dramatic impact splash when ant hits the water (knocked/blown/dropped in)
+    if (ms < 580u) {
+        emit_water_splash(x, z, ms, 580u, out, 1.15f, ant.id * 37u + 101u);
+    }
+    // 2. Rhythmic frantic thrashing bursts & foaming ripples as the ant struggles and sinks
+    constexpr uint32_t kBurstPeriodMs = 340u;
+    if (ms >= 220u && ms < 1380u) {
+        const uint32_t rel = ms - 220u;
+        const uint32_t cycle = rel / kBurstPeriodMs;
+        const uint32_t local_ms = rel % kBurstPeriodMs;
+        const float decay = clamp01(1.0f - static_cast<float>(ms - 220u) / 1180.0f);
+        const float bu = clamp01(static_cast<float>(local_ms) / static_cast<float>(kBurstPeriodMs));
+        const uint32_t bseed = ant.id * 97u + cycle * 43u + 503u;
+        const float jx = (hash01(bseed) - 0.5f) * 0.24f;
+        const float jz = (hash01(bseed + 3u) - 0.5f) * 0.24f;
+
+        const float ra = smooth01(bu / 0.14f) * (1.0f - smooth01((bu - 0.30f) / 0.70f)) * (0.55f + 0.45f * decay);
+        if (ra > 0.02f) {
+            out.alpha_discs.push_back(VfxGroundDisc3D{
+                x + jx, 0.025f, z + jz, lerpf(0.22f, 0.96f, std::pow(bu, 0.65f)) * (0.75f + 0.25f * decay),
+                bu, bu * 0.9f, lerpf(0.15f, 0.06f, bu), hash01(bseed + 7u),
+                0.86f, 0.96f, 1.00f, ra * 0.88f,
+                4.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+        const float t = bu * 0.38f;
+        for (int i = 0; i < 7; ++i) {
+            const float ang = (static_cast<float>(i) / 7.0f) * kTwoPi + hash01(bseed + 19u + static_cast<uint32_t>(i)) * 0.55f;
+            const float spd_h = 0.65f + hash01(bseed + 31u + static_cast<uint32_t>(i)) * 0.85f;
+            const float spd_y = (1.65f + hash01(bseed + 47u + static_cast<uint32_t>(i)) * 1.15f) * (0.65f + 0.35f * decay);
+            const float py = 0.05f + spd_y * t - 5.8f * t * t;
+            if (py < 0.01f) continue;
+            const float vy = spd_y - 11.6f * t;
+            const float spin = std::atan2(std::cos(ang) * spd_h, vy);
+            out.alpha_billboards.push_back(VfxBillboard3D{
+                x + jx + std::cos(ang) * spd_h * t, py, z + jz + std::sin(ang) * spd_h * t,
+                0.12f * (1.0f - bu * 0.35f) * (0.70f + 0.30f * decay), bu, 1.85f, spin,
+                hash01(bseed + 61u + static_cast<uint32_t>(i)),
+                0.84f, 0.96f, 1.00f, (1.0f - bu * 0.72f) * 0.88f * (0.60f + 0.40f * decay),
+                3.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+        if (out.ripples.size() < 16u) {
+            out.ripples.push_back(WaterRipple{x + jx, z + jz, bu * 0.45f, 0.95f * decay});
+        }
     }
 }
 
@@ -707,6 +791,12 @@ void collect_vfx_frame(const SceneList& scene,
             if (!in_view(se.x, se.z) || !tile_visible(world_fog_guard, se.x, se.z)) continue;
             out.spark_emitters.push_back(se);
             ++out.counts.bomb_sparks;
+            // Subtle warm crackling fuse glint cast onto ground around each armed bomb
+            const float flk = 0.78f + 0.22f * std::sin(time_sec * 27.0f + se.seed * 61.0f);
+            out.glows.push_back(VfxGlowCandidate{
+                TerrainGlow{se.x, se.z, 1.05f, 0.48f * flk, 1.75f, 0.82f, 0.20f},
+                18.0f
+            });
         }
     } else {
         for (const SceneStructure& s : scene.structures) {
@@ -715,8 +805,13 @@ void collect_vfx_frame(const SceneList& scene,
             const float wz = static_cast<float>(s.anchor_row) + 0.72f;
             if (!in_view(wx, wz) || !tile_visible(world_fog_guard, wx, wz)) continue;
             const float seed = hash01(static_cast<uint32_t>(s.anchor_col * 31 + s.anchor_row * 73));
-            out.spark_emitters.push_back(SparkEmitter3D{wx, 0.55f, wz, 0.055f, time_sec, seed, 1.0f, 0.0f});
+            out.spark_emitters.push_back(SparkEmitter3D{wx, 0.58f, wz, 0.095f, time_sec, seed, 1.45f, 0.0f});
             ++out.counts.bomb_sparks;
+            const float flk = 0.78f + 0.22f * std::sin(time_sec * 27.0f + seed * 61.0f);
+            out.glows.push_back(VfxGlowCandidate{
+                TerrainGlow{wx, wz, 1.05f, 0.48f * flk, 1.75f, 0.82f, 0.20f},
+                18.0f
+            });
         }
     }
 
@@ -811,6 +906,23 @@ void collect_vfx_frame(const SceneList& scene,
                    (ant.loco_clip >= 102u && ant.loco_clip <= 105u)) {
             emit_death_burst(ant, wx, wz, out);
             ++out.counts.deaths;
+        } else if (ant.state == ants::sim::UnitState::Drowning || ant.is_drowning) {
+            // Impact plunge splash + frantic thrashing water bursts when knocked/dropped into water
+            emit_drowning_thrash_splash(ant, wx, wz, out);
+            ++out.counts.dsplashes;
+        } else if (ant.state == ants::sim::UnitState::DivingInWater) {
+            // Swimmer leaping/diving into the pond: crisp plunge splash right as swimmer breaks surface
+            constexpr uint32_t kDiveSplashDelayMs = 80u;
+            if (ant.clip_elapsed_ms >= kDiveSplashDelayMs && ant.clip_elapsed_ms < kDiveSplashDelayMs + 560u) {
+                emit_water_splash(wx, wz, ant.clip_elapsed_ms - kDiveSplashDelayMs, 560u, out, 1.05f, ant.id * 29u + 7u);
+                ++out.counts.dsplashes;
+            }
+        } else if (ant.state == ants::sim::UnitState::ExitingWater) {
+            // Swimmer climbing/bursting back out of water onto shore: crisp trailing water splash
+            if (ant.clip_elapsed_ms < 460u) {
+                emit_water_splash(wx, wz, ant.clip_elapsed_ms, 460u, out, 0.84f, ant.id * 41u + 19u);
+                ++out.counts.dsplashes;
+            }
         } else if (ant.state == ants::sim::UnitState::PlacingFire) {
             const uint8_t dir = ant.facing & 7u;
             const int32_t tc = ant.tile_x + kFacingDx[dir];

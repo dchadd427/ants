@@ -615,20 +615,37 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 const float dist_cap = std::hypot(dx_cap, dz_cap);
 
                 if (is_entering && dist_ent < 1.60f) {
-                    // Lock cleanly onto the top volcano crater rim so Enter/Hatch dives DOWN INTO the top hole!
-                    render_wx = hill.crater_wx;
-                    render_wz = hill.crater_wz;
+                    // Lock cleanly onto the top volcano crater mouth so Enter/Hatch dives straight
+                    // DOWN the center of the dark circular hole without clipping the crater lip!
+                    // Note: the baked `Enter` / `Hatch` glTF clips ALREADY plunge below `Y = 0`
+                    // (`sink_frac: 0 -> 1.08`), so we do NOT double-sink `hill_y` while leaning in!
                     const bool is_hatch = (ant.action == ants::sim::AntUnit::kActionHatch);
                     if (is_hatch) {
-                        burrow_depth = 1.0f - smooth01((clip_u - 0.04f) / 0.54f);
+                        // Emerge cleanly straight up out of the dark crater center, then step onto rim
+                        const float settle_xz = smooth01((clip_u - 0.72f) / 0.28f);
+                        render_wx = lerpf(hill.crater_wx, tx, settle_xz * 0.25f);
+                        render_wz = lerpf(hill.crater_wz, tz + kGroundAnchorZOffset, settle_xz * 0.25f);
+                        burrow_depth = 1.0f - smooth01((clip_u - 0.04f) / 0.44f);
+                        ant_scale *= lerpf(1.0f, 0.86f, burrow_depth * burrow_depth);
+                        hill_y = kHillCraterRimY + 0.03f - 0.08f * burrow_depth;
                     } else {
-                        const float d_in = smooth01((clip_u - 0.08f) / 0.34f);
-                        const float d_out = 1.0f - smooth01((clip_u - 0.58f) / 0.34f);
+                        // Smoothly center over the dark crater throat before pitching nose-down,
+                        // keep head/shoulders clear of the rim lip, then slip cleanly inside!
+                        const float center_in = smooth01(clip_u / 0.14f);
+                        const float center_out = 1.0f - smooth01((clip_u - 0.86f) / 0.14f);
+                        const float center_w = std::min(center_in, center_out);
+                        render_wx = lerpf(tx, hill.crater_wx, center_w);
+                        render_wz = lerpf(tz + kGroundAnchorZOffset, hill.crater_wz, center_w);
+
+                        // Sync `burrow_depth` strictly to the deep shaft window (`u = 0.22..0.78`)
+                        // so the ant stays full-sized & above the lip during lean-in (`0.00..0.22`),
+                        // vanishes cleanly while completely submerged (`0.43..0.57`), and rises cleanly out!
+                        const float d_in = smooth01((clip_u - 0.20f) / 0.23f);
+                        const float d_out = 1.0f - smooth01((clip_u - 0.57f) / 0.23f);
                         burrow_depth = std::min(d_in, d_out);
+                        ant_scale *= lerpf(1.0f, 0.82f, burrow_depth * burrow_depth);
+                        hill_y = kHillCraterRimY + 0.035f - 0.09f * burrow_depth;
                     }
-                    // Smoothly tuck inside the narrow crater shaft & descend into the dark pit (hidden when deep inside).
-                    ant_scale *= lerpf(1.0f, 0.48f, burrow_depth * burrow_depth);
-                    hill_y = kHillCraterRimY - 0.30f * burrow_depth;
                     break;
                 }
                 if (is_infiltrating && dist_cap < 2.25f) {
@@ -780,8 +797,9 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             ripples_out.push_back(WaterRipple{tx, tz, inst.phase, strength});
         }
 
-        if (ant.is_holding && !submerged && !is_burn_overlay && burrow_depth < 0.35f) {
-            const float box_fade = 1.0f - smooth01((burrow_depth - 0.10f) / 0.25f);
+        // Hide lunchbox smoothly before the ant pitches head-first into the dark crater throat
+        if (ant.is_holding && !submerged && !is_burn_overlay && burrow_depth < 0.18f) {
+            const float box_fade = 1.0f - smooth01(burrow_depth / 0.18f);
             // Attach lunchbox top handle grip (`y = 0.698` in lunchbox.glb) directly inside the
             // animated `lunchbox_socket` node (under `forearm_left`) using exact GPU pose-row interpolation!
             constexpr float kLunchboxHandleGripY = 0.698f;
@@ -827,6 +845,86 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             box.flags = 1.0f;  // fog_exempt with carrier ant
             box.phase = 0.0f;
             carried_lunchboxes_out.push_back(box);
+        }
+    }
+
+    // Ambient tiny background worker ants bustling around each visible anthill mound so every colony
+    // feels alive with a larger underground nest (batched directly into Worker instances: 0 extra draws!).
+    if (!anthills.empty() && models_[0][active_lod_].valid()) {
+        const GlModelAsset& worker_model = models_[0][active_lod_];
+        const BakedClip* walk_clip = worker_model.find_clip("walk");
+        const float walk_start = walk_clip ? static_cast<float>(walk_clip->start_row) : 0.0f;
+        const float walk_span = (walk_clip && walk_clip->frame_count > 1u)
+            ? static_cast<float>(walk_clip->frame_count - 1u) : 0.0f;
+        const float walk_max = walk_start + walk_span;
+        const float worker_min_y = worker_model.bbox_min()[1];
+        constexpr int kAmbientPerHill = 7;
+        constexpr float kTwoPi = 6.28318530718f;
+
+        for (const AnthillSurface& hill : anthills) {
+            if (hill.origin_x < min_tx - kCullMargin || hill.origin_x > max_tx + kCullMargin ||
+                hill.origin_z < min_tz - kCullMargin || hill.origin_z > max_tz + kCullMargin) {
+                continue;
+            }
+            // Deterministic per-hill ambient worker trails crawling across slopes & ducking in/out of crater
+            for (int ai = 0; ai < kAmbientPerHill; ++ai) {
+                const uint32_t h = static_cast<uint32_t>(hill.team_id) * 97u + static_cast<uint32_t>(ai) * 31u + 13u;
+                const float phase0 = static_cast<float>((h * 2654435761u) & 0xFFFFu) / 65536.0f;
+                const float period = 7.5f + static_cast<float>(ai % 4) * 2.1f + static_cast<float>(hill.team_id) * 0.45f;
+                const float dir_sgn = ((ai & 1) == 0) ? 1.0f : -1.0f;
+                const float base_ang = (static_cast<float>(ai) / static_cast<float>(kAmbientPerHill)) * kTwoPi +
+                                       static_cast<float>(hill.team_id) * 0.73f;
+                const float max_r = (0.21f + 0.095f * static_cast<float>((ai * 3) % 4) / 3.0f) * kHillScale;
+
+                auto eval_pos = [&](float t_eval, float& out_x, float& out_z, float& out_r) noexcept {
+                    const float cyc = std::fmod(std::max(0.0f, t_eval / period + phase0), 1.0f);
+                    // Smooth out-and-back excursion: emerge from crater (r~0.04) -> forage along mound -> dive back in
+                    const float trip = 0.5f - 0.5f * std::cos(cyc * kTwoPi);
+                    const float r = lerpf(0.045f * kHillScale, max_r, std::pow(trip, 0.78f));
+                    const float sweep = base_ang + dir_sgn * (0.95f * cyc * kTwoPi * 0.36f +
+                                        0.38f * std::sin(cyc * kTwoPi * 2.0f + phase0 * kTwoPi));
+                    out_x = hill.crater_wx + std::cos(sweep) * r;
+                    out_z = hill.crater_wz + std::sin(sweep) * r;
+                    out_r = r;
+                };
+
+                float ax = 0.0f, az = 0.0f, ar = 0.0f;
+                float nx = 0.0f, nz = 0.0f, nr = 0.0f;
+                eval_pos(time_sec, ax, az, ar);
+                eval_pos(time_sec + 0.05f, nx, nz, nr);
+
+                // Smoothly vanish once deep inside the dark crater mouth
+                const float crater_r = 0.118f * kHillScale;
+                const float hole_t = 1.0f - smooth01((ar - 0.055f * kHillScale) / (crater_r - 0.055f * kHillScale));
+                if (hole_t > 0.94f) continue;
+
+                const float dx = nx - ax;
+                const float dz = nz - az;
+                const float seg_spd = std::hypot(dx, dz) / 0.05f;
+                const float yaw_amb = (seg_spd > 1e-4f) ? std::atan2(dx, dz) : base_ang;
+
+                // Keep ambient colony workers unmistakably tiny (~34% of hero ant scale) so players never
+                // confuse them with controllable units, and hug the sculpted anthill mound heightfield.
+                const float tiny_scale = kAntScale * (0.33f + 0.04f * static_cast<float>(ai % 3)) *
+                                         lerpf(1.0f, 0.58f, hole_t * hole_t);
+                const float surf_y = anthill_surface_y(hill, ax, az) - 0.24f * hole_t * hole_t;
+                const float stride_phase = std::fmod(std::max(0.0f, time_sec * (2.6f + seg_spd * 1.4f) + phase0), 1.0f);
+
+                InstanceData3D inst{};
+                inst.x = ax;
+                inst.y = -worker_min_y * tiny_scale + surf_y;
+                inst.z = az;
+                inst.yaw = yaw_amb;
+                inst.pose_row = walk_start + stride_phase * walk_span;
+                inst.clip_max_row = walk_max;
+                inst.scale = tiny_scale;
+                inst.extra = 0.0f;
+                inst.team_id = static_cast<float>(hill.team_id & 3u);
+                inst.allow_underwater = 0.0f;
+                inst.flags = 0.0f;  // respect fog of war on enemy anthills
+                inst.phase = phase0;
+                buckets_[0].push_back(inst);
+            }
         }
     }
 

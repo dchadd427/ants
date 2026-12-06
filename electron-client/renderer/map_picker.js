@@ -176,6 +176,7 @@
     const catalog = getCatalog();
     const onSelect = typeof opts.onSelect === 'function' ? opts.onSelect : null;
     const getImageSrc = typeof opts.getImageSrc === 'function' ? opts.getImageSrc : null;
+    const getFallbackImageSrc = typeof opts.getFallbackImageSrc === 'function' ? opts.getFallbackImageSrc : null;
     const batchSize =
       Number.isInteger(opts.batchSize) && opts.batchSize >= 12 && opts.batchSize <= 200
         ? opts.batchSize
@@ -218,6 +219,20 @@
       return normalizeLocalImageSrc(fallback);
     }
 
+    function resolveFallbackImageSrc(map, primarySrc) {
+      if (!map) return '';
+      if (getFallbackImageSrc) {
+        try {
+          const customFb = getFallbackImageSrc(map);
+          const safeFb = normalizeLocalImageSrc(customFb);
+          if (safeFb && safeFb !== primarySrc) return safeFb;
+        } catch (_err) {}
+      }
+      const thumbFb = normalizeLocalImageSrc(map.thumb || '');
+      if (thumbFb && thumbFb !== primarySrc) return thumbFb;
+      return '';
+    }
+
     function buildThumbFallback(map, isHero) {
       const wrap = el('div', isHero ? 'amp-thumb-fallback is-hero' : 'amp-thumb-fallback');
       wrap.appendChild(el('span', 'amp-thumb-initials', mapInitials(map.displayName)));
@@ -228,14 +243,22 @@
     }
 
     function buildThumbImage(map, isHero) {
-      const src = resolveImageSrc(map);
-      if (!src) return buildThumbFallback(map, isHero);
+      const primarySrc = resolveImageSrc(map);
+      const fallbackSrc = resolveFallbackImageSrc(map, primarySrc);
+      const initialSrc = primarySrc || fallbackSrc;
+      if (!initialSrc) return buildThumbFallback(map, isHero);
       const img = el('img', isHero ? 'amp-hero-img' : 'amp-card-img');
       img.alt = map.displayName;
       img.loading = isHero ? 'eager' : 'lazy';
       img.decoding = 'async';
-      img.src = src;
+      img.src = initialSrc;
+      let triedFallback = initialSrc === fallbackSrc;
       img.addEventListener('error', () => {
+        if (!triedFallback && fallbackSrc && fallbackSrc !== initialSrc) {
+          triedFallback = true;
+          img.src = fallbackSrc;
+          return;
+        }
         if (img.parentNode) {
           img.parentNode.replaceChild(buildThumbFallback(map, isHero), img);
         }
@@ -762,6 +785,7 @@
     const onSearchKeydown = (ev) => {
       if (ev.key === 'Escape' && searchInput.value) {
         ev.preventDefault();
+        if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
         applyFilterPatch({ query: '' });
       }
     };
@@ -890,6 +914,13 @@
       return filteredMaps.slice();
     }
 
+    function focusSearch() {
+      if (destroyed) return;
+      if (searchInput && typeof searchInput.focus === 'function') {
+        searchInput.focus();
+      }
+    }
+
     function render() {
       recomputeAndRender();
     }
@@ -932,6 +963,7 @@
       setDisabled,
       getSelectedMap,
       getFilteredMaps,
+      focusSearch,
       render,
       destroy,
     };

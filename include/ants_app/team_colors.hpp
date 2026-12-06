@@ -201,10 +201,59 @@ inline assets::ColorRGBA minimap_deep(uint8_t team, const CustomTeamColors& over
     return kDefaultDeep[idx];
 }
 
+/// Returns a crisp human-readable color name for seat `0..3`:
+/// classic preset names (`Green`, `Red`, `Blue`, `Black`) when unoverridden, or an HSL-classified
+/// color name (`Purple`, `Gold`, `Cyan`, `Pink`, `Teal`, `Orange`, `Lime`, `Silver`, etc.) when custom.
+inline const char* color_name(uint8_t team, const CustomTeamColors& overrides = {}) noexcept {
+    static constexpr std::array<const char*, 4> kClassicNames = {{"Green", "Red", "Blue", "Black"}};
+    const size_t idx = static_cast<size_t>(team & 3u);
+    if (!overrides[idx].has_value()) {
+        return kClassicNames[idx];
+    }
+    const assets::ColorRGBA c = *overrides[idx];
+    const float r = static_cast<float>(c.r) / 255.0f;
+    const float g = static_cast<float>(c.g) / 255.0f;
+    const float b = static_cast<float>(c.b) / 255.0f;
+    const float cmax = std::max({r, g, b});
+    const float cmin = std::min({r, g, b});
+    const float d = cmax - cmin;
+    const float l = 0.5f * (cmax + cmin);
+    const float s = (d < 1e-5f) ? 0.0f : (d / (1.0f - std::fabs(2.0f * l - 1.0f)));
+
+    if (s < 0.12f) {
+        if (l < 0.14f) return "Black";
+        if (l < 0.30f) return "Charcoal";
+        if (l < 0.62f) return "Gray";
+        if (l < 0.86f) return "Silver";
+        return "White";
+    }
+    float h = 0.0f;
+    if (d > 1e-5f) {
+        if (cmax == r) h = 60.0f * std::fmod((g - b) / d + 6.0f, 6.0f);
+        else if (cmax == g) h = 60.0f * ((b - r) / d + 2.0f);
+        else h = 60.0f * ((r - g) / d + 4.0f);
+    }
+    if (h >= 12.0f && h < 48.0f && l < 0.38f && s < 0.65f) return "Brown";
+    if (h < 12.0f || h >= 346.0f) return (l > 0.66f) ? "Pink" : ((l < 0.36f) ? "Crimson" : "Red");
+    if (h < 22.0f) return (l > 0.60f) ? "Coral" : "Orange";
+    if (h < 38.0f) return "Orange";
+    if (h < 50.0f) return "Gold";
+    if (h < 68.0f) return "Yellow";
+    if (h < 95.0f) return "Lime";
+    if (h < 152.0f) return (l > 0.68f) ? "Mint" : "Green";
+    if (h < 178.0f) return "Teal";
+    if (h < 200.0f) return "Cyan";
+    if (h < 222.0f) return "Sky";
+    if (h < 248.0f) return "Blue";
+    if (h < 268.0f) return "Indigo";
+    if (h < 296.0f) return (l > 0.62f) ? "Violet" : "Purple";
+    if (h < 326.0f) return "Magenta";
+    return "Pink";
+}
+
 /// Computes the 8-vec4 linear `TeamColorBlock` UBO payload (`0..3` = `chitin_team`, `4..7` = `chitin_dark`).
-/// Unoverridden seats keep the exact default naturalistic PBR chitin colors; overridden seats convert the
-/// custom RGB hex color to linear space for `chitin_team` and derive `chitin_dark` at 45% linear luminance
-/// for rich PBR specular/crevice contrast.
+/// The `.w` lane encodes `1.0` when seat `i` has an active custom RGB override and `0.0` when classic,
+/// allowing custom-only structure recoloring (such as anthill flags and mound clay) with zero classic drift.
 inline std::array<std::array<float, 4>, 8> build_ubo_linear(const CustomTeamColors& overrides = {}) noexcept {
     static constexpr float kDefaultTeamSrgb[8][3] = {
         {0.26f, 0.50f, 0.34f},  // 0: Green chitin_team
@@ -232,13 +281,13 @@ inline std::array<std::array<float, 4>, 8> build_ubo_linear(const CustomTeamColo
                 srgb_to_linear(kDefaultTeamSrgb[i][0]),
                 srgb_to_linear(kDefaultTeamSrgb[i][1]),
                 srgb_to_linear(kDefaultTeamSrgb[i][2]),
-                1.0f,
+                0.0f,
             }};
             out[i + 4u] = {{
                 srgb_to_linear(kDefaultTeamSrgb[i + 4u][0]),
                 srgb_to_linear(kDefaultTeamSrgb[i + 4u][1]),
                 srgb_to_linear(kDefaultTeamSrgb[i + 4u][2]),
-                1.0f,
+                0.0f,
             }};
         }
     }

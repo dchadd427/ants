@@ -366,7 +366,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         inst.pose_row = pose_row;
         inst.clip_max_row = clip_max;
         inst.scale = sc;
-        inst.team_id = 0.0f;
+        inst.team_id = static_cast<float>(team_id & 3u);
         inst.allow_underwater = 0.0f;
         inst.flags = 1.0f;
         inst.phase = phase;

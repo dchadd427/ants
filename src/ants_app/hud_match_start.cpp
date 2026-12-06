@@ -28,8 +28,6 @@ constexpr ColorRGBA kTextPrimary{242, 246, 252, 255};
 constexpr ColorRGBA kTextSecondary{182, 198, 216, 238};
 constexpr ColorRGBA kTextMuted{136, 154, 176, 215};
 
-constexpr std::array<const char*, 4> kTeamColorNames = {{"Green", "Red", "Blue", "Black"}};
-
 ColorRGBA rgba_with_alpha(ColorRGBA c, uint8_t a) noexcept {
     return ColorRGBA{c.r, c.g, c.b, a};
 }
@@ -169,7 +167,7 @@ void render_match_start_modal_3d(IRenderer& renderer,
     const int32_t info_x = crest.right() + 14;
     const int32_t info_w = std::max(40, badge.right() - 12 - info_x);
     renderer.draw_text_squeezed("YOU ARE PLAYING AS", info_x, badge.y + 12, kTextMuted, FontSize::Px10, info_w);
-    const std::string team_label = std::string(kTeamColorNames[team]) + " Ants";
+    const std::string team_label = std::string(team_colors::color_name(local_team, custom)) + " Ants";
     renderer.draw_text_squeezed(team_label, info_x, badge.y + 28,
                                 (team == 3u && !custom[3].has_value()) ? kTextPrimary : accent, FontSize::Px20, info_w);
 
@@ -258,7 +256,7 @@ void render_match_countdown_3d(IRenderer& renderer,
     // Header title + local team subtitle with color pip
     pen.draw("Get ready to play!", c.x + c.w / 2, card.y(29.5), kGoldBright, 19.5, 1);
 
-    const std::string sub = std::string("You are the ") + kTeamColorNames[my_team] + " Ants.";
+    const std::string sub = std::string("You are the ") + team_colors::color_name(local_team, custom) + " Ants.";
     const int32_t sub_w = pen.width(sub, 12.0);
     const int32_t pip_sz = std::max<int32_t>(7, static_cast<int32_t>(std::lround(8.0 * card.scale.f)));
     const int32_t pip_gap = std::max<int32_t>(5, static_cast<int32_t>(std::lround(6.0 * card.scale.f)));
@@ -325,7 +323,7 @@ void render_match_countdown_3d(IRenderer& renderer,
         const LayoutRect pill = card.rect(kCardRowX + 8, ry + 5, 11, 11);
         draw_team_pill_3d(renderer, pill, static_cast<uint8_t>(seat), custom);
 
-        const CountdownRowWords words = countdown_row_words(who, mine, kTeamColorNames[seat]);
+        const CountdownRowWords words = countdown_row_words(who, mine, team_colors::color_name(static_cast<uint8_t>(seat), custom));
         const int32_t pad_r = std::max<int32_t>(5, static_cast<int32_t>(std::lround(6.0 * card.scale.f)));
         int32_t cursor_right = r.right() - pad_r;
 

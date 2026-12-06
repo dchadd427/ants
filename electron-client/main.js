@@ -314,9 +314,57 @@ function readLocalCommunityCatalog(communityDir) {
   return { described, pictured };
 }
 
+function resolveMapPreviewPath(fileName, options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const name = typeof fileName === 'string' ? fileName.trim() : '';
+  const lower = name.toLowerCase();
+  const previews3DDir = opts.previews3DDir || resolveResourcePath('assets', 'ui_3d', 'map_previews_3d');
+  const webFrontDir = opts.webFrontDir || resolveResourcePath('web', 'front');
+  const communityPreviewsDir = opts.communityPreviewsDir || path.join(resolveResourcePath('Community-Maps'), 'previews');
+  const pictured = opts.pictured instanceof Map ? opts.pictured : null;
+  const baseUrl = typeof opts.baseUrl === 'string' ? opts.baseUrl.trim().replace(/\/+$/, '') : '';
+  const serverThumb = typeof opts.serverThumb === 'string' ? opts.serverThumb.trim() : '';
+
+  let preview3d = '';
+  let preview2d = '';
+
+  if (OFFICIAL_PREVIEW_MAP[lower]) {
+    const file3d = path.join(previews3DDir, OFFICIAL_PREVIEW_MAP[lower]);
+    if (isExistingFile(file3d)) preview3d = pathToFileURL(file3d).href;
+    const file2d = path.join(webFrontDir, OFFICIAL_PREVIEW_MAP[lower]);
+    if (isExistingFile(file2d)) preview2d = pathToFileURL(file2d).href;
+  } else {
+    const stem = lower.replace(/\.lvl$/i, '');
+    if (/^[a-z0-9_-]{1,64}$/.test(stem)) {
+      const file3d = path.join(previews3DDir, `preview_${stem}.png`);
+      if (isExistingFile(file3d)) preview3d = pathToFileURL(file3d).href;
+    }
+    if (pictured && pictured.has(lower)) {
+      const picName = path.basename(pictured.get(lower));
+      const candidate2d = path.join(communityPreviewsDir, picName);
+      if (isExistingFile(candidate2d)) preview2d = pathToFileURL(candidate2d).href;
+    }
+  }
+
+  if (!preview2d && serverThumb) {
+    preview2d = serverThumb;
+  }
+  if (!preview3d && baseUrl && name && validMapName(name)) {
+    preview3d = `${baseUrl}/maps/previews_3d/${encodeURIComponent(name)}`;
+  }
+
+  return {
+    preview3d,
+    preview2d,
+    previewPath: preview3d || preview2d,
+    thumb: preview2d || serverThumb || '',
+  };
+}
+
 function listLocalDiskMaps() {
   const results = [];
   const webFrontDir = resolveResourcePath('web', 'front');
+  const previews3DDir = resolveResourcePath('assets', 'ui_3d', 'map_previews_3d');
   const communityDir = resolveResourcePath('Community-Maps');
   const communityPreviewsDir = path.join(communityDir, 'previews');
   const { described, pictured } = readLocalCommunityCatalog(communityDir);
@@ -335,15 +383,12 @@ function listLocalDiskMaps() {
       const lower = entry.name.toLowerCase();
       if (seenLower.has(lower)) continue;
       seenLower.add(lower);
-      let previewUrl = '';
-      if (OFFICIAL_PREVIEW_MAP[lower]) {
-        const candidate = path.join(webFrontDir, OFFICIAL_PREVIEW_MAP[lower]);
-        if (isExistingFile(candidate)) previewUrl = pathToFileURL(candidate).href;
-      } else if (pictured.has(lower)) {
-        const picName = path.basename(pictured.get(lower));
-        const candidate = path.join(communityPreviewsDir, picName);
-        if (isExistingFile(candidate)) previewUrl = pathToFileURL(candidate).href;
-      }
+      const resolvedPreviews = resolveMapPreviewPath(entry.name, {
+        previews3DDir,
+        webFrontDir,
+        communityPreviewsDir,
+        pictured,
+      });
 
       const meta = described.get(lower) || OFFICIAL_FALLBACK_DIMS[lower] || null;
       results.push({
@@ -364,8 +409,8 @@ function listLocalDiskMaps() {
         online: true,
         online_why: '',
         heavy: false,
-        thumb: '',
-        previewPath: previewUrl,
+        thumb: resolvedPreviews.thumb,
+        previewPath: resolvedPreviews.previewPath,
       });
     }
   };
@@ -384,6 +429,8 @@ async function listMaps() {
   }
 
   const baseUrl = getActiveServerUrl();
+  const previews3DDir = resolveResourcePath('assets', 'ui_3d', 'map_previews_3d');
+  const webFrontDir = resolveResourcePath('web', 'front');
   let serverRes = await fetchJsonWithTimeout(`${baseUrl}/maps/all`, 3500);
   if (!serverRes.ok || !serverRes.data || !Array.isArray(serverRes.data.maps)) {
     serverRes = await fetchJsonWithTimeout(`${baseUrl}/maps`, 3500);
@@ -408,6 +455,12 @@ async function listMaps() {
       const maker = typeof raw.maker === 'string' ? raw.maker : '';
       const serverThumb = resolveThumbUrl(raw.thumb);
       const category = isOriginal ? 'official' : maker ? 'approved' : 'community';
+      const resolvedPreviews = resolveMapPreviewPath(file, {
+        previews3DDir,
+        webFrontDir,
+        baseUrl,
+        serverThumb,
+      });
 
       if (existing) {
         existing.file = file;
@@ -425,9 +478,15 @@ async function listMaps() {
         if (typeof raw.online === 'boolean') existing.online = raw.online;
         if (typeof raw.online_why === 'string') existing.online_why = raw.online_why;
         if (typeof raw.heavy === 'boolean') existing.heavy = raw.heavy;
-        if (serverThumb) {
+        if (!existing.thumb && resolvedPreviews.thumb) {
+          existing.thumb = resolvedPreviews.thumb;
+        } else if (serverThumb && !existing.thumb) {
           existing.thumb = serverThumb;
-          if (!existing.previewPath) existing.previewPath = serverThumb;
+        }
+        if (resolvedPreviews.preview3d && !/map_previews_3d\//i.test(existing.previewPath || '')) {
+          existing.previewPath = resolvedPreviews.preview3d;
+        } else if (!existing.previewPath) {
+          existing.previewPath = resolvedPreviews.previewPath;
         }
       } else {
         byKey.set(key, {
@@ -448,10 +507,17 @@ async function listMaps() {
           online: raw.online !== false,
           online_why: typeof raw.online_why === 'string' ? raw.online_why : '',
           heavy: raw.heavy === true,
-          thumb: serverThumb,
-          previewPath: serverThumb,
+          thumb: resolvedPreviews.thumb,
+          previewPath: resolvedPreviews.previewPath,
         });
       }
+    }
+  }
+
+  for (const item of byKey.values()) {
+    if (!/map_previews_3d\//i.test(item.previewPath || '') && baseUrl && validMapName(item.file)) {
+      if (!item.thumb && item.previewPath) item.thumb = item.previewPath;
+      item.previewPath = `${baseUrl}/maps/previews_3d/${encodeURIComponent(item.file)}`;
     }
   }
 

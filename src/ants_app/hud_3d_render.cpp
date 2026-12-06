@@ -38,8 +38,6 @@ constexpr ColorRGBA kBtnHover{34, 46, 58, 232};
 constexpr ColorRGBA kBtnPress{12, 18, 24, 240};
 constexpr ColorRGBA kBtnActive{52, 42, 22, 228};
 
-constexpr std::array<const char*, 4> kTeamColorNames = {{"Green", "Red", "Blue", "Black"}};
-
 ColorRGBA with_alpha(ColorRGBA c, uint8_t a) noexcept {
     return ColorRGBA{c.r, c.g, c.b, a};
 }
@@ -57,24 +55,107 @@ void draw_glass_panel(IRenderer& renderer, const LayoutRect& r, ColorRGBA fill =
     }
 }
 
-/// Draws a crisp 100% procedural 8-tooth Gear icon button (zero 1998 sprites) that opens the Escape / Game Menu.
+/// Rasterizes a crisp 4x4 supersampled 8-tooth machined mechanical cogwheel (16x16 RGBA)
+/// with flat-topped trapezoidal teeth, thick solid gear ring, clean circular axle bore,
+/// subtle top-lit metallic bevel, and soft 1px drop shadow (zero 1998 sprites, zero spiky dots).
+const std::array<uint8_t, 16u * 16u * 4u>& gear_icon_rgba(int state_idx, ColorRGBA fg) noexcept {
+    struct Entry {
+        bool ready{false};
+        ColorRGBA fg{};
+        std::array<uint8_t, 16u * 16u * 4u> px{};
+    };
+    static std::array<Entry, 4> cache{};
+    const size_t slot = static_cast<size_t>(std::clamp(state_idx, 0, 3));
+    Entry& e = cache[slot];
+    if (e.ready && e.fg.r == fg.r && e.fg.g == fg.g && e.fg.b == fg.b && e.fg.a == fg.a) {
+        return e.px;
+    }
+
+    constexpr int kSz = 16;
+    constexpr float kCx = 7.5f;
+    constexpr float kCy = 7.5f;
+    constexpr float kPi = 3.14159265358979323846f;
+    constexpr float kTwoPi = 2.0f * kPi;
+    constexpr float kSector = kTwoPi / 8.0f;  // 8 evenly-spaced mechanical teeth
+
+    auto inside_gear = [](float dx, float dy) noexcept -> bool {
+        const float r = std::sqrt(dx * dx + dy * dy);
+        // Clean circular center axle cutout
+        if (r < 2.25f) return false;
+        // Thick, solid circular cog body ring
+        if (r <= 4.85f) return true;
+        if (r > 6.95f) return false;
+        // 8 chunky flat-topped trapezoidal teeth seamlessly joined to the body ring
+        float ang = std::atan2(dy, dx);
+        if (ang < 0.0f) ang += kTwoPi;
+        const float rel = std::fmod(ang + kSector * 0.5f, kSector) - kSector * 0.5f;
+        const float u = std::clamp((r - 4.85f) / (6.95f - 4.85f), 0.0f, 1.0f);
+        // Wide root tapering slightly to a crisp machined flat tip
+        const float half_w = 0.255f - 0.075f * u;
+        return std::fabs(rel) <= half_w;
+    };
+
+    for (int py = 0; py < kSz; ++py) {
+        for (int px_i = 0; px_i < kSz; ++px_i) {
+            int hits = 0;
+            int sh_hits = 0;
+            for (int sy = 0; sy < 4; ++sy) {
+                for (int sx = 0; sx < 4; ++sx) {
+                    const float fx = static_cast<float>(px_i) + (static_cast<float>(sx) + 0.5f) * 0.25f - kCx;
+                    const float fy = static_cast<float>(py) + (static_cast<float>(sy) + 0.5f) * 0.25f - kCy;
+                    if (inside_gear(fx, fy)) ++hits;
+                    if (inside_gear(fx, fy - 0.85f)) ++sh_hits;
+                }
+            }
+            const float cov = static_cast<float>(hits) / 16.0f;
+            const float sh_cov = static_cast<float>(sh_hits) / 16.0f * (1.0f - cov);
+            // Gentle top-to-bottom metallic bevel shading across the gear face
+            const float grad = std::clamp(1.09f - 0.18f * (static_cast<float>(py) / 15.0f), 0.88f, 1.12f);
+            const float r_fg = std::min(255.0f, static_cast<float>(fg.r) * grad);
+            const float g_fg = std::min(255.0f, static_cast<float>(fg.g) * grad);
+            const float b_fg = std::min(255.0f, static_cast<float>(fg.b) * grad);
+            const float a_fg = cov * (static_cast<float>(fg.a) / 255.0f);
+            const float a_sh = sh_cov * 0.62f;
+            const float a_out = a_fg + a_sh * (1.0f - a_fg);
+            const size_t off = static_cast<size_t>((py * kSz + px_i) * 4);
+            if (a_out > 1e-4f) {
+                const float inv = 1.0f / a_out;
+                e.px[off + 0] = static_cast<uint8_t>(std::clamp(std::lround((r_fg * a_fg + 5.0f * a_sh * (1.0f - a_fg)) * inv), 0L, 255L));
+                e.px[off + 1] = static_cast<uint8_t>(std::clamp(std::lround((g_fg * a_fg + 8.0f * a_sh * (1.0f - a_fg)) * inv), 0L, 255L));
+                e.px[off + 2] = static_cast<uint8_t>(std::clamp(std::lround((b_fg * a_fg + 12.0f * a_sh * (1.0f - a_fg)) * inv), 0L, 255L));
+                e.px[off + 3] = static_cast<uint8_t>(std::clamp(std::lround(a_out * 255.0f), 0L, 255L));
+            } else {
+                e.px[off + 0] = e.px[off + 1] = e.px[off + 2] = e.px[off + 3] = 0u;
+            }
+        }
+    }
+    e.fg = fg;
+    e.ready = true;
+    return e.px;
+}
+
+/// Draws a crisp 100% procedural 8-tooth machined Gear icon button (zero 1998 sprites) that opens the Escape / Game Menu.
 void draw_gear_button(IRenderer& renderer, const LayoutRect& r, bool hovered, bool pressed, bool active) {
     if (r.w <= 4 || r.h <= 4) return;
     ColorRGBA bg = kBtnIdle;
     ColorRGBA border = ColorRGBA{148, 166, 186, 56};
     ColorRGBA fg = ColorRGBA{214, 224, 236, 240};
+    int state_idx = 0;
     if (pressed) {
         bg = kBtnPress;
         border = kAmber;
         fg = kAmber;
+        state_idx = 3;
     } else if (active) {
         bg = kBtnActive;
         border = kAmber;
         fg = kAmber;
+        state_idx = 2;
     } else if (hovered) {
         bg = kBtnHover;
         border = with_alpha(kAmber, 200);
         fg = ColorRGBA{252, 226, 152, 255};
+        state_idx = 1;
     }
 
     renderer.fill_rect(r.x, r.y, r.w, r.h, bg);
@@ -84,34 +165,10 @@ void draw_gear_button(IRenderer& renderer, const LayoutRect& r, bool hovered, bo
                            ColorRGBA{255, 255, 255, hovered ? uint8_t{36} : uint8_t{18}});
     }
 
-    const int32_t cx = r.x + r.w / 2;
-    const int32_t cy = r.y + r.h / 2 + (pressed ? 1 : 0);
-
-    // Subtle dark drop shadow behind gear silhouette
-    const ColorRGBA shadow{4, 7, 10, 160};
-    renderer.fill_rect(cx - 4, cy - 3, 9, 8, shadow);
-    renderer.fill_rect(cx - 3, cy - 4, 7, 10, shadow);
-
-    // 8 procedural gear teeth (N, S, E, W, NE, NW, SE, SW)
-    renderer.fill_rect(cx - 1, cy - 6, 2, 2, fg);   // N
-    renderer.fill_rect(cx - 1, cy + 4, 2, 2, fg);   // S
-    renderer.fill_rect(cx - 6, cy - 1, 2, 2, fg);   // W
-    renderer.fill_rect(cx + 4, cy - 1, 2, 2, fg);   // E
-    renderer.fill_rect(cx - 5, cy - 5, 2, 2, fg);   // NW
-    renderer.fill_rect(cx + 3, cy - 5, 2, 2, fg);   // NE
-    renderer.fill_rect(cx - 5, cy + 3, 2, 2, fg);   // SW
-    renderer.fill_rect(cx + 3, cy + 3, 2, 2, fg);   // SE
-
-    // Smooth circular gear ring
-    renderer.fill_rect(cx - 3, cy - 4, 6, 8, fg);
-    renderer.fill_rect(cx - 4, cy - 3, 8, 6, fg);
-
-    // Center axle cutout
-    renderer.fill_rect(cx - 2, cy - 2, 4, 4, bg);
-    renderer.draw_rect(cx - 2, cy - 2, 4, 4, ColorRGBA{8, 12, 16, 180});
-
-    // Subtle specular glint on upper-left rim
-    renderer.fill_rect(cx - 2, cy - 4, 3, 1, ColorRGBA{255, 255, 255, hovered || active ? uint8_t{120} : uint8_t{72}});
+    const int32_t gx = r.x + (r.w - 16) / 2;
+    const int32_t gy = r.y + (r.h - 16) / 2 + (pressed ? 1 : 0);
+    const auto& rgba = gear_icon_rgba(state_idx, fg);
+    renderer.draw_rgba_blended(gx, gy, 16, 16, rgba.data());
 }
 
 /// Draws the unobtrusive translucent corner chip shown while 3D chat is auto-hidden.
@@ -510,7 +567,7 @@ void Hud3D::render(IRenderer& renderer,
             ? world.player_eggs[params.local_team] : 0u;
         draw_anthill_emblem(renderer, badge, params.local_team, custom_team_colors_);
 
-        const std::string title = std::string(kTeamColorNames[params.local_team & 3u]) + " Anthill";
+        const std::string title = std::string(team_colors::color_name(params.local_team, custom_team_colors_)) + " Anthill";
         const std::string sub = (eggs > 0) ? ("Eggs Ready: " + std::to_string(eggs)) : "No Eggs Available";
         renderer.draw_text_squeezed(title, info_x, card.y + 7, kTextPrimary, FontSize::Px14, info_w);
         renderer.draw_text_squeezed(sub, info_x, card.y + 23, eggs > 0 ? kAmber : kTextMuted, FontSize::Px10, info_w);

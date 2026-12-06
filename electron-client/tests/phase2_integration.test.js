@@ -254,7 +254,7 @@ test('#63 & #64 & #66: Host colony color matrix, /hub/ws room_colors sync, 0xFFF
   const bridgeJs = readText('renderer/platform_bridge.js');
   const devStackMod = require('../scripts/dev_stack');
 
-  // #63: 4 classic presets + custom color button to the right + 8 curated swatches + native color input + Reset Preset + lobbyClient.move
+  // #63: 4 classic presets + custom color button to the right + 8 curated swatches + native color input + Reset to classic + lobbyClient.move
   for (const hex of ['#22c55e', '#ef4444', '#3b82f6', '#3a3f4a']) {
     assert.ok(appJs.includes(hex), `app.js must define classic preset ${hex}`);
   }
@@ -264,7 +264,7 @@ test('#63 & #64 & #66: Host colony color matrix, /hub/ws room_colors sync, 0xFFF
   assert.ok(appJs.includes('color-preset-btn'), 'app.js renders classic preset swatch buttons');
   assert.ok(appJs.includes('color-custom-btn'), 'app.js renders custom color button to the right of presets');
   assert.ok(appJs.includes("nativeInput.type = 'color'"), 'app.js includes full-spectrum native color input');
-  assert.ok(appJs.includes('Reset Preset'), 'app.js includes Reset Preset button');
+  assert.ok(appJs.includes('Reset to ${meta.shortName}'), 'app.js includes Reset to classic color button');
   assert.ok(appJs.includes('Host controls colony colors'), 'app.js shows read-only guest tooltip');
   assert.ok(appJs.includes('state.lobbyClient.move('), 'app.js wires host seat swap via lobbyClient.move');
   assert.ok(appJs.includes("t: 'room_colors'"), 'app.js broadcasts room_colors over /hub/ws');
@@ -401,4 +401,311 @@ test('#77 & #85: Mobile responsive layout, slide-over Players drawer, safe-area 
   assert.ok(bridgeJs.includes('root.location.origin'), 'platform_bridge.js uses window.location.origin for web server URLs');
   assert.ok(bridgeJs.includes('192\\.168\\.'), 'platform_bridge.js recognizes RFC1918 LAN dev hosts');
   assert.ok(appJs.includes('setMobilePlayersDrawer'), 'app.js wires mobile slide-over Players drawer');
+});
+
+test('Compact Zero-Scroll Lobby, Click-to-Open / Auto-Close Map Picker Modal, and START GAME offline unlock', () => {
+  const html = readText('renderer/index.html');
+  const stylesCss = readText('renderer/styles.css');
+  const appJs = readText('renderer/app.js');
+  const mainJs = readText('main.js');
+
+  // Compact Selected Map Card + Click-to-Open Map Picker Modal in index.html
+  for (const id of [
+    'lobbySelectedMapCard',
+    'lobbySelectedMapImg',
+    'lobbySelectedMapTitle',
+    'btnOpenMapPicker',
+    'btnQuickRandomMap',
+    'lobbyMapGuestHint',
+    'mapPickerModal',
+    'btnCloseMapPicker',
+    'mapPickerMount',
+    'mapCatalogCountBadge',
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), `index.html must define #${id}`);
+  }
+
+  // #mapPickerModal must be collapsed/hidden by default (native <dialog> without open attribute)
+  const dialogTagMatch = /<dialog\b[^>]*id="mapPickerModal"[^>]*>/i.exec(html);
+  assert.ok(dialogTagMatch, 'index.html must define <dialog id="mapPickerModal">');
+  assert.ok(!/\bopen\b/i.test(dialogTagMatch[0]), '#mapPickerModal must be closed/collapsed by default');
+  assert.match(dialogTagMatch[0], /closedby="any"/i, '#mapPickerModal must enable light-dismiss via closedby="any"');
+
+  // Compact layout & modal CSS rules
+  assert.ok(stylesCss.includes('.lobby-grid'), 'styles.css styles compact .lobby-grid');
+  assert.ok(stylesCss.includes('@container (min-width: 550px)'), 'styles.css adapts seats to 2x2 and rules to 4-col on desktop');
+  assert.ok(stylesCss.includes('width: min(1060px, 94vw);'), 'styles.css sizes map picker modal spaciously');
+  assert.ok(stylesCss.includes('height: min(760px, 88vh);'), 'styles.css bounds map picker modal height');
+  assert.ok(stylesCss.includes('overscroll-behavior: contain'), 'styles.css prevents scroll chaining under modal dialog');
+
+  // Auto-close on map selection + Safari light-dismiss fallback + START GAME offline unlock in app.js
+  const pickerCreateBlock = /function ensureMapPicker\(\) \{[\s\S]*?\n  \}/.exec(appJs);
+  assert.ok(pickerCreateBlock, 'ensureMapPicker function found in app.js');
+  assert.ok(pickerCreateBlock[0].includes('closeMapPickerModal()'), 'Selecting a map inside AntsMapPicker must auto-close #mapPickerModal');
+  assert.ok(pickerCreateBlock[0].includes('renderSelectedMapCard()'), 'Selecting a map must immediately update #lobbySelectedMapCard');
+  assert.ok(pickerCreateBlock[0].includes('getFallbackImageSrc:'), 'AntsMapPicker must wire 2D fallback image resolver');
+  assert.ok(appJs.includes('openMapPickerModal'), 'app.js implements openMapPickerModal');
+  assert.ok(appJs.includes('pickQuickRandomMap'), 'app.js implements quick random map button');
+  assert.ok(appJs.includes("'closedBy' in HTMLDialogElement.prototype"), 'app.js includes Safari fallback for dialog closedby');
+
+  // Preserve START GAME offline unlock fix in app.js + configureDesktopGameWsHeaders in main.js
+  assert.ok(appJs.includes('connectUnlockTimer'), 'app.js preserves connectUnlockTimer unlock guard for START GAME');
+  assert.match(
+    appJs,
+    /st === ['"]offline['"][\s\S]{0,200}state\.lobby\.connecting = false/,
+    'app.js clears state.lobby.connecting on offline status so START GAME stays unlocked'
+  );
+  assert.match(mainJs, /function configureDesktopGameWsHeaders\(/, 'main.js preserves configureDesktopGameWsHeaders()');
+  assert.match(mainJs, /configureDesktopGameWsHeaders\(\);/, 'main.js invokes configureDesktopGameWsHeaders() on startup');
+});
+
+test('On-demand cached 3D map previews (/maps/previews_3d/) in dev_stack.js, main.js, platform_bridge.js, app.js, and map_picker.js', async () => {
+  const os = require('node:os');
+  const devStackSrc = readText('scripts/dev_stack.js');
+  const mainJs = readText('main.js');
+  const bridgeJs = readText('renderer/platform_bridge.js');
+  const appJs = readText('renderer/app.js');
+  const devStackMod = require('../scripts/dev_stack');
+
+  // Route & cleanup wiring checks
+  const idx3d = devStackSrc.indexOf("p.startsWith('/maps/previews_3d/')");
+  const idxProxy = devStackSrc.indexOf("p === '/maps' || p.startsWith('/maps/')");
+  assert.ok(idx3d > 0 && idxProxy > idx3d, 'dev_stack.js must handle /maps/previews_3d/ before /maps/ proxy');
+  assert.ok(devStackSrc.includes('closePreviewCache3D();'), 'dev_stack.js cleans up preview cache worker on shutdown()');
+  assert.ok(mainJs.includes('function resolveMapPreviewPath('), 'main.js defines resolveMapPreviewPath');
+  assert.ok(mainJs.includes("'map_previews_3d'"), 'main.js checks assets/ui_3d/map_previews_3d first');
+  assert.ok(bridgeJs.includes('/maps/previews_3d/'), 'platform_bridge.js prefers /maps/previews_3d/');
+  assert.ok(appJs.includes('/maps/previews_3d/'), 'app.js prefers /maps/previews_3d/');
+  assert.ok(appJs.includes('toFallbackImageSrc'), 'app.js defines legacy 2D fallback resolver');
+
+  // Exercise servePreview3DRequest directly (traversal rejection, static official serve, on-demand cache, clean 404 fallback)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-prev3d-test-'));
+  const official3DDir = path.join(tmpDir, 'official3d');
+  const renderedDir = path.join(tmpDir, 'cache');
+  fs.mkdirSync(official3DDir, { recursive: true });
+  fs.mkdirSync(renderedDir, { recursive: true });
+
+  const fakeOfficialPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  const fakeCommunityPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 4, 5, 6, 7]);
+  fs.writeFileSync(path.join(official3DDir, 'preview_treasure.png'), fakeOfficialPng);
+  const renderedPath = path.join(renderedDir, 'CustomArena.png');
+  fs.writeFileSync(renderedPath, fakeCommunityPng);
+
+  const makeMockRes = () => {
+    const out = { status: 0, headers: {}, body: null };
+    return {
+      out,
+      setHeader(k, v) { out.headers[k.toLowerCase()] = v; },
+      writeHead(code, hdrs) {
+        out.status = code;
+        if (hdrs) {
+          for (const [k, v] of Object.entries(hdrs)) out.headers[k.toLowerCase()] = v;
+        }
+      },
+      end(data) { out.body = data === undefined ? null : Buffer.isBuffer(data) ? data : Buffer.from(String(data)); },
+    };
+  };
+
+  try {
+    // 1. Path traversal rejected with 404 + no-store
+    const rTrav = makeMockRes();
+    await devStackMod.servePreview3DRequest({ method: 'GET', headers: {} }, rTrav, '..%2Fsecret.png', {
+      official3DDir,
+      previewCache: { async getOrRenderPreview() { throw new Error('must not be called'); } },
+    });
+    assert.equal(rTrav.out.status, 404);
+    assert.equal(rTrav.out.headers['cache-control'], 'no-store');
+
+    // 2. Official static 3D PNG served directly with immutable Cache-Control
+    const rOff = makeMockRes();
+    await devStackMod.servePreview3DRequest({ method: 'GET', headers: {} }, rOff, 'TREASURE.LVL', {
+      official3DDir,
+      previewCache: { async getOrRenderPreview() { throw new Error('must not call renderer for official pre-rendered PNG'); } },
+    });
+    assert.equal(rOff.out.status, 200);
+    assert.equal(rOff.out.headers['content-type'], 'image/png');
+    assert.equal(rOff.out.headers['cache-control'], 'public, max-age=31536000, immutable');
+    assert.deepEqual(rOff.out.body, fakeOfficialPng);
+
+    // 3. Community map calls previewCache.getOrRenderPreview and serves immutable PNG
+    const seenCalls = [];
+    const rComm = makeMockRes();
+    await devStackMod.servePreview3DRequest({ method: 'GET', headers: {} }, rComm, 'CustomArena.lvl', {
+      official3DDir,
+      previewCache: {
+        async getOrRenderPreview(name) {
+          seenCalls.push(name);
+          return { ok: true, filePath: renderedPath, cached: false, contentType: 'image/png' };
+        },
+      },
+    });
+    assert.deepEqual(seenCalls, ['CustomArena.lvl']);
+    assert.equal(rComm.out.status, 200);
+    assert.equal(rComm.out.headers['cache-control'], 'public, max-age=31536000, immutable');
+    assert.deepEqual(rComm.out.body, fakeCommunityPng);
+
+    // 4. Failed render cleanly returns 404 + no-store (never immutable)
+    const rFail = makeMockRes();
+    await devStackMod.servePreview3DRequest({ method: 'GET', headers: {} }, rFail, 'MissingMap.lvl', {
+      official3DDir,
+      previewCache: { async getOrRenderPreview() { return { ok: false }; } },
+    });
+    assert.equal(rFail.out.status, 404);
+    assert.equal(rFail.out.headers['cache-control'], 'no-store');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // Exercise AntsMapPicker 3D -> 2D -> initials automatic <img onerror> fallback chain
+  const MapPicker = require('../renderer/map_picker');
+  const mockListeners = [];
+  class MiniNode {
+    constructor(tag, doc) {
+      this.tagName = String(tag || 'DIV').toUpperCase();
+      this.ownerDocument = doc;
+      this.childNodes = [];
+      this.parentNode = null;
+      this.dataset = {};
+      this.listeners = {};
+      this.textContent = '';
+      this.className = '';
+      this.src = '';
+      this.classList = {
+        set: new Set(),
+        add(...ns) { ns.forEach((n) => n && this.set.add(n)); },
+        remove(...ns) { ns.forEach((n) => this.set.delete(n)); },
+        toggle(n, f) { const on = f !== undefined ? Boolean(f) : !this.set.has(n); if (on) this.set.add(n); else this.set.delete(n); return on; },
+        contains(n) { return this.set.has(n); },
+      };
+    }
+    get firstChild() { return this.childNodes[0] || null; }
+    appendChild(c) {
+      if (c.tagName === '#FRAGMENT') { c.childNodes.slice().forEach((n) => this.appendChild(n)); c.childNodes = []; return c; }
+      c.parentNode = this; this.childNodes.push(c); return c;
+    }
+    removeChild(c) { const i = this.childNodes.indexOf(c); if (i !== -1) { this.childNodes.splice(i, 1); c.parentNode = null; } return c; }
+    replaceChild(n, o) { const i = this.childNodes.indexOf(o); if (i !== -1) { this.childNodes[i] = n; n.parentNode = this; o.parentNode = null; } return o; }
+    setAttribute() {}
+    removeAttribute() {}
+    addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); mockListeners.push([this, t, fn]); }
+    removeEventListener() {}
+    findAll(pred, out = []) { if (pred(this)) out.push(this); this.childNodes.forEach((c) => c.findAll(pred, out)); return out; }
+  }
+  const doc = {
+    createElement(t) { return new MiniNode(t, doc); },
+    createElementNS(_ns, t) { return new MiniNode(t, doc); },
+    createDocumentFragment() { return new MiniNode('#FRAGMENT', doc); },
+  };
+  const mount = doc.createElement('div');
+  const picker = MapPicker.create({
+    container: mount,
+    getImageSrc: (m) => `http://127.0.0.1:8080/maps/previews_3d/${encodeURIComponent(m.file)}`,
+    getFallbackImageSrc: (m) => m.thumb,
+  });
+  picker.setMaps([{ file: 'TestMap.lvl', width: 40, height: 40, thumb: 'http://127.0.0.1:8080/maps/previews/TestMap.webp' }]);
+  const cardImgs = mount.findAll((n) => n.tagName === 'IMG' && n.className === 'amp-card-img');
+  assert.equal(cardImgs.length, 1);
+  assert.equal(cardImgs[0].src, 'http://127.0.0.1:8080/maps/previews_3d/TestMap.lvl');
+  // First error falls back to 2D thumb
+  cardImgs[0].listeners.error.forEach((fn) => fn());
+  assert.equal(cardImgs[0].src, 'http://127.0.0.1:8080/maps/previews/TestMap.webp');
+  assert.ok(cardImgs[0].parentNode, 'img stays mounted after switching to 2D fallback');
+  // Second error falls back to stylized initials tile
+  cardImgs[0].listeners.error.forEach((fn) => fn());
+  assert.equal(cardImgs[0].parentNode, null, 'img replaced with initials fallback after both 3D and 2D fail');
+  picker.destroy();
+});
+
+test('Custom colony colors dynamically update seat & team labels instead of classic Red/Blue/Black Colony', () => {
+  const appJs = readText('renderer/app.js');
+
+  assert.match(appJs, /function describeColorName\(hex\)/, 'app.js defines describeColorName');
+  assert.match(appJs, /function getSeatColorShortName\(seatIdx\)/, 'app.js defines getSeatColorShortName');
+  assert.match(appJs, /function getSeatColonyName\(seatIdx\)/, 'app.js defines getSeatColonyName');
+  assert.ok(appJs.includes("el('span', 'seat-colony-name', getSeatColonyName(idx))"), 'renderSeatCards uses dynamic getSeatColonyName(idx)');
+  assert.ok(appJs.includes('colonyNameEl.textContent = getSeatColonyName(idx)'), 'applySeatCardAccentStyle live-updates .seat-colony-name');
+  assert.ok(appJs.includes('SEAT_META.map((_, i) => getSeatColorShortName(i))'), 'renderCustomTeamsBar uses dynamic custom color names');
+  assert.ok(appJs.includes('popTitle.textContent = `${dynamicName} Color`'), 'color popover title dynamically updates with custom color name');
+
+  const sanitizeMatch = /function sanitizeCustomColorHex\(raw\) \{[\s\S]*?\n  \}/.exec(appJs);
+  const describeMatch = /function describeColorName\(hex\) \{[\s\S]*?\n  \}/.exec(appJs);
+  assert.ok(sanitizeMatch && describeMatch, 'extract sanitizeCustomColorHex and describeColorName');
+  const describeColorName = new Function(`${sanitizeMatch[0]}\n${describeMatch[0]}\nreturn describeColorName;`)();
+
+  // Verify all 8 curated custom swatches map to accurate human color names (never stale classic names)
+  const expectedSwatches = [
+    ['#9b59b6', 'Purple'],
+    ['#06b6d4', 'Cyan'],
+    ['#f59e0b', 'Gold'],
+    ['#ec4899', 'Pink'],
+    ['#14b8a6', 'Teal'],
+    ['#f97316', 'Orange'],
+    ['#84cc16', 'Lime'],
+    ['#cbd5e1', 'Silver'],
+  ];
+  for (const [hex, expected] of expectedSwatches) {
+    assert.equal(describeColorName(hex), expected, `${hex} must resolve to ${expected}`);
+  }
+
+  // Verify additional HSL buckets (achromatic, brown, crimson, mint, blue, indigo, violet, magenta, yellow)
+  assert.equal(describeColorName('#000000'), 'Black');
+  assert.equal(describeColorName('#2b2b2b'), 'Charcoal');
+  assert.equal(describeColorName('#808080'), 'Gray');
+  assert.equal(describeColorName('#ffffff'), 'White');
+  assert.equal(describeColorName('#5c3a21'), 'Brown');
+  assert.equal(describeColorName('#8b0000'), 'Crimson');
+  assert.equal(describeColorName('#98ff98'), 'Mint');
+  assert.equal(describeColorName('#1d4ed8'), 'Blue');
+  assert.equal(describeColorName('#5b21b6'), 'Indigo');
+  assert.equal(describeColorName('#d8b4fe'), 'Violet');
+  assert.equal(describeColorName('#ff00ff'), 'Magenta');
+  assert.equal(describeColorName('#facc15'), 'Gold');
+  assert.equal(describeColorName('#ffff00'), 'Yellow');
+});
+
+test('Mobile 3-tab bottom bar (#mobileBottomTabs) & single-pane phone layout (<= 768px / <= 500px height)', () => {
+  const html = readText('renderer/index.html');
+  const stylesCss = readText('renderer/styles.css');
+  const appJs = readText('renderer/app.js');
+
+  // 1. Markup: #mobileBottomTabs with 3 equal tabs, dynamic games label, unread chat badge, live players count badge
+  for (const snippet of [
+    'id="mobileBottomTabs"',
+    'role="tablist"',
+    'id="mobileTabGames"',
+    'data-mobile-tab="games"',
+    'id="mobileTabGamesLabel"',
+    'id="mobileTabChat"',
+    'data-mobile-tab="chat"',
+    'id="mobileTabChatBadge"',
+    'id="mobileTabPlayers"',
+    'data-mobile-tab="players"',
+    'id="mobileTabPlayersBadge"',
+  ]) {
+    assert.ok(html.includes(snippet), `index.html must include ${snippet}`);
+  }
+
+  // 2. CSS: hidden on desktop, single-pane switching on <= 768px or <= 500px height, safe-area inset, >= 48px targets, zero overlap wrapping
+  assert.match(stylesCss, /\.mobile-tab-bar\s*\{\s*display:\s*none;/, 'mobile bottom tab bar must stay hidden on desktop');
+  assert.ok(stylesCss.includes('@media (max-width: 768px), (max-height: 500px)'), 'styles.css defines beta-style phone & landscape breakpoint');
+  assert.ok(stylesCss.includes('body[data-mobile-tab="chat"] #chatFull'), 'styles.css expands #chatFull full-height when Chat tab active');
+  assert.ok(stylesCss.includes('body[data-mobile-tab="players"] #rightSidebar'), 'styles.css shows #rightSidebar full-height when Players tab active');
+  assert.ok(stylesCss.includes('body:not([data-mobile-tab="chat"]):not([data-mobile-tab="players"]) #chatFull'), 'styles.css hides chat & sidebar when Games tab active');
+  assert.ok(stylesCss.includes('min-height: 48px;'), 'styles.css enforces >= 48px touch target height on mobile bottom tabs');
+  assert.ok(stylesCss.includes('max(6px, env(safe-area-inset-bottom'), 'styles.css pads mobile bottom bar above safe-area inset');
+  assert.ok(stylesCss.includes('.mobile-tab-bar {'), 'styles.css styles .mobile-tab-bar');
+  assert.ok(stylesCss.includes('@media (max-height: 500px)'), 'styles.css compacts top & bottom bars on landscape phones');
+
+  // 3. JS: setMobileTab, dynamic Games/Room/History/Maps label, unread chat counter + reset, players badge sync
+  assert.match(appJs, /function isMobileTabMode\(/, 'app.js defines isMobileTabMode()');
+  assert.match(appJs, /function updateMobileTabLabels\(/, 'app.js defines updateMobileTabLabels()');
+  assert.match(appJs, /function updateMobileTabBadges\(/, 'app.js defines updateMobileTabBadges()');
+  assert.match(appJs, /function setMobileTab\(tab\)/, 'app.js defines setMobileTab(tab)');
+  assert.ok(appJs.includes('document.body.dataset.mobileTab = next;'), 'setMobileTab syncs document.body.dataset.mobileTab');
+  assert.ok(appJs.includes("lbl.textContent = 'Room'"), 'mobile Games tab switches label to Room inside lobby');
+  assert.ok(appJs.includes("lbl.textContent = 'History'"), 'mobile Games tab switches label to History inside match history');
+  assert.ok(appJs.includes("lbl.textContent = 'Maps'"), 'mobile Games tab switches label to Maps inside map maker');
+  assert.ok(appJs.includes('state.mobileChatUnread++'), 'incoming chat increments mobile unread counter when not on chat tab');
+  assert.ok(appJs.includes('state.mobileChatUnread = 0;'), 'tapping Chat tab resets mobile unread counter to 0');
+  assert.ok(appJs.includes("const mobBottomTabs = $('mobileBottomTabs');"), 'wireEvents binds click handlers on #mobileBottomTabs');
 });
