@@ -808,7 +808,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     ripples_.clear();
     carried_lunchboxes_.clear();
 
-    units_.collect(scene, z, min_tx, max_tx, min_tz, max_tz, view.time_sec, ripples_, carried_lunchboxes_);
+    units_.collect(scene, z, min_tx, max_tx, min_tz, max_tz, view.time_sec, ripples_, carried_lunchboxes_, &grid);
     items_.collect(bundle_, tex_lib_, instance_vbo_, world, archive, scene, view.hud_team_id,
                    min_tx, max_tx, min_tz, max_tz, view.time_sec, carried_lunchboxes_);
 

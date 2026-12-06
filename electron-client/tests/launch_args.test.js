@@ -164,6 +164,51 @@ test('buildGameArgs passes --seat-key for valid 32-hex keys when online and igno
   assert.ok(!offlineArgs.includes('--seat-key'));
 });
 
+test('buildGameArgs passes --name-pass for valid Protocol 29 passes when online and ignores invalid or offline passes', () => {
+  const validPass = '1893456000.0123456789abcdef0123456789abcdef';
+  const onlineArgs = buildGameArgs(
+    {
+      joinUrl: 'https://beta.playants.org',
+      room: 'room-1',
+      name: 'Alice',
+      namePass: `  ${validPass}  `,
+    },
+    BASE_SETTINGS
+  );
+  assert.ok(onlineArgs.includes('--name-pass'));
+  assert.equal(onlineArgs[onlineArgs.indexOf('--name-pass') + 1], validPass);
+  assert.equal(onlineArgs[onlineArgs.indexOf('--name') + 1], 'Alice');
+
+  const badPasses = [
+    '',
+    '0.0123456789abcdef0123456789abcdef',
+    '1893456000.0123456789ABCDEF0123456789ABCDEF',
+    '1893456000.short',
+    'not-a-pass',
+    '1893456000.0123456789abcdef0123456789abcdef --extra',
+  ];
+  for (const bad of badPasses) {
+    const args = buildGameArgs(
+      {
+        joinUrl: 'https://beta.playants.org',
+        room: 'room-1',
+        namePass: bad,
+      },
+      BASE_SETTINGS
+    );
+    assert.ok(!args.includes('--name-pass'), `expected invalid namePass "${bad}" to be ignored`);
+  }
+
+  const offlineArgs = buildGameArgs(
+    {
+      map: 'TREASURE.LVL',
+      namePass: validPass,
+    },
+    BASE_SETTINGS
+  );
+  assert.ok(!offlineArgs.includes('--name-pass'));
+});
+
 test('buildGameArgs passes --lighting preset for both online and offline launches and ignores invalid values', () => {
   const presets = ['day', 'sunset', 'night', 'twilight', 'overcast'];
   for (const preset of presets) {

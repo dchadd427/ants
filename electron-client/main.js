@@ -1099,6 +1099,16 @@ async function launchGame(options) {
     }
   }
 
+  if (isOnlineLaunch && !opts.namePass) {
+    const playIdentity = await fetchHubPlayIdentity(baseUrl);
+    if (playIdentity && playIdentity.pass) {
+      opts.namePass = playIdentity.pass;
+      if (playIdentity.name) {
+        opts.name = playIdentity.name;
+      }
+    }
+  }
+
   const args = buildGameArgs(opts, settings);
   const autoMinimize =
     typeof opts.autoMinimize === 'boolean'
@@ -1310,16 +1320,62 @@ function setupAutoUpdater() {
   return updater;
 }
 
-async function getDevAuthUser(baseUrl) {
+async function fetchHubSessionCookieHeader(baseUrl) {
   try {
     const cookies = await session.defaultSession.cookies.get({ url: baseUrl });
-    const found = cookies.find((c) => c && c.name === 'ants_dev_user' && c.value);
-    if (!found) return '';
-    try {
-      return decodeURIComponent(found.value).trim();
-    } catch (_err) {
-      return String(found.value).trim();
-    }
+    const wanted = cookies.filter(
+      (c) => c && c.value && (c.name === '__Host-ants_hub' || c.name === 'ants_dev_user')
+    );
+    return wanted.map((c) => `${c.name}=${c.value}`).join('; ');
+  } catch (_err) {
+    return '';
+  }
+}
+
+async function fetchHubPlayIdentity(baseUrl) {
+  let targetOrigin = '';
+  try {
+    targetOrigin = new URL(baseUrl).origin;
+  } catch (_err) {
+    return null;
+  }
+  const cookieHeader = await fetchHubSessionCookieHeader(baseUrl);
+  if (!cookieHeader) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const response = await fetch(`${baseUrl}/hub/me`, {
+      method: 'GET',
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        Origin: targetOrigin,
+        'Sec-Fetch-Site': 'same-origin',
+        Cookie: cookieHeader,
+      },
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    if (!data || typeof data !== 'object') return null;
+    const play = data.play && typeof data.play === 'object' ? data.play : null;
+    const youName = data.you && typeof data.you.name === 'string' ? data.you.name.trim() : '';
+    const playName = play && typeof play.name === 'string' ? play.name.trim() : youName;
+    const playPass = play && typeof play.pass === 'string' ? play.pass.trim() : '';
+    if (!playName && !playPass) return null;
+    return { name: playName, pass: playPass };
+  } catch (_err) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function getDevAuthUser(baseUrl) {
+  try {
+    const identity = await fetchHubPlayIdentity(baseUrl);
+    return identity && identity.name ? identity.name : '';
   } catch (_err) {
     return '';
   }
@@ -1415,17 +1471,6 @@ async function loginDiscord() {
       if (p.startsWith('/hub/login') || p.startsWith('/hub/callback')) return;
       if (p === '/' || p.startsWith('/hub/') || (await hasHubAuthCookie(baseUrl))) {
         const devUser = IS_DEV_SERVER ? await getDevAuthUser(baseUrl) : '';
-        if (IS_DEV_SERVER && devUser) {
-          try {
-            await session.defaultSession.cookies.set({
-              url: baseUrl,
-              name: 'ants_dev_user',
-              value: encodeURIComponent(devUser),
-              path: '/',
-              expirationDate: Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60,
-            });
-          } catch (_err) {}
-        }
         finish({ ok: true, devUser });
       }
     };
@@ -1527,6 +1572,26 @@ function configureDesktopGameWsHeaders() {
             delete headers[key];
           }
         }
+      }
+      callback({ requestHeaders: headers });
+    }
+  );
+
+  // For Electron's authenticated /hub/ws connection (which sends Chromium's stored HttpOnly hub
+  // cookie), rewrite the file:// pseudo-origin to the server's exact origin + same-origin metadata.
+  session.defaultSession.webRequest.onBeforeSendHeaders(
+    { urls: [`${wsOrigin}/hub/ws`, `${httpOrigin}/hub/ws`], types: ['webSocket'] },
+    (details, callback) => {
+      const headers = details && details.requestHeaders ? { ...details.requestHeaders } : {};
+      let originKey = '';
+      for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() === 'origin') originKey = key;
+      }
+      const curOrigin = originKey ? String(headers[originKey] || '').trim().toLowerCase() : '';
+      if (!curOrigin || curOrigin === 'file://' || curOrigin === 'null') {
+        if (originKey) delete headers[originKey];
+        headers.Origin = httpOrigin;
+        headers['Sec-Fetch-Site'] = 'same-origin';
       }
       callback({ requestHeaders: headers });
     }

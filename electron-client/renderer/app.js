@@ -985,6 +985,83 @@
     }
   }
 
+  function ensureGlobalChatAuthLock() {
+    let lockBar = $('globalChatAuthLock');
+    if (lockBar) return lockBar;
+    const form = $('globalChatForm');
+    if (!form || !form.parentNode) return null;
+    lockBar = el('div', 'chat-input-bar chat-auth-lock hidden');
+    lockBar.id = 'globalChatAuthLock';
+    lockBar.style.display = 'flex';
+    lockBar.style.alignItems = 'center';
+    lockBar.style.justifyContent = 'space-between';
+    lockBar.style.gap = '10px';
+    lockBar.style.padding = '8px 12px';
+    lockBar.style.borderTop = '1px solid rgba(88, 101, 242, 0.45)';
+    lockBar.style.background = 'rgba(13, 20, 29, 0.85)';
+
+    const copy = el('div', 'chat-auth-lock-copy');
+    copy.style.display = 'flex';
+    copy.style.flexDirection = 'column';
+    copy.style.gap = '2px';
+    copy.style.minWidth = '0';
+
+    const title = el('span', 'chat-auth-lock-title', 'Sign in with Discord to chat in Ants & Uncles Lobby');
+    title.style.fontSize = '12px';
+    title.style.fontWeight = '700';
+    title.style.color = '#f0bc56';
+
+    const sub = el('span', 'chat-auth-lock-sub', 'Required for community moderation · Room chat is always open to guests');
+    sub.style.fontSize = '11px';
+    sub.style.color = 'var(--text-dim, #9eb0c4)';
+
+    copy.appendChild(title);
+    copy.appendChild(sub);
+
+    const signInBtn = el('button', 'btn-sm', 'Sign in with Discord');
+    signInBtn.id = 'btnGlobalChatDiscordSignIn';
+    signInBtn.type = 'button';
+    signInBtn.style.background = '#5865F2';
+    signInBtn.style.borderColor = '#5865F2';
+    signInBtn.style.color = '#ffffff';
+    signInBtn.style.fontWeight = '700';
+    signInBtn.style.flexShrink = '0';
+    signInBtn.addEventListener('click', handleDiscordLogin);
+
+    lockBar.appendChild(copy);
+    lockBar.appendChild(signInBtn);
+    form.parentNode.insertBefore(lockBar, form.nextSibling);
+    return lockBar;
+  }
+
+  function syncGlobalChatAuthLock() {
+    const signedIn = Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name);
+    const inLobby = state.activeView === 'lobby';
+    const isRoom = state.activeChatTab === 'room' && inLobby;
+    const form = $('globalChatForm');
+    const input = $('globalChatInput');
+    const sendBtn = $('globalChatSendBtn');
+    const lockBar = ensureGlobalChatAuthLock();
+
+    if (input) {
+      input.disabled = !signedIn;
+      input.placeholder = signedIn
+        ? `Message Ants & Uncles as ${getActivePlayerName()}... (/ commands, @ mention)`
+        : 'Sign in with Discord to chat in Ants & Uncles Lobby';
+    }
+    if (sendBtn) {
+      sendBtn.disabled = !signedIn;
+      sendBtn.classList.toggle('hidden', !signedIn);
+    }
+    if (form) {
+      form.classList.toggle('hidden', isRoom || !signedIn);
+    }
+    if (lockBar) {
+      lockBar.classList.toggle('hidden', isRoom || signedIn);
+      lockBar.style.display = (isRoom || signedIn) ? 'none' : 'flex';
+    }
+  }
+
   function updateProfileHeader() {
     const signedIn = Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name);
     const name = getActivePlayerName();
@@ -1017,11 +1094,7 @@
 
     $('btnDiscordLogin').classList.toggle('hidden', signedIn);
     $('btnDiscordLogout').classList.toggle('hidden', !signedIn);
-    $('globalChatSendBtn').classList.remove('hidden');
-    $('globalChatInput').disabled = false;
-    $('globalChatInput').placeholder = signedIn
-      ? `Message Ants & Uncles as ${name}... (/ commands, @ mention)`
-      : 'Sign in with Discord to chat — or type / for commands...';
+    syncGlobalChatAuthLock();
   }
 
   function setActiveChatTab(tab) {
@@ -1074,7 +1147,7 @@
 
     $('globalChatFeed').classList.toggle('hidden', isRoom);
     $('roomChatFeed').classList.toggle('hidden', !isRoom);
-    $('globalChatForm').classList.toggle('hidden', isRoom);
+    syncGlobalChatAuthLock();
     $('roomChatForm').classList.toggle('hidden', !isRoom);
     $('globalChatStatus').classList.toggle('hidden', isRoom);
     $('roomChatSub').classList.toggle('hidden', !isRoom);
@@ -3274,11 +3347,60 @@
 
   // ==================== GLOBAL CHAT & ONLINE PLAYERS ====================
   function buildHubWsUrl() {
-    const base = platform.normalizeServerUrl(state.settings.serverUrl).replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://') + '/hub/ws';
-    if (state.platformInfo && state.platformInfo.devMode && state.devUser) {
-      return `${base}?user=${encodeURIComponent(state.devUser)}`;
+    return platform.normalizeServerUrl(state.settings.serverUrl).replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://') + '/hub/ws';
+  }
+
+  function applyWhoRowsMessage(msg) {
+    if (!state.whoRowsById || msg.full === true) {
+      state.whoRowsById = new Map();
     }
-    return base;
+    if (Array.isArray(msg.gone)) {
+      for (const id of msg.gone) state.whoRowsById.delete(id);
+    }
+    if (Array.isArray(msg.rows)) {
+      for (const row of msg.rows) {
+        if (!row || typeof row !== 'object' || typeof row.name !== 'string') continue;
+        const key = row.i !== undefined ? row.i : row.name.toLowerCase();
+        const at = typeof row.at === 'string' ? row.at.toLowerCase() : 'look';
+        if (at === 'away') {
+          state.whoRowsById.delete(key);
+          continue;
+        }
+        state.whoRowsById.set(key, {
+          name: row.name,
+          role: row.role || (row.mod ? 'mod' : 'none'),
+          at,
+          state: at,
+          ...(row.avatar ? { avatar: row.avatar } : row.pic ? { pic: row.pic } : {}),
+          ...(typeof row.pub === 'boolean' ? { pub: row.pub } : {}),
+          ...(typeof row.map === 'string' && row.map ? { map: row.map } : {}),
+          ...(Number.isInteger(row.slot) && row.slot > 0 ? { slot: row.slot } : {}),
+          ...(typeof row.code === 'string' && row.code ? { code: row.code } : {}),
+        });
+      }
+    }
+    state.onlinePlayers = Array.from(state.whoRowsById.values());
+    if (typeof msg.n === 'number') {
+      const guests = typeof msg.g === 'number' ? msg.g : 0;
+      state.onlineCount = Math.max(state.onlinePlayers.length, msg.n + guests);
+      updateNavStats();
+    }
+    renderSidebarPlayers();
+    if (state.activeView === 'lobby' && !state.colorPopover.el) renderSeatCards();
+  }
+
+  function describeHubError(code) {
+    switch (String(code || '')) {
+      case 'login': return 'Sign in with Discord to send messages.';
+      case 'rate': return 'Slow down — you are sending messages too quickly.';
+      case 'quota': return 'You reached your hourly or daily chat limit.';
+      case 'muted': return 'You are currently muted in global chat.';
+      case 'banned': return 'Your account cannot send messages in global chat.';
+      case 'young': return 'Your Discord account must be at least 7 days old to chat.';
+      case 'long': return 'That message is too long.';
+      case 'empty': return 'Cannot send an empty message.';
+      default: return `Chat notice: ${code || 'not sent'}`;
+    }
   }
 
   function appendGlobalChatLine(author, text, kind, tsMs, skipUnread, extra) {
@@ -3380,8 +3502,10 @@
   }
 
   function sendCustomPresence(patch, force) {
-    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
-    const payload = { t: 'here', at: (patch && patch.at) || 'home' };
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN || !state.wsAuthenticated) return;
+    const rawAt = (patch && typeof patch.at === 'string' ? patch.at.trim().toLowerCase() : '') || 'look';
+    const at = rawAt === 'home' ? 'look' : (rawAt === 'wait' || rawAt === 'play' ? rawAt : 'look');
+    const payload = { t: 'here', at };
     if (patch && typeof patch.pub === 'boolean') payload.pub = patch.pub;
     if (patch && typeof patch.map === 'string' && patch.map) payload.map = patch.map;
     if (patch && Number.isInteger(patch.slot) && patch.slot > 0) payload.slot = patch.slot;
@@ -3396,7 +3520,7 @@
   }
 
   function sendHubPresence(force) {
-    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN || !state.wsAuthenticated) return;
     const isConfirmedPublic = Boolean(
       state.lobby.connected &&
       state.lobby.serverRoom &&
@@ -3421,7 +3545,7 @@
       }, force);
       return;
     }
-    sendCustomPresence({ at: 'home' }, force);
+    sendCustomPresence({ at: 'look' }, force);
   }
 
   function connectGlobalChat() {
@@ -3442,6 +3566,7 @@
       $('globalChatStatus').textContent = 'Connected';
       updateNavStats();
       sendHubPing();
+      try { ws.send(JSON.stringify({ t: 'who' })); } catch (_err) {}
       sendHubPresence(true);
       if (state.activeView === 'lobby' && state.lobby.roomCode) {
         if ((!state.lobby.connected || state.lobby.isLeader) && state.lobby.customColors.some(Boolean)) {
@@ -3492,7 +3617,7 @@
           for (const h of msg.history.slice(-50)) {
             if (h && typeof h.text === 'string') {
               appendGlobalChatLine(
-                h.name || 'Player',
+                h.who || h.name || 'Player',
                 h.text,
                 h.sys ? 'sys' : h.mod ? 'gold' : '',
                 typeof h.at === 'number' ? h.at * 1000 : Date.now(),
@@ -3554,7 +3679,7 @@
         appendGlobalChatLine('System', msg.text || `Done (${msg.action || 'ok'}).`, 'sys');
       } else if (msg.t === 'line' && typeof msg.text === 'string') {
         appendGlobalChatLine(
-          msg.name || 'Player',
+          msg.who || msg.name || 'Player',
           msg.text,
           msg.sys ? 'sys' : msg.mod ? 'gold' : '',
           typeof msg.at === 'number' ? msg.at * 1000 : Date.now(),
@@ -3591,7 +3716,8 @@
           renderGlobalChat(false);
         }
       } else if (msg.t === 'online') {
-        if (typeof msg.count === 'number') state.onlineCount = msg.count;
+        if (typeof msg.n === 'number') state.onlineCount = msg.n;
+        else if (typeof msg.count === 'number') state.onlineCount = msg.count;
         else if (typeof msg.online === 'number') state.onlineCount = msg.online;
         if (Array.isArray(msg.players)) {
           state.onlinePlayers = msg.players;
@@ -3599,6 +3725,8 @@
           if (state.activeView === 'lobby' && !state.colorPopover.el) renderSeatCards();
         }
         updateNavStats();
+      } else if (msg.t === 'who') {
+        applyWhoRowsMessage(msg);
       } else if (msg.t === 'players' && Array.isArray(msg.players)) {
         state.onlinePlayers = msg.players;
         renderSidebarPlayers();
@@ -3625,8 +3753,7 @@
           }
         }
       } else if (msg.t === 'err') {
-        const errText = msg.code === 'login' ? 'Sign in with Discord to send messages.' : `Chat notice: ${msg.code || 'not sent'}`;
-        appendGlobalChatLine('System', errText, 'sys');
+        appendGlobalChatLine('System', describeHubError(msg.code), 'sys');
       }
     };
 

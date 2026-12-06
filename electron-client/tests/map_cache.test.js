@@ -291,7 +291,10 @@ test('dev_stack.js /hub/ws sanitizes and room-scopes room_colors and room_colors
 
   const connectWs = (user) =>
     new Promise((resolve, reject) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/hub/ws?user=${encodeURIComponent(user)}`);
+      const token = hub.issueSessionToken(user);
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/hub/ws`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
       const inbox = [];
       ws.on('message', (raw) => {
         try {

@@ -823,4 +823,154 @@ void Renderer3D::render_ant_portraits(const std::vector<AntPortraitRequest>& req
     restore_gl_state_after_showcase();
 }
 
+void Renderer3D::render_hud_lunchbox_icon(const LayoutRect& well,
+                                          float time_sec,
+                                          int32_t canvas_w,
+                                          int32_t canvas_h,
+                                          int32_t output_w,
+                                          int32_t output_h,
+                                          const LayoutRect& picture) {
+    if (!initialized_ || well.w <= 2 || well.h <= 2 || output_w <= 0 || output_h <= 0) return;
+
+    const GlModelAsset* model = items_.load_item_asset_by_name("lunchbox", bundle_, tex_lib_, instance_vbo_);
+    if (model == nullptr || !model->valid() || model->batches().empty()) return;
+
+    const int32_t log_w = std::max(1, canvas_w);
+    const int32_t log_h = std::max(1, canvas_h);
+    const CanvasFit fit = CanvasLayout{log_w, log_h}.fit(output_w, output_h);
+
+    const double lx0 = static_cast<double>(picture.x + well.x);
+    const double ly0 = static_cast<double>(picture.y + well.y);
+    const int32_t px0 = fit.viewport.x + static_cast<int32_t>(std::floor(lx0 * fit.scale));
+    const int32_t py0 = fit.viewport.y + static_cast<int32_t>(std::floor(ly0 * fit.scale));
+    const int32_t px1 = fit.viewport.x + static_cast<int32_t>(std::floor((lx0 + static_cast<double>(well.w)) * fit.scale));
+    const int32_t py1 = fit.viewport.y + static_cast<int32_t>(std::floor((ly0 + static_cast<double>(well.h)) * fit.scale));
+
+    const int32_t sc_x0 = std::clamp(px0, fit.viewport.x, fit.viewport.right());
+    const int32_t sc_y0 = std::clamp(py0, fit.viewport.y, fit.viewport.bottom());
+    const int32_t sc_x1 = std::clamp(px1, fit.viewport.x, fit.viewport.right());
+    const int32_t sc_y1 = std::clamp(py1, fit.viewport.y, fit.viewport.bottom());
+    const int32_t sc_w = std::max(0, sc_x1 - sc_x0);
+    const int32_t sc_h = std::max(0, sc_y1 - sc_y0);
+    if (sc_w <= 2 || sc_h <= 2) return;
+
+    // `lunchbox.glb` is baked at -24 deg so yaw ~= +0.06 rad shows its yellow dome lid, handle, and brass clasp at 3/4.
+    const float sway = std::sin(time_sec * 1.15f) * 0.12f;
+    InstanceData3D inst{};
+    inst.x = 0.0f;
+    inst.y = -model->bbox_min()[1];
+    inst.z = 0.0f;
+    inst.yaw = 0.06f + sway;
+    inst.pose_row = 0.0f;
+    inst.clip_max_row = 0.0f;
+    inst.scale = 1.0f;
+    inst.team_id = 0.0f;
+    inst.allow_underwater = 0.0f;
+    inst.flags = 1.0f;
+    inst.phase = 0.0f;
+
+    gl::bind_buffer(gl::kArrayBuffer, instance_vbo_);
+    if (instance_vbo_cap_ < 1u) instance_vbo_cap_ = 1u;
+    gl::buffer_data(gl::kArrayBuffer,
+                    static_cast<gl::GLsizeiptr>(sizeof(InstanceData3D)),
+                    &inst, gl::kStreamDraw);
+    gl::bind_buffer(gl::kArrayBuffer, 0u);
+
+    const ShowcaseLighting lit = make_portrait_lighting();
+    const float identity[16]{
+        1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1
+    };
+    const float no_fog[4]{0.0f, 0.0f, 0.0f, 0.0f};
+    const float no_dist[3]{20.0f, 60.0f, 6.0f};
+
+    const int32_t vp_w = std::max(1, px1 - px0);
+    const int32_t vp_h = std::max(1, py1 - py0);
+    const float aspect = static_cast<float>(vp_w) / static_cast<float>(vp_h);
+    const float mh = std::max(0.24f, model->size()[1]);
+    const float mw = std::max(0.24f, std::max(model->size()[0], model->size()[2]));
+
+    FlyoverCamera3D cam{};
+    cam.active = true;
+    cam.fov_y_deg = 28.0f;
+    cam.near_plane = 0.05f;
+    cam.far_plane = 16.0f;
+    const float tan_h = std::tan(cam.fov_y_deg * 0.5f * kDegToRad);
+    const float dist_v = (mh * 1.14f * 0.5f) / tan_h;
+    const float dist_h = (mw * 1.24f * 0.5f) / std::max(0.15f, tan_h * aspect);
+    const float dist = std::max(dist_v, dist_h) + mw * 0.34f;
+    const float target_y = mh * 0.48f;
+    cam.target[0] = 0.0f;
+    cam.target[1] = target_y;
+    cam.target[2] = 0.0f;
+    cam.eye[0] = 0.0f;
+    cam.eye[1] = target_y + mh * 0.30f;
+    cam.eye[2] = dist;
+    const FlyoverFrame3D frame = build_flyover_frame(cam, aspect);
+
+    gl::bind_framebuffer(gl::kFramebuffer, 0u);
+    gl::enable(gl::kScissorTest);
+    gl::viewport(px0, output_h - py1, vp_w, vp_h);
+    gl::scissor(sc_x0, output_h - sc_y1, sc_w, sc_h);
+    gl::enable(gl::kDepthTest);
+    gl::depth_func(gl::kLess);
+    gl::depth_mask(gl::kTrue);
+    gl::clear_depth(1.0f);
+    gl::clear(gl::kDepthBufferBit);
+
+    pbr_prog_.use();
+    pbr_prog_.set_mat4("u_viewProj", frame.view_proj.data());
+    pbr_prog_.set_mat4("u_lightViewProj", identity);
+    pbr_prog_.set_vec3("u_cameraPos", cam.eye);
+    pbr_prog_.set_vec3("u_viewDir", frame.view_dir);
+    pbr_prog_.set_vec3("u_keyDir", lit.key_dir);
+    pbr_prog_.set_vec3("u_fillDir", lit.fill_dir);
+    pbr_prog_.set_vec3("u_rimDir", lit.rim_dir);
+    pbr_prog_.set_vec3("u_skyColor", lit.sky_color);
+    pbr_prog_.set_vec3("u_groundColor", lit.ground_color);
+    pbr_prog_.set_vec3("u_keyColor", lit.key_color);
+    pbr_prog_.set_vec3("u_fillColor", lit.fill_color);
+    pbr_prog_.set_vec3("u_rimColor", lit.rim_color);
+    pbr_prog_.set_vec3("u_envKeyTint", lit.env_key_tint);
+    pbr_prog_.set_vec3("u_envFillTint", lit.env_fill_tint);
+    pbr_prog_.set_vec3("u_envRimTint", lit.env_rim_tint);
+    pbr_prog_.set_vec3("u_spotParams", lit.spot_params);
+    pbr_prog_.set_vec4("u_lightMix", lit.light_mix);
+    pbr_prog_.set_float("u_rimBoost", lit.rim_boost);
+    pbr_prog_.set_float("u_shadowTexel", 1.0f / static_cast<float>(std::max(1, shadow_map_size_)));
+    pbr_prog_.set_float("u_shadowStrength", 0.72f);
+    pbr_prog_.set_float("u_shadowSoftness", 1.0f);
+    pbr_prog_.set_int("u_isOrtho", 0);
+    pbr_prog_.set_int("u_useShadowMap", 0);
+    pbr_prog_.set_int("u_quality", 2);
+    pbr_prog_.set_int("u_fogEnabled", 0);
+    pbr_prog_.set_vec2("u_mapSize", 64.0f, 64.0f);
+    pbr_prog_.set_vec4("u_flyoverFog", no_fog);
+    pbr_prog_.set_vec3("u_flyoverFogDist", no_dist);
+
+    units_.team_ubo().bind_base(kTeamUboBinding);
+    gl::active_texture(gl::kTexture0);
+    gl::bind_texture(gl::kTexture2DArray, tex_lib_.base_array());
+    gl::active_texture(gl::kTexture1);
+    gl::bind_texture(gl::kTexture2DArray, tex_lib_.normal_array());
+    gl::active_texture(gl::kTexture2);
+    gl::bind_texture(gl::kTexture2DArray, tex_lib_.mr_array());
+    gl::active_texture(gl::kTexture3);
+    gl::bind_texture(gl::kTexture2D, shadow_fallback_tex_ != 0u ? shadow_fallback_tex_ : tex_lib_.fallback_white());
+    gl::active_texture(gl::kTexture5);
+    gl::bind_texture(gl::kTexture2D, tex_lib_.fallback_white());
+
+    uint32_t dummy_draws = 0u;
+    gl::disable(gl::kBlend);
+    gl::depth_mask(gl::kTrue);
+    draw_model_pass(*model, 0u, 1u, false, false, time_sec, dummy_draws);
+    if (model->has_blend()) {
+        gl::enable(gl::kBlend);
+        gl::blend_func_separate(gl::kSrcAlpha, gl::kOneMinusSrcAlpha, gl::kOne, gl::kOneMinusSrcAlpha);
+        gl::depth_mask(gl::kFalse);
+        draw_model_pass(*model, 0u, 1u, true, false, time_sec, dummy_draws);
+    }
+
+    restore_gl_state_after_showcase();
+}
+
 }  // namespace ants::app::render3d

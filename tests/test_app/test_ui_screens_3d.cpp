@@ -3,11 +3,14 @@
 // camera fly-in (including immediate click/wheel/key interruption and 0-regression 2D headless paths).
 
 #include "ants_app/application.hpp"
+#include "ants_app/chat_rate_limiter.hpp"
 #include "ants_app/gl_api.hpp"
+#include "ants_app/hub_chat_panel_3d.hpp"
 #include "ants_app/hud.hpp"
 #include "ants_app/map_preview.hpp"
 #include "ants_app/map_select_3d.hpp"
 #include "ants_app/menu_backdrop_3d.hpp"
+#include "ants_app/online_lobbies_3d.hpp"
 #include "ants_app/png_decode.hpp"
 #include "ants_app/render3d/camera_3d.hpp"
 #include "ants_app/render3d/model_pack.hpp"
@@ -22,6 +25,7 @@
 #include "test_assert.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -1361,6 +1365,351 @@ int main(int argc, char* argv[]) {
 
         app.shutdown();
         std::filesystem::remove(tmp_ini, ec);
+    } TEST_END();
+
+    // 9. ChatRateLimiter (Hub & Room/Match profiles) + HUD::send_chat soft rate-limit notice
+    TEST_CASE("ChatRateLimiter enforces Hub and Room/Match budgets and HUD::send_chat posts soft rate-limit feedback") {
+        ants::app::ChatRateLimiter hub(ants::app::ChatRateProfile::Hub);
+        const uint64_t t0 = 10000u;
+        for (int i = 0; i < 10; ++i) {
+            const auto v = hub.try_send("msg-" + std::to_string(i), t0);
+            ASSERT_TRUE(v.allowed);
+        }
+        const auto blocked = hub.try_send("msg-10", t0);
+        ASSERT_FALSE(blocked.allowed);
+        ASSERT_FALSE(blocked.duplicate);
+        ASSERT_EQ(blocked.retry_after_ms, 500u);
+        ASSERT_TRUE(blocked.message.find("Slow down") != std::string::npos);
+        ASSERT_TRUE(blocked.message.find("Rate limited") != std::string::npos);
+
+        // After 500 ms refill (2/s), repeating last message hits 30s dup guard without consuming a token
+        const auto dup = hub.try_send("  MSG-9  ", t0 + 500u);
+        ASSERT_FALSE(dup.allowed);
+        ASSERT_TRUE(dup.duplicate);
+        ASSERT_GT(dup.retry_after_ms, 20000u);
+        ASSERT_TRUE(hub.try_send("distinct line", t0 + 500u).allowed);
+
+        // Server error code mapping
+        ASSERT_TRUE(hub.note_server_error("muted", t0 + 600u).find("muted") != std::string::npos);
+        ASSERT_TRUE(hub.note_server_error("banned", t0 + 600u).find("cannot chat") != std::string::npos);
+        ASSERT_TRUE(hub.note_server_error("quota", t0 + 600u).find("quota") != std::string::npos);
+        ASSERT_TRUE(hub.note_server_error("young", t0 + 600u).find("7 days") != std::string::npos);
+        ASSERT_TRUE(hub.note_server_error("login", t0 + 600u).find("Sign in with Discord") != std::string::npos);
+        ASSERT_TRUE(hub.note_server_error("rate", t0 + 600u, 2000u).find("2s") != std::string::npos);
+
+        // Room/Match profile (burst 5, 1/s, allows repeated short callouts like "gg")
+        ants::app::ChatRateLimiter room(ants::app::ChatRateProfile::RoomOrMatch);
+        for (int i = 0; i < 5; ++i) ASSERT_TRUE(room.try_send("gg", 1000u).allowed);
+        const auto r6 = room.try_send("gg", 1000u);
+        ASSERT_FALSE(r6.allowed);
+        ASSERT_EQ(r6.retry_after_ms, 1000u);
+        ASSERT_TRUE(room.try_send("gg", 2000u).allowed);
+
+        // HUD::send_chat soft rate-limit feedback (posts status notice & preserves draft on 6th rapid send)
+        ants::app::HUD hud;
+        g_fake_clock_ms = 20000u;
+        hud.set_ticks_function(&fake_clock_ms);
+        hud.init(0, false);
+        int sent_count = 0;
+        hud.set_on_chat_send([&](const std::string&, bool) { ++sent_count; });
+        for (int i = 0; i < 5; ++i) {
+            hud.set_chat_input("callout " + std::to_string(i));
+            hud.send_chat(false);
+        }
+        ASSERT_EQ(sent_count, 5);
+        ASSERT_TRUE(hud.get_chat_input().empty());
+
+        hud.set_chat_input("rapid 6th");
+        hud.send_chat(false);
+        ASSERT_EQ(sent_count, 5);
+        ASSERT_EQ(hud.get_chat_input(), std::string("rapid 6th"));
+        ASSERT_TRUE(hud.status_line().text().find("Rate limited") != std::string::npos);
+
+        g_fake_clock_ms += 1000u;
+        hud.send_chat(false);
+        ASSERT_EQ(sent_count, 6);
+        ASSERT_TRUE(hud.get_chat_input().empty());
+    } TEST_END();
+
+    // 10. Reusable HubChatPanel3D: Guest lock, Discord pill (no server switcher), handoff modal, and signed-in composer
+    TEST_CASE("HubChatPanel3D renders guest moderation lock, Discord sign-in modal, verified pill, and rate-limited composer") {
+        ants::app::ui_3d::HubChatPanel3D panel;
+        panel.set_online_count(14u);
+        panel.append_message(ants::app::ui_3d::HubChatLineView{
+            "1", "12:48", "AdminAnt", "Welcome to Ants & Uncles!",
+            ants::app::ui_3d::HubClientPlatform::Unknown, true, true, false});
+        panel.append_message(ants::app::ui_3d::HubChatLineView{
+            "2", "12:49", "Maya", "Hosting Treasure in Lobby #1!",
+            ants::app::ui_3d::HubClientPlatform::Web, false, false, false});
+        panel.set_online_players({
+            {"AdminAnt", ants::app::ui_3d::HubClientPlatform::Desktop, true, true, "Browsing"},
+            {"Maya", ants::app::ui_3d::HubClientPlatform::Web, false, false, "In Lobby #1"}
+        });
+
+        RecordingRenderer rec;
+        const ants::app::LayoutRect card{500, 60, 420, 420};
+        panel.render_panel(rec, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard);
+        ASSERT_TRUE(rec.has_text("ANTS & UNCLES LOBBY"));
+        ASSERT_TRUE(rec.has_text("14 Online"));
+        ASSERT_TRUE(rec.has_text("Sign in with Discord to chat in Ants & Uncles Lobby"));
+        ASSERT_TRUE(rec.has_text("Sign in with Discord"));
+        ASSERT_TRUE(rec.has_text("[MOD]"));
+        ASSERT_TRUE(rec.has_text("[Web]:"));
+
+        const auto glay = ants::app::ui_3d::HubChatPanel3D::compute_layout(
+            card, ants::app::ui_3d::HubChatPanelStyle::DockedCard, false, false);
+        ASSERT_TRUE(panel.on_mouse_down(glay.guest_signin_btn.x + 12, glay.guest_signin_btn.y + 10,
+                                        SDL_BUTTON_LEFT, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard));
+        ASSERT_EQ(panel.on_mouse_up(glay.guest_signin_btn.x + 12, glay.guest_signin_btn.y + 10,
+                                    SDL_BUTTON_LEFT, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard).kind,
+                  ants::app::ui_3d::HubPanelActionKind::SignInWithDiscord);
+
+        // Switch to Online Players tab
+        ASSERT_TRUE(panel.on_mouse_down(glay.tab_online.x + 12, glay.tab_online.y + 10,
+                                        SDL_BUTTON_LEFT, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard));
+        panel.on_mouse_up(glay.tab_online.x + 12, glay.tab_online.y + 10,
+                          SDL_BUTTON_LEFT, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard);
+        ASSERT_EQ(panel.active_tab(), ants::app::ui_3d::HubChatTab::OnlinePlayers);
+        rec.clear();
+        panel.render_panel(rec, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard);
+        ASSERT_TRUE(rec.has_text("Maya"));
+        ASSERT_TRUE(rec.has_text("In Lobby #1"));
+        panel.set_active_tab(ants::app::ui_3d::HubChatTab::Chat);
+
+        // Discord Sign-In Handoff Modal
+        panel.set_login_modal(ants::app::ui_3d::HubLoginModalState{
+            true, ants::app::ui_3d::HubLoginStage::WaitingForBrowser, "https://beta.playants.org", {}});
+        rec.clear();
+        panel.render_login_modal(rec, 960, 540);
+        ASSERT_TRUE(rec.has_text("SIGN IN WITH DISCORD"));
+        ASSERT_TRUE(rec.has_text("Reopen Browser"));
+        ASSERT_TRUE(rec.has_text("Cancel"));
+        ASSERT_TRUE(rec.has_text_substr("Authenticating via https://beta.playants.org"));
+        ASSERT_TRUE(rec.has_text_substr("Ants never sees your Discord password"));
+        const auto mlay = ants::app::ui_3d::HubChatPanel3D::compute_login_modal_layout(960, 540);
+        ASSERT_TRUE(panel.on_modal_mouse_down(mlay.btn_reopen.x + 10, mlay.btn_reopen.y + 10, SDL_BUTTON_LEFT, 960, 540));
+        ASSERT_EQ(panel.on_modal_mouse_up(mlay.btn_reopen.x + 10, mlay.btn_reopen.y + 10, SDL_BUTTON_LEFT, 960, 540).kind,
+                  ants::app::ui_3d::HubPanelActionKind::ReopenLoginBrowser);
+        ASSERT_EQ(panel.on_modal_key(SDLK_ESCAPE, false).kind, ants::app::ui_3d::HubPanelActionKind::CancelLogin);
+        panel.set_login_modal(ants::app::ui_3d::HubLoginModalState{});
+
+        // Signed-in Verified Discord pill + rate-limited Hub composer
+        ants::app::ui_3d::HubAccountView acct{};
+        acct.signed_in = true;
+        acct.verified = true;
+        acct.display_name = "DChadd";
+        panel.set_account(acct);
+        const auto pill = panel.compute_discord_pill(944, 14, 34, false, &rec);
+        rec.clear();
+        panel.render_discord_pill(rec, pill);
+        ASSERT_TRUE(rec.has_text_substr("DChadd"));
+        ASSERT_TRUE(rec.has_text("Sign out"));
+        ASSERT_TRUE(panel.on_pill_mouse_down(pill.sign_out.x + 6, pill.sign_out.y + 6, SDL_BUTTON_LEFT, pill));
+        ASSERT_EQ(panel.on_pill_mouse_up(pill.sign_out.x + 6, pill.sign_out.y + 6, SDL_BUTTON_LEFT, pill).kind,
+                  ants::app::ui_3d::HubPanelActionKind::SignOut);
+
+        const auto slay = ants::app::ui_3d::HubChatPanel3D::compute_layout(
+            card, ants::app::ui_3d::HubChatPanelStyle::DockedCard, true, false);
+        ASSERT_TRUE(panel.on_mouse_down(slay.composer_input.x + 10, slay.composer_input.y + 10,
+                                        SDL_BUTTON_LEFT, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard));
+        ASSERT_TRUE(panel.is_input_focused());
+        ASSERT_TRUE(panel.on_text("Anyone down for 2v2?"));
+        const auto sent = panel.on_key(SDLK_RETURN, 0, false);
+        ASSERT_EQ(sent.kind, ants::app::ui_3d::HubPanelActionKind::SendHubChat);
+        ASSERT_EQ(sent.text, std::string("Anyone down for 2v2?"));
+        ASSERT_TRUE(panel.input_text().empty());
+
+        // Immediate duplicate shows cooldown toast and preserves draft
+        ASSERT_TRUE(panel.on_text("Anyone down for 2v2?"));
+        ASSERT_EQ(panel.on_key(SDLK_RETURN, 0, false).kind, ants::app::ui_3d::HubPanelActionKind::None);
+        ASSERT_EQ(panel.input_text(), std::string("Anyone down for 2v2?"));
+        ASSERT_FALSE(panel.active_rate_notice().empty());
+    } TEST_END();
+
+    // 11. OnlineLobbies3D browser: Open Public join, Locked Private secrecy, Live Match, Next Available tiles
+    TEST_CASE("OnlineLobbies3D renders cross-play room cards, hides private codes, and handles host/join/code actions") {
+        ants::app::ui_3d::OnlineLobbies3D ol;
+        ol.enter(false);
+        ants::app::ui_3d::LobbyDirectoryView dir{};
+        dir.next_host_slot = 5u;
+        dir.next_available_slots = {5u, 6u, 7u};
+        dir.open_count = 1u;
+        dir.active_count = 3u;
+
+        ants::app::ui_3d::LobbyCardView c_pub{};
+        c_pub.kind = ants::app::ui_3d::LobbyCardKind::OpenPublic;
+        c_pub.slot_number = 1u; c_pub.room_code = "room-1";
+        c_pub.map_file = "TREASURE.LVL"; c_pub.map_title = "TREASURE";
+        c_pub.host_name = "Maya"; c_pub.host_platform = ants::app::ui_3d::HubClientPlatform::Web;
+        c_pub.people = 1u; c_pub.capacity = 4u; c_pub.seat_occupied = {true, false, false, false};
+
+        ants::app::ui_3d::LobbyCardView c_priv{};
+        c_priv.kind = ants::app::ui_3d::LobbyCardKind::LockedPrivate;
+        c_priv.slot_number = 3u; c_priv.room_code = "p3-secret";
+        c_priv.map_file = "GAUNTLET.LVL"; c_priv.map_title = "GAUNTLET";
+        c_priv.host_name = "Kev"; c_priv.host_platform = ants::app::ui_3d::HubClientPlatform::Desktop;
+        c_priv.people = 2u; c_priv.capacity = 4u;
+
+        ants::app::ui_3d::LobbyCardView c_live{};
+        c_live.kind = ants::app::ui_3d::LobbyCardKind::LiveMatch;
+        c_live.slot_number = 4u; c_live.map_file = "ISLANDS.LVL"; c_live.map_title = "ISLANDS";
+        c_live.elapsed_seconds = 252u; c_live.live_summary = "Sam [Web] vs Alex [Desktop]";
+
+        dir.cards = {c_pub, c_priv, c_live};
+        ol.set_directory(dir);
+
+        RecordingRenderer rec;
+        ol.render(rec, 1280, 720, true);
+        ASSERT_TRUE(rec.has_text("ONLINE LOBBIES"));
+        ASSERT_TRUE(rec.has_text("TREASURE"));
+        ASSERT_TRUE(rec.has_text("Private"));
+        ASSERT_TRUE(rec.has_text("Code required"));
+        ASSERT_FALSE(rec.has_text_substr("p3-secret"));  // Private join code MUST never be displayed
+        ASSERT_TRUE(rec.has_text_substr("LIVE"));
+        ASSERT_TRUE(rec.has_text("In Progress"));
+        ASSERT_TRUE(rec.has_text("+ Lobby #5"));
+        ASSERT_TRUE(rec.has_text("+ Lobby #6"));
+        ASSERT_TRUE(rec.has_text("+ Lobby #7"));
+
+        const auto lay = ol.compute_layout(1280, 720, &rec);
+        ASSERT_TRUE(ol.on_mouse_down(lay.btn_vis_private.x + 8, lay.btn_vis_private.y + 8, SDL_BUTTON_LEFT, 1280, 720));
+        ol.on_mouse_up(lay.btn_vis_private.x + 8, lay.btn_vis_private.y + 8, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_TRUE(ol.is_host_private());
+
+        ASSERT_TRUE(ol.on_mouse_down(lay.btn_host_next.x + 12, lay.btn_host_next.y + 12, SDL_BUTTON_LEFT, 1280, 720));
+        const auto host_act = ol.on_mouse_up(lay.btn_host_next.x + 12, lay.btn_host_next.y + 12, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(host_act.kind, ants::app::ui_3d::OnlineLobbiesActionKind::HostNextAvailable);
+        ASSERT_EQ(host_act.slot, 5u);
+        ASSERT_TRUE(host_act.is_private);
+
+        ASSERT_TRUE(ol.on_mouse_down(lay.next_tiles[1].x + 12, lay.next_tiles[1].y + 10, SDL_BUTTON_LEFT, 1280, 720));
+        const auto tile_act = ol.on_mouse_up(lay.next_tiles[1].x + 12, lay.next_tiles[1].y + 10, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(tile_act.kind, ants::app::ui_3d::OnlineLobbiesActionKind::HostInSlot);
+        ASSERT_EQ(tile_act.slot, 6u);
+
+        ASSERT_TRUE(ol.on_mouse_down(lay.code_input.x + 10, lay.code_input.y + 10, SDL_BUTTON_LEFT, 1280, 720));
+        ol.on_text("p3-abc123");
+        const auto code_act = ol.on_key(SDLK_RETURN, 0, false);
+        ASSERT_EQ(code_act.kind, ants::app::ui_3d::OnlineLobbiesActionKind::JoinWithCode);
+        ASSERT_EQ(code_act.text, std::string("p3-abc123"));
+    } TEST_END();
+
+    // 12. Upgraded StartMenu3D (Preview 1 v2) & MapSelect3D Cross-Play Lobby (Preview 3)
+    TEST_CASE("StartMenu3D Preview 1 v2 and MapSelect3D Preview 3 support Online Lobbies, 5-state seat plans, Fog+Bots mutex, Kick, and 2-tab chat") {
+        // StartMenu3D with online hub enabled shows Online Lobbies [3 Open] + docked Hub panel
+        ants::app::StartMenu base;
+        base.set_wide_layout(true);
+        ants::app::ui_3d::StartMenu3D sm;
+        sm.enter(base, false);
+        sm.set_open_lobby_count(3u);
+
+        ants::app::LayoutRect logo{}, notice{}, ver{};
+        std::vector<ants::app::ui_3d::MainButtonLayout> btns;
+        sm.compute_main_layout(1280, 720, base, logo, btns, notice, ver);
+        ASSERT_EQ(btns.size(), size_t{6});
+        ASSERT_EQ(btns[0].id, ants::app::ui_3d::MainButtonId::SinglePlayer);
+        ASSERT_EQ(btns[1].id, ants::app::ui_3d::MainButtonId::OnlineLobbies);
+        ASSERT_EQ(btns[1].badge, std::string("3 Open"));
+        ASSERT_TRUE(sm.on_mouse_down(btns[1].rect.x + 12, btns[1].rect.y + 12, SDL_BUTTON_LEFT, 1280, 720, base));
+        ASSERT_EQ(sm.on_mouse_up(btns[1].rect.x + 12, btns[1].rect.y + 12, SDL_BUTTON_LEFT, 1280, 720, base),
+                  ants::app::ui_3d::StartMenuAction::OpenOnlineLobbies);
+
+        RecordingRenderer rec;
+        sm.render(rec, 1280, 720, base, true);
+        ASSERT_TRUE(!rec.pngs.empty() && rec.pngs[0].path.find("ants_logo.png") != std::string::npos);
+        ASSERT_TRUE(rec.has_text("Online Lobbies"));
+        ASSERT_TRUE(rec.has_text("3 Open"));
+        ASSERT_TRUE(rec.has_text("ANTS & UNCLES LOBBY"));
+
+        // MapSelect3D Cross-Play Lobby Room (Preview 3)
+        ants::assets::AssetArchive meta;
+        ASSERT_TRUE(meta.load_metadata_file("assets/metadata/anim_meta.bin"));
+        ants::app::ui_3d::MapSelect3D ms;
+        ms.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps", "", "Community-Maps");
+        ms.enter(false);
+
+        ants::app::MapSelectScreen::RoomView rv{};
+        rv.networked = true; rv.is_host = false; rv.leader = true; rv.my_seat = 0;
+        rv.seats[0] = {true, "DChadd", ants::app::MapSelectScreen::Thumb::Good};
+        rv.seats[1] = {true, "Maya", ants::app::MapSelectScreen::Thumb::Good};
+        ms.set_room_view(rv);
+        ms.set_room_slot_states({ants::net::SlotState::Client, ants::net::SlotState::Client,
+                                 ants::net::SlotState::Empty, ants::net::SlotState::Empty});
+
+        ants::app::ui_3d::LobbyRoomMeta lm{};
+        lm.lobby = true; lm.is_public = true; lm.lobby_number = 1u; lm.room_code = "room-1";
+        lm.readiness_hint = "All players ready";
+        lm.seats[0].is_desktop = true; lm.seats[0].is_leader = true;
+        lm.seats[1].is_web = true; lm.seats[1].is_ready = true;
+        lm.seats[2].plan = ants::net::PlanKind::Open;
+        lm.seats[3].plan = ants::net::PlanKind::Medium;
+        ms.set_lobby_room_meta(lm);
+        ms.append_hub_message(ants::app::ui_3d::HubChatLineView{
+            "1", "12:50", "Kev", "gg!", ants::app::ui_3d::HubClientPlatform::Desktop, false, false, false});
+        ASSERT_EQ(ms.hub_chat().unread_count(), 1u);
+
+        const auto lay = ants::app::ui_3d::MapSelect3DLayout::compute(1280, 720);
+        // Fog ON refused locally while seat 3 has a bot plan
+        ASSERT_TRUE(ms.on_mouse_down(lay.btn_fog_on.x + 8, lay.btn_fog_on.y + 8, SDL_BUTTON_LEFT, 1280, 720));
+        ASSERT_EQ(ms.on_mouse_up(lay.btn_fog_on.x + 8, lay.btn_fog_on.y + 8, SDL_BUTTON_LEFT, 1280, 720).kind,
+                  ants::app::ui_3d::MapSelect3DActionKind::None);
+        ASSERT_FALSE(ms.fog_of_war());
+        ASSERT_EQ(ms.notice(), std::string(ants::net::kNoticeFillFog));
+
+        // 5-state Seat Plan cycle on empty seat 2
+        for (uint8_t want : std::array<uint8_t, 5>{{1u, 2u, 3u, 4u, 0u}}) {
+            ASSERT_TRUE(ms.on_mouse_down(lay.seat_rows[2].x + 12, lay.seat_rows[2].y + 10, SDL_BUTTON_LEFT, 1280, 720));
+            const auto pa = ms.on_mouse_up(lay.seat_rows[2].x + 12, lay.seat_rows[2].y + 10, SDL_BUTTON_LEFT, 1280, 720);
+            ASSERT_EQ(pa.kind, ants::app::ui_3d::MapSelect3DActionKind::SeatPlanChanged);
+            ASSERT_EQ(pa.seat, uint8_t{2});
+            ASSERT_EQ(pa.value, want);
+        }
+
+        // Kick guest Maya on seat 1, toggle Teams 2v2, toggle Visibility Private, Copy code
+        ASSERT_TRUE(ms.can_kick_seat(1u));
+        ASSERT_FALSE(ms.can_kick_seat(0u));
+        ASSERT_TRUE(ms.on_mouse_down(lay.seat_kick_btns[1].x + 4, lay.seat_kick_btns[1].y + 4, SDL_BUTTON_LEFT, 1280, 720));
+        const auto ka = ms.on_mouse_up(lay.seat_kick_btns[1].x + 4, lay.seat_kick_btns[1].y + 4, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(ka.kind, ants::app::ui_3d::MapSelect3DActionKind::KickSeat);
+        ASSERT_EQ(ka.seat, uint8_t{1});
+
+        ASSERT_TRUE(ms.on_mouse_down(lay.btn_teams_2v2.x + 8, lay.btn_teams_2v2.y + 8, SDL_BUTTON_LEFT, 1280, 720));
+        const auto tma = ms.on_mouse_up(lay.btn_teams_2v2.x + 8, lay.btn_teams_2v2.y + 8, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(tma.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
+        ASSERT_TRUE(tma.flag);
+
+        ASSERT_TRUE(ms.on_mouse_down(lay.btn_vis_private.x + 8, lay.btn_vis_private.y + 8, SDL_BUTTON_LEFT, 1280, 720));
+        const auto va = ms.on_mouse_up(lay.btn_vis_private.x + 8, lay.btn_vis_private.y + 8, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(va.kind, ants::app::ui_3d::MapSelect3DActionKind::VisibilityChanged);
+        ASSERT_FALSE(va.flag);
+
+        ASSERT_TRUE(ms.on_mouse_down(lay.btn_copy_code.x + 8, lay.btn_copy_code.y + 6, SDL_BUTTON_LEFT, 1280, 720));
+        const auto ca = ms.on_mouse_up(lay.btn_copy_code.x + 8, lay.btn_copy_code.y + 6, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(ca.kind, ants::app::ui_3d::MapSelect3DActionKind::CopyRoomCode);
+        ASSERT_EQ(ca.text, std::string("room-1"));
+
+        rec.clear();
+        ms.render(rec, meta, 1280, 720, true);
+        ASSERT_TRUE(rec.has_text_substr("Lobby #1"));
+        ASSERT_TRUE(rec.has_text("Ants & Uncles Hub"));
+        ASSERT_TRUE(rec.has_text("Everyone can chat"));
+        ASSERT_TRUE(rec.has_text("Desktop"));
+        ASSERT_TRUE(rec.has_text("Leader"));
+        ASSERT_TRUE(rec.has_text("Web"));
+        ASSERT_TRUE(rec.has_text("Ready"));
+        ASSERT_TRUE(rec.has_text("Teams"));
+
+        // Switching to Hub tab clears unread count; starting lock shows waiting banner
+        ASSERT_TRUE(ms.on_mouse_down(lay.chat_tab_hub.x + 12, lay.chat_tab_hub.y + 10, SDL_BUTTON_LEFT, 1280, 720));
+        ms.on_mouse_up(lay.chat_tab_hub.x + 12, lay.chat_tab_hub.y + 10, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(ms.active_chat_tab(), ants::app::ui_3d::MatchChatTab::Hub);
+        ASSERT_EQ(ms.hub_chat().unread_count(), 0u);
+
+        lm.starting = true;
+        ms.set_lobby_room_meta(lm);
+        rec.clear();
+        ms.render(rec, meta, 1280, 720, true);
+        ASSERT_TRUE(rec.has_text_substr("waiting for Web players"));
     } TEST_END();
 
     std::cout << "test_ui_screens_3d: " << g_test_count << " tests, " << g_assert_count

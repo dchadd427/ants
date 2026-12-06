@@ -1,0 +1,461 @@
+// Unit & live-loopback tests for native HubClient: OS-protected token storage (DPAPI / 0600),
+// RFC 6455 Text-frame parser, prod+dev Hub JSON protocol parsing, error mapping, and full
+// loopback Discord desktop handoff + authenticated /hub/ws chat & presence + logout.
+
+#include "ants_app/hub_client.hpp"
+#include "ants_net/tcp.hpp"
+#include "ants_net/ws.hpp"
+#include "../common/test_assert.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iomanip>
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <random>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace ants;
+using namespace ants::app;
+namespace fs = std::filesystem;
+
+namespace {
+
+int g_test_count = 0;
+int g_test_failures = 0;
+int g_assert_count = 0;
+
+void run_test_case(const std::string& name, const std::function<void()>& fn) {
+    if (const char* filter = std::getenv("ANTS_TEST_FILTER")) {
+        if (name.find(filter) == std::string::npos) return;
+    }
+    ++g_test_count;
+    std::cout << "  RUNNING: " << std::left << std::setw(90) << name.substr(0, 90) << " ... " << std::flush;
+    const int prev = g_test_failures;
+    fn();
+    if (g_test_failures == prev) std::cout << "PASS\n";
+}
+
+std::string make_temp_token_path() {
+    std::random_device rd;
+    const uint32_t r = rd();
+    const fs::path dir = fs::temp_directory_path() / ("ants_hub_test_" + std::to_string(r));
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    return (dir / "hub_session.dat").string();
+}
+
+// Lightweight loopback mock Hub server implementing /hub/desktop/{start,poll,me,logout} + /hub/ws.
+class MockHubServer {
+public:
+    static constexpr const char* kSessionToken = "0123456789abcdef0123456789abcdef";
+    static constexpr const char* kPlayPass = "1700000000.fedcba9876543210fedcba9876543210";
+
+    MockHubServer() : listener_(net::TcpListener::listen(0, true)) {
+        if (listener_) worker_ = std::thread([this]() { accept_loop(); });
+    }
+
+    ~MockHubServer() {
+        stop_.store(true, std::memory_order_release);
+        if (worker_.joinable()) worker_.join();
+        for (auto& t : client_threads_) {
+            if (t.joinable()) t.join();
+        }
+    }
+
+    uint16_t port() const noexcept { return listener_ ? listener_->port() : uint16_t{0}; }
+    bool saw_origin_or_cookie() const noexcept { return saw_origin_or_cookie_.load(std::memory_order_acquire); }
+    int logout_count() const noexcept { return logout_count_.load(std::memory_order_acquire); }
+    int authed_ws_count() const noexcept { return authed_ws_count_.load(std::memory_order_acquire); }
+    std::string last_here_frame() const {
+        std::lock_guard<std::mutex> lk(mu_);
+        return last_here_frame_;
+    }
+
+private:
+    void accept_loop() {
+        while (!stop_.load(std::memory_order_acquire)) {
+            auto stream = listener_->accept_stream();
+            if (!stream) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                continue;
+            }
+            client_threads_.emplace_back([this, s = std::move(stream)]() mutable { handle_conn(std::move(s)); });
+        }
+    }
+
+    static bool send_all(net::TcpStream& s, const uint8_t* data, size_t len, const std::atomic<bool>& stop) {
+        size_t sent = 0u;
+        while (sent < len && !stop.load(std::memory_order_acquire)) {
+            const long n = s.send(data + sent, len - sent);
+            if (n < 0) return false;
+            if (n > 0) sent += static_cast<size_t>(n);
+            else std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return sent == len;
+    }
+
+    static bool send_ws_text(net::TcpStream& s, const std::string& text, const std::atomic<bool>& stop) {
+        const auto frame = net::ws_encode_frame(net::WsOpcode::Text, reinterpret_cast<const uint8_t*>(text.data()), text.size());
+        return send_all(s, frame.data(), frame.size(), stop);
+    }
+
+    void handle_conn(std::unique_ptr<net::TcpStream> s) {
+        std::string req;
+        uint8_t buf[4096];
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
+        size_t hdr_end = std::string::npos;
+        while (!stop_.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline) {
+            const long n = s->recv(buf, sizeof(buf));
+            if (n > 0) {
+                req.append(reinterpret_cast<const char*>(buf), static_cast<size_t>(n));
+                hdr_end = req.find("\r\n\r\n");
+                if (hdr_end != std::string::npos) break;
+            } else if (n < 0) {
+                return;
+            } else {
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+        }
+        if (hdr_end == std::string::npos) return;
+        const std::string headers = req.substr(0u, hdr_end);
+        std::string lower = headers;
+        for (char& c : lower) {
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        }
+        if (lower.find("\r\norigin:") != std::string::npos || lower.find("\r\ncookie:") != std::string::npos) {
+            saw_origin_or_cookie_.store(true, std::memory_order_release);
+        }
+        const bool has_bearer = headers.find(std::string("Authorization: Bearer ") + kSessionToken) != std::string::npos;
+
+        if (headers.find("GET /hub/ws ") != std::string::npos) {
+            const size_t kpos = headers.find("Sec-WebSocket-Key: ");
+            if (kpos == std::string::npos) return;
+            const size_t kend = headers.find("\r\n", kpos);
+            const std::string key = headers.substr(kpos + 19u, kend - (kpos + 19u));
+            const std::string accept = net::ws_accept_key(key);
+            const std::string upgrade =
+                "HTTP/1.1 101 Switching Protocols\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                "Sec-WebSocket-Accept: " + accept + "\r\n\r\n";
+            if (!send_all(*s, reinterpret_cast<const uint8_t*>(upgrade.data()), upgrade.size(), stop_)) return;
+            if (has_bearer) authed_ws_count_.fetch_add(1, std::memory_order_acq_rel);
+
+            const std::string welcome = has_bearer
+                ? "{\"t\":\"welcome\",\"you\":{\"name\":\"DChadd\",\"mod\":true},\"online\":3,\"history\":[{\"who\":\"Alice\",\"text\":\"Welcome!\",\"ts\":1700000000}]}"
+                : "{\"t\":\"welcome\",\"you\":null,\"online\":2,\"history\":[{\"who\":\"Alice\",\"text\":\"Welcome!\",\"ts\":1700000000}]}";
+            send_ws_text(*s, welcome, stop_);
+
+            // Pump masked client text frames until close or stop.
+            std::vector<uint8_t> in;
+            while (!stop_.load(std::memory_order_acquire)) {
+                const long n = s->recv(buf, sizeof(buf));
+                if (n > 0) {
+                    in.insert(in.end(), buf, buf + n);
+                    while (in.size() >= 6u) {
+                        const uint8_t op = static_cast<uint8_t>(in[0] & 0x0Fu);
+                        const bool masked = (in[1] & 0x80u) != 0u;
+                        size_t plen = static_cast<size_t>(in[1] & 0x7Fu);
+                        size_t pos = 2u;
+                        if (plen == 126u) {
+                            if (in.size() < 4u) break;
+                            plen = (static_cast<size_t>(in[2]) << 8u) | static_cast<size_t>(in[3]);
+                            pos = 4u;
+                        }
+                        if (!masked || in.size() < pos + 4u + plen) break;
+                        std::string payload(plen, '\0');
+                        for (size_t i = 0u; i < plen; ++i) {
+                            payload[i] = static_cast<char>(in[pos + 4u + i] ^ in[pos + (i & 3u)]);
+                        }
+                        in.erase(in.begin(), in.begin() + static_cast<std::ptrdiff_t>(pos + 4u + plen));
+                        if (op == 0x8u) return;
+                        if (op == 0x9u) {
+                            const auto pong = net::ws_encode_frame(net::WsOpcode::Pong, reinterpret_cast<const uint8_t*>(payload.data()), payload.size());
+                            send_all(*s, pong.data(), pong.size(), stop_);
+                        } else if (op == 0x1u) {
+                            AppJson msg;
+                            if (parse_app_json(payload, msg) && msg.is_object()) {
+                                const std::string t = msg.get("t").as_string_or("");
+                                if (t == "say") {
+                                    if (!has_bearer) {
+                                        send_ws_text(*s, "{\"t\":\"err\",\"code\":\"login\"}", stop_);
+                                    } else {
+                                        AppJson echo = AppJson::make_object();
+                                        echo.set("t", AppJson::make_string("line"));
+                                        echo.set("who", AppJson::make_string("DChadd"));
+                                        echo.set("text", AppJson::make_string(msg.get("text").as_string_or("")));
+                                        echo.set("ts", AppJson::make_int(1700000100));
+                                        echo.set("mod", AppJson::make_bool(true));
+                                        send_ws_text(*s, to_app_json(echo), stop_);
+                                    }
+                                } else if (t == "here") {
+                                    std::lock_guard<std::mutex> lk(mu_);
+                                    last_here_frame_ = payload;
+                                }
+                            }
+                        }
+                    }
+                } else if (n < 0) {
+                    return;
+                } else {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+            }
+            return;
+        }
+
+        std::string status = "200 OK";
+        std::string body = "{}";
+        if (headers.find("POST /hub/desktop/start ") != std::string::npos) {
+            body = "{\"login_url\":\"http://127.0.0.1:" + std::to_string(port()) + "/hub/login?desktop=code123\",\"poll_token\":\"poll_secret_1\",\"expires_in\":300}";
+        } else if (headers.find("POST /hub/desktop/poll ") != std::string::npos) {
+            const int n = poll_count_.fetch_add(1, std::memory_order_acq_rel);
+            if (n == 0) {
+                body = "{\"done\":false}";
+            } else {
+                body = std::string("{\"done\":true,\"token\":\"") + kSessionToken +
+                       "\",\"you\":{\"name\":\"DChadd\",\"role\":\"mod\"},\"play\":{\"name\":\"DChadd\",\"pass\":\"" + kPlayPass + "\"}}";
+            }
+        } else if (headers.find("GET /hub/desktop/me ") != std::string::npos) {
+            if (!has_bearer) {
+                status = "401 Unauthorized";
+                body = "{\"error\":\"unauthorized\"}";
+            } else {
+                body = std::string("{\"you\":{\"name\":\"DChadd\",\"mod\":true},\"play\":{\"name\":\"DChadd\",\"pass\":\"") + kPlayPass + "\"}}";
+            }
+        } else if (headers.find("POST /hub/desktop/logout ") != std::string::npos) {
+            if (has_bearer) logout_count_.fetch_add(1, std::memory_order_acq_rel);
+            body = "{\"ok\":true}";
+        } else {
+            status = "404 Not Found";
+            body = "{\"error\":\"not_found\"}";
+        }
+        const std::string resp =
+            "HTTP/1.1 " + status + "\r\n"
+            "Content-Type: application/json\r\n"
+            "Content-Length: " + std::to_string(body.size()) + "\r\n"
+            "Connection: close\r\n\r\n" + body;
+        send_all(*s, reinterpret_cast<const uint8_t*>(resp.data()), resp.size(), stop_);
+        s->close();
+    }
+
+    std::unique_ptr<net::TcpListener> listener_;
+    std::atomic<bool> stop_{false};
+    std::atomic<bool> saw_origin_or_cookie_{false};
+    std::atomic<int> poll_count_{0};
+    std::atomic<int> logout_count_{0};
+    std::atomic<int> authed_ws_count_{0};
+    mutable std::mutex mu_;
+    std::string last_here_frame_;
+    std::thread worker_;
+    std::vector<std::thread> client_threads_;
+};
+
+}  // namespace
+
+int main(int argc, char* argv[]) {
+    (void)argc;
+    (void)argv;
+    std::cout << "=== Native Hub & Discord Auth Client ===\n";
+
+    TEST_CASE("HC1 Token validation, error code mapping, and OS-protected token storage") {
+        const std::string good = "0123456789abcdef0123456789abcdef";
+        ASSERT_TRUE(is_valid_hub_session_token(good));
+        ASSERT_FALSE(is_valid_hub_session_token("0123456789ABCDEF0123456789abcdef"));  // uppercase rejected
+        ASSERT_FALSE(is_valid_hub_session_token("0123456789abcdef"));                   // too short
+        ASSERT_FALSE(is_valid_hub_session_token(good + "0"));                           // too long
+        ASSERT_FALSE(is_valid_hub_session_token("0123456789abcdeg0123456789abcdef"));  // non-hex
+
+        for (const char* code : {"rate", "quota", "muted", "banned", "young", "long", "login", "here"}) {
+            ASSERT_FALSE(map_hub_error_code(code).empty());
+        }
+        ASSERT_TRUE(map_hub_error_code("login").find("Discord") != std::string::npos);
+
+        const std::string path = make_temp_token_path();
+        std::string err;
+        ASSERT_FALSE(hub_token_store_save(path, "invalid-token", &err));
+        ASSERT_TRUE(hub_token_store_save(path, good, &err));
+#if defined(_WIN32)
+        // Verify Windows DPAPI ciphertext on disk does NOT contain the raw plaintext token.
+        {
+            std::ifstream in(path, std::ios::binary);
+            std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            ASSERT_FALSE(raw.empty());
+            ASSERT_TRUE(raw.find(good) == std::string::npos);
+        }
+#endif
+        std::string loaded;
+        ASSERT_TRUE(hub_token_store_load(path, loaded, &err));
+        ASSERT_EQ(loaded, good);
+        ASSERT_TRUE(hub_token_store_clear(path));
+        ASSERT_FALSE(hub_token_store_load(path, loaded, &err));
+        std::error_code ec;
+        fs::remove_all(fs::path(path).parent_path(), ec);
+    } TEST_END();
+
+    TEST_CASE("HC2 Dual prod+dev Hub WS JSON parsing, me JSON parsing, and outgoing encoders") {
+        HubSnapshot st;
+        ASSERT_TRUE(hub_parse_ws_message(
+            "{\"t\":\"welcome\",\"you\":{\"name\":\"DChadd\",\"mod\":true},\"online\":7,"
+            "\"history\":[{\"who\":\"Alice\",\"text\":\"gg\",\"ts\":1700000000,\"platform\":\"web\"}]}",
+            st, 1000u));
+        ASSERT_TRUE(st.account.signed_in && st.account.name == "DChadd" && st.account.is_mod);
+        ASSERT_EQ(st.online_count, 7);
+        ASSERT_EQ(st.lines.size(), size_t{1});
+        ASSERT_EQ(st.lines[0].who, std::string("Alice"));
+        ASSERT_EQ(st.lines[0].ts_ms, int64_t{1700000000000LL});
+
+        // Dev-style message fields (`name`, `count`, `t:"players"`).
+        ASSERT_TRUE(hub_parse_ws_message("{\"t\":\"line\",\"name\":\"Bob\",\"text\":\"ready\",\"at\":1700000005000,\"client\":\"desktop\"}", st, 1500u));
+        ASSERT_EQ(st.lines.size(), size_t{2});
+        ASSERT_EQ(st.lines[1].who, std::string("Bob"));
+        ASSERT_EQ(st.lines[1].platform, std::string("desktop"));
+
+        ASSERT_TRUE(hub_parse_ws_message("{\"t\":\"online\",\"count\":11}", st, 1600u));
+        ASSERT_EQ(st.online_count, 11);
+        ASSERT_TRUE(hub_parse_ws_message("{\"t\":\"online\",\"n\":14}", st, 1700u));
+        ASSERT_EQ(st.online_count, 14);
+
+        ASSERT_TRUE(hub_parse_ws_message(
+            "{\"t\":\"who\",\"players\":[{\"who\":\"DChadd\",\"at\":\"wait\",\"map\":\"TREASURE.LVL\",\"slot\":1,\"pub\":true,\"mod\":true}]}",
+            st, 1800u));
+        ASSERT_EQ(st.players.size(), size_t{1});
+        ASSERT_EQ(st.players[0].name, std::string("DChadd"));
+        ASSERT_EQ(st.players[0].at, std::string("wait"));
+        ASSERT_TRUE(st.players[0].is_public && st.players[0].is_mod);
+
+        ASSERT_TRUE(hub_parse_ws_message("{\"t\":\"err\",\"code\":\"rate\",\"retry_after_ms\":3500}", st, 2000u));
+        ASSERT_EQ(st.last_error_code, std::string("rate"));
+        ASSERT_EQ(st.rate_limit_until_ms, uint64_t{5500u});
+
+        HubAccount acc;
+        HubPlayPass pass;
+        ASSERT_TRUE(hub_parse_me_json(
+            "{\"you\":{\"name\":\"DChadd\",\"role\":\"mod\"},\"play\":{\"name\":\"DChadd\",\"pass\":\"1700000000.0123456789abcdef0123456789abcdef\"}}",
+            acc, pass));
+        ASSERT_TRUE(acc.signed_in && acc.is_mod && pass.valid());
+        ASSERT_EQ(pass.name, std::string("DChadd"));
+
+        ASSERT_EQ(hub_encode_say_json("hello"), std::string("{\"t\":\"say\",\"text\":\"hello\"}"));
+        const std::string here = hub_encode_here_json(HubPresence{"invalid", "TINY.LVL", 2, true});
+        ASSERT_TRUE(here.find("\"at\":\"look\"") != std::string::npos);
+        ASSERT_TRUE(here.find("\"slot\":2") != std::string::npos);
+    } TEST_END();
+
+    TEST_CASE("HC3 HubTextFrameParser handles fragmented text, ping/pong, close, and rejects masked/invalid frames") {
+        HubTextFrameParser p;
+        const std::string part1 = "{\"t\":\"on";
+        const std::string part2 = "line\",\"n\":5}";
+        const auto f1 = net::ws_encode_frame(net::WsOpcode::Text, reinterpret_cast<const uint8_t*>(part1.data()), part1.size(), false);
+        const auto ping = net::ws_encode_frame(net::WsOpcode::Ping, reinterpret_cast<const uint8_t*>("hi"), 2u, true);
+        const auto f2 = net::ws_encode_frame(net::WsOpcode::Continuation, reinterpret_cast<const uint8_t*>(part2.data()), part2.size(), true);
+        p.feed(f1.data(), f1.size());
+        p.feed(ping.data(), ping.size());
+        p.feed(f2.data(), f2.size());
+
+        const auto e1 = p.next();
+        ASSERT_EQ(e1.type, HubTextFrameParser::EventType::Ping);
+        ASSERT_EQ(e1.payload.size(), size_t{2});
+        const auto e2 = p.next();
+        ASSERT_EQ(e2.type, HubTextFrameParser::EventType::Text);
+        ASSERT_EQ(e2.text, std::string("{\"t\":\"online\",\"n\":5}"));
+        ASSERT_EQ(p.next().type, HubTextFrameParser::EventType::NeedMore);
+
+        // Masked server frame is a protocol error (1002).
+        const std::array<uint8_t, 4> mask = {1, 2, 3, 4};
+        const auto bad = net::ws_encode_frame(net::WsOpcode::Text, reinterpret_cast<const uint8_t*>("x"), 1u, true, &mask);
+        p.feed(bad.data(), bad.size());
+        const auto e3 = p.next();
+        ASSERT_EQ(e3.type, HubTextFrameParser::EventType::Error);
+        ASSERT_EQ(e3.close_code, uint16_t{1002});
+    } TEST_END();
+
+    TEST_CASE("HC4 Live loopback HubClient: guest read-only -> Discord handoff -> DPAPI store -> authed WS chat & presence -> logout") {
+        MockHubServer srv;
+        ASSERT_TRUE(srv.port() != 0u);
+        const std::string token_path = make_temp_token_path();
+
+        HubClient hub;
+        ASSERT_FALSE(hub.start("http://beta.playants.org"));  // remote plain http refused
+
+        hub.set_token_store_path(token_path);
+        std::string opened_url;
+        std::mutex url_mu;
+        hub.set_url_opener([&](const std::string& url) {
+            std::lock_guard<std::mutex> lk(url_mu);
+            opened_url = url;
+            return true;
+        });
+
+        ASSERT_TRUE(hub.start("http://127.0.0.1:" + std::to_string(srv.port())));
+
+        // 1. Wait for guest read-only WS connection and history.
+        const auto wait_for = [](const std::function<bool()>& pred, int ms) {
+            const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+            while (std::chrono::steady_clock::now() < end) {
+                if (pred()) return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(15));
+            }
+            return pred();
+        };
+        ASSERT_TRUE(wait_for([&]() {
+            const auto s = hub.snapshot();
+            return s.ws_status == HubWsStatus::Connected && s.lines.size() == 1u;
+        }, 4000));
+        ASSERT_FALSE(hub.signed_in());
+        // Guests cannot send Hub chat.
+        const auto guest_send = hub.send_chat("guest test");
+        ASSERT_FALSE(guest_send.queued);
+        ASSERT_TRUE(guest_send.error.find("Discord") != std::string::npos);
+
+        // 2. Start Discord desktop OAuth handoff and verify browser URL + completion + encrypted token persistence.
+        ASSERT_TRUE(hub.start_discord_login());
+        ASSERT_TRUE(wait_for([&]() {
+            return hub.signed_in() && hub.play_pass().valid() && srv.authed_ws_count() >= 1;
+        }, 6000));
+        {
+            std::lock_guard<std::mutex> lk(url_mu);
+            ASSERT_TRUE(opened_url.find("/hub/login?desktop=code123") != std::string::npos);
+        }
+        ASSERT_FALSE(srv.saw_origin_or_cookie());
+        std::string stored;
+        ASSERT_TRUE(hub_token_store_load(token_path, stored));
+        ASSERT_EQ(stored, std::string(MockHubServer::kSessionToken));
+        ASSERT_EQ(hub.play_pass().pass, std::string(MockHubServer::kPlayPass));
+
+        // 3. Authenticated send_chat succeeds, arrives back over WS, and duplicate guard blocks immediate repeat.
+        const auto send1 = hub.send_chat("hello crossplay!");
+        ASSERT_TRUE(send1.queued);
+        const auto dup = hub.send_chat("hello crossplay!");
+        ASSERT_FALSE(dup.queued);
+        ASSERT_TRUE(wait_for([&]() {
+            const auto s = hub.snapshot();
+            return !s.lines.empty() && s.lines.back().text == "hello crossplay!" && s.lines.back().who == "DChadd";
+        }, 4000));
+
+        // 4. Presence broadcast.
+        hub.send_presence(HubPresence{"wait", "TREASURE.LVL", 1, true});
+        ASSERT_TRUE(wait_for([&]() { return srv.last_here_frame().find("\"at\":\"wait\"") != std::string::npos; }, 3000));
+
+        // 5. Logout revokes server session, wipes token file, and returns to guest state.
+        hub.logout();
+        ASSERT_TRUE(wait_for([&]() { return !hub.signed_in() && srv.logout_count() >= 1; }, 4000));
+        ASSERT_FALSE(hub_token_store_load(token_path, stored));
+
+        hub.stop();
+        std::error_code ec;
+        fs::remove_all(fs::path(token_path).parent_path(), ec);
+    } TEST_END();
+
+    std::cout << "\nhub client: " << g_test_count << " tests, " << g_assert_count << " assertions, " << g_test_failures << " failures\n";
+    return g_test_failures == 0 ? 0 : 1;
+}

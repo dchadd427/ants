@@ -296,7 +296,10 @@ test('Live dev_stack.js /hub/ws enforces whisper privacy, reaction toggles, emot
 
   const connect = (user) =>
     new Promise((resolve, reject) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/hub/ws?user=${encodeURIComponent(user)}`);
+      const token = hub.issueSessionToken(user);
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/hub/ws`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
       const msgs = [];
       ws.on('message', (d) => {
         try { msgs.push(JSON.parse(String(d))); } catch (_err) {}
@@ -395,6 +398,180 @@ test('Live dev_stack.js /hub/ws enforces whisper privacy, reaction toggles, emot
     eve.ws.close();
     late.ws.close();
   } finally {
+    hub.close();
+    await new Promise((resolve) => srv.close(resolve));
+  }
+});
+
+test('Live dev_stack.js enforces desktop OAuth handoff, rejects ?user= spoof & forged cookies, issues Protocol 29 name_pass, and rate-limits chat/frames', async () => {
+  let fakeNow = 1_800_000_000_000;
+  const hub = devStack.createDevHub({
+    now: () => fakeNow,
+    discordCfg: { enabled: false, rolesConfigured: false },
+    rateLimits: { chatBurst: 3, chatRefillMs: 500, dupWindowMs: 30000, frameBurst: 10, frameRefillMs: 200, violations: 4, desktopStartBurst: 2 },
+  });
+  const srv = http.createServer(async (req, res) => {
+    const parsedUrl = new URL(req.url, 'http://127.0.0.1');
+    const handled = await hub.handleHttp(req, res, parsedUrl);
+    if (!handled) {
+      res.writeHead(404);
+      res.end();
+    }
+  });
+  srv.on('upgrade', (req, socket, head) => hub.handleUpgrade(req, socket, head));
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const port = srv.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  const openWs = (urlPath, headers) =>
+    new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}${urlPath}`, headers ? { headers } : undefined);
+      const msgs = [];
+      ws.on('message', (d) => {
+        try { msgs.push(JSON.parse(String(d))); } catch (_err) {}
+      });
+      ws.once('open', () => resolve({ ws, msgs }));
+      ws.once('error', reject);
+    });
+
+  try {
+    // 1. ?user= query spoof & unsigned/forged cookies MUST stay read-only guest and get err:login on say
+    const spoof = await openWs('/hub/ws?user=AdminSpoof');
+    const forgedCookie = await openWs('/hub/ws', {
+      Origin: base,
+      Cookie: 'ants_dev_user=AdminSpoof',
+    });
+    await sleep(40);
+    assert.equal(spoof.msgs.find((m) => m.t === 'welcome').you, null, '?user= query must NOT authenticate');
+    assert.equal(forgedCookie.msgs.find((m) => m.t === 'welcome').you, null, 'unsigned cookie must NOT authenticate');
+    spoof.ws.send(JSON.stringify({ t: 'say', text: 'spoofed!' }));
+    forgedCookie.ws.send(JSON.stringify({ t: 'say', text: 'forged!' }));
+    await sleep(40);
+    assert.ok(spoof.msgs.some((m) => m.t === 'err' && m.code === 'login'), 'guest say must return err:login');
+    assert.ok(forgedCookie.msgs.some((m) => m.t === 'err' && m.code === 'login'), 'forged cookie say must return err:login');
+
+    // 2. /hub/desktop/* rejects browser headers (Origin, Sec-Fetch-Site, Cookie) with 403
+    for (const badHeaders of [
+      { Origin: base },
+      { 'Sec-Fetch-Site': 'same-origin' },
+      { Cookie: 'ants_dev_user=abc' },
+    ]) {
+      const r = await fetch(`${base}/hub/desktop/start`, { method: 'POST', headers: badHeaders });
+      assert.equal(r.status, 403);
+    }
+
+    // 3. Full desktop handoff: start -> poll(pending) -> /hub/login?desktop= -> poll(done ONCE) -> /hub/desktop/me
+    const startRes = await fetch(`${base}/hub/desktop/start`, { method: 'POST' });
+    assert.equal(startRes.status, 200);
+    const started = await startRes.json();
+    assert.match(started.poll_token, /^[0-9a-f]{64}$/);
+    assert.equal(started.expires_in, 300);
+    assert.ok(started.login_url.startsWith(`${base}/hub/login?desktop=`));
+
+    const pendingRes = await fetch(`${base}/hub/desktop/poll`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ poll_token: started.poll_token }),
+    });
+    assert.equal(pendingRes.status, 200);
+    assert.deepEqual(await pendingRes.json(), { done: false });
+
+    const loginUrl = new URL(started.login_url);
+    const desktopCode = loginUrl.searchParams.get('desktop');
+    const completeRes = await fetch(`${base}/hub/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `desktop=${encodeURIComponent(desktopCode)}&user=DevAlice`,
+    });
+    assert.equal(completeRes.status, 200);
+    const completeHtml = await completeRes.text();
+    assert.ok(completeHtml.includes('Signed in — return to Ants'));
+
+    const doneRes = await fetch(`${base}/hub/desktop/poll`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ poll_token: started.poll_token }),
+    });
+    assert.equal(doneRes.status, 200);
+    const doneData = await doneRes.json();
+    assert.equal(doneData.done, true);
+    assert.match(doneData.token, /^[0-9a-f]{32}$/);
+    assert.equal(doneData.you.name, 'DevAlice');
+    assert.equal(doneData.play.name, 'DevAlice');
+    assert.match(doneData.play.pass, /^[1-9][0-9]{0,11}\.[0-9a-f]{32}$/);
+    assert.ok(!completeHtml.includes(doneData.token), 'raw session token must never appear in HTML');
+
+    // Second poll MUST fail (single-use handoff wiped)
+    const replayPoll = await fetch(`${base}/hub/desktop/poll`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ poll_token: started.poll_token }),
+    });
+    assert.equal(replayPoll.status, 404);
+
+    // /hub/desktop/me requires Bearer and emits matching Protocol 29 name_pass
+    const unauthMe = await fetch(`${base}/hub/desktop/me`);
+    assert.equal(unauthMe.status, 401);
+    const meRes = await fetch(`${base}/hub/desktop/me`, {
+      headers: { Authorization: `Bearer ${doneData.token}` },
+    });
+    assert.equal(meRes.status, 200);
+    const meData = await meRes.json();
+    assert.equal(meData.you.name, 'DevAlice');
+    assert.equal(meData.play.pass, devStack.makeNamePass('DevAlice', hub.gateSecret, Math.floor(fakeNow / 1000)));
+
+    // 4. Native desktop Bearer /hub/ws + prod wire fields (who, online.n, t:who, here look) + rate limits
+    const desktopWs = await openWs('/hub/ws', { Authorization: `Bearer ${doneData.token}` });
+    await sleep(40);
+    const welcome = desktopWs.msgs.find((m) => m.t === 'welcome');
+    assert.equal(welcome.you.name, 'DevAlice');
+
+    desktopWs.ws.send(JSON.stringify({ t: 'here', at: 'look' }));
+    desktopWs.ws.send(JSON.stringify({ t: 'who' }));
+    desktopWs.ws.send(JSON.stringify({ t: 'say', text: 'msg one' }));
+    desktopWs.ws.send(JSON.stringify({ t: 'say', text: 'msg one' })); // 30s duplicate -> err:rate
+    desktopWs.ws.send(JSON.stringify({ t: 'say', text: 'msg two' }));
+    desktopWs.ws.send(JSON.stringify({ t: 'say', text: 'msg three' }));
+    desktopWs.ws.send(JSON.stringify({ t: 'say', text: 'msg four over burst' })); // over burst 3 -> err:rate
+    await sleep(60);
+
+    const lineOne = desktopWs.msgs.find((m) => m.t === 'line' && m.text === 'msg one');
+    assert.ok(lineOne && lineOne.who === 'DevAlice' && lineOne.name === 'DevAlice', 'line emits both who and name');
+    assert.ok(desktopWs.msgs.some((m) => m.t === 'who' && m.full === true && Array.isArray(m.rows)), 'emits prod t:who');
+    assert.ok(desktopWs.msgs.some((m) => m.t === 'online' && typeof m.n === 'number'), 'emits prod online.n');
+    const rateErrors = desktopWs.msgs.filter((m) => m.t === 'err' && m.code === 'rate');
+    assert.ok(rateErrors.length >= 2, `expected duplicate + burst rate errors, got ${rateErrors.length}`);
+
+    // 5. /hub/desktop/logout revokes session and closes open /hub/ws socket
+    const closedPromise = new Promise((resolve) => desktopWs.ws.once('close', (code) => resolve(code)));
+    const logoutRes = await fetch(`${base}/hub/desktop/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${doneData.token}` },
+    });
+    assert.equal(logoutRes.status, 200);
+    assert.equal(await closedPromise, 1000);
+    const afterLogoutMe = await fetch(`${base}/hub/desktop/me`, {
+      headers: { Authorization: `Bearer ${doneData.token}` },
+    });
+    assert.equal(afterLogoutMe.status, 401);
+
+    // 6. Frame flood strikes close socket with 1008; /hub/desktop/start rate limits at 429
+    const floodClose = new Promise((resolve) => spoof.ws.once('close', (code) => resolve(code)));
+    for (let i = 0; i < 12; i++) {
+      spoof.ws.send(JSON.stringify({ t: 'say', text: `spam ${i}` }));
+    }
+    assert.equal(await floodClose, 1008, 'repeated violations/frame flood must close socket 1008');
+
+    // Burst=2 on /hub/desktop/start: 1 already spent, 2nd succeeds, 3rd gets 429
+    const s2 = await fetch(`${base}/hub/desktop/start`, { method: 'POST' });
+    assert.equal(s2.status, 200);
+    const s3 = await fetch(`${base}/hub/desktop/start`, { method: 'POST' });
+    assert.equal(s3.status, 429);
+
+    forgedCookie.ws.close();
+  } finally {
+    hub.close();
     await new Promise((resolve) => srv.close(resolve));
   }
 });

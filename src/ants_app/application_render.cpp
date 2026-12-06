@@ -80,6 +80,9 @@ void Application::render_frame() {
         } else {
             render_start_menu(*renderer_, assets_, start_menu_);
         }
+    } else if (state_ == AppState::OnlineLobbies) {
+        const bool live_bg = menu_backdrop_3d_.render(*renderer_, picture_.w, picture_.h);
+        online_lobbies_3d_.render(*renderer_, picture_.w, picture_.h, live_bg);
     } else if (state_ == AppState::MapSelect) {
         if (use_ui_3d()) {
             const bool live_bg = menu_backdrop_3d_.render(*renderer_, picture_.w, picture_.h);

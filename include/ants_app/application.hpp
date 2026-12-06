@@ -56,6 +56,9 @@
 #include "ants_app/net_overlay.hpp"
 #include "ants_app/rejoin_store.hpp"
 #include "ants_app/host_lookup.hpp"
+#include "ants_app/hub_client.hpp"
+#include "ants_app/lobby_directory.hpp"
+#include "ants_app/online_lobbies_3d.hpp"
 #include "ants_app/start_menu.hpp"
 #include "ants_app/start_menu_3d.hpp"
 #include "ants_app/ui_transition.hpp"
@@ -74,7 +77,8 @@ enum class AppState {
     QuickHelp,
     MapSelect,
     Playing,
-    StartMenu     // the desktop start menu (start_menu.hpp): after the loading screen, before the quick help, in a native game started without a mode
+    StartMenu,     // the desktop start menu (start_menu.hpp): after the loading screen, before the quick help, in a native game started without a mode
+    OnlineLobbies  // the 3D cross-play Online Lobbies browser & Ants & Uncles Hub screen (online_lobbies_3d.hpp)
 };
 
 struct ApplicationConfig {
@@ -571,7 +575,10 @@ public:
     /// for that time as well (NetGame::note_gap).
     void pump_network(float dt, double gap_seconds = 0.0);
     /// Where a map that the folder does not hold comes from (the web build's is made at init; null: the folder is all there is). Public for the tests, which put a fake in its place.
-    void set_map_fetcher(std::unique_ptr<MapFetcher> fetcher) { map_fetcher_ = std::move(fetcher); }
+    void set_map_fetcher(std::unique_ptr<MapFetcher> fetcher) {
+        map_fetcher_ = std::move(fetcher);
+        map_fetcher_injected_ = (map_fetcher_ != nullptr);
+    }
     /// What the player feels of an order while the prediction is on, from the frame that took it to the end of the frame that shows it (net::FeltDelayMeter); public for the tests
     const net::FeltDelayMeter& felt_delay() const noexcept { return felt_delay_; }
     /// The delay of the player's orders as the browser measurement of the prediction reads it (nothing: a dash): what the player feels of an order while the prediction is on, the network's delay otherwise
@@ -819,6 +826,7 @@ private:
 
     MapSelectScreen map_select_;
     ui_3d::StartMenu3D start_menu_3d_;
+    ui_3d::OnlineLobbies3D online_lobbies_3d_;
     ui_3d::MapSelect3D map_select_3d_;
     ui_3d::MenuBackdrop3D menu_backdrop_3d_;
     ui_3d::OpeningFlyIn opening_fly_in_;
@@ -933,6 +941,8 @@ private:
     bool catch_up_backlog_{false};                        // this machine has caught up: the sounds that the engine queued meanwhile are dropped with the first live tick (post_tick)
     std::string net_notice_;
     std::unique_ptr<MapFetcher> map_fetcher_;             // see set_map_fetcher
+    bool map_fetcher_injected_{false};                    // true when a test injected map_fetcher_ via set_map_fetcher()
+    std::string map_fetcher_base_url_;                    // HTTP(S) origin currently bound to native map_fetcher_
     std::string map_wait_;                                // the Start's map that is being fetched (the match loads when it is here), else empty
     std::string map_asked_;                               // the room's map that was asked for ahead of the Start
     bool map_asked_failed_{false};                        // true if the last fetch attempt for map_asked_ failed
@@ -942,11 +952,30 @@ private:
     bool window_icon_set_{false};                         // init() gave the window the original's icon (app_icon.hpp)
     StartMenu start_menu_;                                // the desktop start menu: its model (always there; it is part of a run only when menu_enabled_)
     HostLookup host_lookup_;                              // the menu's name lookup, on a worker thread
+    HubClient hub_client_;                                // native Ants & Uncles Hub chat, presence & Discord auth worker
+    LobbyDirectory lobby_directory_;                      // background GET /lobbies + GET /live slot poller
+    bool online_hub_started_{false};                      // true once hub_client_ & lobby_directory_ were started in interactive 3D mode
+    uint64_t last_hub_state_gen_{0};                      // last HubSnapshot::state_generation pushed to 3D screens
+    uint64_t last_hub_chat_gen_{0};                       // last HubSnapshot::chat_generation pushed to 3D screens
+    uint64_t last_dir_gen_{0};                            // last LobbyDirectorySnapshot::generation pushed to 3D screens
+    bool last_dir_loading_{false};                        // last LobbyDirectorySnapshot::loading pushed to OnlineLobbies3D
+    std::string last_hub_error_key_;                      // dedup key for Hub error toast forwarding
+    HubPresence last_hub_presence_{"", "", -1, false};    // last presence sent to /hub/ws (sentinel forces first send)
+    std::string last_applied_play_pass_;                  // last Protocol 29 play.pass applied in-room
+    std::string current_room_code_;                       // active server room code (host, join, rejoin, or --room)
+    uint32_t last_public_refresh_ms_{0};                  // SDL_GetTicks() of last 15-min public lobby visibility refresh
     bool menu_enabled_{false};                            // this run shows the start menu: a network game that ends brings the player back to it
     struct MenuConnection {                               // the menu's join or host attempt
-        enum class Stage : uint8_t { None, Lookup, Joining, InRoom };
+        enum class Stage : uint8_t { None, Lookup, BootstrapJoining, TakeoverJoining, Joining, InRoom };
         Stage stage{Stage::None};
         bool hosting{false};
+        bool lobby_bootstrap{false};                      // true when hosting a Protocol 16 cross-play lobby (kClientPage -> kClientGame take_over)
+        bool from_online_lobbies{false};                  // true when started from AppState::OnlineLobbies (errors stay there)
+        bool want_public{true};                           // lobby visibility requested after takeover
+        int host_slot{0};                                 // current 1-based lobby slot attempted during bootstrap
+        int host_retries{0};                              // number of busy-slot retries attempted (cap 8)
+        bool fallback_legacy{false};                      // true after falling back to legacy plain room create on NoSuchRoom
+        std::string resolved_address;                     // cached IP from host_lookup_ reused across slot retries and takeover
         std::string room;                                 // the code
         std::string name;
         std::string label;                                // the server as the player reads it
@@ -954,6 +983,9 @@ private:
         int players{4};                                   // hosting: the seats of the room
         int map{0};                                       // hosting: the index of the map that the player chose (menu_map)
         std::optional<net::CreateBlock> create;           // hosting: the room that the server makes from the first Hello (protocol 15: make_create_block of the Host panel's choices)
+        net::FillPlan initial_fill{};                     // lobby bootstrap: initial bot fill plan sent in PlanMsg after takeover
+        LocalTeams initial_teams{};                       // lobby bootstrap: initial teams sent in PlanMsg after takeover
+        std::unique_ptr<net::NetGame> bootstrap_net;      // temporary kClientPage connection held open until kClientGame take_over completes
         double elapsed_ms{0.0};                           // how long the attempt has taken (its time limit, menu_connect_timeout_ms)
         bool rejoin{false};                               // "Rejoin your match": the join shows the key of the seat that this machine had (the room is `room`, the server is `server`, which need not be the menu's own)
         uint8_t seat{255};                                // ... that seat
@@ -996,11 +1028,32 @@ private:
     bool feed_game_menu_panel(const SDL_Event& event);    // an event of the window while the panel is up: the panel's (true when it was one that the panel takes)
     void render_game_menu_panel();                           // the panel was closed: the game takes input again after the events of this frame
 
-    // The desktop start menu (application_menu.cpp)
+    // The desktop start menu, Online Lobbies & Hub integration (application_menu.cpp)
     void init_start_menu();                               // the menu's settings, server, clipboard and callbacks (when this run has a menu)
+    bool online_hub_active() const noexcept;              // true in interactive native 3D mode with start menu enabled
+    std::string online_services_base_url() const;         // HTTP(S) base URL derived from start_menu_.server() for Hub & LobbyDirectory
+    void start_online_services_if_needed();               // starts hub_client_ and lobby_directory_ in interactive native 3D mode
+    void stop_online_services();                          // stops hub_client_ and lobby_directory_ cleanly on shutdown
+    void sync_online_services();                          // per-frame sync of HubSnapshot, LobbyDirectorySnapshot, presence & Protocol 29 play pass
+    void sync_hub_presence();                             // updates /hub/ws presence ("look" | "wait" | "play") on state transitions
+    void hub_action_send_chat(const std::string& text);
+    void hub_action_sign_in();
+    void hub_action_reopen_login();
+    void hub_action_cancel_login();
+    void hub_action_sign_out();
+    std::string effective_online_player_name(const std::string& fallback) const;
+    std::string effective_name_pass(const std::string& player_name) const;
     void enter_start_menu(const std::string& notice = std::string());   // state StartMenu, the first panel (with a line of notice when there is one)
+    void enter_online_lobbies(const std::string& notice = std::string()); // state OnlineLobbies, the 3D cross-play lobby browser & Hub chat
+    void handle_online_lobbies_event(const SDL_Event& event);
+    void apply_online_lobbies_action(const ui_3d::OnlineLobbiesAction& act);
     void update_start_menu(float dt);                     // the menu's clock, what it asked for, its connection (once per frame, from pump_network)
     void process_menu_request(const MenuRequest& request);
+    void begin_lobby_host(int slot, bool is_private, int map_idx, int players, const net::FillPlan& fill, const LocalTeams& teams, const std::string& name);
+    void begin_lobby_join(const std::string& room_code, const std::string& name);
+    bool start_bootstrap_connect();
+    bool start_takeover_connect(uint8_t seat, const net::SeatKey& key);
+    void send_initial_lobby_plan_and_visibility();
     void begin_menu_connection(bool hosting, const std::string& room, const std::string& name, int players, int map, const RejoinEntry* rejoin = nullptr, const ServerAddress* server = nullptr,
                                const net::CreateBlock* create = nullptr);
     void begin_menu_rejoin(const MenuRequest& request);   // "Rejoin your match": the key of the offer's seat, from the store, joins that room on that server
@@ -1011,7 +1064,7 @@ private:
     void menu_connected();                                // the player is in the server's room
     void menu_rejoined();                                 // a rejoin is under way: the match begins by itself (the net's events), not through the room's screens
     void menu_start_single(const MenuRequest& request);
-    std::string menu_failure_text() const;                // what a failed join says, in the menu's words
+    std::string menu_failure_text(const net::NetGame* source = nullptr) const;  // what a failed join says, in the menu's words
     bool room_has_chosen_map() const;                     // hosting: the room that the server made is on the map that the player chose
     void show_opening_screens();                          // after the menu (or the loading screen of a game without one): the quick help when the option asks for it, else the setup screen
     void return_to_start_menu(const std::string& notice); // a network game is over (left, ended, lost): back to the menu, nothing of it stays
@@ -1028,6 +1081,7 @@ private:
     void net_finish_load();                               // the map file is here: check its hash, load it, report (net_load_match, poll_map_fetch)
     void poll_map_fetch();                                // once a frame of a room: the room's map is asked for ahead of the Start, and a Start that waits for its map is carried on or failed
     std::string effective_map_server_url() const;         // --map-server, else http(s)://host[:port] derived from --join-url / --server
+    void retarget_map_fetcher_for_server(const ServerAddress& server); // binds native map_fetcher_ to target server's HTTP(S) origin before online host/join
     std::string effective_map_cache_dir() const;          // --map-cache, else <settings_dir>/maps_cache on desktop (maps_dir on web / bare headless)
     std::vector<std::string> map_search_dirs() const;     // maps_dir -> map_cache_dir -> <data_root>/Community-Maps
     std::string resolve_local_map_path(const std::string& name_or_path, uint64_t expected_hash = 0) const;

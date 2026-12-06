@@ -186,7 +186,7 @@ bool parse_server(const std::string& text_in, ServerAddress& out, std::string& w
     }
     std::string lower_head = text.substr(0, 6);
     for (char& c : lower_head) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    if (lower_head == "wss://") {                                  // the encrypted door, written out
+    if (lower_head == "wss://" || lower_head.compare(0, 5, "ws://") == 0) {     // wss:// anywhere, or ws:// strictly for loopback (127.0.0.1, localhost, ::1)
         net::WssUrl url;
         if (!net::parse_wss_url(text, url, why)) {
             why = "The server '" + text + "': " + why;
@@ -196,9 +196,10 @@ bool parse_server(const std::string& text_in, ServerAddress& out, std::string& w
         out.port = url.port;
         out.tcp = false;
         out.path = url.target;
+        out.tls = url.tls;
         return true;
     }
-    if (lower_head.compare(0, 5, "ws://") == 0 || lower_head.compare(0, 4, "ws:/") == 0) {
+    if (lower_head.compare(0, 4, "ws:/") == 0) {
         why = "The server '" + text + "' is not encrypted: write wss://HOST/ws (the game sends no chat line or seat key over an unencrypted WebSocket).";
         return false;
     }
@@ -290,6 +291,7 @@ bool parse_server(const std::string& text_in, ServerAddress& out, std::string& w
     out.port = port;
     out.tcp = tcp;
     out.path = kDefaultServerPath;
+    out.tls = !tcp;
     return true;
 }
 
@@ -299,6 +301,7 @@ std::string server_url(const ServerAddress& server) {
     url.host = server.host;
     url.port = server.port;
     url.target = server.path;
+    url.tls = server.tls;
     return net::wss_url_text(url);
 }
 
@@ -306,7 +309,8 @@ std::string server_display(const ServerAddress& server) {
     const bool v6 = server.host.find(':') != std::string::npos;
     std::string out = v6 ? "[" + server.host + "]" : server.host;
     if (server.tcp) return out + ":" + std::to_string(server.port);
-    if (server.port != kDefaultServerPort) out += ":" + std::to_string(server.port);
+    const uint16_t def_port = server.tls ? kDefaultServerPort : net::kWsDefaultPort;
+    if (server.port != def_port) out += ":" + std::to_string(server.port);
     if (server.path != kDefaultServerPath) out += server.path;
     return out;
 }
@@ -316,6 +320,10 @@ std::string server_label(const ServerAddress& server) {
     const bool v6 = server.host.find(':') != std::string::npos;
     const std::string plain = (v6 ? "[" + server.host + "]" : server.host) + ":" + std::to_string(server.port);
     return local_host(server.host) ? plain : "tcp://" + plain;
+}
+
+const char* host_visibility_text(HostVisibility visibility) noexcept {
+    return visibility == HostVisibility::Private ? "Private" : "Public";
 }
 
 const char* seat_choice_text(SeatChoice choice) noexcept {
@@ -472,6 +480,9 @@ void MenuSettings::load(const ConfigStore& store) {
     parse_local_teams(trim_blanks(store.get_string(kKeyHostTeams, std::string(), 8)), host_teams, why);
     teams = LocalTeams{};                                                           // (the same for the single-player panel's choice)
     parse_local_teams(trim_blanks(store.get_string(kKeyTeams, std::string(), 8)), teams, why);
+    std::string vis = trim_blanks(store.get_string(kKeyHostVisibility, std::string(), 16));
+    for (char& c : vis) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    host_visibility = (vis == "private") ? HostVisibility::Private : HostVisibility::Public;
 }
 
 void MenuSettings::write(ConfigStore& store, MenuSetting setting) const {
@@ -499,6 +510,9 @@ void MenuSettings::write(ConfigStore& store, MenuSetting setting) const {
             break;
         case MenuSetting::HostTeams:
             store.set_string(kKeyHostTeams, local_teams_text(host_teams));
+            break;
+        case MenuSetting::HostVisibility:
+            store.set_string(kKeyHostVisibility, host_visibility == HostVisibility::Private ? "private" : "public");
             break;
     }
 }
@@ -589,6 +603,22 @@ LocalTeams StartMenu::host_teams() const { return offered_teams(settings_.host_t
 std::string StartMenu::host_teams_text(const LocalTeams& teams, int players) {
     const int count = std::clamp(players, 2, 4);
     return sim::start_teams_title(teams, static_cast<uint8_t>((1u << count) - 1u));
+}
+
+void StartMenu::set_host_visibility(HostVisibility visibility) {
+    if (settings_.host_visibility == visibility) return;
+    settings_.host_visibility = visibility;
+    notify(MenuSetting::HostVisibility);
+}
+
+void StartMenu::toggle_host_visibility() {
+    set_host_visibility(settings_.host_visibility == HostVisibility::Public ? HostVisibility::Private : HostVisibility::Public);
+}
+
+void StartMenu::open_online_lobbies() {
+    flush();
+    message_.clear();
+    request(MenuRequest::Type::OpenLobbies);
 }
 
 std::vector<size_t> StartMenu::other_seats() const {
@@ -871,6 +901,7 @@ std::vector<MenuElement> StartMenu::elements() const {
                 row(std::string(sim::strings::color_name(static_cast<uint8_t>(3 - seat))) + " at START", host_seat_id(static_cast<size_t>(seat)), fill_seat_text(settings_.host_fill.level[static_cast<size_t>(seat)]));
             }
             if (players >= 3) row("Teams", MenuId::HostTeams, host_teams_text(host_teams(), players));
+            if (show_host_visibility_) row("Visibility", MenuId::HostVisibility, host_visibility_text(settings_.host_visibility));
             // under the rows: what the bots do (the standard bot gathers, raids and fights back: docs/BOTS.md)
             MenuElement caption = control(MenuId::None, MenuKind::Text, ButtonRect{kHostControlX, y + 1, kHostControlW, 14}, kFillCaption, FontSize::Px14);
             caption.tone = MenuTone::Dim;
@@ -1005,7 +1036,7 @@ std::string* StartMenu::field_text(MenuId id) noexcept {
 
 bool StartMenu::is_cycler(MenuId id) noexcept {
     size_t seat = 0;
-    return (id >= MenuId::Seat0 && id <= MenuId::Seat3) || id == MenuId::Teams || id == MenuId::HostMap || id == MenuId::HostPlayers || id == MenuId::HostTeams || host_seat_of(id, seat);
+    return (id >= MenuId::Seat0 && id <= MenuId::Seat3) || id == MenuId::Teams || id == MenuId::HostMap || id == MenuId::HostPlayers || id == MenuId::HostTeams || id == MenuId::HostVisibility || host_seat_of(id, seat);
 }
 
 void StartMenu::cycle(MenuId id, int delta) {
@@ -1053,6 +1084,8 @@ void StartMenu::cycle(MenuId id, int delta) {
         }
         settings_.host_teams = choices[(at + (delta >= 0 ? 1 : choices.size() - 1)) % choices.size()];
         notify(MenuSetting::HostTeams);
+    } else if (id == MenuId::HostVisibility) {
+        toggle_host_visibility();
     }
 }
 
@@ -1093,6 +1126,7 @@ void StartMenu::try_host() {
     const int players = settings_.host_players;
     const net::FillPlan fill = host_fill();
     const LocalTeams teams = host_teams();
+    const HostVisibility visibility = settings_.host_visibility;
     go(MenuPanel::Connecting);
     request(MenuRequest::Type::Host);
     request_.name = clean_name;
@@ -1100,6 +1134,7 @@ void StartMenu::try_host() {
     request_.players = players;
     request_.fill = fill;
     request_.teams = teams;
+    request_.visibility = visibility;
 }
 
 // "Rejoin your match": the room, the seat and the server are the offer's; the name is the panel's when it is one the server would take (else the game's own "Player": the key decides the seat)
@@ -1173,7 +1208,9 @@ void StartMenu::activate(MenuId id) {
         case MenuId::HostSeat1:
         case MenuId::HostSeat2:
         case MenuId::HostSeat3:
-        case MenuId::HostTeams: cycle(id, 1); break;
+        case MenuId::HostTeams:
+        case MenuId::HostVisibility: cycle(id, 1); break;
+        case MenuId::OnlineLobbies: open_online_lobbies(); break;
         case MenuId::Continue:
         case MenuId::SingleName: try_single(); break;
         case MenuId::Name:

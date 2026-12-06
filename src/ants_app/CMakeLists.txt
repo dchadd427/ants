@@ -110,11 +110,17 @@ add_library(ants_app STATIC
     start_menu_view.cpp
     start_menu_3d.cpp
     start_menu_3d_render.cpp
+    chat_rate_limiter.cpp
+    hub_chat_panel_3d.cpp
+    online_lobbies_3d.cpp
     menu_backdrop_3d.cpp
     touch_control.cpp
     touch_feedback.cpp
     room_chat.cpp
     host_lookup.cpp
+    http_client.cpp
+    lobby_directory.cpp
+    hub_client.cpp
     application.cpp
     application_args.cpp
     application_match.cpp
@@ -180,7 +186,7 @@ if(APPLE AND NOT EMSCRIPTEN)
 endif()
 
 if(WIN32)
-    target_link_libraries(ants_app PUBLIC ws2_32 winmm)
+    target_link_libraries(ants_app PUBLIC ws2_32 winmm crypt32)
 endif()
 
 set_target_properties(ants_app PROPERTIES

@@ -106,6 +106,29 @@ std::string Application::effective_map_server_url() const {
     return {};
 }
 
+void Application::retarget_map_fetcher_for_server(const ServerAddress& server) {
+#if defined(__EMSCRIPTEN__)
+    (void)server;
+#else
+    if (map_fetcher_injected_) return;
+    std::string base;
+    if (!server.tcp) {
+        base = derive_map_server_url(server_url(server));
+    } else if (!config_.map_server_url.empty()) {
+        base = config_.map_server_url;
+    } else if (server.host == "127.0.0.1" || server.host == "localhost" || server.host == "::1") {
+        base = "http://127.0.0.1:8080";
+    }
+    if (base.empty()) return;
+    if (!map_fetcher_ || map_fetcher_base_url_ != base) {
+        map_fetcher_ = make_native_map_fetcher(base);
+        map_fetcher_base_url_ = base;
+        map_asked_.clear();
+        map_asked_failed_ = false;
+    }
+#endif
+}
+
 std::vector<std::string> Application::map_search_dirs() const {
     std::vector<std::string> dirs;
     auto push_unique = [&](const std::string& d) {

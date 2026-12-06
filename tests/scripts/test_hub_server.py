@@ -147,12 +147,17 @@ class TheHandshake(RigTest):
         self.assertEqual((message["t"], message["v"], message["login"], without_the_key(message["you"])), ("welcome", 1, True, {"name": "alice", "mod": False, "role": "none"}))
 
     def test_the_origin_must_be_the_site_exactly(self):
-        for origin in (None, "null", "", "https://evil.example", "http://chat.example.org", "https://chat.example.org:8443", "https://chat.example.org.evil.example", "https://evil.example/https://chat.example.org",
+        for origin in ("null", "", "https://evil.example", "http://chat.example.org", "https://chat.example.org:8443", "https://chat.example.org.evil.example", "https://evil.example/https://chat.example.org",
                        "https://chat.example.org/", "HTTPS://CHAT.EXAMPLE.ORG", "https://sub.chat.example.org"):
             client = hc.Client(self.rig.port, origin=origin)
             self.clients.append(client)
             self.assertEqual(client.status.split()[1], "403", repr(origin))
             self.assertFalse(client.ok)
+        # Native desktop handshakes carry no Origin, no Cookie and no Sec-Fetch-Site.
+        # Sending Cookie or Sec-Fetch-Site without Origin is refused 403.
+        self.assertEqual(status_of(self.rig.port, origin=None, headers={"Cookie": "__Host-ants_hub=" + "a" * 32}), "403")
+        self.assertEqual(status_of(self.rig.port, origin=None, headers={"Sec-Fetch-Site": "same-origin"}), "403")
+        self.assertEqual(status_of(self.rig.port, origin=None), "101")
         self.assertEqual(status_of(self.rig.port), "101")
 
     def test_a_hub_that_was_told_no_site_lets_nobody_in(self):
@@ -174,7 +179,7 @@ class TheHandshake(RigTest):
 
     def test_other_paths_and_methods(self):
         self.assertEqual(hc.http_get(self.rig.port, "/hub/healthz"), (200, b'{"ok":true}'))
-        for path in ("/", "/hub", "/hub/", "/hub/ws/", "/hub/ws?x=1", "/hub/healthz?x", "/hub/healthz/", "/HUB/WS", "/hub/ws%20", "/hub/login", "/hub/me", "/%2e%2e/hub/ws", "/hub/../hub/ws"):
+        for path in ("/", "/hub", "/hub/", "/hub/ws/", "/hub/ws?x=1", "/hub/healthz?x", "/hub/healthz/", "/HUB/WS", "/hub/ws%20", "/hub/login", "/hub/me", "/hub/desktop/start", "/hub/desktop/me", "/%2e%2e/hub/ws", "/hub/../hub/ws"):
             status, body = hc.http_get(self.rig.port, path)
             self.assertEqual((status, json.loads(body)), (404, {"error": "not_found"}), path)
         request, _ = hc.handshake_request(method="POST")

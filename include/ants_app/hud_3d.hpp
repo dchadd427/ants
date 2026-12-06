@@ -52,6 +52,12 @@ struct Layout {
     LayoutRect timer_rect{};
     LayoutRect btn_options{};
 
+    // Ultra-compact top-right carrying-food indicator (6 px below top_bar, flush right; purely informational).
+    LayoutRect carry_badge_single{};
+    LayoutRect carry_icon_single{};
+    LayoutRect carry_badge_group{};
+    LayoutRect carry_icon_group{};
+
     LayoutRect chat_panel{};
     LayoutRect chat_feed{};
     LayoutRect btn_chat_all{};

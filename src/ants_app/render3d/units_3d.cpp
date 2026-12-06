@@ -208,6 +208,13 @@ bool eval_idle_blink(uint32_t ant_id, float time_sec, float& blink_u_out) noexce
     return false;
 }
 
+constexpr bool is_swimmer_swim_clip(uint16_t loco_clip) noexcept {
+    return loco_clip >= 996u && loco_clip <= 1000u;
+}
+constexpr bool is_swimmer_idle_water_clip(uint16_t loco_clip) noexcept {
+    return loco_clip >= 1002u && loco_clip <= 1006u;
+}
+
 const char* select_clip_name(const SceneAnt& ant,
                              float time_sec,
                              bool walk_grace_active,
@@ -239,7 +246,7 @@ const char* select_clip_name(const SceneAnt& ant,
     switch (ant.state) {
         case S::Idle:
         case S::GuardIdle: {
-            if (ant.is_swimming || ant.loco_clip == 1006u) {
+            if (ant.is_swimming || is_swimmer_idle_water_clip(ant.loco_clip)) {
                 fallback_out = "swim";
                 return "idlewater";
             }
@@ -267,6 +274,9 @@ const char* select_clip_name(const SceneAnt& ant,
             return "idle";
         }
         case S::Walking:
+            if (ant.is_swimming || is_swimmer_swim_clip(ant.loco_clip)) {
+                return "swim";
+            }
             if (ant.is_holding) {
                 fallback_out = "walk";
                 return "carrywalk";
@@ -288,11 +298,11 @@ const char* select_clip_name(const SceneAnt& ant,
             return kDeathClips[variant];
         }
         case S::Swimming:
-            if (ant.loco_clip == 1006u) {
-                fallback_out = "swim";
-                return "idlewater";
+            if (is_swimmer_swim_clip(ant.loco_clip)) {
+                return "swim";
             }
-            return "swim";
+            fallback_out = "swim";
+            return "idlewater";
         case S::DivingInWater:     loops_out = false; return "dive";
         case S::ExitingWater:      loops_out = false; return "surface";
         case S::BuildingBridge: {
@@ -614,13 +624,112 @@ float UnitsRenderer3D::class_scale_mul(ants::sim::AntType type) noexcept {
     return cls < kAntClassCount ? kAntClassScaleMul[cls] : 1.0f;
 }
 
+float UnitsRenderer3D::swimmer_idle_water_clip_u(uint32_t ant_id, float time_sec) noexcept {
+    const float phase = std::fmod(static_cast<float>(ant_id) * 0.61803399f, 1.0f);
+    const float local_t = std::fmod(
+        std::max(0.0f, time_sec + phase * kSwimmerIdleWaterDurationSec),
+        kSwimmerIdleWaterDurationSec);
+    return clamp01(local_t / kSwimmerIdleWaterDurationSec);
+}
+
+float UnitsRenderer3D::eval_swimmer_idle_peek(float clip_u) noexcept {
+    const float t = clamp01(clip_u) * kSwimmerIdleWaterDurationSec;
+    if (t <= 2.880f) return 0.0f;
+    if (t < 3.060f) return smooth01((t - 2.880f) / 0.180f);
+    if (t <= 4.185f) return 1.0f;
+    return 1.0f - smooth01((t - 4.185f) / 0.180f);
+}
+
+namespace {
+
+template <typename IsWaterFn>
+UnitsRenderer3D::SwimmerShoreClearance eval_shoreline_clearance(float tx, float tz, IsWaterFn&& is_water) noexcept {
+    UnitsRenderer3D::SwimmerShoreClearance out{};
+    const int32_t tc = static_cast<int32_t>(std::floor(tx));
+    const int32_t tr = static_cast<int32_t>(std::floor(tz));
+    if (!is_water(tc, tr)) {
+        out.parallax_z = UnitsRenderer3D::kSwimmerSubmergeParallaxZ;
+        return out;
+    }
+    const float fx = tx - static_cast<float>(tc);
+    const float fz = tz - static_cast<float>(tr);
+    const bool land_w = !is_water(tc - 1, tr);
+    const bool land_e = !is_water(tc + 1, tr);
+    const bool land_n = !is_water(tc, tr - 1);
+    const bool land_s = !is_water(tc, tr + 1);
+
+    // Distance-to-edge falloff reaches 0 at the opposite tile boundary (zero pop across tile crossings)
+    // and cancels symmetrically inside narrow 1-tile channels bordered on opposite sides.
+    const float ww = land_w ? smooth01((1.0f - fx) / 0.55f) : 0.0f;
+    const float we = land_e ? smooth01(fx / 0.55f) : 0.0f;
+    const float wn = land_n ? smooth01((1.0f - fz) / 0.55f) : 0.0f;
+    const float ws = land_s ? smooth01(fz / 0.55f) : 0.0f;
+    float nx = 0.22f * ww - 0.22f * we;
+    float nz = 0.24f * wn - 0.26f * ws;
+
+    static constexpr int32_t kCorner[4][2] = {{-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
+    for (size_t i = 0; i < 4u; ++i) {
+        const int32_t dx = kCorner[i][0];
+        const int32_t dz = kCorner[i][1];
+        const bool adj_x = (dx < 0) ? land_w : land_e;
+        const bool adj_z = (dz < 0) ? land_n : land_s;
+        if (!adj_x && !adj_z && !is_water(tc + dx, tr + dz)) {
+            const float cx = static_cast<float>(tc + (dx > 0 ? 1 : 0));
+            const float cz = static_cast<float>(tr + (dz > 0 ? 1 : 0));
+            const float wc = smooth01((1.0f - std::hypot(tx - cx, tz - cz)) / 0.35f);
+            nx -= static_cast<float>(dx) * (0.14f * wc);
+            nz -= static_cast<float>(dz) * (0.14f * wc);
+        }
+    }
+    out.nudge_x = nx;
+    out.nudge_z = nz;
+    out.parallax_z = UnitsRenderer3D::kSwimmerSubmergeParallaxZ * (1.0f - wn);
+    return out;
+}
+
+}  // namespace
+
+UnitsRenderer3D::SwimmerShoreClearance UnitsRenderer3D::compute_shoreline_clearance(
+    const ants::sim::Grid* grid, float tx, float tz) noexcept {
+    if (grid == nullptr || grid->width() == 0u || grid->height() == 0u) {
+        return SwimmerShoreClearance{0.0f, 0.0f, kSwimmerSubmergeParallaxZ};
+    }
+    return eval_shoreline_clearance(tx, tz, [&](int32_t c, int32_t r) noexcept -> bool {
+        if (c < 0 || r < 0 ||
+            static_cast<uint32_t>(c) >= grid->width() ||
+            static_cast<uint32_t>(r) >= grid->height()) {
+            return false;
+        }
+        return grid->get_cell(static_cast<uint32_t>(c), static_cast<uint32_t>(r)).terrain_type ==
+               ants::sim::TERRAIN_WATER;
+    });
+}
+
+UnitsRenderer3D::SwimmerShoreClearance UnitsRenderer3D::compute_shoreline_clearance(
+    const ants::sim::WorldState* world, float tx, float tz) noexcept {
+    if (world == nullptr || world->width == 0u || world->height == 0u ||
+        world->cells.size() < static_cast<size_t>(world->width) * static_cast<size_t>(world->height)) {
+        return SwimmerShoreClearance{0.0f, 0.0f, kSwimmerSubmergeParallaxZ};
+    }
+    return eval_shoreline_clearance(tx, tz, [&](int32_t c, int32_t r) noexcept -> bool {
+        if (c < 0 || r < 0 ||
+            static_cast<uint32_t>(c) >= world->width ||
+            static_cast<uint32_t>(r) >= world->height) {
+            return false;
+        }
+        const size_t idx = static_cast<size_t>(r) * static_cast<size_t>(world->width) + static_cast<size_t>(c);
+        return world->cells[idx].terrain_type == ants::sim::TERRAIN_WATER;
+    });
+}
+
 void UnitsRenderer3D::collect(const SceneList& scene,
                               float zoom,
                               float min_tx, float max_tx,
                               float min_tz, float max_tz,
                               float time_sec,
                               std::vector<WaterRipple>& ripples_out,
-                              std::vector<InstanceData3D>& carried_lunchboxes_out) {
+                              std::vector<InstanceData3D>& carried_lunchboxes_out,
+                              const ants::sim::Grid* grid) {
     ++collect_epoch_;
     active_lod_ = (zoom >= kLodSwitchZoom) ? 0u : 1u;
     for (auto& b : buckets_) b.clear();
@@ -902,12 +1011,20 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             clip_max_row = static_cast<float>(clip->start_row + clip->frame_count - 1u);
         }
 
+        using S = ants::sim::UnitState;
         float yaw = kFacingYawRad[ant.facing & 7u] + morph_yaw_add;
-        const bool submerged = (ant.is_swimming || ant.state == ants::sim::UnitState::Swimming);
-        const bool water_wake = submerged ||
-                                ant.state == ants::sim::UnitState::DivingInWater ||
-                                ant.state == ants::sim::UnitState::ExitingWater ||
-                                ant.state == ants::sim::UnitState::Drowning;
+        const bool clip_is_swim = (clip != nullptr && clip->key_lower == "swim");
+        const bool clip_is_idlewater = (clip != nullptr && clip->key_lower == "idlewater");
+        const bool is_diving = (ant.state == S::DivingInWater);
+        const bool is_exiting = (ant.state == S::ExitingWater);
+        const bool is_water_work =
+            (ant.state == S::BuildingBridge || ant.state == S::DemolishingBridge) &&
+            (ant.is_swimming || (clip != nullptr &&
+                (clip->key_lower == "shovelwater" || clip->key_lower == "bridgedemolishwater")));
+        const bool in_water_pose = clip_is_swim || clip_is_idlewater || is_diving || is_exiting || is_water_work;
+        const bool submerged = clip_is_swim || clip_is_idlewater || is_water_work ||
+                               ((ant.is_swimming || ant.state == S::Swimming) && !is_diving && !is_exiting);
+        const bool water_wake = in_water_pose || ant.state == S::Drowning;
         float ant_scale = kAntScale * kAntClassScaleMul[cls_idx] * morph_scale_mul;
         if (is_land_death && death_u > 0.33f) {
             const float shrink = 1.0f - smooth01((death_u - 0.33f) / 0.07f);
@@ -916,8 +1033,49 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             }
             ant_scale *= shrink;
         }
-        float render_wx = tx;
-        float render_wz = tz + (submerged ? 0.0f : kGroundAnchorZOffset);
+        const SwimmerShoreClearance shore =
+            (in_water_pose || submerged) ? compute_shoreline_clearance(grid, tx, tz) : SwimmerShoreClearance{};
+        float water_y_offset = 0.0f;
+        float com_back_frac = 0.0f;
+        float shore_w = submerged ? 1.0f : 0.0f;
+        float z_anchor_offset = submerged ? shore.parallax_z : kGroundAnchorZOffset;
+        float idle_peek = 0.0f;
+        if (clip_is_swim) {
+            water_y_offset = kSwimmerSwimDepthFrac * ant_scale;
+            com_back_frac = 0.42f;
+            shore_w = 1.0f;
+            z_anchor_offset = shore.parallax_z;
+        } else if (clip_is_idlewater) {
+            idle_peek = eval_swimmer_idle_peek(clip_u);
+            water_y_offset = lerpf(kSwimmerIdleHoverDepthFrac, kSwimmerIdlePeekDepthFrac, idle_peek) * ant_scale;
+            com_back_frac = lerpf(0.415f, 0.045f, idle_peek);
+            shore_w = 1.0f;
+            z_anchor_offset = lerpf(shore.parallax_z, 0.0f, idle_peek);
+        } else if (is_diving) {
+            const float plunge = smooth01((clip_u - 0.52f) / 0.43f);
+            water_y_offset = lerpf(0.0f, kSwimmerSwimDepthFrac * ant_scale, plunge);
+            com_back_frac = 0.25f * std::sin(clamp01((clip_u - 0.20f) / 0.48f) * 3.14159265f);
+            shore_w = plunge;
+            z_anchor_offset = lerpf(kGroundAnchorZOffset, shore.parallax_z, plunge);
+        } else if (is_exiting) {
+            const float rise = smooth01(clip_u / 0.45f);
+            water_y_offset = lerpf(-0.56f * ant_scale, 0.0f, rise);
+            shore_w = 1.0f - rise;
+            z_anchor_offset = lerpf(shore.parallax_z, kGroundAnchorZOffset, smooth01(clip_u / 0.55f));
+        } else if (is_water_work) {
+            water_y_offset = kSwimmerWorkDepthFrac * ant_scale;
+            shore_w = 0.75f;
+            z_anchor_offset = 0.0f;
+        } else if (submerged) {
+            water_y_offset = kSwimmerSwimDepthFrac * ant_scale;
+            shore_w = 1.0f;
+            z_anchor_offset = shore.parallax_z;
+        }
+        // Cancel `strip_root_xz` forward lurch and nudge away from adjacent solid land banks.
+        const float water_cx = tx + shore.nudge_x * shore_w;
+        const float water_cz = tz + shore.nudge_z * shore_w;
+        float render_wx = water_cx - std::sin(yaw) * (com_back_frac * ant_scale);
+        float render_wz = water_cz + z_anchor_offset - std::cos(yaw) * (com_back_frac * ant_scale);
         float hill_y = 0.0f;
         float burrow_depth = 0.0f;
 
@@ -1093,7 +1251,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         }
 
         const float y_base = -model.bbox_min()[1] * ant_scale +
-                             (submerged ? (-1.05f * ant_scale) : hill_y);
+                             ((in_water_pose || submerged) ? water_y_offset : hill_y);
 
         InstanceData3D inst{};
         inst.x = render_wx;
@@ -1105,20 +1263,21 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         inst.scale = ant_scale;
         inst.extra = 0.0f;
         inst.team_id = static_cast<float>(ant.player_id & 3u);
-        inst.allow_underwater = submerged ? 1.0f : 0.0f;
+        inst.allow_underwater = (in_water_pose || submerged) ? 1.0f : 0.0f;
         inst.flags = 1.0f;  // fog_exempt: ant already strictly gated by health::ant_drawn
         inst.phase = std::fmod(static_cast<float>(ant.id) * 0.37f, 1.0f);
         buckets_[cls_idx].push_back(inst);
 
         if (water_wake && ripples_out.size() < 32u) {
-            const float strength = (ant.state == ants::sim::UnitState::Drowning) ? 1.05f : 0.88f;
-            ripples_out.push_back(WaterRipple{tx, tz, inst.phase, strength});
+            const float strength = (ant.state == S::Drowning) ? 1.05f : (0.88f + 0.22f * idle_peek);
+            ripples_out.push_back(WaterRipple{water_cx, water_cz, inst.phase, strength});
         }
 
         // Hide lunchbox smoothly before the ant pitches head-first into the dark crater throat
         // or once the fallen ant begins morphing into the 3D Ant Skeleton (u >= 0.30).
         const bool hide_death_lunchbox = is_land_death && death_u >= 0.30f;
-        if (ant.is_holding && !submerged && !is_burn_overlay && !hide_death_lunchbox && burrow_depth < 0.18f) {
+        if (ant.is_holding && !submerged && !is_diving && !is_exiting && !is_burn_overlay &&
+            !hide_death_lunchbox && burrow_depth < 0.18f) {
             const float box_fade = 1.0f - smooth01(burrow_depth / 0.18f);
             // Attach lunchbox top handle grip (`y = 0.698` in lunchbox.glb) directly inside the
             // animated `lunchbox_socket` node (under `forearm_left`) using exact GPU pose-row interpolation!

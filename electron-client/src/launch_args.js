@@ -3,6 +3,13 @@
 const path = require('path');
 
 const VALID_LIGHTING_PRESETS = new Set(['day', 'sunset', 'night', 'twilight', 'overcast']);
+const NAME_PASS_RE = /^[1-9][0-9]{0,11}\.[0-9a-f]{32}$/;
+
+function normalizeNamePass(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  return NAME_PASS_RE.test(trimmed) ? trimmed : '';
+}
 
 function normalizeGraphicsQuality(raw) {
   if (typeof raw !== 'string' && typeof raw !== 'number') return '';
@@ -159,6 +166,10 @@ function buildGameArgs(options, settings) {
       if (/^[0-9a-f]{32}$/.test(cleanKey) && !/^0{32}$/.test(cleanKey)) {
         args.push('--seat-key', cleanKey);
       }
+    }
+    const validNamePass = normalizeNamePass(opts.namePass);
+    if (validNamePass) {
+      args.push('--name-pass', validNamePass);
     }
     if (typeof opts.roomMap === 'string' && opts.roomMap.trim()) {
       const baseName = path.win32.basename(opts.roomMap.trim());
@@ -326,6 +337,7 @@ module.exports = {
   normalizeMapServerUrl,
   normalizeTeamColorsSpec,
   normalizeGraphicsQuality,
+  normalizeNamePass,
   buildFillBotsPlan,
   buildGameArgs,
 };

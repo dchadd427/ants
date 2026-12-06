@@ -543,7 +543,7 @@ bool Application::set_aspect(Aspect aspect) {
 LayoutRect Application::picture_for_state() const {
     if (match_running()) return canvas().centred(layout_.width, layout_.height);
     if (scorecard_.is_open() && (scorecard_.new_look() || scorecard_.mode_3d())) return canvas().rect();  // (the new/3D results page fills the whole canvas)
-    if (use_ui_3d() && (state_ == AppState::StartMenu || state_ == AppState::MapSelect)) return canvas().rect();
+    if (use_ui_3d() && (state_ == AppState::StartMenu || state_ == AppState::OnlineLobbies || state_ == AppState::MapSelect)) return canvas().rect();
     return canvas().page();
 }
 
@@ -555,7 +555,7 @@ bool Application::page_up() const {
 // The frame rate, the version and the network's readout stand in the corner of the picture that is up: the canvas's corner in a match (the viewport: the same in every layout), and on a page the
 // page's own corner, which is the canvas's where the page is the canvas (16:9, 4:3) and the 960 x 540 page's in the other wide shapes, so that the readout is never in the black beside a page
 LayoutRect Application::corner_area() const {
-    if (use_ui_3d() && (state_ == AppState::StartMenu || state_ == AppState::MapSelect)) return canvas().rect();
+    if (use_ui_3d() && (state_ == AppState::StartMenu || state_ == AppState::OnlineLobbies || state_ == AppState::MapSelect)) return canvas().rect();
     return page_up() && !(scorecard_.is_open() && (scorecard_.new_look() || scorecard_.mode_3d())) ? canvas().page() : canvas().rect();
 }
 

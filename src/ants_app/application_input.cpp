@@ -187,6 +187,16 @@ void Application::handle_events() {
             continue;
         }
 
+        if (state_ == AppState::OnlineLobbies) {
+            if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT && swallow_menu_gesture(event.button.clicks, event.button.timestamp)) {
+                note_pointer(event.button.x, event.button.y);
+                online_lobbies_3d_.on_mouse_move(event.button.x, event.button.y, picture_.w, picture_.h);
+                continue;
+            }
+            handle_online_lobbies_event(event);
+            continue;
+        }
+
         if (state_ == AppState::MapSelect) {
             if (use_ui_3d()) {
                 handle_map_select_3d_event(event);
@@ -805,6 +815,82 @@ bool Application::handle_vote_mouse(const SDL_MouseButtonEvent& button) {
     const NetVoteButtons buttons = net_vote_buttons();
     if (buttons.open && (pressed == 1 ? buttons.keep : buttons.go_on).contains(button.x, button.y)) net_->vote(pressed == 1);
     return true;                                                         // (the release of a press that this took is nobody else's)
+}
+
+void Application::handle_online_lobbies_event(const SDL_Event& event) {
+    ui_3d::OnlineLobbiesAction act{};
+    switch (event.type) {
+        case SDL_MOUSEMOTION:
+            note_pointer(event.motion.x, event.motion.y);
+            online_lobbies_3d_.on_mouse_move(event.motion.x, event.motion.y, picture_.w, picture_.h);
+            break;
+        case SDL_MOUSEBUTTONDOWN:
+            note_pointer(event.button.x, event.button.y);
+            if (online_lobbies_3d_.on_mouse_down(event.button.x, event.button.y, event.button.button,
+                                                 picture_.w, picture_.h)) {
+                play_ui_sound(sim::SoundID::ButtonClick);
+            }
+            break;
+        case SDL_MOUSEBUTTONUP:
+            note_pointer(event.button.x, event.button.y);
+            act = online_lobbies_3d_.on_mouse_up(event.button.x, event.button.y, event.button.button,
+                                                 picture_.w, picture_.h);
+            break;
+        case SDL_MOUSEWHEEL:
+            online_lobbies_3d_.on_mouse_wheel(event.wheel.y, mouse_screen_x_, mouse_screen_y_,
+                                              picture_.w, picture_.h);
+            break;
+        case SDL_KEYDOWN:
+            act = online_lobbies_3d_.on_key(event.key.keysym.sym, static_cast<uint16_t>(event.key.keysym.mod),
+                                            event.key.repeat != 0);
+            break;
+        case SDL_TEXTINPUT:
+            online_lobbies_3d_.on_text(event.text.text);
+            break;
+        default:
+            break;
+    }
+    if (act.kind != ui_3d::OnlineLobbiesActionKind::None) {
+        apply_online_lobbies_action(act);
+    }
+}
+
+void Application::handle_map_select_3d_event(const SDL_Event& event) {
+    ui_3d::MapSelect3DAction act{};
+    switch (event.type) {
+        case SDL_MOUSEMOTION:
+            note_pointer(event.motion.x, event.motion.y);
+            map_select_3d_.on_mouse_move(event.motion.x, event.motion.y, picture_.w, picture_.h);
+            break;
+        case SDL_MOUSEBUTTONDOWN:
+            note_pointer(event.button.x, event.button.y);
+            if (event.button.button == SDL_BUTTON_LEFT && swallow_the_rest_of_a_click(event.button.clicks, event.button.timestamp)) {
+                map_select_3d_.on_mouse_move(event.button.x, event.button.y, picture_.w, picture_.h);
+                break;
+            }
+            if (map_select_3d_.on_mouse_down(event.button.x, event.button.y, event.button.button, picture_.w, picture_.h)) {
+                play_ui_sound(sim::SoundID::ButtonClick);
+            }
+            break;
+        case SDL_MOUSEBUTTONUP:
+            note_pointer(event.button.x, event.button.y);
+            act = map_select_3d_.on_mouse_up(event.button.x, event.button.y, event.button.button, picture_.w, picture_.h);
+            break;
+        case SDL_MOUSEWHEEL:
+            map_select_3d_.on_mouse_wheel(event.wheel.y, mouse_screen_x_, mouse_screen_y_, picture_.w, picture_.h);
+            break;
+        case SDL_KEYDOWN:
+            act = map_select_3d_.on_key(event.key.keysym.sym, static_cast<uint16_t>(event.key.keysym.mod), event.key.repeat != 0);
+            break;
+        case SDL_TEXTINPUT:
+            map_select_3d_.on_text(event.text.text);
+            break;
+        default:
+            break;
+    }
+    if (act.kind != ui_3d::MapSelect3DActionKind::None) {
+        apply_map_select_3d_action(act);
+    }
 }
 
 } // namespace ants::app

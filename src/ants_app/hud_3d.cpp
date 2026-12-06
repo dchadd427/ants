@@ -101,6 +101,16 @@ Layout Layout::compute(const ScreenLayout& screen,
     cx += timer_w + kDivSpan;
     out.btn_options = LayoutRect{cx, out.top_bar.y + (kTopH - kGearH) / 2, kGearW, kGearH};
 
+    // 1b. Ultra-compact Top-Right Carrying Food Badge (6 px below top_bar, flush right; purely informational).
+    constexpr int32_t kCarryH = 34;
+    constexpr int32_t kCarrySingleW = 36;
+    constexpr int32_t kCarryGroupW = 70;
+    const int32_t carry_y = out.top_bar.bottom() + 6;
+    out.carry_badge_single = LayoutRect{out.top_bar.right() - kCarrySingleW, carry_y, kCarrySingleW, kCarryH};
+    out.carry_icon_single = LayoutRect{out.carry_badge_single.x + 3, out.carry_badge_single.y + 3, 30, 28};
+    out.carry_badge_group = LayoutRect{out.top_bar.right() - kCarryGroupW, carry_y, kCarryGroupW, kCarryH};
+    out.carry_icon_group = LayoutRect{out.carry_badge_group.x + 4, out.carry_badge_group.y + 3, 28, 28};
+
     // 2. Bottom-Right Framed Tactical Minimap (crisp & compact; NO +/- zoom buttons!)
     constexpr int32_t kFramePad = 5;
     constexpr int32_t kHeaderH = 14;

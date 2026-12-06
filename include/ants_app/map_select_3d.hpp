@@ -1,21 +1,23 @@
 #pragma once
 
-// Modern 3-Column Dark-Glass 3D Map Selection ("MATCH SETUP") + Dedicated Room Chat.
+// Modern 3-Column Dark-Glass 3D Map Selection ("MATCH SETUP") + Tabbed Room / Hub Chat.
 // Active exclusively in 3D view; classic 2D MapSelectScreen stays 100% untouched for 2D/headless tests.
 //
-// Layout over smoothly dimmed live 3D perspective fly-over backdrop:
-//   - Top header: "MATCH SETUP" (warm gold) + breadcrumb ("Single Player" / "Room Lobby") + "Back" button top-right
+// Layout over smoothly dimmed live 3D perspective fly-over backdrop (Preview 3):
+//   - Top header: "MATCH SETUP" (warm gold) + Lobby #N Public/Private pill, Room Code + Copy, leader Visibility
+//     [Public | Private] toggle, top-right Discord profile pill, and "Back" button
 //   - Left column (~26%): Map Browser Card (Original | Community | Extended tabs, live "Search maps..." filter,
 //     scrollable map list with size badges 32x32 / 64x64 / 512x512, emerald active highlight)
-//   - Center column (~42%): Stacked Map Preview Card (live preview + gold map title + dimensions/player count)
-//     above dedicated ROOM CHAT Card (message feed, [All] pill, "Type a message..." input, "Send" button)
-//   - Right column (~29%): Match Settings Card with PLAYERS & BOTS (4 colored seat rows Green/Red/Blue/Black,
-//     clickable Off / Bot Easy / Bot Medium / Bot Hard for open/bot seats), RULES (Mode: Highest Score | 187 Kills,
-//     Time Limit, Fog of War: On | Off -- NO 2D Classic toggle!), and glowing emerald START MATCH button.
+//   - Center column (~42%): Stacked Map Preview Card above 2-Tab Chat Card ([Room Chat · Open] always open to
+//     guests with local rate-limit cooldown toast | [Ants & Uncles Hub] with unread badge & Discord guest lock)
+//   - Right column (~29%): Match Settings Card with PLAYERS & BOTS (4 colored seat rows, Desktop/Web/Leader/Ready
+//     badges, leader kick [x], 5-state lobby Seat Plan Open/Bot Easy/Medium/Hard/Closed), RULES (Mode, Teams FFA/2v2,
+//     Time Limit, Fog of War with Fog+Bots mutual exclusion), readiness/starting banner, and emerald START MATCH button.
 
 #include <array>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #if defined(__has_include)
@@ -28,6 +30,8 @@
   #include <SDL2/SDL.h>
 #endif
 
+#include "ants_app/chat_rate_limiter.hpp"
+#include "ants_app/hub_chat_panel_3d.hpp"
 #include "ants_app/map_preview.hpp"
 #include "ants_app/map_select.hpp"
 #include "ants_app/renderer.hpp"
@@ -43,6 +47,11 @@ enum class MapCategory : uint8_t {
     Original = 0,
     Community = 1,
     Extended = 2
+};
+
+enum class MatchChatTab : uint8_t {
+    Room = 0,
+    Hub = 1
 };
 
 struct MapCatalogEntry {
@@ -65,6 +74,26 @@ struct RoomChatMessage {
     bool notice{false};
 };
 
+struct LobbySeatMeta {
+    bool is_web{false};
+    bool is_desktop{false};
+    bool is_ready{false};
+    bool needs_ready{false};
+    bool is_leader{false};
+    net::PlanKind plan{net::PlanKind::Open};
+};
+
+struct LobbyRoomMeta {
+    bool lobby{false};
+    bool starting{false};
+    bool is_public{true};
+    uint32_t lobby_number{0};
+    std::string room_code;
+    bool teams_2v2{false};
+    std::array<LobbySeatMeta, 4> seats{};
+    std::string readiness_hint;
+};
+
 enum class MapSelect3DActionKind : uint8_t {
     None = 0,
     Back,
@@ -74,15 +103,25 @@ enum class MapSelect3DActionKind : uint8_t {
     ModeChanged,
     SeatBotChanged,
     MoveSeat,
-    SendChat
+    SendChat,
+    TeamsChanged,
+    SeatPlanChanged,
+    VisibilityChanged,
+    KickSeat,
+    CopyRoomCode,
+    SendHubChat,
+    SignInWithDiscord,
+    SignOutDiscord,
+    ReopenDiscordLogin,
+    CancelDiscordLogin
 };
 
 struct MapSelect3DAction {
     MapSelect3DActionKind kind{MapSelect3DActionKind::None};
-    std::string text;           // map_path (StartMatch), filename (MapChanged), chat line (SendChat)
-    bool flag{false};           // fog on/off
-    uint8_t seat{0};            // seat index (0..3)
-    uint8_t value{0};           // game_mode (0/1), SeatChoice (0..3), or target seat (0..3) for MoveSeat
+    std::string text;   // map_path (StartMatch), filename (MapChanged), chat/hub line, or room_code (CopyRoomCode)
+    bool flag{false};   // fog on/off, teams_2v2, or visibility is_public
+    uint8_t seat{0};    // seat index (0..3)
+    uint8_t value{0};   // game_mode (0/1), SeatChoice (0..3), PlanKind (0..4), or target seat (0..3)
 };
 
 /// Computed pixel geometry of the 3-column dark-glass Match Setup screen.
@@ -90,6 +129,10 @@ struct MapSelect3DLayout {
     LayoutRect canvas{};
     LayoutRect header_bar{};
     LayoutRect btn_back{};
+    LayoutRect header_code_pill{};
+    LayoutRect btn_copy_code{};
+    LayoutRect btn_vis_public{};
+    LayoutRect btn_vis_private{};
 
     // Left column: Map Browser Card
     LayoutRect left_card{};
@@ -100,12 +143,16 @@ struct MapSelect3DLayout {
     LayoutRect map_scrollbar{};
     int32_t map_row_h{26};
 
-    // Center column: Map Preview Card + Room Chat Card
+    // Center column: Map Preview Card + 2-Tab Chat Card
     LayoutRect preview_card{};
     LayoutRect preview_well{};
     LayoutRect chat_card{};
     LayoutRect chat_pill_all{};
+    LayoutRect chat_tab_room{};
+    LayoutRect chat_tab_hub{};
+    LayoutRect chat_hub_body{};
     LayoutRect chat_feed{};
+    LayoutRect chat_rate_toast{};
     LayoutRect chat_input{};
     LayoutRect chat_send{};
 
@@ -115,9 +162,13 @@ struct MapSelect3DLayout {
     std::array<LayoutRect, 4> seat_pills{};
     std::array<LayoutRect, 4> seat_color_trays{};
     std::array<std::array<LayoutRect, 4>, 4> seat_color_dots{};  // [seat][target_color 0..3]
+    std::array<LayoutRect, 4> seat_kick_btns{};
     LayoutRect rule_mode_row{};
     LayoutRect btn_mode_score{};
     LayoutRect btn_mode_187{};
+    LayoutRect rule_teams_row{};
+    LayoutRect btn_teams_ffa{};
+    LayoutRect btn_teams_2v2{};
     LayoutRect rule_time_row{};
     LayoutRect rule_fog_row{};
     LayoutRect btn_fog_on{};
@@ -132,7 +183,7 @@ class MapSelect3D {
 public:
     MapSelect3D() = default;
 
-    /// Initializes map catalogs across Original (`maps_dir`), Community (`community_dir`), and Extended (`extended_dir` + extended maps).
+    /// Initializes map catalogs across Original, Community, and Extended directories.
     void init(const std::string& maps_dir,
               const std::string& data_root = std::string(),
               const std::string& community_dir_override = std::string(),
@@ -152,18 +203,52 @@ public:
     void set_player_name(std::string name) { player_name_ = std::move(name); }
     void set_room_view(const MapSelectScreen::RoomView& room);
     void set_room_slot_states(const std::array<net::SlotState, 4>& states) noexcept;
+    void set_lobby_room_meta(const LobbyRoomMeta& meta);
+    const LobbyRoomMeta& lobby_room_meta() const noexcept { return lobby_meta_; }
     bool shows_color_picker(uint8_t seat) const noexcept;
     bool can_move_seat(uint8_t from, uint8_t to) const noexcept;
+    bool can_kick_seat(uint8_t seat) const noexcept;
     void set_seat_choices(const std::array<SeatChoice, 4>& seats) noexcept { seat_choices_ = seats; }
     const std::array<SeatChoice, 4>& seat_choices() const noexcept { return seat_choices_; }
     void set_fog_of_war(bool on) noexcept { fog_of_war_ = on; }
     bool fog_of_war() const noexcept { return fog_of_war_; }
     void set_game_mode(uint8_t mode) noexcept { game_mode_ = mode; }
     uint8_t game_mode() const noexcept { return game_mode_; }
+    void set_teams_2v2(bool enabled) noexcept { lobby_meta_.teams_2v2 = enabled; }
+    bool teams_2v2() const noexcept { return lobby_meta_.teams_2v2; }
     void set_locked(bool locked) noexcept { locked_ = locked; }
     bool is_locked() const noexcept { return locked_; }
     void set_notice(std::string text) { notice_ = std::move(text); }
     const std::string& notice() const noexcept { return notice_; }
+
+    /// Enables the 2-tab chat card ([Room Chat · Open] | [Ants & Uncles Hub]) and header Discord pill.
+    void set_hub_enabled(bool enabled) noexcept { hub_enabled_ = enabled; }
+    bool hub_enabled() const noexcept { return hub_enabled_; }
+    MatchChatTab active_chat_tab() const noexcept { return chat_tab_; }
+    void set_active_chat_tab(MatchChatTab tab) noexcept;
+
+    /// Delegated Hub Chat & Discord state (plain data views decoupled from hub_client.hpp).
+    HubChatPanel3D& hub_chat() noexcept { return hub_chat_; }
+    const HubChatPanel3D& hub_chat() const noexcept { return hub_chat_; }
+    void set_hub_account(const HubAccountView& account) {
+        hub_enabled_ = true;
+        hub_chat_.set_account(account);
+    }
+    void set_hub_messages(std::vector<HubChatLineView> messages) {
+        hub_chat_.set_messages(std::move(messages), chat_tab_ != MatchChatTab::Hub);
+    }
+    void append_hub_message(HubChatLineView message) {
+        hub_chat_.append_message(std::move(message), chat_tab_ != MatchChatTab::Hub);
+    }
+    void set_hub_online_players(std::vector<HubOnlinePlayerView> players) { hub_chat_.set_online_players(std::move(players)); }
+    void set_hub_online_count(uint32_t count) noexcept { hub_chat_.set_online_count(count); }
+    void set_hub_login_modal(const HubLoginModalState& modal) {
+        if (modal.open) hub_enabled_ = true;
+        hub_chat_.set_login_modal(modal);
+    }
+    void note_hub_error(std::string_view code, uint32_t retry_after_ms = 0) {
+        hub_chat_.note_server_error(code, retry_after_ms);
+    }
 
     /// Replaces the displayed room chat feed (synced from NetGame::pregame_chat() when networked).
     void set_network_chat(std::vector<RoomChatMessage> messages);
@@ -186,7 +271,7 @@ public:
     bool select_by_filename(const std::string& filename);
 
     bool is_search_focused() const noexcept { return focus_ == Focus::Search; }
-    bool is_chat_focused() const noexcept { return focus_ == Focus::Chat; }
+    bool is_chat_focused() const noexcept { return focus_ == Focus::Chat || (hub_enabled_ && chat_tab_ == MatchChatTab::Hub && hub_chat_.is_input_focused()); }
     const std::string& chat_input_text() const noexcept { return chat_input_; }
 
     /// Advances smooth animations and caret blink.
@@ -201,7 +286,6 @@ public:
     void on_text(const std::string& text);
 
     /// Renders the complete 3-column dark-glass Match Setup screen.
-    /// When `has_live_backdrop` is true, renders a crisp dark vignette over the live 3D world behind the cards.
     void render(IRenderer& renderer, const assets::AssetArchive& archive, int32_t canvas_w, int32_t canvas_h,
                 bool has_live_backdrop = false);
 
@@ -213,16 +297,24 @@ private:
     enum class HitKind : uint8_t {
         None = 0,
         Back,
+        CopyCode,
+        VisPublic,
+        VisPrivate,
         Tab0, Tab1, Tab2,
         SearchBox,
         SearchClear,
         MapRow,
+        ChatTabRoom,
+        ChatTabHub,
         ChatInput,
         ChatSend,
         SeatRow0, SeatRow1, SeatRow2, SeatRow3,
         SeatColorDot,
+        SeatKick,
         ModeScore,
         Mode187,
+        TeamsFfa,
+        Teams2v2,
         FogOn,
         FogOff,
         StartMatch
@@ -238,14 +330,21 @@ private:
         bool operator!=(const HitTarget& o) const noexcept { return !(*this == o); }
     };
 
-    bool can_change_map() const noexcept { return !locked_ && (!room_.networked || room_.is_host); }
-    bool can_change_rules() const noexcept { return !locked_ && (!room_.networked || room_.is_host); }
-    bool can_start_match() const noexcept { return !locked_ && (!room_.networked || room_.is_host || room_.leader); }
+    bool leads_open_lobby() const noexcept { return !locked_ && !lobby_meta_.starting && leads_server_room() && lobby_meta_.lobby; }
+    bool can_change_map() const noexcept { return !locked_ && !lobby_meta_.starting && (!room_.networked || room_.is_host || (leads_server_room() && lobby_meta_.lobby)); }
+    bool can_change_rules() const noexcept { return !locked_ && !lobby_meta_.starting && (!room_.networked || room_.is_host || (leads_server_room() && lobby_meta_.lobby)); }
+    bool can_start_match() const noexcept { return !locked_ && !lobby_meta_.starting && (!room_.networked || room_.is_host || room_.leader); }
     bool is_guest() const noexcept { return room_.networked && !room_.is_host && !room_.leader; }
     bool leads_server_room() const noexcept { return room_.networked && !room_.is_host && room_.leader; }
+    bool lobby_has_any_bot() const noexcept;
     net::SlotState effective_slot_state(uint8_t seat) const noexcept;
     bool is_occupied_human(uint8_t seat) const noexcept;
     bool is_fixed_bot_seat(uint8_t seat) const noexcept;
+    LayoutRect effective_color_tray(uint8_t seat, const MapSelect3DLayout& lay) const noexcept;
+    LayoutRect effective_color_dot(uint8_t seat, uint8_t target, const MapSelect3DLayout& lay) const noexcept;
+    DiscordPillLayout compute_header_discord_pill(const MapSelect3DLayout& lay, const IRenderer* metrics = nullptr) const noexcept;
+    static MapSelect3DAction translate_hub_action(const HubPanelAction& act);
+    MapSelect3DAction submit_room_chat();
 
     void scan_directory(const std::string& dir, MapCategory default_cat, std::vector<MapCatalogEntry>& out,
                         std::vector<MapCatalogEntry>& extended_sink);
@@ -270,6 +369,7 @@ private:
     uint8_t local_seat_{0};
     std::string player_name_{"Player"};
     MapSelectScreen::RoomView room_{};
+    LobbyRoomMeta lobby_meta_{};
     std::array<net::SlotState, 4> room_slot_states_{};
     bool has_room_slot_states_{false};
     std::array<SeatChoice, 4> seat_choices_{SeatChoice::Empty, SeatChoice::Medium, SeatChoice::Empty, SeatChoice::Empty};
@@ -277,6 +377,12 @@ private:
     uint8_t game_mode_{0};
     bool locked_{false};
     std::string notice_;
+    double copy_feedback_until_ms_{0.0};
+
+    bool hub_enabled_{false};
+    MatchChatTab chat_tab_{MatchChatTab::Room};
+    HubChatPanel3D hub_chat_{};
+    ChatRateLimiter room_rate_limiter_{ChatRateProfile::RoomOrMatch};
 
     std::vector<RoomChatMessage> local_chat_;
     std::vector<RoomChatMessage> network_chat_;

@@ -4,6 +4,7 @@
 #include <set>
 
 #include "ants_ai/bot_names.hpp"
+#include "ants_net/netgame.hpp"
 
 void run_lobby_rooms_tests() {
     TEST_CASE("N4.23 The Swap And The Guard (Protocol 15): Two Guests Change Places, In A Full Room As In One With A Free Color, Each With All That Is Its Own And Each Told By The Room; A Press Acts Only On The Seating That Its Leader Saw, So A Newcomer, A Replacement Or A Second Tap Of The Same Press Is Never Moved Or Swapped By Mistake; A Color That A Bot Or The Host Holds Stays Where It Is") {
@@ -2335,5 +2336,148 @@ void run_lobby_rooms_tests() {
         ASSERT_EQ(lan.host.start_info().roster, uint8_t{(1u << 0) | (1u << 2) | (1u << 3)});
         ASSERT_EQ(lan.host.start_info().names[2], std::string("Alice"));
         ASSERT_EQ(lan.host.start_info().names[3], std::string("Bob"));
+    } TEST_END();
+
+    TEST_CASE("N4.80 NetGame Lobby Room Controls (Protocol 31): client_kind, created, seat_key, request_plan, request_visibility, request_remove, request_name, pacing budgets, request_start with room_.plan & must_ready, and follow_moved_player skipped in lobby rooms") {
+        struct BorrowedLink final : public Connection {
+            Connection* inner{nullptr};
+            explicit BorrowedLink(Connection* c) : inner(c) {}
+            bool send(const std::vector<uint8_t>& msg) override { return inner && inner->send(msg); }
+            bool poll(std::vector<uint8_t>& msg) override { return inner && inner->poll(msg); }
+            State state() const override { return inner ? inner->state() : State::Closed; }
+            void close() override {
+                if (inner) inner->close();
+            }
+        };
+
+        HostLobby::Config hc1 = lobby_room_config(95);
+        hc1.room_code = "room-1";
+        Room room(hc1);
+        room.host.set_map_choice([](const std::string& n) { return n; });
+
+        sim::SimulationEngine sim_ann;
+        sim::SimulationEngine sim_bob;
+        NetGame ann(sim_ann);
+        NetGame bob(sim_bob);
+
+        auto ann_ends = room.net.connect({10, 0});
+        room.host.add_connection(ann_ends.first, room.now);
+        ann.set_link_maker_for_test([c = ann_ends.second]() { return std::make_unique<BorrowedLink>(c); });
+        ann.set_client_kind(kClientGame);
+        ASSERT_TRUE(ann.join("127.0.0.1", 4001, "Ann", 255, "room-1"));
+
+        auto bob_ends = room.net.connect({10, 0});
+        room.host.add_connection(bob_ends.first, room.now);
+        bob.set_link_maker_for_test([c = bob_ends.second]() { return std::make_unique<BorrowedLink>(c); });
+        bob.set_client_kind(kClientPage);  // Web page guest who must Ready before START
+        ASSERT_TRUE(bob.join("127.0.0.1", 4001, "Bob", 255, "room-1"));
+
+        auto pump = [&](uint32_t ms) {
+            const uint32_t end = room.now + ms;
+            while (room.now < end) {
+                room.now += 10;
+                room.net.set_time(room.now);
+                room.host.update(room.now);
+                ann.update(room.now);
+                bob.update(room.now);
+            }
+        };
+        pump(300);
+
+        ASSERT_EQ(ann.phase(), NetGame::Phase::Room);
+        ASSERT_EQ(bob.phase(), NetGame::Phase::Room);
+        ASSERT_TRUE(ann.is_leader() && ann.room().lobby());
+        ASSERT_FALSE(key_is_zero(ann.seat_key()));
+        ASSERT_FALSE(key_is_zero(bob.seat_key()));
+
+        // Bob is a kClientPage guest who has not said Ready: must_ready(1) is true, everyone_ready() false, request_start() refused.
+        ASSERT_TRUE(ann.must_ready(1));
+        ASSERT_FALSE(ann.everyone_ready());
+        ASSERT_FALSE(ann.request_start());
+
+        // Plan update & visibility toggle & rename via NetGame
+        PlanMsg plan = plan_of({PlanKind::Open, PlanKind::Open, PlanKind::Hard, PlanKind::Nobody}, 0, 2, "SMALL.LVL");
+        ASSERT_TRUE(ann.request_plan(plan));
+        ASSERT_TRUE(ann.request_visibility(true));
+        ASSERT_TRUE(bob.request_name("Bobby"));
+        pump(300);
+        ASSERT_EQ(ann.room().map_name, std::string("SMALL.LVL"));
+        ASSERT_EQ(ann.room().plan[2], PlanKind::Hard);
+        ASSERT_TRUE(ann.room().is_public());
+        ASSERT_EQ(ann.room().slots[1].name, std::string("Bobby"));
+
+        // Pacing budget: refill to full burst 2, then verify 2 immediate toggles pass and a 3rd is blocked without tripping server flood!
+        pump(1500);
+        ASSERT_TRUE(ann.request_visibility(false));
+        ASSERT_TRUE(ann.request_visibility(true));
+        ASSERT_FALSE(ann.request_visibility(false));
+        pump(1500);
+        ASSERT_TRUE(ann.request_visibility(false));
+
+        // Bob says Ready -> everyone_ready() becomes true -> request_start() succeeds with room_.plan!
+        ASSERT_TRUE(bob.request_ready(true));
+        pump(200);
+        ASSERT_TRUE(ann.everyone_ready());
+        ASSERT_TRUE(ann.request_start());
+        pump(200);
+        ASSERT_TRUE(ann.room().starting());
+        // While starting(), request_plan / request_visibility / request_start are refused cleanly.
+        ASSERT_FALSE(ann.request_start());
+        ASSERT_FALSE(ann.request_visibility(true));
+        ASSERT_FALSE(ann.request_plan(plan));
+
+        // Reset into a fresh lobby room to test leader kick (request_remove), follow_moved_player skip, and solo START with room_.plan.
+        HostLobby::Config hc2 = lobby_room_config(96);
+        hc2.room_code = "room-2";
+        Room room2(hc2);
+        sim::SimulationEngine sim_l;
+        sim::SimulationEngine sim_g;
+        NetGame leader(sim_l);
+        NetGame guest(sim_g);
+        auto l_ends = room2.net.connect({10, 0});
+        room2.host.add_connection(l_ends.first, room2.now);
+        leader.set_link_maker_for_test([c = l_ends.second]() { return std::make_unique<BorrowedLink>(c); });
+        ASSERT_TRUE(leader.join("127.0.0.1", 4001, "Ann", 255, "room-2"));
+        auto g_ends = room2.net.connect({10, 0});
+        room2.host.add_connection(g_ends.first, room2.now);
+        guest.set_link_maker_for_test([c = g_ends.second]() { return std::make_unique<BorrowedLink>(c); });
+        ASSERT_TRUE(guest.join("127.0.0.1", 4001, "Bob", 255, "room-2"));
+        auto pump2 = [&](uint32_t ms) {
+            const uint32_t end = room2.now + ms;
+            while (room2.now < end) {
+                room2.now += 10;
+                room2.net.set_time(room2.now);
+                room2.host.update(room2.now);
+                leader.update(room2.now);
+                guest.update(room2.now);
+            }
+        };
+        pump2(300);
+        // follow_moved_player must NOT swap local fill_ in a lobby room.
+        FillPlan marker;
+        marker.level[1] = FillLevel::Easy;
+        marker.level[3] = FillLevel::Hard;
+        leader.set_fill_bots(marker);
+        ASSERT_TRUE(leader.request_move_seat(1, 3));
+        pump2(300);
+        ASSERT_EQ(leader.room().slots[3].state, SlotState::Client);
+        ASSERT_EQ(leader.fill_bots().level[1], FillLevel::Easy);
+        ASSERT_EQ(leader.fill_bots().level[3], FillLevel::Hard);
+        // Leader kicks guest at seat 3
+        ASSERT_TRUE(leader.request_remove(3));
+        pump2(300);
+        ASSERT_EQ(leader.room().slots[3].state, SlotState::Empty);
+        // Solo leader with a bot planned in room_.plan can START even when local fill_ is None!
+        leader.set_fill_bots(FillPlan{});
+        ASSERT_TRUE(leader.request_plan(plan_of({PlanKind::Open, PlanKind::Easy, PlanKind::Nobody, PlanKind::Nobody})));
+        pump2(200);
+        room2.host.take_events();
+        ASSERT_TRUE(leader.request_start());
+        pump2(200);
+        bool saw_start_req = false;
+        for (const auto& ev : room2.host.take_events()) {
+            if (ev.type == HostLobby::Event::Type::LeaderStart && ev.fill[1] == FillLevel::Easy) saw_start_req = true;
+        }
+        ASSERT_TRUE(saw_start_req);
     } TEST_END();
 }

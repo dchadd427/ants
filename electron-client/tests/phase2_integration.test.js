@@ -290,7 +290,10 @@ test('#63 & #64 & #66: Host colony color matrix, /hub/ws room_colors sync, 0xFFF
 
   const connectClient = (user) =>
     new Promise((resolve, reject) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/hub/ws?user=${user}`);
+      const token = hub.issueSessionToken(user);
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/hub/ws`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
       const msgs = [];
       ws.on('message', (d) => {
         try { msgs.push(JSON.parse(String(d))); } catch (_err) {}
@@ -345,6 +348,17 @@ test('#63 & #64 & #66: Host colony color matrix, /hub/ws room_colors sync, 0xFFF
   assert.ok(appJs.includes("Ping: measuring..."), 'lobby seat rows show Ping: measuring... when unknown');
   assert.ok(appJs.includes('lookupHubPlayerPing('), 'lobby seat rows fall back to live /hub/ws ping');
   assert.ok(appJs.includes('rtt: normalizePingMs(slot.rtt)'), 'applyServerRoomToState uses normalizePingMs on slot.rtt');
+
+  // Prod Hub wire schema fixes, locked guest Hub composer, and Electron --name-pass wiring
+  assert.ok(appJs.includes("h.who || h.name || 'Player'"), 'app.js history reads prod msg.who || msg.name');
+  assert.ok(appJs.includes("msg.who || msg.name || 'Player'"), 'app.js lines read prod msg.who || msg.name');
+  assert.ok(appJs.includes("typeof msg.n === 'number'"), 'app.js online handler reads prod msg.n');
+  assert.ok(appJs.includes("msg.t === 'who'"), 'app.js handles prod t:who presence snapshots/diffs');
+  assert.ok(appJs.includes("sendCustomPresence({ at: 'look' }"), 'app.js sends valid prod at:look instead of at:home');
+  assert.ok(!appJs.includes('?user=${encodeURIComponent(state.devUser)}'), 'app.js no longer passes ?user= query spoof');
+  assert.ok(appJs.includes('globalChatAuthLock') && appJs.includes('Sign in with Discord to chat'), 'app.js visibly locks Hub chat for unauthenticated guests');
+  const mainJs = readText('main.js');
+  assert.ok(mainJs.includes('fetchHubPlayIdentity') && mainJs.includes('opts.namePass'), 'main.js fetches /hub/me play.pass for online launches');
 
   // Evaluate normalizePingMs semantics directly
   const normMatch = /function normalizePingMs\(raw\) \{[\s\S]*?\n  \}/.exec(appJs);

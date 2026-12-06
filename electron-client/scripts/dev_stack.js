@@ -705,6 +705,125 @@ function proxyRawWebSocket(req, clientSocket, head, targetPort) {
 
 const ALLOWED_REACTIONS = new Set(['\ud83d\udc4d', '\ud83d\udd25', '\ud83d\ude02', '\ud83d\udc1c', '\ud83c\udfc6', '\ud83d\udc80']);
 const MAX_REACTION_TRACKED_MESSAGES = 200;
+const DEV_WS_MAX_PAYLOAD = 16384;
+const DEV_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const DEV_DESKTOP_START_TTL_MS = 5 * 60 * 1000;
+const DEV_DESKTOP_PICKUP_TTL_MS = 60 * 1000;
+const DEV_DESKTOP_PENDING_MAX = 2000;
+const DEV_NAME_PASS_TTL_S = 120;
+const HEX_32_RE = /^[0-9a-f]{32}$/;
+const HEX_64_RE = /^[0-9a-f]{64}$/;
+const BEARER_32_RE = /^Bearer ([0-9a-f]{32})$/;
+const VALID_HERE_AT = new Set(['look', 'wait', 'play']);
+
+function sha256Hex(value) {
+  return crypto.createHash('sha256').update(String(value), 'ascii').digest('hex');
+}
+
+function timingSafeHexEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length || a.length === 0) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(a, 'ascii'), Buffer.from(b, 'ascii'));
+  } catch (_err) {
+    return false;
+  }
+}
+
+function makeNamePass(name, gateSecret, nowSec) {
+  const secret = typeof gateSecret === 'string' ? gateSecret.trim() : '';
+  const cleanName = typeof name === 'string' ? name : '';
+  if (!secret || secret.length < 32 || !cleanName) return '';
+  const key = crypto.createHmac('sha256', Buffer.from(secret, 'ascii')).update('ants-name-pass-v1', 'ascii').digest();
+  const exp = (Number.isFinite(nowSec) ? Math.floor(nowSec) : Math.floor(Date.now() / 1000)) + DEV_NAME_PASS_TTL_S;
+  const msg = Buffer.concat([
+    Buffer.from('name1\0', 'ascii'),
+    Buffer.from(String(exp), 'ascii'),
+    Buffer.from('\0', 'ascii'),
+    Buffer.from(cleanName, 'utf8'),
+  ]);
+  const mac = crypto.createHmac('sha256', key).update(msg).digest('hex').slice(0, 32);
+  return `${exp}.${mac}`;
+}
+
+function createTokenBucket(burst, refillMs, nowFn) {
+  let tokens = burst;
+  let lastAt = nowFn();
+  return {
+    take(cost = 1) {
+      const now = nowFn();
+      if (now > lastAt && refillMs > 0) {
+        tokens = Math.min(burst, tokens + (now - lastAt) / refillMs);
+        lastAt = now;
+      }
+      if (tokens < cost) return false;
+      tokens -= cost;
+      return true;
+    },
+  };
+}
+
+function createRateMap(burst, refillMs, nowFn) {
+  const buckets = new Map();
+  return {
+    take(key) {
+      const k = String(key || 'unknown');
+      let b = buckets.get(k);
+      if (!b) {
+        if (buckets.size >= 4096) {
+          const first = buckets.keys().next().value;
+          if (first !== undefined) buckets.delete(first);
+        }
+        b = createTokenBucket(burst, refillMs, nowFn);
+        buckets.set(k, b);
+      }
+      return b.take(1);
+    },
+  };
+}
+
+function createAccountChatLimiter(opts, nowFn) {
+  const burst = Number.isFinite(opts.chatBurst) ? opts.chatBurst : 10;
+  const refillMs = Number.isFinite(opts.chatRefillMs) ? opts.chatRefillMs : 500;
+  const dupWindowMs = Number.isFinite(opts.dupWindowMs) ? opts.dupWindowMs : 30000;
+  const states = new Map(); // lowerUser -> { bucket, lastText, lastAt }
+  return {
+    check(user, text) {
+      const key = String(user || '').toLowerCase();
+      let st = states.get(key);
+      if (!st) {
+        st = { bucket: createTokenBucket(burst, refillMs, nowFn), lastText: '', lastAt: 0 };
+        states.set(key, st);
+      }
+      const now = nowFn();
+      const normText = typeof text === 'string' ? text.trim() : '';
+      if (normText && dupWindowMs > 0 && st.lastText === normText && now - st.lastAt < dupWindowMs) {
+        return 'duplicate';
+      }
+      if (!st.bucket.take(1)) {
+        return 'rate';
+      }
+      if (normText) {
+        st.lastText = normText;
+        st.lastAt = now;
+      }
+      return 'ok';
+    },
+  };
+}
+
+function clientAddressOf(req) {
+  const xca = req && req.headers ? req.headers['x-client-address'] : '';
+  if (typeof xca === 'string' && xca.trim()) return xca.trim().slice(0, 64);
+  return (req && req.socket && req.socket.remoteAddress) || '127.0.0.1';
+}
+
+function safeOriginForRequest(req) {
+  const host = req && req.headers && typeof req.headers.host === 'string' ? req.headers.host.trim() : '';
+  if (/^(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?$/i.test(host)) {
+    return `http://${host}`;
+  }
+  return `http://${HOST}:${PROXY_PORT}`;
+}
 
 function sanitizeReplyTo(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -743,9 +862,49 @@ function parseSlashTargetArgs(argRest) {
 function createDevHub(hubOpts) {
   const opts = hubOpts && typeof hubOpts === 'object' ? hubOpts : {};
   const roleOverrides = opts.roles && typeof opts.roles === 'object' ? opts.roles : null;
-  const discordCfg = getDiscordOAuthConfig();
-  const wss = new WebSocketServer({ noServer: true });
-  const clients = new Map(); // ws -> { id, user, here }
+  const nowFn = typeof opts.now === 'function' ? opts.now : () => Date.now();
+  const rateOpts = opts.rateLimits && typeof opts.rateLimits === 'object' ? opts.rateLimits : {};
+  const discordCfg = opts.discordCfg || getDiscordOAuthConfig();
+  const cookieSecret =
+    typeof opts.cookieSecret === 'string' && opts.cookieSecret.length >= 32
+      ? opts.cookieSecret
+      : crypto.randomBytes(32).toString('hex');
+  const gateSecret =
+    typeof opts.adminGateSecret === 'string' && opts.adminGateSecret.trim().length >= 32
+      ? opts.adminGateSecret.trim()
+      : (process.env.ANTS_ADMIN_GATE_SECRET || '').trim().length >= 32
+      ? process.env.ANTS_ADMIN_GATE_SECRET.trim()
+      : crypto.randomBytes(32).toString('hex');
+  const wss = new WebSocketServer({ noServer: true, maxPayload: DEV_WS_MAX_PAYLOAD });
+  const clients = new Map(); // ws -> { id, user, sessionKey, here, colorRoom, pingMs, frames, strikes }
+  const sessions = new Map(); // sha256(token) -> { user, exp }
+  const desktopCodes = new Map(); // sha256(loginCode) -> { exp, pollKey }
+  const desktopPolls = new Map(); // sha256(pollToken) -> { exp, codeKey, done, token }
+  const chatLimiter = createAccountChatLimiter(rateOpts, nowFn);
+  const rateDesktopStart = createRateMap(
+    Number.isFinite(rateOpts.desktopStartBurst) ? rateOpts.desktopStartBurst : 10,
+    Number.isFinite(rateOpts.desktopStartRefillMs) ? rateOpts.desktopStartRefillMs : 6000,
+    nowFn
+  );
+  const rateDesktopPoll = createRateMap(
+    Number.isFinite(rateOpts.desktopPollBurst) ? rateOpts.desktopPollBurst : 15,
+    Number.isFinite(rateOpts.desktopPollRefillMs) ? rateOpts.desktopPollRefillMs : 1000,
+    nowFn
+  );
+  const rateSession = createRateMap(
+    Number.isFinite(rateOpts.sessionBurst) ? rateOpts.sessionBurst : 20,
+    Number.isFinite(rateOpts.sessionRefillMs) ? rateOpts.sessionRefillMs : 3000,
+    nowFn
+  );
+  const rateLogin = createRateMap(
+    Number.isFinite(rateOpts.loginBurst) ? rateOpts.loginBurst : 10,
+    Number.isFinite(rateOpts.loginRefillMs) ? rateOpts.loginRefillMs : 6000,
+    nowFn
+  );
+  const frameBurst = Number.isFinite(rateOpts.frameBurst) ? rateOpts.frameBurst : 10;
+  const frameRefillMs = Number.isFinite(rateOpts.frameRefillMs) ? rateOpts.frameRefillMs : 200;
+  const maxViolations = Number.isFinite(rateOpts.violations) ? rateOpts.violations : 20;
+  const violationWindowMs = Number.isFinite(rateOpts.violationWindowMs) ? rateOpts.violationWindowMs : 60000;
   const userProfiles = new Map(); // user -> { name, avatar, role }
   try {
     if (fs.existsSync(DEV_PROFILES_PATH)) {
@@ -772,11 +931,18 @@ function createDevHub(hubOpts) {
       fs.writeFileSync(DEV_PROFILES_PATH, JSON.stringify(obj, null, 2), 'utf8');
     } catch (_err) {}
   }
-  const oauthStates = new Map(); // state -> { exp, nonce }
+  const oauthStates = new Map(); // state -> { exp, nonce, desktopCodeKey }
   const completedNonces = new Map(); // nonce -> { exp, user }
   let nextMsgId = 1;
   const chatHistory = [
-    { id: nextMsgId++, name: 'System', text: 'Local Dev Hub connected (127.0.0.1:' + PROXY_PORT + ').', sys: true, at: Math.floor(Date.now() / 1000) },
+    {
+      id: nextMsgId++,
+      who: 'System',
+      name: 'System',
+      text: 'Local Dev Hub connected (127.0.0.1:' + PROXY_PORT + ').',
+      sys: true,
+      at: Math.floor(nowFn() / 1000),
+    },
   ];
   const messageReactions = new Map(); // msgId -> Map<emoji, Set<userName>>
   const mutedUsers = new Map(); // lowercase name -> expiresAtMs
@@ -784,6 +950,107 @@ function createDevHub(hubOpts) {
   const roomColors = new Map(); // roomCode -> [hexOrEmpty x 4]
   let pinnedAnnouncement = null;
   let nextClientId = 1;
+
+  function signSessionToken(token) {
+    const sig = crypto.createHmac('sha256', cookieSecret).update(token, 'ascii').digest('hex').slice(0, 32);
+    return `${token}.${sig}`;
+  }
+
+  function createSessionForUser(user) {
+    const clean = sanitizeUsername(user);
+    if (!clean) return '';
+    const token = crypto.randomBytes(16).toString('hex');
+    const key = sha256Hex(token);
+    const now = nowFn();
+    // Enforce max 10 active sessions per user (matching prod hub/limits.py)
+    const userKeys = [];
+    for (const [k, v] of sessions.entries()) {
+      if (v.exp <= now) {
+        sessions.delete(k);
+      } else if (v.user.toLowerCase() === clean.toLowerCase()) {
+        userKeys.push(k);
+      }
+    }
+    while (userKeys.length >= 10) {
+      const oldKey = userKeys.shift();
+      sessions.delete(oldKey);
+    }
+    sessions.set(key, { user: clean, exp: now + DEV_SESSION_TTL_MS });
+    return token;
+  }
+
+  function resolveSessionToken(token) {
+    if (typeof token !== 'string' || !HEX_32_RE.test(token)) return null;
+    const key = sha256Hex(token);
+    const row = sessions.get(key);
+    if (!row) return null;
+    if (row.exp <= nowFn()) {
+      sessions.delete(key);
+      return null;
+    }
+    return { user: row.user, sessionKey: key };
+  }
+
+  function resolveSignedCookie(rawCookieVal) {
+    if (typeof rawCookieVal !== 'string' || !rawCookieVal) return null;
+    const dot = rawCookieVal.indexOf('.');
+    if (dot !== 32 || rawCookieVal.length !== 65) return null;
+    const token = rawCookieVal.slice(0, 32);
+    const sig = rawCookieVal.slice(33);
+    if (!HEX_32_RE.test(token) || !HEX_32_RE.test(sig)) return null;
+    const expected = crypto.createHmac('sha256', cookieSecret).update(token, 'ascii').digest('hex').slice(0, 32);
+    if (!timingSafeHexEqual(sig, expected)) return null;
+    return resolveSessionToken(token);
+  }
+
+  function extractBearerToken(req) {
+    const raw = req && req.headers && typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
+    const m = BEARER_32_RE.exec(raw);
+    return m ? m[1] : '';
+  }
+
+  function closeSessionSockets(sessionKey) {
+    if (!sessionKey) return;
+    for (const [peerWs, peerInfo] of clients.entries()) {
+      if (peerInfo.sessionKey === sessionKey) {
+        try { peerWs.close(1000, 'logged out'); } catch (_err) {}
+      }
+    }
+  }
+
+  function pruneDesktopHandoffs() {
+    const now = nowFn();
+    for (const [k, v] of desktopCodes.entries()) {
+      if (v.exp <= now) desktopCodes.delete(k);
+    }
+    for (const [k, v] of desktopPolls.entries()) {
+      if (v.exp <= now) {
+        desktopPolls.delete(k);
+        desktopCodes.delete(v.codeKey);
+      }
+    }
+  }
+
+  function buildPlayPayload(user) {
+    if (!user) return undefined;
+    const pass = makeNamePass(user, gateSecret, Math.floor(nowFn() / 1000));
+    return pass ? { name: user, pass } : { name: user };
+  }
+
+  function recordStrike(ws, info) {
+    const now = nowFn();
+    if (!info.strikes) info.strikes = [];
+    info.strikes.push(now);
+    const cutoff = now - violationWindowMs;
+    while (info.strikes.length > 0 && info.strikes[0] < cutoff) {
+      info.strikes.shift();
+    }
+    if (info.strikes.length >= maxViolations) {
+      try { ws.close(1008, 'too many mistakes'); } catch (_err) {}
+      return true;
+    }
+    return false;
+  }
 
   function serializeReactions(msgId) {
     const byEmoji = messageReactions.get(msgId);
@@ -809,10 +1076,12 @@ function createDevHub(hubOpts) {
 
   function recordAndBroadcastLine(opts) {
     const id = nextMsgId++;
-    const at = Math.floor(Date.now() / 1000);
+    const at = Math.floor(nowFn() / 1000);
+    const author = String(opts.who || opts.name || 'Player');
     const entry = {
       id,
-      name: String(opts.name || 'Player'),
+      who: author,
+      name: author,
       text: String(opts.text || ''),
       at,
     };
@@ -830,6 +1099,7 @@ function createDevHub(hubOpts) {
   function deliverWhisper(senderWs, senderInfo, targetRaw, textRaw, inviteCodeRaw) {
     if (!senderInfo.user) {
       sendWs(senderWs, { t: 'err', code: 'login' });
+      recordStrike(senderWs, senderInfo);
       return;
     }
     const lowerSender = senderInfo.user.toLowerCase();
@@ -838,7 +1108,7 @@ function createDevHub(hubOpts) {
       return;
     }
     const muteExp = mutedUsers.get(lowerSender) || 0;
-    if (muteExp > Date.now()) {
+    if (muteExp > nowFn()) {
       sendWs(senderWs, { t: 'err', code: 'muted' });
       return;
     }
@@ -846,6 +1116,11 @@ function createDevHub(hubOpts) {
     const text = typeof textRaw === 'string' ? textRaw.replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 280) : '';
     if (!target || !text) {
       sendWs(senderWs, { t: 'reply', c: 'w', r: 'usage', text: 'Usage: /w PLAYER MESSAGE' });
+      return;
+    }
+    const rl = chatLimiter.check(senderInfo.user, `w:${target.toLowerCase()}:${text}`);
+    if (rl !== 'ok') {
+      sendWs(senderWs, { t: 'err', code: 'rate' });
       return;
     }
     if (target.toLowerCase() === lowerSender) {
@@ -1022,26 +1297,65 @@ function createDevHub(hubOpts) {
     }
   }
 
+  function buildWhoPayload(players) {
+    let guests = 0;
+    for (const info of clients.values()) {
+      if (!info.user) guests++;
+    }
+    const rows = players.map((p, idx) => ({
+      i: idx + 1,
+      name: p.name,
+      at: p.state || 'look',
+      role: p.role || 'none',
+      ...(isMod(p.role) ? { mod: true } : {}),
+      ...(p.avatar ? { avatar: p.avatar } : {}),
+      ...(typeof p.pub === 'boolean' ? { pub: p.pub } : {}),
+      ...(p.map ? { map: p.map } : {}),
+      ...(p.slot ? { slot: p.slot } : {}),
+      ...(p.code ? { code: p.code } : {}),
+    }));
+    return { t: 'who', full: true, n: rows.length, g: guests, more: 0, rows };
+  }
+
   function broadcastPresence() {
     const players = buildPlayersList();
-    broadcast({ t: 'online', count: clients.size, online: clients.size, players });
+    broadcast({ t: 'online', n: clients.size, count: clients.size, online: clients.size, players });
+    broadcast(buildWhoPayload(players));
   }
 
   wss.on('connection', (ws, req) => {
     const cookies = parseCookies(req.headers.cookie);
-    let queryUser = '';
-    try {
-      const parsed = new URL(req.url || '/hub/ws', `http://${HOST}:${PROXY_PORT}`);
-      queryUser = parsed.searchParams.get('user') || '';
-    } catch (_err) {}
-    const user = sanitizeUsername(cookies[COOKIE_NAME] || queryUser || '');
-    const info = { id: nextClientId++, user, here: { at: 'home' }, colorRoom: '', pingMs: null };
+    const hasOrigin = req.headers.origin !== undefined;
+    const hasCookie = req.headers.cookie !== undefined;
+    const hasSecFetch = req.headers['sec-fetch-site'] !== undefined;
+    let resolved = null;
+    if (!hasOrigin && !hasCookie && !hasSecFetch) {
+      // Native desktop handshake: authenticate ONLY via Bearer session token (or guest if absent).
+      const bearer = extractBearerToken(req);
+      if (bearer) resolved = resolveSessionToken(bearer);
+    } else if (hasCookie) {
+      // Browser/Electron handshake: authenticate ONLY via HMAC-signed dev session cookie (never ?user=).
+      resolved = resolveSignedCookie(cookies[COOKIE_NAME] || '');
+    }
+    const user = resolved ? resolved.user : '';
+    const sessionKey = resolved ? resolved.sessionKey : '';
+    const info = {
+      id: nextClientId++,
+      user,
+      sessionKey,
+      here: { at: 'look' },
+      colorRoom: '',
+      pingMs: null,
+      frames: createTokenBucket(frameBurst, frameRefillMs, nowFn),
+      strikes: [],
+    };
     clients.set(ws, info);
 
     sendWs(ws, {
       t: 'welcome',
       v: 1,
       login: true,
+      presence: true,
       you: buildYouPayload(user),
       online: clients.size,
       players: buildPlayersList(),
@@ -1051,16 +1365,24 @@ function createDevHub(hubOpts) {
     broadcastPresence();
 
     ws.on('message', (raw) => {
+      if (!info.frames.take(1)) {
+        recordStrike(ws, info);
+        return;
+      }
       let msg;
       try {
         msg = JSON.parse(String(raw));
       } catch (_err) {
+        recordStrike(ws, info);
         return;
       }
-      if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string') return;
+      if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string') {
+        recordStrike(ws, info);
+        return;
+      }
 
       if (msg.t === 'ping') {
-        const pong = { t: 'pong' };
+        const pong = { t: 'pong', n: clients.size };
         if (typeof msg.ts === 'number' && Number.isFinite(msg.ts)) pong.ts = msg.ts;
         sendWs(ws, pong);
         return;
@@ -1071,11 +1393,24 @@ function createDevHub(hubOpts) {
       }
       if (msg.t === 'who') {
         const players = buildPlayersList();
+        sendWs(ws, buildWhoPayload(players));
         sendWs(ws, { t: 'players', players, count: clients.size, online: clients.size });
         return;
       }
       if (msg.t === 'here') {
-        const nextHere = { at: typeof msg.at === 'string' ? msg.at : 'home' };
+        if (!info.user) {
+          sendWs(ws, { t: 'err', code: 'login' });
+          recordStrike(ws, info);
+          return;
+        }
+        const rawAt = typeof msg.at === 'string' ? msg.at.trim().toLowerCase() : 'look';
+        const normAt = rawAt === 'home' ? 'look' : rawAt;
+        if (!VALID_HERE_AT.has(normAt)) {
+          sendWs(ws, { t: 'err', code: 'here' });
+          recordStrike(ws, info);
+          return;
+        }
+        const nextHere = { at: normAt };
         if (typeof msg.pub === 'boolean') nextHere.pub = msg.pub;
         if (typeof msg.solo === 'boolean') nextHere.solo = msg.solo;
         if (typeof msg.map === 'string' && msg.map.length <= 64) nextHere.map = msg.map;
@@ -1132,6 +1467,7 @@ function createDevHub(hubOpts) {
       if (msg.t === 'react') {
         if (!info.user) {
           sendWs(ws, { t: 'err', code: 'login' });
+          recordStrike(ws, info);
           return;
         }
         const lowerUser = info.user.toLowerCase();
@@ -1142,6 +1478,11 @@ function createDevHub(hubOpts) {
         const msgId = Number(msg.id);
         const emoji = typeof msg.emoji === 'string' ? msg.emoji : '';
         if (!Number.isInteger(msgId) || msgId <= 0 || !ALLOWED_REACTIONS.has(emoji)) return;
+        const rl = chatLimiter.check(info.user, '');
+        if (rl !== 'ok') {
+          sendWs(ws, { t: 'err', code: 'rate' });
+          return;
+        }
 
         let byEmoji = messageReactions.get(msgId);
         if (!byEmoji) {
@@ -1173,17 +1514,21 @@ function createDevHub(hubOpts) {
       if (msg.t === 'say') {
         if (!info.user) {
           sendWs(ws, { t: 'err', code: 'login' });
+          recordStrike(ws, info);
           return;
         }
         const rawText = typeof msg.text === 'string' ? msg.text.replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 300) : '';
-        if (!rawText) return;
+        if (!rawText) {
+          sendWs(ws, { t: 'err', code: 'empty' });
+          return;
+        }
         const lowerUser = info.user.toLowerCase();
         if (bannedUsers.has(lowerUser)) {
           sendWs(ws, { t: 'err', code: 'banned' });
           return;
         }
         const muteExp = mutedUsers.get(lowerUser) || 0;
-        if (muteExp > Date.now()) {
+        if (muteExp > nowFn()) {
           sendWs(ws, { t: 'err', code: 'muted' });
           return;
         }
@@ -1206,6 +1551,11 @@ function createDevHub(hubOpts) {
           if (cmd === 'me') {
             if (!argRest) {
               sendWs(ws, { t: 'reply', c: 'me', r: 'usage', text: 'Usage: /me ACTION' });
+              return;
+            }
+            const rl = chatLimiter.check(info.user, `/me ${argRest.slice(0, 280)}`);
+            if (rl !== 'ok') {
+              sendWs(ws, { t: 'err', code: 'rate' });
               return;
             }
             recordAndBroadcastLine({
@@ -1423,6 +1773,11 @@ function createDevHub(hubOpts) {
         }
 
         const text = rawText.startsWith('//') ? rawText.slice(1) : rawText;
+        const rl = chatLimiter.check(info.user, text);
+        if (rl !== 'ok') {
+          sendWs(ws, { t: 'err', code: 'rate' });
+          return;
+        }
         recordAndBroadcastLine({
           name: info.user,
           text,
@@ -1443,8 +1798,11 @@ function createDevHub(hubOpts) {
     });
   });
 
-  function renderLoginHtml(currentUser) {
+  function renderLoginHtml(currentUser, desktopCode) {
     const presets = ['DevAlice', 'DevBob', 'DevCharlie', 'TestPlayer'];
+    const hiddenDesktop = desktopCode
+      ? `<input type="hidden" name="desktop" value="${escapeHtml(desktopCode)}" />`
+      : '';
     const presetButtons = presets
       .map(
         (name) =>
@@ -1475,15 +1833,39 @@ function createDevHub(hubOpts) {
 <body>
   <div class="card">
     <span class="badge">DEV HUB · 127.0.0.1:${PROXY_PORT}</span>
-    <h1>Instant Dev Sign-In</h1>
+    <h1>${desktopCode ? 'Desktop App Dev Sign-In' : 'Instant Dev Sign-In'}</h1>
     <p>${currentUser ? `Currently signed in as <strong>${escapeHtml(currentUser)}</strong>.` : 'Pick a test identity or enter any username to sign into the local Dev Hub.'}</p>
     <form method="POST" action="/hub/login">
+      ${hiddenDesktop}
       <div class="presets">${presetButtons}</div>
     </form>
     <form method="POST" action="/hub/login" class="row">
+      ${hiddenDesktop}
       <input type="text" name="user" maxlength="24" placeholder="Custom username..." required autofocus />
       <button type="submit" class="primary">Sign In</button>
     </form>
+  </div>
+</body>
+</html>`;
+  }
+
+  function renderDesktopDoneHtml() {
+    return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Signed In — Ants &amp; Uncles</title>
+<style>
+  body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:#0c121a; color:#eef3f8; display:flex; align-items:center; justify-content:center; min-height:100vh; text-align:center; }
+  .card { background:#141d29; border:1px solid rgba(94,226,152,.4); border-radius:12px; padding:24px 32px; }
+  h1 { margin:0 0 8px; font-size:18px; color:#7cf2ad; }
+  p { margin:0; font-size:13px; color:#9eb0c4; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>Signed in — return to Ants</h1>
+    <p>You can close this tab and return to the Ants desktop app.</p>
   </div>
 </body>
 </html>`;
@@ -1512,10 +1894,197 @@ function createDevHub(hubOpts) {
 </html>`;
   }
 
+  function sendDesktopJson(res, status, data, extraHeaders = {}) {
+    const body = JSON.stringify(data);
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Length': Buffer.byteLength(body),
+      ...extraHeaders,
+    });
+    res.end(body);
+  }
+
+  function completeDesktopHandoff(desktopCodeKey, user) {
+    pruneDesktopHandoffs();
+    const codeEntry = desktopCodes.get(desktopCodeKey);
+    desktopCodes.delete(desktopCodeKey);
+    if (!codeEntry || codeEntry.exp <= nowFn()) return false;
+    const pollEntry = desktopPolls.get(codeEntry.pollKey);
+    if (!pollEntry || pollEntry.done || pollEntry.exp <= nowFn()) return false;
+    const token = createSessionForUser(user);
+    if (!token) return false;
+    pollEntry.done = true;
+    pollEntry.token = token;
+    pollEntry.exp = nowFn() + DEV_DESKTOP_PICKUP_TTL_MS;
+    return true;
+  }
+
   async function handleHttp(req, res, parsedUrl) {
     const pathname = parsedUrl.pathname;
+    const addr = clientAddressOf(req);
     const cookies = parseCookies(req.headers.cookie);
-    const currentUser = sanitizeUsername(cookies[COOKIE_NAME] || '');
+    const cookieSession = resolveSignedCookie(cookies[COOKIE_NAME] || '');
+    const currentUser = cookieSession ? cookieSession.user : '';
+
+    if (pathname.startsWith('/hub/desktop/')) {
+      if (parsedUrl.search) {
+        sendDesktopJson(res, 404, { error: 'not_found' });
+        return true;
+      }
+      if (req.headers.origin !== undefined || req.headers['sec-fetch-site'] !== undefined || req.headers.cookie !== undefined) {
+        sendDesktopJson(res, 403, { error: 'origin' });
+        return true;
+      }
+      if (pathname === '/hub/desktop/start') {
+        if (req.method !== 'POST') {
+          sendDesktopJson(res, 405, { error: 'method' }, { Allow: 'POST' });
+          return true;
+        }
+        if (!rateDesktopStart.take(addr)) {
+          sendDesktopJson(res, 429, { error: 'rate' }, { 'Retry-After': '6' });
+          return true;
+        }
+        const rawBody = await readRequestBody(req, 512);
+        if (rawBody.trim()) {
+          try {
+            const parsed = JSON.parse(rawBody);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+              sendDesktopJson(res, 400, { error: 'body' });
+              return true;
+            }
+          } catch (_err) {
+            sendDesktopJson(res, 400, { error: 'body' });
+            return true;
+          }
+        }
+        pruneDesktopHandoffs();
+        const pollToken = crypto.randomBytes(32).toString('hex');
+        const loginCode = crypto.randomBytes(16).toString('hex');
+        const pollKey = sha256Hex(pollToken);
+        const codeKey = sha256Hex(loginCode);
+        const exp = nowFn() + DEV_DESKTOP_START_TTL_MS;
+        desktopCodes.set(codeKey, { exp, pollKey });
+        desktopPolls.set(pollKey, { exp, codeKey, done: false, token: null });
+        while (desktopPolls.size > DEV_DESKTOP_PENDING_MAX) {
+          const oldest = desktopPolls.keys().next().value;
+          const dropped = desktopPolls.get(oldest);
+          desktopPolls.delete(oldest);
+          if (dropped) desktopCodes.delete(dropped.codeKey);
+        }
+        sendDesktopJson(res, 200, {
+          login_url: `${safeOriginForRequest(req)}/hub/login?desktop=${loginCode}`,
+          poll_token: pollToken,
+          expires_in: Math.floor(DEV_DESKTOP_START_TTL_MS / 1000),
+        });
+        return true;
+      }
+
+      if (pathname === '/hub/desktop/poll') {
+        if (req.method !== 'POST') {
+          sendDesktopJson(res, 405, { error: 'method' }, { Allow: 'POST' });
+          return true;
+        }
+        if (!rateDesktopPoll.take(addr)) {
+          sendDesktopJson(res, 429, { error: 'rate' }, { 'Retry-After': '2' });
+          return true;
+        }
+        const ctype = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+        if (ctype !== 'application/json') {
+          sendDesktopJson(res, 415, { error: 'type' });
+          return true;
+        }
+        let body;
+        try {
+          const rawBody = await readRequestBody(req, 512);
+          body = JSON.parse(rawBody);
+        } catch (_err) {
+          sendDesktopJson(res, 400, { error: 'body' });
+          return true;
+        }
+        const pollToken = body && typeof body === 'object' ? body.poll_token : null;
+        if (typeof pollToken !== 'string' || !HEX_64_RE.test(pollToken)) {
+          sendDesktopJson(res, 400, { error: 'poll_token' });
+          return true;
+        }
+        pruneDesktopHandoffs();
+        const pollKey = sha256Hex(pollToken);
+        const entry = desktopPolls.get(pollKey);
+        if (!entry || entry.exp <= nowFn()) {
+          desktopPolls.delete(pollKey);
+          sendDesktopJson(res, 404, { error: 'expired' });
+          return true;
+        }
+        if (!entry.done) {
+          sendDesktopJson(res, 200, { done: false });
+          return true;
+        }
+        desktopPolls.delete(pollKey);
+        desktopCodes.delete(entry.codeKey);
+        const resolved = resolveSessionToken(entry.token);
+        if (!resolved) {
+          sendDesktopJson(res, 404, { error: 'expired' });
+          return true;
+        }
+        const you = buildYouPayload(resolved.user);
+        sendDesktopJson(res, 200, {
+          done: true,
+          token: entry.token,
+          you: you ? { ...you, mod: isMod(you.role) } : null,
+          play: buildPlayPayload(resolved.user),
+        });
+        return true;
+      }
+
+      if (pathname === '/hub/desktop/me') {
+        if (req.method !== 'GET') {
+          sendDesktopJson(res, 405, { error: 'method' }, { Allow: 'GET' });
+          return true;
+        }
+        if (!rateSession.take(addr)) {
+          sendDesktopJson(res, 429, { error: 'rate' }, { 'Retry-After': '5' });
+          return true;
+        }
+        const token = extractBearerToken(req);
+        const resolved = resolveSessionToken(token);
+        if (!resolved) {
+          sendDesktopJson(res, 401, { error: 'login' });
+          return true;
+        }
+        const you = buildYouPayload(resolved.user);
+        sendDesktopJson(res, 200, {
+          login: true,
+          you: you ? { ...you, mod: isMod(you.role) } : null,
+          play: buildPlayPayload(resolved.user),
+        });
+        return true;
+      }
+
+      if (pathname === '/hub/desktop/logout') {
+        if (req.method !== 'POST') {
+          sendDesktopJson(res, 405, { error: 'method' }, { Allow: 'POST' });
+          return true;
+        }
+        if (!rateSession.take(addr)) {
+          sendDesktopJson(res, 429, { error: 'rate' }, { 'Retry-After': '5' });
+          return true;
+        }
+        const token = extractBearerToken(req);
+        if (!token) {
+          sendDesktopJson(res, 401, { error: 'login' });
+          return true;
+        }
+        const key = sha256Hex(token);
+        sessions.delete(key);
+        closeSessionSockets(key);
+        sendDesktopJson(res, 200, { ok: true });
+        return true;
+      }
+
+      sendDesktopJson(res, 404, { error: 'not_found' });
+      return true;
+    }
 
     if (pathname === '/hub/me') {
       const you = buildYouPayload(currentUser);
@@ -1524,7 +2093,7 @@ function createDevHub(hubOpts) {
         authenticated: Boolean(currentUser),
         discordOAuth: discordCfg.enabled,
         you: you ? { ...you, mod: isMod(you.role) } : null,
-        ...(currentUser ? { play: { name: currentUser } } : {}),
+        ...(currentUser ? { play: buildPlayPayload(currentUser) } : {}),
       });
       return true;
     }
@@ -1543,8 +2112,12 @@ function createDevHub(hubOpts) {
     }
 
     if (pathname === '/hub/logout') {
+      if (cookieSession) {
+        sessions.delete(cookieSession.sessionKey);
+        closeSessionSockets(cookieSession.sessionKey);
+      }
       sendJson(req, res, 200, { ok: true }, {
-        'Set-Cookie': `${COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax`,
+        'Set-Cookie': `${COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`,
       });
       return true;
     }
@@ -1555,6 +2128,10 @@ function createDevHub(hubOpts) {
     }
 
     if (pathname === '/hub/callback') {
+      if (!rateLogin.take(addr)) {
+        sendHtml(req, res, 429, renderDoneHtml('Too many tries, wait a minute'));
+        return true;
+      }
       if (!discordCfg.enabled) {
         sendHtml(req, res, 400, renderDoneHtml('Discord OAuth is not configured'));
         return true;
@@ -1630,13 +2207,27 @@ function createDevHub(hubOpts) {
         const profile = { name: displayName, avatar: avatarUrl, role: resolvedRole };
         userProfiles.set(displayName, profile);
         saveUserProfiles();
+        if (stateEntry && stateEntry.desktopCodeKey) {
+          const completed = completeDesktopHandoff(stateEntry.desktopCodeKey, displayName);
+          sendHtml(
+            req,
+            res,
+            completed ? 200 : 400,
+            completed
+              ? renderDesktopDoneHtml()
+              : `<!doctype html><html><body style="background:#0c121a;color:#eef3f8;font-family:system-ui;display:flex;align-items:center;justify-content:center;min-height:100vh;"><div><h2>That login has run out</h2><p>Return to Ants and start sign-in again.</p></div></body></html>`,
+            { 'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax` }
+          );
+          return true;
+        }
+        const sessionToken = createSessionForUser(displayName);
         if (stateEntry && stateEntry.nonce) {
-          completedNonces.set(stateEntry.nonce, { exp: Date.now() + 5 * 60 * 1000, user: profile });
+          completedNonces.set(stateEntry.nonce, { exp: nowFn() + 5 * 60 * 1000, user: profile });
         }
         addCorsHeaders(req, res);
         res.writeHead(302, {
           'Set-Cookie': [
-            `${COOKIE_NAME}=${encodeURIComponent(displayName)}; Path=/; Max-Age=604800; SameSite=Lax`,
+            `${COOKIE_NAME}=${signSessionToken(sessionToken)}; Path=/; Max-Age=604800; HttpOnly; SameSite=Lax`,
             `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`,
           ],
           Location: '/hub/done',
@@ -1658,12 +2249,34 @@ function createDevHub(hubOpts) {
     }
 
     if (pathname === '/hub/login' || pathname === '/hub/login/select') {
+      if (!rateLogin.take(addr)) {
+        sendHtml(req, res, 429, renderDoneHtml('Too many tries, wait a minute'));
+        return true;
+      }
       const forceDevPresets = parsedUrl.searchParams.get('dev') === '1';
+      let desktopCode = (parsedUrl.searchParams.get('desktop') || '').trim();
+      let desktopCodeKey = '';
+      if (desktopCode) {
+        pruneDesktopHandoffs();
+        const candidateKey = HEX_32_RE.test(desktopCode) ? sha256Hex(desktopCode) : '';
+        const codeEntry = candidateKey ? desktopCodes.get(candidateKey) : null;
+        if (!codeEntry || codeEntry.exp <= nowFn() || !desktopPolls.has(codeEntry.pollKey)) {
+          sendHtml(
+            req,
+            res,
+            400,
+            `<!doctype html><html><body style="background:#0c121a;color:#eef3f8;font-family:system-ui;display:flex;align-items:center;justify-content:center;min-height:100vh;"><div><h2>That login has run out</h2><p>Return to Ants and start sign-in again.</p></div></body></html>`
+          );
+          return true;
+        }
+        desktopCodeKey = candidateKey;
+      }
+
       if (discordCfg.enabled && !forceDevPresets && req.method === 'GET' && !parsedUrl.searchParams.has('user')) {
         pruneOAuthStates();
         const state = crypto.randomBytes(16).toString('hex');
         const nonce = (parsedUrl.searchParams.get('nonce') || '').replace(/[^a-fA-F0-9_-]/g, '').slice(0, 64);
-        oauthStates.set(state, { exp: Date.now() + 10 * 60 * 1000, nonce });
+        oauthStates.set(state, { exp: nowFn() + 10 * 60 * 1000, nonce, desktopCodeKey });
         const authUrl = new URL('https://discord.com/oauth2/authorize');
         authUrl.searchParams.set('client_id', discordCfg.clientId);
         authUrl.searchParams.set('response_type', 'code');
@@ -1685,14 +2298,36 @@ function createDevHub(hubOpts) {
         const body = await readRequestBody(req, 4096);
         const params = new URLSearchParams(body);
         chosen = sanitizeUsername(params.get('user') || params.get('username') || '');
+        if (!desktopCode && params.get('desktop')) {
+          desktopCode = String(params.get('desktop') || '').trim();
+          pruneDesktopHandoffs();
+          const candidateKey = HEX_32_RE.test(desktopCode) ? sha256Hex(desktopCode) : '';
+          const codeEntry = candidateKey ? desktopCodes.get(candidateKey) : null;
+          if (!codeEntry || codeEntry.exp <= nowFn() || !desktopPolls.has(codeEntry.pollKey)) {
+            sendHtml(
+              req,
+              res,
+              400,
+              `<!doctype html><html><body style="background:#0c121a;color:#eef3f8;font-family:system-ui;display:flex;align-items:center;justify-content:center;min-height:100vh;"><div><h2>That login has run out</h2><p>Return to Ants and start sign-in again.</p></div></body></html>`
+            );
+            return true;
+          }
+          desktopCodeKey = candidateKey;
+        }
       } else if (parsedUrl.searchParams.has('user')) {
         chosen = sanitizeUsername(parsedUrl.searchParams.get('user') || '');
       }
 
       if (chosen) {
+        if (desktopCodeKey) {
+          const completed = completeDesktopHandoff(desktopCodeKey, chosen);
+          sendHtml(req, res, completed ? 200 : 400, completed ? renderDesktopDoneHtml() : renderDoneHtml('Login expired'));
+          return true;
+        }
+        const sessionToken = createSessionForUser(chosen);
         addCorsHeaders(req, res);
         res.writeHead(302, {
-          'Set-Cookie': `${COOKIE_NAME}=${encodeURIComponent(chosen)}; Path=/; Max-Age=604800; SameSite=Lax`,
+          'Set-Cookie': `${COOKIE_NAME}=${signSessionToken(sessionToken)}; Path=/; Max-Age=604800; HttpOnly; SameSite=Lax`,
           Location: '/hub/done',
           'Cache-Control': 'no-store',
         });
@@ -1700,7 +2335,7 @@ function createDevHub(hubOpts) {
         return true;
       }
 
-      sendHtml(req, res, 200, renderLoginHtml(currentUser));
+      sendHtml(req, res, 200, renderLoginHtml(currentUser, desktopCode));
       return true;
     }
 
@@ -1725,7 +2360,17 @@ function createDevHub(hubOpts) {
     } catch (_err) {}
   }
 
-  return { handleHttp, handleUpgrade, close };
+  return {
+    handleHttp,
+    handleUpgrade,
+    close,
+    issueSessionToken: createSessionForUser,
+    issueSignedCookie: (user) => {
+      const token = createSessionForUser(user);
+      return token ? `${COOKIE_NAME}=${signSessionToken(token)}` : '';
+    },
+    gateSecret,
+  };
 }
 
 // ---- Process Management -----------------------------------------------------
@@ -1819,15 +2464,21 @@ async function main() {
     '--results-dir', '.local-server/results',
   ];
 
+  const devAdminGateSecret =
+    (process.env.ANTS_ADMIN_GATE_SECRET || '').trim().length >= 32
+      ? process.env.ANTS_ADMIN_GATE_SECRET.trim()
+      : crypto.randomBytes(32).toString('hex');
+
   console.log(`[dev_stack] Starting ants_server: ${path.relative(REPO_ROOT, serverBin)}`);
   const serverProc = spawn(serverBin, serverArgs, {
     cwd: REPO_ROOT,
+    env: { ...process.env, ANTS_ADMIN_GATE_SECRET: devAdminGateSecret },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   serverProc.stdout.on('data', (d) => process.stdout.write(`[ants_server] ${d}`));
   serverProc.stderr.on('data', (d) => process.stderr.write(`[ants_server] ${d}`));
 
-  const devHub = createDevHub();
+  const devHub = createDevHub({ adminGateSecret: devAdminGateSecret });
   let electronProc = null;
   let shuttingDown = false;
 
@@ -2109,5 +2760,6 @@ module.exports = {
   ALLOWED_REACTIONS,
   sanitizeReplyTo,
   parseSlashTargetArgs,
+  makeNamePass,
   createDevHub,
 };

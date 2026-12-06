@@ -147,6 +147,8 @@ bool Application::init(const ApplicationConfig& config) {
     map_select_3d_.init(config_.maps_dir, config_.data_root);
     start_menu_3d_.set_data_root(config_.data_root);
     start_menu_3d_.set_version_text(std::string(ants::VERSION_STRING));
+    online_lobbies_3d_.set_data_root(config_.data_root);
+    online_lobbies_3d_.set_version_text(std::string(ants::VERSION_STRING));
     if (!map_fetcher_) {
         map_fetcher_ = make_web_map_fetcher();                           // (the browser: the players' maps come from the site, application_maps.cpp)
 #if !defined(__EMSCRIPTEN__)
@@ -154,6 +156,7 @@ bool Application::init(const ApplicationConfig& config) {
             const std::string server_url = effective_map_server_url();
             if (!server_url.empty()) {
                 map_fetcher_ = make_native_map_fetcher(server_url);
+                map_fetcher_base_url_ = server_url;
             }
         }
 #endif
@@ -519,6 +522,7 @@ bool Application::init(const ApplicationConfig& config) {
         attach_net();
         if (net_->is_host() && config_.game_mode != 0) net_->set_mode(config_.game_mode);       // (--game-mode: the room's Start carries it to every machine)
         if (net_->is_host() && !map_select_.get_maps().empty()) net_->set_map(map_select_.get_maps()[static_cast<size_t>(map_select_.get_selected_index())].filename);
+        current_room_code_ = config_.net_room;
         sync_room_view();
     } else {
         // the names of a local game (the local player's own name too); a bot is called "Bot (Medium)" unless -N / --team-name says otherwise
@@ -530,6 +534,7 @@ bool Application::init(const ApplicationConfig& config) {
     menu_enabled_ = config_.start_menu && config_.start_in_map_select && !networked;
 #endif
     if (menu_enabled_) init_start_menu();
+    start_online_services_if_needed();
     play_pending_ = config_.play_at_once && !networked && !menu_enabled_;      // --play: a game of this machine, without the menu, starts its map at the first visit of the setup screen
 
     // --audio-focus: a window that opened behind the others never receives "focus lost": it starts silent and holds its music until it gets the focus
@@ -636,6 +641,7 @@ void Application::shutdown() {
     flush_pending_zoom_save();
     finish_recording();                                   // (a match that the program ends in the middle of: its file, as for any match that is left)
     if (menu_enabled_) start_menu_.flush();
+    stop_online_services();
 #if defined(__APPLE__) && !defined(__EMSCRIPTEN__)
     if (presentation_hidden_) {                           // (closed inside a fullscreen Space that the game made the Dock and the menu bar leave: the system's own behaviour comes back)
         presentation_hidden_ = false;
@@ -719,8 +725,9 @@ void Application::run_frame_with_delta(float delta_time) {
     handle_camera_panning(delta_time);
 
     pump_network(net_delta_time);               // a network match has no pause: it keeps running while the window is in the background
+    sync_online_services();
 
-    if (state_ == AppState::StartMenu && use_ui_3d()) {
+    if ((state_ == AppState::StartMenu || state_ == AppState::OnlineLobbies) && use_ui_3d()) {
         menu_backdrop_3d_.update(delta_time);
     }
     if (state_ == AppState::MapSelect) {

@@ -1,13 +1,37 @@
 // The keys and the options of the match screen (hud.hpp): the input tick of the view, the key presses, the typed text, the send of the chat line, the options' callbacks and the quick chats.
+#include "ants_app/chat_rate_limiter.hpp"
 #include "ants_app/hud.hpp"
 #include "ants_app/renderer.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace ants::app {
+
+namespace {
+
+struct HudChatGuard {
+    ChatRateLimiter limiter{ChatRateProfile::RoomOrMatch};
+    size_t last_entries{0};
+    uint32_t last_clock{0};
+};
+
+ChatRateLimiter& hud_chat_limiter_for(const HUD* hud, size_t entries_count, uint32_t now_ms) {
+    static std::unordered_map<const HUD*, HudChatGuard> guards;
+    if (guards.size() > 64u) guards.clear();
+    HudChatGuard& guard = guards[hud];
+    if (entries_count < guard.last_entries || now_ms < guard.last_clock) {
+        guard.limiter.reset();
+    }
+    guard.last_entries = entries_count;
+    guard.last_clock = now_ms;
+    return guard.limiter;
+}
+
+}  // namespace
 
 // The INPUT task (0x100ae26, every 50 ms) as far as the view is concerned: FUN_01026aa3 for the edge strips, or, while the left button
 // is held on the minimap, FUN_01009850. The step is in screen pixels (the same distance on the screen at every zoom): the camera moves by step / zoom world pixels.
@@ -219,6 +243,18 @@ void HUD::send_chat(bool to_team) {
         chat_input_.clear();
         return;
     }
+    if (on_chat_send_) {                              // networked match: mirror server chat flood budget (burst 5, 1/s)
+        const uint32_t now_ms = clock_ms();
+        ChatRateLimiter& limiter = hud_chat_limiter_for(this, chat_entries_.size(), now_ms);
+        const ChatRateVerdict verdict = limiter.try_send(chat_input_, static_cast<uint64_t>(now_ms));
+        if (!verdict.allowed) {
+            if (!verdict.message.empty()) {
+                post_status(verdict.message, true);
+                if (modern_3d_hud_) hud_3d_.note_chat_activity(now_ms);
+            }
+            return;
+        }
+    }
     add_chat_entry(player_name_.empty() ? "Player" : player_name_, chat_input_, to_team && is_on_team_);
     if (on_chat_send_) on_chat_send_(chat_input_, to_team && is_on_team_);
     chat_input_.clear();
@@ -265,6 +301,15 @@ void HUD::set_quick_chat(size_t index, const std::string& text) {
 void HUD::trigger_quick_chat(size_t index) {
     if (index >= 4 || !chat_writable()) return;
     if (options_.quick_chat[index].empty()) return;
+    if (on_chat_send_) {                              // networked match: mirror server chat flood budget (burst 5, 1/s)
+        const uint32_t now_ms = clock_ms();
+        ChatRateLimiter& limiter = hud_chat_limiter_for(this, chat_entries_.size(), now_ms);
+        const ChatRateVerdict verdict = limiter.try_send(options_.quick_chat[index], static_cast<uint64_t>(now_ms));
+        if (!verdict.allowed) {
+            if (!verdict.message.empty()) post_status(verdict.message, true);
+            return;
+        }
+    }
     add_chat_entry(player_name_.empty() ? "Player" : player_name_, options_.quick_chat[index], false);   // F9 - F12 always go to all
     if (on_chat_send_) on_chat_send_(options_.quick_chat[index], false);
 }

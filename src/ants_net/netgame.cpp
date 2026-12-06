@@ -303,6 +303,7 @@ ClientLobby::Config NetGame::lobby_config(const SeatKey& key, uint8_t want_seat)
     cfg.token = target_.token;
     cfg.key = key;                                            // (all zero: a new player; else the Hello shows the key of the seat that this machine had)
     cfg.platform = platform_;
+    cfg.client_kind = client_kind_;
     cfg.create = create_;                                     // (the lobby leaves a block out that no server would read; a keyed Hello never makes a room, the server ignores it there)
     return cfg;
 }
@@ -322,6 +323,12 @@ void NetGame::begin_client(std::unique_ptr<Connection> uplink, uint16_t peer_por
     last_mode_ = ClientSession::Mode::Normal;
     move_pending_ = 0;
     move_hint_given_ = false;
+    pace_move_.reset();
+    pace_plan_.reset();
+    pace_rename_.reset();
+    pace_remove_.reset();
+    pace_visibility_.reset();
+    pace_ready_.reset();
     if (!key_is_zero(key)) {                                    // (the place that keeps it gave it to this machine: it has to be told when the key is of no use)
         rejoin_key_ = RejoinKey{target_.room, target_.want_seat, key, server_text()};
         have_key_ = true;
@@ -354,6 +361,12 @@ void NetGame::leave() {
     pending_key_ = SeatKey{};
     start_key_announced_ = false;
     last_mode_ = ClientSession::Mode::Normal;
+    pace_move_.reset();
+    pace_plan_.reset();
+    pace_rename_.reset();
+    pace_remove_.reset();
+    pace_visibility_.reset();
+    pace_ready_.reset();
 }
 
 std::vector<NetGame::Event> NetGame::take_events() {
@@ -514,13 +527,95 @@ LinkQuality NetGame::seat_quality(uint8_t seat) const noexcept {
     return link_quality(room_.slots[seat].rtt_ms);
 }
 
+bool NetGame::ClientPacer::take(uint32_t now_ms, uint32_t burst, uint32_t rate_milli_per_sec) noexcept {
+    const uint32_t cap = burst * 1000u;
+    if (!armed) {
+        armed = true;
+        tokens_milli = cap;
+        last_ms = now_ms;
+    } else {
+        const uint32_t dt = std::min<uint32_t>(now_ms - last_ms, 60000u);
+        last_ms = now_ms;
+        const uint64_t add = (static_cast<uint64_t>(dt) * static_cast<uint64_t>(rate_milli_per_sec)) / 1000u;
+        tokens_milli = static_cast<uint32_t>(std::min<uint64_t>(cap, static_cast<uint64_t>(tokens_milli) + add));
+    }
+    if (tokens_milli < 1000u) return false;
+    tokens_milli -= 1000u;
+    return true;
+}
+
 bool NetGame::is_leader() const noexcept {
     return role_ == Role::Client && (phase_ == Phase::Room || phase_ == Phase::Loading) && seat_ < sim::MAX_PLAYERS && room_.leader == seat_;
+}
+
+bool NetGame::created() const noexcept { return client_lobby_ != nullptr && client_lobby_->created(); }
+
+SeatKey NetGame::seat_key() const noexcept { return client_lobby_ != nullptr ? client_lobby_->key() : SeatKey{}; }
+
+bool NetGame::must_ready(uint8_t seat) const noexcept {
+    return room_.lobby() && seat < sim::MAX_PLAYERS && room_.slots[seat].state == SlotState::Client && seat != room_.leader && !room_.seat_in_game(seat);
+}
+
+bool NetGame::everyone_ready() const noexcept {
+    if (!room_.lobby()) return true;
+    for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
+        if (must_ready(s) && !room_.seat_ready(s)) return false;
+    }
+    return true;
+}
+
+bool NetGame::request_plan(const PlanMsg& plan) {
+    if (!is_leader() || phase_ != Phase::Room || !client_lobby_ || !room_.lobby() || room_.starting()) return false;
+    if (!pace_plan_.take(now_, 5u, 3200u)) return false;
+    return client_lobby_->request_plan(plan);
+}
+
+bool NetGame::request_visibility(bool make_public) {
+    if (!is_leader() || phase_ != Phase::Room || !client_lobby_ || !room_.lobby() || room_.starting()) return false;
+    if (!pace_visibility_.take(now_, 2u, 800u)) return false;
+    return client_lobby_->request_visibility(make_public);
+}
+
+bool NetGame::request_remove(uint8_t seat) {
+    if (!is_leader() || phase_ != Phase::Room || !client_lobby_ || !room_.lobby() || room_.starting()) return false;
+    if (seat >= sim::MAX_PLAYERS || seat == seat_ || room_.slots[seat].state != SlotState::Client) return false;
+    if (!pace_remove_.take(now_, 2u, 800u)) return false;
+    return client_lobby_->request_remove(seat);
+}
+
+bool NetGame::request_name(const std::string& name, const std::string& pass) {
+    if (role_ != Role::Client || phase_ != Phase::Room || !client_lobby_ || !room_.lobby() || room_.starting()) return false;
+    if (!pace_rename_.take(now_, 2u, 800u)) return false;
+    return client_lobby_->request_name(name, pass);
+}
+
+bool NetGame::request_ready(bool ready) {
+    if (role_ != Role::Client || phase_ != Phase::Room || !client_lobby_ || !room_.lobby() || room_.starting()) return false;
+    if (is_leader() || client_kind_ != kClientPage) return false;
+    if (!pace_ready_.take(now_, 2u, 800u)) return false;
+    return client_lobby_->request_ready(ready);
 }
 
 bool NetGame::request_start() {
     if (!is_leader() || phase_ != Phase::Room || !client_lobby_) return false;
     if (move_unanswered()) return false;                                              // (the plan of bots is for the colors as the room shows them: it follows the answer of a SeatMove, so a START waits for it)
+    if (room_.lobby()) {
+        if (room_.starting() || !everyone_ready()) return false;
+        size_t people = 0;
+        size_t bots = 0;
+        std::array<FillLevel, sim::MAX_PLAYERS> plan_fill{};
+        for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
+            if (room_.slots[s].state != SlotState::Empty) {
+                ++people;
+            } else {
+                const FillLevel lvl = room_.fog ? FillLevel::None : plan_fill_level(room_.plan[s]);
+                plan_fill[s] = lvl;
+                if (lvl != FillLevel::None) ++bots;
+            }
+        }
+        if (people == 0 || people + bots < 2) return false;
+        return client_lobby_->request_start(plan_fill, room_.teams());
+    }
     size_t players = 0;
     for (const auto& slot : room_.slots) players += slot.state != SlotState::Empty ? 1u : 0u;
     if (players < 2 && plan_fill_seats(fill_, room_, sim::MAX_PLAYERS).empty()) return false;      // "too few players": as the host's START (with bots to seat they make up the rest: one person is enough)
@@ -552,6 +647,7 @@ bool NetGame::request_move_seat(uint8_t from, uint8_t to) {
     if (room_.slots[to].state != SlotState::Empty && room_.slots[to].state != SlotState::Client) return false;      // (a free color, or a guest's: a bot's stays)
     if (move_pending_ != 0 && now_ - move_sent_ms_ < kMoveGapMs) return false;      // a double click is one press
     if (move_unanswered()) return false;                                              // the last request has not been answered
+    if (!pace_move_.take(now_, 5u, 3200u)) return false;
     if (!client_lobby_->request_seat_move(from, to)) return false;                   // (it carries the guard: the seats as this machine shows them)
     move_pending_ = seating_hash(room_);
     move_sent_ms_ = now_;
@@ -585,6 +681,7 @@ bool NetGame::move_seat(uint8_t from, uint8_t to) {
 // The plan follows what the room shows, not what was asked: a request that the room does not do, or does once however many times it was sent, changes nothing here. Each Room message is compared
 // with the one before it (a move is one message; a person who comes or goes is another), however many arrive in one update.
 void NetGame::follow_moved_player(const RoomMsg& before) {
+    if (room_.lobby()) return;                                                        // (protocol 16: the server swaps room_.plan and teams itself)
     uint8_t left = 255;
     uint8_t took = 255;
     for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {

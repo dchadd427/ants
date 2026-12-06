@@ -54,8 +54,15 @@ class Limits:
     who_diff_max: int = 50              # a change of more rows than this is sent as the whole list: a frame is never bigger than the list's own
     login_burst: int = 10               # /hub/login and /hub/callback: for each client address a burst of 10, then one every 6 seconds (10 a minute; nginx has the same numbers in front)
     login_refill_seconds: float = 6.0
-    session_burst: int = 20             # /hub/me, /hub/logout and /hub/forget: a burst of 20, then one every 3 seconds
+    session_burst: int = 20             # /hub/me, /hub/logout, /hub/forget and desktop me/logout: a burst of 20, then one every 3 seconds
     session_refill_seconds: float = 3.0
+    desktop_start_burst: int = 10       # POST /hub/desktop/start: 10 a minute for each client address (nginx has burst 5 in front)
+    desktop_start_refill_seconds: float = 6.0
+    desktop_poll_burst: int = 15        # POST /hub/desktop/poll: 60 a minute for each client address (nginx has 60r/m burst 10 in front)
+    desktop_poll_refill_seconds: float = 1.0
+    desktop_pending_max: int = 2000     # pending desktop logins kept in memory (each is two SHA-256 hashes); oldest evicted first
+    desktop_start_seconds: float = 300.0        # how long a desktop login code and poll token live before completion (5 minutes)
+    desktop_pickup_seconds: float = 60.0        # how long a completed desktop login waits in memory for its one-time poll pickup (60 seconds)
     admin_burst: int = 60               # the admin page's door (hub/admindoor.py: the gate and /hub/admin/api/*): for each client address a burst of 60, then one every second
     admin_refill_seconds: float = 1.0
     admin_lookups_burst: int = 3        # an account that is not an administrator (as far as the hub knows) makes the hub ask Discord again at most this often: a burst of 3, then one every 20 seconds

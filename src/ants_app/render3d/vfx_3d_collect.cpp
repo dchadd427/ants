@@ -1,4 +1,5 @@
 #include "ants_app/render3d/vfx_3d.hpp"
+#include "ants_app/render3d/units_3d.hpp"
 #include "ants_sim/effect_specs.hpp"
 
 #include <algorithm>
@@ -661,6 +662,105 @@ void emit_getpow_cocoon(const SceneAnt& ant, float x, float z, VfxFrameData& out
 constexpr int32_t kFacingDx[8] = {0, 1, 1, 1, 0, -1, -1, -1};
 constexpr int32_t kFacingDz[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
 
+void emit_swim_wake(const SceneAnt& ant, float x, float z, float time_sec, VfxFrameData& out) {
+    const size_t dir = static_cast<size_t>(ant.facing & 7u);
+    float fx = static_cast<float>(kFacingDx[dir]);
+    float fz = static_cast<float>(kFacingDz[dir]);
+    const float flen = std::hypot(fx, fz);
+    if (flen > 1e-4f) {
+        fx /= flen;
+        fz /= flen;
+    } else {
+        fz = 1.0f;
+    }
+    const float rx = -fz;
+    const float rz = fx;
+    const float phase = hash01(ant.id * 53u + 17u);
+
+    // Subtle trailing V-wake foam & surface bubbles behind an actively swimming Swimmer (0.48 s stroke rhythm)
+    for (int i = 0; i < 4; ++i) {
+        const float u = std::fmod(std::max(0.0f, time_sec * 2.08f + phase + static_cast<float>(i) * 0.25f), 1.0f);
+        const float side = ((i & 1) == 0) ? 1.0f : -1.0f;
+        const float back = lerpf(0.16f, 0.66f, u);
+        const float lat = side * lerpf(0.06f, 0.22f, u);
+        const float env = smooth01(u / 0.16f) * (1.0f - smooth01((u - 0.35f) / 0.65f));
+        if (env <= 0.02f) continue;
+        const float bx = x - fx * back + rx * lat;
+        const float bz = z - fz * back + rz * lat;
+        out.alpha_billboards.push_back(VfxBillboard3D{
+            bx, 0.024f + std::sin(u * kPi) * 0.026f, bz,
+            lerpf(0.085f, 0.165f, u), u, 1.0f, u * 1.4f + side * 0.5f,
+            hash01(ant.id * 29u + static_cast<uint32_t>(i) * 11u),
+            0.86f, 0.96f, 1.00f, env * 0.50f,
+            1.0f, 0.0f, 0.0f, 0.0f
+        });
+    }
+
+    // Gentle trailing surface foam ring right behind the kicking flippers
+    const float ru = std::fmod(std::max(0.0f, time_sec * 1.65f + phase), 1.0f);
+    const float ra = smooth01(ru / 0.16f) * (1.0f - smooth01((ru - 0.28f) / 0.72f));
+    if (ra > 0.02f) {
+        out.alpha_discs.push_back(VfxGroundDisc3D{
+            x - fx * lerpf(0.14f, 0.36f, ru), 0.020f, z - fz * lerpf(0.14f, 0.36f, ru),
+            lerpf(0.16f, 0.50f, std::pow(ru, 0.68f)),
+            ru, ru * 0.8f, lerpf(0.13f, 0.05f, ru), phase,
+            0.84f, 0.96f, 1.00f, ra * 0.44f,
+            4.0f, 0.0f, 0.0f, 0.0f
+        });
+    }
+}
+
+void emit_swimmer_head_peek_ripple(const SceneAnt& ant, float x, float z, float time_sec, VfxFrameData& out) {
+    const float clip_u = UnitsRenderer3D::swimmer_idle_water_clip_u(ant.id, time_sec);
+    const float local_t = clip_u * UnitsRenderer3D::kSwimmerIdleWaterDurationSec;
+    const uint32_t seed = ant.id * 71u + 313u;
+
+    // Surfacing head-peek ring + tiny water droplets as head & goggles break above Y = +0.004 (2.88..3.42 s)
+    if (local_t >= 2.880f && local_t < 3.420f) {
+        const float u = clamp01((local_t - 2.880f) / 0.540f);
+        const float ra = smooth01(u / 0.14f) * (1.0f - smooth01((u - 0.30f) / 0.70f));
+        if (ra > 0.02f) {
+            out.alpha_discs.push_back(VfxGroundDisc3D{
+                x, 0.022f, z, lerpf(0.20f, 0.82f, std::pow(u, 0.65f)),
+                u, u * 0.7f, lerpf(0.14f, 0.05f, u), hash01(seed + 1u),
+                0.86f, 0.97f, 1.00f, ra * 0.72f,
+                4.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+        if (u < 0.75f) {
+            const float dt = u * 0.42f;
+            for (int i = 0; i < 4; ++i) {
+                const float ang = (static_cast<float>(i) / 4.0f) * kTwoPi +
+                                  hash01(seed + 11u + static_cast<uint32_t>(i)) * 0.7f;
+                const float spd_h = 0.42f + hash01(seed + 23u + static_cast<uint32_t>(i)) * 0.36f;
+                const float spd_y = 1.25f + hash01(seed + 37u + static_cast<uint32_t>(i)) * 0.45f;
+                const float py = 0.08f + spd_y * dt - 5.2f * dt * dt;
+                if (py < 0.02f) continue;
+                const float vy = spd_y - 10.4f * dt;
+                out.alpha_billboards.push_back(VfxBillboard3D{
+                    x + std::cos(ang) * spd_h * dt, py, z + std::sin(ang) * spd_h * dt,
+                    0.075f * (1.0f - u * 0.35f), u, 1.65f, std::atan2(std::cos(ang) * spd_h, vy),
+                    hash01(seed + 53u + static_cast<uint32_t>(i)),
+                    0.86f, 0.97f, 1.00f, (1.0f - u / 0.75f) * 0.74f,
+                    3.0f, 0.0f, 0.0f, 0.0f
+                });
+            }
+        }
+    } else if (local_t >= 4.185f) {
+        // Gentle closing collar ring when the Swimmer ducks back beneath the water
+        const float u = clamp01((local_t - 4.185f) / 0.180f);
+        const float ra = smooth01(u / 0.22f) * (1.0f - smooth01((u - 0.38f) / 0.62f));
+        if (ra > 0.02f) {
+            out.alpha_discs.push_back(VfxGroundDisc3D{
+                x, 0.021f, z, lerpf(0.18f, 0.56f, std::pow(u, 0.70f)),
+                u, u * 0.6f, lerpf(0.12f, 0.05f, u), hash01(seed + 71u),
+                0.82f, 0.95f, 1.00f, ra * 0.48f,
+                4.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+    }
+}
+
 void emit_fire_preignition(const SceneAnt& ant,
                            float fx, float fz,
                            float time_sec,
@@ -974,6 +1074,14 @@ void collect_vfx_frame(const SceneList& scene,
                 emit_water_splash(wx, wz, ant.clip_elapsed_ms, 460u, out, 0.84f, ant.id * 41u + 19u);
                 ++out.counts.dsplashes;
             }
+        } else if (ant.state == ants::sim::UnitState::Walking && ant.is_swimming) {
+            const auto shore = UnitsRenderer3D::compute_shoreline_clearance(world_fog_guard, wx, wz);
+            emit_swim_wake(ant, wx + shore.nudge_x, wz + shore.nudge_z, time_sec, out);
+        } else if (ant.state == ants::sim::UnitState::Swimming ||
+                   ((ant.state == ants::sim::UnitState::Idle || ant.state == ants::sim::UnitState::GuardIdle) &&
+                    ant.is_swimming)) {
+            const auto shore = UnitsRenderer3D::compute_shoreline_clearance(world_fog_guard, wx, wz);
+            emit_swimmer_head_peek_ripple(ant, wx + shore.nudge_x, wz + shore.nudge_z, time_sec, out);
         } else if (ant.state == ants::sim::UnitState::PlacingFire) {
             const uint8_t dir = ant.facing & 7u;
             const int32_t tc = ant.tile_x + kFacingDx[dir];

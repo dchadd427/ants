@@ -189,6 +189,16 @@ public:
                               int32_t output_h,
                               const LayoutRect& picture);
 
+    /// Renders the real `lunchbox.glb` 3D model inside a compact HUD badge well with studio 3-point lighting
+    /// and a scoped depth-only clear so it composites cleanly over the frosted-glass badge.
+    void render_hud_lunchbox_icon(const LayoutRect& well,
+                                  float time_sec,
+                                  int32_t canvas_w,
+                                  int32_t canvas_h,
+                                  int32_t output_w,
+                                  int32_t output_h,
+                                  const LayoutRect& picture);
+
     const Render3DStats& last_stats() const noexcept { return stats_; }
     const VfxFrameStats& last_vfx_stats() const noexcept { return vfx_data_.counts; }
     const std::string& assets_dir() const noexcept { return bundle_.directory(); }

@@ -87,7 +87,7 @@ void Application::update_simulation(float dt) {
         return;
     }
 
-    if (state_ == AppState::MapSelect || state_ == AppState::StartMenu || is_paused_) {
+    if (state_ == AppState::MapSelect || state_ == AppState::StartMenu || state_ == AppState::OnlineLobbies || is_paused_) {
         return;
     }
 

@@ -30,7 +30,19 @@ public:
     static constexpr float kAntScale = 1.40f;
     static constexpr float kGroundAnchorZOffset = 0.16f;
     static constexpr float kLodSwitchZoom = 0.75f;
-    static constexpr float kSwimmerSubmergeY = -1.05f * kAntScale;
+    static constexpr float kSwimmerSwimDepthFrac = -0.78f;
+    static constexpr float kSwimmerIdleHoverDepthFrac = -0.86f;
+    static constexpr float kSwimmerIdlePeekDepthFrac = -0.68f;
+    static constexpr float kSwimmerWorkDepthFrac = -0.36f;
+    static constexpr float kSwimmerSubmergeParallaxZ = -0.06f;
+    static constexpr float kSwimmerSubmergeY = kSwimmerSwimDepthFrac * kAntScale;
+    static constexpr float kSwimmerIdleWaterDurationSec = 4.365f;
+
+    struct SwimmerShoreClearance {
+        float nudge_x{0.0f};
+        float nudge_z{0.0f};
+        float parallax_z{0.0f};
+    };
 
     struct DrawGroup {
         const GlModelAsset* asset{nullptr};
@@ -62,7 +74,8 @@ public:
                  float min_tz, float max_tz,
                  float time_sec,
                  std::vector<WaterRipple>& ripples_out,
-                 std::vector<InstanceData3D>& carried_lunchboxes_out);
+                 std::vector<InstanceData3D>& carried_lunchboxes_out,
+                 const ants::sim::Grid* grid = nullptr);
 
     const GlUniformBuffer& team_ubo() const noexcept { return team_ubo_; }
     /// Updates the TeamColorBlock GPU UBO live from optional per-seat RGB overrides (empty slots keep default presets).
@@ -77,6 +90,12 @@ public:
         return combat_skeleton_model_.valid() ? &combat_skeleton_model_ : nullptr;
     }
     static float class_scale_mul(ants::sim::AntType type) noexcept;
+    static float swimmer_idle_water_clip_u(uint32_t ant_id, float time_sec) noexcept;
+    static float eval_swimmer_idle_peek(float clip_u) noexcept;
+    static SwimmerShoreClearance compute_shoreline_clearance(const ants::sim::Grid* grid,
+                                                             float tx, float tz) noexcept;
+    static SwimmerShoreClearance compute_shoreline_clearance(const ants::sim::WorldState* world,
+                                                             float tx, float tz) noexcept;
     const std::vector<InstanceData3D>& instances() const noexcept { return flat_instances_; }
     const std::vector<DrawGroup>& draw_groups() const noexcept { return draw_groups_; }
     uint32_t active_lod() const noexcept { return active_lod_; }

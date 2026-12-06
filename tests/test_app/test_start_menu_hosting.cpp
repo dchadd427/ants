@@ -1490,4 +1490,64 @@ void run_start_menu_hosting_tests() {
         d.menu.show_main();
         ASSERT_EQ(d.menu.selected(), MenuId::Single);
     } TEST_END();
+
+    TEST_CASE("M13.1 Cross-play server & menu model: loopback ws:// is accepted via --server while remote ws:// stays rejected; HostVisibility and OpenLobbies work without altering classic 2D layouts") {
+        // Loopback ws:// accepted and round-tripped; remote ws:// rejected with encryption notice
+        const char* loopback_ws[] = {"ws://127.0.0.1:8080/ws", "ws://localhost:8080/ws", "ws://[::1]:8080/ws", "ws://127.0.0.1/ws"};
+        for (const char* text : loopback_ws) {
+            ServerAddress s;
+            std::string why;
+            ASSERT_TRUE(parse_server(text, s, why));
+            ASSERT_FALSE(s.tcp);
+            ASSERT_FALSE(s.tls);
+            ServerAddress back;
+            ASSERT_TRUE(parse_server(server_label(s), back, why));
+            ASSERT_TRUE(back == s);
+            ASSERT_EQ(server_url(s), std::string(text));
+        }
+        {
+            ServerAddress s;
+            std::string why;
+            ASSERT_TRUE(parse_server("ws://127.0.0.1:8080/ws", s, why));
+            ASSERT_EQ(server_display(s), std::string("127.0.0.1:8080"));
+            ASSERT_FALSE(parse_server("ws://beta.playants.org/ws", s, why));
+            ASSERT_TRUE(why.find("not encrypted") != std::string::npos);
+        }
+        // HostVisibility default, persistence, cycler opt-in, and MenuRequest carry-through
+        {
+            TempDir temp;
+            ConfigStore store;
+            store.set_location(temp.file("settings.ini"));
+            MenuSettings s;
+            ASSERT_EQ(s.host_visibility, HostVisibility::Public);
+            s.host_visibility = HostVisibility::Private;
+            s.write(store, MenuSetting::HostVisibility);
+            ASSERT_EQ(store.get_string("host_visibility", "", 32), std::string("private"));
+            MenuSettings loaded;
+            loaded.load(store);
+            ASSERT_EQ(loaded.host_visibility, HostVisibility::Private);
+            store.set_string("host_visibility", "bogus");
+            loaded.load(store);
+            ASSERT_EQ(loaded.host_visibility, HostVisibility::Public);
+        }
+        {
+            Rig r;
+            ASSERT_EQ(r.menu.host_visibility(), HostVisibility::Public);
+            r.menu.open_online_lobbies();
+            ASSERT_EQ(r.take().type, MenuRequest::Type::OpenLobbies);
+
+            r.menu.set_show_host_visibility(true);
+            r.to_panel(MenuId::HostOnline);
+            ASSERT_TRUE(r.exists(MenuId::HostVisibility));
+            ASSERT_EQ(r.element(MenuId::HostVisibility).value, std::string("Public"));
+            r.click(MenuId::HostVisibility);
+            ASSERT_EQ(r.element(MenuId::HostVisibility).value, std::string("Private"));
+            ASSERT_EQ(r.menu.host_visibility(), HostVisibility::Private);
+            ASSERT_TRUE(!r.changes.empty() && r.changes.back() == MenuSetting::HostVisibility);
+            r.click(MenuId::Host);
+            const MenuRequest req = r.take();
+            ASSERT_EQ(req.type, MenuRequest::Type::Host);
+            ASSERT_EQ(req.visibility, HostVisibility::Private);
+        }
+    } TEST_END();
 }

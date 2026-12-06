@@ -585,11 +585,32 @@ def _add_death_clips(scene: SceneBuilder, ant_class: str) -> List[AnimationClip]
 
 
 def _add_swimmer_idle_water(scene: SceneBuilder) -> AnimationClip:
-    """Attach Swimmer's authentic 1998 4.365 s (`astw301`) buoyant prone water-treading IdleWater loop."""
+    """Attach Swimmer's authentic 1998 4.365 s (`astw301`) snorkel-hover + upright head-peek IdleWater loop."""
     _ensure_hit_root(scene)
     dur = SWIMMER_EXTRA_DURATIONS["IdleWater"]
-    n_steps = 16
-    times = [round(dur * k / n_steps, 5) for k in range(n_steps + 1)]
+    # Exact 1998 `astw301` 85-subitem timing (4.365 s):
+    #   0.000..2.880 s (66%): prone snorkel-hover (yellow snorkel above water, body submerged underneath)
+    #   2.880..3.060 s (180 ms): smooth upright rise (sprites 2196 -> 2197)
+    #   3.060..4.185 s (1.125 s): vertical water-tread hold with head, yellow goggles, antennae & snorkel
+    #                             cleanly DRY above waterline while looking gently left & right (sprite 2198)
+    #   4.185..4.365 s (180 ms): smooth duck back down into prone snorkel-hover (sprites 2197 -> 2196)
+    times = [
+        0.00, 0.24, 0.48, 0.72, 0.96, 1.20, 1.44, 1.68, 1.92, 2.16, 2.40, 2.64, 2.88,
+        2.94, 3.00, 3.06,
+        3.22, 3.38, 3.54, 3.70, 3.86, 4.02, 4.185,
+        4.245, 4.305, round(dur, 5),
+    ]
+
+    def _smooth(x: float) -> float:
+        c = max(0.0, min(1.0, x))
+        return c * c * (3.0 - 2.0 * c)
+
+    def _lerp3(a: Vec3, b: Vec3, w: float) -> Vec3:
+        return (
+            a[0] + (b[0] - a[0]) * w,
+            a[1] + (b[1] - a[1]) * w,
+            a[2] + (b[2] - a[2]) * w,
+        )
 
     root_eulers: List[Vec3] = []
     root_z_com: List[float] = []
@@ -600,39 +621,93 @@ def _add_swimmer_idle_water(scene: SceneBuilder) -> AnimationClip:
     fl_d: List[Vec3] = []
     ar_d: List[Vec3] = []
     fr_d: List[Vec3] = []
+    ant_l_d: List[Vec3] = []
+    ant_r_d: List[Vec3] = []
     leg_d: Dict[str, List[Vec3]] = {n: [] for n in _LEG_NODES}
 
-    for k in range(n_steps + 1):
-        u = k / n_steps
-        w1 = 2.0 * math.pi * u
+    for t in times:
+        u = t / dur
         w2 = 4.0 * math.pi * u
         w4 = 8.0 * math.pi * u
-        s1, c1 = math.sin(w1), math.cos(w1)
-        s2, s4 = math.sin(w2), math.sin(w4)
-        # Buoyant horizontal tread with gentle 2-cycle wave bob & relaxed left/right look-around.
-        root_eulers.append((+1.14 + 0.045 * math.cos(w2), 0.10 * s1, 0.065 * s1))
-        root_z_com.append(0.014 * s2)
-        min_air_y.append(0.118 + 0.026 * s2)
-        head_d.append((-0.76 - 0.04 * math.cos(w2), 0.24 * s1, -0.05 * s1))
-        gaster_d.append((-0.30 + 0.08 * s2, 0.0, 0.0))
-        al_d.append((-0.56 + 0.24 * s2, -0.22 + 0.16 * c1, +0.44 + 0.14 * s2))
-        fl_d.append((-0.34 + 0.14 * s4, 0.0, +0.10))
-        ar_d.append((-0.82 + 0.08 * s2, +0.06, -0.18))
-        fr_d.append((-0.26 + 0.05 * s2, 0.0, 0.0))
+        w6 = 12.0 * math.pi * u
+        s2, c2 = math.sin(w2), math.cos(w2)
+        s4 = math.sin(w4)
+
+        if t <= 2.880:
+            peek = 0.0
+        elif t < 3.060:
+            peek = _smooth((t - 2.880) / 0.180)
+        elif t <= 4.185:
+            peek = 1.0
+        else:
+            peek = 1.0 - _smooth((t - 4.185) / 0.180)
+
+        peek_u = max(0.0, min(1.0, (t - 3.060) / 1.125))
+        look_s = math.sin(2.0 * math.pi * peek_u)
+        peek_bob = math.sin(4.0 * math.pi * peek_u)
+
+        # Prone snorkel-hover (peek = 0) smoothly pitches upright to vertical water-tread (peek = 1).
+        r_prone = (+1.14 + 0.040 * c2, 0.07 * s2, 0.05 * s2)
+        r_upright = (+0.10 + 0.030 * peek_bob, 0.06 * look_s, 0.035 * look_s)
+        root_eulers.append(_lerp3(r_prone, r_upright, peek))
+
+        root_z_com.append((1.0 - peek) * (0.012 * s2))
+        air_prone = 0.118 + 0.022 * s2
+        air_upright = 0.020 + 0.026 * peek_bob
+        min_air_y.append(air_prone + (air_upright - air_prone) * peek)
+
+        # Head levels upright & scans left/right above the waterline during the 1.125 s hold.
+        h_prone = (-0.76 - 0.035 * c2, 0.14 * s2, -0.04 * s2)
+        h_upright = (-0.08 + 0.04 * peek_bob, 0.34 * look_s, -0.05 * look_s)
+        head_d.append(_lerp3(h_prone, h_upright, peek))
+
+        g_prone = (-0.30 + 0.07 * s2, 0.0, 0.0)
+        g_upright = (-0.08 + 0.05 * peek_bob, 0.0, 0.0)
+        gaster_d.append(_lerp3(g_prone, g_upright, peek))
+
+        # Left arm sculls underwater to tread; right arm keeps yellow beach shovel tucked low underwater.
+        al_prone = (-0.56 + 0.22 * s2, -0.22 + 0.14 * c2, +0.44 + 0.12 * s2)
+        al_upright = (-0.18 + 0.18 * peek_bob, -0.10 + 0.16 * look_s, +0.34 + 0.14 * peek_bob)
+        al_d.append(_lerp3(al_prone, al_upright, peek))
+
+        fl_prone = (-0.34 + 0.14 * s4, 0.0, +0.10)
+        fl_upright = (-0.28 + 0.12 * peek_bob, 0.0, +0.14)
+        fl_d.append(_lerp3(fl_prone, fl_upright, peek))
+
+        ar_prone = (-0.82 + 0.08 * s2, +0.06, -0.18)
+        ar_upright = (+0.12 + 0.08 * peek_bob, +0.04, -0.22)
+        ar_d.append(_lerp3(ar_prone, ar_upright, peek))
+
+        fr_prone = (-0.26 + 0.05 * s2, 0.0, 0.0)
+        fr_upright = (-0.14 + 0.06 * peek_bob, 0.0, -0.06)
+        fr_d.append(_lerp3(fr_prone, fr_upright, peek))
+
+        ant_l_d.append(_lerp3((-0.18 + 0.06 * s2, 0.0, +0.05 * s2), (-0.08 + 0.09 * peek_bob, 0.0, +0.11 * look_s), peek))
+        ant_r_d.append(_lerp3((-0.18 - 0.06 * s2, 0.0, -0.05 * s2), (-0.08 - 0.09 * peek_bob, 0.0, -0.11 * look_s), peek))
+
         for ln, phase in (
             ("leg_mid_left", 0.0),
             ("leg_mid_right", math.pi),
             ("leg_rear_left", 0.5 * math.pi),
             ("leg_rear_right", 1.5 * math.pi),
         ):
-            leg_d[ln].append((+0.42 + 0.18 * math.sin(w4 + phase), 0.0, 0.0))
+            l_prone = (+0.42 + 0.16 * math.sin(w4 + phase), 0.0, 0.0)
+            l_upright = (+0.18 + 0.22 * math.sin(w6 + phase), 0.0, 0.0)
+            leg_d[ln].append(_lerp3(l_prone, l_upright, peek))
 
     channels: List[AnimationChannel] = [
         AnimationChannel("head_group", "rotation", list(times), _quat_track(_rest_r(scene, "head_group"), head_d)),
     ]
     if "gaster_group" in scene.nodes:
         channels.append(AnimationChannel("gaster_group", "rotation", list(times), _quat_track(_rest_r(scene, "gaster_group"), gaster_d)))
-    for node_n, deltas in (("arm_left", al_d), ("forearm_left", fl_d), ("arm_right", ar_d), ("forearm_right", fr_d)):
+    for node_n, deltas in (
+        ("arm_left", al_d),
+        ("forearm_left", fl_d),
+        ("arm_right", ar_d),
+        ("forearm_right", fr_d),
+        ("antenna_left", ant_l_d),
+        ("antenna_right", ant_r_d),
+    ):
         if node_n in scene.nodes and scene.get_node(node_n):
             channels.append(AnimationChannel(node_n, "rotation", list(times), _quat_track(_rest_r(scene, node_n), deltas)))
     for ln, deltas in leg_d.items():

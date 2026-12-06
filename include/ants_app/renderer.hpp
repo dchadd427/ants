@@ -409,6 +409,12 @@ public:
         (void)requests;
         return false;
     }
+    /// Draws the real 3D `lunchbox.glb` model inside a HUD badge well using scoped studio lighting
+    /// (overridden by Renderer when Renderer3D is active; default no-op in 2D/headless).
+    virtual void draw_hud_lunchbox_icon(const LayoutRect& well, float time_sec) {
+        (void)well;
+        (void)time_sec;
+    }
 };
 
 /**
@@ -690,6 +696,7 @@ public:
                             int32_t max_side = 0) override;
     bool render_3d_podium_stage(const render3d::PodiumStageParams& params) override;
     bool render_3d_ant_portraits(const std::vector<render3d::AntPortraitRequest>& requests) override;
+    void draw_hud_lunchbox_icon(const LayoutRect& well, float time_sec) override;
     static size_t get_anim_subitem_by_time(const ants::assets::AnimationSequence& seq, uint32_t now_ms);
 
     // Template animation clock (terrain, objects). It starts at set_level(); tests can pin it to a fixed ms value.

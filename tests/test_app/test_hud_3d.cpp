@@ -68,6 +68,7 @@ public:
     std::vector<uint8_t> last_rgba;
     std::vector<int32_t> alpha_scales;
     std::vector<ants::assets::ColorRGBA> filled_colors;
+    std::vector<ants::app::LayoutRect> lunchbox_wells;
     int32_t last_rgba_w{0};
     int32_t last_rgba_h{0};
     int sprite_draws{0};
@@ -90,6 +91,9 @@ public:
     }
     void set_hud_team(uint8_t) override {}
     void set_alpha_scale(int32_t alpha) override { alpha_scales.push_back(alpha); }
+    void draw_hud_lunchbox_icon(const ants::app::LayoutRect& well, float) override {
+        lunchbox_wells.push_back(well);
+    }
     void draw_rgba_image(int32_t, int32_t, int32_t w, int32_t h, const uint8_t* rgba) override {
         ++rgba_images;
         last_rgba_w = w;
@@ -120,6 +124,7 @@ public:
         last_rgba.clear();
         alpha_scales.clear();
         filled_colors.clear();
+        lunchbox_wells.clear();
         last_rgba_w = 0;
         last_rgba_h = 0;
         sprite_draws = 0;
@@ -1164,6 +1169,121 @@ int main(int argc, char* argv[]) {
         rec.clear();
         hud.render(rec, archive, world, cam);
         ASSERT_FALSE(rec.has_text_substr("Score going up..."));
+    } TEST_END();
+
+    // 10. Ultra-compact top-right real 3D lunchbox.glb carrying indicator (zero "Carrying Food" text)
+    TEST_CASE("Ultra-compact top-right carrying badge uses real 3D lunchbox.glb with zero 'Carrying Food' text") {
+        using namespace ants::app;
+        const std::array<std::pair<int32_t, int32_t>, 4> sizes = {{
+            {640, 480}, {960, 540}, {1260, 540}, {1920, 540}
+        }};
+        for (const auto& [w, h] : sizes) {
+            const ScreenLayout full = ScreenLayout::full_bleed_size(w, h);
+            const hud_3d::Layout l = hud_3d::Layout::compute(full, 60, 60, true, false, false, false);
+            ASSERT_EQ(l.carry_badge_single.w, 36);
+            ASSERT_EQ(l.carry_badge_single.h, 34);
+            ASSERT_EQ(l.carry_badge_single.right(), l.top_bar.right());
+            ASSERT_EQ(l.carry_badge_single.y, l.top_bar.bottom() + 6);
+            ASSERT_EQ(l.carry_badge_group.w, 70);
+            ASSERT_EQ(l.carry_badge_group.h, 34);
+            ASSERT_EQ(l.carry_badge_group.right(), l.top_bar.right());
+            ASSERT_EQ(l.carry_badge_group.y, l.top_bar.bottom() + 6);
+            ASSERT_FALSE(rects_overlap(l.carry_badge_group, l.top_bar));
+            ASSERT_FALSE(rects_overlap(l.carry_badge_group, l.minimap_frame));
+            // Purely informational: does not shield battlefield clicks
+            ASSERT_FALSE(l.shields_point(l.carry_badge_single.x + 18, l.carry_badge_single.y + 17,
+                                         true, false, false, false, false));
+        }
+
+        const ScreenLayout full = ScreenLayout::full_bleed_size(960, 540);
+        hud_3d::Hud3D hud3d;
+        hud3d.sync_layout_only(full, 60, 60, 0u, true, false, false, -1);
+
+        ants::sim::WorldState w{};
+        w.width = 32u;
+        w.height = 32u;
+        auto make_ant = [](uint32_t id, uint8_t team, bool holding, uint16_t hp = 10u,
+                           ants::sim::UnitState st = ants::sim::UnitState::Idle) {
+            ants::sim::AntSnapshot a{};
+            a.id = id;
+            a.player_id = team;
+            a.type = ants::sim::AntType::Worker;
+            a.hp = hp;
+            a.max_hp = 10u;
+            a.state = st;
+            a.is_holding = holding;
+            return a;
+        };
+        w.ants.push_back(make_ant(101u, 0u, true));
+        w.ants.push_back(make_ant(102u, 0u, true));
+        w.ants.push_back(make_ant(103u, 0u, false));
+        w.ants.push_back(make_ant(104u, 0u, false));
+        w.ants.push_back(make_ant(105u, 0u, true, 0u, ants::sim::UnitState::Dead));
+        w.ants.push_back(make_ant(201u, 1u, true));  // enemy carrying ant
+
+        RecordingRenderer rec;
+        auto render_sel = [&](const std::vector<uint32_t>& ids, uint32_t single_id, int32_t base_team) {
+            rec.clear();
+            hud_3d::RenderParams rp{};
+            rp.local_team = 0u;
+            rp.roster_mask = 0x0Fu;
+            rp.selected_ant_id = single_id;
+            rp.selected_ant_ids = ids.empty() ? nullptr : &ids;
+            rp.selected_base_team_id = base_team;
+            rp.now_ms = 2400u;
+            hud3d.render(rec, w, rp, {});
+        };
+
+        // Unselected -> hidden
+        render_sel({}, 0u, -1);
+        ASSERT_EQ(rec.lunchbox_wells.size(), 0u);
+        ASSERT_FALSE(rec.has_text_substr("Carrying"));
+        ASSERT_FALSE(rec.has_text_substr("Food"));
+
+        // Selected non-carrying friendly ants -> hidden
+        render_sel({103u, 104u}, 103u, -1);
+        ASSERT_EQ(rec.lunchbox_wells.size(), 0u);
+
+        // Single selected carrying ant -> icon-only 36x34 badge, ZERO fraction / ZERO "Carrying Food" text!
+        render_sel({101u}, 101u, -1);
+        ASSERT_EQ(rec.lunchbox_wells.size(), 1u);
+        ASSERT_EQ(rec.lunchbox_wells[0].x, hud3d.layout().carry_icon_single.x);
+        ASSERT_EQ(rec.lunchbox_wells[0].y, hud3d.layout().carry_icon_single.y);
+        ASSERT_EQ(rec.lunchbox_wells[0].w, hud3d.layout().carry_icon_single.w);
+        ASSERT_FALSE(rec.has_text_substr("/"));
+        ASSERT_FALSE(rec.has_text_substr("Carrying"));
+        ASSERT_FALSE(rec.has_text_substr("Food"));
+
+        // Single selected via selected_ant_id fallback (no vector) -> also works cleanly
+        render_sel({}, 101u, -1);
+        ASSERT_EQ(rec.lunchbox_wells.size(), 1u);
+        ASSERT_EQ(rec.lunchbox_wells[0].w, hud3d.layout().carry_icon_single.w);
+
+        // Multi-select 4 friendly ants with 2 carrying -> 70x34 pill with 3D lunchbox + "2/4" (zero "Carrying Food" text!)
+        render_sel({101u, 102u, 103u, 104u}, 101u, -1);
+        ASSERT_EQ(rec.lunchbox_wells.size(), 1u);
+        ASSERT_EQ(rec.lunchbox_wells[0].x, hud3d.layout().carry_icon_group.x);
+        ASSERT_EQ(rec.lunchbox_wells[0].w, hud3d.layout().carry_icon_group.w);
+        ASSERT_TRUE(rec.has_text("2/4"));
+        ASSERT_FALSE(rec.has_text_substr("Carrying"));
+        ASSERT_FALSE(rec.has_text_substr("Food"));
+
+        // Multi-select all carrying -> "2/2"
+        render_sel({101u, 102u}, 101u, -1);
+        ASSERT_EQ(rec.lunchbox_wells.size(), 1u);
+        ASSERT_TRUE(rec.has_text("2/2"));
+
+        // Enemy carrying ant -> hidden
+        render_sel({201u}, 201u, -1);
+        ASSERT_EQ(rec.lunchbox_wells.size(), 0u);
+
+        // Dead friendly carrying ant -> hidden
+        render_sel({105u}, 105u, -1);
+        ASSERT_EQ(rec.lunchbox_wells.size(), 0u);
+
+        // Selected anthill -> hidden even if stale ant id is set
+        render_sel({101u}, 101u, 0);
+        ASSERT_EQ(rec.lunchbox_wells.size(), 0u);
     } TEST_END();
 
     std::cout << "test_hud_3d: " << g_test_count << " tests, " << g_assert_count
