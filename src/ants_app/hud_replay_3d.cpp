@@ -36,20 +36,6 @@ constexpr ColorRGBA kBtnPress{10, 16, 22, 244};
 constexpr ColorRGBA kBtnActiveGold{54, 42, 18, 236};
 constexpr ColorRGBA kBtnActiveRed{64, 20, 26, 236};
 
-constexpr std::array<ColorRGBA, 4> kTeamAccent = {{
-    ColorRGBA{56, 208, 118, 255},   // Green
-    ColorRGBA{234, 78, 86, 255},    // Red
-    ColorRGBA{82, 152, 252, 255},   // Blue
-    ColorRGBA{176, 184, 198, 255},  // Black (obsidian-silver)
-}};
-
-constexpr std::array<ColorRGBA, 4> kTeamCore = {{
-    ColorRGBA{44, 188, 102, 255},
-    ColorRGBA{222, 62, 72, 255},
-    ColorRGBA{66, 136, 244, 255},
-    ColorRGBA{54, 60, 72, 255},
-}};
-
 constexpr std::array<const char*, 4> kTeamColorNames = {{"Green", "Red", "Blue", "Black"}};
 constexpr std::array<const char*, 5> kSpeedLabels = {{"0.5x", "1x", "2x", "4x", "8x"}};
 
@@ -99,15 +85,16 @@ void draw_dock_corners(IRenderer& renderer, const LayoutRect& r, int32_t arm, Co
     renderer.fill_rect(r.right() - 2, r.bottom() - 2, 1, 1, glint);
 }
 
-void draw_small_team_dot(IRenderer& renderer, int32_t cx, int32_t cy, uint8_t team) {
+void draw_small_team_dot(IRenderer& renderer, int32_t cx, int32_t cy, uint8_t team, const CustomTeamColors& custom) {
     const size_t t = static_cast<size_t>(team & 3u);
-    const ColorRGBA rim = kTeamAccent[t];
-    const ColorRGBA core = kTeamCore[t];
+    const ColorRGBA rim = team_colors::accent(team, custom);
+    const ColorRGBA core = team_colors::core(team, custom);
+    const bool classic_black = (t == 3u && !custom[3].has_value());
     renderer.fill_rect(cx - 3, cy - 3, 6, 6, ColorRGBA{4, 7, 10, 210});
     renderer.fill_rect(cx - 2, cy - 3, 4, 6, rim);
     renderer.fill_rect(cx - 3, cy - 2, 6, 4, rim);
     renderer.fill_rect(cx - 2, cy - 2, 4, 4, core);
-    renderer.fill_rect(cx - 1, cy - 2, 2, 1, ColorRGBA{255, 255, 255, (t == 3u) ? uint8_t{110} : uint8_t{175}});
+    renderer.fill_rect(cx - 1, cy - 2, 2, 1, ColorRGBA{255, 255, 255, classic_black ? uint8_t{110} : uint8_t{175}});
 }
 
 void draw_pill_bg(IRenderer& renderer,
@@ -917,7 +904,7 @@ void ReplayDock3D::render(IRenderer& renderer, const ReplayDockState& state, uin
 
             int32_t text_x = r.x + 4;
             if (team_dot >= 0) {
-                draw_small_team_dot(renderer, r.x + 8, r.y + r.h / 2, static_cast<uint8_t>(team_dot));
+                draw_small_team_dot(renderer, r.x + 8, r.y + r.h / 2, static_cast<uint8_t>(team_dot), custom_team_colors_);
                 text_x = r.x + 14;
             }
             const int32_t max_w = std::max(8, r.right() - 4 - text_x);
@@ -942,7 +929,8 @@ void ReplayDock3D::render(IRenderer& renderer, const ReplayDockState& state, uin
             const Control c = static_cast<Control>(static_cast<uint8_t>(Control::Player0) + s);
             const bool is_locked = (state.follow_target == static_cast<FollowTarget>(static_cast<int>(s)));
             const std::string lbl = short_colony_label(s, state.team_names);
-            draw_cam_pill(layout_.btn_players[s], c, lbl, is_locked, kTeamAccent[s], static_cast<int>(s));
+            draw_cam_pill(layout_.btn_players[s], c, lbl, is_locked,
+                          team_colors::accent(s, custom_team_colors_), static_cast<int>(s));
         }
     }
 

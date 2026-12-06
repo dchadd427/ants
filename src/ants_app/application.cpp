@@ -120,17 +120,40 @@ bool Application::init(const ApplicationConfig& config) {
         return false;
     }
 
-    // A replay (--replay): the file is read and checked here, before any screen; whatever is wrong with it is the replay's failure, the game starts either way (the page tells the player)
-    if (!config_.replay_path.empty()) prepare_replay();
-
-    // 3. Load Map Level: the list is what the Maps folder holds; a game that starts without the setup screen plays --map, else the map that the setup screen highlights (TREASURE.LVL when the folder
-    // holds it, else the first map of the list: MapSelectScreen::init)
+    // 3. Load Map Level: initialize the map list and map fetcher BEFORE prepare_replay() and --map loading so
+    //    community maps in map_cache_dir / Community-Maps / remote map server resolve seamlessly on every launch path.
     map_select_.init(config_.maps_dir);
     map_select_3d_.init(config_.maps_dir, config_.data_root);
     start_menu_3d_.set_data_root(config_.data_root);
     start_menu_3d_.set_version_text(std::string(ants::VERSION_STRING));
-    if (!map_fetcher_) map_fetcher_ = make_web_map_fetcher();            // (the browser: the players' maps come from the site, application_maps.cpp)
-    if (config_.default_map_path.empty()) config_.default_map_path = map_select_.get_selected_map_path();
+    if (!map_fetcher_) {
+        map_fetcher_ = make_web_map_fetcher();                           // (the browser: the players' maps come from the site, application_maps.cpp)
+#if !defined(__EMSCRIPTEN__)
+        if (!map_fetcher_) {
+            const std::string server_url = effective_map_server_url();
+            if (!server_url.empty()) {
+                map_fetcher_ = make_native_map_fetcher(server_url);
+            }
+        }
+#endif
+    }
+
+    // A replay (--replay): the file is read and checked here, before any screen; whatever is wrong with it is the replay's failure, the game starts either way (the page tells the player)
+    if (!config_.replay_path.empty()) prepare_replay();
+
+    if (config_.default_map_path.empty()) {
+        config_.default_map_path = map_select_.get_selected_map_path();
+    } else if (!std::filesystem::is_regular_file(config_.default_map_path)) {
+        std::string resolved = resolve_local_map_path(config_.default_map_path, 0u);
+        if (resolved.empty()) {
+            const std::string base_name = std::filesystem::path(config_.default_map_path).filename().string();
+            std::string dl_err;
+            (void)fetch_map_blocking(base_name, 0u, resolved, dl_err);
+        }
+        if (!resolved.empty()) {
+            config_.default_map_path = std::move(resolved);
+        }
+    }
     if (config_.default_map_path.empty()) {
         std::cerr << "[Application] There is no map (*.lvl) in " << config_.maps_dir << std::endl;
         return false;
@@ -278,6 +301,7 @@ bool Application::init(const ApplicationConfig& config) {
     renderer_->set_layout(layout_);
     renderer_->set_level(current_level_);
     renderer_->set_lighting_preset_3d(config_.lighting_preset);
+    renderer_->set_custom_team_colors(config_.custom_team_colors);
 
     if (config_.view_mode == ApplicationConfig::ViewMode::View3D) {
         std::string err_3d;
@@ -297,6 +321,7 @@ bool Application::init(const ApplicationConfig& config) {
     hud_.set_layout(layout_);
     hud_.set_game_mode(sim_.game_mode());
     hud_.init(0);
+    hud_.set_custom_team_colors(config_.custom_team_colors);
     hud_.options().load(config_store_);
     hud_.set_config_store(&config_store_);
     load_game_menu_settings();                                        // (Master volume, Mute and the hit point numbers: application_game_menu.cpp)

@@ -95,6 +95,10 @@ cp -f "${SCRIPT_DIR}/web/app"/* "${DIST_DIR}/app/"                  # ... and it
 mkdir -p "${DIST_DIR}/asset_catalog"
 cp -R "${SCRIPT_DIR}/asset_catalog/." "${DIST_DIR}/asset_catalog/"        # the sprite and sound catalog (/asset_catalog/) and the few big toys that the map maker fetches one by one
 python3 "${SCRIPT_DIR}/tools/map_atlas.py" "${DIST_DIR}/mapmaker_atlas"        # the map maker's sprite atlas (docs/MAP_EDITOR.md, "Sprites")
+if [ -d "${SCRIPT_DIR}/assets/ui_3d/mapmaker_atlas_3d" ]; then
+    mkdir -p "${DIST_DIR}/mapmaker_atlas_3d"
+    cp -R "${SCRIPT_DIR}/assets/ui_3d/mapmaker_atlas_3d/." "${DIST_DIR}/mapmaker_atlas_3d/"
+fi
 
 echo "========================================================"
 echo " Build Succeeded! Web distribution ready in: ${DIST_DIR}"

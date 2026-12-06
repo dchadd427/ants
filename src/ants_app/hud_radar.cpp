@@ -140,31 +140,18 @@ inline Rgb apply_fog_shroud(Rgb c, bool frontier) noexcept {
     return lerp_rgb(kShroud, desat, frontier ? 0.44f : 0.22f);
 }
 
-constexpr std::array<Rgb, 4> kModernTeamFill = {{
-    Rgb{56, 216, 120},   // 0: Green (#38D878)
-    Rgb{242, 76, 84},    // 1: Red   (#F24C54)
-    Rgb{76, 152, 255},   // 2: Blue  (#4C98FF)
-    Rgb{30, 34, 42},     // 3: Black core (#1E222A, framed with silver-slate rim #E2E8F2)
-}};
-
-constexpr std::array<Rgb, 4> kModernTeamRim = {{
-    Rgb{140, 246, 182},  // 0: Green bright highlight
-    Rgb{255, 158, 164},  // 1: Red bright highlight
-    Rgb{160, 204, 255},  // 2: Blue bright highlight
-    Rgb{226, 232, 242},  // 3: Black high-contrast silver-slate rim (#E2E8F2)
-}};
-
-constexpr std::array<Rgb, 4> kModernTeamDeep = {{
-    Rgb{28, 134, 72},    // 0: Green deep crest
-    Rgb{164, 34, 44},    // 1: Red deep crest
-    Rgb{34, 92, 186},    // 2: Blue deep crest
-    Rgb{18, 22, 28},     // 3: Black deep core
-}};
+inline Rgb to_rgb(assets::ColorRGBA c) noexcept {
+    return Rgb{c.r, c.g, c.b};
+}
 
 void draw_modern_anthill_emblem(std::vector<uint8_t>& rgba, int32_t rw, int32_t rh,
-                                int32_t cx, int32_t cy, uint8_t team_id, bool in_fog) noexcept {
+                                int32_t cx, int32_t cy, uint8_t team_id, bool in_fog,
+                                const CustomTeamColors& custom) noexcept {
     const size_t t = static_cast<size_t>(team_id & 3u);
-    const bool is_black = (t == 3u);
+    const bool is_black = (t == 3u && !custom[3].has_value());
+    const Rgb team_fill = to_rgb(team_colors::minimap_fill(team_id, custom));
+    const Rgb team_rim = to_rgb(team_colors::minimap_rim(team_id, custom));
+    const Rgb team_deep = to_rgb(team_colors::minimap_deep(team_id, custom));
     constexpr Rgb kOutline{7, 11, 16};
     const uint8_t outline_a = in_fog ? uint8_t{205} : uint8_t{235};
 
@@ -191,9 +178,9 @@ void draw_modern_anthill_emblem(std::vector<uint8_t>& rgba, int32_t rw, int32_t 
     }
 
     // Crisp 5x5 octagonal fort/mound body
-    const Rgb fill = is_black ? kModernTeamRim[t] : kModernTeamFill[t];
-    const Rgb inner = is_black ? kModernTeamFill[t] : kModernTeamDeep[t];
-    const Rgb hi = is_black ? Rgb{255, 255, 255} : kModernTeamRim[t];
+    const Rgb fill = is_black ? team_rim : team_fill;
+    const Rgb inner = is_black ? team_fill : team_deep;
+    const Rgb hi = is_black ? Rgb{255, 255, 255} : team_rim;
     const uint8_t body_a = in_fog ? uint8_t{218} : uint8_t{255};
 
     for (int32_t dy = -2; dy <= 2; ++dy) {
@@ -236,11 +223,14 @@ void draw_modern_ant_halo(std::vector<uint8_t>& rgba, int32_t rw, int32_t rh, in
 }
 
 void draw_modern_ant_dot(std::vector<uint8_t>& rgba, int32_t rw, int32_t rh,
-                         int32_t cx, int32_t cy, uint8_t team_id) noexcept {
+                         int32_t cx, int32_t cy, uint8_t team_id,
+                         const CustomTeamColors& custom) noexcept {
     const size_t t = static_cast<size_t>(team_id & 3u);
-    const bool is_black = (t == 3u);
-    const Rgb outer = is_black ? kModernTeamRim[t] : kModernTeamFill[t];
-    const Rgb center = is_black ? kModernTeamFill[t] : kModernTeamRim[t];
+    const bool is_black = (t == 3u && !custom[3].has_value());
+    const Rgb team_fill = to_rgb(team_colors::minimap_fill(team_id, custom));
+    const Rgb team_rim = to_rgb(team_colors::minimap_rim(team_id, custom));
+    const Rgb outer = is_black ? team_rim : team_fill;
+    const Rgb center = is_black ? team_fill : team_rim;
     for (int32_t dy = -1; dy <= 1; ++dy) {
         for (int32_t dx = -1; dx <= 1; ++dx) {
             const bool is_center = (dx == 0 && dy == 0);
@@ -912,7 +902,7 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
                 set_rgba_px(rgba, rw, rh, x, y, col);
             } else if (is_hill) {
                 const uint8_t hill_team = static_cast<uint8_t>(248u - id);  // 248=Green(0),247=Red(1),246=Blue(2),245=Black(3)
-                const Rgb base = lerp_rgb(Rgb{106, 86, 62}, kModernTeamFill[static_cast<size_t>(hill_team & 3u)], 0.28f);
+                const Rgb base = lerp_rgb(Rgb{106, 86, 62}, to_rgb(team_colors::minimap_fill(hill_team, custom_team_colors_)), 0.28f);
                 set_rgba_px(rgba, rw, rh, x, y, base);
             } else if (is_foliage) {
                 Rgb col = lerp_rgb(Rgb{52, 118, 56}, Rgb{76, 152, 72}, micro);
@@ -1017,7 +1007,7 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
         const int32_t hy = std::clamp(to_image_y(static_cast<int64_t>(hill.y) * 32 + 64), 3, std::max(3, rh - 4));
         const bool hill_in_fog = fog && !world.is_tile_revealed(static_cast<int32_t>(hill.x) + 1,
                                                                  static_cast<int32_t>(hill.y) + 1);
-        draw_modern_anthill_emblem(rgba, rw, rh, hx, hy, hill.team_id, hill_in_fog);
+        draw_modern_anthill_emblem(rgba, rw, rh, hx, hy, hill.team_id, hill_in_fog, custom_team_colors_);
     }
 
     // 6. Crisp 3x3 haloed tactical Ant dots (strictly respecting fog; halos pass first, local ants on top)
@@ -1039,10 +1029,10 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
         draw_modern_ant_halo(rgba, rw, rh, d.x, d.y);
     }
     for (const RadarAntDot& d : radar_3d_visible_ants_) {
-        if (d.team != local_player_id_) draw_modern_ant_dot(rgba, rw, rh, d.x, d.y, d.team);
+        if (d.team != local_player_id_) draw_modern_ant_dot(rgba, rw, rh, d.x, d.y, d.team, custom_team_colors_);
     }
     for (const RadarAntDot& d : radar_3d_visible_ants_) {
-        if (d.team == local_player_id_) draw_modern_ant_dot(rgba, rw, rh, d.x, d.y, d.team);
+        if (d.team == local_player_id_) draw_modern_ant_dot(rgba, rw, rh, d.x, d.y, d.team, custom_team_colors_);
     }
 
     radar_3d_frame_tick_ = sim_tick;

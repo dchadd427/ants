@@ -154,32 +154,48 @@ uniform sampler2D u_shadowMap;
 uniform sampler2D u_fogTex;
 out vec4 fragColor;
 
+float pbrPcfBilinear(vec2 uv, float z) {
+    vec2 texelPos = uv / u_shadowTexel - 0.5;
+    vec2 base = (floor(texelPos) + 0.5) * u_shadowTexel;
+    vec2 f = fract(texelPos);
+    float s00 = (z <= texture(u_shadowMap, base).r) ? 1.0 : 0.0;
+    float s10 = (z <= texture(u_shadowMap, base + vec2(u_shadowTexel, 0.0)).r) ? 1.0 : 0.0;
+    float s01 = (z <= texture(u_shadowMap, base + vec2(0.0, u_shadowTexel)).r) ? 1.0 : 0.0;
+    float s11 = (z <= texture(u_shadowMap, base + vec2(u_shadowTexel, u_shadowTexel)).r) ? 1.0 : 0.0;
+    return mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
+}
+
 float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
     vec4 lp = u_lightViewProj * vec4(wp + N * 0.032, 1.0);
     vec3 proj = lp.xyz / lp.w * 0.5 + 0.5;
     if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z >= 0.999) return 1.0;
-#ifdef ANTS_WEBGL
-    float bias = max(0.00095 * (1.0 - max(dot(N, L), 0.0)), 0.00055);
     float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
-    float ca = cos(ang) * u_shadowTexel * 1.15;
-    float sa = sin(ang) * u_shadowTexel * 1.15;
-    vec2 r0 = vec2(ca - sa, sa + ca) * 0.65;
+    float cs = cos(ang);
+    float sn = sin(ang);
+    mat2 rot = mat2(cs, sn, -sn, cs);
+#ifdef ANTS_WEBGL
+    float bias = max(0.00075 * (1.0 - max(dot(N, L), 0.0)), 0.00045);
     float z = proj.z - bias;
+    float rad = u_shadowTexel * 1.45;
     float vis = 0.0;
-    vis += (z <= texture(u_shadowMap, proj.xy + r0).r) ? 1.0 : 0.0;
-    vis += (z <= texture(u_shadowMap, proj.xy - r0).r) ? 1.0 : 0.0;
-    return vis * 0.5;
+    vis += pbrPcfBilinear(proj.xy + rot * vec2(-0.68, -0.34) * rad, z);
+    vis += pbrPcfBilinear(proj.xy + rot * vec2( 0.34, -0.68) * rad, z);
+    vis += pbrPcfBilinear(proj.xy + rot * vec2( 0.68,  0.34) * rad, z);
+    vis += pbrPcfBilinear(proj.xy + rot * vec2(-0.34,  0.68) * rad, z);
+    return vis * 0.25;
 #else
     float bias = max(0.00065 * (1.0 - max(dot(N, L), 0.0)), 0.00035);
     float z = proj.z - bias;
-    float stepT = u_shadowTexel * 1.05;
-    float vis = 0.0;
-    for (int dy = -1; dy <= 1; ++dy) {
-        for (int dx = -1; dx <= 1; ++dx) {
-            vec2 off = vec2(float(dx), float(dy)) * stepT;
-            vis += (z <= texture(u_shadowMap, proj.xy + off).r) ? 1.0 : 0.0;
-        }
-    }
+    float rad = u_shadowTexel * 1.65;
+    float vis = pbrPcfBilinear(proj.xy, z);
+    vis += pbrPcfBilinear(proj.xy + rot * vec2( 0.96,  0.14) * rad, z);
+    vis += pbrPcfBilinear(proj.xy + rot * vec2(-0.92, -0.26) * rad, z);
+    vis += pbrPcfBilinear(proj.xy + rot * vec2( 0.18,  0.94) * rad, z);
+    vis += pbrPcfBilinear(proj.xy + rot * vec2(-0.22, -0.95) * rad, z);
+    vis += pbrPcfBilinear(proj.xy + rot * vec2( 0.62, -0.64) * rad, z);
+    vis += pbrPcfBilinear(proj.xy + rot * vec2(-0.64,  0.60) * rad, z);
+    vis += pbrPcfBilinear(proj.xy + rot * vec2( 0.44,  0.36) * rad, z);
+    vis += pbrPcfBilinear(proj.xy + rot * vec2(-0.42, -0.38) * rad, z);
     return vis * (1.0 / 9.0);
 #endif
 }

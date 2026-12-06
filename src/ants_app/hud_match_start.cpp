@@ -28,20 +28,6 @@ constexpr ColorRGBA kTextPrimary{242, 246, 252, 255};
 constexpr ColorRGBA kTextSecondary{182, 198, 216, 238};
 constexpr ColorRGBA kTextMuted{136, 154, 176, 215};
 
-constexpr std::array<ColorRGBA, 4> kTeamAccent3D = {{
-    ColorRGBA{56, 208, 118, 255},   // Green
-    ColorRGBA{234, 78, 86, 255},    // Red
-    ColorRGBA{82, 152, 252, 255},   // Blue
-    ColorRGBA{176, 186, 202, 255},  // Black (high-contrast silver-obsidian rim)
-}};
-
-constexpr std::array<ColorRGBA, 4> kTeamCore3D = {{
-    ColorRGBA{40, 180, 98, 255},
-    ColorRGBA{214, 60, 70, 255},
-    ColorRGBA{62, 130, 238, 255},
-    ColorRGBA{44, 50, 62, 255},
-}};
-
 constexpr std::array<const char*, 4> kTeamColorNames = {{"Green", "Red", "Blue", "Black"}};
 
 ColorRGBA rgba_with_alpha(ColorRGBA c, uint8_t a) noexcept {
@@ -79,10 +65,12 @@ void draw_corner_brackets_3d(IRenderer& renderer, const LayoutRect& r, int32_t a
 }
 
 /// 100% original procedural tactical colony crest emblem (zero 1998 CHD sprites).
-void draw_colony_crest_3d(IRenderer& renderer, const LayoutRect& box, uint8_t team) {
+void draw_colony_crest_3d(IRenderer& renderer, const LayoutRect& box, uint8_t team,
+                          const CustomTeamColors& custom) {
     const size_t t = static_cast<size_t>(team & 3u);
-    const ColorRGBA accent = kTeamAccent3D[t];
-    const ColorRGBA core = kTeamCore3D[t];
+    const ColorRGBA accent = team_colors::accent(team, custom);
+    const ColorRGBA core = team_colors::core(team, custom);
+    const bool classic_black = (t == 3u && !custom[3].has_value());
 
     renderer.fill_rect(box.x, box.y, box.w, box.h, kObsidianDeep);
     renderer.draw_gradient_v(box.x + 1, box.y + 1, box.w - 2, box.h / 2, rgba_with_alpha(accent, 44), false);
@@ -93,7 +81,7 @@ void draw_colony_crest_3d(IRenderer& renderer, const LayoutRect& box, uint8_t te
     // Stylized geometric 3-segment ant emblem centered in the medallion
     const int32_t cx = box.x + 2 + (box.w - 2) / 2;
     const int32_t cy = box.y + box.h / 2;
-    const ColorRGBA rim = (t == 3u) ? ColorRGBA{214, 222, 236, 255} : accent;
+    const ColorRGBA rim = classic_black ? ColorRGBA{214, 222, 236, 255} : accent;
 
     // Subtle dark drop halo
     renderer.fill_rect(cx - 5, cy - 11, 10, 24, ColorRGBA{3, 6, 10, 175});
@@ -118,14 +106,16 @@ void draw_colony_crest_3d(IRenderer& renderer, const LayoutRect& box, uint8_t te
     renderer.fill_rect(cx - 2, cy + 5, 3, 1, ColorRGBA{255, 255, 255, 130});
 }
 
-void draw_team_pill_3d(IRenderer& renderer, const LayoutRect& r, uint8_t team) {
+void draw_team_pill_3d(IRenderer& renderer, const LayoutRect& r, uint8_t team,
+                       const CustomTeamColors& custom) {
     const size_t t = static_cast<size_t>(team & 3u);
+    const bool classic_black = (t == 3u && !custom[3].has_value());
     renderer.fill_rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, ColorRGBA{3, 6, 10, 220});
-    renderer.fill_rect(r.x, r.y, r.w, r.h, kTeamAccent3D[t]);
+    renderer.fill_rect(r.x, r.y, r.w, r.h, team_colors::accent(team, custom));
     if (r.w > 4 && r.h > 4) {
-        renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, kTeamCore3D[t]);
+        renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, team_colors::core(team, custom));
         renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1,
-                           ColorRGBA{255, 255, 255, (t == 3u) ? uint8_t{110} : uint8_t{165}});
+                           ColorRGBA{255, 255, 255, classic_black ? uint8_t{110} : uint8_t{165}});
     }
 }
 
@@ -133,7 +123,8 @@ void render_match_start_modal_3d(IRenderer& renderer,
                                  const LayoutRect& view,
                                  uint8_t local_team,
                                  uint32_t modal_ticks,
-                                 bool until_dismissed) {
+                                 bool until_dismissed,
+                                 const CustomTeamColors& custom) {
     const int32_t card_w = std::min<int32_t>(376, std::max<int32_t>(280, view.w - 24));
     const int32_t card_h = std::min<int32_t>(224, std::max<int32_t>(188, view.h - 24));
     const LayoutRect card{
@@ -144,7 +135,7 @@ void render_match_start_modal_3d(IRenderer& renderer,
     };
 
     const size_t team = static_cast<size_t>(local_team & 3u);
-    const ColorRGBA accent = kTeamAccent3D[team];
+    const ColorRGBA accent = team_colors::accent(local_team, custom);
 
     // Obsidian glass card + drop shadow + gold accent header bar
     renderer.fill_rect(card.x - 4, card.y - 2, card.w + 8, card.h + 8, ColorRGBA{2, 5, 10, 175});
@@ -173,14 +164,14 @@ void render_match_start_modal_3d(IRenderer& renderer,
     renderer.fill_rect(badge.x + 1, badge.y + 1, badge.w - 2, 1, ColorRGBA{255, 255, 255, 28});
 
     const LayoutRect crest{badge.x + 10, badge.y + 9, 44, 44};
-    draw_colony_crest_3d(renderer, crest, local_team);
+    draw_colony_crest_3d(renderer, crest, local_team, custom);
 
     const int32_t info_x = crest.right() + 14;
     const int32_t info_w = std::max(40, badge.right() - 12 - info_x);
     renderer.draw_text_squeezed("YOU ARE PLAYING AS", info_x, badge.y + 12, kTextMuted, FontSize::Px10, info_w);
     const std::string team_label = std::string(kTeamColorNames[team]) + " Ants";
     renderer.draw_text_squeezed(team_label, info_x, badge.y + 28,
-                                (team == 3u) ? kTextPrimary : accent, FontSize::Px20, info_w);
+                                (team == 3u && !custom[3].has_value()) ? kTextPrimary : accent, FontSize::Px20, info_w);
 
     // Pulsing Ready Bar
     const int32_t bar_w = card.w - 64;
@@ -229,7 +220,8 @@ void render_match_countdown_3d(IRenderer& renderer,
                                int32_t front_opacity,
                                int32_t mouse_x,
                                int32_t mouse_y,
-                               bool button_pressed) {
+                               bool button_pressed,
+                               const CustomTeamColors& custom) {
     const LayoutRect& c = card.card;
     const UnitPen pen(renderer, card.scale.f);
     const size_t my_team = static_cast<size_t>(local_team & 3u);
@@ -272,7 +264,7 @@ void render_match_countdown_3d(IRenderer& renderer,
     const int32_t pip_gap = std::max<int32_t>(5, static_cast<int32_t>(std::lround(6.0 * card.scale.f)));
     const int32_t sub_left = c.x + (c.w - (pip_sz + pip_gap + sub_w)) / 2;
     const LayoutRect sub_pip{sub_left, card.y(49.5) - pip_sz + 1, pip_sz, pip_sz};
-    draw_team_pill_3d(renderer, sub_pip, local_team);
+    draw_team_pill_3d(renderer, sub_pip, local_team, custom);
     pen.draw(sub, sub_pip.right() + pip_gap, card.y(49.5), kTextPrimary, 12.0, 0);
 
     // Left column: Glowing Gold Countdown Numeral Box (`card.well`) with subtle progress fill bar
@@ -318,7 +310,7 @@ void render_match_countdown_3d(IRenderer& renderer,
         const int32_t ry = card.row_y[line];
         const LayoutRect& r = card.row[line];
         const bool mine = (seat == my_team && !who.computer);
-        const ColorRGBA seat_accent = kTeamAccent3D[seat];
+        const ColorRGBA seat_accent = team_colors::accent(static_cast<uint8_t>(seat), custom);
 
         renderer.fill_rect(r.x, r.y, r.w, r.h,
                            mine ? ColorRGBA{19, 29, 43, 240} : ColorRGBA{14, 21, 31, 228});
@@ -331,7 +323,7 @@ void render_match_countdown_3d(IRenderer& renderer,
         const int32_t stripe_w = std::max<int32_t>(2, static_cast<int32_t>(std::lround(3.0 * card.scale.f)));
         renderer.fill_rect(r.x + 1, r.y + 1, stripe_w, std::max(1, r.h - 2), seat_accent);
         const LayoutRect pill = card.rect(kCardRowX + 8, ry + 5, 11, 11);
-        draw_team_pill_3d(renderer, pill, static_cast<uint8_t>(seat));
+        draw_team_pill_3d(renderer, pill, static_cast<uint8_t>(seat), custom);
 
         const CountdownRowWords words = countdown_row_words(who, mine, kTeamColorNames[seat]);
         const int32_t pad_r = std::max<int32_t>(5, static_cast<int32_t>(std::lround(6.0 * card.scale.f)));
@@ -435,7 +427,8 @@ void HUD::render_match_start_modal(IRenderer& renderer, const assets::AssetArchi
     if (modern_3d_hud_) {
         renderer.set_origin(0, 0);
         render_match_start_modal_3d(renderer, layout_.view(), local_player_id_,
-                                    match_start_modal_ticks_, match_start_modal_until_dismissed_);
+                                    match_start_modal_ticks_, match_start_modal_until_dismissed_,
+                                    custom_team_colors_);
         return;
     }
     // Start modal (Ants.exe 0x1017127): std_dialg at origin (100,100), one wrapped centred label (string 105) in the
@@ -514,7 +507,7 @@ void HUD::render_match_countdown(IRenderer& renderer, const assets::AssetArchive
         render_match_countdown_3d(renderer, card, local_player_id_, match_countdown_left_ms_,
                                   match_start_modal_ticks_, countdown_seats_, options_.chat,
                                   card_look_, countdown_card_opacity(), mouse_x_, mouse_y_,
-                                  countdown_button_pressed_);
+                                  countdown_button_pressed_, custom_team_colors_);
         return;
     }
     card_new_look_ = art_ != nullptr && window_pieces(assets).countdown;

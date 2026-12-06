@@ -361,6 +361,7 @@ bool Renderer::enable_view_3d(const std::string& override_models_dir, std::strin
             return false;
         }
     }
+    renderer_3d_->set_team_colors(custom_team_colors_);
     view_3d_active_ = true;
     ensure_cursors_3d_loaded();
     camera_.centre_small_maps = true;
@@ -376,6 +377,13 @@ void Renderer::disable_view_3d() noexcept {
     camera_.centre_small_maps = !layout_.is_classic();
     camera_.overscroll_px = 0;
     if (map_width_ > 0 && map_height_ > 0) camera_.clamp_to_bounds(map_width_, map_height_);
+}
+
+void Renderer::set_custom_team_colors(const CustomTeamColors& overrides) {
+    custom_team_colors_ = overrides;
+    if (renderer_3d_) {
+        renderer_3d_->set_team_colors(overrides);
+    }
 }
 
 bool Renderer::parse_lighting_preset(const std::string& name, render3d::LightingPreset& out) noexcept {

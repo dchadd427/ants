@@ -382,6 +382,8 @@ COPY --from=builder /src/mapmaker.html /usr/share/nginx/html/mapmaker.html
 
 # The map maker's sprite atlas (made in the builder stage; the page fetches it when the editor opens, and a few big toys one by one from /asset_catalog/sprites/, copied below): served at /mapmaker_atlas/
 COPY --from=builder /src/mapmaker_atlas/ /usr/share/nginx/html/mapmaker_atlas/
+# The map maker's 100% original 3D graphics atlas (made by tools/map_atlas_3d.py from procedural 3D models & PBR terrain): served at /mapmaker_atlas_3d/
+COPY assets/ui_3d/mapmaker_atlas_3d/ /usr/share/nginx/html/mapmaker_atlas_3d/
 
 # The skills for a person's AI (made in the builder stage): served at /ai/skills/ (docker/nginx.conf)
 COPY --from=builder /src/ai_site/ai/ /usr/share/nginx/html/ai/

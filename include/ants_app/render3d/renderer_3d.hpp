@@ -111,7 +111,7 @@ public:
     static constexpr float kCos53 = kCosTheta;
     static constexpr float kLift = render3d::kLift;
 #if defined(__EMSCRIPTEN__)
-    static constexpr int32_t kShadowMapSize = 1024;
+    static constexpr int32_t kShadowMapSize = 2048;
 #else
     static constexpr int32_t kShadowMapSize = 4096;
 #endif
@@ -131,6 +131,10 @@ public:
     bool initialized() const noexcept { return initialized_; }
 
     void on_level_changed() noexcept;
+
+    /// Sets optional custom RGB colony color overrides and updates the live GPU TeamColorBlock UBO.
+    void set_team_colors(const CustomTeamColors& overrides);
+    const CustomTeamColors& team_colors() const noexcept { return custom_team_colors_; }
 
     /// Renders the complete 3D world inside `view.covered`, restoring all GL state for subsequent 2D overlays.
     void render_world(const ants::sim::WorldState& world,
@@ -177,6 +181,7 @@ private:
     TextureLibrary3D tex_lib_;
     TerrainRenderer3D terrain_;
     UnitsRenderer3D units_;
+    CustomTeamColors custom_team_colors_{};
     ItemsRenderer3D items_;
     VfxRenderer3D vfx_;
 

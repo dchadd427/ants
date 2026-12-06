@@ -5,6 +5,57 @@ const path = require('path');
 const VALID_LIGHTING_PRESETS = new Set(['day', 'sunset', 'night', 'twilight', 'overcast']);
 
 /**
+ * Normalize custom colony colors (array of up to 4 '#RRGGBB'/'RRGGBB'/'' strings, or CSV string)
+ * into a lowercase 6-hex CSV without leading '#' (e.g. ",,9b59b6,f59e0b").
+ * Returns empty string if no valid custom colors are set.
+ */
+function normalizeTeamColorsSpec(teamColors) {
+  let rawSlots = null;
+  if (Array.isArray(teamColors)) {
+    rawSlots = teamColors.slice(0, 4);
+  } else if (typeof teamColors === 'string' && teamColors.trim()) {
+    rawSlots = teamColors.split(',').slice(0, 4);
+  } else {
+    return '';
+  }
+
+  const slots = ['', '', '', ''];
+  let any = false;
+  for (let i = 0; i < 4; i++) {
+    const raw = typeof rawSlots[i] === 'string' ? rawSlots[i].trim() : '';
+    if (!raw) continue;
+    const stripped = raw.startsWith('#') ? raw.slice(1) : raw;
+    if (/^[0-9a-fA-F]{6}$/.test(stripped)) {
+      slots[i] = stripped.toLowerCase();
+      any = true;
+    }
+  }
+  return any ? slots.join(',') : '';
+}
+
+/**
+ * Normalize an HTTP(S) map server base URL for `--map-server`.
+ * Returns empty string for missing, non-HTTP(S), or malformed URLs.
+ */
+function normalizeMapServerUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch (_err) {
+    return '';
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return '';
+  }
+  parsed.search = '';
+  parsed.hash = '';
+  return parsed.toString().replace(/\/+$/, '');
+}
+
+/**
  * Convert an HTTP(S) or WS(S) server base URL into the ants_server WebSocket door URL
  * expected by `ants.exe --join-url`.
  *
@@ -165,6 +216,27 @@ function buildGameArgs(options, settings) {
     args.push('--name', playerName);
   }
 
+  const mapServer = normalizeMapServerUrl(
+    typeof opts.mapServer === 'string' && opts.mapServer.trim()
+      ? opts.mapServer
+      : typeof cfg.mapServer === 'string'
+      ? cfg.mapServer
+      : ''
+  );
+  if (mapServer) {
+    args.push('--map-server', mapServer);
+  }
+
+  const mapCache =
+    typeof opts.mapCache === 'string' && opts.mapCache.trim()
+      ? opts.mapCache.trim()
+      : typeof cfg.mapCache === 'string' && cfg.mapCache.trim()
+      ? cfg.mapCache.trim()
+      : '';
+  if (mapCache) {
+    args.push('--map-cache', mapCache);
+  }
+
   // Always launch in 3D mode with Modern HUD.
   args.push('--view', '3d');
   args.push('--hud-art', 'new');
@@ -174,6 +246,11 @@ function buildGameArgs(options, settings) {
     if (VALID_LIGHTING_PRESETS.has(preset)) {
       args.push('--lighting', preset);
     }
+  }
+
+  const teamColorsSpec = normalizeTeamColorsSpec(opts.teamColors);
+  if (teamColorsSpec) {
+    args.push('--team-colors', teamColorsSpec);
   }
 
   const wantFullscreen =
@@ -210,6 +287,8 @@ function buildGameArgs(options, settings) {
 
 module.exports = {
   toGameWsUrl,
+  normalizeMapServerUrl,
+  normalizeTeamColorsSpec,
   buildFillBotsPlan,
   buildGameArgs,
 };

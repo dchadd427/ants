@@ -172,6 +172,8 @@ void sample_model_clip(const GlModelAsset& model,
 }
 
 void restore_gl_state_after_showcase() noexcept {
+    gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
+    gl::depth_range(0.0f, 1.0f);
     gl::disable(gl::kDepthTest);
     gl::disable(gl::kCullFace);
     gl::disable(gl::kPolygonOffsetFill);

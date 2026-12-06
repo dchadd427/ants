@@ -315,33 +315,49 @@ float tgSlateCrack(vec2 aBase, vec2 uv, float rotQ, vec2 wp) {
     return smoothstep(0.545, 0.405, lum);
 }
 
-// Smooth 9-tap (3x3) PCF on desktop (4096x4096 shadow map); fast 2-tap rotated PCF on WebGL2.
+// Manual 2x2 sub-texel bilinear depth-compare PCF (100% GL_NEAREST sampler2D compatible across OpenGL 3.3 Core & WebGL2).
+float tilePcfBilinear(vec2 uv, float z) {
+    vec2 texelPos = uv / u_shadowTexel - 0.5;
+    vec2 base = (floor(texelPos) + 0.5) * u_shadowTexel;
+    vec2 f = fract(texelPos);
+    float s00 = (z <= texture(u_shadowMap, base).r) ? 1.0 : 0.0;
+    float s10 = (z <= texture(u_shadowMap, base + vec2(u_shadowTexel, 0.0)).r) ? 1.0 : 0.0;
+    float s01 = (z <= texture(u_shadowMap, base + vec2(0.0, u_shadowTexel)).r) ? 1.0 : 0.0;
+    float s11 = (z <= texture(u_shadowMap, base + vec2(u_shadowTexel, u_shadowTexel)).r) ? 1.0 : 0.0;
+    return mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
+}
+
+// Silky-smooth sub-texel bilinear PCF + IGN-rotated Poisson disk (9-tap = 36 sub-texel on desktop, 4-tap = 16 on WebGL2).
 float sampleTileShadow(vec3 wp) {
     if (u_useShadowMap == 0) return 1.0;
     vec4 lp = u_lightViewProj * vec4(wp, 1.0);
     vec3 proj = lp.xyz / lp.w * 0.5 + 0.5;
     if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z >= 0.999) return 1.0;
-#ifdef ANTS_WEBGL
-    float z = proj.z - 0.00075;
     float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
-    float r = u_shadowTexel * 1.18;
-    float ca = cos(ang) * r;
-    float sa = sin(ang) * r;
-    vec2 d0 = vec2(ca - sa, sa + ca) * 0.65;
+    float cs = cos(ang);
+    float sn = sin(ang);
+    mat2 rot = mat2(cs, sn, -sn, cs);
+#ifdef ANTS_WEBGL
+    float z = proj.z - 0.00060;
+    float rad = u_shadowTexel * 1.45;
     float vis = 0.0;
-    vis += (z <= texture(u_shadowMap, proj.xy + d0).r) ? 1.0 : 0.0;
-    vis += (z <= texture(u_shadowMap, proj.xy - d0).r) ? 1.0 : 0.0;
-    return vis * 0.5;
+    vis += tilePcfBilinear(proj.xy + rot * vec2(-0.68, -0.34) * rad, z);
+    vis += tilePcfBilinear(proj.xy + rot * vec2( 0.34, -0.68) * rad, z);
+    vis += tilePcfBilinear(proj.xy + rot * vec2( 0.68,  0.34) * rad, z);
+    vis += tilePcfBilinear(proj.xy + rot * vec2(-0.34,  0.68) * rad, z);
+    return vis * 0.25;
 #else
     float z = proj.z - 0.00045;
-    float stepT = u_shadowTexel * 1.05;
-    float vis = 0.0;
-    for (int dy = -1; dy <= 1; ++dy) {
-        for (int dx = -1; dx <= 1; ++dx) {
-            vec2 off = vec2(float(dx), float(dy)) * stepT;
-            vis += (z <= texture(u_shadowMap, proj.xy + off).r) ? 1.0 : 0.0;
-        }
-    }
+    float rad = u_shadowTexel * 1.65;
+    float vis = tilePcfBilinear(proj.xy, z);
+    vis += tilePcfBilinear(proj.xy + rot * vec2( 0.96,  0.14) * rad, z);
+    vis += tilePcfBilinear(proj.xy + rot * vec2(-0.92, -0.26) * rad, z);
+    vis += tilePcfBilinear(proj.xy + rot * vec2( 0.18,  0.94) * rad, z);
+    vis += tilePcfBilinear(proj.xy + rot * vec2(-0.22, -0.95) * rad, z);
+    vis += tilePcfBilinear(proj.xy + rot * vec2( 0.62, -0.64) * rad, z);
+    vis += tilePcfBilinear(proj.xy + rot * vec2(-0.64,  0.60) * rad, z);
+    vis += tilePcfBilinear(proj.xy + rot * vec2( 0.44,  0.36) * rad, z);
+    vis += tilePcfBilinear(proj.xy + rot * vec2(-0.42, -0.38) * rad, z);
     return vis * (1.0 / 9.0);
 #endif
 }

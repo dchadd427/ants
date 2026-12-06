@@ -94,6 +94,36 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                     cfg.lighting_preset = preset_text;
                 }
             }
+        } else if (std::strcmp(argv[i], "--team-colors") == 0) {
+            if (i + 1 >= argc) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--team-colors needs 1 to 4 comma-separated 6-digit hex colors (e.g. 9b59b6,f59e0b,06b6d4,ec4899)";
+            } else {
+                const std::string spec = argv[++i];
+                std::string why;
+                if (!team_colors::parse_spec(spec, cfg.custom_team_colors, &why)) {
+                    if (cfg.startup_error.empty()) cfg.startup_error = "--team-colors " + spec + ": " + why;
+                }
+            }
+        } else if (std::strcmp(argv[i], "--map-server") == 0) {
+            if (i + 1 >= argc) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--map-server needs an http:// or https:// URL";
+            } else {
+                const std::string raw = argv[++i];
+                HttpBaseUrl parsed_http;
+                std::string why;
+                if (!parse_http_base_url(raw, parsed_http, why)) {
+                    if (cfg.startup_error.empty()) cfg.startup_error = "--map-server " + raw + ": " + why;
+                } else {
+                    cfg.map_server_url = format_http_base_url(parsed_http);
+                }
+            }
+        } else if (std::strcmp(argv[i], "--map-cache") == 0) {
+            if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--map-cache needs a directory path";
+                if (i + 1 < argc) ++i;
+            } else {
+                cfg.map_cache_dir = argv[++i];
+            }
         } else if (std::strcmp(argv[i], "--map") == 0 && i + 1 < argc) {
             cfg.default_map_path = argv[++i];
             cfg.start_in_map_select = false;

@@ -970,6 +970,77 @@
   }
 }
 
+@media (max-width: 960px) {
+  .amp-toolbar {
+    gap: 6px;
+  }
+  .amp-search-wrap {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .amp-search-input {
+    height: 38px;
+    font-size: 14px;
+  }
+  .amp-toolbar-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .amp-sort-select,
+  .amp-icon-btn,
+  .amp-density-toggle {
+    height: 36px;
+  }
+  .amp-cat-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .amp-cat-tabs,
+  .amp-chips-row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    max-width: 100%;
+    padding-bottom: 2px;
+  }
+  .amp-cat-tabs::-webkit-scrollbar,
+  .amp-chips-row::-webkit-scrollbar {
+    display: none;
+  }
+  .amp-chip-group {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+  .amp-cat-tab,
+  .amp-chip {
+    min-height: 30px;
+    padding: 0 10px;
+    font-size: 11px;
+    flex-shrink: 0;
+  }
+  .amp-online-chip {
+    min-height: 30px;
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .amp-hero {
+    flex-direction: column;
+    gap: 8px;
+  }
+  .amp-hero-media {
+    width: 100%;
+    height: 112px;
+  }
+  .amp-cards.is-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+}
+
 /* ==================== LIGHT THEME CONTRAST REFINEMENTS (ALL 6 LIGHT THEMES) ==================== */
 :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .amp-hero {
   box-shadow: 0 4px 16px var(--lt-shadow-sm);

@@ -12,6 +12,11 @@ const { computeLobbyPool, DEFAULT_BASE_SIZE, DEFAULT_STEP_SIZE } = require('./sr
 const { loadGameSettingsIni, saveGameSettingsIni } = require('./src/settings_ini');
 const { buildGameArgs } = require('./src/launch_args');
 const { DEFAULT_THEME_ID, normalizeThemeId } = require('./src/themes');
+const {
+  validMapName,
+  extractReplayMapInfo,
+  ensureMapAvailable: ensureMapAvailableInDir,
+} = require('./src/map_cache');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const ICON_PATH = path.join(REPO_ROOT, 'assets', 'ui_3d', 'app_icon_3d.png');
@@ -141,6 +146,28 @@ function getGameSettingsIniPath() {
 
 function getSettingsPath() {
   return path.join(app.getPath('userData'), 'ants-uncles-config.json');
+}
+
+function getMapsCacheDir() {
+  const dir = path.join(app.getPath('userData'), 'maps-cache');
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+  } catch (_err) {}
+  return dir;
+}
+
+async function ensureMapAvailable(mapName, baseUrl, extraOpts) {
+  const cacheDir = getMapsCacheDir();
+  const effectiveBaseUrl = normalizeServerUrl(baseUrl || getActiveServerUrl());
+  return ensureMapAvailableInDir(mapName, effectiveBaseUrl, {
+    cacheDir,
+    searchDirs: [
+      resolveResourcePath('Original-Ants', 'Maps'),
+      resolveResourcePath('Community-Maps'),
+      cacheDir,
+    ],
+    ...(extraOpts && typeof extraOpts === 'object' ? extraOpts : {}),
+  });
 }
 
 function loadSettings() {
@@ -294,6 +321,7 @@ function listLocalDiskMaps() {
   const communityPreviewsDir = path.join(communityDir, 'previews');
   const { described, pictured } = readLocalCommunityCatalog(communityDir);
 
+  const seenLower = new Set();
   const scanDir = (dirPath, category) => {
     if (!fs.existsSync(dirPath)) return;
     let entries = [];
@@ -305,6 +333,8 @@ function listLocalDiskMaps() {
     for (const entry of entries) {
       if (!entry.isFile() || !/\.lvl$/i.test(entry.name)) continue;
       const lower = entry.name.toLowerCase();
+      if (seenLower.has(lower)) continue;
+      seenLower.add(lower);
       let previewUrl = '';
       if (OFFICIAL_PREVIEW_MAP[lower]) {
         const candidate = path.join(webFrontDir, OFFICIAL_PREVIEW_MAP[lower]);
@@ -342,6 +372,7 @@ function listLocalDiskMaps() {
 
   scanDir(resolveResourcePath('Original-Ants', 'Maps'), 'official');
   scanDir(communityDir, 'community');
+  scanDir(getMapsCacheDir(), 'community');
   return results;
 }
 
@@ -851,7 +882,9 @@ async function launchGame(options) {
 
   const opts = options && typeof options === 'object' ? { ...options } : {};
   const baseUrl = getActiveServerUrl();
+  const mapsCacheDir = getMapsCacheDir();
   let tempReplayPath = '';
+  let stagedReplayBuffer = null;
   let liveStreamUrl = '';
   let liveLastBytes = 0;
 
@@ -870,6 +903,7 @@ async function launchGame(options) {
     tempReplayPath = path.join(os.tmpdir(), `ants-live-${safeId}.antsrep`);
     try {
       writeFileAtomic(tempReplayPath, initial.buffer);
+      stagedReplayBuffer = initial.buffer;
       liveLastBytes = initial.buffer.length;
     } catch (err) {
       cleanupTempReplayFiles(tempReplayPath);
@@ -897,6 +931,7 @@ async function launchGame(options) {
     tempReplayPath = path.join(os.tmpdir(), `ants-replay-${safeName}`);
     try {
       writeFileAtomic(tempReplayPath, downloaded.buffer);
+      stagedReplayBuffer = downloaded.buffer;
     } catch (err) {
       cleanupTempReplayFiles(tempReplayPath);
       return { ok: false, error: `Failed to save replay file: ${err && err.message ? err.message : String(err)}` };
@@ -906,6 +941,58 @@ async function launchGame(options) {
     delete opts.joinUrl;
     delete opts.server;
     delete opts.room;
+  }
+
+  // Always pass map server & persistent cache dir to native ants on all launch modes.
+  opts.mapServer = baseUrl;
+  opts.mapCache = mapsCacheDir;
+
+  // Pre-fetch community/server maps into maps-cache before spawning native ants.
+  const isReplayLaunch = typeof opts.replay === 'string' && opts.replay.trim().length > 0;
+  const isOnlineLaunch =
+    !isReplayLaunch &&
+    ((typeof opts.joinUrl === 'string' && opts.joinUrl.trim().length > 0) ||
+      (typeof opts.server === 'string' &&
+        opts.server.trim().length > 0 &&
+        typeof opts.room === 'string' &&
+        opts.room.trim().length > 0));
+
+  if (isReplayLaunch) {
+    const replayInfo = extractReplayMapInfo(stagedReplayBuffer || opts.replay.trim());
+    if (replayInfo && replayInfo.name) {
+      await ensureMapAvailable(replayInfo.name, baseUrl, {
+        expectedHash: replayInfo.hash || '',
+      });
+    }
+  } else if (isOnlineLaunch) {
+    const candidateRoomMap =
+      typeof opts.roomMap === 'string' && opts.roomMap.trim()
+        ? opts.roomMap.trim()
+        : typeof opts.prefetchMap === 'string' && opts.prefetchMap.trim()
+        ? opts.prefetchMap.trim()
+        : '';
+    if (candidateRoomMap) {
+      const roomMapBase = path.win32.basename(candidateRoomMap);
+      if (validMapName(roomMapBase)) {
+        await ensureMapAvailable(roomMapBase, baseUrl);
+      }
+    }
+  } else if (typeof opts.map === 'string' && opts.map.trim()) {
+    const rawMap = opts.map.trim();
+    if (!isExistingFile(rawMap)) {
+      const mapBase = path.win32.basename(rawMap);
+      if (validMapName(mapBase)) {
+        const ensured = await ensureMapAvailable(mapBase, baseUrl);
+        if (ensured.ok && ensured.path) {
+          opts.map = ensured.path;
+        } else {
+          return {
+            ok: false,
+            error: ensured.error || `Map "${mapBase}" is not available on this computer or the server.`,
+          };
+        }
+      }
+    }
   }
 
   const args = buildGameArgs(opts, settings);

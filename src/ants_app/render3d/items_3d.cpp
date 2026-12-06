@@ -218,7 +218,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                          bool fog_exempt,
                          bool loop_clip = true,
                          float max_clip_sec = -1.0f,
-                         float fire_grow = 1.0f) {
+                         float fire_grow = 1.0f,
+                         uint8_t team_id = 0u) {
         const GlModelAsset* asset = ensure_loaded(item_idx, bundle, tex_lib, shared_instance_vbo);
         if (asset == nullptr) return;
         const size_t uidx = static_cast<size_t>(item_idx);
@@ -285,7 +286,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             inst.clip_max_row = clip_max_row;
             inst.scale = sc;
             inst.extra = asset->is_jello() ? std::max(0.12f, asset->size()[1]) : 0.0f;
-            inst.team_id = 0.0f;
+            inst.team_id = static_cast<float>(team_id & 3u);
             inst.allow_underwater = 0.0f;
             inst.flags = fog_exempt ? 1.0f : 0.0f;
             inst.phase = 0.0f;
@@ -395,8 +396,11 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                     const float settle = (age < 0.26f)
                         ? (1.0f + 0.09f * std::exp(-age * 14.0f) * std::sin(age * 28.0f))
                         : 1.0f;
+                    // Subtle +24% readability scale (~0.46 tiles wide, cleanly within 1 tile) so team color pops at gameplay zoom
+                    const float bomb_scale = 1.24f * settle;
                     const float phase = std::fmod(static_cast<float>(s.anchor_col * 3 + s.anchor_row * 7) * 0.43f, 1.5f);
-                    emit_item(item_idx, ac, ar, 0.0f, 0.0f, settle, "idle", time_sec + phase, true);
+                    emit_item(item_idx, ac, ar, 0.0f, 0.0f, bomb_scale, "idle", time_sec + phase, true,
+                              true, -1.0f, 1.0f, static_cast<uint8_t>(bteam));
                 }
                 break;
             }
@@ -466,9 +470,10 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         const float anchor_x = lerpf(start_x, ftc, ease);
         const float anchor_z = lerpf(start_z, ftr, ease);
         const float y_lift = 0.34f * rem * rem + 0.06f * std::sin(du * 3.14159265f);
-        const float sc_mul = lerpf(0.76f, 1.00f, ease);
+        const float sc_mul = lerpf(0.88f, 1.24f, ease);
         const float phase = std::fmod(static_cast<float>(tc * 3 + tr * 7) * 0.43f, 1.5f);
-        emit_item(item_idx, anchor_x, anchor_z, 0.0f, y_lift, sc_mul, "idle", time_sec + phase, true);
+        emit_item(item_idx, anchor_x, anchor_z, 0.0f, y_lift, sc_mul, "idle", time_sec + phase, true,
+                  true, -1.0f, 1.0f, static_cast<uint8_t>(bteam));
     }
 
     // 2. Object-list plants (Block-1 clovers, flowers, droppers) from SceneList

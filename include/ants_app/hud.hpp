@@ -116,6 +116,13 @@ public:
     void set_on_replay_dock_command(std::function<void(const hud_3d::ReplayDockCommand&)> cb) {
         on_replay_dock_command_ = std::move(cb);
     }
+    void set_custom_team_colors(const CustomTeamColors& colors) noexcept {
+        custom_team_colors_ = colors;
+        hud_3d_.set_custom_team_colors(colors);
+        radar_3d_cache_w_ = 0;
+        radar_3d_frame_valid_ = false;
+    }
+    const CustomTeamColors& custom_team_colors() const noexcept { return custom_team_colors_; }
     /// The rectangles that the layout places (for the widescreen work and the tests); the pedestal buttons are the pedestal slots' rectangles too
     const UIButton& help_button() const noexcept { return help_button_; }
     const UIButton& options_button() const noexcept { return options_button_; }
@@ -922,6 +929,7 @@ private:
     bool modern_3d_hud_{false};
     bool hud_3d_pointer_captured_{false};
     hud_3d::Hud3D hud_3d_{};
+    CustomTeamColors custom_team_colors_{};
     std::function<void(const hud_3d::ReplayDockCommand&)> on_replay_dock_command_{nullptr};
 
     // Tactical ping state & rendering helpers

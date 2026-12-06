@@ -14,6 +14,7 @@
 #include "ants_app/renderer.hpp"
 #include "ants_app/replay_view.hpp"
 #include "ants_app/screen_layout.hpp"
+#include "ants_app/team_colors.hpp"
 #include "ants_replay/match_stats.hpp"
 #include "ants_replay/replay.hpp"
 
@@ -179,6 +180,8 @@ public:
     ReplayDock3D() = default;
 
     void reset() noexcept;
+    void set_custom_team_colors(const CustomTeamColors& colors) noexcept { custom_team_colors_ = colors; }
+    const CustomTeamColors& custom_team_colors() const noexcept { return custom_team_colors_; }
     void set_bounds(const LayoutRect& bounds, uint8_t roster_mask, bool is_live) noexcept;
     const ReplayDockLayout& layout() const noexcept { return layout_; }
 
@@ -224,6 +227,7 @@ private:
     uint32_t turn_for_fraction(float frac, const ReplayDockState& state) const noexcept;
 
     ReplayDockLayout layout_{};
+    CustomTeamColors custom_team_colors_{};
     Control hovered_{Control::None};
     Control pressed_{Control::None};
     bool scrubbing_{false};

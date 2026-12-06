@@ -38,6 +38,7 @@
 #include "ants_app/render3d/camera_3d.hpp"
 #include "ants_app/scene_list.hpp"
 #include "ants_app/screen_layout.hpp"
+#include "ants_app/team_colors.hpp"
 #include "ants_app/view_zoom.hpp"
 #include "ants_assets/asset_archive.hpp"
 #include "ants_assets/lvl_parser.hpp"
@@ -627,6 +628,8 @@ public:
     void set_lighting_preset_3d(render3d::LightingPreset preset) noexcept { lighting_preset_3d_ = preset; }
     bool set_lighting_preset_3d(const std::string& name) noexcept;
     render3d::LightingPreset lighting_preset_3d() const noexcept { return lighting_preset_3d_; }
+    void set_custom_team_colors(const CustomTeamColors& overrides);
+    const CustomTeamColors& custom_team_colors() const noexcept { return custom_team_colors_; }
     void set_flyover_camera(const render3d::FlyoverCamera3D& cam) noexcept { flyover_camera_ = cam; }
     void clear_flyover_camera() noexcept { flyover_camera_ = render3d::FlyoverCamera3D{}; }
     const render3d::FlyoverCamera3D& flyover_camera() const noexcept { return flyover_camera_; }
@@ -952,6 +955,7 @@ private:
     bool view_3d_active_{false};
     bool in_world_image_{false};
     render3d::LightingPreset lighting_preset_3d_{};
+    CustomTeamColors custom_team_colors_{};
     render3d::FlyoverCamera3D flyover_camera_{};
     struct CachedPngTexture {
         TextureHandle texture{};

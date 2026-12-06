@@ -295,6 +295,10 @@ void Application::sync_room_view() {
         view.seats[own].thumb = MapSelectScreen::Thumb::Good;
     }
     view.map_file = room.map_name;                                           // a guest (and the leader of a server's room) shows the host's / the room's choice (an empty name before the first message)
+    if (!room.map_name.empty()) {
+        view.map_override_path = resolve_local_map_path(room.map_name, 0u);
+        view.map_downloading = view.map_override_path.empty() && is_map_fetching(room.map_name);
+    }
     if (room_chat_.is_open() && !room_chat_available()) close_room_chat();                      // (the room is gone, or the match has begun: nothing to say it to)
     const SetupChatLayout* chat_box = room_chat_box();
     if (room_chat_.is_open() && chat_box == nullptr) {                                           // (the classic page: while a line is typed the status line shows it, as a typed line: its end, in two lines)

@@ -48,11 +48,6 @@ constexpr float kFacingYawRad[8] = {
     -2.35619449f   // 7: NorthWest
 };
 
-float srgb_to_linear(float c) noexcept {
-    const float v = std::clamp(c, 0.0f, 1.0f);
-    return (v <= 0.04045f) ? (v / 12.92f) : std::pow((v + 0.055f) / 1.055f, 2.4f);
-}
-
 float clamp01(float v) noexcept { return std::clamp(v, 0.0f, 1.0f); }
 float smooth01(float v) noexcept { const float c = clamp01(v); return c * c * (3.0f - 2.0f * c); }
 float lerpf(float a, float b, float u) noexcept { return a + (b - a) * u; }
@@ -299,6 +294,18 @@ UnitsRenderer3D::~UnitsRenderer3D() {
     shutdown();
 }
 
+std::array<std::array<float, 4>, 8> UnitsRenderer3D::compute_team_ubo_data(const CustomTeamColors& overrides) noexcept {
+    return team_colors::build_ubo_linear(overrides);
+}
+
+void UnitsRenderer3D::set_team_colors(const CustomTeamColors& overrides) {
+    custom_team_colors_ = overrides;
+    if (static_cast<bool>(team_ubo_)) {
+        const auto team_linear = compute_team_ubo_data(custom_team_colors_);
+        team_ubo_.upload(team_linear.data(), sizeof(team_linear), 0u);
+    }
+}
+
 bool UnitsRenderer3D::init(const ModelPack& ants_pack,
                            TextureLibrary3D& tex_lib,
                            gl::GLuint shared_instance_vbo,
@@ -309,26 +316,10 @@ bool UnitsRenderer3D::init(const ModelPack& ants_pack,
         return false;
     }
 
-    // Naturalistic, rich 8-vec3 TeamColorBlock UBO (Green=0, Red=1, Blue=2, Black=3; 0..3=chitin_team, 4..7=chitin_dark)
-    // Balanced organic enamel carapace saturation so teams read unmistakably without neon paint oversaturation.
-    static constexpr float kTeamSrgb[8][3] = {
-        {0.26f, 0.50f, 0.34f},  // 0: Green chitin_team
-        {0.58f, 0.19f, 0.19f},  // 1: Red chitin_team
-        {0.20f, 0.38f, 0.66f},  // 2: Blue chitin_team
-        {0.25f, 0.25f, 0.26f},  // 3: Black chitin_team
-        {0.13f, 0.26f, 0.18f},  // 4: Green chitin_dark
-        {0.28f, 0.09f, 0.09f},  // 5: Red chitin_dark
-        {0.09f, 0.17f, 0.34f},  // 6: Blue chitin_dark
-        {0.11f, 0.11f, 0.12f}   // 7: Black chitin_dark
-    };
-    float team_linear[8][4] = {};
-    for (int i = 0; i < 8; ++i) {
-        team_linear[i][0] = srgb_to_linear(kTeamSrgb[i][0]);
-        team_linear[i][1] = srgb_to_linear(kTeamSrgb[i][1]);
-        team_linear[i][2] = srgb_to_linear(kTeamSrgb[i][2]);
-        team_linear[i][3] = 1.0f;
-    }
-    if (!team_ubo_.create(sizeof(team_linear), team_linear, gl::kStaticDraw)) {
+    // Naturalistic, rich 8-vec4 TeamColorBlock UBO (Green=0, Red=1, Blue=2, Black=3; 0..3=chitin_team, 4..7=chitin_dark)
+    // with optional custom per-seat RGB overrides applied live via set_team_colors().
+    const auto team_linear = compute_team_ubo_data(custom_team_colors_);
+    if (!team_ubo_.create(sizeof(team_linear), team_linear.data(), gl::kDynamicDraw)) {
         if (error_out != nullptr) *error_out = "failed to create TeamColorBlock UBO";
         shutdown();
         return false;

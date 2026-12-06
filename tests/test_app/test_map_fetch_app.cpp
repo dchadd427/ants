@@ -2,8 +2,10 @@
 // web build's case), a fake MapFetcher plays the page's part (web/map_files.js is checked by tests/scripts/web_map_files_check.js), and the other machine is a bare NetGame over loopback sockets. The
 // match must not load before the file is here, must not start for a machine that cannot have it or has another file, and must be the same match on both machines when it does.
 #include "ants_app/application.hpp"
+#include "ants_app/map_fetch.hpp"
 #include "ants_net/netgame.hpp"
 #include "ants_net/protocol.hpp"
+#include "ants_net/tcp.hpp"
 #include "ants_replay/replay.hpp"
 #include "ants_sim/sim_engine.hpp"
 #include "ants_test_paths.hpp"
@@ -397,6 +399,274 @@ int main(int argc, char* argv[]) {
             if (!line.empty() && line[0] != '#') last = line;
         }
         ASSERT_EQ(last, hex);
+    } TEST_END();
+
+    // =========================================================================
+    // MF3.x: Native Desktop HttpMapFetcher + --map-server / --map-cache Tests
+    // =========================================================================
+
+    TEST_CASE("MF3.1 URL parsing, ws(s)->http(s) derivation, percent encoding, and --map-server/--map-cache CLI flags") {
+        HttpBaseUrl parsed{};
+        std::string why;
+        ASSERT_TRUE(parse_http_base_url("https://beta.playants.org", parsed, why));
+        ASSERT_TRUE(parsed.tls);
+        ASSERT_EQ(parsed.host, std::string("beta.playants.org"));
+        ASSERT_EQ(parsed.port, 443u);
+        ASSERT_EQ(parsed.base_path, std::string(""));
+
+        ASSERT_TRUE(parse_http_base_url("http://127.0.0.1:8080/sub/", parsed, why));
+        ASSERT_FALSE(parsed.tls);
+        ASSERT_EQ(parsed.host, std::string("127.0.0.1"));
+        ASSERT_EQ(parsed.port, 8080u);
+        ASSERT_EQ(parsed.base_path, std::string("/sub"));
+
+        ASSERT_FALSE(parse_http_base_url("ftp://example.com", parsed, why));
+        ASSERT_FALSE(parse_http_base_url("http://user:pass@example.com", parsed, why));
+        ASSERT_FALSE(parse_http_base_url("https://example.com/path?query=1", parsed, why));
+
+        ASSERT_EQ(derive_map_server_url("wss://beta.playants.org/ws"), std::string("https://beta.playants.org"));
+        ASSERT_EQ(derive_map_server_url("ws://127.0.0.1:8080/ws"), std::string("http://127.0.0.1:8080"));
+        ASSERT_EQ(derive_map_server_url("ws://localhost:3000/ws"), std::string("http://localhost:3000"));
+        ASSERT_EQ(percent_encode_uri_segment("Test Players Map (1).lvl"), std::string("Test%20Players%20Map%20%281%29.lvl"));
+
+        {
+            char arg0[] = "ants";
+            char arg1[] = "--map-server";
+            char arg2[] = "http://127.0.0.1:8080";
+            char arg3[] = "--map-cache";
+            char arg4[] = "/tmp/my_cache";
+            char* av[] = {arg0, arg1, arg2, arg3, arg4};
+            const ApplicationConfig cfg = Application::parse_arguments(5, av);
+            ASSERT_TRUE(cfg.startup_error.empty());
+            ASSERT_EQ(cfg.map_server_url, std::string("http://127.0.0.1:8080"));
+            ASSERT_EQ(cfg.map_cache_dir, std::string("/tmp/my_cache"));
+        }
+        {
+            char arg0[] = "ants";
+            char arg1[] = "--map-server";
+            char arg2[] = "ftp://invalid.host";
+            char* av[] = {arg0, arg1, arg2};
+            const ApplicationConfig cfg = Application::parse_arguments(3, av);
+            ASSERT_FALSE(cfg.startup_error.empty());
+        }
+    } TEST_END();
+
+    // Helper mini loopback HTTP/1.1 server for deterministic native HttpMapFetcher tests
+    struct LoopbackHttpServer {
+        struct Route {
+            int status{200};
+            std::vector<uint8_t> body;
+            bool chunked{false};
+        };
+        std::unique_ptr<net::TcpListener> listener;
+        std::atomic<bool> stop{false};
+        std::thread thread;
+        std::unordered_map<std::string, Route> routes;
+        std::atomic<int> hits{0};
+
+        bool start() {
+            listener = net::TcpListener::listen(0, true);
+            if (!listener) return false;
+            thread = std::thread([this]() {
+                while (!stop.load()) {
+                    auto stream = listener->accept_stream();
+                    if (!stream) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                        continue;
+                    }
+                    hits.fetch_add(1);
+                    std::string req;
+                    std::array<uint8_t, 2048> buf{};
+                    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+                    while (std::chrono::steady_clock::now() < deadline && req.find("\r\n\r\n") == std::string::npos) {
+                        const long n = stream->recv(buf.data(), buf.size());
+                        if (n > 0) req.append(reinterpret_cast<const char*>(buf.data()), static_cast<size_t>(n));
+                        else if (n < 0) break;
+                        else std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    }
+                    std::string target;
+                    const size_t sp1 = req.find(' ');
+                    if (sp1 != std::string::npos) {
+                        const size_t sp2 = req.find(' ', sp1 + 1u);
+                        if (sp2 != std::string::npos) target = req.substr(sp1 + 1u, sp2 - sp1 - 1u);
+                    }
+                    std::vector<uint8_t> resp;
+                    const auto it = routes.find(target);
+                    if (it == routes.end()) {
+                        const std::string hdr = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found";
+                        resp.assign(hdr.begin(), hdr.end());
+                    } else if (it->second.chunked) {
+                        const std::string hdr = "HTTP/1.1 " + std::to_string(it->second.status) +
+                                                " OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+                        resp.assign(hdr.begin(), hdr.end());
+                        const auto& b = it->second.body;
+                        size_t off = 0u;
+                        while (off < b.size()) {
+                            const size_t chunk = std::min<size_t>(257u, b.size() - off);
+                            char szbuf[32];
+                            std::snprintf(szbuf, sizeof(szbuf), "%zx\r\n", chunk);
+                            resp.insert(resp.end(), szbuf, szbuf + std::strlen(szbuf));
+                            resp.insert(resp.end(), b.begin() + static_cast<std::ptrdiff_t>(off),
+                                        b.begin() + static_cast<std::ptrdiff_t>(off + chunk));
+                            resp.push_back('\r');
+                            resp.push_back('\n');
+                            off += chunk;
+                        }
+                        const char end_chunk[] = "0\r\n\r\n";
+                        resp.insert(resp.end(), end_chunk, end_chunk + 5);
+                    } else {
+                        const std::string hdr = "HTTP/1.1 " + std::to_string(it->second.status) +
+                                                " OK\r\nContent-Type: application/octet-stream\r\nContent-Length: " +
+                                                std::to_string(it->second.body.size()) + "\r\nConnection: close\r\n\r\n";
+                        resp.assign(hdr.begin(), hdr.end());
+                        resp.insert(resp.end(), it->second.body.begin(), it->second.body.end());
+                    }
+                    size_t sent = 0u;
+                    while (sent < resp.size() && std::chrono::steady_clock::now() < deadline) {
+                        const long w = stream->send(resp.data() + sent, resp.size() - sent);
+                        if (w > 0) sent += static_cast<size_t>(w);
+                        else if (w < 0) break;
+                        else std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    }
+                    stream->close();
+                }
+            });
+            return true;
+        }
+
+        void shutdown() {
+            stop.store(true);
+            if (thread.joinable()) thread.join();
+            listener.reset();
+        }
+        ~LoopbackHttpServer() { shutdown(); }
+    };
+
+    auto read_file_bytes = [](const fs::path& p) -> std::vector<uint8_t> {
+        std::ifstream in(p, std::ios::binary);
+        return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+
+    auto wait_fetcher = [](MapFetcher& f, const std::string& name, int max_ms = 5000) -> MapFetcher::Status {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(max_ms);
+        while (std::chrono::steady_clock::now() < deadline) {
+            const auto st = f.status(name);
+            if (st.state != MapFetcher::State::Pending) return st;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return f.status(name);
+    };
+
+    TEST_CASE("MF3.2 Native HttpMapFetcher downloads Content-Length & chunked maps, verifies FNV-1a hash, rejects bad hash/404/traversal, writes atomically") {
+        Folders dirs;
+        ASSERT_TRUE(dirs.ok());
+        const std::vector<uint8_t> map_bytes = read_file_bytes(dirs.host() / kCommunity);
+        const std::vector<uint8_t> wrong_bytes = read_file_bytes(dirs.elsewhere());
+        ASSERT_FALSE(map_bytes.empty());
+        ASSERT_FALSE(wrong_bytes.empty());
+        const uint64_t expected_hash = net::hash_bytes(map_bytes.data(), map_bytes.size());
+
+        LoopbackHttpServer srv;
+        srv.routes["/maps/files/" + percent_encode_uri_segment(kCommunity)] = {200, map_bytes, false};
+        srv.routes["/maps/files/ChunkedMap.lvl"] = {200, map_bytes, true};
+        srv.routes["/maps/files/BadHash.lvl"] = {200, wrong_bytes, false};
+        ASSERT_TRUE(srv.start());
+
+        const std::string base_url = "http://127.0.0.1:" + std::to_string(srv.listener->port());
+        auto fetcher = make_native_map_fetcher(base_url);
+        ASSERT_TRUE(fetcher != nullptr);
+
+        const fs::path cache_dir = dirs.guest().parent_path() / "nested_cache" / "maps_cache";
+        ASSERT_FALSE(fs::exists(cache_dir));
+
+        // 1. Valid Content-Length download + hash check + atomic write (auto-creates cache_dir)
+        fetcher->request(cache_dir.string(), kCommunity, expected_hash);
+        const auto st1 = wait_fetcher(*fetcher, kCommunity);
+        ASSERT_EQ(static_cast<int>(st1.state), static_cast<int>(MapFetcher::State::Ready));
+        ASSERT_TRUE(fs::exists(cache_dir / kCommunity));
+        ASSERT_EQ(hash_of(cache_dir / kCommunity), expected_hash);
+        // Zero leftover .tmp.* / .tmp_* files in cache dir
+        for (const auto& ent : fs::directory_iterator(cache_dir)) {
+            const std::string fn = ent.path().filename().string();
+            ASSERT_TRUE(fn.rfind(".tmp.", 0) != 0);
+            ASSERT_TRUE(fn.rfind(".tmp_", 0) != 0);
+        }
+
+        // 2. Chunked Transfer-Encoding download
+        fetcher->request(cache_dir.string(), "ChunkedMap.lvl", expected_hash);
+        const auto st2 = wait_fetcher(*fetcher, "ChunkedMap.lvl");
+        ASSERT_EQ(static_cast<int>(st2.state), static_cast<int>(MapFetcher::State::Ready));
+        ASSERT_EQ(hash_of(cache_dir / "ChunkedMap.lvl"), expected_hash);
+
+        // 3. Hash mismatch rejected cleanly (file NOT written to cache)
+        fetcher->request(cache_dir.string(), "BadHash.lvl", expected_hash);
+        const auto st3 = wait_fetcher(*fetcher, "BadHash.lvl");
+        ASSERT_EQ(static_cast<int>(st3.state), static_cast<int>(MapFetcher::State::Failed));
+        ASSERT_FALSE(fs::exists(cache_dir / "BadHash.lvl"));
+
+        // 4. 404 Not Found fails cleanly
+        fetcher->request(cache_dir.string(), "MissingMap.lvl", expected_hash);
+        const auto st4 = wait_fetcher(*fetcher, "MissingMap.lvl");
+        ASSERT_EQ(static_cast<int>(st4.state), static_cast<int>(MapFetcher::State::Failed));
+        ASSERT_FALSE(fs::exists(cache_dir / "MissingMap.lvl"));
+
+        // 5. Path traversal & invalid names rejected immediately without hitting server
+        const int hits_before = srv.hits.load();
+        fetcher->request(cache_dir.string(), "../escape.lvl", 0u);
+        ASSERT_EQ(static_cast<int>(fetcher->status("../escape.lvl").state), static_cast<int>(MapFetcher::State::Failed));
+        fetcher->request(cache_dir.string(), "sub/map.lvl", 0u);
+        ASSERT_EQ(static_cast<int>(fetcher->status("sub/map.lvl").state), static_cast<int>(MapFetcher::State::Failed));
+        fetcher->request(cache_dir.string(), "notamap.txt", 0u);
+        ASSERT_EQ(static_cast<int>(fetcher->status("notamap.txt").state), static_cast<int>(MapFetcher::State::Failed));
+        ASSERT_EQ(srv.hits.load(), hits_before);
+
+        fetcher.reset();
+        srv.shutdown();
+    } TEST_END();
+
+    TEST_CASE("MF3.3 End-to-end desktop net_load_match downloads community map into map_cache_dir via --map-server without touching maps_dir") {
+        Folders dirs;
+        ASSERT_TRUE(dirs.ok());
+        const std::vector<uint8_t> map_bytes = read_file_bytes(dirs.host() / kCommunity);
+        ASSERT_FALSE(map_bytes.empty());
+
+        LoopbackHttpServer srv;
+        srv.routes["/maps/files/" + percent_encode_uri_segment(kCommunity)] = {200, map_bytes, false};
+        ASSERT_TRUE(srv.start());
+
+        const fs::path cache_dir = dirs.guest().parent_path() / "desktop_maps_cache";
+        Peer host;
+        host.folder = dirs.host();
+        ASSERT_TRUE(host.net.host(0, "Alice", true));
+        host.net.set_map(kCommunity);
+
+        Application app;
+        ApplicationConfig cfg;
+        cfg.headless = true;
+        cfg.start_in_map_select = true;
+        cfg.lan_port = 0;
+        cfg.maps_dir = dirs.guest().string();
+        cfg.map_cache_dir = cache_dir.string();
+        cfg.map_server_url = "http://127.0.0.1:" + std::to_string(srv.listener->port());
+        cfg.net_role = ApplicationConfig::NetRole::Join;
+        cfg.net_address = "127.0.0.1";
+        cfg.net_port = host.net.listen_port();
+        cfg.player_name = "Bob";
+        ASSERT_TRUE(app.init(cfg));
+
+        Duo duo{app, host};
+        ASSERT_TRUE(duo.until([&]() { return app.net()->phase() == net::NetGame::Phase::Room && host.net.can_start() && app.net()->room().map_name == kCommunity; }, 8000));
+        ASSERT_TRUE(start(host, kCommunity));
+        ASSERT_TRUE(duo.until([&]() { return app.state() == AppState::Playing && host.net.phase() == net::NetGame::Phase::Playing; }, 10000));
+        ASSERT_EQ(host.cancels, 0);
+        // Downloaded into map_cache_dir, NOT into Original-Ants/Maps (guest folder)!
+        ASSERT_TRUE(fs::exists(cache_dir / kCommunity));
+        ASSERT_FALSE(fs::exists(dirs.guest() / kCommunity));
+        for (int i = 0; i < 400 && app.sim().current_tick() != host.sim.current_tick(); ++i) duo.step(10);
+        ASSERT_EQ(app.sim().current_tick(), host.sim.current_tick());
+        ASSERT_TRUE(app.sim().state_hash() == host.sim.state_hash());
+        app.shutdown();
+        srv.shutdown();
     } TEST_END();
 
     std::cout << "\nplayers' maps application tests: " << g_test_count << " cases, " << g_assert_count << " assertions, " << g_test_failures << " failed\n";

@@ -550,12 +550,17 @@ void Renderer::draw_single_ant(const SceneAnt& ant) {
 
 void Renderer::draw_anthill_selection_brackets(int32_t cx, int32_t cy, uint32_t elapsed_ms) {
     if (view_3d_active_ && backend_) {
-        // 100% original modern emerald-gold tactical corner brackets for selected 3D anthills.
-        const Color4u8 hill_emerald{76, 235, 152, 255};
+        // 100% original modern tactical corner brackets for selected 3D anthills (respecting custom team color when set).
+        const size_t t = static_cast<size_t>(hud_team_id_ & 3u);
+        Color4u8 hill_core{76, 235, 152, 255};
+        if (custom_team_colors_[t].has_value()) {
+            const assets::ColorRGBA c = *custom_team_colors_[t];
+            hill_core = Color4u8{c.r, c.g, c.b, 255};
+        }
         const Color4u8 hill_gold{244, 198, 96, 245};
         draw_modern_brackets_3d(*backend_, picture_, origin_, cx, cy,
                                 0.0f, 4.0f, 62.0f, 60.0f, camera_.zoom,
-                                elapsed_ms, hill_emerald, hill_gold, true);
+                                elapsed_ms, hill_core, hill_gold, true);
         return;
     }
     if (archive_ && texture_cache_ && 59 < archive_->animation_count()) {

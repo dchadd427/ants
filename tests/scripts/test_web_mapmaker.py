@@ -883,7 +883,7 @@ class ThePage(unittest.TestCase):
     def test_the_page_is_in_the_classic_look_and_has_one_title_and_its_own_style(self):
         self.assertIn('<link rel="stylesheet" href="/front/classic.css">\n<link rel="stylesheet" href="/front/mapmaker.css">', self.page)
         self.assertEqual(self.page.count("<title>"), 1)
-        self.assertRegex(self.page, r"<title>[^<]+ \u2014 Ants \(1998\)</title>")                      # (the form of every title: tests/scripts/test_web_seo.py reads them all)
+        self.assertRegex(self.page, r"<title>[^<]+ \u2014 Ants!</title>")                               # (the form of every title: tests/scripts/test_web_seo.py reads them all)
         self.assertNotIn("<style", self.page, "the page's style is web/front/mapmaker.css")
         self.assertIn('name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"', self.page)
 
@@ -1589,7 +1589,7 @@ class TheGroundAndTheSprites(unittest.TestCase):
         self.assertRegex(css, r"\.mmgrip \{[^}]*cursor: grab", "the grip is the one thing that drags")
         self.assertRegex(css, r"\.mmgrip, \.mmbtn, \.mmshow \{[^}]*touch-action: none", "a finger on the grip drags the box, not the page")
         self.assertRegex(css, r"\.mmbtn::after \{[^}]*inset: -8px", "the small buttons are 44 pixels high to a finger (their width is what the box leaves)")
-        self.assertRegex(css, r"\.mmbtn\[aria-pressed=\"true\"\] \{[^}]*color: #1b1608", "the locked button has dark text on its gold")
+        self.assertRegex(css, r"\.mmbtn\[aria-pressed=\"true\"\] \{[^}]*color: (?:var\(--on-gold,\s*#110d05\)|#1b1608)", "the locked button has dark text on its gold")
         self.assertRegex(css, r"\.mmshow \{[^}]*min-height: 44px", "the Show map button is 44 pixels")
         self.assertRegex(css, r"\.mmgrip:focus-visible, \.mmbtn:focus-visible, \.mmshow:focus-visible \{ outline: 2px solid var\(--gold\)", "a visible focus")
         mini = read("web", "front", "mapmaker_minimap.js")

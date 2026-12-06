@@ -92,10 +92,13 @@ test('index.html loads Map Picker & Match Detail modules, preserves 32 px cursor
   for (const asset of [
     'href="map_picker.css"',
     'href="match_detail.css"',
+    'href="chat_plus.css"',
+    'src="../src/lobby_teams.js"',
     'src="../src/map_catalog.js"',
     'src="map_picker.js"',
     'src="match_detail.js"',
     'src="match_history.js"',
+    'src="chat_plus.js"',
   ]) {
     assert.ok(html.includes(asset), `index.html must include ${asset}`);
   }
@@ -104,6 +107,8 @@ test('index.html loads Map Picker & Match Detail modules, preserves 32 px cursor
   assert.ok(html.indexOf('src="../src/map_catalog.js"') < html.indexOf('src="map_picker.js"'), 'map_catalog.js must load before map_picker.js');
 
   assert.ok(html.includes('id="mapPickerMount"'), 'index.html must mount AntsMapPicker via #mapPickerMount');
+  assert.ok(html.includes('id="customTeamsBar"'), 'index.html must include #customTeamsBar');
+  assert.ok(html.includes('id="lobbyReadySummaryPill"'), 'index.html must include #lobbyReadySummaryPill');
   assert.ok(html.includes('id="historyDetail"'), 'index.html must provide #historyDetail host');
   assert.ok(html.includes('id="sidebarAntShowcase"'), 'index.html must provide #sidebarAntShowcase');
   assert.match(html, /id="valCursorSize"[^>]*>32 px</, 'valCursorSize placeholder must remain 32 px');
@@ -128,9 +133,14 @@ test('dev_stack.js serves Map Picker, Match Detail, /matches, /match, /front/, a
     "'/map_picker.js'",
     "'/match_detail.css'",
     "'/match_detail.js'",
+    "'/chat_plus.css'",
+    "'/chat_plus.js'",
+    "'/src/lobby_teams.js'",
     "'/src/map_catalog.js'",
+    "ANTS_DEV_LISTEN_HOST || '0.0.0.0'",
     "'/matches'",
     "'/match'",
+    "'/maps/files/'",
     "'/maps/previews/'",
     "'/front/'",
   ]) {
@@ -200,8 +210,12 @@ test('Security & workspace policy: zero forbidden brand terms, zero XSS sinks, z
     'main.js',
     'preload.js',
     'scripts/dev_stack.js',
+    'src/launch_args.js',
+    'src/lobby_teams.js',
+    'src/map_cache.js',
     'src/map_catalog.js',
     'renderer/app.js',
+    'renderer/chat_plus.js',
     'renderer/map_picker.js',
     'renderer/match_detail.js',
     'renderer/match_history.js',
@@ -216,6 +230,7 @@ test('Security & workspace policy: zero forbidden brand terms, zero XSS sinks, z
 
   const rendererJsFiles = [
     'renderer/app.js',
+    'renderer/chat_plus.js',
     'renderer/map_picker.js',
     'renderer/match_detail.js',
     'renderer/match_history.js',
@@ -227,9 +242,163 @@ test('Security & workspace policy: zero forbidden brand terms, zero XSS sinks, z
     assert.ok(!/\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/.test(src), `${rel} must have zero HTML injection sinks`);
   }
 
-  for (const cssRel of ['renderer/map_picker.css', 'renderer/match_detail.css', 'renderer/styles.css']) {
+  for (const cssRel of ['renderer/chat_plus.css', 'renderer/map_picker.css', 'renderer/match_detail.css', 'renderer/styles.css']) {
     const css = readText(cssRel);
     assert.ok(!forbiddenRe.test(css), `${cssRel} must not contain forbidden brand string`);
     assert.ok(!/#db4b13/i.test(css), `${cssRel} must not contain legacy #db4b13 orange`);
   }
+});
+
+test('#63 & #64 & #66: Host colony color matrix, /hub/ws room_colors sync, 0xFFFF RTT filter, Custom Teams, and Ready Up', async () => {
+  const appJs = readText('renderer/app.js');
+  const bridgeJs = readText('renderer/platform_bridge.js');
+  const devStackMod = require('../scripts/dev_stack');
+
+  // #63: 4 classic presets + custom color button to the right + 8 curated swatches + native color input + Reset Preset + lobbyClient.move
+  for (const hex of ['#22c55e', '#ef4444', '#3b82f6', '#3a3f4a']) {
+    assert.ok(appJs.includes(hex), `app.js must define classic preset ${hex}`);
+  }
+  for (const hex of ['#9b59b6', '#06b6d4', '#f59e0b', '#ec4899', '#14b8a6', '#f97316', '#84cc16', '#cbd5e1']) {
+    assert.ok(appJs.includes(hex), `app.js must define curated custom swatch ${hex}`);
+  }
+  assert.ok(appJs.includes('color-preset-btn'), 'app.js renders classic preset swatch buttons');
+  assert.ok(appJs.includes('color-custom-btn'), 'app.js renders custom color button to the right of presets');
+  assert.ok(appJs.includes("nativeInput.type = 'color'"), 'app.js includes full-spectrum native color input');
+  assert.ok(appJs.includes('Reset Preset'), 'app.js includes Reset Preset button');
+  assert.ok(appJs.includes('Host controls colony colors'), 'app.js shows read-only guest tooltip');
+  assert.ok(appJs.includes('state.lobbyClient.move('), 'app.js wires host seat swap via lobbyClient.move');
+  assert.ok(appJs.includes("t: 'room_colors'"), 'app.js broadcasts room_colors over /hub/ws');
+  assert.ok(appJs.includes("t: 'room_colors_sync'"), 'app.js requests room_colors_sync on join');
+  assert.ok(appJs.includes('teamColors:'), 'app.js forwards teamColors on launch paths');
+  assert.ok(bridgeJs.includes('&team_colors='), 'platform_bridge.js appends &team_colors= to web /play launches');
+
+  // #63: dev_stack.js sanitizeRoomColors strict validation
+  assert.deepEqual(
+    devStackMod.sanitizeRoomColors(['#9B59B6', 'nothex', '#06b6d4', '123456']),
+    ['#9b59b6', '', '#06b6d4', '']
+  );
+  assert.equal(devStackMod.sanitizeRoomColors('bad'), null);
+
+  // #63: Live /hub/ws room_colors scoping check (echoes to room peers ONLY, never leaks private rooms to outsiders)
+  const http = require('node:http');
+  const { WebSocket } = require('ws');
+  const hub = devStackMod.createDevHub();
+  const srv = http.createServer();
+  srv.on('upgrade', (req, socket, head) => hub.handleUpgrade(req, socket, head));
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const port = srv.address().port;
+
+  const connectClient = (user) =>
+    new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/hub/ws?user=${user}`);
+      const msgs = [];
+      ws.on('message', (d) => {
+        try { msgs.push(JSON.parse(String(d))); } catch (_err) {}
+      });
+      ws.once('open', () => resolve({ ws, msgs }));
+      ws.once('error', reject);
+    });
+
+  try {
+    const host = await connectClient('HostAlice');
+    const guest = await connectClient('GuestBob');
+    const outsider = await connectClient('OutsiderEve');
+
+    guest.ws.send(JSON.stringify({ t: 'room_colors_sync', room: 'p1-secret' }));
+    await new Promise((r) => setTimeout(r, 40));
+
+    host.ws.send(JSON.stringify({
+      t: 'room_colors',
+      room: 'p1-secret',
+      colors: ['#9B59B6', 'evil<script>', '#06b6d4', ''],
+    }));
+    await new Promise((r) => setTimeout(r, 60));
+
+    const guestColorMsg = guest.msgs.filter((m) => m.t === 'room_colors').pop();
+    assert.ok(guestColorMsg, 'guest subscribed to room must receive room_colors');
+    assert.deepEqual(guestColorMsg.colors, ['#9b59b6', '', '#06b6d4', '']);
+
+    // Outsider in another room (or home) must NEVER receive p1-secret's room_colors
+    const leakedToOutsider = outsider.msgs.some((m) => m.t === 'room_colors' && m.room === 'p1-secret');
+    assert.equal(leakedToOutsider, false, 'room_colors must never leak to unrelated hub clients');
+
+    // Late joiner syncing room gets stored colors
+    const lateJoiner = await connectClient('LateCara');
+    lateJoiner.ws.send(JSON.stringify({ t: 'room_colors_sync', room: 'p1-secret' }));
+    await new Promise((r) => setTimeout(r, 50));
+    const lateMsg = lateJoiner.msgs.filter((m) => m.t === 'room_colors').pop();
+    assert.deepEqual(lateMsg && lateMsg.colors, ['#9b59b6', '', '#06b6d4', '']);
+
+    host.ws.close();
+    guest.ws.close();
+    outsider.ws.close();
+    lateJoiner.ws.close();
+  } finally {
+    hub.close();
+    await new Promise((resolve) => srv.close(resolve));
+  }
+
+  // #64: RTT 0xFFFF (65535) sentinel filtered cleanly while allowing 0 ms (<1 ms) + hub fallback + measuring label
+  assert.match(appJs, /RTT_UNKNOWN_SENTINEL\s*=\s*0xffff/i, 'app.js defines RTT_UNKNOWN_SENTINEL = 0xffff');
+  assert.match(appJs, /function normalizePingMs\(/, 'app.js defines normalizePingMs');
+  assert.match(appJs, /raw >= RTT_UNKNOWN_SENTINEL \|\| raw > 9999/, 'normalizePingMs filters out 0xFFFF and >9999');
+  assert.ok(appJs.includes("Ping: measuring..."), 'lobby seat rows show Ping: measuring... when unknown');
+  assert.ok(appJs.includes('lookupHubPlayerPing('), 'lobby seat rows fall back to live /hub/ws ping');
+  assert.ok(appJs.includes('rtt: normalizePingMs(slot.rtt)'), 'applyServerRoomToState uses normalizePingMs on slot.rtt');
+
+  // Evaluate normalizePingMs semantics directly
+  const normMatch = /function normalizePingMs\(raw\) \{[\s\S]*?\n  \}/.exec(appJs);
+  assert.ok(normMatch, 'extract normalizePingMs body');
+  const normalizePingMs = new Function('RTT_UNKNOWN_SENTINEL', `${normMatch[0]}; return normalizePingMs;`)(0xffff);
+  assert.equal(normalizePingMs(0xffff), null, '0xFFFF sentinel must map to null');
+  assert.equal(normalizePingMs(65535), null, '65535 must map to null');
+  assert.equal(normalizePingMs(10000), null, '>9999 must map to null');
+  assert.equal(normalizePingMs(-1), null, 'negative ping must map to null');
+  assert.equal(normalizePingMs(NaN), null, 'NaN must map to null');
+  assert.equal(normalizePingMs(0), 0, 'valid 0 ms localhost ping must be preserved');
+  assert.equal(normalizePingMs(42.4), 42, 'normal ping rounds cleanly');
+
+  // #66: Public visibility recovery + Custom Teams + Prominent Ready Up controls
+  assert.ok(appJs.includes('shouldForcePublicSync'), 'app.js uses shouldForcePublicSync for public lobby recovery');
+  assert.ok(appJs.includes('seat-team-pill'), 'app.js renders per-seat team pills');
+  assert.ok(appJs.includes('seat-ready-toggle-btn'), 'app.js renders inline guest READY UP button on seat row');
+  assert.ok(appJs.includes('toggleGuestReady'), 'app.js wires guest ready toggle to setReady');
+  assert.ok(appJs.includes('lobbyReadySummaryPill'), 'app.js updates Ready X / Y summary pill');
+});
+
+test('#77 & #85: Mobile responsive layout, slide-over Players drawer, safe-area 100dvh, and LAN origin support', () => {
+  const html = readText('renderer/index.html');
+  const stylesCss = readText('renderer/styles.css');
+  const mapPickerCss = readText('renderer/map_picker.css');
+  const matchDetailCss = readText('renderer/match_detail.css');
+  const chatPlusCss = readText('renderer/chat_plus.css');
+  const bridgeJs = readText('renderer/platform_bridge.js');
+  const appJs = readText('renderer/app.js');
+
+  // Mobile viewport & drawer controls in index.html
+  assert.ok(html.includes('viewport-fit=cover'), 'index.html enables viewport-fit=cover for mobile safe areas');
+  assert.ok(html.includes('id="btnMobilePlayers"'), 'index.html includes mobile Players drawer toggle');
+  assert.ok(html.includes('id="mobileOnlineCount"'), 'index.html includes live mobile online counter');
+  assert.ok(html.includes('id="mobileDrawerBackdrop"'), 'index.html includes mobile drawer backdrop');
+  assert.ok(html.includes('id="btnCloseMobileSidebar"'), 'index.html includes mobile drawer close button');
+  assert.ok(html.includes('id="historyPlayerFilterBar"'), 'index.html includes Match History player filter bar');
+  assert.ok(html.includes('id="btnChatJumpLatest"'), 'index.html includes scroll-up jump button');
+  assert.ok(html.includes('id="chatReplyBar"'), 'index.html includes reply quote bar');
+
+  // Responsive breakpoints & safe-area layout rules
+  assert.ok(stylesCss.includes('100dvh'), 'styles.css uses 100dvh for mobile browser chrome safety');
+  assert.ok(stylesCss.includes('env(safe-area-inset-bottom'), 'styles.css respects bottom safe-area inset');
+  assert.ok(stylesCss.includes('@media (max-width: 960px)'), 'styles.css defines <= 960px tablet/mobile drawer layout');
+  assert.ok(stylesCss.includes('@media (max-width: 640px)'), 'styles.css defines <= 640px phone layout');
+  assert.ok(stylesCss.includes('.sidebar.drawer-open'), 'styles.css styles slide-over Players drawer');
+
+  assert.ok(mapPickerCss.includes('@media (max-width: 960px)'), 'map_picker.css defines mobile responsive rules');
+  assert.ok(mapPickerCss.includes('overflow-x: auto'), 'map_picker.css makes filter chips horizontally scrollable on mobile');
+  assert.ok(matchDetailCss.includes('@media (max-width: 640px)'), 'match_detail.css adapts match stats for phones');
+  assert.ok(chatPlusCss.includes('@media (max-width: 640px)'), 'chat_plus.css clamps popups & menus on phones');
+
+  // LAN origin support (RFC1918 private IPs + window.location.origin)
+  assert.ok(bridgeJs.includes('root.location.origin'), 'platform_bridge.js uses window.location.origin for web server URLs');
+  assert.ok(bridgeJs.includes('192\\.168\\.'), 'platform_bridge.js recognizes RFC1918 LAN dev hosts');
+  assert.ok(appJs.includes('setMobilePlayersDrawer'), 'app.js wires mobile slide-over Players drawer');
 });

@@ -287,7 +287,7 @@ def cut_to(text, limit):
 
 
 def title_of(m):
-    suffix = " (%s, %d x %d) \u2014 Ants (1998)" % (kind_words(m), m.width, m.height)
+    suffix = " (%s, %d x %d) \u2014 Ants!" % (kind_words(m), m.width, m.height)
     room = TITLE_MAX - len(suffix)
     name = m.name if len(m.name) <= room else m.name[:max(room - 1, 1)].rstrip() + "\u2026"
     return name + suffix
@@ -295,7 +295,7 @@ def title_of(m):
 
 def description_of(m):
     """The meta description: the facts first, the map's own line, then the invitation, each only as far as 175 characters take it."""
-    who = "one of the six original maps of the 1998 game Ants" if m.original else "a map for Ants (1998)" + (" by " + m.maker if m.maker else "")
+    who = "one of the six original maps of Ants!" if m.original else "a map for Ants!" + (" by " + m.maker if m.maker else "")
     text = "%s, %s: %d x %d, four anthills, %d minutes." % (m.name, who, m.width, m.height, m.minutes)
     for part in ((" \u201c%s\u201d" % m.text) if m.text else "", " See it, play it free in your browser or open it in the Map maker."):
         if len(text + part) <= DESCRIPTION_MAX:
@@ -325,9 +325,9 @@ def paragraphs_of(m):
     """The About text of a page, as HTML: written from the facts of the file and the library, which is the text that a search engine reads (escaped: the name, the maker, the repair note and the other names are players')."""
     name = esc(m.name)
     if m.original:
-        first = "%s is one of the six maps that came with Ants in 1998. " % name
+        first = "%s is one of the six original maps of Ants!. " % name
     else:
-        first = "%s is one of the maps that players of the 1998 game made and shared. " % name + ("It was made by %s. " % esc(m.maker) if m.maker else "")
+        first = "%s is one of the maps that Ants! players made and shared. " % name + ("It was made by %s. " % esc(m.maker) if m.maker else "")
     first += "It is a map of %d by %d squares with four anthills, one for each of the green, red, blue and black teams." % (m.width, m.height)
     second = "The map sets a game of %d minutes. " % m.minutes if m.minutes else ""
     second += food_phrase(m) + (" " if food_phrase(m) else "") + "Up to four people or bots can play it."
@@ -345,7 +345,7 @@ def paragraphs_of(m):
 
 def facts_of(m):
     """The rows of the Facts grid, (label, text): only what is known (no row for a count that the file did not give, none for a maker that no description names)."""
-    rows = [("Kind", "Original (1998)" if m.original else "Player map"), ("Size", size_text(m) + " squares"), ("Players", "%d anthills" % m.players), ("Game length", "%d minutes" % m.minutes)]
+    rows = [("Kind", "Original map" if m.original else "Player map"), ("Size", size_text(m) + " squares"), ("Players", "%d anthills" % m.players), ("Game length", "%d minutes" % m.minutes)]
     if m.food is not None:
         rows += [("Food", "none" if not m.food else "%d piles" % m.food), ("Power-ups", "none" if not m.powerups else str(m.powerups))]
         total = sum(m.ants)
@@ -389,7 +389,7 @@ def maker_address(m):
 
 
 def map_body(m):
-    meta = "One of the six maps of the 1998 game" if m.original else ("Made by " + m.maker) if m.maker else "A player\u2019s map of the 1998 game"
+    meta = "One of the six original maps" if m.original else ("Made by " + m.maker) if m.maker else "A player\u2019s map for Ants!"
     meta = "%s \u00b7 %s \u00b7 %d players" % (esc(meta), size_text(m), m.players)
     tag = '<span class="tags"><span class="mtag o">Original</span></span>' if m.original else ""
     quote = "<p class=\"say\">\u201c%s\u201d<small>%s</small></p>" % (esc(m.text), KIND_NOTE) if m.text else ""
@@ -490,7 +490,7 @@ def library_body(maps, page):
     pages = pages_count(maps)
     shown = maps[(page - 1) * PAGE_SIZE:page * PAGE_SIZE]
     originals = sum(1 for m in maps if m.original)
-    intro = "The six maps of the 1998 game and %d maps that its players made. Open a map to see it, play it in your browser or change it in the Map maker." % (len(maps) - originals)
+    intro = "The six original maps and %d maps that players made. Open a map to see it, play it in your browser or change it in the Map maker." % (len(maps) - originals)
     first = (page - 1) * PAGE_SIZE + 1
     return (
         '    <div class="pt rnd"><div><h1>Maps</h1><p>%s</p></div><a class="btn big" id="random" href="/map-library" hidden><span class="die" aria-hidden="true"></span>Random map</a></div>\n%s'
@@ -504,11 +504,11 @@ def library_page(template, origin, maps, page, stamps):
     body, originals = library_body(maps, page)
     players = len(maps) - originals
     if page == 1:
-        title = "Maps: the %d original maps and %d player-made maps \u2014 Ants (1998)" % (originals, players)
-        description = "Every map of the 1998 game Ants and the maps its players made: pictures, sizes and descriptions. Play any of them free in your browser or open it in the Map maker."
+        title = "Maps: the %d original maps and %d player-made maps \u2014 Ants!" % (originals, players)
+        description = "Every original map of Ants! and the maps players made: pictures, sizes and descriptions. Play any of them free in your browser or open it in the Map maker."
     else:
-        title = "Maps, page %d of %d \u2014 Ants (1998)" % (page, pages)
-        description = "Maps of the 1998 game Ants, page %d of %d: pictures, sizes and descriptions of the maps that its players made. Play free in your browser or open one in the Map maker." % (page, pages)
+        title = "Maps, page %d of %d \u2014 Ants!" % (page, pages)
+        description = "Maps for Ants!, page %d of %d: pictures, sizes and descriptions of the maps that players made. Play free in your browser or open one in the Map maker." % (page, pages)
     scripts = '<script src="/map_library_data.js"></script>\n<script src="/map_library.js"></script>\n'
     return fill(template, page_slots(stamps, TITLE=esc(title), DESCRIPTION=esc(description), CANONICAL=esc(origin + library_address(page)), IMAGE=esc(origin + "/front/preview_treasure.png"),
                                      IMAGE_ALT="The Treasure map of Ants, seen from above.", BODY=body, SCRIPTS=scripts))

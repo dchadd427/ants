@@ -21,8 +21,8 @@ constexpr size_t kMaxBatchQuads = 4096;
 constexpr size_t kMaxBatchVerts = kMaxBatchQuads * 6;
 
 #if defined(__EMSCRIPTEN__)
-  #define ANTS_GLSL_VERT_HEADER "#version 300 es\n"
-  #define ANTS_GLSL_FRAG_HEADER "#version 300 es\nprecision mediump float;\n"
+  #define ANTS_GLSL_VERT_HEADER "#version 300 es\nprecision highp float;\n"
+  #define ANTS_GLSL_FRAG_HEADER "#version 300 es\nprecision highp float;\nprecision highp sampler2D;\n"
 #else
   #define ANTS_GLSL_VERT_HEADER "#version 330 core\n"
   #define ANTS_GLSL_FRAG_HEADER "#version 330 core\n"
@@ -285,6 +285,7 @@ bool Gl2dBackend::init(SDL_Window* window) {
     gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kRgba8), 1, 1, 0, gl::kRgba, gl::kUnsignedByte, white);
     gl::bind_texture(gl::kTexture2D, 0);
 
+    gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
     gl::disable(gl::kDepthTest);
     gl::disable(gl::kCullFace);
     batch_.reserve(1024);
@@ -650,6 +651,7 @@ void Gl2dBackend::flush() {
     float flip_y = 1.0f;
     apply_viewport_and_scissor(proj_w, proj_h, flip_y);
 
+    gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
     gl::disable(gl::kDepthTest);
     gl::disable(gl::kCullFace);
     if (batch_blend_ == BlendMode::Blend) {
@@ -714,12 +716,20 @@ void Gl2dBackend::push_quad(uint32_t gl_tex, BlendMode blend, ScaleMode scale,
 void Gl2dBackend::clear(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     if (gl_ctx_ == nullptr) return;
     flush();
+    gl::bind_framebuffer(gl::kFramebuffer, active_fbo());
+    gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
     gl::disable(gl::kScissorTest);
     gl::clear_color(static_cast<float>(r) / 255.0f,
                     static_cast<float>(g) / 255.0f,
                     static_cast<float>(b) / 255.0f,
                     static_cast<float>(a) / 255.0f);
-    gl::clear(gl::kColorBufferBit);
+    if (!current_target_) {
+        gl::depth_mask(gl::kTrue);
+        gl::clear_depth(1.0f);
+        gl::clear(gl::kColorBufferBit | gl::kDepthBufferBit);
+    } else {
+        gl::clear(gl::kColorBufferBit);
+    }
 }
 
 void Gl2dBackend::fill_rect(const SDL_Rect& rect, Color4u8 color, BlendMode blend) {

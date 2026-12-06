@@ -38,21 +38,6 @@ constexpr ColorRGBA kBtnHover{34, 46, 58, 232};
 constexpr ColorRGBA kBtnPress{12, 18, 24, 240};
 constexpr ColorRGBA kBtnActive{52, 42, 22, 228};
 
-// Team accent colors: 0=Green, 1=Red, 2=Blue, 3=Black (high-contrast slate/silver rim on dark glass).
-constexpr std::array<ColorRGBA, 4> kTeamAccent = {{
-    ColorRGBA{56, 208, 118, 255},   // Green
-    ColorRGBA{234, 78, 86, 255},    // Red
-    ColorRGBA{82, 152, 252, 255},   // Blue
-    ColorRGBA{176, 184, 198, 255},  // Black (bright obsidian-silver accent)
-}};
-
-constexpr std::array<ColorRGBA, 4> kTeamCore = {{
-    ColorRGBA{44, 188, 102, 255},
-    ColorRGBA{222, 62, 72, 255},
-    ColorRGBA{66, 136, 244, 255},
-    ColorRGBA{54, 60, 72, 255},
-}};
-
 constexpr std::array<const char*, 4> kTeamColorNames = {{"Green", "Red", "Blue", "Black"}};
 
 ColorRGBA with_alpha(ColorRGBA c, uint8_t a) noexcept {
@@ -231,25 +216,27 @@ void draw_glass_button(IRenderer& renderer,
 }
 
 /// Draws a crisp circular team dot (8x8 octagonal circle with rim & specular glint).
-void draw_team_dot(IRenderer& renderer, int32_t cx, int32_t cy, uint8_t team, bool dimmed) {
+void draw_team_dot(IRenderer& renderer, int32_t cx, int32_t cy, uint8_t team, bool dimmed,
+                   const CustomTeamColors& custom) {
     const size_t t = static_cast<size_t>(team & 3u);
-    ColorRGBA rim = dimmed ? ColorRGBA{76, 84, 96, 150} : kTeamAccent[t];
-    ColorRGBA core = dimmed ? ColorRGBA{42, 48, 56, 150} : kTeamCore[t];
+    const bool classic_black = (t == 3u && !custom[3].has_value());
+    ColorRGBA rim = dimmed ? ColorRGBA{76, 84, 96, 150} : team_colors::accent(team, custom);
+    ColorRGBA core = dimmed ? ColorRGBA{42, 48, 56, 150} : team_colors::core(team, custom);
     renderer.fill_rect(cx - 3, cy - 4, 6, 8, ColorRGBA{4, 7, 10, 220});
     renderer.fill_rect(cx - 4, cy - 3, 8, 6, ColorRGBA{4, 7, 10, 220});
     renderer.fill_rect(cx - 2, cy - 3, 4, 6, rim);
     renderer.fill_rect(cx - 3, cy - 2, 6, 4, rim);
     renderer.fill_rect(cx - 2, cy - 2, 4, 4, core);
     if (!dimmed) {
-        const uint8_t glint_a = (t == 3u) ? uint8_t{105} : uint8_t{165};
-        renderer.fill_rect(cx - 1, cy - 2, (t == 3u) ? 1 : 2, 1, ColorRGBA{255, 255, 255, glint_a});
+        const uint8_t glint_a = classic_black ? uint8_t{105} : uint8_t{165};
+        renderer.fill_rect(cx - 1, cy - 2, classic_black ? 1 : 2, 1, ColorRGBA{255, 255, 255, glint_a});
     }
 }
 
 /// Draws the sculpted earthen mound + golden egg emblem inside the 38x38 own-Anthill badge.
-void draw_anthill_emblem(IRenderer& renderer, const LayoutRect& box, uint8_t team) {
-    const size_t t = static_cast<size_t>(team & 3u);
-    const ColorRGBA accent = kTeamAccent[t];
+void draw_anthill_emblem(IRenderer& renderer, const LayoutRect& box, uint8_t team,
+                         const CustomTeamColors& custom) {
+    const ColorRGBA accent = team_colors::accent(team, custom);
     renderer.fill_rect(box.x, box.y, box.w, box.h, kGlassDeep);
     renderer.draw_rect(box.x, box.y, box.w, box.h, with_alpha(accent, 180));
     renderer.fill_rect(box.x + 1, box.y + 1, 3, box.h - 2, accent);
@@ -369,7 +356,7 @@ void Hud3D::render(IRenderer& renderer,
             const bool is_ally = (!spectating_dock && !is_local && local_ally_ < 4 && local_ally_ == t && active_team);
 
             if (is_local) {
-                const ColorRGBA ta = kTeamAccent[t];
+                const ColorRGBA ta = team_colors::accent(t, custom_team_colors_);
                 renderer.fill_rect(pr.x, pr.y, pr.w, pr.h, ColorRGBA{ta.r, ta.g, ta.b, 38});
                 renderer.draw_rect(pr.x, pr.y, pr.w, pr.h, with_alpha(kAmber, 215));
                 renderer.fill_rect(pr.x + 1, pr.y + 1, pr.w - 2, 1, ta);
@@ -383,7 +370,7 @@ void Hud3D::render(IRenderer& renderer,
                                    ColorRGBA{140, 158, 178, active_team ? uint8_t{40} : uint8_t{20}});
             }
 
-            draw_team_dot(renderer, pr.x + 7, pr.y + pr.h / 2, t, !active_team);
+            draw_team_dot(renderer, pr.x + 7, pr.y + pr.h / 2, t, !active_team, custom_team_colors_);
 
             const int32_t score = (t < world.player_scores.size()) ? std::clamp(world.player_scores[t], 0, 999999) : 0;
             const std::string score_str = active_team ? std::to_string(score) : "-";
@@ -450,7 +437,7 @@ void Hud3D::render(IRenderer& renderer,
                     ColorRGBA hdr_col = kAmber;
                     if (item.color <= 3) {
                         const uint8_t team_idx = static_cast<uint8_t>(3u - (item.color & 3u));
-                        hdr_col = kTeamAccent[team_idx];
+                        hdr_col = team_colors::accent(team_idx, custom_team_colors_);
                     } else if (item.color == 4) {
                         hdr_col = kAmber;
                     }
@@ -509,23 +496,7 @@ void Hud3D::render(IRenderer& renderer,
         }
     }
 
-    // 3. Optional non-interactive status toast (centered cleanly above bottom-center card)
-    if (params.status_visible && !params.status_text.empty()) {
-        if (animating_in) renderer.set_origin(0, static_cast<int32_t>(std::lround(24.0f * off)));
-        const int32_t tw = std::min(300, renderer.get_text_width(params.status_text, FontSize::Px12));
-        const int32_t toast_w = tw + 20;
-        const int32_t toast_h = 20;
-        const int32_t base_y = replay_dock_state_.visible
-            ? (layout_.replay_dock.y - ((replay_dock_.is_scrubbing() || replay_dock_.is_scrub_hovered()) ? 24 : 0))
-            : (selection_visible_ ? layout_.selection_card.y : (layout_.canvas.h - 16));
-        const LayoutRect toast{(layout_.canvas.w - toast_w) / 2, base_y - toast_h - 6, toast_w, toast_h};
-        draw_glass_panel(renderer, toast, ColorRGBA{14, 19, 24, 188}, with_alpha(kAmber, 130));
-        renderer.draw_text_squeezed(params.status_text, toast.x + 10,
-                                    toast.y + (toast.h - font_cell_height(FontSize::Px12)) / 2,
-                                    kAmber, FontSize::Px12, toast_w - 20);
-    }
-
-    // 4. Bottom-Center Own-Anthill Card + Hatch Button (ONLY visible when own anthill selected; ZERO ant-selection tray)
+    // 3. Bottom-Center Own-Anthill Card + Hatch Button (ONLY visible when own anthill selected; ZERO ant-selection tray, ZERO bottom status toast)
     if (selection_visible_ && hatch_visible_) {
         if (animating_in) renderer.set_origin(0, static_cast<int32_t>(std::lround(28.0f * off)));
         const LayoutRect& card = layout_.selection_card;
@@ -537,7 +508,7 @@ void Hud3D::render(IRenderer& renderer,
 
         const uint32_t eggs = (params.local_team < world.player_eggs.size())
             ? world.player_eggs[params.local_team] : 0u;
-        draw_anthill_emblem(renderer, badge, params.local_team);
+        draw_anthill_emblem(renderer, badge, params.local_team, custom_team_colors_);
 
         const std::string title = std::string(kTeamColorNames[params.local_team & 3u]) + " Anthill";
         const std::string sub = (eggs > 0) ? ("Eggs Ready: " + std::to_string(eggs)) : "No Eggs Available";

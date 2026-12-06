@@ -908,6 +908,36 @@ int main(int argc, char* argv[]) {
                 renderer.end_frame();
                 ASSERT_EQ(gl::get_error(), gl::kNoError);
 
+                // Also verify live Custom Colony Colors (Purple/Gold/Cyan/Pink) + silky sub-texel bilinear PCF shadows
+                CustomTeamColors custom_cols{};
+                ASSERT_TRUE(team_colors::parse_spec("9b59b6,f59e0b,06b6d4,ec4899", custom_cols));
+                renderer.set_custom_team_colors(custom_cols);
+                hud.set_custom_team_colors(custom_cols);
+                hud.set_view_only(false);
+                hud.set_replay_dock_state(hud_3d::ReplayDockState{});
+                // Frame the center of TREASURE.LVL so all 4 custom-colored colonies + clovers + smooth shadows show clearly
+                int64_t sum_x = 0;
+                int64_t sum_y = 0;
+                for (const auto& h : snap.anthills) {
+                    sum_x += (static_cast<int64_t>(h.x) + 2) * 32;
+                    sum_y += (static_cast<int64_t>(h.y) + 2) * 32;
+                }
+                if (!snap.anthills.empty()) {
+                    renderer.camera().zoom = 0.7071f;
+                    renderer.camera().center_on(static_cast<int32_t>(sum_x / static_cast<int64_t>(snap.anthills.size())),
+                                                static_cast<int32_t>(sum_y / static_cast<int64_t>(snap.anthills.size())),
+                                                sample.level.width, sample.level.height);
+                }
+                renderer.pin_animation_clock(600u);
+                renderer.begin_frame();
+                renderer.render_world(snap, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                hud.render(renderer, archive, snap, renderer.camera());
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/custom_colony_colors_3d.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(gl::get_error(), gl::kNoError);
+
                 renderer.shutdown();
                 SDL_DestroyWindow(win);
                 SDL_Quit();

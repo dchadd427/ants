@@ -4,7 +4,7 @@
   const DEFAULT_SERVER_URL = 'https://beta.playants.org';
   const IS_HTTP_ORIGIN = Boolean(root.location && /^https?:$/i.test(root.location.protocol) && root.location.origin);
   const WEB_SERVER_URL = IS_HTTP_ORIGIN ? root.location.origin.replace(/\/+$/, '') : DEFAULT_SERVER_URL;
-  const IS_LOCAL_WEB_DEV = IS_HTTP_ORIGIN && /^(127\.0\.0\.1|localhost)$/i.test(root.location.hostname || '');
+  const IS_LOCAL_WEB_DEV = IS_HTTP_ORIGIN && /^(127\.0\.0\.1|localhost|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|[^.]+\.local)$/i.test(root.location.hostname || '');
   const SETTINGS_STORAGE_KEY = 'ants_uncles_settings_v2';
   const GAME_SETTINGS_STORAGE_KEY = 'ants_uncles_game_settings_v1';
 
@@ -234,6 +234,29 @@
     return v === 'day' || v === 'sunset' || v === 'night' || v === 'twilight' || v === 'overcast' ? v : '';
   }
 
+  function normalizeTeamColorsSpec(teamColors) {
+    let rawSlots = null;
+    if (Array.isArray(teamColors)) {
+      rawSlots = teamColors.slice(0, 4);
+    } else if (typeof teamColors === 'string' && teamColors.trim()) {
+      rawSlots = teamColors.split(',').slice(0, 4);
+    } else {
+      return '';
+    }
+    const slots = ['', '', '', ''];
+    let any = false;
+    for (let i = 0; i < 4; i++) {
+      const raw = typeof rawSlots[i] === 'string' ? rawSlots[i].trim() : '';
+      if (!raw) continue;
+      const stripped = raw.startsWith('#') ? raw.slice(1) : raw;
+      if (/^[0-9a-fA-F]{6}$/.test(stripped)) {
+        slots[i] = stripped.toLowerCase();
+        any = true;
+      }
+    }
+    return any ? slots.join(',') : '';
+  }
+
   function subscribeDeeplinkEvent(callback) {
     if (typeof callback !== 'function') return () => {};
     const onEvent = (ev) => {
@@ -256,7 +279,8 @@
   }
 
   function normalizeServerUrl(raw) {
-    const text = typeof raw === 'string' && raw.trim() ? raw.trim() : DEFAULT_SERVER_URL;
+    const fallback = IS_HTTP_ORIGIN ? WEB_SERVER_URL : DEFAULT_SERVER_URL;
+    const text = typeof raw === 'string' && raw.trim() ? raw.trim() : fallback;
     return text.replace(/\/+$/, '');
   }
 
@@ -424,14 +448,17 @@
         const baseUrl = WEB_SERVER_URL;
         const opts = options && typeof options === 'object' ? options : {};
         const lighting = normalizeLightingPreset(opts.lighting);
+        const teamColorsSpec = normalizeTeamColorsSpec(opts.teamColors);
+        const teamColorsSuffix = teamColorsSpec ? `&team_colors=${encodeURIComponent(teamColorsSpec)}` : '';
         if (opts.liveId) {
           const params = new URLSearchParams();
           params.set('live', String(opts.liveId));
           if (lighting) params.set('lighting', lighting);
           params.set('view', '3d');
           params.set('hud-art', 'new');
-          const watchUrl = `${baseUrl}/play?${params.toString()}`;
-          root.open(watchUrl, '_blank', 'noopener,noreferrer');
+          const watchUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
+          const opened = root.open(watchUrl, '_blank', 'noopener,noreferrer');
+          if (!opened) root.location.href = watchUrl;
           return { ok: true, mode: 'browser', url: watchUrl };
         }
         if (opts.replayFile) {
@@ -440,8 +467,9 @@
           if (lighting) params.set('lighting', lighting);
           params.set('view', '3d');
           params.set('hud-art', 'new');
-          const replayUrl = `${baseUrl}/play?${params.toString()}`;
-          root.open(replayUrl, '_blank', 'noopener,noreferrer');
+          const replayUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
+          const opened = root.open(replayUrl, '_blank', 'noopener,noreferrer');
+          if (!opened) root.location.href = replayUrl;
           return { ok: true, mode: 'browser', url: replayUrl };
         }
         if (opts.room || opts.joinUrl) {
@@ -507,7 +535,7 @@
           if (lighting) params.set('lighting', lighting);
           params.set('view', '3d');
           params.set('hud-art', 'new');
-          const playUrl = `${baseUrl}/play?${params.toString()}`;
+          const playUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
           root.location.href = playUrl;
           return { ok: true, mode: 'browser', url: playUrl };
         }
@@ -527,7 +555,7 @@
         if (lighting) params.set('lighting', lighting);
         params.set('view', '3d');
         params.set('hud-art', 'new');
-        const localUrl = `${baseUrl}/play?${params.toString()}`;
+        const localUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
         root.location.href = localUrl;
         return { ok: true, mode: 'browser', url: localUrl };
       },
@@ -624,6 +652,7 @@
   adapter.computeSlotLayout = computeSlotLayout;
   adapter.lobbyPool = root.AntsLobbyPool || null;
   adapter.normalizeServerUrl = normalizeServerUrl;
+  adapter.normalizeTeamColorsSpec = normalizeTeamColorsSpec;
   adapter.DEFAULT_SETTINGS = { ...DEFAULT_SETTINGS };
   adapter.DEFAULT_GAME_SETTINGS = { ...DEFAULT_GAME_SETTINGS };
 

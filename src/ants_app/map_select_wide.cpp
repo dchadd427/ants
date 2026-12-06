@@ -113,6 +113,23 @@ void MapSelectScreen::render_wide(IRenderer& renderer, const ants::assets::Asset
         for (const auto& m : maps_) {
             if (!room_.map_file.empty() && m.filename == room_.map_file) shown = &m;
         }
+        if (shown == nullptr && !room_.map_override_path.empty()) {
+            if (resolved_room_path_ != room_.map_override_path) {
+                resolved_room_path_ = room_.map_override_path;
+                resolved_room_entry_ = MapSelectEntry{};
+                resolved_room_entry_.filename = room_.map_file;
+                resolved_room_entry_.full_path = room_.map_override_path;
+                resolved_room_entry_.display_name = fs::path(room_.map_file).stem().string();
+                assets::LevelData lvl;
+                if (lvl.load_from_file(room_.map_override_path, nullptr, assets::LevelLimits::for_play_extended())) {
+                    resolved_room_entry_.description = lvl.description;
+                    resolved_room_entry_.width = lvl.width();
+                    resolved_room_entry_.height = lvl.height();
+                    resolved_room_entry_.minutes = lvl.default_minutes;
+                }
+            }
+            shown = &resolved_room_entry_;
+        }
     } else if (selected_index_ >= 0 && selected_index_ < static_cast<int32_t>(maps_.size())) {
         shown = &maps_[static_cast<size_t>(selected_index_)];
     }
@@ -197,8 +214,11 @@ void MapSelectScreen::render_wide(IRenderer& renderer, const ants::assets::Asset
         const int32_t tw = renderer.get_text_width(none, FontSize::Px18);
         const int32_t th = renderer.get_text_height(FontSize::Px18);
         renderer.draw_text(none, area.x + (area.w - tw) / 2, area.y + (area.h - th) / 2, kLabelCream, FontSize::Px18);
-        if (room_choice && !room_.map_file.empty() && shown == nullptr) caption = "Map not on this computer";
-        else if (shown != nullptr) caption = "Map cannot be read";
+        if (room_choice && !room_.map_file.empty() && shown == nullptr) {
+            caption = room_.map_downloading ? "Downloading map from server..." : "Map not on this computer";
+        } else if (shown != nullptr) {
+            caption = "Map cannot be read";
+        }
     }
     if (!caption.empty()) {
         const int32_t tw = renderer.get_text_width(caption, FontSize::Px18);

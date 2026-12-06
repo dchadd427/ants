@@ -74,7 +74,7 @@ class TheLink(unittest.TestCase):
             self.assertEqual([l[2] for l in links][1:3], ["Matches", "Map maker"], file)                  # (the bar's row: Home, Matches, Map maker, ...)
             self.assertIn('aria-current="page"', [l for l in links if l[2] == label][0][1], file)       # (a page marks its own place)
         for file, title in (("matches.html", "Matches"), ("match.html", "Match")):
-            self.assertIn("<title>%s \u2014 Ants (1998)@@SITE_TITLE@@</title>" % title, read("web", file))     # (the tab's title agrees with the link)
+            self.assertIn("<title>%s \u2014 Ants!@@SITE_TITLE@@</title>" % title, read("web", file))     # (the tab's title agrees with the link)
 
     def test_the_game_page_has_no_footer_and_says_in_the_menu_where_the_player_is(self):
         game = read("web", "shell.html")

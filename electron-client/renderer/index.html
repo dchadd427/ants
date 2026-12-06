@@ -2,12 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Ants &amp; Uncles</title>
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="themes.css" />
   <link rel="stylesheet" href="map_picker.css" />
   <link rel="stylesheet" href="match_detail.css" />
+  <link rel="stylesheet" href="chat_plus.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -60,6 +61,11 @@
           <span style="opacity:.35">&middot;</span>
           <span><b id="navOnlineCount">0</b> online</span>
         </div>
+
+        <button id="btnMobilePlayers" class="btn-mobile-players" type="button" title="Online Players" aria-label="Toggle Online Players" aria-expanded="false">
+          <span aria-hidden="true">&#128101;</span>
+          <span id="mobileOnlineCount">0</span>
+        </button>
 
         <button id="btnAdminPanel" class="btn-sm btn-admin hidden" type="button" title="Admin &amp; Moderation">
           Admin
@@ -181,8 +187,8 @@
                   <div class="rule-box">
                     <label class="rule-label" for="lobbyTeamsSelect">Teams</label>
                     <select id="lobbyTeamsSelect" class="ui-select">
-                      <option value="ffa">FFA (Free-for-All)</option>
-                      <option value="2v2">2v2 (Green+Red vs Blue+Black)</option>
+                      <option value="ffa">Free-for-All</option>
+                      <option value="custom">Custom Teams</option>
                     </select>
                   </div>
                   <div class="rule-box">
@@ -214,17 +220,28 @@
                   </div>
                 </div>
 
+                <div id="customTeamsBar" class="custom-teams-bar hidden" aria-label="Custom team pairings">
+                  <div class="custom-teams-head">
+                    <span class="custom-teams-title">Team Pairing</span>
+                    <span id="customTeamsSummary" class="custom-teams-summary">Green + Red vs Blue + Black</span>
+                  </div>
+                  <div id="customTeamsChips" class="custom-teams-chips"></div>
+                </div>
+
                 <div class="launch-footer">
                   <div class="launch-info">
-                    <span id="launchSummaryText">Treasure &middot; Fullscreen</span>
-                    <span id="launchStatusBadge" class="launch-status-ok">Returns to hub on exit</span>
+                    <div class="launch-info-left">
+                      <span id="launchSummaryText">Treasure &middot; Fullscreen</span>
+                      <span id="launchStatusBadge" class="launch-status-ok">Returns to hub on exit</span>
+                    </div>
+                    <span id="lobbyReadySummaryPill" class="ready-summary-pill hidden">Ready: 1 / 1</span>
                   </div>
                   <button id="btnStartGame" class="launch-btn-big" type="button">
                     <span aria-hidden="true">&#9654;</span>
                     <span>START GAME</span>
                   </button>
                   <button id="btnLobbyReady" class="launch-btn-ready hidden" type="button">
-                    <span id="lobbyReadyLabel">READY</span>
+                    <span id="lobbyReadyLabel">READY UP</span>
                   </button>
                 </div>
               </div>
@@ -253,6 +270,7 @@
             </div>
             <button id="btnRefreshHistory" class="btn-sm btn-gold-outline" type="button">Refresh</button>
           </div>
+          <div id="historyPlayerFilterBar" class="history-filter-bar hidden"></div>
           <div id="historyList" class="history-list"></div>
           <div id="historyDetail" class="history-detail-host hidden"></div>
         </main>
@@ -281,6 +299,7 @@
               <span id="roomChatSub" class="chat-sub hidden">Room chat</span>
             </div>
             <div style="display:flex;align-items:center;gap:8px;">
+              <button id="btnToggleChatChime" class="cp-chime-btn" type="button" title="Mention &amp; whisper chime: On" aria-label="Toggle mention chime" aria-pressed="true">&#9834;</button>
               <button id="btnCollapseChat" class="btn-sm btn-ghost" type="button" style="height:22px;padding:0 8px;font-size:10px;">Collapse</button>
             </div>
           </div>
@@ -294,14 +313,20 @@
               <button id="btnDismissPin" class="btn-pin-act" type="button" aria-label="Dismiss">&times;</button>
             </div>
           </div>
-          <div id="globalChatFeed" class="chat-feed"></div>
-          <div id="roomChatFeed" class="chat-feed hidden"></div>
+          <div class="chat-feed-wrap">
+            <div id="globalChatFeed" class="chat-feed"></div>
+            <div id="roomChatFeed" class="chat-feed hidden"></div>
+            <button id="btnChatJumpLatest" class="chat-jump-btn hidden" type="button">&#8595; New messages</button>
+          </div>
+          <div id="chatReplyBar" class="chat-reply-bar hidden"></div>
           <form id="globalChatForm" class="chat-input-bar" autocomplete="off">
-            <input id="globalChatInput" class="chat-input-field" type="text" maxlength="200" placeholder="Say something in Ants & Uncles..." />
+            <input id="globalChatInput" class="chat-input-field" type="text" maxlength="300" placeholder="Message Ants &amp; Uncles... (/ commands, @ mention)" />
+            <span id="globalChatCharCount" class="chat-char-count hidden"></span>
             <button id="globalChatSendBtn" class="btn-sm btn-emerald" type="submit">Send</button>
           </form>
           <form id="roomChatForm" class="chat-input-bar hidden" autocomplete="off">
-            <input id="roomChatInput" class="chat-input-field" type="text" maxlength="100" placeholder="Message room..." />
+            <input id="roomChatInput" class="chat-input-field" type="text" maxlength="100" placeholder="Message room... (/ commands, @ mention)" />
+            <span id="roomChatCharCount" class="chat-char-count hidden"></span>
             <button class="btn-sm btn-emerald" type="submit">Send</button>
           </form>
         </section>
@@ -319,13 +344,17 @@
       </div>
 
       <div id="sidebarResizeHandle" class="resize-handle-v" title="Drag to resize sidebar"></div>
+      <div id="mobileDrawerBackdrop" class="mobile-drawer-backdrop hidden" aria-hidden="true"></div>
 
       <!-- ==================== RIGHT ONLINE PLAYERS SIDEBAR ==================== -->
       <aside id="rightSidebar" class="sidebar">
         <div class="sidebar-head">
           <div class="sidebar-title-row">
             <span class="sidebar-title">Online Players</span>
-            <span id="sidebarOnlineBadge" class="count-badge">0</span>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span id="sidebarOnlineBadge" class="count-badge">0</span>
+              <button id="btnCloseMobileSidebar" class="btn-close-drawer" type="button" aria-label="Close Players Drawer">&times;</button>
+            </div>
           </div>
           <div class="seg-mini" id="sidebarFilterTabs">
             <button class="active" type="button" data-pfilter="all">Everyone</button>
@@ -765,6 +794,7 @@
 
   <script src="../src/themes.js"></script>
   <script src="../src/lobby_pool.js"></script>
+  <script src="../src/lobby_teams.js"></script>
   <script src="../src/map_catalog.js"></script>
   <script src="../../web/front/name_letters.js"></script>
   <script src="../../web/front/lobby_net.js"></script>
@@ -773,6 +803,7 @@
   <script src="match_detail.js"></script>
   <script src="match_history.js"></script>
   <script src="ui_modals.js"></script>
+  <script src="chat_plus.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

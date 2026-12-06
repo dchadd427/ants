@@ -17,6 +17,7 @@ const net = require('net');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
 const { WebSocketServer } = require('ws');
+const { validMapName, findMapFileInDir } = require('../src/map_cache');
 
 const ELECTRON_DIR = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(ELECTRON_DIR, '..');
@@ -49,6 +50,7 @@ loadEnvFile(path.join(ELECTRON_DIR, '.env.local'));
 loadEnvFile(path.join(ELECTRON_DIR, '.env'));
 
 const HOST = '127.0.0.1';
+const LISTEN_HOST = process.env.ANTS_DEV_LISTEN_HOST || '0.0.0.0';
 const PROXY_PORT = Number(process.env.ANTS_DEV_PORT || 8080);
 const WEB_UPSTREAM_PORT = Number(process.env.ANTS_WEB_UPSTREAM_PORT || 8088);
 const TCP_PORT = 4001;
@@ -97,12 +99,96 @@ function resolveSafeSubpath(baseDir, urlSubpath) {
   } catch (_err) {
     return null;
   }
+  if (!decoded || decoded.includes('\0') || decoded.includes('\\')) return null;
   const rel = decoded.replace(/^\/+/, '');
-  if (!rel || rel.includes('\0') || rel.includes('..')) return null;
-  const full = path.resolve(baseDir, rel);
-  const rootWithSep = baseDir.endsWith(path.sep) ? baseDir : baseDir + path.sep;
-  if (full !== baseDir && !full.startsWith(rootWithSep)) return null;
+  if (!rel) return null;
+  const segments = rel.split('/');
+  if (segments.some((seg) => !seg || seg === '.' || seg === '..')) return null;
+  const resolvedBase = path.resolve(baseDir);
+  const full = path.resolve(resolvedBase, rel);
+  const rootWithSep = resolvedBase.endsWith(path.sep) ? resolvedBase : resolvedBase + path.sep;
+  if (full !== resolvedBase && !full.startsWith(rootWithSep)) return null;
   return full;
+}
+
+/**
+ * Resolve a GET /maps/files/<rawSubpath> request against local Community-Maps
+ * and Original-Ants/Maps folders with strict percent-decoding, validMapName,
+ * traversal rejection via resolveSafeSubpath, and exact or case-insensitive match.
+ *
+ * Returns:
+ *   - { status: 'found', filePath, decoded }
+ *   - { status: 'miss', decoded }    -> valid map name not on local disk (fall through to upstream ants_server)
+ *   - { status: 'invalid' }          -> bad percent-encoding, traversal, or invalid map filename (return 404)
+ */
+function resolveLocalMapFile(rawUrlSubpath, communityDir, officialDir) {
+  if (typeof rawUrlSubpath !== 'string' || !rawUrlSubpath) {
+    return { status: 'invalid' };
+  }
+  let decoded = '';
+  try {
+    decoded = decodeURIComponent(rawUrlSubpath);
+  } catch (_err) {
+    return { status: 'invalid' };
+  }
+  if (!decoded || decoded.includes('\0') || decoded.includes('/') || decoded.includes('\\')) {
+    return { status: 'invalid' };
+  }
+  if (!validMapName(decoded)) {
+    return { status: 'invalid' };
+  }
+
+  const dirs = [
+    communityDir || path.join(REPO_ROOT, 'Community-Maps'),
+    officialDir || path.join(REPO_ROOT, 'Original-Ants', 'Maps'),
+  ];
+  for (const dir of dirs) {
+    const exactTarget = resolveSafeSubpath(dir, rawUrlSubpath);
+    if (exactTarget) {
+      try {
+        if (fs.existsSync(exactTarget) && fs.statSync(exactTarget).isFile()) {
+          return { status: 'found', filePath: exactTarget, decoded };
+        }
+      } catch (_err) {}
+    }
+    const ciMatch = findMapFileInDir(dir, decoded);
+    if (ciMatch) {
+      const verified = resolveSafeSubpath(dir, encodeURIComponent(path.basename(ciMatch)));
+      if (verified) {
+        return { status: 'found', filePath: verified, decoded };
+      }
+    }
+  }
+  return { status: 'miss', decoded };
+}
+
+function serveLocalMapFileRequest(req, res, rawUrlSubpath, communityDir, officialDir) {
+  const result = resolveLocalMapFile(rawUrlSubpath, communityDir, officialDir);
+  if (result.status === 'invalid') {
+    addCorsHeaders(req, res);
+    res.writeHead(404, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+    res.end('Not found');
+    return true;
+  }
+  if (result.status === 'found') {
+    try {
+      const data = fs.readFileSync(result.filePath);
+      addCorsHeaders(req, res);
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Cache-Control': 'no-cache, must-revalidate',
+        'Content-Length': data.length,
+      });
+      res.end(req.method === 'HEAD' ? undefined : data);
+      return true;
+    } catch (_err) {
+      return false;
+    }
+  }
+  return false;
 }
 
 const SERVER_ONLY = process.argv.includes('--server-only');
@@ -259,6 +345,22 @@ function parseCookies(header) {
   return out;
 }
 
+function sanitizeRoomCode(raw) {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.trim();
+  return /^[A-Za-z0-9_-]{1,32}$/.test(cleaned) ? cleaned : '';
+}
+
+function sanitizeRoomColors(raw) {
+  if (!Array.isArray(raw)) return null;
+  const out = ['', '', '', ''];
+  for (let i = 0; i < 4; i++) {
+    const val = typeof raw[i] === 'string' ? raw[i].trim() : '';
+    out[i] = /^#[0-9a-fA-F]{6}$/.test(val) ? val.toLowerCase() : '';
+  }
+  return out;
+}
+
 function sanitizeUsername(raw) {
   if (typeof raw !== 'string') return '';
   const cleaned = raw.replace(/[^\x20-\x7e]/g, '').trim().slice(0, 24);
@@ -404,7 +506,46 @@ function proxyRawWebSocket(req, clientSocket, head, targetPort) {
 
 // ---- Local Dev Hub (JSON v1 Protocol + Dev Login) ---------------------------
 
-function createDevHub() {
+const ALLOWED_REACTIONS = new Set(['\ud83d\udc4d', '\ud83d\udd25', '\ud83d\ude02', '\ud83d\udc1c', '\ud83c\udfc6', '\ud83d\udc80']);
+const MAX_REACTION_TRACKED_MESSAGES = 200;
+
+function sanitizeReplyTo(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const rawAuthor = typeof raw.author === 'string' ? raw.author : (typeof raw.name === 'string' ? raw.name : '');
+  const author = rawAuthor
+    ? rawAuthor.replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 32)
+    : '';
+  if (!author) return null;
+  const text = typeof raw.text === 'string'
+    ? raw.text.replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 140)
+    : '';
+  const id = Number.isInteger(raw.id) && raw.id > 0 ? raw.id : null;
+  return id ? { id, author, text } : { author, text };
+}
+
+function parseSlashTargetArgs(argRest) {
+  const s = String(argRest || '').trim();
+  if (!s) return { target: '', rest: '' };
+  if (s.startsWith('"')) {
+    const endQuote = s.indexOf('"', 1);
+    if (endQuote > 1) {
+      return {
+        target: s.slice(1, endQuote).trim(),
+        rest: s.slice(endQuote + 1).trim(),
+      };
+    }
+  }
+  const spaceIdx = s.search(/\s/);
+  if (spaceIdx === -1) return { target: s, rest: '' };
+  return {
+    target: s.slice(0, spaceIdx).trim(),
+    rest: s.slice(spaceIdx + 1).trim(),
+  };
+}
+
+function createDevHub(hubOpts) {
+  const opts = hubOpts && typeof hubOpts === 'object' ? hubOpts : {};
+  const roleOverrides = opts.roles && typeof opts.roles === 'object' ? opts.roles : null;
   const discordCfg = getDiscordOAuthConfig();
   const wss = new WebSocketServer({ noServer: true });
   const clients = new Map(); // ws -> { id, user, here }
@@ -436,19 +577,127 @@ function createDevHub() {
   }
   const oauthStates = new Map(); // state -> { exp, nonce }
   const completedNonces = new Map(); // nonce -> { exp, user }
+  let nextMsgId = 1;
   const chatHistory = [
-    { name: 'System', text: 'Local Dev Hub connected (127.0.0.1:' + PROXY_PORT + ').', sys: true, at: Math.floor(Date.now() / 1000) },
+    { id: nextMsgId++, name: 'System', text: 'Local Dev Hub connected (127.0.0.1:' + PROXY_PORT + ').', sys: true, at: Math.floor(Date.now() / 1000) },
   ];
+  const messageReactions = new Map(); // msgId -> Map<emoji, Set<userName>>
   const mutedUsers = new Map(); // lowercase name -> expiresAtMs
   const bannedUsers = new Set(); // lowercase name
+  const roomColors = new Map(); // roomCode -> [hexOrEmpty x 4]
   let pinnedAnnouncement = null;
   let nextClientId = 1;
 
+  function serializeReactions(msgId) {
+    const byEmoji = messageReactions.get(msgId);
+    if (!byEmoji || byEmoji.size === 0) return {};
+    const out = {};
+    for (const [emoji, users] of byEmoji.entries()) {
+      if (users && users.size > 0) out[emoji] = Array.from(users);
+    }
+    return out;
+  }
+
+  function findSocketsForUser(targetName) {
+    const lower = String(targetName || '').trim().toLowerCase();
+    if (!lower) return [];
+    const matched = [];
+    for (const [peerWs, peerInfo] of clients.entries()) {
+      if (peerInfo.user && peerInfo.user.toLowerCase() === lower) {
+        matched.push([peerWs, peerInfo]);
+      }
+    }
+    return matched;
+  }
+
+  function recordAndBroadcastLine(opts) {
+    const id = nextMsgId++;
+    const at = Math.floor(Date.now() / 1000);
+    const entry = {
+      id,
+      name: String(opts.name || 'Player'),
+      text: String(opts.text || ''),
+      at,
+    };
+    if (opts.role) entry.role = opts.role;
+    if (opts.mod) entry.mod = true;
+    if (opts.sys) entry.sys = true;
+    if (opts.emote) entry.emote = true;
+    if (opts.replyTo) entry.replyTo = opts.replyTo;
+    chatHistory.push(entry);
+    if (chatHistory.length > MAX_CHAT_HISTORY) chatHistory.shift();
+    broadcast({ t: 'line', ...entry });
+    return entry;
+  }
+
+  function deliverWhisper(senderWs, senderInfo, targetRaw, textRaw, inviteCodeRaw) {
+    if (!senderInfo.user) {
+      sendWs(senderWs, { t: 'err', code: 'login' });
+      return;
+    }
+    const lowerSender = senderInfo.user.toLowerCase();
+    if (bannedUsers.has(lowerSender)) {
+      sendWs(senderWs, { t: 'err', code: 'banned' });
+      return;
+    }
+    const muteExp = mutedUsers.get(lowerSender) || 0;
+    if (muteExp > Date.now()) {
+      sendWs(senderWs, { t: 'err', code: 'muted' });
+      return;
+    }
+    const target = typeof targetRaw === 'string' ? targetRaw.replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 32) : '';
+    const text = typeof textRaw === 'string' ? textRaw.replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 280) : '';
+    if (!target || !text) {
+      sendWs(senderWs, { t: 'reply', c: 'w', r: 'usage', text: 'Usage: /w PLAYER MESSAGE' });
+      return;
+    }
+    if (target.toLowerCase() === lowerSender) {
+      sendWs(senderWs, { t: 'reply', c: 'w', r: 'self', text: 'You cannot whisper yourself.' });
+      return;
+    }
+    const recipientSockets = findSocketsForUser(target);
+    if (!recipientSockets.length) {
+      sendWs(senderWs, { t: 'reply', c: 'w', r: 'nobody', text: `${target} is not online right now.` });
+      return;
+    }
+    const recipientName = recipientSockets[0][1].user;
+    const cleanInvite = sanitizeRoomCode(inviteCodeRaw);
+    const payload = {
+      t: 'whisper',
+      id: nextMsgId++,
+      from: senderInfo.user,
+      to: recipientName,
+      text,
+      at: Math.floor(Date.now() / 1000),
+    };
+    if (cleanInvite) payload.inviteCode = cleanInvite;
+
+    // Deliver strictly to sender sockets and recipient sockets — NEVER broadcast.
+    const delivered = new Set();
+    for (const [peerWs] of findSocketsForUser(senderInfo.user)) {
+      if (!delivered.has(peerWs)) {
+        delivered.add(peerWs);
+        sendWs(peerWs, payload);
+      }
+    }
+    if (!delivered.has(senderWs)) {
+      delivered.add(senderWs);
+      sendWs(senderWs, payload);
+    }
+    for (const [peerWs] of recipientSockets) {
+      if (!delivered.has(peerWs)) {
+        delivered.add(peerWs);
+        sendWs(peerWs, payload);
+      }
+    }
+  }
+
   function roleOfUser(user) {
     if (!user) return 'none';
+    if (roleOverrides && typeof roleOverrides[user] === 'string') return roleOverrides[user];
     const profile = userProfiles.get(user);
-    if (profile && typeof profile.role === 'string') return profile.role;
-    const fallback = String(process.env.ANTS_HUB_DEV_ROLE || 'admin').trim().toLowerCase();
+    if (profile && typeof profile.role === 'string' && profile.role !== 'dev') return profile.role;
+    const fallback = String(opts.defaultRole || process.env.ANTS_HUB_DEV_ROLE || 'admin').trim().toLowerCase();
     return fallback === 'admin' || fallback === 'mod' || fallback === 'none' ? fallback : 'admin';
   }
 
@@ -470,14 +719,15 @@ function createDevHub() {
   function buildYouPayload(user) {
     if (!user) return null;
     const profile = userProfiles.get(user);
+    const resolvedRole = roleOfUser(user);
     if (profile) {
       return {
         name: profile.name,
-        role: profile.role || 'dev',
+        role: resolvedRole,
         ...(profile.avatar ? { avatar: profile.avatar } : {}),
       };
     }
-    return { name: user, role: 'dev' };
+    return { name: user, role: resolvedRole };
   }
 
   function formatHubMapLabel(rawMap) {
@@ -588,7 +838,7 @@ function createDevHub() {
       queryUser = parsed.searchParams.get('user') || '';
     } catch (_err) {}
     const user = sanitizeUsername(cookies[COOKIE_NAME] || queryUser || '');
-    const info = { id: nextClientId++, user, here: { at: 'home' }, pingMs: null };
+    const info = { id: nextClientId++, user, here: { at: 'home' }, colorRoom: '', pingMs: null };
     clients.set(ws, info);
 
     sendWs(ws, {
@@ -646,6 +896,83 @@ function createDevHub() {
         broadcastPresence();
         return;
       }
+      if (msg.t === 'room_colors_sync') {
+        const room = sanitizeRoomCode(msg.room);
+        info.colorRoom = room;
+        if (room) {
+          const saved = roomColors.get(room) || ['', '', '', ''];
+          sendWs(ws, { t: 'room_colors', room, colors: saved.slice() });
+        }
+        return;
+      }
+      if (msg.t === 'room_colors') {
+        const room = sanitizeRoomCode(msg.room);
+        const colors = sanitizeRoomColors(msg.colors);
+        if (!room || !colors) return;
+        info.colorRoom = room;
+        const hasAny = colors.some((c) => Boolean(c));
+        if (!hasAny) {
+          roomColors.delete(room);
+        } else {
+          if (!roomColors.has(room) && roomColors.size >= 500) {
+            const oldestKey = roomColors.keys().next().value;
+            if (oldestKey !== undefined) roomColors.delete(oldestKey);
+          }
+          roomColors.set(room, colors);
+        }
+        const payload = { t: 'room_colors', room, colors };
+        for (const [peerWs, peerInfo] of clients.entries()) {
+          if (peerInfo.colorRoom === room || (peerInfo.here && peerInfo.here.code === room)) {
+            sendWs(peerWs, payload);
+          }
+        }
+        return;
+      }
+      if (msg.t === 'whisper') {
+        deliverWhisper(ws, info, msg.to, msg.text, msg.inviteCode);
+        return;
+      }
+      if (msg.t === 'react') {
+        if (!info.user) {
+          sendWs(ws, { t: 'err', code: 'login' });
+          return;
+        }
+        const lowerUser = info.user.toLowerCase();
+        if (bannedUsers.has(lowerUser)) {
+          sendWs(ws, { t: 'err', code: 'banned' });
+          return;
+        }
+        const msgId = Number(msg.id);
+        const emoji = typeof msg.emoji === 'string' ? msg.emoji : '';
+        if (!Number.isInteger(msgId) || msgId <= 0 || !ALLOWED_REACTIONS.has(emoji)) return;
+
+        let byEmoji = messageReactions.get(msgId);
+        if (!byEmoji) {
+          if (messageReactions.size >= MAX_REACTION_TRACKED_MESSAGES) {
+            const oldestId = messageReactions.keys().next().value;
+            if (oldestId !== undefined) messageReactions.delete(oldestId);
+          }
+          byEmoji = new Map();
+          messageReactions.set(msgId, byEmoji);
+        }
+        let users = byEmoji.get(emoji);
+        if (!users) {
+          users = new Set();
+          byEmoji.set(emoji, users);
+        }
+        if (users.has(info.user)) users.delete(info.user);
+        else users.add(info.user);
+        if (users.size === 0) byEmoji.delete(emoji);
+
+        const serialized = serializeReactions(msgId);
+        const histEntry = chatHistory.find((entry) => entry && entry.id === msgId);
+        if (histEntry) {
+          if (Object.keys(serialized).length > 0) histEntry.reactions = serialized;
+          else delete histEntry.reactions;
+        }
+        broadcast({ t: 'react', id: msgId, reactions: serialized });
+        return;
+      }
       if (msg.t === 'say') {
         if (!info.user) {
           sendWs(ws, { t: 'err', code: 'login' });
@@ -665,17 +992,62 @@ function createDevHub() {
         }
 
         const role = roleOfUser(info.user);
+        const replyTo = sanitizeReplyTo(msg.replyTo);
         if (rawText.startsWith('/') && !rawText.startsWith('//')) {
           const parts = rawText.slice(1).trim().split(/\s+/);
           const cmd = (parts[0] || '').toLowerCase();
           const argRest = rawText.slice(1 + cmd.length).trim();
           if (cmd === 'help') {
             const cmds = isAdmin(role)
-              ? '/help, /pin TEXT, /unpin, /mute NAME MIN, /unmute NAME, /kick NAME, /ban NAME, /unban NAME, /mutes, /bans'
+              ? '/help, /me ACTION, /w NAME MSG, /invite NAME [CODE], /pin TEXT, /unpin, /announce MSG, /mute NAME MIN, /unmute NAME, /kick NAME, /rename NAME [NEW], /inspect NAME, /del ID, /ban NAME, /unban NAME, /mutes, /bans'
               : isMod(role)
-              ? '/help, /pin TEXT, /unpin, /mute NAME MIN, /unmute NAME, /kick NAME, /mutes'
-              : '/help';
+              ? '/help, /me ACTION, /w NAME MSG, /invite NAME [CODE], /pin TEXT, /unpin, /announce MSG, /mute NAME MIN, /unmute NAME, /kick NAME, /rename NAME [NEW], /inspect NAME, /del ID, /mutes'
+              : '/help, /me ACTION, /w NAME MSG, /invite NAME [CODE]';
             sendWs(ws, { t: 'reply', c: 'help', r: 'list', text: `Available commands: ${cmds}` });
+            return;
+          }
+          if (cmd === 'me') {
+            if (!argRest) {
+              sendWs(ws, { t: 'reply', c: 'me', r: 'usage', text: 'Usage: /me ACTION' });
+              return;
+            }
+            recordAndBroadcastLine({
+              name: info.user,
+              text: argRest.slice(0, 280),
+              role,
+              mod: isMod(role),
+              emote: true,
+            });
+            return;
+          }
+          if (cmd === 'w' || cmd === 'msg') {
+            const parsed = parseSlashTargetArgs(argRest);
+            deliverWhisper(ws, info, parsed.target, parsed.rest, '');
+            return;
+          }
+          if (cmd === 'invite') {
+            const parsed = parseSlashTargetArgs(argRest);
+            const code = sanitizeRoomCode(parsed.rest);
+            const inviteText = code
+              ? `Invited you to join lobby ${code}.`
+              : 'Invited you to join a match!';
+            deliverWhisper(ws, info, parsed.target, inviteText, code);
+            return;
+          }
+          if (cmd === 'announce' && isMod(role)) {
+            if (!argRest) {
+              sendWs(ws, { t: 'reply', c: 'announce', r: 'usage', text: 'Usage: /announce MESSAGE' });
+              return;
+            }
+            const cleanAnnounce = argRest.slice(0, 240);
+            pinnedAnnouncement = { text: cleanAnnounce, by: info.user, at: Math.floor(Date.now() / 1000) };
+            broadcast({ t: 'pin', text: pinnedAnnouncement.text, by: pinnedAnnouncement.by });
+            recordAndBroadcastLine({
+              name: 'Announcement',
+              text: `${info.user}: ${cleanAnnounce}`,
+              sys: true,
+            });
+            sendWs(ws, { t: 'ok', action: 'announce', text: 'Announcement broadcast and pinned.' });
             return;
           }
           if (cmd === 'pin' && isMod(role)) {
@@ -694,11 +1066,29 @@ function createDevHub() {
             sendWs(ws, { t: 'ok', action: 'unpin', text: 'Pinned announcement cleared.' });
             return;
           }
+          if (cmd === 'del' && isMod(role)) {
+            const targetId = Number(parts[1]);
+            if (!Number.isInteger(targetId) || targetId <= 0) {
+              sendWs(ws, { t: 'reply', c: 'del', r: 'usage', text: 'Usage: /del MESSAGE_ID' });
+              return;
+            }
+            const idx = chatHistory.findIndex((entry) => entry && entry.id === targetId);
+            if (idx !== -1) chatHistory.splice(idx, 1);
+            messageReactions.delete(targetId);
+            broadcast({ t: 'del', id: targetId });
+            sendWs(ws, { t: 'ok', action: 'del', text: `Deleted message #${targetId}.` });
+            return;
+          }
           if (cmd === 'mute' && isMod(role)) {
-            const target = (parts[1] || '').trim();
-            const mins = Math.max(1, Math.min(10080, Number(parts[2]) || 10));
+            const parsed = parseSlashTargetArgs(argRest);
+            const target = parsed.target;
+            const mins = Math.max(1, Math.min(10080, Number(parsed.rest) || 10));
             if (!target) {
               sendWs(ws, { t: 'reply', c: 'mute', r: 'usage', text: 'Usage: /mute NAME MINUTES' });
+              return;
+            }
+            if (target.toLowerCase() === lowerUser) {
+              sendWs(ws, { t: 'reply', c: 'mute', r: 'self', text: 'You cannot mute yourself.' });
               return;
             }
             mutedUsers.set(target.toLowerCase(), Date.now() + mins * 60 * 1000);
@@ -706,7 +1096,8 @@ function createDevHub() {
             return;
           }
           if (cmd === 'unmute' && isMod(role)) {
-            const target = (parts[1] || '').trim();
+            const parsed = parseSlashTargetArgs(argRest);
+            const target = parsed.target;
             if (!target) {
               sendWs(ws, { t: 'reply', c: 'unmute', r: 'usage', text: 'Usage: /unmute NAME' });
               return;
@@ -725,38 +1116,98 @@ function createDevHub() {
             return;
           }
           if (cmd === 'kick' && isMod(role)) {
-            const target = (parts[1] || '').trim().toLowerCase();
+            const parsed = parseSlashTargetArgs(argRest);
+            const target = parsed.target;
             if (!target) {
               sendWs(ws, { t: 'reply', c: 'kick', r: 'usage', text: 'Usage: /kick NAME' });
               return;
             }
-            let kicked = 0;
-            for (const [clientWs, clientInfo] of clients.entries()) {
-              if (clientInfo.user && clientInfo.user.toLowerCase() === target) {
-                try { clientWs.close(4001, 'Kicked'); } catch (_err) {}
-                kicked++;
-              }
+            if (target.toLowerCase() === lowerUser) {
+              sendWs(ws, { t: 'reply', c: 'kick', r: 'self', text: 'You cannot kick yourself.' });
+              return;
             }
-            sendWs(ws, { t: 'ok', action: 'kick', text: kicked ? `Kicked ${parts[1]}.` : `User ${parts[1]} not online.` });
+            let kicked = 0;
+            for (const [clientWs] of findSocketsForUser(target)) {
+              try { clientWs.close(4001, 'Kicked'); } catch (_err) {}
+              kicked++;
+            }
+            sendWs(ws, { t: 'ok', action: 'kick', text: kicked ? `Kicked ${target}.` : `User ${target} not online.` });
+            return;
+          }
+          if (cmd === 'rename' && isMod(role)) {
+            const parsed = parseSlashTargetArgs(argRest);
+            const target = parsed.target;
+            if (!target) {
+              sendWs(ws, { t: 'reply', c: 'rename', r: 'usage', text: 'Usage: /rename NAME [NEW_NAME]' });
+              return;
+            }
+            const nextName = sanitizeUsername(parsed.rest) || `Player_${Math.floor(1000 + Math.random() * 9000)}`;
+            const matched = findSocketsForUser(target);
+            if (!matched.length) {
+              sendWs(ws, { t: 'reply', c: 'rename', r: 'nobody', text: `User ${target} is not online.` });
+              return;
+            }
+            for (const [clientWs, clientInfo] of matched) {
+              clientInfo.user = nextName;
+              sendWs(clientWs, { t: 'you', you: buildYouPayload(nextName) });
+            }
+            broadcastPresence();
+            sendWs(ws, { t: 'ok', action: 'rename', text: `Renamed ${target} to ${nextName}.` });
+            return;
+          }
+          if (cmd === 'inspect' && isMod(role)) {
+            const parsed = parseSlashTargetArgs(argRest);
+            const target = parsed.target;
+            if (!target) {
+              sendWs(ws, { t: 'reply', c: 'inspect', r: 'usage', text: 'Usage: /inspect NAME' });
+              return;
+            }
+            const matched = findSocketsForUser(target);
+            const lowerTarget = target.toLowerCase();
+            const isMuted = (mutedUsers.get(lowerTarget) || 0) > Date.now();
+            const isBanned = bannedUsers.has(lowerTarget);
+            if (!matched.length) {
+              sendWs(ws, {
+                t: 'reply',
+                c: 'inspect',
+                r: 'ok',
+                text: `${target}: offline · muted=${isMuted ? 'yes' : 'no'} · banned=${isBanned ? 'yes' : 'no'}`,
+              });
+              return;
+            }
+            const sample = matched[0][1];
+            const hereAt = (sample.here && sample.here.at) || 'home';
+            const pingStr = typeof sample.pingMs === 'number' ? `${sample.pingMs}ms` : 'n/a';
+            const targetRole = roleOfUser(sample.user);
+            sendWs(ws, {
+              t: 'reply',
+              c: 'inspect',
+              r: 'ok',
+              text: `${sample.user}: online (${matched.length} conn) · role=${targetRole} · state=${hereAt} · ping=${pingStr} · muted=${isMuted ? 'yes' : 'no'} · banned=${isBanned ? 'yes' : 'no'}`,
+            });
             return;
           }
           if (cmd === 'ban' && isAdmin(role)) {
-            const target = (parts[1] || '').trim();
+            const parsed = parseSlashTargetArgs(argRest);
+            const target = parsed.target;
             if (!target) {
               sendWs(ws, { t: 'reply', c: 'ban', r: 'usage', text: 'Usage: /ban NAME' });
               return;
             }
+            if (target.toLowerCase() === lowerUser) {
+              sendWs(ws, { t: 'reply', c: 'ban', r: 'self', text: 'You cannot ban yourself.' });
+              return;
+            }
             bannedUsers.add(target.toLowerCase());
-            for (const [clientWs, clientInfo] of clients.entries()) {
-              if (clientInfo.user && clientInfo.user.toLowerCase() === target.toLowerCase()) {
-                try { clientWs.close(4003, 'Banned'); } catch (_err) {}
-              }
+            for (const [clientWs] of findSocketsForUser(target)) {
+              try { clientWs.close(4003, 'Banned'); } catch (_err) {}
             }
             sendWs(ws, { t: 'ok', action: 'ban', text: `Banned ${target}.` });
             return;
           }
           if (cmd === 'unban' && isAdmin(role)) {
-            const target = (parts[1] || '').trim();
+            const parsed = parseSlashTargetArgs(argRest);
+            const target = parsed.target;
             if (!target) {
               sendWs(ws, { t: 'reply', c: 'unban', r: 'usage', text: 'Usage: /unban NAME' });
               return;
@@ -775,10 +1226,14 @@ function createDevHub() {
         }
 
         const text = rawText.startsWith('//') ? rawText.slice(1) : rawText;
-        const line = { t: 'line', name: info.user, text, mod: isMod(role), at: Math.floor(Date.now() / 1000) };
-        chatHistory.push({ name: line.name, text: line.text, mod: line.mod, at: line.at });
-        if (chatHistory.length > MAX_CHAT_HISTORY) chatHistory.shift();
-        broadcast(line);
+        recordAndBroadcastLine({
+          name: info.user,
+          text,
+          role,
+          mod: isMod(role),
+          emote: msg.emote === true,
+          replyTo,
+        });
       }
     });
 
@@ -1203,7 +1658,18 @@ async function main() {
       if (handled) return;
     }
 
-    // 2. Local Community-Maps previews before falling back to ants_server approved/test previews
+    // 2. Local Community-Maps / Original-Ants map files & previews before falling back to ants_server approved maps
+    if ((req.method === 'GET' || req.method === 'HEAD') && p.startsWith('/maps/files/')) {
+      const handled = serveLocalMapFileRequest(
+        req,
+        res,
+        p.slice('/maps/files/'.length),
+        path.join(REPO_ROOT, 'Community-Maps'),
+        path.join(REPO_ROOT, 'Original-Ants', 'Maps')
+      );
+      if (handled) return;
+    }
+
     if (p.startsWith('/maps/previews/')) {
       const target = resolveSafeSubpath(
         path.join(REPO_ROOT, 'Community-Maps', 'previews'),
@@ -1251,11 +1717,13 @@ async function main() {
       p === '/themes.css' ||
       p === '/map_picker.css' ||
       p === '/match_detail.css' ||
+      p === '/chat_plus.css' ||
       p === '/app.js' ||
       p === '/platform_bridge.js' ||
       p === '/match_detail.js' ||
       p === '/match_history.js' ||
       p === '/map_picker.js' ||
+      p === '/chat_plus.js' ||
       p === '/ui_modals.js'
     ) {
       if (serveStaticFile(res, path.join(ELECTRON_DIR, 'renderer', p.slice(1)))) return;
@@ -1287,8 +1755,15 @@ async function main() {
     ) {
       if (serveStaticFile(res, path.join(REPO_ROOT, 'web', p.slice(1)))) return;
     }
-    if (p === '/src/themes.js' || p === '/src/lobby_pool.js' || p === '/src/map_catalog.js') {
+    if (p === '/src/themes.js' || p === '/src/lobby_pool.js' || p === '/src/lobby_teams.js' || p === '/src/map_catalog.js') {
       if (serveStaticFile(res, path.join(ELECTRON_DIR, 'src', p.slice('/src/'.length)))) return;
+    }
+    if (p.startsWith('/mapmaker_atlas_3d/')) {
+      const target = resolveSafeSubpath(
+        path.join(REPO_ROOT, 'assets', 'ui_3d', 'mapmaker_atlas_3d'),
+        p.slice('/mapmaker_atlas_3d/'.length)
+      );
+      if (target && serveStaticFile(res, target)) return;
     }
     if (p.startsWith('/assets/')) {
       const target = resolveSafeSubpath(path.join(REPO_ROOT, 'assets'), p.slice('/assets/'.length));
@@ -1352,7 +1827,7 @@ async function main() {
 
   await new Promise((resolve, reject) => {
     httpServer.once('error', reject);
-    httpServer.listen(PROXY_PORT, HOST, resolve);
+    httpServer.listen(PROXY_PORT, LISTEN_HOST, resolve);
   });
 
   const ready = await waitForPort(REPLAY_PORT, '/lobbies', 10000);
@@ -1398,7 +1873,21 @@ async function main() {
   startElectronClient();
 }
 
-main().catch((err) => {
-  console.error('[dev_stack] Fatal error:', err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error('[dev_stack] Fatal error:', err);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  resolveSafeSubpath,
+  resolveLocalMapFile,
+  serveLocalMapFileRequest,
+  sanitizeRoomCode,
+  sanitizeRoomColors,
+  ALLOWED_REACTIONS,
+  sanitizeReplyTo,
+  parseSlashTargetArgs,
+  createDevHub,
+};

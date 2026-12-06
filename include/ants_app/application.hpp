@@ -31,6 +31,7 @@
 #include "ants_replay/recorder.hpp"
 #include "ants_sim/sim_engine.hpp"
 #include "ants_app/renderer.hpp"
+#include "ants_app/team_colors.hpp"
 #include "ants_app/hud.hpp"
 #include "ants_app/scorecard.hpp"
 #include "ants_app/screen_button.hpp"
@@ -123,8 +124,11 @@ struct ApplicationConfig {
     ViewMode view_mode{ViewMode::View2D};
     bool view_mode_given{false};
     std::string lighting_preset{"day"};               // --lighting day|sunset|night|twilight|overcast (3D world lighting preset)
+    CustomTeamColors custom_team_colors{};            // --team-colors RRGGBB,... (optional 3D colony RGB overrides; 2D Classic ignores)
     std::string chd_path{"Original-Ants/ants.chd"};
     std::string maps_dir{"Original-Ants/Maps"};     // the folder whose `*.lvl` files are the map list (the original searches its Maps folder)
+    std::string map_server_url;                     // --map-server http(s)://... (desktop community map server; auto-derived from --join-url when empty)
+    std::string map_cache_dir;                      // --map-cache DIR (writable community map cache; defaults to <settings_dir>/maps_cache on desktop)
     std::string default_map_path;                   // --map: the map of a game that starts without the setup screen; empty: the map that the setup screen highlights (TREASURE.LVL, else the first of the list)
     std::string midi_path{"Original-Ants/INTRO.MID"};
     /// The folder that holds `Original-Ants/` and `assets/` for a game that was unpacked from a download (data_root.hpp), with a closing separator; empty: they are relative to the working folder, as they
@@ -921,6 +925,7 @@ private:
     std::unique_ptr<MapFetcher> map_fetcher_;             // see set_map_fetcher
     std::string map_wait_;                                // the Start's map that is being fetched (the match loads when it is here), else empty
     std::string map_asked_;                               // the room's map that was asked for ahead of the Start
+    bool map_asked_failed_{false};                        // true if the last fetch attempt for map_asked_ failed
     std::string player_name_;
     std::string local_player_name_;                       // the name of a local game (the system user, --name): what a single-player game after a network game shows again
     std::string window_title_;                            // what the window's title says now
@@ -1009,6 +1014,12 @@ private:
     void net_load_match();                                // the host said Start: load the map (a map that is not in the maps folder is fetched first: map_fetcher_), initialise the simulation, report
     void net_finish_load();                               // the map file is here: check its hash, load it, report (net_load_match, poll_map_fetch)
     void poll_map_fetch();                                // once a frame of a room: the room's map is asked for ahead of the Start, and a Start that waits for its map is carried on or failed
+    std::string effective_map_server_url() const;         // --map-server, else http(s)://host[:port] derived from --join-url / --server
+    std::string effective_map_cache_dir() const;          // --map-cache, else <settings_dir>/maps_cache on desktop (maps_dir on web / bare headless)
+    std::vector<std::string> map_search_dirs() const;     // maps_dir -> map_cache_dir -> <data_root>/Community-Maps
+    std::string resolve_local_map_path(const std::string& name_or_path, uint64_t expected_hash = 0) const;
+    bool fetch_map_blocking(const std::string& map_name, uint64_t expected_hash, std::string& out_path, std::string& error_out);
+    bool is_map_fetching(const std::string& map_name) const;
     void net_begin_match(bool rejoin = false, uint8_t countdown_seconds = 0);   // everybody loaded: the match runs on this machine (a rejoin: it was given a match that runs, see NetGame::Event::rejoin; `countdown_seconds`: protocol 21, the Begin said the first turn is held that long)
     void begin_net_countdown(uint8_t seconds);            // the countdown card of a room with two or more people: the count, the colors, the chat (hud.hpp start_match_countdown)
     void begin_local_countdown(uint8_t roster, uint32_t seconds);   // a game on this computer with --start-card-seconds: the countdown card, counted in the dialog's own 50 ms steps (tick_local_countdown), closed at 0

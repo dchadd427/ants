@@ -196,6 +196,8 @@ public:
         uint8_t my_seat{0};
         std::array<RoomSeat, 4> seats{};
         std::string map_file;                  // the host's choice (its file name), what a guest shows ("" before the host's first message)
+        std::string map_override_path;         // resolved full path when map_file lives in map_cache_dir or Community-Maps (for live preview)
+        bool map_downloading{false};           // true while MapFetcher is actively downloading map_file from the server
         std::string status;                    // replaces the prompt line while networked
         /// A line that the player is TYPING (the room's chat input, room_chat.hpp): `status_prefix` ("Say: ") and `status` (what is typed) are drawn as a typed line, in the prompt's two lines, and
         /// its END shows when it is longer; `status_caret` says whether the blinking caret is on. False: `status` is a text for the prompt, and what does not fit its box ends in "...".
@@ -327,6 +329,8 @@ private:
     bool fallback_logged_{false};         // the line that says the preview fell back to the minimap colors is logged once
 
     RoomView room_{};
+    MapSelectEntry resolved_room_entry_{};
+    std::string resolved_room_path_;
     std::function<void(const std::string& filename)> on_map_changed_{nullptr};
     std::function<void(bool)> on_fog_changed_{nullptr};
     void change_fog(bool on);

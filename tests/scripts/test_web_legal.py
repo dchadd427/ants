@@ -28,7 +28,7 @@ NOTICE = (
     'It is provided "as is", with no warranty of any kind, express or implied.',
     "Its authors are not liable for any damage, data loss or other problem from using it, including online play, the bots, the website and the servers.",
     "There is no promise that the online servers will be up: they may be slow, down, restarted or shut down at any time, with no notice.",
-    "It is an unofficial fan remake of the 1998 game Ants, not affiliated with or endorsed by the authors or owners of the original game.",
+    "It is an unofficial fan remake of the classic game Ants, not affiliated with or endorsed by the authors or owners of the original game.",
 )
 
 
@@ -105,7 +105,8 @@ class TheLegalPage(unittest.TestCase):
 
     def test_it_is_a_page_in_the_changelog_pages_look(self):
         self.assertTrue(self.page.startswith("<!DOCTYPE html>"))
-        self.assertRegex(self.page, r"<title>[^<]+ \u2014 Ants \(1998\)</title>")                      # (the form of every title: tests/scripts/test_web_seo.py reads them all)
+        self.assertRegex(self.page, r"<title>[^<]+ \u2014 Ants!</title>")                               # (the form of every title: tests/scripts/test_web_seo.py reads them all)
+        self.assertNotIn("1998", self.page)
         self.assertIn('<link rel="stylesheet" href="/front/classic.css">', self.page)
         self.assertIn('<link rel="stylesheet" href="/site_theme.css">', self.page)
         self.assertNotIn("#db4b13", self.page.lower())
@@ -278,7 +279,7 @@ class TheLegalPage(unittest.TestCase):
 
     def test_it_carries_the_credit_line_that_the_footer_had(self):
         code = self.main[self.main.index('<section class="panel" id="code">'):]
-        self.assertIn("Ants 1998 Native Engine Remake &amp; Port &bull; Built with C++17, WebAssembly &amp; SDL2", code)
+        self.assertIn("Ants! Native Engine &bull; Built with C++17, WebAssembly &amp; SDL2", code)
 
 
 class TheReadme(unittest.TestCase):

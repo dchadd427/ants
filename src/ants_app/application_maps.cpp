@@ -1,33 +1,226 @@
-// The map of a match of the network (Application::net_load_match): a map that the maps folder holds is loaded at once; a map that it does not (the web build: the players' maps are not in the page's file
-// system) is fetched first by the MapFetcher (map_fetch.hpp), which also checks its hash against the Start's. The match loads when the file is here and fails, with the reason on the status line, when it
-// cannot be had: the lock-step never waits on it (the room's load barrier does: 60 seconds, then the start is cancelled for everybody and the room is as it was).
+// Community & network map resolution and automatic download (Application::net_load_match, resolve_local_map_path):
+//   - Searches (1) map_select_.get_maps() (Original-Ants/Maps), (2) effective_map_cache_dir() (--map-cache or
+//     <settings_dir>/maps_cache), and (3) <data_root>/Community-Maps (exact then case-insensitive match).
+//   - When a required map is missing locally (or has a hash mismatch on net_load_match), requests an async download
+//     into effective_map_cache_dir() (never modifying Original-Ants/Maps on desktop!) via MapFetcher.
+//   - Lockstep never blocks on the download; poll_map_fetch() advances it once per frame and starts or cancels cleanly.
 
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <filesystem>
 #include <iostream>
+#include <thread>
 
 #include "ants_app/application.hpp"
+#include "ants_app/config_store.hpp"
 #include "ants_net/protocol.hpp"
 
 namespace ants::app {
 
 namespace {
 
-/// Whether the maps folder's list (read when the game started) holds the file: the originals, in the web build
-bool listed(const std::vector<MapSelectEntry>& maps, const std::string& name) {
-    for (const auto& entry : maps) {
-        if (entry.filename == name) return true;
+namespace fs = std::filesystem;
+
+bool same_name_ci(const std::string& a, const std::string& b) noexcept {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        const unsigned char ca = static_cast<unsigned char>(a[i]);
+        const unsigned char cb = static_cast<unsigned char>(b[i]);
+        if (std::tolower(ca) != std::tolower(cb)) return false;
     }
-    return false;
+    return true;
+}
+
+bool file_matches_hash(const std::string& path, uint64_t expected_hash) {
+    std::error_code ec;
+    if (!fs::is_regular_file(path, ec) || ec) return false;
+    if (expected_hash == 0u) return true;
+    uint64_t h = 0u;
+    return net::hash_file(path, h) && h == expected_hash;
+}
+
+std::string find_in_directory(const std::string& dir, const std::string& name, uint64_t expected_hash) {
+    if (dir.empty() || name.empty()) return {};
+    std::error_code ec;
+    const fs::path base(dir);
+    if (!fs::exists(base, ec) || !fs::is_directory(base, ec) || ec) return {};
+
+    // 1. Exact filename match
+    const fs::path exact = base / name;
+    if (file_matches_hash(exact.string(), expected_hash)) {
+        return exact.string();
+    }
+
+    // 2. Case-insensitive fallback scan
+    for (fs::directory_iterator it(base, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code fe;
+        if (!it->is_regular_file(fe) || fe) continue;
+        const std::string fname = it->path().filename().string();
+        if (same_name_ci(fname, name) && file_matches_hash(it->path().string(), expected_hash)) {
+            return it->path().string();
+        }
+    }
+    return {};
 }
 
 }  // namespace
+
+std::string Application::effective_map_cache_dir() const {
+    if (!config_.map_cache_dir.empty()) return config_.map_cache_dir;
+#if defined(__EMSCRIPTEN__)
+    return config_.maps_dir;
+#else
+    if (!config_.settings_path.empty()) {
+        const fs::path parent = fs::path(config_.settings_path).parent_path();
+        if (!parent.empty()) return (parent / "maps_cache").string();
+    }
+    if (!config_store_.location().empty()) {
+        const fs::path parent = fs::path(config_store_.location()).parent_path();
+        if (!parent.empty()) return (parent / "maps_cache").string();
+    }
+    if (!config_.headless) {
+        const std::string def_loc = ConfigStore::default_location();
+        if (!def_loc.empty()) {
+            const fs::path parent = fs::path(def_loc).parent_path();
+            if (!parent.empty()) return (parent / "maps_cache").string();
+        }
+        const fs::path root = config_.data_root.empty() ? fs::path(".") : fs::path(config_.data_root);
+        return (root / "maps_cache").string();
+    }
+    // Headless run without --map-cache or --settings (e.g. legacy web-emulation unit tests): write into maps_dir.
+    return config_.maps_dir;
+#endif
+}
+
+std::string Application::effective_map_server_url() const {
+    if (!config_.map_server_url.empty()) return config_.map_server_url;
+    if (!config_.net_url.empty()) {
+        const std::string derived = derive_map_server_url(config_.net_url);
+        if (!derived.empty()) return derived;
+    }
+    if (!config_.server.empty()) {
+        const std::string derived = derive_map_server_url(config_.server);
+        if (!derived.empty()) return derived;
+    }
+    return {};
+}
+
+std::vector<std::string> Application::map_search_dirs() const {
+    std::vector<std::string> dirs;
+    auto push_unique = [&](const std::string& d) {
+        if (d.empty()) return;
+        for (const auto& existing : dirs) {
+            if (existing == d) return;
+        }
+        dirs.push_back(d);
+    };
+    push_unique(config_.maps_dir);
+    push_unique(effective_map_cache_dir());
+    push_unique(config_.data_root + "Community-Maps");
+    if (!config_.data_root.empty()) {
+        push_unique("Community-Maps");
+    }
+    return dirs;
+}
+
+std::string Application::resolve_local_map_path(const std::string& name_or_path, uint64_t expected_hash) const {
+    if (name_or_path.empty()) return {};
+
+    // 0. Explicit path directly on disk (e.g. --map /abs/or/rel/path.lvl)
+    if (file_matches_hash(name_or_path, expected_hash)) {
+        return name_or_path;
+    }
+
+    const std::string file_name = fs::path(name_or_path).filename().string();
+    if (file_name.empty()) return {};
+
+    // 1. Original-Ants/Maps (already indexed by map_select_): exact match first, then case-insensitive
+    for (const auto& entry : map_select_.get_maps()) {
+        if (entry.filename == file_name && file_matches_hash(entry.full_path, expected_hash)) {
+            return entry.full_path;
+        }
+    }
+    for (const auto& entry : map_select_.get_maps()) {
+        if (same_name_ci(entry.filename, file_name) && file_matches_hash(entry.full_path, expected_hash)) {
+            return entry.full_path;
+        }
+    }
+
+    // 2. Search maps_dir (in case not yet indexed), effective_map_cache_dir(), and <data_root>/Community-Maps
+    for (const std::string& dir : map_search_dirs()) {
+        const std::string found = find_in_directory(dir, file_name, expected_hash);
+        if (!found.empty()) return found;
+    }
+    return {};
+}
+
+bool Application::is_map_fetching(const std::string& map_name) const {
+    if (map_name.empty() || !map_fetcher_) return false;
+    if (!map_wait_.empty() && same_name_ci(map_wait_, map_name)) return true;
+    if (!map_asked_.empty() && same_name_ci(map_asked_, map_name) && !map_asked_failed_) return true;
+    return false;
+}
+
+bool Application::fetch_map_blocking(const std::string& map_name,
+                                     uint64_t expected_hash,
+                                     std::string& out_path,
+                                     std::string& error_out) {
+    out_path.clear();
+    error_out.clear();
+#if defined(__EMSCRIPTEN__)
+    (void)map_name;
+    (void)expected_hash;
+    error_out = "Blocking map fetch is unavailable on WebAssembly.";
+    return false;
+#else
+    if (!map_fetcher_) {
+        error_out = "No map server is configured.";
+        return false;
+    }
+    if (!net::valid_map_name(map_name)) {
+        error_out = "Invalid map name \"" + map_name + "\".";
+        return false;
+    }
+    const std::string cache_dir = effective_map_cache_dir();
+    if (cache_dir.empty()) {
+        error_out = "No writable map cache directory is available.";
+        return false;
+    }
+    map_fetcher_->request(cache_dir, map_name, expected_hash);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(30000);
+    while (std::chrono::steady_clock::now() < deadline) {
+        const MapFetcher::Status st = map_fetcher_->status(map_name);
+        if (st.state == MapFetcher::State::Ready) {
+            out_path = resolve_local_map_path(map_name, expected_hash);
+            if (out_path.empty()) {
+                out_path = (fs::path(cache_dir) / map_name).string();
+            }
+            return file_matches_hash(out_path, expected_hash);
+        }
+        if (st.state == MapFetcher::State::Failed) {
+            error_out = st.message.empty() ? ("Automatic map download failed for " + map_name) : st.message;
+            std::cerr << "[Application] Automatic map download failed for " << map_name << ": " << error_out << std::endl;
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    error_out = "Automatic map download timed out for " + map_name;
+    std::cerr << "[Application] " << error_out << std::endl;
+    return false;
+#endif
+}
 
 // Start was received: load the map exactly as named, check it is the same file as the host's, initialise the simulation with the shared seed,
 // roster and fog option, and report. Every machine does this on the setup screen; the match begins when everybody has reported.
 void Application::net_load_match() {
     const net::StartMsg& start = net_->start_info();
     map_wait_.clear();
-    if (map_fetcher_ && net::valid_map_name(start.map_name) && !listed(map_select_.get_maps(), start.map_name)) {
-        map_fetcher_->request(config_.maps_dir, start.map_name, start.map_hash);
+    const std::string matched = resolve_local_map_path(start.map_name, start.map_hash);
+    if (matched.empty() && map_fetcher_ && net::valid_map_name(start.map_name)) {
+        // Not present locally with the required hash: download into writable cache dir (never into Original-Ants/Maps on desktop).
+        map_asked_failed_ = false;
+        map_fetcher_->request(effective_map_cache_dir(), start.map_name, start.map_hash);
         map_wait_ = start.map_name;
         poll_map_fetch();                                                    // (a map that is here already carries on at once)
         return;
@@ -37,11 +230,9 @@ void Application::net_load_match() {
 
 void Application::net_finish_load() {
     const net::StartMsg& start = net_->start_info();
-    std::string path;
-    for (const auto& entry : map_select_.get_maps()) {
-        if (entry.filename == start.map_name) path = entry.full_path;
-    }
-    if (path.empty()) path = config_.maps_dir + "/" + start.map_name;
+    std::string path = resolve_local_map_path(start.map_name, start.map_hash);
+    if (path.empty()) path = resolve_local_map_path(start.map_name, 0u);
+    if (path.empty()) path = effective_map_cache_dir() + "/" + start.map_name;
     uint64_t hash = 0;
     local_player_id_ = net_->my_seat();
     bool ok = net::hash_file(path, hash) && hash == start.map_hash;
@@ -77,6 +268,7 @@ void Application::poll_map_fetch() {
             return;
         }
         std::cerr << "[Application] The map " << name << " could not be fetched: " << status.message << std::endl;
+        if (same_name_ci(map_asked_, name)) map_asked_failed_ = true;
         local_player_id_ = net_->my_seat();
         recorder_.reset();
         live_stats_.abandon();
@@ -85,9 +277,11 @@ void Application::poll_map_fetch() {
     }
     if (net_->phase() != net::NetGame::Phase::Room) return;
     const std::string& name = net_->room().map_name;
-    if (name.empty() || name == map_asked_ || !net::valid_map_name(name) || listed(map_select_.get_maps(), name)) return;
+    if (name.empty() || name == map_asked_ || !net::valid_map_name(name)) return;
+    if (!resolve_local_map_path(name, 0u).empty()) return;
     map_asked_ = name;
-    map_fetcher_->request(config_.maps_dir, name, 0);
+    map_asked_failed_ = false;
+    map_fetcher_->request(effective_map_cache_dir(), name, 0u);
 }
 
 }  // namespace ants::app

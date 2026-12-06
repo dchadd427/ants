@@ -281,6 +281,7 @@ bool Renderer3D::init(const std::string& data_root,
         shutdown();
         return false;
     }
+    units_.set_team_colors(custom_team_colors_);
 
     if (!items_.init(bundle_, tex_lib_, instance_vbo_)) {
         if (error_out != nullptr) *error_out = "failed to initialize 3D item renderer";
@@ -344,6 +345,11 @@ void Renderer3D::on_level_changed() noexcept {
     last_shadow_lighting_ = LightingPreset::Day;
     last_shadow_units_ = 0u;
     last_shadow_items_ = 0u;
+}
+
+void Renderer3D::set_team_colors(const CustomTeamColors& overrides) {
+    custom_team_colors_ = overrides;
+    units_.set_team_colors(overrides);
 }
 
 uint64_t Renderer3D::approx_vram_bytes() const noexcept {
@@ -1031,6 +1037,8 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         &stats_.fire_spark_draw_calls);
 
     // 10. Cleanly restore GL state for subsequent 2D overlays & HUD
+    gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
+    gl::depth_range(0.0f, 1.0f);
     gl::disable(gl::kDepthTest);
     gl::disable(gl::kCullFace);
     gl::disable(gl::kPolygonOffsetFill);

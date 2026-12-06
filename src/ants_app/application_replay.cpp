@@ -257,7 +257,25 @@ void Application::load_replay(const std::vector<uint8_t>& bytes) {
         replay_file_ = std::move(replay);                                  // (its head is shown: the page says who recorded it)
         return;
     }
-    if (!replay::load_map_or_embedded(*replay, std::vector<std::string>{config_.maps_dir}, replay_level_, why)) {       // (the maps folder, else the map that the file carries: a match on a test map)
+    std::vector<std::string> dirs = map_search_dirs();
+    bool map_ok = replay::load_map_or_embedded(*replay, dirs, replay_level_, why);
+    if (!map_ok && replay->embedded_map.empty()) {
+        // Try case-insensitive local resolution across Original-Ants/Maps, map_cache_dir, Community-Maps,
+        // and if still absent on desktop, auto-download from map server into map_cache_dir.
+        std::string resolved = resolve_local_map_path(replay->head.map_name, replay->head.map_hash);
+        if (resolved.empty()) {
+            std::string dl_err;
+            (void)fetch_map_blocking(replay->head.map_name, replay->head.map_hash, resolved, dl_err);
+        }
+        if (!resolved.empty()) {
+            uint64_t disk_hash = 0u;
+            if (net::hash_file(resolved, disk_hash) && disk_hash == replay->head.map_hash &&
+                replay_level_.load_from_file(resolved, nullptr, assets::LevelLimits::for_play_extended())) {
+                map_ok = true;
+            }
+        }
+    }
+    if (!map_ok) {       // (the maps folders, cache, or embedded map)
         replay_failure_ = ReplayFailure::NoMap;
         replay_failure_text_ = why;
         replay_file_ = std::move(replay);

@@ -6,7 +6,8 @@ Pure-stdlib safe on import (numpy is only needed by vertex-tinting mesh helpers)
 """
 from __future__ import annotations
 
-from typing import Callable, Optional, Tuple
+from dataclasses import dataclass
+from typing import Callable, Dict, Optional, Tuple
 
 try:
     import numpy as np
@@ -17,6 +18,36 @@ try:
     from ..materials import MaterialSpec, register_extra_material
 except ImportError:
     from materials import MaterialSpec, register_extra_material  # type: ignore
+
+
+@dataclass(frozen=True)
+class TeamSlotMaterialSpec(MaterialSpec):
+    """Item PBR material with explicit glTF `extras.team_slot` (0=fixed, 1=primary, 2=dark).
+
+    Standalone glTF viewers & Blender render the vivid baked `base_color` directly,
+    while `Renderer3D` drives `u_teamColors` from each instance's `team_id` so team
+    items stay vivid in classic colors AND automatically reflect custom `--team-colors`.
+    """
+
+    team_slot: int = 0
+
+    def to_gltf_dict(
+        self,
+        *,
+        base_tex_index: Optional[int] = None,
+        normal_tex_index: Optional[int] = None,
+        mr_tex_index: Optional[int] = None,
+        include_team_slot: bool = False,
+    ) -> Dict[str, object]:
+        out = super().to_gltf_dict(
+            base_tex_index=base_tex_index,
+            normal_tex_index=normal_tex_index,
+            mr_tex_index=mr_tex_index,
+            include_team_slot=include_team_slot,
+        )
+        if include_team_slot:
+            out["extras"] = {"team_slot": int(self.team_slot)}
+        return out
 
 _REGISTERED = False
 
@@ -186,10 +217,25 @@ def register_item_materials() -> None:
         MaterialSpec("item_rubber_blue", (0.16, 0.18, 0.50, 1.0), 0.02, 0.68, texture_family="rubber", normal_scale=0.46),
         MaterialSpec("item_bomb_purple", (0.76, 0.10, 0.62, 1.0), 0.36, 0.30, texture_family="metal", normal_scale=0.18),
         MaterialSpec("item_bomb_crimson", (0.50, 0.04, 0.06, 1.0), 0.34, 0.32, texture_family="metal", normal_scale=0.18),
-        MaterialSpec("item_bomb_red", (0.76, 0.16, 0.16, 1.0), 0.18, 0.34, texture_family="metal", normal_scale=0.18),
-        MaterialSpec("item_bomb_green", (0.18, 0.56, 0.28, 1.0), 0.18, 0.34, texture_family="metal", normal_scale=0.18),
-        MaterialSpec("item_bomb_blue", (0.18, 0.38, 0.76, 1.0), 0.18, 0.34, texture_family="metal", normal_scale=0.18),
-        MaterialSpec("item_bomb_black", (0.12, 0.13, 0.15, 1.0), 0.24, 0.34, texture_family="metal", normal_scale=0.20),
+        MaterialSpec("item_bomb_red", (0.88, 0.14, 0.14, 1.0), 0.08, 0.24, texture_family=None),
+        MaterialSpec("item_bomb_green", (0.12, 0.82, 0.28, 1.0), 0.08, 0.24, texture_family=None),
+        MaterialSpec("item_bomb_blue", (0.14, 0.46, 0.98, 1.0), 0.08, 0.24, texture_family=None),
+        MaterialSpec("item_bomb_black", (0.08, 0.09, 0.11, 1.0), 0.12, 0.22, texture_family=None),
+        # Satin powder-coated team-bomb shells (`team_slot=1` primary, `team_slot=2` deep accent) —
+        # `metallic=0.02, roughness=0.36, texture_family=None` gives 98% pure saturated diffuse color
+        # without pale clearcoat sky-glare washing out the top dome at gameplay zoom, and tracks
+        # live `--team-colors` overrides automatically in `Renderer3D`!
+        TeamSlotMaterialSpec("item_bomb_shell_green", (0.10, 0.74, 0.24, 1.0), 0.02, 0.36, texture_family=None, team_slot=1),
+        TeamSlotMaterialSpec("item_bomb_shell_red", (0.88, 0.12, 0.13, 1.0), 0.02, 0.36, texture_family=None, team_slot=1),
+        TeamSlotMaterialSpec("item_bomb_shell_blue", (0.12, 0.44, 0.94, 1.0), 0.02, 0.36, texture_family=None, team_slot=1),
+        TeamSlotMaterialSpec("item_bomb_shell_black", (0.07, 0.08, 0.095, 1.0), 0.02, 0.38, texture_family=None, team_slot=1),
+        TeamSlotMaterialSpec("item_bomb_dark_green", (0.05, 0.40, 0.13, 1.0), 0.04, 0.40, texture_family=None, team_slot=2),
+        TeamSlotMaterialSpec("item_bomb_dark_red", (0.50, 0.05, 0.06, 1.0), 0.04, 0.40, texture_family=None, team_slot=2),
+        TeamSlotMaterialSpec("item_bomb_dark_blue", (0.05, 0.20, 0.52, 1.0), 0.04, 0.40, texture_family=None, team_slot=2),
+        TeamSlotMaterialSpec("item_bomb_dark_black", (0.03, 0.035, 0.045, 1.0), 0.04, 0.40, texture_family=None, team_slot=2),
+        # High-contrast machined metal & gleaming gold ordnance hardware
+        MaterialSpec("item_bomb_trim_bright", (0.78, 0.82, 0.88, 1.0), 0.84, 0.22, texture_family="metal", normal_scale=0.22),
+        MaterialSpec("item_bomb_gold_trim", (1.00, 0.82, 0.16, 1.0), 0.78, 0.18, texture_family=None),
         MaterialSpec("item_fuse_cord", (0.94, 0.90, 0.80, 1.0), 0.00, 0.88, texture_family="cloth", normal_scale=0.46),
         MaterialSpec("item_charcoal_ember", (0.26, 0.17, 0.11, 1.0), 0.00, 0.94, texture_family="soil", normal_scale=0.84),
         MaterialSpec("item_flame_white", (1.00, 1.00, 0.96, 1.0), 0.00, 0.98, emissive=(1.00, 1.00, 0.96)),

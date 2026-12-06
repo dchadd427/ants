@@ -4,12 +4,15 @@
 // strict owner exclusions (ZERO Move/Stop/PlantBomb/Attack or minimap +/- zoom widgets),
 // ANTS_CLASSIC_HUD=1 escape hatch, 0-regression 2D Classic layout, and live GL 3D HUD renders.
 
+#include "ants_app/application.hpp"
 #include "ants_app/gl_api.hpp"
 #include "ants_app/hud.hpp"
 #include "ants_app/hud_3d.hpp"
 #include "ants_app/tactical_ping.hpp"
+#include "ants_app/team_colors.hpp"
 #include "ants_app/render3d/camera_3d.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
+#include "ants_app/render3d/units_3d.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_assets/asset_archive.hpp"
 #include "ants_assets/lvl_parser.hpp"
@@ -64,6 +67,7 @@ public:
     std::vector<std::string> named_sprites;
     std::vector<uint8_t> last_rgba;
     std::vector<int32_t> alpha_scales;
+    std::vector<ants::assets::ColorRGBA> filled_colors;
     int32_t last_rgba_w{0};
     int32_t last_rgba_h{0};
     int sprite_draws{0};
@@ -72,7 +76,10 @@ public:
 
     void draw_sprite(uint32_t, int32_t, int32_t, bool) override { ++sprite_draws; }
     void draw_named_sprite(const std::string& name, int32_t, int32_t, bool) override { named_sprites.push_back(name); }
-    void fill_rect(int32_t, int32_t, int32_t, int32_t, ants::assets::ColorRGBA) override { ++rect_fills; }
+    void fill_rect(int32_t, int32_t, int32_t, int32_t, ants::assets::ColorRGBA c) override {
+        ++rect_fills;
+        filled_colors.push_back(c);
+    }
     void draw_rect(int32_t, int32_t, int32_t, int32_t, ants::assets::ColorRGBA) override {}
     void draw_text(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA) override { texts.push_back(text); }
     void draw_text(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA, ants::app::FontSize) override {
@@ -112,6 +119,7 @@ public:
         named_sprites.clear();
         last_rgba.clear();
         alpha_scales.clear();
+        filled_colors.clear();
         last_rgba_w = 0;
         last_rgba_h = 0;
         sprite_draws = 0;
@@ -1000,6 +1008,155 @@ int main(int argc, char* argv[]) {
             ASSERT_TRUE(limiter.try_consume(40000u + static_cast<uint64_t>(i) * 10u, &lockout_ms));
         }
         ASSERT_FALSE(limiter.try_consume(40100u, &lockout_ms));
+    } TEST_END();
+
+    // 9. Custom Colony Colors: --team-colors CLI parsing, UnitsRenderer3D UBO palette derivation, HUD3D/ReplayDock3D/Minimap propagation
+    TEST_CASE("Custom colony colors: --team-colors CLI parsing, UnitsRenderer3D UBO derivation, and HUD3D/ReplayDock3D/Minimap propagation") {
+        using namespace ants::app;
+
+        // 9a. Valid full 4-color spec via CLI
+        {
+            char a0[] = "ants";
+            char a1[] = "--team-colors";
+            char a2[] = "9b59b6,f59e0b,06b6d4,ec4899";
+            char* av[] = {a0, a1, a2};
+            const ApplicationConfig cfg = Application::parse_arguments(3, av);
+            ASSERT_TRUE(cfg.startup_error.empty());
+            ASSERT_TRUE(cfg.custom_team_colors[0].has_value());
+            ASSERT_EQ(cfg.custom_team_colors[0]->r, 0x9Bu);
+            ASSERT_EQ(cfg.custom_team_colors[0]->g, 0x59u);
+            ASSERT_EQ(cfg.custom_team_colors[0]->b, 0xB6u);
+            ASSERT_EQ(cfg.custom_team_colors[1]->r, 0xF5u);
+            ASSERT_EQ(cfg.custom_team_colors[1]->g, 0x9Eu);
+            ASSERT_EQ(cfg.custom_team_colors[1]->b, 0x0Bu);
+            ASSERT_EQ(cfg.custom_team_colors[2]->r, 0x06u);
+            ASSERT_EQ(cfg.custom_team_colors[2]->g, 0xB6u);
+            ASSERT_EQ(cfg.custom_team_colors[2]->b, 0xD4u);
+            ASSERT_EQ(cfg.custom_team_colors[3]->r, 0xECu);
+            ASSERT_EQ(cfg.custom_team_colors[3]->g, 0x48u);
+            ASSERT_EQ(cfg.custom_team_colors[3]->b, 0x99u);
+        }
+
+        // 9b. Partial spec preserving default presets + optional '#' prefix
+        {
+            char a0[] = "ants";
+            char a1[] = "--team-colors";
+            char a2[] = ",,#9B59B6,f5b82e";
+            char* av[] = {a0, a1, a2};
+            const ApplicationConfig cfg = Application::parse_arguments(3, av);
+            ASSERT_TRUE(cfg.startup_error.empty());
+            ASSERT_FALSE(cfg.custom_team_colors[0].has_value());
+            ASSERT_FALSE(cfg.custom_team_colors[1].has_value());
+            ASSERT_TRUE(cfg.custom_team_colors[2].has_value());
+            ASSERT_EQ(cfg.custom_team_colors[2]->r, 0x9Bu);
+            ASSERT_TRUE(cfg.custom_team_colors[3].has_value());
+            ASSERT_EQ(cfg.custom_team_colors[3]->r, 0xF5u);
+            ASSERT_EQ(cfg.custom_team_colors[3]->g, 0xB8u);
+            ASSERT_EQ(cfg.custom_team_colors[3]->b, 0x2Eu);
+        }
+
+        // 9c. Malformed specs rejected cleanly
+        const std::array<const char*, 5> bad_specs = {{
+            "",
+            "fff",
+            "zzzzzz",
+            "##112233",
+            "112233,445566,778899,aabbcc,ddeeff"
+        }};
+        for (const char* bad : bad_specs) {
+            std::string why;
+            CustomTeamColors parsed{};
+            ASSERT_FALSE(team_colors::parse_spec(bad, parsed, &why));
+            ASSERT_FALSE(why.empty());
+        }
+        {
+            char a0[] = "ants";
+            char a1[] = "--team-colors";
+            char a2[] = "nothex";
+            char* av[] = {a0, a1, a2};
+            const ApplicationConfig cfg = Application::parse_arguments(3, av);
+            ASSERT_FALSE(cfg.startup_error.empty());
+        }
+
+        // 9d. UnitsRenderer3D linear TeamColorBlock UBO derivation (chitin_team 0..3 & chitin_dark 4..7 at 45% linear luminance)
+        const auto default_ubo = render3d::UnitsRenderer3D::compute_team_ubo_data(CustomTeamColors{});
+        CustomTeamColors partial{};
+        ASSERT_TRUE(team_colors::parse_spec("9b59b6,,06b6d4,", partial));
+        const auto custom_ubo = render3d::UnitsRenderer3D::compute_team_ubo_data(partial);
+        // Seat 1 & 3 untouched -> exact match to defaults
+        for (size_t c = 0u; c < 4u; ++c) {
+            ASSERT_NEAR(custom_ubo[1][c], default_ubo[1][c], 1e-6f);
+            ASSERT_NEAR(custom_ubo[5][c], default_ubo[5][c], 1e-6f);
+            ASSERT_NEAR(custom_ubo[3][c], default_ubo[3][c], 1e-6f);
+            ASSERT_NEAR(custom_ubo[7][c], default_ubo[7][c], 1e-6f);
+        }
+        // Seat 0 (#9b59b6) linear conversion & 45% dark crevice contrast
+        ASSERT_NEAR(custom_ubo[0][0], team_colors::srgb_to_linear(0x9B / 255.0f), 1e-5f);
+        ASSERT_NEAR(custom_ubo[0][1], team_colors::srgb_to_linear(0x59 / 255.0f), 1e-5f);
+        ASSERT_NEAR(custom_ubo[0][2], team_colors::srgb_to_linear(0xB6 / 255.0f), 1e-5f);
+        ASSERT_NEAR(custom_ubo[4][0], custom_ubo[0][0] * 0.45f, 1e-5f);
+        ASSERT_NEAR(custom_ubo[4][1], custom_ubo[0][1] * 0.45f, 1e-5f);
+        ASSERT_NEAR(custom_ubo[4][2], custom_ubo[0][2] * 0.45f, 1e-5f);
+
+        // 9e. HUD / Hud3D / ReplayDock3D / Minimap color propagation
+        CustomTeamColors four{};
+        ASSERT_TRUE(team_colors::parse_spec("9b59b6,f59e0b,06b6d4,ec4899", four));
+        ants::sim::SimulationEngine sim;
+        sim.init(treasure, 77u);
+        for (int t = 0; t < 4; ++t) sim.tick();
+        const auto& world = sim.get_world_state();
+        const ScreenLayout full = ScreenLayout::full_bleed_size(960, 540);
+        ViewportCamera cam;
+        cam.set_view(full.view());
+
+        HUD hud;
+        hud.set_ticks_function(&fake_clock_ms);
+        hud.set_layout(full);
+        hud.set_modern_3d_hud(true);
+        hud.init(0);
+        hud.set_custom_team_colors(four);
+        ASSERT_TRUE(hud.hud_3d().custom_team_colors()[0].has_value());
+        ASSERT_TRUE(hud.hud_3d().replay_dock().custom_team_colors()[3].has_value());
+        ASSERT_EQ(hud.hud_3d().replay_dock().custom_team_colors()[3]->r, 0xECu);
+
+        hud_3d::ReplayDockState ds;
+        ds.visible = true;
+        ds.roster_mask = 0x0Fu;
+        ds.team_names = {"Purple", "Gold", "Cyan", "Pink"};
+        hud.set_replay_dock_state(ds);
+
+        RecordingRenderer rec;
+        hud.render(rec, archive, world, cam);
+        auto saw_rgb = [&](uint8_t r, uint8_t g, uint8_t b) {
+            for (const auto& c : rec.filled_colors) {
+                if (c.r == r && c.g == g && c.b == b) return true;
+            }
+            return false;
+        };
+        ASSERT_TRUE(saw_rgb(0x9Bu, 0x59u, 0xB6u));  // Purple score dot & dock pill
+        ASSERT_TRUE(saw_rgb(0xF5u, 0x9Eu, 0x0Bu));  // Gold score dot & dock pill
+        ASSERT_TRUE(saw_rgb(0x06u, 0xB6u, 0xD4u));  // Cyan score dot & dock pill
+        ASSERT_TRUE(saw_rgb(0xECu, 0x48u, 0x99u));  // Pink score dot & dock pill
+
+        // Minimap RGBA buffer also contains custom colony pixels (e.g. Purple anthill/ant dots)
+        bool minimap_has_purple = false;
+        for (size_t i = 0; i + 3u < rec.last_rgba.size(); i += 4u) {
+            if (rec.last_rgba[i] == 0x9Bu && rec.last_rgba[i + 1u] == 0x59u && rec.last_rgba[i + 2u] == 0xB6u) {
+                minimap_has_purple = true;
+                break;
+            }
+        }
+        ASSERT_TRUE(minimap_has_purple);
+
+        // 9f. Bottom status message toast is completely removed in 3D mode (e.g. "Ouch!", "Score going up...")
+        hud.post_status("Ouch!");
+        rec.clear();
+        hud.render(rec, archive, world, cam);
+        ASSERT_FALSE(rec.has_text_substr("Ouch!"));
+        hud.post_status("Score going up...");
+        rec.clear();
+        hud.render(rec, archive, world, cam);
+        ASSERT_FALSE(rec.has_text_substr("Score going up..."));
     } TEST_END();
 
     std::cout << "test_hud_3d: " << g_test_count << " tests, " << g_assert_count

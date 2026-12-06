@@ -51,6 +51,73 @@
     return '';
   }
 
+  function stripClanTag(rawName) {
+    return String(rawName || '').trim().replace(/^\[[^\]]{1,12}\]\s*/, '').trim();
+  }
+
+  function extractSeatCandidateNames(raw) {
+    const out = [];
+    if (typeof raw !== 'string') return out;
+    const trimmed = raw.trim();
+    if (!trimmed) return out;
+    out.push(trimmed.toLowerCase());
+    const stripped = stripClanTag(trimmed);
+    if (stripped && stripped.toLowerCase() !== trimmed.toLowerCase()) out.push(stripped.toLowerCase());
+    const paren = /^(?:Green|Red|Blue|Black)\s*\((.+)\)$/i.exec(trimmed);
+    if (paren && paren[1]) {
+      const inner = paren[1].trim();
+      if (inner && !/^bot\b|\(bot/i.test(inner)) {
+        out.push(inner.toLowerCase());
+        const innerStripped = stripClanTag(inner);
+        if (innerStripped && innerStripped.toLowerCase() !== inner.toLowerCase()) {
+          out.push(innerStripped.toLowerCase());
+        }
+      }
+    }
+    return out;
+  }
+
+  function matchesPlayerFilter(item, playerName) {
+    const target = String(playerName || '').trim().toLowerCase();
+    const targetStripped = stripClanTag(playerName).toLowerCase();
+    if (!target) return true;
+    if (!item || typeof item !== 'object') return false;
+
+    const matchName = (val) => {
+      const v = String(val || '').trim().toLowerCase();
+      if (!v) return false;
+      if (v === target || (targetStripped && v === targetStripped)) return true;
+      const vs = stripClanTag(v).toLowerCase();
+      return Boolean(vs && (vs === target || (targetStripped && vs === targetStripped)));
+    };
+
+    if (Array.isArray(item.seats)) {
+      for (const seat of item.seats) {
+        if (!seat || typeof seat !== 'object' || seat.bot) continue;
+        if (typeof seat.name === 'string' && matchName(seat.name)) {
+          return true;
+        }
+      }
+    }
+
+    if (Array.isArray(item.players)) {
+      for (const entry of item.players) {
+        if (typeof entry === 'string') {
+          const candidates = extractSeatCandidateNames(entry);
+          if (candidates.includes(target) || (targetStripped && candidates.includes(targetStripped))) return true;
+        } else if (entry && typeof entry === 'object' && typeof entry.name === 'string') {
+          if (matchName(entry.name)) return true;
+        }
+      }
+    }
+
+    if (typeof item.winner === 'string' && matchName(item.winner)) {
+      return true;
+    }
+
+    return false;
+  }
+
   function buildHistoryThumb(mapName, helpers) {
     const src = helpers && typeof helpers.toImageSrc === 'function' ? helpers.toImageSrc('', mapName) : '';
     const label = helpers && typeof helpers.formatMapLabel === 'function' ? helpers.formatMapLabel(mapName) : String(mapName || 'Map');
@@ -74,6 +141,7 @@
     let loading = false;
     let lastError = '';
     let activeMatchId = '';
+    let playerFilter = '';
     let savedScrollTop = 0;
     let activeDetailHandle = null;
     let navListenersBound = false;
@@ -149,14 +217,74 @@
       });
     }
 
+    function ensureFilterBar() {
+      const existing = document.getElementById('historyPlayerFilterBar');
+      if (existing) return existing;
+      const view = getHistoryView();
+      const list = document.getElementById('historyList');
+      if (!view || !list) return null;
+      const bar = el('div', 'history-filter-bar hidden');
+      bar.id = 'historyPlayerFilterBar';
+      if (typeof view.insertBefore === 'function') {
+        view.insertBefore(bar, list);
+      } else if (typeof view.appendChild === 'function') {
+        view.appendChild(bar);
+      }
+      return bar;
+    }
+
+    function renderFilterBar(filteredCount, totalCount) {
+      if (!playerFilter) {
+        const existing = document.getElementById('historyPlayerFilterBar');
+        if (existing) {
+          clearNode(existing);
+          existing.classList.add('hidden');
+        }
+        return;
+      }
+      const bar = ensureFilterBar();
+      if (!bar) return;
+      clearNode(bar);
+      const pill = el('div', 'history-filter-pill');
+      pill.appendChild(el('span', 'history-filter-label', 'Filtered'));
+      pill.appendChild(document.createTextNode('Matches for '));
+      pill.appendChild(el('span', 'history-filter-name', playerFilter));
+      const countText = loading && totalCount === 0
+        ? 'Searching...'
+        : `${filteredCount} ${filteredCount === 1 ? 'match' : 'matches'}`;
+      pill.appendChild(el('span', 'history-filter-count', countText));
+      bar.appendChild(pill);
+
+      const clearBtn = el('button', 'history-filter-clear', '\u00d7 Clear');
+      clearBtn.type = 'button';
+      clearBtn.addEventListener('click', () => clearPlayerFilter());
+      bar.appendChild(clearBtn);
+      bar.classList.toggle('hidden', Boolean(activeMatchId));
+    }
+
     function syncVisibility() {
       const list = document.getElementById('historyList');
       const head = getHistoryHeader();
       const detail = document.getElementById('historyDetail');
+      const filterBar = document.getElementById('historyPlayerFilterBar');
       const showingDetail = Boolean(activeMatchId);
       if (list) list.classList.toggle('hidden', showingDetail);
       if (head) head.classList.toggle('hidden', showingDetail);
+      if (filterBar) filterBar.classList.toggle('hidden', showingDetail || !playerFilter);
       if (detail) detail.classList.toggle('hidden', !showingDetail);
+    }
+
+    function setPlayerFilter(name) {
+      const clean = String(name || '').trim();
+      playerFilter = clean;
+      if (activeMatchId) closeMatch();
+      render();
+    }
+
+    function clearPlayerFilter() {
+      if (!playerFilter) return;
+      playerFilter = '';
+      render();
     }
 
     function closeMatch() {
@@ -244,7 +372,7 @@
       lastError = '';
       render();
       try {
-        const res = await ctx.platform.fetchMatchHistory({ limit: 50 });
+        const res = await ctx.platform.fetchMatchHistory({ limit: playerFilter ? 100 : 50 });
         if (res && typeof res.serverUrl === 'string' && res.serverUrl.trim()) {
           serverUrl = res.serverUrl.trim().replace(/\/+$/, '');
         }
@@ -334,6 +462,18 @@
       main.appendChild(top);
 
       const playersRow = el('div', 'history-players');
+      const attachChipMenu = (chipEl, rawName) => {
+        const clean = String(rawName || '').trim();
+        if (!clean || /\(bot/i.test(clean) || /^bot\b/i.test(clean)) return;
+        if (!ctx || typeof ctx.onPlayerContextMenu !== 'function') return;
+        chipEl.classList.add('is-player-chip');
+        chipEl.title = `Right-click for ${clean} options`;
+        chipEl.addEventListener('contextmenu', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          ctx.onPlayerContextMenu({ name: clean }, ev);
+        });
+      };
       if (Array.isArray(item.seats) && item.seats.length > 0) {
         for (const seat of item.seats) {
           const isWinner = Boolean(seat.winner);
@@ -345,11 +485,19 @@
           } else if (is187 && typeof seat.killed === 'number') {
             chip.appendChild(el('span', 'mono', `${seat.killed} KOs`));
           }
+          if (seat && seat.kind !== 'bot' && typeof seat.name === 'string' && seat.name.trim()) {
+            attachChipMenu(chip, seat.name);
+          }
           playersRow.appendChild(chip);
         }
       } else if (Array.isArray(item.players) && item.players.length > 0) {
         for (const p of item.players) {
-          playersRow.appendChild(el('span', 'history-seat-chip', String(p)));
+          const text = String(p);
+          const chip = el('span', 'history-seat-chip', text);
+          const m = /^(?:Green|Red|Blue|Black)\s*\(([^)]+)\)\s*$/i.exec(text);
+          const candidate = m ? m[1].trim() : text.trim();
+          attachChipMenu(chip, candidate);
+          playersRow.appendChild(chip);
         }
       }
       main.appendChild(playersRow);
@@ -392,6 +540,12 @@
       if (!list) return;
       clearNode(list);
 
+      const visibleItems = playerFilter
+        ? items.filter((item) => matchesPlayerFilter(item, playerFilter))
+        : items;
+
+      renderFilterBar(visibleItems.length, items.length);
+
       if (loading && items.length === 0) {
         list.appendChild(el('div', 'empty-state-box', 'Loading match history...'));
         syncVisibility();
@@ -405,7 +559,19 @@
         return;
       }
 
-      for (const item of items) {
+      if (playerFilter && !visibleItems.length) {
+        const box = el('div', 'empty-state-box');
+        box.appendChild(el('span', '', `No recent matches found for ${playerFilter}.`));
+        const clearBtn = el('button', 'btn-sm btn-gold-outline', 'Show All Matches');
+        clearBtn.type = 'button';
+        clearBtn.addEventListener('click', () => clearPlayerFilter());
+        box.appendChild(clearBtn);
+        list.appendChild(box);
+        syncVisibility();
+        return;
+      }
+
+      for (const item of visibleItems) {
         list.appendChild(renderHistoryItem(item));
       }
       syncVisibility();
@@ -416,10 +582,19 @@
       render,
       openMatch,
       closeMatch,
+      setPlayerFilter,
+      clearPlayerFilter,
+      getPlayerFilter: () => playerFilter,
       getActiveMatchId: () => activeMatchId,
       getSource: () => source,
     };
   }
 
-  return { createMatchHistoryController, extractMatchId };
+  return {
+    createMatchHistoryController,
+    extractMatchId,
+    matchesPlayerFilter,
+    matchInvolvesPlayer: matchesPlayerFilter,
+    stripClanTag,
+  };
 });

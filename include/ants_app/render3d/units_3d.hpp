@@ -12,6 +12,7 @@
 #include "ants_app/render3d/terrain_3d.hpp"
 #include "ants_app/render3d/vfx_3d.hpp"
 #include "ants_app/scene_list.hpp"
+#include "ants_app/team_colors.hpp"
 #include "ants_sim/ant_unit.hpp"
 
 #include <array>
@@ -64,6 +65,10 @@ public:
                  std::vector<InstanceData3D>& carried_lunchboxes_out);
 
     const GlUniformBuffer& team_ubo() const noexcept { return team_ubo_; }
+    /// Updates the TeamColorBlock GPU UBO live from optional per-seat RGB overrides (empty slots keep default presets).
+    void set_team_colors(const CustomTeamColors& overrides);
+    const CustomTeamColors& team_colors() const noexcept { return custom_team_colors_; }
+    static std::array<std::array<float, 4>, 8> compute_team_ubo_data(const CustomTeamColors& overrides) noexcept;
     const GlModelAsset* model(ants::sim::AntType type, uint32_t lod = 0u) const noexcept;
     static float class_scale_mul(ants::sim::AntType type) noexcept;
     const std::vector<InstanceData3D>& instances() const noexcept { return flat_instances_; }
@@ -101,6 +106,7 @@ private:
     // Per-pose-row model-space position of `"lunchbox_socket"` under `forearm_left` (exact GPU hand grip lock).
     std::vector<std::array<float, 3>> lunchbox_sockets_[kAntClassCount][kLodCount];
     GlUniformBuffer team_ubo_;
+    CustomTeamColors custom_team_colors_{};
     std::array<std::vector<InstanceData3D>, kAntClassCount> buckets_;
     std::vector<InstanceData3D> flat_instances_;
     std::vector<DrawGroup> draw_groups_;

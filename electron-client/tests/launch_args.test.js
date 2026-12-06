@@ -2,7 +2,13 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { toGameWsUrl, buildFillBotsPlan, buildGameArgs } = require('../src/launch_args');
+const {
+  toGameWsUrl,
+  normalizeMapServerUrl,
+  normalizeTeamColorsSpec,
+  buildFillBotsPlan,
+  buildGameArgs,
+} = require('../src/launch_args');
 
 const BASE_SETTINGS = {
   playerName: 'Player',
@@ -211,4 +217,70 @@ test('buildGameArgs extracts roomMap basename for both POSIX and Windows paths',
     BASE_SETTINGS
   );
   assert.equal(winArgs[winArgs.indexOf('--room-map') + 1], 'MyArena.lvl');
+});
+
+test('buildGameArgs passes --map-server and --map-cache across online, offline, replay, and live launches', () => {
+  const scenarios = [
+    { joinUrl: 'http://127.0.0.1:8080', room: 'room-1', mapServer: 'http://127.0.0.1:8080/', mapCache: '/tmp/maps-cache' },
+    { map: '/tmp/maps-cache/Arena.lvl', player: 0, mapServer: 'https://beta.playants.org/', mapCache: 'C:\\Ants\\maps-cache' },
+    { replay: '/tmp/match.antsrep', mapServer: 'https://beta.playants.org', mapCache: '/var/cache/ants' },
+    { replay: '/tmp/live.antsrep', replayLive: true, mapServer: 'http://127.0.0.1:8080', mapCache: '/var/cache/ants' },
+  ];
+
+  for (const opts of scenarios) {
+    const args = buildGameArgs(opts, BASE_SETTINGS);
+    assert.ok(args.includes('--map-server'), 'expected --map-server to be included');
+    assert.equal(args[args.indexOf('--map-server') + 1], opts.mapServer.replace(/\/+$/, ''));
+    assert.ok(args.includes('--map-cache'), 'expected --map-cache to be included');
+    assert.equal(args[args.indexOf('--map-cache') + 1], opts.mapCache);
+  }
+
+  assert.equal(normalizeMapServerUrl('ftp://bad.example.com'), '');
+  assert.equal(normalizeMapServerUrl('javascript:alert(1)'), '');
+  const badArgs = buildGameArgs(
+    { map: 'TREASURE.LVL', mapServer: 'ws://127.0.0.1:8080/ws', mapCache: '   ' },
+    BASE_SETTINGS
+  );
+  assert.ok(!badArgs.includes('--map-server'));
+  assert.ok(!badArgs.includes('--map-cache'));
+});
+
+test('normalizeTeamColorsSpec and buildGameArgs emit --team-colors for valid hex specs and safely ignore invalid values', () => {
+  assert.equal(normalizeTeamColorsSpec(['', '', '#9B59B6', 'f59e0b']), ',,9b59b6,f59e0b');
+  assert.equal(normalizeTeamColorsSpec(['#22c55e', '#e83a30', '#9b59b6', '#f5b82e']), '22c55e,e83a30,9b59b6,f5b82e');
+  assert.equal(normalizeTeamColorsSpec(',,#06B6D4,'), ',,06b6d4,');
+  assert.equal(normalizeTeamColorsSpec(['', '', '', '']), '');
+  assert.equal(normalizeTeamColorsSpec(['nothex', '#123', '#zzzzzz', '1234567']), '');
+  assert.equal(normalizeTeamColorsSpec(['bad', '#14b8a6', 'xyz', '#EC4899']), ',14b8a6,,ec4899');
+
+  const onlineArgs = buildGameArgs(
+    {
+      joinUrl: 'http://127.0.0.1:8080',
+      room: 'room-1',
+      teamColors: ['', '', '#9b59b6', '#f59e0b'],
+    },
+    BASE_SETTINGS
+  );
+  assert.ok(onlineArgs.includes('--team-colors'));
+  assert.equal(onlineArgs[onlineArgs.indexOf('--team-colors') + 1], ',,9b59b6,f59e0b');
+
+  const soloArgs = buildGameArgs(
+    {
+      map: 'TREASURE.LVL',
+      teams: '0+3',
+      teamColors: ['#9B59B6', '', '', '#06B6D4'],
+    },
+    BASE_SETTINGS
+  );
+  assert.equal(soloArgs[soloArgs.indexOf('--teams') + 1], '0+3');
+  assert.equal(soloArgs[soloArgs.indexOf('--team-colors') + 1], '9b59b6,,,06b6d4');
+
+  const invalidArgs = buildGameArgs(
+    {
+      map: 'TREASURE.LVL',
+      teamColors: ['red', '#fff', '', 'javascript:1'],
+    },
+    BASE_SETTINGS
+  );
+  assert.ok(!invalidArgs.includes('--team-colors'));
 });

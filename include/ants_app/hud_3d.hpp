@@ -21,6 +21,7 @@
 #include "ants_app/hud_replay_3d.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_app/screen_layout.hpp"
+#include "ants_app/team_colors.hpp"
 #include "ants_sim/sim_engine.hpp"
 
 namespace ants::app {
@@ -135,6 +136,11 @@ public:
     Hud3D() = default;
 
     void reset_match_state() noexcept;
+    void set_custom_team_colors(const CustomTeamColors& colors) noexcept {
+        custom_team_colors_ = colors;
+        replay_dock_.set_custom_team_colors(colors);
+    }
+    const CustomTeamColors& custom_team_colors() const noexcept { return custom_team_colors_; }
     void set_map_name(std::string name);
     const std::string& map_name() const noexcept { return map_name_; }
     /// Smooth opening fly-in entrance progress in [0, 1] (1 = fully settled in corners).
@@ -276,6 +282,7 @@ private:
     float entrance_progress_{1.0f};
     ReplayDockState replay_dock_state_{};
     ReplayDock3D replay_dock_{};
+    CustomTeamColors custom_team_colors_{};
 };
 
 }  // namespace hud_3d

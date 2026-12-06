@@ -6,7 +6,7 @@ The pages are read as a browser reads them (an HTML parser, never a line of text
 game page's template), the catalog of sprites and sounds and the changelog page, which tools/changelog_to_html.py makes. robots.txt and sitemap.xml are made by running tools/seo_files.py, and robots.txt is read the way a crawler reads it
 (RFC 9309: the longest matching rule wins, * and $, Allow wins a tie). What is asked:
 
-  - every page has a title in the one form "<page> - Ants (1998)" (an em dash; the front page's is "Ants (1998) - <a line about the game>"), one description, and the share card (Open Graph and the shape of the Twitter card) that says the same title and description,
+  - every page has a title in the one form "<page> - Ants!" (an em dash; the front page's is "Ants! - <a line about the game>"), one description, and the share card (Open Graph and the shape of the Twitter card) that says the same title and description,
     with a picture that exists and is big enough;
   - a page that asks to be listed has exactly one canonical link, its own address on the site's one address; a page that asks not to be (a match, the game page) says noindex, keeps its links followed, and is not
     in the sitemap, and has no canonical link, except the game page, which names its own address (every query on it is the same file); the pages that are listed are the front page, the matches, the map maker, the changelog and the legal page;
@@ -37,8 +37,8 @@ import seo_files  # noqa: E402
 TOOL = os.path.join(REPO, "tools", "seo_files.py")
 PLACEHOLDER = "@@SITE_ORIGIN@@"
 ORIGIN = "https://site.example"
-TITLE = re.compile(r"^(?P<page>.+) — Ants \(1998\)$")
-FRONT_TITLE = re.compile(r"^Ants \(1998\) — (?P<line>.+)$")                                # (the front page names the game first, then says in a line what it is)
+TITLE = re.compile(r"^(?P<page>.+) — Ants!$")
+FRONT_TITLE = re.compile(r"^Ants! — (?P<line>.+)$")                                         # (the front page names the game first, then says in a line what it is)
 LISTED = {"/", "/matches", "/mapmaker", "/changelog", "/legal"}
 NOT_LISTED = {"/match", "/play", "/asset_catalog/", "/test_3d/", "/test_3d/viewer.html", "/test_3d/items.html", "/test_3d/demo.html"}                                                     # (a match, the game page, the sprite catalog, and the 3D showcase: pages that are there, and ask not to be in a search engine)
 NAMES_ITSELF = {"/play"}                                                                                 # (a page that is not listed and still names its own address: /play?live=, /play?replay=, /play?anything is this one file, so each says "/play" and noindex)
@@ -197,7 +197,7 @@ class ThePages(unittest.TestCase):
             self.assertEqual(head.meta("property", "og:title"), [head.title.replace("@@SITE_TITLE@@", "")], where)
             self.assertEqual(head.meta("property", "og:description"), head.meta("name", "description"), where)
             self.assertEqual(head.meta("property", "og:type"), ["website"], where)
-            self.assertEqual(head.meta("property", "og:site_name"), ["Ants (1998)"], where)
+            self.assertEqual(head.meta("property", "og:site_name"), ["Ants!"], where)
             self.assertEqual(head.meta("name", "twitter:card"), ["summary"], where)                # (the square picture below is a summary card: X and Discord take the rest from the Open Graph lines)
             image = head.meta("property", "og:image")
             self.assertEqual(len(image), 1, where)
@@ -219,7 +219,7 @@ class ThePages(unittest.TestCase):
         data = json.loads(front.data_scripts[0].replace(PLACEHOLDER, ORIGIN))
         self.assertEqual(data["@context"], "https://schema.org")
         self.assertEqual(data["@type"], "VideoGame")
-        self.assertEqual(data["name"], "Ants (1998)")
+        self.assertEqual(data["name"], "Ants!")
         self.assertEqual(data["description"], front.meta("name", "description")[0])
         self.assertEqual(data["url"], ORIGIN + "/")
         self.assertEqual(data["genre"], "Real-time strategy")

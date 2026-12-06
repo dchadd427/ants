@@ -261,8 +261,7 @@
   function colorOf(seat) {
     const s = obj(seat);
     if (COLORS.indexOf(s.color) !== -1) return s.color;
-    if (COLORS.indexOf(s.colour) !== -1) return s.colour;
-    if (s.color === undefined && s.colour === undefined && seatIndexOf(s.seat) >= 0) {
+    if (s.color === undefined && seatIndexOf(s.seat) >= 0) {
       return COLORS[s.seat];
     }
     return '';

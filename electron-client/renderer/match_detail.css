@@ -1828,6 +1828,16 @@
   .md-hl-grid { grid-template-columns: 1fr; }
   .md-ab-grid { grid-template-columns: 1fr; }
   .md-dm-body { grid-template-columns: 1fr; }
+  .md-topbar { padding: 8px 10px; gap: 8px; }
+  .md-back-btn { min-height: 36px; padding: 0 12px; }
+  .md-tbl-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+  .md-chart-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+}
+
+@media (max-width: 640px) {
+  .md-hero { grid-template-columns: 1fr; }
+  .md-hero-thumb { width: 100%; height: 140px; }
+  .md-id-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 
 /* ==================== LIGHT THEME OVERRIDES (ALL 6 LIGHT THEMES) ==================== */
