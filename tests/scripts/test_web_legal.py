@@ -128,7 +128,7 @@ class TheLegalPage(unittest.TestCase):
             "a protocol-relative style sheet": ('<link rel="stylesheet" href="/front/classic.css">', '<link rel="stylesheet" href="/front/classic.css"><link rel="stylesheet" href="//cdn.example/x.css">', "//cdn.example/x.css"),
             "a protocol-relative image": ('<div class="pt">', '<img src="//cdn.example/logo.png"><div class="pt">', "//cdn.example/logo.png"),
             "an image of another site": ('<div class="pt">', '<img src="https://cdn.example/logo.png"><div class="pt">', "https://cdn.example/logo.png"),
-            "a plain http address": ('<link rel="icon" type="image/png" href="/favicon.png?v=9ea2152a">', '<link rel="icon" type="image/png" href="http://cdn.example/f.png">', "http://cdn.example/f.png"),
+            "a plain http address": ('<link rel="icon" type="image/png" href="/favicon.png?v=1860f9fd">', '<link rel="icon" type="image/png" href="http://cdn.example/f.png">', "http://cdn.example/f.png"),
             "an address that only starts like the repository's": ('href="https://github.com/dchadd427/ants/issues"', 'href="https://github.com/dchadd427/ants.evil.example/issues"', "ants.evil.example"),
             "an @import of a quoted address": ("main { margin: 26px 0 32px; }", '@import "https://cdn.example/x.css";\nmain { margin: 26px 0 32px; }', "@import"),
             "an @import url()": ("main { margin: 26px 0 32px; }", "@import url(//cdn.example/x.css);\nmain { margin: 26px 0 32px; }", "@import"),
@@ -303,9 +303,7 @@ class TheFooterLinks(unittest.TestCase):
         cls.pages = pages_with_a_footer()
 
     def test_the_pages_with_a_footer_are_the_ones_this_test_knows(self):
-        names = sorted(self.pages)
-        self.assertIn("lobby.html", names)
-        self.assertEqual(names, ["lobby.html"])                                                                    # (the game page has the bar: its Menu has the Legal link, tests/scripts/test_web_site_nav.py)
+        self.assertEqual(sorted(self.pages), [])                                                                   # (every web/*.html page uses the site bar whose Menu has Legal, tests/scripts/test_web_site_nav.py)
 
     def test_every_footer_ends_with_the_legal_link_in_a_new_tab(self):
         for name, page in sorted(self.pages.items()):

@@ -4,6 +4,15 @@ const path = require('path');
 
 const VALID_LIGHTING_PRESETS = new Set(['day', 'sunset', 'night', 'twilight', 'overcast']);
 
+function normalizeGraphicsQuality(raw) {
+  if (typeof raw !== 'string' && typeof raw !== 'number') return '';
+  const v = String(raw).trim().toLowerCase();
+  if (v === 'low' || v === '0') return 'low';
+  if (v === 'medium' || v === '1') return 'medium';
+  if (v === 'high' || v === '2') return 'high';
+  return '';
+}
+
 /**
  * Normalize custom colony colors (array of up to 4 '#RRGGBB'/'RRGGBB'/'' strings, or CSV string)
  * into a lowercase 6-hex CSV without leading '#' (e.g. ",,9b59b6,f59e0b").
@@ -248,6 +257,33 @@ function buildGameArgs(options, settings) {
     }
   }
 
+  const graphicsQuality = normalizeGraphicsQuality(
+    opts.graphicsQuality !== undefined ? opts.graphicsQuality : cfg.graphicsQuality
+  );
+  if (graphicsQuality) {
+    args.push('--quality', graphicsQuality);
+  }
+
+  const shadows =
+    typeof opts.shadows === 'boolean'
+      ? opts.shadows
+      : typeof cfg.shadows === 'boolean'
+      ? cfg.shadows
+      : true;
+  if (!shadows) {
+    args.push('--no-shadows');
+  }
+
+  const zoomEnabled =
+    typeof opts.zoomEnabled === 'boolean'
+      ? opts.zoomEnabled
+      : typeof cfg.zoomEnabled === 'boolean'
+      ? cfg.zoomEnabled
+      : true;
+  if (!zoomEnabled) {
+    args.push('--no-zoom');
+  }
+
   const teamColorsSpec = normalizeTeamColorsSpec(opts.teamColors);
   if (teamColorsSpec) {
     args.push('--team-colors', teamColorsSpec);
@@ -289,6 +325,7 @@ module.exports = {
   toGameWsUrl,
   normalizeMapServerUrl,
   normalizeTeamColorsSpec,
+  normalizeGraphicsQuality,
   buildFillBotsPlan,
   buildGameArgs,
 };

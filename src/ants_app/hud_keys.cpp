@@ -27,6 +27,23 @@ bool HUD::input_tick(ViewportCamera& camera, uint32_t map_w, uint32_t map_h, int
     return true;
 }
 
+bool HUD::input_tick_smooth(ViewportCamera& camera, uint32_t map_w, uint32_t map_h, int32_t mouse_x, int32_t mouse_y, float dt) {
+    if ((is_modal_open() && !countdown_takes_camera()) || map_w == 0 || map_h == 0 || dt <= 0.0f) return false;
+    if (is_radar_dragging_) {
+        const float was_x = camera.x;
+        const float was_y = camera.y;
+        pan_camera_to_minimap(camera, map_w, map_h, mouse_x, mouse_y);
+        return camera.x != was_x || camera.y != was_y;
+    }
+    if (is_input_captured() || (modern_3d_hud_ && hud_3d_.shields_point(mouse_x, mouse_y))) return false;
+    const int32_t rate = options_.scroll_speed;
+    const EdgeScroll step = edge_step(camera, mouse_x, mouse_y, rate, static_cast<int32_t>(map_w), static_cast<int32_t>(map_h));
+    if (step.dx == 0 && step.dy == 0) return false;
+    const float scale = std::clamp(dt, 0.0f, 0.1f) / 0.050f;
+    camera.scroll_screen_f(static_cast<float>(step.dx) * scale, static_cast<float>(step.dy) * scale, map_w, map_h);
+    return true;
+}
+
 bool HUD::handle_key_down(int32_t key, sim::SimulationEngine& sim, ViewportCamera& camera, uint16_t mod, bool repeat) {
     // FUN_0102609a. A dialog takes every key first.
     if (show_match_start_modal_ && !match_countdown_) return true;

@@ -35,11 +35,11 @@ from size_limits import APP_ICONS_BUDGET, APP_MANIFEST_BUDGET, FAVICON_BUDGET  #
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from private_files import needs, present  # noqa: E402
 
-THEME = "#2b5f43"                  # the outermost line of the classic front page's green frame (web/lobby.html)
+THEME = "#2b5f43"                  # the theme color of the web app manifest
 THEMED_THEME_COLOR = "#070b10"     # default Colony Obsidian background on pages migrated to the 15-theme system
 THEMED_PAGES = {"web/shell.html", "web/matches.html", "web/match.html", "web/legal.html", "web/mapmaker.html", "web/404.html", "web/50x.html"}
 BACKGROUND = "#db4b13"             # the orange of the game's menus (web/front/clay.png is this with a little noise)
-PAGES = ["web/shell.html", "web/lobby.html", "web/matches.html", "web/match.html", "web/legal.html", "web/mapmaker.html", "web/404.html", "web/50x.html"]   # (and the changelog page, made by a tool; asset_catalog is no longer shipped)
+PAGES = ["web/shell.html", "web/matches.html", "web/match.html", "web/legal.html", "web/mapmaker.html", "web/404.html", "web/50x.html"]   # (and the changelog page, made by a tool; asset_catalog is no longer shipped)
 SHORTCUT_PAGES = {"/matches": "web/matches.html", "/mapmaker": "web/mapmaker.html"}
 ICON_FILES = {"icon-192.png": 192, "icon-512.png": 512, "icon-maskable-512.png": 512, "apple-touch-icon.png": 180}
 
@@ -249,7 +249,7 @@ class TheFavicon(unittest.TestCase):
                 linked += 1
                 self.assertEqual(version, digits("web" + path), "%s: %s has stale digits (or none)" % (name, path))
             self.assertEqual(len(re.findall(r'rel="(?:shortcut )?icon"', text)), len(FAVICON_LINKS.findall(text)), "%s: an icon link that is not /favicon.png or /favicon.ico with ?v=" % name)
-        self.assertGreaterEqual(linked, 9 - (len(PAGES) + 2 - len(pages)))                  # (the pages that this tree has: nine with the site's)
+        self.assertGreaterEqual(linked, 8 - (len(PAGES) + 2 - len(pages)))                  # (the pages that this tree has: eight with the site's)
         for name in pages_here(("web/shell.html", "web/match.html", "web/matches.html")):
             self.assertEqual([p for p, v in FAVICON_LINKS.findall(pages[name])], ["/favicon.png", "/favicon.ico"], name)
 

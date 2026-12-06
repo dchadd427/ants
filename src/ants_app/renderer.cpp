@@ -63,42 +63,28 @@ void ViewportCamera::center_on(int32_t world_px, int32_t world_py, uint32_t map_
 // pixels wide, the 16:9 view is 762): the camera is fixed on that axis, at the origin that centres the map in the view when `centre_small_maps` (a negative one: the world pixel 0 is right
 // of the view's left edge; what the map does not cover stays the color that the frame starts with, black) and at 0 otherwise. At the zoom 1 this is the camera's own arithmetic as it always
 // was; at another zoom the origin is put on the grid of one screen pixel (view_zoom.hpp) and held by the same rule over the world that the view shows then.
-namespace {
-
-double clamp_origin_overscroll(double v, float z, int32_t view_len, int64_t map_px, int32_t overscroll_px, bool centre_small) noexcept {
-    const double vis = zoom::visible_exact(view_len, z);
-    const double ov = static_cast<double>(overscroll_px);
-    if (static_cast<double>(map_px) + 2.0 * ov > vis) {
-        const double g = zoom::grid(z);
-        const int64_t margin_scr = static_cast<int64_t>(std::lround(ov * static_cast<double>(z)));
-        const int64_t max_scr = static_cast<int64_t>(zoom::map_screen(map_px, z)) + margin_scr - static_cast<int64_t>(view_len);
-        if (max_scr > -margin_scr) {
-            const double lo = static_cast<double>(-margin_scr) * g;
-            const double hi = static_cast<double>(max_scr) * g;
-            return std::clamp(v, lo, hi);
-        }
-    }
-    return centre_small ? zoom::snap_toward_zero((static_cast<double>(map_px) - vis) / 2.0, z) : 0.0;
-}
-
-} // namespace
-
 void ViewportCamera::clamp_to_bounds(uint32_t map_w, uint32_t map_h) {
     const int32_t map_px_w = static_cast<int32_t>(map_w * TILE_SIZE);
     const int32_t map_px_h = static_cast<int32_t>(map_h * TILE_SIZE);
     if (overscroll_px > 0) {
-        if (zoom == zoom::kNormal) {
-            const int32_t ov = overscroll_px;
-            if (map_px_w + 2 * ov > viewport_w) x = std::clamp(x, static_cast<float>(-ov), static_cast<float>(map_px_w + ov - viewport_w));
-            else x = centre_small_maps ? static_cast<float>((map_px_w - viewport_w) / 2) : 0.0f;
-            if (map_px_h + 2 * ov > viewport_h) y = std::clamp(y, static_cast<float>(-ov), static_cast<float>(map_px_h + ov - viewport_h));
-            else y = centre_small_maps ? static_cast<float>((map_px_h - viewport_h) / 2) : 0.0f;
-            world_x = static_cast<int32_t>(std::floor(x));
-            world_y = static_cast<int32_t>(std::floor(y));
-            return;
+        // 3D mode: unlimited continuous sub-pixel camera positioning across the map + grassy meadow apron.
+        const double ov = static_cast<double>(overscroll_px);
+        const double vis_w = zoom::visible_exact(viewport_w, zoom);
+        const double vis_h = zoom::visible_exact(viewport_h, zoom);
+        if (static_cast<double>(map_px_w) + 2.0 * ov > vis_w) {
+            const double lo = -ov;
+            const double hi = static_cast<double>(map_px_w) + ov - vis_w;
+            x = static_cast<float>(std::clamp(static_cast<double>(x), lo, hi));
+        } else {
+            x = centre_small_maps ? static_cast<float>((static_cast<double>(map_px_w) - vis_w) * 0.5) : 0.0f;
         }
-        x = static_cast<float>(clamp_origin_overscroll(zoom::snap(static_cast<double>(x), zoom), zoom, viewport_w, map_px_w, overscroll_px, centre_small_maps));
-        y = static_cast<float>(clamp_origin_overscroll(zoom::snap(static_cast<double>(y), zoom), zoom, viewport_h, map_px_h, overscroll_px, centre_small_maps));
+        if (static_cast<double>(map_px_h) + 2.0 * ov > vis_h) {
+            const double lo = -ov;
+            const double hi = static_cast<double>(map_px_h) + ov - vis_h;
+            y = static_cast<float>(std::clamp(static_cast<double>(y), lo, hi));
+        } else {
+            y = centre_small_maps ? static_cast<float>((static_cast<double>(map_px_h) - vis_h) * 0.5) : 0.0f;
+        }
         world_x = static_cast<int32_t>(std::floor(x));
         world_y = static_cast<int32_t>(std::floor(y));
         return;
@@ -120,24 +106,21 @@ void ViewportCamera::clamp_to_bounds(uint32_t map_w, uint32_t map_h) {
 
 void ViewportCamera::set_zoom(float level, int32_t anchor_dx, int32_t anchor_dy, uint32_t map_w, uint32_t map_h) {
     if (!(level >= zoom::kSmallest && level <= zoom::kIn)) return;          // (also a NaN)
+    if (overscroll_px > 0) {
+        const double ax = static_cast<double>(anchor_dx);
+        const double ay = static_cast<double>(anchor_dy);
+        const double raw_x = static_cast<double>(x) + ax / static_cast<double>(zoom) - ax / static_cast<double>(level);
+        const double raw_y = static_cast<double>(y) + ay / static_cast<double>(zoom) - ay / static_cast<double>(level);
+        zoom = level;
+        x = static_cast<float>(raw_x);
+        y = static_cast<float>(raw_y);
+        clamp_to_bounds(map_w, map_h);
+        return;
+    }
     zoom::Camera from;
     from.x = static_cast<double>(zoom == zoom::kNormal ? static_cast<float>(world_x) : x);        // (at the zoom 1 the origin that the input code reads is world_x)
     from.y = static_cast<double>(zoom == zoom::kNormal ? static_cast<float>(world_y) : y);
     from.zoom = zoom;
-    if (overscroll_px > 0) {
-        const double ax = static_cast<double>(anchor_dx);
-        const double ay = static_cast<double>(anchor_dy);
-        const double raw_x = from.x + ax / static_cast<double>(from.zoom) - ax / static_cast<double>(level);
-        const double raw_y = from.y + ay / static_cast<double>(from.zoom) - ay / static_cast<double>(level);
-        const int64_t map_px_w = static_cast<int64_t>(map_w) * TILE_SIZE;
-        const int64_t map_px_h = static_cast<int64_t>(map_h) * TILE_SIZE;
-        zoom = level;
-        x = static_cast<float>(clamp_origin_overscroll(zoom::snap(raw_x, level), level, viewport_w, map_px_w, overscroll_px, centre_small_maps));
-        y = static_cast<float>(clamp_origin_overscroll(zoom::snap(raw_y, level), level, viewport_h, map_px_h, overscroll_px, centre_small_maps));
-        world_x = static_cast<int32_t>(std::floor(x));
-        world_y = static_cast<int32_t>(std::floor(y));
-        return;
-    }
     const zoom::Camera to = zoom::zoomed(from, level, anchor_dx, anchor_dy, viewport_w, viewport_h, static_cast<int64_t>(map_w) * TILE_SIZE, static_cast<int64_t>(map_h) * TILE_SIZE, centre_small_maps);
     zoom = level;
     x = static_cast<float>(to.x);
@@ -147,7 +130,7 @@ void ViewportCamera::set_zoom(float level, int32_t anchor_dx, int32_t anchor_dy,
 }
 
 bool ViewportCamera::world_to_screen(int32_t wx, int32_t wy, int32_t& sx, int32_t& sy) const noexcept {
-    if (zoom == zoom::kNormal) {
+    if (zoom == zoom::kNormal && overscroll_px == 0) {
         sx = view_x + (wx - static_cast<int32_t>(x));
         sy = view_y + (wy - static_cast<int32_t>(y));
         return (sx >= view_x - TILE_SIZE && sx <= view_x + viewport_w &&
@@ -166,7 +149,7 @@ bool ViewportCamera::screen_to_world(int32_t sx, int32_t sy, int32_t& wx, int32_
         sy < view_y || sy >= view_y + viewport_h) {
         return false;
     }
-    if (zoom == zoom::kNormal) {
+    if (zoom == zoom::kNormal && overscroll_px == 0) {
         wx = static_cast<int32_t>(x) + (sx - view_x);
         wy = static_cast<int32_t>(y) + (sy - view_y);
     } else {
@@ -181,7 +164,8 @@ bool ViewportCamera::screen_to_world(int32_t sx, int32_t sy, int32_t& wx, int32_
 // Renderer Implementation
 // ============================================================================
 
-Renderer::Renderer() = default;
+Renderer::Renderer()
+    : graphics_quality_3d_(render3d::kDefaultGraphicsQuality) {}
 
 Renderer::~Renderer() {
     shutdown();
@@ -309,8 +293,12 @@ void Renderer::shutdown() {
     rgba_texture_rev_ = 0u;
     if (backend_) {
         for (auto& pair : blend_textures_) backend_->destroy_texture(pair.second);
+        for (auto& pair : scaled_rgba_slots_) {
+            if (pair.second.texture) backend_->destroy_texture(pair.second.texture);
+        }
     }
     blend_textures_.clear();
+    scaled_rgba_slots_.clear();
     for (TextureHandle& tex : gradient_textures_) {
         if (tex && backend_) backend_->destroy_texture(tex);
         tex = TextureHandle{};
@@ -633,13 +621,15 @@ void Renderer::render_world(const ants::sim::WorldState& world,
         vp.view_y = flyover ? 0 : camera_.view_y;
         vp.viewport_w = flyover ? picture_.w : camera_.viewport_w;
         vp.viewport_h = flyover ? picture_.h : camera_.viewport_h;
-        vp.cam_x_px = (camera_.zoom == zoom::kNormal) ? static_cast<float>(camera_.world_x) : camera_.x;
-        vp.cam_y_px = (camera_.zoom == zoom::kNormal) ? static_cast<float>(camera_.world_y) : camera_.y;
+        vp.cam_x_px = (camera_.zoom == zoom::kNormal && camera_.overscroll_px == 0) ? static_cast<float>(camera_.world_x) : camera_.x;
+        vp.cam_y_px = (camera_.zoom == zoom::kNormal && camera_.overscroll_px == 0) ? static_cast<float>(camera_.world_y) : camera_.y;
         vp.zoom = camera_.zoom;
         vp.hud_team_id = hud_team_id_;
         vp.time_sec = static_cast<float>(template_now_ms_) * 0.001f;
         vp.show_tile_grid = show_tile_grid;
         vp.lighting_preset = lighting_preset_3d_;
+        vp.graphics_quality = graphics_quality_3d_;
+        vp.shadows_enabled = shadows_enabled_3d_;
         vp.flyover = flyover_camera_;
 
         renderer_3d_->render_world(world, grid, archive_, scene_cache_, scene_list_, vp);
@@ -1046,6 +1036,35 @@ void Renderer::draw_rgba_blended(int32_t x, int32_t y, int32_t w, int32_t h, con
     }
     const SDL_Rect dst = placed(x, y, w, h);
     copy_scaled(it->second, nullptr, &dst);
+}
+
+void Renderer::draw_rgba_scaled_blended(int32_t dx, int32_t dy, int32_t dw, int32_t dh,
+                                        int32_t tex_w, int32_t tex_h,
+                                        const uint8_t* rgba,
+                                        uint64_t revision,
+                                        uint32_t slot) {
+    if (!backend_ || !rgba || dw <= 0 || dh <= 0 || tex_w <= 0 || tex_h <= 0) return;
+    ScaledRgbaSlot& entry = scaled_rgba_slots_[slot];
+    bool recreated = false;
+    if (!entry.texture || entry.w != tex_w || entry.h != tex_h) {
+        if (entry.texture) backend_->destroy_texture(entry.texture);
+        entry.texture = backend_->create_texture_rgba(tex_w, tex_h, TextureAccess::Streaming);
+        entry.w = tex_w;
+        entry.h = tex_h;
+        entry.rev = 0u;
+        recreated = true;
+        if (entry.texture) {
+            backend_->set_texture_blend_mode(entry.texture, BlendMode::Blend);
+            backend_->set_texture_scale_mode(entry.texture, ScaleMode::Linear);
+        }
+    }
+    if (!entry.texture) return;
+    if (recreated || revision == 0u || revision != entry.rev) {
+        const bool updated = backend_->update_texture_rgba(entry.texture, rgba, tex_w * 4);
+        entry.rev = updated ? revision : 0u;
+    }
+    const SDL_Rect dst = placed(dx, dy, dw, dh);
+    copy_scaled(entry.texture, nullptr, &dst);
 }
 
 void Renderer::draw_named_sprite(const std::string& name, int32_t x, int32_t y, bool mirrored) {

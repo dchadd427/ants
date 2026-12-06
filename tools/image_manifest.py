@@ -38,7 +38,6 @@ CACHE = (r"(index\.js\?v=)\d+", r"\1<build time>")                              
 STAMPED = {                                                                               # file (in the image, no leading slash) -> the stamps that may differ between two builds
     HTML + "index.html": (TIME, CACHE, DATE),
     HTML + "play.html": (TIME, CACHE, DATE),
-    HTML + "lobby.html": (DATE,),
     HTML + "matches.html": (BAR,),
     HTML + "match.html": (BAR,),
     HTML + "legal.html": (BAR,),

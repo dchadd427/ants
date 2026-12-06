@@ -124,6 +124,15 @@ struct ApplicationConfig {
     ViewMode view_mode{ViewMode::View2D};
     bool view_mode_given{false};
     std::string lighting_preset{"day"};               // --lighting day|sunset|night|twilight|overcast (3D world lighting preset)
+    /// --quality low | medium | high (the settings key `graphics_quality` when the command line does not say): 3D graphics quality (0 = Low, 1 = Medium, 2 = High).
+    int32_t graphics_quality{game_menu::kDefaultGraphicsQuality};
+    bool graphics_quality_given{false};
+    /// --no-shadows / --shadows on | off (the settings key `shadows` when the command line does not say): 3D dynamic sun shadows.
+    bool shadows{true};
+    bool shadows_given{false};
+    /// --no-zoom / --zoom-enabled on | off (the settings key `zoom_enabled` when the command line does not say): allows map zoom (Off locks to original 1:1 FOV).
+    bool zoom_enabled{true};
+    bool zoom_enabled_given{false};
     CustomTeamColors custom_team_colors{};            // --team-colors RRGGBB,... (optional 3D colony RGB overrides; 2D Classic ignores)
     std::string anim_meta_path{"assets/metadata/anim_meta.bin"};
     std::string chd_path{"Original-Ants/ants.chd"};
@@ -468,6 +477,8 @@ public:
     GameMenuPanel& game_menu_panel() noexcept { return *menu_panel_; }
     void open_game_menu_panel();
     const game_menu::MenuSettings& menu_settings() const noexcept { return menu_settings_; }
+    /// Updates the SDL window/canvas backing pixel dimensions on Web without changing CSS layout size.
+    void apply_web_backing_size(int32_t width, int32_t height);
     const hud_art::Art& hud_art() const noexcept { return hud_art_; }
     const health::ChangeTracker& health_changes() const noexcept { return health_changes_; }      // the live damage and heal numbers (empty while the setting is Off)
     /// A PHONE'S KEYBOARD for the match's chat box (application_touch.cpp; the page, web/shell.html "ANTS_CHAT", opens the browser's keyboard when a finger taps the box and hands the game what
@@ -789,6 +800,10 @@ private:
     ScreenLayout layout_{ScreenLayout::classic()};       // the picture that the match screen is: the HUD, the renderer's view, the edge scroll, the pointer's limits
     Aspect aspect_{Aspect::Classic4x3};
     float zoom_wanted_{zoom::kNormal};                    // the level the player chose last: remembered in the settings (key `zoom`), what the next match starts with
+    bool smooth_zoom_active_{false};                      // active smooth log-space zoom glide in 3D mode
+    float zoom_target_{zoom::kNormal};                    // target continuous zoom level during smooth 3D wheel zoom
+    int32_t zoom_anchor_x_{0};                            // picture-space pointer anchor for smooth 3D zoom
+    int32_t zoom_anchor_y_{0};
     bool zoom_save_pending_{false};                       // debounced settings.ini write for zoom changes (flushed after 0.5 s idle or on shutdown)
     float zoom_save_idle_sec_{0.0f};
     zoom::WheelAccumulator wheel_;                        // the wheel's precise deltas
@@ -971,7 +986,10 @@ private:
     void load_hud_art();                                  // reads the HUD art's manifest from config_.hud_art_dir (a folder without it leaves the original's art) and applies the setting
     void apply_hud_art();                                 // gives the HUD the art while the setting is New and it is loaded, else none
     void check_hud_art();                                 // the HUD has the art only while the sheet of the output's scale is a texture (else the original's art, with a word on stderr)
-    void load_game_menu_settings();                       // the settings menu's new settings (game_menu::MenuSettings) from the settings file; the HUD's ant health marks and the mixer take them
+    void load_game_menu_settings();                       // the settings menu's new settings (game_menu::MenuSettings) from the settings file; the HUD's ant health marks, mixer and 3D renderer take them
+    void apply_graphics_settings();                       // applies menu_settings_.graphics_quality and menu_settings_.shadows to the 3D renderer (and WebGL backing scale on Emscripten)
+    void apply_zoom_preference();                         // applies menu_settings_.zoom_enabled (Off locks view immediately to original 1:1 FOV)
+    void update_smooth_zoom(float dt);                    // advances smooth 3D wheel zoom interpolation toward zoom_target_
     void sync_game_menu_settings();                       // Ctrl+L flipped the ant health marks: remembered
     int game_menu_where() const;                          // -1 no match screen, 0 a match, 1 a recording or a live match that is watched
     bool game_menu_needs_answer() const;                  // a dialog, a vote or a lost link comes first

@@ -31,6 +31,7 @@ public:
         uint32_t base_instance{0};
         uint32_t instance_count{0};
         bool skip_shadow{false};
+        bool is_grass{false};
         bool is_jello{false};
         bool is_powerup{false};
     };
@@ -88,6 +89,7 @@ private:
     std::vector<std::unique_ptr<GlModelAsset>> models_;
     std::vector<uint8_t> load_attempted_;
     std::vector<uint8_t> skip_shadow_;
+    std::vector<uint8_t> is_grass_;
     std::vector<uint8_t> is_powerup_;
     std::unordered_map<int32_t, std::vector<InstanceData3D>> buckets_;
     std::vector<int32_t> active_item_order_;

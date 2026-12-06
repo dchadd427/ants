@@ -8,6 +8,7 @@
 #include <fstream>
 
 #include "ants_ai/bot_names.hpp"
+#include "ants_app/png_decode.hpp"
 #include "ants_assets/lvl_parser.hpp"
 
 namespace fs = std::filesystem;
@@ -41,6 +42,71 @@ uint32_t read_le_u32(const uint8_t* p) noexcept {
 
 uint16_t read_le_u16(const uint8_t* p) noexcept {
     return static_cast<uint16_t>(static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8));
+}
+
+bool is_safe_preview_stem(const std::string& stem) noexcept {
+    if (stem.empty() || stem.size() > 64u) return false;
+    for (char ch : stem) {
+        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+bool read_png_bytes(const std::string& path, std::vector<uint8_t>& out) {
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (!in) return false;
+    const std::streamsize sz = static_cast<std::streamsize>(in.tellg());
+    constexpr std::streamsize kMaxPreviewPngBytes = 16 * 1024 * 1024;
+    if (sz <= 0 || sz > kMaxPreviewPngBytes) return false;
+    in.seekg(0, std::ios::beg);
+    out.resize(static_cast<size_t>(sz));
+    return static_cast<bool>(in.read(reinterpret_cast<char*>(out.data()), sz));
+}
+
+MapPreview load_prerendered_3d_preview(const std::string& data_root, const std::string& filename,
+                                       uint32_t cols, uint32_t rows, uint32_t players, int32_t inner) {
+    if (inner <= 0 || filename.empty()) return MapPreview{};
+    const std::string base = fs::path(filename).filename().string();
+    const std::string stem = to_lower_ascii(strip_lvl_ext(base));
+    if (!is_safe_preview_stem(stem)) return MapPreview{};
+
+    const std::string rel = "assets/ui_3d/map_previews_3d/preview_" + stem + ".png";
+    std::string full_path = rel;
+    if (!data_root.empty()) {
+        full_path = data_root;
+        if (full_path.back() != '/' && full_path.back() != '\\') full_path.push_back('/');
+        full_path += rel;
+    }
+
+    std::vector<uint8_t> bytes;
+    if (!read_png_bytes(full_path, bytes)) {
+        if (full_path == rel || !read_png_bytes(rel, bytes)) return MapPreview{};
+    }
+
+    DecodedImage img;
+    if (!decode_png_rgba(bytes.data(), bytes.size(), img) || img.width <= 0 || img.height <= 0 ||
+        img.rgba.size() != static_cast<size_t>(img.width) * static_cast<size_t>(img.height) * 4u) {
+        return MapPreview{};
+    }
+
+    const uint32_t fit_cols = cols > 0u ? cols : static_cast<uint32_t>(img.width);
+    const uint32_t fit_rows = rows > 0u ? rows : static_cast<uint32_t>(img.height);
+    const MapPreviewSize fit = map_preview_fit(fit_cols, fit_rows, inner);
+    if (fit.width <= 0 || fit.height <= 0) return MapPreview{};
+
+    std::vector<uint8_t> scaled = box_downscale(img.rgba.data(), img.width, img.height, fit.width, fit.height);
+    if (scaled.empty()) return MapPreview{};
+
+    MapPreview out;
+    out.width = fit.width;
+    out.height = fit.height;
+    out.cols = cols;
+    out.rows = rows;
+    out.players = players;
+    out.rendered = true;
+    out.rgba = std::move(scaled);
+    return out;
 }
 
 }  // namespace
@@ -879,9 +945,22 @@ const MapPreview* MapSelect3D::preview_for(const MapCatalogEntry& entry, int32_t
         for (int t = 0; t < 4; ++t) cnt += ((mask >> t) & 1u) ? 1u : 0u;
         slot.players = cnt > 0 ? cnt : uint8_t{4};
 
-        std::string why;
-        slot.preview = render_map_preview_world(renderer, level, inner, &why);
+        const std::string fname = !entry.filename.empty()
+            ? entry.filename
+            : fs::path(entry.full_path).filename().string();
+
+        if (!archive.is_metadata_only()) {
+            std::string why;
+            slot.preview = render_map_preview_world(renderer, level, inner, &why);
+        }
         if (!slot.preview.valid()) {
+            slot.preview = load_prerendered_3d_preview(data_root_, fname, level.width(), level.height(),
+                                                       static_cast<uint32_t>(slot.players), inner);
+        }
+        if (!slot.preview.valid()) {
+            slot.preview = render_map_preview_3d_in_box(level, inner);
+        }
+        if (!slot.preview.valid() && !archive.is_metadata_only()) {
             slot.preview = render_map_preview_in_box(level, archive.get_palette(), inner);
         }
     }

@@ -244,11 +244,44 @@ public:
     int sprite_draws{0};
     int rect_fills{0};
     int rect_draws{0};
+    double fake_output_scale{2.0};
+    struct ScaledDraw {
+        int32_t dw{0};
+        int32_t dh{0};
+        int32_t tex_w{0};
+        int32_t tex_h{0};
+        uint64_t rev{0};
+        uint32_t slot{0};
+        size_t distinct_gold_tones{0};
+    };
+    std::vector<ScaledDraw> scaled_draws;
 
+    double output_scale() const override { return fake_output_scale; }
     void draw_sprite(uint32_t, int32_t, int32_t, bool) override { ++sprite_draws; }
     void draw_named_sprite(const std::string&, int32_t, int32_t, bool) override { ++sprite_draws; }
     void fill_rect(int32_t, int32_t, int32_t, int32_t, assets::ColorRGBA) override { ++rect_fills; }
     void draw_rect(int32_t, int32_t, int32_t, int32_t, assets::ColorRGBA) override { ++rect_draws; }
+    void draw_rgba_scaled_blended(int32_t, int32_t, int32_t dw, int32_t dh,
+                                  int32_t tex_w, int32_t tex_h,
+                                  const uint8_t* rgba,
+                                  uint64_t revision,
+                                  uint32_t slot) override {
+        ScaledDraw d{dw, dh, tex_w, tex_h, revision, slot, 0u};
+        if (rgba != nullptr && slot == 100u && tex_w > 0 && tex_h > 0) {
+            std::array<bool, 256> seen_r{};
+            const size_t n = static_cast<size_t>(tex_w) * static_cast<size_t>(tex_h);
+            for (size_t i = 0u; i < n; ++i) {
+                const uint8_t r = rgba[i * 4u + 0u];
+                const uint8_t b = rgba[i * 4u + 2u];
+                const uint8_t a = rgba[i * 4u + 3u];
+                if (a > 16u && r > static_cast<uint8_t>(b + 20u)) seen_r[r] = true;
+            }
+            for (bool s : seen_r) {
+                if (s) ++d.distinct_gold_tones;
+            }
+        }
+        scaled_draws.push_back(d);
+    }
     void draw_text(const std::string& text, int32_t, int32_t, assets::ColorRGBA) override { texts.push_back(text); }
     void draw_text(const std::string& text, int32_t, int32_t, assets::ColorRGBA, FontSize) override { texts.push_back(text); }
     void draw_text_squeezed(const std::string& text, int32_t, int32_t, assets::ColorRGBA, FontSize, int32_t) override { texts.push_back(text); }
@@ -700,6 +733,27 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(rec.has_text("Auto"));
         ASSERT_TRUE(rec.has_text("2x"));
         ASSERT_TRUE(rec.has_substr("RedBaron"));
+        ASSERT_NE(curve.signature(), 0u);
+        uint64_t bar_rev_1 = 0u;
+        bool saw_hidpi_bar = false;
+        for (const auto& sd : rec.scaled_draws) {
+            if (sd.slot == 100u) {
+                saw_hidpi_bar = true;
+                bar_rev_1 = sd.rev;
+                ASSERT_GE(sd.tex_w, sd.dw * 2);
+                ASSERT_GE(sd.tex_h, sd.dh * 2);
+                ASSERT_GT(sd.distinct_gold_tones, 16u);  // Smooth continuous gradient (not 3 flat bands)
+            }
+        }
+        ASSERT_TRUE(saw_hidpi_bar);
+        // Repeat render with identical state reuses the cached HiDPI revision (0 redundant rasterizations)
+        RecordingRenderer rec_again;
+        hud.render(rec_again, archive, world, cam);
+        uint64_t bar_rev_2 = 0u;
+        for (const auto& sd : rec_again.scaled_draws) {
+            if (sd.slot == 100u) bar_rev_2 = sd.rev;
+        }
+        ASSERT_EQ(bar_rev_2, bar_rev_1);
 
         const auto& dl = hud.hud_3d().replay_dock().layout();
         // Clicking dock shields battlefield underneath (over_map == false)

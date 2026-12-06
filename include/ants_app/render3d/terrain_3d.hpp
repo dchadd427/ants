@@ -28,6 +28,7 @@ struct TerrainLighting {
     float light_mix[4]{0.92f, 1.00f, 1.06f, 0.0f};
     float grid_color[3]{0.05f, 0.07f, 0.06f};
     float shadow_strength{0.76f};
+    float shadow_softness{1.0f};
     float grid_alpha{0.0f};
 };
 
@@ -53,10 +54,10 @@ class TerrainRenderer3D {
 public:
     static constexpr int32_t kChunkTiles = 32;
     static constexpr int32_t kChunkHalo = 2;
-    static constexpr int32_t kChunkPpt = 12;  // 12 px/tile -> (32+4)*12 = 432x432 per array layer
-    static constexpr int32_t kChunkTexSize = (kChunkTiles + kChunkHalo * 2) * kChunkPpt;  // 432
-    static constexpr int32_t kMaxDesktopSlots = 64;
-    static constexpr int32_t kMaxWebSlots = 32;
+    static constexpr int32_t kChunkPpt = 24;  // 24 px/tile -> (32+4)*24 = 864x864 per array layer (2x sharp biome contours)
+    static constexpr int32_t kChunkTexSize = (kChunkTiles + kChunkHalo * 2) * kChunkPpt;  // 864
+    static constexpr int32_t kMaxDesktopSlots = 48;
+    static constexpr int32_t kMaxWebSlots = 24;
 
     TerrainRenderer3D() = default;
     ~TerrainRenderer3D();
@@ -94,7 +95,8 @@ public:
                        float time_sec,
                        const std::vector<TerrainGlow>& glows,
                        const std::vector<WaterRipple>& ripples,
-                       const TerrainFlyoverParams* flyover = nullptr);
+                       const TerrainFlyoverParams* flyover = nullptr,
+                       int quality = 2);
 
     gl::GLuint fog_tex() const noexcept { return fog_tex_; }
     uint32_t map_cols() const noexcept { return cols_; }
@@ -129,7 +131,9 @@ private:
     void destroy_pond_banks() noexcept;
     void destroy_map_resources() noexcept;
 
-    GlShaderProgram ground_prog_;
+    GlShaderProgram land_prog_;
+    GlShaderProgram bed_prog_;
+    GlShaderProgram water_prog_;
     GlShaderProgram bank_prog_;
     GlShaderProgram basin_prog_;
     GlShaderProgram stitch_prog_;

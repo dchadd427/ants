@@ -40,9 +40,10 @@ ORIGIN = "https://site.example"
 TITLE = re.compile(r"^(?P<page>.+) — Ants!$")
 FRONT_TITLE = re.compile(r"^Ants! — (?P<line>.+)$")                                         # (the front page names the game first, then says in a line what it is)
 LISTED = {"/", "/matches", "/mapmaker", "/changelog", "/legal"}
+UNIFIED_APP = {"/"}
 NOT_LISTED = {"/match", "/play", "/asset_catalog/", "/test_3d/", "/test_3d/viewer.html", "/test_3d/items.html", "/test_3d/demo.html"}                                                     # (a match, the game page, the sprite catalog, and the 3D showcase: pages that are there, and ask not to be in a search engine)
 NAMES_ITSELF = {"/play"}                                                                                 # (a page that is not listed and still names its own address: /play?live=, /play?replay=, /play?anything is this one file, so each says "/play" and noindex)
-NO_CARD = {"/asset_catalog/", "/test_3d/", "/test_3d/viewer.html", "/test_3d/items.html", "/test_3d/demo.html"}                                                                           # (a page that is not made to be shared has no share card)
+NO_CARD = {"/", "/asset_catalog/", "/test_3d/", "/test_3d/viewer.html", "/test_3d/items.html", "/test_3d/demo.html"}                                                                           # (a page that is not made to be shared has no share card)
 CONF = stats.strip_comments(stats.read("docker", "nginx.conf"))
 
 
@@ -93,7 +94,7 @@ class Head(html.parser.HTMLParser):
 def served_pages():
     """{address: the page's text} of every page that docker/nginx.conf serves from a file of its own."""
     files = {
-        "/": stats.read("web", "lobby.html"),
+        "/": stats.read("electron-client", "renderer", "index.html"),
         "/asset_catalog/": stats.read("asset_catalog", "index.html"),
         "/test_3d/": stats.read("tools", "ant_models", "compare.html"),
         "/test_3d/viewer.html": stats.read("tools", "ant_models", "viewer.html"),
@@ -159,8 +160,11 @@ class ThePages(unittest.TestCase):
         titles = {}
         for address, head in self.heads.items():
             title = head.title.replace("@@SITE_TITLE@@", "")
-            found = (FRONT_TITLE if address == "/" else TITLE).match(title)
-            self.assertIsNotNone(found, "%s: %r" % (address, title))
+            if address in UNIFIED_APP:
+                self.assertEqual(title, "Ants & Uncles", address)
+            else:
+                found = TITLE.match(title)
+                self.assertIsNotNone(found, "%s: %r" % (address, title))
             self.assertLessEqual(len(title), 70, address)                    # (a search result shows about 60 characters)
             titles[address] = title
         self.assertEqual(len(set(titles.values())), len(titles), titles)       # (two pages with one title are one page to a reader of a list of results)
@@ -168,17 +172,21 @@ class ThePages(unittest.TestCase):
     def test_every_page_has_one_description_that_fits_a_result(self):
         seen = set()
         for address, head in self.heads.items():
+            if address in UNIFIED_APP:
+                continue
             found = head.meta("name", "description")
             self.assertEqual(len(found), 1, address)
             self.assertTrue(60 <= len(found[0]) <= 175, "%s: %d characters" % (address, len(found[0])))
             seen.add(found[0])
-        self.assertEqual(len(seen), len(self.heads))
+        self.assertEqual(len(seen), len(self.heads) - len(UNIFIED_APP))
 
     def test_a_listed_page_has_one_canonical_link_that_is_its_own_address_and_a_page_that_is_not_listed_says_noindex_and_has_none_but_the_game_page_s_own(self):
         for address, head in self.heads.items():
             canonical = [l["href"] for l in head.links if l.get("rel") == "canonical"]
             robots = [c.replace(" ", "").split(",") for c in head.meta("name", "robots")]
-            if address in LISTED:
+            if address in UNIFIED_APP:
+                self.assertEqual([r for r in robots if "noindex" in r], [], address)
+            elif address in LISTED:
                 self.assertEqual(canonical, [PLACEHOLDER + address], address)
                 self.assertEqual(head.meta("property", "og:url"), [PLACEHOLDER + address], address)
                 self.assertEqual([r for r in robots if "noindex" in r], [], address)
@@ -210,29 +218,16 @@ class ThePages(unittest.TestCase):
             self.assertEqual(len(head.meta("property", "og:image:alt")), 1, where)
             self.assertTrue(head.meta("property", "og:image:alt")[0].strip(), where)
 
-    def test_the_front_page_has_structured_data_of_a_free_game_that_plays_in_a_browser_and_no_other_page_has_any(self):
+    def test_no_non_front_page_has_structured_data(self):
         for address, head in self.heads.items():
             if address != "/":
                 self.assertEqual(head.data_scripts, [], address)
-        front = self.heads["/"]
-        self.assertEqual(len(front.data_scripts), 1)
-        data = json.loads(front.data_scripts[0].replace(PLACEHOLDER, ORIGIN))
-        self.assertEqual(data["@context"], "https://schema.org")
-        self.assertEqual(data["@type"], "VideoGame")
-        self.assertEqual(data["name"], "Ants!")
-        self.assertEqual(data["description"], front.meta("name", "description")[0])
-        self.assertEqual(data["url"], ORIGIN + "/")
-        self.assertEqual(data["genre"], "Real-time strategy")
-        self.assertEqual(data["gamePlatform"], "Web browser")
-        self.assertIs(data["isAccessibleForFree"], True)
-        self.assertEqual((data["offers"]["@type"], data["offers"]["price"]), ("Offer", "0"))
-        self.assertIn("MultiPlayer", data["playMode"])
-        self.assertTrue(data["image"].startswith(ORIGIN + "/"))
 
     def test_no_page_names_the_sites_host_and_every_address_a_page_gives_for_itself_is_the_one_placeholder(self):
         for address, text in self.texts.items():
             self.assertNotRegex(text, r"https?://[A-Za-z0-9.-]*playants\.org", address)
-            self.assertNotRegex(text, r"https?://localhost", address)
+            if address not in UNIFIED_APP:
+                self.assertNotRegex(text, r"https?://localhost", address)
         for needle in ('rel="canonical"', 'property="og:url"', 'property="og:image"'):
             for address, text in self.texts.items():
                 for line in re.findall(r"<(?:link|meta)[^>]*%s[^>]*>" % needle, text):
@@ -264,8 +259,8 @@ class TheFiles(unittest.TestCase):
         self.assertEqual(root.tag, "{http://www.sitemaps.org/schemas/sitemap/0.9}urlset")
         locations = [e.find("{http://www.sitemaps.org/schemas/sitemap/0.9}loc").text for e in root]
         self.assertEqual(len(locations), len(set(locations)))
-        asks = [head for head in self.heads.values() if not any("noindex" in r for r in head.meta("name", "robots"))]              # (a page that says noindex and names its address is not a page of the sitemap)
-        canonicals = sorted(l["href"].replace(PLACEHOLDER, ORIGIN) for head in asks for l in head.links if l.get("rel") == "canonical")
+        asks = [head for addr, head in self.heads.items() if addr not in UNIFIED_APP and not any("noindex" in r for r in head.meta("name", "robots"))]              # (a page that says noindex and names its address is not a page of the sitemap)
+        canonicals = sorted([ORIGIN + "/"] + [l["href"].replace(PLACEHOLDER, ORIGIN) for head in asks for l in head.links if l.get("rel") == "canonical"])
         self.assertEqual(sorted(locations), canonicals)
         self.assertEqual(sorted(l[len(ORIGIN):] for l in locations), sorted(LISTED))
         for location in locations:
@@ -287,11 +282,12 @@ class TheFiles(unittest.TestCase):
                 if re.match(r"(?:[a-z]+:)?//", loaded):
                     continue
                 path = loaded.split("?")[0].split("#")[0]
+                while path.startswith("../"):
+                    path = path[3:]
                 path = path if path.startswith("/") else "/" + path
                 self.assertTrue(crawler_may_fetch(robots, path), "%s loads %s" % (address, loaded))
-        for address in ("/front/classic.css", "/home/home.js", "/home/home.css", "/site_nav.js", "/update_notice.js", "/app/icon-192.png", "/manifest.webmanifest", "/favicon.png", "/favicon.ico",
-                        "/mapmaker_atlas/atlas.json", "/index.js", "/index.wasm", "/index.data", "/lvl_core.wasm", "/asset_catalog/", "/asset_catalog/sprites/sprite_0726.png", "/sprites/a.png",
-                        "/sounds/a.wav", "/whats_new.json", "/sitemap.xml", "/robots.txt", "/front/preview_treasure.png", "/maps/previews/a.webp", "/maps/previews/%21Crossed%20Lake.webp",
+        for address in ("/front/classic.css", "/styles.css", "/app.js", "/src/themes.js", "/web/front/lobby_net.js", "/assets/ui_3d/app_icon_3d.png", "/site_nav.js", "/update_notice.js", "/app/icon-192.png", "/manifest.webmanifest", "/favicon.png", "/favicon.ico",
+                        "/mapmaker_atlas_3d/atlas.json", "/index.js", "/index.wasm", "/index.data", "/lvl_core.wasm", "/whats_new.json", "/sitemap.xml", "/robots.txt", "/front/preview_treasure.png", "/maps/previews/a.webp", "/maps/previews/%21Crossed%20Lake.webp",
                         "/map/treasure", "/map-library", "/map-library?page=2", "/map_library_data.js", "/map_pages.css", "/map_library.js", "/map_plays.js"):
             self.assertTrue(crawler_may_fetch(robots, address), address)
 

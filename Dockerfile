@@ -151,8 +151,8 @@ RUN --mount=type=cache,target=/root/.ccache,id=ants-ccache-web \
 # file. The COPY of index.* below takes the .gz files with the rest. The build stops if one is missing or empty.
 RUN cd build_web/src/ants_app && for f in index.data index.wasm index.js; do gzip -9 -n -k "$f" && test -s "$f.gz" || exit 1; done
 
-# The pages of web/ (the front page, the pages of the match history, the legal page, the map maker), and the stamps of the build that the compile does not read: the build timestamp (JS, WASM and data bundles share lockstep versioning) and the game's version text
-# (the file VERSION) go into the game page that the link made from shell.html (its footer; the same sed puts the placeholders of lobby.html, the front page: its footer, and of the pages that have the bar at the top, matches.html, match.html,
+# The pages of web/ (the match history, the legal page, the map maker), and the stamps of the build that the compile does not read: the build timestamp (JS, WASM and data bundles share lockstep versioning) and the game's version text
+# (the file VERSION) go into the game page that the link made from shell.html (its footer) and into the pages that have the bar at the top (matches.html, match.html,
 # legal.html and mapmaker.html: the data attributes of the bar, which the Menu shows as its last line), and the map maker's own version (web/MAPMAKER_VERSION) is checked against web/mapmaker.html
 COPY web/ ./web/
 RUN BUILD_TIME=$(date +%s) && \
@@ -161,8 +161,8 @@ RUN BUILD_TIME=$(date +%s) && \
     case "${GAME_VERSION}" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "VERSION is not MAJOR.MINOR.PATCH: ${GAME_VERSION}" >&2; exit 1 ;; esac && \
     case "${MAPMAKER_VERSION}" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "MAPMAKER_VERSION is not MAJOR.MINOR.PATCH: ${MAPMAKER_VERSION}" >&2; exit 1 ;; esac && \
     grep -q "data-maker=\"${MAPMAKER_VERSION}\"" web/mapmaker.html && \
-    sed -i "s/@@BUILD_TIMESTAMP@@/${BUILD_TIME}/g; s/@@GAME_VERSION@@/${GAME_VERSION}/g" build_web/src/ants_app/index.html web/lobby.html web/matches.html web/match.html web/legal.html web/mapmaker.html && \
-    ! grep -q '@@GAME_VERSION@@' build_web/src/ants_app/index.html web/lobby.html web/matches.html web/match.html web/legal.html web/mapmaker.html
+    sed -i "s/@@BUILD_TIMESTAMP@@/${BUILD_TIME}/g; s/@@GAME_VERSION@@/${GAME_VERSION}/g" build_web/src/ants_app/index.html web/matches.html web/match.html web/legal.html web/mapmaker.html && \
+    ! grep -q '@@GAME_VERSION@@' build_web/src/ants_app/index.html web/matches.html web/match.html web/legal.html web/mapmaker.html
 
 # Append dynamic build cache-buster to the index.js script tag (only a <script> tag: the page adds the ?v= to its own script address itself, and a sed over every `src=index.js`
 # gave that one a second ?v=) to prevent stale browser caching, and write the exact size of index.data into the page (the page refuses a download of another size: a captive portal's
@@ -190,11 +190,10 @@ RUN BUILD_ID="$(sh /src/docker/resolve_build_id.sh "${ANTS_BUILD_ID}" /src/gitin
     echo "${BUILD_ID}" > /src/build_id.txt && \
     echo "${BUILD_DATE}" > /src/build_date.txt && \
     PAGE=/src/build_web/src/ants_app/index.html && \
-    sed -i "s/@@BUILD_ID@@/${BUILD_ID}/g; s/@@BUILD_DATE@@/${BUILD_DATE}/g" "$PAGE" /src/web/lobby.html /src/web/matches.html /src/web/match.html /src/web/legal.html /src/web/mapmaker.html && \
-    ! grep -q '@@BUILD_' "$PAGE" /src/web/lobby.html /src/web/matches.html /src/web/match.html /src/web/legal.html /src/web/mapmaker.html && \
+    sed -i "s/@@BUILD_ID@@/${BUILD_ID}/g; s/@@BUILD_DATE@@/${BUILD_DATE}/g" "$PAGE" /src/web/matches.html /src/web/match.html /src/web/legal.html /src/web/mapmaker.html && \
+    ! grep -q '@@BUILD_' "$PAGE" /src/web/matches.html /src/web/match.html /src/web/legal.html /src/web/mapmaker.html && \
     grep -Eq "id=\"?game-build-id\"?>${BUILD_ID}<" "$PAGE" && \
     grep -Eq "id=\"?game-build-date\"?>\\(${BUILD_DATE}\\)<" "$PAGE" && \
-    grep -Eq "id=\"?game-build-id\"?>${BUILD_ID}<" /src/web/lobby.html && grep -Eq "id=\"?game-build-date\"?>\\(${BUILD_DATE}\\)<" /src/web/lobby.html && \
     for BARRED in matches match legal mapmaker; do \
         grep -Eq "data-build=\"${BUILD_ID}\"" /src/web/${BARRED}.html && grep -Eq "data-built=\"${BUILD_DATE}\"" /src/web/${BARRED}.html || exit 1; \
     done
@@ -209,9 +208,8 @@ RUN GAME_VERSION="v$(head -n 1 VERSION | tr -d '[:space:]')" && \
     grep -Eq "data-version=\"${GAME_VERSION}\" data-build=\"${BUILD_ID}\" data-built=\"${BUILD_DATE}\"" /src/web/admin.html
 
 # The pages carry two placeholders for a site label, which the production site does not use: they become nothing (the same layer as the build id: the compile layers above do not depend on it).
-RUN cp /src/web/lobby.html /src/lobby.html && \
-    cp /src/web/matches.html /src/matches.html && cp /src/web/match.html /src/match.html && cp /src/web/legal.html /src/legal.html && if [ -f /src/web/mapmaker.html ]; then cp /src/web/mapmaker.html /src/mapmaker.html; fi && \
-    for PAGE in /src/build_web/src/ants_app/index.html /src/lobby.html /src/matches.html /src/match.html; do \
+RUN cp /src/web/matches.html /src/matches.html && cp /src/web/match.html /src/match.html && cp /src/web/legal.html /src/legal.html && if [ -f /src/web/mapmaker.html ]; then cp /src/web/mapmaker.html /src/mapmaker.html; fi && \
+    for PAGE in /src/build_web/src/ants_app/index.html /src/matches.html /src/match.html; do \
         sed -i "s|@@SITE_TITLE@@||g; s|@@SITE_FOOTER@@||g" "$PAGE" || exit 1; \
         if grep -q -e '@@SITE_TITLE@@' -e '@@SITE_FOOTER@@' "$PAGE"; then echo "a site placeholder is left in $PAGE" >&2; exit 1; fi; \
     done
@@ -243,7 +241,7 @@ RUN ORIGIN="$(head -n 1 /src/web/SITE_ORIGIN | tr -d '[:space:]')" && \
 # (the addresses that the layer above wrote). It refuses an address that is not an origin before anything uses it. The build stops if a placeholder is left or a file is empty.
 RUN ORIGIN="$(head -n 1 /src/web/SITE_ORIGIN | tr -d '[:space:]')" && \
     python3 tools/seo_files.py "${ORIGIN}" /src --pages /src/map_site/addresses.txt && \
-    for PAGE in /src/build_web/src/ants_app/index.html /src/lobby.html /src/matches.html /src/match.html /src/legal.html /src/mapmaker.html /src/changelog/changelog.html; do \
+    for PAGE in /src/build_web/src/ants_app/index.html /src/matches.html /src/match.html /src/legal.html /src/mapmaker.html /src/changelog/changelog.html; do \
         sed -i "s|@@SITE_ORIGIN@@|${ORIGIN}|g" "$PAGE" || exit 1; \
         if grep -q '@@SITE_ORIGIN@@' "$PAGE"; then echo "the site's address is left as a placeholder in $PAGE" >&2; exit 1; fi; \
     done && \
@@ -288,9 +286,14 @@ COPY web/404.html web/50x.html /usr/share/nginx/html/
 COPY web/manifest.webmanifest /usr/share/nginx/html/manifest.webmanifest
 COPY web/app/ /usr/share/nginx/html/app/
 
-# The front page, the lobby (lobby.html): a room on the game server that is ready when the page opens (a link to send, a code to type, START), or a game for one on this computer,
-# with the site label, the version and the build put in. nginx serves it at "/"; the old address /four.html redirects there.
-COPY --from=builder /src/lobby.html /usr/share/nginx/html/lobby.html
+# The front page, the unified Ants & Uncles lobby UI (electron-client/renderer/): served at "/" via /lobby.html (while /?join= and /play serve the WebAssembly game); the old address /four.html redirects to "/".
+COPY electron-client/renderer/index.html /usr/share/nginx/html/lobby.html
+COPY electron-client/renderer/styles.css electron-client/renderer/themes.css electron-client/renderer/map_picker.css electron-client/renderer/match_detail.css electron-client/renderer/chat_plus.css /usr/share/nginx/html/
+COPY electron-client/renderer/app.js electron-client/renderer/platform_bridge.js electron-client/renderer/match_detail.js electron-client/renderer/match_history.js electron-client/renderer/map_picker.js electron-client/renderer/chat_plus.js electron-client/renderer/ui_modals.js /usr/share/nginx/html/
+COPY electron-client/src/themes.js electron-client/src/lobby_pool.js electron-client/src/lobby_teams.js electron-client/src/map_catalog.js /usr/share/nginx/html/src/
+COPY assets/ui_3d/app_icon_3d.png assets/ui_3d/ants_logo.png /usr/share/nginx/html/assets/ui_3d/
+COPY assets/ui_3d/lobby_art/ /usr/share/nginx/html/assets/ui_3d/lobby_art/
+COPY assets/ui_3d/map_previews_3d/ /usr/share/nginx/html/assets/ui_3d/map_previews_3d/
 
 # The map pages (docs/MAP_PAGES.md; made in the builder stage): the pages and the list that the index reads, in /usr/share/nginx/html/map_pages/ and map_library_data.js (the locations of docker/nginx.conf serve /map/NAME and /map-library from them),
 # the other names of the maps for nginx's `map` (/etc/nginx/ants-map-pages/moved.map), and the pages' own scripts (the index's search, the play count of a map) and style, which are files of the repository like matches.css
@@ -371,9 +374,6 @@ COPY web/touch_keys.css /usr/share/nginx/html/touch_keys.css
 # The settings menu (docs/GAME_MENU.md): the panel that Esc opens over the game, its script and its style, fetched by the game page once the game runs (game_menu.js, game_menu.css)
 COPY web/game_menu.js /usr/share/nginx/html/game_menu.js
 COPY web/game_menu.css /usr/share/nginx/html/game_menu.css
-
-# The two screens of the front page (docs/HOME_SCREEN.md): Home's top bar, its Menu and the strip of a phone, and the slim bar of the Room, in a folder of their own, web/home/ (home.js, home.css, the chat dock's chat.js and chat.css, the Games list and the public Room's games.js and games.css, and the players list's players.js and players.css, which the page loads after its first paint), served at /home/
-COPY web/home/ /usr/share/nginx/html/home/
 
 # The map maker (docs/MAP_EDITOR.md): web/mapmaker.html as the builder stage stamped it (build id, site label), with its scripts and style in web/front/ (copied above) and the map core's module (lvl_core.js, lvl_core.wasm and lvl_core_api.js, copied above)
 COPY --from=builder /src/mapmaker.html /usr/share/nginx/html/mapmaker.html

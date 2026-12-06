@@ -7,6 +7,11 @@
   const IS_LOCAL_WEB_DEV = IS_HTTP_ORIGIN && /^(127\.0\.0\.1|localhost|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|[^.]+\.local)$/i.test(root.location.hostname || '');
   const SETTINGS_STORAGE_KEY = 'ants_uncles_settings_v2';
   const GAME_SETTINGS_STORAGE_KEY = 'ants_uncles_game_settings_v1';
+  const HAS_ELECTRON_BRIDGE =
+    typeof root.antsBridge === 'object' &&
+    root.antsBridge !== null &&
+    typeof root.antsBridge.getPlatformInfo === 'function';
+  const DEFAULT_GRAPHICS_QUALITY = HAS_ELECTRON_BRIDGE ? 'high' : 'medium';
 
   const DEFAULT_SETTINGS = {
     playerName: 'Player',
@@ -19,6 +24,9 @@
     displayMode: 'fullscreen',
     resolution: '1920x1080',
     displayIndex: 0,
+    graphicsQuality: DEFAULT_GRAPHICS_QUALITY,
+    shadows: true,
+    zoomEnabled: true,
     showFps: false,
     showPing: true,
     autoMinimizeOnLaunch: true,
@@ -32,10 +40,14 @@
     musicVolume: 65,
     fullscreen: true,
     aspect: '16:9',
+    graphicsQuality: DEFAULT_GRAPHICS_QUALITY,
+    shadows: true,
+    zoomEnabled: true,
     showFps: false,
     showPing: false,
     scrollSpeed: 50,
     cursorSize: 50,
+    zoomEnabled: true,
     antHealth: 'hurt',
     antHealthStyle: 'bar',
     healthChanges: true,
@@ -234,6 +246,15 @@
     if (typeof raw !== 'string') return '';
     const v = raw.trim().toLowerCase();
     return v === 'day' || v === 'sunset' || v === 'night' || v === 'twilight' || v === 'overcast' ? v : '';
+  }
+
+  function normalizeGraphicsQuality(raw) {
+    if (typeof raw !== 'string' && typeof raw !== 'number') return '';
+    const v = String(raw).trim().toLowerCase();
+    if (v === 'low' || v === '0') return 'low';
+    if (v === 'medium' || v === '1') return 'medium';
+    if (v === 'high' || v === '2') return 'high';
+    return '';
   }
 
   function normalizeTeamColorsSpec(teamColors) {
@@ -449,13 +470,27 @@
       async launchGame(options) {
         const baseUrl = WEB_SERVER_URL;
         const opts = options && typeof options === 'object' ? options : {};
+        const storedGame = readJsonStorage(GAME_SETTINGS_STORAGE_KEY, DEFAULT_GAME_SETTINGS);
         const lighting = normalizeLightingPreset(opts.lighting);
+        const graphicsQuality = normalizeGraphicsQuality(
+          opts.graphicsQuality !== undefined ? opts.graphicsQuality : storedGame.graphicsQuality
+        );
+        const shadowsEnabled =
+          typeof opts.shadows === 'boolean' ? opts.shadows : storedGame.shadows !== false;
+        const zoomEnabled =
+          typeof opts.zoomEnabled === 'boolean' ? opts.zoomEnabled : storedGame.zoomEnabled !== false;
+        const appendGraphicsParams = (params) => {
+          if (graphicsQuality) params.set('quality', graphicsQuality);
+          params.set('shadows', shadowsEnabled ? 'on' : 'off');
+          params.set('zoom_enabled', zoomEnabled ? 'on' : 'off');
+        };
         const teamColorsSpec = normalizeTeamColorsSpec(opts.teamColors);
         const teamColorsSuffix = teamColorsSpec ? `&team_colors=${encodeURIComponent(teamColorsSpec)}` : '';
         if (opts.liveId) {
           const params = new URLSearchParams();
           params.set('live', String(opts.liveId));
           if (lighting) params.set('lighting', lighting);
+          appendGraphicsParams(params);
           params.set('view', '3d');
           params.set('hud-art', 'new');
           const watchUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
@@ -467,6 +502,7 @@
           const params = new URLSearchParams();
           params.set('replay', String(opts.replayFile));
           if (lighting) params.set('lighting', lighting);
+          appendGraphicsParams(params);
           params.set('view', '3d');
           params.set('hud-art', 'new');
           const replayUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
@@ -535,6 +571,7 @@
             }
           }
           if (lighting) params.set('lighting', lighting);
+          appendGraphicsParams(params);
           params.set('view', '3d');
           params.set('hud-art', 'new');
           const playUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
@@ -555,6 +592,7 @@
           }
         }
         if (lighting) params.set('lighting', lighting);
+        appendGraphicsParams(params);
         params.set('view', '3d');
         params.set('hud-art', 'new');
         const localUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
@@ -646,8 +684,7 @@
     };
   }
 
-  const hasElectronBridge = typeof root.antsBridge === 'object' && root.antsBridge !== null && typeof root.antsBridge.getPlatformInfo === 'function';
-  const adapter = hasElectronBridge ? createElectronAdapter(root.antsBridge) : createWebBridge();
+  const adapter = HAS_ELECTRON_BRIDGE ? createElectronAdapter(root.antsBridge) : createWebBridge();
   adapter.computeLobbyPool = computeLobbyPool;
   adapter.parseRoomSlot = parseRoomSlot;
   adapter.roomCodeForSlot = roomCodeForSlot;

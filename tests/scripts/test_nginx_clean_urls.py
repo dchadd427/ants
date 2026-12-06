@@ -41,8 +41,8 @@ KEPT_FILES = ("/changelog", "/legal", "/matches")        # (their files answer 2
 PAGES = [("/play", "play.html"), ("/changelog", "changelog.html"), ("/legal", "legal.html"), ("/matches", "matches.html"), ("/match", "match.html"), ("/mapmaker", "mapmaker.html")]
 # every path that the file hands to the game server, the chat hub or the admin page, and one under each prefix: none of them may be a page
 OTHER_PATHS = ["/ws", "/busy", "/stats", "/stats/local", "/replays", "/replays/x.antsrep", "/live", "/live/R-20260101-000000Z", "/lobbies", "/history", "/history/deaths", "/history/x", "/maps", "/maps/all", "/maps/files/A.LVL",
-               "/maps/previews/a.webp", "/submissions", "/submissions/abc", "/test-maps", "/admin", "/admin/", "/admin/api/me", "/admin/api/", "/hub/ws", "/hub/login", "/hub/callback", "/hub/me", "/hub/logout", "/hub/forget",
-               "/sprites/a.png", "/sounds/a.wav", "/asset_catalog/", "/asset_catalog/index.html", "/test_3d", "/test_3d/", "/test_3d/compare.html", "/mapmaker_atlas/atlas.json", "/favicon.ico", "/favicon.png", "/catalog", "/viewer", "/front/classic.css", "/home/home.js",
+               "/maps/previews/a.webp", "/maps/previews_3d/TREASURE.LVL", "/submissions", "/submissions/abc", "/test-maps", "/admin", "/admin/", "/admin/api/me", "/admin/api/", "/hub/ws", "/hub/login", "/hub/callback", "/hub/me", "/hub/logout", "/hub/forget",
+               "/test_3d", "/test_3d/", "/test_3d/compare.html", "/mapmaker_atlas_3d/atlas.json", "/favicon.ico", "/favicon.png", "/front/classic.css", "/web/front/lobby_net.js", "/src/themes.js", "/assets/ui_3d/app_icon_3d.png",
                "/index.wasm", "/index.data", "/index.js", "/lvl_core.wasm"]
 
 
@@ -173,7 +173,7 @@ class TheText(unittest.TestCase):
             dirs[:] = [d for d in dirs if d not in (".git", "build", "third_party", "node_modules")]
             for name in files:
                 if name.endswith(".conf"):
-                    found.append(os.path.relpath(os.path.join(base, name), REPO))
+                    found.append(os.path.relpath(os.path.join(base, name), REPO).replace(os.sep, "/"))
         self.assertEqual(sorted(found), ["docker/nginx.conf", "docker/trusted-proxies.conf"])
         self.assertNotIn("server {", stats.read("docker", "trusted-proxies.conf"))
 
@@ -199,14 +199,13 @@ class TheText(unittest.TestCase):
     def test_the_watch_the_share_the_room_and_the_game_links_are_built_in_the_clean_form(self):
         def read(*parts):
             return stats.read(*parts)
-        self.assertIn("'/play?live=' + encodeURIComponent(e.id)", read("web", "home", "games.js"))                   # (the Watch button of the front page's list)
+        bridge = read("electron-client", "renderer", "platform_bridge.js")
+        self.assertIn("`${baseUrl}/play?${params.toString()}${teamColorsSuffix}`", bridge)                   # (the Watch, Replay, Lobby, and Single Player links of the unified lobby)
+        self.assertIn("/?room=${encodeURIComponent(state.lobby.roomCode)}", read("electron-client", "renderer", "app.js"))
         shell = read("web", "shell.html")
         self.assertIn("window.location.origin + (FILE ? '/play?replay=' + encodeURIComponent(FILE) : '/play?live=' + encodeURIComponent(LIVE_ID || ''))", shell)      # (the share link of a replay and of a live match)
         self.assertIn("'/play?replay=' + encodeURIComponent(file) + '&embed=1'", read("web", "match.html"))           # (the replay in its frame)
         self.assertIn("'/play?local=' + r.id", read("web", "replay_page.js"))
-        lobby = read("web", "lobby.html")
-        self.assertIn("var LOCAL_PAGE = 'play';", lobby)                                                          # (START for a game on this computer)
-        self.assertIn("function roomLink() { return window.location.origin + window.location.pathname.replace(/^\\/+/, '/') + '?room='", lobby)      # (the room link: the address of the front page, which is /)
         self.assertIn("'/match?id=' + encodeURIComponent(rec.id)", read("web", "matches.html"))
         self.assertIn("return '/matches' + (parts.length", read("web", "history_page.js"))
         self.assertIn("'/?testroom=' + rec.id", read("web", "front", "mapmaker_play.js"))
@@ -239,27 +238,31 @@ class TheRealPagesRun(unittest.TestCase):
             import map_pages_rig                                                                          # (the map pages of the real library: the image's build makes them with the tool of that name)
             moved = os.path.join(cls.tmp, "ants-map-pages")
             map_pages_rig.put_pages(docroot, moved)
-            for name in ("lobby.html", "matches.html", "match.html", "mapmaker.html", "shell.html"):
+            for name in ("matches.html", "match.html", "mapmaker.html", "shell.html"):
                 path = os.path.join(docroot, name)
                 with open(path, encoding="utf-8") as f:
                     text = fill(f.read())
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(text)
+            shutil.copyfile(os.path.join(REPO, "electron-client", "renderer", "index.html"), os.path.join(docroot, "lobby.html"))
+            for name in ("styles.css", "themes.css", "map_picker.css", "match_detail.css", "chat_plus.css", "app.js", "platform_bridge.js", "match_detail.js", "match_history.js", "map_picker.js", "chat_plus.js", "ui_modals.js"):
+                shutil.copyfile(os.path.join(REPO, "electron-client", "renderer", name), os.path.join(docroot, name))
+            os.makedirs(os.path.join(docroot, "src"), exist_ok=True)
+            for name in ("themes.js", "lobby_pool.js", "lobby_teams.js", "map_catalog.js"):
+                shutil.copyfile(os.path.join(REPO, "electron-client", "src", name), os.path.join(docroot, "src", name))
+            shutil.copytree(os.path.join(REPO, "assets", "ui_3d"), os.path.join(docroot, "assets", "ui_3d"), dirs_exist_ok=True)
             shutil.copyfile(os.path.join(docroot, "shell.html"), os.path.join(docroot, "index.html"))      # (the image's build makes index.html from the shell; the page of the game is a copy of it)
             shutil.copyfile(os.path.join(docroot, "index.html"), os.path.join(docroot, "play.html"))
             classic = '<!DOCTYPE html><html><head><title>a stand-in page</title><link rel="stylesheet" href="/front/classic.css"></head><body><p>a stand-in page of the site</p></body></html>\n'
             with open(os.path.join(docroot, "changelog.html"), "w", encoding="utf-8") as f:
                 f.write(classic)
-            os.makedirs(os.path.join(docroot, "asset_catalog"))
-            with open(os.path.join(docroot, "asset_catalog", "index.html"), "w", encoding="utf-8") as f:
-                f.write(classic)
             os.makedirs(os.path.join(docroot, "test_3d"))
             for name in ("compare.html", "viewer.html", "items.html", "demo.html"):
                 with open(os.path.join(docroot, "test_3d", name), "w", encoding="utf-8") as f:
                     f.write(classic)
-            os.makedirs(os.path.join(docroot, "mapmaker_atlas"))
+            os.makedirs(os.path.join(docroot, "mapmaker_atlas_3d"))
             for name, data in (("atlas.json", b'{"v":1}'), ("ground.png", b"\x89PNG\r\n\x1a\n a stand-in"), ("objects.png", b"\x89PNG\r\n\x1a\n a stand-in")):
-                with open(os.path.join(docroot, "mapmaker_atlas", name), "wb") as f:
+                with open(os.path.join(docroot, "mapmaker_atlas_3d", name), "wb") as f:
                     f.write(data)
             folder = os.path.join(cls.tmp, "run")
             for sub in ("tmp", "cache_stats", "cache_history", "cache_hub_pics"):
@@ -267,6 +270,8 @@ class TheRealPagesRun(unittest.TestCase):
             maps = os.path.join(cls.tmp, "maps")
             os.makedirs(os.path.join(maps, "previews"))
             os.makedirs(os.path.join(maps, "files"))
+            with open(os.path.join(maps, "previews", "TREASURE.png"), "wb") as f:
+                f.write(b"\x89PNG\r\n\x1a\n a stand-in")
             cls.port = H.free_port()
             dead = H.free_port()
             text = RAW.replace("    listen 80;", "    listen 127.0.0.1:%d;" % cls.port).replace("    listen [::]:80;", "")
@@ -395,7 +400,7 @@ class TheRealPagesRun(unittest.TestCase):
         self.fail("too many redirects at " + path)
 
     def test_links_that_are_already_out_there_open_the_same_thing_at_the_clean_address(self):
-        game, lobby = re.compile(r'id="?game-stage"?'), re.compile(r'id="?lobby"?[ >]')
+        game, lobby = re.compile(r'id="?game-stage"?'), re.compile(r'id="?viewHub"?[ >]')
         live = "ants-TREASURE-20261009-082104Z"
         links = [("the Watch button of an earlier page", "/play.html?live=" + live, "/play?live=" + live, game),
                  ("a shared replay", "/play.html?replay=%s.antsrep" % live, "/play?replay=%s.antsrep" % live, game),

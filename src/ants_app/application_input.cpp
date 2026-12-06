@@ -288,10 +288,16 @@ void Application::handle_events() {
                         }
                     }
                     if (view_zoom_allowed(mouse_screen_x_, mouse_screen_y_)) {
-                        constexpr double kPinchToWheelNotches = 16.0;
-                        int steps = wheel_.feed(static_cast<double>(event.mgesture.dDist) * kPinchToWheelNotches, event.mgesture.timestamp);
-                        for (; steps > 0; --steps) step_zoom(+1, mouse_screen_x_, mouse_screen_y_);
-                        for (; steps < 0; ++steps) step_zoom(-1, mouse_screen_x_, mouse_screen_y_);
+                        if (renderer_ && renderer_->is_view_3d_active()) {
+                            const double factor = std::pow(2.0, std::clamp(static_cast<double>(event.mgesture.dDist), -0.5, 0.5) * 3.0);
+                            const float base = smooth_zoom_active_ ? zoom_target_ : renderer_->camera().zoom;
+                            set_zoom(static_cast<float>(static_cast<double>(base) * factor), mouse_screen_x_, mouse_screen_y_);
+                        } else {
+                            constexpr double kPinchToWheelNotches = 16.0;
+                            int steps = wheel_.feed(static_cast<double>(event.mgesture.dDist) * kPinchToWheelNotches, event.mgesture.timestamp);
+                            for (; steps > 0; --steps) step_zoom(+1, mouse_screen_x_, mouse_screen_y_);
+                            for (; steps < 0; ++steps) step_zoom(-1, mouse_screen_x_, mouse_screen_y_);
+                        }
                     }
                 }
                 break;

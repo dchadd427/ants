@@ -196,7 +196,7 @@ function makeDocument() {
 function makeGame(json) {
     const g = {
         where: 0, needsAnswer: 0, leave: 2, opened: false, calls: [],
-        values: { 1: 100, 2: 65, 3: 99, 4: 0, 8: 0, 9: 50, 10: 1, 11: 1, 15: 0, 16: 1, 18: 0, 19: 0 },
+        values: { 1: 100, 2: 65, 3: 99, 4: 0, 8: 0, 9: 50, 10: 1, 11: 1, 15: 0, 16: 1, 17: 0, 18: 0, 19: 0, 25: 50, 26: 1, 27: 1, 28: 1 },
         describes: 0, saves: [],
         texts: { 20: 'Now you are in for it!', 21: 'Let me be!', 22: 'Attack!', 23: 'Do you want to ally?' }, written: [],
     };
@@ -512,7 +512,7 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     p.game.calls.length = 0;
     p.tab('video');
     const video = p.qa('[role=radiogroup]');
-    expect('the Video section: the mouse, the two rows of the ant health, the damage and heal numbers, Show FPS, Show ping and the HUD art are button groups (the picture\'s shape is a dropdown)', video.map((g) => g.children.map((b) => b.textContent)), [['Locked', 'Free'], ['Hurt ants', 'All ants', 'Off'], ['Bar', 'Number'], ['On', 'Off'], ['On', 'Off'], ['On', 'Off'], ['New', 'Classic']]);
+    expect('the Video section: the mouse, the two rows of the ant health, the damage and heal numbers, Show FPS, Show ping, HUD art, Graphics quality, Shadows and Map zoom are button groups (the picture\'s shape is a dropdown)', video.map((g) => g.children.map((b) => b.textContent)), [['Locked', 'Free'], ['Hurt ants', 'All ants', 'Off'], ['Bar', 'Number'], ['On', 'Off'], ['On', 'Off'], ['On', 'Off'], ['New', 'Classic'], ['Low', 'Medium', 'High'], ['On', 'Off'], ['On', 'Off']]);
     const dropdown = p.qa('.pick-select');
     expect('one dropdown in the panel: the picture\'s shape, the page\'s picker (a button), in the row of its own', [dropdown.length, dropdown[0].tagName, dropdown[0].parentNode.className + '/' + dropdown[0].parentNode.parentNode.className, dropdown[0].parentNode.parentNode.parentNode.querySelector('.gm-name').textContent], [1, 'button', 'pick/gm-ctl gm-pick', 'Picture shape']);
     ok('...no native select is in the panel', !p.q('select') && p.qa('option').length === 0);
@@ -566,6 +566,19 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     expect('On is row 18, value 1, shown pressed in, and kept at once', [p.game.calls[9], video[5].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 18, 1], ['true', 'false'], [18, 1, 1]]);
     video[5].children[1].click();
     expect('Off is value 0 of row 18', [p.game.calls[10], video[5].children.map((b) => b.getAttribute('aria-checked'))], [['set', 18, 0], ['false', 'true']]);
+    expect('Graphics quality starts on Medium (value 1 on web) and Shadows starts On (value 1)', [video[7].children.map((b) => b.getAttribute('aria-checked')), video[8].children.map((b) => b.getAttribute('aria-checked'))], [['false', 'true', 'false'], ['true', 'false']]);
+    video[7].children[0].click();
+    expect('Low is row 26, value 0, shown pressed in, and kept at once', [p.game.calls[11], video[7].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 26, 0], ['true', 'false', 'false'], [26, 0, 1]]);
+    video[7].children[2].click();
+    expect('High is row 26, value 2', [p.game.calls[12], video[7].children.map((b) => b.getAttribute('aria-checked'))], [['set', 26, 2], ['false', 'false', 'true']]);
+    video[8].children[1].click();
+    expect('Shadows Off is row 27, value 0, shown pressed in, and kept at once', [p.game.calls[13], video[8].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 27, 0], ['false', 'true'], [27, 0, 1]]);
+    video[8].children[0].click();
+    expect('Shadows On is row 27, value 1', [p.game.calls[14], video[8].children.map((b) => b.getAttribute('aria-checked'))], [['set', 27, 1], ['true', 'false']]);
+    video[9].children[1].click();
+    expect('Map zoom Off is row 28, value 0, shown pressed in, and kept at once', [p.game.calls[15], video[9].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 28, 0], ['false', 'true'], [28, 0, 1]]);
+    video[9].children[0].click();
+    expect('Map zoom On is row 28, value 1', [p.game.calls[16], video[9].children.map((b) => b.getAttribute('aria-checked'))], [['set', 28, 1], ['true', 'false']]);
 
     p.game.calls.length = 0;
     const fsButton = p.qa('.gm-act')[0];

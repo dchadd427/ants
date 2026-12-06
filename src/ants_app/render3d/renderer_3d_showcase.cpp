@@ -397,7 +397,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
     bool use_shadow = false;
     if (shadow_fbo_ != 0u && shadow_tex_ != 0u && !batches.empty()) {
         gl::bind_framebuffer(gl::kFramebuffer, shadow_fbo_);
-        gl::viewport(0, 0, kShadowMapSize, kShadowMapSize);
+        gl::viewport(0, 0, shadow_map_size_, shadow_map_size_);
         gl::disable(gl::kScissorTest);
         gl::disable(gl::kBlend);
         gl::enable(gl::kDepthTest);
@@ -438,6 +438,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
         gl::bind_framebuffer(gl::kFramebuffer, 0u);
         use_shadow = true;
+        shadow_valid_ = false;
     }
 
     // 4. Main perspective viewport & scissor
@@ -509,6 +510,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         contact_shadow_prog_.set_mat4("u_viewProj", frame.view_proj.data());
         contact_shadow_prog_.set_int("u_fogEnabled", 0);
         contact_shadow_prog_.set_vec2("u_mapSize", 16.0f, 16.0f);
+        contact_shadow_prog_.set_float("u_contactAlpha", params.victory ? 0.36f : 0.31f);
         gl::active_texture(gl::kTexture5);
         gl::bind_texture(gl::kTexture2D, tex_lib_.fallback_white());
         gl::bind_vertex_array(contact_vao_);
@@ -518,7 +520,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
 
     // 4d. PBR pass for real .glb anthill(s), flora, and live animated celebrating ant squad(s)
     if (!batches.empty()) {
-        const float shadow_texel = 1.0f / static_cast<float>(kShadowMapSize);
+        const float shadow_texel = 1.0f / static_cast<float>(std::max(1, shadow_map_size_));
         const float no_fog[4]{0.0f, 0.0f, 0.0f, 0.0f};
         const float no_dist[3]{20.0f, 60.0f, 6.0f};
 
@@ -543,8 +545,12 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
             pbr_prog_.set_vec4("u_lightMix", lit.light_mix);
             pbr_prog_.set_float("u_rimBoost", lit.rim_boost);
             pbr_prog_.set_float("u_shadowTexel", shadow_texel);
+            pbr_prog_.set_float("u_shadowStrength", params.victory ? 0.76f : 0.56f);
+            const float showcase_res_scale = static_cast<float>(std::max(1, shadow_map_size_)) / 2048.0f;
+            pbr_prog_.set_float("u_shadowSoftness", params.victory ? 1.0f : (1.0f + 1.25f * showcase_res_scale));
             pbr_prog_.set_int("u_isOrtho", 0);
             pbr_prog_.set_int("u_useShadowMap", use_shadow ? 1 : 0);
+            pbr_prog_.set_int("u_quality", 2);
             pbr_prog_.set_int("u_fogEnabled", 0);
             pbr_prog_.set_vec2("u_mapSize", 64.0f, 64.0f);
             pbr_prog_.set_vec4("u_flyoverFog", no_fog);
@@ -558,7 +564,9 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
             gl::active_texture(gl::kTexture2);
             gl::bind_texture(gl::kTexture2DArray, tex_lib_.mr_array());
             gl::active_texture(gl::kTexture3);
-            gl::bind_texture(gl::kTexture2D, use_shadow ? shadow_tex_ : tex_lib_.fallback_white());
+            gl::bind_texture(gl::kTexture2D, use_shadow
+                ? shadow_tex_
+                : (shadow_fallback_tex_ != 0u ? shadow_fallback_tex_ : tex_lib_.fallback_white()));
             gl::active_texture(gl::kTexture5);
             gl::bind_texture(gl::kTexture2D, tex_lib_.fallback_white());
         };
@@ -718,9 +726,12 @@ void Renderer3D::render_ant_portraits(const std::vector<AntPortraitRequest>& req
     pbr_prog_.set_vec3("u_spotParams", lit.spot_params);
     pbr_prog_.set_vec4("u_lightMix", lit.light_mix);
     pbr_prog_.set_float("u_rimBoost", lit.rim_boost);
-    pbr_prog_.set_float("u_shadowTexel", 1.0f / static_cast<float>(kShadowMapSize));
+    pbr_prog_.set_float("u_shadowTexel", 1.0f / static_cast<float>(std::max(1, shadow_map_size_)));
+    pbr_prog_.set_float("u_shadowStrength", 0.76f);
+    pbr_prog_.set_float("u_shadowSoftness", 1.0f);
     pbr_prog_.set_int("u_isOrtho", 0);
     pbr_prog_.set_int("u_useShadowMap", 0);
+    pbr_prog_.set_int("u_quality", 2);
     pbr_prog_.set_int("u_fogEnabled", 0);
     pbr_prog_.set_vec2("u_mapSize", 64.0f, 64.0f);
     pbr_prog_.set_vec4("u_flyoverFog", no_fog);
@@ -734,7 +745,7 @@ void Renderer3D::render_ant_portraits(const std::vector<AntPortraitRequest>& req
     gl::active_texture(gl::kTexture2);
     gl::bind_texture(gl::kTexture2DArray, tex_lib_.mr_array());
     gl::active_texture(gl::kTexture3);
-    gl::bind_texture(gl::kTexture2D, tex_lib_.fallback_white());
+    gl::bind_texture(gl::kTexture2D, shadow_fallback_tex_ != 0u ? shadow_fallback_tex_ : tex_lib_.fallback_white());
     gl::active_texture(gl::kTexture5);
     gl::bind_texture(gl::kTexture2D, tex_lib_.fallback_white());
 

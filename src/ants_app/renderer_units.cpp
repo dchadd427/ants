@@ -17,6 +17,110 @@
 #include "ants_app/render3d/vfx_3d.hpp"
 #include "ants_app/renderer.hpp"
 
+#if defined(__EMSCRIPTEN__)
+  #include <emscripten.h>
+
+extern "C" {
+EM_JS(int, ants_web_pointer_locked, (), {
+    try {
+        return (typeof document !== "undefined" &&
+                (document.pointerLockElement || document.webkitPointerLockElement || document.mozPointerLockElement))
+            ? 1 : 0;
+    } catch (e) {
+        return 0;
+    }
+});
+
+EM_JS(int, ants_web_cursor_bake, (int idx, const uint8_t* rgba, int w, int h, int target_px, int hot_x, int hot_y), {
+    try {
+        if (typeof document === "undefined" || typeof window === "undefined") return 0;
+        if (idx < 0 || !rgba || w <= 0 || h <= 0) return 0;
+        var size = Math.max(16, Math.min(64, target_px | 0));
+        var hx = Math.max(0, Math.min(size - 1, hot_x | 0));
+        var hy = Math.max(0, Math.min(size - 1, hot_y | 0));
+        var heap = (typeof Module !== "undefined" && Module.HEAPU8)
+            ? Module.HEAPU8
+            : (typeof HEAPU8 !== "undefined" ? HEAPU8 : null);
+        if (!heap) return 0;
+        var ptr = rgba >>> 0;
+        var byteLen = w * h * 4;
+        if (ptr + byteLen > heap.length) return 0;
+
+        var srcCanvas = document.createElement("canvas");
+        srcCanvas.width = w;
+        srcCanvas.height = h;
+        var srcCtx = srcCanvas.getContext("2d");
+        if (!srcCtx) return 0;
+        var imgData = srcCtx.createImageData(w, h);
+        imgData.data.set(heap.subarray(ptr, ptr + byteLen));
+        srcCtx.putImageData(imgData, 0, 0);
+
+        var dstCanvas = document.createElement("canvas");
+        dstCanvas.width = size;
+        dstCanvas.height = size;
+        var dstCtx = dstCanvas.getContext("2d");
+        if (!dstCtx) return 0;
+        dstCtx.imageSmoothingEnabled = true;
+        if ("imageSmoothingQuality" in dstCtx) dstCtx.imageSmoothingQuality = "high";
+        dstCtx.clearRect(0, 0, size, size);
+        dstCtx.drawImage(srcCanvas, 0, 0, w, h, 0, 0, size, size);
+
+        var dataUrl = dstCanvas.toDataURL("image/png");
+        if (!dataUrl || dataUrl.indexOf("data:image/png") !== 0) return 0;
+        if (!window._antsWebCursors) window._antsWebCursors = {};
+        var q = String.fromCharCode(34);
+        window._antsWebCursors[idx] = "url(" + q + dataUrl + q + ") " + hx + " " + hy + ", auto";
+        return 1;
+    } catch (e) {
+        return 0;
+    }
+});
+
+EM_JS(void, ants_web_cursor_apply, (int idx), {
+    try {
+        if (typeof document === "undefined" || typeof window === "undefined") return;
+        if (document.pointerLockElement || document.webkitPointerLockElement || document.mozPointerLockElement) return;
+        var cursors = window._antsWebCursors;
+        if (!cursors) return;
+        var cssVal = cursors[idx] || cursors[0];
+        if (!cssVal) return;
+        var canvas = document.getElementById("canvas") || (typeof Module !== "undefined" ? Module.canvas : null);
+        if (!canvas || !canvas.style) return;
+        var cur = canvas.style.cursor;
+        if (window._antsWebCursorApplied !== cssVal || !cur || cur === "default" || cur === "none" || cur === "auto") {
+            canvas.style.cursor = cssVal;
+            window._antsWebCursorApplied = cssVal;
+        }
+    } catch (e) {}
+});
+
+EM_JS(void, ants_web_cursor_restore, (), {
+    try {
+        if (typeof window !== "undefined") window._antsWebCursorApplied = "";
+        if (typeof document === "undefined") return;
+        var canvas = document.getElementById("canvas") || (typeof Module !== "undefined" ? Module.canvas : null);
+        if (canvas && canvas.style && canvas.style.cursor !== "") {
+            canvas.style.cursor = "";
+        }
+    } catch (e) {}
+});
+
+EM_JS(void, ants_web_cursor_clear, (), {
+    try {
+        if (typeof window !== "undefined") {
+            window._antsWebCursors = {};
+            window._antsWebCursorApplied = "";
+        }
+        if (typeof document === "undefined") return;
+        var canvas = document.getElementById("canvas") || (typeof Module !== "undefined" ? Module.canvas : null);
+        if (canvas && canvas.style && canvas.style.cursor !== "") {
+            canvas.style.cursor = "";
+        }
+    } catch (e) {}
+});
+}
+#endif
+
 namespace ants::app {
 
 namespace {
@@ -272,13 +376,21 @@ std::vector<uint8_t> scale_rgba_bilinear(const uint8_t* src, int32_t sw, int32_t
 
 }  // namespace
 
+bool Renderer::uses_hardware_cursor_3d() const noexcept {
+#if defined(__EMSCRIPTEN__)
+    return view_3d_active_ && hw_cursors_ready_ && (ants_web_pointer_locked() == 0);
+#else
+    return view_3d_active_ && hw_cursors_ready_;
+#endif
+}
+
 void Renderer::ensure_cursors_3d_loaded() {
     if (cursors_3d_loaded_ || !backend_) return;
     cursors_3d_loaded_ = true;
 
-#if !defined(__EMSCRIPTEN__)
     const int32_t base_px = cursor_logical_px(cursor_size_3d_);
     int32_t target_px = base_px;
+#if !defined(__EMSCRIPTEN__)
     if (hw_cursor_allowed_) {
 #if defined(__APPLE__)
         // On macOS, SDL_CreateColorCursor passes surface dimensions to Cocoa NSCursor
@@ -293,6 +405,11 @@ void Renderer::ensure_cursors_3d_loaded() {
         target_px = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(base_px) * std::clamp(dpi, 1.0, 2.0))), 16, 128);
 #endif
     }
+#else
+    if (hw_cursor_allowed_) {
+        target_px = std::clamp(base_px, int32_t{16}, int32_t{64});
+    }
+    bool web_normal_baked = false;
 #endif
 
     for (size_t i = 0; i < kCursorTypeCount; ++i) {
@@ -311,25 +428,32 @@ void Renderer::ensure_cursors_3d_loaded() {
             sw_cursors_3d_[i] = tex;
         }
 
-#if !defined(__EMSCRIPTEN__)
         if (hw_cursor_allowed_) {
+            const int32_t hx = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(def.hot_u) * static_cast<double>(target_px))), 0, target_px - 1);
+            const int32_t hy = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(def.hot_v) * static_cast<double>(target_px))), 0, target_px - 1);
+#if !defined(__EMSCRIPTEN__)
             std::vector<uint8_t> scaled = scale_rgba_bilinear(img.rgba.data(), img.width, img.height, target_px, target_px);
             SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormatFrom(
                 scaled.data(), target_px, target_px, 32, target_px * 4, SDL_PIXELFORMAT_RGBA32);
             if (surf != nullptr) {
-                const int32_t hx = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(def.hot_u) * static_cast<double>(target_px))), 0, target_px - 1);
-                const int32_t hy = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(def.hot_v) * static_cast<double>(target_px))), 0, target_px - 1);
                 hw_cursors_3d_[i] = SDL_CreateColorCursor(surf, hx, hy);
                 SDL_FreeSurface(surf);
             }
-        }
+#else
+            if (img.rgba.size() >= static_cast<size_t>(img.width) * static_cast<size_t>(img.height) * 4u &&
+                ants_web_cursor_bake(static_cast<int>(i), img.rgba.data(),
+                                     static_cast<int>(img.width), static_cast<int>(img.height),
+                                     static_cast<int>(target_px), static_cast<int>(hx), static_cast<int>(hy)) != 0) {
+                if (i == 0u) web_normal_baked = true;
+            }
 #endif
+        }
     }
 
 #if !defined(__EMSCRIPTEN__)
     hw_cursors_ready_ = hw_cursor_allowed_ && (hw_cursors_3d_[0] != nullptr);
 #else
-    hw_cursors_ready_ = false;
+    hw_cursors_ready_ = hw_cursor_allowed_ && web_normal_baked;
 #endif
 }
 
@@ -348,6 +472,9 @@ void Renderer::set_cursor_size_3d(int slider_val) {
 
 void Renderer::drop_cursors_3d() noexcept {
     restore_default_cursor();
+#if defined(__EMSCRIPTEN__)
+    ants_web_cursor_clear();
+#endif
     for (SDL_Cursor*& c : hw_cursors_3d_) {
         if (c != nullptr) {
             SDL_FreeCursor(c);
@@ -364,6 +491,18 @@ void Renderer::drop_cursors_3d() noexcept {
 }
 
 void Renderer::apply_hardware_cursor_3d(CursorType type) {
+#if defined(__EMSCRIPTEN__)
+    if (!view_3d_active_ || !hw_cursors_ready_) return;
+    if (ants_web_pointer_locked() != 0) {
+        ants_web_cursor_restore();
+        hw_cursor_applied_ = -1;
+        return;
+    }
+    size_t idx = static_cast<size_t>(type);
+    if (idx >= kCursorTypeCount) idx = 0;
+    ants_web_cursor_apply(static_cast<int>(idx));
+    hw_cursor_applied_ = static_cast<int32_t>(idx);
+#else
     if (!uses_hardware_cursor_3d()) return;
     size_t idx = static_cast<size_t>(type);
     if (idx >= kCursorTypeCount) idx = 0;
@@ -373,11 +512,16 @@ void Renderer::apply_hardware_cursor_3d(CursorType type) {
         SDL_SetCursor(cur);
         hw_cursor_applied_ = static_cast<int32_t>(idx);
     }
+#endif
 }
 
 void Renderer::restore_default_cursor() noexcept {
     if (hw_cursor_applied_ >= 0) {
+#if defined(__EMSCRIPTEN__)
+        ants_web_cursor_restore();
+#else
         SDL_SetCursor(SDL_GetDefaultCursor());
+#endif
         hw_cursor_applied_ = -1;
     }
 }
@@ -419,6 +563,14 @@ void Renderer::render_software_cursor(CursorType type, int32_t screen_x, int32_t
     (void)anim_tick;
 
     if (view_3d_active_) {
+#if defined(__EMSCRIPTEN__)
+        // Clear any previously applied inline CSS cursor when falling back to the 3D
+        // software cursor (for example during fullscreen pointer lock) so unlocking
+        // immediately re-applies and fullscreen cursor hiding stays intact.
+        if (hw_cursor_applied_ >= 0) {
+            restore_default_cursor();
+        }
+#endif
         ensure_cursors_3d_loaded();
         if (draw_cursor_3d_texture(type, screen_x, screen_y)) return;
         draw_procedural_cursor_3d(*backend_, picture_, origin_, type, screen_x, screen_y);

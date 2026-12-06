@@ -140,8 +140,11 @@ uniform vec3 u_spotParams;
 uniform vec4 u_lightMix;
 uniform float u_rimBoost;
 uniform float u_shadowTexel;
+uniform float u_shadowStrength;
+uniform float u_shadowSoftness;
 uniform int u_isOrtho;
 uniform int u_useShadowMap;
+uniform int u_quality;
 uniform int u_fogEnabled;
 uniform vec2 u_mapSize;
 uniform vec4 u_flyoverFog;
@@ -150,52 +153,59 @@ uniform mat4 u_lightViewProj;
 uniform sampler2DArray u_baseArray;
 uniform sampler2DArray u_normalArray;
 uniform sampler2DArray u_mrArray;
-uniform sampler2D u_shadowMap;
+uniform sampler2DShadow u_shadowMap;
 uniform sampler2D u_fogTex;
 out vec4 fragColor;
 
-float pbrPcfBilinear(vec2 uv, float z) {
-    vec2 texelPos = uv / u_shadowTexel - 0.5;
-    vec2 base = (floor(texelPos) + 0.5) * u_shadowTexel;
-    vec2 f = fract(texelPos);
-    float s00 = (z <= texture(u_shadowMap, base).r) ? 1.0 : 0.0;
-    float s10 = (z <= texture(u_shadowMap, base + vec2(u_shadowTexel, 0.0)).r) ? 1.0 : 0.0;
-    float s01 = (z <= texture(u_shadowMap, base + vec2(0.0, u_shadowTexel)).r) ? 1.0 : 0.0;
-    float s11 = (z <= texture(u_shadowMap, base + vec2(u_shadowTexel, u_shadowTexel)).r) ? 1.0 : 0.0;
-    return mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
-}
-
+// Hardware 2x2 bilinear depth-compare PCF (single TMU fetch) + quality-scaled IGN Poisson disk.
 float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
-    vec4 lp = u_lightViewProj * vec4(wp + N * 0.032, 1.0);
+    float softRaw = max(u_shadowSoftness, 1.0);
+#ifdef ANTS_WEBGL
+    float softCap = (u_quality <= 0) ? 1.0 : ((u_quality == 1) ? 1.85 : 2.50);
+#else
+    float softCap = (u_quality <= 0) ? 1.0 : ((u_quality == 1) ? 1.85 : 5.50);
+#endif
+    float soft = min(softRaw, softCap);
+    vec4 lp = u_lightViewProj * vec4(wp + N * (0.032 + 0.008 * (soft - 1.0)), 1.0);
     vec3 proj = lp.xyz / lp.w * 0.5 + 0.5;
     if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z >= 0.999) return 1.0;
+#ifdef ANTS_WEBGL
+    float bias = max(0.00075 * (1.0 - max(dot(N, L), 0.0)), 0.00045) + 0.00014 * (soft - 1.0);
+#else
+    float bias = max(0.00065 * (1.0 - max(dot(N, L), 0.0)), 0.00035) + 0.00012 * (soft - 1.0);
+#endif
+    float z = proj.z - bias;
+    if (u_quality <= 0) {
+        return texture(u_shadowMap, vec3(proj.xy, z));
+    }
     float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
     float cs = cos(ang);
     float sn = sin(ang);
     mat2 rot = mat2(cs, sn, -sn, cs);
+    if (u_quality == 1) {
+        vec2 off = rot * vec2(0.62, 0.36) * (u_shadowTexel * 1.15 * soft);
+        return 0.5 * (texture(u_shadowMap, vec3(proj.xy + off, z)) +
+                      texture(u_shadowMap, vec3(proj.xy - off, z)));
+    }
 #ifdef ANTS_WEBGL
-    float bias = max(0.00075 * (1.0 - max(dot(N, L), 0.0)), 0.00045);
-    float z = proj.z - bias;
-    float rad = u_shadowTexel * 1.45;
+    float rad = u_shadowTexel * 1.45 * soft;
     float vis = 0.0;
-    vis += pbrPcfBilinear(proj.xy + rot * vec2(-0.68, -0.34) * rad, z);
-    vis += pbrPcfBilinear(proj.xy + rot * vec2( 0.34, -0.68) * rad, z);
-    vis += pbrPcfBilinear(proj.xy + rot * vec2( 0.68,  0.34) * rad, z);
-    vis += pbrPcfBilinear(proj.xy + rot * vec2(-0.34,  0.68) * rad, z);
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2(-0.68, -0.34) * rad, z));
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2( 0.34, -0.68) * rad, z));
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2( 0.68,  0.34) * rad, z));
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2(-0.34,  0.68) * rad, z));
     return vis * 0.25;
 #else
-    float bias = max(0.00065 * (1.0 - max(dot(N, L), 0.0)), 0.00035);
-    float z = proj.z - bias;
-    float rad = u_shadowTexel * 1.65;
-    float vis = pbrPcfBilinear(proj.xy, z);
-    vis += pbrPcfBilinear(proj.xy + rot * vec2( 0.96,  0.14) * rad, z);
-    vis += pbrPcfBilinear(proj.xy + rot * vec2(-0.92, -0.26) * rad, z);
-    vis += pbrPcfBilinear(proj.xy + rot * vec2( 0.18,  0.94) * rad, z);
-    vis += pbrPcfBilinear(proj.xy + rot * vec2(-0.22, -0.95) * rad, z);
-    vis += pbrPcfBilinear(proj.xy + rot * vec2( 0.62, -0.64) * rad, z);
-    vis += pbrPcfBilinear(proj.xy + rot * vec2(-0.64,  0.60) * rad, z);
-    vis += pbrPcfBilinear(proj.xy + rot * vec2( 0.44,  0.36) * rad, z);
-    vis += pbrPcfBilinear(proj.xy + rot * vec2(-0.42, -0.38) * rad, z);
+    float rad = u_shadowTexel * 1.65 * soft;
+    float vis = texture(u_shadowMap, vec3(proj.xy, z));
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2( 0.96,  0.14) * rad, z));
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2(-0.92, -0.26) * rad, z));
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2( 0.18,  0.94) * rad, z));
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2(-0.22, -0.95) * rad, z));
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2( 0.62, -0.64) * rad, z));
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2(-0.64,  0.60) * rad, z));
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2( 0.44,  0.36) * rad, z));
+    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2(-0.42, -0.38) * rad, z));
     return vis * (1.0 / 9.0);
 #endif
 }
@@ -402,7 +412,7 @@ void main() {
     float keyDot = max(dot(N, u_keyDir), 0.0);
     float spotFocus = mix(u_spotParams.x, u_spotParams.y, pow(keyDot, u_spotParams.z));
     float shadowVis = (u_useShadowMap != 0 && keyDot > 0.0) ? samplePbrShadow(v_worldPos, N, u_keyDir) : 1.0;
-    float keyShadowMul = mix(0.24, 1.0, shadowVis);
+    float keyShadowMul = mix(1.0 - clamp(u_shadowStrength, 0.0, 0.92), 1.0, shadowVis);
     vec3 F0 = mix(vec3(0.045), albedo, met);
     vec3 specAcc = vec3(0.0);
     vec3 Lo = evalLight(u_keyDir, u_keyColor * spotFocus * keyShadowMul, N, V, albedo, met, rough, F0, keyCoat, coatR, coatTint, specAcc)
@@ -571,6 +581,7 @@ in float v_fogExempt;
 uniform sampler2D u_fogTex;
 uniform vec2 u_mapSize;
 uniform int u_fogEnabled;
+uniform float u_contactAlpha;
 out vec4 fragColor;
 
 void main() {
@@ -584,7 +595,7 @@ void main() {
         if (fogVis < 0.005) discard;
     }
     float falloff = exp(-r2 * 3.1) * (1.0 - smoothstep(0.62, 1.0, r2));
-    fragColor = vec4(0.045, 0.065, 0.115, falloff * 0.36 * fogVis);
+    fragColor = vec4(0.045, 0.065, 0.115, falloff * u_contactAlpha * fogVis);
 }
 )GLSL";
 

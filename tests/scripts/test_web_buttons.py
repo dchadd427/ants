@@ -32,11 +32,11 @@ def strip(text):
     return re.sub(r"/\*.*?\*/", "", text, flags=re.S)
 
 
-ALL_CARRIERS = {"web/lobby.html": "the front page", "web/shell.html": "the game page", "web/matches.css": "the match pages' style sheet", "web/front/classic.css": "the changelog pages' style sheet"}
-CLASSIC_CARRIERS = {path: where for path, where in ALL_CARRIERS.items() if path in ("web/lobby.html", "web/front/classic.css") and present(path)}
+ALL_CARRIERS = {"web/shell.html": "the game page", "web/matches.css": "the match pages' style sheet", "web/front/classic.css": "the changelog pages' style sheet"}
+CLASSIC_CARRIERS = {path: where for path, where in ALL_CARRIERS.items() if path == "web/front/classic.css" and present(path)}
 THEMED_CARRIERS = {path: where for path, where in ALL_CARRIERS.items() if path in ("web/shell.html", "web/matches.css") and present(path)}
 CARRIERS = {path: where for path, where in ALL_CARRIERS.items() if present(path)}                   # (the pages of the site are in the tree that has a site: the others agree among themselves)
-REFERENCE = "web/lobby.html" if present("web/lobby.html") else "web/front/classic.css"              # (the classic carrier whose weave/teal tokens classic pages are held to)
+REFERENCE = "web/front/classic.css"              # (the classic carrier whose weave/teal tokens classic pages are held to)
 TOKENS = ("weave", "sheen", "bevel", "bevel-sm", "bevel-dn", "btn-text", "teal-hi")
 
 
@@ -116,7 +116,7 @@ class TheFaceOrder(unittest.TestCase):
                 value = " ".join(found.group(1).split())
                 self.assertRegex(value, r"^var\(--sheen(?:, none)?\) (?:var\(--teal(?:, #[0-9a-f]{6})?\)|#[0-9a-f]{6})$", "%s: %s" % (os.path.relpath(path, REPO), value))
             self.assertNotRegex(text, r"background:[^;}]*\)\s+var\(--sheen", os.path.relpath(path, REPO))
-        self.assertGreaterEqual(seen, 24 if present("web/lobby.html") else 12, "the faces that carry the sheen: found %d" % seen)
+        self.assertGreaterEqual(seen, 12, "the faces that carry the sheen: found %d" % seen)
 
 
 class TheStates(unittest.TestCase):
@@ -132,49 +132,32 @@ class TheStates(unittest.TestCase):
             self.assertLess(text.index(found.group(0)), text.index("{", text.index(".btn {")) , where + ": the guard comes after the tokens")
 
     def test_the_press_is_the_deepest(self):
-        pressed = {"web/lobby.html": r"\.btn:active:not\(\[disabled\]\) \{ transform: translate\(3px, 4px\); box-shadow: var\(--bevel-dn\), 0 0 0 var\(--shadow\); \}",
-                   "web/matches.css": r"\.btn:active:not\(\[disabled\]\) \{ transform: translateY\(1px\); box-shadow: var\(--bevel-dn\); \}",
+        pressed = {"web/matches.css": r"\.btn:active:not\(\[disabled\]\) \{ transform: translateY\(1px\); box-shadow: var\(--bevel-dn\); \}",
                    "web/shell.html": r"\.btn:active:not\(\[disabled\]\) \{\s*transform: translateY\(1px\);[^}]*box-shadow: var\(--bevel-dn\);",
                    "web/front/classic.css": r"\.btn:active:not\(\[disabled\]\) \{ transform: translate\(3px, 4px\); box-shadow: var\(--btn-shadow-down\); \}"}
         for path, pattern in pressed.items():
             if present(path):
                 self.assertRegex(strip(read(path)), pattern, path)
         # (the press comes after `.btn.sm`, which says a box-shadow too, so a small button is pressed in as well)
-        for path in ("web/lobby.html", "web/matches.css"):
+        for path in ("web/matches.css",):
             if not present(path):
                 continue
             text = strip(read(path))
             self.assertLess(text.index(".btn.sm {"), text.index(".btn:active:not([disabled]) {"), path)
 
-    @needs("web/lobby.html", "web/home/home.css", "web/home/games.css")
-    def test_a_chosen_button_has_no_weave(self):
-        text = strip(read("web/lobby.html"))
-        self.assertIn('.btn[aria-pressed="true"], .btn[aria-expanded="true"], .btn.on { background-image: none; }', text)
-        css = strip(read("web/home/home.css") + read("web/home/games.css"))
-        for selector in ('.htab[aria-pressed="true"]', '.hmenu[aria-expanded="true"]', '.hchip.games[aria-expanded="true"]', '.vbtn[aria-pressed="true"]'):
-            found = re.search(re.escape(selector) + r" \{([^}]*)\}", css)
-            self.assertIsNotNone(found, selector)
-            self.assertIn("background-color: #0b1a17;", found.group(1), selector)
-            self.assertNotIn("background:", found.group(1).replace("background-color:", ""), selector)
-
-    @needs("web/lobby.html", "web/game_menu.css")
-    def test_the_count_pills_and_the_leave_button(self):
-        # a count pill (dark words on gold) inside a button has no shadow under its digits; Leave game has the same double frame as Resume, in red
-        self.assertIn(".btn .pill { text-shadow: none; }", strip(read("web/lobby.html")))
+    @needs("web/game_menu.css")
+    def test_the_leave_button_and_sheen(self):
         leave = re.search(r"\.gm-leave \{([^}]*)\}", strip(read("web/game_menu.css"))).group(1)
         self.assertIn("box-shadow: var(--bevel), ", leave)
-        # the light of the sheen is gone by 18% of the height: a two-line label (the Play this map choices, the changelog's version tabs) is still 4.5:1 when hovered
-        self.assertIn("rgba(255, 255, 255, 0) 18%", token(read("web/lobby.html"), "sheen"))
+        self.assertIn("rgba(255, 255, 255, 0) 18%", token(read(REFERENCE), "sheen"))
 
     def test_focus_is_as_it_was_on_the_pages_that_this_tree_has(self):
         self.assertIn("a:focus-visible, button:focus-visible", strip(read("web/front/classic.css")))
         self.assertRegex(strip(read("web/shell.html")), r"outline: [23]px solid var\(--gold\);")
 
-    @needs("web/lobby.html", "web/matches.css")
+    @needs("web/matches.css")
     def test_focus_and_disabled_are_as_they_were(self):
-        self.assertIn(":focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }", strip(read("web/lobby.html")))
         self.assertRegex(strip(read("web/matches.css")), r":focus-visible \{ outline: [23]px solid var\(--gold(?:,\s*#[0-9a-fA-F]{6})?\); outline-offset: [23]px; \}")
-        self.assertIn(".btn[disabled] { cursor: default; filter: saturate(.45) brightness(.78); transform: none; }", strip(read("web/lobby.html")))
 
     def test_the_words_have_a_shadow_and_nothing_moves_by_itself(self):
         for path in CLASSIC_CARRIERS:

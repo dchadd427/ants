@@ -47,7 +47,9 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
         return false;
     }
 
-    if (!ground_prog_.compile("terrain_ground", kTileGroundVs, kTileGroundFs, error_out) ||
+    if (!land_prog_.compile("terrain_land", kTileGroundVs, kTileGroundFs, error_out, "#define TERRAIN_PASS_LAND 1") ||
+        !bed_prog_.compile("terrain_bed", kTileGroundVs, kTileGroundFs, error_out, "#define TERRAIN_PASS_BED 1") ||
+        !water_prog_.compile("terrain_water", kTileGroundVs, kTileGroundFs, error_out, "#define TERRAIN_PASS_WATER 1") ||
         !bank_prog_.compile("terrain_pond_banks", kPondBankVs, kPondBankFs, error_out) ||
         !basin_prog_.compile("terrain_basin", kBasinSealVs, kBasinSealFs, error_out) ||
         !stitch_prog_.compile("terrain_mask_stitch", kMaskQuadVs, kMaskStitchFs, error_out) ||
@@ -145,19 +147,24 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
 
     gl::gen_vertex_arrays(1, &empty_vao_);
 
-    // Reusable 456x456 scratch buffers for halo-preserving separable Gaussian chunk blur
-    constexpr int32_t kScratchSize = kChunkTexSize + 24;  // +1 tile extra margin for blur taps
+    // Reusable scratch buffers for halo-preserving separable Gaussian chunk blur (+1 tile extra margin per side)
+    constexpr int32_t kScratchSize = kChunkTexSize + 2 * kChunkPpt;
     gl::gen_framebuffers(1, &mask_fbo_);
     scratch_a_ = create_rgba_tex_linear(nullptr, kScratchSize, kScratchSize);
     scratch_b_ = create_rgba_tex_linear(nullptr, kScratchSize, kScratchSize);
 
-    ground_prog_.use();
-    ground_prog_.set_int("u_atlasTex", 0);
-    ground_prog_.set_int("u_mapTex", 1);
-    ground_prog_.set_int("u_maskArray", 2);
-    ground_prog_.set_int("u_shadowMap", 3);
-    ground_prog_.set_int("u_fogTex", 4);
-    ground_prog_.set_vec2("u_atlasGrid", 16.0f, 15.0f);
+    auto init_ground_samplers = [](GlShaderProgram& prog) {
+        prog.use();
+        prog.set_int("u_atlasTex", 0);
+        prog.set_int("u_mapTex", 1);
+        prog.set_int("u_maskArray", 2);
+        prog.set_int("u_shadowMap", 3);
+        prog.set_int("u_fogTex", 4);
+        prog.set_vec2("u_atlasGrid", 16.0f, 15.0f);
+    };
+    init_ground_samplers(land_prog_);
+    init_ground_samplers(bed_prog_);
+    init_ground_samplers(water_prog_);
 
     bank_prog_.use();
     bank_prog_.set_int("u_fogTex", 4);
@@ -434,7 +441,9 @@ void TerrainRenderer3D::shutdown() noexcept {
     scratch_a_ = scratch_b_ = mask_fbo_ = 0u;
     atlas_tex_ = mask_atlas_tex_ = water_chunk_inst_vbo_ = water_quad_vao_ = 0u;
     chunk_inst_vbo_ = quad_vbo_ = quad_vao_ = empty_vao_ = 0u;
-    ground_prog_.destroy();
+    land_prog_.destroy();
+    bed_prog_.destroy();
+    water_prog_.destroy();
     bank_prog_.destroy();
     basin_prog_.destroy();
     stitch_prog_.destroy();
@@ -678,7 +687,7 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
 }
 
 void TerrainRenderer3D::bake_chunk_into_slot(int32_t cx, int32_t cy, int32_t slot) {
-    constexpr int32_t kScratchSize = kChunkTexSize + 24;
+    constexpr int32_t kScratchSize = kChunkTexSize + 2 * kChunkPpt;
     constexpr float kScratchTiles = static_cast<float>(kScratchSize) / static_cast<float>(kChunkPpt);
     constexpr float kTotalHalo = static_cast<float>(kChunkHalo) + 1.0f;  // 3 tiles around chunk in scratch
 
@@ -720,11 +729,11 @@ void TerrainRenderer3D::bake_chunk_into_slot(int32_t cx, int32_t cy, int32_t slo
     gl::bind_texture(gl::kTexture2D, scratch_a_);
     gl::draw_arrays(gl::kTriangles, 0, 3);
 
-    // Pass 3: Vertical Gaussian blur + S-curve from interior of scratch_b_ directly into mask_array_ layer `slot`
+    // Pass 3: Vertical Gaussian blur + water contour shaping from interior of scratch_b_ into mask_array_ layer `slot`
     gl::viewport(0, 0, kChunkTexSize, kChunkTexSize);
     gl::framebuffer_texture_layer(gl::kFramebuffer, gl::kColorAttachment0, mask_array_, 0, slot);
     const float crop_scale = static_cast<float>(kChunkTexSize) / static_cast<float>(kScratchSize);
-    const float crop_bias = 12.0f * inv_s;  // skip the outer 1-tile (12 px) blur margin
+    const float crop_bias = static_cast<float>(kChunkPpt) * inv_s;  // skip the outer 1-tile blur margin
     blur_prog_.set_vec2("u_uvScale", crop_scale, crop_scale);
     blur_prog_.set_vec2("u_uvBias", crop_bias, crop_bias);
     blur_prog_.set_vec2("u_step", 0.0f, inv_s);
@@ -824,11 +833,14 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
                                       float time_sec,
                                       const std::vector<TerrainGlow>& glows,
                                       const std::vector<WaterRipple>& ripples,
-                                      const TerrainFlyoverParams* flyover) {
-    if (visible_chunks_.empty() || !ground_prog_) return 0u;
+                                      const TerrainFlyoverParams* flyover,
+                                      int quality) {
+    GlShaderProgram& prog = (pass == 0) ? land_prog_ : (pass == 1 ? bed_prog_ : water_prog_);
+    if (visible_chunks_.empty() || !prog) return 0u;
     if (pass != 0 && water_chunk_instances_.empty()) return 0u;
 
     uint32_t draws = 0u;
+    const int clamped_quality = std::clamp(quality, 0, 2);
     const float y_off = (pass == 0) ? 0.0f : (pass == 1 ? -1.35f : 0.004f);
 
     gl::enable(gl::kDepthTest);
@@ -846,62 +858,66 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
         gl::depth_func(gl::kLess);
     }
 
-    const gl::GLuint shadow_bind_tex = shadow_tex != 0u ? shadow_tex : atlas_tex_;
     const gl::GLuint fog_bind_tex = fog_tex_ != 0u ? fog_tex_ : atlas_tex_;
-    ground_prog_.use();
+    prog.use();
     gl::active_texture(gl::kTexture0); gl::bind_texture(gl::kTexture2D, atlas_tex_);
     gl::active_texture(gl::kTexture1); gl::bind_texture(gl::kTexture2D, map_tex_);
     gl::active_texture(gl::kTexture2); gl::bind_texture(gl::kTexture2DArray, mask_array_);
-    gl::active_texture(gl::kTexture3); gl::bind_texture(gl::kTexture2D, shadow_bind_tex);
+    gl::active_texture(gl::kTexture3); gl::bind_texture(gl::kTexture2D, shadow_tex);
     gl::active_texture(gl::kTexture4); gl::bind_texture(gl::kTexture2D, fog_bind_tex);
 
-    ground_prog_.set_mat4("u_viewProj", view_proj);
-    ground_prog_.set_mat4("u_lightViewProj", light_view_proj);
-    ground_prog_.set_float("u_yOffset", y_off);
-    ground_prog_.set_int("u_waterPass", pass);
-    ground_prog_.set_int("u_useShadowMap", (use_shadow && shadow_tex != 0u) ? 1 : 0);
-    ground_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
-    ground_prog_.set_int("u_pbrFloor", 1);
-    ground_prog_.set_vec2("u_mapSize", static_cast<float>(cols_), static_cast<float>(rows_));
-    ground_prog_.set_float("u_chunkHalo", static_cast<float>(kChunkHalo));
-    ground_prog_.set_float("u_chunkSpan", static_cast<float>(kChunkTiles + kChunkHalo * 2));
-    ground_prog_.set_float("u_gridAlpha", lighting.grid_alpha);
-    ground_prog_.set_float("u_shadowStrength", lighting.shadow_strength);
-    ground_prog_.set_float("u_time", time_sec);
-    ground_prog_.set_float("u_shadowTexel", shadow_texel);
+    prog.set_mat4("u_viewProj", view_proj);
+    prog.set_mat4("u_lightViewProj", light_view_proj);
+    prog.set_float("u_yOffset", y_off);
+    prog.set_int("u_useShadowMap", (use_shadow && shadow_tex != 0u) ? 1 : 0);
+    prog.set_int("u_quality", clamped_quality);
+    prog.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
+    prog.set_int("u_pbrFloor", 1);
+    prog.set_vec2("u_mapSize", static_cast<float>(cols_), static_cast<float>(rows_));
+    prog.set_float("u_chunkHalo", static_cast<float>(kChunkHalo));
+    prog.set_float("u_chunkSpan", static_cast<float>(kChunkTiles + kChunkHalo * 2));
+    prog.set_float("u_gridAlpha", lighting.grid_alpha);
+    prog.set_float("u_shadowStrength", lighting.shadow_strength);
+    prog.set_float("u_shadowSoftness", lighting.shadow_softness);
+    prog.set_float("u_time", time_sec);
+    prog.set_float("u_shadowTexel", shadow_texel);
     const bool fly_on = (flyover != nullptr && flyover->active);
     const float fly_cam[3]{fly_on ? flyover->camera_pos[0] : 0.0f, fly_on ? flyover->camera_pos[1] : 10.0f, fly_on ? flyover->camera_pos[2] : 0.0f};
     const float fly_fog[4]{fly_on ? flyover->fog_color[0] : 0.0f, fly_on ? flyover->fog_color[1] : 0.0f, fly_on ? flyover->fog_color[2] : 0.0f, fly_on ? 1.0f : 0.0f};
     const float fly_dist[3]{fly_on ? flyover->fog_start : 18.0f, fly_on ? flyover->fog_end : 48.0f, fly_on ? flyover->edge_fade_tiles : 5.5f};
-    ground_prog_.set_int("u_isOrtho", fly_on ? 0 : 1);
-    ground_prog_.set_vec3("u_cameraPos", fly_cam);
-    ground_prog_.set_vec4("u_flyoverFog", fly_fog);
-    ground_prog_.set_vec3("u_flyoverFogDist", fly_dist);
-    ground_prog_.set_vec3("u_viewDir", view_dir);
-    ground_prog_.set_vec3("u_keyDir", lighting.key_dir);       ground_prog_.set_vec3("u_fillDir", lighting.fill_dir);
-    ground_prog_.set_vec3("u_keyColor", lighting.key_color);   ground_prog_.set_vec3("u_fillColor", lighting.fill_color);
-    ground_prog_.set_vec3("u_skyColor", lighting.sky_color);   ground_prog_.set_vec3("u_groundColor", lighting.ground_color);
-    ground_prog_.set_vec3("u_gridColor", lighting.grid_color); ground_prog_.set_vec4("u_lightMix", lighting.light_mix);
+    prog.set_int("u_isOrtho", fly_on ? 0 : 1);
+    prog.set_vec3("u_cameraPos", fly_cam);
+    prog.set_vec4("u_flyoverFog", fly_fog);
+    prog.set_vec3("u_flyoverFogDist", fly_dist);
+    prog.set_vec3("u_viewDir", view_dir);
+    prog.set_vec3("u_keyDir", lighting.key_dir);       prog.set_vec3("u_fillDir", lighting.fill_dir);
+    prog.set_vec3("u_keyColor", lighting.key_color);   prog.set_vec3("u_fillColor", lighting.fill_color);
+    prog.set_vec3("u_skyColor", lighting.sky_color);   prog.set_vec3("u_groundColor", lighting.ground_color);
+    prog.set_vec3("u_gridColor", lighting.grid_color); prog.set_vec4("u_lightMix", lighting.light_mix);
 
-    float glw_data[32] = {}, glw_col[24] = {};
-    const int glw_count = static_cast<int>(std::min<size_t>(glows.size(), 8u));
-    for (int i = 0; i < glw_count; ++i) {
-        const TerrainGlow& g = glows[static_cast<size_t>(i)];
-        glw_data[i * 4 + 0] = g.x; glw_data[i * 4 + 1] = g.z; glw_data[i * 4 + 2] = g.radius; glw_data[i * 4 + 3] = g.intensity;
-        glw_col[i * 3 + 0] = g.r;  glw_col[i * 3 + 1] = g.g;  glw_col[i * 3 + 2] = g.b;
+    if (pass != 1) {
+        float glw_data[32] = {}, glw_col[24] = {};
+        const int glw_count = static_cast<int>(std::min<size_t>(glows.size(), 8u));
+        for (int i = 0; i < glw_count; ++i) {
+            const TerrainGlow& g = glows[static_cast<size_t>(i)];
+            glw_data[i * 4 + 0] = g.x; glw_data[i * 4 + 1] = g.z; glw_data[i * 4 + 2] = g.radius; glw_data[i * 4 + 3] = g.intensity;
+            glw_col[i * 3 + 0] = g.r;  glw_col[i * 3 + 1] = g.g;  glw_col[i * 3 + 2] = g.b;
+        }
+        prog.set_vec4_array("u_glows[0]", 8, glw_data);
+        prog.set_vec3_array("u_glowColors[0]", 8, glw_col);
+        prog.set_int("u_glowCount", glw_count);
     }
-    ground_prog_.set_vec4_array("u_glows[0]", 8, glw_data);
-    ground_prog_.set_vec3_array("u_glowColors[0]", 8, glw_col);
-    ground_prog_.set_int("u_glowCount", glw_count);
 
-    float rip_data[32] = {};
-    const int rip_count = static_cast<int>(std::min<size_t>(ripples.size(), 8u));
-    for (int i = 0; i < rip_count; ++i) {
-        const WaterRipple& r = ripples[static_cast<size_t>(i)];
-        rip_data[i * 4 + 0] = r.x; rip_data[i * 4 + 1] = r.z; rip_data[i * 4 + 2] = r.phase; rip_data[i * 4 + 3] = r.radius;
+    if (pass == 2) {
+        float rip_data[32] = {};
+        const int rip_count = static_cast<int>(std::min<size_t>(ripples.size(), 8u));
+        for (int i = 0; i < rip_count; ++i) {
+            const WaterRipple& r = ripples[static_cast<size_t>(i)];
+            rip_data[i * 4 + 0] = r.x; rip_data[i * 4 + 1] = r.z; rip_data[i * 4 + 2] = r.phase; rip_data[i * 4 + 3] = r.radius;
+        }
+        prog.set_vec4_array("u_ripples[0]", 8, rip_data);
+        prog.set_int("u_rippleCount", rip_count);
     }
-    ground_prog_.set_vec4_array("u_ripples[0]", 8, rip_data);
-    ground_prog_.set_int("u_rippleCount", rip_count);
 
     const auto& active_chunks = (pass == 0) ? chunk_instances_ : water_chunk_instances_;
     if (!active_chunks.empty()) {
@@ -917,6 +933,7 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
         bank_prog_.set_mat4("u_viewProj", view_proj);
         bank_prog_.set_vec2("u_mapSize", static_cast<float>(cols_), static_cast<float>(rows_));
         bank_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
+        bank_prog_.set_int("u_quality", clamped_quality);
         bank_prog_.set_float("u_time", time_sec);
         bank_prog_.set_vec3("u_cameraPos", fly_cam); bank_prog_.set_vec4("u_flyoverFog", fly_fog); bank_prog_.set_vec3("u_flyoverFogDist", fly_dist);
         bank_prog_.set_vec3("u_keyDir", lighting.key_dir);     bank_prog_.set_vec3("u_fillDir", lighting.fill_dir);

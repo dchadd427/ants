@@ -47,23 +47,10 @@ def footer_links(page):
 
 
 class TheLink(unittest.TestCase):
-    """The way to the matches: "Matches" (the list of every match) in the footer of the front page and the game page, in the bar at the top of the two pages
-    of the match history (they have no footer), and a "Matches" button in the header of the front page and of the game page (docs/REPLAYS.md "The match pages"). It was one link, "Watch matches", to one list of the recordings."""
+    """The way to the matches: "Matches" (the list of every match) in the bar at the top of the two pages
+    of the match history (they have no footer), and in the bar of the game page (docs/REPLAYS.md "The match pages")."""
 
-    PAGES = (("the front page", "lobby.html", "How it works"),)
     HISTORY = ("matches.html", "match.html")
-
-    @needs("web/lobby.html")
-    def test_the_front_page_footer_has_matches_once_and_no_link_to_the_live_page(self):
-        for name, file, before in self.PAGES:
-            found = footer_links(read("web", file))
-            texts = [f[2] for f in found]
-            self.assertEqual((texts.count("Matches"), texts.count("Live now")), (1, 0), name)
-            at = texts.index("Matches")
-            self.assertEqual(at, texts.index(before) + 1 if before in texts else 0, name)                    # (after "How it works" on the front page)
-            self.assertEqual({f[2]: f[0] for f in found}["Matches"], "/matches", name)
-            self.assertIn('id="watch-link"', [f for f in found if f[2] == "Matches"][0][1], name)
-            self.assertFalse({"Watch matches", "Watch live", "Watch replays"} & set(texts), name)               # (the old names are gone)
 
     @needs("web/matches.html", "web/match.html")
     def test_the_pages_of_the_match_history_mark_their_place_in_the_bar_and_the_tab_agrees(self):
@@ -81,31 +68,11 @@ class TheLink(unittest.TestCase):
         self.assertIn("""document.querySelector('.sb nav a[href="/matches"]').setAttribute('aria-current', 'page');""", game)     # (the game page in replay or live mode says where the player is, in the bar's Menu)
         self.assertNotIn("<footer", game)
 
-    @needs("web/lobby.html")
-    def test_the_front_page_matches_link_opens_in_this_tab(self):
-        for name, file, _ in self.PAGES:
-            link = [f for f in footer_links(read("web", file)) if f[2] == "Matches"][0]
-            self.assertNotIn("target=", link[1], name)                                                      # (the site's own page: this tab)
-
     def test_the_game_pages_bar_links_are_plain_links(self):
         game = read("web", "shell.html")
         glue = game[game.index("<!-- BEGIN replay glue"):game.index("<!-- END replay glue")]
         self.assertNotIn("removeAttribute('target')", game)                                                 # (the bar's links are plain links: web/game_bar.js opens them in a new tab while a match is played, tests/scripts/test_web_game_bar.py)
         self.assertNotIn("watch-link", glue)
-
-    @needs("web/lobby.html")
-    def test_the_header_of_the_front_page_has_the_button_at_the_right(self):
-        lobby = read("web", "lobby.html")
-        header = re.search(r'<header class="mast">(.*?)</header>', lobby, re.S).group(1)
-        self.assertEqual(re.findall(r'<a class="btn sm" href="/matches" id="watch-top"[^>]*>Matches</a>', header).__len__(), 1)
-        self.assertIn('Matches</a><a class="btn sm discord" href="https://discord.gg/WaWrXQnKPj" id="discord-top"', header)       # (the Discord link comes right after it: tests/scripts/test_web_lobby.py)
-        self.assertTrue(header.rstrip().endswith("Discord</span></a>"))                                     # (after the logo and the tagline: the right of the row)
-        self.assertIn(".mast #watch-top { margin-left: auto;", lobby)
-        phone = block(lobby, "@media (max-width: 720px)")
-        self.assertIn('grid-template-areas: "logo btn" "text text"', phone)                                # (a phone: the button on the logo's row, the tagline under them; the rule is the phone's, not the page's)
-        self.assertNotIn('grid-template-areas: "logo btn"', lobby.replace(phone, ""))
-        self.assertIn(".mast #watch-top { grid-area: btn; justify-self: end; margin-left: 0; }", phone)
-        self.assertNotIn('id="live-link"', lobby)
 
     def test_the_bar_of_the_game_page_has_matches_once_and_a_recordings_header_keeps_all_matches(self):
         game = read("web", "shell.html")

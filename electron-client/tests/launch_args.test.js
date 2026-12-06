@@ -284,3 +284,54 @@ test('normalizeTeamColorsSpec and buildGameArgs emit --team-colors for valid hex
   );
   assert.ok(!invalidArgs.includes('--team-colors'));
 });
+
+test('buildGameArgs emits --quality and --no-shadows from options or settings and ignores invalid values', () => {
+  for (const level of ['low', 'medium', 'high']) {
+    const args = buildGameArgs(
+      { map: 'TREASURE.LVL', graphicsQuality: level.toUpperCase(), shadows: false },
+      BASE_SETTINGS
+    );
+    assert.equal(args[args.indexOf('--quality') + 1], level);
+    assert.ok(args.includes('--no-shadows'));
+  }
+
+  const fromSettings = buildGameArgs(
+    { map: 'TREASURE.LVL' },
+    { ...BASE_SETTINGS, graphicsQuality: 'medium', shadows: false }
+  );
+  assert.equal(fromSettings[fromSettings.indexOf('--quality') + 1], 'medium');
+  assert.ok(fromSettings.includes('--no-shadows'));
+
+  const overrideShadowsOn = buildGameArgs(
+    { map: 'TREASURE.LVL', graphicsQuality: 'high', shadows: true },
+    { ...BASE_SETTINGS, graphicsQuality: 'low', shadows: false }
+  );
+  assert.equal(overrideShadowsOn[overrideShadowsOn.indexOf('--quality') + 1], 'high');
+  assert.ok(!overrideShadowsOn.includes('--no-shadows'));
+
+  const invalidQuality = buildGameArgs(
+    { map: 'TREASURE.LVL', graphicsQuality: 'ultra' },
+    BASE_SETTINGS
+  );
+  assert.ok(!invalidQuality.includes('--quality'));
+  assert.ok(!invalidQuality.includes('--no-shadows'));
+  assert.ok(!invalidQuality.includes('--no-zoom'));
+
+  const noZoomFromOpts = buildGameArgs(
+    { map: 'TREASURE.LVL', zoomEnabled: false },
+    BASE_SETTINGS
+  );
+  assert.ok(noZoomFromOpts.includes('--no-zoom'));
+
+  const noZoomFromSettings = buildGameArgs(
+    { map: 'TREASURE.LVL' },
+    { ...BASE_SETTINGS, zoomEnabled: false }
+  );
+  assert.ok(noZoomFromSettings.includes('--no-zoom'));
+
+  const zoomOverrideOn = buildGameArgs(
+    { map: 'TREASURE.LVL', zoomEnabled: true },
+    { ...BASE_SETTINGS, zoomEnabled: false }
+  );
+  assert.ok(!zoomOverrideOn.includes('--no-zoom'));
+});

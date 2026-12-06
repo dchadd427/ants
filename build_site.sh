@@ -19,7 +19,14 @@ cp -R "${MAP_SITE}/html/." "${DIST_DIR}/"
 cp -f "${SCRIPT_DIR}/web/map_pages.css" "${SCRIPT_DIR}/web/map_library.js" "${SCRIPT_DIR}/web/map_plays.js" "${DIST_DIR}/"
 # robots.txt and sitemap.xml, made with the address that the pages name themselves by (docs/private/BUILD_AND_RUN_DOCKER.md "Search engines and share cards")
 python3 "${SCRIPT_DIR}/tools/seo_files.py" "${SITE_ORIGIN}" "${DIST_DIR}" --pages "${MAP_SITE}/addresses.txt"
-sed -e "s/@@GAME_VERSION@@/${GAME_VERSION}/g" -e "s/@@BUILD_ID@@/${BUILD_ID}/g" -e "s/@@BUILD_DATE@@/${BUILD_DATE}/g" -e "s/@@SITE_TITLE@@//g" -e "s/@@SITE_FOOTER@@//g" -e "s|@@SITE_ORIGIN@@|${SITE_ORIGIN}|g" "${SCRIPT_DIR}/web/lobby.html" > "${DIST_DIR}/lobby.html"
+cp -f "${SCRIPT_DIR}/electron-client/renderer/index.html" "${DIST_DIR}/lobby.html"
+cp -f "${SCRIPT_DIR}/electron-client/renderer/styles.css" "${SCRIPT_DIR}/electron-client/renderer/themes.css" "${SCRIPT_DIR}/electron-client/renderer/map_picker.css" "${SCRIPT_DIR}/electron-client/renderer/match_detail.css" "${SCRIPT_DIR}/electron-client/renderer/chat_plus.css" "${DIST_DIR}/"
+cp -f "${SCRIPT_DIR}/electron-client/renderer/app.js" "${SCRIPT_DIR}/electron-client/renderer/platform_bridge.js" "${SCRIPT_DIR}/electron-client/renderer/match_detail.js" "${SCRIPT_DIR}/electron-client/renderer/match_history.js" "${SCRIPT_DIR}/electron-client/renderer/map_picker.js" "${SCRIPT_DIR}/electron-client/renderer/chat_plus.js" "${SCRIPT_DIR}/electron-client/renderer/ui_modals.js" "${DIST_DIR}/"
+mkdir -p "${DIST_DIR}/src" "${DIST_DIR}/assets/ui_3d/lobby_art" "${DIST_DIR}/assets/ui_3d/map_previews_3d"
+cp -f "${SCRIPT_DIR}/electron-client/src/themes.js" "${SCRIPT_DIR}/electron-client/src/lobby_pool.js" "${SCRIPT_DIR}/electron-client/src/lobby_teams.js" "${SCRIPT_DIR}/electron-client/src/map_catalog.js" "${DIST_DIR}/src/"
+cp -f "${SCRIPT_DIR}/assets/ui_3d/app_icon_3d.png" "${SCRIPT_DIR}/assets/ui_3d/ants_logo.png" "${DIST_DIR}/assets/ui_3d/"
+cp -f "${SCRIPT_DIR}/assets/ui_3d/lobby_art"/* "${DIST_DIR}/assets/ui_3d/lobby_art/"
+cp -f "${SCRIPT_DIR}/assets/ui_3d/map_previews_3d"/* "${DIST_DIR}/assets/ui_3d/map_previews_3d/"
 for PAGE in matches match legal; do                              # the pages of the match history (the list, one match) and the Legal page
     sed -e "s/@@GAME_VERSION@@/${GAME_VERSION}/g" -e "s/@@BUILD_ID@@/${BUILD_ID}/g" -e "s/@@BUILD_DATE@@/${BUILD_DATE}/g" -e "s/@@SITE_TITLE@@//g" -e "s/@@SITE_FOOTER@@//g" -e "s|@@SITE_ORIGIN@@|${SITE_ORIGIN}|g" "${SCRIPT_DIR}/web/${PAGE}.html" > "${DIST_DIR}/${PAGE}.html"
 done
@@ -40,8 +47,6 @@ cp -f "${SCRIPT_DIR}/web/hub_here.js" "${DIST_DIR}/"
 sed -e "s/@@GAME_VERSION@@/${GAME_VERSION}/g" -e "s/@@BUILD_ID@@/${BUILD_ID}/g" -e "s/@@BUILD_DATE@@/${BUILD_DATE}/g" "${SCRIPT_DIR}/web/admin.html" > "${DIST_DIR}/admin.html"   # the admin page (docs/MAP_SUBMISSIONS.md): typed by hand, with the bar and its stamps
 cp -f "${SCRIPT_DIR}/web/admin.css" "${SCRIPT_DIR}/web/admin_map_pick.js" "${SCRIPT_DIR}/web/admin_bots.js" "${SCRIPT_DIR}/web/admin_analytics.js" "${SCRIPT_DIR}/web/admin_analytics.css" "${SCRIPT_DIR}/web/admin_page.js" "${DIST_DIR}/"
 printf '{"front": "lobby.html"}\n' > "${DIST_DIR}/serve_web.json"      # tools/serve_web.py: the front page of this folder is the lobby
-mkdir -p "${DIST_DIR}/home"
-cp -f "${SCRIPT_DIR}/web/home"/* "${DIST_DIR}/home/"              # the front page's Home and Room screens (docs/HOME_SCREEN.md), served at /home/
 python3 "${SCRIPT_DIR}/tools/make_ai_skills.py" --build "${DIST_DIR}"        # the skills for a person's AI (docs/MAP_AI.md, "The skills"), served at /ai/skills/
 
 echo "========================================================"

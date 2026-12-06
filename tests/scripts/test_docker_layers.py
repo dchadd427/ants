@@ -233,7 +233,8 @@ class TheWebImage(unittest.TestCase):
 
     def test_the_stamps_go_into_the_game_page_that_the_link_made_not_into_the_template(self):
         stamp = [s for s in self.builder if s.op == "RUN" and "@@BUILD_TIMESTAMP@@" in s.text][0].text
-        self.assertIn("build_web/src/ants_app/index.html web/lobby.html web/matches.html web/match.html web/legal.html web/mapmaker.html", stamp)
+        self.assertIn("build_web/src/ants_app/index.html web/matches.html web/match.html web/legal.html web/mapmaker.html", stamp)
+        self.assertNotIn("web/lobby.html", stamp)
         self.assertNotIn("web/shell.html", stamp)
         self.assertIn("@@GAME_VERSION@@", stamp)
         self.assertIn("MAPMAKER_VERSION", stamp)
@@ -252,8 +253,12 @@ class TheWebImage(unittest.TestCase):
     def test_the_runner_stage_copies_the_same_builder_outputs_and_runs_as_before(self):
         outputs = sorted(w for s in self.runner if s.op == "COPY" and "from" in s.flags for w in s.words[:-1])
         self.assertEqual(outputs, sorted([
-            "/src/build_web/src/ants_app/index.*", "/src/build_web/lvl_core/lvl_core.js", "/src/build_web/lvl_core/lvl_core.wasm", "/src/lobby.html", "/src/matches.html", "/src/match.html", "/src/legal.html",
+            "/src/build_web/src/ants_app/index.*", "/src/build_web/lvl_core/lvl_core.js", "/src/build_web/lvl_core/lvl_core.wasm", "/src/matches.html", "/src/match.html", "/src/legal.html",
             "/src/mapmaker.html", "/src/community_previews_3d/", "/src/map_site/html/", "/src/map_site/nginx/", "/src/test_3d/", "/src/ai_site/ai/", "/src/changelog/changelog.html", "/src/changelog/whats_new.json", "/src/robots.txt", "/src/sitemap.xml", "/src/sitemap-library.xml", "/src/web/admin.html"]))
+        ctx_copies = [w for s in self.runner if s.op == "COPY" and "from" not in s.flags for w in s.words[:-1]]
+        for needed in ("electron-client/renderer/index.html", "electron-client/renderer/app.js", "electron-client/renderer/platform_bridge.js", "electron-client/src/themes.js", "assets/ui_3d/app_icon_3d.png", "assets/ui_3d/ants_logo.png", "assets/ui_3d/lobby_art/", "assets/ui_3d/map_previews_3d/"):
+            self.assertIn(needed, ctx_copies, needed)
+        self.assertNotIn("web/home/", ctx_copies)
         text = self.docker.text[re.search(r"(?m)^FROM nginx:alpine(@\S+)? AS runner", self.docker.text).start():]
         self.assertEqual(len(re.findall(r"(?m)^USER ", text)), 0)
         self.assertEqual(re.findall(r"(?m)^EXPOSE .*$", text), ["EXPOSE 80"])
@@ -411,14 +416,17 @@ class TheServerImage(unittest.TestCase):
             fragment = fragment.replace("/src/build/src/ants_server/ants_server", program).replace("/src/gitinfo/VERSION", os.path.join(tmp, "gitinfo", "VERSION")).replace("/src/VERSION", os.path.join(tmp, "VERSION"))
             return subprocess.run(["sh", "-c", fragment], capture_output=True, text=True, timeout=60).returncode
 
+    @LINUX_ONLY
     def test_the_last_step_passes_the_program_that_says_the_real_version(self):
         self.assertEqual(self.run_guard("ants_server v0.16.0 build abc1234 (network protocol 3)"), 0)
         self.assertEqual(self.run_guard("ants_server v12.3.4 build unknown (network protocol 3)", real="12.3.4"), 0)
 
+    @LINUX_ONLY
     def test_the_last_step_stops_a_program_that_still_has_the_stubs_version(self):
         """If COPY VERSION of the version layer were lost, the file VERSION would still be the stub and the program would agree with it: the truth is the copy of the build id's layer."""
         self.assertNotEqual(self.run_guard("ants_server v%s build abc1234 (network protocol 3)" % STUB), 0)
 
+    @LINUX_ONLY
     def test_the_last_step_stops_a_program_that_says_another_version_or_nothing(self):
         self.assertNotEqual(self.run_guard("ants_server v0.15.9 build abc1234 (network protocol 3)"), 0)
         self.assertNotEqual(self.run_guard("ants_server v0.16.01 build abc1234"), 0)

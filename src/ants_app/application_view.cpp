@@ -48,13 +48,97 @@ void Application::apply_match_zoom() {
         hud_.set_layout(layout_);
     }
     hud_.set_map_name(!config_.default_map_path.empty() ? config_.default_map_path : current_level_.description);
-    renderer_->camera().zoom = zoom::level_for_match(zoom_wanted_, zoom_fit(), zoom_limits());
+    const zoom::Fit fit = zoom_fit();
+    const zoom::Limits limits = zoom_limits();
+    if (renderer_->is_view_3d_active()) {
+        const float bottom = std::max(zoom::floor_zoom(fit), limits.min_zoom);
+        const float top = std::min(limits.max_zoom, zoom::kIn);
+        const float desired = std::isfinite(zoom_wanted_) && zoom_wanted_ > 0.0f ? zoom_wanted_ : zoom::kNormal;
+        const float target = std::clamp(desired, std::min(bottom, top), top);
+        renderer_->camera().zoom = target;
+        zoom_target_ = target;
+    } else {
+        renderer_->camera().zoom = zoom::level_for_match(zoom_wanted_, fit, limits);
+        zoom_target_ = renderer_->camera().zoom;
+    }
+    smooth_zoom_active_ = false;
 }
 
-// Every player of a match has the same levels (FAIRNESS, application.hpp): the zoom is the view's own. Only a renderer that cannot make the offscreen target is limited: it draws the zoom 1.
+// Every player of a match has the same levels (FAIRNESS, application.hpp): the zoom is the view's own.
+// Only a renderer that cannot make the offscreen target — or a player who switched Map zoom Off — is locked to 1 (original FOV).
 zoom::Limits Application::zoom_limits() const noexcept {
+    if (!menu_settings_.zoom_enabled) return zoom::Limits::only_normal();
     if (renderer_ && renderer_->world_target_failed()) return zoom::Limits::only_normal();      // (a zoom is drawn through the target: with none there is only the original's picture)
     return zoom::Limits::any();
+}
+
+void Application::apply_zoom_preference() {
+    smooth_zoom_active_ = false;
+    wheel_.reset();
+    if (!renderer_) return;
+    if (!menu_settings_.zoom_enabled) {
+        zoom_target_ = zoom::kNormal;
+        if (state_ == AppState::Playing) {
+            if (opening_fly_in_.active()) {
+                opening_fly_in_.reset();
+                hud_.set_hud_3d_entrance_progress(1.0f);
+            }
+            const LayoutRect view = layout_.view();
+            renderer_->camera().set_zoom(zoom::kNormal, view.w / 2, view.h / 2,
+                                         current_level_.width(), current_level_.height());
+        } else {
+            renderer_->camera().zoom = zoom::kNormal;
+        }
+        return;
+    }
+    if (state_ == AppState::Playing) {
+        const zoom::Fit fit = zoom_fit();
+        const zoom::Limits limits = zoom_limits();
+        const float bottom = std::max(zoom::floor_zoom(fit), limits.min_zoom);
+        const float top = std::min(limits.max_zoom, zoom::kIn);
+        const float desired = renderer_->is_view_3d_active()
+            ? std::clamp(std::isfinite(zoom_wanted_) && zoom_wanted_ > 0.0f ? zoom_wanted_ : zoom::kNormal,
+                         std::min(bottom, top), top)
+            : zoom::level_for_match(zoom_wanted_, fit, limits);
+        zoom_target_ = desired;
+        const LayoutRect view = layout_.view();
+        renderer_->camera().set_zoom(desired, view.w / 2, view.h / 2,
+                                     current_level_.width(), current_level_.height());
+    }
+}
+
+void Application::update_smooth_zoom(float dt) {
+    if (!smooth_zoom_active_ || !renderer_ || state_ != AppState::Playing || !menu_settings_.zoom_enabled ||
+        !renderer_->is_view_3d_active() || opening_fly_in_.active()) {
+        smooth_zoom_active_ = false;
+        return;
+    }
+    ViewportCamera& camera = renderer_->camera();
+    const zoom::Limits limits = zoom_limits();
+    const float bottom = std::max(zoom::floor_zoom(zoom_fit()), limits.min_zoom);
+    const float top = std::min(limits.max_zoom, zoom::kIn);
+    const float target = std::clamp(zoom_target_, std::min(bottom, top), top);
+    zoom_target_ = target;
+    const float cur = camera.zoom;
+    float next = target;
+    if (std::fabs(target - cur) > 1e-4f && dt > 0.0f) {
+        const float alpha = 1.0f - std::exp(-std::clamp(dt, 0.0f, 0.1f) * 18.0f);
+        const double log_cur = std::log(static_cast<double>(std::max(cur, zoom::kSmallest)));
+        const double log_tgt = std::log(static_cast<double>(std::max(target, zoom::kSmallest)));
+        next = static_cast<float>(std::exp(log_cur + (log_tgt - log_cur) * static_cast<double>(alpha)));
+        if (std::fabs(next - target) <= 1e-4f) {
+            next = target;
+            smooth_zoom_active_ = false;
+        }
+    } else {
+        smooth_zoom_active_ = false;
+    }
+    if (next != cur) {
+        const LayoutRect view = layout_.view();
+        const int32_t dx = std::clamp(zoom_anchor_x_ - view.x, 0, std::max(0, view.w - 1));
+        const int32_t dy = std::clamp(zoom_anchor_y_ - view.y, 0, std::max(0, view.h - 1));
+        camera.set_zoom(next, dx, dy, current_level_.width(), current_level_.height());
+    }
 }
 
 zoom::Fit Application::zoom_fit() const noexcept {
@@ -91,6 +175,8 @@ void Application::enforce_zoom_limits() {
     const float top = std::min(limits.max_zoom, zoom::kIn);
     const float held = std::clamp(camera.zoom, std::min(bottom, top), top);
     if (held == camera.zoom) return;
+    smooth_zoom_active_ = false;
+    zoom_target_ = held;
     const LayoutRect view = layout_.view();
     camera.set_zoom(held, view.w / 2, view.h / 2, current_level_.width(), current_level_.height());
 }
@@ -100,23 +186,37 @@ std::vector<float> Application::zoom_levels() const {
     return zoom::levels(zoom_fit(), zoom_limits());
 }
 
-// The zoom API (application.hpp): to the nearest of the offered levels, keeping the world point under the screen pixel (anchor_x, anchor_y) of the picture under it as far as the map's edges allow
+// The zoom API (application.hpp): continuous clamping in 3D mode (unlimited zoom positions), or nearest offered level in 2D Classic,
+// keeping the world point under the screen pixel (anchor_x, anchor_y) of the picture under it as far as the map's edges allow.
 bool Application::set_zoom(float level, int32_t anchor_x, int32_t anchor_y) {
     if (!renderer_ || state_ != AppState::Playing) return false;
     if (!std::isfinite(level) || level <= 0.0f) return false;
+    smooth_zoom_active_ = false;
     ViewportCamera& camera = renderer_->camera();
-    const float target = zoom::nearest(level, zoom::levels(zoom_fit(), zoom_limits()));
-    if (target == camera.zoom) return false;
+    const zoom::Fit fit = zoom_fit();
+    const zoom::Limits limits = zoom_limits();
+    float target = zoom::kNormal;
+    if (renderer_->is_view_3d_active()) {
+        const float bottom = std::max(zoom::floor_zoom(fit), limits.min_zoom);
+        const float top = std::min(limits.max_zoom, zoom::kIn);
+        target = std::clamp(level, std::min(bottom, top), top);
+    } else {
+        target = zoom::nearest(level, zoom::levels(fit, limits));
+    }
+    zoom_target_ = target;
+    if (std::fabs(target - camera.zoom) <= 1e-6f) return false;
     const LayoutRect view = layout_.view();
     const int32_t dx = std::clamp(anchor_x - view.x, 0, std::max(0, view.w - 1));
     const int32_t dy = std::clamp(anchor_y - view.y, 0, std::max(0, view.h - 1));
     camera.set_zoom(target, dx, dy, current_level_.width(), current_level_.height());
-    zoom_wanted_ = target;                                                // remembered: the next match starts with it
-    if (config_.headless) {
-        config_store_.set_string("zoom", zoom::level_name(target));
-    } else {
-        zoom_save_pending_ = true;
-        zoom_save_idle_sec_ = 0.0f;
+    if (menu_settings_.zoom_enabled) {
+        zoom_wanted_ = target;                                                // remembered: the next match starts with it
+        if (config_.headless) {
+            config_store_.set_string("zoom", zoom::level_name(target));
+        } else {
+            zoom_save_pending_ = true;
+            zoom_save_idle_sec_ = 0.0f;
+        }
     }
     return true;
 }
@@ -129,18 +229,22 @@ void Application::flush_pending_zoom_save() {
 }
 
 bool Application::step_zoom(int direction, int32_t anchor_x, int32_t anchor_y) {
-    if (!renderer_) return false;
+    if (!renderer_ || direction == 0) return false;
+    if (renderer_->is_view_3d_active()) {
+        const float base = smooth_zoom_active_ ? zoom_target_ : renderer_->camera().zoom;
+        const float next = static_cast<float>(static_cast<double>(base) * std::pow(2.0, static_cast<double>(direction) * 0.18));
+        return set_zoom(next, anchor_x, anchor_y);
+    }
     const float next = zoom::step(renderer_->camera().zoom, direction, zoom_fit(), zoom_limits());
     return set_zoom(next, anchor_x, anchor_y);
 }
 
 bool Application::view_zoom_allowed(int32_t x, int32_t y) const {
-    return renderer_ != nullptr && state_ == AppState::Playing && !scorecard_.is_open() && !catch_up_screen_active() && !pointer_outside_ && hud_.view_zoom_allowed() && hud_.over_map(x, y);
+    return menu_settings_.zoom_enabled && renderer_ != nullptr && state_ == AppState::Playing && !scorecard_.is_open() && !catch_up_screen_active() && !pointer_outside_ && hud_.view_zoom_allowed() && hud_.over_map(x, y);
 }
 
-// SDL_MOUSEWHEEL over the map view: the wheel rolled away zooms in, towards the pointer, one level per notch (a trackpad's small deltas add up; zoom::wheel_amount undoes the system's
-// "natural scrolling" flip, so rolled away is in whatever the setting). For real window events, sync the live cursor position so a trackpad scroll without prior mouse motion never
-// gets blocked by a stale pointer_outside_ flag.
+// SDL_MOUSEWHEEL over the map view: in 3D mode applies continuous multiplicative zoom with silky log-space glide
+// (zero notch discretization); in 2D Classic accumulates whole steps on the discrete zoom ladder.
 void Application::handle_mouse_wheel(const SDL_MouseWheelEvent& wheel) {
     if (window_ != nullptr && wheel.windowID != 0 && wheel.windowID == SDL_GetWindowID(window_)) {
         int win_w = 0;
@@ -177,15 +281,51 @@ void Application::handle_mouse_wheel(const SDL_MouseWheelEvent& wheel) {
     if (std::isfinite(amount) && std::fabs(amount) > 0.0 && std::fabs(amount) < 0.25) {
         amount *= 3.0;
     }
+    if (renderer_->is_view_3d_active()) {
+        if (std::isfinite(amount) && std::fabs(amount) > 1e-6) {
+            const zoom::Limits limits = zoom_limits();
+            const float bottom = std::max(zoom::floor_zoom(zoom_fit()), limits.min_zoom);
+            const float top = std::min(limits.max_zoom, zoom::kIn);
+            const float base = smooth_zoom_active_ ? zoom_target_ : renderer_->camera().zoom;
+            const double factor = std::pow(2.0, std::clamp(amount, -6.0, 6.0) * 0.18);
+            const float next = std::clamp(static_cast<float>(static_cast<double>(base) * factor),
+                                          std::min(bottom, top), top);
+            zoom_target_ = next;
+            zoom_wanted_ = next;
+            zoom_anchor_x_ = mouse_screen_x_;
+            zoom_anchor_y_ = mouse_screen_y_;
+            if (config_.headless) {
+                set_zoom(next, mouse_screen_x_, mouse_screen_y_);
+            } else {
+                smooth_zoom_active_ = true;
+                zoom_save_pending_ = true;
+                zoom_save_idle_sec_ = 0.0f;
+            }
+        }
+        return;
+    }
     int steps = wheel_.feed(amount, wheel.timestamp);
     for (; steps > 0; --steps) step_zoom(+1, mouse_screen_x_, mouse_screen_y_);
     for (; steps < 0; ++steps) step_zoom(-1, mouse_screen_x_, mouse_screen_y_);
 }
 
-// The INPUT task of the original runs every 50 ms (Ants.exe 0x100ae26): the edge strips and the minimap drag move the view in whole pixel
-// steps at that rate (edge_scroll.hpp). Panning is strictly mouse-driven; keyboard keys do not scroll.
+// Camera panning: in interactive 3D mode integrates continuous per-frame sub-pixel edge scrolling at the exact Scroll Speed
+// rate (eliminating 20 Hz teleporting); in 2D Classic and headless runs preserves the original 50 ms INPUT task (Ants.exe 0x100ae26).
 void Application::handle_camera_panning(float dt) {
     if (state_ == AppState::MapSelect || scorecard_.is_open() || opening_fly_in_.active()) return;
+    if (renderer_ && renderer_->is_view_3d_active() && !config_.headless) {
+        input_accumulator_ = 0.0f;
+        if (state_ != AppState::Playing || !mouse_has_moved_ || pointer_outside_ || catch_up_screen_active() || game_menu_open_) return;
+        if (mouse_screen_x_ < 0 || mouse_screen_x_ >= layout_.width || mouse_screen_y_ < 0 || mouse_screen_y_ >= layout_.height) return;
+        const float clamped_dt = std::clamp(dt, 0.0f, 0.1f);
+        if (clamped_dt <= 0.0f) return;
+        ViewportCamera& camera = renderer_->camera();
+        const float was_x = camera.x;
+        const float was_y = camera.y;
+        hud_.input_tick_smooth(camera, current_level_.width(), current_level_.height(), mouse_screen_x_, mouse_screen_y_, clamped_dt);
+        if (replay_mode_ && (camera.x != was_x || camera.y != was_y)) take_camera();
+        return;
+    }
     input_accumulator_ += dt;
     while (input_accumulator_ >= 0.050f) {
         input_accumulator_ -= 0.050f;
@@ -275,12 +415,12 @@ void Application::begin_opening_fly_in(bool bypass) {
         focus_wy = (static_cast<double>(current_level_.anthill_spawns[0].y) + 0.5) * static_cast<double>(TILE_SIZE);
     }
     ViewportCamera& cam = renderer_->camera();
-    const double target_ox = (cam.zoom == zoom::kNormal) ? static_cast<double>(cam.world_x) : static_cast<double>(cam.x);
-    const double target_oy = (cam.zoom == zoom::kNormal) ? static_cast<double>(cam.world_y) : static_cast<double>(cam.y);
+    const double target_ox = (cam.zoom == zoom::kNormal && cam.overscroll_px == 0) ? static_cast<double>(cam.world_x) : static_cast<double>(cam.x);
+    const double target_oy = (cam.zoom == zoom::kNormal && cam.overscroll_px == 0) ? static_cast<double>(cam.world_y) : static_cast<double>(cam.y);
 
     opening_fly_in_.begin(cam.zoom, target_ox, target_oy, focus_wx, focus_wy,
                           layout_.view(), current_level_.width(), current_level_.height(),
-                          renderer_->max_world_extent(), cam.centre_small_maps, bypass);
+                          renderer_->max_world_extent(), cam.centre_small_maps, bypass || !menu_settings_.zoom_enabled);
     if (opening_fly_in_.active()) {
         double ox = target_ox;
         double oy = target_oy;

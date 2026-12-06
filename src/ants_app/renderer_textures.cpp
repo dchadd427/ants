@@ -102,7 +102,7 @@ TextureHandle TextureCache::get_sprite_texture(uint32_t sprite_id, bool mirrored
 
     const auto& sp = mirrored ? archive_.get_mirrored_sprite(eff_sprite_id)
                               : archive_.get_sprite(eff_sprite_id);
-    if (sp.width == 0 || sp.height == 0) return TextureHandle{};
+    if (sp.width == 0 || sp.height == 0 || sp.pixels.empty() || sp.pitch == 0) return TextureHandle{};
 
     const auto pal = compose_palette(archive_.get_palette(), sp.name, team_id);
     const std::vector<uint8_t> rgba = sp.to_rgba32(pal);

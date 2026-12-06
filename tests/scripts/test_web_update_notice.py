@@ -51,7 +51,6 @@ def changelog_page():
 # name -> (the page, whether it has a window: the game page and the admin page have none). The page of every address that carries the site's version: the pages that this tree has (the front page, the
 # match pages, the legal page, the admin page and the changelog page are the site's).
 STAMPED = {name: (text, window) for name, (text, window) in {
-    "lobby": (private_text("web", "lobby.html"), True),
     "game": (read("web", "shell.html"), False),
     "matches": (private_text("web", "matches.html"), True),
     "match": (private_text("web", "match.html"), True),
@@ -82,11 +81,7 @@ class ThePages(unittest.TestCase):
 
     def test_the_script_comes_after_the_bar_it_mounts_under(self):
         for name, (page, window) in STAMPED.items():
-            if name == "lobby":
-                self.assertIn('class="wrap strips"', page)                                         # (the front page's own strips are where the notice goes)
-                self.assertLess(page.index('class="wrap strips"'), page.index("update_notice.js"), name)
-            else:
-                self.assertLess(page.index('<header class="sb"'), page.index("update_notice.js"), name)
+            self.assertLess(page.index('<header class="sb"'), page.index("update_notice.js"), name)
 
     def test_the_game_page_hands_the_script_its_two_hooks_inside_the_block_that_the_node_check_runs(self):
         page = STAMPED["game"][0]

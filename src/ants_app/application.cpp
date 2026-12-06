@@ -712,6 +712,7 @@ void Application::run_frame_with_delta(float delta_time) {
     }
     update_game_menu_panel();
 
+    update_smooth_zoom(delta_time);
     enforce_zoom_limits();                      // the camera's zoom is one that is allowed and drawn (never below the map's limit; no offscreen target: 1)
     update_opening_fly_in(delta_time);          // presentation-only ~1.1 s 3D opening camera zoom-in & HUD slide-in
 

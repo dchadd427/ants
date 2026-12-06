@@ -421,9 +421,6 @@ LIVE_ROWS = [
     ("a text file that is not there", "GET", "/front/nothing.txt", (), 404, "page"),
     ("the sitemap", "GET", "/sitemap.xml", (), 200, "sitemap"),
     ("the sitemap of the map pages", "GET", "/sitemap-library.xml", (), 200, "sitemap"),
-    ("the asset catalog", "GET", "/asset_catalog/", (), 200, "page"),
-    ("the asset catalog's file", "GET", "/asset_catalog/index.html", (), 301, "plain"),
-    ("the asset catalog's data script", "GET", "/asset_catalog/catalog_data.js", (), 200, "plain"),
     ("the 3D viewer redirect", "GET", "/test_3d", (), 301, "plain"),
     ("the 3D viewer's index file", "GET", "/test_3d/compare.html", (), 301, "plain"),
     ("the 3D viewer", "GET", "/test_3d/", (), 200, "test_3d_page"),
@@ -442,7 +439,12 @@ LIVE_ROWS = [
     ("the admin page with a slash", "GET", "/admin/", (), 301, "plain"),
     ("a style sheet", "GET", "/front/classic.css", (), 200, "plain"),
     ("a script", "GET", "/shapes.js", (), 200, "plain"),
-    ("the home screen's script", "GET", "/home/home.js", (), 200, "plain"),
+    ("the lobby style sheet", "GET", "/styles.css", (), 200, "plain"),
+    ("the lobby script", "GET", "/app.js", (), 200, "plain"),
+    ("the lobby shared script", "GET", "/src/themes.js", (), 200, "plain"),
+    ("a front script via web/front", "GET", "/web/front/lobby_net.js", (), 200, "plain"),
+    ("the 3D lobby icon", "GET", "/assets/ui_3d/app_icon_3d.png", (), 200, "plain"),
+    ("a 3D map preview", "GET", "/maps/previews_3d/TREASURE.LVL", (), 200, "plain"),
     ("a picture", "GET", "/front/logo.png", (), 200, "plain"),
     ("the web app's manifest", "GET", "/manifest.webmanifest", (), 200, "manifest"),
     ("the web app's manifest with a query", "GET", "/manifest.webmanifest?v=1", (), 200, "manifest"),
@@ -457,16 +459,12 @@ LIVE_ROWS = [
     ("the game's data", "GET", "/index.data", (), 200, "plain"),
     ("the game's script", "GET", "/index.js", (), 200, "plain"),
     ("the map core", "GET", "/lvl_core.wasm", (), 200, "plain"),
-    ("the map maker's atlas", "GET", "/mapmaker_atlas/atlas.json", (), 200, "plain"),
-    ("the map maker's sheet", "GET", "/mapmaker_atlas/ground.png", (), 200, "plain"),
+    ("the 3D map maker's atlas", "GET", "/mapmaker_atlas_3d/atlas.json", (), 200, "plain"),
+    ("the 3D map maker's sheet", "GET", "/mapmaker_atlas_3d/ground.png", (), 200, "plain"),
     ("a player's map picture", "GET", "/maps/previews/a.webp", (), 200, "plain"),
     ("a player's map file", "GET", "/maps/files/A.LVL", (), 200, "plain"),
     ("an approved map that the folder lacks", "GET", "/maps/files/Gone.LVL", (), 200, "plain"),
     ("a folder under maps", "GET", "/maps/", (), 404, "plain"),
-    ("sprites", "GET", "/sprites/s1.png", (), 200, "open"),
-    ("sounds", "GET", "/sounds/a.wav", (), 200, "open"),
-    ("the catalog's sprites", "GET", "/asset_catalog/sprites/s1.png", (), 200, "open"),
-    ("the catalog's sounds", "GET", "/asset_catalog/sounds/a.wav", (), 200, "open"),
     ("the numbers", "GET", "/stats", (), 200, "door"),
     ("the status", "GET", "/busy", (), 200, "door"),
     ("a report of a game for one", "POST", "/stats/local", SAME, 200, "door"),
@@ -538,12 +536,13 @@ WHATS_NEW = '{"version":"1.2.0","releases":[{"version":"1.2.0","date":"2026-01-0
 def docroot_files():
     page = "<!doctype html><html><head><title>%s</title></head><body>" + "<p>a stand-in page of the site, long enough to be compressed on its way</p>" * 40 + "</body></html>\n"
     big = (b"ANTS " + bytes(range(32, 120))) * 4000
-    files = {name: page % name for name in ("lobby.html", "index.html", "play.html", "matches.html", "match.html", "legal.html", "changelog.html", "mapmaker.html", "admin.html", "asset_catalog/index.html", "test_3d/compare.html", "test_3d/viewer.html", "test_3d/items.html", "test_3d/demo.html")}
+    files = {name: page % name for name in ("lobby.html", "index.html", "play.html", "matches.html", "match.html", "legal.html", "changelog.html", "mapmaker.html", "admin.html", "test_3d/compare.html", "test_3d/viewer.html", "test_3d/items.html", "test_3d/demo.html")}
     files.update({"404.html": stats.read("web", "404.html"), "50x.html": stats.read("web", "50x.html")})                  # (the real error pages)
     files.update({"robots.txt": seo_files.robots_txt(SITE_ORIGIN), "sitemap.xml": seo_files.sitemap_xml(SITE_ORIGIN), "sitemap-library.xml": seo_files.sitemap_xml(SITE_ORIGIN, ["/map-library", "/map/treasure"])})   # (the real files' text, as the build makes them)
-    files.update({"front/classic.css": "body { color: #222; }\n" * 80, "front/big.css": ".a { color: red; }\n" * 400, "shapes.js": "var shapes = 1;\n" * 80, "home/home.js": "var home = 1;\n" * 80, "asset_catalog/catalog_data.js": "var data = 1;\n" * 80, "test_3d/compare.js": "var cmp = 1;\n" * 80, "test_3d/models/manifest.json": '{"version":"v-test"}',
-                  "front/logo.png": "\x89PNG stand-in", "front/LibreFranklin-OFL.txt": "a stand-in for a font's licence text\n", "manifest.webmanifest": stats.read("web", "manifest.webmanifest"), "whats_new.json": WHATS_NEW, "app/icon-192.png": "\x89PNG stand-in", "app/apple-touch-icon.png": "\x89PNG stand-in", "favicon.png": "\x89PNG stand-in", "favicon.ico": "ico stand-in", "front/click.wav": "RIFF stand-in", "mapmaker_atlas/atlas.json": '{"v":1}', "mapmaker_atlas/ground.png": "\x89PNG stand-in",
-                  "asset_catalog/sprites/s1.png": "\x89PNG stand-in", "asset_catalog/sounds/a.wav": "RIFF stand-in", "lvl_core.wasm": "\0asm stand-in", "index.js": big[:50000], "index.wasm": big[:120000], "index.data": big})
+    files.update({"front/classic.css": "body { color: #222; }\n" * 80, "front/big.css": ".a { color: red; }\n" * 400, "shapes.js": "var shapes = 1;\n" * 80, "styles.css": "body { margin: 0; }\n" * 80, "app.js": "var app = 1;\n" * 80, "src/themes.js": "var themes = 1;\n" * 80, "front/lobby_net.js": "var net = 1;\n" * 80, "test_3d/compare.js": "var cmp = 1;\n" * 80, "test_3d/models/manifest.json": '{"version":"v-test"}',
+                  "assets/ui_3d/app_icon_3d.png": "\x89PNG stand-in", "assets/ui_3d/map_previews_3d/preview_treasure.png": "\x89PNG stand-in",
+                  "front/logo.png": "\x89PNG stand-in", "front/LibreFranklin-OFL.txt": "a stand-in for a font's licence text\n", "manifest.webmanifest": stats.read("web", "manifest.webmanifest"), "whats_new.json": WHATS_NEW, "app/icon-192.png": "\x89PNG stand-in", "app/apple-touch-icon.png": "\x89PNG stand-in", "favicon.png": "\x89PNG stand-in", "favicon.ico": "ico stand-in", "front/click.wav": "RIFF stand-in", "mapmaker_atlas_3d/atlas.json": '{"v":1}', "mapmaker_atlas_3d/ground.png": "\x89PNG stand-in",
+                  "lvl_core.wasm": "\0asm stand-in", "index.js": big[:50000], "index.wasm": big[:120000], "index.data": big})
     return files
 
 
@@ -782,7 +781,7 @@ class TheFileRuns(unittest.TestCase):
         self.check("the login over its limit", over[0], "hubpage")
 
     def test_the_policy_of_a_page_is_read_directive_by_directive(self):
-        for path in ("/", "/matches", "/asset_catalog/", "/legal", "/match?id=x", "/changelog"):
+        for path in ("/", "/matches", "/legal", "/match?id=x", "/changelog"):
             self.assertEqual(parse_csp(fetch(self.live.port, path).get("content-security-policy")), page_policy(SITE), path)
         for path in ("/play", "/play?live=x", "/?join=/ws&room=x"):
             self.assertEqual(parse_csp(fetch(self.live.port, path).get("content-security-policy")), game_policy(SITE), path)
@@ -817,11 +816,11 @@ class TheFileRuns(unittest.TestCase):
         self.assertEqual(set(refused), {400})                                                              # (nginx itself refuses these)
 
     def test_a_scripts_or_styles_answer_has_no_page_header_and_a_pages_has_all_four(self):
-        for path in ("/front/classic.css", "/shapes.js", "/home/home.js", "/asset_catalog/catalog_data.js", "/index.js"):
+        for path in ("/front/classic.css", "/shapes.js", "/styles.css", "/app.js", "/src/themes.js", "/web/front/lobby_net.js", "/index.js"):
             answer = fetch(self.live.port, path)
             for name in PAGE_HEADERS:
                 self.assertIsNone(answer.get(name), "%s %s" % (path, name))
-        for path in ("/", "/play", "/legal", "/mapmaker", "/asset_catalog/", "/nothing.html"):
+        for path in ("/", "/play", "/legal", "/mapmaker", "/nothing.html"):
             answer = fetch(self.live.port, path)
             for name in PAGE_HEADERS:
                 self.assertIsNotNone(answer.get(name), "%s %s" % (path, name))

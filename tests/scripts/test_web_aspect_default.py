@@ -27,7 +27,6 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from private_files import needs, present  # noqa: E402
 SHELL = os.path.join(REPO, "web", "shell.html")
-LOBBY = os.path.join(REPO, "web", "lobby.html")
 CHECK_JS = os.path.join(REPO, "tests", "scripts", "web_aspect_key_check.js")
 NEW_KEY = "ants.aspect.v3"
 
@@ -82,13 +81,6 @@ class PagesMarkupStartsIn16x9AndTheScriptPicks(unittest.TestCase):
         self.assertIn("antsSetAspect(value);", block)
         self.assertIn("onPick: antsPickShape }", block)                                                   # (a choice in either dropdown is the pick: the settings menu calls the same function)
 
-    @needs("web/lobby.html")
-    def test_the_front_page_has_no_picture_row_and_hands_on_only_a_pick(self):
-        page = read(LOBBY)
-        self.assertNotIn(".frame {", page)                                                                 # (the lobby has no games in frames: the test room that had them is gone)
-        self.assertEqual(len(re.findall(r'name="aspect"', page)), 0)
-        self.assertIn("var pickedShape = '';", page)                                                        # (nothing is handed on until the address or the browser names a shape)
-
     def test_the_game_page_reads_the_one_table_of_shapes_and_says_the_line(self):
         shell = read(SHELL)
         self.assertNotIn("var SHAPES = {", shell)                                                         # (no table of its own: the pages read web/shapes.js, which test_web_shapes.py pins to the game's)
@@ -96,19 +88,10 @@ class PagesMarkupStartsIn16x9AndTheScriptPicks(unittest.TestCase):
         self.assertEqual(shell.count("AntsShapes.fillsLine(window.screen.width, window.screen.height)"), 1)
         self.assertNotIn("fit-tag", shell)                                                                # (the tag under a button is the quiet line under the dropdown now)
 
-    @needs("web/lobby.html")
-    def test_the_front_page_reads_the_one_table_of_shapes_too(self):
-        page = read(LOBBY)
-        self.assertNotIn("var SHAPES = {", page)
-        self.assertIn('<script src="shapes.js"></script>', page)
-        self.assertNotIn("fit-tag", page)
-
 
 class TheChoiceLivesUnderTheNewKey(unittest.TestCase):
     def test_each_page_names_the_new_key_once_and_no_call_uses_the_old_one(self):
-        for path, constant in ((SHELL, "ANTS_ASPECT_KEY"), (LOBBY, "ASPECT_KEY")):
-            if not os.path.isfile(path):                                                                    # (the front page is the site's)
-                continue
+        for path, constant in ((SHELL, "ANTS_ASPECT_KEY"),):
             page = read(path)
             name = os.path.basename(path)
             self.assertEqual(len(re.findall(r"var " + constant + r" = '" + re.escape(NEW_KEY) + r"';", page)), 1, name)
@@ -120,10 +103,6 @@ class TheChoiceLivesUnderTheNewKey(unittest.TestCase):
         self.assertIn("var ANTS_ASPECT_KEY = '" + NEW_KEY + "';", read(SHELL))
         browser = read(os.path.join(REPO, "tests", "scripts", "web_aspect_check.py"))
         self.assertIn("localStorage.setItem('ants.aspect', '4:3')", browser)                  # (the old key is set on purpose: it must not give 4:3)
-
-    @needs("web/lobby.html")
-    def test_the_front_page_uses_the_same_key(self):
-        self.assertIn("var ASPECT_KEY = '" + NEW_KEY + "';", read(LOBBY))
 
 
 class TheFirstVisitStartsNearTheScreen(unittest.TestCase):
@@ -138,14 +117,6 @@ class TheFirstVisitStartsNearTheScreen(unittest.TestCase):
         self.assertEqual(shell.count("function antsPickShape(value) {"), 1)                                  # (the one function that a choice calls: the dropdowns' change and the settings menu)
         self.assertEqual(len(re.findall(r"antsPickShape\(", block)), 1)                                       # (its definition: the dropdowns are handed the function itself, nothing else writes the key)
         self.assertEqual(len(re.findall(r"onPick: antsPickShape\b", block)), 1)                              # (... as the one `onPick` of the picker that both dropdowns are made with)
-
-    @needs("web/lobby.html")
-    def test_the_front_page_never_stores_the_choice(self):
-        lobby = read(LOBBY)
-        self.assertNotRegex(lobby, r"(remember|setItem|removeItem)\(\s*ASPECT_KEY\b")                              # (the front page has no control for the shape: it never writes the key)
-        shape_block = lobby[lobby.index("// SHAPE_BEGIN"):lobby.index("// SHAPE_END")]
-        self.assertNotIn("remember(", shape_block)                                                       # (the block that picks the first visit's shape only reads)
-        self.assertNotIn("setItem", shape_block)
 
     def test_the_shape_code_has_no_second_list_of_default_screens(self):
         shapes = read(os.path.join(REPO, "web", "shapes.js"))
@@ -191,37 +162,6 @@ class TheFirstVisitStartsNearTheScreen(unittest.TestCase):
         self.assertEqual(len(set(want) - {"16:9"}) + 1, len(rows))                                         # (the sweep reaches every shape)
 
 
-@needs("web/lobby.html")
-class TheFrontPageHandsTheShapeOnToTheGame(unittest.TestCase):
-    """The front page passes the player's PICK on to every game it opens, as the variable `pickedShape` AT THE MOMENT of the hand-off (not a copy made when the page loaded), so that a shape picked in the lobby,
-    which keeps the match and does not reload the page, is the shape of the game that START opens. A first visit's shape is not a pick and is not handed on: the game page works out its own when it
-    loads (a phone that opens the front page upright and is turned sideways would otherwise carry its upright 16:9 into the game). The builders of the addresses are run with node
-    (web_aspect_key_check.js: the START address, a game for one); that the call sites pass the variable is read here."""
-
-    def test_the_start_the_rejoin_and_the_game_for_one_pass_the_live_shape(self):
-        page = read(LOBBY)
-        self.assertIn("window.location.assign(new URL('./' + rejoinQuery({ room: code, seat: seat }, name, pickedShape), window.location.href).href);", page)                              # START (onStarting)
-        self.assertIn("window.location.assign(new URL('./' + rejoinQuery(rejoinOffered, '', pickedShape), window.location.href).href);", page)         # the Rejoin button
-        self.assertIn("window.location.assign(new URL(address, window.location.href).href);", page)                               # START with nobody else (startAlone)
-        self.assertIn("var address = soloAddress(model, client.name, pickedShape);", page)                                                  # (the game for one's address carries the live pick)
-        shape_block = page[page.index("// SHAPE_BEGIN"):page.index("// SHAPE_END")]
-        self.assertIn("if (isShape(asked)) pickedShape = asked;", shape_block)                                                                              # (the address and the stored pick are picks)
-        self.assertIn("else if (isShape(remembered)) pickedShape = remembered;", shape_block)
-        self.assertNotRegex(shape_block, r"pickedShape = AntsShapes\.firstVisit")                                                               # (the first visit's shape is not)
-
-    def test_every_game_address_of_the_page_is_one_of_those_three_builders(self):
-        page = read(LOBBY)
-        self.assertNotIn("aspectFromAddress", page)                                                                                          # (the links for other players that carried the shape only when the address named it were the test room's)
-        self.assertEqual(len(re.findall(r"'&aspect=' \+", page)), 1)                                                                          # (aspectQuery is the one place that writes it; rejoinQuery and localGameQuery call it, START's hand-off is rejoinQuery)
-
-    def test_the_two_builders_name_a_picked_shape_and_nothing_else(self):
-        page = read(LOBBY)
-        self.assertIn("function aspectQuery(shape) { return isShape(shape) ? '&aspect=' + shape : ''; }", page)                           # (a text that names no shape leaves it out: the game page decides)
-        self.assertEqual(page.count("+ aspectQuery(shape);"), 2)                                                                            # (rejoinQuery and localGameQuery)
-        self.assertNotIn("shapeOr169", page)
-        self.assertNotIn("(shape === '4:3' ? '4:3' : '16:9')", page)                                                                          # (no builder is left that knows two shapes)
-
-
 class TheQuickHelpStartThatTheBrowserCheckTaps(unittest.TestCase):
     """tests/scripts/web_aspect_check.py clicks the quick help's START! button where a person does. It used to tap the place that the original's 640 x 480 page has in the middle of the 16:9 canvas,
     which the wide pages of v0.2.0 left empty (the page was right: START! is in the bottom right corner of the wide page); it now reads the button's rectangle from the layout's own source and
@@ -259,7 +199,7 @@ class ThePagesOwnCode(unittest.TestCase):
         self.assertIn("0 failures", done.stdout)
 
     def test_a_table_of_addresses_and_stored_values_and_the_selectors(self):
-        done = subprocess.run([shutil.which("node"), CHECK_JS, SHELL] + ([LOBBY] if present("web/lobby.html") else []), capture_output=True, text=True, timeout=120)       # (the front page's rows when the tree has the front page)
+        done = subprocess.run([shutil.which("node"), CHECK_JS, SHELL], capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("0 failures", done.stdout)
 

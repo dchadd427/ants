@@ -5,6 +5,7 @@
 #include "ants_app/application.hpp"
 #include "ants_app/gl_api.hpp"
 #include "ants_app/hud.hpp"
+#include "ants_app/map_preview.hpp"
 #include "ants_app/map_select_3d.hpp"
 #include "ants_app/menu_backdrop_3d.hpp"
 #include "ants_app/png_decode.hpp"
@@ -120,9 +121,15 @@ public:
         int32_t alpha_scale{255};
     };
 
+    struct RgbaImageCall {
+        int32_t x{0}, y{0}, w{0}, h{0};
+        std::vector<uint8_t> rgba;
+    };
+
     std::vector<std::string> texts;
     std::vector<PngCall> pngs;
     std::vector<RectCall> small_rects;
+    std::vector<RgbaImageCall> rgba_images;
     int rect_fills{0};
     int last_origin_x{0};
     int last_alpha{255};
@@ -146,6 +153,14 @@ public:
         texts.push_back(text);
     }
     void set_hud_team(uint8_t) override {}
+    void draw_rgba_image(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* rgba) override {
+        RgbaImageCall call{x, y, w, h, {}};
+        if (rgba != nullptr && w > 0 && h > 0) {
+            const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
+            call.rgba.assign(rgba, rgba + n);
+        }
+        rgba_images.push_back(std::move(call));
+    }
     bool query_png_size(const std::string& path, int32_t& out_w, int32_t& out_h) override {
         if (path.find("ants_logo.png") != std::string::npos) {
             out_w = 1024; out_h = 380; return true;
@@ -170,6 +185,7 @@ public:
         texts.clear();
         pngs.clear();
         small_rects.clear();
+        rgba_images.clear();
         rect_fills = 0;
     }
 };
@@ -620,6 +636,161 @@ int main(int argc, char* argv[]) {
         app.shutdown();
     } TEST_END();
 
+    // 4c. Standalone 3D metadata-only crash regression & procedural/pre-rendered 3D map previews (zero ants.chd dependency)
+    TEST_CASE("Metadata-only anim_meta.bin safely guards Sprite pixel access and renders non-black 3D map previews for official and community/synthetic maps") {
+        ants::assets::AssetArchive meta;
+        ASSERT_TRUE(meta.load_metadata_file("assets/metadata/anim_meta.bin"));
+        ASSERT_TRUE(meta.is_metadata_only());
+        ASSERT_GT(meta.sprite_count(), size_t{0});
+
+        // Guarded Sprite::to_rgba32(), Sprite::to_rgba(), and Sprite::create_horizontal_flip() never dereference null
+        bool checked_meta_sprite = false;
+        for (uint32_t i = 0; i < static_cast<uint32_t>(meta.sprite_count()); ++i) {
+            const auto& sp = meta.get_sprite(i);
+            if (sp.width > 0u && sp.height > 0u) {
+                ASSERT_TRUE(sp.pixels.empty());
+                ASSERT_EQ(sp.pitch, 0u);
+                ASSERT_EQ(sp.get_pixel(0u, 0u), ants::assets::CHD_COLOR_KEY_INDEX);
+                const auto rgba32 = sp.to_rgba32(meta.get_palette());
+                ASSERT_EQ(rgba32.size(), static_cast<size_t>(sp.width) * static_cast<size_t>(sp.height) * 4u);
+                bool all_zero = true;
+                for (uint8_t b : rgba32) {
+                    if (b != 0u) { all_zero = false; break; }
+                }
+                ASSERT_TRUE(all_zero);
+
+                const auto rgba = sp.to_rgba(meta.get_palette());
+                ASSERT_EQ(rgba.size(), static_cast<size_t>(sp.width) * static_cast<size_t>(sp.height));
+                bool all_transparent = true;
+                for (const auto& c : rgba) {
+                    if (c.a != 0u) { all_transparent = false; break; }
+                }
+                ASSERT_TRUE(all_transparent);
+
+                const auto flipped = sp.create_horizontal_flip(sp.id);
+                ASSERT_TRUE(flipped.pixels.empty());
+                ASSERT_EQ(flipped.pitch, 0u);
+                checked_meta_sprite = true;
+                break;
+            }
+        }
+        ASSERT_TRUE(checked_meta_sprite);
+
+        // Also guard a truncated sprite whose pixel buffer is shorter than height * pitch
+        {
+            ants::assets::Sprite truncated{};
+            truncated.width = 8u;
+            truncated.height = 8u;
+            truncated.pitch = 8u;
+            truncated.pixels.assign(16u, uint8_t{5});
+            ASSERT_EQ(truncated.get_pixel(0u, 7u), ants::assets::CHD_COLOR_KEY_INDEX);
+            const auto rgba32 = truncated.to_rgba32(meta.get_palette());
+            ASSERT_EQ(rgba32.size(), size_t{8u * 8u * 4u});
+            ASSERT_EQ(rgba32[3u], uint8_t{0});
+            const auto flipped = truncated.create_horizontal_flip(1u);
+            ASSERT_TRUE(flipped.pixels.empty());
+            ASSERT_EQ(flipped.pitch, 0u);
+        }
+
+        auto verify_non_black_preview = [&](const std::vector<uint8_t>& rgba, int32_t w, int32_t h) {
+            ASSERT_GT(w, 32);
+            ASSERT_GT(h, 32);
+            ASSERT_EQ(rgba.size(), static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
+            size_t lit = 0u;
+            bool all_opaque = true;
+            std::set<uint32_t> colors;
+            for (size_t i = 0; i < rgba.size(); i += 4u) {
+                if (rgba[i + 3u] != 255u) all_opaque = false;
+                if (rgba[i + 0u] > 18u || rgba[i + 1u] > 18u || rgba[i + 2u] > 18u) ++lit;
+                colors.insert((static_cast<uint32_t>(rgba[i + 0u] >> 3) << 10) |
+                              (static_cast<uint32_t>(rgba[i + 1u] >> 3) << 5) |
+                              static_cast<uint32_t>(rgba[i + 2u] >> 3));
+            }
+            ASSERT_TRUE(all_opaque);
+            ASSERT_GT(lit, (static_cast<size_t>(w) * static_cast<size_t>(h)) / 2u);
+            ASSERT_GT(colors.size(), size_t{25});
+        };
+
+        // Copy TREASURE.LVL under a custom stem with no pre-rendered PNG to exercise the procedural 3D preview path
+        const std::filesystem::path tmp_comm = std::filesystem::temp_directory_path() / "ants_test_meta_preview_comm";
+        std::error_code ec;
+        std::filesystem::remove_all(tmp_comm, ec);
+        std::filesystem::create_directories(tmp_comm, ec);
+        const std::filesystem::path synth_path = tmp_comm / "SYNTH_CUSTOM_ARENA.LVL";
+        std::filesystem::copy_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL",
+                                   synth_path, std::filesystem::copy_options::overwrite_existing, ec);
+        ASSERT_FALSE(ec);
+
+        ants::app::ui_3d::MapSelect3D ms;
+        ms.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps", "", tmp_comm.string());
+        ms.enter(false);
+
+        // Official map (TREASURE.LVL) via MapSelect3D::render() -> preview_for() loads pre-rendered 3D PNG cleanly
+        ASSERT_TRUE(ms.select_by_filename("TREASURE.LVL"));
+        RecordingRenderer rec;
+        ms.render(rec, meta, 960, 540);
+        ASSERT_EQ(rec.rgba_images.size(), size_t{1});
+        verify_non_black_preview(rec.rgba_images[0].rgba, rec.rgba_images[0].w, rec.rgba_images[0].h);
+        const std::vector<uint8_t> official_rgba = rec.rgba_images[0].rgba;
+
+        // Synthetic / community map (no pre-rendered PNG) via MapSelect3D::render() -> preview_for() -> render_map_preview_3d_in_box()
+        ASSERT_TRUE(ms.select_by_filename("SYNTH_CUSTOM_ARENA.LVL"));
+        rec.clear();
+        ms.render(rec, meta, 960, 540);
+        ASSERT_EQ(rec.rgba_images.size(), size_t{1});
+        verify_non_black_preview(rec.rgba_images[0].rgba, rec.rgba_images[0].w, rec.rgba_images[0].h);
+        ASSERT_TRUE(rec.rgba_images[0].rgba != official_rgba);
+
+        // Real community map from Community-Maps/ (when present) renders non-black with zero CHD dependency
+        {
+            ants::app::ui_3d::MapSelect3D ms_comm;
+            ms_comm.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps", "", "Community-Maps");
+            ms_comm.enter(false);
+            const auto& comm = ms_comm.entries_for(ants::app::ui_3d::MapCategory::Community);
+            if (!comm.empty()) {
+                ASSERT_TRUE(ms_comm.select_by_filename(comm[0].filename));
+                rec.clear();
+                ms_comm.render(rec, meta, 960, 540);
+                ASSERT_EQ(rec.rgba_images.size(), size_t{1});
+                verify_non_black_preview(rec.rgba_images[0].rgba, rec.rgba_images[0].w, rec.rgba_images[0].h);
+            }
+        }
+
+        // Direct procedural aerial 3D preview on a non-square cropped LevelData preserves exact aspect ratio
+        {
+            ants::assets::LevelData treasure;
+            ASSERT_TRUE(treasure.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL"));
+            ants::assets::LevelData cropped;
+            cropped.version = treasure.version;
+            cropped.game_mode = treasure.game_mode;
+            cropped.default_minutes = treasure.default_minutes;
+            cropped.tile_type_count = treasure.tile_type_count;
+            cropped.tile_dictionary = treasure.tile_dictionary;
+            cropped.width.val = 60u;
+            cropped.height.val = 36u;
+            cropped.layer1_terrain.resize(60u * 36u);
+            cropped.layer2_interactive.resize(60u * 36u);
+            for (uint32_t y = 0; y < 36u; ++y) {
+                for (uint32_t x = 0; x < 60u; ++x) {
+                    cropped.layer1_terrain[static_cast<size_t>(y) * 60u + x] = treasure.get_cell_layer1(x, y);
+                    cropped.layer2_interactive[static_cast<size_t>(y) * 60u + x] = treasure.get_cell_layer2(x, y);
+                }
+            }
+            for (const auto& sp : treasure.anthill_spawns) {
+                if (sp.x < 60u && sp.y < 36u) cropped.anthill_spawns.push_back(sp);
+            }
+            const ants::app::MapPreview pv3d = ants::app::render_map_preview_3d_in_box(cropped, 180);
+            ASSERT_TRUE(pv3d.valid());
+            ASSERT_EQ(pv3d.width, 180);
+            ASSERT_EQ(pv3d.height, 108);
+            ASSERT_EQ(pv3d.cols, 60u);
+            ASSERT_EQ(pv3d.rows, 36u);
+            verify_non_black_preview(pv3d.rgba, pv3d.width, pv3d.height);
+        }
+
+        std::filesystem::remove_all(tmp_comm, ec);
+    } TEST_END();
+
     // 5. Smooth Transitions & ~1.1 s Opening Camera Fly-In + Interruption
     TEST_CASE("ScreenTransition, 1.1s OpeningFlyIn, click/scroll interruption, bypass mode, and ScorecardVignette") {
         ants::app::ui_3d::ScreenTransition tr;
@@ -1021,6 +1192,54 @@ int main(int argc, char* argv[]) {
 
         renderer.shutdown();
         SDL_DestroyWindow(win);
+
+        // Live OpenGL Renderer initialized with metadata-only anim_meta.bin (exact Desktop Single Player path):
+        // TextureCache::get_sprite_texture and Renderer::render_world_image refuse cleanly without crashing,
+        // and MapSelect3D renders a crisp non-blank frame.
+        {
+            ants::assets::AssetArchive meta_arc;
+            ASSERT_TRUE(meta_arc.load_metadata_file("assets/metadata/anim_meta.bin"));
+            ASSERT_TRUE(meta_arc.is_metadata_only());
+
+            ants::app::Gl2dBackend::configure_gl_attributes();
+            SDL_Window* meta_win = SDL_CreateWindow("ants_meta_preview_test",
+                                                    SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
+                                                    1280, 720,
+                                                    SDL_WINDOW_HIDDEN | SDL_WINDOW_OPENGL);
+            ASSERT_TRUE(meta_win != nullptr);
+            if (meta_win != nullptr) {
+                ants::app::Renderer meta_renderer;
+                ASSERT_TRUE(meta_renderer.init(meta_win, meta_arc, ants::app::BackendKind::Gl2d));
+                SDL_GL_SetSwapInterval(0);
+                meta_renderer.set_canvas_size(960, 540);
+                meta_renderer.set_layout(ants::app::ScreenLayout::full_bleed_size(960, 540));
+                meta_renderer.set_level(treasure);
+
+                std::string meta_err_3d;
+                ASSERT_TRUE(meta_renderer.enable_view_3d(models_dir, &meta_err_3d));
+                ASSERT_TRUE(meta_renderer.is_view_3d_active());
+
+                ants::sim::SimulationEngine sim_check;
+                sim_check.init(treasure, 1u, 0x0F);
+                ants::app::WorldImage wimg;
+                std::string why;
+                ASSERT_FALSE(meta_renderer.render_world_image(treasure, sim_check.get_world_state(), sim_check.grid(), wimg, &why));
+                ASSERT_EQ(why, std::string("metadata-only archive has no 2D sprite pixels"));
+
+                ants::app::ui_3d::MapSelect3D ms_meta;
+                ms_meta.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps", "", "Community-Maps");
+                ms_meta.enter(false);
+                meta_renderer.begin_frame();
+                meta_renderer.draw_sprite(0u, 0, 0, false);  // must safely no-op via TextureCache::get_sprite_texture
+                ms_meta.render(meta_renderer, meta_arc, 960, 540, false);
+                meta_renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+                meta_renderer.shutdown();
+                SDL_DestroyWindow(meta_win);
+            }
+        }
+
         SDL_Quit();
     } TEST_END();
 

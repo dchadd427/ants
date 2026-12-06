@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 
 #include "ants_app/canvas_layout.hpp"
 #include "ants_app/config_store.hpp"
@@ -32,7 +33,7 @@ constexpr PictureText picture_words() {
 constexpr PictureText kPictureWords = picture_words();
 
 // The table. Texts are plain ASCII with no markup (a skin puts them in with its text calls). The original's own names stay in the hints, so that a player who knows the options window finds them.
-constexpr std::array<Row, 24> kRows = {{
+constexpr std::array<Row, 27> kRows = {{
     {kMaster, "master", Section::Sound, Kind::Slider, 0, 99, 100, kBoth | kShowWatch | kShowLive | kShowNew, "Master volume", "Everything you hear", ""},
     {kMusic, "music", Section::Sound, Kind::Slider, 0, 99, 65, kBoth | kShowWatch, "Music volume", "The original's \"Music Volume\"", ""},
     {kEffects, "effects", Section::Sound, Kind::Slider, 0, 99, 100, kBoth | kShowWatch, "Sound effects volume", "The original's \"Sound Volume\"", ""},
@@ -46,7 +47,10 @@ constexpr std::array<Row, 24> kRows = {{
     {kShowFps, "show_fps", Section::Video, Kind::Switch, 0, 1, 0, kBoth | kShowWatch | kShowNew, "Show FPS", "The frame rate and its graph, in the corner", "On|Off"},
     {kShowPing, "show_ping", Section::Video, Kind::Switch, 0, 1, 0, kBoth | kShowNew, "Show ping", "Your ping to the server, in network games. Click or tap it to see everyone's.", "On|Off"},
     {kHudArt, "hud_art", Section::Video, Kind::Choice, 0, 1, 0, kBoth | kShowWatch | kShowNew, "HUD art", "The look of the frame, buttons and panel around the map: the new pictures, or the original's own", "New|Classic"},
+    {kGraphicsQuality, "graphics_quality", Section::Video, Kind::Choice, 0, 2, kDefaultGraphicsQuality, kBoth | kShowWatch | kShowNew, "Graphics quality", "3D shadow and shader detail; Low scales WebGL resolution", "Low|Medium|High"},
+    {kShadows, "shadows", Section::Video, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Shadows", "Dynamic 3D sun shadows under ants, hills and plants", "On|Off"},
     {kScroll, "scroll", Section::Video, Kind::Slider, 0, 99, 50, kBoth | kShowWatch, "Map scroll speed", "Edge scrolling; the original's \"Scroll Speed\"", ""},
+    {kZoomEnabled, "zoom_enabled", Section::Video, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Map zoom", "Wheel and pinch zoom; Off locks view to original 1:1 field of view", "On|Off"},
     {kCursorSize, "cursor_size", Section::Video, Kind::Slider, 0, 99, 50, kBoth | kShowWatch | kShowLive | kShowNew, "Cursor size", "Size of the 3D pointer (18 to 64 px)", ""},
     {kChat, "chat", Section::Game, Kind::Switch, 0, 1, 1, kBoth, "Participate in chat", "The original's option", "On|Off"},
     {kQuickHelpAtStart, "quickhelp_start", Section::Game, Kind::Switch, 0, 1, 1, kBoth, "Show quick help at startup", "The original's option", "On|Off"},
@@ -215,7 +219,8 @@ std::string describe_json(bool watching, bool web) {
         put_string(out, row.label);
         out += ",\"hint\":";
         put_string(out, row.hint);
-        out += ",\"min\":" + std::to_string(row.min) + ",\"max\":" + std::to_string(row.max) + ",\"def\":" + std::to_string(row.def) + ",\"words\":";
+        const int row_def = (row.id == kGraphicsQuality) ? (web ? 1 : 2) : row.def;
+        out += ",\"min\":" + std::to_string(row.min) + ",\"max\":" + std::to_string(row.max) + ",\"def\":" + std::to_string(row_def) + ",\"words\":";
         put_words(out, row.words);
         out += std::string(",\"live\":") + ((row.show & kShowLive) != 0 ? "1" : "0") + ",\"new\":" + ((row.show & kShowNew) != 0 ? "1" : "0") + ",\"page\":" + ((row.show & kShowPage) != 0 ? "1" : "0") + '}';
     }
@@ -297,18 +302,43 @@ bool leave_needs_confirm(LeaveKind kind) noexcept {
     return kind != LeaveKind::Watch;
 }
 
+bool parse_graphics_quality(const std::string& text, int32_t& out) noexcept {
+    const auto iequals = [&](const char* target) noexcept {
+        size_t i = 0;
+        for (; i < text.size() && target[i] != '\0'; ++i) {
+            if (std::tolower(static_cast<unsigned char>(text[i])) != static_cast<unsigned char>(target[i])) return false;
+        }
+        return i == text.size() && target[i] == '\0';
+    };
+    if (iequals("low") || iequals("0")) { out = 0; return true; }
+    if (iequals("medium") || iequals("1")) { out = 1; return true; }
+    if (iequals("high") || iequals("2")) { out = 2; return true; }
+    return false;
+}
+
+const char* graphics_quality_word(int32_t quality) noexcept {
+    switch (std::clamp<int32_t>(quality, 0, 2)) {
+        case 0:  return "low";
+        case 1:  return "medium";
+        default: return "high";
+    }
+}
+
 const char* MenuSettings::key(int row_id) noexcept {
     switch (row_id) {
-        case kMaster:    return "master";
-        case kMute:      return "mute";
-        case kAntHealth: return "ant_health";
-        case kHealthStyle: return "ant_health_style";
-        case kHealthChanges: return "health_changes";
-        case kShowPing:  return "show_ping";
-        case kShowFps:   return "show_fps";
-        case kHudArt:    return "hud_art";
-        case kCursorSize: return "cursor_size";
-        default:         return "";
+        case kMaster:          return "master";
+        case kMute:            return "mute";
+        case kAntHealth:       return "ant_health";
+        case kHealthStyle:     return "ant_health_style";
+        case kHealthChanges:   return "health_changes";
+        case kShowPing:        return "show_ping";
+        case kShowFps:         return "show_fps";
+        case kHudArt:          return "hud_art";
+        case kCursorSize:      return "cursor_size";
+        case kGraphicsQuality: return "graphics_quality";
+        case kShadows:         return "shadows";
+        case kZoomEnabled:     return "zoom_enabled";
+        default:               return "";
     }
 }
 
@@ -327,19 +357,35 @@ void MenuSettings::load(const ConfigStore& store) {
     show_fps = store.get_string(key(kShowFps), "off", 8) == "on";                            // (likewise)
     hud_art_new = store.get_string(key(kHudArt), "new", 8) != "classic";                      // (a word that is not "classic", or none: the new pictures)
     cursor_size = store.get_int(key(kCursorSize), 50, 0, 100);                                // (0 .. 99: 0 -> 18 px, 50 -> 32 px, 99 -> 64 px)
+    graphics_quality = kDefaultGraphicsQuality;
+    if (store.has(key(kGraphicsQuality))) {
+        int32_t parsed = graphics_quality;
+        if (parse_graphics_quality(store.get_string(key(kGraphicsQuality), "", 16), parsed)) {
+            graphics_quality = parsed;
+        }
+    }
+    std::string shadows_raw = store.get_string(key(kShadows), "on", 8);
+    for (char& c : shadows_raw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    shadows = shadows_raw != "off" && shadows_raw != "0" && shadows_raw != "false";
+    std::string zoom_enabled_raw = store.get_string(key(kZoomEnabled), "on", 8);
+    for (char& c : zoom_enabled_raw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    zoom_enabled = zoom_enabled_raw != "off" && zoom_enabled_raw != "0" && zoom_enabled_raw != "false";
 }
 
 void MenuSettings::write(ConfigStore& store, int row_id) const {
     switch (row_id) {
-        case kMaster:    store.set_int(key(kMaster), master); break;
-        case kMute:      store.set_string(key(kMute), mute ? "on" : "off"); break;
-        case kAntHealth: store.set_string(key(kAntHealth), health::word(ant_health.when)); break;
-        case kHealthStyle: store.set_string(key(kHealthStyle), health::word(ant_health.style)); break;
-        case kHealthChanges: store.set_string(key(kHealthChanges), health_changes ? "on" : "off"); break;
-        case kShowPing:  store.set_string(key(kShowPing), show_ping ? "on" : "off"); break;
-        case kShowFps:   store.set_string(key(kShowFps), show_fps ? "on" : "off"); break;
-        case kHudArt:    store.set_string(key(kHudArt), hud_art_new ? "new" : "classic"); break;
-        case kCursorSize: store.set_int(key(kCursorSize), cursor_size); break;
+        case kMaster:          store.set_int(key(kMaster), master); break;
+        case kMute:            store.set_string(key(kMute), mute ? "on" : "off"); break;
+        case kAntHealth:       store.set_string(key(kAntHealth), health::word(ant_health.when)); break;
+        case kHealthStyle:     store.set_string(key(kHealthStyle), health::word(ant_health.style)); break;
+        case kHealthChanges:   store.set_string(key(kHealthChanges), health_changes ? "on" : "off"); break;
+        case kShowPing:        store.set_string(key(kShowPing), show_ping ? "on" : "off"); break;
+        case kShowFps:         store.set_string(key(kShowFps), show_fps ? "on" : "off"); break;
+        case kHudArt:          store.set_string(key(kHudArt), hud_art_new ? "new" : "classic"); break;
+        case kCursorSize:      store.set_int(key(kCursorSize), cursor_size); break;
+        case kGraphicsQuality: store.set_string(key(kGraphicsQuality), graphics_quality_word(graphics_quality)); break;
+        case kShadows:         store.set_string(key(kShadows), shadows ? "on" : "off"); break;
+        case kZoomEnabled:     store.set_string(key(kZoomEnabled), zoom_enabled ? "on" : "off"); break;
         default: break;
     }
 }

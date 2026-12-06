@@ -89,10 +89,10 @@ class TheManifest(unittest.TestCase):
         self.assertGreaterEqual(len(im.differences(one, two)), 1)
 
     def test_a_stamp_that_appears_or_goes_is_a_difference(self):
-        with_date = manifest({HTML + "lobby.html": b"<span>(2026-11-11 10:01 PT)</span>"})
-        without = manifest({HTML + "lobby.html": b"<span>(<build date>)</span>"})
+        with_date = manifest({HTML + "legal.html": b'<header data-built="2026-11-11 10:01 PT">'})
+        without = manifest({HTML + "legal.html": b'<header data-built="<build date>">'})
         self.assertTrue(im.differences(with_date, without), "a page that has the text of the replacement already is not the same as one that has a stamp")
-        none = manifest({HTML + "lobby.html": b"<span></span>"})
+        none = manifest({HTML + "legal.html": b"<header>"})
         self.assertTrue(im.differences(with_date, none))
 
     def test_the_date_of_the_bar_at_the_top_of_a_page_does_not_count_and_nothing_else_of_it(self):
@@ -118,7 +118,7 @@ class TheManifest(unittest.TestCase):
         line = re.search(r"sed -i \"s/@@BUILD_ID@@[^&\\n]*", docker.replace("\\\n", " ")).group(0)
         pages = {HTML + name + ".html" for name in re.findall(r"/src/web/(\w+)\.html", line)}
         pages.add(HTML + "index.html")
-        self.assertGreaterEqual(len(pages), 6)
+        self.assertGreaterEqual(len(pages), 5)
         for path in sorted(pages):
             self.assertIn(path, im.STAMPED)
         if re.search(r"cp /usr/share/nginx/html/index\.html /usr/share/nginx/html/play\.html", docker):

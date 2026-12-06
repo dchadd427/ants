@@ -24,7 +24,7 @@ CONF = os.path.join(REPO, "docker", "nginx.conf")
 CHECK = os.path.join(REPO, "tests", "scripts", "web_routes_check.py")
 IMAGE = "nginx:alpine"
 
-LOBBY_PAGE = '<!DOCTYPE html><html><head><title>Ants (1998)</title></head><body><main id="lobby"></main><p>the stand-in lobby</p></body></html>\n'
+LOBBY_PAGE = '<!DOCTYPE html><html><head><title>Ants &amp; Uncles</title></head><body><main id="viewHub"></main><p>the stand-in unified lobby</p></body></html>\n'
 CLASSIC_PAGE = '<!DOCTYPE html><html><head><title>a stand-in page</title><link rel="stylesheet" href="/front/classic.css"></head><body><p>a stand-in page of the site</p></body></html>\n'
 MATCHES_PAGE = '<!DOCTYPE html><html><head><title>Matches - stand-in</title></head><body><div id="list-panel"></div></body></html>\n'
 MATCH_PAGE = '<!DOCTYPE html><html><head><title>Match - stand-in</title></head><body><div id="sections"></div></body></html>\n'
@@ -109,7 +109,7 @@ class TheFile(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(REPO, "web", page)), page)
             html = read(os.path.join(REPO, "web", page))
             self.assertIn('href="/front/classic.css"', html)                                 # (the Classic look: the page links nothing else of the site, so it works without the game's files)
-            self.assertNotRegex(html, r"<script|\.wasm|index\.js")
+            self.assertNotRegex(html, r"\.wasm|index\.js")
         self.assertIn("COPY web/404.html web/50x.html /usr/share/nginx/html/", dockerfile)
 
     def test_no_other_location_could_catch_the_front_page_or_the_old_address(self):
@@ -130,26 +130,39 @@ class TheRoutesRun(unittest.TestCase):
         html = os.path.join(cls.tmp, "html")
         os.makedirs(html)
         os.makedirs(os.path.join(html, "front"))
-        os.makedirs(os.path.join(html, "asset_catalog"))
+        os.makedirs(os.path.join(html, "src"))
+        os.makedirs(os.path.join(html, "assets", "ui_3d", "lobby_art"))
+        os.makedirs(os.path.join(html, "assets", "ui_3d", "map_previews_3d"))
         os.makedirs(os.path.join(html, "test_3d"))
-        for name, text in (("lobby.html", LOBBY_PAGE), ("matches.html", MATCHES_PAGE), ("match.html", MATCH_PAGE), ("matches.css", ":root { --won: #f6d058; }\n"), ("replay_stats.css", "body.embed { padding-top: 10px; }\n"), ("replay_page.js", "window.AntsReplay = {};\n"),
+        for name, text in (("lobby.html", LOBBY_PAGE), ("styles.css", "body { margin: 0; }\n"), ("app.js", "window.AntsLobbyApp = {};\n"), ("platform_bridge.js", "window.AntsPlatform = {};\n"),
+                           (os.path.join("src", "themes.js"), "window.AntsThemes = {};\n"), (os.path.join("src", "lobby_pool.js"), "window.AntsLobbyPool = {};\n"),
+                           (os.path.join("front", "lobby_net.js"), "window.AntsLobbyNet = {};\n"), (os.path.join("front", "name_letters.js"), "window.AntsNameLetters = {};\n"),
+                           ("matches.html", MATCHES_PAGE), ("match.html", MATCH_PAGE), ("matches.css", ":root { --won: #f6d058; }\n"), ("replay_stats.css", "body.embed { padding-top: 10px; }\n"), ("replay_page.js", "window.AntsReplay = {};\n"),
                            ("history_page.js", "window.AntsHistory = {};\n"), ("match_stats.js", "window.AntsMatchStats = {};\n"), ("match_stats.css", ".chips { display: grid; }\n"), ("death_map.js", "window.AntsDeathMap = {};\n"), ("death_map.css", ".dm-stage { position: relative; }\n"), ("index.html", GAME_PAGE), ("play.html", GAME_PAGE), ("changelog.html", CLASSIC_PAGE), ("legal.html", CLASSIC_PAGE), ("mapmaker.html", MAPMAKER_PAGE),
                            ("map_pages.css", ".grid { display: grid; }\n"), ("map_library.js", "window.ANTS_MAP_INDEX = {};\n"), ("map_plays.js", "window.ANTS_MAP_PLAYS = {};\n"), ("map_library_data.js", "window.ANTS_MAP_LIBRARY = {};\n"),         # (stand-ins: the real ones are put in below, with the pages)
                            ("404.html", read(os.path.join(REPO, "web", "404.html"))), ("50x.html", read(os.path.join(REPO, "web", "50x.html"))),         # (the real pages: the checks read their words)
-                           (os.path.join("asset_catalog", "index.html"), CLASSIC_PAGE),
                            (os.path.join("test_3d", "compare.html"), CLASSIC_PAGE), (os.path.join("test_3d", "viewer.html"), CLASSIC_PAGE),
                            (os.path.join("test_3d", "items.html"), CLASSIC_PAGE), (os.path.join("test_3d", "demo.html"), CLASSIC_PAGE),
                            (os.path.join("front", "classic.css"), ":root { --clay: #db4b13; }\n")):
             with open(os.path.join(html, name), "w", encoding="utf-8") as f:
                 f.write(text)
+        for png_rel in (os.path.join("front", "preview_treasure.png"), os.path.join("assets", "ui_3d", "app_icon_3d.png"), os.path.join("assets", "ui_3d", "ants_logo.png"),
+                        os.path.join("assets", "ui_3d", "lobby_art", "ant_worker_green_l.png"),
+                        *(os.path.join("assets", "ui_3d", "map_previews_3d", "preview_%s.png" % m) for m in ("treasure", "gauntlet", "islands", "medium", "small", "tiny"))):
+            with open(os.path.join(html, png_rel), "wb") as f:
+                f.write(b"\x89PNG\r\n\x1a\n a stand-in")
         with open(os.path.join(html, "front", "LibreFranklin-Medium.ttf"), "wb") as f:
             f.write(b"\x00\x01\x00\x00 a stand-in for the font")
         with open(os.path.join(html, "front", "LibreFranklin-OFL.txt"), "w", encoding="utf-8") as f:
             f.write("a stand-in for the font's licence text\n")
-        os.makedirs(os.path.join(html, "mapmaker_atlas"))                                  # the map maker's sprite atlas (the image's build makes the real one): stand-ins of the three files
+        os.makedirs(os.path.join(html, "mapmaker_atlas_3d"))                               # the map maker's 3D graphics atlas: stand-ins of the three files
         for name, data in (("atlas.json", b'{"v":1}'), ("ground.png", b"\x89PNG\r\n\x1a\n a stand-in"), ("objects.png", b"\x89PNG\r\n\x1a\n a stand-in")):
-            with open(os.path.join(html, "mapmaker_atlas", name), "wb") as f:
+            with open(os.path.join(html, "mapmaker_atlas_3d", name), "wb") as f:
                 f.write(data)
+        maps_srv = os.path.join(cls.tmp, "community-maps")
+        os.makedirs(os.path.join(maps_srv, "previews"))
+        with open(os.path.join(maps_srv, "previews", "Custom Arena.png"), "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n a stand-in")
         os.makedirs(os.path.join(html, "app"))                                             # the web app: its manifest and an icon (stand-ins)
         with open(os.path.join(html, "manifest.webmanifest"), "w", encoding="utf-8") as f:
             f.write('{"name": "Ants!", "start_url": "/"}\n')
@@ -178,7 +191,7 @@ class TheRoutesRun(unittest.TestCase):
         cls.port = s.getsockname()[1]
         s.close()
         ran = subprocess.run(["docker", "run", "-d", "--rm", "--name", cls.name, "-p", "127.0.0.1:%d:80" % cls.port, "-v", conf + ":/etc/nginx/conf.d/default.conf:ro",
-                              "-v", html + ":/usr/share/nginx/html:ro", "-v", moved + ":/etc/nginx/ants-map-pages:ro", "-v", web_log + ":/etc/nginx/ants-web-log.sh:ro", IMAGE,
+                              "-v", html + ":/usr/share/nginx/html:ro", "-v", maps_srv + ":/srv/community-maps:ro", "-v", moved + ":/etc/nginx/ants-map-pages:ro", "-v", web_log + ":/etc/nginx/ants-web-log.sh:ro", IMAGE,
                               "sh", "/etc/nginx/ants-web-log.sh", "/docker-entrypoint.sh", "nginx", "-g", "daemon off;"], capture_output=True, text=True)       # (as the image's CMD starts it: the script makes the folder of the logs)
         if ran.returncode != 0:
             cls.why = "the container did not start: " + ran.stderr.strip()[:200]

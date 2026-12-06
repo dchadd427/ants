@@ -51,6 +51,13 @@ class TheSiteBuild(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.tree = os.path.join(cls.tmp.name, "tree")
         shutil.copytree(os.path.join(REPO, "web"), os.path.join(cls.tree, "web"))
+        shutil.copytree(os.path.join(REPO, "electron-client", "renderer"), os.path.join(cls.tree, "electron-client", "renderer"))
+        shutil.copytree(os.path.join(REPO, "electron-client", "src"), os.path.join(cls.tree, "electron-client", "src"))
+        os.makedirs(os.path.join(cls.tree, "assets", "ui_3d"), exist_ok=True)
+        for icon in ("app_icon_3d.png", "ants_logo.png"):
+            shutil.copy2(os.path.join(REPO, "assets", "ui_3d", icon), os.path.join(cls.tree, "assets", "ui_3d", icon))
+        for folder in ("lobby_art", "map_previews_3d"):
+            shutil.copytree(os.path.join(REPO, "assets", "ui_3d", folder), os.path.join(cls.tree, "assets", "ui_3d", folder))
         for rel in FILES:
             os.makedirs(os.path.dirname(os.path.join(cls.tree, rel)) or cls.tree, exist_ok=True)
             shutil.copy2(os.path.join(REPO, rel), os.path.join(cls.tree, rel))
@@ -74,13 +81,14 @@ class TheSiteBuild(unittest.TestCase):
 
     def test_the_pages_of_the_site_and_the_game_page_carry_one_version_one_build_and_no_placeholder(self):
         version = "v" + read(os.path.join(REPO, "VERSION")).split()[0]
-        for page in ("index.html", "lobby.html", "matches.html", "match.html", "legal.html", "admin.html", "mapmaker.html"):
+        for page in ("index.html", "matches.html", "match.html", "legal.html", "admin.html", "mapmaker.html"):
             text = read(os.path.join(self.dist, page))
             self.assertEqual([m for m in re.findall(r"@@\w+@@", text) if m not in ("@@BUILD_TIMESTAMP@@", "@@DATA_SIZE@@")], [], page)
             self.assertIn(version, text, page)
             self.assertIn("sitebuild", text, page)
+        self.assertIn('id="viewHub"', read(os.path.join(self.dist, "lobby.html")))
         built_dates = set()
-        for page in ("index.html", "lobby.html", "legal.html", "admin.html"):
+        for page in ("index.html", "legal.html", "admin.html"):
             built_dates.update(re.findall(r"\d{4}-\d\d-\d\d \d\d:\d\d PT", read(os.path.join(self.dist, page))))
         self.assertEqual(len(built_dates), 1, "one date of the build in every page: %s" % sorted(built_dates))
 
@@ -116,7 +124,7 @@ class TheSiteBuild(unittest.TestCase):
             server.server_close()
 
     def test_what_the_public_build_does_not_copy_is_there(self):
-        for name in ("home/names.js", "map-library.html", "robots.txt", "sitemap.xml", "ai/skills/index.json", "matches.css", "site_nav.js", "analytics.js", "history_page.js", "hub_here.js", "lvl_core.wasm", "asset_catalog/index.html"):
+        for name in ("styles.css", "app.js", "platform_bridge.js", "src/themes.js", "assets/ui_3d/app_icon_3d.png", "map-library.html", "robots.txt", "sitemap.xml", "ai/skills/index.json", "matches.css", "site_nav.js", "analytics.js", "history_page.js", "hub_here.js", "lvl_core.wasm", "asset_catalog/index.html"):
             self.assertTrue(os.path.isfile(os.path.join(self.dist, name)), name)
         self.assertIn("v", read(os.path.join(self.dist, "map-library.html")), "the map pages are made with the stamps of the build")
         self.assertIn("--build-id sitebuild", read(os.path.join(self.dist, "map-library.html")))

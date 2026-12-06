@@ -371,7 +371,7 @@ class TheRealDockerfileReplayed(Scratch):
             return f.read()
 
     def test_the_files_that_the_image_has_are_there(self):
-        for name in ("index.html", "play.html", "lobby.html", "index.js", "index.wasm", "index.data", "lvl_core.js", "lvl_core.wasm", "lvl_core_api.js", "changelog.html", "favicon.png", os.path.join("front", "logo.png"),
+        for name in ("index.html", "play.html", "lobby.html", "styles.css", "app.js", "platform_bridge.js", os.path.join("src", "themes.js"), os.path.join("assets", "ui_3d", "app_icon_3d.png"), "index.js", "index.wasm", "index.data", "lvl_core.js", "lvl_core.wasm", "lvl_core_api.js", "changelog.html", "favicon.png", os.path.join("front", "logo.png"),
                      os.path.join("front", "LibreFranklin-Medium.ttf"), os.path.join("front", "classic.css"), "manifest.webmanifest", os.path.join("app", "icon-192.png"), os.path.join("app", "icon-512.png"),
                      os.path.join("app", "icon-maskable-512.png"), os.path.join("app", "apple-touch-icon.png"),
                      os.path.join("test_3d", "compare.html"), os.path.join("test_3d", "viewer.html"),
@@ -384,7 +384,7 @@ class TheRealDockerfileReplayed(Scratch):
                      os.path.join("test_3d", "models", "ants_units_3d.zip"),
                      os.path.join("test_3d", "models", "ants_items_3d.zip")):
             self.assertTrue(os.path.isfile(self.html("plain", name)), name)
-        self.assertTrue(os.path.isdir(self.html("plain", "asset_catalog")))
+        self.assertTrue(os.path.isdir(self.html("plain", "mapmaker_atlas_3d")))
         with open(self.html("plain", "index.html"), "rb") as a, open(self.html("plain", "play.html"), "rb") as b:
             self.assertEqual(a.read(), b.read(), "play.html is a copy of index.html")
         for name in ("index.data", "index.wasm", "index.js"):                                    # (the image build compresses the three big files once; nginx's gzip_static sends the copy: tests/scripts/test_nginx_headers.py)
@@ -395,13 +395,14 @@ class TheRealDockerfileReplayed(Scratch):
 
     def test_the_pages_name_the_version_and_the_build_and_hold_no_placeholder(self):
         version = "v" + read("VERSION").strip()
-        for name in ("index.html", "play.html", "lobby.html"):
+        for name in ("index.html", "play.html"):
             text = self.page("plain", name)
             self.assertRegex(text, r'id="?game-version"?>%s<' % re.escape(version), name)
             self.assertRegex(text, r'id="?game-build-id"?>abc1234<', name)
             self.assertRegex(text, r'id="?game-build-date"?>\(\d{4}-\d{2}-\d{2} \d{2}:\d{2} PT\)<', name)
             self.assertNotIn("@@", text, name)
             self.assertNotIn("site-label", text, name)
+        self.assertIn('id="viewHub"', self.page("plain", "lobby.html"))
 
     def test_the_build_id_comes_from_the_build_argument_else_from_the_checkout_else_from_the_date(self):
         self.assertIn("build id from the build argument", self.said["plain"])
@@ -415,19 +416,16 @@ class TheRealDockerfileReplayed(Scratch):
         self.assertIn("parseInt('1100000', 10)", text)
 
     def test_the_site_placeholders_become_nothing_in_the_titles_and_the_footers(self):
-        self.assertRegex(self.page("plain", "lobby.html"), r"<title>Ants! \u2014 [^<]+</title>")
+        self.assertIn('id="viewHub"', self.page("plain", "lobby.html"))
         for name in ("index.html", "play.html", "matches.html", "match.html", "legal.html", "mapmaker.html", "changelog.html"):
             self.assertRegex(self.page("plain", name), r"<title>[^<]+ \u2014 Ants!</title>", name)      # (the form of every page's title, in the finished image: tests/scripts/test_web_seo.py reads the sources)
-        for name in ("index.html", "play.html", "lobby.html"):
+        for name in ("index.html", "play.html"):
             if os.path.exists(self.html("plain", name)):
                 text = self.page("plain", name)
                 self.assertNotIn("@@SITE_", text, name)
-                if name == "lobby.html":
-                    self.assertRegex(text, r'<span><span class="ver" id="game-version-line">', name)        # (the footer of the front page)
-                else:
-                    self.assertNotIn("<footer", text, name)                                                   # (the game page has the bar: its stamp is hidden, and the bar's Menu shows it)
-                    self.assertRegex(text, r'<span class="ver" id="game-version-line" hidden>', name)
-                    self.assertRegex(text, r'<header class="sb"[^>]* data-version="%s" data-build="abc1234" data-built="\d{4}-\d{2}-\d{2} \d{2}:\d{2} PT"' % re.escape("v" + read("VERSION").strip()), name)
+                self.assertNotIn("<footer", text, name)                                                   # (the game page has the bar: its stamp is hidden, and the bar's Menu shows it)
+                self.assertRegex(text, r'<span class="ver" id="game-version-line" hidden>', name)
+                self.assertRegex(text, r'<header class="sb"[^>]* data-version="%s" data-build="abc1234" data-built="\d{4}-\d{2}-\d{2} \d{2}:\d{2} PT"' % re.escape("v" + read("VERSION").strip()), name)
         for name in ("matches.html", "match.html", "legal.html", "mapmaker.html"):          # (the pages with the bar at the top: no footer, the three stamps are on the bar for its Menu)
             text = self.page("plain", name)
             self.assertNotIn("@@", text, name)
@@ -523,7 +521,7 @@ class TheStampChecksOfTheRealDockerfile(unittest.TestCase):
         self.assertIsNone(self.replay())
 
     def test_a_placeholder_of_the_build_that_is_left_in_a_page_stops_the_build(self):
-        for page in ("legal", "mapmaker", "matches", "match", "lobby"):
+        for page in ("legal", "mapmaker", "matches", "match"):
             with self.subTest(page):
                 error = self.replay(**{page: lambda text: text.replace("</body>", "<p>@@BUILD_NOTE@@</p></body>")})
                 self.assertIsNotNone(error)
@@ -553,7 +551,7 @@ class TheStampLinesOfTheRealDockerfile(unittest.TestCase):
                 check = re.search(r"! grep -q '%s[^']*' ([^&]*?)(?: &&|$)" % re.escape(placeholder), docker[begin:], re.M).group(1)
                 pages = lambda text: sorted(re.findall(r"[\w/.]+\.html|\$PAGE", text))
                 self.assertEqual([p.replace("build_web/src/ants_app/index.html", "$PAGE") for p in pages(sed)], [p.replace("build_web/src/ants_app/index.html", "$PAGE") for p in pages(check)])
-                self.assertGreaterEqual(len(pages(check)), 6)
+                self.assertGreaterEqual(len(pages(check)), 5)
 
 
 class TheEmsdk(Scratch):

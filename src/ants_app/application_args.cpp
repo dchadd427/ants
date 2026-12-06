@@ -95,6 +95,38 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                     cfg.lighting_preset = preset_text;
                 }
             }
+        } else if (std::strcmp(argv[i], "--quality") == 0) {
+            int32_t parsed_quality = game_menu::kDefaultGraphicsQuality;
+            if (i + 1 >= argc || !game_menu::parse_graphics_quality(argv[i + 1], parsed_quality)) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--quality needs low, medium or high";
+                if (i + 1 < argc) ++i;
+            } else {
+                ++i;
+                cfg.graphics_quality = parsed_quality;
+                cfg.graphics_quality_given = true;
+            }
+        } else if (std::strcmp(argv[i], "--no-shadows") == 0) {
+            cfg.shadows = false;
+            cfg.shadows_given = true;
+        } else if (std::strcmp(argv[i], "--shadows") == 0) {
+            if (i + 1 >= argc || !parse_switch(argv[i + 1], cfg.shadows)) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--shadows needs on or off";
+                if (i + 1 < argc) ++i;
+            } else {
+                ++i;
+                cfg.shadows_given = true;
+            }
+        } else if (std::strcmp(argv[i], "--no-zoom") == 0) {
+            cfg.zoom_enabled = false;
+            cfg.zoom_enabled_given = true;
+        } else if (std::strcmp(argv[i], "--zoom-enabled") == 0) {
+            if (i + 1 >= argc || !parse_switch(argv[i + 1], cfg.zoom_enabled)) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--zoom-enabled needs on or off";
+                if (i + 1 < argc) ++i;
+            } else {
+                ++i;
+                cfg.zoom_enabled_given = true;
+            }
         } else if (std::strcmp(argv[i], "--team-colors") == 0) {
             if (i + 1 >= argc) {
                 if (cfg.startup_error.empty()) cfg.startup_error = "--team-colors needs 1 to 4 comma-separated 6-digit hex colors (e.g. 9b59b6,f59e0b,06b6d4,ec4899)";

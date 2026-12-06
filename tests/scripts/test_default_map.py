@@ -80,7 +80,6 @@ class StackFile(unittest.TestCase):
 
 class PlayOnlinePage(unittest.TestCase):
     def setUp(self):
-        self.page = read("web", "lobby.html")
         self.rules = read("web", "front", "lobby_rules.js")
 
     def maps_of_the_list(self):
@@ -96,27 +95,8 @@ class PlayOnlinePage(unittest.TestCase):
         match = re.search(r"var DEFAULT_MAP_KEY = '([a-z]+)';", self.rules)
         self.assertIsNotNone(match, "the rules script names no default map")
         self.assertEqual(match.group(1), "treasure")
-        # the page takes the list and the default from the rules script and has none of its own (two defaults could disagree); the map list's fallback is that list, in its order
-        self.assertIn("var DEFAULT_MAP_KEY = Rules.DEFAULT_MAP_KEY;", self.page)
-        self.assertIn("var mapByKey = Rules.mapByKey;", self.page)
-        self.assertNotRegex(self.page, r"var MAPS = \[")
-        self.assertNotRegex(self.page, r"DEFAULT_MAP_KEY = '")
-        self.assertIn("room: function () { return model ? model.mapFile : ''; }, originals: Rules.MAPS });", self.page)
-
-    def test_a_new_room_opens_on_treasure_and_a_room_that_is_kept_keeps_its_map(self):
-        # a plain visit makes a room of a new code whose Hello asks for the default map; the page before the first message of the room shows it too
-        self.assertIn("url: SERVER, code: p.code, map: Rules.mapByKey(Rules.DEFAULT_MAP_KEY).file, name: p.name, pass: p.pass || '', key: p.key || null, join: !!p.join, joinFirst: !!p.joinFirst, platform: platform()", self.page)
-        self.assertEqual(len(re.findall(r"Rules\.mapByKey\(Rules\.DEFAULT_MAP_KEY\)\.file", self.page)), 2)            # (the Hello, and the blank model of the page before the room speaks)
-        self.assertIn("connect({ code: newCode(), name: myName(), own: true });", self.page)
-        # the map is the room's, not the page's: a reload takes the seat back in the room it kept, with the map that the room has, and the page remembers no map of its own
-        self.assertIn("connect({ code: stored.code, key: stored.key, name: stored.name || myName(), own: stored.own });", self.page)
-        self.assertNotRegex(self.page, r"(recall|remember|getItem|setItem)\(\s*'ants[-.](four-map|map)")
-        self.assertIn("if (known ? !sendPlan({ map: known.key }) : !sendPlan({ file: entry.file })) render();", self.page)      # (a choice of the leader goes to the room, which tells everybody)
 
     def test_every_fallback_to_a_map_is_the_default(self):
-        self.assertNotIn("MAPS[0]", self.page)                                # (the first of the list is Tiny)
-        self.assertIn("var map = file ? null : known || mapByKey(DEFAULT_MAP_KEY);", self.page)                                # (the address of a game on this computer)
-        self.assertIn("localGameQuery(model.map || model.mapFile || DEFAULT_MAP_KEY, [], name, shape)", self.page)                           # (START with nobody else)
         self.assertIn("if (!o && !file) o = mapByKey(DEFAULT_MAP_KEY);", self.rules)                                         # (the map card before the room has said its map)
 
 

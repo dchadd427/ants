@@ -83,6 +83,7 @@ public:
     uint32_t bucket_seconds() const noexcept { return bucket_seconds_; }
     uint32_t total_turns() const noexcept { return total_turns_; }
     uint32_t total_seconds() const noexcept { return total_seconds_; }
+    uint64_t signature() const noexcept { return signature_; }
     const std::vector<ActivityBucket>& buckets() const noexcept { return buckets_; }
 
     /// Evaluates the smooth Fritsch-Carlson monotone cubic curve height in [0.0f, 1.0f] at `fraction` in [0, 1].
@@ -113,6 +114,7 @@ private:
     uint32_t total_turns_{0};
     uint32_t total_seconds_{0};
     float peak_smoothed_{0.0f};
+    uint64_t signature_{0};
     bool full_stats_{false};
 };
 
@@ -226,6 +228,28 @@ private:
     float fraction_for_x(int32_t x) const noexcept;
     uint32_t turn_for_fraction(float frac, const ReplayDockState& state) const noexcept;
 
+    struct ActivityCache {
+        uint64_t curve_sig{0};
+        int32_t curve_w{0};
+        int32_t curve_h{0};
+        int32_t curve_scale{0};
+        std::vector<float> y_curve;
+        std::vector<float> inv_norm;
+        std::vector<ActivityPeak> peaks;
+
+        uint64_t frame_hash{0};
+        uint64_t revision{0};
+        int32_t tex_w{0};
+        int32_t tex_h{0};
+        std::vector<uint8_t> rgba;
+    };
+    struct IconCache {
+        uint64_t key{0};
+        uint64_t revision{0};
+        int32_t size{0};
+        std::vector<uint8_t> rgba;
+    };
+
     ReplayDockLayout layout_{};
     CustomTeamColors custom_team_colors_{};
     Control hovered_{Control::None};
@@ -234,6 +258,8 @@ private:
     bool scrub_hovered_{false};
     float scrub_hover_frac_{0.0f};
     uint32_t scrub_preview_turn_{0u};
+    mutable ActivityCache activity_cache_{};
+    mutable std::array<IconCache, 10> icon_cache_{};
 };
 
 }  // namespace ants::app::hud_3d

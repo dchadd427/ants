@@ -614,6 +614,31 @@
               <div class="s-card">
                 <div class="s-card-head">
                   <div>
+                    <div class="s-card-title">3D Graphics</div>
+                    <div class="s-card-desc">Tune 3D shadow resolution, shader detail, and dynamic sun shadows.</div>
+                  </div>
+                </div>
+                <div class="s-field">
+                  <label class="rule-label">3D Graphics Quality</label>
+                  <div class="seg-2" id="setGraphicsQualityGroup" style="grid-template-columns: repeat(3, 1fr);">
+                    <button class="seg-btn" type="button" data-value="low">Low</button>
+                    <button class="seg-btn" type="button" data-value="medium">Medium</button>
+                    <button class="seg-btn active" type="button" data-value="high">High</button>
+                  </div>
+                </div>
+                <div class="s-divider"></div>
+                <div class="toggle-row">
+                  <div>
+                    <div class="toggle-title">Shadows</div>
+                    <div class="toggle-sub">Dynamic 3D sun shadows under ants, hills, and plants</div>
+                  </div>
+                  <button id="toggleShadows" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
+                </div>
+              </div>
+
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div>
                     <div class="s-card-title">Overlays &amp; Hub Behavior</div>
                     <div class="s-card-desc">Performance telemetry and desktop launcher behavior.</div>
                   </div>
@@ -667,6 +692,14 @@
                     <span id="valCursorSize" class="slider-val">32 px</span>
                   </div>
                   <input id="sliderCursorSize" class="ui-range" type="range" min="0" max="99" value="50" />
+                </div>
+                <div class="s-divider"></div>
+                <div class="toggle-row">
+                  <div>
+                    <div class="toggle-title">Map Zoom</div>
+                    <div class="toggle-sub">Allow wheel and pinch zoom; Off locks view to the original 1:1 field of view</div>
+                  </div>
+                  <button id="toggleMapZoom" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
                 </div>
               </div>
 

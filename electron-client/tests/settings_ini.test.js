@@ -31,6 +31,8 @@ test('saves and reloads settings.ini while preserving unknown keys', () => {
       musicVolume: 40,
       fullscreen: false,
       aspect: '21:9',
+      graphicsQuality: 'low',
+      shadows: false,
       showFps: true,
       showPing: true,
       scrollSpeed: 70,
@@ -49,6 +51,8 @@ test('saves and reloads settings.ini while preserving unknown keys', () => {
     assert.equal(saved.musicVolume, 40);
     assert.equal(saved.fullscreen, false);
     assert.equal(saved.aspect, '21:9');
+    assert.equal(saved.graphicsQuality, 'low');
+    assert.equal(saved.shadows, false);
     assert.equal(saved.showFps, true);
     assert.equal(saved.showPing, true);
     assert.equal(saved.scrollSpeed, 70);
@@ -70,10 +74,38 @@ test('saves and reloads settings.ini while preserving unknown keys', () => {
     assert.equal(parsed.get('Participate In Chat'), '0');
     assert.equal(parsed.get('Show Quick Help at Startup'), '0');
     assert.equal(parsed.get('fullscreen'), 'off');
+    assert.equal(parsed.get('graphics_quality'), 'low');
+    assert.equal(parsed.get('shadows'), 'off');
     assert.equal(parsed.get('mute'), 'on');
 
     const reloaded = loadGameSettingsIni(iniPath);
     assert.deepEqual(reloaded, saved);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('parses numeric and case-insensitive graphics_quality and shadows values with safe fallbacks', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-ini-gfx-'));
+  const iniPath = path.join(dir, 'settings.ini');
+  try {
+    fs.writeFileSync(iniPath, 'graphics_quality=1\nshadows=0\nzoom_enabled=off\n', 'utf8');
+    let loaded = loadGameSettingsIni(iniPath);
+    assert.equal(loaded.graphicsQuality, 'medium');
+    assert.equal(loaded.shadows, false);
+    assert.equal(loaded.zoomEnabled, false);
+
+    fs.writeFileSync(iniPath, 'graphics_quality=0\nshadows=on\nzoom_enabled=1\n', 'utf8');
+    loaded = loadGameSettingsIni(iniPath);
+    assert.equal(loaded.graphicsQuality, 'low');
+    assert.equal(loaded.shadows, true);
+    assert.equal(loaded.zoomEnabled, true);
+
+    fs.writeFileSync(iniPath, 'graphics_quality=ultra\nshadows=maybe\nzoom_enabled=maybe\n', 'utf8');
+    loaded = loadGameSettingsIni(iniPath);
+    assert.equal(loaded.graphicsQuality, 'high');
+    assert.equal(loaded.shadows, true);
+    assert.equal(loaded.zoomEnabled, true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

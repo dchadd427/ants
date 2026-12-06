@@ -152,6 +152,9 @@ inline constexpr GLenum kLinearMipmapLinear    = 0x2703u;
 inline constexpr GLenum kRepeat                = 0x2901u;
 inline constexpr GLenum kMirroredRepeat        = 0x8370u;
 inline constexpr GLenum kClampToEdge           = 0x812Fu;
+inline constexpr GLenum kTextureCompareMode    = 0x884Cu;
+inline constexpr GLenum kTextureCompareFunc    = 0x884Du;
+inline constexpr GLenum kCompareRefToTexture   = 0x884Eu;
 
 // Pixel / internal formats
 inline constexpr GLenum kRed               = 0x1903u;
@@ -393,6 +396,9 @@ inline constexpr GLenum kLinearMipmapLinear   = GL_LINEAR_MIPMAP_LINEAR;
 inline constexpr GLenum kRepeat               = GL_REPEAT;
 inline constexpr GLenum kMirroredRepeat       = GL_MIRRORED_REPEAT;
 inline constexpr GLenum kClampToEdge          = GL_CLAMP_TO_EDGE;
+inline constexpr GLenum kTextureCompareMode   = GL_TEXTURE_COMPARE_MODE;
+inline constexpr GLenum kTextureCompareFunc   = GL_TEXTURE_COMPARE_FUNC;
+inline constexpr GLenum kCompareRefToTexture  = GL_COMPARE_REF_TO_TEXTURE;
 
 inline constexpr GLenum kRed              = GL_RED;
 inline constexpr GLenum kRgb              = GL_RGB;

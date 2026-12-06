@@ -7,6 +7,15 @@ const crypto = require('crypto');
 const VALID_ASPECTS = new Set(['16:9', '16:10', '3:2', '4:3', '20:9', '21:9', '32:9']);
 const VALID_ANT_HEALTH = new Set(['hurt', 'all', 'off']);
 const VALID_HEALTH_STYLE = new Set(['bar', 'number']);
+const VALID_GRAPHICS_QUALITY = new Set(['low', 'medium', 'high']);
+
+function normalizeGraphicsQuality(raw, fallback) {
+  const val = String(raw == null ? '' : raw).trim().toLowerCase();
+  if (val === '0' || val === 'low') return 'low';
+  if (val === '1' || val === 'medium') return 'medium';
+  if (val === '2' || val === 'high') return 'high';
+  return fallback;
+}
 
 const DEFAULT_GAME_SETTINGS = {
   // Audio
@@ -17,11 +26,14 @@ const DEFAULT_GAME_SETTINGS = {
   // Video
   fullscreen: true,
   aspect: '16:9',
+  graphicsQuality: 'high',
+  shadows: true,
   showFps: false,
   showPing: false,
   // Gameplay & Controls
   scrollSpeed: 50,
   cursorSize: 50,
+  zoomEnabled: true,
   antHealth: 'hurt',
   antHealthStyle: 'bar',
   healthChanges: true,
@@ -94,6 +106,19 @@ function mapToGameSettings(map) {
   const aspectRaw = map.get('aspect');
   const aspect = VALID_ASPECTS.has(aspectRaw) ? aspectRaw : DEFAULT_GAME_SETTINGS.aspect;
 
+  const graphicsQuality = normalizeGraphicsQuality(
+    map.get('graphics_quality'),
+    DEFAULT_GAME_SETTINGS.graphicsQuality
+  );
+  const shadowsRaw = map.has('shadows') ? String(map.get('shadows') || '').trim().toLowerCase() : '';
+  const shadows = map.has('shadows')
+    ? shadowsRaw !== 'off' && shadowsRaw !== '0' && shadowsRaw !== 'false'
+    : DEFAULT_GAME_SETTINGS.shadows;
+  const zoomEnabledRaw = map.has('zoom_enabled') ? String(map.get('zoom_enabled') || '').trim().toLowerCase() : '';
+  const zoomEnabled = map.has('zoom_enabled')
+    ? zoomEnabledRaw !== 'off' && zoomEnabledRaw !== '0' && zoomEnabledRaw !== 'false'
+    : DEFAULT_GAME_SETTINGS.zoomEnabled;
+
   const soundRaw = map.get('Sound Volume');
   const soundVolume = soundRaw === '100' ? 100 : getIniInt(map, 'Sound Volume', DEFAULT_GAME_SETTINGS.soundVolume, 0, 100);
   const musicRaw = map.get('Music Volume');
@@ -106,10 +131,13 @@ function mapToGameSettings(map) {
     musicVolume,
     fullscreen: map.has('fullscreen') ? map.get('fullscreen') !== 'off' : DEFAULT_GAME_SETTINGS.fullscreen,
     aspect,
+    graphicsQuality,
+    shadows,
     showFps: map.get('show_fps') === 'on',
     showPing: map.get('show_ping') === 'on',
     scrollSpeed: getIniInt(map, 'Scroll Speed', DEFAULT_GAME_SETTINGS.scrollSpeed, 0, 100),
     cursorSize: getIniInt(map, 'cursor_size', DEFAULT_GAME_SETTINGS.cursorSize, 0, 100),
+    zoomEnabled,
     antHealth,
     antHealthStyle,
     healthChanges: map.has('health_changes') ? map.get('health_changes') !== 'off' : DEFAULT_GAME_SETTINGS.healthChanges,
@@ -132,10 +160,16 @@ function applyGameSettingsToMap(map, patch) {
   }
   if (patch.fullscreen !== undefined) map.set('fullscreen', patch.fullscreen ? 'on' : 'off');
   if (patch.aspect !== undefined && VALID_ASPECTS.has(patch.aspect)) map.set('aspect', patch.aspect);
+  if (patch.graphicsQuality !== undefined) {
+    const q = normalizeGraphicsQuality(patch.graphicsQuality, '');
+    if (VALID_GRAPHICS_QUALITY.has(q)) map.set('graphics_quality', q);
+  }
+  if (patch.shadows !== undefined) map.set('shadows', patch.shadows ? 'on' : 'off');
   if (patch.showFps !== undefined) map.set('show_fps', patch.showFps ? 'on' : 'off');
   if (patch.showPing !== undefined) map.set('show_ping', patch.showPing ? 'on' : 'off');
   if (patch.scrollSpeed !== undefined) map.set('Scroll Speed', String(clampInt(patch.scrollSpeed, 50, 0, 99)));
   if (patch.cursorSize !== undefined) map.set('cursor_size', String(clampInt(patch.cursorSize, 50, 0, 99)));
+  if (patch.zoomEnabled !== undefined) map.set('zoom_enabled', patch.zoomEnabled ? 'on' : 'off');
   if (patch.antHealth !== undefined && VALID_ANT_HEALTH.has(patch.antHealth)) map.set('ant_health', patch.antHealth);
   if (patch.antHealthStyle !== undefined && VALID_HEALTH_STYLE.has(patch.antHealthStyle)) {
     map.set('ant_health_style', patch.antHealthStyle);
@@ -184,6 +218,7 @@ function saveGameSettingsIni(iniPath, patch) {
 
 module.exports = {
   DEFAULT_GAME_SETTINGS,
+  normalizeGraphicsQuality,
   parseIniText,
   serializeIniMap,
   mapToGameSettings,

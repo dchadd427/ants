@@ -175,11 +175,6 @@ def style_of(page):
     return re.sub(r"/\*.*?\*/", "", page[page.index("<style>") + len("<style>"):page.index("</style>")], flags=re.S)
 
 
-def lobby_style(page):
-    """The front page's whole style: its own <style> and the Room's sheet (web/home/room.css, the Room is a panel of Home), without comments."""
-    return style_of(page) + "\n" + re.sub(r"/\*.*?\*/", "", read("web", "home", "room.css"), flags=re.S)
-
-
 def css_blocks(css):
     """The top-level pieces of a style: (what stands before the brace, what stands between the braces) for each rule and each @-rule; the body of an @-rule holds its own rules."""
     out, depth, before, start, head = [], 0, 0, 0, ""
@@ -379,8 +374,8 @@ class TheFolder(unittest.TestCase):
         self.assertLess(len(data), SHAPES_BUDGET, "the shape table's script is %d bytes" % len(data))
         self.assertLess(len(gzip.compress(data, 9)), SHAPES_GZIP_BUDGET, "and %d bytes gzipped" % len(gzip.compress(data, 9)))
         self.assertNotIn(SHAPES_FILE, os.listdir(FRONT), "the table is not in web/front, whose folder has its own cap")
-        for page in ("shell.html", "lobby.html"):
-            self.assertIn('<script src="%s"></script>' % SHAPES_FILE, read("web", page), "both pages load it, as a script of their own")
+        for page in ("shell.html",):
+            self.assertIn('<script src="%s"></script>' % SHAPES_FILE, read("web", page), "the game page loads it, as a script of its own")
 
     def test_the_seat_key_reader_is_one_small_script_with_a_cap_of_its_own(self):
         import gzip
@@ -388,8 +383,8 @@ class TheFolder(unittest.TestCase):
         self.assertLess(len(data), REJOIN_KEY_BUDGET, "the seat-key reader's script is %d bytes" % len(data))
         self.assertLess(len(gzip.compress(data, 9)), REJOIN_KEY_GZIP_BUDGET, "and %d bytes gzipped" % len(gzip.compress(data, 9)))
         self.assertNotIn("rejoin_key.js", os.listdir(FRONT), "the reader is not in web/front, whose folder has its own cap")
-        for page in ("shell.html", "lobby.html"):
-            self.assertIn('<script src="rejoin_key.js"></script>', read("web", page), "both pages load it, as a script of their own")
+        for page in ("shell.html",):
+            self.assertIn('<script src="rejoin_key.js"></script>', read("web", page), "the game page loads it, as a script of its own")
 
     def test_the_pictures_picker_is_one_small_script_for_the_game_page_only(self):
         import gzip
@@ -398,7 +393,6 @@ class TheFolder(unittest.TestCase):
         self.assertLess(len(gzip.compress(data, 9)), PICKER_GZIP_BUDGET, "and %d bytes gzipped" % len(gzip.compress(data, 9)))
         self.assertNotIn(PICKER_FILE, os.listdir(FRONT), "the picker is not in web/front, whose folder has its own cap")
         self.assertIn('<script src="%s"></script>' % PICKER_FILE, read("web", "shell.html"))
-        self.assertNotIn(PICKER_FILE, read("web", "lobby.html"), "the front page's dropdown is a native one and does not load it")
 
     def test_the_font_is_a_byte_copy_of_the_games_own_with_its_licence_beside_it(self):
         for name in FONT_FILES:
@@ -439,7 +433,7 @@ class TheWayIntoTheImage(unittest.TestCase):
         self.assertIn('add_header Cache-Control "no-cache, must-revalidate" always;', block.group(1))                  # (AGENTS.md rule 6: the stylesheet is never stale)
         self.assertNotIn("expires", block.group(1))
         locations = re.findall(r"^\s*location\s+(.*?)\s*\{", conf, re.M)
-        self.assertEqual([l for l in locations if "front" in l and "four" not in l], [])                              # (the folder is served by the default rules: files, the week for pictures)
+        self.assertEqual([l for l in locations if "front" in l and "four" not in l and "/web/front/" not in l], [])                              # (the folder is served by the default rules: files, the week for pictures; /web/front/ internally rewrites to /front/)
         before = locations[:locations.index("~* \\.(html|css|js)$")]
         for l in before:
             if l.startswith("~*") and "css" in l:                                 # (an earlier pattern that names css: it must not match the stylesheet's own address; one under /hub/ does not)
@@ -511,7 +505,7 @@ class TheClay(unittest.TestCase):
         # docker/nginx.conf lets a browser keep a .png for a week without asking again, so a tile that changes under the same address stays the clean one for everybody who has been here: its address ends in
         # ?v= and the first 8 hex digits of the file's sha256, in the places that name it (a new tile fails this until they say so)
         version = hashlib.sha256(read_bytes("web", "front", "clay.png")).hexdigest()[:8]
-        for parts, count in ((("web", "lobby.html"), 1), (("web", "front", "classic.css"), 1)):
+        for parts, count in ((("web", "front", "classic.css"), 1),):
             text = read(*parts)
             self.assertEqual(len(re.findall(r"clay\.png", text)), count, "%s names the tile %d time(s)" % (parts[-1], count))
             self.assertEqual(len(re.findall(r'url\("(?:front/)?clay\.png\?v=%s"\)' % version, text)), count, "%s: the tile's address ends in ?v=%s" % (parts[-1], version))
@@ -630,8 +624,6 @@ class TheRosterAnts(unittest.TestCase):
         cls.cell_w = max(cls.at[n][0] + cls.sprites[n][1] for n in cls.order) - cls.left        # (a cell holds all seven pictures at their places)
         cls.cell_h = max(cls.at[n][1] + cls.sprites[n][2] for n in cls.order) - cls.top
         cls.sheet_w, cls.sheet_h = cls.cell_w * len(cls.order), cls.cell_h * len(cls.SHIFT)
-        cls.style = lobby_style(read("web", "lobby.html"))
-        cls.sheet = Sheet(cls.style)
 
     @classmethod
     def sprite(cls, number):
@@ -730,303 +722,9 @@ class TheRosterAnts(unittest.TestCase):
         w, h, _rows = read_png_pixels(os.path.join(FRONT, "ants.png"), alpha=True)
         self.assertEqual((w, h), (672, 656))
 
-    def test_every_page_names_the_sheet_by_its_content(self):
-        # docker/nginx.conf lets a browser keep a .png for a week without asking again, so a changed sheet under the same address stays the old one for everybody who has been here: its address ends in
-        # ?v= and the first 8 hex digits of the file's sha256 (a new sheet fails this until the page says so)
-        page = read("web", "lobby.html")
-        version = hashlib.sha256(read_bytes("web", "front", "ants.png")).hexdigest()[:8]
-        self.assertEqual(len(re.findall(r"ants\.png", page)), 1, "the page names the ants' sheet once")
-        self.assertEqual(len(re.findall(r'url\("front/ants\.png\?v=%s"\)' % version, page)), 1, "the sheet's address ends in ?v=%s" % version)
-
-    def test_the_style_draws_a_cell_of_the_sheet_in_a_box_of_the_cells_size(self):
-        sheet = self.sheet
-        self.assertEqual(self.px(sheet.value(".ant", "width")), self.cell_w)
-        self.assertEqual(self.px(sheet.value(".ant", "height")), self.cell_h)
-        background = re.fullmatch(r'url\("front/ants\.png\?v=[0-9a-f]{8}"\) no-repeat 0 0 / (calc\(\d+px \* var\(--k\)\)) (calc\(\d+px \* var\(--k\)\))', sheet.value(".ant", "background") or "")
-        self.assertIsNotNone(background, "the ant's background is the sheet from its first cell, not repeated, at k times its size")
-        self.assertEqual((self.px(background.group(1)), self.px(background.group(2))), (self.sheet_w, self.sheet_h))      # (CSS logical grid scales 4x HiDPI 3D art smoothly)
-        self.assertIsNone(sheet.value(".ant", "image-rendering"), "3D HiDPI ant sheet uses smooth filtering, never pixelated")
-        self.assertEqual(self.px(sheet.value(".slot .antbox", "height")), self.cell_h)                      # (the box that holds it: as high as a cell)
-        # the ants are drawn at a whole number of times their size, so that the pixels stay square (a phone: 2, a wide window: 3 or 4, the token that follows the pointer: 2)
-        steps = re.findall(r"--k: ([^;}]+)[;}]", self.style)
-        self.assertGreaterEqual(len(steps), 4)
-        for step in steps:
-            self.assertRegex(step.strip(), r"^[1-9]$", "--k is a whole number")
-
-    def test_the_style_moves_the_sheet_to_the_row_of_each_color(self):
-        ids = re.findall(r"\{ id: '(\w+)', name: '\w+' \}", re.search(r"var COLORS = \[(.*?)\];", read("web", "front", "lobby_rules.js"), re.S).group(1))
-        self.assertEqual(ids, list(self.SHIFT), "the lobby's colors are the sheet's rows in this order")
-        for row, color in enumerate(ids):
-            if row == 0:
-                self.assertIsNone(self.sheet.value(".ant-" + color, "background-position-y"), "the first row is where the background starts")
-            else:
-                self.assertEqual(self.px(self.sheet.value(".ant-" + color, "background-position-y")), -row * self.cell_h, color)       # (the sheet moves up by whole rows)
-        self.assertEqual(read("web", "lobby.html").count("el('span', 'ant ant-' + c.id)"), 2)                 # (the card's ant and the token that follows the pointer: the class is the color's id)
-
-    def test_the_style_plays_the_steps_of_the_games_animation_in_the_games_time(self):
-        animation = re.fullmatch(r"ant-stand (\d+)ms step-end infinite", self.sheet.value(".ant", "animation") or "")
-        self.assertIsNotNone(animation, ".ant plays ant-stand, each picture held until the next (step-end), for ever")
-        self.assertEqual(int(animation.group(1)), self.animation["total"])
-        body = [b for head, b in css_blocks(self.style) if head == "@keyframes ant-stand"]
-        self.assertEqual(len(body), 1)
-        stops = re.findall(r"([\d.]+)% \{ background-position-x: (0|calc\(-\d+px \* var\(--k\)\)); \}", body[0])
-        self.assertEqual(len(stops), len(self.animation["steps"]), "a stop for each step")
-        start = 0
-        for (percent, shift), (number, ms) in zip(stops, self.animation["steps"]):
-            moved = 0 if shift == "0" else -self.px(shift)
-            self.assertEqual(moved % self.cell_w, 0, "a whole cell")
-            self.assertEqual(moved // self.cell_w, self.order.index(number), "the step of %d ms at %s%% shows sprite %d" % (ms, percent, number))
-            self.assertAlmostEqual(float(percent), 100.0 * start / self.animation["total"], delta=0.0001, msg="where the step of sprite %d starts" % number)
-            start += ms
-        self.assertEqual(start, self.animation["total"])
-        reduced = media(self.style, "(prefers-reduced-motion: reduce)")
-        self.assertIn(".ant { animation: none; }", reduced)                                  # (a visitor who asked for less motion gets the first picture)
-        self.assertEqual((self.sheet.value(".chip .ant", "animation"), self.sheet.value(".chip .ant", "background-position-x")), ("none", "0"))      # (and the token that follows the pointer shows the first picture: it is a still)
-
-
-class ThePageUsesTheArt(unittest.TestCase):
-    def setUp(self):
-        self.page = read("web", "lobby.html")
-        self.style = lobby_style(self.page)
-        self.rules = read("web", "front", "lobby_rules.js")
-
-    def maps(self):
-        """(key, name, file, info) of each map of lobby_rules.js, in its order."""
-        block = re.search(r"var MAPS = \[(.*?)\n    \];", self.rules, re.S).group(1)
-        return [(m[0], m[1], m[2], m[3] or m[4]) for m in re.findall(r"\{ key: '([a-z]+)', name: '([A-Za-z]+)', file: '([A-Z]+\.LVL)', info: (?:'([^']*)'|\"([^\"]*)\") \}", block)]
-
-    def test_every_picture_that_the_page_names_is_in_the_folder_and_every_picture_is_used(self):
-        named = set(re.findall(r"front/([\w.-]+\.(?:png|ttf))", self.page))                 # the markup and the style name them; the script builds preview_<map>.png from a map's key
-        previews = set("preview_%s.png" % key for key in MAP_KEYS)
-        in_folder = set(os.listdir(FRONT)) - {"LibreFranklin-OFL.txt", "logo.png"} - set(STYLE_FILES) - set(LOBBY_STYLES) - set(SCRIPT_FILES) - set(UNLOADED_SCRIPTS) - set(MAPMAKER_FILES) - set(MAPMAKER_LAZY) - set(SUBMIT_LAZY) - set(PLAY_LAZY) - set(AI_LAZY) - set(CONVERT_LAZY) - set(ANTS_LAZY) - set(FILL_LAZY) - set(PICKUP_LAZY) - set(GAME_SCRIPTS)         # (the stylesheet is the other pages': tests/scripts/test_web_pages_classic.py; the lobby's own are tested with the pieces that they style; the scripts are not pictures)
-        self.assertEqual(named - in_folder, set(), "named but not in web/front/")
-        self.assertEqual(in_folder - named - previews, set(), "in web/front/ but not used by the page")
-        self.assertIn("'front/preview_' + side.mapKey + '.png'", self.page)
-
-    def test_every_img_has_the_size_of_its_file(self):
-        tags = [tag for tag in re.findall(r"<img [^>]*>", self.page) if COFFEE_IMAGE not in tag]               # (the pictures of web/front/; the coffee button is checked with the links that leave the page)
-        sources = sorted(re.search(r'src="front/([^"?]+)', tag).group(1) for tag in tags)
-        self.assertEqual(sources, ["preview_treasure.png", "qh_power.png", "qh_quickhelp.png"])      # (no logo: the page draws none; the map's picture and the two help sheets; the ants are not <img>: the style draws them from ants.png, TheRosterAnts)
-        for tag in tags:
-            source = re.search(r'src="front/([^"?]+)"', tag).group(1)                      # (no ?v= on these: a picture that changes is a new file name or a new page)
-            width = int(re.search(r'width="(\d+)"', tag).group(1))
-            height = int(re.search(r'height="(\d+)"', tag).group(1))
-            self.assertEqual(png_size(os.path.join(FRONT, source)), (width, height), source)
-            self.assertIn("alt=", tag, source)
-        shown = re.search(r'<img id="preview"[^>]*>', self.page).group(0)                   # (the script puts the map's six pictures in this one, all of one size)
-        for key in MAP_KEYS:
-            self.assertEqual(png_size(os.path.join(FRONT, "preview_%s.png" % key)), (int(re.search(r'width="(\d+)"', shown).group(1)), int(re.search(r'height="(\d+)"', shown).group(1))), key)
-
-    def test_the_maps_picture_is_square_and_never_drawn_larger_than_its_file(self):
-        width = png_size(os.path.join(FRONT, "preview_treasure.png"))[0]
-        sheet = Sheet(self.style)
-        self.assertLessEqual(int(sheet.value(".tv", "width").replace("px", "")), width)     # (the room's picture is a small one beside the map's name: 84 px, 112 px on a big screen)
-        self.assertEqual(sheet.value(".tv", "max-width"), "100%")
-        self.assertEqual(sheet.value(".tv img", "aspect-ratio"), "1")
-        for query in ("(min-width: 1500px) and (min-height: 960px)", "(max-width: 700px)", "(max-width: 374px)"):
-            for found in re.findall(r"\.tv \{ width: (\d+)px; \}", media(self.style, query)):
-                self.assertLessEqual(int(found), width, query)
-
-    def test_nothing_is_loaded_from_another_site(self):
-        scripts = re.findall(r'<script[^>]*\bsrc="([^"]*)"', self.page)
-        self.assertEqual(scripts, ["local_time.js", "alert_core.js", "rejoin_key.js", "update_notice.js", "analytics.js"] + ["front/" + name for name in SCRIPT_FILES] + ["shapes.js", "map_files.js", "home/home.js"])      # (the seat-key reader (web/rejoin_key.js), the update notice's script (web/update_notice.js), the folder's scripts, in this order, then the pages' table of the shapes (web/shapes.js) and the game page's file-fetching script (web/map_files.js, warm()), and no other)
-        self.assertEqual(len(re.findall(r"<script\b(?![^>]*ld\+json)", self.page)), len(scripts) + 1)       # (and the one inline script that is the page's; the structured data in the head runs nothing)
-        self.assertNotRegex(self.page, r'<script[^>]*type="module"')
-        for name in SCRIPT_FILES:
-            self.assertNotRegex(read("web", "front", name), r"https?://", name + " names no other site")
-        self.assertEqual(re.findall(r'<link rel="stylesheet" href="([^"]*)">', self.page), ["front/" + name for name in LOBBY_STYLES] + ["home/home.css", "home/room.css", "update_notice.css"])      # (the lobby's stylesheets of this folder, in this order, after the page's own style, then the styles of web/home/ (Home's and the Room's), and no other)
-        for name in LOBBY_STYLES:
-            self.assertNotRegex(read("web", "front", name), r"https?://|@import|url\(\s*[\"']?(?:https?:)?//", name + " names no other site")
-        self.assertNotRegex(self.page, r'<link[^>]*href="(?:https?:)?//')
-        self.assertNotRegex(self.page, r"url\(\s*[\"']?(?:https?:)?//")
-        self.assertNotIn("@import", self.page)
-        self.assertNotRegex(self.page, r"<(?:iframe|video|audio|source)[^>]*src=\"(?:https?:)?//")
-        outside = re.findall(r"<img[^>]*src=\"((?:https?:)?//[^\"]*)\"[^>]*>", self.page)               # (the one picture from another site: the owner's Buy Me a Coffee button, with the attribute that the page's COEP needs; docs/PLAY_IN_BROWSER.md, web/legal.html)
-        self.assertEqual(outside, [COFFEE_IMAGE])
-        self.assertRegex(self.page, r'<img[^>]*src="' + re.escape(COFFEE_IMAGE) + r'"[^>]*crossorigin="anonymous"')
-        for target in re.findall(r"url\(\s*[\"']?([^\"')]+)", self.style):                  # (the style's addresses: a file of this folder, its address may end in ?v=, or the select's own arrow, drawn in the page)
-            self.assertTrue(target.startswith("data:image/svg+xml,") or (target.startswith("front/") and target[len("front/"):].split("?")[0] in os.listdir(FRONT)), target)
-        for url in set(re.findall(r'href="(https?://[^"]+)"', self.page)):                  # (the links that leave the page are the repository's)
-            self.assertTrue(url == "https://github.com/dchadd427/ants" or url.startswith("https://github.com/dchadd427/ants/") or url in (COFFEE_LINK, DISCORD_LINK), url)
-        self.assertIn('<a href="' + COFFEE_LINK + '" target="_blank" rel="noopener noreferrer"><img src="' + COFFEE_IMAGE + '"', self.page)
-
-    def test_the_map_info_lines_are_the_ones_of_the_level_files(self):
-        maps = self.maps()
-        self.assertEqual([m[0] for m in maps], list(MAP_KEYS))
-        for key, _name, file, info in maps:
-            self.assertEqual(file, key.upper() + ".LVL")
-            with open(os.path.join(REPO, "Original-Ants", "Maps", file), "rb") as f:
-                head = f.read(40)
-            version, mode, minutes = struct.unpack("<IIH", head[:10])
-            description = head[10:40].split(b"\0")[0].decode("latin-1")
-            self.assertEqual(info, "%s (%d min)" % (description, minutes), key)               # what the setup screen shows in its Map Info box
-        self.assertIn("mapInfo: m.info", self.rules)                                         # (and the line under the map is that text, as it is)
-        self.assertIn("$('mapcard').setAttribute('title', side.mapInfo);", self.page)       # (and it is the title of the map's card: the picture shows the name, the kind and the minutes)
-
-    def test_the_six_maps_are_the_page_s_list_in_its_order_with_a_preview_each(self):
-        maps = self.maps()
-        self.assertEqual([m[0] for m in maps], list(MAP_KEYS))
-        self.assertEqual([m[1] for m in maps], [key.capitalize() for key in MAP_KEYS])
-        for key in MAP_KEYS:
-            self.assertIn("preview_%s.png" % key, os.listdir(FRONT))
-        self.assertIn("room: function () { return model ? model.mapFile : ''; }, originals: Rules.MAPS });", self.page)      # (the map list's fallback, when the server's list cannot be had, is the rules' list of the six)
-        self.assertNotIn("'map-other'", self.page)                                                                        # (and the drop-down, the arrows and their code are gone: one map card)
-        default = re.search(r"var DEFAULT_MAP_KEY = '([a-z]+)';", self.rules).group(1)
-        self.assertIn(default, MAP_KEYS)
-        self.assertIn('<img id="preview" src="front/preview_%s.png" alt="The map: %s"' % (default, default.capitalize()), self.page)       # (the picture that the page opens with is the default map's)
-
-    def test_the_pictures_that_are_not_seen_at_once_load_lazily_and_the_ones_that_are_do_not(self):
-        tags = [tag for tag in re.findall(r"<img [^>]*>", self.page) if COFFEE_IMAGE not in tag]               # (the pictures of web/front/; the coffee button is checked with the links that leave the page)
-        lazy = set(re.search(r'src="front/([^"]+)"', t).group(1) for t in tags if 'loading="lazy"' in t)
-        at_once = set(re.search(r'src="front/([^"]+)"', t).group(1) for t in tags if 'loading="lazy"' not in t)
-        self.assertEqual(lazy, {"qh_quickhelp.png", "qh_power.png"})                       # the two help sheets (behind "How it works")
-        self.assertEqual(at_once, {"preview_treasure.png"})                    # the map is on the screen at once, and the page downloads no logo
-        for tag in tags:
-            if 'loading="lazy"' in tag:
-                self.assertIn('decoding="async"', tag)
-
-    def test_the_font_is_declared_and_preloaded_from_the_one_file(self):
-        self.assertIn('<link rel="preload" href="front/LibreFranklin-Medium.ttf" as="font" type="font/ttf" crossorigin>', self.page)
-        self.assertRegex(self.page, r'@font-face \{ font-family: "Libre Franklin"; src: url\("front/LibreFranklin-Medium\.ttf"\) format\("truetype"\);')
-
-    def test_the_map_the_game_type_and_start_are_one_column_beside_the_colors_with_start_at_its_bottom(self):
-        """The room's body has two columns, the colors and the match; the match is a column of its own (the map, the game type, START) and START is pushed to its bottom."""
-        sheet = Sheet(self.style)
-        self.assertEqual(sheet.value(".r-body", "display"), "grid")
-        self.assertEqual(len(sheet.value(".r-body", "grid-template-columns").split("minmax(0, 1fr) ")), 2)
-        self.assertEqual((sheet.value(".side", "display"), sheet.value(".side", "flex-direction")), ("flex", "column"))
-        self.assertEqual(sheet.value(".go", "margin-top"), "auto")
-
-
-class ThePanelsThatTheMockupDidNotDraw(unittest.TestCase):
-    def setUp(self):
-        self.page = read("web", "lobby.html")
-        self.style = style_of(self.page)
-        self.sheet = Sheet(self.style)
-
-    def test_the_name_step_is_a_card_on_the_clay_with_a_banner_a_field_a_button_and_a_refusal_line(self):
-        self.assertIn('<div class="name-modal" id="name-step" role="dialog" aria-modal="true" aria-labelledby="name-step-title" hidden>', self.page)
-        self.assertIn('<div class="name-step-title" id="name-step-title">', self.page)
-        self.assertIn('<label for="name-step-input">Your name</label>', self.page)
-        self.assertIn('<input type="text" id="name-step-input" readonly aria-describedby="name-step-msg name-step-hint">', self.page)           # (the name is shown, never typed; the line under it and the hint are read with the field)
-        self.assertIn('<button type="button" id="name-step-go" class="btn">Join</button>', self.page)
-        self.assertIn('<div class="name-step-msg" id="name-step-msg" role="alert"></div>', self.page)                                    # (a name that is refused is said aloud, in the red line under the field)
-        self.assertIn('id="name-step-own"', self.page)
-        self.assertEqual(self.sheet.colors(".name-step-title", "color"), [self.sheet.tokens["gold"]])                                      # (the banner of the game's pages: gold on teal, with the bevel)
-        self.assertEqual(self.sheet.colors(".name-step-title", "background"), [self.sheet.tokens["teal"]])
-        self.assertIn("var(--sheen)", self.sheet.value(".name-step-title", "background"))
-        self.assertIn("var(--bevel)", self.sheet.value(".name-step-title", "box-shadow"))
-        self.assertEqual(self.sheet.colors(".name-step", "background"), [self.sheet.tokens["clay"]])                                       # (the card lies on the same clay as the page, as the game page's own does)
-        self.assertIn("var(--tile)", self.sheet.value(".name-step", "background"))
-        for prop, token in (("color", "bad-ink"), ("background", "bad-bg"), ("border-left", "bad-edge")):                                   # (a refused name is the page's refusal red: the tokens of every refusal of the pages)
-            self.assertEqual(self.sheet.colors(".name-step-msg", prop), [self.sheet.tokens[token]], prop)
-        self.assertEqual(self.sheet.value(".name-step-msg:empty", "display"), "none")                                                       # (and takes no room when there is nothing to say)
-        self.assertIn("NAME_MAX = 32;", self.page)
-
-    def test_a_notice_is_a_notice_and_a_hint_is_a_hint(self):
-        self.assertNotIn('id="joinhint"', self.page)                                                                 # (the line under the field of a room code is the Games list's now: web/home/games.js makes it, with the page's own .hint)
-        for selector in (".hint:empty", ".name-step-msg:empty"):
-            self.assertEqual(self.sheet.value(selector, "display"), "none", selector)
-        self.assertIn('id="banner" role="status"', self.page)                                                        # (the strip at the top: what the page changed for you, or what did not work)
-
-
-class TheCardsAtManyWidths(unittest.TestCase):
-    """What the style says for the windows from a 320 px phone to a wide screen, read without a browser: the columns of the room, the rows of the colors, the map's side and START, the lines that wrap, and the
-    order of the rules that lets the narrower ones win (web/home/room.css; a browser measures the fit: tests/scripts/web_room_in_home_browser.js)."""
-
-    def setUp(self):
-        self.page = read("web", "lobby.html")
-        self.style = lobby_style(self.page)
-        self.sheet = Sheet(self.style)
-        self.room = re.sub(r"/\*.*?\*/", "", read("web", "home", "room.css"), flags=re.S)
-        self.phone = media(self.style, "(max-width: 700px)")
-        self.on_phone = Sheet(self.phone)
-
-    def test_the_room_has_two_columns_from_701_px_and_one_under_it(self):
-        columns = self.sheet.value(".r-body", "grid-template-columns")                                           # (the colors, and the match's side: the picture, the game type, START)
-        self.assertRegex(columns, r"^minmax\(0, 1fr\) \d+px$")
-        self.assertEqual((self.on_phone.value(".r-body", "display"), self.on_phone.value(".r-body", "flex-direction")), ("flex", "column"))       # (one column: the side under the colors)
-        self.assertEqual(self.sheet.value(".hmain > #lobby", "--k"), "1")                                        # (the ants at their own size: a row has room for one)
-        self.assertEqual(self.sheet.value(".wrap", "max-width"), self.sheet.value(".bar-in", "max-width"))          # (the footer lines up with the page)
-
-    def test_the_four_colors_lie_black_green_red_blue_one_under_the_other(self):
-        rules = read("web", "front", "lobby_rules.js")
-        self.assertIn("var GRID = [3, 0, 1, 2];", rules)                                                      # (seats are Green 0, Red 1, Blue 2, Black 3: the rows lie as the four hills lie)
-        self.assertIn("GRID.forEach(function (seat) { paintCard(v.cards[seat], m); });", self.page)             # (built in this reading order, so that Tab and a screen reader follow what is on screen)
-        for selector in (".slot", ".slots", ".slot .antbox", ".slot .txt"):
-            self.assertIsNone(self.sheet.value(selector, "order"), selector + " has no CSS order")
-        self.assertEqual((self.sheet.value(".slots", "display"), self.sheet.value(".slots", "flex-direction")), ("flex", "column"))
-        self.assertEqual(self.on_phone.value(".slot .txt", "flex-direction"), "column")                         # (on a phone the color's name is over the player's)
-        self.assertEqual((self.on_phone.value(".grip", "width"), self.sheet.value(".grip", "align-self")), ("44px", "stretch"))       # (the dots are a finger's width, as high as the row)
-        self.assertIn("(max-width: 700px)", " ".join(head for head, _ in css_blocks(self.room)))
-
-    def test_the_media_rules_come_in_the_order_that_lets_the_narrower_ones_win_and_the_two_sides_of_a_break_agree(self):
-        heads = [head for head, _ in css_blocks(self.room) if re.fullmatch(r"@media \(max-width: \d+px\)", head)]       # (the blocks of one width: a block for a phone, which is also for a low window, is none of them)
-        self.assertEqual(heads, ["@media (max-width: 700px)", "@media (max-width: 374px)"], "the narrower rules come later: they win")
-        self.assertIn("@media (min-width: 701px) and (max-height: 759px)", self.room)                           # (700 and 701: the same break, seen from both sides)
-        self.assertIn("@media (max-width: 700px), (max-height: 500px)", self.room)                              # (a phone held sideways is a phone too)
-
-    def test_a_phone_upright_has_tiles_two_by_two_that_are_one_target_each_and_a_header_of_one_row(self):
-        tiles = Sheet(self.room)                                                                               # (the rules of room.css outside every @-rule: what <body class="tiles"> adds to the room)
-        self.assertEqual(tiles.value("body.tiles .slots", "grid-template-columns"), "minmax(0, 1fr) minmax(0, 1fr)")        # (two by two)
-        self.assertGreaterEqual(int(tiles.value("body.tiles .slot", "min-height").replace("px", "")), 56)      # (a tile is a target of 56 px or more)
-        self.assertEqual((tiles.value(".tap", "position"), tiles.value(".tap", "inset")), ("absolute", "0"))     # (the one button of a leader's tile covers all of it)
-        self.assertEqual(tiles.value(".tap", "z-index"), "2")                                                    # (above the tile's own words)
-        self.assertEqual(tiles.value("body.tiles .r-top .head", "display"), "none")                              # (one row: Share with the code, Rules, Leave)
-        self.assertEqual(tiles.value("body.tiles .r-top", "grid-template-columns"), "minmax(0, 1fr) auto auto")
-        for selector in ('body.tiles[data-screen="room"] .hbar .quick.host', 'body.tiles[data-screen="room"] .hbar .quick.join'):
-            self.assertEqual(tiles.value(selector, "display"), "none", selector + ": Quick host and Quick join are for people with no room")
-        self.assertEqual(tiles.value("body.tiles .pname .nm", "text-overflow"), "ellipsis")                       # (a long name ends in dots and never breaks letter by letter)
-        self.assertEqual(tiles.value("body.tiles .pname .nm", "white-space"), "nowrap")
-
-    def test_a_phone_puts_the_map_beside_its_picture_and_keeps_start_in_reach(self):
-        self.assertEqual(self.sheet.value(".maprow", "display"), "flex")                                       # (the picture beside the map's name, kind, facts and button)
-        self.assertEqual(self.on_phone.value(".go", "position"), "sticky")                                      # (START and its line are a bar at the bottom of the room's panel)
-        self.assertEqual(self.on_phone.value(".go", "bottom"), "0")
-        self.assertIn("calc(8px + env(safe-area-inset-bottom, 0px))", self.on_phone.value(".go", "padding"))      # (clear of the home bar of a phone: the page asks for the whole screen)
-        self.assertIn("viewport-fit=cover", self.page)
-        self.assertEqual((self.sheet.value(".mapcard", "display"), self.sheet.value(".mapcard", "align-items")), ("flex", "flex-start"))      # (the map card's name, kind and facts sit left of the button, in the picture's column)
-        self.assertGreaterEqual(int(self.on_phone.value(".go .btn.big", "min-height").replace("px", "")), 44)  # (START is a full touch target)
-
-    def test_the_header_of_a_phone_is_two_rows_and_the_sheet_a_bottom_sheet(self):
-        self.assertEqual(self.on_phone.value(".r-top", "display"), "grid")                                      # (the name and Leave, then Share and Rules)
-        self.assertEqual(self.on_phone.value(".r-acts", "display"), "contents")
-        self.assertEqual(self.sheet.value(".r-top .head", "min-width"), "0")
-        self.assertEqual(self.sheet.value(".r-top h2", "text-overflow"), "ellipsis")                              # (a long name never widens the header)
-        sheet = Sheet(re.sub(r"/\*.*?\*/", "", read("web", "front", "room_sheet.css"), flags=re.S))
-        phone = Sheet(media(re.sub(r"/\*.*?\*/", "", read("web", "front", "room_sheet.css"), flags=re.S), "(max-width: 700px)"))
-        self.assertEqual(sheet.value(".rs-back", "position"), "fixed")
-        self.assertEqual(phone.value(".rs-back", "place-items"), "end stretch")                                  # (the sheet lies at the bottom of the window, as wide as it)
-        self.assertEqual(phone.value(".rs", "border-radius"), "12px 12px 0 0")
-
-    def test_a_long_name_wraps_instead_of_widening_the_page(self):
-        # (a name of 32 capital letters once widened the cards by 19 px: every box on the way from the page to the name may shrink, and the word breaks)
-        for selector in (".pname", ".rmask span", ".name-step-title", ".bname", ".map-name"):
-            self.assertEqual(self.sheet.value(selector, "overflow-wrap"), "anywhere", selector)
-        for selector in (".slot .txt", ".pname", ".r-seats", ".side", ".pname .nm", ".mapcard"):
-            self.assertEqual(self.sheet.value(selector, "min-width"), "0", selector)
-        self.assertIn("minmax(0, 1fr)", self.sheet.value(".r-body", "grid-template-columns"))
-
-    def test_a_narrow_phone_keeps_the_maps_name_whole(self):
-        # the map's name (Gauntlet, Treasure) is not cut off at 320 px: under 375 px a smaller picture and a smaller name (a browser measures it)
-        narrow = Sheet(media(self.style, "(max-width: 374px)"))
-        self.assertEqual(narrow.value(".tv", "width"), "56px")
-        self.assertEqual(narrow.value(".map-name", "font-size"), "19px")
-        self.assertEqual(self.sheet.value(".map-name", "overflow-wrap"), "anywhere")                                 # (a long name of a players' map wraps)
-        self.assertEqual(self.on_phone.value(".mapcard .change", "min-height"), "44px")                          # (the one button of the card is a full touch target on a phone)
-
 
 class TheColors(unittest.TestCase):
-    """The text of the page's components is at least 4.5:1 against its background, in every state of the buttons, banners and cards. Each pair is the color of one rule against the background of another,
-    read from the style, so a color that changes is measured again; a pair whose rule is gone fails instead of passing by default."""
-
-    def setUp(self):
-        page = read("web", "lobby.html")
-        self.style = lobby_style(page) + "\n" + "\n".join(re.sub(r"/\*.*?\*/", "", read("web", "front", name), flags=re.S) for name in ("room_sheet.css", "seat_menu.css"))       # (the room, the Rules sheet and the color's menu: the sheets of the front page's room)
-        self.sheet = Sheet(self.style)
-
-    def token(self, name):
-        return self.sheet.tokens[name]
+    """Luminance helper for TheSharedStylesheet and TheClay."""
 
     @staticmethod
     def luminance(color):
@@ -1035,120 +733,6 @@ class TheColors(unittest.TestCase):
             return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
         r, g, b = (int(color[i:i + 2], 16) for i in (1, 3, 5))
         return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
-
-    def ratio(self, one, other):
-        high, low = sorted((self.luminance(one), self.luminance(other)), reverse=True)
-        return (high + 0.05) / (low + 0.05)
-
-    def check(self, pairs):
-        """Each pair is (what, (selector, property) of the text's color, (selector, property) of the background): every color of the one against every color of the other (the stops of a gradient)."""
-        for what, (text_selector, text_prop), (back_selector, back_prop) in pairs:
-            with self.subTest(what):
-                text, back = self.sheet.colors(text_selector, text_prop), self.sheet.colors(back_selector, back_prop)
-                self.assertTrue(text, "%s: the style no longer says %s of %s" % (what, text_prop, text_selector))
-                self.assertTrue(back, "%s: the style no longer says %s of %s" % (what, back_prop, back_selector))
-                for one in text:
-                    for other in back:
-                        self.assertGreaterEqual(self.ratio(one, other), 4.5, "%s: %s on %s" % (what, one, other))
-
-    def test_the_banners_buttons_and_hovered_buttons_keep_their_text_readable(self):
-        self.check((
-            ("gold title on the name step's teal banner", (".name-step-title", "color"), (".name-step-title", "background")),
-            ("cream text on a teal button", (".btn", "color"), (".btn", "background")),
-            ("cream text on a hovered button", (".btn", "color"), (".btn:hover", "background-color")),
-        ))
-
-    def test_the_black_boxes_keep_their_text_readable(self):
-        self.check((
-            ("cream text in the black box", (".panel", "color"), (".panel", "background")),
-            ("cream text in a strip", (".banner", "color"), (".banner", "background")),
-            ("cream text in the strip of a game to rejoin", (".rejoin", "color"), (".rejoin", "background")),
-            ("cream text of a toast", (".toast", "color"), (".toast", "background")),
-            ("cream text in the code's field", (".joinbox input", "color"), (".joinbox input", "background")),
-            ("cream text in the name step's field", (".name-step input", "color"), (".name-step input", "background")),
-            ("cream text of a color's mode", (".mode", "color"), (".mode", "background")),
-            ("the map card's facts", (".map-facts", "color"), (".panel", "background")),
-            ("the map card's kind chip", (".map-kind", "color"), (".map-kind", "background")),
-            ("the room code on the Share button", (".share-code", "color"), (".share-code", "background")),
-            ("the state on the Rules button", (".rules-open small", "color"), (".btn", "background")),
-            ("a hint", (".hint", "color"), (".panel", "background")),
-            ("the name step's refusal", (".name-step-msg", "color"), (".name-step-msg", "background")),
-            ("the line under START", (".go-status", "color"), (".panel", "background")),
-            ("the line that says that everyone is ready", (".go-status.ok", "color"), (".panel", "background")),
-            ("the line that says what was refused or is waited for", (".go-status.warn", "color"), (".panel", "background")),
-            ("the recording notice in the Rules sheet", (".room-notice", "color"), (".rs", "background")),
-            ("the line under a rule of the Rules sheet", (".rs-rule p", "color"), (".rs", "background")),
-            ("the rules' names and the sheet's words", (".rs", "color"), (".rs", "background")),
-            ("a choice of a color's menu", (".sm-menu", "color"), (".sm-menu", "background")),
-            ("the chosen choice of a color's menu", (".sm-item.sel", "color"), (".sm-item.sel", "background")),
-        ))
-
-    def test_the_ready_marks_keep_their_text_readable(self):
-        self.check((
-            ("the Ready mark", (".rdy-chip", "color"), (".rdy-chip", "background")),
-            ("the Not ready mark", (".rdy-chip.no", "color"), (".rdy-chip.no", "background")),
-            ("the READY button that is pressed", (".go .btn.big[aria-pressed=\"true\"]", "color"), (".go .btn.big[aria-pressed=\"true\"]", "background-color")),
-            ("the READY button that is off", (".btn", "color"), (".btn", "background")),
-            ("the mark on a card", (".rdy-chip", "color"), (".slot", "background")),
-        ))
-
-    def test_the_cards_of_the_colors_keep_their_text_readable_in_every_state(self):
-        backgrounds = (".slot", ".slot.k-open", ".slot.k-nobody", ".slot.drop")                  # a card, an open color, a color that is out, a card that a player is dragged over
-        accents = {".slot": self.sheet.colors(".slot", "--accent")}
-        for color in re.findall(r"\.slot\[data-c=\"(\w+)\"\]", self.style):
-            accents[color] = self.sheet.colors('.slot[data-c="%s"]' % color, "--accent")
-        self.assertEqual(sorted(accents), sorted([".slot", "red", "blue", "black"]), "an accent for each color (green is the card's own)")
-        for name, accent in accents.items():
-            for background in backgrounds:
-                for one in accent:
-                    for other in self.sheet.colors(background, "background"):
-                        self.assertGreaterEqual(self.ratio(one, other), 4.5, "the name of the color %s (%s) on %s" % (name, one, background))
-        texts = (("a player's name and the card's words", ".slot", "color"), ("the state of a player", ".pstat", "color"), ("a player who is in the game", ".pstat.in", "color"),
-                 ("a player whose game opens", ".pstat.wait", "color"), 
-                 ("the question of Remove", ".rmask span", "color"), ("the chip's small line", ".chip small", "color"))
-        for what, selector, prop in texts:
-            for background in backgrounds:
-                for one in self.sheet.colors(selector, prop):
-                    for other in self.sheet.colors(background, "background"):
-                        self.assertGreaterEqual(self.ratio(one, other), 4.5, "%s on %s" % (what, background))
-        self.check((
-            ("an open color's words", (".slot.k-open .pname", "color"), (".slot.k-open", "background")),
-            ("a color that is out", (".slot.k-nobody .pname", "color"), (".slot.k-nobody", "background")),
-            ("a computer player's name", (".slot.k-bot .pname", "color"), (".slot", "background")),
-            ("the tag YOU", (".you", "color"), (".you", "background")),
-            ("the tag HOST", (".htag", "color"), (".slot", "background")),
-            ("a bot's name", (".bname", "color"), (".slot", "background")),
-            ("Remove", (".rm", "color"), (".rm", "background")),
-            ("Remove under the pointer", (".rm:hover", "color"), (".rm:hover", "background")),
-            ("the question's Remove", (".rmask .rm.yes", "color"), (".rmask .rm.yes", "background")),
-            ("the question's Remove under the pointer", (".rmask .rm.yes", "color"), (".rmask .rm.yes:hover", "background")),
-            ("Keep", (".rmask .rm.keep", "color"), (".rmask .rm.keep", "background")),
-            ("Keep under the pointer", (".rmask .rm.keep", "color"), (".rmask .rm.keep:hover", "background")),
-            ("the team of a color for a player", (".tab", "color"), (".slot", "background")),
-            ("the line that says where a player drops", (".slot.drop::after", "color"), (".slot.drop::after", "background")),
-            ("the line that says where a tapped player goes", (".slot.picked-target::after", "color"), (".slot.picked-target::after", "background")),
-            ("the token that follows the pointer", (".chip", "color"), (".chip", "background")),
-            ("a team button", (".teamset button", "color"), (".teamset button", "background")),
-            ("a team button under the pointer", (".teamset button:hover", "color"), (".teamset button", "background")),
-            ("a team button that is lit", (".teamset button[aria-pressed=\"true\"]", "color"), (".teamset button[aria-pressed=\"true\"]", "background")),
-            ("a team button that is refused", (".teamset button[aria-disabled=\"true\"]", "color"), (".teamset button[aria-disabled=\"true\"]", "background")),
-        ))
-
-    def test_the_footer_keeps_its_text_readable(self):
-        self.check((
-            ("the footer's text and links", (".bar", "color"), (".bar", "background")),
-            ("the version", (".bar .ver", "color"), (".bar .ver", "background")),
-        ))
-        self.assertEqual(len(self.sheet.colors(".bar", "background")), 2)                                  # (both ends of the bar are measured)
-
-    def test_the_ink_stays_readable_on_the_clay_wherever_the_page_sets_it_there(self):
-        # the text that sits on the bare clay or on the name step's card is the ink of the pages (the tile itself, the worst place of it: TheClay)
-        self.check((
-            ("the name step's label", (".name-step label", "color"), (":root", "--clay")),
-            ("the name step's hint", (".name-step-hint", "color"), (":root", "--clay")),
-        ))
-        self.assertEqual(self.sheet.colors("body", "color"), [self.token("ink")])                           # (and the page's own text, where nothing says another color, is that ink)
-        self.assertGreaterEqual(self.ratio(self.token("ink"), self.token("clay")), 4.5)
 
 
 if __name__ == "__main__":

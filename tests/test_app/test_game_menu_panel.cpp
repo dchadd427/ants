@@ -27,7 +27,11 @@ public:
         values[gm::kShowFps] = 0;
         values[gm::kShowPing] = 0;
         values[gm::kHudArt] = 0;
+        values[gm::kGraphicsQuality] = gm::kDefaultGraphicsQuality;
+        values[gm::kShadows] = 1;
         values[gm::kScroll] = 50;
+        values[gm::kZoomEnabled] = 1;
+        values[gm::kCursorSize] = 50;
         values[gm::kChat] = 1;
         values[gm::kQuickHelpAtStart] = 1;
         texts[0] = "Now you are in for it!";
@@ -460,9 +464,9 @@ int test_menu_panel(int& checks) {
         check(rows_in_view > 0 && find_item(top, Part::Word, gm::kHudArt) == nullptr, "Video: the first rows are in the well, the last one is below it (not a place to click)");
         rig.panel.on_wheel(1);
         check(rig.panel.scroll() == 0, "a wheel up at the top stays at the top");
-        for (int i = 0; i < 20; ++i) rig.panel.on_wheel(-1);
+        for (int i = 0; i < 26; ++i) rig.panel.on_wheel(-1);
         const int bottom = rig.panel.scroll();
-        check(bottom > 0 && find_item(rig.items(), Part::Word, gm::kHudArt, 0) != nullptr, "scrolled to the end: the last row is there");
+        check(bottom > 0 && find_item(rig.items(), Part::Slider, gm::kCursorSize) != nullptr, "scrolled to the end: the last row is there");
         rig.panel.on_wheel(-1);
         check(rig.panel.scroll() == bottom, "...and no further");
         rig.tab(0);

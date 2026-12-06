@@ -24,6 +24,7 @@
 #include "ants_app/config_store.hpp"
 #include "ants_app/game_menu.hpp"
 #include "ants_app/hud.hpp"
+#include "ants_app/render3d/renderer_3d.hpp"
 #include "ants_app/screen_controls.hpp"
 #include "ants_test_paths.hpp"
 
@@ -123,7 +124,7 @@ void test_table() {
     std::printf("[table] the one list of rows\n");
     size_t count = 0;
     const gm::Row* rows = gm::rows(count);
-    check(count == 24, "twenty-four rows");
+    check(count == 27, "twenty-seven rows");
     for (size_t i = 0; i < count; ++i) {
         const gm::Row& row = rows[i];
         check(gm::find_row(row.id) == &row, std::string("row ") + row.key + " is found by its id");
@@ -145,9 +146,9 @@ void test_table() {
               "the picture row has one word for each row of the shape table, in its order, and the web's default shape as its default");
         check(picture != nullptr && std::string(picture->hint) == "The shape of the picture; the match goes on", "the picture row's hint says what the dropdown does (the page lists the shapes, from its own copy of the table)");
     }
-    check(gm::find_row(0) == nullptr && gm::find_row(13) == nullptr && gm::find_row(26) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (13 was the original's options window: it is gone)");
+    check(gm::find_row(0) == nullptr && gm::find_row(13) == nullptr && gm::find_row(29) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (13 was the original's options window: it is gone)");
     check(gm::find_row(gm::kMaster)->def == 100 && gm::find_row(gm::kMusic)->def == 65 && gm::find_row(gm::kEffects)->def == 100 && gm::find_row(gm::kScroll)->def == 50, "the defaults are the original's (Master 100: nothing changes)");
-    check((gm::find_row(gm::kMaster)->show & gm::kShowNew) && (gm::find_row(gm::kMute)->show & gm::kShowNew) && (gm::find_row(gm::kAntHealth)->show & gm::kShowNew) && (gm::find_row(gm::kHealthStyle)->show & gm::kShowNew) && (gm::find_row(gm::kHealthChanges)->show & gm::kShowNew) && (gm::find_row(gm::kShowPing)->show & gm::kShowNew) && (gm::find_row(gm::kHudArt)->show & gm::kShowNew) && !(gm::find_row(gm::kMusic)->show & gm::kShowNew), "exactly the five new rows carry the new tag");
+    check((gm::find_row(gm::kMaster)->show & gm::kShowNew) && (gm::find_row(gm::kMute)->show & gm::kShowNew) && (gm::find_row(gm::kAntHealth)->show & gm::kShowNew) && (gm::find_row(gm::kHealthStyle)->show & gm::kShowNew) && (gm::find_row(gm::kHealthChanges)->show & gm::kShowNew) && (gm::find_row(gm::kShowPing)->show & gm::kShowNew) && (gm::find_row(gm::kHudArt)->show & gm::kShowNew) && (gm::find_row(gm::kGraphicsQuality)->show & gm::kShowNew) && (gm::find_row(gm::kShadows)->show & gm::kShowNew) && (gm::find_row(gm::kZoomEnabled)->show & gm::kShowNew) && !(gm::find_row(gm::kMusic)->show & gm::kShowNew), "the new rows carry the new tag");
     {   // Damage & heal numbers: one On / Off row in Video right after "Show health as", on by default, in a match and while watching, in both skins
         const gm::Row* row = gm::find_row(gm::kHealthChanges);
         check(row != nullptr && std::string(row->key) == "health_changes" && std::string(row->label) == "Damage & heal numbers" && row->section == gm::Section::Video && row->kind == gm::Kind::Switch &&
@@ -236,6 +237,32 @@ void test_table() {
         }
         check(ping_at < n_rows && row_at == ping_at + 1, "...right after Show ping");
     }
+    {   // Graphics quality & Shadows: right after HUD art, in Video, in both skins and while watching
+        const gm::Row* gq = gm::find_row(gm::kGraphicsQuality);
+        check(gq != nullptr && std::string(gq->key) == "graphics_quality" && std::string(gq->label) == "Graphics quality" && gq->section == gm::Section::Video && gq->kind == gm::Kind::Choice &&
+                  gq->min == 0 && gq->max == 2 && gq->def == gm::kDefaultGraphicsQuality && std::string(gq->words) == "Low|Medium|High" &&
+                  (gq->show & gm::kShowWatch) && (gq->show & gm::kShowWeb) && (gq->show & gm::kShowDesktop) && (gq->show & gm::kShowNew),
+              "the Graphics quality row: a Low/Medium/High choice in Video, in both skins and in a recording");
+        const gm::Row* sh = gm::find_row(gm::kShadows);
+        check(sh != nullptr && std::string(sh->key) == "shadows" && std::string(sh->label) == "Shadows" && sh->section == gm::Section::Video && sh->kind == gm::Kind::Switch &&
+                  sh->min == 0 && sh->max == 1 && sh->def == 1 && std::string(sh->words) == "On|Off" &&
+                  (sh->show & gm::kShowWatch) && (sh->show & gm::kShowWeb) && (sh->show & gm::kShowDesktop) && (sh->show & gm::kShowNew),
+              "the Shadows row: an On/Off switch in Video, On by default, in both skins and in a recording");
+        size_t n_rows = 0;
+        const gm::Row* all = gm::rows(n_rows);
+        size_t hud_at = n_rows, gq_at = n_rows, sh_at = n_rows;
+        for (size_t i = 0; i < n_rows; ++i) {
+            if (all[i].id == gm::kHudArt) hud_at = i;
+            if (all[i].id == gm::kGraphicsQuality) gq_at = i;
+            if (all[i].id == gm::kShadows) sh_at = i;
+        }
+        check(hud_at < n_rows && gq_at == hud_at + 1 && sh_at == gq_at + 1, "Graphics quality and Shadows come right after HUD art");
+        const gm::Row* zm = gm::find_row(gm::kZoomEnabled);
+        check(zm != nullptr && std::string(zm->key) == "zoom_enabled" && std::string(zm->label) == "Map zoom" && zm->section == gm::Section::Video && zm->kind == gm::Kind::Switch &&
+                  zm->min == 0 && zm->max == 1 && zm->def == 1 && std::string(zm->words) == "On|Off" &&
+                  (zm->show & gm::kShowWatch) && (zm->show & gm::kShowWeb) && (zm->show & gm::kShowDesktop) && (zm->show & gm::kShowNew),
+              "the Map zoom row: an On/Off switch in Video, On by default, in both skins and in a recording");
+    }
     check((gm::find_row(gm::kMaster)->show & gm::kShowLive) && !(gm::find_row(gm::kMusic)->show & gm::kShowLive), "Master volume acts while it is dragged, the original's sliders at the release");
 
     for (const bool watching : {false, true}) {
@@ -243,7 +270,10 @@ void test_table() {
             const std::string json = gm::describe_json(watching, web);
             Json reader(json);
             check(reader.valid(), std::string("the JSON is valid (watching ") + (watching ? "yes" : "no") + ", " + (web ? "web" : "desktop") + ")");
-            check(has(json, "\"key\":\"master\"") && has(json, "\"key\":\"mute\"") && has(json, "\"key\":\"ant_health\"") && has(json, "\"key\":\"ant_health_style\"") && has(json, "\"key\":\"health_changes\"") && has(json, "\"key\":\"hud_art\"") && !has(json, "hp_numbers") && has(json, "\"key\":\"scroll\""), "the sound and video rows are there");
+            check(has(json, "\"key\":\"master\"") && has(json, "\"key\":\"mute\"") && has(json, "\"key\":\"ant_health\"") && has(json, "\"key\":\"ant_health_style\"") && has(json, "\"key\":\"health_changes\"") && has(json, "\"key\":\"hud_art\"") && has(json, "\"key\":\"graphics_quality\"") && has(json, "\"key\":\"shadows\"") && has(json, "\"key\":\"zoom_enabled\"") && !has(json, "hp_numbers") && has(json, "\"key\":\"scroll\""), "the sound and video rows are there");
+            check(has(json, web ? "\"key\":\"graphics_quality\",\"sec\":\"video\",\"kind\":\"choice\",\"label\":\"Graphics quality\",\"hint\":\"3D shadow and shader detail; Low scales WebGL resolution\",\"min\":0,\"max\":2,\"def\":1"
+                                : "\"key\":\"graphics_quality\",\"sec\":\"video\",\"kind\":\"choice\",\"label\":\"Graphics quality\",\"hint\":\"3D shadow and shader detail; Low scales WebGL resolution\",\"min\":0,\"max\":2,\"def\":2"),
+                  "Graphics quality JSON default is Medium (1) on web and High (2) on desktop");
             check(has(json, "\"key\":\"show_ping\"") == !watching, "Show ping is in a match of a seat and not in a recording, in both skins");
             check(has(json, "\"key\":\"show_fps\""), "Show FPS is in a match and in a recording, in both skins");
             check(has(json, "\"id\":\"quickchat\"") == !watching && has(json, "\"key\":\"quickchat_one\",\"sec\":\"quickchat\",\"kind\":\"text\"") == !watching && !has(json, "options_window"), "the Quick Chat section is in a match and not in a recording, and the original's options window is not a row");
@@ -424,6 +454,56 @@ void test_settings() {
         gm::MenuSettings classic;
         classic.load(store);
         check(!classic.hud_art_new && store.get_string("hud_art", "", 8) == "classic", "classic is written under hud_art and read back");
+    }
+    {   // Graphics quality & Shadows: defaults, round trips, numeric/case-insensitive parsing, and invalid fallbacks
+        check(defaults.graphics_quality == gm::kDefaultGraphicsQuality && defaults.shadows, "graphics_quality defaults to platform preset and shadows default on");
+        check(std::string(gm::MenuSettings::key(gm::kGraphicsQuality)) == "graphics_quality" && std::string(gm::MenuSettings::key(gm::kShadows)) == "shadows", "keys for graphics_quality and shadows");
+        const std::pair<int32_t, const char*> qualities[] = {{0, "low"}, {1, "medium"}, {2, "high"}};
+        for (const auto& q : qualities) {
+            ConfigStore each;
+            gm::MenuSettings out;
+            out.graphics_quality = q.first;
+            out.write(each, gm::kGraphicsQuality);
+            check(each.get_string("graphics_quality", "", 16) == q.second, std::string("writes graphics_quality=") + q.second);
+            gm::MenuSettings in;
+            in.graphics_quality = (q.first + 1) % 3;
+            in.load(each);
+            check(in.graphics_quality == q.first, std::string("round trip of graphics_quality=") + q.second);
+        }
+        {
+            ConfigStore numeric;
+            numeric.set_string("graphics_quality", "0");
+            numeric.set_string("shadows", "off");
+            gm::MenuSettings in;
+            in.load(numeric);
+            check(in.graphics_quality == 0 && !in.shadows, "numeric graphics_quality=0 and shadows=off load cleanly");
+            numeric.set_string("graphics_quality", "1");
+            numeric.set_string("shadows", "0");
+            in.load(numeric);
+            check(in.graphics_quality == 1 && !in.shadows, "numeric graphics_quality=1 and shadows=0 load cleanly");
+            numeric.set_string("graphics_quality", "HIGH");
+            numeric.set_string("shadows", "on");
+            in.load(numeric);
+            check(in.graphics_quality == 2 && in.shadows, "case-insensitive graphics_quality=HIGH and shadows=on load cleanly");
+            numeric.set_string("graphics_quality", "ultra");
+            numeric.set_string("shadows", "maybe");
+            in.load(numeric);
+            check(in.graphics_quality == gm::kDefaultGraphicsQuality && in.shadows, "invalid graphics_quality and shadows fall back to defaults");
+        }
+        for (const bool on : {true, false}) {
+            ConfigStore each;
+            gm::MenuSettings out;
+            out.shadows = on;
+            out.zoom_enabled = on;
+            out.write(each, gm::kShadows);
+            out.write(each, gm::kZoomEnabled);
+            gm::MenuSettings in;
+            in.shadows = !on;
+            in.zoom_enabled = !on;
+            in.load(each);
+            check(in.shadows == on && each.get_string("shadows", "", 8) == (on ? "on" : "off"), std::string("round trip of shadows=") + (on ? "on" : "off"));
+            check(in.zoom_enabled == on && each.get_string("zoom_enabled", "", 8) == (on ? "on" : "off"), std::string("round trip of zoom_enabled=") + (on ? "on" : "off"));
+        }
     }
     for (const When w : {When::Hurt, When::All, When::Off}) {
         for (const Style st : {Style::Bar, Style::Number}) {
@@ -621,6 +701,25 @@ void test_values() {
         check(!app.game_menu_set(gm::kHudArt, 2) && !app.game_menu_set(gm::kHudArt, -1) && app.game_menu_get(gm::kHudArt) == 1 && app.hud().art() == nullptr, "a word that the row does not have is refused");
         check(app.game_menu_set(gm::kHudArt, 0) && app.game_menu_get(gm::kHudArt) == 0 && app.hud().art() != nullptr && has(read_file(file), "hud_art=new\n"), "New gives it back, and is written");
         check(app.game_menu_set(gm::kHudArt, 1), "(Classic again, for the file)");
+        check(app.game_menu_get(gm::kGraphicsQuality) == gm::kDefaultGraphicsQuality &&
+                  app.renderer().graphics_quality_3d() == static_cast<render3d::GraphicsQuality>(gm::kDefaultGraphicsQuality),
+              "Graphics quality starts at platform default and reaches the renderer");
+        check(app.game_menu_set(gm::kGraphicsQuality, 0) && app.game_menu_get(gm::kGraphicsQuality) == 0 &&
+                  app.renderer().graphics_quality_3d() == render3d::GraphicsQuality::Low && has(read_file(file), "graphics_quality=low\n"),
+              "Graphics quality Low updates the renderer and is written");
+        check(!app.game_menu_set(gm::kGraphicsQuality, -1) && !app.game_menu_set(gm::kGraphicsQuality, 3) && app.game_menu_get(gm::kGraphicsQuality) == 0,
+              "out-of-range Graphics quality values are refused");
+        check(app.game_menu_set(gm::kGraphicsQuality, 1) && app.renderer().graphics_quality_3d() == render3d::GraphicsQuality::Medium && has(read_file(file), "graphics_quality=medium\n"),
+              "Graphics quality Medium updates the renderer and is written");
+        check(app.game_menu_set(gm::kGraphicsQuality, 0), "(Low again, for reload verification)");
+        check(app.game_menu_get(gm::kShadows) == 1 && app.menu_settings().shadows && app.renderer().shadows_3d(), "Shadows start On in menu and renderer");
+        check(app.game_menu_set(gm::kShadows, 0) && app.game_menu_get(gm::kShadows) == 0 && !app.menu_settings().shadows && !app.renderer().shadows_3d() && has(read_file(file), "shadows=off\n"),
+              "Shadows Off updates the renderer and is written");
+        check(!app.game_menu_set(gm::kShadows, -1) && !app.game_menu_set(gm::kShadows, 2) && app.game_menu_get(gm::kShadows) == 0,
+              "out-of-range Shadows values are refused");
+        check(app.game_menu_set(gm::kShadows, 1) && app.renderer().shadows_3d() && has(read_file(file), "shadows=on\n"),
+              "Shadows On updates the renderer and is written");
+        check(app.game_menu_set(gm::kShadows, 0), "(Off again, for reload verification)");
         check(app.game_menu_get(gm::kShowPing) == 0 && !app.menu_settings().show_ping, "Show ping starts Off");
         check(app.game_menu_set(gm::kShowPing, 1) && app.game_menu_get(gm::kShowPing) == 1 && app.menu_settings().show_ping && has(read_file(file), "show_ping=on\n"), "...goes on, and that is written");
         check(!app.game_menu_set(gm::kShowPing, 2) && !app.game_menu_set(gm::kShowPing, -1) && app.game_menu_get(gm::kShowPing) == 1, "a word that the row does not have is refused");
@@ -675,6 +774,8 @@ void test_values() {
             check(app.game_menu_get(gm::kHealthChanges) == 0, "...and so does the switch of the damage and heal numbers");
             check(app.game_menu_get(gm::kShowPing) == 1 && app.menu_settings().show_ping, "...and Show ping");
             check(app.game_menu_get(gm::kHudArt) == 1 && app.hud().art() == nullptr, "...and the choice of the original's HUD art, which the HUD then draws");
+            check(app.game_menu_get(gm::kGraphicsQuality) == 0 && app.renderer().graphics_quality_3d() == render3d::GraphicsQuality::Low, "...and Graphics quality comes back into the renderer");
+            check(app.game_menu_get(gm::kShadows) == 0 && !app.renderer().shadows_3d(), "...and Shadows Off comes back into the renderer");
             check(app.game_menu_get(gm::kMusic) == 30 && app.game_menu_get(gm::kScroll) == 12, "and the original's");
         }
     }
@@ -999,6 +1100,81 @@ void test_show_fps_start() {
     }
 }
 
+void test_graphics_start() {
+    std::printf("[graphics] the settings file, --quality, --no-shadows and --shadows\n");
+    const auto start = [](Application& app, bool q_given, int32_t q_val, bool s_given, bool s_val, const std::string& settings) {
+        const QuietStdout quiet;
+        SDL_Init(SDL_INIT_VIDEO);
+        ApplicationConfig cfg = base_config(Aspect::Wide16x9);
+        cfg.screenshot_path = "never_written.png";
+        cfg.screenshot_frames = 1 << 30;
+        cfg.graphics_quality_given = q_given;
+        cfg.graphics_quality = q_val;
+        cfg.shadows_given = s_given;
+        cfg.shadows = s_val;
+        cfg.settings_path = settings;
+        return app.init(cfg);
+    };
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / ("ants_graphics_" + std::to_string(static_cast<long long>(SDL_GetTicks())) + ".ini");
+    {
+        std::ofstream out(file);
+        out << "graphics_quality=low\nshadows=off\n";
+    }
+    {
+        Application app;
+        check(start(app, false, 2, false, true, file.string()) &&
+                  app.game_menu_get(gm::kGraphicsQuality) == 0 && app.renderer().graphics_quality_3d() == render3d::GraphicsQuality::Low &&
+                  app.game_menu_get(gm::kShadows) == 0 && !app.renderer().shadows_3d(),
+              "settings file low/off reaches menu and renderer");
+    }
+    {
+        Application app;
+        check(start(app, true, 1, true, true, file.string()) &&
+                  app.game_menu_get(gm::kGraphicsQuality) == 1 && app.renderer().graphics_quality_3d() == render3d::GraphicsQuality::Medium &&
+                  app.game_menu_get(gm::kShadows) == 1 && app.renderer().shadows_3d(),
+              "CLI overrides apply for this run");
+        check(read_file(file) == "graphics_quality=low\nshadows=off\n", "...without modifying the settings file");
+    }
+    std::error_code ignored;
+    std::filesystem::remove(file, ignored);
+    {   // the command line
+        std::vector<std::string> args;
+        std::vector<char*> st;
+        const auto parse = [&](std::vector<std::string> a) {
+            args = std::move(a);
+            st.clear();
+            for (std::string& x : args) st.push_back(x.data());
+            st.push_back(nullptr);
+            return Application::parse_arguments(static_cast<int>(args.size()), st.data());
+        };
+        ApplicationConfig c = parse({"ants"});
+        check(c.graphics_quality == gm::kDefaultGraphicsQuality && !c.graphics_quality_given && c.shadows && !c.shadows_given && c.startup_error.empty(),
+              "defaults when neither --quality nor --no-shadows is passed");
+        c = parse({"ants", "--quality", "low"});
+        check(c.graphics_quality == 0 && c.graphics_quality_given && c.startup_error.empty(), "--quality low");
+        c = parse({"ants", "--quality", "MEDIUM"});
+        check(c.graphics_quality == 1 && c.graphics_quality_given && c.startup_error.empty(), "--quality MEDIUM");
+        c = parse({"ants", "--quality", "high"});
+        check(c.graphics_quality == 2 && c.graphics_quality_given && c.startup_error.empty(), "--quality high");
+        c = parse({"ants", "--quality", "ultra"});
+        check(c.startup_error == "--quality needs low, medium or high" && !c.graphics_quality_given, "--quality with invalid value is refused");
+        c = parse({"ants", "--quality"});
+        check(c.startup_error == "--quality needs low, medium or high", "--quality with no value is refused");
+        c = parse({"ants", "--no-shadows"});
+        check(!c.shadows && c.shadows_given && c.startup_error.empty(), "--no-shadows");
+        c = parse({"ants", "--no-shadows", "--shadows", "on"});
+        check(c.shadows && c.shadows_given && c.startup_error.empty(), "--shadows on overrides --no-shadows");
+        c = parse({"ants", "--shadows", "maybe"});
+        check(c.startup_error == "--shadows needs on or off" && !c.shadows_given, "--shadows with invalid value is refused");
+        c = parse({"ants", "--no-zoom"});
+        check(!c.zoom_enabled && c.zoom_enabled_given && c.startup_error.empty(), "--no-zoom");
+        c = parse({"ants", "--no-zoom", "--zoom-enabled", "on"});
+        check(c.zoom_enabled && c.zoom_enabled_given && c.startup_error.empty(), "--zoom-enabled on overrides --no-zoom");
+        c = parse({"ants", "--zoom-enabled", "maybe"});
+        check(c.startup_error == "--zoom-enabled needs on or off" && !c.zoom_enabled_given, "--zoom-enabled with invalid value is refused");
+    }
+}
+
 void test_input() {
     std::printf("[input] the game takes nothing while the panel is up\n");
     AppRig rig(Aspect::Wide16x9, 1.0f, false, std::string(), true, true);
@@ -1172,6 +1348,7 @@ int main(int argc, char* argv[]) {
     test_hud_art();
     test_show_ping_start();
     test_show_fps_start();
+    test_graphics_start();
     g_failures += test_menu_panel(g_checks);
     test_input();
     test_acts();

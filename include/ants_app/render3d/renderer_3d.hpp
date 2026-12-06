@@ -52,6 +52,18 @@ enum class LightingPreset : uint8_t {
     Overcast = 4
 };
 
+enum class GraphicsQuality : uint8_t {
+    Low = 0,
+    Medium = 1,
+    High = 2
+};
+
+#if defined(__EMSCRIPTEN__)
+inline constexpr GraphicsQuality kDefaultGraphicsQuality = GraphicsQuality::Medium;
+#else
+inline constexpr GraphicsQuality kDefaultGraphicsQuality = GraphicsQuality::High;
+#endif
+
 struct Render3DViewParams {
     int32_t canvas_w{640};
     int32_t canvas_h{480};
@@ -70,6 +82,8 @@ struct Render3DViewParams {
     float time_sec{0.0f};
     bool show_tile_grid{false};
     LightingPreset lighting_preset{LightingPreset::Day};
+    GraphicsQuality graphics_quality{kDefaultGraphicsQuality};
+    bool shadows_enabled{true};
     FlyoverCamera3D flyover{};
 };
 
@@ -111,10 +125,28 @@ public:
     static constexpr float kCos53 = kCosTheta;
     static constexpr float kLift = render3d::kLift;
 #if defined(__EMSCRIPTEN__)
-    static constexpr int32_t kShadowMapSize = 2048;
+    static constexpr int32_t kShadowMapSize = 1536;
 #else
     static constexpr int32_t kShadowMapSize = 4096;
 #endif
+
+    static constexpr int32_t shadow_map_size_for(GraphicsQuality quality) noexcept {
+#if defined(__EMSCRIPTEN__)
+        switch (quality) {
+            case GraphicsQuality::Low:    return 768;
+            case GraphicsQuality::Medium: return 1024;
+            case GraphicsQuality::High:   return 1536;
+        }
+        return 1024;
+#else
+        switch (quality) {
+            case GraphicsQuality::Low:    return 1024;
+            case GraphicsQuality::Medium: return 2048;
+            case GraphicsQuality::High:   return 4096;
+        }
+        return 4096;
+#endif
+    }
 
     Renderer3D() = default;
     ~Renderer3D();
@@ -163,7 +195,8 @@ public:
     uint64_t approx_vram_bytes() const noexcept;
 
 private:
-    bool init_shadow_target(std::string* error_out);
+    bool init_shadow_target(int32_t size, std::string* error_out);
+    bool init_shadow_fallback();
     void destroy_shadow_target() noexcept;
     void upload_instances(size_t& items_offset_out);
     void bind_instance_attribs(const GlModelAsset& asset, uint32_t base_instance);
@@ -175,7 +208,8 @@ private:
                          float time_sec,
                          uint32_t& draw_calls_io);
     void draw_shadow_pass(size_t items_offset,
-                          const float light_view_proj[16]);
+                          const float light_view_proj[16],
+                          bool include_grass);
 
     ModelPackBundle bundle_;
     TextureLibrary3D tex_lib_;
@@ -200,6 +234,8 @@ private:
 
     gl::GLuint shadow_fbo_{0};
     gl::GLuint shadow_tex_{0};
+    gl::GLuint shadow_fallback_tex_{0};
+    int32_t shadow_map_size_{shadow_map_size_for(kDefaultGraphicsQuality)};
     float cached_light_vp_[16]{};
     float last_shadow_cx_{-1e9f};
     float last_shadow_cz_{-1e9f};
@@ -211,9 +247,14 @@ private:
     bool last_shadow_fog_{false};
     uint8_t last_shadow_hud_team_{255u};
     LightingPreset last_shadow_lighting_{LightingPreset::Day};
+    GraphicsQuality last_shadow_quality_{kDefaultGraphicsQuality};
+    bool last_shadow_grass_{false};
     size_t last_shadow_units_{0};
     size_t last_shadow_items_{0};
+    uint64_t last_shadow_pose_hash_{0};
     bool shadow_valid_{false};
+    bool shadow_target_failed_{false};
+    int32_t failed_shadow_size_{0};
 
     std::vector<TerrainGlow> glows_;
     std::vector<WaterRipple> ripples_;

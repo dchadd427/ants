@@ -138,7 +138,7 @@ def pages():
 class TheSitesPages(unittest.TestCase):
     def test_the_pages_are_the_ones_that_the_image_serves(self):
         found = sorted(pages())
-        self.assertEqual(found, ["asset_catalog/index.html", "changelog.html (generated from CHANGELOG.md)", "web/404.html", "web/50x.html", "web/admin.html", "web/legal.html", "web/lobby.html", "web/map_pages/page.html", "web/mapmaker.html", "web/match.html", "web/matches.html", "web/shell.html"],
+        self.assertEqual(found, ["asset_catalog/index.html", "changelog.html (generated from CHANGELOG.md)", "web/404.html", "web/50x.html", "web/admin.html", "web/legal.html", "web/map_pages/page.html", "web/mapmaker.html", "web/match.html", "web/matches.html", "web/shell.html"],
                          "the site has a page that this list does not name (or lost one): a new page needs the Classic look too (link /front/classic.css), then name it here")
 
     def test_every_page_is_in_the_classic_look_but_the_pending_ones(self):
@@ -180,13 +180,6 @@ class TheReleasePlates(unittest.TestCase):
 
 
 class TheInlineCopies(unittest.TestCase):
-    def test_the_front_pages_colors_are_the_stylesheets(self):
-        shared = tokens_of(read("web", "front", "classic.css"))
-        lobby = read("web", "lobby.html")
-        own = tokens_of(lobby[:lobby.index("</style>")])
-        for name in TOKENS:
-            self.assertEqual(own.get(name), shared[name], "--%s of web/lobby.html is not the stylesheet's" % name)
-
     def test_a_page_that_links_the_stylesheet_does_not_make_colors_of_its_own(self):
         shared = tokens_of(read("web", "front", "classic.css"))
         for name, page in sorted(pages().items()):

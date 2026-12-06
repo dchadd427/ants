@@ -340,6 +340,8 @@ public:
     // Input task (Ants.exe INPUT, every 50 ms): edge scrolling with the pointer and the minimap drag; see edge_scroll.hpp. `map_w` / `map_h`
     // are the map's size in tiles. Returns true when the view moved. Nothing happens while a dialog is open or the left button is captured.
     bool input_tick(ViewportCamera& camera, uint32_t map_w, uint32_t map_h, int32_t mouse_x, int32_t mouse_y);
+    /// Continuous per-frame smooth edge scrolling and minimap panning for 3D mode (integrates dt at the same scroll rate as 50 ms classic ticks).
+    bool input_tick_smooth(ViewportCamera& camera, uint32_t map_w, uint32_t map_h, int32_t mouse_x, int32_t mouse_y, float dt);
     /// The countdown card is the only dialog that is up (protocol 21): the chat is open behind it
     bool countdown_takes_chat() const noexcept {
         return show_match_start_modal_ && match_countdown_ && !show_quit_dialog_ && !show_quick_help_ && alliance_dialog_ == AllianceDialog::None;

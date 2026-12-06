@@ -1190,10 +1190,6 @@ class TheDocumentsSayWhatTheCodeDoes(unittest.TestCase):
         self.assertTrue(sent <= listed, sent - listed)
         self.assertIn("quota", sent)
 
-    def test_the_wording_of_the_page_for_the_code_is_calm_and_the_page_has_it(self):
-        with open(os.path.join(REPO, "web", "home", "chat.js"), encoding="utf-8") as f:
-            self.assertIn("quota: 'You have chatted a lot, try again later'", f.read())
-
     def test_the_command_line_says_what_it_does_at_its_top(self):
         self.assertIn("python -m hub.admin status", admin.__doc__)
         self.assertIn("python -m hub.admin purge [--keep-lines N]", admin.__doc__)

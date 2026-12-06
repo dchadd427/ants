@@ -74,7 +74,12 @@ private:
 } // anonymous namespace
 
 std::vector<uint8_t> Sprite::to_rgba32(const std::array<ColorRGBA, 256>& pal) const {
-    std::vector<uint8_t> out(static_cast<size_t>(width) * height * 4);
+    const size_t pixel_count = static_cast<size_t>(width) * static_cast<size_t>(height);
+    std::vector<uint8_t> out(pixel_count * 4u, 0u);
+    if (width == 0 || height == 0 || pitch == 0 || pitch < width || pixels.empty() ||
+        static_cast<uint64_t>(height) * static_cast<uint64_t>(pitch) > static_cast<uint64_t>(pixels.size())) {
+        return out;
+    }
     for (uint32_t y = 0; y < height; ++y) {
         const uint8_t* src_row = pixels.data() + (static_cast<size_t>(y) * pitch);
         uint8_t* dst_row = out.data() + (static_cast<size_t>(y) * width * 4);
@@ -91,7 +96,12 @@ std::vector<uint8_t> Sprite::to_rgba32(const std::array<ColorRGBA, 256>& pal) co
 }
 
 std::vector<ColorRGBA> Sprite::to_rgba(const std::array<ColorRGBA, 256>& pal) const {
-    std::vector<ColorRGBA> out(static_cast<size_t>(width) * height);
+    const size_t pixel_count = static_cast<size_t>(width) * static_cast<size_t>(height);
+    std::vector<ColorRGBA> out(pixel_count, ColorRGBA{0, 0, 0, 0});
+    if (width == 0 || height == 0 || pitch == 0 || pitch < width || pixels.empty() ||
+        static_cast<uint64_t>(height) * static_cast<uint64_t>(pitch) > static_cast<uint64_t>(pixels.size())) {
+        return out;
+    }
     for (uint32_t y = 0; y < height; ++y) {
         const uint8_t* src_row = pixels.data() + (static_cast<size_t>(y) * pitch);
         ColorRGBA* dst_row = out.data() + (static_cast<size_t>(y) * width);
@@ -110,6 +120,11 @@ Sprite Sprite::create_horizontal_flip(uint32_t new_id) const {
     flip.height = height;
     flip.name = name;
     flip.filename = filename;
+    if (width == 0 || height == 0 || pitch == 0 || pitch < width || pixels.empty() ||
+        static_cast<uint64_t>(height) * static_cast<uint64_t>(pitch) > static_cast<uint64_t>(pixels.size())) {
+        flip.pitch = 0;
+        return flip;
+    }
     flip.pixels.resize(static_cast<size_t>(pitch) * height, 0);
 
     mirror_pixel_buffer(pixels.data(), flip.pixels.data(), width, height, pitch);

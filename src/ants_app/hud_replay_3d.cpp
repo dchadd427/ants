@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include "ants_app/text_layout.hpp"
 
@@ -11,171 +12,17 @@ namespace ants::app::hud_3d {
 
 namespace {
 
-using assets::ColorRGBA;
-
-// Obsidian-and-gold 3D HUD palette (harmonized with hud_3d_render.cpp; zero 1998 sprite reuse).
-constexpr ColorRGBA kDockGlass{10, 15, 21, 226};
-constexpr ColorRGBA kDockDeep{7, 11, 16, 220};
-constexpr ColorRGBA kDockShadow{3, 5, 8, 186};
-constexpr ColorRGBA kDockBorder{162, 182, 204, 74};
-constexpr ColorRGBA kDockTopGlint{255, 255, 255, 30};
-constexpr ColorRGBA kDivider{148, 166, 186, 50};
-
-constexpr ColorRGBA kGold{242, 192, 86, 255};
-constexpr ColorRGBA kGoldBright{255, 226, 138, 255};
-constexpr ColorRGBA kLiveRed{234, 68, 78, 255};
-constexpr ColorRGBA kLiveRedSoft{255, 132, 138, 255};
-
-constexpr ColorRGBA kTextPrimary{242, 246, 252, 255};
-constexpr ColorRGBA kTextSecondary{178, 192, 208, 235};
-constexpr ColorRGBA kTextMuted{122, 136, 154, 200};
-
-constexpr ColorRGBA kBtnIdle{20, 28, 36, 214};
-constexpr ColorRGBA kBtnHover{34, 46, 60, 236};
-constexpr ColorRGBA kBtnPress{10, 16, 22, 244};
-constexpr ColorRGBA kBtnActiveGold{54, 42, 18, 236};
-constexpr ColorRGBA kBtnActiveRed{64, 20, 26, 236};
-
-constexpr std::array<const char*, 5> kSpeedLabels = {{"0.5x", "1x", "2x", "4x", "8x"}};
-
-ColorRGBA with_alpha(ColorRGBA c, uint8_t a) noexcept {
-    return ColorRGBA{c.r, c.g, c.b, a};
-}
-
-ColorRGBA lerp_color(ColorRGBA a, ColorRGBA b, float t) noexcept {
-    const float u = std::clamp(t, 0.0f, 1.0f);
-    auto mix = [u](uint8_t x, uint8_t y) -> uint8_t {
-        return static_cast<uint8_t>(std::clamp(
-            static_cast<int32_t>(std::lround(static_cast<float>(x) + (static_cast<float>(y) - static_cast<float>(x)) * u)),
-            0, 255));
-    };
-    return ColorRGBA{mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b), mix(a.a, b.a)};
-}
-
-void draw_dock_panel(IRenderer& renderer, const LayoutRect& r, ColorRGBA fill, ColorRGBA border) {
-    if (r.w <= 2 || r.h <= 2) return;
-    renderer.fill_rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, kDockShadow);
-    renderer.fill_rect(r.x + 1, r.bottom(), r.w - 2, 2, ColorRGBA{3, 5, 8, 130});
-    renderer.fill_rect(r.x, r.y, r.w, r.h, fill);
-    renderer.draw_rect(r.x, r.y, r.w, r.h, border);
-    if (r.w > 4) {
-        renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, kDockTopGlint);
+inline void fnv1a_u64(uint64_t& h, uint64_t v) noexcept {
+    for (int i = 0; i < 8; ++i) {
+        h ^= (v >> (i * 8)) & 0xFFu;
+        h *= 1099511628211ull;
     }
 }
 
-void draw_dock_corners(IRenderer& renderer, const LayoutRect& r, int32_t arm, ColorRGBA gold) {
-    if (r.w < arm * 2 + 4 || r.h < arm * 2 + 4) return;
-    const ColorRGBA glint{255, 240, 184, 235};
-    // Top-left
-    renderer.fill_rect(r.x + 1, r.y, arm - 1, 2, gold);
-    renderer.fill_rect(r.x, r.y + 1, 2, arm - 1, gold);
-    renderer.fill_rect(r.x + 1, r.y + 1, 1, 1, glint);
-    // Top-right
-    renderer.fill_rect(r.right() - arm, r.y, arm - 1, 2, gold);
-    renderer.fill_rect(r.right() - 2, r.y + 1, 2, arm - 1, gold);
-    renderer.fill_rect(r.right() - 2, r.y + 1, 1, 1, glint);
-    // Bottom-left
-    renderer.fill_rect(r.x + 1, r.bottom() - 2, arm - 1, 2, gold);
-    renderer.fill_rect(r.x, r.bottom() - arm, 2, arm - 1, gold);
-    renderer.fill_rect(r.x + 1, r.bottom() - 2, 1, 1, glint);
-    // Bottom-right
-    renderer.fill_rect(r.right() - arm, r.bottom() - 2, arm - 1, 2, gold);
-    renderer.fill_rect(r.right() - 2, r.bottom() - arm, 2, arm - 1, gold);
-    renderer.fill_rect(r.right() - 2, r.bottom() - 2, 1, 1, glint);
-}
-
-void draw_small_team_dot(IRenderer& renderer, int32_t cx, int32_t cy, uint8_t team, const CustomTeamColors& custom) {
-    const size_t t = static_cast<size_t>(team & 3u);
-    const ColorRGBA rim = team_colors::accent(team, custom);
-    const ColorRGBA core = team_colors::core(team, custom);
-    const bool classic_black = (t == 3u && !custom[3].has_value());
-    renderer.fill_rect(cx - 3, cy - 3, 6, 6, ColorRGBA{4, 7, 10, 210});
-    renderer.fill_rect(cx - 2, cy - 3, 4, 6, rim);
-    renderer.fill_rect(cx - 3, cy - 2, 6, 4, rim);
-    renderer.fill_rect(cx - 2, cy - 2, 4, 4, core);
-    renderer.fill_rect(cx - 1, cy - 2, 2, 1, ColorRGBA{255, 255, 255, classic_black ? uint8_t{110} : uint8_t{175}});
-}
-
-void draw_pill_bg(IRenderer& renderer,
-                  const LayoutRect& r,
-                  bool hovered,
-                  bool pressed,
-                  bool active,
-                  ColorRGBA accent,
-                  ColorRGBA active_fill = kBtnActiveGold) {
-    if (r.w <= 2 || r.h <= 2) return;
-    ColorRGBA bg = kBtnIdle;
-    ColorRGBA border = ColorRGBA{148, 166, 186, 56};
-    if (pressed) {
-        bg = kBtnPress;
-        border = accent;
-    } else if (active) {
-        bg = active_fill;
-        border = accent;
-    } else if (hovered) {
-        bg = kBtnHover;
-        border = with_alpha(accent, 195);
-    }
-    renderer.fill_rect(r.x, r.y, r.w, r.h, bg);
-    renderer.draw_rect(r.x, r.y, r.w, r.h, border);
-    if (active && r.w > 4) {
-        renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, with_alpha(accent, 220));
-    } else if (!pressed && r.w > 4) {
-        renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, ColorRGBA{255, 255, 255, hovered ? uint8_t{36} : uint8_t{18}});
-    }
-}
-
-void draw_play_icon(IRenderer& renderer, int32_t cx, int32_t cy, ColorRGBA col) {
-    for (int32_t row = -4; row <= 4; ++row) {
-        const int32_t span = 5 - (std::abs(row) * 5) / 4;
-        if (span > 0) {
-            renderer.fill_rect(cx - 2, cy + row, span + 1, 1, col);
-        }
-    }
-}
-
-void draw_pause_icon(IRenderer& renderer, int32_t cx, int32_t cy, ColorRGBA col) {
-    renderer.fill_rect(cx - 4, cy - 4, 3, 9, col);
-    renderer.fill_rect(cx + 1, cy - 4, 3, 9, col);
-}
-
-void draw_restart_icon(IRenderer& renderer, int32_t cx, int32_t cy, ColorRGBA col) {
-    renderer.fill_rect(cx - 3, cy - 4, 7, 2, col);
-    renderer.fill_rect(cx - 4, cy - 3, 2, 6, col);
-    renderer.fill_rect(cx - 3, cy + 3, 6, 2, col);
-    renderer.fill_rect(cx + 2, cy + 1, 2, 3, col);
-    renderer.fill_rect(cx + 2, cy - 5, 2, 4, col);
-    renderer.fill_rect(cx + 4, cy - 4, 1, 2, col);
-}
-
-void draw_chevron(IRenderer& renderer, int32_t cx, int32_t cy, bool right, ColorRGBA col) {
-    const int32_t dir = right ? 1 : -1;
-    renderer.fill_rect(cx - dir, cy - 3, 2, 1, col);
-    renderer.fill_rect(cx, cy - 2, 2, 1, col);
-    renderer.fill_rect(cx + dir, cy - 1, 2, 3, col);
-    renderer.fill_rect(cx, cy + 2, 2, 1, col);
-    renderer.fill_rect(cx - dir, cy + 3, 2, 1, col);
-}
-
-void draw_oct_circle(IRenderer& renderer, int32_t cx, int32_t cy, int32_t r, ColorRGBA col) {
-    if (r <= 1) {
-        renderer.fill_rect(cx, cy, 1, 1, col);
-        return;
-    }
-    renderer.fill_rect(cx - r + 1, cy - r, r * 2 - 2, r * 2, col);
-    renderer.fill_rect(cx - r, cy - r + 1, r * 2, r * 2 - 2, col);
-}
-
-std::string short_colony_label(uint8_t seat,
-                               const std::array<std::string, 4>& team_names,
-                               const CustomTeamColors& custom) {
-    const size_t idx = static_cast<size_t>(seat & 3u);
-    std::string raw = team_names[idx];
-    while (!raw.empty() && raw.front() == ' ') raw.erase(raw.begin());
-    while (!raw.empty() && raw.back() == ' ') raw.pop_back();
-    if (raw.empty()) return std::string(team_colors::color_name(seat, custom));
-    if (raw.size() > 10) raw.resize(10);
-    return raw;
+inline uint32_t float_bits(float f) noexcept {
+    uint32_t bits = 0u;
+    std::memcpy(&bits, &f, sizeof(bits));
+    return bits;
 }
 
 std::string plural_word(uint32_t count, const char* singular, const char* plural) {
@@ -242,6 +89,7 @@ void ReplayActivityCurve::clear() noexcept {
     total_turns_ = 0u;
     total_seconds_ = 0u;
     peak_smoothed_ = 0.0f;
+    signature_ = 0u;
     full_stats_ = false;
 }
 
@@ -390,6 +238,7 @@ void ReplayActivityCurve::finalize(uint32_t total_turns, uint32_t bucket_seconds
     ys_.clear();
     slopes_.clear();
     peak_smoothed_ = 0.0f;
+    signature_ = 0u;
 
     if (buckets_.empty()) return;
 
@@ -487,6 +336,14 @@ void ReplayActivityCurve::finalize(uint32_t total_turns, uint32_t bucket_seconds
             slopes_[i + 1u] = scale * b * d[i];
         }
     }
+
+    uint64_t sig = 1469598103934665603ull;
+    fnv1a_u64(sig, static_cast<uint64_t>(total_turns_));
+    fnv1a_u64(sig, static_cast<uint64_t>(bucket_seconds_));
+    fnv1a_u64(sig, static_cast<uint64_t>(float_bits(peak_smoothed_)));
+    fnv1a_u64(sig, full_stats_ ? 1u : 0u);
+    for (float y : ys_) fnv1a_u64(sig, static_cast<uint64_t>(float_bits(y)));
+    signature_ = (sig == 0u) ? 1u : sig;
 }
 
 float ReplayActivityCurve::evaluate(float fraction) const noexcept {
@@ -852,347 +709,6 @@ bool ReplayDock3D::handle_mouse_motion(int32_t x, int32_t y,
     }
     hovered_ = hit_control(x, y, state.roster_mask);
     return shields_point(x, y);
-}
-
-// =========================================================================
-// ReplayDock3D Procedural Obsidian & Gold Renderer
-// =========================================================================
-
-void ReplayDock3D::render(IRenderer& renderer, const ReplayDockState& state, uint32_t now_ms) const {
-    if (!state.visible || layout_.panel.w < 220 || layout_.panel.h < 68) return;
-
-    const LayoutRect& p = layout_.panel;
-    const ColorRGBA frame_accent = state.is_live ? with_alpha(kLiveRed, 160) : with_alpha(kGold, 155);
-    draw_dock_panel(renderer, p, kDockGlass, kDockBorder);
-    draw_dock_corners(renderer, p, 8, frame_accent);
-
-    // 1. Top Row: REPLAY / LIVE Badge + Player Action Follow-Cam Pills
-    {
-        const LayoutRect& br = layout_.badge;
-        const bool paused = (state.state == ReplayState::Paused);
-        const bool ended = (state.state == ReplayState::Ended || state.state == ReplayState::CutShort);
-        const ColorRGBA badge_accent = state.is_live ? kLiveRed : (paused ? kGoldBright : kGold);
-        const ColorRGBA badge_bg = state.is_live ? ColorRGBA{52, 16, 22, 228} : ColorRGBA{36, 29, 15, 224};
-        renderer.fill_rect(br.x, br.y, br.w, br.h, badge_bg);
-        renderer.draw_rect(br.x, br.y, br.w, br.h, with_alpha(badge_accent, 210));
-        renderer.fill_rect(br.x + 1, br.y + 1, br.w - 2, 1, with_alpha(badge_accent, 90));
-
-        const bool pulse_hi = ((now_ms / 550u) & 1u) == 0u;
-        const ColorRGBA dot_col = state.is_live
-            ? (pulse_hi ? ColorRGBA{255, 92, 98, 255} : ColorRGBA{200, 42, 50, 220})
-            : (paused ? ColorRGBA{255, 224, 130, 255} : kGold);
-        draw_oct_circle(renderer, br.x + 9, br.y + br.h / 2, 3, dot_col);
-
-        const std::string badge_text = state.is_live
-            ? "LIVE"
-            : (ended ? "ENDED" : (paused ? "PAUSED" : "REPLAY"));
-        const int32_t tx = br.x + 16;
-        const int32_t avail_w = std::max(12, br.right() - 4 - tx);
-        const int32_t ty = br.y + (br.h - font_cell_height(FontSize::Px10)) / 2;
-        renderer.draw_text_squeezed(badge_text, tx, ty, state.is_live ? kLiveRedSoft : kGoldBright, FontSize::Px10, avail_w);
-
-        const auto draw_cam_pill = [&](const LayoutRect& r, Control ctrl, const std::string& label,
-                                       bool active, ColorRGBA accent, int team_dot) {
-            if (r.w <= 4 || r.h <= 4) return;
-            const bool hov = (hovered_ == ctrl);
-            const bool prs = (pressed_ == ctrl);
-            const ColorRGBA active_fill = (team_dot >= 0)
-                ? ColorRGBA{static_cast<uint8_t>(14 + accent.r / 6),
-                            static_cast<uint8_t>(18 + accent.g / 6),
-                            static_cast<uint8_t>(22 + accent.b / 6), 232}
-                : kBtnActiveGold;
-            draw_pill_bg(renderer, r, hov, prs, active, accent, active_fill);
-
-            int32_t text_x = r.x + 4;
-            if (team_dot >= 0) {
-                draw_small_team_dot(renderer, r.x + 8, r.y + r.h / 2, static_cast<uint8_t>(team_dot), custom_team_colors_);
-                text_x = r.x + 14;
-            }
-            const int32_t max_w = std::max(8, r.right() - 4 - text_x);
-            const int32_t tw = std::min(max_w, renderer.get_text_width(label, FontSize::Px10));
-            const int32_t ty_p = r.y + (r.h - font_cell_height(FontSize::Px10)) / 2 + (prs ? 1 : 0);
-            const int32_t draw_x = (team_dot >= 0) ? text_x : (r.x + (r.w - tw) / 2);
-            const ColorRGBA col = active ? ColorRGBA{255, 255, 255, 255}
-                                         : (hov ? kTextPrimary : kTextSecondary);
-            renderer.draw_text_squeezed(label, draw_x, ty_p, col, FontSize::Px10, max_w);
-        };
-
-        draw_cam_pill(layout_.btn_free, Control::Free, "Free",
-                      state.follow_target == FollowTarget::Free, kTextPrimary, -1);
-        draw_cam_pill(layout_.btn_auto, Control::Auto, "Auto",
-                      state.follow_target == FollowTarget::Auto, kGold, -1);
-
-        if (layout_.btn_auto.w > 0) {
-            renderer.fill_rect(layout_.btn_auto.right() + 3, layout_.btn_auto.y + 3, 1, 14, kDivider);
-        }
-        for (uint8_t s = 0; s < 4u; ++s) {
-            if (((state.roster_mask >> s) & 1u) == 0) continue;
-            const Control c = static_cast<Control>(static_cast<uint8_t>(Control::Player0) + s);
-            const bool is_locked = (state.follow_target == static_cast<FollowTarget>(static_cast<int>(s)));
-            const std::string lbl = short_colony_label(s, state.team_names, custom_team_colors_);
-            draw_cam_pill(layout_.btn_players[s], c, lbl, is_locked,
-                          team_colors::accent(s, custom_team_colors_), static_cast<int>(s));
-        }
-    }
-
-    // 2. Middle Zone: YouTube "Most Replayed" Smooth Filled Activity Area Graph + Scrubber Playhead
-    const uint32_t display_turn = scrubbing_
-        ? scrub_preview_turn_
-        : (state.state == ReplayState::Jumping ? state.jump_target : state.turn);
-    const uint32_t total_turns = std::max<uint32_t>(state.total_turns, state.limit_turns);
-    const float play_frac = (total_turns > 0u)
-        ? std::clamp(static_cast<float>(display_turn) / static_cast<float>(total_turns), 0.0f, 1.0f)
-        : 0.0f;
-    const float limit_frac = (total_turns > 0u && state.limit_turns > 0u)
-        ? std::clamp(static_cast<float>(state.limit_turns) / static_cast<float>(total_turns), 0.0f, 1.0f)
-        : 1.0f;
-
-    {
-        const LayoutRect& gr = layout_.activity_area;
-        const LayoutRect& rr = layout_.scrubber_rail;
-
-        renderer.fill_rect(gr.x, gr.y, gr.w, gr.h, ColorRGBA{6, 10, 15, 166});
-        renderer.fill_rect(gr.x, gr.y, gr.w, 1, ColorRGBA{148, 166, 186, 28});
-        renderer.fill_rect(gr.x, gr.y + gr.h / 2, gr.w, 1, ColorRGBA{148, 166, 186, 16});
-
-        const bool has_curve = (state.activity != nullptr && !state.activity->empty());
-        const int32_t play_px = gr.x + static_cast<int32_t>(std::lround(play_frac * static_cast<float>(gr.w)));
-        const int32_t hover_px = gr.x + static_cast<int32_t>(std::lround(scrub_hover_frac_ * static_cast<float>(gr.w)));
-
-        if (has_curve && gr.w > 4 && gr.h > 4) {
-            const float usable_h = static_cast<float>(gr.h - 4);
-            const ColorRGBA played_top = state.is_live ? ColorRGBA{238, 92, 98, 172} : ColorRGBA{248, 202, 92, 174};
-            const ColorRGBA played_bot = state.is_live ? ColorRGBA{168, 42, 50, 34} : ColorRGBA{196, 134, 34, 36};
-            const ColorRGBA rest_top = scrub_hovered_ ? ColorRGBA{196, 214, 236, 118} : ColorRGBA{170, 190, 212, 92};
-            const ColorRGBA rest_bot = ColorRGBA{96, 116, 140, 22};
-            const ColorRGBA hover_top = ColorRGBA{244, 204, 112, 122};
-            const ColorRGBA hover_bot = ColorRGBA{196, 148, 56, 28};
-            const ColorRGBA ridge_played = state.is_live ? kLiveRedSoft : kGoldBright;
-            const ColorRGBA ridge_rest = scrub_hovered_ ? ColorRGBA{242, 246, 252, 228} : ColorRGBA{210, 224, 240, 182};
-
-            for (int32_t ix = 0; ix < gr.w; ++ix) {
-                const float frac = (static_cast<float>(ix) + 0.5f) / static_cast<float>(gr.w);
-                const float val = state.activity->evaluate(frac);
-                const float h_f = 2.0f + val * usable_h;
-                const float top_f = static_cast<float>(gr.bottom()) - h_f;
-                const int32_t top_i = std::clamp(static_cast<int32_t>(std::floor(top_f)), gr.y + 1, gr.bottom() - 1);
-                const float aa_frac = std::clamp(1.0f - (top_f - std::floor(top_f)), 0.0f, 1.0f);
-                const int32_t col_x = gr.x + ix;
-                const bool is_played = (col_x <= play_px);
-                const bool in_hover_span = scrub_hovered_ && !is_played && (col_x <= hover_px);
-
-                const ColorRGBA top_c = is_played ? played_top : (in_hover_span ? hover_top : rest_top);
-                const ColorRGBA bot_c = is_played ? played_bot : (in_hover_span ? hover_bot : rest_bot);
-                const ColorRGBA ridge_c = is_played ? ridge_played : (in_hover_span ? kGold : ridge_rest);
-
-                const int32_t fill_h = gr.bottom() - top_i;
-                if (fill_h > 0) {
-                    if (fill_h <= 4) {
-                        renderer.fill_rect(col_x, top_i, 1, fill_h, lerp_color(top_c, bot_c, 0.45f));
-                    } else {
-                        const int32_t h1 = fill_h / 3;
-                        const int32_t h2 = fill_h / 3;
-                        const int32_t h3 = fill_h - h1 - h2;
-                        renderer.fill_rect(col_x, top_i, 1, h1, top_c);
-                        renderer.fill_rect(col_x, top_i + h1, 1, h2, lerp_color(top_c, bot_c, 0.52f));
-                        renderer.fill_rect(col_x, top_i + h1 + h2, 1, h3, bot_c);
-                    }
-                }
-
-                if (top_i > gr.y) {
-                    const uint8_t aa_a = static_cast<uint8_t>(std::lround(static_cast<float>(ridge_c.a) * aa_frac * 0.72f));
-                    if (aa_a > 6u) {
-                        renderer.fill_rect(col_x, top_i - 1, 1, 1, with_alpha(ridge_c, aa_a));
-                    }
-                }
-                renderer.fill_rect(col_x, top_i, 1, std::min(2, gr.bottom() - top_i), ridge_c);
-            }
-
-            const auto peaks = state.activity->find_peaks(4u, 0.62f, 0.08f);
-            for (const auto& pk : peaks) {
-                const int32_t px = gr.x + static_cast<int32_t>(std::lround(pk.fraction * static_cast<float>(gr.w)));
-                const float h_f = 2.0f + pk.height * usable_h;
-                const int32_t py = std::clamp(gr.bottom() - static_cast<int32_t>(std::lround(h_f)), gr.y + 2, gr.bottom() - 2);
-                const bool near_hover = scrub_hovered_ && std::abs(px - hover_px) <= 14;
-                const ColorRGBA halo = with_alpha(kGold, near_hover ? uint8_t{150} : uint8_t{78});
-                renderer.fill_rect(px - 2, py - 2, 5, 5, halo);
-                renderer.fill_rect(px - 1, py - 1, 3, 3, near_hover ? ColorRGBA{255, 250, 224, 255} : kGoldBright);
-            }
-        } else if (gr.w > 4 && gr.h > 4) {
-            renderer.fill_rect(gr.x, gr.bottom() - 2, gr.w, 2, ColorRGBA{148, 168, 190, 52});
-        }
-
-        // Scrubber Track Rail directly flush beneath the activity curve
-        const int32_t track_h = 4;
-        const int32_t track_y = rr.y + (rr.h - track_h) / 2;
-        renderer.fill_rect(rr.x, track_y, rr.w, track_h, kDockDeep);
-        renderer.draw_rect(rr.x, track_y, rr.w, track_h, ColorRGBA{148, 166, 186, 62});
-
-        const uint32_t total_sec = total_turns / ReplayActivityCurve::kTurnsPerSecond;
-        if (total_sec >= 60u && rr.w > 40) {
-            const uint32_t step = (total_sec > 540u) ? 60u : 30u;
-            for (uint32_t s = step; s < total_sec; s += step) {
-                const int32_t tx = rr.x + static_cast<int32_t>((static_cast<int64_t>(s) * rr.w) / static_cast<int64_t>(total_sec));
-                const bool major = (s % 300u == 0u);
-                renderer.fill_rect(tx, track_y - (major ? 1 : 0), 1, track_h + (major ? 2 : 0),
-                                   ColorRGBA{210, 222, 236, major ? uint8_t{120} : uint8_t{56}});
-            }
-        }
-
-        if (state.is_live && limit_frac < 0.995f) {
-            const int32_t lim_x = rr.x + static_cast<int32_t>(std::lround(limit_frac * static_cast<float>(rr.w)));
-            renderer.fill_rect(lim_x, track_y - 1, 2, track_h + 2, with_alpha(kLiveRed, 200));
-        }
-
-        const int32_t fill_w = std::clamp(play_px - rr.x, 0, rr.w);
-        if (fill_w > 0) {
-            const ColorRGBA bar_col = state.is_live ? kLiveRed : kGold;
-            const ColorRGBA sheen_col = state.is_live ? kLiveRedSoft : kGoldBright;
-            renderer.fill_rect(rr.x, track_y, fill_w, track_h, bar_col);
-            renderer.fill_rect(rr.x, track_y, fill_w, 1, sheen_col);
-        }
-
-        // Hover vertical guide + glowing dot on the smooth curve + floating tooltip cleanly above the dock
-        if (scrub_hovered_ || scrubbing_) {
-            const int32_t gx = std::clamp(hover_px, gr.x, gr.right() - 1);
-            renderer.fill_rect(gx, gr.y, 1, gr.h + rr.h, ColorRGBA{255, 242, 204, 195});
-            if (has_curve) {
-                const float val = state.activity->evaluate(scrub_hover_frac_);
-                const float usable_h = static_cast<float>(gr.h - 4);
-                const int32_t gy = std::clamp(gr.bottom() - static_cast<int32_t>(std::lround(2.0f + val * usable_h)),
-                                              gr.y + 2, gr.bottom() - 2);
-                draw_oct_circle(renderer, gx, gy, 4, ColorRGBA{5, 9, 14, 220});
-                draw_oct_circle(renderer, gx, gy, 3, kGoldBright);
-            }
-
-            const std::string tip = has_curve
-                ? state.activity->tooltip_at(scrub_hover_frac_)
-                : ReplayActivityCurve::format_clock(turn_for_fraction(scrub_hover_frac_, state) / ReplayActivityCurve::kTurnsPerSecond);
-            const size_t sep = tip.find(" · ");
-            const std::string tip_time = (sep != std::string::npos) ? tip.substr(0u, sep) : tip;
-            const std::string tip_rest = (sep != std::string::npos) ? tip.substr(sep) : std::string();
-            const int32_t tip_tw = std::min(220, renderer.get_text_width(tip, FontSize::Px10));
-            const int32_t tip_w = tip_tw + 14;
-            const int32_t tip_h = 16;
-            const int32_t tip_x = std::clamp(gx - tip_w / 2, p.x + 4, std::max(p.x + 4, p.right() - 4 - tip_w));
-            const int32_t tip_y = p.y - tip_h - 6;
-            const LayoutRect tip_r{tip_x, tip_y, tip_w, tip_h};
-            draw_dock_panel(renderer, tip_r, ColorRGBA{8, 13, 19, 244}, with_alpha(kGold, 205));
-            const int32_t ptr_x = std::clamp(gx, tip_r.x + 5, tip_r.right() - 6);
-            renderer.fill_rect(ptr_x - 2, tip_r.bottom(), 5, 1, with_alpha(kGold, 195));
-            renderer.fill_rect(ptr_x - 1, tip_r.bottom() + 1, 3, 1, with_alpha(kGold, 175));
-            renderer.fill_rect(ptr_x, tip_r.bottom() + 2, 1, 1, with_alpha(kGold, 155));
-            const int32_t time_w = renderer.get_text_width(tip_time, FontSize::Px10);
-            const int32_t text_y = tip_r.y + (tip_r.h - font_cell_height(FontSize::Px10)) / 2;
-            renderer.draw_text(tip_time, tip_r.x + 7, text_y, kGoldBright, FontSize::Px10);
-            if (!tip_rest.empty()) {
-                renderer.draw_text_squeezed(tip_rest, tip_r.x + 7 + time_w, text_y, kTextPrimary, FontSize::Px10,
-                                            std::max(10, tip_r.w - 14 - time_w));
-            }
-        }
-
-        // Glowing Playhead Thumb
-        const int32_t thumb_x = std::clamp(play_px, rr.x + 4, rr.right() - 4);
-        const int32_t thumb_y = track_y + track_h / 2;
-        const int32_t thumb_r = (scrubbing_ || scrub_hovered_) ? 5 : 4;
-        draw_oct_circle(renderer, thumb_x, thumb_y, thumb_r + 1, ColorRGBA{4, 7, 10, 230});
-        draw_oct_circle(renderer, thumb_x, thumb_y, thumb_r, state.is_live ? kLiveRed : kGold);
-        draw_oct_circle(renderer, thumb_x, thumb_y, std::max(2, thumb_r - 2), ColorRGBA{255, 250, 236, 255});
-    }
-
-    // 3. Bottom Row: Transport (-10s, Play/Pause, +10s / Go Live) + Clock + Speed Pills
-    {
-        {
-            const LayoutRect& r = layout_.btn_rewind;
-            const bool hov = hovered_ == Control::Rewind;
-            const bool prs = pressed_ == Control::Rewind;
-            draw_pill_bg(renderer, r, hov, prs, false, kGold);
-            const ColorRGBA fg = prs ? kGoldBright : (hov ? ColorRGBA{255, 255, 255, 255} : kTextPrimary);
-            const int32_t cy = r.y + r.h / 2 + (prs ? 1 : 0);
-            draw_chevron(renderer, r.x + 6, cy, false, fg);
-            draw_chevron(renderer, r.x + 11, cy, false, fg);
-            const int32_t ty = r.y + (r.h - font_cell_height(FontSize::Px10)) / 2 + (prs ? 1 : 0);
-            renderer.draw_text_squeezed("10s", r.x + 18, ty, fg, FontSize::Px10, std::max(12, r.w - 20));
-        }
-
-        {
-            const LayoutRect& r = layout_.btn_play;
-            const bool hov = hovered_ == Control::Play;
-            const bool prs = pressed_ == Control::Play;
-            const bool playing = (state.state == ReplayState::Playing);
-            const bool ended = (state.state == ReplayState::Ended || state.state == ReplayState::CutShort);
-            draw_pill_bg(renderer, r, hov, prs, !playing, kGold, kBtnActiveGold);
-            const ColorRGBA fg = (prs || !playing) ? kGoldBright : (hov ? ColorRGBA{255, 255, 255, 255} : kTextPrimary);
-            const int32_t cx = r.x + r.w / 2;
-            const int32_t cy = r.y + r.h / 2 + (prs ? 1 : 0);
-            if (ended) draw_restart_icon(renderer, cx, cy, fg);
-            else if (playing) draw_pause_icon(renderer, cx, cy, fg);
-            else draw_play_icon(renderer, cx, cy, fg);
-        }
-
-        {
-            const LayoutRect& r = layout_.btn_forward;
-            const bool hov = hovered_ == Control::Forward;
-            const bool prs = pressed_ == Control::Forward;
-            if (state.is_live) {
-                const bool behind = !state.at_live_edge || state.state == ReplayState::Paused;
-                draw_pill_bg(renderer, r, hov, prs, behind, kLiveRed, kBtnActiveRed);
-                const int32_t cy = r.y + r.h / 2 + (prs ? 1 : 0);
-                draw_oct_circle(renderer, r.x + 8, cy, 2, behind ? kLiveRedSoft : kLiveRed);
-                const std::string lbl = behind ? "Go Live" : "At Live";
-                const int32_t ty = r.y + (r.h - font_cell_height(FontSize::Px10)) / 2 + (prs ? 1 : 0);
-                renderer.draw_text_squeezed(lbl, r.x + 14, ty,
-                                            behind ? ColorRGBA{255, 240, 240, 255} : kTextSecondary,
-                                            FontSize::Px10, std::max(16, r.w - 17));
-            } else {
-                draw_pill_bg(renderer, r, hov, prs, false, kGold);
-                const ColorRGBA fg = prs ? kGoldBright : (hov ? ColorRGBA{255, 255, 255, 255} : kTextPrimary);
-                const int32_t cy = r.y + r.h / 2 + (prs ? 1 : 0);
-                const int32_t ty = r.y + (r.h - font_cell_height(FontSize::Px10)) / 2 + (prs ? 1 : 0);
-                renderer.draw_text_squeezed("10s", r.x + 5, ty, fg, FontSize::Px10, std::max(12, r.w - 20));
-                draw_chevron(renderer, r.right() - 13, cy, true, fg);
-                draw_chevron(renderer, r.right() - 8, cy, true, fg);
-            }
-        }
-
-        {
-            const LayoutRect& cr = layout_.clock_rect;
-            const uint32_t cur_sec = display_turn / ReplayActivityCurve::kTurnsPerSecond;
-            const uint32_t lim_sec = (state.is_live && state.limit_turns > 0u)
-                ? (state.limit_turns / ReplayActivityCurve::kTurnsPerSecond)
-                : (total_turns / ReplayActivityCurve::kTurnsPerSecond);
-            const std::string cur_str = ReplayActivityCurve::format_clock(cur_sec);
-            const int32_t ty = cr.y + (cr.h - font_cell_height(FontSize::Px12)) / 2;
-            if (state.state == ReplayState::Jumping) {
-                const std::string jmp = "Seek " + std::to_string(std::clamp(state.jump_percent, 0, 100)) + "%";
-                renderer.draw_text_squeezed(jmp, cr.x, ty, kGoldBright, FontSize::Px12, cr.w);
-            } else if (state.is_live && state.at_live_edge && state.state == ReplayState::Playing) {
-                renderer.draw_text_squeezed(cur_str + " LIVE", cr.x, ty, kTextPrimary, FontSize::Px12, cr.w);
-            } else {
-                const int32_t cw = renderer.get_text_width(cur_str, FontSize::Px12);
-                renderer.draw_text(cur_str, cr.x, ty, kTextPrimary, FontSize::Px12);
-                const std::string tot_str = " / " + ReplayActivityCurve::format_clock(lim_sec);
-                renderer.draw_text_squeezed(tot_str, cr.x + cw, ty, kTextMuted, FontSize::Px12,
-                                            std::max(12, cr.w - cw));
-            }
-        }
-
-        for (size_t i = 0; i < 5u; ++i) {
-            const LayoutRect& sr = layout_.btn_speeds[i];
-            const Control c = static_cast<Control>(static_cast<uint8_t>(Control::Speed0) + static_cast<uint8_t>(i));
-            const bool active = (state.speed_100 == ReplayDockLayout::kSpeeds100[i]);
-            const bool hov = (hovered_ == c);
-            const bool prs = (pressed_ == c);
-            draw_pill_bg(renderer, sr, hov, prs, active, kGold, kBtnActiveGold);
-            const std::string lbl(kSpeedLabels[i]);
-            const int32_t max_w = std::max(8, sr.w - 4);
-            const int32_t tw = std::min(max_w, renderer.get_text_width(lbl, FontSize::Px10));
-            const int32_t tx = sr.x + (sr.w - tw) / 2;
-            const int32_t ty = sr.y + (sr.h - font_cell_height(FontSize::Px10)) / 2 + (prs ? 1 : 0);
-            const ColorRGBA col = active ? kGoldBright : (hov ? kTextPrimary : kTextSecondary);
-            renderer.draw_text_squeezed(lbl, tx, ty, col, FontSize::Px10, max_w);
-        }
-    }
 }
 
 }  // namespace ants::app::hud_3d

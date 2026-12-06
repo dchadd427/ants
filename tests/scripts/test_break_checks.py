@@ -79,7 +79,7 @@ def spec_inputs(rel):
     """the files that the mutants of a list change and run (those that a python class can run: a node or a python command, no build)"""
     spec = mutant_specs.load(os.path.join(REPO, rel))
     other = mutant_specs.second_half(os.path.join(REPO, rel))
-    found = [rel] + ([os.path.relpath(other, REPO)] if other else [])
+    found = [rel] + ([os.path.relpath(other, REPO).replace(os.sep, "/")] if other else [])
     mutants = list(spec.get("mutants", [])) + ([spec["baseline"]] if isinstance(spec.get("baseline"), dict) else [])
     for m in mutants:
         command = m.get("test", "")
@@ -150,12 +150,12 @@ def inputs_of(label):
 class TheMap(unittest.TestCase):
     def test_every_class_that_breaks_the_code_on_purpose_is_in_the_map_and_the_map_has_no_other(self):
         classes = break_classes()
-        self.assertGreater(len(classes), 45)
+        self.assertGreater(len(classes), 25)
         self.assertEqual(sorted(bc.MAP), classes, "a class that is new, renamed or gone: give it its files in MAP of tests/scripts/break_checks.py (an unmapped class runs every time)")
         self.assertTrue(all(bc.is_break_check(label) for label in bc.MAP))
-        for label in ("test_web_home_chat.TheChecksAreNotVacuous[2/4]", "test_web_shapes.TheMutantsOfTheTable", "test_web_local_time.TheMutantsAreNoticed", "test_web_lobby.TheCheckIsNotVacuous"):
+        for label in ("test_web_admin.TheChecksAreNotVacuous[2/3]", "test_web_shapes.TheMutantsOfTheTable", "test_web_local_time.TheMutantsAreNoticed", "test_web_rematch.TheChecksAreNotVacuous"):
             self.assertTrue(bc.is_break_check(label), label)
-        for label in ("test_web_home_chat.TheCodeRuns", "test_export_split_mutants.TheSplit", "test_mutant_specs.EverySpecStillApplies", "test_ci_workflow.TheChecksCanFail", "test_mutate_tool"):
+        for label in ("test_web_rematch.TheChecksThatNodeRuns", "test_export_split_mutants.TheSplit", "test_mutant_specs.EverySpecStillApplies", "test_ci_workflow.TheChecksCanFail", "test_mutate_tool"):
             self.assertFalse(bc.is_break_check(label), label)
 
     def test_every_pattern_of_the_map_matches_a_file_of_the_repository(self):
@@ -174,12 +174,12 @@ class TheMap(unittest.TestCase):
                 missing = [p for p in inputs if not bc.has_to_run(label, [p])]
                 self.assertEqual(missing, [], "a change of these files would not run %s" % label)
                 total += len(inputs)
-        self.assertGreater(total, 500)
+        self.assertGreater(total, 150)
 
     def test_the_derivation_sees_the_copies_the_lists_of_mutants_and_what_the_checks_load(self):
-        games = inputs_of("test_web_home_games.TheChecksAreNotVacuous")
-        for path in ("web/home/games.js", "web/lobby.html", "tests/data/home_games_mutants.json", "tests/scripts/web_home_games_check.js", "tests/scripts/web_page_harness.js", "Community-Maps/previews.json"):
-            self.assertIn(path, games)
+        rematch = inputs_of("test_web_rematch.TheChecksAreNotVacuous")
+        for path in ("web/front/rematch.js", "web/front/lobby_net.js", "tests/data/rematch_mutants.json", "tests/scripts/web_rematch_check.js"):
+            self.assertIn(path, rematch)
         self.assertIn("tests/data/game_menu_server_mutants.json", inputs_of("test_web_game_menu.TheMutants"))
         self.assertIn("tests/data/ready_up_mutants.json", inputs_of("test_web_lobby_net.TheReadyChecksAreNotVacuous"))
         self.assertIn("web/shapes.js", inputs_of("test_web_shapes.TheMutantsOfThePicker"))
@@ -193,7 +193,7 @@ class TheMap(unittest.TestCase):
         self.assertEqual(ran("docs/TESTING.md", "tests/test_sim/test_commands.cpp"), [])
         wake = ran("web/wake_lock.js")
         self.assertIn("test_web_wake_lock.TheChecksAreNotVacuous", wake)
-        for other in ("test_web_home_height.TheChecksAreNotVacuous", "test_bot_names.TheMutants", "test_web_likes.TheChecksAreNotVacuous", "test_web_seam.TheChecksAreNotVacuous"):
+        for other in ("test_web_local_time.TheMutantsAreNoticed", "test_bot_names.TheMutants", "test_web_likes.TheChecksAreNotVacuous", "test_web_seam.TheChecksAreNotVacuous"):
             self.assertNotIn(other, wake)
         self.assertIn("test_web_wake_lock.TheChecksAreNotVacuous", ran("tests/data/wake_lock_mutants.json"))
         self.assertIn("test_web_game_bar.TheMutants", ran("tests/data/game_bar_server_mutants.json"))
@@ -276,7 +276,7 @@ class TheRunnerAndTheTable(unittest.TestCase):
         everything, _ = self.listing()
         kept, said = self.listing("--breaks-since", "BASE", changed=["docs/TESTING.md"])
         self.assertEqual(kept, [g for g in everything if not bc.is_break_check(g)], "the other tests run, all of them")
-        self.assertIn("test_web_home_games.TheChecksAreNotVacuous", said)
+        self.assertIn("test_web_rematch.TheChecksAreNotVacuous", said)
         kept, _ = self.listing("--breaks-since", "BASE", changed=["web/wake_lock.js"])
         self.assertIn("test_web_wake_lock.TheChecksAreNotVacuous", kept)
         self.assertNotIn("test_web_likes.TheChecksAreNotVacuous", kept)

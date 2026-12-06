@@ -653,11 +653,22 @@ void HUD::sync_hud_3d_world(const sim::WorldState& world) noexcept {
 
 void HUD::pan_camera_to_minimap(ViewportCamera& camera, uint32_t map_w, uint32_t map_h, int32_t x, int32_t y) noexcept {
     if (map_w == 0 || map_h == 0) return;
+    const LayoutRect mini = minimap_rect_for_map(static_cast<int32_t>(map_w), static_cast<int32_t>(map_h));
+    if (camera.overscroll_px > 0 && mini.w > 0 && mini.h > 0) {
+        const double u = std::clamp(static_cast<double>(x - mini.x) / static_cast<double>(mini.w), 0.0, 1.0);
+        const double v = std::clamp(static_cast<double>(y - mini.y) / static_cast<double>(mini.h), 0.0, 1.0);
+        const double target_wx = u * static_cast<double>(map_w * TILE_SIZE);
+        const double target_wy = v * static_cast<double>(map_h * TILE_SIZE);
+        const double ox = target_wx - zoom::visible_exact(camera.viewport_w, camera.zoom) * 0.5;
+        const double oy = target_wy - zoom::visible_exact(camera.viewport_h, camera.zoom) * 0.5;
+        camera.set_origin(ox, oy, map_w, map_h);
+        return;
+    }
     const EdgeScroll step = minimap_scroll_step_px(
         x, y, camera.origin_screen_x(), camera.origin_screen_y(),
         zoom::map_screen(static_cast<int64_t>(map_w) * 32, camera.zoom),
         zoom::map_screen(static_cast<int64_t>(map_h) * 32, camera.zoom),
-        layout_, minimap_rect_for_map(static_cast<int32_t>(map_w), static_cast<int32_t>(map_h)));
+        layout_, mini);
     if (step.dx != 0 || step.dy != 0) {
         camera.scroll_screen(step.dx, step.dy, map_w, map_h);
     }
@@ -669,7 +680,7 @@ EdgeScroll HUD::edge_step(const ViewportCamera& camera, int32_t x, int32_t y, in
     const int32_t margin_px = (camera.overscroll_px > 0)
         ? static_cast<int32_t>(std::lround(static_cast<double>(camera.overscroll_px) * static_cast<double>(camera.zoom)))
         : 0;
-    if (camera.zoom == zoom::kNormal) {
+    if (camera.zoom == zoom::kNormal && camera.overscroll_px == 0) {
         return edge_scroll_step(x, y, rate, camera.world_x, camera.world_y, map_tiles_w, map_tiles_h, layout_, margin_px);
     }
     return edge_scroll_step_px(x, y, rate, camera.origin_screen_x(), camera.origin_screen_y(),

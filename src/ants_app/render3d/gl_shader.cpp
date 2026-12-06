@@ -80,6 +80,7 @@ std::string preprocess_glsl(const char* body, ShaderStage stage, bool es300, con
             out += "precision highp int;\n";
             out += "precision highp sampler2D;\n";
             out += "precision highp sampler2DArray;\n";
+            out += "precision highp sampler2DShadow;\n";
         } else {
             out += "precision highp float;\n";
             out += "precision highp int;\n";

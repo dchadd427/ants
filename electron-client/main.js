@@ -9,7 +9,7 @@ const { pathToFileURL } = require('url');
 const { spawn } = require('child_process');
 const { app, BrowserWindow, ipcMain, dialog, screen, session, shell } = require('electron');
 const { computeLobbyPool, DEFAULT_BASE_SIZE, DEFAULT_STEP_SIZE } = require('./src/lobby_pool');
-const { loadGameSettingsIni, saveGameSettingsIni } = require('./src/settings_ini');
+const { loadGameSettingsIni, saveGameSettingsIni, normalizeGraphicsQuality, parseIniText } = require('./src/settings_ini');
 const { buildGameArgs } = require('./src/launch_args');
 const { DEFAULT_THEME_ID, normalizeThemeId } = require('./src/themes');
 const {
@@ -45,6 +45,9 @@ const DEFAULT_SETTINGS = {
   displayMode: 'fullscreen',
   resolution: '1920x1080',
   displayIndex: 0,
+  graphicsQuality: 'high',
+  shadows: true,
+  zoomEnabled: true,
   showFps: false,
   showPing: true,
   autoMinimizeOnLaunch: true,
@@ -187,6 +190,30 @@ function loadSettings() {
 
   const merged = { ...DEFAULT_SETTINGS, ...stored };
   merged.theme = normalizeThemeId(merged.theme);
+  merged.graphicsQuality = normalizeGraphicsQuality(merged.graphicsQuality, DEFAULT_SETTINGS.graphicsQuality);
+  merged.shadows = merged.shadows !== false;
+  merged.zoomEnabled = merged.zoomEnabled !== false;
+  try {
+    const iniPath = getGameSettingsIniPath();
+    if (fs.existsSync(iniPath)) {
+      const rawIni = fs.readFileSync(iniPath, 'utf8');
+      const iniMap = parseIniText(rawIni);
+      if (iniMap.has('graphics_quality') || iniMap.has('shadows') || iniMap.has('zoom_enabled')) {
+        const ini = loadGameSettingsIni(iniPath);
+        if (iniMap.has('graphics_quality')) {
+          merged.graphicsQuality = normalizeGraphicsQuality(ini.graphicsQuality, merged.graphicsQuality);
+        }
+        if (iniMap.has('shadows')) {
+          merged.shadows = ini.shadows !== false;
+        }
+        if (iniMap.has('zoom_enabled')) {
+          merged.zoomEnabled = ini.zoomEnabled !== false;
+        }
+      }
+    }
+  } catch (_err) {
+    // Non-fatal if settings.ini cannot be read.
+  }
   if (stored.usernameConfigured === undefined) {
     const trimmed = typeof stored.playerName === 'string' ? stored.playerName.trim() : '';
     merged.usernameConfigured = Boolean(trimmed && trimmed.toLowerCase() !== 'player');
@@ -207,6 +234,9 @@ function saveSettings(patch) {
 
   const toPersist = { ...next };
   toPersist.theme = normalizeThemeId(toPersist.theme);
+  toPersist.graphicsQuality = normalizeGraphicsQuality(toPersist.graphicsQuality, DEFAULT_SETTINGS.graphicsQuality);
+  toPersist.shadows = toPersist.shadows !== false;
+  toPersist.zoomEnabled = toPersist.zoomEnabled !== false;
   delete toPersist.serverUrl;
   delete toPersist.devMode;
   delete toPersist.viewMode;
@@ -222,6 +252,12 @@ function saveSettings(patch) {
     if (patch && typeof patch.displayMode === 'string') {
       iniPatch.fullscreen = patch.displayMode !== 'windowed';
     }
+    if (patch && patch.graphicsQuality !== undefined) {
+      const q = normalizeGraphicsQuality(patch.graphicsQuality, '');
+      if (q) iniPatch.graphicsQuality = q;
+    }
+    if (patch && typeof patch.shadows === 'boolean') iniPatch.shadows = patch.shadows;
+    if (patch && typeof patch.zoomEnabled === 'boolean') iniPatch.zoomEnabled = patch.zoomEnabled;
     if (patch && typeof patch.showFps === 'boolean') iniPatch.showFps = patch.showFps;
     if (patch && typeof patch.showPing === 'boolean') iniPatch.showPing = patch.showPing;
     if (patch && typeof patch.playerName === 'string' && patch.playerName.trim()) {

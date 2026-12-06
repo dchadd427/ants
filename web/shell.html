@@ -2772,19 +2772,35 @@
             try { window.history.replaceState(null, '', window.location.pathname + changed + window.location.hash); } catch (e) { /* the address stays as it is */ }
         };
         // ANTS_PAGE_END
-        // Render view ('3d' default, or '2d'), HUD art ('new' default, or 'classic'), lighting preset, and custom team colors from the page address.
+        // Render view ('3d' default, or '2d'), HUD art ('new' default, or 'classic'), lighting preset, graphics quality, shadows, and custom team colors from the page address.
         (function () {
             var q = null;
             try { q = new URLSearchParams(window.location.search); } catch (e) { /* no address to read */ }
             var rawView = q ? String(q.get('view') || '').trim().toLowerCase() : '';
             var rawHud = q ? String(q.get('hud-art') || '').trim().toLowerCase() : '';
             var rawLighting = q ? String(q.get('lighting') || '').trim().toLowerCase() : '';
+            var rawQuality = q ? String(q.get('quality') || '').trim().toLowerCase() : '';
+            var rawShadows = q ? String(q.get('shadows') || '').trim().toLowerCase() : '';
+            var rawZoomEnabled = q ? String(q.get('zoom_enabled') || '').trim().toLowerCase() : '';
             var rawTeamColors = q ? String(q.get('team_colors') || '').trim() : '';
             var view = rawView === '2d' ? '2d' : '3d';
             var hudArt = rawHud === 'classic' ? 'classic' : 'new';
             ANTS_ARGS.push('--view', view, '--hud-art', hudArt);
             if (/^(day|sunset|night|twilight|overcast)$/.test(rawLighting)) {
                 ANTS_ARGS.push('--lighting', rawLighting);
+            }
+            if (/^(low|medium|high)$/.test(rawQuality)) {
+                ANTS_ARGS.push('--quality', rawQuality);
+            }
+            if (/^(off|0|false|no)$/.test(rawShadows)) {
+                ANTS_ARGS.push('--no-shadows');
+            } else if (/^(on|1|true|yes)$/.test(rawShadows)) {
+                ANTS_ARGS.push('--shadows', 'on');
+            }
+            if (/^(off|0|false|no)$/.test(rawZoomEnabled)) {
+                ANTS_ARGS.push('--no-zoom');
+            } else if (/^(on|1|true|yes)$/.test(rawZoomEnabled)) {
+                ANTS_ARGS.push('--zoom-enabled', 'on');
             }
             if (rawTeamColors && /^([0-9a-fA-F]{6})?(,([0-9a-fA-F]{6})?){0,3}$/.test(rawTeamColors) && /[0-9a-fA-F]{6}/.test(rawTeamColors)) {
                 ANTS_ARGS.push('--team-colors', rawTeamColors);
@@ -2926,6 +2942,7 @@
                 // first press, see the audio block below)
                 isReadyToPlay = true;
                 antsSyncAspect();                                            // (a picture that was chosen while the game was starting)
+                if (typeof webRenderScale === 'number' && webRenderScale < 0.999) layoutBox(true);
                 antsLoadGameMenu();                                          // (the settings menu's panel: Esc opens it; the frame of a match page has it too)
                 clearTimeout(window.antsStartWatchdog);
                 progressContainer.style.display = 'none';
@@ -3249,6 +3266,16 @@
             }
         }
 
+        var webRenderScale = 1.0;
+        window.antsSetRenderScale = function (scale) {
+            var n = Number(scale);
+            if (!isFinite(n)) n = 1.0;
+            n = Math.max(0.5, Math.min(1.0, n));
+            if (Math.abs(n - webRenderScale) < 1e-4) return;
+            webRenderScale = n;
+            layoutBox(true);
+        };
+
         // Size the box to the exact pixels of the picture (ANTS_PAGE.fitBox) and tell the game when they changed (or always, with `force`)
         function layoutBox(force) {
             var style = window.getComputedStyle(stageElement);
@@ -3258,8 +3285,9 @@
             var dpr = window.devicePixelRatio || 1;
             var is3dView = typeof document !== 'undefined' && document && document.body && document.body.classList && !document.body.classList.contains('view-2d');
             var effectiveDpr = is3dView ? 1 : dpr;
+            var renderScale = (is3dView && typeof webRenderScale === 'number') ? webRenderScale : 1.0;
             var fit = ANTS_PAGE.fitBox(availW, availH, effectiveDpr, ANTS_ASPECT);
-            var key = fit.bw + 'x' + fit.bh + '@' + effectiveDpr;
+            var key = fit.bw + 'x' + fit.bh + '@' + effectiveDpr + ':' + renderScale;
             var cssW = fit.cssW + 'px';
             var cssH = fit.cssH + 'px';
             if (boxElement.style.width !== cssW) boxElement.style.width = cssW;
@@ -3270,6 +3298,20 @@
                 pageDispatching = true;
                 try { window.dispatchEvent(new Event('resize')); } finally { pageDispatching = false; }
                 told = true;
+            }
+            if (is3dView && typeof canvas !== 'undefined' && canvas) {
+                var scaledW = Math.max(1, Math.round(fit.cssW * renderScale));
+                var scaledH = Math.max(1, Math.round(fit.cssH * renderScale));
+                if (typeof isReadyToPlay !== 'undefined' && isReadyToPlay && typeof Module !== 'undefined' && Module && typeof Module._ants_apply_canvas_size === 'function') {
+                    Module._ants_apply_canvas_size(scaledW, scaledH);
+                    if (canvas.style) {
+                        if (canvas.style.width) canvas.style.width = '';
+                        if (canvas.style.height) canvas.style.height = '';
+                    }
+                } else if (renderScale < 0.999) {
+                    if (canvas.width !== scaledW) canvas.width = scaledW;
+                    if (canvas.height !== scaledH) canvas.height = scaledH;
+                }
             }
             snapBox();
             if (told) keepLockedCursor();                                   // (the game's cursor of a locked pointer stays on the same place of the picture: see "The pointer in fullscreen")

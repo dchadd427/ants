@@ -11,6 +11,7 @@
 
 #include "ants_app/application.hpp"
 #include "ants_app/game_menu.hpp"
+#include "ants_app/render3d/renderer_3d.hpp"
 #include "ants_app/version.hpp"
 
 #if defined(__EMSCRIPTEN__)
@@ -20,6 +21,16 @@ extern "C" {
 // Esc found nothing to cancel: the page's panel opens (a page without it, or an embedded frame, has no function of this name and Esc stays what it was). EM_JS and not EM_ASM: see application_sim.cpp.
 EM_JS(void, ants_ask_game_menu, (), {
     try { if (window.antsGameMenuAsk) window.antsGameMenuAsk(); } catch (e) {}
+});
+
+// Low 3D quality scales the WebGL2 backing resolution to 0.75x CSS size (44% fewer shaded pixels); Medium/High use 1.0x.
+// EM_JS and not EM_ASM: the $0 of EM_ASM is a warning under -Wpedantic.
+EM_JS(void, ants_set_web_render_scale, (double scale), {
+    try {
+        if (typeof window !== "undefined" && typeof window.antsSetRenderScale === "function") {
+            window.antsSetRenderScale(scale);
+        }
+    } catch (e) {}
 });
 }
 #endif
@@ -32,9 +43,37 @@ void Application::load_game_menu_settings() {
     if (config_.hud_art_given) menu_settings_.hud_art_new = config_.hud_art_new;            // (--hud-art says it for this run; the settings file is not changed by it)
     if (config_.show_ping_given) menu_settings_.show_ping = config_.show_ping;              // (--show-ping likewise)
     if (config_.show_fps_given) menu_settings_.show_fps = config_.show_fps;                 // (--show-fps likewise)
+    if (config_.graphics_quality_given) menu_settings_.graphics_quality = std::clamp<int32_t>(config_.graphics_quality, 0, 2);
+    if (config_.shadows_given) menu_settings_.shadows = config_.shadows;
+    if (config_.zoom_enabled_given) menu_settings_.zoom_enabled = config_.zoom_enabled;
     hud_.set_ant_health(menu_settings_.ant_health);
     audio_mixer_.set_output_gain(menu_settings_.gain());
     if (renderer_) renderer_->set_cursor_size_3d(menu_settings_.cursor_size);
+    apply_graphics_settings();
+    apply_zoom_preference();
+}
+
+void Application::apply_graphics_settings() {
+    const int32_t clamped = std::clamp<int32_t>(menu_settings_.graphics_quality, 0, 2);
+    menu_settings_.graphics_quality = clamped;
+    if (renderer_) {
+        renderer_->set_graphics_quality_3d(static_cast<render3d::GraphicsQuality>(clamped));
+        renderer_->set_shadows_3d(menu_settings_.shadows);
+    }
+#if defined(__EMSCRIPTEN__)
+    ants_set_web_render_scale(clamped == 0 ? 0.75 : 1.0);
+#endif
+}
+
+void Application::apply_web_backing_size(int32_t width, int32_t height) {
+    if (!window_ || width < 1 || height < 1) return;
+    int cur_w = 0;
+    int cur_h = 0;
+    SDL_GetWindowSize(window_, &cur_w, &cur_h);
+    if (cur_w != width || cur_h != height) {
+        SDL_SetWindowSize(window_, width, height);
+        if (renderer_) renderer_->refit_canvas();
+    }
 }
 
 // The HUD art: the manifest is read once; the sheets are decoded when the renderer first needs the sheet of its output's scale (renderer_art.cpp), which preload_art does now, before the first match frame.
@@ -310,6 +349,9 @@ int Application::game_menu_get(int what) {
         case gm::kShowPing:        return menu_settings_.show_ping ? 1 : 0;
         case gm::kShowFps:         return menu_settings_.show_fps ? 1 : 0;
         case gm::kHudArt:          return menu_settings_.hud_art_new ? 0 : 1;
+        case gm::kGraphicsQuality: return std::clamp<int32_t>(menu_settings_.graphics_quality, 0, 2);
+        case gm::kShadows:         return menu_settings_.shadows ? 1 : 0;
+        case gm::kZoomEnabled:     return menu_settings_.zoom_enabled ? 1 : 0;
         case gm::kCursorSize:      return menu_settings_.cursor_size;
         case gm::kScroll:          return hud_.get_scroll_speed();
         case gm::kChat:            return hud_.is_chat_enabled() ? 1 : 0;
@@ -357,6 +399,24 @@ bool Application::game_menu_set(int id, int value, bool save) {
             menu_settings_.hud_art_new = value == 0;
             menu_settings_.write(config_store_, id);
             apply_hud_art();
+            return true;
+        case gm::kGraphicsQuality:
+            if (value < 0 || value > 2) return false;                                    // (Low, Medium, High)
+            menu_settings_.graphics_quality = value;
+            if (save) menu_settings_.write(config_store_, id);
+            apply_graphics_settings();
+            return true;
+        case gm::kShadows:
+            if (value != 0 && value != 1) return false;                                  // (neither On nor Off)
+            menu_settings_.shadows = value != 0;
+            if (save) menu_settings_.write(config_store_, id);
+            apply_graphics_settings();
+            return true;
+        case gm::kZoomEnabled:
+            if (value != 0 && value != 1) return false;                                  // (neither On nor Off)
+            menu_settings_.zoom_enabled = value != 0;
+            if (save) menu_settings_.write(config_store_, id);
+            apply_zoom_preference();
             return true;
         case gm::kCursorSize:
             menu_settings_.cursor_size = std::clamp(value, 0, 99);
@@ -461,5 +521,11 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ants_menu_do(int action) {
 // ... and the panel is up (1) or gone (0): while it is up the game ignores its keys, text, clicks, wheel and fingers, and does not scroll at the edges
 extern "C" EMSCRIPTEN_KEEPALIVE void ants_menu_open(int open) {
     if (g_web_app != nullptr) g_web_app->game_menu_set_open(open != 0);
+}
+
+// Updates the SDL window/canvas backing pixel dimensions on Web (used by Low 3D quality 0.75x render scale)
+// without altering CSS layout size or breaking pointer coordinate mapping.
+extern "C" EMSCRIPTEN_KEEPALIVE void ants_apply_canvas_size(int width, int height) {
+    if (g_web_app != nullptr) g_web_app->apply_web_backing_size(width, height);
 }
 #endif
