@@ -1135,7 +1135,7 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
 }
 
 void HUD::render_radar_pings(IRenderer& renderer, int32_t rx, int32_t ry, int32_t rw, int32_t rh,
-                             int32_t world_w_px, int32_t world_h_px) const {
+                             int64_t world_w_px, int64_t world_h_px) const {
     if (tactical_pings_.empty() || rw <= 0 || rh <= 0 || world_w_px <= 0 || world_h_px <= 0) return;
     constexpr float kTwoPi = 6.28318530718f;
     for (const TacticalPing& p : tactical_pings_) {

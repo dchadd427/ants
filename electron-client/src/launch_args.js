@@ -93,7 +93,7 @@ function buildGameArgs(options, settings) {
       args.push('--token', opts.token.trim());
     }
     if (typeof opts.roomMap === 'string' && opts.roomMap.trim()) {
-      const baseName = path.basename(opts.roomMap.trim());
+      const baseName = path.win32.basename(opts.roomMap.trim());
       if (baseName) args.push('--room-map', baseName);
     }
     if (Number.isInteger(opts.roomSeats) && opts.roomSeats >= 2 && opts.roomSeats <= 4) {

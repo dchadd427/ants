@@ -920,7 +920,7 @@ private:
     void render_tactical_pings(IRenderer& renderer, const ViewportCamera& camera) const;
     void render_ping_wheel(IRenderer& renderer) const;
     void render_radar_pings(IRenderer& renderer, int32_t rx, int32_t ry, int32_t rw, int32_t rh,
-                            int32_t world_w_px, int32_t world_h_px) const;
+                            int64_t world_w_px, int64_t world_h_px) const;
     std::vector<TacticalPing> tactical_pings_;
     PingWheelState ping_wheel_{};
     bool quick_ping_armed_{false};
