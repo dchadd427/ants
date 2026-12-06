@@ -881,9 +881,20 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             std::fabs(preset.terrain.key_dir[0] - last_shadow_key_dir_[0]) +
             std::fabs(preset.terrain.key_dir[1] - last_shadow_key_dir_[1]) +
             std::fabs(preset.terrain.key_dir[2] - last_shadow_key_dir_[2]);
+#if defined(__EMSCRIPTEN__)
+        // Throttle shadow depth map re-renders on WebGL2 to 10 Hz when the camera is stationary
+        // (cuts periodic 20 Hz shadow spikes in half while keeping moving ant shadows crisp).
+        const uint32_t match_delta_ms = (world.match_time_remaining_ms > last_shadow_match_ms_)
+            ? (world.match_time_remaining_ms - last_shadow_match_ms_)
+            : (last_shadow_match_ms_ - world.match_time_remaining_ms);
+        const bool sim_unchanged = (world.match_time_remaining_ms > 0u)
+            ? (last_shadow_match_ms_ != UINT32_MAX && match_delta_ms < 100u)
+            : (last_shadow_match_ms_ == 0u && pose_hash == last_shadow_pose_hash_);
+#else
         const bool sim_unchanged = (world.match_time_remaining_ms > 0u)
             ? (world.match_time_remaining_ms == last_shadow_match_ms_)
             : (last_shadow_match_ms_ == 0u && pose_hash == last_shadow_pose_hash_);
+#endif
         const bool shadow_unchanged =
             shadow_valid_ && !flyover &&
             sim_unchanged &&

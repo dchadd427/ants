@@ -92,6 +92,7 @@ constexpr const char* kTileGroundVs = R"GLSL(
 layout(location = 0) in vec2 a_unitPos;
 layout(location = 1) in vec4 a_chunkRect;
 layout(location = 2) in float a_chunkLayer;
+layout(location = 3) in vec2 a_maskOrigin;
 uniform mat4 u_viewProj;
 uniform float u_yOffset;
 out vec3 v_worldPos;
@@ -102,7 +103,7 @@ void main() {
     vec2 xz = a_chunkRect.xy + a_unitPos * a_chunkRect.zw;
     vec3 wp = vec3(xz.x, u_yOffset, xz.y);
     v_worldPos = wp;
-    v_chunkOrigin = a_chunkRect.xy;
+    v_chunkOrigin = a_maskOrigin;
     v_chunkLayer = a_chunkLayer;
     gl_Position = u_viewProj * vec4(wp, 1.0);
 }
@@ -117,6 +118,7 @@ uniform sampler2D u_mapTex;
 uniform sampler2DArray u_maskArray;
 uniform sampler2DShadow u_shadowMap;
 uniform sampler2D u_fogTex;
+uniform sampler2D u_noiseTex;
 uniform mat4 u_lightViewProj;
 uniform vec2 u_mapSize;
 uniform vec2 u_atlasGrid;
@@ -155,7 +157,12 @@ vec3 tgToLinear(vec3 c) {
     return mix(c / 12.92, pow(max((c + 0.055) / 1.055, 0.0), vec3(2.4)), step(0.04045, c));
 }
 vec3 tgToSrgb(vec3 c) {
+#ifdef ANTS_WEBGL
+    vec3 s = sqrt(max(c, vec3(0.0)));
+    return clamp(s * (1.138 - 0.138 * s), 0.0, 1.0);
+#else
     return mix(12.92 * c, 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+#endif
 }
 vec3 tgAces(vec3 x) {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
@@ -172,13 +179,17 @@ vec2 tgHash2(vec2 p) {
     return fract((p3.xx + p3.yz) * p3.zy);
 }
 
-// Fast smooth C1 value noise (~5x fewer ALU ops than 2D Simplex at 6M Retina pixels)
+// Fast smooth C1 value noise: single-tap hardware bilinear LUT on WebGL2, procedural hash on desktop.
 float tgNoise(vec2 p) {
     vec2 i = floor(p);
     vec2 f = fract(p);
     vec2 u = f * f * (3.0 - 2.0 * f);
+#ifdef ANTS_WEBGL
+    return texture(u_noiseTex, (i + u + 0.5) * (1.0 / 256.0)).r;
+#else
     return mix(mix(tgHash(i), tgHash(i + vec2(1.0, 0.0)), u.x),
                mix(tgHash(i + vec2(0.0, 1.0)), tgHash(i + vec2(1.0, 1.0)), u.x), u.y);
+#endif
 }
 
 float tgFbm2(vec2 p) {
@@ -423,25 +434,36 @@ vec3 tgSlateSurface(vec2 wp) {
     vec2 sp = wp * 0.78;
     vec2 warp = (vec2(tgNoise(sp * 2.2 + vec2(1.7, 5.3)), tgNoise(sp * 2.2 + vec2(8.3, 2.9))) - 0.5) * 0.16;
     vec2 q = sp + warp;
-    vec2 cell = floor(q);
-    vec2 f = fract(q);
     float d1 = 8.0, d2 = 8.0;
     float bestId = 0.5;
+#ifdef ANTS_WEBGL
+    vec2 qs = q - 0.5;
+    vec2 cell = floor(qs);
+    vec2 f = fract(qs);
+    for (int j = 0; j <= 1; ++j) {
+        for (int i = 0; i <= 1; ++i) {
+            vec2 g = vec2(float(i), float(j));
+            vec2 h = tgHash2(cell + g);
+            vec2 o = g + (h - 0.5) * 0.58 - f;
+            float d = dot(o, o);
+            if (d < d1) { d2 = d1; d1 = d; bestId = fract(h.x * 7.31 + h.y * 13.17); }
+            else if (d < d2) { d2 = d; }
+        }
+    }
+#else
+    vec2 cell = floor(q);
+    vec2 f = fract(q);
     for (int j = -1; j <= 1; ++j) {
         for (int i = -1; i <= 1; ++i) {
             vec2 g = vec2(float(i), float(j));
             vec2 h = tgHash2(cell + g);
             vec2 o = g + 0.16 + 0.68 * h - f;
             float d = dot(o, o);
-            if (d < d1) {
-                d2 = d1;
-                d1 = d;
-                bestId = fract(h.x * 7.31 + h.y * 13.17);
-            } else if (d < d2) {
-                d2 = d;
-            }
+            if (d < d1) { d2 = d1; d1 = d; bestId = fract(h.x * 7.31 + h.y * 13.17); }
+            else if (d < d2) { d2 = d; }
         }
     }
+#endif
     float edge = sqrt(d2) - sqrt(d1);
     float joint = 1.0 - smoothstep(0.012, 0.042, edge);
     float bevel = smoothstep(0.012, 0.090, edge);
@@ -692,8 +714,10 @@ void main() {
     float NoL = max(dot(N, u_keyDir), 0.0);
     float NoF = max(dot(N, u_fillDir), 0.0);
     float NoV = clamp(dot(N, V), 0.02, 1.0);
-    float fresPhys = 0.02 + 0.98 * pow(1.0 - NoV, 5.0);
-    float fres = clamp(fresPhys + 0.85 * pow(1.0 - NoV, 2.0), 0.025, 0.95);
+    float omV = 1.0 - NoV;
+    float omV2 = omV * omV;
+    float fresPhys = 0.02 + 0.98 * (omV2 * omV2 * omV);
+    float fres = clamp(fresPhys + 0.85 * omV2, 0.025, 0.95);
 
     vec3 R = reflect(-V, N);
     float rElev = clamp(R.y, 0.0, 1.0);
@@ -800,22 +824,34 @@ void main() {
         vec4 gFine = vec4(0.0);
 #endif
         float stoneHeight = 0.0, stoneMask = 0.0;
+#ifdef ANTS_WEBGL
+        if (u_quality >= 2 && (wG0 > 0.005 || wL0 > 0.005) && aaPeb > 0.005) {
+            crack = pow(clamp(1.0 - abs(2.0 * tgNoise(p * 4.4 + vec2(med * 1.15, -macro * 0.8)) - 1.0), 0.0, 1.0), 7.5) * aaPeb;
+        }
+        if (u_quality >= 1 && (wG0 > 0.005 || wS0 > 0.005) && aaPeb > 0.05) {
+            float gZone = smoothstep(0.24, 0.78, broad * 0.55 + patchTone * 0.45);
+            if (u_quality >= 2) {
+                gCoarse = tgGravelLayer(p * 5.2, mix(0.28, 0.76, gZone));
+            } else {
+                vec4 ns = texture(u_noiseTex, p * (5.2 / 256.0));
+                float pm = smoothstep(mix(0.80, 0.62, gZone), 0.94, ns.g);
+                gCoarse = vec4(pm, pm * 0.72, ns.b, smoothstep(0.56, 0.72, ns.g) * (1.0 - pm) * 0.6);
+            }
+            stoneHeight = gCoarse.y * aaPeb * 0.22;
+            stoneMask = clamp(gCoarse.x * aaPeb * 0.78, 0.0, 1.0);
+        }
+#else
         if (u_quality >= 1 && (wG0 > 0.005 || wL0 > 0.005) && aaPeb > 0.005) {
             crack = pow(clamp(1.0 - abs(2.0 * tgNoise(p * 4.4 + vec2(med * 1.15, -macro * 0.8)) - 1.0), 0.0, 1.0), 7.5) * aaPeb;
         }
         if (u_quality >= 1 && (wG0 > 0.005 || wS0 > 0.005)) {
             float gZone = smoothstep(0.24, 0.78, broad * 0.55 + patchTone * 0.45);
-#ifdef ANTS_WEBGL
-            if (aaPeb > 0.05) gCoarse = tgGravelLayer(p * 5.2, mix(0.28, 0.76, gZone));
-            stoneHeight = gCoarse.y * aaPeb * 0.22;
-            stoneMask = clamp(gCoarse.x * aaPeb * 0.78, 0.0, 1.0);
-#else
             if (aaPeb > 0.005) gCoarse = tgGravelLayer(p * 5.2, mix(0.28, 0.76, gZone));
             if (u_quality >= 2 && aaFine > 0.005) gFine = tgGravelLayer(p * 11.4 + vec2(7.3, 11.9), mix(0.38, 0.84, gZone));
             stoneHeight = gCoarse.y * aaPeb * 0.22 + gFine.y * aaFine * 0.10;
             stoneMask = clamp(gCoarse.x * aaPeb * 0.78 + gFine.x * aaFine * 0.36, 0.0, 1.0);
-#endif
         }
+#endif
 
         // Per-screen-pixel height-modulated organic biome blending on transition pixels (eliminates stair-stepping)
         float wG = wG0, wM = wM0, wL = wL0;
@@ -872,13 +908,15 @@ void main() {
             float noWat = 1.0 - smoothstep(0.08, 0.56, waterW) * 0.65;
             if (u_quality >= 1) {
 #ifdef ANTS_WEBGL
-                float r1 = 0.86;
-                vec4 ma = sampleMaskRaw(p + vec2(r1, r1)), mb = sampleMaskRaw(p + vec2(-r1, r1));
-                vec4 mc = sampleMaskRaw(p + vec2(r1, -r1)), md = sampleMaskRaw(p + vec2(-r1, -r1));
-                float avgM = 0.25 * (ma.r + mb.r + mc.r + md.r);
-                float avgW = 0.25 * (ma.a + mb.a + mc.a + md.a);
-                mudDensity = wM0 * 0.30 + avgM * 0.70;
-                noWat = 1.0 - smoothstep(0.08, 0.56, max(waterW, avgW)) * 0.65;
+                if (u_quality >= 2) {
+                    float r1 = 0.86;
+                    vec4 ma = sampleMaskRaw(p + vec2(r1, r1)), mb = sampleMaskRaw(p + vec2(-r1, r1));
+                    vec4 mc = sampleMaskRaw(p + vec2(r1, -r1)), md = sampleMaskRaw(p + vec2(-r1, -r1));
+                    float avgM = 0.25 * (ma.r + mb.r + mc.r + md.r);
+                    float avgW = 0.25 * (ma.a + mb.a + mc.a + md.a);
+                    mudDensity = wM0 * 0.30 + avgM * 0.70;
+                    noWat = 1.0 - smoothstep(0.08, 0.56, max(waterW, avgW)) * 0.65;
+                }
 #else
                 if (u_quality == 1) {
                     float r1 = 0.86;
@@ -1073,14 +1111,20 @@ void main() {
         vec3 H = normalize(u_keyDir + V);
         float NoH = max(dot(N, H), 0.0);
         float NoV = max(dot(N, V), 0.05);
-        float fres = 0.04 + 0.96 * pow(1.0 - NoV, 5.0);
+        float omV = 1.0 - NoV;
+        float omV2 = omV * omV;
+        float fres = 0.04 + 0.96 * (omV2 * omV2 * omV);
         float ggx = tgDggx(NoH, max(rough * rough, 0.035));
 #ifdef ANTS_WEBGL
         float sandSparkle = 0.0;
+        float nh2 = NoH * NoH;
+        float nh4 = nh2 * nh2;
+        float nh16 = nh4 * nh4 * nh4 * nh4;
+        float mudGloss = mudSheen * (nh16 * nh16 * nh4 * nh4 * nh4) * 0.11 * NoL;
 #else
         float sandSparkle = (u_quality >= 2 && wS > 0.05) ? (wS * smoothstep(0.86, 0.97, tgNoise(p * 62.0)) * pow(NoH, 32.0) * 0.42 * aaSpark) : 0.0;
-#endif
         float mudGloss = mudSheen * pow(NoH, 44.0) * 0.11 * NoL;
+#endif
         lit += u_keyColor * (ggx * specBoost * 0.045 * NoL + sandSparkle + mudGloss) * sh;
         lit += (u_skyColor * fres * specBoost * 0.08 + u_skyColor * vec3(0.75, 0.78, 0.80) * mudSheen * (0.008 * (0.40 + 0.60 * fres) * (0.45 + 0.55 * sh))) * u_lightMix.x;
     }

@@ -2942,7 +2942,7 @@
                 // first press, see the audio block below)
                 isReadyToPlay = true;
                 antsSyncAspect();                                            // (a picture that was chosen while the game was starting)
-                if (typeof webRenderScale === 'number' && webRenderScale < 0.999) layoutBox(true);
+                if (typeof layoutBox === 'function') layoutBox(true);        // apply 3D WebGL2 render scale & pixel cap once Module is ready
                 antsLoadGameMenu();                                          // (the settings menu's panel: Esc opens it; the frame of a match page has it too)
                 clearTimeout(window.antsStartWatchdog);
                 progressContainer.style.display = 'none';
@@ -3266,13 +3266,18 @@
             }
         }
 
-        var webRenderScale = 1.0;
-        window.antsSetRenderScale = function (scale) {
+        var webRenderScale = 0.85;
+        var webMaxPixels = 1600 * 900;
+        window.antsSetRenderScale = function (scale, maxPixels) {
             var n = Number(scale);
             if (!isFinite(n)) n = 1.0;
             n = Math.max(0.5, Math.min(1.0, n));
-            if (Math.abs(n - webRenderScale) < 1e-4) return;
+            var mp = (arguments.length >= 2 && maxPixels !== undefined && maxPixels !== null) ? Number(maxPixels) : webMaxPixels;
+            if (!isFinite(mp) || mp <= 0) mp = 1920 * 1080;
+            mp = Math.max(640 * 360, Math.min(3840 * 2160, Math.round(mp)));
+            if (Math.abs(n - webRenderScale) < 1e-4 && mp === webMaxPixels) return;
             webRenderScale = n;
+            webMaxPixels = mp;
             layoutBox(true);
         };
 
@@ -3287,7 +3292,7 @@
             var effectiveDpr = is3dView ? 1 : dpr;
             var renderScale = (is3dView && typeof webRenderScale === 'number') ? webRenderScale : 1.0;
             var fit = ANTS_PAGE.fitBox(availW, availH, effectiveDpr, ANTS_ASPECT);
-            var key = fit.bw + 'x' + fit.bh + '@' + effectiveDpr + ':' + renderScale;
+            var key = fit.bw + 'x' + fit.bh + '@' + effectiveDpr + ':' + renderScale + ':' + webMaxPixels;
             var cssW = fit.cssW + 'px';
             var cssH = fit.cssH + 'px';
             if (boxElement.style.width !== cssW) boxElement.style.width = cssW;
@@ -3302,13 +3307,18 @@
             if (is3dView && typeof canvas !== 'undefined' && canvas) {
                 var scaledW = Math.max(1, Math.round(fit.cssW * renderScale));
                 var scaledH = Math.max(1, Math.round(fit.cssH * renderScale));
+                if (typeof webMaxPixels === 'number' && webMaxPixels > 0 && scaledW * scaledH > webMaxPixels) {
+                    var capFactor = Math.sqrt(webMaxPixels / (scaledW * scaledH));
+                    scaledW = Math.max(1, Math.round(scaledW * capFactor));
+                    scaledH = Math.max(1, Math.round(scaledH * capFactor));
+                }
                 if (typeof isReadyToPlay !== 'undefined' && isReadyToPlay && typeof Module !== 'undefined' && Module && typeof Module._ants_apply_canvas_size === 'function') {
                     Module._ants_apply_canvas_size(scaledW, scaledH);
                     if (canvas.style) {
                         if (canvas.style.width) canvas.style.width = '';
                         if (canvas.style.height) canvas.style.height = '';
                     }
-                } else if (renderScale < 0.999) {
+                } else if (scaledW !== fit.bw || scaledH !== fit.bh) {
                     if (canvas.width !== scaledW) canvas.width = scaledW;
                     if (canvas.height !== scaledH) canvas.height = scaledH;
                 }

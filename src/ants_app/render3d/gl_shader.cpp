@@ -197,10 +197,14 @@ void GlShaderProgram::use() const noexcept {
 
 gl::GLint GlShaderProgram::uniform_loc(const char* name) const {
     if (program_ == 0u || name == nullptr) return -1;
-    auto it = uniform_cache_.find(name);
-    if (it != uniform_cache_.end()) return it->second;
+    const char first = name[0];
+    for (const UniformEntry& entry : uniform_cache_) {
+        if (!entry.name.empty() && entry.name[0] == first && std::strcmp(entry.name.c_str(), name) == 0) {
+            return entry.loc;
+        }
+    }
     const gl::GLint loc = gl::get_uniform_location(program_, name);
-    uniform_cache_.emplace(name, loc);
+    uniform_cache_.push_back(UniformEntry{std::string(name), loc});
     return loc;
 }
 

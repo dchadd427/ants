@@ -8,7 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
-#include <unordered_map>
+#include <vector>
 
 namespace ants::app::render3d {
 
@@ -68,8 +68,13 @@ public:
     void set_mat4(const char* name, const float* m16) const;
 
 private:
+    struct UniformEntry {
+        std::string name;
+        gl::GLint loc{-1};
+    };
+
     gl::GLuint program_{0};
-    mutable std::unordered_map<std::string, gl::GLint> uniform_cache_;
+    mutable std::vector<UniformEntry> uniform_cache_;
 };
 
 /// Move-only RAII OpenGL Uniform Buffer Object (`GL_UNIFORM_BUFFER`).

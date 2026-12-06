@@ -23,12 +23,13 @@ EM_JS(void, ants_ask_game_menu, (), {
     try { if (window.antsGameMenuAsk) window.antsGameMenuAsk(); } catch (e) {}
 });
 
-// Low 3D quality scales the WebGL2 backing resolution to 0.75x CSS size (44% fewer shaded pixels); Medium/High use 1.0x.
+// Scale and cap the WebGL2 backing pixel budget per 3D quality tier so integrated/mobile GPUs hold 60 FPS
+// on 1080p/1440p/4K displays while keeping crisp aspect-locked output.
 // EM_JS and not EM_ASM: the $0 of EM_ASM is a warning under -Wpedantic.
-EM_JS(void, ants_set_web_render_scale, (double scale), {
+EM_JS(void, ants_set_web_render_scale, (double scale, int max_pixels), {
     try {
         if (typeof window !== "undefined" && typeof window.antsSetRenderScale === "function") {
-            window.antsSetRenderScale(scale);
+            window.antsSetRenderScale(scale, max_pixels);
         }
     } catch (e) {}
 });
@@ -61,7 +62,13 @@ void Application::apply_graphics_settings() {
         renderer_->set_shadows_3d(menu_settings_.shadows);
     }
 #if defined(__EMSCRIPTEN__)
-    ants_set_web_render_scale(clamped == 0 ? 0.75 : 1.0);
+    if (clamped == 0) {
+        ants_set_web_render_scale(0.70, 1280 * 720);
+    } else if (clamped == 1) {
+        ants_set_web_render_scale(0.85, 1600 * 900);
+    } else {
+        ants_set_web_render_scale(1.0, 1920 * 1080);
+    }
 #endif
 }
 

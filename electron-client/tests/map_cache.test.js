@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const { WebSocket } = require('ws');
 
 const {
@@ -18,6 +19,8 @@ const {
   ensureMapAvailable,
 } = require('../src/map_cache');
 const {
+  hasLocalWebDist,
+  serveWebDistRequest,
   resolveLocalMapFile,
   serveLocalMapFileRequest,
   sanitizeRoomColors,
@@ -354,5 +357,54 @@ test('dev_stack.js /hub/ws sanitizes and room-scopes room_colors and room_colors
     outsider.ws.close();
     hub.close();
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('dev_stack.js serveWebDistRequest serves /play, gzipped WASM with COOP/COEP/no-cache, and rejects traversal', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-devstack-webdist-'));
+  assert.equal(hasLocalWebDist(tmpDir), false);
+
+  const playHtml = '<!doctype html><title>Ants Play</title>';
+  const wasmBytes = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+  const wasmGz = zlib.gzipSync(wasmBytes);
+  fs.writeFileSync(path.join(tmpDir, 'play.html'), playHtml);
+  fs.writeFileSync(path.join(tmpDir, 'index.wasm'), wasmBytes);
+  fs.writeFileSync(path.join(tmpDir, 'index.wasm.gz'), wasmGz);
+  assert.equal(hasLocalWebDist(tmpDir), true);
+
+  const server = http.createServer((req, res) => {
+    const parsedUrl = new URL(req.url, 'http://127.0.0.1');
+    if (serveWebDistRequest(req, res, parsedUrl.pathname, parsedUrl, tmpDir)) return;
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Not found');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+
+  try {
+    const rPlay = await fetch(`http://127.0.0.1:${port}/play`);
+    assert.equal(rPlay.status, 200);
+    assert.equal(rPlay.headers.get('content-type'), 'text/html; charset=utf-8');
+    assert.equal(rPlay.headers.get('cache-control'), 'no-cache, must-revalidate');
+    assert.equal(rPlay.headers.get('cross-origin-opener-policy'), 'same-origin');
+    assert.equal(rPlay.headers.get('cross-origin-embedder-policy'), 'require-corp');
+    assert.equal(await rPlay.text(), playHtml);
+
+    // Pre-compressed .wasm.gz served transparently when client accepts gzip
+    const rWasm = await fetch(`http://127.0.0.1:${port}/index.wasm`, {
+      headers: { 'Accept-Encoding': 'gzip' },
+    });
+    assert.equal(rWasm.status, 200);
+    assert.equal(rWasm.headers.get('content-type'), 'application/wasm');
+    assert.equal(rWasm.headers.get('content-encoding'), 'gzip');
+    assert.equal(rWasm.headers.get('cache-control'), 'no-cache, must-revalidate');
+    assert.deepEqual(Buffer.from(await rWasm.arrayBuffer()), wasmBytes);
+
+    // Path traversal rejected cleanly with 404
+    const rTrav = await fetch(`http://127.0.0.1:${port}/..%2Fpackage.json`);
+    assert.equal(rTrav.status, 404);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

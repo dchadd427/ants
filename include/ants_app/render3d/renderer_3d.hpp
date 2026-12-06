@@ -125,7 +125,7 @@ public:
     static constexpr float kCos53 = kCosTheta;
     static constexpr float kLift = render3d::kLift;
 #if defined(__EMSCRIPTEN__)
-    static constexpr int32_t kShadowMapSize = 1536;
+    static constexpr int32_t kShadowMapSize = 1024;
 #else
     static constexpr int32_t kShadowMapSize = 4096;
 #endif
@@ -133,11 +133,11 @@ public:
     static constexpr int32_t shadow_map_size_for(GraphicsQuality quality) noexcept {
 #if defined(__EMSCRIPTEN__)
         switch (quality) {
-            case GraphicsQuality::Low:    return 768;
-            case GraphicsQuality::Medium: return 1024;
-            case GraphicsQuality::High:   return 1536;
+            case GraphicsQuality::Low:    return 512;
+            case GraphicsQuality::Medium: return 768;
+            case GraphicsQuality::High:   return 1024;
         }
-        return 1024;
+        return 768;
 #else
         switch (quality) {
             case GraphicsQuality::Low:    return 1024;

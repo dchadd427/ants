@@ -47,7 +47,6 @@
     showPing: false,
     scrollSpeed: 50,
     cursorSize: 50,
-    zoomEnabled: true,
     antHealth: 'hurt',
     antHealthStyle: 'bar',
     healthChanges: true,

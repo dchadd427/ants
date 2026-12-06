@@ -123,6 +123,15 @@ private:
         float sw{0.0f};
         float sh{0.0f};
         float layer{0.0f};
+        float mx{0.0f};
+        float my{0.0f};
+    };
+
+    struct WaterSpan {
+        float ox{0.0f};
+        float oy{0.0f};
+        float sw{0.0f};
+        float sh{0.0f};
     };
 
     bool ensure_mask_cache(uint32_t cols, uint32_t rows);
@@ -152,6 +161,7 @@ private:
     uint64_t bank_vram_bytes_{0};
     gl::GLuint atlas_tex_{0};
     gl::GLuint mask_atlas_tex_{0};
+    gl::GLuint noise_tex_{0};
     gl::GLuint map_tex_{0};
     gl::GLuint fog_tex_{0};
 
@@ -164,7 +174,7 @@ private:
     std::vector<VisibleChunk> visible_chunks_;
     std::vector<ChunkInstance> chunk_instances_;
     std::vector<ChunkInstance> water_chunk_instances_;
-    std::vector<uint8_t> chunk_has_water_;
+    std::vector<std::vector<WaterSpan>> chunk_water_spans_;
     int32_t chunks_x_{0};
     int32_t chunks_y_{0};
 

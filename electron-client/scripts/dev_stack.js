@@ -53,6 +53,7 @@ const HOST = '127.0.0.1';
 const LISTEN_HOST = process.env.ANTS_DEV_LISTEN_HOST || '0.0.0.0';
 const PROXY_PORT = Number(process.env.ANTS_DEV_PORT || 8080);
 const WEB_UPSTREAM_PORT = Number(process.env.ANTS_WEB_UPSTREAM_PORT || 8088);
+const WEB_DIST_DIR = process.env.ANTS_WEB_DIST_DIR || path.join(REPO_ROOT, 'build_web', 'web_dist');
 const TCP_PORT = 4001;
 const WS_PORT = 4002;
 const CTL_PORT = 4010;
@@ -70,9 +71,72 @@ const MIME_TYPES = {
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.wasm': 'application/wasm',
+  '.data': 'application/octet-stream',
+  '.webmanifest': 'application/manifest+json',
+  '.txt': 'text/plain; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
+  '.zip': 'application/zip',
   '.woff2': 'font/woff2',
   '.ttf': 'font/ttf',
 };
+
+function hasLocalWebDist(distDir) {
+  try {
+    return fs.existsSync(path.join(distDir, 'play.html')) && fs.existsSync(path.join(distDir, 'index.wasm'));
+  } catch (_err) {
+    return false;
+  }
+}
+
+function serveWebDistRequest(req, res, pathname, parsedUrl, distDir) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+  let relPath = pathname;
+  if (relPath === '/test_3d') {
+    res.writeHead(301, { Location: '/test_3d/' + (parsedUrl.search || '') });
+    res.end();
+    return true;
+  }
+  if (relPath === '/' || relPath === '/play' || relPath === '/play.html') {
+    relPath = '/play.html';
+  } else if (relPath === '/changelog' || relPath === '/legal' || relPath === '/mapmaker') {
+    relPath = `${relPath}.html`;
+  } else if (relPath.endsWith('/')) {
+    relPath = `${relPath}index.html`;
+  }
+  const target = resolveSafeSubpath(distDir, relPath);
+  if (!target) return false;
+  try {
+    if (!fs.existsSync(target) || !fs.statSync(target).isFile()) return false;
+    const ext = path.extname(target).toLowerCase();
+    const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+    const acceptEnc = String(req.headers['accept-encoding'] || '').toLowerCase();
+    const gzPath = `${target}.gz`;
+    const useGz = acceptEnc.includes('gzip') && fs.existsSync(gzPath) && fs.statSync(gzPath).isFile();
+    const servePath = useGz ? gzPath : target;
+    const stat = fs.statSync(servePath);
+    const headers = {
+      'Content-Type': contentType,
+      'Cache-Control': 'no-cache, must-revalidate',
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Cross-Origin-Embedder-Policy': 'require-corp',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Length': stat.size,
+    };
+    if (useGz) {
+      headers['Content-Encoding'] = 'gzip';
+      headers['Vary'] = 'Accept-Encoding';
+    }
+    res.writeHead(200, headers);
+    if (req.method === 'HEAD') {
+      res.end();
+      return true;
+    }
+    fs.createReadStream(servePath).pipe(res);
+    return true;
+  } catch (_err) {
+    return false;
+  }
+}
 
 function serveStaticFile(res, filePath) {
   try {
@@ -1834,11 +1898,12 @@ async function main() {
 
     // 4. Dev stack health/info
     if (p === '/dev/health') {
+      const localWeb = hasLocalWebDist(WEB_DIST_DIR);
       sendJson(req, res, 200, {
         ok: true,
         dev: true,
         serverUrl: `http://${HOST}:${PROXY_PORT}`,
-        webUpstream: `http://${HOST}:${WEB_UPSTREAM_PORT}`,
+        webSource: localWeb ? 'local-dist' : `http://${HOST}:${WEB_UPSTREAM_PORT}`,
         endpoints: ['/', '/play', '/lobbies', '/live', '/replays', '/history', '/maps', '/maps/previews_3d/', '/stats', '/busy', '/ws', '/hub/ws', '/hub/login', '/hub/me', '/hub/logout'],
       });
       return;
@@ -1914,7 +1979,14 @@ async function main() {
       if (target && serveStaticFile(res, target)) return;
     }
 
-    // 6. Proxy WebAssembly game (/play, /index.wasm, /index.js, /index.data, /test_3d, etc.) -> local ants-beta Docker container
+    // 6. Serve WebAssembly game (/play, /index.wasm, /index.js, /index.data, etc.) directly from local build_web/web_dist
+    // (single-port :8080 dev server — falls back to WEB_UPSTREAM_PORT only when local dist has not been extracted)
+    if (hasLocalWebDist(WEB_DIST_DIR)) {
+      if (serveWebDistRequest(req, res, p, parsedUrl, WEB_DIST_DIR)) return;
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not found');
+      return;
+    }
     proxyHttp(req, res, WEB_UPSTREAM_PORT);
     return;
   });
@@ -1975,9 +2047,14 @@ async function main() {
   }
 
   const discordCfg = getDiscordOAuthConfig();
+  const localWeb = hasLocalWebDist(WEB_DIST_DIR);
   console.log(`[dev_stack] Unified local server ready at http://${HOST}:${PROXY_PORT}`);
   console.log(`[dev_stack]   Web Lobby: http://${HOST}:${PROXY_PORT}/ (new lobby UI in Chrome)`);
-  console.log(`[dev_stack]   WASM Game: http://${HOST}:${PROXY_PORT}/play -> ${HOST}:${WEB_UPSTREAM_PORT}`);
+  console.log(
+    localWeb
+      ? `[dev_stack]   WASM Game: http://${HOST}:${PROXY_PORT}/play (serving local build_web/web_dist — single port)`
+      : `[dev_stack]   WASM Game: http://${HOST}:${PROXY_PORT}/play -> ${HOST}:${WEB_UPSTREAM_PORT}`
+  );
   console.log(`[dev_stack]   Game WS:   ws://${HOST}:${PROXY_PORT}/ws -> ${HOST}:${WS_PORT}`);
   console.log(`[dev_stack]   Dev Hub:   ws://${HOST}:${PROXY_PORT}/hub/ws (login: http://${HOST}:${PROXY_PORT}/hub/login)`);
   console.log(
@@ -2019,6 +2096,8 @@ if (require.main === module) {
 
 module.exports = {
   resolveSafeSubpath,
+  hasLocalWebDist,
+  serveWebDistRequest,
   resolveLocalMapFile,
   serveLocalMapFileRequest,
   extractPreview3DStem,
