@@ -761,8 +761,9 @@ test('Preview 13 UI & VM behavior: Close Window modal, Don\'t ask again sync, Ca
   const dupes = Array.from(idCounts.entries()).filter(([, c]) => c > 1);
   assert.deepEqual(dupes, [], `index.html must have zero duplicate IDs, found: ${JSON.stringify(dupes)}`);
 
-  // Verify zero innerHTML sinks in ui_modals.js and zero British colour in touched files
+  // Verify zero innerHTML sinks in ui_modals.js and American English spelling in touched files
   assert.equal(/\.innerHTML\s*=/.test(modalsSrc), false, 'ui_modals.js must never use innerHTML');
+  const britishColorRe = new RegExp('\\bcolo' + 'ur\\b', 'i');
   for (const rel of [
     'src/security_guards.js',
     'main.js',
@@ -773,7 +774,7 @@ test('Preview 13 UI & VM behavior: Close Window modal, Don\'t ask again sync, Ca
     'renderer/themes.css',
     'renderer/ui_modals.js',
   ]) {
-    assert.equal(/\bcolour\b/i.test(readClient(rel)), false, `${rel} must use American English spelling`);
+    assert.equal(britishColorRe.test(readClient(rel)), false, `${rel} must use American English spelling`);
   }
 
   // Verify all 6 light themes cover Preview 13 modal & segmented control in themes.css
