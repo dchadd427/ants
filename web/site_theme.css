@@ -1064,7 +1064,7 @@ option {
 }
 
 /* ==========================================================================
-   Matches & Match Detail Pages (matches.css, match_stats.css, death_map.css)
+   Matches & Match Detail Pages
    ========================================================================== */
 .note p { color: var(--text-dim); }
 .note b { color: var(--text); font-weight: 600; }
@@ -1604,7 +1604,7 @@ option {
 .crdrag { color: #ffffff; background: rgba(7, 11, 16, 0.88); }
 
 /* ==========================================================================
-   Legal Page (web/legal.html)
+   Legal Page
    ========================================================================== */
 .panel strong { color: var(--text); font-weight: 700; -webkit-text-stroke: 0; }
 .panel a { color: var(--link); }
@@ -1620,7 +1620,7 @@ option {
 section h2 { color: var(--gold); font-weight: 700; }
 
 /* ==========================================================================
-   Admin Page (web/admin.html, web/admin.css, web/admin_analytics.css)
+   Admin Page
    NOTE: No data: URIs here (strict /admin CSP img-src 'self').
    ========================================================================== */
 .adm .alead,

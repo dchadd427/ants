@@ -110,14 +110,14 @@ Mutes, bans and deletions are kept by account id in `hub.db`, so they survive a 
 From a terminal on the machine (no network door; run it as the image's own user, which `docker exec` does by default, so that the database files stay the hub's):
 
 ```text
-docker exec ants-hub python -m hub.admin list [--lines N]      bans, active mutes, the newest lines with their ids
-docker exec ants-hub python -m hub.admin mute ACCOUNT MINUTES  (0 lifts a mute; at most a year)
-docker exec ants-hub python -m hub.admin ban ACCOUNT
-docker exec ants-hub python -m hub.admin unban ACCOUNT
-docker exec ants-hub python -m hub.admin del LINE_ID
-docker exec ants-hub python -m hub.admin log [--days N] [--lines N]   the moderators' log
-docker exec ants-hub python -m hub.admin status                how full the database is
-docker exec ants-hub python -m hub.admin purge [--keep-lines N]   free space at once
+docker exec ants-and-uncles python -m hub.admin list [--lines N]      bans, active mutes, the newest lines with their ids
+docker exec ants-and-uncles python -m hub.admin mute ACCOUNT MINUTES  (0 lifts a mute; at most a year)
+docker exec ants-and-uncles python -m hub.admin ban ACCOUNT
+docker exec ants-and-uncles python -m hub.admin unban ACCOUNT
+docker exec ants-and-uncles python -m hub.admin del LINE_ID
+docker exec ants-and-uncles python -m hub.admin log [--days N] [--lines N]   the moderators' log
+docker exec ants-and-uncles python -m hub.admin status                how full the database is
+docker exec ants-and-uncles python -m hub.admin purge [--keep-lines N]   free space at once
 ```
 
 `ACCOUNT` is a **username** (`@name` when the name is all digits): the one name that is unique, found in the account's profile, which its last login made; or the account's **reference** (16 hex characters: [the moderators' log](HUB_ROLES.md#the-moderators-log)), which `list` and `log` print for every account, so an account that has no profile yet (it has not logged in since profiles were kept) is addressed by it; or, for a script that has it, an account id (digits, no leading zero). **No command ever prints an account id**: a Discord id is like a password, so `list`, `log`, and the answer of every command print the reference (a mute or a ban that a moderator made before the references were used has an id as the one who made it: it is printed as its reference too), and a wrong use is answered without the words that were typed. A name that the chat shows is never taken for a username. `list` shows the name that a line was written under and, in brackets, the account's username where that is another. A mute or a ban counts from the account's next line; a deleted line leaves every screen within two seconds (the hub looks every two seconds); a ban does not close the sockets that a running hub has open (the chat's `/ban` does). What the command line does is written to the moderators' log too, with `terminal` as the one who did it, and it has full power over everybody. Exit status: 0 done, 1 nothing to do, 2 wrong use.

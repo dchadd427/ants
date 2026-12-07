@@ -23,6 +23,9 @@ ants-cross-platform/
 │   │                                   # cross-origin, security and WASM headers, routes to the game server
 │   └── resolve_build_id.sh             # The build id of a Docker image build (a build argument, else the clone's git
 │                                       # files, else the build time)
+├── electron-client/                    # Unified Ants & Uncles UI (also wrapped as the desktop Electron client):
+│   ├── renderer/                       # Front-page HTML/CSS/JS (index.html is copied to lobby.html at "/" in the web image)
+│   └── src/                            # Shared pure lobby pool, team, map catalog, and theme helpers
 ├── docs/                               # Guides, specifications and design notes
 │   ├── PLAY_IN_BROWSER.md              # The web build as a player sees it: the front page, playing online and
 │   │                                   # rejoining, sound, hidden tabs, the 16:9 picture
@@ -199,11 +202,10 @@ ants-cross-platform/
 │   │                                   # (needs Pillow; a developer's tool, in no build or test)
 │   └── front_page_art/                 # Makes the front page's pictures in web/front/ from the game's own assets
 │                                       # (needs Pillow; a developer's tool, in no build or test)
-├── web/                                # The web build's page files
+├── web/                                # The web build's page files (note: "/" serves electron-client/renderer/index.html,
+│                                       # copied to lobby.html in the web image; web/lobby.html and web/home/ are retired)
 │   ├── shell.html                      # The game page in the front page's look (WebAssembly shell: loading screen,
 │   │                                   # hidden-tab timer, sound unlock, the picture's box, touch guards)
-│   ├── lobby.html                      # The front page: the lobby, a room on the game server (four colors,
-│   │                                   # a code and link, the map, START), a code to join, rejoin a running match
 │   ├── legal.html                      # The Legal page: free, no warranty, no liability, unofficial (static, in the changelog page's look)
 │   ├── front/                          # The front page's pictures, rules and chat box (lobby_rules.js, lobby_net.js, lobby_chat.js and .css, map_picker.js and .css, game_modes.js and game_type.js and .css; art made by tools/front_page_art), its font Libre
 │   │                                   # Franklin (SIL Open Font License, licence beside it) and classic.css, the
@@ -230,8 +232,8 @@ ants-cross-platform/
 ├── docker-compose.stack.yml            # The web game, the game server and the chat hub together as one stack
 │                                       # (the stack that the host's own update follows)
 ├── Dockerfile                          # Multi-stage Emscripten + Nginx build
-├── Dockerfile.server                   # The dedicated game server (the six maps, and ants_thumb with the game's
-│                                       # archive for the pictures of the players' maps: SDL2's libraries, no window)
+├── Dockerfile.server                   # The dedicated game server (the six official maps, community maps, and
+│                                       # ants_thumb_3d Python/NumPy/Pillow 3D map previewer; no SDL2 or ants.chd)
 ├── Dockerfile.hub                      # The chat hub alone (Python, standard library only; docs/HUB.md)
 ├── hub/                                # The chat hub's code: WebSocket framing, text rules, limits, SQLite store,
 │                                       # the admin command line (docs/HUB.md)

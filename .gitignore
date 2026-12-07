@@ -9,18 +9,22 @@ cmake-build-*/
 
 # Object files & debug symbols
 *.o
+*.obj
+*.pdb
 *.a
 *.dylib
 *.so
 *.dSYM/
 
-# macOS system files
+# OS system files (macOS & Windows)
 .DS_Store
 .AppleDouble
 .LSOverride
 ._*
 .Spotlight-V100
 .Trashes
+Thumbs.db
+Desktop.ini
 
 # IDE / Editor configuration
 .vscode/
@@ -128,6 +132,10 @@ control-secret.*
 !.env.example
 *.key
 *.pem
+*.p12
+*.pfx
+*.crt
+*.p8
 *.jks
 *.keystore
 
@@ -138,14 +146,7 @@ tests/data/*_mutants.report.json
 tools/ant_models/models/
 assets/models_3d/
 
-# Electron desktop client dependencies and build artifacts
+# Electron desktop client dependencies and build artifacts (package-lock.json is tracked for reproducible builds)
 electron-client/node_modules/
 electron-client/dist/
 electron-client/release/
-electron-client/package-lock.json
-
-# Electron desktop client dependencies and build outputs
-electron-client/node_modules/
-electron-client/dist/
-electron-client/release/
-electron-client/package-lock.json

@@ -1,10 +1,10 @@
-# 3D Ant Models & Showcase (`/test_3d/`)
+# Procedural 3D Models & Game Packs
 
-Procedural stylized 3D models (`glTF 2.0` `.glb`) for all six ant classes and 216 map items of Ants (1998), paired with a zero-dependency WebGL2 comparison viewer and PBR 3D map demo served at `/test_3d/`.
+Procedural stylized 3D models (`glTF 2.0` `.glb`) for all six ant classes, 221 map items, and 239-tile PBR terrain of Ants 3D, compiled into deterministic `ANTS3DPK` v1 binary game packs loaded directly by the native and WebAssembly game engine.
 
 ## Ant classes and animations
 
-The generator in [`tools/ant_models/`](../tools/ant_models/) builds all six playable unit classes on a shared articulated base rig (`base_ant.py`, `leg_rig.py`, `mesh_core.py`, `materials.py`, `textures.py`, `gltf_writer.py`):
+The generator in [`tools/ant_models/`](../tools/ant_models/) builds all six playable unit classes on a shared articulated base rig (`base_ant.py`, `leg_rig.py`, `mesh_core.py`, `materials.py`, `textures.py`, `gltf_writer.py`, `lod_profiles.py`):
 
 | Class | Module | Signature gear | Animations |
 |---|---|---|---|
@@ -15,14 +15,30 @@ The generator in [`tools/ant_models/`](../tools/ant_models/) builds all six play
 | Swimmer | `ant_swimmer.py` | Diving mask, snorkel with valve, swim flippers, spade | 17 clips (including Swim, Dive, Surface, Shovel, ShovelWater; Swimmer does not drown) |
 | Fire | `ant_fire.py` | Yellow firefighter helmet with badge, magnifying glass, extinguisher | 15 clips (including StartFire and Extinguish) |
 
-All 88 animation clips match the original 1998 sprite durations from `ants.chd` (decoded from `docs/chd_table4_animations.json`, or from `asset_catalog/catalog_data.js` where `docs/` is absent). Hidden effect props (stun stars, splashes, whip segments, fire sparks, foam) stay scaled to zero at rest so rest bounds remain grounded at `Y = 0`.
+All 88 animation clips match the original 1998 sprite durations from pixel-free animation metadata (`assets/metadata/anim_meta.bin`, exported by `tools/export_anim_meta.py` from `docs/chd_table4_animations.json`). Hidden effect props (stun stars, splashes, whip segments, fire sparks, foam) stay scaled to zero at rest so rest bounds remain grounded at `Y = 0`. Each class is built at two detail levels (`lod0` near-showcase and `lod1` <= 950 triangles) with `team_slot` material tags (`0`/`1`/`2`) for per-team recoloring.
+
+## Game packs (`ANTS3DPK` v1)
+
+`tools/ant_models/build_game_pack.py` compiles the procedural 3D assets into four deterministic flat binary archives, `.pack.gz` companions (`mtime=0`), and `manifest_3d.json` under `assets/models_3d/` (gitignored):
+
+| Pack | Contents |
+|---|---|
+| `textures_3d.pack` | Deduplicated shared PBR PNG textures across all material families |
+| `ants_3d.pack` | All 6 ant classes x (`lod0` + `lod1`), all 88 animation clips intact, `team_slot` material tags |
+| `items_3d.pack` | All 221 map items (food, plants, toys, rocks, power-ups, bombs, anthills, and 5 bridges) plus `item_metrics.json` computed at `kLift = 0.7535541` (`cot(53 deg)`) |
+| `terrain_3d.pack` | Procedural 3D PBR `ground.png` (239 64x64 tiles) and smooth RGBA biome weight masks `ground_masks.png` |
+
+Each `ANTS3DPK` v1 file begins with a 16-byte little-endian header (`magic="ANTS3DPK"`, `version=1`, `entry_count`), followed by lexicographically sorted table-of-contents entries (`name_len`, 8-byte aligned `offset`, `size`, raw 32-byte `sha256`, UTF-8 `name`) and 8-byte aligned GLB/PNG/JSON payloads. The C++ engine (`model_pack.cpp`) reads these archives directly with zero zip dependency and verifies payload digests.
 
 ## Building locally
 
 Requirements: Python 3 with `numpy` and `Pillow`.
 
 ```bash
-# Build all six .glb models, manifest.json, and original 1998 sprite bundles
+# Build deterministic ANTS3DPK v1 game packs into assets/models_3d/
+python3 -m tools.ant_models.build_game_pack --out assets/models_3d
+
+# Build standalone .glb unit models and manifest.json for local inspection
 python3 -m tools.ant_models.build_all
 
 # Build a single class into a custom directory
@@ -32,42 +48,16 @@ python3 -m tools.ant_models.build_all --only worker --out /tmp/ant_models_out
 python3 -m tools.ant_models.build_all --render-preview /tmp/ants_sheet.png --team green
 ```
 
-Generated `.glb`, `.json`, and `.png` files in `tools/ant_models/models/` are gitignored and never committed; the web Docker image builds them deterministically during image assembly.
+Generated pack files in `assets/models_3d/` and standalone `.glb` outputs in `tools/ant_models/models/` are gitignored and never committed; CI and the web Docker image build the game packs deterministically during assembly.
 
-To preview locally, build the assets (`build_all.py`, `map_items/build_items.py`, `export_demo_maps.py`), serve `tools/ant_models/` over HTTP (for example `python3 -m http.server 8765 -d tools/ant_models`), and open `compare.html`, `viewer.html`, `items.html`, or `demo.html`.
+## Docker build stage
 
-## Viewer and `/test_3d/` web route
+`Dockerfile` builds the `ANTS3DPK` v1 game packs and procedural 3D map previews in its own stage (`ant-models-env` -> `ant-models`, pinned `debian:13-slim` with `python3`, `python3-numpy`, and `python3-pil`), leaving the Emscripten `emsdk-warm` stage untouched:
 
-The showcase runs entirely on client-side WebGL2 with no external CDN scripts or dependencies:
-
-- **Compare 1998 (`/test_3d/`)**: default entry point (`compare.html`), showing all six 3D ant models side by side with authentic palette-shifted 1998 sprites across 22 actions, 8 compass directions, 4 team colors, and lighting presets.
-- **3D Studio (`/test_3d/viewer.html`)**: turntable studio view with orbit/zoom, ortho/perspective toggle, silhouette view, auto-spin, blink trigger, custom team color picker, and direct `.glb` download.
-- **Map Items (`/test_3d/items.html`)**: side-by-side 3D vs 1998 catalog of all 216 food, plant, toy, rock, power-up, bomb, and anthill models.
-- **Map Demo (`/test_3d/demo.html`)**: 9 original and community maps rendered with upgraded 239-tile PBR terrain (bubbling mud, river pebbles, slate ledges, animated water), volumetric 3D bomb explosions, heist/bridge/morph vignettes, and power-up glow rings.
-
-### Downloads (`.glb` and `.zip` bundles)
-
-Every `/test_3d/` page exposes a top-right **Download .ZIP** menu with three deterministic bundles built by `tools/ant_models/package_models.py`:
-
-- `models/ants_3d_models.zip`: all 6 ant units (`ants/<cls>.glb`), all 216 map items (`items/<id>.glb`), and `README.txt`.
-- `models/ants_units_3d.zip`: all 6 ant units (`ants/<cls>.glb`) and `README.txt`.
-- `models/ants_items_3d.zip`: all 216 map items (`items/<id>.glb`) and `README.txt`.
-
-Individual `.glb` models can also be downloaded directly from each card in **Compare 1998** and **Map Items**, from the **Map Items** solo/inspector view, and from **3D Studio** (*Export & Files*).
-
-### Routing, caching, and search engines
-
-`docker/nginx.conf` serves `/test_3d/` from `/usr/share/nginx/html/test_3d/`:
-
-- `/test_3d` and `/test_3d/compare.html` return `301` permanent redirects to `/test_3d/` preserving any query string (`/test_3d/compare.html` lives in `map $uri $ants_clean_address` so `index compare.html` never loops).
-- Missing paths under `/test_3d/` return `404` with the site's `web/404.html` error page.
-- All responses under `/test_3d/` carry `Cache-Control: no-cache, must-revalidate`, the site's standard security headers, and `X-Robots-Tag: noindex`. All four pages include `<meta name="robots" content="noindex">` and are excluded from `sitemap.xml` (`tests/scripts/test_web_seo.py`).
-
-### Docker build stage
-
-`Dockerfile` builds all 3D assets in its own stage (`ant-models-env` -> `ant-models`, pinned `debian:13-slim` with `python3`, `python3-numpy`, and `python3-pil`), leaving the Emscripten `emsdk-warm` and `builder` stages untouched. `package_models.py` writes the three deterministic `.zip` bundles into `test_3d/models/`, pre-compressed `.gz` copies of `.glb` and `.json` files are generated for `gzip_static on`, and `runner` copies `/src/test_3d/` with `COPY --from=ant-models`.
+- Runs `python3 -m tools.ant_models.build_game_pack --out models_3d_pack --quiet`, removes the companion `.gz` files (since `builder` gzips `index.data` as a whole), and copies `manifest_3d.json` and the four `.pack` files into `builder`'s `assets/models_3d/` before linking the WebAssembly `index.data` bundle.
+- Runs `tools/render_map_preview_3d.py` across `Community-Maps/` and `assets/maps/` using the procedural 3D map atlas (`assets/ui_3d/mapmaker_atlas_3d/`) to produce WebP and PNG previews copied into `/srv/community-maps/previews/` in the `runner` stage.
 
 ## Verification
 
-- Unit tests: `python3 tests/scripts/test_ant_models.py`.
-- Web routing, headers, Docker layers, and SEO: `tests/scripts/test_nginx_headers.py`, `tests/scripts/test_nginx_clean_urls.py`, `tests/scripts/test_nginx_routes.py`, `tests/scripts/test_web_seo.py`, and `tests/scripts/test_docker_layers.py`.
+- Procedural 3D model and `ANTS3DPK` v1 pack unit tests: `python3 -m unittest tests.scripts.test_ant_models`.
+- Docker build stage and layer caching checks: `tests/scripts/test_docker_layers.py`.

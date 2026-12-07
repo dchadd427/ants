@@ -25,9 +25,12 @@ contributors wrote (the folders include/, src/, tests/, tools/, web/, docs/,
 docker/ and the build and start files). It does NOT cover the data of the
 original 1998 game that the repository holds - the archive
 Original-Ants/ants.chd (artwork, animations, sounds), the maps
-Original-Ants/Maps/*.LVL and the music Original-Ants/*.mp3 and *.MID - nor what
-the build packs from them: they belong to their copyright holders and are not
-the project's to license. The original game's program is not part of the
-repository. Nor does it cover the third-party components listed in
-THIRD_PARTY_NOTICES.md (among them the font in Original-Ants/), which keep
-their own licences. See "License" in the README.
+Original-Ants/Maps/*.LVL and their copies in assets/maps/*.LVL, the music
+Original-Ants/*.mp3 and *.MID and their copies in assets/audio/music/*.mp3,
+and the sound effects decoded from ants.chd in asset_catalog/sounds/ and
+assets/audio/sfx/*.wav - nor what the build packs from them: they belong to
+their copyright holders and are not the project's to license. The original
+game's program is not part of the repository. Nor does it cover the third-party
+components listed in THIRD_PARTY_NOTICES.md (among them the fonts in
+Original-Ants/ and assets/fonts/), which keep their own licences. See "License"
+in the README.
