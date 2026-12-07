@@ -30,6 +30,7 @@ const {
   sanitizeSettingsPatch,
   isSafeExternalUrl,
   isAllowedAuthNavUrl,
+  isAllowedAdminNavUrl,
   isAllowedMainRendererUrl,
   isAuthorizedIpcEvent,
   isPermissionAllowed,
@@ -120,6 +121,8 @@ function isCompanionOriginAllowed(originHeader) {
 let mainWindow = null;
 let activeGameChild = null;
 let authWindow = null;
+let adminWindow = null;
+let adminWindowOrigin = '';
 let autoUpdaterInstance = null;
 let updaterWired = false;
 let companionServer = null;
@@ -1610,6 +1613,79 @@ async function logoutDiscord() {
   return { ok: true };
 }
 
+async function openAdminWindow() {
+  const baseUrl = getActiveServerUrl();
+  let serverOrigin = '';
+  try {
+    serverOrigin = new URL(baseUrl).origin;
+  } catch (_err) {
+    return { ok: false, error: 'Invalid server URL.' };
+  }
+  const adminUrl = `${serverOrigin}/admin`;
+  if (!isSafeExternalUrl(adminUrl, { isPackaged: IS_PACKAGED })) {
+    return { ok: false, error: 'Admin page URL is not permitted.' };
+  }
+
+  if (adminWindow && !adminWindow.isDestroyed()) {
+    if (adminWindowOrigin === serverOrigin) {
+      if (adminWindow.isMinimized()) adminWindow.restore();
+      adminWindow.show();
+      adminWindow.focus();
+      return { ok: true, focused: true, url: adminUrl };
+    }
+    try { adminWindow.destroy(); } catch (_err) {}
+    adminWindow = null;
+    adminWindowOrigin = '';
+  }
+
+  const iconPath = getIconPath();
+  const chromeUa = getCleanChromeUserAgent();
+  const win = new BrowserWindow({
+    width: 1200,
+    height: 820,
+    minWidth: 860,
+    minHeight: 600,
+    title: 'Admin — Ants & Uncles',
+    backgroundColor: '#070b10',
+    autoHideMenuBar: true,
+    icon: isExistingFile(iconPath) ? iconPath : undefined,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false,
+    },
+  });
+  adminWindow = win;
+  adminWindowOrigin = serverOrigin;
+  win.webContents.setUserAgent(chromeUa);
+  win.webContents.on('will-attach-webview', (event) => {
+    event.preventDefault();
+  });
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!isAllowedAdminNavUrl(url, serverOrigin, { isPackaged: IS_PACKAGED })) {
+      event.preventDefault();
+    }
+  });
+  win.webContents.on('will-redirect', (event, url) => {
+    if (!isAllowedAdminNavUrl(url, serverOrigin, { isPackaged: IS_PACKAGED })) {
+      event.preventDefault();
+    }
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.on('closed', () => {
+    if (adminWindow === win) {
+      adminWindow = null;
+      adminWindowOrigin = '';
+    }
+  });
+
+  win.loadURL(adminUrl, { userAgent: chromeUa }).catch(() => {});
+  return { ok: true, url: adminUrl };
+}
+
 const MAX_CHAT_IMAGE_SAVE_BYTES = 2 * 1024 * 1024; // 2 MiB max download cap for saved chat images
 
 async function uploadChatImage(rawBytes) {
@@ -1901,6 +1977,10 @@ function registerIpcHandlers() {
   ipcMain.handle('hub:saveChatImage', (event, imgPath, suggestedName) => {
     assertAuthorizedIpc(event);
     return saveChatImage(imgPath, suggestedName);
+  });
+  ipcMain.handle('hub:openAdminWindow', (event) => {
+    assertAuthorizedIpc(event);
+    return openAdminWindow();
   });
   ipcMain.handle('auth:loginDiscord', (event) => {
     assertAuthorizedIpc(event);

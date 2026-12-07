@@ -112,10 +112,11 @@ test('Part A: Active-Room Banner & live IN LOBBY #N nav pill state model and UI 
     assert.ok(css.includes(snippet), `styles.css must define ${snippet}`);
   }
 
-  // 3. app.js wiring (YOUR ROOM badge, RETURN button, Web Map Maker new tab / confirm guard)
+  // 3. app.js wiring (YOUR ROOM badge, RETURN button, unified embedded Map Maker keeping top bar & lobby alive)
   assert.ok(appJs.includes("'YOUR ROOM'"), 'renderOpenGames highlights own room with YOUR ROOM badge');
   assert.ok(appJs.includes("'RETURN'"), 'renderOpenGames replaces Join with RETURN button on own room');
-  assert.ok(appJs.includes("window.open('/mapmaker', '_blank', 'noopener,noreferrer')"), 'Web Map Maker opens in new tab when lobby is open');
+  assert.ok(appJs.includes('/mapmaker?embed=1&theme=${themeParam}'), 'Map Maker embeds with ?embed=1&theme= keeping top bar and open lobby alive');
+  assert.ok(!appJs.includes("window.location.href = '/mapmaker'"), 'Web Map Maker must not navigate away from the unified shell');
   assert.ok(appJs.includes('function syncActiveRoomBar('), 'app.js defines syncActiveRoomBar');
 
   // 4. Directly evaluate computeActiveRoomBannerModel across online/offline, host/guest, slot/custom, running states

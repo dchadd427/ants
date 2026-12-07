@@ -91,6 +91,34 @@ function isAllowedAuthNavUrl(rawUrl, serverOrigin, options) {
   return false;
 }
 
+function isAllowedAdminNavUrl(rawUrl, serverOrigin, options) {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.includes('\\') || /[\x00-\x1f\x7f]/.test(trimmed)) return false;
+
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch (_err) {
+    return false;
+  }
+  if (parsed.username || parsed.password) return false;
+  if (serverOrigin && parsed.origin === serverOrigin) {
+    const isPackaged = Boolean(options && options.isPackaged);
+    if (isPackaged && parsed.protocol !== 'https:') return false;
+    const p = parsed.pathname || '';
+    if (p === '/admin' || p.startsWith('/admin/')) return true;
+    if (p === '/hub/login' || p.startsWith('/hub/login/') || p === '/hub/callback' || p === '/hub/done') {
+      return true;
+    }
+    return false;
+  }
+  if (parsed.protocol === 'https:' && isDiscordAuthHost(parsed.hostname)) {
+    return true;
+  }
+  return false;
+}
+
 function normalizeFileUrlForCompare(rawUrl) {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) return '';
   let parsed;
@@ -337,7 +365,7 @@ function applyMapMakerEmbedResponseHeaders(details, options) {
     } else if (lower === 'content-security-policy' && Array.isArray(headers[key])) {
       headers[key] = headers[key].map((val) =>
         typeof val === 'string'
-          ? val.replace(/\bframe-ancestors\s+'none'/gi, 'frame-ancestors *')
+          ? val.replace(/\bframe-ancestors\s+(?:'none'|'self')/gi, 'frame-ancestors *')
           : val
       );
     }
@@ -461,6 +489,7 @@ module.exports = {
   isSafeExternalUrl,
   isDiscordAuthHost,
   isAllowedAuthNavUrl,
+  isAllowedAdminNavUrl,
   isAllowedMainRendererUrl,
   isAuthorizedIpcEvent,
   isPermissionAllowed,

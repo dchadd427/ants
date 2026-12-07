@@ -1516,22 +1516,6 @@
   }
 
   function setActiveView(view) {
-    if (view === 'mapmaker' && !platform.isElectron) {
-      if (state.lobby.roomCode && !state.gameRunning) {
-        const opened = window.open('/mapmaker', '_blank', 'noopener,noreferrer');
-        if (opened) {
-          showToast('Opened Map Maker in a new tab so your lobby stays open.');
-          return;
-        }
-        const proceed = typeof window.confirm === 'function'
-          ? window.confirm('Opening Map Maker in this tab will leave your open lobby. Continue?')
-          : false;
-        if (!proceed) return;
-      }
-      window.location.href = '/mapmaker';
-      return;
-    }
-
     if (view !== 'lobby') {
       closeColorPopover();
       closeMapPickerModal();
@@ -1566,7 +1550,7 @@
       const frame = $('mapMakerFrame');
       const base = platform.normalizeServerUrl(state.settings.serverUrl);
       const themeParam = encodeURIComponent(state.settings.theme || 'colony-obsidian');
-      const targetUrl = `${base}/mapmaker?theme=${themeParam}`;
+      const targetUrl = `${base}/mapmaker?embed=1&theme=${themeParam}`;
       if (frame && state.mapMakerLoadedUrl !== base) {
         state.mapMakerLoadedUrl = base;
         frame.src = targetUrl;
@@ -5865,15 +5849,20 @@
     const adminBtn = $('btnAdminPanel');
     if (adminBtn) {
       adminBtn.addEventListener('click', () => {
-        const base = platform.normalizeServerUrl(state.settings.serverUrl);
-        if (state.platformInfo && state.platformInfo.devMode) {
-          appendGlobalChatLine('System', 'Admin commands: /help, /pin TEXT, /unpin, /mute NAME MIN, /unmute NAME, /kick NAME, /del ID, /noimages NAME, /images NAME, /ban NAME, /unban NAME, /mutes, /bans', 'sys');
-          state.chatExpanded = true;
-          updateChatDockVisibility();
-          $('globalChatInput').focus();
-          showToast('Admin commands listed in Global Chat.');
+        if (typeof platform.openAdminPage === 'function') {
+          Promise.resolve(platform.openAdminPage())
+            .then((res) => {
+              if (res && res.ok === false && res.error) {
+                showToast(res.error, true);
+              }
+            })
+            .catch(() => {
+              showToast('Could not open the Admin page.', true);
+            });
         } else {
-          window.open(`${base}/admin`, '_blank', 'noopener,noreferrer');
+          const base = platform.normalizeServerUrl(state.settings.serverUrl);
+          const opened = window.open(`${base}/admin`, '_blank', 'noopener');
+          if (!opened) window.location.href = `${base}/admin`;
         }
       });
     }

@@ -790,6 +790,14 @@
         } catch (_err) {}
         return { ok: true };
       },
+      async openAdminPage() {
+        const adminUrl = `${WEB_SERVER_URL}/admin`;
+        const opened = root.open(adminUrl, '_blank', 'noopener');
+        if (!opened) {
+          root.location.href = adminUrl;
+        }
+        return { ok: true, mode: 'browser', url: adminUrl };
+      },
       uploadChatImage(blobOrBytes, onProgress, signal) {
         return new Promise((resolve) => {
           const xhr = new XMLHttpRequest();
@@ -947,6 +955,10 @@
       },
       loginDiscord: () => (typeof bridge.loginDiscord === 'function' ? bridge.loginDiscord() : Promise.resolve({ ok: false })),
       logoutDiscord: () => (typeof bridge.logoutDiscord === 'function' ? bridge.logoutDiscord() : Promise.resolve({ ok: false })),
+      openAdminPage: () =>
+        typeof bridge.openAdminWindow === 'function'
+          ? bridge.openAdminWindow()
+          : Promise.resolve({ ok: false, error: 'Admin window is unavailable.' }),
       async uploadChatImage(blobOrBytes, onProgress) {
         if (typeof bridge.uploadChatImage !== 'function') {
           return { ok: false, status: 503, error: 'off' };

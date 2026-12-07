@@ -225,8 +225,8 @@ test('Lobby tiles and right-hand sidebar showcase use ONLY the 12 all-ant 3D ren
     );
   }
 
-  // Also verify Map Maker iframe URL passes ?theme= alongside postMessage (#28)
-  assert.match(appJs, /\/mapmaker\?theme=\$\{themeParam\}/, 'app.js must pass ?theme= when loading #mapMakerFrame');
+  // Also verify Map Maker iframe URL passes ?embed=1&theme= alongside postMessage (#28, Track 17)
+  assert.match(appJs, /\/mapmaker\?embed=1&theme=\$\{themeParam\}/, 'app.js must pass ?embed=1&theme= when loading #mapMakerFrame');
 });
 
 test('Security & workspace policy: zero forbidden brand terms, zero XSS sinks, zero legacy orange', () => {

@@ -366,8 +366,8 @@ def expected(kind, host=SITE):
     if kind == "game":
         return dict(cross, **{"content-security-policy": csp_is(game_policy(host)), "x-frame-options": "SAMEORIGIN", "referrer-policy": "same-origin", "permissions-policy": PERMISSIONS, "cache-control": "no-cache, must-revalidate"})
     if kind == "mapmaker":
-        return dict(cross, **{"content-security-policy": lambda v: v is not None and parse_csp(v).get("frame-ancestors") == ["'none'"] and "'unsafe-inline'" not in parse_csp(v)["script-src"] and "'unsafe-eval'" not in parse_csp(v)["script-src"],
-                              "x-frame-options": "DENY", "referrer-policy": "no-referrer", "permissions-policy": PERMISSIONS, "cache-control": "no-cache, must-revalidate"})
+        return dict(cross, **{"content-security-policy": lambda v: v is not None and parse_csp(v).get("frame-ancestors") == ["'self'"] and "'unsafe-inline'" not in parse_csp(v)["script-src"] and "'unsafe-eval'" not in parse_csp(v)["script-src"],
+                              "x-frame-options": "SAMEORIGIN", "referrer-policy": "no-referrer", "permissions-policy": PERMISSIONS, "cache-control": "no-cache, must-revalidate"})
     if kind == "admin":
         return dict(cross, **{"content-security-policy": lambda v: v is not None and parse_csp(v).get("default-src") == ["'none'"] and parse_csp(v).get("frame-ancestors") == ["'none'"],
                               "x-frame-options": "DENY", "referrer-policy": "no-referrer", "permissions-policy": ADMIN_PERMISSIONS, "cache-control": "no-store"})
