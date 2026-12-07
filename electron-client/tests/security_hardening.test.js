@@ -22,6 +22,7 @@ test('security_guards: sanitizeSettingsPatch allowlists keys and drops gameBinar
   const dirty = Object.assign(Object.create(null), {
     playerName: 'Alice',
     theme: 'colony-obsidian',
+    closeAction: 'tray',
     gameBinaryPath: '\\\\evil\\share\\pwn.exe',
     serverUrl: 'http://127.0.0.1:8080',
     devMode: true,
@@ -29,10 +30,11 @@ test('security_guards: sanitizeSettingsPatch allowlists keys and drops gameBinar
     __proto__: { polluted: true },
   });
   const clean = guards.sanitizeSettingsPatch(dirty);
-  assert.deepEqual(clean, { playerName: 'Alice', theme: 'colony-obsidian' });
+  assert.deepEqual(clean, { playerName: 'Alice', theme: 'colony-obsidian', closeAction: 'tray' });
   assert.equal('gameBinaryPath' in clean, false);
   assert.equal('serverUrl' in clean, false);
   assert.equal('arbitraryKey' in clean, false);
+  assert.deepEqual(guards.sanitizeSettingsPatch({ closeAction: 'invalid-mode' }), {});
 });
 
 test('security_guards: isSafeExternalUrl blocks dangerous schemes, UNC, userinfo, and packaged cleartext/loopback', () => {
@@ -613,9 +615,12 @@ test('packaging, version sync, main.js, preload.js, and renderer hardening check
   assert.ok(mainJs.includes("ipcMain.handle('hub:uploadImage'"), 'main.js must register authorized hub:uploadImage IPC');
   assert.ok(mainJs.includes("ipcMain.handle('hub:saveChatImage'"), 'main.js must register authorized hub:saveChatImage IPC');
   assert.ok(mainJs.includes("ipcMain.handle('hub:fetchPlayIdentity'"), 'main.js must register authorized hub:fetchPlayIdentity IPC');
+  assert.ok(mainJs.includes("ipcMain.handle('window:resolveClose'"), 'main.js must register authorized window:resolveClose IPC');
   assert.ok(preloadJs.includes("ipcRenderer.invoke('hub:uploadImage'"), 'preload.js must expose uploadChatImage');
   assert.ok(preloadJs.includes("ipcRenderer.invoke('hub:saveChatImage'"), 'preload.js must expose saveChatImage');
   assert.ok(preloadJs.includes("ipcRenderer.invoke('hub:fetchPlayIdentity'"), 'preload.js must expose fetchHubPlayIdentity');
+  assert.ok(preloadJs.includes("ipcRenderer.invoke('window:resolveClose'"), 'preload.js must expose resolveWindowClose');
+  assert.ok(preloadJs.includes('onCloseRequested'), 'preload.js must expose onCloseRequested');
 
   // Renderer CSP, iframe sandbox, postMessage origin, room code rotation, dead code cleanup
   assert.match(indexHtml, /<meta\s+http-equiv="Content-Security-Policy"\s+content="[^"]*script-src 'self'[^"]*img-src 'self' data: blob:[^"]*frame-src 'self'[^"]*object-src 'none'[^"]*base-uri 'none'/, 'index.html must define strict CSP with blob: in img-src and frame-src self');

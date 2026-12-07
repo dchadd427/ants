@@ -53,4 +53,11 @@ contextBridge.exposeInMainWorld('antsBridge', {
     ipcRenderer.on('system:wake', listener);
     return () => ipcRenderer.removeListener('system:wake', listener);
   },
+  onCloseRequested: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('window:close-requested', listener);
+    return () => ipcRenderer.removeListener('window:close-requested', listener);
+  },
+  resolveWindowClose: (payload) => ipcRenderer.invoke('window:resolveClose', payload),
 });

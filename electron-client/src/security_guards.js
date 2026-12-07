@@ -18,20 +18,137 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'showFps',
   'showPing',
   'autoMinimizeOnLaunch',
+  'closeAction',
   'startCardSeconds',
 ]);
+
+const ALLOWED_CLOSE_ACTIONS = new Set(['ask', 'tray', 'quit']);
+const ALLOWED_CLOSE_PROMPT_ACTIONS = new Set(['tray', 'quit', 'cancel']);
 
 const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write']);
 
 const DISCORD_AUTH_HOSTS = new Set(['discord.com', 'discordapp.com']);
 
+function normalizeCloseAction(raw, fallback = 'ask') {
+  if (typeof raw === 'string') {
+    const clean = raw.trim().toLowerCase();
+    if (ALLOWED_CLOSE_ACTIONS.has(clean)) return clean;
+  }
+  return fallback;
+}
+
+function resolveCloseBehavior(input) {
+  const opts = input && typeof input === 'object' ? input : {};
+  if (opts.isQuitting) {
+    return {
+      ok: true,
+      action: 'allow',
+      preventDefault: false,
+      shouldQuit: false,
+      shouldHideToTray: false,
+      shouldPrompt: false,
+      persistCloseAction: null,
+    };
+  }
+
+  if (
+    Object.prototype.hasOwnProperty.call(opts, 'promptAction') ||
+    Object.prototype.hasOwnProperty.call(opts, 'action')
+  ) {
+    const rawChoice = opts.promptAction !== undefined ? opts.promptAction : opts.action;
+    const choice = typeof rawChoice === 'string' ? rawChoice.trim().toLowerCase() : '';
+    if (!ALLOWED_CLOSE_PROMPT_ACTIONS.has(choice)) {
+      return {
+        ok: false,
+        action: 'invalid',
+        preventDefault: true,
+        shouldQuit: false,
+        shouldHideToTray: false,
+        shouldPrompt: false,
+        persistCloseAction: null,
+      };
+    }
+    const remember = Boolean(opts.remember);
+    if (choice === 'cancel') {
+      return {
+        ok: true,
+        action: 'cancel',
+        preventDefault: true,
+        shouldQuit: false,
+        shouldHideToTray: false,
+        shouldPrompt: false,
+        persistCloseAction: null,
+      };
+    }
+    if (choice === 'tray') {
+      return {
+        ok: true,
+        action: 'tray',
+        preventDefault: true,
+        shouldQuit: false,
+        shouldHideToTray: true,
+        shouldPrompt: false,
+        persistCloseAction: remember ? 'tray' : null,
+      };
+    }
+    return {
+      ok: true,
+      action: 'quit',
+      preventDefault: false,
+      shouldQuit: true,
+      shouldHideToTray: false,
+      shouldPrompt: false,
+      persistCloseAction: remember ? 'quit' : null,
+    };
+  }
+
+  const closeAction = normalizeCloseAction(opts.closeAction, 'ask');
+  if (closeAction === 'quit') {
+    return {
+      ok: true,
+      action: 'quit',
+      preventDefault: false,
+      shouldQuit: true,
+      shouldHideToTray: false,
+      shouldPrompt: false,
+      persistCloseAction: null,
+    };
+  }
+  if (closeAction === 'tray') {
+    return {
+      ok: true,
+      action: 'tray',
+      preventDefault: true,
+      shouldQuit: false,
+      shouldHideToTray: true,
+      shouldPrompt: false,
+      persistCloseAction: null,
+    };
+  }
+  return {
+    ok: true,
+    action: 'ask',
+    preventDefault: true,
+    shouldQuit: false,
+    shouldHideToTray: false,
+    shouldPrompt: true,
+    persistCloseAction: null,
+  };
+}
+
 function sanitizeSettingsPatch(patch) {
   const out = {};
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return out;
   for (const key of Object.keys(patch)) {
-    if (ALLOWED_SETTINGS_KEYS.has(key)) {
-      out[key] = patch[key];
+    if (!ALLOWED_SETTINGS_KEYS.has(key)) continue;
+    if (key === 'closeAction') {
+      const normalized = normalizeCloseAction(patch[key], '');
+      if (normalized) {
+        out.closeAction = normalized;
+      }
+      continue;
     }
+    out[key] = patch[key];
   }
   return out;
 }
@@ -484,7 +601,11 @@ function findGameBinarySafe(options) {
 
 module.exports = {
   ALLOWED_SETTINGS_KEYS,
+  ALLOWED_CLOSE_ACTIONS,
+  ALLOWED_CLOSE_PROMPT_ACTIONS,
   ALLOWED_PERMISSIONS,
+  normalizeCloseAction,
+  resolveCloseBehavior,
   sanitizeSettingsPatch,
   isSafeExternalUrl,
   isDiscordAuthHost,

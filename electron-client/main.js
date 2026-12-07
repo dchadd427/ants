@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const { pathToFileURL } = require('url');
 const { spawn } = require('child_process');
-const { app, BrowserWindow, ipcMain, dialog, powerMonitor, screen, session, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, nativeImage, powerMonitor, screen, session, shell, Tray } = require('electron');
 const { computeLobbyPool, DEFAULT_BASE_SIZE, DEFAULT_STEP_SIZE } = require('./src/lobby_pool');
 const { loadGameSettingsIni, saveGameSettingsIni, normalizeGraphicsQuality, parseIniText } = require('./src/settings_ini');
 const { buildGameArgs, redactSensitiveArgs } = require('./src/launch_args');
@@ -27,6 +27,8 @@ const {
   createUnifiedCatalogManager,
 } = require('./src/map_catalog_cache');
 const {
+  normalizeCloseAction,
+  resolveCloseBehavior,
   sanitizeSettingsPatch,
   isSafeExternalUrl,
   isAllowedAuthNavUrl,
@@ -79,6 +81,7 @@ const DEFAULT_SETTINGS = {
   showFps: false,
   showPing: true,
   autoMinimizeOnLaunch: true,
+  closeAction: 'ask',
   startCardSeconds: 10,
 };
 
@@ -110,7 +113,24 @@ function percentEncodeMapParam(name) {
 }
 
 function getIconPath() {
+  if (process.platform === 'win32') {
+    const icoPath = resolveResourcePath('assets', 'ui_3d', 'ants_3d.ico');
+    if (isExistingFile(icoPath)) return icoPath;
+  }
   return resolveResourcePath('assets', 'ui_3d', 'app_icon_3d.png');
+}
+
+function createTrayIcon() {
+  const iconPath = getIconPath();
+  if (!isExistingFile(iconPath)) {
+    return nativeImage.createEmpty();
+  }
+  let img = nativeImage.createFromPath(iconPath);
+  if (process.platform !== 'win32' && img && !img.isEmpty()) {
+    const size = process.platform === 'darwin' ? 18 : 22;
+    img = img.resize({ width: size, height: size, quality: 'best' });
+  }
+  return img;
 }
 
 function isCompanionOriginAllowed(originHeader) {
@@ -119,6 +139,9 @@ function isCompanionOriginAllowed(originHeader) {
 }
 
 let mainWindow = null;
+let tray = null;
+let isQuitting = false;
+let hiddenForGame = false;
 let activeGameChild = null;
 let authWindow = null;
 let adminWindow = null;
@@ -229,6 +252,7 @@ function loadSettings() {
   merged.graphicsQuality = normalizeGraphicsQuality(merged.graphicsQuality, DEFAULT_SETTINGS.graphicsQuality);
   merged.shadows = merged.shadows !== false;
   merged.zoomEnabled = merged.zoomEnabled !== false;
+  merged.closeAction = normalizeCloseAction(merged.closeAction);
   try {
     const iniPath = getGameSettingsIniPath();
     if (fs.existsSync(iniPath)) {
@@ -274,6 +298,7 @@ function saveSettings(patch) {
   toPersist.graphicsQuality = normalizeGraphicsQuality(toPersist.graphicsQuality, DEFAULT_SETTINGS.graphicsQuality);
   toPersist.shadows = toPersist.shadows !== false;
   toPersist.zoomEnabled = toPersist.zoomEnabled !== false;
+  toPersist.closeAction = normalizeCloseAction(toPersist.closeAction);
 
   const filePath = getSettingsPath();
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -562,11 +587,95 @@ function sendGameStatus(payload) {
   }
 }
 
-function restoreMainWindow() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
+function restoreMainWindow(wakeReason) {
+  hiddenForGame = false;
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    if (app.isReady() && !isQuitting) {
+      createWindow();
+    }
+    return;
+  }
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
+  if (process.platform === 'win32') {
+    mainWindow.setAlwaysOnTop(true);
+    mainWindow.setAlwaysOnTop(false);
+  }
   mainWindow.focus();
+  notifyRendererWake(wakeReason || 'restore');
+}
+
+function destroySystemTray() {
+  if (!tray) return;
+  try {
+    if (typeof tray.isDestroyed !== 'function' || !tray.isDestroyed()) {
+      tray.destroy();
+    }
+  } catch (_err) {}
+  tray = null;
+}
+
+function ensureSystemTray() {
+  if (tray && (typeof tray.isDestroyed !== 'function' || !tray.isDestroyed())) {
+    return tray;
+  }
+  try {
+    const icon = createTrayIcon();
+    tray = new Tray(icon);
+    tray.setToolTip('Ants & Uncles');
+    const contextMenu = Menu.buildFromTemplate([
+      { label: 'Ants & Uncles', enabled: false },
+      {
+        label: 'Open Ants & Uncles',
+        click: () => {
+          restoreMainWindow('tray');
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Quit Ants & Uncles',
+        click: () => {
+          quitApplication();
+        },
+      },
+    ]);
+    tray.setContextMenu(contextMenu);
+    tray.on('click', () => {
+      if (process.platform !== 'darwin') {
+        restoreMainWindow('tray');
+      }
+    });
+    tray.on('double-click', () => {
+      restoreMainWindow('tray');
+    });
+  } catch (_err) {
+    tray = null;
+  }
+  return tray;
+}
+
+function hideMainWindowToTray() {
+  ensureSystemTray();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.hide();
+  }
+}
+
+function closeChildWindows() {
+  if (authWindow && !authWindow.isDestroyed()) {
+    try { authWindow.close(); } catch (_err) {}
+  }
+  if (adminWindow && !adminWindow.isDestroyed()) {
+    try { adminWindow.close(); } catch (_err) {}
+  }
+}
+
+function quitApplication() {
+  isQuitting = true;
+  hiddenForGame = false;
+  destroySystemTray();
+  closeChildWindows();
+  app.quit();
 }
 
 function sanitizeDeepLinkRoom(raw) {
@@ -1157,7 +1266,10 @@ async function launchGame(options) {
   sendGameStatus({ state: 'running', pid: child.pid, binaryPath, args: safeArgs });
 
   if (autoMinimize && mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.minimize();
+    hiddenForGame = true;
+    if (typeof mainWindow.isVisible !== 'function' || mainWindow.isVisible()) {
+      mainWindow.minimize();
+    }
   }
 
   child.on('error', (err) => {
@@ -1268,6 +1380,49 @@ function createWindow() {
       const room = pendingDeepLinkRoom;
       pendingDeepLinkRoom = '';
       dispatchDeepLinkRoom(room);
+    }
+  });
+  mainWindow.on('close', (event) => {
+    if (isQuitting) return;
+    if (
+      mainWindow &&
+      mainWindow.webContents &&
+      typeof mainWindow.webContents.isCrashed === 'function' &&
+      mainWindow.webContents.isCrashed()
+    ) {
+      isQuitting = true;
+      hiddenForGame = false;
+      destroySystemTray();
+      closeChildWindows();
+      return;
+    }
+    const settings = loadSettings();
+    const decision = resolveCloseBehavior({
+      isQuitting,
+      closeAction: settings.closeAction,
+    });
+    if (!decision.preventDefault) {
+      if (decision.shouldQuit) {
+        isQuitting = true;
+        hiddenForGame = false;
+        destroySystemTray();
+        closeChildWindows();
+        setImmediate(() => {
+          try { app.quit(); } catch (_err) {}
+        });
+      }
+      return;
+    }
+    event.preventDefault();
+    if (decision.shouldHideToTray) {
+      hideMainWindowToTray();
+      return;
+    }
+    if (decision.shouldPrompt) {
+      restoreMainWindow('restore');
+      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send('window:close-requested');
+      }
     }
   });
   mainWindow.on('restore', () => {
@@ -2016,10 +2171,48 @@ function registerIpcHandlers() {
     assertAuthorizedIpc(event);
     const updater = getAutoUpdater();
     if (updater && app.isPackaged) {
+      isQuitting = true;
+      destroySystemTray();
       updater.quitAndInstall();
       return { ok: true };
     }
     return { ok: false, error: 'No downloaded update ready.' };
+  });
+  ipcMain.handle('window:resolveClose', (event, payload) => {
+    assertAuthorizedIpc(event);
+    const data = payload && typeof payload === 'object' ? payload : {};
+    const decision = resolveCloseBehavior({
+      isQuitting: false,
+      promptAction: data.action,
+      remember: Boolean(data.remember),
+    });
+    if (!decision.ok) {
+      return { ok: false, error: 'Invalid close action.' };
+    }
+    if (decision.action === 'cancel') {
+      return { ok: true, action: 'cancel' };
+    }
+    let saved = null;
+    if (decision.persistCloseAction) {
+      saved = saveSettings({ closeAction: decision.persistCloseAction });
+    }
+    if (decision.shouldHideToTray) {
+      hideMainWindowToTray();
+      return {
+        ok: true,
+        action: 'tray',
+        ...(saved ? { closeAction: saved.closeAction } : {}),
+      };
+    }
+    if (decision.shouldQuit) {
+      quitApplication();
+      return {
+        ok: true,
+        action: 'quit',
+        ...(saved ? { closeAction: saved.closeAction } : {}),
+      };
+    }
+    return { ok: true, action: decision.action };
   });
   ipcMain.handle('game:launch', (event, options) => {
     assertAuthorizedIpc(event);
@@ -2073,6 +2266,8 @@ if (!gotSingleInstanceLock) {
         relaunchTimer = null;
         if (relaunching) return;
         relaunching = true;
+        isQuitting = true;
+        destroySystemTray();
         for (const w of devWatchers) {
           try { w.close(); } catch (_err) {}
         }
@@ -2110,6 +2305,7 @@ if (!gotSingleInstanceLock) {
     configureDesktopGameWsHeaders();
     registerIpcHandlers();
     createWindow();
+    ensureSystemTray();
     startCompanionServer();
     setupDevAutoReload();
     unifiedCatalog.refreshFromServer(true).catch(() => {});
@@ -2132,13 +2328,21 @@ if (!gotSingleInstanceLock) {
     }
 
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) {
+      if (!mainWindow || mainWindow.isDestroyed()) {
         createWindow();
+      } else {
+        restoreMainWindow('activate');
       }
     });
   });
 
+  app.on('before-quit', () => {
+    isQuitting = true;
+  });
+
   app.on('will-quit', () => {
+    isQuitting = true;
+    destroySystemTray();
     if (companionServer) {
       try { companionServer.close(); } catch (_err) {}
       companionServer = null;
@@ -2146,7 +2350,7 @@ if (!gotSingleInstanceLock) {
   });
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') {
+    if (isQuitting || (process.platform !== 'darwin' && !tray)) {
       app.quit();
     }
   });

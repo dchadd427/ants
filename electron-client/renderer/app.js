@@ -1311,6 +1311,11 @@
     openUnifiedLobby: (opts) => openUnifiedLobby(opts),
     openNameSheet: () => { if (nameSheetCtrl) nameSheetCtrl.open(); },
     triggerDiscordLogin: () => handleDiscordLogin(),
+    onCloseActionRemembered: (action) => {
+      if (action === 'tray' || action === 'quit' || action === 'ask') {
+        state.settings.closeAction = action;
+      }
+    },
     onSettingsSaved: (nextSettings) => {
       state.settings = { ...platform.DEFAULT_SETTINGS, ...(nextSettings || {}) };
       state.settings.theme = applyTheme(state.settings.theme);
@@ -6027,6 +6032,14 @@
     if (typeof platform.onSystemWake === 'function') {
       platform.onSystemWake((payload) => {
         wakeOnlineConnections((payload && payload.reason) || 'resume');
+      });
+    }
+
+    if (typeof platform.onCloseRequested === 'function') {
+      platform.onCloseRequested(() => {
+        if (modalsCtrl && typeof modalsCtrl.openClosePrompt === 'function') {
+          modalsCtrl.openClosePrompt();
+        }
       });
     }
 

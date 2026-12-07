@@ -44,6 +44,11 @@
     return val === 'team' || val === '1' ? 'team' : 'all';
   }
 
+  function normalizeCloseAction(raw) {
+    const val = String(raw == null ? '' : raw).trim().toLowerCase();
+    return val === 'tray' || val === 'quit' ? val : 'ask';
+  }
+
   function normalizeThemeId(raw) {
     if (root.AntsThemes && typeof root.AntsThemes.normalizeThemeId === 'function') {
       return root.AntsThemes.normalizeThemeId(raw);
@@ -83,6 +88,8 @@
     let guestWelcomeShownThisSession = false;
     let guestWelcomeSeenMemory = false;
     let guestWelcomeDiscordBusy = false;
+    let closePromptOpen = false;
+    let closePromptBusy = false;
 
     function getStorageSafe() {
       if (ctx && typeof ctx.getStorage === 'function') {
@@ -269,6 +276,21 @@
       });
     }
 
+    function syncCloseActionVisual(rawVal) {
+      const action = normalizeCloseAction(rawVal);
+      const row = $('gameplayCloseActionRow');
+      if (row) {
+        row.classList.toggle('hidden', !ctx.platform.isElectron);
+      }
+      const group = $('setCloseActionGroup');
+      if (!group) return;
+      group.querySelectorAll('.seg-close-btn').forEach((b) => {
+        const active = b.dataset.value === action;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+    }
+
     function populateSettingsForm() {
       const s = settingsDraft;
       const g = gameSettingsDraft;
@@ -331,6 +353,7 @@
 
       setSwitchVisual($('toggleShowFps'), Boolean(g.showFps));
       setSwitchVisual($('toggleShowPing'), Boolean(g.showPing));
+      syncCloseActionVisual(s.closeAction);
       setSwitchVisual($('toggleAutoMinimize'), s.autoMinimizeOnLaunch !== false);
 
       // Gameplay & Controls
@@ -380,6 +403,7 @@
       settingsDraft.zoomEnabled = gameSettingsDraft.zoomEnabled !== false;
       settingsDraft.showFps = Boolean(gameSettingsDraft.showFps);
       settingsDraft.showPing = Boolean(gameSettingsDraft.showPing);
+      settingsDraft.closeAction = normalizeCloseAction(settingsDraft.closeAction);
 
       setSettingsTab(initialTab || 'appearance');
       populateSettingsForm();
@@ -450,6 +474,7 @@
         zoomEnabled: gameSettingsDraft.zoomEnabled !== false,
         showFps: Boolean(gameSettingsDraft.showFps),
         showPing: Boolean(gameSettingsDraft.showPing),
+        closeAction: normalizeCloseAction(settingsDraft.closeAction),
         playerName: customPlayerName,
         usernameConfigured: Boolean(customPlayerName || settingsDraft.usernameConfigured),
       };
@@ -523,6 +548,7 @@
         if (s && cleanCustomGuestName(s.playerName)) return false;
       }
       if (settingsOpen) return false;
+      if (closePromptOpen) return false;
       const hostOverlay = $('hostPromptOverlay');
       if (hostOverlay && !hostOverlay.classList.contains('hidden')) return false;
       if (ctx && typeof ctx.canShowGuestWelcome === 'function' && !ctx.canShowGuestWelcome()) return false;
@@ -555,6 +581,69 @@
     function closeHostPrompt() {
       hostPromptSlot = null;
       $('hostPromptOverlay').classList.add('hidden');
+    }
+
+    // ==================== CLOSE WINDOW PROMPT MODAL (PREVIEW 13) ====================
+    function openClosePrompt() {
+      const overlay = $('closePromptOverlay');
+      if (!overlay) return false;
+      const mp = $('mapPickerModal');
+      if (mp && mp.open && typeof mp.close === 'function') {
+        try { mp.close(); } catch (_err) {}
+      }
+      closePromptOpen = true;
+      closePromptBusy = false;
+      const chk = $('chkCloseDontAsk');
+      if (chk) chk.checked = false;
+      for (const id of ['btnClosePromptTray', 'btnClosePromptQuit', 'btnClosePromptCancel', 'btnClosePromptDismiss']) {
+        const btn = $(id);
+        if (btn) btn.disabled = false;
+      }
+      overlay.classList.remove('hidden');
+      const trayBtn = $('btnClosePromptTray');
+      const modal = $('closePromptModal');
+      if (trayBtn && typeof trayBtn.focus === 'function') trayBtn.focus();
+      else if (modal && typeof modal.focus === 'function') modal.focus();
+      return true;
+    }
+
+    function closeClosePrompt() {
+      closePromptOpen = false;
+      closePromptBusy = false;
+      const overlay = $('closePromptOverlay');
+      if (overlay) overlay.classList.add('hidden');
+    }
+
+    async function submitClosePrompt(action) {
+      if (closePromptBusy) return;
+      const cleanAction = action === 'tray' || action === 'quit' ? action : 'cancel';
+      const chk = $('chkCloseDontAsk');
+      const remember = cleanAction !== 'cancel' && Boolean(chk && chk.checked);
+      closePromptBusy = true;
+      for (const id of ['btnClosePromptTray', 'btnClosePromptQuit', 'btnClosePromptCancel', 'btnClosePromptDismiss']) {
+        const btn = $(id);
+        if (btn) btn.disabled = true;
+      }
+      closeClosePrompt();
+      closePromptBusy = true;
+
+      if (remember) {
+        settingsDraft.closeAction = cleanAction;
+        if (settingsOpen) syncCloseActionVisual(cleanAction);
+        if (ctx && typeof ctx.onCloseActionRemembered === 'function') {
+          ctx.onCloseActionRemembered(cleanAction);
+        }
+      }
+
+      try {
+        if (ctx && ctx.platform && typeof ctx.platform.resolveWindowClose === 'function') {
+          await ctx.platform.resolveWindowClose({ action: cleanAction, remember });
+        }
+      } catch (_err) {
+        // Non-fatal if main process is already tearing down.
+      } finally {
+        closePromptBusy = false;
+      }
     }
 
     function wireModalEvents() {
@@ -659,6 +748,16 @@
         settingsDraft.autoMinimizeOnLaunch = !(settingsDraft.autoMinimizeOnLaunch !== false);
         setSwitchVisual($('toggleAutoMinimize'), settingsDraft.autoMinimizeOnLaunch);
       });
+      const closeActionGroup = $('setCloseActionGroup');
+      if (closeActionGroup) {
+        closeActionGroup.querySelectorAll('.seg-close-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            settingsDraft.closeAction = normalizeCloseAction(btn.dataset.value);
+            syncCloseActionVisual(settingsDraft.closeAction);
+          });
+        });
+      }
+      syncCloseActionVisual(settingsDraft.closeAction);
 
       // Gameplay controls
       $('sliderScrollSpeed').addEventListener('input', (ev) => {
@@ -754,8 +853,48 @@
         ctx.openUnifiedLobby({ visibility: 'invite', slotNumber: slot, title });
       });
 
+      // Close window prompt modal (Preview 13)
+      const btnCloseTray = $('btnClosePromptTray');
+      if (btnCloseTray) {
+        btnCloseTray.addEventListener('click', () => {
+          submitClosePrompt('tray');
+        });
+      }
+      const btnCloseQuit = $('btnClosePromptQuit');
+      if (btnCloseQuit) {
+        btnCloseQuit.addEventListener('click', () => {
+          submitClosePrompt('quit');
+        });
+      }
+      const btnCloseCancel = $('btnClosePromptCancel');
+      if (btnCloseCancel) {
+        btnCloseCancel.addEventListener('click', () => {
+          submitClosePrompt('cancel');
+        });
+      }
+      const btnCloseDismiss = $('btnClosePromptDismiss');
+      if (btnCloseDismiss) {
+        btnCloseDismiss.addEventListener('click', () => {
+          submitClosePrompt('cancel');
+        });
+      }
+      const closeOverlay = $('closePromptOverlay');
+      if (closeOverlay) {
+        closeOverlay.addEventListener('click', (ev) => {
+          if (ev.target === closeOverlay) {
+            submitClosePrompt('cancel');
+          }
+        });
+      }
+
       window.addEventListener('keydown', (ev) => {
         if (ev.key === 'Escape') {
+          if (closePromptOpen) {
+            if (typeof ev.preventDefault === 'function') ev.preventDefault();
+            if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+            submitClosePrompt('cancel');
+            return;
+          }
           if (settingsOpen) {
             closeSettingsModal();
           } else if (guestWelcomeOpen) {
@@ -763,6 +902,31 @@
             closeGuestWelcome({ markSeen: true, restoreFocus: true });
           } else if ($('hostPromptOverlay') && !$('hostPromptOverlay').classList.contains('hidden')) {
             closeHostPrompt();
+          }
+          return;
+        }
+        if (ev.key === 'Tab' && closePromptOpen) {
+          const focusables = [
+            'btnClosePromptDismiss',
+            'chkCloseDontAsk',
+            'btnClosePromptTray',
+            'btnClosePromptQuit',
+            'btnClosePromptCancel',
+          ]
+            .map((id) => $(id))
+            .filter((node) => node && !node.disabled);
+          if (!focusables.length) return;
+          const active = document.activeElement;
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (ev.shiftKey) {
+            if (!active || active === first || active === $('closePromptModal')) {
+              if (typeof ev.preventDefault === 'function') ev.preventDefault();
+              if (typeof last.focus === 'function') last.focus();
+            }
+          } else if (active === last) {
+            if (typeof ev.preventDefault === 'function') ev.preventDefault();
+            if (typeof first.focus === 'function') first.focus();
           }
           return;
         }
@@ -801,6 +965,10 @@
       isSettingsOpen: () => settingsOpen,
       openHostPrompt,
       closeHostPrompt,
+      openClosePrompt,
+      closeClosePrompt,
+      submitClosePrompt,
+      isClosePromptOpen: () => closePromptOpen,
     };
   }
 

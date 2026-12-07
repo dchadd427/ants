@@ -1157,7 +1157,8 @@
 
 [data-theme] .settings-modal,
 [data-theme] .prompt-modal,
-[data-theme] .guest-welcome-modal {
+[data-theme] .guest-welcome-modal,
+[data-theme] .close-prompt-modal {
   background: var(--modal-bg);
   border-color: var(--border-gold);
 }
@@ -1642,4 +1643,72 @@
   background: var(--lt-tint-soft);
   border-color: var(--border-strong);
   color: var(--text-dim);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .close-prompt-modal {
+  border-color: var(--lt-accent-border);
+  border-top-color: var(--gold);
+  box-shadow: 0 24px 64px var(--lt-shadow-lg);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .close-prompt-icon {
+  color: var(--lt-accent-text);
+  filter: none;
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .close-prompt-remember {
+  background: var(--lt-tint-subtle);
+  border-color: var(--border-strong);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .close-prompt-remember:hover {
+  border-color: var(--lt-accent-border);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .close-prompt-checkbox:checked::after {
+  border-color: #ffffff;
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .close-prompt-checkbox:checked::after {
+  border-color: #ffffff;
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .close-prompt-btn-quit {
+  background: rgba(185, 28, 28, 0.1);
+  border-color: rgba(185, 28, 28, 0.45);
+  color: #991b1b;
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .close-prompt-btn-quit:hover:not(:disabled) {
+  background: rgba(185, 28, 28, 0.18);
+  border-color: rgba(185, 28, 28, 0.72);
+  color: #7f1d1d;
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .close-prompt-btn-cancel {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-dim);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .close-prompt-btn-cancel:hover:not(:disabled) {
+  background: var(--lt-tint-hover);
+  color: var(--text);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .seg-close-action {
+  background: var(--lt-tint-subtle);
+  border-color: var(--border-strong);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .seg-close-btn:hover {
+  background: var(--lt-tint-hover);
+  color: var(--text);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .seg-close-btn.active {
+  background: var(--gold);
+  border-color: var(--gold);
+  color: #ffffff;
+  box-shadow: 0 2px 8px var(--lt-shadow-sm);
 }

@@ -803,8 +803,8 @@
               <div class="s-card">
                 <div class="s-card-head">
                   <div>
-                    <div class="s-card-title">Match &amp; Launcher</div>
-                    <div class="s-card-desc">Match chat participation and desktop launcher behavior.</div>
+                    <div class="s-card-title">Match Chat</div>
+                    <div class="s-card-desc">Control in-game match chat participation.</div>
                   </div>
                 </div>
                 <div class="toggle-row">
@@ -814,11 +814,28 @@
                   </div>
                   <button id="toggleInGameChat" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
                 </div>
-                <div class="s-divider"></div>
+              </div>
+
+              <div id="gameplayWindowCard" class="s-card">
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Window &amp; Launcher</div>
+                    <div class="s-card-desc">Desktop window closing and game launch behavior.</div>
+                  </div>
+                </div>
+                <div id="gameplayCloseActionRow" class="s-field">
+                  <div class="toggle-title">When closing the window</div>
+                  <div id="setCloseActionGroup" class="seg-close-action" role="group" aria-label="When closing the window">
+                    <button class="seg-close-btn active" type="button" data-value="ask" aria-pressed="true">Ask every time</button>
+                    <button class="seg-close-btn" type="button" data-value="tray" aria-pressed="false">Minimize to tray</button>
+                    <button class="seg-close-btn" type="button" data-value="quit" aria-pressed="false">Quit app</button>
+                  </div>
+                  <div class="s-divider"></div>
+                </div>
                 <div class="toggle-row">
                   <div>
                     <div class="toggle-title">Auto-minimize hub on launch</div>
-                    <div class="toggle-sub">Minimize while playing and restore when match ends</div>
+                    <div class="toggle-sub">Minimize while playing and restore automatically when the game closes</div>
                   </div>
                   <button id="toggleAutoMinimize" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
                 </div>
@@ -1070,6 +1087,46 @@
               <div class="host-choice-title">Private Game</div>
               <div class="host-choice-sub">Invite-only room with a shareable room code.</div>
             </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== CLOSE WINDOW PROMPT MODAL (PREVIEW 13) ==================== -->
+    <div id="closePromptOverlay" class="modal-backdrop close-prompt-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="closePromptTitle" aria-describedby="closePromptDesc">
+      <div id="closePromptModal" class="close-prompt-modal" tabindex="-1">
+        <div class="close-prompt-body">
+          <div class="close-prompt-head">
+            <div class="close-prompt-head-left">
+              <span class="close-prompt-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2.5" y="4" width="19" height="16" rx="2.5"></rect>
+                  <line x1="2.5" y1="9" x2="21.5" y2="9"></line>
+                  <circle cx="6.2" cy="6.5" r="0.9" fill="currentColor" stroke="none"></circle>
+                  <circle cx="9.2" cy="6.5" r="0.9" fill="currentColor" stroke="none"></circle>
+                </svg>
+              </span>
+              <h2 id="closePromptTitle" class="close-prompt-title">Close Ants &amp; Uncles?</h2>
+            </div>
+            <button id="btnClosePromptDismiss" class="modal-close close-prompt-x" type="button" aria-label="Cancel">&times;</button>
+          </div>
+
+          <p id="closePromptDesc" class="close-prompt-desc">Minimize to the system tray to stay connected to chat and lobbies, or exit the app completely.</p>
+
+          <label class="close-prompt-remember" for="chkCloseDontAsk">
+            <input id="chkCloseDontAsk" class="close-prompt-checkbox" type="checkbox" />
+            <span class="close-prompt-remember-copy">
+              <span class="close-prompt-remember-title">Don&rsquo;t ask again (remember my choice)</span>
+              <span class="close-prompt-remember-hint">You can change this anytime in Settings &rarr; Gameplay</span>
+            </span>
+          </label>
+
+          <div class="close-prompt-actions">
+            <div class="close-prompt-primary-group">
+              <button id="btnClosePromptTray" class="btn-sm btn-emerald close-prompt-btn close-prompt-btn-tray" type="button">Minimize to Tray</button>
+              <button id="btnClosePromptQuit" class="btn-sm btn-danger-ghost close-prompt-btn close-prompt-btn-quit" type="button">Quit App</button>
+            </div>
+            <button id="btnClosePromptCancel" class="btn-sm btn-ghost close-prompt-btn close-prompt-btn-cancel" type="button">Cancel</button>
           </div>
         </div>
       </div>

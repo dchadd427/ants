@@ -31,6 +31,7 @@
     showFps: false,
     showPing: true,
     autoMinimizeOnLaunch: true,
+    closeAction: 'ask',
     startCardSeconds: 10,
   };
 
@@ -327,6 +328,14 @@
     return typeof raw === 'string' && raw.trim() ? raw.trim() : 'colony-obsidian';
   }
 
+  function normalizeCloseAction(raw) {
+    if (typeof raw === 'string') {
+      const clean = raw.trim().toLowerCase();
+      if (clean === 'ask' || clean === 'tray' || clean === 'quit') return clean;
+    }
+    return 'ask';
+  }
+
   function normalizeServerUrl(raw) {
     const fallback = IS_HTTP_ORIGIN ? WEB_SERVER_URL : DEFAULT_SERVER_URL;
     const text = typeof raw === 'string' && raw.trim() ? raw.trim() : fallback;
@@ -427,6 +436,7 @@
       async loadSettings() {
         const s = readJsonStorage(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS);
         s.theme = normalizeTheme(s.theme);
+        s.closeAction = normalizeCloseAction(s.closeAction);
         s.serverUrl = WEB_SERVER_URL;
         s.devMode = IS_LOCAL_WEB_DEV;
         return s;
@@ -434,11 +444,20 @@
       async saveSettings(patch) {
         const clean = patch && typeof patch === 'object' ? { ...patch } : {};
         if (clean.theme !== undefined) clean.theme = normalizeTheme(clean.theme);
+        if (clean.closeAction !== undefined) {
+          const normClose = typeof clean.closeAction === 'string' ? clean.closeAction.trim().toLowerCase() : '';
+          if (normClose === 'ask' || normClose === 'tray' || normClose === 'quit') {
+            clean.closeAction = normClose;
+          } else {
+            delete clean.closeAction;
+          }
+        }
         delete clean.serverUrl;
         delete clean.devMode;
         delete clean.gameBinaryPath;
         const saved = writeJsonStorage(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS, clean);
         saved.theme = normalizeTheme(saved.theme);
+        saved.closeAction = normalizeCloseAction(saved.closeAction);
         saved.serverUrl = WEB_SERVER_URL;
         saved.devMode = IS_LOCAL_WEB_DEV;
         return saved;
@@ -902,6 +921,12 @@
       onSystemWake() {
         return () => {};
       },
+      onCloseRequested() {
+        return () => {};
+      },
+      async resolveWindowClose() {
+        return { ok: false, action: 'cancel' };
+      },
     };
   }
 
@@ -994,6 +1019,12 @@
       },
       onSystemWake: (callback) =>
         typeof bridge.onSystemWake === 'function' ? bridge.onSystemWake(callback) : () => {},
+      onCloseRequested: (callback) =>
+        typeof bridge.onCloseRequested === 'function' ? bridge.onCloseRequested(callback) : () => {},
+      resolveWindowClose: (payload) =>
+        typeof bridge.resolveWindowClose === 'function'
+          ? bridge.resolveWindowClose(payload)
+          : Promise.resolve({ ok: false, action: 'cancel' }),
     };
   }
 
@@ -1005,6 +1036,7 @@
   adapter.computeSlotLayout = computeSlotLayout;
   adapter.lobbyPool = root.AntsLobbyPool || null;
   adapter.normalizeServerUrl = normalizeServerUrl;
+  adapter.normalizeCloseAction = normalizeCloseAction;
   adapter.normalizeTeamColorsSpec = normalizeTeamColorsSpec;
   adapter.DEFAULT_SETTINGS = { ...DEFAULT_SETTINGS };
   adapter.DEFAULT_GAME_SETTINGS = { ...DEFAULT_GAME_SETTINGS };
