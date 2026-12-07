@@ -5547,6 +5547,10 @@
         historyCtrl.closeMatch();
         return;
       }
+      if (typeof historyCtrl.setPlayerFilter === 'function') {
+        const selfName = String(getActivePlayerName() || '').trim();
+        if (selfName) historyCtrl.setPlayerFilter(selfName);
+      }
       setActiveView('history');
     });
     const tabMapMaker = $('tabMapMaker');
