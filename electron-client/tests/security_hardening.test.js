@@ -37,6 +37,7 @@ test('security_guards: sanitizeSettingsPatch allowlists keys and drops gameBinar
 
 test('security_guards: isSafeExternalUrl blocks dangerous schemes, UNC, userinfo, and packaged cleartext/loopback', () => {
   assert.equal(guards.isSafeExternalUrl('https://github.com/dchadd427/ants-3d', { isPackaged: true }), true);
+  assert.equal(guards.isSafeExternalUrl('https://github.com/dchadd427/ants-dist/releases/latest', { isPackaged: true }), true);
   assert.equal(guards.isSafeExternalUrl('http://127.0.0.1:8080/admin', { isPackaged: false }), true);
 
   const alwaysBlocked = [
@@ -573,6 +574,13 @@ test('packaging, version sync, main.js, preload.js, and renderer hardening check
   assert.ok(pkg.devDependencies && pkg.devDependencies.ws, 'ws must be in devDependencies');
   assert.ok(pkg.devDependencies && pkg.devDependencies['electron-builder'], 'electron-builder must be in devDependencies');
   assert.ok(pkg.build.files.includes('!src/preview_cache_3d.js'), 'build.files must exclude preview_cache_3d.js');
+  assert.equal(pkg.build.publish && pkg.build.publish[0] && pkg.build.publish[0].owner, 'dchadd427', 'publish[0].owner must be dchadd427');
+  assert.equal(pkg.build.publish && pkg.build.publish[0] && pkg.build.publish[0].repo, 'ants-dist', 'publish[0].repo must be ants-dist');
+  const winExtraTargets = (pkg.build.win && pkg.build.win.extraResources ? pkg.build.win.extraResources : []).map((e) => e && e.to);
+  for (const binFile of ['bin/ants.exe', 'bin/SDL2.dll', 'bin/SDL2_ttf.dll']) {
+    assert.ok(winExtraTargets.includes(binFile), `build.win.extraResources must include ${binFile}`);
+  }
+  assert.ok(indexHtml.includes('href="https://github.com/dchadd427/ants-dist/releases/latest"'), 'index.html Download App link must point to dchadd427/ants-dist');
   assert.ok(indexHtml.includes(`v${rootVersion}`), 'index.html version chip must match VERSION');
   assert.ok(bridgeJs.includes(`APP_VERSION = '${rootVersion}'`), 'platform_bridge.js APP_VERSION must match VERSION');
 

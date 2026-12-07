@@ -32,7 +32,7 @@
       {
         "provider": "github",
         "owner": "dchadd427",
-        "repo": "ants-3d"
+        "repo": "ants-dist"
       }
     ],
     "directories": {
@@ -65,6 +65,14 @@
         {
           "from": "../build/src/ants_app/Release/ants.exe",
           "to": "bin/ants.exe"
+        },
+        {
+          "from": "../build/src/ants_app/Release/SDL2.dll",
+          "to": "bin/SDL2.dll"
+        },
+        {
+          "from": "../build/src/ants_app/Release/SDL2_ttf.dll",
+          "to": "bin/SDL2_ttf.dll"
         }
       ]
     },

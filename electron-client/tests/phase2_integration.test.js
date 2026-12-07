@@ -1664,3 +1664,42 @@ test('Track 16: Bottom-Right Sidebar Ant Showcase balanced 118px box & Preview 1
     assert.equal(primaryImg.style.getPropertyValue('--ant-scale'), String(expectedScales[pair.primary]));
   }
 });
+
+test('Track 19: ants-dist publish target, Windows SDL2 DLL bundling, intact macOS/Linux binaries, and Download App CTA link', () => {
+  const pkg = JSON.parse(readText('package.json'));
+  const html = readText('renderer/index.html');
+
+  // 1. electron-updater / electron-builder publish target points to dchadd427/ants-dist
+  assert.ok(pkg.build && Array.isArray(pkg.build.publish) && pkg.build.publish.length >= 1, 'build.publish[0] must be configured');
+  assert.deepEqual(pkg.build.publish[0], {
+    provider: 'github',
+    owner: 'dchadd427',
+    repo: 'ants-dist',
+  });
+
+  // 2. Windows installer bundles ants.exe alongside both SDL2 runtime DLLs into bin/
+  const winExtras = pkg.build.win && Array.isArray(pkg.build.win.extraResources) ? pkg.build.win.extraResources : [];
+  assert.deepEqual(winExtras, [
+    { from: '../build/src/ants_app/Release/ants.exe', to: 'bin/ants.exe' },
+    { from: '../build/src/ants_app/Release/SDL2.dll', to: 'bin/SDL2.dll' },
+    { from: '../build/src/ants_app/Release/SDL2_ttf.dll', to: 'bin/SDL2_ttf.dll' },
+  ]);
+
+  // 3. macOS and Linux extraResources remain intact
+  assert.deepEqual(pkg.build.mac && pkg.build.mac.extraResources, [
+    { from: '../build/src/ants_app/ants', to: 'bin/ants' },
+  ]);
+  assert.deepEqual(pkg.build.linux && pkg.build.linux.extraResources, [
+    { from: '../build/src/ants_app/ants', to: 'bin/ants' },
+  ]);
+
+  // 4. #btnDownloadDesktopApp points to dchadd427/ants-dist releases/latest (not legacy ants-3d)
+  const downloadMatch = /<a\b[^>]*id="btnDownloadDesktopApp"[^>]*>/i.exec(html);
+  assert.ok(downloadMatch, '#btnDownloadDesktopApp anchor must exist in index.html');
+  assert.match(
+    downloadMatch[0],
+    /href="https:\/\/github\.com\/dchadd427\/ants-dist\/releases\/latest"/,
+    '#btnDownloadDesktopApp must point to https://github.com/dchadd427/ants-dist/releases/latest'
+  );
+  assert.ok(!html.includes('github.com/dchadd427/ants-3d'), 'index.html must not reference legacy dchadd427/ants-3d release URL');
+});

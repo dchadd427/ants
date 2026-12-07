@@ -1,0 +1,369 @@
+# Release installers: manual-only workflow that builds the Ants & Uncles native 3D game binary (`ants`, with `-DANTS_RELEASE_BUILD=ON`) and packages the Electron desktop installers
+# (Windows NSIS, macOS DMG + ZIP, Linux AppImage) via `electron-builder`, then optionally publishes them and their updater metadata to `dchadd427/ants-dist`.
+#
+# Triggered strictly by hand (`workflow_dispatch` only; never runs on push, pull_request, or release). By default `inputs.publish` is `false` (dry-run): installers are built and kept as
+# workflow artifacts without touching `dchadd427/ants-dist`. Only when the maintainer sets `publish: true` AND configures `secrets.ANTS_DIST_TOKEN` does the final `publish` job (which builds
+# nothing and has read-only permissions on this source repository) create/update the release on `dchadd427/ants-dist` and upload the installers, updater manifests, and `SHA256SUMS`.
+#
+# Every action is pinned by the commit of its release (with the release tag in a comment after it for Dependabot), every checkout keeps no credentials (`persist-credentials: false`),
+# every downloaded archive is verified by SHA-256 before extraction, and no expression reaches a shell script directly.
+name: Release installers
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional version tag to verify and publish (for example v0.24.3; defaults to v<VERSION>)"
+        required: false
+        type: string
+        default: ""
+      publish:
+        description: "Publish installers and updater metadata to dchadd427/ants-dist (requires secrets.ANTS_DIST_TOKEN; default false = dry-run artifacts only)"
+        required: false
+        type: boolean
+        default: false
+
+# One run per target tag or ref; never cancel an in-progress build or upload halfway through.
+concurrency:
+  group: release-installers-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+# Minimal read-only default permissions; nothing writes to this private source repository.
+permissions:
+  contents: read
+
+env:
+  SDL_VIDEODRIVER: dummy
+  SDL_AUDIODRIVER: dummy
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    name: Resolve version and commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Validate VERSION, electron-client/package.json, and tag
+        id: resolve
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          sha="$(git rev-parse HEAD)"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::failed to resolve HEAD commit"; exit 1; }
+          version="$(head -n 1 VERSION | tr -d '\r\n')"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::VERSION ($version) is not MAJOR.MINOR.PATCH"; exit 1; }
+          pkg_version="$(node -e "console.log(require('./electron-client/package.json').version)")"
+          [ "$pkg_version" = "$version" ] || { echo "::error::electron-client/package.json ($pkg_version) and VERSION ($version) disagree"; exit 1; }
+          if [ -n "$INPUT_TAG" ]; then
+            [[ "$INPUT_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::\"$INPUT_TAG\" is not a version tag (vMAJOR.MINOR.PATCH)"; exit 1; }
+            [ "${INPUT_TAG#v}" = "$version" ] || { echo "::error::tag $INPUT_TAG and VERSION ($version) disagree"; exit 1; }
+            tag="$INPUT_TAG"
+          else
+            tag="v$version"
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "resolved desktop installer release $tag (version $version) at commit $sha"
+
+  windows:
+    name: Windows (NSIS)
+    needs: plan
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+
+      - name: Set up the MSVC environment (x64)
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      # Link the C runtime statically (/MT) so players need no Visual C++ Redistributable; fall back to /MD with a visible warning and summary note if static linking with prebuilt SDL2 fails.
+      - name: Configure and build ants (Release, static C runtime)
+        id: build
+        run: |
+          flags="-G Ninja -DCMAKE_BUILD_TYPE=Release -DANTS_RELEASE_BUILD=ON -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DBUILD_TESTS=OFF -DANTS_BUILD_TOOLS=OFF"
+          cmake --version | head -1
+          if cmake -S . -B build $flags -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded && cmake --build build --target ants; then
+            echo "the program was built with the static C runtime"
+            echo "runtime=static" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::the static C runtime did not build or link: falling back to the DLL C runtime (requires Visual C++ Redistributable)"
+            {
+              echo "### Windows installer built with dynamic C runtime"
+              echo
+              echo "The static C runtime (/MT) did not build or link with the prebuilt SDL2 libraries, so ants.exe was built with the DLL runtime (/MD)."
+            } >> "$GITHUB_STEP_SUMMARY"
+            rm -rf build
+            cmake -S . -B build $flags
+            cmake --build build --target ants
+            echo "runtime=dynamic" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check Windows imports and stage Release bundle for electron-builder
+        env:
+          RUNTIME: ${{ steps.build.outputs.runtime }}
+        run: |
+          dumpbin -dependents build/src/ants_app/ants.exe | tee needs.txt
+          if grep -qiE 'vcruntime|msvcp' needs.txt; then actual=dynamic; else actual=static; fi
+          echo "the build says: $RUNTIME; the imports say: $actual"
+          [ "$actual" = "$RUNTIME" ] || { echo "::error::the build says the runtime is $RUNTIME, and the program's imports say $actual"; exit 1; }
+          mkdir -p build/src/ants_app/Release
+          cp build/src/ants_app/ants.exe build/src/ants_app/SDL2.dll build/src/ants_app/SDL2_ttf.dll build/src/ants_app/Release/
+          for f in ants.exe SDL2.dll SDL2_ttf.dll; do
+            [ -s "build/src/ants_app/Release/$f" ] || { echo "::error::missing build/src/ants_app/Release/$f"; exit 1; }
+          done
+          ls -l build/src/ants_app/Release/
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: electron-client/package-lock.json
+
+      - name: Install Electron dependencies and run tests
+        working-directory: electron-client
+        run: |
+          npm ci
+          npm test
+
+      - name: Package Windows NSIS installer (no publish)
+        working-directory: electron-client
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npx electron-builder --win nsis --publish never
+          ls -la dist
+          shopt -s nullglob
+          installers=(dist/*.exe)
+          [ "${#installers[@]}" -gt 0 ] || { echo "::error::no Windows NSIS installer produced in electron-client/dist"; exit 1; }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: installer-windows
+          path: |
+            electron-client/dist/*.exe
+            electron-client/dist/*.blockmap
+            electron-client/dist/latest.yml
+          retention-days: 7
+          if-no-files-found: error
+
+  macos:
+    name: macOS (DMG and ZIP)
+    needs: plan
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      ANTS_MACOS_ARCHITECTURES: "arm64;x86_64"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+
+      - name: Install Ninja
+        run: brew install ninja
+
+      - name: Restore SDL2 and SDL2_ttf
+        id: sdl
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/sdl2
+          key: sdl2-universal-${{ runner.os }}-2.32.10-ttf-2.24.0-vendored-licenses-v2
+
+      - name: Build SDL2 2.32.10 and SDL2_ttf 2.24.0 from source (arm64 and x86_64)
+        if: steps.sdl.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/sdl-src" && cd "$RUNNER_TEMP/sdl-src"
+          curl -fsSL -o SDL2.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz
+          curl -fsSL -o SDL2_ttf.tar.gz https://github.com/libsdl-org/SDL_ttf/releases/download/release-2.24.0/SDL2_ttf-2.24.0.tar.gz
+          printf '%s  %s\n' \
+            '5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165' 'SDL2.tar.gz' \
+            '0b2bf1e7b6568adbdbc9bb924643f79d9dedafe061fa1ed687d1d9ac4e453bfd' 'SDL2_ttf.tar.gz' | shasum -a 256 -c -
+          tar xzf SDL2.tar.gz && tar xzf SDL2_ttf.tar.gz
+          cmake -S SDL2-2.32.10 -B sdl2-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl2" -DCMAKE_OSX_ARCHITECTURES="$ANTS_MACOS_ARCHITECTURES" -DSDL_TEST=OFF
+          cmake --build sdl2-build
+          cmake --install sdl2-build
+          cmake -S SDL2_ttf-2.24.0 -B ttf-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl2" -DCMAKE_PREFIX_PATH="$HOME/sdl2" -DCMAKE_OSX_ARCHITECTURES="$ANTS_MACOS_ARCHITECTURES" -DSDL2TTF_VENDORED=ON -DSDL2TTF_HARFBUZZ=ON -DSDL2TTF_SAMPLES=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          cmake --build ttf-build
+          cmake --install ttf-build
+
+      - name: Configure and build ants (Release, arm64 and x86_64)
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANTS_RELEASE_BUILD=ON -DCMAKE_OSX_ARCHITECTURES="$ANTS_MACOS_ARCHITECTURES" -DCMAKE_PREFIX_PATH="$HOME/sdl2" -DBUILD_TESTS=OFF -DANTS_BUILD_TOOLS=OFF
+          cmake --build build --target ants
+          [ -x build/src/ants_app/ants ] || { echo "::error::missing build/src/ants_app/ants"; exit 1; }
+          lipo -archs build/src/ants_app/ants
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: electron-client/package-lock.json
+
+      - name: Install Electron dependencies and run tests
+        working-directory: electron-client
+        run: |
+          npm ci
+          npm test
+
+      - name: Package macOS DMG and ZIP installers (no publish)
+        working-directory: electron-client
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npx electron-builder --mac dmg zip --publish never
+          ls -la dist
+          shopt -s nullglob
+          dmgs=(dist/*.dmg)
+          zips=(dist/*.zip)
+          [ "${#dmgs[@]}" -gt 0 ] || { echo "::error::no macOS DMG produced in electron-client/dist"; exit 1; }
+          [ "${#zips[@]}" -gt 0 ] || { echo "::error::no macOS ZIP produced in electron-client/dist"; exit 1; }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: installer-macos
+          path: |
+            electron-client/dist/*.dmg
+            electron-client/dist/*.zip
+            electron-client/dist/*.blockmap
+            electron-client/dist/latest-mac.yml
+          retention-days: 7
+          if-no-files-found: error
+
+  linux:
+    name: Linux (AppImage)
+    needs: plan
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+
+      - name: Install SDL2, SDL2_ttf and Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libsdl2-dev libsdl2-ttf-dev ninja-build
+
+      - name: Configure and build ants (Release)
+        run: |
+          gcc --version | head -1
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANTS_RELEASE_BUILD=ON -DBUILD_TESTS=OFF -DANTS_BUILD_TOOLS=OFF "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc"
+          cmake --build build --target ants
+          [ -x build/src/ants_app/ants ] || { echo "::error::missing build/src/ants_app/ants"; exit 1; }
+          ldd build/src/ants_app/ants
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: electron-client/package-lock.json
+
+      - name: Install Electron dependencies and run tests
+        working-directory: electron-client
+        run: |
+          npm ci
+          npm test
+
+      - name: Package Linux AppImage installer (no publish)
+        working-directory: electron-client
+        run: |
+          npx electron-builder --linux AppImage --publish never
+          ls -la dist
+          shopt -s nullglob
+          images=(dist/*.AppImage)
+          [ "${#images[@]}" -gt 0 ] || { echo "::error::no Linux AppImage produced in electron-client/dist"; exit 1; }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: installer-linux
+          path: |
+            electron-client/dist/*.AppImage
+            electron-client/dist/latest-linux.yml
+          retention-days: 7
+          if-no-files-found: error
+
+  # Builds nothing: collects the three platform installer artifacts, computes and verifies SHA256SUMS, uploads the combined dry-run artifact, and ONLY uploads to dchadd427/ants-dist
+  # when inputs.publish is true and secrets.ANTS_DIST_TOKEN is configured.
+  publish:
+    name: Collect checksums and optionally publish to dchadd427/ants-dist
+    needs: [plan, windows, macos, linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Collect platform installer artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist/parts
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name installer-windows --name installer-macos --name installer-linux --dir dist/parts
+          find dist/parts -type f -exec mv -t dist {} +
+          rm -rf dist/parts
+          ls -la dist
+
+      - name: Generate and verify SHA256SUMS
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          (cd dist && LC_ALL=C sha256sum -- * > ../SHA256SUMS)
+          mv SHA256SUMS dist/SHA256SUMS
+          (cd dist && sha256sum -c SHA256SUMS)
+          {
+            echo "### Desktop installers for $TAG (publish=$PUBLISH)"
+            echo
+            echo '```text'
+            cat dist/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-installers
+          path: dist/*
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Publish installers to dchadd427/ants-dist
+        if: ${{ inputs.publish }}
+        env:
+          GH_TOKEN: ${{ secrets.ANTS_DIST_TOKEN }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          DIST_REPO: dchadd427/ants-dist
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::inputs.publish is true, but secrets.ANTS_DIST_TOKEN is not set; refusing to upload to $DIST_REPO"
+            exit 1
+          fi
+          shopt -s nullglob
+          files=(dist/*)
+          [ "${#files[@]}" -gt 0 ] || { echo "::error::no installer files in dist/"; exit 1; }
+          if ! gh release view "$TAG" --repo "$DIST_REPO" > /dev/null 2>&1; then
+            gh release create "$TAG" --repo "$DIST_REPO" --title "Ants & Uncles $TAG" --notes "Desktop installers and updater manifests for Ants & Uncles $TAG."
+          fi
+          gh release upload "$TAG" --repo "$DIST_REPO" --clobber "${files[@]}"
+          gh release view "$TAG" --repo "$DIST_REPO" --json assets --jq '.assets[].name'
