@@ -923,6 +923,11 @@ std::string percent_encode_uri_segment(const std::string& segment) {
 
 // ---- HTTP/HTTPS request ----
 
+std::mutex& app_tls_mutex() noexcept {
+    static std::mutex m;
+    return m;
+}
+
 HttpResponse http_request_once(const HttpBaseUrl& base,
                                const HttpRequest& req,
                                const std::atomic<bool>& stop_flag) {
@@ -986,11 +991,23 @@ HttpResponse http_request_once(const HttpBaseUrl& base,
 
     std::unique_ptr<net::TcpStream> plain;
     std::unique_ptr<net::TlsClient> tls;
+    struct LockedTlsDrop {
+        std::unique_ptr<net::TlsClient>& ref;
+        ~LockedTlsDrop() noexcept {
+            if (ref) {
+                std::lock_guard<std::mutex> lk(app_tls_mutex());
+                ref.reset();
+            }
+        }
+    } tls_drop{tls};
     bool primed = false;
 
     auto open_link = [&](std::string& err_out, bool& transient_out) -> bool {
         plain.reset();
-        tls.reset();
+        if (tls) {
+            std::lock_guard<std::mutex> lk(app_tls_mutex());
+            tls.reset();
+        }
         auto stream = net::TcpStream::connect(connect_addr, base.port);
         if (!stream) {
             err_out = "Could not connect to the server.";
@@ -999,26 +1016,41 @@ HttpResponse http_request_once(const HttpBaseUrl& base,
         }
         if (base.tls) {
             std::string tls_why;
-            tls = net::TlsClient::start(std::move(stream), base.host, net::TlsTrust{}, tls_why);
+            {
+                std::lock_guard<std::mutex> lk(app_tls_mutex());
+                tls = net::TlsClient::start(std::move(stream), base.host, net::TlsTrust{}, tls_why);
+            }
             if (!tls) {
                 err_out = tls_why.empty() ? "Could not start TLS handshake with server." : tls_why;
                 transient_out = false;
                 return false;
             }
             while (!expired()) {
-                const auto st = tls->advance();
+                net::TlsClient::State st = net::TlsClient::State::Closed;
+                net::TlsFailure fail_kind = net::TlsFailure::None;
+                std::vector<std::string> chain;
+                std::string tls_err;
+                {
+                    std::lock_guard<std::mutex> lk(app_tls_mutex());
+                    st = tls->advance();
+                    if (st == net::TlsClient::State::Failed || st == net::TlsClient::State::Closed) {
+                        fail_kind = tls->failure();
+                        if (!primed && fail_kind == net::TlsFailure::Untrusted) chain = tls->presented_chain();
+                        tls_err = tls->error();
+                    }
+                }
                 if (st == net::TlsClient::State::Open) return true;
                 if (st == net::TlsClient::State::Failed || st == net::TlsClient::State::Closed) {
-                    if (!primed && tls->failure() == net::TlsFailure::Untrusted) {
-                        const auto chain = tls->presented_chain();
+                    if (!primed && fail_kind == net::TlsFailure::Untrusted) {
                         primed = true;
                         if (!chain.empty() && net::prime_system_roots(chain)) {
+                            std::lock_guard<std::mutex> lk(app_tls_mutex());
                             net::reload_system_roots();
                             return false;
                         }
                     }
-                    err_out = tls->error().empty() ? "TLS connection to server failed." : tls->error();
-                    transient_out = (tls->failure() == net::TlsFailure::Unreachable || tls->failure() == net::TlsFailure::Broken);
+                    err_out = tls_err.empty() ? "TLS connection to server failed." : tls_err;
+                    transient_out = (fail_kind == net::TlsFailure::Unreachable || fail_kind == net::TlsFailure::Broken);
                     return false;
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -1092,6 +1124,7 @@ HttpResponse http_request_once(const HttpBaseUrl& base,
         const size_t rem = wire.size() - sent;
         long n = 0;
         if (tls) {
+            std::lock_guard<std::mutex> lk(app_tls_mutex());
             n = tls->write(ptr, rem);
             tls->flush();
         } else {
@@ -1109,13 +1142,21 @@ HttpResponse http_request_once(const HttpBaseUrl& base,
         }
     }
     if (tls) {
-        while (tls->flush() > 0u) {
+        while (true) {
+            size_t pending = 0u;
+            net::TlsClient::State st = net::TlsClient::State::Open;
+            {
+                std::lock_guard<std::mutex> lk(app_tls_mutex());
+                pending = tls->flush();
+                st = tls->state();
+            }
+            if (pending == 0u) break;
             if (expired()) {
                 resp.err_kind = HttpErrKind::Transient;
                 resp.error = "Timed out flushing request to server.";
                 return resp;
             }
-            if (tls->state() == net::TlsClient::State::Failed || tls->state() == net::TlsClient::State::Closed) {
+            if (st == net::TlsClient::State::Failed || st == net::TlsClient::State::Closed) {
                 resp.err_kind = HttpErrKind::Transient;
                 resp.error = "Connection broken while sending request.";
                 return resp;
@@ -1183,7 +1224,13 @@ HttpResponse http_request_once(const HttpBaseUrl& base,
     };
 
     while (!expired()) {
-        long n = tls ? tls->read(chunk_buf, sizeof(chunk_buf)) : plain->recv(chunk_buf, sizeof(chunk_buf));
+        long n = 0;
+        if (tls) {
+            std::lock_guard<std::mutex> lk(app_tls_mutex());
+            n = tls->read(chunk_buf, sizeof(chunk_buf));
+        } else {
+            n = plain->recv(chunk_buf, sizeof(chunk_buf));
+        }
         if (n > 0) {
             const size_t got = static_cast<size_t>(n);
             if (!headers_done) {
@@ -1237,9 +1284,13 @@ HttpResponse http_request_once(const HttpBaseUrl& base,
                 if (body_complete()) return resp;
             }
         } else if (n < 0) {
-            const bool clean_close = tls
-                ? (tls->state() == net::TlsClient::State::Closed)
-                : (plain->state() == net::TcpStream::State::Closed);
+            bool clean_close = false;
+            if (tls) {
+                std::lock_guard<std::mutex> lk(app_tls_mutex());
+                clean_close = (tls->state() == net::TlsClient::State::Closed);
+            } else {
+                clean_close = (plain->state() == net::TcpStream::State::Closed);
+            }
             if (!headers_done) {
                 resp.err_kind = HttpErrKind::Transient;
                 resp.error = "Server closed the connection before sending a response.";

@@ -112,7 +112,9 @@ constexpr size_t kMaxHubPlainOutBytes = 4u * 1024u * 1024u;
 double random_jitter_unit() noexcept {
     uint32_t raw = 0u;
     uint8_t bytes[4] = {0, 0, 0, 0};
-    if (net::tls_random(bytes, sizeof(bytes))) {
+    bool ok_rnd = false;
+    { std::lock_guard<std::mutex> lk(app_tls_mutex()); ok_rnd = net::tls_random(bytes, sizeof(bytes)); }
+    if (ok_rnd) {
         raw = static_cast<uint32_t>(bytes[0]) |
               (static_cast<uint32_t>(bytes[1]) << 8u) |
               (static_cast<uint32_t>(bytes[2]) << 16u) |
@@ -141,6 +143,7 @@ uint64_t compute_ws_retry_delay_ms(uint32_t attempt, const HubClient::WsTimings&
 class HubWsLink {
 public:
     enum class State : uint8_t { Closed, Connecting, Open, Failed };
+    ~HubWsLink() { close(); }
 
     bool connect(const HttpBaseUrl& base, const std::string& bearer_token) {
         close();
@@ -156,9 +159,8 @@ public:
             (void)send_frame(net::WsOpcode::Close, payload.data(), payload.size());
             flush_out();
         }
-        if (tls_) tls_->close();
+        if (tls_) { std::lock_guard<std::mutex> lk(app_tls_mutex()); tls_->close(); tls_.reset(); }
         if (plain_) plain_->close();
-        tls_.reset();
         plain_.reset();
         plain_out_.clear();
         reply_.clear();
@@ -192,19 +194,25 @@ public:
         }
         if (stage_ == Stage::Transport) {
             if (tls_) {
-                const auto st = tls_->advance();
-                if (st == net::TlsClient::State::Open) {
-                    if (!send_upgrade()) {
-                        fail();
-                        return;
+                net::TlsClient::State st = net::TlsClient::State::Closed;
+                net::TlsFailure fail_kind = net::TlsFailure::None;
+                std::vector<std::string> chain;
+                {
+                    std::lock_guard<std::mutex> lk(app_tls_mutex());
+                    st = tls_->advance();
+                    if (st == net::TlsClient::State::Failed || st == net::TlsClient::State::Closed) {
+                        fail_kind = tls_->failure();
+                        if (!primed_ && fail_kind == net::TlsFailure::Untrusted) chain = tls_->presented_chain();
                     }
+                }
+                if (st == net::TlsClient::State::Open) {
+                    if (!send_upgrade()) { fail(); return; }
                     stage_ = Stage::Upgrade;
                 } else if (st == net::TlsClient::State::Failed || st == net::TlsClient::State::Closed) {
-                    if (!primed_ && tls_->failure() == net::TlsFailure::Untrusted) {
-                        const auto chain = tls_->presented_chain();
+                    if (!primed_ && fail_kind == net::TlsFailure::Untrusted) {
                         primed_ = true;
                         if (!chain.empty() && net::prime_system_roots(chain)) {
-                            net::reload_system_roots();
+                            { std::lock_guard<std::mutex> lk(app_tls_mutex()); net::reload_system_roots(); }
                             if (open_transport()) return;
                         }
                     }
@@ -236,7 +244,9 @@ public:
 
         uint8_t buf[8192];
         for (int iter = 0; iter < 8; ++iter) {
-            const long n = tls_ ? tls_->read(buf, sizeof(buf)) : (plain_ ? plain_->recv(buf, sizeof(buf)) : -1L);
+            long n = -1L;
+            if (tls_) { std::lock_guard<std::mutex> lk(app_tls_mutex()); n = tls_->read(buf, sizeof(buf)); }
+            else if (plain_) { n = plain_->recv(buf, sizeof(buf)); }
             if (n > 0) {
                 const size_t got = static_cast<size_t>(n);
                 if (stage_ == Stage::Upgrade) {
@@ -281,7 +291,7 @@ private:
     enum class Stage : uint8_t { Transport, Upgrade, Frames, Done };
 
     bool open_transport() {
-        tls_.reset();
+        if (tls_) { std::lock_guard<std::mutex> lk(app_tls_mutex()); tls_.reset(); }
         plain_.reset();
         plain_out_.clear();
         reply_.clear();
@@ -312,7 +322,7 @@ private:
         }
         if (base_.tls) {
             std::string why;
-            tls_ = net::TlsClient::start(std::move(stream), base_.host, net::TlsTrust{}, why);
+            { std::lock_guard<std::mutex> lk(app_tls_mutex()); tls_ = net::TlsClient::start(std::move(stream), base_.host, net::TlsTrust{}, why); }
             if (!tls_) {
                 fail();
                 return false;
@@ -327,7 +337,7 @@ private:
 
     bool send_upgrade() {
         uint8_t nonce[16];
-        if (!net::tls_random(nonce, sizeof(nonce))) return false;
+        { std::lock_guard<std::mutex> lk(app_tls_mutex()); if (!net::tls_random(nonce, sizeof(nonce))) return false; }
         key_b64_ = net::ws_base64_encode(nonce, sizeof(nonce));
         std::string host_hdr = (base_.host.find(':') != std::string::npos) ? ("[" + base_.host + "]") : base_.host;
         const uint16_t def_port = base_.tls ? uint16_t{443} : uint16_t{80};
@@ -350,7 +360,7 @@ private:
 
     bool send_frame(net::WsOpcode opcode, const uint8_t* payload, size_t size) {
         std::array<uint8_t, 4> mask{};
-        if (!net::tls_random(mask.data(), mask.size())) return false;
+        { std::lock_guard<std::mutex> lk(app_tls_mutex()); if (!net::tls_random(mask.data(), mask.size())) return false; }
         const std::vector<uint8_t> frame = net::ws_encode_frame(opcode, payload, size, true, &mask);
         return write_raw(frame.data(), frame.size());
     }
@@ -358,16 +368,14 @@ private:
     bool write_raw(const uint8_t* data, size_t size) {
         if (size == 0u) return true;
         if (tls_) {
-            const long n = tls_->write(data, size);
-            if (n < 0) {
-                fail();
-                return false;
+            long n = -1L;
+            net::TlsClient::State st = net::TlsClient::State::Closed;
+            {
+                std::lock_guard<std::mutex> lk(app_tls_mutex());
+                n = tls_->write(data, size);
+                if (n >= 0) { tls_->flush(); st = tls_->state(); }
             }
-            tls_->flush();
-            if (tls_->state() == net::TlsClient::State::Failed || tls_->state() == net::TlsClient::State::Closed) {
-                fail();
-                return false;
-            }
+            if (n < 0 || st == net::TlsClient::State::Failed || st == net::TlsClient::State::Closed) { fail(); return false; }
             return true;
         }
         if (plain_) {
@@ -384,10 +392,9 @@ private:
 
     void flush_out() {
         if (tls_) {
-            tls_->flush();
-            if (tls_->state() == net::TlsClient::State::Failed || tls_->state() == net::TlsClient::State::Closed) {
-                fail();
-            }
+            net::TlsClient::State st = net::TlsClient::State::Open;
+            { std::lock_guard<std::mutex> lk(app_tls_mutex()); tls_->flush(); st = tls_->state(); }
+            if (st == net::TlsClient::State::Failed || st == net::TlsClient::State::Closed) fail();
             return;
         }
         if (plain_ && !plain_out_.empty()) {
@@ -432,9 +439,8 @@ private:
     }
 
     void fail() {
-        if (tls_) tls_->close();
+        if (tls_) { std::lock_guard<std::mutex> lk(app_tls_mutex()); tls_->close(); tls_.reset(); }
         if (plain_) plain_->close();
-        tls_.reset();
         plain_.reset();
         wipe_bytes(plain_out_);
         wipe_string(bearer_token_);

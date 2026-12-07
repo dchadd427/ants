@@ -897,21 +897,23 @@ int main(int argc, char* argv[]) {
         ms.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps", "", tmp_comm.string());
         ms.enter(false);
 
-        // Official map (TREASURE.LVL) via MapSelect3D::render() -> preview_for() loads pre-rendered 3D PNG cleanly
+        // Official map (TREASURE.LVL) via MapSelect3D::render() draws native-res GPU PNG centered square (no 185px CPU squash)
         ASSERT_TRUE(ms.select_by_filename("TREASURE.LVL"));
         RecordingRenderer rec;
         ms.render(rec, meta, 960, 540);
-        ASSERT_EQ(rec.rgba_images.size(), size_t{1});
-        verify_non_black_preview(rec.rgba_images[0].rgba, rec.rgba_images[0].w, rec.rgba_images[0].h);
-        const std::vector<uint8_t> official_rgba = rec.rgba_images[0].rgba;
+        ASSERT_EQ(rec.rgba_images.size(), size_t{0});
+        ASSERT_EQ(rec.pngs.size(), size_t{1});
+        ASSERT_TRUE(rec.pngs[0].path.find("preview_treasure.png") != std::string::npos);
+        ASSERT_EQ(rec.pngs[0].dw, rec.pngs[0].dh);
+        ASSERT_GT(rec.pngs[0].dw, 150);
 
         // Synthetic / community map (no pre-rendered PNG) via MapSelect3D::render() -> preview_for() -> render_map_preview_3d_in_box()
         ASSERT_TRUE(ms.select_by_filename("SYNTH_CUSTOM_ARENA.LVL"));
         rec.clear();
         ms.render(rec, meta, 960, 540);
+        ASSERT_EQ(rec.pngs.size(), size_t{0});
         ASSERT_EQ(rec.rgba_images.size(), size_t{1});
         verify_non_black_preview(rec.rgba_images[0].rgba, rec.rgba_images[0].w, rec.rgba_images[0].h);
-        ASSERT_TRUE(rec.rgba_images[0].rgba != official_rgba);
 
         // Real community map from Community-Maps/ (when present) renders non-black with zero CHD dependency
         {

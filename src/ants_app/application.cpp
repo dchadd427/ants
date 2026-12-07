@@ -553,6 +553,7 @@ bool Application::init(const ApplicationConfig& config) {
 #endif
     if (menu_enabled_) init_start_menu();
     start_online_services_if_needed();
+    init_map_catalog_services();
     play_pending_ = config_.play_at_once && !networked && !menu_enabled_;      // --play: a game of this machine, without the menu, starts its map at the first visit of the setup screen
 
     // --audio-focus: a window that opened behind the others never receives "focus lost": it starts silent and holds its music until it gets the focus
@@ -660,6 +661,7 @@ void Application::shutdown() {
     finish_recording();                                   // (a match that the program ends in the middle of: its file, as for any match that is left)
     if (menu_enabled_) start_menu_.flush();
     stop_online_services();
+    stop_map_catalog_services();
 #if defined(__APPLE__) && !defined(__EMSCRIPTEN__)
     if (presentation_hidden_) {                           // (closed inside a fullscreen Space that the game made the Dock and the menu bar leave: the system's own behaviour comes back)
         presentation_hidden_ = false;
@@ -744,6 +746,7 @@ void Application::run_frame_with_delta(float delta_time) {
 
     pump_network(net_delta_time);               // a network match has no pause: it keeps running while the window is in the background
     sync_online_services();
+    poll_map_catalog_services();
 
     if ((state_ == AppState::StartMenu || state_ == AppState::OnlineLobbies) && use_ui_3d()) {
         menu_backdrop_3d_.update(delta_time);

@@ -415,6 +415,8 @@ public:
         (void)path; out_w = 0; out_h = 0;
         return false;
     }
+    /// Invalidates any cached PNG texture or cached miss for `path` (e.g., when a thumbnail finishes downloading).
+    virtual void invalidate_png_texture(const std::string& path) { (void)path; }
     /// The whole world of `level` as the game draws it (terrain, objects, plants, hills, food, power-ups, ants: the match screen's view of it, no HUD, no fog, no cursor) into `out`, at the
     /// state of `world` / `grid` (a simulation that was started for the level). A renderer that cannot draw offscreen (the test renderers that only count calls; a device without render
     /// targets) returns false and says why in `why` when it is given; Renderer::render_world_image is the real one. `max_side` > 0 limits the side of the offscreen target (0: what the device allows).
@@ -585,6 +587,11 @@ public:
                        int32_t dx, int32_t dy, int32_t dw, int32_t dh,
                        int32_t sx = 0, int32_t sy = 0, int32_t sw = 0, int32_t sh = 0) override;
     bool query_png_size(const std::string& path, int32_t& out_w, int32_t& out_h) override;
+    void invalidate_png_texture(const std::string& path) override;
+    /// Maximum number of live GPU PNG textures retained in the LRU cache (bounded VRAM).
+    static constexpr size_t kMaxPngTextures = 48;
+    /// (for tests) Number of live GPU PNG textures currently cached in `png_textures_`.
+    size_t png_texture_count() const noexcept;
     /// Makes the texture of the sheet that the output needs now, so that the first frame that draws a piece of `art` does not wait for the file's decoding (the window's scale may change later: the
     /// sheet of the new scale is then made when it is first needed). False when the sheet cannot be read or decoded, or the device cannot make it a texture: nothing of the art can be drawn then, and
     /// the application gives the HUD the original's art (Application::check_hud_art). Asked again, it does not read the file again.
@@ -1038,10 +1045,16 @@ private:
         TextureHandle texture{};
         int32_t w{0};
         int32_t h{0};
+        uint64_t last_used{0};
+        uint64_t file_size{0};
+        int64_t file_mtime_ns{0};
+        bool mipmaps{false};
         bool failed{false};
     };
     std::unordered_map<std::string, CachedPngTexture> png_textures_;
-    const CachedPngTexture* load_png_texture(const std::string& path);
+    uint64_t png_texture_tick_{0};
+    CachedPngTexture* load_png_texture(const std::string& path);
+    void evict_png_textures_if_needed();
     // Lazily-cached 256x1 / 1x256 linear-filtered quadratic alpha ramps: [0]=H fwd, [1]=H rev, [2]=V fwd, [3]=V rev.
     std::array<TextureHandle, 4> gradient_textures_{};
     TextureHandle ensure_gradient_texture(bool vertical, bool reverse);

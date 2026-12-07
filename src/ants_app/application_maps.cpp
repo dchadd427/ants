@@ -126,6 +126,16 @@ void Application::retarget_map_fetcher_for_server(const ServerAddress& server) {
         map_asked_.clear();
         map_asked_failed_ = false;
     }
+    if (!config_.headless && map_catalog_base_url_ != base) {
+        const std::string cache_dir = effective_map_cache_dir();
+        if (!cache_dir.empty()) {
+            const bool cat_ok = map_catalog_.start(base, cache_dir);
+            const bool thumb_ok = map_thumb_fetcher_.start(base, cache_dir);
+            if (cat_ok || thumb_ok) {
+                map_catalog_base_url_ = base;
+            }
+        }
+    }
 #endif
 }
 
@@ -305,6 +315,206 @@ void Application::poll_map_fetch() {
     map_asked_ = name;
     map_asked_failed_ = false;
     map_fetcher_->request(effective_map_cache_dir(), name, 0u);
+}
+
+// ---- Unified persistent map cache, live /maps/all catalog & async 640x640 HD thumbnails --------------------
+
+std::string Application::resolve_map_thumb_for_ui(const std::string& filename, uint64_t hash, bool high_priority,
+                                                  const std::string& thumb_url_hint) {
+    if (hash == 0u || filename.empty()) return {};
+    return map_thumb_fetcher_.resolve_or_request(filename, hash, high_priority, thumb_url_hint);
+}
+
+void Application::init_map_catalog_services() {
+    const std::string cache_dir = effective_map_cache_dir();
+    if (!cache_dir.empty()) {
+        map_select_3d_.set_map_cache_dir(cache_dir);
+        map_thumb_fetcher_.set_cache_dir(cache_dir);
+    }
+
+    map_select_3d_.set_thumb_resolver([this](const ui_3d::MapCatalogEntry& entry, bool high_priority) {
+        uint64_t h = entry.hash;
+        std::string hint = entry.thumb_url;
+        if (h == 0u) {
+            RemoteMapInfo info;
+            if (map_catalog_.find_by_filename(entry.filename, info)) {
+                h = info.hash;
+                if (hint.empty()) hint = info.thumb_path;
+            }
+        }
+        return resolve_map_thumb_for_ui(entry.filename, h, high_priority, hint);
+    });
+
+    online_lobbies_3d_.set_thumb_resolver([this](const std::string& map_file) {
+        if (map_file.empty()) return std::string();
+        RemoteMapInfo info;
+        uint64_t h = 0u;
+        std::string hint;
+        if (map_catalog_.find_by_filename(map_file, info)) {
+            h = info.hash;
+            hint = info.thumb_path;
+        }
+        if (h == 0u) {
+            const std::string local = resolve_local_map_path(map_file, 0u);
+            if (!local.empty()) {
+                (void)net::hash_file(local, h);
+            }
+        }
+        return resolve_map_thumb_for_ui(map_file, h, false, hint);
+    });
+
+    // Load cached catalog.json immediately for instant cold-boot / offline browsing.
+    if (!cache_dir.empty() && map_catalog_.load_from_cache(cache_dir)) {
+        const MapCatalogSnapshot snap = map_catalog_.snapshot();
+        last_map_catalog_gen_ = snap.generation;
+        map_select_3d_.merge_remote_catalog(snap.maps, cache_dir);
+    }
+
+#if !defined(__EMSCRIPTEN__)
+    if (config_.headless) return;
+    std::string base = effective_map_server_url();
+    if (base.empty() && online_hub_active()) {
+        base = online_services_base_url();
+    }
+    if (base.empty() || cache_dir.empty()) return;
+
+    const bool cat_ok = map_catalog_.start(base, cache_dir);
+    const bool thumb_ok = map_thumb_fetcher_.start(base, cache_dir);
+    if (cat_ok || thumb_ok) {
+        map_catalog_base_url_ = base;
+    }
+    if (!map_fetcher_ && !map_fetcher_injected_) {
+        map_fetcher_ = make_native_map_fetcher(base);
+        map_fetcher_base_url_ = base;
+    }
+#endif
+}
+
+void Application::stop_map_catalog_services() {
+    map_catalog_.stop();
+    map_thumb_fetcher_.stop();
+    pending_setup_map_name_.clear();
+    pending_setup_map_hash_ = 0u;
+    pending_setup_map_net_host_ = false;
+    map_catalog_base_url_.clear();
+}
+
+void Application::poll_map_catalog_services() {
+    // 1. Merge fresh /maps/all catalog entries when background refresh completes.
+    const MapCatalogSnapshot snap = map_catalog_.snapshot();
+    if (snap.generation != last_map_catalog_gen_) {
+        last_map_catalog_gen_ = snap.generation;
+        map_select_3d_.merge_remote_catalog(snap.maps, effective_map_cache_dir());
+    }
+
+    // 2. Invalidate any prior renderer PNG cache misses so freshly fetched 640x640 thumbs render immediately.
+    const std::vector<std::string> ready_thumbs = map_thumb_fetcher_.take_ready_paths();
+    if (renderer_) {
+        for (const std::string& p : ready_thumbs) {
+            renderer_->invalidate_png_texture(p);
+        }
+    }
+
+    // 3. Advance on-demand .lvl download triggered by Start/Host on a remote catalog map.
+    if (!pending_setup_map_name_.empty()) {
+        if (state_ != AppState::MapSelect || !map_fetcher_) {
+            pending_setup_map_name_.clear();
+            pending_setup_map_hash_ = 0u;
+            pending_setup_map_net_host_ = false;
+            map_select_3d_.set_locked(map_select_.is_locked());
+            return;
+        }
+        const MapFetcher::Status st = map_fetcher_->status(pending_setup_map_name_);
+        if (st.state == MapFetcher::State::Pending) {
+            map_select_3d_.set_notice("Downloading map...");
+            return;
+        }
+        const std::string name = pending_setup_map_name_;
+        const uint64_t expected_hash = pending_setup_map_hash_;
+        const bool net_host = pending_setup_map_net_host_;
+        pending_setup_map_name_.clear();
+        pending_setup_map_hash_ = 0u;
+        pending_setup_map_net_host_ = false;
+        map_select_3d_.set_locked(map_select_.is_locked());
+
+        if (st.state == MapFetcher::State::Ready) {
+            std::string path = resolve_local_map_path(name, expected_hash);
+            if (path.empty()) path = (fs::path(effective_map_cache_dir()) / name).string();
+            uint64_t actual_hash = expected_hash;
+            if (actual_hash == 0u) (void)net::hash_file(path, actual_hash);
+            map_select_3d_.mark_local_map_cached(name, path, actual_hash);
+            map_select_3d_.set_notice(std::string());
+            if (net_host && network_active() && net_->is_host()) {
+                net_start_from_setup(path);
+            } else if (!network_active()) {
+                start_game(path);
+            }
+            return;
+        }
+        const std::string msg = st.message.empty()
+            ? ("Could not download map \"" + name + "\".")
+            : st.message;
+        map_select_3d_.set_notice(msg);
+    }
+}
+
+void Application::start_map_select_3d_match(const std::string& map_path_or_name) {
+    map_select_3d_.set_notice(std::string());
+    if (network_active() && !net_->is_host()) {
+        if (net_->is_leader()) net_request_start();
+        return;
+    }
+
+    const ui_3d::MapCatalogEntry* sel = map_select_3d_.selected_entry();
+    const std::string filename = (sel != nullptr && !sel->filename.empty())
+        ? sel->filename
+        : fs::path(map_path_or_name).filename().string();
+    uint64_t expected_hash = (sel != nullptr) ? sel->hash : 0u;
+    if (expected_hash == 0u && !filename.empty()) {
+        expected_hash = map_catalog_.hash_for_filename(filename);
+    }
+
+    std::string local_path = resolve_local_map_path(map_path_or_name, expected_hash);
+    if (local_path.empty() && !filename.empty()) {
+        local_path = resolve_local_map_path(filename, expected_hash);
+    }
+    if (local_path.empty() && expected_hash != 0u) {
+        // Offline local file with different hash: still allow local single-player if exact local file exists and no fetcher.
+        if (!map_fetcher_) {
+            local_path = resolve_local_map_path(map_path_or_name, 0u);
+        }
+    }
+
+    if (!local_path.empty()) {
+        if (network_active() && net_->is_host()) {
+            net_start_from_setup(local_path);
+        } else {
+            start_game(local_path);
+        }
+        return;
+    }
+
+#if !defined(__EMSCRIPTEN__)
+    if (!map_fetcher_ && !map_fetcher_injected_) {
+        std::string base = effective_map_server_url();
+        if (base.empty() && online_hub_active()) base = online_services_base_url();
+        if (!base.empty()) {
+            map_fetcher_ = make_native_map_fetcher(base);
+            map_fetcher_base_url_ = base;
+        }
+    }
+#endif
+    if (!map_fetcher_ || !net::valid_map_name(filename)) {
+        map_select_3d_.set_notice("Map is not cached locally and no map server is available.");
+        return;
+    }
+
+    pending_setup_map_name_ = filename;
+    pending_setup_map_hash_ = expected_hash;
+    pending_setup_map_net_host_ = network_active() && net_->is_host();
+    map_select_3d_.set_locked(true);
+    map_select_3d_.set_notice("Downloading map...");
+    map_fetcher_->request(effective_map_cache_dir(), filename, expected_hash);
 }
 
 }  // namespace ants::app

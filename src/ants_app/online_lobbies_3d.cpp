@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 
 #include "ants_app/text_layout.hpp"
 #include "ants_net/name_rules.hpp"
@@ -181,11 +182,20 @@ std::string OnlineLobbies3D::thumbnail_asset_path(const std::string& map_file) c
     const std::string stem = strip_lvl_stem(map_file);
     if (!is_safe_stem(stem)) return {};
     const std::string rel = "assets/ui_3d/map_previews_3d/preview_" + stem + ".png";
-    if (data_root_.empty()) return rel;
-    std::string out = data_root_;
-    if (out.back() != '/' && out.back() != '\\') out.push_back('/');
-    out += rel;
-    return out;
+    std::error_code ec;
+    if (!data_root_.empty()) {
+        std::string out = data_root_;
+        if (out.back() != '/' && out.back() != '\\') out.push_back('/');
+        out += rel;
+        if (std::filesystem::is_regular_file(std::filesystem::path(out), ec) && !ec) {
+            return out;
+        }
+    }
+    ec.clear();
+    if (std::filesystem::is_regular_file(std::filesystem::path(rel), ec) && !ec) {
+        return rel;
+    }
+    return {};
 }
 
 OnlineLobbiesAction OnlineLobbies3D::translate_hub_action(const HubPanelAction& act) {
@@ -676,11 +686,14 @@ void OnlineLobbies3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canv
             draw_glass_panel(renderer, cr, kCardBg, card_bd);
             renderer.fill_rect(cr.x + 1, cr.y + 1, 4, cr.h - 2, accent);
 
-            // Map Thumbnail
+            // Map Thumbnail (resolve cached/fetched 640x640 HD PNG first, then bundled preview, else fallback box)
             const int32_t thumb_h = cr.h - 12;
             const int32_t thumb_w = std::clamp((thumb_h * 16) / 10, 76, 112);
             const LayoutRect thumb{cr.x + 10, cr.y + 6, thumb_w, thumb_h};
-            const std::string thumb_path = thumbnail_asset_path(card.map_file);
+            std::string thumb_path = thumb_resolver_ ? thumb_resolver_(card.map_file) : std::string();
+            if (thumb_path.empty()) {
+                thumb_path = thumbnail_asset_path(card.map_file);
+            }
             if (thumb_path.empty() || !renderer.draw_png_file(thumb_path, thumb.x, thumb.y, thumb.w, thumb.h)) {
                 draw_fallback_thumb(renderer, thumb, card.map_title.empty() ? "MAP" : card.map_title,
                                     card.kind == LobbyCardKind::LiveMatch);

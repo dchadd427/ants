@@ -1,7 +1,9 @@
 // The HUD art on the screen (hud_art.hpp; docs/VIEW_AND_HUD.md, "HUD art"): the sheet of the output's scale is a texture, and each piece is a copy of a part of it into its rectangle of the picture.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <vector>
@@ -117,42 +119,152 @@ void Renderer::draw_art(const hud_art::Art& art, int32_t sprite, int32_t x, int3
     copy_scaled(tex, &src, &dst);                                                              // (the sheet is shared: a see-through copy puts its opacity back)
 }
 
-const Renderer::CachedPngTexture* Renderer::load_png_texture(const std::string& path) {
+namespace {
+
+struct PngFileStamp {
+    std::string resolved;
+    uint64_t size{0};
+    int64_t mtime_ns{0};
+    bool exists{false};
+};
+
+PngFileStamp probe_png_file(const std::string& path, const std::string& data_root) {
+    namespace fs = std::filesystem;
+    auto probe_one = [](const std::string& candidate, PngFileStamp& out) -> bool {
+        std::error_code ec;
+        const fs::path p(candidate);
+        const fs::file_status st = fs::status(p, ec);
+        if (ec || !fs::is_regular_file(st)) return false;
+        const uintmax_t sz = fs::file_size(p, ec);
+        if (ec) return false;
+        const auto mtime = fs::last_write_time(p, ec);
+        out.resolved = candidate;
+        out.size = static_cast<uint64_t>(sz);
+        out.mtime_ns = ec ? 0 : static_cast<int64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(mtime.time_since_epoch()).count());
+        out.exists = true;
+        return true;
+    };
+    PngFileStamp stamp{};
+    if (probe_one(path, stamp)) return stamp;
+    if (!data_root.empty()) {
+        probe_one(data_root + path, stamp);
+    }
+    return stamp;
+}
+
+constexpr size_t kMaxFailedPngEntries = 128;
+
+}  // namespace
+
+size_t Renderer::png_texture_count() const noexcept {
+    size_t n = 0;
+    for (const auto& pair : png_textures_) {
+        if (!pair.second.failed && pair.second.texture) ++n;
+    }
+    return n;
+}
+
+void Renderer::invalidate_png_texture(const std::string& path) {
+    if (path.empty()) return;
+    auto it = png_textures_.find(path);
+    if (it == png_textures_.end()) return;
+    if (it->second.texture && backend_) {
+        backend_->destroy_texture(it->second.texture);
+    }
+    png_textures_.erase(it);
+}
+
+void Renderer::evict_png_textures_if_needed() {
+    size_t loaded_count = 0;
+    size_t failed_count = 0;
+    for (const auto& pair : png_textures_) {
+        if (!pair.second.failed && pair.second.texture) {
+            ++loaded_count;
+        } else {
+            ++failed_count;
+        }
+    }
+    while (loaded_count > kMaxPngTextures) {
+        auto victim = png_textures_.end();
+        for (auto it = png_textures_.begin(); it != png_textures_.end(); ++it) {
+            if (it->second.failed || !it->second.texture) continue;
+            if (victim == png_textures_.end() || it->second.last_used < victim->second.last_used) {
+                victim = it;
+            }
+        }
+        if (victim == png_textures_.end()) break;
+        if (victim->second.texture && backend_) {
+            backend_->destroy_texture(victim->second.texture);
+        }
+        png_textures_.erase(victim);
+        --loaded_count;
+    }
+    while (failed_count > kMaxFailedPngEntries) {
+        auto victim = png_textures_.end();
+        for (auto it = png_textures_.begin(); it != png_textures_.end(); ++it) {
+            if (!it->second.failed) continue;
+            if (victim == png_textures_.end() || it->second.last_used < victim->second.last_used) {
+                victim = it;
+            }
+        }
+        if (victim == png_textures_.end()) break;
+        png_textures_.erase(victim);
+        --failed_count;
+    }
+}
+
+Renderer::CachedPngTexture* Renderer::load_png_texture(const std::string& path) {
     if (!backend_ || path.empty()) return nullptr;
     auto it = png_textures_.find(path);
     if (it != png_textures_.end()) {
-        return it->second.failed ? nullptr : &it->second;
+        if (!it->second.failed && it->second.texture) {
+            it->second.last_used = ++png_texture_tick_;
+            return &it->second;
+        }
+        // Retry automatically if a previously missing/unreadable file now exists or has changed on disk.
+        const PngFileStamp probe = probe_png_file(path, data_root_);
+        if (!probe.exists ||
+            (it->second.file_size != 0u &&
+             probe.size == it->second.file_size &&
+             probe.mtime_ns == it->second.file_mtime_ns)) {
+            it->second.last_used = ++png_texture_tick_;
+            return nullptr;
+        }
+        png_textures_.erase(it);
     }
 
+    const PngFileStamp stamp = probe_png_file(path, data_root_);
     CachedPngTexture entry{};
     entry.failed = true;
+    entry.last_used = ++png_texture_tick_;
+    entry.file_size = stamp.exists ? stamp.size : 0u;
+    entry.file_mtime_ns = stamp.exists ? stamp.mtime_ns : 0;
 
-    std::string resolved = path;
-    std::ifstream in(resolved, std::ios::binary | std::ios::ate);
-    if (!in && !data_root_.empty()) {
-        resolved = data_root_ + path;
-        in.open(resolved, std::ios::binary | std::ios::ate);
+    if (!stamp.exists || stamp.size == 0u || stamp.size > 32u * 1024u * 1024u) {
+        png_textures_.emplace(path, entry);
+        evict_png_textures_if_needed();
+        return nullptr;
     }
+
+    std::ifstream in(std::filesystem::path(stamp.resolved), std::ios::binary);
     if (!in) {
         png_textures_.emplace(path, entry);
+        evict_png_textures_if_needed();
         return nullptr;
     }
 
-    const std::streamsize size = in.tellg();
-    if (size <= 0 || size > 32 * 1024 * 1024) {
+    std::vector<uint8_t> bytes(static_cast<size_t>(stamp.size));
+    if (!in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()))) {
         png_textures_.emplace(path, entry);
-        return nullptr;
-    }
-    in.seekg(0, std::ios::beg);
-    std::vector<uint8_t> bytes(static_cast<size_t>(size));
-    if (!in.read(reinterpret_cast<char*>(bytes.data()), size)) {
-        png_textures_.emplace(path, entry);
+        evict_png_textures_if_needed();
         return nullptr;
     }
 
     DecodedImage image;
     if (!decode_png_rgba(bytes.data(), bytes.size(), image) || image.width <= 0 || image.height <= 0) {
         png_textures_.emplace(path, entry);
+        evict_png_textures_if_needed();
         return nullptr;
     }
 
@@ -160,6 +272,7 @@ const Renderer::CachedPngTexture* Renderer::load_png_texture(const std::string& 
         image.width, image.height, TextureAccess::Static, image.rgba.data(), image.width * 4);
     if (!tex) {
         png_textures_.emplace(path, entry);
+        evict_png_textures_if_needed();
         return nullptr;
     }
 
@@ -170,6 +283,9 @@ const Renderer::CachedPngTexture* Renderer::load_png_texture(const std::string& 
     entry.h = image.height;
     entry.failed = false;
     auto inserted = png_textures_.emplace(path, entry);
+    evict_png_textures_if_needed();
+    // Re-lookup not strictly required (unordered_map erase of other elements never invalidates iterators),
+    // and newly inserted entry has the highest last_used so it is never evicted.
     return &inserted.first->second;
 }
 
@@ -189,8 +305,14 @@ bool Renderer::draw_png_file(const std::string& path,
                              int32_t dx, int32_t dy, int32_t dw, int32_t dh,
                              int32_t sx, int32_t sy, int32_t sw, int32_t sh) {
     if (!backend_ || dw <= 0 || dh <= 0) return false;
-    const CachedPngTexture* entry = load_png_texture(path);
+    CachedPngTexture* entry = load_png_texture(path);
     if (entry == nullptr || !entry->texture) return false;
+
+    const bool full_image = (sw <= 0 && sh <= 0);
+    if (full_image && !entry->mipmaps) {
+        backend_->set_texture_mipmaps(entry->texture, true);
+        entry->mipmaps = true;
+    }
 
     const int32_t use_sw = (sw > 0) ? std::min(sw, entry->w - std::clamp(sx, 0, entry->w)) : entry->w;
     const int32_t use_sh = (sh > 0) ? std::min(sh, entry->h - std::clamp(sy, 0, entry->h)) : entry->h;

@@ -507,17 +507,51 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
 
     if (sel != nullptr) {
         const int32_t inner = std::max(32, std::min(active_preview_well.w - 6, active_preview_well.h - 6));
-        if (const MapPreview* pv = preview_for(*sel, inner, renderer, archive); pv != nullptr && pv->valid()) {
-            const int32_t px = active_preview_well.x + (active_preview_well.w - pv->width) / 2;
-            const int32_t py = active_preview_well.y + (active_preview_well.h - pv->height) / 2;
-            renderer.draw_rgba_image(px, py, pv->width, pv->height, pv->rgba.data());
-            renderer.draw_rect(px - 1, py - 1, pv->width + 2, pv->height + 2, ColorRGBA{240, 188, 86, 72});
+        const std::string png_path = resolve_preview_png_path(*sel, true);
+        bool drew_preview = false;
+        if (!png_path.empty()) {
+            // Render native-res GPU PNG texture (ScaleMode::Linear + hardware mipmaps) centered square
+            // inside preview_well, without CPU box_downscale or non-square map_preview_fit distortion.
+            const int32_t px = active_preview_well.x + (active_preview_well.w - inner) / 2;
+            const int32_t py = active_preview_well.y + (active_preview_well.h - inner) / 2;
+            if (renderer.draw_png_file(png_path, px, py, inner, inner)) {
+                renderer.draw_rect(px - 1, py - 1, inner + 2, inner + 2, ColorRGBA{240, 188, 86, 72});
+                drew_preview = true;
+            }
         }
-        for (const auto& slot : previews_) {
-            if (slot.path == sel->full_path) {
-                if (slot.minutes > 0) shown_minutes = slot.minutes;
-                if (slot.players > 0) shown_players = slot.players;
-                break;
+        if (!drew_preview && sel->local_present && !sel->full_path.empty()) {
+            if (const MapPreview* pv = preview_for(*sel, inner, renderer, archive); pv != nullptr && pv->valid()) {
+                const int32_t px = active_preview_well.x + (active_preview_well.w - pv->width) / 2;
+                const int32_t py = active_preview_well.y + (active_preview_well.h - pv->height) / 2;
+                renderer.draw_rgba_image(px, py, pv->width, pv->height, pv->rgba.data());
+                renderer.draw_rect(px - 1, py - 1, pv->width + 2, pv->height + 2, ColorRGBA{240, 188, 86, 72});
+                drew_preview = true;
+            }
+        }
+        if (!drew_preview) {
+            const std::string wait_msg = sel->local_present ? "No preview available" : "Loading preview...";
+            const int32_t max_w = std::max(24, active_preview_well.w - 16);
+            const int32_t tw = std::min(max_w, renderer.get_text_width(wait_msg, FontSize::Px12));
+            const int32_t tx = active_preview_well.x + (active_preview_well.w - tw) / 2;
+            const int32_t ty = active_preview_well.y + (active_preview_well.h - font_cell_height(FontSize::Px12)) / 2;
+            renderer.draw_text_squeezed(wait_msg, tx, ty, kTextMuted, FontSize::Px12, max_w);
+        }
+        // Warm adjacent list rows at normal priority so browsing stays instant without flooding the fetcher.
+        if (thumb_resolver_ && selected_filtered_ >= 0 && !filtered_indices_.empty()) {
+            const int32_t lo = std::max<int32_t>(0, selected_filtered_ - 2);
+            const int32_t hi = std::min<int32_t>(static_cast<int32_t>(filtered_indices_.size()) - 1, selected_filtered_ + 3);
+            for (int32_t idx = lo; idx <= hi; ++idx) {
+                if (idx == selected_filtered_) continue;
+                (void)thumb_resolver_(cat_list[filtered_indices_[static_cast<size_t>(idx)]], false);
+            }
+        }
+        if (!sel->full_path.empty()) {
+            for (const auto& slot : previews_) {
+                if (slot.path == sel->full_path) {
+                    if (slot.minutes > 0) shown_minutes = slot.minutes;
+                    if (slot.players > 0) shown_players = slot.players;
+                    break;
+                }
             }
         }
 

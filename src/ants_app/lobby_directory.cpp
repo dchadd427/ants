@@ -43,7 +43,12 @@ int parse_slot_digits(std::string_view digits) noexcept {
 uint32_t default_random_u32() {
 #if !defined(__EMSCRIPTEN__)
     uint8_t bytes[4] = {0, 0, 0, 0};
-    if (net::tls_random(bytes, sizeof(bytes))) {
+    bool ok_rnd = false;
+    {
+        std::lock_guard<std::mutex> lk(app_tls_mutex());
+        ok_rnd = net::tls_random(bytes, sizeof(bytes));
+    }
+    if (ok_rnd) {
         return static_cast<uint32_t>(bytes[0]) |
                (static_cast<uint32_t>(bytes[1]) << 8u) |
                (static_cast<uint32_t>(bytes[2]) << 16u) |

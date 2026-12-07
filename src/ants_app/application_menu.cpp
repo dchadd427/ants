@@ -1046,7 +1046,7 @@ void Application::sync_map_select_3d_settings() {
     map_select_3d_.set_fog_of_war(map_select_.is_fog_of_war_enabled());
     map_select_3d_.set_game_mode(config_.game_mode);
     map_select_3d_.set_seat_teams(network_active() ? net_->effective_teams().packed() : config_.teams.packed());
-    map_select_3d_.set_locked(map_select_.is_locked());
+    map_select_3d_.set_locked(map_select_.is_locked() || !pending_setup_map_name_.empty());
 
     std::array<SeatChoice, 4> seats{};
     if (network_active()) {
@@ -1105,6 +1105,7 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
             }
             break;
         case ui_3d::MapSelect3DActionKind::MapChanged: {
+            pending_setup_map_name_.clear();
             map_select_3d_.set_notice(std::string());
             const auto& classic_maps = map_select_.get_maps();
             for (size_t i = 0; i < classic_maps.size(); ++i) {
@@ -1113,8 +1114,9 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
                     break;
                 }
             }
-            if (use_ui_3d()) {
-                menu_backdrop_3d_.select_map(map_select_3d_.selected_map_path(), ui_3d::MenuBackdrop3D::Mode::MapSelect);
+            const std::string local_path = map_select_3d_.selected_map_path();
+            if (use_ui_3d() && !local_path.empty()) {
+                menu_backdrop_3d_.select_map(local_path, ui_3d::MenuBackdrop3D::Mode::MapSelect);
             }
             if (net_ && net_->is_host()) {
                 net_->set_map(act.text);
@@ -1302,16 +1304,9 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
                 map_select_3d_.append_local_chat(player_name_, act.text, local_player_id_, false);
             }
             break;
-        case ui_3d::MapSelect3DActionKind::StartMatch: {
-            map_select_3d_.set_notice(std::string());
-            if (network_active()) {
-                if (net_->is_host()) net_start_from_setup(act.text);
-                else if (net_->is_leader()) net_request_start();
-            } else {
-                start_game(act.text);
-            }
+        case ui_3d::MapSelect3DActionKind::StartMatch:
+            start_map_select_3d_match(act.text);
             break;
-        }
     }
 }
 

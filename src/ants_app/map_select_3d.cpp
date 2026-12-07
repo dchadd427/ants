@@ -3,16 +3,9 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
-#include <cstring>
-#include <filesystem>
-#include <fstream>
 
 #include "ants_ai/bot_names.hpp"
-#include "ants_app/png_decode.hpp"
-#include "ants_assets/lvl_parser.hpp"
 #include "ants_net/name_rules.hpp"
-
-namespace fs = std::filesystem;
 
 namespace ants::app::ui_3d {
 
@@ -22,91 +15,6 @@ std::string to_lower_ascii(const std::string& s) {
     std::string out;
     out.reserve(s.size());
     for (char ch : s) out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
-    return out;
-}
-
-bool ends_with_lvl(const std::string& name) {
-    if (name.size() < 4) return false;
-    const std::string tail = to_lower_ascii(name.substr(name.size() - 4));
-    return tail == ".lvl";
-}
-
-std::string strip_lvl_ext(const std::string& filename) {
-    if (ends_with_lvl(filename)) return filename.substr(0, filename.size() - 4);
-    return filename;
-}
-
-uint32_t read_le_u32(const uint8_t* p) noexcept {
-    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
-           (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
-}
-
-uint16_t read_le_u16(const uint8_t* p) noexcept {
-    return static_cast<uint16_t>(static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8));
-}
-
-bool is_safe_preview_stem(const std::string& stem) noexcept {
-    if (stem.empty() || stem.size() > 64u) return false;
-    for (char ch : stem) {
-        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-';
-        if (!ok) return false;
-    }
-    return true;
-}
-
-bool read_png_bytes(const std::string& path, std::vector<uint8_t>& out) {
-    std::ifstream in(path, std::ios::binary | std::ios::ate);
-    if (!in) return false;
-    const std::streamsize sz = static_cast<std::streamsize>(in.tellg());
-    constexpr std::streamsize kMaxPreviewPngBytes = 16 * 1024 * 1024;
-    if (sz <= 0 || sz > kMaxPreviewPngBytes) return false;
-    in.seekg(0, std::ios::beg);
-    out.resize(static_cast<size_t>(sz));
-    return static_cast<bool>(in.read(reinterpret_cast<char*>(out.data()), sz));
-}
-
-MapPreview load_prerendered_3d_preview(const std::string& data_root, const std::string& filename,
-                                       uint32_t cols, uint32_t rows, uint32_t players, int32_t inner) {
-    if (inner <= 0 || filename.empty()) return MapPreview{};
-    const std::string base = fs::path(filename).filename().string();
-    const std::string stem = to_lower_ascii(strip_lvl_ext(base));
-    if (!is_safe_preview_stem(stem)) return MapPreview{};
-
-    const std::string rel = "assets/ui_3d/map_previews_3d/preview_" + stem + ".png";
-    std::string full_path = rel;
-    if (!data_root.empty()) {
-        full_path = data_root;
-        if (full_path.back() != '/' && full_path.back() != '\\') full_path.push_back('/');
-        full_path += rel;
-    }
-
-    std::vector<uint8_t> bytes;
-    if (!read_png_bytes(full_path, bytes)) {
-        if (full_path == rel || !read_png_bytes(rel, bytes)) return MapPreview{};
-    }
-
-    DecodedImage img;
-    if (!decode_png_rgba(bytes.data(), bytes.size(), img) || img.width <= 0 || img.height <= 0 ||
-        img.rgba.size() != static_cast<size_t>(img.width) * static_cast<size_t>(img.height) * 4u) {
-        return MapPreview{};
-    }
-
-    const uint32_t fit_cols = cols > 0u ? cols : static_cast<uint32_t>(img.width);
-    const uint32_t fit_rows = rows > 0u ? rows : static_cast<uint32_t>(img.height);
-    const MapPreviewSize fit = map_preview_fit(fit_cols, fit_rows, inner);
-    if (fit.width <= 0 || fit.height <= 0) return MapPreview{};
-
-    std::vector<uint8_t> scaled = box_downscale(img.rgba.data(), img.width, img.height, fit.width, fit.height);
-    if (scaled.empty()) return MapPreview{};
-
-    MapPreview out;
-    out.width = fit.width;
-    out.height = fit.height;
-    out.cols = cols;
-    out.rows = rows;
-    out.players = players;
-    out.rendered = true;
-    out.rgba = std::move(scaled);
     return out;
 }
 
@@ -284,174 +192,6 @@ MapSelect3DLayout MapSelect3DLayout::compute(int32_t canvas_w, int32_t canvas_h)
     lay.btn_start = LayoutRect{right_x + rpad, lay.right_card.bottom() - start_h - 10, inner_w, start_h};
     lay.notice_box = LayoutRect{right_x + rpad, lay.btn_start.y - 28, inner_w, 22};
     return lay;
-}
-
-// ============================================================================
-// Fast LVL Header Scanner & Catalog Discovery
-// ============================================================================
-
-bool MapSelect3D::read_lvl_header_fast(const std::string& path, MapCatalogEntry& out) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) return false;
-
-    uint8_t head[40]{};
-    in.read(reinterpret_cast<char*>(head), 10);
-    if (in.gcount() < 10) return false;
-
-    const uint32_t version = read_le_u32(head);
-    if (version != assets::LVL_EXPECTED_VERSION && version != assets::LVL_EXTENDED_VERSION) return false;
-
-    const bool extended = (version == assets::LVL_EXTENDED_VERSION);
-    out.is_extended = extended;
-    out.minutes = read_le_u16(head + 8);
-
-    if (extended) {
-        uint8_t ext_hdr[8]{};
-        in.read(reinterpret_cast<char*>(ext_hdr), 8);
-        if (in.gcount() < 8) return false;
-        const uint16_t desc_len = read_le_u16(ext_hdr + 6);
-        if (desc_len > assets::LVL_EXTENDED_MAX_DESCRIPTION) return false;
-        if (desc_len > 0) {
-            std::string desc(desc_len, '\0');
-            if (!in.read(&desc[0], desc_len)) return false;
-            const size_t nul = desc.find('\0');
-            out.description = (nul == std::string::npos) ? desc : desc.substr(0, nul);
-        }
-    } else {
-        in.read(reinterpret_cast<char*>(head + 10), 30);
-        if (in.gcount() < 30) return false;
-        size_t len = 0;
-        while (len < 30 && head[10 + len] != 0) ++len;
-        out.description.assign(reinterpret_cast<const char*>(head + 10), len);
-    }
-
-    uint8_t dict_len_buf[2]{};
-    if (!in.read(reinterpret_cast<char*>(dict_len_buf), 2)) return false;
-    const uint16_t tile_count = read_le_u16(dict_len_buf);
-    if (static_cast<size_t>(tile_count) + 1u > assets::LVL_MAX_DICTIONARY_ENTRIES) return false;
-
-    in.seekg(static_cast<std::streamoff>((static_cast<size_t>(tile_count) + 1u) * 11u), std::ios::cur);
-    uint8_t dims[8]{};
-    if (!in.read(reinterpret_cast<char*>(dims), 8)) return false;
-
-    const uint32_t rows_raw = read_le_u32(dims);
-    const uint32_t cols_raw = read_le_u32(dims + 4);
-    out.height = extended ? rows_raw : (rows_raw & 0xFFFFu);
-    out.width = extended ? cols_raw : (cols_raw & 0xFFFFu);
-    if (out.width == 0 || out.height == 0) return false;
-    if (out.width > 128 || out.height > 128) out.is_extended = true;
-    return true;
-}
-
-void MapSelect3D::scan_directory(const std::string& dir, MapCategory default_cat,
-                                 std::vector<MapCatalogEntry>& out,
-                                 std::vector<MapCatalogEntry>& extended_sink) {
-    if (dir.empty()) return;
-    std::error_code ec;
-    if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) return;
-
-    std::vector<fs::path> files;
-    for (const auto& entry : fs::directory_iterator(dir, ec)) {
-        if (!entry.is_regular_file(ec)) continue;
-        const std::string name = entry.path().filename().string();
-        if (ends_with_lvl(name)) files.push_back(entry.path());
-    }
-    std::sort(files.begin(), files.end(), [](const fs::path& a, const fs::path& b) {
-        return to_lower_ascii(a.filename().string()) < to_lower_ascii(b.filename().string());
-    });
-
-    for (const fs::path& p : files) {
-        MapCatalogEntry item{};
-        item.filename = p.filename().string();
-        item.full_path = p.string();
-        item.display_name = strip_lvl_ext(item.filename);
-        item.category = default_cat;
-
-        if (default_cat == MapCategory::Original) {
-            assets::LevelData lvl;
-            if (lvl.load_from_file(item.full_path, nullptr, assets::LevelLimits::for_play_extended())) {
-                item.width = lvl.width();
-                item.height = lvl.height();
-                item.minutes = lvl.default_minutes;
-                item.description = lvl.description;
-                item.is_extended = lvl.is_extended() || item.width > 128 || item.height > 128;
-                uint8_t teams_mask = 0;
-                for (const auto& sp : lvl.anthill_spawns) {
-                    if (sp.team_id < 4) teams_mask = static_cast<uint8_t>(teams_mask | (1u << sp.team_id));
-                }
-                uint8_t cnt = 0;
-                for (int t = 0; t < 4; ++t) cnt += ((teams_mask >> t) & 1u) ? 1u : 0u;
-                item.player_count = cnt > 0 ? cnt : uint8_t{4};
-            } else if (!read_lvl_header_fast(item.full_path, item)) {
-                continue;
-            }
-        } else {
-            if (!read_lvl_header_fast(item.full_path, item)) continue;
-        }
-
-        if (default_cat == MapCategory::Extended) {
-            item.is_extended = true;
-            extended_sink.push_back(item);
-        } else {
-            out.push_back(item);
-            if (item.is_extended) {
-                MapCatalogEntry ext_copy = item;
-                ext_copy.category = MapCategory::Extended;
-                extended_sink.push_back(std::move(ext_copy));
-            }
-        }
-    }
-}
-
-void MapSelect3D::init(const std::string& maps_dir,
-                       const std::string& data_root,
-                       const std::string& community_dir_override,
-                       const std::string& extended_dir_override) {
-    data_root_ = data_root;
-    for (auto& cat : catalogs_) cat.clear();
-    previews_.clear();
-
-    const std::string comm_dir = !community_dir_override.empty()
-        ? community_dir_override
-        : (data_root_.empty() ? std::string("Community-Maps") : (data_root_ + "Community-Maps"));
-    const std::string ext_dir = !extended_dir_override.empty()
-        ? extended_dir_override
-        : (data_root_.empty() ? std::string("Extended-Maps") : (data_root_ + "Extended-Maps"));
-
-    scan_directory(maps_dir, MapCategory::Original, catalogs_[0], catalogs_[2]);
-    // Order Original tab in classic size order: TINY, SMALL, MEDIUM, GAUNTLET, TREASURE, ISLANDS (matching start_menu.cpp).
-    static constexpr std::array<const char*, 6> kClassicOrder = {{
-        "tiny.lvl", "small.lvl", "medium.lvl", "gauntlet.lvl", "treasure.lvl", "islands.lvl"
-    }};
-    auto classic_rank = [](const std::string& filename) -> size_t {
-        const std::string low = to_lower_ascii(filename);
-        for (size_t i = 0; i < kClassicOrder.size(); ++i) {
-            if (low == kClassicOrder[i]) return i;
-        }
-        return kClassicOrder.size();
-    };
-    std::stable_sort(catalogs_[0].begin(), catalogs_[0].end(), [&](const MapCatalogEntry& a, const MapCatalogEntry& b) {
-        const size_t ra = classic_rank(a.filename);
-        const size_t rb = classic_rank(b.filename);
-        if (ra != rb) return ra < rb;
-        return to_lower_ascii(a.filename) < to_lower_ascii(b.filename);
-    });
-    scan_directory(comm_dir, MapCategory::Community, catalogs_[1], catalogs_[2]);
-    scan_directory(ext_dir, MapCategory::Extended, catalogs_[2], catalogs_[2]);
-
-    category_ = MapCategory::Original;
-    search_query_.clear();
-    rebuild_filter();
-
-    // Default highlight to TREASURE.LVL if present, matching MapSelectScreen.
-    if (!select_by_filename(MapSelectScreen::DEFAULT_MAP_FILE) && !filtered_indices_.empty()) {
-        selected_filtered_ = 0;
-        selected_full_path_ = catalogs_[0][filtered_indices_[0]].full_path;
-    }
-
-    if (local_chat_.empty()) {
-        local_chat_.push_back(RoomChatMessage{"", "Welcome to Match Setup. Choose a map and seats to begin.", 255, true});
-    }
 }
 
 void MapSelect3D::enter(bool animate) noexcept {
@@ -709,16 +449,22 @@ void MapSelect3D::rebuild_filter() noexcept {
         if (needle.empty() ||
             to_lower_ascii(list[i].display_name).find(needle) != std::string::npos ||
             to_lower_ascii(list[i].filename).find(needle) != std::string::npos) {
-            if (!selected_full_path_.empty() && list[i].full_path == selected_full_path_) {
+            const bool match_name = !selected_filename_lower_.empty() &&
+                                    to_lower_ascii(list[i].filename) == selected_filename_lower_;
+            const bool match_path = !selected_full_path_.empty() && list[i].full_path == selected_full_path_;
+            if (match_name || match_path) {
                 selected_filtered_ = static_cast<int32_t>(filtered_indices_.size());
+                selected_full_path_ = list[i].full_path;
+                selected_filename_lower_ = to_lower_ascii(list[i].filename);
             }
             filtered_indices_.push_back(i);
         }
     }
     if (selected_filtered_ < 0 && !filtered_indices_.empty()) {
         selected_filtered_ = 0;
-        if (selected_full_path_.empty()) {
+        if (selected_filename_lower_.empty() && selected_full_path_.empty()) {
             selected_full_path_ = list[filtered_indices_[0]].full_path;
+            selected_filename_lower_ = to_lower_ascii(list[filtered_indices_[0]].filename);
         }
     }
     clamp_scroll(last_list_h_, last_row_h_);
@@ -729,7 +475,14 @@ const MapCatalogEntry* MapSelect3D::selected_entry() const noexcept {
     if (selected_filtered_ >= 0 && static_cast<size_t>(selected_filtered_) < filtered_indices_.size()) {
         return &list[filtered_indices_[static_cast<size_t>(selected_filtered_)]];
     }
-    // Fallback: search across all categories for selected_full_path_.
+    // Fallback: search across all categories by filename (supports remote-only maps without full_path) then full_path.
+    if (!selected_filename_lower_.empty()) {
+        for (const auto& cat : catalogs_) {
+            for (const auto& e : cat) {
+                if (to_lower_ascii(e.filename) == selected_filename_lower_) return &e;
+            }
+        }
+    }
     if (!selected_full_path_.empty()) {
         for (const auto& cat : catalogs_) {
             for (const auto& e : cat) {
@@ -759,6 +512,7 @@ bool MapSelect3D::select_by_filename(const std::string& filename) {
             if (to_lower_ascii(catalogs_[c][i].filename) == want) {
                 category_ = static_cast<MapCategory>(c);
                 selected_full_path_ = catalogs_[c][i].full_path;
+                selected_filename_lower_ = want;
                 search_query_.clear();
                 rebuild_filter();
                 ensure_selected_visible(last_list_h_, last_row_h_);
@@ -1021,6 +775,7 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
                 selected_filtered_ = now.row_index;
                 const MapCatalogEntry& chosen = entries_for(category_)[filtered_indices_[static_cast<size_t>(now.row_index)]];
                 selected_full_path_ = chosen.full_path;
+                selected_filename_lower_ = to_lower_ascii(chosen.filename);
                 act.kind = MapSelect3DActionKind::MapChanged;
                 act.text = chosen.filename;
             }
@@ -1158,7 +913,8 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
         case HitKind::StartMatch:
             if (can_start_match()) {
                 act.kind = MapSelect3DActionKind::StartMatch;
-                act.text = selected_map_path();
+                const std::string local_path = selected_map_path();
+                act.text = !local_path.empty() ? local_path : selected_map_filename();
             }
             return act;
         default:
@@ -1284,6 +1040,7 @@ MapSelect3DAction MapSelect3D::on_key(SDL_Keycode key, uint16_t modifiers, bool 
         selected_filtered_ = next;
         const MapCatalogEntry& chosen = entries_for(category_)[filtered_indices_[static_cast<size_t>(next)]];
         selected_full_path_ = chosen.full_path;
+        selected_filename_lower_ = to_lower_ascii(chosen.filename);
         ensure_selected_visible(last_list_h_, last_row_h_);
         act.kind = MapSelect3DActionKind::MapChanged;
         act.text = chosen.filename;
@@ -1291,7 +1048,8 @@ MapSelect3DAction MapSelect3D::on_key(SDL_Keycode key, uint16_t modifiers, bool 
     }
     if (!repeat && (key == SDLK_RETURN || key == SDLK_KP_ENTER) && can_start_match()) {
         act.kind = MapSelect3DActionKind::StartMatch;
-        act.text = selected_map_path();
+        const std::string local_path = selected_map_path();
+        act.text = !local_path.empty() ? local_path : selected_map_filename();
         return act;
     }
     return act;
@@ -1348,55 +1106,6 @@ void MapSelect3D::on_text(const std::string& text) {
             }
         }
     }
-}
-
-const MapPreview* MapSelect3D::preview_for(const MapCatalogEntry& entry, int32_t inner,
-                                           IRenderer& renderer, const assets::AssetArchive& archive) {
-    if (inner <= 8 || entry.full_path.empty()) return nullptr;
-    for (const PreviewCacheEntry& slot : previews_) {
-        if (slot.inner == inner && slot.path == entry.full_path) {
-            return slot.preview.valid() ? &slot.preview : nullptr;
-        }
-    }
-
-    PreviewCacheEntry slot{};
-    slot.path = entry.full_path;
-    slot.inner = inner;
-
-    assets::LevelData level;
-    if (level.load_from_file(entry.full_path, nullptr, assets::LevelLimits::for_play_extended())) {
-        slot.minutes = level.default_minutes;
-        uint8_t mask = 0;
-        for (const auto& sp : level.anthill_spawns) {
-            if (sp.team_id < 4) mask = static_cast<uint8_t>(mask | (1u << sp.team_id));
-        }
-        uint8_t cnt = 0;
-        for (int t = 0; t < 4; ++t) cnt += ((mask >> t) & 1u) ? 1u : 0u;
-        slot.players = cnt > 0 ? cnt : uint8_t{4};
-
-        const std::string fname = !entry.filename.empty()
-            ? entry.filename
-            : fs::path(entry.full_path).filename().string();
-
-        if (!archive.is_metadata_only()) {
-            std::string why;
-            slot.preview = render_map_preview_world(renderer, level, inner, &why);
-        }
-        if (!slot.preview.valid()) {
-            slot.preview = load_prerendered_3d_preview(data_root_, fname, level.width(), level.height(),
-                                                       static_cast<uint32_t>(slot.players), inner);
-        }
-        if (!slot.preview.valid()) {
-            slot.preview = render_map_preview_3d_in_box(level, inner);
-        }
-        if (!slot.preview.valid() && !archive.is_metadata_only()) {
-            slot.preview = render_map_preview_in_box(level, archive.get_palette(), inner);
-        }
-    }
-
-    if (previews_.size() >= kMaxPreviews) previews_.erase(previews_.begin());
-    previews_.push_back(std::move(slot));
-    return previews_.back().preview.valid() ? &previews_.back().preview : nullptr;
 }
 
 }  // namespace ants::app::ui_3d

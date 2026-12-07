@@ -16,6 +16,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -32,6 +33,7 @@
 
 #include "ants_app/chat_rate_limiter.hpp"
 #include "ants_app/hub_chat_panel_3d.hpp"
+#include "ants_app/map_catalog_client.hpp"
 #include "ants_app/map_preview.hpp"
 #include "ants_app/map_select.hpp"
 #include "ants_app/renderer.hpp"
@@ -56,14 +58,18 @@ enum class MatchChatTab : uint8_t {
 
 struct MapCatalogEntry {
     std::string filename;
-    std::string full_path;
+    std::string full_path;       // empty when remote-only (.lvl not yet downloaded to disk)
     std::string display_name;
     std::string description;
+    std::string thumb_url;       // optional validated same-origin PNG path from /maps/all
+    uint64_t hash{0};            // FNV-1a 64 hash (from /maps/all or local file)
+    uint64_t file_size{0};       // .lvl byte size
     uint32_t width{0};
     uint32_t height{0};
     uint32_t minutes{0};
     uint8_t player_count{4};
     bool is_extended{false};
+    bool local_present{false};   // true when full_path exists on disk
     MapCategory category{MapCategory::Original};
 };
 
@@ -197,7 +203,19 @@ public:
               const std::string& community_dir_override = std::string(),
               const std::string& extended_dir_override = std::string());
 
+    using ThumbResolver = std::function<std::string(const MapCatalogEntry& entry, bool high_priority)>;
+
     void set_data_root(std::string root) { data_root_ = std::move(root); }
+    /// Sets the unified writable map cache directory (`--map-cache` or `<settings_dir>/maps_cache`) and scans any cached `.lvl` files.
+    void set_map_cache_dir(std::string dir);
+    /// Installs an async thumbnail resolver (backed by MapThumbFetcher) for HD 640x640 PNG previews.
+    void set_thumb_resolver(ThumbResolver resolver) { thumb_resolver_ = std::move(resolver); }
+    /// Merges remote `/maps/all` (or cached `catalog.json`) metadata without requiring `.lvl` files on disk.
+    void merge_remote_catalog(const std::vector<RemoteMapInfo>& remote_maps, const std::string& cache_dir = {});
+    /// Updates a catalog entry once an on-demand `.lvl` download lands on disk.
+    void mark_local_map_cached(const std::string& filename, const std::string& full_path, uint64_t hash = 0);
+    /// Resolves a local HD preview PNG path on disk (cached `thumbs/<hash>_640.png` or bundled `assets/ui_3d/map_previews_3d/`).
+    std::string resolve_preview_png_path(const MapCatalogEntry& entry, bool high_priority) const;
 
     /// Called when entering AppState::MapSelect: resets scroll/focus and starts smooth panel slide-in.
     void enter(bool animate = true) noexcept;
@@ -367,6 +385,7 @@ private:
 
     void scan_directory(const std::string& dir, MapCategory default_cat, std::vector<MapCatalogEntry>& out,
                         std::vector<MapCatalogEntry>& extended_sink);
+    void scan_cache_directory(const std::string& dir);
     void rebuild_filter() noexcept;
     void clamp_scroll(int32_t list_h, int32_t row_h) noexcept;
     void ensure_selected_visible(int32_t list_h, int32_t row_h) noexcept;
@@ -375,12 +394,15 @@ private:
                                   IRenderer& renderer, const assets::AssetArchive& archive);
 
     std::string data_root_;
+    std::string map_cache_dir_;
+    ThumbResolver thumb_resolver_;
     std::array<std::vector<MapCatalogEntry>, 3> catalogs_{};
     MapCategory category_{MapCategory::Original};
     std::string search_query_;
     std::vector<size_t> filtered_indices_;
     int32_t selected_filtered_{0};
     std::string selected_full_path_;
+    std::string selected_filename_lower_;
     int32_t scroll_px_{0};
     int32_t last_list_h_{240};
     int32_t last_row_h_{26};

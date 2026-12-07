@@ -480,6 +480,8 @@ void Application::enter_map_select() {
     update_picture();                                        // (the whole canvas, as every screen)
     closing_click_pending_ = false;                          // (close_quick_help() sets it after this call)
     map_select_.enter();
+    pending_setup_map_name_.clear();
+    if (map_catalog_.running()) map_catalog_.refresh_now();
     if (use_ui_3d()) {
         sync_map_select_3d_settings();
         map_select_3d_.enter(!config_.headless);

@@ -49,6 +49,7 @@
 #include "ants_app/local_teams.hpp"
 #include "ants_app/midi_player.hpp"
 #include "ants_app/others_view.hpp"
+#include "ants_app/map_catalog_client.hpp"
 #include "ants_app/map_fetch.hpp"
 #include "ants_app/map_select.hpp"
 #include "ants_app/map_select_3d.hpp"
@@ -950,6 +951,13 @@ private:
     std::unique_ptr<MapFetcher> map_fetcher_;             // see set_map_fetcher
     bool map_fetcher_injected_{false};                    // true when a test injected map_fetcher_ via set_map_fetcher()
     std::string map_fetcher_base_url_;                    // HTTP(S) origin currently bound to native map_fetcher_
+    MapCatalogClient map_catalog_;                        // live /maps/all catalog backed by <map_cache>/catalog.json
+    MapThumbFetcher map_thumb_fetcher_;                   // prioritized async 640x640 HD map thumbnail fetcher
+    uint64_t last_map_catalog_gen_{0};                    // last MapCatalogSnapshot::generation merged into map_select_3d_
+    std::string map_catalog_base_url_;                    // HTTP(S) origin currently bound to map_catalog_ & map_thumb_fetcher_
+    std::string pending_setup_map_name_;                  // remote map .lvl currently downloading after Match Setup Start
+    uint64_t pending_setup_map_hash_{0};                  // expected FNV-1a 64 hash for pending_setup_map_name_
+    bool pending_setup_map_net_host_{false};              // true when pending_setup_map_name_ came from direct-host Start
     std::string map_wait_;                                // the Start's map that is being fetched (the match loads when it is here), else empty
     std::string map_asked_;                               // the room's map that was asked for ahead of the Start
     bool map_asked_failed_{false};                        // true if the last fetch attempt for map_asked_ failed
@@ -1091,6 +1099,12 @@ private:
     void poll_map_fetch();                                // once a frame of a room: the room's map is asked for ahead of the Start, and a Start that waits for its map is carried on or failed
     std::string effective_map_server_url() const;         // --map-server, else http(s)://host[:port] derived from --join-url / --server
     void retarget_map_fetcher_for_server(const ServerAddress& server); // binds native map_fetcher_ to target server's HTTP(S) origin before online host/join
+    void init_map_catalog_services();                     // loads <map_cache>/catalog.json and starts live /maps/all + HD thumb fetcher
+    void stop_map_catalog_services();                     // stops map_catalog_ & map_thumb_fetcher_ cleanly on shutdown
+    void poll_map_catalog_services();                     // merges live catalog updates, invalidates ready PNG thumbs, polls on-demand Start fetch
+    void start_map_select_3d_match(const std::string& map_path_or_name); // starts match immediately or fetches remote .lvl on demand
+    std::string resolve_map_thumb_for_ui(const std::string& filename, uint64_t hash, bool high_priority,
+                                         const std::string& thumb_url_hint = {});
     std::string effective_map_cache_dir() const;          // --map-cache, else <settings_dir>/maps_cache on desktop (maps_dir on web / bare headless)
     std::vector<std::string> map_search_dirs() const;     // maps_dir -> map_cache_dir -> <data_root>/Community-Maps
     std::string resolve_local_map_path(const std::string& name_or_path, uint64_t expected_hash = 0) const;

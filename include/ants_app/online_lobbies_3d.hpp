@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -115,8 +116,12 @@ class OnlineLobbies3D {
 public:
     OnlineLobbies3D() = default;
 
+    using ThumbResolver = std::function<std::string(const std::string& map_file)>;
+
     void set_data_root(std::string root) { data_root_ = std::move(root); }
     void set_version_text(std::string version) { version_text_ = std::move(version); }
+    /// Installs a cached/async HD thumbnail resolver (backed by MapCatalogClient + MapThumbFetcher) for room cards.
+    void set_thumb_resolver(ThumbResolver resolver) { thumb_resolver_ = std::move(resolver); }
 
     void enter(bool animate = true) noexcept;
     void trigger_transition(float direction = 1.0f) noexcept { transition_.trigger(direction); }
@@ -194,6 +199,7 @@ private:
 
     std::string data_root_;
     std::string version_text_;
+    ThumbResolver thumb_resolver_;
     LobbyDirectoryView directory_{};
     bool host_private_{false};
     std::string title_input_;
