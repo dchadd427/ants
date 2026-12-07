@@ -53,7 +53,6 @@ void ApplicationConfig::use_data_root(const std::string& root) {
     chd_path = root + defaults.chd_path;
     maps_dir = root + defaults.maps_dir;
     midi_path = root + defaults.midi_path;
-    hud_art_dir = root + defaults.hud_art_dir;
 }
 
 ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
@@ -449,14 +448,6 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                 cfg.aspect_given = true;
             } else if (cfg.startup_error.empty()) {
                 cfg.startup_error = "--aspect " + why;
-            }
-        } else if (std::strcmp(argv[i], "--hud-art") == 0) {                     // --hud-art new | classic: the look of the match screen's frame (hud_art.hpp)
-            if (i + 1 >= argc || (std::strcmp(argv[i + 1], "new") != 0 && std::strcmp(argv[i + 1], "classic") != 0)) {
-                if (cfg.startup_error.empty()) cfg.startup_error = "--hud-art needs new or classic";
-                if (i + 1 < argc) ++i;
-            } else {
-                cfg.hud_art_new = std::strcmp(argv[++i], "new") == 0;
-                cfg.hud_art_given = true;
             }
         } else if (std::strcmp(argv[i], "--show-ping") == 0) {                   // --show-ping on | off: "ping NN ms" in the corner of a network game (latency_corner.hpp)
             if (i + 1 >= argc || !parse_switch(argv[i + 1], cfg.show_ping)) {

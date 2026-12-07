@@ -12,7 +12,6 @@
 #include <vector>
 
 #include "ants_app/health_marks.hpp"
-#include "ants_app/hud_art.hpp"
 #include "ants_app/png_decode.hpp"
 #include "ants_app/render3d/vfx_3d.hpp"
 #include "ants_app/renderer.hpp"
@@ -205,7 +204,7 @@ void draw_modern_brackets_3d(IRenderBackend2D& backend,
     draw_corner(x1, y1, -1, -1);  // Bottom-right
 }
 
-// Procedural modern cursor fallback used ONLY in 3D mode if high-DPI hud_art is unavailable,
+// Procedural modern cursor fallback used ONLY in 3D mode if 3D cursor textures are unavailable,
 // guaranteeing zero 1998 CHD cursor sprites ever render in 3D mode.
 void draw_procedural_cursor_3d(IRenderBackend2D& backend,
                                const LayoutRect& picture,
@@ -553,7 +552,7 @@ bool Renderer::draw_cursor_3d_texture(CursorType type, int32_t screen_x, int32_t
     return true;
 }
 
-void Renderer::render_software_cursor(CursorType type, int32_t screen_x, int32_t screen_y, uint32_t anim_tick, const hud_art::Art* art) {
+void Renderer::render_software_cursor(CursorType type, int32_t screen_x, int32_t screen_y, uint32_t anim_tick) {
     if (!backend_) return;
     (void)anim_tick;
 
@@ -596,7 +595,6 @@ void Renderer::render_software_cursor(CursorType type, int32_t screen_x, int32_t
     if (anim_id >= archive_->animation_count()) return;
     const auto& anim = archive_->get_animation(anim_id);
     if (anim.subitems.empty()) return;
-    if (art != nullptr && art->loaded() && draw_cursor_art(*art, type, anim, screen_x, screen_y)) return;
     if (view_3d_active_) {
         draw_procedural_cursor_3d(*backend_, picture_, origin_, type, screen_x, screen_y);
         return;
@@ -625,38 +623,6 @@ void Renderer::render_software_cursor(CursorType type, int32_t screen_x, int32_t
     }
 
     draw_frame_parts(anim.subitems[sub_idx], screen_x, screen_y);
-}
-
-bool Renderer::draw_cursor_art(const hud_art::Art& art, CursorType type, const ants::assets::AnimationSequence& original, int32_t screen_x, int32_t screen_y) {
-    if (cursor_art_generation_ != art.generation()) {
-        cursor_art_fit_.fill(-1);
-        cursor_art_generation_ = art.generation();
-    }
-    const size_t index = static_cast<size_t>(type);
-    if (index >= cursor_art_fit_.size()) return false;
-    const hud_art::Animation* replacement = art.find_animation(original.name);
-    if (replacement == nullptr) return false;
-    int8_t& fit = cursor_art_fit_[index];
-    if (fit < 0) {
-        std::vector<hud_art::OriginalCursorFrame> frames;
-        bool one_part = true;
-        for (const auto& sub : original.subitems) {
-            if (sub.frames.size() != 1 || sub.frames[0].sprite_index >= archive_->sprite_count()) {
-                one_part = false;
-                break;
-            }
-            const auto& part = sub.frames[0];
-            const auto& sprite = archive_->get_sprite(part.sprite_index);
-            frames.push_back(hud_art::OriginalCursorFrame{static_cast<int32_t>(sub.val3), part.dx, part.dy,
-                                                          static_cast<int32_t>(sprite.width),
-                                                          static_cast<int32_t>(sprite.height)});
-        }
-        fit = one_part && hud_art::cursor_fits(art, *replacement, frames) ? 1 : 0;
-    }
-    if (fit == 0) return false;
-    const uint32_t now_ms = anim_clock_pin_ms_ >= 0 ? static_cast<uint32_t>(anim_clock_pin_ms_) : SDL_GetTicks();
-    hud_art::draw_all(*this, art, hud_art::cursor_draws(art, *replacement, hud_art::frame_at(*replacement, now_ms), screen_x, screen_y));
-    return true;
 }
 
 size_t Renderer::get_anim_subitem_by_time(const ants::assets::AnimationSequence& seq, uint32_t now_ms) {

@@ -1,6 +1,6 @@
 // Where the game finds its own data files when it was installed as a package (docs/DOWNLOAD_AND_CLIENT.md, "Where the game finds its data").
 //
-// The game reads `Original-Ants/` (the archive, the maps, the music, the fonts) and `assets/` (the HUD art) by paths that are written relative to one folder. A run from the
+// The game reads `Original-Ants/` (the archive, the maps, the music, the fonts) and `assets/` (the 3D models, UI assets, fonts, maps, and audio) by paths that are written relative to one folder. A run from the
 // repository, the start scripts and the tests have that folder as their working folder, and nothing here changes it. A game that was unpacked from a download has the data next to
 // its program, and is started from anywhere (a desktop icon has the system's own working folder), so it takes the folder of its program instead.
 #pragma once

@@ -1111,8 +1111,8 @@ void capture_start_menu_hover_gl(ants::app::Renderer& renderer,
 
         renderer.begin_frame();
         renderer.render_world(snap, sim.grid(), sel_ant_id, {}, false, false, -1, -1, 0, 0.0f);
-        renderer.render_software_cursor(ants::app::CursorType::Normal, 300, 200, 0u, nullptr);
-        renderer.render_software_cursor(ants::app::CursorType::Attack, 340, 200, 0u, nullptr);
+        renderer.render_software_cursor(ants::app::CursorType::Normal, 300, 200, 0u);
+        renderer.render_software_cursor(ants::app::CursorType::Attack, 340, 200, 0u);
 
         int32_t ow = 0;
         int32_t oh = 0;

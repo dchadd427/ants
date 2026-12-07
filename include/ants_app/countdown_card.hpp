@@ -4,7 +4,7 @@
 // made bigger while the host holds the first turn for 30 s. It lies in the middle of the map view and shows the count of the seconds, the colors with who plays them and how good each connection is, a line
 // that says the chat is open, and the place of the Fullscreen button; the chat box, the input line and the Send buttons are the HUD's own and stay where they are.
 //
-// Two looks. The NEW one (the HUD art's windows) is a low, wide card of its own numbers, 480 x 236 UNITS, drawn at a scale that makes a unit a whole number of device pixels (countdown_card_scale: 2 at
+// Two looks. The 3D one (hud_match_start.cpp) is a low, wide frosted-glass card of its own numbers, 480 x 236 UNITS, drawn at a scale that makes a unit a whole number of device pixels (countdown_card_scale: 2 at
 // 720p, 3 at 1080p), with the seconds in a well at the left and the players in one list at the right. The CLASSIC one is the original's: clay orange in its thin green frame, 400 x 346 canvas pixels, the
 // black boxes of the setup screens, drawn in the picture's own pixels whatever the picture's shape.
 
@@ -69,7 +69,7 @@ constexpr ClassicCountdownLayout classic_countdown_layout(const LayoutRect& view
 
 // ---- the new card ------------------------------------------------------------------------------------------------------------------------------------------------
 
-/// The new card's own numbers, in units (the HUD art's cd_card, cd_row, cd_dot_N and Fullscreen sprites are drawn in them; tools/hud_art/dialog_windows.py has the same)
+/// The 3D countdown card's layout numbers, in logical units (drawn by hud_match_start.cpp at countdown_card_scale).
 inline constexpr int32_t kCardW = 480;
 inline constexpr int32_t kCardH = 236;
 inline constexpr LayoutRect kCardWell{24, 74, 140, 106};            // the seconds
@@ -79,7 +79,7 @@ inline constexpr int32_t kCardRowH = 21;
 inline constexpr int32_t kCardRowGap = 9;
 inline constexpr LayoutRect kCardButton{364, 196, 94, 22};          // the Fullscreen button's face
 
-/// The card's scale: how many canvas pixels one unit is (`f`) and the HUD art's sheet (1, 2 or 3) that draws a unit exactly. A unit is the largest whole number `k` of device pixels such that the card has
+/// The card's scale: how many canvas pixels one unit is (`f`) and its integer pixel scale tier (`sheet`, 1..3). A unit is the largest whole number `k` of device pixels such that the card has
 /// 360 units on the shorter side of the picture (2 at 1280 x 720, 3 at 1920 x 1080 and on a phone held sideways) and still lies inside `view` (a smaller one takes fewer, down to one); `output` is
 /// how many device pixels a canvas pixel is. A view that is too small even for one device pixel to the unit shrinks the card to the view.
 struct CountdownCardScale {

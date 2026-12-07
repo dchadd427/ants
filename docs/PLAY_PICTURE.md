@@ -4,7 +4,7 @@ Part of [Play in the browser](PLAY_IN_BROWSER.md): the front page, the room and 
 
 ## Authentic 1998 Asset Pipeline
 
-The page downloads one data package, `index.data` (19.3 MB: the whole `Original-Ants/` folder and `assets/hud_art/`), and packs it into the browser's in-memory file system, where the game reads it as it is. It holds the original `ants.chd` (8.4 MB: the sprites, sounds and animations), the six maps, the four pieces of music as MP3 and MIDI files, the bundled font (Libre Franklin and its licence), and the new pictures of the HUD ([`VIEW_AND_HUD.md`](VIEW_AND_HUD.md#hud-art): four files, 4.5 MB; the game decodes only the sheet that its screen needs).
+The page downloads one data package, `index.data` (packing the standalone runtime assets in `assets/`: maps, remastered audio, bundled Libre Franklin / Libre Baskerville fonts, `anim_meta.bin`, 3D UI art and cursors, and 3D model packs), and unpacks it into the browser's in-memory file system, where the game reads it as it is.
 
 ## A 16:9 picture that fills the page
 

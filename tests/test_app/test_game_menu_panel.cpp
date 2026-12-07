@@ -1,13 +1,13 @@
 // The desktop's drawn settings menu (include/ants_app/game_menu_panel.hpp, src/ants_app/game_menu_panel.cpp; docs/GAME_MENU.md): its size and place at every size of the picture, what each press does (a switch, a
-// choice, a slider that is dragged, a button, a text field, the tabs, Leave game and its question), the keys, what a click on the dim does, the scroll of the rows, and what it draws with the HUD art and without it.
+// choice, a slider that is dragged, a button, the tabs, Leave game and its question), the keys, what a click on the dim does, the scroll of the rows, and what it draws in 2D and 3D modes.
 // It is part of test_game_menu (test_game_menu.cpp calls test_menu_panel); the game side (what the Application answers) is the other cases of that file.
+#include <cmath>
 #include <map>
 
-#include "hud_art_fixtures.hpp"
+#include "wide_hud_fixtures.hpp"
 
 #include "ants_app/game_menu.hpp"
 #include "ants_app/game_menu_panel.hpp"
-#include "ants_app/window_art.hpp"
 
 namespace gm = ants::app::game_menu;
 
@@ -29,7 +29,6 @@ public:
         values[gm::kHealthChanges] = 1;
         values[gm::kShowFps] = 0;
         values[gm::kShowPing] = 0;
-        values[gm::kHudArt] = 0;
         values[gm::kGraphicsQuality] = gm::kDefaultGraphicsQuality;
         values[gm::kShadows] = 1;
         values[gm::kScroll] = 50;
@@ -87,15 +86,39 @@ const Item* find_item(const std::vector<Item>& list, Part part, int row = -1, in
 
 constexpr uint8_t kLeft = 1;                                           // SDL_BUTTON_LEFT
 
-size_t copies_of(const ArtSpy& spy, const hud_art::Art& art, const std::string& name) { return spy.of_sprite(art, name).size(); }
+class PanelSpy : public Spy {
+public:
+    struct FaceLine {
+        std::string text;
+        int32_t x{0};
+        int32_t baseline{0};
+        int32_t em{0};
+        bool dialog{false};
+    };
 
-size_t copies_with_prefix(const ArtSpy& spy, const hud_art::Art& art, const std::string& prefix) {
-    size_t n = 0;
-    for (const hud_art::Sprite& s : art.sprites()) {
-        if (s.name.compare(0, prefix.size(), prefix) == 0) n += copies_of(spy, art, s.name);
+    explicit PanelSpy(const assets::AssetArchive& archive) : Spy(archive) {}
+
+    double output_scale() const override { return output; }
+    bool dialog_text_ready() const override { return dialog_face; }
+    int32_t dialog_text_width(const std::string& text, int32_t em_tenths) const override {
+        return static_cast<int32_t>(std::lround(static_cast<double>(text.size()) * static_cast<double>(em_tenths) * 0.055));
     }
-    return n;
-}
+    void draw_dialog_text(const std::string& text, int32_t x, int32_t baseline, assets::ColorRGBA, int32_t em_tenths) override {
+        lines.push_back(FaceLine{text, x, baseline, em_tenths, true});
+    }
+    bool face_text_ready() const override { return face_ready; }
+    int32_t face_text_width(const std::string& text, int32_t em_tenths) const override {
+        return static_cast<int32_t>(std::lround(static_cast<double>(text.size()) * static_cast<double>(em_tenths) * 0.055));
+    }
+    void draw_face_text(const std::string& text, int32_t x, int32_t baseline, assets::ColorRGBA, int32_t em_tenths) override {
+        lines.push_back(FaceLine{text, x, baseline, em_tenths, false});
+    }
+
+    double output{1.0};
+    bool face_ready{false};
+    bool dialog_face{false};
+    std::vector<FaceLine> lines;
+};
 
 LayoutPoint middle(const LayoutRect& r) { return LayoutPoint{r.x + r.w / 2, r.y + r.h / 2}; }
 
@@ -129,10 +152,9 @@ int test_menu_panel(int& checks) {
     g_failures = 0;
     group("panel", "the desktop's drawn settings menu: its place, its presses, its keys and its drawing");
     assets::AssetArchive arc;
-    hud_art::Art art;
-    const bool have_art = arc.load_chd(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd") && load_art(art);
-    check(have_art, "the archive and the HUD art are there");
-    if (!have_art) {
+    const bool have_arc = arc.load_chd(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd");
+    check(have_arc, "the archive is there");
+    if (!have_arc) {
         checks += g_checks;
         return g_failures;
     }
@@ -142,11 +164,10 @@ int test_menu_panel(int& checks) {
         struct Size {
             int32_t w, h;
             double output;
-            int32_t sheet;
             const char* name;
         };
-        const Size sizes[] = {{960, 540, 1.0, 1, "960 x 540"}, {960, 540, 2.0, 2, "1920 x 1080"}, {960, 540, 4.0, 3, "3840 x 2160"}, {960, 540, 4.0 / 3.0, 1, "1280 x 720"}, {1200, 540, 1.0, 1, "1200 x 540"},
-                              {1260, 540, 2.0, 2, "3440 x 1440 (21:9)"}, {640, 480, 1.0, 1, "640 x 480"}, {640, 480, 2.0, 1, "1280 x 960"}, {390, 844, 3.0, 1, "a phone upright"}};
+        const Size sizes[] = {{960, 540, 1.0, "960 x 540"}, {960, 540, 2.0, "1920 x 1080"}, {960, 540, 4.0, "3840 x 2160"}, {960, 540, 4.0 / 3.0, "1280 x 720"}, {1200, 540, 1.0, "1200 x 540"},
+                              {1260, 540, 2.0, "3440 x 1440 (21:9)"}, {640, 480, 1.0, "640 x 480"}, {640, 480, 2.0, "1280 x 960"}, {390, 844, 3.0, "a phone upright"}};
         for (const Size& s : sizes) {
             const GameMenuScale sc = game_menu_scale(s.w, s.h, s.output);
             const LayoutRect panel = sc.rect(0, 0, kMenuPanelW, kMenuPanelH);
@@ -155,7 +176,7 @@ int test_menu_panel(int& checks) {
             const double device_per_unit = sc.f * s.output;
             const bool whole = std::fabs(device_per_unit - std::round(device_per_unit)) < 1e-6;
             if (s.name == std::string("640 x 480") || s.name == std::string("a phone upright")) check(sc.f < 1.0 / s.output + 1e-9 && sc.f > 0.0, std::string(s.name) + ": too small for one device pixel to the unit: the panel shrinks to the picture");
-            else check(whole && sc.sheet == s.sheet, std::string(s.name) + ": a unit is " + std::to_string(static_cast<int>(std::lround(device_per_unit))) + " device pixels, drawn from the " + std::to_string(s.sheet) + "x sheet");
+            else check(whole && device_per_unit >= 1.0, std::string(s.name) + ": a unit is " + std::to_string(static_cast<int>(std::lround(device_per_unit))) + " device pixels");
         }
     }
 
@@ -301,21 +322,8 @@ int test_menu_panel(int& checks) {
             rig.panel.on_wheel(-1);
         }
         const auto order = [&](int a, int b) { return std::find(seen.begin(), seen.end(), a) < std::find(seen.begin(), seen.end(), b); };
-        check(std::find(seen.begin(), seen.end(), gm::kShowFps) != seen.end() && std::find(seen.begin(), seen.end(), gm::kShowPing) != seen.end() && order(gm::kHealthChanges, gm::kShowFps) && order(gm::kShowFps, gm::kShowPing) && order(gm::kShowPing, gm::kHudArt),
-              "Interface, scrolled: Show FPS, Show ping, HUD art, in the table's order");
-        {   // 3D Settings Interface tab hides the Classic/New 2D HUD art toggle
-            Rig rig3d;
-            rig3d.panel.set_style_3d(true);
-            rig3d.tab(2);
-            bool saw_hud_art = false;
-            for (int step = 0; step < 12; ++step) {
-                for (const Item& it : rig3d.items()) {
-                    if (it.row == gm::kHudArt) saw_hud_art = true;
-                }
-                rig3d.panel.on_wheel(-1);
-            }
-            check(!saw_hud_art, "3D Settings Interface tab hides the Classic/New 2D HUD art switch");
-        }
+        check(std::find(seen.begin(), seen.end(), gm::kShowFps) != seen.end() && std::find(seen.begin(), seen.end(), gm::kShowPing) != seen.end() && order(gm::kHealthChanges, gm::kShowFps) && order(gm::kShowFps, gm::kShowPing) && order(gm::kShowPing, gm::kZoomEnabled),
+              "Interface, scrolled: Show FPS, Show ping, Map zoom, in the table's order");
         // a choice: Hurt ants, All ants, Off: the word's index
         rig.panel.on_wheel(100);
         rig.host.sets.clear();
@@ -470,17 +478,14 @@ int test_menu_panel(int& checks) {
     {
         for (const double output : {1.0, 2.0}) {
             Rig rig;
-            ArtSpy spy(arc);
+            PanelSpy spy(arc);
             spy.output = output;
             spy.face_ready = true;
             spy.dialog_face = true;
             rig.panel.set_picture(960, 540, output);
-            rig.panel.render(spy, &art, 100);
+            rig.panel.render(spy, 100);
             const std::string at = std::string(output == 1.0 ? "1x" : "2x") + ": ";
-            check(!spy.copies.empty() && copies_with_prefix(spy, art, "panel_") > 0 && copies_with_prefix(spy, art, "sc_well_") > 0 && copies_with_prefix(spy, art, "sc_sm_") > 0 && copies_with_prefix(spy, art, "op_thumb_") == 4, at + "drawn with the HUD art: the panel, the well, the steel buttons, four thumbs");
-            check(copies_of(spy, art, "op_on_up") + copies_of(spy, art, "op_on_chosen") == 1 && copies_of(spy, art, "op_off_chosen") == 1, at + "Mute: its On and Off, Off chosen");
-            bool sheets_ok = spy.sheets.size() >= 2 && spy.sheets.front() == game_menu_scale(960, 540, output).sheet && spy.sheets.back() == 0;
-            check(sheets_ok, at + "the sheet of the unit is chosen for the panel, and the choice is given back");
+            check(spy.count(Spy::Kind::Fill) > 10 && spy.count(Spy::Kind::Rect) > 5, at + "panel frame, well, buttons and sliders drawn");
             const LayoutRect panel = rig.panel.panel_rect();
             bool texts_in = !spy.lines.empty();
             for (const auto& f : spy.lines) texts_in = texts_in && f.x >= panel.x - 2 && f.x <= panel.right();
@@ -492,21 +497,21 @@ int test_menu_panel(int& checks) {
             }
             check(title && resume, at + "the title and Resume are in the windows' face");
         }
-        {   // plain rectangles without the art: no sprite of it, and the panel is still there
+        {   // fallback text path when dialog/face fonts are unavailable
             Rig rig;
-            ArtSpy spy(arc);
-            rig.panel.render(spy, nullptr, 0);
-            check(spy.copies.empty() && spy.count(Spy::Kind::Fill) > 10 && spy.count(Spy::Kind::Text) > 5, "without the art: plain rectangles and the lines in the original's face, no copy of the art");
+            PanelSpy spy(arc);
+            rig.panel.render(spy, 0);
+            check(spy.count(Spy::Kind::Fill) > 10 && spy.count(Spy::Kind::Text) > 5, "fallback face: plain rectangles and lines in the original's face");
         }
         {   // a closed panel draws nothing; an open one draws the dim over the whole picture
             Rig rig;
-            ArtSpy spy(arc);
+            PanelSpy spy(arc);
             rig.panel.close();
-            rig.panel.render(spy, &art, 0);
-            check(spy.events.empty() && spy.copies.empty(), "a closed panel draws nothing");
+            rig.panel.render(spy, 0);
+            check(spy.events.empty(), "a closed panel draws nothing");
             rig.panel.open(false);
-            ArtSpy open_spy(arc);
-            rig.panel.render(open_spy, &art, 0);
+            PanelSpy open_spy(arc);
+            rig.panel.render(open_spy, 0);
             const auto fills = open_spy.of(Spy::Kind::Fill);
             check(!fills.empty() && fills[0].x == 0 && fills[0].y == 0 && fills[0].w == 960 && fills[0].h == 540 && fills[0].color.a > 100 && fills[0].color.a < 200, "the dim is the first thing drawn, over the whole picture");
         }
@@ -514,18 +519,18 @@ int test_menu_panel(int& checks) {
             Rig rig;
             rig.tab(2);
             rig.panel.on_wheel(-1);
-            ArtSpy spy(arc);
-            rig.panel.render(spy, &art, 0);
+            PanelSpy spy(arc);
+            rig.panel.render(spy, 0);
             check(spy.count(Spy::Kind::Clip) == 1 && spy.count(Spy::Kind::ClearClip) == 1, "the rows are drawn inside one clip of the well");
         }
         {   // the question draws over everything and takes the footer's places away
             Rig rig;
             rig.host.leave_kind = static_cast<int>(gm::LeaveKind::Forfeit);
             click(rig.panel, find_item(rig.items(), Part::Leave)->rect);
-            ArtSpy spy(arc);
+            PanelSpy spy(arc);
             spy.face_ready = true;
             spy.dialog_face = true;
-            rig.panel.render(spy, &art, 0);
+            rig.panel.render(spy, 0);
             bool title = false, go = false;
             for (const auto& f : spy.lines) {
                 title = title || f.text == "Forfeit and leave?";
@@ -536,8 +541,8 @@ int test_menu_panel(int& checks) {
         {   // the version row
             Rig rig;
             rig.tab(4);
-            ArtSpy spy(arc);
-            rig.panel.render(spy, &art, 0);
+            PanelSpy spy(arc);
+            rig.panel.render(spy, 0);
             bool version = false;
             for (const Spy::Ev& e : spy.of(Spy::Kind::Text)) version = version || e.name == "v9.9.9";
             check(version, "the Game section shows the version that the game says");

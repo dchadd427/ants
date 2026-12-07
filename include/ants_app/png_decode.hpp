@@ -1,6 +1,6 @@
 #pragma once
 
-// A small PNG reader for HUD art sheets and 3D model textures: 8-bit non-interlaced Grayscale (0), RGB (2), Grayscale+Alpha (4),
+// A small PNG reader for 3D UI textures, map thumbnails, and 3D model textures: 8-bit non-interlaced Grayscale (0), RGB (2), Grayscale+Alpha (4),
 // and RGBA (6), expanded into tightly packed RGBA8 pixels. Anything else (indexed palette, non-8-bit depth, interlaced, or damaged
 // streams) is refused, never guessed at. No SDL, no third-party code.
 

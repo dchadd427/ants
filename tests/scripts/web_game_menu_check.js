@@ -196,7 +196,7 @@ function makeDocument() {
 function makeGame(json) {
     const g = {
         where: 0, needsAnswer: 0, leave: 2, opened: false, calls: [],
-        values: { 1: 100, 2: 65, 3: 100, 4: 0, 8: 0, 9: 50, 10: 1, 15: 0, 16: 1, 17: 0, 18: 0, 19: 0, 25: 50, 26: 1, 27: 1, 28: 1, 29: 50, 32: 0 },
+        values: { 1: 100, 2: 65, 3: 100, 4: 0, 8: 0, 9: 50, 10: 1, 15: 0, 16: 1, 18: 0, 19: 0, 25: 50, 26: 1, 27: 1, 28: 1, 29: 50, 32: 0 },
         describes: 0, saves: [],
     };
     g.module = {
@@ -569,7 +569,7 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     p.game.calls.length = 0;
     p.tab('interface');
     const iface = p.qa('[role=radiogroup]');
-    expect('the Interface section button groups', iface.map((g) => g.children.map((b) => b.textContent)), [['Hurt ants', 'All ants', 'Off'], ['Bar', 'Number'], ['Off', 'On'], ['Off', 'On'], ['Off', 'On'], ['New', 'Classic'], ['Off', 'On'], ['All chat', 'Team only']]);
+    expect('the Interface section button groups', iface.map((g) => g.children.map((b) => b.textContent)), [['Hurt ants', 'All ants', 'Off'], ['Bar', 'Number'], ['Off', 'On'], ['Off', 'On'], ['Off', 'On'], ['Off', 'On'], ['All chat', 'Team only']]);
     expect('Ant health starts on the game\'s value (Hurt ants), Show health as on Bar', [iface[0], iface[1]].map((g) => g.children.map((b) => b.getAttribute('aria-checked'))), [['true', 'false', 'false'], ['true', 'false']]);
     iface[0].children[2].click();
     expect('Ant health is row 8, and its words are its values in their order (Off is 2), shown pressed in', [p.game.calls[0], iface[0].children.map((b) => b.getAttribute('aria-checked'))], [['set', 8, 2], ['false', 'false', 'true']]);
@@ -594,20 +594,20 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     expect('On is row 19, value 1, shown pressed in, and kept at once', [p.game.calls[6], iface[3].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 19, 1], ['false', 'true'], [19, 1, 1]]);
     iface[3].children[0].click();
     expect('Off is value 0 of row 19', [p.game.calls[7], iface[3].children.map((b) => b.getAttribute('aria-checked'))], [['set', 19, 0], ['true', 'false']]);
-    expect('Show ping is the row of its name, Off (value 0) by default, a switch after Show FPS and before the HUD art, tagged new', [p.qa('.gm-name').map((n) => n.textContent).filter((t) => /^(Show FPS|Show ping|HUD)/.test(t)), iface[4].children.map((b) => b.getAttribute('aria-checked'))], [['Show FPS', 'Show ping', 'HUD art'], ['true', 'false']]);
+    expect('Show ping is the row of its name, Off (value 0) by default, a switch after Show FPS and before Map zoom, tagged new', [p.qa('.gm-name').map((n) => n.textContent).filter((t) => /^(Show FPS|Show ping|Map zoom)/.test(t)), iface[4].children.map((b) => b.getAttribute('aria-checked'))], [['Show FPS', 'Show ping', 'Map zoom'], ['true', 'false']]);
     iface[4].children[1].click();
     expect('On is row 18, value 1, shown pressed in, and kept at once', [p.game.calls[8], iface[4].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 18, 1], ['false', 'true'], [18, 1, 1]]);
     iface[4].children[0].click();
     expect('Off is value 0 of row 18', [p.game.calls[9], iface[4].children.map((b) => b.getAttribute('aria-checked'))], [['set', 18, 0], ['true', 'false']]);
-    iface[6].children[0].click();
-    expect('Map zoom Off is row 28, value 0, shown pressed in, and kept at once', [p.game.calls[10], iface[6].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 28, 0], ['true', 'false'], [28, 0, 1]]);
+    iface[5].children[0].click();
+    expect('Map zoom Off is row 28, value 0, shown pressed in, and kept at once', [p.game.calls[10], iface[5].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 28, 0], ['true', 'false'], [28, 0, 1]]);
+    iface[5].children[1].click();
+    expect('Map zoom On is row 28, value 1', [p.game.calls[11], iface[5].children.map((b) => b.getAttribute('aria-checked'))], [['set', 28, 1], ['false', 'true']]);
+    expect('Match chat starts on All chat (value 0)', iface[6].children.map((b) => b.getAttribute('aria-checked')), ['true', 'false']);
     iface[6].children[1].click();
-    expect('Map zoom On is row 28, value 1', [p.game.calls[11], iface[6].children.map((b) => b.getAttribute('aria-checked'))], [['set', 28, 1], ['false', 'true']]);
-    expect('Match chat starts on All chat (value 0)', iface[7].children.map((b) => b.getAttribute('aria-checked')), ['true', 'false']);
-    iface[7].children[1].click();
-    expect('Match chat Team only is row 32, value 1, shown pressed in, and kept at once', [p.game.calls[12], iface[7].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 32, 1], ['false', 'true'], [32, 1, 1]]);
-    iface[7].children[0].click();
-    expect('Match chat All chat is row 32, value 0', [p.game.calls[13], iface[7].children.map((b) => b.getAttribute('aria-checked'))], [['set', 32, 0], ['true', 'false']]);
+    expect('Match chat Team only is row 32, value 1, shown pressed in, and kept at once', [p.game.calls[12], iface[6].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 32, 1], ['false', 'true'], [32, 1, 1]]);
+    iface[6].children[0].click();
+    expect('Match chat All chat is row 32, value 0', [p.game.calls[13], iface[6].children.map((b) => b.getAttribute('aria-checked'))], [['set', 32, 0], ['true', 'false']]);
 
     p.tab('game');
     const game = p.qa('[role=radiogroup]');

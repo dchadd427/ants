@@ -642,7 +642,7 @@ copy lower /usr/lower
         ])
 
     def test_only_a_line_of_the_last_stage_adds_a_file_to_the_image(self):
-        new = BASE_DOCKERFILE.replace("COPY src/ ./src/\n", "COPY src/ ./src/\nCOPY assets/hud_art/ ./assets/hud_art/\n") + "COPY web/b.js /usr/share/nginx/html/b.js\n"
+        new = BASE_DOCKERFILE.replace("COPY src/ ./src/\n", "COPY src/ ./src/\nCOPY assets/fonts/ ./assets/fonts/\n") + "COPY web/b.js /usr/share/nginx/html/b.js\n"
         self.assertEqual(im.added_destinations(BASE_DOCKERFILE, new), ["usr/share/nginx/html/b.js"])
         self.assertEqual(im.added_destinations(BASE_DOCKERFILE, BASE_DOCKERFILE), [])
 
@@ -654,8 +654,8 @@ copy lower /usr/lower
         self.assertEqual(im.added_destinations(BASE_DOCKERFILE, moved), ["usr/share/nginx/html/other.js"])
 
     def test_the_files_of_the_build_context_that_are_added_or_dropped_are_named(self):
-        new = BASE_DOCKERFILE.replace("COPY web/a.js /usr/share/nginx/html/a.js\n", "COPY web/b.js /usr/share/nginx/html/b.js\n") + "COPY assets/hud_art/ /srv/hud/\n"
-        self.assertEqual(im.build_input_changes(BASE_DOCKERFILE, new), ["added assets/hud_art", "added web/b.js", "removed web/a.js"])
+        new = BASE_DOCKERFILE.replace("COPY web/a.js /usr/share/nginx/html/a.js\n", "COPY web/b.js /usr/share/nginx/html/b.js\n") + "COPY assets/fonts/ /srv/fonts/\n"
+        self.assertEqual(im.build_input_changes(BASE_DOCKERFILE, new), ["added assets/fonts", "added web/b.js", "removed web/a.js"])
         stage = BASE_DOCKERFILE + "COPY --from=builder /src/x /usr/x\n"
         self.assertEqual(im.build_input_changes(BASE_DOCKERFILE, stage), [], "a file that comes from another stage is not an input of the build")
 
@@ -907,7 +907,7 @@ class TheScript(unittest.TestCase):
         self.assertIn("only in the base image: srv/maps/old.lvl", done.stdout)
 
     ADDED_LINE = "COPY web/b.js /usr/share/nginx/html/b.js\n"
-    NEW_INPUT = "COPY assets/hud_art/ ./assets/hud_art/\n"
+    NEW_INPUT = "COPY assets/fonts/ ./assets/fonts/\n"
 
     def test_a_file_that_an_added_copy_line_accounts_for_is_a_note_and_the_images_pass(self):
         self.set_dockerfiles(BASE_DOCKERFILE.replace("base", "base", 1), BASE_DOCKERFILE.replace("base", "new", 1) + self.ADDED_LINE)
@@ -956,7 +956,7 @@ class TheScript(unittest.TestCase):
         done = self.run_script(FAKE_FAIL="web-base")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("the base Dockerfile cannot build this tree", done.stdout)
-        self.assertIn("    added assets/hud_art", done.stdout)
+        self.assertIn("    added assets/fonts", done.stdout)
         self.assertIn("the web image is NOT compared", done.stdout)
         self.assertIn("::notice title=The web image was not compared", done.stdout)
         self.assertIn("server files: ", done.stdout)

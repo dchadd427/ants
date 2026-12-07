@@ -1,5 +1,5 @@
 // Pure-C++ 3D Scorecard layout geometry, tie/quitter detection, and ScorecardModal 3D delegation methods.
-// Keeps 2D Classic (scorecard.cpp) and 2D New Clay (scorecard_new.cpp) 100% untouched.
+// Keeps 2D Classic (scorecard.cpp) 100% untouched.
 
 #include "ants_app/scorecard_3d.hpp"
 #include "ants_app/scorecard.hpp"
@@ -442,10 +442,7 @@ void ScorecardModal::set_mode_3d(bool enabled) {
 }
 
 void ScorecardModal::show_page_3d(Page page) {
-    if (!mode_3d_) {
-        show_page(page);
-        return;
-    }
+    if (!mode_3d_) return;
     if (page == Page::Stats && (phase_ != Phase::Rows || !report_.ok)) {
         page = Page::Results;
     }

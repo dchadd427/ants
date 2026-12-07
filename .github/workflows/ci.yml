@@ -88,7 +88,7 @@ jobs:
           echo "::notice title=ants-tested::pr=$PR_NUMBER head=$head base=$base ref=$PR_BASE_REF"
 
       # python3-yaml: the tests of the workflows read them with PyYAML (their checks are skipped without it, and a test fails on these machines when it is missing)
-      # python3-pil, python3-numpy: the tests of the pictures, the HUD art, the image converter and the 3D ant models run their real decoders (a machine without them skips those tests)
+      # python3-pil, python3-numpy: the tests of the pictures, the image converter and the 3D ant models run their real decoders (a machine without them skips those tests)
       # git-filter-repo: export/first_export.sh and its test (tests/scripts/test_export_first.py), which the step of the tests requires: where it is missing the test is skipped
       - name: Install CMake, SDL2, SDL2_ttf, ccache, PyYAML, Pillow, NumPy, git-filter-repo
         run: |

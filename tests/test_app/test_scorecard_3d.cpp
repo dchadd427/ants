@@ -1,5 +1,5 @@
 // Unit & live SDL2 OpenGL 3.3 Core verification for the 3D Scorecard & Match Stats redesign (REAL live .glb models only):
-//   - Zero 1998 sprite / 2D clay hud_art reuse in 3D Scorecard mode
+//   - Zero 1998 sprite reuse in 3D Scorecard mode
 //   - Exhaustive layout containment & non-overlap checks across 4:3, 16:9, 21:9 & all 6 variations
 //   - Full interaction & callback coverage (on_quit, on_back_to_room, on_back_to_hub, on_watch, All stats <-> Back)
 //   - Ties, quitters, 250 ms waiting phase, allied teams, 187 mode, and live OpenGL .glb screenshot capture.
@@ -72,7 +72,6 @@ bool overlaps(const LayoutRect& a, const LayoutRect& b) noexcept {
 class RecordingScorecardRenderer final : public IRenderer {
 public:
     int sprite_draws{0};
-    int art_draws{0};
     int png_draws{0};
     int rect_fills{0};
     std::vector<std::string> texts;
@@ -82,7 +81,6 @@ public:
     void draw_sprite(uint32_t, int32_t, int32_t, bool) override { ++sprite_draws; }
     void draw_named_sprite(const std::string&, int32_t, int32_t, bool) override { ++sprite_draws; }
     void draw_sprite_region(uint32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t) override { ++sprite_draws; }
-    void draw_art(const ants::app::hud_art::Art&, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t) override { ++art_draws; }
     bool draw_png_file(const std::string&, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t) override {
         ++png_draws;
         return true;
@@ -110,7 +108,7 @@ public:
         return false;
     }
     void clear() {
-        sprite_draws = art_draws = png_draws = rect_fills = 0;
+        sprite_draws = png_draws = rect_fills = 0;
         texts.clear();
         stages.clear();
         portraits.clear();
@@ -366,7 +364,6 @@ int main(int argc, char* argv[]) {
         sc.update(0.10f);
         sc.render(rec, dummy_archive);
         ASSERT_EQ(rec.sprite_draws, 0);
-        ASSERT_EQ(rec.art_draws, 0);
         ASSERT_EQ(rec.png_draws, 0);
         ASSERT_EQ(rec.stages.size(), 1u);
         ASSERT_TRUE(rec.stages[0].waiting);
@@ -381,7 +378,6 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(sc.is_waiting());
         sc.render(rec, dummy_archive);
         ASSERT_EQ(rec.sprite_draws, 0);
-        ASSERT_EQ(rec.art_draws, 0);
         ASSERT_EQ(rec.stages.size(), 1u);
         ASSERT_TRUE(rec.stages[0].victory);
         ASSERT_EQ(rec.stages[0].winner_team_a, uint8_t{0});
@@ -404,7 +400,6 @@ int main(int argc, char* argv[]) {
         rec.clear();
         sc.render(rec, dummy_archive);
         ASSERT_EQ(rec.sprite_draws, 0);
-        ASSERT_EQ(rec.art_draws, 0);
         ASSERT_TRUE(rec.has_substr("MATCH STATS"));
         ASSERT_TRUE(rec.has_substr("COMBAT"));
         ASSERT_TRUE(rec.has_substr("ECONOMY"));

@@ -75,10 +75,12 @@ def make_source(root, version="1.2.3"):
         write(os.path.join(root, "Original-Ants", name), made_up_bytes(name))
     for name in ("TREASURE.LVL", "TINY.LVL"):
         write(os.path.join(root, "Original-Ants", "Maps", name), "map " + name)
-    for name in ("hud_art.txt", "sheet_1x.png", "sheet_3x.png", "LibreBaskerville-Regular.ttf", "LibreBaskerville-OFL.txt"):
-        write(os.path.join(root, "assets", "hud_art", name), made_up_bytes(name))
+    for name in ("LibreBaskerville-Regular.ttf", "LibreBaskerville-OFL.txt"):
+        write(os.path.join(root, "assets", "fonts", name), made_up_bytes(name))
+    for name in ("ants_logo.png", "btn_icons.png"):
+        write(os.path.join(root, "assets", "ui_3d", name), made_up_bytes(name))
     for planted in ("Original-Ants/Ants.exe", "Original-Ants/ants.exe.c", "Original-Ants/notes.txt", "Original-Ants/.DS_Store", "Original-Ants/._INTRO.MID", "Original-Ants/Maps/readme.txt",
-                    "assets/hud_art/draft.psd", "assets/other/extra.png", "docs/legacy/Ants.exe.c"):
+                    "assets/ui_3d/draft.psd", "assets/other/extra.png", "docs/legacy/Ants.exe.c"):
         write(os.path.join(root, planted), "must not be packaged")
 
 
@@ -101,8 +103,8 @@ def run_tool(*args, env=None):
 
 EXPECTED_DATA = {
     "Original-Ants/ants.chd", "Original-Ants/INTRO.MID", "Original-Ants/INTRO.mp3", "Original-Ants/LibreFranklin-Medium.ttf", "Original-Ants/LibreFranklin-Black.ttf",
-    "Original-Ants/LibreFranklin-OFL.txt", "Original-Ants/Maps/TREASURE.LVL", "Original-Ants/Maps/TINY.LVL", "assets/hud_art/hud_art.txt", "assets/hud_art/sheet_1x.png",
-    "assets/hud_art/sheet_3x.png", "assets/hud_art/LibreBaskerville-Regular.ttf", "assets/hud_art/LibreBaskerville-OFL.txt", "LICENSE", "THIRD_PARTY_NOTICES.md",
+    "Original-Ants/LibreFranklin-OFL.txt", "Original-Ants/Maps/TREASURE.LVL", "Original-Ants/Maps/TINY.LVL", "assets/fonts/LibreBaskerville-Regular.ttf",
+    "assets/fonts/LibreBaskerville-OFL.txt", "assets/ui_3d/ants_logo.png", "assets/ui_3d/btn_icons.png", "LICENSE", "THIRD_PARTY_NOTICES.md",
 }
 
 
@@ -197,8 +199,8 @@ class TheWindowsDownload(Folders):
     def test_a_file_whose_first_bytes_are_not_what_its_name_says_is_refused_and_no_program_gets_in_under_a_data_name(self):
         elf, script = b"\x7fELF\x02\x01\x01", b"#!/bin/sh\nexit 0\n"
         wrong = (("Original-Ants/INTRO.mp3", PROGRAM_BYTES), ("Original-Ants/INTRO.mp3", b"just some text"), ("Original-Ants/LibreFranklin-Black.ttf", PROGRAM_BYTES),
-                 ("Original-Ants/LibreFranklin-Medium.ttf", b"just some text"), ("assets/hud_art/sheet_1x.png", b"just some text"), ("assets/hud_art/sheet_3x.png", PNG_START + b"x" * 8 + b"MZ"),
-                 ("Original-Ants/Maps/TINY.LVL", PROGRAM_BYTES), ("Original-Ants/LibreFranklin-OFL.txt", elf), ("assets/hud_art/hud_art.txt", script), ("LICENSE", PROGRAM_BYTES))
+                 ("Original-Ants/LibreFranklin-Medium.ttf", b"just some text"), ("assets/ui_3d/ants_logo.png", b"just some text"), ("assets/ui_3d/btn_icons.png", PNG_START + b"x" * 8 + b"MZ"),
+                 ("Original-Ants/Maps/TINY.LVL", PROGRAM_BYTES), ("Original-Ants/LibreFranklin-OFL.txt", elf), ("assets/fonts/LibreBaskerville-OFL.txt", script), ("LICENSE", PROGRAM_BYTES))
         for rel, content in wrong:
             with self.subTest(file=rel, starts=content[:4]):
                 write(os.path.join(self.root, rel), content)
@@ -321,8 +323,8 @@ class TheDryRun(Folders):
 
 class TheGuards(unittest.TestCase):
     def test_a_file_that_the_game_does_not_read_from_its_data_folders_is_refused(self):
-        pg.check_data_names(["Original-Ants/ants.chd", "Original-Ants/Maps/TINY.LVL", "assets/hud_art/sheet_1x.png", "AntsRemake.exe", "bin/ants", "lib/libSDL2-2.0.so.0"])
-        for bad in ("Original-Ants/Ants.exe", "ants.EXE", "Ants.app/Contents/Ants.exe", "Original-Ants/notes.txt", "Original-Ants/Maps/sub/TINY.LVL", "assets/other.png", "assets/hud_art/a.psd"):
+        pg.check_data_names(["Original-Ants/ants.chd", "Original-Ants/Maps/TINY.LVL", "assets/ui_3d/ants_logo.png", "assets/fonts/LibreBaskerville-Regular.ttf", "AntsRemake.exe", "bin/ants", "lib/libSDL2-2.0.so.0"])
+        for bad in ("Original-Ants/Ants.exe", "ants.EXE", "Ants.app/Contents/Ants.exe", "Original-Ants/notes.txt", "Original-Ants/Maps/sub/TINY.LVL", "assets/other.png", "assets/ui_3d/a.psd"):
             with self.assertRaises(pg.PackageError, msg=bad):
                 pg.check_data_names([bad])
 
@@ -364,7 +366,7 @@ class TheGuards(unittest.TestCase):
         files = pg.data_files(pg.Path(REPO))
         names = {rel for _, rel in files}
         pg.check_data_names(names, pg.Path(REPO))                                             # (the names, the links and the first bytes of the real files)
-        for needed in ("Original-Ants/ants.chd", "Original-Ants/Maps/TREASURE.LVL", "Original-Ants/INTRO.MID", "assets/hud_art/hud_art.txt"):
+        for needed in ("Original-Ants/ants.chd", "Original-Ants/Maps/TREASURE.LVL", "Original-Ants/INTRO.MID", "assets/fonts/LibreBaskerville-Regular.ttf", "assets/ui_3d/ants_logo.png"):
             self.assertIn(needed, names)
         self.assertTrue(all(os.path.isfile(src) for src, _ in files))
 
@@ -907,7 +909,7 @@ class TheCheck(Folders):
 
     def test_a_download_with_the_original_program_or_a_file_of_another_kind_in_a_data_folder_fails(self):
         good = self.download()
-        for extra in ("Ants-1.2.3/Original-Ants/Ants.exe", "Ants-1.2.3/assets/hud_art/notes.txt"):
+        for extra in ("Ants-1.2.3/Original-Ants/Ants.exe", "Ants-1.2.3/assets/ui_3d/notes.txt"):
             result = self.check(self.altered(good, add=[(zipfile.ZipInfo(extra), b"planted")]))
             self.assertNotEqual(result.returncode, 0, extra)
             self.assertIn(extra.split("/")[-1], result.stderr)
@@ -937,7 +939,7 @@ class TheCheck(Folders):
 
     def test_a_data_file_whose_first_bytes_are_not_what_its_name_says_fails(self):
         good = self.download()
-        for member, content in (("Ants-1.2.3/Original-Ants/INTRO.mp3", PROGRAM_BYTES), ("Ants-1.2.3/Original-Ants/LibreFranklin-Medium.ttf", b"plain text"), ("Ants-1.2.3/assets/hud_art/sheet_1x.png", b"plain text"),
+        for member, content in (("Ants-1.2.3/Original-Ants/INTRO.mp3", PROGRAM_BYTES), ("Ants-1.2.3/Original-Ants/LibreFranklin-Medium.ttf", b"plain text"), ("Ants-1.2.3/assets/ui_3d/ants_logo.png", b"plain text"),
                                 ("Ants-1.2.3/Original-Ants/ants.chd", PROGRAM_BYTES), ("Ants-1.2.3/licenses/SDL2/LICENSE.txt", PROGRAM_BYTES)):
             result = self.check(self.altered(good, replace={member: content}))
             self.assertNotEqual(result.returncode, 0, member)

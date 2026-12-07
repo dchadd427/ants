@@ -17,21 +17,41 @@
 #include "ants_app/game_menu.hpp"
 #include "ants_app/health_marks.hpp"
 #include "ants_app/hud_3d.hpp"
-#include "ants_app/hud_art.hpp"
 #include "ants_app/edge_scroll.hpp"
-#include "ants_app/hud_art.hpp"
 #include "ants_app/options_state.hpp"
 #include "ants_app/screen_button.hpp"
 #include "ants_app/screen_controls.hpp"
-#include "ants_app/screen_button.hpp"
 #include "ants_app/pedestal.hpp"
 #include "ants_app/screen_layout.hpp"
 #include "ants_app/shell_layout.hpp"
 #include "ants_app/status_line.hpp"
 #include "ants_app/tactical_ping.hpp"
-#include "ants_app/window_art.hpp"
 
 namespace ants::app {
+
+/// The Classic 2D look's corner with the Fullscreen button: the original's three buttons stand 8 pixels further left, the plate under their old places is laid again from the plate's own end columns, and
+/// the new button is made of the original's Quit button (its two ends) with a drawn picture on it. Everything is cut from the original's own sprites, once.
+class ClassicCorner {
+public:
+    static constexpr int32_t kShift = 8;                              // how far the three buttons moved left
+    static constexpr int32_t kButtonW = 20;                           // the new button's picture
+    static constexpr int32_t kButtonH = 23;
+    static constexpr int32_t kRight = 619;                            // the new button's left edge when the picture is 640 wide (it follows the right edge)
+    static constexpr int32_t kPlateLeft = 469;                        // the plate's left edge at 640 (the same distance from the right edge)
+    /// False when the archive lacks one of the sprites
+    bool build(const assets::AssetArchive& assets);
+    bool ready() const noexcept { return ready_; }
+    /// The plate that covers the old places of the three buttons, to be drawn at (layout.right(kPlateLeft), 7) for the picture's layout
+    int32_t plate_w() const noexcept { return plate_w_; }
+    const std::vector<uint8_t>& plate() const noexcept { return plate_; }
+    /// The new button: state 0 up, 1 hover, 2 pressed; `leave` the picture of leaving fullscreen
+    const std::vector<uint8_t>& button(int state, bool leave) const noexcept { return buttons_[(leave ? 3 : 0) + static_cast<size_t>(state)]; }
+private:
+    bool ready_{false};
+    int32_t plate_w_{0};
+    std::vector<uint8_t> plate_;
+    std::array<std::vector<uint8_t>, 6> buttons_;
+};
 
 
 /**
@@ -161,19 +181,14 @@ public:
     /// anchor in the layout's picture and the stretched ones in parts around one repeated line (shell_layout.hpp). In the original's own picture each is one plain copy at its place.
     void render_shell(IRenderer& renderer, const assets::AssetArchive& assets);
 
-    /// The HUD art (hud_art.hpp): the new pieces of the frame, the buttons, the pedestals, the egg tray and the lunch box, in the place of the original's. Null (the default) draws the
-    /// original's own art exactly as it always was. Not owned: the art outlives the HUD, or is taken away (null) first. Look only: no rectangle, no hit zone and no timing of the game changes.
-    void set_art(const hud_art::Art* art);
-    const hud_art::Art* art() const noexcept { return art_; }
-
-    /// The Fullscreen button right of Quit (docs/VIEW_AND_HUD.md, "The Fullscreen button"): a small button in both looks, where the three buttons of the top bar stand 8 pixels further left to make room
-    /// for it. It exists in every picture but the original's own (the classic 640 x 480 picture with the original's art, which stays exactly as it was). `set_fullscreen_state` tells it whether the game is
+    /// The Fullscreen button right of Quit (docs/VIEW_AND_HUD.md, "The Fullscreen button"): a small button in wide Classic 2D layouts, where the three buttons of the top bar stand 8 pixels further left to make room
+    /// for it. It exists in every wide picture (the classic 640 x 480 picture stays exactly as it was). `set_fullscreen_state` tells it whether the game is
     /// full screen now (its picture is then the one that leaves); a click calls the function that set_on_fullscreen gave.
     const UIButton& fullscreen_button() const noexcept { return fullscreen_button_; }
     void set_fullscreen_state(bool on) noexcept { fullscreen_on_ = on; }
     bool fullscreen_state() const noexcept { return fullscreen_on_; }
-    /// True when the three buttons and the Fullscreen button stand in the moved places (every picture but the original's own with the original's art)
-    bool top_buttons_moved() const noexcept { return art_ != nullptr || !layout_.is_classic(); }
+    /// True when the three buttons and the Fullscreen button stand in the moved places (every wide 2D layout)
+    bool top_buttons_moved() const noexcept { return !layout_.is_classic(); }
     /// True while a click on the Fullscreen button would act: the button is there and no window or card of the match covers it (the web page asks: ants_probe 75)
     bool fullscreen_button_active() const noexcept;
     /// How many times the Fullscreen button has acted (a press and a release on it): the web page, which does the fullscreen itself, counts them (ants_probe 76)
@@ -642,25 +657,16 @@ private:
     /// clear) and the local team has not dropped out itself
     bool ally_pedestal_possible(const sim::WorldState& world) const;
     void render_quick_help(IRenderer& renderer, const assets::AssetArchive& assets);
-    // The windows in the new look (hud_windows.cpp): each draws the set's pieces when the set has every piece of the window and the original's otherwise
-    const window_art::Pieces& window_pieces(const assets::AssetArchive& assets);
     void draw_dialog_frame(IRenderer& renderer, const assets::AssetArchive& assets);
-    void draw_dialog_button(IRenderer& renderer, const assets::AssetArchive& assets, const char* name, int32_t x, int32_t y);
-    void draw_dialog_sentence(IRenderer& renderer, const assets::AssetArchive& assets, const std::string& text, const window_art::SentenceStyle& style, int32_t original_x, int32_t original_y,
-                              int32_t original_w, FontSize original_size);
-    void render_quick_help_new(IRenderer& renderer, const assets::AssetArchive& assets);
-    void render_match_countdown_new(IRenderer& renderer, const assets::AssetArchive& assets);
     void draw_top_buttons_corner(IRenderer& renderer, const assets::AssetArchive& assets);
     void draw_fullscreen_button(IRenderer& renderer, const assets::AssetArchive& assets);
     void render_match_start_modal(IRenderer& renderer, const assets::AssetArchive& assets);
     void render_marquee_box(IRenderer& renderer);
     void render_pedestal_glow(IRenderer& renderer, const assets::AssetArchive& assets, int pedestal_idx);
-    /// A piece of the panel or the top bar that the original draws as frame 0 of the animation `name` at (dx, dy): the HUD art's piece of the same name when there is one, else the original's
+    /// A piece of the panel or the top bar that the original draws as frame 0 of the animation `name` at (dx, dy)
     void draw_ui(IRenderer& renderer, const assets::AssetArchive& assets, const char* name, int32_t dx, int32_t dy);
-    /// A button of the top bar (the help, options or quit): the art's pieces are whole buttons (up, hover, down: drawn every frame), the original's resting art is part of its frame (only hover and down are drawn)
+    /// A button of the top bar (the help, options or quit): in classic 640 x 480 only hover and down are drawn; in wide 2D layouts all three states are drawn 8 px left
     void draw_top_button(IRenderer& renderer, const assets::AssetArchive& assets, const char* up, const char* hover, const char* down, bool is_down, bool is_hovered);
-    /// Makes what the art needs of the layout: the pieces of the frame at this shape, the pedestal slots' art
-    void refresh_art();
     /// Places every rectangle of the layout (the buttons of the top bar and the panel, the pedestal slots); run by init() and set_layout()
     void apply_layout();
     /// Is the point on pedestal slot 0 (Move / hatch / ally), 1 (ability) or 2 (Stop)? The slots are the three pedestal buttons' rectangles (FUN_01028d30, half-open)
@@ -802,19 +808,11 @@ private:
 
     PedestalSlot left_pedestal_;
     PedestalSlot right_pedestal_;
-    const hud_art::Art* art_{nullptr};            // the HUD art, null: the original's
-    window_art::Pieces pieces_{};                 // which windows that art draws in the new look (window_pieces: found when first asked, after the art or the archive changes)
-    const assets::AssetArchive* pieces_archive_{nullptr};
-    uint64_t pieces_generation_{0};
-    bool pieces_known_{false};
-    window_art::KeptPictures kept_pictures_;      // the pictures of the original's quick help that the new window keeps (cut out when first drawn)
-    bool kept_pictures_built_{false};
-    window_art::ClassicCorner classic_corner_;    // the Classic look's corner with the Fullscreen button (cut from the original's sprites when first drawn)
+    ClassicCorner classic_corner_;    // the Classic look's corner with the Fullscreen button (cut from the original's sprites when first drawn)
     bool classic_corner_built_{false};
     UIButton fullscreen_button_{};
     bool fullscreen_on_{false};
     uint32_t fullscreen_clicks_{0};
-    std::vector<hud_art::Draw> art_frame_;        // the pieces of its frame at the layout's shape
     uint32_t (*ticks_fn_)(){nullptr}; // millisecond clock (SDL_GetTicks when null); tests inject a fixed clock
 
     // Chat text input state

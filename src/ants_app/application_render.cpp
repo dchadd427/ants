@@ -62,7 +62,6 @@ static void draw_frame_graph(IRenderer& renderer, const CornerPlate& plate, int3
 
 void Application::render_frame() {
     renderer_->begin_frame();
-    check_hud_art();                                     // (the sheet of the new HUD art for this output is a texture before anything is drawn with it)
     hud_.set_fullscreen_state(fullscreen_now());         // (the HUD's Fullscreen button shows the picture that leaves while the window is full screen)
     last_latency_layout_.reset();                        // (set again when this frame draws the network's readout)
     update_picture();
@@ -195,7 +194,7 @@ void Application::render_frame() {
             renderer_->restore_default_cursor();
         }
     } else if (!pointer_outside_) {
-        renderer_->render_software_cursor(cur, mouse_screen_x_, mouse_screen_y_, static_cast<uint32_t>(sim_.current_tick()), hud_.art());       // (the art's pointers while the HUD art is New and usable)
+        renderer_->render_software_cursor(cur, mouse_screen_x_, mouse_screen_y_, static_cast<uint32_t>(sim_.current_tick()));
     }
 
     renderer_->end_frame();

@@ -22,7 +22,7 @@ test('saves and reloads settings.ini while preserving unknown keys', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-ini-test-'));
   const iniPath = path.join(dir, 'settings.ini');
   try {
-    fs.writeFileSync(iniPath, 'custom_key=keep_me\nQuick Chat F9=Attack!\n', 'utf8');
+    fs.writeFileSync(iniPath, 'custom_key=keep_me\nQuick Chat F9=Attack!\nhud_art=classic\n', 'utf8');
 
     const saved = saveGameSettingsIni(iniPath, {
       master: 75,
@@ -73,6 +73,7 @@ test('saves and reloads settings.ini while preserving unknown keys', () => {
     const parsed = parseIniText(raw);
     assert.equal(parsed.get('custom_key'), 'keep_me');
     assert.equal(parsed.get('Quick Chat F9'), 'Attack!');
+    assert.equal(parsed.get('hud_art'), 'classic');
     assert.equal(parsed.get('name'), 'Commander');
     assert.equal(parsed.get('Sound Volume'), '80');
     assert.equal(parsed.get('Music Volume'), '40');

@@ -44,8 +44,6 @@ Desktop.ini
 !web/front/**
 !web/app/
 !web/app/**
-!assets/hud_art/
-!assets/hud_art/**
 !assets/ui_3d/
 !assets/ui_3d/ants_logo.png
 !assets/ui_3d/btn_primary_idle.png
@@ -66,10 +64,6 @@ Desktop.ini
 !assets/ui_3d/map_previews_3d/**
 !assets/metadata/
 !assets/metadata/ground_masks.png
-!tests/data/hud_art/
-!tests/data/hud_art/**
-!tools/hud_art/hands/
-!tools/hud_art/hands/**
 
 # Test artifacts and temporary captures
 tests/temp/

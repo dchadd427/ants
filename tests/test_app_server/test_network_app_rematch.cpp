@@ -99,10 +99,8 @@ void run_rematch_app_tests() {
         ASSERT_TRUE(server.listener != nullptr && server.mgr.create_room(spec, server.now).ok);
         ApplicationConfig lead_cfg = join_config(server, "RMT-PICK", "Leader");
         ApplicationConfig guest_cfg = join_config(server, "RMT-PICK", "Guest");
-        for (ApplicationConfig* cfg : {&lead_cfg, &guest_cfg}) {                                          // (the new results page has the two buttons: the original's has Leave Game only)
-            cfg->hud_art_given = true;
-            cfg->hud_art_new = true;
-            cfg->hud_art_dir = std::string(ANTS_SOURCE_DIR) + "/assets/hud_art";
+        for (ApplicationConfig* cfg : {&lead_cfg, &guest_cfg}) {                                          // (the 3D results page has the two buttons: the classic 2D page has Leave Game only)
+            cfg->view_mode = ApplicationConfig::ViewMode::View3D;
         }
         Application leader;
         Application guest;
@@ -139,7 +137,7 @@ void run_rematch_app_tests() {
         guest.update_results(0.3f);
         ScorecardModal& lead_card = leader.scorecard();
         ScorecardModal& guest_card = guest.scorecard();
-        ASSERT_TRUE(lead_card.is_open() && !lead_card.is_waiting() && guest_card.is_open() && lead_card.new_look() && guest_card.new_look());
+        ASSERT_TRUE(lead_card.is_open() && !lead_card.is_waiting() && guest_card.is_open() && lead_card.mode_3d() && guest_card.mode_3d());
         ASSERT_TRUE(leader.network_active() && guest.network_active());                                      // (the seats are still the machines': the page holds the rematch's)
         ASSERT_TRUE(leader.room_choice_applies() && lead_card.room_choice() && lead_card.hub_rect().w > 0 && guest.room_choice_applies() && guest_card.room_choice());
         // a person who chooses nothing stays on the results: the screen's clock and the game's run on, and nothing is pressed for them

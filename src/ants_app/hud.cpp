@@ -165,15 +165,13 @@ void HUD::apply_layout() {
         b.h = h;
     };
     // Top header buttons (x0y0.bmp): the right part of the top bar
-    // The three of them stand 8 pixels further left where the Fullscreen button is (the new art's pieces are drawn there; the Classic look moves the original's: draw_top_buttons_corner), and every
-    // picture has it but the original's own with the original's art
+    // The three of them stand 8 pixels further left where the Fullscreen button is (wide 2D layouts: draw_top_buttons_corner), while the classic 640 x 480 picture stays exactly as it was.
     if (top_buttons_moved()) {
-        constexpr int32_t kShift = window_art::ClassicCorner::kShift;
+        constexpr int32_t kShift = ClassicCorner::kShift;
         place(help_button_, lay.right(476 - kShift), 7, 46, 23);
         place(options_button_, lay.right(525 - kShift), 7, 52, 23);
         place(quit_button_, lay.right(579 - kShift), 7, 46, 23);
-        const bool art_button = art_ != nullptr && window_art::has_fullscreen_button(*art_);
-        place(fullscreen_button_, lay.right(window_art::ClassicCorner::kRight), 7, art_button ? 21 : (art_ != nullptr ? 0 : window_art::ClassicCorner::kButtonW), 23);
+        place(fullscreen_button_, lay.right(ClassicCorner::kRight), 7, ClassicCorner::kButtonW, 23);
     } else {
         place(help_button_, lay.right(476), 7, 46, 23);
         place(options_button_, lay.right(525), 7, 52, 23);
@@ -199,33 +197,19 @@ void HUD::apply_layout() {
     if (modern_3d_hud_) {
         sync_hud_3d_layout();
     }
-    refresh_art();                                       // (the art's pieces follow the layout too: the frame at this shape, the pedestals' places)
-}
-
-void HUD::set_art(const hud_art::Art* art) {
-    art_ = art != nullptr && art->loaded() ? art : nullptr;
-    pieces_known_ = false;
-    apply_layout();                                      // (the top buttons stand in other places with the art than without; it ends in refresh_art)
-}
-
-void HUD::refresh_art() {
-    art_frame_ = art_ != nullptr ? hud_art::frame_draws(*art_, layout_) : std::vector<hud_art::Draw>{};
-    left_pedestal_.set_art(art_, layout_);
-    right_pedestal_.set_art(art_, layout_);
 }
 
 void HUD::draw_ui(IRenderer& renderer, const assets::AssetArchive& assets, const char* name, int32_t dx, int32_t dy) {
-    if (art_ != nullptr && hud_art::draw_animation(renderer, *art_, name, 0, layout_)) return;
     draw_animation_frame0(renderer, assets, name, dx, dy);
 }
 
 void HUD::draw_top_button(IRenderer& renderer, const assets::AssetArchive& assets, const char* up, const char* hover, const char* down, bool is_down, bool is_hovered) {
-    // The Classic look with its buttons moved (top_buttons_moved) draws the original's pictures 8 pixels left of their own places, the resting one too: the plate holds no picture of it any more
-    const bool moved_classic = art_ == nullptr && top_buttons_moved();
-    const int32_t dx = layout_.dx() - (moved_classic ? window_art::ClassicCorner::kShift : 0);
+    // Wide 2D layouts with moved buttons (top_buttons_moved) draw the original's pictures 8 pixels left of their own places, the resting one too: the plate holds no picture of it any more
+    const bool moved_classic = top_buttons_moved();
+    const int32_t dx = layout_.dx() - (moved_classic ? ClassicCorner::kShift : 0);
     if (is_down) draw_ui(renderer, assets, down, dx, 0);
     else if (is_hovered) draw_ui(renderer, assets, hover, dx, 0);
-    else if (art_ != nullptr || moved_classic) draw_ui(renderer, assets, up, dx, 0);
+    else if (moved_classic) draw_ui(renderer, assets, up, dx, 0);
 }
 
 bool HUD::in_slot(int slot, int32_t x, int32_t y) const noexcept {
@@ -604,12 +588,7 @@ void HUD::render(IRenderer& renderer, const assets::AssetArchive& assets,
     }
     // Chat switched off in the options, or a recording watched: chatcovr (three chcovr2 tiles at (478,421/436/445)) covers the input box
     if (!chat_writable()) {
-        if (art_ != nullptr) {
-            const LayoutRect box{layout_.right(480), layout_.bottom(424), 141, 12};         // (the art's input box, inside its frame: a dim field, no text, no caret)
-            renderer.fill_rect(box.x, box.y, box.w, box.h, assets::ColorRGBA{24, 78, 60, 255});
-        } else {
-            draw_animation_frame0(renderer, assets, "chatcovr", layout_.dx(), layout_.dy());
-        }
+        draw_animation_frame0(renderer, assets, "chatcovr", layout_.dx(), layout_.dy());
     }
 
     // "Send to:" buttons (animations butall*, butals*): up / hover ("r" label over the up art) / pressed. [All] is hidden while chat is off,
@@ -660,10 +639,6 @@ void HUD::render(IRenderer& renderer, const assets::AssetArchive& assets,
 // The frame of the match screen: the 14 pieces of the animation uishell, last stored piece first (the order the original draws them), each where its anchor puts it in this picture and,
 // when it is one of the stretched pieces, in parts around one repeated line (shell_layout.hpp). In the original's own picture every piece is one plain copy at its own place.
 void HUD::render_shell(IRenderer& renderer, const assets::AssetArchive& assets) {
-    if (art_ != nullptr) {                                               // the HUD art's frame: eight pieces that cover the picture but the map view
-        hud_art::draw_all(renderer, *art_, art_frame_);
-        return;
-    }
     const auto* seq = assets.find_animation("uishell");
     if (!seq || seq->subitems.empty()) return;
     const auto& frames = seq->subitems[0].frames;
@@ -767,12 +742,8 @@ void HUD::render_score_team(IRenderer& renderer, const assets::AssetArchive& ass
     // ally's color and the score shown is the sum of the two; any other team's box is covered (scorcovr, 58 x 17 at (left - 2, top - 1))
     const bool dropped = ((world.dropped_mask >> team) & 1u) != 0;
     if (!exists || dropped) {
-        if (art_ == nullptr) renderer.draw_named_sprite("scorcovr.bmp", slot.box_left - 2, slot.top - 1);      // (the art has no cover: it has no window there until a team plays)
+        renderer.draw_named_sprite("scorcovr.bmp", slot.box_left - 2, slot.top - 1);
         return;
-    }
-    if (art_ != nullptr && team != local_player_id_ && art_->score_window >= 0) {                                 // (the local team's window is part of the art's top bar)
-        const hud_art::Sprite& w = art_->sprites()[static_cast<size_t>(art_->score_window)];
-        hud_art::draw_all(renderer, *art_, {hud_art::Draw{art_->score_window, LayoutRect{slot.box_left - 2, slot.top - 1, w.w, w.h}, LayoutRect{0, 0, w.w, w.h}}});
     }
     renderer.fill_rect(slot.box_left, slot.top, 54, 14, SCORE_BG_COLORS[team % 4]);
     // The number is the team's score plus its ally's (FUN_01021e36): the engine's player_scores ARE those sums already (get_display_score), so an allied team's
@@ -801,23 +772,19 @@ void HUD::render_quit_dialog(IRenderer& renderer, const assets::AssetArchive& as
     // Quit dialog (Ants.exe 0x10142cb): no dim layer, origin (100,100) (OffsetRect(100,100) on the dialog's children)
     draw_dialog_frame(renderer, assets);
 
-    // Prompt (string 99): a wrapped, centred label of 24 px letters in the rect (130,180) 260x160, color (31,23,51) (FUN_010142cb: label (30,80),
-    // 260x160, height 24, centred, moved by (100,100) with the dialog); in the new look the windows' face in the dialog's inner width
-    draw_dialog_sentence(renderer, assets, "Do you really want to quit?", window_art::kQuestion, 130, 180, 260, FontSize::Px24);
+    // Prompt (string 99): a wrapped, centered label of 24 px letters in the rect (130,180) 260x160, color (31,23,51) (FUN_010142cb: label (30,80),
+    // 260x160, height 24, centered, moved by (100,100) with the dialog)
+    draw_label(renderer, "Do you really want to quit?", 130, 180, 260, assets::ColorRGBA{31, 23, 51, 255}, FontSize::Px24, true);
 
     // Yes button at (180, 260)
     // yes1/2/3 and no1/2/3 are placed with SetPos, so their part offsets are relative to the button origin
-    draw_dialog_button(renderer, assets, yes_button_.is_pressed ? "yes3" : (yes_button_.is_active ? "yes2" : "yes1"), yes_button_.x, yes_button_.y);
+    draw_animation_frame0(renderer, assets, yes_button_.is_pressed ? "yes3" : (yes_button_.is_active ? "yes2" : "yes1"), yes_button_.x, yes_button_.y);
 
     // No button at (292, 260)
-    draw_dialog_button(renderer, assets, no_button_.is_pressed ? "no3" : (no_button_.is_active ? "no2" : "no1"), no_button_.x, no_button_.y);
+    draw_animation_frame0(renderer, assets, no_button_.is_pressed ? "no3" : (no_button_.is_active ? "no2" : "no1"), no_button_.x, no_button_.y);
 }
 
 void HUD::render_quick_help(IRenderer& renderer, const assets::AssetArchive& assets) {
-    if (art_ != nullptr && window_pieces(assets).quick_help) {            // the new look: the set's panel and pieces, the original's pictures cut out and laid on its wells
-        render_quick_help_new(renderer, assets);
-        return;
-    }
     // In-game quick help (Ants.exe 0x10145d2, qh_screen): a 32-part full-screen composite (frame pieces plus qh2 at
     // (267,10) and qh1 at (10,9)) drawn over the live game, and the Return button qh_return1 at (529,437).
     draw_animation_frame0(renderer, assets, "qh_screen", 0, 0);
@@ -956,7 +923,6 @@ void HUD::render_pedestal_glow(IRenderer& renderer, const assets::AssetArchive& 
     else sub_idx = 3;
 
     if (sub_idx >= seq->subitems.size()) sub_idx = 0;
-    if (art_ != nullptr && hud_art::draw_animation(renderer, *art_, anim_name, sub_idx, layout_)) return;      // (the art's rim flash, the same four steps)
     const auto& sub = seq->subitems[sub_idx];
     for (const auto& fr : sub.frames) {
         renderer.draw_sprite(fr.sprite_index, layout_.dx() + fr.dx, fr.dy);

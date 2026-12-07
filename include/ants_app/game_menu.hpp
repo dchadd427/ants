@@ -16,7 +16,7 @@ namespace ants::app::game_menu {
 // what it says, its range and default, which screens show it) that every skin of the menu draws: the page's panel (web/game_menu.js) gets it as one JSON text from describe_json(), and the desktop game's
 // drawn panel (game_menu_panel.hpp) reads the same table. The values live where they always did (the original's sound, scroll and chat options, the zoom, the picture's shape, the
 // fullscreen of the page): a row names its value, the skin shows it and asks the game to change it. Ten values are new: Master volume, Mute, the two of the ant health marks, the damage and heal numbers,
-// Show FPS, Show ping, the HUD art, 3D Graphics quality, Shadows and Map zoom, kept in MenuSettings.
+// Show FPS, Show ping, 3D Graphics quality, Shadows and Map zoom, kept in MenuSettings.
 
 enum RowId : int {
     kMaster = 1,            // Master volume: multiplies every sound and the music; the original's Sound Volume and Music Volume stay as they are
@@ -32,7 +32,6 @@ enum RowId : int {
     kVersion = 14,          // the version of the game (the skin knows it)
     kHealthStyle = 15,      // what the mark looks like (Bar, Number: health::Style), remembered
     kHealthChanges = 16,    // the damage and heal numbers over the ants (On, Off), remembered; no key
-    kHudArt = 17,           // the look of the match screen's frame, buttons and pedestals (New, Classic: hud_art.hpp), remembered; no key
     kShowPing = 18,         // "ping NN ms" in the corner of a network game (On, Off: latency_corner.hpp), remembered; no key; in a match of a seat, not in a recording
     kShowFps = 19,          // the frame rate and its graph in the corner (On, Off), remembered; no key; off until a player switches it on; the version stays
     kCursorSize = 25,       // 3D pointer size slider (0..99, default 50 = 32 px @ 1x DPI), remembered; live-updating
@@ -162,7 +161,6 @@ struct MenuSettings {
     bool mute{false};
     health::Setting ant_health{};   // which ants wear a mark and how: hurt ants, a bar, for everybody until they choose
     bool health_changes{true};      // the damage and heal numbers (docs/VIEW_AND_HUD.md, "Damage and heal numbers"): on until a player switches them off
-    bool hud_art_new{true};         // the HUD art (docs/VIEW_AND_HUD.md, "HUD art"): the new pictures until a player chooses the original's own
     bool show_ping{false};          // "ping NN ms" in the corner of a network game (docs/MULTIPLAYER.md): off until a player switches it on
     bool show_fps{false};           // the frame rate and its graph in the corner: off until a player switches it on (the version stays)
     int32_t cursor_size{50};        // 3D pointer size slider, 0 .. 99 (0 -> 18 px, 50 -> 32 px, 99 -> 64 px @ 1x DPI)

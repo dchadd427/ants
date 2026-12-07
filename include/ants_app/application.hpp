@@ -111,11 +111,6 @@ struct ApplicationConfig {
     /// Whether a match of the network shows the player's own orders at once (net::Prediction, docs/NETWORK_PORT.md). On, and no switch of the command line or of the page changes it: only the
     /// tests set it, to play against a machine that does not predict and to measure what the prediction costs and gives. A game of one machine never predicts.
     bool prediction{true};
-    /// --hud-art new | classic (the settings key `hud_art` when the command line does not say): the look of the match screen's frame, buttons and panel (hud_art.hpp): the new pictures (the default) or the
-    /// original's own. `hud_art_given` is true when the command line said it (the settings key then does not count, and it is not written). `hud_art_dir`: the folder of the new pictures.
-    bool hud_art_new{true};
-    bool hud_art_given{false};
-    std::string hud_art_dir{"assets/hud_art"};
     /// --show-ping on | off (the settings key `show_ping` when the command line does not say): whether the corner shows "ping NN ms" in the room and the match of a network game (latency_corner.hpp). Off by default.
     /// `show_ping_given` is true when the command line said it (the settings key then does not count, and it is not written).
     bool show_ping{false};
@@ -151,7 +146,7 @@ struct ApplicationConfig {
     std::string default_map_path;                   // --map: the map of a game that starts without the setup screen; empty: the map that the setup screen highlights (TREASURE.LVL, else the first of the list)
     std::string midi_path{"Original-Ants/INTRO.MID"};
     /// The folder that holds `Original-Ants/` and `assets/` for a game that was unpacked from a download (data_root.hpp), with a closing separator; empty: they are relative to the working folder, as they
-    /// are for a run from the repository. parse_arguments finds it; use_data_root() puts it in front of every path of the data that this config names (chd_path, maps_dir, midi_path, hud_art_dir), and the
+    /// are for a run from the repository. parse_arguments finds it; use_data_root() puts it in front of every path of the data that this config names (chd_path, maps_dir, midi_path), and the
     /// application puts it in front of the files that it reads by name (the music pieces, the fonts).
     std::string data_root;
     void use_data_root(const std::string& root);
@@ -486,7 +481,6 @@ public:
     const game_menu::MenuSettings& menu_settings() const noexcept { return menu_settings_; }
     /// Updates the SDL window/canvas backing pixel dimensions on Web without changing CSS layout size.
     void apply_web_backing_size(int32_t width, int32_t height);
-    const hud_art::Art& hud_art() const noexcept { return hud_art_; }
     const health::ChangeTracker& health_changes() const noexcept { return health_changes_; }      // the live damage and heal numbers (empty while the setting is Off)
     /// A PHONE'S KEYBOARD for the match's chat box (application_touch.cpp; the page, web/shell.html "ANTS_CHAT", opens the browser's keyboard when a finger taps the box and hands the game what
     /// is typed, through these and the exports ants_chat_probe / ants_chat_do): the box takes text now (a match is on the screen, no recording, no catch-up screen, chat is on and no dialog is open)
@@ -854,7 +848,6 @@ private:
     health::ChangeTracker health_changes_;                // the damage and heal numbers (health_changes.hpp): read from the confirmed engine after every tick, drawn by the renderer; view only
     double health_clock_ms_{0.0};                         // ... their clock: real milliseconds that pass while the match runs (it stops while a match or a replay is paused)
     game_menu::MenuSettings menu_settings_;               // Master volume, Mute and the hit point numbers (application_game_menu.cpp)
-    hud_art::Art hud_art_;                                // the new pictures of the HUD (hud_art.hpp), read at start; the HUD draws them while the setting says New and they were found
     std::function<void()> on_game_menu_{nullptr};
     std::string game_menu_json_;                          // what ants_menu_describe hands to the page (it stays until the next call)
     bool game_menu_open_{false};                          // the page's settings panel is up: the game takes no input
@@ -1027,9 +1020,6 @@ private:
     void check_match_over();                              // the match is over and not yet shown: the results screen opens (waiting), the music closes
     void note_seat();                                     // the seat that the room gave this machine, told once to on_seat_known_
     void confirm_quit();                                  // the quit dialog's Yes (FUN_0101453f): the quit ends the match while one other side is left, else the player leaves
-    void load_hud_art();                                  // reads the HUD art's manifest from config_.hud_art_dir (a folder without it leaves the original's art) and applies the setting
-    void apply_hud_art();                                 // gives the HUD the art while the setting is New and it is loaded, else none
-    void check_hud_art();                                 // the HUD has the art only while the sheet of the output's scale is a texture (else the original's art, with a word on stderr)
     void load_game_menu_settings();                       // the settings menu's new settings (game_menu::MenuSettings) from the settings file; the HUD's ant health marks, mixer and 3D renderer take them
     void apply_graphics_settings();                       // applies menu_settings_.graphics_quality and menu_settings_.shadows to the 3D renderer (and WebGL backing scale on Emscripten)
     void apply_zoom_preference();                         // applies menu_settings_.zoom_enabled (Off locks view immediately to original 1:1 FOV)
