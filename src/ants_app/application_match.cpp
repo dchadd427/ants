@@ -313,12 +313,13 @@ bool Application::start_local_bots(uint32_t match_seed) {
 // --teams: each pair of the plan becomes a team with the original's own commands, applied straight to the simulation before its first tick: the first seat invites, the second accepts (so the News Flash
 // "... are a team now!" is in the chat log and no dialog opens). What cannot be made is said, and the game starts without teams.
 bool Application::form_start_teams() {
-    if (!config_.teams.set) return false;                              // (a room never gets here: its machines make the teams of the Start message, net_load_match)
+    if (!config_.teams.any()) return false;                             // (a room never gets here: its machines make the teams of the Start message, net_load_match)
     const LocalTeamsPlan plan = plan_local_teams(config_.teams, sim_.roster_mask());
     if (!plan.why.empty()) {
         show_setup_notice("--teams " + local_teams_text(config_.teams) + ": " + plan.why + " The game starts without teams.");
         return false;
     }
+    if (plan.pairs.empty()) return false;
     sim::apply_start_teams(sim_, config_.teams);
     return true;
 }
@@ -347,7 +348,10 @@ void Application::begin_local_recording(uint32_t seed, bool teams_made) {
     std::array<std::string, 4> names = config_.bots.empty() ? config_.team_names : local_team_names();
     if (local_player_id_ < 4 && player_name_ != get_system_username()) names[local_player_id_] = player_name_;
     for (uint8_t p = 0; p < 4; ++p) head.names[p] = ((head.roster >> p) & 1u) != 0 ? names[p] : std::string();
-    if (teams_made) head.teams = config_.teams;
+    if (teams_made) {
+        const LocalTeamsPlan plan = plan_local_teams(config_.teams, head.roster);
+        head.teams = config_.teams.explicit_teams ? sim::StartTeams::from_seat_teams(sim::pack_start_teams_plan(plan.pairs)) : config_.teams;
+    }
     head.recorder_seat = local_player_id_ < sim::MAX_PLAYERS ? local_player_id_ : replay::kNoSeat;
     begin_recording(std::move(head));
 }

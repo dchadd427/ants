@@ -153,8 +153,8 @@ void run_lobby_basics_tests() {
         StartMsg with_teams = s;
         with_teams.roster = 0x0F;
         with_teams.set_teams(sim::StartTeams{true, 1, 3});
-        ASSERT_TRUE(decode(encode(with_teams), s2) && s2.team_a == 1 && s2.team_b == 3 && s2.roster == 0x0F);
-        ASSERT_TRUE(decode(encode(leader_request), ee0) && ee0.team_a == 0 && ee0.team_b == 2 && ee0.fill == leader_request.fill);
+        ASSERT_TRUE(decode(encode(with_teams), s2) && s2.teams() == sim::StartTeams({true, 1, 3}) && s2.roster == 0x0F);
+        ASSERT_TRUE(decode(encode(leader_request), ee0) && ee0.teams() == sim::StartTeams({true, 0, 2}) && ee0.fill == leader_request.fill);
         const std::vector<std::vector<uint8_t>> seeds = {encode(r), encode(s), encode(l), encode(c), encode(srv), request, encode(leader_request), encode(with_teams)};
         size_t accepted = 0;
         for (int i = 0; i < 300000; ++i) {
@@ -171,11 +171,11 @@ void run_lobby_basics_tests() {
             if (decode(buf, bb)) { ++accepted; ASSERT_TRUE(encode(bb) == buf); ASSERT_TRUE(valid_map_name(bb.map_name)); }
             if (decode(buf, cc)) { ++accepted; ASSERT_TRUE(encode(cc) == buf); }
             if (decode(buf, dd)) { ++accepted; ASSERT_TRUE(encode(dd) == buf); }
-            if (decode(buf, ee)) {                                          // (protocol 13: the type, a level 0 .. 3 for each seat, two team bytes: none, or two different seats)
+            if (decode(buf, ee)) {                                          // (protocol 32: the type, a level 0 .. 3 for each seat, 1-byte seat_teams)
                 ++accepted;
-                ASSERT_TRUE(encode(ee) == buf && buf.size() == 7);
+                ASSERT_TRUE(encode(ee) == buf && buf.size() == 6);
                 for (const FillLevel level : ee.fill) ASSERT_TRUE(static_cast<uint8_t>(level) <= kFillLevelLast);
-                ASSERT_TRUE((ee.team_a == kNoTeam && ee.team_b == kNoTeam) || (ee.team_a < sim::MAX_PLAYERS && ee.team_b < sim::MAX_PLAYERS && ee.team_a != ee.team_b));
+                ASSERT_TRUE(sim::valid_seat_teams(ee.seat_teams));
             }
         }
         ASSERT_TRUE(accepted > 3000);
@@ -1248,7 +1248,7 @@ void run_lobby_basics_tests() {
         step(20);
         const auto one = sent_requests();
         ASSERT_EQ(one.size(), size_t{1});
-        ASSERT_TRUE(one[0] == (std::vector<uint8_t>{static_cast<uint8_t>(MsgType::StartRequest), 0, 0, 0, 0, 255, 255}));   // the type, no level in any seat, no teams (the START of protocol 7)
+        ASSERT_TRUE(one[0] == (std::vector<uint8_t>{static_cast<uint8_t>(MsgType::StartRequest), 0, 0, 0, 0, 0}));   // the type, no level in any seat, no teams (protocol 32)
         r.leader = 0;                                                               // (leadership can move away only when this machine leaves, but the machine believes the room)
         ends.first->send(encode(r));
         step(40);

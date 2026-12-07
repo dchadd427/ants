@@ -67,7 +67,7 @@ void LiveBoard::forget_old() {
     }
 }
 
-std::string LiveBoard::begin(const replay::Recorder& recorder, unsigned people, uint32_t slot) {
+std::string LiveBoard::begin(const replay::Recorder& recorder, unsigned people, uint32_t slot, const std::string& title) {
     forget_old();
     const replay::Header& head = recorder.replay().head;
     if (head.fog) return std::string();                          // (Fog of War hides the other sides from a player: a snapshot that anybody can read while the match runs would show them. The match is public when it is over, like any other.)
@@ -96,6 +96,7 @@ std::string LiveBoard::begin(const replay::Recorder& recorder, unsigned people, 
     Running match;
     match.id = id;
     match.map = head.map_name;
+    match.title = net::sanitize_room_title(title);
     match.mode = head.mode;
     match.roster = head.roster;
     match.started = now;
@@ -159,6 +160,7 @@ std::vector<LiveMatch> LiveBoard::list() const {
         LiveMatch m;
         m.id = it->id;
         m.map = it->map;
+        m.title = it->title;
         m.mode = it->mode;
         m.roster = it->roster;
         m.scores = it->scores;

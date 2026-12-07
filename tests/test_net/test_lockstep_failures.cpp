@@ -1069,7 +1069,7 @@ void run_protocol11_tests() {
         for (uint8_t i = 0; i < 4; ++i) {
             const StartRequestMsg m = StartRequestMsg::all(levels[i].first);
             const std::vector<uint8_t> bytes = encode(m);
-            ASSERT_TRUE(bytes == (std::vector<uint8_t>{24, i, i, i, i, 255, 255}));
+            ASSERT_TRUE(bytes == (std::vector<uint8_t>{24, i, i, i, i, 0}));
             StartRequestMsg back = StartRequestMsg::all(FillLevel::Hard);
             ASSERT_TRUE(decode(bytes, back) && back.fill == m.fill);
             ASSERT_EQ(std::string(fill_level_name(levels[i].first)), std::string(levels[i].second));
@@ -1114,7 +1114,7 @@ void run_protocol11_tests() {
         // the fuzz: bytes made from valid StartRequests and chat lines, mutated, cut and lengthened, give a message only when it encodes back to exactly those bytes
         const std::vector<std::vector<uint8_t>> seeds = {encode(StartRequestMsg::all(FillLevel::Easy)), encode(StartRequestMsg::all(FillLevel::Hard)), encode(notice), encode(full),
                                                          encode(ChatMsg{1, false, "hello"}), encode(ChatMsg{3, true, ""}), encode(StartRequestMsg{}),
-                                                         encode(StartRequestMsg{{FillLevel::None, FillLevel::Easy, FillLevel::Medium, FillLevel::Hard}, 1, 2})};
+                                                         encode(StartRequestMsg{{FillLevel::None, FillLevel::Easy, FillLevel::Medium, FillLevel::Hard}, sim::pack_pair_2v2(1, 2)})};
         Lcg rng(11);
         size_t accepted_requests = 0;
         size_t accepted_chat = 0;
@@ -1131,7 +1131,7 @@ void run_protocol11_tests() {
             ASSERT_FALSE(is_request && is_chat);                          // (they have different type bytes)
             if (is_request) {
                 ++accepted_requests;
-                ASSERT_TRUE(encode(sr) == buf && buf.size() == 7 && buf[0] == 24);
+                ASSERT_TRUE(encode(sr) == buf && buf.size() == 6 && buf[0] == 24);
                 for (const FillLevel level : sr.fill) ASSERT_TRUE(static_cast<uint8_t>(level) <= kFillLevelLast);
             }
             if (is_chat) {
@@ -1718,7 +1718,7 @@ void run_protocol17_tests() {
             const std::vector<uint8_t> original = encode(plain);
             plain.mode = 1;
             const std::vector<uint8_t> bytes = encode(plain);
-            ASSERT_TRUE(bytes.size() == original.size() && bytes[bytes.size() - 2] == 1 && original[original.size() - 2] == 0 && bytes.back() == 0 && original.back() == 0 && std::equal(bytes.begin(), bytes.end() - 2, original.begin()));      // (the mode, then the ready mask of protocol 27)
+            ASSERT_TRUE(bytes.size() == original.size() && bytes[bytes.size() - 3] == 1 && original[original.size() - 3] == 0 && bytes[bytes.size() - 2] == 0 && bytes.back() == 0 && original.back() == 0 && std::equal(bytes.begin(), bytes.end() - 3, original.begin()));      // (mode, ready mask, empty title len)
             RoomMsg back;
             ASSERT_TRUE(decode(bytes, back) && back.mode == 1 && !back.lobby() && encode(back) == bytes);
             ASSERT_TRUE(decode(original, back) && back.mode == 0 && encode(back) == original);
@@ -1731,7 +1731,7 @@ void run_protocol17_tests() {
             for (const std::vector<uint8_t>& base : {bytes, encode(lobby)}) {
                 for (unsigned value = 0; value < 256; ++value) {
                     std::vector<uint8_t> one = base;
-                    one[one.size() - 2] = static_cast<uint8_t>(value);                               // (the mode: the byte before the ready mask of protocol 27)
+                    one[one.size() - 3] = static_cast<uint8_t>(value);                               // (mode: before ready mask and title)
                     RoomMsg got;
                     ASSERT_EQ(decode(one, got), value <= sim::kLastGameMode);
                     if (value <= sim::kLastGameMode) ASSERT_TRUE(got.mode == value && encode(got) == one);
@@ -1759,13 +1759,13 @@ void run_protocol17_tests() {
             const std::vector<uint8_t> original = encode(plan);
             plan.mode = 1;
             const std::vector<uint8_t> bytes = encode(plan);
-            ASSERT_TRUE(bytes.size() == original.size() && bytes[bytes.size() - 2] == 1 && original[original.size() - 2] == 0 && bytes.back() == original.back() && std::equal(bytes.begin(), bytes.end() - 2, original.begin()));
+            ASSERT_TRUE(bytes.size() == original.size() && bytes[bytes.size() - 3] == 1 && original[original.size() - 3] == 0 && bytes[bytes.size() - 2] == original[original.size() - 2] && bytes.back() == original.back() && std::equal(bytes.begin(), bytes.end() - 3, original.begin()));
             PlanMsg back;
-            ASSERT_TRUE(decode(bytes, back) && back.mode == 1 && back.map_name == "TINY.LVL" && back.plan == plan.plan && back.team_a == 0 && back.team_b == 1 && encode(back) == bytes);
+            ASSERT_TRUE(decode(bytes, back) && back.mode == 1 && back.map_name == "TINY.LVL" && back.plan == plan.plan && back.teams() == sim::StartTeams({true, 0, 1}) && encode(back) == bytes);
             ASSERT_TRUE(decode(original, back) && back.mode == 0 && encode(back) == original);
             for (unsigned value = 0; value < 256; ++value) {
                 std::vector<uint8_t> one = bytes;
-                one[one.size() - 2] = static_cast<uint8_t>(value);
+                one[one.size() - 3] = static_cast<uint8_t>(value);
                 PlanMsg got;
                 ASSERT_EQ(decode(one, got), value <= sim::kLastGameMode);
                 if (value <= sim::kLastGameMode) ASSERT_TRUE(got.mode == value && encode(got) == one);
@@ -1774,10 +1774,10 @@ void run_protocol17_tests() {
             keep.map_name = "keep";
             keep.mode = 1;
             std::vector<uint8_t> two = bytes;
-            two.back() = 2;
+            two[two.size() - 2] = 2;
             ASSERT_FALSE(decode(two, keep));
             ASSERT_TRUE(keep.map_name == "keep" && keep.mode == 1);
-            std::vector<uint8_t> v16(bytes.begin(), bytes.end() - 2);                               // protocol 16's Plan: no mode byte (and none of fog)
+            std::vector<uint8_t> v16(bytes.begin(), bytes.end() - 3);                               // protocol 16's Plan: no mode, fog, or title
             ASSERT_FALSE(decode(v16, back));
             std::vector<uint8_t> longer = bytes;
             longer.push_back(0);

@@ -152,12 +152,11 @@ void Application::apply_online_lobbies_action(const ui_3d::OnlineLobbiesAction& 
             if (lobby_directory_.running()) lobby_directory_.refresh_now();
 #endif
             break;
-        case ui_3d::OnlineLobbiesActionKind::HostNextAvailable:
-        case ui_3d::OnlineLobbiesActionKind::HostInSlot: {
+        case ui_3d::OnlineLobbiesActionKind::HostNextAvailable: {
             start_menu_.set_host_visibility(act.is_private ? HostVisibility::Private : HostVisibility::Public);
             const MenuSettings& s = start_menu_.settings();
             const std::string name = effective_online_player_name(start_menu_.name());
-            begin_lobby_host(static_cast<int>(act.slot), act.is_private, s.host_map, 4, s.host_fill, s.host_teams, name);
+            begin_lobby_host(static_cast<int>(act.slot), act.is_private, s.host_map, 4, net::FillPlan{}, LocalTeams{}, name, act.text);
             break;
         }
         case ui_3d::OnlineLobbiesActionKind::JoinRoom:
@@ -233,8 +232,6 @@ void Application::handle_menu_event(const SDL_Event& event) {
                 MenuRequest req{};
                 req.type = MenuRequest::Type::Single;
                 req.name = clean_player_name(start_menu_.name());
-                req.bots = start_menu_.bots();
-                req.teams = start_menu_.teams();
                 menu_start_single(req);
                 break;
             }
@@ -336,7 +333,7 @@ void Application::process_menu_request(const MenuRequest& request) {
             if (use_ui_3d()) {
                 const std::string name = online_hub_started_ ? effective_online_player_name(request.name) : request.name;
                 begin_lobby_host(0, request.visibility == HostVisibility::Private, request.map, request.players,
-                                 request.fill, request.teams, name);
+                                 net::FillPlan{}, LocalTeams{}, name);
                 break;
             }
             set_fill_bots(request.fill);                                  // the Host panel's seat rows: this player leads the room it makes, and its START carries the levels
@@ -372,16 +369,19 @@ void Application::process_menu_request(const MenuRequest& request) {
 // ---- the connection --------------------------------------------------------------------------------------------------------------------------------
 
 void Application::begin_lobby_host(int slot, bool is_private, int map_idx, int players,
-                                   const net::FillPlan& fill, const LocalTeams& teams, const std::string& name) {
+                                   const net::FillPlan& fill, const LocalTeams& teams, const std::string& name,
+                                   const std::string& room_title) {
     const bool from_lobbies = (state_ == AppState::OnlineLobbies);
     abort_menu_connection();
     set_fill_bots(fill);
     set_start_teams(LocalTeams{});
     const int start_slot = (slot > 0) ? slot : std::max(1, lobby_directory_.first_available_slot());
     const std::string code = room_code_for_slot(start_slot, is_private, config_.room_code_random);
-    // Protocol 16 lobby rooms always declare 4 seats with kCreateLeaderStarts | kCreateLobby.
+    const std::string clean_title = net::sanitize_room_title(room_title);
+    // Protocol 16/32 lobby rooms always declare 4 seats with kCreateLeaderStarts | kCreateLobby.
     net::CreateBlock block = make_create_block(menu_map(static_cast<size_t>(map_idx)), 4, teams, true);
     block.flags = static_cast<uint8_t>(block.flags | net::kCreateLobby);
+    block.room_title = clean_title;
 
     menu_conn_ = MenuConnection{};
     menu_conn_.stage = MenuConnection::Stage::Lookup;
@@ -400,6 +400,7 @@ void Application::begin_lobby_host(int slot, bool is_private, int map_idx, int p
     menu_conn_.create = block;
     menu_conn_.initial_fill = fill;
     menu_conn_.initial_teams = teams;
+    menu_conn_.initial_title = clean_title;
     retarget_map_fetcher_for_server(menu_conn_.server);
     if (from_lobbies) {
         online_lobbies_3d_.set_status_notice("Creating Lobby #" + std::to_string(start_slot) + "...");
@@ -485,6 +486,7 @@ void Application::send_initial_lobby_plan_and_visibility() {
     plan.set_teams(menu_conn_.initial_teams);
     plan.mode = config_.game_mode;
     plan.fog = map_select_.is_fog_of_war_enabled();
+    plan.room_title = menu_conn_.initial_title;
     if (plan.fog && plan.has_bot()) plan.fog = false;
     net_->request_plan(plan);
     net_->request_visibility(menu_conn_.want_public);
@@ -878,6 +880,8 @@ void Application::return_to_start_menu(const std::string& notice_in) {
         net_.reset();
     }
     net_notice_.clear();
+    set_fill_bots(net::FillPlan{});
+    set_start_teams(LocalTeams{});
     current_room_code_.clear();
     last_public_refresh_ms_ = 0u;
     menu_conn_ = MenuConnection{};                                           // (a match that began while the room's code was on the screen left its attempt at InRoom; no lookup runs then)
@@ -1041,6 +1045,7 @@ void Application::sync_map_select_3d_settings() {
     map_select_3d_.set_player_name(player_name_);
     map_select_3d_.set_fog_of_war(map_select_.is_fog_of_war_enabled());
     map_select_3d_.set_game_mode(config_.game_mode);
+    map_select_3d_.set_seat_teams(network_active() ? net_->effective_teams().packed() : config_.teams.packed());
     map_select_3d_.set_locked(map_select_.is_locked());
 
     std::array<SeatChoice, 4> seats{};
@@ -1082,10 +1087,10 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
         net::PlanMsg plan{};
         plan.map_name = room.map_name;
         plan.plan = room.plan;
-        plan.team_a = room.team_a;
-        plan.team_b = room.team_b;
+        plan.seat_teams = room.seat_teams;
         plan.mode = room.mode;
         plan.fog = room.fog;
+        plan.room_title = room.room_title;
         return plan;
     };
     switch (act.kind) {
@@ -1154,13 +1159,22 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
         }
         case ui_3d::MapSelect3DActionKind::TeamsChanged: {
             map_select_3d_.set_notice(std::string());
-            const LocalTeams teams = act.flag ? LocalTeams{true, 0, 1} : LocalTeams{};
+            const LocalTeams teams = LocalTeams::from_seat_teams(act.value);
             if (leads_lobby()) {
                 net::PlanMsg plan = build_lobby_plan();
-                plan.set_teams(teams);
+                plan.seat_teams = teams.packed();
                 net_->request_plan(plan);
             } else {
                 set_start_teams(teams);
+                map_select_3d_.set_seat_teams(teams.packed());
+            }
+            break;
+        }
+        case ui_3d::MapSelect3DActionKind::RoomTitleChanged: {
+            if (leads_lobby()) {
+                net::PlanMsg plan = build_lobby_plan();
+                plan.room_title = net::sanitize_room_title(act.text);
+                net_->request_plan(plan);
             }
             break;
         }
@@ -1169,6 +1183,7 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
             if (leads_lobby() && act.seat < sim::MAX_PLAYERS && act.value <= net::kPlanKindLast) {
                 net::PlanMsg plan = build_lobby_plan();
                 plan.plan[act.seat] = static_cast<net::PlanKind>(act.value);
+                plan.seat_teams = map_select_3d_.seat_teams();
                 if (plan.fog && plan.has_bot()) plan.fog = false;
                 net_->request_plan(plan);
             }
@@ -1225,6 +1240,7 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
                     }
                 }
                 set_fill_bots(plan);
+                if (!net_->room().lobby()) set_start_teams(LocalTeams::from_seat_teams(map_select_3d_.seat_teams()));
             } else {
                 const uint8_t own = local_player_id_ < 4 ? local_player_id_ : uint8_t{0};
                 config_.bots.clear();
@@ -1236,11 +1252,8 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
                     config_.bots.push_back(ai::BotSpec{s, "standard", lvl});
                 }
                 local_roster_ = config_.bots.empty() ? uint8_t{0x0F} : bot_roster(own);
+                set_start_teams(LocalTeams::from_seat_teams(map_select_3d_.seat_teams()));
                 apply_team_names(config_.bots.empty() ? config_.team_names : local_team_names(), uint8_t{0x0F});
-                MenuSettings updated = start_menu_.settings();
-                updated.seats = seats;
-                updated.write(config_store_, MenuSetting::Bots);
-                start_menu_.set_settings(updated);
             }
             break;
         }
@@ -1265,12 +1278,9 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
             map_select_3d_.set_local_seat(to);
             map_select_3d_.set_seat_choices(seats);
             if (renderer_) renderer_->set_hud_team(to);
-            if (config_.teams.set) {
-                const auto moved = [from, to](uint8_t s) { return s == from ? to : (s == to ? from : s); };
-                const uint8_t a = moved(config_.teams.a);
-                const uint8_t b = moved(config_.teams.b);
-                config_.teams.a = std::min(a, b);
-                config_.teams.b = std::max(a, b);
+            if (config_.teams.any()) {
+                config_.teams = LocalTeams::from_seat_teams(sim::swap_seat_teams(config_.teams.packed(), from, to));
+                map_select_3d_.set_seat_teams(config_.teams.packed());
             }
             config_.bots.clear();
             for (uint8_t s = 0; s < 4; ++s) {
@@ -1283,11 +1293,6 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
             local_roster_ = config_.bots.empty() ? uint8_t{0x0F} : bot_roster(to);
             apply_team_names(config_.bots.empty() ? config_.team_names : local_team_names(), uint8_t{0x0F});
             start_menu_.set_own_seat(to);
-            MenuSettings updated = start_menu_.settings();
-            updated.seats = seats;
-            updated.teams = config_.teams;
-            updated.write(config_store_, MenuSetting::Bots);
-            start_menu_.set_settings(updated);
             break;
         }
         case ui_3d::MapSelect3DActionKind::SendChat:

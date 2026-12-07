@@ -24,6 +24,9 @@ namespace ants::net {
 inline constexpr size_t kMaxNameChars = 32;
 /// ... and bytes (a letter of the table is two or three bytes)
 inline constexpr size_t kMaxNameBytes = 96;
+/// A custom lobby room title on the wire (protocol 32): at most this many characters (code points) and UTF-8 bytes
+inline constexpr size_t kMaxRoomTitleChars = 40;
+inline constexpr size_t kMaxRoomTitleBytes = 120;
 /// The room's own notices (a Chat from kRoomSender) name people, so they may hold a name's letters too: at most kMaxChatChars characters and this many bytes (a length byte holds 255)
 inline constexpr size_t kMaxNoticeBytes = 240;
 /// A nickname and a guest's name: at most this many characters (the tag adds 7: "[ANTS1] "; the guest's suffix adds 8)
@@ -61,5 +64,14 @@ std::string guest_name(std::string_view raw, std::string_view fallback);
 
 /// Whether `pass` has the shape of a pass (kMaxPassChars at most, digits, a dot, 32 lower-case hex digits); the key and the clock decide whether it is a good one (the game server's name pass)
 bool valid_pass_shape(std::string_view pass);
+
+/// Whether `text` is a valid custom lobby room title on the wire (protocol 32): empty (default), or valid UTF-8
+/// printable ASCII / name-table letters, at most kMaxRoomTitleChars characters and kMaxRoomTitleBytes bytes,
+/// no '<' or '>', and no leading or trailing spaces.
+bool valid_room_title(std::string_view text);
+
+/// Strips control/invalid characters and '<' / '>', collapses consecutive spaces, trims ends, and clips to
+/// kMaxRoomTitleChars characters and kMaxRoomTitleBytes bytes. The result always satisfies valid_room_title().
+std::string sanitize_room_title(std::string_view text);
 
 }  // namespace ants::net

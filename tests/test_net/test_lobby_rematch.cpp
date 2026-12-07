@@ -86,8 +86,7 @@ Rematch rematch_of(const std::array<PlanKind, sim::MAX_PLAYERS>& plan, uint8_t t
     Rematch r;
     r.map_name = "TINY.LVL";
     r.plan = plan;
-    r.team_a = team_a;
-    r.team_b = team_b;
+    if (team_a != kNoTeam || team_b != kNoTeam) r.seat_teams = sim::pack_pair_2v2(team_a, team_b);
     r.people.push_back(Rematch::Person{0, "Ann", key_with(1), 1, static_cast<uint8_t>(kPlatformBrowser | kOsMacos)});
     r.people.push_back(Rematch::Person{1, "Bob", key_with(2), 2, static_cast<uint8_t>(kPlatformBrowser | kOsWindows)});
     return r;
@@ -106,7 +105,7 @@ void run_lobby_rematch_tests() {
             ASSERT_EQ(room.host.phase(), HostLobby::Phase::Begun);
             const Rematch r = room.host.rematch();
             ASSERT_EQ(r.map_name, std::string("TINY.LVL"));
-            ASSERT_TRUE(r.plan == (std::array<K, 4>{K::Open, K::Open, K::Easy, K::Nobody}) && r.team_a == 0 && r.team_b == 2 && r.mode == 0);
+            ASSERT_TRUE(r.plan == (std::array<K, 4>{K::Open, K::Open, K::Easy, K::Nobody}) && r.seat_teams == sim::pack_pair_2v2(0, 2) && r.mode == 0);
             ASSERT_EQ(r.people.size(), size_t{2});
             ASSERT_TRUE(r.people[0].seat == 0 && r.people[0].name == "Ann" && key_matches(r.people[0].key, keys.first) && r.people[0].order == 1u);
             ASSERT_TRUE(r.people[1].seat == 1 && r.people[1].name == "Bob" && key_matches(r.people[1].key, keys.second) && r.people[1].order == 2u);
@@ -149,8 +148,14 @@ void run_lobby_rematch_tests() {
             Rematch no_key = rematch_of({K::Open, K::Open, K::Open, K::Open});
             no_key.people[1].key = SeatKey{};
             ASSERT_TRUE(refused(no_key, lobby_room_config(145)));                                       // a person without a key
-            Rematch bad_teams = rematch_of({K::Open, K::Open, K::Open, K::Open}, 2, 1);
+            Rematch bad_teams = rematch_of({K::Open, K::Open, K::Open, K::Open});
+            bad_teams.seat_teams = 0x15;                                                                // 3 seats on Team 1 (invalid)
             ASSERT_TRUE(refused(bad_teams, lobby_room_config(146)));
+            bad_teams.seat_teams = 0x03;                                                                // illegal 2-bit role 3
+            ASSERT_TRUE(refused(bad_teams, lobby_room_config(146)));
+            Rematch bad_title = rematch_of({K::Open, K::Open, K::Open, K::Open});
+            bad_title.room_title = "Bad <script> Title";
+            ASSERT_TRUE(refused(bad_title, lobby_room_config(146)));
             Rematch nobody = rematch_of({K::Open, K::Open, K::Open, K::Open});
             nobody.people.clear();
             ASSERT_TRUE(refused(nobody, lobby_room_config(147)));
@@ -727,5 +732,38 @@ void run_lobby_rematch_tests() {
             Room next(lobby_room_config(163), false);
             ASSERT_TRUE(reopened(next, r) && !next.host.fog());
         }
+    } TEST_END();
+    TEST_CASE("N4.69 Protocol 32: Custom Room Title And Explicit 2v1v1 Seat Teams Survive Plan, SeatMove Swap, And Rematch/Reopen") {
+        HostLobby::Config hc = lobby_room_config(164);
+        hc.room_title = "Friday Night 2v1v1!";
+        Room room(hc);
+        PlanMsg plan = plan_of({K::Open, K::Open, K::Easy, K::Medium});
+        plan.seat_teams = sim::pack_single_pair(0, 1);                                                   // 2v1v1: Green+Red vs Blue vs Black
+        plan.room_title = "Updated 2v1v1 Room";
+        const auto keys = play_to_begun(room, plan);
+        ASSERT_FALSE(key_is_zero(keys.first) || key_is_zero(keys.second));
+        ASSERT_EQ(room.host.room().room_title, std::string("Updated 2v1v1 Room"));
+        ASSERT_EQ(room.host.room().seat_teams, sim::pack_single_pair(0, 1));
+        ASSERT_EQ(room.host.start_info().seat_teams, sim::pack_single_pair(0, 1));
+        const Rematch r = room.host.rematch();
+        ASSERT_EQ(r.room_title, std::string("Updated 2v1v1 Room"));
+        ASSERT_EQ(r.seat_teams, sim::pack_single_pair(0, 1));
+        Room next(lobby_room_config(165), false);
+        ASSERT_TRUE(reopened(next, r));
+        ASSERT_EQ(next.host.room().room_title, std::string("Updated 2v1v1 Room"));
+        ASSERT_EQ(next.host.room().seat_teams, sim::pack_single_pair(0, 1));
+        // SeatMove swaps 2-bit seat_teams slots so a player's team assignment follows them
+        const size_t ann = join_with(next, page_with_key("Ann", keys.first));
+        const size_t bob = join_with(next, page_with_key("Bob", keys.second));
+        next.run(200);
+        ASSERT_TRUE(next.guests[ann].lobby->request_seat_move(0, 3));
+        next.run(200);
+        ASSERT_EQ(next.host.room().seat_teams, sim::pack_single_pair(1, 3));
+        ASSERT_EQ(next.guests[bob].lobby->room().seat_teams, sim::pack_single_pair(1, 3));
+        ASSERT_EQ(next.guests[bob].lobby->room().room_title, std::string("Updated 2v1v1 Room"));
+        // HostLobby::set_teams updates seat_teams directly
+        next.host.set_teams(sim::StartTeams::from_seat_teams(sim::pack_two_pairs(0, 2, 1, 3)));
+        next.run(200);
+        ASSERT_EQ(next.guests[bob].lobby->room().seat_teams, sim::pack_two_pairs(0, 2, 1, 3));
     } TEST_END();
 }

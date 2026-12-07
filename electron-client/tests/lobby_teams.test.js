@@ -198,3 +198,58 @@ test('computeReadySummary tracks guest Ready Up transitions accurately', () => {
     allReady: true,
   });
 });
+
+test('Protocol 32 seatTeams supports FFA, 2v1, 2v1v1, 2v2, partial selections, and 1-click toggle/deselect', () => {
+  const active4 = [0, 1, 2, 3];
+  const active3 = [0, 1, 3];
+
+  // Start FFA (0)
+  let packed = 0;
+  assert.equal(teams.getTeamsModeLabel(packed, active4), 'FFA');
+  assert.equal(teams.formatSeatTeamsCliArg(packed, active4), 'ffa');
+
+  // Toggle Green (0) into Team 1 -> partial Team 1: 1/2
+  packed = teams.toggleSeatInTeam(packed, 0, teams.SEAT_TEAM.TEAM1, active4);
+  assert.equal(teams.seatTeamAt(packed, 0), teams.SEAT_TEAM.TEAM1);
+  assert.equal(teams.getTeamsModeLabel(packed, active4), 'Team 1: 1/2');
+
+  // Toggle Red (1) into Team 1 -> 2v1v1!
+  packed = teams.toggleSeatInTeam(packed, 1, teams.SEAT_TEAM.TEAM1, active4);
+  assert.equal(teams.getTeamsModeLabel(packed, active4), '2v1v1');
+  assert.equal(teams.formatSeatTeamsCliArg(packed, active4), '0+1-');
+  assert.equal(teams.formatSeatTeamsSummary(packed, active4), '2v1v1: Team 1 (Green + Red) vs Blue vs Black');
+
+  // Trying to add Blue (2) to full Team 1 (2/2) is ignored
+  assert.equal(teams.toggleSeatInTeam(packed, 2, teams.SEAT_TEAM.TEAM1, active4), packed);
+
+  // Add Blue (2) and Black (3) to Team 2 -> 2v2!
+  packed = teams.toggleSeatInTeam(packed, 2, teams.SEAT_TEAM.TEAM2, active4);
+  packed = teams.toggleSeatInTeam(packed, 3, teams.SEAT_TEAM.TEAM2, active4);
+  assert.equal(teams.getTeamsModeLabel(packed, active4), '2v2');
+  assert.equal(teams.formatSeatTeamsCliArg(packed, active4), '0+1');
+  assert.equal(teams.formatSeatTeamsSummary(packed, active4), '2v2: Team 1 (Green + Red) vs Team 2 (Blue + Black)');
+
+  // 1-click deselect Black (3) from Team 2 -> back to 2v1v1 (Blue becomes lone partial, effectively solo)
+  packed = teams.toggleSeatInTeam(packed, 3, teams.SEAT_TEAM.TEAM2, active4);
+  assert.equal(teams.seatTeamAt(packed, 3), teams.SEAT_TEAM.SOLO);
+  assert.equal(teams.getTeamsModeLabel(packed, active4), '2v1v1');
+
+  // 3-seat 2v1
+  const p3 = teams.packSinglePair(0, 3);
+  assert.equal(teams.getTeamsModeLabel(p3, active3), '2v1');
+  assert.equal(teams.formatSeatTeamsSummary(p3, active3), '2v1: Team 1 (Green + Black) vs Red');
+  assert.equal(teams.formatSeatTeamsCliArg(p3, active3), '0+3-');
+
+  // Parsing CLI specs roundtrips 2v1v1, 2v2, and t:ABCD
+  assert.equal(teams.parseTeamsSpecToPacked('0+1-'), teams.packSinglePair(0, 1));
+  assert.equal(teams.parseTeamsSpecToPacked('0+1'), teams.packPair2v2(0, 1));
+  assert.equal(teams.parseTeamsSpecToPacked('0+2,1+3'), teams.packTwoPairs(0, 2, 1, 3));
+  assert.equal(teams.parseTeamsSpecToPacked('t:1100'), teams.packSinglePair(0, 1));
+  assert.equal(teams.parseTeamsSpecToPacked('ffa'), 0);
+
+  // Validation rejects invalid 2-bit value 3 or >2 members per team
+  assert.equal(teams.validSeatTeams(0x03), false);
+  assert.equal(teams.validSeatTeams(0x15), false); // 3 seats on Team 1
+  assert.equal(teams.validSeatTeams(teams.packSinglePair(0, 1)), true);
+  assert.equal(teams.validSeatTeams(teams.packPair2v2(0, 1)), true);
+});

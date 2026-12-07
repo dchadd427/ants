@@ -315,8 +315,7 @@ inline std::string plan_text(const RoomMsg& r) {
     static const char kLetters[] = {'o', 'e', 'm', 'h', 'n'};
     std::string out;
     for (const PlanKind kind : r.plan) out += kLetters[static_cast<size_t>(kind)];
-    const bool none = r.team_a == kNoTeam && r.team_b == kNoTeam;
-    return out + " " + (none ? std::string("-") : std::to_string(static_cast<unsigned>(r.team_a)) + "+" + std::to_string(static_cast<unsigned>(r.team_b)));
+    return out + " " + (r.seat_teams == 0 ? std::string("-") : sim::start_teams_text(r.teams()));
 }
 
 // Which colors hold a game, as the room shows it: "1011" (the color of a page, of a guest whose seat is held and of nobody is 0)
@@ -331,8 +330,7 @@ inline PlanMsg plan_of(const std::array<PlanKind, sim::MAX_PLAYERS>& kinds, uint
     PlanMsg m;
     m.map_name = map;
     m.plan = kinds;
-    m.team_a = team_a;
-    m.team_b = team_b;
+    if (team_a != kNoTeam || team_b != kNoTeam) m.set_teams(sim::StartTeams{true, team_a, team_b});
     return m;
 }
 

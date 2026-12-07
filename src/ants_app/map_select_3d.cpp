@@ -10,6 +10,7 @@
 #include "ants_ai/bot_names.hpp"
 #include "ants_app/png_decode.hpp"
 #include "ants_assets/lvl_parser.hpp"
+#include "ants_net/name_rules.hpp"
 
 namespace fs = std::filesystem;
 
@@ -176,8 +177,10 @@ MapSelect3DLayout MapSelect3DLayout::compute(int32_t canvas_w, int32_t canvas_h)
     const int32_t chat_h = std::max(120, body_h - stack_gap - preview_h);
 
     lay.preview_card = LayoutRect{center_x, body_y, center_w, preview_h};
+    lay.room_title_box = LayoutRect{center_x + 10, body_y + 8, center_w - 20, 26};
     const int32_t preview_footer_h = 44;
     lay.preview_well = LayoutRect{center_x + 10, body_y + 10, center_w - 20, std::max(64, preview_h - preview_footer_h - 16)};
+    lay.preview_well_lobby = LayoutRect{center_x + 10, body_y + 40, center_w - 20, std::max(52, preview_h - preview_footer_h - 46)};
 
     lay.chat_card = LayoutRect{center_x, lay.preview_card.bottom() + stack_gap, center_w, chat_h};
     const int32_t chat_head_h = (chat_h >= 175) ? 32 : 26;
@@ -225,10 +228,10 @@ MapSelect3DLayout MapSelect3DLayout::compute(int32_t canvas_w, int32_t canvas_h)
         ry += seat_h + seat_gap;
     }
 
-    ry += 24;  // divider + "RULES" section header
+    ry += 20;  // divider + "RULES" section header
     const int32_t rule_h = 24;
-    const int32_t rule_gap = 5;
-    const int32_t ctrl_w = std::clamp((inner_w * 56) / 100, 118, 168);
+    const int32_t rule_gap = 4;
+    const int32_t ctrl_w = std::clamp((inner_w * 58) / 100, 122, 174);
     const int32_t ctrl_x = right_x + right_w - rpad - ctrl_w;
 
     // Mode: Highest Score | 187 Kills
@@ -239,26 +242,47 @@ MapSelect3DLayout MapSelect3DLayout::compute(int32_t canvas_w, int32_t canvas_h)
     lay.btn_mode_187 = LayoutRect{ctrl_x + mode_w1 + 4, ry + 1, mode_w2, rule_h - 2};
     ry += rule_h + rule_gap;
 
-    // Teams: FFA | 2v2
+    // Teams: dynamic mode pill + Clear / FFA button (replaces legacy 2v2 toggle)
     lay.rule_teams_row = LayoutRect{right_x + rpad, ry, inner_w, rule_h};
-    const int32_t team_w = (ctrl_w - 4) / 2;
-    lay.btn_teams_ffa = LayoutRect{ctrl_x, ry + 1, team_w, rule_h - 2};
-    lay.btn_teams_2v2 = LayoutRect{ctrl_x + team_w + 4, ry + 1, ctrl_w - team_w - 4, rule_h - 2};
+    const int32_t tm_pill_w = (ctrl_w * 56) / 100;
+    const int32_t tm_clr_w = ctrl_w - tm_pill_w - 4;
+    lay.teams_mode_pill = LayoutRect{ctrl_x, ry + 1, tm_pill_w, rule_h - 2};
+    lay.btn_teams_clear = LayoutRect{ctrl_x + tm_pill_w + 4, ry + 1, tm_clr_w, rule_h - 2};
+    ry += rule_h + rule_gap;
+
+    // Team 1 & Team 2 colony color swatch selector rows (Preview 2)
+    const int32_t sw_size = 18;
+    const int32_t sw_gap = 5;
+    const int32_t sw_total = 4 * sw_size + 3 * sw_gap;
+    const int32_t sw_left = std::max(right_x + rpad + 78, ctrl_x + std::max(0, (ctrl_w - sw_total) / 2) - 10);
+
+    lay.rule_team1_row = LayoutRect{right_x + rpad, ry, inner_w, rule_h};
+    for (int c = 0; c < 4; ++c) {
+        lay.team1_swatches[static_cast<size_t>(c)] =
+            LayoutRect{sw_left + c * (sw_size + sw_gap), ry + (rule_h - sw_size) / 2, sw_size, sw_size};
+    }
+    ry += rule_h + rule_gap;
+
+    lay.rule_team2_row = LayoutRect{right_x + rpad, ry, inner_w, rule_h};
+    for (int c = 0; c < 4; ++c) {
+        lay.team2_swatches[static_cast<size_t>(c)] =
+            LayoutRect{sw_left + c * (sw_size + sw_gap), ry + (rule_h - sw_size) / 2, sw_size, sw_size};
+    }
     ry += rule_h + rule_gap;
 
     // Time Limit (readout pill)
     lay.rule_time_row = LayoutRect{right_x + rpad, ry, inner_w, rule_h};
     ry += rule_h + rule_gap;
 
-    // Fog of War: On | Off (STRICTLY NO 2D Classic toggle!)
+    // Fog of War: Off | On (STRICTLY NO 2D Classic toggle!)
     lay.rule_fog_row = LayoutRect{right_x + rpad, ry, inner_w, rule_h};
     const int32_t fog_w = (ctrl_w - 4) / 2;
-    lay.btn_fog_on = LayoutRect{ctrl_x, ry + 1, fog_w, rule_h - 2};
-    lay.btn_fog_off = LayoutRect{ctrl_x + fog_w + 4, ry + 1, ctrl_w - fog_w - 4, rule_h - 2};
+    lay.btn_fog_off = LayoutRect{ctrl_x, ry + 1, fog_w, rule_h - 2};
+    lay.btn_fog_on = LayoutRect{ctrl_x + fog_w + 4, ry + 1, ctrl_w - fog_w - 4, rule_h - 2};
 
     const int32_t start_h = 38;
     lay.btn_start = LayoutRect{right_x + rpad, lay.right_card.bottom() - start_h - 10, inner_w, start_h};
-    lay.notice_box = LayoutRect{right_x + rpad, lay.btn_start.y - 30, inner_w, 24};
+    lay.notice_box = LayoutRect{right_x + rpad, lay.btn_start.y - 28, inner_w, 22};
     return lay;
 }
 
@@ -436,6 +460,8 @@ void MapSelect3D::enter(bool animate) noexcept {
     hovered_ = HitTarget{};
     pressed_ = HitTarget{};
     locked_ = false;
+    room_title_dirty_ = false;
+    room_title_debounce_sec_ = 0.0f;
     chat_tab_ = MatchChatTab::Room;
     hub_chat_.set_input_focused(false);
     room_rate_limiter_.reset();
@@ -450,6 +476,10 @@ void MapSelect3D::set_room_view(const MapSelectScreen::RoomView& room) {
     room_slot_states_.fill(net::SlotState::Empty);
     if (!room_.networked) {
         lobby_meta_ = LobbyRoomMeta{};
+        lobby_meta_.seat_teams = seat_teams_;
+        room_title_input_.clear();
+        room_title_dirty_ = false;
+        room_title_debounce_sec_ = 0.0f;
     }
     if (!room_.map_file.empty() && (is_guest() || leads_server_room()) &&
         (room_.map_file != prev_map || selected_map_filename() != room_.map_file)) {
@@ -467,7 +497,53 @@ void MapSelect3D::set_room_slot_states(const std::array<net::SlotState, 4>& stat
 
 void MapSelect3D::set_lobby_room_meta(const LobbyRoomMeta& meta) {
     lobby_meta_ = meta;
+    seat_teams_ = sim::valid_seat_teams(meta.seat_teams) ? meta.seat_teams : uint8_t{0};
+    lobby_meta_.seat_teams = seat_teams_;
+    if (focus_ != Focus::RoomTitle && !room_title_dirty_) {
+        room_title_input_ = meta.room_title;
+    }
     if (meta.lobby) hub_enabled_ = true;
+}
+
+uint8_t MapSelect3D::active_roster_mask() const noexcept {
+    uint8_t mask = 0;
+    const bool is_lobby = room_.networked && lobby_meta_.lobby;
+    for (uint8_t s = 0; s < 4; ++s) {
+        bool active = false;
+        if (!room_.networked) {
+            active = (s == local_seat_) || (seat_choices_[s] != SeatChoice::Empty);
+        } else if (is_lobby) {
+            active = is_occupied_human(s) || (lobby_meta_.seats[s].plan != net::PlanKind::Nobody);
+        } else {
+            active = room_.seats[s].occupied || (seat_choices_[s] != SeatChoice::Empty);
+        }
+        if (active) mask = static_cast<uint8_t>(mask | (1u << s));
+    }
+    return mask;
+}
+
+void MapSelect3D::set_room_title(const std::string& title) {
+    const std::string clean = net::sanitize_room_title(title);
+    lobby_meta_.room_title = clean;
+    if (focus_ != Focus::RoomTitle) {
+        room_title_input_ = clean;
+        room_title_dirty_ = false;
+        room_title_debounce_sec_ = 0.0f;
+    }
+}
+
+MapSelect3DAction MapSelect3D::take_pending_action() {
+    MapSelect3DAction act{};
+    if (room_title_dirty_ && room_title_debounce_sec_ <= 0.0f && leads_open_lobby()) {
+        room_title_dirty_ = false;
+        const std::string clean = net::sanitize_room_title(room_title_input_);
+        if (clean != lobby_meta_.room_title) {
+            lobby_meta_.room_title = clean;
+            act.kind = MapSelect3DActionKind::RoomTitleChanged;
+            act.text = clean;
+        }
+    }
+    return act;
 }
 
 void MapSelect3D::set_active_chat_tab(MatchChatTab tab) noexcept {
@@ -714,6 +790,9 @@ void MapSelect3D::update(float dt_seconds) noexcept {
     pulse_sec_ += dt;
     swallow_t_char_ = false;
     transition_.update(dt);
+    if (room_title_dirty_ && room_title_debounce_sec_ > 0.0f) {
+        room_title_debounce_sec_ = std::max(0.0f, room_title_debounce_sec_ - dt);
+    }
     if (hub_enabled_) {
         hub_chat_.update(dt);
     }
@@ -733,6 +812,7 @@ MapSelect3D::HitTarget MapSelect3D::hit_test(int32_t x, int32_t y, const MapSele
         if (leads_open_lobby()) {
             if (lay.btn_vis_public.contains(x, y)) return HitTarget{HitKind::VisPublic, -1};
             if (lay.btn_vis_private.contains(x, y)) return HitTarget{HitKind::VisPrivate, -1};
+            if (lay.room_title_box.contains(x, y)) return HitTarget{HitKind::RoomTitleBox, -1};
         }
     }
     for (int i = 0; i < 3; ++i) {
@@ -776,8 +856,11 @@ MapSelect3D::HitTarget MapSelect3D::hit_test(int32_t x, int32_t y, const MapSele
     }
     if (lay.btn_mode_score.contains(x, y)) return HitTarget{HitKind::ModeScore, -1};
     if (lay.btn_mode_187.contains(x, y)) return HitTarget{HitKind::Mode187, -1};
-    if (lay.btn_teams_ffa.contains(x, y)) return HitTarget{HitKind::TeamsFfa, -1};
-    if (lay.btn_teams_2v2.contains(x, y)) return HitTarget{HitKind::Teams2v2, -1};
+    if (lay.btn_teams_clear.contains(x, y)) return HitTarget{HitKind::TeamsClear, -1};
+    for (int c = 0; c < 4; ++c) {
+        if (lay.team1_swatches[static_cast<size_t>(c)].contains(x, y)) return HitTarget{HitKind::Team1Swatch, -1, c};
+        if (lay.team2_swatches[static_cast<size_t>(c)].contains(x, y)) return HitTarget{HitKind::Team2Swatch, -1, c};
+    }
     if (lay.btn_fog_on.contains(x, y)) return HitTarget{HitKind::FogOn, -1};
     if (lay.btn_fog_off.contains(x, y)) return HitTarget{HitKind::FogOff, -1};
     if (lay.btn_start.contains(x, y)) return HitTarget{HitKind::StartMatch, -1};
@@ -829,6 +912,15 @@ bool MapSelect3D::on_mouse_down(int32_t x, int32_t y, uint8_t button, int32_t ca
     hovered_ = hit_test(x, y, lay);
     pressed_ = hovered_;
 
+    const bool was_title_focused = (focus_ == Focus::RoomTitle);
+    if (hovered_.kind == HitKind::RoomTitleBox && leads_open_lobby()) {
+        focus_ = Focus::RoomTitle;
+        swallow_t_char_ = false;
+        return true;
+    }
+    if (was_title_focused && room_title_dirty_) {
+        room_title_debounce_sec_ = 0.0f;
+    }
     if (hovered_.kind == HitKind::SearchBox) {
         focus_ = Focus::Search;
         swallow_t_char_ = false;
@@ -978,6 +1070,9 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
                     notice_ = "Turn off Fog of War to add bots.";
                 }
                 lobby_meta_.seats[seat].plan = static_cast<net::PlanKind>(next);
+                const uint8_t masked = sim::mask_seat_teams_to_roster(seat_teams_, active_roster_mask());
+                seat_teams_ = masked;
+                lobby_meta_.seat_teams = masked;
                 act.kind = MapSelect3DActionKind::SeatPlanChanged;
                 act.seat = seat;
                 act.value = next;
@@ -988,6 +1083,8 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
                 if (room_.is_host || room_.leader) {
                     const uint8_t next = static_cast<uint8_t>((static_cast<uint8_t>(seat_choices_[seat]) + 1u) % kSeatChoiceCount);
                     seat_choices_[seat] = static_cast<SeatChoice>(next);
+                    seat_teams_ = sim::mask_seat_teams_to_roster(seat_teams_, active_roster_mask());
+                    lobby_meta_.seat_teams = seat_teams_;
                     act.kind = MapSelect3DActionKind::SeatBotChanged;
                     act.seat = seat;
                     act.value = next;
@@ -997,6 +1094,8 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
             if (seat == local_seat_) return act;
             const uint8_t next = static_cast<uint8_t>((static_cast<uint8_t>(seat_choices_[seat]) + 1u) % kSeatChoiceCount);
             seat_choices_[seat] = static_cast<SeatChoice>(next);
+            seat_teams_ = sim::mask_seat_teams_to_roster(seat_teams_, active_roster_mask());
+            lobby_meta_.seat_teams = seat_teams_;
             act.kind = MapSelect3DActionKind::SeatBotChanged;
             act.seat = seat;
             act.value = next;
@@ -1016,20 +1115,28 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
                 act.value = 1;
             }
             return act;
-        case HitKind::TeamsFfa:
-            if (can_change_rules() && lobby_meta_.teams_2v2) {
-                lobby_meta_.teams_2v2 = false;
+        case HitKind::TeamsClear:
+            if (can_change_rules() && seat_teams_ != 0) {
+                seat_teams_ = 0;
+                lobby_meta_.seat_teams = 0;
                 act.kind = MapSelect3DActionKind::TeamsChanged;
-                act.flag = false;
+                act.value = 0;
             }
             return act;
-        case HitKind::Teams2v2:
-            if (can_change_rules() && !lobby_meta_.teams_2v2) {
-                lobby_meta_.teams_2v2 = true;
+        case HitKind::Team1Swatch:
+        case HitKind::Team2Swatch: {
+            if (!can_change_rules() || now.sub_index < 0 || now.sub_index >= 4) return act;
+            const uint8_t seat = static_cast<uint8_t>(now.sub_index);
+            const uint8_t target_team = (now.kind == HitKind::Team1Swatch) ? sim::kSeatTeam1 : sim::kSeatTeam2;
+            const uint8_t next = sim::toggle_seat_in_team(seat_teams_, seat, target_team, active_roster_mask());
+            if (next != seat_teams_) {
+                seat_teams_ = next;
+                lobby_meta_.seat_teams = next;
                 act.kind = MapSelect3DActionKind::TeamsChanged;
-                act.flag = true;
+                act.value = next;
             }
             return act;
+        }
         case HitKind::FogOn:
             if (can_change_rules() && !fog_of_war_) {
                 if (room_.networked && lobby_meta_.lobby && lobby_has_any_bot()) {
@@ -1106,6 +1213,40 @@ MapSelect3DAction MapSelect3D::on_key(SDL_Keycode key, uint16_t modifiers, bool 
         return act;
     }
 
+    if (focus_ == Focus::RoomTitle) {
+        if (key == SDLK_ESCAPE || key == SDLK_RETURN || key == SDLK_KP_ENTER) {
+            focus_ = Focus::None;
+            room_title_dirty_ = false;
+            room_title_debounce_sec_ = 0.0f;
+            if (leads_open_lobby()) {
+                const std::string clean = net::sanitize_room_title(room_title_input_);
+                room_title_input_ = clean;
+                if (clean != lobby_meta_.room_title) {
+                    lobby_meta_.room_title = clean;
+                    act.kind = MapSelect3DActionKind::RoomTitleChanged;
+                    act.text = clean;
+                }
+            }
+            return act;
+        }
+        if (key == SDLK_BACKSPACE) {
+            if (accel) {
+                room_title_input_.clear();
+            } else if (!room_title_input_.empty()) {
+                // Pop one UTF-8 code point cleanly
+                while (!room_title_input_.empty()) {
+                    const uint8_t b = static_cast<uint8_t>(room_title_input_.back());
+                    room_title_input_.pop_back();
+                    if ((b & 0xC0u) != 0x80u) break;
+                }
+            }
+            room_title_dirty_ = true;
+            room_title_debounce_sec_ = 0.5f;
+            return act;
+        }
+        return act;
+    }
+
     if (focus_ == Focus::Chat) {
         if (key == SDLK_ESCAPE) {
             focus_ = Focus::None;
@@ -1168,6 +1309,29 @@ void MapSelect3D::on_text(const std::string& text) {
         return;
     }
     swallow_t_char_ = false;
+
+    if (focus_ == Focus::RoomTitle) {
+        std::vector<uint32_t> cur_pts;
+        net::decode_utf8(room_title_input_, cur_pts);
+        std::vector<uint32_t> add_pts;
+        if (!net::decode_utf8(text, add_pts)) return;
+        bool added = false;
+        for (const uint32_t cp : add_pts) {
+            if (!net::is_name_code_point(cp) || cp == '<' || cp == '>') continue;
+            if (cur_pts.size() >= net::kMaxRoomTitleChars) break;
+            std::string piece;
+            net::append_utf8(piece, cp);
+            if (room_title_input_.size() + piece.size() > net::kMaxRoomTitleBytes) break;
+            room_title_input_ += piece;
+            cur_pts.push_back(cp);
+            added = true;
+        }
+        if (added) {
+            room_title_dirty_ = true;
+            room_title_debounce_sec_ = 0.5f;
+        }
+        return;
+    }
 
     for (char ch : text) {
         const unsigned char c = static_cast<unsigned char>(ch);

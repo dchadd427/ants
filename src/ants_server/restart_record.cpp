@@ -67,6 +67,7 @@ constexpr size_t kMaxStartBytes = 2048;
 constexpr uint16_t kLastProtocolWithoutStartTeams = 12;           // (protocol 13 added the two team bytes to the Start message)
 constexpr uint16_t kLastProtocolWithoutStartPlatforms = 14;       // (protocol 15 added the four platform bytes at the end of it)
 constexpr uint16_t kLastProtocolWithoutStartMode = 16;            // (protocol 17 added the mode byte at the very end of it)
+constexpr uint16_t kLastProtocolWithTeamPair = 31;                // (protocol 32 replaced the two team bytes with one packed seat_teams byte)
 constexpr size_t kMaxBots = sim::MAX_PLAYERS;
 
 bool printable(const std::string& s, size_t max_chars, bool allow_empty) {
@@ -201,26 +202,66 @@ bool decode_restart_head(const uint8_t* payload, size_t size, RestartHead& out, 
     if (!r.ok() || start_len == 0 || start_len > kMaxStartBytes) return bad("the head of the record has a start message of an impossible size");
     const uint8_t* start_bytes = r.take(start_len);
     if (start_bytes == nullptr) return bad("the head of the record is cut short");
-    if (!net::decode(start_bytes, start_len, h.start)) {
-        // the Start of an older protocol lacks what later ones added at its end (protocol 13: the two team bytes, 15: four platform bytes, 17: the mode byte): with them added as "no teams", "not told" and
-        // "the original's mode" it reads, and judge_record then refuses the record for its protocol (kept for a day, the room fails and says why). Only the layouts that a release wrote are read, each
-        // for its own protocols: the Start of protocol 12 has none of them, the Start of protocols 13 and 14 has the team bytes only, the Start of protocols 15 and 16 has the platforms too
+    const uint16_t protocol = h.identity.protocol;
+    const bool legacy_start = protocol >= kLastProtocolWithoutStartTeams && protocol <= kLastProtocolWithTeamPair;
+    if (!legacy_start) {
+        if (!net::decode(start_bytes, start_len, h.start)) return bad("the start message in the record is not one");
+    } else {
+        // the Start of an older protocol lacks later fields or used the 2-byte team pair (protocols 13 - 31) instead of protocol 32's 1-byte seat_teams:
+        // convert known historical layouts into protocol 32's Start layout so judge_record can refuse the record cleanly for its protocol.
         bool read = false;
-        const uint16_t protocol = h.identity.protocol;
         const bool lacks_teams = protocol == kLastProtocolWithoutStartTeams;
         const bool lacks_platforms = lacks_teams || (protocol > kLastProtocolWithoutStartTeams && protocol <= kLastProtocolWithoutStartPlatforms);
         const bool lacks_mode = lacks_platforms || (protocol > kLastProtocolWithoutStartPlatforms && protocol <= kLastProtocolWithoutStartMode);
-        if (lacks_mode) {
+        const bool has_legacy_pair = protocol > kLastProtocolWithoutStartTeams && protocol <= kLastProtocolWithTeamPair;
+        if (lacks_teams) {
             std::vector<uint8_t> widened(start_bytes, start_bytes + start_len);
-            if (lacks_teams) {
-                widened.push_back(net::kNoTeam);
-                widened.push_back(net::kNoTeam);
-            }
-            if (lacks_platforms) {
-                for (size_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) widened.push_back(net::kPlatformUnknown);
-            }
+            widened.push_back(0);                                                       // seat_teams = FFA
+            for (size_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) widened.push_back(net::kPlatformUnknown);
             widened.push_back(static_cast<uint8_t>(sim::GameMode::HighestScore));
             read = net::decode(widened.data(), widened.size(), h.start);
+        } else if (has_legacy_pair) {
+            const size_t tail_bytes = lacks_platforms ? size_t{0} : (lacks_mode ? size_t{4} : size_t{5});
+            if (start_len > tail_bytes + 2u) {
+                const size_t pair_pos = start_len - tail_bytes - 2u;
+                const uint8_t team_a = start_bytes[pair_pos];
+                const uint8_t team_b = start_bytes[pair_pos + 1u];
+                uint8_t roster = 0;
+                if (start_bytes[0] == static_cast<uint8_t>(net::MsgType::Start)) {
+                    net::ByteReader sr(start_bytes + 1, start_len - 1);
+                    (void)sr.u32();
+                    (void)sr.str8();
+                    (void)sr.u64();
+                    (void)sr.u8();
+                    roster = sr.u8();
+                    if (!sr.ok()) roster = 0;
+                }
+                uint8_t packed = 0;
+                bool pair_ok = false;
+                if (team_a == net::kNoTeam && team_b == net::kNoTeam) {
+                    pair_ok = true;
+                } else if (team_a < sim::MAX_PLAYERS && team_b < sim::MAX_PLAYERS && team_a != team_b) {
+                    const sim::StartTeamsPlan plan = sim::plan_start_teams(sim::StartTeams{true, team_a, team_b}, roster);
+                    if (plan.why.empty()) {
+                        packed = sim::pack_start_teams_plan(plan.pairs);
+                        pair_ok = true;
+                    }
+                }
+                if (pair_ok) {
+                    std::vector<uint8_t> converted;
+                    converted.reserve(start_len + 5u);
+                    converted.insert(converted.end(), start_bytes, start_bytes + pair_pos);
+                    converted.push_back(packed);
+                    converted.insert(converted.end(), start_bytes + pair_pos + 2u, start_bytes + start_len);
+                    if (lacks_platforms) {
+                        for (size_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) converted.push_back(net::kPlatformUnknown);
+                    }
+                    if (lacks_mode) {
+                        converted.push_back(static_cast<uint8_t>(sim::GameMode::HighestScore));
+                    }
+                    read = net::decode(converted.data(), converted.size(), h.start);
+                }
+            }
         }
         if (!read) return bad("the start message in the record is not one");
     }

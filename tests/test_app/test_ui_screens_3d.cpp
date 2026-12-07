@@ -7,6 +7,7 @@
 #include "ants_app/gl_api.hpp"
 #include "ants_app/hub_chat_panel_3d.hpp"
 #include "ants_app/hud.hpp"
+#include "ants_app/lobby_directory.hpp"
 #include "ants_app/map_preview.hpp"
 #include "ants_app/map_select_3d.hpp"
 #include "ants_app/menu_backdrop_3d.hpp"
@@ -1170,22 +1171,17 @@ int main(int argc, char* argv[]) {
     } TEST_END();
 
     // 7. Live SDL2 OpenGL 3.3 Core integration, instant 3D startup & captures
-    if (!require_gl && is_dummy_driver_env()) {
+    const bool skip_dummy = (!require_gl && is_dummy_driver_env());
+    const std::string models_dir = skip_dummy ? std::string() : ants::app::render3d::discover_models_3d_dir({}, {});
+    if (skip_dummy) {
         std::cout << "  [SKIP] live OpenGL 3D UI screens & fly-in tests skipped under SDL_VIDEODRIVER=dummy\n";
-        std::cout << "test_ui_screens_3d: " << g_test_count << " tests, " << g_assert_count
-                  << " assertions, " << g_test_failures << " failures\n";
-        return g_test_failures == 0 ? 0 : 1;
-    }
-
-    const std::string models_dir = ants::app::render3d::discover_models_3d_dir({}, {});
-    if (models_dir.empty()) {
+    } else if (models_dir.empty()) {
         if (require_gl) {
             std::cerr << "FAIL: --require-gl set but assets/models_3d/ was not found\n";
             return 1;
         }
         std::cout << "  [SKIP] assets/models_3d/ not present; skipping live OpenGL 3D UI screens test\n";
-        return g_test_failures == 0 ? 0 : 1;
-    }
+    } else {
 
     TEST_CASE("Live SDL2 OpenGL 3.3 Core renders StartMenu3D, MapSelect3D + Room Chat, and 1.1s Opening Fly-In") {
         ants::assets::AssetArchive archive;
@@ -1627,6 +1623,7 @@ int main(int argc, char* argv[]) {
         app.shutdown();
         std::filesystem::remove(tmp_ini, ec);
     } TEST_END();
+    }
 
     // 9. ChatRateLimiter (Hub & Room/Match profiles) + HUD::send_chat soft rate-limit notice
     TEST_CASE("ChatRateLimiter enforces Hub and Room/Match budgets and HUD::send_chat posts soft rate-limit feedback") {
@@ -1787,19 +1784,19 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(panel.active_rate_notice().empty());
     } TEST_END();
 
-    // 11. OnlineLobbies3D browser: Open Public join, Locked Private secrecy, Live Match, Next Available tiles
-    TEST_CASE("OnlineLobbies3D renders cross-play room cards, hides private codes, and handles host/join/code actions") {
+    // 11. OnlineLobbies3D browser (Preview 3): + Quick Host, optional room title, custom public/live titles, private secrecy, NO NEXT AVAILABLE ROOMS
+    TEST_CASE("OnlineLobbies3D renders + Quick Host, optional room title, custom public/live room titles, hides private codes/titles, and omits NEXT AVAILABLE ROOMS") {
         ants::app::ui_3d::OnlineLobbies3D ol;
         ol.enter(false);
         ants::app::ui_3d::LobbyDirectoryView dir{};
         dir.next_host_slot = 5u;
-        dir.next_available_slots = {5u, 6u, 7u};
         dir.open_count = 1u;
         dir.active_count = 3u;
 
         ants::app::ui_3d::LobbyCardView c_pub{};
         c_pub.kind = ants::app::ui_3d::LobbyCardKind::OpenPublic;
         c_pub.slot_number = 1u; c_pub.room_code = "room-1";
+        c_pub.room_title = "Friday Night 2v1v1!";
         c_pub.map_file = "TREASURE.LVL"; c_pub.map_title = "TREASURE";
         c_pub.host_name = "Maya"; c_pub.host_platform = ants::app::ui_3d::HubClientPlatform::Web;
         c_pub.people = 1u; c_pub.capacity = 4u; c_pub.seat_occupied = {true, false, false, false};
@@ -1807,6 +1804,7 @@ int main(int argc, char* argv[]) {
         ants::app::ui_3d::LobbyCardView c_priv{};
         c_priv.kind = ants::app::ui_3d::LobbyCardKind::LockedPrivate;
         c_priv.slot_number = 3u; c_priv.room_code = "p3-secret";
+        c_priv.room_title = "Hidden Clan Scrim";
         c_priv.map_file = "GAUNTLET.LVL"; c_priv.map_title = "GAUNTLET";
         c_priv.host_name = "Kev"; c_priv.host_platform = ants::app::ui_3d::HubClientPlatform::Desktop;
         c_priv.people = 2u; c_priv.capacity = 4u;
@@ -1814,6 +1812,7 @@ int main(int argc, char* argv[]) {
         ants::app::ui_3d::LobbyCardView c_live{};
         c_live.kind = ants::app::ui_3d::LobbyCardKind::LiveMatch;
         c_live.slot_number = 4u; c_live.map_file = "ISLANDS.LVL"; c_live.map_title = "ISLANDS";
+        c_live.room_title = "Weekend Cup Finals";
         c_live.elapsed_seconds = 252u; c_live.live_summary = "Sam [Web] vs Alex [Desktop]";
 
         dir.cards = {c_pub, c_priv, c_live};
@@ -1822,31 +1821,36 @@ int main(int argc, char* argv[]) {
         RecordingRenderer rec;
         ol.render(rec, 1280, 720, true);
         ASSERT_TRUE(rec.has_text("ONLINE LOBBIES"));
-        ASSERT_TRUE(rec.has_text("TREASURE"));
+        ASSERT_TRUE(rec.has_text("+ Quick Host"));
+        ASSERT_TRUE(rec.has_text_substr("Friday Night 2v1v1!"));
+        ASSERT_TRUE(rec.has_text_substr("Weekend Cup Finals"));
         ASSERT_TRUE(rec.has_text("Private"));
         ASSERT_TRUE(rec.has_text("Code required"));
-        ASSERT_FALSE(rec.has_text_substr("p3-secret"));  // Private join code MUST never be displayed
+        ASSERT_FALSE(rec.has_text_substr("p3-secret"));          // Private join code MUST never be displayed
+        ASSERT_FALSE(rec.has_text_substr("Hidden Clan Scrim"));  // Private room title MUST never be displayed
         ASSERT_TRUE(rec.has_text_substr("LIVE"));
         ASSERT_TRUE(rec.has_text("In Progress"));
-        ASSERT_TRUE(rec.has_text("+ Lobby #5"));
-        ASSERT_TRUE(rec.has_text("+ Lobby #6"));
-        ASSERT_TRUE(rec.has_text("+ Lobby #7"));
+        ASSERT_FALSE(rec.has_text_substr("NEXT AVAILABLE ROOMS"));
+        ASSERT_FALSE(rec.has_text("+ Lobby #5"));
 
         const auto lay = ol.compute_layout(1280, 720, &rec);
         ASSERT_TRUE(ol.on_mouse_down(lay.btn_vis_private.x + 8, lay.btn_vis_private.y + 8, SDL_BUTTON_LEFT, 1280, 720));
         ol.on_mouse_up(lay.btn_vis_private.x + 8, lay.btn_vis_private.y + 8, SDL_BUTTON_LEFT, 1280, 720);
         ASSERT_TRUE(ol.is_host_private());
 
+        // Enter optional room title (sanitizes forbidden < > chars) and click + Quick Host
+        ASSERT_TRUE(ol.on_mouse_down(lay.title_input.x + 10, lay.title_input.y + 10, SDL_BUTTON_LEFT, 1280, 720));
+        ol.on_mouse_up(lay.title_input.x + 10, lay.title_input.y + 10, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_TRUE(ol.is_title_focused());
+        ol.on_text("Casual <2v1v1> Fun");
+        ASSERT_EQ(ol.title_input_text(), std::string("Casual 2v1v1 Fun"));
+
         ASSERT_TRUE(ol.on_mouse_down(lay.btn_host_next.x + 12, lay.btn_host_next.y + 12, SDL_BUTTON_LEFT, 1280, 720));
         const auto host_act = ol.on_mouse_up(lay.btn_host_next.x + 12, lay.btn_host_next.y + 12, SDL_BUTTON_LEFT, 1280, 720);
         ASSERT_EQ(host_act.kind, ants::app::ui_3d::OnlineLobbiesActionKind::HostNextAvailable);
         ASSERT_EQ(host_act.slot, 5u);
         ASSERT_TRUE(host_act.is_private);
-
-        ASSERT_TRUE(ol.on_mouse_down(lay.next_tiles[1].x + 12, lay.next_tiles[1].y + 10, SDL_BUTTON_LEFT, 1280, 720));
-        const auto tile_act = ol.on_mouse_up(lay.next_tiles[1].x + 12, lay.next_tiles[1].y + 10, SDL_BUTTON_LEFT, 1280, 720);
-        ASSERT_EQ(tile_act.kind, ants::app::ui_3d::OnlineLobbiesActionKind::HostInSlot);
-        ASSERT_EQ(tile_act.slot, 6u);
+        ASSERT_EQ(host_act.text, std::string("Casual 2v1v1 Fun"));
 
         ASSERT_TRUE(ol.on_mouse_down(lay.code_input.x + 10, lay.code_input.y + 10, SDL_BUTTON_LEFT, 1280, 720));
         ol.on_text("p3-abc123");
@@ -1926,7 +1930,7 @@ int main(int argc, char* argv[]) {
             ASSERT_EQ(pa.value, want);
         }
 
-        // Kick guest Maya on seat 1, toggle Teams 2v2, toggle Visibility Private, Copy code
+        // Kick guest Maya on seat 1, pick Team 1 (Green + Red -> 2v1v1) & Team 2 (Blue + Black -> 2v2) & Clear / FFA, toggle Visibility Private, Copy code
         ASSERT_TRUE(ms.can_kick_seat(1u));
         ASSERT_FALSE(ms.can_kick_seat(0u));
         ASSERT_TRUE(ms.on_mouse_down(lay.seat_kick_btns[1].x + 4, lay.seat_kick_btns[1].y + 4, SDL_BUTTON_LEFT, 1280, 720));
@@ -1934,10 +1938,42 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(ka.kind, ants::app::ui_3d::MapSelect3DActionKind::KickSeat);
         ASSERT_EQ(ka.seat, uint8_t{1});
 
-        ASSERT_TRUE(ms.on_mouse_down(lay.btn_teams_2v2.x + 8, lay.btn_teams_2v2.y + 8, SDL_BUTTON_LEFT, 1280, 720));
-        const auto tma = ms.on_mouse_up(lay.btn_teams_2v2.x + 8, lay.btn_teams_2v2.y + 8, SDL_BUTTON_LEFT, 1280, 720);
-        ASSERT_EQ(tma.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
-        ASSERT_TRUE(tma.flag);
+        // Fog of War toggle order: Off on the left, On on the right (#46)
+        ASSERT_TRUE(lay.btn_fog_off.x < lay.btn_fog_on.x);
+
+        // Team 1 / Team 2 color swatch selector (Preview 2): pick Green & Red on Team 1 -> 2v1v1!
+        ASSERT_TRUE(ms.on_mouse_down(lay.team1_swatches[0].x + 4, lay.team1_swatches[0].y + 4, SDL_BUTTON_LEFT, 1280, 720));
+        const auto t1_0 = ms.on_mouse_up(lay.team1_swatches[0].x + 4, lay.team1_swatches[0].y + 4, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(t1_0.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
+        ASSERT_EQ(t1_0.value, ants::sim::set_seat_team(0, 0, ants::sim::kSeatTeam1));
+
+        ASSERT_TRUE(ms.on_mouse_down(lay.team1_swatches[1].x + 4, lay.team1_swatches[1].y + 4, SDL_BUTTON_LEFT, 1280, 720));
+        const auto t1_1 = ms.on_mouse_up(lay.team1_swatches[1].x + 4, lay.team1_swatches[1].y + 4, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(t1_1.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
+        ASSERT_EQ(t1_1.value, ants::sim::pack_single_pair(0, 1));
+
+        // Render with 2v1v1 active and check [T1] / Solo badges and Team 1 / Team 2 rows
+        rec.clear();
+        ms.render(rec, meta, 1280, 720, true);
+        ASSERT_TRUE(rec.has_text("2v1v1"));
+        ASSERT_TRUE(rec.has_text("Team 1"));
+        ASSERT_TRUE(rec.has_text("Team 2"));
+        ASSERT_TRUE(rec.has_text("Clear / FFA"));
+
+        // Clear / FFA resets seat_teams to 0
+        ASSERT_TRUE(ms.on_mouse_down(lay.btn_teams_clear.x + 8, lay.btn_teams_clear.y + 6, SDL_BUTTON_LEFT, 1280, 720));
+        const auto tclr = ms.on_mouse_up(lay.btn_teams_clear.x + 8, lay.btn_teams_clear.y + 6, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(tclr.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
+        ASSERT_EQ(tclr.value, uint8_t{0});
+
+        // Leader edits center-top room title strip and commits with Enter
+        ASSERT_TRUE(ms.on_mouse_down(lay.room_title_box.x + 12, lay.room_title_box.y + 10, SDL_BUTTON_LEFT, 1280, 720));
+        ms.on_mouse_up(lay.room_title_box.x + 12, lay.room_title_box.y + 10, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_TRUE(ms.is_room_title_focused());
+        ms.on_text("Pro <2v1v1> Arena");
+        const auto title_act = ms.on_key(SDLK_RETURN, 0, false);
+        ASSERT_EQ(title_act.kind, ants::app::ui_3d::MapSelect3DActionKind::RoomTitleChanged);
+        ASSERT_EQ(title_act.text, std::string("Pro 2v1v1 Arena"));
 
         ASSERT_TRUE(ms.on_mouse_down(lay.btn_vis_private.x + 8, lay.btn_vis_private.y + 8, SDL_BUTTON_LEFT, 1280, 720));
         const auto va = ms.on_mouse_up(lay.btn_vis_private.x + 8, lay.btn_vis_private.y + 8, SDL_BUTTON_LEFT, 1280, 720);
@@ -1971,6 +2007,56 @@ int main(int argc, char* argv[]) {
         rec.clear();
         ms.render(rec, meta, 1280, 720, true);
         ASSERT_TRUE(rec.has_text_substr("waiting for Web players"));
+    } TEST_END();
+
+    // 13. Track 3 (#15) Default Empty Seats + #48 Play Offline breadcrumb + Protocol 32 LobbyDirectory title parsing & privacy
+    TEST_CASE("MapSelect3D defaults all non-human seats to Empty, shows Play Offline breadcrumb, and LobbyDirectory parses public/live titles while stripping private titles") {
+        // Fresh MapSelect3D starts with all seat_choices_ Empty (Track 3 #15)
+        ants::app::ui_3d::MapSelect3D fresh;
+        for (size_t i = 0; i < 4; ++i) {
+            ASSERT_EQ(fresh.seat_choices()[i], ants::app::SeatChoice::Empty);
+        }
+        ants::assets::AssetArchive meta;
+        ASSERT_TRUE(meta.load_metadata_file("assets/metadata/anim_meta.bin"));
+        fresh.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps", "", "Community-Maps");
+        fresh.enter(false);
+        RecordingRenderer rec;
+        fresh.render(rec, meta, 1280, 720, true);
+        ASSERT_TRUE(rec.has_text("Play Offline"));
+        ASSERT_FALSE(rec.has_text("Single Player"));
+
+        // Non-leader guest cannot focus or edit the lobby room title strip
+        ants::app::MapSelectScreen::RoomView gv{};
+        gv.networked = true; gv.is_host = false; gv.leader = false; gv.my_seat = 1;
+        gv.seats[0] = {true, "Host", ants::app::MapSelectScreen::Thumb::Good};
+        gv.seats[1] = {true, "Guest", ants::app::MapSelectScreen::Thumb::Good};
+        fresh.set_room_view(gv);
+        ants::app::ui_3d::LobbyRoomMeta lm{};
+        lm.lobby = true; lm.is_public = true; lm.room_code = "room-2"; lm.room_title = "Host Only Title";
+        fresh.set_lobby_room_meta(lm);
+        const auto lay = ants::app::ui_3d::MapSelect3DLayout::compute(1280, 720);
+        fresh.on_mouse_down(lay.room_title_box.x + 12, lay.room_title_box.y + 10, SDL_BUTTON_LEFT, 1280, 720);
+        fresh.on_mouse_up(lay.room_title_box.x + 12, lay.room_title_box.y + 10, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_FALSE(fresh.is_room_title_focused());
+
+        // LobbyDirectory parses "title" on public lobbies and live matches, and NEVER populates it for private entries
+        std::vector<ants::app::LobbyEntry> lobbies;
+        const std::string lobbies_json =
+            R"({"format":1,"lobbies":[)"
+            R"({"code":"room-1","slot":1,"host":"Ann","map":"TREASURE.LVL","mode":"highest-score","fog":false,"people":1,"bots":0,"free":3,"size":4,"age_s":5,"title":"Friday 2v1v1"},)"
+            R"({"private":true,"slot":2,"host":"Bob","map":"TINY.LVL","mode":"highest-score","fog":false,"people":1,"bots":0,"free":3,"size":4,"age_s":5,"title":"Should Be Stripped"})"
+            R"(],"count":1})";
+        ASSERT_TRUE(ants::app::parse_lobbies_json(lobbies_json, lobbies));
+        ASSERT_EQ(lobbies.size(), size_t{2});
+        ASSERT_EQ(lobbies[0].title, std::string("Friday 2v1v1"));
+        ASSERT_TRUE(lobbies[1].is_private && lobbies[1].title.empty());
+
+        std::vector<ants::app::LiveMatchEntry> live;
+        const std::string live_json =
+            R"({"format":1,"live":[{"id":"TINY-1","map":"TINY.LVL","mode":"highest-score","started":100,"turns":20,"seconds":1,"slot":3,"title":"Live Finals","players":["Ann","Bob"]}]})";
+        ASSERT_TRUE(ants::app::parse_live_json(live_json, live));
+        ASSERT_EQ(live.size(), size_t{1});
+        ASSERT_EQ(live[0].title, std::string("Live Finals"));
     } TEST_END();
 
     std::cout << "test_ui_screens_3d: " << g_test_count << " tests, " << g_assert_count

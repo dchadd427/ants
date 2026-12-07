@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "ants_app/start_menu.hpp"
+#include "ants_net/name_rules.hpp"
 
 #if !defined(__EMSCRIPTEN__)
 #include "ants_net/tls.hpp"
@@ -164,6 +165,7 @@ bool parse_lobbies_json(std::string_view json_text, std::vector<LobbyEntry>& out
         e.is_private = item.get("private").as_bool_or(false);
         if (!e.is_private) {
             e.code = item.get("code").as_string_or("");
+            e.title = net::sanitize_room_title(item.get("title").as_string_or(""));
         }
         e.host = item.get("host").as_string_or("");
         e.map = item.get("map").as_string_or("");
@@ -201,6 +203,7 @@ bool parse_live_json(std::string_view json_text, std::vector<LiveMatchEntry>& ou
         LiveMatchEntry m;
         m.id = item.get("id").as_string_or("");
         m.map = item.get("map").as_string_or("");
+        m.title = net::sanitize_room_title(item.get("title").as_string_or(""));
         m.mode = item.get("mode").as_string_or("highest-score");
         m.started = item.get("started").as_int_or(0);
         m.turns = item.get("turns").as_int_or(0);

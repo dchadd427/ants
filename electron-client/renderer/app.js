@@ -314,10 +314,10 @@
       visibility: 'public',
       pendingVisibility: '',
       roomCode: '',
+      roomTitle: '',
+      titleDebounceTimer: null,
       slotNumber: null,
-      teams: 'ffa',
-      teamA: 255,
-      teamB: 255,
+      seatTeams: 0,
       gameMode: 'highest-score',
       lighting: 'day',
       countdown: 10,
@@ -1457,7 +1457,7 @@
       box.appendChild(el('span', '', state.hub.online
         ? 'No open rooms waiting right now. Host one in an empty room below!'
         : 'Server offline — host a Private game with bots below.'));
-      const btn = el('button', 'btn-sm btn-emerald', '+ Host Game');
+      const btn = el('button', 'btn-sm btn-emerald', '+ Quick Host');
       btn.type = 'button';
       btn.addEventListener('click', () => modalsCtrl.openHostPrompt(null));
       box.appendChild(btn);
@@ -1478,7 +1478,12 @@
       const top = el('div', 'card-top');
       const titleGroup = el('div', 'card-title-group');
       titleGroup.appendChild(el('span', 'slot-num-pill', `Lobby #${slotNum}`));
-      titleGroup.appendChild(el('span', 'card-map', formatMapLabel(room.map)));
+      const customTitle = !isPrivate && typeof room.title === 'string' ? room.title.trim() : '';
+      if (customTitle) {
+        titleGroup.appendChild(el('span', 'card-room-title', customTitle));
+      } else {
+        titleGroup.appendChild(el('span', 'card-map', formatMapLabel(room.map)));
+      }
       top.appendChild(titleGroup);
 
       const people = Number(room.people) || 0;
@@ -1492,6 +1497,10 @@
       primary.appendChild(top);
 
       const meta = el('div', 'card-meta');
+      if (customTitle) {
+        meta.appendChild(el('span', '', `Map: ${formatMapLabel(room.map)}`));
+        meta.appendChild(document.createTextNode(' \u00b7 '));
+      }
       const hostSpan = el('span');
       hostSpan.appendChild(el('b', '', room.host || 'Player'));
       meta.appendChild(hostSpan);
@@ -1602,7 +1611,12 @@
       const top = el('div', 'card-top');
       const titleGroup = el('div', 'card-title-group');
       titleGroup.appendChild(el('span', 'slot-num-pill', `Lobby #${slotNum}`));
-      titleGroup.appendChild(el('span', 'card-map', formatMapLabel(match.map)));
+      const liveTitle = typeof match.title === 'string' ? match.title.trim() : '';
+      if (liveTitle) {
+        titleGroup.appendChild(el('span', 'card-room-title', liveTitle));
+      } else {
+        titleGroup.appendChild(el('span', 'card-map', formatMapLabel(match.map)));
+      }
       top.appendChild(titleGroup);
 
       const liveBadge = el('span', 'badge live');
@@ -1614,7 +1628,8 @@
 
       const players = Array.isArray(match.players) ? match.players : [];
       const is187 = match.mode === '187';
-      primary.appendChild(el('div', 'card-meta', `${players.length || 2} Players \u00b7 ${is187 ? 'Mode 187' : 'Highest Score'}`));
+      const liveMetaPrefix = liveTitle ? `Map: ${formatMapLabel(match.map)} \u00b7 ` : '';
+      primary.appendChild(el('div', 'card-meta', `${liveMetaPrefix}${players.length || 2} Players \u00b7 ${is187 ? 'Mode 187' : 'Highest Score'}`));
       body.appendChild(primary);
 
       const right = el('div', 'card-right');
@@ -1697,20 +1712,20 @@
     return out;
   }
 
-  function ensureCustomTeamPair(activeSeats) {
+  function sanitizeRoomTitleSafe(raw) {
+    const nl = window.AntsNameLetters;
+    if (nl && typeof nl.sanitizeRoomTitle === 'function') return nl.sanitizeRoomTitle(raw || '');
+    return String(raw || '').replace(/[\x00-\x1f\x7f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  }
+
+  function maskLobbySeatTeams(activeSeats) {
     const api = getTeamsApi();
     const active = Array.isArray(activeSeats) ? activeSeats : getActiveSeatIndices();
-    if (api && typeof api.coercePairToActiveSeats === 'function') {
-      const [a, b] = api.coercePairToActiveSeats(active, state.lobby.teamA, state.lobby.teamB);
-      state.lobby.teamA = a;
-      state.lobby.teamB = b;
-      return [a, b];
-    }
-    const a = active.length >= 2 ? active[0] : 0;
-    const b = active.length >= 2 ? active[1] : 1;
-    state.lobby.teamA = a;
-    state.lobby.teamB = b;
-    return [a, b];
+    const masked = api && typeof api.maskSeatTeamsToActive === 'function'
+      ? api.maskSeatTeamsToActive(state.lobby.seatTeams, active)
+      : 0;
+    state.lobby.seatTeams = masked;
+    return masked;
   }
 
   function pushLobbyPlan(overrides) {
@@ -1722,37 +1737,22 @@
     const mapRaw = patch.map !== undefined ? patch.map : state.lobby.selectedMapName;
     const mapFile = NET.validMapName(mapRaw) ? mapRaw : '';
     const kinds = Array.isArray(patch.kinds) ? patch.kinds : buildPlanKindsFromSeats();
-    const teamsMode = patch.teams !== undefined ? patch.teams : state.lobby.teams;
     const room = state.lobby.serverRoom;
-    let teamA = NET.NO_TEAM;
-    let teamB = NET.NO_TEAM;
-    if (teamsMode === 'custom' || teamsMode === '2v2') {
-      const api = getTeamsApi();
-      const active = getActiveSeatIndices();
-      const candA = patch.teamA !== undefined ? patch.teamA : state.lobby.teamA;
-      const candB = patch.teamB !== undefined ? patch.teamB : state.lobby.teamB;
-      if (api && api.validTeamPair(candA, candB) && active.includes(candA) && active.includes(candB)) {
-        teamA = candA;
-        teamB = candB;
-      } else if (room && room.teamA !== NET.NO_TEAM && room.teamB !== NET.NO_TEAM && patch.teams === undefined) {
-        teamA = room.teamA;
-        teamB = room.teamB;
-      } else {
-        const [defA, defB] = ensureCustomTeamPair(active);
-        teamA = defA;
-        teamB = defB;
-      }
-      state.lobby.teamA = teamA;
-      state.lobby.teamB = teamB;
-    } else {
-      state.lobby.teamA = NET.NO_TEAM;
-      state.lobby.teamB = NET.NO_TEAM;
-    }
+    const api = getTeamsApi();
+    const active = getActiveSeatIndices();
+    const candTeams = patch.seatTeams !== undefined ? patch.seatTeams : state.lobby.seatTeams;
+    const seatTeams = api && typeof api.maskSeatTeamsToActive === 'function'
+      ? api.maskSeatTeamsToActive(candTeams, active)
+      : (NET.validSeatTeams(candTeams) ? candTeams : 0);
+    state.lobby.seatTeams = seatTeams;
+
     const gameMode = (patch.gameMode !== undefined ? patch.gameMode : state.lobby.gameMode) === '187' ? 1 : 0;
     const hasBots = kinds.some((k) => k >= NET.PLAN.Easy && k <= NET.PLAN.Hard);
     const fog = hasBots ? false : Boolean(room && room.fog);
+    const title = sanitizeRoomTitleSafe(patch.title !== undefined ? patch.title : state.lobby.roomTitle);
+    state.lobby.roomTitle = title;
 
-    const ok = client.setPlan({ map: mapFile, kinds, teamA, teamB, mode: gameMode, fog });
+    const ok = client.setPlan({ map: mapFile, kinds, seatTeams, mode: gameMode, fog, title });
     if (!ok && !state.planSyncTimer) {
       state.planSyncTimer = setTimeout(() => {
         state.planSyncTimer = null;
@@ -1786,15 +1786,8 @@
       state.lobby.selectedMapName = room.map;
     }
     state.lobby.gameMode = room.mode === 1 ? '187' : 'highest-score';
-    if (room.teamA !== NET.NO_TEAM && room.teamB !== NET.NO_TEAM) {
-      state.lobby.teams = 'custom';
-      state.lobby.teamA = room.teamA;
-      state.lobby.teamB = room.teamB;
-    } else {
-      state.lobby.teams = 'ffa';
-      state.lobby.teamA = NET.NO_TEAM;
-      state.lobby.teamB = NET.NO_TEAM;
-    }
+    state.lobby.seatTeams = NET.validSeatTeams(room.seatTeams) ? room.seatTeams : 0;
+    state.lobby.roomTitle = typeof room.title === 'string' ? room.title : '';
 
     const nextSeats = [];
     for (let s = 0; s < 4; s++) {
@@ -1837,6 +1830,7 @@
       url: wsUrl,
       code,
       map: state.lobby.selectedMapName,
+      title: state.lobby.roomTitle,
       name: getActivePlayerName(),
       join: Boolean(isJoining),
       platform: getLocalPlatformByte(),
@@ -2132,16 +2126,19 @@
 
     const code = isJoining ? joinCode : roomCodeForSlotSafe(slot, vis === 'invite');
 
+    if (state.lobby.titleDebounceTimer) {
+      clearTimeout(state.lobby.titleDebounceTimer);
+      state.lobby.titleDebounceTimer = null;
+    }
     state.lobby.visibility = vis;
     state.lobby.pendingVisibility = '';
     state.lobby.wasEverPublic = vis === 'public';
     state.lobby.fromExternal = Boolean(options.fromExternal);
     state.lobby.slotNumber = slot;
     state.lobby.roomCode = code;
+    state.lobby.roomTitle = isJoining ? '' : sanitizeRoomTitleSafe(options.title || '');
     state.lobby.joinMode = isJoining;
-    state.lobby.teams = 'ffa';
-    state.lobby.teamA = 255;
-    state.lobby.teamB = 255;
+    state.lobby.seatTeams = 0;
     state.lobby.gameMode = 'highest-score';
     state.lobby.seats = createDefaultSeats();
     state.lobby.customColors = ['', '', '', ''];
@@ -2175,16 +2172,19 @@
     closeMapPickerModal();
     disconnectLobbyClient('leave');
     sendRoomColorsSync('');
+    if (state.lobby.titleDebounceTimer) {
+      clearTimeout(state.lobby.titleDebounceTimer);
+      state.lobby.titleDebounceTimer = null;
+    }
     state.lobby.roomCode = '';
+    state.lobby.roomTitle = '';
     state.lobby.slotNumber = null;
     state.lobby.joinMode = false;
     state.lobby.wasEverPublic = false;
     state.lobby.fromExternal = false;
     state.lobby.isLeader = true;
     state.lobby.ready = false;
-    state.lobby.teams = 'ffa';
-    state.lobby.teamA = 255;
-    state.lobby.teamB = 255;
+    state.lobby.seatTeams = 0;
     state.lobby.seats = createDefaultSeats();
     state.lobby.customColors = ['', '', '', ''];
     setActiveView('hub');
@@ -2242,7 +2242,24 @@
 
     const vis = state.lobby.visibility;
     const slotSuffix = state.lobby.slotNumber ? ` (Room #${state.lobby.slotNumber})` : '';
-    $('lobbyTitle').textContent = `${hostName}'s Game Lobby${slotSuffix}`;
+    const fallbackTitle = `${hostName}'s Game Lobby${slotSuffix}`;
+    const titleEl = $('lobbyTitle');
+    const titleInput = $('lobbyTitleInput');
+    if (isLeader && titleInput) {
+      if (titleEl) titleEl.classList.add('hidden');
+      titleInput.classList.remove('hidden');
+      titleInput.disabled = Boolean(state.lobby.starting);
+      if (document.activeElement !== titleInput) {
+        titleInput.value = state.lobby.roomTitle || '';
+      }
+      titleInput.placeholder = fallbackTitle;
+    } else {
+      if (titleInput) titleInput.classList.add('hidden');
+      if (titleEl) {
+        titleEl.classList.remove('hidden');
+        titleEl.textContent = state.lobby.roomTitle || fallbackTitle;
+      }
+    }
 
     const visBadge = $('lobbyVisBadge');
     const connStateTag = state.lobby.connecting ? ' \u00b7 Connecting...' : (isConnected ? '' : ' \u00b7 Offline');
@@ -2271,8 +2288,6 @@
       btn.classList.toggle('active', btn.dataset.vis === vis);
       btn.disabled = !isLeader;
     });
-    $('lobbyTeamsSelect').value = state.lobby.teams === 'custom' ? 'custom' : 'ffa';
-    $('lobbyTeamsSelect').disabled = !isLeader;
     $('lobbyModeSelect').value = state.lobby.gameMode;
     $('lobbyModeSelect').disabled = !isLeader;
     const lightSel = $('lobbyLightingSelect');
@@ -2297,14 +2312,13 @@
   function handleSeatTeamToggle(seatIdx) {
     const isConnected = state.lobby.connected;
     const isLeader = !isConnected || state.lobby.isLeader;
-    if (!isLeader || state.lobby.teams !== 'custom') return;
+    if (!isLeader) return;
     const api = getTeamsApi();
     const active = getActiveSeatIndices();
     if (!api || active.length < 3) return;
-    const [nextA, nextB] = api.toggleSeatTeam(seatIdx, active, state.lobby.teamA, state.lobby.teamB);
-    state.lobby.teamA = nextA;
-    state.lobby.teamB = nextB;
-    pushLobbyPlan({ teams: 'custom', teamA: nextA, teamB: nextB });
+    const nextPacked = api.cycleSeatTeam(state.lobby.seatTeams, seatIdx, active);
+    state.lobby.seatTeams = nextPacked;
+    pushLobbyPlan({ seatTeams: nextPacked });
     renderSeatCards();
     renderCustomTeamsBar();
     updateLaunchSummary();
@@ -2313,50 +2327,91 @@
   function renderCustomTeamsBar() {
     const bar = $('customTeamsBar');
     if (!bar) return;
-    if (state.lobby.teams !== 'custom') {
-      bar.classList.add('hidden');
-      return;
-    }
     bar.classList.remove('hidden');
     const isConnected = state.lobby.connected;
     const isLeader = !isConnected || state.lobby.isLeader;
     const api = getTeamsApi();
     const active = getActiveSeatIndices();
-    if (active.length >= 3) {
-      ensureCustomTeamPair(active);
-    }
+    const packed = maskLobbySeatTeams(active);
     const labels = SEAT_META.map((_, i) => getSeatColorShortName(i));
+    const modeLabel = api ? api.getTeamsModeLabel(packed, active) : 'FFA';
+
+    const modePill = $('lobbyTeamsModePill');
+    if (modePill) {
+      modePill.textContent = modeLabel;
+      modePill.classList.toggle('is-active', packed !== 0);
+    }
+    const clearBtn = $('btnLobbyTeamsClear');
+    if (clearBtn) {
+      clearBtn.disabled = !isLeader || packed === 0;
+    }
+
     const summaryEl = $('customTeamsSummary');
     if (summaryEl) {
       summaryEl.textContent = api
-        ? api.formatTeamsSummary(active, state.lobby.teamA, state.lobby.teamB, labels)
-        : 'Custom Teams';
+        ? api.formatSeatTeamsSummary(packed, active, labels)
+        : 'Free-for-All';
     }
-    const chipsEl = $('customTeamsChips');
-    if (!chipsEl) return;
-    clearNode(chipsEl);
+
+    const swatchesEl = $('customTeamsSwatches');
+    if (!swatchesEl) return;
+    clearNode(swatchesEl);
     if (!api) return;
-    const presets = api.getQuickTeamPresets(active, labels);
-    if (presets.length === 0) {
-      chipsEl.appendChild(el('span', 'section-note', 'Enable at least 3 colony seats for custom team pairings.'));
-      return;
-    }
-    for (const preset of presets) {
-      const activeNow = api.isPresetActive(preset, state.lobby.teamA, state.lobby.teamB, active);
-      const chip = el('button', `team-chip-btn${activeNow ? ' is-active' : ''}`, preset.label);
-      chip.type = 'button';
-      chip.disabled = !isLeader;
-      chip.title = isLeader ? `Set teams: ${preset.label}` : 'Host controls team pairings';
-      chip.addEventListener('click', () => {
-        if (!isLeader) return;
-        state.lobby.teamA = preset.a;
-        state.lobby.teamB = preset.b;
-        pushLobbyPlan({ teams: 'custom', teamA: preset.a, teamB: preset.b });
-        renderSeatCards();
-        renderCustomTeamsBar();
-        updateLaunchSummary();
-      });
-      chipsEl.appendChild(chip);
+
+    const swatchClasses = ['swatch-g', 'swatch-r', 'swatch-b', 'swatch-k'];
+    const shortLetters = ['G', 'R', 'B', 'K'];
+    const teamsEditable = isLeader && active.length >= 3 && !state.lobby.starting;
+
+    const rows = [
+      { id: api.SEAT_TEAM.TEAM1, label: 'Team 1', cls: 'team-1' },
+      { id: api.SEAT_TEAM.TEAM2, label: 'Team 2', cls: 'team-2' },
+    ];
+    for (const def of rows) {
+      const members = [];
+      for (let s = 0; s < 4; s++) {
+        if (api.seatTeamAt(packed, s) === def.id) members.push(s);
+      }
+      const row = el('div', `team-selector-row ${def.cls}${members.length > 0 ? ' has-members' : ''}`);
+      row.appendChild(el('span', 'team-selector-label', def.label));
+      row.appendChild(el('span', 'team-selector-count', `${members.length}/2`));
+
+      const swWrap = el('div', 'team-selector-swatches');
+      for (let c = 0; c < 4; c++) {
+        const isActiveSeat = active.includes(c);
+        const curTeam = api.seatTeamAt(packed, c);
+        const selected = curTeam === def.id;
+        const canClick = teamsEditable && isActiveSeat && (selected || members.length < 2);
+        const btn = el(
+          'button',
+          `team-swatch-btn ${swatchClasses[c]}${selected ? ' is-selected' : ''}${!isActiveSeat ? ' is-inactive' : ''}`,
+          shortLetters[c]
+        );
+        btn.type = 'button';
+        btn.disabled = !canClick;
+        btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
+        btn.title = !isActiveSeat
+          ? `${labels[c]} is inactive`
+          : selected
+          ? `Remove ${labels[c]} from ${def.label}`
+          : canClick
+          ? `Assign ${labels[c]} to ${def.label}`
+          : `${def.label} is full (2/2)`;
+        btn.addEventListener('click', () => {
+          if (!canClick) return;
+          const next = api.toggleSeatInTeam(state.lobby.seatTeams, c, def.id, getActiveSeatIndices());
+          state.lobby.seatTeams = next;
+          pushLobbyPlan({ seatTeams: next });
+          renderSeatCards();
+          renderCustomTeamsBar();
+          updateLaunchSummary();
+        });
+        swWrap.appendChild(btn);
+      }
+      row.appendChild(swWrap);
+
+      const pairTxt = members.length > 0 ? members.map((s) => shortLetters[s]).join('+') : 'Optional';
+      row.appendChild(el('span', 'team-selector-pair', pairTxt));
+      swatchesEl.appendChild(row);
     }
   }
 
@@ -2483,10 +2538,10 @@
     const card = $('seatGrid') ? $('seatGrid').querySelector(`.seat-card[data-seat="${seatIdx}"]`) : null;
     if (card) {
       applySeatCardAccentStyle(card, seatIdx);
-      if (state.lobby.teams === 'custom') renderCustomTeamsBar();
+      renderCustomTeamsBar();
     } else {
       renderSeatCards();
-      if (state.lobby.teams === 'custom') renderCustomTeamsBar();
+      renderCustomTeamsBar();
     }
 
     if (immediateBroadcast) {
@@ -2518,7 +2573,7 @@
         state.lobby.customColors[seatIdx] = '';
         broadcastRoomColors();
         renderSeatCards();
-        if (state.lobby.teams === 'custom') renderCustomTeamsBar();
+        renderCustomTeamsBar();
       }
       return;
     }
@@ -2558,7 +2613,7 @@
       pushLobbyPlan();
       broadcastRoomColors();
       renderSeatCards();
-      if (state.lobby.teams === 'custom') renderCustomTeamsBar();
+      renderCustomTeamsBar();
       updateLaunchSummary();
       return;
     }
@@ -2569,7 +2624,7 @@
     state.lobby.seats[targetSeat] = tmpSeat;
     swapCustomColors(seatIdx, targetSeat);
     renderSeatCards();
-    if (state.lobby.teams === 'custom') renderCustomTeamsBar();
+    renderCustomTeamsBar();
     updateLaunchSummary();
   }
 
@@ -2807,11 +2862,10 @@
       const headRight = el('div', 'seat-head-right');
       const teamsApi = getTeamsApi();
       const activeSeatIndices = getActiveSeatIndices();
-      if (state.lobby.teams === 'custom' && seat.role !== 'empty' && teamsApi && activeSeatIndices.length >= 3) {
-        const [pairA, pairB] = ensureCustomTeamPair(activeSeatIndices);
-        const assignment = teamsApi.getSeatTeamAssignment(idx, activeSeatIndices, pairA, pairB);
+      if (state.lobby.seatTeams !== 0 && seat.role !== 'empty' && teamsApi && activeSeatIndices.length >= 3) {
+        const assignment = teamsApi.getSeatTeamRole(state.lobby.seatTeams, idx, activeSeatIndices);
         if (assignment !== 'none') {
-          const teamText = assignment === 'team1' ? 'Team 1' : assignment === 'solo' ? 'Solo' : 'Team 2';
+          const teamText = assignment === 'team1' ? 'T1' : assignment === 'solo' ? 'Solo' : 'T2';
           const teamCls = assignment === 'team1' ? 'team-1' : assignment === 'solo' ? 'team-solo' : 'team-2';
           const teamPill = el('button', `seat-team-pill ${teamCls}`, teamText);
           teamPill.type = 'button';
@@ -3013,7 +3067,7 @@
             return;
           }
           seat.role = nextVal;
-          if (state.lobby.teams === 'custom') ensureCustomTeamPair();
+          maskLobbySeatTeams();
           pushLobbyPlan();
           renderSeatCards();
           renderCustomTeamsBar();
@@ -3028,7 +3082,7 @@
           state.lobby.seats[idx === 0 ? 1 : 0].role = 'you';
         }
         seat.role = nextVal;
-        if (state.lobby.teams === 'custom') ensureCustomTeamPair();
+        maskLobbySeatTeams();
         renderSeatCards();
         renderCustomTeamsBar();
         updateLaunchSummary();
@@ -3492,11 +3546,10 @@
     // Offline local solo / bots fallback
     closeColorPopover();
     const teamsApi = getTeamsApi();
-    let localTeamsArg = 'ffa';
-    if (state.lobby.teams === 'custom') {
-      const [a, b] = ensureCustomTeamPair();
-      localTeamsArg = teamsApi ? teamsApi.formatTeamsCliArg(a, b) : `${a}+${b}`;
-    }
+    const activeForLaunch = getActiveSeatIndices();
+    const localTeamsArg = teamsApi
+      ? teamsApi.formatSeatTeamsCliArg(state.lobby.seatTeams, activeForLaunch)
+      : 'ffa';
     const opts = {
       ...buildCommonDisplayLaunchOpts(),
       map: mapArg,
@@ -4012,10 +4065,10 @@
                 const card = grid.querySelector(`.seat-card[data-seat="${i}"]`);
                 if (card) applySeatCardAccentStyle(card, i);
               }
-              if (state.lobby.teams === 'custom') renderCustomTeamsBar();
+              renderCustomTeamsBar();
             } else {
               renderSeatCards();
-              if (state.lobby.teams === 'custom') renderCustomTeamsBar();
+              renderCustomTeamsBar();
             }
           }
         }
@@ -4728,22 +4781,54 @@
       showToast(`Room code: ${state.lobby.roomCode}`);
     });
 
-    $('lobbyTeamsSelect').addEventListener('change', (ev) => {
-      if (state.lobby.connected && !state.lobby.isLeader) return;
-      const nextMode = ev.target.value === 'custom' ? 'custom' : 'ffa';
-      state.lobby.teams = nextMode;
-      if (nextMode === 'custom') {
-        const [a, b] = ensureCustomTeamPair();
-        pushLobbyPlan({ teams: 'custom', teamA: a, teamB: b });
-      } else {
-        state.lobby.teamA = 255;
-        state.lobby.teamB = 255;
-        pushLobbyPlan({ teams: 'ffa', teamA: 255, teamB: 255 });
-      }
-      renderSeatCards();
-      renderCustomTeamsBar();
-      updateLaunchSummary();
-    });
+    const clearTeamsBtn = $('btnLobbyTeamsClear');
+    if (clearTeamsBtn) {
+      clearTeamsBtn.addEventListener('click', () => {
+        if (state.lobby.connected && !state.lobby.isLeader) return;
+        if (state.lobby.seatTeams === 0) return;
+        state.lobby.seatTeams = 0;
+        pushLobbyPlan({ seatTeams: 0 });
+        renderSeatCards();
+        renderCustomTeamsBar();
+        updateLaunchSummary();
+      });
+    }
+    const lobbyTitleInput = $('lobbyTitleInput');
+    if (lobbyTitleInput) {
+      const commitLobbyTitle = () => {
+        if (state.lobby.titleDebounceTimer) {
+          clearTimeout(state.lobby.titleDebounceTimer);
+          state.lobby.titleDebounceTimer = null;
+        }
+        if (state.lobby.connected && !state.lobby.isLeader) return;
+        const clean = sanitizeRoomTitleSafe(lobbyTitleInput.value);
+        if (lobbyTitleInput.value !== clean) lobbyTitleInput.value = clean;
+        if (clean === state.lobby.roomTitle) return;
+        state.lobby.roomTitle = clean;
+        pushLobbyPlan({ title: clean });
+      };
+      lobbyTitleInput.addEventListener('input', () => {
+        if (state.lobby.connected && !state.lobby.isLeader) return;
+        if (state.lobby.titleDebounceTimer) clearTimeout(state.lobby.titleDebounceTimer);
+        state.lobby.titleDebounceTimer = setTimeout(commitLobbyTitle, 500);
+      });
+      lobbyTitleInput.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          commitLobbyTitle();
+          lobbyTitleInput.blur();
+        } else if (ev.key === 'Escape') {
+          ev.preventDefault();
+          if (state.lobby.titleDebounceTimer) {
+            clearTimeout(state.lobby.titleDebounceTimer);
+            state.lobby.titleDebounceTimer = null;
+          }
+          lobbyTitleInput.value = state.lobby.roomTitle || '';
+          lobbyTitleInput.blur();
+        }
+      });
+      lobbyTitleInput.addEventListener('blur', commitLobbyTitle);
+    }
     $('lobbyModeSelect').addEventListener('change', (ev) => {
       if (state.lobby.connected && !state.lobby.isLeader) return;
       state.lobby.gameMode = ev.target.value;

@@ -27,6 +27,7 @@ constexpr uint32_t kFieldHashPeriod = 15;
 constexpr uint32_t kFieldSimRules = 16;               // optional (a reader that does not know it skips it)
 constexpr uint32_t kFieldMode = 17;                   // the game mode, one byte; written only when it is not 0 (a reader that does not know it skips it and refuses the file by its sim_rules, which is kSimRulesMode187 then)
 constexpr uint32_t kFieldHeavyOrders = 18;            // the seats that went over the budget of orders, one byte (a bit for each seat); written only when it is not 0 (a reader that does not know it skips it)
+constexpr uint32_t kFieldSeatTeams = 19;              // protocol 32: packed 2-bit per-seat teams (0=Solo, 1=Team 1, 2=Team 2), one byte; written when explicit/2v1v1 teams cannot be represented by legacy kFieldTeams alone
 
 const std::array<uint32_t, 256>& crc_table() {
     static const std::array<uint32_t, 256> table = [] {
@@ -99,8 +100,15 @@ bool printable(const std::string& text) {
 bool valid_head_name(const std::string& name) { return printable(name) || net::valid_wire_name(name); }
 
 bool valid_teams(const sim::StartTeams& teams, uint8_t roster) {
-    if (!teams.set) return true;
-    return teams.a < sim::MAX_PLAYERS && teams.b < sim::MAX_PLAYERS && teams.a != teams.b && ((roster >> teams.a) & 1u) != 0 && ((roster >> teams.b) & 1u) != 0;
+    if (!teams.any()) return true;
+    if (!teams.explicit_teams) {
+        return teams.a < sim::MAX_PLAYERS && teams.b < sim::MAX_PLAYERS && teams.a != teams.b && ((roster >> teams.a) & 1u) != 0 && ((roster >> teams.b) & 1u) != 0;
+    }
+    if (!sim::valid_seat_teams(teams.seat_teams)) return false;
+    for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
+        if (sim::seat_team_at(teams.seat_teams, s) != sim::kSeatTeamSolo && ((roster >> s) & 1u) == 0) return false;
+    }
+    return true;
 }
 
 /// The checks of the head that the writer and the reader share: what a head may hold
@@ -162,9 +170,21 @@ std::vector<uint8_t> head_payload(const Header& h) {
     put_byte_field(p, kFieldRoster, h.roster);
     put_byte_field(p, kFieldFog, h.fog ? 1 : 0);
     for (uint32_t s = 0; s < sim::MAX_PLAYERS; ++s) put_text_field(p, kFieldName0 + s, h.names[s]);
-    if (h.teams.set) {
-        const uint8_t pair[2] = {h.teams.a, h.teams.b};
-        put_field(p, kFieldTeams, pair, 2);
+    if (h.teams.any()) {
+        if (!h.teams.explicit_teams) {
+            const uint8_t pair[2] = {h.teams.a, h.teams.b};
+            put_field(p, kFieldTeams, pair, 2);
+        } else {
+            const sim::StartTeamsPlan plan = sim::plan_start_teams(h.teams, h.roster);
+            const unsigned seats = static_cast<unsigned>((h.roster & 1u) + ((h.roster >> 1) & 1u) + ((h.roster >> 2) & 1u) + ((h.roster >> 3) & 1u));
+            const bool legacy_compatible = (plan.pairs.size() == 2) || (plan.pairs.size() == 1 && seats == 3u);
+            if (legacy_compatible) {
+                const uint8_t pair[2] = {plan.pairs[0][0], plan.pairs[0][1]};
+                put_field(p, kFieldTeams, pair, 2);
+            } else if (h.teams.seat_teams != 0) {
+                put_byte_field(p, kFieldSeatTeams, h.teams.seat_teams);
+            }
+        }
     }
     if (h.recorder_seat != kNoSeat) put_byte_field(p, kFieldRecorderSeat, h.recorder_seat);
     put_text_field(p, kFieldVenue, h.venue);
@@ -311,9 +331,13 @@ bool read_head(const uint8_t* payload, size_t size, Header& h, std::string& erro
                 break;
             case kFieldTeams:
                 if (length != 2) { error = field + " has the wrong length"; return false; }
-                h.teams.set = true;
-                h.teams.a = bytes[0];
-                h.teams.b = bytes[1];
+                if (!h.teams.explicit_teams) {
+                    h.teams = sim::StartTeams{true, bytes[0], bytes[1]};
+                }
+                break;
+            case kFieldSeatTeams:
+                if (length != 1 || bytes[0] == 0 || !sim::valid_seat_teams(bytes[0])) { error = field + " is not a valid team assignment"; return false; }
+                h.teams = sim::StartTeams::from_seat_teams(bytes[0]);
                 break;
             case kFieldRecorderSeat:
                 if (length != 1) { error = field + " has the wrong length"; return false; }

@@ -89,7 +89,8 @@ struct LobbyRoomMeta {
     bool is_public{true};
     uint32_t lobby_number{0};
     std::string room_code;
-    bool teams_2v2{false};
+    std::string room_title;
+    uint8_t seat_teams{0};        // protocol 32: packed 2-bit per-seat teams (0=Solo, 1=Team 1, 2=Team 2)
     std::array<LobbySeatMeta, 4> seats{};
     std::string readiness_hint;
 };
@@ -109,6 +110,7 @@ enum class MapSelect3DActionKind : uint8_t {
     VisibilityChanged,
     KickSeat,
     CopyRoomCode,
+    RoomTitleChanged,
     SendHubChat,
     SignInWithDiscord,
     SignOutDiscord,
@@ -118,10 +120,10 @@ enum class MapSelect3DActionKind : uint8_t {
 
 struct MapSelect3DAction {
     MapSelect3DActionKind kind{MapSelect3DActionKind::None};
-    std::string text;   // map_path (StartMatch), filename (MapChanged), chat/hub line, or room_code (CopyRoomCode)
-    bool flag{false};   // fog on/off, teams_2v2, or visibility is_public
+    std::string text;   // map_path (StartMatch), filename (MapChanged), chat/hub line, room_title (RoomTitleChanged), or room_code (CopyRoomCode)
+    bool flag{false};   // fog on/off or visibility is_public
     uint8_t seat{0};    // seat index (0..3)
-    uint8_t value{0};   // game_mode (0/1), SeatChoice (0..3), PlanKind (0..4), or target seat (0..3)
+    uint8_t value{0};   // game_mode (0/1), SeatChoice (0..3), PlanKind (0..4), packed seat_teams (TeamsChanged), or target seat (0..3)
 };
 
 /// Computed pixel geometry of the 3-column dark-glass Match Setup screen.
@@ -143,9 +145,11 @@ struct MapSelect3DLayout {
     LayoutRect map_scrollbar{};
     int32_t map_row_h{26};
 
-    // Center column: Map Preview Card + 2-Tab Chat Card
+    // Center column: Map Preview Card (+ optional lobby Room Title strip) + 2-Tab Chat Card
     LayoutRect preview_card{};
+    LayoutRect room_title_box{};
     LayoutRect preview_well{};
+    LayoutRect preview_well_lobby{};
     LayoutRect chat_card{};
     LayoutRect chat_pill_all{};
     LayoutRect chat_tab_room{};
@@ -167,8 +171,12 @@ struct MapSelect3DLayout {
     LayoutRect btn_mode_score{};
     LayoutRect btn_mode_187{};
     LayoutRect rule_teams_row{};
-    LayoutRect btn_teams_ffa{};
-    LayoutRect btn_teams_2v2{};
+    LayoutRect teams_mode_pill{};
+    LayoutRect btn_teams_clear{};
+    LayoutRect rule_team1_row{};
+    std::array<LayoutRect, 4> team1_swatches{};
+    LayoutRect rule_team2_row{};
+    std::array<LayoutRect, 4> team2_swatches{};
     LayoutRect rule_time_row{};
     LayoutRect rule_fog_row{};
     LayoutRect btn_fog_on{};
@@ -214,8 +222,17 @@ public:
     bool fog_of_war() const noexcept { return fog_of_war_; }
     void set_game_mode(uint8_t mode) noexcept { game_mode_ = mode; }
     uint8_t game_mode() const noexcept { return game_mode_; }
-    void set_teams_2v2(bool enabled) noexcept { lobby_meta_.teams_2v2 = enabled; }
-    bool teams_2v2() const noexcept { return lobby_meta_.teams_2v2; }
+    void set_seat_teams(uint8_t packed) noexcept {
+        seat_teams_ = sim::valid_seat_teams(packed) ? packed : uint8_t{0};
+        lobby_meta_.seat_teams = seat_teams_;
+    }
+    uint8_t seat_teams() const noexcept { return seat_teams_; }
+    uint8_t active_roster_mask() const noexcept;
+    void set_room_title(const std::string& title);
+    const std::string& room_title_input() const noexcept { return room_title_input_; }
+    bool is_room_title_focused() const noexcept { return focus_ == Focus::RoomTitle; }
+    /// Returns a debounced RoomTitleChanged action once the leader pauses typing for 500 ms.
+    MapSelect3DAction take_pending_action();
     void set_locked(bool locked) noexcept { locked_ = locked; }
     bool is_locked() const noexcept { return locked_; }
     void set_notice(std::string text) { notice_ = std::move(text); }
@@ -271,7 +288,7 @@ public:
     bool select_by_filename(const std::string& filename);
 
     bool is_search_focused() const noexcept { return focus_ == Focus::Search; }
-    bool is_chat_focused() const noexcept { return focus_ == Focus::Chat || (hub_enabled_ && chat_tab_ == MatchChatTab::Hub && hub_chat_.is_input_focused()); }
+    bool is_chat_focused() const noexcept { return focus_ == Focus::Chat || focus_ == Focus::RoomTitle || (hub_enabled_ && chat_tab_ == MatchChatTab::Hub && hub_chat_.is_input_focused()); }
     const std::string& chat_input_text() const noexcept { return chat_input_; }
 
     /// Advances smooth animations and caret blink.
@@ -293,13 +310,14 @@ public:
     static bool read_lvl_header_fast(const std::string& path, MapCatalogEntry& out);
 
 private:
-    enum class Focus : uint8_t { None = 0, Search, Chat };
+    enum class Focus : uint8_t { None = 0, Search, Chat, RoomTitle };
     enum class HitKind : uint8_t {
         None = 0,
         Back,
         CopyCode,
         VisPublic,
         VisPrivate,
+        RoomTitleBox,
         Tab0, Tab1, Tab2,
         SearchBox,
         SearchClear,
@@ -313,8 +331,9 @@ private:
         SeatKick,
         ModeScore,
         Mode187,
-        TeamsFfa,
-        Teams2v2,
+        TeamsClear,
+        Team1Swatch,
+        Team2Swatch,
         FogOn,
         FogOff,
         StartMatch
@@ -372,7 +391,11 @@ private:
     LobbyRoomMeta lobby_meta_{};
     std::array<net::SlotState, 4> room_slot_states_{};
     bool has_room_slot_states_{false};
-    std::array<SeatChoice, 4> seat_choices_{SeatChoice::Empty, SeatChoice::Medium, SeatChoice::Empty, SeatChoice::Empty};
+    std::array<SeatChoice, 4> seat_choices_{SeatChoice::Empty, SeatChoice::Empty, SeatChoice::Empty, SeatChoice::Empty};
+    uint8_t seat_teams_{0};
+    std::string room_title_input_;
+    bool room_title_dirty_{false};
+    float room_title_debounce_sec_{0.0f};
     bool fog_of_war_{false};
     uint8_t game_mode_{0};
     bool locked_{false};

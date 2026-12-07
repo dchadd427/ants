@@ -464,8 +464,8 @@ void run_lobby_rejoin_tests() {
                 ASSERT_TRUE(heard.size() == 1 && heard[0].first == room.guests[ann].lobby->my_seat() && heard[0].second == StartRequestMsg::all(level).fill);
             }
             ASSERT_EQ(room.host.ignored_start_requests(), 1u);                      // (the three with a level were heard, not ignored)
-            // the bytes on the wire: the type, the level of each seat (protocol 13) and the two team bytes
-            ASSERT_TRUE(encode(StartRequestMsg::all(FillLevel::Hard)) == (std::vector<uint8_t>{static_cast<uint8_t>(MsgType::StartRequest), 3, 3, 3, 3, 255, 255}));
+            // the bytes on the wire: the type, the level of each seat (protocol 13) and the 1-byte seat_teams (protocol 32)
+            ASSERT_TRUE(encode(StartRequestMsg::all(FillLevel::Hard)) == (std::vector<uint8_t>{static_cast<uint8_t>(MsgType::StartRequest), 3, 3, 3, 3, 0}));
             // the owner seats the bots and starts: the lobby takes bots in the empty seats, names them, and the roster of the Start has them
             for (uint8_t seat = 0; seat < 4; ++seat) {
                 if (!room.host.occupied(seat)) ASSERT_TRUE(room.host.add_bot(seat, fill_bot_name(FillLevel::Medium)));
@@ -641,11 +641,11 @@ void run_lobby_rejoin_tests() {
             ASSERT_FALSE(room.host.start(1, 1, room.now, sim::StartTeams{true, 0, 0}));                             // one seat is no team: refused, the room is as it was
             ASSERT_EQ(room.host.phase(), HostLobby::Phase::Room);
             ASSERT_TRUE(room.host.start(1, 1, room.now, sim::StartTeams{true, 1, 3}));
-            ASSERT_TRUE(room.host.start_info().team_a == 1 && room.host.start_info().team_b == 3 && room.host.start_info().roster == 0x0F);
+            ASSERT_TRUE(room.host.start_info().teams() == sim::StartTeams({true, 1, 3}) && room.host.start_info().roster == 0x0F);
             room.run(100);
             for (const size_t g : {ann, bob}) {
                 ASSERT_EQ(room.guests[g].lobby->phase(), ClientLobby::Phase::Loading);
-                ASSERT_TRUE(room.guests[g].lobby->start_info().team_a == 1 && room.guests[g].lobby->start_info().team_b == 3);
+                ASSERT_TRUE(room.guests[g].lobby->start_info().seat_teams == sim::pack_pair_2v2(1, 3));
                 ASSERT_TRUE(room.guests[g].lobby->start_info().teams() == sim::StartTeams({true, 1, 3}));
             }
         }
@@ -658,7 +658,7 @@ void run_lobby_rejoin_tests() {
             ASSERT_FALSE(room.host.start(1, 1, room.now, sim::StartTeams{true, 0, 3}));                             // seat 3 is empty
             ASSERT_EQ(room.host.phase(), HostLobby::Phase::Room);
             ASSERT_TRUE(room.host.start(1, 1, room.now));                                                           // free for all: as ever
-            ASSERT_TRUE(room.host.start_info().team_a == kNoTeam && room.host.start_info().team_b == kNoTeam);
+            ASSERT_TRUE(room.host.start_info().seat_teams == 0);
         }
     } TEST_END();
 

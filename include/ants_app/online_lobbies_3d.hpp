@@ -1,10 +1,9 @@
 #pragma once
 
-// Full-screen dark-glass "ONLINE LOBBIES" cross-play browser (Desktop & Web), matching Preview 2 v2.
-// Left column (~64%): "+ Host in Lobby #N (Next Available)", [Public | Private] toggle,
-// inline "Join with Code" input + [Join], scrollable Active Room Cards (Open Public emerald,
-// Locked Private slate with "Code required" and NO code/Join button, Live Match amber), and
-// clickable "NEXT AVAILABLE ROOMS" (+ Lobby #N) tiles.
+// Full-screen dark-glass "ONLINE LOBBIES" cross-play browser (Desktop & Web), matching Preview 3.
+// Left column (~64%): "+ Quick Host", optional "Room title (optional)..." input, [Public | Private] toggle,
+// inline "Join with Code" input + [Join], and expanded scrollable Active Room Cards (Open Public emerald,
+// Locked Private slate with "Code required" and NO code/title/Join button, Live Match amber).
 // Right column (~34%): embedded HubChatPanel3D ("ANTS & UNCLES LOBBY") + Discord sign-in modal.
 // Compiles independently of lobby_directory.hpp and hub_client.hpp using plain data views.
 
@@ -41,6 +40,7 @@ struct LobbyCardView {
     LobbyCardKind kind{LobbyCardKind::OpenPublic};
     uint32_t slot_number{1};
     std::string room_code;        // populated for OpenPublic; never displayed or exposed for LockedPrivate
+    std::string room_title;       // optional custom public room title; never populated for LockedPrivate
     std::string map_file;         // e.g. "TREASURE.LVL" (for 3D preview thumbnail)
     std::string map_title;        // e.g. "TREASURE"
     std::string host_name;
@@ -49,7 +49,6 @@ struct LobbyCardView {
     uint8_t capacity{4};
     uint8_t game_mode{0};         // 0 = Highest Score, 1 = 187 Kills
     bool fog_of_war{false};
-    bool teams_2v2{false};
     uint32_t minutes{12};
     uint32_t elapsed_seconds{0};  // for LiveMatch "LIVE · MM:SS"
     std::string live_summary;     // e.g. "Sam [Web] vs Alex [Desktop] · 2v2"
@@ -59,7 +58,6 @@ struct LobbyCardView {
 
 struct LobbyDirectoryView {
     std::vector<LobbyCardView> cards;
-    std::vector<uint32_t> next_available_slots;  // e.g. {5, 6, 7}
     uint32_t next_host_slot{1};
     uint32_t open_count{0};
     uint32_t active_count{0};
@@ -71,8 +69,7 @@ enum class OnlineLobbiesActionKind : uint8_t {
     None = 0,
     Back,
     Refresh,
-    HostNextAvailable,   // slot = next_host_slot, is_private = host_private_
-    HostInSlot,          // slot = clicked "+ Lobby #N", is_private = host_private_
+    HostNextAvailable,   // slot = next_host_slot, is_private = host_private_, text = optional room_title
     JoinRoom,            // text = room_code (OpenPublic card)
     JoinWithCode,        // text = entered code
     SendHubChat,         // text = hub chat line
@@ -99,6 +96,7 @@ struct OnlineLobbies3DLayout {
     // Left column (~64%)
     LayoutRect left_col{};
     LayoutRect btn_host_next{};
+    LayoutRect title_input{};
     LayoutRect btn_vis_public{};
     LayoutRect btn_vis_private{};
     LayoutRect code_input{};
@@ -108,8 +106,6 @@ struct OnlineLobbies3DLayout {
     LayoutRect cards_scrollbar{};
     int32_t card_h{74};
     int32_t card_gap{8};
-    LayoutRect next_header{};
-    std::array<LayoutRect, 3> next_tiles{};
 
     // Right column (~34%)
     LayoutRect hub_panel{};
@@ -137,10 +133,13 @@ public:
     void set_status_notice(std::string notice) { status_notice_ = std::move(notice); }
     const std::string& status_notice() const noexcept { return status_notice_; }
 
+    const std::string& title_input_text() const noexcept { return title_input_; }
+    void set_title_input_text(std::string title);
+    bool is_title_focused() const noexcept { return title_focused_; }
     const std::string& code_input_text() const noexcept { return code_input_; }
     void set_code_input_text(std::string code) { code_input_ = std::move(code); }
     bool is_code_focused() const noexcept { return code_focused_; }
-    bool is_text_focused() const noexcept { return code_focused_ || hub_chat_.is_input_focused(); }
+    bool is_text_focused() const noexcept { return code_focused_ || title_focused_ || hub_chat_.is_input_focused(); }
 
     /// Hub chat & Discord account state (delegated to embedded HubChatPanel3D).
     HubChatPanel3D& hub_chat() noexcept { return hub_chat_; }
@@ -172,12 +171,12 @@ private:
         Refresh,
         Back,
         HostNext,
+        TitleInput,
         VisPublic,
         VisPrivate,
         CodeInput,
         CodeJoin,
-        CardJoin,
-        NextSlotTile
+        CardJoin
     };
 
     struct HitTarget {
@@ -188,7 +187,6 @@ private:
     };
 
     static OnlineLobbiesAction translate_hub_action(const HubPanelAction& act);
-    std::array<uint32_t, 3> resolved_next_slots() const noexcept;
     LayoutRect card_join_rect(const LayoutRect& card_rect) const noexcept;
     HitTarget hit_test(int32_t x, int32_t y, const OnlineLobbies3DLayout& lay) const noexcept;
     void clamp_scroll(const OnlineLobbies3DLayout& lay) noexcept;
@@ -198,6 +196,8 @@ private:
     std::string version_text_;
     LobbyDirectoryView directory_{};
     bool host_private_{false};
+    std::string title_input_;
+    bool title_focused_{false};
     std::string code_input_;
     bool code_focused_{false};
     std::string status_notice_;

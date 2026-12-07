@@ -375,12 +375,21 @@
     }
 
     // ==================== HOST GAME PROMPT MODAL ====================
+    function sanitizeHostRoomTitle(raw) {
+      const nl = window.AntsNameLetters;
+      if (nl && typeof nl.sanitizeRoomTitle === 'function') return nl.sanitizeRoomTitle(raw || '');
+      return String(raw || '').replace(/[\x00-\x1f\x7f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    }
+
     function openHostPrompt(slotNumber) {
       hostPromptSlot = slotNumber || null;
       const online = ctx.isHubOnline();
       $('btnHostPublic').disabled = !online;
       $('btnHostPrivate').disabled = !online;
+      const titleInput = $('hostRoomTitleInput');
+      if (titleInput) titleInput.value = '';
       $('hostPromptOverlay').classList.remove('hidden');
+      if (titleInput) setTimeout(() => titleInput.focus(), 40);
     }
 
     function closeHostPrompt() {
@@ -534,13 +543,17 @@
       });
       $('btnHostPublic').addEventListener('click', () => {
         const slot = hostPromptSlot;
+        const titleInput = $('hostRoomTitleInput');
+        const title = sanitizeHostRoomTitle(titleInput ? titleInput.value : '');
         closeHostPrompt();
-        ctx.openUnifiedLobby({ visibility: 'public', slotNumber: slot });
+        ctx.openUnifiedLobby({ visibility: 'public', slotNumber: slot, title });
       });
       $('btnHostPrivate').addEventListener('click', () => {
         const slot = hostPromptSlot;
+        const titleInput = $('hostRoomTitleInput');
+        const title = sanitizeHostRoomTitle(titleInput ? titleInput.value : '');
         closeHostPrompt();
-        ctx.openUnifiedLobby({ visibility: 'invite', slotNumber: slot });
+        ctx.openUnifiedLobby({ visibility: 'invite', slotNumber: slot, title });
       });
 
       window.addEventListener('keydown', (ev) => {

@@ -942,4 +942,39 @@ void run_public_room_tests() {
         }
         ASSERT_TRUE(saw_slot7 && saw_slot2 && saw_raw);
     } TEST_END();
+
+    TEST_CASE("S3.249 Protocol 32 Custom Room Titles: Emitted On Public GET /lobbies (Updated Via PlanMsg) And NEVER Leaked On Private Lobby Listings") {
+        World w(public_limits());
+        Client& pub = w.connect_page("Ann", "titlepub", lobby_block_of("TINY.LVL", "Friday Night 2v1v1!"));
+        Client& priv = w.connect_page("Bob", "titleprv", lobby_block_of("TINY.LVL", "Top Secret Clan Scrim"));
+        w.run(300);
+        say_visibility(w, pub, true);
+        ASSERT_EQ(pub.lobby->room().room_title, std::string("Friday Night 2v1v1!"));
+        ASSERT_EQ(priv.lobby->room().room_title, std::string("Top Secret Clan Scrim"));
+
+        const ctl::HttpResponse resp = door(w, "GET");
+        ASSERT_EQ(resp.status, 200);
+        // Privacy invariant: private room title must NEVER appear anywhere in GET /lobbies
+        ASSERT_TRUE(resp.body.find("Top Secret Clan Scrim") == std::string::npos);
+        ASSERT_TRUE(resp.body.find("titleprv") == std::string::npos);
+
+        const ctl::JsonValue pub_row = row_of(w, "titlepub");
+        ASSERT_TRUE(pub_row.has("title") && pub_row.get("title").str() == "Friday Night 2v1v1!");
+        const std::vector<ctl::JsonValue> locked = locked_of(w);
+        ASSERT_EQ(locked.size(), size_t{1});
+        ASSERT_FALSE(locked[0].has("title"));
+        ASSERT_FALSE(locked[0].has("code"));
+
+        // Leader edits title via PlanMsg; updated title appears on public GET /lobbies; clearing removes "title"
+        net::PlanMsg rename = plan_msg({K::Open, K::Open, K::Open, K::Open});
+        rename.room_title = "Late Night FFA";
+        ASSERT_TRUE(pub.lobby->request_plan(rename));
+        w.run(300);
+        ASSERT_EQ(row_of(w, "titlepub").get("title").str(), std::string("Late Night FFA"));
+
+        rename.room_title.clear();
+        ASSERT_TRUE(pub.lobby->request_plan(rename));
+        w.run(300);
+        ASSERT_FALSE(row_of(w, "titlepub").has("title"));
+    } TEST_END();
 }

@@ -992,6 +992,7 @@ private:
         std::optional<net::CreateBlock> create;           // hosting: the room that the server makes from the first Hello (protocol 15: make_create_block of the Host panel's choices)
         net::FillPlan initial_fill{};                     // lobby bootstrap: initial bot fill plan sent in PlanMsg after takeover
         LocalTeams initial_teams{};                       // lobby bootstrap: initial teams sent in PlanMsg after takeover
+        std::string initial_title;                        // lobby bootstrap: initial custom room title sent in PlanMsg after takeover
         std::unique_ptr<net::NetGame> bootstrap_net;      // temporary kClientPage connection held open until kClientGame take_over completes
         double elapsed_ms{0.0};                           // how long the attempt has taken (its time limit, menu_connect_timeout_ms)
         bool rejoin{false};                               // "Rejoin your match": the join shows the key of the seat that this machine had (the room is `room`, the server is `server`, which need not be the menu's own)
@@ -1056,7 +1057,8 @@ private:
     void apply_online_lobbies_action(const ui_3d::OnlineLobbiesAction& act);
     void update_start_menu(float dt);                     // the menu's clock, what it asked for, its connection (once per frame, from pump_network)
     void process_menu_request(const MenuRequest& request);
-    void begin_lobby_host(int slot, bool is_private, int map_idx, int players, const net::FillPlan& fill, const LocalTeams& teams, const std::string& name);
+    void begin_lobby_host(int slot, bool is_private, int map_idx, int players, const net::FillPlan& fill, const LocalTeams& teams, const std::string& name,
+                          const std::string& room_title = std::string());
     void begin_lobby_join(const std::string& room_code, const std::string& name);
     bool start_bootstrap_connect();
     bool start_takeover_connect(uint8_t seat, const net::SeatKey& key);

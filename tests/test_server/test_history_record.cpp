@@ -349,6 +349,13 @@ int main() {
         pair_one.seat(0, 100, 1).seat(1, 100, 1).seat(2, 150, 9);
         r = record_of(pair_one);
         ASSERT_TRUE(r.format == "2v1" && !r.draw && winners_of(r) == "01" && r.rows[0].score == 200);
+        Fake pair_two_solos;                                  // protocol 32: a pair against two solo seats (2v1v1)
+        pair_two_solos.roster = 0x0F;
+        pair_two_solos.teams = sim::StartTeams::from_seat_teams(sim::pack_single_pair(0, 1));
+        pair_two_solos.allies = {{0, 1}};
+        pair_two_solos.seat(0, 100, 1).seat(1, 120, 2).seat(2, 180, 3).seat(3, 90, 1);
+        r = record_of(pair_two_solos);
+        ASSERT_TRUE(r.format == "2v1v1" && r.rows.size() == 3u && !r.draw && winners_of(r) == "01" && r.rows[0].score == 220);
     } TEST_END();
 
     TEST_CASE("HR5.1 A match that was left: the quitter's row is last however it stood, the other side wins (no draw), both modes; the quitter is marked left") {

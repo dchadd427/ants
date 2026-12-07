@@ -158,12 +158,12 @@ void run_start_menu_hosting_tests() {
         };
         for (const auto& c : not_offered) {
             const net::CreateBlock block = make_create_block(menu_map(4), c.first, c.second);
-            ASSERT_TRUE(net::valid_create_block(block) && !block.teams().set && block.team_a == net::kNoTeam && block.team_b == net::kNoTeam);
+            ASSERT_TRUE(net::valid_create_block(block) && !block.teams().any() && block.seat_teams == 0);
         }
         ASSERT_TRUE(make_create_block(menu_map(4), 9, green_red).seats == 4 && make_create_block(menu_map(4), 9, green_red).teams() == green_red);      // (the players are clamped to 2 .. 4 first: nine is four)
         ASSERT_EQ(make_create_block(menu_map(4), 0, green_red).seats, 2);
         const net::CreateBlock one_link = make_create_block(menu_map(1), 3, LocalTeams{true, 1, 2}, true);                // the leader-starts flag, for the one-link card
-        ASSERT_TRUE(one_link.leader_starts() && one_link.map_name == "SMALL.LVL" && one_link.seats == 3 && one_link.team_a == 1 && one_link.team_b == 2 && net::valid_create_block(one_link));
+        ASSERT_TRUE(one_link.leader_starts() && one_link.map_name == "SMALL.LVL" && one_link.seats == 3 && one_link.seat_teams == sim::pack_pair_2v2(1, 2) && one_link.teams() == LocalTeams({true, 1, 2}) && net::valid_create_block(one_link));
         // the Host button: the request carries the choice, and the block made from it names it
         Rig r;
         r.to_panel(MenuId::HostOnline);
@@ -175,7 +175,7 @@ void run_start_menu_hosting_tests() {
         const MenuRequest request = r.take();
         ASSERT_TRUE(request.type == MenuRequest::Type::Host && request.teams == LocalTeams({true, 0, 3}) && request.players == 4);
         const net::CreateBlock block = make_create_block(menu_map(static_cast<size_t>(request.map)), request.players, request.teams);
-        ASSERT_TRUE(block.map_name == "TREASURE.LVL" && block.seats == 4 && block.team_a == 0 && block.team_b == 3 && block.teams() == LocalTeams({true, 0, 3}));
+        ASSERT_TRUE(block.map_name == "TREASURE.LVL" && block.seats == 4 && block.seat_teams == sim::pack_pair_2v2(0, 3) && block.teams() == LocalTeams({true, 0, 3}));
         r.menu.connection_failed("The server is busy.");
         r.click(MenuId::HostPlayers);                                                                                  // 4 -> 2: the choice is gone from the request, so from the block
         r.click(MenuId::Host);

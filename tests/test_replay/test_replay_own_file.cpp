@@ -344,6 +344,53 @@ int main(int argc, char* argv[]) {
         }
     } TEST_END();
 
+    TEST_CASE("RP9.15 Protocol 32 Explicit 2v1v1 Seat Teams In Replay Head (Field 19): Encodes, Decodes, And Replays Distinct From Both 2v2 And FFA, While Legacy Field 12 2v2 Replays Still Decode") {
+        assets::LevelData level;
+        const std::string map_path = std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TINY.LVL";
+        uint64_t map_hash = 0;
+        ASSERT_TRUE(level.load_from_file(map_path) && net::hash_file(map_path, map_hash));
+        const auto record_match = [&](const sim::StartTeams& teams) {
+            sim::SimulationEngine eng;
+            eng.init(level, 77, 0x0F);
+            if (teams.any()) sim::apply_start_teams(eng, teams);
+            Header h;
+            h.game_version = "v0.0.0";
+            h.map_name = "TINY.LVL";
+            h.map_hash = map_hash;
+            h.seed = 77;
+            h.roster = 0x0F;
+            h.teams = teams;
+            Recorder rec(h);
+            for (int t = 0; t < 60; ++t) {
+                eng.tick();
+                rec.on_tick(eng);
+            }
+            std::string err;
+            return rec.finish(eng, err);
+        };
+        const sim::StartTeams teams_2v1v1 = sim::StartTeams::from_seat_teams(sim::pack_single_pair(0, 1));
+        const sim::StartTeams teams_2v2{true, 0, 1};
+        const std::vector<uint8_t> bytes_2v1v1 = record_match(teams_2v1v1);
+        const std::vector<uint8_t> bytes_2v2 = record_match(teams_2v2);
+        const std::vector<uint8_t> bytes_ffa = record_match(sim::StartTeams{});
+        ASSERT_FALSE(bytes_2v1v1.empty() || bytes_2v2.empty() || bytes_ffa.empty());
+        Replay r_2v1v1;
+        Replay r_2v2;
+        Replay r_ffa;
+        std::string err;
+        ASSERT_TRUE(decode(bytes_2v1v1.data(), bytes_2v1v1.size(), r_2v1v1, err));
+        ASSERT_TRUE(decode(bytes_2v2.data(), bytes_2v2.size(), r_2v2, err));
+        ASSERT_TRUE(decode(bytes_ffa.data(), bytes_ffa.size(), r_ffa, err));
+        ASSERT_TRUE(r_2v1v1.head.teams.explicit_teams && r_2v1v1.head.teams.packed() == sim::pack_single_pair(0, 1));
+        ASSERT_TRUE(r_2v2.head.teams == teams_2v2);
+        ASSERT_FALSE(r_ffa.head.teams.any());
+        const Outcome o_2v1v1 = play(r_2v1v1, level);
+        const Outcome o_2v2 = play(r_2v2, level);
+        const Outcome o_ffa = play(r_ffa, level);
+        ASSERT_TRUE(o_2v1v1.ok && o_2v2.ok && o_ffa.ok);
+        ASSERT_TRUE(o_2v1v1.hash != o_2v2.hash && o_2v1v1.hash != o_ffa.hash);
+    } TEST_END();
+
     std::cout << "\n=======================================================\n"
               << " TEST SUMMARY: Total test cases: " << g_test_count << ", Total assertions: " << g_assert_count << ", Failed: " << g_test_failures << "\n"
               << "=======================================================\n";

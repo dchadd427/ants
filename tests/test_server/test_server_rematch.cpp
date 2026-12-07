@@ -21,8 +21,7 @@ net::PlanMsg plan_of(const std::array<net::PlanKind, 4>& kinds, uint8_t team_a =
     net::PlanMsg m;
     m.map_name = map;
     m.plan = kinds;
-    m.team_a = team_a;
-    m.team_b = team_b;
+    if (team_a != net::kNoTeam || team_b != net::kNoTeam) m.seat_teams = sim::pack_pair_2v2(team_a, team_b);
     return m;
 }
 

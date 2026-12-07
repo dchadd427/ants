@@ -306,7 +306,7 @@ void run_protocol_tests() {
         page_hello.name = "Ann";
         page_hello.room = "k7m2xq";
         page_hello.client_kind = kClientPage;
-        page_hello.create = CreateBlock{"TREASURE.LVL", 4, kNoTeam, kNoTeam, static_cast<uint8_t>(kCreateLeaderStarts | kCreateLobby)};
+        page_hello.create = CreateBlock{"TREASURE.LVL", 4, 0, static_cast<uint8_t>(kCreateLeaderStarts | kCreateLobby), ""};
         const std::vector<uint8_t> seed_page_hello = encode(page_hello);
         WelcomeMsg created;
         created.player = 0;
@@ -421,21 +421,21 @@ void run_protocol_tests() {
                 ASSERT_TRUE(!room.is_public() || room.lobby());                  // (protocol 22: only a lobby room is public)
                 for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) ASSERT_TRUE(!room.seat_in_game(seat) || room.slots[seat].state == SlotState::Client);
             }
-            if (decode(buf, sreq)) {                   // (protocol 13: the type, a level for each seat, two team bytes: none, or two different seats)
+            if (decode(buf, sreq)) {                   // (protocol 32: type, fill[0..3], 1-byte seat_teams)
                 ++accepted;
-                ASSERT_TRUE(encode(sreq) == buf && buf.size() == 7);
+                ASSERT_TRUE(encode(sreq) == buf && buf.size() == 6);
                 for (const FillLevel level : sreq.fill) ASSERT_TRUE(static_cast<uint8_t>(level) <= kFillLevelLast);
-                ASSERT_TRUE((sreq.team_a == kNoTeam && sreq.team_b == kNoTeam) || (sreq.team_a < sim::MAX_PLAYERS && sreq.team_b < sim::MAX_PLAYERS && sreq.team_a != sreq.team_b));
+                ASSERT_TRUE(sim::valid_seat_teams(sreq.seat_teams));
             }
             if (decode(buf, smove)) {                  // (protocol 14: the type and two different seats of the room; 15: and the guard that is not 0)
                 ++accepted;
                 ASSERT_TRUE(encode(smove) == buf && buf.size() == 7 && smove.from < sim::MAX_PLAYERS && smove.to < sim::MAX_PLAYERS && smove.from != smove.to && smove.guard != 0);
             }
-            if (decode(buf, plan)) {                   // (protocol 16: a map, a kind 0 .. 4 for each color, the teams: none or two seats, the lower first)
+            if (decode(buf, plan)) {                   // (protocol 32: map, plan[0..3], 1-byte seat_teams, mode, fog, room_title)
                 ++accepted;
                 ASSERT_TRUE(encode(plan) == buf);
                 for (const PlanKind kind : plan.plan) ASSERT_TRUE(static_cast<uint8_t>(kind) <= kPlanKindLast);
-                ASSERT_TRUE((plan.team_a == kNoTeam && plan.team_b == kNoTeam) || (plan.team_a < plan.team_b && plan.team_b < sim::MAX_PLAYERS));
+                ASSERT_TRUE(sim::valid_seat_teams(plan.seat_teams) && valid_room_title(plan.room_title));
             }
             if (decode(buf, nm)) {                     // (protocol 16: a name of 1 - 32 printable characters that neither starts nor ends with a space)
                 ++accepted;
@@ -452,7 +452,7 @@ void run_protocol_tests() {
             if (decode(buf, smsg)) {                   // a Start that gets through has teams that its own roster can make, and encodes back to the same bytes
                 ++accepted;
                 ASSERT_TRUE(encode(smsg) == buf);
-                ASSERT_TRUE((smsg.team_a == kNoTeam && smsg.team_b == kNoTeam) || sim::plan_start_teams(smsg.teams(), smsg.roster).why.empty());
+                ASSERT_TRUE(smsg.seat_teams == 0 || (sim::valid_seat_teams(smsg.seat_teams) && sim::plan_start_teams(smsg.teams(), smsg.roster).why.empty()));
             }
         }
         ASSERT_TRUE(accepted > 5000);                  // the mutations of valid messages do get through
@@ -514,23 +514,23 @@ void run_protocol_tests() {
             longer.push_back(255);
             ASSERT_FALSE(decode(longer, out));
         }
-        // StartRequest (protocol 13): exactly the type, a fill level 0 .. 3 for each of the four seats and the two team bytes (N2.100 has every rule of it)
+        // StartRequest (protocol 32): type, fill[0..3] (0..3), 1-byte seat_teams (6 bytes total)
         const std::vector<uint8_t> request = encode(StartRequestMsg{});
-        ASSERT_TRUE(request == (std::vector<uint8_t>{24, 0, 0, 0, 0, 255, 255}));
+        ASSERT_TRUE(request == (std::vector<uint8_t>{24, 0, 0, 0, 0, 0}));
         StartRequestMsg sr;
-        ASSERT_TRUE(decode(request, sr) && sr.fill == StartRequestMsg{}.fill && sr.team_a == kNoTeam && sr.team_b == kNoTeam);
+        ASSERT_TRUE(decode(request, sr) && sr.fill == StartRequestMsg{}.fill && sr.seat_teams == 0);
         for (uint8_t level = 0; level <= kFillLevelLast; ++level) {
-            const std::vector<uint8_t> m = {24, level, level, level, level, 255, 255};
+            const std::vector<uint8_t> m = {24, level, level, level, level, 0};
             ASSERT_TRUE(decode(m, sr) && sr.fill == StartRequestMsg::all(static_cast<FillLevel>(level)).fill && encode(sr) == m);
         }
         ASSERT_FALSE(decode(std::vector<uint8_t>{24}, sr));                // protocol 7's single byte is no StartRequest any more
         ASSERT_FALSE(decode(std::vector<uint8_t>{24, 0}, sr));             // nor is protocol 11's two bytes
         ASSERT_FALSE(decode(std::vector<uint8_t>{}, sr));
         ASSERT_FALSE(decode(nullptr, 1, sr));
-        for (unsigned level = kFillLevelLast + 1u; level < 256u; ++level) ASSERT_FALSE(decode(std::vector<uint8_t>{24, static_cast<uint8_t>(level), 0, 0, 0, 255, 255}, sr));      // a level above 3
-        for (size_t extra : {size_t{1}, size_t{2}, size_t{9}, size_t{200}, kMaxMessageBytes - 7}) {    // a payload of any size beyond the two team bytes makes it garbage
+        for (unsigned level = kFillLevelLast + 1u; level < 256u; ++level) ASSERT_FALSE(decode(std::vector<uint8_t>{24, static_cast<uint8_t>(level), 0, 0, 0, 0}, sr));      // a level above 3
+        for (size_t extra : {size_t{1}, size_t{2}, size_t{9}, size_t{200}, kMaxMessageBytes - 6}) {    // a payload of any size beyond seat_teams makes it garbage
             std::vector<uint8_t> payload = request;
-            payload.resize(7 + extra, 0x01);
+            payload.resize(6 + extra, 0x01);
             ASSERT_FALSE(decode(payload, sr));
         }
         for (unsigned type = 0; type < 256; ++type) {                      // no other type byte is a StartRequest

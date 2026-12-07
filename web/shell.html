@@ -2457,12 +2457,20 @@
                 }
                 return levels.every(function (l) { return l === 'none'; }) ? '' : levels.join(',');
             }
-            // The teams of the leader's START and of a room's create block, from the address: two different seats 0 - 3 as A+B (the "+" of an address arrives as a blank: both are read), the lower seat first (a pair has
-            // one spelling: "1+0" is "0+1", as the front page reads it), what the game's --teams and --room-teams take; '' for anything else
+            // The teams of the leader's START and of a room's create block, from the address: A+B (2v2/2v1, lower seat first), A+B- (explicit single pair for 2v1v1/2v1), or t:ABCD (4 per-seat digits 0=Solo, 1=Team 1, 2=Team 2, max 2 per team); '' for anything else
             function antsTeamsArg(value) {
-                var m = typeof value === 'string' ? /^([0-3])[+ ]([0-3])$/.exec(value) : null;
-                if (!m || m[1] === m[2]) return '';
-                return m[1] < m[2] ? m[1] + '+' + m[2] : m[2] + '+' + m[1];
+                if (typeof value !== 'string') return '';
+                var m = /^([0-3])[+ ]([0-3])(-)?$/.exec(value);
+                if (m && m[1] !== m[2]) {
+                    return (m[1] < m[2] ? m[1] + '+' + m[2] : m[2] + '+' + m[1]) + (m[3] || '');
+                }
+                var t = /^t:([0-2]{4})$/i.exec(value);
+                if (t) {
+                    var d = t[1], c1 = 0, c2 = 0, i;
+                    for (i = 0; i < 4; i++) { if (d.charAt(i) === '1') c1++; else if (d.charAt(i) === '2') c2++; }
+                    if (c1 <= 2 && c2 <= 2 && (c1 > 0 || c2 > 0)) return 't:' + d;
+                }
+                return '';
             }
             // How many people must be in the room before the leader's game presses START by itself (the front page's card: 1 + its Friend rows), from the address: one digit 1 - 4, what the game's --start-when
             // takes ('' for anything else: no hook). Only the leader's game acts on it (a game that does not lead sends nothing); the tested digit comes back, never the text of the address.
@@ -2571,10 +2579,17 @@
                     for (var seat = 1; seat <= 3; seat++) if (levels[seat - 1]) out.args.push('--bot', seat + ':' + levels[seat - 1]);
                 }
                 if ((out.map || out.file) && !out.bots) out.args.push('--alone');       // no bot: a game for one, and only your colony is on the map (the seats of Red, Blue and Black are Nobody's: no hill, no ants)
-                var teams = levels ? /^0[+ ]([1-3])$/.exec(q.get('teams') || '') : null;
+                var rawTeams = q.get('teams') || '';
+                var teams = levels ? /^0[+ ]([1-3])(-)?$/.exec(rawTeams) : null;
                 if (teams && levels[Number(teams[1]) - 1]) {
-                    out.teams = '0+' + teams[1];
+                    out.teams = '0+' + teams[1] + (teams[2] || '');
                     out.args.push('--teams', out.teams);
+                } else if (levels) {
+                    var tSpec = antsTeamsArg(rawTeams);
+                    if (tSpec && tSpec.indexOf('t:') === 0) {
+                        out.teams = tSpec;
+                        out.args.push('--teams', out.teams);
+                    }
                 }
                 var name = q.has('name') ? q.get('name') : '';
                 out.nameless = !q.has('name') && !!(q.has('map') || q.has('mapfile') || q.has('bots') || test);       // (a game here with no name in its address: the gate puts the person's own name in)

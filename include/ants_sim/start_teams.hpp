@@ -15,18 +15,148 @@
 
 namespace ants::sim {
 
+/// Packed 2-bit per-seat team assignment (protocol 32): each seat s in 0..3 occupies bits (2*s, 2*s+1).
+/// 0 = Solo (unassigned), 1 = Team 1, 2 = Team 2 (3 is invalid). At most two seats may belong to Team 1
+/// and at most two to Team 2, representing FFA, 2v1, 2v1v1, 2v2, and partial lobby selections in one byte.
+inline constexpr uint8_t kSeatTeamSolo = 0;
+inline constexpr uint8_t kSeatTeam1 = 1;
+inline constexpr uint8_t kSeatTeam2 = 2;
+
+constexpr uint8_t seat_team_at(uint8_t packed, uint8_t seat) noexcept {
+    return seat < MAX_PLAYERS ? static_cast<uint8_t>((packed >> (2u * seat)) & 0x03u) : kSeatTeamSolo;
+}
+
+constexpr uint8_t set_seat_team(uint8_t packed, uint8_t seat, uint8_t team) noexcept {
+    if (seat >= MAX_PLAYERS) return packed;
+    const uint8_t shift = static_cast<uint8_t>(2u * seat);
+    return static_cast<uint8_t>((packed & static_cast<uint8_t>(~(0x03u << shift))) | ((team & 0x03u) << shift));
+}
+
+constexpr uint8_t swap_seat_teams(uint8_t packed, uint8_t from, uint8_t to) noexcept {
+    if (from >= MAX_PLAYERS || to >= MAX_PLAYERS || from == to) return packed;
+    const uint8_t a = seat_team_at(packed, from);
+    const uint8_t b = seat_team_at(packed, to);
+    return set_seat_team(set_seat_team(packed, from, b), to, a);
+}
+
+constexpr bool valid_seat_teams(uint8_t packed) noexcept {
+    unsigned c1 = 0;
+    unsigned c2 = 0;
+    for (uint8_t s = 0; s < MAX_PLAYERS; ++s) {
+        const uint8_t t = seat_team_at(packed, s);
+        if (t > kSeatTeam2) return false;
+        if (t == kSeatTeam1) ++c1;
+        else if (t == kSeatTeam2) ++c2;
+    }
+    return c1 <= 2u && c2 <= 2u;
+}
+
+constexpr uint8_t pack_single_pair(uint8_t a, uint8_t b, uint8_t team = kSeatTeam1) noexcept {
+    if (a >= MAX_PLAYERS || b >= MAX_PLAYERS || a == b) return 0;
+    if (team != kSeatTeam1 && team != kSeatTeam2) return 0;
+    return set_seat_team(set_seat_team(0, a, team), b, team);
+}
+
+constexpr uint8_t pack_pair_2v2(uint8_t a, uint8_t b) noexcept {
+    if (a >= MAX_PLAYERS || b >= MAX_PLAYERS || a == b) return 0;
+    uint8_t out = 0;
+    for (uint8_t s = 0; s < MAX_PLAYERS; ++s) {
+        out = set_seat_team(out, s, (s == a || s == b) ? kSeatTeam1 : kSeatTeam2);
+    }
+    return out;
+}
+
+constexpr uint8_t pack_two_pairs(uint8_t a1, uint8_t b1, uint8_t a2, uint8_t b2) noexcept {
+    if (a1 >= MAX_PLAYERS || b1 >= MAX_PLAYERS || a2 >= MAX_PLAYERS || b2 >= MAX_PLAYERS) return 0;
+    if (a1 == b1 || a1 == a2 || a1 == b2 || b1 == a2 || b1 == b2 || a2 == b2) return 0;
+    uint8_t out = set_seat_team(set_seat_team(0, a1, kSeatTeam1), b1, kSeatTeam1);
+    return set_seat_team(set_seat_team(out, a2, kSeatTeam2), b2, kSeatTeam2);
+}
+
+constexpr uint8_t mask_seat_teams_to_roster(uint8_t packed, uint8_t roster) noexcept {
+    uint8_t out = 0;
+    for (uint8_t s = 0; s < MAX_PLAYERS; ++s) {
+        if (((roster >> s) & 1u) != 0) out = set_seat_team(out, s, seat_team_at(packed, s));
+    }
+    return out;
+}
+
 struct StartTeams {
     bool set{false};                   // false: free for all
-    uint8_t a{0};                      // the pair: two different seats, 0 - 3 (0 green, 1 red, 2 blue, 3 black); the first seat invites, the second accepts
+    uint8_t a{0};                      // legacy pair: two different seats 0 - 3 (or first complete pair when explicit_teams is true)
     uint8_t b{0};
-    bool operator==(const StartTeams& o) const noexcept { return set == o.set && (!set || (a == o.a && b == o.b)); }
+    uint8_t seat_teams{0};             // packed 2-bit per seat (0=Solo, 1=Team 1, 2=Team 2); used when explicit_teams is true
+    bool explicit_teams{false};        // true: explicit per-seat teams (supports FFA, 2v1, 2v1v1, 2v2, partial); false: legacy auto-pair {a, b}
+
+    static constexpr StartTeams ffa() noexcept { return StartTeams{}; }
+
+    static constexpr StartTeams from_seat_teams(uint8_t packed) noexcept {
+        StartTeams out{};
+        if (packed == 0 || !valid_seat_teams(packed)) return out;
+        out.set = true;
+        out.explicit_teams = true;
+        out.seat_teams = packed;
+        for (uint8_t team = kSeatTeam1; team <= kSeatTeam2; ++team) {
+            uint8_t found[2]{0, 0};
+            size_t n = 0;
+            for (uint8_t s = 0; s < MAX_PLAYERS; ++s) {
+                if (seat_team_at(packed, s) == team && n < 2) found[n++] = s;
+            }
+            if (n == 2) {
+                out.a = found[0];
+                out.b = found[1];
+                break;
+            }
+        }
+        return out;
+    }
+
+    constexpr bool any() const noexcept { return explicit_teams ? (seat_teams != 0) : set; }
+
+    constexpr uint8_t packed() const noexcept {
+        if (explicit_teams) return seat_teams;
+        if (!set) return 0;
+        return pack_pair_2v2(a, b);
+    }
+
+    constexpr uint8_t team_of(uint8_t seat) const noexcept {
+        if (seat >= MAX_PLAYERS) return kSeatTeamSolo;
+        if (explicit_teams) return seat_team_at(seat_teams, seat);
+        if (!set || a >= MAX_PLAYERS || b >= MAX_PLAYERS || a == b) return kSeatTeamSolo;
+        return (seat == a || seat == b) ? kSeatTeam1 : kSeatTeam2;
+    }
+
+    bool operator==(const StartTeams& o) const noexcept {
+        if (!any() && !o.any()) return true;
+        if (explicit_teams && o.explicit_teams) return seat_teams == o.seat_teams;
+        if (!explicit_teams && !o.explicit_teams) return set == o.set && (!set || (a == o.a && b == o.b));
+        const StartTeams& leg = explicit_teams ? o : *this;
+        const StartTeams& exp = explicit_teams ? *this : o;
+        if (!leg.set || leg.a >= MAX_PLAYERS || leg.b >= MAX_PLAYERS || leg.a == leg.b) return false;
+        return exp.seat_teams == pack_pair_2v2(leg.a, leg.b);
+    }
     bool operator!=(const StartTeams& o) const noexcept { return !(*this == o); }
 };
 
-/// "ffa" (free for all) or "A+B": two different seats, one digit 0 - 3 each, in any case. On failure `out` is untouched and `why` says what is wrong.
+/// "ffa", legacy "A+B" (2v2 on 4 seats, 2v1 on 3), explicit single-pair "A+B-" (2v1v1 on 4 seats, 2v1 on 3),
+/// explicit two-pair "A+B,C+D" (2v2), or per-seat "t:ABCD" (4 digits 0=Solo, 1=Team 1, 2=Team 2), in any case.
+/// On failure `out` is untouched and `why` says what is wrong.
 bool parse_start_teams(std::string_view text, StartTeams& out, std::string& why);
-/// "ffa" or "A+B": what parse_start_teams reads back
+/// Canonical text that parse_start_teams reads back ("ffa", "A+B", "A+B-", or "t:ABCD")
 std::string start_teams_text(const StartTeams& teams);
+
+/// Packed 1-byte canonical `seat_teams` for the pairs of a resolved match plan (Pair 0 -> Team 1, Pair 1 -> Team 2, all others -> Solo).
+uint8_t pack_start_teams_plan(const std::vector<std::array<uint8_t, 2>>& pairs) noexcept;
+
+/// Toggle `seat` in `target_team` (1 or 2) given active seats `active_roster`. Enforces max 2 per team,
+/// 1-click deselect back to Solo, inactive-seat cleanup, and requires 3+ active seats.
+uint8_t toggle_seat_in_team(uint8_t packed, uint8_t seat, uint8_t target_team, uint8_t active_roster) noexcept;
+
+/// Short mode badge for UI pills ("FFA", "2v1", "2v1v1", "2v2", or "Team 1: 1/2" / "Team 2: 1/2").
+std::string start_teams_mode_label(const StartTeams& teams, uint8_t roster);
+
+/// Summary banner text for Match Setup UI (e.g. "2v1v1 active: Team 1 (Green + Red) vs Blue vs Black", or "" for FFA).
+std::string start_teams_summary_banner(const StartTeams& teams, uint8_t roster);
 
 /// What a match of `roster` (bit s: seat s plays) makes of the teams: the pairs in the order they are made (the chosen pair, then the two other seats when both play), or `why` (and no pair) when a
 /// seat of the pair does not play or the teams would be the whole match (the original ends a match at once in which every live team is allied). Free for all makes nothing and says nothing.

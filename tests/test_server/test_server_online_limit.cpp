@@ -34,8 +34,7 @@ net::PlanMsg plan_for(const std::string& map, const std::array<K, 4>& kinds = {K
     net::PlanMsg m;
     m.map_name = map;
     m.plan = kinds;
-    m.team_a = net::kNoTeam;
-    m.team_b = net::kNoTeam;
+    m.seat_teams = 0;
     return m;
 }
 

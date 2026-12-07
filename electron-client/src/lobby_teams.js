@@ -9,6 +9,7 @@
   'use strict';
 
   const NO_TEAM = 255;
+  const SEAT_TEAM = { SOLO: 0, TEAM1: 1, TEAM2: 2 };
   const DEFAULT_SEAT_LABELS = ['Green', 'Red', 'Blue', 'Black'];
   const DEFAULT_SEAT_SHORT = ['G', 'R', 'B', 'K'];
 
@@ -16,6 +17,231 @@
     return Number.isInteger(n) && n >= 0 && n <= 3;
   }
 
+  function seatTeamAt(packed, seat) {
+    if (!Number.isInteger(packed) || !validSeat(seat)) return SEAT_TEAM.SOLO;
+    return (packed >>> (seat * 2)) & 3;
+  }
+
+  function setSeatTeam(packed, seat, team) {
+    if (!validSeat(seat)) return packed & 0xff;
+    const base = Number.isInteger(packed) ? packed & 0xff : 0;
+    const cleared = base & ~(3 << (seat * 2));
+    return (cleared | ((team & 3) << (seat * 2))) & 0xff;
+  }
+
+  function validSeatTeams(packed) {
+    if (!Number.isInteger(packed) || packed < 0 || packed > 255) return false;
+    let c1 = 0;
+    let c2 = 0;
+    for (let s = 0; s < 4; s++) {
+      const t = seatTeamAt(packed, s);
+      if (t === 3) return false;
+      if (t === SEAT_TEAM.TEAM1) c1++;
+      else if (t === SEAT_TEAM.TEAM2) c2++;
+    }
+    return c1 <= 2 && c2 <= 2;
+  }
+
+  function packSinglePair(a, b) {
+    if (!validSeat(a) || !validSeat(b) || a === b) return 0;
+    let out = 0;
+    out = setSeatTeam(out, a, SEAT_TEAM.TEAM1);
+    out = setSeatTeam(out, b, SEAT_TEAM.TEAM1);
+    return out;
+  }
+
+  function packPair2v2(a, b) {
+    if (!validSeat(a) || !validSeat(b) || a === b) return 0;
+    let out = 0;
+    for (let s = 0; s < 4; s++) {
+      out = setSeatTeam(out, s, s === a || s === b ? SEAT_TEAM.TEAM1 : SEAT_TEAM.TEAM2);
+    }
+    return out;
+  }
+
+  function packTwoPairs(a, b, c, d) {
+    if (!validSeat(a) || !validSeat(b) || !validSeat(c) || !validSeat(d)) return 0;
+    if (new Set([a, b, c, d]).size !== 4) return 0;
+    let out = 0;
+    out = setSeatTeam(out, a, SEAT_TEAM.TEAM1);
+    out = setSeatTeam(out, b, SEAT_TEAM.TEAM1);
+    out = setSeatTeam(out, c, SEAT_TEAM.TEAM2);
+    out = setSeatTeam(out, d, SEAT_TEAM.TEAM2);
+    return out;
+  }
+
+  function normalizeActiveSeats(activeSeats) {
+    if (!Array.isArray(activeSeats)) return [0, 1, 2, 3];
+    return Array.from(new Set(activeSeats.filter(validSeat))).sort((x, y) => x - y);
+  }
+
+  function maskSeatTeamsToActive(packed, activeSeats) {
+    if (!validSeatTeams(packed)) return 0;
+    const active = normalizeActiveSeats(activeSeats);
+    if (active.length < 3) return 0;
+    const activeSet = new Set(active);
+    let out = 0;
+    for (let s = 0; s < 4; s++) {
+      if (activeSet.has(s)) {
+        out = setSeatTeam(out, s, seatTeamAt(packed, s));
+      }
+    }
+    return validSeatTeams(out) ? out : 0;
+  }
+
+  function collectTeamMembers(packed, activeSeats) {
+    const active = normalizeActiveSeats(activeSeats);
+    const cleaned = maskSeatTeamsToActive(packed, active);
+    const t1 = [];
+    const t2 = [];
+    const solo = [];
+    for (const s of active) {
+      const t = seatTeamAt(cleaned, s);
+      if (t === SEAT_TEAM.TEAM1) t1.push(s);
+      else if (t === SEAT_TEAM.TEAM2) t2.push(s);
+      else solo.push(s);
+    }
+    return { active, cleaned, t1, t2, solo };
+  }
+
+  /**
+   * Toggle `seat` in `targetTeam` (1 = Team 1, 2 = Team 2) given active seats.
+   * Mirrors C++ `sim::toggle_seat_in_team` 1:1.
+   */
+  function toggleSeatInTeam(packed, seat, targetTeam, activeSeats) {
+    const active = normalizeActiveSeats(activeSeats);
+    if (!validSeat(seat) || (targetTeam !== SEAT_TEAM.TEAM1 && targetTeam !== SEAT_TEAM.TEAM2)) {
+      return maskSeatTeamsToActive(packed, active);
+    }
+    if (active.length < 3 || !active.includes(seat)) {
+      return maskSeatTeamsToActive(packed, active);
+    }
+    const cleaned = maskSeatTeamsToActive(packed, active);
+    const current = seatTeamAt(cleaned, seat);
+    if (current === targetTeam) {
+      return setSeatTeam(cleaned, seat, SEAT_TEAM.SOLO);
+    }
+    let count = 0;
+    for (const s of active) {
+      if (seatTeamAt(cleaned, s) === targetTeam) count++;
+    }
+    if (count >= 2) return cleaned;
+    return setSeatTeam(cleaned, seat, targetTeam);
+  }
+
+  /**
+   * Cycle a single seat's team assignment when clicking its badge on a seat card:
+   * Solo -> Team 1 (if room) -> Team 2 (if room) -> Solo.
+   */
+  function cycleSeatTeam(packed, seat, activeSeats) {
+    const active = normalizeActiveSeats(activeSeats);
+    if (!validSeat(seat) || active.length < 3 || !active.includes(seat)) {
+      return maskSeatTeamsToActive(packed, active);
+    }
+    const cleaned = maskSeatTeamsToActive(packed, active);
+    const cur = seatTeamAt(cleaned, seat);
+    let c1 = 0;
+    let c2 = 0;
+    for (const s of active) {
+      const t = seatTeamAt(cleaned, s);
+      if (t === SEAT_TEAM.TEAM1) c1++;
+      else if (t === SEAT_TEAM.TEAM2) c2++;
+    }
+    if (cur === SEAT_TEAM.SOLO) {
+      if (c1 < 2) return setSeatTeam(cleaned, seat, SEAT_TEAM.TEAM1);
+      if (c2 < 2) return setSeatTeam(cleaned, seat, SEAT_TEAM.TEAM2);
+      return cleaned;
+    }
+    if (cur === SEAT_TEAM.TEAM1) {
+      if (c2 < 2) return setSeatTeam(cleaned, seat, SEAT_TEAM.TEAM2);
+      return setSeatTeam(cleaned, seat, SEAT_TEAM.SOLO);
+    }
+    return setSeatTeam(cleaned, seat, SEAT_TEAM.SOLO);
+  }
+
+  function getSeatTeamRole(packed, seat, activeSeats) {
+    const active = normalizeActiveSeats(activeSeats);
+    if (!validSeat(seat) || active.length < 3 || !active.includes(seat)) return 'none';
+    const t = seatTeamAt(maskSeatTeamsToActive(packed, active), seat);
+    if (t === SEAT_TEAM.TEAM1) return 'team1';
+    if (t === SEAT_TEAM.TEAM2) return 'team2';
+    return 'solo';
+  }
+
+  function getTeamsModeLabel(packed, activeSeats) {
+    const { active, cleaned, t1, t2 } = collectTeamMembers(packed, activeSeats);
+    if (cleaned === 0 || active.length < 3) return 'FFA';
+    const pairs = (t1.length === 2 ? 1 : 0) + (t2.length === 2 ? 1 : 0);
+    if (pairs === 2) return '2v2';
+    if (pairs === 1) return active.length >= 4 ? '2v1v1' : '2v1';
+    if (t1.length === 1) return 'Team 1: 1/2';
+    if (t2.length === 1) return 'Team 2: 1/2';
+    return 'FFA';
+  }
+
+  function formatSeatTeamsSummary(packed, activeSeats, labels) {
+    const names = Array.isArray(labels) && labels.length === 4 ? labels : DEFAULT_SEAT_LABELS;
+    const { active, cleaned, t1, t2, solo } = collectTeamMembers(packed, activeSeats);
+    if (active.length < 3) return 'Need 3\u20134 active seats for Teams';
+    if (cleaned === 0) return 'Free-for-All';
+
+    const sides = [];
+    if (t1.length === 2) sides.push(`Team 1 (${names[t1[0]]} + ${names[t1[1]]})`);
+    if (t2.length === 2) sides.push(`Team 2 (${names[t2[0]]} + ${names[t2[1]]})`);
+
+    if (sides.length === 0) {
+      if (t1.length === 1) return `Pick 1 more colony for Team 1 (${names[t1[0]]} + ?)`;
+      if (t2.length === 1) return `Pick 1 more colony for Team 2 (${names[t2[0]]} + ?)`;
+      return 'Free-for-All';
+    }
+
+    const leftovers = [];
+    if (t1.length === 1) leftovers.push(t1[0]);
+    if (t2.length === 1) leftovers.push(t2[0]);
+    for (const s of solo) leftovers.push(s);
+    leftovers.sort((x, y) => x - y);
+    for (const s of leftovers) sides.push(names[s]);
+
+    const label = getTeamsModeLabel(cleaned, active);
+    return `${label}: ${sides.join(' vs ')}`;
+  }
+
+  function formatSeatTeamsCliArg(packed, activeSeats) {
+    const { cleaned, t1, t2 } = collectTeamMembers(packed, activeSeats);
+    if (cleaned === 0) return 'ffa';
+    if (t1.length === 2 && t2.length === 2) return `${t1[0]}+${t1[1]}`;
+    if (t1.length === 2 && t2.length === 0) return `${t1[0]}+${t1[1]}-`;
+    if (t2.length === 2 && t1.length === 0) return `${t2[0]}+${t2[1]}-`;
+    let digits = '';
+    for (let s = 0; s < 4; s++) digits += String(seatTeamAt(cleaned, s));
+    return `t:${digits}`;
+  }
+
+  function parseTeamsSpecToPacked(spec) {
+    if (typeof spec !== 'string') return 0;
+    const raw = spec.trim().toLowerCase();
+    if (!raw || raw === 'ffa') return 0;
+    let m = /^([0-3])\+([0-3])(-)?$/.exec(raw);
+    if (m) {
+      const a = Number(m[1]);
+      const b = Number(m[2]);
+      if (a === b) return 0;
+      return m[3] === '-' ? packSinglePair(a, b) : packPair2v2(a, b);
+    }
+    m = /^([0-3])\+([0-3]),([0-3])\+([0-3])$/.exec(raw);
+    if (m) {
+      return packTwoPairs(Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]));
+    }
+    m = /^t:([0-2]{4})$/.exec(raw);
+    if (m) {
+      let packed = 0;
+      for (let s = 0; s < 4; s++) packed = setSeatTeam(packed, s, Number(m[1][s]));
+      return validSeatTeams(packed) ? packed : 0;
+    }
+    return 0;
+  }
+
+  // Legacy pair helpers kept for compatibility
   function validTeamPair(teamA, teamB) {
     return validSeat(teamA) && validSeat(teamB) && teamA < teamB;
   }
@@ -51,9 +277,7 @@
   }
 
   function defaultTeamPairForSeats(activeSeats) {
-    const active = Array.isArray(activeSeats)
-      ? activeSeats.filter(validSeat).sort((x, y) => x - y)
-      : [0, 1, 2, 3];
+    const active = normalizeActiveSeats(activeSeats);
     if (active.length >= 2) {
       return [active[0], active[1]];
     }
@@ -61,9 +285,7 @@
   }
 
   function coercePairToActiveSeats(activeSeats, teamA, teamB) {
-    const active = Array.isArray(activeSeats)
-      ? activeSeats.filter(validSeat).sort((x, y) => x - y)
-      : [0, 1, 2, 3];
+    const active = normalizeActiveSeats(activeSeats);
     if (validTeamPair(teamA, teamB) && active.includes(teamA) && active.includes(teamB)) {
       return [teamA, teamB];
     }
@@ -72,25 +294,18 @@
 
   function getSeatTeamAssignment(seatIdx, activeSeats, teamA, teamB) {
     if (!validSeat(seatIdx) || !validTeamPair(teamA, teamB)) return 'none';
-    const active = Array.isArray(activeSeats) ? activeSeats.filter(validSeat) : [0, 1, 2, 3];
+    const active = normalizeActiveSeats(activeSeats);
     if (!active.includes(seatIdx)) return 'none';
     if (seatIdx === teamA || seatIdx === teamB) return 'team1';
     if (active.length === 3) return 'solo';
     return 'team2';
   }
 
-  /**
-   * Toggle a seat's team assignment while preserving a valid Protocol 31 (teamA < teamB) pair.
-   * Guarantees the clicked active seat flips between Team 1 and Team 2 (or Solo in 3-seat games).
-   */
   function toggleSeatTeam(seatIdx, activeSeats, teamA, teamB) {
-    const active = Array.isArray(activeSeats)
-      ? Array.from(new Set(activeSeats.filter(validSeat))).sort((x, y) => x - y)
-      : [0, 1, 2, 3];
+    const active = normalizeActiveSeats(activeSeats);
     if (!active.includes(seatIdx) || active.length < 3) {
       return coercePairToActiveSeats(active, teamA, teamB);
     }
-
     const [a, b] = coercePairToActiveSeats(active, teamA, teamB);
     if (seatIdx === a || seatIdx === b) {
       const staying = seatIdx === a ? b : a;
@@ -99,15 +314,12 @@
       const incoming = nextHigher !== undefined ? nextHigher : others[0];
       return normalizeTeamPair(staying, incoming);
     }
-
     return normalizeTeamPair(a, seatIdx);
   }
 
   function getQuickTeamPresets(activeSeats, labels) {
     const names = Array.isArray(labels) && labels.length === 4 ? labels : DEFAULT_SEAT_LABELS;
-    const active = Array.isArray(activeSeats)
-      ? Array.from(new Set(activeSeats.filter(validSeat))).sort((x, y) => x - y)
-      : [0, 1, 2, 3];
+    const active = normalizeActiveSeats(activeSeats);
 
     if (active.length === 4) {
       const pairs = [
@@ -118,6 +330,7 @@
       return pairs.map(([a, b, c, d]) => ({
         a,
         b,
+        seatTeams: packPair2v2(a, b),
         label: `${names[a]} + ${names[b]} vs ${names[c]} + ${names[d]}`,
         shortLabel: `${DEFAULT_SEAT_SHORT[a]}+${DEFAULT_SEAT_SHORT[b]} vs ${DEFAULT_SEAT_SHORT[c]}+${DEFAULT_SEAT_SHORT[d]}`,
       }));
@@ -133,6 +346,7 @@
       return triples.map(([a, b, solo]) => ({
         a,
         b,
+        seatTeams: packSinglePair(a, b),
         label: `${names[a]} + ${names[b]} vs ${names[solo]}`,
         shortLabel: `${DEFAULT_SEAT_SHORT[a]}+${DEFAULT_SEAT_SHORT[b]} vs ${DEFAULT_SEAT_SHORT[solo]}`,
       }));
@@ -144,7 +358,7 @@
   function isPresetActive(preset, teamA, teamB, activeSeats) {
     if (!preset || !validTeamPair(teamA, teamB)) return false;
     if (teamA === preset.a && teamB === preset.b) return true;
-    const active = Array.isArray(activeSeats) ? activeSeats.filter(validSeat) : [0, 1, 2, 3];
+    const active = normalizeActiveSeats(activeSeats);
     if (active.length === 4) {
       const others = active.filter((s) => s !== preset.a && s !== preset.b);
       if (others.length === 2 && teamA === Math.min(others[0], others[1]) && teamB === Math.max(others[0], others[1])) {
@@ -157,9 +371,7 @@
   function formatTeamsSummary(activeSeats, teamA, teamB, labels) {
     const names = Array.isArray(labels) && labels.length === 4 ? labels : DEFAULT_SEAT_LABELS;
     if (!validTeamPair(teamA, teamB)) return 'Free-for-All';
-    const active = Array.isArray(activeSeats)
-      ? Array.from(new Set(activeSeats.filter(validSeat))).sort((x, y) => x - y)
-      : [0, 1, 2, 3];
+    const active = normalizeActiveSeats(activeSeats);
     if (active.length < 3) return 'Need 3\u20134 active seats for Teams';
     const [a, b] = coercePairToActiveSeats(active, teamA, teamB);
     const others = active.filter((s) => s !== a && s !== b);
@@ -173,10 +385,6 @@
     return team1Text;
   }
 
-  /**
-   * Determine whether a host in a public lobby should (re-)assert MSG.Visibility(true)
-   * on the server — including when reclaiming an unexpired slot where Welcome.created === false.
-   */
   function shouldForcePublicSync(params) {
     if (!params || typeof params !== 'object') return false;
     const { isJoining, canAct, isLeader, desiredVisibility, pendingVisibility, serverRoom } = params;
@@ -186,9 +394,6 @@
     return Boolean(serverRoom && serverRoom.isPublic !== true);
   }
 
-  /**
-   * Compute Ready Up summary for connected lobbies.
-   */
   function computeReadySummary(seats, isConnected, labels) {
     const names = Array.isArray(labels) && labels.length === 4 ? labels : DEFAULT_SEAT_LABELS;
     if (!isConnected || !Array.isArray(seats)) {
@@ -216,7 +421,24 @@
 
   return {
     NO_TEAM,
+    SEAT_TEAM,
+    DEFAULT_SEAT_LABELS,
+    DEFAULT_SEAT_SHORT,
     validSeat,
+    seatTeamAt,
+    setSeatTeam,
+    validSeatTeams,
+    packSinglePair,
+    packPair2v2,
+    packTwoPairs,
+    maskSeatTeamsToActive,
+    toggleSeatInTeam,
+    cycleSeatTeam,
+    getSeatTeamRole,
+    getTeamsModeLabel,
+    formatSeatTeamsSummary,
+    formatSeatTeamsCliArg,
+    parseTeamsSpecToPacked,
     validTeamPair,
     normalizeTeamPair,
     parseTeamPairText,

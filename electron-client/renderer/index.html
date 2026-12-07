@@ -109,7 +109,7 @@
               </div>
               <input id="joinCodeInput" class="code-input" type="text" maxlength="32" placeholder="Room code..." autocomplete="off" />
               <button id="btnQuickJoin" class="btn-sm btn-gold-outline" type="button">Quick Join</button>
-              <button id="btnQuickHost" class="btn-sm btn-emerald" type="button">+ Host Game</button>
+              <button id="btnQuickHost" class="btn-sm btn-emerald" type="button">+ Quick Host</button>
             </div>
           </div>
 
@@ -151,6 +151,7 @@
               <div class="room-title-text">
                 <div class="room-name-row">
                   <span id="lobbyTitle">Player's Game Lobby</span>
+                  <input id="lobbyTitleInput" class="lobby-title-input hidden" type="text" maxlength="40" placeholder="Room title (optional)..." aria-label="Custom room title" autocomplete="off" />
                   <span id="lobbyVisBadge" class="badge open">Public Game</span>
                   <span id="lobbyModeBadge" class="badge mode">Highest Score</span>
                 </div>
@@ -186,11 +187,11 @@
 
                 <div class="rules-bar">
                   <div class="rule-box">
-                    <label class="rule-label" for="lobbyTeamsSelect">Teams</label>
-                    <select id="lobbyTeamsSelect" class="ui-select">
-                      <option value="ffa">Free-for-All</option>
-                      <option value="custom">Custom Teams</option>
-                    </select>
+                    <span class="rule-label">Teams</span>
+                    <div class="teams-rule-inline">
+                      <span id="lobbyTeamsModePill" class="teams-mode-pill">FFA</span>
+                      <button id="btnLobbyTeamsClear" class="btn-sm btn-ghost teams-clear-btn" type="button" disabled>Clear / FFA</button>
+                    </div>
                   </div>
                   <div class="rule-box">
                     <label class="rule-label" for="lobbyModeSelect">Game Mode</label>
@@ -221,12 +222,12 @@
                   </div>
                 </div>
 
-                <div id="customTeamsBar" class="custom-teams-bar hidden" aria-label="Custom team pairings">
+                <div id="customTeamsBar" class="custom-teams-bar" aria-label="Team 1 and Team 2 colony selectors">
                   <div class="custom-teams-head">
-                    <span class="custom-teams-title">Team Pairing</span>
-                    <span id="customTeamsSummary" class="custom-teams-summary">Green + Red vs Blue + Black</span>
+                    <span class="custom-teams-title">Team Pairing (FFA / 2v1 / 2v1v1 / 2v2)</span>
+                    <span id="customTeamsSummary" class="custom-teams-summary">Free-for-All</span>
                   </div>
-                  <div id="customTeamsChips" class="custom-teams-chips"></div>
+                  <div id="customTeamsSwatches" class="team-selector-rows"></div>
                 </div>
 
                 <div class="launch-footer">
@@ -875,6 +876,10 @@
         </div>
         <div class="prompt-body">
           <p class="prompt-desc">How would you like to host this match?</p>
+          <div class="s-field host-title-field">
+            <label class="rule-label" for="hostRoomTitleInput">Room Title (optional)</label>
+            <input id="hostRoomTitleInput" class="text-input" type="text" maxlength="40" placeholder="Room title (optional)..." autocomplete="off" />
+          </div>
           <div class="host-choice-list">
             <button id="btnHostPublic" class="host-choice-card" type="button">
               <div class="host-choice-title">Public Game</div>

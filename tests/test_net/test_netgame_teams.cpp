@@ -168,7 +168,7 @@ void run_team_tests() {
             uint64_t hash = 0;
             ASSERT_TRUE(hash_file(maps_dir() + "TINY.LVL", hash));
             ASSERT_TRUE(host.net.start_match(5, hash));
-            ASSERT_TRUE(host.net.start_info().roster == 0x0D && host.net.start_info().team_a == 0 && host.net.start_info().team_b == 2);
+            ASSERT_TRUE(host.net.start_info().roster == 0x0D && host.net.start_info().seat_teams == sim::pack_single_pair(0, 2));
             ASSERT_TRUE(t.run_until([&]() { return host.net.phase() == NetGame::Phase::Playing; }, 3000));
             ASSERT_EQ(allies_of(host.sim), std::string("2404"));                                        // seats 0 and 2 are a team; seat 3 plays alone; seat 1 does not play
             ASSERT_EQ(host.sim.current_tick(), uint64_t{0});                                           // (made before the first tick)
@@ -187,7 +187,7 @@ void run_team_tests() {
             ASSERT_TRUE(host.net.start_match(8, hash));
             ASSERT_TRUE(t.run_until([&]() { return everybody_playing(t); }, 5000));
             for (auto& m : t.machines) {
-                ASSERT_TRUE(m->net.start_info().team_a == 1 && m->net.start_info().team_b == 2);      // every machine was told
+                ASSERT_TRUE(m->net.start_info().teams() == sim::StartTeams({true, 1, 2}));      // every machine was told
                 ASSERT_EQ(allies_of(m->sim), std::string("3210"));
                 ASSERT_EQ(m->sim.current_tick(), uint64_t{0});
                 ASSERT_TRUE(notices_of(m->net.pregame_chat()).empty());
@@ -207,12 +207,12 @@ void run_team_tests() {
             uint64_t hash = 0;
             ASSERT_TRUE(hash_file(maps_dir() + "TINY.LVL", hash));
             ASSERT_TRUE(host.net.start_match(4, hash));
-            ASSERT_TRUE(host.net.start_info().team_a == net::kNoTeam && host.net.start_info().team_b == net::kNoTeam);
+            ASSERT_TRUE(host.net.start_info().seat_teams == 0);
             const std::string text = std::string(net::kNoticeNoTeams) + "only two seats play: a team of them would end the match at once.";
             ASSERT_EQ(host.net.status_text(), text);                                                    // the host's own status line
             ASSERT_TRUE(t.run_until([&]() { return everybody_playing(t) && !notices_of(bob.net.pregame_chat()).empty(); }, 5000));
             ASSERT_EQ(notices_of(bob.net.pregame_chat()), (std::vector<std::string>{text}));           // the guest was told, once
-            ASSERT_TRUE(bob.net.start_info().team_a == net::kNoTeam);
+            ASSERT_TRUE(bob.net.start_info().seat_teams == 0);
             ASSERT_EQ(allies_of(host.sim), std::string("4444"));
             ASSERT_EQ(allies_of(bob.sim), std::string("4444"));
             ASSERT_TRUE(text.size() <= kMaxChatChars);
@@ -249,7 +249,7 @@ void run_team_tests() {
             t.run(300);
             ASSERT_EQ(host.net.fill_bots(host.net.fill_bots()), size_t{1});
             ASSERT_TRUE(host.net.start_match(10, hash));
-            ASSERT_TRUE(host.net.start_info().team_a == 0 && host.net.start_info().team_b == 1 && host.net.start_info().roster == 0x0F);
+            ASSERT_TRUE(host.net.start_info().teams() == sim::StartTeams({true, 0, 1}) && host.net.start_info().roster == 0x0F);
             ASSERT_TRUE(t.run_until([&]() { return everybody_playing(t); }, 5000));
             for (auto& m : t.machines) ASSERT_EQ(allies_of(m->sim), std::string("1032"));
         }

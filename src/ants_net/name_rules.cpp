@@ -165,4 +165,53 @@ bool valid_pass_shape(std::string_view pass) {
     return true;
 }
 
+bool valid_room_title(std::string_view text) {
+    if (text.empty()) return true;
+    if (text.front() == ' ' || text.back() == ' ') return false;
+    if (!valid_wire_name(text, kMaxRoomTitleChars, kMaxRoomTitleBytes)) return false;
+    for (const char c : text) {
+        if (c == '<' || c == '>') return false;
+    }
+    return true;
+}
+
+std::string sanitize_room_title(std::string_view text) {
+    std::vector<uint32_t> kept;
+    size_t i = 0;
+    while (i < text.size()) {
+        const uint8_t b = static_cast<uint8_t>(text[i]);
+        size_t len = 1;
+        if (b >= 0xC2 && b <= 0xDF) len = 2;
+        else if (b >= 0xE0 && b <= 0xEF) len = 3;
+        else if (b >= 0xF0 && b <= 0xF4) len = 4;
+        else if (b >= 0x80) { ++i; continue; }
+        std::vector<uint32_t> one;
+        if (i + len <= text.size() && decode_utf8(text.substr(i, len), one) && one.size() == 1) {
+            const uint32_t c = one[0];
+            if (is_name_code_point(c) && c != '<' && c != '>') {
+                if (c == ' ') {
+                    if (!kept.empty() && kept.back() != ' ') kept.push_back(' ');
+                } else {
+                    kept.push_back(c);
+                }
+            }
+            i += len;
+        } else {
+            ++i;
+        }
+    }
+    while (!kept.empty() && kept.back() == ' ') kept.pop_back();
+    if (kept.size() > kMaxRoomTitleChars) kept.resize(kMaxRoomTitleChars);
+    while (!kept.empty() && kept.back() == ' ') kept.pop_back();
+    std::string out;
+    for (const uint32_t c : kept) {
+        std::string piece;
+        append_utf8(piece, c);
+        if (out.size() + piece.size() > kMaxRoomTitleBytes) break;
+        out += piece;
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
 }  // namespace ants::net

@@ -125,9 +125,10 @@ function roomBytes(seats, o) {
     const w = [12];
     seats.forEach((s, i) => { w.push(s[0]); str8(w, s[1]); w.push(20, 0, o.platforms ? o.platforms[i] : 0); });
     str8(w, 'TREASURE.LVL');
-    w.push(0, o.you === undefined ? 0 : o.you, o.leader === undefined ? 0 : o.leader, 255, 255, o.starting ? 7 : 3);
+    w.push(0, o.you === undefined ? 0 : o.you, o.leader === undefined ? 0 : o.leader, o.seatTeams || 0, o.starting ? 7 : 3);
     for (const k of (o.plan || [0, 0, 0, 0])) w.push(k);
     w.push(o.inGame || 0, 0, o.ready || 0);
+    str8(w, o.title || '');
     return Uint8Array.from(w);
 }
 const room = (seats, o) => { const m = N.decode(roomBytes(seats, o)); if (m === null) throw new Error('the check built a Room message that the codec refuses'); return m; };

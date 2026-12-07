@@ -94,11 +94,6 @@ ui_3d::LobbyDirectoryView build_lobby_directory_view(const LobbyDirectorySnapsho
     view.error_text = dir.ok ? std::string() : dir.error;
     view.next_host_slot = static_cast<uint32_t>(std::max(1, dir.layout.first_available_slot));
     view.open_count = static_cast<uint32_t>(std::max(0, dir.layout.open_public_count));
-    for (size_t i = 0u; i < 3u && i < dir.layout.empty_slot_numbers.size(); ++i) {
-        if (dir.layout.empty_slot_numbers[i] > 0) {
-            view.next_available_slots.push_back(static_cast<uint32_t>(dir.layout.empty_slot_numbers[i]));
-        }
-    }
     auto host_platform_of = [&](const std::string& host_name) -> ui_3d::HubClientPlatform {
         if (host_name.empty()) return ui_3d::HubClientPlatform::Unknown;
         for (const HubOnlinePlayer& p : hub.players) {
@@ -120,6 +115,7 @@ ui_3d::LobbyDirectoryView build_lobby_directory_view(const LobbyDirectorySnapsho
         card.kind = kind;
         card.slot_number = static_cast<uint32_t>(std::max(1, e.slot));
         card.room_code = e.is_private ? std::string() : e.code;
+        card.room_title = e.is_private ? std::string() : e.title;
         card.map_file = e.map;
         card.map_title = format_map_title_clean(e.map);
         card.host_name = e.host;
@@ -147,6 +143,7 @@ ui_3d::LobbyDirectoryView build_lobby_directory_view(const LobbyDirectorySnapsho
         card.kind = ui_3d::LobbyCardKind::LiveMatch;
         card.slot_number = static_cast<uint32_t>(std::max(1, m->slot));
         card.room_code = m->id;
+        card.room_title = m->title;
         card.map_file = m->map;
         card.map_title = format_map_title_clean(m->map);
         card.people = static_cast<uint8_t>(std::clamp<size_t>(m->players.size(), 0u, 4u));
@@ -361,6 +358,10 @@ int Application::countdown_probe(int what) const noexcept {
 void Application::pump_network(float dt, double gap_seconds) {
     room_chat_.end_of_frame();                                   // (the text event of the T that opened the chat input has been dealt with: it came in the same batch of events)
     if (menu_enabled_) update_start_menu(dt);                    // the start menu's clock, what it asked for and its connection (application_menu.cpp)
+    if (state_ == AppState::MapSelect && use_ui_3d()) {
+        const ui_3d::MapSelect3DAction pending = map_select_3d_.take_pending_action();
+        if (pending.kind != ui_3d::MapSelect3DActionKind::None) apply_map_select_3d_action(pending);
+    }
     if (!net_ || !net_->active()) {
         seat_told_ = 255;                                        // (the session is over: the next one tells its seat again)
         return;
@@ -514,8 +515,9 @@ void Application::sync_room_view() {
         meta.is_public = room.is_public();
         const std::string code = !current_room_code_.empty() ? current_room_code_ : net_->join_target().room;
         meta.room_code = code;
+        meta.room_title = room.room_title;
         meta.lobby_number = static_cast<uint32_t>(std::max(0, parse_room_slot(code)));
-        meta.teams_2v2 = room.teams().set;
+        meta.seat_teams = room.seat_teams;
         int unready_count = 0;
         std::string unready_name;
         int web_launching = 0;
@@ -745,6 +747,7 @@ void Application::net_end_session(const std::string& notice) {
     room_chat_.close();
     room_chat_press_taken_ = false;
     fill_specs_.clear();
+    set_fill_bots(net::FillPlan{});
     say_sent_ = false;
     current_room_code_.clear();
     last_public_refresh_ms_ = 0u;

@@ -22,8 +22,7 @@ net::PlanMsg plan_msg(const std::array<net::PlanKind, 4>& kinds, uint8_t team_a 
     net::PlanMsg m;
     m.map_name = map;
     m.plan = kinds;
-    m.team_a = team_a;
-    m.team_b = team_b;
+    if (team_a != net::kNoTeam || team_b != net::kNoTeam) m.seat_teams = sim::pack_pair_2v2(team_a, team_b);
     return m;
 }
 
@@ -158,7 +157,7 @@ void run_lobby_room_tests() {
         ASSERT_EQ(s.plan, std::string("oomn 0+1"));
         for (const Client* c : {&pia, &bob}) {
             ASSERT_EQ(c->lobby->room().map_name, std::string("SMALL.LVL"));
-            ASSERT_TRUE(c->lobby->room().plan[2] == K::Medium && c->lobby->room().plan[3] == K::Nobody && c->lobby->room().team_a == 0 && c->lobby->room().team_b == 1);
+            ASSERT_TRUE(c->lobby->room().plan[2] == K::Medium && c->lobby->room().plan[3] == K::Nobody && c->lobby->room().seat_teams == sim::pack_pair_2v2(0, 1));
         }
         ASSERT_TRUE(pia.lobby->request_plan(plan_msg(all_open, net::kNoTeam, net::kNoTeam, "NOWHERE.LVL")));      // a map that the server does not have: the map stays, the rest of the plan is taken
         w.run(300);
@@ -602,7 +601,7 @@ void run_lobby_room_tests() {
         ASSERT_EQ(engine_allies(leader.sim), std::string("3210"));
         ASSERT_TRUE(leader.sim.game_mode() == sim::GameMode::Kills187);
         const RestartLoaded before = w.read_record("T-187");
-        ASSERT_TRUE(before.ok() && before.head.start.mode == 1 && before.head.start.team_a == 1 && before.head.start.team_b == 2 && before.head.fill_mask == 0x0E);
+        ASSERT_TRUE(before.ok() && before.head.start.mode == 1 && before.head.start.seat_teams == sim::pack_pair_2v2(1, 2) && before.head.fill_mask == 0x0E);
         ASSERT_TRUE(before.checks.size() >= 1);
         const net::SeatKey key = leader.lobby->key();
         const uint8_t seat = leader.lobby->my_seat();
@@ -625,7 +624,7 @@ void run_lobby_room_tests() {
         w.start_server(500);
         RClient& reloaded = w.connect("Lea", "T-187", seat, key);
         ASSERT_TRUE(w.until([&]() { return reloaded.lobby != nullptr && reloaded.lobby->rejoined() && reloaded.session != nullptr; }, 30000));
-        ASSERT_TRUE(reloaded.lobby->start_info().team_a == 1 && reloaded.lobby->start_info().team_b == 2 && reloaded.lobby->start_info().mode == 1);
+        ASSERT_TRUE(reloaded.lobby->start_info().seat_teams == sim::pack_pair_2v2(1, 2) && reloaded.lobby->start_info().mode == 1);
         ASSERT_TRUE(w.until([&]() { return !w.status("T-187").paused && reloaded.session->mode() == net::ClientSession::Mode::Normal; }, 60000));
         w.run(3000);
         s = w.status("T-187");

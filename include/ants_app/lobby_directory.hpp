@@ -34,6 +34,7 @@ struct LobbyPoolSizes {
 /// One waiting room reported by GET /lobbies (public open room or locked private placeholder).
 struct LobbyEntry {
     std::string code;          // room code (empty when is_private == true)
+    std::string title;         // optional public custom room title (empty when is_private == true)
     bool is_private{false};    // true for locked private room placeholders (no join code disclosed)
     std::string host;          // leader display name
     std::string map;           // map file name (e.g. "TREASURE.LVL")
@@ -51,6 +52,7 @@ struct LobbyEntry {
 struct LiveMatchEntry {
     std::string id;
     std::string map;
+    std::string title;         // optional public custom room title
     std::string mode{"highest-score"};
     int64_t started{0};
     int64_t turns{0};

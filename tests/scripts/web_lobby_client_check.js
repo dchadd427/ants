@@ -46,9 +46,10 @@ function room(seats, o) {
     const w = [12];
     for (const s of seats) { w.push(s[0]); str8(w, s[1]); w.push(20, 0, 0); }       // rtt 20 ms, no platform
     str8(w, o.map === undefined ? 'TREASURE.LVL' : o.map);
-    w.push(o.fog ? 1 : 0, o.you === undefined ? 0 : o.you, o.leader === undefined ? 0 : o.leader, o.teamA === undefined ? 255 : o.teamA, o.teamB === undefined ? 255 : o.teamB, o.flags === undefined ? 3 : o.flags);
+    w.push(o.fog ? 1 : 0, o.you === undefined ? 0 : o.you, o.leader === undefined ? 0 : o.leader, o.seatTeams === undefined ? 0 : o.seatTeams, o.flags === undefined ? 3 : o.flags);
     for (const k of (o.plan || [0, 0, 0, 0])) w.push(k);
-    w.push(o.inGame || 0, o.mode || 0, o.ready || 0);                                 // (protocol 17: the game mode; protocol 27: the ready mask is the last byte)
+    w.push(o.inGame || 0, o.mode || 0, o.ready || 0);                                 // (protocol 17: mode; protocol 27: ready mask)
+    str8(w, o.title || '');                                                           // (protocol 32: optional custom room title)
     return Uint8Array.from(w);
 }
 // the independent builder agrees with the C++ bytes of one golden Room message (tests/data/lobby_messages.txt, room-lobby-alone-no-map)
@@ -138,28 +139,28 @@ const events = (c, name) => c.log.filter((e) => e[0] === name).map((e) => e[1]);
     check('remove 1 sends a Remove with the guard', c.remove(1) && hex(w.last().sent[4]) === hex(N.encodeRemove(1, guard)));
     check('the leader cannot remove itself', c.remove(0) === false);
     check('an empty color cannot be removed', c.remove(2) === false);
-    const plan = { map: 'ISLANDS.LVL', kinds: [N.PLAN.Open, N.PLAN.Open, N.PLAN.Medium, N.PLAN.Hard], teamA: 0, teamB: 2 };
-    check('setPlan sends the plan', c.setPlan(plan) && hex(w.last().sent[5]) === hex(N.encodePlan('ISLANDS.LVL', plan.kinds, 0, 2)));
-    check('setPlan keeps the map with an empty name', c.setPlan({ map: '', kinds: [0, 0, 0, 0], teamA: 255, teamB: 255 }) && hex(w.last().sent[6]) === hex(N.encodePlan('', [0, 0, 0, 0], 255, 255)));
-    check('setPlan refuses a map that is no map name', c.setPlan({ map: '../x', kinds: [0, 0, 0, 0], teamA: 255, teamB: 255 }) === false);
-    check('setPlan refuses a kind above Nobody', c.setPlan({ map: '', kinds: [0, 0, 0, 5], teamA: 255, teamB: 255 }) === false);
-    check('setPlan refuses teams that are not a pair a < b', c.setPlan({ map: '', kinds: [0, 0, 0, 0], teamA: 2, teamB: 1 }) === false && c.setPlan({ map: '', kinds: [0, 0, 0, 0], teamA: 0, teamB: 255 }) === false);
+    const plan = { map: 'ISLANDS.LVL', kinds: [N.PLAN.Open, N.PLAN.Open, N.PLAN.Medium, N.PLAN.Hard], seatTeams: 0x99 };
+    check('setPlan sends the plan', c.setPlan(plan) && hex(w.last().sent[5]) === hex(N.encodePlan('ISLANDS.LVL', plan.kinds, 0x99)));
+    check('setPlan keeps the map with an empty name', c.setPlan({ map: '', kinds: [0, 0, 0, 0], seatTeams: 0 }) && hex(w.last().sent[6]) === hex(N.encodePlan('', [0, 0, 0, 0], 0)));
+    check('setPlan refuses a map that is no map name', c.setPlan({ map: '../x', kinds: [0, 0, 0, 0], seatTeams: 0 }) === false);
+    check('setPlan refuses a kind above Nobody', c.setPlan({ map: '', kinds: [0, 0, 0, 5], seatTeams: 0 }) === false);
+    check('setPlan refuses invalid seatTeams and invalid room titles', c.setPlan({ map: '', kinds: [0, 0, 0, 0], seatTeams: 0x03 }) === false && c.setPlan({ map: '', kinds: [0, 0, 0, 0], seatTeams: 0x15 }) === false && c.setPlan({ map: '', kinds: [0, 0, 0, 0], seatTeams: 0, title: '<bad>' }) === false);
     check('rename sends a Name', c.rename('Pri') && hex(w.last().sent[7]) === hex(N.encodeName('Pri')));
     check('rename refuses a name with a space at the end, an empty one and a long one', c.rename('Pri ') === false && c.rename('') === false && c.rename('x'.repeat(33)) === false);
     check('rename refuses a name that is a computer player\'s (a Name that the server would count as a violation): "Bot (x)", "Pip (bot)", "Pip (Bot, Hard)", "x ( bot , y )" (nothing is sent)', ['Bot (x)', 'Pip (bot)', 'Pip (Bot, Hard)', 'x ( bot , y )'].every((n) => c.rename(n) === false));
     check('start is refused while a person has not said Ready: nothing is sent', c.start() === false && w.last().sent.length === 8);
     w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0, ready: 2 }));
     same('a Ready that comes is an event with the marks', events(c, 'ready'), [{ type: 'ready', mask: 2 }]);
-    check('start sends the fill levels and the teams of the room', c.start() && hex(w.last().sent[8]) === hex(N.encodeStartRequest([0, 0, 0, 0], 255, 255)));
+    check('start sends the fill levels and the teams of the room', c.start() && hex(w.last().sent[8]) === hex(N.encodeStartRequest([0, 0, 0, 0], 0)));
     check('nothing else was sent', w.last().sent.length === 9);
     // a plan that bots fill: the StartRequest follows the room's plan
-    w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0, plan: [0, 0, 2, 3], teamA: 0, teamB: 2, ready: 2 }));
+    w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0, plan: [0, 0, 2, 3], seatTeams: 0x99, ready: 2 }));
     check('a plan change is an event', events(c, 'plan').length === 1);
-    check('start follows the plan of the room', c.start() && hex(w.last().sent[9]) === hex(N.encodeStartRequest([0, 0, N.FILL.Medium, N.FILL.Hard], 0, 2)));
+    check('start follows the plan of the room', c.start() && hex(w.last().sent[9]) === hex(N.encodeStartRequest([0, 0, N.FILL.Medium, N.FILL.Hard], 0x99)));
     // the leader's START waits for the games: the event comes once, nothing can be moved or renamed
-    w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0, plan: [0, 0, 2, 3], teamA: 0, teamB: 2, flags: 7, inGame: 1 }));
+    w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0, plan: [0, 0, 2, 3], seatTeams: 0x99, flags: 7, inGame: 1 }));
     check('the START that waits is an event, once', events(c, 'starting').length === 1 && events(c, 'games').length === 1);
-    w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0, plan: [0, 0, 2, 3], teamA: 0, teamB: 2, flags: 7, inGame: 3 }));
+    w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0, plan: [0, 0, 2, 3], seatTeams: 0x99, flags: 7, inGame: 3 }));
     check('the games coming in are events and the start is not announced again', events(c, 'starting').length === 1 && events(c, 'games').length === 2 && events(c, 'games')[1].mask === 3);
     const count = w.last().sent.length;
     check('while the START waits: no move, no plan, no rename, no start', c.move(1, 2) === false && c.setPlan(plan) === false && c.rename('Zed') === false && c.start() === false && w.last().sent.length === count);
@@ -205,26 +206,26 @@ const events = (c, name) => c.log.filter((e) => e[0] === name).map((e) => e[1]);
     w.last().receive(welcome(0, seq(0x40), 2));
     w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0 }));
     const lastSent = () => w.last().sent[w.last().sent.length - 1];
-    const none = { map: '', kinds: [0, 0, 0, 0], teamA: 255, teamB: 255 };
-    const modeOf = () => lastSent()[lastSent().length - 2];                       // (protocol 28: the plan ends with the mode and the fog byte)
-    check('a plan with no mode is the original\'s game: its mode byte is 0', c.setPlan(none) && hex(lastSent()) === hex(N.encodePlan('', [0, 0, 0, 0], 255, 255, 0, false)) && modeOf() === 0);
-    check('... and so is mode 0', c.setPlan(Object.assign({}, none, { mode: 0 })) && hex(lastSent()) === hex(N.encodePlan('', [0, 0, 0, 0], 255, 255, 0, false)) && modeOf() === 0);
-    check('mode 1 ("187") is the byte before fog, nothing else moves', c.setPlan(Object.assign({}, none, { mode: 1 })) && hex(lastSent()) === hex(N.encodePlan('', [0, 0, 0, 0], 255, 255, 1, false)) && modeOf() === 1 &&
-          hex(lastSent().slice(0, lastSent().length - 2)) === hex(N.encodePlan('', [0, 0, 0, 0], 255, 255).slice(0, -2)));
+    const none = { map: '', kinds: [0, 0, 0, 0], seatTeams: 0 };
+    const modeOf = () => lastSent()[lastSent().length - 3];                       // (protocol 32: the plan ends with mode, fog, empty title len)
+    check('a plan with no mode is the original\'s game: its mode byte is 0', c.setPlan(none) && hex(lastSent()) === hex(N.encodePlan('', [0, 0, 0, 0], 0, 0, false, '')) && modeOf() === 0);
+    check('... and so is mode 0', c.setPlan(Object.assign({}, none, { mode: 0 })) && hex(lastSent()) === hex(N.encodePlan('', [0, 0, 0, 0], 0, 0, false, '')) && modeOf() === 0);
+    check('mode 1 ("187") is the byte before fog and title, nothing else moves', c.setPlan(Object.assign({}, none, { mode: 1 })) && hex(lastSent()) === hex(N.encodePlan('', [0, 0, 0, 0], 0, 1, false, '')) && modeOf() === 1 &&
+          hex(lastSent().slice(0, lastSent().length - 3)) === hex(N.encodePlan('', [0, 0, 0, 0], 0).slice(0, -3)));
     const count = w.last().sent.length;
     check('a mode that the codec does not know (2, 255, -1, 1.5, "1", null, NaN) is refused and sends nothing', [2, 255, -1, 1.5, '1', null, NaN].every((m) => c.setPlan(Object.assign({}, none, { mode: m })) === false) && w.last().sent.length === count);
     check('the room\'s mode is what the Room message says, and a plan of the page does not change what it shows', c.room.mode === 0);
     w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0, mode: 1 }));
     check('a Room message of mode 1 is read with its mode', c.room.mode === 1);
-    // protocol 28: Fog of War is the last byte of the plan; a plan that does not say it keeps the room's own (a click on a map or a team never switches it off), only the leader's page sends it, and never with a computer player
+    // protocol 28/32: Fog of War is before title; a plan that does not say it keeps the room's own
     {
-        const fogOf = () => lastSent()[lastSent().length - 1];
-        const send = (plan) => { w.advance(400); w.last().receive(ping(1, 1)); return c.setPlan(plan); };       // (the page's pace for a plan is a burst of 5, then 3.2 a second: 0.4 s between the plans keeps every one of them; the server's ping keeps the link up)
+        const fogOf = () => lastSent()[lastSent().length - 2];
+        const send = (plan) => { w.advance(400); w.last().receive(ping(1, 1)); return c.setPlan(plan); };
         w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0, mode: 0, fog: false }));
         check('fog: the room is clear, a plan that says nothing of fog sends 0', c.room.fog === false && send(none) && fogOf() === 0);
-        check('fog: { fog: true } sends 1 and nothing else moves', send(Object.assign({}, none, { fog: true })) && fogOf() === 1 && hex(lastSent()) === hex(N.encodePlan('', [0, 0, 0, 0], 255, 255, 0, true)));
+        check('fog: { fog: true } sends 1 and nothing else moves', send(Object.assign({}, none, { fog: true })) && fogOf() === 1 && hex(lastSent()) === hex(N.encodePlan('', [0, 0, 0, 0], 0, 0, true, '')));
         w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0, fog: true }));
-        check('fog: the room shows fog, a plan that says nothing of fog keeps it (sends 1)', c.room.fog === true && send(none) && fogOf() === 1 && send(Object.assign({}, none, { map: 'SMALL.LVL', teamA: 0, teamB: 1 })) && fogOf() === 1);
+        check('fog: the room shows fog, a plan that says nothing of fog keeps it (sends 1)', c.room.fog === true && send(none) && fogOf() === 1 && send(Object.assign({}, none, { map: 'SMALL.LVL', seatTeams: 0x05 })) && fogOf() === 1);
         check('fog: { fog: false } switches it off (sends 0)', send(Object.assign({}, none, { fog: false })) && fogOf() === 0);
         const plansSent = () => w.last().sent.filter((b) => b[0] === 32).length;       // (the answers to the server's pings are sent too)
         const sentBefore = plansSent();
@@ -255,7 +256,7 @@ const events = (c, name) => c.log.filter((e) => e[0] === name).map((e) => e[1]);
     w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 1, leader: 0 }));
     check('a joiner is not told that its Hello made the room', events(c, 'welcome')[0].created === false && !c.isLeader());
     const sent = w.last().sent.length;
-    check('a player who does not lead cannot move, plan, remove or start', c.move(0, 2) === false && c.remove(0) === false && c.setPlan({ map: '', kinds: [0, 0, 0, 0], teamA: 255, teamB: 255 }) === false && c.start() === false && w.last().sent.length === sent);
+    check('a player who does not lead cannot move, plan, remove or start', c.move(0, 2) === false && c.remove(0) === false && c.setPlan({ map: '', kinds: [0, 0, 0, 0], seatTeams: 0 }) === false && c.start() === false && w.last().sent.length === sent);
     check('but can rename itself', c.rename('Samuel') && hex(w.last().sent[sent]) === hex(N.encodeName('Samuel')));
     // the leader goes: the next one leads, and this page is told that it is the host now
     w.last().receive(room([[E, ''], [C, 'Sam'], [E, ''], [E, '']], { you: 1, leader: 1 }));
@@ -279,11 +280,12 @@ const events = (c, name) => c.log.filter((e) => e[0] === name).map((e) => e[1]);
     same('the leader leaves, the next one leads', N.diffRooms(a, r([[E, ''], [C, 'Sam'], [E, ''], [E, '']], { leader: 1 })).map((e) => e.type), ['left', 'host']);
     same('the leader leaves, nobody is left to lead', N.diffRooms(r([[C, 'Priya'], [E, ''], [E, ''], [E, '']], { leader: 0 }), r([[E, ''], [E, ''], [E, ''], [E, '']], { leader: 255, you: 255 })).map((e) => e.type), ['left']);
     same('a player of the same name as the leader leads after the leader left', N.diffRooms(r([[C, 'Player'], [C, 'Player'], [E, ''], [E, '']], { leader: 0 }), r([[E, ''], [C, 'Player'], [E, ''], [E, '']], { leader: 1 })).map((e) => e.type), ['left', 'host']);
-    same('a plan change: a map, a kind, the teams', [
+    same('a plan change: a map, a kind, the teams, the title', [
         N.diffRooms(a, r([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { leader: 0, map: 'ISLANDS.LVL' })).map((e) => e.type),
         N.diffRooms(a, r([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { leader: 0, plan: [0, 0, 1, 0] })).map((e) => e.type),
-        N.diffRooms(a, r([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { leader: 0, teamA: 0, teamB: 1 })).map((e) => e.type)
-    ], [['plan'], ['plan'], ['plan']]);
+        N.diffRooms(a, r([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { leader: 0, seatTeams: 0x05 })).map((e) => e.type),
+        N.diffRooms(a, r([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { leader: 0, title: 'Friday 2v1v1!' })).map((e) => e.type)
+    ], [['plan'], ['plan'], ['plan'], ['plan']]);
     // the game mode is part of the plan (protocol 17): a Room message that changes it and nothing else is a plan event, in both directions, and the same mode is none
     same('a plan change: only the game mode (the original\'s game to 187 and back)', [
         N.diffRooms(a, r([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { leader: 0, mode: 1 })).map((e) => e.type),
@@ -487,7 +489,7 @@ for (const [name, reason] of [['Full', N.REJECT.Full], ['MatchRunning', N.REJECT
         if (parts[0] === 'hello' && parts.length === 3) golden[parts[1]] = parts[2];
     }
     check('the golden file has the three Hello lines of a page (new room, with a key, no block)', ['page-new-room', 'page-with-key', 'page-no-block'].every((n) => typeof golden[n] === 'string'));
-    const block = (map) => [map.length].concat(Array.from(map, (ch) => ch.charCodeAt(0)), [4, 255, 255, 3]);        // the create block: the map, four seats, no team, leader starts + lobby
+    const block = (map) => [map.length].concat(Array.from(map, (ch) => ch.charCodeAt(0)), [4, 0, 3, 0]);        // the create block: map, 4 seats, seat_teams=0, leader starts + lobby, empty title
     const byHand = (name, code, o) => {
         o = o || {};
         const w = [1, GOLDEN_PROTOCOL & 255, GOLDEN_PROTOCOL >>> 8];
@@ -501,7 +503,7 @@ for (const [name, reason] of [['Full', N.REJECT.Full], ['MatchRunning', N.REJECT
         return Uint8Array.from(w);
     };
     const hello = (extra) => { const w = world(); const c = client(w, extra); c.connect(); w.last().open(); return { w, c, hex: hex(w.last().sent[0]), length: w.last().sent[0].length }; };
-    const CREATE_SUFFIX = '0c54524541535552452e4c564c04ffff03';                       // the create block of the map TREASURE.LVL: 0c + the name + 04 ffff 03
+    const CREATE_SUFFIX = '0c54524541535552452e4c564c04000300';                       // the create block of the map TREASURE.LVL: 0c + the name + 04 00 03 00
     const make = hello({});
     same('without join the Hello carries the create block: the line of the C++ encoder (page-new-room)', make.hex, golden['page-new-room']);
     same('... and the Hello written out by hand', make.hex, hex(byHand('Priya', 'k7m2xq', { map: 'TREASURE.LVL' })));
@@ -520,7 +522,7 @@ for (const [name, reason] of [['Full', N.REJECT.Full], ['MatchRunning', N.REJECT
     // the line of the golden file with the key and the platform of a browser on Linux: the block of an empty map is 00 04 ffff 03
     const keyed = { name: 'Sam', code: 'abc234', key: seq(1), platform: N.PLATFORM_BROWSER | N.OS.Linux, map: '' };
     same('with a key and a platform, without join: the line of the C++ encoder (page-with-key)', hello(keyed).hex, golden['page-with-key']);
-    same('... with join: that line without its block (00 04 ffff 03)', hello(Object.assign({}, keyed, { join: true })).hex, golden['page-with-key'].slice(0, golden['page-with-key'].length - '0004ffff03'.length));
+    same('... with join: that line without its block (00 04 00 03 00)', hello(Object.assign({}, keyed, { join: true })).hex, golden['page-with-key'].slice(0, golden['page-with-key'].length - '0004000300'.length));
     same('... and the same written out by hand', hello(Object.assign({}, keyed, { join: true })).hex, hex(byHand('Sam', 'abc234', { key: seq(1), platform: N.PLATFORM_BROWSER | N.OS.Linux })));
     same('with no name and the code xx, join: the line of the C++ encoder that has no block (page-no-block)', hello({ join: true, name: '', code: 'xx' }).hex, golden['page-no-block']);
     check('a Hello without a block has no key, no platform: zeros', new RegExp('^01' + N.PROTOCOL.toString(16).padStart(2, '0') + '000[0-9a-f]*$').test(join.hex) && join.w.last().sent[0].slice(1 + 2 + 1 + 5 + 2 + 1 + 1 + 6 + 1, 1 + 2 + 1 + 5 + 2 + 1 + 1 + 6 + 1 + 16).every((b) => b === 0));
@@ -1055,15 +1057,15 @@ const online = (w, c, seats, o) => {            // a client that is in its room:
     const c = client(w);
     online(w, c, [[C, 'Priya'], [C, 'Sam'], [C, 'Tess'], [E, '']]);
     const base = w.last().sent.length;
-    const plan = (o) => Object.assign({ map: '', kinds: [0, 0, 0, 0], teamA: 255, teamB: 255 }, o);
+    const plan = (o) => Object.assign({ map: '', kinds: [0, 0, 0, 0], seatTeams: 0 }, o);
     const bad = [
         ['move(0, 1.5)', () => c.move(0, 1.5)], ['move(1.5, 0)', () => c.move(1.5, 0)], ['move(0, null)', () => c.move(0, null)], ['move("1", "3")', () => c.move('1', '3')], ['move(1, "3")', () => c.move(1, '3')],
         ['move(NaN, 1)', () => c.move(NaN, 1)], ['move(1, Infinity)', () => c.move(1, Infinity)], ['move()', () => c.move()],
         ['remove(null)', () => c.remove(null)], ['remove("1")', () => c.remove('1')], ['remove(1.5)', () => c.remove(1.5)], ['remove(NaN)', () => c.remove(NaN)], ['remove()', () => c.remove()],
         ['setPlan(null)', () => c.setPlan(null)], ['setPlan()', () => c.setPlan()], ['setPlan({})', () => c.setPlan({})], ['setPlan with kinds null', () => c.setPlan(plan({ kinds: null }))],
         ['setPlan with kinds of strings', () => c.setPlan(plan({ kinds: ['0', '0', '0', '0'] }))], ['setPlan with a kind of 1.5', () => c.setPlan(plan({ kinds: [0, 1.5, 0, 0] }))], ['setPlan with a kind of -1', () => c.setPlan(plan({ kinds: [0, -1, 0, 0] }))],
-        ['setPlan with teams (-1, 2)', () => c.setPlan(plan({ teamA: -1, teamB: 2 }))], ['setPlan with teams ("0", "2")', () => c.setPlan(plan({ teamA: '0', teamB: '2' }))], ['setPlan with teams (null, 2)', () => c.setPlan(plan({ teamA: null, teamB: 2 }))],
-        ['setPlan with teams (0.5, 2)', () => c.setPlan(plan({ teamA: 0.5, teamB: 2 }))], ['setPlan with a map of 5', () => c.setPlan(plan({ map: 5 }))],
+        ['setPlan with seatTeams -1', () => c.setPlan(plan({ seatTeams: -1 }))], ['setPlan with seatTeams "0"', () => c.setPlan(plan({ seatTeams: '0' }))], ['setPlan with seatTeams null', () => c.setPlan(plan({ seatTeams: null }))],
+        ['setPlan with seatTeams 0.5', () => c.setPlan(plan({ seatTeams: 0.5 }))], ['setPlan with seatTeams 0x03', () => c.setPlan(plan({ seatTeams: 0x03 }))], ['setPlan with a map of 5', () => c.setPlan(plan({ map: 5 }))],
         ['rename(null)', () => c.rename(null)], ['rename(5)', () => c.rename(5)], ['rename({})', () => c.rename({})], ['rename()', () => c.rename()]
     ];
     for (const [label, fn] of bad) {
@@ -1087,11 +1089,11 @@ const online = (w, c, seats, o) => {            // a client that is in its room:
     check('... not before 1.25 s are over (the server\'s second and 250 ms more)', c.rename('Late') === false);
     w.advance(1);
     check('... one every 1.25 s then', c.rename('Late') === true && c.rename('Later') === false);
-    check('the budget of a plan is another one (5, the server\'s is 6)', count(() => c.setPlan({ map: '', kinds: [0, 0, 0, 0], teamA: 255, teamB: 255 }), 9) === 5);
+    check('the budget of a plan is another one (5, the server\'s is 6)', count(() => c.setPlan({ map: '', kinds: [0, 0, 0, 0], seatTeams: 0 }), 9) === 5);
     w.advance(312);
-    check('... then 3.2 a second: not after 312 milliseconds (a plan every 312.5 ms, where the server\'s is every 250)', c.setPlan({ map: '', kinds: [0, 0, 0, 0], teamA: 255, teamB: 255 }) === false);
+    check('... then 3.2 a second: not after 312 milliseconds (a plan every 312.5 ms, where the server\'s is every 250)', c.setPlan({ map: '', kinds: [0, 0, 0, 0], seatTeams: 0 }) === false);
     w.advance(1);
-    check('... (313)', c.setPlan({ map: '', kinds: [0, 0, 0, 0], teamA: 255, teamB: 255 }) === true && c.setPlan({ map: '', kinds: [0, 0, 0, 0], teamA: 255, teamB: 255 }) === false);
+    check('... (313)', c.setPlan({ map: '', kinds: [0, 0, 0, 0], seatTeams: 0 }) === true && c.setPlan({ map: '', kinds: [0, 0, 0, 0], seatTeams: 0 }) === false);
     check('the budget of a color move is another one (5, the server\'s is 6)', count(() => c.move(1, 3), 9) === 5);
     w.advance(312);
     check('... not after 312 milliseconds', c.move(1, 3) === false);
@@ -1103,7 +1105,7 @@ const online = (w, c, seats, o) => {            // a client that is in its room:
     w.advance(1);
     check('... one every 1.25 s then', c.remove(1) === true && c.remove(1) === false);
     w.advance(60000);
-    check('a long rest fills each budget again, to its burst and no further', count((i) => c.rename('M' + i), 6) === 2 && count(() => c.setPlan({ map: '', kinds: [0, 0, 0, 0], teamA: 255, teamB: 255 }), 9) === 5);
+    check('a long rest fills each budget again, to its burst and no further', count((i) => c.rename('M' + i), 6) === 2 && count(() => c.setPlan({ map: '', kinds: [0, 0, 0, 0], seatTeams: 0 }), 9) === 5);
     // a request that cannot be made costs nothing; one that could not be written costs nothing
     const w2 = world();
     const d = client(w2);
@@ -1112,9 +1114,9 @@ const online = (w, c, seats, o) => {            // a client that is in its room:
     const sock = w2.last();
     const real = sock.send;
     sock.send = function () { throw new Error('closing'); };
-    for (let i = 0; i < 10; i++) { d.rename('Zed'); d.remove(1); d.move(1, 2); d.setPlan({ map: '', kinds: [0, 0, 0, 0], teamA: 255, teamB: 255 }); }
+    for (let i = 0; i < 10; i++) { d.rename('Zed'); d.remove(1); d.move(1, 2); d.setPlan({ map: '', kinds: [0, 0, 0, 0], seatTeams: 0 }); }
     sock.send = real;
-    check('requests that cannot be made, and ones whose write failed, spend nothing of the budgets', count((i) => d.rename('R' + i), 4) === 2 && count(() => d.remove(1), 4) === 2 && count(() => d.move(1, 2), 7) === 5 && count(() => d.setPlan({ map: '', kinds: [0, 0, 0, 0], teamA: 255, teamB: 255 }), 7) === 5);
+    check('requests that cannot be made, and ones whose write failed, spend nothing of the budgets', count((i) => d.rename('R' + i), 4) === 2 && count(() => d.remove(1), 4) === 2 && count(() => d.move(1, 2), 7) === 5 && count(() => d.setPlan({ map: '', kinds: [0, 0, 0, 0], seatTeams: 0 }), 7) === 5);
 }
 
 {   // a link that does not have a WebSocket at all, a line of chat that no player said
@@ -1351,7 +1353,7 @@ const serverDrops = (kind, moments, delays) => {
 // what a page asks for, for each kind, in a room of two people where it leads (a plan that keeps everything, a color move of the guest to an empty color, a new name, the removal of the guest, a public or private room, a line)
 const ASKS = {
     move: (d) => d.move(1, 2),
-    plan: (d) => d.setPlan({ map: '', kinds: [0, 0, 0, 0], teamA: 255, teamB: 255 }),
+    plan: (d) => d.setPlan({ map: '', kinds: [0, 0, 0, 0], seatTeams: 0 }),
     rename: (d, i) => d.rename('Name ' + i),
     remove: (d) => d.remove(1),
     visibility: (d, i) => d.setPublic(i % 2 === 0),
@@ -1456,7 +1458,7 @@ const exactMoments = (kind) => {
         const d = client(x);
         online(x, d, [[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0 });
         for (let i = 0; i < 3; i++) d.say('line');
-        check('after 3 lines the leader can still set the plan and rename', d.setPlan({ map: '', kinds: [0, 0, 0, 0], teamA: 255, teamB: 255 }) === true && d.rename('Pri') === true);
+        check('after 3 lines the leader can still set the plan and rename', d.setPlan({ map: '', kinds: [0, 0, 0, 0], seatTeams: 0 }) === true && d.rename('Pri') === true);
         for (let i = 0; i < 6; i++) d.rename('N' + i);
         check('and a person who used the budget of the names has the last line of the burst still (the names took nothing from the chat\'s)', d.say('hi') === true && d.say('and again') === false);
     }

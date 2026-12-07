@@ -114,6 +114,7 @@ struct RoomSpec {
     /// (the keys), and no Fog of War, bots or teams of its own (the leader's plan decides): create_room refuses it otherwise. `hold_ms`: a seat whose connection ended is held this long; `start_wait_ms`: the
     /// leader's START waits this long for every person's game; `silence_ms`: a connection that says nothing for this long is closed; `empty_close_ms`: the room is forgotten this long after the last person has gone.
     bool lobby{false};
+    std::string room_title;                 // protocol 32 (lobby room only): optional custom room title from CreateBlock / PlanMsg
     uint32_t hold_ms{net::kLobbyHoldMs};
     uint32_t start_wait_ms{net::kLobbyStartWaitMs};
     uint32_t silence_ms{net::kLobbySilenceMs};
@@ -226,6 +227,7 @@ struct ListedSeats {
 /// leader's name, the map's file name, the game mode and numbers; never an address, a key, a platform, another person's name or the plan's letters.
 struct LobbyListing : ListedSeats {
     std::string code;
+    std::string title;                      // protocol 32: custom lobby title (public listings ONLY; never on PrivateListing)
     uint32_t age_ms{0};                     // how long the room has been public, in ms
 };
 

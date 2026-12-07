@@ -6,6 +6,7 @@
 #include <cstdio>
 
 #include "ants_app/text_layout.hpp"
+#include "ants_net/name_rules.hpp"
 
 namespace ants::app::ui_3d {
 
@@ -150,12 +151,18 @@ void draw_fallback_thumb(IRenderer& renderer, const LayoutRect& r, const std::st
 
 void OnlineLobbies3D::enter(bool animate) noexcept {
     code_focused_ = false;
+    title_focused_ = false;
+    title_input_.clear();
     hub_chat_.set_input_focused(false);
     hovered_ = HitTarget{};
     pressed_ = HitTarget{};
     cards_scroll_px_ = 0;
     if (animate) transition_.trigger(1.0f);
     else transition_.snap_complete();
+}
+
+void OnlineLobbies3D::set_title_input_text(std::string title) {
+    title_input_ = net::sanitize_room_title(title);
 }
 
 void OnlineLobbies3D::set_directory(LobbyDirectoryView view) {
@@ -168,15 +175,6 @@ void OnlineLobbies3D::update(float dt_seconds) noexcept {
     clock_ms_ += static_cast<double>(dt) * 1000.0;
     transition_.update(dt);
     hub_chat_.update(dt);
-}
-
-std::array<uint32_t, 3> OnlineLobbies3D::resolved_next_slots() const noexcept {
-    const uint32_t base = std::max<uint32_t>(1u, directory_.next_host_slot);
-    std::array<uint32_t, 3> out{{base, base + 1u, base + 2u}};
-    for (size_t i = 0u; i < 3u && i < directory_.next_available_slots.size(); ++i) {
-        if (directory_.next_available_slots[i] > 0u) out[i] = directory_.next_available_slots[i];
-    }
-    return out;
 }
 
 std::string OnlineLobbies3D::thumbnail_asset_path(const std::string& map_file) const {
@@ -251,16 +249,20 @@ OnlineLobbies3DLayout OnlineLobbies3D::compute_layout(int32_t canvas_w, int32_t 
     lay.left_col = LayoutRect{pad, body_y, left_w, body_h};
     lay.hub_panel = LayoutRect{pad + left_w + col_gap, body_y, right_w, body_h};
 
-    // Action strip inside left column: [+ Host in Lobby #N] [Public|Private] [Enter code...] [Join]
+    // Action strip inside left column (Preview 3): [+ Quick Host] [Room title (optional)...] [Public|Private] [Enter code...] [Join]
     const int32_t strip_y = body_y + 2;
     const int32_t strip_h = 32;
-    const int32_t vis_w = 114;
-    const int32_t code_join_w = 50;
-    const int32_t code_w = std::clamp((left_w * 20) / 100, 96, 146);
-    const int32_t host_w = std::max(140, left_w - vis_w - code_w - code_join_w - 22);
+    const int32_t host_w = std::clamp((left_w * 19) / 100, 108, 134);
+    const int32_t vis_w = 104;
+    const int32_t code_join_w = 48;
+    const int32_t gaps = 26;
+    const int32_t flex_w = std::max(140, left_w - host_w - vis_w - code_join_w - gaps);
+    const int32_t code_w = std::clamp((flex_w * 42) / 100, 84, 152);
+    const int32_t title_w = std::max(84, flex_w - code_w);
 
     lay.btn_host_next = LayoutRect{lay.left_col.x, strip_y, host_w, strip_h};
-    const int32_t vis_x = lay.btn_host_next.right() + 8;
+    lay.title_input = LayoutRect{lay.btn_host_next.right() + 6, strip_y, title_w, strip_h};
+    const int32_t vis_x = lay.title_input.right() + 6;
     const int32_t half_vis = vis_w / 2;
     lay.btn_vis_public = LayoutRect{vis_x, strip_y + 2, half_vis, strip_h - 4};
     lay.btn_vis_private = LayoutRect{vis_x + half_vis, strip_y + 2, vis_w - half_vis, strip_h - 4};
@@ -271,22 +273,9 @@ OnlineLobbies3DLayout OnlineLobbies3D::compute_layout(int32_t canvas_w, int32_t 
     // Section header: OPEN & ACTIVE ROOMS
     lay.section_header = LayoutRect{lay.left_col.x, strip_y + strip_h + 10, left_w, 20};
 
-    // Bottom NEXT AVAILABLE ROOMS strip
-    const int32_t next_tile_h = 34;
-    const int32_t next_head_h = 18;
-    const int32_t next_y = lay.left_col.bottom() - next_tile_h;
-    lay.next_header = LayoutRect{lay.left_col.x, next_y - next_head_h - 4, left_w, next_head_h};
-    const int32_t tile_gap = 8;
-    const int32_t tile_w = (left_w - tile_gap * 2) / 3;
-    for (int i = 0; i < 3; ++i) {
-        const int32_t tx = lay.left_col.x + i * (tile_w + tile_gap);
-        const int32_t tw = (i == 2) ? (lay.left_col.right() - tx) : tile_w;
-        lay.next_tiles[static_cast<size_t>(i)] = LayoutRect{tx, next_y, tw, next_tile_h};
-    }
-
-    // Scrollable Active Room Cards viewport
+    // Expanded Scrollable Active Room Cards viewport (NEXT AVAILABLE ROOMS footer removed per Preview 3)
     const int32_t cards_y = lay.section_header.bottom() + 4;
-    const int32_t cards_h = std::max(84, lay.next_header.y - cards_y - 8);
+    const int32_t cards_h = std::max(84, lay.left_col.bottom() - cards_y);
     lay.card_h = (canvas_h >= 680) ? 78 : 68;
     lay.card_gap = 8;
     lay.cards_scrollbar = LayoutRect{lay.left_col.right() - 5, cards_y, 5, cards_h};
@@ -310,16 +299,11 @@ OnlineLobbies3D::HitTarget OnlineLobbies3D::hit_test(int32_t x, int32_t y,
     if (lay.btn_back.contains(x, y)) return HitTarget{HitKind::Back, -1};
     if (lay.btn_refresh.contains(x, y)) return HitTarget{HitKind::Refresh, -1};
     if (lay.btn_host_next.contains(x, y)) return HitTarget{HitKind::HostNext, -1};
+    if (lay.title_input.contains(x, y)) return HitTarget{HitKind::TitleInput, -1};
     if (lay.btn_vis_public.contains(x, y)) return HitTarget{HitKind::VisPublic, -1};
     if (lay.btn_vis_private.contains(x, y)) return HitTarget{HitKind::VisPrivate, -1};
     if (lay.code_input.contains(x, y)) return HitTarget{HitKind::CodeInput, -1};
     if (lay.btn_code_join.contains(x, y)) return HitTarget{HitKind::CodeJoin, -1};
-
-    for (int i = 0; i < 3; ++i) {
-        if (lay.next_tiles[static_cast<size_t>(i)].contains(x, y)) {
-            return HitTarget{HitKind::NextSlotTile, i};
-        }
-    }
 
     if (lay.cards_viewport.contains(x, y)) {
         const int32_t pitch = lay.card_h + lay.card_gap;
@@ -358,12 +342,14 @@ bool OnlineLobbies3D::on_mouse_down(int32_t x, int32_t y, uint8_t button, int32_
 
     if (hub_chat_.on_pill_mouse_down(x, y, button, lay.discord_pill)) {
         code_focused_ = false;
+        title_focused_ = false;
         hub_chat_.set_input_focused(false);
         pressed_ = HitTarget{};
         return true;
     }
     if (lay.hub_panel.contains(x, y)) {
         code_focused_ = false;
+        title_focused_ = false;
         pressed_ = HitTarget{};
         return hub_chat_.on_mouse_down(x, y, button, lay.hub_panel, HubChatPanelStyle::DockedCard);
     }
@@ -372,6 +358,7 @@ bool OnlineLobbies3D::on_mouse_down(int32_t x, int32_t y, uint8_t button, int32_
     hovered_ = hit_test(x, y, lay);
     pressed_ = hovered_;
     code_focused_ = (hovered_.kind == HitKind::CodeInput);
+    title_focused_ = (hovered_.kind == HitKind::TitleInput);
     return hovered_.kind != HitKind::None;
 }
 
@@ -413,6 +400,7 @@ OnlineLobbiesAction OnlineLobbies3D::on_mouse_up(int32_t x, int32_t y, uint8_t b
             act.kind = OnlineLobbiesActionKind::HostNextAvailable;
             act.slot = std::max<uint32_t>(1u, directory_.next_host_slot);
             act.is_private = host_private_;
+            act.text = net::sanitize_room_title(title_input_);
             return act;
         case HitKind::CodeJoin: {
             const std::string cleaned = trim_code(code_input_);
@@ -430,15 +418,6 @@ OnlineLobbiesAction OnlineLobbies3D::on_mouse_up(int32_t x, int32_t y, uint8_t b
                     act.text = card.room_code;
                     act.slot = card.slot_number;
                 }
-            }
-            return act;
-        }
-        case HitKind::NextSlotTile: {
-            if (now.index >= 0 && now.index < 3) {
-                const auto slots = resolved_next_slots();
-                act.kind = OnlineLobbiesActionKind::HostInSlot;
-                act.slot = slots[static_cast<size_t>(now.index)];
-                act.is_private = host_private_;
             }
             return act;
         }
@@ -468,6 +447,33 @@ OnlineLobbiesAction OnlineLobbies3D::on_key(SDL_Keycode key, uint16_t modifiers,
         return translate_hub_action(hub_chat_.on_key(key, modifiers, repeat));
     }
     const bool accel = (modifiers & (KMOD_CTRL | KMOD_GUI)) != 0;
+    if (title_focused_) {
+        if (key == SDLK_ESCAPE) {
+            title_focused_ = false;
+            return act;
+        }
+        if (key == SDLK_BACKSPACE) {
+            if (accel) {
+                title_input_.clear();
+            } else if (!title_input_.empty()) {
+                while (!title_input_.empty()) {
+                    const uint8_t b = static_cast<uint8_t>(title_input_.back());
+                    title_input_.pop_back();
+                    if ((b & 0xC0u) != 0x80u) break;
+                }
+            }
+            return act;
+        }
+        if (!repeat && (key == SDLK_RETURN || key == SDLK_KP_ENTER)) {
+            title_focused_ = false;
+            act.kind = OnlineLobbiesActionKind::HostNextAvailable;
+            act.slot = std::max<uint32_t>(1u, directory_.next_host_slot);
+            act.is_private = host_private_;
+            act.text = net::sanitize_room_title(title_input_);
+            return act;
+        }
+        return act;
+    }
     if (code_focused_) {
         if (key == SDLK_ESCAPE) {
             code_focused_ = false;
@@ -497,6 +503,22 @@ OnlineLobbiesAction OnlineLobbies3D::on_key(SDL_Keycode key, uint16_t modifiers,
 void OnlineLobbies3D::on_text(const std::string& text) {
     if (hub_chat_.is_login_modal_open()) return;
     if (hub_chat_.on_text(text)) return;
+    if (title_focused_) {
+        std::vector<uint32_t> cur_pts;
+        net::decode_utf8(title_input_, cur_pts);
+        std::vector<uint32_t> add_pts;
+        if (!net::decode_utf8(text, add_pts)) return;
+        for (const uint32_t cp : add_pts) {
+            if (!net::is_name_code_point(cp) || cp == '<' || cp == '>') continue;
+            if (cur_pts.size() >= net::kMaxRoomTitleChars) break;
+            std::string piece;
+            net::append_utf8(piece, cp);
+            if (title_input_.size() + piece.size() > net::kMaxRoomTitleBytes) break;
+            title_input_ += piece;
+            cur_pts.push_back(cp);
+        }
+        return;
+    }
     if (!code_focused_) return;
     for (char ch : text) {
         const unsigned char c = static_cast<unsigned char>(ch);
@@ -554,13 +576,24 @@ void OnlineLobbies3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canv
                 kSurfaceBg, ColorRGBA{38, 48, 60, 240}, ColorRGBA{14, 20, 28, 244}, kGold,
                 hovered_.kind == HitKind::Back, pressed_.kind == HitKind::Back, FontSize::Px12, kTextPrimary);
 
-    // 2. Left Action Strip
-    const uint32_t host_slot = std::max<uint32_t>(1u, directory_.next_host_slot);
-    const std::string host_lbl = "+ Host in Lobby #" + std::to_string(host_slot) + " (Next Available)";
-    draw_button(renderer, lay.btn_host_next, host_lbl,
+    // 2. Left Action Strip (Preview 3: + Quick Host + optional Room title + Public/Private + Join with code)
+    draw_button(renderer, lay.btn_host_next, "+ Quick Host",
                 kEmerald, kEmeraldHover, kEmeraldPress, kEmeraldRim,
                 hovered_.kind == HitKind::HostNext, pressed_.kind == HitKind::HostNext,
                 FontSize::Px12, ColorRGBA{255, 255, 255, 255});
+
+    // Optional Room Title input
+    renderer.fill_rect(lay.title_input.x, lay.title_input.y, lay.title_input.w, lay.title_input.h, kDeepWell);
+    renderer.draw_rect(lay.title_input.x, lay.title_input.y, lay.title_input.w, lay.title_input.h,
+                       title_focused_ ? kEmerald : kBorder);
+    const int32_t tty = lay.title_input.y + (lay.title_input.h - font_cell_height(FontSize::Px12)) / 2;
+    const int32_t tmax = std::max(24, lay.title_input.w - 14);
+    if (title_input_.empty() && !title_focused_) {
+        renderer.draw_text_squeezed("Room title (optional)...", lay.title_input.x + 8, tty, kTextMuted, FontSize::Px12, tmax);
+    } else {
+        const std::string shown = title_input_ + ((title_focused_ && caret_on) ? "|" : "");
+        renderer.draw_text_squeezed(shown, lay.title_input.x + 8, tty, kTextPrimary, FontSize::Px12, tmax);
+    }
 
     // Segmented [Public | Private] toggle
     const LayoutRect vis_frame{lay.btn_vis_public.x - 2, lay.btn_vis_public.y - 2,
@@ -620,7 +653,7 @@ void OnlineLobbies3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canv
             ? directory_.error_text
             : (directory_.loading
                 ? "Refreshing online lobbies..."
-                : "No active rooms right now \xE2\x80\x94 click Host in Lobby #" + std::to_string(host_slot) + " to create one!");
+                : "No active rooms right now \xE2\x80\x94 click Quick Host to create one!");
         renderer.draw_text_squeezed(msg, empty_card.x + 16,
                                     empty_card.y + (empty_card.h - font_cell_height(FontSize::Px14)) / 2,
                                     !directory_.error_text.empty() ? ColorRGBA{255, 168, 168, 255} : kTextSecondary,
@@ -689,24 +722,42 @@ void OnlineLobbies3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canv
                                             kTextMuted, FontSize::Px12, jbtn.w + 8);
             }
 
-            // Center Row 1: [Lobby #N] + Map Title + Status Pill
+            // Center Row 1: Custom Room Title (when set on public/live) + [Lobby #N] + Status Pills (Preview 3)
             int32_t tx = thumb.right() + 10;
             const int32_t row1_y = cr.y + 11;
+            const bool has_custom_title = (card.kind != LobbyCardKind::LockedPrivate) && !card.room_title.empty();
+            const std::string map_disp = card.map_title.empty() ? "TREASURE" : card.map_title;
             const std::string slot_lbl = "Lobby #" + std::to_string(std::max<uint32_t>(1u, card.slot_number));
             const int32_t slot_w = std::min(74, renderer.get_text_width(slot_lbl, FontSize::Px10) + 14);
-            const LayoutRect slot_pill{tx, row1_y, slot_w, 20};
-            renderer.fill_rect(slot_pill.x, slot_pill.y, slot_pill.w, slot_pill.h, ColorRGBA{28, 38, 52, 232});
-            renderer.draw_rect(slot_pill.x, slot_pill.y, slot_pill.w, slot_pill.h, kBorder);
-            renderer.draw_text_squeezed(slot_lbl, slot_pill.x + 7,
-                                        slot_pill.y + (slot_pill.h - font_cell_height(FontSize::Px10)) / 2,
-                                        kTextPrimary, FontSize::Px10, slot_pill.w - 10);
-            tx = slot_pill.right() + 8;
 
-            const std::string map_disp = card.map_title.empty() ? "TREASURE" : card.map_title;
-            const int32_t map_w = std::min(std::max(36, content_right - tx - 76),
-                                           renderer.get_text_width(map_disp, FontSize::Px18));
-            renderer.draw_text_squeezed(map_disp, tx, row1_y - 1, kTextPrimary, FontSize::Px18, std::max(36, map_w));
-            tx += map_w + 8;
+            if (has_custom_title) {
+                const int32_t title_max = std::max(48, content_right - tx - slot_w - 64);
+                const int32_t tw = std::min(title_max, renderer.get_text_width(card.room_title, FontSize::Px18));
+                renderer.draw_text_squeezed(card.room_title, tx, row1_y - 1, kTextPrimary, FontSize::Px18, std::max(48, tw));
+                tx += tw + 8;
+                if (tx + slot_w <= content_right) {
+                    const LayoutRect slot_pill{tx, row1_y, slot_w, 20};
+                    renderer.fill_rect(slot_pill.x, slot_pill.y, slot_pill.w, slot_pill.h, ColorRGBA{28, 38, 52, 232});
+                    renderer.draw_rect(slot_pill.x, slot_pill.y, slot_pill.w, slot_pill.h, kBorder);
+                    renderer.draw_text_squeezed(slot_lbl, slot_pill.x + 7,
+                                                slot_pill.y + (slot_pill.h - font_cell_height(FontSize::Px10)) / 2,
+                                                kTextSecondary, FontSize::Px10, slot_pill.w - 10);
+                    tx = slot_pill.right() + 6;
+                }
+            } else {
+                const LayoutRect slot_pill{tx, row1_y, slot_w, 20};
+                renderer.fill_rect(slot_pill.x, slot_pill.y, slot_pill.w, slot_pill.h, ColorRGBA{28, 38, 52, 232});
+                renderer.draw_rect(slot_pill.x, slot_pill.y, slot_pill.w, slot_pill.h, kBorder);
+                renderer.draw_text_squeezed(slot_lbl, slot_pill.x + 7,
+                                            slot_pill.y + (slot_pill.h - font_cell_height(FontSize::Px10)) / 2,
+                                            kTextPrimary, FontSize::Px10, slot_pill.w - 10);
+                tx = slot_pill.right() + 8;
+
+                const int32_t map_w = std::min(std::max(36, content_right - tx - 76),
+                                               renderer.get_text_width(map_disp, FontSize::Px18));
+                renderer.draw_text_squeezed(map_disp, tx, row1_y - 1, kTextPrimary, FontSize::Px18, std::max(36, map_w));
+                tx += map_w + 8;
+            }
 
             if (card.kind == LobbyCardKind::OpenPublic && tx + 44 <= content_right) {
                 const std::string cap_lbl = std::to_string(static_cast<unsigned>(card.people)) + "/" +
@@ -752,9 +803,10 @@ void OnlineLobbies3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canv
             const int32_t row2_max = std::max(40, content_right - row2_x);
 
             if (card.kind == LobbyCardKind::LiveMatch) {
-                const std::string summary = !card.live_summary.empty()
+                std::string summary = !card.live_summary.empty()
                     ? card.live_summary
                     : ("Match in progress \xC2\xB7 " + std::to_string(static_cast<unsigned>(card.people)) + " Players");
+                if (has_custom_title) summary = "Map: " + map_disp + " \xC2\xB7 " + summary;
                 renderer.draw_text_squeezed(summary, row2_x, row2_y, kTextSecondary, FontSize::Px12, row2_max);
             } else {
                 int32_t mx = row2_x;
@@ -772,7 +824,9 @@ void OnlineLobbies3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canv
                     mx += renderer.get_text_width(ptag, FontSize::Px12) + 4;
                 }
 
-                std::string tail = (card.game_mode == 1u) ? " \xC2\xB7 Mode 187" : " \xC2\xB7 Highest Score";
+                std::string tail;
+                if (has_custom_title) tail += " \xC2\xB7 Map: " + map_disp;
+                tail += (card.game_mode == 1u) ? " \xC2\xB7 187 Kills" : " \xC2\xB7 Highest Score";
                 if (card.kind == LobbyCardKind::LockedPrivate) {
                     tail += " \xC2\xB7 " + std::to_string(static_cast<unsigned>(card.people)) + "/" +
                             std::to_string(static_cast<unsigned>(std::max<uint8_t>(2u, card.capacity)));
@@ -801,21 +855,7 @@ void OnlineLobbies3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canv
         renderer.fill_rect(lay.cards_scrollbar.x + 1, ty, lay.cards_scrollbar.w - 2, thumb_h, with_alpha(kEmerald, 175));
     }
 
-    // 5. NEXT AVAILABLE ROOMS clickable tiles
-    renderer.draw_text("NEXT AVAILABLE ROOMS", lay.next_header.x, lay.next_header.y + 2, kGold, FontSize::Px12);
-    const auto next_slots = resolved_next_slots();
-    for (int i = 0; i < 3; ++i) {
-        const size_t idx = static_cast<size_t>(i);
-        const bool hov = (hovered_.kind == HitKind::NextSlotTile && hovered_.index == i);
-        const bool prs = (pressed_.kind == HitKind::NextSlotTile && pressed_.index == i);
-        const std::string lbl = "+ Lobby #" + std::to_string(next_slots[idx]);
-        draw_button(renderer, lay.next_tiles[idx], lbl,
-                    kCardBg, kSurfaceBg, ColorRGBA{10, 16, 24, 242},
-                    hov ? kEmeraldRim : kBorder, hov, prs, FontSize::Px12,
-                    hov ? kEmeraldRim : kTextPrimary);
-    }
-
-    // 6. Right Column: Embedded Ants & Uncles Lobby Chat Panel
+    // 5. Right Column: Embedded Ants & Uncles Lobby Chat Panel
     hub_chat_.render_panel(renderer, lay.hub_panel, HubChatPanelStyle::DockedCard);
 
     renderer.set_origin(0, 0);

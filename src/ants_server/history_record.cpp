@@ -166,7 +166,7 @@ HistoryRecord make_history_record(const std::string& id, int64_t ended_s, const 
     if (n <= 1) rec.format = "solo";
     else if (n == 2) rec.format = "1v1";
     else if (plan.pairs.empty()) rec.format = n == 3 ? "ffa3" : "ffa4";
-    else rec.format = plan.pairs.size() >= 2 ? "2v2" : "2v1";
+    else rec.format = plan.pairs.size() >= 2 ? "2v2" : (n >= 4 ? "2v1v1" : "2v1");
 
     // the rows: the engine's grouping of seats into sides (an alliance is one row), with the numbers added up, ranked by the owner's rule instead of the engine's order (see the header)
     for (const sim::ResultRow& r : outcome.result.rows(sim::PLAYER_NEUTRAL)) {
