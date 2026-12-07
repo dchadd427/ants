@@ -2132,34 +2132,35 @@ dialog.map-picker-dialog[open] {
 .sidebar-ant-primary,
 .sidebar-ant-flank {
   position: absolute;
+  bottom: 4px;
+  width: 118px;
+  height: 118px;
   object-fit: contain;
+  object-position: bottom center;
+  transform-origin: bottom center;
+  transform: scale(var(--ant-scale, 1));
   user-select: none;
   pointer-events: none;
   transition: opacity 0.45s ease, transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
   filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.42));
 }
 .sidebar-ant-primary {
-  right: 8px;
-  bottom: 2px;
-  width: 126px;
-  height: 126px;
-  opacity: 0.94;
+  right: 14px;
+  opacity: 0.96;
   z-index: 2;
 }
 .sidebar-ant-flank {
-  left: 6px;
-  bottom: 6px;
-  width: 102px;
-  height: 102px;
-  opacity: 0.72;
+  left: 14px;
+  opacity: 0.94;
   z-index: 1;
 }
 .sidebar-ant-showcase:hover .sidebar-ant-primary {
-  transform: translateY(-3px) scale(1.04);
+  opacity: 1;
+  transform: translateY(-3px) scale(calc(var(--ant-scale, 1) * 1.04));
 }
 .sidebar-ant-showcase:hover .sidebar-ant-flank {
-  opacity: 0.88;
-  transform: translateY(-2px) scale(1.03);
+  opacity: 0.98;
+  transform: translateY(-2px) scale(calc(var(--ant-scale, 1) * 1.03));
 }
 .sidebar-showcase-meta {
   position: relative;
@@ -3837,4 +3838,269 @@ dialog.map-picker-dialog[open] {
 .ns-kbd-hint {
   font-size: 11px;
   color: var(--text-muted);
+}
+
+/* ==================== GLOBAL CHAT AUTH LOCK (GUESTS) ==================== */
+.chat-auth-lock {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 14px;
+  border-top: 1px solid rgba(88, 101, 242, 0.42);
+  background: rgba(11, 18, 27, 0.88);
+}
+.chat-auth-lock-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.chat-auth-lock-ico {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+.chat-auth-lock-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.chat-auth-lock-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.3;
+}
+.chat-auth-lock-sub {
+  font-size: 11px;
+  color: var(--text-dim);
+  line-height: 1.3;
+}
+.chat-auth-lock-btn {
+  flex-shrink: 0;
+  height: 32px;
+  padding: 0 13px;
+  font-size: 12px;
+}
+
+/* ==================== FIRST-LOAD GUEST WELCOME CARD (PREVIEW 10) ==================== */
+.guest-welcome-modal {
+  width: min(432px, 92vw);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--modal-bg, linear-gradient(165deg, #131b27 0%, #0b1119 100%));
+  border: 1px solid var(--border-gold);
+  border-top: 2px solid var(--gold);
+  box-shadow: 0 28px 86px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(240, 188, 86, 0.14);
+  display: flex;
+  flex-direction: column;
+  color: var(--text);
+  outline: none;
+}
+.gw-body {
+  padding: 26px 26px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  background: radial-gradient(ellipse 260px 130px at 50% 0%, var(--accent-soft, rgba(240, 188, 86, 0.14)), transparent 75%);
+}
+.gw-emblem {
+  width: 48px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--gold);
+  filter: drop-shadow(0 4px 16px var(--accent-glow, rgba(240, 188, 86, 0.35)));
+}
+.gw-emblem svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.gw-title {
+  margin: 2px 0 0;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  text-align: center;
+  line-height: 1.2;
+}
+.gw-subtitle {
+  margin: -4px 0 2px;
+  max-width: 340px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-dim);
+  text-align: center;
+}
+.gw-identity-pill {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 13px;
+  border-radius: 10px;
+  background: var(--input-bg, rgba(7, 11, 16, 0.78));
+  border: 1px solid var(--border-strong);
+}
+.gw-identity-left {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+.gw-avatar {
+  width: 34px;
+  height: 34px;
+  font-size: 14px;
+}
+.gw-avatar::after {
+  display: none;
+}
+.gw-avatar.is-guest {
+  background: var(--accent-soft, rgba(240, 188, 86, 0.12));
+  border: 1.5px dashed var(--gold-dim, rgba(240, 188, 86, 0.72));
+  color: var(--gold);
+}
+.gw-guest-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gw-assigned-badge {
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.gw-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 2px;
+}
+.gw-btn {
+  width: 100%;
+  height: 44px;
+  padding: 0 16px;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  transition: filter 0.14s ease, border-color 0.14s ease, background 0.14s ease, transform 0.12s ease;
+}
+.gw-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.gw-btn:focus-visible,
+.gw-continue-btn:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+.gw-btn-discord {
+  background: linear-gradient(180deg, #6b76ff 0%, #5865f2 100%);
+  border: 1px solid rgba(138, 148, 255, 0.58);
+  color: #ffffff;
+  box-shadow: 0 4px 16px rgba(88, 101, 242, 0.32);
+}
+.gw-btn-discord:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.gw-discord-ico {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+.gw-btn-nick {
+  background: linear-gradient(180deg, rgba(22, 110, 68, 0.42) 0%, rgba(16, 78, 49, 0.56) 100%);
+  border: 1.5px solid var(--border-gold);
+  color: var(--gold);
+}
+.gw-btn-nick:hover:not(:disabled) {
+  background: linear-gradient(180deg, rgba(22, 138, 74, 0.52) 0%, rgba(16, 94, 58, 0.68) 100%);
+  border-color: var(--gold);
+}
+.gw-nick-caption {
+  margin-top: -4px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  text-align: center;
+}
+.gw-foot {
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--modal-foot-bg, rgba(7, 11, 16, 0.58));
+  display: flex;
+  justify-content: center;
+}
+.gw-continue-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--text-dim);
+  transition: color 0.14s ease, background 0.14s ease;
+}
+.gw-continue-btn strong {
+  font-weight: 700;
+  color: var(--text-dim);
+}
+.gw-continue-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+}
+.gw-continue-btn:hover strong {
+  color: var(--text);
+}
+.gw-esc-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.gw-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--border-strong);
+}
+@media (max-width: 480px) {
+  .gw-body {
+    padding: 22px 18px 16px;
+  }
+  .gw-identity-pill {
+    flex-wrap: wrap;
+  }
 }

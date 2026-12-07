@@ -1069,7 +1069,8 @@ test('Track 13: Settings Interface -> Match chat (All chat | Team only) and Soun
     'toggleAutoMinimize', 'sliderScrollSpeed', 'valScrollSpeed', 'sliderCursorSize', 'valCursorSize', 'toggleMapZoom',
     'setAntHealth', 'setHealthStyle', 'toggleHealthChanges', 'toggleInGameChat', 'setPlayerName', 'settingsAppVersion',
     'settingsOverlay', 'profilePill', 'btnCloseSettings', 'btnCancelSettings', 'btnSaveSettings', 'btnResetSettings',
-    'firstUsernameForm', 'firstUsernameInput', 'usernameOverlay', 'btnFirstDiscordLogin', 'btnCloseHostPrompt',
+    'guestWelcomeOverlay', 'guestWelcomeModal', 'guestWelcomeAvatar', 'guestWelcomeName', 'guestWelcomeContinueName',
+    'btnGuestWelcomeDiscord', 'btnGuestWelcomeSetName', 'btnGuestWelcomeContinue', 'btnCloseHostPrompt',
     'hostPromptOverlay', 'btnHostPublic', 'btnHostPrivate', 'hostRoomTitleInput',
   ]) {
     ensureNode(id);
@@ -1152,5 +1153,514 @@ test('Track 13: Settings Interface -> Match chat (All chat | Team only) and Soun
     assert.equal(settingsIni.loadGameSettingsIni(iniPath).chatFilter, 'all');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Track 16: First-Load Guest Welcome Card (Preview 10), auth-resolution gating, and read-only guest Global Chat', async () => {
+  const vm = require('node:vm');
+  const html = readText('renderer/index.html');
+  const stylesCss = readText('renderer/styles.css');
+  const themesCss = readText('renderer/themes.css');
+  const modalsSrc = readText('renderer/ui_modals.js');
+  const appJs = readText('renderer/app.js');
+  const NameLetters = require(path.join(REPO_ROOT, 'web', 'front', 'name_letters.js'));
+  const NameSheet = require(path.join(CLIENT_DIR, 'renderer', 'name_sheet.js'));
+
+  // 1. Markup & styling parity with Preview 10 across dark + all 6 light themes
+  assert.equal(html.includes('id="usernameOverlay"'), false, 'legacy #usernameOverlay must be replaced');
+  assert.equal(html.includes('id="firstUsernameForm"'), false, 'legacy #firstUsernameForm must be replaced');
+  for (const snippet of [
+    'id="guestWelcomeOverlay"',
+    'id="guestWelcomeModal"',
+    'id="guestWelcomeTitle"',
+    'Welcome to Ants &amp; Uncles',
+    'Chatting in the main lobby needs a Discord sign-in. You can play and watch without one.',
+    'id="guestWelcomeAvatar"',
+    'id="guestWelcomeName"',
+    'Assigned guest name',
+    'id="btnGuestWelcomeDiscord"',
+    'Sign in with Discord to chat',
+    'id="btnGuestWelcomeSetName"',
+    'Set a Guest Nickname',
+    'Play as Name (Guest)',
+    'id="btnGuestWelcomeContinue"',
+    'id="guestWelcomeContinueName"',
+    'or press <kbd class="gw-kbd">Esc</kbd>',
+  ]) {
+    assert.ok(html.includes(snippet), `index.html must include Preview 10 snippet: ${snippet}`);
+  }
+  assert.ok(!html.includes('>Player<'), 'index.html must not default profile or preview nick to Player');
+  assert.ok(stylesCss.includes('.guest-welcome-modal'), 'styles.css must style .guest-welcome-modal');
+  assert.ok(stylesCss.includes('.chat-auth-lock'), 'styles.css must style .chat-auth-lock');
+  assert.ok(themesCss.includes('.guest-welcome-modal'), 'themes.css must bind light/dark theme overrides for .guest-welcome-modal');
+  assert.ok(themesCss.includes('.chat-auth-lock'), 'themes.css must bind light-theme overrides for .chat-auth-lock');
+
+  // 2. App wiring checks: auth-resolution gating + guest global chat lock + no Player fallback
+  assert.ok(appJs.includes('WELCOME_AUTH_FALLBACK_MS = 2200'), 'app.js must define bounded offline fallback timer');
+  assert.ok(appJs.includes('async function probeInitialHubAuth()'), 'app.js must probe initial /hub/me auth state');
+  assert.ok(appJs.includes('function markInitialAuthResolved('), 'app.js must gate welcome card on resolved auth');
+  assert.ok(appJs.includes('Sign in with Discord to chat in the main lobby'), 'app.js global chat lock must match Preview 10 copy');
+  assert.ok(appJs.includes('resolveGuestDisplayNameSafe('), 'app.js must resolve guest names via resolveGuestDisplayNameSafe');
+  assert.equal(appJs.includes("return state.settings.playerName || 'Player'"), false, 'app.js must never fall back to Player');
+
+  // 3. Execute real ui_modals.js controller in VM to verify EVERY gating, dismiss, OAuth cancel/success, and private-browsing rule
+  class GwNode {
+    constructor(id, tag = 'div') {
+      this.id = id;
+      this.tagName = tag.toUpperCase();
+      this.value = '';
+      this.textContent = '';
+      this.placeholder = '';
+      this.disabled = false;
+      this.dataset = {};
+      this.attributes = {};
+      this.style = {};
+      this.listeners = {};
+      this.childNodes = [];
+      this._focused = false;
+      this._classes = new Set();
+      this.classList = {
+        add: (...ns) => ns.forEach((n) => n && this._classes.add(n)),
+        remove: (...ns) => ns.forEach((n) => this._classes.delete(n)),
+        toggle: (n, force) => {
+          const on = force !== undefined ? Boolean(force) : !this._classes.has(n);
+          if (on) this._classes.add(n);
+          else this._classes.delete(n);
+          return on;
+        },
+        contains: (n) => this._classes.has(n),
+      };
+    }
+    get firstChild() { return this.childNodes[0] || null; }
+    appendChild(c) { this.childNodes.push(c); return c; }
+    removeChild(c) { const i = this.childNodes.indexOf(c); if (i >= 0) this.childNodes.splice(i, 1); return c; }
+    setAttribute(k, v) { this.attributes[k] = String(v); }
+    getAttribute(k) { return this.attributes[k]; }
+    addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+    focus() { this._focused = true; }
+    click(ev) {
+      if (this.disabled) return;
+      const results = [];
+      for (const fn of this.listeners.click || []) results.push(fn({ target: this, preventDefault: () => {}, ...(ev || {}) }));
+      return results;
+    }
+    querySelectorAll() { return []; }
+  }
+
+  function makeModalsHarness(opts = {}) {
+    const domById = new Map();
+    const ids = [
+      'settingsNav', 'stabAppearance', 'stabAudio', 'stabVideo', 'stabInterface', 'stabGameplay', 'stabAccount', 'stabCredits',
+      'themeGrid', 'activeThemeBadge', 'toggleAudioMute', 'sliderMasterVol', 'valMasterVol', 'sliderSoundVol', 'valSoundVol',
+      'sliderMusicVol', 'valMusicVol', 'sliderCantGoVol', 'valCantGoVol', 'setDisplayModeGroup', 'setResolution', 'lblResolution',
+      'setAspectRatio', 'setMonitor', 'setGraphicsQualityGroup', 'toggleShadows', 'toggleShowFps', 'toggleShowPing',
+      'toggleAutoMinimize', 'sliderScrollSpeed', 'valScrollSpeed', 'sliderCursorSize', 'valCursorSize', 'toggleMapZoom',
+      'setAntHealth', 'setHealthStyle', 'toggleHealthChanges', 'setChatFilterGroup', 'toggleInGameChat', 'setPlayerName',
+      'settingsAppVersion', 'settingsOverlay', 'profilePill', 'btnCloseSettings', 'btnCancelSettings', 'btnSaveSettings',
+      'btnResetSettings', 'guestWelcomeOverlay', 'guestWelcomeModal', 'guestWelcomeAvatar', 'guestWelcomeName',
+      'guestWelcomeContinueName', 'btnGuestWelcomeDiscord', 'btnGuestWelcomeSetName', 'btnGuestWelcomeContinue',
+      'btnCloseHostPrompt', 'hostPromptOverlay', 'btnHostPublic', 'btnHostPrivate', 'hostRoomTitleInput',
+    ];
+    for (const id of ids) {
+      const node = new GwNode(id);
+      if (id.endsWith('Overlay')) node.classList.add('hidden');
+      domById.set(id, node);
+    }
+    const winListeners = {};
+    const storeMap = opts.storeMap || new Map();
+    const storage = opts.storage || {
+      getItem: (k) => (storeMap.has(k) ? storeMap.get(k) : null),
+      setItem: (k, v) => { storeMap.set(k, String(v)); },
+    };
+    const modalsWin = {
+      AntsNameLetters: NameLetters,
+      AntsNameSheet: NameSheet,
+      localStorage: storage,
+      document: {
+        activeElement: null,
+        documentElement: { dataset: {} },
+        getElementById: (id) => domById.get(id) || null,
+        createElement: (tag) => new GwNode('', tag),
+      },
+      addEventListener: (type, fn) => { (winListeners[type] = winListeners[type] || []).push(fn); },
+      dispatchKey: (ev) => {
+        for (const fn of winListeners.keydown || []) fn({ preventDefault: () => {}, ...(ev || {}) });
+      },
+    };
+    modalsWin.window = modalsWin;
+    vm.runInNewContext(modalsSrc, modalsWin);
+
+    let signedIn = Boolean(opts.signedIn);
+    let hasCustom = Boolean(opts.hasCustomGuestName);
+    let canShow = opts.canShow !== undefined ? Boolean(opts.canShow) : true;
+    let nameSheetOpened = 0;
+    let discordCalls = 0;
+    let discordResult = Boolean(opts.discordResult);
+
+    const ctrl = modalsWin.AntsModals.createModalsController({
+      platform: {
+        APP_VERSION: '0.24.3',
+        DEFAULT_SETTINGS: { playerName: 'Player', theme: 'colony-obsidian', usernameConfigured: false },
+        DEFAULT_GAME_SETTINGS: { chatFilter: 'all' },
+        loadGameSettings: async () => ({ chatFilter: 'all' }),
+        saveGameSettings: async () => ({}),
+        saveSettings: async (p) => p,
+      },
+      showToast: () => {},
+      getSettings: () => ({ playerName: 'Player', theme: 'colony-obsidian' }),
+      getPlatformInfo: () => ({ appVersion: '0.24.3', displays: [] }),
+      isHubOnline: () => true,
+      isDiscordSignedIn: () => signedIn,
+      getDefaultGuestName: () => opts.guestName || 'Guest 482913',
+      hasCustomGuestName: () => hasCustom,
+      canShowGuestWelcome: () => canShow,
+      openUnifiedLobby: () => {},
+      openNameSheet: () => { nameSheetOpened++; },
+      triggerDiscordLogin: async () => {
+        discordCalls++;
+        if (discordResult) signedIn = true;
+        return discordResult;
+      },
+      onSettingsSaved: () => {},
+    });
+    ctrl.wireModalEvents();
+    return {
+      ctrl,
+      storeMap,
+      $: (id) => domById.get(id),
+      win: modalsWin,
+      setSignedIn: (v) => { signedIn = v; },
+      setHasCustom: (v) => { hasCustom = v; },
+      setCanShow: (v) => { canShow = v; },
+      setDiscordResult: (v) => { discordResult = v; },
+      getCounts: () => ({ nameSheetOpened, discordCalls }),
+    };
+  }
+
+  // Case A: NEVER shown when signed in, when custom guest nickname exists, or when in lobby/room/other view
+  const hSigned = makeModalsHarness({ signedIn: true });
+  assert.equal(hSigned.ctrl.maybeShowGuestWelcome(), false, 'must NEVER show when signed in');
+  assert.equal(hSigned.$('guestWelcomeOverlay').classList.contains('hidden'), true);
+
+  const hCustom = makeModalsHarness({ hasCustomGuestName: true });
+  assert.equal(hCustom.ctrl.maybeShowGuestWelcome(), false, 'must NEVER show when custom guest nickname exists');
+
+  const hInRoom = makeModalsHarness({ canShow: false });
+  assert.equal(hInRoom.ctrl.maybeShowGuestWelcome(), false, 'must NEVER show when in lobby/room/modal');
+
+  // Case B: First-time guest -> opens with live Guest 482913, cancelled Discord OAuth does NOT set ants.guestwelcome,
+  // and subsequent sign-in closes immediately & persists ants.guestwelcome = '1'
+  const hOAuth = makeModalsHarness({ guestName: 'Guest 482913', discordResult: false });
+  assert.equal(hOAuth.ctrl.maybeShowGuestWelcome(), true);
+  assert.equal(hOAuth.ctrl.isGuestWelcomeOpen(), true);
+  assert.equal(hOAuth.$('guestWelcomeOverlay').classList.contains('hidden'), false);
+  assert.equal(hOAuth.$('guestWelcomeName').textContent, 'Guest 482913');
+  assert.equal(hOAuth.$('guestWelcomeContinueName').textContent, 'Guest 482913');
+  assert.equal(hOAuth.$('guestWelcomeAvatar').textContent, 'G');
+  assert.equal(hOAuth.$('guestWelcomeModal')._focused, true);
+
+  await Promise.all(hOAuth.$('btnGuestWelcomeDiscord').click() || []);
+  assert.equal(hOAuth.getCounts().discordCalls, 1);
+  assert.equal(hOAuth.storeMap.get('ants.guestwelcome'), undefined, 'cancelled OAuth must NOT persist ants.guestwelcome');
+  assert.equal(hOAuth.ctrl.isGuestWelcomeOpen(), true, 'cancelled OAuth keeps welcome card open');
+
+  // Sign in via WS welcome (`onSignedIn()`) closes immediately & writes ants.guestwelcome = '1'
+  hOAuth.ctrl.onSignedIn();
+  assert.equal(hOAuth.ctrl.isGuestWelcomeOpen(), false);
+  assert.equal(hOAuth.$('guestWelcomeOverlay').classList.contains('hidden'), true);
+  assert.equal(hOAuth.storeMap.get('ants.guestwelcome'), '1');
+
+  // Case C: Set a Guest Nickname marks ants.guestwelcome='1', closes welcome card, and opens guest Name Sheet
+  const sharedStore = new Map();
+  const hSetNick = makeModalsHarness({ storeMap: sharedStore });
+  assert.equal(hSetNick.ctrl.maybeShowGuestWelcome(), true);
+  hSetNick.$('btnGuestWelcomeSetName').click();
+  assert.equal(hSetNick.ctrl.isGuestWelcomeOpen(), false);
+  assert.equal(sharedStore.get('ants.guestwelcome'), '1');
+  assert.equal(hSetNick.getCounts().nameSheetOpened, 1, 'Set a Guest Nickname must open the hub-validated Name Sheet');
+
+  // Fresh reload with ants.guestwelcome === '1' NEVER repeats
+  const hReload = makeModalsHarness({ storeMap: sharedStore });
+  assert.equal(hReload.ctrl.maybeShowGuestWelcome(), false, 'welcome card must NOT repeat after ants.guestwelcome=1');
+
+  // Case D: Escape closes, persists ants.guestwelcome='1', and returns focus to #profilePill
+  const hEsc = makeModalsHarness();
+  assert.equal(hEsc.ctrl.maybeShowGuestWelcome(), true);
+  hEsc.win.dispatchKey({ key: 'Escape' });
+  assert.equal(hEsc.ctrl.isGuestWelcomeOpen(), false);
+  assert.equal(hEsc.storeMap.get('ants.guestwelcome'), '1');
+  assert.equal(hEsc.$('profilePill')._focused, true, 'Escape dismissal must return focus to #profilePill');
+
+  // Case E: Continue button & backdrop click dismiss and persist
+  const hCont = makeModalsHarness();
+  assert.equal(hCont.ctrl.maybeShowGuestWelcome(), true);
+  hCont.$('btnGuestWelcomeContinue').click();
+  assert.equal(hCont.ctrl.isGuestWelcomeOpen(), false);
+  assert.equal(hCont.storeMap.get('ants.guestwelcome'), '1');
+
+  const hBackdrop = makeModalsHarness();
+  assert.equal(hBackdrop.ctrl.maybeShowGuestWelcome(), true);
+  hBackdrop.$('guestWelcomeOverlay').click();
+  assert.equal(hBackdrop.ctrl.isGuestWelcomeOpen(), false);
+  assert.equal(hBackdrop.storeMap.get('ants.guestwelcome'), '1');
+
+  // Case F: Private browsing (throwing localStorage) never shows twice in the same session
+  const throwingStorage = {
+    getItem() { throw new Error('blocked'); },
+    setItem() { throw new Error('blocked'); },
+  };
+  const hThrow = makeModalsHarness({ storage: throwingStorage });
+  assert.equal(hThrow.ctrl.maybeShowGuestWelcome(), true, 'first call shows once');
+  hThrow.$('btnGuestWelcomeContinue').click();
+  assert.equal(hThrow.ctrl.maybeShowGuestWelcome(), false, 'must NEVER show twice in same session even when localStorage throws');
+
+  // 4. Execute real app.js guest identity + top bar chip + global chat lock functions in a VM
+  const appFnMatches = [
+    /function createLockIconSvg\(cls\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function getAvatarInitialSafe\(name\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function appendNameWithTagSafe\(container, rawName, explicitTag\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function cleanCustomGuestNameSafe\(raw\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function getGuestDigitsSafe\(\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function getDefaultGuestName\(\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function resolveGuestDisplayNameSafe\(customNick\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function loadStoredGuestName\(\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function getActivePlayerName\(\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function getActivePlayDisplayName\(\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function ensureGlobalChatAuthLock\(\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function syncGlobalChatAuthLock\(\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function updateProfileHeader\(\) \{[\s\S]*?\n  \}/.exec(appJs),
+  ];
+  assert.ok(appFnMatches.every(Boolean), 'all Track 16 app.js guest identity and chat lock functions found');
+
+  const appDom = new Map();
+  const makeAppNode = (id, tag = 'div') => {
+    const n = new GwNode(id, tag);
+    n.parentNode = null;
+    n.nextSibling = null;
+    n.insertBefore = (child, ref) => {
+      child.parentNode = n;
+      const idx = ref ? n.childNodes.indexOf(ref) : -1;
+      if (idx >= 0) n.childNodes.splice(idx, 0, child);
+      else n.childNodes.push(child);
+      if (child.id) appDom.set(child.id, child);
+      return child;
+    };
+    const origAppend = n.appendChild.bind(n);
+    n.appendChild = (c) => {
+      if (c && typeof c === 'object') c.parentNode = n;
+      if (c && c.id) appDom.set(c.id, c);
+      return origAppend(c);
+    };
+    if (id) appDom.set(id, n);
+    return n;
+  };
+  const chatDock = makeAppNode('chatFull', 'section');
+  const globalForm = makeAppNode('globalChatForm', 'form');
+  const globalInput = makeAppNode('globalChatInput', 'input');
+  const globalSendBtn = makeAppNode('globalChatSendBtn', 'button');
+  chatDock.appendChild(globalForm);
+  makeAppNode('profileName', 'span');
+  makeAppNode('profileAvatar', 'div');
+  makeAppNode('profileStatus', 'span');
+  makeAppNode('profilePill', 'button');
+  makeAppNode('btnAdminPanel', 'button');
+  makeAppNode('btnDiscordLogin', 'button');
+  makeAppNode('btnDiscordLogout', 'button');
+
+  const appStore = new Map([['ants.guest', '482913']]);
+  const appLocalStorage = {
+    getItem: (k) => (appStore.has(k) ? appStore.get(k) : null),
+    setItem: (k, v) => { appStore.set(k, String(v)); },
+    removeItem: (k) => { appStore.delete(k); },
+  };
+  const appState = {
+    wsAuthenticated: false,
+    wsConnected: true,
+    discordUser: null,
+    playIdentity: { name: '', pass: '', fetchedAt: 0 },
+    platformInfo: { devMode: false },
+    devUser: '',
+    settings: { playerName: 'Player' },
+    hub: { online: true },
+    activeView: 'hub',
+    activeChatTab: 'global',
+    gameRunning: false,
+  };
+  const appSandbox = {
+    GUEST_NAME_STORAGE_KEY: 'ants.guestname',
+    state: appState,
+    chatImagesCtrl: null,
+    localStorage: appLocalStorage,
+    window: { AntsNameLetters: NameLetters, AntsNameSheet: NameSheet },
+    document: {
+      getElementById: (id) => appDom.get(id) || null,
+      createElement: (tag) => makeAppNode('', tag),
+      createElementNS: (_ns, tag) => makeAppNode('', tag),
+      createTextNode: (txt) => ({ nodeType: 3, textContent: String(txt) }),
+    },
+    $: (id) => appDom.get(id) || null,
+    el: (tag, cls, text) => {
+      const n = makeAppNode('', tag);
+      if (cls) {
+        for (const c of String(cls).split(/\s+/).filter(Boolean)) n.classList.add(c);
+        n.className = cls;
+      }
+      if (text !== undefined && text !== null) n.textContent = String(text);
+      return n;
+    },
+    clearNode: (n) => { n.childNodes.length = 0; n.textContent = ''; },
+    isAdminRole: (r) => r === 'admin' || r === 'owner',
+    appendRoleBadge: () => {},
+    handleDiscordLogin: () => {},
+  };
+  vm.runInNewContext(
+    `${appFnMatches.map((m) => m[0]).join('\n')}\nthis.api = { getActivePlayerName, getActivePlayDisplayName, updateProfileHeader, syncGlobalChatAuthLock };`,
+    appSandbox
+  );
+  const textOf = (node) => {
+    if (!node) return '';
+    if (node.nodeType === 3) return node.textContent || '';
+    if (node.childNodes && node.childNodes.length) return node.childNodes.map(textOf).join('');
+    return node.textContent || '';
+  };
+
+  // Row A: Default guest -> "Guest 482913", initial G, dashed .is-guest ring, global chat locked
+  appSandbox.api.updateProfileHeader();
+  assert.equal(appSandbox.api.getActivePlayerName(), 'Guest 482913');
+  assert.equal(appSandbox.api.getActivePlayDisplayName(), 'Guest 482913');
+  assert.equal(textOf(appDom.get('profileName')), 'Guest 482913');
+  assert.equal(appDom.get('profileName').childNodes.some((c) => c.className === 'nm-guest'), false);
+  assert.equal(appDom.get('profileAvatar').textContent, 'G');
+  assert.equal(appDom.get('profileAvatar').classList.contains('is-guest'), true);
+  assert.equal(appDom.get('profileStatus').textContent, 'Guest');
+  assert.equal(globalForm.classList.contains('hidden'), true, 'guest global chat composer must be hidden');
+  assert.equal(globalInput.disabled, true, 'guest global chat input must be disabled');
+  assert.equal(globalSendBtn.disabled, true);
+  const lockBar = appDom.get('globalChatAuthLock');
+  assert.ok(lockBar, 'globalChatAuthLock must be mounted');
+  assert.equal(lockBar.classList.contains('hidden'), false, 'guest global chat lock bar must be visible');
+  assert.ok(textOf(lockBar).includes('Sign in with Discord to chat in the main lobby'));
+
+  // Row B: Custom guest nickname "Wren" -> "Wren (Guest)" with dimmer .nm-guest span, initial W, global chat still locked
+  appStore.set('ants.guestname', 'Wren');
+  appSandbox.api.updateProfileHeader();
+  assert.equal(appSandbox.api.getActivePlayerName(), 'Wren (Guest)');
+  assert.equal(appSandbox.api.getActivePlayDisplayName(), 'Wren (Guest)');
+  assert.equal(textOf(appDom.get('profileName')), 'Wren (Guest)');
+  assert.equal(appDom.get('profileName').childNodes.some((c) => c.className === 'nm-guest' && c.textContent === ' (Guest)'), true);
+  assert.equal(appDom.get('profileAvatar').textContent, 'W');
+  assert.equal(appDom.get('profileAvatar').classList.contains('is-guest'), true);
+  assert.equal(lockBar.classList.contains('hidden'), false, 'custom guest nickname still cannot chat in main lobby');
+
+  // Signed in -> unlocks global chat, drops .is-guest, shows nickname & [TAG] Nickname
+  appState.wsAuthenticated = true;
+  appState.discordUser = { name: 'Kestrel', nick: 'Kestrel', tag: 'ANT', role: 'none', avatarUrl: '' };
+  appSandbox.api.updateProfileHeader();
+  assert.equal(appSandbox.api.getActivePlayerName(), 'Kestrel');
+  assert.equal(appSandbox.api.getActivePlayDisplayName(), '[ANT] Kestrel');
+  assert.equal(appDom.get('profileAvatar').classList.contains('is-guest'), false);
+  assert.equal(globalForm.classList.contains('hidden'), false);
+  assert.equal(globalInput.disabled, false);
+  assert.equal(lockBar.classList.contains('hidden'), true);
+});
+
+test('Track 16: Bottom-Right Sidebar Ant Showcase balanced 118px box & Preview 11 per-sprite optical scales', () => {
+  const vm = require('node:vm');
+  const stylesCss = readText('renderer/styles.css');
+  const appJs = readText('renderer/app.js');
+
+  // 1. CSS checks: balanced 118px box, shared ground plane, symmetric 14px, high opacity, --ant-scale transform & hover lift
+  const showcaseCssMatch = /\.sidebar-ant-primary,\s*\.sidebar-ant-flank\s*\{[\s\S]*?\.sidebar-showcase-meta/.exec(stylesCss);
+  assert.ok(showcaseCssMatch, 'sidebar ant showcase CSS block found');
+  const cssBlock = showcaseCssMatch[0];
+  for (const rule of [
+    'bottom: 4px;',
+    'width: 118px;',
+    'height: 118px;',
+    'transform-origin: bottom center;',
+    'transform: scale(var(--ant-scale, 1));',
+    'right: 14px;',
+    'left: 14px;',
+    'opacity: 0.96;',
+    'opacity: 0.94;',
+    'calc(var(--ant-scale, 1) * 1.04)',
+    'calc(var(--ant-scale, 1) * 1.03)',
+  ]) {
+    assert.ok(cssBlock.includes(rule), `styles.css sidebar showcase must include: ${rule}`);
+  }
+  assert.match(stylesCss, /\.sidebar-ant-flank\s*\{\s*filter:\s*drop-shadow\(0 6px 12px var\(--lt-shadow-md/, 'light-theme drop-shadow rule preserved');
+
+  // 2. Execute real SIDEBAR_ANT_SHOWCASE + SIDEBAR_ANT_OPTICAL_SCALE + renderSidebarAntShowcase from app.js in VM
+  const showcaseDecl = /const SIDEBAR_ANT_SHOWCASE = \[[\s\S]*?\];/.exec(appJs);
+  const scaleDecl = /const SIDEBAR_ANT_OPTICAL_SCALE = Object\.freeze\(\{[\s\S]*?\}\);/.exec(appJs);
+  const renderDecl = /function renderSidebarAntShowcase\(\) \{[\s\S]*?\n  \}/.exec(appJs);
+  assert.ok(showcaseDecl && scaleDecl && renderDecl, 'app.js must define SIDEBAR_ANT_SHOWCASE, SIDEBAR_ANT_OPTICAL_SCALE, and renderSidebarAntShowcase');
+
+  const expectedScales = {
+    'ant_worker_green_l.png': 0.97,
+    'ant_worker_blue_r.png': 0.97,
+    'ant_bomber_black_r.png': 1.07,
+    'ant_bomber_red_l.png': 1.05,
+    'ant_combat_black_l.png': 1.05,
+    'ant_combat_red_r.png': 1.09,
+    'ant_fire_red_l.png': 1.01,
+    'ant_fire_black_r.png': 1.01,
+    'ant_swimmer_blue_r.png': 1.00,
+    'ant_swimmer_green_l.png': 1.04,
+    'ant_thief_blue_l.png': 1.01,
+    'ant_thief_green_r.png': 1.02,
+  };
+
+  const makeImgNode = (tag, cls) => {
+    const vars = {};
+    return {
+      tagName: tag.toUpperCase(),
+      className: cls || '',
+      src: '',
+      alt: '',
+      loading: '',
+      childNodes: [],
+      attrs: {},
+      style: {
+        setProperty(k, v) { vars[k] = String(v); },
+        getPropertyValue(k) { return vars[k] || ''; },
+      },
+      get firstChild() { return this.childNodes[0] || null; },
+      appendChild(c) { this.childNodes.push(c); return c; },
+      removeChild(c) { const i = this.childNodes.indexOf(c); if (i >= 0) this.childNodes.splice(i, 1); return c; },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+    };
+  };
+
+  const stage = makeImgNode('div', 'sidebar-showcase-stage');
+  const tagEl = makeImgNode('span', 'sidebar-showcase-tag');
+  const labelEl = makeImgNode('span', 'sidebar-showcase-label');
+  const state = { sidebarShowcaseIdx: 0 };
+  const sandbox = {
+    state,
+    $: (id) => ({ sidebarShowcaseStage: stage, sidebarShowcaseTag: tagEl, sidebarShowcaseLabel: labelEl }[id] || null),
+    el: (tag, cls) => makeImgNode(tag, cls),
+    clearNode: (n) => { n.childNodes.length = 0; },
+    lobbyArtSrcForFile: (f) => `../../assets/ui_3d/lobby_art/${f}`,
+  };
+
+  vm.runInNewContext(
+    `${showcaseDecl[0]}\n${scaleDecl[0]}\n${renderDecl[0]}\nthis.out = { SIDEBAR_ANT_SHOWCASE, SIDEBAR_ANT_OPTICAL_SCALE, renderSidebarAntShowcase };`,
+    sandbox
+  );
+
+  assert.deepEqual({ ...sandbox.out.SIDEBAR_ANT_OPTICAL_SCALE }, expectedScales, 'optical scale map must match Preview 11 values');
+  assert.equal(sandbox.out.SIDEBAR_ANT_SHOWCASE.length, 6, 'all 6 showcase pairs must be present');
+
+  for (let i = 0; i < sandbox.out.SIDEBAR_ANT_SHOWCASE.length; i++) {
+    state.sidebarShowcaseIdx = i;
+    const pair = sandbox.out.SIDEBAR_ANT_SHOWCASE[i];
+    sandbox.out.renderSidebarAntShowcase();
+    assert.equal(stage.childNodes.length, 2, `pair ${i} must render 2 ant sprites`);
+    const [flankImg, primaryImg] = stage.childNodes;
+    assert.equal(flankImg.className, 'sidebar-ant-flank');
+    assert.equal(primaryImg.className, 'sidebar-ant-primary');
+    assert.equal(flankImg.style.getPropertyValue('--ant-scale'), String(expectedScales[pair.flank]));
+    assert.equal(primaryImg.style.getPropertyValue('--ant-scale'), String(expectedScales[pair.primary]));
   }
 });

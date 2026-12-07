@@ -77,11 +77,11 @@
           Sign in with Discord
         </button>
 
-        <button id="profilePill" class="profile-pill" type="button" title="Edit Name &amp; Clan Tag" aria-label="Edit Name &amp; Clan Tag">
-          <div id="profileAvatar" class="avatar">P</div>
+        <button id="profilePill" class="profile-pill" type="button" title="Edit Your Name" aria-label="Edit Your Name">
+          <div id="profileAvatar" class="avatar is-guest">G</div>
           <div class="profile-meta">
-            <span id="profileName" class="profile-name">Player</span>
-            <span id="profileStatus" class="profile-sub">Online</span>
+            <span id="profileName" class="profile-name">Guest</span>
+            <span id="profileStatus" class="profile-sub">Guest</span>
           </div>
           <svg class="profile-edit-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 20h9"></path>
@@ -181,7 +181,7 @@
             <div class="room-title-block">
               <div class="room-title-text">
                 <div class="room-name-row">
-                  <span id="lobbyTitle">Player's Game Lobby</span>
+                  <span id="lobbyTitle">Game Lobby</span>
                   <input id="lobbyTitleInput" class="lobby-title-input hidden" type="text" maxlength="40" placeholder="Room title (optional)..." aria-label="Custom room title" autocomplete="off" />
                   <span id="lobbyVisBadge" class="badge open">Public Game</span>
                   <span id="lobbyModeBadge" class="badge mode">Highest Score</span>
@@ -903,21 +903,54 @@
       </div>
     </div>
 
-    <!-- ==================== FIRST-TIME SET YOUR USERNAME MODAL ==================== -->
-    <div id="usernameOverlay" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="usernameModalTitle">
-      <div class="prompt-modal">
-        <div class="modal-head">
-          <span id="usernameModalTitle" class="modal-title">Set Your Username</span>
+    <!-- ==================== FIRST-LOAD GUEST WELCOME CARD ==================== -->
+    <div id="guestWelcomeOverlay" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="guestWelcomeTitle" aria-describedby="guestWelcomeSubtitle">
+      <div id="guestWelcomeModal" class="guest-welcome-modal" tabindex="-1">
+        <div class="gw-body">
+          <div class="gw-emblem" aria-hidden="true">
+            <svg viewBox="0 0 48 56" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path class="gw-shield" d="M24 3L6 10.5V25.5C6 38.4 13.7 48.9 24 53C34.3 48.9 42 38.4 42 25.5V10.5L24 3Z" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" />
+              <circle cx="24" cy="18.5" r="3.4" fill="currentColor" />
+              <ellipse cx="24" cy="26.2" rx="3.1" ry="4.1" fill="currentColor" />
+              <ellipse cx="24" cy="36.2" rx="4.6" ry="6.2" fill="currentColor" />
+              <path d="M21.8 15.8L18.2 11.4M26.2 15.8L29.8 11.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              <path d="M21.2 23.6L14.8 20.6M26.8 23.6L33.2 20.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              <path d="M21 26.8L13.8 27.6M27 26.8L34.2 27.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              <path d="M21.4 30.2L15.2 35.4M26.6 30.2L32.8 35.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+          </div>
+
+          <h2 id="guestWelcomeTitle" class="gw-title">Welcome to Ants &amp; Uncles</h2>
+          <p id="guestWelcomeSubtitle" class="gw-subtitle">Chatting in the main lobby needs a Discord sign-in. You can play and watch without one.</p>
+
+          <div class="gw-identity-pill">
+            <div class="gw-identity-left">
+              <div id="guestWelcomeAvatar" class="avatar is-guest gw-avatar">G</div>
+              <span id="guestWelcomeName" class="gw-guest-name">Guest 482913</span>
+            </div>
+            <span class="gw-assigned-badge">Assigned guest name</span>
+          </div>
+
+          <div class="gw-actions">
+            <button id="btnGuestWelcomeDiscord" class="gw-btn gw-btn-discord" type="button">
+              <svg class="gw-discord-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.865-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.74 19.74 0 0 0 3.677 4.37a.07.07 0 0 0-.032.028C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.11 13.11 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.291a.074.074 0 0 1 .078-.01c3.928 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .079.01c.12.099.246.198.373.292a.077.077 0 0 1-.006.127 12.3 12.3 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.029zM8.02 15.33c-1.183 0-2.157-1.086-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.086-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z" />
+              </svg>
+              <span>Sign in with Discord to chat</span>
+            </button>
+
+            <button id="btnGuestWelcomeSetName" class="gw-btn gw-btn-nick" type="button">
+              <span>Set a Guest Nickname</span>
+            </button>
+            <div class="gw-nick-caption">Play as Name (Guest)</div>
+          </div>
         </div>
-        <div class="prompt-body">
-          <p class="prompt-desc">Choose a display name for lobbies and matches, or sign in with Discord to chat and sync your identity.</p>
-          <form id="firstUsernameForm" class="prompt-form" autocomplete="off">
-            <label class="rule-label" for="firstUsernameInput">Username</label>
-            <input id="firstUsernameInput" class="text-input" type="text" maxlength="24" placeholder="Enter your username..." />
-            <button id="btnSaveFirstUsername" class="btn-sm btn-emerald prompt-btn-full" type="submit">Continue</button>
-          </form>
-          <div class="prompt-divider"><span>or</span></div>
-          <button id="btnFirstDiscordLogin" class="btn-sm btn-discord prompt-btn-full" type="button">Sign in with Discord</button>
+
+        <div class="gw-foot">
+          <button id="btnGuestWelcomeContinue" class="gw-continue-btn" type="button">
+            <span>Continue as <strong id="guestWelcomeContinueName">Guest 482913</strong></span>
+            <span class="gw-esc-hint">or press <kbd class="gw-kbd">Esc</kbd></span>
+          </button>
         </div>
       </div>
     </div>
@@ -951,12 +984,12 @@
             </div>
             <div class="ns-preview-pill">
               <div class="ns-preview-av-wrap">
-                <div id="nameSheetPreviewAvatar" class="ns-preview-avatar">P</div>
+                <div id="nameSheetPreviewAvatar" class="ns-preview-avatar is-guest">G</div>
                 <span id="nameSheetPreviewAvatarDot" class="ns-preview-dot" aria-hidden="true"></span>
               </div>
               <div class="ns-preview-identity">
                 <span id="nameSheetPreviewTag" class="nm-tag hidden"></span>
-                <span id="nameSheetPreviewNick" class="ns-preview-nick">Player</span>
+                <span id="nameSheetPreviewNick" class="ns-preview-nick">Guest</span>
                 <span id="nameSheetPreviewGuest" class="nm-guest hidden"></span>
                 <span id="nameSheetPreviewRole" class="role-badge hidden"></span>
               </div>

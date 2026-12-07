@@ -1,7 +1,20 @@
 (function (root) {
   'use strict';
 
+  const GUEST_WELCOME_STORAGE_KEY = 'ants.guestwelcome';
+
   const $ = (id) => document.getElementById(id);
+
+  function cleanCustomGuestName(raw) {
+    if (root.AntsNameSheet && typeof root.AntsNameSheet.cleanCustomGuestName === 'function') {
+      return root.AntsNameSheet.cleanCustomGuestName(raw);
+    }
+    let s = typeof raw === 'string' ? raw.trim() : '';
+    if (!s) return '';
+    s = s.replace(/\s+\(Guest\)$/i, '').trim();
+    if (!s || /^player$/i.test(s) || /^guest\s+[0-9]{6}$/i.test(s)) return '';
+    return s;
+  }
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -66,6 +79,68 @@
     let gameSettingsDraft = { ...ctx.platform.DEFAULT_GAME_SETTINGS };
     let savedThemeBeforeOpen = null;
     let hostPromptSlot = null;
+    let guestWelcomeOpen = false;
+    let guestWelcomeShownThisSession = false;
+    let guestWelcomeSeenMemory = false;
+    let guestWelcomeDiscordBusy = false;
+
+    function getStorageSafe() {
+      if (ctx && typeof ctx.getStorage === 'function') {
+        try { return ctx.getStorage(); } catch (_err) { return null; }
+      }
+      try {
+        if (root && root.localStorage) return root.localStorage;
+      } catch (_err) {}
+      try {
+        if (typeof localStorage !== 'undefined') return localStorage;
+      } catch (_err) {}
+      return null;
+    }
+
+    function hasSeenGuestWelcome() {
+      if (guestWelcomeSeenMemory) return true;
+      const store = getStorageSafe();
+      if (!store || typeof store.getItem !== 'function') return false;
+      try {
+        return store.getItem(GUEST_WELCOME_STORAGE_KEY) === '1';
+      } catch (_err) {
+        return false;
+      }
+    }
+
+    function markGuestWelcomeSeen() {
+      guestWelcomeSeenMemory = true;
+      const store = getStorageSafe();
+      if (!store || typeof store.setItem !== 'function') return;
+      try {
+        store.setItem(GUEST_WELCOME_STORAGE_KEY, '1');
+      } catch (_err) {}
+    }
+
+    function resolveWelcomeGuestName() {
+      if (ctx && typeof ctx.getDefaultGuestName === 'function') {
+        const provided = String(ctx.getDefaultGuestName() || '').trim();
+        if (provided) return provided;
+      }
+      if (
+        root.AntsNameSheet &&
+        typeof root.AntsNameSheet.formatDefaultGuestName === 'function' &&
+        typeof root.AntsNameSheet.getOrCreateGuestDigits === 'function'
+      ) {
+        return root.AntsNameSheet.formatDefaultGuestName(
+          root.AntsNameSheet.getOrCreateGuestDigits(getStorageSafe())
+        );
+      }
+      return 'Guest 482913';
+    }
+
+    function resolveWelcomeAvatarInitial(name) {
+      if (root.AntsNameSheet && typeof root.AntsNameSheet.getAvatarInitial === 'function') {
+        return root.AntsNameSheet.getAvatarInitial(name);
+      }
+      const trimmed = String(name || '').trim();
+      return trimmed ? trimmed.charAt(0).toUpperCase() : 'G';
+    }
 
     function setSettingsTab(tab) {
       const valid = ['appearance', 'audio', 'video', 'interface', 'gameplay', 'account', 'credits'];
@@ -273,7 +348,12 @@
       setSwitchVisual($('toggleInGameChat'), g.chat !== false);
 
       // Profile & Updates
-      $('setPlayerName').value = s.playerName || '';
+      const customPlayerName = cleanCustomGuestName(s.playerName);
+      const nameInput = $('setPlayerName');
+      if (nameInput) {
+        nameInput.value = customPlayerName;
+        nameInput.placeholder = resolveWelcomeGuestName();
+      }
       $('settingsAppVersion').textContent = `v${(info && info.appVersion) || ctx.platform.APP_VERSION || '0.24.3'}`;
     }
 
@@ -321,7 +401,12 @@
     }
 
     async function saveSettingsModal() {
-      const playerName = $('setPlayerName').value.trim() || 'Player';
+      const rawTypedName = $('setPlayerName').value.trim();
+      const customPlayerName = cleanCustomGuestName(rawTypedName);
+      const activeGameName =
+        customPlayerName ||
+        (ctx && typeof ctx.getActivePlayName === 'function' ? String(ctx.getActivePlayName() || '').trim() : '') ||
+        resolveWelcomeGuestName();
       const dispMode = ['windowed', 'borderless', 'fullscreen'].includes(String(settingsDraft.displayMode || '').toLowerCase())
         ? String(settingsDraft.displayMode).toLowerCase()
         : 'borderless';
@@ -351,7 +436,7 @@
         healthChanges: Boolean(gameSettingsDraft.healthChanges),
         chatFilter: normalizeChatFilter(gameSettingsDraft.chatFilter),
         chat: Boolean(gameSettingsDraft.chat),
-        name: playerName,
+        name: activeGameName,
       };
 
       const clientPatch = {
@@ -365,8 +450,8 @@
         zoomEnabled: gameSettingsDraft.zoomEnabled !== false,
         showFps: Boolean(gameSettingsDraft.showFps),
         showPing: Boolean(gameSettingsDraft.showPing),
-        playerName,
-        usernameConfigured: true,
+        playerName: customPlayerName,
+        usernameConfigured: Boolean(customPlayerName || settingsDraft.usernameConfigured),
       };
 
       await ctx.platform.saveGameSettings(gamePatch);
@@ -377,24 +462,76 @@
       ctx.showToast('Settings saved.');
     }
 
-    // ==================== FIRST-TIME USERNAME MODAL ====================
-    function openUsernameModal() {
-      $('firstUsernameInput').value = '';
-      $('usernameOverlay').classList.remove('hidden');
-      setTimeout(() => $('firstUsernameInput').focus(), 40);
-    }
+    // ==================== FIRST-LOAD GUEST WELCOME CARD (PREVIEW 10) ====================
+    function openGuestWelcome() {
+      const overlay = $('guestWelcomeOverlay');
+      if (!overlay) return false;
+      const guestName = resolveWelcomeGuestName();
+      const avEl = $('guestWelcomeAvatar');
+      if (avEl) avEl.textContent = resolveWelcomeAvatarInitial(guestName);
+      const nameEl = $('guestWelcomeName');
+      if (nameEl) nameEl.textContent = guestName;
+      const contEl = $('guestWelcomeContinueName');
+      if (contEl) contEl.textContent = guestName;
+      const discordBtn = $('btnGuestWelcomeDiscord');
+      if (discordBtn) discordBtn.disabled = false;
 
-    function closeUsernameModal() {
-      $('usernameOverlay').classList.add('hidden');
-    }
+      guestWelcomeDiscordBusy = false;
+      guestWelcomeOpen = true;
+      guestWelcomeShownThisSession = true;
+      overlay.classList.remove('hidden');
 
-    function maybePromptFirstUsername() {
-      const s = ctx.getSettings();
-      if (ctx.isDiscordSignedIn()) return;
-      const name = String(s.playerName || '').trim();
-      if (!s.usernameConfigured && (!name || name.toLowerCase() === 'player')) {
-        openUsernameModal();
+      const modal = $('guestWelcomeModal');
+      if (modal && typeof modal.focus === 'function') {
+        modal.focus();
       }
+      return true;
+    }
+
+    function closeGuestWelcome(opts) {
+      const markSeen = Boolean(opts && opts.markSeen);
+      const restoreFocus = Boolean(opts && opts.restoreFocus);
+      if (markSeen) markGuestWelcomeSeen();
+      const wasOpen = guestWelcomeOpen;
+      guestWelcomeOpen = false;
+      guestWelcomeDiscordBusy = false;
+      const overlay = $('guestWelcomeOverlay');
+      if (overlay) overlay.classList.add('hidden');
+      const discordBtn = $('btnGuestWelcomeDiscord');
+      if (discordBtn) discordBtn.disabled = false;
+      if (wasOpen && restoreFocus) {
+        const chip = $('profilePill');
+        if (chip && typeof chip.focus === 'function') chip.focus();
+      }
+    }
+
+    function onSignedIn() {
+      markGuestWelcomeSeen();
+      if (guestWelcomeOpen) {
+        closeGuestWelcome({ markSeen: true, restoreFocus: false });
+      }
+    }
+
+    function canShowGuestWelcome() {
+      if (guestWelcomeOpen || guestWelcomeShownThisSession) return false;
+      if (ctx && typeof ctx.isDiscordSignedIn === 'function' && ctx.isDiscordSignedIn()) return false;
+      if (hasSeenGuestWelcome()) return false;
+      if (ctx && typeof ctx.hasCustomGuestName === 'function') {
+        if (ctx.hasCustomGuestName()) return false;
+      } else {
+        const s = ctx && typeof ctx.getSettings === 'function' ? ctx.getSettings() : null;
+        if (s && cleanCustomGuestName(s.playerName)) return false;
+      }
+      if (settingsOpen) return false;
+      const hostOverlay = $('hostPromptOverlay');
+      if (hostOverlay && !hostOverlay.classList.contains('hidden')) return false;
+      if (ctx && typeof ctx.canShowGuestWelcome === 'function' && !ctx.canShowGuestWelcome()) return false;
+      return true;
+    }
+
+    function maybeShowGuestWelcome() {
+      if (!canShowGuestWelcome()) return false;
+      return openGuestWelcome();
     }
 
     // ==================== HOST GAME PROMPT MODAL ====================
@@ -434,8 +571,8 @@
         settingsDraft = {
           ...ctx.platform.DEFAULT_SETTINGS,
           theme: normalizeThemeId(ctx.platform.DEFAULT_SETTINGS.theme),
-          playerName: settingsDraft.playerName || 'Player',
-          usernameConfigured: true,
+          playerName: cleanCustomGuestName(settingsDraft.playerName),
+          usernameConfigured: Boolean(cleanCustomGuestName(settingsDraft.playerName)),
         };
         gameSettingsDraft = { ...ctx.platform.DEFAULT_GAME_SETTINGS };
         previewTheme(settingsDraft.theme);
@@ -550,29 +687,52 @@
         setSwitchVisual($('toggleInGameChat'), gameSettingsDraft.chat);
       });
 
-      // First-time username modal
-      $('firstUsernameForm').addEventListener('submit', async (ev) => {
-        ev.preventDefault();
-        const name = $('firstUsernameInput').value.trim();
-        if (!name) {
-          ctx.showToast('Please enter a username to continue.', true);
-          $('firstUsernameInput').focus();
-          return;
-        }
-        const saved = await ctx.platform.saveSettings({ playerName: name, usernameConfigured: true });
-        await ctx.platform.saveGameSettings({ name });
-        ctx.onSettingsSaved(saved || { ...ctx.getSettings(), playerName: name, usernameConfigured: true });
-        closeUsernameModal();
-        ctx.showToast(`Welcome, ${name}!`);
-      });
+      // First-load guest welcome card (Preview 10)
+      const gwDiscordBtn = $('btnGuestWelcomeDiscord');
+      if (gwDiscordBtn) {
+        gwDiscordBtn.addEventListener('click', async () => {
+          if (guestWelcomeDiscordBusy) return;
+          guestWelcomeDiscordBusy = true;
+          gwDiscordBtn.disabled = true;
+          try {
+            // Do NOT mark ants.guestwelcome on click alone — only once signed in,
+            // so a cancelled OAuth attempt continues to offer the welcome card.
+            const ok = ctx && typeof ctx.triggerDiscordLogin === 'function'
+              ? await ctx.triggerDiscordLogin()
+              : false;
+            if (ok) {
+              onSignedIn();
+            }
+          } finally {
+            guestWelcomeDiscordBusy = false;
+            gwDiscordBtn.disabled = false;
+          }
+        });
+      }
 
-      $('btnFirstDiscordLogin').addEventListener('click', async () => {
-        const ok = await ctx.triggerDiscordLogin();
-        if (ok) {
-          await ctx.platform.saveSettings({ usernameConfigured: true });
-          closeUsernameModal();
-        }
-      });
+      const gwSetNameBtn = $('btnGuestWelcomeSetName');
+      if (gwSetNameBtn) {
+        gwSetNameBtn.addEventListener('click', () => {
+          closeGuestWelcome({ markSeen: true, restoreFocus: false });
+          if (ctx && typeof ctx.openNameSheet === 'function') ctx.openNameSheet();
+        });
+      }
+
+      const gwContinueBtn = $('btnGuestWelcomeContinue');
+      if (gwContinueBtn) {
+        gwContinueBtn.addEventListener('click', () => {
+          closeGuestWelcome({ markSeen: true, restoreFocus: true });
+        });
+      }
+
+      const gwOverlay = $('guestWelcomeOverlay');
+      if (gwOverlay) {
+        gwOverlay.addEventListener('click', (ev) => {
+          if (ev.target === gwOverlay) {
+            closeGuestWelcome({ markSeen: true, restoreFocus: true });
+          }
+        });
+      }
 
       // Host game prompt modal
       $('btnCloseHostPrompt').addEventListener('click', closeHostPrompt);
@@ -596,8 +756,33 @@
 
       window.addEventListener('keydown', (ev) => {
         if (ev.key === 'Escape') {
-          if (settingsOpen) closeSettingsModal();
-          else if (!$('hostPromptOverlay').classList.contains('hidden')) closeHostPrompt();
+          if (settingsOpen) {
+            closeSettingsModal();
+          } else if (guestWelcomeOpen) {
+            if (typeof ev.preventDefault === 'function') ev.preventDefault();
+            closeGuestWelcome({ markSeen: true, restoreFocus: true });
+          } else if ($('hostPromptOverlay') && !$('hostPromptOverlay').classList.contains('hidden')) {
+            closeHostPrompt();
+          }
+          return;
+        }
+        if (ev.key === 'Tab' && guestWelcomeOpen) {
+          const focusables = ['btnGuestWelcomeDiscord', 'btnGuestWelcomeSetName', 'btnGuestWelcomeContinue']
+            .map((id) => $(id))
+            .filter((node) => node && !node.disabled);
+          if (!focusables.length) return;
+          const active = document.activeElement;
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (ev.shiftKey) {
+            if (!active || active === first || active === $('guestWelcomeModal')) {
+              if (typeof ev.preventDefault === 'function') ev.preventDefault();
+              if (typeof last.focus === 'function') last.focus();
+            }
+          } else if (active === last) {
+            if (typeof ev.preventDefault === 'function') ev.preventDefault();
+            if (typeof first.focus === 'function') first.focus();
+          }
         }
       });
     }
@@ -607,9 +792,13 @@
       openSettingsModal,
       closeSettingsModal,
       setSettingsTab,
-      openUsernameModal,
-      closeUsernameModal,
-      maybePromptFirstUsername,
+      openGuestWelcome,
+      closeGuestWelcome,
+      maybeShowGuestWelcome,
+      markGuestWelcomeSeen,
+      onSignedIn,
+      isGuestWelcomeOpen: () => guestWelcomeOpen,
+      isSettingsOpen: () => settingsOpen,
       openHostPrompt,
       closeHostPrompt,
     };

@@ -53,6 +53,22 @@
     { primary: 'ant_worker_green_l.png', flank: 'ant_bomber_black_r.png', tag: 'Colony Core', label: 'Green Worker \u00b7 Black Bomber' },
   ];
 
+  // Per-sprite optical scale normalization for the bottom-right sidebar showcase (Preview 11)
+  const SIDEBAR_ANT_OPTICAL_SCALE = Object.freeze({
+    'ant_worker_green_l.png': 0.97,
+    'ant_worker_blue_r.png': 0.97,
+    'ant_bomber_black_r.png': 1.07,
+    'ant_bomber_red_l.png': 1.05,
+    'ant_combat_black_l.png': 1.05,
+    'ant_combat_red_r.png': 1.09,
+    'ant_fire_red_l.png': 1.01,
+    'ant_fire_black_r.png': 1.01,
+    'ant_swimmer_blue_r.png': 1.00,
+    'ant_swimmer_green_l.png': 1.04,
+    'ant_thief_blue_l.png': 1.01,
+    'ant_thief_green_r.png': 1.02,
+  });
+
   const LIGHTING_LABELS = {
     day: 'Daylight',
     sunset: 'Golden Sunset',
@@ -378,6 +394,11 @@
     wsNextRetryAt: 0,
     wsRetryStatusTimer: null,
     wsSawWelcome: false,
+    splashDone: false,
+    initialAuthResolved: false,
+    initialAuthSignedIn: false,
+    hubLoginDisabled: false,
+    welcomeFallbackTimer: null,
     wsController: null,
     wsPingTimer: null,
     wsPingSentAt: 0,
@@ -658,6 +679,44 @@
 
   const GUEST_NAME_STORAGE_KEY = 'ants.guestname';
   const PLAY_PASS_REFRESH_MS = 90000;
+  const WELCOME_AUTH_FALLBACK_MS = 2200;
+
+  function cleanCustomGuestNameSafe(raw) {
+    if (window.AntsNameSheet && typeof window.AntsNameSheet.cleanCustomGuestName === 'function') {
+      return window.AntsNameSheet.cleanCustomGuestName(raw);
+    }
+    let s = typeof raw === 'string' ? raw.trim() : '';
+    if (!s) return '';
+    s = s.replace(/\s+\(Guest\)$/i, '').trim();
+    if (!s || /^player$/i.test(s) || /^guest\s+[0-9]{6}$/i.test(s)) return '';
+    return s;
+  }
+
+  function getGuestDigitsSafe() {
+    if (window.AntsNameSheet && typeof window.AntsNameSheet.getOrCreateGuestDigits === 'function') {
+      let store = null;
+      try { store = typeof localStorage !== 'undefined' ? localStorage : null; } catch (_err) {}
+      return window.AntsNameSheet.getOrCreateGuestDigits(store);
+    }
+    return '482913';
+  }
+
+  function getDefaultGuestName() {
+    const digits = getGuestDigitsSafe();
+    if (window.AntsNameSheet && typeof window.AntsNameSheet.formatDefaultGuestName === 'function') {
+      return window.AntsNameSheet.formatDefaultGuestName(digits);
+    }
+    return `Guest ${digits}`;
+  }
+
+  function resolveGuestDisplayNameSafe(customNick) {
+    const digits = getGuestDigitsSafe();
+    if (window.AntsNameSheet && typeof window.AntsNameSheet.resolveGuestDisplayName === 'function') {
+      return window.AntsNameSheet.resolveGuestDisplayName(customNick, digits);
+    }
+    const clean = cleanCustomGuestNameSafe(customNick);
+    return clean ? `${clean} (Guest)` : `Guest ${digits}`;
+  }
 
   function getAvatarInitialSafe(name) {
     if (window.AntsNameSheet && typeof window.AntsNameSheet.getAvatarInitial === 'function') {
@@ -692,23 +751,27 @@
   function loadStoredGuestName() {
     try {
       const stored = localStorage.getItem(GUEST_NAME_STORAGE_KEY);
-      if (typeof stored === 'string' && stored.trim()) return stored.trim();
+      const cleanStored = cleanCustomGuestNameSafe(stored);
+      if (cleanStored) return cleanStored;
     } catch (_err) {}
-    const fromSettings = String((state.settings && state.settings.playerName) || '').trim();
-    return fromSettings && fromSettings.toLowerCase() !== 'player' ? fromSettings : '';
+    return cleanCustomGuestNameSafe(state.settings && state.settings.playerName);
   }
 
   function saveStoredGuestName(nick) {
-    const clean = String(nick || '').trim();
+    const clean = cleanCustomGuestNameSafe(nick);
     try {
       if (clean) localStorage.setItem(GUEST_NAME_STORAGE_KEY, clean);
       else localStorage.removeItem(GUEST_NAME_STORAGE_KEY);
     } catch (_err) {}
     if (clean) {
+      if (modalsCtrl && typeof modalsCtrl.markGuestWelcomeSeen === 'function') {
+        modalsCtrl.markGuestWelcomeSeen();
+      }
       state.settings.playerName = clean;
       state.settings.usernameConfigured = true;
+      const playName = resolveGuestDisplayNameSafe(clean);
       platform.saveSettings({ playerName: clean, usernameConfigured: true }).catch(() => {});
-      platform.saveGameSettings({ name: clean }).catch(() => {});
+      platform.saveGameSettings({ name: playName }).catch(() => {});
     }
   }
 
@@ -738,9 +801,7 @@
     if (state.platformInfo && state.platformInfo.devMode && state.devUser) {
       return state.devUser;
     }
-    const storedGuest = loadStoredGuestName();
-    if (storedGuest) return storedGuest;
-    return state.settings.playerName || 'Player';
+    return resolveGuestDisplayNameSafe(loadStoredGuestName());
   }
 
   function getActivePlayDisplayName() {
@@ -752,11 +813,10 @@
       const tag = state.discordUser.tag || '';
       return tag ? `[${tag}] ${nick}` : nick;
     }
-    const storedGuest = loadStoredGuestName();
-    if (storedGuest) {
-      return / \(Guest\)$/.test(storedGuest) ? storedGuest : `${storedGuest} (Guest)`;
+    if (state.platformInfo && state.platformInfo.devMode && state.devUser) {
+      return state.devUser;
     }
-    return state.settings.playerName || 'Player';
+    return resolveGuestDisplayNameSafe(loadStoredGuestName());
   }
 
   function stopLobbyPassRefreshTimer() {
@@ -1190,6 +1250,12 @@
           };
         },
         getGuestName: () => loadStoredGuestName(),
+        getDefaultGuestName: () => getDefaultGuestName(),
+        onGuestSheetOpened: () => {
+          if (modalsCtrl && typeof modalsCtrl.markGuestWelcomeSeen === 'function') {
+            modalsCtrl.markGuestWelcomeSeen();
+          }
+        },
         isWsOpen: () => Boolean(state.ws && state.ws.readyState === WebSocket.OPEN),
         sendWsFrame: sendHubWsFrame,
         onSaveGuest: (nick, guestShown) => {
@@ -1214,21 +1280,45 @@
       })
     : null;
 
+  function isDiscordSignedIn() {
+    if (state.wsAuthenticated && state.discordUser && state.discordUser.name) return true;
+    if (state.initialAuthSignedIn) return true;
+    if (state.platformInfo && state.platformInfo.devMode && state.devUser) return true;
+    return false;
+  }
+
   const modalsCtrl = window.AntsModals.createModalsController({
     platform,
     showToast,
     getSettings: () => state.settings,
     getPlatformInfo: () => state.platformInfo,
     isHubOnline: () => state.hub.online,
-    isDiscordSignedIn: () => Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name),
+    isDiscordSignedIn,
+    getDefaultGuestName: () => getDefaultGuestName(),
+    getActivePlayName: () => getActivePlayDisplayName(),
+    hasCustomGuestName: () => Boolean(loadStoredGuestName()),
+    canShowGuestWelcome: () => {
+      if (!platform.isElectron && window.name === 'ants_discord_login') return false;
+      if (state.hubLoginDisabled) return false;
+      if (state.activeView !== 'hub') return false;
+      if (state.lobby.roomCode || state.lobbyClient) return false;
+      if (nameSheetCtrl && nameSheetCtrl.isOpen()) return false;
+      const mp = $('mapPickerModal');
+      if (mp && mp.open) return false;
+      return true;
+    },
     openUnifiedLobby: (opts) => openUnifiedLobby(opts),
     openNameSheet: () => { if (nameSheetCtrl) nameSheetCtrl.open(); },
     triggerDiscordLogin: () => handleDiscordLogin(),
     onSettingsSaved: (nextSettings) => {
       state.settings = { ...platform.DEFAULT_SETTINGS, ...(nextSettings || {}) };
       state.settings.theme = applyTheme(state.settings.theme);
-      if (!state.wsAuthenticated && state.settings.playerName && state.settings.playerName.toLowerCase() !== 'player') {
-        try { localStorage.setItem(GUEST_NAME_STORAGE_KEY, state.settings.playerName.trim()); } catch (_err) {}
+      const customGuest = !state.wsAuthenticated ? cleanCustomGuestNameSafe(state.settings.playerName) : '';
+      if (customGuest) {
+        try { localStorage.setItem(GUEST_NAME_STORAGE_KEY, customGuest); } catch (_err) {}
+        if (modalsCtrl && typeof modalsCtrl.markGuestWelcomeSeen === 'function') {
+          modalsCtrl.markGuestWelcomeSeen();
+        }
       }
       if (state.lobbyClient && state.lobbyClient.canAct()) {
         state.lobbyClient.rename(getActivePlayDisplayName(), state.wsAuthenticated ? (state.playIdentity.pass || '') : '');
@@ -1239,6 +1329,60 @@
     },
   });
 
+  function clearWelcomeFallbackTimer() {
+    if (state.welcomeFallbackTimer) {
+      clearTimeout(state.welcomeFallbackTimer);
+      state.welcomeFallbackTimer = null;
+    }
+  }
+
+  function tryShowGuestWelcomeWhenReady() {
+    if (!state.splashDone || !state.initialAuthResolved) return;
+    clearWelcomeFallbackTimer();
+    if (modalsCtrl && typeof modalsCtrl.maybeShowGuestWelcome === 'function') {
+      modalsCtrl.maybeShowGuestWelcome();
+    }
+  }
+
+  function markInitialAuthResolved(isAuthed) {
+    state.initialAuthResolved = true;
+    clearWelcomeFallbackTimer();
+    if (isAuthed) {
+      state.initialAuthSignedIn = true;
+      if (modalsCtrl && typeof modalsCtrl.onSignedIn === 'function') {
+        modalsCtrl.onSignedIn();
+      }
+      return;
+    }
+    tryShowGuestWelcomeWhenReady();
+  }
+
+  async function probeInitialHubAuth() {
+    if (state.wsAuthenticated && state.discordUser && state.discordUser.name) {
+      markInitialAuthResolved(true);
+      return;
+    }
+    if (state.platformInfo && state.platformInfo.devMode && state.devUser) {
+      markInitialAuthResolved(true);
+      return;
+    }
+    if (typeof platform.fetchHubPlayIdentity !== 'function') return;
+    try {
+      const res = await platform.fetchHubPlayIdentity();
+      if (!res || !res.ok) return;
+      if (res.authed) {
+        state.playIdentity = {
+          name: typeof res.name === 'string' ? res.name : '',
+          pass: typeof res.pass === 'string' ? res.pass : '',
+          fetchedAt: Date.now(),
+        };
+        markInitialAuthResolved(true);
+      } else if (!state.wsAuthenticated) {
+        markInitialAuthResolved(false);
+      }
+    } catch (_err) {}
+  }
+
   // ==================== STARTUP SPLASH (~1s) ====================
   function runStartupSplash() {
     const overlay = $('splashOverlay');
@@ -1247,7 +1391,20 @@
       overlay.classList.add('fade-out');
       setTimeout(() => {
         overlay.classList.add('hidden');
-        modalsCtrl.maybePromptFirstUsername();
+        state.splashDone = true;
+        if (state.initialAuthResolved || state.wsSawWelcome) {
+          state.initialAuthResolved = true;
+          tryShowGuestWelcomeWhenReady();
+        } else {
+          clearWelcomeFallbackTimer();
+          state.welcomeFallbackTimer = setTimeout(() => {
+            state.welcomeFallbackTimer = null;
+            if (!state.initialAuthResolved) {
+              state.initialAuthResolved = true;
+              tryShowGuestWelcomeWhenReady();
+            }
+          }, WELCOME_AUTH_FALLBACK_MS);
+        }
       }, 360);
     }, 950);
   }
@@ -1450,43 +1607,24 @@
     if (!form || !form.parentNode) return null;
     lockBar = el('div', 'chat-input-bar chat-auth-lock hidden');
     lockBar.id = 'globalChatAuthLock';
-    lockBar.style.display = 'flex';
-    lockBar.style.alignItems = 'center';
-    lockBar.style.justifyContent = 'space-between';
-    lockBar.style.gap = '10px';
-    lockBar.style.padding = '8px 12px';
-    lockBar.style.borderTop = '1px solid rgba(88, 101, 242, 0.45)';
-    lockBar.style.background = 'rgba(13, 20, 29, 0.85)';
+
+    const left = el('div', 'chat-auth-lock-left');
+    left.appendChild(createLockIconSvg('chat-auth-lock-ico'));
 
     const copy = el('div', 'chat-auth-lock-copy');
-    copy.style.display = 'flex';
-    copy.style.flexDirection = 'column';
-    copy.style.gap = '2px';
-    copy.style.minWidth = '0';
-
-    const title = el('span', 'chat-auth-lock-title', 'Sign in with Discord to chat in Ants & Uncles Lobby');
-    title.style.fontSize = '12px';
-    title.style.fontWeight = '700';
-    title.style.color = '#f0bc56';
-
-    const sub = el('span', 'chat-auth-lock-sub', 'Required for community moderation · Room chat is always open to guests');
-    sub.style.fontSize = '11px';
-    sub.style.color = 'var(--text-dim, #9eb0c4)';
+    const title = el('span', 'chat-auth-lock-title', 'Sign in with Discord to chat in the main lobby');
+    const sub = el('span', 'chat-auth-lock-sub', 'You can still play and watch without signing in \u00b7 Room chat is open to guests');
 
     copy.appendChild(title);
     copy.appendChild(sub);
+    left.appendChild(copy);
 
-    const signInBtn = el('button', 'btn-sm', 'Sign in with Discord');
+    const signInBtn = el('button', 'btn-sm btn-discord chat-auth-lock-btn', 'Sign in with Discord');
     signInBtn.id = 'btnGlobalChatDiscordSignIn';
     signInBtn.type = 'button';
-    signInBtn.style.background = '#5865F2';
-    signInBtn.style.borderColor = '#5865F2';
-    signInBtn.style.color = '#ffffff';
-    signInBtn.style.fontWeight = '700';
-    signInBtn.style.flexShrink = '0';
     signInBtn.addEventListener('click', handleDiscordLogin);
 
-    lockBar.appendChild(copy);
+    lockBar.appendChild(left);
     lockBar.appendChild(signInBtn);
     form.parentNode.insertBefore(lockBar, form.nextSibling);
     return lockBar;
@@ -1505,7 +1643,7 @@
       input.disabled = !signedIn;
       input.placeholder = signedIn
         ? `Message Ants & Uncles as ${getActivePlayerName()}... (/ commands, @ mention)`
-        : 'Sign in with Discord to chat in Ants & Uncles Lobby';
+        : 'Sign in with Discord to chat in the main lobby';
     }
     if (sendBtn) {
       sendBtn.disabled = !signedIn;
@@ -1516,7 +1654,6 @@
     }
     if (lockBar) {
       lockBar.classList.toggle('hidden', isRoom || signedIn);
-      lockBar.style.display = (isRoom || signedIn) ? 'none' : 'flex';
     }
     if (chatImagesCtrl) chatImagesCtrl.syncControls();
   }
@@ -1527,8 +1664,12 @@
     const role = signedIn ? (state.discordUser.role || 'none') : 'none';
     const nameEl = $('profileName');
     clearNode(nameEl);
-    nameEl.appendChild(document.createTextNode(name));
-    appendRoleBadge(nameEl, role);
+    if (signedIn) {
+      nameEl.appendChild(document.createTextNode(name));
+      appendRoleBadge(nameEl, role);
+    } else {
+      appendNameWithTagSafe(nameEl, name, '');
+    }
     const adminBtn = $('btnAdminPanel');
     if (adminBtn) adminBtn.classList.toggle('hidden', !isAdminRole(role));
     const avatarEl = $('profileAvatar');
@@ -1555,7 +1696,9 @@
 
     const pill = $('profilePill');
     if (pill) {
-      pill.title = signedIn ? 'Edit Name & Clan Tag' : 'Edit Your Name';
+      const pillLabel = signedIn ? 'Edit Name & Clan Tag' : 'Edit Your Name';
+      pill.title = pillLabel;
+      pill.setAttribute('aria-label', pillLabel);
     }
 
     $('btnDiscordLogin').classList.toggle('hidden', signedIn);
@@ -4549,14 +4692,18 @@
     }
 
     if (msg.t === 'welcome') {
+      if (msg.login === false) state.hubLoginDisabled = true;
+      else if (msg.login === true) state.hubLoginDisabled = false;
       state.wsAuthenticated = Boolean(msg.you && msg.you.name);
       if (state.wsAuthenticated) {
         state.discordUser = parseHubYouPayload(msg.you, state.discordUser);
-        modalsCtrl.closeUsernameModal();
+        markInitialAuthResolved(true);
         notifyBrowserAuthPopupComplete();
       } else {
         state.discordUser = null;
+        state.initialAuthSignedIn = false;
         state.playIdentity = { name: '', pass: '', fetchedAt: 0 };
+        markInitialAuthResolved(false);
       }
       if (typeof msg.online === 'number') state.onlineCount = msg.online;
       if (Array.isArray(msg.history)) {
@@ -4609,8 +4756,10 @@
       if (msg.you && msg.you.name) {
         state.wsAuthenticated = true;
         state.discordUser = parseHubYouPayload(msg.you, prev);
+        markInitialAuthResolved(true);
       } else {
         state.wsAuthenticated = false;
+        state.initialAuthSignedIn = false;
         state.discordUser = null;
         state.playIdentity = { name: '', pass: '', fetchedAt: 0 };
       }
@@ -4959,6 +5108,7 @@
     const res = await platform.loginDiscord();
     if (res && res.ok) {
       if (res.devUser) state.devUser = res.devUser;
+      markInitialAuthResolved(true);
       showToast(res.devUser ? `Signed in as ${res.devUser}!` : 'Signed in with Discord!');
       updateProfileHeader();
       if (state.activeView === 'lobby') renderLobbyView();
@@ -4973,6 +5123,7 @@
     await platform.logoutDiscord();
     state.devUser = '';
     state.wsAuthenticated = false;
+    state.initialAuthSignedIn = false;
     state.discordUser = null;
     state.playIdentity = { name: '', pass: '', fetchedAt: 0 };
     if (nameSheetCtrl && nameSheetCtrl.isOpen()) nameSheetCtrl.close();
@@ -5245,6 +5396,7 @@
     flankImg.alt = '';
     flankImg.loading = 'lazy';
     flankImg.setAttribute('aria-hidden', 'true');
+    flankImg.style.setProperty('--ant-scale', String(SIDEBAR_ANT_OPTICAL_SCALE[item.flank] || 1));
     flankImg.onerror = () => { flankImg.style.display = 'none'; };
     stage.appendChild(flankImg);
 
@@ -5253,6 +5405,7 @@
     primaryImg.alt = '';
     primaryImg.loading = 'lazy';
     primaryImg.setAttribute('aria-hidden', 'true');
+    primaryImg.style.setProperty('--ant-scale', String(SIDEBAR_ANT_OPTICAL_SCALE[item.primary] || 1));
     primaryImg.onerror = () => { primaryImg.style.display = 'none'; };
     stage.appendChild(primaryImg);
 
@@ -5801,6 +5954,9 @@
 
     $('globalChatForm').addEventListener('submit', (ev) => {
       ev.preventDefault();
+      if (!state.wsAuthenticated || !state.discordUser || !state.discordUser.name) {
+        return;
+      }
       const text = $('globalChatInput').value.trim();
       if (chatImagesCtrl && chatImagesCtrl.hasPendingImage()) {
         chatImagesCtrl.submitPendingImage(text);
@@ -5973,6 +6129,7 @@
 
     startHubPolling();
     connectGlobalChat();
+    probeInitialHubAuth();
 
     if (!platform.isElectron && window.location && window.location.search) {
       try {

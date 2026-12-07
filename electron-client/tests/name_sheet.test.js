@@ -570,3 +570,106 @@ test('Track 15 wiring: index.html, app.js, platform_bridge.js, main.js, and prel
   assert.ok(appJs.includes('state.lobbyClient.setPass('), 'app.js must update lobbyClient pass on refresh');
   assert.ok(bridgeJs.includes('async fetchHubPlayIdentity()'), 'platform_bridge.js must implement fetchHubPlayIdentity on web & Electron');
 });
+
+test('Track 16 guest identity helpers: crypto-random ants.guest persistence, Guest XXXXXX vs Wren (Guest), and guest sheet preview without Player', () => {
+  // 1. Rejection sampling + persistence to ants.guest via crypto.getRandomValues (never Math.random)
+  const mem1 = new Map();
+  const store1 = {
+    getItem: (k) => (mem1.has(k) ? mem1.get(k) : null),
+    setItem: (k, v) => { mem1.set(k, String(v)); },
+  };
+  let cryptoCalls = 0;
+  const seqVals = [0xffffffff, 382913]; // first value >= rejection limit, second produces 100000 + 382913 = 482913
+  const fakeCrypto = {
+    getRandomValues(arr) {
+      arr[0] = seqVals[Math.min(cryptoCalls, seqVals.length - 1)];
+      cryptoCalls++;
+      return arr;
+    },
+  };
+
+  const digits1 = NameSheet.getOrCreateGuestDigits(store1, fakeCrypto);
+  assert.equal(digits1, '482913');
+  assert.equal(cryptoCalls, 2, 'rejection sampling must skip biased top bucket and re-draw');
+  assert.equal(mem1.get('ants.guest'), '482913', 'digits must persist under localStorage key ants.guest');
+
+  // Subsequent reads reuse persisted digits without re-rolling
+  const digits1Again = NameSheet.getOrCreateGuestDigits(store1, fakeCrypto);
+  assert.equal(digits1Again, '482913');
+  assert.equal(cryptoCalls, 2, 'persisted ants.guest must not re-roll');
+
+  // Corrupt/out-of-range stored values are replaced with valid 6 digits (100000..999999)
+  for (const bad of ['', 'Player', '012345', '99999', '1000000', 'abcdef']) {
+    const m = new Map([['ants.guest', bad]]);
+    const s = { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) };
+    const d = NameSheet.getOrCreateGuestDigits(s, { getRandomValues: (a) => { a[0] = 234567; return a; } });
+    assert.match(d, /^[1-9][0-9]{5}$/, `bad stored value "${bad}" must regenerate valid 6 digits`);
+    assert.equal(m.get('ants.guest'), d);
+  }
+
+  // Deterministic fallback when Web Crypto is unavailable, plus throwing localStorage survival
+  const brokenStorage = {
+    getItem() { throw new Error('SecurityError'); },
+    setItem() { throw new Error('QuotaExceededError'); },
+  };
+  const fallbackA = NameSheet.getOrCreateGuestDigits(brokenStorage, null);
+  const fallbackB = NameSheet.getOrCreateGuestDigits(brokenStorage, null);
+  assert.match(fallbackA, /^[1-9][0-9]{5}$/);
+  assert.equal(fallbackA, fallbackB, 'throwing storage must keep consistent per-session guest digits');
+
+  // 2. formatDefaultGuestName & resolveGuestDisplayName: NEVER "Player", NEVER double "(Guest)"
+  assert.equal(NameSheet.formatDefaultGuestName('482913'), 'Guest 482913');
+  assert.equal(NameSheet.resolveGuestDisplayName('', '482913'), 'Guest 482913');
+  assert.equal(NameSheet.resolveGuestDisplayName('Player', '482913'), 'Guest 482913');
+  assert.equal(NameSheet.resolveGuestDisplayName('  player  ', '482913'), 'Guest 482913');
+  assert.equal(NameSheet.resolveGuestDisplayName('Guest 999111', '482913'), 'Guest 482913');
+  assert.equal(NameSheet.resolveGuestDisplayName('Guest 999111 (Guest)', '482913'), 'Guest 482913');
+  assert.equal(NameSheet.resolveGuestDisplayName('Wren', '482913'), 'Wren (Guest)');
+  assert.equal(NameSheet.resolveGuestDisplayName('Wren (Guest)', '482913'), 'Wren (Guest)');
+
+  // Avatar initial and dimmer (Guest) formatting parity
+  assert.equal(NameSheet.getAvatarInitial('Guest 482913'), 'G');
+  assert.equal(NameSheet.getAvatarInitial('Wren (Guest)'), 'W');
+  const { doc } = createSheetDom();
+  const defaultSpan = doc.createElement('span');
+  NameSheet.appendFormattedName(doc, defaultSpan, 'Guest 482913', '');
+  assert.equal(collectText(defaultSpan), 'Guest 482913');
+  assert.equal(defaultSpan.childNodes.some((n) => n.className === 'nm-guest'), false, 'Guest 482913 must NOT append dimmer (Guest) span');
+
+  const customSpan = doc.createElement('span');
+  NameSheet.appendFormattedName(doc, customSpan, 'Wren (Guest)', '');
+  assert.equal(collectText(customSpan), 'Wren (Guest)');
+  assert.equal(customSpan.childNodes[1].className, 'nm-guest');
+  assert.equal(customSpan.childNodes[1].textContent, ' (Guest)');
+
+  // 3. Name Sheet guest mode with no custom nickname: previews "Guest 482913" (never "Player", no double "(Guest)")
+  const dom = createSheetDom();
+  let guestOpenedCount = 0;
+  const ctrl = NameSheet.createNameSheetController({
+    document: dom.doc,
+    window: dom.win,
+    debounceMs: 10,
+    getUser: () => ({ signedIn: false }),
+    getGuestName: () => 'Player',
+    getDefaultGuestName: () => 'Guest 482913',
+    onGuestSheetOpened: () => { guestOpenedCount++; },
+    isWsOpen: () => false,
+    sendWsFrame: () => false,
+  });
+  ctrl.wireEvents();
+  ctrl.open();
+  assert.equal(guestOpenedCount, 1, 'opening guest sheet must notify onGuestSheetOpened');
+  assert.equal(dom.$('nameSheetNickInput').value, '', 'placeholder "Player" must NOT prefill guest input');
+  assert.equal(dom.$('nameSheetPreviewNick').textContent, 'Guest 482913');
+  assert.equal(dom.$('nameSheetPreviewGuest').classList.contains('hidden'), true, 'Guest 482913 preview must hide separate (Guest) suffix');
+  assert.equal(dom.$('nameSheetPreviewAvatar').childNodes[0].textContent, 'G');
+  assert.equal(dom.$('nameSheetPreviewAvatar').classList.contains('is-guest'), true);
+
+  // Typing custom nickname "Wren" updates live preview to "Wren" + dimmer "(Guest)" + avatar "W"
+  dom.$('nameSheetNickInput').value = 'Wren';
+  dom.$('nameSheetNickInput').dispatch('input');
+  assert.equal(dom.$('nameSheetPreviewNick').textContent, 'Wren');
+  assert.equal(dom.$('nameSheetPreviewGuest').textContent, '(Guest)');
+  assert.equal(dom.$('nameSheetPreviewGuest').classList.contains('hidden'), false);
+  assert.equal(dom.$('nameSheetPreviewAvatar').childNodes[0].textContent, 'W');
+});

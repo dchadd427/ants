@@ -17,8 +17,13 @@
   const NICK_MAX = 16;
   const TAG_MIN = 2;
   const TAG_MAX = 5;
+  const GUEST_DIGITS_KEY = 'ants.guest';
+  const GUEST_NAME_KEY = 'ants.guestname';
+  const GUEST_WELCOME_KEY = 'ants.guestwelcome';
+  const DEFAULT_FALLBACK_GUEST_DIGITS = '482913';
   const DEFAULT_DEBOUNCE_MS = 280;
   const CHECK_OFFLINE_FALLBACK_MS = 2500;
+  let memoryFallbackGuestDigits = '';
   const SIGN_CHARS = new Set([' ', '.', '_', '-', "'"]);
   const FOLD_MAP = {
     '\u2018': "'",
@@ -166,6 +171,103 @@
   function formatGuestName(nick) {
     const cleanNick = typeof nick === 'string' ? nick.trim() : '';
     return cleanNick ? `${cleanNick} (Guest)` : '';
+  }
+
+  function isValidGuestDigits(raw) {
+    return typeof raw === 'string' && /^[1-9][0-9]{5}$/.test(raw);
+  }
+
+  function cleanCustomGuestName(raw) {
+    let s = typeof raw === 'string' ? raw.trim() : '';
+    if (!s) return '';
+    s = s.replace(/\s+\(Guest\)$/i, '').trim();
+    if (!s || /^player$/i.test(s) || /^guest\s+[0-9]{6}$/i.test(s)) return '';
+    return s;
+  }
+
+  function generateGuestDigits(cryptoOverride) {
+    const c =
+      cryptoOverride ||
+      (typeof globalThis !== 'undefined' && globalThis.crypto) ||
+      (typeof window !== 'undefined' && window.crypto) ||
+      null;
+    const RANGE = 900000;
+    if (c && typeof c.getRandomValues === 'function') {
+      const limit = Math.floor(0x100000000 / RANGE) * RANGE;
+      const buf = new Uint32Array(1);
+      for (let i = 0; i < 64; i++) {
+        c.getRandomValues(buf);
+        if (buf[0] < limit) {
+          return String(100000 + (buf[0] % RANGE));
+        }
+      }
+      return String(100000 + (buf[0] % RANGE));
+    }
+    return DEFAULT_FALLBACK_GUEST_DIGITS;
+  }
+
+  function getOrCreateGuestDigits(storageOverride, cryptoOverride) {
+    let store = storageOverride;
+    if (store === undefined) {
+      try {
+        store = typeof localStorage !== 'undefined' ? localStorage : null;
+      } catch (_err) {
+        store = null;
+      }
+    }
+    let stored = null;
+    let storageBroken = !store || typeof store.getItem !== 'function';
+    if (!storageBroken) {
+      try {
+        stored = store.getItem(GUEST_DIGITS_KEY);
+      } catch (_err) {
+        storageBroken = true;
+        stored = null;
+      }
+    }
+    if (isValidGuestDigits(stored)) {
+      return stored;
+    }
+    if (storageBroken && isValidGuestDigits(memoryFallbackGuestDigits)) {
+      return memoryFallbackGuestDigits;
+    }
+    const digits = generateGuestDigits(cryptoOverride);
+    if (!storageBroken && typeof store.setItem === 'function') {
+      try {
+        store.setItem(GUEST_DIGITS_KEY, digits);
+        return digits;
+      } catch (_err) {
+        storageBroken = true;
+      }
+    }
+    if (storageBroken) {
+      if (!isValidGuestDigits(memoryFallbackGuestDigits)) {
+        memoryFallbackGuestDigits = digits;
+      }
+      return memoryFallbackGuestDigits;
+    }
+    return digits;
+  }
+
+  function formatDefaultGuestName(digits) {
+    const raw = digits === undefined || digits === null ? '' : String(digits).trim();
+    const valid = isValidGuestDigits(raw) ? raw : DEFAULT_FALLBACK_GUEST_DIGITS;
+    return `Guest ${valid}`;
+  }
+
+  function resolveGuestDisplayName(customName, digitsOrStorage, cryptoOverride) {
+    const clean = cleanCustomGuestName(customName);
+    if (clean) return formatGuestName(clean);
+    let digits = '';
+    if (typeof digitsOrStorage === 'string' || typeof digitsOrStorage === 'number') {
+      const candidate = String(digitsOrStorage).trim();
+      if (isValidGuestDigits(candidate)) digits = candidate;
+    }
+    if (!digits) {
+      const store = digitsOrStorage && typeof digitsOrStorage === 'object' ? digitsOrStorage : undefined;
+      digits = getOrCreateGuestDigits(store, cryptoOverride);
+    }
+    return formatDefaultGuestName(digits);
   }
 
   function getAvatarInitial(name, nameLettersOverride) {
@@ -373,7 +475,8 @@
           nickfree: Number.isFinite(raw.nickfree) ? raw.nickfree : 0,
         };
       }
-      const guestName = ctx && typeof ctx.getGuestName === 'function' ? String(ctx.getGuestName() || '').trim() : '';
+      const rawGuestName = ctx && typeof ctx.getGuestName === 'function' ? String(ctx.getGuestName() || '').trim() : '';
+      const guestName = cleanCustomGuestName(rawGuestName);
       return {
         signedIn: false,
         name: guestName,
@@ -384,6 +487,14 @@
         nickat: 0,
         nickfree: 0,
       };
+    }
+
+    function resolveDefaultGuestLabel() {
+      if (ctx && typeof ctx.getDefaultGuestName === 'function') {
+        const provided = String(ctx.getDefaultGuestName() || '').trim();
+        if (provided) return provided;
+      }
+      return formatDefaultGuestName(getOrCreateGuestDigits());
     }
 
     function isNickLocked() {
@@ -494,7 +605,11 @@
 
     function renderPreview() {
       const { normNick, normTag } = getCurrentInputs();
-      const displayNick = normNick || baselineNick || baselineDisplay || (mode === 'guest' ? 'Guest' : 'Player');
+      const customGuestPreview = mode === 'guest' ? (normNick || baselineNick) : '';
+      const showGuestSuffix = mode === 'guest' && Boolean(customGuestPreview);
+      const displayNick = mode === 'guest'
+        ? (customGuestPreview || resolveDefaultGuestLabel())
+        : (normNick || baselineNick || baselineDisplay || resolveDefaultGuestLabel());
       const displayTag = mode === 'signed' ? normTag : '';
 
       const av = $('nameSheetPreviewAvatar');
@@ -532,8 +647,8 @@
 
       const guestEl = $('nameSheetPreviewGuest');
       if (guestEl) {
-        guestEl.textContent = mode === 'guest' ? '(Guest)' : '';
-        guestEl.classList.toggle('hidden', mode !== 'guest');
+        guestEl.textContent = showGuestSuffix ? '(Guest)' : '';
+        guestEl.classList.toggle('hidden', !showGuestSuffix);
       }
 
       const roleEl = $('nameSheetPreviewRole');
@@ -1036,6 +1151,7 @@
 
       const nickInput = $('nameSheetNickInput');
       if (nickInput) {
+        nickInput.placeholder = mode === 'guest' ? 'Pick a guest nickname...' : 'Choose your nickname...';
         nickInput.value = mode === 'signed'
           ? (baselineHasNick ? baselineNick : baselineDisplay)
           : baselineNick;
@@ -1046,6 +1162,9 @@
       }
 
       isOpen = true;
+      if (mode === 'guest' && ctx && typeof ctx.onGuestSheetOpened === 'function') {
+        ctx.onGuestSheetOpened();
+      }
       overlay.classList.remove('hidden');
       const pill = $('profilePill');
       if (pill) pill.classList.add('active');
@@ -1193,6 +1312,9 @@
     NICK_MAX,
     TAG_MIN,
     TAG_MAX,
+    GUEST_DIGITS_KEY,
+    GUEST_NAME_KEY,
+    GUEST_WELCOME_KEY,
     DEFAULT_DEBOUNCE_MS,
     REFUSAL_WORDS,
     normalizeNameInput,
@@ -1201,6 +1323,12 @@
     describeNameRefusal,
     formatShownName,
     formatGuestName,
+    isValidGuestDigits,
+    cleanCustomGuestName,
+    generateGuestDigits,
+    getOrCreateGuestDigits,
+    formatDefaultGuestName,
+    resolveGuestDisplayName,
     getAvatarInitial,
     appendFormattedName,
     validateGuestOffline,

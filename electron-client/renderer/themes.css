@@ -1156,7 +1156,8 @@
 }
 
 [data-theme] .settings-modal,
-[data-theme] .prompt-modal {
+[data-theme] .prompt-modal,
+[data-theme] .guest-welcome-modal {
   background: var(--modal-bg);
   border-color: var(--border-gold);
 }
@@ -1588,4 +1589,57 @@
 
 :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .ns-guest-link {
   color: #4338ca;
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .chat-auth-lock {
+  background: var(--lt-tint-subtle);
+  border-top-color: rgba(88, 101, 242, 0.35);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .chat-auth-lock-title {
+  color: var(--text);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .guest-welcome-modal {
+  border-color: var(--lt-accent-border);
+  border-top-color: var(--gold);
+  box-shadow: 0 24px 64px var(--lt-shadow-lg);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .gw-emblem {
+  color: var(--lt-accent-text);
+  filter: none;
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .gw-avatar.is-guest {
+  background: var(--lt-accent-bg-soft);
+  border-color: var(--lt-accent-border);
+  color: var(--lt-accent-text);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .gw-assigned-badge {
+  background: var(--lt-tint-pill);
+  border-color: var(--lt-tint-pill-border);
+  color: var(--text-dim);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .gw-btn-nick {
+  background: var(--lt-emerald-bg);
+  border-color: var(--lt-accent-border);
+  color: var(--lt-emerald-text);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .gw-btn-nick:hover:not(:disabled) {
+  background: var(--lt-emerald-hover);
+  border-color: var(--gold);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .gw-continue-btn:hover {
+  background: var(--lt-tint-hover);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .gw-kbd {
+  background: var(--lt-tint-soft);
+  border-color: var(--border-strong);
+  color: var(--text-dim);
 }
