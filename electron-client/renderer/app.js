@@ -4313,6 +4313,7 @@
           img: typeof msg.you.img === 'string' ? msg.you.img : '',
         };
         modalsCtrl.closeUsernameModal();
+        notifyBrowserAuthPopupComplete();
       } else {
         state.discordUser = null;
       }
@@ -4663,6 +4664,40 @@
     if (state.lobbyClient && typeof state.lobbyClient.wake === 'function') {
       try { state.lobbyClient.wake(); } catch (_err) {}
     }
+  }
+
+  function notifyBrowserAuthPopupComplete() {
+    if (platform.isElectron || window.name !== 'ants_discord_login') return;
+    try {
+      if (typeof BroadcastChannel === 'function') {
+        const bc = new BroadcastChannel('ants_hub_auth');
+        bc.postMessage({ t: 'auth-done' });
+        bc.close();
+      }
+    } catch (_err) {}
+    try { localStorage.setItem('ants_hub_auth_ts', String(Date.now())); } catch (_err) {}
+    try { window.close(); } catch (_err) {}
+  }
+
+  function installWebAuthBroadcastListener() {
+    if (platform.isElectron || window.name === 'ants_discord_login') return;
+    const onAuthCompleted = () => {
+      if (state.wsAuthenticated) return;
+      connectGlobalChat();
+    };
+    try {
+      if (typeof BroadcastChannel === 'function') {
+        const bc = new BroadcastChannel('ants_hub_auth');
+        bc.onmessage = (ev) => {
+          if (ev && ev.data && ev.data.t === 'auth-done') onAuthCompleted();
+        };
+      }
+    } catch (_err) {}
+    try {
+      window.addEventListener('storage', (ev) => {
+        if (ev && ev.key === 'ants_hub_auth_ts') onAuthCompleted();
+      });
+    } catch (_err) {}
   }
 
   async function handleDiscordLogin() {
@@ -5658,6 +5693,7 @@
     runStartupSplash();
 
     if (!platform.isElectron) {
+      installWebAuthBroadcastListener();
       renderWebDesktopAppCta();
       probeLocalDesktopApp(true);
     }

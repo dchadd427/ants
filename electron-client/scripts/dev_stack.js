@@ -2604,7 +2604,17 @@ function createDevHub(hubOpts) {
     <h1>Signed in as ${escapeHtml(user)}</h1>
     <p>Closing popup... You can close this window if it stays open.</p>
   </div>
-  <script>try { window.close(); } catch (e) {}</script>
+  <script>
+    try {
+      if (typeof BroadcastChannel === 'function') {
+        var bc = new BroadcastChannel('ants_hub_auth');
+        bc.postMessage({ t: 'auth-done' });
+        bc.close();
+      }
+    } catch (e) {}
+    try { localStorage.setItem('ants_hub_auth_ts', String(Date.now())); } catch (e) {}
+    try { window.close(); } catch (e) {}
+  </script>
 </body>
 </html>`;
   }
@@ -3614,6 +3624,27 @@ async function main() {
 
     // 5. Serve the NEW lobby UI directly in Chrome at http://127.0.0.1:8080/
     if (p === '/' && !parsedUrl.searchParams.has('join')) {
+      // Align localhost <-> 127.0.0.1 with Discord OAuth redirectUri so browser tabs share the callback cookie host.
+      const discordCfg = getDiscordOAuthConfig();
+      if (req.method === 'GET' && discordCfg.enabled) {
+        try {
+          const reqParsed = new URL(safeOriginForRequest(req));
+          const redirParsed = new URL(discordCfg.redirectUri);
+          const reqPort = reqParsed.port || (reqParsed.protocol === 'https:' ? '443' : '80');
+          const redirPort = redirParsed.port || (redirParsed.protocol === 'https:' ? '443' : '80');
+          if (
+            reqParsed.protocol === redirParsed.protocol &&
+            reqPort === redirPort &&
+            isLoopbackOriginHost(reqParsed.hostname) &&
+            isLoopbackOriginHost(redirParsed.hostname) &&
+            reqParsed.hostname.toLowerCase() !== redirParsed.hostname.toLowerCase()
+          ) {
+            res.writeHead(302, { Location: `${redirParsed.origin}/${parsedUrl.search || ''}`, 'Cache-Control': 'no-store' });
+            res.end();
+            return;
+          }
+        } catch (_err) {}
+      }
       if (serveStaticFile(res, path.join(ELECTRON_DIR, 'renderer', 'index.html'))) return;
     }
     if (

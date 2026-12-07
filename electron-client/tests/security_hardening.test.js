@@ -623,3 +623,66 @@ test('packaging, version sync, main.js, preload.js, and renderer hardening check
   assert.ok(appJs.includes('needsPrivateRotation'), 'app.js must rotate private room code on Public -> Private');
   assert.ok(appJs.includes("'Content-Type': 'application/json'"), 'companion /open call must send Content-Type: application/json');
 });
+
+test('browser loginDiscord survives COOP-severed popup.closed and completes via BroadcastChannel + /hub/me', async () => {
+  const vm = require('vm');
+  const src = readClient('renderer/platform_bridge.js');
+  let authed = false;
+  let channelHandler = null;
+  const listeners = new Map();
+  class FakeBroadcastChannel {
+    constructor(name) { this.name = name; this.onmessage = null; }
+    set onmessage(fn) { channelHandler = fn; }
+    get onmessage() { return channelHandler; }
+    close() {}
+  }
+  const fakeWindow = {
+    location: { protocol: 'http:', origin: 'http://127.0.0.1:8080', hostname: '127.0.0.1', href: 'http://127.0.0.1:8080/' },
+    screen: { width: 1920, height: 1080 },
+    devicePixelRatio: 1,
+    BroadcastChannel: FakeBroadcastChannel,
+    document: {
+      visibilityState: 'visible',
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    addEventListener(ev, fn) { listeners.set(ev, fn); },
+    removeEventListener(ev) { listeners.delete(ev); },
+    // Simulate Discord's COOP header severing popup.closed = true immediately!
+    open() { return { closed: true }; },
+    localStorage: { getItem: () => null, setItem() {} },
+    fetch: async (url) => {
+      assert.ok(String(url).endsWith('/hub/me'));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => (authed
+          ? { authenticated: true, you: { name: 'WebPlayer' } }
+          : { authenticated: false, you: null }),
+      };
+    },
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    URL,
+    URLSearchParams,
+    AbortController,
+  };
+  fakeWindow.window = fakeWindow;
+  vm.runInNewContext(src, fakeWindow);
+  const platform = fakeWindow.AntsPlatform;
+  assert.equal(platform.isElectron, false);
+
+  const loginPromise = platform.loginDiscord();
+  // Wait 300ms while popup.closed is already true (old buggy code canceled at 250ms!).
+  await new Promise((r) => setTimeout(r, 300));
+  authed = true;
+  assert.equal(typeof channelHandler, 'function', 'loginDiscord must listen on BroadcastChannel ants_hub_auth');
+  channelHandler({ data: { t: 'auth-done' } });
+
+  const result = await loginPromise;
+  assert.equal(result.ok, true);
+  assert.equal(result.devUser, 'WebPlayer');
+  assert.equal(result.mode, 'browser');
+});

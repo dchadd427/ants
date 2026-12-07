@@ -362,6 +362,7 @@
       try {
         const res = await fetch(url, {
           method: 'GET',
+          credentials: 'same-origin',
           cache: 'no-store',
           headers: { Accept: 'application/json' },
           signal: controller ? controller.signal : undefined,
@@ -665,15 +666,101 @@
           return { ok: true, mode: 'browser' };
         }
         return new Promise((resolve) => {
-          const timer = setInterval(async () => {
-            if (!popup || popup.closed) {
-              clearInterval(timer);
+          let settled = false;
+          let checking = false;
+          let bc = null;
+          let pollTimer = null;
+          let timeoutTimer = null;
+          let cancelTimer = null;
+
+          const cleanup = () => {
+            if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+            if (timeoutTimer) { clearTimeout(timeoutTimer); timeoutTimer = null; }
+            if (cancelTimer) { clearTimeout(cancelTimer); cancelTimer = null; }
+            try { root.removeEventListener('storage', onStorage); } catch (_err) {}
+            try { root.removeEventListener('focus', onFocusOrVisible); } catch (_err) {}
+            try { if (root.document) root.document.removeEventListener('visibilitychange', onFocusOrVisible); } catch (_err) {}
+            if (bc) {
+              try { bc.close(); } catch (_err) {}
+              bc = null;
+            }
+          };
+
+          const finish = (result) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            resolve(result);
+          };
+
+          const checkAuth = async () => {
+            if (settled || checking) return false;
+            checking = true;
+            try {
               const me = await fetchJson(`${WEB_SERVER_URL}/hub/me`, 2500);
               const devUser = me.ok && me.data && me.data.you && me.data.you.name ? String(me.data.you.name) : '';
-              const authed = Boolean(devUser && (me.data.authenticated !== false));
-              resolve(authed ? { ok: true, devUser, mode: 'browser' } : { ok: false, canceled: true, mode: 'browser' });
+              const authed = Boolean(devUser && me.data.authenticated !== false);
+              if (authed) {
+                finish({ ok: true, devUser, mode: 'browser' });
+                return true;
+              }
+              return false;
+            } finally {
+              checking = false;
             }
-          }, 250);
+          };
+
+          const onStorage = (ev) => {
+            if (ev && ev.key === 'ants_hub_auth_ts') {
+              checkAuth();
+            }
+          };
+
+          const onFocusOrVisible = async () => {
+            if (settled) return;
+            if (root.document && root.document.visibilityState === 'hidden') return;
+            const ok = await checkAuth();
+            if (ok || settled) return;
+            // Discord's Cross-Origin-Opener-Policy severs popup.closed immediately while the user is still
+            // authorizing, so only treat focus return as canceled after a short grace re-check.
+            if (!popup || popup.closed) {
+              if (cancelTimer) clearTimeout(cancelTimer);
+              cancelTimer = setTimeout(async () => {
+                cancelTimer = null;
+                if (settled) return;
+                const finalOk = await checkAuth();
+                if (!finalOk && !settled && (!popup || popup.closed)) {
+                  finish({ ok: false, canceled: true, mode: 'browser' });
+                }
+              }, 1200);
+            }
+          };
+
+          try {
+            if (typeof root.BroadcastChannel === 'function') {
+              bc = new root.BroadcastChannel('ants_hub_auth');
+              bc.onmessage = (ev) => {
+                if (ev && ev.data && ev.data.t === 'auth-done') {
+                  checkAuth();
+                }
+              };
+            }
+          } catch (_err) {
+            bc = null;
+          }
+
+          try { root.addEventListener('storage', onStorage); } catch (_err) {}
+          try { root.addEventListener('focus', onFocusOrVisible); } catch (_err) {}
+          try { if (root.document) root.document.addEventListener('visibilitychange', onFocusOrVisible); } catch (_err) {}
+
+          // Background /hub/me poll catches OAuth completion even when COOP severs popup.closed and storage is restricted.
+          pollTimer = setInterval(() => {
+            checkAuth();
+          }, 1000);
+
+          timeoutTimer = setTimeout(() => {
+            finish({ ok: false, canceled: true, mode: 'browser' });
+          }, 180000);
         });
       },
       async logoutDiscord() {
