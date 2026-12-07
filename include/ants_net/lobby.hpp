@@ -222,7 +222,7 @@ public:
     /// The rules of the room's match (protocol 17; sim::GameMode as a byte, 0 the original's highest score). The owner of the lobby chooses it, like the fog option; in a lobby room the leader's plan (PlanMsg::mode)
     /// does. Only while the room is open, and a byte above sim::kLastGameMode is not taken. start() puts it in the Start message.
     void set_mode(uint8_t mode);
-    /// Protocol 32: sets the room's per-seat team assignment (while open) and broadcasts RoomMsg so LAN/direct guests see live Team 1 / Team 2 badges.
+    /// Protocol 32: sets the room's per-seat team assignment while open and broadcasts RoomMsg (used when a host updates room teams directly; lobby rooms normally update teams via PlanMsg).
     void set_teams(const sim::StartTeams& teams);
     const std::string& map_name() const noexcept { return room_.map_name; }
     bool fog() const noexcept { return room_.fog; }

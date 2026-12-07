@@ -733,18 +733,61 @@ void run_lobby_rematch_tests() {
             ASSERT_TRUE(reopened(next, r) && !next.host.fog());
         }
     } TEST_END();
-    TEST_CASE("N4.69 Protocol 32: Custom Room Title And Explicit 2v1v1 Seat Teams Survive Plan, SeatMove Swap, And Rematch/Reopen") {
+    TEST_CASE("N4.69 Protocol 32: Custom Room Title And Explicit 2v1v1 Seat Teams Survive Plan, LeaderStart, StartMsg, SeatMove Swap, And Rematch/Reopen") {
         HostLobby::Config hc = lobby_room_config(164);
         hc.room_title = "Friday Night 2v1v1!";
         Room room(hc);
+        const size_t p_ann = join_with(room, page_config("Ann"));
+        room.run(100);
+        const size_t p_bob = join_with(room, page_config("Bob"));
+        room.run(100);
+        ASSERT_EQ(room.guests[p_bob].lobby->room().room_title, std::string("Friday Night 2v1v1!"));
+
         PlanMsg plan = plan_of({K::Open, K::Open, K::Easy, K::Medium});
         plan.seat_teams = sim::pack_single_pair(0, 1);                                                   // 2v1v1: Green+Red vs Blue vs Black
         plan.room_title = "Updated 2v1v1 Room";
-        const auto keys = play_to_begun(room, plan);
-        ASSERT_FALSE(key_is_zero(keys.first) || key_is_zero(keys.second));
+        ASSERT_TRUE(room.guests[p_ann].lobby->request_plan(plan));
+        room.run(100);
+        ASSERT_EQ(room.guests[p_bob].lobby->room().room_title, std::string("Updated 2v1v1 Room"));
+        ASSERT_EQ(room.guests[p_bob].lobby->room().seat_teams, sim::pack_single_pair(0, 1));
+        ASSERT_TRUE(room.guests[p_bob].lobby->request_ready(true));
+        room.run(100);
+        ASSERT_TRUE(room.guests[p_ann].lobby->request_start());
+        room.run(100);
+        const SeatKey key_ann = room.guests[p_ann].lobby->key();
+        const SeatKey key_bob = room.guests[p_bob].lobby->key();
+        ASSERT_FALSE(key_is_zero(key_ann) || key_is_zero(key_bob));
+        room.guests[p_ann].client_end->close();
+        room.guests[p_bob].client_end->close();
+        room.run(100);
+        room.host.take_events();
+        const size_t ga = join_keyed(room, "Ann", key_ann);
+        const size_t gb = join_keyed(room, "Bob", key_bob);
+        room.run(200);
+        bool saw_leader_start = false;
+        sim::StartTeams asked_teams{};
+        for (const HostLobby::Event& ev : room.host.take_events()) {
+            if (ev.type == HostLobby::Event::Type::LeaderStart) {
+                saw_leader_start = true;
+                asked_teams = ev.teams;
+            }
+        }
+        ASSERT_TRUE(saw_leader_start && asked_teams.explicit_teams && asked_teams.packed() == sim::pack_single_pair(0, 1));
+        ASSERT_TRUE(room.host.add_bot(2, fill_bot_name(FillLevel::Easy)));
+        ASSERT_TRUE(room.host.add_bot(3, fill_bot_name(FillLevel::Medium)));
+        ASSERT_TRUE(room.host.start(5, 6, room.now, asked_teams));
+        room.run(100);
+        room.guests[ga].lobby->report_loaded(true);
+        room.guests[gb].lobby->report_loaded(true);
+        room.host.host_loaded(true);
+        room.run(100);
+        ASSERT_EQ(room.host.phase(), HostLobby::Phase::Begun);
         ASSERT_EQ(room.host.room().room_title, std::string("Updated 2v1v1 Room"));
         ASSERT_EQ(room.host.room().seat_teams, sim::pack_single_pair(0, 1));
         ASSERT_EQ(room.host.start_info().seat_teams, sim::pack_single_pair(0, 1));
+        ASSERT_EQ(room.guests[ga].lobby->start_info().seat_teams, sim::pack_single_pair(0, 1));
+        ASSERT_EQ(room.guests[gb].lobby->start_info().seat_teams, sim::pack_single_pair(0, 1));
+
         const Rematch r = room.host.rematch();
         ASSERT_EQ(r.room_title, std::string("Updated 2v1v1 Room"));
         ASSERT_EQ(r.seat_teams, sim::pack_single_pair(0, 1));
@@ -753,8 +796,8 @@ void run_lobby_rematch_tests() {
         ASSERT_EQ(next.host.room().room_title, std::string("Updated 2v1v1 Room"));
         ASSERT_EQ(next.host.room().seat_teams, sim::pack_single_pair(0, 1));
         // SeatMove swaps 2-bit seat_teams slots so a player's team assignment follows them
-        const size_t ann = join_with(next, page_with_key("Ann", keys.first));
-        const size_t bob = join_with(next, page_with_key("Bob", keys.second));
+        const size_t ann = join_with(next, page_with_key("Ann", key_ann));
+        const size_t bob = join_with(next, page_with_key("Bob", key_bob));
         next.run(200);
         ASSERT_TRUE(next.guests[ann].lobby->request_seat_move(0, 3));
         next.run(200);

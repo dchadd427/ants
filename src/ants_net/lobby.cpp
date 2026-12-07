@@ -405,6 +405,8 @@ bool HostLobby::move_seat_as_host(uint8_t from, uint8_t to) {
     else if (cfg_.host_seat == to) cfg_.host_seat = from;
     if (cfg_.lobby_room) {
         std::swap(room_.plan[from], room_.plan[to]);
+    }
+    if (room_.seat_teams != 0) {
         room_.seat_teams = sim::swap_seat_teams(room_.seat_teams, from, to);
     }
     ++seat_moves_;
