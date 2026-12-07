@@ -493,6 +493,27 @@
           error: online ? '' : lobbiesRes.error || liveRes.error || statsRes.error || 'Offline',
         };
       },
+      async fetchHubPlayIdentity() {
+        const res = await fetchJson(`${WEB_SERVER_URL}/hub/me`, 3000);
+        if (!res.ok || !res.data || typeof res.data !== 'object') {
+          return { ok: false, authed: false, name: '', pass: '', you: null };
+        }
+        const you = res.data.you && typeof res.data.you === 'object' && !Array.isArray(res.data.you) ? res.data.you : null;
+        const play = res.data.play && typeof res.data.play === 'object' && !Array.isArray(res.data.play) ? res.data.play : null;
+        const youName = you && typeof you.name === 'string' ? you.name.trim() : '';
+        const name = play
+          ? (typeof play.name === 'string' ? play.name.trim() : '')
+          : youName;
+        const rawPass = play && typeof play.pass === 'string' ? play.pass.trim() : '';
+        const pass = /^[0-9]{1,12}\.[0-9a-f]{32}$/.test(rawPass) ? rawPass : '';
+        return {
+          ok: true,
+          authed: Boolean(you && youName),
+          name,
+          pass,
+          you,
+        };
+      },
       async fetchMatchHistory(options) {
         const baseUrl = WEB_SERVER_URL;
         const limit = options && Number.isInteger(options.limit) ? options.limit : 50;
@@ -901,6 +922,29 @@
       loadGameSettings: () => bridge.loadGameSettings(),
       saveGameSettings: (patch) => bridge.saveGameSettings(patch),
       fetchHubState: () => bridge.fetchHubState(),
+      async fetchHubPlayIdentity() {
+        if (typeof bridge.fetchHubPlayIdentity !== 'function') {
+          return { ok: false, authed: false, name: '', pass: '', you: null };
+        }
+        try {
+          const res = await bridge.fetchHubPlayIdentity();
+          if (!res || typeof res !== 'object') {
+            return { ok: false, authed: false, name: '', pass: '', you: null };
+          }
+          const name = typeof res.name === 'string' ? res.name.trim() : '';
+          const rawPass = typeof res.pass === 'string' ? res.pass.trim() : '';
+          const pass = /^[0-9]{1,12}\.[0-9a-f]{32}$/.test(rawPass) ? rawPass : '';
+          return {
+            ok: true,
+            authed: Boolean(res.authed || name),
+            name,
+            pass,
+            you: res.you && typeof res.you === 'object' ? res.you : null,
+          };
+        } catch (_err) {
+          return { ok: false, authed: false, name: '', pass: '', you: null };
+        }
+      },
       loginDiscord: () => (typeof bridge.loginDiscord === 'function' ? bridge.loginDiscord() : Promise.resolve({ ok: false })),
       logoutDiscord: () => (typeof bridge.logoutDiscord === 'function' ? bridge.logoutDiscord() : Promise.resolve({ ok: false })),
       async uploadChatImage(blobOrBytes, onProgress) {

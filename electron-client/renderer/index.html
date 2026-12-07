@@ -77,12 +77,23 @@
           Sign in with Discord
         </button>
 
-        <button id="profilePill" class="profile-pill" type="button" title="Settings &amp; Profile">
+        <button id="profilePill" class="profile-pill" type="button" title="Edit Name &amp; Clan Tag" aria-label="Edit Name &amp; Clan Tag">
           <div id="profileAvatar" class="avatar">P</div>
           <div class="profile-meta">
             <span id="profileName" class="profile-name">Player</span>
             <span id="profileStatus" class="profile-sub">Online</span>
           </div>
+          <svg class="profile-edit-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 20h9"></path>
+            <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+          </svg>
+        </button>
+
+        <button id="btnOpenSettings" class="btn-icon-nav" type="button" title="Settings &amp; Profile" aria-label="Settings &amp; Profile">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
         </button>
 
         <button id="btnDiscordLogout" class="btn-sm btn-ghost btn-signout hidden" type="button" title="Sign out of Discord">
@@ -821,6 +832,7 @@
                     <div class="s-card-title">Player Profile</div>
                     <div class="s-card-desc">Your display name in lobbies and offline or unlinked matches.</div>
                   </div>
+                  <button id="btnSettingsEditName" class="btn-sm btn-gold-outline" type="button">Edit Name &amp; Tag</button>
                 </div>
                 <div class="s-field">
                   <label class="rule-label" for="setPlayerName">Display Name</label>
@@ -910,6 +922,98 @@
       </div>
     </div>
 
+    <!-- ==================== YOUR NAME & CLAN TAG SHEET ==================== -->
+    <div id="nameSheetOverlay" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="nameSheetTitle">
+      <div id="nameSheetModal" class="name-sheet-modal">
+        <div class="modal-head ns-head">
+          <div class="modal-head-left">
+            <div class="modal-head-icon ns-head-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                <circle cx="12" cy="7" r="4"></circle>
+              </svg>
+            </div>
+            <div>
+              <span id="nameSheetTitle" class="modal-title ns-title">Your Name &amp; Clan Tag</span>
+              <div id="nameSheetSubtitle" class="modal-subtitle ns-subtitle">Signed in with Discord</div>
+            </div>
+          </div>
+          <button id="btnCloseNameSheet" class="modal-close" type="button" aria-label="Close name sheet">&times;</button>
+        </div>
+
+        <div class="ns-body">
+          <div id="nameSheetBanner" class="ns-banner hidden" role="alert"></div>
+
+          <div class="ns-preview-card">
+            <div class="ns-preview-top">
+              <span class="ns-preview-kicker">HOW OTHERS SEE YOU</span>
+              <span class="ns-live-pill">&bull; LIVE PREVIEW</span>
+            </div>
+            <div class="ns-preview-pill">
+              <div class="ns-preview-av-wrap">
+                <div id="nameSheetPreviewAvatar" class="ns-preview-avatar">P</div>
+                <span id="nameSheetPreviewAvatarDot" class="ns-preview-dot" aria-hidden="true"></span>
+              </div>
+              <div class="ns-preview-identity">
+                <span id="nameSheetPreviewTag" class="nm-tag hidden"></span>
+                <span id="nameSheetPreviewNick" class="ns-preview-nick">Player</span>
+                <span id="nameSheetPreviewGuest" class="nm-guest hidden"></span>
+                <span id="nameSheetPreviewRole" class="role-badge hidden"></span>
+              </div>
+            </div>
+            <div id="nameSheetPreviewNote" class="ns-preview-note">Avatar initial always uses your nickname&rsquo;s first letter (never &ldquo;[&rdquo;). Clan tag displays dimmer before your name.</div>
+          </div>
+
+          <div class="ns-field">
+            <div class="ns-field-head">
+              <div class="ns-field-label-group">
+                <label id="nameSheetNickLabel" class="ns-label" for="nameSheetNickInput">Nickname</label>
+                <span id="nameSheetCooldownBadge" class="ns-cooldown-badge hidden"></span>
+              </div>
+              <span id="nameSheetNickCount" class="ns-counter">0 / 16</span>
+            </div>
+            <div id="nameSheetNickWrap" class="ns-input-wrap">
+              <input id="nameSheetNickInput" class="ns-input" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Choose your nickname..." />
+              <span id="nameSheetNickLockedPill" class="ns-locked-pill hidden">LOCKED</span>
+              <span id="nameSheetNickStateIcon" class="ns-field-icon" aria-hidden="true"></span>
+            </div>
+            <div id="nameSheetNickStatus" class="ns-status is-muted" role="status" aria-live="polite">3&ndash;16 characters &middot; Unique across Ants &amp; Uncles</div>
+          </div>
+
+          <div id="nameSheetTagSection" class="ns-field">
+            <div class="ns-field-head">
+              <div class="ns-field-label-group">
+                <label class="ns-label" for="nameSheetTagInput">Clan Tag <span class="ns-optional">(Optional)</span></label>
+                <span id="nameSheetTagEditablePill" class="ns-editable-pill hidden">&bull; EDITABLE</span>
+              </div>
+              <span id="nameSheetTagCount" class="ns-counter">0 / 5</span>
+            </div>
+            <div class="ns-tag-row">
+              <div id="nameSheetTagWrap" class="ns-input-wrap ns-tag-input-wrap">
+                <input id="nameSheetTagInput" class="ns-input" type="text" maxlength="8" autocomplete="off" spellcheck="false" placeholder="e.g. ANT" />
+                <span id="nameSheetTagPreviewPill" class="ns-tag-pill hidden"></span>
+              </div>
+              <button id="btnClearNameSheetTag" class="btn-sm btn-ghost ns-clear-btn" type="button">Clear</button>
+            </div>
+            <div id="nameSheetTagStatus" class="ns-status is-muted" role="status" aria-live="polite">2&ndash;5 letters or digits &middot; Case preserved &middot; Change anytime</div>
+          </div>
+
+          <div id="nameSheetGuestNotice" class="ns-guest-notice hidden">
+            <span>Sign in with Discord to add a Clan Tag</span>
+            <button id="btnNameSheetDiscordSignIn" class="ns-guest-link" type="button">Sign in with Discord</button>
+          </div>
+        </div>
+
+        <div class="modal-foot ns-foot">
+          <span class="ns-kbd-hint">Esc: cancel &middot; Enter: save</span>
+          <div class="modal-foot-actions">
+            <button id="btnCancelNameSheet" class="btn-sm btn-ghost modal-foot-btn" type="button">Cancel</button>
+            <button id="btnSaveNameSheet" class="btn-sm btn-emerald modal-foot-btn modal-save-btn" type="button" disabled>Save Name &amp; Tag</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- ==================== HOST GAME PROMPT MODAL ==================== -->
     <div id="hostPromptOverlay" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="hostPromptTitle">
       <div class="prompt-modal">
@@ -987,6 +1091,7 @@
   <script src="../../web/front/name_letters.js"></script>
   <script src="../../web/front/lobby_net.js"></script>
   <script src="platform_bridge.js"></script>
+  <script src="name_sheet.js"></script>
   <script src="map_picker.js"></script>
   <script src="match_detail.js"></script>
   <script src="match_history.js"></script>

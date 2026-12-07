@@ -18,6 +18,8 @@ const path = require('path');
 const { spawn, execFileSync } = require('child_process');
 const { WebSocketServer } = require('ws');
 const { validMapName, findMapFileInDir } = require('../src/map_cache');
+const NameLetters = require('../../web/front/name_letters.js');
+const BotNames = require('../../web/front/bot_names.js');
 
 const ELECTRON_DIR = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(ELECTRON_DIR, '..');
@@ -986,10 +988,200 @@ const DEV_DESKTOP_START_TTL_MS = 5 * 60 * 1000;
 const DEV_DESKTOP_PICKUP_TTL_MS = 60 * 1000;
 const DEV_DESKTOP_PENDING_MAX = 2000;
 const DEV_NAME_PASS_TTL_S = 120;
+const DEV_NICK_MIN = 3;
+const DEV_NICK_MAX = 16;
+const DEV_TAG_MIN = 2;
+const DEV_TAG_MAX = 5;
+const DEV_NICK_RAW_MAX = 64;
+const DEV_NICK_WAIT_SECONDS = 86400;
+const DEV_NICK_HOLD_SECONDS = 7 * 86400;
 const HEX_32_RE = /^[0-9a-f]{32}$/;
 const HEX_64_RE = /^[0-9a-f]{64}$/;
 const BEARER_32_RE = /^Bearer ([0-9a-f]{32})$/;
 const VALID_HERE_AT = new Set(['look', 'wait', 'play']);
+
+const NICK_SIGNS = new Set([' ', '.', '_', '-', "'"]);
+const NICK_FOLDED = {
+  '\u2018': "'", '\u2019': "'", '\u02bc': "'",
+  '\u2010': '-', '\u2011': '-', '\u2012': '-', '\u2013': '-', '\u2014': '-', '\u2015': '-',
+};
+const NICK_BLANKS_RE = /[\s\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/g;
+const LOOKALIKE_DIGIT_MAP = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', 'l': 'i' };
+const SCRIPT_LOOKALIKE_PAIRS = [
+  ['a', '\u0430\u0410\u03b1\u0391'], ['b', '\u0412\u0392\u042c\u044c'], ['c', '\u0441\u0421\u03f2\u03f9'],
+  ['d', '\u0501\u0500\u00d0\u00f0\u0110\u0111'], ['e', '\u0435\u0415\u03b5\u0395\u0417\u0437'], ['f', '\u03dc\u03dd'],
+  ['h', '\u043d\u041d\u04bb\u04ba\u0397\u0126\u0127'], ['i', '\u0456\u0406\u04cf\u04c0\u03b9\u0399\u0131'],
+  ['j', '\u0458\u0408'], ['k', '\u043a\u041a\u03ba\u039a\u0138'], ['m', '\u043c\u041c\u039c'],
+  ['n', '\u03b7\u039d\u043f\u014a\u014b'], ['o', '\u043e\u041e\u03bf\u039f\u00d8\u00f8'],
+  ['p', '\u0440\u0420\u03c1\u03a1\u00de\u00fe'], ['q', '\u051b'], ['r', '\u0433\u0413\u0490\u0491'],
+  ['s', '\u0455\u0405'], ['t', '\u0442\u0422\u03c4\u03a4\u0166\u0167'], ['u', '\u03bc\u03c5'],
+  ['v', '\u0475\u0474\u03bd'], ['w', '\u051d\u03c9'], ['x', '\u0445\u0425\u03c7\u03a7'],
+  ['y', '\u0443\u0423\u03a5\u03b3'], ['z', '\u0396'], ['l', '\u0141\u0142'],
+  ['ae', '\u00c6\u00e6'], ['oe', '\u0152\u0153'], ['ss', '\u00df'],
+];
+const SCRIPT_LOOKALIKE_MAP = new Map();
+for (const [latin, others] of SCRIPT_LOOKALIKE_PAIRS) {
+  for (const ch of others) SCRIPT_LOOKALIKE_MAP.set(ch, latin);
+}
+
+function writtenForm(name) {
+  const plain = String(name || '').normalize('NFKD').replace(/\p{M}+/gu, '');
+  return plain.toLowerCase().replace(/[ ._'-]/g, '');
+}
+
+function squashNick(name) {
+  const plain = String(name || '').normalize('NFKD').replace(/\p{M}+/gu, '');
+  let mapped = '';
+  for (const ch of plain) {
+    mapped += SCRIPT_LOOKALIKE_MAP.get(ch) || ch;
+  }
+  const stripped = mapped.toLowerCase().replace(/[ ._'\u02bb\u02bc\u00b7-]/g, '');
+  let out = '';
+  for (let i = 0; i < stripped.length; i++) {
+    const c = stripped[i];
+    out += LOOKALIKE_DIGIT_MAP[c] || c;
+  }
+  return out;
+}
+
+const HUB_TEXT_RESERVED = ['mod', 'admin', 'moderator', 'administrator', 'system', 'server', 'staff', 'ants', 'ants.bot', 'hub', 'everyone', 'here'];
+const NICK_RESERVED_EXTRA = ['owner', 'developer', 'dev', 'host', 'gm', 'guest', 'player', 'computer', 'anonymous', 'null', 'undefined', 'bot', 'bots', 'everyone', 'nobody', 'unknown'];
+const TAG_RESERVED_EXTRA = ['owner', 'dev', 'devs', 'team', 'gm', 'host', 'guest', 'everyone', 'unknown'];
+const HUB_TEXT_RESERVED_SET = new Set(HUB_TEXT_RESERVED);
+const HUB_TEXT_RESERVED_SQUASHED = new Set(HUB_TEXT_RESERVED.map(squashNick));
+const NICK_RESERVED_SQUASHED = new Set(NICK_RESERVED_EXTRA.map(squashNick));
+const TAG_RESERVED_EXACT = new Set([...HUB_TEXT_RESERVED, ...TAG_RESERVED_EXTRA]);
+const TAG_RESERVED_SQUASHED = new Set([...HUB_TEXT_RESERVED, ...TAG_RESERVED_EXTRA].map(squashNick));
+
+const { wholeWords: RUDE_WHOLE_WORDS, insideWords: RUDE_INSIDE_WORDS } = (() => {
+  const whole = new Set();
+  const inside = [];
+  const rudePath = path.join(REPO_ROOT, 'hub', 'rude_words.txt');
+  try {
+    if (fs.existsSync(rudePath)) {
+      const content = fs.readFileSync(rudePath, 'utf8');
+      for (const rawLine of content.split(/\r?\n/)) {
+        const w = rawLine.trim();
+        if (!w || w.startsWith('#')) continue;
+        if (w.startsWith('=')) whole.add(writtenForm(w.slice(1)));
+        else inside.push(writtenForm(w));
+      }
+    }
+  } catch (_err) {}
+  return { wholeWords: whole, insideWords: inside };
+})();
+
+function isRudeNick(name) {
+  const forms = [writtenForm(name), squashNick(name)];
+  for (const f of forms) {
+    if (RUDE_WHOLE_WORDS.has(f)) return true;
+    for (let i = 0; i < RUDE_INSIDE_WORDS.length; i++) {
+      if (f.includes(RUDE_INSIDE_WORDS[i])) return true;
+    }
+  }
+  return false;
+}
+
+function normalizeNickRaw(raw) {
+  if (typeof raw !== 'string') return null;
+  const pts = Array.from(raw);
+  if (pts.length > DEV_NICK_RAW_MAX) return null;
+  const nfc = raw.normalize('NFC');
+  let folded = '';
+  for (const ch of nfc) folded += NICK_FOLDED[ch] || ch;
+  return folded.replace(NICK_BLANKS_RE, ' ').trim();
+}
+
+function checkCharsAndAlphabets(name, allowSigns) {
+  const chars = Array.from(name);
+  const alphabets = new Set();
+  let otherBad = false;
+  let hasLetter = false;
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    const cp = ch.codePointAt(0);
+    const alpha = NameLetters.alphabetOf(cp);
+    if (alpha >= 0) {
+      hasLetter = true;
+      alphabets.add(alpha);
+      continue;
+    }
+    if (cp >= 0x30 && cp <= 0x39) continue;
+    if (allowSigns && NICK_SIGNS.has(ch)) continue;
+    if (/\p{L}/u.test(ch)) return { why: 'script', chars, alphabets, hasLetter };
+    otherBad = true;
+  }
+  if (otherBad) return { why: 'chars', chars, alphabets, hasLetter };
+  return { why: null, chars, alphabets, hasLetter };
+}
+
+function isNickLetterOrDigit(ch) {
+  const cp = ch.codePointAt(0);
+  return (cp >= 0x30 && cp <= 0x39) || NameLetters.alphabetOf(cp) >= 0;
+}
+
+function checkNickRules(raw) {
+  const name = normalizeNickRaw(raw);
+  if (name === null) return { ok: false, why: 'long', nick: null };
+  if (!name) return { ok: false, why: 'empty', nick: null };
+  const scan = checkCharsAndAlphabets(name, true);
+  if (scan.why) return { ok: false, why: scan.why, nick: null };
+  if (scan.chars.length < DEV_NICK_MIN) return { ok: false, why: 'short', nick: null };
+  if (scan.chars.length > DEV_NICK_MAX) return { ok: false, why: 'long', nick: null };
+  if (scan.alphabets.size > 1) return { ok: false, why: 'alphabets', nick: null };
+  if (!isNickLetterOrDigit(scan.chars[0]) || !isNickLetterOrDigit(scan.chars[scan.chars.length - 1])) {
+    return { ok: false, why: 'chars', nick: null };
+  }
+  if (!scan.hasLetter) return { ok: false, why: 'chars', nick: null };
+  for (let i = 0; i + 1 < scan.chars.length; i++) {
+    if (NICK_SIGNS.has(scan.chars[i]) && NICK_SIGNS.has(scan.chars[i + 1])) {
+      return { ok: false, why: 'chars', nick: null };
+    }
+  }
+  const sq = squashNick(name);
+  if (
+    HUB_TEXT_RESERVED_SET.has(name.toLowerCase()) ||
+    HUB_TEXT_RESERVED_SQUASHED.has(sq) ||
+    NICK_RESERVED_SQUASHED.has(sq) ||
+    /^guest[0-9]*$/.test(name.toLowerCase().replace(/[ ._'-]/g, ''))
+  ) {
+    return { ok: false, why: 'reserved', nick: null };
+  }
+  if (isRudeNick(name)) return { ok: false, why: 'rude', nick: null };
+  return { ok: true, why: null, nick: name };
+}
+
+function checkTagRules(raw, nickname) {
+  if (raw === null || raw === undefined || raw === '') {
+    return { ok: true, why: null, tag: '' };
+  }
+  const tag = normalizeNickRaw(raw);
+  if (tag === null) return { ok: false, why: 'long', tag: null };
+  if (!tag) return { ok: true, why: null, tag: '' };
+  const scan = checkCharsAndAlphabets(tag, false);
+  if (scan.why) return { ok: false, why: scan.why, tag: null };
+  if (scan.chars.length < DEV_TAG_MIN) return { ok: false, why: 'short', tag: null };
+  if (scan.chars.length > DEV_TAG_MAX) return { ok: false, why: 'long', tag: null };
+  if (scan.alphabets.size > 1) return { ok: false, why: 'alphabets', tag: null };
+  const capitals = tag.toUpperCase();
+  if (TAG_RESERVED_EXACT.has(capitals.toLowerCase())) {
+    return { ok: false, why: 'reserved', tag: null };
+  }
+  if (TAG_RESERVED_SQUASHED.has(squashNick(capitals))) {
+    return { ok: false, why: 'staff', tag: null };
+  }
+  if (isRudeNick(capitals)) {
+    return { ok: false, why: 'rude', tag: null };
+  }
+  if (BotNames.isReservedBotName(`[${capitals}] ${nickname || 'Name'}`)) {
+    return { ok: false, why: 'bot', tag: null };
+  }
+  return { ok: true, why: null, tag };
+}
+
+function formatShownNickTag(nick, tag) {
+  return tag ? `[${tag}] ${nick}` : nick;
+}
 
 function sha256Hex(value) {
   return crypto.createHash('sha256').update(String(value), 'ascii').digest('hex');
@@ -1204,10 +1396,19 @@ function createDevHub(hubOpts) {
   const frameRefillMs = Number.isFinite(rateOpts.frameRefillMs) ? rateOpts.frameRefillMs : 200;
   const maxViolations = Number.isFinite(rateOpts.violations) ? rateOpts.violations : 20;
   const violationWindowMs = Number.isFinite(rateOpts.violationWindowMs) ? rateOpts.violationWindowMs : 60000;
-  const userProfiles = new Map(); // user -> { name, avatar, role }
+  const nameSaveLimiter = createRateMap(
+    Number.isFinite(rateOpts.nameSaveBurst) ? rateOpts.nameSaveBurst : 3,
+    Number.isFinite(rateOpts.nameSaveRefillMs) ? rateOpts.nameSaveRefillMs : 20000,
+    nowFn
+  );
+  const profilesPath = opts.persistProfiles === false
+    ? ''
+    : (typeof opts.profilesPath === 'string' ? opts.profilesPath : DEV_PROFILES_PATH);
+  const userProfiles = new Map(); // user -> { name, avatar, role, nick, tag, nickat }
+  const nickHolds = new Map(); // squashed -> { ownerLower, casefold, expSec }
   try {
-    if (fs.existsSync(DEV_PROFILES_PATH)) {
-      const saved = JSON.parse(fs.readFileSync(DEV_PROFILES_PATH, 'utf8'));
+    if (profilesPath && fs.existsSync(profilesPath)) {
+      const saved = JSON.parse(fs.readFileSync(profilesPath, 'utf8'));
       if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
         for (const [k, v] of Object.entries(saved)) {
           if (v && typeof v.name === 'string') {
@@ -1215,6 +1416,9 @@ function createDevHub(hubOpts) {
               name: v.name,
               avatar: typeof v.avatar === 'string' ? v.avatar : '',
               role: typeof v.role === 'string' ? v.role : 'dev',
+              nick: typeof v.nick === 'string' ? v.nick : '',
+              tag: typeof v.tag === 'string' ? v.tag : '',
+              nickat: Number.isFinite(v.nickat) ? Math.floor(v.nickat) : 0,
             });
           }
         }
@@ -1223,12 +1427,79 @@ function createDevHub(hubOpts) {
   } catch (_err) {}
 
   function saveUserProfiles() {
+    if (!profilesPath) return;
     try {
-      fs.mkdirSync(path.dirname(DEV_PROFILES_PATH), { recursive: true });
+      fs.mkdirSync(path.dirname(profilesPath), { recursive: true });
       const obj = {};
-      for (const [k, v] of userProfiles.entries()) obj[k] = v;
-      fs.writeFileSync(DEV_PROFILES_PATH, JSON.stringify(obj, null, 2), 'utf8');
+      const nowSec = Math.floor(nowFn() / 1000);
+      for (const [k, v] of userProfiles.entries()) {
+        const nickfree = v.nick && v.nickat + DEV_NICK_WAIT_SECONDS > nowSec ? v.nickat + DEV_NICK_WAIT_SECONDS : 0;
+        obj[k] = {
+          name: v.name,
+          avatar: v.avatar || '',
+          role: v.role || 'dev',
+          ...(v.nick ? { nick: v.nick, nickat: v.nickat || 0 } : {}),
+          ...(v.nick && v.tag ? { tag: v.tag } : {}),
+          ...(nickfree ? { nickfree } : {}),
+        };
+      }
+      fs.writeFileSync(profilesPath, JSON.stringify(obj, null, 2), 'utf8');
     } catch (_err) {}
+  }
+
+  function getProfileForAccount(user) {
+    if (!user) return null;
+    if (userProfiles.has(user)) return userProfiles.get(user);
+    const lower = String(user).toLowerCase();
+    for (const [k, v] of userProfiles.entries()) {
+      if (k.toLowerCase() === lower) return v;
+    }
+    return null;
+  }
+
+  function ensureProfileForAccount(user) {
+    let profile = getProfileForAccount(user);
+    if (!profile) {
+      profile = { name: user, avatar: '', role: 'dev', nick: '', tag: '', nickat: 0 };
+      userProfiles.set(user, profile);
+    }
+    return profile;
+  }
+
+  function effectiveDisplayNameOf(user) {
+    if (!user) return '';
+    const profile = getProfileForAccount(user);
+    return (profile && profile.nick) ? profile.nick : user;
+  }
+
+  function effectiveTagOf(user) {
+    if (!user) return '';
+    const profile = getProfileForAccount(user);
+    return (profile && profile.nick && profile.tag) ? profile.tag : '';
+  }
+
+  function findNickOwner(candidateNick, excludeUserLower) {
+    const sq = squashNick(candidateNick);
+    if (!sq) return null;
+    const nowSec = Math.floor(nowFn() / 1000);
+    for (const [acct, prof] of userProfiles.entries()) {
+      if (!prof || !prof.nick) continue;
+      const acctLower = acct.toLowerCase();
+      if (excludeUserLower && acctLower === excludeUserLower) continue;
+      if (squashNick(prof.nick) === sq) {
+        return { ownerLower: acctLower, casefold: prof.nick.toLowerCase() };
+      }
+    }
+    for (const [holdKey, hold] of nickHolds.entries()) {
+      if (!hold || hold.expSec <= nowSec) {
+        nickHolds.delete(holdKey);
+        continue;
+      }
+      if (holdKey === sq && (!excludeUserLower || hold.ownerLower !== excludeUserLower)) {
+        return { ownerLower: hold.ownerLower, casefold: hold.casefold };
+      }
+    }
+    return null;
   }
   const oauthStates = new Map(); // state -> { exp, pollKey, desktop }
   let nextMsgId = 1;
@@ -1245,6 +1516,11 @@ function createDevHub(hubOpts) {
   const messageReactions = new Map(); // msgId -> Map<emoji, Set<userName>>
   const mutedUsers = new Map(); // lowercase name -> expiresAtMs
   const bannedUsers = new Set(); // lowercase name
+  if (Array.isArray(opts.banned)) {
+    for (const u of opts.banned) {
+      if (typeof u === 'string' && u.trim()) bannedUsers.add(u.trim().toLowerCase());
+    }
+  }
   const noimagesUsers = new Set(); // lowercase name
   if (Array.isArray(opts.noimages)) {
     for (const u of opts.noimages) {
@@ -1389,8 +1665,14 @@ function createDevHub(hubOpts) {
 
   function buildPlayPayload(user) {
     if (!user) return undefined;
-    const pass = makeNamePass(user, gateSecret, Math.floor(nowFn() / 1000));
-    return pass ? { name: user, pass } : { name: user };
+    if (bannedUsers.has(String(user).toLowerCase())) {
+      return { name: null };
+    }
+    const display = effectiveDisplayNameOf(user);
+    const tag = effectiveTagOf(user);
+    const playName = formatShownNickTag(display, tag);
+    const pass = makeNamePass(playName, gateSecret, Math.floor(nowFn() / 1000));
+    return pass ? { name: playName, pass } : { name: playName };
   }
 
   function recordStrike(ws, info) {
@@ -1423,7 +1705,11 @@ function createDevHub(hubOpts) {
     if (!lower) return [];
     const matched = [];
     for (const [peerWs, peerInfo] of clients.entries()) {
-      if (peerInfo.user && peerInfo.user.toLowerCase() === lower) {
+      if (!peerInfo.user) continue;
+      if (
+        peerInfo.user.toLowerCase() === lower ||
+        effectiveDisplayNameOf(peerInfo.user).toLowerCase() === lower
+      ) {
         matched.push([peerWs, peerInfo]);
       }
     }
@@ -1434,6 +1720,7 @@ function createDevHub(hubOpts) {
     const id = nextMsgId++;
     const at = Math.floor(nowFn() / 1000);
     const author = String(opts.who || opts.name || 'Player');
+    const loginUser = typeof opts.u === 'string' && opts.u ? opts.u : author;
     const entry = {
       id,
       who: author,
@@ -1441,6 +1728,7 @@ function createDevHub(hubOpts) {
       text: String(opts.text || ''),
       at,
     };
+    if (opts.tag) entry.tag = opts.tag;
     if (opts.role) entry.role = opts.role;
     if (opts.mod) entry.mod = true;
     if (opts.sys) entry.sys = true;
@@ -1457,7 +1745,7 @@ function createDevHub(hubOpts) {
     }
     const baseFrame = { t: 'line', ...entry };
     const encodedPublic = JSON.stringify(baseFrame);
-    const encodedStaff = !entry.sys ? JSON.stringify({ ...baseFrame, u: author }) : encodedPublic;
+    const encodedStaff = !entry.sys ? JSON.stringify({ ...baseFrame, u: loginUser }) : encodedPublic;
     for (const [peerWs, peerInfo] of clients.entries()) {
       if (peerWs.readyState === peerWs.OPEN) {
         try {
@@ -1505,12 +1793,13 @@ function createDevHub(hubOpts) {
       sendWs(senderWs, { t: 'reply', c: 'w', r: 'nobody', text: `${target} is not online right now.` });
       return;
     }
-    const recipientName = recipientSockets[0][1].user;
+    const recipientName = effectiveDisplayNameOf(recipientSockets[0][1].user);
+    const senderName = effectiveDisplayNameOf(senderInfo.user);
     const cleanInvite = sanitizeRoomCode(inviteCodeRaw);
     const payload = {
       t: 'whisper',
       id: nextMsgId++,
-      from: senderInfo.user,
+      from: senderName,
       to: recipientName,
       text,
       at: Math.floor(Date.now() / 1000),
@@ -1577,12 +1866,17 @@ function createDevHub(hubOpts) {
     }
     const lower = word.toLowerCase();
     for (const peerInfo of clients.values()) {
-      if (peerInfo.user && peerInfo.user.toLowerCase() === lower) {
+      if (
+        peerInfo.user &&
+        (peerInfo.user.toLowerCase() === lower || effectiveDisplayNameOf(peerInfo.user).toLowerCase() === lower)
+      ) {
         return { user: peerInfo.user };
       }
     }
-    for (const name of userProfiles.keys()) {
-      if (name.toLowerCase() === lower) return { user: name };
+    for (const [name, prof] of userProfiles.entries()) {
+      if (name.toLowerCase() === lower || (prof && prof.nick && prof.nick.toLowerCase() === lower)) {
+        return { user: name };
+      }
     }
     if (roleOverrides) {
       for (const name of Object.keys(roleOverrides)) {
@@ -1615,21 +1909,27 @@ function createDevHub(hubOpts) {
 
   function buildYouPayload(user) {
     if (!user) return null;
-    const profile = userProfiles.get(user);
+    const profile = getProfileForAccount(user);
     const resolvedRole = roleOfUser(user);
     const lower = String(user).toLowerCase();
     const imgState = noimagesUsers.has(lower) ? 'off' : 'on';
     const k = authorKeyOf(user);
-    if (profile) {
-      return {
-        name: profile.name,
-        role: resolvedRole,
-        k,
-        img: imgState,
-        ...(profile.avatar ? { avatar: profile.avatar } : {}),
-      };
-    }
-    return { name: user, role: resolvedRole, k, img: imgState };
+    const nowSec = Math.floor(nowFn() / 1000);
+    const hasNick = Boolean(profile && profile.nick);
+    const nickAt = hasNick && Number.isFinite(profile.nickat) ? profile.nickat : 0;
+    const nickFree = hasNick && nickAt + DEV_NICK_WAIT_SECONDS > nowSec ? nickAt + DEV_NICK_WAIT_SECONDS : 0;
+    const tag = hasNick && profile.tag ? profile.tag : '';
+    const displayName = hasNick ? profile.nick : (profile ? profile.name : user);
+    return {
+      name: displayName,
+      role: resolvedRole,
+      k,
+      img: imgState,
+      ...(profile && profile.avatar ? { avatar: profile.avatar } : {}),
+      ...(hasNick ? { nick: profile.nick, nickat: nickAt } : {}),
+      ...(nickFree ? { nickfree: nickFree } : {}),
+      ...(tag ? { tag } : {}),
+    };
   }
 
   function formatHubMapLabel(rawMap) {
@@ -1680,9 +1980,12 @@ function createDevHub(hubOpts) {
         }
       }
 
+      const displayName = effectiveDisplayNameOf(info.user);
+      const displayTag = effectiveTagOf(info.user);
       const entry = {
-        name: info.user,
-        role: (profile && profile.role) || 'dev',
+        name: displayName,
+        ...(displayTag ? { tag: displayTag } : {}),
+        role: roleOfUser(info.user),
         ...(profile && profile.avatar ? { avatar: profile.avatar } : {}),
         at: rawAt || 'home',
         state: playerState,
@@ -1735,6 +2038,7 @@ function createDevHub(hubOpts) {
     const rows = players.map((p, idx) => ({
       i: idx + 1,
       name: p.name,
+      ...(p.tag ? { tag: p.tag } : {}),
       at: p.state || 'look',
       role: p.role || 'none',
       ...(isMod(p.role) ? { mod: true } : {}),
@@ -1777,6 +2081,11 @@ function createDevHub(hubOpts) {
       colorRoom: '',
       pingMs: null,
       frames: createTokenBucket(frameBurst, frameRefillMs, nowFn),
+      nameChecks: createTokenBucket(
+        Number.isFinite(rateOpts.nameCheckBurst) ? rateOpts.nameCheckBurst : 12,
+        Number.isFinite(rateOpts.nameCheckRefillMs) ? rateOpts.nameCheckRefillMs : 250,
+        nowFn
+      ),
       strikes: [],
     };
     clients.set(ws, info);
@@ -1823,6 +2132,131 @@ function createDevHub(hubOpts) {
       }
       if (msg.t === 'you') {
         sendWs(ws, { t: 'you', you: buildYouPayload(info.user) });
+        return;
+      }
+      if (msg.t === 'name') {
+        const r = msg.r === undefined ? 0 : msg.r;
+        const rawNick = msg.nick;
+        const rawTag = msg.tag === undefined ? '' : msg.tag;
+        const isGuest = msg.guest === undefined ? false : msg.guest;
+        const isSave = msg.save === undefined ? false : msg.save;
+        if (
+          typeof r !== 'number' || !Number.isInteger(r) || r < 0 || r >= 0x80000000 ||
+          typeof rawNick !== 'string' || typeof rawTag !== 'string' ||
+          typeof isGuest !== 'boolean' || typeof isSave !== 'boolean'
+        ) {
+          sendWs(ws, { t: 'err', code: 'bad' });
+          recordStrike(ws, info);
+          return;
+        }
+        if (isGuest && isSave) {
+          sendWs(ws, { t: 'err', code: 'bad' });
+          recordStrike(ws, info);
+          return;
+        }
+        if (!isGuest && !info.user) {
+          sendWs(ws, { t: 'err', code: 'login' });
+          recordStrike(ws, info);
+          return;
+        }
+        if (!info.nameChecks.take(1)) {
+          sendWs(ws, { t: 'name', r, ok: false, why: 'rate', ...(isGuest ? {} : { saved: false }) });
+          return;
+        }
+        if (isGuest) {
+          const checked = checkNickRules(rawNick);
+          if (!checked.ok) {
+            sendWs(ws, { t: 'name', r, ok: false, nick: { ok: false, why: checked.why }, tag: null, shown: null });
+            return;
+          }
+          const owner = findNickOwner(checked.nick, '');
+          if (owner) {
+            sendWs(ws, { t: 'name', r, ok: false, nick: { ok: false, why: 'lookalike' }, tag: null, shown: null });
+            return;
+          }
+          sendWs(ws, { t: 'name', r, ok: true, nick: { ok: true }, tag: null, shown: `${checked.nick} (Guest)` });
+          return;
+        }
+
+        const lowerAcct = info.user.toLowerCase();
+        const nowSec = Math.floor(nowFn() / 1000);
+        if (isSave && bannedUsers.has(lowerAcct)) {
+          sendWs(ws, { t: 'name', r, ok: false, why: 'banned', saved: false });
+          return;
+        }
+        if (isSave && !nameSaveLimiter.take(lowerAcct)) {
+          sendWs(ws, { t: 'name', r, ok: false, why: 'rate', saved: false });
+          return;
+        }
+
+        const existingProf = getProfileForAccount(info.user);
+        const existingNick = existingProf && existingProf.nick ? existingProf.nick : '';
+        const existingNickAt = existingProf && Number.isFinite(existingProf.nickat) ? existingProf.nickat : 0;
+
+        let nickField;
+        let newNick = null;
+        const nickCheck = checkNickRules(rawNick);
+        if (!nickCheck.ok) {
+          nickField = { ok: false, why: nickCheck.why };
+        } else if (existingNick && existingNick === nickCheck.nick) {
+          nickField = { ok: true };
+          newNick = existingNick;
+        } else {
+          const owner = findNickOwner(nickCheck.nick, lowerAcct);
+          if (owner) {
+            nickField = { ok: false, why: owner.casefold === nickCheck.nick.toLowerCase() ? 'taken' : 'lookalike' };
+          } else if (existingNick && existingNickAt + DEV_NICK_WAIT_SECONDS > nowSec) {
+            nickField = { ok: false, why: 'soon', until: existingNickAt + DEV_NICK_WAIT_SECONDS };
+          } else {
+            nickField = { ok: true };
+            newNick = nickCheck.nick;
+          }
+        }
+
+        let tagField;
+        let newTag = null;
+        if (newNick || existingNick) {
+          const tagCheck = checkTagRules(rawTag, newNick || existingNick);
+          if (tagCheck.ok) {
+            tagField = { ok: true };
+            newTag = tagCheck.tag;
+          } else {
+            tagField = { ok: false, why: tagCheck.why };
+          }
+        } else if (!rawTag) {
+          tagField = { ok: true };
+          newTag = '';
+        } else {
+          tagField = { ok: false, why: 'nick' };
+        }
+
+        const ok = Boolean(nickField.ok && tagField.ok);
+        const shown = ok ? formatShownNickTag(newNick, newTag || '') : null;
+        let saved = false;
+        if (ok && isSave) {
+          const prof = ensureProfileForAccount(info.user);
+          if (existingNick && existingNick !== newNick) {
+            nickHolds.set(squashNick(existingNick), {
+              ownerLower: lowerAcct,
+              casefold: existingNick.toLowerCase(),
+              expSec: nowSec + DEV_NICK_HOLD_SECONDS,
+            });
+          }
+          const nextNickAt = existingNick && existingNick === newNick ? existingNickAt : nowSec;
+          prof.nick = newNick;
+          prof.tag = newTag || '';
+          prof.nickat = nextNickAt;
+          saveUserProfiles();
+          saved = true;
+        }
+        sendWs(ws, { t: 'name', r, ok, nick: nickField, tag: tagField, shown, saved });
+        if (saved) {
+          const updatedYou = buildYouPayload(info.user);
+          for (const [peerWs] of findSocketsForUser(info.user)) {
+            sendWs(peerWs, { t: 'you', you: updatedYou });
+          }
+          broadcastPresence();
+        }
         return;
       }
       if (msg.t === 'who') {
@@ -2083,7 +2517,9 @@ function createDevHub(hubOpts) {
               return;
             }
             recordAndBroadcastLine({
-              name: info.user,
+              name: effectiveDisplayNameOf(info.user),
+              tag: effectiveTagOf(info.user),
+              u: info.user,
               text: argRest.slice(0, 280),
               role,
               mod: isMod(role),
@@ -2208,23 +2644,42 @@ function createDevHub(hubOpts) {
           }
           if (cmd === 'rename' && isMod(role)) {
             const parsed = parseSlashTargetArgs(argRest);
-            const target = parsed.target;
-            if (!target) {
-              sendWs(ws, { t: 'reply', c: 'rename', r: 'usage', text: 'Usage: /rename NAME [NEW_NAME]' });
+            const rawTarget = parsed.target;
+            if (!rawTarget) {
+              sendWs(ws, { t: 'reply', c: 'rename', r: 'usage', text: 'Usage: /rename NAME' });
               return;
             }
-            const nextName = sanitizeUsername(parsed.rest) || `Player_${Math.floor(1000 + Math.random() * 9000)}`;
-            const matched = findSocketsForUser(target);
-            if (!matched.length) {
-              sendWs(ws, { t: 'reply', c: 'rename', r: 'nobody', text: `User ${target} is not online.` });
+            const resolved = resolveModTarget(rawTarget);
+            if (resolved.error) {
+              sendWs(ws, { t: 'err', code: resolved.error });
               return;
             }
-            for (const [clientWs, clientInfo] of matched) {
-              clientInfo.user = nextName;
-              sendWs(clientWs, { t: 'you', you: buildYouPayload(nextName) });
+            const targetUser = resolved.user;
+            const targetLower = targetUser.toLowerCase();
+            const prof = getProfileForAccount(targetUser);
+            const hadNickOrTag = Boolean(prof && (prof.nick || prof.tag));
+            if (prof) {
+              prof.nick = '';
+              prof.tag = '';
+              prof.nickat = 0;
+              saveUserProfiles();
+            }
+            for (const [holdKey, hold] of nickHolds.entries()) {
+              if (hold && hold.ownerLower === targetLower) nickHolds.delete(holdKey);
+            }
+            const refreshedYou = buildYouPayload(targetUser);
+            for (const [clientWs] of findSocketsForUser(targetUser)) {
+              sendWs(clientWs, { t: 'you', you: refreshedYou });
             }
             broadcastPresence();
-            sendWs(ws, { t: 'ok', action: 'rename', text: `Renamed ${target} to ${nextName}.` });
+            sendWs(ws, {
+              t: 'ok',
+              c: 'rename',
+              action: 'rename',
+              text: hadNickOrTag
+                ? `Cleared nickname and clan tag for ${targetUser}.`
+                : `Reset name for ${targetUser}.`,
+            });
             return;
           }
           if (cmd === 'inspect' && isMod(role)) {
@@ -2368,7 +2823,9 @@ function createDevHub(hubOpts) {
           };
         }
         const lineEntry = recordAndBroadcastLine({
-          name: info.user,
+          name: effectiveDisplayNameOf(info.user),
+          tag: effectiveTagOf(info.user),
+          u: info.user,
           text,
           role,
           mod: isMod(role),
@@ -3076,7 +3533,15 @@ function createDevHub(hubOpts) {
             : '';
 
         const resolvedRole = await resolveDiscordRole(userId, discordCfg);
-        const profile = { name: displayName, avatar: avatarUrl, role: resolvedRole };
+        const existingProf = getProfileForAccount(displayName);
+        const profile = {
+          name: displayName,
+          avatar: avatarUrl,
+          role: resolvedRole,
+          nick: existingProf && existingProf.nick ? existingProf.nick : '',
+          tag: existingProf && existingProf.tag ? existingProf.tag : '',
+          nickat: existingProf && Number.isFinite(existingProf.nickat) ? existingProf.nickat : 0,
+        };
         userProfiles.set(displayName, profile);
         saveUserProfiles();
         if (stateEntry && stateEntry.desktop && stateEntry.pollKey) {
@@ -3656,6 +4121,7 @@ async function main() {
       p === '/chat_images.css' ||
       p === '/app.js' ||
       p === '/platform_bridge.js' ||
+      p === '/name_sheet.js' ||
       p === '/match_detail.js' ||
       p === '/match_history.js' ||
       p === '/map_picker.js' ||
@@ -3875,6 +4341,9 @@ module.exports = {
   sanitizeReplyTo,
   parseSlashTargetArgs,
   makeNamePass,
+  squashNick,
+  checkNickRules,
+  checkTagRules,
   parseImageBuffer,
   createDevHub,
 };

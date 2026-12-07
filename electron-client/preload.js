@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('antsBridge', {
   loadGameSettings: () => ipcRenderer.invoke('gameSettings:load'),
   saveGameSettings: (patch) => ipcRenderer.invoke('gameSettings:save', patch),
   fetchHubState: () => ipcRenderer.invoke('hub:fetchState'),
+  fetchHubPlayIdentity: () => ipcRenderer.invoke('hub:fetchPlayIdentity'),
   uploadChatImage: (bytes) => ipcRenderer.invoke('hub:uploadImage', bytes),
   saveChatImage: (imgPath, suggestedName) => ipcRenderer.invoke('hub:saveChatImage', imgPath, suggestedName),
   loginDiscord: () => ipcRenderer.invoke('auth:loginDiscord'),

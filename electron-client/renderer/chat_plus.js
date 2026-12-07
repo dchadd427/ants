@@ -595,6 +595,46 @@
     while (node && node.firstChild) node.removeChild(node.firstChild);
   }
 
+  function stripNameDecorations(raw) {
+    const str = String(raw || '').trim();
+    if (!str) return '';
+    if (root.AntsNameLetters && typeof root.AntsNameLetters.split === 'function') {
+      const parts = root.AntsNameLetters.split(str);
+      if (parts && parts.name) return parts.name;
+    }
+    return str.replace(/^\[[^\]\s]{2,5}\]\s+/, '').replace(/ \(Guest\)$/, '').trim();
+  }
+
+  function getInitialForName(raw) {
+    if (root.AntsNameSheet && typeof root.AntsNameSheet.getAvatarInitial === 'function') {
+      return root.AntsNameSheet.getAvatarInitial(raw);
+    }
+    if (root.AntsNameLetters && typeof root.AntsNameLetters.initial === 'function') {
+      return root.AntsNameLetters.initial(raw);
+    }
+    const bare = stripNameDecorations(raw);
+    return bare ? bare.charAt(0).toUpperCase() : '?';
+  }
+
+  function appendFormattedAuthor(container, rawName, explicitTag) {
+    if (root.AntsNameSheet && typeof root.AntsNameSheet.appendFormattedName === 'function') {
+      root.AntsNameSheet.appendFormattedName(document, container, rawName, explicitTag);
+      return;
+    }
+    const cleanTag = typeof explicitTag === 'string' ? explicitTag.trim() : '';
+    if (cleanTag) {
+      container.appendChild(createEl('span', 'nm-tag', `[${cleanTag}]`));
+      container.appendChild(document.createTextNode(' '));
+    }
+    if (root.AntsNameLetters && typeof root.AntsNameLetters.paint === 'function' && !cleanTag) {
+      const tmp = document.createElement('span');
+      root.AntsNameLetters.paint(document, tmp, String(rawName || ''));
+      while (tmp.firstChild) container.appendChild(tmp.firstChild);
+      return;
+    }
+    container.appendChild(document.createTextNode(String(rawName || '')));
+  }
+
   function createChatPlusController(ctx) {
     const ignored = loadIgnoredPlayers();
     const inputHistories = { global: [], room: [] };
@@ -711,13 +751,15 @@
     function enrichPlayer(playerInfo) {
       const base = typeof playerInfo === 'string' ? { name: playerInfo } : { ...(playerInfo || {}) };
       const name = String(base.name || '').trim();
-      const lower = name.toLowerCase();
+      const bareName = stripNameDecorations(name);
+      const lower = (bareName || name).toLowerCase();
       const online = ctx && typeof ctx.getOnlinePlayers === 'function' ? ctx.getOnlinePlayers() : [];
       const foundOnline = (Array.isArray(online) ? online : []).find(
-        (p) => p && typeof p.name === 'string' && p.name.toLowerCase() === lower
+        (p) => p && typeof p.name === 'string' && stripNameDecorations(p.name).toLowerCase() === lower
       );
 
       if (foundOnline) {
+        if (!base.tag && typeof foundOnline.tag === 'string' && foundOnline.tag) base.tag = foundOnline.tag;
         if (!base.role || base.role === 'none') base.role = foundOnline.role || 'none';
         if (!base.state) base.state = foundOnline.state || foundOnline.status || 'look';
         if (!base.detail) base.detail = foundOnline.detail || '';
@@ -937,11 +979,11 @@
 
       // Header
       const header = createEl('div', 'player-ctx-head');
-      const av = createEl('div', 'player-ctx-av', enriched.name.charAt(0).toUpperCase() || '?');
+      const av = createEl('div', 'player-ctx-av', getInitialForName(enriched.name));
       header.appendChild(av);
       const meta = createEl('div', 'player-ctx-meta');
       const nameRow = createEl('div', 'player-ctx-name');
-      nameRow.appendChild(document.createTextNode(enriched.name));
+      appendFormattedAuthor(nameRow, enriched.name, enriched.tag || '');
       if (isAdminRole(enriched.role)) {
         nameRow.appendChild(createEl('span', 'role-badge admin', 'ADMIN'));
       } else if (isModRole(enriched.role)) {
@@ -1816,6 +1858,7 @@
         !prevLine.whisper &&
         !prevLine.emote &&
         String(prevLine.author || '').toLowerCase() === authorName.toLowerCase() &&
+        String(prevLine.tag || '') === String(line.tag || '') &&
         typeof line.tsMs === 'number' &&
         typeof prevLine.tsMs === 'number' &&
         line.tsMs - prevLine.tsMs <= GROUP_WINDOW_MS
@@ -1887,17 +1930,20 @@
         }
         mainLine.appendChild(msgText);
       } else if (isEmote) {
+        const mentionAuthor = stripNameDecorations(authorName) || authorName;
         const emoteText = createEl('span', 'chat-text chat-emote-body');
-        const actorBtn = createEl('button', `chat-author-btn ${line.kind || ''}`.trim(), `* ${authorName}`);
+        const actorBtn = createEl('button', `chat-author-btn ${line.kind || ''}`.trim());
+        actorBtn.appendChild(document.createTextNode('* '));
+        appendFormattedAuthor(actorBtn, authorName, line.tag || '');
         actorBtn.type = 'button';
         actorBtn.addEventListener('contextmenu', (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
-          openPlayerMenu({ name: authorName, role: line.role, lineId: line.id, username: line.u || '' }, ev);
+          openPlayerMenu({ name: authorName, tag: line.tag || '', role: line.role, lineId: line.id, username: line.u || '' }, ev);
         });
         actorBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
-          focusComposerWithText(`@${authorName} `, false);
+          focusComposerWithText(`@${mentionAuthor} `, false);
         });
         emoteText.appendChild(actorBtn);
         emoteText.appendChild(document.createTextNode(' '));
@@ -1908,22 +1954,24 @@
           if (isSys) {
             mainLine.appendChild(createEl('span', `chat-author ${line.kind || 'sys'}`.trim(), authorName));
           } else {
-            const authorBtn = createEl('button', `chat-author chat-author-btn ${line.kind || ''}`.trim(), authorName);
+            const mentionAuthor = stripNameDecorations(authorName) || authorName;
+            const authorBtn = createEl('button', `chat-author chat-author-btn ${line.kind || ''}`.trim());
+            appendFormattedAuthor(authorBtn, authorName, line.tag || '');
             authorBtn.type = 'button';
-            authorBtn.title = `Click to @mention ${authorName} \u00b7 Right-click for options`;
+            authorBtn.title = `Click to @mention ${mentionAuthor} \u00b7 Right-click for options`;
             authorBtn.addEventListener('click', (ev) => {
               ev.stopPropagation();
-              focusComposerWithText(`@${authorName} `, false);
+              focusComposerWithText(`@${mentionAuthor} `, false);
             });
             authorBtn.addEventListener('contextmenu', (ev) => {
               ev.preventDefault();
               ev.stopPropagation();
-              openPlayerMenu({ name: authorName, role: line.role, lineId: line.id, username: line.u || '' }, ev);
+              openPlayerMenu({ name: authorName, tag: line.tag || '', role: line.role, lineId: line.id, username: line.u || '' }, ev);
             });
             authorBtn.addEventListener('keydown', (ev) => {
               if ((ev.shiftKey && ev.key === 'F10') || ev.key === 'ContextMenu') {
                 ev.preventDefault();
-                openPlayerMenu({ name: authorName, role: line.role, lineId: line.id, username: line.u || '' }, authorBtn);
+                openPlayerMenu({ name: authorName, tag: line.tag || '', role: line.role, lineId: line.id, username: line.u || '' }, authorBtn);
               }
             });
             mainLine.appendChild(authorBtn);

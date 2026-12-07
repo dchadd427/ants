@@ -1072,10 +1072,12 @@ async function launchGame(options) {
       : '';
   if (isOnlineLaunch && isSameOriginAsBase(effectiveJoinTarget, baseUrl)) {
     const playIdentity = await fetchHubPlayIdentity(baseUrl);
-    if (playIdentity && playIdentity.pass) {
-      opts.namePass = playIdentity.pass;
+    if (playIdentity) {
       if (playIdentity.name) {
         opts.name = playIdentity.name;
+      }
+      if (playIdentity.pass) {
+        opts.namePass = playIdentity.pass;
       }
     }
   }
@@ -1377,12 +1379,16 @@ async function fetchHubPlayIdentity(baseUrl) {
     if (!response.ok) return null;
     const data = await response.json();
     if (!data || typeof data !== 'object') return null;
-    const play = data.play && typeof data.play === 'object' ? data.play : null;
-    const youName = data.you && typeof data.you.name === 'string' ? data.you.name.trim() : '';
-    const playName = play && typeof play.name === 'string' ? play.name.trim() : youName;
-    const playPass = play && typeof play.pass === 'string' ? play.pass.trim() : '';
-    if (!playName && !playPass) return null;
-    return { name: playName, pass: playPass };
+    const you = data.you && typeof data.you === 'object' && !Array.isArray(data.you) ? data.you : null;
+    const play = data.play && typeof data.play === 'object' && !Array.isArray(data.play) ? data.play : null;
+    const youName = you && typeof you.name === 'string' ? you.name.trim() : '';
+    const playName = play
+      ? (typeof play.name === 'string' ? play.name.trim() : '')
+      : youName;
+    const rawPass = play && typeof play.pass === 'string' ? play.pass.trim() : '';
+    const playPass = /^[0-9]{1,12}\.[0-9a-f]{32}$/.test(rawPass) ? rawPass : '';
+    if (!you && !playName && !playPass) return null;
+    return { authed: Boolean(you && youName), name: playName, pass: playPass, you };
   } catch (_err) {
     return null;
   } finally {
@@ -1393,8 +1399,9 @@ async function fetchHubPlayIdentity(baseUrl) {
 async function verifyAuthenticatedHubSession(baseUrl) {
   try {
     const identity = await fetchHubPlayIdentity(baseUrl);
-    if (identity && identity.name) {
-      return { authed: true, name: identity.name };
+    if (identity && (identity.authed || identity.name)) {
+      const displayName = identity.name || (identity.you && typeof identity.you.name === 'string' ? identity.you.name.trim() : '');
+      if (displayName) return { authed: true, name: displayName };
     }
   } catch (_err) {}
   return { authed: false, name: '' };
@@ -1882,6 +1889,10 @@ function registerIpcHandlers() {
   ipcMain.handle('hub:fetchState', (event) => {
     assertAuthorizedIpc(event);
     return fetchHubState();
+  });
+  ipcMain.handle('hub:fetchPlayIdentity', (event) => {
+    assertAuthorizedIpc(event);
+    return fetchHubPlayIdentity(getActiveServerUrl());
   });
   ipcMain.handle('hub:uploadImage', (event, rawBytes) => {
     assertAuthorizedIpc(event);

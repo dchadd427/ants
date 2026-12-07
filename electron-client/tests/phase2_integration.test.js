@@ -158,6 +158,7 @@ test('dev_stack.js serves Map Picker, Match Detail, /matches, /match, /front/, a
     "'/chat_plus.js'",
     "'/chat_images.css'",
     "'/chat_images.js'",
+    "'/name_sheet.js'",
     "'/src/lobby_teams.js'",
     "'/src/map_catalog.js'",
     "ANTS_DEV_LISTEN_HOST || '127.0.0.1'",
@@ -248,6 +249,7 @@ test('Security & workspace policy: zero forbidden brand terms, zero XSS sinks, z
     'renderer/map_picker.js',
     'renderer/match_detail.js',
     'renderer/match_history.js',
+    'renderer/name_sheet.js',
     'renderer/platform_bridge.js',
     'renderer/ui_modals.js',
   ];
@@ -264,6 +266,7 @@ test('Security & workspace policy: zero forbidden brand terms, zero XSS sinks, z
     'renderer/map_picker.js',
     'renderer/match_detail.js',
     'renderer/match_history.js',
+    'renderer/name_sheet.js',
     'renderer/platform_bridge.js',
     'renderer/ui_modals.js',
   ];

@@ -304,7 +304,8 @@
       setSettingsTab(initialTab || 'appearance');
       populateSettingsForm();
       $('settingsOverlay').classList.remove('hidden');
-      $('profilePill').classList.add('active');
+      const settingsTrigger = $('btnOpenSettings') || $('profilePill');
+      if (settingsTrigger) settingsTrigger.classList.add('active');
     }
 
     function closeSettingsModal(opts) {
@@ -315,7 +316,8 @@
       savedThemeBeforeOpen = null;
       settingsOpen = false;
       $('settingsOverlay').classList.add('hidden');
-      $('profilePill').classList.remove('active');
+      if ($('btnOpenSettings')) $('btnOpenSettings').classList.remove('active');
+      if ($('profilePill')) $('profilePill').classList.remove('active');
     }
 
     async function saveSettingsModal() {
@@ -422,6 +424,12 @@
       $('btnCloseSettings').addEventListener('click', () => closeSettingsModal());
       $('btnCancelSettings').addEventListener('click', () => closeSettingsModal());
       $('btnSaveSettings').addEventListener('click', saveSettingsModal);
+      if ($('btnSettingsEditName')) {
+        $('btnSettingsEditName').addEventListener('click', () => {
+          closeSettingsModal();
+          if (ctx && typeof ctx.openNameSheet === 'function') ctx.openNameSheet();
+        });
+      }
       $('btnResetSettings').addEventListener('click', () => {
         settingsDraft = {
           ...ctx.platform.DEFAULT_SETTINGS,
