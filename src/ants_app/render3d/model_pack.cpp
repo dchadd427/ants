@@ -82,6 +82,20 @@ size_t align8(size_t n) noexcept {
     return rem == 0u ? n : n + (kPackPayloadAlign - rem);
 }
 
+constexpr size_t kMaxPackFileBytes = 256u * 1024u * 1024u;  // 256 MiB ceiling for 3D pack / manifest files
+
+bool is_safe_pack_filename(const std::string& name) noexcept {
+    if (name.empty() || name.size() > 128u) return false;
+    if (name == "." || name == "..") return false;
+    for (const char ch : name) {
+        const unsigned char u = static_cast<unsigned char>(ch);
+        if (u < 0x20u || ch == '/' || ch == '\\' || ch == ':') return false;
+    }
+    if (name.find("..") != std::string::npos) return false;
+    const std::filesystem::path p(name);
+    return !p.is_absolute() && !p.has_root_name() && !p.has_root_directory() && p.filename().string() == name;
+}
+
 bool read_file_bytes(const std::string& path, std::vector<uint8_t>& out, std::string* error_out) {
     std::ifstream ifs(path, std::ios::binary | std::ios::ate);
     if (!ifs) {
@@ -89,8 +103,8 @@ bool read_file_bytes(const std::string& path, std::vector<uint8_t>& out, std::st
         return false;
     }
     const std::streamoff sz = ifs.tellg();
-    if (sz < 0) {
-        if (error_out != nullptr) *error_out = "failed to stat file: " + path;
+    if (sz < 0 || static_cast<uint64_t>(sz) > kMaxPackFileBytes) {
+        if (error_out != nullptr) *error_out = "file is unreadable or exceeds size limit: " + path;
         return false;
     }
     out.resize(static_cast<size_t>(sz));
@@ -719,6 +733,10 @@ bool ModelPackBundle::load_from_dir(const std::string& dir, bool verify_hashes, 
         if (it != manifest_.packs.end()) {
             if (!it->second.file.empty()) filename = it->second.file;
             expected_sha = it->second.sha256;
+        }
+        if (!is_safe_pack_filename(filename)) {
+            if (error_out != nullptr) *error_out = "manifest_3d.json contains unsafe pack filename";
+            return false;
         }
         if (!pack.load_from_file((base / filename).string(), verify_hashes, error_out)) {
             return false;

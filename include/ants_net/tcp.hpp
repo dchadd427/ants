@@ -15,6 +15,20 @@
 
 namespace ants::net {
 
+#ifdef _WIN32
+using SocketHandle = uintptr_t;
+inline constexpr SocketHandle kInvalidSocket = ~SocketHandle{0};
+#else
+using SocketHandle = int;
+inline constexpr SocketHandle kInvalidSocket = -1;
+#endif
+
+/// When enabled (e.g. in -DANTS_RELEASE_BUILD=ON), TcpConnection::connect, TcpStream::connect, and resolve_host
+/// refuse any resolved loopback or unspecified IP address (127.0.0.0/8, 0.0.0.0/8, ::1, ::, ::ffff:127/8, etc.),
+/// enforcing post-DNS loopback rejection centrally in the socket layer.
+void set_block_loopback_connects(bool block) noexcept;
+bool block_loopback_connects() noexcept;
+
 class TcpConnection final : public Connection {
 public:
     /// Starts a connection to host:port (a numeric address or a name; the name lookup itself may block briefly). Returns nullptr when the address
@@ -45,11 +59,11 @@ public:
 
 private:
     friend class TcpListener;
-    TcpConnection(int fd, bool connecting, std::string peer);
+    TcpConnection(SocketHandle fd, bool connecting, std::string peer);
     void pump();
     void fail();
 
-    int fd_{-1};
+    SocketHandle fd_{kInvalidSocket};
     State state_{State::Connecting};
     std::string peer_;
     std::vector<uint8_t> in_;                   // received bytes not yet parsed into messages
@@ -83,9 +97,9 @@ public:
 
 private:
     friend class TcpListener;
-    TcpStream(int fd, std::string peer) : fd_(fd), peer_(std::move(peer)) {}
+    TcpStream(SocketHandle fd, std::string peer) : fd_(fd), peer_(std::move(peer)) {}
 
-    int fd_{-1};
+    SocketHandle fd_{kInvalidSocket};
     State state_{State::Connecting};
     std::string peer_;
 };
@@ -126,8 +140,8 @@ public:
     uint16_t port() const noexcept { return port_; }
 
 private:
-    TcpListener(int fd, uint16_t port) : fd_(fd), port_(port) {}
-    int fd_;
+    TcpListener(SocketHandle fd, uint16_t port) : fd_(fd), port_(port) {}
+    SocketHandle fd_{kInvalidSocket};
     uint16_t port_;
 };
 

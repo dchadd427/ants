@@ -19,8 +19,19 @@ struct WssUrl {
     bool operator==(const WssUrl& o) const noexcept { return tls == o.tls && host == o.host && port == o.port && target == o.target; }
 };
 
-/// True only for loopback hosts (127.0.0.1, localhost, ::1), where plain ws:// is allowed for local development.
+/// True for all loopback and unspecified host literals (localhost, *.localhost, 127.0.0.0/8, 0.0.0.0/8,
+/// ::1, ::, ::ffff:127/8, ::ffff:0/8, ::127/8, ::ffff:0:127/8, ::ffff:0:0/8, plus non-canonical IPv4
+/// forms such as 2130706433, 0x7f000001, 127.1, 0177.0.0.1). Used by release-build and connect-layer guards.
 bool is_loopback_host(const std::string& host) noexcept;
+
+/// True only for strict canonical dev loopback hosts (127.0.0.1, localhost, ::1), where plain ws:// or http://
+/// is allowed in non-release local development builds.
+bool is_strict_dev_loopback(const std::string& host) noexcept;
+
+/// True when `host` parses as a non-canonical IPv4 literal (decimal integer like 2130706433, hex like
+/// 0x7f000001, octal/leading-zero like 0177.0.0.1, or 2/3-part shorthand like 127.1) that OS resolvers
+/// accept as an IPv4 address. Parsers reject these outright to prevent SSRF / policy bypasses.
+bool is_non_canonical_ipv4(const std::string& host) noexcept;
 
 /// wss://HOST[:PORT][/PATH][?QUERY] (or ws:// for strictly loopback hosts 127.0.0.1, localhost, ::1): a host name (letters, digits, dots, hyphens) or a bracketed IPv6 address, a port of 1 - 65535,
 /// then an optional path and query without blanks, controls, '#' or non-ASCII characters; no user information; at most 512 characters. The scheme is read without regard to case. Anything else is false

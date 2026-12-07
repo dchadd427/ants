@@ -237,6 +237,20 @@ int main(int argc, char* argv[]) {
         const LobbySlotLayout expanded = compute_slot_layout({high}, {});
         ASSERT_EQ(expanded.total_slots, 60);
         ASSERT_EQ(expanded.first_available_slot, 1);
+
+        // Hostile oversized slot values in JSON or codes are clamped/ignored (zero OOM or signed overflow).
+        std::vector<LobbyEntry> hostile_lobbies;
+        std::vector<LiveMatchEntry> hostile_live;
+        ASSERT_TRUE(parse_lobbies_json(
+            "{\"lobbies\":[{\"code\":\"room-999999\",\"host\":\"Attacker\",\"map\":\"TINY.LVL\",\"slot\":2147483647},"
+            "{\"code\":\"room-1\",\"host\":\"Ok\",\"map\":\"TINY.LVL\",\"slot\":1000000000}]}",
+            hostile_lobbies, &err));
+        ASSERT_TRUE(parse_live_json(
+            "{\"live\":[{\"id\":\"m9\",\"map\":\"TINY.LVL\",\"slot\":2147483647,\"seconds\":999999999}]}",
+            hostile_live, &err));
+        const LobbySlotLayout safe_layout = compute_slot_layout(hostile_lobbies, hostile_live);
+        ASSERT_TRUE(safe_layout.total_slots <= 4096);
+        ASSERT_EQ(safe_layout.total_slots, 50);
     } TEST_END();
 
     TEST_CASE("LD4 LobbyDirectory refuses remote http:// and polls live loopback /lobbies + /live") {

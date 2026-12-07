@@ -251,6 +251,11 @@ public:
     bool can_move_seat_as_host(uint8_t from, uint8_t to) const noexcept;
     bool move_seat_as_host(uint8_t from, uint8_t to);
 
+    /// Maximum unauthenticated pending connections waiting for Hello (protects LAN/direct hosts from FD/memory exhaustion).
+    static constexpr size_t kMaxPendingConnections = 32;
+    /// True when `connection` is still tracked by this lobby (either seated or awaiting Hello). Used by owners to prune dropped/rejected links.
+    bool owns(const Connection* connection) const noexcept;
+
     /// A connection that the listener accepted; it becomes a seat when its Hello is accepted. `address` is where the connection came from (the host
     /// part only): with the port the guest announces it tells the other guests where to reach it during the match (host migration).
     void add_connection(Connection* connection, uint32_t now_ms, const std::string& address = std::string());

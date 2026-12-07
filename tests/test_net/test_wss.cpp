@@ -1002,6 +1002,34 @@ int main() {
         ASSERT_EQ(link.c->state(), Connection::State::Open);
     } TEST_END();
 
+    TEST_CASE("WSS6.3 Post-DNS loopback connect blocking and cleartext address mismatch rejection") {
+        // Non-canonical IPv4 and IPv6 loopback variants are recognized by net::is_loopback_host.
+        ASSERT_TRUE(is_loopback_host("2130706433"));
+        ASSERT_TRUE(is_loopback_host("0x7f000001"));
+        ASSERT_TRUE(is_loopback_host("127.1"));
+        ASSERT_TRUE(is_loopback_host("0177.0.0.1"));
+        ASSERT_TRUE(is_loopback_host("::ffff:0:127.0.0.1"));
+        ASSERT_TRUE(is_loopback_host("[ ::1 ]"));
+        ASSERT_TRUE(is_non_canonical_ipv4("2130706433"));
+        ASSERT_TRUE(is_non_canonical_ipv4("0177.0.0.1"));
+        ASSERT_FALSE(is_non_canonical_ipv4("127.0.0.1"));
+
+        // WssConnection refuses cleartext ws://localhost when explicit resolved address is non-loopback.
+        WssUrl ws_local;
+        std::string why;
+        ASSERT_TRUE(parse_wss_url("ws://localhost:8080/ws", ws_local, why));
+        ASSERT_TRUE(WssConnection::connect(ws_local, "203.0.113.10", TlsTrust{}, why) == nullptr);
+
+        // Post-DNS loopback connect block rejects resolved loopback addresses in TcpStream::connect and resolve_host.
+        set_block_loopback_connects(true);
+        ASSERT_TRUE(resolve_host("127.0.0.1").empty());
+        ASSERT_TRUE(resolve_host("localhost").empty());
+        ASSERT_TRUE(TcpStream::connect("127.0.0.1", 80) == nullptr);
+        ASSERT_TRUE(WssConnection::connect(ws_local, "127.0.0.1", TlsTrust{}, why) == nullptr);
+        set_block_loopback_connects(false);
+        ASSERT_EQ(resolve_host("127.0.0.1"), std::string("127.0.0.1"));
+    } TEST_END();
+
     std::cout << "\n=======================================================\n";
     std::cout << " Encrypted link: " << g_test_count << " test cases, " << g_assert_count << " assertions, " << g_test_failures << " failures\n";
     std::cout << "=======================================================\n";

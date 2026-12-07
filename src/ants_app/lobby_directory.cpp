@@ -18,6 +18,8 @@ namespace ants::app {
 
 namespace {
 
+constexpr int kMaxLobbySlot = 4096;  // upper cap for untrusted /lobbies and /live slot numbers (prevents OOM/freeze/signed overflow)
+
 bool is_ascii_digit(char c) noexcept { return c >= '0' && c <= '9'; }
 
 bool is_suffix_char(char c) noexcept {
@@ -49,9 +51,10 @@ uint32_t default_random_u32() {
 }
 
 int explicit_slot_of(int slot_field, std::string_view code) noexcept {
-    if (slot_field >= 1) return slot_field;
-    if (!code.empty()) return parse_room_slot(code);
-    return 0;
+    int s = 0;
+    if (slot_field >= 1) s = slot_field;
+    else if (!code.empty()) s = parse_room_slot(code);
+    return (s >= 1 && s <= kMaxLobbySlot) ? s : 0;
 }
 
 }  // namespace
@@ -146,8 +149,9 @@ bool parse_lobbies_json(std::string_view json_text, std::vector<LobbyEntry>& out
         e.bots = static_cast<int>(std::clamp<int64_t>(item.get("bots").as_int_or(0), 0, 4));
         e.free_seats = static_cast<int>(std::clamp<int64_t>(item.get("free").as_int_or(0), 0, 4));
         e.size = static_cast<int>(std::clamp<int64_t>(item.get("size").as_int_or(4), 2, 4));
-        e.age_seconds = static_cast<int>(std::max<int64_t>(0, item.get("age").as_int_or(0)));
-        e.slot = static_cast<int>(std::max<int64_t>(0, item.get("slot").as_int_or(0)));
+        e.age_seconds = static_cast<int>(std::clamp<int64_t>(item.get("age").as_int_or(0), 0, 86400LL * 365LL));
+        const int64_t raw_slot = item.get("slot").as_int_or(0);
+        e.slot = (raw_slot >= 1 && raw_slot <= kMaxLobbySlot) ? static_cast<int>(raw_slot) : 0;
         out.push_back(std::move(e));
     }
     return true;
@@ -176,8 +180,9 @@ bool parse_live_json(std::string_view json_text, std::vector<LiveMatchEntry>& ou
         m.mode = item.get("mode").as_string_or("highest-score");
         m.started = item.get("started").as_int_or(0);
         m.turns = item.get("turns").as_int_or(0);
-        m.seconds = static_cast<int>(std::max<int64_t>(0, item.get("seconds").as_int_or(0)));
-        m.slot = static_cast<int>(std::max<int64_t>(0, item.get("slot").as_int_or(0)));
+        m.seconds = static_cast<int>(std::clamp<int64_t>(item.get("seconds").as_int_or(0), 0, 86400LL * 365LL));
+        const int64_t raw_slot = item.get("slot").as_int_or(0);
+        m.slot = (raw_slot >= 1 && raw_slot <= kMaxLobbySlot) ? static_cast<int>(raw_slot) : 0;
         const AppJson& players = item.get("players");
         if (players.is_array()) {
             m.players.reserve(players.size());
@@ -260,10 +265,12 @@ LobbySlotLayout compute_slot_layout(const std::vector<LobbyEntry>& lobbies,
         if (s > max_occupied) max_occupied = s;
     }
 
-    int total_slots = base_pool.total_slots;
+    int total_slots = std::min(base_pool.total_slots, kMaxLobbySlot);
     if (max_occupied > total_slots) {
-        const int steps = ((max_occupied - safe_base) + safe_step - 1) / safe_step;
-        total_slots = safe_base + steps * safe_step;
+        const int64_t diff = static_cast<int64_t>(max_occupied) - static_cast<int64_t>(safe_base);
+        const int64_t steps = (diff + static_cast<int64_t>(safe_step) - 1) / static_cast<int64_t>(safe_step);
+        const int64_t grown = static_cast<int64_t>(safe_base) + steps * static_cast<int64_t>(safe_step);
+        total_slots = static_cast<int>(std::clamp<int64_t>(grown, static_cast<int64_t>(max_occupied), static_cast<int64_t>(kMaxLobbySlot)));
     }
     layout.total_slots = total_slots;
 

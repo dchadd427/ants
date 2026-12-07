@@ -1,9 +1,11 @@
 #include "ants_net/tcp.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstring>
 
+#include "ants_net/address.hpp"
 #include "ants_net/protocol.hpp"
 
 #ifdef _WIN32
@@ -102,9 +104,17 @@ std::string address_text(const sockaddr* sa) {
     return "?";
 }
 
+std::atomic<bool>& loopback_block_flag() noexcept {
+    static std::atomic<bool> flag{false};
+    return flag;
+}
+
 }  // namespace
 
-TcpConnection::TcpConnection(int fd, bool connecting, std::string peer)
+void set_block_loopback_connects(bool block) noexcept { loopback_block_flag().store(block, std::memory_order_relaxed); }
+bool block_loopback_connects() noexcept { return loopback_block_flag().load(std::memory_order_relaxed); }
+
+TcpConnection::TcpConnection(SocketHandle fd, bool connecting, std::string peer)
     : fd_(fd), state_(connecting ? State::Connecting : State::Open), peer_(std::move(peer)) {}
 
 TcpConnection::~TcpConnection() { close(); }
@@ -142,7 +152,9 @@ std::string resolve_host(const std::string& host) {
     addrinfo* res = nullptr;
     if (getaddrinfo(host.c_str(), nullptr, &hints, &res) != 0 || res == nullptr) return std::string();
     std::vector<ResolvedAddress> found;
+    const bool block_lb = block_loopback_connects();
     for (addrinfo* ai = res; ai != nullptr; ai = ai->ai_next) {
+        if (block_lb && is_loopback_host(host_text(ai->ai_addr))) continue;
         const socket_t s = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);       // (as connect() does: an address that no socket can be made for is passed over)
         if (s == kBadSocket) continue;
         close_socket(s);
@@ -164,7 +176,9 @@ static socket_t start_connecting(const std::string& host, uint16_t port, std::st
     const std::string service = std::to_string(port);
     if (getaddrinfo(host.c_str(), service.c_str(), &hints, &res) != 0 || res == nullptr) return kBadSocket;
     socket_t out = kBadSocket;
+    const bool block_lb = block_loopback_connects();
     for (addrinfo* ai = res; ai != nullptr && out == kBadSocket; ai = ai->ai_next) {
+        if (block_lb && is_loopback_host(host_text(ai->ai_addr))) continue;
         const socket_t s = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (s == kBadSocket) continue;
         if (!set_nonblocking(s)) {
@@ -196,11 +210,17 @@ static TcpStream::State connect_progress(socket_t s) {
     FD_SET(s, &wset);
     FD_SET(s, &eset);
     timeval tv{0, 0};
-    const int r = ::select(static_cast<int>(s) + 1, nullptr, &wset, &eset, &tv);
-    if (r <= 0) return TcpStream::State::Connecting;
+#ifdef _WIN32
+    const int r = ::select(0, nullptr, &wset, &eset, &tv);
+    if (r < 0) return TcpStream::State::Failed;
+#else
+    const int r = ::select(s + 1, nullptr, &wset, &eset, &tv);
+    if (r < 0) return errno == EINTR ? TcpStream::State::Connecting : TcpStream::State::Failed;
+#endif
+    if (r == 0) return TcpStream::State::Connecting;
     int err = 0;
     socklen_t len = sizeof(err);
-    getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&err), &len);
+    if (getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&err), &len) != 0) return TcpStream::State::Failed;
     return err != 0 || FD_ISSET(s, &eset) ? TcpStream::State::Failed : TcpStream::State::Open;
 }
 
@@ -208,21 +228,21 @@ std::unique_ptr<TcpConnection> TcpConnection::connect(const std::string& host, u
     std::string peer;
     const socket_t s = start_connecting(host, port, peer);
     if (s == kBadSocket) return nullptr;
-    return std::unique_ptr<TcpConnection>(new TcpConnection(static_cast<int>(s), true, peer));
+    return std::unique_ptr<TcpConnection>(new TcpConnection(static_cast<SocketHandle>(s), true, peer));
 }
 
 void TcpConnection::fail() {
-    if (fd_ >= 0) {
+    if (fd_ != kInvalidSocket) {
         close_socket(static_cast<socket_t>(fd_));
-        fd_ = -1;
+        fd_ = kInvalidSocket;
     }
     state_ = State::Failed;
 }
 
 void TcpConnection::close() {
-    if (fd_ >= 0) {
+    if (fd_ != kInvalidSocket) {
         close_socket(static_cast<socket_t>(fd_));
-        fd_ = -1;
+        fd_ = kInvalidSocket;
     }
     if (state_ != State::Failed) state_ = State::Closed;
     // This side closed: nobody will read what the peer had sent. A server keeps the object of a connection it dropped for as long as its room lives, so a flooder's backlog (up to the
@@ -234,7 +254,7 @@ void TcpConnection::close() {
 }
 
 void TcpConnection::pump() {
-    if (fd_ < 0) return;
+    if (fd_ == kInvalidSocket) return;
     const socket_t s = static_cast<socket_t>(fd_);
     if (state_ == State::Connecting) {
         const TcpStream::State progress = connect_progress(s);
@@ -274,7 +294,7 @@ void TcpConnection::pump() {
             in_.insert(in_.end(), buf, buf + static_cast<size_t>(n));
         } else if (n == 0) {                                        // the peer closed in an orderly way
             close_socket(s);
-            fd_ = -1;
+            fd_ = kInvalidSocket;
             state_ = State::Closed;
             break;
         } else if (would_block()) {
@@ -332,13 +352,13 @@ std::unique_ptr<TcpStream> TcpStream::connect(const std::string& host, uint16_t 
     std::string peer;
     const socket_t s = start_connecting(host, port, peer);
     if (s == kBadSocket) return nullptr;
-    return std::unique_ptr<TcpStream>(new TcpStream(static_cast<int>(s), peer));
+    return std::unique_ptr<TcpStream>(new TcpStream(static_cast<SocketHandle>(s), peer));
 }
 
 TcpStream::~TcpStream() { close(); }
 
 void TcpStream::close() {
-    if (fd_ >= 0) {
+    if (fd_ != kInvalidSocket) {
         // What the peer has sent and nobody has read is read and thrown away first: closing a socket that holds unread bytes resets the connection (Windows does it always), and a reset takes with it the
         // goodbye that this side has just written (a close frame, the TLS close notice), which the peer would otherwise read
         uint8_t scratch[4096];
@@ -346,17 +366,17 @@ void TcpStream::close() {
             if (::recv(static_cast<socket_t>(fd_), reinterpret_cast<char*>(scratch), static_cast<iolen_t>(sizeof(scratch)), 0) <= 0) break;
         }
         close_socket(static_cast<socket_t>(fd_));
-        fd_ = -1;
+        fd_ = kInvalidSocket;
     }
     if (state_ != State::Failed) state_ = State::Closed;
 }
 
 TcpStream::State TcpStream::state() {
-    if (state_ == State::Connecting && fd_ >= 0) {
+    if (state_ == State::Connecting && fd_ != kInvalidSocket) {
         const State progress = connect_progress(static_cast<socket_t>(fd_));
         if (progress == State::Failed) {
             close_socket(static_cast<socket_t>(fd_));
-            fd_ = -1;
+            fd_ = kInvalidSocket;
             state_ = State::Failed;
         } else if (progress == State::Open) {
             state_ = State::Open;
@@ -375,7 +395,7 @@ long TcpStream::recv(uint8_t* buffer, size_t size) {
     }
     if (would_block()) return 0;
     close_socket(static_cast<socket_t>(fd_));
-    fd_ = -1;
+    fd_ = kInvalidSocket;
     state_ = State::Failed;
     return -1;
 }
@@ -391,7 +411,7 @@ long TcpStream::send(const uint8_t* data, size_t size) {
     if (n >= 0) return static_cast<long>(n);
     if (would_block()) return 0;
     close_socket(static_cast<socket_t>(fd_));
-    fd_ = -1;
+    fd_ = kInvalidSocket;
     state_ = State::Failed;
     return -1;
 }
@@ -417,11 +437,11 @@ std::unique_ptr<TcpListener> TcpListener::listen(uint16_t port, bool loopback_on
     socklen_t len = sizeof(bound);
     uint16_t actual = port;
     if (getsockname(s, reinterpret_cast<sockaddr*>(&bound), &len) == 0) actual = ntohs(bound.sin_port);
-    return std::unique_ptr<TcpListener>(new TcpListener(static_cast<int>(s), actual));
+    return std::unique_ptr<TcpListener>(new TcpListener(static_cast<SocketHandle>(s), actual));
 }
 
 TcpListener::~TcpListener() {
-    if (fd_ >= 0) close_socket(static_cast<socket_t>(fd_));
+    if (fd_ != kInvalidSocket) close_socket(static_cast<socket_t>(fd_));
 }
 
 std::unique_ptr<TcpStream> TcpListener::accept_stream() {
@@ -434,7 +454,7 @@ std::unique_ptr<TcpStream> TcpListener::accept_stream() {
         return nullptr;
     }
     tune(c);
-    std::unique_ptr<TcpStream> out(new TcpStream(static_cast<int>(c), address_text(reinterpret_cast<sockaddr*>(&peer))));
+    std::unique_ptr<TcpStream> out(new TcpStream(static_cast<SocketHandle>(c), address_text(reinterpret_cast<sockaddr*>(&peer))));
     out->state_ = TcpStream::State::Open;
     return out;
 }
@@ -449,7 +469,7 @@ std::unique_ptr<TcpConnection> TcpListener::accept() {
         return nullptr;
     }
     tune(c);
-    return std::unique_ptr<TcpConnection>(new TcpConnection(static_cast<int>(c), false, address_text(reinterpret_cast<sockaddr*>(&peer))));
+    return std::unique_ptr<TcpConnection>(new TcpConnection(static_cast<SocketHandle>(c), false, address_text(reinterpret_cast<sockaddr*>(&peer))));
 }
 
 }  // namespace ants::net

@@ -20,19 +20,19 @@ public:
     }
 
     bool skip(size_t bytes) noexcept {
-        if (pos_ + bytes > size_) return false;
+        if (bytes > size_ - pos_) return false;
         pos_ += bytes;
         return true;
     }
 
     bool read_u8(uint8_t& val) noexcept {
-        if (pos_ + 1 > size_) return false;
+        if (size_ - pos_ < 1u) return false;
         val = data_[pos_++];
         return true;
     }
 
     bool read_u16(uint16_t& val) noexcept {
-        if (pos_ + 2 > size_) return false;
+        if (size_ - pos_ < 2u) return false;
         val = static_cast<uint16_t>(
             static_cast<uint32_t>(data_[pos_]) |
             (static_cast<uint32_t>(data_[pos_ + 1]) << 8)
@@ -42,7 +42,7 @@ public:
     }
 
     bool read_u32(uint32_t& val) noexcept {
-        if (pos_ + 4 > size_) return false;
+        if (size_ - pos_ < 4u) return false;
         val = static_cast<uint32_t>(data_[pos_]) |
               (static_cast<uint32_t>(data_[pos_ + 1]) << 8) |
               (static_cast<uint32_t>(data_[pos_ + 2]) << 16) |
@@ -59,7 +59,7 @@ public:
     }
 
     bool read_bytes(void* dst, size_t len) noexcept {
-        if (pos_ + len > size_) return false;
+        if (len > size_ - pos_) return false;
         std::memcpy(dst, data_ + pos_, len);
         pos_ += len;
         return true;
@@ -248,7 +248,7 @@ bool CHDParser::parse_palette(const uint8_t* data, size_t size, size_t offset,
 bool CHDParser::parse_table1_sprites(const uint8_t* data, size_t size, size_t offset,
                                      std::vector<Sprite>& out_sprites) {
     try {
-        if (!data || offset + 4 > size) return false;
+        if (!data || offset > size || size - offset < 4u) return false;
         BinaryReader r(data, size);
         if (!r.seek(offset)) return false;
 
@@ -262,6 +262,8 @@ bool CHDParser::parse_table1_sprites(const uint8_t* data, size_t size, size_t of
             if (offsets[i] >= size) return false;
         }
 
+        constexpr uint64_t kMaxTotalSpriteBytes = 256ull * 1024ull * 1024ull;
+        uint64_t total_sprite_bytes = 0u;
         out_sprites.resize(count);
         for (uint32_t i = 0; i < count; ++i) {
             if (!r.seek(offsets[i])) return false;
@@ -288,10 +290,11 @@ bool CHDParser::parse_table1_sprites(const uint8_t* data, size_t size, size_t of
             sp.filename = sp.name;
 
             uint64_t pixel_bytes = static_cast<uint64_t>(sp.pitch) * sp.height;
-            // Stream capacity check BEFORE allocating sprite pixel buffer
-            if (pixel_bytes > r.remaining()) {
+            // Stream capacity and cumulative budget check BEFORE allocating sprite pixel buffer
+            if (pixel_bytes > r.remaining() || pixel_bytes > kMaxTotalSpriteBytes - total_sprite_bytes) {
                 return false;
             }
+            total_sprite_bytes += pixel_bytes;
 
             sp.pixels.resize(static_cast<size_t>(pixel_bytes));
             if (!r.read_bytes(sp.pixels.data(), static_cast<size_t>(pixel_bytes))) return false;
@@ -307,7 +310,7 @@ bool CHDParser::parse_table1_sprites(const uint8_t* data, size_t size, size_t of
 bool CHDParser::parse_table2_sounds(const uint8_t* data, size_t size, size_t offset,
                                     std::vector<SoundClip>& out_sounds) {
     try {
-        if (!data || offset + 4 > size) return false;
+        if (!data || offset > size || size - offset < 4u) return false;
         BinaryReader r(data, size);
         if (!r.seek(offset)) return false;
 
@@ -321,6 +324,8 @@ bool CHDParser::parse_table2_sounds(const uint8_t* data, size_t size, size_t off
             if (offsets[i] >= size) return false;
         }
 
+        constexpr uint64_t kMaxTotalSoundBytes = 128ull * 1024ull * 1024ull;
+        uint64_t total_sound_bytes = 0u;
         out_sounds.resize(count);
         for (uint32_t i = 0; i < count; ++i) {
             if (!r.seek(offsets[i])) return false;
@@ -354,10 +359,11 @@ bool CHDParser::parse_table2_sounds(const uint8_t* data, size_t size, size_t off
             uint32_t pcm_len = 0;
             if (!r.read_u32(pcm_len)) return false;
 
-            // Stream capacity check BEFORE allocating PCM sound buffer
-            if (pcm_len > r.remaining()) {
+            // Stream capacity and cumulative budget check BEFORE allocating PCM sound buffer
+            if (pcm_len > r.remaining() || pcm_len > kMaxTotalSoundBytes - total_sound_bytes) {
                 return false;
             }
+            total_sound_bytes += pcm_len;
 
             snd.pcm_data.resize(pcm_len);
             if (pcm_len > 0) {
@@ -412,7 +418,7 @@ bool CHDParser::parse_table2_sounds(const uint8_t* data, size_t size, size_t off
 bool CHDParser::parse_table3_tags(const uint8_t* data, size_t size, size_t offset,
                                   std::vector<EventTag>& out_tags) {
     try {
-        if (!data || offset + 4 > size) return false;
+        if (!data || offset > size || size - offset < 4u) return false;
         BinaryReader r(data, size);
         if (!r.seek(offset)) return false;
 
@@ -451,7 +457,7 @@ bool CHDParser::parse_table3_tags(const uint8_t* data, size_t size, size_t offse
 bool CHDParser::parse_table4_animations(const uint8_t* data, size_t size, size_t offset,
                                         std::vector<AnimationSequence>& out_anims) {
     try {
-        if (!data || offset + 4 > size) return false;
+        if (!data || offset > size || size - offset < 4u) return false;
         BinaryReader r(data, size);
         if (!r.seek(offset)) return false;
 
@@ -465,6 +471,10 @@ bool CHDParser::parse_table4_animations(const uint8_t* data, size_t size, size_t
             if (offsets[i] >= size) return false;
         }
 
+        constexpr uint64_t kMaxTotalAnimSubitems = 250000ull;
+        constexpr uint64_t kMaxTotalAnimFrames = 1000000ull;
+        uint64_t total_subitems = 0u;
+        uint64_t total_frames = 0u;
         out_anims.resize(count);
         for (uint32_t i = 0; i < count; ++i) {
             if (!r.seek(offsets[i])) return false;
@@ -489,9 +499,11 @@ bool CHDParser::parse_table4_animations(const uint8_t* data, size_t size, size_t
             }
 
             // Each subitem requires at least 40 bytes for fixed fields (10 x uint32_t/int32_t)
-            if (static_cast<uint64_t>(subitem_count) * 40 > r.remaining()) {
+            if (static_cast<uint64_t>(subitem_count) * 40 > r.remaining() ||
+                subitem_count > kMaxTotalAnimSubitems - total_subitems) {
                 return false;
             }
+            total_subitems += subitem_count;
 
             anim.subitems.resize(subitem_count);
             for (uint32_t s = 0; s < subitem_count; ++s) {
@@ -508,9 +520,11 @@ bool CHDParser::parse_table4_animations(const uint8_t* data, size_t size, size_t
                 sub.v8 = sub.flags;
 
                 // Each frame requires at least 12 bytes (dx, dy, sprite_index)
-                if (static_cast<uint64_t>(frame_count) * 12 > r.remaining()) {
+                if (static_cast<uint64_t>(frame_count) * 12 > r.remaining() ||
+                    frame_count > kMaxTotalAnimFrames - total_frames) {
                     return false;
                 }
+                total_frames += frame_count;
 
                 sub.frames.resize(frame_count);
                 for (uint32_t f = 0; f < frame_count; ++f) {

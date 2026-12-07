@@ -103,6 +103,29 @@ std::string json_text(const std::string& raw) {
     return out;
 }
 
+/// Reads a replay file safely up to replay::kMaxFileBytesWithMap without unbounded memory allocation.
+std::vector<uint8_t> read_bounded_replay_file(const std::string& path) {
+    std::vector<uint8_t> bytes;
+    if (path.empty()) return bytes;
+    std::error_code ec;
+    if (!fs::is_regular_file(path, ec)) return bytes;
+    const uintmax_t sz = fs::file_size(path, ec);
+    if (ec || sz == 0u || sz > replay::kMaxFileBytesWithMap) return bytes;
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return bytes;
+    bytes.resize(static_cast<size_t>(sz));
+    in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(sz));
+    const std::streamsize got = in.gcount();
+    if (got <= 0) {
+        bytes.clear();
+        return bytes;
+    }
+    bytes.resize(static_cast<size_t>(got));
+    char extra = 0;
+    if (in.read(&extra, 1)) bytes.clear();  // grew beyond kMaxFileBytesWithMap while reading
+    return bytes;
+}
+
 }  // namespace
 
 std::string Application::match_over_json(const std::string& room, uint8_t seat, const net::StartMsg& start, const sim::MatchResult& result) {
@@ -222,14 +245,7 @@ void Application::withdraw_replay() {
 // init: the file is read and checked before anything is opened, so that every way it can fail ends in a failure of the replay, never in a game that does not start
 void Application::prepare_replay() {
     replay_mode_ = true;
-    std::vector<uint8_t> bytes;
-    {
-        std::ifstream in(config_.replay_path, std::ios::binary);
-        if (in) {
-            bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-            if (bytes.size() > replay::kMaxFileBytesWithMap) bytes.clear();
-        }
-    }
+    const std::vector<uint8_t> bytes = read_bounded_replay_file(config_.replay_path);
     load_replay(bytes);
 }
 
@@ -457,14 +473,7 @@ uint32_t Application::replay_limit() const noexcept {
 // of the new copy's, so replay_next_ is still the place of the next one.
 void Application::replay_extend() {
     if (!replay_live_ || !replay_file_ || replay_failure_ != ReplayFailure::None) return;
-    std::vector<uint8_t> bytes;
-    {
-        std::ifstream in(config_.replay_path, std::ios::binary);
-        if (in) {
-            bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-            if (bytes.size() > replay::kMaxFileBytesWithMap) bytes.clear();
-        }
-    }
+    const std::vector<uint8_t> bytes = read_bounded_replay_file(config_.replay_path);
     auto later = std::make_unique<replay::Replay>();
     std::string why;
     if (bytes.empty() || !replay::decode(bytes.data(), bytes.size(), *later, why) || !continues(*replay_file_, *later)) return;

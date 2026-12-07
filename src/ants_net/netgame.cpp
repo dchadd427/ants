@@ -237,7 +237,7 @@ bool NetGame::join(const std::string& address, uint16_t port, const std::string&
     auto conn = link_maker_ ? link_maker_() : TcpConnection::connect(numeric, port);       // (the tests make the link themselves: set_link_maker_for_test)
     if (!conn) return false;
     std::unique_ptr<TcpListener> peer_listener;                         // where the other guests reach us during the match (host migration)
-    if (guests_link(room)) peer_listener = TcpListener::listen(0, false);
+    if (guests_link(room)) peer_listener = TcpListener::listen(0, is_loopback_host(numeric));
     const uint16_t peer_port = peer_listener ? peer_listener->port() : uint16_t{0};
     target_ = JoinTarget{address, numeric, port, std::string(), name, want_seat, room, token};        // (the way back of a server's room makes its links from this)
     begin_client(std::move(conn), peer_port, key);
@@ -814,7 +814,12 @@ void NetGame::announce_room() {
 void NetGame::update_host() {
 #ifndef __EMSCRIPTEN__
     if ((phase_ == Phase::Room || phase_ == Phase::Loading) && transport_ && transport_->listener) {
+        constexpr size_t kMaxHostGuests = HostLobby::kMaxPendingConnections + sim::MAX_PLAYERS;
         while (auto conn = transport_->listener->accept()) {
+            if (transport_->guests.size() >= kMaxHostGuests) {
+                conn->close();
+                continue;
+            }
             host_lobby_->add_connection(conn.get(), now_, host_part(conn->peer()));
             transport_->guests.push_back(std::move(conn));
         }
@@ -822,6 +827,20 @@ void NetGame::update_host() {
 #endif
     if ((phase_ == Phase::Room || phase_ == Phase::Loading) && host_lobby_) {
         host_lobby_->update(now_);
+#ifndef __EMSCRIPTEN__
+        if (transport_) {
+            auto& guests = transport_->guests;
+            guests.erase(std::remove_if(guests.begin(), guests.end(),
+                                        [this](const auto& c) {
+                                            if (!c || !host_lobby_->owns(c.get())) {
+                                                if (c) c->close();
+                                                return true;
+                                            }
+                                            return false;
+                                        }),
+                         guests.end());
+        }
+#endif
         seat_ = host_lobby_->host_seat();
         room_ = host_lobby_->room();                     // the thumbs move with the measurements
         room_.you = seat_;
@@ -1274,6 +1293,8 @@ void NetGame::begin_peer_links() {
     for (uint8_t s = static_cast<uint8_t>(seat_ + 1); s < sim::MAX_PLAYERS; ++s) {
         const Endpoint& e = start_.endpoints[s];
         if (s == host || (start_.roster & (1u << s)) == 0 || e.address.empty() || e.port == 0) continue;
+        // LAN/direct peer links only connect to numeric local/LAN addresses (prevents host-directed SSRF or blocking DNS on the UI thread).
+        if (!is_local_address(e.address)) continue;
         if (auto conn = TcpConnection::connect(e.address, e.port)) {
             transport_->pending_peers.push_back(Transport::PendingPeer{std::move(conn), s, false, now_});
         }

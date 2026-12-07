@@ -6,8 +6,6 @@
 #include <cctype>
 #include <chrono>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <utility>
 
 #if defined(__has_include)
@@ -29,21 +27,11 @@
 #include "ants_net/tls.hpp"
 #include "ants_net/ws.hpp"
 #include "ants_net/wss.hpp"
-#if defined(_WIN32)
-#include <windows.h>
-#include <wincrypt.h>
-#else
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
 #endif
 
 namespace ants::app {
 
 namespace {
-
-namespace fs = std::filesystem;
 
 uint64_t steady_now_ms() noexcept {
     return static_cast<uint64_t>(
@@ -164,15 +152,8 @@ void parse_players_array(const AppJson& arr, std::vector<HubOnlinePlayer>& out) 
     }
 }
 
-void wipe_string(std::string& s) noexcept {
-    if (!s.empty()) {
-        volatile char* p = s.data();
-        for (size_t i = 0u; i < s.size(); ++i) p[i] = '\0';
-        s.clear();
-    }
-}
-
 bool default_open_url(const std::string& url) {
+    if (!is_safe_external_url(url)) return false;
 #if !defined(__EMSCRIPTEN__) && SDL_VERSION_ATLEAST(2, 0, 14)
     return SDL_OpenURL(url.c_str()) == 0;
 #else
@@ -180,6 +161,18 @@ bool default_open_url(const std::string& url) {
     return false;
 #endif
 }
+
+bool valid_user_code(std::string_view code) noexcept {
+    if (code.empty() || code.size() > 24u) return false;
+    for (const char c : code) {
+        const bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+constexpr const char* kProdHubOrigin = "https://beta.playants.org";
+constexpr size_t kMaxHubPlainOutBytes = 4u * 1024u * 1024u;
 
 #if !defined(__EMSCRIPTEN__)
 // Lightweight non-blocking RFC 6455 Text-frame WebSocket client over ants_net TcpStream + TlsClient.
@@ -319,8 +312,22 @@ private:
         reply_.clear();
         parser_.reset();
         started_ms_ = steady_now_ms();
+        if (ants::RELEASE_BUILD) net::set_block_loopback_connects(true);
         std::string addr = net::resolve_host(base_.host);
-        if (addr.empty()) addr = base_.host;
+        if (ants::RELEASE_BUILD) {
+            if (addr.empty() || net::is_loopback_host(addr)) {
+                fail();
+                return false;
+            }
+        } else if (addr.empty()) {
+            addr = base_.host;
+        }
+        if (!base_.tls) {
+            if (net::block_loopback_connects() || !net::is_strict_dev_loopback(base_.host) || !net::is_loopback_host(addr)) {
+                fail();
+                return false;
+            }
+        }
         auto stream = net::TcpStream::connect(addr, base_.port);
         if (!stream) {
             fail();
@@ -334,10 +341,6 @@ private:
                 return false;
             }
         } else {
-            if (!net::is_loopback_host(base_.host)) {
-                fail();
-                return false;
-            }
             plain_ = std::move(stream);
         }
         state_ = State::Connecting;
@@ -360,6 +363,7 @@ private:
             "Connection: Upgrade\r\n"
             "Sec-WebSocket-Key: " + key_b64_ + "\r\n"
             "Sec-WebSocket-Version: 13\r\n";
+        ScopedStringWipe req_guard{req};
         if (is_valid_hub_session_token(bearer_token_)) {
             req += "Authorization: Bearer " + bearer_token_ + "\r\n";
         }
@@ -383,9 +387,13 @@ private:
             return true;
         }
         if (plain_) {
+            if (size > kMaxHubPlainOutBytes || plain_out_.size() > kMaxHubPlainOutBytes - size) {
+                fail();
+                return false;
+            }
             plain_out_.insert(plain_out_.end(), data, data + size);
             flush_out();
-            return true;
+            return state_ != State::Failed;
         }
         return false;
     }
@@ -436,7 +444,8 @@ private:
         if (plain_) plain_->close();
         tls_.reset();
         plain_.reset();
-        plain_out_.clear();
+        wipe_bytes(plain_out_);
+        wipe_string(bearer_token_);
         state_ = State::Failed;
         stage_ = Stage::Done;
     }
@@ -646,159 +655,6 @@ bool hub_parse_me_json(std::string_view json_text, HubAccount& account_out, HubP
     return true;
 }
 
-// ---- OS-protected session token storage ----
-
-std::string default_hub_token_store_path() {
-#if defined(__EMSCRIPTEN__)
-    return {};
-#else
-    char* pref = SDL_GetPrefPath("Ants", "Ants");
-    if (pref == nullptr) return {};
-    const fs::path p = fs::path(pref) / "hub_session.dat";
-    SDL_free(pref);
-    return p.string();
-#endif
-}
-
-bool hub_token_store_save(const std::string& path, const std::string& token, std::string* error) {
-    if (path.empty() || !is_valid_hub_session_token(token)) {
-        if (error != nullptr) *error = "Invalid session token or storage path.";
-        return false;
-    }
-#if defined(__EMSCRIPTEN__)
-    if (error != nullptr) *error = "OS token storage is unavailable in browser builds.";
-    return false;
-#elif defined(_WIN32)
-    static constexpr const char kEntropy[] = "ants-hub-session-v1";
-    DATA_BLOB in_blob{};
-    in_blob.pbData = reinterpret_cast<BYTE*>(const_cast<char*>(token.data()));
-    in_blob.cbData = static_cast<DWORD>(token.size());
-    DATA_BLOB entropy_blob{};
-    entropy_blob.pbData = reinterpret_cast<BYTE*>(const_cast<char*>(kEntropy));
-    entropy_blob.cbData = static_cast<DWORD>(sizeof(kEntropy) - 1u);
-    DATA_BLOB out_blob{};
-    if (!CryptProtectData(&in_blob, L"AntsHubSession", &entropy_blob, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out_blob)) {
-        if (error != nullptr) *error = "Windows DPAPI encryption failed.";
-        return false;
-    }
-
-    const fs::path dest(path);
-    std::error_code ec;
-    if (!dest.parent_path().empty()) fs::create_directories(dest.parent_path(), ec);
-    const fs::path tmp = dest.parent_path() / (dest.filename().string() + ".tmp");
-    bool ok = false;
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (out) {
-            out.write(reinterpret_cast<const char*>(out_blob.pbData), static_cast<std::streamsize>(out_blob.cbData));
-            out.flush();
-            ok = static_cast<bool>(out);
-        }
-    }
-    LocalFree(out_blob.pbData);
-    if (!ok) {
-        fs::remove(tmp, ec);
-        if (error != nullptr) *error = "Could not write encrypted token file.";
-        return false;
-    }
-    fs::rename(tmp, dest, ec);
-    if (ec) {
-        std::error_code rm_ec;
-        fs::remove(dest, rm_ec);
-        ec.clear();
-        fs::rename(tmp, dest, ec);
-        if (ec) {
-            fs::remove(tmp, rm_ec);
-            if (error != nullptr) *error = "Could not finalize encrypted token file.";
-            return false;
-        }
-    }
-    return true;
-#else
-    const fs::path dest(path);
-    std::error_code ec;
-    if (!dest.parent_path().empty()) fs::create_directories(dest.parent_path(), ec);
-    const std::string tmp = (dest.parent_path() / (dest.filename().string() + ".tmp")).string();
-    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (fd < 0) {
-        if (error != nullptr) *error = "Could not create protected token file.";
-        return false;
-    }
-    (void)::fchmod(fd, 0600);
-    const ssize_t written = ::write(fd, token.data(), token.size());
-    ::close(fd);
-    if (written != static_cast<ssize_t>(token.size())) {
-        ::unlink(tmp.c_str());
-        if (error != nullptr) *error = "Could not write protected token file.";
-        return false;
-    }
-    if (::rename(tmp.c_str(), path.c_str()) != 0) {
-        ::unlink(tmp.c_str());
-        if (error != nullptr) *error = "Could not finalize protected token file.";
-        return false;
-    }
-    (void)::chmod(path.c_str(), 0600);
-    return true;
-#endif
-}
-
-bool hub_token_store_load(const std::string& path, std::string& out_token, std::string* error) {
-    wipe_string(out_token);
-    if (path.empty()) return false;
-#if defined(__EMSCRIPTEN__)
-    if (error != nullptr) *error = "OS token storage is unavailable in browser builds.";
-    return false;
-#else
-    std::ifstream in(path, std::ios::binary | std::ios::ate);
-    if (!in) return false;
-    const std::streamsize sz = in.tellg();
-    if (sz <= 0 || sz > 65536) {
-        if (error != nullptr) *error = "Stored token file is empty or oversized.";
-        return false;
-    }
-    in.seekg(0, std::ios::beg);
-    std::vector<uint8_t> raw(static_cast<size_t>(sz));
-    if (!in.read(reinterpret_cast<char*>(raw.data()), sz)) {
-        if (error != nullptr) *error = "Could not read stored token file.";
-        return false;
-    }
-#if defined(_WIN32)
-    static constexpr const char kEntropy[] = "ants-hub-session-v1";
-    DATA_BLOB in_blob{};
-    in_blob.pbData = raw.data();
-    in_blob.cbData = static_cast<DWORD>(raw.size());
-    DATA_BLOB entropy_blob{};
-    entropy_blob.pbData = reinterpret_cast<BYTE*>(const_cast<char*>(kEntropy));
-    entropy_blob.cbData = static_cast<DWORD>(sizeof(kEntropy) - 1u);
-    DATA_BLOB plain_blob{};
-    if (!CryptUnprotectData(&in_blob, nullptr, &entropy_blob, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &plain_blob)) {
-        if (error != nullptr) *error = "Windows DPAPI decryption failed.";
-        return false;
-    }
-    std::string candidate(reinterpret_cast<const char*>(plain_blob.pbData), static_cast<size_t>(plain_blob.cbData));
-    SecureZeroMemory(plain_blob.pbData, plain_blob.cbData);
-    LocalFree(plain_blob.pbData);
-#else
-    std::string candidate(reinterpret_cast<const char*>(raw.data()), raw.size());
-    while (!candidate.empty() && (candidate.back() == '\n' || candidate.back() == '\r')) candidate.pop_back();
-#endif
-    if (!is_valid_hub_session_token(candidate)) {
-        wipe_string(candidate);
-        if (error != nullptr) *error = "Stored token failed shape validation.";
-        return false;
-    }
-    out_token = std::move(candidate);
-    return true;
-#endif
-}
-
-bool hub_token_store_clear(const std::string& path) {
-    if (path.empty()) return true;
-    std::error_code ec;
-    fs::remove(fs::path(path), ec);
-    return !ec;
-}
-
 // ---- RFC 6455 unmasked server Text-frame parser ----
 
 void HubTextFrameParser::reset() noexcept {
@@ -968,11 +824,13 @@ HubClient::~HubClient() {
     stop();
     wipe_string(session_token_);
     wipe_string(poll_token_);
+    wipe_string(snapshot_.play_pass.pass);
 }
 
 void HubClient::set_token_store_path(std::string path) {
     std::lock_guard<std::mutex> lk(mu_);
     token_store_path_ = std::move(path);
+    use_os_keyring_ = token_store_path_.empty();
 }
 
 void HubClient::set_url_opener(std::function<bool(const std::string&)> opener) {
@@ -994,10 +852,36 @@ bool HubClient::start(const std::string& base_url) {
     {
         std::lock_guard<std::mutex> lk(mu_);
         base_ = std::move(parsed);
-        if (token_store_path_.empty()) token_store_path_ = default_hub_token_store_path();
+        origin_key_ = hub_origin_key(base_);
+        const std::string legacy_default_path = default_hub_token_store_path();
+        if (token_store_path_.empty()) {
+            active_store_path_ = hub_token_store_path_for_origin(legacy_default_path, base_);
+        } else {
+            active_store_path_ = token_store_path_;
+        }
         wipe_string(session_token_);
         std::string loaded;
-        if (hub_token_store_load(token_store_path_, loaded)) {
+        ScopedStringWipe loaded_guard{loaded};
+        bool found = false;
+        if (use_os_keyring_ && detail::hub_os_keyring_load(origin_key_, loaded)) found = true;
+        bool was_legacy = false;
+        if (!found && hub_token_store_load_for_origin(active_store_path_, origin_key_, loaded, nullptr, &was_legacy)) {
+            found = true;
+            if (was_legacy) {
+                (void)hub_token_store_save_for_origin(active_store_path_, origin_key_, loaded);
+            }
+        }
+        // Seamless one-time migration of legacy unscoped hub_session.dat strictly for https://beta.playants.org.
+        if (!found && origin_key_ == kProdHubOrigin && token_store_path_.empty() &&
+            !legacy_default_path.empty() && legacy_default_path != active_store_path_) {
+            if (hub_token_store_load_for_origin(legacy_default_path, origin_key_, loaded, nullptr, &was_legacy)) {
+                found = true;
+                bool migrated = use_os_keyring_ && detail::hub_os_keyring_save(origin_key_, loaded);
+                if (!migrated) migrated = hub_token_store_save_for_origin(active_store_path_, origin_key_, loaded);
+                if (migrated) (void)hub_token_store_clear(legacy_default_path);
+            }
+        }
+        if (found) {
             session_token_ = std::move(loaded);
         }
         snapshot_ = HubSnapshot{};
@@ -1038,6 +922,7 @@ bool HubClient::start_discord_login() {
         cmd_cancel_login_ = false;
         snapshot_.login.status = HubLoginStatus::Starting;
         snapshot_.login.login_url.clear();
+        snapshot_.login.user_code.clear();
         snapshot_.login.error.clear();
         ++snapshot_.state_generation;
     }
@@ -1056,7 +941,7 @@ bool HubClient::reopen_login_browser() {
         base_copy = base_;
         opener = url_opener_;
     }
-    if (url.empty() || !url_matches_origin(url, base_copy) || !opener) return false;
+    if (url.empty() || !is_valid_hub_login_url(url, base_copy) || !opener) return false;
     return opener(url);
 }
 
@@ -1067,6 +952,7 @@ void HubClient::cancel_discord_login() {
         cmd_cancel_login_ = true;
         snapshot_.login.status = HubLoginStatus::Cancelled;
         snapshot_.login.login_url.clear();
+        snapshot_.login.user_code.clear();
         snapshot_.login.error.clear();
         ++snapshot_.state_generation;
     }
@@ -1177,6 +1063,11 @@ HubPlayPass HubClient::play_pass() const {
     return snapshot_.play_pass;
 }
 
+std::string HubClient::origin_url() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return origin_key_;
+}
+
 bool HubClient::signed_in() const {
     std::lock_guard<std::mutex> lk(mu_);
     return snapshot_.account.signed_in;
@@ -1196,39 +1087,48 @@ void HubClient::cancel_login_locked(HubLoginStatus final_status, const std::stri
     snapshot_.login.error = err;
     if (final_status != HubLoginStatus::WaitingBrowser && final_status != HubLoginStatus::Polling) {
         snapshot_.login.login_url.clear();
+        snapshot_.login.user_code.clear();
     }
     ++snapshot_.state_generation;
 }
 
 void HubClient::do_refresh_me() {
     HttpBaseUrl base_copy;
+    std::string origin_copy;
     std::string token;
+    ScopedStringWipe token_guard{token};
     std::string store_path;
+    bool use_keyring = false;
     {
         std::lock_guard<std::mutex> lk(mu_);
         base_copy = base_;
+        origin_copy = origin_key_;
         token = session_token_;
-        store_path = token_store_path_;
+        store_path = active_store_path_;
+        use_keyring = use_os_keyring_;
         cmd_refresh_me_ = false;
     }
     if (!is_valid_hub_session_token(token)) {
-        wipe_string(token);
         return;
     }
     HttpRequest req;
+    ScopedStringWipe req_tok_guard{req.bearer_token};
     req.method = "GET";
     req.path = base_copy.base_path + "/hub/desktop/me";
     req.accept = "application/json";
     req.bearer_token = token;
     req.timeout_ms = 10000;
     req.require_tls_for_remote = true;
-    const HttpResponse resp = http_request_once(base_copy, req, stop_);
-    wipe_string(token);
+    HttpResponse resp = http_request_once(base_copy, req, stop_);
+    ScopedBytesWipe resp_guard{resp.body};
     if (stop_.load(std::memory_order_acquire)) return;
 
     std::lock_guard<std::mutex> lk(mu_);
+    if (origin_key_ != origin_copy) return;  // origin switched while in-flight: never wipe another origin's store
     if (resp.status_code == 401 || resp.status_code == 403) {
         wipe_string(session_token_);
+        wipe_string(snapshot_.play_pass.pass);
+        if (use_keyring) detail::hub_os_keyring_clear(origin_copy);
         hub_token_store_clear(store_path);
         snapshot_.account = HubAccount{};
         snapshot_.play_pass = HubPlayPass{};
@@ -1241,7 +1141,9 @@ void HubClient::do_refresh_me() {
         HubPlayPass pass;
         if (hub_parse_me_json(resp.body_text(), acc, pass)) {
             if (acc.signed_in) {
+                if (pass.valid()) pass.origin = origin_copy;
                 snapshot_.account = std::move(acc);
+                wipe_string(snapshot_.play_pass.pass);
                 snapshot_.play_pass = std::move(pass);
                 ++snapshot_.state_generation;
             }
@@ -1252,14 +1154,20 @@ void HubClient::do_refresh_me() {
 
 void HubClient::do_logout() {
     HttpBaseUrl base_copy;
+    std::string origin_copy;
     std::string token;
+    ScopedStringWipe token_guard{token};
     std::string store_path;
+    bool use_keyring = false;
     {
         std::lock_guard<std::mutex> lk(mu_);
         base_copy = base_;
+        origin_copy = origin_key_;
         token = session_token_;
-        store_path = token_store_path_;
+        store_path = active_store_path_;
+        use_keyring = use_os_keyring_;
         wipe_string(session_token_);
+        wipe_string(snapshot_.play_pass.pass);
         cmd_logout_ = false;
         snapshot_.account = HubAccount{};
         snapshot_.play_pass = HubPlayPass{};
@@ -1267,9 +1175,11 @@ void HubClient::do_logout() {
         cmd_reconnect_ws_ = true;
         ++snapshot_.state_generation;
     }
+    if (use_keyring) detail::hub_os_keyring_clear(origin_copy);
     hub_token_store_clear(store_path);
     if (is_valid_hub_session_token(token)) {
         HttpRequest req;
+        ScopedStringWipe req_tok_guard{req.bearer_token};
         req.method = "POST";
         req.path = base_copy.base_path + "/hub/desktop/logout";
         req.accept = "application/json";
@@ -1280,7 +1190,6 @@ void HubClient::do_logout() {
         req.require_tls_for_remote = true;
         (void)http_request_once(base_copy, req, stop_);
     }
-    wipe_string(token);
 }
 
 void HubClient::do_start_login() {
@@ -1301,7 +1210,8 @@ void HubClient::do_start_login() {
     req.timeout_ms = 10000;
     req.require_tls_for_remote = true;
 
-    const HttpResponse resp = http_request_once(base_copy, req, stop_);
+    HttpResponse resp = http_request_once(base_copy, req, stop_);
+    ScopedBytesWipe resp_guard{resp.body};
     if (stop_.load(std::memory_order_acquire)) return;
 
     AppJson root;
@@ -1311,9 +1221,12 @@ void HubClient::do_start_login() {
         return;
     }
     const std::string login_url = root.get("login_url").as_string_or("");
-    const std::string ptok = root.get("poll_token").as_string_or("");
+    std::string ptok = root.get("poll_token").as_string_or("");
+    ScopedStringWipe ptok_guard{ptok};
+    const std::string raw_ucode = root.get("user_code").as_string_or("");
+    const std::string ucode = valid_user_code(raw_ucode) ? raw_ucode : std::string();
     const int64_t expires_in = std::clamp<int64_t>(root.get("expires_in").as_int_or(300), 30, 600);
-    if (ptok.empty() || !url_matches_origin(login_url, base_copy) || login_url.find("/hub/login?desktop=") == std::string::npos) {
+    if (ptok.empty() || !is_valid_hub_login_url(login_url, base_copy)) {
         std::lock_guard<std::mutex> lk(mu_);
         cancel_login_locked(HubLoginStatus::Failed, "Server returned an invalid sign-in URL.");
         return;
@@ -1327,41 +1240,53 @@ void HubClient::do_start_login() {
         cancel_login_locked(HubLoginStatus::Cancelled, std::string());
         return;
     }
-    poll_token_ = ptok;
+    wipe_string(poll_token_);
+    poll_token_ = std::move(ptok);
     login_expires_steady_ms_ = now + static_cast<uint64_t>(expires_in) * 1000u;
     next_poll_steady_ms_ = now + static_cast<uint64_t>(kDesktopPollIntervalMs);
     snapshot_.login.status = HubLoginStatus::WaitingBrowser;
     snapshot_.login.login_url = login_url;
+    snapshot_.login.user_code = ucode;
     snapshot_.login.error = opened ? std::string() : "Could not open browser automatically — click Reopen Browser.";
     ++snapshot_.state_generation;
 }
 
 void HubClient::do_poll_login() {
     HttpBaseUrl base_copy;
+    std::string origin_copy;
     std::string ptok;
+    ScopedStringWipe ptok_guard{ptok};
     std::string store_path;
+    bool use_keyring = false;
     {
         std::lock_guard<std::mutex> lk(mu_);
         base_copy = base_;
+        origin_copy = origin_key_;
         ptok = poll_token_;
-        store_path = token_store_path_;
+        store_path = active_store_path_;
+        use_keyring = use_os_keyring_;
     }
     if (ptok.empty()) return;
 
-    AppJson body = AppJson::make_object();
-    body.set("poll_token", AppJson::make_string(ptok));
+    HttpRequest req;
+    ScopedStringWipe req_body_guard{req.body};
+    {
+        AppJson body = AppJson::make_object();
+        body.set("poll_token", AppJson::make_string(ptok));
+        req.body = to_app_json(body);
+    }
     wipe_string(ptok);
 
-    HttpRequest req;
     req.method = "POST";
     req.path = base_copy.base_path + "/hub/desktop/poll";
     req.accept = "application/json";
     req.content_type = "application/json";
-    req.body = to_app_json(body);
     req.timeout_ms = 10000;
     req.require_tls_for_remote = true;
 
-    const HttpResponse resp = http_request_once(base_copy, req, stop_);
+    HttpResponse resp = http_request_once(base_copy, req, stop_);
+    ScopedBytesWipe resp_guard{resp.body};
+    wipe_string(req.body);
     if (stop_.load(std::memory_order_acquire)) return;
 
     const uint64_t now = steady_now_ms();
@@ -1394,8 +1319,8 @@ void HubClient::do_poll_login() {
     }
 
     std::string token = root.get("token").as_string_or("");
+    ScopedStringWipe token_guard{token};
     if (!is_valid_hub_session_token(token)) {
-        wipe_string(token);
         std::lock_guard<std::mutex> lk(mu_);
         cancel_login_locked(HubLoginStatus::Failed, "Server returned an invalid session token.");
         return;
@@ -1404,15 +1329,23 @@ void HubClient::do_poll_login() {
     HubAccount acc;
     HubPlayPass pass;
     hub_parse_me_json(resp.body_text(), acc, pass);
+    if (pass.valid()) pass.origin = origin_copy;
 
-    std::string save_err;
-    (void)hub_token_store_save(store_path, token, &save_err);
+    bool saved = use_keyring && detail::hub_os_keyring_save(origin_copy, token);
+    if (!saved) {
+        std::string save_err;
+        (void)hub_token_store_save_for_origin(store_path, origin_copy, token, &save_err);
+    }
 
     std::lock_guard<std::mutex> lk(mu_);
+    if (origin_key_ != origin_copy) return;
     wipe_string(session_token_);
     session_token_ = std::move(token);
     if (acc.signed_in) snapshot_.account = std::move(acc);
-    if (pass.valid()) snapshot_.play_pass = std::move(pass);
+    if (pass.valid()) {
+        wipe_string(snapshot_.play_pass.pass);
+        snapshot_.play_pass = std::move(pass);
+    }
     cancel_login_locked(HubLoginStatus::Completed, std::string());
     next_me_refresh_steady_ms_ = now + static_cast<uint64_t>(kMeRefreshIntervalMs);
     cmd_reconnect_ws_ = true;

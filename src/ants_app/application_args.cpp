@@ -146,10 +146,12 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                 std::string why;
                 if (!parse_http_base_url(raw, parsed_http, why)) {
                     if (cfg.startup_error.empty()) cfg.startup_error = "--map-server " + raw + ": " + why;
+                } else if (!is_http_origin_allowed(parsed_http)) {
+                    if (cfg.startup_error.empty()) cfg.startup_error = "--map-server " + raw + ": unencrypted http:// is only allowed for loopback addresses in development builds";
                 } else {
                     const std::string normalized = format_http_base_url(parsed_http);
                     if (!is_url_allowed_in_build(normalized)) {
-                        if (cfg.startup_error.empty()) cfg.startup_error = "--map-server " + raw + ": local/loopback server addresses are disabled in release builds";
+                        if (cfg.startup_error.empty()) cfg.startup_error = "--map-server " + raw + ": only https://beta.playants.org is allowed in release builds";
                     } else {
                         cfg.map_server_url = normalized;
                     }
@@ -245,6 +247,11 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                 if (whole_number(target.c_str() + colon + 1, 1, 65535, port)) cfg.net_port = static_cast<uint16_t>(port);
                 else refuse_number(cfg, "--join", target.c_str(), "HOST or HOST:PORT with a port from 1 to 65535");
                 target.resize(colon);
+            }
+            if (ants::RELEASE_BUILD) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--join " + target + ": direct TCP joins are disabled in release builds (only wss://beta.playants.org/ws is permitted)";
+            } else if (net::is_non_canonical_ipv4(target)) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--join " + target + ": non-canonical IPv4 host literals are not allowed";
             }
             cfg.net_address = target;
         } else if (std::strcmp(argv[i], "--join-url") == 0 && i + 1 < argc) {
@@ -396,7 +403,7 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                 if (!parse_server(cfg.server, parsed, why)) {
                     if (cfg.startup_error.empty()) cfg.startup_error = "--server " + cfg.server + ": " + why;
                 } else if (!is_server_allowed_in_build(parsed)) {
-                    if (cfg.startup_error.empty()) cfg.startup_error = "--server " + cfg.server + ": local/loopback server addresses are disabled in release builds";
+                    if (cfg.startup_error.empty()) cfg.startup_error = "--server " + cfg.server + ": non-production and local/loopback server addresses are disabled in release builds";
                 }
             }
         } else if (std::strcmp(argv[i], "--start-menu") == 0) {                // forces the start menu (also headless, with --screenshot: the tests and the screenshots)

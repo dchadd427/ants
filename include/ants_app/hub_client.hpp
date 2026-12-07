@@ -1,9 +1,10 @@
 #pragma once
 
 // Native Ants & Uncles Hub & Discord Auth client:
-// - OS-protected session token storage (Windows DPAPI CryptProtectData/CryptUnprotectData;
-//   POSIX 0600 file in SDL_GetPrefPath; NEVER stored in ants.cfg, logs, or CLI).
-// - Hub-mediated Discord OAuth2 desktop handoff (POST /hub/desktop/start -> origin check ->
+// - Per-origin OS-protected session token storage (Windows DPAPI CryptProtectData/CryptUnprotectData;
+//   macOS Keychain via Security.framework; Linux libsecret via runtime dlopen with hardened POSIX
+//   O_NOFOLLOW|O_EXCL 0600 file fallback; NEVER stored in ants.cfg, logs, or CLI).
+// - Hub-mediated Discord OAuth2 desktop handoff (POST /hub/desktop/start -> origin/path/code check ->
 //   SDL_OpenURL -> poll POST /hub/desktop/poll -> GET /hub/desktop/me 90s refresh for
 //   Protocol 29 play.{name, pass} -> POST /hub/desktop/logout).
 // - Live /hub/ws RFC 6455 Text-frame (0x1) WebSocket client over ants_net TcpStream + TlsClient
@@ -26,6 +27,7 @@
 #include <vector>
 
 #include "ants_app/http_client.hpp"
+#include "ants_app/version.hpp"
 
 namespace ants::app {
 
@@ -44,6 +46,7 @@ struct HubAccount {
 struct HubPlayPass {
     std::string name;
     std::string pass;          // "<unix_ts>.<32hex>" (validated with net::valid_pass_shape)
+    std::string origin;        // canonical issuing Hub origin (e.g. "https://beta.playants.org")
     bool valid() const noexcept { return !name.empty() && !pass.empty(); }
 };
 
@@ -91,6 +94,7 @@ enum class HubLoginStatus : uint8_t {
 struct HubLoginProgress {
     HubLoginStatus status{HubLoginStatus::Idle};
     std::string login_url;     // verified origin URL for "Reopen Browser"
+    std::string user_code;     // optional RFC 8628 confirmation code (e.g. "XXXX-XXXX") shown to the user
     std::string error;
 };
 
@@ -145,17 +149,45 @@ bool hub_parse_ws_message(std::string_view json_text,
 /// Parses `/hub/desktop/me` or `/hub/desktop/poll` account + Protocol 29 `play.{name, pass}` fields.
 bool hub_parse_me_json(std::string_view json_text, HubAccount& account_out, HubPlayPass& play_out);
 
-/// Default OS-specific file path for the encrypted session token (`<SDL_GetPrefPath>/hub_session.dat`).
+/// Canonical Hub origin key ("https://host[:port]" or "http://127.0.0.1:port", without path).
+std::string hub_origin_key(const HttpBaseUrl& base);
+
+/// Default OS-specific file path for the legacy/base session token store (`<SDL_GetPrefPath>/hub_session.dat`).
 std::string default_hub_token_store_path();
 
-/// Persists a validated 32-hex session token using OS protection (Windows DPAPI; POSIX 0600 file).
+/// Origin-scoped session token file path derived from `base_store_path` and `origin` (`hub_session_<16hex>.dat`).
+std::string hub_token_store_path_for_origin(const std::string& base_store_path, const HttpBaseUrl& origin);
+
+/// Persists a validated 32-hex session token using OS protection (Windows DPAPI; hardened POSIX 0600 file).
 bool hub_token_store_save(const std::string& path, const std::string& token, std::string* error = nullptr);
 
-/// Loads and validates a stored 32-hex session token (decrypting DPAPI on Windows).
+/// Persists a validated 32-hex session token bound to `origin` (v2 origin-scoped record).
+bool hub_token_store_save_for_origin(const std::string& path, const std::string& origin, const std::string& token, std::string* error = nullptr);
+
+/// Loads and validates a stored 32-hex session token (decrypting DPAPI on Windows; reads both legacy and v2 records).
 bool hub_token_store_load(const std::string& path, std::string& out_token, std::string* error = nullptr);
+
+/// Loads and validates a stored 32-hex session token ONLY if bound to `expected_origin` (accepts legacy bare tokens ONLY for https://beta.playants.org).
+bool hub_token_store_load_for_origin(const std::string& path,
+                                     const std::string& expected_origin,
+                                     std::string& out_token,
+                                     std::string* error = nullptr,
+                                     bool* was_legacy = nullptr);
 
 /// Removes the stored token file cleanly.
 bool hub_token_store_clear(const std::string& path);
+
+/// Defense-in-depth URL validation before launching an external browser (SDL_OpenURL): allows https:// (or dev-only loopback http://), rejects dangerous schemes/characters.
+bool is_safe_external_url(const std::string& url, bool release_build = ants::RELEASE_BUILD) noexcept;
+
+/// Validates a Hub desktop login URL: must pass is_safe_external_url, match `expected_base` origin, and have exact path/query prefix `<base_path>/hub/login?desktop=<code>`.
+bool is_valid_hub_login_url(const std::string& url, const HttpBaseUrl& expected_base, bool release_build = ants::RELEASE_BUILD) noexcept;
+
+namespace detail {
+bool hub_os_keyring_save(const std::string& origin, const std::string& token);
+bool hub_os_keyring_load(const std::string& origin, std::string& out_token);
+void hub_os_keyring_clear(const std::string& origin);
+}  // namespace detail
 
 /// Incremental RFC 6455 unmasked server Text-frame (0x1) parser (bounded to kHubMaxWsFrameBytes).
 class HubTextFrameParser {
@@ -230,6 +262,7 @@ public:
     /// Thread-safe snapshot for the UI thread.
     HubSnapshot snapshot() const;
     HubPlayPass play_pass() const;
+    std::string origin_url() const;
     bool signed_in() const;
     bool running() const noexcept;
 
@@ -246,7 +279,10 @@ private:
     mutable std::mutex mu_;
     std::condition_variable cv_;
     HttpBaseUrl base_{};
-    std::string token_store_path_;
+    std::string origin_key_;            // canonical "scheme://host[:port]" bound to this HubClient session
+    std::string token_store_path_;      // user/test override path (empty => default origin-scoped path + OS keyring)
+    std::string active_store_path_;     // resolved path for the current origin
+    bool use_os_keyring_{true};         // true unless overridden by set_token_store_path()
     std::function<bool(const std::string&)> url_opener_;
 
     std::atomic<bool> stop_{true};

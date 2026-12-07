@@ -194,8 +194,24 @@ bool HostLobby::all_measured() const noexcept {
     return true;
 }
 
+bool HostLobby::owns(const Connection* connection) const noexcept {
+    if (connection == nullptr) return false;
+    for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
+        if (guests_[s].conn == connection) return true;
+    }
+    for (const Pending& p : pending_) {
+        if (p.conn == connection) return true;
+    }
+    return false;
+}
+
 void HostLobby::add_connection(Connection* connection, uint32_t now_ms, const std::string& address) {
-    if (connection != nullptr) pending_.push_back(Pending{connection, now_ms, address});
+    if (connection == nullptr) return;
+    if (pending_.size() >= kMaxPendingConnections) {
+        connection->close();
+        return;
+    }
+    pending_.push_back(Pending{connection, now_ms, address});
 }
 
 void HostLobby::add_connection(Connection* connection, uint32_t now_ms, const std::string& address, const std::vector<uint8_t>& hello_message, bool created) {

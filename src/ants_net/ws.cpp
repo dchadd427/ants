@@ -759,7 +759,7 @@ WsHandshakeResult ws_parse_handshake(const std::string& request, const WsServerO
 // ------------------------------------------------------------------------------------------------
 // WsConnection
 
-WsConnection::WsConnection(int fd, std::string peer, std::string client_address, uint32_t ping_interval_ms, const std::string& answer, const std::string& early_bytes)
+WsConnection::WsConnection(SocketHandle fd, std::string peer, std::string client_address, uint32_t ping_interval_ms, const std::string& answer, const std::string& early_bytes)
     : fd_(fd), peer_(std::move(peer)), client_address_(std::move(client_address)), ping_interval_ms_(ping_interval_ms), last_send_ms_(now_ms()), parser_(true) {
     out_.assign(answer.begin(), answer.end());              // the 101 goes out before anything the game sends
     if (!early_bytes.empty()) parser_.feed(reinterpret_cast<const uint8_t*>(early_bytes.data()), early_bytes.size());   // frames that came with the request
@@ -768,11 +768,11 @@ WsConnection::WsConnection(int fd, std::string peer, std::string client_address,
 WsConnection::~WsConnection() { close(); }
 
 void WsConnection::release_socket() {
-    if (fd_ < 0) return;
+    if (fd_ == kInvalidSocket) return;
     const socket_t s = static_cast<socket_t>(fd_);
     discard_input(s);
     close_socket(s);
-    fd_ = -1;
+    fd_ = kInvalidSocket;
 }
 
 void WsConnection::fail() {
@@ -788,7 +788,7 @@ void WsConnection::finish(State end_state) {
 }
 
 bool WsConnection::enqueue(WsOpcode opcode, const uint8_t* data, size_t size) {
-    if (fd_ < 0) return false;
+    if (fd_ == kInvalidSocket) return false;
     // a peer that never reads must not make the queue grow without bound
     if (backlog() > kWsMaxBacklogBytes) {
         fail();
@@ -800,7 +800,7 @@ bool WsConnection::enqueue(WsOpcode opcode, const uint8_t* data, size_t size) {
 }
 
 bool WsConnection::flush() {
-    if (fd_ < 0) return false;
+    if (fd_ == kInvalidSocket) return false;
     const socket_t s = static_cast<socket_t>(fd_);
     while (out_pos_ < out_.size()) {
         const auto n = ::send(s, reinterpret_cast<const char*>(out_.data() + out_pos_), static_cast<iolen_t>(std::min<size_t>(out_.size() - out_pos_, 1u << 16)),
@@ -863,7 +863,7 @@ bool WsConnection::drain_parser() {
 }
 
 void WsConnection::pump() {
-    if (fd_ < 0 || state_ != State::Open) return;
+    if (fd_ == kInvalidSocket || state_ != State::Open) return;
     if (!drain_parser()) return;
     bool reset = !flush();                                  // a failed write or read is only noted: what the peer sent before the link broke is read first
     const socket_t s = static_cast<socket_t>(fd_);
@@ -910,7 +910,7 @@ bool WsConnection::poll(std::vector<uint8_t>& message) {
 }
 
 void WsConnection::close() {
-    if (state_ == State::Open && fd_ >= 0) {
+    if (state_ == State::Open && fd_ != kInvalidSocket) {
         // goodbye, best effort: nothing is waited for
         const std::vector<uint8_t> body = ws_close_payload(kWsCloseNormal);
         if (enqueue(WsOpcode::Close, body.data(), body.size())) flush();
@@ -942,13 +942,13 @@ std::unique_ptr<WsListener> WsListener::listen(uint16_t port, bool loopback_only
     socklen_t len = sizeof(bound);
     uint16_t actual = port;
     if (getsockname(s, reinterpret_cast<sockaddr*>(&bound), &len) == 0) actual = ntohs(bound.sin_port);
-    return std::unique_ptr<WsListener>(new WsListener(static_cast<int>(s), actual, options));
+    return std::unique_ptr<WsListener>(new WsListener(static_cast<SocketHandle>(s), actual, options));
 }
 
 WsListener::~WsListener() {
-    if (fd_ >= 0) close_socket(static_cast<socket_t>(fd_));
+    if (fd_ != kInvalidSocket) close_socket(static_cast<socket_t>(fd_));
     for (const Pending& p : pending_) {
-        if (p.fd >= 0) close_socket(static_cast<socket_t>(p.fd));
+        if (p.fd != kInvalidSocket) close_socket(static_cast<socket_t>(p.fd));
     }
     for (const Closing& c : closing_) close_socket(static_cast<socket_t>(c.fd));
 }
@@ -965,7 +965,7 @@ void WsListener::take_in(uint64_t now) {
             continue;
         }
         tune(c);
-        pending_.push_back(Pending{static_cast<int>(c), address_text(reinterpret_cast<sockaddr*>(&peer)), std::string(), now});
+        pending_.push_back(Pending{static_cast<SocketHandle>(c), address_text(reinterpret_cast<sockaddr*>(&peer)), std::string(), now});
     }
 }
 
@@ -980,7 +980,7 @@ void WsListener::refuse(Pending& p, const std::string& response, uint64_t now) {
     } else {
         close_socket(s);
     }
-    p.fd = -1;
+    p.fd = kInvalidSocket;
 }
 
 // Reads what the pending socket has sent and decides what can be decided. True when the entry is done (accepted, refused or dropped).
@@ -997,7 +997,7 @@ bool WsListener::advance(Pending& p, uint64_t now) {
             if (std::memchr(buf, '\n', static_cast<size_t>(n)) != nullptr) judge = true;
         } else if (n == 0 || !(would_block() || interrupted())) {   // the peer left before the handshake was done: nothing to answer
             close_socket(s);
-            p.fd = -1;
+            p.fd = kInvalidSocket;
             return true;
         } else {
             break;
@@ -1008,7 +1008,7 @@ bool WsListener::advance(Pending& p, uint64_t now) {
         const WsHandshakeResult r = ws_parse_handshake(p.request, options_);
         if (r.status == WsHandshakeResult::Status::Accepted) {
             std::unique_ptr<WsConnection> c(new WsConnection(p.fd, p.peer, r.client_address, options_.ping_interval_ms, r.response, p.request.substr(r.consumed)));
-            p.fd = -1;                                              // the connection owns the socket now
+            p.fd = kInvalidSocket;                                  // the connection owns the socket now
             c->pump();                                              // sends the 101 and reads frames that came with the request
             ready_.push_back(std::move(c));
             return true;

@@ -419,7 +419,7 @@ bool Application::start_bootstrap_connect() {
     if (config_.net_platform != 0) menu_conn_.bootstrap_net->set_platform(config_.net_platform);
     if (menu_conn_.create) menu_conn_.bootstrap_net->set_create(*menu_conn_.create);
     if (!config_.net_extra_ca_pem.empty()) menu_conn_.bootstrap_net->set_extra_trusted_ca_pem(config_.net_extra_ca_pem);
-    menu_conn_.bootstrap_net->set_name_pass(effective_name_pass(menu_conn_.name));
+    menu_conn_.bootstrap_net->set_name_pass(effective_name_pass(menu_conn_.name, menu_conn_.server));
     const bool ok = menu_conn_.server.tcp
         ? menu_conn_.bootstrap_net->join(menu_conn_.resolved_address, menu_conn_.server.port, menu_conn_.name,
                                          uint8_t{255}, menu_conn_.room)
@@ -443,7 +443,7 @@ bool Application::start_takeover_connect(uint8_t seat, const net::SeatKey& key) 
     net_->set_client_kind(net::kClientGame);
     if (config_.net_platform != 0) net_->set_platform(config_.net_platform);
     if (!config_.net_extra_ca_pem.empty()) net_->set_extra_trusted_ca_pem(config_.net_extra_ca_pem);
-    net_->set_name_pass(effective_name_pass(menu_conn_.name));
+    net_->set_name_pass(effective_name_pass(menu_conn_.name, menu_conn_.server));
     const bool ok = menu_conn_.server.tcp
         ? net_->join(menu_conn_.resolved_address, menu_conn_.server.port, menu_conn_.name, seat,
                      menu_conn_.room, std::string(), key)
@@ -586,7 +586,7 @@ void Application::pump_menu_connection() {
             if (!config_.net_extra_ca_pem.empty()) net_->set_extra_trusted_ca_pem(config_.net_extra_ca_pem);
             // An encrypted door (the default) joins by its wss URL with the address that the lookup gave; the certificate is checked for the name. A plain TCP server joins by that address.
             const uint8_t seat = menu_conn_.rejoin ? menu_conn_.seat : uint8_t{255};
-            net_->set_name_pass(effective_name_pass(menu_conn_.name));        // (protocol 29: verified Hub play pass when signed in, else --name-pass if matching --name)
+            net_->set_name_pass(effective_name_pass(menu_conn_.name, menu_conn_.server));        // (protocol 29: verified Hub play pass when signed in, else --name-pass if matching --name)
             const bool joined = menu_conn_.server.tcp ? net_->join(menu_conn_.resolved_address, menu_conn_.server.port, menu_conn_.name, seat, menu_conn_.room, std::string(), menu_conn_.key)
                                                       : net_->join_url(server_url(menu_conn_.server), menu_conn_.name, seat, menu_conn_.room, std::string(), menu_conn_.key, menu_conn_.resolved_address);
             if (!joined) {
@@ -657,7 +657,7 @@ void Application::pump_menu_connection() {
                         if (config_.net_platform != 0) net_->set_platform(config_.net_platform);
                         net_->set_create(*menu_conn_.create);
                         if (!config_.net_extra_ca_pem.empty()) net_->set_extra_trusted_ca_pem(config_.net_extra_ca_pem);
-                        net_->set_name_pass(effective_name_pass(menu_conn_.name));
+                        net_->set_name_pass(effective_name_pass(menu_conn_.name, menu_conn_.server));
                         const bool joined = menu_conn_.server.tcp
                             ? net_->join(menu_conn_.resolved_address, menu_conn_.server.port, menu_conn_.name, uint8_t{255}, menu_conn_.room)
                             : net_->join_url(server_url(menu_conn_.server), menu_conn_.name, uint8_t{255}, menu_conn_.room,

@@ -67,6 +67,7 @@
 #include <vector>
 
 #include "ants_net/protocol.hpp"
+#include "ants_net/tcp.hpp"
 #include "ants_net/transport.hpp"
 
 namespace ants::net {
@@ -216,7 +217,7 @@ public:
 
 private:
     friend class WsListener;
-    WsConnection(int fd, std::string peer, std::string client_address, uint32_t ping_interval_ms, const std::string& answer, const std::string& early_bytes);
+    WsConnection(SocketHandle fd, std::string peer, std::string client_address, uint32_t ping_interval_ms, const std::string& answer, const std::string& early_bytes);
     void pump();
     bool drain_parser();
     bool enqueue(WsOpcode opcode, const uint8_t* data, size_t size);
@@ -225,7 +226,7 @@ private:
     void fail();
     void release_socket();
 
-    int fd_{-1};
+    SocketHandle fd_{kInvalidSocket};
     State state_{State::Open};
     std::string peer_;
     std::string client_address_;
@@ -269,22 +270,22 @@ public:
 
 private:
     struct Pending {
-        int fd;
+        SocketHandle fd;
         std::string peer;
         std::string request;            // the bytes received so far
         uint64_t started_ms;
     };
     struct Closing {                    // an answered, refused socket that is read empty for a moment so that the close does not reset the answer
-        int fd;
+        SocketHandle fd;
         uint64_t started_ms;
     };
-    WsListener(int fd, uint16_t port, const WsServerOptions& options) : fd_(fd), port_(port), options_(options) {}
+    WsListener(SocketHandle fd, uint16_t port, const WsServerOptions& options) : fd_(fd), port_(port), options_(options) {}
     void take_in(uint64_t now);
     bool advance(Pending& p, uint64_t now);
     void refuse(Pending& p, const std::string& response, uint64_t now);
     void drain_closing(uint64_t now);
 
-    int fd_;
+    SocketHandle fd_{kInvalidSocket};
     uint16_t port_;
     WsServerOptions options_;
     std::vector<Pending> pending_;

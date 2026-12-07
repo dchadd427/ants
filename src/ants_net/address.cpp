@@ -116,8 +116,101 @@ bool parse_ipv6(const std::string& text, uint8_t out[16]) {
 bool local_v4(const uint8_t* a) {
     const unsigned first = a[0];
     const unsigned second = a[1];
-    return (first == 0 && a[1] == 0 && a[2] == 0 && a[3] == 0) || first == 127 || first == 10 || (first == 172 && second >= 16 && second <= 31) || (first == 192 && second == 168) ||
+    return first == 0 || first == 127 || first == 10 || (first == 172 && second >= 16 && second <= 31) || (first == 192 && second == 168) ||
            (first == 169 && second == 254) || (first == 100 && second >= 64 && second <= 127);
+}
+
+std::string trim_ascii_ws(const std::string& s) {
+    const size_t a = s.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return std::string();
+    return s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1u);
+}
+
+// Strict canonical dotted-quad IPv4 ("a.b.c.d"): exactly 4 decimal parts 0..255 with no leading zeros (e.g. "0177" is rejected).
+bool parse_ipv4_strict_canonical(const std::string& text, uint8_t out[4]) noexcept {
+    size_t i = 0;
+    for (int part = 0; part < 4; ++part) {
+        if (i >= text.size() || text[i] < '0' || text[i] > '9') return false;
+        const size_t start = i;
+        unsigned value = 0;
+        while (i < text.size() && text[i] >= '0' && text[i] <= '9') {
+            value = value * 10u + static_cast<unsigned>(text[i++] - '0');
+            if (i - start > 3u || value > 255u) return false;
+        }
+        if (i - start > 1u && text[start] == '0') return false;
+        out[part] = static_cast<uint8_t>(value);
+        if (part < 3) {
+            if (i >= text.size() || text[i] != '.') return false;
+            ++i;
+        }
+    }
+    return i == text.size();
+}
+
+// Permissive BSD inet_aton IPv4 parser: 1 to 4 dot-separated parts in decimal, octal (leading 0), or hex (0x/0X).
+bool parse_ipv4_permissive(const std::string& text, uint8_t out[4]) noexcept {
+    if (text.empty()) return false;
+    uint64_t parts[4] = {0, 0, 0, 0};
+    int count = 0;
+    size_t i = 0;
+    while (i < text.size()) {
+        if (count >= 4) return false;
+        const size_t start = i;
+        unsigned base = 10u;
+        if (text[i] == '0') {
+            if (i + 1u < text.size() && (text[i + 1u] == 'x' || text[i + 1u] == 'X')) {
+                base = 16u;
+                i += 2u;
+                if (i >= text.size() || text[i] == '.') return false;
+            } else if (i + 1u < text.size() && text[i + 1u] != '.') {
+                base = 8u;
+                ++i;
+            }
+        }
+        uint64_t val = 0;
+        size_t digits = 0;
+        while (i < text.size() && text[i] != '.') {
+            int d = -1;
+            if (base == 16u) d = hex_value(text[i]);
+            else if (base == 8u) d = (text[i] >= '0' && text[i] <= '7') ? (text[i] - '0') : -1;
+            else d = (text[i] >= '0' && text[i] <= '9') ? (text[i] - '0') : -1;
+            if (d < 0) return false;
+            val = val * base + static_cast<uint64_t>(d);
+            if (val > 0xFFFFFFFFull) return false;
+            ++digits;
+            ++i;
+        }
+        if (digits == 0u && i == start) return false;
+        parts[count++] = val;
+        if (i < text.size()) {
+            if (text[i] != '.') return false;
+            ++i;
+            if (i == text.size()) return false;
+        }
+    }
+    if (count == 0) return false;
+    uint32_t addr = 0;
+    if (count == 1) {
+        addr = static_cast<uint32_t>(parts[0]);
+    } else if (count == 2) {
+        if (parts[0] > 0xFFu || parts[1] > 0xFFFFFFu) return false;
+        addr = static_cast<uint32_t>((parts[0] << 24u) | parts[1]);
+    } else if (count == 3) {
+        if (parts[0] > 0xFFu || parts[1] > 0xFFu || parts[2] > 0xFFFFu) return false;
+        addr = static_cast<uint32_t>((parts[0] << 24u) | (parts[1] << 16u) | parts[2]);
+    } else {
+        if (parts[0] > 0xFFu || parts[1] > 0xFFu || parts[2] > 0xFFu || parts[3] > 0xFFu) return false;
+        addr = static_cast<uint32_t>((parts[0] << 24u) | (parts[1] << 16u) | (parts[2] << 8u) | parts[3]);
+    }
+    out[0] = static_cast<uint8_t>((addr >> 24u) & 0xFFu);
+    out[1] = static_cast<uint8_t>((addr >> 16u) & 0xFFu);
+    out[2] = static_cast<uint8_t>((addr >> 8u) & 0xFFu);
+    out[3] = static_cast<uint8_t>(addr & 0xFFu);
+    return true;
+}
+
+bool loopback_or_unspec_v4(const uint8_t v4[4]) noexcept {
+    return v4[0] == 127u || v4[0] == 0u;
 }
 
 }  // namespace
@@ -149,8 +242,62 @@ bool is_local_address(const std::string& numeric_in) {
 // ------------------------------------------------------------------------------------------------
 // The wss (and loopback-only ws) URL
 
-bool is_loopback_host(const std::string& host) noexcept {
+bool is_strict_dev_loopback(const std::string& host) noexcept {
     return host == "127.0.0.1" || host == "localhost" || host == "::1";
+}
+
+bool is_non_canonical_ipv4(const std::string& host_in) noexcept {
+    try {
+        std::string h = trim_ascii_ws(host_in);
+        while (!h.empty() && h.back() == '.') h.pop_back();
+        if (h.empty() || h.find(':') != std::string::npos) return false;
+        uint8_t v4[4];
+        if (!parse_ipv4_permissive(h, v4)) return false;
+        uint8_t canonical[4];
+        return !parse_ipv4_strict_canonical(h, canonical);
+    } catch (...) {
+        return true;
+    }
+}
+
+bool is_loopback_host(const std::string& host_in) noexcept {
+    try {
+        std::string h = trim_ascii_ws(host_in);
+        if (h.size() >= 2u && h.front() == '[' && h.back() == ']') {
+            h = trim_ascii_ws(h.substr(1u, h.size() - 2u));
+        }
+        const size_t zone = h.find('%');
+        if (zone != std::string::npos) h.resize(zone);
+        while (!h.empty() && h.back() == '.') h.pop_back();
+        if (h.empty()) return false;
+        h = lower(std::move(h));
+        if (h == "localhost") return true;
+        if (h.size() > 10u && h.compare(h.size() - 10u, 10u, ".localhost") == 0) return true;
+        if (h.find(':') == std::string::npos) {
+            uint8_t v4[4];
+            if (parse_ipv4_permissive(h, v4)) return loopback_or_unspec_v4(v4);
+            return false;
+        }
+        uint8_t b[16];
+        if (!parse_ipv6(h, b)) return false;
+        bool zeros15 = true;
+        for (int k = 0; k < 15; ++k) zeros15 = zeros15 && b[k] == 0u;
+        if (zeros15 && (b[15] == 0u || b[15] == 1u)) return true;                      // :: and ::1
+        bool zeros8 = true;
+        for (int k = 0; k < 8; ++k) zeros8 = zeros8 && b[k] == 0u;
+        if (zeros8 && b[8] == 0u && b[9] == 0u && b[10] == 0xFFu && b[11] == 0xFFu) {  // ::ffff:a.b.c.d (IPv4-mapped)
+            return loopback_or_unspec_v4(b + 12);
+        }
+        if (zeros8 && b[8] == 0u && b[9] == 0u && b[10] == 0u && b[11] == 0u) {        // ::a.b.c.d (IPv4-compatible)
+            return loopback_or_unspec_v4(b + 12);
+        }
+        if (zeros8 && b[8] == 0xFFu && b[9] == 0xFFu && b[10] == 0u && b[11] == 0u) {  // ::ffff:0:a.b.c.d (RFC 2765 IPv4-translated)
+            return loopback_or_unspec_v4(b + 12);
+        }
+        return false;
+    } catch (...) {
+        return true;
+    }
 }
 
 bool parse_wss_url(const std::string& text, WssUrl& out, std::string& why) {
@@ -200,8 +347,12 @@ bool parse_wss_url(const std::string& text, WssUrl& out, std::string& why) {
             why = "The host name is too long.";
             return false;
         }
+        if (is_non_canonical_ipv4(url.host)) {
+            why = "The address uses a non-canonical IPv4 host literal.";
+            return false;
+        }
     }
-    if (!url.tls && !is_loopback_host(url.host)) {
+    if (!url.tls && !is_strict_dev_loopback(url.host)) {
         why = "ws:// is not encrypted: write wss:// (the game sends no chat line or seat key over an unencrypted WebSocket).";
         return false;
     }

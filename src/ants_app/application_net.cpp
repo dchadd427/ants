@@ -19,6 +19,7 @@
 #include "ants_app/latency_corner.hpp"
 #include "ants_app/net_overlay.hpp"
 #include "ants_app/page_layout.hpp"
+#include "ants_net/address.hpp"
 
 namespace ants::app {
 
@@ -1020,13 +1021,14 @@ bool Application::online_hub_active() const noexcept {
 }
 
 std::string Application::online_services_base_url() const {
+    if (ants::RELEASE_BUILD) return "https://beta.playants.org";
     const ServerAddress& srv = start_menu_.server();
     if (!srv.tcp) {
         const std::string derived = derive_map_server_url(server_url(srv));
         if (!derived.empty()) return derived;
     }
     if (!config_.map_server_url.empty()) return config_.map_server_url;
-    if (srv.tcp && (srv.host == "127.0.0.1" || srv.host == "localhost" || srv.host == "::1")) {
+    if (srv.tcp && net::is_strict_dev_loopback(srv.host)) {
         return "http://127.0.0.1:8080";
     }
     return "https://beta.playants.org";
@@ -1137,12 +1139,16 @@ void Application::sync_online_services() {
             case HubLoginStatus::WaitingBrowser:
                 modal.open = true;
                 modal.stage = ui_3d::HubLoginStage::WaitingForBrowser;
-                modal.status_text = "Finish signing in with Discord in your browser.";
+                modal.status_text = hub.login.user_code.empty()
+                    ? "Finish signing in with Discord in your browser."
+                    : ("Finish signing in with Discord in your browser (code: " + hub.login.user_code + ").");
                 break;
             case HubLoginStatus::Polling:
                 modal.open = true;
                 modal.stage = ui_3d::HubLoginStage::Finalizing;
-                modal.status_text = "Confirming Discord session...";
+                modal.status_text = hub.login.user_code.empty()
+                    ? "Confirming Discord session..."
+                    : ("Confirming Discord session (code: " + hub.login.user_code + ")...");
                 break;
             case HubLoginStatus::Failed:
                 modal.open = true;
@@ -1177,10 +1183,17 @@ void Application::sync_online_services() {
             apply_player_name(hub.account.name);
         }
         if (hub.play_pass.valid() && hub.play_pass.pass != last_applied_play_pass_) {
-            last_applied_play_pass_ = hub.play_pass.pass;
             if (net_ && net_->active() && net_->phase() == net::NetGame::Phase::Room &&
                 net_->room().lobby() && !net_->room().starting()) {
-                net_->request_name(hub.play_pass.name, hub.play_pass.pass);
+                // Only apply play.pass to an active match connection whose server origin matches the Hub that issued it.
+                const std::string active_url = net_->join_target().url;
+                const std::string active_origin = !active_url.empty() ? derive_map_server_url(active_url) : std::string();
+                const bool tls_or_dev_lb = active_url.rfind("wss://", 0) == 0 ||
+                    (!ants::RELEASE_BUILD && active_url.rfind("ws://", 0) == 0 && active_origin == hub.play_pass.origin);
+                if (!active_origin.empty() && active_origin == hub.play_pass.origin && tls_or_dev_lb) {
+                    last_applied_play_pass_ = hub.play_pass.pass;
+                    net_->request_name(hub.play_pass.name, hub.play_pass.pass);
+                }
             }
         }
         const std::string err_key = hub.last_error_code + "|" + hub.last_error;
@@ -1280,14 +1293,24 @@ std::string Application::effective_online_player_name(const std::string& fallbac
     return cleaned.empty() ? std::string("Player") : cleaned;
 }
 
-std::string Application::effective_name_pass(const std::string& player_name) const {
+std::string Application::effective_name_pass(const std::string& player_name, const ServerAddress& target) const {
+    const bool target_is_tls = !target.tcp && target.tls;
+    const bool target_is_dev_loopback = !ants::RELEASE_BUILD && !target.tcp && !target.tls && net::is_strict_dev_loopback(target.host);
 #if !defined(__EMSCRIPTEN__)
-    if (online_hub_started_) {
+    if (online_hub_started_ && (target_is_tls || target_is_dev_loopback)) {
         const HubPlayPass pp = hub_client_.play_pass();
-        if (pp.valid() && pp.name == player_name) return pp.pass;
+        const std::string target_origin = derive_map_server_url(server_url(target));
+        const std::string hub_origin = !pp.origin.empty() ? pp.origin : hub_client_.origin_url();
+        if (pp.valid() && pp.name == player_name && !target_origin.empty() && target_origin == hub_origin) {
+            return pp.pass;
+        }
     }
 #endif
-    return player_name == config_.player_name ? config_.name_pass : std::string();
+    if ((target_is_tls || target_is_dev_loopback || (!ants::RELEASE_BUILD && target.tcp && net::is_loopback_host(target.host))) &&
+        player_name == config_.player_name) {
+        return config_.name_pass;
+    }
+    return std::string();
 }
 
 }  // namespace ants::app

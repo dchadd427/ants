@@ -82,9 +82,12 @@ def make_source(root, version="1.2.3"):
         write(os.path.join(root, planted), "must not be packaged")
 
 
-def make_build(build, version="1.2.3", build_id="abc1234", os_name="windows", program=b"MZ-fake-program"):
+def make_build(build, version="1.2.3", build_id="abc1234", os_name="windows", program=b"MZ-fake-program", release_build=True):
     write(os.path.join(build, "generated", "build_id.cpp"), 'namespace ants {\nconst std::string_view BUILD_ID = "%s";\n}\n' % build_id)
-    write(os.path.join(build, "generated", "ants_app", "version.hpp"), 'inline constexpr std::string_view VERSION_STRING = "v%s";\n' % version)
+    version_text = 'inline constexpr std::string_view VERSION_STRING = "v%s";\n' % version
+    if release_build is not None:
+        version_text += 'inline constexpr bool RELEASE_BUILD = %s;\n' % ("true" if release_build else "false")
+    write(os.path.join(build, "generated", "ants_app", "version.hpp"), version_text)
     name = "ants.exe" if os_name == "windows" else "ants"
     write(os.path.join(build, "src", "ants_app", name), program)
     if os_name == "windows":
@@ -265,6 +268,38 @@ class TheWindowsDownload(Folders):
         released = self.package("windows")
         self.assertEqual(released.returncode, 0, released.stderr)
 
+    def test_check_release_build_fails_closed_on_missing_or_malformed_version_header_even_with_explicit_binary(self):
+        version_hpp = os.path.join(self.build, "generated", "ants_app", "version.hpp")
+        binary = os.path.join(self.build, "src", "ants_app", "ants.exe")
+        # Malformed or missing RELEASE_BUILD definitions must fail closed
+        for bad_header in (
+            'inline constexpr std::string_view VERSION_STRING = "v1.2.3";\n',
+            'inline constexpr std::string_view VERSION_STRING = "v1.2.3";\ninline constexpr bool RELEASE_BUILD = maybe;\n',
+            'inline constexpr std::string_view VERSION_STRING = "v1.2.3";\n// inline constexpr bool RELEASE_BUILD = true;\n',
+            'inline constexpr std::string_view VERSION_STRING = "v1.2.3";\ninline constexpr bool RELEASE_BUILD = true;\ninline constexpr bool RELEASE_BUILD = false;\n',
+        ):
+            with self.subTest(header=bad_header):
+                write(version_hpp, bad_header)
+                with self.assertRaises(pg.PackageError):
+                    pg.check_release_build(pg.Path(self.build))
+                refused = self.package("windows")
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn("ANTS_RELEASE_BUILD=ON", refused.stderr)
+                self.assertFalse(os.path.exists(self.out) and os.listdir(self.out))
+        # Passing --build-id and --binary with a build dir that has no version.hpp must NOT bypass check_release_build
+        empty_build = os.path.join(self.tmp.name, "empty-build")
+        os.makedirs(empty_build, exist_ok=True)
+        with self.assertRaises(pg.PackageError):
+            pg.check_release_build(pg.Path(empty_build))
+        bypass = run_tool("package", "--os", "windows", "--repo", self.root, "--build-dir", empty_build, "--out", self.out,
+                          "--licenses", self.licenses, "--build-id", "deadbeef", "--binary", binary)
+        self.assertNotEqual(bypass.returncode, 0)
+        self.assertIn("ANTS_RELEASE_BUILD=ON", bypass.stderr)
+        self.assertFalse(os.path.exists(self.out) and os.listdir(self.out))
+        allowed = run_tool("package", "--os", "windows", "--repo", self.root, "--build-dir", empty_build, "--out", self.out,
+                           "--licenses", self.licenses, "--build-id", "deadbeef", "--binary", binary, "--allow-dev-build")
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+
 
 class TheDryRun(Folders):
     def test_it_lists_the_files_of_every_system_and_makes_nothing_even_where_nothing_is_built(self):
@@ -333,6 +368,155 @@ class TheGuards(unittest.TestCase):
             self.assertIn(needed, names)
         self.assertTrue(all(os.path.isfile(src) for src, _ in files))
 
+    def test_unpack_rejects_zip_path_traversal_drive_letters_backslashes_and_symlinks_before_extracting(self):
+        bad_names = (
+            "../evil.txt",
+            "Ants-1.2.3/../../evil.txt",
+            "/etc/passwd",
+            "C:/evil.txt",
+            "C:evil.txt",
+            "Ants-1.2.3/file:stream",
+            "Ants-1.2.3\\..\\evil.txt",
+            "..\\evil.txt",
+            "../escape/",
+            "Ants-1.2.3//dup.txt",
+            ".",
+        )
+        for bad_name in bad_names:
+            with self.subTest(zip_entry=bad_name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    archive = pg.Path(tmp) / "Ants-1.2.3-windows-x86_64.zip"
+                    dest = pg.Path(tmp) / "dest"
+                    dest.mkdir()
+                    with zipfile.ZipFile(archive, "w") as z:
+                        good = zipfile.ZipInfo("Ants-1.2.3/ok.txt")
+                        good.external_attr = (stat.S_IFREG | 0o644) << 16
+                        z.writestr(good, b"ok")
+                        evil = zipfile.ZipInfo(bad_name)
+                        evil.external_attr = (stat.S_IFREG | 0o755) << 16
+                        z.writestr(evil, b"evil")
+                    with self.assertRaises(pg.PackageError):
+                        pg.unpack(archive, dest)
+                    self.assertEqual(os.listdir(dest), [], "nothing must be extracted when any member is rejected")
+                    self.assertFalse(os.path.exists(os.path.join(tmp, "evil.txt")))
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = pg.Path(tmp) / "Ants-1.2.3-windows-x86_64.zip"
+            dest = pg.Path(tmp) / "dest"
+            dest.mkdir()
+            with zipfile.ZipFile(archive, "w") as z:
+                link = zipfile.ZipInfo("Ants-1.2.3/link.txt")
+                link.external_attr = (stat.S_IFLNK | 0o777) << 16
+                z.writestr(link, b"../outside")
+            with self.assertRaises(pg.PackageError) as raised:
+                pg.unpack(archive, dest)
+            self.assertIn("link", str(raised.exception))
+            self.assertEqual(os.listdir(dest), [])
+
+    def test_unpack_rejects_tar_path_traversal_drive_letters_backslashes_and_links_before_extracting(self):
+        bad_names = (
+            "../evil.txt",
+            "Ants-1.2.3/../../evil.txt",
+            "/etc/passwd",
+            "C:/evil.txt",
+            "C:evil.txt",
+            "Ants-1.2.3/file:stream",
+            "Ants-1.2.3\\..\\evil.txt",
+            "..\\evil.txt",
+            ".",
+        )
+        for bad_name in bad_names:
+            with self.subTest(tar_entry=bad_name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    archive = pg.Path(tmp) / "Ants-1.2.3-linux-x86_64.tar.gz"
+                    dest = pg.Path(tmp) / "dest"
+                    dest.mkdir()
+                    with tarfile.open(archive, "w:gz") as tar:
+                        ok_info = tarfile.TarInfo("Ants-1.2.3/ok.txt")
+                        ok_info.size = 2
+                        tar.addfile(ok_info, io.BytesIO(b"ok"))
+                        bad_info = tarfile.TarInfo(bad_name)
+                        bad_info.size = 4
+                        tar.addfile(bad_info, io.BytesIO(b"evil"))
+                    with self.assertRaises(pg.PackageError):
+                        pg.unpack(archive, dest)
+                    self.assertEqual(os.listdir(dest), [], "nothing must be extracted when any member is rejected")
+                    self.assertFalse(os.path.exists(os.path.join(tmp, "evil.txt")))
+        for link_type in (tarfile.SYMTYPE, tarfile.LNKTYPE):
+            with self.subTest(link_type=link_type):
+                with tempfile.TemporaryDirectory() as tmp:
+                    archive = pg.Path(tmp) / "Ants-1.2.3-linux-x86_64.tar.gz"
+                    dest = pg.Path(tmp) / "dest"
+                    dest.mkdir()
+                    with tarfile.open(archive, "w:gz") as tar:
+                        link = tarfile.TarInfo("Ants-1.2.3/link.txt")
+                        link.type = link_type
+                        link.linkname = "../outside"
+                        tar.addfile(link)
+                    with self.assertRaises(pg.PackageError) as raised:
+                        pg.unpack(archive, dest)
+                    self.assertIn("link", str(raised.exception))
+                    self.assertEqual(os.listdir(dest), [])
+        # Valid zip and tar.gz archives unpack cleanly into dest
+        with tempfile.TemporaryDirectory() as tmp:
+            src_folder = pg.Path(tmp) / "src"
+            write(str(src_folder / "Original-Ants" / "ants.chd"), b"chd-bytes")
+            write(str(src_folder / "ants"), b"#!/bin/sh\n")
+            write(str(src_folder / pg.WINDOWS_PROGRAM), b"MZ")
+            zip_path = pg.Path(tmp) / "Ants-1.2.3-windows-x86_64.zip"
+            pg.zip_folder(src_folder, "Ants-1.2.3", zip_path, 1700000000, {pg.WINDOWS_PROGRAM})
+            zip_dest = pg.Path(tmp) / "zip_dest"
+            zip_dest.mkdir()
+            names, program, data_root = pg.unpack(zip_path, zip_dest)
+            self.assertIn("Ants-1.2.3/Original-Ants/ants.chd", names)
+            self.assertEqual((data_root / "Original-Ants" / "ants.chd").read_bytes(), b"chd-bytes")
+            self.assertTrue(program.is_file())
+
+            tar_path = pg.Path(tmp) / "Ants-1.2.3-linux-x86_64.tar.gz"
+            pg.targz_folder(src_folder, "Ants-1.2.3", tar_path, 1700000000, {"ants"})
+            tar_dest = pg.Path(tmp) / "tar_dest"
+            tar_dest.mkdir()
+            names, program, data_root = pg.unpack(tar_path, tar_dest)
+            self.assertIn("Ants-1.2.3/Original-Ants/ants.chd", names)
+            self.assertEqual((data_root / "Original-Ants" / "ants.chd").read_bytes(), b"chd-bytes")
+            self.assertTrue(program.is_file())
+
+    def test_check_requires_packaged_binary_to_reject_loopback_server_unless_allow_dev_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = os.path.join(tmp, "source")
+            build = os.path.join(tmp, "build")
+            out = os.path.join(tmp, "dist")
+            licenses = os.path.join(tmp, "licenses")
+            make_source(root)
+            make_licenses(licenses)
+            make_build(build, os_name="windows")
+            made = run_tool("package", "--os", "windows", "--repo", root, "--build-dir", build, "--out", out, "--licenses", licenses)
+            self.assertEqual(made.returncode, 0, made.stderr)
+            archive = pg.Path(out) / "Ants-1.2.3-windows-x86_64.zip"
+
+            def fake_run(cmd, **kwargs):
+                if "--version" in cmd:
+                    return subprocess.CompletedProcess(cmd, 0, "ants v1.2.3 build abc1234 (network protocol 1)\n", "")
+                if "--screenshot" in cmd:
+                    shot = cmd[cmd.index("--screenshot") + 1]
+                    write(shot, b"BM" + b"\x00" * 1_100_000)
+                    font = os.path.join(os.path.dirname(cmd[0]), "Original-Ants", "LibreFranklin-Black.ttf")
+                    return subprocess.CompletedProcess(cmd, 0, "[Renderer] Numbers font: %s\n" % font, "")
+                if "--server" in cmd:
+                    if reject_loopback[0]:
+                        return subprocess.CompletedProcess(cmd, 1, "", "[Application] --server 127.0.0.1:8080: local/loopback server addresses are disabled in release builds\n")
+                    return subprocess.CompletedProcess(cmd, 0, "", "")
+                raise AssertionError("unexpected command: %r" % (cmd,))
+
+            reject_loopback = [True]
+            with unittest.mock.patch.object(pg.subprocess, "run", side_effect=fake_run):
+                self.assertEqual(pg.check(pg.argparse.Namespace(archive=str(archive), allow_dev_build=False)), 0)
+            reject_loopback[0] = False
+            with unittest.mock.patch.object(pg.subprocess, "run", side_effect=fake_run):
+                with self.assertRaises(pg.PackageError) as raised:
+                    pg.check(pg.argparse.Namespace(archive=str(archive), allow_dev_build=False))
+                self.assertIn("ANTS_RELEASE_BUILD=ON", str(raised.exception))
+                self.assertEqual(pg.check(pg.argparse.Namespace(archive=str(archive), allow_dev_build=True)), 0)
+
 
 class TheLinuxDownload(Folders):
     LDD = """\tlinux-vdso.so.1 (0x00007ffd1)
@@ -360,7 +544,7 @@ class TheLinuxDownload(Folders):
     }
 
     def libraries(self, ldd=LDD, needs=NEEDS):
-        return [name for name, _ in pg.linux_libraries(pg.Path("program"), ldd, lambda file: needs.get(str(file), []))]
+        return [name for name, _ in pg.linux_libraries(pg.Path("program"), ldd, lambda file: needs.get(file.as_posix(), []))]
 
     def test_the_libraries_are_what_the_program_needs_that_a_desktop_may_not_have_and_the_systems_own_are_followed_no_further(self):
         # SDL's sound server client is the system's, and so is what that needs (libsndfile): never carried; the C library, the compiler's runtime, OpenGL and X11 are the system's; freetype,
@@ -638,12 +822,28 @@ class TheList(Folders):
 
 
 FAKE_GAME = """#!/bin/sh
-# A stand-in for the game: says its version, and for --headless --screenshot prints the fonts that it "loaded" (on Windows the system's Franklin Gothic comes first, so the face of the labels is
+# A stand-in for the game: says its version, rejects loopback --server in release builds, and for --headless --screenshot prints the fonts that it "loaded" (on Windows the system's Franklin Gothic comes first, so the face of the labels is
 # never the package's) and where the face of its numbers came from, and writes a picture
 here=$(cd "$(dirname "$0")" && pwd)
 case "$1" in --version) echo "ants v%(version)s build abc1234 (network protocol 1)"; exit 0;; esac
 shot=""
-while [ $# -gt 0 ]; do case "$1" in --screenshot) shot="$2"; shift;; esac; shift; done
+server=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --screenshot) shot="$2"; shift;;
+        --server) server="$2"; shift;;
+    esac
+    shift
+done
+if [ -n "$server" ] && [ "%(release_build)s" = "1" ]; then
+    case "$server" in
+        127.*|localhost*|ws://127.*|http://127.*)
+            echo "[Application] --server $server: local/loopback server addresses are disabled in release builds" >&2
+            exit 1
+            ;;
+    esac
+fi
+if [ -z "$shot" ]; then exit 0; fi
 echo "[Renderer] High-quality TrueType font loaded: /Windows/Fonts/framd.ttf"
 echo "[Renderer] Numbers font: %(font)s/Original-Ants/LibreFranklin-Black.ttf"
 %(extra)s
@@ -656,18 +856,26 @@ head -c 1500000 /dev/zero >> "$shot"
 class TheCheck(Folders):
     """What a release does with each download: unpack it, look at the files, start it from another folder."""
 
-    def download(self, version="1.2.3", font="$here", extra=":"):
-        make_build(self.build, os_name="windows", program=(FAKE_GAME % {"version": version, "font": font, "extra": extra}).encode("utf-8"))
+    def download(self, version="1.2.3", font="$here", extra=":", release_build=True):
+        make_build(self.build, os_name="windows", program=(FAKE_GAME % {"version": version, "font": font, "extra": extra, "release_build": "1" if release_build else "0"}).encode("utf-8"))
         result = self.package("windows")
         self.assertEqual(result.returncode, 0, result.stderr)
         return os.path.join(self.out, "Ants-1.2.3-windows-x86_64.zip")
 
-    def check(self, archive):
-        return run_tool("check", archive)
+    def check(self, archive, *extra):
+        return run_tool("check", *extra, archive)
 
     def test_a_download_whose_program_finds_its_data_draws_a_page_and_writes_nothing_passes(self):
         result = self.check(self.download())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_program_that_accepts_loopback_server_fails_check_unless_allow_dev_build_is_passed(self):
+        archive = self.download(release_build=False)
+        refused = self.check(archive)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("ANTS_RELEASE_BUILD=ON", refused.stderr)
+        allowed = self.check(archive, "--allow-dev-build")
+        self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
 
     def test_a_program_that_says_another_version_fails(self):
         result = self.check(self.download(version="1.2.4"))
@@ -827,7 +1035,7 @@ class ThePackagedGame(unittest.TestCase):
         self.assertEqual(made.returncode, 0, made.stderr)
         archives = [n for n in os.listdir(out) if pg.PACKAGE_NAME.match(n)]
         self.assertEqual(len(archives), 1)
-        checked = run_tool("check", os.path.join(out, archives[0]))
+        checked = run_tool("check", "--allow-dev-build", os.path.join(out, archives[0]))
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
 
     def test_the_version_is_the_one_of_the_build(self):

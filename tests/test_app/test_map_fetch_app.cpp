@@ -573,6 +573,7 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(srv.start());
 
         const std::string base_url = "http://127.0.0.1:" + std::to_string(srv.listener->port());
+        ASSERT_TRUE(make_native_map_fetcher("http://beta.playants.org") == nullptr);  // remote cleartext http:// refused
         auto fetcher = make_native_map_fetcher(base_url);
         ASSERT_TRUE(fetcher != nullptr);
 

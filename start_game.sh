@@ -61,12 +61,23 @@ if [ "$PLAYERS" -gt 1 ] && [ "${#PASS[@]}" -gt 0 ]; then
 fi
 
 PORT="${ANTS_PORT:-4001}"
+if [[ ! "$PORT" =~ ^[0-9]{1,5}$ ]] || [ "$((10#$PORT))" -lt 1 ] || [ "$((10#$PORT))" -gt 65535 ]; then
+    echo "[LAUNCHER] ANTS_PORT must be a port number from 1 to 65535." >&2
+    exit 2
+fi
+PORT="$((10#$PORT))"
 BIN="./build/src/ants_app/ants"
 COLORS=(Green Red Blue Black)
 NAMES=(Antonio Buzz Clover Dot Ember Flick Granite Hazel Inky Juniper Kip Lumen Mortimer Nettle Oakley Pebble Quill Rusty Sprig Tango Umber Velvet Wren Zest)
 
 # four different names, drawn at random (a shuffle of the list)
-if [ -n "${ANTS_NAMES_SEED:-}" ]; then RANDOM="$ANTS_NAMES_SEED"; fi
+if [ -n "${ANTS_NAMES_SEED:-}" ]; then
+    if [[ "$ANTS_NAMES_SEED" =~ ^[0-9]+$ ]]; then
+        RANDOM="$((10#$ANTS_NAMES_SEED))"
+    else
+        echo "[LAUNCHER] Ignoring invalid ANTS_NAMES_SEED (must be a non-negative integer)." >&2
+    fi
+fi
 pool=("${NAMES[@]}")
 i=${#pool[@]}
 while [ "$i" -gt 1 ]; do
@@ -218,10 +229,10 @@ trap cleanup INT TERM EXIT
 
 window_args 0
 "$BIN" "${WINDOW_ARGS[@]}" &
-PIDS+=($!)
+PIDS+=("$!")
 
 # the guests connect when the room is open (it takes the host a moment to make its window and listen)
-for _ in $(seq 1 50); do
+for ((_attempt = 0; _attempt < 50; _attempt++)); do
     if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then break; fi
     kill -0 "${PIDS[0]}" 2>/dev/null || { echo "[LAUNCHER] The host window closed before the room was open." >&2; exit 1; }
     sleep 0.2
@@ -231,7 +242,7 @@ sleep 0.3
 for ((n = 1; n < PLAYERS; n++)); do
     window_args "$n"
     "$BIN" "${WINDOW_ARGS[@]}" &
-    PIDS+=($!)
+    PIDS+=("$!")
 done
 
 wait
