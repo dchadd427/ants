@@ -19,8 +19,11 @@ public:
     FakeHost() {
         values[gm::kMaster] = 100;
         values[gm::kMusic] = 65;
-        values[gm::kEffects] = 99;
+        values[gm::kEffects] = 100;
+        values[gm::kCantGoVolume] = 50;
         values[gm::kMute] = 0;
+        values[gm::kDisplayMode] = 0;
+        values[gm::kResolution] = 0;
         values[gm::kAntHealth] = 0;
         values[gm::kHealthStyle] = 0;
         values[gm::kHealthChanges] = 1;
@@ -51,6 +54,14 @@ public:
     }
     bool fullscreen() override { return full; }
     std::string version() override { return "v9.9.9"; }
+    std::vector<std::string> choices(int id) override {
+        if (id == gm::kResolution) return {"1920 x 1080", "1600 x 900", "1280 x 720"};
+        return {};
+    }
+    bool enabled(int id) override {
+        if (id == gm::kResolution) return values[gm::kDisplayMode] != static_cast<int>(gm::DisplayMode::Borderless);
+        return true;
+    }
 
     struct Set {
         int id, value;
@@ -154,12 +165,12 @@ int test_menu_panel(int& checks) {
         const std::vector<Item> list = rig.items();
         size_t tabs = 0;
         for (const Item& it : list) tabs += it.part == Part::Tab ? 1u : 0u;
-        check(tabs == 4 && find_item(list, Part::Resume) != nullptr && find_item(list, Part::Leave) != nullptr,
-              "a match: four sections, Resume, and Leave game");
+        check(tabs == 5 && find_item(list, Part::Resume) != nullptr && find_item(list, Part::Leave) != nullptr,
+              "a match: five sections (Sound, Video, Interface, Controls, Game), Resume, and Leave game");
         Rig watch(true);
         size_t watch_tabs = 0;
         for (const Item& it : watch.items()) watch_tabs += it.part == Part::Tab ? 1u : 0u;
-        check(watch_tabs == 3, "a recording: three sections (no Game)");
+        check(watch_tabs == 4, "a recording: four sections (no Game)");
         check(rig.items().size() > 0 && Rig().panel.items().size() == list.size(), "the same walk gives the same places");
         GameMenuPanel closed(rig.host);
         check(closed.items().empty() && !closed.on_key(SDLK_ESCAPE, false) && !closed.on_mouse_down(10, 10, kLeft), "a panel that is closed has no places and takes nothing");
@@ -171,9 +182,10 @@ int test_menu_panel(int& checks) {
         const std::vector<Item> list = rig.items();
         const Item* master = find_item(list, Part::Slider, gm::kMaster);
         const Item* music = find_item(list, Part::Slider, gm::kMusic);
-        check(master != nullptr && music != nullptr && find_item(list, Part::Word, gm::kMute, 0) != nullptr && find_item(list, Part::Word, gm::kMute, 1) != nullptr, "Sound: three sliders and Mute's two words");
+        const Item* cant_go = find_item(list, Part::Slider, gm::kCantGoVolume);
+        check(master != nullptr && music != nullptr && cant_go != nullptr && find_item(list, Part::Word, gm::kMute, 0) != nullptr && find_item(list, Part::Word, gm::kMute, 1) != nullptr, "Sound: four sliders (including Ant can't-go volume) and Mute's two words");
         if (master != nullptr && music != nullptr) {
-            // the thumb is 49 units wide and the pointer is its middle: the value 0 is 24 units in from the track's left end, the value 99 is 25 in from its right end
+            // the thumb is 49 units wide and the pointer is its middle: the value 0 is 24 units in from the track's left end, the value 100 is 25 in from its right end
             const double unit = rig.panel.scale().f;
             const auto at_share = [&](const Item* track, double share) { return track->rect.x + static_cast<int32_t>(std::lround(24.0 * unit + share * (track->rect.w - 49.0 * unit))); };
             const LayoutPoint a = middle(master->rect);
@@ -182,13 +194,13 @@ int test_menu_panel(int& checks) {
             check(!rig.host.sets.empty() && rig.host.sets.back().id == gm::kMaster && !rig.host.sets.back().save, "a press on Master volume's track is heard at once, not kept");
             rig.panel.on_mouse_move(at_share(master, 0.25), a.y);
             const int quarter = rig.host.sets.back().value;
-            check(quarter >= 20 && quarter <= 30 && !rig.host.sets.back().save, "dragged to the quarter: about 25 of 99, not kept");
+            check(quarter >= 20 && quarter <= 30 && !rig.host.sets.back().save, "dragged to the quarter: about 25 of 100, not kept");
             rig.panel.on_mouse_move(master->rect.x - 500, a.y);
             check(rig.host.sets.back().value == 0, "dragged past the left end: 0");
             rig.panel.on_mouse_move(master->rect.right() + 500, a.y);
-            check(rig.host.sets.back().value == 99, "dragged past the right end: 99");
+            check(rig.host.sets.back().value == 100, "dragged past the right end: 100");
             rig.panel.on_mouse_up(at_share(master, 0.5), a.y, kLeft);
-            check(rig.host.sets.back().id == gm::kMaster && rig.host.sets.back().save && rig.host.sets.back().value >= 45 && rig.host.sets.back().value <= 54, "the release keeps it where the pointer is: about half");
+            check(rig.host.sets.back().id == gm::kMaster && rig.host.sets.back().save && rig.host.sets.back().value >= 45 && rig.host.sets.back().value <= 55, "the release keeps it where the pointer is: about half");
             rig.host.sets.clear();
             const LayoutPoint m = middle(music->rect);
             rig.panel.on_mouse_down(m.x, m.y, kLeft);
@@ -204,9 +216,10 @@ int test_menu_panel(int& checks) {
         // a switch: a press and a release on the word; a release elsewhere does nothing
         rig.host.sets.clear();
         const std::vector<Item> mute_items = rig.items();
-        const Item* off = find_item(mute_items, Part::Word, gm::kMute, 1);
-        const Item* on = find_item(mute_items, Part::Word, gm::kMute, 0);
+        const Item* off = find_item(mute_items, Part::Word, gm::kMute, 0);
+        const Item* on = find_item(mute_items, Part::Word, gm::kMute, 1);
         if (off != nullptr && on != nullptr) {
+            check(off->rect.x < on->rect.x, "a switch places Off on the left and On on the right (2D)");
             const LayoutPoint p = middle(on->rect);
             rig.panel.on_mouse_down(p.x, p.y, kLeft);
             rig.panel.on_mouse_up(p.x - 400, p.y + 100, kLeft);
@@ -215,6 +228,20 @@ int test_menu_panel(int& checks) {
             check(rig.host.sets.size() == 1 && rig.host.sets[0].id == gm::kMute && rig.host.sets[0].value == 1 && rig.host.sets[0].save, "...and a click on On is the value 1, kept");
             click(rig.panel, off->rect);
             check(rig.host.sets.back().value == 0, "...a click on Off is the value 0");
+        }
+        {   // 3D panel also places Off on the left (word 0) and On on the right (word 1)
+            Rig rig3d;
+            rig3d.panel.set_style_3d(true);
+            const std::vector<Item> mute3d = rig3d.items();
+            const Item* off3 = find_item(mute3d, Part::Word, gm::kMute, 0);
+            const Item* on3 = find_item(mute3d, Part::Word, gm::kMute, 1);
+            check(off3 != nullptr && on3 != nullptr && off3->rect.x < on3->rect.x, "a switch places Off on the left and On on the right (3D)");
+            if (on3 != nullptr && off3 != nullptr) {
+                click(rig3d.panel, on3->rect);
+                check(rig3d.host.values[gm::kMute] == 1, "3D click on On (right) sets value 1");
+                click(rig3d.panel, off3->rect);
+                check(rig3d.host.values[gm::kMute] == 0, "3D click on Off (left) sets value 0");
+            }
         }
         // the right button does nothing
         rig.host.sets.clear();
@@ -226,27 +253,59 @@ int test_menu_panel(int& checks) {
         }
     }
 
-    // ---- the Video section: choices (the word's index), Show FPS and Show ping, and the rows' order
+    // ---- the Video section (Display mode, Resolution stepper, Graphics quality, Shadows) and Interface section (HUD, health, overlays, camera)
     {
         Rig rig;
         rig.tab(1);
         check(rig.panel.tab() == 1, "a click on Video opens it");
-        // the section holds more rows than the well shows: scroll to each row that a test needs
+        const std::vector<Item> vlist = rig.items();
+        check(find_item(vlist, Part::Word, gm::kDisplayMode, 0) != nullptr && find_item(vlist, Part::Word, gm::kDisplayMode, 1) != nullptr && find_item(vlist, Part::Word, gm::kDisplayMode, 2) != nullptr,
+              "Video: Display mode has Windowed, Borderless, Fullscreen");
+        check(find_item(vlist, Part::Word, gm::kGraphicsQuality, 0) != nullptr && find_item(vlist, Part::Word, gm::kShadows, 0) != nullptr,
+              "Video: Graphics quality and Shadows are present");
+        check(find_item(vlist, Part::Button, gm::kFullscreen) == nullptr && find_item(vlist, Part::Word, gm::kPicture) == nullptr && find_item(vlist, Part::Word, gm::kLockMouse) == nullptr,
+              "Video: browser-only Fullscreen, Picture shape and Fullscreen mouse are absent on desktop");
+        // Resolution Kind::Cycle stepper works in Windowed mode and dims/disables in Borderless
+        const Item* res_next = find_item(vlist, Part::StepNext, gm::kResolution);
+        const Item* res_prev = find_item(vlist, Part::StepPrev, gm::kResolution);
+        check(res_next != nullptr && res_prev != nullptr, "Video: Resolution stepper < and > are clickable in Windowed mode");
+        if (res_next != nullptr && res_prev != nullptr) {
+            rig.host.sets.clear();
+            click(rig.panel, res_next->rect);
+            check(rig.host.sets.size() == 1 && rig.host.sets[0].id == gm::kResolution && rig.host.sets[0].value == 1 && rig.host.sets[0].save,
+                  "clicking > steps Resolution forward to index 1");
+            click(rig.panel, res_prev->rect);
+            check(rig.host.sets.back().id == gm::kResolution && rig.host.sets.back().value == 0, "clicking < steps Resolution back to index 0");
+            click(rig.panel, res_prev->rect);
+            check(rig.host.sets.back().id == gm::kResolution && rig.host.sets.back().value == 2, "clicking < at 0 wraps to last resolution");
+        }
+        // Switching Display mode to Borderless (word 1) disables Resolution stepper
+        const Item* borderless = find_item(vlist, Part::Word, gm::kDisplayMode, 1);
+        if (borderless != nullptr) {
+            click(rig.panel, borderless->rect);
+            check(rig.host.values[gm::kDisplayMode] == 1, "clicking Borderless sets Display mode to 1");
+            const std::vector<Item> after = rig.items();
+            check(find_item(after, Part::StepNext, gm::kResolution) == nullptr && find_item(after, Part::StepPrev, gm::kResolution) == nullptr,
+                  "Resolution stepper is disabled in Borderless mode");
+        }
+
+        // Interface tab (index 2): holds HUD, health, overlays, and camera rows
+        rig.tab(2);
+        check(rig.panel.tab() == 2, "a click on Interface opens it");
         std::vector<int> seen;
         for (int step = 0; step < 12; ++step) {
             for (const Item& it : rig.items()) {
-                if (it.part == Part::Word && std::find(seen.begin(), seen.end(), it.row) == seen.end()) seen.push_back(it.row);
+                if ((it.part == Part::Word || it.part == Part::Slider) && std::find(seen.begin(), seen.end(), it.row) == seen.end()) seen.push_back(it.row);
             }
             rig.panel.on_wheel(-1);
         }
         const auto order = [&](int a, int b) { return std::find(seen.begin(), seen.end(), a) < std::find(seen.begin(), seen.end(), b); };
         check(std::find(seen.begin(), seen.end(), gm::kShowFps) != seen.end() && std::find(seen.begin(), seen.end(), gm::kShowPing) != seen.end() && order(gm::kHealthChanges, gm::kShowFps) && order(gm::kShowFps, gm::kShowPing) && order(gm::kShowPing, gm::kHudArt),
-              "Video, scrolled: Show FPS, then Show ping, in the table's order");
-        check(std::find(seen.begin(), seen.end(), gm::kPicture) == seen.end() && std::find(seen.begin(), seen.end(), gm::kLockMouse) == seen.end(), "the browser's rows (the picture's shape, the fullscreen mouse) are not in the desktop's panel");
-        {   // 3D Settings menu hides the Classic/New 2D HUD art toggle
+              "Interface, scrolled: Show FPS, Show ping, HUD art, in the table's order");
+        {   // 3D Settings Interface tab hides the Classic/New 2D HUD art toggle
             Rig rig3d;
             rig3d.panel.set_style_3d(true);
-            rig3d.tab(1);
+            rig3d.tab(2);
             bool saw_hud_art = false;
             for (int step = 0; step < 12; ++step) {
                 for (const Item& it : rig3d.items()) {
@@ -254,16 +313,11 @@ int test_menu_panel(int& checks) {
                 }
                 rig3d.panel.on_wheel(-1);
             }
-            check(!saw_hud_art, "3D Settings Video tab hides the Classic/New 2D HUD art switch");
+            check(!saw_hud_art, "3D Settings Interface tab hides the Classic/New 2D HUD art switch");
         }
         // a choice: Hurt ants, All ants, Off: the word's index
         rig.panel.on_wheel(100);
         rig.host.sets.clear();
-        const std::vector<Item> list = rig.items();
-        const Item* all = find_item(list, Part::Word, gm::kAntHealth, 1);
-        if (all == nullptr) {
-            rig.panel.on_wheel(-1);
-        }
         for (int guard = 0; guard < 12 && find_item(rig.items(), Part::Word, gm::kAntHealth, 2) == nullptr; ++guard) rig.panel.on_wheel(-1);
         const std::vector<Item> health_items = rig.items();
         const Item* off = find_item(health_items, Part::Word, gm::kAntHealth, 2);
@@ -272,46 +326,27 @@ int test_menu_panel(int& checks) {
             click(rig.panel, off->rect);
             check(rig.host.sets.size() == 1 && rig.host.sets[0].id == gm::kAntHealth && rig.host.sets[0].value == 2 && rig.host.sets[0].save, "a click on the third word is the value 2");
         }
-        // Show FPS: On is the value 1
+        // Show FPS: On (word 1, right) is the value 1
         rig.host.sets.clear();
-        for (int guard = 0; guard < 24 && find_item(rig.items(), Part::Word, gm::kShowFps, 0) == nullptr; ++guard) rig.panel.on_wheel(guard < 12 ? 1 : -1);
+        for (int guard = 0; guard < 24 && find_item(rig.items(), Part::Word, gm::kShowFps, 1) == nullptr; ++guard) rig.panel.on_wheel(guard < 12 ? 1 : -1);
         const std::vector<Item> fps_items = rig.items();
-        const Item* fps_on = find_item(fps_items, Part::Word, gm::kShowFps, 0);
-        check(fps_on != nullptr, "Show FPS has its On and Off");
+        const Item* fps_on = find_item(fps_items, Part::Word, gm::kShowFps, 1);
+        check(fps_on != nullptr, "Show FPS has its Off and On");
         if (fps_on != nullptr) {
             click(rig.panel, fps_on->rect);
             check(rig.host.sets.size() == 1 && rig.host.sets[0].id == gm::kShowFps && rig.host.sets[0].value == 1, "a click on Show FPS's On is the value 1");
         }
     }
 
-    // ---- the Controls list, the Game section's buttons and its Version
+    // ---- the Controls list, the Game section's switch and its Version
     {
         Rig rig;
-        rig.tab(2);
-        check(find_item(rig.items(), Part::Slider) == nullptr && find_item(rig.items(), Part::Word) == nullptr && rig.panel.tab() == 2, "Controls: a list to read, nothing to press but the tabs");
         rig.tab(3);
+        check(find_item(rig.items(), Part::Slider) == nullptr && find_item(rig.items(), Part::Word) == nullptr && rig.panel.tab() == 3, "Controls: a list to read, nothing to press but the tabs");
+        rig.tab(4);
         const std::vector<Item> list = rig.items();
         check(find_item(list, Part::Word, gm::kChat, 0) != nullptr && find_item(list, Part::Button) == nullptr,
-              "Game: Participate in chat switch only (no Quick help button; Fullscreen is in Video)");
-        Rig video;
-        video.tab(1);
-        const std::vector<Item> video_items = video.items();
-        const Item* fullscreen = find_item(video_items, Part::Button, gm::kFullscreen);
-        check(fullscreen != nullptr, "Video: a Fullscreen button");
-        if (fullscreen != nullptr) {
-            click(video.panel, fullscreen->rect);
-            check(video.panel.is_open() && video.host.acts == std::vector<int>{gm::kActFullscreen} && video.host.full, "Fullscreen is the game's act, and the menu stays up");
-            ArtSpy spy(arc);
-            spy.face_ready = true;
-            spy.dialog_face = true;
-            video.panel.render(spy, &art, 0);
-            bool leave_word = false, enter_word = false;
-            for (const auto& f : spy.lines) {
-                leave_word = leave_word || f.text == "Leave fullscreen";
-                enter_word = enter_word || f.text == "Enter fullscreen";
-            }
-            check(leave_word && !enter_word, "...and the button says what it does now: Leave fullscreen");
-        }
+              "Game: Participate in chat switch only");
     }
 
     // ---- the keys: Esc closes (not a held one), Enter is Resume, Up and Down walk the sections
@@ -325,7 +360,7 @@ int test_menu_panel(int& checks) {
         rig.panel.on_key(SDLK_UP, false);
         check(rig.panel.tab() == 0, "Up moves back, and stops at the first");
         for (int i = 0; i < 9; ++i) rig.panel.on_key(SDLK_DOWN, false);
-        check(rig.panel.tab() == 3, "...and Down at the last");
+        check(rig.panel.tab() == 4, "...and Down at the last (Game, tab 4)");
         rig.panel.on_key(SDLK_ESCAPE, true);
         check(rig.panel.is_open(), "a held Esc (a repeat) does not close it");
         rig.panel.on_key(SDLK_ESCAPE, false);
@@ -396,10 +431,10 @@ int test_menu_panel(int& checks) {
     // ---- the scroll: the rows that the well shows, the rows that it does not are not clickable
     {
         Rig rig;
-        rig.tab(1);
+        rig.tab(2);
         const std::vector<Item> top = rig.items();
         const int rows_in_view = static_cast<int>(std::count_if(top.begin(), top.end(), [](const Item& it) { return it.part == Part::Word || it.part == Part::Button || it.part == Part::Slider; }));
-        check(rows_in_view > 0 && find_item(top, Part::Word, gm::kHudArt) == nullptr, "Video: the first rows are in the well, the last one is below it (not a place to click)");
+        check(rows_in_view > 0 && find_item(top, Part::Slider, gm::kCursorSize) == nullptr, "Interface: the first rows are in the well, the last one is below it (not a place to click)");
         rig.panel.on_wheel(1);
         check(rig.panel.scroll() == 0, "a wheel up at the top stays at the top");
         for (int i = 0; i < 26; ++i) rig.panel.on_wheel(-1);
@@ -412,7 +447,7 @@ int test_menu_panel(int& checks) {
         // every place is inside the panel, and a row's places are inside the well
         bool inside = true;
         const LayoutRect panel = rig.panel.panel_rect();
-        for (int t = 0; t < 4; ++t) {
+        for (int t = 0; t < 5; ++t) {
             rig.tab(t);
             for (int s = 0; s < 14; ++s) {
                 for (const Item& it : rig.items()) inside = inside && it.rect.x >= panel.x && it.rect.y >= panel.y && it.rect.right() <= panel.right() && it.rect.bottom() <= panel.bottom() && it.rect.w > 0 && it.rect.h > 0;
@@ -433,7 +468,7 @@ int test_menu_panel(int& checks) {
             rig.panel.set_picture(960, 540, output);
             rig.panel.render(spy, &art, 100);
             const std::string at = std::string(output == 1.0 ? "1x" : "2x") + ": ";
-            check(!spy.copies.empty() && copies_with_prefix(spy, art, "panel_") > 0 && copies_with_prefix(spy, art, "sc_well_") > 0 && copies_with_prefix(spy, art, "sc_sm_") > 0 && copies_with_prefix(spy, art, "op_thumb_") == 3, at + "drawn with the HUD art: the panel, the well, the steel buttons, three thumbs");
+            check(!spy.copies.empty() && copies_with_prefix(spy, art, "panel_") > 0 && copies_with_prefix(spy, art, "sc_well_") > 0 && copies_with_prefix(spy, art, "sc_sm_") > 0 && copies_with_prefix(spy, art, "op_thumb_") == 4, at + "drawn with the HUD art: the panel, the well, the steel buttons, four thumbs");
             check(copies_of(spy, art, "op_on_up") + copies_of(spy, art, "op_on_chosen") == 1 && copies_of(spy, art, "op_off_chosen") == 1, at + "Mute: its On and Off, Off chosen");
             bool sheets_ok = spy.sheets.size() >= 2 && spy.sheets.front() == game_menu_scale(960, 540, output).sheet && spy.sheets.back() == 0;
             check(sheets_ok, at + "the sheet of the unit is chosen for the panel, and the choice is given back");
@@ -468,7 +503,7 @@ int test_menu_panel(int& checks) {
         }
         {   // the pane is clipped: a row that the scroll puts half out of the well is cut at its edge, and the clip is given back
             Rig rig;
-            rig.tab(1);
+            rig.tab(2);
             rig.panel.on_wheel(-1);
             ArtSpy spy(arc);
             rig.panel.render(spy, &art, 0);
@@ -491,7 +526,7 @@ int test_menu_panel(int& checks) {
         }
         {   // the version row
             Rig rig;
-            rig.tab(3);
+            rig.tab(4);
             ArtSpy spy(arc);
             rig.panel.render(spy, &art, 0);
             bool version = false;

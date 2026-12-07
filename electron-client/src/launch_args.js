@@ -430,21 +430,38 @@ function buildGameArgs(options, settings, policyOpts) {
     args.push('--team-colors', teamColorsSpec);
   }
 
-  const wantFullscreen =
-    opts.fullscreen === true
-      ? true
-      : opts.windowed === true
-      ? false
-      : cfg.displayMode !== 'windowed';
+  const validDisplayModes = new Set(['windowed', 'borderless', 'fullscreen']);
+  const optDispMode = typeof opts.displayMode === 'string' ? opts.displayMode.trim().toLowerCase() : '';
+  const cfgDispMode = typeof cfg.displayMode === 'string' ? cfg.displayMode.trim().toLowerCase() : '';
+  let displayMode = 'borderless';
+  if (validDisplayModes.has(optDispMode)) {
+    displayMode = optDispMode;
+  } else if (opts.windowed === true && opts.fullscreen !== true) {
+    displayMode = 'windowed';
+  } else if (opts.fullscreen === true) {
+    displayMode = cfgDispMode === 'borderless' || cfgDispMode === 'fullscreen' ? cfgDispMode : 'borderless';
+  } else if (validDisplayModes.has(cfgDispMode)) {
+    displayMode = cfgDispMode;
+  }
 
-  if (wantFullscreen) {
-    args.push('--fullscreen');
-  } else {
+  const winSize = opts.windowSize || cfg.resolution;
+  const validWinSize =
+    typeof winSize === 'string' && /^\d{3,5}[x,]\d{3,5}$/i.test(winSize.trim())
+      ? winSize.trim().toLowerCase().replace(',', 'x')
+      : '';
+
+  if (displayMode === 'windowed') {
     args.push('--windowed');
-    const winSize = opts.windowSize || cfg.resolution;
-    if (typeof winSize === 'string' && /^\d{3,5}[x,]\d{3,5}$/i.test(winSize.trim())) {
-      args.push('--window-size', winSize.trim().toLowerCase());
+    if (validWinSize) {
+      args.push('--window-size', validWinSize);
     }
+  } else if (displayMode === 'fullscreen') {
+    args.push('--display-mode', 'fullscreen');
+    if (validWinSize) {
+      args.push('--window-size', validWinSize);
+    }
+  } else {
+    args.push('--display-mode', 'borderless');
   }
 
   const displayIdx =

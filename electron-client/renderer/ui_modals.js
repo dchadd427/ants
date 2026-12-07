@@ -63,7 +63,7 @@
     let hostPromptSlot = null;
 
     function setSettingsTab(tab) {
-      const valid = ['appearance', 'audio', 'video', 'gameplay', 'account', 'credits'];
+      const valid = ['appearance', 'audio', 'video', 'interface', 'gameplay', 'account', 'credits'];
       settingsTab = valid.includes(tab) ? tab : 'appearance';
       $('settingsNav').querySelectorAll('.s-nav-item').forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.stab === settingsTab);
@@ -71,6 +71,7 @@
       $('stabAppearance').classList.toggle('hidden', settingsTab !== 'appearance');
       $('stabAudio').classList.toggle('hidden', settingsTab !== 'audio');
       $('stabVideo').classList.toggle('hidden', settingsTab !== 'video');
+      if ($('stabInterface')) $('stabInterface').classList.toggle('hidden', settingsTab !== 'interface');
       $('stabGameplay').classList.toggle('hidden', settingsTab !== 'gameplay');
       $('stabAccount').classList.toggle('hidden', settingsTab !== 'account');
       $('stabCredits').classList.toggle('hidden', settingsTab !== 'credits');
@@ -192,13 +193,25 @@
       $('valSoundVol').textContent = `${g.soundVolume}%`;
       $('sliderMusicVol').value = String(g.musicVolume);
       $('valMusicVol').textContent = `${g.musicVolume}%`;
+      if ($('sliderCantGoVol')) {
+        const cantGo = g.cantGoVolume !== undefined ? g.cantGoVolume : 50;
+        $('sliderCantGoVol').value = String(cantGo);
+        $('valCantGoVol').textContent = `${cantGo}%`;
+      }
 
       // Video
-      const dispMode = g.fullscreen === false ? 'windowed' : (s.displayMode || 'fullscreen');
+      const validModes = ['windowed', 'borderless', 'fullscreen'];
+      const rawMode = String(s.displayMode || g.displayMode || (g.fullscreen === false ? 'windowed' : 'borderless')).toLowerCase();
+      const dispMode = validModes.includes(rawMode) ? rawMode : 'borderless';
       $('setDisplayModeGroup').querySelectorAll('.seg-btn').forEach((b) => {
         b.classList.toggle('active', b.dataset.value === dispMode);
       });
-      $('setResolution').value = s.resolution || '1920x1080';
+      const resSelect = $('setResolution');
+      resSelect.value = g.resolution || s.resolution || '1920x1080';
+      resSelect.disabled = dispMode === 'borderless';
+      if ($('lblResolution')) {
+        $('lblResolution').textContent = dispMode === 'borderless' ? 'Resolution (Native in Borderless)' : 'Resolution';
+      }
       $('setAspectRatio').value = g.aspect || '16:9';
 
       const monSelect = $('setMonitor');
@@ -256,8 +269,12 @@
       } catch (_err) {
         gameSettingsDraft = { ...ctx.platform.DEFAULT_GAME_SETTINGS };
       }
-      // Keep display mode aligned with settings.ini fullscreen key.
-      settingsDraft.displayMode = gameSettingsDraft.fullscreen === false ? 'windowed' : 'fullscreen';
+      // Keep display mode & resolution aligned with settings.ini.
+      const loadedMode = String(gameSettingsDraft.displayMode || (gameSettingsDraft.fullscreen === false ? 'windowed' : 'borderless')).toLowerCase();
+      settingsDraft.displayMode = ['windowed', 'borderless', 'fullscreen'].includes(loadedMode) ? loadedMode : 'borderless';
+      if (gameSettingsDraft.resolution) {
+        settingsDraft.resolution = gameSettingsDraft.resolution;
+      }
       settingsDraft.graphicsQuality = gameSettingsDraft.graphicsQuality || ctx.platform.DEFAULT_GAME_SETTINGS.graphicsQuality;
       settingsDraft.shadows = gameSettingsDraft.shadows !== false;
       settingsDraft.zoomEnabled = gameSettingsDraft.zoomEnabled !== false;
@@ -283,14 +300,21 @@
 
     async function saveSettingsModal() {
       const playerName = $('setPlayerName').value.trim() || 'Player';
-      const isFullscreen = settingsDraft.displayMode !== 'windowed';
+      const dispMode = ['windowed', 'borderless', 'fullscreen'].includes(String(settingsDraft.displayMode || '').toLowerCase())
+        ? String(settingsDraft.displayMode).toLowerCase()
+        : 'borderless';
+      const isFullscreen = dispMode !== 'windowed';
       const chosenTheme = normalizeThemeId(settingsDraft.theme);
+      const chosenRes = $('setResolution').value;
 
       const gamePatch = {
         master: Number($('sliderMasterVol').value),
         mute: Boolean(gameSettingsDraft.mute),
         soundVolume: Number($('sliderSoundVol').value),
         musicVolume: Number($('sliderMusicVol').value),
+        cantGoVolume: $('sliderCantGoVol') ? Number($('sliderCantGoVol').value) : 50,
+        displayMode: dispMode,
+        resolution: chosenRes,
         fullscreen: isFullscreen,
         aspect: $('setAspectRatio').value,
         graphicsQuality: gameSettingsDraft.graphicsQuality || ctx.platform.DEFAULT_GAME_SETTINGS.graphicsQuality,
@@ -310,8 +334,8 @@
       const clientPatch = {
         ...settingsDraft,
         theme: chosenTheme,
-        displayMode: isFullscreen ? 'fullscreen' : 'windowed',
-        resolution: $('setResolution').value,
+        displayMode: dispMode,
+        resolution: chosenRes,
         displayIndex: Number($('setMonitor').value) || 0,
         graphicsQuality: gameSettingsDraft.graphicsQuality || ctx.platform.DEFAULT_GAME_SETTINGS.graphicsQuality,
         shadows: gameSettingsDraft.shadows !== false,
@@ -403,11 +427,18 @@
         gameSettingsDraft.musicVolume = Number(ev.target.value);
         $('valMusicVol').textContent = `${gameSettingsDraft.musicVolume}%`;
       });
+      if ($('sliderCantGoVol')) {
+        $('sliderCantGoVol').addEventListener('input', (ev) => {
+          gameSettingsDraft.cantGoVolume = Number(ev.target.value);
+          $('valCantGoVol').textContent = `${gameSettingsDraft.cantGoVolume}%`;
+        });
+      }
 
       // Video controls
       $('setDisplayModeGroup').querySelectorAll('.seg-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
           settingsDraft.displayMode = btn.dataset.value;
+          gameSettingsDraft.displayMode = btn.dataset.value;
           gameSettingsDraft.fullscreen = btn.dataset.value !== 'windowed';
           populateSettingsForm();
         });

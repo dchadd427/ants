@@ -106,7 +106,12 @@ AudioMixer::AudioMixer(AudioMixer&& other) noexcept {
     master_volume_ = other.master_volume_;
     output_gain_target_ = other.output_gain_target_;
     output_gain_now_ = other.output_gain_now_;
+    limiter_env_ = other.limiter_env_;
     sound_volume_ = other.sound_volume_;
+    cant_go_volume_ = other.cant_go_volume_;
+    sample_clock_ = other.sample_clock_;
+    last_cant_go_sample_ = other.last_cant_go_sample_;
+    has_last_cant_go_ = other.has_last_cant_go_;
     headless_mode_ = other.headless_mode_;
     sdl_audio_device_ = other.sdl_audio_device_;
     music_stream_ = std::move(other.music_stream_);
@@ -114,6 +119,7 @@ AudioMixer::AudioMixer(AudioMixer&& other) noexcept {
 
     other.archive_ = nullptr;
     other.sdl_audio_device_ = 0;
+    other.limiter_env_ = 0.0f;
     for (auto& ch : other.channels_) {
         ch.active = false;
         ch.clip = nullptr;
@@ -143,7 +149,12 @@ AudioMixer& AudioMixer::operator=(AudioMixer&& other) noexcept {
         master_volume_ = other.master_volume_;
         output_gain_target_ = other.output_gain_target_;
         output_gain_now_ = other.output_gain_now_;
+        limiter_env_ = other.limiter_env_;
         sound_volume_ = other.sound_volume_;
+        cant_go_volume_ = other.cant_go_volume_;
+        sample_clock_ = other.sample_clock_;
+        last_cant_go_sample_ = other.last_cant_go_sample_;
+        has_last_cant_go_ = other.has_last_cant_go_;
         headless_mode_ = other.headless_mode_;
         sdl_audio_device_ = other.sdl_audio_device_;
         music_stream_ = std::move(other.music_stream_);
@@ -151,6 +162,7 @@ AudioMixer& AudioMixer::operator=(AudioMixer&& other) noexcept {
 
         other.archive_ = nullptr;
         other.sdl_audio_device_ = 0;
+        other.limiter_env_ = 0.0f;
         for (auto& ch : other.channels_) {
             ch.active = false;
             ch.clip = nullptr;
@@ -164,6 +176,10 @@ bool AudioMixer::init(const ants::assets::AssetArchive& archive, uint32_t output
     archive_ = &archive;
     owned_clips_.clear();
     output_sample_rate_ = output_sample_rate;
+    limiter_env_ = 0.0f;
+    sample_clock_ = 0;
+    last_cant_go_sample_ = 0;
+    has_last_cant_go_ = false;
     for (auto& ch : channels_) {
         ch.active = false;
         ch.clip = nullptr;
@@ -414,6 +430,10 @@ bool AudioMixer::init_from_directory(const std::string& sfx_dir, uint32_t output
     owned_clips_ = std::move(loaded);
     archive_ = nullptr;
     output_sample_rate_ = output_sample_rate;
+    limiter_env_ = 0.0f;
+    sample_clock_ = 0;
+    last_cant_go_sample_ = 0;
+    has_last_cant_go_ = false;
     return true;
 }
 
@@ -572,6 +592,9 @@ void AudioMixer::stop_all() {
     for (auto& ch : channels_) {
         ch.active = false;
     }
+    limiter_env_ = 0.0f;
+    has_last_cant_go_ = false;
+    last_cant_go_sample_ = 0;
 }
 
 void AudioMixer::stop_owner(uint32_t owner) {
@@ -689,6 +712,21 @@ float AudioMixer::output_gain() const {
     return output_gain_target_;
 }
 
+void AudioMixer::set_cant_go_volume(int32_t volume) {
+    std::lock_guard<std::mutex> lock(mixer_mutex_);
+    cant_go_volume_ = std::clamp<int32_t>(volume, 0, 100);
+}
+
+int32_t AudioMixer::cant_go_volume() const {
+    std::lock_guard<std::mutex> lock(mixer_mutex_);
+    return cant_go_volume_;
+}
+
+uint64_t AudioMixer::sample_clock() const {
+    std::lock_guard<std::mutex> lock(mixer_mutex_);
+    return sample_clock_;
+}
+
 void AudioMixer::set_sfx_volume(float volume) {
     set_sound_volume(static_cast<int32_t>(std::clamp(volume, 0.0f, 1.0f) * 100.0f + 0.5f));
 }
@@ -714,13 +752,29 @@ void AudioMixer::ingest_simulation_events(const std::vector<ants::sim::AudioEven
             continue;
         }
 
+        float event_gain = 1.0f;
+        if (ev.sound_id == ants::sim::SoundID::CantGo) {
+            std::lock_guard<std::mutex> lock(mixer_mutex_);
+            if (cant_go_volume_ <= 0) {
+                continue;                                // 0 mutes all simulation ant can't-go cues without allocating a channel
+            }
+            const uint64_t window_frames = (static_cast<uint64_t>(output_sample_rate_) * AUDIO_CANT_GO_REPEAT_WINDOW_MS) / 1000ull;
+            const bool is_repeat = has_last_cant_go_ && sample_clock_ >= last_cant_go_sample_ &&
+                                   (sample_clock_ - last_cant_go_sample_) < window_frames;
+            has_last_cant_go_ = true;
+            last_cant_go_sample_ = sample_clock_;
+            if (is_repeat) {
+                event_gain = static_cast<float>(cant_go_volume_) / 100.0f;
+            }
+        }
+
         // Check if sound is non-spatial, broadcast, or player score notification
         if ((ev.world_x == 0 && ev.world_y == 0) ||
             ev.sound_id == ants::sim::SoundID::BaseScoreUp ||
             ev.sound_id == ants::sim::SoundID::BaseScoreDn) {
-            play_sfx(ev.sound_id, 1.0f, ev.priority, false, ev.owner);
+            play_sfx(ev.sound_id, event_gain, ev.priority, false, ev.owner);
         } else {
-            play_spatial(ev.sound_id, ev.world_x, ev.world_y, ev.priority, 1.0f, false, ev.owner);
+            play_spatial(ev.sound_id, ev.world_x, ev.world_y, ev.priority, event_gain, false, ev.owner);
         }
     }
 }
@@ -978,6 +1032,7 @@ void AudioMixer::update_music(float dt) {
 
 void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
     std::lock_guard<std::mutex> lock(mixer_mutex_);
+    sample_clock_ += static_cast<uint64_t>(num_frames);
     std::memset(out_stereo, 0, num_frames * 2 * sizeof(int16_t));
 
     // Decode music frames if music is playing
@@ -1025,10 +1080,25 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
 
     if (master_volume_ <= 0.0001f) {
         output_gain_now_ = output_gain_target_;                // (a silent block: the ramp of the menu's gain is where it was heading, not where it was before the silence)
+        limiter_env_ = 0.0f;
         return;
     }
     const float ramp_step = 1000.0f / (AUDIO_GAIN_RAMP_MS * static_cast<float>(output_sample_rate_));      // the change of one output frame
     const float sfx_gain = master_volume_;                 // the Sound Volume option is inside every channel's gain (apply_law)
+
+    // Stereo-linked bus peak limiter + soft-knee safety catcher (keeps normal <= 0.85 mixes linear 1:1 while preventing multi-voice digital clipping)
+    constexpr float kLimitThreshold = 0.85f;
+    constexpr float kSoftKneeStart = 0.88f;
+    constexpr float kSoftKneeHeadroom = 0.11f;
+    const double sr = std::max<double>(1.0, static_cast<double>(output_sample_rate_));
+    const float atk_coeff = static_cast<float>(1.0 - std::exp(-1.0 / (0.001 * sr)));
+    const float rel_coeff = static_cast<float>(1.0 - std::exp(-1.0 / (0.120 * sr)));
+    const auto soft_catch = [](float x) noexcept -> float {
+        const float ax = std::fabs(x);
+        if (ax <= kSoftKneeStart) return x;
+        const float shaped = kSoftKneeStart + kSoftKneeHeadroom * std::tanh((ax - kSoftKneeStart) / kSoftKneeHeadroom);
+        return std::copysign(shaped, x);
+    };
 
     for (size_t f = 0; f < num_frames; ++f) {
         float mix_l = 0.0f;
@@ -1096,6 +1166,13 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
                 mix_r += music_buf[f] * music_gain;
             }
         }
+
+        const float peak = std::max(std::fabs(mix_l), std::fabs(mix_r));
+        const float env_coeff = (peak > limiter_env_) ? atk_coeff : rel_coeff;
+        limiter_env_ += env_coeff * (peak - limiter_env_);
+        const float bus_gain = (limiter_env_ > kLimitThreshold) ? (kLimitThreshold / limiter_env_) : 1.0f;
+        mix_l = soft_catch(mix_l * bus_gain);
+        mix_r = soft_catch(mix_r * bus_gain);
 
         output_gain_now_ += std::clamp(output_gain_target_ - output_gain_now_, -ramp_step, ramp_step);      // (the settings menu's Master volume and Mute)
         mix_l *= output_gain_now_;

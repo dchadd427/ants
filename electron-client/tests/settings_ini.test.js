@@ -29,6 +29,9 @@ test('saves and reloads settings.ini while preserving unknown keys', () => {
       mute: true,
       soundVolume: 80,
       musicVolume: 40,
+      cantGoVolume: 35,
+      displayMode: 'windowed',
+      resolution: '1600x900',
       fullscreen: false,
       aspect: '21:9',
       graphicsQuality: 'low',
@@ -48,6 +51,9 @@ test('saves and reloads settings.ini while preserving unknown keys', () => {
     assert.equal(saved.mute, true);
     assert.equal(saved.soundVolume, 80);
     assert.equal(saved.musicVolume, 40);
+    assert.equal(saved.cantGoVolume, 35);
+    assert.equal(saved.displayMode, 'windowed');
+    assert.equal(saved.resolution, '1600x900');
     assert.equal(saved.fullscreen, false);
     assert.equal(saved.aspect, '21:9');
     assert.equal(saved.graphicsQuality, 'low');
@@ -68,6 +74,9 @@ test('saves and reloads settings.ini while preserving unknown keys', () => {
     assert.equal(parsed.get('name'), 'Commander');
     assert.equal(parsed.get('Sound Volume'), '80');
     assert.equal(parsed.get('Music Volume'), '40');
+    assert.equal(parsed.get('cant_go_volume'), '35');
+    assert.equal(parsed.get('display_mode'), 'windowed');
+    assert.equal(parsed.get('resolution'), '1600x900');
     assert.equal(parsed.get('Scroll Speed'), '70');
     assert.equal(parsed.get('Participate In Chat'), '0');
     assert.equal(parsed.get('fullscreen'), 'off');
@@ -103,6 +112,58 @@ test('parses numeric and case-insensitive graphics_quality and shadows values wi
     assert.equal(loaded.graphicsQuality, 'high');
     assert.equal(loaded.shadows, true);
     assert.equal(loaded.zoomEnabled, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('volume sliders round-trip 0..100 without 100->99 downgrade while scroll/cursor stay 0..99, and display_mode mirrors legacy fullscreen', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-ini-vol-dm-'));
+  const iniPath = path.join(dir, 'settings.ini');
+  try {
+    const saved = saveGameSettingsIni(iniPath, {
+      master: 100,
+      soundVolume: 100,
+      musicVolume: 100,
+      cantGoVolume: 100,
+      scrollSpeed: 100,
+      cursorSize: 100,
+      displayMode: 'fullscreen',
+      resolution: '2560x1440',
+    });
+    assert.equal(saved.master, 100);
+    assert.equal(saved.soundVolume, 100);
+    assert.equal(saved.musicVolume, 100);
+    assert.equal(saved.cantGoVolume, 100);
+    assert.equal(saved.scrollSpeed, 99);
+    assert.equal(saved.cursorSize, 99);
+    assert.equal(saved.displayMode, 'fullscreen');
+    assert.equal(saved.fullscreen, true);
+    assert.equal(saved.resolution, '2560x1440');
+
+    const parsed = parseIniText(fs.readFileSync(iniPath, 'utf8'));
+    assert.equal(parsed.get('master'), '100');
+    assert.equal(parsed.get('Sound Volume'), '100');
+    assert.equal(parsed.get('Music Volume'), '100');
+    assert.equal(parsed.get('cant_go_volume'), '100');
+    assert.equal(parsed.get('display_mode'), 'fullscreen');
+    assert.equal(parsed.get('fullscreen'), 'on');
+    assert.equal(parsed.get('resolution'), '2560x1440');
+
+    // Out-of-range 101 falls back to defaults; legacy fullscreen=off falls back to windowed
+    fs.writeFileSync(
+      iniPath,
+      'master=101\nSound Volume=101\nMusic Volume=101\ncant_go_volume=101\nfullscreen=off\nresolution=bad\n',
+      'utf8'
+    );
+    const fallback = loadGameSettingsIni(iniPath);
+    assert.equal(fallback.master, 100);
+    assert.equal(fallback.soundVolume, 100);
+    assert.equal(fallback.musicVolume, 65);
+    assert.equal(fallback.cantGoVolume, 50);
+    assert.equal(fallback.displayMode, 'windowed');
+    assert.equal(fallback.fullscreen, false);
+    assert.equal(fallback.resolution, '');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

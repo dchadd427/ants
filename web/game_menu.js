@@ -46,12 +46,12 @@
             if (!m || typeof m._ants_menu_describe !== 'function' || typeof m.UTF8ToString !== 'function') return null;
             try { var text = m.UTF8ToString(m._ants_menu_describe()), d = text ? JSON.parse(text) : null; if (d) withTouchRow(d); return d; } catch (e) { return null; }
         }
-        // The page's own row that the game's table does not hold: Touch buttons (the hotkey buttons of web/touch_keys.js), on a touch screen, in Video after the Fullscreen mouse row
+        // The page's own row that the game's table does not hold: Touch buttons (the hotkey buttons of web/touch_keys.js), on a touch screen, in Interface
         function withTouchRow(d) {
             if (!page.touchKeys || !d.rows) return;
-            var at = -1, found = false, i;
-            for (i = 0; i < d.rows.length; i++) { if (d.rows[i].key === 'touchkeys') return; if (d.rows[i].sec === 'video' && !found) { at = i; found = d.rows[i].key === 'lockmouse'; } }
-            if (at >= 0) d.rows.splice(at + 1, 0, { id: -1, key: 'touchkeys', sec: 'video', kind: 'choice', label: 'Touch buttons', hint: 'Buttons for the game keys during a match', words: ['On', 'Off'], page: 1 });
+            var at = -1, i;
+            for (i = 0; i < d.rows.length; i++) { if (d.rows[i].key === 'touchkeys') return; if (d.rows[i].sec === 'interface') at = i; }
+            if (at >= 0) d.rows.splice(at + 1, 0, { id: -1, key: 'touchkeys', sec: 'interface', kind: 'choice', label: 'Touch buttons', hint: 'Buttons for the game keys during a match', words: ['Off', 'On'], page: 1 });
         }
         function ready() { return !!(page.ready ? page.ready() : true); }
 
@@ -75,8 +75,8 @@
             },
             touchkeys: {
                 has: function () { return !!page.touchKeys && page.touchKeys.available(); },
-                read: function () { return page.touchKeys.get() ? 0 : 1; },
-                write: function (i) { page.touchKeys.set(i === 0); }
+                read: function () { return page.touchKeys.get() ? 1 : 0; },
+                write: function (i) { page.touchKeys.set(i === 1); }
             },
             lockmouse: {
                 has: function () { return !!page.lock && page.lock.available() && !touchy(); },
@@ -159,7 +159,7 @@
             return wrap;
         }
 
-        // On / Off (value 1 is the first word) or a choice of words: radio buttons, as the page's selector has them
+        // Off / On (value 0 is the first word) or a choice of words: radio buttons, as the page's selector has them
         function choice(row, labelId, read, write, values) {
             var group = el('div', 'gm-ctl gm-seg'), items = [];
             group.setAttribute('role', 'radiogroup');
@@ -214,7 +214,7 @@
             if (own && !own.has()) return null;
             var mine = { read: function () { return get(row.id); }, write: function (v) { call('_ants_menu_set', row.id, v, 1); } };
             if (row.kind === 'slider') control = slider(row, id);
-            else if (row.kind === 'switch') control = choice(row, id, mine.read, mine.write, [1, 0]);
+            else if (row.kind === 'switch') control = choice(row, id, mine.read, mine.write, [0, 1]);
             else if (row.kind === 'choice') control = own && own.dropdown ? dropdown(row, id, own) : choice(row, id, (own || mine).read, (own || mine).write, row.words.map(function (w, i) { return i; }));
             else if (row.kind === 'button') control = action(row, id);
             else { control = el('div', 'gm-ctl gm-info', row.key === 'version' ? (page.version || '') : ''); }

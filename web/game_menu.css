@@ -51,7 +51,7 @@
 .gm-ctl { justify-self: end; }
 .gm-info { color: var(--gold, #f6d058); }
 .gm-slide { display: flex; align-items: center; gap: 12px; width: 262px; }
-.gm-val { flex: 0 0 34px; text-align: right; color: var(--gold, #f6d058); font-size: 17px; font-variant-numeric: tabular-nums; }
+.gm-val { flex: 0 0 40px; text-align: right; color: var(--gold, #f6d058); font-size: 17px; font-variant-numeric: tabular-nums; }
 .gm-seg { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .gm-opt, .gm-act { min-height: 44px; padding: 6px 14px; font-size: 15px; }
 .gm-select { width: 300px; min-height: 44px; }
@@ -107,8 +107,8 @@
     .gm-scrim { padding: 16px; }
     .gm-panel { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto auto; grid-template-areas: "head" "tabs" "pane" "note" "btns"; gap: 12px; width: 100%; height: 100%; padding: 14px; }
     .gm-title.banner { font-size: 24px; padding: 6px 16px; }
-    .gm-tabs { flex-direction: row; gap: 8px; }
-    .gm-tab { flex: 1 1 0; justify-content: center; padding: 8px 4px; font-size: 16px; }
+    .gm-tabs { flex-direction: row; flex-wrap: wrap; gap: 6px; }
+    .gm-tab { flex: 1 1 auto; justify-content: center; padding: 8px 10px; font-size: 14px; }
     .gm-pane { padding: 2px 12px; }
     .gm-row { grid-template-columns: minmax(0, 1fr); }
     .gm-ctl { justify-self: stretch; }

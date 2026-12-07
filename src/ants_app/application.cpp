@@ -259,7 +259,9 @@ bool Application::init(const ApplicationConfig& config) {
 #else
     base_win_flags |= SDL_WINDOW_ALLOW_HIGHDPI;
 #endif
-    if (config_.fullscreen) base_win_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+    if (config_.fullscreen && display_mode_ == game_menu::DisplayMode::Borderless) {
+        base_win_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+    }
     if (config_.headless)   base_win_flags = SDL_WINDOW_HIDDEN;
 
     window_created_ = initial_window_rect();                 // (the shape of the picture that it will show: no frame is ever shown in another shape)
@@ -286,6 +288,11 @@ bool Application::init(const ApplicationConfig& config) {
                                        : app_icon::set_window_icon_3d(window_, config_.data_root);
 #endif
         apply_window_layout();
+#if !defined(__EMSCRIPTEN__)
+        if (!config_.headless && config_.fullscreen && display_mode_ == game_menu::DisplayMode::Fullscreen) {
+            apply_display_mode(game_menu::DisplayMode::Fullscreen, resolution_w_, resolution_h_, false);
+        }
+#endif
         if (!config_.headless) {
             SDL_RaiseWindow(window_);
             update_mouse_grab();
@@ -323,6 +330,7 @@ bool Application::init(const ApplicationConfig& config) {
         std::cerr << "[Application] Failed to initialize Window / Renderer: " << SDL_GetError() << std::endl;
         return false;
     }
+    refresh_display_resolutions();
 
     renderer_->set_canvas_size(canvas_width_of(aspect_), canvas_height_of(aspect_));         // SDL's logical size: the picture that the window shows
     layout_ = ScreenLayout::with_size(canvas_width_of(aspect_), canvas_height_of(aspect_)); // the match screen is as big as the canvas (the original's own screen for 4:3, the wide frame for 16:9)

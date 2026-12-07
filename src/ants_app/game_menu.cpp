@@ -6,6 +6,7 @@
 
 #include "ants_app/canvas_layout.hpp"
 #include "ants_app/config_store.hpp"
+#include "ants_app/window_layout.hpp"
 
 namespace ants::app::game_menu {
 
@@ -33,26 +34,29 @@ constexpr PictureText picture_words() {
 constexpr PictureText kPictureWords = picture_words();
 
 // The table. Texts are plain ASCII with no markup (a skin puts them in with its text calls). The original's own names stay in the hints, so that a player who knows the options window finds them.
-constexpr std::array<Row, 20> kRows = {{
-    {kMaster, "master", Section::Sound, Kind::Slider, 0, 99, 100, kBoth | kShowWatch | kShowLive | kShowNew, "Master volume", "Everything you hear", ""},
-    {kMusic, "music", Section::Sound, Kind::Slider, 0, 99, 65, kBoth | kShowWatch, "Music volume", "The original's \"Music Volume\"", ""},
-    {kEffects, "effects", Section::Sound, Kind::Slider, 0, 99, 100, kBoth | kShowWatch, "Sound effects volume", "The original's \"Sound Volume\"", ""},
-    {kMute, "mute", Section::Sound, Kind::Switch, 0, 1, 0, kBoth | kShowWatch | kShowNew, "Mute everything", "One switch; your volumes stay as they are", "On|Off"},
-    {kFullscreen, "fullscreen", Section::Video, Kind::Button, 0, 0, 0, kBoth | kShowWatch | kShowPage, "Fullscreen", "Same as the Fullscreen button; Alt+Enter in the desktop app", "Enter fullscreen|Leave fullscreen"},
+constexpr std::array<Row, 23> kRows = {{
+    {kMaster, "master", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch | kShowLive | kShowNew, "Master volume", "Everything you hear", ""},
+    {kMusic, "music", Section::Sound, Kind::Slider, 0, 100, 65, kBoth | kShowWatch, "Music volume", "The original's \"Music Volume\"", ""},
+    {kEffects, "effects", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch, "Sound effects volume", "The original's \"Sound Volume\"", ""},
+    {kCantGoVolume, "cant_go_volume", Section::Sound, Kind::Slider, 0, 100, 50, kBoth | kShowWatch | kShowNew, "Ant can't-go volume", "Volume when ants say they can't go (0 mutes)", ""},
+    {kMute, "mute", Section::Sound, Kind::Switch, 0, 1, 0, kBoth | kShowWatch | kShowNew, "Mute everything", "One switch; your volumes stay as they are", "Off|On"},
+    {kDisplayMode, "display_mode", Section::Video, Kind::Choice, 0, 2, static_cast<int>(DisplayMode::Borderless), kShowDesktop | kShowWatch | kShowNew, "Display mode", "Windowed, borderless, or fullscreen", "Windowed|Borderless|Fullscreen"},
+    {kResolution, "resolution", Section::Video, Kind::Cycle, 0, 0, 0, kShowDesktop | kShowWatch | kShowNew, "Resolution", "Window / display size (Native in Borderless)", ""},
+    {kFullscreen, "fullscreen", Section::Video, Kind::Button, 0, 0, 0, kShowWeb | kShowWatch | kShowPage, "Fullscreen", "Same as the Fullscreen button; Alt+Enter in the desktop app", "Enter fullscreen|Leave fullscreen"},
     {kPicture, "picture", Section::Video, Kind::Choice, 0, static_cast<int>(kAspectTable.size()) - 1, aspect_place(kWebDefaultAspect), kShowWeb | kShowWatch | kShowPage, "Picture shape", "The shape of the picture; the match goes on", kPictureWords.chars},
     {kLockMouse, "lockmouse", Section::Video, Kind::Choice, 0, 1, 0, kShowWeb | kShowWatch | kShowPage, "Fullscreen mouse", "Browser only; holds the mouse inside the picture", "Locked|Free"},
-    {kAntHealth, "ant_health", Section::Video, Kind::Choice, 0, 2, static_cast<int>(health::When::Hurt), kBoth | kShowWatch | kShowNew, "Ant health", "Shows hit points: a bar over the ant, or a number at its lower right. Every ant has 10 at most.", "Hurt ants|All ants|Off"},
-    {kHealthStyle, "ant_health_style", Section::Video, Kind::Choice, 0, 1, static_cast<int>(health::Style::Bar), kBoth | kShowWatch | kShowNew, "Show health as", "A small bar over the ant, or a number at its lower right", "Bar|Number"},
-    {kHealthChanges, "health_changes", Section::Video, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Damage & heal numbers", "A small -N over an ant that loses hit points and +N over one that is healed at its hill", "On|Off"},
-    {kShowFps, "show_fps", Section::Video, Kind::Switch, 0, 1, 0, kBoth | kShowWatch | kShowNew, "Show FPS", "The frame rate and its graph, in the corner", "On|Off"},
-    {kShowPing, "show_ping", Section::Video, Kind::Switch, 0, 1, 0, kBoth | kShowNew, "Show ping", "Your ping to the server, in network games. Click or tap it to see everyone's.", "On|Off"},
-    {kHudArt, "hud_art", Section::Video, Kind::Choice, 0, 1, 0, kBoth | kShowWatch | kShowNew, "HUD art", "The look of the frame, buttons and panel around the map: the new pictures, or the original's own", "New|Classic"},
     {kGraphicsQuality, "graphics_quality", Section::Video, Kind::Choice, 0, 2, kDefaultGraphicsQuality, kBoth | kShowWatch | kShowNew, "Graphics quality", "3D shadow and shader detail; Low scales WebGL resolution", "Low|Medium|High"},
-    {kShadows, "shadows", Section::Video, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Shadows", "Dynamic 3D sun shadows under ants, hills and plants", "On|Off"},
-    {kScroll, "scroll", Section::Video, Kind::Slider, 0, 99, 50, kBoth | kShowWatch, "Map scroll speed", "Edge scrolling; the original's \"Scroll Speed\"", ""},
-    {kZoomEnabled, "zoom_enabled", Section::Video, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Map zoom", "Wheel and pinch zoom; Off locks view to original 1:1 field of view", "On|Off"},
-    {kCursorSize, "cursor_size", Section::Video, Kind::Slider, 0, 99, 50, kBoth | kShowWatch | kShowLive | kShowNew, "Cursor size", "Size of the 3D pointer (18 to 64 px)", ""},
-    {kChat, "chat", Section::Game, Kind::Switch, 0, 1, 1, kBoth, "Participate in chat", "The original's option", "On|Off"},
+    {kShadows, "shadows", Section::Video, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Shadows", "Dynamic 3D sun shadows under ants, hills and plants", "Off|On"},
+    {kAntHealth, "ant_health", Section::Interface, Kind::Choice, 0, 2, static_cast<int>(health::When::Hurt), kBoth | kShowWatch | kShowNew, "Ant health", "Shows hit points: a bar over the ant, or a number at its lower right. Every ant has 10 at most.", "Hurt ants|All ants|Off"},
+    {kHealthStyle, "ant_health_style", Section::Interface, Kind::Choice, 0, 1, static_cast<int>(health::Style::Bar), kBoth | kShowWatch | kShowNew, "Show health as", "A small bar over the ant, or a number at its lower right", "Bar|Number"},
+    {kHealthChanges, "health_changes", Section::Interface, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Damage & heal numbers", "A small -N over an ant that loses hit points and +N over one that is healed at its hill", "Off|On"},
+    {kShowFps, "show_fps", Section::Interface, Kind::Switch, 0, 1, 0, kBoth | kShowWatch | kShowNew, "Show FPS", "The frame rate and its graph, in the corner", "Off|On"},
+    {kShowPing, "show_ping", Section::Interface, Kind::Switch, 0, 1, 0, kBoth | kShowNew, "Show ping", "Your ping to the server, in network games. Click or tap it to see everyone's.", "Off|On"},
+    {kHudArt, "hud_art", Section::Interface, Kind::Choice, 0, 1, 0, kBoth | kShowWatch | kShowNew, "HUD art", "The look of the frame, buttons and panel around the map: the new pictures, or the original's own", "New|Classic"},
+    {kScroll, "scroll", Section::Interface, Kind::Slider, 0, 99, 50, kBoth | kShowWatch, "Map scroll speed", "Edge scrolling; the original's \"Scroll Speed\"", ""},
+    {kZoomEnabled, "zoom_enabled", Section::Interface, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Map zoom", "Wheel and pinch zoom; Off locks view to original 1:1 field of view", "Off|On"},
+    {kCursorSize, "cursor_size", Section::Interface, Kind::Slider, 0, 99, 50, kBoth | kShowWatch | kShowLive | kShowNew, "Cursor size", "Size of the 3D pointer (18 to 64 px)", ""},
+    {kChat, "chat", Section::Game, Kind::Switch, 0, 1, 1, kBoth, "Participate in chat", "The original's option", "Off|On"},
     {kVersion, "version", Section::Game, Kind::Info, 0, 0, 0, kBoth, "Version", "", ""},
 }};
 
@@ -62,9 +66,10 @@ struct SectionName {
     const char* label;
     bool in_watch;
 };
-constexpr std::array<SectionName, 4> kSections = {{
+constexpr std::array<SectionName, 5> kSections = {{
     {Section::Sound, "sound", "Sound", true},
     {Section::Video, "video", "Video", true},
+    {Section::Interface, "interface", "Interface", true},
     {Section::Controls, "controls", "Controls", true},
     {Section::Game, "game", "Game", false},
 }};
@@ -83,6 +88,7 @@ const char* kind_name(Kind kind) noexcept {
         case Kind::Slider: return "slider";
         case Kind::Switch: return "switch";
         case Kind::Choice: return "choice";
+        case Kind::Cycle:  return "cycle";
         case Kind::Button: return "button";
         case Kind::Info:   return "info";
     }
@@ -315,10 +321,36 @@ const char* graphics_quality_word(int32_t quality) noexcept {
     }
 }
 
+bool parse_display_mode(const std::string& text, DisplayMode& out) noexcept {
+    const auto iequals = [&](const char* target) noexcept {
+        size_t i = 0;
+        for (; i < text.size() && target[i] != '\0'; ++i) {
+            if (std::tolower(static_cast<unsigned char>(text[i])) != static_cast<unsigned char>(target[i])) return false;
+        }
+        return i == text.size() && target[i] == '\0';
+    };
+    if (iequals("windowed") || iequals("0")) { out = DisplayMode::Windowed; return true; }
+    if (iequals("borderless") || iequals("1")) { out = DisplayMode::Borderless; return true; }
+    if (iequals("fullscreen") || iequals("2")) { out = DisplayMode::Fullscreen; return true; }
+    return false;
+}
+
+const char* display_mode_word(DisplayMode mode) noexcept {
+    switch (mode) {
+        case DisplayMode::Windowed:   return "windowed";
+        case DisplayMode::Borderless: return "borderless";
+        case DisplayMode::Fullscreen: return "fullscreen";
+    }
+    return "borderless";
+}
+
 const char* MenuSettings::key(int row_id) noexcept {
     switch (row_id) {
         case kMaster:          return "master";
+        case kCantGoVolume:    return "cant_go_volume";
         case kMute:            return "mute";
+        case kDisplayMode:     return "display_mode";
+        case kResolution:      return "resolution";
         case kAntHealth:       return "ant_health";
         case kHealthStyle:     return "ant_health_style";
         case kHealthChanges:   return "health_changes";
@@ -335,7 +367,28 @@ const char* MenuSettings::key(int row_id) noexcept {
 
 void MenuSettings::load(const ConfigStore& store) {
     master = store.get_int(key(kMaster), 100, 0, kMasterMax + 1);                         // (0 .. 100: the original's reader takes [min, max), so max is one more)
+    cant_go_volume = store.get_int(key(kCantGoVolume), 50, 0, 101);                       // (0 .. 100: default 50)
     mute = store.get_string(key(kMute), "off", 8) == "on";
+    display_mode = DisplayMode::Borderless;
+    display_mode_explicit = false;
+    if (store.has(key(kDisplayMode))) {
+        DisplayMode parsed = display_mode;
+        if (parse_display_mode(store.get_string(key(kDisplayMode), "", 16), parsed)) {
+            display_mode = parsed;
+            display_mode_explicit = true;
+        }
+    } else if (store.has("fullscreen")) {
+        display_mode = store.get_string("fullscreen", "on", 8) == "off" ? DisplayMode::Windowed : DisplayMode::Borderless;
+    }
+    resolution.clear();
+    if (store.has(key(kResolution))) {
+        int32_t rw = 0;
+        int32_t rh = 0;
+        std::string why;
+        if (parse_window_size(store.get_string(key(kResolution), "", 24), rw, rh, why) && rw >= 640 && rh >= 480) {
+            resolution = std::to_string(rw) + "x" + std::to_string(rh);
+        }
+    }
     ant_health = health::Setting{};
     if (store.has(key(kAntHealth))) {
         health::parse(store.get_string(key(kAntHealth), "", 8), ant_health.when);          // (a word that is none of them: the default)
@@ -366,7 +419,15 @@ void MenuSettings::load(const ConfigStore& store) {
 void MenuSettings::write(ConfigStore& store, int row_id) const {
     switch (row_id) {
         case kMaster:          store.set_int(key(kMaster), master); break;
+        case kCantGoVolume:    store.set_int(key(kCantGoVolume), std::clamp<int32_t>(cant_go_volume, 0, 100)); break;
         case kMute:            store.set_string(key(kMute), mute ? "on" : "off"); break;
+        case kDisplayMode:
+            store.set_string(key(kDisplayMode), display_mode_word(display_mode));
+            store.set_string("fullscreen", display_mode == DisplayMode::Windowed ? "off" : "on");
+            break;
+        case kResolution:
+            if (!resolution.empty()) store.set_string(key(kResolution), resolution);
+            break;
         case kAntHealth:       store.set_string(key(kAntHealth), health::word(ant_health.when)); break;
         case kHealthStyle:     store.set_string(key(kHealthStyle), health::word(ant_health.style)); break;
         case kHealthChanges:   store.set_string(key(kHealthChanges), health_changes ? "on" : "off"); break;
@@ -383,7 +444,7 @@ void MenuSettings::write(ConfigStore& store, int row_id) const {
 
 float MenuSettings::gain() const noexcept {
     if (mute) return 0.0f;
-    return static_cast<float>(std::clamp<int32_t>(master, 0, 99)) / 99.0f;
+    return static_cast<float>(std::clamp<int32_t>(master, 0, kMasterMax)) / 100.0f;
 }
 
 }  // namespace ants::app::game_menu

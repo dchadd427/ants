@@ -86,7 +86,9 @@ struct ApplicationConfig {
     int window_width{1280};  // the classic canvas at 2x: the size that the window is created with; a 16:9 game is given its own first window right after (apply_window_layout)
     int window_height{960};
     bool fullscreen{false};
-    bool fullscreen_given{false};  // --fullscreen or --windowed passed on the command line (overrides the remembered `fullscreen` setting for this run)
+    bool fullscreen_given{false};  // --fullscreen, --borderless, --windowed or --display-mode passed on the command line (overrides remembered display_mode/fullscreen for this run)
+    game_menu::DisplayMode display_mode{game_menu::DisplayMode::Borderless};
+    bool display_mode_given{false};
     /// --aspect NAME, a name of a row of the shape table (canvas_layout.hpp kAspectTable: 4:3, 3:2, 16:10, 16:9, 20:9, 21:9, 32:9) (the settings key `aspect` when the command line does not say): the shape of the picture (the web page's selector changes it while the game runs:
     /// Application::set_aspect). 4:3 is the original's fixed 640 x 480 canvas; every other row is 960 x 540 or more (3:2 960 x 640, 16:10 960 x 600, 20:9 1200 x 540, 21:9 1260 x 540, 32:9 1920 x 540: the 16:9 match screen with a taller or a wider map view; each page is the
     /// 960 x 540 one, centred in the canvas); 16:9 is a fixed 960 x 540 canvas, in which the match screen is the wide frame (a 762 x 500 map view, the right panel pinned to the right edge: shell_layout.hpp) and every screen outside a match is
@@ -471,6 +473,9 @@ public:
     int game_menu_get(int what);
     bool game_menu_set(int id, int value, bool save = true);     // save false: heard now and not yet written (a slider that is dragged: the release keeps it)
     bool game_menu_do(int action);
+    std::vector<std::string> game_menu_choices(int id);
+    bool game_menu_enabled(int id) const;
+    game_menu::DisplayMode current_display_mode() const noexcept;
     void game_menu_set_open(bool open);
     bool game_menu_is_open() const noexcept { return game_menu_open_; }
     const std::string& game_menu_describe();
@@ -1165,12 +1170,26 @@ private:
     void apply_match_zoom();                              // a match starts: the camera takes the remembered level if the kind of match and the map offer it, else 1
     void enforce_zoom_limits();                           // every frame: the camera's zoom inside zoom_limits() and the map's limit (no zoom while the offscreen target cannot be made), one report when that failure begins
     bool zoom_failure_reported_{false};                   // enforce_zoom_limits has said that the target cannot be made (for this failure)
-    void choose_fullscreen();                             // --fullscreen / --windowed, else the settings' key `fullscreen` (default: on for matches, menus stay windowed)
-    void apply_match_fullscreen(bool enter);              // enters borderless fullscreen when a match starts (unless windowed mode is chosen) and restores windowed menus on return
+    void choose_fullscreen();                             // --display-mode / --fullscreen / --borderless / --windowed, else settings `display_mode` / legacy `fullscreen`
+    void apply_match_fullscreen(bool enter);              // enters borderless fullscreen when a match starts (unless display_mode was explicitly set or windowed) and restores windowed menus on return
+    void refresh_display_resolutions();                   // enumerates unique SDL display modes (>= 640x480) sorted descending, with fallback presets when headless/dummy
+    int current_resolution_index() const;                 // index into display_resolutions_ for kResolution
+    bool apply_display_mode(game_menu::DisplayMode mode, int32_t w, int32_t h, bool persist);
     bool active_match_windowed_grab() const noexcept;     // true when an interactive non-grid match is actively playing with no menu/modal open (confines mouse in windowed mode)
     void update_mouse_grab();                             // fullscreen or active windowed match: SDL keeps the pointer in the window while focused (native builds)
+    struct DisplayResolution {
+        int32_t w{0};
+        int32_t h{0};
+        int32_t refresh_hz{0};
+    };
     bool match_fullscreen_wanted_{true};                  // remembered display preference for matches (persisted under `fullscreen=on|off`)
     bool auto_fullscreen_active_{false};                  // true when fullscreen was entered automatically on match start so returning to menus restores windowed mode
+    game_menu::DisplayMode display_mode_{game_menu::DisplayMode::Borderless};
+    game_menu::DisplayMode last_fullscreen_mode_{game_menu::DisplayMode::Borderless};
+    bool display_mode_explicit_{false};                   // true once display_mode was explicitly set (settings.ini or Settings menu or CLI): applies to both menus and matches
+    int32_t resolution_w_{0};
+    int32_t resolution_h_{0};
+    std::vector<DisplayResolution> display_resolutions_;
     bool page_fullscreen_{false};                         // the browser build: the page's fullscreen, as the page says it (ants_set_page_fullscreen)
 #if defined(__APPLE__)
     bool presentation_hidden_{false};                     // macOS: the game has made the Dock and the menu bar leave the fullscreen Space that the window is in (update_mouse_grab gives them back)

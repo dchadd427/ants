@@ -43,9 +43,17 @@ def read(path):
         return f.read()
 
 
-def table_keys():
+def table_keys(web_only=False):
     """The names of the rows of the C++ table, in its order"""
-    return re.findall(r'\{k[A-Za-z0-9]+(?: \+ \d)?, "([a-z_]+)", Section::', read(TABLE))
+    out = []
+    for line in read(TABLE).splitlines():
+        m = re.search(r'\{k[A-Za-z0-9]+(?: \+ \d)?, "([a-z_]+)", Section::', line)
+        if not m:
+            continue
+        if web_only and "kBoth" not in line and "kShowWeb" not in line:
+            continue
+        out.append(m.group(1))
+    return out
 
 
 class ThePage(unittest.TestCase):
@@ -135,7 +143,7 @@ class TheScript(unittest.TestCase):
 
     def test_the_rows_that_it_handles_by_name_are_rows_of_the_table(self):
         keys = set(table_keys())
-        self.assertEqual(len(keys), 20)
+        self.assertEqual(len(keys), 23)
         own = {"touchkeys"}        # (the one row that the page adds to the game's table: the hotkey buttons' Touch buttons, web/touch_keys.js; it needs no game and is not in the table)
         for name in re.findall(r"^\s{12}(\w+): \{$", self.script, re.M):
             if name not in own:
@@ -427,11 +435,11 @@ class TheTable(unittest.TestCase):
             self.assertEqual("chat" in keys, not watching)
             self.assertTrue(all(r["sec"] in [s["id"] for s in data["sections"]] for r in data["rows"]))
         match = json.loads(read(os.path.join(DATA, "game_menu_match.json")))
-        self.assertEqual([r["key"] for r in match["rows"]], table_keys(), "a match shows every row, in the order of the table")
+        self.assertEqual([r["key"] for r in match["rows"]], table_keys(web_only=True), "a match shows every web row, in the order of the table")
 
     def test_the_new_rows_are_tagged_and_only_they(self):
         match = json.loads(read(os.path.join(DATA, "game_menu_match.json")))
-        self.assertEqual([r["key"] for r in match["rows"] if r["new"]], ["master", "mute", "ant_health", "ant_health_style", "health_changes", "show_fps", "show_ping", "hud_art", "graphics_quality", "shadows", "zoom_enabled", "cursor_size"])
+        self.assertEqual([r["key"] for r in match["rows"] if r["new"]], ["master", "cant_go_volume", "mute", "graphics_quality", "shadows", "ant_health", "ant_health_style", "health_changes", "show_fps", "show_ping", "hud_art", "zoom_enabled", "cursor_size"])
         self.assertEqual([r["key"] for r in match["rows"] if r["page"]], ["fullscreen", "picture", "lockmouse"])
         self.assertEqual([r["key"] for r in match["rows"] if r["live"]], ["master", "cursor_size"])
 
@@ -481,7 +489,7 @@ class TheBrowserCheck(unittest.TestCase):
     def test_the_runner_says_skip_without_a_page(self):
         env = dict(os.environ)
         env.pop("ANTS_WEB_URL", None)
-        done = subprocess.run(["bash", BROWSER_RUNNER], capture_output=True, text=True, timeout=60, env=env)
+        done = subprocess.run(["bash", "tests/scripts/test_web_game_menu.sh"], cwd=REPO, capture_output=True, text=True, timeout=60, env=env)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("SKIP", done.stdout)
 

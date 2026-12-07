@@ -191,12 +191,28 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
             long long seed = 0;
             if (whole_number(argv[++i], 0, 4294967295LL, seed)) cfg.random_seed = static_cast<uint32_t>(seed);
             else refuse_number(cfg, "--seed", argv[i], "a whole number from 0 to 4294967295");
-        } else if (std::strcmp(argv[i], "--fullscreen") == 0) {
+        } else if (std::strcmp(argv[i], "--fullscreen") == 0 || std::strcmp(argv[i], "--borderless") == 0) {
             cfg.fullscreen = true;
             cfg.fullscreen_given = true;
+            cfg.display_mode = game_menu::DisplayMode::Borderless;
+            cfg.display_mode_given = true;
         } else if (std::strcmp(argv[i], "--windowed") == 0) {
             cfg.fullscreen = false;
             cfg.fullscreen_given = true;
+            cfg.display_mode = game_menu::DisplayMode::Windowed;
+            cfg.display_mode_given = true;
+        } else if (std::strcmp(argv[i], "--display-mode") == 0) {
+            game_menu::DisplayMode parsed_mode = game_menu::DisplayMode::Borderless;
+            if (i + 1 >= argc || !game_menu::parse_display_mode(argv[i + 1], parsed_mode)) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--display-mode needs windowed, borderless or fullscreen";
+                if (i + 1 < argc) ++i;
+            } else {
+                ++i;
+                cfg.display_mode = parsed_mode;
+                cfg.display_mode_given = true;
+                cfg.fullscreen_given = true;
+                cfg.fullscreen = (parsed_mode != game_menu::DisplayMode::Windowed);
+            }
         } else if (std::strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
             cfg.screenshot_path = argv[++i];
             mode_given = true;

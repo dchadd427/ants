@@ -278,13 +278,18 @@ void test_options_state() {
           "the profile names are the original's string table entries");
 
     ConfigStore c;
-    c.parse("Sound Volume=100\nMusic Volume=7\nScroll Speed=99\nParticipate In Chat=0\nShow Quick Help at Startup=1\nQuick Chat F9=mine\nQuick Chat F10=\n");
+    c.parse("Sound Volume=100\nMusic Volume=100\nScroll Speed=99\nParticipate In Chat=0\nShow Quick Help at Startup=1\nQuick Chat F9=mine\nQuick Chat F10=\n");
     st.load(c);
-    check(st.sound_volume == 100, "a stored Sound Volume of 100 is invalid and the default is 100");
-    check(st.music_volume == 7 && st.scroll_speed == 99, "valid numbers are taken");
+    check(st.sound_volume == 100 && st.music_volume == 100, "stored Sound Volume and Music Volume of 100 are valid and preserved");
+    check(st.scroll_speed == 99, "Scroll Speed 99 is valid");
     check(!st.chat, "Participate In Chat = 0: off");
     check(st.quick_help, "Show Quick Help at Startup = 1: invalid, the default is on");
     check(st.quick_chat[0] == "mine" && st.quick_chat[1].empty() && st.quick_chat[2] == "Attack!", "texts: stored, stored empty, default");
+    ConfigStore over_vol;
+    over_vol.parse("Sound Volume=101\nMusic Volume=101\nScroll Speed=100\n");
+    OptionsState sv;
+    sv.load(over_vol);
+    check(sv.sound_volume == 100 && sv.music_volume == 65 && sv.scroll_speed == 50, "Sound/Music Volume 101 and Scroll Speed 100 fall back to defaults");
     ConfigStore d;
     d.parse("Participate In Chat=2\nQuick Chat F12=" + std::string(150, 'q') + "\n");
     OptionsState s2;

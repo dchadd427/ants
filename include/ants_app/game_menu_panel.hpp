@@ -27,6 +27,8 @@ public:
     virtual bool act(int action) = 0;                                  // a game_menu::Action: Leave game or the window's fullscreen
     virtual bool fullscreen() = 0;                                     // the window is full screen now
     virtual std::string version() = 0;                                 // the game's version, for the Version row
+    virtual std::vector<std::string> choices(int id) { (void)id; return {}; }  // dynamic labels for Kind::Cycle rows (e.g. kResolution)
+    virtual bool enabled(int id) { (void)id; return true; }            // false dims and disables a row (e.g. kResolution in Borderless)
 };
 
 /// The panel's size and place: a unit is `f` canvas pixels, and the HUD art's sheet (1, 2 or 3) that draws a unit exactly. The panel is 720 x 484 units in the middle of the picture; a unit is the
@@ -47,7 +49,7 @@ GameMenuScale game_menu_scale(int32_t picture_w, int32_t picture_h, double outpu
 class GameMenuPanel {
 public:
     /// What the panel draws and tests: one place of the panel's picture that does something
-    enum class Part : uint8_t { Tab, Word, Slider, Button, Resume, Leave, Stay, Go, Close };
+    enum class Part : uint8_t { Tab, Word, Slider, Button, StepPrev, StepNext, Resume, Leave, Stay, Go, Close };
     struct Item {
         Part part{Part::Tab};
         LayoutRect rect;                  // canvas pixels (the track for a slider)

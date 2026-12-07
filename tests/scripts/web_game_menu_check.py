@@ -375,16 +375,16 @@ def computer(p, args, check):
     tab.ev("document.querySelector('.gm-panel input').focus(); 1")
     p.key("ArrowLeft", "ArrowLeft", 37)
     s = p.state()
-    check(s["master"] == 98 and "master=98\n" in s["settings"], "the arrow key on Master volume is the game's value and the settings file's (master %s)" % s["master"])
+    check(s["master"] == 99 and "master=99\n" in s["settings"], "the arrow key on Master volume is the game's value and the settings file's (master %s)" % s["master"])
     p.click_text(".gm-opt", "On")
     s = p.state()
-    check(s["mute"] == 1 and "mute=on\n" in s["settings"] and s["master"] == 98, "Mute is the game's, remembered, and Master stays (mute %s, master %s)" % (s["mute"], s["master"]))
+    check(s["mute"] == 1 and "mute=on\n" in s["settings"] and s["master"] == 99, "Mute is the game's, remembered, and Master stays (mute %s, master %s)" % (s["mute"], s["master"]))
     p.click_text(".gm-opt", "Off")
     check(p.state()["mute"] == 0, "and Off unmutes")
     p.tab_to("video")
     tab.save_shot(args.shots, "menu-2-video")
     groups = json.loads(tab.ev("JSON.stringify([].map.call(document.querySelectorAll('.gm-seg'), function (g) { return [].map.call(g.children, function (b) { return b.textContent; }); }))"))
-    check(groups == [["Locked", "Free"], ["Hurt ants", "All ants", "Off"], ["Bar", "Number"], ["On", "Off"]], "the Video section has the mouse, the two rows of the ant health and the damage and heal numbers as button groups (%s)" % groups)
+    check(groups == [["Locked", "Free"], ["Low", "Medium", "High"], ["Off", "On"]], "the Video section has the mouse, Graphics quality and Shadows as button groups (%s)" % groups)
     dd = ".gm-panel .pick-select"
     list_open = lambda: tab.ev("document.querySelector('.gm-panel [role=listbox]').hidden") is False
     shown_in_menu = lambda: tab.ev("(document.querySelector('.gm-panel [role=option][aria-selected=true]') || document.body).getAttribute('data-shape')")
@@ -467,7 +467,7 @@ def computer(p, args, check):
     check(not p.state()["open"], "Esc on the closed dropdown closes the menu")
     p.esc()
     check(bool(wait_for(lambda: p.state()["open"], 5, 0.05)), "(the panel again)")
-    p.tab_to("video")
+    p.tab_to("interface")
     p.click_text(".gm-seg .gm-opt", "Off")
     s = p.state()
     check(s["hp"] == 2 and "ant_health=off\n" in s["settings"], "the ant health marks go off and are remembered (ant health %s)" % s["hp"])
@@ -478,6 +478,7 @@ def computer(p, args, check):
     check(p.state()["hp"] == 0, "...and the marks are on hurt ants again")
 
     # ---- fullscreen
+    p.tab_to("video")
     p.click_text(".gm-act", "Enter fullscreen")
     wait_for(lambda: p.state()["fullscreen"], 5, 0.2)
     time.sleep(1.2)
@@ -565,7 +566,7 @@ def phone(p, args, check):
     check(s["panel"] and s["panel"][0] >= 15.5 and s["panel"][1] >= 15.5 and s["panel"][0] + s["panel"][2] <= s["innerW"] - 15.5 and s["panel"][1] + s["panel"][3] <= s["innerH"] - 15.5,
           "it is inside a gutter of 16 px (%s on %s x %s)" % ([round(v) for v in s["panel"] or []], s["innerW"], s["innerH"]))
     check(s["scrollW"] <= s["innerW"], "the page does not scroll sideways (%s of %s)" % (s["scrollW"], s["innerW"]))
-    for section in ("sound", "video", "controls", "game"):
+    for section in ("sound", "video", "interface", "controls", "game"):
         p.tab_to(section)
         sizes = json.loads(tab.ev(PANEL_SIZES))
         check(not sizes["small"], "%s: every button and slider is at least 44 px high (%s)" % (section, sizes["small"][:3]))
@@ -642,7 +643,7 @@ def scroll_every_section(p, check, label, how):
     off before it is moved (else the check showed nothing)."""
     tab = p.tab
     cut = 0
-    for section in ("sound", "video", "controls", "game"):
+    for section in ("sound", "video", "interface", "controls", "game"):
         p.tab_to(section)
         tab.ev("document.querySelector('.gm-pane').scrollTop = 0; 1")
         time.sleep(0.2)
@@ -812,7 +813,7 @@ def outside(p, args, check):
     check(bool(wait_for(lambda: st()["needs"] == 0, 5, 0.3)), "N with no form answers it (step 12: the control)")
     p.esc()
     s = st()
-    check(s["open"] and not s["small"] and s["tabs"] == 4 and s["active"] == "Resume", "Esc opens the full menu with its four tabs, the focus on Resume (step 13)")
+    check(s["open"] and not s["small"] and s["tabs"] == 5 and s["active"] == "Resume", "Esc opens the full menu with its five tabs, the focus on Resume (step 13)")
     p.key("Enter", "Enter", 13, text="\r")
     check(not st()["open"], "Enter on Resume closes it")
     p.esc()
@@ -833,10 +834,10 @@ def outside(p, args, check):
     check(st()["open"], "Esc held for a second opens the menu (step 13b)")
     p.click_element(".gm-resume")
     p.esc()
-    check(st()["open"] and st()["tabs"] == 4, "...Resume closes it, and the next Esc press opens it again: the lift of a key that went down before the menu reached the game (step 13b)")
+    check(st()["open"] and st()["tabs"] == 5, "...Resume closes it, and the next Esc press opens it again: the lift of a key that went down before the menu reached the game (step 13b)")
     p.esc()
     open_gear()
-    check(st()["open"] and st()["tabs"] == 4, "the gear in a match opens the full menu, not the small form (step 14)")
+    check(st()["open"] and st()["tabs"] == 5, "the gear in a match opens the full menu, not the small form (step 14)")
     p.click_element(".gm-leave")
     tab.ev("document.querySelector('.gm-ask .gm-leave').focus(); 1")
     p.hold("Enter", "Enter", 13, text="\r")
@@ -901,7 +902,7 @@ def recording(p, args, check):
     s = p.state()
     check(s["open"] and s["where"] == 1, "Esc opens the panel over a recording (where %s)" % s["where"])
     tabs = tab.ev("[].map.call(document.querySelectorAll('[role=tab]'), function (t) { return t.textContent; }).join()")
-    check(tabs == "Sound,Video,Controls", "no Game section (%s)" % tabs)
+    check(tabs == "Sound,Video,Interface,Controls", "no Game section (%s)" % tabs)
     check(tab.ev("document.querySelector('.gm-tag').textContent") == "Watching a replay" and tab.ev("document.querySelector('.gm-note').textContent") == "The replay keeps playing. Pause it with the bar.", "the tag and the note say what is watched")
     check(tab.ev("[].map.call(document.querySelectorAll('.gm-btns button'), function (t) { return t.textContent; }).join()") == "Resume,Back to the matches", "Resume and Back to the matches")
     tab.save_shot(args.shots, "menu-replay")
@@ -996,7 +997,7 @@ def frame_of_a_match_page(p, args, check):
         # the button opens the panel
         press("#settings-btn-bar", touch)
         s = fr()
-        check(s["open"] and s["tabs"] == "Sound,Video,Controls" and s["tag"] == "Watching a replay", "%s: the button opens the panel of a recording: Sound, Video, Controls (%s, %s)" % (label, s["tabs"], s["tag"]))
+        check(s["open"] and s["tabs"] == "Sound,Video,Interface,Controls" and s["tag"] == "Watching a replay", "%s: the button opens the panel of a recording: Sound, Video, Interface, Controls (%s, %s)" % (label, s["tabs"], s["tag"]))
         check(s["btns"] == "Resume,Back to the matches", "%s: Resume and Back to the matches (%s)" % (label, s["btns"]))
         check(inside(s["panel"], [0, 0, s["inner"][0], s["inner"][1]]) and inside(s["resume"], s["panel"]) and inside(s["back"], s["panel"]), "%s: the panel and its buttons are whole inside the frame's window (panel %s, window %s)" % (label, s["panel"], s["inner"]))
         check(all(a[1] <= b[0] + 0.5 for a, b in zip(s["head"], s["head"][1:])) and not any(h[2] for h in s["head"]), "%s: the pieces of the panel's header lie side by side, none over another or cut (%s)" % (label, s["head"]))

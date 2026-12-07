@@ -486,6 +486,14 @@
               </svg>
               <span>Video &amp; Display</span>
             </button>
+            <button class="s-nav-item" type="button" data-stab="interface">
+              <svg class="s-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                <line x1="3" y1="9" x2="21" y2="9"></line>
+                <line x1="9" y1="21" x2="9" y2="9"></line>
+              </svg>
+              <span>Interface</span>
+            </button>
             <button class="s-nav-item" type="button" data-stab="gameplay">
               <svg class="s-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <line x1="6" y1="12" x2="10" y2="12"></line>
@@ -494,7 +502,7 @@
                 <line x1="18" y1="11" x2="18.01" y2="11"></line>
                 <rect x="2" y="6" width="20" height="12" rx="4"></rect>
               </svg>
-              <span>Gameplay &amp; Controls</span>
+              <span>Gameplay</span>
             </button>
             <button class="s-nav-item" type="button" data-stab="account">
               <svg class="s-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -566,6 +574,14 @@
                   </div>
                   <input id="sliderMusicVol" class="ui-range" type="range" min="0" max="100" value="65" />
                 </div>
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <label class="rule-label" for="sliderCantGoVol">Ant Can&rsquo;t-Go Volume</label>
+                    <span id="valCantGoVol" class="slider-val">50%</span>
+                  </div>
+                  <div class="toggle-sub">Volume when ants say they can&rsquo;t go (0 mutes; repeats ducked within 3.5s)</div>
+                  <input id="sliderCantGoVol" class="ui-range" type="range" min="0" max="100" value="50" />
+                </div>
               </div>
             </div>
 
@@ -575,17 +591,20 @@
                 <div class="s-card-head">
                   <div>
                     <div class="s-card-title">Display &amp; Window</div>
-                    <div class="s-card-desc">Configure screen mode, resolution, monitor target, and aspect ratio.</div>
+                    <div class="s-card-desc">Configure display mode, resolution, monitor target, and aspect ratio.</div>
                   </div>
                 </div>
-                <div class="seg-2" id="setDisplayModeGroup">
-                  <button class="seg-btn active" type="button" data-value="fullscreen">Fullscreen</button>
+                <div class="seg-2" id="setDisplayModeGroup" style="grid-template-columns: repeat(3, 1fr);">
                   <button class="seg-btn" type="button" data-value="windowed">Windowed</button>
+                  <button class="seg-btn active" type="button" data-value="borderless">Borderless</button>
+                  <button class="seg-btn" type="button" data-value="fullscreen">Fullscreen</button>
                 </div>
                 <div class="field-grid-2">
                   <div class="s-field">
-                    <label class="rule-label" for="setResolution">Windowed Resolution</label>
+                    <label class="rule-label" for="setResolution" id="lblResolution">Resolution</label>
                     <select id="setResolution" class="ui-select">
+                      <option value="800x600">800 &times; 600</option>
+                      <option value="1024x768">1024 &times; 768</option>
                       <option value="1280x720">1280 &times; 720 (HD)</option>
                       <option value="1600x900">1600 &times; 900 (HD+)</option>
                       <option value="1920x1080">1920 &times; 1080 (Full HD)</option>
@@ -636,79 +655,15 @@
                   <button id="toggleShadows" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
                 </div>
               </div>
-
-              <div class="s-card">
-                <div class="s-card-head">
-                  <div>
-                    <div class="s-card-title">Overlays &amp; Hub Behavior</div>
-                    <div class="s-card-desc">Performance telemetry and desktop launcher behavior.</div>
-                  </div>
-                </div>
-                <div class="field-grid-2">
-                  <div class="toggle-row toggle-box">
-                    <div>
-                      <div class="toggle-title">Show FPS</div>
-                      <div class="toggle-sub">Frame rate counter in match</div>
-                    </div>
-                    <button id="toggleShowFps" class="switch toggle-switch" type="button" role="switch" aria-checked="false"></button>
-                  </div>
-                  <div class="toggle-row toggle-box">
-                    <div>
-                      <div class="toggle-title">Show Ping</div>
-                      <div class="toggle-sub">Network latency in match</div>
-                    </div>
-                    <button id="toggleShowPing" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
-                  </div>
-                </div>
-                <div class="s-divider"></div>
-                <div class="toggle-row">
-                  <div>
-                    <div class="toggle-title">Auto-minimize hub on launch</div>
-                    <div class="toggle-sub">Minimize while playing and restore when match ends</div>
-                  </div>
-                  <button id="toggleAutoMinimize" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
-                </div>
-              </div>
             </div>
 
-            <!-- Gameplay & Controls Tab -->
-            <div id="stabGameplay" class="settings-pane hidden">
+            <!-- Interface Tab -->
+            <div id="stabInterface" class="settings-pane hidden">
               <div class="s-card">
                 <div class="s-card-head">
                   <div>
-                    <div class="s-card-title">Camera &amp; Cursor</div>
-                    <div class="s-card-desc">Tune map scrolling responsiveness and cursor scale.</div>
-                  </div>
-                </div>
-                <div class="slider-row">
-                  <div class="slider-head">
-                    <label class="rule-label" for="sliderScrollSpeed">Camera Scroll Speed</label>
-                    <span id="valScrollSpeed" class="slider-val">50</span>
-                  </div>
-                  <input id="sliderScrollSpeed" class="ui-range" type="range" min="0" max="99" value="50" />
-                </div>
-                <div class="slider-row">
-                  <div class="slider-head">
-                    <label class="rule-label" for="sliderCursorSize">Cursor Size</label>
-                    <span id="valCursorSize" class="slider-val">32 px</span>
-                  </div>
-                  <input id="sliderCursorSize" class="ui-range" type="range" min="0" max="99" value="50" />
-                </div>
-                <div class="s-divider"></div>
-                <div class="toggle-row">
-                  <div>
-                    <div class="toggle-title">Map Zoom</div>
-                    <div class="toggle-sub">Allow wheel and pinch zoom; Off locks view to the original 1:1 field of view</div>
-                  </div>
-                  <button id="toggleMapZoom" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
-                </div>
-              </div>
-
-              <div class="s-card">
-                <div class="s-card-head">
-                  <div>
-                    <div class="s-card-title">Unit Health &amp; In-Game UI</div>
-                    <div class="s-card-desc">Control health indicators, floating combat text, and match chat.</div>
+                    <div class="s-card-title">Unit Health &amp; Overlays</div>
+                    <div class="s-card-desc">Control health indicators, floating combat text, and performance telemetry.</div>
                   </div>
                 </div>
                 <div class="field-grid-2">
@@ -736,12 +691,80 @@
                   </div>
                   <button id="toggleHealthChanges" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
                 </div>
+                <div class="s-divider"></div>
+                <div class="field-grid-2">
+                  <div class="toggle-row toggle-box">
+                    <div>
+                      <div class="toggle-title">Show FPS</div>
+                      <div class="toggle-sub">Frame rate counter in match</div>
+                    </div>
+                    <button id="toggleShowFps" class="switch toggle-switch" type="button" role="switch" aria-checked="false"></button>
+                  </div>
+                  <div class="toggle-row toggle-box">
+                    <div>
+                      <div class="toggle-title">Show Ping</div>
+                      <div class="toggle-sub">Network latency in match</div>
+                    </div>
+                    <button id="toggleShowPing" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Camera &amp; Cursor</div>
+                    <div class="s-card-desc">Tune map scrolling responsiveness, map zoom, and cursor scale.</div>
+                  </div>
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <label class="rule-label" for="sliderScrollSpeed">Camera Scroll Speed</label>
+                    <span id="valScrollSpeed" class="slider-val">50</span>
+                  </div>
+                  <input id="sliderScrollSpeed" class="ui-range" type="range" min="0" max="99" value="50" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <label class="rule-label" for="sliderCursorSize">Cursor Size</label>
+                    <span id="valCursorSize" class="slider-val">32 px</span>
+                  </div>
+                  <input id="sliderCursorSize" class="ui-range" type="range" min="0" max="99" value="50" />
+                </div>
+                <div class="s-divider"></div>
+                <div class="toggle-row">
+                  <div>
+                    <div class="toggle-title">Map Zoom</div>
+                    <div class="toggle-sub">Allow wheel and pinch zoom; Off locks view to the original 1:1 field of view</div>
+                  </div>
+                  <button id="toggleMapZoom" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Gameplay Tab -->
+            <div id="stabGameplay" class="settings-pane hidden">
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Match &amp; Launcher</div>
+                    <div class="s-card-desc">Match chat participation and desktop launcher behavior.</div>
+                  </div>
+                </div>
                 <div class="toggle-row">
                   <div>
                     <div class="toggle-title">Participate in In-Game Chat</div>
                     <div class="toggle-sub">Display and send match chat messages</div>
                   </div>
                   <button id="toggleInGameChat" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
+                </div>
+                <div class="s-divider"></div>
+                <div class="toggle-row">
+                  <div>
+                    <div class="toggle-title">Auto-minimize hub on launch</div>
+                    <div class="toggle-sub">Minimize while playing and restore when match ends</div>
+                  </div>
+                  <button id="toggleAutoMinimize" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
                 </div>
               </div>
             </div>

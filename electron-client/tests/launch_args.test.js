@@ -448,3 +448,35 @@ test('buildGameArgs enforces strict CLI allowlists, pinnedOrigin, and redactSens
   assert.equal(redacted[redacted.indexOf('--room') + 1], 'room-1');
   assert.equal(rawArgs[rawArgs.indexOf('--token') + 1], 'secretToken123');
 });
+
+test('buildGameArgs emits 3-way display mode flags (windowed, borderless, fullscreen) and resolution', () => {
+  const winArgs = buildGameArgs(
+    { map: 'TREASURE.LVL', windowed: true, fullscreen: false, windowSize: '1600x900' },
+    { ...BASE_SETTINGS, displayMode: 'windowed', resolution: '1600x900' }
+  );
+  assert.ok(winArgs.includes('--windowed'));
+  assert.ok(!winArgs.includes('--display-mode'));
+  assert.equal(winArgs[winArgs.indexOf('--window-size') + 1], '1600x900');
+
+  // Legacy app.js passes { fullscreen: true } for both borderless and exclusive fullscreen; settings.displayMode disambiguates
+  const borderlessArgs = buildGameArgs(
+    { map: 'TREASURE.LVL', fullscreen: true, windowed: false },
+    { ...BASE_SETTINGS, displayMode: 'borderless', resolution: '1920x1080' }
+  );
+  assert.equal(borderlessArgs[borderlessArgs.indexOf('--display-mode') + 1], 'borderless');
+  assert.ok(!borderlessArgs.includes('--window-size'));
+  assert.ok(!borderlessArgs.includes('--windowed'));
+
+  const exclusiveArgs = buildGameArgs(
+    { map: 'TREASURE.LVL', fullscreen: true, windowed: false },
+    { ...BASE_SETTINGS, displayMode: 'fullscreen', resolution: '2560x1440' }
+  );
+  assert.equal(exclusiveArgs[exclusiveArgs.indexOf('--display-mode') + 1], 'fullscreen');
+  assert.equal(exclusiveArgs[exclusiveArgs.indexOf('--window-size') + 1], '2560x1440');
+
+  const explicitOpt = buildGameArgs(
+    { map: 'TREASURE.LVL', displayMode: 'borderless' },
+    { ...BASE_SETTINGS, displayMode: 'windowed' }
+  );
+  assert.equal(explicitOpt[explicitOpt.indexOf('--display-mode') + 1], 'borderless');
+});

@@ -1724,6 +1724,59 @@ void run_suite_7_input_controls() {
             ASSERT_FALSE(asked(window));
             app.shutdown();
         }
+        {   // 6. Explicit Display Mode (Borderless) in Settings applies to BOTH menus and matches, and persists across launches
+            std::filesystem::remove(settings, ignore);
+            {
+                Application app;
+                ASSERT_TRUE(open(app));
+                SDL_Window* window = SDL_GetWindowFromID(1);
+                ASSERT_TRUE(window != nullptr);
+                ASSERT_FALSE(is_fs(window));
+                ASSERT_TRUE(app.game_menu_set(game_menu::kDisplayMode, static_cast<int>(game_menu::DisplayMode::Borderless)));
+                ASSERT_TRUE(is_fs(window));                                         // applies immediately in menus
+                ASSERT_FALSE(app.game_menu_enabled(game_menu::kResolution));        // Resolution dimmed in Borderless
+                ASSERT_TRUE(app.start_game(tiny));
+                ASSERT_TRUE(is_fs(window));
+                app.return_to_map_select();
+                ASSERT_TRUE(is_fs(window));                                         // explicit Borderless stays fullscreen in menus too
+                app.shutdown();
+            }
+            {
+                Application app;
+                ASSERT_TRUE(open(app));
+                SDL_Window* window = SDL_GetWindowFromID(1);
+                ASSERT_TRUE(window != nullptr);
+                ASSERT_TRUE(is_fs(window));                                         // relaunch opens directly in Borderless menus
+                ASSERT_TRUE(app.game_menu_set(game_menu::kDisplayMode, static_cast<int>(game_menu::DisplayMode::Windowed)));
+                ASSERT_FALSE(is_fs(window));
+                ASSERT_TRUE(app.game_menu_enabled(game_menu::kResolution));
+                // Pick a known resolution (1280x720) and verify window resizes and persists
+                const auto choices = app.game_menu_choices(game_menu::kResolution);
+                int idx_720 = -1;
+                for (size_t i = 0; i < choices.size(); ++i) {
+                    if (choices[i] == "1280 x 720") { idx_720 = static_cast<int>(i); break; }
+                }
+                ASSERT_TRUE(idx_720 >= 0);
+                ASSERT_TRUE(app.game_menu_set(game_menu::kResolution, idx_720));
+                int ww = 0, wh = 0;
+                SDL_GetWindowSize(window, &ww, &wh);
+                ASSERT_EQ(ww, 1280);
+                ASSERT_EQ(wh, 720);
+                app.shutdown();
+            }
+            {   // Relaunch restores Windowed + 1280x720
+                Application app;
+                ASSERT_TRUE(open(app));
+                SDL_Window* window = SDL_GetWindowFromID(1);
+                ASSERT_TRUE(window != nullptr);
+                ASSERT_FALSE(is_fs(window));
+                int ww = 0, wh = 0;
+                SDL_GetWindowSize(window, &ww, &wh);
+                ASSERT_EQ(ww, 1280);
+                ASSERT_EQ(wh, 720);
+                app.shutdown();
+            }
+        }
         std::filesystem::remove(settings, ignore);
     } TEST_END();
 

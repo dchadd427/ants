@@ -8,6 +8,7 @@ const VALID_ASPECTS = new Set(['16:9', '16:10', '3:2', '4:3', '20:9', '21:9', '3
 const VALID_ANT_HEALTH = new Set(['hurt', 'all', 'off']);
 const VALID_HEALTH_STYLE = new Set(['bar', 'number']);
 const VALID_GRAPHICS_QUALITY = new Set(['low', 'medium', 'high']);
+const VALID_DISPLAY_MODES = new Set(['windowed', 'borderless', 'fullscreen']);
 
 function normalizeGraphicsQuality(raw, fallback) {
   const val = String(raw == null ? '' : raw).trim().toLowerCase();
@@ -17,26 +18,50 @@ function normalizeGraphicsQuality(raw, fallback) {
   return fallback;
 }
 
+function normalizeDisplayMode(raw, fallback) {
+  const val = String(raw == null ? '' : raw).trim().toLowerCase();
+  if (val === '0' || val === 'windowed') return 'windowed';
+  if (val === '1' || val === 'borderless') return 'borderless';
+  if (val === '2' || val === 'fullscreen') return 'fullscreen';
+  return fallback;
+}
+
+function normalizeResolution(raw, fallback) {
+  const val = String(raw == null ? '' : raw).trim().toLowerCase().replace(',', 'x');
+  const m = /^(\d{3,5})x(\d{3,5})$/.exec(val);
+  if (!m) return fallback;
+  const w = Number(m[1]);
+  const h = Number(m[2]);
+  if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w < 640 || h < 480 || w > 100000 || h > 100000) {
+    return fallback;
+  }
+  return `${w}x${h}`;
+}
+
 const DEFAULT_GAME_SETTINGS = {
   // Audio
   master: 100,
   mute: false,
   soundVolume: 100,
   musicVolume: 65,
+  cantGoVolume: 50,
   // Video
+  displayMode: 'borderless',
+  resolution: '',
   fullscreen: true,
   aspect: '16:9',
   graphicsQuality: 'high',
   shadows: true,
+  // Interface
   showFps: false,
   showPing: false,
-  // Gameplay & Controls
   scrollSpeed: 50,
   cursorSize: 50,
   zoomEnabled: true,
   antHealth: 'hurt',
   antHealthStyle: 'bar',
   healthChanges: true,
+  // Game
   chat: true,
 };
 
@@ -135,17 +160,27 @@ function mapToGameSettings(map) {
     ? zoomEnabledRaw !== 'off' && zoomEnabledRaw !== '0' && zoomEnabledRaw !== 'false'
     : DEFAULT_GAME_SETTINGS.zoomEnabled;
 
-  const soundRaw = map.get('Sound Volume');
-  const soundVolume = soundRaw === '100' ? 100 : getIniInt(map, 'Sound Volume', DEFAULT_GAME_SETTINGS.soundVolume, 0, 100);
-  const musicRaw = map.get('Music Volume');
-  const musicVolume = musicRaw === '100' ? 100 : getIniInt(map, 'Music Volume', DEFAULT_GAME_SETTINGS.musicVolume, 0, 100);
+  const soundVolume = getIniInt(map, 'Sound Volume', DEFAULT_GAME_SETTINGS.soundVolume, 0, 101);
+  const musicVolume = getIniInt(map, 'Music Volume', DEFAULT_GAME_SETTINGS.musicVolume, 0, 101);
+  const cantGoVolume = getIniInt(map, 'cant_go_volume', DEFAULT_GAME_SETTINGS.cantGoVolume, 0, 101);
+
+  const legacyFullscreen = map.has('fullscreen') ? map.get('fullscreen') !== 'off' : DEFAULT_GAME_SETTINGS.fullscreen;
+  let displayMode = legacyFullscreen ? 'borderless' : 'windowed';
+  if (map.has('display_mode')) {
+    displayMode = normalizeDisplayMode(map.get('display_mode'), displayMode);
+  }
+  const fullscreen = displayMode !== 'windowed';
+  const resolution = normalizeResolution(map.get('resolution'), DEFAULT_GAME_SETTINGS.resolution);
 
   return {
     master: getIniInt(map, 'master', DEFAULT_GAME_SETTINGS.master, 0, 101),
     mute: map.get('mute') === 'on',
     soundVolume,
     musicVolume,
-    fullscreen: map.has('fullscreen') ? map.get('fullscreen') !== 'off' : DEFAULT_GAME_SETTINGS.fullscreen,
+    cantGoVolume,
+    displayMode,
+    resolution,
+    fullscreen,
     aspect,
     graphicsQuality,
     shadows,
@@ -166,14 +201,35 @@ function applyGameSettingsToMap(map, patch) {
   if (patch.master !== undefined) map.set('master', String(clampInt(patch.master, 100, 0, 100)));
   if (patch.mute !== undefined) map.set('mute', patch.mute ? 'on' : 'off');
   if (patch.soundVolume !== undefined) {
-    const v = clampInt(patch.soundVolume, 100, 0, 100);
-    map.set('Sound Volume', String(v >= 100 ? 99 : v));
+    map.set('Sound Volume', String(clampInt(patch.soundVolume, 100, 0, 100)));
   }
   if (patch.musicVolume !== undefined) {
-    const v = clampInt(patch.musicVolume, 65, 0, 100);
-    map.set('Music Volume', String(v >= 100 ? 99 : v));
+    map.set('Music Volume', String(clampInt(patch.musicVolume, 65, 0, 100)));
   }
-  if (patch.fullscreen !== undefined) map.set('fullscreen', patch.fullscreen ? 'on' : 'off');
+  if (patch.cantGoVolume !== undefined) {
+    map.set('cant_go_volume', String(clampInt(patch.cantGoVolume, 50, 0, 100)));
+  }
+  if (patch.displayMode !== undefined) {
+    const dm = normalizeDisplayMode(patch.displayMode, '');
+    if (VALID_DISPLAY_MODES.has(dm)) {
+      map.set('display_mode', dm);
+      map.set('fullscreen', dm === 'windowed' ? 'off' : 'on');
+    }
+  } else if (patch.fullscreen !== undefined) {
+    map.set('fullscreen', patch.fullscreen ? 'on' : 'off');
+    if (map.has('display_mode')) {
+      const cur = normalizeDisplayMode(map.get('display_mode'), 'borderless');
+      map.set('display_mode', patch.fullscreen ? (cur === 'windowed' ? 'borderless' : cur) : 'windowed');
+    }
+  }
+  if (patch.resolution !== undefined) {
+    if (patch.resolution === '') {
+      map.delete('resolution');
+    } else {
+      const res = normalizeResolution(patch.resolution, '');
+      if (res) map.set('resolution', res);
+    }
+  }
   if (patch.aspect !== undefined && VALID_ASPECTS.has(patch.aspect)) map.set('aspect', patch.aspect);
   if (patch.graphicsQuality !== undefined) {
     const q = normalizeGraphicsQuality(patch.graphicsQuality, '');
@@ -240,6 +296,8 @@ function saveGameSettingsIni(iniPath, patch) {
 module.exports = {
   DEFAULT_GAME_SETTINGS,
   normalizeGraphicsQuality,
+  normalizeDisplayMode,
+  normalizeResolution,
   parseIniText,
   serializeIniMap,
   mapToGameSettings,

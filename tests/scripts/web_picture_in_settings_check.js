@@ -46,7 +46,7 @@ const server = http.createServer((q, r) => {
 
 // the game, stood in for: the menu's calls answer from the table of rows; then the page's own hook that the game's start calls
 const STAND_IN = `(function () {
-    var values = { 1: 100, 2: 65, 3: 99, 4: 0, 8: 0, 9: 50, 10: 1, 11: 1, 15: 0 };
+    var values = { 1: 100, 2: 65, 3: 100, 4: 0, 8: 0, 9: 50, 10: 1, 15: 0, 16: 1, 17: 0, 18: 0, 19: 0, 25: 50, 26: 1, 27: 1, 28: 1, 29: 50 };
     Module.UTF8ToString = function (p) { return p; };
     Module._ants_menu_describe = function () { return ${JSON.stringify(MATCH)}; };
     Module._ants_menu_get = function (w) { return w === 100 ? (window.__where === undefined ? 0 : window.__where) : w === 101 ? 0 : w === 102 ? 2 : (w in values ? values[w] : -1); };
