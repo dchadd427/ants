@@ -77,6 +77,19 @@ void main() {
         }
     }
 
+    if (u_jelloWobble.w < 0.01 && (i_teamMeta.z < -0.5 || i_teamMeta.z > 1.5)) {
+        float pitchRad = i_animScale.w;
+        float rollRad = i_teamMeta.w;
+        float cr = cos(rollRad);
+        float sr = sin(rollRad);
+        mp = vec3(mp.x * cr - mp.y * sr, mp.x * sr + mp.y * cr, mp.z);
+        mn = vec3(mn.x * cr - mn.y * sr, mn.x * sr + mn.y * cr, mn.z);
+        float cp = cos(pitchRad);
+        float sp = sin(pitchRad);
+        mp = vec3(mp.x, mp.y * cp + mp.z * sp, -mp.y * sp + mp.z * cp);
+        mn = vec3(mn.x, mn.y * cp + mn.z * sp, -mn.y * sp + mn.z * cp);
+    }
+
     float cs = cos(i_posYaw.w);
     float sn = sin(i_posYaw.w);
     float sc = i_animScale.z;
@@ -591,6 +604,16 @@ void main() {
 
         vec4 lp4 = vec4(a_pos, 1.0);
         mp = vec3(dot(r0, lp4), dot(r1, lp4), dot(r2, lp4));
+    }
+    if (i_teamMeta.z < -0.5 || i_teamMeta.z > 1.5) {
+        float pitchRad = i_animScale.w;
+        float rollRad = i_teamMeta.w;
+        float cr = cos(rollRad);
+        float sr = sin(rollRad);
+        mp = vec3(mp.x * cr - mp.y * sr, mp.x * sr + mp.y * cr, mp.z);
+        float cp = cos(pitchRad);
+        float sp = sin(pitchRad);
+        mp = vec3(mp.x, mp.y * cp + mp.z * sp, -mp.y * sp + mp.z * cp);
     }
     float cs = cos(i_posYaw.w);
     float sn = sin(i_posYaw.w);

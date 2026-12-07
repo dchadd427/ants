@@ -1938,6 +1938,99 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
                     f"{cname} {lod_name} proximal shin knee cap not inset inside femur",
                 )
 
+    @unittest.skipUnless(HAS_NUMPY, "numpy is needed")
+    def test_anthill_round_bottlecap_hatch_zero_occlusion_and_ground_seat(self):
+        """All 4 anthills carve a clean round bottlecap pocket: 0% mound occlusion (vertical & 53-deg) and lift <= 0.002."""
+        from tools.ant_models.gltf_writer import scene_to_glb_bytes, validate_glb
+        from tools.ant_models.lod_profiles import lod_profile
+        from tools.ant_models.map_items.items_anthills import (
+            HILL_CAP_RAD,
+            build_blackhill,
+            build_bluehill,
+            build_redhill,
+        )
+        from tools.ant_models.map_items.items_world import build_greenhill
+        from tools.ant_models.mesh_core import _rotation_matrix_xyz, signed_volume
+
+        def _ray_hits_mesh(orig, direction, v0, v1, v2) -> bool:
+            e1 = v1 - v0
+            e2 = v2 - v0
+            h = np.cross(direction, e2)
+            a = np.einsum("ij,ij->i", e1, h)
+            valid = np.abs(a) > 1e-8
+            f = np.zeros_like(a)
+            f[valid] = 1.0 / a[valid]
+            s = orig - v0
+            u = f * np.einsum("ij,ij->i", s, h)
+            valid &= (u >= -1e-6) & (u <= 1.0 + 1e-6)
+            q = np.cross(s, e1)
+            v = f * (q @ direction)
+            valid &= (v >= -1e-6) & (u + v <= 1.0 + 1e-6)
+            t = f * np.einsum("ij,ij->i", e2, q)
+            valid &= t > 1e-5
+            return bool(np.any(valid))
+
+        dir_vert = np.array([0.0, 1.0, 0.0], dtype=np.float64)
+        dir_53 = np.array([0.0, 0.7986355, 0.6018150], dtype=np.float64)
+
+        hills = (
+            ("greenhill", build_greenhill),
+            ("redhill", build_redhill),
+            ("bluehill", build_bluehill),
+            ("blackhill", build_blackhill),
+        )
+        for name, builder in hills:
+            with lod_profile("item_game"):
+                sc = builder()
+            glb = scene_to_glb_bytes(sc, embed_textures=False)
+            stats = validate_glb(glb)
+            self.assertGreater(stats["triangles"], 1000, name)
+
+            wp = sc.world_parts()
+            mound = next(p for p in wp if p.name == "hill_mound")
+            rim = next(p for p in wp if p.name.endswith("_hatch_rim"))
+            pit = next(p for p in wp if p.name.endswith("_hatch_pit"))
+            # Grounding lift must stay <= 0.002 model units and east edge < 0.50 (clear of east fire walls).
+            self.assertLessEqual(float(mound.bounds()[0][1]), 0.002, f"{name} mound lifted by {mound.bounds()[0][1]}")
+            self.assertGreaterEqual(float(mound.bounds()[0][1]), -1e-5, f"{name} mound below y=0")
+            self.assertLess(max(float(p.bounds()[1][0]) for p in wp), 0.50, f"{name} spills into east fire-wall column")
+            self.assertGreater(signed_volume(rim.positions, rim.indices), 1e-6, f"{name} hatch rim inside-out")
+            self.assertGreater(signed_volume(pit.positions, pit.indices), 1e-7, f"{name} hatch pit inside-out")
+
+            hole_node = next(n for n in sc.nodes if n.endswith("_hatch_hole"))
+            hinge_node = next(n for n in sc.nodes if n.endswith("_cap_hinge"))
+            m_hole = sc.get_world_matrix(hole_node)
+            idx = mound.indices.reshape(-1, 3)
+            mpos = mound.positions.astype(np.float64)
+            v0, v1, v2 = mpos[idx[:, 0]], mpos[idx[:, 1]], mpos[idx[:, 2]]
+
+            occ_vert = 0
+            occ_53 = 0
+            sample_rings = [(r, -0.048) for r in np.linspace(0.0, 0.75 * HILL_CAP_RAD, 6)] + [
+                (r, -0.007) for r in np.linspace(0.0, 0.82 * HILL_CAP_RAD, 6)
+            ]
+            for ri, ly in sample_rings:
+                n_ang = 1 if ri == 0.0 else 24
+                for ai in range(n_ang):
+                    th = 2.0 * math.pi * ai / n_ang
+                    gp = (m_hole @ np.array([ri * math.cos(th), ly, ri * math.sin(th), 1.0]))[:3]
+                    gp[1] = max(gp[1], 0.0038)
+                    occ_vert += int(_ray_hits_mesh(gp, dir_vert, v0, v1, v2))
+                    occ_53 += int(_ray_hits_mesh(gp, dir_53, v0, v1, v2))
+            self.assertEqual(occ_vert, 0, f"{name}: mound occludes {occ_vert} vertical pit rays")
+            self.assertEqual(occ_53, 0, f"{name}: mound occludes {occ_53} 53-deg oblique pit rays")
+
+            # Verify closed (0 deg) and open (146..156 deg) bottlecap stay strictly above ground y=0.
+            cap_parts = sc.nodes[hinge_node]
+            self.assertGreater(len(cap_parts), 0, f"{name} missing cap parts on {hinge_node}")
+            m_hinge = sc.get_world_matrix(hinge_node)
+            cap_v = np.vstack([p.positions for p in cap_parts]).astype(np.float64)
+            for deg in (0.0, 146.0, 156.0):
+                r_open = _rotation_matrix_xyz(0.0, 0.0, math.radians(deg))
+                loc = cap_v @ r_open.T
+                w_pts = (np.hstack([loc, np.ones((len(loc), 1))]) @ m_hinge.T)[:, :3]
+                self.assertGreaterEqual(float(w_pts[:, 1].min()), 0.0, f"{name} cap dips below y=0 at {deg} deg")
+
 
 if __name__ == "__main__":
     unittest.main()

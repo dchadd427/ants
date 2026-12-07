@@ -43,6 +43,7 @@ if np is not None:
             recompute_smooth_normals,
             rounded_box,
             torus_arc,
+            _rotation_matrix_xyz,
         )
         from .item_materials import register_item_materials, tint_part
     except ImportError:
@@ -60,6 +61,7 @@ if np is not None:
             recompute_smooth_normals,
             rounded_box,
             torus_arc,
+            _rotation_matrix_xyz,
         )
 
 
@@ -99,19 +101,18 @@ def _build_anthill_base(
         (0.095 * crater_scale, 0.242),
         (0.124 * crater_scale, 0.256),  # sculpted volcanic ant-burrow peak lip
         (0.172, 0.214),
+        (0.200, 0.175),
+        (0.214, 0.1555),
         (0.228, 0.136),
+        (0.242, 0.116),
+        (0.256, 0.096),
+        (0.270, 0.076),
         (0.284, 0.056),
+        (0.304, 0.0355),
         (0.324, 0.015),
         (0.344, 0.000),
     ]
-    slope_stations = [
-        (0.124 * crater_scale, 0.256),
-        (0.172, 0.214),
-        (0.228, 0.136),
-        (0.284, 0.056),
-        (0.324, 0.015),
-        (0.344, 0.000),
-    ]
+    slope_stations = mound_prof[4:]
     ph_a = 0.4 + 0.7 * (seed % 7)
     ph_b = -0.8 + 0.5 * (seed % 5)
 
@@ -144,10 +145,18 @@ def _build_anthill_base(
         dx, dz = x - mx, z - mz
         r_world = math.hypot(dx, dz)
         ang = math.atan2(dz, dx)
-        # Invert r_world = r_orig * _shoulder_wobble(ang, r_orig) by 5 fixed-point steps.
-        r_orig = r_world / max(0.5, _shoulder_wobble(ang, min(0.344, r_world)))
-        for _ in range(5):
-            r_orig = r_world / max(0.5, _shoulder_wobble(ang, min(0.344, max(0.0, r_orig))))
+        # Invert strictly monotone r_world = r_orig * _shoulder_wobble(ang, r_orig) by exact 16-step bisection.
+        r_max = 0.344 * _shoulder_wobble(ang, 0.344)
+        if r_world >= r_max:
+            return 0.0
+        lo_r, hi_r = 0.0, 0.344
+        for _ in range(16):
+            mid_r = 0.5 * (lo_r + hi_r)
+            if mid_r * _shoulder_wobble(ang, mid_r) < r_world:
+                lo_r = mid_r
+            else:
+                hi_r = mid_r
+        r_orig = 0.5 * (lo_r + hi_r)
         if r_orig <= slope_stations[0][0]:
             return slope_stations[0][1]
         for (r0, y0), (r1, y1) in zip(slope_stations[:-1], slope_stations[1:]):
@@ -183,6 +192,16 @@ def _build_anthill_base(
         gullies = (0.010 * np.sin(ang * 9.0 + ph_a) + 0.006 * np.cos(ang * 15.0 - ph_b)) * mid_slope
         clods = 0.008 * np.sin(p[:, 0] * 38.0 + p[:, 2] * 34.0 + seed) * np.cos(p[:, 1] * 42.0)
         p[:, 1] = np.maximum(0.0, p[:, 1] + (gullies + clods) * np.clip(p[:, 1] / 0.028, 0.0, 1.0))
+
+        # Carve a clean circular pocket centered at (HILL_CAP_X, HILL_CAP_Z) so ZERO mound dirt
+        # protrudes through the open round bottlecap hatch shaft under vertical or 53-deg rays.
+        d_pkt = np.hypot((p[:, 0] + mx) - HILL_CAP_X, (p[:, 2] + mz) - HILL_CAP_Z)
+        pkt_in = 1.00 * HILL_CAP_RAD
+        pkt_out = 1.40 * HILL_CAP_RAD
+        t_pkt = np.clip((d_pkt - pkt_in) / (pkt_out - pkt_in), 0.0, 1.0)
+        w_pkt = t_pkt * t_pkt * (3.0 - 2.0 * t_pkt)
+        pkt_floor = np.minimum(p[:, 1], 0.001)
+        p[:, 1] = pkt_floor + (p[:, 1] - pkt_floor) * w_pkt
         return p
 
     def _tint(pos: np.ndarray, nrm: np.ndarray) -> np.ndarray:
@@ -197,8 +216,8 @@ def _build_anthill_base(
         hi = np.asarray(loam_hi, dtype=np.float64)[None, :]
         return np.clip(((lo * (1.0 - hw) + hi * hw) * gully_shade + mottle) * hole_dark * rim_sun, 0.05, 1.0)
 
-    # Keep hero 4x4 anthill mound smoothly rounded (44 radial segs in item_game, 56 in showcase).
-    mound_segs = 56 if is_showcase() else 44
+    # Keep hero 4x4 anthill mound smoothly rounded (56 radial segs so pocket ring around hatch is crisp).
+    mound_segs = 56
     with lod_profile("showcase"):
         mound = (
             lathe(mound_prof, radial_segs=mound_segs, cap_bottom=False, cap_top=True, axis="y", name="hill_mound", material=soil_mat)
@@ -216,17 +235,18 @@ def _build_anthill_base(
         r_base = float(rng.uniform(0.22, 0.34))
         rad = r_base * _shoulder_wobble(ang, r_base)
         px, pz = mx + rad * math.cos(ang), mz + rad * math.sin(ang)
-        if math.hypot(px - HILL_CAP_X, pz - HILL_CAP_Z) < HILL_CAP_RAD * 1.12:
+        if math.hypot(px - HILL_CAP_X, pz - HILL_CAP_Z) < HILL_CAP_RAD * 1.32:
             continue
         if px < -0.465 or px > +0.455 or pz < -0.420 or pz > +0.465:
             continue
         pr = float(rng.uniform(0.012, 0.028))
-        py = max(pr * 0.42, _surface_y(px, pz) + pr * 0.10)
         mat = "item_stone_granite" if (k % 3 != 0) else soil_mat
+        peb_rot = ellipsoid(pr * 1.24, pr * 0.56, pr * 0.96, u_segs=10, v_segs=6, name=f"hill_pebble_{k}", material=mat).rotate_xyz(
+            rx=float(rng.uniform(-0.22, 0.22)), ry=ang, rz=float(rng.uniform(-0.22, 0.22))
+        )
+        py = max(-float(peb_rot.bounds()[0][1]) + 0.0005, _surface_y(px, pz) + pr * 0.10)
         peb = tint_part(
-            ellipsoid(pr * 1.24, pr * 0.56, pr * 0.96, u_segs=10, v_segs=6, name=f"hill_pebble_{k}", material=mat)
-            .rotate_xyz(rx=float(rng.uniform(-0.22, 0.22)), ry=ang, rz=float(rng.uniform(-0.22, 0.22)))
-            .translate(px, py, pz),
+            peb_rot.translate(px, py, pz),
             lambda pos, _n, shade=float(rng.uniform(0.64, 1.02)): np.full((len(pos), 3), shade, dtype=np.float64),
         )
         sc.add("anthill", peb)
@@ -239,13 +259,13 @@ def _build_anthill_base(
     for idx, (cx, cz, cr) in enumerate(corner_pebbles):
         jx = cx + float(rng.uniform(-0.025, 0.025))
         jz = cz + float(rng.uniform(-0.025, 0.025))
-        if math.hypot(jx - HILL_CAP_X, jz - HILL_CAP_Z) < HILL_CAP_RAD * 1.15:
+        if math.hypot(jx - HILL_CAP_X, jz - HILL_CAP_Z) < HILL_CAP_RAD * 1.32:
             continue
         mat = "item_stone_granite" if (idx % 2 == 0) else soil_mat
+        peb_rot = ellipsoid(cr * 1.20, cr * 0.42, cr * 0.95, u_segs=10, v_segs=6, name=f"hill_pad_peb_{idx}", material=mat).rotate_xyz(ry=idx * 1.1)
+        py = max(-float(peb_rot.bounds()[0][1]) + 0.0005, _surface_y(jx, jz) + cr * 0.08)
         peb = tint_part(
-            ellipsoid(cr * 1.20, cr * 0.42, cr * 0.95, u_segs=10, v_segs=6, name=f"hill_pad_peb_{idx}", material=mat)
-            .rotate_xyz(ry=idx * 1.1)
-            .translate(jx, max(cr * 0.34, _surface_y(jx, jz) + cr * 0.08), jz),
+            peb_rot.translate(jx, py, jz),
             lambda pos, _n, shade=float(rng.uniform(0.62, 0.92)): np.full((len(pos), 3), shade, dtype=np.float64),
         )
         sc.add("anthill", peb)
@@ -418,22 +438,74 @@ def _add_hatch_bottle_cap(
     radius: float,
     soil_mat: str,
 ) -> None:
-    """Mount a hinged bottle-cap secret tunnel hatch + dark hole on the anthill slope with a synced 3.60s `Raid` clip."""
+    """Mount a hinged bottle-cap secret tunnel hatch + recessed circular shaft on the anthill slope (`Raid` 3.60s)."""
     hole_node = f"{prefix}_hatch_hole"
     hinge_node = f"{prefix}_cap_hinge"
+    rot_m = _rotation_matrix_xyz(rot_rad[0], rot_rad[1], rot_rad[2])
+    pos_vec = np.array([float(pos[0]), float(pos[1]), float(pos[2])], dtype=np.float64)
+    # Seat tilted closed bottlecap strictly above y=0 so `_ground_anthill_scene` never lifts the mound.
+    if cap_parts:
+        cap_min_y = min(float(((p.positions.astype(np.float64) @ rot_m.T)[:, 1] + pos_vec[1]).min()) for p in cap_parts)
+        if cap_min_y < 0.0015:
+            pos_vec[1] += 0.0015 - cap_min_y
+
     sc.set_node_parent(hole_node, "anthill")
     sc.set_node_transform(
         hole_node,
-        translation=pos,
+        translation=(float(pos_vec[0]), float(pos_vec[1]), float(pos_vec[2])),
         rotation=quat_from_euler_xyz(rx=rot_rad[0], ry=rot_rad[1], rz=rot_rad[2]),
     )
-    rim = tint_part(
-        torus_arc(radius * 0.90, 0.016, u_segs=24, v_segs=8, plane="xz", name=f"{prefix}_hatch_rim", material=soil_mat).translate(0.0, -0.008, 0.0),
-        lambda p, _n: np.full((len(p), 3), 0.44, dtype=np.float64),
-    )
-    pit_outer = cylinder(radius * 0.88, radius * 0.80, 0.020, radial_segs=24, axis="y", name=f"{prefix}_hatch_pit_outer", material="item_soil_hole").translate(0.0, -0.013, 0.0)
-    pit_core = cylinder(radius * 0.82, radius * 0.78, 0.014, radial_segs=24, axis="y", name=f"{prefix}_hatch_pit", material="item_soil_hole").translate(0.0, -0.005, 0.0)
-    sc.add(hole_node, [rim, pit_outer, pit_core])
+
+    def _clamp_local_world_y(part_pos: np.ndarray, *, y_hi_floor: float, y_lo_floor: float, split_y: float, max_wx: float = 0.492) -> np.ndarray:
+        w = part_pos @ rot_m.T + pos_vec[None, :]
+        floors = np.where(part_pos[:, 1] >= split_y, y_hi_floor, y_lo_floor)
+        w[:, 1] = np.maximum(w[:, 1], floors)
+        w[:, 0] = np.minimum(w[:, 0], max_wx)
+        return (w - pos_vec[None, :]) @ rot_m
+
+    # Sculpted 32-segment circular earthen burrow collar whose outer skirt merges smoothly into the mound pocket
+    # while clamping cleanly above y=0 and inside x<=+0.492 (preserving east fire-wall clearance).
+    # Closed CCW profile in (r, y) so outer skirt & top lip normals strictly face outward/upward (positive volume).
+    rim_prof = [
+        (radius * 0.85, -0.072),
+        (radius * 1.34, -0.072),
+        (radius * 1.24, -0.044),
+        (radius * 1.09, -0.020),
+        (radius * 0.96, -0.008),
+        (radius * 0.87, -0.003),
+        (radius * 0.81, -0.007),
+        (radius * 0.81, -0.024),
+        (radius * 0.85, -0.072),
+    ]
+    # Recessed watertight dark cylindrical tunnel shaft + sunken floor inside `rim` (positive outward volume ->
+    # inner cylindrical wall normals point inward and sunken floor normals point upward).
+    pit_prof = [
+        (0.000, -0.048),
+        (radius * 0.75, -0.048),
+        (radius * 0.80, -0.026),
+        (radius * 0.82, -0.007),
+        (radius * 0.86, -0.007),
+        (radius * 0.85, -0.052),
+        (0.000, -0.052),
+    ]
+
+    def _rim_tint(p: np.ndarray, _n: np.ndarray) -> np.ndarray:
+        rr = np.hypot(p[:, 0], p[:, 2])
+        t = np.clip((rr - radius * 0.82) / max(1e-4, radius * 0.42), 0.0, 1.0)
+        shade = 0.36 + 0.42 * (t * t * (3.0 - 2.0 * t))
+        return np.repeat(shade[:, None], 3, axis=1)
+
+    with lod_profile("showcase"):
+        rim = tint_part(
+            lathe(rim_prof, radial_segs=32, cap_bottom=False, cap_top=False, axis="y", name=f"{prefix}_hatch_rim", material=soil_mat)
+            .deform(lambda p: _clamp_local_world_y(p, y_hi_floor=0.0025, y_lo_floor=0.0005, split_y=-0.058)),
+            _rim_tint,
+        )
+        pit_core = (
+            lathe(pit_prof, radial_segs=32, cap_bottom=False, cap_top=False, axis="y", name=f"{prefix}_hatch_pit", material="item_soil_hole")
+            .deform(lambda p: _clamp_local_world_y(p, y_hi_floor=0.0038, y_lo_floor=0.0018, split_y=-0.050))
+        )
+    sc.add(hole_node, [rim, pit_core])
 
     hx, hy, hz = -radius * 0.96, 0.010, -radius * 0.22
     sc.set_node_parent(hinge_node, hole_node)
@@ -704,8 +776,11 @@ def build_redhill() -> SceneBuilder:
         if idx == 2:
             _add_hatch_bottle_cap(sc, prefix="rd", cap_parts=parts, pos=(cx, cy, cz), rot_rad=(rx, ry, rz), radius=rad, soil_mat="item_soil_pink")
         else:
-            for p in parts:
-                sc.add("anthill", p.rotate_xyz(rx=rx, ry=ry, rz=rz).translate(cx, cy, cz))
+            rot_parts = [p.rotate_xyz(rx=rx, ry=ry, rz=rz) for p in parts]
+            min_cap_y = min(float(p.bounds()[0][1]) for p in rot_parts)
+            cy_grounded = max(cy, -min_cap_y + 0.001)
+            for p in rot_parts:
+                sc.add("anthill", p.translate(cx, cy_grounded, cz))
 
     # 3. Prominent giant shiny silver oval paperclip resting cleanly on the front-right clay slope (`247:REDHILL`)!
     px, pz = mx + 0.215, mz + 0.245

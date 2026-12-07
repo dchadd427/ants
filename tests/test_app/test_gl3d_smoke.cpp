@@ -9,6 +9,7 @@
 #include "ants_app/render3d/death_skull_3d.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
 #include "ants_app/render3d/units_3d.hpp"
+#include "../../src/ants_app/render3d/anthill_ambient.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_assets/asset_archive.hpp"
 #include "ants_assets/lvl_parser.hpp"
@@ -189,6 +190,88 @@ int main(int argc, char* argv[]) {
         }
         // Combat skeleton barrel ribcage must be noticeably wider than Standard ant skeleton
         ASSERT_GT(thorax_max_x[1], thorax_max_x[0] + 0.08f);
+    } TEST_END();
+
+    TEST_CASE("Anthill 16-step bisection heightfield and slope-matched ambient ants enter/exit crater cleanly") {
+        using namespace ants::app::render3d;
+
+        const float ang_cap = std::atan2(kHillCapZ - kHillCraterZ, kHillCapX - kHillCraterX);
+        for (uint8_t team = 0u; team < 4u; ++team) {
+            const AnthillSurface hill = make_anthill_surface(10, 10, team);
+
+            // 1. Verify 16-step bisection accurately inverts r_world = r_orig * wobble(ang, r_orig)
+            // across all azimuths INCLUDING the steep east shoulder (ang ~= ang_cap) where 5-step iteration oscillated!
+            for (int ia = 0; ia < 32; ++ia) {
+                const float ang = -3.14159265f + (6.2831853f * static_cast<float>(ia)) / 32.0f;
+                for (float r_true : {0.068f, 0.114f, 0.165f, 0.192f, 0.235f, 0.285f, 0.330f}) {
+                    const float rw = r_true * anthill_shoulder_wobble(ang, r_true, ang_cap, hill.ph_a, hill.ph_b);
+                    const float r_inv = anthill_invert_r_orig(hill, rw, ang, ang_cap);
+                    ASSERT_NEAR(r_inv, r_true, 2e-4f);
+                }
+            }
+            // Specifically verify the steep east shoulder point (ang = ang_cap, r_true = 0.192 -> rw ~= 0.258)
+            {
+                const float r_true = 0.192f;
+                const float rw = r_true * anthill_shoulder_wobble(ang_cap, r_true, ang_cap, hill.ph_a, hill.ph_b);
+                const float r_inv = anthill_invert_r_orig(hill, rw, ang_cap, ang_cap);
+                ASSERT_NEAR(r_inv, r_true, 1e-4f);
+                const float wx = hill.crater_wx + std::cos(ang_cap) * rw * kHillScale;
+                const float wz = hill.crater_wz + std::sin(ang_cap) * rw * kHillScale;
+                const float sy = anthill_surface_y(hill, wx, wz);
+                ASSERT_GT(sy, 0.55f);
+                ASSERT_LT(sy, 0.85f);
+            }
+
+            // 2. Verify inner crater funnel depth vs rim-clamped surface_y
+            const float crater_mound_y = anthill_mound_y(hill, hill.crater_wx, hill.crater_wz);
+            const float crater_surf_y = anthill_surface_y(hill, hill.crater_wx, hill.crater_wz);
+            ASSERT_LT(crater_mound_y, 0.30f);
+            ASSERT_GT(crater_surf_y, 0.98f);
+            const float rim_wx = hill.crater_wx - kHillCraterRimR * kHillScale;
+            const float rim_mound_y = anthill_mound_y(hill, rim_wx, hill.crater_wz);
+            ASSERT_GT(rim_mound_y, 0.98f);
+
+            // 3. Sweep all 13 ambient bugs across a full cycle: check positive dirt clearance, slope-matched pitch,
+            // steep crater entry/exit pitch, exterior roam bound, and bottlecap hatch exclusion!
+            int visible_count = 0;
+            int hidden_throat_count = 0;
+            int steep_climb_count = 0;
+            int steep_dive_count = 0;
+            int outer_slope_pitch_count = 0;
+            for (int bi = 0; bi < kAmbientBugsPerHill; ++bi) {
+                for (int step = 0; step < 80; ++step) {
+                    const float t_sec = static_cast<float>(step) * 0.22f;
+                    const AmbientBugPose p = eval_ambient_bug_pose(hill, bi, t_sec);
+                    if (!p.visible) {
+                        ASSERT_LT(p.mound_y, kAmbientBugMinVisibleY);
+                        ASSERT_LT(p.r_orig, kHillCraterRimR);
+                        ++hidden_throat_count;
+                        continue;
+                    }
+                    ++visible_count;
+                    // Strictly on top of dirt (positive clearance above anthill_mound_y at rendered (x, z))
+                    const float dirt_under = anthill_mound_y(hill, p.x, p.z);
+                    ASSERT_GT(p.y, dirt_under + 0.005f);
+                    // Strictly inside exterior dirt skirt (<= 0.88 * 0.344 + small tolerance for deflection)
+                    ASSERT_LE(p.r_orig, kAmbientBugRoamSkirtMul * kHillSkirtR + 0.015f);
+                    // Strictly clear of the bottlecap hatch opening (d_cap >= 1.35 * HILL_CAP_RAD)
+                    ASSERT_GE(p.d_cap_model, kAmbientBugHatchExclMul * kHillCapRad);
+                    // Finite pitch/roll within clamped mechanical limits
+                    ASSERT_TRUE(std::isfinite(p.pitch) && std::isfinite(p.roll) && std::isfinite(p.yaw));
+                    ASSERT_LE(std::fabs(p.pitch), 1.37f);
+                    ASSERT_LE(std::fabs(p.roll), 0.97f);
+
+                    if (p.r_orig < kHillCraterRimR && p.pitch > 0.70f) ++steep_climb_count;
+                    if (p.r_orig < kHillCraterRimR && p.pitch < -0.70f) ++steep_dive_count;
+                    if (p.r_orig > kHillCraterRimR + 0.03f && std::fabs(p.pitch) > 0.35f) ++outer_slope_pitch_count;
+                }
+            }
+            ASSERT_GT(visible_count, 400);
+            ASSERT_GT(hidden_throat_count, 20);
+            ASSERT_GT(steep_climb_count, 10);
+            ASSERT_GT(steep_dive_count, 10);
+            ASSERT_GT(outer_slope_pitch_count, 100);
+        }
     } TEST_END();
 
     if (!require_gl && is_dummy_driver_env()) {
@@ -1569,6 +1652,110 @@ int main(int argc, char* argv[]) {
                     ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
                     ASSERT_EQ(renderer.renderer_3d()->loaded_item_model_count(), gauntlet_models);
                     ASSERT_EQ(renderer.renderer_3d()->last_terrain_chunks_baked(), 0u);
+                }
+            }
+        }
+
+        // Anthill open bottlecap hatch + ambient mound ants close-up QA captures (53-deg gameplay camera, all 4 hills)
+        if (!dump_dir.empty()) {
+            const ants::app::ScreenLayout full_hill = ants::app::ScreenLayout::full_bleed_size(960, 540);
+            renderer.set_layout(full_hill);
+            renderer.set_level(level);  // TREASURE.LVL has all 4 team anthills
+
+            const int32_t steal_cid = archive.find_animation_id("atcr501");
+            uint16_t open_frame = 22u;
+            if (steal_cid >= 0) {
+                const auto mc = ants::sim::movement::clip_by_chd(static_cast<uint16_t>(steal_cid), false);
+                if (mc.valid() && mc.count > 1u) {
+                    uint32_t acc = 0u;
+                    for (uint16_t f = 0u; f < mc.count; ++f) {
+                        if (acc >= 2200u) {
+                            open_frame = f;
+                            break;
+                        }
+                        acc += mc.duration(f);
+                    }
+                }
+            }
+
+            static constexpr const char* kTeamNames[4] = {"green", "red", "blue", "black"};
+            for (uint8_t team = 0u; team < 4u; ++team) {
+                const auto* ah = sim.grid().find_anthill(team);
+                if (ah == nullptr) continue;
+
+                ants::sim::WorldState hw = snap;
+                hw.fog_of_war_enabled = false;
+                hw.ants.clear();
+                // Trigger Raid clip at t ~= 2.20 s (bottlecap wide open at 146 deg) with Thief off-screen in NW corner
+                ants::sim::AntSnapshot raider{};
+                raider.id = 9800u + team;
+                raider.player_id = static_cast<uint8_t>((team + 1u) & 3u);
+                raider.target_team_id = team;
+                raider.type = ants::sim::AntType::Thief;
+                raider.state = ants::sim::UnitState::Infiltrating;
+                raider.facing = 4u;
+                raider.tile_x = 1;
+                raider.tile_y = 1;
+                raider.px = 48;
+                raider.py = 48;
+                raider.hp = 10u;
+                raider.max_hp = 10u;
+                raider.loco_clip = (steal_cid >= 0) ? static_cast<uint16_t>(steal_cid) : static_cast<uint16_t>(0x7FFEu);
+                raider.loco_frame = open_frame;
+                raider.loco_left_ms = 20u;
+                hw.ants.push_back(raider);
+
+                const int32_t cx_px = static_cast<int32_t>((ah->x + 2u) * 32u + 8u);
+                const int32_t cy_px = static_cast<int32_t>((ah->y + 2u) * 32u);
+                renderer.camera().set_zoom(2.65f, full_hill.view().w / 2, full_hill.view().h / 2, level.width, level.height);
+                renderer.camera().center_on(cx_px, cy_px, level.width, level.height);
+                renderer.pin_animation_clock(static_cast<uint32_t>(2200u + team * 400u));
+                renderer.begin_frame();
+                renderer.render_world(hw, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                renderer.request_screenshot(dump_dir + "/anthill_" + kTeamNames[team] + "_open.png");
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+                if (team == 3u) {
+                    // Ultra-closeup on Black hill open bottlecap hatch (previously worst 38.1% occlusion)
+                    const int32_t cap_cx = static_cast<int32_t>((ah->x + 3u) * 32u + 14u);
+                    const int32_t cap_cy = static_cast<int32_t>((ah->y + 2u) * 32u + 10u);
+                    renderer.camera().set_zoom(3.40f, full_hill.view().w / 2, full_hill.view().h / 2, level.width, level.height);
+                    renderer.camera().center_on(cap_cx, cap_cy, level.width, level.height);
+                    renderer.pin_animation_clock(2400u);
+                    renderer.begin_frame();
+                    renderer.render_world(hw, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                    renderer.request_screenshot(dump_dir + "/anthill_black_hatch_closeup.png");
+                    renderer.end_frame();
+                    ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                }
+
+                if (team == 0u) {
+                    // Closed bottlecap check on Green hill
+                    ants::sim::WorldState hw_closed = hw;
+                    hw_closed.ants.clear();
+                    renderer.camera().set_zoom(2.65f, full_hill.view().w / 2, full_hill.view().h / 2, level.width, level.height);
+                    renderer.camera().center_on(cx_px, cy_px, level.width, level.height);
+                    renderer.pin_animation_clock(1400u);
+                    renderer.begin_frame();
+                    renderer.render_world(hw_closed, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                    renderer.request_screenshot(dump_dir + "/anthill_green_closed.png");
+                    renderer.end_frame();
+                    ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+                    // Two multi-frame close-ups of ambient ants crawling on mound slopes & entering/exiting crater rim
+                    const int32_t cr_cx = static_cast<int32_t>((ah->x + 2u) * 32u - 8u);
+                    const int32_t cr_cy = static_cast<int32_t>((ah->y + 2u) * 32u - 4u);
+                    renderer.camera().set_zoom(3.15f, full_hill.view().w / 2, full_hill.view().h / 2, level.width, level.height);
+                    renderer.camera().center_on(cr_cx, cr_cy, level.width, level.height);
+                    for (int fi = 0; fi < 2; ++fi) {
+                        renderer.pin_animation_clock(fi == 0 ? 1400u : 2800u);
+                        renderer.begin_frame();
+                        renderer.render_world(hw, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                        renderer.request_screenshot(dump_dir + "/anthill_green_ants_frame" + std::to_string(fi + 1) + ".png");
+                        renderer.end_frame();
+                        ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                    }
                 }
             }
         }
