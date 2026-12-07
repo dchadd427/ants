@@ -373,6 +373,13 @@ void run_cpu_tests() {
         ASSERT_GT(vfx.additive_billboards.size(), 20u);
         ASSERT_GT(vfx.alpha_discs.size(), 3u);
         ASSERT_GT(vfx.additive_discs.size(), 3u);
+        ASSERT_EQ(vfx.overlay_discs.size(), 1u);
+        ASSERT_NEAR(vfx.overlay_discs[0].kind, 2.0f, 1e-4f);
+        ASSERT_NEAR(vfx.overlay_discs[0].y, 0.0f, 1e-5f);
+        ASSERT_NEAR(vfx.overlay_discs[0].fog_exempt, 1.0f, 1e-4f);
+        for (const VfxGroundDisc3D& disc : vfx.alpha_discs) {
+            ASSERT_TRUE(std::fabs(disc.kind - 2.0f) > 0.1f);
+        }
         ASSERT_EQ(vfx.ripples.size(), 1u);
 
         // Priority glow ordering: bombex (100) must come first
@@ -383,14 +390,14 @@ void run_cpu_tests() {
         ASSERT_NEAR(top_glows[0].x, 10.5f, 0.05f);
         ASSERT_NEAR(top_glows[0].z, 11.5f, 0.05f);
 
-        // Strict Fog-of-War test: hide ALL tiles in world_fog_guard -> 0 world VFX, 0 glows, 0 ripples!
+        // Strict Fog-of-War test: hide ALL tiles in world_fog_guard -> 0 world VFX, 0 glows, 0 ripples,
+        // while fog-exempt client click indicator (`xmarks`) still emits into overlay_discs!
         ants::sim::WorldState shrouded{};
         shrouded.width = 32u;
         shrouded.height = 32u;
         shrouded.fog_of_war_enabled = true;
         shrouded.fog_revealed.assign(32u * 32u, 0u);
 
-        scene.transient_sprites.clear();  // xmarks is client click feedback; test world VFX strictly
         collect_vfx_frame(scene, &shrouded, 0.0f, 32.0f, 0.0f, 32.0f, 1.5f, nullptr, nullptr, vfx);
         ASSERT_EQ(vfx.fire_emitters.size(), 0u);
         ASSERT_EQ(vfx.counts.fire_preignitions, 0u);
@@ -399,8 +406,13 @@ void run_cpu_tests() {
         ASSERT_EQ(vfx.additive_billboards.size(), 0u);
         ASSERT_EQ(vfx.alpha_discs.size(), 0u);
         ASSERT_EQ(vfx.additive_discs.size(), 0u);
+        ASSERT_EQ(vfx.overlay_discs.size(), 1u);
         ASSERT_EQ(vfx.glows.size(), 0u);
         ASSERT_EQ(vfx.ripples.size(), 0u);
+
+        scene.transient_sprites.clear();
+        collect_vfx_frame(scene, &shrouded, 0.0f, 32.0f, 0.0f, 32.0f, 1.5f, nullptr, nullptr, vfx);
+        ASSERT_TRUE(vfx.overlay_discs.empty());
     } TEST_END();
 }
 
@@ -675,6 +687,125 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
         render_snap(fog_enemy, "", px_fog_enemy, st_fog_enemy);
         ASSERT_EQ(st_fog_enemy.ant_instances, 0u);
         ASSERT_EQ(count_diff_pixels(px_fog_enemy, px_fog_empty, out_w, out_h, 1), 0u);
+    } TEST_END();
+
+    // ------------------------------------------------------------------------
+    // GL Test 2b: 3D click indicator (`xmarks`) always renders unoccluded on top of 3D items, ants & border tiles
+    // ------------------------------------------------------------------------
+    TEST_CASE("3D click indicator (xmarks) draws unoccluded on top of tall 3D item, 3D ant, and map-edge tile") {
+        ants::assets::LevelData level;
+        ASSERT_TRUE(level.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL"));
+        ants::sim::SimulationEngine sim;
+        sim.init(level, 42u);
+        for (int t = 0; t < 5; ++t) sim.tick();
+
+        renderer.set_level(level);
+        const auto* green_hill = sim.grid().find_anthill(0u);
+        ASSERT_TRUE(green_hill != nullptr);
+        if (green_hill == nullptr) return;
+
+        ants::sim::WorldState snap = sim.get_world_state();
+        snap.fog_of_war_enabled = false;
+        snap.ants.clear();
+
+        // Place a bulky Combat ant on open ground beside the tall 4x4 anthill
+        const int32_t hill_wx = static_cast<int32_t>(green_hill->x + 2u) * 32 + 16;
+        const int32_t hill_wy = static_cast<int32_t>(green_hill->y + 2u) * 32 + 16;
+        const int32_t ant_tx = std::min<int32_t>(static_cast<int32_t>(level.width) - 3, static_cast<int32_t>(green_hill->x) + 5);
+        const int32_t ant_ty = static_cast<int32_t>(green_hill->y) + 2;
+        const int32_t ant_wx = ant_tx * 32 + 16;
+        const int32_t ant_wy = ant_ty * 32 + 16;
+        snap.ants.push_back(make_ant(9601u, 2u, ants::sim::AntType::Combat, ant_tx, ant_ty, ants::sim::UnitState::Idle, 4u));
+
+        renderer.camera().set_zoom(2.0f, layout.view().w / 2, layout.view().h / 2, level.width, level.height);
+        renderer.camera().center_on((hill_wx + ant_wx) / 2, hill_wy, level.width, level.height);
+        renderer.pin_animation_clock(950u);
+
+        int32_t out_w = 0, out_h = 0;
+        renderer.get_output_size(out_w, out_h);
+
+        auto capture_frame = [&](std::vector<uint8_t>& out_rgba) {
+            renderer.begin_frame();
+            renderer.render_world(snap, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+            out_rgba.assign(static_cast<size_t>(out_w) * static_cast<size_t>(out_h) * 4u, 0u);
+            ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, out_rgba.data(), out_w * 4));
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+        };
+
+        auto count_golden_delta_near = [&](const std::vector<uint8_t>& with_xm,
+                                           const std::vector<uint8_t>& base_px,
+                                           int32_t wx_px, int32_t wy_px,
+                                           int32_t radius_px) -> size_t {
+            int32_t sx = 0, sy = 0;
+            renderer.camera().world_to_screen(wx_px, wy_px, sx, sy);
+            const int32_t cx = (sx * out_w) / std::max(1, layout.width);
+            const int32_t cy = (sy * out_h) / std::max(1, layout.height);
+            const int32_t x0 = std::max(0, cx - radius_px);
+            const int32_t x1 = std::min(out_w - 1, cx + radius_px);
+            const int32_t y0 = std::max(0, cy - radius_px);
+            const int32_t y1 = std::min(out_h - 1, cy + radius_px);
+            size_t golden = 0u;
+            for (int32_t py = y0; py <= y1; ++py) {
+                for (int32_t px = x0; px <= x1; ++px) {
+                    const size_t i = (static_cast<size_t>(py) * static_cast<size_t>(out_w) + static_cast<size_t>(px)) * 4u;
+                    const int dr = std::abs(static_cast<int>(with_xm[i]) - static_cast<int>(base_px[i]));
+                    const int dg = std::abs(static_cast<int>(with_xm[i + 1u]) - static_cast<int>(base_px[i + 1u]));
+                    const int db = std::abs(static_cast<int>(with_xm[i + 2u]) - static_cast<int>(base_px[i + 2u]));
+                    if ((dr > 25 || dg > 25 || db > 25) &&
+                        with_xm[i] >= 170u && with_xm[i + 1u] >= 145u && with_xm[i] > with_xm[i + 2u] + 40u) {
+                        ++golden;
+                    }
+                }
+            }
+            return golden;
+        };
+
+        // Expire any previous transient effects and capture baseline without xmarks
+        renderer.update_transient_effects(1.0f);
+        std::vector<uint8_t> px_base, px_on_hill, px_on_ant;
+        capture_frame(px_base);
+
+        // (1) xmarks directly over the tall 3D anthill
+        renderer.spawn_transient_effect("xmarks", hill_wx, hill_wy, false);
+        renderer.update_transient_effects(0.12f);  // u ~= 0.29 -> peak alpha
+        capture_frame(px_on_hill);
+        ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().xmarks, 1u);
+        const size_t golden_hill = count_golden_delta_near(px_on_hill, px_base, hill_wx, hill_wy, 36);
+        ASSERT_GT(golden_hill, 80u);
+
+        // (2) xmarks directly over the 3D Combat ant
+        renderer.spawn_transient_effect("xmarks", ant_wx, ant_wy, false);
+        renderer.update_transient_effects(0.12f);
+        capture_frame(px_on_ant);
+        ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().xmarks, 1u);
+        const size_t golden_ant = count_golden_delta_near(px_on_ant, px_base, ant_wx, ant_wy, 36);
+        ASSERT_GT(golden_ant, 80u);
+
+        // (3) xmarks on west border tile (x = 4 px = 0.125 tiles): full ring extends past x < 0 without clipping!
+        renderer.camera().center_on(16, 10 * 32 + 16, level.width, level.height);
+        renderer.update_transient_effects(1.0f);
+        std::vector<uint8_t> px_edge_base, px_edge_xm;
+        capture_frame(px_edge_base);
+        renderer.spawn_transient_effect("xmarks", 4, 10 * 32 + 16, false);
+        renderer.update_transient_effects(0.12f);
+        capture_frame(px_edge_xm);
+        int32_t ex = 0, ey = 0;
+        renderer.camera().world_to_screen(4, 10 * 32 + 16, ex, ey);
+        const int32_t border_x = (ex * out_w) / std::max(1, layout.width);
+        const int32_t border_y = (ey * out_h) / std::max(1, layout.height);
+        size_t golden_west_of_border = 0u;
+        for (int32_t py = std::max(0, border_y - 36); py <= std::min(out_h - 1, border_y + 36); ++py) {
+            for (int32_t px = std::max(0, border_x - 36); px < std::max(0, border_x - 8); ++px) {
+                const size_t i = (static_cast<size_t>(py) * static_cast<size_t>(out_w) + static_cast<size_t>(px)) * 4u;
+                if (std::abs(static_cast<int>(px_edge_xm[i]) - static_cast<int>(px_edge_base[i])) > 25 &&
+                    px_edge_xm[i] >= 170u && px_edge_xm[i + 1u] >= 145u && px_edge_xm[i] > px_edge_xm[i + 2u] + 40u) {
+                    ++golden_west_of_border;
+                }
+            }
+        }
+        ASSERT_GT(golden_west_of_border, 15u);
+        renderer.update_transient_effects(1.0f);
     } TEST_END();
 
     // ------------------------------------------------------------------------

@@ -105,6 +105,37 @@ void test_strips_and_gates() {
     check(edge_scroll_step(639, 240, 50, 0, 0, 13, 13).dir == -1, "a map smaller than the view does not scroll");
 }
 
+void test_3d_inner_width_override() {
+    g_group = "3d edge scroll";
+    std::printf("[scroll] 3D inner_width=kBandWidth (12 px) eliminates 5..11 px and 4-corner dead zones while keeping 2D default unchanged\n");
+    const ScreenLayout full = ScreenLayout::full_bleed_size(960, 540);
+    // 2D default inner_width (5 px) stays unchanged
+    check(edge_scroll_step(11, 270, 50, 500, 500, 60, 60, full).dx == 0, "default inner_width=5: x=11 has dx=0");
+    check(edge_scroll_step(8, 0, 50, 500, 500, 60, 60, full).dy == 0, "default inner_width=5: corner (8,0) has dy=0");
+
+    // 3D inner_width = kBandWidth (12 px) scrolls across full 12 px border on all 4 edges, even at rate=0
+    for (int32_t rate : {0, 50}) {
+        const EdgeScroll w = edge_scroll_step(11, 270, rate, 500, 500, 60, 60, full, 0, detail::kBandWidth);
+        const EdgeScroll e = edge_scroll_step(960 - 12, 270, rate, 500, 500, 60, 60, full, 0, detail::kBandWidth);
+        const EdgeScroll n = edge_scroll_step(480, 11, rate, 500, 500, 60, 60, full, 0, detail::kBandWidth);
+        const EdgeScroll s = edge_scroll_step(480, 540 - 12, rate, 500, 500, 60, 60, full, 0, detail::kBandWidth);
+        check(w.dir == 6 && w.dx < 0, "3D rate=" + std::to_string(rate) + " west x=11 scrolls");
+        check(e.dir == 2 && e.dx > 0, "3D rate=" + std::to_string(rate) + " east x=948 scrolls");
+        check(n.dir == 0 && n.dy < 0, "3D rate=" + std::to_string(rate) + " north y=11 scrolls");
+        check(s.dir == 4 && s.dy > 0, "3D rate=" + std::to_string(rate) + " south y=528 scrolls");
+    }
+
+    // All 4 corner dead-zone points (x=8 / sw-8 at y=0 / sh-1) scroll diagonally on BOTH axes
+    const EdgeScroll nw = edge_scroll_step(8, 0, 50, 500, 500, 60, 60, full, 0, detail::kBandWidth);
+    const EdgeScroll ne = edge_scroll_step(960 - 8, 0, 50, 500, 500, 60, 60, full, 0, detail::kBandWidth);
+    const EdgeScroll sw = edge_scroll_step(8, 539, 50, 500, 500, 60, 60, full, 0, detail::kBandWidth);
+    const EdgeScroll se = edge_scroll_step(960 - 8, 539, 50, 500, 500, 60, 60, full, 0, detail::kBandWidth);
+    check(nw.dir == 7 && nw.dx < 0 && nw.dy < 0, "3D NW corner (8,0) scrolls both X and Y");
+    check(ne.dir == 1 && ne.dx > 0 && ne.dy < 0, "3D NE corner (952,0) scrolls both X and Y");
+    check(sw.dir == 5 && sw.dx < 0 && sw.dy > 0, "3D SW corner (8,539) scrolls both X and Y");
+    check(se.dir == 3 && se.dx > 0 && se.dy > 0, "3D SE corner (952,539) scrolls both X and Y");
+}
+
 void test_rates() {
     g_group = "edge scroll";
     std::printf("[scroll] speeds mid-map: rate 0 = 6-10 px per tick, 50 = 55-60, 99 = 104-109\n");
@@ -316,6 +347,7 @@ int main(int argc, char* argv[]) {
     test_golden_csv();
     test_report_table();
     test_strips_and_gates();
+    test_3d_inner_width_override();
     test_rates();
     test_minimap();
     test_hud_input_tick();

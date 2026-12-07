@@ -56,8 +56,9 @@ public:
     static constexpr int32_t kChunkHalo = 2;
     static constexpr int32_t kChunkPpt = 24;  // 24 px/tile -> (32+4)*24 = 864x864 per array layer (2x sharp biome contours)
     static constexpr int32_t kChunkTexSize = (kChunkTiles + kChunkHalo * 2) * kChunkPpt;  // 864
-    static constexpr int32_t kMaxDesktopSlots = 48;
+    static constexpr int32_t kMaxDesktopSlots = 24;  // 24 x 864x864x4 = 68.3 MiB; covers <= 20 chunks at 4096px max zoom-out + pan buffer within 256 MiB VRAM budget
     static constexpr int32_t kMaxWebSlots = 24;
+    static constexpr int32_t kPrebakeMaxChunks = 9;
 
     TerrainRenderer3D() = default;
     ~TerrainRenderer3D();
@@ -102,6 +103,7 @@ public:
     uint32_t map_cols() const noexcept { return cols_; }
     uint32_t map_rows() const noexcept { return rows_; }
     uint32_t visible_chunk_count() const noexcept { return static_cast<uint32_t>(visible_chunks_.size()); }
+    uint32_t last_chunks_baked() const noexcept { return last_chunks_baked_; }
     uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
 
 private:
@@ -188,6 +190,8 @@ private:
     std::vector<uint8_t> scratch_fog_bytes_;
     bool map_uploaded_{false};
     bool fog_uploaded_{false};
+    bool prebake_pending_{false};
+    uint32_t last_chunks_baked_{0u};
     uint32_t last_sync_match_ms_{UINT32_MAX};
     bool last_sync_fog_{false};
     bool last_sync_level_set_{false};

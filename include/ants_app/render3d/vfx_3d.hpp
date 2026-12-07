@@ -107,6 +107,7 @@ struct VfxFrameData {
     std::vector<VfxBillboard3D> additive_billboards;
     std::vector<VfxGroundDisc3D> alpha_discs;
     std::vector<VfxGroundDisc3D> additive_discs;
+    std::vector<VfxGroundDisc3D> overlay_discs;
     std::vector<VfxGlowCandidate> glows;
     std::vector<WaterRipple> ripples;
     VfxFrameStats counts{};

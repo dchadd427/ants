@@ -387,9 +387,10 @@ void Renderer3D::shutdown() noexcept {
     combined_instances_.clear();
     vfx_data_.clear();
     bundle_.clear();
-    shadow_valid_ = false;
-    shadow_target_failed_ = false;
+    shadow_valid_ = shadow_target_failed_ = false;
     failed_shadow_size_ = 0;
+    last_shadow_time_sec_ = -1e9f;
+    level_items_preloaded_ = level_grid_items_preloaded_ = false;
     frame_id_ = 0u;
     stats_ = Render3DStats{};
 }
@@ -397,18 +398,28 @@ void Renderer3D::shutdown() noexcept {
 void Renderer3D::on_level_changed() noexcept {
     terrain_.invalidate_map();
     units_.reset_flight_tracks();
+    level_items_preloaded_ = level_grid_items_preloaded_ = false;
     shadow_valid_ = false;
     last_shadow_cx_ = last_shadow_cz_ = -1e9f;
     last_shadow_half_ = -1.0f;
     last_shadow_match_ms_ = UINT32_MAX;
-    last_shadow_fog_ = false;
+    last_shadow_time_sec_ = -1e9f;
+    last_shadow_fog_ = last_shadow_grass_ = false;
     last_shadow_hud_team_ = 255u;
     last_shadow_lighting_ = LightingPreset::Day;
     last_shadow_quality_ = kDefaultGraphicsQuality;
-    last_shadow_grass_ = false;
-    last_shadow_units_ = 0u;
-    last_shadow_items_ = 0u;
+    last_shadow_units_ = last_shadow_items_ = 0u;
     last_shadow_pose_hash_ = 0u;
+}
+
+size_t Renderer3D::preload_level(const SceneLevelCache& level_cache,
+                                 const ants::assets::AssetArchive* archive,
+                                 const ants::sim::Grid* grid) {
+    if (!initialized_) return 0u;
+    const size_t loaded = items_.preload_for_level(bundle_, tex_lib_, instance_vbo_, level_cache, archive, grid);
+    level_items_preloaded_ = true;
+    if (grid != nullptr) level_grid_items_preloaded_ = true;
+    return loaded;
 }
 
 void Renderer3D::set_team_colors(const CustomTeamColors& overrides) {
@@ -525,6 +536,7 @@ void Renderer3D::destroy_shadow_target() noexcept {
     last_shadow_cx_ = last_shadow_cz_ = -1e9f;
     last_shadow_half_ = -1.0f;
     last_shadow_match_ms_ = UINT32_MAX;
+    last_shadow_time_sec_ = -1e9f;
     last_shadow_fog_ = false;
     last_shadow_hud_team_ = 255u;
     last_shadow_lighting_ = LightingPreset::Day;
@@ -814,6 +826,10 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     ripples_.clear();
     carried_lunchboxes_.clear();
 
+    if (!level_grid_items_preloaded_) {
+        preload_level(level_cache, archive, &grid);
+    }
+
     units_.collect(scene, z, min_tx, max_tx, min_tz, max_tz, view.time_sec, ripples_, carried_lunchboxes_, &grid);
     items_.collect(bundle_, tex_lib_, instance_vbo_, world, archive, scene, view.hud_team_id,
                    min_tx, max_tx, min_tz, max_tz, view.time_sec, carried_lunchboxes_);
@@ -883,7 +899,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             }
         }
     }
-    const float shadow_half = std::clamp(std::max(half_w, half_h) * 1.10f + 2.5f, 8.0f, 34.0f);
+    const float shadow_half = std::clamp(std::max(half_w, half_h) * 1.15f + 3.5f, 8.0f, 38.0f);
     if (view.shadows_enabled && shadow_fbo_ != 0u && shadow_tex_ != 0u) {
         const size_t unit_count = units_.instances().size();
         const size_t item_count = items_.instances().size();
@@ -903,33 +919,37 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             std::fabs(preset.terrain.key_dir[0] - last_shadow_key_dir_[0]) +
             std::fabs(preset.terrain.key_dir[1] - last_shadow_key_dir_[1]) +
             std::fabs(preset.terrain.key_dir[2] - last_shadow_key_dir_[2]);
-#if defined(__EMSCRIPTEN__)
-        // Throttle shadow depth map re-renders on WebGL2 to 10 Hz when the camera is stationary
-        // (cuts periodic 20 Hz shadow spikes in half while keeping moving ant shadows crisp).
+        const float pad_x = std::max(1.5f, shadow_half - half_w - 1.5f);
+        const float pad_z = std::max(1.5f, shadow_half - half_h - 1.5f);
+        const float pan_dx = std::fabs(cx - last_shadow_cx_);
+        const float pan_dz = std::fabs(cz - last_shadow_cz_);
+        const bool within_shadow_pad = (pan_dx <= pad_x) && (pan_dz <= pad_z);
+        const bool is_panning = (pan_dx > 0.01f) || (pan_dz > 0.01f);
+        const bool throttle_pan = is_panning && within_shadow_pad;
+        const float time_since_shadow = std::fabs(view.time_sec - last_shadow_time_sec_);
         const uint32_t match_delta_ms = (world.match_time_remaining_ms > last_shadow_match_ms_)
             ? (world.match_time_remaining_ms - last_shadow_match_ms_)
             : (last_shadow_match_ms_ - world.match_time_remaining_ms);
+        const bool pan_dt_ok = throttle_pan && time_since_shadow < 0.100f;
+#if defined(__EMSCRIPTEN__)
         const bool sim_unchanged = (world.match_time_remaining_ms > 0u)
-            ? (last_shadow_match_ms_ != UINT32_MAX && match_delta_ms < 100u)
-            : (last_shadow_match_ms_ == 0u && pose_hash == last_shadow_pose_hash_);
+            ? (last_shadow_match_ms_ != UINT32_MAX && match_delta_ms < 100u && (!throttle_pan || pan_dt_ok))
+            : (last_shadow_match_ms_ == 0u && (pan_dt_ok || pose_hash == last_shadow_pose_hash_));
 #else
+        // Throttle 4K shadow rebuilds to ~10 Hz (100 ms) during active panning inside shadow padding.
         const bool sim_unchanged = (world.match_time_remaining_ms > 0u)
-            ? (world.match_time_remaining_ms == last_shadow_match_ms_)
-            : (last_shadow_match_ms_ == 0u && pose_hash == last_shadow_pose_hash_);
+            ? (last_shadow_match_ms_ != UINT32_MAX &&
+               (throttle_pan ? (match_delta_ms < 100u && pan_dt_ok)
+                             : (world.match_time_remaining_ms == last_shadow_match_ms_)))
+            : (last_shadow_match_ms_ == 0u && (pan_dt_ok || pose_hash == last_shadow_pose_hash_));
 #endif
+        const bool counts_unchanged =
+            is_panning || (unit_count == last_shadow_units_ && item_count == last_shadow_items_);
         const bool shadow_unchanged =
-            shadow_valid_ && !flyover &&
-            sim_unchanged &&
-            world.fog_of_war_enabled == last_shadow_fog_ &&
-            view.hud_team_id == last_shadow_hud_team_ &&
-            view.lighting_preset == last_shadow_lighting_ &&
-            view.graphics_quality == last_shadow_quality_ &&
-            include_grass_shadows == last_shadow_grass_ &&
-            sun_delta <= 0.003f &&
-            unit_count == last_shadow_units_ &&
-            item_count == last_shadow_items_ &&
-            std::fabs(cx - last_shadow_cx_) <= 0.45f &&
-            std::fabs(cz - last_shadow_cz_) <= 0.45f &&
+            shadow_valid_ && !flyover && sim_unchanged && counts_unchanged && within_shadow_pad &&
+            world.fog_of_war_enabled == last_shadow_fog_ && view.hud_team_id == last_shadow_hud_team_ &&
+            view.lighting_preset == last_shadow_lighting_ && view.graphics_quality == last_shadow_quality_ &&
+            include_grass_shadows == last_shadow_grass_ && sun_delta <= 0.003f &&
             std::fabs(shadow_half - last_shadow_half_) <= 0.08f;
         if (!shadow_unchanged) {
             build_shadow_light_vp(preset.terrain.key_dir, cx, cz, shadow_half, shadow_map_size_, cached_light_vp_);
@@ -939,6 +959,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             last_shadow_half_ = shadow_half;
             last_shadow_frame_ = frame_id_;
             last_shadow_match_ms_ = world.match_time_remaining_ms;
+            last_shadow_time_sec_ = view.time_sec;
             last_shadow_key_dir_[0] = preset.terrain.key_dir[0];
             last_shadow_key_dir_[1] = preset.terrain.key_dir[1];
             last_shadow_key_dir_[2] = preset.terrain.key_dir[2];

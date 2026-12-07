@@ -220,6 +220,10 @@ public:
         return layout_.shields_point(x, y, chat_visible_, selection_visible_, hatch_visible_,
                                      chat_auto_hidden(), replay_dock_state_.visible);
     }
+    /// Edge-scrolling shield check: non-interactive top-bar chrome (score pills / timer) never
+    /// interrupts edge-scrolling at the top border, while the interactive Gear button and other
+    /// floating panels pause edge-scrolling while hovered.
+    bool shields_edge_scroll(int32_t x, int32_t y) const noexcept;
 
     bool is_any_button_pressed() const noexcept;
     void cancel_press() noexcept;

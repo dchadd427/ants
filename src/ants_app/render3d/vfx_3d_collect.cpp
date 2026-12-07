@@ -889,6 +889,7 @@ void VfxFrameData::clear() noexcept {
     additive_billboards.clear();
     alpha_discs.clear();
     additive_discs.clear();
+    overlay_discs.clear();
     glows.clear();
     ripples.clear();
     counts = VfxFrameStats{};
@@ -1104,8 +1105,8 @@ void collect_vfx_frame(const SceneList& scene,
         const float u = clamp01(static_cast<float>(ts.elapsed_ms) / 420.0f);
         if (u >= 1.0f) continue;
         const float alpha = smooth01(u / 0.12f) * (1.0f - smooth01((u - 0.55f) / 0.45f));
-        out.alpha_discs.push_back(VfxGroundDisc3D{
-            wx, 0.026f, wz, lerpf(0.62f, 0.44f, u),
+        out.overlay_discs.push_back(VfxGroundDisc3D{
+            wx, 0.0f, wz, lerpf(0.62f, 0.44f, u),
             u, 0.0f, 0.12f, 0.0f,
             1.00f, 0.88f, 0.24f, alpha * 0.94f,
             2.0f, 0.0f, 0.0f, 1.0f

@@ -361,6 +361,9 @@ bool Renderer::enable_view_3d(const std::string& override_models_dir, std::strin
     camera_.overscroll_px = 6 * TILE_SIZE;
     if (map_width_ > 0 && map_height_ > 0) camera_.clamp_to_bounds(map_width_, map_height_);
     renderer_3d_->on_level_changed();
+    if (scene_cache_.valid) {
+        renderer_3d_->preload_level(scene_cache_, archive_);
+    }
     return true;
 }
 
@@ -527,6 +530,9 @@ void Renderer::set_level(const ants::assets::LevelData& level) {
     template_now_ms_ = 0;
     if (renderer_3d_ && !in_world_image_ && (!backend_ || !backend_->get_render_target())) {
         renderer_3d_->on_level_changed();
+        if (view_3d_active_ && renderer_3d_->initialized()) {
+            renderer_3d_->preload_level(scene_cache_, archive_);
+        }
     }
 }
 

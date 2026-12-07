@@ -325,7 +325,8 @@ uint32_t VfxRenderer3D::draw(const VfxFrameData& data,
 
     const bool any_vfx = !data.fire_emitters.empty() || !data.spark_emitters.empty() ||
                          !data.alpha_discs.empty() || !data.additive_discs.empty() ||
-                         !data.alpha_billboards.empty() || !data.additive_billboards.empty();
+                         !data.alpha_billboards.empty() || !data.additive_billboards.empty() ||
+                         !data.overlay_discs.empty();
     if (!any_vfx) {
         if (fire_spark_draws_out != nullptr) *fire_spark_draws_out = 0u;
         return 0u;
@@ -339,7 +340,7 @@ uint32_t VfxRenderer3D::draw(const VfxFrameData& data,
     gl::active_texture(gl::kTexture0);
     gl::bind_texture(gl::kTexture2D, fog_tex);
 
-    // 1. Ground-plane discs (scorch craters, shockwaves, xmarks, power-up glow rings, water splash rings)
+    // 1. Ground-plane discs (scorch craters, shockwaves, power-up glow rings, water splash rings)
     if (!data.alpha_discs.empty() || !data.additive_discs.empty()) {
         disc_prog_.use();
         disc_prog_.set_mat4("u_viewProj", view_proj);
@@ -439,6 +440,21 @@ uint32_t VfxRenderer3D::draw(const VfxFrameData& data,
             gl::draw_arrays_instanced(gl::kTriangles, 0, 6, static_cast<gl::GLsizei>(data.additive_billboards.size()));
             ++draws;
         }
+    }
+
+    // 5. Topmost depth-disabled overlay discs (e.g. xmarks click indicator, always unoccluded above items/ants/VFX)
+    if (!data.overlay_discs.empty()) {
+        gl::disable(gl::kDepthTest);
+        disc_prog_.use();
+        disc_prog_.set_mat4("u_viewProj", view_proj);
+        disc_prog_.set_vec2("u_mapSize", map_w, map_h);
+        disc_prog_.set_int("u_fogEnabled", 0);
+        gl::bind_vertex_array(disc_vao_);
+        stream_vbo(disc_inst_vbo_, disc_inst_cap_, data.overlay_discs.data(), data.overlay_discs.size() * sizeof(VfxGroundDisc3D));
+        gl::blend_func_separate(gl::kSrcAlpha, gl::kOneMinusSrcAlpha, gl::kOne, gl::kOneMinusSrcAlpha);
+        gl::draw_arrays_instanced(gl::kTriangles, 0, 6, static_cast<gl::GLsizei>(data.overlay_discs.size()));
+        ++draws;
+        gl::enable(gl::kDepthTest);
     }
 
     gl::bind_vertex_array(0u);

@@ -1472,6 +1472,107 @@ int main(int argc, char* argv[]) {
             }
         }
 
+        // Smooth all-direction 3D panning regression checks:
+        // (1) Preload eliminates mid-pan GLB/PNG/mipmap item loading & standard-map terrain FBO chunk baking
+        // (2) 4K shadow map stays cached across multi-tile pans within shadow padding & throttles cleanly to ~10 Hz
+        {
+            const ants::app::ScreenLayout full_pan = ants::app::ScreenLayout::full_bleed_size(960, 540);
+            renderer.set_layout(full_pan);
+            renderer.set_level(level);  // TREASURE.LVL (60x60 = 4 chunks <= 9)
+
+            ants::sim::WorldState pan_world = snap;
+            pan_world.fog_of_war_enabled = false;
+            pan_world.match_time_remaining_ms = 600000u;
+
+            renderer.camera().set_zoom(1.0f, full_pan.view().w / 2, full_pan.view().h / 2, level.width, level.height);
+            renderer.camera().center_on(30 * 32, 30 * 32, level.width, level.height);
+            renderer.pin_animation_clock(1000u);
+
+            // Initial frame pre-bakes all 4 terrain chunks and completes level grid item preload
+            renderer.begin_frame();
+            renderer.render_world(pan_world, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+            const size_t preloaded_models = renderer.renderer_3d()->loaded_item_model_count();
+            ASSERT_GT(preloaded_models, 0u);
+            ASSERT_EQ(renderer.renderer_3d()->last_terrain_chunks_baked(), 4u);
+            ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+
+            // Multi-tile pan within shadow padding (~3.2 tiles Z, ~2.4 tiles X across 4 frames at 60 FPS):
+            // 0 new item models, 0 terrain chunk bakes, AND 0 shadow map thrashing rebuilds!
+            for (int f = 1; f <= 4; ++f) {
+                if (f == 3) pan_world.match_time_remaining_ms -= 50u;  // 1 sim tick (< 100 ms throttle)
+                renderer.camera().center_on(30 * 32 + f * 20, 30 * 32 + f * 26, level.width, level.height);
+                renderer.pin_animation_clock(static_cast<uint32_t>(1000 + f * 16));
+                renderer.begin_frame();
+                renderer.render_world(pan_world, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_EQ(renderer.renderer_3d()->loaded_item_model_count(), preloaded_models);
+                ASSERT_EQ(renderer.renderer_3d()->last_terrain_chunks_baked(), 0u);
+                ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+            }
+
+            // Crossing the 100 ms throttle window cleanly triggers a single shadow refresh
+            pan_world.match_time_remaining_ms -= 50u;  // total 100 ms elapsed since initial shadow
+            renderer.camera().center_on(30 * 32 + 96, 30 * 32 + 128, level.width, level.height);
+            renderer.pin_animation_clock(1110u);
+            renderer.begin_frame();
+            renderer.render_world(pan_world, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+
+            // Full horizontal & vertical camera sweep across the entire 60x60 map:
+            // ZERO mid-pan GLB loads and ZERO mid-pan terrain chunk FBO bakes!
+            for (int ry = 0; ry < 4; ++ry) {
+                for (int rx = 0; rx < 4; ++rx) {
+                    const int32_t wx = (6 + rx * 16) * 32;
+                    const int32_t wy = (6 + ry * 16) * 32;
+                    renderer.camera().center_on(wx, wy, level.width, level.height);
+                    renderer.pin_animation_clock(static_cast<uint32_t>(1200 + (ry * 4 + rx) * 20));
+                    renderer.begin_frame();
+                    renderer.render_world(pan_world, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                    renderer.end_frame();
+                    ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                    ASSERT_EQ(renderer.renderer_3d()->loaded_item_model_count(), preloaded_models);
+                    ASSERT_EQ(renderer.renderer_3d()->last_terrain_chunks_baked(), 0u);
+                }
+            }
+
+            // Fresh map never rendered earlier in this test (GAUNTLET.LVL): verify preload + full-map sweep = 0 stalls
+            ants::assets::LevelData gauntlet_lvl;
+            ASSERT_TRUE(gauntlet_lvl.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/GAUNTLET.LVL"));
+            ants::sim::SimulationEngine sim_g;
+            sim_g.init(gauntlet_lvl, 11u);
+            sim_g.tick();
+            auto snap_g = sim_g.get_world_state();
+            snap_g.fog_of_war_enabled = false;
+            renderer.set_level(gauntlet_lvl);
+            renderer.camera().set_zoom(1.0f, full_pan.view().w / 2, full_pan.view().h / 2, gauntlet_lvl.width, gauntlet_lvl.height);
+            renderer.camera().center_on(30 * 32, 30 * 32, gauntlet_lvl.width, gauntlet_lvl.height);
+            renderer.pin_animation_clock(2000u);
+            renderer.begin_frame();
+            renderer.render_world(snap_g, sim_g.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            const size_t gauntlet_models = renderer.renderer_3d()->loaded_item_model_count();
+            ASSERT_EQ(renderer.renderer_3d()->last_terrain_chunks_baked(), 4u);
+            for (int ry = 0; ry < 4; ++ry) {
+                for (int rx = 0; rx < 4; ++rx) {
+                    renderer.camera().center_on((6 + rx * 16) * 32, (6 + ry * 16) * 32, gauntlet_lvl.width, gauntlet_lvl.height);
+                    renderer.pin_animation_clock(static_cast<uint32_t>(2100 + (ry * 4 + rx) * 20));
+                    renderer.begin_frame();
+                    renderer.render_world(snap_g, sim_g.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                    renderer.end_frame();
+                    ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                    ASSERT_EQ(renderer.renderer_3d()->loaded_item_model_count(), gauntlet_models);
+                    ASSERT_EQ(renderer.renderer_3d()->last_terrain_chunks_baked(), 0u);
+                }
+            }
+        }
+
         renderer.shutdown();
         SDL_DestroyWindow(win);
         SDL_Quit();

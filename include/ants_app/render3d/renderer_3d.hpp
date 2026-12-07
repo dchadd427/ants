@@ -163,6 +163,9 @@ public:
     bool initialized() const noexcept { return initialized_; }
 
     void on_level_changed() noexcept;
+    size_t preload_level(const SceneLevelCache& level_cache,
+                         const ants::assets::AssetArchive* archive,
+                         const ants::sim::Grid* grid = nullptr);
 
     /// Sets optional custom RGB colony color overrides and updates the live GPU TeamColorBlock UBO.
     void set_team_colors(const CustomTeamColors& overrides);
@@ -201,6 +204,8 @@ public:
 
     const Render3DStats& last_stats() const noexcept { return stats_; }
     const VfxFrameStats& last_vfx_stats() const noexcept { return vfx_data_.counts; }
+    size_t loaded_item_model_count() const noexcept { return items_.loaded_model_count(); }
+    uint32_t last_terrain_chunks_baked() const noexcept { return terrain_.last_chunks_baked(); }
     const std::string& assets_dir() const noexcept { return bundle_.directory(); }
     uint64_t approx_vram_bytes() const noexcept;
     bool has_start_sky_program() const noexcept { return static_cast<bool>(start_sky_prog_); }
@@ -258,6 +263,7 @@ private:
     float last_shadow_half_{-1.0f};
     uint64_t last_shadow_frame_{0};
     uint32_t last_shadow_match_ms_{UINT32_MAX};
+    float last_shadow_time_sec_{-1e9f};
     uint32_t match_start_ms_{0};
     float last_shadow_key_dir_[3]{0.0f, 1.0f, 0.0f};
     bool last_shadow_fog_{false};
@@ -279,6 +285,8 @@ private:
 
     uint64_t frame_id_{0};
     Render3DStats stats_{};
+    bool level_items_preloaded_{false};
+    bool level_grid_items_preloaded_{false};
     bool initialized_{false};
 };
 

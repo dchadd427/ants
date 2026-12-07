@@ -456,6 +456,12 @@ LayoutRect Hud3D::minimap_rect_for_map(const ScreenLayout& screen, int32_t map_w
     return tmp.minimap_radar;
 }
 
+bool Hud3D::shields_edge_scroll(int32_t x, int32_t y) const noexcept {
+    if (!shields_point(x, y)) return false;
+    if (layout_.top_bar.contains(x, y) && !layout_.btn_options.contains(x, y)) return false;
+    return true;
+}
+
 bool Hud3D::is_any_button_pressed() const noexcept {
     return pressed_ != Control::None || replay_dock_.is_captured();
 }

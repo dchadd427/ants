@@ -763,6 +763,83 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(shrouded[0] < 60u && shrouded[1] < 65u && shrouded[2] < 75u);
     } TEST_END();
 
+    // 6b. 3D smooth edge-scrolling: full 12px border + 4 corners, uninterrupted top border, and dt spike clamp
+    TEST_CASE("3D input_tick_smooth scrolls full 12px band and 4 corners, clears top_bar edge, and clamps dt spikes") {
+        using namespace ants::app;
+        ants::sim::SimulationEngine sim;
+        sim.init_test_world(60, 60, 1, 720000);
+        const ScreenLayout full = ScreenLayout::full_bleed_size(960, 540);
+
+        HUD hud;
+        hud.set_ticks_function(&fake_clock_ms);
+        hud.set_layout(full);
+        hud.set_modern_3d_hud(true);
+        hud.init(0);
+        hud.update(sim.get_world_state(), 100);
+        const auto& l = hud.hud_3d().layout();
+
+        ViewportCamera cam;
+        cam.set_view(full.view());
+        cam.overscroll_px = 6 * TILE_SIZE;
+        cam.center_on(960, 960, 60, 60);
+        const float cx0 = cam.x;
+        const float cy0 = cam.y;
+
+        // 1. All 4 edges at inner pixels 8..11 (old dead band!) scroll cleanly
+        auto test_pan = [&](int32_t mx, int32_t my, float dt, float& out_dx, float& out_dy) -> bool {
+            cam.set_origin(cx0, cy0, 60, 60);
+            const bool moved = hud.input_tick_smooth(cam, 60, 60, mx, my, dt);
+            out_dx = cam.x - cx0;
+            out_dy = cam.y - cy0;
+            return moved;
+        };
+
+        float dx = 0.0f, dy = 0.0f;
+        ASSERT_TRUE(test_pan(480, 11, 0.016f, dx, dy));
+        ASSERT_LT(dy, -10.0f);
+        ASSERT_TRUE(test_pan(480, 540 - 12, 0.016f, dx, dy));
+        ASSERT_GT(dy, 10.0f);
+        ASSERT_TRUE(test_pan(11, 270, 0.016f, dx, dy));
+        ASSERT_LT(dx, -10.0f);
+        ASSERT_TRUE(test_pan(960 - 12, 270, 0.016f, dx, dy));
+        ASSERT_GT(dx, 10.0f);
+
+        // 2. All 4 corner dead-zone points scroll smoothly in BOTH X and Y
+        ASSERT_TRUE(test_pan(8, 0, 0.016f, dx, dy));
+        ASSERT_TRUE(dx < -10.0f && dy < -10.0f);
+        ASSERT_TRUE(test_pan(960 - 8, 0, 0.016f, dx, dy));
+        ASSERT_TRUE(dx > 10.0f && dy < -10.0f);
+        ASSERT_TRUE(test_pan(8, 539, 0.016f, dx, dy));
+        ASSERT_TRUE(dx < -10.0f && dy > 10.0f);
+        ASSERT_TRUE(test_pan(960 - 8, 539, 0.016f, dx, dy));
+        ASSERT_TRUE(dx > 10.0f && dy > 10.0f);
+
+        // 3. Top border over read-only top_bar chrome (y=8) does NOT interrupt north edge-scrolling
+        //    and shows ScrollN cursor, while interactive Gear button STILL pauses edge-scrolling!
+        const int32_t bar_score_x = l.top_bar.x + 20;
+        ASSERT_TRUE(l.top_bar.contains(bar_score_x, 8));
+        ASSERT_FALSE(l.btn_options.contains(bar_score_x, 8));
+        ASSERT_TRUE(test_pan(bar_score_x, 8, 0.016f, dx, dy));
+        ASSERT_LT(dy, -10.0f);
+        cam.set_origin(cx0, cy0, 60, 60);
+        ASSERT_EQ(hud.evaluate_cursor(bar_score_x, 8, sim.get_world_state(), sim.grid(), cam), CursorType::ScrollN);
+
+        const int32_t gear_x = l.btn_options.x + l.btn_options.w / 2;
+        const int32_t gear_y = l.btn_options.y + 2;  // y=10, inside 12px band AND inside Gear button
+        ASSERT_TRUE(l.btn_options.contains(gear_x, gear_y));
+        ASSERT_FALSE(test_pan(gear_x, gear_y, 0.016f, dx, dy));
+        cam.set_origin(cx0, cy0, 60, 60);
+        ASSERT_EQ(hud.evaluate_cursor(gear_x, gear_y, sim.get_world_state(), sim.grid(), cam), CursorType::Normal);
+
+        // 4. Single-frame dt spike clamping: huge hitch dt (0.25s) is capped identically to 0.0333s (no multi-frame lurch)
+        float dx_cap = 0.0f, dy_cap = 0.0f;
+        float dx_spike = 0.0f, dy_spike = 0.0f;
+        ASSERT_TRUE(test_pan(480, 0, 0.0333f, dx_cap, dy_cap));
+        ASSERT_TRUE(test_pan(480, 0, 0.250f, dx_spike, dy_spike));
+        ASSERT_NEAR(dy_spike, dy_cap, 1e-4f);
+        ASSERT_LT(std::fabs(dy_spike), 45.0f);
+    } TEST_END();
+
     // 5. Real live OpenGL 3.3 Core full-bleed 3D HUD render & screenshot captures
     if (!require_gl && is_dummy_driver_env()) {
         std::cout << "  [SKIP] live OpenGL 3D HUD render test skipped under SDL_VIDEODRIVER=dummy\n";
