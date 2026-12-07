@@ -1,4 +1,4 @@
-// The sentences of the new windows (renderer.hpp, dialog_text_ready): the HUD art's face, Libre Baskerville, drawn like the rest of the text (opened at twice the size, halved into the canvas by
+// Dialog body text (renderer.hpp, dialog_text_ready): Libre Baskerville (assets/fonts/), drawn like the rest of the text (opened at twice the size, halved into the canvas by
 // the linear filter) with a pale edge one pixel below and right of the letters, as if they were pressed into the clay. A text with a letter that this face lacks (a nickname in Cyrillic: the face has Latin only)
 // is drawn in the game's own face (face_font), whole, with no pale edge, and measured in it.
 #include <algorithm>

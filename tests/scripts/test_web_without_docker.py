@@ -141,7 +141,7 @@ class TheDockerIgnore(unittest.TestCase):
     def test_what_the_image_build_gets_of_the_repository(self):
         ignore = wd.DockerIgnore(read(".dockerignore"))
         for path in (".git/HEAD", ".git/packed-refs", ".git/refs/heads/main", ".gitignore", ".gitattributes", "CHANGELOG.md", "docker/resolve_build_id.sh",
-                     "docker/nginx.conf", "assets/maps/TREASURE.LVL", "assets/hud_art/hud_art.txt", "assets/hud_art/sheet_1x.png", "src/ants_app/main.cpp", "web/shell.html", "web/front/logo.png", "tools/changelog_to_html.py", "VERSION"):
+                     "docker/nginx.conf", "assets/maps/TREASURE.LVL", "assets/fonts/LibreBaskerville-Regular.ttf", "assets/ui_3d/ants_logo.png", "src/ants_app/main.cpp", "web/shell.html", "web/front/logo.png", "tools/changelog_to_html.py", "VERSION"):
             self.assertFalse(ignore.excluded(path), path)
         for path in (".git/config", ".git/objects/ab/cdef", ".github/workflows/ci.yml", "tests/scripts/x.py", "docs/WORKFLOW.md", "README.md", "AGENTS.md", "run_tests.sh", "start_game.sh",
                      "build_web/index.js", "build/x", "dist/x", "Original-Ants/ants.chd", "Original-Ants/Ants.exe", "Original-Ants/ddraw.dll", "Original-Ants/Shaders/a.glsl", "Original-Ants/chat.txt",
@@ -467,7 +467,7 @@ class TheStampChecksOfTheRealDockerfile(unittest.TestCase):
         for name in ("CMakeLists.txt", "VERSION", ".gitignore", ".gitattributes", ".dockerignore"):
             os.makedirs(cls.context, exist_ok=True)
             shutil.copy(os.path.join(REPO, name), os.path.join(cls.context, name))
-        for name in ("cmake", "include", "src", "Original-Ants", "assets"):          # (assets/hud_art: the Dockerfile copies it with Original-Ants, for the link)
+        for name in ("cmake", "include", "src", "Original-Ants", "assets"):          # (assets/: the Dockerfile copies fonts, maps, audio, metadata and 3D UI art for the link)
             shutil.copytree(os.path.join(REPO, name), os.path.join(cls.context, name), ignore=shutil.ignore_patterns("*.exe", "*.dll"))
         os.makedirs(os.path.join(cls.context, "docker"))
         shutil.copy(os.path.join(REPO, "docker", "resolve_build_id.sh"), os.path.join(cls.context, "docker", "resolve_build_id.sh"))

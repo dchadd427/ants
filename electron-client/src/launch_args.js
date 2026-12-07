@@ -408,9 +408,8 @@ function buildGameArgs(options, settings, policyOpts) {
     args.push('--map-cache', mapCache);
   }
 
-  // Always launch in 3D mode with Modern HUD.
+  // Always launch in 3D mode.
   args.push('--view', '3d');
-  args.push('--hud-art', 'new');
 
   if (typeof opts.lighting === 'string') {
     const preset = opts.lighting.trim().toLowerCase();

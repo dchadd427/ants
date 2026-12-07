@@ -1,5 +1,5 @@
 // Frosted-glass 3D Scorecard & Match Stats renderer using 100% original procedural 3D UI + REAL live .glb models
-// (zero baked/AI images, zero 1998 ants.chd sprites, zero classic 2D hud_art clay sprites).
+// (zero baked/AI images, zero 1998 ants.chd sprites).
 
 #include "ants_app/scorecard_3d.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"

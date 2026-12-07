@@ -4,7 +4,6 @@
 // hashes are what they were.
 
 #include <algorithm>
-#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -41,8 +40,7 @@ namespace ants::app {
 // The new settings come back from the settings file; the ant health marks are the HUD's (hurt ants with a bar, until a player chooses otherwise)
 void Application::load_game_menu_settings() {
     menu_settings_.load(config_store_);
-    if (config_.hud_art_given) menu_settings_.hud_art_new = config_.hud_art_new;            // (--hud-art says it for this run; the settings file is not changed by it)
-    if (config_.show_ping_given) menu_settings_.show_ping = config_.show_ping;              // (--show-ping likewise)
+    if (config_.show_ping_given) menu_settings_.show_ping = config_.show_ping;              // (--show-ping says it for this run; the settings file is not changed by it)
     if (config_.show_fps_given) menu_settings_.show_fps = config_.show_fps;                 // (--show-fps likewise)
     if (config_.graphics_quality_given) menu_settings_.graphics_quality = std::clamp<int32_t>(config_.graphics_quality, 0, 2);
     if (config_.shadows_given) menu_settings_.shadows = config_.shadows;
@@ -90,44 +88,6 @@ void Application::apply_web_backing_size(int32_t width, int32_t height) {
         SDL_SetWindowSize(window_, width, height);
         if (renderer_) renderer_->refit_canvas();
     }
-}
-
-// The HUD art: the manifest is read once; the sheets are decoded when the renderer first needs the sheet of its output's scale (renderer_art.cpp), which preload_art does now, before the first match frame.
-// A folder without the art (a build that was moved without it) leaves the original's art, with a word on stderr; the setting is not changed by that.
-void Application::load_hud_art() {
-    if (renderer_ && renderer_->is_view_3d_active()) {
-        // 3D mode renders all HUD chrome & icons procedurally and never ships classic 2D hud_art sheets.
-        const std::string dialog_font = config_.data_root + "assets/fonts/LibreBaskerville-Regular.ttf";
-        if (std::filesystem::is_regular_file(dialog_font)) {
-            renderer_->set_dialog_font_path(dialog_font);
-        }
-        hud_.set_art(nullptr);
-        return;
-    }
-    if (!hud_art_.load(config_.hud_art_dir) && menu_settings_.hud_art_new) {
-        std::cerr << "[Application] The HUD art is not available (" << hud_art_.what() << "): the original's art is drawn" << std::endl;
-    }
-    apply_hud_art();
-}
-
-void Application::apply_hud_art() {
-    if (renderer_ && renderer_->is_view_3d_active()) {
-        hud_.set_art(nullptr);
-        return;
-    }
-    const bool show = menu_settings_.hud_art_new && hud_art_.loaded();
-    hud_.set_art(show ? &hud_art_ : nullptr);
-    check_hud_art();
-}
-
-// The new art needs the texture of the sheet of the output's scale. A sheet whose file is damaged after its header (a cut copy), or that the device cannot make a texture of, would draw nothing at all, not even
-// the original's pieces: the HUD is given the original's art instead, with a word on stderr (the renderer says which sheet). Once a frame (a window that moves to another screen needs another sheet), and when the art is given.
-// The setting is not changed by it; choosing New again tries again.
-void Application::check_hud_art() {
-    if (renderer_ && hud_art_.loaded()) renderer_->set_dialog_font_path(hud_art_.folder() + "LibreBaskerville-Regular.ttf");        // (the face of the new windows' sentences ships with the art; without it they are the original's text)
-    if (hud_.art() == nullptr || !renderer_ || renderer_->preload_art(hud_art_)) return;
-    std::cerr << "[Application] The HUD art's sheet of this output cannot be used: the original's art is drawn" << std::endl;
-    hud_.set_art(nullptr);
 }
 
 // Ctrl+L flips the HUD's marks: the menu's setting follows it, and what changed is written, once a frame
@@ -263,7 +223,7 @@ void Application::render_game_menu_panel() {
     menu_panel_->set_style_3d(use_ui_3d());
     menu_panel_->set_from_start_menu(menu_panel_from_start_menu_);
     menu_panel_->set_picture(picture_.w, picture_.h, renderer_->output_scale());
-    menu_panel_->render(*renderer_, hud_art_.loaded() ? &hud_art_ : nullptr, SDL_GetTicks());
+    menu_panel_->render(*renderer_, SDL_GetTicks());
 }
 
 // -1: no match screen (the loading, the room, the results); 0: a match; 1: a recording or a live match that is watched
@@ -347,7 +307,6 @@ int Application::game_menu_get(int what) {
         case gm::kHealthChanges:   return menu_settings_.health_changes ? 1 : 0;
         case gm::kShowPing:        return menu_settings_.show_ping ? 1 : 0;
         case gm::kShowFps:         return menu_settings_.show_fps ? 1 : 0;
-        case gm::kHudArt:          return menu_settings_.hud_art_new ? 0 : 1;
         case gm::kGraphicsQuality: return std::clamp<int32_t>(menu_settings_.graphics_quality, 0, 2);
         case gm::kShadows:         return menu_settings_.shadows ? 1 : 0;
         case gm::kZoomEnabled:     return menu_settings_.zoom_enabled ? 1 : 0;
@@ -410,12 +369,6 @@ bool Application::game_menu_set(int id, int value, bool save) {
             if (value != 0 && value != 1) return false;                                  // (neither On nor Off)
             menu_settings_.show_fps = value != 0;
             menu_settings_.write(config_store_, id);
-            return true;
-        case gm::kHudArt:
-            if (value != 0 && value != 1) return false;                                  // (a word that the row does not have)
-            menu_settings_.hud_art_new = value == 0;
-            menu_settings_.write(config_store_, id);
-            apply_hud_art();
             return true;
         case gm::kGraphicsQuality:
             if (value < 0 || value > 2) return false;                                    // (Low, Medium, High)

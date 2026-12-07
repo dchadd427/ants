@@ -57,8 +57,6 @@ add_library(ants_app STATIC
     renderer_textures.cpp
     renderer_health.cpp
     renderer_art.cpp
-    hud_art.cpp
-    window_art.cpp
     app_icon.cpp
     png_decode.cpp
     renderer_numbers.cpp
@@ -93,8 +91,6 @@ add_library(ants_app STATIC
     scorecard.cpp
     scorecard_3d.cpp
     scorecard_3d_render.cpp
-    scorecard_layout.cpp
-    scorecard_new.cpp
     match_report.cpp
     live_match_stats.cpp
     map_select.cpp

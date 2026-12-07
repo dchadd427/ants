@@ -60,11 +60,11 @@ test('QA #2 (MEDIUM) & Bundle Slimming: package.json keeps 6 official .LVL + web
   const pkg = JSON.parse(readText('package.json'));
   const extras = pkg.build && Array.isArray(pkg.build.extraResources) ? pkg.build.extraResources : [];
 
-  // 1. ../assets keeps 6 official .LVL + 640x640 map_previews_3d, while excluding hud_art and unused mapmaker_atlas_3d
+  // 1. ../assets keeps 6 official .LVL + 640x640 map_previews_3d, while excluding unused mapmaker_atlas_3d (and retired assets/hud_art no longer exists)
   const assetsRes = extras.find((entry) => entry && entry.from === '../assets' && entry.to === 'assets');
   assert.ok(assetsRes, 'extraResources must include ../assets -> assets');
   assert.ok(Array.isArray(assetsRes.filter), 'assets extraResources must define filter array');
-  assert.ok(assetsRes.filter.includes('!hud_art/**'), 'assets filter must exclude hud_art');
+  assert.equal(fs.existsSync(path.join(REPO_ROOT, 'assets', 'hud_art')), false, 'retired assets/hud_art must be absent on disk');
   assert.ok(assetsRes.filter.includes('!ui_3d/mapmaker_atlas_3d/**'), 'assets filter must exclude unused mapmaker_atlas_3d');
 
   // 2. Community-Maps (534 maps + maps.json) must NOT be bundled (~15.6 MiB saved)

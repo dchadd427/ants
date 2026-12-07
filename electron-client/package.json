@@ -50,7 +50,7 @@
       {
         "from": "../assets",
         "to": "assets",
-        "filter": ["**/*", "!hud_art/**", "!ui_3d/mapmaker_atlas_3d/**"]
+        "filter": ["**/*", "!ui_3d/mapmaker_atlas_3d/**"]
       },
       {
         "from": "../web/front",

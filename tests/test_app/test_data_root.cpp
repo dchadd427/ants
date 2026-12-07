@@ -224,7 +224,6 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(cfg.chd_path, "/pkg/" + plain.chd_path);
         ASSERT_EQ(cfg.maps_dir, "/pkg/" + plain.maps_dir);
         ASSERT_EQ(cfg.midi_path, "/pkg/" + plain.midi_path);
-        ASSERT_EQ(cfg.hud_art_dir, "/pkg/" + plain.hud_art_dir);
         ASSERT_EQ(cfg.settings_path, std::string("my settings.ini"));
         ASSERT_EQ(cfg.default_map_path, std::string("my map.lvl"));
         cfg.use_data_root("/pkg/");
@@ -238,8 +237,10 @@ int main(int argc, char* argv[]) {
         fs::copy_file(source / "ants.chd", pkg / kDataMarker);
         fs::copy_file(source / "Maps" / "TINY.LVL", pkg / "Original-Ants" / "Maps" / "TINY.LVL");
         for (const char* file : {"INTRO.MID", "LibreFranklin-Medium.ttf", "LibreFranklin-Black.ttf"}) fs::copy_file(source / file, pkg / "Original-Ants" / file);
-        fs::create_directories(pkg / "assets");
-        fs::copy(fs::path(ANTS_SOURCE_DIR) / "assets" / "hud_art", pkg / "assets" / "hud_art", fs::copy_options::recursive);
+        fs::create_directories(pkg / "assets" / "fonts");
+        for (const char* file : {"LibreBaskerville-Regular.ttf", "LibreBaskerville-OFL.txt"}) {
+            fs::copy_file(fs::path(ANTS_SOURCE_DIR) / "assets" / "fonts" / file, pkg / "assets" / "fonts" / file);
+        }
         const fs::path elsewhere = scratch().fresh("app_cwd");
         const InFolder in(elsewhere);
         ASSERT_EQ(find_data_root(std::string(), with_separator(pkg / "bin")), with_separator(pkg));

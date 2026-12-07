@@ -591,7 +591,6 @@
           if (lighting) params.set('lighting', lighting);
           appendGraphicsParams(params);
           params.set('view', '3d');
-          params.set('hud-art', 'new');
           const watchUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
           const opened = root.open(watchUrl, '_blank', 'noopener,noreferrer');
           if (!opened) root.location.href = watchUrl;
@@ -603,7 +602,6 @@
           if (lighting) params.set('lighting', lighting);
           appendGraphicsParams(params);
           params.set('view', '3d');
-          params.set('hud-art', 'new');
           const replayUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
           const opened = root.open(replayUrl, '_blank', 'noopener,noreferrer');
           if (!opened) root.location.href = replayUrl;
@@ -672,7 +670,6 @@
           if (lighting) params.set('lighting', lighting);
           appendGraphicsParams(params);
           params.set('view', '3d');
-          params.set('hud-art', 'new');
           const playUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
           root.location.href = playUrl;
           return { ok: true, mode: 'browser', url: playUrl };
@@ -693,7 +690,6 @@
         if (lighting) params.set('lighting', lighting);
         appendGraphicsParams(params);
         params.set('view', '3d');
-        params.set('hud-art', 'new');
         const localUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
         root.location.href = localUrl;
         return { ok: true, mode: 'browser', url: localUrl };

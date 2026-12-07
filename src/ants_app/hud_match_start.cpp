@@ -437,11 +437,11 @@ void HUD::render_match_start_modal(IRenderer& renderer, const assets::AssetArchi
     // (the sentences are the dialogs' own ink, #1F1733: COLORREF 0x33171F)
     draw_dialog_frame(renderer, assets);
 
-    // Label: "Get ready to play!  You are the <Color> Ants." (string 105): the original's wrapped, centred label of 35 px letters in the box
-    // (30, 10) 240 x 160 of the dialog (FUN_01017127: FUN_0102b0b5 wraps it, DrawTextA centres every line, the lines are one cell height apart)
+    // Label: "Get ready to play!  You are the <Color> Ants." (string 105): the original's wrapped, centered label of 35 px letters in the box
+    // (30, 10) 240 x 160 of the dialog (FUN_01017127: FUN_0102b0b5 wraps it, DrawTextA centers every line, the lines are one cell height apart)
     static const char* TEAM_NAMES[4] = {"Green", "Red", "Blue", "Black"};
     const std::string label = std::string("Get ready to play!  You are the ") + TEAM_NAMES[local_player_id_ % 4] + " Ants.";
-    draw_dialog_sentence(renderer, assets, label, window_art::kGetReady, mx + 30, my + 10, 240, FontSize::Px35);
+    draw_label(renderer, label, mx + 30, my + 10, 240, ColorRGBA{31, 23, 51, 255}, FontSize::Px35, true);
 
     // Animated portrait of the local color's worker ant (agst301: 12 frames, 1650 ms loop), anchor (245,250)
     renderer.set_hud_team(local_player_id_);
@@ -457,8 +457,8 @@ void HUD::render_match_start_modal(IRenderer& renderer, const assets::AssetArchi
     }
     renderer.set_hud_team(0);
 
-    // Footer: "Waiting for others..." (string 104): a centred label of 24 px letters in the box (30, 190) 240 x 20
-    draw_dialog_sentence(renderer, assets, "Waiting for others...", window_art::kWaiting, mx + 30, my + 190, 240, FontSize::Px24);
+    // Footer: "Waiting for others..." (string 104): a centered label of 24 px letters in the box (30, 190) 240 x 20
+    draw_label(renderer, "Waiting for others...", mx + 30, my + 190, 240, ColorRGBA{31, 23, 51, 255}, FontSize::Px24, true);
 }
 
 // The keys of the chat while the countdown card is up (protocol 21): the chat's own keys and nothing of the match. Backspace edits the line, Enter sends it (to the team when the player has an ally, as
@@ -508,11 +508,8 @@ void HUD::render_match_countdown(IRenderer& renderer, const assets::AssetArchive
                                   countdown_button_pressed_, custom_team_colors_);
         return;
     }
-    card_new_look_ = art_ != nullptr && window_pieces(assets).countdown;
-    if (card_new_look_) {                                              // the new look: render_match_countdown_new (hud_windows.cpp)
-        render_match_countdown_new(renderer, assets);
-        return;
-    }
+    card_new_look_ = false;
+    (void)assets;
     using assets::ColorRGBA;
     renderer.set_alpha_scale(255 - card_look_ * (255 - kClassicCardSeeThrough) / 255);          // (see-through while the player moves the view: the whole card, one level)
     const ClassicCountdownLayout l = classic_countdown_layout(layout_.view());

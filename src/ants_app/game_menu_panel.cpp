@@ -6,7 +6,6 @@
 #include <memory>
 
 #include "ants_app/unit_pen.hpp"
-#include "ants_app/window_art.hpp"
 #include "ants_sim/game_strings.hpp"
 
 namespace ants::app {
@@ -84,9 +83,7 @@ public:
 struct Tools {
     IRenderer* draw;                  // null: only measuring
     const IRenderer* metrics;         // what measures
-    const hud_art::Art* art;
     const GameMenuScale& s;
-    bool plain;
     UnitMeter meter;
     UnitPen* pen;                     // null with nothing to draw on
 
@@ -126,101 +123,31 @@ struct Tools {
         return width(t, em);
     }
 
-    const hud_art::Sprite* sprite(const char* name, int32_t& id) const {
-        id = art != nullptr ? art->find_sprite(name) : -1;
-        return art != nullptr ? art->sprite_at(id) : nullptr;
-    }
-    void put(const char* name, int32_t ux, int32_t uy) const {
-        if (draw == nullptr || plain) return;
-        int32_t id = -1;
-        const hud_art::Sprite* sp = sprite(name, id);
-        if (sp == nullptr) return;
-        hud_art::draw_all(*draw, *art, {hud_art::Draw{id, s.rect(ux, uy, sp->w, sp->h), LayoutRect{0, 0, sp->w, sp->h}}});
-    }
-    void run_x(const std::string& name, int32_t x0, int32_t x1, int32_t y) const {
-        if (draw == nullptr || plain) return;
-        int32_t id = -1;
-        const hud_art::Sprite* sp = sprite(name.c_str(), id);
-        if (sp == nullptr) return;
-        std::vector<hud_art::Draw> draws;
-        for (int32_t x = x0; x < x1; x += sp->w) {
-            const int32_t w = std::min(sp->w, x1 - x);
-            draws.push_back(hud_art::Draw{id, s.rect(x, y, w, sp->h), LayoutRect{0, 0, w, sp->h}});
-        }
-        hud_art::draw_all(*draw, *art, draws);
-    }
-    void run_y(const char* name, int32_t x, int32_t y0, int32_t y1) const {
-        if (draw == nullptr || plain) return;
-        int32_t id = -1;
-        const hud_art::Sprite* sp = sprite(name, id);
-        if (sp == nullptr) return;
-        std::vector<hud_art::Draw> draws;
-        for (int32_t y = y0; y < y1; y += sp->h) {
-            const int32_t h = std::min(sp->h, y1 - y);
-            draws.push_back(hud_art::Draw{id, s.rect(x, y, sp->w, h), LayoutRect{0, 0, sp->w, h}});
-        }
-        hud_art::draw_all(*draw, *art, draws);
-    }
     /// The clay panel and its frame
     void panel() const {
         if (draw == nullptr) return;
-        if (plain) {
-            fill(0, 0, kMenuPanelW, kMenuPanelH, kClay);
-            outline(0, 0, kMenuPanelW, kMenuPanelH, kFrame);
-            outline(3, 3, kMenuPanelW - 6, kMenuPanelH - 6, kFrame);
-            return;
-        }
-        std::vector<hud_art::Draw> draws = hud_art::panel_draws(*art, LayoutRect{0, 0, kMenuPanelW, kMenuPanelH});
-        for (hud_art::Draw& d : draws) d.dst = s.rect(d.dst.x, d.dst.y, d.dst.w, d.dst.h);
-        hud_art::draw_all(*draw, *art, draws);
+        fill(0, 0, kMenuPanelW, kMenuPanelH, kClay);
+        outline(0, 0, kMenuPanelW, kMenuPanelH, kFrame);
+        outline(3, 3, kMenuPanelW - 6, kMenuPanelH - 6, kFrame);
     }
-    /// A well round the dark ground `g` (the ground, then the eight pieces of its bezel: 4 more left of and above it, 6 right of and below it)
+    /// A well round the dark ground
     void well(int32_t x, int32_t y, int32_t w, int32_t h) const {
         fill(x, y, w, h, kGround);
-        if (plain) {
-            outline(x - 1, y - 1, w + 2, h + 2, kFrame);
-            return;
-        }
-        const int32_t x0 = x - 4, y0 = y - 4, x1 = x + w + 6, y1 = y + h + 6, c = 12;
-        run_x("sc_well_t", x0 + c, x1 - c, y0);
-        run_x("sc_well_b", x0 + c, x1 - c, y1 - c);
-        run_y("sc_well_l", x0, y0 + c, y1 - c);
-        run_y("sc_well_r", x1 - c, y0 + c, y1 - c);
-        put("sc_well_tl", x0, y0);
-        put("sc_well_tr", x1 - c, y0);
-        put("sc_well_bl", x0, y1 - c);
-        put("sc_well_br", x1 - c, y1 - c);
+        outline(x - 1, y - 1, w + 2, h + 2, kFrame);
     }
-    /// A steel button of the small size (26 high): its ends and a run of the brushing, the word on it; `state` 0 up, 1 hover, 2 sunk (the chosen one: gold word)
+    /// A steel button of the small size (26 high): `state` 0 up, 1 hover, 2 sunk (the chosen one: gold word)
     void strip(int32_t x, int32_t y, int32_t w, const std::string& word, int state, double em = 14.0) const {
         if (draw == nullptr) return;
-        if (plain) {
-            fill(x, y, w, kButtonH, state == 2 ? ColorRGBA{23, 56, 47, 255} : state == 1 ? ColorRGBA{58, 130, 112, 255} : kSteel);
-            outline(x, y, w, kButtonH, ColorRGBA{8, 20, 16, 255});
-        } else {
-            static const char* const kState[3] = {"up", "hover", "down"};
-            const std::string st = kState[std::clamp(state, 0, 2)];
-            constexpr int32_t e = 12;
-            run_x("sc_sm_m_" + st, x + e, x + w - e, y);
-            put(("sc_sm_l_" + st).c_str(), x, y);
-            put(("sc_sm_r_" + st).c_str(), x + w - e, y);
-        }
+        fill(x, y, w, kButtonH, state == 2 ? ColorRGBA{23, 56, 47, 255} : state == 1 ? ColorRGBA{58, 130, 112, 255} : kSteel);
+        outline(x, y, w, kButtonH, ColorRGBA{8, 20, 16, 255});
         face(word, x + w / 2, y + 17 + (state == 2 ? 1 : 0), state == 2 ? kGold : kCream, em, 1, true);
     }
     /// The two switches of a row: Off (left) or On (right)
     void onoff(int32_t x, int32_t y, bool on, int hover, int pressed) const {   // hover / pressed: 0 none, 1 the Off word, 2 the On word
+        (void)pressed;
         if (draw == nullptr) return;
-        if (plain) {
-            strip(x, y, 48, "Off", !on ? 2 : (hover == 1 ? 1 : 0), 13.0);
-            strip(x + 52, y, 48, "On", on ? 2 : (hover == 2 ? 1 : 0), 13.0);
-            return;
-        }
-        const auto pick = [&](bool chosen, bool over, bool down, const char* base) {
-            std::string name = std::string(base) + (chosen ? (over ? "_chosen_hover" : "_chosen") : down ? "_down" : over ? "_hover" : "_up");
-            return name;
-        };
-        put(pick(!on, hover == 1, pressed == 1, "op_off").c_str(), x, y);
-        put(pick(on, hover == 2, pressed == 2, "op_on").c_str(), x + 51, y);
+        strip(x, y, 48, "Off", !on ? 2 : (hover == 1 ? 1 : 0), 13.0);
+        strip(x + 52, y, 48, "On", on ? 2 : (hover == 2 ? 1 : 0), 13.0);
     }
 };
 
@@ -267,10 +194,8 @@ GameMenuScale game_menu_scale(int32_t picture_w, int32_t picture_h, double outpu
     const int32_t k = static_cast<int32_t>(std::floor(std::min(static_cast<double>(picture_w) * o / kMenuPanelW, static_cast<double>(picture_h) * o / kMenuPanelH) + 1e-6));
     if (k >= 1) {
         s.f = static_cast<double>(k) / o;
-        s.sheet = std::clamp(k, 1, 3);
     } else {
         s.f = std::max(0.2, std::min(static_cast<double>(picture_w) / kMenuPanelW, static_cast<double>(picture_h) / kMenuPanelH));
-        s.sheet = 1;
     }
     s.x = std::max(0, (picture_w - static_cast<int32_t>(std::lround(kMenuPanelW * s.f))) / 2);
     s.y = std::max(0, (picture_h - static_cast<int32_t>(std::lround(kMenuPanelH * s.f))) / 2);
@@ -324,20 +249,19 @@ void GameMenuPanel::clamp_scroll() {
 
 // ---- the walk ---------------------------------------------------------------------------------------------------------------------------------------------------
 
-void GameMenuPanel::paint(IRenderer* renderer, const hud_art::Art* art, std::vector<Item>* items) {
+void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
     if (style_3d_) {
         paint_3d(renderer, items);
         return;
     }
     scale_ = game_menu_scale(picture_w_, picture_h_, output_);
     const GameMenuScale& s = scale_;
-    plain_ = art == nullptr || !window_art::has_menu_panel(*art);
     static const NoMetrics fallback;
     const IRenderer* metrics = renderer != nullptr ? renderer : (metrics_ != nullptr ? metrics_ : &fallback);
     UnitMeter meter(*metrics, s.f);
     std::unique_ptr<UnitPen> pen;
     if (renderer != nullptr) pen = std::make_unique<UnitPen>(*renderer, s.f);
-    Tools t{renderer, metrics, art, s, plain_, meter, pen.get()};
+    Tools t{renderer, metrics, s, meter, pen.get()};
     const auto add = [&](Part part, const LayoutRect& r, int row, int word) {
         if (items != nullptr) items->push_back(Item{part, r, row, word});
     };
@@ -346,7 +270,6 @@ void GameMenuPanel::paint(IRenderer* renderer, const hud_art::Art* art, std::vec
 
     if (renderer != nullptr) {
         renderer->fill_rect(0, 0, picture_w_, picture_h_, kVeil);
-        renderer->set_art_scale(plain_ ? 0 : s.sheet);
         t.panel();
         t.face("Settings", kInX, kInY + 30, kTitle, 30.0, 0, true);
         t.text("Esc closes", kInR, kInY + 26, ColorRGBA{31, 23, 51, 255}, 11.0, 2);
@@ -472,12 +395,8 @@ void GameMenuPanel::paint(IRenderer* renderer, const hud_art::Art* art, std::vec
                         t.fill(tx, cy + 6, static_cast<int32_t>(kSliderW * static_cast<double>(shown_value) / std::max(1, row->max)), 6, ColorRGBA{52, 140, 112, 255});
                         t.outline(tx, cy + 6, kSliderW, 6, ColorRGBA{8, 24, 20, 255});
                         const int32_t thumb_x = tx + static_cast<int32_t>((kSliderW - 49) * static_cast<double>(shown_value) / std::max(1, row->max));
-                        const bool held = dragging_ && pressed_.row == id;
-                        t.put(plain_ ? "" : (held ? "op_thumb_held" : over(s.rect(thumb_x, cy, 49, 18)) ? "op_thumb_hover" : "op_thumb_up"), thumb_x, cy);
-                        if (plain_) {
-                            t.fill(thumb_x, cy, 49, 18, kSteel);
-                            t.outline(thumb_x, cy, 49, 18, ColorRGBA{8, 20, 16, 255});
-                        }
+                        t.fill(thumb_x, cy, 49, 18, kSteel);
+                        t.outline(thumb_x, cy, 49, 18, ColorRGBA{8, 20, 16, 255});
                         t.text(std::to_string(shown_value), right, cy + 14, kGold, 14.0, 2);
                     }
                     break;
@@ -582,19 +501,17 @@ void GameMenuPanel::paint(IRenderer* renderer, const hud_art::Art* art, std::vec
             t.strip(cx + cw - 20 - 140, cyy + ch - 40, 140, words.go, is_pressed(Part::Go, 0, 0) ? 2 : over(go) ? 1 : 0, 14.0);
         }
     }
-    if (renderer != nullptr) renderer->set_art_scale(0);
 }
 
 void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
     scale_ = game_menu_scale(picture_w_, picture_h_, output_);
     const GameMenuScale& s = scale_;
-    plain_ = true;
     static const NoMetrics fallback;
     const IRenderer* metrics = renderer != nullptr ? renderer : (metrics_ != nullptr ? metrics_ : &fallback);
     UnitMeter meter(*metrics, s.f);
     std::unique_ptr<UnitPen> pen;
     if (renderer != nullptr) pen = std::make_unique<UnitPen>(*renderer, s.f);
-    Tools t{renderer, metrics, nullptr, s, true, meter, pen.get()};
+    Tools t{renderer, metrics, s, meter, pen.get()};
 
     const auto add = [&](Part part, const LayoutRect& r, int row, int word) {
         if (items != nullptr) items->push_back(Item{part, r, row, word});
@@ -785,8 +702,6 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
     } else {
         bool first = true;
         for (const game_menu::Row* row : game_menu::rows_for(section, watching_, false)) {
-            if (row->id == game_menu::kHudArt) continue;                       // 3D mode is always active: hide Classic/New 2D HUD art switch
-
             std::vector<int32_t> word_w;
             int32_t control_w = 0;
             std::vector<std::string> words;
@@ -1056,19 +971,19 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
     }
 }
 
-void GameMenuPanel::render(IRenderer& renderer, const hud_art::Art* art, uint32_t now_ms) {
+void GameMenuPanel::render(IRenderer& renderer, uint32_t now_ms) {
     static_cast<void>(now_ms);
     if (!open_) return;
     metrics_ = &renderer;
     set_picture(picture_w_, picture_h_, renderer.output_scale());
-    paint(&renderer, art, nullptr);
+    paint(&renderer, nullptr);
     clamp_scroll();
 }
 
 std::vector<GameMenuPanel::Item> GameMenuPanel::items() {
     std::vector<Item> out;
     if (!open_) return out;
-    paint(nullptr, nullptr, &out);
+    paint(nullptr, &out);
     return out;
 }
 

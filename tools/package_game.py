@@ -70,7 +70,8 @@ ICON_PNG = "web/app/icon-512.png"          # (the original's icon, 512 px: the m
 DATA = (
     ("Original-Ants", ("ants.chd", "*.MID", "*.mp3", "LibreFranklin-*.ttf", "LibreFranklin-OFL.txt")),
     ("Original-Ants/Maps", ("*.LVL",)),
-    ("assets/hud_art", ("hud_art.txt", "sheet_*.png", "LibreBaskerville-*")),
+    ("assets/fonts", ("LibreBaskerville-*",)),
+    ("assets/ui_3d", ("*.png",)),
 )
 NOTICES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
 DATA_ROOTS = ("Original-Ants", "assets")

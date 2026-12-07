@@ -46,10 +46,6 @@
 
 namespace ants::app {
 
-namespace hud_art {
-class Art;
-}
-
 namespace render3d {
 class Renderer3D;
 struct PodiumStageParams;
@@ -258,15 +254,10 @@ public:
     virtual void draw_sprite_region(uint32_t sprite_id, int32_t x, int32_t y, int32_t w, int32_t h, int32_t sx, int32_t sy, int32_t sw, int32_t sh) {
         (void)sprite_id; (void)x; (void)y; (void)w; (void)h; (void)sx; (void)sy; (void)sw; (void)sh;
     }
-    /// A part of a piece of the HUD art (hud_art.hpp): the rectangle (sx, sy, sw, sh) of the sprite `sprite` of `art` (canvas pixels of the sprite itself) fills the rectangle (x, y, w, h). The renderer
-    /// copies it from the sheet of the output's scale. A renderer that does not draw (the test renderers that only count calls) may ignore it.
-    virtual void draw_art(const hud_art::Art& art, int32_t sprite, int32_t x, int32_t y, int32_t w, int32_t h, int32_t sx, int32_t sy, int32_t sw, int32_t sh) {
-        (void)art; (void)sprite; (void)x; (void)y; (void)w; (void)h; (void)sx; (void)sy; (void)sw; (void)sh;
-    }
     /// Everything that is drawn afterwards is moved by (x, y), until set_origin(0, 0): a window of the original's own 640 x 480 screen (the quick help, a dialog) is drawn
     /// with its own numbers and put where the picture wants it. Not a clip: nothing is cut. A renderer that records its calls sees them as they are given (without the move).
     virtual void set_origin(int32_t x, int32_t y) { (void)x; (void)y; }
-    /// Everything that is drawn afterwards (rectangles, text, the pieces of the HUD art) is laid over what is there with this share of its own opacity, 0 (not at all) .. 255 (as it is), until
+    /// Everything that is drawn afterwards (rectangles, text) is laid over what is there with this share of its own opacity, 0 (not at all) .. 255 (as it is), until
     /// set_alpha_scale(255): the countdown card is see-through while the player moves the view. A renderer that records its calls (the test renderers) ignores it.
     virtual void set_alpha_scale(int32_t alpha) { (void)alpha; }
     virtual void fill_rect(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color) = 0;
@@ -356,9 +347,6 @@ public:
     }
     /// How many device pixels one canvas pixel is (1 when there is no output to measure): a window that is drawn in a whole number of device pixels to its own unit needs it
     virtual double output_scale() const { return 1.0; }
-    /// The HUD art's sheet (1, 2 or 3) that the pieces drawn afterwards are taken from, until set_art_scale(0) leaves the choice to the output's scale: the countdown card picks the sheet that makes
-    /// one of its units whole device pixels
-    virtual void set_art_scale(int32_t scale) { (void)scale; }
     /// Restricts everything that is drawn afterwards to a rectangle until clear_clip_rect(): the original draws a label into a surface of the label's own
     /// size, so what sticks out of the box (the half line at the edge of the chat log) is not seen. A renderer without clipping draws it all.
     virtual void set_clip_rect(int32_t x, int32_t y, int32_t w, int32_t h) { (void)x; (void)y; (void)w; (void)h; }
@@ -574,9 +562,6 @@ public:
     void draw_sprite(uint32_t sprite_id, int32_t x, int32_t y, bool mirrored = false) override;
     void draw_named_sprite(const std::string& name, int32_t x, int32_t y, bool mirrored = false) override;
     void draw_sprite_region(uint32_t sprite_id, int32_t x, int32_t y, int32_t w, int32_t h, int32_t sx, int32_t sy, int32_t sw, int32_t sh) override;
-    /// The HUD art's sheets are made into textures when a piece is first drawn (the sheet of the output's scale: hud_art.hpp Art::scale_for), and kept until another set is drawn. Linear filter when
-    /// the output's scale is not the sheet's (a window of another size), nearest when it is (a copy that is exact). (renderer_art.cpp)
-    void draw_art(const hud_art::Art& art, int32_t sprite, int32_t x, int32_t y, int32_t w, int32_t h, int32_t sx, int32_t sy, int32_t sw, int32_t sh) override;
     void draw_rgba_blended(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t* rgba) override;
     void draw_rgba_scaled_blended(int32_t dx, int32_t dy, int32_t dw, int32_t dh,
                                   int32_t tex_w, int32_t tex_h,
@@ -592,19 +577,9 @@ public:
     static constexpr size_t kMaxPngTextures = 48;
     /// (for tests) Number of live GPU PNG textures currently cached in `png_textures_`.
     size_t png_texture_count() const noexcept;
-    /// Makes the texture of the sheet that the output needs now, so that the first frame that draws a piece of `art` does not wait for the file's decoding (the window's scale may change later: the
-    /// sheet of the new scale is then made when it is first needed). False when the sheet cannot be read or decoded, or the device cannot make it a texture: nothing of the art can be drawn then, and
-    /// the application gives the HUD the original's art (Application::check_hud_art). Asked again, it does not read the file again.
-    bool preload_art(const hud_art::Art& art);
-    /// (for the tests) the scale of the sheet that a piece would be drawn from now, and how many sheets are textures (0 until a piece is drawn)
-    int32_t art_scale_now() const;
-    size_t art_textures() const noexcept;
-    /// (for the tests) pretends that the device takes no texture with a side above `limit` pixels (0: the device's own limit), as a small phone's does
-    void set_art_texture_limit(int32_t limit) noexcept { art_texture_limit_ = limit; }
     void set_origin(int32_t x, int32_t y) override { origin_ = LayoutPoint{x, y}; }
     void set_alpha_scale(int32_t alpha) override { alpha_scale_ = static_cast<uint8_t>(std::clamp(alpha, 0, 255)); }
     int32_t alpha_scale() const noexcept { return alpha_scale_; }
-    void set_art_scale(int32_t scale) override { art_scale_override_ = std::clamp(scale, 0, 3); }
     double output_scale() const override;
     bool face_text_ready() const override;
     int32_t face_text_width(const std::string& text, int32_t em_tenths) const override;
@@ -635,7 +610,7 @@ public:
     bool dialog_text_ready() const override;
     int32_t dialog_text_width(const std::string& text, int32_t em_tenths) const override;
     void draw_dialog_text(const std::string& text, int32_t x, int32_t baseline, ants::assets::ColorRGBA color, int32_t em_tenths) override;
-    /// The file of the windows' face (the application gives the one that ships with the HUD art); empty or a file that does not open: no face
+    /// The file of the windows' face (Libre Baskerville in assets/fonts/); empty or a file that does not open: no face
     void set_dialog_font_path(const std::string& path);
     /// The folder that holds `Original-Ants/` (the bundled fonts) for a game that was unpacked from a download; empty (the default): relative to the working folder. Before init().
     void set_data_root(const std::string& root) { data_root_ = root; }
@@ -758,9 +733,8 @@ public:
     /// The place where the last frame drew an ant of `world`, in world pixels: the engine's place and the frames of its clip that had ended since the tick (what the sprite is
     /// drawn at). False for an ant that the picture does not draw. The renderer draws by it, and the tests measure the path of an ant by it
     bool drawn_point(const ants::sim::WorldState& world, const ants::sim::AntSnapshot& engine_ant, int32_t& x, int32_t& y) const;
-    /// The game's own pointer at the click point (screen_x, screen_y): the original's sprites, or, when `art` is given (the HUD art that is in use: hud_art.hpp), its cursor of the same name drawn from
-    /// the sheet of the output's scale. The art's cursor is used only while it keeps the original's click point, frame times and sprite sizes (hud_art::cursor_fits); otherwise the original's is drawn.
-    void render_software_cursor(CursorType type, int32_t screen_x, int32_t screen_y, uint32_t anim_tick = 0, const hud_art::Art* art = nullptr);
+    /// The game's own pointer at the click point (screen_x, screen_y): 3D pointers in 3D mode, or the original's sprites in 2D Classic mode.
+    void render_software_cursor(CursorType type, int32_t screen_x, int32_t screen_y, uint32_t anim_tick = 0);
     /// Custom 3D OS hardware cursor controls (zero-latency native cursor on desktop; software texture fallback on web/headless).
     void set_hardware_cursor_enabled(bool enabled) noexcept { hw_cursor_allowed_ = enabled; }
     void set_cursor_size_3d(int slider_val);
@@ -779,8 +753,6 @@ private:
     int64_t overlay_now_ms() const;
     void draw_score_number(int32_t amount, int32_t world_x, int32_t world_y);
     void render_tile_grid(const ants::sim::Grid& grid, int32_t mouse_x, int32_t mouse_y);
-    /// Draws the art's replacement of the cursor `type` (whose original is `original`); false, and nothing drawn, when the art has none that fits
-    bool draw_cursor_art(const hud_art::Art& art, CursorType type, const ants::assets::AnimationSequence& original, int32_t screen_x, int32_t screen_y);
     // Draws all parts of one animation frame, last stored part first (original order), at screen position (sx, sy).
     void draw_frame_parts(const ants::assets::AnimationSubItem& sub, int32_t sx, int32_t sy, bool mirrored = false,
                           uint8_t color = TEAM_NONE);
@@ -854,15 +826,7 @@ private:
     std::string dialog_path_;                              // the windows' face (set_dialog_font_path)
     std::unique_ptr<IRenderBackend2D> backend_;
     TextureHandle rgba_texture_{};         // streaming texture for draw_rgba_image
-    uint64_t art_generation_{0};                           // the HUD art that art_textures_ were made from (hud_art::Art::generation; 0: none)
-    uint64_t cursor_art_generation_{0};                    // the HUD art that cursor_art_fit_ was asked for
-    std::array<int8_t, 15> cursor_art_fit_{};              // for each CursorType: whether that art's cursor fits the original's (-1: not asked yet, 0: no, 1: yes)
-    std::array<bool, 6> art_failed_{};                     // a sheet that could not be read or made a texture: said once, and not tried again until another set comes
-    std::array<TextureHandle, 6> art_textures_{};          // its sheets at 1x, 2x and 3x (then the second sheet's, if the set has one), made when first needed
-    int32_t art_texture_limit_{0};                         // (for the tests) the largest side of a texture that is made; 0: the device's own
     void drop_art_textures();
-    TextureHandle art_texture(const hud_art::Art& art, int32_t scale, int32_t sheet = 0);
-    int32_t art_scale_for_output(double* out = nullptr) const;
     std::array<TextureHandle, 12> fixed_glyphs_{};   // draw_fixed_text: '0' .. '9', '-' and '+', built on first use
     std::unordered_map<uint64_t, TextureHandle> blend_textures_;   // draw_rgba_blended: one for each different picture (by what it holds)
     struct ScaledRgbaSlot {
@@ -905,7 +869,6 @@ private:
     LayoutRect picture_{0, 0, CANVAS_WIDTH, CANVAS_HEIGHT};
     bool picture_inset_{false};            // the picture is smaller than the canvas: its corner is added to every position and it is the clip
     uint8_t alpha_scale_{255};             // set_alpha_scale: the share of its opacity that what is drawn keeps (255: all of it)
-    int32_t art_scale_override_{0};        // set_art_scale: the sheet that the HUD art is taken from (0: the one the output's scale needs)
     uint8_t scaled_alpha(uint8_t a) const noexcept { return alpha_scale_ == 255 ? a : static_cast<uint8_t>((static_cast<int32_t>(a) * alpha_scale_ + 127) / 255); }
     /// One copy of a texture whose own opacity is `own_alpha`, kept under the alpha scale (set_alpha_scale): every picture of a window that goes through it is see-through with the rest
     void copy_scaled(TextureHandle tex, const SDL_Rect* src, const SDL_Rect* dst, int32_t own_alpha = 255);

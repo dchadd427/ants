@@ -2787,20 +2787,18 @@
             try { window.history.replaceState(null, '', window.location.pathname + changed + window.location.hash); } catch (e) { /* the address stays as it is */ }
         };
         // ANTS_PAGE_END
-        // Render view ('3d' default, or '2d'), HUD art ('new' default, or 'classic'), lighting preset, graphics quality, shadows, and custom team colors from the page address.
+        // Render view ('3d' default, or '2d'), lighting preset, graphics quality, shadows, and custom team colors from the page address.
         (function () {
             var q = null;
             try { q = new URLSearchParams(window.location.search); } catch (e) { /* no address to read */ }
             var rawView = q ? String(q.get('view') || '').trim().toLowerCase() : '';
-            var rawHud = q ? String(q.get('hud-art') || '').trim().toLowerCase() : '';
             var rawLighting = q ? String(q.get('lighting') || '').trim().toLowerCase() : '';
             var rawQuality = q ? String(q.get('quality') || '').trim().toLowerCase() : '';
             var rawShadows = q ? String(q.get('shadows') || '').trim().toLowerCase() : '';
             var rawZoomEnabled = q ? String(q.get('zoom_enabled') || '').trim().toLowerCase() : '';
             var rawTeamColors = q ? String(q.get('team_colors') || '').trim() : '';
             var view = rawView === '2d' ? '2d' : '3d';
-            var hudArt = rawHud === 'classic' ? 'classic' : 'new';
-            ANTS_ARGS.push('--view', view, '--hud-art', hudArt);
+            ANTS_ARGS.push('--view', view);
             if (/^(day|sunset|night|twilight|overcast|storm)$/.test(rawLighting)) {
                 ANTS_ARGS.push('--lighting', rawLighting);
             }

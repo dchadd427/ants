@@ -1,10 +1,9 @@
 #pragma once
 
 // The settings menu of the desktop game (docs/GAME_MENU.md): a panel that the game draws over the match, from the ONE table of rows that the browser's page draws its own panel from (game_menu.hpp). Esc with
-// nothing to cancel, Ctrl+O and the HUD's Options button open it; Resume, Esc and a click on the dimmed picture close it. It has the same sections (Sound, Video, Controls, Game) and the same
-// rows, with the game's own window pieces (the clay panel, the wells, the steel buttons, the On / Off switches and the slider's thumb of the HUD art) in units of whole device pixels, as the countdown
-// card and the results screen are. The panel only asks (GameMenuHost): the values live where they always did, and nothing here reaches the simulation, the network or a recording. It has no window and no SDL,
-// so that a test can run it with a renderer that records what is drawn.
+// nothing to cancel, Ctrl+O and the HUD's Options button open it; Resume, Esc and a click on the dimmed picture close it. It has the same sections (Sound, Video, Interface, Controls, Game) and the same
+// rows, rendered in frosted dark-glass 3D UI style in 3D mode and plain clay/steel rectangles in 2D Classic mode, in units of whole device pixels. The panel only asks (GameMenuHost): the values live where
+// they always did, and nothing here reaches the simulation, the network or a recording. It has no window and no SDL, so that a test can run it with a renderer that records what is drawn.
 
 #include <cstdint>
 #include <functional>
@@ -12,7 +11,6 @@
 #include <vector>
 
 #include "ants_app/game_menu.hpp"
-#include "ants_app/hud_art.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_app/screen_layout.hpp"
 
@@ -31,11 +29,10 @@ public:
     virtual bool enabled(int id) { (void)id; return true; }            // false dims and disables a row (e.g. kResolution in Borderless)
 };
 
-/// The panel's size and place: a unit is `f` canvas pixels, and the HUD art's sheet (1, 2 or 3) that draws a unit exactly. The panel is 720 x 484 units in the middle of the picture; a unit is the
+/// The panel's size and place: a unit is `f` canvas pixels. The panel is 720 x 484 units in the middle of the picture; a unit is the
 /// largest whole number of device pixels that lets it fit, at least one. A picture too small for one device pixel to the unit shrinks the panel to it.
 struct GameMenuScale {
     double f{1.0};
-    int32_t sheet{1};
     int32_t x{0};            // the panel's top left corner in the picture
     int32_t y{0};
     int32_t px(int32_t unit) const noexcept;              // a unit coordinate across, as a canvas pixel (the panel's corner added)
@@ -64,7 +61,7 @@ public:
     void close();
     bool is_open() const noexcept { return open_; }
     void set_on_close(std::function<void()> cb) { on_close_ = std::move(cb); }
-    /// Frosted dark-glass 3D UI theme (matching StartMenu3D / MapSelect3D / Hud3D / Scorecard3D); false keeps the classic 2D HUD-art panel
+    /// Frosted dark-glass 3D UI theme (matching StartMenu3D / MapSelect3D / Hud3D / Scorecard3D); false keeps the classic 2D panel
     void set_style_3d(bool enabled) noexcept { style_3d_ = enabled; }
     bool style_3d() const noexcept { return style_3d_; }
     /// True when opened from the Start Menu (hides in-match Leave game action and shows a Done footer)
@@ -82,8 +79,8 @@ public:
     bool on_key(int32_t key, bool repeat);                              // an SDL key code: Esc, Enter, Up, Down
     void cancel_press();                                                // the window lost the pointer: a slider's drag ends where it is, nothing is pressed
 
-    /// Draws the panel (nothing when it is closed): the dim, the panel, the section's rows, the footer and, when it is up, the question of Leave game. `art` may be null (plain rectangles)
-    void render(IRenderer& renderer, const hud_art::Art* art, uint32_t now_ms);
+    /// Draws the panel (nothing when it is closed): the dim, the panel, the section's rows, the footer and, when it is up, the question of Leave game.
+    void render(IRenderer& renderer, uint32_t now_ms);
 
     // What a test reads
     int tab() const noexcept { return tab_; }
@@ -97,7 +94,7 @@ private:
     void build_sections();
     void select_tab(int index);
     /// Walks the panel once: collects the places that do something (`items`) and, when there is a renderer, draws them. One walk for both, so that what is drawn is what is clicked
-    void paint(IRenderer* renderer, const hud_art::Art* art, std::vector<Item>* items);
+    void paint(IRenderer* renderer, std::vector<Item>* items);
     void paint_3d(IRenderer* renderer, std::vector<Item>* items);
     void clamp_scroll();
     int item_at(const std::vector<Item>& items, int32_t x, int32_t y) const;
@@ -129,7 +126,6 @@ private:
     int content_h_{0};                     // the section's rows, in units: what the last walk found
     const IRenderer* metrics_{nullptr};    // what measures the text when there is nothing to draw on (the last renderer)
     bool outside_press_{false};            // a press that began on the dim: a release on the dim closes the panel
-    bool plain_{false};                    // no art: plain rectangles
 };
 
 }  // namespace ants::app

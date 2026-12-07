@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the 15 Ants 3D high-DPI (96x96 RGBA) cursor PNGs into assets/ui_3d/cursors/.
 
-Deterministic, zero-dependency on ants.chd or hud_art.
+Deterministic, zero-dependency on ants.chd.
 Each cursor is rendered at 384x384 (4x supersampled) with crisp obsidian halos,
 burnished-gold or tactical-accent bevels, and downsampled cleanly to 96x96 RGBA.
 """

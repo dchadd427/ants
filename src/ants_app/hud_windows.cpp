@@ -1,171 +1,142 @@
-// The windows of the match in the new look (hud.hpp, window_art.hpp): the quit and alliance questions, "Get ready to play!", the quick help, the countdown card, and the
-// Fullscreen button. Each draws the HUD art's pieces when the set has every piece of the window and fits the places of the original's, and the original's own pictures otherwise (window_pieces).
-#include <algorithm>
-#include <cmath>
-#include <string>
+// Classic 2D match dialogs frame helper and wide 2D Classic corner Fullscreen button (hud.hpp).
+#include <cstddef>
+#include <cstdint>
 #include <vector>
 
 #include "ants_app/hud.hpp"
 #include "ants_app/renderer.hpp"
-#include "ants_app/text_layout.hpp"
-#include "ants_app/ui_anim.hpp"
-#include "ants_app/unit_pen.hpp"
 #include "hud_internal.hpp"
 
 namespace ants::app {
 
 namespace {
 
-/// One sprite of the set at a place (its own size, all of it)
-void put_sprite(IRenderer& renderer, const hud_art::Art& art, const char* name, int32_t x, int32_t y) {
-    const int32_t id = art.find_sprite(name);
-    const hud_art::Sprite* s = art.sprite_at(id);
-    if (s == nullptr) return;
-    hud_art::draw_all(renderer, art, {hud_art::Draw{id, LayoutRect{x, y, s->w, s->h}, LayoutRect{0, 0, s->w, s->h}}});
+struct Rgb {
+    int r, g, b;
+};
+
+size_t cell(int32_t x, int32_t y, int32_t w) noexcept {
+    return static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x);
+}
+size_t area(int32_t w, int32_t h) noexcept {
+    return static_cast<size_t>(w) * static_cast<size_t>(h);
+}
+
+// The picture on the Classic Fullscreen button: two pixels thick, in an 11 x 11 box; four corner brackets (go fullscreen) and their inward twin (leave)
+struct Bar {
+    int x, y, w, h;
+};
+constexpr Bar kEnter[8] = {{0, 0, 4, 2}, {0, 0, 2, 4}, {7, 0, 4, 2}, {9, 0, 2, 4}, {0, 9, 4, 2}, {0, 7, 2, 4}, {7, 9, 4, 2}, {9, 7, 2, 4}};
+constexpr Bar kLeave[8] = {{0, 2, 4, 2}, {2, 0, 2, 4}, {7, 2, 4, 2}, {7, 0, 2, 4}, {0, 7, 4, 2}, {2, 7, 2, 4}, {7, 7, 4, 2}, {7, 7, 2, 4}};
+
+struct Picture {
+    int32_t w{0}, h{0};
+    std::vector<Rgb> px;
+    Rgb& at(int32_t x, int32_t y) { return px[cell(x, y, w)]; }
+};
+
+bool read_sprite(const assets::AssetArchive& assets, const char* name, Picture& out) {
+    const int32_t id = assets.find_sprite_id(name);
+    if (id < 0) return false;
+    const assets::Sprite& s = assets.get_sprite(static_cast<uint32_t>(id));
+    out.w = static_cast<int32_t>(s.width);
+    out.h = static_cast<int32_t>(s.height);
+    out.px.resize(area(out.w, out.h));
+    for (int32_t y = 0; y < out.h; ++y) {
+        for (int32_t x = 0; x < out.w; ++x) {
+            const assets::ColorRGBA& c = assets.get_palette()[s.get_pixel(static_cast<uint32_t>(x), static_cast<uint32_t>(y))];
+            out.at(x, y) = Rgb{c.r, c.g, c.b};
+        }
+    }
+    return true;
+}
+
+std::vector<uint8_t> opaque(const Picture& p) {
+    std::vector<uint8_t> out(area(p.w, p.h) * 4u);
+    for (size_t i = 0; i < p.px.size(); ++i) {
+        out[i * 4 + 0] = static_cast<uint8_t>(p.px[i].r);
+        out[i * 4 + 1] = static_cast<uint8_t>(p.px[i].g);
+        out[i * 4 + 2] = static_cast<uint8_t>(p.px[i].b);
+        out[i * 4 + 3] = 255;
+    }
+    return out;
 }
 
 }  // namespace
 
-const window_art::Pieces& HUD::window_pieces(const assets::AssetArchive& assets) {
-    const uint64_t generation = art_ != nullptr ? art_->generation() : 0;
-    if (!pieces_known_ || pieces_archive_ != &assets || pieces_generation_ != generation) {
-        pieces_ = art_ != nullptr ? window_art::check(*art_, assets) : window_art::Pieces{};
-        if (pieces_.quick_help) {                         // the new quick help keeps pictures of the original's: without them it is the original's
-            kept_pictures_built_ = true;
-            if (!kept_pictures_.build(assets)) pieces_.quick_help = false;
-        }
-        pieces_archive_ = &assets;
-        pieces_generation_ = generation;
-        pieces_known_ = true;
+bool ClassicCorner::build(const assets::AssetArchive& assets) {
+    ready_ = false;
+    Picture bar, panel, up, down, hover;
+    if (!read_sprite(assets, "x0y0.bmp", bar) || !read_sprite(assets, "x458y22.bmp", panel) || !read_sprite(assets, "butquitu.bmp", up) || !read_sprite(assets, "butquitd.bmp", down) ||
+        !read_sprite(assets, "butquitr.bmp", hover) || bar.w != 640 || bar.h < 22 || panel.w != 182 || panel.h < 9 || up.w != 46 || up.h != 23 || down.w != 47 || down.h != 23 || hover.w != 25 || hover.h != 13) {
+        return false;
     }
-    return pieces_;
+    // The plate: the 13 columns right of Quit, rows 7 .. 30, laid again and again from the left of the buttons' old places, every second copy mirrored so that no seam shows
+    constexpr int32_t kStrip = 13, kRows = 24;
+    Picture strip;
+    strip.w = kStrip;
+    strip.h = kRows;
+    strip.px.resize(area(kStrip, kRows));
+    for (int32_t y = 0; y < kRows; ++y) {
+        for (int32_t x = 0; x < kStrip; ++x) strip.at(x, y) = y + 7 < 22 ? bar.at(626 + x, y + 7) : panel.at(168 + x, y + 7 - 22);
+    }
+    plate_w_ = 640 - kPlateLeft;
+    Picture plate;
+    plate.w = plate_w_;
+    plate.h = kRows;
+    plate.px.resize(area(plate.w, plate.h));
+    for (int32_t y = 0; y < kRows; ++y) {
+        for (int32_t x = 0; x < plate.w; ++x) {
+            const int32_t k = x % (2 * kStrip);
+            plate.at(x, y) = strip.at(k < kStrip ? k : 2 * kStrip - 1 - k, y);
+        }
+    }
+    plate_ = opaque(plate);
+    // The button: the Quit button's two ends (its first 9 and last 11 columns, where no letter is) with the picture in the letters' own colors
+    for (int leave = 0; leave < 2; ++leave) {
+        for (int state = 0; state < 3; ++state) {
+            Picture b;
+            b.w = kButtonW;
+            b.h = kButtonH;
+            b.px.resize(area(b.w, b.h));
+            int32_t ox = 4, oy = 4;
+            Rgb ink{251, 251, 255}, shade{0, 0, 0};
+            for (int32_t y = 0; y < kButtonH; ++y) {
+                for (int32_t x = 0; x < kButtonW; ++x) {
+                    if (state == 2) b.at(x, y) = x < 10 ? down.at(x, y) : down.at(37 + (x - 10), y);
+                    else b.at(x, y) = x < 9 ? up.at(x, y) : up.at(35 + (x - 9), y);
+                }
+            }
+            if (state == 2) {
+                ox = 5;
+                oy = 6;
+                ink = Rgb{191, 239, 227};
+            } else if (state == 1) {
+                for (int32_t y = 0; y < 13; ++y) {
+                    for (int32_t x = 3; x < 17; ++x) b.at(x, 3 + y) = hover.at(0, y);          // the original's hover lays a lighter label on the face: its ground rows
+                }
+                shade = Rgb{19, 43, 27};
+            }
+            const Bar* bars = leave != 0 ? kLeave : kEnter;
+            for (int layer = 0; layer < 2; ++layer) {
+                const int32_t d = layer == 0 ? 1 : 0;
+                const Rgb col = layer == 0 ? shade : ink;
+                for (int i = 0; i < 8; ++i) {
+                    for (int32_t y = 0; y < bars[i].h; ++y) {
+                        for (int32_t x = 0; x < bars[i].w; ++x) b.at(ox + bars[i].x + d + x, oy + bars[i].y + d + y) = col;
+                    }
+                }
+            }
+            buttons_[static_cast<size_t>(leave) * 3 + static_cast<size_t>(state)] = opaque(b);
+        }
+    }
+    ready_ = true;
+    return true;
 }
 
 void HUD::draw_dialog_frame(IRenderer& renderer, const assets::AssetArchive& assets) {
-    if (art_ != nullptr && window_pieces(assets).dialogs) {
-        hud_art::draw_all(renderer, *art_, hud_art::panel_draws(*art_, window_art::kDialogRect));
-        return;
-    }
     hud_detail::draw_std_dialog(renderer, assets);
 }
-
-void HUD::draw_dialog_button(IRenderer& renderer, const assets::AssetArchive& assets, const char* name, int32_t x, int32_t y) {
-    if (art_ != nullptr && window_pieces(assets).dialogs && hud_art::draw_animation(renderer, *art_, name, 0, layout_)) return;
-    draw_animation_frame0(renderer, assets, name, x, y);
-}
-
-void HUD::draw_dialog_sentence(IRenderer& renderer, const assets::AssetArchive& assets, const std::string& text, const window_art::SentenceStyle& style, int32_t original_x, int32_t original_y,
-                               int32_t original_w, FontSize original_size) {
-    if (art_ != nullptr && window_pieces(assets).dialogs && renderer.dialog_text_ready()) {
-        window_art::draw_sentence(renderer, text, style, window_art::kDialogRect.x + window_art::kDialogRect.w / 2, window_art::kDialogRect.y);
-        return;
-    }
-    draw_label(renderer, text, original_x, original_y, original_w, window_art::kInk, original_size, true);
-}
-
-void HUD::render_quick_help_new(IRenderer& renderer, const assets::AssetArchive& assets) {
-    (void)assets;
-    hud_art::draw_all(renderer, *art_, hud_art::panel_draws(*art_, window_art::kQuickHelpRect));
-    hud_art::draw_animation(renderer, *art_, "qh_window", 0, layout_);
-    kept_pictures_.draw(renderer);
-    hud_art::draw_animation(renderer, *art_, quick_help_return_.pressed() ? "qh_return3" : (quick_help_return_.hovered() ? "qh_return2" : "qh_return1"), 0, layout_);
-}
-
-namespace {
-
-/// The pieces of the new card are drawn in the card's own units and put on the canvas at the card's scale (countdown_card.hpp): a sprite's rectangle is mapped edge by edge, so neighbors share an edge
-std::vector<hud_art::Draw> on_card(const CountdownCard& card, std::vector<hud_art::Draw> draws) {
-    for (hud_art::Draw& d : draws) d.dst = card.rect(d.dst.x, d.dst.y, d.dst.w, d.dst.h);
-    return draws;
-}
-
-std::vector<hud_art::Draw> sprite_on_card(const hud_art::Art& art, const char* name, int32_t ux, int32_t uy) {
-    const int32_t id = art.find_sprite(name);
-    const hud_art::Sprite* s = art.sprite_at(id);
-    if (s == nullptr) return {};
-    return {hud_art::Draw{id, LayoutRect{ux, uy, s->w, s->h}, LayoutRect{0, 0, s->w, s->h}}};
-}
-
-assets::ColorRGBA mix(assets::ColorRGBA a, assets::ColorRGBA b, int32_t t255) {
-    const auto lerp = [&](uint8_t x, uint8_t y) { return static_cast<uint8_t>((x * (255 - t255) + y * t255 + 127) / 255); };
-    return assets::ColorRGBA{lerp(a.r, b.r), lerp(a.g, b.g), lerp(a.b, b.b), 255};
-}
-
-}  // namespace
-
-// The countdown card in the new look (countdown_card.hpp: 480 x 236 units at a scale that makes a unit whole device pixels): the panel and its frame from the set, the title and the seconds' well, a well
-// for each player with a color square, and the button; the game writes the rest (the seconds, the names, the numbers, the two sentences) in its faces. While the player looks round the map the panel
-// and its frame fade to a third (the map shows through) and everything that must stay readable keeps most of itself; the two sentences stand on the panel, so they turn light with a dark edge as it goes.
-void HUD::render_match_countdown_new(IRenderer& renderer, const assets::AssetArchive& assets) {
-    using assets::ColorRGBA;
-    (void)assets;
-    const hud_art::Art& art = *art_;
-    const CountdownCard card = countdown_card_now();
-    const LayoutRect& c = card.card;
-    const UnitPen pen(renderer, card.scale.f);
-    const ColorRGBA cream{244, 236, 226, 255};
-    const ColorRGBA gold{246, 208, 88, 255};
-    const ColorRGBA dim{168, 194, 184, 255};
-    const int32_t look = card_look_;
-
-    renderer.set_art_scale(card.scale.sheet);
-    renderer.set_alpha_scale(255 - look * (255 - kCardBackSeeThrough) / 255);
-    hud_art::draw_all(renderer, art, on_card(card, hud_art::panel_draws(art, LayoutRect{0, 0, kCardW, kCardH})));
-    renderer.set_alpha_scale(countdown_card_opacity());
-    hud_art::draw_all(renderer, art, on_card(card, hud_art::animation_draws_at(art, "cd_card", 0, 0, 0)));
-
-    // the sentences of the card (the windows' face): dark ink on the panel, light with a dark edge as the panel fades
-    const auto sentence = [&](const std::string& text, int32_t x, int32_t baseline, double em_units, int align) {
-        const int32_t em = card.em_tenths(em_units);
-        if (renderer.dialog_text_ready()) {
-            const int32_t left = align == 1 ? x - renderer.dialog_text_width(text, em) / 2 : x;
-            if (look > 0) renderer.draw_dialog_text(text, left + 1, baseline + 1, ColorRGBA{11, 15, 13, static_cast<uint8_t>(look * 230 / 255)}, em);
-            renderer.draw_dialog_text(text, left, baseline, mix(window_art::kInk, cream, look), em);
-        } else {
-            pen.draw(text, x, baseline, mix(window_art::kInk, cream, look), em_units, align);
-        }
-    };
-    static const char* const kTeamNames[4] = {"Green", "Red", "Blue", "Black"};
-    sentence(std::string("You are the ") + kTeamNames[local_player_id_ % 4] + " Ants.", c.x + c.w / 2, card.y(58), 13.0, 1);
-
-    // the count: whole seconds rounded up, in the well; the words under it are small and dim
-    const int32_t shown = countdown_seconds_shown(match_countdown_left_ms_);
-    const int32_t well_mid = card.x(kCardWell.x + kCardWell.w / 2.0);
-    pen.draw(std::to_string(shown), well_mid, card.y(kCardWell.y + 74), gold, 82.0, 1);
-    pen.draw(countdown_caption(shown == 0), well_mid, card.y(kCardWell.y + kCardWell.h - 9), dim, 10.5, 1);
-
-    // one well for each color that plays: its square, the name, the small word and the number in the color of its quality
-    static const char* const kDots[4] = {"cd_dot_0", "cd_dot_1", "cd_dot_2", "cd_dot_3"};
-    size_t line = 0;
-    for (size_t seat = 0; seat < 4 && line < card.rows; ++seat) {
-        const CountdownSeat& who = countdown_seats_[seat];
-        if (!who.plays) continue;
-        const int32_t ry = card.row_y[line];
-        hud_art::draw_all(renderer, art, on_card(card, hud_art::animation_draws_at(art, "cd_row", 0, kCardRowX, ry)));
-        hud_art::draw_all(renderer, art, on_card(card, sprite_on_card(art, kDots[seat], kCardRowX + 7, ry + 5)));
-        const CountdownRowWords words = countdown_row_words(who, seat == local_player_id_ && !who.computer, kTeamNames[seat]);
-        const int32_t right = card.x(kCardRowX + kCardRowW - 7);
-        const int32_t tag_right = card.x(kCardRowX + kCardRowW - 7 - (words.ping.empty() ? 0 : 62));
-        pen.draw(words.ping, right, card.y(ry + 15.5), ping_color(who.ping_ms >= 0 ? who.ping_ms : -1), 12.5, 2);
-        pen.draw(words.tag, tag_right, card.y(ry + 15), dim, 10.5, 2);
-        const int32_t name_left = card.x(kCardRowX + 25);
-        const int32_t room = tag_right - pen.width(words.tag, 10.5) - static_cast<int32_t>(std::lround(10.0 * card.scale.f)) - name_left;      // (the name stops 10 units short of the small word)
-        pen.draw(pen.fit(words.name, room, 13.5), name_left, card.y(ry + 16), cream, 13.5);
-        ++line;
-    }
-
-    size_t people_in = 0;
-    for (const CountdownSeat& who : countdown_seats_) people_in += who.plays && !who.computer ? 1u : 0u;
-    sentence(people_in <= 1 ? "Get ready. Fullscreen is one press away." : (options_.chat ? "Everybody is in. Say hello in the chat." : "Everybody is in. The match starts soon."), card.x(24), card.y(211), 12.0, 0);
-
-#if !defined(__EMSCRIPTEN__)
-    // the native game draws its own Fullscreen button (the browser's page lays a real one over this place: a request for fullscreen needs the click of a real button)
-    hud_art::draw_all(renderer, art, on_card(card, sprite_on_card(art, countdown_button_pressed_ ? "dlg_btn_fullscreen_down" : "dlg_btn_fullscreen_up", kCardButton.x, kCardButton.y)));
-#endif
-    renderer.set_art_scale(0);
-}
-
-// ---- the Fullscreen button and the corner of the top bar ----------------------------------------------------------------------------------------------------------
 
 bool HUD::fullscreen_button_active() const noexcept {
     return fullscreen_button_.w > 0 && !is_modal_open();
@@ -173,28 +144,22 @@ bool HUD::fullscreen_button_active() const noexcept {
 
 // The Classic look's top bar has the three buttons painted in: where they stood the plate is laid again (from the plate's own end columns), and draw_top_button draws them 8 pixels further left
 void HUD::draw_top_buttons_corner(IRenderer& renderer, const assets::AssetArchive& assets) {
-    if (art_ != nullptr || !top_buttons_moved()) return;
+    if (!top_buttons_moved()) return;
     if (!classic_corner_built_) {
         classic_corner_built_ = true;
         classic_corner_.build(assets);
     }
-    if (classic_corner_.ready()) renderer.draw_rgba_blended(layout_.right(window_art::ClassicCorner::kPlateLeft), 7, classic_corner_.plate_w(), 24, classic_corner_.plate().data());
+    if (classic_corner_.ready()) renderer.draw_rgba_blended(layout_.right(ClassicCorner::kPlateLeft), 7, classic_corner_.plate_w(), 24, classic_corner_.plate().data());
 }
 
 void HUD::draw_fullscreen_button(IRenderer& renderer, const assets::AssetArchive& assets) {
     if (fullscreen_button_.w <= 0) return;
     const int state = fullscreen_button_.is_pressed ? 2 : (fullscreen_button_.is_hovered ? 1 : 0);
-    if (art_ != nullptr) {
-        static const char* const kEnter[3] = {"button_fullscreen_up", "button_fullscreen_hover", "button_fullscreen_down"};
-        static const char* const kLeave[3] = {"button_fullscreen_leave_up", "button_fullscreen_leave_hover", "button_fullscreen_leave_down"};
-        put_sprite(renderer, *art_, (fullscreen_on_ ? kLeave : kEnter)[state], fullscreen_button_.x, fullscreen_button_.y);
-        return;
-    }
     if (!classic_corner_built_) {
         classic_corner_built_ = true;
         classic_corner_.build(assets);
     }
-    if (classic_corner_.ready()) renderer.draw_rgba_blended(fullscreen_button_.x, fullscreen_button_.y, window_art::ClassicCorner::kButtonW, window_art::ClassicCorner::kButtonH, classic_corner_.button(state, fullscreen_on_).data());
+    if (classic_corner_.ready()) renderer.draw_rgba_blended(fullscreen_button_.x, fullscreen_button_.y, ClassicCorner::kButtonW, ClassicCorner::kButtonH, classic_corner_.button(state, fullscreen_on_).data());
 }
 
 }  // namespace ants::app

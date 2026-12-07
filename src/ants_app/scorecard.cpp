@@ -3,7 +3,6 @@
 #include "ants_app/results_layout.hpp"
 #include "ants_app/text_layout.hpp"
 #include "ants_app/ui_anim.hpp"
-#include "ants_app/window_art.hpp"
 #include "ants_sim/game_strings.hpp"
 
 #include <algorithm>
@@ -37,14 +36,10 @@ void ScorecardModal::set_wide_layout(bool wide) {
     update_button();
 }
 
-// The Leave button's rectangles: the original's pictures (the new page's buttons: update_new_buttons); a button whose rectangles did not change keeps its state
+// The Leave button's rectangles: the original's pictures (3D mode: update_buttons_3d); a button whose rectangles did not change keeps its state
 void ScorecardModal::update_button() {
     if (mode_3d_) {
         update_buttons_3d();
-        return;
-    }
-    if (new_look_) {
-        update_new_buttons();
         return;
     }
     const ResultsLayout& l = ResultsLayout::of(wide_);
@@ -54,20 +49,32 @@ void ScorecardModal::update_button() {
     quit_ = ScreenButton(up, pressed);
 }
 
-void ScorecardModal::set_art(const hud_art::Art* art) {
-    const uint64_t generation = art != nullptr ? art->generation() : 0;
-    if (art == art_ && generation == art_generation_) return;
-    art_ = art;
-    art_generation_ = generation;
-    update_new_look();
-}
-
 void ScorecardModal::set_screen(int32_t canvas_w, int32_t canvas_h, double output_scale) {
     if (canvas_w == canvas_w_ && canvas_h == canvas_h_ && output_scale == output_) return;
     canvas_w_ = canvas_w;
     canvas_h_ = canvas_h;
     output_ = output_scale;
-    update_new_look();
+    update_button();
+}
+
+int ScorecardModal::viewer_rank() const noexcept {
+    if (((result_.present_mask >> (local_player_id_ & 3u)) & 1u) == 0u) return -1;
+    for (size_t i = 0; i < rows_.size(); ++i) {
+        if (rows_[i].first == local_player_id_ || (rows_[i].has_second() && rows_[i].second == local_player_id_)) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+static LayoutRect canvas_rect_of(const ButtonRect& r) noexcept { return LayoutRect{r.x, r.y, r.w, r.h}; }
+
+LayoutRect ScorecardModal::leave_rect() const noexcept { return canvas_rect_of(quit_.up_rect()); }
+LayoutRect ScorecardModal::hub_rect() const noexcept { return canvas_rect_of(hub_.up_rect()); }
+LayoutRect ScorecardModal::link_rect() const noexcept { return canvas_rect_of(link_.up_rect()); }
+LayoutRect ScorecardModal::watch_rect() const noexcept { return canvas_rect_of(watch_.up_rect()); }
+
+void ScorecardModal::show_page(Page page) {
+    if (!mode_3d_) return;
+    show_page_3d(page);
 }
 
 // FUN_010153a1: the screen is created; its portraits exist but are not on the screen yet, the Leave button does not exist yet, a label says that it waits, and a
@@ -85,7 +92,7 @@ void ScorecardModal::show(const sim::MatchResult& result, uint8_t local_player_i
     result_ = result;
     result_.present_mask = static_cast<uint8_t>(result.present_mask & shown_mask_);
     page_ = Page::Results;
-    update_new_look();
+    update_button();
 }
 
 void ScorecardModal::update(float dt_seconds) {
@@ -130,7 +137,7 @@ void ScorecardModal::build_rows() {
     if (mode_ == sim::GameMode::Kills187) headline_ = headline_187();
     audio_to_play_ = result_.is_winner(local_player_id_) ? sim::SoundID::VictoryFanfare : sim::SoundID::PlayerDefeat;
     phase_ = Phase::Rows;
-    update_new_look();
+    update_button();
 }
 
 // 187: who won and how. The side that is left (MatchResult::standing: its lowest-numbered team) is named by its row, in the player names of the rows; an alliance whose two teams both still have ants is
@@ -156,7 +163,6 @@ std::string ScorecardModal::headline_187() const {
 bool ScorecardModal::handle_mouse_down(int32_t x, int32_t y) {
     if (!is_active_) return false;
     if (mode_3d_) return handle_mouse_down_3d(x, y);
-    if (new_look_) return new_mouse_down(x, y);
 
     if (phase_ == Phase::Rows && quit_.on_press(x, y)) {
         play_sfx(sim::SoundID::ButtonClick);   // leave3 carries sound 0 (buttonclick.wav)
@@ -169,7 +175,6 @@ bool ScorecardModal::handle_mouse_down(int32_t x, int32_t y) {
 bool ScorecardModal::handle_mouse_up(int32_t x, int32_t y) {
     if (!is_active_) return false;
     if (mode_3d_) return handle_mouse_up_3d(x, y);
-    if (new_look_) return new_mouse_up(x, y);
 
     if (phase_ == Phase::Rows && quit_.on_release(x, y)) {      // the callback runs at the release, on the button, while it is still captured
         if (on_quit_) on_quit_();
@@ -183,10 +188,6 @@ void ScorecardModal::handle_mouse_motion(int32_t x, int32_t y) {
     if (!is_active_) return;
     if (mode_3d_) {
         handle_mouse_motion_3d(x, y);
-        return;
-    }
-    if (new_look_) {
-        new_mouse_motion(x, y);
         return;
     }
     if (phase_ == Phase::Rows) quit_.on_move(x, y);
@@ -210,10 +211,6 @@ void ScorecardModal::render(IRenderer& renderer, const assets::AssetArchive& ass
     if (!is_active_) return;
     if (mode_3d_) {
         render_3d(renderer, assets);
-        return;
-    }
-    if (new_look_) {
-        render_new(renderer, assets);
         return;
     }
     const ResultsLayout& layout = ResultsLayout::of(wide_);
