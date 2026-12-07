@@ -104,6 +104,65 @@
     return { active, cleaned, t1, t2, solo };
   }
 
+  function getTeamMemberCount(packed, targetTeam, activeSeats) {
+    if (targetTeam !== SEAT_TEAM.TEAM1 && targetTeam !== SEAT_TEAM.TEAM2) return 0;
+    const { t1, t2 } = collectTeamMembers(packed, activeSeats);
+    return targetTeam === SEAT_TEAM.TEAM1 ? t1.length : t2.length;
+  }
+
+  function isTeamFull(packed, targetTeam, activeSeats) {
+    return getTeamMemberCount(packed, targetTeam, activeSeats) >= 2;
+  }
+
+  function canToggleSeatInTeam(packed, seat, targetTeam, activeSeats) {
+    const active = normalizeActiveSeats(activeSeats);
+    if (!validSeat(seat) || (targetTeam !== SEAT_TEAM.TEAM1 && targetTeam !== SEAT_TEAM.TEAM2)) {
+      return false;
+    }
+    if (active.length < 3 || !active.includes(seat)) return false;
+    const cleaned = maskSeatTeamsToActive(packed, active);
+    if (seatTeamAt(cleaned, seat) === targetTeam) return true;
+    return getTeamMemberCount(cleaned, targetTeam, active) < 2;
+  }
+
+  function syncTeamsExpandedFromServer(currentExpanded, nextSeatTeams, isLeader, activeSeats) {
+    const active = normalizeActiveSeats(activeSeats);
+    if (active.length < 3) return false;
+    const cleaned = maskSeatTeamsToActive(nextSeatTeams, active);
+    if (cleaned !== 0) return true;
+    if (!isLeader) return false;
+    return Boolean(currentExpanded);
+  }
+
+  function applyTeamsModeToggle(mode, currentExpanded, packed, activeSeats) {
+    const active = normalizeActiveSeats(activeSeats);
+    const cleaned = maskSeatTeamsToActive(packed, active);
+    if (mode === 'teams') {
+      if (active.length < 3) {
+        return { teamsExpanded: false, seatTeams: 0, changed: Boolean(currentExpanded) || cleaned !== 0 };
+      }
+      return {
+        teamsExpanded: true,
+        seatTeams: cleaned,
+        changed: !currentExpanded,
+      };
+    }
+    return {
+      teamsExpanded: false,
+      seatTeams: 0,
+      changed: Boolean(currentExpanded) || cleaned !== 0,
+    };
+  }
+
+  function getSeatShortInitial(label, seatIdx) {
+    const clean = typeof label === 'string' ? label.trim() : '';
+    if (clean) {
+      if (clean.toLowerCase() === 'black') return 'K';
+      return clean.charAt(0).toUpperCase();
+    }
+    return validSeat(seatIdx) ? DEFAULT_SEAT_SHORT[seatIdx] : '?';
+  }
+
   /**
    * Toggle `seat` in `targetTeam` (1 = Team 1, 2 = Team 2) given active seats.
    * Mirrors C++ `sim::toggle_seat_in_team` 1:1.
@@ -432,6 +491,12 @@
     packPair2v2,
     packTwoPairs,
     maskSeatTeamsToActive,
+    getTeamMemberCount,
+    isTeamFull,
+    canToggleSeatInTeam,
+    syncTeamsExpandedFromServer,
+    applyTeamsModeToggle,
+    getSeatShortInitial,
     toggleSeatInTeam,
     cycleSeatTeam,
     getSeatTeamRole,

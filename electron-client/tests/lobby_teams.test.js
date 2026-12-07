@@ -253,3 +253,120 @@ test('Protocol 32 seatTeams supports FFA, 2v1, 2v1v1, 2v2, partial selections, a
   assert.equal(teams.validSeatTeams(teams.packSinglePair(0, 1)), true);
   assert.equal(teams.validSeatTeams(teams.packPair2v2(0, 1)), true);
 });
+
+test('Track 12: strict max-2 cap per team blocks 3rd pick (no swap, no overflow) until unchecked', () => {
+  const active4 = [0, 1, 2, 3];
+  const { TEAM1, TEAM2, SOLO } = teams.SEAT_TEAM;
+
+  let packed = 0;
+  assert.equal(teams.getTeamMemberCount(packed, TEAM1, active4), 0);
+  assert.equal(teams.isTeamFull(packed, TEAM1, active4), false);
+  for (let s = 0; s < 4; s++) {
+    assert.equal(teams.canToggleSeatInTeam(packed, s, TEAM1, active4), true);
+  }
+
+  // Pick Seat 0 -> 1/2
+  packed = teams.toggleSeatInTeam(packed, 0, TEAM1, active4);
+  assert.equal(teams.getTeamMemberCount(packed, TEAM1, active4), 1);
+  assert.equal(teams.isTeamFull(packed, TEAM1, active4), false);
+
+  // Pick Seat 1 -> 2/2 (full!)
+  packed = teams.toggleSeatInTeam(packed, 1, TEAM1, active4);
+  assert.equal(teams.getTeamMemberCount(packed, TEAM1, active4), 2);
+  assert.equal(teams.isTeamFull(packed, TEAM1, active4), true);
+
+  // Checked seats can still be unchecked; unchecked seats 2 and 3 are strictly blocked
+  assert.equal(teams.canToggleSeatInTeam(packed, 0, TEAM1, active4), true);
+  assert.equal(teams.canToggleSeatInTeam(packed, 1, TEAM1, active4), true);
+  assert.equal(teams.canToggleSeatInTeam(packed, 2, TEAM1, active4), false);
+  assert.equal(teams.canToggleSeatInTeam(packed, 3, TEAM1, active4), false);
+
+  // Clicking 3rd unchecked color on full Team 1 MUST be a strict no-op (never swaps or exceeds 2)
+  assert.equal(teams.toggleSeatInTeam(packed, 2, TEAM1, active4), packed);
+  assert.equal(teams.toggleSeatInTeam(packed, 3, TEAM1, active4), packed);
+  assert.equal(teams.seatTeamAt(packed, 0), TEAM1);
+  assert.equal(teams.seatTeamAt(packed, 1), TEAM1);
+  assert.equal(teams.seatTeamAt(packed, 2), SOLO);
+  assert.equal(teams.seatTeamAt(packed, 3), SOLO);
+
+  // Uncheck Seat 1 -> drops to 1/2, unlocking Seat 2 & Seat 3
+  packed = teams.toggleSeatInTeam(packed, 1, TEAM1, active4);
+  assert.equal(teams.getTeamMemberCount(packed, TEAM1, active4), 1);
+  assert.equal(teams.isTeamFull(packed, TEAM1, active4), false);
+  assert.equal(teams.canToggleSeatInTeam(packed, 2, TEAM1, active4), true);
+
+  // Now picking Seat 2 succeeds -> Team 1 is (0, 2) at 2/2
+  packed = teams.toggleSeatInTeam(packed, 2, TEAM1, active4);
+  assert.equal(teams.isTeamFull(packed, TEAM1, active4), true);
+  assert.equal(teams.seatTeamAt(packed, 0), TEAM1);
+  assert.equal(teams.seatTeamAt(packed, 2), TEAM1);
+  assert.equal(teams.canToggleSeatInTeam(packed, 1, TEAM1, active4), false);
+
+  // Fill Team 2 with Seats 1 & 3 -> Team 2 is also strictly capped at 2/2 (blocks Seat 0 & Seat 2)
+  packed = teams.toggleSeatInTeam(packed, 1, TEAM2, active4);
+  packed = teams.toggleSeatInTeam(packed, 3, TEAM2, active4);
+  assert.equal(teams.isTeamFull(packed, TEAM2, active4), true);
+  assert.equal(teams.canToggleSeatInTeam(packed, 0, TEAM2, active4), false);
+  assert.equal(teams.canToggleSeatInTeam(packed, 2, TEAM2, active4), false);
+  assert.equal(teams.toggleSeatInTeam(packed, 0, TEAM2, active4), packed);
+
+  // Inactive seat on 3-seat lobby is blocked from toggling
+  const active3 = [0, 1, 3];
+  assert.equal(teams.canToggleSeatInTeam(0, 2, TEAM1, active3), false);
+  assert.equal(teams.toggleSeatInTeam(0, 2, TEAM1, active3), 0);
+});
+
+test('Track 12: FFA|Teams toggle hides/shows rows cleanly, clears on FFA, and auto-expands on non-zero server teams', () => {
+  const active4 = [0, 1, 2, 3];
+  const pair01 = teams.packSinglePair(0, 1);
+
+  // Clicking Teams from compact FFA opens Team 1/2 rows without fabricating pairs
+  assert.deepEqual(teams.applyTeamsModeToggle('teams', false, 0, active4), {
+    teamsExpanded: true,
+    seatTeams: 0,
+    changed: true,
+  });
+
+  // Clicking Teams when < 3 active seats stays collapsed in FFA
+  assert.deepEqual(teams.applyTeamsModeToggle('teams', false, 0, [0, 1]), {
+    teamsExpanded: false,
+    seatTeams: 0,
+    changed: false,
+  });
+
+  // Clicking FFA collapses Team 1/2 rows and clears seatTeams back to [0,0,0,0] (0)
+  assert.deepEqual(teams.applyTeamsModeToggle('ffa', true, pair01, active4), {
+    teamsExpanded: false,
+    seatTeams: 0,
+    changed: true,
+  });
+
+  // Clicking FFA from expanded empty Teams still collapses cleanly
+  assert.deepEqual(teams.applyTeamsModeToggle('ffa', true, 0, active4), {
+    teamsExpanded: false,
+    seatTeams: 0,
+    changed: true,
+  });
+
+  // Server sync: joining or receiving non-zero seatTeams automatically expands Teams
+  assert.equal(teams.syncTeamsExpandedFromServer(false, pair01, false, active4), true);
+  assert.equal(teams.syncTeamsExpandedFromServer(false, pair01, true, active4), true);
+
+  // Server sync: FFA room keeps Teams collapsed for guests and collapses if host clears teams
+  assert.equal(teams.syncTeamsExpandedFromServer(false, 0, false, active4), false);
+  assert.equal(teams.syncTeamsExpandedFromServer(true, 0, false, active4), false);
+
+  // Server sync: leader who expanded Teams (before picking colors) stays expanded across unrelated room snapshots
+  assert.equal(teams.syncTeamsExpandedFromServer(true, 0, true, active4), true);
+  // Unless active seats drop below 3
+  assert.equal(teams.syncTeamsExpandedFromServer(true, 0, true, [0, 1]), false);
+
+  // Live custom colony color initials (classic Black -> K; custom Purple/Coral/Silver -> P/C/S)
+  assert.equal(teams.getSeatShortInitial('Green', 0), 'G');
+  assert.equal(teams.getSeatShortInitial('Red', 1), 'R');
+  assert.equal(teams.getSeatShortInitial('Blue', 2), 'B');
+  assert.equal(teams.getSeatShortInitial('Black', 3), 'K');
+  assert.equal(teams.getSeatShortInitial('Purple', 0), 'P');
+  assert.equal(teams.getSeatShortInitial('Coral', 1), 'C');
+  assert.equal(teams.getSeatShortInitial('Silver', 2), 'S');
+});

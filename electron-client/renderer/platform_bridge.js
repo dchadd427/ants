@@ -54,6 +54,7 @@
     antHealth: 'hurt',
     antHealthStyle: 'bar',
     healthChanges: true,
+    chatFilter: 'all',
     chat: true,
   };
 
@@ -441,8 +442,18 @@
         saved.devMode = IS_LOCAL_WEB_DEV;
         return saved;
       },
-      async loadGameSettings() { return readJsonStorage(GAME_SETTINGS_STORAGE_KEY, DEFAULT_GAME_SETTINGS); },
-      async saveGameSettings(patch) { return writeJsonStorage(GAME_SETTINGS_STORAGE_KEY, DEFAULT_GAME_SETTINGS, patch); },
+      async loadGameSettings() {
+        const loaded = readJsonStorage(GAME_SETTINGS_STORAGE_KEY, DEFAULT_GAME_SETTINGS);
+        loaded.chatFilter = String(loaded.chatFilter || '').trim().toLowerCase() === 'team' ? 'team' : 'all';
+        return loaded;
+      },
+      async saveGameSettings(patch) {
+        const clean = patch && typeof patch === 'object' ? { ...patch } : {};
+        if (clean.chatFilter !== undefined) {
+          clean.chatFilter = String(clean.chatFilter || '').trim().toLowerCase() === 'team' ? 'team' : 'all';
+        }
+        return writeJsonStorage(GAME_SETTINGS_STORAGE_KEY, DEFAULT_GAME_SETTINGS, clean);
+      },
       async fetchHubState() {
         const baseUrl = WEB_SERVER_URL;
         const lobbiesRes = await fetchJson(`${baseUrl}/lobbies`, 4000);

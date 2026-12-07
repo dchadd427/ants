@@ -238,6 +238,25 @@
     return meta.name;
   }
 
+  function isLightHexColor(hex) {
+    const clean = sanitizeCustomColorHex(hex);
+    if (!clean) return false;
+    const r = parseInt(clean.slice(1, 3), 16);
+    const g = parseInt(clean.slice(3, 5), 16);
+    const b = parseInt(clean.slice(5, 7), 16);
+    return (0.299 * r + 0.587 * g + 0.114 * b) > 170;
+  }
+
+  function getSeatColorInitial(seatIdx) {
+    const label = getSeatColorShortName(seatIdx);
+    const api = window.AntsLobbyTeams;
+    if (api && typeof api.getSeatShortInitial === 'function') {
+      return api.getSeatShortInitial(label, seatIdx);
+    }
+    if (label && label.toLowerCase() === 'black') return 'K';
+    return label ? label.charAt(0).toUpperCase() : (['G', 'R', 'B', 'K'][seatIdx] || '?');
+  }
+
   function buildPingBars(pingMs, unknownLabel) {
     const rounded = normalizePingMs(pingMs);
     let cls = 'ping-unknown';
@@ -318,6 +337,7 @@
       titleDebounceTimer: null,
       slotNumber: null,
       seatTeams: 0,
+      teamsExpanded: false,
       gameMode: 'highest-score',
       lighting: 'day',
       countdown: 10,
@@ -589,6 +609,47 @@
     circle.setAttribute('r', '3');
     svg.appendChild(path);
     svg.appendChild(circle);
+    return svg;
+  }
+
+  function createCheckIconSvg() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'team-swatch-ico');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2.6');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', 'M3.2 8.4L6.5 11.6L12.8 4.6');
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function createLockIconSvg(cls) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', cls || 'team-swatch-ico');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.8');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const rect = document.createElementNS(ns, 'rect');
+    rect.setAttribute('x', '3.5');
+    rect.setAttribute('y', '7.2');
+    rect.setAttribute('width', '9');
+    rect.setAttribute('height', '6.3');
+    rect.setAttribute('rx', '1.4');
+    const shackle = document.createElementNS(ns, 'path');
+    shackle.setAttribute('d', 'M5.5 7.2V5.3a2.5 2.5 0 0 1 5 0v1.9');
+    svg.appendChild(rect);
+    svg.appendChild(shackle);
     return svg;
   }
 
@@ -1871,6 +1932,9 @@
       ? api.maskSeatTeamsToActive(state.lobby.seatTeams, active)
       : 0;
     state.lobby.seatTeams = masked;
+    if (active.length < 3) {
+      state.lobby.teamsExpanded = false;
+    }
     return masked;
   }
 
@@ -1932,7 +1996,7 @@
       state.lobby.selectedMapName = room.map;
     }
     state.lobby.gameMode = room.mode === 1 ? '187' : 'highest-score';
-    state.lobby.seatTeams = NET.validSeatTeams(room.seatTeams) ? room.seatTeams : 0;
+    const rawSeatTeams = NET.validSeatTeams(room.seatTeams) ? room.seatTeams : 0;
     state.lobby.roomTitle = typeof room.title === 'string' ? room.title : '';
 
     const nextSeats = [];
@@ -1963,6 +2027,14 @@
       }
     }
     state.lobby.seats = nextSeats;
+    const teamsApi = getTeamsApi();
+    const activeSeats = getActiveSeatIndices();
+    state.lobby.seatTeams = teamsApi && typeof teamsApi.maskSeatTeamsToActive === 'function'
+      ? teamsApi.maskSeatTeamsToActive(rawSeatTeams, activeSeats)
+      : rawSeatTeams;
+    state.lobby.teamsExpanded = teamsApi && typeof teamsApi.syncTeamsExpandedFromServer === 'function'
+      ? teamsApi.syncTeamsExpandedFromServer(state.lobby.teamsExpanded, state.lobby.seatTeams, state.lobby.isLeader, activeSeats)
+      : Boolean(activeSeats.length >= 3 && (state.lobby.seatTeams !== 0 || (state.lobby.isLeader && state.lobby.teamsExpanded)));
   }
 
   function connectLobbyClient({ code, visibility, isJoining }) {
@@ -2288,6 +2360,7 @@
     state.lobby.roomTitle = isJoining ? '' : sanitizeRoomTitleSafe(options.title || '');
     state.lobby.joinMode = isJoining;
     state.lobby.seatTeams = 0;
+    state.lobby.teamsExpanded = false;
     state.lobby.gameMode = 'highest-score';
     state.lobby.seats = createDefaultSeats();
     state.lobby.customColors = ['', '', '', ''];
@@ -2335,6 +2408,7 @@
     state.lobby.isLeader = true;
     state.lobby.ready = false;
     state.lobby.seatTeams = 0;
+    state.lobby.teamsExpanded = false;
     state.lobby.seats = createDefaultSeats();
     state.lobby.customColors = ['', '', '', ''];
     state.lobby.chatLines = [];
@@ -2478,48 +2552,103 @@
     if (!api || active.length < 3) return;
     const nextPacked = api.cycleSeatTeam(state.lobby.seatTeams, seatIdx, active);
     state.lobby.seatTeams = nextPacked;
+    if (nextPacked !== 0) state.lobby.teamsExpanded = true;
     pushLobbyPlan({ seatTeams: nextPacked });
     renderSeatCards();
     renderCustomTeamsBar();
     updateLaunchSummary();
   }
 
+  function setLobbyTeamsMode(mode) {
+    const isConnected = state.lobby.connected;
+    const isLeader = !isConnected || state.lobby.isLeader;
+    if (!isLeader || state.lobby.starting) return;
+    const api = getTeamsApi();
+    const active = getActiveSeatIndices();
+    if (mode === 'teams' && active.length < 3) {
+      showToast('Need 3\u20134 active seats for Teams.', true);
+      return;
+    }
+    const prevSeatTeams = state.lobby.seatTeams;
+    const nextState = api && typeof api.applyTeamsModeToggle === 'function'
+      ? api.applyTeamsModeToggle(mode, state.lobby.teamsExpanded, state.lobby.seatTeams, active)
+      : {
+          teamsExpanded: mode === 'teams' && active.length >= 3,
+          seatTeams: mode === 'teams' ? state.lobby.seatTeams : 0,
+          changed: true,
+        };
+    state.lobby.teamsExpanded = nextState.teamsExpanded;
+    state.lobby.seatTeams = nextState.seatTeams;
+    if (mode === 'ffa' && prevSeatTeams !== 0) {
+      pushLobbyPlan({ seatTeams: 0 });
+    }
+    if (nextState.changed || prevSeatTeams !== state.lobby.seatTeams) {
+      renderSeatCards();
+      renderCustomTeamsBar();
+      updateLaunchSummary();
+    }
+  }
+
   function renderCustomTeamsBar() {
     const bar = $('customTeamsBar');
-    if (!bar) return;
-    bar.classList.remove('hidden');
     const isConnected = state.lobby.connected;
     const isLeader = !isConnected || state.lobby.isLeader;
     const api = getTeamsApi();
     const active = getActiveSeatIndices();
     const packed = maskLobbySeatTeams(active);
-    const labels = SEAT_META.map((_, i) => getSeatColorShortName(i));
-    const modeLabel = api ? api.getTeamsModeLabel(packed, active) : 'FFA';
+    if (packed !== 0 && active.length >= 3) {
+      state.lobby.teamsExpanded = true;
+    }
+    const isTeamsOpen = Boolean((state.lobby.teamsExpanded || packed !== 0) && active.length >= 3);
 
-    const modePill = $('lobbyTeamsModePill');
-    if (modePill) {
-      modePill.textContent = modeLabel;
-      modePill.classList.toggle('is-active', packed !== 0);
+    const ffaBtn = $('btnLobbyTeamsFfa');
+    if (ffaBtn) {
+      ffaBtn.classList.toggle('active', !isTeamsOpen);
+      ffaBtn.setAttribute('aria-pressed', !isTeamsOpen ? 'true' : 'false');
+      ffaBtn.disabled = !isLeader || state.lobby.starting;
+      ffaBtn.title = !isLeader ? 'Host controls team mode' : 'Free-for-All (clears Team 1 and Team 2)';
     }
-    const clearBtn = $('btnLobbyTeamsClear');
-    if (clearBtn) {
-      clearBtn.disabled = !isLeader || packed === 0;
+    const teamsBtn = $('btnLobbyTeamsOn');
+    if (teamsBtn) {
+      teamsBtn.classList.toggle('active', isTeamsOpen);
+      teamsBtn.setAttribute('aria-pressed', isTeamsOpen ? 'true' : 'false');
+      teamsBtn.disabled = !isLeader || state.lobby.starting || active.length < 3;
+      teamsBtn.title = !isLeader
+        ? 'Host controls team mode'
+        : active.length < 3
+        ? 'Need 3\u20134 active seats for Teams'
+        : 'Configure Team 1 and Team 2';
     }
+
+    if (!bar) return;
+    bar.classList.toggle('hidden', !isTeamsOpen);
 
     const summaryEl = $('customTeamsSummary');
-    if (summaryEl) {
-      summaryEl.textContent = api
-        ? api.formatSeatTeamsSummary(packed, active, labels)
-        : 'Free-for-All';
+    const swatchesEl = $('customTeamsSwatches');
+    if (!isTeamsOpen) {
+      if (swatchesEl) clearNode(swatchesEl);
+      if (summaryEl) {
+        summaryEl.textContent = 'Free-for-All';
+        summaryEl.classList.remove('is-active');
+      }
+      return;
     }
 
-    const swatchesEl = $('customTeamsSwatches');
+    const labels = SEAT_META.map((_, i) => getSeatColorShortName(i));
+    const modeLabel = api ? api.getTeamsModeLabel(packed, active) : 'FFA';
+    const hasActivePair = modeLabel === '2v2' || modeLabel === '2v1v1' || modeLabel === '2v1';
+    if (summaryEl) {
+      summaryEl.classList.toggle('is-active', hasActivePair);
+      summaryEl.textContent = packed !== 0 && api
+        ? api.formatSeatTeamsSummary(packed, active, labels)
+        : (isLeader ? 'Pick 2 colonies for Team 1 (optional Team 2)' : 'Free-for-All');
+    }
+
     if (!swatchesEl) return;
     clearNode(swatchesEl);
     if (!api) return;
 
     const swatchClasses = ['swatch-g', 'swatch-r', 'swatch-b', 'swatch-k'];
-    const shortLetters = ['G', 'R', 'B', 'K'];
     const teamsEditable = isLeader && active.length >= 3 && !state.lobby.starting;
 
     const rows = [
@@ -2531,35 +2660,71 @@
       for (let s = 0; s < 4; s++) {
         if (api.seatTeamAt(packed, s) === def.id) members.push(s);
       }
-      const row = el('div', `team-selector-row ${def.cls}${members.length > 0 ? ' has-members' : ''}`);
-      row.appendChild(el('span', 'team-selector-label', def.label));
-      row.appendChild(el('span', 'team-selector-count', `${members.length}/2`));
+      const teamFull = typeof api.isTeamFull === 'function'
+        ? api.isTeamFull(packed, def.id, active)
+        : members.length >= 2;
+
+      const row = el(
+        'div',
+        `team-selector-row ${def.cls}${members.length > 0 ? ' has-members' : ''}${teamFull ? ' is-full' : ''}`
+      );
+      row.dataset.team = String(def.id);
+
+      const main = el('div', 'team-selector-main');
+      main.appendChild(el('span', 'team-selector-label', def.label));
+      main.appendChild(el('span', 'team-selector-count', `${members.length}/2`));
 
       const swWrap = el('div', 'team-selector-swatches');
       for (let c = 0; c < 4; c++) {
         const isActiveSeat = active.includes(c);
         const curTeam = api.seatTeamAt(packed, c);
         const selected = curTeam === def.id;
-        const canClick = teamsEditable && isActiveSeat && (selected || members.length < 2);
+        const isLocked = isActiveSeat && !selected && teamFull;
+        const isOtherTeam = isActiveSeat && !selected && !isLocked && curTeam !== 0;
+        const canToggle = typeof api.canToggleSeatInTeam === 'function'
+          ? api.canToggleSeatInTeam(packed, c, def.id, active)
+          : (isActiveSeat && (selected || !teamFull));
+        const canClick = teamsEditable && canToggle;
+        const customHex = sanitizeCustomColorHex(state.lobby.customColors[c]);
+        const activeHex = customHex || SEAT_META[c].hex;
+        const initial = getSeatColorInitial(c);
+
         const btn = el(
           'button',
-          `team-swatch-btn ${swatchClasses[c]}${selected ? ' is-selected' : ''}${!isActiveSeat ? ' is-inactive' : ''}`,
-          shortLetters[c]
+          `team-swatch-btn ${swatchClasses[c]}${selected ? ' is-selected' : ''}${isLocked ? ' is-locked' : ''}${isOtherTeam ? ' is-other-team' : ''}${!isActiveSeat ? ' is-inactive' : ''}`
         );
         btn.type = 'button';
+        btn.dataset.seat = String(c);
+        btn.dataset.team = String(def.id);
+        btn.style.background = activeHex;
+        btn.style.color = isLightHexColor(activeHex) ? '#0b1119' : '#ffffff';
+        if (selected) {
+          btn.appendChild(createCheckIconSvg());
+        } else if (isLocked) {
+          btn.appendChild(createLockIconSvg('team-swatch-ico'));
+        } else {
+          btn.textContent = initial;
+        }
         btn.disabled = !canClick;
         btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
+        btn.setAttribute('aria-disabled', !canClick ? 'true' : 'false');
         btn.title = !isActiveSeat
           ? `${labels[c]} is inactive`
           : selected
           ? `Remove ${labels[c]} from ${def.label}`
-          : canClick
-          ? `Assign ${labels[c]} to ${def.label}`
-          : `${def.label} is full (2/2)`;
+          : isLocked
+          ? `${def.label} is full (2/2) \u2014 Max 2 per team. Uncheck one to swap.`
+          : !isLeader
+          ? 'Host controls team assignments'
+          : `Assign ${labels[c]} to ${def.label}`;
+        btn.setAttribute('aria-label', btn.title);
         btn.addEventListener('click', () => {
           if (!canClick) return;
-          const next = api.toggleSeatInTeam(state.lobby.seatTeams, c, def.id, getActiveSeatIndices());
+          const activeNow = getActiveSeatIndices();
+          const next = api.toggleSeatInTeam(state.lobby.seatTeams, c, def.id, activeNow);
+          if (next === state.lobby.seatTeams) return;
           state.lobby.seatTeams = next;
+          if (next !== 0) state.lobby.teamsExpanded = true;
           pushLobbyPlan({ seatTeams: next });
           renderSeatCards();
           renderCustomTeamsBar();
@@ -2567,10 +2732,18 @@
         });
         swWrap.appendChild(btn);
       }
-      row.appendChild(swWrap);
+      main.appendChild(swWrap);
 
-      const pairTxt = members.length > 0 ? members.map((s) => shortLetters[s]).join('+') : 'Optional';
-      row.appendChild(el('span', 'team-selector-pair', pairTxt));
+      const pairTxt = members.length > 0 ? members.map((s) => getSeatColorInitial(s)).join(' + ') : 'Optional';
+      main.appendChild(el('span', 'team-selector-pair', pairTxt));
+      row.appendChild(main);
+
+      if (teamFull) {
+        const hint = el('div', 'team-row-limit-hint');
+        hint.appendChild(createLockIconSvg('team-limit-lock-ico'));
+        hint.appendChild(el('span', '', 'Max 2 per team \u00b7 Uncheck one to swap'));
+        row.appendChild(hint);
+      }
       swatchesEl.appendChild(row);
     }
   }
@@ -5018,17 +5191,13 @@
       showToast(`Room code: ${state.lobby.roomCode}`);
     });
 
-    const clearTeamsBtn = $('btnLobbyTeamsClear');
-    if (clearTeamsBtn) {
-      clearTeamsBtn.addEventListener('click', () => {
-        if (state.lobby.connected && !state.lobby.isLeader) return;
-        if (state.lobby.seatTeams === 0) return;
-        state.lobby.seatTeams = 0;
-        pushLobbyPlan({ seatTeams: 0 });
-        renderSeatCards();
-        renderCustomTeamsBar();
-        updateLaunchSummary();
-      });
+    const teamsFfaBtn = $('btnLobbyTeamsFfa');
+    if (teamsFfaBtn) {
+      teamsFfaBtn.addEventListener('click', () => setLobbyTeamsMode('ffa'));
+    }
+    const teamsOnBtn = $('btnLobbyTeamsOn');
+    if (teamsOnBtn) {
+      teamsOnBtn.addEventListener('click', () => setLobbyTeamsMode('teams'));
     }
     const lobbyTitleInput = $('lobbyTitleInput');
     if (lobbyTitleInput) {

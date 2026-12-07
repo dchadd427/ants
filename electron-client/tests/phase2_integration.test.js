@@ -753,3 +753,401 @@ test('Mobile 3-tab bottom bar (#mobileBottomTabs) & single-pane phone layout (<=
   assert.ok(appJs.includes('state.mobileChatUnread = 0;'), 'tapping Chat tab resets mobile unread counter to 0');
   assert.ok(appJs.includes("const mobBottomTabs = $('mobileBottomTabs');"), 'wireEvents binds click handlers on #mobileBottomTabs');
 });
+
+test('Track 12: Lobby FFA|Teams toggle hides/shows Team 1/2 rows, enforces strict 2/2 lock visual, and live-syncs custom colony colors', () => {
+  const vm = require('node:vm');
+  const html = readText('renderer/index.html');
+  const stylesCss = readText('renderer/styles.css');
+  const appJs = readText('renderer/app.js');
+  const lobbyTeams = require('../src/lobby_teams');
+
+  // 1. Markup: 2-button FFA (left) | Teams (right) toggle replaces Clear/FFA pill, and #customTeamsBar starts hidden
+  const ffaIdx = html.indexOf('id="btnLobbyTeamsFfa"');
+  const teamsIdx = html.indexOf('id="btnLobbyTeamsOn"');
+  assert.ok(html.includes('id="lobbyTeamsToggle"'), 'index.html must include #lobbyTeamsToggle');
+  assert.ok(ffaIdx > 0 && teamsIdx > ffaIdx, 'FFA button must appear to the left of Teams button');
+  assert.equal(html.includes('id="btnLobbyTeamsClear"'), false, 'legacy Clear / FFA button must be removed');
+  assert.equal(html.includes('id="lobbyTeamsModePill"'), false, 'legacy teams mode pill must be removed');
+  assert.match(html, /id="customTeamsBar"[^>]*class="[^"]*\bhidden\b/, '#customTeamsBar must start hidden in default FFA mode');
+
+  // 2. CSS: segmented FFA|Teams toggle, locked 2/2 swatch visual, Max 2 per team hint, and active summary bar
+  for (const rule of ['.teams-mode-toggle', '.teams-toggle-btn.active', '.team-swatch-btn.is-locked', '.team-row-limit-hint', '.custom-teams-summary-bar.is-active']) {
+    assert.ok(stylesCss.includes(rule), `styles.css must style ${rule}`);
+  }
+
+  // 3. Behavioral execution of real app.js team toggle + swatch renderer on a simulated DOM
+  class SimNode {
+    constructor(tag) {
+      this.tagName = String(tag || 'DIV').toUpperCase();
+      this.childNodes = [];
+      this.parentNode = null;
+      this.dataset = {};
+      this.attributes = {};
+      this.style = {};
+      this.listeners = {};
+      this.disabled = false;
+      this.title = '';
+      this.textContent = '';
+      this._classes = new Set();
+      this.classList = {
+        add: (...ns) => ns.forEach((n) => n && this._classes.add(n)),
+        remove: (...ns) => ns.forEach((n) => this._classes.delete(n)),
+        toggle: (n, force) => {
+          const on = force !== undefined ? Boolean(force) : !this._classes.has(n);
+          if (on) this._classes.add(n);
+          else this._classes.delete(n);
+          return on;
+        },
+        contains: (n) => this._classes.has(n),
+      };
+    }
+    set className(v) {
+      this._classes = new Set(String(v || '').split(/\s+/).filter(Boolean));
+    }
+    get className() {
+      return Array.from(this._classes).join(' ');
+    }
+    get firstChild() { return this.childNodes[0] || null; }
+    appendChild(child) { child.parentNode = this; this.childNodes.push(child); return child; }
+    removeChild(child) {
+      const i = this.childNodes.indexOf(child);
+      if (i >= 0) { this.childNodes.splice(i, 1); child.parentNode = null; }
+      return child;
+    }
+    setAttribute(k, v) { this.attributes[k] = String(v); }
+    getAttribute(k) { return this.attributes[k]; }
+    addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+    click() {
+      if (this.disabled) return;
+      (this.listeners.click || []).forEach((fn) => fn({ target: this }));
+    }
+    findAll(pred, out = []) {
+      if (pred(this)) out.push(this);
+      for (const c of this.childNodes) c.findAll(pred, out);
+      return out;
+    }
+  }
+
+  const fnSnippets = [
+    /function sanitizeCustomColorHex\(raw\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function describeColorName\(hex\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function getSeatColorShortName\(seatIdx\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function isLightHexColor\(hex\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function getSeatColorInitial\(seatIdx\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function createCheckIconSvg\(\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function createLockIconSvg\(cls\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function maskLobbySeatTeams\(activeSeats\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function setLobbyTeamsMode\(mode\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function renderCustomTeamsBar\(\) \{[\s\S]*?\n  \}/.exec(appJs),
+  ];
+  assert.ok(fnSnippets.every(Boolean), 'app.js must define all Track 12 lobby teams helper and render functions');
+
+  const ids = {
+    btnLobbyTeamsFfa: new SimNode('button'),
+    btnLobbyTeamsOn: new SimNode('button'),
+    customTeamsBar: new SimNode('div'),
+    customTeamsSwatches: new SimNode('div'),
+    customTeamsSummary: new SimNode('div'),
+  };
+  ids.customTeamsBar.classList.add('hidden');
+
+  const pushedPlans = [];
+  const state = {
+    lobby: {
+      connected: true,
+      isLeader: true,
+      starting: false,
+      seatTeams: 0,
+      teamsExpanded: false,
+      seats: [{ role: 'you' }, { role: 'bot-hard' }, { role: 'bot-hard' }, { role: 'bot-hard' }],
+      customColors: ['#9b59b6', '#ff9977', '', ''],
+    },
+  };
+  const sandbox = {
+    window: { AntsLobbyTeams: lobbyTeams },
+    document: {
+      createElement: (t) => new SimNode(t),
+      createElementNS: (_ns, t) => new SimNode(t),
+    },
+    $: (id) => ids[id] || null,
+    el: (tag, cls, text) => {
+      const n = new SimNode(tag);
+      if (cls) n.className = cls;
+      if (text !== undefined && text !== null) n.textContent = String(text);
+      return n;
+    },
+    clearNode: (n) => { while (n.firstChild) n.removeChild(n.firstChild); },
+    SEAT_META: [
+      { index: 0, name: 'Green Colony', shortName: 'Green', cls: 'green', swatch: 'g', hex: '#22c55e' },
+      { index: 1, name: 'Red Colony', shortName: 'Red', cls: 'red', swatch: 'r', hex: '#ef4444' },
+      { index: 2, name: 'Blue Colony', shortName: 'Blue', cls: 'blue', swatch: 'b', hex: '#3b82f6' },
+      { index: 3, name: 'Black Colony', shortName: 'Black', cls: 'black', swatch: 'k', hex: '#3a3f4a' },
+    ],
+    state,
+    getTeamsApi: () => lobbyTeams,
+    getActiveSeatIndices: () => lobbyTeams.activeSeatsFromSeats(state.lobby.seats),
+    pushLobbyPlan: (patch) => { pushedPlans.push({ ...patch }); return true; },
+    renderSeatCards: () => {},
+    updateLaunchSummary: () => {},
+    showToast: () => {},
+  };
+  vm.runInNewContext(`${fnSnippets.map((m) => m[0]).join('\n')}\nthis.api = { setLobbyTeamsMode, renderCustomTeamsBar };`, sandbox);
+
+  // Default FFA: #customTeamsBar is hidden, FFA button active, Teams button inactive
+  sandbox.api.renderCustomTeamsBar();
+  assert.equal(ids.customTeamsBar.classList.contains('hidden'), true, 'Team 1/2 bar must be hidden in default FFA mode');
+  assert.equal(ids.btnLobbyTeamsFfa.classList.contains('active'), true);
+  assert.equal(ids.btnLobbyTeamsOn.classList.contains('active'), false);
+
+  // Clicking Teams expands Team 1 & Team 2 rows with custom Purple & Coral swatch backgrounds
+  sandbox.api.setLobbyTeamsMode('teams');
+  assert.equal(state.lobby.teamsExpanded, true);
+  assert.equal(ids.customTeamsBar.classList.contains('hidden'), false, 'Team 1/2 bar must show when Teams clicked');
+  assert.equal(ids.btnLobbyTeamsOn.classList.contains('active'), true);
+  assert.equal(ids.btnLobbyTeamsFfa.classList.contains('active'), false);
+
+  let team1Swatches = ids.customTeamsSwatches.findAll((n) => n.tagName === 'BUTTON' && n.dataset.team === '1');
+  assert.equal(team1Swatches.length, 4);
+  assert.equal(team1Swatches[0].style.background, '#9b59b6', 'Seat 0 swatch must reflect custom Purple hex');
+  assert.equal(team1Swatches[1].style.background, '#ff9977', 'Seat 1 swatch must reflect custom Coral hex');
+
+  // Check Purple (0) and Coral (1) on Team 1 -> 2/2 locks Blue (2) and Black (3) with aria-disabled="true" & Max 2 per team hint
+  team1Swatches[0].click();
+  team1Swatches = ids.customTeamsSwatches.findAll((n) => n.tagName === 'BUTTON' && n.dataset.team === '1');
+  team1Swatches[1].click();
+  team1Swatches = ids.customTeamsSwatches.findAll((n) => n.tagName === 'BUTTON' && n.dataset.team === '1');
+
+  assert.equal(team1Swatches[0].classList.contains('is-selected'), true);
+  assert.equal(team1Swatches[1].classList.contains('is-selected'), true);
+  assert.equal(team1Swatches[2].disabled, true);
+  assert.equal(team1Swatches[2].getAttribute('aria-disabled'), 'true');
+  assert.equal(team1Swatches[2].classList.contains('is-locked'), true);
+  assert.equal(team1Swatches[3].disabled, true);
+  assert.equal(team1Swatches[3].getAttribute('aria-disabled'), 'true');
+
+  const team1Row = ids.customTeamsSwatches.childNodes[0];
+  const pairLabel = team1Row.findAll((n) => n.classList.contains('team-selector-pair'))[0];
+  assert.equal(pairLabel.textContent, 'P + C', 'Team 1 pair label must live-update to P + C for Purple + Coral');
+  const limitHint = team1Row.findAll((n) => n.classList.contains('team-row-limit-hint'))[0];
+  assert.ok(limitHint && limitHint.findAll((n) => n.textContent.includes('Max 2 per team')).length === 1, 'Full 2/2 row must show Max 2 per team hint');
+  assert.equal(ids.customTeamsSummary.textContent, '2v1v1: Team 1 (Purple + Coral) vs Blue vs Black');
+
+  // Clicking a locked 3rd swatch does NOTHING (even if click handler is invoked directly)
+  const packedAtFull = state.lobby.seatTeams;
+  (team1Swatches[2].listeners.click || []).forEach((fn) => fn());
+  assert.equal(state.lobby.seatTeams, packedAtFull, '3rd swatch click on full 2/2 team must be strictly blocked');
+
+  // Unchecking Seat 1 unlocks Seat 2
+  team1Swatches[1].click();
+  team1Swatches = ids.customTeamsSwatches.findAll((n) => n.tagName === 'BUTTON' && n.dataset.team === '1');
+  assert.equal(team1Swatches[2].disabled, false, 'Unchecking 1 color must unlock remaining swatches');
+  assert.equal(team1Swatches[2].getAttribute('aria-disabled'), 'false');
+
+  // Clicking FFA hides Team 1/2 rows and syncs seatTeams: 0 to server
+  pushedPlans.length = 0;
+  sandbox.api.setLobbyTeamsMode('ffa');
+  assert.equal(state.lobby.teamsExpanded, false);
+  assert.equal(state.lobby.seatTeams, 0);
+  assert.equal(ids.customTeamsBar.classList.contains('hidden'), true, 'Clicking FFA must hide Team 1/2 rows');
+  assert.deepEqual(pushedPlans, [{ seatTeams: 0 }], 'Clicking FFA as leader must sync cleared seatTeams to server');
+
+  // Joining/receiving non-zero seatTeams from server auto-expands Teams and renders swatches
+  assert.ok(appJs.includes('syncTeamsExpandedFromServer('), 'applyServerRoomToState must sync teamsExpanded from server room snapshots');
+  state.lobby.isLeader = false;
+  state.lobby.seatTeams = lobbyTeams.packSinglePair(0, 1);
+  state.lobby.teamsExpanded = lobbyTeams.syncTeamsExpandedFromServer(false, state.lobby.seatTeams, false, [0, 1, 2, 3]);
+  sandbox.api.renderCustomTeamsBar();
+  assert.equal(state.lobby.teamsExpanded, true);
+  assert.equal(ids.customTeamsBar.classList.contains('hidden'), false, 'Non-zero server seatTeams must auto-show Team 1/2 rows');
+  assert.equal(ids.btnLobbyTeamsOn.classList.contains('active'), true);
+  assert.equal(ids.btnLobbyTeamsOn.disabled, true, 'Non-leader guest sees read-only active Teams toggle');
+});
+
+test('Track 13: Settings Interface -> Match chat (All chat | Team only) and Sound -> Ant Can\'t-Go hint match C++ and persist cleanly', async () => {
+  const os = require('node:os');
+  const vm = require('node:vm');
+  const html = readText('renderer/index.html');
+  const bridgeSrc = readText('renderer/platform_bridge.js');
+  const modalsSrc = readText('renderer/ui_modals.js');
+  const settingsIni = require('../src/settings_ini');
+
+  // 1. Markup verification: exact hint text in Sound tab and Match chat segmented toggle in Interface tab
+  const audioSection = /id="stabAudio"[\s\S]*?id="stabVideo"/.exec(html);
+  assert.ok(audioSection, '#stabAudio pane found');
+  assert.ok(
+    audioSection[0].includes("Volume when a single unit says can't go multiple times in a row (0 mutes)"),
+    'Sound tab Ant Can\'t-Go hint must match C++ exact string'
+  );
+
+  const interfaceSection = /id="stabInterface"[\s\S]*?id="stabGameplay"/.exec(html);
+  assert.ok(interfaceSection, '#stabInterface pane found');
+  assert.ok(interfaceSection[0].includes('Match chat'), 'Interface tab must show Match chat title');
+  assert.ok(
+    interfaceSection[0].includes('Show all match chat or only messages with your team'),
+    'Interface tab Match chat hint must match C++ exact string'
+  );
+  assert.ok(interfaceSection[0].includes('id="setChatFilterGroup"'), 'Interface tab must define #setChatFilterGroup');
+  const allBtnPos = interfaceSection[0].indexOf('data-value="all"');
+  const teamBtnPos = interfaceSection[0].indexOf('data-value="team"');
+  assert.ok(allBtnPos > 0 && teamBtnPos > allBtnPos, 'All chat must appear before Team only');
+  assert.ok(interfaceSection[0].includes('>All chat<'), 'All chat option label present');
+  assert.ok(interfaceSection[0].includes('>Team only<'), 'Team only option label present');
+
+  // 2. Execute real platform_bridge.js in web mode to verify DEFAULT_GAME_SETTINGS.chatFilter & storage persistence
+  const memStorage = new Map();
+  const bridgeWin = {
+    location: { protocol: 'http:', origin: 'http://127.0.0.1:8080', hostname: '127.0.0.1' },
+    localStorage: {
+      getItem: (k) => (memStorage.has(k) ? memStorage.get(k) : null),
+      setItem: (k, v) => memStorage.set(k, String(v)),
+    },
+    screen: { width: 1920, height: 1080 },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  bridgeWin.window = bridgeWin;
+  vm.runInNewContext(bridgeSrc, bridgeWin);
+  const webPlatform = bridgeWin.AntsPlatform;
+  assert.equal(webPlatform.DEFAULT_GAME_SETTINGS.chatFilter, 'all', 'platform_bridge DEFAULT_GAME_SETTINGS must default chatFilter to all');
+  assert.equal((await webPlatform.loadGameSettings()).chatFilter, 'all');
+  assert.equal((await webPlatform.saveGameSettings({ chatFilter: 'team' })).chatFilter, 'team');
+  assert.equal((await webPlatform.loadGameSettings()).chatFilter, 'team');
+  assert.equal((await webPlatform.saveGameSettings({ chatFilter: 'bogus' })).chatFilter, 'all');
+
+  // 3. Execute real ui_modals.js wired to settings_ini.js on disk to verify open, toggle, save, reload, and reset
+  class ModalNode {
+    constructor(id, tag = 'div') {
+      this.id = id;
+      this.tagName = tag.toUpperCase();
+      this.value = '';
+      this.textContent = '';
+      this.disabled = false;
+      this.dataset = {};
+      this.attributes = {};
+      this.style = {};
+      this.listeners = {};
+      this.childNodes = [];
+      this._classes = new Set();
+      this.classList = {
+        add: (...ns) => ns.forEach((n) => n && this._classes.add(n)),
+        remove: (...ns) => ns.forEach((n) => this._classes.delete(n)),
+        toggle: (n, force) => {
+          const on = force !== undefined ? Boolean(force) : !this._classes.has(n);
+          if (on) this._classes.add(n);
+          else this._classes.delete(n);
+          return on;
+        },
+        contains: (n) => this._classes.has(n),
+      };
+    }
+    get firstChild() { return this.childNodes[0] || null; }
+    appendChild(c) { this.childNodes.push(c); return c; }
+    removeChild(c) { const i = this.childNodes.indexOf(c); if (i >= 0) this.childNodes.splice(i, 1); return c; }
+    setAttribute(k, v) { this.attributes[k] = String(v); }
+    getAttribute(k) { return this.attributes[k]; }
+    addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+    click() { (this.listeners.click || []).forEach((fn) => fn({ target: this, preventDefault: () => {} })); }
+    querySelectorAll(sel) {
+      const cls = sel.startsWith('.') ? sel.slice(1) : '';
+      return this.childNodes.filter((c) => !cls || c.classList.contains(cls));
+    }
+  }
+
+  const domById = new Map();
+  const ensureNode = (id, tag) => {
+    if (!domById.has(id)) domById.set(id, new ModalNode(id, tag));
+    return domById.get(id);
+  };
+  for (const id of [
+    'settingsNav', 'stabAppearance', 'stabAudio', 'stabVideo', 'stabInterface', 'stabGameplay', 'stabAccount', 'stabCredits',
+    'themeGrid', 'activeThemeBadge', 'toggleAudioMute', 'sliderMasterVol', 'valMasterVol', 'sliderSoundVol', 'valSoundVol',
+    'sliderMusicVol', 'valMusicVol', 'sliderCantGoVol', 'valCantGoVol', 'setDisplayModeGroup', 'setResolution', 'lblResolution',
+    'setAspectRatio', 'setMonitor', 'setGraphicsQualityGroup', 'toggleShadows', 'toggleShowFps', 'toggleShowPing',
+    'toggleAutoMinimize', 'sliderScrollSpeed', 'valScrollSpeed', 'sliderCursorSize', 'valCursorSize', 'toggleMapZoom',
+    'setAntHealth', 'setHealthStyle', 'toggleHealthChanges', 'toggleInGameChat', 'setPlayerName', 'settingsAppVersion',
+    'settingsOverlay', 'profilePill', 'btnCloseSettings', 'btnCancelSettings', 'btnSaveSettings', 'btnResetSettings',
+    'firstUsernameForm', 'firstUsernameInput', 'usernameOverlay', 'btnFirstDiscordLogin', 'btnCloseHostPrompt',
+    'hostPromptOverlay', 'btnHostPublic', 'btnHostPrivate', 'hostRoomTitleInput',
+  ]) {
+    ensureNode(id);
+  }
+  const chatGroup = ensureNode('setChatFilterGroup');
+  const btnAll = new ModalNode('btnChatAll', 'button');
+  btnAll.classList.add('seg-btn', 'active');
+  btnAll.dataset.value = 'all';
+  const btnTeam = new ModalNode('btnChatTeam', 'button');
+  btnTeam.classList.add('seg-btn');
+  btnTeam.dataset.value = 'team';
+  chatGroup.appendChild(btnAll);
+  chatGroup.appendChild(btnTeam);
+
+  const modalsWin = {
+    document: {
+      documentElement: { dataset: {} },
+      getElementById: (id) => domById.get(id) || null,
+      createElement: (tag) => new ModalNode('', tag),
+    },
+    addEventListener: () => {},
+  };
+  modalsWin.window = modalsWin;
+  vm.runInNewContext(modalsSrc, modalsWin);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-chat-filter-modal-'));
+  const iniPath = path.join(tmpDir, 'settings.ini');
+  try {
+    let savedSettings = { ...webPlatform.DEFAULT_SETTINGS };
+    const ctrl = modalsWin.AntsModals.createModalsController({
+      platform: {
+        APP_VERSION: webPlatform.APP_VERSION,
+        DEFAULT_SETTINGS: webPlatform.DEFAULT_SETTINGS,
+        DEFAULT_GAME_SETTINGS: webPlatform.DEFAULT_GAME_SETTINGS,
+        loadGameSettings: async () => settingsIni.loadGameSettingsIni(iniPath),
+        saveGameSettings: async (patch) => settingsIni.saveGameSettingsIni(iniPath, patch),
+        saveSettings: async (patch) => { savedSettings = { ...savedSettings, ...patch }; return savedSettings; },
+      },
+      showToast: () => {},
+      getSettings: () => savedSettings,
+      getPlatformInfo: () => ({ appVersion: webPlatform.APP_VERSION, displays: [] }),
+      isHubOnline: () => true,
+      isDiscordSignedIn: () => false,
+      openUnifiedLobby: () => {},
+      triggerDiscordLogin: async () => false,
+      onSettingsSaved: () => {},
+    });
+    ctrl.wireModalEvents();
+
+    // Open fresh: defaults to All chat ('all')
+    await ctrl.openSettingsModal('interface');
+    assert.equal(btnAll.classList.contains('active'), true);
+    assert.equal(btnAll.getAttribute('aria-pressed'), 'true');
+    assert.equal(btnTeam.classList.contains('active'), false);
+    assert.equal(btnTeam.getAttribute('aria-pressed'), 'false');
+
+    // Change another Interface dropdown before clicking Team only -> must NOT clobber unsaved dropdown
+    ensureNode('setAntHealth').value = 'all';
+    btnTeam.click();
+    assert.equal(btnTeam.classList.contains('active'), true);
+    assert.equal(btnTeam.getAttribute('aria-pressed'), 'true');
+    assert.equal(btnAll.classList.contains('active'), false);
+    assert.equal(ensureNode('setAntHealth').value, 'all', 'Toggling Match chat must preserve unsaved edits on Interface tab');
+
+    // Save -> writes chat_filter=team to settings.ini
+    await ensureNode('btnSaveSettings').listeners.click[0]();
+    assert.equal(settingsIni.loadGameSettingsIni(iniPath).chatFilter, 'team');
+    assert.equal(settingsIni.parseIniText(fs.readFileSync(iniPath, 'utf8')).get('chat_filter'), 'team');
+
+    // Reopen -> loads Team only ('team') cleanly
+    await ctrl.openSettingsModal('interface');
+    assert.equal(btnTeam.classList.contains('active'), true);
+    assert.equal(btnAll.classList.contains('active'), false);
+
+    // Reset to Defaults -> switches back to All chat ('all'), and Save persists chat_filter=all
+    ensureNode('btnResetSettings').click();
+    assert.equal(btnAll.classList.contains('active'), true);
+    assert.equal(btnTeam.classList.contains('active'), false);
+    await ensureNode('btnSaveSettings').listeners.click[0]();
+    assert.equal(settingsIni.loadGameSettingsIni(iniPath).chatFilter, 'all');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

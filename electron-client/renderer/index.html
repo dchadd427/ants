@@ -208,9 +208,9 @@
                 <div class="rules-bar">
                   <div class="rule-box">
                     <span class="rule-label">Teams</span>
-                    <div class="teams-rule-inline">
-                      <span id="lobbyTeamsModePill" class="teams-mode-pill">FFA</span>
-                      <button id="btnLobbyTeamsClear" class="btn-sm btn-ghost teams-clear-btn" type="button" disabled>Clear / FFA</button>
+                    <div id="lobbyTeamsToggle" class="teams-mode-toggle" role="group" aria-label="Team mode">
+                      <button id="btnLobbyTeamsFfa" class="teams-toggle-btn active" type="button" data-teams-mode="ffa" aria-pressed="true">FFA</button>
+                      <button id="btnLobbyTeamsOn" class="teams-toggle-btn" type="button" data-teams-mode="teams" aria-pressed="false">Teams</button>
                     </div>
                   </div>
                   <div class="rule-box">
@@ -242,12 +242,9 @@
                   </div>
                 </div>
 
-                <div id="customTeamsBar" class="custom-teams-bar" aria-label="Team 1 and Team 2 colony selectors">
-                  <div class="custom-teams-head">
-                    <span class="custom-teams-title">Team Pairing (FFA / 2v1 / 2v1v1 / 2v2)</span>
-                    <span id="customTeamsSummary" class="custom-teams-summary">Free-for-All</span>
-                  </div>
+                <div id="customTeamsBar" class="custom-teams-bar hidden" aria-label="Team 1 and Team 2 colony selectors">
                   <div id="customTeamsSwatches" class="team-selector-rows"></div>
+                  <div id="customTeamsSummary" class="custom-teams-summary-bar">Free-for-All</div>
                 </div>
 
                 <div class="launch-footer">
@@ -613,7 +610,7 @@
                     <label class="rule-label" for="sliderCantGoVol">Ant Can&rsquo;t-Go Volume</label>
                     <span id="valCantGoVol" class="slider-val">50%</span>
                   </div>
-                  <div class="toggle-sub">Volume when ants say they can&rsquo;t go (0 mutes; repeats ducked within 3.5s)</div>
+                  <div id="hintCantGoVol" class="toggle-sub">Volume when a single unit says can't go multiple times in a row (0 mutes)</div>
                   <input id="sliderCantGoVol" class="ui-range" type="range" min="0" max="100" value="50" />
                 </div>
               </div>
@@ -772,6 +769,19 @@
                     <div class="toggle-sub">Allow wheel and pinch zoom; Off locks view to the original 1:1 field of view</div>
                   </div>
                   <button id="toggleMapZoom" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
+                </div>
+              </div>
+
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Match chat</div>
+                    <div id="hintChatFilter" class="s-card-desc">Show all match chat or only messages with your team</div>
+                  </div>
+                </div>
+                <div class="seg-2" id="setChatFilterGroup" role="group" aria-label="Match chat">
+                  <button class="seg-btn active" type="button" data-value="all" aria-pressed="true">All chat</button>
+                  <button class="seg-btn" type="button" data-value="team" aria-pressed="false">Team only</button>
                 </div>
               </div>
             </div>

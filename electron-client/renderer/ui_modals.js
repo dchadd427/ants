@@ -26,6 +26,11 @@
     return Math.round(32 + ((v - 50) / 49) * 32);
   }
 
+  function normalizeChatFilter(raw) {
+    const val = String(raw == null ? '' : raw).trim().toLowerCase();
+    return val === 'team' || val === '1' ? 'team' : 'all';
+  }
+
   function normalizeThemeId(raw) {
     if (root.AntsThemes && typeof root.AntsThemes.normalizeThemeId === 'function') {
       return root.AntsThemes.normalizeThemeId(raw);
@@ -178,6 +183,17 @@
       }
     }
 
+    function syncChatFilterVisual(rawVal) {
+      const chatFilter = normalizeChatFilter(rawVal);
+      const chatFilterGroup = $('setChatFilterGroup');
+      if (!chatFilterGroup) return;
+      chatFilterGroup.querySelectorAll('.seg-btn').forEach((b) => {
+        const active = b.dataset.value === chatFilter;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+    }
+
     function populateSettingsForm() {
       const s = settingsDraft;
       const g = gameSettingsDraft;
@@ -251,6 +267,9 @@
       $('setAntHealth').value = g.antHealth || 'hurt';
       $('setHealthStyle').value = g.antHealthStyle || 'bar';
       setSwitchVisual($('toggleHealthChanges'), g.healthChanges !== false);
+      syncChatFilterVisual(
+        g.chatFilter !== undefined ? g.chatFilter : ctx.platform.DEFAULT_GAME_SETTINGS.chatFilter
+      );
       setSwitchVisual($('toggleInGameChat'), g.chat !== false);
 
       // Profile & Updates
@@ -269,6 +288,7 @@
       } catch (_err) {
         gameSettingsDraft = { ...ctx.platform.DEFAULT_GAME_SETTINGS };
       }
+      gameSettingsDraft.chatFilter = normalizeChatFilter(gameSettingsDraft.chatFilter);
       // Keep display mode & resolution aligned with settings.ini.
       const loadedMode = String(gameSettingsDraft.displayMode || (gameSettingsDraft.fullscreen === false ? 'windowed' : 'borderless')).toLowerCase();
       settingsDraft.displayMode = ['windowed', 'borderless', 'fullscreen'].includes(loadedMode) ? loadedMode : 'borderless';
@@ -327,6 +347,7 @@
         antHealth: $('setAntHealth').value,
         antHealthStyle: $('setHealthStyle').value,
         healthChanges: Boolean(gameSettingsDraft.healthChanges),
+        chatFilter: normalizeChatFilter(gameSettingsDraft.chatFilter),
         chat: Boolean(gameSettingsDraft.chat),
         name: playerName,
       };
@@ -507,6 +528,15 @@
         gameSettingsDraft.healthChanges = !gameSettingsDraft.healthChanges;
         setSwitchVisual($('toggleHealthChanges'), gameSettingsDraft.healthChanges);
       });
+      const chatFilterGroup = $('setChatFilterGroup');
+      if (chatFilterGroup) {
+        chatFilterGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            gameSettingsDraft.chatFilter = normalizeChatFilter(btn.dataset.value);
+            syncChatFilterVisual(gameSettingsDraft.chatFilter);
+          });
+        });
+      }
       $('toggleInGameChat').addEventListener('click', () => {
         gameSettingsDraft.chat = !gameSettingsDraft.chat;
         setSwitchVisual($('toggleInGameChat'), gameSettingsDraft.chat);
