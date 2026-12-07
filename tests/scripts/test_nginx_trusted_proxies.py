@@ -237,7 +237,7 @@ class TheWiring(unittest.TestCase):
             self.assertIn("SERVER.md#behind-a-reverse-proxy", read("docs", name), name)           # (the one home of the list, its assumptions and the override)
 
     def test_server_md_states_the_requirements_and_what_the_operator_may_set(self):
-        for words in ("`ANTS_TRUSTED_PROXIES_FILE` | none |", "`ANTS_WEB_BIND_PREFIX` | empty |"):                 # (the table of the variables)
+        for words in ("`ANTS_TRUSTED_PROXIES_FILE` | none |", "`ANTS_WEB_BIND_PREFIX` | `127.0.0.1:` |"):                 # (the table of the variables)
             self.assertIn(words, read("docs", "SERVER.md"), words)
         section = server_section()
         for words in ("### Behind a reverse proxy", "**full path of the copy on the host**", "it must name an existing FILE", "nginx stops with \"Is a directory\"", "no use in a stack that a deployment tool builds from a repository",
@@ -275,22 +275,22 @@ class TheWiring(unittest.TestCase):
 
 
 class ThePublishedWebPort(unittest.TestCase):
-    """ANTS_WEB_BIND_PREFIX stands in front of the host port of the web page: empty (the default) the port is published as it always was, `127.0.0.1:` publishes it on the loopback address only."""
+    """ANTS_WEB_BIND_PREFIX stands in front of the host port of the web page: `127.0.0.1:` by default so only a local reverse proxy reaches it; explicitly empty publishes on every interface."""
 
-    def test_the_prefix_is_in_front_of_the_web_ports_own_variable_with_nothing_as_its_default_and_in_no_other_line(self):
+    def test_the_prefix_is_in_front_of_the_web_ports_own_variable_with_loopback_as_its_default_and_in_no_other_line(self):
         for name, variable, default in WEB_PORTS:
             text = read(name)
             ports = [l.strip() for l in service(text, "ants-beta") if l.strip().startswith('- "')]
-            self.assertEqual(ports, ['- "${ANTS_WEB_BIND_PREFIX:-}${%s:-%s}:80"' % (variable, default)], name)        # (not "0.0.0.0:" as the default: that publishes on IPv4 addresses only)
+            self.assertEqual(ports, ['- "${ANTS_WEB_BIND_PREFIX-127.0.0.1:}${%s:-%s}:80"' % (variable, default)], name)
             code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
             self.assertEqual(code.count("ANTS_WEB_BIND_PREFIX"), 1, name)
             self.assertNotIn("0.0.0.0", code, name)
 
     @unittest.skipUnless(shutil.which("docker"), "docker is needed")
-    def test_compose_renders_the_old_port_when_the_prefix_is_empty_and_the_address_when_it_is_set(self):
+    def test_compose_renders_loopback_by_default_every_interface_when_empty_and_custom_address_when_set(self):
         for name, variable, default in WEB_PORTS:
             text = read(name)
-            before = text.replace('"${ANTS_WEB_BIND_PREFIX:-}${%s:-%s}:80"' % (variable, default), '"${%s:-%s}:80"' % (variable, default))
+            before = text.replace('"${ANTS_WEB_BIND_PREFIX-127.0.0.1:}${%s:-%s}:80"' % (variable, default), '"${%s:-%s}:80"' % (variable, default))
             self.assertNotEqual(before, text, name)
             with tempfile.TemporaryDirectory() as tmp:
                 old_file = os.path.join(tmp, "compose.yml")
@@ -298,10 +298,10 @@ class ThePublishedWebPort(unittest.TestCase):
                     f.write(before)
                 old = render(old_file, project=REPO)["services"]["ants-beta"]["ports"]
             unset = render(os.path.join(REPO, name))["services"]["ants-beta"]["ports"]
-            self.assertEqual(unset, old, name)                                                  # (the file that has the prefix, with none given, is the file that had not: byte for byte what compose makes of it)
-            self.assertNotIn("host_ip", unset[0])
-            loopback = render(os.path.join(REPO, name), {"ANTS_WEB_BIND_PREFIX": "127.0.0.1:"})["services"]["ants-beta"]["ports"]
-            self.assertEqual(loopback, [dict(old[0], host_ip="127.0.0.1")], name)
+            self.assertEqual(unset, [dict(old[0], host_ip="127.0.0.1")], name)
+            empty = render(os.path.join(REPO, name), {"ANTS_WEB_BIND_PREFIX": ""})["services"]["ants-beta"]["ports"]
+            self.assertEqual(empty, old, name)
+            self.assertNotIn("host_ip", empty[0])
             moved = render(os.path.join(REPO, name), {"ANTS_WEB_BIND_PREFIX": "172.17.0.1:", variable: "20000"})["services"]["ants-beta"]["ports"]
             self.assertEqual((moved[0]["host_ip"], str(moved[0]["published"]), moved[0]["target"]), ("172.17.0.1", "20000", 80), name)
 

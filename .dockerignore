@@ -31,7 +31,25 @@ Original-Ants/chat.txt
 # Electron dependencies, packaging outputs, and local environment files never enter the Docker build context
 electron-client/node_modules
 electron-client/dist
+electron-client/release
+electron-client/package-lock.json
 .env
 .env.*
 **/.env
 **/.env.*
+# Local runtime state, credentials, editor/agent files, and unused legacy archives never enter the Docker build context
+.local-server
+results
+**/control-secret*
+*.key
+*.pem
+*.jks
+*.keystore
+Original-Ants
+asset_catalog
+.agents
+.vscode
+.idea
+.cache
+*.log
+*.pid

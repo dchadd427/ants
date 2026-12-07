@@ -377,8 +377,8 @@
   {
    "id": "images_converter_has_a_volume",
    "file": "docker-compose.stack.yml",
-   "old": "    cpus: 1\n    tmpfs:\n      - /tmp\n    logging:",
-   "new": "    cpus: 1\n    volumes:\n      - ants-hub-images:/images\n    tmpfs:\n      - /tmp\n    logging:",
+   "old": "    cpus: 1\n    tmpfs:\n      - /tmp:noexec,nosuid,nodev,size=64m\n    logging:",
+   "new": "    cpus: 1\n    volumes:\n      - ants-hub-images:/images\n    tmpfs:\n      - /tmp:noexec,nosuid,nodev,size=64m\n    logging:",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_stack"
   },
   {

@@ -207,50 +207,50 @@
   {
    "id": "game_page_is_a_page",
    "file": "docker/nginx.conf",
-   "old": "    \"~^/(?:play|index)\\.html\\z\" game;\n    \"~\\.html\\z\" page;\n",
-   "new": "    \"~^/(?:play|index)\\.html\\z\" page;\n    \"~\\.html\\z\" page;\n",
+   "old": "    \"~^/(?:play|index)\\.html\\z\" game;\n    \"~^/lobby\\.html\\z\" lobby;\n    \"~\\.html\\z\" page;\n",
+   "new": "    \"~^/(?:play|index)\\.html\\z\" page;\n    \"~^/lobby\\.html\\z\" lobby;\n    \"~\\.html\\z\" page;\n",
    "test": "python3 -I tests/scripts/test_nginx_headers.py -f"
   },
   {
    "id": "index_html_is_a_page",
    "file": "docker/nginx.conf",
-   "old": "    \"~^/(?:play|index)\\.html\\z\" game;\n    \"~\\.html\\z\" page;\n",
-   "new": "    \"~^/play\\.html\\z\" game;\n    \"~\\.html\\z\" page;\n",
+   "old": "    \"~^/(?:play|index)\\.html\\z\" game;\n    \"~^/lobby\\.html\\z\" lobby;\n    \"~\\.html\\z\" page;\n",
+   "new": "    \"~^/play\\.html\\z\" game;\n    \"~^/lobby\\.html\\z\" lobby;\n    \"~\\.html\\z\" page;\n",
    "test": "python3 -I tests/scripts/test_nginx_headers.py -f"
   },
   {
    "id": "play_html_is_a_page",
    "file": "docker/nginx.conf",
-   "old": "    \"~^/(?:play|index)\\.html\\z\" game;\n    \"~\\.html\\z\" page;\n",
-   "new": "    \"~^/index\\.html\\z\" game;\n    \"~\\.html\\z\" page;\n",
+   "old": "    \"~^/(?:play|index)\\.html\\z\" game;\n    \"~^/lobby\\.html\\z\" lobby;\n    \"~\\.html\\z\" page;\n",
+   "new": "    \"~^/index\\.html\\z\" game;\n    \"~^/lobby\\.html\\z\" lobby;\n    \"~\\.html\\z\" page;\n",
    "test": "python3 -I tests/scripts/test_nginx_headers.py -f"
   },
   {
    "id": "every_page_is_a_game",
    "file": "docker/nginx.conf",
-   "old": "    \"~^/(?:play|index)\\.html\\z\" game;\n    \"~\\.html\\z\" page;\n",
-   "new": "    \"~^/(?:play|index)\\.html\\z\" game;\n    \"~\\.html\\z\" game;\n",
+   "old": "    \"~^/(?:play|index)\\.html\\z\" game;\n    \"~^/lobby\\.html\\z\" lobby;\n    \"~\\.html\\z\" page;\n",
+   "new": "    \"~^/(?:play|index)\\.html\\z\" game;\n    \"~^/lobby\\.html\\z\" lobby;\n    \"~\\.html\\z\" game;\n",
    "test": "python3 -I tests/scripts/test_nginx_headers.py -f"
   },
   {
    "id": "no_page_is_a_page",
    "file": "docker/nginx.conf",
-   "old": "    \"~^/(?:play|index)\\.html\\z\" game;\n    \"~\\.html\\z\" page;\n",
-   "new": "    \"~^/(?:play|index)\\.html\\z\" game;\n",
+   "old": "    \"~^/(?:play|index)\\.html\\z\" game;\n    \"~^/lobby\\.html\\z\" lobby;\n    \"~\\.html\\z\" page;\n",
+   "new": "    \"~^/(?:play|index)\\.html\\z\" game;\n    \"~^/lobby\\.html\\z\" lobby;\n",
    "test": "python3 -I tests/scripts/test_nginx_headers.py -f"
   },
   {
    "id": "scripts_are_pages",
    "file": "docker/nginx.conf",
-   "old": "    \"~^/(?:play|index)\\.html\\z\" game;\n    \"~\\.html\\z\" page;\n",
-   "new": "    \"~^/(?:play|index)\\.html\\z\" game;\n    \"~\\.html\\z\" page;\n    \"~\\.js\\z\" page;\n",
+   "old": "    \"~^/(?:play|index)\\.html\\z\" game;\n    \"~^/lobby\\.html\\z\" lobby;\n    \"~\\.html\\z\" page;\n",
+   "new": "    \"~^/(?:play|index)\\.html\\z\" game;\n    \"~^/lobby\\.html\\z\" lobby;\n    \"~\\.html\\z\" page;\n    \"~\\.js\\z\" page;\n",
    "test": "python3 -I tests/scripts/test_nginx_headers.py -f"
   },
   {
    "id": "games_scripts_are_games",
    "file": "docker/nginx.conf",
-   "old": "    \"~^/(?:play|index)\\.html\\z\" game;\n    \"~\\.html\\z\" page;\n",
-   "new": "    \"~^/(?:play|index)\\.(?:html|js)\\z\" game;\n    \"~\\.html\\z\" page;\n",
+   "old": "    \"~^/(?:play|index)\\.html\\z\" game;\n    \"~^/lobby\\.html\\z\" lobby;\n    \"~\\.html\\z\" page;\n",
+   "new": "    \"~^/(?:play|index)\\.(?:html|js)\\z\" game;\n    \"~^/lobby\\.html\\z\" lobby;\n    \"~\\.html\\z\" page;\n",
    "test": "python3 -I tests/scripts/test_nginx_headers.py -f"
   },
   {
@@ -683,29 +683,29 @@
   {
    "id": "ws_origin_not_checked",
    "file": "docker/nginx.conf",
-   "old": "        if ($ants_ws_origin_ok = 0) { return 403; }\n        resolver 127.0.0.11 valid=10s ipv6=off;\n        set $ants_server ants-server:4002;\n",
-   "new": "        resolver 127.0.0.11 valid=10s ipv6=off;\n        set $ants_server ants-server:4002;\n",
+   "old": "        if ($ants_ws_origin_ok = 0) { return 403; }\n        if ($request_method != GET) { return 405; }\n        limit_req zone=ants_ws_req",
+   "new": "        if ($request_method != GET) { return 405; }\n        limit_req zone=ants_ws_req",
    "test": "python3 -I tests/scripts/test_nginx_headers.py -f"
   },
   {
    "id": "ws_origin_check_lets_the_foreign_through",
    "file": "docker/nginx.conf",
-   "old": "        if ($ants_ws_origin_ok = 0) { return 403; }\n        resolver 127.0.0.11",
-   "new": "        if ($ants_ws_origin_ok = 1) { return 403; }\n        resolver 127.0.0.11",
+   "old": "        if ($ants_ws_origin_ok = 0) { return 403; }\n        if ($request_method != GET) { return 405; }\n        limit_req zone=ants_ws_req",
+   "new": "        if ($ants_ws_origin_ok = 1) { return 403; }\n        if ($request_method != GET) { return 405; }\n        limit_req zone=ants_ws_req",
    "test": "python3 -I tests/scripts/test_nginx_headers.py -f"
   },
   {
    "id": "ws_origin_refusal_is_a_redirect",
    "file": "docker/nginx.conf",
-   "old": "        if ($ants_ws_origin_ok = 0) { return 403; }\n        resolver 127.0.0.11",
-   "new": "        if ($ants_ws_origin_ok = 0) { return 302 /; }\n        resolver 127.0.0.11",
+   "old": "        if ($ants_ws_origin_ok = 0) { return 403; }\n        if ($request_method != GET) { return 405; }\n        limit_req zone=ants_ws_req",
+   "new": "        if ($ants_ws_origin_ok = 0) { return 302 /; }\n        if ($request_method != GET) { return 405; }\n        limit_req zone=ants_ws_req",
    "test": "python3 -I tests/scripts/test_nginx_headers.py -f"
   },
   {
    "id": "ws_origin_refusal_is_a_not_found",
    "file": "docker/nginx.conf",
-   "old": "        if ($ants_ws_origin_ok = 0) { return 403; }\n        resolver 127.0.0.11",
-   "new": "        if ($ants_ws_origin_ok = 0) { return 404; }\n        resolver 127.0.0.11",
+   "old": "        if ($ants_ws_origin_ok = 0) { return 403; }\n        if ($request_method != GET) { return 405; }\n        limit_req zone=ants_ws_req",
+   "new": "        if ($ants_ws_origin_ok = 0) { return 404; }\n        if ($request_method != GET) { return 405; }\n        limit_req zone=ants_ws_req",
    "test": "python3 -I tests/scripts/test_nginx_headers.py -f"
   },
   {
@@ -956,8 +956,8 @@
   {
    "id": "ws_drops_the_upgrade",
    "file": "docker/nginx.conf",
-   "old": "        proxy_http_version 1.1;                                   # the upgrade needs HTTP/1.1 to the backend\n        proxy_pass_request_headers off;\n        proxy_set_header Upgrade $http_upgrade;\n",
-   "new": "        proxy_http_version 1.1;                                   # the upgrade needs HTTP/1.1 to the backend\n        proxy_pass_request_headers off;\n",
+   "old": "        proxy_http_version 1.1;                                   # the upgrade needs HTTP/1.1 to the backend\n        proxy_pass_request_headers off;\n        proxy_pass_request_body off;\n        proxy_set_header Upgrade $http_upgrade;\n",
+   "new": "        proxy_http_version 1.1;                                   # the upgrade needs HTTP/1.1 to the backend\n        proxy_pass_request_headers off;\n        proxy_pass_request_body off;\n",
    "test": "python3 -I tests/scripts/test_nginx_headers.py -f"
   },
   {

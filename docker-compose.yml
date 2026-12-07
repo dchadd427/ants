@@ -12,11 +12,28 @@ services:
     # The path must name an existing FILE: for a path that does not exist Docker makes a directory there and nginx stops with "Is a directory"
     volumes:
       - ${ANTS_TRUSTED_PROXIES_FILE:-/dev/null}:/etc/nginx/ants-trusted-proxies.d/own.conf:ro
-    # ANTS_WEB_BIND_PREFIX (an address of this machine and a colon, such as 127.0.0.1:) goes in front of the host port to publish the page on that address only; empty: published as before
+    # ANTS_WEB_BIND_PREFIX (an address of this machine and a colon; 127.0.0.1: by default so only a local reverse proxy reaches it; set empty to publish on every interface)
     ports:
-      - "${ANTS_WEB_BIND_PREFIX:-}${ANTS_PORT:-19980}:80"
+      - "${ANTS_WEB_BIND_PREFIX-127.0.0.1:}${ANTS_PORT:-19980}:80"
     networks:
       - proxy-network
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    mem_limit: 512m
+    cpus: 2
+    tmpfs:
+      - /var/cache/nginx:rw,noexec,nosuid,nodev,size=128m
+      - /var/run:rw,noexec,nosuid,nodev,size=16m
+      - /var/log/ants:rw,noexec,nosuid,nodev,size=128m
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 networks:
   proxy-network:

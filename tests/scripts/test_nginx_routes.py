@@ -133,7 +133,6 @@ class TheRoutesRun(unittest.TestCase):
         os.makedirs(os.path.join(html, "src"))
         os.makedirs(os.path.join(html, "assets", "ui_3d", "lobby_art"))
         os.makedirs(os.path.join(html, "assets", "ui_3d", "map_previews_3d"))
-        os.makedirs(os.path.join(html, "test_3d"))
         for name, text in (("lobby.html", LOBBY_PAGE), ("styles.css", "body { margin: 0; }\n"), ("app.js", "window.AntsLobbyApp = {};\n"), ("platform_bridge.js", "window.AntsPlatform = {};\n"),
                            (os.path.join("src", "themes.js"), "window.AntsThemes = {};\n"), (os.path.join("src", "lobby_pool.js"), "window.AntsLobbyPool = {};\n"),
                            (os.path.join("front", "lobby_net.js"), "window.AntsLobbyNet = {};\n"), (os.path.join("front", "name_letters.js"), "window.AntsNameLetters = {};\n"),
@@ -141,8 +140,6 @@ class TheRoutesRun(unittest.TestCase):
                            ("history_page.js", "window.AntsHistory = {};\n"), ("match_stats.js", "window.AntsMatchStats = {};\n"), ("match_stats.css", ".chips { display: grid; }\n"), ("death_map.js", "window.AntsDeathMap = {};\n"), ("death_map.css", ".dm-stage { position: relative; }\n"), ("index.html", GAME_PAGE), ("play.html", GAME_PAGE), ("changelog.html", CLASSIC_PAGE), ("legal.html", CLASSIC_PAGE), ("mapmaker.html", MAPMAKER_PAGE),
                            ("map_pages.css", ".grid { display: grid; }\n"), ("map_library.js", "window.ANTS_MAP_INDEX = {};\n"), ("map_plays.js", "window.ANTS_MAP_PLAYS = {};\n"), ("map_library_data.js", "window.ANTS_MAP_LIBRARY = {};\n"),         # (stand-ins: the real ones are put in below, with the pages)
                            ("404.html", read(os.path.join(REPO, "web", "404.html"))), ("50x.html", read(os.path.join(REPO, "web", "50x.html"))),         # (the real pages: the checks read their words)
-                           (os.path.join("test_3d", "compare.html"), CLASSIC_PAGE), (os.path.join("test_3d", "viewer.html"), CLASSIC_PAGE),
-                           (os.path.join("test_3d", "items.html"), CLASSIC_PAGE), (os.path.join("test_3d", "demo.html"), CLASSIC_PAGE),
                            (os.path.join("front", "classic.css"), ":root { --clay: #db4b13; }\n")):
             with open(os.path.join(html, name), "w", encoding="utf-8") as f:
                 f.write(text)

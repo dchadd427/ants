@@ -28,6 +28,11 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+try:
+    import resource as _resource
+except ImportError:  # POSIX-only resource limits (absent on Windows)
+    _resource = None  # type: ignore[assignment]
+
 import numpy as np
 from PIL import Image, ImageDraw
 
@@ -707,6 +712,28 @@ def run_batch(
     return 0
 
 
+def _apply_resource_limits(memory_mb: int, seconds: int) -> None:
+    """Enforce POSIX RLIMIT_AS (--memory-mb) and RLIMIT_CPU (--seconds) limits when available."""
+    if _resource is None:
+        return
+    if memory_mb > 0 and hasattr(_resource, "RLIMIT_AS"):
+        limit_bytes = int(memory_mb) * 1024 * 1024
+        try:
+            soft, hard = _resource.getrlimit(_resource.RLIMIT_AS)
+            new_hard = limit_bytes if hard == _resource.RLIM_INFINITY else min(limit_bytes, hard)
+            new_soft = new_hard if soft == _resource.RLIM_INFINITY else min(new_hard, soft)
+            _resource.setrlimit(_resource.RLIMIT_AS, (new_soft, new_hard))
+        except (OSError, ValueError) as err:
+            if sys.platform != "darwin":
+                raise RuntimeError(f"failed to set RLIMIT_AS={memory_mb}MiB: {err}") from err
+    if seconds > 0 and hasattr(_resource, "RLIMIT_CPU"):
+        limit_secs = int(seconds)
+        soft, hard = _resource.getrlimit(_resource.RLIMIT_CPU)
+        new_hard = limit_secs if hard == _resource.RLIM_INFINITY else min(limit_secs, hard)
+        new_soft = new_hard if soft == _resource.RLIM_INFINITY else min(new_hard, soft)
+        _resource.setrlimit(_resource.RLIMIT_CPU, (new_soft, new_hard))
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("positional_map", nargs="?", help="Optional positional .LVL map path (ants_thumb CLI compat)")
@@ -721,14 +748,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--formats", default="webp", help="Comma-separated output formats for --batch-dir (webp,png)")
     # Drop-in CLI compatibility with ants_server's --map-picture-program invocation
     parser.add_argument("--chd", help="Ignored (or atlas.json/atlas-dir path) for ants_server compatibility")
-    parser.add_argument("--memory-mb", type=int, default=0, help="Ignored for ants_server compatibility")
-    parser.add_argument("--seconds", type=int, default=0, help="Ignored for ants_server compatibility")
+    parser.add_argument("--memory-mb", type=int, default=0, help="POSIX RLIMIT_AS memory cap in MiB (0 = unlimited)")
+    parser.add_argument("--seconds", type=int, default=0, help="POSIX RLIMIT_CPU cap in seconds (0 = unlimited)")
     parser.add_argument("--version", action="store_true", help="Print 3D previewer version and exit")
     args = parser.parse_args(argv)
 
     if args.version:
         sys.stdout.write("ants_thumb_3d 1\n")
         return 0
+
+    try:
+        _apply_resource_limits(args.memory_mb, args.seconds)
+    except Exception as err:
+        sys.stderr.write(f"render_map_preview_3d: {err}\n")
+        return 1
 
     atlas_dir = Path(args.atlas_dir)
     if args.chd:

@@ -1,19 +1,77 @@
 #!/usr/bin/env python3
-"""The game server runs as the user ants, which owns /results; no compose file runs a service as root or adds capabilities.
+"""The game server runs as the user ants, which owns /results; no compose file runs a service as root or adds unapproved capabilities.
 
 Read as text: Dockerfile.server makes the user ants, gives it the results folder and switches to it; every docker-compose*.yml
-has no `user:` of root and no `cap_add`.
+has no `user:` of root, gives non-web services zero `cap_add`, and limits `ants-beta` (with `cap_drop: [ALL]`) to the minimal
+capabilities nginx needs to bind port 80 and drop to the `nginx` user.
 """
 import glob
 import os
+import re
 import unittest
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+WEB_ALLOWED_CAPS = frozenset({"CHOWN", "SETUID", "SETGID", "NET_BIND_SERVICE"})
 
 
 def code(path):
     with open(os.path.join(REPO, path), encoding="utf-8") as f:
         return "\n".join(l for l in f.read().splitlines() if not l.lstrip().startswith("#"))
+
+
+def service_blocks(text):
+    """Return {service_name: block_text} for every top-level entry under `services:`."""
+    blocks = {}
+    in_services = False
+    current = None
+    buf = []
+    for line in text.splitlines():
+        if re.match(r"^[A-Za-z0-9_-]+:\s*$", line):
+            if current is not None:
+                blocks[current] = "\n".join(buf)
+                current, buf = None, []
+            in_services = line.strip() == "services:"
+            continue
+        if not in_services:
+            continue
+        m = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
+        if m:
+            if current is not None:
+                blocks[current] = "\n".join(buf)
+            current, buf = m.group(1), []
+        elif current is not None:
+            buf.append(line)
+    if current is not None:
+        blocks[current] = "\n".join(buf)
+    return blocks
+
+
+def yaml_list_items(block, key):
+    """Parse an inline (`key: [A, B]`) or block (`key:\n  - A`) YAML list inside a service block."""
+    items = []
+    lines = block.splitlines()
+    for i, line in enumerate(lines):
+        m = re.match(r"^(\s*)%s:\s*(.*)$" % re.escape(key), line)
+        if not m:
+            continue
+        indent = len(m.group(1))
+        rest = m.group(2).strip()
+        if rest.startswith("[") and rest.endswith("]"):
+            for part in rest[1:-1].split(","):
+                part = part.strip().strip("'\"")
+                if part:
+                    items.append(part)
+        elif not rest:
+            for sub in lines[i + 1:]:
+                if not sub.strip():
+                    continue
+                sub_indent = len(sub) - len(sub.lstrip())
+                if sub_indent <= indent:
+                    break
+                sm = re.match(r"^\s*-\s*(.+?)\s*$", sub)
+                if sm:
+                    items.append(sm.group(1).strip("'\""))
+    return items
 
 
 class TheServerUser(unittest.TestCase):
@@ -28,8 +86,18 @@ class TheServerUser(unittest.TestCase):
         self.assertGreaterEqual(len(files), 3)
         for path in files:
             text = code(os.path.relpath(path, REPO))
-            self.assertNotIn("cap_add", text, path)
             self.assertNotRegex(text, r"(?m)^\s*user:\s*[\"']?(0|root)\b", path)
+            services = service_blocks(text)
+            self.assertTrue(services, path)
+            for name, block in services.items():
+                if name == "ants-beta":
+                    if "cap_add" in block:
+                        dropped = set(yaml_list_items(block, "cap_drop"))
+                        added = set(yaml_list_items(block, "cap_add"))
+                        self.assertIn("ALL", dropped, (path, name, dropped))
+                        self.assertTrue(added and added <= WEB_ALLOWED_CAPS, (path, name, added))
+                else:
+                    self.assertNotIn("cap_add", block, (path, name))
 
 
 if __name__ == "__main__":

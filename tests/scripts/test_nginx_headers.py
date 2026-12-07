@@ -100,7 +100,7 @@ class TheText(unittest.TestCase):
             self.assertNotIn(word, CONF)
 
     def test_the_two_page_blocks_take_the_headers_of_a_page_from_the_maps_and_the_map_maker_and_the_admin_page_keep_their_own(self):
-        for words in ("^~ /test_3d/", "~* \\.(html|css|js)$"):
+        for words in ("~* \\.(html|css|js)$",):
             block = dict(locations())[words]
             for header, variable in (("Content-Security-Policy", "$ants_csp"), ("X-Frame-Options", "$ants_frame_options"), ("Referrer-Policy", "$ants_referrer_policy"), ("Permissions-Policy", "$ants_permissions_policy")):
                 self.assertIn("add_header %s %s always;" % (header, variable), block, words)
@@ -129,7 +129,15 @@ class TheText(unittest.TestCase):
     def test_the_game_door_checks_the_origin_first_and_names_what_it_passes_on(self):
         ws = stats.block_of(CONF, "location = /ws ")
         self.assertTrue(ws.strip().startswith("if ($ants_ws_origin_ok = 0) { return 403; }"))
+        self.assertIn("if ($request_method != GET) { return 405; }", ws)
+        self.assertIn("limit_req zone=ants_ws_req burst=20 nodelay;", ws)
+        self.assertIn("limit_conn ants_ws_conn 16;", ws)
+        self.assertIn("proxy_pass_request_body off;", ws)
+        self.assertIn("proxy_connect_timeout 3s;", ws)
         self.assertLess(ws.index("$ants_ws_origin_ok"), ws.index("proxy_pass "))
+        self.assertLess(ws.index("$request_method"), ws.index("proxy_pass "))
+        self.assertLess(ws.index("limit_req "), ws.index("proxy_pass "))
+        self.assertLess(ws.index("limit_conn "), ws.index("proxy_pass "))
         self.assertIn("proxy_pass_request_headers off;", ws)
         sent = re.findall(r"proxy_set_header (\S+) (.+?);", ws)
         self.assertEqual(sorted(h for h, _ in sent), sorted(["Upgrade", "Connection", "Host", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Protocol", "Origin", "X-Client-Address"]))
@@ -181,6 +189,15 @@ class TheText(unittest.TestCase):
     def test_the_update_notices_data_file_has_one_exact_location_of_its_own(self):
         found = [words for words, _ in locations() if "whats_new" in words]
         self.assertEqual(found, ["= /whats_new.json"])                                             # (an exact location: the file or a plain 404, never the page of an address that is nothing)
+
+    def test_server_level_limits_and_lobby_csp_without_unsafe_inline_scripts(self):
+        srv = server_level()
+        for directive in ("client_max_body_size 16k;", "client_header_timeout 15s;", "client_body_timeout 15s;", "send_timeout 30s;"):
+            self.assertIn(directive, srv, directive)
+        csp_map = stats.block_of(HEAD, "map $ants_page $ants_csp ")
+        lobby_line = next((l for l in csp_map.splitlines() if l.strip().startswith("lobby ")), "")
+        self.assertIn("script-src 'self';", lobby_line)
+        self.assertNotIn("unsafe-inline", lobby_line)
 
     def test_the_documents_name_what_is_built(self):
         text = stats.read("docs", "private", "BUILD_AND_RUN_DOCKER.md")
@@ -326,6 +343,10 @@ def page_policy(host):
     return dict(common_policy(host), **{"script-src": sorted(["'self'", "'unsafe-inline'"]), "frame-ancestors": ["'none'"]})
 
 
+def lobby_policy(host):
+    return dict(common_policy(host), **{"script-src": ["'self'"], "frame-ancestors": ["'none'"]})
+
+
 def game_policy(host):
     return dict(common_policy(host), **{"script-src": sorted(["'self'", "'unsafe-inline'", "'wasm-unsafe-eval'", "'unsafe-eval'"]), "frame-ancestors": ["'self'"]})
 
@@ -340,12 +361,8 @@ def expected(kind, host=SITE):
     no_page = {name: None for name in PAGE_HEADERS}
     if kind == "page":
         return dict(cross, **{"content-security-policy": csp_is(page_policy(host)), "x-frame-options": "DENY", "referrer-policy": "same-origin", "permissions-policy": PERMISSIONS, "cache-control": "no-cache, must-revalidate"})
-    if kind == "test_3d_page":
-        return dict(expected("page", host), **{"x-robots-tag": "noindex"})
-    if kind == "test_3d_plain":
-        return dict(expected("plain", host), **{"x-robots-tag": "noindex", "cache-control": "no-cache, must-revalidate"})
     if kind == "lobby":
-        return dict(expected("page", host), **{"permissions-policy": LOBBY_PERMISSIONS})
+        return dict(expected("page", host), **{"content-security-policy": csp_is(lobby_policy(host)), "permissions-policy": LOBBY_PERMISSIONS})
     if kind == "game":
         return dict(cross, **{"content-security-policy": csp_is(game_policy(host)), "x-frame-options": "SAMEORIGIN", "referrer-policy": "same-origin", "permissions-policy": PERMISSIONS, "cache-control": "no-cache, must-revalidate"})
     if kind == "mapmaker":
@@ -421,15 +438,6 @@ LIVE_ROWS = [
     ("a text file that is not there", "GET", "/front/nothing.txt", (), 404, "page"),
     ("the sitemap", "GET", "/sitemap.xml", (), 200, "sitemap"),
     ("the sitemap of the map pages", "GET", "/sitemap-library.xml", (), 200, "sitemap"),
-    ("the 3D viewer redirect", "GET", "/test_3d", (), 301, "plain"),
-    ("the 3D viewer's index file", "GET", "/test_3d/compare.html", (), 301, "plain"),
-    ("the 3D viewer", "GET", "/test_3d/", (), 200, "test_3d_page"),
-    ("the 3D viewer studio page", "GET", "/test_3d/viewer.html", (), 200, "test_3d_page"),
-    ("the 3D map items page", "GET", "/test_3d/items.html", (), 200, "test_3d_page"),
-    ("the 3D map demo page", "GET", "/test_3d/demo.html", (), 200, "test_3d_page"),
-    ("the 3D viewer script", "GET", "/test_3d/compare.js", (), 200, "test_3d_plain"),
-    ("the 3D viewer manifest", "GET", "/test_3d/models/manifest.json", (), 200, "test_3d_plain"),
-    ("a missing file under the 3D viewer", "GET", "/test_3d/nothing.png", (), 404, "page"),
     ("the map maker", "GET", "/mapmaker", (), 200, "mapmaker"),
     ("the map maker, old address", "GET", "/mapmaker.html", (), 301, "plain"),
     ("the admin page", "GET", "/admin", (), 200, "admin"),
@@ -536,10 +544,10 @@ WHATS_NEW = '{"version":"1.2.0","releases":[{"version":"1.2.0","date":"2026-01-0
 def docroot_files():
     page = "<!doctype html><html><head><title>%s</title></head><body>" + "<p>a stand-in page of the site, long enough to be compressed on its way</p>" * 40 + "</body></html>\n"
     big = (b"ANTS " + bytes(range(32, 120))) * 4000
-    files = {name: page % name for name in ("lobby.html", "index.html", "play.html", "matches.html", "match.html", "legal.html", "changelog.html", "mapmaker.html", "admin.html", "test_3d/compare.html", "test_3d/viewer.html", "test_3d/items.html", "test_3d/demo.html")}
+    files = {name: page % name for name in ("lobby.html", "index.html", "play.html", "matches.html", "match.html", "legal.html", "changelog.html", "mapmaker.html", "admin.html")}
     files.update({"404.html": stats.read("web", "404.html"), "50x.html": stats.read("web", "50x.html")})                  # (the real error pages)
     files.update({"robots.txt": seo_files.robots_txt(SITE_ORIGIN), "sitemap.xml": seo_files.sitemap_xml(SITE_ORIGIN), "sitemap-library.xml": seo_files.sitemap_xml(SITE_ORIGIN, ["/map-library", "/map/treasure"])})   # (the real files' text, as the build makes them)
-    files.update({"front/classic.css": "body { color: #222; }\n" * 80, "front/big.css": ".a { color: red; }\n" * 400, "shapes.js": "var shapes = 1;\n" * 80, "styles.css": "body { margin: 0; }\n" * 80, "app.js": "var app = 1;\n" * 80, "src/themes.js": "var themes = 1;\n" * 80, "front/lobby_net.js": "var net = 1;\n" * 80, "test_3d/compare.js": "var cmp = 1;\n" * 80, "test_3d/models/manifest.json": '{"version":"v-test"}',
+    files.update({"front/classic.css": "body { color: #222; }\n" * 80, "front/big.css": ".a { color: red; }\n" * 400, "shapes.js": "var shapes = 1;\n" * 80, "styles.css": "body { margin: 0; }\n" * 80, "app.js": "var app = 1;\n" * 80, "src/themes.js": "var themes = 1;\n" * 80, "front/lobby_net.js": "var net = 1;\n" * 80,
                   "assets/ui_3d/app_icon_3d.png": "\x89PNG stand-in", "assets/ui_3d/map_previews_3d/preview_treasure.png": "\x89PNG stand-in",
                   "front/logo.png": "\x89PNG stand-in", "front/LibreFranklin-OFL.txt": "a stand-in for a font's licence text\n", "manifest.webmanifest": stats.read("web", "manifest.webmanifest"), "whats_new.json": WHATS_NEW, "app/icon-192.png": "\x89PNG stand-in", "app/apple-touch-icon.png": "\x89PNG stand-in", "favicon.png": "\x89PNG stand-in", "favicon.ico": "ico stand-in", "front/click.wav": "RIFF stand-in", "mapmaker_atlas_3d/atlas.json": '{"v":1}', "mapmaker_atlas_3d/ground.png": "\x89PNG stand-in",
                   "lvl_core.wasm": "\0asm stand-in", "index.js": big[:50000], "index.wasm": big[:120000], "index.data": big})
@@ -717,7 +725,7 @@ class TheFileRuns(unittest.TestCase):
 
     def test_an_address_that_is_nothing_is_the_page_of_a_404_never_the_game_and_under_the_name_of_a_door_it_is_a_plain_404(self):
         page = stats.read("web", "404.html").encode("utf-8")
-        for path in ("/no/such/page", "/nothing?room=k7m2xq", "/playx", "/front/", "/robots.txt.x", "/sitemap.xml.x", "/nothing.html", "/front/nothing.css", "/nothing.js", "/test_3d/nothing.png"):
+        for path in ("/no/such/page", "/nothing?room=k7m2xq", "/playx", "/front/", "/robots.txt.x", "/sitemap.xml.x", "/nothing.html", "/front/nothing.css", "/nothing.js"):
             answer = fetch(self.live.port, path)
             self.assertEqual(answer.status, 404, path)
             self.assertEqual(answer.body, page, path)                                              # (the page of the site as it is in web/: its status is the error's, its body the file's)

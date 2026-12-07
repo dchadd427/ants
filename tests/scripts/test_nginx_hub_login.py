@@ -149,7 +149,7 @@ class TheText(unittest.TestCase):
 
     def test_the_hubs_cookies_reach_no_other_place_and_no_other_cookie_reaches_the_hub(self):
         locations = re.findall(r"^\s*location\s+(.*?)\s*\{", CONF, re.M)
-        allowed = {"= /hub/ws": "$hub_cookie_session", "= /hub/login": None, "= /hub/callback": "$hub_cookie_state", "= /hub/me": "$hub_cookie_session", "= /hub/logout": "$hub_cookie_session",
+        allowed = {"= /hub/ws": "$hub_cookie_session", "= /hub/login": None, "= /hub/login/confirm": "$hub_cookie_state", "= /hub/callback": "$hub_cookie_state", "= /hub/me": "$hub_cookie_session", "= /hub/logout": "$hub_cookie_session",
                    "= /hub/forget": "$hub_cookie_session", "= /hub/admin/gate": "$hub_cookie_session", "= /hub/likes/gate": "$hub_cookie_session", "^~ /admin/api/": None, "^~ /hub/admin/api/": "$hub_cookie_session",
                    "= /hub/img/up": "$hub_cookie_session",      # (the images' upload: the login's cookie and nothing else of the visitor's, tests/scripts/test_nginx_hub_img.py)
                    "= /hub/ai/keys": "$hub_cookie_session", "= /hub/ai/keys/revoke": "$hub_cookie_session", "= /hub/ai/ws": "$hub_cookie_session"}      # (the AI keys' pages and the socket of an armed tab: the login's cookie; the doors of an AI pass none, tests/scripts/test_nginx_hub_ai.py)
@@ -180,6 +180,35 @@ class TheText(unittest.TestCase):
             self.assertIn("error_log /var/log/ants/web.log crit;", PAGES[name], name)
         for block in (LOGIN, CALLBACK):
             self.assertNotRegex(block, r"\$(request|request_uri|args|query_string|arg_\w+)\b")
+
+    def test_desktop_oauth_confirm_location_is_strictly_same_origin_post_with_state_cookie(self):
+        confirm = stats.block_of(CONF, "location = /hub/login/confirm ")
+        self.assertTrue(confirm)
+        for line in (
+            "if ($request_method != POST) { return 405; }",
+            "if ($is_args) { return 404; }",
+            'if ($http_sec_fetch_site != "same-origin") { return 403; }',
+            "access_log off;",
+            "error_log /var/log/ants/web.log crit;",
+            "limit_req zone=ants_hub_login burst=5 nodelay;",
+            "limit_req_status 429;",
+            "client_max_body_size 512;",
+            "error_page 403 = @hub_page_site;",
+            "error_page 429 = @hub_page_limit;",
+            "error_page 502 504 = @hub_page_off;",
+            "proxy_pass_request_headers off;",
+            "proxy_set_header Cookie $hub_cookie_state;",
+            "proxy_set_header Origin $http_origin;",
+            "proxy_set_header Sec-Fetch-Site $http_sec_fetch_site;",
+            "proxy_set_header Content-Type $content_type;",
+            "proxy_set_header X-Client-Address $remote_addr;",
+            "proxy_redirect off;",
+            "proxy_hide_header X-Content-Type-Options;",
+        ):
+            self.assertIn(line, confirm, line)
+        self.assertEqual(headers_set(confirm), sorted(["Connection", "Content-Type", "Cookie", "Host", "Origin", "Sec-Fetch-Site", "X-Client-Address"]))
+        self.assertLess(confirm.index("$http_sec_fetch_site"), confirm.index("limit_req "))
+        self.assertLess(confirm.index("limit_req "), confirm.index("proxy_pass "))
 
     def test_the_timeouts_hold_a_hub_that_waits_for_discord_and_no_longer(self):
         self.assertIn("proxy_read_timeout 15s;", CALLBACK)
@@ -264,7 +293,7 @@ def mini_conf(tmp, port, hub_port, stand_port, dead_port, error_level="error"):
         text = text.replace("set $ants_submit ants-server:4030;", "set $ants_submit 127.0.0.1:%d;" % stand_port)
         text = text.replace("error_log /var/log/ants/web.log crit;", "error_log %s/loc%d.log crit;" % (tmp, port))
         text = text.replace("access_log /var/log/ants/web.log ants_noquery;", "access_log %s/doors%d.log ants_noquery;" % (tmp, port))         # (the doors that log the paths of the players' texts: the image's one file is a file of its own folder)
-        text = re.sub(r"limit_req zone=ants_(?:hub_req|busy|admin_api) [^;]*;", "", text)         # (the other doors have their own tests, and their zones are not in this small server)
+        text = re.sub(r"limit_(?:req|conn) (?:zone=)?ants_(?:hub_req|ws_req|ws_conn|busy|admin_api) [^;]*;", "", text)         # (the other doors have their own tests, and their zones are not in this small server)
         return "location %s {%s}" % (header[len("location "):].strip(), text)
 
     blocks = []

@@ -254,7 +254,7 @@ class TheWebImage(unittest.TestCase):
         outputs = sorted(w for s in self.runner if s.op == "COPY" and "from" in s.flags for w in s.words[:-1])
         self.assertEqual(outputs, sorted([
             "/src/build_web/src/ants_app/index.*", "/src/build_web/lvl_core/lvl_core.js", "/src/build_web/lvl_core/lvl_core.wasm", "/src/matches.html", "/src/match.html", "/src/legal.html",
-            "/src/mapmaker.html", "/src/community_previews_3d/", "/src/map_site/html/", "/src/map_site/nginx/", "/src/test_3d/", "/src/ai_site/ai/", "/src/changelog/changelog.html", "/src/changelog/whats_new.json", "/src/robots.txt", "/src/sitemap.xml", "/src/sitemap-library.xml", "/src/web/admin.html"]))
+            "/src/mapmaker.html", "/src/community_previews_3d/", "/src/map_site/html/", "/src/map_site/nginx/", "/src/ai_site/ai/", "/src/changelog/changelog.html", "/src/changelog/whats_new.json", "/src/robots.txt", "/src/sitemap.xml", "/src/sitemap-library.xml", "/src/web/admin.html"]))
         ctx_copies = [w for s in self.runner if s.op == "COPY" and "from" not in s.flags for w in s.words[:-1]]
         for needed in ("electron-client/renderer/index.html", "electron-client/renderer/app.js", "electron-client/renderer/platform_bridge.js", "electron-client/src/themes.js", "assets/ui_3d/app_icon_3d.png", "assets/ui_3d/ants_logo.png", "assets/ui_3d/lobby_art/", "assets/ui_3d/map_previews_3d/"):
             self.assertIn(needed, ctx_copies, needed)
@@ -266,9 +266,6 @@ class TheWebImage(unittest.TestCase):
         self.assertIn("CMD wget -q -O /dev/null http://127.0.0.1/ || exit 1", text)
         self.assertEqual(len(re.findall(r"(?m)^ENTRYPOINT ", text)), 0)
         self.assertEqual([s.op for s in self.runner if s.op in ("ARG", "ENV")], [], "the runner takes no build argument")
-        test_3d_copies = [s for s in self.runner if s.op == "COPY" and "/src/test_3d/" in s.words[:-1]]
-        self.assertEqual(len(test_3d_copies), 1, "runner copies /src/test_3d/ once")
-        self.assertEqual(test_3d_copies[0].flags.get("from"), "ant-models", "/src/test_3d/ comes specifically from the ant-models stage")
 
     def test_the_ant_models_stage_is_self_contained_and_never_reads_docs(self):
         self.assertEqual([s.op for s in self.ant_models_env], ["FROM", "RUN"], "ant-models-env only installs Python/NumPy/Pillow with no ARG or COPY")
@@ -277,10 +274,10 @@ class TheWebImage(unittest.TestCase):
             for source in sources:
                 self.assertFalse(source.startswith("docs"), "ant-models never copies docs/ (excluded by .dockerignore): %s" % source)
         run = " ".join(s.text for s in self.ant_models if s.op == "RUN")
-        self.assertIn("gzip.compress", run, "ant-models pre-compresses .glb and .json files for nginx gzip_static")
-        self.assertIn(".glb", run)
-        self.assertIn(".json", run)
         self.assertIn("tools.ant_models.build_game_pack", run, "ant-models builds the ANTS3DPK v1 game packs for index.data")
+        self.assertIn("manifest_3d.json", run)
+        self.assertIn("ants_3d.pack", run)
+        self.assertIn("render_map_preview_3d.py", run)
 
     # The checks after the link look at the product. The part of the link's RUN after the build is run here, with sh, on small stand-ins of the files that the build makes (GNU stat, as in the image: Linux).
     def guard_after_the_link(self):
@@ -397,8 +394,9 @@ class TheServerImage(unittest.TestCase):
                                  "tools/render_map_preview_3d.py", "tools/library_guard.py", "/src/build/src/ants_server/ants_server"]))
         text = self.docker.text[re.search(r"(?m)^FROM debian:\d+-slim(@\S+)? AS runner", self.docker.text).start():]
         self.assertEqual(re.findall(r"(?m)^USER .*$", text), ["USER ants"])
-        self.assertEqual(re.findall(r"(?m)^EXPOSE .*$", text), ["EXPOSE 4001 4002 4010 4020"])
+        self.assertEqual(re.findall(r"(?m)^EXPOSE .*$", text), ["EXPOSE 4001 4002 4010 4020 4030 4031 4032"])
         self.assertIn('exec 3<>/dev/tcp/127.0.0.1/4001', text)
+        self.assertIn('exec 4<>/dev/tcp/127.0.0.1/4002', text)
         self.assertEqual(len(re.findall(r"(?m)^ENTRYPOINT \[", text)), 1)
         self.assertEqual(re.findall(r"(?m)^CMD .*$", text), ['CMD ["--port", "4001", "--ws-port", "4002", "--ctl-port", "4010"]'])
 
