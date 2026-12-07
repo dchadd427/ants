@@ -644,6 +644,26 @@ class Contract(unittest.TestCase):
         self.assertIsNone(self.store.session("k1"))
         self.assertIsNotNone(self.store.session("k2"))
 
+    def test_sessions_are_isolated_by_kind(self):
+        self.store.add_session("web1", "1001", "alice", 1000, 10, 100, kind="web")
+        self.store.add_session("desk1", "1001", "alice", 1000, 10, 100, kind="desktop")
+        self.assertIsNotNone(self.store.session("web1", kind="web"))
+        self.assertIsNone(self.store.session("web1", kind="desktop"))
+        self.assertIsNotNone(self.store.session("desk1", kind="desktop"))
+        self.assertIsNone(self.store.session("desk1", kind="web"))
+        self.assertFalse(self.store.delete_session("desk1", kind="web"))
+        self.assertIsNotNone(self.store.session("desk1", kind="desktop"))
+        self.assertFalse(self.store.delete_session("web1", kind="desktop"))
+        self.assertIsNotNone(self.store.session("web1", kind="web"))
+        self.assertTrue(self.store.delete_session("desk1", kind="desktop"))
+        self.assertIsNone(self.store.session("desk1"))
+        with self.assertRaises(ValueError):
+            self.store.add_session("bad1", "1001", "alice", 1000, 10, 100, kind="other")
+        with self.assertRaises(ValueError):
+            self.store.session("web1", kind="other")
+        with self.assertRaises(ValueError):
+            self.store.delete_session("web1", kind="other")
+
     # ---- forget ----
 
     def test_forget_removes_the_logins_and_the_lines_and_keeps_the_mute_and_the_ban_without_the_name(self):
@@ -1947,6 +1967,41 @@ class SqliteContract(Contract):
         with mock.patch.object(storemod.Store, "transaction", side_effect=sqlite3.IntegrityError("a bug, not a lock")):
             with self.assertRaises(sqlite3.IntegrityError):                 # (the hub closes that socket; it is not "try again later")
                 self.store.ban("1001", "me")
+
+    def test_legacy_sessions_table_without_kind_migrates_to_web(self):
+        legacy = os.path.join(os.path.dirname(self.path), "legacy_sessions.db")
+        db = sqlite3.connect(legacy)
+        try:
+            db.executescript("""
+                CREATE TABLE lines (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, account TEXT NOT NULL, name TEXT NOT NULL, text TEXT NOT NULL,
+                                    mod INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0, del_seq INTEGER NOT NULL DEFAULT 0, del_by TEXT);
+                CREATE TABLE mutes (account TEXT PRIMARY KEY, until INTEGER NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, name TEXT NOT NULL);
+                CREATE TABLE bans (account TEXT PRIMARY KEY, at INTEGER NOT NULL, by TEXT NOT NULL, name TEXT NOT NULL);
+                CREATE TABLE meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL);
+                INSERT INTO meta (k, v) VALUES ('del_seq', 0);
+                CREATE TABLE sessions (id TEXT PRIMARY KEY, account TEXT NOT NULL, name TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL);
+                INSERT INTO sessions (id, account, name, created, expires) VALUES ('oldweb', '1001', 'alice', 100, 9999999999);
+                CREATE TABLE secrets (k TEXT PRIMARY KEY, v BLOB NOT NULL);
+                CREATE TABLE modlog (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');
+                PRAGMA user_version = 4;
+            """)
+            db.commit()
+        finally:
+            db.close()
+        migrated = storemod.Store(legacy, clock=self.clock)
+        self.addCleanup(migrated.close)
+        self.assertIsNotNone(migrated.session("oldweb", kind="web"))
+        self.assertIsNone(migrated.session("oldweb", kind="desktop"))
+
+    def test_purge_deletes_expired_nick_holds_and_login_claims(self):
+        self.store.nick_put("1001", "First", "first", "first", int(self.clock.now), "", int(self.clock.now) + 100)
+        self.store.nick_put("1001", "Second", "second", "second", int(self.clock.now), "", int(self.clock.now) + 100)
+        self.assertTrue(self.store.login_claim("1002", "claimed", int(self.clock.now) + 100))
+        self.assertTrue(self.store.login_claim("1003", "stilllive", int(self.clock.now) + 500))
+        self.clock.now += 150
+        self.store.purge()
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM nick_hold").fetchone()[0], 0)
+        self.assertEqual([r[0] for r in self.store.db.execute("SELECT key FROM login_claim").fetchall()], ["stilllive"])
 
 
 # ---- the hook for a backend that needs a server (not there yet) -----------------------------------------------------------------------------

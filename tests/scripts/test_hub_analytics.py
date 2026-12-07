@@ -566,6 +566,15 @@ class TheBuildOfTheCountryList(unittest.TestCase):
         self.assertEqual(self.build_it(["build", self.out, "2026-10"]), 1)
         self.assertFalse(os.path.exists(self.out))
 
+    def test_decompress_bounded_stops_zip_bomb_during_inflation(self):
+        bomb = gzip.compress(b"0" * (2 * 1024 * 1024))
+        self.assertLess(len(bomb), 16384)
+        with self.assertRaises(geodata.GeoError) as e:
+            geodata.decompress_bounded(bomb, 4096)
+        self.assertEqual(str(e.exception), "too big")
+        small = gzip.compress(b"hello") + gzip.compress(b" world")
+        self.assertEqual(geodata.decompress_bounded(small, 64), b"hello world")
+
     def test_a_bad_command_line(self):
         self.assertEqual(self.build_it([]), 2)
         self.assertEqual(self.build_it(["fetch", "x"]), 2)

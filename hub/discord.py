@@ -57,9 +57,11 @@ class Discord:
         self.ssl = ssl_context or ssl.create_default_context()
         self.inflight = 0
 
-    def authorize_url(self, state):
-        """Where the visitor is sent: the application, the one scope (`identify`), the way back, the state, and no second consent for a visitor who said yes before."""
-        pairs = (("client_id", self.client_id), ("response_type", "code"), ("scope", "identify"), ("redirect_uri", self.redirect), ("state", state), ("prompt", "none"))
+    def authorize_url(self, state, prompt="none"):
+        """Where the visitor is sent: the application, the one scope (`identify`), the way back, the state, and `prompt` (`none` for web logins, `consent` for desktop logins)."""
+        pairs = [("client_id", self.client_id), ("response_type", "code"), ("scope", "identify"), ("redirect_uri", self.redirect), ("state", state)]
+        if prompt is not None:
+            pairs.append(("prompt", prompt))
         return self.authorize_base + "?" + "&".join("%s=%s" % (k, urllib.parse.quote(v, safe="")) for k, v in pairs)
 
     async def who(self, code):

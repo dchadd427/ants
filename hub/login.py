@@ -38,7 +38,10 @@ POLL_TOKEN = re.compile(r"[0-9a-f]{64}\Z")  # 256-bit desktop handoff poll token
 BEARER = re.compile(r"Bearer ([0-9a-f]{32})\Z")     # native desktop Authorization header carrying a 128-bit session token
 DIGITS = re.compile(r"[0-9]{1,10}\Z")
 DESKTOP_PREFIX = "/hub/desktop/"
+CONFIRM_PATH = "/hub/login/confirm"
 DESKTOP_MAX_BODY = 512
+USER_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+USER_CODE = re.compile(r"[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}\Z")
 CODE = re.compile(r"[\x21-\x7e]{1,512}\Z")
 NEXT = {"home": "/", "room": "/#room"}      # where the visitor goes back to: a fixed list, chosen by a word
 NEXT["admin"] = "/admin"                    # (the admin page's "Log in with Discord": hub/admindoor.py)
@@ -73,6 +76,21 @@ a:focus-visible{outline:3px solid #f6d058;outline-offset:3px}
 """
 PAGE_HEADERS = (("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"), ("Referrer-Policy", "no-referrer"),
                 ("X-Frame-Options", "DENY"))
+CONFIRM_PAGE_HEADERS = (("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"), ("Referrer-Policy", "no-referrer"),
+                        ("X-Frame-Options", "DENY"))
+DESKTOP_CONFIRM_HTML = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ants! - Confirm desktop sign in</title>
+<style>
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font:18px/1.5 system-ui,sans-serif;color:#f4ece2;background:#0c1a15}
+main{box-sizing:border-box;width:min(460px,calc(100% - 32px));margin:16px;padding:20px 22px;background:#070b0f;border:3px solid #2b6b4f;border-radius:4px;box-shadow:0 0 0 2px #050a08,3px 4px 0 2px #9d0d17}
+h1{margin:0 0 8px;font-size:22px;font-weight:500;line-height:1.3;color:#f6d058}
+p{margin:0 0 14px}
+.code{margin:16px 0;padding:12px 14px;font:700 28px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.12em;text-align:center;color:#f6d058;background:#0c1a15;border:2px solid #2b6b4f;border-radius:6px}
+button{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;font:inherit;cursor:pointer;color:#f4ece2;background:#2b6357;border:2px solid #050a08;border-radius:8px;box-shadow:3px 4px 0 #9d0d17}
+button:focus-visible{outline:3px solid #f6d058;outline-offset:3px}
+.note{margin:14px 0 0;font-size:14px;color:#b8c7be}
+</style></head><body><main><h1>Sign in to Ants desktop?</h1><p>Check that this code matches the one shown in the Ants desktop app before continuing to Discord:</p><p class="code">@USER_CODE@</p><form method="POST" action="/hub/login/confirm"><input type="hidden" name="code" value="@CODE@"><input type="hidden" name="csrf" value="@CSRF@"><button type="submit">Continue to Discord</button></form><p class="note">If you did not start this from Ants, close this tab.</p></main></body></html>
+"""
 DESKTOP_DONE_HTML = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ants! - Signed in</title>
 <style>
@@ -80,8 +98,14 @@ body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:c
 main{box-sizing:border-box;width:min(460px,calc(100% - 32px));margin:16px;padding:20px 22px;background:#070b0f;border:3px solid #2b6b4f;border-radius:4px;box-shadow:0 0 0 2px #050a08,3px 4px 0 2px #9d0d17}
 h1{margin:0 0 8px;font-size:22px;font-weight:500;line-height:1.3;color:#f6d058}
 p{margin:0}
-</style></head><body><main><h1>Signed in — return to Ants</h1><p>You can close this tab and return to the Ants desktop app.</p></main></body></html>
+</style></head><body><main><h1>Signed in - return to Ants</h1><p>You can close this tab and return to the Ants desktop app.</p></main></body></html>
 """
+
+
+def make_user_code():
+    """An 8-character human-verifiable code formatted XXXX-XXXX (40 bits from an unambiguous 32-char alphabet)."""
+    raw = "".join(secrets.choice(USER_CODE_ALPHABET) for _ in range(8))
+    return raw[:4] + "-" + raw[4:]
 
 
 def no_duplicate_keys(pairs):
@@ -138,9 +162,10 @@ class DiscordLogin(session.Sessions):
     def __init__(self, cfg):
         self.cfg = cfg
         self.hub = self.store = self.limits = self.log = self.discord = self.pictures = self.picture_route = None        # (attach() has them)
-        self.states = collections.OrderedDict()                     # SHA-256 of a state -> (when it runs out, the word for where the visitor goes back to, the match id that the word `match` needs else '', desktop code hash else '')
-        self.desktop_codes = collections.OrderedDict()              # SHA-256 of a desktop login_code -> (when it runs out, poll_key)
-        self.desktop_polls = collections.OrderedDict()              # SHA-256 of a desktop poll_token -> {"exp", "code_key", "done", "token"}
+        self.states = collections.OrderedDict()                     # SHA-256 of a state -> (when it runs out, the word for where the visitor goes back to, the match id that the word `match` needs else '', desktop poll key else '')
+        self.desktop_codes = collections.OrderedDict()              # SHA-256 of a desktop login_code -> (when it runs out, poll_key, user_code, address)
+        self.desktop_confirms = collections.OrderedDict()           # SHA-256 of a desktop confirm CSRF token -> (when it runs out, code_key, address)
+        self.desktop_polls = collections.OrderedDict()              # SHA-256 of a desktop poll_token -> {"exp", "code_key", "address", "done", "token"}
         self.routes = {"/hub/login": self.start, "/hub/callback": self.callback, "/hub/me": self.me, "/hub/logout": self.logout, "/hub/forget": self.forget}
 
     def attach(self, hub):
@@ -176,13 +201,27 @@ class DiscordLogin(session.Sessions):
         while self.states and next(iter(self.states.values()))[0] <= wall:
             self.states.popitem(last=False)
 
+    def drop_orphan_desktop_session(self, token):
+        """Delete a completed desktop login whose client never picked it up (expired or evicted)."""
+        if not token:
+            return
+        try:
+            if self.store.delete_session(digest(token), kind="desktop"):
+                self.sync_pictures()
+        except StoreError:
+            pass
+
     def sweep_desktop(self, wall):
         for code_key in [k for k, v in self.desktop_codes.items() if v[0] <= wall]:
             self.desktop_codes.pop(code_key, None)
+        for confirm_key in [k for k, v in self.desktop_confirms.items() if v[0] <= wall]:
+            self.desktop_confirms.pop(confirm_key, None)
         for poll_key in [k for k, v in self.desktop_polls.items() if v["exp"] <= wall]:
             entry = self.desktop_polls.pop(poll_key, None)
             if entry is not None:
                 self.desktop_codes.pop(entry["code_key"], None)
+                if entry["done"] and entry["token"]:
+                    self.drop_orphan_desktop_session(entry["token"])
 
     # ---- who a socket is -------------------------------------------------------------------------------------------------------------------
 
@@ -200,32 +239,33 @@ class DiscordLogin(session.Sessions):
         m = BEARER.match(headers.get("authorization", ""))
         return m.group(1) if m else None
 
-    def who_of_token(self, value):
-        """The Identity that a raw 32-hex session token names, or None."""
+    def who_of_token(self, value, kind=None):
+        """The Identity that a raw 32-hex session token names (matching `kind` when given), or None."""
         if not value or not VALUE.match(value):
             return None
         key = digest(value)
-        row = self.store.session(key)
+        row = self.store.session(key, kind=kind)
         if row is None:
             return None
+        scope = kind or "web"
         account, username, expires = row
         young = self.young(account)
         profile = self.store.profile(account)
         if profile is None or not text.valid_name(profile.username):
-            return session.Identity(account, username, young, key, expires)                     # (a login from before profiles were kept: the username, as it always was)
+            return session.Identity(account, username, young, key, expires, kind=scope)          # (a login from before profiles were kept: the username, as it always was)
         username = profile.username                                                              # (the profile is the newer of the two: it is from the account's last login)
         display = profile.display if text.valid_shown(profile.display) else ""
         if not display:
-            return session.Identity(account, username, young, key, expires, username)
+            return session.Identity(account, username, young, key, expires, username, kind=scope)
         if profile.pick == "display":
-            return session.Identity(account, display, young, key, expires, username, "display", username)
-        return session.Identity(account, username, young, key, expires, username, "username", display)
+            return session.Identity(account, display, young, key, expires, username, "display", username, kind=scope)
+        return session.Identity(account, username, young, key, expires, username, "username", display, kind=scope)
 
     def who_of(self, headers):
-        """The Identity of a request, or None. Browser requests (carrying Origin, Cookie or Sec-Fetch-Site) authenticate only via the login cookie; native desktop handshakes (no Origin, Cookie or Sec-Fetch-Site) authenticate only via Authorization: Bearer."""
+        """The Identity of a request, or None. Browser requests (carrying Origin, Cookie or Sec-Fetch-Site) authenticate only via a `web` login cookie; native desktop handshakes (no Origin, Cookie or Sec-Fetch-Site) authenticate only via a `desktop` Authorization: Bearer token."""
         if "origin" not in headers and "cookie" not in headers and "sec-fetch-site" not in headers:
-            return self.who_of_token(self.bearer_of(headers))
-        return self.who_of_token(cookies_of(headers.get("cookie", "")).get(COOKIE))
+            return self.who_of_token(self.bearer_of(headers), kind="desktop")
+        return self.who_of_token(cookies_of(headers.get("cookie", "")).get(COOKIE), kind="web")
 
     async def identify(self, headers):
         return self.who_of(headers)
@@ -265,7 +305,6 @@ class DiscordLogin(session.Sessions):
         params = params_of(request.split()[1])
         wall = self.store.clock()
         self.sweep(wall)
-        desktop_code_key = ""
         if "desktop" in params:
             raw_code = params.get("desktop")
             self.sweep_desktop(wall)
@@ -273,20 +312,86 @@ class DiscordLogin(session.Sessions):
                 return self.page("expired")
             desktop_code_key = digest(raw_code)
             code_entry = self.desktop_codes.get(desktop_code_key)
-            if code_entry is None or code_entry[0] <= wall or code_entry[1] not in self.desktop_polls:
+            if code_entry is None or code_entry[0] <= wall or code_entry[3] != address:
                 return self.page("expired")
-            back, ident = "home", ""
-        else:
-            wanted = params.get("next")
-            back = wanted if wanted in NEXT else "home"                      # (a word of the list, else Home: the address is never made from what was sent)
-            ident = params.get("id") if back == "match" else None
-            if not (isinstance(ident, str) and MATCH_ID.match(ident)):
-                ident = ""                                                    # (the one thing taken from the request for an address: an id of the shape of a match id, and nothing else is kept)
+            poll_entry = self.desktop_polls.get(code_entry[1])
+            if poll_entry is None or poll_entry["exp"] <= wall or poll_entry["done"] or poll_entry["address"] != address:
+                return self.page("expired")
+            confirm_token = secrets.token_hex(16)
+            self.desktop_confirms[digest(confirm_token)] = (min(code_entry[0], wall + self.limits.desktop_start_seconds), desktop_code_key, address)
+            while len(self.desktop_confirms) > self.limits.desktop_pending_max:
+                self.desktop_confirms.popitem(last=False)
+            html = DESKTOP_CONFIRM_HTML.replace("@USER_CODE@", code_entry[2]).replace("@CODE@", raw_code).replace("@CSRF@", confirm_token)
+            return http.response(200, headers=list(CONFIRM_PAGE_HEADERS) + [("Set-Cookie", cookie_line(STATE_COOKIE, confirm_token, int(self.limits.desktop_start_seconds), "Lax"))], page=html)
+        wanted = params.get("next")
+        back = wanted if wanted in NEXT else "home"                      # (a word of the list, else Home: the address is never made from what was sent)
+        ident = params.get("id") if back == "match" else None
+        if not (isinstance(ident, str) and MATCH_ID.match(ident)):
+            ident = ""                                                    # (the one thing taken from the request for an address: an id of the shape of a match id, and nothing else is kept)
         state = secrets.token_hex(16)
-        self.states[digest(state)] = (wall + self.limits.state_seconds, back, ident, desktop_code_key)
+        self.states[digest(state)] = (wall + self.limits.state_seconds, back, ident, "")
         while len(self.states) > self.limits.login_states_max:
             self.states.popitem(last=False)
         return http.response(302, headers=[("Location", self.discord.authorize_url(state)), ("Referrer-Policy", "no-referrer"),
+                                           ("Set-Cookie", cookie_line(STATE_COOKIE, state, int(self.limits.state_seconds), "Lax"))])
+
+    async def confirm_serve(self, request, reader, address):
+        """POST /hub/login/confirm: explicit user confirmation for desktop login handoff (RFC 8628 user-code verification), consuming the one-shot code and redirecting to Discord with prompt=consent."""
+        if request.method != "POST":
+            return self.fail(405, "method", {"Allow": "POST"})
+        if "?" in request.path:
+            return self.fail(404, "not_found")
+        if not self.same_origin(request, True):
+            return self.page("site")
+        if not self.rate_login.take(address, self.hub.clock()):
+            return self.page("busy")
+        h = request.headers
+        if "transfer-encoding" in h:
+            return self.fail(400, "body")
+        if h.get("content-type", "").split(";")[0].strip().lower() != "application/x-www-form-urlencoded":
+            return self.fail(415, "type")
+        length_raw = h.get("content-length", "")
+        if not DIGITS.match(length_raw) or int(length_raw) < 1:
+            return self.fail(400, "body")
+        length = int(length_raw)
+        if length > DESKTOP_MAX_BODY:
+            return self.fail(413, "body")
+        try:
+            raw = await asyncio.wait_for(reader.readexactly(length), self.limits.handshake_seconds)
+            form = params_of(raw.decode("ascii"))
+        except (asyncio.IncompleteReadError, asyncio.TimeoutError, UnicodeDecodeError):
+            return self.fail(400, "body")
+        gone = [self.clear(STATE_COOKIE, "Lax")]
+        mine = cookies_of(h.get("cookie", "")).get(STATE_COOKIE)
+        if not mine or not VALUE.match(mine):
+            return self.page("cookie", NEXT["home"], gone)
+        confirm_entry = self.desktop_confirms.pop(digest(mine), None)
+        csrf = form.get("csrf")
+        if not isinstance(csrf, str) or not VALUE.match(csrf) or not hmac.compare_digest(mine.encode("ascii"), csrf.encode("ascii")):
+            return self.page("expired", NEXT["home"], gone)
+        wall = self.store.clock()
+        self.sweep(wall)
+        self.sweep_desktop(wall)
+        if confirm_entry is None or confirm_entry[0] <= wall or confirm_entry[2] != address:
+            return self.page("expired", NEXT["home"], gone)
+        raw_code = form.get("code")
+        if not isinstance(raw_code, str) or not VALUE.match(raw_code):
+            return self.page("expired", NEXT["home"], gone)
+        code_key = digest(raw_code)
+        if code_key != confirm_entry[1]:
+            return self.page("expired", NEXT["home"], gone)
+        code_entry = self.desktop_codes.pop(code_key, None)              # (single attempt: the desktop code is consumed at confirmation)
+        if code_entry is None or code_entry[0] <= wall or code_entry[3] != address:
+            return self.page("expired", NEXT["home"], gone)
+        poll_key = code_entry[1]
+        poll_entry = self.desktop_polls.get(poll_key)
+        if poll_entry is None or poll_entry["exp"] <= wall or poll_entry["done"] or poll_entry["address"] != address:
+            return self.page("expired", NEXT["home"], gone)
+        state = secrets.token_hex(16)
+        self.states[digest(state)] = (wall + self.limits.state_seconds, "home", "", poll_key)
+        while len(self.states) > self.limits.login_states_max:
+            self.states.popitem(last=False)
+        return http.response(302, headers=[("Location", self.discord.authorize_url(state, prompt="consent")), ("Referrer-Policy", "no-referrer"),
                                            ("Set-Cookie", cookie_line(STATE_COOKIE, state, int(self.limits.state_seconds), "Lax"))])
 
     # ---- /hub/callback ---------------------------------------------------------------------------------------------------------------------
@@ -311,7 +416,7 @@ class DiscordLogin(session.Sessions):
         if isinstance(state, str) and VALUE.match(state):
             kept = self.states.pop(digest(state), None)                      # (one use: the state is gone whatever the rest of this call ends in; nothing waits between here and the pop)
         back = way_back(kept[1], kept[2]) if kept else NEXT["home"]
-        desktop_code_key = kept[3] if kept and len(kept) > 3 else ""
+        desktop_poll_key = kept[3] if kept and len(kept) > 3 else ""
         if not mine or not VALUE.match(mine):
             return self.page("cookie", back, gone)
         if not isinstance(state, str) or not VALUE.match(state) or not hmac.compare_digest(mine.encode("ascii"), state.encode("ascii")):
@@ -323,6 +428,12 @@ class DiscordLogin(session.Sessions):
         code = params.get("code")
         if not isinstance(code, str) or not CODE.match(code):
             return self.page("expired", back, gone)
+        if desktop_poll_key:
+            wall = self.store.clock()
+            self.sweep_desktop(wall)
+            poll_entry = self.desktop_polls.get(desktop_poll_key)
+            if poll_entry is None or poll_entry["exp"] <= wall or poll_entry["done"] or poll_entry["address"] != address:
+                return self.page("expired", NEXT["home"], gone)
         try:
             account, name, shown, avatar = await self.discord.who(code)
         except discordmod.DiscordError as e:
@@ -336,29 +447,26 @@ class DiscordLogin(session.Sessions):
             return self.page("reserved", back, gone)
         display = self.display_of(shown, name)
         value = secrets.token_hex(16)
+        kind = "desktop" if desktop_poll_key else "web"
         try:
             fresh = self.store.profile(account) is None                       # (no profile yet: a person who logs in for the first time, one more for the counter's sign-ups: a number, nothing else; a person who used Forget me has no profile and counts again, docs/ANALYTICS.md)
             self.store.set_profile(account, name, display, self.limits.profiles_total)
-            self.store.add_session(digest(value), account, name, self.limits.session_seconds, self.limits.sessions_per_account, self.limits.sessions_total)
-            if not desktop_code_key:
+            self.store.add_session(digest(value), account, name, self.limits.session_seconds, self.limits.sessions_per_account, self.limits.sessions_total, kind=kind)
+            if not desktop_poll_key:
                 old = cookies.get(COOKIE)
                 if old and VALUE.match(old):                                  # (a login that this browser had is over: a new one never takes over the value of an old one)
-                    self.store.delete_session(digest(old))
-                    self.hub.end_logins(session=digest(old))
-                    self.sync_pictures()                                      # (the old login may have been another account's last: its picture went with it)
+                    if self.store.delete_session(digest(old), kind="web"):
+                        self.hub.end_logins(session=digest(old))
+                        self.sync_pictures()                                  # (the old login may have been another account's last: its picture went with it)
         except StoreError as e:
             self.log.event("login_failed", kind="database", error=type(e).__name__)
             return self.page("unavailable", back, gone)
-        if desktop_code_key:
+        if desktop_poll_key:
             wall = self.store.clock()
             self.sweep_desktop(wall)
-            code_entry = self.desktop_codes.pop(desktop_code_key, None)
-            poll_entry = self.desktop_polls.get(code_entry[1]) if code_entry and code_entry[0] > wall else None
-            if poll_entry is None or poll_entry["done"]:
-                try:
-                    self.store.delete_session(digest(value))
-                except StoreError:
-                    pass
+            poll_entry = self.desktop_polls.get(desktop_poll_key)
+            if poll_entry is None or poll_entry["exp"] <= wall or poll_entry["done"] or poll_entry["address"] != address:
+                self.drop_orphan_desktop_session(value)
                 return self.page("expired", NEXT["home"], gone)
             poll_entry["done"] = True
             poll_entry["token"] = value
@@ -421,9 +529,9 @@ class DiscordLogin(session.Sessions):
         value = cookies_of(request.headers.get("cookie", "")).get(COOKIE)
         try:
             if value and VALUE.match(value):
-                self.store.delete_session(digest(value))
-                self.hub.end_logins(session=digest(value))
-                self.sync_pictures()                                          # (the store took the picture with the account's last login: the pages are told)
+                if self.store.delete_session(digest(value), kind="web"):
+                    self.hub.end_logins(session=digest(value))
+                    self.sync_pictures()                                      # (the store took the picture with the account's last login: the pages are told)
         except StoreError:
             return self.fail(503, "busy")
         self.log.event("logout", tag=self.log.tag(address))
@@ -514,17 +622,21 @@ class DiscordLogin(session.Sessions):
         self.sweep_desktop(wall)
         poll_token = secrets.token_hex(32)
         login_code = secrets.token_hex(16)
+        user_code = make_user_code()
         poll_key = digest(poll_token)
         code_key = digest(login_code)
         exp = wall + self.limits.desktop_start_seconds
-        self.desktop_codes[code_key] = (exp, poll_key)
-        self.desktop_polls[poll_key] = {"exp": exp, "code_key": code_key, "done": False, "token": None}
+        self.desktop_codes[code_key] = (exp, poll_key, user_code, address)
+        self.desktop_polls[poll_key] = {"exp": exp, "code_key": code_key, "address": address, "done": False, "token": None}
         while len(self.desktop_polls) > self.limits.desktop_pending_max:
             _, dropped = self.desktop_polls.popitem(last=False)
             self.desktop_codes.pop(dropped["code_key"], None)
+            if dropped["done"] and dropped["token"]:
+                self.drop_orphan_desktop_session(dropped["token"])
         return http.response(200, {
             "login_url": "%s/hub/login?desktop=%s" % (self.cfg.origin, login_code),
             "poll_token": poll_token,
+            "user_code": user_code,
             "expires_in": int(self.limits.desktop_start_seconds),
         })
 
@@ -554,27 +666,29 @@ class DiscordLogin(session.Sessions):
         self.sweep_desktop(wall)
         poll_key = digest(poll_token)
         entry = self.desktop_polls.get(poll_key)
-        if entry is None or entry["exp"] <= wall:
-            self.desktop_polls.pop(poll_key, None)
+        if entry is None or entry["exp"] <= wall or entry["address"] != address:
             return self.fail(404, "expired")
         if not entry["done"]:
             return http.response(200, {"done": False})
-        self.desktop_polls.pop(poll_key, None)
-        self.desktop_codes.pop(entry["code_key"], None)
         token = entry["token"]
         try:
-            who = self.who_of_token(token)
+            who = self.who_of_token(token, kind="desktop")
+            if who is None:
+                self.desktop_polls.pop(poll_key, None)
+                self.desktop_codes.pop(entry["code_key"], None)
+                return self.fail(404, "expired")
+            who = self.hub.chat.nicknames.dress(who)
+            reply = {
+                "done": True,
+                "token": token,
+                "you": self.hub.chat.you_of(who),
+                "play": self.hub.chat.nicknames.play(who),
+            }
         except StoreError:
             return self.fail(503, "busy")
-        if who is None:
-            return self.fail(404, "expired")
-        who = self.hub.chat.nicknames.dress(who)
-        return http.response(200, {
-            "done": True,
-            "token": token,
-            "you": self.hub.chat.you_of(who),
-            "play": self.hub.chat.nicknames.play(who),
-        })
+        self.desktop_polls.pop(poll_key, None)
+        self.desktop_codes.pop(entry["code_key"], None)
+        return http.response(200, reply)
 
     async def desktop_me(self, request, address):
         refused = self.desktop_guard(request, "GET")
@@ -588,7 +702,7 @@ class DiscordLogin(session.Sessions):
         if not token:
             return self.fail(401, "login")
         try:
-            who = self.who_of_token(token)
+            who = self.who_of_token(token, kind="desktop")
         except StoreError:
             return self.fail(503, "busy")
         if who is None:
@@ -613,9 +727,9 @@ class DiscordLogin(session.Sessions):
             return self.fail(401, "login")
         try:
             key = digest(token)
-            self.store.delete_session(key)
-            self.hub.end_logins(session=key)
-            self.sync_pictures()
+            if self.store.delete_session(key, kind="desktop"):
+                self.hub.end_logins(session=key)
+                self.sync_pictures()
         except StoreError:
             return self.fail(503, "busy")
         self.log.event("logout", tag=self.log.tag(address))

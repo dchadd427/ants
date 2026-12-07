@@ -55,7 +55,6 @@ class Tab:
         self.pending = None                         # (id, future, key id) of the call in flight
         self.next_id = 1
         self.cells = 0                              # the cells that the AI changed while this tab stayed armed
-        self.why = "stopped"                        # what a call in flight is answered with when the socket goes
 
     def send(self, value):
         self.write(ws.encode_frame(ws.TEXT, json.dumps(value, separators=(",", ":")).encode("utf-8")))
@@ -169,7 +168,7 @@ class Relay:
         tab = None
         try:                                                        # (the place of the address is given back whatever goes wrong from here)
             who = await hub.identify(h)
-            if who is None:
+            if who is None or who.kind != "web":
                 raise http.HttpError(401, "login")
             try:
                 banned = hub.store.is_banned(who.account_id)

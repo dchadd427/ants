@@ -13,7 +13,7 @@ import re
 import sqlite3
 import time
 
-from .base import AI_DIGEST, AI_KEY_ID, AI_SCOPES, ALERT_BODY_MAX, ALERT_KINDS, IMAGE_NAME, IMAGE_TYPES, MAX_LINES, NOIMAGES_MAX, PICKS, PICTURE_DAYS, PICTURE_NAME, PROFILE_DAYS, PUBLIC, REFERENCE, REPORT_REASONS, SHOW_BLOCKED, SHOW_OFF, SHOW_ON, Action, AiKey, Alert, Image, ImageGone, Line, Message, Nick, Profile, Report, StoreBase, StoreError, Usage, check_note
+from .base import AI_DIGEST, AI_KEY_ID, AI_SCOPES, ALERT_BODY_MAX, ALERT_KINDS, IMAGE_NAME, IMAGE_TYPES, MAX_LINES, NOIMAGES_MAX, PICKS, PICTURE_DAYS, PICTURE_NAME, PROFILE_DAYS, PUBLIC, REFERENCE, REPORT_REASONS, SESSION_KINDS, SHOW_BLOCKED, SHOW_OFF, SHOW_ON, Action, AiKey, Alert, Image, ImageGone, Line, Message, Nick, Profile, Report, StoreBase, StoreError, Usage, check_note
 from ..pseudo import reference
 
 SCHEMA = 4
@@ -102,6 +102,8 @@ class Store(StoreBase):
                 COMMIT;""")
         if "tag" not in [r[1] for r in self.db.execute("PRAGMA table_info(lines)")]:
             self.db.execute("ALTER TABLE lines ADD COLUMN tag TEXT NOT NULL DEFAULT ''")        # (the tag that the author had when it wrote the line, docs/HUB_NICKNAMES.md: additive, an earlier hub never looks at it)
+        if "kind" not in [r[1] for r in self.db.execute("PRAGMA table_info(sessions)")]:
+            self.db.execute("ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'web'")   # (the scope of a login: `web` cookie or `desktop` Bearer token; additive, an earlier hub never looks at it)
         self.db.execute("INSERT OR IGNORE INTO secrets (k, v) VALUES ('account', ?)", (os.urandom(32),))      # (the key of the pseudonymous references: made once, kept as long as the file)
         # (the profiles are an additive table: no version of the schema came with it, so a hub of an earlier version opens the same file and never looks at it; docs/HUB_LOGIN.md, "Data")
         if self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'profiles'").fetchone() is None:
@@ -267,6 +269,9 @@ class Store(StoreBase):
                 self.db.execute("DELETE FROM ai_keys WHERE ends < ? OR (revoked > 0 AND revoked < ?)", (now - int(self.ai_ended_days * 86400), now - int(self.ai_ended_days * 86400)))
                 self.db.execute("DELETE FROM ai_log WHERE at < ?", (now - int(self.ai_log_days * 86400),))
                 self.db.execute("DELETE FROM ai_log WHERE id IN (SELECT id FROM ai_log ORDER BY id DESC LIMIT -1 OFFSET ?)", (self.ai_log_rows,))
+            if self.has_nicknames():
+                self.db.execute("DELETE FROM nick_hold WHERE until <= ?", (now,))
+                self.db.execute("DELETE FROM login_claim WHERE until <= ?", (now,))
         self.checkpoint()
         return gone
 
@@ -336,12 +341,13 @@ class Store(StoreBase):
 
     # ---- logins ---------------------------------------------------------------------------------------------------------------------------
 
-    def add_session(self, key, account, name, seconds, keep, total):
-        """Keep a login: `key` is the SHA-256 (hex) of the cookie's value, never the value; it runs out after `seconds`. An account keeps at most `keep` of them, and all accounts together
-        `total`: the oldest go."""
+    def add_session(self, key, account, name, seconds, keep, total, kind="web"):
+        """Keep a login: `key` is the SHA-256 (hex) of the cookie or desktop token, never the raw value; it runs out after `seconds`. `kind` isolates `web` cookies from `desktop` Bearer tokens. An account keeps at most `keep` of them, and all accounts together `total`: the oldest go."""
+        if kind not in SESSION_KINDS:
+            raise ValueError("not a session kind")
         now = int(self.clock())
         with self.transaction():
-            self.db.execute("INSERT INTO sessions (id, account, name, created, expires) VALUES (?, ?, ?, ?, ?)", (key, account, name, now, now + int(seconds)))
+            self.db.execute("INSERT INTO sessions (id, account, name, created, expires, kind) VALUES (?, ?, ?, ?, ?, ?)", (key, account, name, now, now + int(seconds), kind))
             over = self.db.execute("DELETE FROM sessions WHERE account = ? AND id NOT IN (SELECT id FROM sessions WHERE account = ? ORDER BY created DESC, rowid DESC LIMIT ?)", (account, account, keep)).rowcount
             cut = self.db.execute("SELECT rowid, account FROM sessions ORDER BY created DESC, rowid DESC LIMIT -1 OFFSET ?", (total,)).fetchall()
             self.db.executemany("DELETE FROM sessions WHERE rowid = ?", [(r[0],) for r in cut])
@@ -350,17 +356,28 @@ class Store(StoreBase):
         if over:
             self.unsettled = True                   # (the logins that went over the caps are in the log file until it is cut)
 
-    def session(self, key):
-        """(account, name, expires) of the login whose key this is, or None when there is none or it has run out."""
-        row = self.db.execute("SELECT account, name, expires FROM sessions WHERE id = ? AND expires > ?", (key, int(self.clock()))).fetchone()
+    def session(self, key, kind=None):
+        """(account, name, expires) of the login whose key this is, or None when there is none, it has run out, or its scope does not match `kind`."""
+        if kind is not None:
+            if kind not in SESSION_KINDS:
+                raise ValueError("not a session kind")
+            row = self.db.execute("SELECT account, name, expires FROM sessions WHERE id = ? AND expires > ? AND kind = ?", (key, int(self.clock()), kind)).fetchone()
+        else:
+            row = self.db.execute("SELECT account, name, expires FROM sessions WHERE id = ? AND expires > ?", (key, int(self.clock()))).fetchone()
         return tuple(row) if row else None
 
-    def delete_session(self, key):
-        """End one login. What was deleted is still in the log file until it is cut: `unsettled` asks the hub's clock to cut it at its next look (within ten seconds, and many logins ending
+    def delete_session(self, key, kind=None):
+        """End one login (matching `kind` when given). What was deleted is still in the log file until it is cut: `unsettled` asks the hub's clock to cut it at its next look (within ten seconds, and many logins ending
         at once cost one cut), so that the hash of the login does not stay in a file for the hour that is the pause between two purges."""
+        if kind is not None and kind not in SESSION_KINDS:
+            raise ValueError("not a session kind")
         with self.transaction():
-            row = self.db.execute("SELECT account FROM sessions WHERE id = ?", (key,)).fetchone()
-            gone = self.db.execute("DELETE FROM sessions WHERE id = ?", (key,)).rowcount == 1
+            if kind is not None:
+                row = self.db.execute("SELECT account FROM sessions WHERE id = ? AND kind = ?", (key, kind)).fetchone()
+                gone = self.db.execute("DELETE FROM sessions WHERE id = ? AND kind = ?", (key, kind)).rowcount == 1
+            else:
+                row = self.db.execute("SELECT account FROM sessions WHERE id = ?", (key,)).fetchone()
+                gone = self.db.execute("DELETE FROM sessions WHERE id = ?", (key,)).rowcount == 1
             if row is not None:
                 self.drop_pictures_without_login([row[0]], int(self.clock()))          # (the account's last login: its picture goes with it)
         self.unsettled = True

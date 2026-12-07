@@ -329,8 +329,8 @@ class TheCallback(LoginTest):
         value = m.group(1)
         rows = self.rows()
         self.assertEqual(len(rows), 1)
-        key, account, name, created, expires = rows[0]
-        self.assertEqual((key, account, name), (sha(value), OLD, "maple.leaf"))     # (the SHA-256 of the cookie's value: never the value)
+        key, account, name, created, expires, kind = rows[0]
+        self.assertEqual((key, account, name, kind), (sha(value), OLD, "maple.leaf", "web"))     # (the SHA-256 of the cookie's value: never the value)
         self.assertNotEqual(key, value)
         self.assertEqual(expires - created, 30 * 86400)
         self.assertAlmostEqual(created, time.time(), delta=5)
@@ -594,7 +594,7 @@ class TheCookie(LoginTest):
         good = self.member().session()
         seen = []
         real = self.rig.store.session
-        self.rig.call(setattr, self.rig.store, "session", lambda key: seen.append(key) or real(key))
+        self.rig.call(setattr, self.rig.store, "session", lambda key, **kw: seen.append(key) or real(key, **kw))
         who_of = self.rig.hub.sessions.who_of
         for cookie in ("__Host-ants_hub=" + good.upper(), "__Host-ants_hub=" + good[:31], "__Host-ants_hub=caf\u00e9", "__Host-ants_hub=" + "g" * 32, "__Host-ants_hub=", "__Host-ants_hub=" + good + "0"):
             self.assertIsNone(self.rig.call(who_of, {"cookie": cookie}), cookie)
@@ -910,7 +910,7 @@ class TheDisplayName(LoginTest):
         (account, username, display, pick, updated), = self.rows("profiles")
         self.assertEqual((account, username, display, pick), (OLD, "maple.leaf", "Maple Leaf", "display"))
         self.assertAlmostEqual(updated, time.time(), delta=5)
-        (_key, account, name, _created, _expires), = self.rows()
+        (_key, account, name, _created, _expires, _kind), = self.rows()
         self.assertEqual((account, name), (OLD, "maple.leaf"))
 
     def test_the_chat_shows_the_display_name_and_the_welcome_and_me_say_so_and_offer_the_switch(self):
@@ -1897,10 +1897,13 @@ class TheLimitTable(unittest.TestCase):
         rate = limitmod.RateByAddress(burst=2, refill_seconds=60.0, keys_max=5)
         for n in range(5):
             self.assertTrue(rate.take("a%d" % n, 0.0))
-        self.assertFalse(rate.take("another", 0.0))                       # (the table is full of addresses that are not idle: a new one is refused, and the table does not grow)
+        self.assertTrue(rate.take("a0", 0.0))                              # (touches a0 so a1 becomes least-recently-used)
+        self.assertTrue(rate.take("another", 0.0))                         # (bounded LRU eviction: unseen address is admitted without global lockout)
         self.assertEqual(len(rate.buckets), 5)
-        self.assertTrue(rate.take("a1", 0.0))                              # (an address that is in it goes on)
-        self.assertTrue(rate.take("another", 200.0))                        # (the others are full again, so they are forgotten, and there is room)
+        self.assertNotIn("a1", rate.buckets)                               # (oldest LRU entry evicted)
+        self.assertIn("a0", rate.buckets)                                  # (recently active entry retained)
+        self.assertFalse(rate.take("a0", 0.0))                             # (a0 already spent its burst of 2)
+        self.assertTrue(rate.take("later", 200.0))                         # (idle entries swept once full again)
         self.assertLessEqual(len(rate.buckets), 5)
 
     def test_an_address_has_a_burst_and_a_pace(self):

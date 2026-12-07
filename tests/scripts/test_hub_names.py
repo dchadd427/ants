@@ -401,6 +401,12 @@ class TheFrames(Base):
         self.assertEqual((answer["ok"], answer["nick"]), (False, {"ok": False, "why": "busy"}))
         self.assertEqual(self.ask(self.guest, "Pip", guest=True)["nick"], {"ok": False, "why": "busy"})
 
+    def test_a_banned_account_cannot_save_a_nickname(self):
+        self.w.store.ban(ANNA_ID, "mod", "anna")
+        answer = self.ask(self.anna, "Wren", save=True)
+        self.assertEqual((answer["ok"], answer["why"], answer["saved"]), (False, "banned", False))
+        self.assertIsNone(self.w.store.nick_row(ANNA_ID))
+
 
 class TheLimits(Base):
     def test_the_first_nickname_is_free_and_a_nickname_after_it_changes_once_in_24_hours_and_says_when(self):
@@ -736,6 +742,16 @@ class ThePass(Base):
         self.assertFalse(n.pass_maker.check("Zo\u00eb", play["pass"], self.w.store.clock()))
         nothing = n.play(session.Identity("8421000099990021", "Zoe", False, None, 0, "zo.e", "display", "zo.e"))
         self.assertEqual(nothing, {"name": None})                                                          # (no name, no pass)
+
+    def test_a_banned_account_gets_no_play_name_or_pass(self):
+        n = self.w.chat.nicknames
+        n.pass_maker = namepass.Maker(SECRET)
+        self.choose(self.anna, "Wren", "Ant")
+        self.assertIn("pass", n.play(self.anna.identity))
+        self.w.store.ban(ANNA_ID, "mod", "anna")
+        self.assertEqual(n.play(self.anna.identity), {"name": None})
+        self.w.store.ban(BEN_ID, "mod", "ben")
+        self.assertEqual(n.play(self.ben.identity), {"name": None})
 
 
 class TheReset(unittest.TestCase):

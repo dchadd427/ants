@@ -43,6 +43,7 @@ RETRY_MAX = 1000                  # the people whose likes are waiting to be tak
 RETRY_FIRST = 30.0                # seconds to the first new try; each next one waits twice as long, up to RETRY_LAST
 RETRY_LAST = 3600.0
 RETRY_GIVE_UP = 86400.0           # a day: then the hub stops asking (the person can log in and use Forget me again)
+_RAW_HEADER = object()
 
 
 def keys(secret):
@@ -138,12 +139,13 @@ class Door:
 
     # ---- the gate ----------------------------------------------------------------------------------------------------------------------------
 
-    async def serve(self, request, address):
+    async def serve(self, request, address, client_header=_RAW_HEADER):
         """The bytes of the whole answer to a request for a path under /hub/likes/. Nothing is asked of the login before the request is known to be well formed and the address is within its limit."""
         try:
             if request.split()[0] != GATE_PATH or "?" in request.path:                  # (no query at all: not even an empty one)
                 return self.fail(404, "not_found")
-            if limitmod.address_key(request.headers.get("x-client-address"), "") == "unknown":
+            header_addr = request.headers.get("x-client-address") if client_header is _RAW_HEADER else client_header
+            if limitmod.address_key(header_addr, "") == "unknown":
                 self.address_missing()                                                  # (the gate is asked once for every call of the page: with no address of the visitor all of them would share one bucket)
                 return self.fail(400, "address")
             if not self.rate.take(address, self.hub.clock()):
@@ -172,7 +174,7 @@ class Door:
         if self.key is None:
             return http.response(503)                                # (no good key: the door is shut, which is not a "no": nginx says likes_off and the page says that likes are not on)
         who = await self.hub.identify(h)
-        if who is None:
+        if who is None or who.kind != "web":
             return http.response(401)
         return http.response(204, headers={PASS_HEADER: self.made_pass(self.hub.chat.ref(who.account_id))})
 

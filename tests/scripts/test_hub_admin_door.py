@@ -772,6 +772,19 @@ class TheChanges(DoorTest):
         self.assertEqual(self.post("unban", {"account": self.ref(TARGET)}).status, 409, "not banned")
         self.assertEqual(self.get("bans").json()["bans"], [])
 
+    def test_ban_via_admin_api_forgets_away_presence_row(self):
+        target = self.socket(TARGET)
+        self.rig.call(self.rig.hub.chat.presence.flush, self.rig.hub.clock())
+        target.close()
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and self.rig.call(lambda: bool(self.rig.hub.chat.sockets_of(TARGET))):
+            time.sleep(0.05)
+        self.rig.call(self.rig.hub.chat.presence.flush, self.rig.hub.clock() + 1.0)
+        self.assertIn(TARGET, self.rig.call(lambda: dict(self.rig.hub.chat.presence.away)))
+        r = self.post("ban", {"account": NAMES[TARGET]})
+        self.assertEqual(r.status, 200)
+        self.assertNotIn(TARGET, self.rig.call(lambda: dict(self.rig.hub.chat.presence.away)))
+
     def test_mute_takes_minutes_one_to_a_week_and_unmute_lifts_it(self):
         asked = time.time()
         r = self.post("mute", {"account": NAMES[TARGET], "minutes": 30})
@@ -1213,8 +1226,7 @@ class TheKey(unittest.TestCase):
 
 
 class TheOneSecret(unittest.TestCase):
-    """The key is ONE setting, ANTS_ADMIN_GATE_SECRET, which the stack hands to the chat hub and to the game server alike; the hub's old name for it is read only when the new one is not set, so that a stack that
-    still has the old name keeps its door. The values here are made up."""
+    """The key is ONE setting, ANTS_ADMIN_GATE_SECRET, which the stack hands to the chat hub and to the game server alike; the retired ANTS_HUB_ADMIN_GATE_SECRET alias is ignored. The values here are made up."""
     OLD = "ANTS_HUB_ADMIN_GATE_SECRET"
     NEW = "ANTS_ADMIN_GATE_SECRET"
     OTHER_KEY = "another-gate-key-6c3a9e1f0b7d4825-w"
@@ -1227,49 +1239,25 @@ class TheOneSecret(unittest.TestCase):
         self.assertTrue(cfg.admin_gate_on)
         self.assertEqual(cfg.admin_gate_secret, SECRET)
 
-    def test_the_old_name_alone_still_is_the_key(self):
+    def test_the_retired_old_name_alone_is_ignored(self):
         cfg = self.load(**{self.OLD: SECRET})
-        self.assertTrue(cfg.admin_gate_on)
-        self.assertEqual(cfg.admin_gate_secret, SECRET)
+        self.assertEqual((cfg.admin_gate_on, cfg.admin_gate_secret, cfg.admin_gate_given), (False, "", False))
 
-    def test_a_stack_with_both_names_and_one_value_has_one_key(self):
-        cfg = self.load(**{self.OLD: SECRET, self.NEW: SECRET})
+    def test_a_stack_with_both_names_uses_only_the_shared_name(self):
+        cfg = self.load(**{self.OLD: self.OTHER_KEY, self.NEW: SECRET})
         self.assertEqual((cfg.admin_gate_on, cfg.admin_gate_secret), (True, SECRET))
-
-    def test_the_old_name_is_read_when_the_new_one_is_empty_or_blank(self):
         for blank in ("", "   ", "\n", "\t \n"):
             cfg = self.load(**{self.NEW: blank, self.OLD: SECRET})
-            self.assertEqual(cfg.admin_gate_secret, SECRET, repr(blank))
+            self.assertEqual((cfg.admin_gate_on, cfg.admin_gate_secret), (False, ""), repr(blank))
 
-    def test_the_shared_name_wins_when_both_are_set_so_that_both_services_hold_the_same_key(self):
-        """The game server reads only the shared name: a hub that took the old one beside it would hold another key and the page would stay closed."""
-        cfg = self.load(**{self.OLD: self.OTHER_KEY, self.NEW: SECRET})
-        self.assertEqual(cfg.admin_gate_secret, SECRET)
-        cfg = self.load(**{self.OLD: SECRET, self.NEW: self.OTHER_KEY})
-        self.assertEqual(cfg.admin_gate_secret, self.OTHER_KEY)
-
-    def test_a_shared_name_that_is_no_good_does_not_fall_back_to_the_old_one(self):
-        """The two services must agree: the game server, which reads only the shared name, would have no key, so the hub keeps the door shut as well."""
+    def test_a_shared_name_that_is_no_good_leaves_the_door_shut(self):
         for bad in ("tiny-key", "k" * 40, SAMPLE_SECRET):
             cfg = self.load(**{self.NEW: bad, self.OLD: SECRET})
             self.assertEqual((cfg.admin_gate_on, cfg.admin_gate_secret), (False, ""), bad)
 
-    def test_a_key_under_the_old_name_is_held_to_the_same_shape_when_the_new_name_is_unset_empty_or_blank(self):
-        """The old name is another place to read the key from, not another rule: a short key, a key with a blank inside, one that is not printable and one of one repeated character leave the door shut."""
-        bad_keys = ("tiny-key", "k" * 40, "a b " * 20, "abcdefghijkl", "abcdefgh abcdefgh abcdefgh abcdefgh", "\x01\x02\x03\x04\x05\x06\x07\x08" * 5)
-        for bad in bad_keys:
-            for new in (None, "", "   "):
-                env = {self.OLD: bad}
-                if new is not None:
-                    env[self.NEW] = new
-                cfg = self.load(**env)
-                self.assertEqual((cfg.admin_gate_on, cfg.admin_gate_secret), (False, ""), (len(bad), new))
-                self.assertTrue(cfg.admin_gate_given, "a key that is there and is no good is said at the start (and one that is not there is said differently)")
-
-    def test_the_sample_key_is_refused_under_either_name(self):
-        for name in (self.NEW, self.OLD):
-            cfg = self.load(**{name: SAMPLE_SECRET})
-            self.assertEqual((cfg.admin_gate_on, cfg.admin_gate_secret, cfg.admin_gate_sample), (False, "", True), name)
+    def test_the_sample_key_is_refused(self):
+        cfg = self.load(**{self.NEW: SAMPLE_SECRET})
+        self.assertEqual((cfg.admin_gate_on, cfg.admin_gate_secret, cfg.admin_gate_sample), (False, "", True))
 
     def test_neither_name_is_no_key_and_is_said_so(self):
         cfg = self.load()
@@ -1311,17 +1299,15 @@ class TheStart(unittest.TestCase):
                 self.assertNotIn(key or "\0", text)
 
     def test_a_hub_with_a_good_key_opens_the_door_for_the_operator_and_says_nothing(self):
-        for name in ("ANTS_ADMIN_GATE_SECRET", "ANTS_HUB_ADMIN_GATE_SECRET"):          # (the shared name, and the old one that a stack may still carry)
-            with self.subTest(setting=name):
-                port, log_path = self.run_hub({"ANTS_HUB_TEST_LOGIN": "1", "ANTS_HUB_OWNER": OWNER, name: SECRET})
-                r = hc.request(port, "GET", "/hub/admin/gate", [("X-Client-Address", "198.51.100.9"), ("X-Hub-Test-Login", "%s:%s" % (OWNER, NAMES[OWNER]))])
-                self.assertEqual(r.status, 204)
-                self.assertEqual(verify(r.get("x-ants-admin-pass"), SECRET, time.time())["role"], "owner")
-                text = read_text(log_path)
-                self.assertNotIn("admin_page_door_shut", text)
-                self.assertNotIn(SECRET, text)
-                for account in EVERY_ID:
-                    self.assertNotIn(account, text)
+        port, log_path = self.run_hub({"ANTS_HUB_TEST_LOGIN": "1", "ANTS_HUB_OWNER": OWNER, "ANTS_ADMIN_GATE_SECRET": SECRET})
+        r = hc.request(port, "GET", "/hub/admin/gate", [("X-Client-Address", "198.51.100.9"), ("X-Hub-Test-Login", "%s:%s" % (OWNER, NAMES[OWNER]))])
+        self.assertEqual(r.status, 204)
+        self.assertEqual(verify(r.get("x-ants-admin-pass"), SECRET, time.time())["role"], "owner")
+        text = read_text(log_path)
+        self.assertNotIn("admin_page_door_shut", text)
+        self.assertNotIn(SECRET, text)
+        for account in EVERY_ID:
+            self.assertNotIn(account, text)
 
 
 class TheCommandLineStillWorks(unittest.TestCase):

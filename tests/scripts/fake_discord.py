@@ -254,7 +254,7 @@ class FakeDiscord:
     def authorize(self, h, query):
         q = dict(urllib.parse.parse_qsl(query))
         problem = None
-        if q.get("client_id") != self.client_id or q.get("response_type") != "code" or q.get("scope") != "identify" or q.get("prompt") != "none" or q.get("redirect_uri") != self.redirect:
+        if q.get("client_id") != self.client_id or q.get("response_type") != "code" or q.get("scope") != "identify" or q.get("prompt") not in ("none", "consent") or q.get("redirect_uri") != self.redirect:
             problem = "bad request"
         elif not q.get("state"):
             problem = "no state"

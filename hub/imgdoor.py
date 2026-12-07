@@ -18,6 +18,7 @@ A `200` is a line of JSON and then the image and its thumbnail; anything that is
 import asyncio
 import ipaddress
 import json
+import socket
 
 from . import http, limits as limitmod
 from .store import StoreError
@@ -61,14 +62,38 @@ class Converter:
     def __init__(self, url, limits):
         self.limits = limits
         self.host = self.port = None
-        self.peer_key = None                              # (the address that the converter answered from, as hub/limits.py keys it: see `speaks_for_nobody`)
+        self.peer_keys = set()                            # (the addresses that the converter resolves to or answers from, as hub/limits.py keys them: see `speaks_for_nobody`)
         if url:
             host, _, port = url[len("http://"):].rpartition(":")
             self.host, self.port = host, int(port)
 
     @property
+    def peer_key(self):
+        return next(iter(self.peer_keys), None)
+
+    @property
     def on(self):
         return self.host is not None
+
+    async def resolve_peers(self):
+        """Resolve the converter's host at startup so `speaks_for_nobody` knows its addresses before the first upload (loopback addresses are skipped, matching `remember_peer`)."""
+        if not self.on:
+            return
+        try:
+            ip = ipaddress.ip_address(self.host.partition("%")[0])
+        except ValueError:
+            ip = None
+        if ip is not None:
+            self.remember_peer((self.host, self.port))
+            return
+        if self.host.lower() == "localhost":
+            return
+        try:
+            infos = await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(self.host, self.port, type=socket.SOCK_STREAM), min(1.0, self.limits.image_connect_seconds))
+        except (asyncio.TimeoutError, OSError):
+            return
+        for info in infos:
+            self.remember_peer(info[4])
 
     async def convert(self, body):
         """The Converted of an uploaded image, or a ConverterError (one of CODES, or `down`)."""
@@ -83,8 +108,10 @@ class Converter:
         raise ConverterError("down")
 
     def remember(self, address):
-        """Keep the address that the converter answers from (`address`: an IP address). The key is the one that counts a visitor (hub/limits.py `address_key`)."""
-        self.peer_key = limitmod.address_key(None, address)
+        """Keep an address that the converter answers from (`address`: an IP address). The key is the one that counts a visitor (hub/limits.py `address_key`)."""
+        key = limitmod.address_key(None, address)
+        if key != "unknown":
+            self.peer_keys.add(key)
 
     def remember_peer(self, peername):
         """Keep the address of the other end of the call (a loopback address is not kept: see `speaks_for_nobody`); never an error."""
@@ -97,7 +124,7 @@ class Converter:
     def speaks_for_nobody(self, address):
         """Whether a request from `address` comes from the converter: the converter's network has no visitor on it, so what such a request says about the visitor's address (the header that the site's nginx
         sets) is not believed. A converter on the loopback of this machine is a rig of tests and of development: it is never remembered, so every caller of a rig that has one is not taken for it."""
-        return self.peer_key is not None and limitmod.address_key(None, address) == self.peer_key
+        return bool(self.peer_keys) and limitmod.address_key(None, address) in self.peer_keys
 
     async def exchange(self, body):
         head = "POST /convert HTTP/1.1\r\nHost: %s:%d\r\nUser-Agent: AntsHub/1\r\nContent-Type: application/octet-stream\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (self.host, self.port, len(body))
@@ -225,7 +252,7 @@ class Door:
         if not self.rate.take(address, hub.clock()):
             return self.fail(429, "rate", {"Retry-After": "5"})
         who = await hub.identify(h)
-        if who is None:
+        if who is None or who.kind != "web":
             return self.fail(401, "login")
         account = who.account_id
         if who.young or hub.store.is_banned(account) or hub.store.muted_until(account) or not images.may_post(account):
@@ -258,6 +285,8 @@ class Door:
             self.bodies -= 1
         if not body.startswith((b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"RIFF")):
             return refused(415, "type")                        # (the first bytes only: the converter looks at the rest; nothing was converted, so the token is back)
+        if self.waiting >= hub.limits.image_queue_max + 1:
+            return refused(429, "busy", "5")                   # (re-check after body read: concurrent uploads may have filled the queue while this body streamed)
         self.waiting += 1
         try:
             try:

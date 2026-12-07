@@ -263,6 +263,22 @@ class ThePendingCap(RigTest):
         time.sleep(1.3)                                                  # the two idle ones time out, and the door is open again
         self.assertEqual(status_of(self.rig.port), "101")
 
+    def test_loopback_healthz_survives_pending_total_saturation(self):
+        idle = [socket.create_connection(("127.0.0.1", self.rig.port), timeout=3) for _ in range(2)]
+        try:
+            time.sleep(0.2)
+            r = hc.request(self.rig.port, "GET", "/hub/healthz")
+            self.assertEqual((r.status, json.loads(r.body)), (200, {"ok": True}))
+            # Non-healthz request still dropped while pending_total is saturated
+            with socket.create_connection(("127.0.0.1", self.rig.port), timeout=3) as s:
+                s.settimeout(2)
+                s.sendall(b"GET /hub/ws HTTP/1.1\r\nHost: x\r\n\r\n")
+                self.assertEqual(s.recv(100), b"")
+        finally:
+            for s in idle:
+                s.close()
+        self.assertTrue(self.settle(lambda: self.rig.hub.pending == 0))
+
 
 class TheSocketLimits(RigTest):
     rig_args = dict(sockets_per_address=3, sockets_total=5)
@@ -315,6 +331,40 @@ class TheSocketLimits(RigTest):
         self.clients.append(refused)
         self.assertEqual(refused.status.split()[1], "503")
         self.assertEqual(refused.reply_headers["retry-after"], "30")
+
+    def test_trusted_proxies_setting_governs_x_client_address_and_direct_pending_cap(self):
+        self.assertEqual(configmod.load({}).trusted_proxies, limitmod.INTERNAL_NETWORKS)
+        self.assertEqual(configmod.load({"ANTS_HUB_TRUSTED_PROXIES": "none"}).trusted_proxies, ())
+        self.assertEqual(len(configmod.load({"ANTS_HUB_TRUSTED_PROXIES": "127.0.0.1, 10.0.0.0/8"}).trusted_proxies), 2)
+        with self.assertRaises(configmod.ConfigError):
+            configmod.load({"ANTS_HUB_TRUSTED_PROXIES": "not-a-cidr"})
+        # When trusted_proxies does not include the TCP peer (127.0.0.1), spoofed X-Client-Address is ignored
+        with hub_rig.Rig(env={"ANTS_HUB_TRUSTED_PROXIES": "none"}, sockets_per_address=2, pending_per_address=2, handshake_seconds=1.0) as rig:
+            opened = [hc.Client(rig.port, headers={"X-Client-Address": "203.0.113.%d" % n}) for n in (1, 2)]
+            self.addCleanup(lambda: [c.close() for c in opened])
+            self.assertTrue(all(c.ok for c in opened))
+            third = hc.Client(rig.port, headers={"X-Client-Address": "203.0.113.3"})
+            self.addCleanup(third.close)
+            self.assertEqual(third.status.split()[1], "429")
+            # Direct untrusted peer is also bounded by pending_per_address before reading a head
+            idle = [socket.create_connection(("127.0.0.1", rig.port), timeout=3) for _ in range(2)]
+            try:
+                time.sleep(0.2)
+                with socket.create_connection(("127.0.0.1", rig.port), timeout=3) as dropped:
+                    dropped.settimeout(2)
+                    self.assertEqual(dropped.recv(100), b"")
+            finally:
+                for s in idle:
+                    s.close()
+            self.assertTrue(self.settle(lambda: rig.hub.pending == 0))
+
+    def test_delimg_limits_is_swept_by_on_tick(self):
+        now = self.rig.hub.clock()
+        self.rig.call(self.rig.hub.chat.delimg_limits.take, "acct-key", now)
+        self.assertIn("acct-key", self.rig.hub.chat.delimg_limits.buckets)
+        self.rig.call(setattr, self.rig.hub, "next_forget", float("-inf"))
+        self.rig.call(self.rig.hub.on_tick, now + 600.0)
+        self.assertNotIn("acct-key", self.rig.hub.chat.delimg_limits.buckets)
 
     def test_places_are_given_back_however_the_socket_ends(self):
         for n in range(12):
@@ -1409,7 +1459,7 @@ class TheProcess(unittest.TestCase):
         self.assertEqual(again.wait_line()["text"], "hello again")
         proc2.send_signal(signal.SIGTERM)
         proc2.wait(10)
-        self.assertIn(" warning what=ANTS_HUB_MODS_is_no_longer_read", read_text(log_path))
+        self.assertNotIn("ANTS_HUB_MODS", read_text(log_path))
         for path in (log_path, log2):
             text = read_text(path)
             self.assertIn(" note what=sockets_are_counted_for_each_X-Client-Address", text)          # (the dependence on the proxy setting is said at every start)

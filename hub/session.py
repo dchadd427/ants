@@ -17,11 +17,11 @@ import collections
 from . import config, text
 
 
-class Identity(collections.namedtuple("Identity", "account_id name young session expires username pick other nick tag")):
+class Identity(collections.namedtuple("Identity", "account_id name young session expires username pick other nick tag kind")):
     __slots__ = ()
 
-    def __new__(cls, account_id, name, young, session=None, expires=0, username=None, pick="", other="", nick="", tag=""):
-        return super().__new__(cls, account_id, name, young, session, expires, name if username is None else username, pick, other, nick, tag)
+    def __new__(cls, account_id, name, young, session=None, expires=0, username=None, pick="", other="", nick="", tag="", kind="web"):
+        return super().__new__(cls, account_id, name, young, session, expires, name if username is None else username, pick, other, nick, tag, kind)
 
     def __repr__(self):
         return "<Identity>"             # (the default shows the account id and the session's key: the id is like a password, and is in no representation)

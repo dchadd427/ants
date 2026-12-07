@@ -18,10 +18,9 @@ username) if it passes the rules of a nickname (3 to 16 letters of the table in 
 no other account (`claim`: the first account to be passed for a name has it for 30 days); none when no name fits (the page plays as a guest). hub/namepass.py signs it
 for two minutes with the key that the game server shares (`/hub/me` hands the pass to the page; the page tells it in its Hello and in each rename). A name that has no pass is a guest's on that server.
 """
-import collections
 import weakref
 
-from . import name_letters, nickrules, session as sessionmod, text
+from . import nickrules, session as sessionmod, text
 from .limits import RateByAccount, TokenBucket
 from .store import StoreError
 
@@ -30,8 +29,6 @@ NICK_WAIT_SECONDS = 86400                         # a nickname (after the first)
 HOLD_SECONDS = 7 * 86400                          # ... and the old one is held for its person this long
 CHECK_BURST, CHECK_REFILL_SECONDS = 12, 0.25      # the checks that one socket may ask: a burst, then four a second (the page waits a moment after the last key)
 SAVE_BURST, SAVE_REFILL_SECONDS = 3, 20.0         # the saves of one account, across all its tabs
-
-Reply = collections.namedtuple("Reply", "ok nick tag shown")
 
 
 def field(ok, why=None, until=None):
@@ -176,6 +173,16 @@ class Nicknames:
             checked, name = self.guest_check(nick)
             return self.reply(peer, r, {"ok": checked["ok"], "nick": checked, "tag": None, "shown": nickrules.guest_shown(name) if name else None})
         account = who.account_id
+        if save:
+            try:
+                if self.chat.store.is_banned(account):
+                    peer.charge()
+                    return self.reply(peer, r, {"ok": False, "why": "banned", "saved": False})
+            except StoreError as e:
+                if self.chat.on_store_error:
+                    self.chat.on_store_error(e)
+                peer.charge()
+                return self.reply(peer, r, {"ok": False, "why": "busy", "saved": False})
         if save and not self.saves.take(account, mono):
             peer.charge()
             return self.reply(peer, r, {"ok": False, "why": "rate"})
@@ -269,13 +276,16 @@ class Nicknames:
         return None
 
     def play(self, who):
-        """What /hub/me tells a page that is logged in: the game name and its pass ({"name": ..., "pass": ...}; the pass is absent where the hub has no key shared with the game server)."""
+        """What /hub/me tells a page that is logged in: the game name and its pass ({"name": ..., "pass": ...}; the pass is absent where the hub has no key shared with the game server, and banned accounts get neither a name nor a pass)."""
+        try:
+            if self.chat.store.is_banned(who.account_id):
+                return {"name": None}
+        except StoreError as e:
+            if self.chat.on_store_error:
+                self.chat.on_store_error(e)
+            return {"name": None}
         name = self.play_name(who)
         out = {"name": name}
         if name and self.pass_maker is not None:
             out["pass"] = self.pass_maker.make(name, self.wall())
         return out
-
-
-def name_ok(ch):
-    return name_letters.is_letter(ch) or name_letters.is_digit(ch) or ch in nickrules.SIGNS

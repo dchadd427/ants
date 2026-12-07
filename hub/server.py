@@ -16,6 +16,7 @@ from .log import Log
 WS_PATH = "/hub/ws"
 PICTURE_PREFIX = "/hub/pic/"                          # the pictures (hub/pictures.py): one route for every path under it, which shapes the name itself
 DESKTOP_PREFIX = "/hub/desktop/"                      # the native desktop login handoff and Bearer session routes (hub/login.py)
+CONFIRM_PATH = "/hub/login/confirm"                   # the desktop login confirmation form POST (hub/login.py)
 HEALTH_PATH = "/hub/healthz"
 
 
@@ -125,6 +126,9 @@ class Hub:
         self.next_pictures_log = float("-inf")
         self.per_address = limitmod.PerAddress(self.limits.sockets_per_address)
         self.pending = 0
+        self.pending_health = 0
+        self.pending_per_peer = limitmod.PerAddress(self.limits.pending_per_address)
+        self.pending_per_client = limitmod.PerAddress(self.limits.pending_per_address)
         self.server = None
         self.ticker = None
         self.port = None
@@ -151,6 +155,7 @@ class Hub:
     async def start(self, host, port):
         self.server = await asyncio.start_server(self.handle, host, port, limit=8192, backlog=128)
         self.port = self.server.sockets[0].getsockname()[1]
+        await self.converter.resolve_peers()
         self.ticker = asyncio.ensure_future(self.tick())
         self.chat.roles.start()
         if self.images.files:
@@ -184,11 +189,45 @@ class Hub:
     # ---- one connection -------------------------------------------------------------------------------------------------------------------
 
     async def handle(self, reader, writer):
+        peername = writer.get_extra_info("peername")
+        peer_addr = peername[0] if peername else ""
         if self.pending >= self.limits.pending_total:
+            if configmod.is_loopback(peer_addr) and self.pending_health < self.limits.pending_health_reserve:
+                self.pending_health += 1
+                try:
+                    head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), min(0.25, self.limits.handshake_seconds))
+                    request = http.parse_head(head)
+                    if request.path == HEALTH_PATH and request.method == "GET":
+                        writer.write(http.response(200, {"ok": True}))
+                except Exception:
+                    pass
+                finally:
+                    self.pending_health -= 1
+                    writer.close()
+                return
             return writer.close()
+        direct_peer_key = None
+        if not limitmod.is_trusted_proxy(peer_addr, self.cfg.trusted_proxies) or self.converter.speaks_for_nobody(peer_addr):
+            direct_peer_key = limitmod.address_key(None, peer_addr)
+            if not self.pending_per_peer.try_add(direct_peer_key):
+                return writer.close()
         self.pending += 1
         pending = True
+        client_pending_key = None
         peer = None
+
+        def release():
+            nonlocal pending, direct_peer_key, client_pending_key
+            if pending:
+                self.pending -= 1
+                pending = False
+            if direct_peer_key is not None:
+                self.pending_per_peer.remove(direct_peer_key)
+                direct_peer_key = None
+            if client_pending_key is not None:
+                self.pending_per_client.remove(client_pending_key)
+                client_pending_key = None
+
         try:
             try:
                 head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), self.limits.handshake_seconds)
@@ -199,40 +238,39 @@ class Hub:
             request = http.parse_head(head)
             if request.path == HEALTH_PATH and request.method == "GET":
                 return writer.write(http.response(200, {"ok": True}))
-            if request.split()[0] == aidoor.WS_PATH:
-                tab = await self.ai.relay.upgrade(request, writer, self.address_of(request.headers, writer))      # (the socket of an armed Map Maker tab: its own limits and frames, docs/MAP_AI.md)
-                self.pending -= 1
-                pending = False
+            address = self.address_of(request.headers, writer)
+            if not self.pending_per_client.try_add(address):
+                raise http.HttpError(429, "rate", {"Retry-After": "5"})
+            client_pending_key = address
+            path = request.split()[0]
+            if path == aidoor.WS_PATH:
+                tab = await self.ai.relay.upgrade(request, writer, address)            # (the socket of an armed Map Maker tab: its own limits and frames, docs/MAP_AI.md)
+                release()
                 return await tab.run(reader)
-            if request.split()[0].startswith(aidoor.PREFIX):
-                def release():                                       # (a call of an AI waits for its tab for seconds: once its key is good it gives back its place among the handshakes, hub/aidoor.py)
-                    nonlocal pending
-                    if pending:
-                        self.pending -= 1
-                        pending = False
+            if path.startswith(aidoor.PREFIX):
                 return await self.ai_page(request, reader, writer, release)
-            if request.split()[0] == analyticsdoor.PATH:                            # (the counter's door: the place of the connection is kept until it is answered)
+            if path == analyticsdoor.PATH:                                           # (the counter's door: the place of the connection is kept until it is answered)
                 return await self.analytics_page(request, reader, writer)
-            if request.split()[0].startswith(admindoor.ROUTE_PREFIX):             # (the place of the connection is kept until it is answered: a body that is promised and not sent holds a place, not a free one)
+            if path.startswith(admindoor.ROUTE_PREFIX):                              # (the place of the connection is kept until it is answered: a body that is promised and not sent holds a place, not a free one)
                 return await self.admin_page(request, reader, writer)
-            if request.split()[0].startswith(likedoor.ROUTE_PREFIX):              # (the same: the place of the connection is kept until it is answered)
+            if path.startswith(likedoor.ROUTE_PREFIX):                               # (the same: the place of the connection is kept until it is answered)
                 return await self.likes_page(request, writer)
-            if request.split()[0] == imgdoor.UP_PATH:
+            if path == imgdoor.UP_PATH:
                 return await self.image_page(request, reader, writer)
-            if request.split()[0].startswith(DESKTOP_PREFIX):
+            if path == CONFIRM_PATH:
+                return await self.confirm_page(request, reader, writer)
+            if path.startswith(DESKTOP_PREFIX):
                 return await self.desktop_page(request, reader, writer)
-            route = self.routes.get(request.split()[0])
-            if route is None and request.split()[0].startswith(PICTURE_PREFIX):
+            route = self.routes.get(path)
+            if route is None and path.startswith(PICTURE_PREFIX):
                 route = getattr(self.sessions, "picture_route", None)
             if route is not None:
-                self.pending -= 1                                     # (the place of a connection that has not finished its handshake: this one has, and may wait for Discord)
-                pending = False
+                release()                                                            # (the place of a connection that has not finished its handshake: this one has, and may wait for Discord)
                 return await self.page(route, request, writer)
             if request.path != WS_PATH:
                 raise http.HttpError(404, "not_found")
             peer = await self.upgrade(request, reader, writer)
-            self.pending -= 1
-            pending = False
+            release()
             await peer.run(reader)
         except http.HttpError as e:
             self.log.event("refuse", status=e.status, why=e.code)
@@ -244,8 +282,7 @@ class Hub:
             if peer is not None:
                 peer.close(1011, "internal error")
         finally:
-            if pending:
-                self.pending -= 1
+            release()
             if peer is not None:
                 peer.closed = True
                 self.chat.peers.discard(peer)
@@ -253,12 +290,19 @@ class Hub:
                 self.log.event("gone", tag=peer.tag, sockets=len(self.chat.peers))
             writer.close()
 
-    def address_of(self, headers, writer):
-        """The key that counts the visitor of a request: the X-Client-Address that the site's nginx sets, else the peer's own address. A request that comes from the image converter's address is counted under
-        that address whatever the header says: the converter's network has no visitor, and nothing on it names one."""
+    def trusted_client_address(self, headers, writer):
+        """The X-Client-Address header when the TCP peer belongs to `trusted_proxies` and is not the image converter, else None."""
         peername = writer.get_extra_info("peername")
         peer = peername[0] if peername else ""
-        return limitmod.address_key(None if self.converter.speaks_for_nobody(peer) else headers.get("x-client-address"), peer)
+        if not limitmod.is_trusted_proxy(peer, self.cfg.trusted_proxies) or self.converter.speaks_for_nobody(peer):
+            return None
+        return headers.get("x-client-address")
+
+    def address_of(self, headers, writer):
+        """The key that counts the visitor of a request: the X-Client-Address set by a trusted reverse proxy, else the peer's own address. A request from an untrusted peer or the image converter is counted under its TCP peer address whatever the header says."""
+        peername = writer.get_extra_info("peername")
+        peer = peername[0] if peername else ""
+        return limitmod.address_key(self.trusted_client_address(headers, writer), peer)
 
     async def page(self, route, request, writer):
         """One of the login's pages: no body is read (one that is sent is refused), and the answer ends the connection."""
@@ -269,19 +313,22 @@ class Hub:
 
     async def admin_page(self, request, reader, writer):
         """One request of the admin page's door: the gate, or the page's API (its POST has a body, which hub/admindoor.py reads); the answer ends the connection."""
-        writer.write(await self.admin.serve(request, reader, self.address_of(request.headers, writer)))
+        h = request.headers
+        writer.write(await self.admin.serve(request, reader, self.address_of(h, writer), client_header=self.trusted_client_address(h, writer)))
 
     async def analytics_page(self, request, reader, writer):
         """One event for the counter (hub/analyticsdoor.py): its body is read there; the address for the country is the visitor's whole address, which the door forgets when it has answered."""
         h = request.headers
         peername = writer.get_extra_info("peername")
         peer = peername[0] if peername else ""
-        ip = limitmod.raw_address(None if self.converter.speaks_for_nobody(peer) else h.get("x-client-address"), peer)
-        writer.write(await self.analytics.serve(request, reader, self.address_of(h, writer), ip))
+        client_header = self.trusted_client_address(h, writer)
+        ip = limitmod.raw_address(client_header, peer)
+        writer.write(await self.analytics.serve(request, reader, limitmod.address_key(client_header, peer), ip, client_header=client_header))
 
     async def likes_page(self, request, writer):
         """One request of the likes' gate (hub/likedoor.py): it takes no body (one that is sent is refused there), and the answer ends the connection."""
-        writer.write(await self.likes.serve(request, self.address_of(request.headers, writer)))
+        h = request.headers
+        writer.write(await self.likes.serve(request, self.address_of(h, writer), client_header=self.trusted_client_address(h, writer)))
 
     async def ai_page(self, request, reader, writer, release):
         """One request of the AI keys' doors (hub/aidoor.py): the key pages of the Map Maker and the doors that an AI uses with a key; the body of a POST is read there, the answer ends the connection."""
@@ -290,6 +337,13 @@ class Hub:
     async def image_page(self, request, reader, writer):
         """The upload of an image (hub/imgdoor.py): the body is read there, after the cheap checks; the answer ends the connection, and the place of the connection is kept until it is answered."""
         writer.write(await self.image_door.serve(request, reader, self.address_of(request.headers, writer)))
+
+    async def confirm_page(self, request, reader, writer):
+        """POST /hub/login/confirm: explicit user confirmation for desktop login handoff (hub/login.py); 404 when Discord login is not on."""
+        serve = getattr(self.sessions, "confirm_serve", None)
+        if serve is None:
+            raise http.HttpError(404, "not_found")
+        writer.write(await serve(request, reader, self.address_of(request.headers, writer)))
 
     async def desktop_page(self, request, reader, writer):
         """The native desktop login handoff and Bearer session routes (hub/login.py): body (if any) is read there after cheap checks; 404 when Discord login is not on."""
@@ -493,6 +547,7 @@ class Hub:
             self.chat.wait_limits.forget_idle(now)
             self.images.uploads.forget_idle(now)
             self.image_door.forget_idle(now)
+            self.chat.delimg_limits.forget_idle(now)
             self.chat.named_limits.forget_idle(now)
             self.chat.commands.forget_idle(now)
             self.chat.people.forget_idle(now)
@@ -582,8 +637,6 @@ def main(env=None):
         log.event("warning", what="forget_me_cannot_reach_the_likes_no_good_admin_key")
     if cfg.roles_partial:
         log.event("warning", what="discord_roles_off_needs_token_server_and_a_role")
-    if (os.environ if env is None else env).get("ANTS_HUB_MODS", "").strip():
-        log.event("warning", what="ANTS_HUB_MODS_is_no_longer_read_roles_come_from_discord")
     store = storemod.Store(cfg.db, busy_ms=300)                      # (the one thread of the hub waits at most this long for another process's write)
     try:
         store.checkpoint()                  # (what a crash left in the log file)

@@ -9,7 +9,7 @@
 THE rule (`Door.decide`, used by every one of the above): the visitor's hub login names an account; the account may when it is `ANTS_HUB_OWNER` (no call to Discord) or when its role is
 `admin` on the hub's own freshness rule (hub/roles.py `role_of`: an answer of Discord that is not past its interval and its grace; a role that is not known or not that young is looked up
 once, urgently, and a lookup that does not answer means no). A moderator may not. Unknown, stale, failed: not allowed. The door is shut for everybody when `ANTS_ADMIN_GATE_SECRET` (the
-one setting of the key; the game server reads the same name; `ANTS_HUB_ADMIN_GATE_SECRET`, its old name here, is read when the new one is not set) is absent, shorter than 32 characters,
+one setting of the key; the game server reads the same name) is absent, shorter than 32 characters,
 not printable or the made-up key of the known answer below (the hub still starts; the start line says so). A shut door is not a "no": it answers 503 `door_off` on the page's calls
 too, so that nobody is told that they are not an administrator when the page is simply not on.
 
@@ -59,6 +59,7 @@ TABLE_WORD = {"nopic": "ban", "pic": "unban", "noimages": "ban", "images": "unba
 ACCOUNT_ARGUMENT = re.compile(r"[!-~]{1,40}\Z")
 DIGITS = re.compile(r"[0-9]{1,18}\Z")
 ID_SHAPED = re.compile(r"[0-9]{15,20}\Z")
+_RAW_HEADER = object()
 
 
 def b64(raw):
@@ -151,7 +152,7 @@ class Door:
         if self.key is None:
             return "closed", None, None
         who = await self.hub.identify(headers)
-        if who is None:
+        if who is None or who.kind != "web":
             return "login", None, None
         if self.is_owner(who.account_id):
             return "ok", who, "owner"
@@ -236,7 +237,7 @@ class Door:
     def fail(status, code, headers=None):
         return http.response(status, {"error": code}, headers)
 
-    async def serve(self, request, reader, address):
+    async def serve(self, request, reader, address, client_header=_RAW_HEADER):
         """The bytes of the whole answer to a request for a path under /hub/admin/. The body of a POST is read here (the hub's other pages take none); nothing is asked of Discord before the
         request is known to be well formed and the address is within its limit."""
         try:
@@ -245,7 +246,8 @@ class Door:
                 return self.fail(404, "not_found")
             if "?" in request.path:                                  # (no query at all: not even an empty one)
                 return self.fail(404, "not_found")
-            if path == GATE_PATH and limitmod.address_key(request.headers.get("x-client-address"), "") == "unknown":
+            header_addr = request.headers.get("x-client-address") if client_header is _RAW_HEADER else client_header
+            if path == GATE_PATH and limitmod.address_key(header_addr, "") == "unknown":
                 self.address_missing()                              # (the gate is asked once for every request of the page: with no address of the visitor all of them would share one bucket)
                 return self.fail(400, "address")
             if not self.rate.take(address, self.hub.clock()):
@@ -523,6 +525,7 @@ class Door:
             store.ban(target, by, shown, note=(by, "ban", whom, ""))
             if chat.end_ai:
                 chat.end_ai(target)
+            chat.presence.forget(target)
             chat.remove(chat.sockets_of(target), "banned")
             chat.sync_pictures()
         elif name == "unban":
