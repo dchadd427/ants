@@ -659,7 +659,8 @@
               clearInterval(timer);
               const me = await fetchJson(`${WEB_SERVER_URL}/hub/me`, 2500);
               const devUser = me.ok && me.data && me.data.you && me.data.you.name ? String(me.data.you.name) : '';
-              resolve({ ok: Boolean(devUser || (me.ok && me.data && me.data.authenticated)), devUser, mode: 'browser' });
+              const authed = Boolean(devUser && (me.data.authenticated !== false));
+              resolve(authed ? { ok: true, devUser, mode: 'browser' } : { ok: false, canceled: true, mode: 'browser' });
             }
           }, 250);
         });

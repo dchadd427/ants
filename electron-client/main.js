@@ -1380,13 +1380,19 @@ async function fetchHubPlayIdentity(baseUrl) {
   }
 }
 
-async function getDevAuthUser(baseUrl) {
+async function verifyAuthenticatedHubSession(baseUrl) {
   try {
     const identity = await fetchHubPlayIdentity(baseUrl);
-    return identity && identity.name ? identity.name : '';
-  } catch (_err) {
-    return '';
-  }
+    if (identity && identity.name) {
+      return { authed: true, name: identity.name };
+    }
+  } catch (_err) {}
+  return { authed: false, name: '' };
+}
+
+async function getDevAuthUser(baseUrl) {
+  const verified = await verifyAuthenticatedHubSession(baseUrl);
+  return verified.authed ? verified.name : '';
 }
 
 async function hasHubAuthCookie(baseUrl) {
@@ -1507,9 +1513,11 @@ async function loginDiscord() {
       if (p.startsWith('/hub/login') || p.startsWith('/hub/callback')) return;
       checking = true;
       try {
-        if (p === '/' || p.startsWith('/hub/') || (await hasHubAuthCookie(baseUrl))) {
-          const devUser = IS_DEV_SERVER ? await getDevAuthUser(baseUrl) : '';
-          finish({ ok: true, devUser });
+        if (p === '/' || p.startsWith('/hub/')) {
+          const verified = await verifyAuthenticatedHubSession(baseUrl);
+          if (verified.authed) {
+            finish({ ok: true, devUser: IS_DEV_SERVER ? verified.name : '' });
+          }
         }
       } finally {
         checking = false;
@@ -1527,9 +1535,12 @@ async function loginDiscord() {
       if (authWindow === win) authWindow = null;
       win = null;
       if (!settled) {
-        const authed = await hasHubAuthCookie(baseUrl);
-        const devUser = authed && IS_DEV_SERVER ? await getDevAuthUser(baseUrl) : '';
-        finish(authed ? { ok: true, devUser } : { ok: false, canceled: true });
+        const verified = await verifyAuthenticatedHubSession(baseUrl);
+        finish(
+          verified.authed
+            ? { ok: true, devUser: IS_DEV_SERVER ? verified.name : '' }
+            : { ok: false, canceled: true }
+        );
       }
     });
 
