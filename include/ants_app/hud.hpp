@@ -14,6 +14,7 @@
 #include "ants_app/renderer.hpp"
 #include "ants_app/config_store.hpp"
 #include "ants_app/countdown_card.hpp"
+#include "ants_app/game_menu.hpp"
 #include "ants_app/health_marks.hpp"
 #include "ants_app/hud_3d.hpp"
 #include "ants_app/hud_art.hpp"
@@ -303,6 +304,9 @@ public:
     }
     /// The transcript the original writes to chat.txt when the program ends: "date @ time", a blank line, then "header body" per entry
     std::string chat_transcript(const std::string& date_time) const;
+    /// Match chat display filter (Settings -> Interface -> Match chat): All chat or Team only. News Flashes always stay visible; stored history is preserved.
+    void set_chat_filter(game_menu::ChatFilter filter);
+    game_menu::ChatFilter chat_filter() const noexcept { return chat_filter_; }
 
     // Team state: the [Team] button and the team destination of Enter exist while the local player has an ally
     bool is_on_team() const noexcept { return is_on_team_; }
@@ -357,7 +361,8 @@ public:
     bool is_input_captured() const noexcept;
     /// The step of the edge scroll at a pointer position (edge_scroll.hpp), in SCREEN pixels, for the camera's zoom: the same distance on the screen at every zoom (the camera moves by
     /// step / zoom world pixels). `rate` is the scroll setting 0 .. 99; the map is map_tiles_w x map_tiles_h tiles. At the zoom 1 it is edge_scroll_step with the camera's world origin.
-    EdgeScroll edge_step(const ViewportCamera& camera, int32_t x, int32_t y, int32_t rate, int32_t map_tiles_w, int32_t map_tiles_h) const noexcept;
+    EdgeScroll edge_step(const ViewportCamera& camera, int32_t x, int32_t y, int32_t rate, int32_t map_tiles_w, int32_t map_tiles_h,
+                         int32_t inner_width = detail::kInnerWidth) const noexcept;
     /// May the wheel or the middle button change the zoom of the view now? Not while a dialog or a page is open (options, quick help, quit, alliance, "get ready"), not while a press holds
     /// the mouse (a rubber band, the minimap, a button, the right button, the chat log's drag): a zoom in the middle of a drag would move the world under it. The position is the
     /// caller's (over_map: the pointer must be over the map view, not over a panel).
@@ -677,6 +682,8 @@ private:
         std::string header;                    // "Name:" ...
         std::string body;                      // the message, at most 100 characters
         uint8_t color{5};                     // 0 .. 3 the team colors, 4 a news flash
+        bool team_only{false};                 // true for team-only chat ("(To Teammate):")
+        bool is_news{false};                   // true for News Flash / system notices (always visible)
         uint32_t posted_ms{0};                // clock_ms() when posted (drives gentle recency fade in 3D HUD)
         int32_t top{0};                        // the top in the log: the bottom of the entry before plus one
         int32_t header_h{0};                   // the header label's height (one line)
@@ -684,6 +691,12 @@ private:
         std::vector<std::string> body_lines;   // the body wrapped at 126 px
         int32_t bottom() const noexcept { return top + header_h + body_h; }
     };
+    game_menu::ChatFilter chat_filter_{game_menu::ChatFilter::All};
+    bool chat_entry_visible(const ChatEntry& entry) const noexcept {
+        return chat_filter_ == game_menu::ChatFilter::All || entry.team_only || entry.is_news;
+    }
+    bool has_visible_chat_entries() const noexcept;
+    void visible_chat_activity_summary(size_t& out_count, uint32_t& out_newest_ms) const noexcept;
     std::vector<ChatEntry> chat_entries_{};
     std::deque<std::string> chat_log_{};       // the display lines: a header line, then the body lines, of every entry
     std::deque<uint8_t> chat_line_color_{};   // parallel to chat_log_ (see get_chat_line_color)
@@ -834,7 +847,7 @@ private:
     void voice_attack(sim::AntType type);                              // attack order: "Attack!"
     void voice_special(sim::AntType type, size_t ants_ordered);        // special order: text only for exactly one thief or fire ant
     void render_status_line(IRenderer& renderer) const;
-    void push_chat_entry(std::string header, const std::string& message, uint8_t header_color);
+    void push_chat_entry(std::string header, const std::string& message, uint8_t header_color, bool team_only = false, bool is_news = false);
     void layout_chat_entry(ChatEntry& entry, int32_t top) const;
     void append_chat_display_lines(const ChatEntry& entry);
     void relayout_chat(int32_t old_view_h = -1);

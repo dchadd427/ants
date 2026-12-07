@@ -1,6 +1,7 @@
 #include "ants_app/application.hpp"
 #include "ants_app/app_icon.hpp"
 #include "ants_app/net_overlay.hpp"
+#include "ants_app/render3d/renderer_3d.hpp"
 #include "ants_app/version.hpp"
 #include "ants_ai/bot.hpp"
 #include "ants_net/address.hpp"
@@ -259,7 +260,9 @@ bool Application::init(const ApplicationConfig& config) {
 #else
     base_win_flags |= SDL_WINDOW_ALLOW_HIGHDPI;
 #endif
-    if (config_.fullscreen) base_win_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+    if (config_.fullscreen && display_mode_ == game_menu::DisplayMode::Borderless) {
+        base_win_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+    }
     if (config_.headless)   base_win_flags = SDL_WINDOW_HIDDEN;
 
     window_created_ = initial_window_rect();                 // (the shape of the picture that it will show: no frame is ever shown in another shape)
@@ -286,6 +289,11 @@ bool Application::init(const ApplicationConfig& config) {
                                        : app_icon::set_window_icon_3d(window_, config_.data_root);
 #endif
         apply_window_layout();
+#if !defined(__EMSCRIPTEN__)
+        if (!config_.headless && config_.fullscreen && display_mode_ == game_menu::DisplayMode::Fullscreen) {
+            apply_display_mode(game_menu::DisplayMode::Fullscreen, resolution_w_, resolution_h_, false);
+        }
+#endif
         if (!config_.headless) {
             SDL_RaiseWindow(window_);
             update_mouse_grab();
@@ -323,6 +331,7 @@ bool Application::init(const ApplicationConfig& config) {
         std::cerr << "[Application] Failed to initialize Window / Renderer: " << SDL_GetError() << std::endl;
         return false;
     }
+    refresh_display_resolutions();
 
     renderer_->set_canvas_size(canvas_width_of(aspect_), canvas_height_of(aspect_));         // SDL's logical size: the picture that the window shows
     layout_ = ScreenLayout::with_size(canvas_width_of(aspect_), canvas_height_of(aspect_)); // the match screen is as big as the canvas (the original's own screen for 4:3, the wide frame for 16:9)
@@ -331,6 +340,10 @@ bool Application::init(const ApplicationConfig& config) {
     renderer_->set_layout(layout_);
     renderer_->set_level(current_level_);
     renderer_->set_lighting_preset_3d(config_.lighting_preset);
+    storm_session_seed_ = config_.headless
+        ? config_.random_seed
+        : static_cast<uint32_t>(now_counter() ^ (static_cast<uint64_t>(config_.random_seed) * 0x9E3779B97F4A7C15ull));
+    renderer_->set_storm_seed_3d(storm_session_seed_);
     renderer_->set_custom_team_colors(config_.custom_team_colors);
 
     if (config_.view_mode == ApplicationConfig::ViewMode::View3D) {
@@ -545,6 +558,7 @@ bool Application::init(const ApplicationConfig& config) {
 #endif
     if (menu_enabled_) init_start_menu();
     start_online_services_if_needed();
+    init_map_catalog_services();
     play_pending_ = config_.play_at_once && !networked && !menu_enabled_;      // --play: a game of this machine, without the menu, starts its map at the first visit of the setup screen
 
     // --audio-focus: a window that opened behind the others never receives "focus lost": it starts silent and holds its music until it gets the focus
@@ -652,6 +666,7 @@ void Application::shutdown() {
     finish_recording();                                   // (a match that the program ends in the middle of: its file, as for any match that is left)
     if (menu_enabled_) start_menu_.flush();
     stop_online_services();
+    stop_map_catalog_services();
 #if defined(__APPLE__) && !defined(__EMSCRIPTEN__)
     if (presentation_hidden_) {                           // (closed inside a fullscreen Space that the game made the Dock and the menu bar leave: the system's own behaviour comes back)
         presentation_hidden_ = false;
@@ -667,6 +682,7 @@ void Application::shutdown() {
     if (net_) net_->leave();                              // the others see a clean goodbye, not a dead connection
 
     midi_player_.shutdown();
+    audio_mixer_.set_storm_ambience(false);
     audio_mixer_.shutdown_sdl_audio();
     menu_backdrop_3d_.deactivate();
 
@@ -736,6 +752,7 @@ void Application::run_frame_with_delta(float delta_time) {
 
     pump_network(net_delta_time);               // a network match has no pause: it keeps running while the window is in the background
     sync_online_services();
+    poll_map_catalog_services();
 
     if ((state_ == AppState::StartMenu || state_ == AppState::OnlineLobbies) && use_ui_3d()) {
         menu_backdrop_3d_.update(delta_time);
@@ -769,6 +786,7 @@ void Application::run_frame_with_delta(float delta_time) {
     }
 
     render_frame();
+    update_storm_atmosphere(delta_time);
 
     if (config_.headless && config_.screenshot_path.empty()) {
         if (++headless_frame_count_ >= 10) {
@@ -784,6 +802,44 @@ void Application::run_frame() {
     last_frame_time_ = current_time;
 
     run_frame_with_delta(delta_time);
+}
+
+void Application::update_storm_atmosphere(float dt) {
+    const bool storm_active =
+        (state_ == AppState::Playing) &&
+        !scorecard_.is_open() &&
+        !catch_up_screen_active() &&
+        !is_paused_ &&
+        !music_held_ &&
+        renderer_ != nullptr &&
+        renderer_->is_view_3d_active() &&
+        renderer_->lighting_preset_3d() == render3d::LightingPreset::Storm;
+    audio_mixer_.set_storm_ambience(storm_active);
+    if (!storm_active) {
+        storm_was_active_ = false;
+        storm_thunder_delay_sec_ = -1.0f;
+        return;
+    }
+    const float render_t = renderer_->animation_time_sec();
+    const render3d::StormLightningSample sample = render3d::evaluate_storm_lightning(render_t, storm_session_seed_);
+    if (!storm_was_active_) {
+        storm_was_active_ = true;
+        storm_last_strike_index_ = sample.strike_index;
+        storm_thunder_delay_sec_ = -1.0f;
+        return;
+    }
+    if (sample.strike_index > storm_last_strike_index_) {
+        storm_last_strike_index_ = sample.strike_index;
+        storm_thunder_delay_sec_ = sample.thunder_delay_sec;
+        storm_pending_thunder_intensity_ = sample.thunder_intensity;
+    }
+    if (storm_thunder_delay_sec_ >= 0.0f) {
+        storm_thunder_delay_sec_ -= dt;
+        if (storm_thunder_delay_sec_ <= 0.0f) {
+            storm_thunder_delay_sec_ = -1.0f;
+            audio_mixer_.trigger_storm_thunder(storm_pending_thunder_intensity_);
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------------------------

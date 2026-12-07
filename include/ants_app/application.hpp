@@ -49,6 +49,7 @@
 #include "ants_app/local_teams.hpp"
 #include "ants_app/midi_player.hpp"
 #include "ants_app/others_view.hpp"
+#include "ants_app/map_catalog_client.hpp"
 #include "ants_app/map_fetch.hpp"
 #include "ants_app/map_select.hpp"
 #include "ants_app/map_select_3d.hpp"
@@ -86,7 +87,9 @@ struct ApplicationConfig {
     int window_width{1280};  // the classic canvas at 2x: the size that the window is created with; a 16:9 game is given its own first window right after (apply_window_layout)
     int window_height{960};
     bool fullscreen{false};
-    bool fullscreen_given{false};  // --fullscreen or --windowed passed on the command line (overrides the remembered `fullscreen` setting for this run)
+    bool fullscreen_given{false};  // --fullscreen, --borderless, --windowed or --display-mode passed on the command line (overrides remembered display_mode/fullscreen for this run)
+    game_menu::DisplayMode display_mode{game_menu::DisplayMode::Borderless};
+    bool display_mode_given{false};
     /// --aspect NAME, a name of a row of the shape table (canvas_layout.hpp kAspectTable: 4:3, 3:2, 16:10, 16:9, 20:9, 21:9, 32:9) (the settings key `aspect` when the command line does not say): the shape of the picture (the web page's selector changes it while the game runs:
     /// Application::set_aspect). 4:3 is the original's fixed 640 x 480 canvas; every other row is 960 x 540 or more (3:2 960 x 640, 16:10 960 x 600, 20:9 1200 x 540, 21:9 1260 x 540, 32:9 1920 x 540: the 16:9 match screen with a taller or a wider map view; each page is the
     /// 960 x 540 one, centred in the canvas); 16:9 is a fixed 960 x 540 canvas, in which the match screen is the wide frame (a 762 x 500 map view, the right panel pinned to the right edge: shell_layout.hpp) and every screen outside a match is
@@ -127,7 +130,9 @@ struct ApplicationConfig {
     enum class ViewMode : uint8_t { View2D, View3D };
     ViewMode view_mode{ViewMode::View2D};
     bool view_mode_given{false};
-    std::string lighting_preset{"day"};               // --lighting day|sunset|night|twilight|overcast (3D world lighting preset)
+    std::string lighting_preset{"day"};               // --lighting day|sunset|night|twilight|overcast|storm (3D world lighting preset)
+    float start_sky_phase{0.0f};                      // --start-sky-phase 0..1 (optional deterministic Start Menu diurnal sky phase)
+    bool start_sky_phase_given{false};
     /// --quality low | medium | high (the settings key `graphics_quality` when the command line does not say): 3D graphics quality (0 = Low, 1 = Medium, 2 = High).
     int32_t graphics_quality{game_menu::kDefaultGraphicsQuality};
     bool graphics_quality_given{false};
@@ -469,6 +474,9 @@ public:
     int game_menu_get(int what);
     bool game_menu_set(int id, int value, bool save = true);     // save false: heard now and not yet written (a slider that is dragged: the release keeps it)
     bool game_menu_do(int action);
+    std::vector<std::string> game_menu_choices(int id);
+    bool game_menu_enabled(int id) const;
+    game_menu::DisplayMode current_display_mode() const noexcept;
     void game_menu_set_open(bool open);
     bool game_menu_is_open() const noexcept { return game_menu_open_; }
     const std::string& game_menu_describe();
@@ -943,6 +951,13 @@ private:
     std::unique_ptr<MapFetcher> map_fetcher_;             // see set_map_fetcher
     bool map_fetcher_injected_{false};                    // true when a test injected map_fetcher_ via set_map_fetcher()
     std::string map_fetcher_base_url_;                    // HTTP(S) origin currently bound to native map_fetcher_
+    MapCatalogClient map_catalog_;                        // live /maps/all catalog backed by <map_cache>/catalog.json
+    MapThumbFetcher map_thumb_fetcher_;                   // prioritized async 640x640 HD map thumbnail fetcher
+    uint64_t last_map_catalog_gen_{0};                    // last MapCatalogSnapshot::generation merged into map_select_3d_
+    std::string map_catalog_base_url_;                    // HTTP(S) origin currently bound to map_catalog_ & map_thumb_fetcher_
+    std::string pending_setup_map_name_;                  // remote map .lvl currently downloading after Match Setup Start
+    uint64_t pending_setup_map_hash_{0};                  // expected FNV-1a 64 hash for pending_setup_map_name_
+    bool pending_setup_map_net_host_{false};              // true when pending_setup_map_name_ came from direct-host Start
     std::string map_wait_;                                // the Start's map that is being fetched (the match loads when it is here), else empty
     std::string map_asked_;                               // the room's map that was asked for ahead of the Start
     bool map_asked_failed_{false};                        // true if the last fetch attempt for map_asked_ failed
@@ -961,6 +976,8 @@ private:
     bool last_dir_loading_{false};                        // last LobbyDirectorySnapshot::loading pushed to OnlineLobbies3D
     std::string last_hub_error_key_;                      // dedup key for Hub error toast forwarding
     HubPresence last_hub_presence_{"", "", -1, false};    // last presence sent to /hub/ws (sentinel forces first send)
+    std::string last_hub_color_room_;                     // active room subscribed via /hub/ws room_colors_sync
+    uint64_t last_hub_room_colors_gen_{0};                // last HubSnapshot::room_colors_generation applied
     std::string last_applied_play_pass_;                  // last Protocol 29 play.pass applied in-room
     std::string current_room_code_;                       // active server room code (host, join, rejoin, or --room)
     uint32_t last_public_refresh_ms_{0};                  // SDL_GetTicks() of last 15-min public lobby visibility refresh
@@ -985,6 +1002,7 @@ private:
         std::optional<net::CreateBlock> create;           // hosting: the room that the server makes from the first Hello (protocol 15: make_create_block of the Host panel's choices)
         net::FillPlan initial_fill{};                     // lobby bootstrap: initial bot fill plan sent in PlanMsg after takeover
         LocalTeams initial_teams{};                       // lobby bootstrap: initial teams sent in PlanMsg after takeover
+        std::string initial_title;                        // lobby bootstrap: initial custom room title sent in PlanMsg after takeover
         std::unique_ptr<net::NetGame> bootstrap_net;      // temporary kClientPage connection held open until kClientGame take_over completes
         double elapsed_ms{0.0};                           // how long the attempt has taken (its time limit, menu_connect_timeout_ms)
         bool rejoin{false};                               // "Rejoin your match": the join shows the key of the seat that this machine had (the room is `room`, the server is `server`, which need not be the menu's own)
@@ -1036,6 +1054,9 @@ private:
     void stop_online_services();                          // stops hub_client_ and lobby_directory_ cleanly on shutdown
     void sync_online_services();                          // per-frame sync of HubSnapshot, LobbyDirectorySnapshot, presence & Protocol 29 play pass
     void sync_hub_presence();                             // updates /hub/ws presence ("look" | "wait" | "play") on state transitions
+    void apply_custom_team_colors(const CustomTeamColors& colors, bool broadcast_hub);
+    void swap_custom_team_colors(uint8_t from, uint8_t to, bool broadcast_hub);
+    void sync_hub_room_colors(const HubSnapshot& hub);
     void hub_action_send_chat(const std::string& text);
     void hub_action_sign_in();
     void hub_action_reopen_login();
@@ -1049,7 +1070,8 @@ private:
     void apply_online_lobbies_action(const ui_3d::OnlineLobbiesAction& act);
     void update_start_menu(float dt);                     // the menu's clock, what it asked for, its connection (once per frame, from pump_network)
     void process_menu_request(const MenuRequest& request);
-    void begin_lobby_host(int slot, bool is_private, int map_idx, int players, const net::FillPlan& fill, const LocalTeams& teams, const std::string& name);
+    void begin_lobby_host(int slot, bool is_private, int map_idx, int players, const net::FillPlan& fill, const LocalTeams& teams, const std::string& name,
+                          const std::string& room_title = std::string());
     void begin_lobby_join(const std::string& room_code, const std::string& name);
     bool start_bootstrap_connect();
     bool start_takeover_connect(uint8_t seat, const net::SeatKey& key);
@@ -1082,6 +1104,12 @@ private:
     void poll_map_fetch();                                // once a frame of a room: the room's map is asked for ahead of the Start, and a Start that waits for its map is carried on or failed
     std::string effective_map_server_url() const;         // --map-server, else http(s)://host[:port] derived from --join-url / --server
     void retarget_map_fetcher_for_server(const ServerAddress& server); // binds native map_fetcher_ to target server's HTTP(S) origin before online host/join
+    void init_map_catalog_services();                     // loads <map_cache>/catalog.json and starts live /maps/all + HD thumb fetcher
+    void stop_map_catalog_services();                     // stops map_catalog_ & map_thumb_fetcher_ cleanly on shutdown
+    void poll_map_catalog_services();                     // merges live catalog updates, invalidates ready PNG thumbs, polls on-demand Start fetch
+    void start_map_select_3d_match(const std::string& map_path_or_name); // starts match immediately or fetches remote .lvl on demand
+    std::string resolve_map_thumb_for_ui(const std::string& filename, uint64_t hash, bool high_priority,
+                                         const std::string& thumb_url_hint = {});
     std::string effective_map_cache_dir() const;          // --map-cache, else <settings_dir>/maps_cache on desktop (maps_dir on web / bare headless)
     std::vector<std::string> map_search_dirs() const;     // maps_dir -> map_cache_dir -> <data_root>/Community-Maps
     std::string resolve_local_map_path(const std::string& name_or_path, uint64_t expected_hash = 0) const;
@@ -1096,7 +1124,7 @@ private:
     void net_start_from_setup(const std::string& map_path);
     void net_request_start();                             // START of the leader of a server's room: the request goes to the server; the can't-go cue when there is nobody to play with
     void net_move_seat(uint8_t seat);                     // a press on a player's row of the leader's screen (protocol 14): the request goes to the server, and the plan's bots follow the room's answer
-    void net_move_seat(uint8_t from, uint8_t to);         // targeted color move / swap from 3D Match Setup (direct host via NetGame::move_seat, or server leader via SeatMoveMsg)
+    bool net_move_seat(uint8_t from, uint8_t to);         // targeted color move / swap from 3D Match Setup (direct host via NetGame::move_seat, or server leader via SeatMoveMsg)
     void sync_room_view();
     void render_net_overlay();
     void render_catch_up_screen();                        // the loading screen's picture with "Catching up N%" instead of the match (page_layout.hpp)
@@ -1163,12 +1191,26 @@ private:
     void apply_match_zoom();                              // a match starts: the camera takes the remembered level if the kind of match and the map offer it, else 1
     void enforce_zoom_limits();                           // every frame: the camera's zoom inside zoom_limits() and the map's limit (no zoom while the offscreen target cannot be made), one report when that failure begins
     bool zoom_failure_reported_{false};                   // enforce_zoom_limits has said that the target cannot be made (for this failure)
-    void choose_fullscreen();                             // --fullscreen / --windowed, else the settings' key `fullscreen` (default: on for matches, menus stay windowed)
-    void apply_match_fullscreen(bool enter);              // enters borderless fullscreen when a match starts (unless windowed mode is chosen) and restores windowed menus on return
+    void choose_fullscreen();                             // --display-mode / --fullscreen / --borderless / --windowed, else settings `display_mode` / legacy `fullscreen`
+    void apply_match_fullscreen(bool enter);              // enters borderless fullscreen when a match starts (unless display_mode was explicitly set or windowed) and restores windowed menus on return
+    void refresh_display_resolutions();                   // enumerates unique SDL display modes (>= 640x480) sorted descending, with fallback presets when headless/dummy
+    int current_resolution_index() const;                 // index into display_resolutions_ for kResolution
+    bool apply_display_mode(game_menu::DisplayMode mode, int32_t w, int32_t h, bool persist);
     bool active_match_windowed_grab() const noexcept;     // true when an interactive non-grid match is actively playing with no menu/modal open (confines mouse in windowed mode)
     void update_mouse_grab();                             // fullscreen or active windowed match: SDL keeps the pointer in the window while focused (native builds)
+    struct DisplayResolution {
+        int32_t w{0};
+        int32_t h{0};
+        int32_t refresh_hz{0};
+    };
     bool match_fullscreen_wanted_{true};                  // remembered display preference for matches (persisted under `fullscreen=on|off`)
     bool auto_fullscreen_active_{false};                  // true when fullscreen was entered automatically on match start so returning to menus restores windowed mode
+    game_menu::DisplayMode display_mode_{game_menu::DisplayMode::Borderless};
+    game_menu::DisplayMode last_fullscreen_mode_{game_menu::DisplayMode::Borderless};
+    bool display_mode_explicit_{false};                   // true once display_mode was explicitly set (settings.ini or Settings menu or CLI): applies to both menus and matches
+    int32_t resolution_w_{0};
+    int32_t resolution_h_{0};
+    std::vector<DisplayResolution> display_resolutions_;
     bool page_fullscreen_{false};                         // the browser build: the page's fullscreen, as the page says it (ants_set_page_fullscreen)
 #if defined(__APPLE__)
     bool presentation_hidden_{false};                     // macOS: the game has made the Dock and the menu bar leave the fullscreen Space that the window is in (update_mouse_grab gives them back)
@@ -1194,6 +1236,7 @@ private:
     void start_intro_music();
     void close_music();
     void hold_music(bool hold);               // --audio-focus: pause / continue the music with the window's focus
+    void update_storm_atmosphere(float dt);   // syncs Rain Storm stereo ambience & delayed thunder rumble to active 3D gameplay
     void play_startup_sound();
     void render_loading_screen();
     void render_quick_help_screen();
@@ -1228,6 +1271,11 @@ private:
     bool music_open_{false};            // the sequencer device is open (the intro or a piece was started and not closed): its end starts the next random piece
     bool music_resume_on_activate_{false};   // the device was open when the program was deactivated (0x5588)
     bool music_held_{false};            // --audio-focus: the window has no focus, its music is held (paused), not closed
+    uint32_t storm_session_seed_{0u};
+    uint32_t storm_last_strike_index_{0u};
+    float storm_thunder_delay_sec_{-1.0f};
+    float storm_pending_thunder_intensity_{0.68f};
+    bool storm_was_active_{false};
 
     // Smoothed FPS Display and Frametime Sparkline
     static constexpr size_t SPARKLINE_SAMPLES = 36;

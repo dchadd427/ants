@@ -430,10 +430,10 @@ class TheText(unittest.TestCase):
         policy = re.search(r'add_header Content-Security-Policy "([^"]+)" always;', page).group(1)
         directives = dict((d.split(" ", 1)[0], d.split(" ", 1)[1] if " " in d else "") for d in policy.split("; "))
         self.assertEqual(directives, {"default-src": "'self'", "script-src": "'self' 'wasm-unsafe-eval'", "style-src": "'self' 'unsafe-inline'", "img-src": "'self' data: blob:", "connect-src": "'self' $ants_ws_sources", "object-src": "'none'",
-                                      "base-uri": "'none'", "frame-ancestors": "'none'"})
+                                      "base-uri": "'none'", "frame-ancestors": "'self'"})
         self.assertNotIn("'unsafe-eval'", policy)
         self.assertNotRegex(policy, r"script-src[^;]*unsafe-inline")                         # (no inline script, ever)
-        for header in ('add_header X-Frame-Options "DENY" always;', 'add_header Referrer-Policy "no-referrer" always;', 'add_header Cache-Control "no-cache, must-revalidate" always;',
+        for header in ('add_header X-Frame-Options "SAMEORIGIN" always;', 'add_header Referrer-Policy "no-referrer" always;', 'add_header Cache-Control "no-cache, must-revalidate" always;',
                        'add_header Cross-Origin-Opener-Policy "same-origin" always;', 'add_header Cross-Origin-Embedder-Policy "require-corp" always;', 'add_header X-Content-Type-Options "nosniff" always;'):
             self.assertIn(header, page)
         # the page is the file that the extension rule would serve: the exact rule is in front of it, so the headers above are the ones the page gets
@@ -517,8 +517,8 @@ class TheBlocksRun(unittest.TestCase):
         policy = names(headers, "content-security-policy")
         self.assertEqual(len(policy), 1)
         self.assertIn("script-src 'self' 'wasm-unsafe-eval'", policy[0])
-        self.assertIn("frame-ancestors 'none'", policy[0])
-        self.assertEqual(names(headers, "x-frame-options"), ["DENY"])
+        self.assertIn("frame-ancestors 'self'", policy[0])
+        self.assertEqual(names(headers, "x-frame-options"), ["SAMEORIGIN"])
         self.assertEqual(names(headers, "referrer-policy"), ["no-referrer"])
         self.assertEqual(names(headers, "cache-control"), ["no-cache, must-revalidate"])
         self.assertEqual(names(headers, "x-content-type-options"), ["nosniff"])

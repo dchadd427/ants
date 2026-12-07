@@ -136,21 +136,21 @@ int main() {
     std::cout << "=== Rules number 14 of the original's game and 15 of 187: the path manager's answers after the commands ===\n";
     const assets::LevelData level = scenario::level();
 
-    TEST_CASE("RP18.1 The original's game is recorded under 14 and played under 5, 8, 9, 13 and 14; 187 under 15 and 6, 7, 10, 11, 12 and 15; only 14 and 15 give the path manager's answers after the commands; a refusal names all eleven") {
-        ASSERT_TRUE(kSimRules == 14 && kSimRulesBeforeCantGo == 13 && kSimRulesCantGoFirst == 14 && kSimRulesBeforeEmptyRecord == 9 && kSimRulesBeforeFireWall == 8 && kSimRulesBeforeLastSide == 5);
-        ASSERT_TRUE(kSimRulesMode187 == 15 && kSimRulesMode187BeforeCantGo == 12 && kSimRulesMode187BeforeNoDrops == 11 && kSimRulesMode187BeforeEndFix == 10 && kSimRulesMode187BeforeFireWall == 7 && kSimRulesMode187Heal == 6 && kSimRulesNewest == 15);
-        ASSERT_TRUE(sim_rules_for_mode(0) == 14 && sim_rules_for_mode(1) == 15);
-        for (uint16_t rules = 0; rules < 18; ++rules) {
-            ASSERT_EQ(plays_mode_rules(0, rules), rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14);
-            ASSERT_EQ(plays_mode_rules(k187, rules), rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15);
+    TEST_CASE("RP18.1 The original's game is recorded under 16 and played under 5, 8, 9, 13, 14 and 16; 187 under 17 and 6, 7, 10, 11, 12, 15 and 17; 14 and later give the path manager's answers after the commands; a refusal names all thirteen") {
+        ASSERT_TRUE(kSimRules == 16 && kSimRulesBeforeOrphanWater == 14 && kSimRulesBeforeCantGo == 13 && kSimRulesCantGoFirst == 14 && kSimRulesBeforeEmptyRecord == 9 && kSimRulesBeforeFireWall == 8 && kSimRulesBeforeLastSide == 5);
+        ASSERT_TRUE(kSimRulesMode187 == 17 && kSimRulesMode187BeforeOrphanWater == 15 && kSimRulesMode187BeforeCantGo == 12 && kSimRulesMode187BeforeNoDrops == 11 && kSimRulesMode187BeforeEndFix == 10 && kSimRulesMode187BeforeFireWall == 7 && kSimRulesMode187Heal == 6 && kSimRulesNewest == 17);
+        ASSERT_TRUE(sim_rules_for_mode(0) == 16 && sim_rules_for_mode(1) == 17);
+        for (uint16_t rules = 0; rules < 20; ++rules) {
+            ASSERT_EQ(plays_mode_rules(0, rules), rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16);
+            ASSERT_EQ(plays_mode_rules(k187, rules), rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17);
             ASSERT_EQ(path_answers_after_commands_rules(rules), rules >= 14);
         }
-        ASSERT_EQ(played_rules_text(), std::string("5, 6, 7, 8, 9, 10, 11, 12, 13, 14 and 15"));
+        ASSERT_EQ(played_rules_text(), std::string("5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 and 17"));
         Header head;
         head.map_name = "TINY.LVL";
         head.roster = 0x0F;
-        ASSERT_EQ(head.sim_rules, 14);                                                       // (a head that nobody changed is a head of the original's game now)
-        for (const uint16_t rules : {uint16_t{5}, uint16_t{8}, uint16_t{9}, uint16_t{13}, uint16_t{14}}) {
+        ASSERT_EQ(head.sim_rules, 16);                                                       // (a head that nobody changed is a head of the original's game now)
+        for (const uint16_t rules : {uint16_t{5}, uint16_t{8}, uint16_t{9}, uint16_t{13}, uint16_t{14}, uint16_t{16}}) {
             Header h = head;
             h.sim_rules = rules;
             Replay r;
@@ -162,7 +162,7 @@ int main() {
             Replay back;
             ASSERT_TRUE(decode(bytes.data(), bytes.size(), back, error) && back.head.sim_rules == rules && back.head.mode == 0);
         }
-        for (const uint16_t rules : {uint16_t{6}, uint16_t{7}, uint16_t{10}, uint16_t{11}, uint16_t{12}, uint16_t{15}}) {
+        for (const uint16_t rules : {uint16_t{6}, uint16_t{7}, uint16_t{10}, uint16_t{11}, uint16_t{12}, uint16_t{15}, uint16_t{17}}) {
             Header h = head;
             h.set_mode(k187);
             h.sim_rules = rules;
@@ -179,13 +179,13 @@ int main() {
             Header h = head;                                                                 // (187 under the original's numbers, and the original's under 187's: no file)
             Replay r;
             std::string error;
-            for (const uint16_t rules : {uint16_t{13}, uint16_t{14}}) {
+            for (const uint16_t rules : {uint16_t{13}, uint16_t{14}, uint16_t{16}}) {
                 h.set_mode(k187);
                 h.sim_rules = rules;
                 r.head = h;
                 ASSERT_TRUE(encode(r, error).empty() && !plays_here(h));
             }
-            for (const uint16_t rules : {uint16_t{12}, uint16_t{15}}) {
+            for (const uint16_t rules : {uint16_t{12}, uint16_t{15}, uint16_t{17}}) {
                 h.set_mode(0);
                 h.sim_rules = rules;
                 r.head = h;
@@ -194,29 +194,29 @@ int main() {
         }
         Header plain = head;
         Recorder fresh(plain);
-        ASSERT_TRUE(fresh.replay().head.sim_rules == 14 && fresh.replay().head.mode == 0);
+        ASSERT_TRUE(fresh.replay().head.sim_rules == 16 && fresh.replay().head.mode == 0);
         plain.sim_rules = 13;
         Recorder old(plain);
         ASSERT_EQ(old.replay().head.sim_rules, 13);                                          // (a head that says 13 is recorded as 13: the engine that plays it is set up for it)
         Header foreign = head;
-        foreign.sim_rules = 16;
+        foreign.sim_rules = 18;
         ASSERT_FALSE(plays_here(foreign));
-        ASSERT_TRUE(rules_refusal(foreign).find("simulation rules 5, 6, 7, 8, 9, 10, 11, 12, 13, 14 and 15") != std::string::npos);
+        ASSERT_TRUE(rules_refusal(foreign).find("simulation rules 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 and 17") != std::string::npos);
         // the player of a recording sets the engine's rule up from the head's number
-        for (const uint16_t rules : {uint16_t{5}, uint16_t{8}, uint16_t{9}, uint16_t{13}, uint16_t{14}}) {
+        for (const uint16_t rules : {uint16_t{5}, uint16_t{8}, uint16_t{9}, uint16_t{13}, uint16_t{14}, uint16_t{16}}) {
             sim::SimulationEngine engine;
             Replay r;
             r.head = scenario_head(rules);
             begin_match(engine, r, level, false);
-            ASSERT_EQ(engine.path_answers_after_commands(), rules == 14);
+            ASSERT_EQ(engine.path_answers_after_commands(), rules >= 14);
         }
-        for (const uint16_t rules : {uint16_t{6}, uint16_t{7}, uint16_t{10}, uint16_t{11}, uint16_t{12}, uint16_t{15}}) {
+        for (const uint16_t rules : {uint16_t{6}, uint16_t{7}, uint16_t{10}, uint16_t{11}, uint16_t{12}, uint16_t{15}, uint16_t{17}}) {
             sim::SimulationEngine engine;
             Replay r;
             r.head = scenario_head(rules, k187);
             begin_match(engine, r, level, false);
-            ASSERT_EQ(engine.path_answers_after_commands(), rules == 15);
-            ASSERT_EQ(engine.no_drops_187(), rules >= 12);                                   // (the no-drop rule of 12 is kept by 15: the number of 12 moved to kSimRulesMode187BeforeCantGo)
+            ASSERT_EQ(engine.path_answers_after_commands(), rules >= 15);
+            ASSERT_EQ(engine.no_drops_187(), rules >= 12);                                   // (the no-drop rule of 12 is kept by 15 and 17: the number of 12 moved to kSimRulesMode187BeforeCantGo)
             ASSERT_EQ(engine.end_fix_187(), rules >= 11);
         }
     } TEST_END();
@@ -251,7 +251,7 @@ int main() {
 
     TEST_CASE("RP18.3 The same match recorded under 14 is another match in which the thief walks away and stays on the free tile; each file is another match under the other number") {
         const Made old = make(kSimRulesBeforeCantGo);
-        const Made now = make(kSimRules);
+        const Made now = make(kSimRulesBeforeOrphanWater);
         ASSERT_TRUE(now.error.empty() && !now.file.empty() && old.error.empty());
         ASSERT_TRUE(now.replay.complete && now.replay.head.sim_rules == 14 && plays_here(now.replay.head));
         ASSERT_TRUE(now.hash != old.hash);
@@ -277,13 +277,13 @@ int main() {
         const Outcome now_as_old = play(with_rules(now.replay, 13), level);
         ASSERT_FALSE(now_as_old.ok);
         // and a number nobody plays is not played at all
-        ASSERT_FALSE(play(with_rules(now.replay, 16), level).ran);
+        ASSERT_FALSE(play(with_rules(now.replay, 18), level).ran);
         ASSERT_FALSE(play(with_rules(now.replay, 12), level).ran);
     } TEST_END();
 
     TEST_CASE("RP18.4 Game mode 187 under 12 plays as the build before made of it, under 15 it has the rule and, with no refused walk of an event in the match, plays alike; the numbers of the other mode are no files") {
         const Made old = make(kSimRulesMode187BeforeCantGo, k187);
-        const Made now = make(kSimRulesMode187, k187);
+        const Made now = make(kSimRulesMode187BeforeOrphanWater, k187);
         ASSERT_TRUE(old.error.empty() && now.error.empty() && !old.file.empty() && !now.file.empty());
         ASSERT_TRUE(old.replay.head.sim_rules == 12 && old.replay.head.mode == k187 && plays_here(old.replay.head));
         ASSERT_TRUE(now.replay.head.sim_rules == 15 && now.replay.head.mode == k187 && plays_here(now.replay.head));
@@ -304,7 +304,7 @@ int main() {
     } TEST_END();
 
     TEST_CASE("RP18.5 A copy of the engine in the middle of the match keeps the rule of its number and plays on to the same hash, under 14 and under 13 (a client's predicted engine is such a copy)") {
-        for (const uint16_t rules : {kSimRules, kSimRulesBeforeCantGo}) {
+        for (const uint16_t rules : {kSimRulesBeforeOrphanWater, kSimRulesBeforeCantGo}) {
             sim::SimulationEngine engine;
             engine.set_game_mode(sim::GameMode::HighestScore);
             engine.set_path_answers_after_commands(path_answers_after_commands_rules(rules));
@@ -323,7 +323,7 @@ int main() {
                 step(copy);
                 ASSERT_TRUE(engine.state_hash() == copy.state_hash());
             }
-            ASSERT_EQ(copy.path_answers_after_commands(), rules == kSimRules);
+            ASSERT_EQ(copy.path_answers_after_commands(), rules == kSimRulesBeforeOrphanWater);
             ASSERT_EQ(engine.path_answers_after_commands(), copy.path_answers_after_commands());
         }
     } TEST_END();

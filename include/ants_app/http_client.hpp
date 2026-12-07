@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -94,6 +95,10 @@ struct HttpResponse {
         return std::string(reinterpret_cast<const char*>(body.data()), body.size());
     }
 };
+
+/// Process-wide leaf mutex serializing ants_net TlsClient & tls_random calls across ants_app threads
+/// (vendored ants_mbedtls / tf-psa-crypto is compiled without MBEDTLS_THREADING_C).
+std::mutex& app_tls_mutex() noexcept;
 
 /// Performs a single blocking-with-deadline HTTP/HTTPS request over ants_net TcpStream + TlsClient.
 /// Never sends Origin, Cookie, or Sec-Fetch-Site headers; checks stop_flag frequently for clean cancellation.

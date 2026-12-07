@@ -178,6 +178,26 @@ target_include_directories(test_rules_cantgo PRIVATE
 
 add_test(NAME test_rules_cantgo COMMAND test_rules_cantgo)
 
+# The rules number 16 of the original's game and 17 of 187 (run_tests.sh suite 2.29.10): 14 and 15 (and earlier) keep 1998 Block-4 solidity on orphaned water tiles, 16 and 17 skip setting static_solid on orphaned water Block-4 records.
+add_executable(test_rules_orphan_water
+    test_rules_orphan_water.cpp
+)
+
+target_link_libraries(test_rules_orphan_water PRIVATE
+    ants_replay
+    ants_net
+    ants_sim
+    ants_assets
+    ants_test_paths
+)
+
+target_include_directories(test_rules_orphan_water PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+    ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+add_test(NAME test_rules_orphan_water COMMAND test_rules_orphan_water)
+
 # A replay file of your own, opened on the website (run_tests.sh suite 2.29.6): the limit on the starting ants of a map that a file carries, and the recording kept in tests/data plays to its last hash.
 add_executable(test_replay_own_file
     test_replay_own_file.cpp

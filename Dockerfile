@@ -56,10 +56,11 @@ RUN python3 -m tools.ant_models.build_game_pack --out models_3d_pack --quiet && 
         test -s "models_3d_pack/${f}" || exit 1; \
     done
 
-# Render 100% original 3D community & official map previews (WebP + PNG) from .LVL layouts using our procedural 3D map atlas (ZERO legacy 2D previews).
-RUN python3 tools/render_map_preview_3d.py --batch-dir Community-Maps --batch-out community_previews_3d --size 300 --formats webp,png --atlas-dir assets/ui_3d/mapmaker_atlas_3d && \
-    python3 tools/render_map_preview_3d.py --batch-dir assets/maps --batch-out community_previews_3d --size 300 --formats webp,png --atlas-dir assets/ui_3d/mapmaker_atlas_3d && \
-    [ "$(find community_previews_3d -name '*.webp' | wc -l)" -ge 500 ]
+# Render 100% original 640x640 HD 3D community & official map previews (WebP + PNG) from .LVL layouts using our procedural 3D map atlas (ZERO legacy 2D previews).
+RUN python3 tools/render_map_preview_3d.py --batch-dir Community-Maps --batch-out community_previews_3d --size 640 --formats webp,png --atlas-dir assets/ui_3d/mapmaker_atlas_3d && \
+    python3 tools/render_map_preview_3d.py --batch-dir assets/maps --batch-out community_previews_3d --size 640 --formats webp,png --atlas-dir assets/ui_3d/mapmaker_atlas_3d && \
+    [ "$(find community_previews_3d -name '*.webp' | wc -l)" -ge 500 ] && \
+    [ "$(find community_previews_3d -name '*.png' | wc -l)" -ge 500 ]
 
 # =============================================================================
 # Stage 3: Build WebAssembly Target via Emscripten SDK
@@ -272,8 +273,8 @@ COPY web/app/ /usr/share/nginx/html/app/
 
 # The front page, the unified Ants & Uncles lobby UI (electron-client/renderer/): served at "/" via /lobby.html (while /?join= and /play serve the WebAssembly game); the old address /four.html redirects to "/".
 COPY electron-client/renderer/index.html /usr/share/nginx/html/lobby.html
-COPY electron-client/renderer/styles.css electron-client/renderer/themes.css electron-client/renderer/map_picker.css electron-client/renderer/match_detail.css electron-client/renderer/chat_plus.css /usr/share/nginx/html/
-COPY electron-client/renderer/app.js electron-client/renderer/platform_bridge.js electron-client/renderer/match_detail.js electron-client/renderer/match_history.js electron-client/renderer/map_picker.js electron-client/renderer/chat_plus.js electron-client/renderer/ui_modals.js /usr/share/nginx/html/
+COPY electron-client/renderer/styles.css electron-client/renderer/themes.css electron-client/renderer/map_picker.css electron-client/renderer/match_detail.css electron-client/renderer/chat_plus.css electron-client/renderer/chat_images.css /usr/share/nginx/html/
+COPY electron-client/renderer/app.js electron-client/renderer/platform_bridge.js electron-client/renderer/name_sheet.js electron-client/renderer/match_detail.js electron-client/renderer/match_history.js electron-client/renderer/map_picker.js electron-client/renderer/chat_plus.js electron-client/renderer/chat_images.js electron-client/renderer/ui_modals.js /usr/share/nginx/html/
 COPY electron-client/src/themes.js electron-client/src/lobby_pool.js electron-client/src/lobby_teams.js electron-client/src/map_catalog.js /usr/share/nginx/html/src/
 COPY assets/ui_3d/app_icon_3d.png assets/ui_3d/ants_logo.png /usr/share/nginx/html/assets/ui_3d/
 COPY assets/ui_3d/lobby_art/ /usr/share/nginx/html/assets/ui_3d/lobby_art/

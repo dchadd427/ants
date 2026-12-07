@@ -44,6 +44,16 @@
         }
     }
 
+    function readQueryEmbed() {
+        try {
+            if (typeof window === 'undefined' || !window.location || !window.location.search) return false;
+            var params = new URLSearchParams(window.location.search);
+            return params.get('embed') === '1';
+        } catch (e) {
+            return false;
+        }
+    }
+
     function readThemeFromJson(raw) {
         if (typeof raw !== 'string' || !raw) return DEFAULT_THEME;
         try {
@@ -74,6 +84,10 @@
             if (tag) tag.setAttribute('content', meta.bg);
         } catch (e) { /* document not ready or no meta tag */ }
         return id;
+    }
+
+    if (readQueryEmbed() && document.documentElement) {
+        document.documentElement.dataset.embed = '1';
     }
 
     applyTheme(readQueryTheme() || readStoredTheme());

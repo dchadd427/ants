@@ -1456,6 +1456,67 @@ void run_start_team_tests() {
         // a room's teams that the seats cannot make stay the room's: the start is then without teams, never with the request's
         ASSERT_FALSE(plan_start_teams(start_teams_for(StartTeams{true, 0, 3}, true, asked_a), 0x07).why.empty());
     } TEST_END();
+
+    TEST_CASE("N1.26 Protocol 32 Explicit Seat Teams: 2v1v1, 2v2, 2v1, Partial Lobby Selection, Toggle Helper, Parse/Format Roundtrip, And Mode Labels") {
+        // valid_seat_teams counts exactly 63 valid bytes out of 256 (3^4 - 18 where a team has >= 3 seats)
+        size_t valid_count = 0;
+        for (int b = 0; b < 256; ++b) {
+            if (valid_seat_teams(static_cast<uint8_t>(b))) ++valid_count;
+        }
+        ASSERT_EQ(valid_count, size_t{63});
+        ASSERT_FALSE(valid_seat_teams(0x03));                                                              // seat 0 role 3
+        ASSERT_FALSE(valid_seat_teams(0x15));                                                              // 3 seats on Team 1
+        ASSERT_FALSE(valid_seat_teams(0xAA));                                                              // 4 seats on Team 2
+
+        // 2v1v1: only Green + Red allied; Blue and Black remain solo enemies!
+        const uint8_t p2v1v1 = pack_single_pair(0, 1);
+        const StartTeams st_2v1v1 = StartTeams::from_seat_teams(p2v1v1);
+        ASSERT_TRUE(st_2v1v1.any() && st_2v1v1.explicit_teams && st_2v1v1.packed() == p2v1v1);
+        const StartTeamsPlan plan_2v1v1 = plan_start_teams(st_2v1v1, 0x0F);
+        ASSERT_TRUE(plan_2v1v1.why.empty());
+        ASSERT_EQ(plan_2v1v1.pairs.size(), size_t{1});
+        ASSERT_TRUE(plan_2v1v1.pairs[0][0] == 0 && plan_2v1v1.pairs[0][1] == 1);
+        ASSERT_EQ(start_teams_mode_label(st_2v1v1, 0x0F), std::string("2v1v1"));
+        ASSERT_TRUE(start_teams_summary_banner(st_2v1v1, 0x0F).find("2v1v1") != std::string::npos);
+
+        // Apply 2v1v1 to SimulationEngine and confirm Blue & Black are NOT allied with each other
+        ants::assets::LevelData lvl;
+        ASSERT_TRUE(load_map_file("TREASURE.LVL", lvl));
+        SimulationEngine sim_2v1v1;
+        sim_2v1v1.init(lvl, 7, 0x0F);
+        apply_start_teams(sim_2v1v1, st_2v1v1);
+        ASSERT_EQ(sim_2v1v1.get_ally_id(0), uint8_t{1});
+        ASSERT_EQ(sim_2v1v1.get_ally_id(1), uint8_t{0});
+        ASSERT_EQ(sim_2v1v1.get_ally_id(2), uint8_t{4});
+        ASSERT_EQ(sim_2v1v1.get_ally_id(3), uint8_t{4});
+
+        // Parse/format roundtrip for FFA, legacy 2v2, explicit 2v1v1 ("0+1-"), explicit 2v2 ("0+2,1+3"), and "t:ABCD"
+        StartTeams parsed;
+        std::string why;
+        ASSERT_TRUE(parse_start_teams("0+1-", parsed, why) && parsed.explicit_teams && parsed.packed() == pack_single_pair(0, 1));
+        ASSERT_EQ(start_teams_text(parsed), std::string("0+1-"));
+        ASSERT_TRUE(parse_start_teams("0+2,1+3", parsed, why) && parsed.explicit_teams && parsed.packed() == pack_two_pairs(0, 2, 1, 3));
+        ASSERT_EQ(start_teams_mode_label(parsed, 0x0F), std::string("2v2"));
+        ASSERT_TRUE(parse_start_teams("t:1201", parsed, why) && parsed.explicit_teams && seat_team_at(parsed.packed(), 0) == 1 && seat_team_at(parsed.packed(), 1) == 2 && seat_team_at(parsed.packed(), 2) == 0 && seat_team_at(parsed.packed(), 3) == 1);
+        ASSERT_FALSE(parse_start_teams("t:1110", parsed, why));                                            // 3 seats on Team 1 rejected
+        ASSERT_FALSE(parse_start_teams("t:1030", parsed, why));                                            // digit 3 rejected
+
+        // toggle_seat_in_team: max 2 per team, 1-click deselect, move across teams, 2-seat FFA enforcement
+        uint8_t pk = 0;
+        pk = toggle_seat_in_team(pk, 0, kSeatTeam1, 0x0F);
+        ASSERT_EQ(start_teams_mode_label(StartTeams::from_seat_teams(pk), 0x0F), std::string("Team 1: 1/2"));
+        pk = toggle_seat_in_team(pk, 1, kSeatTeam1, 0x0F);
+        ASSERT_EQ(pk, pack_single_pair(0, 1));
+        ASSERT_EQ(toggle_seat_in_team(pk, 2, kSeatTeam1, 0x0F), pk);                                       // Team 1 full -> no-op
+        pk = toggle_seat_in_team(pk, 1, kSeatTeam2, 0x0F);                                                 // move seat 1 to Team 2
+        ASSERT_TRUE(seat_team_at(pk, 0) == kSeatTeam1 && seat_team_at(pk, 1) == kSeatTeam2);
+        pk = toggle_seat_in_team(pk, 1, kSeatTeam2, 0x0F);                                                 // 1-click deselect back to Solo
+        ASSERT_EQ(seat_team_at(pk, 1), kSeatTeamSolo);
+        ASSERT_EQ(toggle_seat_in_team(0, 0, kSeatTeam1, 0x03), uint8_t{0});                                // < 3 active seats -> cleared to FFA
+
+        // swap_seat_teams preserves roles across SeatMove
+        ASSERT_EQ(swap_seat_teams(pack_single_pair(0, 1), 0, 3), pack_single_pair(1, 3));
+    } TEST_END();
 }
 
 }  // namespace

@@ -459,6 +459,8 @@ std::string MapStore::list_json(const std::vector<MapPlays>* plays, bool with_ex
         const MapListing& m = *mp;
         ctl::JsonValue o = ctl::JsonValue::make_object();
         o.set("file", ctl::JsonValue::make_string(m.file));
+        o.set("hash", ctl::JsonValue::make_string(map_hash_text(m.hash)));
+        o.set("size", ctl::JsonValue::make_int(static_cast<int64_t>(m.size)));
         o.set("width", ctl::JsonValue::make_int(m.width));
         o.set("height", ctl::JsonValue::make_int(m.height));
         o.set("minutes", ctl::JsonValue::make_int(m.minutes));

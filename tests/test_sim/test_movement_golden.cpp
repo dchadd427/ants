@@ -658,8 +658,95 @@ static void run_suite_5_terrain() {
                 ASSERT_FALSE(sim.grid().is_solid_object(TileCoord{ex, ey}));
                 if (ey - 1 > 0) ASSERT_FALSE(sim.grid().is_solid_object(TileCoord{ex, ey - 1}));
             }
+            // Legacy rules (rules <= 15, authentic 1998 Ants.exe FUN_01006f0e): every Block-4 waypoint is solid.
+            SimulationEngine sim_legacy;
+            sim_legacy.set_ignore_orphan_water_block4(false);
+            sim_legacy.init(lvl, 1);
             for (const auto& wp : lvl.waypoints) {
-                ASSERT_TRUE(sim.grid().is_solid_object(TileCoord{static_cast<int32_t>(wp.x), static_cast<int32_t>(wp.y)}));
+                ASSERT_TRUE(sim_legacy.grid().is_solid_object(TileCoord{static_cast<int32_t>(wp.x), static_cast<int32_t>(wp.y)}));
+            }
+            // Current rules (rules >= 16): orphaned Block-4 records on empty water (ISLANDS.LVL's 5 center water tiles)
+            // are not marked solid; real Block-4 flowers/plants and land waypoints remain solid on every shipped map.
+            const bool is_islands = std::string(name) == "ISLANDS.LVL";
+            const auto is_islands_orphan = [&](uint16_t wx, uint16_t wy) {
+                return is_islands && ((wx == 29 && wy == 27) || (wx == 27 && wy == 29) ||
+                                      (wx == 30 && wy == 29) || (wx == 31 && wy == 29) || (wx == 29 && wy == 31));
+            };
+            int orphan_seen = 0;
+            int real_wp_seen = 0;
+            for (const auto& wp : lvl.waypoints) {
+                const TileCoord tc{static_cast<int32_t>(wp.x), static_cast<int32_t>(wp.y)};
+                if (is_islands_orphan(wp.x, wp.y)) {
+                    ASSERT_FALSE(sim.grid().is_solid_object(tc));
+                    ++orphan_seen;
+                } else {
+                    ASSERT_TRUE(sim.grid().is_solid_object(tc));
+                    ++real_wp_seen;
+                }
+            }
+            if (is_islands) {
+                ASSERT_TRUE(orphan_seen == 8);      // 8 orphaned Block-4 records across the 5 center water tiles
+                ASSERT_TRUE(real_wp_seen > 0);      // real Block-4 flowers on ISLANDS remain solid
+            }
+        }
+    } TEST_END();
+
+    TEST_CASE("5.4 ISLANDS.LVL center water: under current rules (16+), a Swimmer can swim onto and dig bridges on all 5 orphaned Block-4 tiles; under legacy rules (<=15), all 5 block both") {
+        const std::string dir = locate_maps_dir();
+        if (dir.empty()) {
+            std::cout << "(maps not found, skipped) ";
+            return;
+        }
+        ants::assets::LevelData lvl;
+        ASSERT_TRUE(lvl.load_from_file(dir + "/ISLANDS.LVL"));
+        const TileCoord kOrphans[5] = {{29, 27}, {27, 29}, {30, 29}, {31, 29}, {29, 31}};
+
+        for (const TileCoord target : kOrphans) {
+            const TileCoord start{target.x, target.y + 1};       // open center water directly south of each tile
+            // (a) Current rules: Swimmer swims onto the tile
+            {
+                SimulationEngine sim;
+                sim.init(lvl, 1);
+                ASSERT_FALSE(sim.grid().is_solid_object(target));
+                const uint32_t s = sim.spawn_unit(0, AntType::Swimmer, start);
+                sim.issue_move_order(s, target);
+                for (int t = 0; t < 80 && sim.get_unit(s).pos != target; ++t) sim.tick();
+                ASSERT_TRUE(sim.get_unit(s).pos == target);
+            }
+            // (b) Current rules: Swimmer digs a completed bridge on the tile
+            {
+                SimulationEngine sim;
+                sim.init(lvl, 1);
+                const uint32_t s = sim.spawn_unit(0, AntType::Swimmer, start);
+                AntOrder build{};
+                build.ant_id = s;
+                build.type = OrderType::BuildBridge;
+                build.target_x = target.x;
+                build.target_y = target.y;
+                ASSERT_TRUE(sim.issue_order(build));
+                for (int t = 0; t < 120 && !sim.grid().get_cell(target).has_completed_bridge(); ++t) sim.tick();
+                ASSERT_TRUE(sim.grid().get_cell(target).has_completed_bridge());
+            }
+            // (c) Legacy rules (1998 Ants.exe FUN_01006f0e / FUN_0101d6d6): blocked from both swimming and bridge digging
+            {
+                SimulationEngine sim;
+                sim.set_ignore_orphan_water_block4(false);
+                sim.init(lvl, 1);
+                ASSERT_TRUE(sim.grid().is_solid_object(target));
+                const uint32_t s = sim.spawn_unit(0, AntType::Swimmer, start);
+                sim.issue_move_order(s, target);
+                for (int t = 0; t < 80; ++t) sim.tick();
+                ASSERT_TRUE(sim.get_unit(s).pos != target);
+
+                sim.clear_news_events();
+                AntOrder build{};
+                build.ant_id = s;
+                build.type = OrderType::BuildBridge;
+                build.target_x = target.x;
+                build.target_y = target.y;
+                ASSERT_FALSE(sim.issue_order(build));
+                for (int t = 0; t < 60; ++t) sim.tick();
+                ASSERT_FALSE(sim.grid().has_bridge_at(target));
             }
         }
     } TEST_END();

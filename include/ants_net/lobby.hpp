@@ -111,10 +111,10 @@ struct Rematch {
     };
     std::string map_name;
     std::array<PlanKind, sim::MAX_PLAYERS> plan{};
-    uint8_t team_a{kNoTeam};
-    uint8_t team_b{kNoTeam};
+    uint8_t seat_teams{0};              // protocol 32: packed 2-bit per-seat teams
     uint8_t mode{0};
     bool fog{false};                    // protocol 28: the match's Fog of War, which the lobby that follows has again
+    std::string room_title;             // protocol 32: custom lobby title preserved across rematch
     uint32_t public_by{0};              // the place in the order of the leader who made the match's room public (0: it was private): the lobby that follows is public for as long as that person leads
     std::vector<Person> people;
 };
@@ -168,6 +168,8 @@ public:
         /// starts it (the owner does that too; it needs a leader, so it is for a server's room that allows an early start).
         sim::StartTeams room_teams{};
         bool leader_starts{false};
+        /// Protocol 32 (a lobby room only): initial custom room title (sanitized via sanitize_room_title; empty for default).
+        std::string room_title;
         /// A dedicated server's own match of computer players alone (RoomSpec::bots_only): can_start() does not ask for a person. Nothing on the wire changes: the room has no guests, so there is nobody to tell.
         bool no_persons{false};
         /// Protocol 16: the room is a LOBBY ROOM (see the paragraph above). It needs a server's host that has a leader and waits for it to start (host_seat = kNoSeat, early_start and leader_starts), all four colors
@@ -220,9 +222,12 @@ public:
     /// The rules of the room's match (protocol 17; sim::GameMode as a byte, 0 the original's highest score). The owner of the lobby chooses it, like the fog option; in a lobby room the leader's plan (PlanMsg::mode)
     /// does. Only while the room is open, and a byte above sim::kLastGameMode is not taken. start() puts it in the Start message.
     void set_mode(uint8_t mode);
+    /// Protocol 32: sets the room's per-seat team assignment while open and broadcasts RoomMsg (used when a host updates room teams directly; lobby rooms normally update teams via PlanMsg).
+    void set_teams(const sim::StartTeams& teams);
     const std::string& map_name() const noexcept { return room_.map_name; }
     bool fog() const noexcept { return room_.fog; }
     uint8_t mode() const noexcept { return room_.mode; }
+    const std::string& room_title() const noexcept { return room_.room_title; }
     /// The seat that a direct / LAN host currently holds (0 .. 3; kNoSeat for a dedicated server)
     uint8_t host_seat() const noexcept { return cfg_.host_seat; }
     /// The seat of the room's leader (kNoLeader when there is none: a host that holds a seat, a room without early start, nobody has joined yet)

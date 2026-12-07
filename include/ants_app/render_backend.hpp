@@ -31,7 +31,8 @@ enum class BackendKind : uint8_t {
 
 enum class BlendMode : uint8_t {
     None,   // dst = src (SDL_BLENDMODE_NONE)
-    Blend   // straight alpha src*a + dst*(1-a), dstA = srcA + dstA*(1-srcA) (SDL_BLENDMODE_BLEND)
+    Blend,  // straight alpha src*a + dst*(1-a), dstA = srcA + dstA*(1-srcA) (SDL_BLENDMODE_BLEND)
+    Add     // additive bloom src*a + dst, dstA = dstA (SDL_BLENDMODE_ADD)
 };
 
 enum class ScaleMode : uint8_t {
@@ -97,6 +98,8 @@ public:
     virtual bool update_texture_rgba(TextureHandle tex, const uint8_t* rgba_pixels, int32_t pitch) = 0;
     virtual void set_texture_blend_mode(TextureHandle tex, BlendMode mode) = 0;
     virtual void set_texture_scale_mode(TextureHandle tex, ScaleMode mode) = 0;
+    /// Enables or disables hardware mipmaps (`GL_LINEAR_MIPMAP_LINEAR` min filter under `ScaleMode::Linear`) on static textures.
+    virtual void set_texture_mipmaps(TextureHandle tex, bool enabled) { (void)tex; (void)enabled; }
     virtual void set_texture_color_mod(TextureHandle tex, uint8_t r, uint8_t g, uint8_t b) = 0;
     virtual void set_texture_alpha_mod(TextureHandle tex, uint8_t a) = 0;
 
@@ -237,6 +240,7 @@ public:
     bool update_texture_rgba(TextureHandle tex, const uint8_t* rgba_pixels, int32_t pitch) override;
     void set_texture_blend_mode(TextureHandle tex, BlendMode mode) override;
     void set_texture_scale_mode(TextureHandle tex, ScaleMode mode) override;
+    void set_texture_mipmaps(TextureHandle tex, bool enabled) override;
     void set_texture_color_mod(TextureHandle tex, uint8_t r, uint8_t g, uint8_t b) override;
     void set_texture_alpha_mod(TextureHandle tex, uint8_t a) override;
 
@@ -265,6 +269,7 @@ private:
         int32_t h{0};
         BlendMode blend{BlendMode::None};
         ScaleMode scale{ScaleMode::Nearest};
+        bool mipmaps{false};
         uint8_t r{255};
         uint8_t g{255};
         uint8_t b{255};

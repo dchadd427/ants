@@ -4,12 +4,14 @@ const path = require('path');
 const { isLoopbackUrl, isPinnedOriginUrl } = require('./server_policy');
 const { validMapName } = require('./map_cache');
 
-const VALID_LIGHTING_PRESETS = new Set(['day', 'sunset', 'night', 'twilight', 'overcast']);
+const VALID_LIGHTING_PRESETS = new Set(['day', 'sunset', 'night', 'twilight', 'overcast', 'storm']);
 const VALID_GAME_MODES = new Set(['highest-score', '187']);
 const NAME_PASS_RE = /^[1-9][0-9]{0,11}\.[0-9a-f]{32}$/;
 const ROOM_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
 const TOKEN_RE = /^[A-Za-z0-9._~+/=][A-Za-z0-9._~+/=-]{0,127}$/;
-const TEAMS_RE = /^(?:ffa|([0-3])\+([0-3]))$/i;
+const TEAMS_SINGLE_RE = /^([0-3])\+([0-3])(-)?$/;
+const TEAMS_TWO_PAIR_RE = /^([0-3])\+([0-3]),([0-3])\+([0-3])$/;
+const TEAMS_PACKED_RE = /^t:([0-2]{4})$/;
 const FILL_BOTS_RE = /^(?:none|easy|medium|hard)(?:,(?:none|easy|medium|hard)){3}$/i;
 const BOT_STR_RE = /^[0-3](?::(?:easy|medium|hard))?$/i;
 const SENSITIVE_VALUE_FLAGS = new Set(['--name-pass', '--seat-key', '--token']);
@@ -33,10 +35,29 @@ function normalizeRoomCode(raw) {
 function normalizeTeamsSpec(raw) {
   if (typeof raw !== 'string') return '';
   const trimmed = raw.trim().toLowerCase();
-  const match = TEAMS_RE.exec(trimmed);
-  if (!match) return '';
-  if (match[1] !== undefined && match[1] === match[2]) return '';
-  return trimmed;
+  if (trimmed === 'ffa') return 'ffa';
+  let match = TEAMS_SINGLE_RE.exec(trimmed);
+  if (match) {
+    if (match[1] === match[2]) return '';
+    return trimmed;
+  }
+  match = TEAMS_TWO_PAIR_RE.exec(trimmed);
+  if (match) {
+    const seats = new Set([match[1], match[2], match[3], match[4]]);
+    return seats.size === 4 ? trimmed : '';
+  }
+  match = TEAMS_PACKED_RE.exec(trimmed);
+  if (match) {
+    const digits = match[1];
+    let c1 = 0;
+    let c2 = 0;
+    for (let i = 0; i < 4; i++) {
+      if (digits[i] === '1') c1++;
+      else if (digits[i] === '2') c2++;
+    }
+    return c1 <= 2 && c2 <= 2 ? trimmed : '';
+  }
+  return '';
 }
 
 function normalizeGameMode(raw) {
@@ -430,21 +451,38 @@ function buildGameArgs(options, settings, policyOpts) {
     args.push('--team-colors', teamColorsSpec);
   }
 
-  const wantFullscreen =
-    opts.fullscreen === true
-      ? true
-      : opts.windowed === true
-      ? false
-      : cfg.displayMode !== 'windowed';
+  const validDisplayModes = new Set(['windowed', 'borderless', 'fullscreen']);
+  const optDispMode = typeof opts.displayMode === 'string' ? opts.displayMode.trim().toLowerCase() : '';
+  const cfgDispMode = typeof cfg.displayMode === 'string' ? cfg.displayMode.trim().toLowerCase() : '';
+  let displayMode = 'borderless';
+  if (validDisplayModes.has(optDispMode)) {
+    displayMode = optDispMode;
+  } else if (opts.windowed === true && opts.fullscreen !== true) {
+    displayMode = 'windowed';
+  } else if (opts.fullscreen === true) {
+    displayMode = cfgDispMode === 'borderless' || cfgDispMode === 'fullscreen' ? cfgDispMode : 'borderless';
+  } else if (validDisplayModes.has(cfgDispMode)) {
+    displayMode = cfgDispMode;
+  }
 
-  if (wantFullscreen) {
-    args.push('--fullscreen');
-  } else {
+  const winSize = opts.windowSize || cfg.resolution;
+  const validWinSize =
+    typeof winSize === 'string' && /^\d{3,5}[x,]\d{3,5}$/i.test(winSize.trim())
+      ? winSize.trim().toLowerCase().replace(',', 'x')
+      : '';
+
+  if (displayMode === 'windowed') {
     args.push('--windowed');
-    const winSize = opts.windowSize || cfg.resolution;
-    if (typeof winSize === 'string' && /^\d{3,5}[x,]\d{3,5}$/i.test(winSize.trim())) {
-      args.push('--window-size', winSize.trim().toLowerCase());
+    if (validWinSize) {
+      args.push('--window-size', validWinSize);
     }
+  } else if (displayMode === 'fullscreen') {
+    args.push('--display-mode', 'fullscreen');
+    if (validWinSize) {
+      args.push('--window-size', validWinSize);
+    }
+  } else {
+    args.push('--display-mode', 'borderless');
   }
 
   const displayIdx =

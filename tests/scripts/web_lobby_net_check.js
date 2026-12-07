@@ -47,6 +47,7 @@ const bytesOf = (name) => N.bytesOfHex(golden[name].hex);
 
 const sends = {
     'page-new-room': () => N.encodeHello({ name: 'Priya', room: 'k7m2xq', create: { map: 'TREASURE.LVL' } }),
+    'page-new-room-title': () => N.encodeHello({ name: 'Priya', room: 'k7m2xq', create: { map: 'TREASURE.LVL', title: 'Friday 2v1v1!' } }),
     'page-with-key': () => N.encodeHello({ name: 'Sam', room: 'abc234', key: Uint8Array.from(seq(1)), platform: N.PLATFORM_BROWSER | N.OS.Linux, create: { map: '' } }),
     'page-no-block': () => N.encodeHello({ name: '', room: 'xx' }),
     'leave': () => N.encodeLeave(),
@@ -54,11 +55,12 @@ const sends = {
     'ping': () => N.encodePing(0xFFFFFFFF, 7),
     'move-1-to-3': () => N.encodeSeatMove(1, 3, 0xDEADBEEF),
     'move-3-to-0': () => N.encodeSeatMove(3, 0, 1),
-    'plan-ffa': () => N.encodePlan('ISLANDS.LVL', [N.PLAN.Open, N.PLAN.Easy, N.PLAN.Hard, N.PLAN.Nobody], 255, 255),
-    'plan-teams-keep-map': () => N.encodePlan('', [N.PLAN.Open, N.PLAN.Medium, N.PLAN.Open, N.PLAN.Medium], 0, 1),
-    'plan-teams-2-3': () => N.encodePlan('TREASURE.LVL', [N.PLAN.Nobody, N.PLAN.Nobody, N.PLAN.Open, N.PLAN.Open], 2, 3),
-    'plan-187': () => N.encodePlan('TINY.LVL', [N.PLAN.Open, N.PLAN.Hard, N.PLAN.Open, N.PLAN.Nobody], 255, 255, 1),
-    'plan-fog': () => N.encodePlan('SMALL.LVL', [N.PLAN.Open, N.PLAN.Nobody, N.PLAN.Open, N.PLAN.Open], 0, 2, 0, true),
+    'plan-ffa': () => N.encodePlan('ISLANDS.LVL', [N.PLAN.Open, N.PLAN.Easy, N.PLAN.Hard, N.PLAN.Nobody], 0),
+    'plan-teams-keep-map': () => N.encodePlan('', [N.PLAN.Open, N.PLAN.Medium, N.PLAN.Open, N.PLAN.Medium], 0xA5),
+    'plan-teams-2-3': () => N.encodePlan('TREASURE.LVL', [N.PLAN.Nobody, N.PLAN.Nobody, N.PLAN.Open, N.PLAN.Open], 0x5A),
+    'plan-2v1v1-title': () => N.encodePlan('TREASURE.LVL', [N.PLAN.Open, N.PLAN.Open, N.PLAN.Open, N.PLAN.Open], 0x05, 0, false, 'Friday 2v1v1!'),
+    'plan-187': () => N.encodePlan('TINY.LVL', [N.PLAN.Open, N.PLAN.Hard, N.PLAN.Open, N.PLAN.Nobody], 0, 1),
+    'plan-fog': () => N.encodePlan('SMALL.LVL', [N.PLAN.Open, N.PLAN.Nobody, N.PLAN.Open, N.PLAN.Open], 0x99, 0, true),
     'name-plain': () => N.encodeName('Priya'),
     'name-32-chars-with-spaces': () => N.encodeName('Sam the Great, 3rd of his name!!'),
     'name-one-char': () => N.encodeName('Z'),
@@ -70,8 +72,8 @@ const sends = {
     'visibility-private': () => N.encodeVisibility(false),
     'ready-yes': () => N.encodeReady(true),
     'ready-no': () => N.encodeReady(false),
-    'start-teams': () => N.encodeStartRequest([N.FILL.None, N.FILL.Easy, N.FILL.Medium, N.FILL.Hard], 0, 1),
-    'start-ffa-nobody': () => N.encodeStartRequest([0, 0, 0, 0], 255, 255),
+    'start-teams': () => N.encodeStartRequest([N.FILL.None, N.FILL.Easy, N.FILL.Medium, N.FILL.Hard], 0xA5),
+    'start-ffa-nobody': () => N.encodeStartRequest([0, 0, 0, 0], 0),
     'chat-plain': () => N.encodeChat(0, false, 'hello there'),
     'page-utf8-with-pass': () => N.encodeHello({ name: '[\u00c4NT] Zo\u00eb', pass: '1700000000.58ab4380a2403bd62cf97b71020684ad', room: 'k7m2xq', create: { map: 'TREASURE.LVL' } }),
     'game-joins': () => N.encodeHello({ name: 'Bob', room: 'p_q-9', kind: 'game' })                  // (the rematch: the game page's results screen says a game's Hello, web/front/rematch.js)
@@ -115,36 +117,40 @@ const slot = (state, name, rtt, platform) => ({ state, name, rtt, platform });
 const E = N.SLOT.Empty, C = N.SLOT.Client, B = N.SLOT.Bot;
 const roomWant = {
     'room-lobby-waiting': {
-        slots: [slot(C, 'Priya', 12, 0), slot(C, 'Sam', 40, 0x12), slot(B, 'Bot (Medium)', 0, 0), slot(E, '', 0xFFFF, 0)], map: 'TREASURE.LVL', fog: false, you: 1, leader: 0, teamA: 255, teamB: 255,
-        flags: 3, plan: [0, 0, 2, 0], inGame: 0, mode: 0, ready: 0, lobby: true, starting: false, leaderStarts: true, isPublic: false
+        slots: [slot(C, 'Priya', 12, 0), slot(C, 'Sam', 40, 0x12), slot(B, 'Bot (Medium)', 0, 0), slot(E, '', 0xFFFF, 0)], map: 'TREASURE.LVL', fog: false, you: 1, leader: 0, seatTeams: 0,
+        flags: 3, plan: [0, 0, 2, 0], inGame: 0, mode: 0, ready: 0, title: '', lobby: true, starting: false, leaderStarts: true, isPublic: false
     },
     'room-lobby-starting': {
-        slots: [slot(C, 'Priya', 12, 0), slot(C, 'Sam', 40, 0), slot(C, 'Juniper', 0xFFFF, 0), slot(B, 'Bot (Hard)', 0, 0)], map: 'ISLANDS.LVL', fog: false, you: 2, leader: 1, teamA: 0, teamB: 2,
-        flags: 7, plan: [0, 0, 0, 3], inGame: 5, mode: 0, ready: 0, lobby: true, starting: true, leaderStarts: true, isPublic: false
+        slots: [slot(C, 'Priya', 12, 0), slot(C, 'Sam', 40, 0), slot(C, 'Juniper', 0xFFFF, 0), slot(B, 'Bot (Hard)', 0, 0)], map: 'ISLANDS.LVL', fog: false, you: 2, leader: 1, seatTeams: 0x99,
+        flags: 7, plan: [0, 0, 0, 3], inGame: 5, mode: 0, ready: 0, title: '', lobby: true, starting: true, leaderStarts: true, isPublic: false
     },
     'room-lobby-alone-no-map': {
-        slots: [slot(C, 'Priya', 12, 0), slot(E, '', 0xFFFF, 0), slot(E, '', 0xFFFF, 0), slot(E, '', 0xFFFF, 0)], map: '', fog: false, you: 0, leader: 0, teamA: 255, teamB: 255,
-        flags: 3, plan: [0, 4, 1, 0], inGame: 0, mode: 0, ready: 0, lobby: true, starting: false, leaderStarts: true, isPublic: false
+        slots: [slot(C, 'Priya', 12, 0), slot(E, '', 0xFFFF, 0), slot(E, '', 0xFFFF, 0), slot(E, '', 0xFFFF, 0)], map: '', fog: false, you: 0, leader: 0, seatTeams: 0,
+        flags: 3, plan: [0, 4, 1, 0], inGame: 0, mode: 0, ready: 0, title: '', lobby: true, starting: false, leaderStarts: true, isPublic: false
     },
     'room-plain-not-a-lobby': {
-        slots: [slot(C, 'A', 0xFFFF, 0), slot(C, 'B', 5, 0), slot(C, 'C', 6, 0), slot(C, 'D', 7, 0)], map: 'SMALL.LVL', fog: false, you: 255, leader: 255, teamA: 0, teamB: 1,
-        flags: 0, plan: [0, 0, 0, 0], inGame: 0, mode: 0, ready: 0, lobby: false, starting: false, leaderStarts: false, isPublic: false
+        slots: [slot(C, 'A', 0xFFFF, 0), slot(C, 'B', 5, 0), slot(C, 'C', 6, 0), slot(C, 'D', 7, 0)], map: 'SMALL.LVL', fog: false, you: 255, leader: 255, seatTeams: 0xA5,
+        flags: 0, plan: [0, 0, 0, 0], inGame: 0, mode: 0, ready: 0, title: '', lobby: false, starting: false, leaderStarts: false, isPublic: false
     },
     'room-lobby-public': {
-        slots: [slot(C, 'Priya', 12, 0), slot(C, 'Sam', 40, 0), slot(E, '', 0xFFFF, 0), slot(E, '', 0xFFFF, 0)], map: 'TINY.LVL', fog: false, you: 1, leader: 0, teamA: 255, teamB: 255,
-        flags: 11, plan: [0, 0, 0, 0], inGame: 0, mode: 0, ready: 0, lobby: true, starting: false, leaderStarts: true, isPublic: true
+        slots: [slot(C, 'Priya', 12, 0), slot(C, 'Sam', 40, 0), slot(E, '', 0xFFFF, 0), slot(E, '', 0xFFFF, 0)], map: 'TINY.LVL', fog: false, you: 1, leader: 0, seatTeams: 0,
+        flags: 11, plan: [0, 0, 0, 0], inGame: 0, mode: 0, ready: 0, title: '', lobby: true, starting: false, leaderStarts: true, isPublic: true
+    },
+    'room-lobby-title': {
+        slots: [slot(C, 'Priya', 12, 0), slot(C, 'Sam', 40, 0), slot(E, '', 0xFFFF, 0), slot(E, '', 0xFFFF, 0)], map: 'TREASURE.LVL', fog: false, you: 0, leader: 0, seatTeams: 0x05,
+        flags: 11, plan: [0, 0, 0, 0], inGame: 0, mode: 0, ready: 0, title: 'Friday 2v1v1!', lobby: true, starting: false, leaderStarts: true, isPublic: true
     },
     'room-lobby-fog': {
-        slots: [slot(C, 'Priya', 12, 0), slot(C, 'Sam', 40, 0), slot(E, '', 0xFFFF, 0), slot(E, '', 0xFFFF, 0)], map: 'TINY.LVL', fog: true, you: 1, leader: 0, teamA: 255, teamB: 255,
-        flags: 3, plan: [0, 0, 4, 0], inGame: 0, mode: 0, ready: 0, lobby: true, starting: false, leaderStarts: true, isPublic: false
+        slots: [slot(C, 'Priya', 12, 0), slot(C, 'Sam', 40, 0), slot(E, '', 0xFFFF, 0), slot(E, '', 0xFFFF, 0)], map: 'TINY.LVL', fog: true, you: 1, leader: 0, seatTeams: 0,
+        flags: 3, plan: [0, 0, 4, 0], inGame: 0, mode: 0, ready: 0, title: '', lobby: true, starting: false, leaderStarts: true, isPublic: false
     },
     'room-lobby-ready': {
-        slots: [slot(C, 'Priya', 12, 0), slot(C, 'Sam', 40, 0), slot(C, 'Juniper', 9, 0), slot(B, 'Bot (Hard)', 0, 0)], map: 'TINY.LVL', fog: false, you: 2, leader: 0, teamA: 255, teamB: 255,
-        flags: 3, plan: [0, 0, 0, 3], inGame: 0, mode: 0, ready: 2, lobby: true, starting: false, leaderStarts: true, isPublic: false
+        slots: [slot(C, 'Priya', 12, 0), slot(C, 'Sam', 40, 0), slot(C, 'Juniper', 9, 0), slot(B, 'Bot (Hard)', 0, 0)], map: 'TINY.LVL', fog: false, you: 2, leader: 0, seatTeams: 0,
+        flags: 3, plan: [0, 0, 0, 3], inGame: 0, mode: 0, ready: 2, title: '', lobby: true, starting: false, leaderStarts: true, isPublic: false
     },
     'room-lobby-187': {
-        slots: [slot(C, 'Priya', 12, 0), slot(C, 'Sam', 40, 0), slot(E, '', 0xFFFF, 0), slot(E, '', 0xFFFF, 0)], map: 'TINY.LVL', fog: false, you: 0, leader: 0, teamA: 255, teamB: 255,
-        flags: 3, plan: [0, 0, 0, 0], inGame: 0, mode: 1, ready: 0, lobby: true, starting: false, leaderStarts: true, isPublic: false
+        slots: [slot(C, 'Priya', 12, 0), slot(C, 'Sam', 40, 0), slot(E, '', 0xFFFF, 0), slot(E, '', 0xFFFF, 0)], map: 'TINY.LVL', fog: false, you: 0, leader: 0, seatTeams: 0,
+        flags: 3, plan: [0, 0, 0, 0], inGame: 0, mode: 1, ready: 0, title: '', lobby: true, starting: false, leaderStarts: true, isPublic: false
     }
 };
 for (const name of Object.keys(roomWant)) {
@@ -222,52 +228,51 @@ check('welcome flags 3 is refused', N.decode(mutate('welcome-created', 19, 3)) =
 {
     const room = bytesOf('room-lobby-waiting');
     const r = Array.from(room);
-        check('the tail of the room message is where the check thinks: flags, the plan x4, in_game, mode (protocol 17), the ready mask (protocol 27)', r[r.length - 8] === 3 && r[r.length - 1] === 0 && r[r.length - 2] === 0 && r[r.length - 3] === 0);
+    check('the tail of the room message is where the check thinks: flags, plan x4, in_game, mode, ready, empty title (protocol 32)', r[r.length - 9] === 3 && r[r.length - 1] === 0 && r[r.length - 2] === 0 && r[r.length - 3] === 0 && r[r.length - 4] === 0);
     const with_ = (i, v) => { const c = Uint8Array.from(room); c[i] = v; return c; };
     const L = r.length;
     check('room: a state above 3', N.decode(with_(1, 4)) === null);
-    check('room: a plan value of 5', N.decode(with_(L - 5, 5)) === null);
-    check('room: a plan value in a room that is no lobby (flags 1)', N.decode((() => { const c = Uint8Array.from(room); c[L - 8] = 1; return c; })()) === null);
-    check('room: starting without lobby (flags 5)', N.decode(with_(L - 8, 5)) === null);
-    check('room: lobby without leader-starts (flags 2)', N.decode(with_(L - 8, 2)) === null);
-    check('room: an unknown flag bit', N.decode(with_(L - 8, 19)) === null);
-    check('room: public in a lobby room (flags 11, protocol 22) is a public room', (N.decode(with_(L - 8, 11)) || {}).isPublic === true);
-    check('room: public while the START waits (flags 15) is fine', (N.decode(with_(L - 8, 15)) || {}).isPublic === true);
-    check('room: public without lobby (flags 9) is refused', N.decode(with_(L - 8, 9)) === null);
-    check('room: public without lobby and without leader-starts (flags 8) is refused', N.decode(with_(L - 8, 8)) === null);
-    check('room: public with lobby but without leader-starts (flags 10) is refused', N.decode(with_(L - 8, 10)) === null);
-    check('room: every flag byte above 15 is refused', Array.from({ length: 240 }, (_, i) => i + 16).every((v) => N.decode(with_(L - 8, v)) === null));
-    check('room: a game for a seat that holds nobody (seat 3)', N.decode(with_(L - 3, 8)) === null);
-    check('room: a game for a bot (seat 2)', N.decode(with_(L - 3, 4)) === null);
-    check('room: a game for a person (seat 1)', N.decode(with_(L - 3, 2)) !== null);
-    check('room: an in_game bit above 3', N.decode(with_(L - 3, 16)) === null);
+    check('room: a plan value of 5', N.decode(with_(L - 6, 5)) === null);
+    check('room: a plan value in a room that is no lobby (flags 1)', N.decode((() => { const c = Uint8Array.from(room); c[L - 9] = 1; return c; })()) === null);
+    check('room: starting without lobby (flags 5)', N.decode(with_(L - 9, 5)) === null);
+    check('room: lobby without leader-starts (flags 2)', N.decode(with_(L - 9, 2)) === null);
+    check('room: an unknown flag bit', N.decode(with_(L - 9, 19)) === null);
+    check('room: public in a lobby room (flags 11, protocol 22) is a public room', (N.decode(with_(L - 9, 11)) || {}).isPublic === true);
+    check('room: public while the START waits (flags 15) is fine', (N.decode(with_(L - 9, 15)) || {}).isPublic === true);
+    check('room: public without lobby (flags 9) is refused', N.decode(with_(L - 9, 9)) === null);
+    check('room: public without lobby and without leader-starts (flags 8) is refused', N.decode(with_(L - 9, 8)) === null);
+    check('room: public with lobby but without leader-starts (flags 10) is refused', N.decode(with_(L - 9, 10)) === null);
+    check('room: every flag byte above 15 is refused', Array.from({ length: 240 }, (_, i) => i + 16).every((v) => N.decode(with_(L - 9, v)) === null));
+    check('room: a game for a seat that holds nobody (seat 3)', N.decode(with_(L - 4, 8)) === null);
+    check('room: a game for a bot (seat 2)', N.decode(with_(L - 4, 4)) === null);
+    check('room: a game for a person (seat 1)', N.decode(with_(L - 4, 2)) !== null);
+    check('room: an in_game bit above 3', N.decode(with_(L - 4, 16)) === null);
     check('room: you = 4', N.decode(with_(L - 12, 4)) === null);
     check('room: you = 255 is fine', N.decode(with_(L - 12, 255)) !== null);
     check('room: a leader that is a bot (seat 2)', N.decode(with_(L - 11, 2)) === null);
     check('room: a leader that holds nobody (seat 3)', N.decode(with_(L - 11, 3)) === null);
     check('room: no leader is fine', N.decode(with_(L - 11, 255)) !== null);
-    check('room: teams 1,0 are refused', N.decode((() => { const c = Uint8Array.from(room); c[L - 10] = 1; c[L - 9] = 0; return c; })()) === null);
-    check('room: teams 0,4 are refused', N.decode((() => { const c = Uint8Array.from(room); c[L - 10] = 0; c[L - 9] = 4; return c; })()) === null);
-    check('room: teams 0,255 are refused', N.decode((() => { const c = Uint8Array.from(room); c[L - 10] = 0; c[L - 9] = 255; return c; })()) === null);
-    check('room: teams 1,3 are fine', N.decode((() => { const c = Uint8Array.from(room); c[L - 10] = 1; c[L - 9] = 3; return c; })()) !== null);
+    check('room: invalid seat_teams (value 3 in a slot, or 3 seats on Team 1) are refused', N.decode(with_(L - 10, 0x03)) === null && N.decode(with_(L - 10, 0x15)) === null && N.decode(with_(L - 10, 0x2A)) === null);
+    check('room: valid seat_teams (2v1v1 0x05 and 2v2 0xA5) are fine', (N.decode(with_(L - 10, 0x05)) || {}).seatTeams === 0x05 && (N.decode(with_(L - 10, 0xA5)) || {}).seatTeams === 0xA5);
     check('room: fog = 2', N.decode(with_(L - 13, 2)) === null);
-    check('room: fog with a bot in a seat is refused, though no color is a bot (protocol 28)', N.decode((() => { const c = Uint8Array.from(room); c[L - 13] = 1; c[L - 5] = 4; return c; })()) === null);
-    check('room: the same room without fog is a room (a bot in seat 2, its color Nobody)', N.decode((() => { const c = Uint8Array.from(room); c[L - 5] = 4; return c; })()) !== null);
-    check('room: the mode byte 1 (187) is fine and decodes as the mode', (N.decode(with_(L - 2, 1)) || {}).mode === 1);
-    check('room: the mode byte 2 is refused', N.decode(with_(L - 2, 2)) === null);
-    check('room: the mode byte 255 is refused', N.decode(with_(L - 2, 255)) === null);
-    check('room: every mode byte above the last is refused, never read as another mode', Array.from({ length: 254 }, (_, i) => i + 2).every((v) => N.decode(with_(L - 2, v)) === null) && N.LAST_GAME_MODE === 1);
-    check('room: protocol 16 (no mode byte, no ready mask) is no Room message', N.decode(room.subarray(0, L - 2)) === null);
-    check('room: protocol 26 (the mode, no ready mask) is no Room message', N.decode(room.subarray(0, L - 1)) === null);
-    // the ready mask (protocol 27): the last byte; a mark belongs to a lobby room's person who is a page and does not lead (the room's leader is seat 0, Sam is seat 1, a bot holds seat 2, seat 3 is empty)
-    check('room: a mark for a person who does not lead (seat 1) is fine and decodes', (N.decode(with_(L - 1, 2)) || {}).ready === 2);
-    check('room: a mark for the leader (seat 0) is refused', N.decode(with_(L - 1, 1)) === null);
-    check('room: a mark for a bot (seat 2) is refused', N.decode(with_(L - 1, 4)) === null);
-    check('room: a mark for a seat that holds nobody (seat 3) is refused', N.decode(with_(L - 1, 8)) === null);
-    check('room: a mark above the four seats is refused', Array.from({ length: 240 }, (_, i) => i + 16).every((v) => N.decode(with_(L - 1, v)) === null));
-    check('room: a mark for a person whose game is open (seat 1 in_game) is refused', N.decode((() => { const c = Uint8Array.from(room); c[L - 3] = 2; c[L - 1] = 2; return c; })()) === null);
-    check('room: a mark in a room that is no lobby room (flags 1) is refused', N.decode((() => { const c = Uint8Array.from(room); c[L - 8] = 1; c[L - 1] = 2; for (let i = L - 7; i < L - 3; i++) c[i] = 0; return c; })()) === null);
-    check('room: no leader and a mark for seat 0 is fine', (N.decode((() => { const c = Uint8Array.from(room); c[L - 11] = 255; c[L - 1] = 1; return c; })()) || {}).ready === 1);
+    check('room: fog with a bot in a seat is refused, though no color is a bot (protocol 28)', N.decode((() => { const c = Uint8Array.from(room); c[L - 13] = 1; c[L - 6] = 4; return c; })()) === null);
+    check('room: the same room without fog is a room (a bot in seat 2, its color Nobody)', N.decode((() => { const c = Uint8Array.from(room); c[L - 6] = 4; return c; })()) !== null);
+    check('room: the mode byte 1 (187) is fine and decodes as the mode', (N.decode(with_(L - 3, 1)) || {}).mode === 1);
+    check('room: the mode byte 2 is refused', N.decode(with_(L - 3, 2)) === null);
+    check('room: the mode byte 255 is refused', N.decode(with_(L - 3, 255)) === null);
+    check('room: every mode byte above the last is refused, never read as another mode', Array.from({ length: 254 }, (_, i) => i + 2).every((v) => N.decode(with_(L - 3, v)) === null) && N.LAST_GAME_MODE === 1);
+    check('room: truncated tail is no Room message', N.decode(room.subarray(0, L - 2)) === null && N.decode(room.subarray(0, L - 1)) === null);
+    // the ready mask (protocol 27): a mark belongs to a lobby room's person who is a page and does not lead
+    check('room: a mark for a person who does not lead (seat 1) is fine and decodes', (N.decode(with_(L - 2, 2)) || {}).ready === 2);
+    check('room: a mark for the leader (seat 0) is refused', N.decode(with_(L - 2, 1)) === null);
+    check('room: a mark for a bot (seat 2) is refused', N.decode(with_(L - 2, 4)) === null);
+    check('room: a mark for a seat that holds nobody (seat 3) is refused', N.decode(with_(L - 2, 8)) === null);
+    check('room: a mark above the four seats is refused', Array.from({ length: 240 }, (_, i) => i + 16).every((v) => N.decode(with_(L - 2, v)) === null));
+    check('room: a mark for a person whose game is open (seat 1 in_game) is refused', N.decode((() => { const c = Uint8Array.from(room); c[L - 4] = 2; c[L - 2] = 2; return c; })()) === null);
+    check('room: a mark in a room that is no lobby room (flags 1) is refused', N.decode((() => { const c = Uint8Array.from(room); c[L - 9] = 1; c[L - 2] = 2; for (let i = L - 8; i < L - 4; i++) c[i] = 0; return c; })()) === null);
+    check('room: no leader and a mark for seat 0 is fine', (N.decode((() => { const c = Uint8Array.from(room); c[L - 11] = 255; c[L - 2] = 1; return c; })()) || {}).ready === 1);
+    // room title on non-lobby room is refused
+    check('room: non-empty title on a non-lobby room is refused', N.decode((() => { const base = bytesOf('room-plain-not-a-lobby'); const c = new Uint8Array(base.length + 2); c.set(base.subarray(0, base.length - 1)); c[base.length - 1] = 2; c[base.length] = 65; c[base.length + 1] = 66; return c; })()) === null);
     // the helpers of the START's wait: who the room waits for
     const asked = N.decode(bytesOf('room-lobby-ready'));
     check('waitingFor: Juniper (seat 2) is the one who has not said Ready (the leader, a bot and Sam are not asked or have said it)', JSON.stringify(N.waitingFor(asked)) === '[2]' && N.mustReady(asked, 1) && N.mustReady(asked, 2) && !N.mustReady(asked, 0) && !N.mustReady(asked, 3));
@@ -275,21 +280,21 @@ check('welcome flags 3 is refused', N.decode(mutate('welcome-created', 19, 3)) =
     check('waitingFor: nobody is asked in a room that is no lobby room', N.waitingFor(Object.assign({}, asked, { lobby: false })).length === 0);
     check('waitingFor: nobody is asked for a person whose game is open', JSON.stringify(N.waitingFor(Object.assign({}, asked, { inGame: 4 }))) === '[]');
     check('encodeReady is the type 41 and the choice', hex(N.encodeReady(true)) === '2901' && hex(N.encodeReady(false)) === '2900' && N.MSG.Ready === 41);
-    // the encoder of a plan never builds a message with a mode that the codec does not know (the server would refuse it): it throws, for every value outside 0 .. LAST_GAME_MODE and for what is no whole number
-    const planWith = (m) => N.encodePlan('', [0, 0, 0, 0], 255, 255, m);
+    // the encoder of a plan never builds a message with a mode or seatTeams that the codec does not know
+    const planWith = (m) => N.encodePlan('', [0, 0, 0, 0], 0, m);
     const throwsRange = (m) => { try { planWith(m); return false; } catch (e) { return e instanceof RangeError; } };
     check('plan: a mode above the last (2, 3, 255), below 0 or no whole number throws a RangeError', [2, 3, 255, 256, -1, 1.5, '1', null, NaN, Infinity].every(throwsRange));
     const tail = (bytes, back) => bytes[bytes.length - back];
-    check('plan: no mode, 0 and 1 are fine, and the mode is the byte before the last (protocol 28 ends the plan with fog)', [undefined, 0, 1].every((m) => !throwsRange(m)) && tail(planWith(undefined), 2) === 0 && tail(planWith(1), 2) === 1);
-    // protocol 28: the plan's last byte is Fog of War, 0 when none is given; only a boolean is fog (the server would refuse any other byte, and a caller's mistake is not sent as another)
-    const fogWith = (f) => N.encodePlan('', [0, 0, 0, 0], 255, 255, 0, f);
+    check('plan: no mode, 0 and 1 are fine, and the mode is before fog and title (protocol 32)', [undefined, 0, 1].every((m) => !throwsRange(m)) && tail(planWith(undefined), 3) === 0 && tail(planWith(1), 3) === 1);
+    const fogWith = (f) => N.encodePlan('', [0, 0, 0, 0], 0, 0, f);
     const throwsFog = (f) => { try { fogWith(f); return false; } catch (e) { return e instanceof RangeError; } };
-    check('plan: fog is the last byte: none and false are 0, true is 1', tail(fogWith(undefined), 1) === 0 && tail(fogWith(false), 1) === 0 && tail(fogWith(true), 1) === 1 && fogWith(true).length === planWith(0).length);
+    check('plan: fog is before empty title: none and false are 0, true is 1', tail(fogWith(undefined), 2) === 0 && tail(fogWith(false), 2) === 0 && tail(fogWith(true), 2) === 1 && tail(fogWith(true), 1) === 0);
     check('plan: fog that is no boolean (1, 0, "true", null, 2) throws a RangeError', [1, 0, 'true', null, 2, NaN].every(throwsFog));
+    check('plan: invalid seatTeams throws a RangeError', [0x03, 0x15, -1, 256, '0', null].every((st) => { try { N.encodePlan('', [0, 0, 0, 0], st); return false; } catch (e) { return e instanceof RangeError; } }));
     // a room that shows fog and a color for a computer player is no room (the C++ decoder says the same); fog without such a color is a room that shows fog
     const lobby = Array.from(bytesOf('room-lobby-public'));
-    const fogRoom = (kinds) => { const c = Uint8Array.from(lobby); c[c.length - 13] = 1; kinds.forEach((k, i) => { c[c.length - 7 + i] = k; }); return N.decode(c); };
-    check('room: the fog byte is 13 from the end (before you, leader, the team pair, the flags, the plan, the games, the mode, the ready mask)', Uint8Array.from(lobby)[lobby.length - 13] === 0 && fogRoom([0, 0, 0, 0]) !== null && fogRoom([0, 0, 0, 0]).fog === true);
+    const fogRoom = (kinds) => { const c = Uint8Array.from(lobby); c[c.length - 13] = 1; kinds.forEach((k, i) => { c[c.length - 8 + i] = k; }); return N.decode(c); };
+    check('room: the fog byte is 13 from the end (before you, leader, seat_teams, flags, plan, games, mode, ready, empty title)', Uint8Array.from(lobby)[lobby.length - 13] === 0 && fogRoom([0, 0, 0, 0]) !== null && fogRoom([0, 0, 0, 0]).fog === true);
     check('room: fog with Open and Nobody colors is a room', fogRoom([0, 4, 0, 4]) !== null && fogRoom([0, 4, 0, 4]).fog === true);
     check('room: fog with an Easy, Medium or Hard color is no room', [1, 2, 3].every((k) => [0, 1, 2, 3].every((seat) => { const kinds = [0, 0, 0, 0]; kinds[seat] = k; return fogRoom(kinds) === null; })));
     check('room: a fog byte of 2 is no room', (() => { const c = Uint8Array.from(lobby); c[c.length - 13] = 2; return N.decode(c) === null; })());
@@ -355,7 +360,7 @@ check('a platform is one byte that is a whole number (1.5, a string, NaN, -1, 25
     const base = N.decode(bytesOf('room-lobby-waiting'));
     const h0 = N.seatingHash(base);
     const copy = () => JSON.parse(JSON.stringify(base));
-    const a = copy(); a.map = 'OTHER.LVL'; a.plan = [4, 4, 4, 4]; a.slots[1].rtt = 999; a.slots[1].platform = 0x11; a.you = 0; a.leader = 1; a.teamA = 0; a.teamB = 1; a.inGame = 3;
+    const a = copy(); a.map = 'OTHER.LVL'; a.plan = [4, 4, 4, 4]; a.slots[1].rtt = 999; a.slots[1].platform = 0x11; a.you = 0; a.leader = 1; a.seatTeams = 0xA5; a.title = 'Custom'; a.inGame = 3;
     check('the guard ignores the map, the plan, the thumbs, the platforms, who you are, the leader, the teams and the games', N.seatingHash(a) === h0);
     const b = copy(); b.slots[1].name = 'Sal';
     check('the guard follows a name', N.seatingHash(b) !== h0);

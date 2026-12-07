@@ -20,7 +20,7 @@ constexpr int32_t kInX = 44, kInY = 38, kInR = kMenuPanelW - 44, kInB = kMenuPan
 constexpr int32_t kTabW = 118, kTabH = 26, kTabPitch = 34, kTabTop = kInY + 52;
 constexpr int32_t kWellX = kInX + 140, kWellY = kInY + 52, kWellW = kInR - kWellX, kWellH = 306;
 constexpr int32_t kRowH = 46, kRowPad = 14, kHintLine = 12;
-constexpr int32_t kSwitchW = 100, kSliderW = 160, kButtonH = 26;
+constexpr int32_t kSwitchW = 100, kSliderW = 160, kCycleW = 180, kButtonH = 26;
 constexpr int32_t kFootY = kInB - 26;
 
 // Frosted dark-glass 3D UI layout constants (720 x 484 logical units, matching StartMenu3D / MapSelect3D / Hud3D / Scorecard3D)
@@ -28,7 +28,7 @@ constexpr int32_t kHeadH3D = 50;
 constexpr int32_t kSideX3D = 18, kSideY3D = 64, kSideW3D = 148, kTabH3D = 34, kTabPitch3D = 40;
 constexpr int32_t kWellX3D = 180, kWellY3D = 64, kWellW3D = 522, kWellH3D = 352;
 constexpr int32_t kFootTop3D = 428, kFootBtnH3D = 30, kFootBtnY3D = 441;
-constexpr int32_t kSliderW3D = 170, kThumbW3D = 14, kSwitchW3D = 104, kBtnH3D = 26;
+constexpr int32_t kSliderW3D = 170, kThumbW3D = 14, kSwitchW3D = 104, kCycleW3D = 178, kBtnH3D = 26;
 
 constexpr ColorRGBA kVeil3D{6, 10, 14, 156};
 constexpr ColorRGBA kGlassCard3D{14, 19, 24, 224};
@@ -207,20 +207,20 @@ struct Tools {
         }
         face(word, x + w / 2, y + 17 + (state == 2 ? 1 : 0), state == 2 ? kGold : kCream, em, 1, true);
     }
-    /// The two switches of a row: On chosen or Off chosen
-    void onoff(int32_t x, int32_t y, bool on, int hover, int pressed) const {   // hover / pressed: 0 none, 1 the On word, 2 the Off word
+    /// The two switches of a row: Off (left) or On (right)
+    void onoff(int32_t x, int32_t y, bool on, int hover, int pressed) const {   // hover / pressed: 0 none, 1 the Off word, 2 the On word
         if (draw == nullptr) return;
         if (plain) {
-            strip(x, y, 48, "On", on ? 2 : (hover == 1 ? 1 : 0), 13.0);
-            strip(x + 52, y, 48, "Off", !on ? 2 : (hover == 2 ? 1 : 0), 13.0);
+            strip(x, y, 48, "Off", !on ? 2 : (hover == 1 ? 1 : 0), 13.0);
+            strip(x + 52, y, 48, "On", on ? 2 : (hover == 2 ? 1 : 0), 13.0);
             return;
         }
         const auto pick = [&](bool chosen, bool over, bool down, const char* base) {
             std::string name = std::string(base) + (chosen ? (over ? "_chosen_hover" : "_chosen") : down ? "_down" : over ? "_hover" : "_up");
             return name;
         };
-        put(pick(on, hover == 1, pressed == 1, "op_on").c_str(), x, y);
-        put(pick(!on, hover == 2, pressed == 2, "op_off").c_str(), x + 51, y);
+        put(pick(!on, hover == 1, pressed == 1, "op_off").c_str(), x, y);
+        put(pick(on, hover == 2, pressed == 2, "op_on").c_str(), x + 51, y);
     }
 };
 
@@ -434,6 +434,8 @@ void GameMenuPanel::paint(IRenderer* renderer, const hud_art::Art* art, std::vec
                     word_w.push_back(std::max<int32_t>(56, static_cast<int32_t>(t.face_width(w, 13.0) / s.f) + 26));
                     control_w += word_w.back() + 6;
                 }
+            } else if (row->kind == game_menu::Kind::Cycle) {
+                control_w = kCycleW;
             } else if (row->kind == game_menu::Kind::Button) {
                 control_w = 140;
             } else if (row->kind == game_menu::Kind::Info && std::string(row->key) == "version") {
@@ -483,13 +485,13 @@ void GameMenuPanel::paint(IRenderer* renderer, const hud_art::Art* art, std::vec
                 case game_menu::Kind::Switch: {
                     const int32_t sx = right - kSwitchW;
                     const bool on = host_.get(id) == 1;
-                    const LayoutRect on_rect = s.rect(sx, cy, 49, 24), off_rect = s.rect(sx + 51, cy, 49, 24);
+                    const LayoutRect off_rect = s.rect(sx, cy, 49, 24), on_rect = s.rect(sx + 51, cy, 49, 24);
                     if (shown) {
-                        add(Part::Word, on_rect, id, 0);
-                        add(Part::Word, off_rect, id, 1);
+                        add(Part::Word, off_rect, id, 0);
+                        add(Part::Word, on_rect, id, 1);
                     }
                     if (renderer != nullptr && shown) {
-                        const int hover = asking_ ? 0 : over(on_rect) ? 1 : over(off_rect) ? 2 : 0;
+                        const int hover = asking_ ? 0 : over(off_rect) ? 1 : over(on_rect) ? 2 : 0;
                         const int down = is_pressed(Part::Word, id, 0) ? 1 : is_pressed(Part::Word, id, 1) ? 2 : 0;
                         t.onoff(sx, cy, on, hover, down);
                     }
@@ -504,6 +506,26 @@ void GameMenuPanel::paint(IRenderer* renderer, const hud_art::Art* art, std::vec
                         if (shown) add(Part::Word, r, id, static_cast<int>(i));
                         if (renderer != nullptr && shown) t.strip(x, cy, word_w[i], words[i], static_cast<int>(i) == now ? 2 : (over(r) && !asking_ ? 1 : 0), 13.0);
                         x -= 6;
+                    }
+                    break;
+                }
+                case game_menu::Kind::Cycle: {
+                    const std::vector<std::string> opts = host_.choices(id);
+                    const bool on = host_.enabled(id);
+                    const int idx = opts.empty() ? 0 : std::clamp(host_.get(id), 0, static_cast<int>(opts.size()) - 1);
+                    const std::string cur = opts.empty() ? "Auto" : opts[static_cast<size_t>(idx)];
+                    const int32_t cx = right - kCycleW;
+                    const LayoutRect prev_r = s.rect(cx, cy, 28, kButtonH), next_r = s.rect(cx + kCycleW - 28, cy, 28, kButtonH);
+                    if (shown && on && opts.size() > 1) {
+                        add(Part::StepPrev, prev_r, id, 0);
+                        add(Part::StepNext, next_r, id, 1);
+                    }
+                    if (renderer != nullptr && shown) {
+                        t.fill(cx + 28, cy, kCycleW - 56, kButtonH, ColorRGBA{12, 20, 24, 255});
+                        t.outline(cx + 28, cy, kCycleW - 56, kButtonH, on ? kFrame : kRule);
+                        t.strip(cx, cy, 28, "<", on ? (is_pressed(Part::StepPrev, id, 0) ? 2 : (over(prev_r) && !asking_ ? 1 : 0)) : 2, 13.0);
+                        t.strip(cx + kCycleW - 28, cy, 28, ">", on ? (is_pressed(Part::StepNext, id, 1) ? 2 : (over(next_r) && !asking_ ? 1 : 0)) : 2, 13.0);
+                        t.text(cur, cx + kCycleW / 2, cy + 17, on ? kCream : kDim, 12.0, 1);
                     }
                     break;
                 }
@@ -685,6 +707,12 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                 t.fill(kSideX3D + 4, uy + 1, kSideW3D - 5, 1, ColorRGBA{255, 255, 255, active ? uint8_t{28} : uint8_t{18}});
             }
             t.text(sections_[i].label, kSideX3D + 15, uy + 22, active ? kGold3D : (hov ? ColorRGBA{255, 255, 255, 255} : kTextSecondary3D), 13.5, 0);
+            if (sections_[i].section == game_menu::Section::Interface) {
+                const int32_t bx = kSideX3D + kSideW3D - 36;
+                t.fill(bx, uy + 10, 28, 13, ColorRGBA{52, 40, 16, 232});
+                t.outline(bx, uy + 10, 28, 13, ColorRGBA{240, 188, 86, 185});
+                t.text("NEW", bx + 14, uy + 20, kGold3D, 8.0, 1);
+            }
         }
     }
 
@@ -779,6 +807,8 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                     word_w.push_back(std::max<int32_t>(56, static_cast<int32_t>(t.width(w, 12.0) / s.f) + 22));
                     control_w += word_w.back() + 4;
                 }
+            } else if (row->kind == game_menu::Kind::Cycle) {
+                control_w = kCycleW3D;
             } else if (row->kind == game_menu::Kind::Button) {
                 control_w = 148;
             } else if (row->kind == game_menu::Kind::Info && std::string(row->key) == "version") {
@@ -848,34 +878,34 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                 case game_menu::Kind::Switch: {
                     const int32_t sx = right - kSwitchW3D;
                     const bool on = host_.get(id) == 1;
-                    const LayoutRect on_rect = s.rect(sx + 2, cy + 2, 49, kBtnH3D - 4);
-                    const LayoutRect off_rect = s.rect(sx + 53, cy + 2, 49, kBtnH3D - 4);
+                    const LayoutRect off_rect = s.rect(sx + 2, cy + 2, 49, kBtnH3D - 4);
+                    const LayoutRect on_rect = s.rect(sx + 53, cy + 2, 49, kBtnH3D - 4);
                     if (shown) {
-                        add(Part::Word, on_rect, id, 0);
-                        add(Part::Word, off_rect, id, 1);
+                        add(Part::Word, off_rect, id, 0);
+                        add(Part::Word, on_rect, id, 1);
                     }
                     if (renderer != nullptr && shown) {
                         t.fill(sx, cy, kSwitchW3D, kBtnH3D, ColorRGBA{12, 18, 24, 236});
                         t.outline(sx, cy, kSwitchW3D, kBtnH3D, kGlassBorder3D);
-                        const bool on_hov = !question && over(on_rect);
                         const bool off_hov = !question && over(off_rect);
-                        const bool on_prs = is_pressed(Part::Word, id, 0);
-                        const bool off_prs = is_pressed(Part::Word, id, 1);
+                        const bool on_hov = !question && over(on_rect);
+                        const bool off_prs = is_pressed(Part::Word, id, 0);
+                        const bool on_prs = is_pressed(Part::Word, id, 1);
 
-                        if (on) {
-                            t.fill(sx + 2, cy + 2, 49, kBtnH3D - 4, on_prs ? kEmeraldPress3D : kEmeraldIdle3D);
-                            t.outline(sx + 2, cy + 2, 49, kBtnH3D - 4, kEmeraldRim3D);
-                        } else if (on_hov) {
+                        if (!on) {
+                            t.fill(sx + 2, cy + 2, 49, kBtnH3D - 4, off_prs ? kBtnPress3D : ColorRGBA{38, 48, 60, 236});
+                            t.outline(sx + 2, cy + 2, 49, kBtnH3D - 4, ColorRGBA{184, 196, 210, 175});
+                        } else if (off_hov) {
                             t.fill(sx + 2, cy + 2, 49, kBtnH3D - 4, kBtnHover3D);
                         }
-                        if (!on) {
-                            t.fill(sx + 53, cy + 2, 49, kBtnH3D - 4, off_prs ? kBtnPress3D : ColorRGBA{38, 48, 60, 236});
-                            t.outline(sx + 53, cy + 2, 49, kBtnH3D - 4, ColorRGBA{184, 196, 210, 175});
-                        } else if (off_hov) {
+                        if (on) {
+                            t.fill(sx + 53, cy + 2, 49, kBtnH3D - 4, on_prs ? kEmeraldPress3D : kEmeraldIdle3D);
+                            t.outline(sx + 53, cy + 2, 49, kBtnH3D - 4, kEmeraldRim3D);
+                        } else if (on_hov) {
                             t.fill(sx + 53, cy + 2, 49, kBtnH3D - 4, kBtnHover3D);
                         }
-                        t.text("On", sx + 26, cy + 17, on ? ColorRGBA{255, 255, 255, 255} : (on_hov ? kTextPrimary3D : kTextMuted3D), 12.0, 1);
-                        t.text("Off", sx + 77, cy + 17, !on ? kTextPrimary3D : (off_hov ? kTextPrimary3D : kTextMuted3D), 12.0, 1);
+                        t.text("Off", sx + 26, cy + 17, !on ? kTextPrimary3D : (off_hov ? kTextPrimary3D : kTextMuted3D), 12.0, 1);
+                        t.text("On", sx + 77, cy + 17, on ? ColorRGBA{255, 255, 255, 255} : (on_hov ? kTextPrimary3D : kTextMuted3D), 12.0, 1);
                     }
                     break;
                 }
@@ -893,6 +923,31 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                             draw_glass_btn(x, cy, word_w[i], kBtnH3D, words[i], active, hov, prs, false, false, 12.0);
                         }
                         x -= 4;
+                    }
+                    break;
+                }
+                case game_menu::Kind::Cycle: {
+                    const std::vector<std::string> opts = host_.choices(id);
+                    const bool on = host_.enabled(id);
+                    const int idx = opts.empty() ? 0 : std::clamp(host_.get(id), 0, static_cast<int>(opts.size()) - 1);
+                    const std::string cur = opts.empty() ? "Auto" : opts[static_cast<size_t>(idx)];
+                    const int32_t cx = right - kCycleW3D;
+                    const LayoutRect prev_r = s.rect(cx, cy, 28, kBtnH3D), next_r = s.rect(cx + kCycleW3D - 28, cy, 28, kBtnH3D);
+                    if (shown && on && opts.size() > 1) {
+                        add(Part::StepPrev, prev_r, id, 0);
+                        add(Part::StepNext, next_r, id, 1);
+                    }
+                    if (renderer != nullptr && shown) {
+                        t.fill(cx, cy, kCycleW3D, kBtnH3D, on ? ColorRGBA{12, 18, 24, 236} : ColorRGBA{12, 18, 24, 148});
+                        t.outline(cx, cy, kCycleW3D, kBtnH3D, on ? kGlassBorder3D : ColorRGBA{120, 134, 150, 44});
+                        if (on) {
+                            draw_glass_btn(cx, cy, 28, kBtnH3D, "<", false, over(prev_r) && !question, is_pressed(Part::StepPrev, id, 0), false, false, 12.0);
+                            draw_glass_btn(cx + kCycleW3D - 28, cy, 28, kBtnH3D, ">", false, over(next_r) && !question, is_pressed(Part::StepNext, id, 1), false, false, 12.0);
+                        } else {
+                            t.text("<", cx + 14, cy + 17, ColorRGBA{132, 146, 162, 110}, 12.0, 1);
+                            t.text(">", cx + kCycleW3D - 14, cy + 17, ColorRGBA{132, 146, 162, 110}, 12.0, 1);
+                        }
+                        t.text(cur, cx + kCycleW3D / 2, cy + 17, on ? kTextPrimary3D : kTextMuted3D, 12.0, 1);
                     }
                     break;
                 }
@@ -1057,7 +1112,7 @@ void GameMenuPanel::fire(const Item& item) {
         case Part::Word: {
             const game_menu::Row* row = game_menu::find_row(item.row);
             if (row == nullptr) break;
-            const int value = row->kind == game_menu::Kind::Switch ? (item.word == 0 ? 1 : 0) : item.word;
+            const int value = row->kind == game_menu::Kind::Switch ? (item.word == 1 ? 1 : 0) : item.word;
             host_.set(row->id, value, true);
             break;
         }
@@ -1066,6 +1121,17 @@ void GameMenuPanel::fire(const Item& item) {
                 host_.act(game_menu::kActFullscreen);
             }
             break;
+        case Part::StepPrev:
+        case Part::StepNext: {
+            if (!host_.enabled(item.row)) break;
+            const std::vector<std::string> opts = host_.choices(item.row);
+            if (opts.size() <= 1) break;
+            const int n = static_cast<int>(opts.size());
+            const int cur = std::clamp(host_.get(item.row), 0, n - 1);
+            const int next = item.part == Part::StepPrev ? (cur + n - 1) % n : (cur + 1) % n;
+            host_.set(item.row, next, true);
+            break;
+        }
         case Part::Resume:
         case Part::Close:
             close();

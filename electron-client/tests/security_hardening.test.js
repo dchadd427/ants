@@ -22,6 +22,7 @@ test('security_guards: sanitizeSettingsPatch allowlists keys and drops gameBinar
   const dirty = Object.assign(Object.create(null), {
     playerName: 'Alice',
     theme: 'colony-obsidian',
+    closeAction: 'tray',
     gameBinaryPath: '\\\\evil\\share\\pwn.exe',
     serverUrl: 'http://127.0.0.1:8080',
     devMode: true,
@@ -29,14 +30,16 @@ test('security_guards: sanitizeSettingsPatch allowlists keys and drops gameBinar
     __proto__: { polluted: true },
   });
   const clean = guards.sanitizeSettingsPatch(dirty);
-  assert.deepEqual(clean, { playerName: 'Alice', theme: 'colony-obsidian' });
+  assert.deepEqual(clean, { playerName: 'Alice', theme: 'colony-obsidian', closeAction: 'tray' });
   assert.equal('gameBinaryPath' in clean, false);
   assert.equal('serverUrl' in clean, false);
   assert.equal('arbitraryKey' in clean, false);
+  assert.deepEqual(guards.sanitizeSettingsPatch({ closeAction: 'invalid-mode' }), {});
 });
 
 test('security_guards: isSafeExternalUrl blocks dangerous schemes, UNC, userinfo, and packaged cleartext/loopback', () => {
   assert.equal(guards.isSafeExternalUrl('https://github.com/dchadd427/ants-3d', { isPackaged: true }), true);
+  assert.equal(guards.isSafeExternalUrl('https://github.com/dchadd427/ants-dist/releases/latest', { isPackaged: true }), true);
   assert.equal(guards.isSafeExternalUrl('http://127.0.0.1:8080/admin', { isPackaged: false }), true);
 
   const alwaysBlocked = [
@@ -152,34 +155,38 @@ test('security_guards: combined webRequest handlers scope strictly to mainWindow
   const mainFrame = { id: 'main' };
   const subFrame = { id: 'sub' };
 
-  // /ws strips file:// Origin ONLY for mainWindow + mainFrame
+  // /ws strips file:// Origin ONLY for mainWindow + mainFrame (never attaches hub session cookie)
   const wsMain = guards.applyDesktopWsBeforeSendHeaders(
     { webContentsId: 10, frame: mainFrame, url: 'wss://beta.playants.org/ws', requestHeaders: { Origin: 'file://' } },
-    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org', cookieHeader: '__Host-ants_hub=secret' }
   );
   assert.equal('Origin' in wsMain, false, '/ws must strip file:// Origin for mainWindow');
+  assert.equal('Cookie' in wsMain, false, '/ws must never receive hub session cookie');
 
-  // /hub/ws rewrites file:// Origin ONLY for mainWindow + mainFrame
+  // /hub/ws rewrites file:// Origin + attaches hub session cookie ONLY for mainWindow + mainFrame
   const hubMain = guards.applyDesktopWsBeforeSendHeaders(
     { webContentsId: 10, frame: mainFrame, url: 'wss://beta.playants.org/hub/ws', requestHeaders: { Origin: 'file://' } },
-    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org', cookieHeader: '__Host-ants_hub=secret' }
   );
   assert.equal(hubMain.Origin, 'https://beta.playants.org');
   assert.equal(hubMain['Sec-Fetch-Site'], 'same-origin');
+  assert.equal(hubMain.Cookie, '__Host-ants_hub=secret');
 
-  // Other webContents or subFrame must NOT get forged Origin or X-Frame-Options stripping
+  // Other webContents or subFrame must NOT get forged Origin, Cookie, or X-Frame-Options stripping
   const hubOtherWc = guards.applyDesktopWsBeforeSendHeaders(
     { webContentsId: 99, frame: mainFrame, url: 'wss://beta.playants.org/hub/ws', requestHeaders: { Origin: 'null' } },
-    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org', cookieHeader: '__Host-ants_hub=secret' }
   );
   assert.equal(hubOtherWc.Origin, 'null');
   assert.equal(hubOtherWc['Sec-Fetch-Site'], undefined);
+  assert.equal(hubOtherWc.Cookie, undefined);
 
   const hubSubFrame = guards.applyDesktopWsBeforeSendHeaders(
     { webContentsId: 10, frame: subFrame, url: 'wss://beta.playants.org/hub/ws', requestHeaders: { Origin: 'null' } },
-    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org', cookieHeader: '__Host-ants_hub=secret' }
   );
   assert.equal(hubSubFrame.Origin, 'null');
+  assert.equal(hubSubFrame.Cookie, undefined);
 
   const mmMain = guards.applyMapMakerEmbedResponseHeaders(
     {
@@ -206,6 +213,83 @@ test('security_guards: combined webRequest handlers scope strictly to mainWindow
   );
   assert.deepEqual(mmOther['X-Frame-Options'], ['DENY']);
   assert.ok(mmOther['Content-Security-Policy'][0].includes("frame-ancestors 'none'"));
+
+  // /hub/img/<32hex>(.t)?.<jpg|png|gif> before-send & response headers scope strictly to mainWindow + mainFrame + serverOrigin
+  const imgUrl = 'https://beta.playants.org/hub/img/0123456789abcdef0123456789abcdef.t.jpg';
+  const imgReqMain = guards.applyDesktopWsBeforeSendHeaders(
+    { webContentsId: 10, frame: mainFrame, resourceType: 'image', url: imgUrl, requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+  );
+  assert.equal(imgReqMain['Sec-Fetch-Site'], 'same-origin');
+
+  const imgReqSubFrame = guards.applyDesktopWsBeforeSendHeaders(
+    { webContentsId: 10, frame: subFrame, resourceType: 'image', url: imgUrl, requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+  );
+  assert.equal(imgReqSubFrame['Sec-Fetch-Site'], 'cross-site', 'subFrame must not get same-origin rewrite for /hub/img');
+
+  const imgReqForeign = guards.applyDesktopWsBeforeSendHeaders(
+    { webContentsId: 10, frame: mainFrame, resourceType: 'image', url: 'https://evil.example/hub/img/0123456789abcdef0123456789abcdef.png', requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+  );
+  assert.equal(imgReqForeign['Sec-Fetch-Site'], 'cross-site', 'foreign origin /hub/img must never be rewritten');
+
+  const imgReqQuery = guards.applyDesktopWsBeforeSendHeaders(
+    { webContentsId: 10, frame: mainFrame, resourceType: 'image', url: `${imgUrl}?x=1`, requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+  );
+  assert.equal(imgReqQuery['Sec-Fetch-Site'], 'cross-site', 'query-bearing /hub/img must never be rewritten');
+
+  const imgRespMain = guards.applyDesktopResponseHeaders(
+    {
+      webContentsId: 10,
+      frame: mainFrame,
+      resourceType: 'image',
+      url: imgUrl,
+      responseHeaders: {
+        'Cross-Origin-Resource-Policy': ['same-origin'],
+        'Content-Security-Policy': ["default-src 'none'; sandbox"],
+        'X-Content-Type-Options': ['nosniff'],
+      },
+    },
+    { mainWindowId: 10, mainFrame, serverOrigin: 'https://beta.playants.org' }
+  );
+  assert.deepEqual(imgRespMain['Cross-Origin-Resource-Policy'], ['cross-origin']);
+  assert.deepEqual(imgRespMain['Content-Security-Policy'], ["default-src 'none'; sandbox"], 'sandbox CSP on /hub/img must stay intact');
+  assert.deepEqual(imgRespMain['X-Content-Type-Options'], ['nosniff'], 'nosniff on /hub/img must stay intact');
+
+  const imgRespSubFrame = guards.applyDesktopResponseHeaders(
+    {
+      webContentsId: 10,
+      frame: subFrame,
+      resourceType: 'image',
+      url: imgUrl,
+      responseHeaders: { 'Cross-Origin-Resource-Policy': ['same-origin'] },
+    },
+    { mainWindowId: 10, mainFrame, serverOrigin: 'https://beta.playants.org' }
+  );
+  assert.deepEqual(imgRespSubFrame['Cross-Origin-Resource-Policy'], ['same-origin'], 'subFrame CORP must stay same-origin');
+
+  const mmCombinedMain = guards.applyDesktopResponseHeaders(
+    {
+      webContentsId: 10,
+      frame: subFrame,
+      resourceType: 'subFrame',
+      url: 'https://beta.playants.org/mapmaker?theme=colony-obsidian',
+      responseHeaders: {
+        'X-Frame-Options': ['DENY'],
+        'Content-Security-Policy': ["default-src 'self'; frame-ancestors 'none'"],
+      },
+    },
+    { mainWindowId: 10, mainFrame, serverOrigin: 'https://beta.playants.org' }
+  );
+  assert.equal('X-Frame-Options' in mmCombinedMain, false);
+  assert.ok(mmCombinedMain['Content-Security-Policy'][0].includes('frame-ancestors *'));
+
+  assert.equal(guards.isHubChatImageUrl(imgUrl, 'https://beta.playants.org', false), true);
+  assert.equal(guards.isHubChatImageUrl(imgUrl, 'https://beta.playants.org', true), false, 'fullOnly must reject .t.jpg');
+  assert.equal(guards.isHubChatImageUrl('https://beta.playants.org/hub/img/0123456789abcdef0123456789abcdef.png', 'https://beta.playants.org', true), true);
+  assert.equal(guards.isHubChatImageUrl('https://beta.playants.org/hub/img/0123456789abcdef0123456789abcdef.svg', 'https://beta.playants.org', false), false);
 });
 
 test('security_guards: findGameBinarySafe ignores configuredPath in packaged mode and includes resources/bin/ants on POSIX', () => {
@@ -301,15 +385,33 @@ test('dev_stack.js security: loopback default, CORS/WS origin enforcement, X-Cli
     });
     assert.equal(bypassPost.status, 403);
 
-    // Desktop OAuth confirmation flow redirects with prompt=consent (NEVER prompt=none)
+    // Desktop OAuth confirmation flow: CSP allows 302 redirect to https://discord.com, reload is idempotent,
+    // and expired/invalid confirm returns a real error page (never "Signed in as" or window.close()).
     const startRes = await fetch(`${base}/hub/desktop/start`, { method: 'POST' });
     assert.equal(startRes.status, 200);
     const started = await startRes.json();
     const confirmGet = await fetch(started.login_url, { redirect: 'manual' });
     assert.equal(confirmGet.status, 200);
+    const confirmCsp = confirmGet.headers.get('content-security-policy') || '';
+    assert.ok(confirmCsp.includes("base-uri 'none'"), `confirm CSP must include base-uri 'none': ${confirmCsp}`);
+    assert.ok(
+      confirmCsp.includes("form-action 'self' https://discord.com"),
+      `confirm CSP must permit https://discord.com redirect: ${confirmCsp}`
+    );
     const csrfMatch = /ants_dev_oauth_state=([0-9a-f]{32})/.exec(confirmGet.headers.get('set-cookie') || '');
     assert.ok(csrfMatch);
     const desktopCode = new URL(started.login_url).searchParams.get('desktop');
+
+    // Reopening / reloading confirmation page with existing cookie reuses the same confirm token.
+    const confirmReload = await fetch(started.login_url, {
+      redirect: 'manual',
+      headers: { Cookie: `ants_dev_oauth_state=${csrfMatch[1]}` },
+    });
+    assert.equal(confirmReload.status, 200);
+    const reloadCsrf = /ants_dev_oauth_state=([0-9a-f]{32})/.exec(confirmReload.headers.get('set-cookie') || '');
+    assert.ok(reloadCsrf);
+    assert.equal(reloadCsrf[1], csrfMatch[1], 'confirm reload must reuse valid confirm token cookie');
+
     const confirmPost = await fetch(`${base}/hub/login/confirm`, {
       method: 'POST',
       redirect: 'manual',
@@ -325,6 +427,31 @@ test('dev_stack.js security: loopback default, CORS/WS origin enforcement, X-Cli
     const redirectLoc = new URL(confirmPost.headers.get('location'));
     assert.equal(redirectLoc.hostname, 'discord.com');
     assert.equal(redirectLoc.searchParams.get('prompt'), 'consent');
+    assert.ok(confirmCsp.includes(redirectLoc.origin), `confirm CSP form-action must permit ${redirectLoc.origin}`);
+
+    // Replaying consumed confirmation returns 403 error HTML (NOT "Signed in as", NO window.close(), strict CSP).
+    const replayConfirm = await fetch(`${base}/hub/login/confirm`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: {
+        Origin: base,
+        'Sec-Fetch-Site': 'same-origin',
+        Cookie: `ants_dev_oauth_state=${csrfMatch[1]}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: `code=${encodeURIComponent(desktopCode)}&csrf=${encodeURIComponent(csrfMatch[1])}`,
+    });
+    assert.equal(replayConfirm.status, 403);
+    const replayHtml = await replayConfirm.text();
+    assert.ok(!replayHtml.includes('Signed in as'), 'error HTML must never render "Signed in as"');
+    assert.ok(!replayHtml.includes('window.close'), 'error HTML must never call window.close()');
+    const replayCsp = replayConfirm.headers.get('content-security-policy') || '';
+    assert.ok(replayCsp.includes("form-action 'none'"), `error HTML must use strict form-action 'none': ${replayCsp}`);
+
+    // clientAddressOf normalizes IPv6/mapped loopback addresses to 127.0.0.1.
+    assert.equal(devStack.clientAddressOf({ socket: { remoteAddress: '::1' }, headers: {} }), '127.0.0.1');
+    assert.equal(devStack.clientAddressOf({ socket: { remoteAddress: '::ffff:127.0.0.1' }, headers: {} }), '127.0.0.1');
+    assert.equal(devStack.clientAddressOf({ socket: { remoteAddress: '127.0.0.1' }, headers: {} }), '127.0.0.1');
 
     // Regression: when discordCfg.enabled AND allowDevBypass=true, confirming without user field still redirects to Discord
     const bypassOAuthHub = devStack.createDevHub({
@@ -449,6 +576,13 @@ test('packaging, version sync, main.js, preload.js, and renderer hardening check
   assert.ok(pkg.devDependencies && pkg.devDependencies.ws, 'ws must be in devDependencies');
   assert.ok(pkg.devDependencies && pkg.devDependencies['electron-builder'], 'electron-builder must be in devDependencies');
   assert.ok(pkg.build.files.includes('!src/preview_cache_3d.js'), 'build.files must exclude preview_cache_3d.js');
+  assert.equal(pkg.build.publish && pkg.build.publish[0] && pkg.build.publish[0].owner, 'dchadd427', 'publish[0].owner must be dchadd427');
+  assert.equal(pkg.build.publish && pkg.build.publish[0] && pkg.build.publish[0].repo, 'ants-dist', 'publish[0].repo must be ants-dist');
+  const winExtraTargets = (pkg.build.win && pkg.build.win.extraResources ? pkg.build.win.extraResources : []).map((e) => e && e.to);
+  for (const binFile of ['bin/ants.exe', 'bin/SDL2.dll', 'bin/SDL2_ttf.dll']) {
+    assert.ok(winExtraTargets.includes(binFile), `build.win.extraResources must include ${binFile}`);
+  }
+  assert.ok(indexHtml.includes('href="https://github.com/dchadd427/ants-dist/releases/latest"'), 'index.html Download App link must point to dchadd427/ants-dist');
   assert.ok(indexHtml.includes(`v${rootVersion}`), 'index.html version chip must match VERSION');
   assert.ok(bridgeJs.includes(`APP_VERSION = '${rootVersion}'`), 'platform_bridge.js APP_VERSION must match VERSION');
 
@@ -469,13 +603,27 @@ test('packaging, version sync, main.js, preload.js, and renderer hardening check
   assert.ok(mainJs.includes('/hub/logout'), 'logoutDiscord must call POST /hub/logout');
   assert.ok(mainJs.includes('temp-replays'), 'temp replays must be staged in private userData/temp-replays');
   assert.ok(mainJs.includes('redactSensitiveArgs'), 'main.js must redact sensitive CLI args');
+  assert.ok(mainJs.includes("powerMonitor.on('resume'"), 'main.js must wake renderer on powerMonitor resume');
+  assert.ok(mainJs.includes("mainWindow.on('restore'"), 'main.js must wake renderer on window restore');
+  assert.ok(preloadJs.includes('onSystemWake'), 'preload.js must expose onSystemWake');
 
-  // Verify only ONE webRequest.onBeforeSendHeaders registration in main.js (H3 fix)
+  // Verify only ONE webRequest.onBeforeSendHeaders and ONE webRequest.onHeadersReceived registration in main.js
   const beforeSendMatches = mainJs.match(/\.webRequest\.onBeforeSendHeaders\(/g) || [];
   assert.equal(beforeSendMatches.length, 1, 'main.js must register a single combined onBeforeSendHeaders listener');
+  const headersReceivedMatches = mainJs.match(/\.webRequest\.onHeadersReceived\(/g) || [];
+  assert.equal(headersReceivedMatches.length, 1, 'main.js must register a single combined onHeadersReceived listener');
+  assert.ok(mainJs.includes("ipcMain.handle('hub:uploadImage'"), 'main.js must register authorized hub:uploadImage IPC');
+  assert.ok(mainJs.includes("ipcMain.handle('hub:saveChatImage'"), 'main.js must register authorized hub:saveChatImage IPC');
+  assert.ok(mainJs.includes("ipcMain.handle('hub:fetchPlayIdentity'"), 'main.js must register authorized hub:fetchPlayIdentity IPC');
+  assert.ok(mainJs.includes("ipcMain.handle('window:resolveClose'"), 'main.js must register authorized window:resolveClose IPC');
+  assert.ok(preloadJs.includes("ipcRenderer.invoke('hub:uploadImage'"), 'preload.js must expose uploadChatImage');
+  assert.ok(preloadJs.includes("ipcRenderer.invoke('hub:saveChatImage'"), 'preload.js must expose saveChatImage');
+  assert.ok(preloadJs.includes("ipcRenderer.invoke('hub:fetchPlayIdentity'"), 'preload.js must expose fetchHubPlayIdentity');
+  assert.ok(preloadJs.includes("ipcRenderer.invoke('window:resolveClose'"), 'preload.js must expose resolveWindowClose');
+  assert.ok(preloadJs.includes('onCloseRequested'), 'preload.js must expose onCloseRequested');
 
   // Renderer CSP, iframe sandbox, postMessage origin, room code rotation, dead code cleanup
-  assert.match(indexHtml, /<meta\s+http-equiv="Content-Security-Policy"\s+content="[^"]*script-src 'self'[^"]*frame-src 'self'[^"]*object-src 'none'[^"]*base-uri 'none'/, 'index.html must define strict CSP with frame-src self');
+  assert.match(indexHtml, /<meta\s+http-equiv="Content-Security-Policy"\s+content="[^"]*script-src 'self'[^"]*img-src 'self' data: blob:[^"]*frame-src 'self'[^"]*object-src 'none'[^"]*base-uri 'none'/, 'index.html must define strict CSP with blob: in img-src and frame-src self');
   const iframeMatch = /<iframe\b[^>]*id="mapMakerFrame"[^>]*>/i.exec(indexHtml);
   assert.ok(iframeMatch, '#mapMakerFrame must exist');
   assert.match(iframeMatch[0], /sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"/i);
@@ -489,4 +637,67 @@ test('packaging, version sync, main.js, preload.js, and renderer hardening check
   assert.ok(!bridgeJs.includes('Math.random'), 'platform_bridge.js must not use Math.random');
   assert.ok(appJs.includes('needsPrivateRotation'), 'app.js must rotate private room code on Public -> Private');
   assert.ok(appJs.includes("'Content-Type': 'application/json'"), 'companion /open call must send Content-Type: application/json');
+});
+
+test('browser loginDiscord survives COOP-severed popup.closed and completes via BroadcastChannel + /hub/me', async () => {
+  const vm = require('vm');
+  const src = readClient('renderer/platform_bridge.js');
+  let authed = false;
+  let channelHandler = null;
+  const listeners = new Map();
+  class FakeBroadcastChannel {
+    constructor(name) { this.name = name; this.onmessage = null; }
+    set onmessage(fn) { channelHandler = fn; }
+    get onmessage() { return channelHandler; }
+    close() {}
+  }
+  const fakeWindow = {
+    location: { protocol: 'http:', origin: 'http://127.0.0.1:8080', hostname: '127.0.0.1', href: 'http://127.0.0.1:8080/' },
+    screen: { width: 1920, height: 1080 },
+    devicePixelRatio: 1,
+    BroadcastChannel: FakeBroadcastChannel,
+    document: {
+      visibilityState: 'visible',
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    addEventListener(ev, fn) { listeners.set(ev, fn); },
+    removeEventListener(ev) { listeners.delete(ev); },
+    // Simulate Discord's COOP header severing popup.closed = true immediately!
+    open() { return { closed: true }; },
+    localStorage: { getItem: () => null, setItem() {} },
+    fetch: async (url) => {
+      assert.ok(String(url).endsWith('/hub/me'));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => (authed
+          ? { authenticated: true, you: { name: 'WebPlayer' } }
+          : { authenticated: false, you: null }),
+      };
+    },
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    URL,
+    URLSearchParams,
+    AbortController,
+  };
+  fakeWindow.window = fakeWindow;
+  vm.runInNewContext(src, fakeWindow);
+  const platform = fakeWindow.AntsPlatform;
+  assert.equal(platform.isElectron, false);
+
+  const loginPromise = platform.loginDiscord();
+  // Wait 300ms while popup.closed is already true (old buggy code canceled at 250ms!).
+  await new Promise((r) => setTimeout(r, 300));
+  authed = true;
+  assert.equal(typeof channelHandler, 'function', 'loginDiscord must listen on BroadcastChannel ants_hub_auth');
+  channelHandler({ data: { t: 'auth-done' } });
+
+  const result = await loginPromise;
+  assert.equal(result.ok, true);
+  assert.equal(result.devUser, 'WebPlayer');
+  assert.equal(result.mode, 'browser');
 });

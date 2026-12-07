@@ -230,7 +230,7 @@ void run_way_back_tests() {
         ASSERT_TRUE(w.run_until([&]() { return w.running({&a, &b}); }, 12000 + kPre));
         ASSERT_EQ(allies_of(a.sim), std::string("3210"));
         ASSERT_EQ(allies_of(b.sim), std::string("3210"));
-        ASSERT_TRUE(a.net.start_info().team_a == 1 && a.net.start_info().team_b == 2);
+        ASSERT_TRUE(a.net.start_info().seat_teams == sim::pack_pair_2v2(1, 2));
         RoomStatus s = w.status("RJ-T");
         ASSERT_TRUE(s.state == RoomState::Running && s.teams == "1+2" && s.allies[0] == 3 && s.allies[1] == 2 && s.bots.size() == 2 && s.bots[0].level == "easy" && s.bots[1].level == "hard");
         w.run(15000);                                                                    // some 300 turns
@@ -248,7 +248,7 @@ void run_way_back_tests() {
         bool from_nothing = false;
         for (const NetGame::Event& e : b2.events) from_nothing = from_nothing || (e.type == NetGame::Event::Type::StartRequested && e.rejoin);
         ASSERT_TRUE(from_nothing);
-        ASSERT_TRUE(b2.net.start_info().team_a == 1 && b2.net.start_info().team_b == 2);   // the Start that a machine from nothing is sent has the teams
+        ASSERT_TRUE(b2.net.start_info().seat_teams == sim::pack_pair_2v2(1, 2));   // the Start that a machine from nothing is sent has the teams
         ASSERT_EQ(allies_of(b2.sim), std::string("3210"));                               // (after the catch-up too: nobody broke a team)
         ASSERT_TRUE(b2.net.turns_executed() >= sealed);
         w.run(6000);
@@ -1854,8 +1854,7 @@ void run_way_back_tests() {
         World w(nullptr, limits);
         ASSERT_TRUE(w.server.start(w.now));
         net::CreateBlock with_teams = block_of("TINY.LVL", 4);
-        with_teams.team_a = 0;
-        with_teams.team_b = 1;
+        with_teams.set_teams(sim::StartTeams{true, 0, 1});
         Machine& named = w.join_creating("Zed", "teams001", with_teams);
         ASSERT_TRUE(w.run_until([&]() { return named.net.phase() == NetGame::Phase::Room; }, 4000));
         ASSERT_TRUE(named.net.room_teams() == sim::StartTeams({true, 0, 1}));
@@ -1900,10 +1899,9 @@ void run_way_back_tests() {
         net::PlanMsg plan;                                                                   // the leader's plan: the two of them allied, an easy bot on the black seat, nobody on blue
         plan.map_name = "TINY.LVL";
         plan.plan = {net::PlanKind::Open, net::PlanKind::Open, net::PlanKind::Nobody, net::PlanKind::Easy};
-        plan.team_a = 0;
-        plan.team_b = 1;
+        plan.set_teams(sim::StartTeams{true, 0, 1});
         ASSERT_TRUE(ann.lobby->request_plan(plan));
-        ASSERT_TRUE(w.run_until([&]() { return bob.lobby->room().plan[3] == net::PlanKind::Easy && bob.lobby->room().team_a == 0 && bob.lobby->room().team_b == 1; }, 3000));
+        ASSERT_TRUE(w.run_until([&]() { return bob.lobby->room().plan[3] == net::PlanKind::Easy && bob.lobby->room().seat_teams == sim::pack_pair_2v2(0, 1); }, 3000));
         ASSERT_TRUE(bob.lobby->request_ready(true));                                         // (protocol 27: the START waits for Bob's Ready)
         ASSERT_TRUE(w.run_until([&]() { return ann.lobby->room().seat_ready(1); }, 3000));
         ASSERT_TRUE(ann.lobby->request_start());                                             // the START of a page: it waits until both are games
@@ -1924,7 +1922,7 @@ void run_way_back_tests() {
         ASSERT_TRUE(w.run_until([&]() { return w.running({&ga, &gb}); }, 12000 + kPre));
         ASSERT_TRUE(bob.lobby->phase() == net::ClientLobby::Phase::Rejected && bob.lobby->reject_reason() == net::RejectReason::Superseded);
         ASSERT_TRUE(ga.net.my_seat() == 0 && gb.net.my_seat() == 1 && ga.loads == 1 && gb.loads == 1);
-        ASSERT_TRUE(ga.net.start_info().teams() == sim::StartTeams({true, 0, 1}) && gb.net.start_info().teams() == sim::StartTeams({true, 0, 1}));      // the plan's teams are the match's
+        ASSERT_TRUE(ga.net.start_info().seat_teams == sim::pack_single_pair(0, 1) && gb.net.start_info().seat_teams == sim::pack_single_pair(0, 1));      // the plan's teams are the match's (2v1 on 3 seats)
         ASSERT_TRUE(ga.net.start_info().names[0] == "Ann" && ga.net.start_info().names[1] == "Bob" && ga.net.start_info().names[2].empty() && ga.net.start_info().names[3] == bn("lob27001", 3, "Easy"));
         s = w.status("lob27001");
         ASSERT_TRUE(s.lobby && s.state == RoomState::Running && !s.starting && s.joined == 3 && s.plan == "oone 0+1");         // (the seat of the bot counts in the room that runs)

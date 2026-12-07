@@ -88,7 +88,7 @@ COPY Community-Maps/*.lvl Community-Maps/*.LVL Community-Maps/maps.json Communit
 # 100% original 3D map previewer (renders player-submitted maps from our procedural 3D atlas, ZERO ants.chd)
 COPY tools/render_map_preview_3d.py tools/library_guard.py /usr/local/share/ants/tools/
 COPY assets/ui_3d/mapmaker_atlas_3d/ /usr/local/share/ants/mapmaker_atlas_3d/
-RUN printf '#!/bin/sh\nexec /usr/bin/env PYTHONPATH=/usr/local/share/ants OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 /usr/bin/python3 /usr/local/share/ants/tools/render_map_preview_3d.py --atlas-dir /usr/local/share/ants/mapmaker_atlas_3d "$@"\n' > /usr/local/bin/ants_thumb_3d && \
+RUN printf '#!/bin/sh\nexec /usr/bin/env PYTHONPATH=/usr/local/share/ants OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 /usr/bin/python3 /usr/local/share/ants/tools/render_map_preview_3d.py --atlas-dir /usr/local/share/ants/mapmaker_atlas_3d --size 640 "$@"\n' > /usr/local/bin/ants_thumb_3d && \
     chmod 0755 /usr/local/bin/ants_thumb_3d
 COPY --from=builder /src/build/src/ants_server/ants_server /usr/local/bin/ants_server
 

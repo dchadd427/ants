@@ -1273,6 +1273,189 @@ int main() {
         CHECK(maps.count("ANTS_PARTY-V.3.0.5.lvl") == 1 && maps.count("A_Coaster_Mix_Turnament_Map.lvl") == 1 && maps.count("Welcome_from_chaos.lvl") == 1 && maps.count("thief craker2.0.lvl") == 1 && maps.count("~~PlAyEr'S_rEvEnGe2.lvl") == 1);
     });
 
+    // ---------------------------------------------------------------------------------------------------------------------------------------------
+    // Fix 9 (deliberate QoL override, rules numbers 16 and 17): orphaned Block-4 water records (water cell, empty layer 2, no matching Block-1 plant)
+    // do not set static_solid under current rules (Grid::init_from_level's third parameter, SimulationEngine::set_ignore_orphan_water_block4,
+    // replay::kSimRulesOrphanWaterFirst = 16); rules numbers 5 to 15 preserve 1998 Ants.exe FUN_01006f0e unconditional Block-4 solidity.
+    // ---------------------------------------------------------------------------------------------------------------------------------------------
+
+    run_case("LF9.1 The Loader: Orphaned Block-4 On Empty Water Clears static_solid Only Under Current Rules; Water With Block-1 Plant, Water With Layer-2 Object, Water With L1 Solid Bit, Row 0, And Land Block-4 All Stay Solid Under Both", [] {
+        LevelData level = open_ground();
+        const std::vector<TileCoord> at = open_tiles(level, 6);
+        CHECK(at.size() == 6);
+        if (at.size() < 6) return;
+        const auto make_water = [&](TileCoord t) {
+            auto& c1 = level.layer1_terrain[static_cast<size_t>(t.y) * level.width + static_cast<size_t>(t.x)];
+            c1.tile_index = 476;       // w01a (kTerrainWater, class 2)
+            c1.flags = 0;
+        };
+        const auto add_wp = [&](TileCoord t, uint32_t flag = 1) {
+            ants::assets::Waypoint wp{};
+            wp.x = static_cast<uint16_t>(t.x);
+            wp.y = static_cast<uint16_t>(t.y);
+            wp.flag = flag;
+            wp.param = 30;
+            wp.probabilities = {0.2, 0.2, 0.2, 0.2, 0.2};
+            level.waypoints.push_back(wp);
+        };
+        const TileCoord orphan_water = at[0];          // water + no plant + empty L2 + L1 flag 0 -> NOT solid under new rules
+        const TileCoord planted_water = at[1];         // water + Block-1 plant (flower1 id 410) -> solid under BOTH
+        const TileCoord l2_water = at[2];              // water + non-empty L2 (ducky1 id 348) -> solid under BOTH
+        const TileCoord l1bit_water = at[3];           // water + L1 solid bit set -> solid under BOTH
+        const TileCoord orphan_land = at[4];           // land (grass) + no plant + empty L2 -> solid under BOTH
+        const TileCoord row0_water{at[5].x, 0};        // row 0 water + orphan wp -> solid under BOTH (row 0 always solid)
+
+        make_water(orphan_water);
+        add_wp(orphan_water, 1);
+
+        make_water(planted_water);
+        add_wp(planted_water, 1);
+        {
+            ants::assets::AnthillSpawn sp{};
+            sp.tile_id = 410;
+            sp.x = static_cast<uint16_t>(planted_water.x);
+            sp.y = static_cast<uint16_t>(planted_water.y);
+            sp.team_id = 255;
+            sp.ant_type = 0;
+            level.anthill_spawns.push_back(sp);
+        }
+
+        make_water(l2_water);
+        set_layer2(level, l2_water, 348, 0, static_cast<uint16_t>((l2_water.x << 8) | l2_water.y));
+        add_wp(l2_water, 0);
+
+        make_water(l1bit_water);
+        set_solid_bit(level, l1bit_water, true);
+        add_wp(l1bit_water, 1);
+
+        add_wp(orphan_land, 1);
+
+        make_water(row0_water);
+        add_wp(row0_water, 0);
+
+        Grid now, before, explicit_now;
+        CHECK(now.init_from_level(level));
+        CHECK(explicit_now.init_from_level(level, true, true));
+        CHECK(before.init_from_level(level, true, false));
+
+        CHECK(!now.is_solid_object(orphan_water) && !cell_at(now, orphan_water).static_solid);
+        CHECK(!explicit_now.is_solid_object(orphan_water));
+        CHECK(before.is_solid_object(orphan_water) && cell_at(before, orphan_water).static_solid);
+
+        for (const TileCoord keep : {planted_water, l2_water, l1bit_water, orphan_land, row0_water}) {
+            CHECK(now.is_solid_object(keep) && cell_at(now, keep).static_solid);
+            CHECK(before.is_solid_object(keep) && cell_at(before, keep).static_solid);
+        }
+
+        // Only orphan_water differs across the whole grid
+        long diff_cells = 0;
+        for (uint32_t y = 0; y < now.height(); ++y) {
+            for (uint32_t x = 0; x < now.width(); ++x) {
+                if (now.get_cell(x, y).static_solid != before.get_cell(x, y).static_solid) ++diff_cells;
+            }
+        }
+        CHECK(diff_cells == 1);
+
+        // Engine default, setter/getter, state hash difference from tick 0 in both modes, and set_game_mode reset
+        SimulationEngine plain;
+        CHECK(plain.ignore_orphan_water_block4());
+        for (const GameMode mode : {GameMode::HighestScore, GameMode::Kills187}) {
+            SimulationEngine sim_now, sim_before;
+            sim_now.set_game_mode(mode);
+            sim_before.set_game_mode(mode);
+            CHECK(sim_now.ignore_orphan_water_block4());
+            sim_before.set_ignore_orphan_water_block4(false);
+            CHECK(!sim_before.ignore_orphan_water_block4());
+            sim_now.init(level, 5, 0x03);
+            sim_before.init(level, 5, 0x03);
+            CHECK(sim_now.state_hash().total != sim_before.state_hash().total);
+            CHECK(!sim_now.grid().is_solid_object(orphan_water) && sim_before.grid().is_solid_object(orphan_water));
+            sim_before.set_game_mode(mode);
+            CHECK(sim_before.ignore_orphan_water_block4());
+        }
+    });
+
+    run_case("LF9.2 ISLANDS.LVL: Under Current Rules All 5 Orphaned Center Water Tiles Are Non-Solid (Swimmer Swims Through And Digs Bridges), While Under Legacy Rules All 5 Are Solid And Block Both; Real Flowers Stay Solid Under Both", [] {
+        LevelData level;
+        CHECK(level.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/ISLANDS.LVL"));
+        const TileCoord kOrphans[5] = {{29, 27}, {27, 29}, {30, 29}, {31, 29}, {29, 31}};
+
+        SimulationEngine sim_now, sim_legacy;
+        sim_legacy.set_ignore_orphan_water_block4(false);
+        sim_now.init(level, 5, 0x0F);
+        sim_legacy.init(level, 5, 0x0F);
+        CHECK(sim_now.state_hash().total != sim_legacy.state_hash().total);
+
+        for (const TileCoord t : kOrphans) {
+            CHECK(!sim_now.grid().is_solid_object(t) && !cell_at(sim_now.grid(), t).static_solid);
+            CHECK(sim_legacy.grid().is_solid_object(t) && cell_at(sim_legacy.grid(), t).static_solid);
+        }
+        // Every Block-1 flower on ISLANDS.LVL remains solid under both rules
+        CHECK(!sim_now.grid().plants().empty());
+        for (const MapPlant& p : sim_now.grid().plants()) {
+            const TileCoord pt{static_cast<int32_t>(p.x), static_cast<int32_t>(p.y)};
+            CHECK(sim_now.grid().is_solid_object(pt) && sim_legacy.grid().is_solid_object(pt));
+        }
+
+        // Verify live bridge building on (30,29) succeeds under current rules and fails under legacy rules
+        const TileCoord target{30, 29};
+        const TileCoord adj{30, 30};
+        const uint32_t sw_now = sim_now.spawn_unit(0, AntType::Swimmer, adj);
+        AntOrder build_now{};
+        build_now.ant_id = sw_now;
+        build_now.type = OrderType::BuildBridge;
+        build_now.target_x = target.x;
+        build_now.target_y = target.y;
+        CHECK(sim_now.issue_order(build_now));
+        for (int t = 0; t < 120 && !cell_at(sim_now.grid(), target).has_completed_bridge(); ++t) sim_now.tick();
+        CHECK(cell_at(sim_now.grid(), target).has_completed_bridge());
+
+        const uint32_t sw_old = sim_legacy.spawn_unit(0, AntType::Swimmer, adj);
+        AntOrder build_old{};
+        build_old.ant_id = sw_old;
+        build_old.type = OrderType::BuildBridge;
+        build_old.target_x = target.x;
+        build_old.target_y = target.y;
+        CHECK(!sim_legacy.issue_order(build_old));
+        for (int t = 0; t < 60; ++t) sim_legacy.tick();
+        CHECK(!sim_legacy.grid().has_bridge_at(target));
+    });
+
+    run_case("LF9.3 The Library Of 540 Maps: The Orphan-Water Loader Differs Only On Empty Water Cells With No Block-1 Plant (ISLANDS.LVL's 5 Tiles And 40 Community Maps, 188 Cells); Every Other Shipped Map And Every Planted/Occupied Cell Is Unchanged", [] {
+        std::set<std::string> orig_maps, comm_maps;
+        long orig_cells = 0, comm_cells = 0, unexpected_diffs = 0;
+        const auto compare = [&](const std::string& name, const LevelData& level, bool is_orig) {
+            Grid now, before;
+            if (!now.init_from_level(level, true, true) || !before.init_from_level(level, true, false)) return;
+            for (uint32_t y = 0; y < now.height(); ++y) {
+                for (uint32_t x = 0; x < now.width(); ++x) {
+                    const TileCell& a = now.get_cell(x, y);
+                    const TileCell& b = before.get_cell(x, y);
+                    if (a.static_solid == b.static_solid) continue;
+                    bool has_plant = false;
+                    for (const MapPlant& p : now.plants()) {
+                        if (p.x == x && p.y == y) { has_plant = true; break; }
+                    }
+                    if (!a.static_solid && b.static_solid && a.terrain_type == TERRAIN_WATER && a.interactive_id == TILE_EMPTY && !has_plant && y > 0) {
+                        if (is_orig) { ++orig_cells; orig_maps.insert(name); }
+                        else { ++comm_cells; comm_maps.insert(name); }
+                    } else {
+                        ++unexpected_diffs;
+                    }
+                }
+            }
+        };
+        for_each_community_map([&](const std::string& n, const LevelData& l) { compare(n, l, false); });
+        for (const char* original : {"GAUNTLET.LVL", "ISLANDS.LVL", "MEDIUM.LVL", "SMALL.LVL", "TINY.LVL", "TREASURE.LVL"}) {
+            LevelData level;
+            if (level.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/" + original)) compare(original, level, true);
+        }
+        std::cout << "\n    orphan water cells flipped: " << orig_cells << " in " << orig_maps.size() << " original map(s), " << comm_cells << " in " << comm_maps.size() << " community maps; unexpected: " << unexpected_diffs << "\n";
+        CHECK(unexpected_diffs == 0);
+        CHECK(orig_maps.size() == 1 && orig_maps.count("ISLANDS.LVL") == 1 && orig_cells == 5);
+        CHECK(comm_maps.size() == 40 && comm_cells == 188);
+    });
+
     std::cout << "\n" << g_cases << " cases, " << g_checks << " checks, " << g_failures << " failures\n";
     return g_failures == 0 ? 0 : 1;
 }

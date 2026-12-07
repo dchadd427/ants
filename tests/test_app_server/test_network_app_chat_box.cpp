@@ -1090,8 +1090,7 @@ void run_one_card_tests() {
         block.map_name = "TINY.LVL";
         block.seats = 4;
         if (teams != "ffa") {
-            block.team_a = static_cast<uint8_t>(teams[0] - '0');
-            block.team_b = static_cast<uint8_t>(teams[2] - '0');
+            block.seat_teams = sim::pack_pair_2v2(static_cast<uint8_t>(teams[0] - '0'), static_cast<uint8_t>(teams[2] - '0'));
         }
         return block;
     };

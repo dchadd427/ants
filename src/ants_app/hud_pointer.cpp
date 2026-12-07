@@ -609,7 +609,7 @@ bool HUD::is_input_captured() const noexcept {
 void HUD::sync_hud_3d_layout() noexcept {
     if (!modern_3d_hud_) return;
     hud_3d_.sync_layout_only(layout_, static_cast<int32_t>(radar_map_w_), static_cast<int32_t>(radar_map_h_),
-                             local_player_id_, chat_writable(), !chat_entries_.empty(),
+                             local_player_id_, chat_writable(), has_visible_chat_entries(),
                              selected_ant_id_ != 0 || !selected_ant_ids_.empty(), selected_base_team_id_);
     const auto& l = hud_3d_.layout();
     auto copy_rect = [](UIButton& b, const LayoutRect& r) { b.x = r.x; b.y = r.y; b.w = r.w; b.h = r.h; };
@@ -634,7 +634,7 @@ void HUD::sync_hud_3d_world(const sim::WorldState& world) noexcept {
     }
     hud_3d_.sync_world(layout_, world, local_player_id_,
                        selected_ant_id_, selected_ant_ids_, selected_base_team_id_,
-                       chat_writable(), !chat_entries_.empty(),
+                       chat_writable(), has_visible_chat_entries(),
                        static_cast<int32_t>(radar_map_w_), static_cast<int32_t>(radar_map_h_));
     const auto& l = hud_3d_.layout();
     auto copy_rect = [](UIButton& b, const LayoutRect& r) { b.x = r.x; b.y = r.y; b.w = r.w; b.h = r.h; };
@@ -676,16 +676,17 @@ void HUD::pan_camera_to_minimap(ViewportCamera& camera, uint32_t map_w, uint32_t
 
 // The step of the edge scroll for the camera's zoom (edge_scroll.hpp): the origin and the map in SCREEN pixels at the zoom, the step in screen pixels. At the zoom 1 these are the
 // camera's world origin and the map's own size: the function that was always called.
-EdgeScroll HUD::edge_step(const ViewportCamera& camera, int32_t x, int32_t y, int32_t rate, int32_t map_tiles_w, int32_t map_tiles_h) const noexcept {
+EdgeScroll HUD::edge_step(const ViewportCamera& camera, int32_t x, int32_t y, int32_t rate, int32_t map_tiles_w, int32_t map_tiles_h,
+                          int32_t inner_width) const noexcept {
     const int32_t margin_px = (camera.overscroll_px > 0)
         ? static_cast<int32_t>(std::lround(static_cast<double>(camera.overscroll_px) * static_cast<double>(camera.zoom)))
         : 0;
     if (camera.zoom == zoom::kNormal && camera.overscroll_px == 0) {
-        return edge_scroll_step(x, y, rate, camera.world_x, camera.world_y, map_tiles_w, map_tiles_h, layout_, margin_px);
+        return edge_scroll_step(x, y, rate, camera.world_x, camera.world_y, map_tiles_w, map_tiles_h, layout_, margin_px, inner_width);
     }
     return edge_scroll_step_px(x, y, rate, camera.origin_screen_x(), camera.origin_screen_y(),
                                zoom::map_screen(static_cast<int64_t>(map_tiles_w) * 32, camera.zoom),
-                               zoom::map_screen(static_cast<int64_t>(map_tiles_h) * 32, camera.zoom), layout_, margin_px);
+                               zoom::map_screen(static_cast<int64_t>(map_tiles_h) * 32, camera.zoom), layout_, margin_px, inner_width);
 }
 
 } // namespace ants::app

@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "ants_app/http_client.hpp"
+#include "ants_app/team_colors.hpp"
 #include "ants_app/version.hpp"
 
 namespace ants::app {
@@ -116,8 +117,13 @@ struct HubSnapshot {
     std::string last_error;
     std::string last_error_code;
     uint64_t rate_limit_until_ms{0};
+    uint32_t reconnect_attempt{0};
+    uint64_t next_retry_steady_ms{0};
     uint64_t chat_generation{0};
     uint64_t state_generation{0};
+    std::string room_colors_room;
+    CustomTeamColors room_colors{};
+    uint64_t room_colors_generation{0};
 };
 
 struct HubChatSendResult {
@@ -140,11 +146,25 @@ std::string hub_encode_say_json(std::string_view text);
 /// Encodes an outgoing Hub presence frame: `{"t":"here","at":"look|wait|play",...}`.
 std::string hub_encode_here_json(const HubPresence& presence);
 
+/// Formats an RGB color as lowercase `#rrggbb` for Hub `room_colors` wire payloads.
+std::string hub_format_color_hex(assets::ColorRGBA color);
+
+/// Encodes an outgoing Hub `room_colors` frame: `{"t":"room_colors","room":"...","colors":["#rrggbb",...]}`.
+std::string hub_encode_room_colors_json(std::string_view room, const CustomTeamColors& colors);
+
+/// Encodes an outgoing Hub `room_colors_sync` frame: `{"t":"room_colors_sync","room":"..."}` (empty unsubscribes).
+std::string hub_encode_room_colors_sync_json(std::string_view room);
+
+/// Computes polite capped WebSocket reconnect delay (2s -> 4s -> 8s -> 15s -> 30s -> 60s)
+/// with +/-25% jitter (`jitter_unit` in [0.0, 1.0], 0.5 = zero jitter), clamped to [1000, 60000] ms.
+uint64_t hub_ws_backoff_ms(uint32_t attempt, double jitter_unit = 0.5) noexcept;
+
 /// Parses a single Hub WebSocket JSON message (prod + dev schemas) and mutates `state`.
 bool hub_parse_ws_message(std::string_view json_text,
                           HubSnapshot& state,
                           uint64_t now_steady_ms,
-                          std::string* error = nullptr);
+                          std::string* error = nullptr,
+                          bool* saw_welcome = nullptr);
 
 /// Parses `/hub/desktop/me` or `/hub/desktop/poll` account + Protocol 29 `play.{name, pass}` fields.
 bool hub_parse_me_json(std::string_view json_text, HubAccount& account_out, HubPlayPass& play_out);
@@ -184,6 +204,9 @@ bool is_safe_external_url(const std::string& url, bool release_build = ants::REL
 bool is_valid_hub_login_url(const std::string& url, const HttpBaseUrl& expected_base, bool release_build = ants::RELEASE_BUILD) noexcept;
 
 namespace detail {
+bool hub_valid_utf8(std::string_view s) noexcept;
+std::string hub_normalize_presence_at(std::string_view at);
+std::string hub_sanitize_room_code(std::string_view room);
 bool hub_os_keyring_save(const std::string& origin, const std::string& token);
 bool hub_os_keyring_load(const std::string& origin, std::string& out_token);
 void hub_os_keyring_clear(const std::string& origin);
@@ -219,11 +242,30 @@ public:
     static constexpr int kMeRefreshIntervalMs = 90000;
     static constexpr int kDesktopPollIntervalMs = 1500;
     static constexpr int kWsPingIntervalMs = 25000;
+    static constexpr uint64_t kWsConnectTimeoutMs = 15000u;
+    static constexpr uint64_t kWsLivenessTimeoutMs = 45000u;
+    static constexpr uint64_t kWsStabilityWindowMs = 10000u;
+    static constexpr uint64_t kWsMinWakeGapMs = 1000u;
+
+    struct WsTimings {
+        uint64_t ping_interval_ms{static_cast<uint64_t>(kWsPingIntervalMs)};
+        uint64_t connect_timeout_ms{kWsConnectTimeoutMs};
+        uint64_t liveness_timeout_ms{kWsLivenessTimeoutMs};
+        uint64_t stability_window_ms{kWsStabilityWindowMs};
+        uint64_t min_wake_gap_ms{kWsMinWakeGapMs};
+        uint64_t backoff_override_base_ms{0u};  // 0 => production 2s..60s ladder + jitter
+    };
 
     HubClient();
     ~HubClient();
     HubClient(const HubClient&) = delete;
     HubClient& operator=(const HubClient&) = delete;
+
+    /// Overrides WebSocket reconnect/liveness timings (for deterministic tests). Call before start().
+    void set_ws_timings_for_test(const WsTimings& timings);
+
+    /// Returns worker loop iteration count (for busy-spin regression tests).
+    uint64_t worker_iterations_for_test() const noexcept;
 
     /// Overrides the OS token storage path (tests should pass a temp path). Call before start().
     void set_token_store_path(std::string path);
@@ -253,11 +295,21 @@ public:
     /// Triggers an immediate GET /hub/desktop/me refresh (e.g. before joining a match to obtain a fresh Protocol 29 pass).
     void refresh_play_pass_now();
 
+    /// Immediately wakes the Hub WebSocket reconnect loop (resets backoff when disconnected,
+    /// or sends an immediate keepalive probe when open; rate-guarded to prevent retry storms).
+    void reconnect_now();
+
     /// Sends a Hub lobby chat line. Guests are refused; signed-in players are soft rate-limited (10 burst, 2/s, 30s dup).
     HubChatSendResult send_chat(const std::string& text);
 
     /// Updates and broadcasts player presence ("look" | "wait" | "play") over /hub/ws.
     void send_presence(const HubPresence& presence);
+
+    /// Subscribes to custom colony colors for `room` (or unsubscribes when `room` is empty) via `room_colors_sync`.
+    void send_room_colors_sync(const std::string& room);
+
+    /// Broadcasts the 4-seat custom colony colors for `room` via `room_colors` (signed-in host/leader only).
+    void send_room_colors(const std::string& room, const CustomTeamColors& colors);
 
     /// Thread-safe snapshot for the UI thread.
     HubSnapshot snapshot() const;
@@ -295,12 +347,20 @@ private:
     bool cmd_logout_{false};
     bool cmd_refresh_me_{false};
 #if !defined(__EMSCRIPTEN__)
-    bool cmd_reconnect_ws_{false};
+    bool cmd_force_reconnect_ws_{false};
+    bool cmd_wake_reconnect_ws_{false};
+    uint64_t last_reconnect_now_ms_{0u};
+    WsTimings ws_timings_{};
+    std::atomic<uint64_t> worker_iterations_{0u};
 #endif
     std::deque<std::string> out_ws_queue_;
     bool has_presence_{false};
     HubPresence presence_{};
     bool presence_dirty_{false};
+    std::string color_room_;
+    bool color_room_sync_dirty_{false};
+    CustomTeamColors pending_room_colors_{};
+    bool room_colors_dirty_{false};
 
     // Active desktop OAuth poll state (owned by worker thread).
     std::string poll_token_;

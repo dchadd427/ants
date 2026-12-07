@@ -59,11 +59,13 @@ bool HUD::input_tick_smooth(ViewportCamera& camera, uint32_t map_w, uint32_t map
         pan_camera_to_minimap(camera, map_w, map_h, mouse_x, mouse_y);
         return camera.x != was_x || camera.y != was_y;
     }
-    if (is_input_captured() || (modern_3d_hud_ && hud_3d_.shields_point(mouse_x, mouse_y))) return false;
+    if (is_input_captured() || (modern_3d_hud_ && hud_3d_.shields_edge_scroll(mouse_x, mouse_y))) return false;
     const int32_t rate = options_.scroll_speed;
-    const EdgeScroll step = edge_step(camera, mouse_x, mouse_y, rate, static_cast<int32_t>(map_w), static_cast<int32_t>(map_h));
+    const EdgeScroll step = edge_step(camera, mouse_x, mouse_y, rate, static_cast<int32_t>(map_w), static_cast<int32_t>(map_h),
+                                      detail::kBandWidth);
     if (step.dx == 0 && step.dy == 0) return false;
-    const float scale = std::clamp(dt, 0.0f, 0.1f) / 0.050f;
+    constexpr float kMaxSmoothScrollDt = 0.0333f;
+    const float scale = std::clamp(dt, 0.0f, kMaxSmoothScrollDt) / 0.050f;
     camera.scroll_screen_f(static_cast<float>(step.dx) * scale, static_cast<float>(step.dy) * scale, map_w, map_h);
     return true;
 }

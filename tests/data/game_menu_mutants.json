@@ -179,8 +179,8 @@
     {
       "id": "switch_values_swapped",
       "file": "web/game_menu.js",
-      "old": "control = choice(row, id, mine.read, mine.write, [1, 0]);",
-      "new": "control = choice(row, id, mine.read, mine.write, [0, 1]);",
+      "old": "control = choice(row, id, mine.read, mine.write, [0, 1]);",
+      "new": "control = choice(row, id, mine.read, mine.write, [1, 0]);",
       "test": "node tests/scripts/web_game_menu_check.js web/game_menu.js tests/data"
     },
     {
@@ -553,8 +553,8 @@
     {
       "id": "gain_over_100",
       "file": "src/ants_app/game_menu.cpp",
-      "old": "std::clamp<int32_t>(master, 0, 99)) / 99.0f",
-      "new": "std::clamp<int32_t>(master, 0, 99)) / 100.0f",
+      "old": "std::clamp<int32_t>(master, 0, kMasterMax)) / 100.0f",
+      "new": "std::clamp<int32_t>(master, 0, kMasterMax)) / 99.0f",
       "build": [
         "test_game_menu"
       ],
@@ -593,8 +593,8 @@
     {
       "id": "mute_not_written",
       "file": "src/ants_app/game_menu.cpp",
-      "old": "case kMute:      store.set_string(key(kMute), mute ? \"on\" : \"off\"); break;",
-      "new": "case kMute:      break;",
+      "old": "case kMute:            store.set_string(key(kMute), mute ? \"on\" : \"off\"); break;",
+      "new": "case kMute:            break;",
       "build": [
         "test_game_menu"
       ],
@@ -1175,8 +1175,8 @@
     {
       "id": "health_default_all",
       "file": "src/ants_app/game_menu.cpp",
-      "old": "kAntHealth, \"ant_health\", Section::Video, Kind::Choice, 0, 2, static_cast<int>(health::When::Hurt)",
-      "new": "kAntHealth, \"ant_health\", Section::Video, Kind::Choice, 0, 2, static_cast<int>(health::When::All)",
+      "old": "kAntHealth, \"ant_health\", Section::Interface, Kind::Choice, 0, 2, static_cast<int>(health::When::Hurt)",
+      "new": "kAntHealth, \"ant_health\", Section::Interface, Kind::Choice, 0, 2, static_cast<int>(health::When::All)",
       "build": [
         "test_game_menu"
       ],
@@ -1697,7 +1697,7 @@
     {
       "id": "ping_not_remembered",
       "file": "src/ants_app/game_menu.cpp",
-      "old": "        case kShowPing:  store.set_string(key(kShowPing), show_ping ? \"on\" : \"off\"); break;\n",
+      "old": "        case kShowPing:        store.set_string(key(kShowPing), show_ping ? \"on\" : \"off\"); break;\n",
       "new": "",
       "build": [
         "test_game_menu"
@@ -1707,8 +1707,8 @@
     {
       "id": "ping_row_on_by_default",
       "file": "src/ants_app/game_menu.cpp",
-      "old": "{kShowPing, \"show_ping\", Section::Video, Kind::Switch, 0, 1, 0,",
-      "new": "{kShowPing, \"show_ping\", Section::Video, Kind::Switch, 0, 1, 1,",
+      "old": "{kShowPing, \"show_ping\", Section::Interface, Kind::Switch, 0, 1, 0,",
+      "new": "{kShowPing, \"show_ping\", Section::Interface, Kind::Switch, 0, 1, 1,",
       "build": [
         "test_game_menu"
       ],
@@ -1777,8 +1777,8 @@
     {
       "id": "show_fps_on_by_default",
       "file": "src/ants_app/game_menu.cpp",
-      "old": "{kShowFps, \"show_fps\", Section::Video, Kind::Switch, 0, 1, 0,",
-      "new": "{kShowFps, \"show_fps\", Section::Video, Kind::Switch, 0, 1, 1,",
+      "old": "{kShowFps, \"show_fps\", Section::Interface, Kind::Switch, 0, 1, 0,",
+      "new": "{kShowFps, \"show_fps\", Section::Interface, Kind::Switch, 0, 1, 1,",
       "build": [
         "test_game_menu"
       ],
@@ -1787,8 +1787,8 @@
     {
       "id": "show_fps_row_not_in_recordings",
       "file": "src/ants_app/game_menu.cpp",
-      "old": "{kShowFps, \"show_fps\", Section::Video, Kind::Switch, 0, 1, 0, kBoth | kShowWatch | kShowNew,",
-      "new": "{kShowFps, \"show_fps\", Section::Video, Kind::Switch, 0, 1, 0, kBoth | kShowNew,",
+      "old": "{kShowFps, \"show_fps\", Section::Interface, Kind::Switch, 0, 1, 0, kBoth | kShowWatch | kShowNew,",
+      "new": "{kShowFps, \"show_fps\", Section::Interface, Kind::Switch, 0, 1, 0, kBoth | kShowNew,",
       "build": [
         "test_game_menu"
       ],
@@ -1797,8 +1797,8 @@
     {
       "id": "show_fps_not_remembered",
       "file": "src/ants_app/game_menu.cpp",
-      "old": "case kShowFps:   store.set_string(key(kShowFps), show_fps ? \"on\" : \"off\"); break;",
-      "new": "case kShowFps:   break;",
+      "old": "case kShowFps:         store.set_string(key(kShowFps), show_fps ? \"on\" : \"off\"); break;",
+      "new": "case kShowFps:         break;",
       "build": [
         "test_game_menu"
       ],

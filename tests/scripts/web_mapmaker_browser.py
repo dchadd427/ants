@@ -646,9 +646,9 @@ def run_part(part, tab, args, check, tiny, junk):
         if not header:
             print("  (this server sends no content security policy: only the plain folder is judged, nothing is refused to be seen)")
             return
-        check(all(part in header for part in ("default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'")) and "unsafe-eval'" not in header.replace("'wasm-unsafe-eval'", ""),
+        check(all(part in header for part in ("default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "object-src 'none'", "base-uri 'none'", "frame-ancestors 'self'")) and "unsafe-eval'" not in header.replace("'wasm-unsafe-eval'", ""),
               "the page comes with the policy: %s" % header)
-        check(frame == "DENY" and referrer == "no-referrer", "and cannot be framed and sends no referrer (%s, %s)" % (frame, referrer))
+        check(frame == "SAMEORIGIN" and referrer == "no-referrer", "and only allows same-origin framing and sends no referrer (%s, %s)" % (frame, referrer))
         s = page.state()
         check(s["rows"] == "31" and s["tags"] == ["Classic map"], "the core (WebAssembly) and the map are there under the policy: %s" % s)
         page.choose_file(tiny)

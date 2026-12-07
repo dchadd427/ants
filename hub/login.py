@@ -76,7 +76,7 @@ a:focus-visible{outline:3px solid #f6d058;outline-offset:3px}
 """
 PAGE_HEADERS = (("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"), ("Referrer-Policy", "no-referrer"),
                 ("X-Frame-Options", "DENY"))
-CONFIRM_PAGE_HEADERS = (("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"), ("Referrer-Policy", "no-referrer"),
+CONFIRM_PAGE_HEADERS = (("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self' https://discord.com; frame-ancestors 'none'"), ("Referrer-Policy", "strict-origin-when-cross-origin"),
                         ("X-Frame-Options", "DENY"))
 DESKTOP_CONFIRM_HTML = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ants! - Confirm desktop sign in</title>
@@ -292,6 +292,18 @@ class DiscordLogin(session.Sessions):
             return origin == self.cfg.origin and site == "same-origin"
         return (origin is None or origin == self.cfg.origin) and site == "same-origin"
 
+    def confirm_page_headers(self):
+        """CSP + security headers for GET /hub/login?desktop=<code>: permits the POST redirect to https://discord.com (and the local test authorize origin in tests)."""
+        form_action = "'self' https://discord.com"
+        if self.discord is not None and self.discord.test:
+            parts = urllib.parse.urlsplit(self.discord.authorize_base)
+            if parts.scheme and parts.netloc:
+                test_origin = "%s://%s" % (parts.scheme, parts.netloc)
+                if test_origin != "https://discord.com":
+                    form_action += " " + test_origin
+        csp = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action %s; frame-ancestors 'none'" % form_action
+        return [("Content-Security-Policy", csp), ("Referrer-Policy", "strict-origin-when-cross-origin"), ("X-Frame-Options", "DENY")]
+
     # ---- /hub/login ------------------------------------------------------------------------------------------------------------------------
 
     async def start(self, request, address):
@@ -317,12 +329,20 @@ class DiscordLogin(session.Sessions):
             poll_entry = self.desktop_polls.get(code_entry[1])
             if poll_entry is None or poll_entry["exp"] <= wall or poll_entry["done"] or poll_entry["address"] != address:
                 return self.page("expired")
-            confirm_token = secrets.token_hex(16)
-            self.desktop_confirms[digest(confirm_token)] = (min(code_entry[0], wall + self.limits.desktop_start_seconds), desktop_code_key, address)
-            while len(self.desktop_confirms) > self.limits.desktop_pending_max:
-                self.desktop_confirms.popitem(last=False)
+            existing_cookie = cookies_of(request.headers.get("cookie", "")).get(STATE_COOKIE)
+            confirm_token = None
+            if existing_cookie and VALUE.match(existing_cookie):
+                existing_entry = self.desktop_confirms.get(digest(existing_cookie))
+                if (existing_entry is not None and existing_entry[0] > wall
+                        and existing_entry[1] == desktop_code_key and existing_entry[2] == address):
+                    confirm_token = existing_cookie
+            if confirm_token is None:
+                confirm_token = secrets.token_hex(16)
+                self.desktop_confirms[digest(confirm_token)] = (min(code_entry[0], wall + self.limits.desktop_start_seconds), desktop_code_key, address)
+                while len(self.desktop_confirms) > self.limits.desktop_pending_max:
+                    self.desktop_confirms.popitem(last=False)
             html = DESKTOP_CONFIRM_HTML.replace("@USER_CODE@", code_entry[2]).replace("@CODE@", raw_code).replace("@CSRF@", confirm_token)
-            return http.response(200, headers=list(CONFIRM_PAGE_HEADERS) + [("Set-Cookie", cookie_line(STATE_COOKIE, confirm_token, int(self.limits.desktop_start_seconds), "Lax"))], page=html)
+            return http.response(200, headers=self.confirm_page_headers() + [("Set-Cookie", cookie_line(STATE_COOKIE, confirm_token, int(self.limits.desktop_start_seconds), "Lax"))], page=html)
         wanted = params.get("next")
         back = wanted if wanted in NEXT else "home"                      # (a word of the list, else Home: the address is never made from what was sent)
         ident = params.get("id") if back == "match" else None

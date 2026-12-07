@@ -49,8 +49,22 @@ enum class LightingPreset : uint8_t {
     Sunset = 1,
     Night = 2,
     Twilight = 3,
-    Overcast = 4
+    Overcast = 4,
+    Storm = 5
 };
+
+inline constexpr uint8_t kLightingPresetCount = 6u;
+
+/// Deterministic sheet-lightning flash envelope & synced thunder scheduling sample for LightingPreset::Storm.
+struct StormLightningSample {
+    float flash{0.0f};               // [0, 1] smooth double-flicker sheet-lightning intensity
+    uint32_t strike_index{0u};       // monotonically increments when each flash strike begins
+    float thunder_delay_sec{0.95f};  // deterministic per-strike delay in [0.65, 1.35] s
+    float thunder_intensity{0.68f};  // deterministic per-strike thunder loudness in [0.45, 0.90]
+};
+
+/// Evaluates the gentle periodic double-flicker sheet-lightning envelope (~9-15 s spacing, zero random jitter).
+StormLightningSample evaluate_storm_lightning(float time_sec, uint32_t session_seed = 0u) noexcept;
 
 enum class GraphicsQuality : uint8_t {
     Low = 0,
@@ -84,6 +98,7 @@ struct Render3DViewParams {
     LightingPreset lighting_preset{LightingPreset::Day};
     GraphicsQuality graphics_quality{kDefaultGraphicsQuality};
     bool shadows_enabled{true};
+    uint32_t storm_seed{0u};
     FlyoverCamera3D flyover{};
 };
 
@@ -163,6 +178,9 @@ public:
     bool initialized() const noexcept { return initialized_; }
 
     void on_level_changed() noexcept;
+    size_t preload_level(const SceneLevelCache& level_cache,
+                         const ants::assets::AssetArchive* archive,
+                         const ants::sim::Grid* grid = nullptr);
 
     /// Sets optional custom RGB colony color overrides and updates the live GPU TeamColorBlock UBO.
     void set_team_colors(const CustomTeamColors& overrides);
@@ -201,8 +219,16 @@ public:
 
     const Render3DStats& last_stats() const noexcept { return stats_; }
     const VfxFrameStats& last_vfx_stats() const noexcept { return vfx_data_.counts; }
+    size_t loaded_item_model_count() const noexcept { return items_.loaded_model_count(); }
+    uint32_t last_terrain_chunks_baked() const noexcept { return terrain_.last_chunks_baked(); }
     const std::string& assets_dir() const noexcept { return bundle_.directory(); }
     uint64_t approx_vram_bytes() const noexcept;
+    bool has_start_sky_program() const noexcept { return static_cast<bool>(start_sky_prog_); }
+
+    /// Exposed for unit testing GLSL 330 Core and GLSL ES 300 es preprocessing of 3D shaders.
+    static const char* start_backdrop_sky_vs_source() noexcept;
+    static const char* start_backdrop_sky_fs_source() noexcept;
+    static const char* pbr_fs_source() noexcept;
 
 private:
     bool init_shadow_target(int32_t size, std::string* error_out);
@@ -233,6 +259,7 @@ private:
     GlShaderProgram shadow_prog_;
     GlShaderProgram contact_shadow_prog_;
     GlShaderProgram sky_prog_;
+    GlShaderProgram start_sky_prog_;
     GlShaderProgram apron_prog_;
     gl::GLuint sky_vao_{0};
 
@@ -252,6 +279,7 @@ private:
     float last_shadow_half_{-1.0f};
     uint64_t last_shadow_frame_{0};
     uint32_t last_shadow_match_ms_{UINT32_MAX};
+    float last_shadow_time_sec_{-1e9f};
     uint32_t match_start_ms_{0};
     float last_shadow_key_dir_[3]{0.0f, 1.0f, 0.0f};
     bool last_shadow_fog_{false};
@@ -273,6 +301,8 @@ private:
 
     uint64_t frame_id_{0};
     Render3DStats stats_{};
+    bool level_items_preloaded_{false};
+    bool level_grid_items_preloaded_{false};
     bool initialized_{false};
 };
 

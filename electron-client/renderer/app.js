@@ -53,12 +53,29 @@
     { primary: 'ant_worker_green_l.png', flank: 'ant_bomber_black_r.png', tag: 'Colony Core', label: 'Green Worker \u00b7 Black Bomber' },
   ];
 
+  // Per-sprite optical scale normalization for the bottom-right sidebar showcase (Preview 11)
+  const SIDEBAR_ANT_OPTICAL_SCALE = Object.freeze({
+    'ant_worker_green_l.png': 0.97,
+    'ant_worker_blue_r.png': 0.97,
+    'ant_bomber_black_r.png': 1.07,
+    'ant_bomber_red_l.png': 1.05,
+    'ant_combat_black_l.png': 1.05,
+    'ant_combat_red_r.png': 1.09,
+    'ant_fire_red_l.png': 1.01,
+    'ant_fire_black_r.png': 1.01,
+    'ant_swimmer_blue_r.png': 1.00,
+    'ant_swimmer_green_l.png': 1.04,
+    'ant_thief_blue_l.png': 1.01,
+    'ant_thief_green_r.png': 1.02,
+  });
+
   const LIGHTING_LABELS = {
     day: 'Daylight',
     sunset: 'Golden Sunset',
     night: 'Moonlit Night',
     twilight: 'Dusk & Twilight',
     overcast: 'Overcast Morning',
+    storm: 'Rain Storm',
   };
 
   function createDefaultSeats() {
@@ -238,6 +255,25 @@
     return meta.name;
   }
 
+  function isLightHexColor(hex) {
+    const clean = sanitizeCustomColorHex(hex);
+    if (!clean) return false;
+    const r = parseInt(clean.slice(1, 3), 16);
+    const g = parseInt(clean.slice(3, 5), 16);
+    const b = parseInt(clean.slice(5, 7), 16);
+    return (0.299 * r + 0.587 * g + 0.114 * b) > 170;
+  }
+
+  function getSeatColorInitial(seatIdx) {
+    const label = getSeatColorShortName(seatIdx);
+    const api = window.AntsLobbyTeams;
+    if (api && typeof api.getSeatShortInitial === 'function') {
+      return api.getSeatShortInitial(label, seatIdx);
+    }
+    if (label && label.toLowerCase() === 'black') return 'K';
+    return label ? label.charAt(0).toUpperCase() : (['G', 'R', 'B', 'K'][seatIdx] || '?');
+  }
+
   function buildPingBars(pingMs, unknownLabel) {
     const rounded = normalizePingMs(pingMs);
     let cls = 'ping-unknown';
@@ -289,6 +325,9 @@
     roomChatUnread: 0,
     chatScrollTop: { global: null, room: null },
     discordUser: null,
+    playIdentity: { name: '', pass: '', fetchedAt: 0 },
+    lobbyPassTimer: null,
+    lobbyConnectSeq: 0,
     updaterStatus: { status: 'idle', version: '' },
     gameRunning: false,
     platformInfo: { os: 'web', displays: [], binaryPath: '', serverUrl: platform.DEFAULT_SETTINGS.serverUrl, devMode: false },
@@ -314,10 +353,11 @@
       visibility: 'public',
       pendingVisibility: '',
       roomCode: '',
+      roomTitle: '',
+      titleDebounceTimer: null,
       slotNumber: null,
-      teams: 'ffa',
-      teamA: 255,
-      teamB: 255,
+      seatTeams: 0,
+      teamsExpanded: false,
       gameMode: 'highest-score',
       lighting: 'day',
       countdown: 10,
@@ -345,7 +385,22 @@
     wsConnected: false,
     wsAuthenticated: false,
     wsReconnectTimer: null,
-    wsBackoffMs: 1500,
+    wsConnectTimer: null,
+    wsLivenessTimer: null,
+    wsStabilityTimer: null,
+    wsBackoffAttempt: 0,
+    wsBackoffMs: 2000,
+    wsLastRxAt: 0,
+    wsConnectStartedAt: 0,
+    wsNextRetryAt: 0,
+    wsRetryStatusTimer: null,
+    wsSawWelcome: false,
+    splashDone: false,
+    initialAuthResolved: false,
+    initialAuthSignedIn: false,
+    hubLoginDisabled: false,
+    welcomeFallbackTimer: null,
+    wsController: null,
     wsPingTimer: null,
     wsPingSentAt: 0,
     myPingMs: null,
@@ -360,6 +415,12 @@
     mobileTab: 'games',
     mobileChatUnread: 0,
     pollTimer: null,
+    pollScheduler: null,
+    pollInFlight: false,
+    pollPendingImmediate: false,
+    pollConsecutiveFailures: 0,
+    pollSawOffline: false,
+    lastWakeAt: 0,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -414,7 +475,7 @@
   }
 
   const ELECTRON_PREVIEW_FILE_RE =
-    /^file:\/\/\/[^\0?#]*(?:\/assets\/ui_3d\/map_previews_3d\/|\/web\/front\/|\/Community-Maps\/previews\/)[^\/\\?#]+\.(?:png|webp|jpg|jpeg)$/i;
+    /^file:\/\/\/[^\0?#]*(?:(?:\/assets\/ui_3d\/map_previews_3d\/|\/web\/front\/|\/Community-Maps\/previews\/)[^\/\\?#]+\.(?:png|webp|jpg|jpeg)|\/maps-cache\/thumbs\/[0-9a-f]{16}_\d+\.(?:png|webp))$/i;
 
   function resolveSafeAvatarUrl(pic, baseUrl) {
     if (!pic) return '';
@@ -482,7 +543,7 @@
   }
 
   function is3DPreviewUrl(url) {
-    return typeof url === 'string' && /(?:map_previews_3d\/|\/maps\/previews_3d\/)/i.test(url);
+    return typeof url === 'string' && /(?:map_previews_3d\/|\/maps\/previews_3d\/|\/maps-cache\/thumbs\/[0-9a-f]{16}_\d+\.(?:png|webp)$)/i.test(url);
   }
 
   function toFallbackImageSrc(previewPath, mapName) {
@@ -535,7 +596,8 @@
     if (isValidPreviewMapFile(mapFile)) {
       const base = platform.normalizeServerUrl(state.settings.serverUrl);
       if (base) {
-        return `${base}/maps/previews_3d/${encodeURIComponent(mapFile)}`;
+        const stem = mapFile.replace(/\.lvl$/i, '');
+        return `${base}/maps/previews_3d/${encodeURIComponent(stem)}.png`;
       }
     }
 
@@ -575,19 +637,256 @@
     return svg;
   }
 
+  function createCheckIconSvg() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'team-swatch-ico');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2.6');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', 'M3.2 8.4L6.5 11.6L12.8 4.6');
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function createLockIconSvg(cls) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', cls || 'team-swatch-ico');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.8');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const rect = document.createElementNS(ns, 'rect');
+    rect.setAttribute('x', '3.5');
+    rect.setAttribute('y', '7.2');
+    rect.setAttribute('width', '9');
+    rect.setAttribute('height', '6.3');
+    rect.setAttribute('rx', '1.4');
+    const shackle = document.createElementNS(ns, 'path');
+    shackle.setAttribute('d', 'M5.5 7.2V5.3a2.5 2.5 0 0 1 5 0v1.9');
+    svg.appendChild(rect);
+    svg.appendChild(shackle);
+    return svg;
+  }
+
+  const GUEST_NAME_STORAGE_KEY = 'ants.guestname';
+  const PLAY_PASS_REFRESH_MS = 90000;
+  const WELCOME_AUTH_FALLBACK_MS = 2200;
+
+  function cleanCustomGuestNameSafe(raw) {
+    if (window.AntsNameSheet && typeof window.AntsNameSheet.cleanCustomGuestName === 'function') {
+      return window.AntsNameSheet.cleanCustomGuestName(raw);
+    }
+    let s = typeof raw === 'string' ? raw.trim() : '';
+    if (!s) return '';
+    s = s.replace(/\s+\(Guest\)$/i, '').trim();
+    if (!s || /^player$/i.test(s) || /^guest\s+[0-9]{6}$/i.test(s)) return '';
+    return s;
+  }
+
+  function getGuestDigitsSafe() {
+    if (window.AntsNameSheet && typeof window.AntsNameSheet.getOrCreateGuestDigits === 'function') {
+      let store = null;
+      try { store = typeof localStorage !== 'undefined' ? localStorage : null; } catch (_err) {}
+      return window.AntsNameSheet.getOrCreateGuestDigits(store);
+    }
+    return '482913';
+  }
+
+  function getDefaultGuestName() {
+    const digits = getGuestDigitsSafe();
+    if (window.AntsNameSheet && typeof window.AntsNameSheet.formatDefaultGuestName === 'function') {
+      return window.AntsNameSheet.formatDefaultGuestName(digits);
+    }
+    return `Guest ${digits}`;
+  }
+
+  function resolveGuestDisplayNameSafe(customNick) {
+    const digits = getGuestDigitsSafe();
+    if (window.AntsNameSheet && typeof window.AntsNameSheet.resolveGuestDisplayName === 'function') {
+      return window.AntsNameSheet.resolveGuestDisplayName(customNick, digits);
+    }
+    const clean = cleanCustomGuestNameSafe(customNick);
+    return clean ? `${clean} (Guest)` : `Guest ${digits}`;
+  }
+
+  function getAvatarInitialSafe(name) {
+    if (window.AntsNameSheet && typeof window.AntsNameSheet.getAvatarInitial === 'function') {
+      return window.AntsNameSheet.getAvatarInitial(name);
+    }
+    if (window.AntsNameLetters && typeof window.AntsNameLetters.initial === 'function') {
+      return window.AntsNameLetters.initial(name);
+    }
+    const stripped = String(name || '').trim().replace(/^\[[^\]\s]{2,5}\]\s+/, '').trim();
+    return stripped ? stripped.charAt(0).toUpperCase() : '?';
+  }
+
+  function appendNameWithTagSafe(container, rawName, explicitTag) {
+    if (window.AntsNameSheet && typeof window.AntsNameSheet.appendFormattedName === 'function') {
+      window.AntsNameSheet.appendFormattedName(document, container, rawName, explicitTag);
+      return;
+    }
+    const cleanTag = typeof explicitTag === 'string' ? explicitTag.trim() : '';
+    if (cleanTag) {
+      container.appendChild(el('span', 'nm-tag', `[${cleanTag}]`));
+      container.appendChild(document.createTextNode(' '));
+    }
+    if (!cleanTag && window.AntsNameLetters && typeof window.AntsNameLetters.paint === 'function') {
+      const tmp = document.createElement('span');
+      window.AntsNameLetters.paint(document, tmp, String(rawName || ''));
+      while (tmp.firstChild) container.appendChild(tmp.firstChild);
+      return;
+    }
+    container.appendChild(document.createTextNode(String(rawName || '')));
+  }
+
+  function loadStoredGuestName() {
+    try {
+      const stored = localStorage.getItem(GUEST_NAME_STORAGE_KEY);
+      const cleanStored = cleanCustomGuestNameSafe(stored);
+      if (cleanStored) return cleanStored;
+    } catch (_err) {}
+    return cleanCustomGuestNameSafe(state.settings && state.settings.playerName);
+  }
+
+  function saveStoredGuestName(nick) {
+    const clean = cleanCustomGuestNameSafe(nick);
+    try {
+      if (clean) localStorage.setItem(GUEST_NAME_STORAGE_KEY, clean);
+      else localStorage.removeItem(GUEST_NAME_STORAGE_KEY);
+    } catch (_err) {}
+    if (clean) {
+      if (modalsCtrl && typeof modalsCtrl.markGuestWelcomeSeen === 'function') {
+        modalsCtrl.markGuestWelcomeSeen();
+      }
+      state.settings.playerName = clean;
+      state.settings.usernameConfigured = true;
+      const playName = resolveGuestDisplayNameSafe(clean);
+      platform.saveSettings({ playerName: clean, usernameConfigured: true }).catch(() => {});
+      platform.saveGameSettings({ name: playName }).catch(() => {});
+    }
+  }
+
+  function parseHubYouPayload(you, prevUser) {
+    if (!you || typeof you !== 'object' || !you.name) return null;
+    const base = platform.normalizeServerUrl(state.settings.serverUrl);
+    const pic = you.pic || you.avatar || '';
+    const avatarUrl = resolveSafeAvatarUrl(pic, base) || (prevUser && prevUser.avatarUrl) || '';
+    const prevK = prevUser && prevUser.k ? prevUser.k : '';
+    return {
+      name: String(you.name),
+      nick: typeof you.nick === 'string' ? you.nick : '',
+      tag: typeof you.tag === 'string' ? you.tag : '',
+      nickat: typeof you.nickat === 'number' && Number.isFinite(you.nickat) ? you.nickat : 0,
+      nickfree: typeof you.nickfree === 'number' && Number.isFinite(you.nickfree) ? you.nickfree : 0,
+      role: you.role || 'none',
+      avatarUrl,
+      k: typeof you.k === 'string' ? you.k : prevK,
+      img: typeof you.img === 'string' ? you.img : '',
+    };
+  }
+
   function getActivePlayerName() {
     if (state.wsAuthenticated && state.discordUser && state.discordUser.name) {
-      return state.discordUser.name;
+      return state.discordUser.nick || state.discordUser.name;
     }
     if (state.platformInfo && state.platformInfo.devMode && state.devUser) {
       return state.devUser;
     }
-    return state.settings.playerName || 'Player';
+    return resolveGuestDisplayNameSafe(loadStoredGuestName());
+  }
+
+  function getActivePlayDisplayName() {
+    if (state.wsAuthenticated && state.discordUser && state.discordUser.name) {
+      if (state.playIdentity && state.playIdentity.name) {
+        return state.playIdentity.name;
+      }
+      const nick = state.discordUser.nick || state.discordUser.name;
+      const tag = state.discordUser.tag || '';
+      return tag ? `[${tag}] ${nick}` : nick;
+    }
+    if (state.platformInfo && state.platformInfo.devMode && state.devUser) {
+      return state.devUser;
+    }
+    return resolveGuestDisplayNameSafe(loadStoredGuestName());
+  }
+
+  function stopLobbyPassRefreshTimer() {
+    if (state.lobbyPassTimer) {
+      clearInterval(state.lobbyPassTimer);
+      state.lobbyPassTimer = null;
+    }
+  }
+
+  async function refreshPlayIdentity(opts) {
+    const options = opts && typeof opts === 'object' ? opts : {};
+    const signedIn = Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name);
+    if (!signedIn && !options.allowGuest) {
+      state.playIdentity = { name: '', pass: '', fetchedAt: 0 };
+      if (options.renameLobby && state.lobbyClient && state.lobbyClient.canAct()) {
+        state.lobbyClient.rename(getActivePlayDisplayName(), '');
+      }
+      return state.playIdentity;
+    }
+    if (typeof platform.fetchHubPlayIdentity !== 'function') {
+      return state.playIdentity;
+    }
+    try {
+      const res = await platform.fetchHubPlayIdentity();
+      if (res && res.ok) {
+        state.playIdentity = {
+          name: typeof res.name === 'string' ? res.name : '',
+          pass: typeof res.pass === 'string' ? res.pass : '',
+          fetchedAt: Date.now(),
+        };
+        if (state.lobbyClient) {
+          if (typeof state.lobbyClient.setPass === 'function') {
+            state.lobbyClient.setPass(state.playIdentity.pass);
+          }
+          if (options.renameLobby && state.lobbyClient.canAct()) {
+            const targetName = state.playIdentity.name || getActivePlayDisplayName();
+            state.lobbyClient.rename(targetName, state.playIdentity.pass);
+          }
+        }
+      }
+    } catch (_err) {}
+    return state.playIdentity;
+  }
+
+  function startLobbyPassRefreshTimer() {
+    stopLobbyPassRefreshTimer();
+    state.lobbyPassTimer = setInterval(() => {
+      if (!state.lobbyClient) {
+        stopLobbyPassRefreshTimer();
+        return;
+      }
+      if (state.wsAuthenticated && state.discordUser && state.discordUser.name) {
+        refreshPlayIdentity({ renameLobby: false });
+      }
+    }, PLAY_PASS_REFRESH_MS);
   }
 
   function buildCommonDisplayLaunchOpts() {
+    const signedIn = Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name);
+    const freshPass =
+      signedIn &&
+      state.playIdentity &&
+      state.playIdentity.pass &&
+      Date.now() - state.playIdentity.fetchedAt < 110000
+        ? state.playIdentity.pass
+        : '';
     return {
-      name: getActivePlayerName(),
+      name: getActivePlayDisplayName(),
+      ...(freshPass ? { namePass: freshPass } : {}),
       fullscreen: state.settings.displayMode !== 'windowed',
       windowed: state.settings.displayMode === 'windowed',
       windowSize: state.settings.resolution,
@@ -759,16 +1058,45 @@
     btn.title = muted ? 'Mention & whisper chime: Muted (click to enable)' : 'Mention & whisper chime: On (click to mute)';
   }
 
+  const chatImagesCtrl = window.AntsChatImages
+    ? window.AntsChatImages.createChatImagesController({
+        getSelfInfo: () => ({
+          name: getActivePlayerName(),
+          role: state.wsAuthenticated && state.discordUser ? state.discordUser.role || 'none' : 'none',
+          k: state.wsAuthenticated && state.discordUser ? state.discordUser.k || '' : '',
+          img: state.wsAuthenticated && state.discordUser ? state.discordUser.img || '' : '',
+          authenticated: Boolean(state.wsAuthenticated),
+          devMode: Boolean(state.platformInfo && state.platformInfo.devMode),
+        }),
+        getBaseOrigin: () => platform.normalizeServerUrl(state.settings.serverUrl),
+        getPlatform: () => platform,
+        sendWsFrame: sendHubWsFrame,
+        showToast,
+        getFeedEl: () => $('globalChatFeed'),
+        getChatDockEl: () => $('chatFull'),
+        getComposerFormEl: () => $('globalChatForm'),
+        getComposerInputEl: () => $('globalChatInput'),
+        getSendBtnEl: () => $('globalChatSendBtn'),
+        getAttachBtnEl: () => $('btnAttachChatImage'),
+        getGifToggleBtnEl: () => $('btnToggleChatGifs'),
+        getPreviewHostEl: () => $('chatImagePreviewHost'),
+        getDropOverlayEl: () => $('chatImageDropOverlay'),
+        getActiveChatTab: () => state.activeChatTab,
+      })
+    : null;
+
   const chatPlusCtrl = window.AntsChatPlus
     ? window.AntsChatPlus.createChatPlusController({
         getSelfInfo: () => ({
           name: getActivePlayerName(),
           role: state.wsAuthenticated && state.discordUser ? state.discordUser.role || 'none' : 'none',
+          k: state.wsAuthenticated && state.discordUser ? state.discordUser.k || '' : '',
+          img: state.wsAuthenticated && state.discordUser ? state.discordUser.img || '' : '',
           authenticated: Boolean(state.wsAuthenticated),
           devMode: Boolean(state.platformInfo && state.platformInfo.devMode),
         }),
         getLobbyInfo: () => ({
-          inLobby: Boolean(state.activeView === 'lobby' && state.lobby.roomCode),
+          inLobby: Boolean(state.lobby.roomCode),
           roomCode: state.lobby.roomCode || '',
           visibility: state.lobby.visibility || 'invite',
           isLeader: Boolean(!state.lobby.connected || state.lobby.isLeader),
@@ -869,6 +1197,11 @@
           renderGlobalChat(false);
           renderRoomChat(false);
         },
+        renderMessageImage: (line, opts) => (chatImagesCtrl ? chatImagesCtrl.renderMessageImage(line, opts) : null),
+        getImageDeleteMode: (line) => (chatImagesCtrl ? chatImagesCtrl.getImageDeleteMode(line) : ''),
+        requestDeleteImage: (line, triggerEl) => {
+          if (chatImagesCtrl) chatImagesCtrl.requestDeleteImage(line, triggerEl);
+        },
         showToast,
       })
     : null;
@@ -901,26 +1234,160 @@
     } catch (_err) {}
   }
 
+  const nameSheetCtrl = window.AntsNameSheet
+    ? window.AntsNameSheet.createNameSheetController({
+        getUser: () => {
+          const signedIn = Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name);
+          if (!signedIn) return { signedIn: false };
+          return {
+            signedIn: true,
+            name: state.discordUser.name || '',
+            nick: state.discordUser.nick || '',
+            tag: state.discordUser.tag || '',
+            role: state.discordUser.role || 'none',
+            avatarUrl: state.discordUser.avatarUrl || '',
+            nickat: state.discordUser.nickat || 0,
+            nickfree: state.discordUser.nickfree || 0,
+          };
+        },
+        getGuestName: () => loadStoredGuestName(),
+        getDefaultGuestName: () => getDefaultGuestName(),
+        onGuestSheetOpened: () => {
+          if (modalsCtrl && typeof modalsCtrl.markGuestWelcomeSeen === 'function') {
+            modalsCtrl.markGuestWelcomeSeen();
+          }
+        },
+        isWsOpen: () => Boolean(state.ws && state.ws.readyState === WebSocket.OPEN),
+        sendWsFrame: sendHubWsFrame,
+        onSaveGuest: (nick, guestShown) => {
+          saveStoredGuestName(nick);
+          if (state.lobbyClient && state.lobbyClient.canAct()) {
+            state.lobbyClient.rename(guestShown || getActivePlayDisplayName(), '');
+          }
+          updateProfileHeader();
+          updateLaunchSummary();
+          if (state.activeView === 'lobby') renderLobbyView();
+        },
+        onSavedSignedIn: () => {
+          // Server broadcasts fresh `you` which triggers play.pass refresh & lobby rename;
+          // also eagerly kick off refresh here so lobby rename happens with minimal delay.
+          refreshPlayIdentity({ renameLobby: Boolean(state.lobbyClient && state.lobbyClient.canAct()) });
+        },
+        onTriggerDiscordLogin: () => {
+          if (nameSheetCtrl) nameSheetCtrl.close();
+          handleDiscordLogin();
+        },
+        showToast,
+      })
+    : null;
+
+  function isDiscordSignedIn() {
+    if (state.wsAuthenticated && state.discordUser && state.discordUser.name) return true;
+    if (state.initialAuthSignedIn) return true;
+    if (state.platformInfo && state.platformInfo.devMode && state.devUser) return true;
+    return false;
+  }
+
   const modalsCtrl = window.AntsModals.createModalsController({
     platform,
     showToast,
     getSettings: () => state.settings,
     getPlatformInfo: () => state.platformInfo,
     isHubOnline: () => state.hub.online,
-    isDiscordSignedIn: () => Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name),
+    isDiscordSignedIn,
+    getDefaultGuestName: () => getDefaultGuestName(),
+    getActivePlayName: () => getActivePlayDisplayName(),
+    hasCustomGuestName: () => Boolean(loadStoredGuestName()),
+    canShowGuestWelcome: () => {
+      if (!platform.isElectron && window.name === 'ants_discord_login') return false;
+      if (state.hubLoginDisabled) return false;
+      if (state.activeView !== 'hub') return false;
+      if (state.lobby.roomCode || state.lobbyClient) return false;
+      if (nameSheetCtrl && nameSheetCtrl.isOpen()) return false;
+      const mp = $('mapPickerModal');
+      if (mp && mp.open) return false;
+      return true;
+    },
     openUnifiedLobby: (opts) => openUnifiedLobby(opts),
+    openNameSheet: () => { if (nameSheetCtrl) nameSheetCtrl.open(); },
     triggerDiscordLogin: () => handleDiscordLogin(),
+    onCloseActionRemembered: (action) => {
+      if (action === 'tray' || action === 'quit' || action === 'ask') {
+        state.settings.closeAction = action;
+      }
+    },
     onSettingsSaved: (nextSettings) => {
       state.settings = { ...platform.DEFAULT_SETTINGS, ...(nextSettings || {}) };
       state.settings.theme = applyTheme(state.settings.theme);
+      const customGuest = !state.wsAuthenticated ? cleanCustomGuestNameSafe(state.settings.playerName) : '';
+      if (customGuest) {
+        try { localStorage.setItem(GUEST_NAME_STORAGE_KEY, customGuest); } catch (_err) {}
+        if (modalsCtrl && typeof modalsCtrl.markGuestWelcomeSeen === 'function') {
+          modalsCtrl.markGuestWelcomeSeen();
+        }
+      }
       if (state.lobbyClient && state.lobbyClient.canAct()) {
-        state.lobbyClient.rename(getActivePlayerName());
+        state.lobbyClient.rename(getActivePlayDisplayName(), state.wsAuthenticated ? (state.playIdentity.pass || '') : '');
       }
       updateProfileHeader();
       updateLaunchSummary();
       if (state.activeView === 'lobby') renderLobbyView();
     },
   });
+
+  function clearWelcomeFallbackTimer() {
+    if (state.welcomeFallbackTimer) {
+      clearTimeout(state.welcomeFallbackTimer);
+      state.welcomeFallbackTimer = null;
+    }
+  }
+
+  function tryShowGuestWelcomeWhenReady() {
+    if (!state.splashDone || !state.initialAuthResolved) return;
+    clearWelcomeFallbackTimer();
+    if (modalsCtrl && typeof modalsCtrl.maybeShowGuestWelcome === 'function') {
+      modalsCtrl.maybeShowGuestWelcome();
+    }
+  }
+
+  function markInitialAuthResolved(isAuthed) {
+    state.initialAuthResolved = true;
+    clearWelcomeFallbackTimer();
+    if (isAuthed) {
+      state.initialAuthSignedIn = true;
+      if (modalsCtrl && typeof modalsCtrl.onSignedIn === 'function') {
+        modalsCtrl.onSignedIn();
+      }
+      return;
+    }
+    tryShowGuestWelcomeWhenReady();
+  }
+
+  async function probeInitialHubAuth() {
+    if (state.wsAuthenticated && state.discordUser && state.discordUser.name) {
+      markInitialAuthResolved(true);
+      return;
+    }
+    if (state.platformInfo && state.platformInfo.devMode && state.devUser) {
+      markInitialAuthResolved(true);
+      return;
+    }
+    if (typeof platform.fetchHubPlayIdentity !== 'function') return;
+    try {
+      const res = await platform.fetchHubPlayIdentity();
+      if (!res || !res.ok) return;
+      if (res.authed) {
+        state.playIdentity = {
+          name: typeof res.name === 'string' ? res.name : '',
+          pass: typeof res.pass === 'string' ? res.pass : '',
+          fetchedAt: Date.now(),
+        };
+        markInitialAuthResolved(true);
+      } else if (!state.wsAuthenticated) {
+        markInitialAuthResolved(false);
+      }
+    } catch (_err) {}
+  }
 
   // ==================== STARTUP SPLASH (~1s) ====================
   function runStartupSplash() {
@@ -930,7 +1397,20 @@
       overlay.classList.add('fade-out');
       setTimeout(() => {
         overlay.classList.add('hidden');
-        modalsCtrl.maybePromptFirstUsername();
+        state.splashDone = true;
+        if (state.initialAuthResolved || state.wsSawWelcome) {
+          state.initialAuthResolved = true;
+          tryShowGuestWelcomeWhenReady();
+        } else {
+          clearWelcomeFallbackTimer();
+          state.welcomeFallbackTimer = setTimeout(() => {
+            state.welcomeFallbackTimer = null;
+            if (!state.initialAuthResolved) {
+              state.initialAuthResolved = true;
+              tryShowGuestWelcomeWhenReady();
+            }
+          }, WELCOME_AUTH_FALLBACK_MS);
+        }
       }, 360);
     }, 950);
   }
@@ -961,12 +1441,87 @@
     }
   }
 
-  function setActiveView(view) {
-    if (view === 'mapmaker' && !platform.isElectron) {
-      window.location.href = '/mapmaker';
-      return;
+  function computeActiveRoomBannerModel(lobbyState, activeView, gameRunning, formatMapFn) {
+    const lobby = lobbyState && typeof lobbyState === 'object' ? lobbyState : {};
+    const roomCode = typeof lobby.roomCode === 'string' ? lobby.roomCode.trim() : '';
+    const hasActiveRoom = Boolean(roomCode && !gameRunning);
+    const showBanner = Boolean(hasActiveRoom && activeView !== 'lobby');
+    const slotNum = Number.isInteger(lobby.slotNumber) && lobby.slotNumber >= 1
+      ? lobby.slotNumber
+      : parseRoomSlotSafe(roomCode);
+    const isLeader = Boolean(!lobby.connected || lobby.isLeader);
+    const seats = Array.isArray(lobby.seats) ? lobby.seats : [];
+    let seatedCount = 0;
+    for (const seat of seats) {
+      if (!seat || typeof seat.role !== 'string') continue;
+      if (seat.role === 'you' || seat.role === 'human' || seat.role.startsWith('bot-')) {
+        seatedCount++;
+      }
+    }
+    if (hasActiveRoom && seatedCount === 0) seatedCount = 1;
+    seatedCount = Math.min(4, seatedCount);
+    const customTitle = typeof lobby.roomTitle === 'string' ? lobby.roomTitle.trim() : '';
+    const mapLabel = typeof formatMapFn === 'function'
+      ? formatMapFn(lobby.selectedMapName || 'TREASURE.LVL')
+      : String(lobby.selectedMapName || 'Treasure');
+    return {
+      hasActiveRoom,
+      showBanner,
+      navPillActive: showBanner,
+      navLabel: hasActiveRoom ? (slotNum >= 1 ? `IN LOBBY #${slotNum}` : 'IN LOBBY') : 'PLAY',
+      slotNum,
+      slotBadgeText: slotNum >= 1 ? `Lobby #${slotNum}` : (lobby.visibility === 'public' ? 'Open Room' : 'Private Room'),
+      isLeader,
+      customTitle,
+      mapText: `Map: ${mapLabel}`,
+      playersText: `${seatedCount}/4 Players`,
+      leaveButtonLabel: isLeader ? 'Close Room' : 'Leave Room',
+    };
+  }
+
+  function syncActiveRoomBar() {
+    const model = computeActiveRoomBannerModel(state.lobby, state.activeView, state.gameRunning, formatMapLabel);
+    const playBtn = $('btnPlay');
+    const playIcon = $('btnPlayIcon');
+    const playLabel = $('btnPlayLabel');
+    if (playBtn) {
+      playBtn.classList.toggle('is-in-lobby', model.navPillActive);
+      playBtn.classList.toggle('active-gold', state.activeView === 'lobby');
+      playBtn.title = model.navPillActive
+        ? 'Return to your open lobby'
+        : (model.hasActiveRoom ? 'Your active lobby' : 'Host a new game lobby');
+    }
+    if (playIcon) {
+      playIcon.classList.toggle('play-cta-live-dot', model.hasActiveRoom);
+      playIcon.textContent = model.hasActiveRoom ? '' : '\u25b6';
+    }
+    if (playLabel) {
+      playLabel.textContent = model.navLabel;
     }
 
+    const bar = $('activeRoomBar');
+    if (!bar) return;
+    bar.classList.toggle('hidden', !model.showBanner);
+    if (!model.showBanner) return;
+
+    const slotPill = $('activeRoomSlotPill');
+    if (slotPill) slotPill.textContent = model.slotBadgeText;
+    const hostBadge = $('activeRoomHostBadge');
+    if (hostBadge) hostBadge.classList.toggle('hidden', !model.isLeader);
+    const titleEl = $('activeRoomTitle');
+    if (titleEl) {
+      titleEl.textContent = model.customTitle;
+      titleEl.classList.toggle('hidden', !model.customTitle);
+    }
+    const mapEl = $('activeRoomMap');
+    if (mapEl) mapEl.textContent = model.mapText;
+    const playersEl = $('activeRoomPlayers');
+    if (playersEl) playersEl.textContent = model.playersText;
+    const leaveBtn = $('btnActiveRoomLeave');
+    if (leaveBtn) leaveBtn.textContent = model.leaveButtonLabel;
+  }
+
+  function setActiveView(view) {
     if (view !== 'lobby') {
       closeColorPopover();
       closeMapPickerModal();
@@ -995,12 +1550,13 @@
     } else {
       setActiveChatTab('global');
     }
+    if (view === 'hub') renderHubView();
     if (view === 'history') historyCtrl.refresh();
     if (view === 'mapmaker') {
       const frame = $('mapMakerFrame');
       const base = platform.normalizeServerUrl(state.settings.serverUrl);
       const themeParam = encodeURIComponent(state.settings.theme || 'colony-obsidian');
-      const targetUrl = `${base}/mapmaker?theme=${themeParam}`;
+      const targetUrl = `${base}/mapmaker?embed=1&theme=${themeParam}`;
       if (frame && state.mapMakerLoadedUrl !== base) {
         state.mapMakerLoadedUrl = base;
         frame.src = targetUrl;
@@ -1010,6 +1566,7 @@
     updateChatDockVisibility();
     updateProfileHeader();
     updateMobileTabLabels();
+    syncActiveRoomBar();
     if (isMobileTabMode()) {
       setMobileTab('games');
     }
@@ -1040,43 +1597,24 @@
     if (!form || !form.parentNode) return null;
     lockBar = el('div', 'chat-input-bar chat-auth-lock hidden');
     lockBar.id = 'globalChatAuthLock';
-    lockBar.style.display = 'flex';
-    lockBar.style.alignItems = 'center';
-    lockBar.style.justifyContent = 'space-between';
-    lockBar.style.gap = '10px';
-    lockBar.style.padding = '8px 12px';
-    lockBar.style.borderTop = '1px solid rgba(88, 101, 242, 0.45)';
-    lockBar.style.background = 'rgba(13, 20, 29, 0.85)';
+
+    const left = el('div', 'chat-auth-lock-left');
+    left.appendChild(createLockIconSvg('chat-auth-lock-ico'));
 
     const copy = el('div', 'chat-auth-lock-copy');
-    copy.style.display = 'flex';
-    copy.style.flexDirection = 'column';
-    copy.style.gap = '2px';
-    copy.style.minWidth = '0';
-
-    const title = el('span', 'chat-auth-lock-title', 'Sign in with Discord to chat in Ants & Uncles Lobby');
-    title.style.fontSize = '12px';
-    title.style.fontWeight = '700';
-    title.style.color = '#f0bc56';
-
-    const sub = el('span', 'chat-auth-lock-sub', 'Required for community moderation · Room chat is always open to guests');
-    sub.style.fontSize = '11px';
-    sub.style.color = 'var(--text-dim, #9eb0c4)';
+    const title = el('span', 'chat-auth-lock-title', 'Sign in with Discord to chat in the main lobby');
+    const sub = el('span', 'chat-auth-lock-sub', 'You can still play and watch without signing in \u00b7 Room chat is open to guests');
 
     copy.appendChild(title);
     copy.appendChild(sub);
+    left.appendChild(copy);
 
-    const signInBtn = el('button', 'btn-sm', 'Sign in with Discord');
+    const signInBtn = el('button', 'btn-sm btn-discord chat-auth-lock-btn', 'Sign in with Discord');
     signInBtn.id = 'btnGlobalChatDiscordSignIn';
     signInBtn.type = 'button';
-    signInBtn.style.background = '#5865F2';
-    signInBtn.style.borderColor = '#5865F2';
-    signInBtn.style.color = '#ffffff';
-    signInBtn.style.fontWeight = '700';
-    signInBtn.style.flexShrink = '0';
     signInBtn.addEventListener('click', handleDiscordLogin);
 
-    lockBar.appendChild(copy);
+    lockBar.appendChild(left);
     lockBar.appendChild(signInBtn);
     form.parentNode.insertBefore(lockBar, form.nextSibling);
     return lockBar;
@@ -1095,7 +1633,7 @@
       input.disabled = !signedIn;
       input.placeholder = signedIn
         ? `Message Ants & Uncles as ${getActivePlayerName()}... (/ commands, @ mention)`
-        : 'Sign in with Discord to chat in Ants & Uncles Lobby';
+        : 'Sign in with Discord to chat in the main lobby';
     }
     if (sendBtn) {
       sendBtn.disabled = !signedIn;
@@ -1106,8 +1644,8 @@
     }
     if (lockBar) {
       lockBar.classList.toggle('hidden', isRoom || signedIn);
-      lockBar.style.display = (isRoom || signedIn) ? 'none' : 'flex';
     }
+    if (chatImagesCtrl) chatImagesCtrl.syncControls();
   }
 
   function updateProfileHeader() {
@@ -1116,29 +1654,42 @@
     const role = signedIn ? (state.discordUser.role || 'none') : 'none';
     const nameEl = $('profileName');
     clearNode(nameEl);
-    nameEl.appendChild(document.createTextNode(name));
-    appendRoleBadge(nameEl, role);
+    if (signedIn) {
+      nameEl.appendChild(document.createTextNode(name));
+      appendRoleBadge(nameEl, role);
+    } else {
+      appendNameWithTagSafe(nameEl, name, '');
+    }
     const adminBtn = $('btnAdminPanel');
     if (adminBtn) adminBtn.classList.toggle('hidden', !isAdminRole(role));
     const avatarEl = $('profileAvatar');
     clearNode(avatarEl);
+    avatarEl.classList.toggle('is-guest', !signedIn);
+    const avatarInitial = getAvatarInitialSafe(name);
     if (signedIn && state.discordUser.avatarUrl) {
       const img = el('img');
       img.src = state.discordUser.avatarUrl;
       img.alt = name;
       img.onerror = () => {
         clearNode(avatarEl);
-        avatarEl.textContent = name.charAt(0).toUpperCase() || 'P';
+        avatarEl.textContent = avatarInitial;
       };
       avatarEl.appendChild(img);
     } else {
-      avatarEl.textContent = name.charAt(0).toUpperCase() || 'P';
+      avatarEl.textContent = avatarInitial;
     }
-    let statusText = signedIn ? 'Discord' : 'Online';
+    let statusText = signedIn ? 'Discord' : 'Guest';
     if (state.gameRunning) statusText = 'In Match';
     else if (state.activeView === 'lobby') statusText = 'In Lobby';
     else if (!state.hub.online && !state.wsConnected) statusText = 'Offline';
     $('profileStatus').textContent = statusText;
+
+    const pill = $('profilePill');
+    if (pill) {
+      const pillLabel = signedIn ? 'Edit Name & Clan Tag' : 'Edit Your Name';
+      pill.title = pillLabel;
+      pill.setAttribute('aria-label', pillLabel);
+    }
 
     $('btnDiscordLogin').classList.toggle('hidden', signedIn);
     $('btnDiscordLogout').classList.toggle('hidden', !signedIn);
@@ -1215,7 +1766,46 @@
   }
 
   // ==================== HUB POLLING & RENDERING ====================
-  async function pollHubState() {
+  const HUB_RECONNECT_WS_LADDER = [2000, 4000, 8000, 15000, 30000, 60000];
+  const HUB_RECONNECT_POLL_LADDER = [4000, 8000, 15000, 30000, 60000];
+  const HUB_WS_CONNECT_TIMEOUT_MS = 15000;
+  const HUB_WS_LIVENESS_TIMEOUT_MS = 45000;
+  const HUB_WS_STABILITY_WINDOW_MS = 10000;
+  const HUB_MIN_WAKE_GAP_MS = 1000;
+
+  function hubReconnectRandomUnit() {
+    if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+      const buf = new Uint32Array(1);
+      window.crypto.getRandomValues(buf);
+      return buf[0] / 0x100000000;
+    }
+    return 0.5;
+  }
+
+  function hubReconnectJitter(baseMs) {
+    const u = hubReconnectRandomUnit();
+    const factor = 0.75 + 0.5 * u;
+    return Math.max(1000, Math.min(60000, Math.round(baseMs * factor)));
+  }
+
+  function computeHubWsDelayMs(attempt) {
+    if (window.AntsHubReconnect && typeof window.AntsHubReconnect.computeWsBackoffMs === 'function') {
+      return window.AntsHubReconnect.computeWsBackoffMs(attempt);
+    }
+    const idx = Math.min(Math.max(0, Math.floor(attempt || 0)), HUB_RECONNECT_WS_LADDER.length - 1);
+    return hubReconnectJitter(HUB_RECONNECT_WS_LADDER[idx]);
+  }
+
+  function computeHubPollDelayMs(consecutiveFailures) {
+    if (window.AntsHubReconnect && typeof window.AntsHubReconnect.computePollBackoffMs === 'function') {
+      return window.AntsHubReconnect.computePollBackoffMs(consecutiveFailures, POLL_INTERVAL_MS);
+    }
+    if (!consecutiveFailures || consecutiveFailures <= 0) return POLL_INTERVAL_MS;
+    const idx = Math.min(Math.floor(consecutiveFailures) - 1, HUB_RECONNECT_POLL_LADDER.length - 1);
+    return hubReconnectJitter(HUB_RECONNECT_POLL_LADDER[idx]);
+  }
+
+  async function pollHubStateOnce() {
     try {
       const result = await platform.fetchHubState();
       const lobbies = Array.isArray(result.lobbies) ? result.lobbies : [];
@@ -1244,6 +1834,89 @@
     renderSidebarPlayers();
     updateNavStats();
     updateProfileHeader();
+    return { online: Boolean(state.hub.online) };
+  }
+
+  function ensurePollScheduler() {
+    if (state.pollScheduler) return state.pollScheduler;
+    if (window.AntsHubReconnect && typeof window.AntsHubReconnect.createPollScheduler === 'function') {
+      state.pollScheduler = window.AntsHubReconnect.createPollScheduler({
+        pollFn: pollHubStateOnce,
+        baseIntervalMs: POLL_INTERVAL_MS,
+        onRecovery: () => wakeOnlineConnections('http-recovery'),
+      });
+      return state.pollScheduler;
+    }
+    const scheduleNext = (delayMs) => {
+      if (state.pollTimer) {
+        clearTimeout(state.pollTimer);
+        state.pollTimer = null;
+      }
+      state.pollTimer = setTimeout(() => {
+        state.pollTimer = null;
+        runFallbackPoll();
+      }, delayMs);
+    };
+    const runFallbackPoll = async () => {
+      if (state.pollInFlight) {
+        state.pollPendingImmediate = true;
+        return null;
+      }
+      if (state.pollTimer) {
+        clearTimeout(state.pollTimer);
+        state.pollTimer = null;
+      }
+      state.pollInFlight = true;
+      let online = false;
+      try {
+        const res = await pollHubStateOnce();
+        online = Boolean(res && res.online);
+      } catch (_err) {
+        online = false;
+      } finally {
+        state.pollInFlight = false;
+      }
+      if (online) {
+        const recovered = state.pollConsecutiveFailures > 0 || state.pollSawOffline;
+        state.pollConsecutiveFailures = 0;
+        state.pollSawOffline = false;
+        if (recovered) wakeOnlineConnections('http-recovery');
+      } else {
+        state.pollConsecutiveFailures += 1;
+        state.pollSawOffline = true;
+      }
+      if (state.pollPendingImmediate) {
+        state.pollPendingImmediate = false;
+        scheduleNext(0);
+      } else {
+        scheduleNext(computeHubPollDelayMs(state.pollConsecutiveFailures));
+      }
+      return { online };
+    };
+    state.pollScheduler = {
+      start: () => runFallbackPoll(),
+      stop: () => {
+        if (state.pollTimer) {
+          clearTimeout(state.pollTimer);
+          state.pollTimer = null;
+        }
+      },
+      wake: (opts) => {
+        state.pollConsecutiveFailures = 0;
+        if (opts && opts.force) return runFallbackPoll();
+        return runFallbackPoll();
+      },
+      triggerNow: () => runFallbackPoll(),
+    };
+    return state.pollScheduler;
+  }
+
+  function startHubPolling() {
+    return ensurePollScheduler().start();
+  }
+
+  function pollHubState() {
+    return ensurePollScheduler().triggerNow();
   }
 
   function updateNavStats() {
@@ -1319,7 +1992,7 @@
       box.appendChild(el('span', '', state.hub.online
         ? 'No open rooms waiting right now. Host one in an empty room below!'
         : 'Server offline — host a Private game with bots below.'));
-      const btn = el('button', 'btn-sm btn-emerald', '+ Host Game');
+      const btn = el('button', 'btn-sm btn-emerald', '+ Quick Host');
       btn.type = 'button';
       btn.addEventListener('click', () => modalsCtrl.openHostPrompt(null));
       box.appendChild(btn);
@@ -1328,10 +2001,20 @@
     }
 
     const colors = ['g', 'r', 'b', 'k'];
+    const myRoomCodeLower = state.lobby.roomCode ? state.lobby.roomCode.trim().toLowerCase() : '';
     for (const room of lobbies) {
       const isPrivate = room && room.private === true;
+      const isYourRoom = Boolean(
+        myRoomCodeLower &&
+        room &&
+        typeof room.code === 'string' &&
+        room.code.trim().toLowerCase() === myRoomCodeLower
+      );
       const slotNum = Number.isInteger(room.slot) && room.slot >= 1 ? room.slot : 1;
-      const card = el('div', isPrivate ? 'lobby-card locked-card' : 'lobby-card open-card');
+      const cardCls = isPrivate
+        ? (isYourRoom ? 'lobby-card locked-card your-room-card' : 'lobby-card locked-card')
+        : (isYourRoom ? 'lobby-card open-card your-room-card' : 'lobby-card open-card');
+      const card = el('div', cardCls);
       card.appendChild(buildTileArtImg(slotNum));
       card.appendChild(buildMapThumb(room.map));
 
@@ -1340,7 +2023,12 @@
       const top = el('div', 'card-top');
       const titleGroup = el('div', 'card-title-group');
       titleGroup.appendChild(el('span', 'slot-num-pill', `Lobby #${slotNum}`));
-      titleGroup.appendChild(el('span', 'card-map', formatMapLabel(room.map)));
+      const customTitle = !isPrivate && typeof room.title === 'string' ? room.title.trim() : '';
+      if (customTitle) {
+        titleGroup.appendChild(el('span', 'card-room-title', customTitle));
+      } else {
+        titleGroup.appendChild(el('span', 'card-map', formatMapLabel(room.map)));
+      }
       top.appendChild(titleGroup);
 
       const people = Number(room.people) || 0;
@@ -1348,14 +2036,21 @@
       const size = Number(room.size) || 4;
       const filled = Math.min(size, people + bots);
 
+      if (isYourRoom) top.appendChild(el('span', 'badge your-room', 'YOUR ROOM'));
       if (isPrivate) top.appendChild(el('span', 'badge locked', 'Private'));
       else if (room.mode === '187') top.appendChild(el('span', 'badge mode', '187'));
       else top.appendChild(el('span', 'badge open', `${filled}/${size}`));
       primary.appendChild(top);
 
       const meta = el('div', 'card-meta');
+      if (customTitle) {
+        meta.appendChild(el('span', '', `Map: ${formatMapLabel(room.map)}`));
+        meta.appendChild(document.createTextNode(' \u00b7 '));
+      }
       const hostSpan = el('span');
-      hostSpan.appendChild(el('b', '', room.host || 'Player'));
+      const hostBold = el('b');
+      appendNameWithTagSafe(hostBold, room.host || 'Player', '');
+      hostSpan.appendChild(hostBold);
       meta.appendChild(hostSpan);
       meta.appendChild(document.createTextNode(' \u00b7 '));
       const modeLabel = room.mode === '187' ? 'Mode 187' : 'Highest Score';
@@ -1371,7 +2066,13 @@
       }
       right.appendChild(pips);
 
-      if (isPrivate) {
+      if (isYourRoom) {
+        const returnBtn = el('button', 'btn-sm btn-gold-outline btn-return-room', 'RETURN');
+        returnBtn.type = 'button';
+        returnBtn.style.cssText = 'height:24px;padding:0 10px;font-size:10px;';
+        returnBtn.addEventListener('click', () => setActiveView('lobby'));
+        right.appendChild(returnBtn);
+      } else if (isPrivate) {
         right.appendChild(el('span', 'section-note', 'Code required'));
       } else {
         const joinBtn = el('button', 'btn-sm btn-emerald', 'Join');
@@ -1464,7 +2165,12 @@
       const top = el('div', 'card-top');
       const titleGroup = el('div', 'card-title-group');
       titleGroup.appendChild(el('span', 'slot-num-pill', `Lobby #${slotNum}`));
-      titleGroup.appendChild(el('span', 'card-map', formatMapLabel(match.map)));
+      const liveTitle = typeof match.title === 'string' ? match.title.trim() : '';
+      if (liveTitle) {
+        titleGroup.appendChild(el('span', 'card-room-title', liveTitle));
+      } else {
+        titleGroup.appendChild(el('span', 'card-map', formatMapLabel(match.map)));
+      }
       top.appendChild(titleGroup);
 
       const liveBadge = el('span', 'badge live');
@@ -1476,7 +2182,8 @@
 
       const players = Array.isArray(match.players) ? match.players : [];
       const is187 = match.mode === '187';
-      primary.appendChild(el('div', 'card-meta', `${players.length || 2} Players \u00b7 ${is187 ? 'Mode 187' : 'Highest Score'}`));
+      const liveMetaPrefix = liveTitle ? `Map: ${formatMapLabel(match.map)} \u00b7 ` : '';
+      primary.appendChild(el('div', 'card-meta', `${liveMetaPrefix}${players.length || 2} Players \u00b7 ${is187 ? 'Mode 187' : 'Highest Score'}`));
       body.appendChild(primary);
 
       const right = el('div', 'card-right');
@@ -1510,6 +2217,8 @@
 
   // ==================== UNIFIED GAME LOBBY (REAL-TIME /ws SYNC) ====================
   function disconnectLobbyClient(mode) {
+    state.lobbyConnectSeq++;
+    stopLobbyPassRefreshTimer();
     if (state.planSyncTimer) {
       clearTimeout(state.planSyncTimer);
       state.planSyncTimer = null;
@@ -1559,20 +2268,23 @@
     return out;
   }
 
-  function ensureCustomTeamPair(activeSeats) {
+  function sanitizeRoomTitleSafe(raw) {
+    const nl = window.AntsNameLetters;
+    if (nl && typeof nl.sanitizeRoomTitle === 'function') return nl.sanitizeRoomTitle(raw || '');
+    return String(raw || '').replace(/[\x00-\x1f\x7f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  }
+
+  function maskLobbySeatTeams(activeSeats) {
     const api = getTeamsApi();
     const active = Array.isArray(activeSeats) ? activeSeats : getActiveSeatIndices();
-    if (api && typeof api.coercePairToActiveSeats === 'function') {
-      const [a, b] = api.coercePairToActiveSeats(active, state.lobby.teamA, state.lobby.teamB);
-      state.lobby.teamA = a;
-      state.lobby.teamB = b;
-      return [a, b];
+    const masked = api && typeof api.maskSeatTeamsToActive === 'function'
+      ? api.maskSeatTeamsToActive(state.lobby.seatTeams, active)
+      : 0;
+    state.lobby.seatTeams = masked;
+    if (active.length < 3) {
+      state.lobby.teamsExpanded = false;
     }
-    const a = active.length >= 2 ? active[0] : 0;
-    const b = active.length >= 2 ? active[1] : 1;
-    state.lobby.teamA = a;
-    state.lobby.teamB = b;
-    return [a, b];
+    return masked;
   }
 
   function pushLobbyPlan(overrides) {
@@ -1584,37 +2296,22 @@
     const mapRaw = patch.map !== undefined ? patch.map : state.lobby.selectedMapName;
     const mapFile = NET.validMapName(mapRaw) ? mapRaw : '';
     const kinds = Array.isArray(patch.kinds) ? patch.kinds : buildPlanKindsFromSeats();
-    const teamsMode = patch.teams !== undefined ? patch.teams : state.lobby.teams;
     const room = state.lobby.serverRoom;
-    let teamA = NET.NO_TEAM;
-    let teamB = NET.NO_TEAM;
-    if (teamsMode === 'custom' || teamsMode === '2v2') {
-      const api = getTeamsApi();
-      const active = getActiveSeatIndices();
-      const candA = patch.teamA !== undefined ? patch.teamA : state.lobby.teamA;
-      const candB = patch.teamB !== undefined ? patch.teamB : state.lobby.teamB;
-      if (api && api.validTeamPair(candA, candB) && active.includes(candA) && active.includes(candB)) {
-        teamA = candA;
-        teamB = candB;
-      } else if (room && room.teamA !== NET.NO_TEAM && room.teamB !== NET.NO_TEAM && patch.teams === undefined) {
-        teamA = room.teamA;
-        teamB = room.teamB;
-      } else {
-        const [defA, defB] = ensureCustomTeamPair(active);
-        teamA = defA;
-        teamB = defB;
-      }
-      state.lobby.teamA = teamA;
-      state.lobby.teamB = teamB;
-    } else {
-      state.lobby.teamA = NET.NO_TEAM;
-      state.lobby.teamB = NET.NO_TEAM;
-    }
+    const api = getTeamsApi();
+    const active = getActiveSeatIndices();
+    const candTeams = patch.seatTeams !== undefined ? patch.seatTeams : state.lobby.seatTeams;
+    const seatTeams = api && typeof api.maskSeatTeamsToActive === 'function'
+      ? api.maskSeatTeamsToActive(candTeams, active)
+      : (NET.validSeatTeams(candTeams) ? candTeams : 0);
+    state.lobby.seatTeams = seatTeams;
+
     const gameMode = (patch.gameMode !== undefined ? patch.gameMode : state.lobby.gameMode) === '187' ? 1 : 0;
     const hasBots = kinds.some((k) => k >= NET.PLAN.Easy && k <= NET.PLAN.Hard);
     const fog = hasBots ? false : Boolean(room && room.fog);
+    const title = sanitizeRoomTitleSafe(patch.title !== undefined ? patch.title : state.lobby.roomTitle);
+    state.lobby.roomTitle = title;
 
-    const ok = client.setPlan({ map: mapFile, kinds, teamA, teamB, mode: gameMode, fog });
+    const ok = client.setPlan({ map: mapFile, kinds, seatTeams, mode: gameMode, fog, title });
     if (!ok && !state.planSyncTimer) {
       state.planSyncTimer = setTimeout(() => {
         state.planSyncTimer = null;
@@ -1648,15 +2345,8 @@
       state.lobby.selectedMapName = room.map;
     }
     state.lobby.gameMode = room.mode === 1 ? '187' : 'highest-score';
-    if (room.teamA !== NET.NO_TEAM && room.teamB !== NET.NO_TEAM) {
-      state.lobby.teams = 'custom';
-      state.lobby.teamA = room.teamA;
-      state.lobby.teamB = room.teamB;
-    } else {
-      state.lobby.teams = 'ffa';
-      state.lobby.teamA = NET.NO_TEAM;
-      state.lobby.teamB = NET.NO_TEAM;
-    }
+    const rawSeatTeams = NET.validSeatTeams(room.seatTeams) ? room.seatTeams : 0;
+    state.lobby.roomTitle = typeof room.title === 'string' ? room.title : '';
 
     const nextSeats = [];
     for (let s = 0; s < 4; s++) {
@@ -1686,24 +2376,50 @@
       }
     }
     state.lobby.seats = nextSeats;
+    const teamsApi = getTeamsApi();
+    const activeSeats = getActiveSeatIndices();
+    state.lobby.seatTeams = teamsApi && typeof teamsApi.maskSeatTeamsToActive === 'function'
+      ? teamsApi.maskSeatTeamsToActive(rawSeatTeams, activeSeats)
+      : rawSeatTeams;
+    state.lobby.teamsExpanded = teamsApi && typeof teamsApi.syncTeamsExpandedFromServer === 'function'
+      ? teamsApi.syncTeamsExpandedFromServer(state.lobby.teamsExpanded, state.lobby.seatTeams, state.lobby.isLeader, activeSeats)
+      : Boolean(activeSeats.length >= 3 && (state.lobby.seatTeams !== 0 || (state.lobby.isLeader && state.lobby.teamsExpanded)));
   }
 
-  function connectLobbyClient({ code, visibility, isJoining }) {
+  async function connectLobbyClient({ code, visibility, isJoining }) {
     const NET = window.AntsLobbyNet;
     if (!NET) return;
 
     const wsUrl = toGameWsUrl(state.settings.serverUrl);
     if (!wsUrl) return;
 
+    const connectSeq = ++state.lobbyConnectSeq;
+    state.lobby.connecting = true;
+    if (state.wsAuthenticated && state.discordUser && state.discordUser.name) {
+      const stale = !state.playIdentity || !state.playIdentity.pass || Date.now() - state.playIdentity.fetchedAt > 45000;
+      if (stale) {
+        await Promise.race([
+          refreshPlayIdentity({ renameLobby: false }),
+          new Promise((resolve) => setTimeout(resolve, 1500)),
+        ]);
+      }
+      if (connectSeq !== state.lobbyConnectSeq) return;
+    }
+
+    const playName = getActivePlayDisplayName();
+    const playPass = state.wsAuthenticated && state.playIdentity && state.playIdentity.pass ? state.playIdentity.pass : '';
     const client = new NET.LobbyClient({
       url: wsUrl,
       code,
       map: state.lobby.selectedMapName,
-      name: getActivePlayerName(),
+      title: state.lobby.roomTitle,
+      name: playName,
+      pass: playPass,
       join: Boolean(isJoining),
       platform: getLocalPlatformByte(),
     });
     state.lobbyClient = client;
+    startLobbyPassRefreshTimer();
     state.lobby.connecting = true;
     state.lobby.pendingVisibility = isJoining ? '' : visibility;
     const connectUnlockTimer = setTimeout(() => {
@@ -1789,6 +2505,8 @@
       applyServerRoomToState(room);
       if (state.activeView === 'lobby') {
         renderLobbyView();
+      } else {
+        syncActiveRoomBar();
       }
       sendHubPresence();
     });
@@ -1841,6 +2559,7 @@
       closeColorPopover();
       closeMapPickerModal();
       disconnectLobbyClient('drop');
+      syncActiveRoomBar();
 
       appendRoomChatLine('System', `Match starting on ${formatMapLabel(launchMap)}...`, 'sys');
       sendCustomPresence({
@@ -1860,7 +2579,7 @@
         prefetchMap: launchMap,
         lighting: launchLighting,
         teamColors: launchTeamColors,
-        name: getActivePlayerName(),
+        name: getActivePlayDisplayName(),
         userInitiated: true,
       });
       if (!res || !res.ok) {
@@ -1914,7 +2633,7 @@
           ...(state.lobby.selectedMapName ? { prefetchMap: state.lobby.selectedMapName } : {}),
           lighting: state.lobby.lighting,
           teamColors: state.lobby.customColors.slice(),
-          name: getActivePlayerName(),
+          name: getActivePlayDisplayName(),
           fromDeepLink: fromExternal,
           userInitiated: !fromExternal,
         });
@@ -1994,16 +2713,20 @@
 
     const code = isJoining ? joinCode : roomCodeForSlotSafe(slot, vis === 'invite');
 
+    if (state.lobby.titleDebounceTimer) {
+      clearTimeout(state.lobby.titleDebounceTimer);
+      state.lobby.titleDebounceTimer = null;
+    }
     state.lobby.visibility = vis;
     state.lobby.pendingVisibility = '';
     state.lobby.wasEverPublic = vis === 'public';
     state.lobby.fromExternal = Boolean(options.fromExternal);
     state.lobby.slotNumber = slot;
     state.lobby.roomCode = code;
+    state.lobby.roomTitle = isJoining ? '' : sanitizeRoomTitleSafe(options.title || '');
     state.lobby.joinMode = isJoining;
-    state.lobby.teams = 'ffa';
-    state.lobby.teamA = 255;
-    state.lobby.teamB = 255;
+    state.lobby.seatTeams = 0;
+    state.lobby.teamsExpanded = false;
     state.lobby.gameMode = 'highest-score';
     state.lobby.seats = createDefaultSeats();
     state.lobby.customColors = ['', '', '', ''];
@@ -2032,24 +2755,38 @@
     }
   }
 
-  function leaveLobby() {
+  function leaveLobby(opts) {
+    const stayOnCurrentView = Boolean(opts && opts.stayOnCurrentView && state.activeView !== 'lobby');
     closeColorPopover();
     closeMapPickerModal();
     disconnectLobbyClient('leave');
     sendRoomColorsSync('');
+    if (state.lobby.titleDebounceTimer) {
+      clearTimeout(state.lobby.titleDebounceTimer);
+      state.lobby.titleDebounceTimer = null;
+    }
     state.lobby.roomCode = '';
+    state.lobby.roomTitle = '';
     state.lobby.slotNumber = null;
     state.lobby.joinMode = false;
     state.lobby.wasEverPublic = false;
     state.lobby.fromExternal = false;
     state.lobby.isLeader = true;
     state.lobby.ready = false;
-    state.lobby.teams = 'ffa';
-    state.lobby.teamA = 255;
-    state.lobby.teamB = 255;
+    state.lobby.seatTeams = 0;
+    state.lobby.teamsExpanded = false;
     state.lobby.seats = createDefaultSeats();
     state.lobby.customColors = ['', '', '', ''];
-    setActiveView('hub');
+    state.lobby.chatLines = [];
+    if (stayOnCurrentView) {
+      syncActiveRoomBar();
+      updateChatDockVisibility();
+      updateProfileHeader();
+      updateMobileTabLabels();
+      if (state.activeView === 'hub') renderHubView();
+    } else {
+      setActiveView('hub');
+    }
     sendHubPresence(true);
     setTimeout(() => pollHubState(), 200);
   }
@@ -2084,7 +2821,9 @@
       } else {
         const row = el('div', 'chat-line');
         row.appendChild(el('span', 'chat-ts', line.ts));
-        row.appendChild(el('span', `chat-author ${line.kind || ''}`.trim(), line.author));
+        const authorSpan = el('span', `chat-author ${line.kind || ''}`.trim());
+        appendNameWithTagSafe(authorSpan, line.author, line.tag || '');
+        row.appendChild(authorSpan);
         row.appendChild(el('span', 'chat-text', line.text));
         feed.appendChild(row);
       }
@@ -2104,7 +2843,24 @@
 
     const vis = state.lobby.visibility;
     const slotSuffix = state.lobby.slotNumber ? ` (Room #${state.lobby.slotNumber})` : '';
-    $('lobbyTitle').textContent = `${hostName}'s Game Lobby${slotSuffix}`;
+    const fallbackTitle = `${hostName}'s Game Lobby${slotSuffix}`;
+    const titleEl = $('lobbyTitle');
+    const titleInput = $('lobbyTitleInput');
+    if (isLeader && titleInput) {
+      if (titleEl) titleEl.classList.add('hidden');
+      titleInput.classList.remove('hidden');
+      titleInput.disabled = Boolean(state.lobby.starting);
+      if (document.activeElement !== titleInput) {
+        titleInput.value = state.lobby.roomTitle || '';
+      }
+      titleInput.placeholder = fallbackTitle;
+    } else {
+      if (titleInput) titleInput.classList.add('hidden');
+      if (titleEl) {
+        titleEl.classList.remove('hidden');
+        titleEl.textContent = state.lobby.roomTitle || fallbackTitle;
+      }
+    }
 
     const visBadge = $('lobbyVisBadge');
     const connStateTag = state.lobby.connecting ? ' \u00b7 Connecting...' : (isConnected ? '' : ' \u00b7 Offline');
@@ -2133,8 +2889,6 @@
       btn.classList.toggle('active', btn.dataset.vis === vis);
       btn.disabled = !isLeader;
     });
-    $('lobbyTeamsSelect').value = state.lobby.teams === 'custom' ? 'custom' : 'ffa';
-    $('lobbyTeamsSelect').disabled = !isLeader;
     $('lobbyModeSelect').value = state.lobby.gameMode;
     $('lobbyModeSelect').disabled = !isLeader;
     const lightSel = $('lobbyLightingSelect');
@@ -2148,6 +2902,7 @@
     renderMapPicker();
     renderRoomChat();
     updateLaunchSummary();
+    syncActiveRoomBar();
   }
 
   function toggleGuestReady() {
@@ -2159,72 +2914,214 @@
   function handleSeatTeamToggle(seatIdx) {
     const isConnected = state.lobby.connected;
     const isLeader = !isConnected || state.lobby.isLeader;
-    if (!isLeader || state.lobby.teams !== 'custom') return;
+    if (!isLeader) return;
     const api = getTeamsApi();
     const active = getActiveSeatIndices();
     if (!api || active.length < 3) return;
-    const [nextA, nextB] = api.toggleSeatTeam(seatIdx, active, state.lobby.teamA, state.lobby.teamB);
-    state.lobby.teamA = nextA;
-    state.lobby.teamB = nextB;
-    pushLobbyPlan({ teams: 'custom', teamA: nextA, teamB: nextB });
+    const nextPacked = api.cycleSeatTeam(state.lobby.seatTeams, seatIdx, active);
+    state.lobby.seatTeams = nextPacked;
+    if (nextPacked !== 0) state.lobby.teamsExpanded = true;
+    pushLobbyPlan({ seatTeams: nextPacked });
     renderSeatCards();
     renderCustomTeamsBar();
     updateLaunchSummary();
   }
 
-  function renderCustomTeamsBar() {
-    const bar = $('customTeamsBar');
-    if (!bar) return;
-    if (state.lobby.teams !== 'custom') {
-      bar.classList.add('hidden');
+  function setLobbyTeamsMode(mode) {
+    const isConnected = state.lobby.connected;
+    const isLeader = !isConnected || state.lobby.isLeader;
+    if (!isLeader || state.lobby.starting) return;
+    const api = getTeamsApi();
+    const active = getActiveSeatIndices();
+    if (mode === 'teams' && active.length < 3) {
+      showToast('Need 3\u20134 active seats for Teams.', true);
       return;
     }
-    bar.classList.remove('hidden');
+    const prevSeatTeams = state.lobby.seatTeams;
+    const nextState = api && typeof api.applyTeamsModeToggle === 'function'
+      ? api.applyTeamsModeToggle(mode, state.lobby.teamsExpanded, state.lobby.seatTeams, active)
+      : {
+          teamsExpanded: mode === 'teams' && active.length >= 3,
+          seatTeams: mode === 'teams' ? state.lobby.seatTeams : 0,
+          changed: true,
+        };
+    state.lobby.teamsExpanded = nextState.teamsExpanded;
+    state.lobby.seatTeams = nextState.seatTeams;
+    if (mode === 'ffa' && prevSeatTeams !== 0) {
+      pushLobbyPlan({ seatTeams: 0 });
+    }
+    if (nextState.changed || prevSeatTeams !== state.lobby.seatTeams) {
+      renderSeatCards();
+      renderCustomTeamsBar();
+      updateLaunchSummary();
+    }
+  }
+
+  function renderCustomTeamsBar() {
+    const bar = $('customTeamsBar');
     const isConnected = state.lobby.connected;
     const isLeader = !isConnected || state.lobby.isLeader;
     const api = getTeamsApi();
     const active = getActiveSeatIndices();
-    if (active.length >= 3) {
-      ensureCustomTeamPair(active);
+    const packed = maskLobbySeatTeams(active);
+    if (packed !== 0 && active.length >= 3) {
+      state.lobby.teamsExpanded = true;
     }
-    const labels = SEAT_META.map((_, i) => getSeatColorShortName(i));
+    const isTeamsOpen = Boolean((state.lobby.teamsExpanded || packed !== 0) && active.length >= 3);
+
+    const ffaBtn = $('btnLobbyTeamsFfa');
+    if (ffaBtn) {
+      ffaBtn.classList.toggle('active', !isTeamsOpen);
+      ffaBtn.setAttribute('aria-pressed', !isTeamsOpen ? 'true' : 'false');
+      ffaBtn.disabled = !isLeader || state.lobby.starting;
+      ffaBtn.title = !isLeader ? 'Host controls team mode' : 'Free-for-All (clears Team 1 and Team 2)';
+    }
+    const teamsBtn = $('btnLobbyTeamsOn');
+    if (teamsBtn) {
+      teamsBtn.classList.toggle('active', isTeamsOpen);
+      teamsBtn.setAttribute('aria-pressed', isTeamsOpen ? 'true' : 'false');
+      teamsBtn.disabled = !isLeader || state.lobby.starting || active.length < 3;
+      teamsBtn.title = !isLeader
+        ? 'Host controls team mode'
+        : active.length < 3
+        ? 'Need 3\u20134 active seats for Teams'
+        : 'Configure Team 1 and Team 2';
+    }
+
+    if (!bar) return;
+    bar.classList.toggle('hidden', !isTeamsOpen);
+
     const summaryEl = $('customTeamsSummary');
-    if (summaryEl) {
-      summaryEl.textContent = api
-        ? api.formatTeamsSummary(active, state.lobby.teamA, state.lobby.teamB, labels)
-        : 'Custom Teams';
-    }
-    const chipsEl = $('customTeamsChips');
-    if (!chipsEl) return;
-    clearNode(chipsEl);
-    if (!api) return;
-    const presets = api.getQuickTeamPresets(active, labels);
-    if (presets.length === 0) {
-      chipsEl.appendChild(el('span', 'section-note', 'Enable at least 3 colony seats for custom team pairings.'));
+    const swatchesEl = $('customTeamsSwatches');
+    if (!isTeamsOpen) {
+      if (swatchesEl) clearNode(swatchesEl);
+      if (summaryEl) {
+        summaryEl.textContent = 'Free-for-All';
+        summaryEl.classList.remove('is-active');
+      }
       return;
     }
-    for (const preset of presets) {
-      const activeNow = api.isPresetActive(preset, state.lobby.teamA, state.lobby.teamB, active);
-      const chip = el('button', `team-chip-btn${activeNow ? ' is-active' : ''}`, preset.label);
-      chip.type = 'button';
-      chip.disabled = !isLeader;
-      chip.title = isLeader ? `Set teams: ${preset.label}` : 'Host controls team pairings';
-      chip.addEventListener('click', () => {
-        if (!isLeader) return;
-        state.lobby.teamA = preset.a;
-        state.lobby.teamB = preset.b;
-        pushLobbyPlan({ teams: 'custom', teamA: preset.a, teamB: preset.b });
-        renderSeatCards();
-        renderCustomTeamsBar();
-        updateLaunchSummary();
-      });
-      chipsEl.appendChild(chip);
+
+    const labels = SEAT_META.map((_, i) => getSeatColorShortName(i));
+    const modeLabel = api ? api.getTeamsModeLabel(packed, active) : 'FFA';
+    const hasActivePair = modeLabel === '2v2' || modeLabel === '2v1v1' || modeLabel === '2v1';
+    if (summaryEl) {
+      summaryEl.classList.toggle('is-active', hasActivePair);
+      summaryEl.textContent = packed !== 0 && api
+        ? api.formatSeatTeamsSummary(packed, active, labels)
+        : (isLeader ? 'Pick 2 colonies for Team 1 (optional Team 2)' : 'Free-for-All');
+    }
+
+    if (!swatchesEl) return;
+    clearNode(swatchesEl);
+    if (!api) return;
+
+    const swatchClasses = ['swatch-g', 'swatch-r', 'swatch-b', 'swatch-k'];
+    const teamsEditable = isLeader && active.length >= 3 && !state.lobby.starting;
+
+    const rows = [
+      { id: api.SEAT_TEAM.TEAM1, label: 'Team 1', cls: 'team-1' },
+      { id: api.SEAT_TEAM.TEAM2, label: 'Team 2', cls: 'team-2' },
+    ];
+    for (const def of rows) {
+      const members = [];
+      for (let s = 0; s < 4; s++) {
+        if (api.seatTeamAt(packed, s) === def.id) members.push(s);
+      }
+      const teamFull = typeof api.isTeamFull === 'function'
+        ? api.isTeamFull(packed, def.id, active)
+        : members.length >= 2;
+
+      const row = el(
+        'div',
+        `team-selector-row ${def.cls}${members.length > 0 ? ' has-members' : ''}${teamFull ? ' is-full' : ''}`
+      );
+      row.dataset.team = String(def.id);
+
+      const main = el('div', 'team-selector-main');
+      main.appendChild(el('span', 'team-selector-label', def.label));
+      main.appendChild(el('span', 'team-selector-count', `${members.length}/2`));
+
+      const swWrap = el('div', 'team-selector-swatches');
+      for (let c = 0; c < 4; c++) {
+        const isActiveSeat = active.includes(c);
+        const curTeam = api.seatTeamAt(packed, c);
+        const selected = curTeam === def.id;
+        const isLocked = isActiveSeat && !selected && teamFull;
+        const isOtherTeam = isActiveSeat && !selected && !isLocked && curTeam !== 0;
+        const canToggle = typeof api.canToggleSeatInTeam === 'function'
+          ? api.canToggleSeatInTeam(packed, c, def.id, active)
+          : (isActiveSeat && (selected || !teamFull));
+        const canClick = teamsEditable && canToggle;
+        const customHex = sanitizeCustomColorHex(state.lobby.customColors[c]);
+        const activeHex = customHex || SEAT_META[c].hex;
+        const initial = getSeatColorInitial(c);
+
+        const btn = el(
+          'button',
+          `team-swatch-btn ${swatchClasses[c]}${selected ? ' is-selected' : ''}${isLocked ? ' is-locked' : ''}${isOtherTeam ? ' is-other-team' : ''}${!isActiveSeat ? ' is-inactive' : ''}`
+        );
+        btn.type = 'button';
+        btn.dataset.seat = String(c);
+        btn.dataset.team = String(def.id);
+        btn.style.background = activeHex;
+        btn.style.color = isLightHexColor(activeHex) ? '#0b1119' : '#ffffff';
+        if (selected) {
+          btn.appendChild(createCheckIconSvg());
+        } else if (isLocked) {
+          btn.appendChild(createLockIconSvg('team-swatch-ico'));
+        } else {
+          btn.textContent = initial;
+        }
+        btn.disabled = !canClick;
+        btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
+        btn.setAttribute('aria-disabled', !canClick ? 'true' : 'false');
+        btn.title = !isActiveSeat
+          ? `${labels[c]} is inactive`
+          : selected
+          ? `Remove ${labels[c]} from ${def.label}`
+          : isLocked
+          ? `${def.label} is full (2/2) \u2014 Max 2 per team. Uncheck one to swap.`
+          : !isLeader
+          ? 'Host controls team assignments'
+          : `Assign ${labels[c]} to ${def.label}`;
+        btn.setAttribute('aria-label', btn.title);
+        btn.addEventListener('click', () => {
+          if (!canClick) return;
+          const activeNow = getActiveSeatIndices();
+          const next = api.toggleSeatInTeam(state.lobby.seatTeams, c, def.id, activeNow);
+          if (next === state.lobby.seatTeams) return;
+          state.lobby.seatTeams = next;
+          if (next !== 0) state.lobby.teamsExpanded = true;
+          pushLobbyPlan({ seatTeams: next });
+          renderSeatCards();
+          renderCustomTeamsBar();
+          updateLaunchSummary();
+        });
+        swWrap.appendChild(btn);
+      }
+      main.appendChild(swWrap);
+
+      const pairTxt = members.length > 0 ? members.map((s) => getSeatColorInitial(s)).join(' + ') : 'Optional';
+      main.appendChild(el('span', 'team-selector-pair', pairTxt));
+      row.appendChild(main);
+
+      if (teamFull) {
+        const hint = el('div', 'team-row-limit-hint');
+        hint.appendChild(createLockIconSvg('team-limit-lock-ico'));
+        hint.appendChild(el('span', '', 'Max 2 per team \u00b7 Uncheck one to swap'));
+        row.appendChild(hint);
+      }
+      swatchesEl.appendChild(row);
     }
   }
 
   function lookupHubPlayerPing(playerName) {
     if (typeof playerName !== 'string' || !playerName.trim()) return null;
-    const target = playerName.trim().toLowerCase();
+    const stripped = window.AntsNameLetters && typeof window.AntsNameLetters.split === 'function'
+      ? (window.AntsNameLetters.split(playerName.trim()).name || playerName.trim())
+      : playerName.trim().replace(/^\[[^\]\s]{2,5}\]\s+/, '').replace(/ \(Guest\)$/, '');
+    const target = stripped.trim().toLowerCase();
     const lists = [state.onlinePlayers, state.hub && state.hub.players];
     for (const list of lists) {
       if (!Array.isArray(list)) continue;
@@ -2345,10 +3242,10 @@
     const card = $('seatGrid') ? $('seatGrid').querySelector(`.seat-card[data-seat="${seatIdx}"]`) : null;
     if (card) {
       applySeatCardAccentStyle(card, seatIdx);
-      if (state.lobby.teams === 'custom') renderCustomTeamsBar();
+      renderCustomTeamsBar();
     } else {
       renderSeatCards();
-      if (state.lobby.teams === 'custom') renderCustomTeamsBar();
+      renderCustomTeamsBar();
     }
 
     if (immediateBroadcast) {
@@ -2380,7 +3277,7 @@
         state.lobby.customColors[seatIdx] = '';
         broadcastRoomColors();
         renderSeatCards();
-        if (state.lobby.teams === 'custom') renderCustomTeamsBar();
+        renderCustomTeamsBar();
       }
       return;
     }
@@ -2420,7 +3317,7 @@
       pushLobbyPlan();
       broadcastRoomColors();
       renderSeatCards();
-      if (state.lobby.teams === 'custom') renderCustomTeamsBar();
+      renderCustomTeamsBar();
       updateLaunchSummary();
       return;
     }
@@ -2431,7 +3328,7 @@
     state.lobby.seats[targetSeat] = tmpSeat;
     swapCustomColors(seatIdx, targetSeat);
     renderSeatCards();
-    if (state.lobby.teams === 'custom') renderCustomTeamsBar();
+    renderCustomTeamsBar();
     updateLaunchSummary();
   }
 
@@ -2628,7 +3525,7 @@
   function renderSeatCards() {
     const grid = $('seatGrid');
     clearNode(grid);
-    const playerName = getActivePlayerName();
+    const playerName = getActivePlayDisplayName();
     const isConnected = state.lobby.connected;
     const isLeader = !isConnected || state.lobby.isLeader;
     if (!isLeader && state.colorPopover.el) {
@@ -2669,11 +3566,10 @@
       const headRight = el('div', 'seat-head-right');
       const teamsApi = getTeamsApi();
       const activeSeatIndices = getActiveSeatIndices();
-      if (state.lobby.teams === 'custom' && seat.role !== 'empty' && teamsApi && activeSeatIndices.length >= 3) {
-        const [pairA, pairB] = ensureCustomTeamPair(activeSeatIndices);
-        const assignment = teamsApi.getSeatTeamAssignment(idx, activeSeatIndices, pairA, pairB);
+      if (state.lobby.seatTeams !== 0 && seat.role !== 'empty' && teamsApi && activeSeatIndices.length >= 3) {
+        const assignment = teamsApi.getSeatTeamRole(state.lobby.seatTeams, idx, activeSeatIndices);
         if (assignment !== 'none') {
-          const teamText = assignment === 'team1' ? 'Team 1' : assignment === 'solo' ? 'Solo' : 'Team 2';
+          const teamText = assignment === 'team1' ? 'T1' : assignment === 'solo' ? 'Solo' : 'T2';
           const teamCls = assignment === 'team1' ? 'team-1' : assignment === 'solo' ? 'team-solo' : 'team-2';
           const teamPill = el('button', `seat-team-pill ${teamCls}`, teamText);
           teamPill.type = 'button';
@@ -2762,7 +3658,8 @@
         });
 
         const bar = el('div', 'seat-occupant-bar');
-        const nameSpan = el('span', 'seat-occupant-name', occupantName);
+        const nameSpan = el('span', 'seat-occupant-name');
+        appendNameWithTagSafe(nameSpan, occupantName, '');
         nameSpan.title = seatPingTooltip ? `${seatPingTooltip} \u00b7 Right-click for options` : 'Right-click for player options';
         bar.appendChild(nameSpan);
 
@@ -2822,7 +3719,13 @@
           empty: 'None',
         };
         const bar = el('div', 'seat-occupant-bar');
-        const nameSpan = el('span', 'seat-occupant-name', labelMap[seat.role] || 'None');
+        const nameSpan = el('span', 'seat-occupant-name');
+        if (seat.role === 'you') {
+          appendNameWithTagSafe(nameSpan, seat.name || playerName, '');
+          nameSpan.appendChild(document.createTextNode(' (You)'));
+        } else {
+          nameSpan.textContent = labelMap[seat.role] || 'None';
+        }
         if (seatPingTooltip) nameSpan.title = seatPingTooltip;
         bar.appendChild(nameSpan);
         controlRow.appendChild(bar);
@@ -2875,7 +3778,7 @@
             return;
           }
           seat.role = nextVal;
-          if (state.lobby.teams === 'custom') ensureCustomTeamPair();
+          maskLobbySeatTeams();
           pushLobbyPlan();
           renderSeatCards();
           renderCustomTeamsBar();
@@ -2890,7 +3793,7 @@
           state.lobby.seats[idx === 0 ? 1 : 0].role = 'you';
         }
         seat.role = nextVal;
-        if (state.lobby.teams === 'custom') ensureCustomTeamPair();
+        maskLobbySeatTeams();
         renderSeatCards();
         renderCustomTeamsBar();
         updateLaunchSummary();
@@ -2938,6 +3841,26 @@
       thumb: '',
       previewPath: '',
     };
+  }
+
+  const warmedThumbHashes = new Set();
+
+  function warmMapThumbCache(map) {
+    if (!platform.isElectron || typeof platform.cacheMapThumb !== 'function') return;
+    if (!map || typeof map !== 'object') return;
+    const file = typeof map.file === 'string' ? map.file : typeof map.name === 'string' ? map.name : '';
+    const hash = typeof map.hash === 'string' ? map.hash.trim().toLowerCase() : '';
+    if (!file || !/^[0-9a-f]{16}$/.test(hash) || /^0{16}$/.test(hash)) return;
+    if (typeof map.previewPath === 'string' && /^file:\/\//i.test(map.previewPath)) return;
+    if (warmedThumbHashes.has(hash)) return;
+    if (warmedThumbHashes.size >= 512) warmedThumbHashes.clear();
+    warmedThumbHashes.add(hash);
+    platform.cacheMapThumb(file, hash).then((res) => {
+      if (res && res.ok && typeof res.fileUrl === 'string' && res.fileUrl) {
+        const found = findMapInCatalog(file);
+        if (found) found.previewPath = res.fileUrl;
+      }
+    }).catch(() => {});
   }
 
   function renderSelectedMapCard() {
@@ -3090,6 +4013,7 @@
           img.src = initialSrc;
         }
       }
+      warmMapThumbCache(map);
     }
   }
 
@@ -3354,11 +4278,10 @@
     // Offline local solo / bots fallback
     closeColorPopover();
     const teamsApi = getTeamsApi();
-    let localTeamsArg = 'ffa';
-    if (state.lobby.teams === 'custom') {
-      const [a, b] = ensureCustomTeamPair();
-      localTeamsArg = teamsApi ? teamsApi.formatTeamsCliArg(a, b) : `${a}+${b}`;
-    }
+    const activeForLaunch = getActiveSeatIndices();
+    const localTeamsArg = teamsApi
+      ? teamsApi.formatSeatTeamsCliArg(state.lobby.seatTeams, activeForLaunch)
+      : 'ffa';
     const opts = {
       ...buildCommonDisplayLaunchOpts(),
       map: mapArg,
@@ -3447,7 +4370,9 @@
           continue;
         }
         state.whoRowsById.set(key, {
+          ...(Number.isInteger(row.i) && row.i > 0 ? { rowId: row.i } : {}),
           name: row.name,
+          ...(typeof row.tag === 'string' && row.tag ? { tag: row.tag } : {}),
           role: row.role || (row.mod ? 'mod' : 'none'),
           at,
           state: at,
@@ -3479,7 +4404,22 @@
       case 'young': return 'Your Discord account must be at least 7 days old to chat.';
       case 'long': return 'That message is too long.';
       case 'empty': return 'Cannot send an empty message.';
+      case 'img': return 'You cannot post images in global chat right now.';
+      case 'imgid': return 'That uploaded image expired or could not be used. Attach it again.';
+      case 'power': return 'You do not have permission to run that command on that user.';
+      case 'role': return 'Your Discord role could not be confirmed for that command.';
+      case 'who': return 'Could not find that player.';
+      case 'bad': return 'That command or request could not be completed.';
       default: return `Chat notice: ${code || 'not sent'}`;
+    }
+  }
+
+  function describeHubOk(code) {
+    switch (String(code || '')) {
+      case 'noimages': return 'Image posting revoked for that player.';
+      case 'images': return 'Image posting restored for that player.';
+      case 'del': return 'Message deleted.';
+      default: return `Done (${code || 'ok'}).`;
     }
   }
 
@@ -3491,6 +4431,7 @@
       ts: formatTime(resolvedMs),
       tsMs: resolvedMs,
       author: String(author || 'System'),
+      tag: typeof meta.tag === 'string' ? meta.tag : '',
       text: String(text || ''),
       kind: kind || '',
       role: meta.role || '',
@@ -3503,6 +4444,9 @@
       from: meta.from || '',
       to: meta.to || '',
       inviteCode: meta.inviteCode || '',
+      img: meta.img && typeof meta.img === 'object' ? meta.img : null,
+      k: typeof meta.k === 'string' ? meta.k : '',
+      u: typeof meta.u === 'string' ? meta.u : '',
     };
     state.globalChatLines.push(entry);
     if (state.globalChatLines.length > MAX_CHAT_LINES) state.globalChatLines.shift();
@@ -3520,9 +4464,12 @@
         updateMobileTabBadges();
       }
     }
+    const previewBody = entry.img
+      ? (entry.text ? `[Image] ${entry.text}` : '[Image]')
+      : entry.text;
     const previewLabel = entry.whisper
-      ? `Whisper (${entry.from || entry.author}): ${entry.text}`
-      : `${entry.author}: ${entry.text}`;
+      ? `Whisper (${entry.from || entry.author}): ${previewBody}`
+      : `${entry.author}: ${previewBody}`;
     $('chatCompactPreview').textContent = previewLabel;
     renderGlobalChat(!skipUnread);
   }
@@ -3545,7 +4492,9 @@
       } else {
         const row = el('div', 'chat-line');
         row.appendChild(el('span', 'chat-ts', line.ts));
-        row.appendChild(el('span', `chat-author ${line.kind || ''}`.trim(), line.author));
+        const authorSpan = el('span', `chat-author ${line.kind || ''}`.trim());
+        appendNameWithTagSafe(authorSpan, line.author, line.tag || '');
+        row.appendChild(authorSpan);
         row.appendChild(el('span', 'chat-text', line.text));
         feed.appendChild(row);
       }
@@ -3554,31 +4503,120 @@
     else feed.scrollTop = feed.scrollHeight;
   }
 
-  function disconnectGlobalChat() {
+  function clearGlobalChatStatusCountdown() {
+    if (state.wsRetryStatusTimer) {
+      clearInterval(state.wsRetryStatusTimer);
+      state.wsRetryStatusTimer = null;
+    }
+  }
+
+  function renderGlobalChatStatus(mode, nextRetryAt) {
+    const statusEl = $('globalChatStatus');
+    if (!statusEl) return;
+    clearGlobalChatStatusCountdown();
+    const isRetryable = mode === 'reconnecting' || mode === 'offline';
+    statusEl.dataset.retryable = isRetryable ? '1' : '0';
+    statusEl.style.cursor = isRetryable ? 'pointer' : '';
+    if (isRetryable) {
+      statusEl.setAttribute('role', 'button');
+      statusEl.setAttribute('tabindex', '0');
+      statusEl.title = 'Click to reconnect now';
+    } else {
+      statusEl.removeAttribute('role');
+      statusEl.removeAttribute('tabindex');
+      statusEl.title = '';
+    }
+    if (mode === 'connected') {
+      statusEl.textContent = 'Connected';
+      return;
+    }
+    if (mode === 'connecting') {
+      statusEl.textContent = 'Connecting...';
+      return;
+    }
+    const updateCountdown = () => {
+      const remainMs = typeof nextRetryAt === 'number' && nextRetryAt > 0 ? Math.max(0, nextRetryAt - Date.now()) : 0;
+      const remainSec = Math.ceil(remainMs / 1000);
+      if (mode === 'offline') {
+        statusEl.textContent = remainSec > 0 ? `Offline (${remainSec}s) · Retry` : 'Offline · Retry';
+      } else {
+        statusEl.textContent = remainSec > 0 ? `Reconnecting (${remainSec}s) · Retry` : 'Reconnecting... · Retry';
+      }
+    };
+    updateCountdown();
+    if (typeof nextRetryAt === 'number' && nextRetryAt > Date.now()) {
+      state.wsRetryStatusTimer = setInterval(() => {
+        if (state.wsConnected || !state.wsNextRetryAt) {
+          clearGlobalChatStatusCountdown();
+          return;
+        }
+        updateCountdown();
+      }, 1000);
+    }
+  }
+
+  function clearHubWsTimers() {
     if (state.wsReconnectTimer) { clearTimeout(state.wsReconnectTimer); state.wsReconnectTimer = null; }
+    if (state.wsConnectTimer) { clearTimeout(state.wsConnectTimer); state.wsConnectTimer = null; }
     if (state.wsPingTimer) { clearInterval(state.wsPingTimer); state.wsPingTimer = null; }
+    if (state.wsLivenessTimer) { clearTimeout(state.wsLivenessTimer); state.wsLivenessTimer = null; }
+    if (state.wsStabilityTimer) { clearTimeout(state.wsStabilityTimer); state.wsStabilityTimer = null; }
+    clearGlobalChatStatusCountdown();
+  }
+
+  function disconnectGlobalChat() {
+    clearHubWsTimers();
+    if (state.wsController) {
+      state.wsController.disconnect();
+    }
     if (state.ws) {
       try { state.ws.onopen = state.ws.onmessage = state.ws.onclose = state.ws.onerror = null; state.ws.close(); } catch (_err) {}
       state.ws = null;
     }
     state.wsConnected = false;
     state.wsAuthenticated = false;
+    state.wsSawWelcome = false;
+    state.wsNextRetryAt = 0;
+  }
+
+  function clearOnlinePresenceOnDisconnect() {
+    state.wsConnected = false;
+    state.wsAuthenticated = false;
+    state.wsSawWelcome = false;
+    state.discordUser = null;
+    state.onlineCount = 0;
+    state.onlinePlayers = [];
+    renderSidebarPlayers();
+    updateProfileHeader();
+    updateNavStats();
   }
 
   function scheduleChatReconnect() {
     if (state.wsReconnectTimer) return;
-    const wait = state.wsBackoffMs;
-    state.wsBackoffMs = Math.min(30000, Math.floor(state.wsBackoffMs * 1.6));
-    state.wsReconnectTimer = setTimeout(() => { state.wsReconnectTimer = null; connectGlobalChat(); }, wait);
+    const wait = computeHubWsDelayMs(state.wsBackoffAttempt);
+    state.wsBackoffAttempt += 1;
+    state.wsBackoffMs = wait;
+    state.wsNextRetryAt = Date.now() + wait;
+    renderGlobalChatStatus(navigator.onLine === false ? 'offline' : 'reconnecting', state.wsNextRetryAt);
+    state.wsReconnectTimer = setTimeout(() => {
+      state.wsReconnectTimer = null;
+      state.wsNextRetryAt = 0;
+      connectGlobalChat();
+    }, wait);
+  }
+
+  function sendHubPingOn(ws) {
+    const target = ws || state.ws;
+    if (target && target.readyState === WebSocket.OPEN) {
+      state.wsPingSentAt = Date.now();
+      try {
+        target.send(JSON.stringify({ t: 'ping', ts: state.wsPingSentAt }));
+      } catch (_err) {}
+    }
   }
 
   function sendHubPing() {
-    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-      state.wsPingSentAt = Date.now();
-      try {
-        state.ws.send(JSON.stringify({ t: 'ping', ts: state.wsPingSentAt }));
-      } catch (_err) {}
-    }
+    sendHubPingOn(state.ws);
   }
 
   function sendCustomPresence(patch, force) {
@@ -3628,226 +4666,439 @@
     sendCustomPresence({ at: 'look' }, force);
   }
 
+  function handleGlobalChatMessage(msg) {
+    if (msg.t === 'pong') {
+      const sent = typeof msg.ts === 'number' && msg.ts > 0 ? msg.ts : state.wsPingSentAt;
+      if (sent > 0) {
+        const rtt = Math.max(0, Math.min(9999, Math.round(Date.now() - sent)));
+        const prev = state.myPingMs;
+        state.myPingMs = rtt;
+        if (prev === null || Math.abs(rtt - prev) >= 5) {
+          sendHubPresence(true);
+        }
+        renderSidebarPlayers();
+      }
+      return;
+    }
+
+    if (msg.t === 'welcome') {
+      if (msg.login === false) state.hubLoginDisabled = true;
+      else if (msg.login === true) state.hubLoginDisabled = false;
+      state.wsAuthenticated = Boolean(msg.you && msg.you.name);
+      if (state.wsAuthenticated) {
+        state.discordUser = parseHubYouPayload(msg.you, state.discordUser);
+        markInitialAuthResolved(true);
+        notifyBrowserAuthPopupComplete();
+      } else {
+        state.discordUser = null;
+        state.initialAuthSignedIn = false;
+        state.playIdentity = { name: '', pass: '', fetchedAt: 0 };
+        markInitialAuthResolved(false);
+      }
+      if (typeof msg.online === 'number') state.onlineCount = msg.online;
+      if (Array.isArray(msg.history)) {
+        state.globalChatLines = [];
+        for (const h of msg.history.slice(-50)) {
+          if (h && (typeof h.text === 'string' || (h.img && typeof h.img === 'object'))) {
+            appendGlobalChatLine(
+              h.who || h.name || 'Player',
+              typeof h.text === 'string' ? h.text : '',
+              h.sys ? 'sys' : h.mod ? 'gold' : '',
+              typeof h.at === 'number' ? h.at * 1000 : Date.now(),
+              true,
+              {
+                id: h.id,
+                tag: typeof h.tag === 'string' ? h.tag : '',
+                role: h.role || '',
+                mod: Boolean(h.mod),
+                sys: Boolean(h.sys),
+                emote: Boolean(h.emote),
+                replyTo: h.replyTo || null,
+                reactions: h.reactions || {},
+                img: h.img || null,
+                k: typeof h.k === 'string' ? h.k : '',
+                u: typeof h.u === 'string' ? h.u : '',
+              }
+            );
+          }
+        }
+      }
+      if (Array.isArray(msg.players)) { state.onlinePlayers = msg.players; renderSidebarPlayers(); }
+      if (msg.pin && typeof msg.pin.text === 'string') {
+        state.pinnedAnnouncement = msg.pin;
+        state.pinDismissedText = '';
+      } else if (msg.pin === null) {
+        state.pinnedAnnouncement = null;
+      }
+      renderPinnedBanner();
+      updateProfileHeader();
+      updateNavStats();
+      if (chatImagesCtrl) chatImagesCtrl.syncControls();
+      if (nameSheetCtrl) nameSheetCtrl.onYouUpdated();
+      sendHubPresence(true);
+      if (state.wsAuthenticated) {
+        refreshPlayIdentity({ renameLobby: Boolean(state.lobbyClient && state.lobbyClient.canAct()) });
+      }
+      if (state.activeView === 'lobby') renderLobbyView();
+    } else if (msg.t === 'you') {
+      const prev = state.discordUser;
+      const prevSig = prev ? `${prev.name}|${prev.nick || ''}|${prev.tag || ''}` : '';
+      if (msg.you && msg.you.name) {
+        state.wsAuthenticated = true;
+        state.discordUser = parseHubYouPayload(msg.you, prev);
+        markInitialAuthResolved(true);
+      } else {
+        state.wsAuthenticated = false;
+        state.initialAuthSignedIn = false;
+        state.discordUser = null;
+        state.playIdentity = { name: '', pass: '', fetchedAt: 0 };
+      }
+      const next = state.discordUser;
+      const nextSig = next ? `${next.name}|${next.nick || ''}|${next.tag || ''}` : '';
+      const identityChanged = prevSig !== nextSig;
+      if (identityChanged) {
+        state.playIdentity = { name: '', pass: '', fetchedAt: 0 };
+        if (state.wsAuthenticated) {
+          refreshPlayIdentity({ renameLobby: Boolean(state.lobbyClient && state.lobbyClient.canAct()) });
+        } else if (state.lobbyClient && state.lobbyClient.canAct()) {
+          state.lobbyClient.rename(getActivePlayDisplayName(), '');
+        }
+      }
+      renderPinnedBanner();
+      updateProfileHeader();
+      renderSidebarPlayers();
+      if (state.activeView === 'lobby') renderLobbyView();
+      if (chatImagesCtrl) chatImagesCtrl.syncControls();
+      if (nameSheetCtrl) nameSheetCtrl.onYouUpdated();
+    } else if (msg.t === 'name') {
+      if (nameSheetCtrl) nameSheetCtrl.onNameFrame(msg);
+    } else if (msg.t === 'cmds' && Array.isArray(msg.rows)) {
+      state.hubCommands = msg.rows;
+    } else if (msg.t === 'pin') {
+      state.pinnedAnnouncement = msg.text ? { text: msg.text, by: msg.by || 'Staff' } : null;
+      state.pinDismissedText = '';
+      renderPinnedBanner();
+    } else if (msg.t === 'del' && typeof msg.id === 'number') {
+      state.globalChatLines = state.globalChatLines.filter((l) => l.id !== msg.id);
+      if (chatImagesCtrl) chatImagesCtrl.onLineDeleted(msg.id);
+      renderGlobalChat();
+    } else if (msg.t === 'reply') {
+      const text = msg.text || (msg.c === 'help' ? 'Commands: /help, /pin TEXT, /unpin, /mute NAME MIN, /unmute NAME, /kick NAME, /del ID, /noimages NAME, /images NAME, /ban NAME, /unban NAME, /mutes, /bans' : `/${msg.c || 'cmd'}: ${msg.r || 'done'}`);
+      appendGlobalChatLine('System', text, 'sys');
+    } else if (msg.t === 'ok') {
+      const okCode = msg.c || msg.action || 'ok';
+      appendGlobalChatLine('System', msg.text || describeHubOk(okCode), 'sys');
+    } else if (msg.t === 'line' && (typeof msg.text === 'string' || (msg.img && typeof msg.img === 'object'))) {
+      appendGlobalChatLine(
+        msg.who || msg.name || 'Player',
+        typeof msg.text === 'string' ? msg.text : '',
+        msg.sys ? 'sys' : msg.mod ? 'gold' : '',
+        typeof msg.at === 'number' ? msg.at * 1000 : Date.now(),
+        false,
+        {
+          id: msg.id,
+          tag: typeof msg.tag === 'string' ? msg.tag : '',
+          role: msg.role || '',
+          mod: Boolean(msg.mod),
+          sys: Boolean(msg.sys),
+          emote: Boolean(msg.emote),
+          replyTo: msg.replyTo || null,
+          reactions: msg.reactions || {},
+          img: msg.img || null,
+          k: typeof msg.k === 'string' ? msg.k : '',
+          u: typeof msg.u === 'string' ? msg.u : '',
+        }
+      );
+      if (chatImagesCtrl) chatImagesCtrl.onLineReceived(msg);
+    } else if (msg.t === 'whisper' && typeof msg.text === 'string') {
+      appendGlobalChatLine(
+        msg.from || 'Player',
+        msg.text,
+        'whisper',
+        typeof msg.at === 'number' ? msg.at * 1000 : Date.now(),
+        false,
+        {
+          id: msg.id,
+          whisper: true,
+          from: msg.from || 'Player',
+          to: msg.to || getActivePlayerName(),
+          inviteCode: msg.inviteCode || '',
+        }
+      );
+    } else if (msg.t === 'react' && Number.isInteger(msg.id) && msg.reactions && typeof msg.reactions === 'object') {
+      const targetLine = state.globalChatLines.find((l) => l && l.id === msg.id);
+      if (targetLine) {
+        targetLine.reactions = msg.reactions;
+        renderGlobalChat(false);
+      }
+    } else if (msg.t === 'online') {
+      if (typeof msg.n === 'number') state.onlineCount = msg.n;
+      else if (typeof msg.count === 'number') state.onlineCount = msg.count;
+      else if (typeof msg.online === 'number') state.onlineCount = msg.online;
+      if (Array.isArray(msg.players)) {
+        state.onlinePlayers = msg.players;
+        renderSidebarPlayers();
+        if (state.activeView === 'lobby' && !state.colorPopover.el) renderSeatCards();
+      }
+      updateNavStats();
+    } else if (msg.t === 'who') {
+      applyWhoRowsMessage(msg);
+    } else if (msg.t === 'players' && Array.isArray(msg.players)) {
+      state.onlinePlayers = msg.players;
+      renderSidebarPlayers();
+      if (state.activeView === 'lobby' && !state.colorPopover.el) renderSeatCards();
+    } else if (msg.t === 'room_colors' && typeof msg.room === 'string' && Array.isArray(msg.colors)) {
+      if (state.lobby.roomCode && msg.room === state.lobby.roomCode) {
+        const nextColors = sanitizeCustomColorsArray(msg.colors);
+        const changed = nextColors.some((c, i) => c !== (state.lobby.customColors[i] || ''));
+        if (changed) {
+          state.lobby.customColors = nextColors;
+          if (state.activeView === 'lobby') {
+            const grid = $('seatGrid');
+            if (state.colorPopover.el && grid) {
+              for (let i = 0; i < 4; i++) {
+                const card = grid.querySelector(`.seat-card[data-seat="${i}"]`);
+                if (card) applySeatCardAccentStyle(card, i);
+              }
+              renderCustomTeamsBar();
+            } else {
+              renderSeatCards();
+              renderCustomTeamsBar();
+            }
+          }
+        }
+      }
+    } else if (msg.t === 'err') {
+      if (chatImagesCtrl) chatImagesCtrl.onWsError(msg.code);
+      appendGlobalChatLine('System', describeHubError(msg.code), 'sys');
+    }
+  }
+
+  function onGlobalChatOpen(ws) {
+    state.ws = ws;
+    state.wsConnected = true;
+    state.wsNextRetryAt = 0;
+    renderGlobalChatStatus('connected');
+    updateNavStats();
+    sendHubPingOn(ws);
+    try { ws.send(JSON.stringify({ t: 'who' })); } catch (_err) {}
+    sendHubPresence(true);
+    if (state.activeView === 'lobby' && state.lobby.roomCode) {
+      if ((!state.lobby.connected || state.lobby.isLeader) && state.lobby.customColors.some(Boolean)) {
+        broadcastRoomColors();
+      } else {
+        sendRoomColorsSync(state.lobby.roomCode);
+      }
+    }
+  }
+
+  function ensureWsController() {
+    if (state.wsController) return state.wsController;
+    if (!window.AntsHubReconnect || typeof window.AntsHubReconnect.createHubWsController !== 'function') {
+      return null;
+    }
+    state.wsController = window.AntsHubReconnect.createHubWsController({
+      createSocket: () => new WebSocket(buildHubWsUrl()),
+      connectTimeoutMs: HUB_WS_CONNECT_TIMEOUT_MS,
+      livenessTimeoutMs: HUB_WS_LIVENESS_TIMEOUT_MS,
+      pingIntervalMs: HUB_PING_INTERVAL_MS,
+      stabilityWindowMs: HUB_WS_STABILITY_WINDOW_MS,
+      minWakeGapMs: HUB_MIN_WAKE_GAP_MS,
+      onConnecting: () => {
+        state.lastPresenceKey = '';
+        state.ws = null;
+        state.wsConnected = false;
+        state.wsAuthenticated = false;
+        state.wsNextRetryAt = 0;
+        renderGlobalChatStatus('connecting');
+      },
+      onOpen: (ws) => onGlobalChatOpen(ws),
+      onMessage: (msg) => handleGlobalChatMessage(msg),
+      onPing: (ws) => sendHubPingOn(ws),
+      onClose: (info) => {
+        state.ws = null;
+        state.wsNextRetryAt = (info && info.nextRetryAt) || 0;
+        clearOnlinePresenceOnDisconnect();
+        renderGlobalChatStatus(navigator.onLine === false ? 'offline' : 'reconnecting', state.wsNextRetryAt);
+      },
+      onStatusChange: (status, info) => {
+        if (status === 'offline' || status === 'reconnecting') {
+          state.wsNextRetryAt = (info && info.nextRetryAt) || state.wsNextRetryAt;
+          renderGlobalChatStatus(status, state.wsNextRetryAt);
+        }
+      },
+    });
+    return state.wsController;
+  }
+
   function connectGlobalChat() {
+    const ctrl = ensureWsController();
+    if (ctrl) {
+      ctrl.connect();
+      return;
+    }
     disconnectGlobalChat();
     state.lastPresenceKey = '';
-    $('globalChatStatus').textContent = 'Connecting...';
+    renderGlobalChatStatus('connecting');
     let ws;
     try { ws = new WebSocket(buildHubWsUrl()); } catch (_err) {
-      $('globalChatStatus').textContent = 'Offline';
+      clearOnlinePresenceOnDisconnect();
       scheduleChatReconnect();
       return;
     }
     state.ws = ws;
+    state.wsConnectStartedAt = Date.now();
+    state.wsSawWelcome = false;
+
+    const failSocket = () => {
+      if (ws !== state.ws) return;
+      clearHubWsTimers();
+      try { ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null; ws.close(); } catch (_err) {}
+      state.ws = null;
+      clearOnlinePresenceOnDisconnect();
+      scheduleChatReconnect();
+    };
+
+    const armLiveness = () => {
+      if (state.wsLivenessTimer) { clearTimeout(state.wsLivenessTimer); state.wsLivenessTimer = null; }
+      if (ws !== state.ws || !state.wsConnected) return;
+      state.wsLivenessTimer = setTimeout(() => {
+        state.wsLivenessTimer = null;
+        if (ws !== state.ws || !state.wsConnected) return;
+        failSocket();
+      }, HUB_WS_LIVENESS_TIMEOUT_MS);
+    };
+
+    state.wsConnectTimer = setTimeout(() => {
+      state.wsConnectTimer = null;
+      if (ws !== state.ws || state.wsConnected) return;
+      failSocket();
+    }, HUB_WS_CONNECT_TIMEOUT_MS);
 
     ws.onopen = () => {
-      state.wsConnected = true;
-      state.wsBackoffMs = 1500;
-      $('globalChatStatus').textContent = 'Connected';
-      updateNavStats();
-      sendHubPing();
-      try { ws.send(JSON.stringify({ t: 'who' })); } catch (_err) {}
-      sendHubPresence(true);
-      if (state.activeView === 'lobby' && state.lobby.roomCode) {
-        if ((!state.lobby.connected || state.lobby.isLeader) && state.lobby.customColors.some(Boolean)) {
-          broadcastRoomColors();
-        } else {
-          sendRoomColorsSync(state.lobby.roomCode);
+      if (ws !== state.ws) return;
+      if (state.wsConnectTimer) { clearTimeout(state.wsConnectTimer); state.wsConnectTimer = null; }
+      state.wsLastRxAt = Date.now();
+      state.wsSawWelcome = false;
+      onGlobalChatOpen(ws);
+      armLiveness();
+      state.wsPingTimer = setInterval(() => {
+        if (ws !== state.ws || !state.wsConnected) return;
+        if (Date.now() - state.wsLastRxAt >= HUB_WS_LIVENESS_TIMEOUT_MS) {
+          failSocket();
+          return;
         }
-      }
-      state.wsPingTimer = setInterval(sendHubPing, HUB_PING_INTERVAL_MS);
+        sendHubPingOn(ws);
+      }, HUB_PING_INTERVAL_MS);
     };
 
     ws.onmessage = (ev) => {
+      if (ws !== state.ws) return;
+      state.wsLastRxAt = Date.now();
+      armLiveness();
       if (typeof ev.data !== 'string' || ev.data.length > 240000) return;
       let msg;
       try { msg = JSON.parse(ev.data); } catch (_err) { return; }
       if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string') return;
-
-      if (msg.t === 'pong') {
-        const sent = typeof msg.ts === 'number' && msg.ts > 0 ? msg.ts : state.wsPingSentAt;
-        if (sent > 0) {
-          const rtt = Math.max(0, Math.min(9999, Math.round(Date.now() - sent)));
-          const prev = state.myPingMs;
-          state.myPingMs = rtt;
-          if (prev === null || Math.abs(rtt - prev) >= 5) {
-            sendHubPresence(true);
+      if ((msg.t === 'welcome' || msg.t === 'hello' || msg.t === 'init') && !state.wsSawWelcome) {
+        state.wsSawWelcome = true;
+        if (state.wsStabilityTimer) clearTimeout(state.wsStabilityTimer);
+        state.wsStabilityTimer = setTimeout(() => {
+          state.wsStabilityTimer = null;
+          if (ws === state.ws && state.wsConnected && state.wsSawWelcome) {
+            state.wsBackoffAttempt = 0;
           }
-          renderSidebarPlayers();
-        }
-        return;
+        }, HUB_WS_STABILITY_WINDOW_MS);
       }
+      handleGlobalChatMessage(msg);
+    };
 
-      if (msg.t === 'welcome') {
-        state.wsAuthenticated = Boolean(msg.you && msg.you.name);
-        if (state.wsAuthenticated) {
-          const base = platform.normalizeServerUrl(state.settings.serverUrl);
-          const pic = msg.you.pic || msg.you.avatar || '';
-          const avatarUrl = resolveSafeAvatarUrl(pic, base);
-          state.discordUser = { name: msg.you.name, role: msg.you.role || 'none', avatarUrl };
-          modalsCtrl.closeUsernameModal();
-        } else {
-          state.discordUser = null;
-        }
-        if (typeof msg.online === 'number') state.onlineCount = msg.online;
-        if (Array.isArray(msg.history)) {
-          state.globalChatLines = [];
-          for (const h of msg.history.slice(-50)) {
-            if (h && typeof h.text === 'string') {
-              appendGlobalChatLine(
-                h.who || h.name || 'Player',
-                h.text,
-                h.sys ? 'sys' : h.mod ? 'gold' : '',
-                typeof h.at === 'number' ? h.at * 1000 : Date.now(),
-                true,
-                {
-                  id: h.id,
-                  role: h.role || '',
-                  mod: Boolean(h.mod),
-                  sys: Boolean(h.sys),
-                  emote: Boolean(h.emote),
-                  replyTo: h.replyTo || null,
-                  reactions: h.reactions || {},
-                }
-              );
-            }
-          }
-        }
-        if (Array.isArray(msg.players)) { state.onlinePlayers = msg.players; renderSidebarPlayers(); }
-        if (msg.pin && typeof msg.pin.text === 'string') {
-          state.pinnedAnnouncement = msg.pin;
-          state.pinDismissedText = '';
-        } else if (msg.pin === null) {
-          state.pinnedAnnouncement = null;
-        }
-        renderPinnedBanner();
-        updateProfileHeader();
-        updateNavStats();
-        sendHubPresence(true);
-        if (state.activeView === 'lobby') renderLobbyView();
-      } else if (msg.t === 'you') {
-        if (msg.you && msg.you.name) {
-          state.wsAuthenticated = true;
-          const base = platform.normalizeServerUrl(state.settings.serverUrl);
-          const pic = msg.you.pic || msg.you.avatar || '';
-          const avatarUrl = resolveSafeAvatarUrl(pic, base) || (state.discordUser && state.discordUser.avatarUrl) || '';
-          state.discordUser = { name: msg.you.name, role: msg.you.role || 'none', avatarUrl };
-        } else {
-          state.wsAuthenticated = false;
-          state.discordUser = null;
-        }
-        renderPinnedBanner();
-        updateProfileHeader();
-        renderSidebarPlayers();
-      } else if (msg.t === 'cmds' && Array.isArray(msg.rows)) {
-        state.hubCommands = msg.rows;
-      } else if (msg.t === 'pin') {
-        state.pinnedAnnouncement = msg.text ? { text: msg.text, by: msg.by || 'Staff' } : null;
-        state.pinDismissedText = '';
-        renderPinnedBanner();
-      } else if (msg.t === 'del' && typeof msg.id === 'number') {
-        state.globalChatLines = state.globalChatLines.filter((l) => l.id !== msg.id);
-        renderGlobalChat();
-      } else if (msg.t === 'reply') {
-        const text = msg.text || (msg.c === 'help' ? 'Commands: /help, /pin TEXT, /unpin, /mute NAME MIN, /unmute NAME, /kick NAME, /ban NAME, /unban NAME, /mutes, /bans' : `/${msg.c || 'cmd'}: ${msg.r || 'done'}`);
-        appendGlobalChatLine('System', text, 'sys');
-      } else if (msg.t === 'ok') {
-        appendGlobalChatLine('System', msg.text || `Done (${msg.action || 'ok'}).`, 'sys');
-      } else if (msg.t === 'line' && typeof msg.text === 'string') {
-        appendGlobalChatLine(
-          msg.who || msg.name || 'Player',
-          msg.text,
-          msg.sys ? 'sys' : msg.mod ? 'gold' : '',
-          typeof msg.at === 'number' ? msg.at * 1000 : Date.now(),
-          false,
-          {
-            id: msg.id,
-            role: msg.role || '',
-            mod: Boolean(msg.mod),
-            sys: Boolean(msg.sys),
-            emote: Boolean(msg.emote),
-            replyTo: msg.replyTo || null,
-            reactions: msg.reactions || {},
-          }
-        );
-      } else if (msg.t === 'whisper' && typeof msg.text === 'string') {
-        appendGlobalChatLine(
-          msg.from || 'Player',
-          msg.text,
-          'whisper',
-          typeof msg.at === 'number' ? msg.at * 1000 : Date.now(),
-          false,
-          {
-            id: msg.id,
-            whisper: true,
-            from: msg.from || 'Player',
-            to: msg.to || getActivePlayerName(),
-            inviteCode: msg.inviteCode || '',
-          }
-        );
-      } else if (msg.t === 'react' && Number.isInteger(msg.id) && msg.reactions && typeof msg.reactions === 'object') {
-        const targetLine = state.globalChatLines.find((l) => l && l.id === msg.id);
-        if (targetLine) {
-          targetLine.reactions = msg.reactions;
-          renderGlobalChat(false);
-        }
-      } else if (msg.t === 'online') {
-        if (typeof msg.n === 'number') state.onlineCount = msg.n;
-        else if (typeof msg.count === 'number') state.onlineCount = msg.count;
-        else if (typeof msg.online === 'number') state.onlineCount = msg.online;
-        if (Array.isArray(msg.players)) {
-          state.onlinePlayers = msg.players;
-          renderSidebarPlayers();
-          if (state.activeView === 'lobby' && !state.colorPopover.el) renderSeatCards();
-        }
-        updateNavStats();
-      } else if (msg.t === 'who') {
-        applyWhoRowsMessage(msg);
-      } else if (msg.t === 'players' && Array.isArray(msg.players)) {
-        state.onlinePlayers = msg.players;
-        renderSidebarPlayers();
-        if (state.activeView === 'lobby' && !state.colorPopover.el) renderSeatCards();
-      } else if (msg.t === 'room_colors' && typeof msg.room === 'string' && Array.isArray(msg.colors)) {
-        if (state.lobby.roomCode && msg.room === state.lobby.roomCode) {
-          const nextColors = sanitizeCustomColorsArray(msg.colors);
-          const changed = nextColors.some((c, i) => c !== (state.lobby.customColors[i] || ''));
-          if (changed) {
-            state.lobby.customColors = nextColors;
-            if (state.activeView === 'lobby') {
-              const grid = $('seatGrid');
-              if (state.colorPopover.el && grid) {
-                for (let i = 0; i < 4; i++) {
-                  const card = grid.querySelector(`.seat-card[data-seat="${i}"]`);
-                  if (card) applySeatCardAccentStyle(card, i);
-                }
-                if (state.lobby.teams === 'custom') renderCustomTeamsBar();
-              } else {
-                renderSeatCards();
-                if (state.lobby.teams === 'custom') renderCustomTeamsBar();
-              }
-            }
-          }
-        }
-      } else if (msg.t === 'err') {
-        appendGlobalChatLine('System', describeHubError(msg.code), 'sys');
-      }
+    ws.onerror = () => {
+      if (ws !== state.ws) return;
+      failSocket();
     };
 
     ws.onclose = () => {
-      state.wsConnected = false;
-      state.wsAuthenticated = false;
-      state.discordUser = null;
-      $('globalChatStatus').textContent = 'Reconnecting...';
-      updateProfileHeader();
-      updateNavStats();
-      scheduleChatReconnect();
+      if (ws !== state.ws) return;
+      failSocket();
     };
+  }
+
+  function wakeOnlineConnections(reason, opts) {
+    const force = Boolean(opts && opts.force);
+    const now = Date.now();
+    if (!force && state.lastWakeAt > 0 && now - state.lastWakeAt < HUB_MIN_WAKE_GAP_MS) {
+      return;
+    }
+    state.lastWakeAt = now;
+
+    if (state.wsController) {
+      state.wsController.wake(reason, { force });
+    } else if (state.wsReconnectTimer || (!state.ws && !state.wsConnected)) {
+      if (state.wsReconnectTimer) { clearTimeout(state.wsReconnectTimer); state.wsReconnectTimer = null; }
+      state.wsBackoffAttempt = 0;
+      state.wsNextRetryAt = 0;
+      connectGlobalChat();
+    } else if (state.ws && !state.wsConnected && (force || now - state.wsConnectStartedAt >= HUB_WS_CONNECT_TIMEOUT_MS)) {
+      state.wsBackoffAttempt = 0;
+      connectGlobalChat();
+    } else if (state.ws && state.wsConnected) {
+      if (now - state.wsLastRxAt >= HUB_WS_LIVENESS_TIMEOUT_MS) {
+        state.wsBackoffAttempt = 0;
+        connectGlobalChat();
+      } else {
+        sendHubPingOn(state.ws);
+      }
+    }
+
+    if (reason !== 'http-recovery' && state.pollScheduler && (force || !state.hub.online)) {
+      state.pollScheduler.wake({ force });
+    }
+
+    if (state.lobbyClient && typeof state.lobbyClient.wake === 'function') {
+      try { state.lobbyClient.wake(); } catch (_err) {}
+    }
+  }
+
+  function notifyBrowserAuthPopupComplete() {
+    if (platform.isElectron || window.name !== 'ants_discord_login') return;
+    try {
+      if (typeof BroadcastChannel === 'function') {
+        const bc = new BroadcastChannel('ants_hub_auth');
+        bc.postMessage({ t: 'auth-done' });
+        bc.close();
+      }
+    } catch (_err) {}
+    try { localStorage.setItem('ants_hub_auth_ts', String(Date.now())); } catch (_err) {}
+    try { window.close(); } catch (_err) {}
+  }
+
+  function installWebAuthBroadcastListener() {
+    if (platform.isElectron || window.name === 'ants_discord_login') return;
+    const onAuthCompleted = () => {
+      if (state.wsAuthenticated) return;
+      connectGlobalChat();
+    };
+    try {
+      if (typeof BroadcastChannel === 'function') {
+        const bc = new BroadcastChannel('ants_hub_auth');
+        bc.onmessage = (ev) => {
+          if (ev && ev.data && ev.data.t === 'auth-done') onAuthCompleted();
+        };
+      }
+    } catch (_err) {}
+    try {
+      window.addEventListener('storage', (ev) => {
+        if (ev && ev.key === 'ants_hub_auth_ts') onAuthCompleted();
+      });
+    } catch (_err) {}
   }
 
   async function handleDiscordLogin() {
     const res = await platform.loginDiscord();
     if (res && res.ok) {
       if (res.devUser) state.devUser = res.devUser;
+      markInitialAuthResolved(true);
       showToast(res.devUser ? `Signed in as ${res.devUser}!` : 'Signed in with Discord!');
       updateProfileHeader();
       if (state.activeView === 'lobby') renderLobbyView();
@@ -3862,7 +5113,13 @@
     await platform.logoutDiscord();
     state.devUser = '';
     state.wsAuthenticated = false;
+    state.initialAuthSignedIn = false;
     state.discordUser = null;
+    state.playIdentity = { name: '', pass: '', fetchedAt: 0 };
+    if (nameSheetCtrl && nameSheetCtrl.isOpen()) nameSheetCtrl.close();
+    if (state.lobbyClient && state.lobbyClient.canAct()) {
+      state.lobbyClient.rename(getActivePlayDisplayName(), '');
+    }
     updateProfileHeader();
     if (state.activeView === 'lobby') renderLobbyView();
     showToast('Signed out.');
@@ -4018,11 +5275,13 @@
         row.title = `${pingTooltip} \u00b7 Right-click for options`;
         const playerMenuPayload = {
           name: item.name || 'Player',
+          tag: typeof item.tag === 'string' ? item.tag : '',
           role: item.role || 'none',
           state: pres.dotCls,
           detail: pres.detail,
           joinCode: pres.joinCode || '',
           slot: pres.slot || 0,
+          ...(Number.isInteger(item.rowId) && item.rowId > 0 ? { rowId: item.rowId } : {}),
         };
         if (chatPlusCtrl) {
           row.addEventListener('contextmenu', (ev) => {
@@ -4038,7 +5297,7 @@
           });
         }
 
-        const initial = (item.name || '?').charAt(0).toUpperCase();
+        const initial = getAvatarInitialSafe(item.name || '?');
         const av = el('div', 'p-av');
         const rawPic = item.pic || item.avatar || (state.discordUser && state.discordUser.name === item.name ? state.discordUser.avatarUrl : '');
         const avatarUrl = resolveSafeAvatarUrl(rawPic, baseUrl);
@@ -4060,7 +5319,11 @@
         const info = el('div', 'p-info');
         const nameEl = el('div', 'p-name');
         nameEl.title = pingTooltip;
-        nameEl.appendChild(document.createTextNode(item.name || 'Player'));
+        appendNameWithTagSafe(nameEl, item.name || 'Player', typeof item.tag === 'string' ? item.tag : '');
+        const isSelfRow = Boolean(item.name && item.name.toLowerCase() === myNameLower);
+        if (isSelfRow) {
+          nameEl.appendChild(el('span', 'p-you-badge', 'YOU'));
+        }
         appendRoleBadge(nameEl, item.role);
         info.appendChild(nameEl);
         info.appendChild(el('div', `p-status ${pres.statusCls}`.trim(), pres.detail));
@@ -4069,7 +5332,7 @@
         const rightMeta = el('div', 'p-right-meta');
         rightMeta.appendChild(pingBars);
 
-        const canJoinRoom = Boolean(pres.joinCode) && !(state.activeView === 'lobby' && state.lobby.roomCode === pres.joinCode);
+        const canJoinRoom = Boolean(pres.joinCode) && !(state.lobby.roomCode && state.lobby.roomCode.toLowerCase() === pres.joinCode.toLowerCase());
         if (canJoinRoom) {
           const joinBtn = el('button', 'p-join', 'Join');
           joinBtn.type = 'button';
@@ -4123,6 +5386,7 @@
     flankImg.alt = '';
     flankImg.loading = 'lazy';
     flankImg.setAttribute('aria-hidden', 'true');
+    flankImg.style.setProperty('--ant-scale', String(SIDEBAR_ANT_OPTICAL_SCALE[item.flank] || 1));
     flankImg.onerror = () => { flankImg.style.display = 'none'; };
     stage.appendChild(flankImg);
 
@@ -4131,6 +5395,7 @@
     primaryImg.alt = '';
     primaryImg.loading = 'lazy';
     primaryImg.setAttribute('aria-hidden', 'true');
+    primaryImg.style.setProperty('--ant-scale', String(SIDEBAR_ANT_OPTICAL_SCALE[item.primary] || 1));
     primaryImg.onerror = () => { primaryImg.style.display = 'none'; };
     stage.appendChild(primaryImg);
 
@@ -4251,18 +5516,30 @@
   function wireEvents() {
     $('brandHome').addEventListener('click', () => setActiveView('hub'));
     $('btnPlay').addEventListener('click', () => {
-      if (state.lobbyClient && state.lobby.roomCode && state.activeView !== 'lobby') {
+      if (state.lobby.roomCode && state.activeView !== 'lobby') {
         setActiveView('lobby');
         return;
       }
-      if (state.activeView === 'lobby' && state.lobbyClient) return;
+      if (state.activeView === 'lobby' && state.lobby.roomCode) return;
       modalsCtrl.openHostPrompt(null);
     });
+    const activeRoomReturnBtn = $('btnActiveRoomReturn');
+    if (activeRoomReturnBtn) {
+      activeRoomReturnBtn.addEventListener('click', () => setActiveView('lobby'));
+    }
+    const activeRoomLeaveBtn = $('btnActiveRoomLeave');
+    if (activeRoomLeaveBtn) {
+      activeRoomLeaveBtn.addEventListener('click', () => leaveLobby({ stayOnCurrentView: true }));
+    }
     $('tabLobbies').addEventListener('click', () => setActiveView('hub'));
     $('tabHistory').addEventListener('click', () => {
       if (state.activeView === 'history' && typeof historyCtrl.closeMatch === 'function' && typeof historyCtrl.getActiveMatchId === 'function' && historyCtrl.getActiveMatchId()) {
         historyCtrl.closeMatch();
         return;
+      }
+      if (typeof historyCtrl.setPlayerFilter === 'function') {
+        const selfName = String(getActivePlayerName() || '').trim();
+        if (selfName) historyCtrl.setPlayerFilter(selfName);
       }
       setActiveView('history');
     });
@@ -4272,7 +5549,14 @@
     if (mmFrame) {
       mmFrame.addEventListener('load', () => syncThemeToMapMakerFrame(state.settings.theme));
     }
-    $('profilePill').addEventListener('click', () => modalsCtrl.openSettingsModal('appearance'));
+    $('profilePill').addEventListener('click', () => {
+      if (nameSheetCtrl) nameSheetCtrl.open();
+      else modalsCtrl.openSettingsModal('account');
+    });
+    const settingsBtn = $('btnOpenSettings');
+    if (settingsBtn) {
+      settingsBtn.addEventListener('click', () => modalsCtrl.openSettingsModal('appearance'));
+    }
 
     const openDesktopBtn = $('btnOpenDesktopApp');
     if (openDesktopBtn) openDesktopBtn.addEventListener('click', openInstalledDesktopApp);
@@ -4348,7 +5632,7 @@
         sendHubPresence(true);
       });
     });
-    $('btnLeaveLobby').addEventListener('click', leaveLobby);
+    $('btnLeaveLobby').addEventListener('click', () => leaveLobby());
     $('btnCopyInvite').addEventListener('click', async () => {
       const url = `${platform.normalizeServerUrl(state.settings.serverUrl)}/?room=${encodeURIComponent(state.lobby.roomCode)}`;
       try {
@@ -4361,22 +5645,51 @@
       showToast(`Room code: ${state.lobby.roomCode}`);
     });
 
-    $('lobbyTeamsSelect').addEventListener('change', (ev) => {
-      if (state.lobby.connected && !state.lobby.isLeader) return;
-      const nextMode = ev.target.value === 'custom' ? 'custom' : 'ffa';
-      state.lobby.teams = nextMode;
-      if (nextMode === 'custom') {
-        const [a, b] = ensureCustomTeamPair();
-        pushLobbyPlan({ teams: 'custom', teamA: a, teamB: b });
-      } else {
-        state.lobby.teamA = 255;
-        state.lobby.teamB = 255;
-        pushLobbyPlan({ teams: 'ffa', teamA: 255, teamB: 255 });
-      }
-      renderSeatCards();
-      renderCustomTeamsBar();
-      updateLaunchSummary();
-    });
+    const teamsFfaBtn = $('btnLobbyTeamsFfa');
+    if (teamsFfaBtn) {
+      teamsFfaBtn.addEventListener('click', () => setLobbyTeamsMode('ffa'));
+    }
+    const teamsOnBtn = $('btnLobbyTeamsOn');
+    if (teamsOnBtn) {
+      teamsOnBtn.addEventListener('click', () => setLobbyTeamsMode('teams'));
+    }
+    const lobbyTitleInput = $('lobbyTitleInput');
+    if (lobbyTitleInput) {
+      const commitLobbyTitle = () => {
+        if (state.lobby.titleDebounceTimer) {
+          clearTimeout(state.lobby.titleDebounceTimer);
+          state.lobby.titleDebounceTimer = null;
+        }
+        if (state.lobby.connected && !state.lobby.isLeader) return;
+        const clean = sanitizeRoomTitleSafe(lobbyTitleInput.value);
+        if (lobbyTitleInput.value !== clean) lobbyTitleInput.value = clean;
+        if (clean === state.lobby.roomTitle) return;
+        state.lobby.roomTitle = clean;
+        pushLobbyPlan({ title: clean });
+        syncActiveRoomBar();
+      };
+      lobbyTitleInput.addEventListener('input', () => {
+        if (state.lobby.connected && !state.lobby.isLeader) return;
+        if (state.lobby.titleDebounceTimer) clearTimeout(state.lobby.titleDebounceTimer);
+        state.lobby.titleDebounceTimer = setTimeout(commitLobbyTitle, 500);
+      });
+      lobbyTitleInput.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          commitLobbyTitle();
+          lobbyTitleInput.blur();
+        } else if (ev.key === 'Escape') {
+          ev.preventDefault();
+          if (state.lobby.titleDebounceTimer) {
+            clearTimeout(state.lobby.titleDebounceTimer);
+            state.lobby.titleDebounceTimer = null;
+          }
+          lobbyTitleInput.value = state.lobby.roomTitle || '';
+          lobbyTitleInput.blur();
+        }
+      });
+      lobbyTitleInput.addEventListener('blur', commitLobbyTitle);
+    }
     $('lobbyModeSelect').addEventListener('change', (ev) => {
       if (state.lobby.connected && !state.lobby.isLeader) return;
       state.lobby.gameMode = ev.target.value;
@@ -4485,6 +5798,10 @@
       chatPlusCtrl.bindFeedScroll($('roomChatFeed'), null);
     }
 
+    if (chatImagesCtrl) {
+      chatImagesCtrl.wireDomEvents();
+    }
+
     const chimeBtn = $('btnToggleChatChime');
     if (chimeBtn) {
       chimeBtn.addEventListener('click', () => {
@@ -4538,15 +5855,20 @@
     const adminBtn = $('btnAdminPanel');
     if (adminBtn) {
       adminBtn.addEventListener('click', () => {
-        const base = platform.normalizeServerUrl(state.settings.serverUrl);
-        if (state.platformInfo && state.platformInfo.devMode) {
-          appendGlobalChatLine('System', 'Admin commands: /help, /pin TEXT, /unpin, /mute NAME MIN, /unmute NAME, /kick NAME, /ban NAME, /unban NAME, /mutes, /bans', 'sys');
-          state.chatExpanded = true;
-          updateChatDockVisibility();
-          $('globalChatInput').focus();
-          showToast('Admin commands listed in Global Chat.');
+        if (typeof platform.openAdminPage === 'function') {
+          Promise.resolve(platform.openAdminPage())
+            .then((res) => {
+              if (res && res.ok === false && res.error) {
+                showToast(res.error, true);
+              }
+            })
+            .catch(() => {
+              showToast('Could not open the Admin page.', true);
+            });
         } else {
-          window.open(`${base}/admin`, '_blank', 'noopener,noreferrer');
+          const base = platform.normalizeServerUrl(state.settings.serverUrl);
+          const opened = window.open(`${base}/admin`, '_blank', 'noopener');
+          if (!opened) window.location.href = `${base}/admin`;
         }
       });
     }
@@ -4631,7 +5953,14 @@
 
     $('globalChatForm').addEventListener('submit', (ev) => {
       ev.preventDefault();
+      if (!state.wsAuthenticated || !state.discordUser || !state.discordUser.name) {
+        return;
+      }
       const text = $('globalChatInput').value.trim();
+      if (chatImagesCtrl && chatImagesCtrl.hasPendingImage()) {
+        chatImagesCtrl.submitPendingImage(text);
+        return;
+      }
       if (!text) return;
       $('globalChatInput').value = '';
       if (globalComposerCtrl) globalComposerCtrl.recordHistory(text);
@@ -4658,6 +5987,7 @@
 
     $('btnRefreshHistory').addEventListener('click', () => historyCtrl.refresh());
     modalsCtrl.wireModalEvents();
+    if (nameSheetCtrl) nameSheetCtrl.wireEvents();
 
     platform.onGameStatus((payload) => {
       if (!payload || typeof payload !== 'object') return;
@@ -4690,6 +6020,7 @@
       }
       updateProfileHeader();
       updateLaunchSummary();
+      syncActiveRoomBar();
     });
 
     if (typeof platform.onDeeplinkJoin === 'function') {
@@ -4698,11 +6029,55 @@
       });
     }
 
-    if (!platform.isElectron) {
-      window.addEventListener('focus', () => probeLocalDesktopApp(false));
+    if (typeof platform.onSystemWake === 'function') {
+      platform.onSystemWake((payload) => {
+        wakeOnlineConnections((payload && payload.reason) || 'resume');
+      });
+    }
+
+    if (typeof platform.onCloseRequested === 'function') {
+      platform.onCloseRequested(() => {
+        if (modalsCtrl && typeof modalsCtrl.openClosePrompt === 'function') {
+          modalsCtrl.openClosePrompt();
+        }
+      });
+    }
+
+    window.addEventListener('online', () => {
+      wakeOnlineConnections('online', { force: true });
+    });
+    window.addEventListener('offline', () => {
+      if (state.wsController) state.wsController.noteOffline();
+      else if (!state.wsConnected) renderGlobalChatStatus('offline', state.wsNextRetryAt);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        wakeOnlineConnections('visibility');
+      }
+    });
+    window.addEventListener('focus', () => {
+      wakeOnlineConnections('focus');
+      if (!platform.isElectron) probeLocalDesktopApp(false);
+    });
+
+    const chatStatusEl = $('globalChatStatus');
+    if (chatStatusEl) {
+      const retryFromStatus = () => {
+        if (chatStatusEl.dataset.retryable === '1' || !state.wsConnected) {
+          wakeOnlineConnections('retry', { force: true });
+        }
+      };
+      chatStatusEl.addEventListener('click', retryFromStatus);
+      chatStatusEl.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          retryFromStatus();
+        }
+      });
     }
 
     window.addEventListener('beforeunload', () => {
+      if (state.pollScheduler) state.pollScheduler.stop();
       if (state.lobbyClient && !state.lobby.starting) {
         disconnectLobbyClient('leave');
       }
@@ -4717,6 +6092,7 @@
     updateMobileTabLabels();
     setMobileTab('games');
     updateChatDockVisibility();
+    syncActiveRoomBar();
     const [info, loadedSettings, maps] = await Promise.all([
       platform.getPlatformInfo().catch(() => state.platformInfo),
       platform.loadSettings().catch(() => platform.DEFAULT_SETTINGS),
@@ -4732,6 +6108,17 @@
     state.lastMapsRefreshAt = Date.now();
     syncMapPickerCatalog();
 
+    if (typeof platform.onMapsUpdated === 'function') {
+      platform.onMapsUpdated((updatedMaps) => {
+        if (Array.isArray(updatedMaps) && updatedMaps.length > 0) {
+          state.maps = updatedMaps;
+          state.lastMapsRefreshAt = Date.now();
+          syncMapPickerCatalog();
+          updateLaunchSummary();
+        }
+      });
+    }
+
     updateDevBadge();
     applyLobbyViewMode(state.settings.lobbyViewMode || 'tiles', false);
     updateProfileHeader();
@@ -4742,13 +6129,14 @@
     runStartupSplash();
 
     if (!platform.isElectron) {
+      installWebAuthBroadcastListener();
       renderWebDesktopAppCta();
       probeLocalDesktopApp(true);
     }
 
-    pollHubState();
-    state.pollTimer = setInterval(pollHubState, POLL_INTERVAL_MS);
+    startHubPolling();
     connectGlobalChat();
+    probeInitialHubAuth();
 
     if (!platform.isElectron && window.location && window.location.search) {
       try {

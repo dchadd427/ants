@@ -143,6 +143,7 @@ These options are for the tests and for screenshots. `--say` (in the Network tab
 | `--headless` | none | off | A hidden window with the dummy video driver and no sound device (used by the tests). A headless run without `--screenshot` ends by itself after 10 frames. |
 | `--screenshot` | `FILE` | none | Save a screenshot after `--frames` frames and exit. The file is a BMP of the picture without the bars, at the size that it has in the window (960 x 540 in a headless 16:9 run). A name ending in `.png` is saved as `.bmp` and converted only when `python3` with Pillow is installed; otherwise the `.bmp` stays and nothing is said (`--screenshot menu.png` leaves `menu.bmp`). |
 | `--frames` | `N` | `5` | How many frames a `--screenshot` run lasts: the screenshot is taken one frame before the last, then the game exits. With 1 no screenshot is taken. |
+| `--start-sky-phase` | `0..1` | random timelapse | Pin the Start Menu 3D diurnal sky phase (`0` Bright Day, `0.40` Golden Sunset, `0.64` Twilight Dusk) for deterministic testing and screenshots. |
 | `--select-ant` | `ID` | none | Start with the ant of this id selected (for screenshots). |
 | `--select-base` | `TEAM` | none | Start with the hill of this team selected (for screenshots). |
 | `--open-menu` | none | off | Open the [settings menu](GAME_MENU.md) over the match. The match starts at once. |

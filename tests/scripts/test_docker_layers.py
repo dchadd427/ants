@@ -256,7 +256,7 @@ class TheWebImage(unittest.TestCase):
             "/src/build_web/src/ants_app/index.*", "/src/build_web/lvl_core/lvl_core.js", "/src/build_web/lvl_core/lvl_core.wasm", "/src/matches.html", "/src/match.html", "/src/legal.html",
             "/src/mapmaker.html", "/src/community_previews_3d/", "/src/map_site/html/", "/src/map_site/nginx/", "/src/ai_site/ai/", "/src/changelog/changelog.html", "/src/changelog/whats_new.json", "/src/robots.txt", "/src/sitemap.xml", "/src/sitemap-library.xml", "/src/web/admin.html"]))
         ctx_copies = [w for s in self.runner if s.op == "COPY" and "from" not in s.flags for w in s.words[:-1]]
-        for needed in ("electron-client/renderer/index.html", "electron-client/renderer/app.js", "electron-client/renderer/platform_bridge.js", "electron-client/src/themes.js", "assets/ui_3d/app_icon_3d.png", "assets/ui_3d/ants_logo.png", "assets/ui_3d/lobby_art/", "assets/ui_3d/map_previews_3d/"):
+        for needed in ("electron-client/renderer/index.html", "electron-client/renderer/app.js", "electron-client/renderer/name_sheet.js", "electron-client/renderer/chat_images.js", "electron-client/renderer/chat_images.css", "electron-client/renderer/platform_bridge.js", "electron-client/src/themes.js", "assets/ui_3d/app_icon_3d.png", "assets/ui_3d/ants_logo.png", "assets/ui_3d/lobby_art/", "assets/ui_3d/map_previews_3d/"):
             self.assertIn(needed, ctx_copies, needed)
         self.assertNotIn("web/home/", ctx_copies)
         text = self.docker.text[re.search(r"(?m)^FROM nginx:alpine(@\S+)? AS runner", self.docker.text).start():]
@@ -278,6 +278,9 @@ class TheWebImage(unittest.TestCase):
         self.assertIn("manifest_3d.json", run)
         self.assertIn("ants_3d.pack", run)
         self.assertIn("render_map_preview_3d.py", run)
+        self.assertIn("--batch-dir Community-Maps --batch-out community_previews_3d --size 640 --formats webp,png", run)
+        self.assertIn("--batch-dir assets/maps --batch-out community_previews_3d --size 640 --formats webp,png", run)
+        self.assertNotIn("--size 300", run)
 
     # The checks after the link look at the product. The part of the link's RUN after the build is run here, with sh, on small stand-ins of the files that the build makes (GNU stat, as in the image: Linux).
     def guard_after_the_link(self):
@@ -399,6 +402,9 @@ class TheServerImage(unittest.TestCase):
         self.assertIn('exec 4<>/dev/tcp/127.0.0.1/4002', text)
         self.assertEqual(len(re.findall(r"(?m)^ENTRYPOINT \[", text)), 1)
         self.assertEqual(re.findall(r"(?m)^CMD .*$", text), ['CMD ["--port", "4001", "--ws-port", "4002", "--ctl-port", "4010"]'])
+        self.assertIn("--size 640", text, "ants_thumb_3d renders 640x640 HD thumbnails for approved maps")
+        nginx_conf = read("docker", "nginx.conf")
+        self.assertIn("previews(?:_3d)?/", nginx_conf, "@approved_files allows /maps/previews_3d/<name>.png fallback for approved maps")
 
     # The last step runs the program and compares what it says with the file VERSION as the build id's layer copied it. The part of that RUN after the build is run here, with sh, on a stand-in program.
     def run_guard(self, says, real="0.16.0"):

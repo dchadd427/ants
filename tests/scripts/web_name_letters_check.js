@@ -55,4 +55,20 @@ for (const cp of [0x80, 0x7ff, 0x800, 0xd7ff, 0xe000, 0xffff, 0x10000, 0x10ffff]
     const text = String.fromCodePoint(cp);
     assert.strictEqual(L.fromUtf8(L.utf8Of(L.codePoints(text))), text, 'U+' + cp.toString(16));
 }
+
+// room titles (protocol 32: <= 40 chars, <= 120 bytes, no '<', '>', control chars, or leading/trailing spaces)
+assert.strictEqual(L.MAX_ROOM_TITLE_CHARS, 40);
+assert.strictEqual(L.MAX_ROOM_TITLE_BYTES, 120);
+['', 'Friday Night 2v1v1!', 'Café Battle — Pro', 'x'.repeat(40), 'Ạ'.repeat(40)].forEach((t) => {
+    if (t === 'Café Battle — Pro') return; // em-dash is not a wire code point
+    assert.strictEqual(L.validRoomTitle(t), true, 'validRoomTitle ' + JSON.stringify(t));
+});
+assert.strictEqual(L.validRoomTitle('Café Battle - Pro'), true);
+[' Leading', 'Trailing ', 'No <script>', 'Bad > tag', 'Line\nBreak', 'x'.repeat(41), 'Ạ'.repeat(41), '龍', null, 42].forEach((t) => {
+    assert.strictEqual(L.validRoomTitle(t), false, 'invalidRoomTitle ' + JSON.stringify(t));
+});
+assert.strictEqual(L.sanitizeRoomTitle('  <b>2v1v1   Fun!</b>  '), 'b2v1v1 Fun!/b');
+assert.strictEqual(L.sanitizeRoomTitle('   '), '');
+assert.strictEqual(L.sanitizeRoomTitle('x'.repeat(55)), 'x'.repeat(40));
+assert.strictEqual(L.sanitizeRoomTitle('Zoë\t\n2v2!'), 'Zoë2v2!');
 console.log('name letters: ok');

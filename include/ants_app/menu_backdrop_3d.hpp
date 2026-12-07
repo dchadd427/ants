@@ -31,7 +31,8 @@ class MenuBackdrop3D {
 public:
     enum class Mode : uint8_t {
         StartMenu = 0,
-        MapSelect = 1
+        MapSelect = 1,
+        OnlineLobbies = 2
     };
 
     MenuBackdrop3D();
@@ -74,11 +75,23 @@ public:
     const sim::WorldState& world_state() const noexcept { return sim_.get_world_state(); }
     float drift_time_sec() const noexcept { return drift_sec_; }
 
+    /// Sets the cyclic Start Menu diurnal sky/lighting phase in [0, 1) and suppresses launch randomization.
+    /// When `lock` is true (default), freezes timelapse progression for deterministic screenshots;
+    /// when `lock` is false, starts the continuous timelapse from `phase`.
+    void set_diurnal_phase(float phase, bool lock = true) noexcept;
+    void clear_diurnal_phase_lock() noexcept {
+        diurnal_phase_locked_ = false;
+        diurnal_phase_override_ = false;
+    }
+    float diurnal_phase() const noexcept { return diurnal_phase_; }
+    bool diurnal_phase_locked() const noexcept { return diurnal_phase_locked_; }
+
     static constexpr uint32_t kDefaultSeed = 4242u;
     static constexpr uint32_t kStartMenuPrewarmTicks = 150u;
     static constexpr uint32_t kMapSelectPrewarmTicks = 36u;
     static constexpr uint32_t kMaxBotMapDim = 128u;
     static constexpr uint64_t kAutoResetTicks = 12000u;
+    static constexpr float kDiurnalCycleSeconds = 135.0f;
 
 private:
     bool load_level_internal(const std::string& map_path, Mode mode, uint32_t seed);
@@ -103,6 +116,10 @@ private:
     bool bots_allowed_{false};
     float tick_accumulator_{0.0f};
     float drift_sec_{0.0f};
+    float diurnal_phase_{0.0f};
+    bool diurnal_phase_initialized_{false};
+    bool diurnal_phase_override_{false};
+    bool diurnal_phase_locked_{false};
     float anchor_tx_{30.0f};
     float anchor_tz_{30.0f};
     float colony_spread_{11.0f};

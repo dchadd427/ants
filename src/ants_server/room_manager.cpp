@@ -317,6 +317,7 @@ bool RoomManager::make_lobby_room(const std::string& code, const net::CreateBloc
         map = store_.test_map(block.map_name)->name;
     RoomSpec spec = lobby_spec(code, map);
     spec.creator = creator;
+    spec.room_title = net::sanitize_room_title(block.room_title);
     return create_room(std::move(spec), now_ms).ok;            // (the map of the block when the server offers it; the plan changes it)
 }
 

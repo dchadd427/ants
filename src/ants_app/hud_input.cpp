@@ -162,12 +162,8 @@ CursorType HUD::evaluate_cursor(int32_t screen_x, int32_t screen_y, const sim::W
         return current_cursor_;
     }
 
-    // 2. The eight edge strips (mode 6): the scroll arrows (edge_scroll.hpp); not while a button is captured or hovering a floating 3D HUD panel
-    if (modern_3d_hud_ && hud_3d_.shields_point(screen_x, screen_y)) {
-        current_cursor_ = CursorType::Normal;
-        return current_cursor_;
-    }
-    if (!is_input_captured()) {
+    // 2. The eight edge strips (mode 6): the scroll arrows (edge_scroll.hpp); not while a button is captured or hovering an interactive 3D HUD panel
+    if (!is_input_captured() && !(modern_3d_hud_ && hud_3d_.shields_edge_scroll(screen_x, screen_y))) {
         const EdgeScroll strip = edge_step(camera, screen_x, screen_y, 0, static_cast<int32_t>(grid.width()), static_cast<int32_t>(grid.height()));
         if (strip.dir >= 0) {
             static const CursorType kArrows[8] = {CursorType::ScrollN, CursorType::ScrollNE, CursorType::ScrollE, CursorType::ScrollSE,
@@ -175,6 +171,10 @@ CursorType HUD::evaluate_cursor(int32_t screen_x, int32_t screen_y, const sim::W
             current_cursor_ = kArrows[strip.dir];
             return current_cursor_;
         }
+    }
+    if (modern_3d_hud_ && hud_3d_.shields_point(screen_x, screen_y)) {
+        current_cursor_ = CursorType::Normal;
+        return current_cursor_;
     }
 
     if (view_only_ || countdown_takes_camera()) {                                             // a replay, and the countdown card: the picture is not a place to click, the pointer over it is the plain arrow

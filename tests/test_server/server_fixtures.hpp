@@ -419,16 +419,22 @@ inline net::CreateBlock block_of(const std::string& map = "", uint8_t seats = 2,
     net::CreateBlock b;
     b.map_name = map;
     b.seats = seats;
-    b.team_a = team_a;
-    b.team_b = team_b;
+    if (team_a == net::kNoTeam && team_b == net::kNoTeam) {
+        b.seat_teams = 0;
+    } else if (team_a < sim::MAX_PLAYERS && team_b < sim::MAX_PLAYERS && team_a < team_b) {
+        b.seat_teams = sim::pack_pair_2v2(team_a, team_b);
+    } else {
+        b.seat_teams = 0xFF;                                                                   // intentionally invalid packed seat_teams byte for rejection tests
+    }
     b.flags = leader_starts ? net::kCreateLeaderStarts : uint8_t{0};
     return b;
 }
 
-// The create block of the front page's lobby room (protocol 16): four seats, started by its leader, a lobby; the map when the page names one ("" for the server's own choice)
-inline net::CreateBlock lobby_block_of(const std::string& map = "") {
+// The create block of the front page's lobby room (protocol 16/32): four seats, started by its leader, a lobby; optional map and custom room title
+inline net::CreateBlock lobby_block_of(const std::string& map = "", const std::string& room_title = "") {
     net::CreateBlock b = block_of(map, 4, net::kNoTeam, net::kNoTeam, true);
     b.flags = static_cast<uint8_t>(b.flags | net::kCreateLobby);
+    b.room_title = room_title;
     return b;
 }
 

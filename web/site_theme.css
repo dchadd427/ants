@@ -1386,6 +1386,28 @@ option {
   padding: 6px 12px;
 }
 
+html[data-embed="1"] header.sb {
+  display: none !important;
+}
+
+html[data-embed="1"] .screen.ed {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+
+html[data-embed="1"] .screen.ed > .edtop {
+  padding-top: 10px;
+}
+
+html[data-embed="1"] .screen.ed > .edbody {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding-top: 6px;
+  padding-bottom: 12px;
+}
+
 .edtop { padding: 8px 24px 8px; }
 
 .edname .nm {
@@ -1848,6 +1870,7 @@ section h2 { color: var(--gold); font-weight: 700; }
    ========================================================================== */
 @media (max-width: 600px) {
   .screen.ed > .sb { margin: 8px 14px 0; }
+  html[data-embed="1"] .screen.ed { height: auto; min-height: 100vh; min-height: 100dvh; overflow: visible; }
 }
 
 @media (forced-colors: active) {

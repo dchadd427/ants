@@ -128,8 +128,10 @@ bool valid_create_block(const CreateBlock& block) noexcept {
     if (block.seats < 2 || block.seats > sim::MAX_PLAYERS) return false;
     if ((block.flags & ~(kCreateLeaderStarts | kCreateLobby)) != 0) return false;
     if (block.lobby() && (!block.leader_starts() || block.seats != sim::MAX_PLAYERS)) return false;      // a lobby room (protocol 16) is started by its leader and has all four colors
-    if (block.team_a == kNoTeam && block.team_b == kNoTeam) return true;
-    return block.team_a < block.team_b && block.team_b < sim::MAX_PLAYERS;             // two different seats, the lower first: a pair has one spelling
+    if (!sim::valid_seat_teams(block.seat_teams)) return false;
+    if (!valid_room_title(block.room_title)) return false;
+    if (!block.room_title.empty() && !block.lobby()) return false;                                        // protocol 32: only a lobby room carries a custom room title
+    return true;
 }
 
 uint8_t native_platform() noexcept {
@@ -205,9 +207,9 @@ std::vector<uint8_t> encode(const HelloMsg& m) {
     if (m.create) {                                                                    // the create block ends the message
         w.str8(m.create->map_name);
         w.u8(m.create->seats);
-        w.u8(m.create->team_a);
-        w.u8(m.create->team_b);
+        w.u8(m.create->seat_teams);
         w.u8(m.create->flags);
+        w.str8(m.create->room_title);
     }
     return out;
 }
@@ -231,9 +233,9 @@ bool decode(const uint8_t* data, size_t size, HelloMsg& out) {
         CreateBlock block;
         block.map_name = r->str8();
         block.seats = r->u8();
-        block.team_a = r->u8();
-        block.team_b = r->u8();
+        block.seat_teams = r->u8();
         block.flags = r->u8();
+        block.room_title = r->str8();
         if (!r->ok() || !valid_create_block(block)) return false;
         m.create = std::move(block);
     }
@@ -462,13 +464,13 @@ std::vector<uint8_t> encode(const RoomMsg& m) {
     w.u8(m.fog ? 1 : 0);
     w.u8(m.you);
     w.u8(m.leader);
-    w.u8(m.team_a);
-    w.u8(m.team_b);
+    w.u8(m.seat_teams);
     w.u8(m.flags);
     for (const PlanKind kind : m.plan) w.u8(static_cast<uint8_t>(kind));
     w.u8(m.in_game);
     w.u8(m.mode);                                                                       // (protocol 17)
-    w.u8(m.ready);                                                                      // (protocol 27: at the end)
+    w.u8(m.ready);                                                                      // (protocol 27)
+    w.str8(m.room_title);                                                               // (protocol 32: custom lobby title)
     return out;
 }
 bool decode(const uint8_t* data, size_t size, RoomMsg& out) {
@@ -490,25 +492,27 @@ bool decode(const uint8_t* data, size_t size, RoomMsg& out) {
     const uint8_t fog = r->u8();
     m.you = r->u8();
     m.leader = r->u8();
-    m.team_a = r->u8();
-    m.team_b = r->u8();
+    m.seat_teams = r->u8();
     m.flags = r->u8();
     std::array<uint8_t, sim::MAX_PLAYERS> plan{};
     for (uint8_t& kind : plan) kind = r->u8();
     m.in_game = r->u8();
     m.mode = r->u8();
     m.ready = r->u8();
+    m.room_title = r->str8();
     // an empty map name = the host has not chosen a map yet
     if (!r->done() || fog > 1 || !sim::valid_game_mode(m.mode) || (!m.map_name.empty() && !valid_map_name(m.map_name)) || (m.you != 255 && m.you >= sim::MAX_PLAYERS)) return false;
     // the leader: nobody (255), or a seat that a person holds as a guest (a server's room has no host in a seat; a bot, an empty seat or the host of a LAN room never leads)
     if (m.leader != kNoLeader && (m.leader >= sim::MAX_PLAYERS || m.slots[m.leader].state != SlotState::Client)) return false;
-    // the room's own teams (protocol 15): none, or two seats, the lower first; and no rule bit that this build does not know
-    if ((m.team_a != kNoTeam || m.team_b != kNoTeam) && (m.team_a >= m.team_b || m.team_b >= sim::MAX_PLAYERS)) return false;
+    // protocol 32: per-seat 2-bit teams and optional lobby room title
+    if (!sim::valid_seat_teams(m.seat_teams)) return false;
+    if (!valid_room_title(m.room_title)) return false;
     if ((m.flags & ~(kRoomLeaderStarts | kRoomLobby | kRoomStarting | kRoomPublic)) != 0) return false;
-    // the lobby room's fields (protocol 16): a kind of each color (0 - 4), a game only for a seat that a person holds, "starting" only in a lobby room; no room that is not a lobby room has a plan or a game
+    // the lobby room's fields (protocol 16): a kind of each color (0 - 4), a game only for a seat that a person holds, "starting" only in a lobby room; no room that is not a lobby room has a plan, a game or a title
     if (m.starting() && !m.lobby()) return false;
     if (m.is_public() && !m.lobby()) return false;                        // (protocol 22: only a lobby room is public)
     if (m.lobby() && !m.leader_starts()) return false;                    // (a lobby room is made with kCreateLeaderStarts: its leader starts it)
+    if (!m.room_title.empty() && !m.lobby()) return false;                // (protocol 32: only a lobby room carries a custom room title)
     for (size_t seat = 0; seat < plan.size(); ++seat) {
         if (plan[seat] > kPlanKindLast || (plan[seat] != 0 && !m.lobby())) return false;
         m.plan[seat] = static_cast<PlanKind>(plan[seat]);
@@ -555,8 +559,7 @@ std::vector<uint8_t> encode(const StartMsg& m) {
         w.str8(e.address.size() > 64 ? std::string() : e.address);
         w.u16(e.port);
     }
-    w.u8(m.team_a);
-    w.u8(m.team_b);
+    w.u8(m.seat_teams);
     for (const uint8_t platform : m.platforms) w.u8(platform);                          // (protocol 15: at the end, so that a record of an older protocol reads with four zero bytes more)
     w.u8(m.mode);                                                                       // (protocol 17: after them, so that a record of protocol 15 or 16 reads with one zero byte more)
     return out;
@@ -580,8 +583,7 @@ bool decode(const uint8_t* data, size_t size, StartMsg& out) {
         e.port = r->u16();
         if (!valid_address(e.address)) return false;
     }
-    m.team_a = r->u8();
-    m.team_b = r->u8();
+    m.seat_teams = r->u8();
     for (uint8_t& platform : m.platforms) platform = r->u8();
     m.mode = r->u8();
     int players = 0;
@@ -590,8 +592,21 @@ bool decode(const uint8_t* data, size_t size, StartMsg& out) {
     for (uint8_t p = 0; p < sim::MAX_PLAYERS; ++p) {
         if (!valid_platform(m.platforms[p]) || (m.platforms[p] != kPlatformUnknown && (m.roster & (1u << p)) == 0)) return false;     // (a seat that plays says what it runs on or nothing; one that does not play says nothing)
     }
-    // the teams (protocol 13): none, or a pair that this roster can make (the room checked it before it sent the Start: a machine that is told otherwise would start another match than the others)
-    if ((m.team_a != kNoTeam || m.team_b != kNoTeam) && !sim::plan_start_teams(sim::StartTeams{true, m.team_a, m.team_b}, m.roster).why.empty()) return false;
+    // protocol 32: resolved teams for this roster (0 = FFA, else valid 2-seat team(s) all within roster that plan_start_teams accepts)
+    if (!sim::valid_seat_teams(m.seat_teams)) return false;
+    if (m.seat_teams != 0) {
+        unsigned c1 = 0, c2 = 0;
+        for (uint8_t p = 0; p < sim::MAX_PLAYERS; ++p) {
+            const uint8_t t = sim::seat_team_at(m.seat_teams, p);
+            if (t == sim::kSeatTeamSolo) continue;
+            if ((m.roster & (1u << p)) == 0) return false;
+            if (t == sim::kSeatTeam1) ++c1;
+            else if (t == sim::kSeatTeam2) ++c2;
+        }
+        if ((c1 != 0 && c1 != 2) || (c2 != 0 && c2 != 2)) return false;
+        const sim::StartTeamsPlan plan = sim::plan_start_teams(m.teams(), m.roster);
+        if (!plan.why.empty() || plan.pairs.empty()) return false;
+    }
     m.fog = fog == 1;
     out = std::move(m);
     return true;
@@ -737,8 +752,7 @@ std::vector<uint8_t> encode(const StartRequestMsg& m) {
     ByteWriter w(out);
     w.u8(static_cast<uint8_t>(MsgType::StartRequest));
     for (const FillLevel level : m.fill) w.u8(static_cast<uint8_t>(level));
-    w.u8(m.team_a);
-    w.u8(m.team_b);
+    w.u8(m.seat_teams);
     return out;
 }
 bool decode(const uint8_t* data, size_t size, StartRequestMsg& out) {
@@ -747,20 +761,14 @@ bool decode(const uint8_t* data, size_t size, StartRequestMsg& out) {
     if (!open(data, size, MsgType::StartRequest, r, storage)) return false;
     std::array<uint8_t, sim::MAX_PLAYERS> fill{};
     for (uint8_t& level : fill) level = r->u8();
-    const uint8_t team_a = r->u8();
-    const uint8_t team_b = r->u8();
-    if (!r->done()) return false;                                        // exactly the type, four levels and two team bytes: the single level of protocol 11 is no StartRequest any more
+    const uint8_t seat_teams = r->u8();
+    if (!r->done()) return false;                                        // exactly the type, four levels and one packed team byte
     for (const uint8_t level : fill) {
         if (level > kFillLevelLast) return false;
     }
-    if (team_a == kNoTeam || team_b == kNoTeam) {
-        if (team_a != team_b) return false;                              // free for all is both bytes 255, never one
-    } else if (team_a >= sim::MAX_PLAYERS || team_b >= sim::MAX_PLAYERS || team_a == team_b) {
-        return false;                                                    // a pair is two different seats of the match
-    }
+    if (!sim::valid_seat_teams(seat_teams)) return false;
     for (size_t i = 0; i < fill.size(); ++i) out.fill[i] = static_cast<FillLevel>(fill[i]);
-    out.team_a = team_a;
-    out.team_b = team_b;
+    out.seat_teams = seat_teams;
     return true;
 }
 
@@ -805,10 +813,10 @@ std::vector<uint8_t> encode(const PlanMsg& m) {
     w.u8(static_cast<uint8_t>(MsgType::Plan));
     w.str8(m.map_name);
     for (const PlanKind kind : m.plan) w.u8(static_cast<uint8_t>(kind));
-    w.u8(m.team_a);
-    w.u8(m.team_b);
+    w.u8(m.seat_teams);                                                                 // (protocol 32)
     w.u8(m.mode);                                                                       // (protocol 17)
     w.u8(m.fog ? 1 : 0);                                                                // (protocol 28)
+    w.str8(m.room_title);                                                               // (protocol 32)
     return out;
 }
 bool decode(const uint8_t* data, size_t size, PlanMsg& out) {
@@ -819,17 +827,17 @@ bool decode(const uint8_t* data, size_t size, PlanMsg& out) {
     m.map_name = r->str8();
     std::array<uint8_t, sim::MAX_PLAYERS> plan{};
     for (uint8_t& kind : plan) kind = r->u8();
-    m.team_a = r->u8();
-    m.team_b = r->u8();
+    m.seat_teams = r->u8();
     m.mode = r->u8();
     const uint8_t fog = r->u8();
-    if (!r->done() || fog > 1 || !sim::valid_game_mode(m.mode) || (!m.map_name.empty() && !valid_map_name(m.map_name))) return false;      // exactly the type, a map, four kinds, two team bytes, the mode and the fog byte (a plan of protocol 27 ends before it)
+    m.room_title = r->str8();
+    if (!r->done() || fog > 1 || !sim::valid_game_mode(m.mode) || (!m.map_name.empty() && !valid_map_name(m.map_name))) return false;
+    if (!sim::valid_seat_teams(m.seat_teams) || !valid_room_title(m.room_title)) return false;
     m.fog = fog == 1;
     for (size_t seat = 0; seat < plan.size(); ++seat) {
         if (plan[seat] > kPlanKindLast) return false;
         m.plan[seat] = static_cast<PlanKind>(plan[seat]);
     }
-    if ((m.team_a != kNoTeam || m.team_b != kNoTeam) && (m.team_a >= m.team_b || m.team_b >= sim::MAX_PLAYERS)) return false;      // none, or two seats, the lower first (a pair has one spelling)
     out = std::move(m);
     return true;
 }

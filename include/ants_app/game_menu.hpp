@@ -39,6 +39,10 @@ enum RowId : int {
     kGraphicsQuality = 26,  // 3D graphics quality preset (Low, Medium, High; default Medium on web, High on desktop), remembered; live-updating
     kShadows = 27,          // 3D dynamic sun shadows (On, Off; default On), remembered; live-updating
     kZoomEnabled = 28,      // Map wheel/pinch zoom enabled (On, Off; default On; Off locks view to original 1:1 FOV), remembered; live-updating
+    kCantGoVolume = 29,     // Ant can't-go volume slider (0..100, default 50; 0 mutes all ant CantGo, 1..100 ducks repeats within 3.5s), remembered
+    kDisplayMode = 30,      // Desktop display mode (Windowed, Borderless, Fullscreen; default Borderless), desktop-only, remembered
+    kResolution = 31,       // Desktop window / exclusive fullscreen resolution stepper (enumerated from SDL_GetDisplayMode, dimmed in Borderless), desktop-only, remembered
+    kChatFilter = 32,       // Match chat display filter (All chat, Team only; default All chat; News Flashes always stay visible), hidden in Watch/Replay, remembered; live-updating
 };
 #if defined(__EMSCRIPTEN__)
 inline constexpr int32_t kDefaultGraphicsQuality = 1;  // Medium
@@ -46,10 +50,24 @@ inline constexpr int32_t kDefaultGraphicsQuality = 1;  // Medium
 inline constexpr int32_t kDefaultGraphicsQuality = 2;  // High
 #endif
 
+/// Desktop display mode: Windowed (0), Borderless fullscreen (1), or exclusive Fullscreen (2).
+enum class DisplayMode : int32_t { Windowed = 0, Borderless = 1, Fullscreen = 2 };
+/// Parses a display mode word ("windowed", "borderless", "fullscreen", or "0", "1", "2"; case-insensitive). Leaves `out` unchanged on failure.
+bool parse_display_mode(const std::string& text, DisplayMode& out) noexcept;
+/// Canonical settings word ("windowed", "borderless", "fullscreen") for a display mode value.
+const char* display_mode_word(DisplayMode mode) noexcept;
+
 /// Parses a 3D graphics quality word ("low", "medium", "high", or "0", "1", "2"; case-insensitive). Leaves `out` unchanged on failure.
 bool parse_graphics_quality(const std::string& text, int32_t& out) noexcept;
 /// Canonical settings word ("low", "medium", "high") for a clamped graphics quality value (0..2).
 const char* graphics_quality_word(int32_t quality) noexcept;
+
+/// Match chat visibility filter: All chat (0) or Team only (1). News Flashes always stay visible.
+enum class ChatFilter : uint8_t { All = 0, TeamOnly = 1 };
+/// Parses a match chat filter word ("all", "team", or "0", "1"; case-insensitive). Leaves `out` unchanged on failure.
+bool parse_chat_filter(const std::string& text, ChatFilter& out) noexcept;
+/// Canonical settings word ("all", "team") for a match chat filter value.
+const char* chat_filter_word(ChatFilter filter) noexcept;
 
 // What the skin may ask of the game besides reading and changing a row (ants_menu_do): Leave game and, for the desktop's drawn panel, the window's fullscreen (the page does its own)
 enum Action : int { kActLeave = 1, kActFullscreen = 3 };
@@ -58,8 +76,8 @@ enum Action : int { kActLeave = 1, kActFullscreen = 3 };
 // first (a dialog of the match, a vote, a lost link, the results: the menu closes), 102 what Leave game would do (LeaveKind)
 enum Fact : int { kFactWhere = 100, kFactNeedsAnswer = 101, kFactLeave = 102 };
 
-enum class Section : uint8_t { Sound, Video, Controls, Game };
-enum class Kind : uint8_t { Slider, Switch, Choice, Button, Info };
+enum class Section : uint8_t { Sound, Video, Interface, Controls, Game };
+enum class Kind : uint8_t { Slider, Switch, Choice, Cycle, Button, Info };
 
 enum Show : uint8_t {
     kShowWatch = 1,         // also in a recording or a live match that is watched (no seat, no sides: the Game section stays out)
@@ -81,7 +99,7 @@ struct Row {
     uint8_t show;               // Show
     const char* label;
     const char* hint;           // the second line ("" for none)
-    const char* words;          // a choice's words, and a switch's two (On, Off), separated by '|'; a button's own text
+    const char* words;          // a choice's words, and a switch's two (Off, On), separated by '|'; a button's own text
 };
 
 /// The rows in the order of the menu
@@ -139,7 +157,8 @@ bool needs_answer(bool modal_open, bool catch_up, bool networked, bool vote_open
 /// The new settings, remembered under their own names in the settings file (the original's names stay as they are)
 struct MenuSettings {
     static constexpr int kMasterMax = 100;
-    int32_t master{100};        // 0 .. 100, 100 is every sound and the music as they are (the sliders of the menu show 99 at their end, as the original's do)
+    int32_t master{100};        // 0 .. 100, 100 is every sound and the music as they are
+    int32_t cant_go_volume{50}; // 0 .. 100 (default 50; 0 mutes all ant CantGo, 1..100 ducks per-unit repeats within 3.5s)
     bool mute{false};
     health::Setting ant_health{};   // which ants wear a mark and how: hurt ants, a bar, for everybody until they choose
     bool health_changes{true};      // the damage and heal numbers (docs/VIEW_AND_HUD.md, "Damage and heal numbers"): on until a player switches them off
@@ -150,12 +169,16 @@ struct MenuSettings {
     int32_t graphics_quality{kDefaultGraphicsQuality};  // 3D graphics quality preset: 0 = Low, 1 = Medium, 2 = High (default Medium on web, High on desktop)
     bool shadows{true};             // 3D dynamic sun shadows: on until a player switches them off
     bool zoom_enabled{true};        // map wheel and pinch zoom: on until a player switches it off (Off locks to original 1:1 FOV)
+    DisplayMode display_mode{DisplayMode::Borderless};  // desktop display mode: Windowed, Borderless, or exclusive Fullscreen
+    bool display_mode_explicit{false};                  // true when `display_mode` was explicitly set in settings.ini (applies to both menus and matches)
+    std::string resolution{};                           // desktop window / exclusive fullscreen resolution ("WxH", empty = auto)
+    ChatFilter chat_filter{ChatFilter::All};            // match chat display filter: All chat or Team only (News Flashes stay visible)
 
-    static const char* key(int row_id) noexcept;                        // "master", "mute", "ant_health", "ant_health_style", "health_changes", "show_ping", "show_fps", "hud_art", "cursor_size", "graphics_quality", "shadows", "zoom_enabled" ("" for any other row)
+    static const char* key(int row_id) noexcept;                        // settings.ini key for MenuSettings rows ("" for any other row)
     /// An old `hp_numbers=off` (the numbers that this setting replaces) is read as Off when `ant_health` was never written; every other old value, and none, is the default (hurt ants, a bar)
     void load(const ConfigStore& store);
     void write(ConfigStore& store, int row_id) const;                   // writes one of the MenuSettings keys
-    /// The gain that master and mute give the whole mix: 0 when muted, else master (99 and 100 are the full volume) over 99
+    /// The gain that master and mute give the whole mix: 0 when muted, else master (0 .. 100) over 100
     float gain() const noexcept;
 };
 

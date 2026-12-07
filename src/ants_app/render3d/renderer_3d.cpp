@@ -1,4 +1,5 @@
 #include "ants_app/render3d/renderer_3d.hpp"
+#include "ants_app/render3d/start_backdrop_mood.hpp"
 #include "ants_app/canvas_layout.hpp"
 #include "shaders_3d_pbr.inc"
 #include "shaders_3d_sky.inc"
@@ -169,8 +170,37 @@ PbrLightingPreset make_lighting_preset(LightingPreset preset, float progress) no
             p.rim_boost = 0.78f;
             return p;
         }
+        case LightingPreset::Storm: {
+            // Moody cool steel-blue storm overcast: dark wet earth while colony colors, food & bottlecaps pop vividly
+            const float az = -148.0f + 36.0f * u;
+            const float el = 52.0f + 6.0f * std::sin(u * 3.14159265f);
+            dir_from_az_el_deg(az, el, p.terrain.key_dir);
+            sync_fill_and_rim_from_key(p, az, 46.0f, 30.0f);
+            set3(p.terrain.key_color, 1.68f, 1.94f, 2.44f);
+            set3(p.terrain.fill_color, 0.30f, 0.42f, 0.66f);
+            set3(p.terrain.sky_color, 0.34f, 0.48f, 0.72f);
+            set3(p.terrain.ground_color, 0.12f, 0.14f, 0.19f);
+            set4(p.terrain.light_mix, 0.94f, 1.06f, 0.94f, 0.0f);
+            set4(p.light_mix, 0.94f, 1.06f, 0.94f, 0.0f);
+            set3(p.terrain.grid_color, 0.15f, 0.21f, 0.29f);
+            p.terrain.shadow_strength = 0.44f;
+            p.terrain.shadow_softness = 2.95f;
+            set3(p.rim_color, 0.86f, 1.02f, 1.38f);
+            set3(p.env_key_tint, 0.80f, 0.92f, 1.18f);
+            set3(p.env_fill_tint, 0.38f, 0.52f, 0.80f);
+            set3(p.env_rim_tint, 0.88f, 1.04f, 1.38f);
+            p.rim_boost = 1.28f;
+            return p;
+        }
     }
     return p;
+}
+
+float storm_hash01(uint32_t s) noexcept {
+    s += 0x6D2B79F5u;
+    s = (s ^ (s >> 15)) * (1u | s);
+    s = (s + ((s ^ (s >> 7)) * (61u | s))) ^ s;
+    return static_cast<float>(s ^ (s >> 14)) / 4294967296.0f;
 }
 
 void cross3(const float a[3], const float b[3], float out[3]) noexcept {
@@ -219,6 +249,36 @@ Renderer3D::~Renderer3D() {
     shutdown();
 }
 
+const char* Renderer3D::start_backdrop_sky_vs_source() noexcept { return kAtmosphereSkyVs; }
+const char* Renderer3D::start_backdrop_sky_fs_source() noexcept { return kStartBackdropSkyFs; }
+const char* Renderer3D::pbr_fs_source() noexcept { return kPbrInstancedFs; }
+
+StormLightningSample evaluate_storm_lightning(float time_sec, uint32_t session_seed) noexcept {
+    StormLightningSample out{};
+    if (!std::isfinite(time_sec) || time_sec <= 0.0f) return out;
+    constexpr float kWindowSec = 12.0f;
+    const uint32_t cycle = static_cast<uint32_t>(std::floor(time_sec / kWindowSec));
+    const uint32_t key = session_seed ^ (cycle * 0x9E3779B9u + 0x51F7A23Bu);
+    const float h_time = storm_hash01(key);
+    const float h_amp = storm_hash01(key + 17u);
+    const float h_delay = storm_hash01(key + 41u);
+    // Strike lands in [12k + 4, 12k + 7] -> inter-strike interval strictly in [9.0, 15.0] s, first strike ~4-7 s.
+    const float strike_t = static_cast<float>(cycle) * kWindowSec + 4.0f + 3.0f * h_time;
+    const float dt = time_sec - strike_t;
+    out.strike_index = (dt >= 0.0f) ? (cycle + 1u) : cycle;
+    out.thunder_delay_sec = 0.65f + 0.70f * h_delay;
+    out.thunder_intensity = 0.48f + 0.42f * h_amp;
+    if (dt > 0.0f && dt < 0.68f) {
+        const float onset = std::clamp(dt / 0.03f, 0.0f, 1.0f);
+        const float p1 = (dt < 0.04f) ? (dt / 0.04f) : std::exp(-(dt - 0.04f) / 0.095f);
+        const float d2 = (dt - 0.22f) / 0.055f;
+        const float p2 = 0.56f * std::exp(-d2 * d2);
+        const float tail = 1.0f - std::clamp((dt - 0.52f) / 0.16f, 0.0f, 1.0f);
+        out.flash = std::clamp(std::max(p1, p2) * onset * tail, 0.0f, 1.0f) * (0.72f + 0.28f * h_amp);
+    }
+    return out;
+}
+
 bool Renderer3D::init(const std::string& data_root,
                       const std::string& override_dir,
                       std::string* error_out) {
@@ -249,6 +309,7 @@ bool Renderer3D::init(const std::string& data_root,
         !shadow_prog_.compile("shadow_instanced", kShadowInstancedVs, kShadowInstancedFs, error_out) ||
         !contact_shadow_prog_.compile("contact_shadow", kContactShadowVs, kContactShadowFs, error_out) ||
         !sky_prog_.compile("atmosphere_sky", kAtmosphereSkyVs, kAtmosphereSkyFs, error_out) ||
+        !start_sky_prog_.compile("start_backdrop_sky", kAtmosphereSkyVs, kStartBackdropSkyFs, error_out) ||
         !apron_prog_.compile("meadow_apron", kMeadowApronVs, kMeadowApronFs, error_out)) {
         shutdown();
         return false;
@@ -367,6 +428,7 @@ void Renderer3D::shutdown() noexcept {
     shadow_prog_.destroy();
     contact_shadow_prog_.destroy();
     sky_prog_.destroy();
+    start_sky_prog_.destroy();
     apron_prog_.destroy();
     if (gl::loaded()) {
         if (shadow_fallback_tex_ != 0u) gl::delete_textures(1, &shadow_fallback_tex_);
@@ -381,9 +443,10 @@ void Renderer3D::shutdown() noexcept {
     combined_instances_.clear();
     vfx_data_.clear();
     bundle_.clear();
-    shadow_valid_ = false;
-    shadow_target_failed_ = false;
+    shadow_valid_ = shadow_target_failed_ = false;
     failed_shadow_size_ = 0;
+    last_shadow_time_sec_ = -1e9f;
+    level_items_preloaded_ = level_grid_items_preloaded_ = false;
     frame_id_ = 0u;
     stats_ = Render3DStats{};
 }
@@ -391,18 +454,28 @@ void Renderer3D::shutdown() noexcept {
 void Renderer3D::on_level_changed() noexcept {
     terrain_.invalidate_map();
     units_.reset_flight_tracks();
+    level_items_preloaded_ = level_grid_items_preloaded_ = false;
     shadow_valid_ = false;
     last_shadow_cx_ = last_shadow_cz_ = -1e9f;
     last_shadow_half_ = -1.0f;
     last_shadow_match_ms_ = UINT32_MAX;
-    last_shadow_fog_ = false;
+    last_shadow_time_sec_ = -1e9f;
+    last_shadow_fog_ = last_shadow_grass_ = false;
     last_shadow_hud_team_ = 255u;
     last_shadow_lighting_ = LightingPreset::Day;
     last_shadow_quality_ = kDefaultGraphicsQuality;
-    last_shadow_grass_ = false;
-    last_shadow_units_ = 0u;
-    last_shadow_items_ = 0u;
+    last_shadow_units_ = last_shadow_items_ = 0u;
     last_shadow_pose_hash_ = 0u;
+}
+
+size_t Renderer3D::preload_level(const SceneLevelCache& level_cache,
+                                 const ants::assets::AssetArchive* archive,
+                                 const ants::sim::Grid* grid) {
+    if (!initialized_) return 0u;
+    const size_t loaded = items_.preload_for_level(bundle_, tex_lib_, instance_vbo_, level_cache, archive, grid);
+    level_items_preloaded_ = true;
+    if (grid != nullptr) level_grid_items_preloaded_ = true;
+    return loaded;
 }
 
 void Renderer3D::set_team_colors(const CustomTeamColors& overrides) {
@@ -519,6 +592,7 @@ void Renderer3D::destroy_shadow_target() noexcept {
     last_shadow_cx_ = last_shadow_cz_ = -1e9f;
     last_shadow_half_ = -1.0f;
     last_shadow_match_ms_ = UINT32_MAX;
+    last_shadow_time_sec_ = -1e9f;
     last_shadow_fog_ = false;
     last_shadow_hud_team_ = 255u;
     last_shadow_lighting_ = LightingPreset::Day;
@@ -808,12 +882,24 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     ripples_.clear();
     carried_lunchboxes_.clear();
 
+    if (!level_grid_items_preloaded_) {
+        preload_level(level_cache, archive, &grid);
+    }
+
     units_.collect(scene, z, min_tx, max_tx, min_tz, max_tz, view.time_sec, ripples_, carried_lunchboxes_, &grid);
     items_.collect(bundle_, tex_lib_, instance_vbo_, world, archive, scene, view.hud_team_id,
                    min_tx, max_tx, min_tz, max_tz, view.time_sec, carried_lunchboxes_);
 
+    const bool is_gameplay_storm = !flyover && (view.lighting_preset == LightingPreset::Storm);
+    const StormLightningSample storm_lightning = is_gameplay_storm
+        ? evaluate_storm_lightning(view.time_sec, view.storm_seed)
+        : StormLightningSample{};
     collect_vfx_frame(scene, &world, min_tx, max_tx, min_tz, max_tz, view.time_sec,
-                      &items_.fire_emitters(), &items_.spark_emitters(), vfx_data_);
+                      &items_.fire_emitters(), &items_.spark_emitters(), vfx_data_, !is_gameplay_storm);
+    if (is_gameplay_storm) {
+        collect_storm_rain_vfx(min_tx, max_tx, min_tz, max_tz, map_w, map_h, view.time_sec,
+                               static_cast<int32_t>(view.graphics_quality), storm_lightning.flash, &world, vfx_data_);
+    }
     select_top_terrain_glows(vfx_data_.glows, cx, cz, 8u, glows_);
 
     // Merge splash ripples with active swimmer wakes, keeping the 8 closest to camera center
@@ -845,7 +931,37 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         // Gentle slow breathing cycle in menus / zero-timer showcase views
         solar_progress = 0.5f - 0.5f * std::cos(view.time_sec * 0.015f);
     }
-    PbrLightingPreset preset = make_lighting_preset(view.lighting_preset, solar_progress);
+    const bool use_start_backdrop = flyover && view.flyover.start_backdrop.enabled;
+    StartBackdropMood sb_mood{};
+    PbrLightingPreset preset{};
+    if (use_start_backdrop) {
+        sb_mood = evaluate_start_backdrop_mood(view.flyover.start_backdrop.diurnal_phase);
+        preset.terrain = sb_mood.terrain;
+        std::memcpy(preset.rim_dir, sb_mood.rim_dir, sizeof(preset.rim_dir));
+        std::memcpy(preset.rim_color, sb_mood.rim_color, sizeof(preset.rim_color));
+        std::memcpy(preset.env_key_tint, sb_mood.env_key_tint, sizeof(preset.env_key_tint));
+        std::memcpy(preset.env_fill_tint, sb_mood.env_fill_tint, sizeof(preset.env_fill_tint));
+        std::memcpy(preset.env_rim_tint, sb_mood.env_rim_tint, sizeof(preset.env_rim_tint));
+        std::memcpy(preset.spot_params, sb_mood.spot_params, sizeof(preset.spot_params));
+        std::memcpy(preset.light_mix, sb_mood.light_mix, sizeof(preset.light_mix));
+        preset.rim_boost = sb_mood.rim_boost;
+    } else {
+        preset = make_lighting_preset(view.lighting_preset, solar_progress);
+        if (view.lighting_preset == LightingPreset::Storm) {
+            // Sheet-lightning modulates ONLY color/rim/ambient uniforms (never key_dir -> zero 4K shadow map busts!).
+            const float fl = is_gameplay_storm ? storm_lightning.flash : 0.0f;
+            preset.terrain.key_color[0] += fl * 0.48f; preset.terrain.key_color[1] += fl * 0.60f; preset.terrain.key_color[2] += fl * 0.85f;
+            preset.terrain.fill_color[0] += fl * 0.36f; preset.terrain.fill_color[1] += fl * 0.46f; preset.terrain.fill_color[2] += fl * 0.68f;
+            preset.terrain.sky_color[0] += fl * 0.46f; preset.terrain.sky_color[1] += fl * 0.58f; preset.terrain.sky_color[2] += fl * 0.84f;
+            preset.rim_color[0] += fl * 0.85f; preset.rim_color[1] += fl * 1.05f; preset.rim_color[2] += fl * 1.45f;
+            preset.env_rim_tint[0] += fl * 0.65f; preset.env_rim_tint[1] += fl * 0.80f; preset.env_rim_tint[2] += fl * 1.15f;
+            preset.env_key_tint[0] += fl * 0.30f; preset.env_key_tint[1] += fl * 0.38f; preset.env_key_tint[2] += fl * 0.55f;
+            preset.rim_boost += fl * 0.48f;
+            preset.terrain.light_mix[2] += fl * 0.10f;
+            preset.light_mix[2] += fl * 0.10f;
+            set4(preset.terrain.storm_params, 1.0f, fl, view.time_sec, is_gameplay_storm ? 1.0f : 0.65f);
+        }
+    }
     preset.terrain.grid_alpha = view.show_tile_grid ? 0.30f : 0.0f;
 
     // 2. Camera- and sim-tick-cached, strictly fog-gated shadow depth pass (gated by quality & shadows toggle)
@@ -861,7 +977,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             }
         }
     }
-    const float shadow_half = std::clamp(std::max(half_w, half_h) * 1.10f + 2.5f, 8.0f, 34.0f);
+    const float shadow_half = std::clamp(std::max(half_w, half_h) * 1.15f + 3.5f, 8.0f, 38.0f);
     if (view.shadows_enabled && shadow_fbo_ != 0u && shadow_tex_ != 0u) {
         const size_t unit_count = units_.instances().size();
         const size_t item_count = items_.instances().size();
@@ -881,33 +997,37 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             std::fabs(preset.terrain.key_dir[0] - last_shadow_key_dir_[0]) +
             std::fabs(preset.terrain.key_dir[1] - last_shadow_key_dir_[1]) +
             std::fabs(preset.terrain.key_dir[2] - last_shadow_key_dir_[2]);
-#if defined(__EMSCRIPTEN__)
-        // Throttle shadow depth map re-renders on WebGL2 to 10 Hz when the camera is stationary
-        // (cuts periodic 20 Hz shadow spikes in half while keeping moving ant shadows crisp).
+        const float pad_x = std::max(1.5f, shadow_half - half_w - 1.5f);
+        const float pad_z = std::max(1.5f, shadow_half - half_h - 1.5f);
+        const float pan_dx = std::fabs(cx - last_shadow_cx_);
+        const float pan_dz = std::fabs(cz - last_shadow_cz_);
+        const bool within_shadow_pad = (pan_dx <= pad_x) && (pan_dz <= pad_z);
+        const bool is_panning = (pan_dx > 0.01f) || (pan_dz > 0.01f);
+        const bool throttle_pan = is_panning && within_shadow_pad;
+        const float time_since_shadow = std::fabs(view.time_sec - last_shadow_time_sec_);
         const uint32_t match_delta_ms = (world.match_time_remaining_ms > last_shadow_match_ms_)
             ? (world.match_time_remaining_ms - last_shadow_match_ms_)
             : (last_shadow_match_ms_ - world.match_time_remaining_ms);
+        const bool pan_dt_ok = throttle_pan && time_since_shadow < 0.100f;
+#if defined(__EMSCRIPTEN__)
         const bool sim_unchanged = (world.match_time_remaining_ms > 0u)
-            ? (last_shadow_match_ms_ != UINT32_MAX && match_delta_ms < 100u)
-            : (last_shadow_match_ms_ == 0u && pose_hash == last_shadow_pose_hash_);
+            ? (last_shadow_match_ms_ != UINT32_MAX && match_delta_ms < 100u && (!throttle_pan || pan_dt_ok))
+            : (last_shadow_match_ms_ == 0u && (pan_dt_ok || pose_hash == last_shadow_pose_hash_));
 #else
+        // Throttle 4K shadow rebuilds to ~10 Hz (100 ms) during active panning inside shadow padding.
         const bool sim_unchanged = (world.match_time_remaining_ms > 0u)
-            ? (world.match_time_remaining_ms == last_shadow_match_ms_)
-            : (last_shadow_match_ms_ == 0u && pose_hash == last_shadow_pose_hash_);
+            ? (last_shadow_match_ms_ != UINT32_MAX &&
+               (throttle_pan ? (match_delta_ms < 100u && pan_dt_ok)
+                             : (world.match_time_remaining_ms == last_shadow_match_ms_)))
+            : (last_shadow_match_ms_ == 0u && (pan_dt_ok || pose_hash == last_shadow_pose_hash_));
 #endif
+        const bool counts_unchanged =
+            is_panning || (unit_count == last_shadow_units_ && item_count == last_shadow_items_);
         const bool shadow_unchanged =
-            shadow_valid_ && !flyover &&
-            sim_unchanged &&
-            world.fog_of_war_enabled == last_shadow_fog_ &&
-            view.hud_team_id == last_shadow_hud_team_ &&
-            view.lighting_preset == last_shadow_lighting_ &&
-            view.graphics_quality == last_shadow_quality_ &&
-            include_grass_shadows == last_shadow_grass_ &&
-            sun_delta <= 0.003f &&
-            unit_count == last_shadow_units_ &&
-            item_count == last_shadow_items_ &&
-            std::fabs(cx - last_shadow_cx_) <= 0.45f &&
-            std::fabs(cz - last_shadow_cz_) <= 0.45f &&
+            shadow_valid_ && !flyover && sim_unchanged && counts_unchanged && within_shadow_pad &&
+            world.fog_of_war_enabled == last_shadow_fog_ && view.hud_team_id == last_shadow_hud_team_ &&
+            view.lighting_preset == last_shadow_lighting_ && view.graphics_quality == last_shadow_quality_ &&
+            include_grass_shadows == last_shadow_grass_ && sun_delta <= 0.003f &&
             std::fabs(shadow_half - last_shadow_half_) <= 0.08f;
         if (!shadow_unchanged) {
             build_shadow_light_vp(preset.terrain.key_dir, cx, cz, shadow_half, shadow_map_size_, cached_light_vp_);
@@ -917,6 +1037,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             last_shadow_half_ = shadow_half;
             last_shadow_frame_ = frame_id_;
             last_shadow_match_ms_ = world.match_time_remaining_ms;
+            last_shadow_time_sec_ = view.time_sec;
             last_shadow_key_dir_[0] = preset.terrain.key_dir[0];
             last_shadow_key_dir_[1] = preset.terrain.key_dir[1];
             last_shadow_key_dir_[2] = preset.terrain.key_dir[2];
@@ -961,7 +1082,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         terrain_fly.active = true;
         for (int i = 0; i < 3; ++i) {
             terrain_fly.camera_pos[i] = camera_pos[i];
-            terrain_fly.fog_color[i] = view.flyover.fog_color[i] * 0.62f + kSkyMistRgb[i] * 0.38f;
+            terrain_fly.fog_color[i] = use_start_backdrop
+                ? sb_mood.fog_color_srgb[i]
+                : (view.flyover.fog_color[i] * 0.62f + kSkyMistRgb[i] * 0.38f);
         }
         terrain_fly.fog_start = view.flyover.fog_start;
         terrain_fly.fog_end = view.flyover.fog_end;
@@ -1083,6 +1206,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         pbr_prog_.set_vec2("u_mapSize", map_w, map_h);
         pbr_prog_.set_vec4("u_flyoverFog", fly_fog4);
         pbr_prog_.set_vec3("u_flyoverFogDist", fly_dist3);
+        pbr_prog_.set_vec4("u_stormParams", preset.terrain.storm_params);
 
         units_.team_ubo().bind_base(kTeamUboBinding);
         gl::active_texture(gl::kTexture0);
@@ -1161,16 +1285,42 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         const float cam_fwd[3]{-view_dir[0], -view_dir[1], -view_dir[2]};
         const float tan_half_fov = std::tan(std::clamp(view.flyover.fov_y_deg, 20.0f, 80.0f) * 0.5f * kDegToRad);
         const float aspect = static_cast<float>(gl_vp_w) / static_cast<float>(std::max(1, gl_vp_h));
-        sky_prog_.use();
-        sky_prog_.set_vec3("u_camRight", cam_right);
-        sky_prog_.set_vec3("u_camUp", cam_up);
-        sky_prog_.set_vec3("u_camFwd", cam_fwd);
-        sky_prog_.set_float("u_tanHalfFov", tan_half_fov);
-        sky_prog_.set_float("u_aspect", aspect);
-        sky_prog_.set_vec3("u_keyDir", preset.terrain.key_dir);
-        sky_prog_.set_float("u_time", view.time_sec);
-        sky_prog_.set_vec3("u_skyTop", view.flyover.sky_top);
-        sky_prog_.set_vec3("u_skyHorizon", terrain_fly.fog_color);
+        const bool use_start_sky = use_start_backdrop && static_cast<bool>(start_sky_prog_);
+        if (use_start_sky) {
+            start_sky_prog_.use();
+            start_sky_prog_.set_vec3("u_camRight", cam_right);
+            start_sky_prog_.set_vec3("u_camUp", cam_up);
+            start_sky_prog_.set_vec3("u_camFwd", cam_fwd);
+            start_sky_prog_.set_float("u_tanHalfFov", tan_half_fov);
+            start_sky_prog_.set_float("u_aspect", aspect);
+            start_sky_prog_.set_float("u_time", view.flyover.start_backdrop.cloud_time_sec);
+            start_sky_prog_.set_int("u_quality", quality_int);
+            start_sky_prog_.set_vec3("u_skyHorizon", terrain_fly.fog_color);
+            start_sky_prog_.set_vec3("u_zenithColor", sb_mood.sky_zenith);
+            start_sky_prog_.set_vec3("u_midSkyColor", sb_mood.sky_mid);
+            start_sky_prog_.set_vec3("u_horizonCool", sb_mood.horizon_cool);
+            start_sky_prog_.set_vec3("u_horizonWarm", sb_mood.horizon_warm);
+            start_sky_prog_.set_vec3("u_sunDir", sb_mood.sun_dir);
+            start_sky_prog_.set_vec3("u_sunColor", sb_mood.sun_color);
+            start_sky_prog_.set_vec3("u_cloudLit", sb_mood.cloud_lit);
+            start_sky_prog_.set_vec3("u_cloudShadow", sb_mood.cloud_shadow);
+            start_sky_prog_.set_vec3("u_cloudRim", sb_mood.cloud_rim);
+            start_sky_prog_.set_vec3("u_cityFarColor", sb_mood.city_far_color);
+            start_sky_prog_.set_vec3("u_cityNearColor", sb_mood.city_near_color);
+            start_sky_prog_.set_vec3("u_hillColor", sb_mood.hill_color);
+            start_sky_prog_.set_vec4("u_atmosphere", sb_mood.atmosphere_params);
+        } else {
+            sky_prog_.use();
+            sky_prog_.set_vec3("u_camRight", cam_right);
+            sky_prog_.set_vec3("u_camUp", cam_up);
+            sky_prog_.set_vec3("u_camFwd", cam_fwd);
+            sky_prog_.set_float("u_tanHalfFov", tan_half_fov);
+            sky_prog_.set_float("u_aspect", aspect);
+            sky_prog_.set_vec3("u_keyDir", preset.terrain.key_dir);
+            sky_prog_.set_float("u_time", view.time_sec);
+            sky_prog_.set_vec3("u_skyTop", view.flyover.sky_top);
+            sky_prog_.set_vec3("u_skyHorizon", terrain_fly.fog_color);
+        }
         gl::bind_vertex_array(sky_vao_);
         gl::draw_arrays(gl::kTriangles, 0, 3);
         gl::bind_vertex_array(0u);

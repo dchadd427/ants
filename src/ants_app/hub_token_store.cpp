@@ -107,7 +107,10 @@ bool save_raw_protected_blob(const std::string& path, const std::string& payload
     std::error_code ec;
     if (!dest.parent_path().empty()) fs::create_directories(dest.parent_path(), ec);
     uint8_t rnd[8] = {};
-    (void)net::tls_random(rnd, sizeof(rnd));
+    {
+        std::lock_guard<std::mutex> lk(app_tls_mutex());
+        (void)net::tls_random(rnd, sizeof(rnd));
+    }
     uint64_t rval = 0u;
     std::memcpy(&rval, rnd, sizeof(rval));
     const fs::path tmp = dest.parent_path() / (dest.filename().string() + "." + hex_u64(rval) + ".tmp");
@@ -151,7 +154,12 @@ bool save_raw_protected_blob(const std::string& path, const std::string& payload
     for (int attempt = 0; attempt < 8; ++attempt) {
         uint8_t rnd[8] = {};
         uint64_t rval = static_cast<uint64_t>(::getpid()) ^ steady_now_ms() ^ static_cast<uint64_t>(attempt);
-        if (net::tls_random(rnd, sizeof(rnd))) std::memcpy(&rval, rnd, sizeof(rval));
+        bool got_rnd = false;
+        {
+            std::lock_guard<std::mutex> lk(app_tls_mutex());
+            got_rnd = net::tls_random(rnd, sizeof(rnd));
+        }
+        if (got_rnd) std::memcpy(&rval, rnd, sizeof(rval));
         tmp = (dest.parent_path() / (dest.filename().string() + "." + hex_u64(rval) + ".tmp")).string();
         fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
         if (fd >= 0) break;

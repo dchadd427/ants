@@ -145,7 +145,7 @@ struct Api {
         MapPicturesConfig pc;
         pc.dir = (dir.path / "pictures").string();
         fs::create_directories(pc.dir);
-        { std::ofstream(fs::path(pc.dir) / "version") << "1\n"; }
+        { std::ofstream(fs::path(pc.dir) / "version") << MapPictures::kPictureVersion << "\n"; }
         const std::string png = std::string("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x0a\0\0\0\x0a\x08\x02\0\0\0", 29) + std::string(4, '\0') + std::string("\0\0\0\0IEND\xAE\x42\x60\x82", 12);
         for (const std::string& id : ids) std::ofstream(fs::path(pc.dir) / (id + ".png"), std::ios::binary) << png;
         pictures = std::make_unique<MapPictures>(pc);

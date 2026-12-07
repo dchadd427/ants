@@ -47,8 +47,17 @@ void Application::load_game_menu_settings() {
     if (config_.graphics_quality_given) menu_settings_.graphics_quality = std::clamp<int32_t>(config_.graphics_quality, 0, 2);
     if (config_.shadows_given) menu_settings_.shadows = config_.shadows;
     if (config_.zoom_enabled_given) menu_settings_.zoom_enabled = config_.zoom_enabled;
+    if (config_.display_mode_given || config_.fullscreen_given) {
+        menu_settings_.display_mode = display_mode_;
+        menu_settings_.display_mode_explicit = true;
+    }
+    if (config_.has_window_size && resolution_w_ >= 640 && resolution_h_ >= 480) {
+        menu_settings_.resolution = std::to_string(resolution_w_) + "x" + std::to_string(resolution_h_);
+    }
     hud_.set_ant_health(menu_settings_.ant_health);
+    hud_.set_chat_filter(menu_settings_.chat_filter);
     audio_mixer_.set_output_gain(menu_settings_.gain());
+    audio_mixer_.set_cant_go_volume(menu_settings_.cant_go_volume);
     if (renderer_) renderer_->set_cursor_size_3d(menu_settings_.cursor_size);
     apply_graphics_settings();
     apply_zoom_preference();
@@ -159,6 +168,8 @@ public:
     bool act(int action) override { return app_.game_menu_do(action); }
     bool fullscreen() override { return app_.fullscreen_now(); }
     std::string version() override { return std::string("v") + std::string(ants::VERSION_STRING); }
+    std::vector<std::string> choices(int id) override { return app_.game_menu_choices(id); }
+    bool enabled(int id) override { return app_.game_menu_enabled(id); }
 
 private:
     Application& app_;
@@ -179,6 +190,7 @@ void Application::make_game_menu_panel() {
 
 void Application::open_game_menu_panel() {
     if (!menu_panel_ || menu_panel_->is_open()) return;
+    refresh_display_resolutions();
     menu_panel_from_start_menu_ = false;
     menu_panel_->set_style_3d(use_ui_3d());
     menu_panel_->set_from_start_menu(false);
@@ -189,6 +201,7 @@ void Application::open_game_menu_panel() {
 
 void Application::open_start_menu_options() {
     if (!menu_panel_ || menu_panel_->is_open()) return;
+    refresh_display_resolutions();
     menu_panel_from_start_menu_ = true;
     menu_panel_->set_style_3d(use_ui_3d());
     menu_panel_->set_from_start_menu(true);
@@ -323,7 +336,12 @@ int Application::game_menu_get(int what) {
         case gm::kMaster:          return menu_settings_.master;
         case gm::kMusic:           return hud_.get_music_volume();
         case gm::kEffects:         return hud_.get_sound_volume();
+        case gm::kCantGoVolume:    return menu_settings_.cant_go_volume;
         case gm::kMute:            return menu_settings_.mute ? 1 : 0;
+        case gm::kDisplayMode:     return static_cast<int>(current_display_mode());
+        case gm::kResolution:
+            if (display_resolutions_.empty()) refresh_display_resolutions();
+            return current_resolution_index();
         case gm::kAntHealth:       return static_cast<int>(hud_.ant_health().when);
         case gm::kHealthStyle:     return static_cast<int>(hud_.ant_health().style);
         case gm::kHealthChanges:   return menu_settings_.health_changes ? 1 : 0;
@@ -334,6 +352,7 @@ int Application::game_menu_get(int what) {
         case gm::kShadows:         return menu_settings_.shadows ? 1 : 0;
         case gm::kZoomEnabled:     return menu_settings_.zoom_enabled ? 1 : 0;
         case gm::kCursorSize:      return menu_settings_.cursor_size;
+        case gm::kChatFilter:      return static_cast<int>(menu_settings_.chat_filter);
         case gm::kScroll:          return hud_.get_scroll_speed();
         case gm::kChat:            return hud_.is_chat_enabled() ? 1 : 0;
         default:                   return -1;
@@ -349,11 +368,29 @@ bool Application::game_menu_set(int id, int value, bool save) {
             if (save) menu_settings_.write(config_store_, id);
             audio_mixer_.set_output_gain(menu_settings_.gain());
             return true;
+        case gm::kCantGoVolume:
+            menu_settings_.cant_go_volume = std::clamp(value, 0, 100);
+            if (save) menu_settings_.write(config_store_, id);
+            audio_mixer_.set_cant_go_volume(menu_settings_.cant_go_volume);
+            if (save && menu_settings_.cant_go_volume > 0 && !background_stepping_) {
+                audio_mixer_.play_sfx(sim::SoundID::CantGo, static_cast<float>(menu_settings_.cant_go_volume) / 100.0f, 255);
+            }
+            return true;
         case gm::kMute:
             menu_settings_.mute = value != 0;
             menu_settings_.write(config_store_, id);
             audio_mixer_.set_output_gain(menu_settings_.gain());
             return true;
+        case gm::kDisplayMode:
+            if (value < 0 || value > 2) return false;
+            return apply_display_mode(static_cast<gm::DisplayMode>(value), resolution_w_, resolution_h_, save);
+        case gm::kResolution: {
+            if (display_resolutions_.empty()) refresh_display_resolutions();
+            if (value < 0 || static_cast<size_t>(value) >= display_resolutions_.size()) return false;
+            if (current_display_mode() == gm::DisplayMode::Borderless) return false;
+            const DisplayResolution res = display_resolutions_[static_cast<size_t>(value)];
+            return apply_display_mode(current_display_mode(), res.w, res.h, save);
+        }
         case gm::kHealthChanges:
             if (value != 0 && value != 1) return false;                                  // (an On / Off word that the row does not have)
             menu_settings_.health_changes = value != 0;
@@ -402,6 +439,12 @@ bool Application::game_menu_set(int id, int value, bool save) {
             menu_settings_.cursor_size = std::clamp(value, 0, 99);
             if (save) menu_settings_.write(config_store_, id);
             if (renderer_) renderer_->set_cursor_size_3d(menu_settings_.cursor_size);
+            return true;
+        case gm::kChatFilter:
+            if (value != 0 && value != 1) return false;
+            menu_settings_.chat_filter = static_cast<gm::ChatFilter>(value);
+            if (save) menu_settings_.write(config_store_, id);
+            hud_.set_chat_filter(menu_settings_.chat_filter);
             return true;
         case gm::kAntHealth:
         case gm::kHealthStyle: {
@@ -454,6 +497,24 @@ const std::string& Application::game_menu_describe() {
 #endif
     game_menu_json_ = game_menu::describe_json(replay_mode_, kWeb);
     return game_menu_json_;
+}
+
+std::vector<std::string> Application::game_menu_choices(int id) {
+    if (id != game_menu::kResolution) return {};
+    if (display_resolutions_.empty()) refresh_display_resolutions();
+    std::vector<std::string> out;
+    out.reserve(display_resolutions_.size());
+    for (const auto& dr : display_resolutions_) {
+        out.push_back(std::to_string(dr.w) + " x " + std::to_string(dr.h));
+    }
+    return out;
+}
+
+bool Application::game_menu_enabled(int id) const {
+    if (id == game_menu::kResolution) {
+        return current_display_mode() != game_menu::DisplayMode::Borderless;
+    }
+    return true;
 }
 
 }  // namespace ants::app

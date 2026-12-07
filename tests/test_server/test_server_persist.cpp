@@ -921,7 +921,7 @@ void run_persist_server_tests_4() {
         ASSERT_TRUE(s.teams == "1+2" && allies_text(s.allies) == "3210" && s.bots.size() == 3 && s.record_kept);
         ASSERT_EQ(engine_allies(leader.sim), std::string("3210"));
         const RestartLoaded before = w.read_record("T-1");
-        ASSERT_TRUE(before.ok() && before.head.start.team_a == 1 && before.head.start.team_b == 2 && before.head.fill_mask == 0x0E);      // the record's Start has the pair
+        ASSERT_TRUE(before.ok() && before.head.start.seat_teams == sim::pack_pair_2v2(1, 2) && before.head.fill_mask == 0x0E);      // the record's Start has the pair
         ASSERT_TRUE(before.head.bots.size() == 3);
         ASSERT_TRUE(before.head.bots[0].seat == 1 && before.head.bots[0].level == ai::Level::Medium && before.head.bots[1].seat == 2 && before.head.bots[1].level == ai::Level::Hard &&
                     before.head.bots[2].seat == 3 && before.head.bots[2].level == ai::Level::Easy);                                   // ... and each bot its own level
@@ -946,7 +946,7 @@ void run_persist_server_tests_4() {
         w.start_server(500);
         RClient& reloaded = w.connect("Lea", "T-1", seat, key);
         ASSERT_TRUE(w.until([&]() { return reloaded.lobby != nullptr && reloaded.lobby->rejoined() && reloaded.session != nullptr; }, 30000));
-        ASSERT_TRUE(reloaded.lobby->start_info().team_a == 1 && reloaded.lobby->start_info().team_b == 2);      // the Start that a machine from nothing is sent has the teams
+        ASSERT_TRUE(reloaded.lobby->start_info().seat_teams == sim::pack_pair_2v2(1, 2));      // the Start that a machine from nothing is sent has the teams
         ASSERT_TRUE(w.until([&]() { return !w.status("T-1").paused && reloaded.session->mode() == net::ClientSession::Mode::Normal; }, 60000));
         w.run(3000);
         s = w.status("T-1");
@@ -972,17 +972,30 @@ void run_persist_server_tests_4() {
         const std::vector<uint8_t> bytes = read_all_bytes(w.record_path("OLD-1"));
         const auto frames = frames_of(bytes);
         const RestartLoaded rec = parse_restart_record(bytes.data(), bytes.size());
-        ASSERT_TRUE(rec.ok() && rec.head.start.team_a == net::kNoTeam && rec.head.identity.protocol == net::kProtocolVersion);
-        const std::vector<uint8_t> start = net::encode(rec.head.start);                        // the Start inside the head, in this build's layout
-        // the record as protocol `protocol` with the old layout wrote it: the Start without what later protocols added at its end (`lacking` bytes: protocol 12's has neither the two team bytes nor the four
-        // platform bytes of protocol 15 nor the mode byte of protocol 17 (7), protocol 13's and 14's lack the platform bytes and the mode (5), protocol 15's and 16's lack the mode (1)), its length in front of it, and the protocol in the identity
-        const auto old_layout = [&](uint16_t protocol, size_t lacking) {
+        ASSERT_TRUE(rec.ok() && rec.head.start.seat_teams == 0 && rec.head.identity.protocol == net::kProtocolVersion);
+        const std::vector<uint8_t> start = net::encode(rec.head.start);                        // the Start inside the head, in this build's layout (tail: seat_teams(1) + platforms(4) + mode(1) = 6 bytes)
+        // the record as an older protocol wrote it: replace protocol 32's 6-byte tail with the historical layout of `layout_kind`
+        // (12: none; 13: [255,255]; 15: [255,255]+platforms(4); 17: [255,255]+platforms(4)+mode(1)), update the length and protocol in the identity.
+        const auto old_layout = [&](uint16_t protocol, uint16_t layout_kind) {
             std::vector<uint8_t> payload(bytes.begin() + static_cast<std::ptrdiff_t>(frames[0].first + 5), bytes.begin() + static_cast<std::ptrdiff_t>(frames[0].second - 4));
             const auto found = std::search(payload.begin(), payload.end(), start.begin(), start.end());
             if (found == payload.end()) throw std::runtime_error("the Start is not in the record's head");
             const size_t at = static_cast<size_t>(found - payload.begin());
-            payload.erase(payload.begin() + static_cast<std::ptrdiff_t>(at + start.size() - lacking), payload.begin() + static_cast<std::ptrdiff_t>(at + start.size()));      // the old Start: the same bytes without what came later ...
-            const uint16_t old_length = static_cast<uint16_t>(start.size() - lacking);
+            const size_t tail_start = start.size() - 6u;                                       // before [seat_teams(1)][platforms(4)][mode(1)]
+            std::vector<uint8_t> legacy_start(start.begin(), start.begin() + static_cast<std::ptrdiff_t>(tail_start));
+            if (layout_kind >= 13) {
+                legacy_start.push_back(net::kNoTeam);
+                legacy_start.push_back(net::kNoTeam);
+            }
+            if (layout_kind >= 15) {
+                legacy_start.insert(legacy_start.end(), start.begin() + static_cast<std::ptrdiff_t>(tail_start + 1u), start.begin() + static_cast<std::ptrdiff_t>(tail_start + 5u));
+            }
+            if (layout_kind >= 17) {
+                legacy_start.push_back(start.back());
+            }
+            payload.erase(payload.begin() + static_cast<std::ptrdiff_t>(at), payload.begin() + static_cast<std::ptrdiff_t>(at + start.size()));
+            payload.insert(payload.begin() + static_cast<std::ptrdiff_t>(at), legacy_start.begin(), legacy_start.end());
+            const uint16_t old_length = static_cast<uint16_t>(legacy_start.size());
             payload[at - 2] = static_cast<uint8_t>(old_length & 0xFFu);                        // ... and its length in front of it
             payload[at - 1] = static_cast<uint8_t>(old_length >> 8);
             const size_t protocol_at = 2u + 1u + payload[2];                                   // the identity: format (u16), game version (str8), then the protocol (u16)
@@ -992,47 +1005,60 @@ void run_persist_server_tests_4() {
             record.insert(record.end(), bytes.begin() + static_cast<std::ptrdiff_t>(frames[0].second), bytes.end());
             return record;
         };
-        const std::vector<uint8_t> v12 = old_layout(12, 7);
+        const std::vector<uint8_t> v12 = old_layout(12, 12);
         {   // the parser: protocol 12's record reads, as a Start without teams, without platforms and without a game mode (the rest of it is what this build reads), and that is what the refusal judges
             const RestartLoaded old = parse_restart_record(v12.data(), v12.size());
             ASSERT_TRUE(old.ok() && old.head.identity.protocol == 12);
-            ASSERT_TRUE(old.head.start.team_a == net::kNoTeam && old.head.start.team_b == net::kNoTeam && old.head.start.roster == rec.head.start.roster && old.head.start.seed == rec.head.start.seed);
+            ASSERT_TRUE(old.head.start.seat_teams == 0 && old.head.start.roster == rec.head.start.roster && old.head.start.seed == rec.head.start.seed);
             for (const uint8_t platform : old.head.start.platforms) ASSERT_EQ(platform, net::kPlatformUnknown);
             ASSERT_TRUE(old.turn_count == rec.turn_count && old.turn_count > 100 && !old.checks.empty() && old.head.code == "OLD-1" && old.head.players == 2);
             ASSERT_EQ(old.head.start.mode, 0);                                                 // (a record of a release before the game modes is a match of the original's rules)
             // the layout of protocols 13 and 14 (the team bytes, no platforms) reads for them: the same record of a release that wrote it
             for (const uint16_t protocol : {uint16_t{13}, uint16_t{14}}) {
-                const std::vector<uint8_t> v = old_layout(protocol, 5);
+                const std::vector<uint8_t> v = old_layout(protocol, 13);
                 const RestartLoaded r = parse_restart_record(v.data(), v.size());
                 ASSERT_TRUE(r.ok() && r.head.identity.protocol == protocol);
-                ASSERT_TRUE(r.head.start.team_a == net::kNoTeam && r.head.start.team_b == net::kNoTeam && r.head.start.roster == rec.head.start.roster && r.head.start.seed == rec.head.start.seed);
+                ASSERT_TRUE(r.head.start.seat_teams == 0 && r.head.start.roster == rec.head.start.roster && r.head.start.seed == rec.head.start.seed);
                 for (const uint8_t platform : r.head.start.platforms) ASSERT_EQ(platform, net::kPlatformUnknown);
                 ASSERT_EQ(r.head.start.mode, 0);
             }
             // the layout of protocols 15 and 16 (the teams and the platforms, no game mode) reads for them: the platforms are the record's own, the mode is 0
             for (const uint16_t protocol : {uint16_t{15}, uint16_t{16}}) {
-                const std::vector<uint8_t> v = old_layout(protocol, 1);
+                const std::vector<uint8_t> v = old_layout(protocol, 15);
                 const RestartLoaded r = parse_restart_record(v.data(), v.size());
                 ASSERT_TRUE(r.ok() && r.head.identity.protocol == protocol);
-                ASSERT_TRUE(r.head.start.team_a == rec.head.start.team_a && r.head.start.team_b == rec.head.start.team_b && r.head.start.roster == rec.head.start.roster && r.head.start.seed == rec.head.start.seed);
+                ASSERT_TRUE(r.head.start.seat_teams == rec.head.start.seat_teams && r.head.start.roster == rec.head.start.roster && r.head.start.seed == rec.head.start.seed);
                 ASSERT_TRUE(r.head.start.platforms == rec.head.start.platforms);
                 ASSERT_EQ(r.head.start.mode, 0);
                 ASSERT_TRUE(r.turn_count == rec.turn_count && !r.checks.empty() && r.head.code == "OLD-1");
             }
+            // the layout of protocols 17..31 (2-byte team pair, platforms, and mode) reads for them too
+            for (const uint16_t protocol : {uint16_t{17}, uint16_t{31}}) {
+                const std::vector<uint8_t> v = old_layout(protocol, 17);
+                const RestartLoaded r = parse_restart_record(v.data(), v.size());
+                ASSERT_TRUE(r.ok() && r.head.identity.protocol == protocol);
+                ASSERT_TRUE(r.head.start.seat_teams == rec.head.start.seat_teams && r.head.start.roster == rec.head.start.roster && r.head.start.seed == rec.head.start.seed);
+                ASSERT_TRUE(r.head.start.platforms == rec.head.start.platforms && r.head.start.mode == rec.head.start.mode);
+            }
             // each old layout is no Start of any other protocol: it is read only for the releases that wrote it
-            for (const uint16_t other : {uint16_t{1}, uint16_t{11}, uint16_t{13}, uint16_t{14}, uint16_t{15}, uint16_t{16}, static_cast<uint16_t>(net::kProtocolVersion), static_cast<uint16_t>(net::kProtocolVersion + 1)}) {
-                const std::vector<uint8_t> not_12 = old_layout(other, 7);                      // (protocol 12's layout under another number)
+            for (const uint16_t other : {uint16_t{1}, uint16_t{11}, uint16_t{13}, uint16_t{14}, uint16_t{15}, uint16_t{16}, uint16_t{31}, static_cast<uint16_t>(net::kProtocolVersion), static_cast<uint16_t>(net::kProtocolVersion + 1)}) {
+                const std::vector<uint8_t> not_12 = old_layout(other, 12);                     // (protocol 12's layout under another number)
                 const RestartLoaded r = parse_restart_record(not_12.data(), not_12.size());
                 ASSERT_TRUE(!r.ok() && r.why.find("start message") != std::string::npos);
             }
-            for (const uint16_t other : {uint16_t{1}, uint16_t{11}, uint16_t{12}, uint16_t{15}, uint16_t{16}, static_cast<uint16_t>(net::kProtocolVersion), static_cast<uint16_t>(net::kProtocolVersion + 1)}) {
-                const std::vector<uint8_t> not_13 = old_layout(other, 5);                      // (the layout of 13 and 14 under another number)
+            for (const uint16_t other : {uint16_t{1}, uint16_t{11}, uint16_t{12}, uint16_t{15}, uint16_t{16}, uint16_t{31}, static_cast<uint16_t>(net::kProtocolVersion), static_cast<uint16_t>(net::kProtocolVersion + 1)}) {
+                const std::vector<uint8_t> not_13 = old_layout(other, 13);                     // (the layout of 13 and 14 under another number)
                 const RestartLoaded r = parse_restart_record(not_13.data(), not_13.size());
                 ASSERT_TRUE(!r.ok() && r.why.find("start message") != std::string::npos);
             }
-            for (const uint16_t other : {uint16_t{1}, uint16_t{11}, uint16_t{12}, uint16_t{13}, uint16_t{14}, static_cast<uint16_t>(net::kProtocolVersion), static_cast<uint16_t>(net::kProtocolVersion + 1)}) {
-                const std::vector<uint8_t> not_15 = old_layout(other, 1);                      // (the layout of 15 and 16 under another number: protocol 17's Start has the mode byte)
+            for (const uint16_t other : {uint16_t{1}, uint16_t{11}, uint16_t{12}, uint16_t{13}, uint16_t{14}, uint16_t{31}, static_cast<uint16_t>(net::kProtocolVersion), static_cast<uint16_t>(net::kProtocolVersion + 1)}) {
+                const std::vector<uint8_t> not_15 = old_layout(other, 15);                     // (the layout of 15 and 16 under another number: protocol 17's Start has the mode byte)
                 const RestartLoaded r = parse_restart_record(not_15.data(), not_15.size());
+                ASSERT_TRUE(!r.ok() && r.why.find("start message") != std::string::npos);
+            }
+            for (const uint16_t other : {uint16_t{1}, uint16_t{11}, uint16_t{12}, uint16_t{13}, uint16_t{14}, uint16_t{15}, uint16_t{16}, static_cast<uint16_t>(net::kProtocolVersion), static_cast<uint16_t>(net::kProtocolVersion + 1)}) {
+                const std::vector<uint8_t> not_17 = old_layout(other, 17);                     // (the layout of 17..31 under another number: protocol 32's Start has 1-byte seat_teams)
+                const RestartLoaded r = parse_restart_record(not_17.data(), not_17.size());
                 ASSERT_TRUE(!r.ok() && r.why.find("start message") != std::string::npos);
             }
         }
@@ -1057,7 +1083,7 @@ void run_persist_server_tests_4() {
         {   // a record of protocol 16 (the layout without the game mode) is read and refused for its protocol like the others: its room fails and names the protocols, the record is kept whole
             PWorld v16("persist-126c");
             v16.start_server(500);
-            const std::vector<uint8_t> record16 = old_layout(16, 1);
+            const std::vector<uint8_t> record16 = old_layout(16, 15);
             write_all_bytes(v16.record_path("OLD-1"), record16);
             v16.start_server(500);
             ASSERT_TRUE(v16.report.items.size() == 1 && v16.report.items[0].outcome == RestoreItem::Outcome::Ended && v16.report.count(RestoreItem::Outcome::Restored) == 0 && v16.report.count(RestoreItem::Outcome::Unreadable) == 0);

@@ -26,6 +26,11 @@ constexpr int32_t AUDIO_LISTENER_RADIUS = 2500;     // world pixels: the radius 
 /// A step in the gain of a playing sound is a click, and a faint sound that gets loud in one sample is heard as played again.
 constexpr float AUDIO_GAIN_RAMP_MS = 12.0f;
 
+/// Per-unit repeat-ducking window for ant "can't-go" voice cues (SoundID::CantGo = 63) ingested from the simulation:
+/// the first cue from a given unit (`ev.owner`) after a quiet gap >= this window plays at 100%; consecutive repeats
+/// from that same unit within this window scale by cant_go_volume / 100 (other units still play their first cue at 100%).
+constexpr uint32_t AUDIO_CANT_GO_REPEAT_WINDOW_MS = 3500u;
+
 /**
  * @brief Represents an active playback channel in the software mixer.
  */
@@ -109,6 +114,11 @@ public:
     /// The Sound Volume and the Music Volume stay as they are; 1.0 (the start) changes nothing of the mix.
     void set_output_gain(float gain);
     float output_gain() const;                  // where it is set to (not where its ramp is)
+    /// Ant "can't-go" volume (0..100, default 50): 0 mutes all simulation ant CantGo cues; 1..100 plays each unit's first cue after a >= 3.5s quiet gap at 1.0 and ducks consecutive repeats from that same unit within 3.5s by cant_go_volume / 100.
+    void set_cant_go_volume(int32_t volume);
+    int32_t cant_go_volume() const;
+    /// Deterministic sample clock (mixed output frames since init); used for repeat-ducking timing.
+    uint64_t sample_clock() const;
     /// The gains of a playing channel (inspection)
     bool channel_volumes(int channel_id, float& left, float& right) const;
 
@@ -133,6 +143,11 @@ public:
     bool music_loops() const;
     void fade_out_music(float duration_sec);
     void update_music(float dt);
+
+    // Procedural Storm Ambience (pure-atmosphere Rain Storm preset; mixed into SFX bus pre-limiter)
+    void set_storm_ambience(bool enabled);
+    bool storm_ambience_enabled() const;
+    void trigger_storm_thunder(float intensity = 0.75f);
 
     // Headless / Mock Mode
     void set_headless_mode(bool headless) noexcept { headless_mode_ = headless; }
@@ -169,13 +184,42 @@ private:
     float master_volume_{1.0f};
     float output_gain_target_{1.0f};              // set_output_gain
     float output_gain_now_{1.0f};                 // where the ramp to it is (the mixing thread)
+    float limiter_env_{0.0f};                     // stereo-linked bus peak limiter envelope (fast attack, smooth release)
     int32_t sound_volume_{100};                   // the Sound Volume option, 0 .. 100
+    int32_t cant_go_volume_{50};                  // ant can't-go per-unit repeat-ducking volume, 0 .. 100 (0 = mute all ant CantGo)
+    uint64_t sample_clock_{0};                    // output frames mixed so far (deterministic clock for repeat-ducking)
+    std::unordered_map<uint32_t, uint64_t> cant_go_last_sample_by_owner_;  // per-unit (ev.owner) sample_clock_ of previous simulation ant CantGo cue
 
     bool headless_mode_{false};
     uint32_t sdl_audio_device_{0};
 
     struct MusicStream;
     std::unique_ptr<MusicStream> music_stream_;
+
+    struct StormSynthState {
+        bool enabled{false};
+        float gain_now{0.0f};
+        float sfx_gain_now{1.0f};
+        uint32_t rng_l{0x5A17C0DEu};
+        uint32_t rng_r{0xB4D105E7u};
+        float pink_l[3]{0.0f, 0.0f, 0.0f};
+        float pink_r[3]{0.0f, 0.0f, 0.0f};
+        float hp_l{0.0f}, hp_r{0.0f};
+        float lp_l{0.0f}, lp_r{0.0f};
+        float drop_y1_l{0.0f}, drop_y2_l{0.0f};
+        float drop_y1_r{0.0f}, drop_y2_r{0.0f};
+        float gust_phase{0.0f};
+        bool thunder_active{false};
+        float thunder_time{0.0f};
+        float thunder_dur{4.2f};
+        float thunder_amp{0.0f};
+        float thunder_pan_l{0.55f};
+        float thunder_pan_r{0.45f};
+        float thunder_phase{0.0f};
+        float th_lp1_l{0.0f}, th_lp2_l{0.0f};
+        float th_lp1_r{0.0f}, th_lp2_r{0.0f};
+    };
+    StormSynthState storm_{};
 
     mutable std::mutex mixer_mutex_;
     mutable std::mutex music_cache_mutex_;

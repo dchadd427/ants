@@ -22,7 +22,7 @@
     serverUrl: DEFAULT_SERVER_URL,
     devMode: false,
     gameBinaryPath: '',
-    displayMode: 'fullscreen',
+    displayMode: 'borderless',
     resolution: '1920x1080',
     displayIndex: 0,
     graphicsQuality: DEFAULT_GRAPHICS_QUALITY,
@@ -31,6 +31,7 @@
     showFps: false,
     showPing: true,
     autoMinimizeOnLaunch: true,
+    closeAction: 'ask',
     startCardSeconds: 10,
   };
 
@@ -39,6 +40,9 @@
     mute: false,
     soundVolume: 100,
     musicVolume: 65,
+    cantGoVolume: 50,
+    displayMode: 'borderless',
+    resolution: '',
     fullscreen: true,
     aspect: '16:9',
     graphicsQuality: DEFAULT_GRAPHICS_QUALITY,
@@ -51,6 +55,7 @@
     antHealth: 'hurt',
     antHealthStyle: 'bar',
     healthChanges: true,
+    chatFilter: 'all',
     chat: true,
   };
 
@@ -115,12 +120,18 @@
         resolvedThumb = baseUrl ? `${baseUrl}${rawThumb}` : rawThumb;
       }
     }
-    const preview3d = baseUrl ? `${baseUrl}/maps/previews_3d/${encodeURIComponent(file)}` : resolvedThumb;
+    const rawHash = typeof raw.hash === 'string' ? raw.hash.trim().toLowerCase() : '';
+    const hash = /^[0-9a-f]{16}$/.test(rawHash) && !/^0{16}$/.test(rawHash) ? rawHash : '';
+    const size = typeof raw.size === 'number' && Number.isFinite(raw.size) && raw.size > 0 ? Math.floor(raw.size) : 0;
+    const stem = file.replace(/\.lvl$/i, '');
+    const preview3d = baseUrl ? `${baseUrl}/maps/previews_3d/${percentEncodeMapParam(stem)}.png` : resolvedThumb;
     return {
       file,
       name: file,
       displayName: formatDisplayFromFile(file, isOriginal),
       path: file,
+      hash,
+      size,
       category: isOriginal ? 'official' : maker ? 'approved' : 'community',
       original: isOriginal,
       approved: Boolean(maker),
@@ -261,7 +272,7 @@
   function normalizeLightingPreset(raw) {
     if (typeof raw !== 'string') return '';
     const v = raw.trim().toLowerCase();
-    return v === 'day' || v === 'sunset' || v === 'night' || v === 'twilight' || v === 'overcast' ? v : '';
+    return v === 'day' || v === 'sunset' || v === 'night' || v === 'twilight' || v === 'overcast' || v === 'storm' ? v : '';
   }
 
   function normalizeGraphicsQuality(raw) {
@@ -317,6 +328,14 @@
     return typeof raw === 'string' && raw.trim() ? raw.trim() : 'colony-obsidian';
   }
 
+  function normalizeCloseAction(raw) {
+    if (typeof raw === 'string') {
+      const clean = raw.trim().toLowerCase();
+      if (clean === 'ask' || clean === 'tray' || clean === 'quit') return clean;
+    }
+    return 'ask';
+  }
+
   function normalizeServerUrl(raw) {
     const fallback = IS_HTTP_ORIGIN ? WEB_SERVER_URL : DEFAULT_SERVER_URL;
     const text = typeof raw === 'string' && raw.trim() ? raw.trim() : fallback;
@@ -352,14 +371,15 @@
       try {
         const res = await fetch(url, {
           method: 'GET',
+          credentials: 'same-origin',
           cache: 'no-store',
           headers: { Accept: 'application/json' },
           signal: controller ? controller.signal : undefined,
         });
-        if (!res.ok) return { ok: false, data: null };
-        return { ok: true, data: await res.json() };
+        if (!res.ok) return { ok: false, status: res.status, data: null };
+        return { ok: true, status: res.status, data: await res.json() };
       } catch (err) {
-        return { ok: false, data: null, error: err && err.message ? err.message : String(err) };
+        return { ok: false, status: 0, data: null, error: err && err.message ? err.message : String(err) };
       } finally {
         if (timer) clearTimeout(timer);
       }
@@ -407,9 +427,16 @@
         }
         return OFFICIAL_MAPS_FALLBACK.map((m) => ({ ...m }));
       },
+      async cacheMapThumb() {
+        return { ok: false };
+      },
+      onMapsUpdated() {
+        return () => {};
+      },
       async loadSettings() {
         const s = readJsonStorage(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS);
         s.theme = normalizeTheme(s.theme);
+        s.closeAction = normalizeCloseAction(s.closeAction);
         s.serverUrl = WEB_SERVER_URL;
         s.devMode = IS_LOCAL_WEB_DEV;
         return s;
@@ -417,21 +444,55 @@
       async saveSettings(patch) {
         const clean = patch && typeof patch === 'object' ? { ...patch } : {};
         if (clean.theme !== undefined) clean.theme = normalizeTheme(clean.theme);
+        if (clean.closeAction !== undefined) {
+          const normClose = typeof clean.closeAction === 'string' ? clean.closeAction.trim().toLowerCase() : '';
+          if (normClose === 'ask' || normClose === 'tray' || normClose === 'quit') {
+            clean.closeAction = normClose;
+          } else {
+            delete clean.closeAction;
+          }
+        }
         delete clean.serverUrl;
         delete clean.devMode;
         delete clean.gameBinaryPath;
         const saved = writeJsonStorage(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS, clean);
         saved.theme = normalizeTheme(saved.theme);
+        saved.closeAction = normalizeCloseAction(saved.closeAction);
         saved.serverUrl = WEB_SERVER_URL;
         saved.devMode = IS_LOCAL_WEB_DEV;
         return saved;
       },
-      async loadGameSettings() { return readJsonStorage(GAME_SETTINGS_STORAGE_KEY, DEFAULT_GAME_SETTINGS); },
-      async saveGameSettings(patch) { return writeJsonStorage(GAME_SETTINGS_STORAGE_KEY, DEFAULT_GAME_SETTINGS, patch); },
+      async loadGameSettings() {
+        const loaded = readJsonStorage(GAME_SETTINGS_STORAGE_KEY, DEFAULT_GAME_SETTINGS);
+        loaded.chatFilter = String(loaded.chatFilter || '').trim().toLowerCase() === 'team' ? 'team' : 'all';
+        return loaded;
+      },
+      async saveGameSettings(patch) {
+        const clean = patch && typeof patch === 'object' ? { ...patch } : {};
+        if (clean.chatFilter !== undefined) {
+          clean.chatFilter = String(clean.chatFilter || '').trim().toLowerCase() === 'team' ? 'team' : 'all';
+        }
+        return writeJsonStorage(GAME_SETTINGS_STORAGE_KEY, DEFAULT_GAME_SETTINGS, clean);
+      },
       async fetchHubState() {
         const baseUrl = WEB_SERVER_URL;
-        const [lobbiesRes, liveRes, statsRes] = await Promise.all([
-          fetchJson(`${baseUrl}/lobbies`, 4000),
+        const lobbiesRes = await fetchJson(`${baseUrl}/lobbies`, 4000);
+        // Short-circuit /live and /stats when /lobbies fails with a network/timeout error
+        // so hung requests never exhaust the browser's 6-connection-per-origin pool.
+        if (!lobbiesRes.ok && lobbiesRes.status === 0) {
+          return {
+            online: false,
+            serverUrl: baseUrl,
+            devMode: IS_LOCAL_WEB_DEV,
+            lobbies: [],
+            live: [],
+            stats: null,
+            pool: computeLobbyPool(0, 50, 10),
+            fetchedAt: Date.now(),
+            error: lobbiesRes.error || 'Offline',
+          };
+        }
+        const [liveRes, statsRes] = await Promise.all([
           fetchJson(`${baseUrl}/live`, 4000),
           fetchJson(`${baseUrl}/stats`, 4000),
         ]);
@@ -449,6 +510,27 @@
           pool: computeLobbyPool(lobbies.length + live.length, 50, 10),
           fetchedAt: Date.now(),
           error: online ? '' : lobbiesRes.error || liveRes.error || statsRes.error || 'Offline',
+        };
+      },
+      async fetchHubPlayIdentity() {
+        const res = await fetchJson(`${WEB_SERVER_URL}/hub/me`, 3000);
+        if (!res.ok || !res.data || typeof res.data !== 'object') {
+          return { ok: false, authed: false, name: '', pass: '', you: null };
+        }
+        const you = res.data.you && typeof res.data.you === 'object' && !Array.isArray(res.data.you) ? res.data.you : null;
+        const play = res.data.play && typeof res.data.play === 'object' && !Array.isArray(res.data.play) ? res.data.play : null;
+        const youName = you && typeof you.name === 'string' ? you.name.trim() : '';
+        const name = play
+          ? (typeof play.name === 'string' ? play.name.trim() : '')
+          : youName;
+        const rawPass = play && typeof play.pass === 'string' ? play.pass.trim() : '';
+        const pass = /^[0-9]{1,12}\.[0-9a-f]{32}$/.test(rawPass) ? rawPass : '';
+        return {
+          ok: true,
+          authed: Boolean(you && youName),
+          name,
+          pass,
+          you,
         };
       },
       async fetchMatchHistory(options) {
@@ -624,14 +706,101 @@
           return { ok: true, mode: 'browser' };
         }
         return new Promise((resolve) => {
-          const timer = setInterval(async () => {
-            if (!popup || popup.closed) {
-              clearInterval(timer);
+          let settled = false;
+          let checking = false;
+          let bc = null;
+          let pollTimer = null;
+          let timeoutTimer = null;
+          let cancelTimer = null;
+
+          const cleanup = () => {
+            if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+            if (timeoutTimer) { clearTimeout(timeoutTimer); timeoutTimer = null; }
+            if (cancelTimer) { clearTimeout(cancelTimer); cancelTimer = null; }
+            try { root.removeEventListener('storage', onStorage); } catch (_err) {}
+            try { root.removeEventListener('focus', onFocusOrVisible); } catch (_err) {}
+            try { if (root.document) root.document.removeEventListener('visibilitychange', onFocusOrVisible); } catch (_err) {}
+            if (bc) {
+              try { bc.close(); } catch (_err) {}
+              bc = null;
+            }
+          };
+
+          const finish = (result) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            resolve(result);
+          };
+
+          const checkAuth = async () => {
+            if (settled || checking) return false;
+            checking = true;
+            try {
               const me = await fetchJson(`${WEB_SERVER_URL}/hub/me`, 2500);
               const devUser = me.ok && me.data && me.data.you && me.data.you.name ? String(me.data.you.name) : '';
-              resolve({ ok: Boolean(devUser || (me.ok && me.data && me.data.authenticated)), devUser, mode: 'browser' });
+              const authed = Boolean(devUser && me.data.authenticated !== false);
+              if (authed) {
+                finish({ ok: true, devUser, mode: 'browser' });
+                return true;
+              }
+              return false;
+            } finally {
+              checking = false;
             }
-          }, 250);
+          };
+
+          const onStorage = (ev) => {
+            if (ev && ev.key === 'ants_hub_auth_ts') {
+              checkAuth();
+            }
+          };
+
+          const onFocusOrVisible = async () => {
+            if (settled) return;
+            if (root.document && root.document.visibilityState === 'hidden') return;
+            const ok = await checkAuth();
+            if (ok || settled) return;
+            // Discord's Cross-Origin-Opener-Policy severs popup.closed immediately while the user is still
+            // authorizing, so only treat focus return as canceled after a short grace re-check.
+            if (!popup || popup.closed) {
+              if (cancelTimer) clearTimeout(cancelTimer);
+              cancelTimer = setTimeout(async () => {
+                cancelTimer = null;
+                if (settled) return;
+                const finalOk = await checkAuth();
+                if (!finalOk && !settled && (!popup || popup.closed)) {
+                  finish({ ok: false, canceled: true, mode: 'browser' });
+                }
+              }, 1200);
+            }
+          };
+
+          try {
+            if (typeof root.BroadcastChannel === 'function') {
+              bc = new root.BroadcastChannel('ants_hub_auth');
+              bc.onmessage = (ev) => {
+                if (ev && ev.data && ev.data.t === 'auth-done') {
+                  checkAuth();
+                }
+              };
+            }
+          } catch (_err) {
+            bc = null;
+          }
+
+          try { root.addEventListener('storage', onStorage); } catch (_err) {}
+          try { root.addEventListener('focus', onFocusOrVisible); } catch (_err) {}
+          try { if (root.document) root.document.addEventListener('visibilitychange', onFocusOrVisible); } catch (_err) {}
+
+          // Background /hub/me poll catches OAuth completion even when COOP severs popup.closed and storage is restricted.
+          pollTimer = setInterval(() => {
+            checkAuth();
+          }, 1000);
+
+          timeoutTimer = setTimeout(() => {
+            finish({ ok: false, canceled: true, mode: 'browser' });
+          }, 180000);
         });
       },
       async logoutDiscord() {
@@ -639,6 +808,104 @@
           await fetch(`${WEB_SERVER_URL}/hub/logout`, { method: 'POST', credentials: 'include' });
         } catch (_err) {}
         return { ok: true };
+      },
+      async openAdminPage() {
+        const adminUrl = `${WEB_SERVER_URL}/admin`;
+        const opened = root.open(adminUrl, '_blank', 'noopener');
+        if (!opened) {
+          root.location.href = adminUrl;
+        }
+        return { ok: true, mode: 'browser', url: adminUrl };
+      },
+      uploadChatImage(blobOrBytes, onProgress, signal) {
+        return new Promise((resolve) => {
+          const xhr = new XMLHttpRequest();
+          let settled = false;
+          const finish = (res) => {
+            if (settled) return;
+            settled = true;
+            if (signal && onAbort) {
+              try { signal.removeEventListener('abort', onAbort); } catch (_err) {}
+            }
+            resolve(res);
+          };
+          const onAbort = () => {
+            try { xhr.abort(); } catch (_err) {}
+            finish({ ok: false, status: 0, error: 'aborted', aborted: true });
+          };
+          if (signal) {
+            if (signal.aborted) {
+              finish({ ok: false, status: 0, error: 'aborted', aborted: true });
+              return;
+            }
+            signal.addEventListener('abort', onAbort, { once: true });
+          }
+          xhr.open('POST', `${WEB_SERVER_URL}/hub/img/up`, true);
+          xhr.withCredentials = true;
+          xhr.timeout = 45000;
+          xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+          xhr.setRequestHeader('X-Ants-Image', '1');
+          if (xhr.upload && typeof onProgress === 'function') {
+            xhr.upload.onprogress = (ev) => {
+              if (ev && ev.lengthComputable && ev.total > 0) {
+                onProgress(Math.max(0, Math.min(100, Math.round((ev.loaded / ev.total) * 100))));
+              }
+            };
+          }
+          xhr.onload = () => {
+            let data = null;
+            try { data = JSON.parse(xhr.responseText || ''); } catch (_err) {}
+            if (xhr.status >= 200 && xhr.status < 300 && data && typeof data.id === 'string') {
+              if (typeof onProgress === 'function') onProgress(100);
+              finish({ ok: true, status: xhr.status, data });
+            } else {
+              const code = data && typeof data.error === 'string' ? data.error : '';
+              finish({ ok: false, status: xhr.status || 0, error: code || 'wrong' });
+            }
+          };
+          xhr.onerror = () => finish({ ok: false, status: 0, error: 'wrong' });
+          xhr.ontimeout = () => finish({ ok: false, status: 0, error: 'wrong' });
+          xhr.onabort = () => finish({ ok: false, status: 0, error: 'aborted', aborted: true });
+          try {
+            xhr.send(blobOrBytes);
+          } catch (_err) {
+            finish({ ok: false, status: 0, error: 'wrong' });
+          }
+        });
+      },
+      async saveChatImage(imgPath, suggestedName) {
+        if (typeof imgPath !== 'string' || !/^\/hub\/img\/[0-9a-f]{32}\.(?:jpg|png|gif)$/.test(imgPath.trim())) {
+          return { ok: false, error: 'Invalid image path.' };
+        }
+        const cleanPath = imgPath.trim();
+        try {
+          const res = await fetch(`${WEB_SERVER_URL}${cleanPath}`, {
+            method: 'GET',
+            credentials: 'same-origin',
+            cache: 'no-store',
+          });
+          if (!res.ok) return { ok: false, error: 'Could not download image.' };
+          const blob = await res.blob();
+          const objUrl = root.URL.createObjectURL(blob);
+          try {
+            const a = root.document.createElement('a');
+            a.href = objUrl;
+            a.download = typeof suggestedName === 'string' && suggestedName.trim()
+              ? suggestedName.trim()
+              : cleanPath.slice('/hub/img/'.length);
+            a.style.display = 'none';
+            root.document.body.appendChild(a);
+            a.click();
+            root.document.body.removeChild(a);
+          } finally {
+            setTimeout(() => {
+              try { root.URL.revokeObjectURL(objUrl); } catch (_err) {}
+            }, 1500);
+          }
+          return { ok: true, saved: true };
+        } catch (_err) {
+          return { ok: false, error: 'Could not save image.' };
+        }
       },
       async checkForUpdates() { return { ok: true, status: 'dev', version: APP_VERSION }; },
       async installUpdate() { return { ok: false, error: 'Desktop updates require the installed client.' }; },
@@ -651,6 +918,15 @@
       onDeeplinkJoin(callback) {
         return subscribeDeeplinkEvent(callback);
       },
+      onSystemWake() {
+        return () => {};
+      },
+      onCloseRequested() {
+        return () => {};
+      },
+      async resolveWindowClose() {
+        return { ok: false, action: 'cancel' };
+      },
     };
   }
 
@@ -659,6 +935,12 @@
       isElectron: true,
       getPlatformInfo: () => bridge.getPlatformInfo(),
       listMaps: () => bridge.listMaps(),
+      cacheMapThumb: (mapName, hash) =>
+        typeof bridge.cacheMapThumb === 'function'
+          ? bridge.cacheMapThumb(mapName, hash)
+          : Promise.resolve({ ok: false }),
+      onMapsUpdated: (callback) =>
+        typeof bridge.onMapsUpdated === 'function' ? bridge.onMapsUpdated(callback) : () => {},
       fetchMatchHistory: (options) => bridge.fetchMatchHistory(options),
       fetchMatchDetail: (id) =>
         typeof bridge.fetchMatchDetail === 'function'
@@ -673,8 +955,54 @@
       loadGameSettings: () => bridge.loadGameSettings(),
       saveGameSettings: (patch) => bridge.saveGameSettings(patch),
       fetchHubState: () => bridge.fetchHubState(),
+      async fetchHubPlayIdentity() {
+        if (typeof bridge.fetchHubPlayIdentity !== 'function') {
+          return { ok: false, authed: false, name: '', pass: '', you: null };
+        }
+        try {
+          const res = await bridge.fetchHubPlayIdentity();
+          if (!res || typeof res !== 'object') {
+            return { ok: false, authed: false, name: '', pass: '', you: null };
+          }
+          const name = typeof res.name === 'string' ? res.name.trim() : '';
+          const rawPass = typeof res.pass === 'string' ? res.pass.trim() : '';
+          const pass = /^[0-9]{1,12}\.[0-9a-f]{32}$/.test(rawPass) ? rawPass : '';
+          return {
+            ok: true,
+            authed: Boolean(res.authed || name),
+            name,
+            pass,
+            you: res.you && typeof res.you === 'object' ? res.you : null,
+          };
+        } catch (_err) {
+          return { ok: false, authed: false, name: '', pass: '', you: null };
+        }
+      },
       loginDiscord: () => (typeof bridge.loginDiscord === 'function' ? bridge.loginDiscord() : Promise.resolve({ ok: false })),
       logoutDiscord: () => (typeof bridge.logoutDiscord === 'function' ? bridge.logoutDiscord() : Promise.resolve({ ok: false })),
+      openAdminPage: () =>
+        typeof bridge.openAdminWindow === 'function'
+          ? bridge.openAdminWindow()
+          : Promise.resolve({ ok: false, error: 'Admin window is unavailable.' }),
+      async uploadChatImage(blobOrBytes, onProgress) {
+        if (typeof bridge.uploadChatImage !== 'function') {
+          return { ok: false, status: 503, error: 'off' };
+        }
+        let payload = blobOrBytes;
+        if (blobOrBytes && typeof blobOrBytes.arrayBuffer === 'function') {
+          payload = new Uint8Array(await blobOrBytes.arrayBuffer());
+        } else if (blobOrBytes instanceof ArrayBuffer) {
+          payload = new Uint8Array(blobOrBytes);
+        }
+        if (typeof onProgress === 'function') onProgress(20);
+        const res = await bridge.uploadChatImage(payload);
+        if (res && res.ok && typeof onProgress === 'function') onProgress(100);
+        return res || { ok: false, status: 0, error: 'wrong' };
+      },
+      saveChatImage: (imgPath, suggestedName) =>
+        typeof bridge.saveChatImage === 'function'
+          ? bridge.saveChatImage(imgPath, suggestedName)
+          : Promise.resolve({ ok: false, error: 'Save is unavailable.' }),
       checkForUpdates: () => (typeof bridge.checkForUpdates === 'function' ? bridge.checkForUpdates() : Promise.resolve({ ok: true, status: 'dev' })),
       installUpdate: () => (typeof bridge.installUpdate === 'function' ? bridge.installUpdate() : Promise.resolve({ ok: false })),
       onUpdaterStatus: (callback) => (typeof bridge.onUpdaterStatus === 'function' ? bridge.onUpdaterStatus(callback) : () => {}),
@@ -689,6 +1017,14 @@
             })
           : () => {};
       },
+      onSystemWake: (callback) =>
+        typeof bridge.onSystemWake === 'function' ? bridge.onSystemWake(callback) : () => {},
+      onCloseRequested: (callback) =>
+        typeof bridge.onCloseRequested === 'function' ? bridge.onCloseRequested(callback) : () => {},
+      resolveWindowClose: (payload) =>
+        typeof bridge.resolveWindowClose === 'function'
+          ? bridge.resolveWindowClose(payload)
+          : Promise.resolve({ ok: false, action: 'cancel' }),
     };
   }
 
@@ -700,6 +1036,7 @@
   adapter.computeSlotLayout = computeSlotLayout;
   adapter.lobbyPool = root.AntsLobbyPool || null;
   adapter.normalizeServerUrl = normalizeServerUrl;
+  adapter.normalizeCloseAction = normalizeCloseAction;
   adapter.normalizeTeamColorsSpec = normalizeTeamColorsSpec;
   adapter.DEFAULT_SETTINGS = { ...DEFAULT_SETTINGS };
   adapter.DEFAULT_GAME_SETTINGS = { ...DEFAULT_GAME_SETTINGS };

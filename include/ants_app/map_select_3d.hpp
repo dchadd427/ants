@@ -16,6 +16,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -32,11 +33,14 @@
 
 #include "ants_app/chat_rate_limiter.hpp"
 #include "ants_app/hub_chat_panel_3d.hpp"
+#include "ants_app/map_catalog_client.hpp"
 #include "ants_app/map_preview.hpp"
 #include "ants_app/map_select.hpp"
+#include "ants_app/render3d/renderer_3d.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_app/screen_layout.hpp"
 #include "ants_app/start_menu.hpp"
+#include "ants_app/team_colors.hpp"
 #include "ants_app/ui_transition.hpp"
 #include "ants_assets/asset_archive.hpp"
 #include "ants_net/protocol.hpp"
@@ -56,14 +60,18 @@ enum class MatchChatTab : uint8_t {
 
 struct MapCatalogEntry {
     std::string filename;
-    std::string full_path;
+    std::string full_path;       // empty when remote-only (.lvl not yet downloaded to disk)
     std::string display_name;
     std::string description;
+    std::string thumb_url;       // optional validated same-origin PNG path from /maps/all
+    uint64_t hash{0};            // FNV-1a 64 hash (from /maps/all or local file)
+    uint64_t file_size{0};       // .lvl byte size
     uint32_t width{0};
     uint32_t height{0};
     uint32_t minutes{0};
     uint8_t player_count{4};
     bool is_extended{false};
+    bool local_present{false};   // true when full_path exists on disk
     MapCategory category{MapCategory::Original};
 };
 
@@ -89,7 +97,8 @@ struct LobbyRoomMeta {
     bool is_public{true};
     uint32_t lobby_number{0};
     std::string room_code;
-    bool teams_2v2{false};
+    std::string room_title;
+    uint8_t seat_teams{0};        // protocol 32: packed 2-bit per-seat teams (0=Solo, 1=Team 1, 2=Team 2)
     std::array<LobbySeatMeta, 4> seats{};
     std::string readiness_hint;
 };
@@ -109,19 +118,48 @@ enum class MapSelect3DActionKind : uint8_t {
     VisibilityChanged,
     KickSeat,
     CopyRoomCode,
+    RoomTitleChanged,
     SendHubChat,
     SignInWithDiscord,
     SignOutDiscord,
     ReopenDiscordLogin,
-    CancelDiscordLogin
+    CancelDiscordLogin,
+    CustomColorsChanged,
+    LightingChanged
+};
+
+struct CustomColorSwatch {
+    const char* name;
+    assets::ColorRGBA color;
+    const char* hex;
+};
+
+inline constexpr std::array<CustomColorSwatch, 8> kCustomColorSwatches = {{
+    {"Royal Purple", assets::ColorRGBA{0x9B, 0x59, 0xB6, 255}, "#9B59B6"},
+    {"Cyan",         assets::ColorRGBA{0x06, 0xB6, 0xD4, 255}, "#06B6D4"},
+    {"Gold",         assets::ColorRGBA{0xF5, 0x9E, 0x0B, 255}, "#F59E0B"},
+    {"Hot Pink",     assets::ColorRGBA{0xEC, 0x48, 0x99, 255}, "#EC4899"},
+    {"Teal",         assets::ColorRGBA{0x14, 0xB8, 0xA6, 255}, "#14B8A6"},
+    {"Tangerine",    assets::ColorRGBA{0xF9, 0x73, 0x16, 255}, "#F97316"},
+    {"Lime",         assets::ColorRGBA{0x84, 0xCC, 0x16, 255}, "#84CC16"},
+    {"Silver",       assets::ColorRGBA{0xCB, 0xD5, 0xE1, 255}, "#CBD5E1"},
+}};
+
+struct ColorPopoverLayout {
+    LayoutRect card{};
+    LayoutRect btn_close{};
+    std::array<LayoutRect, 8> swatches{};
+    LayoutRect preview_swatch{};
+    LayoutRect hex_input{};
+    LayoutRect btn_reset{};
 };
 
 struct MapSelect3DAction {
     MapSelect3DActionKind kind{MapSelect3DActionKind::None};
-    std::string text;   // map_path (StartMatch), filename (MapChanged), chat/hub line, or room_code (CopyRoomCode)
-    bool flag{false};   // fog on/off, teams_2v2, or visibility is_public
+    std::string text;   // map_path (StartMatch), filename (MapChanged), chat/hub line, room_title (RoomTitleChanged), or room_code (CopyRoomCode)
+    bool flag{false};   // fog on/off or visibility is_public
     uint8_t seat{0};    // seat index (0..3)
-    uint8_t value{0};   // game_mode (0/1), SeatChoice (0..3), PlanKind (0..4), or target seat (0..3)
+    uint8_t value{0};   // game_mode (0/1), SeatChoice (0..3), PlanKind (0..4), packed seat_teams (TeamsChanged), or target seat (0..3)
 };
 
 /// Computed pixel geometry of the 3-column dark-glass Match Setup screen.
@@ -143,9 +181,11 @@ struct MapSelect3DLayout {
     LayoutRect map_scrollbar{};
     int32_t map_row_h{26};
 
-    // Center column: Map Preview Card + 2-Tab Chat Card
+    // Center column: Map Preview Card (+ optional lobby Room Title strip) + 2-Tab Chat Card
     LayoutRect preview_card{};
+    LayoutRect room_title_box{};
     LayoutRect preview_well{};
+    LayoutRect preview_well_lobby{};
     LayoutRect chat_card{};
     LayoutRect chat_pill_all{};
     LayoutRect chat_tab_room{};
@@ -163,20 +203,32 @@ struct MapSelect3DLayout {
     std::array<LayoutRect, 4> seat_color_trays{};
     std::array<std::array<LayoutRect, 4>, 4> seat_color_dots{};  // [seat][target_color 0..3]
     std::array<LayoutRect, 4> seat_kick_btns{};
+    std::array<LayoutRect, 4> seat_palette_btns{};
     LayoutRect rule_mode_row{};
     LayoutRect btn_mode_score{};
     LayoutRect btn_mode_187{};
     LayoutRect rule_teams_row{};
     LayoutRect btn_teams_ffa{};
-    LayoutRect btn_teams_2v2{};
+    LayoutRect btn_teams_mode{};
+    LayoutRect rule_team1_row{};
+    std::array<LayoutRect, 4> team1_swatches{};
+    LayoutRect rule_team2_row{};
+    std::array<LayoutRect, 4> team2_swatches{};
     LayoutRect rule_time_row{};
     LayoutRect rule_fog_row{};
     LayoutRect btn_fog_on{};
     LayoutRect btn_fog_off{};
+    LayoutRect rule_lighting_row{};
+    LayoutRect btn_lighting{};
+    LayoutRect lighting_menu_card{};
+    std::array<LayoutRect, 6> lighting_menu_rows{};
     LayoutRect notice_box{};
     LayoutRect btn_start{};
 
-    static MapSelect3DLayout compute(int32_t canvas_w, int32_t canvas_h) noexcept;
+    static MapSelect3DLayout compute(int32_t canvas_w, int32_t canvas_h,
+                                     bool teams_expanded = false,
+                                     bool team1_full = false,
+                                     bool team2_full = false) noexcept;
 };
 
 class MapSelect3D {
@@ -189,7 +241,19 @@ public:
               const std::string& community_dir_override = std::string(),
               const std::string& extended_dir_override = std::string());
 
+    using ThumbResolver = std::function<std::string(const MapCatalogEntry& entry, bool high_priority)>;
+
     void set_data_root(std::string root) { data_root_ = std::move(root); }
+    /// Sets the unified writable map cache directory (`--map-cache` or `<settings_dir>/maps_cache`) and scans any cached `.lvl` files.
+    void set_map_cache_dir(std::string dir);
+    /// Installs an async thumbnail resolver (backed by MapThumbFetcher) for HD 640x640 PNG previews.
+    void set_thumb_resolver(ThumbResolver resolver) { thumb_resolver_ = std::move(resolver); }
+    /// Merges remote `/maps/all` (or cached `catalog.json`) metadata without requiring `.lvl` files on disk.
+    void merge_remote_catalog(const std::vector<RemoteMapInfo>& remote_maps, const std::string& cache_dir = {});
+    /// Updates a catalog entry once an on-demand `.lvl` download lands on disk.
+    void mark_local_map_cached(const std::string& filename, const std::string& full_path, uint64_t hash = 0);
+    /// Resolves a local HD preview PNG path on disk (cached `thumbs/<hash>_640.png` or bundled `assets/ui_3d/map_previews_3d/`).
+    std::string resolve_preview_png_path(const MapCatalogEntry& entry, bool high_priority) const;
 
     /// Called when entering AppState::MapSelect: resets scroll/focus and starts smooth panel slide-in.
     void enter(bool animate = true) noexcept;
@@ -214,9 +278,39 @@ public:
     bool fog_of_war() const noexcept { return fog_of_war_; }
     void set_game_mode(uint8_t mode) noexcept { game_mode_ = mode; }
     uint8_t game_mode() const noexcept { return game_mode_; }
-    void set_teams_2v2(bool enabled) noexcept { lobby_meta_.teams_2v2 = enabled; }
-    bool teams_2v2() const noexcept { return lobby_meta_.teams_2v2; }
-    void set_locked(bool locked) noexcept { locked_ = locked; }
+    void set_lighting_preset(render3d::LightingPreset preset) noexcept { lighting_preset_ = preset; }
+    render3d::LightingPreset lighting_preset() const noexcept { return lighting_preset_; }
+    bool is_lighting_menu_open() const noexcept { return lighting_menu_open_; }
+    void close_lighting_menu() noexcept { lighting_menu_open_ = false; }
+    void set_seat_teams(uint8_t packed) noexcept {
+        seat_teams_ = sim::valid_seat_teams(packed) ? packed : uint8_t{0};
+        lobby_meta_.seat_teams = seat_teams_;
+        if (seat_teams_ != 0) teams_mode_expanded_ = true;
+    }
+    uint8_t seat_teams() const noexcept { return seat_teams_; }
+    bool teams_mode_expanded() const noexcept { return teams_mode_expanded_; }
+    void set_teams_mode_expanded(bool expanded) noexcept { teams_mode_expanded_ = expanded || (seat_teams_ != 0); }
+    uint8_t active_roster_mask() const noexcept;
+    void set_custom_colors(const CustomTeamColors& colors) noexcept;
+    const CustomTeamColors& custom_colors() const noexcept { return custom_colors_; }
+    bool can_edit_custom_colors() const noexcept;
+    int32_t color_popover_seat() const noexcept { return color_popover_seat_; }
+    bool is_color_popover_open() const noexcept { return color_popover_seat_ >= 0 && color_popover_seat_ < 4; }
+    bool is_color_hex_focused() const noexcept { return focus_ == Focus::ColorHex && is_color_popover_open(); }
+    const std::string& color_hex_input() const noexcept { return color_hex_input_; }
+    void close_color_popover() noexcept;
+    void set_clipboard_getter(std::function<std::string()> getter) { clipboard_get_ = std::move(getter); }
+    MapSelect3DLayout current_layout(int32_t canvas_w, int32_t canvas_h) const noexcept;
+    ColorPopoverLayout compute_color_popover_layout(const MapSelect3DLayout& lay, uint8_t seat) const noexcept;
+    void set_room_title(const std::string& title);
+    const std::string& room_title_input() const noexcept { return room_title_input_; }
+    bool is_room_title_focused() const noexcept { return focus_ == Focus::RoomTitle; }
+    /// Returns a debounced RoomTitleChanged action once the leader pauses typing for 500 ms.
+    MapSelect3DAction take_pending_action();
+    void set_locked(bool locked) noexcept {
+        locked_ = locked;
+        if (locked_) close_color_popover();
+    }
     bool is_locked() const noexcept { return locked_; }
     void set_notice(std::string text) { notice_ = std::move(text); }
     const std::string& notice() const noexcept { return notice_; }
@@ -271,7 +365,7 @@ public:
     bool select_by_filename(const std::string& filename);
 
     bool is_search_focused() const noexcept { return focus_ == Focus::Search; }
-    bool is_chat_focused() const noexcept { return focus_ == Focus::Chat || (hub_enabled_ && chat_tab_ == MatchChatTab::Hub && hub_chat_.is_input_focused()); }
+    bool is_chat_focused() const noexcept { return focus_ == Focus::Chat || focus_ == Focus::RoomTitle || (hub_enabled_ && chat_tab_ == MatchChatTab::Hub && hub_chat_.is_input_focused()); }
     const std::string& chat_input_text() const noexcept { return chat_input_; }
 
     /// Advances smooth animations and caret blink.
@@ -293,13 +387,14 @@ public:
     static bool read_lvl_header_fast(const std::string& path, MapCatalogEntry& out);
 
 private:
-    enum class Focus : uint8_t { None = 0, Search, Chat };
+    enum class Focus : uint8_t { None = 0, Search, Chat, RoomTitle, ColorHex };
     enum class HitKind : uint8_t {
         None = 0,
         Back,
         CopyCode,
         VisPublic,
         VisPrivate,
+        RoomTitleBox,
         Tab0, Tab1, Tab2,
         SearchBox,
         SearchClear,
@@ -311,13 +406,23 @@ private:
         SeatRow0, SeatRow1, SeatRow2, SeatRow3,
         SeatColorDot,
         SeatKick,
+        SeatPaletteBtn,
         ModeScore,
         Mode187,
         TeamsFfa,
-        Teams2v2,
+        TeamsMode,
+        Team1Swatch,
+        Team2Swatch,
         FogOn,
         FogOff,
-        StartMatch
+        LightingBtn,
+        LightingOption,
+        StartMatch,
+        PopoverBody,
+        PopoverClose,
+        PopoverSwatch,
+        PopoverHexInput,
+        PopoverReset
     };
 
     struct HitTarget {
@@ -348,20 +453,41 @@ private:
 
     void scan_directory(const std::string& dir, MapCategory default_cat, std::vector<MapCatalogEntry>& out,
                         std::vector<MapCatalogEntry>& extended_sink);
+    void scan_cache_directory(const std::string& dir);
     void rebuild_filter() noexcept;
     void clamp_scroll(int32_t list_h, int32_t row_h) noexcept;
     void ensure_selected_visible(int32_t list_h, int32_t row_h) noexcept;
     HitTarget hit_test(int32_t x, int32_t y, const MapSelect3DLayout& lay) const noexcept;
     const MapPreview* preview_for(const MapCatalogEntry& entry, int32_t inner,
                                   IRenderer& renderer, const assets::AssetArchive& archive);
+    unsigned team_member_count(uint8_t team_id) const noexcept;
+    void open_color_popover(uint8_t seat);
+    bool apply_popover_hex_text(bool strict_commit, bool& changed_out);
+    HitTarget hit_test_color_popover(int32_t x, int32_t y, const MapSelect3DLayout& lay) const noexcept;
+    bool handle_color_popover_mouse_down(int32_t x, int32_t y, const MapSelect3DLayout& lay);
+    bool handle_color_popover_mouse_up(const HitTarget& now, MapSelect3DAction& out_act);
+    bool handle_color_popover_key(SDL_Keycode key, uint16_t modifiers, bool repeat, MapSelect3DAction& out_act);
+    bool handle_color_popover_text(const std::string& text);
+    void render_color_popover(IRenderer& renderer, const MapSelect3DLayout& lay, bool caret_on) const;
+    static void draw_lock_icon(IRenderer& renderer, int32_t x, int32_t y, assets::ColorRGBA color);
+    static void draw_palette_button(IRenderer& renderer, const LayoutRect& r, uint8_t seat,
+                                    const CustomTeamColors& custom, bool active, bool hovered, bool pressed);
+    static std::string seat_short_badge(uint8_t seat, const CustomTeamColors& custom);
+    static std::string format_teams_summary_banner(uint8_t shown_teams, uint8_t active_mask,
+                                                   const CustomTeamColors& custom);
+    static std::string format_color_hex_upper(assets::ColorRGBA c);
+    static std::string describe_active_swatch_label(uint8_t seat, const CustomTeamColors& custom);
 
     std::string data_root_;
+    std::string map_cache_dir_;
+    ThumbResolver thumb_resolver_;
     std::array<std::vector<MapCatalogEntry>, 3> catalogs_{};
     MapCategory category_{MapCategory::Original};
     std::string search_query_;
     std::vector<size_t> filtered_indices_;
     int32_t selected_filtered_{0};
     std::string selected_full_path_;
+    std::string selected_filename_lower_;
     int32_t scroll_px_{0};
     int32_t last_list_h_{240};
     int32_t last_row_h_{26};
@@ -372,9 +498,23 @@ private:
     LobbyRoomMeta lobby_meta_{};
     std::array<net::SlotState, 4> room_slot_states_{};
     bool has_room_slot_states_{false};
-    std::array<SeatChoice, 4> seat_choices_{SeatChoice::Empty, SeatChoice::Medium, SeatChoice::Empty, SeatChoice::Empty};
+    std::array<SeatChoice, 4> seat_choices_{SeatChoice::Empty, SeatChoice::Empty, SeatChoice::Empty, SeatChoice::Empty};
+    uint8_t seat_teams_{0};
+    bool teams_mode_expanded_{false};
+    CustomTeamColors custom_colors_{};
+    int32_t color_popover_seat_{-1};
+    std::string color_hex_input_;
+    bool color_hex_select_all_{false};
+    bool color_hex_invalid_{false};
+    bool custom_colors_dirty_{false};
+    std::function<std::string()> clipboard_get_;
+    std::string room_title_input_;
+    bool room_title_dirty_{false};
+    float room_title_debounce_sec_{0.0f};
     bool fog_of_war_{false};
     uint8_t game_mode_{0};
+    render3d::LightingPreset lighting_preset_{render3d::LightingPreset::Day};
+    bool lighting_menu_open_{false};
     bool locked_{false};
     std::string notice_;
     double copy_feedback_until_ms_{0.0};

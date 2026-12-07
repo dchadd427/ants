@@ -3,13 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://beta.playants.org https://cdn.discordapp.com http://127.0.0.1:* http://localhost:*; font-src 'self'; connect-src 'self' https://beta.playants.org wss://beta.playants.org http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; frame-src 'self' https://beta.playants.org http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'; form-action 'self';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://beta.playants.org https://cdn.discordapp.com http://127.0.0.1:* http://localhost:*; font-src 'self'; connect-src 'self' https://beta.playants.org wss://beta.playants.org http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; frame-src 'self' https://beta.playants.org http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'; form-action 'self';" />
   <title>Ants &amp; Uncles</title>
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="themes.css" />
   <link rel="stylesheet" href="map_picker.css" />
   <link rel="stylesheet" href="match_detail.css" />
   <link rel="stylesheet" href="chat_plus.css" />
+  <link rel="stylesheet" href="chat_images.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -24,8 +25,8 @@
         </div>
 
         <button id="btnPlay" class="play-cta" type="button">
-          <span aria-hidden="true">&#9654;</span>
-          <span>PLAY</span>
+          <span id="btnPlayIcon" class="play-cta-icon" aria-hidden="true">&#9654;</span>
+          <span id="btnPlayLabel">PLAY</span>
         </button>
 
         <nav class="nav-tabs" aria-label="Main navigation">
@@ -48,7 +49,7 @@
           <button id="btnOpenDesktopApp" class="btn-sm btn-emerald hidden" type="button" title="Switch to the running Ants &amp; Uncles desktop app">
             Open Desktop App
           </button>
-          <a id="btnDownloadDesktopApp" class="btn-sm btn-gold-outline" href="https://github.com/dchadd427/ants-3d/releases/latest" target="_blank" rel="noopener noreferrer" title="Download the native 3D Ants &amp; Uncles desktop app">
+          <a id="btnDownloadDesktopApp" class="btn-sm btn-gold-outline" href="https://github.com/dchadd427/ants-dist/releases/latest" target="_blank" rel="noopener noreferrer" title="Download the native 3D Ants &amp; Uncles desktop app">
             Download App
           </a>
           <button id="btnLaunchInstalledApp" class="btn-app-link" type="button" title="Open installed desktop app via ants3d://">
@@ -76,12 +77,23 @@
           Sign in with Discord
         </button>
 
-        <button id="profilePill" class="profile-pill" type="button" title="Settings &amp; Profile">
-          <div id="profileAvatar" class="avatar">P</div>
+        <button id="profilePill" class="profile-pill" type="button" title="Edit Your Name" aria-label="Edit Your Name">
+          <div id="profileAvatar" class="avatar is-guest">G</div>
           <div class="profile-meta">
-            <span id="profileName" class="profile-name">Player</span>
-            <span id="profileStatus" class="profile-sub">Online</span>
+            <span id="profileName" class="profile-name">Guest</span>
+            <span id="profileStatus" class="profile-sub">Guest</span>
           </div>
+          <svg class="profile-edit-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 20h9"></path>
+            <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+          </svg>
+        </button>
+
+        <button id="btnOpenSettings" class="btn-icon-nav" type="button" title="Settings &amp; Profile" aria-label="Settings &amp; Profile">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
         </button>
 
         <button id="btnDiscordLogout" class="btn-sm btn-ghost btn-signout hidden" type="button" title="Sign out of Discord">
@@ -89,6 +101,25 @@
         </button>
       </div>
     </header>
+
+    <!-- Active-Room Banner (shown when user has an open lobby and is browsing another view) -->
+    <div id="activeRoomBar" class="active-room-bar hidden" role="status" aria-live="polite">
+      <div class="active-room-info">
+        <span class="active-room-dot" aria-hidden="true"></span>
+        <span class="active-room-status">Your room is still open</span>
+        <span class="active-room-sep" aria-hidden="true">&middot;</span>
+        <span id="activeRoomSlotPill" class="active-room-slot-pill">Lobby #1</span>
+        <span id="activeRoomHostBadge" class="active-room-host-badge hidden">HOST</span>
+        <span id="activeRoomTitle" class="active-room-title hidden"></span>
+        <span id="activeRoomMap" class="active-room-map">Map: Treasure</span>
+        <span class="active-room-sep" aria-hidden="true">&middot;</span>
+        <span id="activeRoomPlayers" class="active-room-players">1/4 Players</span>
+      </div>
+      <div class="active-room-actions">
+        <button id="btnActiveRoomReturn" class="btn-sm btn-emerald active-room-return-btn" type="button">Return to Lobby</button>
+        <button id="btnActiveRoomLeave" class="btn-sm btn-danger-ghost active-room-leave-btn" type="button">Close Room</button>
+      </div>
+    </div>
 
     <!-- Main Workspace -->
     <div class="workspace">
@@ -109,7 +140,7 @@
               </div>
               <input id="joinCodeInput" class="code-input" type="text" maxlength="32" placeholder="Room code..." autocomplete="off" />
               <button id="btnQuickJoin" class="btn-sm btn-gold-outline" type="button">Quick Join</button>
-              <button id="btnQuickHost" class="btn-sm btn-emerald" type="button">+ Host Game</button>
+              <button id="btnQuickHost" class="btn-sm btn-emerald" type="button">+ Quick Host</button>
             </div>
           </div>
 
@@ -150,7 +181,8 @@
             <div class="room-title-block">
               <div class="room-title-text">
                 <div class="room-name-row">
-                  <span id="lobbyTitle">Player's Game Lobby</span>
+                  <span id="lobbyTitle">Game Lobby</span>
+                  <input id="lobbyTitleInput" class="lobby-title-input hidden" type="text" maxlength="40" placeholder="Room title (optional)..." aria-label="Custom room title" autocomplete="off" />
                   <span id="lobbyVisBadge" class="badge open">Public Game</span>
                   <span id="lobbyModeBadge" class="badge mode">Highest Score</span>
                 </div>
@@ -186,11 +218,11 @@
 
                 <div class="rules-bar">
                   <div class="rule-box">
-                    <label class="rule-label" for="lobbyTeamsSelect">Teams</label>
-                    <select id="lobbyTeamsSelect" class="ui-select">
-                      <option value="ffa">Free-for-All</option>
-                      <option value="custom">Custom Teams</option>
-                    </select>
+                    <span class="rule-label">Teams</span>
+                    <div id="lobbyTeamsToggle" class="teams-mode-toggle" role="group" aria-label="Team mode">
+                      <button id="btnLobbyTeamsFfa" class="teams-toggle-btn active" type="button" data-teams-mode="ffa" aria-pressed="true">FFA</button>
+                      <button id="btnLobbyTeamsOn" class="teams-toggle-btn" type="button" data-teams-mode="teams" aria-pressed="false">Teams</button>
+                    </div>
                   </div>
                   <div class="rule-box">
                     <label class="rule-label" for="lobbyModeSelect">Game Mode</label>
@@ -207,6 +239,7 @@
                       <option value="night">Moonlit Night</option>
                       <option value="twilight">Dusk &amp; Twilight</option>
                       <option value="overcast">Overcast Morning</option>
+                      <option value="storm">Rain Storm</option>
                     </select>
                   </div>
                   <div class="rule-box">
@@ -221,12 +254,9 @@
                   </div>
                 </div>
 
-                <div id="customTeamsBar" class="custom-teams-bar hidden" aria-label="Custom team pairings">
-                  <div class="custom-teams-head">
-                    <span class="custom-teams-title">Team Pairing</span>
-                    <span id="customTeamsSummary" class="custom-teams-summary">Green + Red vs Blue + Black</span>
-                  </div>
-                  <div id="customTeamsChips" class="custom-teams-chips"></div>
+                <div id="customTeamsBar" class="custom-teams-bar hidden" aria-label="Team 1 and Team 2 colony selectors">
+                  <div id="customTeamsSwatches" class="team-selector-rows"></div>
+                  <div id="customTeamsSummary" class="custom-teams-summary-bar">Free-for-All</div>
                 </div>
 
                 <div class="launch-footer">
@@ -332,6 +362,7 @@
               <span id="roomChatSub" class="chat-sub hidden">Room chat</span>
             </div>
             <div style="display:flex;align-items:center;gap:8px;">
+              <button id="btnToggleChatGifs" class="cp-chime-btn cp-gif-btn" type="button" title="Animated GIFs play in chat (click to pause)" aria-label="Toggle animated GIFs" aria-pressed="true">GIFs: ON</button>
               <button id="btnToggleChatChime" class="cp-chime-btn" type="button" title="Mention &amp; whisper chime: On" aria-label="Toggle mention chime" aria-pressed="true">&#9834;</button>
               <button id="btnCollapseChat" class="btn-sm btn-ghost" type="button" style="height:22px;padding:0 8px;font-size:10px;">Collapse</button>
             </div>
@@ -351,8 +382,20 @@
             <div id="roomChatFeed" class="chat-feed hidden"></div>
             <button id="btnChatJumpLatest" class="chat-jump-btn hidden" type="button">&#8595; New messages</button>
           </div>
+          <div id="chatImageDropOverlay" class="chat-img-drop-overlay hidden" aria-hidden="true">
+            <div class="chat-img-drop-title">Drop image to attach</div>
+            <div class="chat-img-drop-sub">PNG, JPEG, WebP, or GIF up to 4 MB &middot; Optional caption</div>
+          </div>
           <div id="chatReplyBar" class="chat-reply-bar hidden"></div>
+          <div id="chatImagePreviewHost" class="chat-img-preview-host hidden"></div>
           <form id="globalChatForm" class="chat-input-bar" autocomplete="off">
+            <button id="btnAttachChatImage" class="chat-img-attach-btn hidden" type="button" title="Attach an image (PNG, JPEG, WebP, or GIF up to 4 MB)" aria-label="Attach an image">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                <polyline points="21 15 16 10 5 21"></polyline>
+              </svg>
+            </button>
             <input id="globalChatInput" class="chat-input-field" type="text" maxlength="300" placeholder="Message Ants &amp; Uncles... (/ commands, @ mention)" />
             <span id="globalChatCharCount" class="chat-char-count hidden"></span>
             <button id="globalChatSendBtn" class="btn-sm btn-emerald" type="submit">Send</button>
@@ -486,6 +529,14 @@
               </svg>
               <span>Video &amp; Display</span>
             </button>
+            <button class="s-nav-item" type="button" data-stab="interface">
+              <svg class="s-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                <line x1="3" y1="9" x2="21" y2="9"></line>
+                <line x1="9" y1="21" x2="9" y2="9"></line>
+              </svg>
+              <span>Interface</span>
+            </button>
             <button class="s-nav-item" type="button" data-stab="gameplay">
               <svg class="s-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <line x1="6" y1="12" x2="10" y2="12"></line>
@@ -494,7 +545,7 @@
                 <line x1="18" y1="11" x2="18.01" y2="11"></line>
                 <rect x="2" y="6" width="20" height="12" rx="4"></rect>
               </svg>
-              <span>Gameplay &amp; Controls</span>
+              <span>Gameplay</span>
             </button>
             <button class="s-nav-item" type="button" data-stab="account">
               <svg class="s-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -566,6 +617,14 @@
                   </div>
                   <input id="sliderMusicVol" class="ui-range" type="range" min="0" max="100" value="65" />
                 </div>
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <label class="rule-label" for="sliderCantGoVol">Ant Can&rsquo;t-Go Volume</label>
+                    <span id="valCantGoVol" class="slider-val">50%</span>
+                  </div>
+                  <div id="hintCantGoVol" class="toggle-sub">Volume when a single unit says can't go multiple times in a row (0 mutes)</div>
+                  <input id="sliderCantGoVol" class="ui-range" type="range" min="0" max="100" value="50" />
+                </div>
               </div>
             </div>
 
@@ -575,17 +634,20 @@
                 <div class="s-card-head">
                   <div>
                     <div class="s-card-title">Display &amp; Window</div>
-                    <div class="s-card-desc">Configure screen mode, resolution, monitor target, and aspect ratio.</div>
+                    <div class="s-card-desc">Configure display mode, resolution, monitor target, and aspect ratio.</div>
                   </div>
                 </div>
-                <div class="seg-2" id="setDisplayModeGroup">
-                  <button class="seg-btn active" type="button" data-value="fullscreen">Fullscreen</button>
+                <div class="seg-2" id="setDisplayModeGroup" style="grid-template-columns: repeat(3, 1fr);">
                   <button class="seg-btn" type="button" data-value="windowed">Windowed</button>
+                  <button class="seg-btn active" type="button" data-value="borderless">Borderless</button>
+                  <button class="seg-btn" type="button" data-value="fullscreen">Fullscreen</button>
                 </div>
                 <div class="field-grid-2">
                   <div class="s-field">
-                    <label class="rule-label" for="setResolution">Windowed Resolution</label>
+                    <label class="rule-label" for="setResolution" id="lblResolution">Resolution</label>
                     <select id="setResolution" class="ui-select">
+                      <option value="800x600">800 &times; 600</option>
+                      <option value="1024x768">1024 &times; 768</option>
                       <option value="1280x720">1280 &times; 720 (HD)</option>
                       <option value="1600x900">1600 &times; 900 (HD+)</option>
                       <option value="1920x1080">1920 &times; 1080 (Full HD)</option>
@@ -636,14 +698,43 @@
                   <button id="toggleShadows" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
                 </div>
               </div>
+            </div>
 
+            <!-- Interface Tab -->
+            <div id="stabInterface" class="settings-pane hidden">
               <div class="s-card">
                 <div class="s-card-head">
                   <div>
-                    <div class="s-card-title">Overlays &amp; Hub Behavior</div>
-                    <div class="s-card-desc">Performance telemetry and desktop launcher behavior.</div>
+                    <div class="s-card-title">Unit Health &amp; Overlays</div>
+                    <div class="s-card-desc">Control health indicators, floating combat text, and performance telemetry.</div>
                   </div>
                 </div>
+                <div class="field-grid-2">
+                  <div class="s-field">
+                    <label class="rule-label" for="setAntHealth">Ant Health Indicators</label>
+                    <select id="setAntHealth" class="ui-select">
+                      <option value="hurt">Hurt Ants Only</option>
+                      <option value="all">Always Show</option>
+                      <option value="off">Off</option>
+                    </select>
+                  </div>
+                  <div class="s-field">
+                    <label class="rule-label" for="setHealthStyle">Indicator Style</label>
+                    <select id="setHealthStyle" class="ui-select">
+                      <option value="bar">Health Bar</option>
+                      <option value="number">Numeric HP</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="s-divider"></div>
+                <div class="toggle-row">
+                  <div>
+                    <div class="toggle-title">Floating Damage / Heal Numbers</div>
+                    <div class="toggle-sub">Show hit and heal numbers above ants</div>
+                  </div>
+                  <button id="toggleHealthChanges" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
+                </div>
+                <div class="s-divider"></div>
                 <div class="field-grid-2">
                   <div class="toggle-row toggle-box">
                     <div>
@@ -660,24 +751,13 @@
                     <button id="toggleShowPing" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
                   </div>
                 </div>
-                <div class="s-divider"></div>
-                <div class="toggle-row">
-                  <div>
-                    <div class="toggle-title">Auto-minimize hub on launch</div>
-                    <div class="toggle-sub">Minimize while playing and restore when match ends</div>
-                  </div>
-                  <button id="toggleAutoMinimize" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
-                </div>
               </div>
-            </div>
 
-            <!-- Gameplay & Controls Tab -->
-            <div id="stabGameplay" class="settings-pane hidden">
               <div class="s-card">
                 <div class="s-card-head">
                   <div>
                     <div class="s-card-title">Camera &amp; Cursor</div>
-                    <div class="s-card-desc">Tune map scrolling responsiveness and cursor scale.</div>
+                    <div class="s-card-desc">Tune map scrolling responsiveness, map zoom, and cursor scale.</div>
                   </div>
                 </div>
                 <div class="slider-row">
@@ -707,34 +787,25 @@
               <div class="s-card">
                 <div class="s-card-head">
                   <div>
-                    <div class="s-card-title">Unit Health &amp; In-Game UI</div>
-                    <div class="s-card-desc">Control health indicators, floating combat text, and match chat.</div>
+                    <div class="s-card-title">Match chat</div>
+                    <div id="hintChatFilter" class="s-card-desc">Show all match chat or only messages with your team</div>
                   </div>
                 </div>
-                <div class="field-grid-2">
-                  <div class="s-field">
-                    <label class="rule-label" for="setAntHealth">Ant Health Indicators</label>
-                    <select id="setAntHealth" class="ui-select">
-                      <option value="hurt">Hurt Ants Only</option>
-                      <option value="all">Always Show</option>
-                      <option value="off">Off</option>
-                    </select>
-                  </div>
-                  <div class="s-field">
-                    <label class="rule-label" for="setHealthStyle">Indicator Style</label>
-                    <select id="setHealthStyle" class="ui-select">
-                      <option value="bar">Health Bar</option>
-                      <option value="number">Numeric HP</option>
-                    </select>
-                  </div>
+                <div class="seg-2" id="setChatFilterGroup" role="group" aria-label="Match chat">
+                  <button class="seg-btn active" type="button" data-value="all" aria-pressed="true">All chat</button>
+                  <button class="seg-btn" type="button" data-value="team" aria-pressed="false">Team only</button>
                 </div>
-                <div class="s-divider"></div>
-                <div class="toggle-row">
+              </div>
+            </div>
+
+            <!-- Gameplay Tab -->
+            <div id="stabGameplay" class="settings-pane hidden">
+              <div class="s-card">
+                <div class="s-card-head">
                   <div>
-                    <div class="toggle-title">Floating Damage / Heal Numbers</div>
-                    <div class="toggle-sub">Show hit and heal numbers above ants</div>
+                    <div class="s-card-title">Match Chat</div>
+                    <div class="s-card-desc">Control in-game match chat participation.</div>
                   </div>
-                  <button id="toggleHealthChanges" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
                 </div>
                 <div class="toggle-row">
                   <div>
@@ -742,6 +813,31 @@
                     <div class="toggle-sub">Display and send match chat messages</div>
                   </div>
                   <button id="toggleInGameChat" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
+                </div>
+              </div>
+
+              <div id="gameplayWindowCard" class="s-card">
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Window &amp; Launcher</div>
+                    <div class="s-card-desc">Desktop window closing and game launch behavior.</div>
+                  </div>
+                </div>
+                <div id="gameplayCloseActionRow" class="s-field">
+                  <div class="toggle-title">When closing the window</div>
+                  <div id="setCloseActionGroup" class="seg-close-action" role="group" aria-label="When closing the window">
+                    <button class="seg-close-btn active" type="button" data-value="ask" aria-pressed="true">Ask every time</button>
+                    <button class="seg-close-btn" type="button" data-value="tray" aria-pressed="false">Minimize to tray</button>
+                    <button class="seg-close-btn" type="button" data-value="quit" aria-pressed="false">Quit app</button>
+                  </div>
+                  <div class="s-divider"></div>
+                </div>
+                <div class="toggle-row">
+                  <div>
+                    <div class="toggle-title">Auto-minimize hub on launch</div>
+                    <div class="toggle-sub">Minimize while playing and restore automatically when the game closes</div>
+                  </div>
+                  <button id="toggleAutoMinimize" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
                 </div>
               </div>
             </div>
@@ -754,6 +850,7 @@
                     <div class="s-card-title">Player Profile</div>
                     <div class="s-card-desc">Your display name in lobbies and offline or unlinked matches.</div>
                   </div>
+                  <button id="btnSettingsEditName" class="btn-sm btn-gold-outline" type="button">Edit Name &amp; Tag</button>
                 </div>
                 <div class="s-field">
                   <label class="rule-label" for="setPlayerName">Display Name</label>
@@ -824,21 +921,146 @@
       </div>
     </div>
 
-    <!-- ==================== FIRST-TIME SET YOUR USERNAME MODAL ==================== -->
-    <div id="usernameOverlay" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="usernameModalTitle">
-      <div class="prompt-modal">
-        <div class="modal-head">
-          <span id="usernameModalTitle" class="modal-title">Set Your Username</span>
+    <!-- ==================== FIRST-LOAD GUEST WELCOME CARD ==================== -->
+    <div id="guestWelcomeOverlay" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="guestWelcomeTitle" aria-describedby="guestWelcomeSubtitle">
+      <div id="guestWelcomeModal" class="guest-welcome-modal" tabindex="-1">
+        <div class="gw-body">
+          <div class="gw-emblem" aria-hidden="true">
+            <svg viewBox="0 0 48 56" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path class="gw-shield" d="M24 3L6 10.5V25.5C6 38.4 13.7 48.9 24 53C34.3 48.9 42 38.4 42 25.5V10.5L24 3Z" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" />
+              <circle cx="24" cy="18.5" r="3.4" fill="currentColor" />
+              <ellipse cx="24" cy="26.2" rx="3.1" ry="4.1" fill="currentColor" />
+              <ellipse cx="24" cy="36.2" rx="4.6" ry="6.2" fill="currentColor" />
+              <path d="M21.8 15.8L18.2 11.4M26.2 15.8L29.8 11.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              <path d="M21.2 23.6L14.8 20.6M26.8 23.6L33.2 20.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              <path d="M21 26.8L13.8 27.6M27 26.8L34.2 27.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              <path d="M21.4 30.2L15.2 35.4M26.6 30.2L32.8 35.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+          </div>
+
+          <h2 id="guestWelcomeTitle" class="gw-title">Welcome to Ants &amp; Uncles</h2>
+          <p id="guestWelcomeSubtitle" class="gw-subtitle">Chatting in the main lobby needs a Discord sign-in. You can play and watch without one.</p>
+
+          <div class="gw-identity-pill">
+            <div class="gw-identity-left">
+              <div id="guestWelcomeAvatar" class="avatar is-guest gw-avatar">G</div>
+              <span id="guestWelcomeName" class="gw-guest-name">Guest 482913</span>
+            </div>
+            <span class="gw-assigned-badge">Assigned guest name</span>
+          </div>
+
+          <div class="gw-actions">
+            <button id="btnGuestWelcomeDiscord" class="gw-btn gw-btn-discord" type="button">
+              <svg class="gw-discord-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.865-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.74 19.74 0 0 0 3.677 4.37a.07.07 0 0 0-.032.028C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.11 13.11 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.291a.074.074 0 0 1 .078-.01c3.928 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .079.01c.12.099.246.198.373.292a.077.077 0 0 1-.006.127 12.3 12.3 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.029zM8.02 15.33c-1.183 0-2.157-1.086-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.086-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z" />
+              </svg>
+              <span>Sign in with Discord to chat</span>
+            </button>
+
+            <button id="btnGuestWelcomeSetName" class="gw-btn gw-btn-nick" type="button">
+              <span>Set a Guest Nickname</span>
+            </button>
+            <div class="gw-nick-caption">Play as Name (Guest)</div>
+          </div>
         </div>
-        <div class="prompt-body">
-          <p class="prompt-desc">Choose a display name for lobbies and matches, or sign in with Discord to chat and sync your identity.</p>
-          <form id="firstUsernameForm" class="prompt-form" autocomplete="off">
-            <label class="rule-label" for="firstUsernameInput">Username</label>
-            <input id="firstUsernameInput" class="text-input" type="text" maxlength="24" placeholder="Enter your username..." />
-            <button id="btnSaveFirstUsername" class="btn-sm btn-emerald prompt-btn-full" type="submit">Continue</button>
-          </form>
-          <div class="prompt-divider"><span>or</span></div>
-          <button id="btnFirstDiscordLogin" class="btn-sm btn-discord prompt-btn-full" type="button">Sign in with Discord</button>
+
+        <div class="gw-foot">
+          <button id="btnGuestWelcomeContinue" class="gw-continue-btn" type="button">
+            <span>Continue as <strong id="guestWelcomeContinueName">Guest 482913</strong></span>
+            <span class="gw-esc-hint">or press <kbd class="gw-kbd">Esc</kbd></span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== YOUR NAME & CLAN TAG SHEET ==================== -->
+    <div id="nameSheetOverlay" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="nameSheetTitle">
+      <div id="nameSheetModal" class="name-sheet-modal">
+        <div class="modal-head ns-head">
+          <div class="modal-head-left">
+            <div class="modal-head-icon ns-head-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                <circle cx="12" cy="7" r="4"></circle>
+              </svg>
+            </div>
+            <div>
+              <span id="nameSheetTitle" class="modal-title ns-title">Your Name &amp; Clan Tag</span>
+              <div id="nameSheetSubtitle" class="modal-subtitle ns-subtitle">Signed in with Discord</div>
+            </div>
+          </div>
+          <button id="btnCloseNameSheet" class="modal-close" type="button" aria-label="Close name sheet">&times;</button>
+        </div>
+
+        <div class="ns-body">
+          <div id="nameSheetBanner" class="ns-banner hidden" role="alert"></div>
+
+          <div class="ns-preview-card">
+            <div class="ns-preview-top">
+              <span class="ns-preview-kicker">HOW OTHERS SEE YOU</span>
+              <span class="ns-live-pill">&bull; LIVE PREVIEW</span>
+            </div>
+            <div class="ns-preview-pill">
+              <div class="ns-preview-av-wrap">
+                <div id="nameSheetPreviewAvatar" class="ns-preview-avatar is-guest">G</div>
+                <span id="nameSheetPreviewAvatarDot" class="ns-preview-dot" aria-hidden="true"></span>
+              </div>
+              <div class="ns-preview-identity">
+                <span id="nameSheetPreviewTag" class="nm-tag hidden"></span>
+                <span id="nameSheetPreviewNick" class="ns-preview-nick">Guest</span>
+                <span id="nameSheetPreviewGuest" class="nm-guest hidden"></span>
+                <span id="nameSheetPreviewRole" class="role-badge hidden"></span>
+              </div>
+            </div>
+            <div id="nameSheetPreviewNote" class="ns-preview-note">Avatar initial always uses your nickname&rsquo;s first letter (never &ldquo;[&rdquo;). Clan tag displays dimmer before your name.</div>
+          </div>
+
+          <div class="ns-field">
+            <div class="ns-field-head">
+              <div class="ns-field-label-group">
+                <label id="nameSheetNickLabel" class="ns-label" for="nameSheetNickInput">Nickname</label>
+                <span id="nameSheetCooldownBadge" class="ns-cooldown-badge hidden"></span>
+              </div>
+              <span id="nameSheetNickCount" class="ns-counter">0 / 16</span>
+            </div>
+            <div id="nameSheetNickWrap" class="ns-input-wrap">
+              <input id="nameSheetNickInput" class="ns-input" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Choose your nickname..." />
+              <span id="nameSheetNickLockedPill" class="ns-locked-pill hidden">LOCKED</span>
+              <span id="nameSheetNickStateIcon" class="ns-field-icon" aria-hidden="true"></span>
+            </div>
+            <div id="nameSheetNickStatus" class="ns-status is-muted" role="status" aria-live="polite">3&ndash;16 characters &middot; Unique across Ants &amp; Uncles</div>
+          </div>
+
+          <div id="nameSheetTagSection" class="ns-field">
+            <div class="ns-field-head">
+              <div class="ns-field-label-group">
+                <label class="ns-label" for="nameSheetTagInput">Clan Tag <span class="ns-optional">(Optional)</span></label>
+                <span id="nameSheetTagEditablePill" class="ns-editable-pill hidden">&bull; EDITABLE</span>
+              </div>
+              <span id="nameSheetTagCount" class="ns-counter">0 / 5</span>
+            </div>
+            <div class="ns-tag-row">
+              <div id="nameSheetTagWrap" class="ns-input-wrap ns-tag-input-wrap">
+                <input id="nameSheetTagInput" class="ns-input" type="text" maxlength="8" autocomplete="off" spellcheck="false" placeholder="e.g. ANT" />
+                <span id="nameSheetTagPreviewPill" class="ns-tag-pill hidden"></span>
+              </div>
+              <button id="btnClearNameSheetTag" class="btn-sm btn-ghost ns-clear-btn" type="button">Clear</button>
+            </div>
+            <div id="nameSheetTagStatus" class="ns-status is-muted" role="status" aria-live="polite">2&ndash;5 letters or digits &middot; Case preserved &middot; Change anytime</div>
+          </div>
+
+          <div id="nameSheetGuestNotice" class="ns-guest-notice hidden">
+            <span>Sign in with Discord to add a Clan Tag</span>
+            <button id="btnNameSheetDiscordSignIn" class="ns-guest-link" type="button">Sign in with Discord</button>
+          </div>
+        </div>
+
+        <div class="modal-foot ns-foot">
+          <span class="ns-kbd-hint">Esc: cancel &middot; Enter: save</span>
+          <div class="modal-foot-actions">
+            <button id="btnCancelNameSheet" class="btn-sm btn-ghost modal-foot-btn" type="button">Cancel</button>
+            <button id="btnSaveNameSheet" class="btn-sm btn-emerald modal-foot-btn modal-save-btn" type="button" disabled>Save Name &amp; Tag</button>
+          </div>
         </div>
       </div>
     </div>
@@ -852,6 +1074,10 @@
         </div>
         <div class="prompt-body">
           <p class="prompt-desc">How would you like to host this match?</p>
+          <div class="s-field host-title-field">
+            <label class="rule-label" for="hostRoomTitleInput">Room Title (optional)</label>
+            <input id="hostRoomTitleInput" class="text-input" type="text" maxlength="40" placeholder="Room title (optional)..." autocomplete="off" />
+          </div>
           <div class="host-choice-list">
             <button id="btnHostPublic" class="host-choice-card" type="button">
               <div class="host-choice-title">Public Game</div>
@@ -861,6 +1087,46 @@
               <div class="host-choice-title">Private Game</div>
               <div class="host-choice-sub">Invite-only room with a shareable room code.</div>
             </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== CLOSE WINDOW PROMPT MODAL (PREVIEW 13) ==================== -->
+    <div id="closePromptOverlay" class="modal-backdrop close-prompt-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="closePromptTitle" aria-describedby="closePromptDesc">
+      <div id="closePromptModal" class="close-prompt-modal" tabindex="-1">
+        <div class="close-prompt-body">
+          <div class="close-prompt-head">
+            <div class="close-prompt-head-left">
+              <span class="close-prompt-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2.5" y="4" width="19" height="16" rx="2.5"></rect>
+                  <line x1="2.5" y1="9" x2="21.5" y2="9"></line>
+                  <circle cx="6.2" cy="6.5" r="0.9" fill="currentColor" stroke="none"></circle>
+                  <circle cx="9.2" cy="6.5" r="0.9" fill="currentColor" stroke="none"></circle>
+                </svg>
+              </span>
+              <h2 id="closePromptTitle" class="close-prompt-title">Close Ants &amp; Uncles?</h2>
+            </div>
+            <button id="btnClosePromptDismiss" class="modal-close close-prompt-x" type="button" aria-label="Cancel">&times;</button>
+          </div>
+
+          <p id="closePromptDesc" class="close-prompt-desc">Minimize to the system tray to stay connected to chat and lobbies, or exit the app completely.</p>
+
+          <label class="close-prompt-remember" for="chkCloseDontAsk">
+            <input id="chkCloseDontAsk" class="close-prompt-checkbox" type="checkbox" />
+            <span class="close-prompt-remember-copy">
+              <span class="close-prompt-remember-title">Don&rsquo;t ask again (remember my choice)</span>
+              <span class="close-prompt-remember-hint">You can change this anytime in Settings &rarr; Gameplay</span>
+            </span>
+          </label>
+
+          <div class="close-prompt-actions">
+            <div class="close-prompt-primary-group">
+              <button id="btnClosePromptTray" class="btn-sm btn-emerald close-prompt-btn close-prompt-btn-tray" type="button">Minimize to Tray</button>
+              <button id="btnClosePromptQuit" class="btn-sm btn-danger-ghost close-prompt-btn close-prompt-btn-quit" type="button">Quit App</button>
+            </div>
+            <button id="btnClosePromptCancel" class="btn-sm btn-ghost close-prompt-btn close-prompt-btn-cancel" type="button">Cancel</button>
           </div>
         </div>
       </div>
@@ -916,10 +1182,12 @@
   <script src="../../web/front/name_letters.js"></script>
   <script src="../../web/front/lobby_net.js"></script>
   <script src="platform_bridge.js"></script>
+  <script src="name_sheet.js"></script>
   <script src="map_picker.js"></script>
   <script src="match_detail.js"></script>
   <script src="match_history.js"></script>
   <script src="ui_modals.js"></script>
+  <script src="chat_images.js"></script>
   <script src="chat_plus.js"></script>
   <script src="app.js"></script>
 </body>

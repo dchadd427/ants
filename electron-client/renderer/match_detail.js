@@ -26,6 +26,7 @@
   const FORMATS = {
     '1v1': '1 v 1',
     '2v1': '2 v 1',
+    '2v1v1': '2 v 1 v 1',
     '2v2': '2 v 2',
     ffa3: 'Free for all',
     ffa4: 'Free for all',

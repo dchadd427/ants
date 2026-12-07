@@ -31,6 +31,7 @@ import merge_check  # noqa: E402
 
 FULL = Workflow(os.path.join(REPO, ".github", "workflows", "ci.yml"))
 QUICK = Workflow(os.path.join(REPO, ".github", "workflows", "quick.yml"))
+INSTALLERS = Workflow(os.path.join(REPO, ".github", "workflows", "release-installers.yml"))
 PUBLIC = Workflow(os.path.join(REPO, "export", "overlay", ".github", "workflows", "ci.yml"))
 WORKFLOWS = (FULL, QUICK)
 yaml = ci.yaml
@@ -188,7 +189,7 @@ class TheWorkflows(unittest.TestCase):
         for workflow in WORKFLOWS:
             self.assertNotIn("matrix:", workflow.code())
             self.assertNotRegex(workflow.code(), r"(?m)^    needs:")
-        self.assertEqual(sorted(os.listdir(os.path.join(REPO, ".github", "workflows"))), ["ci.yml", "quick.yml"])
+        self.assertEqual(sorted(os.listdir(os.path.join(REPO, ".github", "workflows"))), ["ci.yml", "quick.yml", "release-installers.yml"])
 
     def test_every_job_runs_on_the_maintainers_runner_and_on_nothing_else(self):
         for workflow in WORKFLOWS:
@@ -798,6 +799,69 @@ class Documents(unittest.TestCase):
     def test_every_tool_that_the_workflow_page_names_exists(self):
         for path in re.findall(r"`(tools/[a-z_]+\.(?:py|sh))`", self.workflow + self.deploy) + re.findall(r"`(tests/scripts/[a-z_]+\.(?:py|sh))`", self.workflow + self.deploy):
             self.assertTrue(os.path.isfile(os.path.join(REPO, path)), path)
+
+
+@unittest.skipUnless(yaml, "PyYAML is needed")
+class TheReleaseInstallersWorkflow(unittest.TestCase):
+    """The manual-only desktop installer workflow (.github/workflows/release-installers.yml): never triggers automatically, defaults to dry-run (publish=false), pins all actions,
+    verifies downloaded tarballs by SHA-256, builds release binaries with -DANTS_RELEASE_BUILD=ON across all 3 OSes, and only uploads to dchadd427/ants-dist in the final publish job
+    when inputs.publish is true and secrets.ANTS_DIST_TOKEN is set."""
+
+    def test_manual_dispatch_only_with_dry_run_default_and_read_only_permissions(self):
+        self.assertTrue(INSTALLERS.exists)
+        on = triggers_of(INSTALLERS.doc)
+        self.assertEqual(set(on), {"workflow_dispatch"})
+        self.assertEqual(on["workflow_dispatch"]["inputs"]["publish"]["default"], False)
+        self.assertEqual(INSTALLERS.doc.get("permissions"), {"contents": "read"})
+        for job_id, job in INSTALLERS.doc["jobs"].items():
+            perms = job.get("permissions") or {}
+            self.assertNotIn("write", perms.values(), "%s must not request write permission on the private source repository" % job_id)
+            self.assertIn("timeout-minutes", job, job_id)
+
+    def test_every_action_is_pinned_and_checkouts_keep_no_credentials_and_no_script_injection(self):
+        self.assertEqual(checkouts_that_keep_credentials(INSTALLERS.text), [])
+        self.assertGreaterEqual(len(re.findall(r"uses: actions/checkout@", INSTALLERS.text)), 4)
+        lines = [l for l in INSTALLERS.text.splitlines() if re.match(r"^\s+(- )?uses: ", l)]
+        self.assertGreaterEqual(len(lines), 10)
+        for line in lines:
+            self.assertRegex(line.strip(), r"^(- )?uses: [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40} # v\d+(\.\d+){0,2}$", line.strip())
+        for job_id, job in INSTALLERS.doc["jobs"].items():
+            for step in job.get("steps", []):
+                script = step.get("run", "")
+                self.assertNotIn("${{", script, "%s: expression inside run script (pass via env)" % job_id)
+                self.assertNotRegex(script, r"(curl|wget)[^\n|]*\|\s*(ba|z)?sh\b", job_id)
+        macos_text = "\n".join(step.get("run", "") for step in INSTALLERS.doc["jobs"]["macos"]["steps"])
+        self.assertIn("shasum -a 256 -c -", macos_text)
+
+    def test_three_os_builds_are_release_dry_run_and_only_publish_job_uploads_to_ants_dist(self):
+        jobs = INSTALLERS.doc["jobs"]
+        self.assertEqual(set(jobs), {"plan", "windows", "macos", "linux", "publish"})
+        for os_job in ("windows", "macos", "linux"):
+            self.assertEqual(jobs[os_job]["needs"], "plan", os_job)
+            text = "\n".join(step.get("run", "") for step in jobs[os_job]["steps"])
+            self.assertIn("-DANTS_RELEASE_BUILD=ON", text, os_job)
+            self.assertIn("--publish never", text, os_job)
+            self.assertNotIn("ANTS_DIST_TOKEN", "\n".join(code_lines(INSTALLERS, os_job)), os_job)
+            self.assertNotIn("secrets.", "\n".join(code_lines(INSTALLERS, os_job)), os_job)
+        win_text = "\n".join(step.get("run", "") for step in jobs["windows"]["steps"])
+        self.assertIn("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded", win_text)
+        self.assertIn("dumpbin", win_text)
+        for dll in ("ants.exe", "SDL2.dll", "SDL2_ttf.dll"):
+            self.assertIn(dll, win_text)
+        self.assertIn("build/src/ants_app/Release", win_text)
+
+        pub = jobs["publish"]
+        self.assertEqual(set(pub["needs"]), {"plan", "windows", "macos", "linux"})
+        pub_steps = pub["steps"]
+        upload_steps = [s for s in pub_steps if "gh release upload" in s.get("run", "")]
+        self.assertEqual(len(upload_steps), 1)
+        upload = upload_steps[0]
+        self.assertIn("inputs.publish", str(upload.get("if", "")))
+        self.assertEqual(upload.get("env", {}).get("GH_TOKEN"), "${{ secrets.ANTS_DIST_TOKEN }}")
+        self.assertEqual(upload.get("env", {}).get("DIST_REPO"), "dchadd427/ants-dist")
+        self.assertIn('if [ -z "$GH_TOKEN" ]', upload["run"])
+        for step in pub_steps:
+            self.assertNotRegex(step.get("run", ""), r"\b(cmake|ninja|make|msbuild|electron-builder)\b", "publish job builds nothing")
 
 
 class TheCiMachinesHavePyYAML(unittest.TestCase):

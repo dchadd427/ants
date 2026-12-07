@@ -154,7 +154,7 @@ int fake_thumbnailer(int argc, char** argv) {
         png[1] = 'G';                                                  // (a frame like a PNG's, not the signature of one)
         write_file(out, png);
     } else if (mode == "wide") {
-        write_file(out, framed_png(301, 10));
+        write_file(out, framed_png(MapPictures::kMaxSide + 1, 10));
     } else if (mode == "heavy") {
         write_file(out, framed_png(10, 10, MapPictures::kMaxPictureBytes + 1));
     } else if (mode == "nothing") {
@@ -231,6 +231,75 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(MapPictures::stem_of("/x/" + std::string(65, 'a') + ".lvl"), std::string());
     } TEST_END();
 
+    TEST_CASE("MP1.1b 640x640 HD limits, version 2 invalidation, and --size 640 argument forwarding for 3D previewers") {
+        ASSERT_EQ(MapPictures::kMaxSide, 640);
+        ASSERT_EQ(MapPictures::kMaxPictureBytes, size_t{2u * 1024u * 1024u});
+        ASSERT_EQ(MapPictures::kPictureVersion, 2);
+
+        ASSERT_TRUE(MapPictures::is_3d_preview_program("/usr/local/bin/ants_thumb_3d"));
+        ASSERT_TRUE(MapPictures::is_3d_preview_program("/usr/local/share/ants/tools/render_map_preview_3d.py"));
+        ASSERT_TRUE(MapPictures::is_3d_preview_program("C:\\repo\\tools\\render_map_preview_3d.py"));
+        ASSERT_FALSE(MapPictures::is_3d_preview_program("/usr/local/bin/ants_thumb"));
+        ASSERT_FALSE(MapPictures::is_3d_preview_program(""));
+
+        MapPicturesConfig cfg;
+        cfg.program = "/usr/local/bin/ants_thumb_3d";
+        cfg.archive = "/usr/local/share/ants/mapmaker_atlas_3d/atlas.json";
+        cfg.memory_mb = 1536;
+        cfg.timeout_ms = 30000;
+        const std::vector<std::string> args_3d = MapPictures::build_program_args(cfg, "/tmp/out.tmp", "/maps/TREASURE.LVL");
+        const auto size_it = std::find(args_3d.begin(), args_3d.end(), "--size");
+        ASSERT_TRUE(size_it != args_3d.end() && std::next(size_it) != args_3d.end() && *std::next(size_it) == "640");
+        ASSERT_EQ(args_3d.back(), std::string("/maps/TREASURE.LVL"));
+
+        cfg.program = "/usr/local/bin/ants_thumb";
+        const std::vector<std::string> args_legacy = MapPictures::build_program_args(cfg, "/tmp/out.tmp", "/maps/TREASURE.LVL");
+        ASSERT_TRUE(std::find(args_legacy.begin(), args_legacy.end(), "--size") == args_legacy.end());
+        ASSERT_EQ(args_legacy.size(), size_t{10});
+
+        TempDir dir;
+        const fs::path folder = dir.path / "pictures";
+        fs::create_directories(folder);
+        write_file(folder / "version", std::to_string(MapPictures::kPictureVersion) + "\n");
+        const std::string ok_hd = framed_png(640, 640);
+        const std::string ok_320 = framed_png(320, 320);
+        const std::string ok_large = framed_png(640, 640, 1200u * 1024u);
+        write_file(folder / "ok-hd.png", ok_hd);
+        write_file(folder / "ok-320.png", ok_320);
+        write_file(folder / "ok-large.png", ok_large);
+        write_file(folder / "too-wide.png", framed_png(641, 640));
+        write_file(folder / "too-tall.png", framed_png(640, 641));
+        write_file(folder / "too-heavy.png", framed_png(640, 640, MapPictures::kMaxPictureBytes + 1u));
+        {
+            MapPicturesConfig pc;
+            pc.dir = folder.string();
+            MapPictures pics(pc);
+            std::string why;
+            ASSERT_TRUE(pics.open(why));
+            ASSERT_EQ(pics.made(), size_t{3});
+            ASSERT_TRUE(pics.ready((dir.path / "ok-hd.lvl").string()));
+            ASSERT_TRUE(pics.ready((dir.path / "ok-320.lvl").string()));
+            ASSERT_TRUE(pics.ready((dir.path / "ok-large.lvl").string()));
+            ASSERT_EQ(pics.get((dir.path / "ok-hd.lvl").string()), ok_hd);
+            ASSERT_EQ(pics.get((dir.path / "ok-large.lvl").string()), ok_large);
+            ASSERT_FALSE(fs::exists(folder / "too-wide.png"));
+            ASSERT_FALSE(fs::exists(folder / "too-tall.png"));
+            ASSERT_FALSE(fs::exists(folder / "too-heavy.png"));
+        }
+        // Version 1 folder is invalidated and upgraded to version 2
+        write_file(folder / "version", "1\n");
+        {
+            MapPicturesConfig pc;
+            pc.dir = folder.string();
+            MapPictures pics(pc);
+            std::string why;
+            ASSERT_TRUE(pics.open(why));
+            ASSERT_EQ(pics.made(), size_t{0});
+            ASSERT_FALSE(fs::exists(folder / "ok-hd.png"));
+            ASSERT_EQ(read_file(folder / "version"), std::string("2\n"));
+        }
+    } TEST_END();
+
 #if defined(_WIN32)
     TEST_CASE("MP1.2 On this platform no process is started: the pictures that are in the folder are served, none is made, and the log says so") {
         PictureRig rig;
@@ -245,9 +314,9 @@ int main(int argc, char* argv[]) {
         TempDir dir;
         const fs::path folder = dir.path / "pictures";
         fs::create_directories(folder);
-        write_file(folder / "version", "1\n");
-        write_file(folder / "good-one.png", framed_png(300, 150));
-        write_file(folder / "wide-one.png", framed_png(301, 150));
+        write_file(folder / "version", "2\n");
+        write_file(folder / "good-one.png", framed_png(640, 320));
+        write_file(folder / "wide-one.png", framed_png(641, 150));
         write_file(folder / "not-one.png", "text");
         write_file(folder / "half.tmp", "x");
         write_file(folder / "half.err", "x");
@@ -268,15 +337,15 @@ int main(int argc, char* argv[]) {
             struct stat st {};
             ASSERT_TRUE(stat(folder.c_str(), &st) == 0 && (st.st_mode & 0777) == 0700);
             ASSERT_TRUE(p.ready((dir.path / "good-one.lvl").string()));
-            ASSERT_EQ(p.get((dir.path / "good-one.lvl").string()), framed_png(300, 150));
+            ASSERT_EQ(p.get((dir.path / "good-one.lvl").string()), framed_png(640, 320));
         }
-        write_file(folder / "version", "0\n");                                         // (another look: every picture is made again)
+        write_file(folder / "version", "1\n");                                         // (another look: every picture is made again)
         MapPictures q(c);
         std::string why;
         ASSERT_TRUE(q.open(why));
         ASSERT_EQ(q.made(), size_t{0});
         ASSERT_FALSE(fs::exists(folder / "good-one.png"));
-        ASSERT_EQ(read_file(folder / "version"), std::string("1\n"));
+        ASSERT_EQ(read_file(folder / "version"), std::string("2\n"));
         MapPicturesConfig none;
         MapPictures r(none);
         ASSERT_FALSE(r.open(why));                                                      // (no folder to keep them in)
@@ -287,7 +356,7 @@ int main(int argc, char* argv[]) {
         for (const int variant : {0, 1, 2}) {
             PictureRig rig("ok", [&](MapPicturesConfig& c) {
                 fs::create_directories(c.dir);
-                write_file(fs::path(c.dir) / "version", "1\n");
+                write_file(fs::path(c.dir) / "version", "2\n");
                 write_file(fs::path(c.dir) / "00000000000000aa.png", framed_png(10, 10));          // (a picture that an earlier run made)
                 if (variant == 0) c.program.clear();
                 if (variant == 1) c.program = (fs::path(c.dir).parent_path() / "no-such-program").string();
@@ -491,7 +560,7 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(rig.run_count(), size_t{2});
     } TEST_END();
 
-    TEST_CASE("MP4.2 A picture maker that is stopped by a signal, ends with no file, or writes what is not a PNG of at most 300 pixels and 512 KiB makes no picture; nothing it wrote stays") {
+    TEST_CASE("MP4.2 A picture maker that is stopped by a signal, ends with no file, or writes what is not a PNG of at most 640 pixels and 2 MiB makes no picture; nothing it wrote stays") {
         for (const char* mode : {"crash", "nothing", "junk", "unsigned", "wide", "heavy"}) {
             PictureRig rig(mode);
             const std::string file = rig.map("bad-output");
@@ -684,8 +753,8 @@ int main(int argc, char* argv[]) {
             ASSERT_TRUE(rig.settle(30000));
             const std::string a = rig.pictures->get(first_file), b = rig.pictures->get(second_file);
             uint32_t w = 0, h = 0;
-            ASSERT_TRUE(size_of_png(a, w, h) && w == 300 && h == 300);
-            ASSERT_TRUE(a.size() > 5000 && a.size() < 200000);
+            ASSERT_TRUE(size_of_png(a, w, h) && w == h && w >= 300 && w <= static_cast<uint32_t>(MapPictures::kMaxSide));
+            ASSERT_TRUE(a.size() > 5000 && a.size() <= MapPictures::kMaxPictureBytes);
             ASSERT_EQ(a, b);                                                             // (the same map, the same bytes: the picture does not depend on when or where it was made)
             ASSERT_EQ(rig.pictures->failures(), size_t{0});
             ASSERT_TRUE(took < 20000);
@@ -702,8 +771,8 @@ int main(int argc, char* argv[]) {
             rig.pictures->want(big_file);
             ASSERT_TRUE(rig.settle(60000));
             uint32_t w = 0, h = 0;
-            ASSERT_TRUE(size_of_png(rig.pictures->get(wide_file), w, h) && w == 300 && h == 300);
-            ASSERT_TRUE(size_of_png(rig.pictures->get(big_file), w, h) && w == 300 && h == 300);
+            ASSERT_TRUE(size_of_png(rig.pictures->get(wide_file), w, h) && w == h && w >= 300 && w <= static_cast<uint32_t>(MapPictures::kMaxSide));
+            ASSERT_TRUE(size_of_png(rig.pictures->get(big_file), w, h) && w == h && w >= 300 && w <= static_cast<uint32_t>(MapPictures::kMaxSide));
             ASSERT_EQ(rig.pictures->failures(), size_t{0});
         } TEST_END();
 
@@ -746,7 +815,7 @@ int main(int argc, char* argv[]) {
             ASSERT_TRUE(!fs::exists(limited) || fs::file_size(limited) == 0);
             ASSERT_EQ(std::system((common + "\"" + free_run.string() + "\" --memory-mb 1536 \"" + tiny + "\" > /dev/null 2>&1").c_str()), 0);
             uint32_t w = 0, h = 0;
-            ASSERT_TRUE(size_of_png(read_file(free_run), w, h) && w == 300 && h == 300);
+            ASSERT_TRUE(size_of_png(read_file(free_run), w, h) && w == h && w >= 300 && w <= static_cast<uint32_t>(MapPictures::kMaxSide));
         } TEST_END();
 
         // what this kernel and this container allow, asked by the test itself: the program must then have it (a program that took nothing away would otherwise pass as "not available here")
@@ -783,7 +852,7 @@ int main(int argc, char* argv[]) {
             if (seccomp_here) ASSERT_TRUE(said.find("seccomp") != std::string::npos);
             ASSERT_EQ(std::system((common + "\"" + (fs::path(maps_dir()) / "TINY.LVL").string() + "\" > /dev/null 2>&1").c_str()), 0);
             uint32_t w = 0, h = 0;
-            ASSERT_TRUE(size_of_png(read_file(dir.path / "out.png"), w, h) && w == 300 && h == 300);
+            ASSERT_TRUE(size_of_png(read_file(dir.path / "out.png"), w, h) && w == h && w >= 300 && w <= static_cast<uint32_t>(MapPictures::kMaxSide));
         } TEST_END();
 #endif
     }

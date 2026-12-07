@@ -47,7 +47,7 @@
   }
 
   const ELECTRON_SAFE_FILE_PREVIEW_RE =
-    /^file:\/\/\/[^\0?#]*(?:\/assets\/ui_3d\/map_previews_3d\/|\/web\/front\/|\/Community-Maps\/previews\/)[^\/\\?#]+\.(?:png|webp|jpg|jpeg)$/i;
+    /^file:\/\/\/[^\0?#]*(?:(?:\/assets\/ui_3d\/map_previews_3d\/|\/web\/front\/|\/Community-Maps\/previews\/)[^\/\\?#]+\.(?:png|webp|jpg|jpeg)|\/maps-cache\/thumbs\/[0-9a-f]{16}_\d+\.(?:png|webp))$/i;
 
   function isElectronContext() {
     return Boolean(root && typeof root.antsBridge === 'object' && root.antsBridge !== null);

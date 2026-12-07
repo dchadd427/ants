@@ -52,6 +52,7 @@ add_library(ants_app STATIC
     render3d/vfx_3d.cpp
     render3d/renderer_3d.cpp
     render3d/renderer_3d_showcase.cpp
+    render3d/start_backdrop_mood.cpp
     renderer.cpp
     renderer_textures.cpp
     renderer_health.cpp
@@ -99,6 +100,8 @@ add_library(ants_app STATIC
     map_select.cpp
     map_select_wide.cpp
     map_select_3d.cpp
+    map_select_3d_colors.cpp
+    map_select_3d_preview.cpp
     map_select_3d_render.cpp
     options_state.cpp
     game_menu_panel.cpp
@@ -121,9 +124,11 @@ add_library(ants_app STATIC
     http_client.cpp
     lobby_directory.cpp
     hub_client.cpp
+    hub_protocol.cpp
     hub_token_store.cpp
     application.cpp
     application_args.cpp
+    application_colors.cpp
     application_match.cpp
     application_input.cpp
     application_sim.cpp
@@ -135,6 +140,7 @@ add_library(ants_app STATIC
     auto_camera.cpp
     others_view.cpp
     application_maps.cpp
+    map_catalog_client.cpp
     map_fetch.cpp
     application_touch.cpp
     application_view.cpp

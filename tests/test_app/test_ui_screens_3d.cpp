@@ -7,13 +7,17 @@
 #include "ants_app/gl_api.hpp"
 #include "ants_app/hub_chat_panel_3d.hpp"
 #include "ants_app/hud.hpp"
+#include "ants_app/lobby_directory.hpp"
 #include "ants_app/map_preview.hpp"
 #include "ants_app/map_select_3d.hpp"
 #include "ants_app/menu_backdrop_3d.hpp"
 #include "ants_app/online_lobbies_3d.hpp"
 #include "ants_app/png_decode.hpp"
 #include "ants_app/render3d/camera_3d.hpp"
+#include "ants_app/render3d/gl_shader.hpp"
 #include "ants_app/render3d/model_pack.hpp"
+#include "ants_app/render3d/renderer_3d.hpp"
+#include "ants_app/render3d/start_backdrop_mood.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_app/start_menu_3d.hpp"
 #include "ants_app/ui_transition.hpp"
@@ -33,6 +37,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <set>
 #include <string>
 #include <vector>
@@ -130,9 +135,19 @@ public:
         std::vector<uint8_t> rgba;
     };
 
+    struct SoftParticleCall {
+        float cx{0.0f}, cy{0.0f}, rx{0.0f}, ry{0.0f};
+        ants::assets::ColorRGBA color{};
+        ants::app::ParticleSprite sprite{ants::app::ParticleSprite::GlowOrb};
+        bool additive{false};
+        int32_t origin_x{0};
+        int32_t alpha_scale{255};
+    };
+
     std::vector<std::string> texts;
     std::vector<PngCall> pngs;
     std::vector<RectCall> small_rects;
+    std::vector<SoftParticleCall> soft_particles;
     std::vector<RgbaImageCall> rgba_images;
     int rect_fills{0};
     int last_origin_x{0};
@@ -149,6 +164,12 @@ public:
         }
     }
     void draw_rect(int32_t, int32_t, int32_t, int32_t, ants::assets::ColorRGBA) override {}
+    void draw_soft_particle(float cx, float cy, float rx, float ry,
+                            ants::assets::ColorRGBA c,
+                            ants::app::ParticleSprite sprite,
+                            bool additive) override {
+        soft_particles.push_back(SoftParticleCall{cx, cy, rx, ry, c, sprite, additive, last_origin_x, last_alpha});
+    }
     void draw_text(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA) override { texts.push_back(text); }
     void draw_text(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA, ants::app::FontSize) override {
         texts.push_back(text);
@@ -189,6 +210,7 @@ public:
         texts.clear();
         pngs.clear();
         small_rects.clear();
+        soft_particles.clear();
         rgba_images.clear();
         rect_fills = 0;
     }
@@ -304,6 +326,152 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(backdrop.is_active());
     } TEST_END();
 
+    // 2b. Start-Screen-only diurnal sky mood math, timelapse randomization, isolation, CLI, and GLSL ES 300 es preprocess
+    TEST_CASE("StartBackdropMood diurnal cycle, StartMenu-only isolation, timelapse randomization, CLI, and GLSL ES 300 es checks") {
+        using namespace ants::app::render3d;
+
+        // Phase wrapping & edge cases
+        ASSERT_NEAR(wrap_start_backdrop_phase(0.0f), 0.0f, 1e-6f);
+        ASSERT_NEAR(wrap_start_backdrop_phase(1.0f), 0.0f, 1e-6f);
+        ASSERT_NEAR(wrap_start_backdrop_phase(-0.25f), 0.75f, 1e-5f);
+        ASSERT_NEAR(wrap_start_backdrop_phase(2.35f), 0.35f, 1e-5f);
+        ASSERT_NEAR(wrap_start_backdrop_phase(std::numeric_limits<float>::quiet_NaN()), 0.0f, 1e-6f);
+        ASSERT_NEAR(wrap_start_backdrop_phase(std::numeric_limits<float>::infinity()), 0.0f, 1e-6f);
+
+        // Cyclic continuity, unit directions, non-negative finite colors, and no pitch-black night across 360 samples
+        auto vec3_len = [](const float v[3]) {
+            return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        };
+        const StartBackdropMood m_start = evaluate_start_backdrop_mood(0.0f);
+        StartBackdropMood prev = m_start;
+        for (int i = 1; i <= 360; ++i) {
+            const float ph = static_cast<float>(i) / 360.0f;
+            const StartBackdropMood cur = evaluate_start_backdrop_mood(ph);
+            ASSERT_NEAR(vec3_len(cur.terrain.key_dir), 1.0f, 1e-4f);
+            ASSERT_NEAR(vec3_len(cur.terrain.fill_dir), 1.0f, 1e-4f);
+            ASSERT_NEAR(vec3_len(cur.rim_dir), 1.0f, 1e-4f);
+            ASSERT_NEAR(vec3_len(cur.sun_dir), 1.0f, 1e-4f);
+            ASSERT_GT(cur.terrain.key_dir[1], 0.25f);      // Sun/glow always casts coherent ground lighting
+            ASSERT_GT(cur.terrain.key_color[0], 2.0f);     // Never pitch-black night
+            for (int c = 0; c < 3; ++c) {
+                ASSERT_TRUE(std::isfinite(cur.sky_zenith[c]) && cur.sky_zenith[c] >= 0.0f);
+                ASSERT_TRUE(std::isfinite(cur.sky_mid[c]) && cur.sky_mid[c] >= 0.0f);
+                ASSERT_TRUE(std::isfinite(cur.horizon_cool[c]) && cur.horizon_cool[c] >= 0.0f);
+                ASSERT_TRUE(std::isfinite(cur.horizon_warm[c]) && cur.horizon_warm[c] >= 0.0f);
+                ASSERT_TRUE(std::isfinite(cur.fog_color_srgb[c]) && cur.fog_color_srgb[c] >= 0.0f && cur.fog_color_srgb[c] <= 1.0f);
+                ASSERT_LT(std::fabs(cur.sky_zenith[c] - prev.sky_zenith[c]), 0.08f);
+                ASSERT_LT(std::fabs(cur.horizon_warm[c] - prev.horizon_warm[c]), 0.14f);
+                ASSERT_LT(std::fabs(cur.fog_color_srgb[c] - prev.fog_color_srgb[c]), 0.06f);
+            }
+            for (int k = 0; k < 4; ++k) {
+                ASSERT_TRUE(std::isfinite(cur.atmosphere_params[k]) && cur.atmosphere_params[k] >= 0.0f);
+            }
+            prev = cur;
+        }
+        // Seamless cyclic wrap at 1.0 -> 0.0
+        for (int c = 0; c < 3; ++c) {
+            ASSERT_NEAR(prev.sky_zenith[c], m_start.sky_zenith[c], 1e-5f);
+            ASSERT_NEAR(prev.fog_color_srgb[c], m_start.fog_color_srgb[c], 1e-5f);
+        }
+
+        // Canonical moods reflect approved Bright Day, Golden Sunset, Twilight Dusk, and Warm Dawn signatures
+        const StartBackdropMood m_day = evaluate_start_backdrop_mood(kStartBackdropPhaseDay);
+        const StartBackdropMood m_sunset = evaluate_start_backdrop_mood(kStartBackdropPhaseSunset);
+        const StartBackdropMood m_twilight = evaluate_start_backdrop_mood(kStartBackdropPhaseTwilight);
+        const StartBackdropMood m_dawn = evaluate_start_backdrop_mood(kStartBackdropPhaseDawn);
+        ASSERT_GT(m_day.sky_zenith[2], m_day.sky_zenith[0] * 3.0f);
+        ASSERT_GT(m_day.sun_dir[1], 0.22f);
+        ASSERT_NEAR(m_day.atmosphere_params[1], 0.0f, 1e-4f);       // No daytime city lights
+        ASSERT_NEAR(m_day.atmosphere_params[2], 0.0f, 1e-4f);       // No daytime stars
+        ASSERT_GT(m_sunset.horizon_warm[0], m_sunset.horizon_warm[2] * 3.0f);
+        ASSERT_GT(m_sunset.terrain.key_color[0], m_sunset.terrain.key_color[2] * 2.5f);
+        ASSERT_LT(m_sunset.sun_dir[1], m_day.sun_dir[1]);
+        ASSERT_NEAR(m_twilight.atmosphere_params[0], 0.0f, 1e-4f);  // Horizon afterglow only in Twilight
+        ASSERT_GE(m_twilight.atmosphere_params[1], 0.95f);          // Warm glowing city windows
+        ASSERT_GE(m_twilight.atmosphere_params[2], 0.95f);          // Upper-sky stars
+        ASSERT_GT(m_dawn.atmosphere_params[0], 0.80f);
+
+        // Strict isolation: StartMenu enables start_backdrop; OnlineLobbies, MapSelect, and default FlyoverCamera3D disable it
+        const FlyoverCamera3D default_fly{};
+        ASSERT_FALSE(default_fly.active);
+        ASSERT_FALSE(default_fly.start_backdrop.enabled);
+
+        const std::string treasure_path = std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL";
+        ants::app::ui_3d::MenuBackdrop3D backdrop;
+
+        // Randomized starting phase on fresh StartMenu activations
+        std::set<int> random_buckets;
+        for (int trial = 0; trial < 8; ++trial) {
+            backdrop.deactivate();
+            ASSERT_TRUE(backdrop.activate(treasure_path, ants::app::ui_3d::MenuBackdrop3D::Mode::StartMenu));
+            const float p = backdrop.diurnal_phase();
+            ASSERT_GE(p, 0.0f);
+            ASSERT_LT(p, 1.0f);
+            random_buckets.insert(static_cast<int>(p * 1000.0f));
+        }
+        ASSERT_GT(random_buckets.size(), size_t{2});
+
+        // Deterministic unlocked start phase advances continuously like a timelapse (~135s full loop)
+        backdrop.set_diurnal_phase(0.99f, false);
+        ASSERT_FALSE(backdrop.diurnal_phase_locked());
+        const auto cam_start = backdrop.current_flyover_camera();
+        ASSERT_TRUE(cam_start.start_backdrop.enabled);
+        ASSERT_NEAR(cam_start.start_backdrop.diurnal_phase, 0.99f, 1e-5f);
+        for (int s = 0; s < 30; ++s) backdrop.update(0.10f);  // +3.0 s -> wraps past 1.0 into ~0.012
+        ASSERT_LT(backdrop.diurnal_phase(), 0.10f);
+        ASSERT_GT(backdrop.diurnal_phase(), 0.005f);
+
+        // Locked deterministic override freezes diurnal phase while still orbiting camera
+        backdrop.set_diurnal_phase(kStartBackdropPhaseTwilight, true);
+        ASSERT_TRUE(backdrop.diurnal_phase_locked());
+        backdrop.update(0.10f);
+        ASSERT_NEAR(backdrop.diurnal_phase(), kStartBackdropPhaseTwilight, 1e-6f);
+
+        // OnlineLobbies and MapSelect MUST disable start_backdrop and never mutate diurnal phase
+        backdrop.clear_diurnal_phase_lock();
+        backdrop.set_diurnal_phase(kStartBackdropPhaseSunset, false);
+        backdrop.activate(treasure_path, ants::app::ui_3d::MenuBackdrop3D::Mode::OnlineLobbies);
+        const auto cam_lobbies = backdrop.current_flyover_camera();
+        ASSERT_TRUE(cam_lobbies.active);
+        ASSERT_FALSE(cam_lobbies.start_backdrop.enabled);
+        backdrop.update(0.10f);
+        ASSERT_NEAR(backdrop.diurnal_phase(), kStartBackdropPhaseSunset, 1e-6f);
+
+        backdrop.set_mode(ants::app::ui_3d::MenuBackdrop3D::Mode::MapSelect);
+        const auto cam_select = backdrop.current_flyover_camera();
+        ASSERT_TRUE(cam_select.active);
+        ASSERT_FALSE(cam_select.start_backdrop.enabled);
+        backdrop.update(0.10f);
+        ASSERT_NEAR(backdrop.diurnal_phase(), kStartBackdropPhaseSunset, 1e-6f);
+        backdrop.deactivate();
+
+        // CLI --start-sky-phase parsing & validation
+        const auto cli_ok = parse_cli({"--start-menu", "--start-sky-phase", "0.40"});
+        ASSERT_TRUE(cli_ok.startup_error.empty());
+        ASSERT_TRUE(cli_ok.start_sky_phase_given);
+        ASSERT_NEAR(cli_ok.start_sky_phase, 0.40f, 1e-5f);
+        const auto cli_oob = parse_cli({"--start-sky-phase", "1.5"});
+        ASSERT_FALSE(cli_oob.startup_error.empty());
+        const auto cli_bad = parse_cli({"--start-sky-phase", "dusk"});
+        ASSERT_FALSE(cli_bad.startup_error.empty());
+        const auto cli_missing = parse_cli({"--start-sky-phase"});
+        ASSERT_FALSE(cli_missing.startup_error.empty());
+
+        // GLSL 330 Core & WebGL2 GLSL ES 300 es preprocessing checks on real Start Menu sky shaders
+        const std::string vs_es = preprocess_glsl(Renderer3D::start_backdrop_sky_vs_source(), ShaderStage::Vertex, true);
+        const std::string fs_es = preprocess_glsl(Renderer3D::start_backdrop_sky_fs_source(), ShaderStage::Fragment, true);
+        const std::string fs_gl = preprocess_glsl(Renderer3D::start_backdrop_sky_fs_source(), ShaderStage::Fragment, false);
+        ASSERT_TRUE(vs_es.rfind("#version 300 es\n", 0) == 0);
+        ASSERT_TRUE(fs_es.rfind("#version 300 es\n", 0) == 0);
+        ASSERT_TRUE(fs_gl.rfind("#version 330 core\n", 0) == 0);
+        ASSERT_TRUE(fs_es.find("precision highp float;") != std::string::npos);
+        ASSERT_TRUE(fs_es.find("#define ANTS_WEBGL 1") != std::string::npos);
+        ASSERT_TRUE(fs_es.find("#ifndef ANTS_WEBGL") != std::string::npos);
+        ASSERT_TRUE(fs_es.find("gl_FragColor") == std::string::npos);
+        ASSERT_TRUE(fs_es.find("texture2D") == std::string::npos);
+        ASSERT_EQ(fs_es.find("#version", 16u), std::string::npos);
+    } TEST_END();
+
     // 3. Branded 3D Start Menu (actions, Rejoin, hover glow, NO "3D Remake")
     TEST_CASE("StartMenu3D draws clean ANTS logo, dark-glass button stack, optional Rejoin, and sub-panels") {
         ants::app::StartMenu base;
@@ -322,7 +490,7 @@ int main(int argc, char* argv[]) {
 
         RecordingRenderer rec;
         ui.render(rec, 960, 540, base, true);
-        ASSERT_TRUE(rec.has_text("Single Player"));
+        ASSERT_TRUE(rec.has_text("Play Offline"));
         ASSERT_TRUE(rec.has_text("Host Online"));
         ASSERT_TRUE(rec.has_text("Join with Code"));
         ASSERT_TRUE(rec.has_text("Options"));
@@ -729,21 +897,23 @@ int main(int argc, char* argv[]) {
         ms.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps", "", tmp_comm.string());
         ms.enter(false);
 
-        // Official map (TREASURE.LVL) via MapSelect3D::render() -> preview_for() loads pre-rendered 3D PNG cleanly
+        // Official map (TREASURE.LVL) via MapSelect3D::render() draws native-res GPU PNG centered square (no 185px CPU squash)
         ASSERT_TRUE(ms.select_by_filename("TREASURE.LVL"));
         RecordingRenderer rec;
         ms.render(rec, meta, 960, 540);
-        ASSERT_EQ(rec.rgba_images.size(), size_t{1});
-        verify_non_black_preview(rec.rgba_images[0].rgba, rec.rgba_images[0].w, rec.rgba_images[0].h);
-        const std::vector<uint8_t> official_rgba = rec.rgba_images[0].rgba;
+        ASSERT_EQ(rec.rgba_images.size(), size_t{0});
+        ASSERT_EQ(rec.pngs.size(), size_t{1});
+        ASSERT_TRUE(rec.pngs[0].path.find("preview_treasure.png") != std::string::npos);
+        ASSERT_EQ(rec.pngs[0].dw, rec.pngs[0].dh);
+        ASSERT_GT(rec.pngs[0].dw, 150);
 
         // Synthetic / community map (no pre-rendered PNG) via MapSelect3D::render() -> preview_for() -> render_map_preview_3d_in_box()
         ASSERT_TRUE(ms.select_by_filename("SYNTH_CUSTOM_ARENA.LVL"));
         rec.clear();
         ms.render(rec, meta, 960, 540);
+        ASSERT_EQ(rec.pngs.size(), size_t{0});
         ASSERT_EQ(rec.rgba_images.size(), size_t{1});
         verify_non_black_preview(rec.rgba_images[0].rgba, rec.rgba_images[0].w, rec.rgba_images[0].h);
-        ASSERT_TRUE(rec.rgba_images[0].rgba != official_rgba);
 
         // Real community map from Community-Maps/ (when present) renders non-black with zero CHD dependency
         {
@@ -865,12 +1035,13 @@ int main(int argc, char* argv[]) {
         ASSERT_GT(vig.vignette_alpha(), uint8_t{160});
     } TEST_END();
 
-    // 5b. Live LogoDirtParticles (pre-warm, determinism, bounds, alpha, StartMenu3D sync)
+    // 5b. Live LogoDirtParticles (pre-warm, determinism, bounds, alpha, sub-pixel motion, 2-pass StartMenu3D sync)
     TEST_CASE("LogoDirtParticles pre-warms deterministically, advances/respawns within logo bounds, and syncs StartMenu3D transitions") {
         ants::app::ui_3d::LogoDirtParticles a, b;
         a.reset(true);
         b.reset(true);
         ASSERT_EQ(a.count(), ants::app::ui_3d::LogoDirtParticles::kParticleCount);
+        ASSERT_EQ(a.count(), size_t{48});
         ASSERT_GE(a.elapsed_seconds(), 3.49f);
         ASSERT_GT(a.respawn_count(), uint64_t{0});
         for (size_t i = 0; i < a.count(); ++i) {
@@ -880,22 +1051,40 @@ int main(int argc, char* argv[]) {
 
         const ants::app::LayoutRect logo_rect{39, 45, 307, 105};
         const int32_t max_bottom_y = 177;
-        size_t visible_crumbs = 0u, visible_motes = 0u;
+        size_t visible_pebbles = 0u, visible_orbs = 0u, visible_stars = 0u;
+        size_t subpixel_positions = 0u;
         for (const auto& p : a.particles()) {
-            ants::app::ui_3d::LogoParticleQuad q{};
-            if (!a.evaluate_quad(p, logo_rect, max_bottom_y, q)) continue;
-            ASSERT_GE(q.x, logo_rect.x - 40);
-            ASSERT_LE(q.x + q.w, logo_rect.right() + 45);
-            ASSERT_GE(q.y, 2);
-            ASSERT_LE(q.y + q.h, max_bottom_y);
-            if (q.kind == ants::app::ui_3d::LogoParticleKind::DirtCrumb) {
-                ++visible_crumbs; ASSERT_GE(q.w, 2); ASSERT_LE(q.w, 3);
+            ants::app::ui_3d::LogoParticleDraw d{};
+            if (!a.evaluate_particle(p, logo_rect, max_bottom_y, d)) continue;
+            ASSERT_GE(d.cx - d.rx, static_cast<float>(logo_rect.x - 56));
+            ASSERT_LE(d.cx + d.rx, static_cast<float>(logo_rect.right() + 62));
+            ASSERT_GE(d.cy - d.ry, 1.0f);
+            ASSERT_LE(d.cy + d.ry, static_cast<float>(max_bottom_y) + 0.01f);
+            if (std::fabs(d.cx - std::round(d.cx)) > 0.02f || std::fabs(d.cy - std::round(d.cy)) > 0.02f) {
+                ++subpixel_positions;
+            }
+            if (d.kind == ants::app::ui_3d::LogoParticleKind::SoftPebble) {
+                ++visible_pebbles;
+                ASSERT_FALSE(d.additive);
+                ASSERT_GE(d.rx, 0.9f);
+                ASSERT_LE(d.rx, 3.8f);
+            } else if (d.kind == ants::app::ui_3d::LogoParticleKind::GlowOrb) {
+                ++visible_orbs;
+                ASSERT_TRUE(d.additive);
+                ASSERT_GE(d.rx, 2.5f);
+                ASSERT_LE(d.rx, 8.2f);
             } else {
-                ++visible_motes; ASSERT_GE(q.w, 1); ASSERT_LE(q.w, 2); ASSERT_LE(q.a, uint8_t{135});
+                ++visible_stars;
+                ASSERT_EQ(d.kind, ants::app::ui_3d::LogoParticleKind::SparkleStar);
+                ASSERT_TRUE(d.additive);
+                ASSERT_GE(d.rx, 3.2f);
+                ASSERT_LE(d.rx, 9.6f);
             }
         }
-        ASSERT_GE(visible_crumbs, size_t{8});
-        ASSERT_GE(visible_motes, size_t{6});
+        ASSERT_GE(visible_pebbles, size_t{5});
+        ASSERT_GE(visible_orbs, size_t{10});
+        ASSERT_GE(visible_stars, size_t{5});
+        ASSERT_GT(subpixel_positions, size_t{10});
 
         // Advance simulation and verify motion + continuous respawning + clean alpha fade-in/out.
         const auto snap0 = a.particles();
@@ -914,31 +1103,50 @@ int main(int argc, char* argv[]) {
         ASSERT_GT(mid_a, uint8_t{120});
         fade_test.age = fade_test.lifetime * 0.96f; ASSERT_LT(a.compute_alpha(fade_test), mid_a / 4u);
 
-        // StartMenu3D wires pre-warmed particles on frame 1, respects transition alpha/slide, and stays above Single Player.
+        // StartMenu3D wires pre-warmed soft particles on frame 1, respects transition alpha/slide, stays above Single Player,
+        // and strictly batches alpha pebbles before additive orbs/sparkles (2-pass GPU draw order).
         ants::app::StartMenu base; base.set_wide_layout(true);
         ants::app::ui_3d::StartMenu3D sm3d; sm3d.enter(base, true);
         RecordingRenderer rec;
         sm3d.render(rec, 960, 540, base, true);
-        ASSERT_EQ(rec.small_rects.size(), size_t{0});  // panel_alpha == 0 at transition start
+        ASSERT_EQ(rec.soft_particles.size(), size_t{0});  // panel_alpha == 0 at transition start
 
         sm3d.update(0.10f, base); rec.clear(); sm3d.render(rec, 960, 540, base, true);
-        ASSERT_GT(rec.small_rects.size(), size_t{12});
-        ASSERT_NE(rec.small_rects[0].origin_x, 0);
-        ASSERT_GT(rec.small_rects[0].alpha_scale, 0);
-        ASSERT_LT(rec.small_rects[0].alpha_scale, 255);
+        ASSERT_GT(rec.soft_particles.size(), size_t{20});
+        ASSERT_NE(rec.soft_particles[0].origin_x, 0);
+        ASSERT_GT(rec.soft_particles[0].alpha_scale, 0);
+        ASSERT_LT(rec.soft_particles[0].alpha_scale, 255);
 
         ants::app::LayoutRect l_r{}, n_r{}, v_r{};
         std::vector<ants::app::ui_3d::MainButtonLayout> btns;
         sm3d.compute_main_layout(960, 540, base, l_r, btns, n_r, v_r);
-        for (const auto& r : rec.small_rects) ASSERT_LE(r.y + r.h, btns[0].rect.y - 3);
+        bool seen_additive = false;
+        size_t alpha_calls = 0u, additive_calls = 0u;
+        for (const auto& sp : rec.soft_particles) {
+            ASSERT_LE(sp.cy + sp.ry, static_cast<float>(btns[0].rect.y - 3));
+            if (sp.additive) {
+                seen_additive = true;
+                ++additive_calls;
+            } else {
+                ASSERT_FALSE(seen_additive);
+                ASSERT_EQ(sp.sprite, ants::app::ParticleSprite::SoftPebble);
+                ++alpha_calls;
+            }
+        }
+        ASSERT_GT(alpha_calls, size_t{0});
+        ASSERT_GT(additive_calls, size_t{0});
 
-        const auto frame1_rects = rec.small_rects;
+        const auto frame1_particles = rec.soft_particles;
         for (int s = 0; s < 10; ++s) sm3d.update(0.05f, base);
         rec.clear(); sm3d.render(rec, 960, 540, base, true);
-        ASSERT_GT(rec.small_rects.size(), size_t{12});
-        bool any_changed = (rec.small_rects.size() != frame1_rects.size());
-        for (size_t i = 0; !any_changed && i < rec.small_rects.size(); ++i)
-            if (rec.small_rects[i].x != frame1_rects[i].x || rec.small_rects[i].y != frame1_rects[i].y) any_changed = true;
+        ASSERT_GT(rec.soft_particles.size(), size_t{20});
+        bool any_changed = (rec.soft_particles.size() != frame1_particles.size());
+        for (size_t i = 0; !any_changed && i < rec.soft_particles.size(); ++i) {
+            if (std::fabs(rec.soft_particles[i].cx - frame1_particles[i].cx) > 1e-3f ||
+                std::fabs(rec.soft_particles[i].cy - frame1_particles[i].cy) > 1e-3f) {
+                any_changed = true;
+            }
+        }
         ASSERT_TRUE(any_changed);
     } TEST_END();
 
@@ -965,22 +1173,17 @@ int main(int argc, char* argv[]) {
     } TEST_END();
 
     // 7. Live SDL2 OpenGL 3.3 Core integration, instant 3D startup & captures
-    if (!require_gl && is_dummy_driver_env()) {
+    const bool skip_dummy = (!require_gl && is_dummy_driver_env());
+    const std::string models_dir = skip_dummy ? std::string() : ants::app::render3d::discover_models_3d_dir({}, {});
+    if (skip_dummy) {
         std::cout << "  [SKIP] live OpenGL 3D UI screens & fly-in tests skipped under SDL_VIDEODRIVER=dummy\n";
-        std::cout << "test_ui_screens_3d: " << g_test_count << " tests, " << g_assert_count
-                  << " assertions, " << g_test_failures << " failures\n";
-        return g_test_failures == 0 ? 0 : 1;
-    }
-
-    const std::string models_dir = ants::app::render3d::discover_models_3d_dir({}, {});
-    if (models_dir.empty()) {
+    } else if (models_dir.empty()) {
         if (require_gl) {
             std::cerr << "FAIL: --require-gl set but assets/models_3d/ was not found\n";
             return 1;
         }
         std::cout << "  [SKIP] assets/models_3d/ not present; skipping live OpenGL 3D UI screens test\n";
-        return g_test_failures == 0 ? 0 : 1;
-    }
+    } else {
 
     TEST_CASE("Live SDL2 OpenGL 3.3 Core renders StartMenu3D, MapSelect3D + Room Chat, and 1.1s Opening Fly-In") {
         ants::assets::AssetArchive archive;
@@ -1042,6 +1245,7 @@ int main(int argc, char* argv[]) {
         ants::app::ui_3d::MenuBackdrop3D backdrop;
         ASSERT_TRUE(backdrop.activate(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL",
                                       ants::app::ui_3d::MenuBackdrop3D::Mode::StartMenu));
+        backdrop.set_diurnal_phase(ants::app::render3d::kStartBackdropPhaseDay, true);
         backdrop.update(0.05f);
         {
             ants::app::StartMenu sm;
@@ -1066,6 +1270,58 @@ int main(int argc, char* argv[]) {
             }
             renderer.end_frame();
             ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+            // Verify Start Menu diurnal sky/lighting produces distinct zero-error renders at Day, Sunset, and Twilight
+            auto sample_upper_sky_rgb = [&](float phase, const char* label, double& r_avg, double& g_avg, double& b_avg) {
+                backdrop.set_diurnal_phase(phase, true);
+                renderer.begin_frame();
+                ASSERT_TRUE(backdrop.render(renderer, 960, 540));
+                verify_non_blank_gl_frame(label);
+                int32_t ow = 0, oh = 0;
+                renderer.get_output_size(ow, oh);
+                std::vector<uint8_t> px(static_cast<size_t>(ow) * static_cast<size_t>(oh) * 4u, 0u);
+                ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, px.data(), ow * 4));
+                double sr = 0.0, sg = 0.0, sb = 0.0;
+                size_t cnt = 0u;
+                // Sample upper sky band (top 22% across central vista X=35%..65%)
+                const int32_t x0 = (ow * 35) / 100, x1 = (ow * 65) / 100;
+                const int32_t y0 = (oh * 3) / 100, y1 = (oh * 22) / 100;
+                for (int32_t y = y0; y < y1; y += 4) {
+                    for (int32_t x = x0; x < x1; x += 4) {
+                        const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(ow) + static_cast<size_t>(x)) * 4u;
+                        sr += px[idx]; sg += px[idx + 1u]; sb += px[idx + 2u];
+                        ++cnt;
+                    }
+                }
+                ASSERT_GT(cnt, size_t{20});
+                r_avg = sr / static_cast<double>(cnt);
+                g_avg = sg / static_cast<double>(cnt);
+                b_avg = sb / static_cast<double>(cnt);
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            };
+            double day_r = 0, day_g = 0, day_b = 0;
+            double sun_r = 0, sun_g = 0, sun_b = 0;
+            double twi_r = 0, twi_g = 0, twi_b = 0;
+            sample_upper_sky_rgb(ants::app::render3d::kStartBackdropPhaseDay, "StartBackdropDay", day_r, day_g, day_b);
+            sample_upper_sky_rgb(ants::app::render3d::kStartBackdropPhaseSunset, "StartBackdropSunset", sun_r, sun_g, sun_b);
+            sample_upper_sky_rgb(ants::app::render3d::kStartBackdropPhaseTwilight, "StartBackdropTwilight", twi_r, twi_g, twi_b);
+            ASSERT_GT(day_b, day_r * 0.95);        // Bright Day sky is luminous cool blue/sunlit
+            ASSERT_GT(sun_r, sun_b * 1.05);        // Golden Sunset shifts upper sky distinctly warmer
+            ASSERT_LT(twi_g, day_g * 0.72);        // Twilight Dusk deepens upper sky into violet-plum
+            ASSERT_GT(std::fabs(day_r - sun_r) + std::fabs(day_b - sun_b), 25.0);
+            ASSERT_GT(std::fabs(day_g - twi_g) + std::fabs(day_b - twi_b), 45.0);
+
+            // OnlineLobbies mode renders cleanly through original sky_prog_ (start_backdrop disabled) with zero GL errors
+            backdrop.set_mode(ants::app::ui_3d::MenuBackdrop3D::Mode::OnlineLobbies);
+            ASSERT_FALSE(backdrop.current_flyover_camera().start_backdrop.enabled);
+            renderer.begin_frame();
+            ASSERT_TRUE(backdrop.render(renderer, 960, 540));
+            verify_non_blank_gl_frame("OnlineLobbiesBackdrop");
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            backdrop.set_mode(ants::app::ui_3d::MenuBackdrop3D::Mode::StartMenu);
+            backdrop.set_diurnal_phase(ants::app::render3d::kStartBackdropPhaseDay, true);
         }
         capture_start_menu_hover_gl(renderer, backdrop, dump_dir, g_assert_count, g_test_failures);
 
@@ -1277,6 +1533,8 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(app.state(), ants::app::AppState::StartMenu);  // Skipped AppState::Loading!
         ASSERT_TRUE(app.menu_backdrop_3d().is_active());
         ASSERT_TRUE(app.menu_backdrop_3d().bots_running());
+        ASSERT_EQ(app.menu_backdrop_3d().mode(), ants::app::ui_3d::MenuBackdrop3D::Mode::StartMenu);
+        ASSERT_TRUE(app.menu_backdrop_3d().current_flyover_camera().start_backdrop.enabled);
         // 3D mode defaults to wider tactical zoom (series(-2) ~= 0.7071f < 1.0f)
         ASSERT_LT(app.remembered_zoom(), 0.90f);
         ASSERT_NEAR(app.remembered_zoom(), ants::app::zoom::series(-2), 1e-4f);
@@ -1286,6 +1544,7 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(app.state(), ants::app::AppState::Playing);
         ASSERT_FALSE(app.menu_backdrop_3d().is_active());
         ASSERT_FALSE(app.renderer().flyover_camera().active);
+        ASSERT_FALSE(app.renderer().flyover_camera().start_backdrop.enabled);
         ASSERT_TRUE(app.opening_fly_in().active());
         ASSERT_NEAR(app.opening_fly_in().target_zoom(), ants::app::zoom::series(-2), 1e-4f);
         ASSERT_LT(app.opening_fly_in().start_zoom(), app.opening_fly_in().target_zoom());
@@ -1366,6 +1625,7 @@ int main(int argc, char* argv[]) {
         app.shutdown();
         std::filesystem::remove(tmp_ini, ec);
     } TEST_END();
+    }
 
     // 9. ChatRateLimiter (Hub & Room/Match profiles) + HUD::send_chat soft rate-limit notice
     TEST_CASE("ChatRateLimiter enforces Hub and Room/Match budgets and HUD::send_chat posts soft rate-limit feedback") {
@@ -1448,6 +1708,30 @@ int main(int argc, char* argv[]) {
 
         RecordingRenderer rec;
         const ants::app::LayoutRect card{500, 60, 420, 420};
+        // Disconnected default shows amber Offline pill + Retry bar even with chat history
+        bool retried = false;
+        ants::app::ui_3d::HubAccountView offline_acct{};
+        offline_acct.hub_connected = false;
+        offline_acct.connection_status = "Reconnecting in 4s...";
+        offline_acct.on_retry_reconnect = [&]() { retried = true; };
+        panel.set_account(offline_acct);
+        panel.render_panel(rec, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard);
+        ASSERT_TRUE(rec.has_text("ANTS & UNCLES LOBBY"));
+        ASSERT_TRUE(rec.has_text("Offline"));
+        ASSERT_TRUE(rec.has_text("Retry"));
+        const auto olay = ants::app::ui_3d::HubChatPanel3D::compute_layout(
+            card, ants::app::ui_3d::HubChatPanelStyle::DockedCard, false, false, true);
+        ASSERT_TRUE(panel.on_mouse_down(olay.retry_btn.x + 6, olay.retry_btn.y + 4,
+                                        SDL_BUTTON_LEFT, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard));
+        (void)panel.on_mouse_up(olay.retry_btn.x + 6, olay.retry_btn.y + 4,
+                                SDL_BUTTON_LEFT, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard);
+        ASSERT_TRUE(retried);
+
+        // Connected guest shows online count + guest moderation lock
+        ants::app::ui_3d::HubAccountView connected_guest{};
+        connected_guest.hub_connected = true;
+        panel.set_account(connected_guest);
+        rec.clear();
         panel.render_panel(rec, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard);
         ASSERT_TRUE(rec.has_text("ANTS & UNCLES LOBBY"));
         ASSERT_TRUE(rec.has_text("14 Online"));
@@ -1495,6 +1779,7 @@ int main(int argc, char* argv[]) {
 
         // Signed-in Verified Discord pill + rate-limited Hub composer
         ants::app::ui_3d::HubAccountView acct{};
+        acct.hub_connected = true;
         acct.signed_in = true;
         acct.verified = true;
         acct.display_name = "DChadd";
@@ -1526,19 +1811,19 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(panel.active_rate_notice().empty());
     } TEST_END();
 
-    // 11. OnlineLobbies3D browser: Open Public join, Locked Private secrecy, Live Match, Next Available tiles
-    TEST_CASE("OnlineLobbies3D renders cross-play room cards, hides private codes, and handles host/join/code actions") {
+    // 11. OnlineLobbies3D browser (Preview 3): + Quick Host, optional room title, custom public/live titles, private secrecy, NO NEXT AVAILABLE ROOMS
+    TEST_CASE("OnlineLobbies3D renders + Quick Host, optional room title, custom public/live room titles, hides private codes/titles, and omits NEXT AVAILABLE ROOMS") {
         ants::app::ui_3d::OnlineLobbies3D ol;
         ol.enter(false);
         ants::app::ui_3d::LobbyDirectoryView dir{};
         dir.next_host_slot = 5u;
-        dir.next_available_slots = {5u, 6u, 7u};
         dir.open_count = 1u;
         dir.active_count = 3u;
 
         ants::app::ui_3d::LobbyCardView c_pub{};
         c_pub.kind = ants::app::ui_3d::LobbyCardKind::OpenPublic;
         c_pub.slot_number = 1u; c_pub.room_code = "room-1";
+        c_pub.room_title = "Friday Night 2v1v1!";
         c_pub.map_file = "TREASURE.LVL"; c_pub.map_title = "TREASURE";
         c_pub.host_name = "Maya"; c_pub.host_platform = ants::app::ui_3d::HubClientPlatform::Web;
         c_pub.people = 1u; c_pub.capacity = 4u; c_pub.seat_occupied = {true, false, false, false};
@@ -1546,6 +1831,7 @@ int main(int argc, char* argv[]) {
         ants::app::ui_3d::LobbyCardView c_priv{};
         c_priv.kind = ants::app::ui_3d::LobbyCardKind::LockedPrivate;
         c_priv.slot_number = 3u; c_priv.room_code = "p3-secret";
+        c_priv.room_title = "Hidden Clan Scrim";
         c_priv.map_file = "GAUNTLET.LVL"; c_priv.map_title = "GAUNTLET";
         c_priv.host_name = "Kev"; c_priv.host_platform = ants::app::ui_3d::HubClientPlatform::Desktop;
         c_priv.people = 2u; c_priv.capacity = 4u;
@@ -1553,6 +1839,7 @@ int main(int argc, char* argv[]) {
         ants::app::ui_3d::LobbyCardView c_live{};
         c_live.kind = ants::app::ui_3d::LobbyCardKind::LiveMatch;
         c_live.slot_number = 4u; c_live.map_file = "ISLANDS.LVL"; c_live.map_title = "ISLANDS";
+        c_live.room_title = "Weekend Cup Finals";
         c_live.elapsed_seconds = 252u; c_live.live_summary = "Sam [Web] vs Alex [Desktop]";
 
         dir.cards = {c_pub, c_priv, c_live};
@@ -1561,31 +1848,36 @@ int main(int argc, char* argv[]) {
         RecordingRenderer rec;
         ol.render(rec, 1280, 720, true);
         ASSERT_TRUE(rec.has_text("ONLINE LOBBIES"));
-        ASSERT_TRUE(rec.has_text("TREASURE"));
+        ASSERT_TRUE(rec.has_text("+ Quick Host"));
+        ASSERT_TRUE(rec.has_text_substr("Friday Night 2v1v1!"));
+        ASSERT_TRUE(rec.has_text_substr("Weekend Cup Finals"));
         ASSERT_TRUE(rec.has_text("Private"));
         ASSERT_TRUE(rec.has_text("Code required"));
-        ASSERT_FALSE(rec.has_text_substr("p3-secret"));  // Private join code MUST never be displayed
+        ASSERT_FALSE(rec.has_text_substr("p3-secret"));          // Private join code MUST never be displayed
+        ASSERT_FALSE(rec.has_text_substr("Hidden Clan Scrim"));  // Private room title MUST never be displayed
         ASSERT_TRUE(rec.has_text_substr("LIVE"));
         ASSERT_TRUE(rec.has_text("In Progress"));
-        ASSERT_TRUE(rec.has_text("+ Lobby #5"));
-        ASSERT_TRUE(rec.has_text("+ Lobby #6"));
-        ASSERT_TRUE(rec.has_text("+ Lobby #7"));
+        ASSERT_FALSE(rec.has_text_substr("NEXT AVAILABLE ROOMS"));
+        ASSERT_FALSE(rec.has_text("+ Lobby #5"));
 
         const auto lay = ol.compute_layout(1280, 720, &rec);
         ASSERT_TRUE(ol.on_mouse_down(lay.btn_vis_private.x + 8, lay.btn_vis_private.y + 8, SDL_BUTTON_LEFT, 1280, 720));
         ol.on_mouse_up(lay.btn_vis_private.x + 8, lay.btn_vis_private.y + 8, SDL_BUTTON_LEFT, 1280, 720);
         ASSERT_TRUE(ol.is_host_private());
 
+        // Enter optional room title (sanitizes forbidden < > chars) and click + Quick Host
+        ASSERT_TRUE(ol.on_mouse_down(lay.title_input.x + 10, lay.title_input.y + 10, SDL_BUTTON_LEFT, 1280, 720));
+        ol.on_mouse_up(lay.title_input.x + 10, lay.title_input.y + 10, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_TRUE(ol.is_title_focused());
+        ol.on_text("Casual <2v1v1> Fun");
+        ASSERT_EQ(ol.title_input_text(), std::string("Casual 2v1v1 Fun"));
+
         ASSERT_TRUE(ol.on_mouse_down(lay.btn_host_next.x + 12, lay.btn_host_next.y + 12, SDL_BUTTON_LEFT, 1280, 720));
         const auto host_act = ol.on_mouse_up(lay.btn_host_next.x + 12, lay.btn_host_next.y + 12, SDL_BUTTON_LEFT, 1280, 720);
         ASSERT_EQ(host_act.kind, ants::app::ui_3d::OnlineLobbiesActionKind::HostNextAvailable);
         ASSERT_EQ(host_act.slot, 5u);
         ASSERT_TRUE(host_act.is_private);
-
-        ASSERT_TRUE(ol.on_mouse_down(lay.next_tiles[1].x + 12, lay.next_tiles[1].y + 10, SDL_BUTTON_LEFT, 1280, 720));
-        const auto tile_act = ol.on_mouse_up(lay.next_tiles[1].x + 12, lay.next_tiles[1].y + 10, SDL_BUTTON_LEFT, 1280, 720);
-        ASSERT_EQ(tile_act.kind, ants::app::ui_3d::OnlineLobbiesActionKind::HostInSlot);
-        ASSERT_EQ(tile_act.slot, 6u);
+        ASSERT_EQ(host_act.text, std::string("Casual 2v1v1 Fun"));
 
         ASSERT_TRUE(ol.on_mouse_down(lay.code_input.x + 10, lay.code_input.y + 10, SDL_BUTTON_LEFT, 1280, 720));
         ol.on_text("p3-abc123");
@@ -1665,7 +1957,7 @@ int main(int argc, char* argv[]) {
             ASSERT_EQ(pa.value, want);
         }
 
-        // Kick guest Maya on seat 1, toggle Teams 2v2, toggle Visibility Private, Copy code
+        // Kick guest Maya on seat 1, pick Team 1 (Green + Red -> 2v1v1) & Team 2 (Blue + Black -> 2v2) & Clear / FFA, toggle Visibility Private, Copy code
         ASSERT_TRUE(ms.can_kick_seat(1u));
         ASSERT_FALSE(ms.can_kick_seat(0u));
         ASSERT_TRUE(ms.on_mouse_down(lay.seat_kick_btns[1].x + 4, lay.seat_kick_btns[1].y + 4, SDL_BUTTON_LEFT, 1280, 720));
@@ -1673,10 +1965,52 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(ka.kind, ants::app::ui_3d::MapSelect3DActionKind::KickSeat);
         ASSERT_EQ(ka.seat, uint8_t{1});
 
-        ASSERT_TRUE(ms.on_mouse_down(lay.btn_teams_2v2.x + 8, lay.btn_teams_2v2.y + 8, SDL_BUTTON_LEFT, 1280, 720));
-        const auto tma = ms.on_mouse_up(lay.btn_teams_2v2.x + 8, lay.btn_teams_2v2.y + 8, SDL_BUTTON_LEFT, 1280, 720);
-        ASSERT_EQ(tma.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
-        ASSERT_TRUE(tma.flag);
+        // Fog of War toggle order: Off on the left, On on the right (#46)
+        ASSERT_TRUE(lay.btn_fog_off.x < lay.btn_fog_on.x);
+        ASSERT_TRUE(lay.btn_teams_ffa.x < lay.btn_teams_mode.x);
+        ASSERT_FALSE(ms.teams_mode_expanded());
+
+        // Click Teams to expand Team 1 / Team 2 swatch selector (Preview 7): pick Green & Red on Team 1 -> 2v1v1!
+        ASSERT_TRUE(ms.on_mouse_down(lay.btn_teams_mode.x + 8, lay.btn_teams_mode.y + 6, SDL_BUTTON_LEFT, 1280, 720));
+        ASSERT_EQ(ms.on_mouse_up(lay.btn_teams_mode.x + 8, lay.btn_teams_mode.y + 6, SDL_BUTTON_LEFT, 1280, 720).kind,
+                  ants::app::ui_3d::MapSelect3DActionKind::None);
+        ASSERT_TRUE(ms.teams_mode_expanded());
+        const auto lay_teams = ms.current_layout(1280, 720);
+
+        ASSERT_TRUE(ms.on_mouse_down(lay_teams.team1_swatches[0].x + 4, lay_teams.team1_swatches[0].y + 4, SDL_BUTTON_LEFT, 1280, 720));
+        const auto t1_0 = ms.on_mouse_up(lay_teams.team1_swatches[0].x + 4, lay_teams.team1_swatches[0].y + 4, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(t1_0.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
+        ASSERT_EQ(t1_0.value, ants::sim::set_seat_team(0, 0, ants::sim::kSeatTeam1));
+
+        ASSERT_TRUE(ms.on_mouse_down(lay_teams.team1_swatches[1].x + 4, lay_teams.team1_swatches[1].y + 4, SDL_BUTTON_LEFT, 1280, 720));
+        const auto t1_1 = ms.on_mouse_up(lay_teams.team1_swatches[1].x + 4, lay_teams.team1_swatches[1].y + 4, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(t1_1.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
+        ASSERT_EQ(t1_1.value, ants::sim::pack_single_pair(0, 1));
+
+        // Render with 2v1v1 active and check [T1] / Solo badges, Team 1 / Team 2 rows, and FFA | Teams toggle
+        rec.clear();
+        ms.render(rec, meta, 1280, 720, true);
+        ASSERT_TRUE(rec.has_text_substr("2v1v1 active:"));
+        ASSERT_TRUE(rec.has_text("Team 1"));
+        ASSERT_TRUE(rec.has_text("Team 2"));
+        ASSERT_TRUE(rec.has_text("FFA"));
+        ASSERT_TRUE(rec.has_text("Teams"));
+
+        // Clicking FFA resets seat_teams to 0 and collapses Team 1 / Team 2 rows cleanly
+        ASSERT_TRUE(ms.on_mouse_down(lay.btn_teams_ffa.x + 8, lay.btn_teams_ffa.y + 6, SDL_BUTTON_LEFT, 1280, 720));
+        const auto tclr = ms.on_mouse_up(lay.btn_teams_ffa.x + 8, lay.btn_teams_ffa.y + 6, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(tclr.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
+        ASSERT_EQ(tclr.value, uint8_t{0});
+        ASSERT_FALSE(ms.teams_mode_expanded());
+
+        // Leader edits center-top room title strip and commits with Enter
+        ASSERT_TRUE(ms.on_mouse_down(lay.room_title_box.x + 12, lay.room_title_box.y + 10, SDL_BUTTON_LEFT, 1280, 720));
+        ms.on_mouse_up(lay.room_title_box.x + 12, lay.room_title_box.y + 10, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_TRUE(ms.is_room_title_focused());
+        ms.on_text("Pro <2v1v1> Arena");
+        const auto title_act = ms.on_key(SDLK_RETURN, 0, false);
+        ASSERT_EQ(title_act.kind, ants::app::ui_3d::MapSelect3DActionKind::RoomTitleChanged);
+        ASSERT_EQ(title_act.text, std::string("Pro 2v1v1 Arena"));
 
         ASSERT_TRUE(ms.on_mouse_down(lay.btn_vis_private.x + 8, lay.btn_vis_private.y + 8, SDL_BUTTON_LEFT, 1280, 720));
         const auto va = ms.on_mouse_up(lay.btn_vis_private.x + 8, lay.btn_vis_private.y + 8, SDL_BUTTON_LEFT, 1280, 720);
@@ -1710,6 +2044,184 @@ int main(int argc, char* argv[]) {
         rec.clear();
         ms.render(rec, meta, 1280, 720, true);
         ASSERT_TRUE(rec.has_text_substr("waiting for Web players"));
+    } TEST_END();
+
+    // 13. Track 3 (#15) Default Empty Seats + #48 Play Offline breadcrumb + Protocol 32 LobbyDirectory title parsing & privacy
+    TEST_CASE("MapSelect3D defaults all non-human seats to Empty, shows Play Offline breadcrumb, and LobbyDirectory parses public/live titles while stripping private titles") {
+        // Fresh MapSelect3D starts with all seat_choices_ Empty (Track 3 #15)
+        ants::app::ui_3d::MapSelect3D fresh;
+        for (size_t i = 0; i < 4; ++i) {
+            ASSERT_EQ(fresh.seat_choices()[i], ants::app::SeatChoice::Empty);
+        }
+        ants::assets::AssetArchive meta;
+        ASSERT_TRUE(meta.load_metadata_file("assets/metadata/anim_meta.bin"));
+        fresh.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps", "", "Community-Maps");
+        fresh.enter(false);
+        RecordingRenderer rec;
+        fresh.render(rec, meta, 1280, 720, true);
+        ASSERT_TRUE(rec.has_text("Play Offline"));
+        ASSERT_FALSE(rec.has_text("Single Player"));
+
+        // Non-leader guest cannot focus or edit the lobby room title strip
+        ants::app::MapSelectScreen::RoomView gv{};
+        gv.networked = true; gv.is_host = false; gv.leader = false; gv.my_seat = 1;
+        gv.seats[0] = {true, "Host", ants::app::MapSelectScreen::Thumb::Good};
+        gv.seats[1] = {true, "Guest", ants::app::MapSelectScreen::Thumb::Good};
+        fresh.set_room_view(gv);
+        ants::app::ui_3d::LobbyRoomMeta lm{};
+        lm.lobby = true; lm.is_public = true; lm.room_code = "room-2"; lm.room_title = "Host Only Title";
+        fresh.set_lobby_room_meta(lm);
+        const auto lay = ants::app::ui_3d::MapSelect3DLayout::compute(1280, 720);
+        fresh.on_mouse_down(lay.room_title_box.x + 12, lay.room_title_box.y + 10, SDL_BUTTON_LEFT, 1280, 720);
+        fresh.on_mouse_up(lay.room_title_box.x + 12, lay.room_title_box.y + 10, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_FALSE(fresh.is_room_title_focused());
+
+        // LobbyDirectory parses "title" on public lobbies and live matches, and NEVER populates it for private entries
+        std::vector<ants::app::LobbyEntry> lobbies;
+        const std::string lobbies_json =
+            R"({"format":1,"lobbies":[)"
+            R"({"code":"room-1","slot":1,"host":"Ann","map":"TREASURE.LVL","mode":"highest-score","fog":false,"people":1,"bots":0,"free":3,"size":4,"age_s":5,"title":"Friday 2v1v1"},)"
+            R"({"private":true,"slot":2,"host":"Bob","map":"TINY.LVL","mode":"highest-score","fog":false,"people":1,"bots":0,"free":3,"size":4,"age_s":5,"title":"Should Be Stripped"})"
+            R"(],"count":1})";
+        ASSERT_TRUE(ants::app::parse_lobbies_json(lobbies_json, lobbies));
+        ASSERT_EQ(lobbies.size(), size_t{2});
+        ASSERT_EQ(lobbies[0].title, std::string("Friday 2v1v1"));
+        ASSERT_TRUE(lobbies[1].is_private && lobbies[1].title.empty());
+
+        std::vector<ants::app::LiveMatchEntry> live;
+        const std::string live_json =
+            R"({"format":1,"live":[{"id":"TINY-1","map":"TINY.LVL","mode":"highest-score","started":100,"turns":20,"seconds":1,"slot":3,"title":"Live Finals","players":["Ann","Bob"]}]})";
+        ASSERT_TRUE(ants::app::parse_live_json(live_json, live));
+        ASSERT_EQ(live.size(), size_t{1});
+        ASSERT_EQ(live[0].title, std::string("Live Finals"));
+    } TEST_END();
+
+    // 14. Track 14 (Preview 8): Simplified 3D Host Online & Join with Code modals (signed out vs Discord signed in)
+    TEST_CASE("StartMenu3D simplifies Host Online & Join modals, supports direct Public/Private toggle, hides name when signed in, and keeps 2D StartMenu intact") {
+        using ants::app::MenuId;
+        auto interactive_ids = [](const std::vector<ants::app::ui_3d::SubControlLayout>& ctrls) {
+            std::vector<MenuId> ids;
+            for (const auto& c : ctrls) if (c.id != MenuId::None) ids.push_back(c.id);
+            return ids;
+        };
+        auto click_rect = [](ants::app::ui_3d::StartMenu3D& u, ants::app::StartMenu& m, const ants::app::LayoutRect& r) {
+            const int32_t cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+            u.on_mouse_move(cx, cy, 960, 540, m);
+            u.on_mouse_down(cx, cy, SDL_BUTTON_LEFT, 960, 540, m);
+            u.on_mouse_up(cx, cy, SDL_BUTTON_LEFT, 960, 540, m);
+        };
+
+        // Signed-out Guest: Host Online shows ONLY HostVisibility, HostName, Host, Back (zero pre-lobby clutter)
+        ants::app::StartMenu base;
+        ants::app::MenuSettings cfg{};
+        cfg.name = "GuestAnt"; cfg.host_players = 3; cfg.host_fill.level[1] = ants::net::FillLevel::Hard;
+        base.set_settings(cfg);
+        base.set_wide_layout(true);
+        ants::app::ui_3d::StartMenu3D ui;
+        ui.enter(base, false);
+        base.update(0.5f); ui.update(0.5f, base);
+
+        ants::app::LayoutRect logo{}, notice{}, ver{}, card{};
+        std::vector<ants::app::ui_3d::MainButtonLayout> main_btns;
+        ui.compute_main_layout(960, 540, base, logo, main_btns, notice, ver);
+        click_rect(ui, base, main_btns[1].rect);  // Host Online
+        ASSERT_EQ(base.panel(), ants::app::MenuPanel::Host);
+        ASSERT_EQ(ui.selected_subpanel_control(base), MenuId::HostVisibility);
+        ASSERT_EQ(base.selected(), MenuId::HostVisibility);
+
+        std::string title, hint, server;
+        std::vector<ants::app::ui_3d::SubControlLayout> ctrls;
+        ui.compute_subpanel_layout(960, 540, base, card, title, ctrls, hint, server);
+        ASSERT_EQ(title, std::string("Host an online match"));
+        ASSERT_EQ(hint, std::string("Esc: back \xC2\xB7 Enter: host"));
+        ASSERT_TRUE(server.empty());
+        ASSERT_TRUE((interactive_ids(ctrls) == std::vector<MenuId>{
+            MenuId::HostVisibility, MenuId::HostName, MenuId::Host, MenuId::Back}));
+
+        RecordingRenderer rec;
+        ui.render(rec, 960, 540, base, true);
+        ASSERT_TRUE(rec.has_text("Map, bots, teams & colors are configured inside the lobby."));
+        ASSERT_TRUE(rec.has_text("Visibility") && rec.has_text("Public") && rec.has_text("Private") && rec.has_text("Player Name"));
+        ASSERT_FALSE(rec.has_text_substr("Bots gather food") || rec.has_text_substr("at START") || rec.has_text_substr("Hosting as"));
+
+        // Direct segmented clicks on Public / Private set exact visibility without cycling
+        const ants::app::ui_3d::SubControlLayout* vis_ctrl = nullptr;
+        for (const auto& c : ctrls) if (c.id == MenuId::HostVisibility) vis_ctrl = &c;
+        ASSERT_TRUE(vis_ctrl != nullptr && vis_ctrl->seg_left.w > 0 && vis_ctrl->seg_right.w > 0);
+        ASSERT_EQ(base.host_visibility(), ants::app::HostVisibility::Public);
+        click_rect(ui, base, vis_ctrl->seg_right);
+        ASSERT_EQ(base.host_visibility(), ants::app::HostVisibility::Private);
+        click_rect(ui, base, vis_ctrl->seg_right);
+        ASSERT_EQ(base.host_visibility(), ants::app::HostVisibility::Private);
+        click_rect(ui, base, vis_ctrl->seg_left);
+        ASSERT_EQ(base.host_visibility(), ants::app::HostVisibility::Public);
+        click_rect(ui, base, vis_ctrl->seg_left);
+        ASSERT_EQ(base.host_visibility(), ants::app::HostVisibility::Public);
+
+        // Signed-in Discord on Host Online: hides HostName, renders "Hosting as DChadd", skips hidden rows via keyboard
+        ants::app::MenuSettings empty_guest = cfg; empty_guest.name.clear();
+        base.set_settings(empty_guest);
+        ui.set_signed_in_identity(true, "DChadd");
+        ui.compute_subpanel_layout(960, 540, base, card, title, ctrls, hint, server);
+        ASSERT_TRUE((interactive_ids(ctrls) == std::vector<MenuId>{
+            MenuId::HostVisibility, MenuId::Host, MenuId::Back}));
+        rec.clear();
+        ui.render(rec, 960, 540, base, true);
+        ASSERT_TRUE(rec.has_text("Hosting as DChadd") && rec.has_text("Discord"));
+        ASSERT_FALSE(rec.has_text("Player Name"));
+
+        ui.on_key(SDLK_DOWN, 0, false, base); ASSERT_EQ(ui.selected_subpanel_control(base), MenuId::Host);
+        ui.on_key(SDLK_DOWN, 0, false, base); ASSERT_EQ(ui.selected_subpanel_control(base), MenuId::Back);
+        ui.on_key(SDLK_DOWN, 0, false, base); ASSERT_EQ(ui.selected_subpanel_control(base), MenuId::HostVisibility);
+        ui.on_key(SDLK_RIGHT, 0, false, base); ASSERT_EQ(base.host_visibility(), ants::app::HostVisibility::Private);
+        base.update(0.4f);
+        ui.on_key(SDLK_RETURN, 0, false, base);
+        const auto host_req = base.take_request();
+        ASSERT_EQ(host_req.type, ants::app::MenuRequest::Type::Host);
+        ASSERT_EQ(host_req.name, std::string("DChadd"));
+        ASSERT_EQ(host_req.visibility, ants::app::HostVisibility::Private);
+        ASSERT_TRUE(base.name().empty());
+
+        // Signed-in Discord on Join with a code: hides Name, renders "Joining as DChadd", keyboard skips hidden Name
+        base.show_main(); ui.update(0.016f, base);
+        click_rect(ui, base, main_btns[2].rect);  // Join with Code
+        ASSERT_EQ(base.panel(), ants::app::MenuPanel::Join);
+        ASSERT_EQ(ui.selected_subpanel_control(base), MenuId::Code);
+        ui.compute_subpanel_layout(960, 540, base, card, title, ctrls, hint, server);
+        ASSERT_TRUE((interactive_ids(ctrls) == std::vector<MenuId>{MenuId::Code, MenuId::Join, MenuId::Back}));
+        rec.clear();
+        ui.render(rec, 960, 540, base, true);
+        ASSERT_TRUE(rec.has_text("Joining as DChadd") && rec.has_text("Discord") && rec.has_text("Room Code"));
+        ASSERT_FALSE(rec.has_text("Player Name"));
+
+        ui.on_text("k7m2xq", base); ASSERT_EQ(base.code(), std::string("k7m2xq"));
+        ui.on_key(SDLK_TAB, 0, false, base); ASSERT_EQ(ui.selected_subpanel_control(base), MenuId::Join);
+        ui.on_key(SDLK_TAB, 0, false, base); ASSERT_EQ(ui.selected_subpanel_control(base), MenuId::Back);
+        ui.on_key(SDLK_TAB, 0, false, base); ASSERT_EQ(ui.selected_subpanel_control(base), MenuId::Code);
+        base.update(0.4f);
+        ui.on_key(SDLK_RETURN, 0, false, base);
+        const auto join_req = base.take_request();
+        ASSERT_EQ(join_req.type, ants::app::MenuRequest::Type::Join);
+        ASSERT_EQ(join_req.room, std::string("k7m2xq"));
+        ASSERT_EQ(join_req.name, std::string("DChadd"));
+
+        // Signed out on Join restores Name field; classic 2D StartMenu stays 100% untouched
+        base.show_main(); ui.set_signed_in_identity(false, "");
+        click_rect(ui, base, main_btns[2].rect);
+        ui.compute_subpanel_layout(960, 540, base, card, title, ctrls, hint, server);
+        ASSERT_TRUE((interactive_ids(ctrls) == std::vector<MenuId>{
+            MenuId::Name, MenuId::Code, MenuId::Join, MenuId::Back}));
+
+        ants::app::StartMenu classic_2d;
+        ASSERT_FALSE(classic_2d.show_host_visibility());
+        ants::app::MenuElement host_entry{}, tmp{};
+        ASSERT_TRUE(classic_2d.find_element(MenuId::HostOnline, host_entry));
+        classic_2d.on_mouse_down(host_entry.rect.x + 10, host_entry.rect.y + 10, SDL_BUTTON_LEFT);
+        classic_2d.on_mouse_up(host_entry.rect.x + 10, host_entry.rect.y + 10, SDL_BUTTON_LEFT);
+        ASSERT_EQ(classic_2d.panel(), ants::app::MenuPanel::Host);
+        ASSERT_TRUE(classic_2d.find_element(MenuId::HostMap, tmp) && classic_2d.find_element(MenuId::HostPlayers, tmp));
+        ASSERT_TRUE(classic_2d.find_element(MenuId::HostSeat1, tmp) && classic_2d.find_element(MenuId::HostTeams, tmp));
+        ASSERT_FALSE(classic_2d.find_element(MenuId::HostVisibility, tmp));
     } TEST_END();
 
     std::cout << "test_ui_screens_3d: " << g_test_count << " tests, " << g_assert_count

@@ -236,6 +236,14 @@ struct WorldImage {
     bool valid() const noexcept { return width > 0 && height > 0 && rgba.size() == static_cast<size_t>(width) * static_cast<size_t>(height) * 4u; }
 };
 
+/// Procedural soft-particle atlas sprite slots (256x64 RGBA8 atlas, 4x 64x64 linear-filtered tiles).
+enum class ParticleSprite : uint8_t {
+    GlowOrb = 0,      // Hot Gaussian core + velvety radial bloom halo (firefly / sunlit pollen orb)
+    SparkleStar = 1,  // Crisp pinched 4-point diamond star glint layered over a soft bloom core
+    SoftPebble = 2,   // Antialiased organic 3-lobe rounded pebble with subtle top-left highlight
+    EmberHalo = 3,    // Concentrated warm spark core + tight ember glow for button bursts
+};
+
 /**
  * @brief Abstract rendering interface for sprite, shape, and text drawing.
  */
@@ -284,6 +292,22 @@ public:
             const uint8_t a = static_cast<uint8_t>(std::lround(static_cast<float>(color.a) * t * t));
             if (a > 0) fill_rect(x, y + j, w, 1, ants::assets::ColorRGBA{color.r, color.g, color.b, a});
         }
+    }
+    /// Draws a soft, linear-filtered sub-pixel particle centered at `(cx, cy)` with half-extents `(rx, ry)`
+    /// in logical canvas coordinates, tinted by `color` (modulated by active `alpha_scale` and `origin`).
+    /// Default fallback for mock renderers draws an integer-rounded `fill_rect`.
+    virtual void draw_soft_particle(float cx, float cy, float rx, float ry,
+                                    ants::assets::ColorRGBA color,
+                                    ParticleSprite sprite,
+                                    bool additive = false) {
+        (void)sprite;
+        (void)additive;
+        if (rx <= 0.0f || ry <= 0.0f || color.a == 0u) return;
+        const int32_t w = std::max<int32_t>(1, static_cast<int32_t>(std::lround(rx * 2.0f)));
+        const int32_t h = std::max<int32_t>(1, static_cast<int32_t>(std::lround(ry * 2.0f)));
+        const int32_t x = static_cast<int32_t>(std::lround(cx - rx));
+        const int32_t y = static_cast<int32_t>(std::lround(cy - ry));
+        fill_rect(x, y, w, h, color);
     }
     virtual void draw_text(const std::string& text, int32_t x, int32_t y, ants::assets::ColorRGBA color) = 0;
     virtual void draw_text(const std::string& text, int32_t x, int32_t y, ants::assets::ColorRGBA color, FontSize size) {
@@ -391,6 +415,8 @@ public:
         (void)path; out_w = 0; out_h = 0;
         return false;
     }
+    /// Invalidates any cached PNG texture or cached miss for `path` (e.g., when a thumbnail finishes downloading).
+    virtual void invalidate_png_texture(const std::string& path) { (void)path; }
     /// The whole world of `level` as the game draws it (terrain, objects, plants, hills, food, power-ups, ants: the match screen's view of it, no HUD, no fog, no cursor) into `out`, at the
     /// state of `world` / `grid` (a simulation that was started for the level). A renderer that cannot draw offscreen (the test renderers that only count calls; a device without render
     /// targets) returns false and says why in `why` when it is given; Renderer::render_world_image is the real one. `max_side` > 0 limits the side of the offscreen target (0: what the device allows).
@@ -561,6 +587,11 @@ public:
                        int32_t dx, int32_t dy, int32_t dw, int32_t dh,
                        int32_t sx = 0, int32_t sy = 0, int32_t sw = 0, int32_t sh = 0) override;
     bool query_png_size(const std::string& path, int32_t& out_w, int32_t& out_h) override;
+    void invalidate_png_texture(const std::string& path) override;
+    /// Maximum number of live GPU PNG textures retained in the LRU cache (bounded VRAM).
+    static constexpr size_t kMaxPngTextures = 48;
+    /// (for tests) Number of live GPU PNG textures currently cached in `png_textures_`.
+    size_t png_texture_count() const noexcept;
     /// Makes the texture of the sheet that the output needs now, so that the first frame that draws a piece of `art` does not wait for the file's decoding (the window's scale may change later: the
     /// sheet of the new scale is then made when it is first needed). False when the sheet cannot be read or decoded, or the device cannot make it a texture: nothing of the art can be drawn then, and
     /// the application gives the HUD the original's art (Application::check_hud_art). Asked again, it does not read the file again.
@@ -583,6 +614,15 @@ public:
     void draw_rect(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color) override;
     void draw_gradient_h(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color, bool reverse = false) override;
     void draw_gradient_v(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color, bool reverse = false) override;
+    void draw_soft_particle(float cx, float cy, float rx, float ry,
+                            ants::assets::ColorRGBA color,
+                            ParticleSprite sprite,
+                            bool additive = false) override;
+    /// Generates the procedural 256x64 RGBA8 soft-particle atlas (4x 64x64 sprites); exposed for headless testing.
+    static constexpr int32_t kParticleAtlasTileSize = 64;
+    static constexpr int32_t kParticleAtlasWidth = kParticleAtlasTileSize * 4;
+    static constexpr int32_t kParticleAtlasHeight = kParticleAtlasTileSize;
+    static std::vector<uint8_t> build_particle_atlas_rgba();
     void draw_text(const std::string& text, int32_t x, int32_t y, ants::assets::ColorRGBA color) override;
     void draw_text(const std::string& text, int32_t x, int32_t y, ants::assets::ColorRGBA color, FontSize size) override;
     void draw_text_squeezed(const std::string& text, int32_t x, int32_t y, ants::assets::ColorRGBA color, FontSize size, int32_t max_width) override;
@@ -655,9 +695,14 @@ public:
     void disable_view_3d() noexcept;
     bool is_view_3d_active() const noexcept { return view_3d_active_; }
     static bool parse_lighting_preset(const std::string& name, render3d::LightingPreset& out) noexcept;
+    static const char* lighting_preset_id(render3d::LightingPreset preset) noexcept;
+    static const char* lighting_preset_label(render3d::LightingPreset preset) noexcept;
     void set_lighting_preset_3d(render3d::LightingPreset preset) noexcept { lighting_preset_3d_ = preset; }
     bool set_lighting_preset_3d(const std::string& name) noexcept;
     render3d::LightingPreset lighting_preset_3d() const noexcept { return lighting_preset_3d_; }
+    void set_storm_seed_3d(uint32_t seed) noexcept { storm_seed_3d_ = seed; }
+    uint32_t storm_seed_3d() const noexcept { return storm_seed_3d_; }
+    float animation_time_sec() const noexcept { return static_cast<float>(template_now_ms_) * 0.001f; }
     void set_graphics_quality_3d(render3d::GraphicsQuality quality) noexcept { graphics_quality_3d_ = quality; }
     render3d::GraphicsQuality graphics_quality_3d() const noexcept { return graphics_quality_3d_; }
     void set_shadows_3d(bool enabled) noexcept { shadows_enabled_3d_ = enabled; }
@@ -997,6 +1042,7 @@ private:
     bool view_3d_active_{false};
     bool in_world_image_{false};
     render3d::LightingPreset lighting_preset_3d_{};
+    uint32_t storm_seed_3d_{0u};
     render3d::GraphicsQuality graphics_quality_3d_{};
     bool shadows_enabled_3d_{true};
     CustomTeamColors custom_team_colors_{};
@@ -1005,14 +1051,24 @@ private:
         TextureHandle texture{};
         int32_t w{0};
         int32_t h{0};
+        uint64_t last_used{0};
+        uint64_t file_size{0};
+        int64_t file_mtime_ns{0};
+        bool mipmaps{false};
         bool failed{false};
     };
     std::unordered_map<std::string, CachedPngTexture> png_textures_;
-    const CachedPngTexture* load_png_texture(const std::string& path);
+    uint64_t png_texture_tick_{0};
+    CachedPngTexture* load_png_texture(const std::string& path);
+    void evict_png_textures_if_needed();
     // Lazily-cached 256x1 / 1x256 linear-filtered quadratic alpha ramps: [0]=H fwd, [1]=H rev, [2]=V fwd, [3]=V rev.
     std::array<TextureHandle, 4> gradient_textures_{};
     TextureHandle ensure_gradient_texture(bool vertical, bool reverse);
     void draw_gradient(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color, bool vertical, bool reverse);
+    // Lazily-cached 256x64 RGBA8 procedural soft-particle atlas (GlowOrb, SparkleStar, SoftPebble, EmberHalo).
+    TextureHandle particle_atlas_tex_{};
+    BlendMode particle_atlas_blend_{BlendMode::Blend};
+    TextureHandle ensure_particle_atlas_texture();
     // Custom 3D cursor assets (assets/ui_3d/cursors/*.png): OS hardware cursors on desktop + linear GPU textures on web/headless.
     static constexpr size_t kCursorTypeCount = 15;
     bool hw_cursor_allowed_{false};

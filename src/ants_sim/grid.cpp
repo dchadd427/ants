@@ -7,7 +7,7 @@ namespace ants::sim {
 
 static_assert(TILE_PIXELS == 32, "Tile pixels must be 32");
 
-bool Grid::init_from_level(const ants::assets::LevelData& level, bool fire_wall_as_original) {
+bool Grid::init_from_level(const ants::assets::LevelData& level, bool fire_wall_as_original, bool ignore_orphan_water_block4) {
     width_ = level.width;
     height_ = level.height;
     if (width_ == 0 || height_ == 0) return false;
@@ -250,11 +250,31 @@ bool Grid::init_from_level(const ants::assets::LevelData& level, bool fire_wall_
     // lunchboxes included (FUN_0100cf0f reads the bit; FUN_010069d8 stored it verbatim): a power-up that the file leaves on a cell without the bit is walkable ground, and the run-time
     // placement and removal of an object set and clear the bit as SetTile does (Grid::place_powerup, clear_powerup, place_firewall, set_food_tile, set_layer2 ...).
     //  * every Block-4 entry marks its tile solid (Ants.exe FUN_01006f0e -> FUN_0100660c(row, col, 1));
-    //    this is what makes daisy-flower stems block ants, including entries without a plant;
+    //    this is what makes daisy-flower stems block ants, including entries without a plant.
+    //    Under the rules of a match played now (ignore_orphan_water_block4 = true, replay::kSimRulesOrphanWaterFirst = 16;
+    //    deliberate QoL override recorded in docs/ORIGINAL_PROGRAM.md and docs/GAME_REVERSE_ENGINEERING.md 4.5 / 5.37),
+    //    an orphaned Block-4 record on water (TERRAIN_WATER) with empty layer 2 (TILE_EMPTY, 0x7FFE) and no matching
+    //    Block-1 plant world object (plants_) does not set static_solid (any existing L1 file solid bit and row 0 stay intact);
+    //    recordings of rules numbers 5 to 15 pass false and reproduce 1998 Ants.exe bit-identically;
     //  * row 0 is always solid (level loader loop at 0x1006592; FUN_0100660c never clears row 0).
+    std::vector<uint8_t> plant_cells;
     for (const auto& wp : level.waypoints) {
         if (in_bounds(static_cast<int32_t>(wp.x), static_cast<int32_t>(wp.y))) {
-            get_cell_mut(static_cast<uint32_t>(wp.x), static_cast<uint32_t>(wp.y)).static_solid = true;
+            TileCell& cell = get_cell_mut(static_cast<uint32_t>(wp.x), static_cast<uint32_t>(wp.y));
+            bool orphan_water = false;
+            if (ignore_orphan_water_block4 && cell.terrain_type == TERRAIN_WATER && cell.interactive_id == TILE_EMPTY) {
+                if (!plants_.empty() && plant_cells.empty()) {
+                    plant_cells.assign(static_cast<size_t>(width_) * static_cast<size_t>(height_), 0);
+                    for (const MapPlant& p : plants_) {
+                        if (in_bounds(static_cast<int32_t>(p.x), static_cast<int32_t>(p.y))) {
+                            plant_cells[static_cast<size_t>(p.y) * static_cast<size_t>(width_) + static_cast<size_t>(p.x)] = 1;
+                        }
+                    }
+                }
+                const size_t idx = static_cast<size_t>(wp.y) * static_cast<size_t>(width_) + static_cast<size_t>(wp.x);
+                orphan_water = plant_cells.empty() || plant_cells[idx] == 0;
+            }
+            if (!orphan_water) cell.static_solid = true;
         }
     }
     for (uint32_t x = 0; x < width_; ++x) {

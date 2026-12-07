@@ -36,16 +36,6 @@ std::string human_name(const std::string& raw, const std::string& fallback) {
     return bot_like(name) ? fallback : name;
 }
 
-// The team pair after two seats changed places (a lobby room's SeatMove): a seat of the pair that was `a` is `b` now and the other way round; the pair is written with the lower seat first (a pair has one spelling)
-void swap_team_seats(uint8_t& team_a, uint8_t& team_b, uint8_t a, uint8_t b) {
-    if (team_a == kNoTeam && team_b == kNoTeam) return;
-    const auto moved = [a, b](uint8_t seat) { return seat == a ? b : seat == b ? a : seat; };
-    const uint8_t x = moved(team_a);
-    const uint8_t y = moved(team_b);
-    team_a = std::min(x, y);
-    team_b = std::max(x, y);
-}
-
 // What the leader is told about people that the START waits for: the games that did not come in time ("Priya's game did not come in time." / "These games did not come in time: Priya and Sam."), the persons
 // who are not back from the match (the rematch: "Priya is not back from the match yet." / "These players are not back from the match yet: Priya and Sam."); the names are the room's own, printable
 // A notice is a line of chat (kMaxChatChars): when the names do not fit, as many whole names as fit and "and N more" ("These players are not back from the match yet: Priya and 2 more.")
@@ -105,16 +95,19 @@ HostLobby::HostLobby(Config config) : cfg_(std::move(config)) {
         room_.slots[cfg_.host_seat].rtt_ms = 0;                // the host's own thumb is always good
         room_.slots[cfg_.host_seat].platform = valid_platform(cfg_.host_platform) ? cfg_.host_platform : kPlatformUnknown;
     }
-    // the room's own rules (protocol 15): told to everybody in every Room message; a pair that no honest client could have sent (two seats, the lower first) is no team
-    if (cfg_.room_teams.set && cfg_.room_teams.a < cfg_.room_teams.b && cfg_.room_teams.b < sim::MAX_PLAYERS) {
-        room_.team_a = cfg_.room_teams.a;
-        room_.team_b = cfg_.room_teams.b;
+    // the room's own rules (protocol 15/32): told to everybody in every Room message
+    if (cfg_.room_teams.any()) {
+        const uint8_t packed = cfg_.room_teams.packed();
+        if (sim::valid_seat_teams(packed)) room_.seat_teams = packed;
     }
     room_.flags = cfg_.leader_starts ? kRoomLeaderStarts : uint8_t{0};
     // a lobby room (protocol 16) is a server's room that has a leader, waits for it to start, has all four colors and gives keys (a seat is held for its key); without those it is no lobby room (and
     // the Room message would be one that no decoder takes)
     cfg_.lobby_room = cfg_.lobby_room && leads() && cfg_.leader_starts && cfg_.max_players >= sim::MAX_PLAYERS && static_cast<bool>(cfg_.make_key);
-    if (cfg_.lobby_room) room_.flags = static_cast<uint8_t>(room_.flags | kRoomLobby);
+    if (cfg_.lobby_room) {
+        room_.flags = static_cast<uint8_t>(room_.flags | kRoomLobby);
+        room_.room_title = sanitize_room_title(cfg_.room_title);
+    }
     cfg_.silence_ms = std::max<uint32_t>(cfg_.silence_ms, std::max<uint32_t>(3u * cfg_.ping_every_ms, 1000u));        // (a client answers each ping: a link that is alive is never quiet for longer than three of them)
     // room_.map_name stays empty until the host chooses a map (the setup screen lists what the Maps folder holds; no map is named in the program)
 }
@@ -135,6 +128,14 @@ void HostLobby::set_fog(bool fog) {
 void HostLobby::set_mode(uint8_t mode) {
     if (phase_ != Phase::Room || !sim::valid_game_mode(mode) || mode == room_.mode) return;         // (a mode that this build does not know is never taken: it would be played as another)
     room_.mode = mode;
+    broadcast_room();
+}
+
+void HostLobby::set_teams(const sim::StartTeams& teams) {
+    if (phase_ != Phase::Room) return;
+    const uint8_t packed = teams.packed();
+    if (!sim::valid_seat_teams(packed) || packed == room_.seat_teams) return;
+    room_.seat_teams = packed;
     broadcast_room();
 }
 
@@ -359,9 +360,9 @@ bool HostLobby::move_seat(uint8_t from, uint8_t to) {
     const bool swapped = room_.slots[to].state == SlotState::Client;                                      // (two guests change places)
     std::swap(guests_[from], guests_[to]);                                                                // (an empty seat is a Guest{} and a Slot{}: the swap is the move)
     std::swap(room_.slots[from], room_.slots[to]);
-    if (cfg_.lobby_room) {                                                                                // (protocol 16: the colors are exchanged completely: what each color is, and the team pair, go with the person)
+    if (cfg_.lobby_room) {                                                                                // (protocol 16/32: the colors are exchanged completely: what each color is, and the team assignment, go with the person)
         std::swap(room_.plan[from], room_.plan[to]);
-        swap_team_seats(room_.team_a, room_.team_b, from, to);
+        room_.seat_teams = sim::swap_seat_teams(room_.seat_teams, from, to);
     }
     ++seat_moves_;
     // A START that was heard earlier in this pass was made for the room as it was: its plan of bots is by color, so when a player takes an empty color the bot that was to fill that color fills the
@@ -404,7 +405,9 @@ bool HostLobby::move_seat_as_host(uint8_t from, uint8_t to) {
     else if (cfg_.host_seat == to) cfg_.host_seat = from;
     if (cfg_.lobby_room) {
         std::swap(room_.plan[from], room_.plan[to]);
-        swap_team_seats(room_.team_a, room_.team_b, from, to);
+    }
+    if (room_.seat_teams != 0) {
+        room_.seat_teams = sim::swap_seat_teams(room_.seat_teams, from, to);
     }
     ++seat_moves_;
     elect_leader();
@@ -442,9 +445,10 @@ bool HostLobby::start(uint32_t seed, uint64_t map_hash, uint32_t now_ms, const s
     if (room_.fog && has_bot()) return false;                    // (set_fog and add_bot keep this from happening: the last line of defence)
     uint8_t roster = 0;
     for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) roster = static_cast<uint8_t>(roster | (room_.slots[s].state != SlotState::Empty ? 1u << s : 0u));
-    if (teams.set && !sim::plan_start_teams(teams, roster).why.empty()) return false;          // (the owner checks them first and says why: this is the last line of defence, the Start would be refused by every decoder)
+    const sim::StartTeamsPlan plan = sim::plan_start_teams(teams, roster);
+    if (teams.any() && !plan.why.empty()) return false;          // (the owner checks them first and says why: this is the last line of defence, the Start would be refused by every decoder)
     start_ = StartMsg{};
-    start_.set_teams(teams);
+    start_.seat_teams = sim::pack_start_teams_plan(plan.pairs);
     start_.seed = seed;
     start_.map_name = room_.map_name;
     start_.map_hash = map_hash;
@@ -995,10 +999,10 @@ Rematch HostLobby::rematch() const {
     if (!cfg_.lobby_room || phase_ != Phase::Begun) return r;
     r.map_name = room_.map_name;
     r.plan = room_.plan;
-    r.team_a = room_.team_a;
-    r.team_b = room_.team_b;
+    r.seat_teams = room_.seat_teams;
     r.mode = room_.mode;
     r.fog = room_.fog;                                                                   // (protocol 28: the lobby that follows a fog match is a fog lobby until its leader says otherwise)
+    r.room_title = room_.room_title;                                                     // (protocol 32: keep the custom room title across rematch)
     r.public_by = public_ ? public_by_ : 0u;                                             // (a public room's lobby that follows is public too, for the person who made it so)
     for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {                                     // (the seats as the Start made them: nothing moves in the lobby once its match has begun)
         if (room_.slots[s].state != SlotState::Client || key_is_zero(guests_[s].key)) continue;
@@ -1011,8 +1015,7 @@ Rematch HostLobby::rematch() const {
 
 bool HostLobby::reopen(const Rematch& r, uint32_t now_ms) {
     if (!cfg_.lobby_room || phase_ != Phase::Room || players() != 0 || !pending_.empty() || r.people.empty()) return false;
-    const bool teams_ok = (r.team_a == kNoTeam && r.team_b == kNoTeam) || (r.team_a < r.team_b && r.team_b < sim::MAX_PLAYERS);
-    if (!teams_ok || !sim::valid_game_mode(r.mode)) return false;
+    if (!sim::valid_seat_teams(r.seat_teams) || !sim::valid_game_mode(r.mode) || !valid_room_title(r.room_title)) return false;
     for (const PlanKind k : r.plan) {
         if (static_cast<uint8_t>(k) > kPlanKindLast || (r.fog && plan_fill_level(k) != FillLevel::None)) return false;      // (and no bot with fog)
     }
@@ -1027,10 +1030,10 @@ bool HostLobby::reopen(const Rematch& r, uint32_t now_ms) {
     }
     if (valid_map_name(r.map_name)) room_.map_name = r.map_name;                         // (the file that the match was played on: the room loads it again at START)
     room_.plan = r.plan;
-    room_.team_a = r.team_a;
-    room_.team_b = r.team_b;
+    room_.seat_teams = r.seat_teams;
     room_.mode = r.mode;
     room_.fog = r.fog;
+    room_.room_title = r.room_title;
     for (const Rematch::Person& p : r.people) {
         Guest& g = guests_[p.seat];
         g = Guest{};
@@ -1207,9 +1210,8 @@ bool HostLobby::apply_plan(const PlanMsg& plan) {
         room_.plan = plan.plan;
         changed = true;
     }
-    if (room_.team_a != plan.team_a || room_.team_b != plan.team_b) {
-        room_.team_a = plan.team_a;
-        room_.team_b = plan.team_b;
+    if (room_.seat_teams != plan.seat_teams) {
+        room_.seat_teams = plan.seat_teams;
         changed = true;
     }
     if (room_.mode != plan.mode) {                               // (protocol 17; the decoder refused a mode above sim::kLastGameMode)
@@ -1218,6 +1220,11 @@ bool HostLobby::apply_plan(const PlanMsg& plan) {
     }
     if (room_.fog != plan.fog) {                                 // (protocol 28)
         room_.fog = plan.fog;
+        changed = true;
+    }
+    const std::string clean_title = sanitize_room_title(plan.room_title);
+    if (room_.room_title != clean_title) {                       // (protocol 32)
+        room_.room_title = clean_title;
         changed = true;
     }
     if (!changed) return true;
@@ -1343,8 +1350,10 @@ bool ClientLobby::request_seat_move(uint8_t from, uint8_t to) {
 
 bool ClientLobby::request_plan(const PlanMsg& plan) {
     if (conn_ == nullptr || phase_ != Phase::InRoom || !is_leader() || !room_.lobby() || !conn_->is_open()) return false;
-    if (!sim::valid_game_mode(plan.mode)) return false;          // (a mode that this build does not know is no wish: the room would throw the sender out for it)
-    return conn_->send(encode(plan));
+    if (!sim::valid_game_mode(plan.mode) || !sim::valid_seat_teams(plan.seat_teams)) return false;          // (a mode or team byte that this build does not know is no wish: the room would throw the sender out for it)
+    PlanMsg clean = plan;
+    clean.room_title = sanitize_room_title(plan.room_title);
+    return conn_->send(encode(clean));
 }
 
 bool ClientLobby::request_name(const std::string& name, const std::string& pass) {

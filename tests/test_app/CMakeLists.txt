@@ -1851,3 +1851,42 @@ endif()
 
 add_test(NAME test_hub_client COMMAND test_hub_client)
 set_tests_properties(test_hub_client PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Unified persistent map cache, live /maps/all catalog client, async 640x640 HD thumbnail fetcher, Renderer PNG LRU & mipmaps
+add_executable(test_map_catalog_cache
+    test_map_catalog_cache.cpp
+)
+
+target_include_directories(test_map_catalog_cache PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_map_catalog_cache PRIVATE
+    ants_app
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_map_catalog_cache PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_map_catalog_cache PRIVATE ws2_32 winmm crypt32)
+    if(DEFINED SDL2_DLL)
+        add_custom_command(TARGET test_map_catalog_cache POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_DLL}" "$<TARGET_FILE_DIR:test_map_catalog_cache>"
+        )
+    endif()
+    if(DEFINED SDL2_TTF_DLL)
+        add_custom_command(TARGET test_map_catalog_cache POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_TTF_DLL}" "$<TARGET_FILE_DIR:test_map_catalog_cache>"
+        )
+    endif()
+endif()
+
+add_test(NAME test_map_catalog_cache COMMAND test_map_catalog_cache)
+set_tests_properties(test_map_catalog_cache PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

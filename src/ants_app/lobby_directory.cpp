@@ -2,13 +2,17 @@
 #include "ants_app/lobby_directory.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
+#include <cmath>
+#include <limits>
 #include <random>
 #include <unordered_set>
 #include <utility>
 
 #include "ants_app/start_menu.hpp"
+#include "ants_net/name_rules.hpp"
 
 #if !defined(__EMSCRIPTEN__)
 #include "ants_net/tls.hpp"
@@ -39,7 +43,12 @@ int parse_slot_digits(std::string_view digits) noexcept {
 uint32_t default_random_u32() {
 #if !defined(__EMSCRIPTEN__)
     uint8_t bytes[4] = {0, 0, 0, 0};
-    if (net::tls_random(bytes, sizeof(bytes))) {
+    bool ok_rnd = false;
+    {
+        std::lock_guard<std::mutex> lk(app_tls_mutex());
+        ok_rnd = net::tls_random(bytes, sizeof(bytes));
+    }
+    if (ok_rnd) {
         return static_cast<uint32_t>(bytes[0]) |
                (static_cast<uint32_t>(bytes[1]) << 8u) |
                (static_cast<uint32_t>(bytes[2]) << 16u) |
@@ -57,7 +66,28 @@ int explicit_slot_of(int slot_field, std::string_view code) noexcept {
     return (s >= 1 && s <= kMaxLobbySlot) ? s : 0;
 }
 
+double random_jitter_unit() noexcept {
+    try {
+        const uint32_t raw = default_random_u32();
+        return static_cast<double>(raw) / static_cast<double>(std::numeric_limits<uint32_t>::max());
+    } catch (...) {
+        return 0.5;
+    }
+}
+
 }  // namespace
+
+uint64_t lobby_directory_backoff_ms(uint32_t consecutive_failures, double jitter_unit) noexcept {
+    static constexpr std::array<uint64_t, 5> kLadderMs = {{4000u, 8000u, 15000u, 30000u, 60000u}};
+    const size_t idx = consecutive_failures > 0u
+        ? std::min<size_t>(static_cast<size_t>(consecutive_failures - 1u), kLadderMs.size() - 1u)
+        : 0u;
+    const double base = static_cast<double>(kLadderMs[idx]);
+    const double u = std::clamp(jitter_unit, 0.0, 1.0);
+    const double factor = 0.75 + 0.50 * u;  // +/-25% jitter
+    const uint64_t ms = static_cast<uint64_t>(std::llround(base * factor));
+    return std::clamp<uint64_t>(ms, 1000u, 60000u);
+}
 
 LobbyPoolSizes compute_lobby_pool(int taken_count, int base_size, int step_size) noexcept {
     const int safe_base = base_size > 0 ? base_size : kDefaultLobbyBaseSize;
@@ -140,6 +170,7 @@ bool parse_lobbies_json(std::string_view json_text, std::vector<LobbyEntry>& out
         e.is_private = item.get("private").as_bool_or(false);
         if (!e.is_private) {
             e.code = item.get("code").as_string_or("");
+            e.title = net::sanitize_room_title(item.get("title").as_string_or(""));
         }
         e.host = item.get("host").as_string_or("");
         e.map = item.get("map").as_string_or("");
@@ -177,6 +208,7 @@ bool parse_live_json(std::string_view json_text, std::vector<LiveMatchEntry>& ou
         LiveMatchEntry m;
         m.id = item.get("id").as_string_or("");
         m.map = item.get("map").as_string_or("");
+        m.title = net::sanitize_room_title(item.get("title").as_string_or(""));
         m.mode = item.get("mode").as_string_or("highest-score");
         m.started = item.get("started").as_int_or(0);
         m.turns = item.get("turns").as_int_or(0);
@@ -313,6 +345,8 @@ bool LobbyDirectory::start(const std::string& base_url, int poll_interval_ms) {
         base_ = std::move(parsed);
         poll_interval_ms_ = std::clamp(poll_interval_ms, 500, 60000);
         refresh_requested_ = false;
+        was_offline_ = false;
+        consecutive_failures_ = 0u;
         snapshot_ = LobbyDirectorySnapshot{};
         snapshot_.running = true;
         snapshot_.loading = true;
@@ -341,8 +375,18 @@ void LobbyDirectory::refresh_now() {
     {
         std::lock_guard<std::mutex> lk(mu_);
         refresh_requested_ = true;
+        consecutive_failures_ = 0u;
     }
     cv_.notify_all();
+#endif
+}
+
+void LobbyDirectory::set_backoff_override_base_ms_for_test(uint64_t base_ms) {
+#if !defined(__EMSCRIPTEN__)
+    std::lock_guard<std::mutex> lk(mu_);
+    backoff_override_base_ms_ = base_ms;
+#else
+    (void)base_ms;
 #endif
 }
 
@@ -371,7 +415,16 @@ void LobbyDirectory::worker_loop() {
         poll_once();
         if (stop_.load(std::memory_order_acquire)) break;
         std::unique_lock<std::mutex> lk(mu_);
-        const int interval_ms = poll_interval_ms_;
+        uint64_t interval_ms = static_cast<uint64_t>(poll_interval_ms_);
+        if (consecutive_failures_ > 0u) {
+            if (backoff_override_base_ms_ > 0u) {
+                static constexpr std::array<uint64_t, 5> kMult = {{1u, 2u, 4u, 8u, 15u}};
+                const size_t idx = std::min<size_t>(static_cast<size_t>(consecutive_failures_ - 1u), kMult.size() - 1u);
+                interval_ms = std::max<uint64_t>(10u, backoff_override_base_ms_ * kMult[idx]);
+            } else {
+                interval_ms = lobby_directory_backoff_ms(consecutive_failures_, random_jitter_unit());
+            }
+        }
         cv_.wait_for(lk, std::chrono::milliseconds(interval_ms), [this]() {
             return stop_.load(std::memory_order_acquire) || refresh_requested_;
         });
@@ -397,27 +450,34 @@ void LobbyDirectory::poll_once() {
     const HttpResponse resp_lobbies = http_request_once(base_copy, req_lobbies, stop_);
     if (stop_.load(std::memory_order_acquire)) return;
 
-    HttpRequest req_live;
-    req_live.method = "GET";
-    req_live.path = base_copy.base_path + "/live";
-    req_live.accept = "application/json";
-    req_live.timeout_ms = kRequestTimeoutMs;
-    req_live.require_tls_for_remote = true;
+    // Short-circuit GET /live when GET /lobbies already failed with a transport/timeout error
+    // (avoids double 8s offline timeouts and cuts offline request load in half).
+    HttpResponse resp_live;
+    const bool lobbies_transport_failed = (!resp_lobbies.ok() && resp_lobbies.status_code == 0);
+    if (!lobbies_transport_failed) {
+        HttpRequest req_live;
+        req_live.method = "GET";
+        req_live.path = base_copy.base_path + "/live";
+        req_live.accept = "application/json";
+        req_live.timeout_ms = kRequestTimeoutMs;
+        req_live.require_tls_for_remote = true;
 
-    const HttpResponse resp_live = http_request_once(base_copy, req_live, stop_);
-    if (stop_.load(std::memory_order_acquire)) return;
+        resp_live = http_request_once(base_copy, req_live, stop_);
+        if (stop_.load(std::memory_order_acquire)) return;
+    }
 
     std::vector<LobbyEntry> lobbies;
     std::vector<LiveMatchEntry> live;
     std::string err_lobbies;
     std::string err_live;
     const bool lobbies_ok = resp_lobbies.ok() && parse_lobbies_json(resp_lobbies.body_text(), lobbies, &err_lobbies);
-    const bool live_ok = resp_live.ok() && parse_live_json(resp_live.body_text(), live, &err_live);
+    const bool live_ok = !lobbies_transport_failed && resp_live.ok() && parse_live_json(resp_live.body_text(), live, &err_live);
 
     std::lock_guard<std::mutex> lk(mu_);
     snapshot_.loading = false;
     snapshot_.loaded = true;
     ++snapshot_.generation;
+    const bool had_failures = was_offline_ || (consecutive_failures_ > 0u);
     if (lobbies_ok || live_ok) {
         if (!lobbies_ok) lobbies = snapshot_.layout.lobbies;
         if (!live_ok) live = snapshot_.layout.live;
@@ -431,6 +491,19 @@ void LobbyDirectory::poll_once() {
                         : !err_live.empty() ? err_live
                         : !resp_live.error.empty() ? resp_live.error
                         : std::string("Could not reach the lobby directory.");
+    }
+    if (snapshot_.ok) {
+        was_offline_ = false;
+        consecutive_failures_ = 0u;
+        snapshot_.consecutive_failures = 0u;
+        snapshot_.recovered_from_offline = had_failures;
+    } else {
+        was_offline_ = true;
+        if (consecutive_failures_ < std::numeric_limits<uint32_t>::max() - 1u) {
+            ++consecutive_failures_;
+        }
+        snapshot_.consecutive_failures = consecutive_failures_;
+        snapshot_.recovered_from_offline = false;
     }
 }
 #endif

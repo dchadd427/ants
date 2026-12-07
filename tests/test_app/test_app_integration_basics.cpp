@@ -462,6 +462,88 @@ void run_suite_4_audio_mixer() {
         }
     } TEST_END();
 
+    TEST_CASE("4.0b Procedural Rain Storm Stereo Ambience, Thunder & CLI Preset Parsing") {
+        // 1. CLI & Renderer lighting preset parsing for canonical "storm" ("Rain Storm")
+        render3d::LightingPreset parsed = render3d::LightingPreset::Day;
+        ASSERT_TRUE(Renderer::parse_lighting_preset("storm", parsed));
+        ASSERT_EQ(parsed, render3d::LightingPreset::Storm);
+        ASSERT_TRUE(Renderer::parse_lighting_preset("STORM", parsed));
+        ASSERT_EQ(parsed, render3d::LightingPreset::Storm);
+        ASSERT_FALSE(Renderer::parse_lighting_preset("tornado", parsed));
+        ASSERT_EQ(std::string(Renderer::lighting_preset_id(render3d::LightingPreset::Storm)), "storm");
+        ASSERT_EQ(std::string(Renderer::lighting_preset_label(render3d::LightingPreset::Storm)), "Rain Storm");
+
+        char a0[] = "ants", a1[] = "--lighting", a2[] = "storm", a3[] = "STORM", a4[] = "blizzard";
+        char* argv_ok[] = {a0, a1, a2};
+        const ApplicationConfig cfg_ok = Application::parse_arguments(3, argv_ok);
+        ASSERT_TRUE(cfg_ok.startup_error.empty());
+        ASSERT_EQ(cfg_ok.lighting_preset, "storm");
+        char* argv_uc[] = {a0, a1, a3};
+        const ApplicationConfig cfg_uc = Application::parse_arguments(3, argv_uc);
+        ASSERT_TRUE(cfg_uc.startup_error.empty());
+        ASSERT_EQ(cfg_uc.lighting_preset, "storm");
+        char* argv_bad[] = {a0, a1, a4};
+        const ApplicationConfig cfg_bad = Application::parse_arguments(3, argv_bad);
+        ASSERT_FALSE(cfg_bad.startup_error.empty());
+        ASSERT_TRUE(cfg_bad.startup_error.find("storm") != std::string::npos);
+
+        // 2. AudioMixer procedural stereo rain bed & distant thunder (zero CHD assets, zero SFX channel slots)
+        AudioMixer mixer;
+        mixer.set_headless_mode(true);
+        ASSERT_FALSE(mixer.storm_ambience_enabled());
+        for (int16_t s : mixer.render_frames(512u)) ASSERT_EQ(s, 0);
+
+        mixer.set_storm_ambience(true);
+        ASSERT_TRUE(mixer.storm_ambience_enabled());
+        ASSERT_EQ(mixer.active_channel_count(), 0u);
+        const std::vector<int16_t> onset = mixer.render_frames(29400u);  // ~0.67 s fade-in
+        ASSERT_LT(std::abs(static_cast<int32_t>(onset[0])), 64);         // click-free zero onset
+        ASSERT_LT(std::abs(static_cast<int32_t>(onset[1])), 64);
+
+        auto measure = [&](size_t frames, double& rms_out, int32_t& peak_out, size_t& diff_lr_out) {
+            const std::vector<int16_t> pcm = mixer.render_frames(frames);
+            double sum_sq = 0.0;
+            peak_out = 0;
+            diff_lr_out = 0u;
+            for (size_t i = 0; i < frames; ++i) {
+                const int32_t l = pcm[i * 2u], r = pcm[i * 2u + 1u];
+                peak_out = std::max(peak_out, std::max(std::abs(l), std::abs(r)));
+                sum_sq += static_cast<double>(l) * l + static_cast<double>(r) * r;
+                if (l != r) ++diff_lr_out;
+            }
+            rms_out = std::sqrt(sum_sq / static_cast<double>(frames * 2u));
+        };
+
+        double rain_rms = 0.0; int32_t rain_peak = 0; size_t rain_diff_lr = 0u;
+        measure(16384u, rain_rms, rain_peak, rain_diff_lr);
+        ASSERT_GT(rain_rms, 120.0);
+        ASSERT_LT(rain_peak, 24000);
+        ASSERT_GT(rain_diff_lr, 14000u);  // decorrelated stereo rain field
+        ASSERT_EQ(mixer.active_channel_count(), 0u);
+
+        mixer.trigger_storm_thunder(0.95f);
+        double th_rms = 0.0; int32_t th_peak = 0; size_t th_diff_lr = 0u;
+        measure(44100u, th_rms, th_peak, th_diff_lr);
+        ASSERT_GT(th_rms, rain_rms * 1.15);
+        ASSERT_GT(th_peak, rain_peak);
+        ASSERT_LT(th_peak, 30000);
+
+        // Strictly obeys SFX volume slider, master/mute output gain, and smooth fade-out on disable
+        mixer.set_sound_volume(0);
+        (void)mixer.render_frames(1024u);  // allow 10 ms SFX gain smoothing ramp to reach 0
+        for (int16_t s : mixer.render_frames(512u)) ASSERT_EQ(s, 0);
+        mixer.set_sound_volume(100);
+        (void)mixer.render_frames(1024u);
+        mixer.set_output_gain(0.0f);
+        (void)mixer.render_frames(1024u);  // allow 10 ms output-gain smoothing ramp to reach 0
+        for (int16_t s : mixer.render_frames(512u)) ASSERT_EQ(s, 0);
+        mixer.set_output_gain(1.0f);
+        mixer.set_storm_ambience(false);
+        ASSERT_FALSE(mixer.storm_ambience_enabled());
+        (void)mixer.render_frames(35000u);  // > 0.60 s fade-out
+        for (int16_t s : mixer.render_frames(512u)) ASSERT_EQ(s, 0);
+    } TEST_END();
+
     AssetArchive archive;
     std::string chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
     bool loaded = archive.load_chd(chd_path);
@@ -657,6 +739,101 @@ void run_suite_4_audio_mixer() {
         ASSERT_EQ(mixer.active_channel_count(), 2u);
     } TEST_END();
 
+    TEST_CASE("4.4b Ant Can't-Go Volume & Per-Unit Repeat-Ducking (ev.owner 3.5s Sample Clock; 0 Mutes All; UI Refusal Untouched)") {
+        AudioMixer mixer;
+        mixer.set_headless_mode(true);
+        mixer.init(archive, 44100u);
+        mixer.set_listener_position(100, 100);
+        mixer.set_sound_volume(100);
+        ASSERT_EQ(mixer.cant_go_volume(), 50);
+
+        // 1. Default 50%: simultaneous cues from DIFFERENT units (owners 10, 11, 12) each play their own first cue at 1.0f
+        std::vector<AudioEvent> multi;
+        multi.push_back(AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 10});
+        multi.push_back(AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 11});
+        multi.push_back(AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 12});
+        mixer.ingest_simulation_events(multi, 0);
+        ASSERT_EQ(mixer.active_channel_count(), 3u);
+        float l0 = 0.0f, r0 = 0.0f, l1 = 0.0f, r1 = 0.0f, l2 = 0.0f, r2 = 0.0f;
+        ASSERT_TRUE(mixer.channel_volumes(0, l0, r0));
+        ASSERT_TRUE(mixer.channel_volumes(1, l1, r1));
+        ASSERT_TRUE(mixer.channel_volumes(2, l2, r2));
+        ASSERT_TRUE(std::abs(l0 - 1.0f) < 1e-4f && std::abs(r0 - 1.0f) < 1e-4f);
+        ASSERT_TRUE(std::abs(l1 - 1.0f) < 1e-4f && std::abs(r1 - 1.0f) < 1e-4f);
+        ASSERT_TRUE(std::abs(l2 - 1.0f) < 1e-4f && std::abs(r2 - 1.0f) < 1e-4f);
+
+        // 2. 1.0s later (inside 3.5s window): SAME unit (owner 10) repeats -> ducks to 0.5f,
+        //    while a DIFFERENT new unit (owner 13) plays its first cue at full 1.0f!
+        mixer.render_frames(44100u);
+        for (uint32_t owner : {10u, 11u, 12u}) mixer.stop_owner(owner);
+        ASSERT_EQ(mixer.active_channel_count(), 0u);
+        mixer.ingest_simulation_events({
+            AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 10},
+            AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 13},
+        }, 0);
+        ASSERT_EQ(mixer.active_channel_count(), 2u);
+        ASSERT_TRUE(mixer.channel_volumes(0, l0, r0));
+        ASSERT_TRUE(mixer.channel_volumes(1, l1, r1));
+        ASSERT_TRUE(std::abs(l0 - 0.5f) < 1e-4f && std::abs(r0 - 0.5f) < 1e-4f);
+        ASSERT_TRUE(std::abs(l1 - 1.0f) < 1e-4f && std::abs(r1 - 1.0f) < 1e-4f);
+        mixer.stop_owner(10u);
+        mixer.stop_owner(13u);
+
+        // 2b. Adjusting cant_go_volume to 35% ducks another repeat from owner 10 to 0.35f immediately
+        mixer.set_cant_go_volume(35);
+        mixer.ingest_simulation_events({AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 10}}, 0);
+        ASSERT_EQ(mixer.active_channel_count(), 1u);
+        ASSERT_TRUE(mixer.channel_volumes(0, l0, r0));
+        ASSERT_TRUE(std::abs(l0 - 0.35f) < 1e-4f && std::abs(r0 - 0.35f) < 1e-4f);
+        mixer.stop_owner(10u);
+        mixer.set_cant_go_volume(50);
+
+        // 3. After >= 3.5s quiet gap (154350 frames at 44100 Hz) for owner 10, owner 10 plays at 1.0f again
+        mixer.render_frames(154350u);
+        mixer.ingest_simulation_events({AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 10}}, 0);
+        ASSERT_EQ(mixer.active_channel_count(), 1u);
+        ASSERT_TRUE(mixer.channel_volumes(0, l0, r0));
+        ASSERT_TRUE(std::abs(l0 - 1.0f) < 1e-4f);
+        mixer.stop_all();
+
+        // 4. Setting cant_go_volume == 0 mutes ALL simulation ant CantGo (including 1st cue), allocates no channel,
+        //    but leaves non-CantGo sim events and direct UI play_sfx(CantGo) completely untouched!
+        mixer.set_cant_go_volume(0);
+        mixer.ingest_simulation_events({AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 201}}, 0);
+        ASSERT_EQ(mixer.active_channel_count(), 0u);
+        mixer.ingest_simulation_events({AudioEvent{SoundID::GeneralReady, 100, 100, 1, 255, 202}}, 0);
+        ASSERT_EQ(mixer.active_channel_count(), 1u);
+        mixer.stop_all();
+        int ui_ch = mixer.play_sfx(SoundID::CantGo, 1.0f, 255, false, 0);
+        ASSERT_TRUE(ui_ch >= 0 && mixer.active_channel_count() == 1u);
+        ASSERT_TRUE(mixer.channel_volumes(ui_ch, l0, r0) && std::abs(l0 - 1.0f) < 1e-4f);
+        mixer.stop_all();
+
+        // 5. Setting cant_go_volume == 100 plays same-unit repeats at full 1.0f
+        mixer.set_cant_go_volume(100);
+        mixer.ingest_simulation_events({
+            AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 301},
+            AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 301}
+        }, 0);
+        ASSERT_EQ(mixer.active_channel_count(), 2u);
+        ASSERT_TRUE(mixer.channel_volumes(1, l1, r1) && std::abs(l1 - 1.0f) < 1e-4f);
+        mixer.stop_all();
+
+        // 6. Pruning safety: > 256 distinct owners across a match still tracks and ducks cleanly
+        mixer.set_cant_go_volume(40);
+        for (uint32_t owner = 1000u; owner < 1270u; ++owner) {
+            mixer.ingest_simulation_events({AudioEvent{SoundID::CantGo, 100, 100, 1, 255, owner}}, 0);
+            mixer.stop_owner(owner);
+        }
+        mixer.ingest_simulation_events({
+            AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 2000u},
+            AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 2000u},
+        }, 0);
+        ASSERT_EQ(mixer.active_channel_count(), 2u);
+        ASSERT_TRUE(mixer.channel_volumes(0, l0, r0) && std::abs(l0 - 1.0f) < 1e-4f);
+        ASSERT_TRUE(mixer.channel_volumes(1, l1, r1) && std::abs(l1 - 0.4f) < 1e-4f);
+    } TEST_END();
+
     TEST_CASE("4.5 Software PCM Mixing & Non-Zero Dynamic Waveform Output") {
         AudioMixer mixer;
         mixer.set_headless_mode(true);
@@ -735,6 +912,96 @@ void run_suite_4_audio_mixer() {
         const std::vector<int16_t> back = muted.render_frames(2048);
         const std::vector<int16_t> reference = full;                                  // (4096 frames of the same sound, never muted)
         for (size_t f = 1500; f < 2048; ++f) ASSERT_TRUE(std::abs(back[f * 2] - reference[(2048 + f) * 2]) <= 2);
+    } TEST_END();
+
+    TEST_CASE("4.5c Bus Peak Limiter & Soft-Knee Safety Catcher: 1:1 Linear Below 0.85, Zero Hard Clipping With 12 Simultaneous Full-Scale Voices") {
+        // (a) Single normal voice <= 0.85 passes through 1:1 linear with exact stereo pan ratio
+        {
+            AudioMixer a;
+            a.set_headless_mode(true);
+            a.init(archive, 44100u);
+            a.set_listener_position(500, 500);
+            const int ch_a = a.play_spatial(SoundID::BombDetonate, 721, 500, 10, 0.70f);
+            ASSERT_GE(ch_a, 0);
+            float vl = 0.0f, vr = 0.0f;
+            ASSERT_TRUE(a.channel_volumes(ch_a, vl, vr));
+            ASSERT_TRUE(vl > 0.0f && vr > vl && vr <= 0.85f);
+            const auto pcm_a = a.render_frames(2048);
+
+            AudioMixer b;
+            b.set_headless_mode(true);
+            b.init(archive, 44100u);
+            b.set_listener_position(500, 500);
+            ASSERT_GE(b.play_spatial(SoundID::BombDetonate, 721, 500, 10, 0.35f), 0);
+            const auto pcm_b = b.render_frames(2048);
+
+            double sum_l = 0.0, sum_r = 0.0;
+            for (size_t f = 0; f < 2048; ++f) {
+                const int16_t la = pcm_a[f * 2 + 0];
+                const int16_t ra = pcm_a[f * 2 + 1];
+                const int16_t lb = pcm_b[f * 2 + 0];
+                const int16_t rb = pcm_b[f * 2 + 1];
+                // Exact 1:1 linearity: half event_gain produces exact half output samples
+                ASSERT_TRUE(std::abs(la - lb * 2) <= 2);
+                ASSERT_TRUE(std::abs(ra - rb * 2) <= 2);
+                sum_l += std::fabs(static_cast<double>(la));
+                sum_r += std::fabs(static_cast<double>(ra));
+            }
+            ASSERT_GT(sum_r, 100000.0);
+            ASSERT_NEAR(static_cast<float>(sum_l / sum_r), vl / vr, 0.002f);
+        }
+
+        // (b) 12 simultaneous full-scale voices stay strictly below +-32767 with zero hard-clipped ceiling samples
+        {
+            AudioMixer hot;
+            hot.set_headless_mode(true);
+            hot.init(archive, 44100u);
+            for (int i = 0; i < 12; ++i) {
+                ASSERT_GE(hot.play_sfx(SoundID::BombDetonate, 1.0f, 10, false), 0);
+            }
+            ASSERT_EQ(hot.active_channel_count(), 12u);
+            const auto pcm = hot.render_frames(4096);
+            int32_t max_abs = 0;
+            int clipped_count = 0;
+            for (int16_t s : pcm) {
+                const int32_t a = std::abs(static_cast<int32_t>(s));
+                if (a > max_abs) max_abs = a;
+                if (a >= 32767) ++clipped_count;
+            }
+            ASSERT_EQ(clipped_count, 0);
+            ASSERT_LT(max_abs, 32767);
+            ASSERT_GT(max_abs, 20000);
+        }
+
+        // (c) Stereo-linked limiting preserves L/R pan balance even under heavy multi-voice limiting
+        {
+            AudioMixer pan;
+            pan.set_headless_mode(true);
+            pan.init(archive, 44100u);
+            pan.set_listener_position(500, 500);
+            float vl = 0.0f, vr = 0.0f;
+            for (int i = 0; i < 10; ++i) {
+                const int ch = pan.play_spatial(SoundID::BombDetonate, 721, 500, 10, 1.0f);
+                ASSERT_GE(ch, 0);
+                if (i == 0) ASSERT_TRUE(pan.channel_volumes(ch, vl, vr));
+            }
+            const auto pcm = pan.render_frames(4096);
+            double sum_l = 0.0, sum_r = 0.0;
+            int clipped = 0;
+            for (size_t f = 0; f < 4096; ++f) {
+                const int32_t l = std::abs(static_cast<int32_t>(pcm[f * 2 + 0]));
+                const int32_t r = std::abs(static_cast<int32_t>(pcm[f * 2 + 1]));
+                if (l >= 32767 || r >= 32767) ++clipped;
+                // Measure steady-state window after initial 1ms transient
+                if (f >= 256) {
+                    sum_l += static_cast<double>(l);
+                    sum_r += static_cast<double>(r);
+                }
+            }
+            ASSERT_EQ(clipped, 0);
+            ASSERT_GT(sum_r, 100000.0);
+            ASSERT_NEAR(static_cast<float>(sum_l / sum_r), vl / vr, 0.02f);
+        }
     } TEST_END();
 
     TEST_CASE("4.6 Native In-Engine MP3 Background Music Playback & Streaming Mixing") {
@@ -1630,7 +1897,7 @@ void run_suite_9_gameplay_mechanics_and_options() {
         const std::string file = (dir / "settings.ini").string();
         {
             std::ofstream out(file);
-            out << "Sound Volume=100\nMusic Volume=abc\nScroll Speed=100\nParticipate In Chat=1\nShow Quick Help at Startup=\nQuick Chat F9=" << std::string(130, 'x') << "\n";
+            out << "Sound Volume=101\nMusic Volume=abc\nScroll Speed=100\nParticipate In Chat=1\nShow Quick Help at Startup=\nQuick Chat F9=" << std::string(130, 'x') << "\n";
         }
         Application other;
         ApplicationConfig cfg2;
@@ -1638,12 +1905,20 @@ void run_suite_9_gameplay_mechanics_and_options() {
         cfg2.start_in_map_select = false;
         cfg2.settings_path = file;
         ASSERT_TRUE(other.init(cfg2));
-        ASSERT_EQ(other.hud().get_sound_volume(), 100);      // 100 is not below the maximum 100
-        ASSERT_EQ(other.hud().get_music_volume(), 65);       // not a number
-        ASSERT_EQ(other.hud().get_scroll_speed(), 50);       // 100 again
+        ASSERT_EQ(other.hud().get_sound_volume(), 100);      // 101 is not below the maximum 101 -> default 100
+        ASSERT_EQ(other.hud().get_music_volume(), 65);       // not a number -> default 65
+        ASSERT_EQ(other.hud().get_scroll_speed(), 50);       // 100 is not below 100 -> default 50
         ASSERT_TRUE(other.hud().is_chat_enabled());          // 1 is not the one valid value (0) of a switch
         ASSERT_TRUE(other.hud().is_quick_help_enabled());    // empty
         ASSERT_EQ(other.hud().get_quick_chat_key(0).size(), 100u);
+        {
+            std::ofstream out(file, std::ios::trunc);
+            out << "Sound Volume=100\nMusic Volume=100\n";
+        }
+        Application vol100;
+        ASSERT_TRUE(vol100.init(cfg2));
+        ASSERT_EQ(vol100.hud().get_sound_volume(), 100);
+        ASSERT_EQ(vol100.hud().get_music_volume(), 100);     // Music Volume=100 persists cleanly (does not reset to 65)
         std::filesystem::remove_all(dir);
     } TEST_END();
 

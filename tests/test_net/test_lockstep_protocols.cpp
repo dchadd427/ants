@@ -759,75 +759,72 @@ void run_protocol13_tests() {
         ASSERT_EQ(kProtocolVersion, ants_test::kPinnedProtocol);                                                       // (the messages of protocol 13 are the messages of protocols 14 to 17 too: 14 added the SeatMove, N2.101; 15 the platform and the create block, N2.102 - N2.104; 16 the lobby room, N2.105 - N2.107; 17 the game mode, N2.112)
         ASSERT_TRUE(kNoTeam == 255 && kFillLevelLast == 3);
         StartRequestMsg out;
-        // the layout, byte by byte: the type, the levels of seats 0 to 3, team_a, team_b
+        // the layout, byte by byte (protocol 32): type, fill[0..3], 1-byte seat_teams
         StartRequestMsg m;
         m.fill = {FillLevel::None, FillLevel::Easy, FillLevel::Medium, FillLevel::Hard};
-        m.team_a = 2;
-        m.team_b = 0;
-        ASSERT_TRUE(encode(m) == (std::vector<uint8_t>{24, 0, 1, 2, 3, 2, 0}));
-        ASSERT_TRUE(decode(encode(m), out) && out.fill == m.fill && out.team_a == 2 && out.team_b == 0);
-        ASSERT_TRUE(encode(StartRequestMsg{}) == (std::vector<uint8_t>{24, 0, 0, 0, 0, 255, 255}));
+        m.seat_teams = sim::pack_pair_2v2(0, 2);
+        ASSERT_TRUE(encode(m) == (std::vector<uint8_t>{24, 0, 1, 2, 3, m.seat_teams}));
+        ASSERT_TRUE(decode(encode(m), out) && out.fill == m.fill && out.seat_teams == m.seat_teams);
+        ASSERT_TRUE(encode(StartRequestMsg{}) == (std::vector<uint8_t>{24, 0, 0, 0, 0, 0}));
         ASSERT_TRUE(StartRequestMsg::all(FillLevel::Medium).fill == (std::array<FillLevel, 4>{FillLevel::Medium, FillLevel::Medium, FillLevel::Medium, FillLevel::Medium}));
         // each seat's own level: every level at every seat, the others none
         for (uint8_t seat = 0; seat < 4; ++seat) {
             for (uint8_t level = 0; level <= kFillLevelLast; ++level) {
                 StartRequestMsg one;
                 one.fill[seat] = static_cast<FillLevel>(level);
-                std::vector<uint8_t> want = {24, 0, 0, 0, 0, 255, 255};
+                std::vector<uint8_t> want = {24, 0, 0, 0, 0, 0};
                 want[1u + seat] = level;
                 ASSERT_TRUE(encode(one) == want);
                 StartRequestMsg back = StartRequestMsg::all(FillLevel::Hard);
-                ASSERT_TRUE(decode(want, back) && back.fill == one.fill && back.team_a == kNoTeam && back.team_b == kNoTeam);
+                ASSERT_TRUE(decode(want, back) && back.fill == one.fill && back.seat_teams == 0);
             }
         }
         // a level above 3 in any seat, whatever the other bytes: no message (and the target is left alone)
         for (size_t at = 1; at <= 4; ++at) {
             for (unsigned value = 0; value < 256; ++value) {
-                std::vector<uint8_t> bytes = {24, 1, 2, 3, 0, 255, 255};
+                std::vector<uint8_t> bytes = {24, 1, 2, 3, 0, 0};
                 bytes[at] = static_cast<uint8_t>(value);
                 StartRequestMsg keep = StartRequestMsg::all(FillLevel::Hard);
                 const bool accepted = decode(bytes, keep);
                 ASSERT_EQ(accepted, value <= kFillLevelLast);
-                if (!accepted) ASSERT_TRUE(keep.fill == StartRequestMsg::all(FillLevel::Hard).fill && keep.team_a == kNoTeam);
+                if (!accepted) ASSERT_TRUE(keep.fill == StartRequestMsg::all(FillLevel::Hard).fill && keep.seat_teams == 0);
             }
         }
-        // the team bytes: every pair of byte values. Free for all is 255 and 255; a team is two DIFFERENT seats of 0 .. 3; nothing else is a message
-        size_t pairs = 0;
-        for (unsigned a = 0; a < 256; ++a) {
-            for (unsigned b = 0; b < 256; ++b) {
-                const std::vector<uint8_t> bytes = {24, 0, 0, 0, 0, static_cast<uint8_t>(a), static_cast<uint8_t>(b)};
-                StartRequestMsg keep;
-                keep.team_a = 7;
-                const bool should = (a == 255 && b == 255) || (a < 4 && b < 4 && a != b);
-                const bool accepted = decode(bytes, keep);
-                ASSERT_EQ(accepted, should);
-                if (accepted) {
-                    ASSERT_TRUE(keep.team_a == a && keep.team_b == b && encode(keep) == bytes);
-                    ASSERT_EQ(keep.teams() == sim::StartTeams{}, a == 255);
-                    pairs += a == 255 ? 0u : 1u;
-                } else {
-                    ASSERT_EQ(keep.team_a, 7);
-                }
+        // seat_teams byte: every value 0..255 accepted iff valid_seat_teams(b)
+        size_t valid_count = 0;
+        for (unsigned st = 0; st < 256; ++st) {
+            const std::vector<uint8_t> bytes = {24, 0, 0, 0, 0, static_cast<uint8_t>(st)};
+            StartRequestMsg keep;
+            keep.seat_teams = 0x55;
+            const bool should = sim::valid_seat_teams(static_cast<uint8_t>(st));
+            const bool accepted = decode(bytes, keep);
+            ASSERT_EQ(accepted, should);
+            if (accepted) {
+                ASSERT_TRUE(keep.seat_teams == st && encode(keep) == bytes);
+                ASSERT_EQ(keep.teams() == sim::StartTeams{}, st == 0);
+                ++valid_count;
+            } else {
+                ASSERT_EQ(keep.seat_teams, 0x55);
             }
         }
-        ASSERT_EQ(pairs, size_t{12});                                                          // 4 x 3 ordered pairs (the first seat invites)
+        ASSERT_EQ(valid_count, size_t{63});                                                      // 3^4 - 18 invalid (>2 on a team) = 63 valid per-seat assignments
         // the teams of a message as the model's value, and back
         for (uint8_t a = 0; a < 4; ++a) {
             for (uint8_t b = 0; b < 4; ++b) {
                 if (a == b) continue;
                 StartRequestMsg req;
                 req.set_teams(sim::StartTeams{true, a, b});
-                ASSERT_TRUE(req.teams() == sim::StartTeams({true, a, b}) && req.team_a == a && req.team_b == b);
+                ASSERT_TRUE(req.teams() == sim::StartTeams({true, a, b}) && req.seat_teams == sim::pack_pair_2v2(a, b));
                 StartMsg st;
                 st.set_teams(sim::StartTeams{true, a, b});
-                ASSERT_TRUE(st.teams() == sim::StartTeams({true, a, b}) && st.team_a == a && st.team_b == b);
+                ASSERT_TRUE(st.teams() == sim::StartTeams({true, a, b}) && st.seat_teams == sim::pack_pair_2v2(a, b));
             }
         }
         {
             StartRequestMsg req;
             req.set_teams(sim::StartTeams{true, 1, 2});
-            req.set_teams(sim::StartTeams{});                                                  // free for all again: both bytes
-            ASSERT_TRUE(req.team_a == kNoTeam && req.team_b == kNoTeam && !req.teams().set);
+            req.set_teams(sim::StartTeams{});                                                  // free for all again
+            ASSERT_TRUE(req.seat_teams == 0 && !req.teams().set);
         }
         // every strict prefix and every extra byte of a message with teams and levels is refused; no other type byte takes it
         const std::vector<uint8_t> full = encode(m);
@@ -844,10 +841,10 @@ void run_protocol13_tests() {
             ASSERT_FALSE(decode(other, out));
         }
         ASSERT_FALSE(decode(std::vector<uint8_t>{24, 2}, out));                                // protocol 11's two bytes: one level for all
-        ASSERT_FALSE(decode(std::vector<uint8_t>{24, 0, 0, 0, 0}, out));                       // the levels without the teams
+        ASSERT_FALSE(decode(std::vector<uint8_t>{24, 0, 0, 0, 0}, out));                       // the levels without seat_teams
 
-        // ---- the Start message: the two team bytes, then the four platform bytes of protocol 15 (N2.103), and the decoder's rule ----
-        const auto start_with = [](uint8_t roster, uint8_t a, uint8_t b) {
+        // ---- the Start message: 1-byte seat_teams, then the four platform bytes, then mode ----
+        const auto start_with = [](uint8_t roster, uint8_t seat_teams) {
             StartMsg st;
             st.seed = 77;
             st.map_name = "TREASURE.LVL";
@@ -856,27 +853,27 @@ void run_protocol13_tests() {
             for (uint8_t seat = 0; seat < 4; ++seat) {
                 if ((roster >> seat) & 1u) st.names[seat] = std::string("P") + static_cast<char>('0' + seat);
             }
-            st.team_a = a;
-            st.team_b = b;
+            st.seat_teams = seat_teams;
             return st;
         };
         {
-            const StartMsg st = start_with(0x0F, 0, 3);
+            const uint8_t p03 = sim::pack_pair_2v2(0, 3);
+            const StartMsg st = start_with(0x0F, p03);
             const std::vector<uint8_t> bytes = encode(st);
-            ASSERT_TRUE(bytes.size() >= 8 && bytes[bytes.size() - 7] == 0 && bytes[bytes.size() - 6] == 3);       // appended to the layout: the two bytes before the four platform bytes (and, since protocol 17, the mode)
+            ASSERT_TRUE(bytes.size() >= 7 && bytes[bytes.size() - 6] == p03);                  // seat_teams before 4 platform bytes + mode byte
             StartMsg back;
-            ASSERT_TRUE(decode(bytes, back) && back.team_a == 0 && back.team_b == 3 && back.roster == 0x0F && back.seed == 77 && back.names[2] == "P2" && encode(back) == bytes);
-            const std::vector<uint8_t> ffa = encode(start_with(0x0F, kNoTeam, kNoTeam));
+            ASSERT_TRUE(decode(bytes, back) && back.seat_teams == p03 && back.teams() == sim::StartTeams({true, 0, 3}) && back.roster == 0x0F && back.seed == 77 && back.names[2] == "P2" && encode(back) == bytes);
+            const std::vector<uint8_t> ffa = encode(start_with(0x0F, 0));
             ASSERT_EQ(ffa.size(), bytes.size());
-            ASSERT_TRUE(ffa[ffa.size() - 7] == 255 && ffa[ffa.size() - 6] == 255);
-            ASSERT_TRUE(decode(ffa, back) && back.team_a == kNoTeam && back.team_b == kNoTeam && !back.teams().set);
-            std::vector<uint8_t> old_layout = ffa;                                                                // protocol 12's Start has no team bytes and no platform bytes: it is no Start
-            old_layout.resize(old_layout.size() - 7);
+            ASSERT_TRUE(ffa[ffa.size() - 6] == 0);
+            ASSERT_TRUE(decode(ffa, back) && back.seat_teams == 0 && !back.teams().set);
+            std::vector<uint8_t> old_layout = ffa;
+            old_layout.resize(old_layout.size() - 6);
             ASSERT_FALSE(decode(old_layout, back));
-            std::vector<uint8_t> v14 = ffa;                                                                       // protocols 13 and 14's Start has no platform bytes: it is no Start of 15 (nor of 17: no mode byte either)
+            std::vector<uint8_t> v14 = ffa;
             v14.resize(v14.size() - 5);
             ASSERT_FALSE(decode(v14, back));
-            std::vector<uint8_t> v16 = ffa;                                                                       // protocols 15 and 16's Start has no mode byte: it is no Start of 17
+            std::vector<uint8_t> v16 = ffa;
             v16.resize(v16.size() - 1);
             ASSERT_FALSE(decode(v16, back));
             std::vector<uint8_t> one_short = ffa;
@@ -886,25 +883,37 @@ void run_protocol13_tests() {
             longer.push_back(255);
             ASSERT_FALSE(decode(longer, back));
         }
-        // every pair of bytes against every roster: the decoder takes it exactly when it is free for all, or the plan of the model can make it for that roster
+        // every seat_teams byte against every roster: accepted iff 0 or valid and every non-solo seat plays and plan_start_teams succeeds
         size_t accepted_teams = 0;
         size_t refused_teams = 0;
         for (unsigned roster = 0; roster < 16; ++roster) {
-            if (std::bitset<8>(roster).count() < 2) continue;                                                           // (a Start of fewer than two players is refused for that reason)
-            for (unsigned a = 0; a < 256; a += (a < 6 ? 1 : (a == 254 ? 1 : 249))) {                               // 0 .. 5, 255 (the values between are no different)
-                for (unsigned b = 0; b < 256; b += (b < 6 ? 1 : (b == 254 ? 1 : 249))) {
-                    const StartMsg st = start_with(static_cast<uint8_t>(roster), static_cast<uint8_t>(a), static_cast<uint8_t>(b));
-                    StartMsg back;
-                    const bool plain = a == 255 && b == 255;
-                    const bool can = !plain && sim::plan_start_teams(sim::StartTeams{true, static_cast<uint8_t>(a), static_cast<uint8_t>(b)}, static_cast<uint8_t>(roster)).why.empty();
-                    const bool accepted = decode(encode(st), back);
-                    ASSERT_EQ(accepted, plain || can);
-                    if (accepted) {
-                        ASSERT_TRUE(back.team_a == a && back.team_b == b && encode(back) == encode(st));
-                        accepted_teams += plain ? 0u : 1u;
-                    } else {
-                        ++refused_teams;
+            if (std::bitset<8>(roster).count() < 2) continue;
+            for (unsigned st_byte = 0; st_byte < 256; ++st_byte) {
+                const StartMsg st = start_with(static_cast<uint8_t>(roster), static_cast<uint8_t>(st_byte));
+                StartMsg back;
+                bool can = (st_byte == 0);
+                if (!can && sim::valid_seat_teams(static_cast<uint8_t>(st_byte))) {
+                    bool active_ok = true;
+                    unsigned c1 = 0, c2 = 0;
+                    for (uint8_t p = 0; p < 4; ++p) {
+                        const uint8_t t = sim::seat_team_at(static_cast<uint8_t>(st_byte), p);
+                        if (t == sim::kSeatTeamSolo) continue;
+                        if (((roster >> p) & 1u) == 0) active_ok = false;
+                        if (t == sim::kSeatTeam1) ++c1;
+                        else if (t == sim::kSeatTeam2) ++c2;
                     }
+                    if (active_ok && (c1 == 0 || c1 == 2) && (c2 == 0 || c2 == 2)) {
+                        const sim::StartTeamsPlan plan = sim::plan_start_teams(sim::StartTeams::from_seat_teams(static_cast<uint8_t>(st_byte)), static_cast<uint8_t>(roster));
+                        can = plan.why.empty() && !plan.pairs.empty();
+                    }
+                }
+                const bool accepted = decode(encode(st), back);
+                ASSERT_EQ(accepted, can);
+                if (accepted) {
+                    ASSERT_TRUE(back.seat_teams == st_byte && encode(back) == encode(st));
+                    accepted_teams += st_byte == 0 ? 0u : 1u;
+                } else {
+                    ++refused_teams;
                 }
             }
         }
@@ -912,15 +921,14 @@ void run_protocol13_tests() {
         // the cases that matter by name
         {
             StartMsg back;
-            ASSERT_TRUE(decode(encode(start_with(0x0F, 0, 1)), back));                                              // four seats: the pair (and the other two, as a team)
-            ASSERT_TRUE(decode(encode(start_with(0x07, 1, 2)), back));                                              // three seats: the pair, the third alone
-            ASSERT_TRUE(decode(encode(start_with(0x0D, 3, 0)), back));                                              // seats 0, 2, 3 play: the pair 3 + 0, seat 2 alone
-            ASSERT_FALSE(decode(encode(start_with(0x03, 0, 1)), back));                                             // two seats: the team would be the whole match (the original ends it at once)
-            ASSERT_FALSE(decode(encode(start_with(0x07, 0, 3)), back));                                             // seat 3 does not play
-            ASSERT_FALSE(decode(encode(start_with(0x0F, 2, 2)), back));                                             // one seat is no team
-            ASSERT_FALSE(decode(encode(start_with(0x0F, 255, 1)), back));                                           // one of the bytes only
-            ASSERT_FALSE(decode(encode(start_with(0x0F, 1, 255)), back));
-            ASSERT_FALSE(decode(encode(start_with(0x0F, 4, 5)), back));                                             // seats that no match has
+            ASSERT_TRUE(decode(encode(start_with(0x0F, sim::pack_pair_2v2(0, 1))), back));       // 2v2 on 4 seats
+            ASSERT_TRUE(decode(encode(start_with(0x0F, sim::pack_single_pair(0, 1))), back));    // 2v1v1 on 4 seats!
+            ASSERT_TRUE(decode(encode(start_with(0x07, sim::pack_single_pair(1, 2))), back));    // 2v1 on 3 seats
+            ASSERT_TRUE(decode(encode(start_with(0x0D, sim::pack_single_pair(3, 0))), back));    // 2v1 on seats 0, 2, 3
+            ASSERT_FALSE(decode(encode(start_with(0x03, sim::pack_single_pair(0, 1))), back));   // two seats: team would be the whole match
+            ASSERT_FALSE(decode(encode(start_with(0x07, sim::pack_single_pair(0, 3))), back));   // seat 3 does not play
+            ASSERT_FALSE(decode(encode(start_with(0x0F, 0x03)), back));                          // invalid 2-bit team value 3
+            ASSERT_FALSE(decode(encode(start_with(0x0F, 0x15)), back));                          // 3 seats on Team 1
         }
         // ---- the notice: "No teams: " and the reason is one line of chat, whatever the teams and the seats ----
         ASSERT_EQ(std::string(kNoticeNoTeams), std::string("No teams: "));
@@ -1041,8 +1049,8 @@ void run_protocol13_tests() {
             other.map_name = "SMALL.LVL";
             other.fog = true;
             other.you = 1;
-            other.team_a = 0;
-            other.team_b = 2;
+            other.seat_teams = sim::pack_pair_2v2(0, 2);
+            other.room_title = "Some Title";
             other.flags = kRoomLeaderStarts;
             ASSERT_EQ(seating_hash(other), base);
             other = room;
@@ -1131,14 +1139,13 @@ void run_protocol15_tests() {
             ASSERT_TRUE(decode(want, back) && back.platform == 0x13 && !back.create && back.room == "k7m2xq" && back.name == "Ann" && back.have_turns == 5 && back.version == kProtocolVersion && back.client_kind == kClientGame);
             ASSERT_TRUE(encode(back) == want);
         }
-        // with a block: the map's name, the seats, team_a, team_b, the flags
+        // with a block (protocol 32): map, seats, 1-byte seat_teams, flags, room_title
         {
             HelloMsg h = hello_of("k7m2xq", kOsWindows);
             CreateBlock block;
             block.map_name = "TREASURE.LVL";
             block.seats = 3;
-            block.team_a = 0;
-            block.team_b = 2;
+            block.set_teams(sim::StartTeams{true, 0, 2});
             block.flags = kCreateLeaderStarts;
             h.create = block;
             std::vector<uint8_t> want = hello_prefix("k7m2xq");
@@ -1147,20 +1154,20 @@ void run_protocol15_tests() {
             want.push_back(0);                                                                         // (protocol 29: the pass of the name, none; the create block follows it)
             want.push_back(12);
             for (const char c : std::string("TREASURE.LVL")) want.push_back(static_cast<uint8_t>(c));
-            for (const uint8_t b : {uint8_t{3}, uint8_t{0}, uint8_t{2}, uint8_t{1}}) want.push_back(b);
+            for (const uint8_t b : {uint8_t{3}, block.seat_teams, uint8_t{1}, uint8_t{0}}) want.push_back(b);
             ASSERT_TRUE(encode(h) == want);
             HelloMsg back;
             ASSERT_TRUE(decode(want, back) && back.create && *back.create == block && back.platform == kOsWindows);
             ASSERT_TRUE(encode(back) == want);
             ASSERT_TRUE(back.create->leader_starts() && back.create->teams() == sim::StartTeams({true, 0, 2}));
-            // every strict prefix of the whole message is refused except the one that ends after the client kind (a Hello without a block); one byte more is refused
+            // every strict prefix of the whole message is refused except the one that ends after the pass (a Hello without a block); one byte more is refused
             const size_t without_block = hello_prefix("k7m2xq").size() + 3;
             for (size_t cut = 0; cut < want.size(); ++cut) {
                 HelloMsg keep;
                 keep.name = "keep";
                 const bool ok = decode(std::vector<uint8_t>(want.begin(), want.begin() + static_cast<std::ptrdiff_t>(cut)), keep);
                 ASSERT_EQ(ok, cut == without_block);
-                if (!ok) ASSERT_TRUE(keep.name == "keep" && !keep.create);                                        // (the target is left alone)
+                if (!ok) ASSERT_TRUE(keep.name == "keep" && !keep.create);
             }
             for (unsigned extra = 0; extra < 256; ++extra) {
                 std::vector<uint8_t> longer = want;
@@ -1190,42 +1197,38 @@ void run_protocol15_tests() {
         }
         // the block's values, one at a time: what is refused and what is taken (the block is `valid_create_block`'s: the decoder reads it with the same rule)
         {
-            const auto with = [&](const std::string& map, uint8_t seats, uint8_t a, uint8_t b, uint8_t flags) {
+            const auto with = [&](const std::string& map, uint8_t seats, uint8_t st, uint8_t flags, const std::string& title = std::string()) {
                 std::vector<uint8_t> bytes = hello_prefix("ROOM-1");
                 bytes.push_back(0);
                 bytes.push_back(0);
                 bytes.push_back(0);                                                                       // (the pass of the name, none)
                 bytes.push_back(static_cast<uint8_t>(map.size()));
                 bytes.insert(bytes.end(), map.begin(), map.end());
-                for (const uint8_t v : {seats, a, b, flags}) bytes.push_back(v);
+                for (const uint8_t v : {seats, st, flags}) bytes.push_back(v);
+                bytes.push_back(static_cast<uint8_t>(title.size()));
+                bytes.insert(bytes.end(), title.begin(), title.end());
                 return bytes;
             };
             HelloMsg back;
             for (unsigned seats = 0; seats < 256; ++seats) {
-                const bool ok = decode(with("", static_cast<uint8_t>(seats), 255, 255, 0), back);
+                const bool ok = decode(with("", static_cast<uint8_t>(seats), 0, 0), back);
                 ASSERT_EQ(ok, seats >= 2 && seats <= 4);
             }
-            size_t pairs = 0;
-            for (unsigned a = 0; a < 256; ++a) {
-                for (unsigned b = 0; b < 256; ++b) {
-                    const bool ok = decode(with("", 4, static_cast<uint8_t>(a), static_cast<uint8_t>(b), 0), back);
-                    const bool should = (a == 255 && b == 255) || (a < b && b < 4);                              // free for all, or two seats and the lower one first
-                    ASSERT_EQ(ok, should);
-                    if (ok) {
-                        ASSERT_TRUE(back.create->team_a == a && back.create->team_b == b);
-                        pairs += a == 255 ? 0u : 1u;
-                    }
-                }
+            for (unsigned st = 0; st < 256; ++st) {
+                const bool ok = decode(with("", 4, static_cast<uint8_t>(st), 0), back);
+                ASSERT_EQ(ok, sim::valid_seat_teams(static_cast<uint8_t>(st)));
+                if (ok) ASSERT_EQ(back.create->seat_teams, st);
             }
-            ASSERT_EQ(pairs, size_t{6});                                                                         // 4 seats: six pairs, each in the one spelling that the decoder takes
-            for (unsigned flags = 0; flags < 256; ++flags) ASSERT_EQ(decode(with("", 4, 255, 255, static_cast<uint8_t>(flags)), back), flags == 0 || flags == 1 || flags == 3);        // (2 is a lobby room: the leader starts it and it has all four colors, so 3 is the one)
-            // the map's name: "" (the server's own choice), a map's file name, the longest one, and not a name that could name a path
-            ASSERT_TRUE(decode(with("", 2, 255, 255, 0), back) && back.create->map_name.empty());
-            ASSERT_TRUE(decode(with("TINY.LVL", 2, 255, 255, 0), back) && back.create->map_name == "TINY.LVL");
-            ASSERT_TRUE(decode(with(std::string(kMaxMapNameChars - 4, 'x') + ".LVL", 2, 255, 255, 0), back));
+            for (unsigned flags = 0; flags < 256; ++flags) ASSERT_EQ(decode(with("", 4, 0, static_cast<uint8_t>(flags)), back), flags == 0 || flags == 1 || flags == 3);
+            ASSERT_TRUE(decode(with("", 2, 0, 0), back) && back.create->map_name.empty());
+            ASSERT_TRUE(decode(with("TINY.LVL", 2, 0, 0), back) && back.create->map_name == "TINY.LVL");
+            ASSERT_TRUE(decode(with(std::string(kMaxMapNameChars - 4, 'x') + ".LVL", 2, 0, 0), back));
             for (const std::string& bad : {std::string("tiny.txt"), std::string("a/b.LVL"), std::string("..\\x.LVL"), std::string(".hidden.LVL"), std::string(kMaxMapNameChars - 3, 'x') + ".LVL", std::string("x.LVL\x01"), std::string("c:x.LVL")}) {
-                ASSERT_FALSE(decode(with(bad, 2, 255, 255, 0), back));
+                ASSERT_FALSE(decode(with(bad, 2, 0, 0), back));
             }
+            ASSERT_TRUE(decode(with("TINY.LVL", 4, 0, 3, "Friday 2v1v1!"), back) && back.create->room_title == "Friday 2v1v1!");
+            ASSERT_FALSE(decode(with("TINY.LVL", 4, 0, 1, "Not Lobby"), back));                          // non-lobby block cannot carry a room title
+            ASSERT_FALSE(decode(with("TINY.LVL", 4, 0, 3, "<bad>"), back));                              // invalid title refused
         }
         // the room's code in a Hello: 1 .. 32 letters, digits, '_' and '-', as before; the 6 random characters of the game's own codes are such a code
         {
@@ -1289,45 +1292,36 @@ void run_protocol15_tests() {
         room.fog = true;
         room.you = 1;
         room.leader = 0;
-        room.team_a = 0;
-        room.team_b = 1;
+        room.set_teams(sim::StartTeams{true, 0, 1});
         room.flags = kRoomLeaderStarts;
         const std::vector<uint8_t> bytes = encode(room);
-        // the layout of the first seat, and the end of the message: the platform byte after the round trip time, then ... map, fog, you, leader, team_a, team_b, flags
+        // the layout (protocol 32): ... map, fog, you, leader, seat_teams, flags, plan[4], in_game, mode, ready, title_len(0)
         ASSERT_TRUE(bytes.size() > 20 && bytes[0] == 12);
         ASSERT_TRUE(bytes[1] == 2 && bytes[2] == 3 && bytes[3] == 'A' && bytes[4] == 'n' && bytes[5] == 'n' && bytes[6] == 30 && bytes[7] == 0 && bytes[8] == kOsWindows);
-        const size_t end = bytes.size() - 7;                                                             // (protocol 27 ends the message with the ready mask, N2.114; protocol 16 ends it with five more bytes: the plan of each color and the seats that hold a game; N2.107 reads them; protocol 17 one more, the game mode, N2.112)
-        ASSERT_TRUE(bytes[end] == 0 && bytes[end + 1] == 0 && bytes[end + 2] == 0 && bytes[end + 3] == 0 && bytes[end + 4] == 0 && bytes[end + 5] == 0 && bytes[end + 6] == 0);       // (a room that is no lobby room, and has the original's game mode and no ready mark, writes zeros)
-        ASSERT_TRUE(bytes[end - 6] == 1 && bytes[end - 5] == 1 && bytes[end - 4] == 0 && bytes[end - 3] == 0 && bytes[end - 2] == 1 && bytes[end - 1] == 1);        // fog, you, leader, team_a, team_b, flags
+        const size_t end = bytes.size() - 8;                                                             // (plan[4], in_game, mode, ready, empty title len)
+        ASSERT_TRUE(bytes[end] == 0 && bytes[end + 1] == 0 && bytes[end + 2] == 0 && bytes[end + 3] == 0 && bytes[end + 4] == 0 && bytes[end + 5] == 0 && bytes[end + 6] == 0 && bytes[end + 7] == 0);
+        ASSERT_TRUE(bytes[end - 5] == 1 && bytes[end - 4] == 1 && bytes[end - 3] == 0 && bytes[end - 2] == sim::pack_pair_2v2(0, 1) && bytes[end - 1] == 1);        // fog, you, leader, seat_teams, flags
         RoomMsg back;
         ASSERT_TRUE(decode(bytes, back));
         ASSERT_TRUE(back.slots[0].platform == kOsWindows && back.slots[1].platform == (kOsAndroid | kPlatformBrowser) && back.slots[2].platform == 0 && back.slots[3].platform == 0);
-        ASSERT_TRUE(back.team_a == 0 && back.team_b == 1 && back.flags == kRoomLeaderStarts && back.leader_starts() && back.teams() == sim::StartTeams({true, 0, 1}));
+        ASSERT_TRUE(back.seat_teams == sim::pack_pair_2v2(0, 1) && back.flags == kRoomLeaderStarts && back.leader_starts() && back.teams() == sim::StartTeams({true, 0, 1}));
         ASSERT_TRUE(encode(back) == bytes);
         ASSERT_FALSE(RoomMsg{}.leader_starts() || RoomMsg{}.teams().set);
-        // the teams: every pair of byte values (free for all, or two seats and the lower one first), every flag byte (0, 1; protocol 16: 3, 7)
+        // seat_teams byte: every value 0..255 accepted iff valid_seat_teams(st); every flag byte
         {
-            size_t pairs = 0;
-            for (unsigned a = 0; a < 256; ++a) {
-                for (unsigned b = 0; b < 256; ++b) {
-                    std::vector<uint8_t> one = bytes;
-                    one[end - 3] = static_cast<uint8_t>(a);
-                    one[end - 2] = static_cast<uint8_t>(b);
-                    RoomMsg got;
-                    const bool ok = decode(one, got);
-                    ASSERT_EQ(ok, (a == 255 && b == 255) || (a < b && b < 4));
-                    if (ok) {
-                        ASSERT_TRUE(got.team_a == a && got.team_b == b && encode(got) == one);
-                        pairs += a == 255 ? 0u : 1u;
-                    }
-                }
+            for (unsigned st = 0; st < 256; ++st) {
+                std::vector<uint8_t> one = bytes;
+                one[end - 2] = static_cast<uint8_t>(st);
+                RoomMsg got;
+                const bool ok = decode(one, got);
+                ASSERT_EQ(ok, sim::valid_seat_teams(static_cast<uint8_t>(st)));
+                if (ok) ASSERT_TRUE(got.seat_teams == st && encode(got) == one);
             }
-            ASSERT_EQ(pairs, size_t{6});
             for (unsigned flags = 0; flags < 256; ++flags) {
                 std::vector<uint8_t> one = bytes;
                 one[end - 1] = static_cast<uint8_t>(flags);
                 RoomMsg got;
-                ASSERT_EQ(decode(one, got), flags == 0 || flags == 1 || flags == 3 || flags == 7 || flags == 11 || flags == 15);          // (protocol 16: bit 1 = a lobby room, which the leader starts; bit 2 = it is starting, only in a lobby room; protocol 22: bit 3 = it is public, only in a lobby room)
+                ASSERT_EQ(decode(one, got), flags == 0 || flags == 1 || flags == 3 || flags == 7 || flags == 11 || flags == 15);
             }
         }
         // the platform of a seat: a person (the host or a guest) tells an operating system or nothing; an empty seat and a bot tell nothing; a byte outside the table is no message
@@ -1384,12 +1378,12 @@ void run_protocol15_tests() {
         start.roster = 0x07;
         start.names = {"Ann", "Bob", "Bot (Easy)", ""};
         start.platforms = {static_cast<uint8_t>(kOsMacos), static_cast<uint8_t>(kOsIos | kPlatformBrowser), 0, 0};
-        start.set_teams(sim::StartTeams{true, 0, 1});
+        start.set_teams_for_roster(sim::StartTeams{true, 0, 1}, start.roster);
         const std::vector<uint8_t> sbytes = encode(start);
         const size_t send = sbytes.size() - 1;                                                           // (the end of the platforms: the mode byte follows, N2.112 reads it)
-        ASSERT_TRUE(sbytes[0] == 13 && sbytes[send - 6] == 0 && sbytes[send - 5] == 1 && sbytes[send - 4] == kOsMacos && sbytes[send - 3] == (kOsIos | kPlatformBrowser) && sbytes[send - 2] == 0 && sbytes[send - 1] == 0 && sbytes[send] == 0);
+        ASSERT_TRUE(sbytes[0] == 13 && sbytes[send - 5] == sim::pack_single_pair(0, 1) && sbytes[send - 4] == kOsMacos && sbytes[send - 3] == (kOsIos | kPlatformBrowser) && sbytes[send - 2] == 0 && sbytes[send - 1] == 0 && sbytes[send] == 0);
         StartMsg sback;
-        ASSERT_TRUE(decode(sbytes, sback) && sback.platforms == start.platforms && sback.teams() == sim::StartTeams({true, 0, 1}) && encode(sback) == sbytes);
+        ASSERT_TRUE(decode(sbytes, sback) && sback.platforms == start.platforms && sback.seat_teams == sim::pack_single_pair(0, 1) && encode(sback) == sbytes);
         for (unsigned seat = 0; seat < 4; ++seat) {
             for (unsigned value = 0; value < 256; ++value) {
                 std::vector<uint8_t> one = sbytes;
@@ -1463,23 +1457,23 @@ void run_protocol15_tests() {
             ASSERT_TRUE((own & kPlatformBrowser) == 0);
 #endif
         }
-        // the block as values: the pair is told in one spelling (the lower seat first), free for all is both bytes kNoTeam
+        // the block as values (protocol 32): 1-byte seat_teams + room_title
         {
             CreateBlock block;
-            ASSERT_TRUE(block.seats == 4 && block.team_a == kNoTeam && block.team_b == kNoTeam && block.flags == 0 && block.map_name.empty() && !block.teams().set && !block.leader_starts());
+            ASSERT_TRUE(block.seats == 4 && block.seat_teams == 0 && block.flags == 0 && block.map_name.empty() && block.room_title.empty() && !block.teams().set && !block.leader_starts());
             ASSERT_TRUE(valid_create_block(block));
             for (uint8_t a = 0; a < 4; ++a) {
                 for (uint8_t b = 0; b < 4; ++b) {
                     if (a == b) continue;
                     CreateBlock pair;
                     pair.set_teams(sim::StartTeams{true, a, b});
-                    ASSERT_TRUE(pair.team_a == (a < b ? a : b) && pair.team_b == (a < b ? b : a) && pair.teams() == sim::StartTeams({true, pair.team_a, pair.team_b}));
+                    ASSERT_TRUE(pair.seat_teams == sim::pack_pair_2v2(a, b) && pair.teams() == sim::StartTeams({true, a, b}));
                     ASSERT_TRUE(valid_create_block(pair));
                 }
             }
             block.set_teams(sim::StartTeams{true, 3, 1});
             block.set_teams(sim::StartTeams{});
-            ASSERT_TRUE(block.team_a == kNoTeam && block.team_b == kNoTeam && !block.teams().set);
+            ASSERT_TRUE(block.seat_teams == 0 && !block.teams().set);
             CreateBlock other = block;
             ASSERT_TRUE(other == block);
             other.flags = kCreateLeaderStarts;
@@ -1494,14 +1488,11 @@ void run_protocol15_tests() {
                 bad.flags = flags;
                 ASSERT_FALSE(valid_create_block(bad));
             }
-            CreateBlock lopsided;
-            lopsided.team_a = 1;                                                                          // one team byte only
-            ASSERT_FALSE(valid_create_block(lopsided));
-            lopsided.team_b = 0;                                                                          // the higher seat first
-            ASSERT_FALSE(valid_create_block(lopsided));
-            lopsided.team_a = 0;
-            lopsided.team_b = 4;                                                                          // a seat that the room cannot have
-            ASSERT_FALSE(valid_create_block(lopsided));
+            CreateBlock bad_teams;
+            bad_teams.seat_teams = 0x03;                                                                  // invalid 2-bit team value 3
+            ASSERT_FALSE(valid_create_block(bad_teams));
+            bad_teams.seat_teams = 0x15;                                                                  // 3 seats on Team 1
+            ASSERT_FALSE(valid_create_block(bad_teams));
             CreateBlock named;
             named.map_name = "TREASURE.LVL";
             ASSERT_TRUE(valid_create_block(named));
@@ -1537,7 +1528,7 @@ void run_protocol16_tests() {
         want.push_back(0);                                                                              // (protocol 29: the pass of the name, none; the create block follows it)
         want.push_back(12);
         for (const char c : std::string("TREASURE.LVL")) want.push_back(static_cast<uint8_t>(c));
-        for (const uint8_t b : {uint8_t{4}, uint8_t{255}, uint8_t{255}, uint8_t{3}}) want.push_back(b);
+        for (const uint8_t b : {uint8_t{4}, uint8_t{0}, uint8_t{3}, uint8_t{0}}) want.push_back(b);
         ASSERT_TRUE(encode(h) == want);
         HelloMsg back;
         ASSERT_TRUE(decode(want, back) && back.client_kind == kClientPage && back.create && *back.create == block && back.create->lobby() && back.create->leader_starts() && back.room == "k7m2xq");
@@ -1647,26 +1638,26 @@ void run_protocol16_tests() {
     TEST_CASE("N2.106 Protocol 16, The Plan: PlanMsg Is The Type 32, A Map (A Length And Its Name; Empty Keeps The Room's), A Kind 0 .. 4 For Each Color And The Two Team Bytes (None Both, Or Two Seats With The Lower First); Every Kind, Every Pair Of Team Bytes, Every Truncation, Every Extra Byte And Every Other Type Is Decided By The Rule; A Refused Message Leaves Its Target Alone; The Kinds Of A Bot Are The Fill Levels Of START") {
         ASSERT_TRUE(static_cast<int>(MsgType::Plan) == 32 && kPlanKindLast == 4);
         ASSERT_TRUE(static_cast<int>(PlanKind::Open) == 0 && static_cast<int>(PlanKind::Easy) == 1 && static_cast<int>(PlanKind::Medium) == 2 && static_cast<int>(PlanKind::Hard) == 3 && static_cast<int>(PlanKind::Nobody) == 4);
-        // the layout, byte by byte
+        // the layout, byte by byte (protocol 32): type 32, map, plan[4], seat_teams, mode, fog, room_title
         {
             PlanMsg m;
             m.map_name = "TREASURE.LVL";
             m.plan = {PlanKind::Open, PlanKind::Easy, PlanKind::Hard, PlanKind::Nobody};
-            m.set_teams(sim::StartTeams{true, 3, 1});                                                   // (the lower seat first: a pair has one spelling)
-            ASSERT_TRUE(m.team_a == 1 && m.team_b == 3 && m.teams() == sim::StartTeams({true, 1, 3}));
+            m.set_teams(sim::StartTeams{true, 3, 1});
+            ASSERT_TRUE(m.seat_teams == sim::pack_pair_2v2(1, 3) && m.teams() == sim::StartTeams({true, 1, 3}));
             std::vector<uint8_t> want = {32, 12};
             for (const char c : std::string("TREASURE.LVL")) want.push_back(static_cast<uint8_t>(c));
-            for (const uint8_t b : {uint8_t{0}, uint8_t{1}, uint8_t{3}, uint8_t{4}, uint8_t{1}, uint8_t{3}, uint8_t{0}, uint8_t{0}}) want.push_back(b);        // (protocol 17: the game mode, N2.112; protocol 28: Fog of War is the last byte, N2.115)
+            for (const uint8_t b : {uint8_t{0}, uint8_t{1}, uint8_t{3}, uint8_t{4}, m.seat_teams, uint8_t{0}, uint8_t{0}, uint8_t{0}}) want.push_back(b);
             ASSERT_TRUE(encode(m) == want);
             ASSERT_EQ(peek_type(want), MsgType::Plan);
             PlanMsg back;
-            ASSERT_TRUE(decode(want, back) && back.map_name == "TREASURE.LVL" && back.plan == m.plan && back.team_a == 1 && back.team_b == 3);
+            ASSERT_TRUE(decode(want, back) && back.map_name == "TREASURE.LVL" && back.plan == m.plan && back.seat_teams == m.seat_teams);
             ASSERT_TRUE(encode(back) == want);
-            PlanMsg none;                                                                               // the map stays the room's, every color is open, free for all
-            ASSERT_TRUE(encode(none) == (std::vector<uint8_t>{32, 0, 0, 0, 0, 0, 255, 255, 0, 0}));
+            PlanMsg none;
+            ASSERT_TRUE(encode(none) == (std::vector<uint8_t>{32, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
             ASSERT_TRUE(decode(encode(none), back) && back.map_name.empty() && !back.teams().set);
             m.set_teams(sim::StartTeams{});
-            ASSERT_TRUE(m.team_a == kNoTeam && m.team_b == kNoTeam && !m.teams().set);
+            ASSERT_TRUE(m.seat_teams == 0 && !m.teams().set);
             // every strict prefix and every extra byte of the whole message is refused, and the target is left alone
             for (size_t cut = 0; cut < want.size(); ++cut) {
                 PlanMsg keep;
@@ -1717,32 +1708,24 @@ void run_protocol16_tests() {
                 }
             }
         }
-        // the teams: of the 65536 pairs of bytes, free for all and the six pairs of two seats with the lower first
+        // seat_teams: every value 0..255 accepted iff valid_seat_teams
         {
             const std::vector<uint8_t> base = encode(PlanMsg{});
-            size_t pairs = 0;
-            for (unsigned a = 0; a < 256; ++a) {
-                for (unsigned b = 0; b < 256; ++b) {
-                    std::vector<uint8_t> one = base;
-                    one[6] = static_cast<uint8_t>(a);
-                    one[7] = static_cast<uint8_t>(b);
-                    PlanMsg got;
-                    const bool ok = decode(one, got);
-                    ASSERT_EQ(ok, (a == 255 && b == 255) || (a < b && b < 4));
-                    if (ok) {
-                        ASSERT_TRUE(got.team_a == a && got.team_b == b && encode(got) == one);
-                        pairs += a == 255 ? 0u : 1u;
-                    }
-                }
+            for (unsigned st = 0; st < 256; ++st) {
+                std::vector<uint8_t> one = base;
+                one[6] = static_cast<uint8_t>(st);
+                PlanMsg got;
+                const bool ok = decode(one, got);
+                ASSERT_EQ(ok, sim::valid_seat_teams(static_cast<uint8_t>(st)));
+                if (ok) ASSERT_TRUE(got.seat_teams == st && encode(got) == one);
             }
-            ASSERT_EQ(pairs, size_t{6});
         }
         // the map: "" (the room keeps its own), a map's file name, the longest one; not a name that could name a path
         {
             const auto with_map = [](const std::string& map) {
                 std::vector<uint8_t> bytes = {32, static_cast<uint8_t>(map.size())};
                 bytes.insert(bytes.end(), map.begin(), map.end());
-                for (const uint8_t b : {uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{255}, uint8_t{255}, uint8_t{0}, uint8_t{0}}) bytes.push_back(b);
+                for (const uint8_t b : {uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}}) bytes.push_back(b);
                 return bytes;
             };
             PlanMsg got;
@@ -1767,7 +1750,7 @@ void run_protocol16_tests() {
         room.plan = {PlanKind::Open, PlanKind::Hard, PlanKind::Easy, PlanKind::Nobody};
         room.in_game = 0x03;                                                                            // the persons of seats 0 and 1 run a game, the one of seat 3 a page
         const std::vector<uint8_t> bytes = encode(room);
-        const size_t end = bytes.size() - 2;                                                            // (protocol 27 ends the message with the ready mask, N2.114, and protocol 17 before it with the game mode, N2.112; the lobby bytes are the five before them)
+        const size_t end = bytes.size() - 3;                                                            // (protocol 32: mode, ready mask, empty title len)
         ASSERT_TRUE(kRoomLobby == 2 && kRoomStarting == 4 && kRoomLeaderStarts == 1 && bytes.back() == 0);
         ASSERT_TRUE(bytes[end - 6] == 3 && bytes[end - 5] == 0 && bytes[end - 4] == 3 && bytes[end - 3] == 1 && bytes[end - 2] == 4 && bytes[end - 1] == 3);       // the flags, the four kinds, the games
         RoomMsg back;
@@ -2039,10 +2022,13 @@ void run_protocol16_tests() {
         const uint8_t lobby_block = kCreateLeaderStarts | kCreateLobby;
         {   // what a page says first: its Hello (client kind 1) with the lobby block, with and without a key, with a platform, and without any block
             HelloMsg h;
-            h.name = "Priya"; h.room = "k7m2xq"; h.client_kind = kClientPage; h.create = CreateBlock{"TREASURE.LVL", 4, kNoTeam, kNoTeam, lobby_block};
+            h.name = "Priya"; h.room = "k7m2xq"; h.client_kind = kClientPage; h.create = CreateBlock{"TREASURE.LVL", 4, 0, lobby_block, ""};
             add("hello", "page-new-room", encode(h));
+            HelloMsg ht;
+            ht.name = "Priya"; ht.room = "k7m2xq"; ht.client_kind = kClientPage; ht.create = CreateBlock{"TREASURE.LVL", 4, 0, lobby_block, "Friday 2v1v1!"};
+            add("hello", "page-new-room-title", encode(ht));
             HelloMsg k;
-            k.name = "Sam"; k.room = "abc234"; k.key = key_of(1); k.client_kind = kClientPage; k.platform = kPlatformBrowser | kOsLinux; k.create = CreateBlock{"", 4, kNoTeam, kNoTeam, lobby_block};
+            k.name = "Sam"; k.room = "abc234"; k.key = key_of(1); k.client_kind = kClientPage; k.platform = kPlatformBrowser | kOsLinux; k.create = CreateBlock{"", 4, 0, lobby_block, ""};
             add("hello", "page-with-key", encode(k));
             HelloMsg n;
             n.room = "xx"; n.client_kind = kClientPage;
@@ -2051,7 +2037,7 @@ void run_protocol16_tests() {
             g.name = "Bob"; g.room = "p_q-9"; g.client_kind = kClientGame;
             add("hello", "game-joins", encode(g));
             HelloMsg u;     // protocol 29: a name in UTF-8 and the hub's pass for it
-            u.name = "[\xC3\x84NT] Zo\xC3\xAB"; u.name_pass = "1700000000.58ab4380a2403bd62cf97b71020684ad"; u.room = "k7m2xq"; u.client_kind = kClientPage; u.create = CreateBlock{"TREASURE.LVL", 4, kNoTeam, kNoTeam, lobby_block};
+            u.name = "[\xC3\x84NT] Zo\xC3\xAB"; u.name_pass = "1700000000.58ab4380a2403bd62cf97b71020684ad"; u.room = "k7m2xq"; u.client_kind = kClientPage; u.create = CreateBlock{"TREASURE.LVL", 4, 0, lobby_block, ""};
             add("hello", "page-utf8-with-pass", encode(u));
         }
         add("leave", "leave", encode_leave());
@@ -2064,16 +2050,19 @@ void run_protocol16_tests() {
             a.map_name = "ISLANDS.LVL"; a.plan = {PlanKind::Open, PlanKind::Easy, PlanKind::Hard, PlanKind::Nobody};
             add("plan", "plan-ffa", encode(a));
             PlanMsg b;
-            b.plan = {PlanKind::Open, PlanKind::Medium, PlanKind::Open, PlanKind::Medium}; b.team_a = 0; b.team_b = 1;
+            b.plan = {PlanKind::Open, PlanKind::Medium, PlanKind::Open, PlanKind::Medium}; b.seat_teams = sim::pack_pair_2v2(0, 1);
             add("plan", "plan-teams-keep-map", encode(b));
             PlanMsg c;
-            c.map_name = "TREASURE.LVL"; c.plan = {PlanKind::Nobody, PlanKind::Nobody, PlanKind::Open, PlanKind::Open}; c.team_a = 2; c.team_b = 3;
+            c.map_name = "TREASURE.LVL"; c.plan = {PlanKind::Nobody, PlanKind::Nobody, PlanKind::Open, PlanKind::Open}; c.seat_teams = sim::pack_pair_2v2(2, 3);
             add("plan", "plan-teams-2-3", encode(c));
+            PlanMsg t;
+            t.map_name = "TREASURE.LVL"; t.plan = {PlanKind::Open, PlanKind::Open, PlanKind::Open, PlanKind::Open}; t.seat_teams = sim::pack_single_pair(0, 1); t.room_title = "Friday 2v1v1!";
+            add("plan", "plan-2v1v1-title", encode(t));
             PlanMsg d;
-            d.map_name = "TINY.LVL"; d.plan = {PlanKind::Open, PlanKind::Hard, PlanKind::Open, PlanKind::Nobody}; d.mode = 1;           // (protocol 17: the game mode "187")
+            d.map_name = "TINY.LVL"; d.plan = {PlanKind::Open, PlanKind::Hard, PlanKind::Open, PlanKind::Nobody}; d.mode = 1;
             add("plan", "plan-187", encode(d));
             PlanMsg e;
-            e.map_name = "SMALL.LVL"; e.plan = {PlanKind::Open, PlanKind::Nobody, PlanKind::Open, PlanKind::Open}; e.team_a = 0; e.team_b = 2; e.fog = true;           // (protocol 28: Fog of War)
+            e.map_name = "SMALL.LVL"; e.plan = {PlanKind::Open, PlanKind::Nobody, PlanKind::Open, PlanKind::Open}; e.seat_teams = sim::pack_pair_2v2(0, 2); e.fog = true;
             add("plan", "plan-fog", encode(e));
         }
         add("name", "name-plain", encode(NameMsg{"Priya"}));
@@ -2083,13 +2072,13 @@ void run_protocol16_tests() {
         add("name", "name-guest", encode(NameMsg{"Wren (Guest)", std::string()}));
         add("remove", "remove-2", encode(RemoveMsg{2, 1u}));
         add("remove", "remove-0", encode(RemoveMsg{0, 0xFFFFFFFFu}));
-        add("visibility", "visibility-public", encode(VisibilityMsg{true}));           // (protocol 22)
+        add("visibility", "visibility-public", encode(VisibilityMsg{true}));
         add("visibility", "visibility-private", encode(VisibilityMsg{false}));
-        add("ready", "ready-yes", encode(ReadyMsg{true}));                              // (protocol 27)
+        add("ready", "ready-yes", encode(ReadyMsg{true}));
         add("ready", "ready-no", encode(ReadyMsg{false}));
         {
             StartRequestMsg a;
-            a.fill = {FillLevel::None, FillLevel::Easy, FillLevel::Medium, FillLevel::Hard}; a.team_a = 0; a.team_b = 1;
+            a.fill = {FillLevel::None, FillLevel::Easy, FillLevel::Medium, FillLevel::Hard}; a.seat_teams = sim::pack_pair_2v2(0, 1);
             add("startrequest", "start-teams", encode(a));
             add("startrequest", "start-ffa-nobody", encode(StartRequestMsg{}));
         }
@@ -2117,7 +2106,7 @@ void run_protocol16_tests() {
             rooms.emplace_back("room-lobby-waiting", m);
             RoomMsg s;
             s.slots[0] = seat(SlotState::Client, "Priya", 12, 0); s.slots[1] = seat(SlotState::Client, "Sam", 40, 0); s.slots[2] = seat(SlotState::Client, "Juniper", kRttUnknown, 0); s.slots[3] = seat(SlotState::Bot, "Bot (Hard)", 0, 0);
-            s.map_name = "ISLANDS.LVL"; s.you = 2; s.leader = 1; s.team_a = 0; s.team_b = 2; s.flags = kRoomLeaderStarts | kRoomLobby | kRoomStarting; s.plan = {PlanKind::Open, PlanKind::Open, PlanKind::Open, PlanKind::Hard}; s.in_game = 0x05;
+            s.map_name = "ISLANDS.LVL"; s.you = 2; s.leader = 1; s.seat_teams = sim::pack_pair_2v2(0, 2); s.flags = kRoomLeaderStarts | kRoomLobby | kRoomStarting; s.plan = {PlanKind::Open, PlanKind::Open, PlanKind::Open, PlanKind::Hard}; s.in_game = 0x05;
             rooms.emplace_back("room-lobby-starting", s);
             RoomMsg a;
             a.slots[0] = seat(SlotState::Client, "Priya", 12, 0); a.slots[1] = seat(SlotState::Empty, "", kRttUnknown, 0); a.slots[2] = seat(SlotState::Empty, "", kRttUnknown, 0); a.slots[3] = seat(SlotState::Empty, "", kRttUnknown, 0);
@@ -2125,16 +2114,20 @@ void run_protocol16_tests() {
             rooms.emplace_back("room-lobby-alone-no-map", a);
             RoomMsg p;
             p.slots[0] = seat(SlotState::Client, "A", kRttUnknown, 0); p.slots[1] = seat(SlotState::Client, "B", 5, 0); p.slots[2] = seat(SlotState::Client, "C", 6, 0); p.slots[3] = seat(SlotState::Client, "D", 7, 0);
-            p.map_name = "SMALL.LVL"; p.you = 255; p.leader = kNoLeader; p.team_a = 0; p.team_b = 1;
+            p.map_name = "SMALL.LVL"; p.you = 255; p.leader = kNoLeader; p.seat_teams = sim::pack_pair_2v2(0, 1);
             rooms.emplace_back("room-plain-not-a-lobby", p);
             RoomMsg g;
             g.slots[0] = seat(SlotState::Client, "Priya", 12, 0); g.slots[1] = seat(SlotState::Client, "Sam", 40, 0); g.slots[2] = seat(SlotState::Empty, "", kRttUnknown, 0); g.slots[3] = seat(SlotState::Empty, "", kRttUnknown, 0);
-            g.map_name = "TINY.LVL"; g.you = 0; g.leader = 0; g.flags = kRoomLeaderStarts | kRoomLobby; g.plan = {PlanKind::Open, PlanKind::Open, PlanKind::Open, PlanKind::Open}; g.mode = 1;       // (protocol 17: the game mode "187")
+            g.map_name = "TINY.LVL"; g.you = 0; g.leader = 0; g.flags = kRoomLeaderStarts | kRoomLobby; g.plan = {PlanKind::Open, PlanKind::Open, PlanKind::Open, PlanKind::Open}; g.mode = 1;
             rooms.emplace_back("room-lobby-187", g);
             RoomMsg q;
             q.slots[0] = seat(SlotState::Client, "Priya", 12, 0); q.slots[1] = seat(SlotState::Client, "Sam", 40, 0); q.slots[2] = seat(SlotState::Empty, "", kRttUnknown, 0); q.slots[3] = seat(SlotState::Empty, "", kRttUnknown, 0);
-            q.map_name = "TINY.LVL"; q.you = 1; q.leader = 0; q.flags = kRoomLeaderStarts | kRoomLobby | kRoomPublic; q.plan = {PlanKind::Open, PlanKind::Open, PlanKind::Open, PlanKind::Open};       // (protocol 22: a public room)
+            q.map_name = "TINY.LVL"; q.you = 1; q.leader = 0; q.flags = kRoomLeaderStarts | kRoomLobby | kRoomPublic; q.plan = {PlanKind::Open, PlanKind::Open, PlanKind::Open, PlanKind::Open};
             rooms.emplace_back("room-lobby-public", q);
+            RoomMsg rt;
+            rt.slots[0] = seat(SlotState::Client, "Priya", 12, 0); rt.slots[1] = seat(SlotState::Client, "Sam", 40, 0); rt.slots[2] = seat(SlotState::Empty, "", kRttUnknown, 0); rt.slots[3] = seat(SlotState::Empty, "", kRttUnknown, 0);
+            rt.map_name = "TREASURE.LVL"; rt.you = 0; rt.leader = 0; rt.seat_teams = sim::pack_single_pair(0, 1); rt.flags = kRoomLeaderStarts | kRoomLobby | kRoomPublic; rt.plan = {PlanKind::Open, PlanKind::Open, PlanKind::Open, PlanKind::Open}; rt.room_title = "Friday 2v1v1!";
+            rooms.emplace_back("room-lobby-title", rt);
             RoomMsg y;
             y.slots[0] = seat(SlotState::Client, "Priya", 12, 0); y.slots[1] = seat(SlotState::Client, "Sam", 40, 0); y.slots[2] = seat(SlotState::Client, "Juniper", 9, 0); y.slots[3] = seat(SlotState::Bot, "Bot (Hard)", 0, 0);
             y.map_name = "TINY.LVL"; y.you = 2; y.leader = 0; y.flags = kRoomLeaderStarts | kRoomLobby; y.plan = {PlanKind::Open, PlanKind::Open, PlanKind::Open, PlanKind::Hard}; y.ready = 0x02;       // (protocol 27: Sam is ready, Juniper is not, Priya leads, the bot is never asked)
@@ -2358,19 +2351,20 @@ void run_protocol16_tests() {
             ASSERT_FALSE(decode(encode(VisibilityMsg{true}), keep) || decode(encode(ReadyMsg{true}), vis));          // (the two messages that are two bytes are not each other)
             ASSERT_TRUE(keep.ready);
         }
-        {   // the Room message: the ready mask is the last byte, and a room that has none ends with a zero there
+        {   // the Room message: the ready mask is before the title (empty title -> 1 trailing byte 0)
             RoomMsg room = server_room_of(0);
             room.flags = kRoomLeaderStarts | kRoomLobby;
-            room.ready = 0x08;                                                                                       // seat 3 (Cat) says Ready; the leader is seat 0
+            room.ready = 0x08;
             const std::vector<uint8_t> bytes = encode(room);
-            ASSERT_EQ(bytes.back(), uint8_t{0x08});
+            ASSERT_TRUE(bytes[bytes.size() - 2] == uint8_t{0x08} && bytes.back() == uint8_t{0});
             RoomMsg got;
             ASSERT_TRUE(decode(bytes, got) && got.ready == 0x08 && got.seat_ready(3) && !got.seat_ready(1) && !got.seat_ready(0) && encode(got) == bytes);
-            ASSERT_FALSE(decode(std::vector<uint8_t>(bytes.begin(), bytes.end() - 1), got));                           // (a Room of protocol 26 has no such byte: it is no Room now)
+            ASSERT_FALSE(decode(std::vector<uint8_t>(bytes.begin(), bytes.end() - 1), got));
             RoomMsg none = room;
             none.ready = 0;
-            ASSERT_EQ(encode(none).back(), uint8_t{0});
-            ASSERT_EQ(seating_hash(room), seating_hash(none));                                                       // (the marks are no part of the seating that a color move's guard is made of)
+            const std::vector<uint8_t> nbytes = encode(none);
+            ASSERT_TRUE(nbytes[nbytes.size() - 2] == uint8_t{0} && nbytes.back() == uint8_t{0});
+            ASSERT_EQ(seating_hash(room), seating_hash(none));
         }
         {   // every byte, for each of the four seats, in a lobby room whose leader is seat 0 (Ann), with a person in seats 1 and 3, an empty seat 2, and, in a second room, a bot, a game and the leader's own seat
             for (unsigned bits = 0; bits < 256; ++bits) {
@@ -2421,23 +2415,23 @@ void run_protocol16_tests() {
         m.set_teams(sim::StartTeams{true, 0, 2});
         m.fog = true;
         const std::vector<uint8_t> on = encode(m);
-        ASSERT_TRUE(on.back() == 1 && on[on.size() - 2] == 0);                                                  // (the mode is the byte before it)
+        ASSERT_TRUE(on[on.size() - 2] == 1 && on[on.size() - 3] == 0 && on.back() == 0);                           // (mode, fog, empty room_title)
         PlanMsg back;
-        ASSERT_TRUE(decode(on, back) && back.fog && back.map_name == "SMALL.LVL" && back.plan == m.plan && back.team_a == 0 && back.team_b == 2 && encode(back) == on);
+        ASSERT_TRUE(decode(on, back) && back.fog && back.map_name == "SMALL.LVL" && back.plan == m.plan && back.teams() == sim::StartTeams({true, 0, 2}) && encode(back) == on);
         m.fog = false;
         const std::vector<uint8_t> off = encode(m);
-        ASSERT_TRUE(off.size() == on.size() && off.back() == 0 && std::equal(on.begin(), on.end() - 1, off.begin()));        // (fog is the only byte that differs)
+        ASSERT_TRUE(off.size() == on.size() && off[off.size() - 2] == 0 && off.back() == 0 && std::equal(on.begin(), on.end() - 2, off.begin()));
         ASSERT_TRUE(decode(off, back) && !back.fog && encode(back) == off);
         ASSERT_FALSE(PlanMsg{}.fog);
         for (unsigned value = 2; value < 256; ++value) {
             std::vector<uint8_t> loud = on;
-            loud.back() = static_cast<uint8_t>(value);
+            loud[loud.size() - 2] = static_cast<uint8_t>(value);
             PlanMsg keep;
             keep.fog = true;
             ASSERT_FALSE(decode(loud, keep));
-            ASSERT_TRUE(keep.fog);                                                                              // (the target is left alone)
+            ASSERT_TRUE(keep.fog);
         }
-        ASSERT_FALSE(decode(std::vector<uint8_t>(on.begin(), on.end() - 1), back));                             // (a plan of protocol 27 ends with the mode)
+        ASSERT_FALSE(decode(std::vector<uint8_t>(on.begin(), on.end() - 2), back));
         // has_bot: a color whose kind is Easy, Medium or Hard, in any of the 625 plans
         for (unsigned code = 0; code < 625; ++code) {
             PlanMsg p;
@@ -2561,5 +2555,36 @@ void run_protocol16_tests() {
             ASSERT_TRUE(decode(random, got));
             ASSERT_EQ(encode(got), random);
         }
+    } TEST_END();
+
+    TEST_CASE("N2.118 Protocol 32, Per-Seat 2-Bit Teams (FFA/2v1/2v1v1/2v2) And Custom UTF-8 Room Titles: PlanMsg, CreateBlock, RoomMsg And StartMsg Carry 1-Byte seat_teams And Lobby Room Titles With Strict Validation") {
+        ASSERT_EQ(kProtocolVersion, uint16_t{32});
+        // 2v1v1 explicit pair in PlanMsg, RoomMsg, StartMsg
+        PlanMsg p;
+        p.map_name = "TREASURE.LVL";
+        p.seat_teams = sim::pack_single_pair(0, 1);
+        p.room_title = "Friday 2v1v1!";
+        PlanMsg p_back;
+        ASSERT_TRUE(decode(encode(p), p_back) && p_back.seat_teams == sim::pack_single_pair(0, 1) && p_back.room_title == "Friday 2v1v1!");
+        p.room_title = "<script>alert(1)</script>";
+        ASSERT_FALSE(decode(encode(p), p_back));
+
+        RoomMsg r = server_room_of(0);
+        r.flags = kRoomLeaderStarts | kRoomLobby | kRoomPublic;
+        r.seat_teams = sim::pack_single_pair(0, 1);
+        r.room_title = "Caf\xC3\xA9 2v1v1";
+        RoomMsg r_back;
+        ASSERT_TRUE(decode(encode(r), r_back) && r_back.seat_teams == r.seat_teams && r_back.room_title == r.room_title);
+        r.flags = kRoomLeaderStarts; // non-lobby room cannot hold a room title
+        ASSERT_FALSE(decode(encode(r), r_back));
+
+        // valid_room_title and sanitize_room_title rules
+        ASSERT_TRUE(valid_room_title(""));
+        ASSERT_TRUE(valid_room_title(std::string(kMaxRoomTitleChars, 'A')));
+        ASSERT_FALSE(valid_room_title(std::string(kMaxRoomTitleChars + 1, 'A')));
+        ASSERT_FALSE(valid_room_title(" Leading"));
+        ASSERT_FALSE(valid_room_title("Trailing "));
+        ASSERT_FALSE(valid_room_title("No <tags>"));
+        ASSERT_EQ(sanitize_room_title("  <b>2v1v1   Fun!</b>  "), std::string("b2v1v1 Fun!/b"));
     } TEST_END();
 }

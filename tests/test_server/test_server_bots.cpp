@@ -448,7 +448,7 @@ void run_bot_tests() {
             ASSERT_EQ(said(ann.room_chat), (std::vector<std::string>{notice}));
             ASSERT_EQ(said(bob.room_chat), (std::vector<std::string>{notice}));                  // everybody in the room, not the leader alone
             ASSERT_TRUE(ann.room_chat[0].notice() && bob.room_chat[0].notice());
-            ASSERT_TRUE(ann.lobby->start_info().team_a == net::kNoTeam && ann.lobby->start_info().team_b == net::kNoTeam);
+            ASSERT_EQ(ann.lobby->start_info().seat_teams, 0);
             ASSERT_EQ(engine_allies(ann.sim), std::string("4444"));
         }
         {   // a seat of the pair that does not play: seats 0, 1 and 2 are here, the pair is 0 + 3; with a bot filled into seat 3 the same pair is made
@@ -686,7 +686,7 @@ void run_bot_tests() {
                 ASSERT_EQ(said(c->room_chat), (std::vector<std::string>{notice}));                // everybody, once
                 ASSERT_TRUE(c->room_chat[0].notice());
                 ASSERT_EQ(engine_allies(c->sim), std::string("4444"));
-                ASSERT_TRUE(c->lobby->start_info().team_a == net::kNoTeam && c->lobby->start_info().team_b == net::kNoTeam);
+                ASSERT_EQ(c->lobby->start_info().seat_teams, 0);
             }
         }
         {   // a pair that the room's seats cannot make, and nobody asked for anything: a room of three that names seat 3, and a room of two that names a team of both

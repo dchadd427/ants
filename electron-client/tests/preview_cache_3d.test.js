@@ -10,6 +10,7 @@ const { execFileSync } = require('node:child_process');
 const { performance } = require('node:perf_hooks');
 
 const {
+  DEFAULT_SIZE,
   OFFICIAL_PREVIEW_MAP,
   createPreviewCache3D,
   resolveOfficialPreviewPath,
@@ -121,7 +122,8 @@ function snapshotDirEntries(dirPath) {
   return fs.readdirSync(dirPath).sort();
 }
 
-test('all 6 official 3D map previews exist, are valid 320x320 non-blank PNGs, and resolve cleanly', () => {
+test('all 6 official 3D map previews exist, are valid 640x640 HD non-blank PNGs, and resolve cleanly', () => {
+  assert.equal(DEFAULT_SIZE, 640, 'preview_cache_3d DEFAULT_SIZE must be 640');
   const expectedFiles = Object.entries(OFFICIAL_PREVIEW_MAP);
   assert.equal(expectedFiles.length, 6);
 
@@ -131,8 +133,8 @@ test('all 6 official 3D map previews exist, are valid 320x320 non-blank PNGs, an
     assert.equal(path.basename(resolved), pngName);
 
     const info = inspectPngBuffer(fs.readFileSync(resolved));
-    assert.equal(info.width, 320, `${pngName} width must be 320`);
-    assert.equal(info.height, 320, `${pngName} height must be 320`);
+    assert.equal(info.width, 640, `${pngName} width must be 640`);
+    assert.equal(info.height, 640, `${pngName} height must be 640`);
     assert.ok(info.uniqueSampleColors > 100, `${pngName} appears blank/flat (${info.uniqueSampleColors} colors)`);
     assert.ok(info.meanLuma > 25 && info.meanLuma < 235, `${pngName} luminance out of healthy range: ${info.meanLuma}`);
   }
@@ -142,7 +144,7 @@ test('all 6 official 3D map previews exist, are valid 320x320 non-blank PNGs, an
   assert.equal(resolveOfficialPreviewPath(REPO_ROOT, 'unknown.lvl'), '');
 });
 
-test('single-map render produces valid 320x320 non-blank PNG, 2nd request is instant cache HIT, and close() cleans up worker', async () => {
+test('single-map render produces valid 640x640 HD non-blank PNG, 2nd request is instant cache HIT, and close() cleans up worker', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-preview-3d-test-'));
   const cacheDir = path.join(tmpDir, 'cache');
   const officialBefore = snapshotDirEntries(OFFICIAL_MAPS_DIR);
@@ -151,12 +153,12 @@ test('single-map render produces valid 320x320 non-blank PNG, 2nd request is ins
   const cache = createPreviewCache3D({
     repoRoot: REPO_ROOT,
     cacheDir,
-    size: 320,
     maxConcurrent: 1,
   });
 
   try {
-    // 1st request: Cache MISS -> renders via persistent Python worker
+    assert.equal(cache.size, 640);
+    // 1st request: Cache MISS -> renders via persistent Python worker at default 640x640
     const first = await cache.getOrRenderPreview('TREASURE.LVL');
     assert.equal(first.ok, true, `Render failed: ${first.error}`);
     assert.equal(first.cached, false);
@@ -165,8 +167,8 @@ test('single-map render produces valid 320x320 non-blank PNG, 2nd request is ins
     assert.ok(fs.existsSync(first.filePath));
 
     const pngInfo = inspectPngBuffer(fs.readFileSync(first.filePath));
-    assert.equal(pngInfo.width, 320);
-    assert.equal(pngInfo.height, 320);
+    assert.equal(pngInfo.width, 640);
+    assert.equal(pngInfo.height, 640);
     assert.ok(pngInfo.uniqueSampleColors > 150, 'Rendered preview should have rich color detail');
     assert.ok(pngInfo.meanLuma > 30 && pngInfo.meanLuma < 220, `Unexpected luma: ${pngInfo.meanLuma}`);
 
@@ -187,8 +189,16 @@ test('single-map render produces valid 320x320 non-blank PNG, 2nd request is ins
     assert.equal(second.filePath, first.filePath);
     assert.ok(hitMs < 5, `Expected cache HIT < 5 ms, took ${hitMs.toFixed(2)} ms`);
 
+    // Per-request webp format also renders at 640x640 cleanly
+    const webpRes = await cache.getOrRenderPreview('TREASURE.LVL', { format: 'webp' });
+    assert.equal(webpRes.ok, true, `WebP render failed: ${webpRes.error}`);
+    assert.equal(webpRes.contentType, 'image/webp');
+    const webpBytes = fs.readFileSync(webpRes.filePath);
+    assert.equal(webpBytes.subarray(0, 4).toString('ascii'), 'RIFF');
+    assert.equal(webpBytes.subarray(8, 12).toString('ascii'), 'WEBP');
+
     const statsAfterSecond = cache.getStats();
-    assert.equal(statsAfterSecond.renders, 1, 'Worker must NOT be invoked a second time on cache HIT');
+    assert.equal(statsAfterSecond.renders, 2, 'Worker must NOT be invoked a second time on PNG cache HIT');
     assert.equal(statsAfterSecond.hits, 1);
     assert.equal(statsAfterSecond.workerSpawns, 1);
 
@@ -209,7 +219,7 @@ test('5 concurrent requests for the same uncached map deduplicate to ONLY 1 rend
   const cache = createPreviewCache3D({
     repoRoot: REPO_ROOT,
     cacheDir,
-    size: 320,
+    size: 640,
     maxConcurrent: 1,
   });
 
@@ -235,8 +245,8 @@ test('5 concurrent requests for the same uncached map deduplicate to ONLY 1 rend
     assert.equal(stats.inFlight, 0);
 
     const pngInfo = inspectPngBuffer(fs.readFileSync(results[0].filePath));
-    assert.equal(pngInfo.width, 320);
-    assert.equal(pngInfo.height, 320);
+    assert.equal(pngInfo.width, 640);
+    assert.equal(pngInfo.height, 640);
     assert.ok(pngInfo.uniqueSampleColors > 150);
   } finally {
     await cache.close();
@@ -252,7 +262,7 @@ test('burst of distinct uncached community + official maps queues cleanly behind
   const cache = createPreviewCache3D({
     repoRoot: REPO_ROOT,
     cacheDir,
-    size: 320,
+    size: 640,
     maxConcurrent: 1,
   });
 
@@ -263,8 +273,8 @@ test('burst of distinct uncached community + official maps queues cleanly behind
     for (let i = 0; i < maps.length; i++) {
       assert.equal(results[i].ok, true, `Failed on ${maps[i]}: ${results[i].error}`);
       const info = inspectPngBuffer(fs.readFileSync(results[i].filePath));
-      assert.equal(info.width, 320);
-      assert.equal(info.height, 320);
+      assert.equal(info.width, 640);
+      assert.equal(info.height, 640);
       assert.ok(info.uniqueSampleColors > 60, `Expected non-blank preview for ${maps[i]}`);
     }
 
@@ -285,7 +295,7 @@ test('path traversal, invalid extensions, and disallowed absolute paths are reje
   const cache = createPreviewCache3D({
     repoRoot: REPO_ROOT,
     cacheDir,
-    size: 320,
+    size: 640,
   });
 
   try {
@@ -375,7 +385,7 @@ test('idle worker auto-exits after idleTimeoutMs so idle RAM drops to 0 MB', asy
   const cache = createPreviewCache3D({
     repoRoot: REPO_ROOT,
     cacheDir,
-    size: 320,
+    size: 640,
     idleTimeoutMs: 120,
   });
 

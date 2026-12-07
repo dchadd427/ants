@@ -245,7 +245,7 @@ void run_lobby_rooms_tests() {
     TEST_CASE("N4.24 The Room Tells Its Own Rules (Protocol 15): The Teams And The Leader-Starts Rule That A Room Was Made With Are In Every Room Message, For Every Guest From Its Welcome On And After Every Change Of The Seats (A Join, A Color Move, A Leave); A Room Made Without Them Says None; A Pair That No Honest Client Sends Is No Team") {
         const auto rules_of = [](const ClientLobby& lobby) {          // "<teams> <rule bits>": "0+3 1" ("none" for free for all)
             const RoomMsg& r = lobby.room();
-            const std::string teams = r.team_a == kNoTeam && r.team_b == kNoTeam ? "none" : std::to_string(static_cast<unsigned>(r.team_a)) + "+" + std::to_string(static_cast<unsigned>(r.team_b));
+            const std::string teams = r.seat_teams == 0 ? "none" : sim::start_teams_text(r.teams());
             return teams + " " + std::to_string(static_cast<unsigned>(r.flags));
         };
         {
@@ -266,13 +266,21 @@ void run_lobby_rooms_tests() {
             room.guests[bob].client_end->close();                                        // ... and a leave: the rules are the room's, no seat's
             room.run(300);
             for (const size_t g : {ann, cat}) ASSERT_EQ(rules_of(*room.guests[g].lobby), std::string("0+3 1"));
-            ASSERT_TRUE(room.host.room().team_a == 0 && room.host.room().team_b == 3 && room.host.room().leader_starts());
+            ASSERT_TRUE(room.host.room().teams() == sim::StartTeams({true, 0, 3}) && room.host.room().leader_starts());
             const size_t dan = room.join_seat("Dan");                                    // a guest that comes late hears them in its first Room message
             room.run(300);
             ASSERT_EQ(rules_of(*room.guests[dan].lobby), std::string("0+3 1"));
         }
-        {   // a room made without the rules says none; so does a room that was given a pair no honest client sends (the lower seat first, two seats, 0 - 3) or nothing at all
-            const std::vector<sim::StartTeams> given = {sim::StartTeams{}, sim::StartTeams{true, 2, 1}, sim::StartTeams{true, 1, 1}, sim::StartTeams{true, 0, 4}, sim::StartTeams{true, 3, 9}};
+        {   // a room made without the rules says none; so does a room that was given invalid teams (same seat, out of range, or invalid packed seat_teams byte) or nothing at all
+            sim::StartTeams three_on_t1;
+            three_on_t1.set = true;
+            three_on_t1.explicit_teams = true;
+            three_on_t1.seat_teams = 0x15;                                                       // 3 seats on Team 1 (invalid)
+            sim::StartTeams bad_bits;
+            bad_bits.set = true;
+            bad_bits.explicit_teams = true;
+            bad_bits.seat_teams = 0x03;                                                          // seat 0 value 3 (invalid)
+            const std::vector<sim::StartTeams> given = {sim::StartTeams{}, three_on_t1, bad_bits, sim::StartTeams{true, 1, 1}, sim::StartTeams{true, 0, 4}, sim::StartTeams{true, 3, 9}};
             for (const sim::StartTeams& teams : given) {
                 HostLobby::Config config = keyed_server_config(48);
                 config.room_teams = teams;
@@ -281,7 +289,7 @@ void run_lobby_rooms_tests() {
                 room.run(300);
                 ASSERT_EQ(room.guests[ann].lobby->phase(), ClientLobby::Phase::InRoom);
                 ASSERT_EQ(room.guests[ann].lobby->room().slots[0].name, std::string("Ann"));        // (a Room message did arrive: "none" is what it says, not what an empty screen shows)
-                ASSERT_TRUE(room.host.room().team_a == kNoTeam && room.host.room().team_b == kNoTeam && !room.host.room().teams().set);      // the room itself, before any decoder sees it
+                ASSERT_TRUE(room.host.room().seat_teams == 0 && !room.host.room().teams().set);      // the room itself, before any decoder sees it
                 ASSERT_EQ(rules_of(*room.guests[ann].lobby), std::string("none 0"));
                 ASSERT_TRUE(!room.guests[ann].lobby->room().leader_starts() && !room.guests[ann].lobby->room().teams().set);
             }

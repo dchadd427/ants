@@ -28,8 +28,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// A change of the picture's look (the renderer, the box, the encoder) that should show on the maps that already have one: raise this number, and the pictures of the folder are made again
-constexpr int kPictureVersion = 1;
+// A change of the picture's look (the renderer, the box, the encoder) that should show on the maps that already have one: raise MapPictures::kPictureVersion, and the pictures of the folder are made again
 constexpr const char* kVersionFile = "version";
 
 bool is_test_stem(const std::string& stem) { return stem.compare(0, 5, "test-") == 0; }
@@ -117,6 +116,35 @@ std::string MapPictures::stem_of(const std::string& map_path) {
     return good_stem(stem) ? stem : std::string();
 }
 
+bool MapPictures::is_3d_preview_program(const std::string& program) {
+    if (program.empty()) return false;
+    std::string base = fs::path(program).filename().string();
+    for (char& c : base) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return base == "ants_thumb_3d" || base == "ants_thumb_3d.sh" || base.find("render_map_preview_3d") != std::string::npos;
+}
+
+std::vector<std::string> MapPictures::build_program_args(const MapPicturesConfig& config, const std::string& out_path, const std::string& map_path) {
+    std::vector<std::string> args = {
+        config.program,
+        "--chd",
+        config.archive,
+        "--out",
+        out_path,
+        "--memory-mb",
+        std::to_string(config.memory_mb),
+        "--seconds",
+        std::to_string(std::max<uint32_t>(1, config.timeout_ms / 1000u)),
+    };
+    if (is_3d_preview_program(config.program)) {
+        args.push_back("--size");
+        args.push_back(std::to_string(kMaxSide));
+    }
+    args.push_back(map_path);
+    return args;
+}
+
 std::string MapPictures::picture_path(const std::string& stem) const { return (fs::path(config_.dir) / (stem + ".png")).string(); }
 
 bool MapPictures::is_good_png(const std::string& path) const {
@@ -171,7 +199,7 @@ bool MapPictures::open(std::string& why) {
         }
     }
     if (stale) {
-        std::ofstream out(marker, std::ios::trunc);
+        std::ofstream out(marker, std::ios::binary | std::ios::trunc);
         out << kPictureVersion << "\n";
         if (!out) {
             why = "the folder of the pictures cannot be written";
@@ -265,8 +293,7 @@ MapPictures::Start MapPictures::start(const Job& job) {
     running_log_ = (fs::path(config_.dir) / (job.stem + ".err")).string();
     // everything that the child needs is made before the fork: between fork and exec only calls that are safe there are made
     const std::string map_path = fs::absolute(job.map_path, ec).string();                      // (the child's folder is the root: the path must not depend on the server's own)
-    const std::vector<std::string> args = {config_.program, "--chd", config_.archive, "--out", running_temp_, "--memory-mb", std::to_string(config_.memory_mb),
-                                           "--seconds", std::to_string(std::max<uint32_t>(1, config_.timeout_ms / 1000u)), map_path};
+    const std::vector<std::string> args = build_program_args(config_, running_temp_, map_path);
     std::vector<char*> argv;
     for (const std::string& a : args) argv.push_back(const_cast<char*>(a.c_str()));
     argv.push_back(nullptr);

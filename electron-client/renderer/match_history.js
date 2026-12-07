@@ -257,6 +257,8 @@
 
       const clearBtn = el('button', 'history-filter-clear', '\u00d7 Clear');
       clearBtn.type = 'button';
+      clearBtn.title = 'Clear filter to show all matches';
+      clearBtn.setAttribute('aria-label', 'Clear filter to show all matches');
       clearBtn.addEventListener('click', () => clearPlayerFilter());
       bar.appendChild(clearBtn);
       bar.classList.toggle('hidden', Boolean(activeMatchId));

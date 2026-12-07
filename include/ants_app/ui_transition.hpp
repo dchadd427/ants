@@ -313,72 +313,93 @@ private:
     bool active_{false};
 };
 
-/// Kind of live procedural logo particle shedding off the grungy 3D "ants!" emblem.
+/// Kind of live procedural Start Menu logo or button-burst particle.
 enum class LogoParticleKind : uint8_t {
-    DirtCrumb = 0,
-    DustMote = 1,
+    SoftPebble = 0,   // Alpha-blended rounded organic loam pebble
+    GlowOrb = 1,      // Additive sunlit firefly / pollen orb
+    SparkleStar = 2,  // Additive 4-point diamond star glint
+    EmberHalo = 3,    // Additive concentrated burst spark / ember
 };
 
-/// Single live dirt-crumb or sunlit dust-mote particle stored in normalized logo-rect coordinates.
+/// Color theme for Start Menu button hover & click particle bursts.
+enum class BurstTheme : uint8_t {
+    Emerald = 0,      // Single Player / Online Lobbies (#70F4A8 emerald-mint + #FFE28A sunlit gold)
+    Gold = 1,         // Rejoin / Host Online / Join with Code / Options (#F5C45E amber-gold + #FFF0B8 cream)
+    Terracotta = 2,   // Quit (#F27D5C warm terracotta + #FFB278 apricot ember)
+};
+
+/// Single live ambient particle anchored in normalized Start Menu logo-rect coordinates.
 struct LogoParticle {
-    LogoParticleKind kind{LogoParticleKind::DirtCrumb};
+    LogoParticleKind kind{LogoParticleKind::SoftPebble};
     float u{0.0f};
     float v{0.0f};
     float vx{0.0f};
     float vy{0.0f};
     float gravity{0.0f};
+    float drag{0.0f};
     float wobble_amp{0.0f};
     float wobble_freq{0.0f};
+    float twinkle_freq{0.0f};
     float phase{0.0f};
     float age{0.0f};
     float lifetime{1.5f};
-    int32_t size_w{2};
-    int32_t size_h{2};
-    uint8_t r{140};
-    uint8_t g{94};
-    uint8_t b{54};
+    float radius{2.2f};
+    float aspect{1.0f};
+    uint8_t r{158};
+    uint8_t g{110};
+    uint8_t b{66};
     uint8_t peak_alpha{200};
 };
 
-/// Single transient screen-space dirt crumb kicked off a sculpted Start Menu button corner.
-struct BurstCrumb {
+/// Single transient screen-space spark, orb, glint, or rounded pebble emitted from a sculpted Start Menu button.
+struct BurstParticle {
     bool active{false};
+    LogoParticleKind kind{LogoParticleKind::SoftPebble};
+    BurstTheme theme{BurstTheme::Gold};
     float x{0.0f};
     float y{0.0f};
     float vx{0.0f};
     float vy{0.0f};
-    float gravity{160.0f};
+    float gravity{155.0f};
+    float drag{1.2f};
+    float wobble_amp{0.0f};
+    float wobble_freq{0.0f};
+    float phase{0.0f};
     float age{0.0f};
-    float lifetime{0.55f};
-    int32_t size_w{2};
-    int32_t size_h{2};
-    uint8_t r{140};
-    uint8_t g{94};
-    uint8_t b{54};
+    float lifetime{0.58f};
+    float radius{2.2f};
+    float aspect{1.0f};
+    uint8_t r{158};
+    uint8_t g{110};
+    uint8_t b{66};
     uint8_t peak_alpha{215};
 };
 
-/// Evaluated screen-space particle quad ready for IRenderer::fill_rect.
-struct LogoParticleQuad {
-    int32_t x{0};
-    int32_t y{0};
-    int32_t w{0};
-    int32_t h{0};
+using BurstCrumb = BurstParticle;
+
+/// Evaluated sub-pixel screen-space soft particle ready for IRenderer::draw_soft_particle.
+struct LogoParticleDraw {
+    float cx{0.0f};
+    float cy{0.0f};
+    float rx{0.0f};
+    float ry{0.0f};
     uint8_t r{0};
     uint8_t g{0};
     uint8_t b{0};
     uint8_t a{0};
-    LogoParticleKind kind{LogoParticleKind::DirtCrumb};
+    LogoParticleKind kind{LogoParticleKind::SoftPebble};
+    bool additive{false};
 };
 
-/// Deterministic, presentation-only dirt-crumb & sunlit dust-mote emitter anchored to the Start Menu logo rect.
+/// Deterministic, presentation-only Start Menu logo & button particle emitter (firefly orbs, 4-pt sparkles, organic pebbles).
 class LogoDirtParticles {
 public:
     static constexpr uint32_t kDefaultSeed = 0xA475D127u;
-    static constexpr size_t kDirtCrumbCount = 21u;  // ~55%: falling soil specks & dirt clods
-    static constexpr size_t kDustMoteCount = 17u;   // ~45%: floating sunlit amber-gold dust motes
-    static constexpr size_t kParticleCount = kDirtCrumbCount + kDustMoteCount;
-    static constexpr size_t kMaxBurstParticles = 24u;
+    static constexpr size_t kSoftPebbleCount = 14u;   // Rounded organic earthy loam pebbles flaking off bottom rim & 'n' burrow
+    static constexpr size_t kGlowOrbCount = 22u;      // Additive warm gold / cream / emerald firefly & pollen orbs
+    static constexpr size_t kSparkleStarCount = 12u;  // Additive 4-point diamond star glints with sharp sin^4 twinkle
+    static constexpr size_t kParticleCount = kSoftPebbleCount + kGlowOrbCount + kSparkleStarCount;
+    static constexpr size_t kMaxBurstParticles = 48u;
     static constexpr float kPrewarmSeconds = 3.5f;
 
     LogoDirtParticles() noexcept { reset(true); }
@@ -391,7 +412,7 @@ public:
         elapsed_sec_ = 0.0f;
         respawn_count_ = 0u;
         burst_emit_count_ = 0u;
-        for (BurstCrumb& c : bursts_) c.active = false;
+        for (BurstParticle& c : bursts_) c.active = false;
         for (size_t i = 0; i < kParticleCount; ++i) {
             spawn_particle(i, prewarm);
         }
@@ -404,23 +425,25 @@ public:
         }
     }
 
-    /// Kicks a subtle burst of earthy dirt crumbs off a button's rough left & bottom corners.
-    void emit_burst(const LayoutRect& anchor, size_t count = 5u, bool stronger = false) noexcept {
+    /// Emits a themed burst of additive sparks/orbs/sparkles and rounded loam pebbles around a Start Menu button plaque.
+    void emit_burst(const LayoutRect& anchor, size_t count = 8u, bool stronger = false,
+                    BurstTheme theme = BurstTheme::Gold) noexcept {
         if (anchor.w <= 0 || anchor.h <= 0 || count == 0u) return;
         const size_t n = std::min(count, kMaxBurstParticles);
-        const float vel_scale = stronger ? 1.25f : 1.0f;
-        const float left_span = static_cast<float>(std::min<int32_t>(22, std::max<int32_t>(4, anchor.w / 4)));
-        const float right_lo = static_cast<float>(anchor.x) + left_span * 0.8f;
-        const float right_hi = static_cast<float>(std::max<int32_t>(anchor.x + 4, anchor.right() - 4));
+        const float vel_scale = stronger ? 1.28f : 1.0f;
+        const float ax = static_cast<float>(anchor.x);
+        const float ay = static_cast<float>(anchor.y);
+        const float aw = static_cast<float>(anchor.w);
+        const float ah = static_cast<float>(anchor.h);
+        const float corner_span = std::min(28.0f, std::max(8.0f, aw * 0.22f));
+
         for (size_t k = 0; k < n; ++k) {
-            // Prefer an inactive slot; otherwise recycle the oldest active crumb.
+            // Prefer an inactive slot; otherwise recycle the oldest active burst particle.
             size_t slot = 0u;
-            bool found_free = false;
             float oldest_ratio = -1.0f;
             for (size_t i = 0; i < kMaxBurstParticles; ++i) {
                 if (!bursts_[i].active) {
                     slot = i;
-                    found_free = true;
                     break;
                 }
                 const float ratio = (bursts_[i].lifetime > 0.0f) ? (bursts_[i].age / bursts_[i].lifetime) : 1.0f;
@@ -429,47 +452,105 @@ public:
                     slot = i;
                 }
             }
-            (void)found_free;
-            BurstCrumb& c = bursts_[slot];
+
+            BurstParticle& c = bursts_[slot];
             c.active = true;
+            c.theme = theme;
             c.age = 0.0f;
-            c.lifetime = burst_rand_range(0.42f, 0.72f);
-            c.gravity = burst_rand_range(135.0f, 195.0f);
-            if ((k & 1u) == 0u) {
-                // Kick off rough left & bottom-left corner.
-                c.x = static_cast<float>(anchor.x) + burst_rand_range(-1.5f, left_span);
-                c.y = static_cast<float>(anchor.y) + burst_rand_range(static_cast<float>(anchor.h) * 0.42f,
-                                                                      static_cast<float>(anchor.h) + 1.0f);
-                c.vx = burst_rand_range(-36.0f, -6.0f) * vel_scale;
-                c.vy = burst_rand_range(-32.0f, -4.0f) * vel_scale;
+
+            // Deterministic balanced composition: ~35% EmberHalo, ~30% SoftPebble, ~20% GlowOrb, ~15% SparkleStar.
+            const size_t pat = k % 10u;
+            if (pat == 1u || pat == 5u || pat == 8u) {
+                c.kind = LogoParticleKind::SoftPebble;
+            } else if (pat == 3u || pat == 9u) {
+                c.kind = LogoParticleKind::SparkleStar;
+            } else if (pat == 2u || pat == 6u) {
+                c.kind = LogoParticleKind::GlowOrb;
             } else {
-                // Kick off rough bottom edge & bottom-right corner.
-                c.x = burst_rand_range(right_lo, std::max(right_lo, right_hi));
-                c.y = static_cast<float>(anchor.bottom()) + burst_rand_range(-4.0f, 1.0f);
-                c.vx = burst_rand_range(-18.0f, 28.0f) * vel_scale;
-                c.vy = burst_rand_range(-12.0f, 16.0f) * vel_scale;
+                c.kind = LogoParticleKind::EmberHalo;
             }
-            const uint32_t sz_pick = next_burst_u32() % 20u;
-            if (sz_pick < 9u) {
-                c.size_w = 2; c.size_h = 2;
-            } else if (sz_pick < 13u) {
-                c.size_w = 3; c.size_h = 2;
-            } else if (sz_pick < 16u) {
-                c.size_w = 2; c.size_h = 3;
+
+            if (c.kind == LogoParticleKind::SoftPebble) {
+                c.lifetime = burst_rand_range(0.42f, 0.70f);
+                c.gravity = burst_rand_range(130.0f, 185.0f);
+                c.drag = burst_rand_range(0.85f, 1.45f);
+                c.wobble_amp = 0.0f;
+                c.wobble_freq = 0.0f;
+                c.phase = 0.0f;
+                if ((k & 1u) == 0u) {
+                    c.x = ax + burst_rand_range(-2.0f, corner_span);
+                    c.y = ay + burst_rand_range(ah * 0.48f, ah + 1.5f);
+                    c.vx = burst_rand_range(-38.0f, -6.0f) * vel_scale;
+                    c.vy = burst_rand_range(-28.0f, -2.0f) * vel_scale;
+                } else {
+                    c.x = ax + burst_rand_range(corner_span * 0.7f, std::max(corner_span, aw - 4.0f));
+                    c.y = ay + ah + burst_rand_range(-4.0f, 1.5f);
+                    c.vx = burst_rand_range(-18.0f, 28.0f) * vel_scale;
+                    c.vy = burst_rand_range(-10.0f, 14.0f) * vel_scale;
+                }
+                c.radius = burst_rand_range(1.6f, 2.7f);
+                c.aspect = burst_rand_range(0.84f, 1.16f);
+                pick_pebble_color(next_burst_u32(), c.r, c.g, c.b);
+                c.peak_alpha = static_cast<uint8_t>(178u + (next_burst_u32() % 48u));
             } else {
-                c.size_w = 3; c.size_h = 3;
+                // Spawn additive sparks, orbs, and 4-pt diamond glints around the plaque corners & rims.
+                const uint32_t edge_pick = static_cast<uint32_t>((k + (next_burst_u32() & 3u)) & 3u);
+                if (edge_pick == 0u) {
+                    // Left & top-left corner bloom.
+                    c.x = ax + burst_rand_range(-5.0f, corner_span * 0.85f);
+                    c.y = ay + burst_rand_range(-4.0f, ah * 0.52f);
+                    c.vx = burst_rand_range(-36.0f, 8.0f) * vel_scale;
+                    c.vy = burst_rand_range(-34.0f, -8.0f) * vel_scale;
+                } else if (edge_pick == 1u) {
+                    // Bottom-left corner bloom.
+                    c.x = ax + burst_rand_range(-4.0f, corner_span);
+                    c.y = ay + burst_rand_range(ah * 0.55f, ah + 4.0f);
+                    c.vx = burst_rand_range(-34.0f, 10.0f) * vel_scale;
+                    c.vy = burst_rand_range(-16.0f, 14.0f) * vel_scale;
+                } else if (edge_pick == 2u) {
+                    // Right & top-right corner bloom.
+                    c.x = ax + aw + burst_rand_range(-corner_span * 0.85f, 5.0f);
+                    c.y = ay + burst_rand_range(-4.0f, ah * 0.55f);
+                    c.vx = burst_rand_range(-8.0f, 38.0f) * vel_scale;
+                    c.vy = burst_rand_range(-32.0f, -6.0f) * vel_scale;
+                } else {
+                    // Bottom-right & top edge shimmer.
+                    c.x = ax + burst_rand_range(aw * 0.25f, aw + 4.0f);
+                    c.y = ay + ((k & 1u) == 0u ? burst_rand_range(-3.0f, 5.0f)
+                                               : burst_rand_range(ah - 5.0f, ah + 4.0f));
+                    c.vx = burst_rand_range(-14.0f, 34.0f) * vel_scale;
+                    c.vy = burst_rand_range(-28.0f, 10.0f) * vel_scale;
+                }
+
+                c.phase = burst_rand_range(0.0f, 6.2831853f);
+                c.aspect = 1.0f;
+                if (c.kind == LogoParticleKind::EmberHalo) {
+                    c.lifetime = burst_rand_range(0.42f, 0.72f);
+                    c.gravity = burst_rand_range(-38.0f, -14.0f);
+                    c.drag = burst_rand_range(2.2f, 3.5f);
+                    c.wobble_amp = burst_rand_range(0.6f, 1.5f);
+                    c.wobble_freq = burst_rand_range(4.0f, 6.5f);
+                    c.radius = burst_rand_range(2.8f, 5.2f) * (stronger ? 1.12f : 1.0f);
+                    c.peak_alpha = static_cast<uint8_t>(192u + (next_burst_u32() % 54u));
+                } else if (c.kind == LogoParticleKind::GlowOrb) {
+                    c.lifetime = burst_rand_range(0.52f, 0.82f);
+                    c.gravity = burst_rand_range(-46.0f, -22.0f);
+                    c.drag = burst_rand_range(1.6f, 2.7f);
+                    c.wobble_amp = burst_rand_range(1.0f, 2.2f);
+                    c.wobble_freq = burst_rand_range(3.0f, 5.2f);
+                    c.radius = burst_rand_range(3.6f, 6.6f) * (stronger ? 1.10f : 1.0f);
+                    c.peak_alpha = static_cast<uint8_t>(155u + (next_burst_u32() % 58u));
+                } else {
+                    c.lifetime = burst_rand_range(0.46f, 0.78f);
+                    c.gravity = burst_rand_range(-30.0f, -10.0f);
+                    c.drag = burst_rand_range(2.0f, 3.2f);
+                    c.wobble_amp = burst_rand_range(0.5f, 1.2f);
+                    c.wobble_freq = burst_rand_range(3.5f, 5.5f);
+                    c.radius = burst_rand_range(4.6f, 8.2f) * (stronger ? 1.14f : 1.0f);
+                    c.peak_alpha = static_cast<uint8_t>(205u + (next_burst_u32() % 46u));
+                }
+                pick_burst_theme_color(theme, next_burst_u32(), c.r, c.g, c.b);
             }
-            const uint32_t col_pick = next_burst_u32() % 20u;
-            if (col_pick < 7u) {
-                c.r = 140u; c.g = 94u; c.b = 54u;
-            } else if (col_pick < 14u) {
-                c.r = 184u; c.g = 142u; c.b = 90u;
-            } else if (col_pick < 17u) {
-                c.r = 74u; c.g = 49u; c.b = 29u;
-            } else {
-                c.r = 110u; c.g = 72u; c.b = 41u;
-            }
-            c.peak_alpha = static_cast<uint8_t>(185u + (next_burst_u32() % 50u));
             ++burst_emit_count_;
         }
     }
@@ -482,25 +563,38 @@ public:
         for (size_t i = 0; i < kParticleCount; ++i) {
             LogoParticle& p = particles_[i];
             p.age += dt;
+            if (p.drag > 0.0f) {
+                const float damp_x = std::max(0.0f, 1.0f - p.drag * dt);
+                const float damp_y = std::max(0.0f, 1.0f - p.drag * 0.35f * dt);
+                p.vx *= damp_x;
+                p.vy *= damp_y;
+            }
             p.u += p.vx * dt;
             p.vy += p.gravity * dt;
             p.v += p.vy * dt;
 
             const bool expired = (p.age >= p.lifetime);
-            const bool out_of_bounds = (p.kind == LogoParticleKind::DirtCrumb)
-                ? (p.v > 1.24f || p.u < -0.10f || p.u > 1.12f)
-                : (p.v < -0.26f || p.u < -0.10f || p.u > 1.12f);
+            const bool out_of_bounds = (p.kind == LogoParticleKind::SoftPebble)
+                ? (p.v > 1.26f || p.u < -0.10f || p.u > 1.12f)
+                : (p.v < -0.34f || p.v > 1.26f || p.u < -0.14f || p.u > 1.16f);
             if (expired || out_of_bounds) {
                 spawn_particle(i, false);
                 ++respawn_count_;
             }
         }
-        for (BurstCrumb& c : bursts_) {
+        for (BurstParticle& c : bursts_) {
             if (!c.active) continue;
             c.age += dt;
             if (c.age >= c.lifetime) {
                 c.active = false;
                 continue;
+            }
+            if (c.drag > 0.0f) {
+                const float damp = std::max(0.0f, 1.0f - c.drag * dt);
+                c.vx *= damp;
+                if (c.kind != LogoParticleKind::SoftPebble) {
+                    c.vy *= damp;
+                }
             }
             c.x += c.vx * dt;
             c.vy += c.gravity * dt;
@@ -510,10 +604,10 @@ public:
 
     size_t count() const noexcept { return kParticleCount; }
     const std::array<LogoParticle, kParticleCount>& particles() const noexcept { return particles_; }
-    const std::array<BurstCrumb, kMaxBurstParticles>& burst_crumbs() const noexcept { return bursts_; }
+    const std::array<BurstParticle, kMaxBurstParticles>& burst_crumbs() const noexcept { return bursts_; }
     size_t active_burst_count() const noexcept {
         size_t n = 0u;
-        for (const BurstCrumb& c : bursts_) {
+        for (const BurstParticle& c : bursts_) {
             if (c.active) ++n;
         }
         return n;
@@ -522,92 +616,154 @@ public:
     uint64_t respawn_count() const noexcept { return respawn_count_; }
     float elapsed_seconds() const noexcept { return elapsed_sec_; }
 
-    /// Computes instantaneous lifecycle alpha (0..255 for crumbs, softly capped at 0..135 for sunlit dust motes).
+    /// Computes instantaneous lifecycle alpha (smooth fade envelopes + breathing luminance / sharp sin^4 sparkle twinkle).
     uint8_t compute_alpha(const LogoParticle& p) const noexcept {
-        if (p.lifetime <= 0.0f || p.age < 0.0f || p.age >= p.lifetime) return 0u;
+        if (p.lifetime <= 0.0f || p.age <= 0.0f || p.age >= p.lifetime) return 0u;
         const float t = std::clamp(p.age / p.lifetime, 0.0f, 1.0f);
         float env = 1.0f;
-        if (p.kind == LogoParticleKind::DirtCrumb) {
+        if (p.kind == LogoParticleKind::SoftPebble) {
             if (t < 0.12f) {
                 env = t / 0.12f;
-            } else if (t > 0.60f) {
-                const float rem = (1.0f - t) / 0.40f;
+            } else if (t > 0.62f) {
+                const float rem = (1.0f - t) / 0.38f;
                 env = rem * rem;
             }
-        } else {
-            if (t < 0.25f) {
-                const float r = t / 0.25f;
+        } else if (p.kind == LogoParticleKind::SparkleStar) {
+            if (t < 0.18f) {
+                const float r = t / 0.18f;
                 env = r * (2.0f - r);
-            } else if (t > 0.65f) {
-                const float rem = (1.0f - t) / 0.35f;
+            } else if (t > 0.70f) {
+                const float rem = (1.0f - t) / 0.30f;
                 env = rem * rem;
             }
-            const float shimmer = 0.78f + 0.22f * std::sin(p.age * (p.wobble_freq * 0.9f) + p.phase);
+            const float s = std::sin(p.age * p.twinkle_freq + p.phase);
+            const float s2 = s * s;
+            const float twinkle = 0.22f + 0.78f * (s2 * s2);
+            env *= twinkle;
+        } else {
+            if (t < 0.22f) {
+                const float r = t / 0.22f;
+                env = r * (2.0f - r);
+            } else if (t > 0.66f) {
+                const float rem = (1.0f - t) / 0.34f;
+                env = rem * rem;
+            }
+            const float shimmer = 0.72f + 0.28f * std::sin(p.age * p.twinkle_freq + p.phase);
             env *= shimmer;
         }
-        const int32_t max_a = (p.kind == LogoParticleKind::DustMote) ? 135 : 255;
         const int32_t raw = static_cast<int32_t>(std::lround(static_cast<float>(p.peak_alpha) * env));
-        return static_cast<uint8_t>(std::clamp(raw, 0, max_a));
+        return static_cast<uint8_t>(std::clamp(raw, 0, 255));
     }
 
-    /// Evaluates screen-space quad anchored to logo_rect, smoothly dissolving crumbs before max_bottom_y.
-    bool evaluate_quad(const LogoParticle& p, const LayoutRect& logo_rect,
-                       int32_t max_bottom_y, LogoParticleQuad& out) const noexcept {
+    /// Evaluates sub-pixel screen-space soft particle anchored to logo_rect, smoothly dissolving before max_bottom_y.
+    bool evaluate_particle(const LogoParticle& p, const LayoutRect& logo_rect,
+                           int32_t max_bottom_y, LogoParticleDraw& out) const noexcept {
         if (logo_rect.w <= 0 || logo_rect.h <= 0) return false;
         uint8_t alpha = compute_alpha(p);
         if (alpha == 0u) return false;
 
         float du = 0.0f;
         float dv = 0.0f;
-        if (p.kind == LogoParticleKind::DustMote) {
-            du = std::sin(p.age * p.wobble_freq + p.phase) * p.wobble_amp;
-            dv = std::cos(p.age * (p.wobble_freq * 0.75f) + p.phase) * (p.wobble_amp * 0.45f);
+        if (p.kind == LogoParticleKind::SoftPebble) {
+            if (p.wobble_amp > 0.0f) {
+                du = std::sin(p.age * p.wobble_freq + p.phase) * p.wobble_amp;
+            }
+        } else {
+            // Dual-harmonic curl drift for smooth, organic firefly and sparkle flight.
+            const float w1 = p.age * p.wobble_freq + p.phase;
+            const float w2 = p.age * (p.wobble_freq * 0.57f) + p.phase * 1.73f;
+            du = std::sin(w1) * p.wobble_amp + std::cos(w2) * (p.wobble_amp * 0.45f);
+            dv = std::cos(w1 * 0.82f) * (p.wobble_amp * 0.52f) + std::sin(w2 * 0.65f) * (p.wobble_amp * 0.28f);
         }
 
-        const int32_t px = logo_rect.x + static_cast<int32_t>(std::lround((p.u + du) * static_cast<float>(logo_rect.w)));
-        const int32_t py = logo_rect.y + static_cast<int32_t>(std::lround((p.v + dv) * static_cast<float>(logo_rect.h)));
-        if (py < 2) return false;
+        const float cx = static_cast<float>(logo_rect.x) + (p.u + du) * static_cast<float>(logo_rect.w);
+        const float cy = static_cast<float>(logo_rect.y) + (p.v + dv) * static_cast<float>(logo_rect.h);
+
+        float rx = p.radius;
+        float ry = p.radius;
+        if (p.kind == LogoParticleKind::GlowOrb) {
+            const float breathe = 0.86f + 0.16f * std::sin(p.age * p.twinkle_freq + p.phase);
+            rx = p.radius * breathe;
+            ry = p.radius * breathe;
+        } else if (p.kind == LogoParticleKind::SparkleStar) {
+            const float s = std::sin(p.age * p.twinkle_freq + p.phase);
+            const float breathe = 0.68f + 0.36f * (s * s);
+            rx = p.radius * breathe;
+            ry = p.radius * breathe;
+        } else {
+            const float t = (p.lifetime > 0.0f) ? std::clamp(p.age / p.lifetime, 0.0f, 1.0f) : 1.0f;
+            const float shrink = (t > 0.84f) ? (1.0f - 0.30f * ((t - 0.84f) / 0.16f)) : 1.0f;
+            rx = p.radius * p.aspect * shrink;
+            ry = (p.radius / p.aspect) * shrink;
+        }
+
+        if (cy - ry < 1.0f) return false;
 
         if (max_bottom_y > 0) {
-            const int32_t bottom = py + p.size_h;
-            if (bottom > max_bottom_y) return false;
-            if (p.kind == LogoParticleKind::DirtCrumb) {
-                const int32_t clearance = max_bottom_y - bottom;
-                if (clearance < 12) {
-                    const float fade = static_cast<float>(clearance) / 12.0f;
-                    alpha = static_cast<uint8_t>(std::clamp(
-                        static_cast<int32_t>(std::lround(static_cast<float>(alpha) * fade)), 0, 255));
-                    if (alpha == 0u) return false;
-                }
+            const float limit = static_cast<float>(max_bottom_y);
+            const float bottom = cy + ry;
+            if (bottom > limit) return false;
+            const float fade_zone = (p.kind == LogoParticleKind::SoftPebble) ? 14.0f : 10.0f;
+            const float clearance = limit - bottom;
+            if (clearance < fade_zone) {
+                const float fade = std::clamp(clearance / fade_zone, 0.0f, 1.0f);
+                alpha = static_cast<uint8_t>(std::clamp(
+                    static_cast<int32_t>(std::lround(static_cast<float>(alpha) * fade)), 0, 255));
+                if (alpha == 0u) return false;
             }
         }
 
-        out = LogoParticleQuad{px, py, p.size_w, p.size_h, p.r, p.g, p.b, alpha, p.kind};
+        const bool additive = (p.kind != LogoParticleKind::SoftPebble);
+        out = LogoParticleDraw{cx, cy, rx, ry, p.r, p.g, p.b, alpha, p.kind, additive};
         return true;
     }
 
-    /// Computes instantaneous lifecycle alpha for a transient button-kick dirt crumb (smooth quadratic dissolve).
-    uint8_t compute_burst_alpha(const BurstCrumb& c) const noexcept {
+    /// Computes instantaneous lifecycle alpha for a transient button burst particle.
+    uint8_t compute_burst_alpha(const BurstParticle& c) const noexcept {
         if (!c.active || c.lifetime <= 0.0f || c.age < 0.0f || c.age >= c.lifetime) return 0u;
         const float t = std::clamp(c.age / c.lifetime, 0.0f, 1.0f);
         float env = 1.0f;
         if (t < 0.08f) {
-            env = 0.65f + 0.35f * (t / 0.08f);
-        } else if (t > 0.32f) {
-            const float rem = (1.0f - t) / 0.68f;
+            env = 0.62f + 0.38f * (t / 0.08f);
+        } else if (t > 0.28f) {
+            const float rem = (1.0f - t) / 0.72f;
             env = rem * rem;
+        }
+        if (c.kind == LogoParticleKind::SparkleStar) {
+            const float s = std::sin(c.age * 7.5f + c.phase);
+            env *= (0.40f + 0.60f * s * s);
         }
         const int32_t raw = static_cast<int32_t>(std::lround(static_cast<float>(c.peak_alpha) * env));
         return static_cast<uint8_t>(std::clamp(raw, 0, 255));
     }
 
-    /// Evaluates screen-space quad for a transient button-kick dirt crumb.
-    bool evaluate_burst_quad(const BurstCrumb& c, LogoParticleQuad& out) const noexcept {
+    /// Evaluates sub-pixel screen-space draw parameters for a transient button burst particle.
+    bool evaluate_burst_particle(const BurstParticle& c, LogoParticleDraw& out) const noexcept {
         const uint8_t alpha = compute_burst_alpha(c);
         if (alpha == 0u) return false;
-        const int32_t px = static_cast<int32_t>(std::lround(c.x));
-        const int32_t py = static_cast<int32_t>(std::lround(c.y));
-        out = LogoParticleQuad{px, py, c.size_w, c.size_h, c.r, c.g, c.b, alpha, LogoParticleKind::DirtCrumb};
+
+        float dx = 0.0f;
+        float dy = 0.0f;
+        if (c.wobble_amp > 0.0f) {
+            dx = std::sin(c.age * c.wobble_freq + c.phase) * c.wobble_amp;
+            dy = std::cos(c.age * (c.wobble_freq * 0.78f) + c.phase) * (c.wobble_amp * 0.55f);
+        }
+
+        const float t = (c.lifetime > 0.0f) ? std::clamp(c.age / c.lifetime, 0.0f, 1.0f) : 1.0f;
+        float scale = 1.0f;
+        if (c.kind == LogoParticleKind::SparkleStar) {
+            const float s = std::sin(c.age * 7.5f + c.phase);
+            scale = (0.72f + 0.34f * (s * s)) * (1.0f - 0.30f * t);
+        } else if (c.kind == LogoParticleKind::SoftPebble) {
+            scale = 1.0f - 0.22f * t;
+        } else {
+            scale = (0.85f + 0.28f * std::sin(t * 3.1415926f)) * (1.0f - 0.24f * t);
+        }
+
+        const float rx = c.radius * c.aspect * scale;
+        const float ry = (c.radius / c.aspect) * scale;
+        const bool additive = (c.kind != LogoParticleKind::SoftPebble);
+        out = LogoParticleDraw{c.x + dx, c.y + dy, rx, ry, c.r, c.g, c.b, alpha, c.kind, additive};
         return true;
     }
 
@@ -643,97 +799,163 @@ private:
         return lo + (hi - lo) * u;
     }
 
+    static void pick_pebble_color(uint32_t roll, uint8_t& r, uint8_t& g, uint8_t& b) noexcept {
+        // Warm sculpted loam/clay/tan palette matching the rounded pebbles in assets/ui_3d/ants_logo.png.
+        const uint32_t p = roll % 20u;
+        if (p < 7u) {
+            r = 158u; g = 110u; b = 66u;   // Warm dry clay (#9E6E42)
+        } else if (p < 14u) {
+            r = 198u; g = 157u; b = 104u;  // Sandy sunlit tan (#C69D68)
+        } else if (p < 17u) {
+            r = 110u; g = 75u; b = 45u;    // Rich burrow umber (#6E4B2D)
+        } else {
+            r = 132u; g = 88u; b = 52u;    // Toasted loam (#845834)
+        }
+    }
+
+    static void pick_burst_theme_color(BurstTheme theme, uint32_t roll,
+                                       uint8_t& r, uint8_t& g, uint8_t& b) noexcept {
+        const uint32_t p = roll % 20u;
+        if (theme == BurstTheme::Emerald) {
+            if (p < 10u) {
+                r = 112u; g = 244u; b = 168u;  // Emerald-mint (#70F4A8)
+            } else if (p < 16u) {
+                r = 255u; g = 226u; b = 138u;  // Sunlit gold (#FFE28A)
+            } else {
+                r = 184u; g = 255u; b = 212u;  // Pale mint highlight (#B8FFD4)
+            }
+        } else if (theme == BurstTheme::Terracotta) {
+            if (p < 10u) {
+                r = 242u; g = 125u; b = 92u;   // Warm terracotta ember (#F27D5C)
+            } else if (p < 16u) {
+                r = 255u; g = 178u; b = 120u;  // Apricot spark (#FFB278)
+            } else {
+                r = 255u; g = 218u; b = 176u;  // Hot ember core (#FFDAB0)
+            }
+        } else {
+            if (p < 10u) {
+                r = 245u; g = 196u; b = 94u;   // Warm amber-gold (#F5C45E)
+            } else if (p < 16u) {
+                r = 255u; g = 240u; b = 184u;  // Sunlit cream (#FFF0B8)
+            } else {
+                r = 255u; g = 216u; b = 120u;  // Bright honey gold (#FFD878)
+            }
+        }
+    }
+
     void spawn_particle(size_t idx, bool stagger_age) noexcept {
         LogoParticle& p = particles_[idx];
-        const bool is_crumb = (idx < kDirtCrumbCount);
-        p.kind = is_crumb ? LogoParticleKind::DirtCrumb : LogoParticleKind::DustMote;
 
-        if (is_crumb) {
-            const bool from_n_cutout = (idx < 9u);
+        if (idx < kSoftPebbleCount) {
+            p.kind = LogoParticleKind::SoftPebble;
+            const bool from_n_cutout = (idx < 6u);
             if (from_n_cutout) {
-                // Shed soil crumbs from the lower rim of the carved 'n' burrow into the open gap below.
-                p.u = rand_range(0.28f, 0.47f);
-                p.v = rand_range(0.76f, 0.93f);
+                // Shed rounded soil pebbles from the lower rim of the carved 'n' burrow.
+                p.u = rand_range(0.26f, 0.48f);
+                p.v = rand_range(0.74f, 0.94f);
             } else {
-                // Flake crumbs off the dusty bottom edges across "a n t s !".
-                p.u = rand_range(0.05f, 0.95f);
-                p.v = rand_range(0.84f, 0.96f);
+                // Flake organic loam specks off the dusty bottom edges across "a n t s !".
+                p.u = rand_range(0.04f, 0.96f);
+                p.v = rand_range(0.82f, 0.97f);
             }
-            p.vx = rand_range(-0.014f, 0.048f);
-            p.vy = rand_range(0.055f, 0.125f);
-            p.gravity = rand_range(0.16f, 0.25f);
-            p.wobble_amp = 0.0f;
-            p.wobble_freq = 0.0f;
-            p.phase = 0.0f;
-            p.lifetime = rand_range(1.10f, 1.85f);
-
-            const uint32_t sz_pick = next_u32() % 20u;
-            if (sz_pick < 8u) {
-                p.size_w = 2; p.size_h = 2;
-            } else if (sz_pick < 12u) {
-                p.size_w = 3; p.size_h = 2;
-            } else if (sz_pick < 15u) {
-                p.size_w = 2; p.size_h = 3;
-            } else {
-                p.size_w = 3; p.size_h = 3;
-            }
-
-            // Earthy palette: dry clay (#8C5E36), sandy tan (#B88E5A), warm dark umber (#4A311D), toasted loam.
-            const uint32_t col_pick = next_u32() % 20u;
-            if (col_pick < 7u) {
-                p.r = 140u; p.g = 94u; p.b = 54u;
-            } else if (col_pick < 14u) {
-                p.r = 184u; p.g = 142u; p.b = 90u;
-            } else if (col_pick < 17u) {
-                p.r = 74u; p.g = 49u; p.b = 29u;
-            } else {
-                p.r = 110u; p.g = 72u; p.b = 41u;
-            }
-            p.peak_alpha = static_cast<uint8_t>(188u + (next_u32() % 48u));
-        } else {
-            const size_t mote_idx = idx - kDirtCrumbCount;
-            if (mote_idx < 6u) {
-                // Warm sunlit motes rising off the upper letter silhouettes into the golden-hour air.
-                p.u = rand_range(0.03f, 0.96f);
-                p.v = rand_range(0.06f, 0.34f);
-            } else if (mote_idx < 12u) {
-                // Drifting off the lower dark-scrim pocket and carved 'n' burrow.
-                p.u = rand_range(0.10f, 0.88f);
-                p.v = rand_range(0.76f, 1.06f);
-            } else {
-                // Trailing diagonally off the dusty right edge & tilted '!'.
-                p.u = rand_range(0.78f, 1.04f);
-                p.v = rand_range(0.16f, 0.86f);
-            }
-            p.vx = rand_range(0.016f, 0.048f);
-            p.vy = rand_range(-0.088f, -0.032f);
-            p.gravity = 0.0f;
-            p.wobble_amp = rand_range(0.014f, 0.028f);
-            p.wobble_freq = rand_range(1.6f, 3.0f);
+            p.vx = rand_range(-0.016f, 0.042f);
+            p.vy = rand_range(0.048f, 0.115f);
+            p.gravity = rand_range(0.14f, 0.22f);
+            p.drag = rand_range(0.45f, 0.85f);
+            p.wobble_amp = rand_range(0.002f, 0.006f);
+            p.wobble_freq = rand_range(2.2f, 4.0f);
+            p.twinkle_freq = 0.0f;
             p.phase = rand_range(0.0f, 6.2831853f);
-            p.lifetime = rand_range(2.40f, 4.10f);
-
-            const bool large_mote = ((next_u32() % 10u) < 7u);
-            p.size_w = large_mote ? 2 : 1;
-            p.size_h = large_mote ? 2 : 1;
-
-            // Sunlit golden-cream dust palette: warm amber-gold (#F5DC9C), dusty gold (#D8B878), sunlit cream.
-            const uint32_t col_pick = next_u32() % 20u;
-            if (col_pick < 10u) {
-                p.r = 245u; p.g = 220u; p.b = 156u;
-            } else if (col_pick < 17u) {
-                p.r = 216u; p.g = 184u; p.b = 120u;
+            p.lifetime = rand_range(1.15f, 1.90f);
+            p.radius = rand_range(1.6f, 3.0f);
+            p.aspect = rand_range(0.84f, 1.16f);
+            pick_pebble_color(next_u32(), p.r, p.g, p.b);
+            p.peak_alpha = static_cast<uint8_t>(178u + (next_u32() % 50u));
+        } else if (idx < kSoftPebbleCount + kGlowOrbCount) {
+            p.kind = LogoParticleKind::GlowOrb;
+            const size_t orb_idx = idx - kSoftPebbleCount;
+            if (orb_idx < 8u) {
+                // Sunlit firefly / pollen orbs drifting along & above the upper letter bevels.
+                p.u = rand_range(0.02f, 0.98f);
+                p.v = rand_range(-0.14f, 0.28f);
+            } else if (orb_idx < 16u) {
+                // Rising softly out of the carved 'n' burrow & lower dark scrim pocket.
+                p.u = rand_range(0.04f, 0.96f);
+                p.v = rand_range(0.62f, 1.05f);
             } else {
-                p.r = 250u; p.g = 230u; p.b = 178u;
+                // Drifting around the left 'a' shoulder, mid-letters, and tilted '!'.
+                p.u = rand_range(-0.04f, 1.06f);
+                p.v = rand_range(0.15f, 0.85f);
             }
-            p.peak_alpha = static_cast<uint8_t>(92u + (next_u32() % 44u));  // 92..135 soft translucent peak
+            p.vx = rand_range(-0.012f, 0.036f);
+            p.vy = rand_range(-0.068f, -0.022f);
+            p.gravity = 0.0f;
+            p.drag = 0.0f;
+            p.wobble_amp = rand_range(0.016f, 0.034f);
+            p.wobble_freq = rand_range(1.2f, 2.4f);
+            p.twinkle_freq = rand_range(1.5f, 2.8f);
+            p.phase = rand_range(0.0f, 6.2831853f);
+            p.lifetime = rand_range(2.80f, 4.80f);
+            p.radius = rand_range(4.0f, 7.2f);
+            p.aspect = 1.0f;
+
+            // Warm sunlight gold (#FFE28A), honey amber (#F5B84E), sunlit cream (#FFF4CC), emerald firefly (#6EF2A4).
+            const uint32_t col_pick = next_u32() % 20u;
+            if (col_pick < 8u) {
+                p.r = 255u; p.g = 226u; p.b = 138u;  // #FFE28A
+            } else if (col_pick < 12u) {
+                p.r = 245u; p.g = 184u; p.b = 78u;   // #F5B84E
+            } else if (col_pick < 15u) {
+                p.r = 255u; p.g = 244u; p.b = 204u;  // #FFF4CC
+            } else {
+                p.r = 110u; p.g = 242u; p.b = 164u;  // #6EF2A4
+            }
+            p.peak_alpha = static_cast<uint8_t>(168u + (next_u32() % 72u));  // 168..239 lush velvety bloom
+        } else {
+            p.kind = LogoParticleKind::SparkleStar;
+            const size_t star_idx = idx - (kSoftPebbleCount + kGlowOrbCount);
+            if (star_idx < 5u) {
+                // Shimmering near the sun-kissed upper letter bevels and crown of '!'.
+                p.u = rand_range(0.04f, 0.96f);
+                p.v = rand_range(-0.12f, 0.24f);
+            } else if (star_idx < 9u) {
+                // Twinkling along the lower rim, carved 'n' ant cutout, and gap above Single Player.
+                p.u = rand_range(0.08f, 0.98f);
+                p.v = rand_range(0.68f, 1.04f);
+            } else {
+                // Catching light off the tilted '!' right flank and left 'a' edge.
+                p.u = rand_range(-0.04f, 1.06f);
+                p.v = rand_range(0.18f, 0.82f);
+            }
+            p.vx = rand_range(-0.008f, 0.024f);
+            p.vy = rand_range(-0.042f, -0.010f);
+            p.gravity = 0.0f;
+            p.drag = 0.0f;
+            p.wobble_amp = rand_range(0.010f, 0.022f);
+            p.wobble_freq = rand_range(1.0f, 2.0f);
+            p.twinkle_freq = rand_range(1.9f, 3.4f);
+            p.phase = rand_range(0.0f, 6.2831853f);
+            p.lifetime = rand_range(2.40f, 4.20f);
+            p.radius = rand_range(5.8f, 8.8f);
+            p.aspect = 1.0f;
+
+            // Champagne-white (#FFF9E0), warm gold (#FFD878), pale mint (#B8FFD4).
+            const uint32_t col_pick = next_u32() % 20u;
+            if (col_pick < 9u) {
+                p.r = 255u; p.g = 249u; p.b = 224u;  // #FFF9E0
+            } else if (col_pick < 15u) {
+                p.r = 255u; p.g = 216u; p.b = 120u;  // #FFD878
+            } else {
+                p.r = 184u; p.g = 255u; p.b = 212u;  // #B8FFD4
+            }
+            p.peak_alpha = static_cast<uint8_t>(205u + (next_u32() % 48u));  // 205..252 crisp star glint
         }
 
         p.age = stagger_age ? rand_range(0.0f, p.lifetime * 0.85f) : 0.0f;
     }
 
     std::array<LogoParticle, kParticleCount> particles_{};
-    std::array<BurstCrumb, kMaxBurstParticles> bursts_{};
+    std::array<BurstParticle, kMaxBurstParticles> bursts_{};
     uint32_t rng_state_{kDefaultSeed};
     uint32_t burst_rng_state_{kDefaultSeed ^ 0x5B31C92Du};
     float elapsed_sec_{0.0f};

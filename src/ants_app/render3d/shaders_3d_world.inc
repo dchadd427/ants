@@ -146,6 +146,7 @@ uniform vec3 u_skyColor;
 uniform vec3 u_groundColor;
 uniform vec3 u_gridColor;
 uniform vec4 u_lightMix;
+uniform vec4 u_stormParams;
 uniform vec4 u_glows[8];
 uniform vec3 u_glowColors[8];
 uniform int u_glowCount;
@@ -227,6 +228,49 @@ float tgDggx(float NoH, float a) {
     float d = (NoH * NoH) * (a2 - 1.0) + 1.0;
     return a2 / (3.14159265 * d * d + 1e-5);
 }
+
+#if defined(TERRAIN_PASS_LAND) || defined(TERRAIN_PASS_WATER)
+// Bounded single-cell concentric double-ring raindrop ripples (zero neighbor loops, WebGL2 ES 3.00 safe).
+vec3 tgRainRippleLayer(vec2 q, mat2 rotM, float t, float speed) {
+    vec2 ip = floor(q);
+    vec2 fp = fract(q);
+    vec2 h = tgHash2(ip);
+    float cyc = fract(t * speed + h.x * 7.31 + h.y * 13.17);
+    if (cyc >= 0.78) return vec3(0.0);
+    float u = cyc / 0.78;
+    vec2 dv = fp - (vec2(0.24) + h * 0.52);
+    float d = length(dv);
+    if (d > 0.24) return vec3(0.0);
+    float r1 = mix(0.015, 0.21, pow(max(u, 1e-4), 0.72));
+    float f1 = smoothstep(0.0, 0.08, u) * (1.0 - smoothstep(0.28, 1.0, u));
+    float dr1 = (d - r1) / 0.017;
+    float e1 = exp(-dr1 * dr1) * f1;
+    float u2 = clamp((u - 0.14) / 0.86, 0.0, 1.0);
+    float r2 = mix(0.010, 0.145, pow(max(u2, 1e-4), 0.74));
+    float f2 = smoothstep(0.0, 0.10, u2) * (1.0 - smoothstep(0.25, 1.0, u2)) * 0.68;
+    float dr2 = (d - r2) / 0.015;
+    float e2 = exp(-dr2 * dr2) * f2;
+    vec2 dir = (dv / max(d, 1e-4)) * rotM;
+    float sl = (-dr1 * e1 - dr2 * e2) * 0.52;
+    return vec3(dir * sl, clamp(e1 + e2, 0.0, 1.0));
+}
+vec3 tgRainRipples(vec2 p, float t, float strength) {
+    if (strength <= 0.001) return vec3(0.0);
+    mat2 r1 = mat2(0.866, 0.500, -0.500, 0.866);
+    vec3 acc = tgRainRippleLayer((r1 * p) * 1.12, r1, t, 1.08);
+    if (u_quality >= 1) {
+        mat2 r2 = mat2(-0.574, 0.819, -0.819, -0.574);
+        vec3 b = tgRainRippleLayer((r2 * p) * 1.62 + vec2(9.3, 4.7), r2, t, 1.34);
+        acc = vec3(acc.xy + b.xy, max(acc.z, b.z));
+    }
+    if (u_quality >= 2) {
+        mat2 r3 = mat2(0.342, -0.940, 0.940, 0.342);
+        vec3 c = tgRainRippleLayer((r3 * p) * 2.22 + vec2(3.1, 14.2), r3, t, 1.58);
+        acc = vec3(acc.xy + c.xy * 0.75, max(acc.z, c.z * 0.85));
+    }
+    return acc * strength;
+}
+#endif
 
 #if defined(TERRAIN_PASS_BED) || defined(TERRAIN_PASS_WATER)
 // Exact analytical C1 value noise + gradient: returns vec3(val, dval/dx, dval/dy) in ONE pass.
@@ -677,6 +721,11 @@ void main() {
     vec3 N = normalize(vec3(-waveGrad.x, 1.0, -waveGrad.y));
 
     float wakeSheen = 0.0;
+    if (u_stormParams.w > 0.001) {
+        vec3 rainRip = tgRainRipples(p, u_stormParams.z, u_stormParams.w);
+        N = normalize(N + vec3(rainRip.x, 0.0, rainRip.y) * 0.36);
+        wakeSheen = max(wakeSheen, rainRip.z * 0.86);
+    }
     if (u_rippleCount > 0) {
         for (int i = 0; i < 8; ++i) {
             if (i >= u_rippleCount) break;
@@ -725,14 +774,15 @@ void main() {
     vec3 skyHorizon = u_skyColor * 1.14 + u_keyColor * 0.34;
     vec3 reflSky = mix(skyHorizon, skyZenith, pow(rElev, 0.52));
     float sunRefl = max(dot(R, u_keyDir), 0.0);
-    reflSky += u_keyColor * (pow(sunRefl, 5.0) * 0.24 + pow(sunRefl, 20.0) * 0.42) * sh;
+    float stormOvercast = 1.0 - clamp(u_stormParams.x, 0.0, 1.0) * 0.65;
+    reflSky += u_keyColor * (pow(sunRefl, 5.0) * 0.24 + pow(sunRefl, 20.0) * 0.42) * sh * stormOvercast;
     reflSky *= mix(0.46, 1.0, sh);
 
     vec3 H = normalize(u_keyDir + V);
     float NoH = max(dot(N, H), 0.0);
     float specTight = tgDggx(NoH, 0.052) * 0.085 * sh * (0.55 + 0.45 * aaPeb);
     float specBroad = tgDggx(NoH, 0.160) * 0.052 * sh;
-    float specTotal = (specTight + specBroad) * smoothstep(0.46, 0.64, waterW);
+    float specTotal = (specTight + specBroad) * smoothstep(0.46, 0.64, waterW) * mix(1.0, 0.42, clamp(u_stormParams.x, 0.0, 1.0));
 
     float shShade = mix(1.0 - u_shadowStrength * 0.80, 1.0, sh);
     vec3 bodyLit = waterBody * (u_keyColor * (NoL / max(u_keyDir.y, 0.28)) * shShade * 0.28 +
@@ -740,6 +790,9 @@ void main() {
     vec3 surfaceLit = bodyLit + reflSky * (fres * 1.85 * u_lightMix.x) + u_keyColor * (specTotal * 1.45);
     surfaceLit += (u_skyColor * 0.10 * u_lightMix.x + u_keyColor * (0.03 * sh)) * meniscus;
     surfaceLit += (u_skyColor * 0.45 * u_lightMix.x + u_keyColor * (0.20 * sh)) * wakeSheen * 0.58;
+    if (u_stormParams.w > 0.001) {
+        surfaceLit += (u_skyColor * (0.48 + 0.55 * u_stormParams.y) + vec3(0.18, 0.24, 0.30)) * wakeSheen * 0.44;
+    }
 
     if (u_glowCount > 0) {
         for (int i = 0; i < 8; ++i) {
@@ -803,6 +856,8 @@ void main() {
 
     float mudSheen = 0.0;
     float wS = 0.0;
+    float stormPuddle = 0.0;
+    float stormPuddleRing = 0.0;
     if (u_pbrFloor != 0) {
         float wM0 = m0.r, wS0 = m0.g, wL0 = m0.b;
         float wG0 = max(0.0, 1.0 - wM0 - wS0 - wL0 - waterW);
@@ -1078,6 +1133,26 @@ void main() {
             albedo = mix(albedo, vec3(0.025, 0.018, 0.014), scorch * 0.82);
             rough = mix(rough, 0.92, scorch);
         }
+
+        // Rain Storm wetness: damp earth darkening, organic dark wet puddles (using tgNoise LUT), and puddle splashes
+        if (u_stormParams.x > 0.001) {
+            float sWet = clamp(u_stormParams.x, 0.0, 1.0);
+            float pField = tgNoise(p * 0.62 + vec2(3.7, 8.9)) * 0.62 + tgNoise(p * 1.52 + vec2(14.1, 2.3)) * 0.38;
+            float flatMask = (1.0 - wL0 * 0.82) * (1.0 - smoothstep(0.30, 0.52, waterW)) * (1.0 - clamp(scorchFlag, 0.0, 1.0));
+            stormPuddle = smoothstep(0.60, 0.74, pField) * flatMask * sWet;
+            albedo *= mix(1.0, 0.68, sWet * (1.0 - wM * 0.35));
+            albedo = mix(albedo, albedo * vec3(0.44, 0.50, 0.60), stormPuddle);
+            rough = mix(rough, max(0.26, rough * 0.58), sWet);
+            rough = mix(rough, 0.12, stormPuddle);
+            specBoost = mix(specBoost, max(specBoost * 1.55, 0.12), sWet);
+            specBoost = mix(specBoost, 0.32, stormPuddle);
+            N = normalize(mix(N, vec3(0.0, 1.0, 0.0), stormPuddle * 0.88));
+            if (stormPuddle > 0.04 && u_stormParams.w > 0.001) {
+                vec3 pRip = tgRainRipples(p * 1.24, u_stormParams.z, stormPuddle * u_stormParams.w);
+                N = normalize(N + vec3(pRip.x, 0.0, pRip.y) * 0.28);
+                stormPuddleRing = pRip.z;
+            }
+        }
     } else {
         vec2 pxUv = clamp(localUv, vec2(0.5 / 64.0), vec2(63.5 / 64.0));
         vec3 texSrgb = texture(u_atlasTex, (vec2(aCol, aRow) + pxUv) / u_atlasGrid).rgb;
@@ -1099,6 +1174,11 @@ void main() {
 #endif
     float dappleSun = mix(0.78, 1.14, canopy);
     vec3 dappleTint = mix(vec3(0.91, 0.96, 1.08), vec3(1.07, 1.01, 0.91), canopy);
+    if (u_stormParams.x > 0.001) {
+        float sWet = clamp(u_stormParams.x, 0.0, 1.0);
+        dappleSun = mix(dappleSun, 0.94, sWet);
+        dappleTint = mix(dappleTint, vec3(0.95, 0.98, 1.05), sWet);
+    }
 
     float NoL = max(dot(N, u_keyDir), 0.0);
     float NoF = max(dot(N, u_fillDir), 0.0);
@@ -1127,6 +1207,18 @@ void main() {
 #endif
         lit += u_keyColor * (ggx * specBoost * 0.045 * NoL + sandSparkle + mudGloss) * sh;
         lit += (u_skyColor * fres * specBoost * 0.08 + u_skyColor * vec3(0.75, 0.78, 0.80) * mudSheen * (0.008 * (0.40 + 0.60 * fres) * (0.45 + 0.55 * sh))) * u_lightMix.x;
+        if (u_stormParams.x > 0.001) {
+            float sWet = clamp(u_stormParams.x, 0.0, 1.0);
+            float sFlash = clamp(u_stormParams.y, 0.0, 1.0);
+            vec3 wetSkyRefl = (u_skyColor * 0.20 + u_keyColor * (0.015 + 0.050 * sFlash)) * (0.28 + 0.72 * fres);
+            float nh2s = NoH * NoH;
+            float nh4s = nh2s * nh2s;
+            float nh16s = nh4s * nh4s * nh4s * nh4s;
+            float wetGlint = (nh16s * nh16s * nh16s) * NoL * sh * (0.03 + 0.14 * stormPuddle);
+            lit += (wetSkyRefl * (mix(0.05, 0.34, stormPuddle) * sWet * (0.55 + 0.45 * sh)) +
+                    (u_skyColor * 0.22 + u_keyColor * (0.04 + 0.09 * sFlash)) * (stormPuddleRing * 0.48) +
+                    u_keyColor * (wetGlint * sWet)) * u_lightMix.x;
+        }
     }
 
     if (u_glowCount > 0) {

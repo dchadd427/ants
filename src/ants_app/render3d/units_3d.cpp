@@ -1,5 +1,6 @@
 #include "ants_app/render3d/units_3d.hpp"
 #include "ants_app/render3d/death_skull_3d.hpp"
+#include "anthill_ambient.hpp"
 #include "ants_sim/effect_specs.hpp"
 #include "ants_sim/movement_tables.hpp"
 #include "cgltf.h"
@@ -90,106 +91,6 @@ std::vector<std::array<float, 3>> extract_lunchbox_socket_rows(const uint8_t* gl
         rows[r] = {n[3], n[7], n[11]};
     }
     return rows;
-}
-
-// Canonical 3D anthill mound heightfield matching the 4x4 volcano anthill geometry
-// (anchor (ac, ar) == entrance tile (bx+1, by+1); model origin at (ac+1, 0, ar+1), scale 4.0).
-struct AnthillSurface {
-    uint8_t team_id{0};
-    float anchor_c{0.0f};
-    float anchor_r{0.0f};
-    float origin_x{0.0f};
-    float origin_z{0.0f};
-    float crater_wx{0.0f};
-    float crater_wz{0.0f};
-    float cap_wx{0.0f};
-    float cap_wz{0.0f};
-    float ph_a{0.0f};
-    float ph_b{0.0f};
-};
-
-constexpr float kHillScale = 4.0f;
-constexpr float kHillCraterX = -0.140f;
-constexpr float kHillCraterZ = 0.122f;
-constexpr float kHillCapX = 0.365f;
-constexpr float kHillCapZ = 0.158f;
-constexpr float kHillCraterScale = 0.92f;
-constexpr float kHillCraterRimY = 0.256f * kHillScale;  // 1.024 tiles
-
-float anthill_ang_delta(float ang, float target) noexcept {
-    return std::atan2(std::sin(ang - target), std::cos(ang - target));
-}
-
-float anthill_shoulder_wobble(float ang, float r_orig, float ang_cap, float ph_a, float ph_b) noexcept {
-    const float sw = smooth01((r_orig - 0.112f) / (0.280f - 0.112f));
-    const float d_cap = anthill_ang_delta(ang, ang_cap);
-    const float d_ne = anthill_ang_delta(ang, -0.82f);
-    const float d_se = anthill_ang_delta(ang, 0.62f);
-    const float east_lobe = 0.72f * std::exp(-(d_cap / 0.44f) * (d_cap / 0.44f)) * sw;
-    const float se_blend = 0.25f * std::exp(-(d_se / 0.44f) * (d_se / 0.44f)) * sw;
-    const float ne_trim = -0.05f * std::exp(-(d_ne / 0.46f) * (d_ne / 0.46f)) * sw;
-    const float organic = (0.024f * std::sin(ang * 3.0f + ph_a) + 0.015f * std::cos(ang * 5.0f + ph_b)) *
-                          (0.35f + 0.65f * sw);
-    return 1.0f + east_lobe + se_blend + ne_trim + organic;
-}
-
-float anthill_shoulder_y_scale(float ang, float r_orig, float ang_cap) noexcept {
-    const float sw = smooth01((r_orig - 0.160f) / (0.305f - 0.160f));
-    const float d_cap = anthill_ang_delta(ang, ang_cap);
-    return 1.0f - 0.38f * std::exp(-(d_cap / 0.42f) * (d_cap / 0.42f)) * sw;
-}
-
-float anthill_surface_y(const AnthillSurface& h, float wx, float wz) noexcept {
-    const float lx = (wx - h.origin_x) / kHillScale;
-    const float lz = (wz - h.origin_z) / kHillScale;
-    const float dx = lx - kHillCraterX;
-    const float dz = lz - kHillCraterZ;
-    const float r_world = std::hypot(dx, dz);
-    if (r_world > 0.68f) return 0.0f;
-
-    const float ang = std::atan2(dz, dx);
-    const float ang_cap = std::atan2(kHillCapZ - kHillCraterZ, kHillCapX - kHillCraterX);
-    float r_orig = r_world / std::max(0.5f, anthill_shoulder_wobble(ang, std::min(0.344f, r_world), ang_cap, h.ph_a, h.ph_b));
-    for (int iter = 0; iter < 5; ++iter) {
-        const float rc = std::clamp(r_orig, 0.0f, 0.344f);
-        r_orig = r_world / std::max(0.5f, anthill_shoulder_wobble(ang, rc, ang_cap, h.ph_a, h.ph_b));
-    }
-
-    static constexpr float kStationR[6] = {
-        0.124f * kHillCraterScale, 0.172f, 0.228f, 0.284f, 0.324f, 0.344f
-    };
-    static constexpr float kStationY[6] = {
-        0.256f, 0.214f, 0.136f, 0.056f, 0.015f, 0.000f
-    };
-    if (r_orig <= kStationR[0]) return kHillCraterRimY;
-    for (int i = 0; i < 5; ++i) {
-        if (r_orig <= kStationR[i + 1]) {
-            const float t = (r_orig - kStationR[i]) / std::max(1e-5f, kStationR[i + 1] - kStationR[i]);
-            const float y_mod = lerpf(kStationY[i], kStationY[i + 1], t) * anthill_shoulder_y_scale(ang, r_orig, ang_cap);
-            return std::max(0.0f, y_mod * kHillScale);
-        }
-    }
-    return 0.0f;
-}
-
-AnthillSurface make_anthill_surface(int32_t anchor_col, int32_t anchor_row, uint8_t team_id) noexcept {
-    static constexpr int kTeamHillSeed[4] = {248, 247, 246, 245};
-    const int seed = kTeamHillSeed[team_id & 3u];
-    const float ac = static_cast<float>(anchor_col);
-    const float ar = static_cast<float>(anchor_row);
-    AnthillSurface h{};
-    h.team_id = team_id & 3u;
-    h.anchor_c = ac;
-    h.anchor_r = ar;
-    h.origin_x = ac + 1.0f;
-    h.origin_z = ar + 1.0f;
-    h.crater_wx = h.origin_x + kHillCraterX * kHillScale;
-    h.crater_wz = h.origin_z + kHillCraterZ * kHillScale;
-    h.cap_wx = h.origin_x + kHillCapX * kHillScale;
-    h.cap_wz = h.origin_z + kHillCapZ * kHillScale;
-    h.ph_a = 0.4f + 0.7f * static_cast<float>(seed % 7);
-    h.ph_b = -0.8f + 0.5f * static_cast<float>(seed % 5);
-    return h;
 }
 
 constexpr float kBlinkWindowSec = 0.18f;
@@ -1327,79 +1228,38 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         }
     }
 
-    // Ambient tiny realistic 6-legged backyard ant bugs scurrying all over each visible anthill mound
-    // so every nest looks genuinely alive with a bustling colony (1 single instanced draw call total!).
+    // Ambient tiny realistic 6-legged backyard ant bugs scurrying in/out of each visible anthill crater
+    // with exact surface-tangent pitch/roll matching the dirt slope (1 single instanced draw call total!).
     if (!anthills.empty() && ambient_bug_model_.valid()) {
         const BakedClip* walk_clip = ambient_bug_model_.find_clip("walk");
         const float walk_start = walk_clip ? static_cast<float>(walk_clip->start_row) : 0.0f;
         const float walk_span = (walk_clip && walk_clip->frame_count > 1u)
             ? static_cast<float>(walk_clip->frame_count - 1u) : 0.0f;
         const float walk_max = walk_start + walk_span;
-        constexpr int kBugsPerHill = 13;
-        constexpr float kTwoPi = 6.28318530718f;
 
         for (const AnthillSurface& hill : anthills) {
             if (hill.origin_x < min_tx - kCullMargin || hill.origin_x > max_tx + kCullMargin ||
                 hill.origin_z < min_tz - kCullMargin || hill.origin_z > max_tz + kCullMargin) {
                 continue;
             }
-            for (int bi = 0; bi < kBugsPerHill; ++bi) {
-                const uint32_t h = static_cast<uint32_t>(hill.team_id) * 131u + static_cast<uint32_t>(bi) * 37u + 17u;
-                const float phase0 = static_cast<float>((h * 2654435761u) & 0xFFFFu) / 65536.0f;
-                const float phase1 = static_cast<float>(((h + 19u) * 2246822519u) & 0xFFFFu) / 65536.0f;
-                const float period = 6.2f + static_cast<float>(bi % 5) * 1.65f + phase1 * 1.2f;
-                const float dir_sgn = ((bi & 1) == 0) ? 1.0f : -1.0f;
-                const float base_ang = (static_cast<float>(bi) / static_cast<float>(kBugsPerHill)) * kTwoPi +
-                                       static_cast<float>(hill.team_id) * 0.91f;
-                const float max_r = (0.22f + 0.175f * phase1) * kHillScale;
-
-                auto eval_pos = [&](float t_eval, float& out_x, float& out_z, float& out_r) noexcept {
-                    const float cyc = std::fmod(std::max(0.0f, t_eval / period + phase0), 1.0f);
-                    // Organic foraging trail: emerge from dark crater -> roam across dirt mound -> scurry back in
-                    const float trip = 0.5f - 0.5f * std::cos(cyc * kTwoPi);
-                    const float r = lerpf(0.042f * kHillScale, max_r, std::pow(trip, 0.72f));
-                    const float wander = 0.42f * std::sin(cyc * kTwoPi * 2.0f + phase1 * kTwoPi) +
-                                         0.18f * std::cos(cyc * kTwoPi * 3.0f + phase0 * kTwoPi);
-                    const float sweep = base_ang + dir_sgn * (0.85f * cyc * kTwoPi * 0.34f) + wander;
-                    out_x = hill.crater_wx + std::cos(sweep) * r;
-                    out_z = hill.crater_wz + std::sin(sweep) * r;
-                    out_r = r;
-                };
-
-                float ax = 0.0f, az = 0.0f, ar = 0.0f;
-                float nx = 0.0f, nz = 0.0f, nr = 0.0f;
-                eval_pos(time_sec, ax, az, ar);
-                eval_pos(time_sec + 0.04f, nx, nz, nr);
-
-                // Smoothly slip into and out of the dark crater opening
-                const float crater_r = 0.115f * kHillScale;
-                const float hole_t = 1.0f - smooth01((ar - 0.052f * kHillScale) / (crater_r - 0.052f * kHillScale));
-                if (hole_t > 0.94f) continue;
-
-                const float dx = nx - ax;
-                const float dz = nz - az;
-                const float seg_spd = std::hypot(dx, dz) / 0.04f;
-                const float yaw_bug = (seg_spd > 1e-4f) ? std::atan2(dx, dz) : base_ang;
-
-                // Small, natural backyard ant-bug size (~0.24..0.30 tiles long, crisp flat crawling silhouette)
-                const float bug_scale = (0.255f + 0.055f * static_cast<float>(bi % 3) * 0.5f) *
-                                        lerpf(1.0f, 0.65f, hole_t * hole_t);
-                const float surf_y = anthill_surface_y(hill, ax, az) + 0.012f - 0.22f * hole_t * hole_t;
-                const float stride_phase = std::fmod(std::max(0.0f, time_sec * (3.4f + seg_spd * 2.2f) + phase0), 1.0f);
-
+            for (int bi = 0; bi < kAmbientBugsPerHill; ++bi) {
+                const AmbientBugPose pose = eval_ambient_bug_pose(hill, bi, time_sec);
+                if (!pose.visible) {
+                    continue;
+                }
                 InstanceData3D inst{};
-                inst.x = ax;
-                inst.y = surf_y;
-                inst.z = az;
-                inst.yaw = yaw_bug;
-                inst.pose_row = walk_start + stride_phase * walk_span;
+                inst.x = pose.x;
+                inst.y = pose.y;
+                inst.z = pose.z;
+                inst.yaw = pose.yaw;
+                inst.pose_row = walk_start + pose.stride_phase * walk_span;
                 inst.clip_max_row = walk_max;
-                inst.scale = bug_scale;
-                inst.extra = 0.0f;
+                inst.scale = pose.scale;
+                inst.extra = pose.pitch;
                 inst.team_id = static_cast<float>(hill.team_id & 3u);
                 inst.allow_underwater = 0.0f;
-                inst.flags = 0.0f;  // strictly respects fog of war on enemy anthills
-                inst.phase = phase0;
+                inst.flags = kInstanceFlagTiltFogGated;  // enables shader pitch/roll while strictly respecting fog
+                inst.phase = pose.roll;
                 ambient_bug_bucket_.push_back(inst);
             }
         }

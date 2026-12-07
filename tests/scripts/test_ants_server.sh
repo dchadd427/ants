@@ -746,7 +746,7 @@ def str8(t):
     b = t.encode()
     return bytes([len(b)]) + b
 hello = bytes([1]) + struct.pack('<H', protocol) + str8('Evil') + struct.pack('<H', 0) + bytes([255]) + str8(room) + str8('') + bytes(16) + struct.pack('<I', 0) + bytes([0, 0]) + str8('')     # (protocol 10: no key, no turns; protocol 15: the platform byte, 0 = not told; protocol 16: the client kind, 0 = a game; protocol 29: no pass of the name; and no create block)
-message = bytes([24, 0, 0, 0, 0, 255, 255]) if kind == 'startreq' else bytes([10]) + struct.pack('<II', 1, 0)       # (protocol 13: a StartRequest is the type, a fill level for each of the four seats, 0 = none, and the two team bytes, 255 = none)
+message = bytes([24, 0, 0, 0, 0, 0]) if kind == 'startreq' else bytes([10]) + struct.pack('<II', 1, 0)       # (protocol 32: a StartRequest is the type, a fill level for each of the four seats, 0 = none, and 1-byte seat_teams, 0 = FFA)
 sock = socket.create_connection(('127.0.0.1', port), timeout=5)
 began = time.time()          # (before the first byte, so that the server's bucket, which is filled by the first message, has had no more time than this to refill)
 sock.sendall(frame(hello))
@@ -1104,10 +1104,10 @@ def frame(p): return struct.pack('<I', len(p)) + p
 def str8(t):
     b = t.encode()
     return bytes([len(b)]) + b
-LOBBY, PLAIN = ('', 4, 255, 255, 3), ('', 4, 255, 255, 1)       # (map, seats, team_a, team_b, flags: bit 0 the leader starts, bit 1 a lobby room)
+LOBBY, PLAIN = ('', 4, 0, 3, ''), ('', 4, 0, 1, '')             # (map, seats, seat_teams, flags: bit 0 the leader starts, bit 1 a lobby room, room_title)
 def hello(name, room, kind, block, key):
     m = bytes([1]) + struct.pack('<H', protocol) + str8(name) + struct.pack('<H', 0) + bytes([255]) + str8(room) + str8('') + key + struct.pack('<I', 0) + bytes([0, kind]) + str8('')
-    return m + (str8(block[0]) + bytes(block[1:]) if block else b'')
+    return m + (str8(block[0]) + bytes(block[1:4]) + str8(block[4]) if block else b'')
 class Peer:
     def __init__(self, name, room, kind, block, key=bytes(16)):
         self.sock = socket.create_connection(('127.0.0.1', port), timeout=3)
@@ -1144,9 +1144,9 @@ def answer_text(peer):
     m = peer.answer()
     return 'none' if m is None else 'welcome' if m[0] == 2 else 'reject-%d' % m[1]
 def created(m): return m is not None and (m[19] & 2) != 0                          # (the Welcome: type, player, players, the key, the flags)
-def lobby_room(peer):                                                              # the Room message ends with the flags, four plan bytes, the games, the game mode (protocol 17) and the ready mask (protocol 27)
+def lobby_room(peer):                                                              # the Room message ends with the flags, four plan bytes, the games, the game mode (protocol 17), the ready mask (protocol 27), and room_title str8 (protocol 32, empty here = 1 byte)
     m = peer.wait_for((12,), 3.0)
-    return m is not None and (m[-8] & 2) != 0
+    return m is not None and (m[-9] & 2) != 0
 out = {}
 a = Peer('Ada', 'lob00001', 1, LOBBY); wa = welcomed(a)
 out['page_makes_lobby'] = 'yes' if wa is not None and created(wa) and wa[1] == 0 and wa[3:19] != bytes(16) else 'no'

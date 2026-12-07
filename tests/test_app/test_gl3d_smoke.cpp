@@ -9,6 +9,7 @@
 #include "ants_app/render3d/death_skull_3d.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
 #include "ants_app/render3d/units_3d.hpp"
+#include "../../src/ants_app/render3d/anthill_ambient.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_assets/asset_archive.hpp"
 #include "ants_assets/lvl_parser.hpp"
@@ -189,6 +190,88 @@ int main(int argc, char* argv[]) {
         }
         // Combat skeleton barrel ribcage must be noticeably wider than Standard ant skeleton
         ASSERT_GT(thorax_max_x[1], thorax_max_x[0] + 0.08f);
+    } TEST_END();
+
+    TEST_CASE("Anthill 16-step bisection heightfield and slope-matched ambient ants enter/exit crater cleanly") {
+        using namespace ants::app::render3d;
+
+        const float ang_cap = std::atan2(kHillCapZ - kHillCraterZ, kHillCapX - kHillCraterX);
+        for (uint8_t team = 0u; team < 4u; ++team) {
+            const AnthillSurface hill = make_anthill_surface(10, 10, team);
+
+            // 1. Verify 16-step bisection accurately inverts r_world = r_orig * wobble(ang, r_orig)
+            // across all azimuths INCLUDING the steep east shoulder (ang ~= ang_cap) where 5-step iteration oscillated!
+            for (int ia = 0; ia < 32; ++ia) {
+                const float ang = -3.14159265f + (6.2831853f * static_cast<float>(ia)) / 32.0f;
+                for (float r_true : {0.068f, 0.114f, 0.165f, 0.192f, 0.235f, 0.285f, 0.330f}) {
+                    const float rw = r_true * anthill_shoulder_wobble(ang, r_true, ang_cap, hill.ph_a, hill.ph_b);
+                    const float r_inv = anthill_invert_r_orig(hill, rw, ang, ang_cap);
+                    ASSERT_NEAR(r_inv, r_true, 2e-4f);
+                }
+            }
+            // Specifically verify the steep east shoulder point (ang = ang_cap, r_true = 0.192 -> rw ~= 0.258)
+            {
+                const float r_true = 0.192f;
+                const float rw = r_true * anthill_shoulder_wobble(ang_cap, r_true, ang_cap, hill.ph_a, hill.ph_b);
+                const float r_inv = anthill_invert_r_orig(hill, rw, ang_cap, ang_cap);
+                ASSERT_NEAR(r_inv, r_true, 1e-4f);
+                const float wx = hill.crater_wx + std::cos(ang_cap) * rw * kHillScale;
+                const float wz = hill.crater_wz + std::sin(ang_cap) * rw * kHillScale;
+                const float sy = anthill_surface_y(hill, wx, wz);
+                ASSERT_GT(sy, 0.55f);
+                ASSERT_LT(sy, 0.85f);
+            }
+
+            // 2. Verify inner crater funnel depth vs rim-clamped surface_y
+            const float crater_mound_y = anthill_mound_y(hill, hill.crater_wx, hill.crater_wz);
+            const float crater_surf_y = anthill_surface_y(hill, hill.crater_wx, hill.crater_wz);
+            ASSERT_LT(crater_mound_y, 0.30f);
+            ASSERT_GT(crater_surf_y, 0.98f);
+            const float rim_wx = hill.crater_wx - kHillCraterRimR * kHillScale;
+            const float rim_mound_y = anthill_mound_y(hill, rim_wx, hill.crater_wz);
+            ASSERT_GT(rim_mound_y, 0.98f);
+
+            // 3. Sweep all 13 ambient bugs across a full cycle: check positive dirt clearance, slope-matched pitch,
+            // steep crater entry/exit pitch, exterior roam bound, and bottlecap hatch exclusion!
+            int visible_count = 0;
+            int hidden_throat_count = 0;
+            int steep_climb_count = 0;
+            int steep_dive_count = 0;
+            int outer_slope_pitch_count = 0;
+            for (int bi = 0; bi < kAmbientBugsPerHill; ++bi) {
+                for (int step = 0; step < 80; ++step) {
+                    const float t_sec = static_cast<float>(step) * 0.22f;
+                    const AmbientBugPose p = eval_ambient_bug_pose(hill, bi, t_sec);
+                    if (!p.visible) {
+                        ASSERT_LT(p.mound_y, kAmbientBugMinVisibleY);
+                        ASSERT_LT(p.r_orig, kHillCraterRimR);
+                        ++hidden_throat_count;
+                        continue;
+                    }
+                    ++visible_count;
+                    // Strictly on top of dirt (positive clearance above anthill_mound_y at rendered (x, z))
+                    const float dirt_under = anthill_mound_y(hill, p.x, p.z);
+                    ASSERT_GT(p.y, dirt_under + 0.005f);
+                    // Strictly inside exterior dirt skirt (<= 0.88 * 0.344 + small tolerance for deflection)
+                    ASSERT_LE(p.r_orig, kAmbientBugRoamSkirtMul * kHillSkirtR + 0.015f);
+                    // Strictly clear of the bottlecap hatch opening (d_cap >= 1.35 * HILL_CAP_RAD)
+                    ASSERT_GE(p.d_cap_model, kAmbientBugHatchExclMul * kHillCapRad);
+                    // Finite pitch/roll within clamped mechanical limits
+                    ASSERT_TRUE(std::isfinite(p.pitch) && std::isfinite(p.roll) && std::isfinite(p.yaw));
+                    ASSERT_LE(std::fabs(p.pitch), 1.37f);
+                    ASSERT_LE(std::fabs(p.roll), 0.97f);
+
+                    if (p.r_orig < kHillCraterRimR && p.pitch > 0.70f) ++steep_climb_count;
+                    if (p.r_orig < kHillCraterRimR && p.pitch < -0.70f) ++steep_dive_count;
+                    if (p.r_orig > kHillCraterRimR + 0.03f && std::fabs(p.pitch) > 0.35f) ++outer_slope_pitch_count;
+                }
+            }
+            ASSERT_GT(visible_count, 400);
+            ASSERT_GT(hidden_throat_count, 20);
+            ASSERT_GT(steep_climb_count, 10);
+            ASSERT_GT(steep_dive_count, 10);
+            ASSERT_GT(outer_slope_pitch_count, 100);
+        }
     } TEST_END();
 
     if (!require_gl && is_dummy_driver_env()) {
@@ -604,6 +687,138 @@ int main(int argc, char* argv[]) {
             renderer.end_frame();
             ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
             ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);
+
+            // Track 20 (Preview 12): Live OpenGL 3.3 Core verification of LightingPreset::Storm
+            // (wet terrain sheen + puddles, water raindrop ripples, slanted 3D falling rain curtain,
+            // sheet-lightning preserving shadow-map cache, and bit-identical Day restoration).
+            {
+                const auto* gh_isl = g_isl.find_anthill(0u);
+                int32_t storm_cx = best_x * 32 + 16;
+                int32_t storm_cy = best_y * 32 + 16;
+                ants::sim::WorldState storm_world = scenic_world;
+                if (gh_isl != nullptr) {
+                    // Place colorful Green/Red/Blue ants & food nearby so Preview 12 readability is easy to verify.
+                    const int32_t hx = static_cast<int32_t>(gh_isl->x);
+                    const int32_t hy = static_cast<int32_t>(gh_isl->y);
+                    // Pick a shoreline spot if close to the green anthill, otherwise stay at scenic water+land spot
+                    // and add a vibrant squad of Green & Red ants (some holding crumbs) on nearby dry tiles.
+                    int placed = 0;
+                    for (int32_t dy = -3; dy <= 3 && placed < 8; ++dy) {
+                        for (int32_t dx = -4; dx <= 4 && placed < 8; ++dx) {
+                            const int32_t tx = best_x + dx;
+                            const int32_t ty = best_y + dy;
+                            if (tx < 2 || ty < 2 || tx >= static_cast<int32_t>(g_isl.width()) - 2 ||
+                                ty >= static_cast<int32_t>(g_isl.height()) - 2) {
+                                continue;
+                            }
+                            if (g_isl.get_cell(static_cast<uint32_t>(tx), static_cast<uint32_t>(ty)).terrain_type != ants::sim::TERRAIN_WALKABLE) {
+                                continue;
+                            }
+                            if ((dx + dy) % 2 != 0) continue;
+                            ants::sim::AntSnapshot a{};
+                            a.id = 9600u + static_cast<uint32_t>(placed);
+                            a.player_id = static_cast<uint8_t>(placed % 3);
+                            a.type = (placed % 2 == 0) ? ants::sim::AntType::Worker : ants::sim::AntType::Combat;
+                            a.state = ants::sim::UnitState::Walking;
+                            a.facing = static_cast<uint8_t>((placed * 2 + 1) & 7);
+                            a.tile_x = tx;
+                            a.tile_y = ty;
+                            a.px = tx * 32 + 16;
+                            a.py = ty * 32 + 16;
+                            a.hp = 10u;
+                            a.max_hp = 10u;
+                            a.loco_clip = 0x7FFEu;
+                            a.is_holding = (placed % 3 == 0);
+                            storm_world.ants.push_back(a);
+                            ++placed;
+                        }
+                    }
+                    (void)hx;
+                    (void)hy;
+                }
+
+                renderer.set_layout(full);
+                renderer.camera().set_zoom(1.30f, full.view().w / 2, full.view().h / 2, islands.width, islands.height);
+                renderer.camera().center_on(storm_cx, storm_cy, islands.width, islands.height);
+                renderer.set_storm_seed_3d(42u);
+
+                // Baseline Day frame (must have 0 rain drops/splashes)
+                renderer.set_lighting_preset_3d(ants::app::render3d::LightingPreset::Day);
+                renderer.pin_animation_clock(1200u);
+                renderer.begin_frame();
+                renderer.render_world(storm_world, g_isl, -1, {}, false, false, -1, -1, -1, 0.0f);
+                int32_t sw = 0, sh = 0;
+                renderer.get_output_size(sw, sh);
+                std::vector<uint8_t> day_px_1(static_cast<size_t>(sw) * static_cast<size_t>(sh) * 4u, 0u);
+                ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, day_px_1.data(), sw * 4));
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().rain_drops, 0u);
+                ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().rain_splashes, 0u);
+
+                // Storm preset frame: active slanted rain curtain, splash rings, moody cool-blue wet look, <= 150 draws
+                renderer.set_lighting_preset_3d(ants::app::render3d::LightingPreset::Storm);
+                renderer.pin_animation_clock(1200u);
+                renderer.begin_frame();
+                renderer.render_world(storm_world, g_isl, -1, {}, false, false, -1, -1, -1, 0.0f);
+                std::vector<uint8_t> storm_px(static_cast<size_t>(sw) * static_cast<size_t>(sh) * 4u, 0u);
+                ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, storm_px.data(), sw * 4));
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/rain_storm_live.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);
+                ASSERT_GT(renderer.renderer_3d()->last_vfx_stats().rain_drops, 100u);
+                ASSERT_GT(renderer.renderer_3d()->last_vfx_stats().rain_splashes, 5u);
+
+                // Storm frame must be dramatically distinct from Daylight across the playfield
+                size_t storm_diff_px = 0u;
+                for (size_t i = 0u; i + 3u < storm_px.size(); i += 16u) {
+                    const int d = std::abs(static_cast<int>(storm_px[i]) - static_cast<int>(day_px_1[i])) +
+                                  std::abs(static_cast<int>(storm_px[i + 1u]) - static_cast<int>(day_px_1[i + 1u])) +
+                                  std::abs(static_cast<int>(storm_px[i + 2u]) - static_cast<int>(day_px_1[i + 2u]));
+                    if (d > 24) ++storm_diff_px;
+                }
+                ASSERT_GT(storm_diff_px, 5000u);
+
+                // Advance into an active sheet-lightning flash peak: shadow map MUST remain cached (never busted by flash!)
+                uint32_t flash_ms = 5000u;
+                for (uint32_t ms = 3000u; ms <= 9000u; ms += 25u) {
+                    if (ants::app::render3d::evaluate_storm_lightning(static_cast<float>(ms) * 0.001f, 42u).flash > 0.65f) {
+                        flash_ms = ms;
+                        break;
+                    }
+                }
+                ASSERT_GT(ants::app::render3d::evaluate_storm_lightning(static_cast<float>(flash_ms) * 0.001f, 42u).flash, 0.65f);
+                // Warm cache right before the flash, then step 100 ms into peak flash
+                renderer.pin_animation_clock(flash_ms - 120u);
+                renderer.begin_frame();
+                renderer.render_world(storm_world, g_isl, -1, {}, false, false, -1, -1, -1, 0.0f);
+                renderer.end_frame();
+                renderer.pin_animation_clock(flash_ms);
+                renderer.begin_frame();
+                renderer.render_world(storm_world, g_isl, -1, {}, false, false, -1, -1, -1, 0.0f);
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/rain_storm_flash.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+
+                // Switching back to Daylight restores 0 rain VFX and exact Day pixels
+                renderer.set_lighting_preset_3d(ants::app::render3d::LightingPreset::Day);
+                renderer.pin_animation_clock(1200u);
+                renderer.begin_frame();
+                renderer.render_world(storm_world, g_isl, -1, {}, false, false, -1, -1, -1, 0.0f);
+                std::vector<uint8_t> day_px_2(static_cast<size_t>(sw) * static_cast<size_t>(sh) * 4u, 0u);
+                ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, day_px_2.data(), sw * 4));
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().rain_drops, 0u);
+                ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().rain_splashes, 0u);
+                ASSERT_TRUE(day_px_1 == day_px_2);
+            }
 
             // Capture polish_hud_minimap_chat.png (modern HUD, redesigned minimap, auto-hidden chat chip, modern 3D brackets!)
             ants::app::HUD hud3d;
@@ -1468,6 +1683,211 @@ int main(int argc, char* argv[]) {
                     renderer.end_frame();
                     ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
                     ASSERT_NE(grp_sum, 0u);
+                }
+            }
+        }
+
+        // Smooth all-direction 3D panning regression checks:
+        // (1) Preload eliminates mid-pan GLB/PNG/mipmap item loading & standard-map terrain FBO chunk baking
+        // (2) 4K shadow map stays cached across multi-tile pans within shadow padding & throttles cleanly to ~10 Hz
+        {
+            const ants::app::ScreenLayout full_pan = ants::app::ScreenLayout::full_bleed_size(960, 540);
+            renderer.set_layout(full_pan);
+            renderer.set_level(level);  // TREASURE.LVL (60x60 = 4 chunks <= 9)
+
+            ants::sim::WorldState pan_world = snap;
+            pan_world.fog_of_war_enabled = false;
+            pan_world.match_time_remaining_ms = 600000u;
+
+            renderer.camera().set_zoom(1.0f, full_pan.view().w / 2, full_pan.view().h / 2, level.width, level.height);
+            renderer.camera().center_on(30 * 32, 30 * 32, level.width, level.height);
+            renderer.pin_animation_clock(1000u);
+
+            // Initial frame pre-bakes all 4 terrain chunks and completes level grid item preload
+            renderer.begin_frame();
+            renderer.render_world(pan_world, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+            const size_t preloaded_models = renderer.renderer_3d()->loaded_item_model_count();
+            ASSERT_GT(preloaded_models, 0u);
+            ASSERT_EQ(renderer.renderer_3d()->last_terrain_chunks_baked(), 4u);
+            ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+
+            // Multi-tile pan within shadow padding (~3.2 tiles Z, ~2.4 tiles X across 4 frames at 60 FPS):
+            // 0 new item models, 0 terrain chunk bakes, AND 0 shadow map thrashing rebuilds!
+            for (int f = 1; f <= 4; ++f) {
+                if (f == 3) pan_world.match_time_remaining_ms -= 50u;  // 1 sim tick (< 100 ms throttle)
+                renderer.camera().center_on(30 * 32 + f * 20, 30 * 32 + f * 26, level.width, level.height);
+                renderer.pin_animation_clock(static_cast<uint32_t>(1000 + f * 16));
+                renderer.begin_frame();
+                renderer.render_world(pan_world, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_EQ(renderer.renderer_3d()->loaded_item_model_count(), preloaded_models);
+                ASSERT_EQ(renderer.renderer_3d()->last_terrain_chunks_baked(), 0u);
+                ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+            }
+
+            // Crossing the 100 ms throttle window cleanly triggers a single shadow refresh
+            pan_world.match_time_remaining_ms -= 50u;  // total 100 ms elapsed since initial shadow
+            renderer.camera().center_on(30 * 32 + 96, 30 * 32 + 128, level.width, level.height);
+            renderer.pin_animation_clock(1110u);
+            renderer.begin_frame();
+            renderer.render_world(pan_world, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+
+            // Full horizontal & vertical camera sweep across the entire 60x60 map:
+            // ZERO mid-pan GLB loads and ZERO mid-pan terrain chunk FBO bakes!
+            for (int ry = 0; ry < 4; ++ry) {
+                for (int rx = 0; rx < 4; ++rx) {
+                    const int32_t wx = (6 + rx * 16) * 32;
+                    const int32_t wy = (6 + ry * 16) * 32;
+                    renderer.camera().center_on(wx, wy, level.width, level.height);
+                    renderer.pin_animation_clock(static_cast<uint32_t>(1200 + (ry * 4 + rx) * 20));
+                    renderer.begin_frame();
+                    renderer.render_world(pan_world, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                    renderer.end_frame();
+                    ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                    ASSERT_EQ(renderer.renderer_3d()->loaded_item_model_count(), preloaded_models);
+                    ASSERT_EQ(renderer.renderer_3d()->last_terrain_chunks_baked(), 0u);
+                }
+            }
+
+            // Fresh map never rendered earlier in this test (GAUNTLET.LVL): verify preload + full-map sweep = 0 stalls
+            ants::assets::LevelData gauntlet_lvl;
+            ASSERT_TRUE(gauntlet_lvl.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/GAUNTLET.LVL"));
+            ants::sim::SimulationEngine sim_g;
+            sim_g.init(gauntlet_lvl, 11u);
+            sim_g.tick();
+            auto snap_g = sim_g.get_world_state();
+            snap_g.fog_of_war_enabled = false;
+            renderer.set_level(gauntlet_lvl);
+            renderer.camera().set_zoom(1.0f, full_pan.view().w / 2, full_pan.view().h / 2, gauntlet_lvl.width, gauntlet_lvl.height);
+            renderer.camera().center_on(30 * 32, 30 * 32, gauntlet_lvl.width, gauntlet_lvl.height);
+            renderer.pin_animation_clock(2000u);
+            renderer.begin_frame();
+            renderer.render_world(snap_g, sim_g.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            const size_t gauntlet_models = renderer.renderer_3d()->loaded_item_model_count();
+            ASSERT_EQ(renderer.renderer_3d()->last_terrain_chunks_baked(), 4u);
+            for (int ry = 0; ry < 4; ++ry) {
+                for (int rx = 0; rx < 4; ++rx) {
+                    renderer.camera().center_on((6 + rx * 16) * 32, (6 + ry * 16) * 32, gauntlet_lvl.width, gauntlet_lvl.height);
+                    renderer.pin_animation_clock(static_cast<uint32_t>(2100 + (ry * 4 + rx) * 20));
+                    renderer.begin_frame();
+                    renderer.render_world(snap_g, sim_g.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                    renderer.end_frame();
+                    ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                    ASSERT_EQ(renderer.renderer_3d()->loaded_item_model_count(), gauntlet_models);
+                    ASSERT_EQ(renderer.renderer_3d()->last_terrain_chunks_baked(), 0u);
+                }
+            }
+        }
+
+        // Anthill open bottlecap hatch + ambient mound ants close-up QA captures (53-deg gameplay camera, all 4 hills)
+        if (!dump_dir.empty()) {
+            const ants::app::ScreenLayout full_hill = ants::app::ScreenLayout::full_bleed_size(960, 540);
+            renderer.set_layout(full_hill);
+            renderer.set_level(level);  // TREASURE.LVL has all 4 team anthills
+
+            const int32_t steal_cid = archive.find_animation_id("atcr501");
+            uint16_t open_frame = 22u;
+            if (steal_cid >= 0) {
+                const auto mc = ants::sim::movement::clip_by_chd(static_cast<uint16_t>(steal_cid), false);
+                if (mc.valid() && mc.count > 1u) {
+                    uint32_t acc = 0u;
+                    for (uint16_t f = 0u; f < mc.count; ++f) {
+                        if (acc >= 2200u) {
+                            open_frame = f;
+                            break;
+                        }
+                        acc += mc.duration(f);
+                    }
+                }
+            }
+
+            static constexpr const char* kTeamNames[4] = {"green", "red", "blue", "black"};
+            for (uint8_t team = 0u; team < 4u; ++team) {
+                const auto* ah = sim.grid().find_anthill(team);
+                if (ah == nullptr) continue;
+
+                ants::sim::WorldState hw = snap;
+                hw.fog_of_war_enabled = false;
+                hw.ants.clear();
+                // Trigger Raid clip at t ~= 2.20 s (bottlecap wide open at 146 deg) with Thief off-screen in NW corner
+                ants::sim::AntSnapshot raider{};
+                raider.id = 9800u + team;
+                raider.player_id = static_cast<uint8_t>((team + 1u) & 3u);
+                raider.target_team_id = team;
+                raider.type = ants::sim::AntType::Thief;
+                raider.state = ants::sim::UnitState::Infiltrating;
+                raider.facing = 4u;
+                raider.tile_x = 1;
+                raider.tile_y = 1;
+                raider.px = 48;
+                raider.py = 48;
+                raider.hp = 10u;
+                raider.max_hp = 10u;
+                raider.loco_clip = (steal_cid >= 0) ? static_cast<uint16_t>(steal_cid) : static_cast<uint16_t>(0x7FFEu);
+                raider.loco_frame = open_frame;
+                raider.loco_left_ms = 20u;
+                hw.ants.push_back(raider);
+
+                const int32_t cx_px = static_cast<int32_t>((ah->x + 2u) * 32u + 8u);
+                const int32_t cy_px = static_cast<int32_t>((ah->y + 2u) * 32u);
+                renderer.camera().set_zoom(2.65f, full_hill.view().w / 2, full_hill.view().h / 2, level.width, level.height);
+                renderer.camera().center_on(cx_px, cy_px, level.width, level.height);
+                renderer.pin_animation_clock(static_cast<uint32_t>(2200u + team * 400u));
+                renderer.begin_frame();
+                renderer.render_world(hw, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                renderer.request_screenshot(dump_dir + "/anthill_" + kTeamNames[team] + "_open.png");
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+                if (team == 3u) {
+                    // Ultra-closeup on Black hill open bottlecap hatch (previously worst 38.1% occlusion)
+                    const int32_t cap_cx = static_cast<int32_t>((ah->x + 3u) * 32u + 14u);
+                    const int32_t cap_cy = static_cast<int32_t>((ah->y + 2u) * 32u + 10u);
+                    renderer.camera().set_zoom(3.40f, full_hill.view().w / 2, full_hill.view().h / 2, level.width, level.height);
+                    renderer.camera().center_on(cap_cx, cap_cy, level.width, level.height);
+                    renderer.pin_animation_clock(2400u);
+                    renderer.begin_frame();
+                    renderer.render_world(hw, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                    renderer.request_screenshot(dump_dir + "/anthill_black_hatch_closeup.png");
+                    renderer.end_frame();
+                    ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                }
+
+                if (team == 0u) {
+                    // Closed bottlecap check on Green hill
+                    ants::sim::WorldState hw_closed = hw;
+                    hw_closed.ants.clear();
+                    renderer.camera().set_zoom(2.65f, full_hill.view().w / 2, full_hill.view().h / 2, level.width, level.height);
+                    renderer.camera().center_on(cx_px, cy_px, level.width, level.height);
+                    renderer.pin_animation_clock(1400u);
+                    renderer.begin_frame();
+                    renderer.render_world(hw_closed, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                    renderer.request_screenshot(dump_dir + "/anthill_green_closed.png");
+                    renderer.end_frame();
+                    ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+                    // Two multi-frame close-ups of ambient ants crawling on mound slopes & entering/exiting crater rim
+                    const int32_t cr_cx = static_cast<int32_t>((ah->x + 2u) * 32u - 8u);
+                    const int32_t cr_cy = static_cast<int32_t>((ah->y + 2u) * 32u - 4u);
+                    renderer.camera().set_zoom(3.15f, full_hill.view().w / 2, full_hill.view().h / 2, level.width, level.height);
+                    renderer.camera().center_on(cr_cx, cr_cy, level.width, level.height);
+                    for (int fi = 0; fi < 2; ++fi) {
+                        renderer.pin_animation_clock(fi == 0 ? 1400u : 2800u);
+                        renderer.begin_frame();
+                        renderer.render_world(hw, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                        renderer.request_screenshot(dump_dir + "/anthill_green_ants_frame" + std::to_string(fi + 1) + ".png");
+                        renderer.end_frame();
+                        ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                    }
                 }
             }
         }

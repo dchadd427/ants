@@ -83,6 +83,14 @@ gl::GLint gl_filter(ScaleMode mode) noexcept {
     return mode == ScaleMode::Linear ? static_cast<gl::GLint>(gl::kLinear) : static_cast<gl::GLint>(gl::kNearest);
 }
 
+gl::GLint gl_min_filter(ScaleMode mode, bool mipmaps) noexcept {
+    if (mode == ScaleMode::Linear) {
+        return mipmaps ? static_cast<gl::GLint>(gl::kLinearMipmapLinear)
+                       : static_cast<gl::GLint>(gl::kLinear);
+    }
+    return static_cast<gl::GLint>(gl::kNearest);
+}
+
 std::vector<uint8_t> pack_tight_rgba(const uint8_t* src, int32_t w, int32_t h, int32_t pitch) {
     const size_t row_bytes = static_cast<size_t>(w) * 4u;
     std::vector<uint8_t> packed(row_bytes * static_cast<size_t>(h));
@@ -488,6 +496,9 @@ bool Gl2dBackend::update_texture_rgba(TextureHandle tex, const uint8_t* rgba_pix
     if (t->gl_fbo == 0u) {
         // Re-specifying level 0 lets the driver orphan in-flight texture storage instead of stalling on prior-frame reads.
         gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kRgba8), t->w, t->h, 0, gl::kRgba, gl::kUnsignedByte, upload_ptr);
+        if (t->mipmaps) {
+            gl::generate_mipmap(gl::kTexture2D);
+        }
     } else {
         gl::tex_sub_image_2d(gl::kTexture2D, 0, 0, 0, t->w, t->h, gl::kRgba, gl::kUnsignedByte, upload_ptr);
     }
@@ -505,13 +516,31 @@ void Gl2dBackend::set_texture_scale_mode(TextureHandle tex, ScaleMode mode) {
             if (batch_tex_ == t->gl_tex) flush();
             t->scale = mode;
             if (gl_ctx_ != nullptr && t->gl_tex != 0u) {
-                const gl::GLint filt = gl_filter(mode);
                 gl::active_texture(gl::kTexture0);
                 gl::bind_texture(gl::kTexture2D, t->gl_tex);
-                gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMinFilter, filt);
-                gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMagFilter, filt);
+                gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMinFilter, gl_min_filter(mode, t->mipmaps));
+                gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMagFilter, gl_filter(mode));
+                gl::bind_texture(gl::kTexture2D, 0);
             }
         }
+    }
+}
+
+void Gl2dBackend::set_texture_mipmaps(TextureHandle tex, bool enabled) {
+    GlTexture* t = find_texture(tex);
+    if (t == nullptr || t->gl_fbo != 0u) return;
+    if (t->mipmaps == enabled) return;
+    if (batch_tex_ == t->gl_tex) flush();
+    t->mipmaps = enabled;
+    if (gl_ctx_ != nullptr && t->gl_tex != 0u) {
+        gl::active_texture(gl::kTexture0);
+        gl::bind_texture(gl::kTexture2D, t->gl_tex);
+        if (enabled) {
+            gl::generate_mipmap(gl::kTexture2D);
+        }
+        gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMinFilter, gl_min_filter(t->scale, t->mipmaps));
+        gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMagFilter, gl_filter(t->scale));
+        gl::bind_texture(gl::kTexture2D, 0);
     }
 }
 
@@ -658,6 +687,10 @@ void Gl2dBackend::flush() {
         gl::enable(gl::kBlend);
         gl::blend_equation(gl::kFuncAdd);
         gl::blend_func_separate(gl::kSrcAlpha, gl::kOneMinusSrcAlpha, gl::kOne, gl::kOneMinusSrcAlpha);
+    } else if (batch_blend_ == BlendMode::Add) {
+        gl::enable(gl::kBlend);
+        gl::blend_equation(gl::kFuncAdd);
+        gl::blend_func_separate(gl::kSrcAlpha, gl::kOne, gl::kZero, gl::kOne);
     } else {
         gl::disable(gl::kBlend);
     }

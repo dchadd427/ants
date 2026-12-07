@@ -5,6 +5,13 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('antsBridge', {
   getPlatformInfo: () => ipcRenderer.invoke('platform:info'),
   listMaps: () => ipcRenderer.invoke('maps:list'),
+  cacheMapThumb: (mapName, hash) => ipcRenderer.invoke('maps:cacheThumb', mapName, hash),
+  onMapsUpdated: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('maps:updated', listener);
+    return () => ipcRenderer.removeListener('maps:updated', listener);
+  },
   fetchMatchHistory: (options) => ipcRenderer.invoke('history:fetch', options),
   fetchMatchDetail: (id) => ipcRenderer.invoke('history:detail', id),
   fetchDeathMap: (mapName) => ipcRenderer.invoke('history:deaths', mapName),
@@ -19,6 +26,10 @@ contextBridge.exposeInMainWorld('antsBridge', {
   loadGameSettings: () => ipcRenderer.invoke('gameSettings:load'),
   saveGameSettings: (patch) => ipcRenderer.invoke('gameSettings:save', patch),
   fetchHubState: () => ipcRenderer.invoke('hub:fetchState'),
+  fetchHubPlayIdentity: () => ipcRenderer.invoke('hub:fetchPlayIdentity'),
+  uploadChatImage: (bytes) => ipcRenderer.invoke('hub:uploadImage', bytes),
+  saveChatImage: (imgPath, suggestedName) => ipcRenderer.invoke('hub:saveChatImage', imgPath, suggestedName),
+  openAdminWindow: () => ipcRenderer.invoke('hub:openAdminWindow'),
   loginDiscord: () => ipcRenderer.invoke('auth:loginDiscord'),
   logoutDiscord: () => ipcRenderer.invoke('auth:logoutDiscord'),
   checkForUpdates: () => ipcRenderer.invoke('updater:check'),
@@ -36,4 +47,17 @@ contextBridge.exposeInMainWorld('antsBridge', {
     ipcRenderer.on('game:status', listener);
     return () => ipcRenderer.removeListener('game:status', listener);
   },
+  onSystemWake: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('system:wake', listener);
+    return () => ipcRenderer.removeListener('system:wake', listener);
+  },
+  onCloseRequested: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('window:close-requested', listener);
+    return () => ipcRenderer.removeListener('window:close-requested', listener);
+  },
+  resolveWindowClose: (payload) => ipcRenderer.invoke('window:resolveClose', payload),
 });

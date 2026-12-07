@@ -171,6 +171,61 @@ int32_t ItemsRenderer3D::resolve_item_index(int32_t anim_id,
     return -1;
 }
 
+size_t ItemsRenderer3D::preload_for_level(const ModelPackBundle& bundle,
+                                          TextureLibrary3D& tex_lib,
+                                          gl::GLuint shared_instance_vbo,
+                                          const SceneLevelCache& level_cache,
+                                          const ants::assets::AssetArchive* archive,
+                                          const ants::sim::Grid* grid) {
+    if (models_.empty()) return 0u;
+    const size_t before = loaded_count_;
+    auto preload_idx = [&](int32_t item_idx) {
+        if (item_idx >= 0) {
+            (void)ensure_loaded(item_idx, bundle, tex_lib, shared_instance_vbo);
+        }
+    };
+
+    // Standard dynamic gameplay props reused across matches
+    for (int32_t id : kHillChdId) preload_idx(bundle.find_item_index_by_chd_id(id));
+    for (int32_t id : kBombChdId) preload_idx(bundle.find_item_index_by_chd_id(id));
+    preload_idx(bundle.find_item_index_by_chd_id(kFirewallChdId));
+    for (size_t i = 1u; i < 6u; ++i) preload_idx(bundle.find_item_index_by_chd_id(kPowerupChdId[i]));
+    for (const char* name : kDropperItemNames) preload_idx(bundle.find_item_index_by_name(name));
+    preload_idx(lunchbox_item_idx_);
+    static constexpr uint16_t kBridgeChdIds[5] = {
+        ants::sim::TILE_BRIDGE1, ants::sim::TILE_BRIDGE2, ants::sim::TILE_BRIDGE3,
+        ants::sim::TILE_BRIDGE4, ants::sim::TILE_BRIDGE4B
+    };
+    for (uint16_t bid : kBridgeChdIds) preload_idx(bundle.find_item_index_by_chd_id(static_cast<int32_t>(bid)));
+
+    if (level_cache.valid) {
+        // Unique Layer-2 static decor & food objects on this level
+        for (const StaticMapObject& obj : level_cache.static_decor_objects) {
+            int32_t idx = resolve_item_index(obj.anim_id, bundle, archive);
+            if (idx < 0 && obj.tile_id != 0x7FFEu) {
+                idx = bundle.find_item_index_by_chd_id(static_cast<int32_t>(obj.tile_id));
+            }
+            preload_idx(idx);
+
+            if ((obj.is_food || obj.from_block2) && grid != nullptr &&
+                grid->in_bounds(static_cast<int32_t>(obj.anchor_x), static_cast<int32_t>(obj.anchor_y))) {
+                const auto& anchor = grid->get_cell(obj.anchor_x, obj.anchor_y);
+                if (!anchor.is_empty_overlay()) {
+                    const int32_t stage_anim = level_cache.food_stage_anim_id(anchor.interactive_id);
+                    int32_t fidx = resolve_item_index(stage_anim, bundle, archive);
+                    if (fidx < 0) fidx = bundle.find_item_index_by_chd_id(static_cast<int32_t>(anchor.interactive_id));
+                    preload_idx(fidx);
+                }
+            }
+        }
+        // Unique Block-1 plant/flower sprites on this level
+        for (const ObjectListSprite& spr : level_cache.object_list_sprites) {
+            preload_idx(resolve_item_index(spr.anim_id, bundle, archive));
+        }
+    }
+    return loaded_count_ - before;
+}
+
 void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                               TextureLibrary3D& tex_lib,
                               gl::GLuint shared_instance_vbo,

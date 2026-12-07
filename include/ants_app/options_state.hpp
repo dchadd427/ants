@@ -15,8 +15,8 @@ enum class OptionSetting : uint8_t { SoundVolume, MusicVolume, ScrollSpeed, Chat
 /**
  * @brief What the program remembers of the original's options (docs 5.51).
  *
- * The defaults and the validity rules are the original's: each number is read with FUN_0102950f, which accepts a stored value only when it is a
- * non-negative integer in [0, 100) (the two switches: 0 only), otherwise the default applies; the texts are read with a maximum of 100 characters.
+ * The defaults follow the original (Sound 100, Music 65, Scroll 50): Sound Volume and Music Volume accept [0, 101) (0..100),
+ * Scroll Speed accepts [0, 100) (0..99), the two switches accept 0 only, and texts are read with a maximum of 100 characters.
  */
 struct OptionsState {
     static constexpr int32_t DEFAULT_SOUND_VOLUME = 100;

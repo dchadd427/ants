@@ -7,29 +7,43 @@ const fs = require('fs');
 const os = require('os');
 const { pathToFileURL } = require('url');
 const { spawn } = require('child_process');
-const { app, BrowserWindow, ipcMain, dialog, screen, session, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, nativeImage, powerMonitor, screen, session, shell, Tray } = require('electron');
 const { computeLobbyPool, DEFAULT_BASE_SIZE, DEFAULT_STEP_SIZE } = require('./src/lobby_pool');
 const { loadGameSettingsIni, saveGameSettingsIni, normalizeGraphicsQuality, parseIniText } = require('./src/settings_ini');
 const { buildGameArgs, redactSensitiveArgs } = require('./src/launch_args');
 const { DEFAULT_SERVER_URL, isLoopbackUrl, isPinnedOriginUrl, resolveServerPolicy } = require('./src/server_policy');
 const { DEFAULT_THEME_ID, normalizeThemeId } = require('./src/themes');
 const {
+  THUMB_SIZE,
   validMapName,
+  normalizeHash16,
   extractReplayMapInfo,
   ensureMapAvailable: ensureMapAvailableInDir,
+  ensureThumbCached,
 } = require('./src/map_cache');
 const {
+  resolveUnifiedMapPreviewPath,
+  scanLocalDiskMaps,
+  createUnifiedCatalogManager,
+} = require('./src/map_catalog_cache');
+const {
+  normalizeCloseAction,
+  resolveCloseBehavior,
   sanitizeSettingsPatch,
   isSafeExternalUrl,
   isAllowedAuthNavUrl,
+  isAllowedAdminNavUrl,
   isAllowedMainRendererUrl,
   isAuthorizedIpcEvent,
   isPermissionAllowed,
   validateCompanionHost,
   isSameOriginAsBase,
   sanitizeDeepLinkRoomStrict,
+  HUB_CHAT_FULL_IMAGE_PATH_RE,
+  HUB_CHAT_IMAGE_MAX_UPLOAD_BYTES,
+  hasValidChatImageMagic,
   applyDesktopWsBeforeSendHeaders,
-  applyMapMakerEmbedResponseHeaders,
+  applyDesktopResponseHeaders,
   findGameBinarySafe,
 } = require('./src/security_guards');
 
@@ -67,25 +81,8 @@ const DEFAULT_SETTINGS = {
   showFps: false,
   showPing: true,
   autoMinimizeOnLaunch: true,
+  closeAction: 'ask',
   startCardSeconds: 10,
-};
-
-const OFFICIAL_PREVIEW_MAP = {
-  'tiny.lvl': 'preview_tiny.png',
-  'small.lvl': 'preview_small.png',
-  'medium.lvl': 'preview_medium.png',
-  'gauntlet.lvl': 'preview_gauntlet.png',
-  'treasure.lvl': 'preview_treasure.png',
-  'islands.lvl': 'preview_islands.png',
-};
-
-const OFFICIAL_FALLBACK_DIMS = {
-  'tiny.lvl': { width: 20, height: 20, minutes: 10, players: 4 },
-  'small.lvl': { width: 31, height: 31, minutes: 12, players: 4 },
-  'medium.lvl': { width: 40, height: 40, minutes: 15, players: 4 },
-  'gauntlet.lvl': { width: 60, height: 60, minutes: 20, players: 4 },
-  'treasure.lvl': { width: 60, height: 60, minutes: 20, players: 4 },
-  'islands.lvl': { width: 60, height: 60, minutes: 20, players: 4 },
 };
 
 function resolveResourcePath(...segments) {
@@ -116,7 +113,24 @@ function percentEncodeMapParam(name) {
 }
 
 function getIconPath() {
+  if (process.platform === 'win32') {
+    const icoPath = resolveResourcePath('assets', 'ui_3d', 'ants_3d.ico');
+    if (isExistingFile(icoPath)) return icoPath;
+  }
   return resolveResourcePath('assets', 'ui_3d', 'app_icon_3d.png');
+}
+
+function createTrayIcon() {
+  const iconPath = getIconPath();
+  if (!isExistingFile(iconPath)) {
+    return nativeImage.createEmpty();
+  }
+  let img = nativeImage.createFromPath(iconPath);
+  if (process.platform !== 'win32' && img && !img.isEmpty()) {
+    const size = process.platform === 'darwin' ? 18 : 22;
+    img = img.resize({ width: size, height: size, quality: 'best' });
+  }
+  return img;
 }
 
 function isCompanionOriginAllowed(originHeader) {
@@ -125,8 +139,13 @@ function isCompanionOriginAllowed(originHeader) {
 }
 
 let mainWindow = null;
+let tray = null;
+let isQuitting = false;
+let hiddenForGame = false;
 let activeGameChild = null;
 let authWindow = null;
+let adminWindow = null;
+let adminWindowOrigin = '';
 let autoUpdaterInstance = null;
 let updaterWired = false;
 let companionServer = null;
@@ -233,6 +252,7 @@ function loadSettings() {
   merged.graphicsQuality = normalizeGraphicsQuality(merged.graphicsQuality, DEFAULT_SETTINGS.graphicsQuality);
   merged.shadows = merged.shadows !== false;
   merged.zoomEnabled = merged.zoomEnabled !== false;
+  merged.closeAction = normalizeCloseAction(merged.closeAction);
   try {
     const iniPath = getGameSettingsIniPath();
     if (fs.existsSync(iniPath)) {
@@ -278,6 +298,7 @@ function saveSettings(patch) {
   toPersist.graphicsQuality = normalizeGraphicsQuality(toPersist.graphicsQuality, DEFAULT_SETTINGS.graphicsQuality);
   toPersist.shadows = toPersist.shadows !== false;
   toPersist.zoomEnabled = toPersist.zoomEnabled !== false;
+  toPersist.closeAction = normalizeCloseAction(toPersist.closeAction);
 
   const filePath = getSettingsPath();
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -321,264 +342,81 @@ function findGameBinary(configuredPath) {
   });
 }
 
-function formatMapDisplayName(fileName) {
-  const base = fileName.replace(/\.lvl$/i, '');
-  if (base === base.toUpperCase() && /^[A-Z0-9 _-]+$/.test(base)) {
-    return base
-      .toLowerCase()
-      .replace(/(^|\s|[_-])([a-z])/g, (_m, sep, ch) => sep + ch.toUpperCase());
-  }
-  return base;
-}
-
-function readLocalCommunityCatalog(communityDir) {
-  const described = new Map();
-  const pictured = new Map();
-  try {
-    const mapsJsonPath = path.join(communityDir, 'maps.json');
-    if (isExistingFile(mapsJsonPath)) {
-      const parsed = JSON.parse(fs.readFileSync(mapsJsonPath, 'utf8'));
-      const list = parsed && Array.isArray(parsed.maps) ? parsed.maps : [];
-      for (const m of list) {
-        if (m && typeof m.file === 'string') {
-          described.set(m.file.toLowerCase(), m);
-        }
-      }
-    }
-  } catch (_err) {}
-  try {
-    const previewsJsonPath = path.join(communityDir, 'previews.json');
-    if (isExistingFile(previewsJsonPath)) {
-      const parsed = JSON.parse(fs.readFileSync(previewsJsonPath, 'utf8'));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        for (const [fileName, info] of Object.entries(parsed)) {
-          if (info && typeof info.picture === 'string') {
-            pictured.set(fileName.toLowerCase(), info.picture);
-          }
-        }
-      }
-    }
-  } catch (_err) {}
-  return { described, pictured };
-}
-
 function resolveMapPreviewPath(fileName, options) {
   const opts = options && typeof options === 'object' ? options : {};
-  const name = typeof fileName === 'string' ? fileName.trim() : '';
-  const lower = name.toLowerCase();
-  const previews3DDir = opts.previews3DDir || resolveResourcePath('assets', 'ui_3d', 'map_previews_3d');
-  const webFrontDir = opts.webFrontDir || resolveResourcePath('web', 'front');
-  const communityPreviewsDir = opts.communityPreviewsDir || path.join(resolveResourcePath('Community-Maps'), 'previews');
-  const pictured = opts.pictured instanceof Map ? opts.pictured : null;
-  const baseUrl = typeof opts.baseUrl === 'string' ? opts.baseUrl.trim().replace(/\/+$/, '') : '';
-  const serverThumb = typeof opts.serverThumb === 'string' ? opts.serverThumb.trim() : '';
+  return resolveUnifiedMapPreviewPath(fileName, {
+    cacheDir: opts.cacheDir || getMapsCacheDir(),
+    hash: opts.hash || '',
+    previews3DDir: opts.previews3DDir || resolveResourcePath('assets', 'ui_3d', 'map_previews_3d'),
+    webFrontDir: opts.webFrontDir || resolveResourcePath('web', 'front'),
+    communityPreviewsDir: opts.communityPreviewsDir || path.join(resolveResourcePath('Community-Maps'), 'previews'),
+    pictured: opts.pictured instanceof Map ? opts.pictured : null,
+    baseUrl: typeof opts.baseUrl === 'string' ? opts.baseUrl : '',
+    serverThumb: typeof opts.serverThumb === 'string' ? opts.serverThumb : '',
+  });
+}
 
-  let preview3d = '';
-  let preview2d = '';
-
-  if (OFFICIAL_PREVIEW_MAP[lower]) {
-    const file3d = path.join(previews3DDir, OFFICIAL_PREVIEW_MAP[lower]);
-    if (isExistingFile(file3d)) preview3d = pathToFileURL(file3d).href;
-    const file2d = path.join(webFrontDir, OFFICIAL_PREVIEW_MAP[lower]);
-    if (isExistingFile(file2d)) preview2d = pathToFileURL(file2d).href;
-  } else {
-    const stem = lower.replace(/\.lvl$/i, '');
-    if (/^[a-z0-9_-]{1,64}$/.test(stem)) {
-      const file3d = path.join(previews3DDir, `preview_${stem}.png`);
-      if (isExistingFile(file3d)) preview3d = pathToFileURL(file3d).href;
-    }
-    if (pictured && pictured.has(lower)) {
-      const picName = path.basename(pictured.get(lower));
-      const candidate2d = path.join(communityPreviewsDir, picName);
-      if (isExistingFile(candidate2d)) preview2d = pathToFileURL(candidate2d).href;
-    }
-  }
-
-  if (!preview2d && serverThumb) {
-    preview2d = serverThumb;
-  }
-  if (!preview3d && baseUrl && name && validMapName(name)) {
-    preview3d = `${baseUrl}/maps/previews_3d/${encodeURIComponent(name)}`;
-  }
-
+function getMapResourceDirs() {
   return {
-    preview3d,
-    preview2d,
-    previewPath: preview3d || preview2d,
-    thumb: preview2d || serverThumb || '',
+    assetsMapsDir: resolveResourcePath('assets', 'maps'),
+    originalMapsDir: resolveResourcePath('Original-Ants', 'Maps'),
+    communityDir: resolveResourcePath('Community-Maps'),
+    previews3DDir: resolveResourcePath('assets', 'ui_3d', 'map_previews_3d'),
+    webFrontDir: resolveResourcePath('web', 'front'),
   };
 }
 
 function listLocalDiskMaps() {
-  const results = [];
-  const webFrontDir = resolveResourcePath('web', 'front');
-  const previews3DDir = resolveResourcePath('assets', 'ui_3d', 'map_previews_3d');
-  const communityDir = resolveResourcePath('Community-Maps');
-  const communityPreviewsDir = path.join(communityDir, 'previews');
-  const { described, pictured } = readLocalCommunityCatalog(communityDir);
-
-  const seenLower = new Set();
-  const scanDir = (dirPath, category) => {
-    if (!fs.existsSync(dirPath)) return;
-    let entries = [];
-    try {
-      entries = fs.readdirSync(dirPath, { withFileTypes: true });
-    } catch (_err) {
-      return;
-    }
-    for (const entry of entries) {
-      if (!entry.isFile() || !/\.lvl$/i.test(entry.name)) continue;
-      const lower = entry.name.toLowerCase();
-      if (seenLower.has(lower)) continue;
-      seenLower.add(lower);
-      const resolvedPreviews = resolveMapPreviewPath(entry.name, {
-        previews3DDir,
-        webFrontDir,
-        communityPreviewsDir,
-        pictured,
-      });
-
-      const meta = described.get(lower) || OFFICIAL_FALLBACK_DIMS[lower] || null;
-      results.push({
-        file: entry.name,
-        name: entry.name,
-        displayName: formatMapDisplayName(entry.name),
-        path: path.join(dirPath, entry.name),
-        category,
-        original: category === 'official' && Boolean(OFFICIAL_PREVIEW_MAP[lower]),
-        width: meta && typeof meta.width === 'number' ? meta.width : 0,
-        height: meta && typeof meta.height === 'number' ? meta.height : 0,
-        minutes: meta && typeof meta.minutes === 'number' ? meta.minutes : 0,
-        players: meta && typeof meta.players === 'number' ? meta.players : 4,
-        plays: 0,
-        description: meta && typeof meta.description === 'string' ? meta.description : '',
-        maker: '',
-        kind: 'classic',
-        online: true,
-        online_why: '',
-        heavy: false,
-        thumb: resolvedPreviews.thumb,
-        previewPath: resolvedPreviews.previewPath,
-      });
-    }
-  };
-
-  const standaloneMapsDir = resolveResourcePath('assets', 'maps');
-  scanDir(fs.existsSync(standaloneMapsDir) ? standaloneMapsDir : resolveResourcePath('Original-Ants', 'Maps'), 'official');
-  scanDir(communityDir, 'community');
-  scanDir(getMapsCacheDir(), 'community');
-  return results;
+  return scanLocalDiskMaps({
+    ...getMapResourceDirs(),
+    cacheDir: getMapsCacheDir(),
+    baseUrl: getActiveServerUrl(),
+  });
 }
 
+const unifiedCatalog = createUnifiedCatalogManager({
+  getBaseUrl: () => getActiveServerUrl(),
+  getCacheDir: () => getMapsCacheDir(),
+  getDirs: () => getMapResourceDirs(),
+  fetchJson: (url, timeoutMs) => fetchJsonWithTimeout(url, timeoutMs),
+  onUpdated: (maps) => {
+    if (mainWindow && !mainWindow.isDestroyed() && Array.isArray(maps) && maps.length > 0) {
+      mainWindow.webContents.send('maps:updated', maps);
+    }
+  },
+});
+
+// Unified catalog queries `${baseUrl}/maps/all` (persisted atomically to `<userData>/maps-cache/catalog.json`
+// for instant startup/offline UI + async background refresh, shared with native C++ `--map-cache`).
 async function listMaps() {
-  const localMaps = listLocalDiskMaps();
-  const byKey = new Map();
-  for (const m of localMaps) {
-    byKey.set(m.file.toLowerCase(), m);
+  return unifiedCatalog.listMaps();
+}
+
+async function cacheMapThumb(mapName, hash) {
+  const cleanName = typeof mapName === 'string' ? mapName.trim() : '';
+  if (!validMapName(cleanName)) {
+    return { ok: false, error: 'Invalid map name.' };
   }
-
-  const baseUrl = getActiveServerUrl();
-  const previews3DDir = resolveResourcePath('assets', 'ui_3d', 'map_previews_3d');
-  const webFrontDir = resolveResourcePath('web', 'front');
-  let serverRes = await fetchJsonWithTimeout(`${baseUrl}/maps/all`, 3500);
-  if (!serverRes.ok || !serverRes.data || !Array.isArray(serverRes.data.maps)) {
-    serverRes = await fetchJsonWithTimeout(`${baseUrl}/maps`, 3500);
+  const cleanHash = normalizeHash16(hash) || unifiedCatalog.findCatalogHash(cleanName);
+  if (!cleanHash) {
+    return { ok: false, error: 'Map hash unavailable.' };
   }
-
-  const resolveThumbUrl = (thumb) => {
-    if (typeof thumb !== 'string' || !thumb.trim()) return '';
-    const t = thumb.trim();
-    if (/^https?:\/\//i.test(t)) return t;
-    if (t.startsWith('/')) return `${baseUrl}${t}`;
-    return '';
-  };
-
-  if (serverRes.ok && serverRes.data && Array.isArray(serverRes.data.maps)) {
-    for (const raw of serverRes.data.maps) {
-      if (!raw || typeof raw !== 'object') continue;
-      const file = typeof raw.file === 'string' ? raw.file : typeof raw.name === 'string' ? raw.name : '';
-      if (!file) continue;
-      const key = file.toLowerCase();
-      const existing = byKey.get(key);
-      const isOriginal = raw.original === true || Boolean(OFFICIAL_PREVIEW_MAP[key]);
-      const maker = typeof raw.maker === 'string' ? raw.maker : '';
-      const serverThumb = resolveThumbUrl(raw.thumb);
-      const category = isOriginal ? 'official' : maker ? 'approved' : 'community';
-      const resolvedPreviews = resolveMapPreviewPath(file, {
-        previews3DDir,
-        webFrontDir,
-        baseUrl,
-        serverThumb,
-      });
-
-      if (existing) {
-        existing.file = file;
-        existing.name = file;
-        existing.original = isOriginal;
-        existing.category = category;
-        if (typeof raw.width === 'number' && raw.width > 0) existing.width = raw.width;
-        if (typeof raw.height === 'number' && raw.height > 0) existing.height = raw.height;
-        if (typeof raw.minutes === 'number' && raw.minutes > 0) existing.minutes = raw.minutes;
-        if (typeof raw.players === 'number' && raw.players > 0) existing.players = raw.players;
-        if (typeof raw.plays === 'number' && Number.isFinite(raw.plays)) existing.plays = Math.max(0, Math.floor(raw.plays));
-        if (typeof raw.description === 'string' && raw.description.trim()) existing.description = raw.description;
-        if (maker) existing.maker = maker;
-        if (typeof raw.kind === 'string' && raw.kind) existing.kind = raw.kind;
-        if (typeof raw.online === 'boolean') existing.online = raw.online;
-        if (typeof raw.online_why === 'string') existing.online_why = raw.online_why;
-        if (typeof raw.heavy === 'boolean') existing.heavy = raw.heavy;
-        if (!existing.thumb && resolvedPreviews.thumb) {
-          existing.thumb = resolvedPreviews.thumb;
-        } else if (serverThumb && !existing.thumb) {
-          existing.thumb = serverThumb;
-        }
-        if (resolvedPreviews.preview3d && !/map_previews_3d\//i.test(existing.previewPath || '')) {
-          existing.previewPath = resolvedPreviews.preview3d;
-        } else if (!existing.previewPath) {
-          existing.previewPath = resolvedPreviews.previewPath;
-        }
-      } else {
-        byKey.set(key, {
-          file,
-          name: file,
-          displayName: formatMapDisplayName(file),
-          path: '',
-          category,
-          original: isOriginal,
-          width: typeof raw.width === 'number' ? raw.width : 0,
-          height: typeof raw.height === 'number' ? raw.height : 0,
-          minutes: typeof raw.minutes === 'number' ? raw.minutes : 0,
-          players: typeof raw.players === 'number' ? raw.players : 4,
-          plays: typeof raw.plays === 'number' && Number.isFinite(raw.plays) ? Math.max(0, Math.floor(raw.plays)) : 0,
-          description: typeof raw.description === 'string' ? raw.description : '',
-          maker,
-          kind: typeof raw.kind === 'string' ? raw.kind : 'classic',
-          online: raw.online !== false,
-          online_why: typeof raw.online_why === 'string' ? raw.online_why : '',
-          heavy: raw.heavy === true,
-          thumb: resolvedPreviews.thumb,
-          previewPath: resolvedPreviews.previewPath,
-        });
-      }
-    }
-  }
-
-  for (const item of byKey.values()) {
-    if (!/map_previews_3d\//i.test(item.previewPath || '') && baseUrl && validMapName(item.file)) {
-      if (!item.thumb && item.previewPath) item.thumb = item.previewPath;
-      item.previewPath = `${baseUrl}/maps/previews_3d/${encodeURIComponent(item.file)}`;
-    }
-  }
-
-  const results = Array.from(byKey.values());
-  results.sort((a, b) => {
-    const playDiff = (b.plays || 0) - (a.plays || 0);
-    if (playDiff !== 0) return playDiff;
-    if (Boolean(a.original) !== Boolean(b.original)) return a.original ? -1 : 1;
-    return a.displayName.localeCompare(b.displayName);
+  const result = await ensureThumbCached(cleanName, cleanHash, getActiveServerUrl(), {
+    cacheDir: getMapsCacheDir(),
+    size: THUMB_SIZE,
+    ext: 'png',
   });
-
-  return results;
+  if (!result.ok || !result.path) {
+    return { ok: false, error: result.error || 'Could not cache map thumbnail.' };
+  }
+  return {
+    ok: true,
+    fileUrl: pathToFileURL(result.path).href,
+    cached: !result.downloaded,
+    hash: result.hash,
+    width: result.width,
+    height: result.height,
+  };
 }
 
 async function fetchJsonWithTimeout(url, timeoutMs = FETCH_TIMEOUT_MS) {
@@ -607,8 +445,22 @@ async function fetchJsonWithTimeout(url, timeoutMs = FETCH_TIMEOUT_MS) {
 async function fetchHubState() {
   const baseUrl = getActiveServerUrl();
 
-  const [lobbiesRes, liveRes, statsRes] = await Promise.all([
-    fetchJsonWithTimeout(`${baseUrl}/lobbies`),
+  const lobbiesRes = await fetchJsonWithTimeout(`${baseUrl}/lobbies`);
+  if (!lobbiesRes.ok && lobbiesRes.status === 0) {
+    return {
+      online: false,
+      serverUrl: baseUrl,
+      devMode: IS_DEV_SERVER,
+      lobbies: [],
+      live: [],
+      stats: null,
+      pool: computeLobbyPool(0, DEFAULT_BASE_SIZE || 50, DEFAULT_STEP_SIZE || 10),
+      fetchedAt: Date.now(),
+      error: lobbiesRes.error || 'Offline',
+    };
+  }
+
+  const [liveRes, statsRes] = await Promise.all([
     fetchJsonWithTimeout(`${baseUrl}/live`),
     fetchJsonWithTimeout(`${baseUrl}/stats`),
   ]);
@@ -735,11 +587,95 @@ function sendGameStatus(payload) {
   }
 }
 
-function restoreMainWindow() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
+function restoreMainWindow(wakeReason) {
+  hiddenForGame = false;
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    if (app.isReady() && !isQuitting) {
+      createWindow();
+    }
+    return;
+  }
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
+  if (process.platform === 'win32') {
+    mainWindow.setAlwaysOnTop(true);
+    mainWindow.setAlwaysOnTop(false);
+  }
   mainWindow.focus();
+  notifyRendererWake(wakeReason || 'restore');
+}
+
+function destroySystemTray() {
+  if (!tray) return;
+  try {
+    if (typeof tray.isDestroyed !== 'function' || !tray.isDestroyed()) {
+      tray.destroy();
+    }
+  } catch (_err) {}
+  tray = null;
+}
+
+function ensureSystemTray() {
+  if (tray && (typeof tray.isDestroyed !== 'function' || !tray.isDestroyed())) {
+    return tray;
+  }
+  try {
+    const icon = createTrayIcon();
+    tray = new Tray(icon);
+    tray.setToolTip('Ants & Uncles');
+    const contextMenu = Menu.buildFromTemplate([
+      { label: 'Ants & Uncles', enabled: false },
+      {
+        label: 'Open Ants & Uncles',
+        click: () => {
+          restoreMainWindow('tray');
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Quit Ants & Uncles',
+        click: () => {
+          quitApplication();
+        },
+      },
+    ]);
+    tray.setContextMenu(contextMenu);
+    tray.on('click', () => {
+      if (process.platform !== 'darwin') {
+        restoreMainWindow('tray');
+      }
+    });
+    tray.on('double-click', () => {
+      restoreMainWindow('tray');
+    });
+  } catch (_err) {
+    tray = null;
+  }
+  return tray;
+}
+
+function hideMainWindowToTray() {
+  ensureSystemTray();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.hide();
+  }
+}
+
+function closeChildWindows() {
+  if (authWindow && !authWindow.isDestroyed()) {
+    try { authWindow.close(); } catch (_err) {}
+  }
+  if (adminWindow && !adminWindow.isDestroyed()) {
+    try { adminWindow.close(); } catch (_err) {}
+  }
+}
+
+function quitApplication() {
+  isQuitting = true;
+  hiddenForGame = false;
+  destroySystemTray();
+  closeChildWindows();
+  app.quit();
 }
 
 function sanitizeDeepLinkRoom(raw) {
@@ -976,17 +912,21 @@ function startCompanionServer() {
   }
 }
 
-async function fetchBinaryBytes(url, timeoutMs, maxBytes) {
+async function fetchBinaryBytes(url, timeoutMs, maxBytes, extraHeaders) {
   const limit = typeof maxBytes === 'number' && maxBytes > 0 ? maxBytes : MAX_REPLAY_BYTES;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs || 8000);
   try {
-    const res = await fetch(url, {
+    const fetchOpts = {
       method: 'GET',
       cache: 'no-store',
       redirect: 'error',
       signal: controller.signal,
-    });
+    };
+    if (extraHeaders && typeof extraHeaders === 'object') {
+      fetchOpts.headers = extraHeaders;
+    }
+    const res = await fetch(url, fetchOpts);
     if (!res.ok) {
       return { ok: false, status: res.status, buffer: null, error: `HTTP ${res.status}` };
     }
@@ -1208,7 +1148,11 @@ async function launchGame(options) {
     if (candidateRoomMap) {
       const roomMapBase = path.win32.basename(candidateRoomMap);
       if (validMapName(roomMapBase)) {
-        await ensureMapAvailable(roomMapBase, baseUrl);
+        const expectedHash = unifiedCatalog.findCatalogHash(roomMapBase);
+        await ensureMapAvailable(roomMapBase, baseUrl, expectedHash ? { expectedHash } : undefined);
+        if (expectedHash) {
+          ensureThumbCached(roomMapBase, expectedHash, baseUrl, { cacheDir: mapsCacheDir, size: THUMB_SIZE }).catch(() => {});
+        }
       }
     }
   } else if (typeof opts.map === 'string' && opts.map.trim()) {
@@ -1216,9 +1160,14 @@ async function launchGame(options) {
     if (!validMapName(rawMap)) {
       return { ok: false, error: `Invalid map name "${rawMap}".` };
     }
-    const ensured = await ensureMapAvailable(rawMap, baseUrl);
+    const expectedHash = unifiedCatalog.findCatalogHash(rawMap);
+    const ensured = await ensureMapAvailable(rawMap, baseUrl, expectedHash ? { expectedHash } : undefined);
     if (ensured.ok && ensured.path) {
       opts.map = ensured.path;
+      const thumbHash = normalizeHash16(ensured.hash) || expectedHash;
+      if (thumbHash) {
+        ensureThumbCached(rawMap, thumbHash, baseUrl, { cacheDir: mapsCacheDir, size: THUMB_SIZE }).catch(() => {});
+      }
     } else {
       return {
         ok: false,
@@ -1235,10 +1184,12 @@ async function launchGame(options) {
       : '';
   if (isOnlineLaunch && isSameOriginAsBase(effectiveJoinTarget, baseUrl)) {
     const playIdentity = await fetchHubPlayIdentity(baseUrl);
-    if (playIdentity && playIdentity.pass) {
-      opts.namePass = playIdentity.pass;
+    if (playIdentity) {
       if (playIdentity.name) {
         opts.name = playIdentity.name;
+      }
+      if (playIdentity.pass) {
+        opts.namePass = playIdentity.pass;
       }
     }
   }
@@ -1315,7 +1266,10 @@ async function launchGame(options) {
   sendGameStatus({ state: 'running', pid: child.pid, binaryPath, args: safeArgs });
 
   if (autoMinimize && mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.minimize();
+    hiddenForGame = true;
+    if (typeof mainWindow.isVisible !== 'function' || mainWindow.isVisible()) {
+      mainWindow.minimize();
+    }
   }
 
   child.on('error', (err) => {
@@ -1428,9 +1382,67 @@ function createWindow() {
       dispatchDeepLinkRoom(room);
     }
   });
+  mainWindow.on('close', (event) => {
+    if (isQuitting) return;
+    if (
+      mainWindow &&
+      mainWindow.webContents &&
+      typeof mainWindow.webContents.isCrashed === 'function' &&
+      mainWindow.webContents.isCrashed()
+    ) {
+      isQuitting = true;
+      hiddenForGame = false;
+      destroySystemTray();
+      closeChildWindows();
+      return;
+    }
+    const settings = loadSettings();
+    const decision = resolveCloseBehavior({
+      isQuitting,
+      closeAction: settings.closeAction,
+    });
+    if (!decision.preventDefault) {
+      if (decision.shouldQuit) {
+        isQuitting = true;
+        hiddenForGame = false;
+        destroySystemTray();
+        closeChildWindows();
+        setImmediate(() => {
+          try { app.quit(); } catch (_err) {}
+        });
+      }
+      return;
+    }
+    event.preventDefault();
+    if (decision.shouldHideToTray) {
+      hideMainWindowToTray();
+      return;
+    }
+    if (decision.shouldPrompt) {
+      restoreMainWindow('restore');
+      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send('window:close-requested');
+      }
+    }
+  });
+  mainWindow.on('restore', () => {
+    notifyRendererWake('restore');
+  });
+  mainWindow.on('focus', () => {
+    notifyRendererWake('focus');
+  });
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
+}
+
+function notifyRendererWake(reason) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('system:wake', {
+      reason: String(reason || 'wake'),
+      at: Date.now(),
+    });
+  }
 }
 
 function sendUpdaterStatus(payload) {
@@ -1486,7 +1498,10 @@ async function fetchHubSessionCookieHeader(baseUrl) {
   try {
     const cookies = await session.defaultSession.cookies.get({ url: baseUrl });
     const wanted = cookies.filter(
-      (c) => c && c.value && (c.name === '__Host-ants_hub' || c.name === 'ants_dev_user')
+      (c) =>
+        c &&
+        c.value &&
+        (c.name === '__Host-ants_hub' || c.name === 'ants_hub' || c.name === 'ants_dev_user')
     );
     return wanted.map((c) => `${c.name}=${c.value}`).join('; ');
   } catch (_err) {
@@ -1522,12 +1537,16 @@ async function fetchHubPlayIdentity(baseUrl) {
     if (!response.ok) return null;
     const data = await response.json();
     if (!data || typeof data !== 'object') return null;
-    const play = data.play && typeof data.play === 'object' ? data.play : null;
-    const youName = data.you && typeof data.you.name === 'string' ? data.you.name.trim() : '';
-    const playName = play && typeof play.name === 'string' ? play.name.trim() : youName;
-    const playPass = play && typeof play.pass === 'string' ? play.pass.trim() : '';
-    if (!playName && !playPass) return null;
-    return { name: playName, pass: playPass };
+    const you = data.you && typeof data.you === 'object' && !Array.isArray(data.you) ? data.you : null;
+    const play = data.play && typeof data.play === 'object' && !Array.isArray(data.play) ? data.play : null;
+    const youName = you && typeof you.name === 'string' ? you.name.trim() : '';
+    const playName = play
+      ? (typeof play.name === 'string' ? play.name.trim() : '')
+      : youName;
+    const rawPass = play && typeof play.pass === 'string' ? play.pass.trim() : '';
+    const playPass = /^[0-9]{1,12}\.[0-9a-f]{32}$/.test(rawPass) ? rawPass : '';
+    if (!you && !playName && !playPass) return null;
+    return { authed: Boolean(you && youName), name: playName, pass: playPass, you };
   } catch (_err) {
     return null;
   } finally {
@@ -1535,13 +1554,20 @@ async function fetchHubPlayIdentity(baseUrl) {
   }
 }
 
-async function getDevAuthUser(baseUrl) {
+async function verifyAuthenticatedHubSession(baseUrl) {
   try {
     const identity = await fetchHubPlayIdentity(baseUrl);
-    return identity && identity.name ? identity.name : '';
-  } catch (_err) {
-    return '';
-  }
+    if (identity && (identity.authed || identity.name)) {
+      const displayName = identity.name || (identity.you && typeof identity.you.name === 'string' ? identity.you.name.trim() : '');
+      if (displayName) return { authed: true, name: displayName };
+    }
+  } catch (_err) {}
+  return { authed: false, name: '' };
+}
+
+async function getDevAuthUser(baseUrl) {
+  const verified = await verifyAuthenticatedHubSession(baseUrl);
+  return verified.authed ? verified.name : '';
 }
 
 async function hasHubAuthCookie(baseUrl) {
@@ -1594,22 +1620,32 @@ async function loginDiscord() {
 
   return new Promise((resolve) => {
     let settled = false;
+    let checking = false;
+    let win = null;
     const finish = (result) => {
       if (settled) return;
       settled = true;
-      if (authWindow && !authWindow.isDestroyed()) {
-        try { authWindow.close(); } catch (_err) {}
+      const toClose = win || authWindow;
+      win = null;
+      if (authWindow === toClose) authWindow = null;
+      // Defer teardown off Chromium's navigation callback stack to avoid native Windows modal/commit crashes.
+      if (toClose && !toClose.isDestroyed()) {
+        setTimeout(() => {
+          try {
+            if (!toClose.isDestroyed()) toClose.close();
+          } catch (_err) {}
+        }, 60);
       }
-      authWindow = null;
       resolve(result);
     };
 
     const chromeUa = getCleanChromeUserAgent();
-    authWindow = new BrowserWindow({
+    win = new BrowserWindow({
       width: 520,
       height: 740,
       parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
-      modal: Boolean(mainWindow && !mainWindow.isDestroyed()),
+      minimizable: false,
+      maximizable: false,
       title: 'Sign in with Discord — Ants & Uncles',
       backgroundColor: '#0c121a',
       autoHideMenuBar: true,
@@ -1619,24 +1655,28 @@ async function loginDiscord() {
         sandbox: true,
       },
     });
-    authWindow.webContents.setUserAgent(chromeUa);
-    authWindow.webContents.on('will-attach-webview', (event) => {
+    authWindow = win;
+    win.webContents.setUserAgent(chromeUa);
+    win.webContents.on('will-attach-webview', (event) => {
       event.preventDefault();
     });
-    authWindow.webContents.on('will-navigate', (event, url) => {
+    win.webContents.on('will-navigate', (event, url) => {
       if (!isAllowedAuthNavUrl(url, targetOrigin, { isPackaged: IS_PACKAGED })) {
         event.preventDefault();
       }
     });
-    authWindow.webContents.setWindowOpenHandler(({ url }) => {
+    win.webContents.setWindowOpenHandler(({ url }) => {
       if (isSafeExternalUrl(url, { isPackaged: IS_PACKAGED })) {
         shell.openExternal(url).catch(() => {});
       }
       return { action: 'deny' };
     });
+    win.webContents.on('render-process-gone', () => {
+      finish({ ok: false, error: 'Sign-in window closed unexpectedly.' });
+    });
 
     const checkUrlCompleted = async (urlStr) => {
-      if (settled || !urlStr) return;
+      if (settled || checking || !urlStr) return;
       let parsed;
       try {
         parsed = new URL(urlStr);
@@ -1646,30 +1686,42 @@ async function loginDiscord() {
       if (parsed.origin !== targetOrigin) return;
       const p = parsed.pathname || '/';
       if (p.startsWith('/hub/login') || p.startsWith('/hub/callback')) return;
-      if (p === '/' || p.startsWith('/hub/') || (await hasHubAuthCookie(baseUrl))) {
-        const devUser = IS_DEV_SERVER ? await getDevAuthUser(baseUrl) : '';
-        finish({ ok: true, devUser });
+      checking = true;
+      try {
+        if (p === '/' || p.startsWith('/hub/')) {
+          const verified = await verifyAuthenticatedHubSession(baseUrl);
+          if (verified.authed) {
+            finish({ ok: true, devUser: IS_DEV_SERVER ? verified.name : '' });
+          }
+        }
+      } finally {
+        checking = false;
       }
     };
 
-    authWindow.webContents.on('did-navigate', (_ev, url) => { checkUrlCompleted(url); });
-    authWindow.webContents.on('did-redirect-navigation', (_ev, url) => { checkUrlCompleted(url); });
-    authWindow.webContents.on('did-finish-load', () => {
-      if (authWindow && !authWindow.isDestroyed()) {
-        checkUrlCompleted(authWindow.webContents.getURL());
+    win.webContents.on('did-navigate', (_ev, url) => { checkUrlCompleted(url); });
+    win.webContents.on('did-finish-load', () => {
+      if (win && !win.isDestroyed()) {
+        checkUrlCompleted(win.webContents.getURL());
       }
     });
 
-    authWindow.on('closed', async () => {
-      authWindow = null;
+    win.on('closed', async () => {
+      if (authWindow === win) authWindow = null;
+      win = null;
       if (!settled) {
-        const authed = await hasHubAuthCookie(baseUrl);
-        const devUser = authed && IS_DEV_SERVER ? await getDevAuthUser(baseUrl) : '';
-        finish(authed ? { ok: true, devUser } : { ok: false, canceled: true });
+        const verified = await verifyAuthenticatedHubSession(baseUrl);
+        finish(
+          verified.authed
+            ? { ok: true, devUser: IS_DEV_SERVER ? verified.name : '' }
+            : { ok: false, canceled: true }
+        );
       }
     });
 
-    authWindow.loadURL(`${baseUrl}/hub/login?next=home`, { userAgent: chromeUa }).catch((err) => {
+    win.loadURL(`${baseUrl}/hub/login?next=home`, { userAgent: chromeUa }).catch((err) => {
+      // Ignore benign ERR_ABORTED (-3) when OAuth redirects or closes after completing sign-in.
+      if (settled || (err && (err.code === 'ERR_ABORTED' || err.errno === -3))) return;
       finish({ ok: false, error: err && err.message ? err.message : String(err) });
     });
   });
@@ -1716,6 +1768,204 @@ async function logoutDiscord() {
   return { ok: true };
 }
 
+async function openAdminWindow() {
+  const baseUrl = getActiveServerUrl();
+  let serverOrigin = '';
+  try {
+    serverOrigin = new URL(baseUrl).origin;
+  } catch (_err) {
+    return { ok: false, error: 'Invalid server URL.' };
+  }
+  const adminUrl = `${serverOrigin}/admin`;
+  if (!isSafeExternalUrl(adminUrl, { isPackaged: IS_PACKAGED })) {
+    return { ok: false, error: 'Admin page URL is not permitted.' };
+  }
+
+  if (adminWindow && !adminWindow.isDestroyed()) {
+    if (adminWindowOrigin === serverOrigin) {
+      if (adminWindow.isMinimized()) adminWindow.restore();
+      adminWindow.show();
+      adminWindow.focus();
+      return { ok: true, focused: true, url: adminUrl };
+    }
+    try { adminWindow.destroy(); } catch (_err) {}
+    adminWindow = null;
+    adminWindowOrigin = '';
+  }
+
+  const iconPath = getIconPath();
+  const chromeUa = getCleanChromeUserAgent();
+  const win = new BrowserWindow({
+    width: 1200,
+    height: 820,
+    minWidth: 860,
+    minHeight: 600,
+    title: 'Admin — Ants & Uncles',
+    backgroundColor: '#070b10',
+    autoHideMenuBar: true,
+    icon: isExistingFile(iconPath) ? iconPath : undefined,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false,
+    },
+  });
+  adminWindow = win;
+  adminWindowOrigin = serverOrigin;
+  win.webContents.setUserAgent(chromeUa);
+  win.webContents.on('will-attach-webview', (event) => {
+    event.preventDefault();
+  });
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!isAllowedAdminNavUrl(url, serverOrigin, { isPackaged: IS_PACKAGED })) {
+      event.preventDefault();
+    }
+  });
+  win.webContents.on('will-redirect', (event, url) => {
+    if (!isAllowedAdminNavUrl(url, serverOrigin, { isPackaged: IS_PACKAGED })) {
+      event.preventDefault();
+    }
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.on('closed', () => {
+    if (adminWindow === win) {
+      adminWindow = null;
+      adminWindowOrigin = '';
+    }
+  });
+
+  win.loadURL(adminUrl, { userAgent: chromeUa }).catch(() => {});
+  return { ok: true, url: adminUrl };
+}
+
+const MAX_CHAT_IMAGE_SAVE_BYTES = 2 * 1024 * 1024; // 2 MiB max download cap for saved chat images
+
+async function uploadChatImage(rawBytes) {
+  let buf = null;
+  if (Buffer.isBuffer(rawBytes)) {
+    buf = rawBytes;
+  } else if (rawBytes instanceof Uint8Array) {
+    buf = Buffer.from(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+  } else if (rawBytes instanceof ArrayBuffer) {
+    buf = Buffer.from(rawBytes);
+  } else if (ArrayBuffer.isView(rawBytes)) {
+    buf = Buffer.from(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+  }
+  if (!buf || buf.byteLength < 1) {
+    return { ok: false, status: 411, error: 'length' };
+  }
+  if (buf.byteLength > HUB_CHAT_IMAGE_MAX_UPLOAD_BYTES) {
+    return { ok: false, status: 413, error: 'big' };
+  }
+  if (!hasValidChatImageMagic(buf)) {
+    return { ok: false, status: 415, error: 'type' };
+  }
+
+  const baseUrl = getActiveServerUrl();
+  let targetOrigin = '';
+  try {
+    targetOrigin = new URL(baseUrl).origin;
+  } catch (_err) {
+    return { ok: false, status: 0, error: 'down' };
+  }
+  const cookieHeader = await fetchHubSessionCookieHeader(baseUrl);
+  if (!cookieHeader) {
+    return { ok: false, status: 401, error: 'login' };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 45000);
+  try {
+    const response = await fetch(`${baseUrl}/hub/img/up`, {
+      method: 'POST',
+      cache: 'no-store',
+      redirect: 'error',
+      headers: {
+        Cookie: cookieHeader,
+        Origin: targetOrigin,
+        'Sec-Fetch-Site': 'same-origin',
+        'Content-Type': 'application/octet-stream',
+        'X-Ants-Image': '1',
+        'Content-Length': String(buf.byteLength),
+      },
+      body: buf,
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    let data = null;
+    try {
+      data = JSON.parse(text);
+    } catch (_err) {}
+    if (response.ok && data && typeof data === 'object' && typeof data.id === 'string') {
+      return { ok: true, status: response.status, data };
+    }
+    const errCode = data && typeof data.error === 'string' ? data.error : '';
+    return { ok: false, status: response.status || 0, error: errCode || 'wrong' };
+  } catch (_err) {
+    return { ok: false, status: 0, error: 'wrong' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function saveChatImage(rawPath, suggestedName) {
+  if (typeof rawPath !== 'string') {
+    return { ok: false, error: 'Invalid image path.' };
+  }
+  const cleanPath = rawPath.trim();
+  const match = HUB_CHAT_FULL_IMAGE_PATH_RE.exec(cleanPath);
+  if (!match) {
+    return { ok: false, error: 'Invalid image path.' };
+  }
+  const extMatch = /\.(jpg|png|gif)$/.exec(cleanPath);
+  const ext = extMatch ? extMatch[1] : 'png';
+
+  const baseUrl = getActiveServerUrl();
+  let targetOrigin = '';
+  try {
+    targetOrigin = new URL(baseUrl).origin;
+  } catch (_err) {
+    return { ok: false, error: 'Invalid server URL.' };
+  }
+  const cookieHeader = await fetchHubSessionCookieHeader(baseUrl);
+  const headers = {
+    Origin: targetOrigin,
+    'Sec-Fetch-Site': 'same-origin',
+    ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+  };
+  const fetched = await fetchBinaryBytes(`${targetOrigin}${cleanPath}`, 20000, MAX_CHAT_IMAGE_SAVE_BYTES, headers);
+  if (!fetched.ok || !fetched.buffer) {
+    return { ok: false, error: fetched.error || 'Could not download image.' };
+  }
+
+  const cleanSuggested =
+    typeof suggestedName === 'string' && suggestedName.trim()
+      ? suggestedName.trim().replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '').slice(0, 64)
+      : '';
+  const defaultFile = cleanSuggested && cleanSuggested.toLowerCase().endsWith(`.${ext}`)
+    ? cleanSuggested
+    : `ants-chat-${cleanPath.slice('/hub/img/'.length, '/hub/img/'.length + 10)}.${ext}`;
+
+  const parentWin = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const { canceled, filePath } = await dialog.showSaveDialog(parentWin, {
+    title: 'Save Chat Image',
+    defaultPath: path.join(app.getPath('downloads'), defaultFile),
+    filters: [{ name: `${ext.toUpperCase()} Image`, extensions: [ext] }],
+  });
+  if (canceled || !filePath) {
+    return { ok: true, canceled: true };
+  }
+  try {
+    writeFileAtomic(filePath, fetched.buffer);
+    return { ok: true, saved: true };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : 'Could not save image.' };
+  }
+}
+
 function configureSessionSecurity() {
   if (!session || !session.defaultSession) return;
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
@@ -1745,11 +1995,18 @@ function configureMapMakerEmbedHeaders() {
   }
   if (!serverOrigin) return;
 
+  // Single combined onHeadersReceived listener scoped strictly to mainWindow:
+  // - /mapmaker* (subFrame): strip X-Frame-Options & relax frame-ancestors for embedded Map Maker.
+  // - /hub/img/<32hex>(.t)?.<jpg|png|gif> (mainFrame image/xhr): allow CORP cross-origin for file:// renderer while preserving sandbox CSP & nosniff.
   session.defaultSession.webRequest.onHeadersReceived(
-    { urls: [`${serverOrigin}/mapmaker*`], types: ['subFrame'] },
+    { urls: [`${serverOrigin}/mapmaker*`, `${serverOrigin}/hub/img/*`], types: ['subFrame', 'image', 'xhr'] },
     (details, callback) => {
-      const mainWindowId = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.id : null;
-      const headers = applyMapMakerEmbedResponseHeaders(details, { mainWindowId });
+      const alive = Boolean(mainWindow && !mainWindow.isDestroyed());
+      const headers = applyDesktopResponseHeaders(details, {
+        mainWindowId: alive ? mainWindow.webContents.id : null,
+        mainFrame: alive ? mainWindow.webContents.mainFrame : null,
+        serverOrigin,
+      });
       callback({ responseHeaders: headers });
     }
   );
@@ -1770,19 +2027,44 @@ function configureDesktopGameWsHeaders() {
 
   // Single combined onBeforeSendHeaders listener scoped strictly to mainWindow's mainFrame:
   // - /ws: strip file:// or null pseudo-origin so Electron identifies as a native desktop client.
-  // - /hub/ws: rewrite file:// or null pseudo-origin to server origin + Sec-Fetch-Site: same-origin.
+  // - /hub/ws: rewrite file:// or null pseudo-origin to server origin + Sec-Fetch-Site: same-origin,
+  //   and attach the stored HttpOnly hub session cookie (Chromium omits SameSite=Lax cookies on
+  //   cross-site file:// -> ws(s):// WebSocket handshakes).
+  // - /hub/img/<32hex>(.t)?.<jpg|png|gif>: set Sec-Fetch-Site: same-origin so nginx serves thumbnails/images.
   session.defaultSession.webRequest.onBeforeSendHeaders(
     {
-      urls: [`${wsOrigin}/ws`, `${httpOrigin}/ws`, `${wsOrigin}/hub/ws`, `${httpOrigin}/hub/ws`],
-      types: ['webSocket'],
+      urls: [
+        `${wsOrigin}/ws`,
+        `${httpOrigin}/ws`,
+        `${wsOrigin}/hub/ws`,
+        `${httpOrigin}/hub/ws`,
+        `${httpOrigin}/hub/img/*`,
+      ],
+      types: ['webSocket', 'image', 'xhr'],
     },
     (details, callback) => {
       const alive = Boolean(mainWindow && !mainWindow.isDestroyed());
-      const headers = applyDesktopWsBeforeSendHeaders(details, {
+      const opts = {
         mainWindowId: alive ? mainWindow.webContents.id : null,
         mainFrame: alive ? mainWindow.webContents.mainFrame : null,
         httpOrigin,
-      });
+      };
+      let isHubWs = false;
+      try {
+        isHubWs = new URL(details.url).pathname === '/hub/ws';
+      } catch (_err) {}
+      if (isHubWs && alive && details.webContentsId === opts.mainWindowId) {
+        fetchHubSessionCookieHeader(httpOrigin)
+          .then((cookieHeader) => {
+            const headers = applyDesktopWsBeforeSendHeaders(details, { ...opts, cookieHeader });
+            callback({ requestHeaders: headers });
+          })
+          .catch(() => {
+            callback({ requestHeaders: applyDesktopWsBeforeSendHeaders(details, opts) });
+          });
+        return;
+      }
+      const headers = applyDesktopWsBeforeSendHeaders(details, opts);
       callback({ requestHeaders: headers });
     }
   );
@@ -1802,6 +2084,10 @@ function registerIpcHandlers() {
   ipcMain.handle('maps:list', (event) => {
     assertAuthorizedIpc(event);
     return listMaps();
+  });
+  ipcMain.handle('maps:cacheThumb', (event, mapName, hash) => {
+    assertAuthorizedIpc(event);
+    return cacheMapThumb(mapName, hash);
   });
   ipcMain.handle('history:fetch', (event, options) => {
     assertAuthorizedIpc(event);
@@ -1834,6 +2120,22 @@ function registerIpcHandlers() {
   ipcMain.handle('hub:fetchState', (event) => {
     assertAuthorizedIpc(event);
     return fetchHubState();
+  });
+  ipcMain.handle('hub:fetchPlayIdentity', (event) => {
+    assertAuthorizedIpc(event);
+    return fetchHubPlayIdentity(getActiveServerUrl());
+  });
+  ipcMain.handle('hub:uploadImage', (event, rawBytes) => {
+    assertAuthorizedIpc(event);
+    return uploadChatImage(rawBytes);
+  });
+  ipcMain.handle('hub:saveChatImage', (event, imgPath, suggestedName) => {
+    assertAuthorizedIpc(event);
+    return saveChatImage(imgPath, suggestedName);
+  });
+  ipcMain.handle('hub:openAdminWindow', (event) => {
+    assertAuthorizedIpc(event);
+    return openAdminWindow();
   });
   ipcMain.handle('auth:loginDiscord', (event) => {
     assertAuthorizedIpc(event);
@@ -1869,10 +2171,48 @@ function registerIpcHandlers() {
     assertAuthorizedIpc(event);
     const updater = getAutoUpdater();
     if (updater && app.isPackaged) {
+      isQuitting = true;
+      destroySystemTray();
       updater.quitAndInstall();
       return { ok: true };
     }
     return { ok: false, error: 'No downloaded update ready.' };
+  });
+  ipcMain.handle('window:resolveClose', (event, payload) => {
+    assertAuthorizedIpc(event);
+    const data = payload && typeof payload === 'object' ? payload : {};
+    const decision = resolveCloseBehavior({
+      isQuitting: false,
+      promptAction: data.action,
+      remember: Boolean(data.remember),
+    });
+    if (!decision.ok) {
+      return { ok: false, error: 'Invalid close action.' };
+    }
+    if (decision.action === 'cancel') {
+      return { ok: true, action: 'cancel' };
+    }
+    let saved = null;
+    if (decision.persistCloseAction) {
+      saved = saveSettings({ closeAction: decision.persistCloseAction });
+    }
+    if (decision.shouldHideToTray) {
+      hideMainWindowToTray();
+      return {
+        ok: true,
+        action: 'tray',
+        ...(saved ? { closeAction: saved.closeAction } : {}),
+      };
+    }
+    if (decision.shouldQuit) {
+      quitApplication();
+      return {
+        ok: true,
+        action: 'quit',
+        ...(saved ? { closeAction: saved.closeAction } : {}),
+      };
+    }
+    return { ok: true, action: decision.action };
   });
   ipcMain.handle('game:launch', (event, options) => {
     assertAuthorizedIpc(event);
@@ -1926,6 +2266,8 @@ if (!gotSingleInstanceLock) {
         relaunchTimer = null;
         if (relaunching) return;
         relaunching = true;
+        isQuitting = true;
+        destroySystemTray();
         for (const w of devWatchers) {
           try { w.close(); } catch (_err) {}
         }
@@ -1963,8 +2305,15 @@ if (!gotSingleInstanceLock) {
     configureDesktopGameWsHeaders();
     registerIpcHandlers();
     createWindow();
+    ensureSystemTray();
     startCompanionServer();
     setupDevAutoReload();
+    unifiedCatalog.refreshFromServer(true).catch(() => {});
+
+    if (powerMonitor && typeof powerMonitor.on === 'function') {
+      powerMonitor.on('resume', () => notifyRendererWake('resume'));
+      powerMonitor.on('unlock-screen', () => notifyRendererWake('unlock-screen'));
+    }
 
     const initialDeepLink = extractDeepLinkFromArgv(process.argv);
     if (initialDeepLink) {
@@ -1979,13 +2328,21 @@ if (!gotSingleInstanceLock) {
     }
 
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) {
+      if (!mainWindow || mainWindow.isDestroyed()) {
         createWindow();
+      } else {
+        restoreMainWindow('activate');
       }
     });
   });
 
+  app.on('before-quit', () => {
+    isQuitting = true;
+  });
+
   app.on('will-quit', () => {
+    isQuitting = true;
+    destroySystemTray();
     if (companionServer) {
       try { companionServer.close(); } catch (_err) {}
       companionServer = null;
@@ -1993,7 +2350,7 @@ if (!gotSingleInstanceLock) {
   });
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') {
+    if (isQuitting || (process.platform !== 'darwin' && !tray)) {
       app.quit();
     }
   });

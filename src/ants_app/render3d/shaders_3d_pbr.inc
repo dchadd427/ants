@@ -77,6 +77,19 @@ void main() {
         }
     }
 
+    if (u_jelloWobble.w < 0.01 && (i_teamMeta.z < -0.5 || i_teamMeta.z > 1.5)) {
+        float pitchRad = i_animScale.w;
+        float rollRad = i_teamMeta.w;
+        float cr = cos(rollRad);
+        float sr = sin(rollRad);
+        mp = vec3(mp.x * cr - mp.y * sr, mp.x * sr + mp.y * cr, mp.z);
+        mn = vec3(mn.x * cr - mn.y * sr, mn.x * sr + mn.y * cr, mn.z);
+        float cp = cos(pitchRad);
+        float sp = sin(pitchRad);
+        mp = vec3(mp.x, mp.y * cp + mp.z * sp, -mp.y * sp + mp.z * cp);
+        mn = vec3(mn.x, mn.y * cp + mn.z * sp, -mn.y * sp + mn.z * cp);
+    }
+
     float cs = cos(i_posYaw.w);
     float sn = sin(i_posYaw.w);
     float sc = i_animScale.z;
@@ -149,6 +162,7 @@ uniform int u_fogEnabled;
 uniform vec2 u_mapSize;
 uniform vec4 u_flyoverFog;
 uniform vec3 u_flyoverFogDist;
+uniform vec4 u_stormParams;
 uniform mat4 u_lightViewProj;
 uniform sampler2DArray u_baseArray;
 uniform sampler2DArray u_normalArray;
@@ -450,6 +464,12 @@ void main() {
     float coatW = matKind == 1 ? 0.46 * (1.0 - smoothstep(0.16, 0.46, rough))
                 : (matKind == 2 ? 0.08 : (matKind == 3 ? 0.14 : (matKind == 6 ? 0.68 : 0.0)));
     float coatR = matKind == 2 ? 0.44 : (matKind == 3 ? 0.36 : (matKind == 6 ? 0.085 : 0.13));
+    if (u_stormParams.x > 0.001) {
+        float wetUp = smoothstep(-0.10, 0.65, N.y) * clamp(u_stormParams.x, 0.0, 1.0);
+        rough = mix(rough, max(0.14, rough * 0.72), wetUp * 0.75);
+        coatW = max(coatW, wetUp * 0.36);
+        coatR = min(coatR, 0.16);
+    }
     float keyCoat = matKind == 2 ? 0.10 * (1.0 - smoothstep(0.45, 0.80, rough)) : coatW;
     vec3 coatTint = matKind == 2 ? mix(vec3(1.0), clamp(albedo * 1.9 + vec3(0.24), 0.0, 1.0), 0.38) : vec3(1.0);
 
@@ -591,6 +611,16 @@ void main() {
 
         vec4 lp4 = vec4(a_pos, 1.0);
         mp = vec3(dot(r0, lp4), dot(r1, lp4), dot(r2, lp4));
+    }
+    if (i_teamMeta.z < -0.5 || i_teamMeta.z > 1.5) {
+        float pitchRad = i_animScale.w;
+        float rollRad = i_teamMeta.w;
+        float cr = cos(rollRad);
+        float sr = sin(rollRad);
+        mp = vec3(mp.x * cr - mp.y * sr, mp.x * sr + mp.y * cr, mp.z);
+        float cp = cos(pitchRad);
+        float sp = sin(pitchRad);
+        mp = vec3(mp.x, mp.y * cp + mp.z * sp, -mp.y * sp + mp.z * cp);
     }
     float cs = cos(i_posYaw.w);
     float sn = sin(i_posYaw.w);

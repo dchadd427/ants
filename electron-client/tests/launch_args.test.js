@@ -211,7 +211,7 @@ test('buildGameArgs passes --name-pass for valid Protocol 29 passes when online 
 });
 
 test('buildGameArgs passes --lighting preset for both online and offline launches and ignores invalid values', () => {
-  const presets = ['day', 'sunset', 'night', 'twilight', 'overcast'];
+  const presets = ['day', 'sunset', 'night', 'twilight', 'overcast', 'storm'];
   for (const preset of presets) {
     const onlineArgs = buildGameArgs(
       {
@@ -447,4 +447,78 @@ test('buildGameArgs enforces strict CLI allowlists, pinnedOrigin, and redactSens
   assert.equal(redacted[redacted.indexOf('--token') + 1], '[REDACTED]');
   assert.equal(redacted[redacted.indexOf('--room') + 1], 'room-1');
   assert.equal(rawArgs[rawArgs.indexOf('--token') + 1], 'secretToken123');
+});
+
+test('buildGameArgs emits 3-way display mode flags (windowed, borderless, fullscreen) and resolution', () => {
+  const winArgs = buildGameArgs(
+    { map: 'TREASURE.LVL', windowed: true, fullscreen: false, windowSize: '1600x900' },
+    { ...BASE_SETTINGS, displayMode: 'windowed', resolution: '1600x900' }
+  );
+  assert.ok(winArgs.includes('--windowed'));
+  assert.ok(!winArgs.includes('--display-mode'));
+  assert.equal(winArgs[winArgs.indexOf('--window-size') + 1], '1600x900');
+
+  // Legacy app.js passes { fullscreen: true } for both borderless and exclusive fullscreen; settings.displayMode disambiguates
+  const borderlessArgs = buildGameArgs(
+    { map: 'TREASURE.LVL', fullscreen: true, windowed: false },
+    { ...BASE_SETTINGS, displayMode: 'borderless', resolution: '1920x1080' }
+  );
+  assert.equal(borderlessArgs[borderlessArgs.indexOf('--display-mode') + 1], 'borderless');
+  assert.ok(!borderlessArgs.includes('--window-size'));
+  assert.ok(!borderlessArgs.includes('--windowed'));
+
+  const exclusiveArgs = buildGameArgs(
+    { map: 'TREASURE.LVL', fullscreen: true, windowed: false },
+    { ...BASE_SETTINGS, displayMode: 'fullscreen', resolution: '2560x1440' }
+  );
+  assert.equal(exclusiveArgs[exclusiveArgs.indexOf('--display-mode') + 1], 'fullscreen');
+  assert.equal(exclusiveArgs[exclusiveArgs.indexOf('--window-size') + 1], '2560x1440');
+
+  const explicitOpt = buildGameArgs(
+    { map: 'TREASURE.LVL', displayMode: 'borderless' },
+    { ...BASE_SETTINGS, displayMode: 'windowed' }
+  );
+  assert.equal(explicitOpt[explicitOpt.indexOf('--display-mode') + 1], 'borderless');
+});
+
+test('web platform bridge forwards storm lighting preset in play URL and ignores unknown lighting', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+
+  const bridgeSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'platform_bridge.js'), 'utf8');
+  const storage = new Map();
+  const openedUrls = [];
+  const win = {
+    location: { protocol: 'https:', origin: 'https://beta.playants.org', href: 'https://beta.playants.org/', search: '', pathname: '/' },
+    localStorage: {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => { storage.set(k, String(v)); },
+      removeItem: (k) => { storage.delete(k); },
+    },
+    open: (url) => { openedUrls.push(url); return {}; },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    URLSearchParams,
+    URL,
+    console,
+  };
+  win.window = win;
+  win.self = win;
+  vm.runInNewContext(bridgeSrc, win);
+  assert.ok(win.AntsPlatform && typeof win.AntsPlatform.launchGame === 'function');
+
+  const resStorm = await win.AntsPlatform.launchGame({ map: 'TREASURE.LVL', lighting: 'STORM' });
+  assert.equal(resStorm.ok, true);
+  assert.equal(new URL(resStorm.url).searchParams.get('lighting'), 'storm');
+
+  const resReplay = await win.AntsPlatform.launchGame({ replayFile: 'match.antsrep', lighting: 'storm' });
+  assert.equal(resReplay.ok, true);
+  assert.equal(new URL(resReplay.url).searchParams.get('lighting'), 'storm');
+
+  const resBad = await win.AntsPlatform.launchGame({ map: 'TREASURE.LVL', lighting: 'blizzard' });
+  assert.equal(resBad.ok, true);
+  assert.equal(new URL(resBad.url).searchParams.get('lighting'), null);
+  assert.equal(openedUrls.length, 1);
+  assert.equal(new URL(openedUrls[0]).searchParams.get('lighting'), 'storm');
 });

@@ -76,7 +76,7 @@ void run_room_bot_tests() {
             c = with({"--room-map", m.first});
             ASSERT_TRUE(c.startup_error.empty() && c.net_create.has_value());
             ASSERT_EQ(c.net_create->map_name, std::string(m.second));
-            ASSERT_TRUE(c.net_create->seats == 4 && c.net_create->team_a == net::kNoTeam && c.net_create->team_b == net::kNoTeam && c.net_create->flags == 0);
+            ASSERT_TRUE(c.net_create->seats == 4 && c.net_create->seat_teams == 0 && c.net_create->flags == 0);
             ASSERT_TRUE(net::valid_create_block(*c.net_create));
         }
         for (const char* bad : {"", "a/b", "a\\b", "a:b", "a?b", "a*b", "a\"b", "a<b", "a>b", "a|b", ".hidden.lvl", "my.map", "x.txt", "caf\xC3\xA9"}) {
@@ -101,7 +101,8 @@ void run_room_bot_tests() {
         for (const auto& t : teams) {
             c = with({"--room-teams", t.first});
             ASSERT_TRUE(c.startup_error.empty() && c.net_create.has_value());
-            ASSERT_TRUE(c.net_create->team_a == t.second.first && c.net_create->team_b == t.second.second);
+            const uint8_t want_packed = (t.second.first == 255) ? uint8_t{0} : sim::pack_pair_2v2(static_cast<uint8_t>(t.second.first), static_cast<uint8_t>(t.second.second));
+            ASSERT_EQ(c.net_create->seat_teams, want_packed);
             ASSERT_TRUE(net::valid_create_block(*c.net_create));
         }
         for (const char* bad : {"0+0", "0+4", "4+0", "01", "0-1", "x+y", "0+1+2", "", "none"}) {
@@ -117,8 +118,7 @@ void run_room_bot_tests() {
         net::CreateBlock expect;
         expect.map_name = "SMALL.LVL";
         expect.seats = 3;
-        expect.team_a = 0;
-        expect.team_b = 1;
+        expect.seat_teams = sim::pack_pair_2v2(0, 1);
         expect.flags = net::kCreateLeaderStarts;
         c = with({"--room-leader-start", "--room-teams", "1+0", "--room-seats", "3", "--room-map", "small"});
         ASSERT_TRUE(c.startup_error.empty() && c.net_create.has_value() && *c.net_create == expect);
@@ -423,8 +423,8 @@ void run_room_bot_tests() {
             for (uint8_t seat = 0; seat < 4; ++seat) ASSERT_EQ(a->sim().alliance_of(seat), static_cast<uint8_t>(seat == 0 ? 2 : seat == 1 ? 3 : seat == 2 ? 0 : 1));
             ASSERT_EQ(a->sim().get_world_state().pending_invite_from[0], 255);                           // no invitation is left open (no dialog)
         }
-        ASSERT_EQ(leader.net()->start_info().team_a, 0);
-        ASSERT_EQ(guest.net()->start_info().team_b, 2);
+        ASSERT_EQ(leader.net()->start_info().seat_teams, sim::pack_pair_2v2(0, 2));
+        ASSERT_EQ(guest.net()->start_info().seat_teams, sim::pack_pair_2v2(0, 2));
         hall.step(kDialogMs + 1500);                                                                     // the match runs: the first tick, the News Flash
         const auto count_of = [](const std::string& text, const std::string& what) {
             size_t n = 0;
@@ -476,8 +476,8 @@ void run_room_bot_tests() {
             ASSERT_EQ(app.bots()->profile(3)->rate_milli_cps, ai::profile_for(ai::Level::Hard).rate_milli_cps);
             ASSERT_TRUE(ai::profile_for(ai::Level::Easy).rate_milli_cps != ai::profile_for(ai::Level::Hard).rate_milli_cps);
             ASSERT_TRUE(app.sim().get_player_name(2) == "Bot (Easy)" && app.sim().get_player_name(3) == "Bot (Hard)");
-            ASSERT_EQ(app.net()->start_info().team_a, 0);
-            ASSERT_EQ(bob.net.start_info().team_b, 2);
+            ASSERT_EQ(app.net()->start_info().seat_teams, sim::pack_pair_2v2(0, 2));
+            ASSERT_EQ(bob.net.start_info().seat_teams, sim::pack_pair_2v2(0, 2));
             ASSERT_EQ(app.sim().current_tick(), uint64_t{0});
             for (uint8_t seat = 0; seat < 4; ++seat) {
                 const uint8_t want = static_cast<uint8_t>(seat == 0 ? 2 : seat == 1 ? 3 : seat == 2 ? 0 : 1);
@@ -516,7 +516,7 @@ void run_room_bot_tests() {
             ASSERT_TRUE(duo.until([&]() { return app.state() == AppState::Playing && bob.net.phase() == net::NetGame::Phase::Playing && !bob.net.pregame_chat().empty(); }, 8000));
             ASSERT_TRUE(bob.net.pregame_chat().size() == 1 && bob.net.pregame_chat()[0].notice() && bob.net.pregame_chat()[0].text == text);
             for (uint8_t seat = 0; seat < 4; ++seat) ASSERT_TRUE(app.sim().alliance_of(seat) == sim::ALLIANCE_NONE && bob.sim.alliance_of(seat) == sim::ALLIANCE_NONE);
-            ASSERT_EQ(app.net()->start_info().team_a, net::kNoTeam);
+            ASSERT_EQ(app.net()->start_info().seat_teams, uint8_t{0});
             app.quit();
         }
     } TEST_END();
@@ -611,8 +611,7 @@ void run_room_bot_tests() {
             net::CreateBlock block;
             block.map_name = "TINY.LVL";
             block.seats = seats;
-            block.team_a = a;
-            block.team_b = b;
+            block.seat_teams = sim::pack_pair_2v2(a, b);
             return block;
         };
         {   // a room of four that its create block gives Green + Red; the leader's own choice (--teams) is Red + Blue, and its START seats two bots
@@ -651,7 +650,7 @@ void run_room_bot_tests() {
                 ASSERT_EQ(a->sim().current_tick(), uint64_t{0});
                 for (uint8_t seat = 0; seat < 4; ++seat) ASSERT_EQ(a->sim().alliance_of(seat), static_cast<uint8_t>(seat ^ 1u));
             }
-            ASSERT_TRUE(leader.net()->start_info().team_a == 0 && leader.net()->start_info().team_b == 1 && guest.net()->start_info().team_a == 0);
+            ASSERT_TRUE(leader.net()->start_info().seat_teams == sim::pack_pair_2v2(0, 1) && guest.net()->start_info().seat_teams == sim::pack_pair_2v2(0, 1));
             hall.step(kDialogMs + 1500);
             for (Application* a : {&leader, &guest}) {
                 const std::string log = a->hud().chat_transcript("t");
@@ -694,7 +693,7 @@ void run_room_bot_tests() {
                 ASSERT_EQ(e->current_tick(), uint64_t{0});
                 ASSERT_TRUE(e->alliance_of(0) == sim::ALLIANCE_NONE && e->alliance_of(1) == 2 && e->alliance_of(2) == 1 && e->alliance_of(3) == sim::ALLIANCE_NONE);
             }
-            ASSERT_TRUE(leader.net()->start_info().team_a == 1 && leader.net()->start_info().team_b == 2);
+            ASSERT_EQ(leader.net()->start_info().seat_teams, sim::pack_single_pair(1, 2));
             hall.step(kDialogMs + 1500);
             for (Application* a : {&leader, &guest}) {
                 const std::string log = a->hud().chat_transcript("t");

@@ -698,7 +698,7 @@ void run_bot_tests() {
         ASSERT_EQ(app.sim().roster_mask(), 0x0F);
         ASSERT_EQ(app.net()->start_info().mode, 1);
         ASSERT_EQ(bob.net.start_info().mode, 1);
-        ASSERT_TRUE(app.net()->start_info().team_a == 0 && bob.net.start_info().team_a == 0 && bob.net.start_info().team_b == 2);
+        ASSERT_TRUE(app.net()->start_info().seat_teams == sim::pack_pair_2v2(0, 2) && bob.net.start_info().seat_teams == sim::pack_pair_2v2(0, 2));
         ASSERT_TRUE(app.sim().game_mode() == sim::GameMode::Kills187 && bob.sim.game_mode() == sim::GameMode::Kills187);
         ASSERT_EQ(app.sim().current_tick(), uint64_t{0});
         for (uint8_t seat = 0; seat < 4; ++seat) {                                                                         // (Green + Red against Blue + Black: the same on the host's engine and on the guest's)

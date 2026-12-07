@@ -47,6 +47,16 @@ public:
               gl::GLuint shared_instance_vbo);
     void shutdown() noexcept;
 
+    /// Preloads all unique 3D item GLBs used on the current map plus standard gameplay props
+    /// (anthills, bombs, firewall, power-ups, flower droppers, bridges, lunchbox) so camera panning
+    /// incurs zero mid-frame GLB/PNG/mipmap upload stalls. Returns number of newly loaded models.
+    size_t preload_for_level(const ModelPackBundle& bundle,
+                             TextureLibrary3D& tex_lib,
+                             gl::GLuint shared_instance_vbo,
+                             const SceneLevelCache& level_cache,
+                             const ants::assets::AssetArchive* archive,
+                             const ants::sim::Grid* grid = nullptr);
+
     void collect(const ModelPackBundle& bundle,
                  TextureLibrary3D& tex_lib,
                  gl::GLuint shared_instance_vbo,

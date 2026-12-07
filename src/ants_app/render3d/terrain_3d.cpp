@@ -452,6 +452,8 @@ void TerrainRenderer3D::destroy_map_resources() noexcept {
     fog_bytes_.clear();
     scratch_fog_bytes_.clear();
     map_uploaded_ = fog_uploaded_ = false;
+    prebake_pending_ = false;
+    last_chunks_baked_ = 0u;
     last_sync_match_ms_ = UINT32_MAX;
     last_sync_fog_ = false;
     last_sync_level_set_ = false;
@@ -498,6 +500,8 @@ void TerrainRenderer3D::shutdown() noexcept {
 void TerrainRenderer3D::invalidate_map() noexcept {
     map_uploaded_ = false;
     fog_uploaded_ = false;
+    prebake_pending_ = false;
+    last_chunks_baked_ = 0u;
     last_sync_match_ms_ = UINT32_MAX;
     last_sync_fog_ = false;
     last_sync_level_set_ = false;
@@ -726,6 +730,7 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
                 }
             }
             for (ChunkSlot& s : lru_) { s.cx = -1; s.cy = -1; s.last_used = 0u; }
+            prebake_pending_ = (chunks_x_ * chunks_y_ <= kPrebakeMaxChunks);
             rebuild_pond_banks(grid);
             vram_bytes_ = static_vram_bytes_ + bank_vram_bytes_ +
                           static_cast<uint64_t>(cols) * static_cast<uint64_t>(rows) * 5ull +
@@ -843,6 +848,7 @@ void TerrainRenderer3D::bake_chunk_into_slot(int32_t cx, int32_t cy, int32_t slo
 void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float min_tz, float max_tz,
                                                uint64_t frame_id, gl::GLuint restore_fbo) {
     visible_chunks_.clear();
+    last_chunks_baked_ = 0u;
     if (cols_ == 0u || rows_ == 0u || mask_slots_allocated_ <= 0) return;
 
     const int32_t chunks_x = std::max<int32_t>(1, (static_cast<int32_t>(cols_) + kChunkTiles - 1) / kChunkTiles);
@@ -853,6 +859,24 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
     const int32_t cy1 = std::clamp(static_cast<int32_t>(std::floor(max_tz)) / kChunkTiles, 0, chunks_y - 1);
 
     bool baked_any = false;
+    if (prebake_pending_) {
+        prebake_pending_ = false;
+        const int32_t total_chunks = chunks_x * chunks_y;
+        if (total_chunks <= kPrebakeMaxChunks && total_chunks <= mask_slots_allocated_) {
+            int32_t slot = 0;
+            for (int32_t cy = 0; cy < chunks_y; ++cy) {
+                for (int32_t cx = 0; cx < chunks_x; ++cx) {
+                    bake_chunk_into_slot(cx, cy, slot);
+                    lru_[static_cast<size_t>(slot)].cx = cx;
+                    lru_[static_cast<size_t>(slot)].cy = cy;
+                    lru_[static_cast<size_t>(slot)].last_used = frame_id;
+                    ++slot;
+                    ++last_chunks_baked_;
+                }
+            }
+            baked_any = true;
+        }
+    }
     for (int32_t cy = cy0; cy <= cy1; ++cy) {
         for (int32_t cx = cx0; cx <= cx1; ++cx) {
             int32_t found = -1;
@@ -875,6 +899,7 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
                 lru_[static_cast<size_t>(found)].cx = cx;
                 lru_[static_cast<size_t>(found)].cy = cy;
                 baked_any = true;
+                ++last_chunks_baked_;
             }
             lru_[static_cast<size_t>(found)].last_used = frame_id;
             visible_chunks_.push_back(VisibleChunk{cx, cy, found});
@@ -995,6 +1020,7 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     prog.set_vec3("u_keyColor", lighting.key_color);   prog.set_vec3("u_fillColor", lighting.fill_color);
     prog.set_vec3("u_skyColor", lighting.sky_color);   prog.set_vec3("u_groundColor", lighting.ground_color);
     prog.set_vec3("u_gridColor", lighting.grid_color); prog.set_vec4("u_lightMix", lighting.light_mix);
+    prog.set_vec4("u_stormParams", lighting.storm_params);
 
     if (pass != 1) {
         float glw_data[32] = {}, glw_col[24] = {};
@@ -1061,5 +1087,7 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     if (pass == 2) { gl::depth_func(gl::kLess); gl::depth_mask(gl::kTrue); }
     return draws;
 }
+
+const char* TerrainRenderer3D::ground_fs_source() noexcept { return kTileGroundFs; }
 
 }  // namespace ants::app::render3d

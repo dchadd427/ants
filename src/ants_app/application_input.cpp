@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include "ants_app/application.hpp"
 #include "ants_app/tactical_ping.hpp"
@@ -383,7 +384,17 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
     if (we.event == SDL_WINDOWEVENT_SIZE_CHANGED || we.event == SDL_WINDOWEVENT_RESIZED || we.event == SDL_WINDOWEVENT_MAXIMIZED ||
         we.event == SDL_WINDOWEVENT_RESTORED) {
         if (renderer_ && window_) {
-            config_.fullscreen = (SDL_GetWindowFlags(window_) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0;
+            const uint32_t wf = SDL_GetWindowFlags(window_);
+            config_.fullscreen = (wf & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0;
+            if ((wf & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP) {
+                display_mode_ = game_menu::DisplayMode::Borderless;
+                last_fullscreen_mode_ = game_menu::DisplayMode::Borderless;
+            } else if ((wf & SDL_WINDOW_FULLSCREEN) != 0) {
+                display_mode_ = game_menu::DisplayMode::Fullscreen;
+                last_fullscreen_mode_ = game_menu::DisplayMode::Fullscreen;
+            } else {
+                display_mode_ = game_menu::DisplayMode::Windowed;
+            }
             renderer_->refit_canvas();                           // SDL's logical size applied again for the window's size now: the picture is scaled to what fits, centred
         }
         update_mouse_grab();
@@ -391,18 +402,66 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
 }
 
 void Application::choose_fullscreen() {
-    if (config_.fullscreen_given) {
+    const bool in_grid = config_.grid_cols > 0 && config_.grid_rows > 0;
+    resolution_w_ = 0;
+    resolution_h_ = 0;
+    if (config_.has_window_size) {
+        resolution_w_ = config_.window_w;
+        resolution_h_ = config_.window_h;
+    } else if (config_store_.has("resolution")) {
+        int32_t rw = 0;
+        int32_t rh = 0;
+        std::string why;
+        if (parse_window_size(config_store_.get_string("resolution", "", 24), rw, rh, why) && rw >= 640 && rh >= 480) {
+            resolution_w_ = rw;
+            resolution_h_ = rh;
+        }
+    }
+    if (config_.display_mode_given || config_.fullscreen_given) {
+        display_mode_ = config_.display_mode_given
+            ? config_.display_mode
+            : (config_.fullscreen ? game_menu::DisplayMode::Borderless : game_menu::DisplayMode::Windowed);
+        config_.fullscreen = (display_mode_ != game_menu::DisplayMode::Windowed);
         match_fullscreen_wanted_ = config_.fullscreen;
+        display_mode_explicit_ = true;
+    } else if (config_.fullscreen) {
+        display_mode_ = game_menu::DisplayMode::Borderless;
+        match_fullscreen_wanted_ = true;
+        display_mode_explicit_ = false;
+    } else if (config_store_.has("display_mode")) {
+        game_menu::DisplayMode parsed = game_menu::DisplayMode::Borderless;
+        if (game_menu::parse_display_mode(config_store_.get_string("display_mode", "", 16), parsed)) {
+            display_mode_ = parsed;
+            display_mode_explicit_ = true;
+            match_fullscreen_wanted_ = (display_mode_ != game_menu::DisplayMode::Windowed);
+            if (!in_grid && config_.screenshot_path.empty()) {
+                config_.fullscreen = match_fullscreen_wanted_;
+            }
+        } else {
+            match_fullscreen_wanted_ = config_store_.has("fullscreen")
+                ? (config_store_.get_string("fullscreen", "on", 8) != "off")
+                : true;
+            display_mode_ = match_fullscreen_wanted_ ? game_menu::DisplayMode::Borderless : game_menu::DisplayMode::Windowed;
+            display_mode_explicit_ = false;
+        }
     } else if (config_store_.has("fullscreen")) {
         match_fullscreen_wanted_ = config_store_.get_string("fullscreen", "on", 8) != "off";
+        display_mode_ = match_fullscreen_wanted_ ? game_menu::DisplayMode::Borderless : game_menu::DisplayMode::Windowed;
+        display_mode_explicit_ = false;
     } else {
         match_fullscreen_wanted_ = true;
+        display_mode_ = game_menu::DisplayMode::Borderless;
+        display_mode_explicit_ = false;
+    }
+    if (display_mode_ != game_menu::DisplayMode::Windowed) {
+        last_fullscreen_mode_ = display_mode_;
     }
 }
 
 void Application::apply_match_fullscreen(bool enter) {
 #if !defined(__EMSCRIPTEN__)
     if (window_ == nullptr || config_.headless) return;
+    if (display_mode_explicit_) return;                  // explicit display_mode applies consistently to both menus and matches
     const bool in_grid = config_.grid_cols > 0 && config_.grid_rows > 0;
     const bool fixed_window = in_grid || config_.has_window_size || !config_.screenshot_path.empty();
     const uint32_t flags = SDL_GetWindowFlags(window_);
@@ -411,6 +470,7 @@ void Application::apply_match_fullscreen(bool enter) {
         if (fixed_window || !match_fullscreen_wanted_ || sdl_fullscreen || os_fullscreen(window_)) return;
         SDL_SetWindowFullscreen(window_, SDL_WINDOW_FULLSCREEN_DESKTOP);
         config_.fullscreen = true;
+        display_mode_ = game_menu::DisplayMode::Borderless;
         auto_fullscreen_active_ = true;
         if (renderer_) renderer_->refit_canvas();
         update_mouse_grab();
@@ -420,12 +480,197 @@ void Application::apply_match_fullscreen(bool enter) {
         if (sdl_fullscreen) {
             SDL_SetWindowFullscreen(window_, 0);
             config_.fullscreen = false;
+            display_mode_ = game_menu::DisplayMode::Windowed;
             if (renderer_) renderer_->refit_canvas();
             update_mouse_grab();
         }
     }
 #else
     (void)enter;
+#endif
+}
+
+game_menu::DisplayMode Application::current_display_mode() const noexcept {
+#if defined(__EMSCRIPTEN__)
+    return page_fullscreen_ ? game_menu::DisplayMode::Borderless : game_menu::DisplayMode::Windowed;
+#else
+    if (config_.headless || window_ == nullptr) return display_mode_;
+    const uint32_t wf = SDL_GetWindowFlags(window_);
+    if ((wf & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP) return game_menu::DisplayMode::Borderless;
+    if ((wf & SDL_WINDOW_FULLSCREEN) != 0) return game_menu::DisplayMode::Fullscreen;
+    if (os_fullscreen(window_)) return game_menu::DisplayMode::Borderless;
+    return game_menu::DisplayMode::Windowed;
+#endif
+}
+
+void Application::refresh_display_resolutions() {
+    display_resolutions_.clear();
+    auto add_mode = [&](int32_t w, int32_t h, int32_t hz) {
+        if (w < 640 || h < 480) return;
+        for (auto& existing : display_resolutions_) {
+            if (existing.w == w && existing.h == h) {
+                if (hz > existing.refresh_hz) existing.refresh_hz = hz;
+                return;
+            }
+        }
+        display_resolutions_.push_back(DisplayResolution{w, h, hz});
+    };
+#if !defined(__EMSCRIPTEN__)
+    int display = (window_ != nullptr) ? SDL_GetWindowDisplayIndex(window_) : config_.display_index;
+    if (display < 0) display = 0;
+    SDL_DisplayMode desktop{};
+    if (SDL_GetDesktopDisplayMode(display, &desktop) == 0) {
+        add_mode(desktop.w, desktop.h, desktop.refresh_rate);
+    }
+    const int n = SDL_GetNumDisplayModes(display);
+    for (int i = 0; i < n; ++i) {
+        SDL_DisplayMode mode{};
+        if (SDL_GetDisplayMode(display, i, &mode) == 0) {
+            add_mode(mode.w, mode.h, mode.refresh_rate);
+        }
+    }
+#endif
+    if (display_resolutions_.size() <= 1) {
+        static constexpr DisplayResolution kPresets[] = {
+            {1920, 1080, 60}, {1600, 900, 60}, {1280, 720, 60}, {1024, 768, 60}, {800, 600, 60}
+        };
+        for (const auto& p : kPresets) add_mode(p.w, p.h, p.refresh_hz);
+    }
+    if (resolution_w_ >= 640 && resolution_h_ >= 480) {
+        add_mode(resolution_w_, resolution_h_, 60);
+    }
+    std::sort(display_resolutions_.begin(), display_resolutions_.end(), [](const DisplayResolution& a, const DisplayResolution& b) {
+        const int64_t area_a = static_cast<int64_t>(a.w) * static_cast<int64_t>(a.h);
+        const int64_t area_b = static_cast<int64_t>(b.w) * static_cast<int64_t>(b.h);
+        if (area_a != area_b) return area_a > area_b;
+        return a.w > b.w;
+    });
+}
+
+int Application::current_resolution_index() const {
+    if (display_resolutions_.empty()) return 0;
+    int32_t target_w = resolution_w_;
+    int32_t target_h = resolution_h_;
+#if !defined(__EMSCRIPTEN__)
+    if (current_display_mode() == game_menu::DisplayMode::Borderless && !config_.headless && window_ != nullptr) {
+        int display = SDL_GetWindowDisplayIndex(window_);
+        if (display < 0) display = std::max(0, config_.display_index);
+        SDL_DisplayMode desktop{};
+        if (SDL_GetDesktopDisplayMode(display, &desktop) == 0 && desktop.w >= 640 && desktop.h >= 480) {
+            target_w = desktop.w;
+            target_h = desktop.h;
+        }
+    }
+#endif
+    if ((target_w < 640 || target_h < 480) && window_ != nullptr) {
+        int ww = 0;
+        int wh = 0;
+        SDL_GetWindowSize(window_, &ww, &wh);
+        if (ww >= 640 && wh >= 480) {
+            target_w = ww;
+            target_h = wh;
+        }
+    }
+    for (size_t i = 0; i < display_resolutions_.size(); ++i) {
+        if (display_resolutions_[i].w == target_w && display_resolutions_[i].h == target_h) {
+            return static_cast<int>(i);
+        }
+    }
+    size_t best = 0;
+    int64_t best_dist = std::numeric_limits<int64_t>::max();
+    for (size_t i = 0; i < display_resolutions_.size(); ++i) {
+        const int64_t dw = static_cast<int64_t>(display_resolutions_[i].w) - target_w;
+        const int64_t dh = static_cast<int64_t>(display_resolutions_[i].h) - target_h;
+        const int64_t dist = dw * dw + dh * dh;
+        if (dist < best_dist) {
+            best_dist = dist;
+            best = i;
+        }
+    }
+    return static_cast<int>(best);
+}
+
+bool Application::apply_display_mode(game_menu::DisplayMode mode, int32_t w, int32_t h, bool persist) {
+#if defined(__EMSCRIPTEN__)
+    (void)mode;
+    (void)w;
+    (void)h;
+    (void)persist;
+    return false;
+#else
+    display_mode_ = mode;
+    if (mode != game_menu::DisplayMode::Windowed) last_fullscreen_mode_ = mode;
+    match_fullscreen_wanted_ = (mode != game_menu::DisplayMode::Windowed);
+    auto_fullscreen_active_ = false;
+    display_mode_explicit_ = true;
+    config_.fullscreen = match_fullscreen_wanted_;
+    menu_settings_.display_mode = mode;
+    menu_settings_.display_mode_explicit = true;
+    if (w >= 640 && h >= 480) {
+        resolution_w_ = w;
+        resolution_h_ = h;
+        menu_settings_.resolution = std::to_string(w) + "x" + std::to_string(h);
+    }
+    if (persist) {
+        menu_settings_.write(config_store_, game_menu::kDisplayMode);
+        if (w >= 640 && h >= 480) {
+            menu_settings_.write(config_store_, game_menu::kResolution);
+        }
+    }
+    if (window_ == nullptr || config_.headless) return true;
+
+    const uint32_t flags = SDL_GetWindowFlags(window_);
+    const bool sdl_fullscreen = (flags & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0;
+    if (!sdl_fullscreen && os_fullscreen(window_) && mode == game_menu::DisplayMode::Windowed) {
+        return true;                                     // macOS fullscreen Space: left via OS controls
+    }
+
+    int display = SDL_GetWindowDisplayIndex(window_);
+    if (display < 0) display = std::max(0, config_.display_index);
+    const bool in_grid = config_.grid_cols > 0 && config_.grid_rows > 0;
+
+    if (mode == game_menu::DisplayMode::Windowed) {
+        if (sdl_fullscreen) SDL_SetWindowFullscreen(window_, 0);
+        if (resolution_w_ >= 640 && resolution_h_ >= 480) {
+            SDL_SetWindowSize(window_, resolution_w_, resolution_h_);
+            if (!config_.has_window_pos && !in_grid) {
+                SDL_Rect area{0, 0, 0, 0};
+                if (SDL_GetDisplayUsableBounds(display, &area) == 0 || SDL_GetDisplayBounds(display, &area) == 0) {
+                    const int32_t cx = area.x + std::max(0, (area.w - resolution_w_) / 2);
+                    const int32_t cy = area.y + std::max(0, (area.h - resolution_h_) / 2);
+                    SDL_SetWindowPosition(window_, cx, cy);
+                }
+            }
+        }
+    } else if (mode == game_menu::DisplayMode::Borderless) {
+        if ((flags & SDL_WINDOW_FULLSCREEN_DESKTOP) != SDL_WINDOW_FULLSCREEN_DESKTOP) {
+            if (sdl_fullscreen) SDL_SetWindowFullscreen(window_, 0);
+            SDL_SetWindowFullscreen(window_, SDL_WINDOW_FULLSCREEN_DESKTOP);
+        }
+    } else {
+        if (sdl_fullscreen) SDL_SetWindowFullscreen(window_, 0);
+        if (resolution_w_ >= 640 && resolution_h_ >= 480) {
+            SDL_DisplayMode desired{}, closest{};
+            desired.w = resolution_w_;
+            desired.h = resolution_h_;
+            for (const auto& dr : display_resolutions_) {
+                if (dr.w == resolution_w_ && dr.h == resolution_h_) {
+                    desired.refresh_rate = dr.refresh_hz;
+                    break;
+                }
+            }
+            if (SDL_GetClosestDisplayMode(display, &desired, &closest) != nullptr) {
+                SDL_SetWindowDisplayMode(window_, &closest);
+            }
+        }
+        if (SDL_SetWindowFullscreen(window_, SDL_WINDOW_FULLSCREEN) != 0) {
+            SDL_SetWindowFullscreen(window_, SDL_WINDOW_FULLSCREEN_DESKTOP);
+            display_mode_ = game_menu::DisplayMode::Borderless;
+        }
+    }
+    if (renderer_) renderer_->refit_canvas();
+    update_mouse_grab();
+    return true;
 #endif
 }
 
@@ -479,17 +724,11 @@ bool Application::toggle_fullscreen() {
     const uint32_t flags = SDL_GetWindowFlags(window_);
     const bool sdl_fullscreen = (flags & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0;
     if (!sdl_fullscreen && !config_.headless && os_fullscreen(window_)) return true;      // a macOS fullscreen Space: the operating system's controls leave it, not SDL's flags
-    const bool now_full = !sdl_fullscreen;
-    SDL_SetWindowFullscreen(window_, now_full ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
-    config_.fullscreen = now_full;
-    match_fullscreen_wanted_ = now_full;
-    auto_fullscreen_active_ = now_full && state_ == AppState::Playing && !config_.fullscreen_given;
-    if (!config_.fullscreen_given) {
-        config_store_.set_string("fullscreen", now_full ? "on" : "off");
-    }
-    if (renderer_) renderer_->refit_canvas();
-    update_mouse_grab();                                  // (the size events that follow do it again)
-    return now_full;
+    const bool was_full = config_.headless ? config_.fullscreen : sdl_fullscreen;
+    const game_menu::DisplayMode target = was_full ? game_menu::DisplayMode::Windowed : last_fullscreen_mode_;
+    const bool persist = !config_.fullscreen_given && !config_.display_mode_given;
+    apply_display_mode(target, resolution_w_, resolution_h_, persist);
+    return target != game_menu::DisplayMode::Windowed;
 #endif
 }
 
@@ -529,6 +768,9 @@ WindowRect Application::initial_window_rect() const {
         if (config_.has_window_size) {
             r.w = config_.window_w;
             r.h = config_.window_h;
+        } else if (resolution_w_ >= 640 && resolution_h_ >= 480) {
+            r.w = resolution_w_;
+            r.h = resolution_h_;
         } else if (aspect_ != Aspect::Classic4x3) {
             SDL_Rect area{0, 0, 0, 0};
             const int display = std::max(0, config_.display_index);
@@ -574,6 +816,17 @@ void Application::apply_window_layout() {
     }
     if (config_.has_window_size) {
         SDL_SetWindowSize(window_, config_.window_w, config_.window_h);
+    } else if (resolution_w_ >= 640 && resolution_h_ >= 480) {
+        SDL_SetWindowSize(window_, resolution_w_, resolution_h_);
+        if (!config_.has_window_pos) {
+            int display = config_.display_index >= 0 ? config_.display_index : SDL_GetWindowDisplayIndex(window_);
+            if (display < 0) display = 0;
+            SDL_Rect area{0, 0, 0, 0};
+            if (SDL_GetDisplayUsableBounds(display, &area) == 0 || SDL_GetDisplayBounds(display, &area) == 0) {
+                SDL_SetWindowPosition(window_, area.x + std::max(0, (area.w - resolution_w_) / 2),
+                                      area.y + std::max(0, (area.h - resolution_h_) / 2));
+            }
+        }
     } else if (aspect_ != Aspect::Classic4x3) {
         // a game of another aspect opens at the largest scale in steps of 0.5 of its canvas that fits the usable area of the display (at least 1x), centred (window_layout.hpp). A game that
         // starts in fullscreen gets the same size: it is the window that Alt+Enter (or the macOS fullscreen button) gives back, and it has the canvas's shape, not the config's 4:3 one

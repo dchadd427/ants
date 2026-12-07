@@ -18,6 +18,8 @@ const path = require('path');
 const { spawn, execFileSync } = require('child_process');
 const { WebSocketServer } = require('ws');
 const { validMapName, findMapFileInDir } = require('../src/map_cache');
+const NameLetters = require('../../web/front/name_letters.js');
+const BotNames = require('../../web/front/bot_names.js');
 
 const ELECTRON_DIR = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(ELECTRON_DIR, '..');
@@ -68,6 +70,7 @@ const MIME_TYPES = {
   '.webp': 'image/webp',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.wasm': 'application/wasm',
@@ -282,7 +285,7 @@ function getPreviewCache3D(opts) {
       previewCache3DInstance = mod.createPreviewCache3D({
         repoRoot: (opts && opts.repoRoot) || REPO_ROOT,
         cacheDir: (opts && opts.cacheDir) || path.join(REPO_ROOT, '.local-server', 'previews_3d'),
-        size: 320,
+        size: 640,
         maxConcurrent: 1,
       });
     }
@@ -349,27 +352,35 @@ async function servePreview3DRequest(req, res, rawUrlSubpath, opts) {
     return send404();
   }
 
-  // 1. Instant static serve for pre-rendered official 3D previews
+  const requestedWebp = /\.webp$/i.test(decoded);
+
+  // 1. Instant static serve for pre-rendered 640x640 official 3D PNG previews
   const stem = extractPreview3DStem(decoded);
-  if (stem) {
+  if (stem && !requestedWebp) {
     const staticFile = resolveSafeSubpath(official3DDir, `preview_${stem}.png`);
     if (staticFile && sendImmutableImageFile(req, res, staticFile, 'image/png')) {
       return true;
     }
   }
 
-  // 2. On-demand cached 3D preview via preview_cache_3d.js
+  // 2. On-demand cached 640x640 3D preview via preview_cache_3d.js
   const mapName = resolvePreview3DMapName(decoded);
   if (!mapName) return send404();
 
   const cache = getPreviewCache3D(options);
   if (cache && typeof cache.getOrRenderPreview === 'function') {
     try {
-      const rendered = await cache.getOrRenderPreview(mapName);
+      const rendered = requestedWebp
+        ? await cache.getOrRenderPreview(mapName, { format: 'webp' })
+        : await cache.getOrRenderPreview(mapName);
       if (rendered && rendered.ok && typeof rendered.filePath === 'string' && rendered.filePath) {
-        if (sendImmutableImageFile(req, res, rendered.filePath, rendered.contentType || 'image/png')) {
+        const ct = rendered.contentType || (requestedWebp ? 'image/webp' : 'image/png');
+        if (sendImmutableImageFile(req, res, rendered.filePath, ct)) {
           return true;
         }
+      }
+      if (options.fallthroughOnMissing === true && rendered && rendered.code === 'MAP_NOT_FOUND') {
+        return false;
       }
     } catch (_err) {
       // Fall through cleanly to 404 so client <img onerror> falls back to legacy 2D preview.
@@ -470,9 +481,9 @@ async function resolveDiscordRole(userId, cfg) {
       return 'none';
     }
   }
-  const fallback = String(process.env.ANTS_HUB_DEV_ROLE || 'admin').trim().toLowerCase();
+  const fallback = String(process.env.ANTS_HUB_DEV_ROLE || 'none').trim().toLowerCase();
   if (fallback === 'admin' || fallback === 'mod' || fallback === 'none') return fallback;
-  return 'admin';
+  return 'none';
 }
 
 function httpsRequestJson(urlStr, options, bodyStr) {
@@ -696,6 +707,344 @@ function readRequestBody(req, maxBytes) {
   });
 }
 
+function readRequestBuffer(req, maxBytes, expectedLength, timeoutMs) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    let total = 0;
+    let settled = false;
+    const done = (result) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      try { req.destroy(); } catch (_err) {}
+      done({ ok: false, status: 400, error: 'body' });
+    }, Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 30000);
+    req.on('data', (chunk) => {
+      if (settled) return;
+      total += chunk.length;
+      if (total > maxBytes) {
+        done({ ok: false, status: 413, error: 'big' });
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (settled) return;
+      if (Number.isInteger(expectedLength) && total !== expectedLength) {
+        done({ ok: false, status: 400, error: 'body' });
+        return;
+      }
+      done({ ok: true, buffer: Buffer.concat(chunks, total) });
+    });
+    req.on('aborted', () => done({ ok: false, status: 400, error: 'body' }));
+    req.on('error', () => done({ ok: false, status: 400, error: 'body' }));
+  });
+}
+
+const DEV_IMG_MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+const DEV_IMG_PENDING_TTL_MS = 10 * 60 * 1000;
+const DEV_IMG_MAX_COUNT = 200;
+const DEV_IMG_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
+const DEV_IMG_MAX_PENDING_PER_USER = 3;
+const DEV_IMG_PATH_RE = /^\/hub\/img\/([0-9a-f]{32})(\.t)?\.(jpg|png|gif)$/;
+const ADMIN_PAGE_CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+const ADMIN_PAGE_PERMISSIONS =
+  'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()';
+const DEV_ADMIN_STATIC_ASSETS = new Set([
+  '/admin.css',
+  '/admin_analytics.css',
+  '/admin_page.js',
+  '/admin_bots.js',
+  '/admin_analytics.js',
+  '/admin_map_pick.js',
+]);
+const DEV_HUB_ADMIN_READS = new Set(['me', 'bans', 'mutes', 'hidden', 'imagesoff', 'modlog', 'status']);
+const DEV_HUB_ADMIN_POSTS = new Set(['ban', 'unban', 'mute', 'unmute', 'nopic', 'pic', 'noimages', 'images', 'del', 'analytics']);
+const DEV_ADMIN_ACCOUNT_RE = /^[!-~]{1,40}$/;
+const DEV_ADMIN_ID_SHAPED_RE = /^[0-9]{15,20}$/;
+const DEV_ADMIN_REF_RE = /^[0-9a-f]{16}$/;
+const DEV_GAME_VERSION = (() => {
+  try {
+    return fs.readFileSync(path.join(REPO_ROOT, 'VERSION'), 'utf8').trim() || '0.0.0-dev';
+  } catch (_err) {
+    return '0.0.0-dev';
+  }
+})();
+const DEV_BUILD_DATE = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+const DEV_BOT_ORIGINAL_MAPS = [
+  { file: 'TINY.LVL', name: 'TINY', group: 'original', width: 20, height: 20, players: 4, minutes: 10, places: 1, playable: true, random: true, checked: true },
+  { file: 'SMALL.LVL', name: 'SMALL', group: 'original', width: 31, height: 31, players: 4, minutes: 12, places: 1, playable: true, random: true, checked: true },
+  { file: 'MEDIUM.LVL', name: 'MEDIUM', group: 'original', width: 40, height: 40, players: 4, minutes: 15, places: 1, playable: true, random: true, checked: true },
+  { file: 'GAUNTLET.LVL', name: 'GAUNTLET', group: 'original', width: 60, height: 60, players: 4, minutes: 20, places: 1, playable: true, random: true, checked: true },
+  { file: 'TREASURE.LVL', name: 'TREASURE', group: 'original', width: 60, height: 60, players: 4, minutes: 20, places: 1, playable: true, random: true, checked: true },
+  { file: 'ISLANDS.LVL', name: 'ISLANDS', group: 'original', width: 60, height: 60, players: 4, minutes: 20, places: 1, playable: true, random: true, checked: true },
+];
+
+function renderDevAdminHtml() {
+  const raw = fs.readFileSync(path.join(REPO_ROOT, 'web', 'admin.html'), 'utf8');
+  return raw
+    .replace(/@@GAME_VERSION@@/g, DEV_GAME_VERSION)
+    .replace(/@@BUILD_ID@@/g, 'dev')
+    .replace(/@@BUILD_DATE@@/g, DEV_BUILD_DATE);
+}
+
+function readJsonBodyStrict(req, maxBytes) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    let total = 0;
+    let over = false;
+    req.on('data', (chunk) => {
+      if (over) return;
+      total += chunk.length;
+      if (total > maxBytes) {
+        over = true;
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (over) {
+        resolve({ ok: false, status: 413, error: 'body' });
+        return;
+      }
+      const text = Buffer.concat(chunks).toString('utf8').trim();
+      if (!text) {
+        resolve({ ok: false, status: 400, error: 'bad' });
+        return;
+      }
+      try {
+        const parsed = JSON.parse(text);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          resolve({ ok: false, status: 400, error: 'bad' });
+          return;
+        }
+        resolve({ ok: true, data: parsed });
+      } catch (_err) {
+        resolve({ ok: false, status: 400, error: 'bad' });
+      }
+    });
+    req.on('error', () => resolve({ ok: false, status: 400, error: 'body' }));
+  });
+}
+
+function buildDevAnalyticsReport(fromStr, toStr, startedSec, nowSec) {
+  const dateRe = /^(\d{4})-(\d{2})-(\d{2})$/;
+  const mf = dateRe.exec(String(fromStr || ''));
+  const mt = dateRe.exec(String(toStr || ''));
+  if (!mf || !mt) return null;
+  const fromUtc = Date.UTC(+mf[1], +mf[2] - 1, +mf[3]);
+  const toUtc = Date.UTC(+mt[1], +mt[2] - 1, +mt[3]);
+  const fd = new Date(fromUtc);
+  const td = new Date(toUtc);
+  if (
+    fd.getUTCFullYear() !== +mf[1] || fd.getUTCMonth() !== +mf[2] - 1 || fd.getUTCDate() !== +mf[3] ||
+    td.getUTCFullYear() !== +mt[1] || td.getUTCMonth() !== +mt[2] - 1 || td.getUTCDate() !== +mt[3]
+  ) {
+    return null;
+  }
+  const dayCount = Math.round((toUtc - fromUtc) / 86400000) + 1;
+  if (dayCount < 1 || dayCount > 400) return null;
+  const days = [];
+  for (let i = 0; i < dayCount; i++) {
+    const d = new Date(fromUtc + i * 86400000);
+    const day =
+      d.getUTCFullYear() + '-' +
+      String(d.getUTCMonth() + 1).padStart(2, '0') + '-' +
+      String(d.getUTCDate()).padStart(2, '0');
+    days.push({ day, visitors: 0, visits: 0, nt: 0, signups: 0, errors: 0, perf: {}, vers: {} });
+  }
+  return {
+    from: fromStr,
+    to: toStr,
+    days,
+    before: { visitors: 0, visits: 0, nt: 0, signups: 0, errors: 0 },
+    lists: {
+      visitors: 0,
+      visits: 0,
+      nt: 0,
+      new: 0,
+      returning: 0,
+      countries: {},
+      browsers: {},
+      systems: {},
+      devices: {},
+      langs: {},
+      widths: [0, 0, 0, 0, 0],
+      entry: {},
+      exit: {},
+      refs: {},
+      dur: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      dur_mid: 0,
+      dur_sum: 0,
+    },
+    errors: [],
+    counter: {
+      since: startedSec,
+      now: nowSec,
+      first_day: null,
+      last_at: null,
+      accepted_today: 0,
+      refused_today: 0,
+      crawlers_today: 0,
+      dropped_today: 0,
+      raw_days: 0,
+      oldest_raw: null,
+      geo: null,
+    },
+    untrusted: true,
+    untrusted_fields: ['lists.refs', 'errors'],
+  };
+}
+
+function parseImageBuffer(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) {
+    return { ok: false, status: 415, error: 'type' };
+  }
+  let ext = '';
+  let mime = '';
+  let w = 0;
+  let h = 0;
+  let anim = false;
+  let still = false;
+
+  // PNG: \x89PNG\r\n\x1a\n
+  if (
+    buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
+    buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a
+  ) {
+    if (buf.length < 24 || buf.toString('ascii', 12, 16) !== 'IHDR') {
+      return { ok: false, status: 422, error: 'bad' };
+    }
+    w = buf.readUInt32BE(16);
+    h = buf.readUInt32BE(20);
+    ext = 'png';
+    mime = 'image/png';
+    // Scan chunks before IDAT for acTL (animated PNG -> flattened still flag)
+    let pos = 8;
+    while (pos + 8 <= buf.length) {
+      const len = buf.readUInt32BE(pos);
+      const tag = buf.toString('ascii', pos + 4, pos + 8);
+      if (tag === 'acTL') {
+        still = true;
+        break;
+      }
+      if (tag === 'IDAT' || tag === 'IEND') break;
+      pos += 12 + len;
+    }
+  } else if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    // JPEG
+    ext = 'jpg';
+    mime = 'image/jpeg';
+    let pos = 2;
+    while (pos + 1 < buf.length) {
+      if (buf[pos] !== 0xff) {
+        pos++;
+        continue;
+      }
+      while (pos < buf.length && buf[pos] === 0xff) pos++;
+      if (pos >= buf.length) break;
+      const marker = buf[pos++];
+      if (marker === 0xd9 || marker === 0xda) break;
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue;
+      if (pos + 2 > buf.length) break;
+      const segLen = buf.readUInt16BE(pos);
+      if (segLen < 2 || pos + segLen > buf.length) break;
+      if (
+        (marker >= 0xc0 && marker <= 0xc3) ||
+        (marker >= 0xc5 && marker <= 0xc7) ||
+        (marker >= 0xc9 && marker <= 0xcb) ||
+        (marker >= 0xcd && marker <= 0xcf)
+      ) {
+        if (pos + 7 <= buf.length) {
+          h = buf.readUInt16BE(pos + 3);
+          w = buf.readUInt16BE(pos + 5);
+        }
+        break;
+      }
+      pos += segLen;
+    }
+  } else if (buf.toString('ascii', 0, 4) === 'GIF8') {
+    // GIF87a / GIF89a
+    const hdr = buf.toString('ascii', 0, 6);
+    if ((hdr !== 'GIF87a' && hdr !== 'GIF89a') || buf.length < 13) {
+      return { ok: false, status: 422, error: 'bad' };
+    }
+    w = buf.readUInt16LE(6);
+    h = buf.readUInt16LE(8);
+    ext = 'gif';
+    mime = 'image/gif';
+    const packed = buf[10];
+    let pos = 13 + ((packed & 0x80) ? 3 * (1 << ((packed & 0x07) + 1)) : 0);
+    let frames = 0;
+    while (pos < buf.length) {
+      const intro = buf[pos++];
+      if (intro === 0x3b) break;
+      if (intro === 0x2c) {
+        frames++;
+        if (frames > 100) return { ok: false, status: 422, error: 'frames' };
+        if (pos + 9 > buf.length) break;
+        const imgPacked = buf[pos + 8];
+        pos += 9;
+        if (imgPacked & 0x80) pos += 3 * (1 << ((imgPacked & 0x07) + 1));
+        if (pos >= buf.length) break;
+        pos++; // LZW min code size
+        while (pos < buf.length) {
+          const subLen = buf[pos++];
+          if (subLen === 0) break;
+          pos += subLen;
+        }
+      } else if (intro === 0x21) {
+        if (pos >= buf.length) break;
+        pos++; // extension label
+        while (pos < buf.length) {
+          const subLen = buf[pos++];
+          if (subLen === 0) break;
+          pos += subLen;
+        }
+      } else {
+        break;
+      }
+    }
+    anim = frames > 1;
+  } else if (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
+    if (buf.length < 20) return { ok: false, status: 422, error: 'bad' };
+    ext = 'png';
+    mime = 'image/webp';
+    const chunk = buf.toString('ascii', 12, 16);
+    if (chunk === 'VP8 ' && buf.length >= 30 && buf[23] === 0x9d && buf[24] === 0x01 && buf[25] === 0x2a) {
+      w = buf.readUInt16LE(26) & 0x3fff;
+      h = buf.readUInt16LE(28) & 0x3fff;
+    } else if (chunk === 'VP8L' && buf.length >= 25 && buf[20] === 0x2f) {
+      const bits = buf.readUInt32LE(21);
+      w = (bits & 0x3fff) + 1;
+      h = ((bits >> 14) & 0x3fff) + 1;
+    } else if (chunk === 'VP8X' && buf.length >= 30) {
+      still = Boolean(buf[20] & 0x02);
+      w = 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16));
+      h = 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16));
+    } else {
+      return { ok: false, status: 422, error: 'bad' };
+    }
+  } else {
+    return { ok: false, status: 415, error: 'type' };
+  }
+
+  if (!Number.isInteger(w) || !Number.isInteger(h) || w <= 0 || h <= 0) {
+    return { ok: false, status: 422, error: 'bad' };
+  }
+  if (w > 8192 || h > 8192 || w * h > 24000000) {
+    return { ok: false, status: 422, error: 'pixels' };
+  }
+  const scale = Math.min(1, 360 / Math.max(w, h));
+  const tw = Math.max(1, Math.min(360, Math.round(w * scale)));
+  const th = Math.max(1, Math.min(360, Math.round(h * scale)));
+  return { ok: true, ext, mime, w, h, tw, th, anim, still };
+}
+
 function waitForPort(port, pathToProbe, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   return new Promise((resolve) => {
@@ -788,10 +1137,200 @@ const DEV_DESKTOP_START_TTL_MS = 5 * 60 * 1000;
 const DEV_DESKTOP_PICKUP_TTL_MS = 60 * 1000;
 const DEV_DESKTOP_PENDING_MAX = 2000;
 const DEV_NAME_PASS_TTL_S = 120;
+const DEV_NICK_MIN = 3;
+const DEV_NICK_MAX = 16;
+const DEV_TAG_MIN = 2;
+const DEV_TAG_MAX = 5;
+const DEV_NICK_RAW_MAX = 64;
+const DEV_NICK_WAIT_SECONDS = 86400;
+const DEV_NICK_HOLD_SECONDS = 7 * 86400;
 const HEX_32_RE = /^[0-9a-f]{32}$/;
 const HEX_64_RE = /^[0-9a-f]{64}$/;
 const BEARER_32_RE = /^Bearer ([0-9a-f]{32})$/;
 const VALID_HERE_AT = new Set(['look', 'wait', 'play']);
+
+const NICK_SIGNS = new Set([' ', '.', '_', '-', "'"]);
+const NICK_FOLDED = {
+  '\u2018': "'", '\u2019': "'", '\u02bc': "'",
+  '\u2010': '-', '\u2011': '-', '\u2012': '-', '\u2013': '-', '\u2014': '-', '\u2015': '-',
+};
+const NICK_BLANKS_RE = /[\s\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/g;
+const LOOKALIKE_DIGIT_MAP = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', 'l': 'i' };
+const SCRIPT_LOOKALIKE_PAIRS = [
+  ['a', '\u0430\u0410\u03b1\u0391'], ['b', '\u0412\u0392\u042c\u044c'], ['c', '\u0441\u0421\u03f2\u03f9'],
+  ['d', '\u0501\u0500\u00d0\u00f0\u0110\u0111'], ['e', '\u0435\u0415\u03b5\u0395\u0417\u0437'], ['f', '\u03dc\u03dd'],
+  ['h', '\u043d\u041d\u04bb\u04ba\u0397\u0126\u0127'], ['i', '\u0456\u0406\u04cf\u04c0\u03b9\u0399\u0131'],
+  ['j', '\u0458\u0408'], ['k', '\u043a\u041a\u03ba\u039a\u0138'], ['m', '\u043c\u041c\u039c'],
+  ['n', '\u03b7\u039d\u043f\u014a\u014b'], ['o', '\u043e\u041e\u03bf\u039f\u00d8\u00f8'],
+  ['p', '\u0440\u0420\u03c1\u03a1\u00de\u00fe'], ['q', '\u051b'], ['r', '\u0433\u0413\u0490\u0491'],
+  ['s', '\u0455\u0405'], ['t', '\u0442\u0422\u03c4\u03a4\u0166\u0167'], ['u', '\u03bc\u03c5'],
+  ['v', '\u0475\u0474\u03bd'], ['w', '\u051d\u03c9'], ['x', '\u0445\u0425\u03c7\u03a7'],
+  ['y', '\u0443\u0423\u03a5\u03b3'], ['z', '\u0396'], ['l', '\u0141\u0142'],
+  ['ae', '\u00c6\u00e6'], ['oe', '\u0152\u0153'], ['ss', '\u00df'],
+];
+const SCRIPT_LOOKALIKE_MAP = new Map();
+for (const [latin, others] of SCRIPT_LOOKALIKE_PAIRS) {
+  for (const ch of others) SCRIPT_LOOKALIKE_MAP.set(ch, latin);
+}
+
+function writtenForm(name) {
+  const plain = String(name || '').normalize('NFKD').replace(/\p{M}+/gu, '');
+  return plain.toLowerCase().replace(/[ ._'-]/g, '');
+}
+
+function squashNick(name) {
+  const plain = String(name || '').normalize('NFKD').replace(/\p{M}+/gu, '');
+  let mapped = '';
+  for (const ch of plain) {
+    mapped += SCRIPT_LOOKALIKE_MAP.get(ch) || ch;
+  }
+  const stripped = mapped.toLowerCase().replace(/[ ._'\u02bb\u02bc\u00b7-]/g, '');
+  let out = '';
+  for (let i = 0; i < stripped.length; i++) {
+    const c = stripped[i];
+    out += LOOKALIKE_DIGIT_MAP[c] || c;
+  }
+  return out;
+}
+
+const HUB_TEXT_RESERVED = ['mod', 'admin', 'moderator', 'administrator', 'system', 'server', 'staff', 'ants', 'ants.bot', 'hub', 'everyone', 'here'];
+const NICK_RESERVED_EXTRA = ['owner', 'developer', 'dev', 'host', 'gm', 'guest', 'player', 'computer', 'anonymous', 'null', 'undefined', 'bot', 'bots', 'everyone', 'nobody', 'unknown'];
+const TAG_RESERVED_EXTRA = ['owner', 'dev', 'devs', 'team', 'gm', 'host', 'guest', 'everyone', 'unknown'];
+const HUB_TEXT_RESERVED_SET = new Set(HUB_TEXT_RESERVED);
+const HUB_TEXT_RESERVED_SQUASHED = new Set(HUB_TEXT_RESERVED.map(squashNick));
+const NICK_RESERVED_SQUASHED = new Set(NICK_RESERVED_EXTRA.map(squashNick));
+const TAG_RESERVED_EXACT = new Set([...HUB_TEXT_RESERVED, ...TAG_RESERVED_EXTRA]);
+const TAG_RESERVED_SQUASHED = new Set([...HUB_TEXT_RESERVED, ...TAG_RESERVED_EXTRA].map(squashNick));
+
+const { wholeWords: RUDE_WHOLE_WORDS, insideWords: RUDE_INSIDE_WORDS } = (() => {
+  const whole = new Set();
+  const inside = [];
+  const rudePath = path.join(REPO_ROOT, 'hub', 'rude_words.txt');
+  try {
+    if (fs.existsSync(rudePath)) {
+      const content = fs.readFileSync(rudePath, 'utf8');
+      for (const rawLine of content.split(/\r?\n/)) {
+        const w = rawLine.trim();
+        if (!w || w.startsWith('#')) continue;
+        if (w.startsWith('=')) whole.add(writtenForm(w.slice(1)));
+        else inside.push(writtenForm(w));
+      }
+    }
+  } catch (_err) {}
+  return { wholeWords: whole, insideWords: inside };
+})();
+
+function isRudeNick(name) {
+  const forms = [writtenForm(name), squashNick(name)];
+  for (const f of forms) {
+    if (RUDE_WHOLE_WORDS.has(f)) return true;
+    for (let i = 0; i < RUDE_INSIDE_WORDS.length; i++) {
+      if (f.includes(RUDE_INSIDE_WORDS[i])) return true;
+    }
+  }
+  return false;
+}
+
+function normalizeNickRaw(raw) {
+  if (typeof raw !== 'string') return null;
+  const pts = Array.from(raw);
+  if (pts.length > DEV_NICK_RAW_MAX) return null;
+  const nfc = raw.normalize('NFC');
+  let folded = '';
+  for (const ch of nfc) folded += NICK_FOLDED[ch] || ch;
+  return folded.replace(NICK_BLANKS_RE, ' ').trim();
+}
+
+function checkCharsAndAlphabets(name, allowSigns) {
+  const chars = Array.from(name);
+  const alphabets = new Set();
+  let otherBad = false;
+  let hasLetter = false;
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    const cp = ch.codePointAt(0);
+    const alpha = NameLetters.alphabetOf(cp);
+    if (alpha >= 0) {
+      hasLetter = true;
+      alphabets.add(alpha);
+      continue;
+    }
+    if (cp >= 0x30 && cp <= 0x39) continue;
+    if (allowSigns && NICK_SIGNS.has(ch)) continue;
+    if (/\p{L}/u.test(ch)) return { why: 'script', chars, alphabets, hasLetter };
+    otherBad = true;
+  }
+  if (otherBad) return { why: 'chars', chars, alphabets, hasLetter };
+  return { why: null, chars, alphabets, hasLetter };
+}
+
+function isNickLetterOrDigit(ch) {
+  const cp = ch.codePointAt(0);
+  return (cp >= 0x30 && cp <= 0x39) || NameLetters.alphabetOf(cp) >= 0;
+}
+
+function checkNickRules(raw) {
+  const name = normalizeNickRaw(raw);
+  if (name === null) return { ok: false, why: 'long', nick: null };
+  if (!name) return { ok: false, why: 'empty', nick: null };
+  const scan = checkCharsAndAlphabets(name, true);
+  if (scan.why) return { ok: false, why: scan.why, nick: null };
+  if (scan.chars.length < DEV_NICK_MIN) return { ok: false, why: 'short', nick: null };
+  if (scan.chars.length > DEV_NICK_MAX) return { ok: false, why: 'long', nick: null };
+  if (scan.alphabets.size > 1) return { ok: false, why: 'alphabets', nick: null };
+  if (!isNickLetterOrDigit(scan.chars[0]) || !isNickLetterOrDigit(scan.chars[scan.chars.length - 1])) {
+    return { ok: false, why: 'chars', nick: null };
+  }
+  if (!scan.hasLetter) return { ok: false, why: 'chars', nick: null };
+  for (let i = 0; i + 1 < scan.chars.length; i++) {
+    if (NICK_SIGNS.has(scan.chars[i]) && NICK_SIGNS.has(scan.chars[i + 1])) {
+      return { ok: false, why: 'chars', nick: null };
+    }
+  }
+  const sq = squashNick(name);
+  if (
+    HUB_TEXT_RESERVED_SET.has(name.toLowerCase()) ||
+    HUB_TEXT_RESERVED_SQUASHED.has(sq) ||
+    NICK_RESERVED_SQUASHED.has(sq) ||
+    /^guest[0-9]*$/.test(name.toLowerCase().replace(/[ ._'-]/g, ''))
+  ) {
+    return { ok: false, why: 'reserved', nick: null };
+  }
+  if (isRudeNick(name)) return { ok: false, why: 'rude', nick: null };
+  return { ok: true, why: null, nick: name };
+}
+
+function checkTagRules(raw, nickname) {
+  if (raw === null || raw === undefined || raw === '') {
+    return { ok: true, why: null, tag: '' };
+  }
+  const tag = normalizeNickRaw(raw);
+  if (tag === null) return { ok: false, why: 'long', tag: null };
+  if (!tag) return { ok: true, why: null, tag: '' };
+  const scan = checkCharsAndAlphabets(tag, false);
+  if (scan.why) return { ok: false, why: scan.why, tag: null };
+  if (scan.chars.length < DEV_TAG_MIN) return { ok: false, why: 'short', tag: null };
+  if (scan.chars.length > DEV_TAG_MAX) return { ok: false, why: 'long', tag: null };
+  if (scan.alphabets.size > 1) return { ok: false, why: 'alphabets', tag: null };
+  const capitals = tag.toUpperCase();
+  if (TAG_RESERVED_EXACT.has(capitals.toLowerCase())) {
+    return { ok: false, why: 'reserved', tag: null };
+  }
+  if (TAG_RESERVED_SQUASHED.has(squashNick(capitals))) {
+    return { ok: false, why: 'staff', tag: null };
+  }
+  if (isRudeNick(capitals)) {
+    return { ok: false, why: 'rude', tag: null };
+  }
+  if (BotNames.isReservedBotName(`[${capitals}] ${nickname || 'Name'}`)) {
+    return { ok: false, why: 'bot', tag: null };
+  }
+  return { ok: true, why: null, tag };
+}
+
+function formatShownNickTag(nick, tag) {
+  return tag ? `[${tag}] ${nick}` : nick;
+}
 
 function sha256Hex(value) {
   return crypto.createHash('sha256').update(String(value), 'ascii').digest('hex');
@@ -898,12 +1437,17 @@ function generateUserCode() {
   return `${raw.slice(0, 4)}-${raw.slice(4)}`;
 }
 
+function normalizeLoopbackAddress(addr) {
+  if (addr === '::1' || addr === '::ffff:127.0.0.1') return '127.0.0.1';
+  return addr;
+}
+
 function clientAddressOf(req) {
-  const peer = (req && req.socket && req.socket.remoteAddress) || '127.0.0.1';
-  const isLoopbackPeer = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
+  const peer = normalizeLoopbackAddress((req && req.socket && req.socket.remoteAddress) || '127.0.0.1');
+  const isLoopbackPeer = peer === '127.0.0.1';
   if (process.env.ANTS_DEV_TRUST_PROXY === '1' && isLoopbackPeer) {
     const xca = req && req.headers ? req.headers['x-client-address'] : '';
-    if (typeof xca === 'string' && xca.trim()) return xca.trim().slice(0, 64);
+    if (typeof xca === 'string' && xca.trim()) return normalizeLoopbackAddress(xca.trim().slice(0, 64));
   }
   return peer;
 }
@@ -1001,10 +1545,19 @@ function createDevHub(hubOpts) {
   const frameRefillMs = Number.isFinite(rateOpts.frameRefillMs) ? rateOpts.frameRefillMs : 200;
   const maxViolations = Number.isFinite(rateOpts.violations) ? rateOpts.violations : 20;
   const violationWindowMs = Number.isFinite(rateOpts.violationWindowMs) ? rateOpts.violationWindowMs : 60000;
-  const userProfiles = new Map(); // user -> { name, avatar, role }
+  const nameSaveLimiter = createRateMap(
+    Number.isFinite(rateOpts.nameSaveBurst) ? rateOpts.nameSaveBurst : 3,
+    Number.isFinite(rateOpts.nameSaveRefillMs) ? rateOpts.nameSaveRefillMs : 20000,
+    nowFn
+  );
+  const profilesPath = opts.persistProfiles === false
+    ? ''
+    : (typeof opts.profilesPath === 'string' ? opts.profilesPath : DEV_PROFILES_PATH);
+  const userProfiles = new Map(); // user -> { name, avatar, role, nick, tag, nickat }
+  const nickHolds = new Map(); // squashed -> { ownerLower, casefold, expSec }
   try {
-    if (fs.existsSync(DEV_PROFILES_PATH)) {
-      const saved = JSON.parse(fs.readFileSync(DEV_PROFILES_PATH, 'utf8'));
+    if (profilesPath && fs.existsSync(profilesPath)) {
+      const saved = JSON.parse(fs.readFileSync(profilesPath, 'utf8'));
       if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
         for (const [k, v] of Object.entries(saved)) {
           if (v && typeof v.name === 'string') {
@@ -1012,6 +1565,9 @@ function createDevHub(hubOpts) {
               name: v.name,
               avatar: typeof v.avatar === 'string' ? v.avatar : '',
               role: typeof v.role === 'string' ? v.role : 'dev',
+              nick: typeof v.nick === 'string' ? v.nick : '',
+              tag: typeof v.tag === 'string' ? v.tag : '',
+              nickat: Number.isFinite(v.nickat) ? Math.floor(v.nickat) : 0,
             });
           }
         }
@@ -1020,12 +1576,79 @@ function createDevHub(hubOpts) {
   } catch (_err) {}
 
   function saveUserProfiles() {
+    if (!profilesPath) return;
     try {
-      fs.mkdirSync(path.dirname(DEV_PROFILES_PATH), { recursive: true });
+      fs.mkdirSync(path.dirname(profilesPath), { recursive: true });
       const obj = {};
-      for (const [k, v] of userProfiles.entries()) obj[k] = v;
-      fs.writeFileSync(DEV_PROFILES_PATH, JSON.stringify(obj, null, 2), 'utf8');
+      const nowSec = Math.floor(nowFn() / 1000);
+      for (const [k, v] of userProfiles.entries()) {
+        const nickfree = v.nick && v.nickat + DEV_NICK_WAIT_SECONDS > nowSec ? v.nickat + DEV_NICK_WAIT_SECONDS : 0;
+        obj[k] = {
+          name: v.name,
+          avatar: v.avatar || '',
+          role: v.role || 'dev',
+          ...(v.nick ? { nick: v.nick, nickat: v.nickat || 0 } : {}),
+          ...(v.nick && v.tag ? { tag: v.tag } : {}),
+          ...(nickfree ? { nickfree } : {}),
+        };
+      }
+      fs.writeFileSync(profilesPath, JSON.stringify(obj, null, 2), 'utf8');
     } catch (_err) {}
+  }
+
+  function getProfileForAccount(user) {
+    if (!user) return null;
+    if (userProfiles.has(user)) return userProfiles.get(user);
+    const lower = String(user).toLowerCase();
+    for (const [k, v] of userProfiles.entries()) {
+      if (k.toLowerCase() === lower) return v;
+    }
+    return null;
+  }
+
+  function ensureProfileForAccount(user) {
+    let profile = getProfileForAccount(user);
+    if (!profile) {
+      profile = { name: user, avatar: '', role: 'dev', nick: '', tag: '', nickat: 0 };
+      userProfiles.set(user, profile);
+    }
+    return profile;
+  }
+
+  function effectiveDisplayNameOf(user) {
+    if (!user) return '';
+    const profile = getProfileForAccount(user);
+    return (profile && profile.nick) ? profile.nick : user;
+  }
+
+  function effectiveTagOf(user) {
+    if (!user) return '';
+    const profile = getProfileForAccount(user);
+    return (profile && profile.nick && profile.tag) ? profile.tag : '';
+  }
+
+  function findNickOwner(candidateNick, excludeUserLower) {
+    const sq = squashNick(candidateNick);
+    if (!sq) return null;
+    const nowSec = Math.floor(nowFn() / 1000);
+    for (const [acct, prof] of userProfiles.entries()) {
+      if (!prof || !prof.nick) continue;
+      const acctLower = acct.toLowerCase();
+      if (excludeUserLower && acctLower === excludeUserLower) continue;
+      if (squashNick(prof.nick) === sq) {
+        return { ownerLower: acctLower, casefold: prof.nick.toLowerCase() };
+      }
+    }
+    for (const [holdKey, hold] of nickHolds.entries()) {
+      if (!hold || hold.expSec <= nowSec) {
+        nickHolds.delete(holdKey);
+        continue;
+      }
+      if (holdKey === sq && (!excludeUserLower || hold.ownerLower !== excludeUserLower)) {
+        return { ownerLower: hold.ownerLower, casefold: hold.casefold };
+      }
+    }
+    return null;
   }
   const oauthStates = new Map(); // state -> { exp, pollKey, desktop }
   let nextMsgId = 1;
@@ -1040,12 +1663,118 @@ function createDevHub(hubOpts) {
     },
   ];
   const messageReactions = new Map(); // msgId -> Map<emoji, Set<userName>>
+  const hubStartedAtSec = Math.floor(nowFn() / 1000);
   const mutedUsers = new Map(); // lowercase name -> expiresAtMs
+  const muteMeta = new Map(); // lowercase name -> { ref, name, until, by, by_name }
   const bannedUsers = new Set(); // lowercase name
+  const banMeta = new Map(); // lowercase name -> { ref, name, at, by, by_name }
+  const hiddenPictures = new Map(); // lowercase name -> { ref, name }
+  const noimagesUsers = new Set(); // lowercase name
+  const noimagesMeta = new Map(); // lowercase name -> { ref, name, at, by, by_name }
+  const modlogEntries = []; // [{ at, action, actor, actor_name, target, target_name, detail }]
+  const adminCsrfKey = crypto.createHmac('sha256', Buffer.from(gateSecret, 'ascii')).update('ants-admin-server-csrf-v1', 'ascii').digest();
+  const hubCsrfKey = crypto.createHmac('sha256', Buffer.from(gateSecret, 'ascii')).update('ants-admin-csrf-v1', 'ascii').digest();
+  const devBotRotationDefaults = {
+    'highest-score': DEV_BOT_ORIGINAL_MAPS.map((m) => ({
+      file: m.file, name: m.name, group: m.group, width: m.width, height: m.height,
+      players: m.players, minutes: m.minutes, places: m.places, random: m.random, state: 'ok',
+    })),
+    '187': DEV_BOT_ORIGINAL_MAPS.filter((m) => m.file !== 'ISLANDS.LVL').map((m) => ({
+      file: m.file, name: m.name, group: m.group, width: m.width, height: m.height,
+      players: m.players, minutes: m.minutes, places: m.places, random: m.random, state: 'ok',
+    })),
+  };
+  const devBotRotationLists = {
+    'highest-score': devBotRotationDefaults['highest-score'].map((m) => ({ ...m })),
+    '187': devBotRotationDefaults['187'].map((m) => ({ ...m })),
+  };
+
+  function accountRefOf(user) {
+    if (!user) return '';
+    return crypto.createHmac('sha256', gateSecret).update('ref:' + String(user).toLowerCase(), 'utf8').digest('hex').slice(0, 16);
+  }
+
+  function makeAdminCsrf(sessionKey, ref) {
+    return crypto.createHmac('sha256', adminCsrfKey).update(`csrf1\0${sessionKey}\0${ref}`, 'ascii').digest('hex');
+  }
+
+  function makeHubCsrf(sessionKey, ref) {
+    return crypto.createHmac('sha256', hubCsrfKey).update(`csrf1\0${sessionKey}\0${ref}`, 'ascii').digest('hex');
+  }
+
+  function appendModlog(actorUser, action, targetUser, detail) {
+    modlogEntries.unshift({
+      at: Math.floor(nowFn() / 1000),
+      action: String(action || ''),
+      actor: actorUser ? accountRefOf(actorUser) : 'terminal',
+      actor_name: actorUser || '',
+      target: targetUser ? accountRefOf(targetUser) : '',
+      target_name: targetUser || '',
+      detail: detail !== undefined && detail !== null ? String(detail) : '',
+    });
+    if (modlogEntries.length > 500) modlogEntries.length = 500;
+  }
+
+  if (Array.isArray(opts.banned)) {
+    for (const u of opts.banned) {
+      if (typeof u === 'string' && u.trim()) {
+        const clean = u.trim();
+        const low = clean.toLowerCase();
+        bannedUsers.add(low);
+        banMeta.set(low, { ref: accountRefOf(clean), name: clean, at: hubStartedAtSec, by: 'command line', by_name: '' });
+      }
+    }
+  }
+  if (Array.isArray(opts.noimages)) {
+    for (const u of opts.noimages) {
+      if (typeof u === 'string' && u.trim()) {
+        const clean = u.trim();
+        const low = clean.toLowerCase();
+        noimagesUsers.add(low);
+        noimagesMeta.set(low, { ref: accountRefOf(clean), name: clean, at: hubStartedAtSec, by: 'command line', by_name: '' });
+      }
+    }
+  }
+  const runKeySecret = crypto.randomBytes(16).toString('hex');
+  const pendingImages = new Map(); // 32hex -> { id, ownerLower, ownerName, x, mime, w, h, tw, th, anim, still, bytes, createdAt }
+  const storedImages = new Map(); // 32hex -> { id, ownerLower, lineId, x, mime, w, h, tw, th, anim, bytes, createdAt }
   const roomColors = new Map(); // roomCode -> [hexOrEmpty x 4]
   const roomColorOwners = new Map(); // roomCode -> lowercase username
   let pinnedAnnouncement = null;
   let nextClientId = 1;
+
+  function authorKeyOf(user) {
+    if (!user) return '';
+    return crypto.createHmac('sha256', runKeySecret).update(String(user).toLowerCase(), 'utf8').digest('hex').slice(0, 12);
+  }
+
+  function prunePendingImages() {
+    const now = nowFn();
+    for (const [id, entry] of pendingImages.entries()) {
+      if (!entry || now - entry.createdAt >= DEV_IMG_PENDING_TTL_MS) {
+        pendingImages.delete(id);
+      }
+    }
+  }
+
+  function getImageStoreUsage() {
+    let count = pendingImages.size + storedImages.size;
+    let bytes = 0;
+    for (const entry of pendingImages.values()) bytes += entry && entry.bytes ? entry.bytes.length : 0;
+    for (const entry of storedImages.values()) bytes += entry && entry.bytes ? entry.bytes.length : 0;
+    return { count, bytes };
+  }
+
+  function deleteStoredImagesForLine(lineId, imgObj) {
+    if (imgObj && typeof imgObj.n === 'string') {
+      storedImages.delete(imgObj.n);
+    }
+    if (Number.isInteger(lineId) && lineId > 0) {
+      for (const [id, entry] of storedImages.entries()) {
+        if (entry && entry.lineId === lineId) storedImages.delete(id);
+      }
+    }
+  }
 
   function signSessionToken(token) {
     const sig = crypto.createHmac('sha256', cookieSecret).update(token, 'ascii').digest('hex').slice(0, 32);
@@ -1144,8 +1873,14 @@ function createDevHub(hubOpts) {
 
   function buildPlayPayload(user) {
     if (!user) return undefined;
-    const pass = makeNamePass(user, gateSecret, Math.floor(nowFn() / 1000));
-    return pass ? { name: user, pass } : { name: user };
+    if (bannedUsers.has(String(user).toLowerCase())) {
+      return { name: null };
+    }
+    const display = effectiveDisplayNameOf(user);
+    const tag = effectiveTagOf(user);
+    const playName = formatShownNickTag(display, tag);
+    const pass = makeNamePass(playName, gateSecret, Math.floor(nowFn() / 1000));
+    return pass ? { name: playName, pass } : { name: playName };
   }
 
   function recordStrike(ws, info) {
@@ -1178,7 +1913,11 @@ function createDevHub(hubOpts) {
     if (!lower) return [];
     const matched = [];
     for (const [peerWs, peerInfo] of clients.entries()) {
-      if (peerInfo.user && peerInfo.user.toLowerCase() === lower) {
+      if (!peerInfo.user) continue;
+      if (
+        peerInfo.user.toLowerCase() === lower ||
+        effectiveDisplayNameOf(peerInfo.user).toLowerCase() === lower
+      ) {
         matched.push([peerWs, peerInfo]);
       }
     }
@@ -1189,6 +1928,7 @@ function createDevHub(hubOpts) {
     const id = nextMsgId++;
     const at = Math.floor(nowFn() / 1000);
     const author = String(opts.who || opts.name || 'Player');
+    const loginUser = typeof opts.u === 'string' && opts.u ? opts.u : author;
     const entry = {
       id,
       who: author,
@@ -1196,14 +1936,32 @@ function createDevHub(hubOpts) {
       text: String(opts.text || ''),
       at,
     };
+    if (opts.tag) entry.tag = opts.tag;
     if (opts.role) entry.role = opts.role;
     if (opts.mod) entry.mod = true;
     if (opts.sys) entry.sys = true;
     if (opts.emote) entry.emote = true;
     if (opts.replyTo) entry.replyTo = opts.replyTo;
+    if (opts.k) entry.k = opts.k;
+    if (opts.img) entry.img = opts.img;
     chatHistory.push(entry);
-    if (chatHistory.length > MAX_CHAT_HISTORY) chatHistory.shift();
-    broadcast({ t: 'line', ...entry });
+    if (chatHistory.length > MAX_CHAT_HISTORY) {
+      const evicted = chatHistory.shift();
+      if (evicted && evicted.img) {
+        deleteStoredImagesForLine(evicted.id, evicted.img);
+      }
+    }
+    const baseFrame = { t: 'line', ...entry };
+    const encodedPublic = JSON.stringify(baseFrame);
+    const encodedStaff = !entry.sys ? JSON.stringify({ ...baseFrame, u: loginUser }) : encodedPublic;
+    for (const [peerWs, peerInfo] of clients.entries()) {
+      if (peerWs.readyState === peerWs.OPEN) {
+        try {
+          const staff = Boolean(peerInfo && peerInfo.user && isMod(roleOfUser(peerInfo.user)));
+          peerWs.send(staff ? encodedStaff : encodedPublic);
+        } catch (_err) {}
+      }
+    }
     return entry;
   }
 
@@ -1243,12 +2001,13 @@ function createDevHub(hubOpts) {
       sendWs(senderWs, { t: 'reply', c: 'w', r: 'nobody', text: `${target} is not online right now.` });
       return;
     }
-    const recipientName = recipientSockets[0][1].user;
+    const recipientName = effectiveDisplayNameOf(recipientSockets[0][1].user);
+    const senderName = effectiveDisplayNameOf(senderInfo.user);
     const cleanInvite = sanitizeRoomCode(inviteCodeRaw);
     const payload = {
       t: 'whisper',
       id: nextMsgId++,
-      from: senderInfo.user,
+      from: senderName,
       to: recipientName,
       text,
       at: Math.floor(Date.now() / 1000),
@@ -1277,15 +2036,72 @@ function createDevHub(hubOpts) {
 
   function roleOfUser(user) {
     if (!user) return 'none';
-    if (roleOverrides && typeof roleOverrides[user] === 'string') return roleOverrides[user];
+    if (roleOverrides) {
+      if (typeof roleOverrides[user] === 'string') return roleOverrides[user];
+      const lower = String(user).toLowerCase();
+      for (const [k, v] of Object.entries(roleOverrides)) {
+        if (k.toLowerCase() === lower && typeof v === 'string') return v;
+      }
+    }
     const profile = userProfiles.get(user);
     if (profile && typeof profile.role === 'string' && profile.role !== 'dev') return profile.role;
-    const fallback = String(opts.defaultRole || process.env.ANTS_HUB_DEV_ROLE || 'admin').trim().toLowerCase();
-    return fallback === 'admin' || fallback === 'mod' || fallback === 'none' ? fallback : 'admin';
+    const fallback = String(opts.defaultRole || process.env.ANTS_HUB_DEV_ROLE || 'none').trim().toLowerCase();
+    return fallback === 'owner' || fallback === 'admin' || fallback === 'mod' || fallback === 'none' ? fallback : 'none';
   }
 
   function isAdmin(role) { return role === 'admin' || role === 'owner'; }
   function isMod(role) { return role === 'mod' || isAdmin(role); }
+
+  function resolveModTarget(rawWord) {
+    const word = String(rawWord || '').trim();
+    if (!word) return { error: 'bad' };
+    const lineMatch = /^#([1-9][0-9]*)$/.exec(word);
+    if (lineMatch) {
+      const lineId = Number(lineMatch[1]);
+      const foundLine = chatHistory.find((entry) => entry && entry.id === lineId);
+      if (!foundLine) return { error: 'bad' };
+      if (foundLine.sys) return { error: 'power' };
+      return { user: foundLine.who || foundLine.name || '' };
+    }
+    const rowMatch = /^row:([1-9][0-9]*)$/i.exec(word);
+    if (rowMatch) {
+      const idx = Number(rowMatch[1]) - 1;
+      const players = buildPlayersList();
+      if (idx < 0 || idx >= players.length || !players[idx] || !players[idx].name) {
+        return { error: 'who' };
+      }
+      return { user: players[idx].name };
+    }
+    const lower = word.toLowerCase();
+    for (const peerInfo of clients.values()) {
+      if (
+        peerInfo.user &&
+        (peerInfo.user.toLowerCase() === lower || effectiveDisplayNameOf(peerInfo.user).toLowerCase() === lower)
+      ) {
+        return { user: peerInfo.user };
+      }
+    }
+    for (const [name, prof] of userProfiles.entries()) {
+      if (name.toLowerCase() === lower || (prof && prof.nick && prof.nick.toLowerCase() === lower)) {
+        return { user: name };
+      }
+    }
+    if (roleOverrides) {
+      for (const name of Object.keys(roleOverrides)) {
+        if (name.toLowerCase() === lower) return { user: name };
+      }
+    }
+    for (let i = chatHistory.length - 1; i >= 0; i--) {
+      const h = chatHistory[i];
+      if (h && !h.sys && typeof h.who === 'string' && h.who.toLowerCase() === lower) {
+        return { user: h.who };
+      }
+    }
+    if (noimagesUsers.has(lower)) {
+      return { user: word };
+    }
+    return { error: 'who' };
+  }
 
   function pruneOAuthStates() {
     const now = nowFn();
@@ -1301,16 +2117,27 @@ function createDevHub(hubOpts) {
 
   function buildYouPayload(user) {
     if (!user) return null;
-    const profile = userProfiles.get(user);
+    const profile = getProfileForAccount(user);
     const resolvedRole = roleOfUser(user);
-    if (profile) {
-      return {
-        name: profile.name,
-        role: resolvedRole,
-        ...(profile.avatar ? { avatar: profile.avatar } : {}),
-      };
-    }
-    return { name: user, role: resolvedRole };
+    const lower = String(user).toLowerCase();
+    const imgState = noimagesUsers.has(lower) ? 'off' : 'on';
+    const k = authorKeyOf(user);
+    const nowSec = Math.floor(nowFn() / 1000);
+    const hasNick = Boolean(profile && profile.nick);
+    const nickAt = hasNick && Number.isFinite(profile.nickat) ? profile.nickat : 0;
+    const nickFree = hasNick && nickAt + DEV_NICK_WAIT_SECONDS > nowSec ? nickAt + DEV_NICK_WAIT_SECONDS : 0;
+    const tag = hasNick && profile.tag ? profile.tag : '';
+    const displayName = hasNick ? profile.nick : (profile ? profile.name : user);
+    return {
+      name: displayName,
+      role: resolvedRole,
+      k,
+      img: imgState,
+      ...(profile && profile.avatar ? { avatar: profile.avatar } : {}),
+      ...(hasNick ? { nick: profile.nick, nickat: nickAt } : {}),
+      ...(nickFree ? { nickfree: nickFree } : {}),
+      ...(tag ? { tag } : {}),
+    };
   }
 
   function formatHubMapLabel(rawMap) {
@@ -1361,9 +2188,12 @@ function createDevHub(hubOpts) {
         }
       }
 
+      const displayName = effectiveDisplayNameOf(info.user);
+      const displayTag = effectiveTagOf(info.user);
       const entry = {
-        name: info.user,
-        role: (profile && profile.role) || 'dev',
+        name: displayName,
+        ...(displayTag ? { tag: displayTag } : {}),
+        role: roleOfUser(info.user),
         ...(profile && profile.avatar ? { avatar: profile.avatar } : {}),
         at: rawAt || 'home',
         state: playerState,
@@ -1416,6 +2246,7 @@ function createDevHub(hubOpts) {
     const rows = players.map((p, idx) => ({
       i: idx + 1,
       name: p.name,
+      ...(p.tag ? { tag: p.tag } : {}),
       at: p.state || 'look',
       role: p.role || 'none',
       ...(isMod(p.role) ? { mod: true } : {}),
@@ -1458,10 +2289,19 @@ function createDevHub(hubOpts) {
       colorRoom: '',
       pingMs: null,
       frames: createTokenBucket(frameBurst, frameRefillMs, nowFn),
+      nameChecks: createTokenBucket(
+        Number.isFinite(rateOpts.nameCheckBurst) ? rateOpts.nameCheckBurst : 12,
+        Number.isFinite(rateOpts.nameCheckRefillMs) ? rateOpts.nameCheckRefillMs : 250,
+        nowFn
+      ),
       strikes: [],
     };
     clients.set(ws, info);
 
+    const welcomeIsStaff = Boolean(user && isMod(roleOfUser(user)));
+    const welcomeHistory = chatHistory.slice(-MAX_CHAT_HISTORY).map((h) =>
+      welcomeIsStaff && h && !h.sys ? { ...h, u: h.who || h.name } : h
+    );
     sendWs(ws, {
       t: 'welcome',
       v: 1,
@@ -1470,7 +2310,7 @@ function createDevHub(hubOpts) {
       you: buildYouPayload(user),
       online: clients.size,
       players: buildPlayersList(),
-      history: chatHistory.slice(-MAX_CHAT_HISTORY),
+      history: welcomeHistory,
       pin: pinnedAnnouncement,
     });
     broadcastPresence();
@@ -1500,6 +2340,131 @@ function createDevHub(hubOpts) {
       }
       if (msg.t === 'you') {
         sendWs(ws, { t: 'you', you: buildYouPayload(info.user) });
+        return;
+      }
+      if (msg.t === 'name') {
+        const r = msg.r === undefined ? 0 : msg.r;
+        const rawNick = msg.nick;
+        const rawTag = msg.tag === undefined ? '' : msg.tag;
+        const isGuest = msg.guest === undefined ? false : msg.guest;
+        const isSave = msg.save === undefined ? false : msg.save;
+        if (
+          typeof r !== 'number' || !Number.isInteger(r) || r < 0 || r >= 0x80000000 ||
+          typeof rawNick !== 'string' || typeof rawTag !== 'string' ||
+          typeof isGuest !== 'boolean' || typeof isSave !== 'boolean'
+        ) {
+          sendWs(ws, { t: 'err', code: 'bad' });
+          recordStrike(ws, info);
+          return;
+        }
+        if (isGuest && isSave) {
+          sendWs(ws, { t: 'err', code: 'bad' });
+          recordStrike(ws, info);
+          return;
+        }
+        if (!isGuest && !info.user) {
+          sendWs(ws, { t: 'err', code: 'login' });
+          recordStrike(ws, info);
+          return;
+        }
+        if (!info.nameChecks.take(1)) {
+          sendWs(ws, { t: 'name', r, ok: false, why: 'rate', ...(isGuest ? {} : { saved: false }) });
+          return;
+        }
+        if (isGuest) {
+          const checked = checkNickRules(rawNick);
+          if (!checked.ok) {
+            sendWs(ws, { t: 'name', r, ok: false, nick: { ok: false, why: checked.why }, tag: null, shown: null });
+            return;
+          }
+          const owner = findNickOwner(checked.nick, '');
+          if (owner) {
+            sendWs(ws, { t: 'name', r, ok: false, nick: { ok: false, why: 'lookalike' }, tag: null, shown: null });
+            return;
+          }
+          sendWs(ws, { t: 'name', r, ok: true, nick: { ok: true }, tag: null, shown: `${checked.nick} (Guest)` });
+          return;
+        }
+
+        const lowerAcct = info.user.toLowerCase();
+        const nowSec = Math.floor(nowFn() / 1000);
+        if (isSave && bannedUsers.has(lowerAcct)) {
+          sendWs(ws, { t: 'name', r, ok: false, why: 'banned', saved: false });
+          return;
+        }
+        if (isSave && !nameSaveLimiter.take(lowerAcct)) {
+          sendWs(ws, { t: 'name', r, ok: false, why: 'rate', saved: false });
+          return;
+        }
+
+        const existingProf = getProfileForAccount(info.user);
+        const existingNick = existingProf && existingProf.nick ? existingProf.nick : '';
+        const existingNickAt = existingProf && Number.isFinite(existingProf.nickat) ? existingProf.nickat : 0;
+
+        let nickField;
+        let newNick = null;
+        const nickCheck = checkNickRules(rawNick);
+        if (!nickCheck.ok) {
+          nickField = { ok: false, why: nickCheck.why };
+        } else if (existingNick && existingNick === nickCheck.nick) {
+          nickField = { ok: true };
+          newNick = existingNick;
+        } else {
+          const owner = findNickOwner(nickCheck.nick, lowerAcct);
+          if (owner) {
+            nickField = { ok: false, why: owner.casefold === nickCheck.nick.toLowerCase() ? 'taken' : 'lookalike' };
+          } else if (existingNick && existingNickAt + DEV_NICK_WAIT_SECONDS > nowSec) {
+            nickField = { ok: false, why: 'soon', until: existingNickAt + DEV_NICK_WAIT_SECONDS };
+          } else {
+            nickField = { ok: true };
+            newNick = nickCheck.nick;
+          }
+        }
+
+        let tagField;
+        let newTag = null;
+        if (newNick || existingNick) {
+          const tagCheck = checkTagRules(rawTag, newNick || existingNick);
+          if (tagCheck.ok) {
+            tagField = { ok: true };
+            newTag = tagCheck.tag;
+          } else {
+            tagField = { ok: false, why: tagCheck.why };
+          }
+        } else if (!rawTag) {
+          tagField = { ok: true };
+          newTag = '';
+        } else {
+          tagField = { ok: false, why: 'nick' };
+        }
+
+        const ok = Boolean(nickField.ok && tagField.ok);
+        const shown = ok ? formatShownNickTag(newNick, newTag || '') : null;
+        let saved = false;
+        if (ok && isSave) {
+          const prof = ensureProfileForAccount(info.user);
+          if (existingNick && existingNick !== newNick) {
+            nickHolds.set(squashNick(existingNick), {
+              ownerLower: lowerAcct,
+              casefold: existingNick.toLowerCase(),
+              expSec: nowSec + DEV_NICK_HOLD_SECONDS,
+            });
+          }
+          const nextNickAt = existingNick && existingNick === newNick ? existingNickAt : nowSec;
+          prof.nick = newNick;
+          prof.tag = newTag || '';
+          prof.nickat = nextNickAt;
+          saveUserProfiles();
+          saved = true;
+        }
+        sendWs(ws, { t: 'name', r, ok, nick: nickField, tag: tagField, shown, saved });
+        if (saved) {
+          const updatedYou = buildYouPayload(info.user);
+          for (const [peerWs] of findSocketsForUser(info.user)) {
+            sendWs(peerWs, { t: 'you', you: updatedYou });
+          }
+          broadcastPresence();
+        }
         return;
       }
       if (msg.t === 'who') {
@@ -1668,15 +2633,35 @@ function createDevHub(hubOpts) {
         broadcast({ t: 'react', id: msgId, reactions: serialized });
         return;
       }
-      if (msg.t === 'say') {
+      if (msg.t === 'delimg') {
         if (!info.user) {
           sendWs(ws, { t: 'err', code: 'login' });
           recordStrike(ws, info);
           return;
         }
-        const rawText = typeof msg.text === 'string' ? msg.text.replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 300) : '';
-        if (!rawText) {
-          sendWs(ws, { t: 'err', code: 'empty' });
+        const lineId = msg.id;
+        if (typeof lineId !== 'number' || !Number.isInteger(lineId) || lineId <= 0) {
+          sendWs(ws, { t: 'err', code: 'bad' });
+          recordStrike(ws, info);
+          return;
+        }
+        const idx = chatHistory.findIndex((entry) => entry && entry.id === lineId);
+        const found = idx !== -1 ? chatHistory[idx] : null;
+        if (!found || !found.img || found.k !== authorKeyOf(info.user)) {
+          sendWs(ws, { t: 'err', code: 'bad' });
+          recordStrike(ws, info);
+          return;
+        }
+        chatHistory.splice(idx, 1);
+        messageReactions.delete(lineId);
+        deleteStoredImagesForLine(lineId, found.img);
+        broadcast({ t: 'del', id: lineId });
+        return;
+      }
+      if (msg.t === 'say') {
+        if (!info.user) {
+          sendWs(ws, { t: 'err', code: 'login' });
+          recordStrike(ws, info);
           return;
         }
         const lowerUser = info.user.toLowerCase();
@@ -1689,16 +2674,40 @@ function createDevHub(hubOpts) {
           sendWs(ws, { t: 'err', code: 'muted' });
           return;
         }
+        const hasImg = msg.img !== undefined && msg.img !== null;
+        let imgId = '';
+        if (hasImg) {
+          if (typeof msg.img !== 'string' || !HEX_32_RE.test(msg.img)) {
+            sendWs(ws, { t: 'err', code: 'bad' });
+            recordStrike(ws, info);
+            return;
+          }
+          if (noimagesUsers.has(lowerUser)) {
+            sendWs(ws, { t: 'err', code: 'img' });
+            return;
+          }
+          imgId = msg.img;
+        }
+        const rawText = typeof msg.text === 'string' ? msg.text.replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 300) : '';
+        if (!rawText && !hasImg) {
+          sendWs(ws, { t: 'err', code: 'empty' });
+          return;
+        }
 
         const role = roleOfUser(info.user);
         const replyTo = sanitizeReplyTo(msg.replyTo);
         if (rawText.startsWith('/') && !rawText.startsWith('//')) {
+          if (hasImg) {
+            sendWs(ws, { t: 'err', code: 'bad' });
+            recordStrike(ws, info);
+            return;
+          }
           const parts = rawText.slice(1).trim().split(/\s+/);
           const cmd = (parts[0] || '').toLowerCase();
           const argRest = rawText.slice(1 + cmd.length).trim();
           if (cmd === 'help') {
             const cmds = isAdmin(role)
-              ? '/help, /me ACTION, /w NAME MSG, /invite NAME [CODE], /pin TEXT, /unpin, /announce MSG, /mute NAME MIN, /unmute NAME, /kick NAME, /rename NAME [NEW], /inspect NAME, /del ID, /ban NAME, /unban NAME, /mutes, /bans'
+              ? '/help, /me ACTION, /w NAME MSG, /invite NAME [CODE], /pin TEXT, /unpin, /announce MSG, /mute NAME MIN, /unmute NAME, /kick NAME, /rename NAME [NEW], /inspect NAME, /del ID, /noimages NAME, /images NAME, /ban NAME, /unban NAME, /mutes, /bans'
               : isMod(role)
               ? '/help, /me ACTION, /w NAME MSG, /invite NAME [CODE], /pin TEXT, /unpin, /announce MSG, /mute NAME MIN, /unmute NAME, /kick NAME, /rename NAME [NEW], /inspect NAME, /del ID, /mutes'
               : '/help, /me ACTION, /w NAME MSG, /invite NAME [CODE]';
@@ -1716,7 +2725,9 @@ function createDevHub(hubOpts) {
               return;
             }
             recordAndBroadcastLine({
-              name: info.user,
+              name: effectiveDisplayNameOf(info.user),
+              tag: effectiveTagOf(info.user),
+              u: info.user,
               text: argRest.slice(0, 280),
               role,
               mod: isMod(role),
@@ -1777,10 +2788,12 @@ function createDevHub(hubOpts) {
               return;
             }
             const idx = chatHistory.findIndex((entry) => entry && entry.id === targetId);
-            if (idx !== -1) chatHistory.splice(idx, 1);
+            const removed = idx !== -1 ? chatHistory.splice(idx, 1)[0] : null;
             messageReactions.delete(targetId);
+            deleteStoredImagesForLine(targetId, removed && removed.img);
             broadcast({ t: 'del', id: targetId });
-            sendWs(ws, { t: 'ok', action: 'del', text: `Deleted message #${targetId}.` });
+            appendModlog(info.user, removed && removed.img ? 'del_img' : 'del', removed && !removed.sys ? (removed.who || removed.name || '') : '', String(targetId));
+            sendWs(ws, { t: 'ok', c: 'del', action: 'del', text: `Deleted message #${targetId}.` });
             return;
           }
           if (cmd === 'mute' && isMod(role)) {
@@ -1795,7 +2808,16 @@ function createDevHub(hubOpts) {
               sendWs(ws, { t: 'reply', c: 'mute', r: 'self', text: 'You cannot mute yourself.' });
               return;
             }
-            mutedUsers.set(target.toLowerCase(), Date.now() + mins * 60 * 1000);
+            const expMs = nowFn() + mins * 60 * 1000;
+            mutedUsers.set(target.toLowerCase(), expMs);
+            muteMeta.set(target.toLowerCase(), {
+              ref: accountRefOf(target),
+              name: target,
+              until: Math.floor(expMs / 1000),
+              by: accountRefOf(info.user),
+              by_name: info.user,
+            });
+            appendModlog(info.user, 'mute', target, String(mins));
             sendWs(ws, { t: 'ok', action: 'mute', text: `Muted ${target} for ${mins} min.` });
             return;
           }
@@ -1807,6 +2829,8 @@ function createDevHub(hubOpts) {
               return;
             }
             mutedUsers.delete(target.toLowerCase());
+            muteMeta.delete(target.toLowerCase());
+            appendModlog(info.user, 'unmute', target, '');
             sendWs(ws, { t: 'ok', action: 'unmute', text: `Unmuted ${target}.` });
             return;
           }
@@ -1840,23 +2864,42 @@ function createDevHub(hubOpts) {
           }
           if (cmd === 'rename' && isMod(role)) {
             const parsed = parseSlashTargetArgs(argRest);
-            const target = parsed.target;
-            if (!target) {
-              sendWs(ws, { t: 'reply', c: 'rename', r: 'usage', text: 'Usage: /rename NAME [NEW_NAME]' });
+            const rawTarget = parsed.target;
+            if (!rawTarget) {
+              sendWs(ws, { t: 'reply', c: 'rename', r: 'usage', text: 'Usage: /rename NAME' });
               return;
             }
-            const nextName = sanitizeUsername(parsed.rest) || `Player_${Math.floor(1000 + Math.random() * 9000)}`;
-            const matched = findSocketsForUser(target);
-            if (!matched.length) {
-              sendWs(ws, { t: 'reply', c: 'rename', r: 'nobody', text: `User ${target} is not online.` });
+            const resolved = resolveModTarget(rawTarget);
+            if (resolved.error) {
+              sendWs(ws, { t: 'err', code: resolved.error });
               return;
             }
-            for (const [clientWs, clientInfo] of matched) {
-              clientInfo.user = nextName;
-              sendWs(clientWs, { t: 'you', you: buildYouPayload(nextName) });
+            const targetUser = resolved.user;
+            const targetLower = targetUser.toLowerCase();
+            const prof = getProfileForAccount(targetUser);
+            const hadNickOrTag = Boolean(prof && (prof.nick || prof.tag));
+            if (prof) {
+              prof.nick = '';
+              prof.tag = '';
+              prof.nickat = 0;
+              saveUserProfiles();
+            }
+            for (const [holdKey, hold] of nickHolds.entries()) {
+              if (hold && hold.ownerLower === targetLower) nickHolds.delete(holdKey);
+            }
+            const refreshedYou = buildYouPayload(targetUser);
+            for (const [clientWs] of findSocketsForUser(targetUser)) {
+              sendWs(clientWs, { t: 'you', you: refreshedYou });
             }
             broadcastPresence();
-            sendWs(ws, { t: 'ok', action: 'rename', text: `Renamed ${target} to ${nextName}.` });
+            sendWs(ws, {
+              t: 'ok',
+              c: 'rename',
+              action: 'rename',
+              text: hadNickOrTag
+                ? `Cleared nickname and clan tag for ${targetUser}.`
+                : `Reset name for ${targetUser}.`,
+            });
             return;
           }
           if (cmd === 'inspect' && isMod(role)) {
@@ -1891,6 +2934,57 @@ function createDevHub(hubOpts) {
             });
             return;
           }
+          if ((cmd === 'noimages' || cmd === 'images') && isAdmin(role)) {
+            const parsed = parseSlashTargetArgs(argRest);
+            const rawTarget = parsed.target;
+            if (!rawTarget || parsed.rest) {
+              sendWs(ws, { t: 'err', code: 'bad' });
+              return;
+            }
+            const resolved = resolveModTarget(rawTarget);
+            if (resolved.error) {
+              sendWs(ws, { t: 'err', code: resolved.error });
+              return;
+            }
+            const targetUser = resolved.user;
+            const targetLower = targetUser.toLowerCase();
+            if (targetLower === lowerUser || isAdmin(roleOfUser(targetUser))) {
+              sendWs(ws, { t: 'err', code: 'power' });
+              return;
+            }
+            if (cmd === 'noimages') {
+              if (noimagesUsers.has(targetLower)) {
+                sendWs(ws, { t: 'err', code: 'bad' });
+                return;
+              }
+              noimagesUsers.add(targetLower);
+              noimagesMeta.set(targetLower, {
+                ref: accountRefOf(targetUser),
+                name: targetUser,
+                at: Math.floor(nowFn() / 1000),
+                by: accountRefOf(info.user),
+                by_name: info.user,
+              });
+              appendModlog(info.user, 'noimages', targetUser, '');
+              for (const [peerWs, peerInfo] of findSocketsForUser(targetUser)) {
+                sendWs(peerWs, { t: 'you', you: buildYouPayload(peerInfo.user) });
+              }
+              sendWs(ws, { t: 'ok', c: 'noimages', action: 'noimages', text: `Revoked image posting for ${targetUser}.` });
+              return;
+            }
+            if (!noimagesUsers.has(targetLower)) {
+              sendWs(ws, { t: 'err', code: 'bad' });
+              return;
+            }
+            noimagesUsers.delete(targetLower);
+            noimagesMeta.delete(targetLower);
+            appendModlog(info.user, 'images', targetUser, '');
+            for (const [peerWs, peerInfo] of findSocketsForUser(targetUser)) {
+              sendWs(peerWs, { t: 'you', you: buildYouPayload(peerInfo.user) });
+            }
+            sendWs(ws, { t: 'ok', c: 'images', action: 'images', text: `Restored image posting for ${targetUser}.` });
+            return;
+          }
           if (cmd === 'ban' && isAdmin(role)) {
             const parsed = parseSlashTargetArgs(argRest);
             const target = parsed.target;
@@ -1903,6 +2997,14 @@ function createDevHub(hubOpts) {
               return;
             }
             bannedUsers.add(target.toLowerCase());
+            banMeta.set(target.toLowerCase(), {
+              ref: accountRefOf(target),
+              name: target,
+              at: Math.floor(nowFn() / 1000),
+              by: accountRefOf(info.user),
+              by_name: info.user,
+            });
+            appendModlog(info.user, 'ban', target, '');
             for (const [clientWs] of findSocketsForUser(target)) {
               try { clientWs.close(4003, 'Banned'); } catch (_err) {}
             }
@@ -1917,6 +3019,8 @@ function createDevHub(hubOpts) {
               return;
             }
             bannedUsers.delete(target.toLowerCase());
+            banMeta.delete(target.toLowerCase());
+            appendModlog(info.user, 'unban', target, '');
             sendWs(ws, { t: 'ok', action: 'unban', text: `Unbanned ${target}.` });
             return;
           }
@@ -1930,19 +3034,62 @@ function createDevHub(hubOpts) {
         }
 
         const text = rawText.startsWith('//') ? rawText.slice(1) : rawText;
-        const rl = chatLimiter.check(info.user, text);
+        let attachedPending = null;
+        if (hasImg) {
+          prunePendingImages();
+          const pend = pendingImages.get(imgId);
+          if (!pend || pend.ownerLower !== lowerUser || nowFn() - pend.createdAt >= DEV_IMG_PENDING_TTL_MS) {
+            sendWs(ws, { t: 'err', code: 'imgid' });
+            return;
+          }
+          attachedPending = pend;
+        }
+        const rl = chatLimiter.check(info.user, hasImg ? `\0${imgId}` : text);
         if (rl !== 'ok') {
           sendWs(ws, { t: 'err', code: 'rate' });
           return;
         }
-        recordAndBroadcastLine({
-          name: info.user,
+        let imgMeta = null;
+        if (attachedPending) {
+          pendingImages.delete(attachedPending.id);
+          imgMeta = {
+            n: attachedPending.id,
+            x: attachedPending.x,
+            w: attachedPending.w,
+            h: attachedPending.h,
+            tw: attachedPending.tw,
+            th: attachedPending.th,
+            ...(attachedPending.anim ? { a: 1 } : {}),
+          };
+        }
+        const lineEntry = recordAndBroadcastLine({
+          name: effectiveDisplayNameOf(info.user),
+          tag: effectiveTagOf(info.user),
+          u: info.user,
           text,
           role,
           mod: isMod(role),
-          emote: msg.emote === true,
+          emote: !hasImg && msg.emote === true,
           replyTo,
+          k: authorKeyOf(info.user),
+          img: imgMeta,
         });
+        if (attachedPending) {
+          storedImages.set(attachedPending.id, {
+            id: attachedPending.id,
+            ownerLower: attachedPending.ownerLower,
+            lineId: lineEntry.id,
+            x: attachedPending.x,
+            mime: attachedPending.mime,
+            w: attachedPending.w,
+            h: attachedPending.h,
+            tw: attachedPending.tw,
+            th: attachedPending.th,
+            anim: attachedPending.anim,
+            bytes: attachedPending.bytes,
+            createdAt: attachedPending.createdAt,
+          });
+        }
       }
     });
 
@@ -2030,8 +3177,9 @@ function createDevHub(hubOpts) {
 </html>`;
   }
 
-  function renderLoginHtml(currentUser) {
+  function renderLoginHtml(currentUser, nextParam) {
     const presets = ['DevAlice', 'DevBob', 'DevCharlie', 'TestPlayer'];
+    const nextInput = nextParam === 'admin' ? '<input type="hidden" name="next" value="admin" />' : '';
     const presetButtons = presets
       .map(
         (name) =>
@@ -2065,9 +3213,11 @@ function createDevHub(hubOpts) {
     <h1>Instant Dev Sign-In</h1>
     <p>${currentUser ? `Currently signed in as <strong>${escapeHtml(currentUser)}</strong>.` : 'Pick a test identity or enter any username to sign into the local Dev Hub.'}</p>
     <form method="POST" action="/hub/login">
+      ${nextInput}
       <div class="presets">${presetButtons}</div>
     </form>
     <form method="POST" action="/hub/login" class="row">
+      ${nextInput}
       <input type="text" name="user" maxlength="24" placeholder="Custom username..." required autofocus />
       <button type="submit" class="primary">Sign In</button>
     </form>
@@ -2098,6 +3248,44 @@ function createDevHub(hubOpts) {
 </html>`;
   }
 
+  const ERROR_PAGE_CSP =
+    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+  function renderErrorHtml(title, detail) {
+    const safeTitle = escapeHtml(title || 'Sign-in error');
+    const safeDetail = detail
+      ? `<p>${escapeHtml(detail)}</p>`
+      : '<p>Return to Ants &amp; Uncles and try signing in again.</p>';
+    return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>${safeTitle} — Ants &amp; Uncles</title>
+<style>
+  body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:#0c121a; color:#eef3f8; display:flex; align-items:center; justify-content:center; min-height:100vh; text-align:center; }
+  .card { max-width:420px; background:#141d29; border:1px solid rgba(242,118,108,.48); border-radius:12px; padding:24px 32px; box-shadow:0 16px 40px rgba(0,0,0,.45); }
+  h1 { margin:0 0 8px; font-size:18px; color:#f6a868; }
+  p { margin:0; font-size:13px; color:#9eb0c4; line-height:1.45; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>${safeTitle}</h1>
+    ${safeDetail}
+  </div>
+</body>
+</html>`;
+  }
+
+  function sendErrorHtml(req, res, status, title, detail, extraHeaders = {}) {
+    sendHtml(req, res, status, renderErrorHtml(title, detail), {
+      'Content-Security-Policy': ERROR_PAGE_CSP,
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'no-referrer',
+      ...extraHeaders,
+    });
+  }
+
   function renderDoneHtml(user) {
     return `<!doctype html>
 <html lang="en">
@@ -2116,7 +3304,17 @@ function createDevHub(hubOpts) {
     <h1>Signed in as ${escapeHtml(user)}</h1>
     <p>Closing popup... You can close this window if it stays open.</p>
   </div>
-  <script>try { window.close(); } catch (e) {}</script>
+  <script>
+    try {
+      if (typeof BroadcastChannel === 'function') {
+        var bc = new BroadcastChannel('ants_hub_auth');
+        bc.postMessage({ t: 'auth-done' });
+        bc.close();
+      }
+    } catch (e) {}
+    try { localStorage.setItem('ants_hub_auth_ts', String(Date.now())); } catch (e) {}
+    try { window.close(); } catch (e) {}
+  </script>
 </body>
 </html>`;
   }
@@ -2319,6 +3517,148 @@ function createDevHub(hubOpts) {
       return true;
     }
 
+    if (pathname === '/hub/img/up') {
+      if (parsedUrl.search) {
+        sendJson(req, res, 404, { error: 'not_found' });
+        return true;
+      }
+      if (req.method !== 'POST') {
+        sendJson(req, res, 405, { error: 'method' }, { Allow: 'POST' });
+        return true;
+      }
+      const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+      const secFetchSite = typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'].trim().toLowerCase() : '';
+      if (!isAllowedDevOrigin(origin, req) || secFetchSite !== 'same-origin') {
+        sendJson(req, res, 403, { error: 'origin' });
+        return true;
+      }
+      const ctype = String(req.headers['content-type'] || '').trim().toLowerCase();
+      const xImg = String(req.headers['x-ants-image'] || '').trim();
+      if (ctype !== 'application/octet-stream' || xImg !== '1') {
+        sendJson(req, res, 415, { error: 'type' });
+        return true;
+      }
+      if (!cookieSession || !cookieSession.user || cookieSession.kind !== 'web') {
+        sendJson(req, res, 401, { error: 'login' });
+        return true;
+      }
+      const lowerUploader = cookieSession.user.toLowerCase();
+      const muteExp = mutedUsers.get(lowerUploader) || 0;
+      if (bannedUsers.has(lowerUploader) || muteExp > nowFn() || noimagesUsers.has(lowerUploader)) {
+        sendJson(req, res, 403, { error: 'images' });
+        return true;
+      }
+      const rawCl = req.headers['content-length'];
+      const clStr = typeof rawCl === 'string' ? rawCl.trim() : '';
+      if (req.headers['transfer-encoding'] !== undefined || !/^\d{1,15}$/.test(clStr)) {
+        sendJson(req, res, 411, { error: 'length' });
+        return true;
+      }
+      const declaredLen = Number(clStr);
+      if (!Number.isInteger(declaredLen) || declaredLen < 1) {
+        sendJson(req, res, 411, { error: 'length' });
+        return true;
+      }
+      if (declaredLen > DEV_IMG_MAX_UPLOAD_BYTES) {
+        sendJson(req, res, 413, { error: 'big' });
+        return true;
+      }
+      prunePendingImages();
+      let userPending = 0;
+      for (const entry of pendingImages.values()) {
+        if (entry && entry.ownerLower === lowerUploader) userPending++;
+      }
+      if (userPending >= DEV_IMG_MAX_PENDING_PER_USER) {
+        sendJson(req, res, 429, { error: 'rate' }, { 'Retry-After': '20' });
+        return true;
+      }
+      const usage = getImageStoreUsage();
+      if (usage.count >= DEV_IMG_MAX_COUNT || usage.bytes + declaredLen > DEV_IMG_MAX_TOTAL_BYTES) {
+        sendJson(req, res, 503, { error: 'full' });
+        return true;
+      }
+      const bodyRes = await readRequestBuffer(req, DEV_IMG_MAX_UPLOAD_BYTES, declaredLen, 30000);
+      if (!bodyRes.ok) {
+        sendJson(req, res, bodyRes.status || 400, { error: bodyRes.error || 'body' });
+        return true;
+      }
+      const parsedImg = parseImageBuffer(bodyRes.buffer);
+      if (!parsedImg.ok) {
+        sendJson(req, res, parsedImg.status || 415, { error: parsedImg.error || 'type' });
+        return true;
+      }
+      if (bannedUsers.has(lowerUploader) || noimagesUsers.has(lowerUploader)) {
+        sendJson(req, res, 403, { error: 'images' });
+        return true;
+      }
+      const id = crypto.randomBytes(16).toString('hex');
+      pendingImages.set(id, {
+        id,
+        ownerLower: lowerUploader,
+        ownerName: cookieSession.user,
+        x: parsedImg.ext,
+        mime: parsedImg.mime,
+        w: parsedImg.w,
+        h: parsedImg.h,
+        tw: parsedImg.tw,
+        th: parsedImg.th,
+        anim: parsedImg.anim,
+        still: parsedImg.still,
+        bytes: bodyRes.buffer,
+        createdAt: nowFn(),
+      });
+      sendJson(req, res, 200, {
+        id,
+        w: parsedImg.w,
+        h: parsedImg.h,
+        x: parsedImg.ext,
+        anim: parsedImg.anim,
+        still: parsedImg.still,
+      });
+      return true;
+    }
+
+    if (pathname.startsWith('/hub/img/')) {
+      if (parsedUrl.search) {
+        sendJson(req, res, 404, { error: 'not_found' });
+        return true;
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        sendJson(req, res, 405, { error: 'method' }, { Allow: 'GET, HEAD' });
+        return true;
+      }
+      const m = DEV_IMG_PATH_RE.exec(pathname);
+      if (!m) {
+        sendJson(req, res, 404, { error: 'not_found' });
+        return true;
+      }
+      const secFetchSite = typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'].trim().toLowerCase() : '';
+      if (secFetchSite === 'cross-site' || secFetchSite === 'same-site') {
+        sendJson(req, res, 403, { error: 'origin' });
+        return true;
+      }
+      const [, imgId, thumbPart, reqExt] = m;
+      const entry = storedImages.get(imgId);
+      const isThumb = Boolean(thumbPart);
+      if (!entry || (isThumb ? reqExt !== 'jpg' : reqExt !== entry.x)) {
+        sendJson(req, res, 404, { error: 'not_found' });
+        return true;
+      }
+      addCorsHeaders(req, res);
+      res.writeHead(200, {
+        'Content-Type': entry.mime,
+        'Content-Length': entry.bytes.length,
+        'Cache-Control': 'private, no-cache',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
+        'Cross-Origin-Resource-Policy': 'same-origin',
+        'Referrer-Policy': 'no-referrer',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      if (req.method === 'HEAD') res.end();
+      else res.end(entry.bytes);
+      return true;
+    }
+
     if (pathname === '/hub/me') {
       const you = buildYouPayload(currentUser);
       sendJson(req, res, 200, {
@@ -2358,11 +3698,11 @@ function createDevHub(hubOpts) {
 
     if (pathname === '/hub/callback') {
       if (!rateLogin.take(addr)) {
-        sendHtml(req, res, 429, renderDoneHtml('Too many tries, wait a minute'));
+        sendErrorHtml(req, res, 429, 'Too many tries', 'Wait a minute and start sign-in again.');
         return true;
       }
       if (!discordCfg.enabled) {
-        sendHtml(req, res, 400, renderDoneHtml('Discord OAuth is not configured'));
+        sendErrorHtml(req, res, 400, 'Discord OAuth is not configured', 'Configure Discord credentials or use dev sign-in.');
         return true;
       }
       const errParam = parsedUrl.searchParams.get('error');
@@ -2375,6 +3715,9 @@ function createDevHub(hubOpts) {
       if (state) oauthStates.delete(state);
 
       if (errParam || !code || !validState) {
+        console.warn(
+          `[dev_stack] /hub/callback rejected: err=${JSON.stringify(errParam)} hasCode=${Boolean(code)} hasState=${Boolean(state)} hasCookieState=${Boolean(cookieState)} stateMatch=${Boolean(state && cookieState && state === cookieState)} hasStateEntry=${Boolean(stateEntry)} host=${JSON.stringify(req.headers.host || '')}`
+        );
         sendHtml(
           req,
           res,
@@ -2433,7 +3776,15 @@ function createDevHub(hubOpts) {
             : '';
 
         const resolvedRole = await resolveDiscordRole(userId, discordCfg);
-        const profile = { name: displayName, avatar: avatarUrl, role: resolvedRole };
+        const existingProf = getProfileForAccount(displayName);
+        const profile = {
+          name: displayName,
+          avatar: avatarUrl,
+          role: resolvedRole,
+          nick: existingProf && existingProf.nick ? existingProf.nick : '',
+          tag: existingProf && existingProf.tag ? existingProf.tag : '',
+          nickat: existingProf && Number.isFinite(existingProf.nickat) ? existingProf.nickat : 0,
+        };
         userProfiles.set(displayName, profile);
         saveUserProfiles();
         if (stateEntry && stateEntry.desktop && stateEntry.pollKey) {
@@ -2450,13 +3801,14 @@ function createDevHub(hubOpts) {
           return true;
         }
         const sessionToken = createSessionForUser(displayName, 'web');
+        const nextLocation = stateEntry && stateEntry.next === '/admin' ? '/admin' : '/hub/done';
         addCorsHeaders(req, res);
         res.writeHead(302, {
           'Set-Cookie': [
             `${COOKIE_NAME}=${signSessionToken(sessionToken)}; Path=/; Max-Age=604800; HttpOnly; SameSite=Lax`,
             `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`,
           ],
-          Location: '/hub/done',
+          Location: nextLocation,
           'Cache-Control': 'no-store',
         });
         res.end();
@@ -2479,21 +3831,22 @@ function createDevHub(hubOpts) {
 
     if (pathname === '/hub/login/confirm') {
       if (parsedUrl.search) {
-        sendHtml(req, res, 404, renderDoneHtml('Not found'));
+        sendErrorHtml(req, res, 404, 'Not found');
         return true;
       }
       if (req.method !== 'POST') {
-        sendHtml(req, res, 405, renderDoneHtml('Method not allowed'), { Allow: 'POST' });
+        sendErrorHtml(req, res, 405, 'Method not allowed', 'Use the confirmation form to sign in.', { Allow: 'POST' });
         return true;
       }
       if (!rateLogin.take(addr)) {
-        sendHtml(req, res, 429, renderDoneHtml('Too many tries, wait a minute'));
+        sendErrorHtml(req, res, 429, 'Too many tries', 'Wait a minute and start sign-in again.');
         return true;
       }
       const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
       const secFetchSite = typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'].trim().toLowerCase() : '';
       if (!isAllowedDevOrigin(origin, req) || (secFetchSite && secFetchSite !== 'same-origin')) {
-        sendHtml(req, res, 403, renderDoneHtml('Forbidden origin'));
+        console.warn(`[dev_stack] Rejected /hub/login/confirm (403 Forbidden origin): origin=${JSON.stringify(origin)} sec-fetch-site=${JSON.stringify(secFetchSite)} host=${JSON.stringify(req.headers.host || '')} localPort=${req.socket && req.socket.localPort}`);
+        sendErrorHtml(req, res, 403, 'Forbidden origin', 'Start sign-in directly from Ants & Uncles.');
         return true;
       }
       const rawBody = await readRequestBody(req, 512);
@@ -2517,9 +3870,14 @@ function createDevHub(hubOpts) {
         confirmEntry.codeKey === codeKey
       );
       if (!validCsrf) {
-        sendHtml(req, res, 403, renderDoneHtml('Confirmation expired or invalid'), {
-          'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`,
-        });
+        sendErrorHtml(
+          req,
+          res,
+          403,
+          'Confirmation expired or invalid',
+          'This confirmation link was already used or expired. Return to Ants & Uncles and start sign-in again.',
+          { 'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax` }
+        );
         return true;
       }
 
@@ -2527,9 +3885,14 @@ function createDevHub(hubOpts) {
       const codeEntry = desktopCodes.get(codeKey);
       desktopCodes.delete(codeKey);
       if (!codeEntry || codeEntry.exp <= nowFn() || codeEntry.addr !== addr || !desktopPolls.has(codeEntry.pollKey)) {
-        sendHtml(req, res, 400, renderDoneHtml('That login has run out'), {
-          'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`,
-        });
+        sendErrorHtml(
+          req,
+          res,
+          400,
+          'That login has run out',
+          'Return to Ants & Uncles and start sign-in again.',
+          { 'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax` }
+        );
         return true;
       }
 
@@ -2548,6 +3911,7 @@ function createDevHub(hubOpts) {
         res.writeHead(302, {
           'Set-Cookie': `${OAUTH_STATE_COOKIE}=${state}; Path=/; Max-Age=600; HttpOnly; SameSite=Lax`,
           Location: authUrl.toString(),
+          'Referrer-Policy': 'no-referrer',
           'Cache-Control': 'no-store',
         });
         res.end();
@@ -2556,34 +3920,61 @@ function createDevHub(hubOpts) {
 
       const chosen = sanitizeUsername(params.get('user') || params.get('username') || '');
       if (!chosen) {
-        sendHtml(req, res, 400, renderDoneHtml('Invalid username'), {
+        sendErrorHtml(req, res, 400, 'Invalid username', 'Enter a valid username and try again.', {
           'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`,
         });
         return true;
       }
       const completed = completeDesktopPoll(codeEntry.pollKey, chosen);
-      sendHtml(
-        req,
-        res,
-        completed ? 200 : 400,
-        completed ? renderDesktopDoneHtml() : renderDoneHtml('Login expired'),
-        { 'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax` }
-      );
+      if (completed) {
+        sendHtml(req, res, 200, renderDesktopDoneHtml(), {
+          'Content-Security-Policy': ERROR_PAGE_CSP,
+          'X-Frame-Options': 'DENY',
+          'Referrer-Policy': 'no-referrer',
+          'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`,
+        });
+      } else {
+        sendErrorHtml(req, res, 400, 'Login expired', 'Return to Ants & Uncles and start sign-in again.', {
+          'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`,
+        });
+      }
       return true;
     }
 
     if (pathname === '/hub/login' || pathname === '/hub/login/select') {
       if (!rateLogin.take(addr)) {
-        sendHtml(req, res, 429, renderDoneHtml('Too many tries, wait a minute'));
+        sendErrorHtml(req, res, 429, 'Too many tries', 'Wait a minute and start sign-in again.');
         return true;
       }
       const forceDevPresets = parsedUrl.searchParams.get('dev') === '1' && allowDevBypass;
       const desktopCode = (parsedUrl.searchParams.get('desktop') || '').trim();
 
+      if (req.method === 'GET' && discordCfg.enabled && !forceDevPresets) {
+        try {
+          const reqParsed = new URL(safeOriginForRequest(req));
+          const redirParsed = new URL(discordCfg.redirectUri);
+          const reqPort = reqParsed.port || (reqParsed.protocol === 'https:' ? '443' : '80');
+          const redirPort = redirParsed.port || (redirParsed.protocol === 'https:' ? '443' : '80');
+          if (
+            reqParsed.protocol === redirParsed.protocol &&
+            reqPort === redirPort &&
+            isLoopbackOriginHost(reqParsed.hostname) &&
+            isLoopbackOriginHost(redirParsed.hostname) &&
+            reqParsed.hostname.toLowerCase() !== redirParsed.hostname.toLowerCase()
+          ) {
+            const target = `${redirParsed.origin}${pathname}${parsedUrl.search || ''}`;
+            addCorsHeaders(req, res);
+            res.writeHead(302, { Location: target, 'Cache-Control': 'no-store' });
+            res.end();
+            return true;
+          }
+        } catch (_err) {}
+      }
+
       if (req.method === 'GET' && desktopCode) {
         const secFetchSite = typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'].trim().toLowerCase() : '';
         if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
-          sendHtml(req, res, 403, renderDoneHtml('Forbidden cross-site request'));
+          sendErrorHtml(req, res, 403, 'Forbidden cross-site request', 'Open sign-in directly from Ants & Uncles.');
           return true;
         }
         pruneDesktopHandoffs();
@@ -2595,20 +3986,31 @@ function createDevHub(hubOpts) {
           codeEntry.addr !== addr ||
           !desktopPolls.has(codeEntry.pollKey)
         ) {
-          sendHtml(
-            req,
-            res,
-            400,
-            `<!doctype html><html><body style="background:#0c121a;color:#eef3f8;font-family:system-ui;display:flex;align-items:center;justify-content:center;min-height:100vh;"><div><h2>That login has run out</h2><p>Return to Ants and start sign-in again.</p></div></body></html>`
-          );
+          sendErrorHtml(req, res, 400, 'That login has run out', 'Return to Ants and start sign-in again.');
           return true;
         }
-        const confirmToken = crypto.randomBytes(16).toString('hex');
-        desktopConfirms.set(confirmToken, {
-          exp: Math.min(codeEntry.exp, nowFn() + DEV_DESKTOP_START_TTL_MS),
-          codeKey: candidateKey,
-          addr,
-        });
+        const existingToken = String(cookies[OAUTH_STATE_COOKIE] || '').trim();
+        const existingConfirm = existingToken && HEX_32_RE.test(existingToken) ? desktopConfirms.get(existingToken) : null;
+        let confirmToken = '';
+        if (
+          existingConfirm &&
+          existingConfirm.exp > nowFn() &&
+          existingConfirm.codeKey === candidateKey &&
+          existingConfirm.addr === addr
+        ) {
+          confirmToken = existingToken;
+        } else {
+          confirmToken = crypto.randomBytes(16).toString('hex');
+          desktopConfirms.set(confirmToken, {
+            exp: Math.min(codeEntry.exp, nowFn() + DEV_DESKTOP_START_TTL_MS),
+            codeKey: candidateKey,
+            addr,
+          });
+          while (desktopConfirms.size > DEV_DESKTOP_PENDING_MAX) {
+            const oldestConfirm = desktopConfirms.keys().next().value;
+            desktopConfirms.delete(oldestConfirm);
+          }
+        }
         const useDiscordOAuth = Boolean(discordCfg.enabled && !forceDevPresets);
         sendHtml(
           req,
@@ -2618,7 +4020,9 @@ function createDevHub(hubOpts) {
           {
             'Set-Cookie': `${OAUTH_STATE_COOKIE}=${confirmToken}; Path=/; Max-Age=300; HttpOnly; SameSite=Lax`,
             'X-Frame-Options': 'DENY',
-            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+            'Referrer-Policy': 'strict-origin-when-cross-origin',
+            'Content-Security-Policy':
+              "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self' https://discord.com; frame-ancestors 'none'",
           }
         );
         return true;
@@ -2627,7 +4031,8 @@ function createDevHub(hubOpts) {
       if (discordCfg.enabled && !forceDevPresets && req.method === 'GET') {
         pruneOAuthStates();
         const state = crypto.randomBytes(16).toString('hex');
-        oauthStates.set(state, { exp: nowFn() + 10 * 60 * 1000, pollKey: '', desktop: false });
+        const nextPath = parsedUrl.searchParams.get('next') === 'admin' ? '/admin' : '/hub/done';
+        oauthStates.set(state, { exp: nowFn() + 10 * 60 * 1000, pollKey: '', desktop: false, next: nextPath });
         const authUrl = new URL('https://discord.com/oauth2/authorize');
         authUrl.searchParams.set('client_id', discordCfg.clientId);
         authUrl.searchParams.set('response_type', 'code');
@@ -2638,6 +4043,7 @@ function createDevHub(hubOpts) {
         res.writeHead(302, {
           'Set-Cookie': `${OAUTH_STATE_COOKIE}=${state}; Path=/; Max-Age=600; HttpOnly; SameSite=Lax`,
           Location: authUrl.toString(),
+          'Referrer-Policy': 'no-referrer',
           'Cache-Control': 'no-store',
         });
         res.end();
@@ -2646,30 +4052,31 @@ function createDevHub(hubOpts) {
 
       if (req.method === 'POST') {
         if (!allowDevBypass) {
-          sendHtml(req, res, 403, renderDoneHtml('Dev preset login is disabled when Discord OAuth is configured'));
+          sendErrorHtml(req, res, 403, 'Dev preset login is disabled', 'Sign in with Discord instead.');
           return true;
         }
         const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
         if (!isAllowedDevOrigin(origin, req)) {
-          sendHtml(req, res, 403, renderDoneHtml('Forbidden origin'));
+          sendErrorHtml(req, res, 403, 'Forbidden origin', 'Start sign-in from the local Ants & Uncles page.');
           return true;
         }
         const body = await readRequestBody(req, 4096);
         const params = new URLSearchParams(body);
         if (params.get('desktop')) {
-          sendHtml(req, res, 400, renderDoneHtml('Use /hub/login/confirm for desktop sign-in'));
+          sendErrorHtml(req, res, 400, 'Invalid sign-in route', 'Use /hub/login/confirm for desktop sign-in.');
           return true;
         }
         const chosen = sanitizeUsername(params.get('user') || params.get('username') || '');
         if (!chosen) {
-          sendHtml(req, res, 400, renderDoneHtml('Invalid username'));
+          sendErrorHtml(req, res, 400, 'Invalid username', 'Enter a valid username and try again.');
           return true;
         }
         const sessionToken = createSessionForUser(chosen, 'web');
+        const nextLocation = params.get('next') === 'admin' ? '/admin' : '/hub/done';
         addCorsHeaders(req, res);
         res.writeHead(302, {
           'Set-Cookie': `${COOKIE_NAME}=${signSessionToken(sessionToken)}; Path=/; Max-Age=604800; HttpOnly; SameSite=Lax`,
-          Location: '/hub/done',
+          Location: nextLocation,
           'Cache-Control': 'no-store',
         });
         res.end();
@@ -2677,10 +4084,653 @@ function createDevHub(hubOpts) {
       }
 
       if (!allowDevBypass) {
-        sendHtml(req, res, 403, renderDoneHtml('Dev preset login is disabled when Discord OAuth is configured'));
+        sendErrorHtml(req, res, 403, 'Dev preset login is disabled', 'Sign in with Discord instead.');
         return true;
       }
-      sendHtml(req, res, 200, renderLoginHtml(currentUser));
+      sendHtml(req, res, 200, renderLoginHtml(currentUser, parsedUrl.searchParams.get('next') || ''));
+      return true;
+    }
+
+    // ---- Local Dev Admin Page & Admin APIs (/admin, /admin/api/*, /hub/admin/api/*) ----
+    function resolveAdminAccount(rawAccount, allowNewUsername) {
+      if (typeof rawAccount !== 'string') return { error: 'bad' };
+      const trimmed = rawAccount.trim();
+      if (!trimmed || !DEV_ADMIN_ACCOUNT_RE.test(trimmed)) return { error: 'bad' };
+      if (DEV_ADMIN_ID_SHAPED_RE.test(trimmed)) return { error: 'bad' };
+      const clean = /^@[0-9]+$/.test(trimmed) ? trimmed.slice(1) : trimmed;
+      if (DEV_ADMIN_REF_RE.test(clean)) {
+        for (const map of [banMeta, muteMeta, noimagesMeta, hiddenPictures]) {
+          for (const entry of map.values()) {
+            if (entry && entry.ref === clean) {
+              return { user: entry.name, lower: entry.name.toLowerCase(), ref: clean };
+            }
+          }
+        }
+        for (const peerInfo of clients.values()) {
+          if (peerInfo && peerInfo.user && accountRefOf(peerInfo.user) === clean) {
+            return { user: peerInfo.user, lower: peerInfo.user.toLowerCase(), ref: clean };
+          }
+        }
+        for (const name of userProfiles.keys()) {
+          if (accountRefOf(name) === clean) {
+            return { user: name, lower: name.toLowerCase(), ref: clean };
+          }
+        }
+        if (roleOverrides) {
+          for (const name of Object.keys(roleOverrides)) {
+            if (accountRefOf(name) === clean) {
+              return { user: name, lower: name.toLowerCase(), ref: clean };
+            }
+          }
+        }
+        return { error: 'who' };
+      }
+      const lower = clean.toLowerCase();
+      for (const map of [banMeta, muteMeta, noimagesMeta, hiddenPictures]) {
+        const entry = map.get(lower);
+        if (entry && entry.name) {
+          return { user: entry.name, lower, ref: entry.ref || accountRefOf(entry.name) };
+        }
+      }
+      const resolved = resolveModTarget(clean);
+      if (resolved && resolved.user) {
+        return { user: resolved.user, lower: resolved.user.toLowerCase(), ref: accountRefOf(resolved.user) };
+      }
+      if (allowNewUsername) {
+        return { user: clean, lower, ref: accountRefOf(clean) };
+      }
+      return { error: 'who' };
+    }
+
+    function canAdminActOn(actorUser, actorRole, targetUser) {
+      if (!actorUser || !targetUser) return false;
+      if (actorUser.toLowerCase() === targetUser.toLowerCase()) return false;
+      const targetRole = roleOfUser(targetUser);
+      if (targetRole === 'owner') return false;
+      if (actorRole === 'owner') return true;
+      return !isAdmin(targetRole);
+    }
+
+    if (pathname === '/admin') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        sendJson(req, res, 405, { error: 'method' }, { Allow: 'GET, HEAD' });
+        return true;
+      }
+      const html = renderDevAdminHtml();
+      const buf = Buffer.from(html, 'utf8');
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Length': buf.length,
+        'Cache-Control': 'no-store',
+        'Content-Security-Policy': ADMIN_PAGE_CSP,
+        'X-Frame-Options': 'DENY',
+        'Referrer-Policy': 'no-referrer',
+        'X-Robots-Tag': 'noindex, nofollow',
+        'Permissions-Policy': ADMIN_PAGE_PERMISSIONS,
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'require-corp',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end(req.method === 'HEAD' ? undefined : buf);
+      return true;
+    }
+
+    if (pathname === '/admin/') {
+      res.writeHead(301, { Location: '/admin', 'Cache-Control': 'no-store' });
+      res.end();
+      return true;
+    }
+
+    if (pathname === '/admin.html') {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end('Not found');
+      return true;
+    }
+
+    if ((req.method === 'GET' || req.method === 'HEAD') && DEV_ADMIN_STATIC_ASSETS.has(pathname)) {
+      if (serveStaticFile(res, path.join(REPO_ROOT, 'web', pathname.slice(1)))) return true;
+    }
+
+    if (pathname.startsWith('/admin/api/')) {
+      const extraHdr = { 'X-Content-Type-Options': 'nosniff' };
+      if (req.method !== 'GET' && req.method !== 'POST') {
+        sendJson(req, res, 405, { error: 'method' }, { ...extraHdr, Allow: 'GET, POST' });
+        return true;
+      }
+      if (!/^\/admin\/api\/[A-Za-z0-9/_-]{1,120}$/.test(pathname)) {
+        sendJson(req, res, 404, { error: 'not_found' }, extraHdr);
+        return true;
+      }
+      const secFetchSite = typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'].trim().toLowerCase() : '';
+      if (secFetchSite === 'cross-site' || secFetchSite === 'same-site') {
+        sendJson(req, res, 403, { error: 'cross_site', message: "This request must come from the site's own page." }, extraHdr);
+        return true;
+      }
+      const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+      if (reqOrigin && !isAllowedDevOrigin(reqOrigin, req)) {
+        sendJson(req, res, 403, { error: 'cross_site', message: "This request must come from the site's own page." }, extraHdr);
+        return true;
+      }
+      if (!cookieSession || !cookieSession.user || cookieSession.kind !== 'web') {
+        sendJson(req, res, 401, { error: 'not_signed_in', message: 'Log in with Discord.' }, extraHdr);
+        return true;
+      }
+      const adminRole = roleOfUser(cookieSession.user);
+      if (!isAdmin(adminRole)) {
+        sendJson(req, res, 403, { error: 'not_allowed', message: "This page is for the site's admins." }, extraHdr);
+        return true;
+      }
+      const actorRef = accountRefOf(cookieSession.user);
+      const expectedCsrf = makeAdminCsrf(cookieSession.sessionKey, actorRef);
+      if (req.method === 'POST') {
+        const ctype = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+        if (ctype !== 'application/json') {
+          sendJson(req, res, 415, { error: 'type' }, extraHdr);
+          return true;
+        }
+        const sentCsrf = typeof req.headers['x-ants-csrf'] === 'string' ? req.headers['x-ants-csrf'].trim() : '';
+        if (!timingSafeHexEqual(sentCsrf, expectedCsrf)) {
+          sendJson(req, res, 403, { error: 'csrf' }, extraHdr);
+          return true;
+        }
+      }
+
+      const sub = pathname.slice('/admin/api/'.length);
+      if (req.method === 'GET' && sub === 'me') {
+        sendJson(req, res, 200, {
+          name: cookieSession.user,
+          ref: actorRef,
+          role: adminRole,
+          csrf: expectedCsrf,
+        }, extraHdr);
+        return true;
+      }
+      if (req.method === 'GET' && sub === 'maps') {
+        const stParam = parsedUrl.searchParams.get('state') || 'waiting';
+        const validStates = new Set(['waiting', 'approved', 'declined', 'taken_down']);
+        const stateName = validStates.has(stParam) ? stParam : 'waiting';
+        sendJson(req, res, 200, {
+          state: stateName,
+          counts: { waiting: 0, approved: 0, declined: 0, taken_down: 0 },
+          maps: [],
+        }, extraHdr);
+        return true;
+      }
+      if (req.method === 'GET' && sub === 'next-name') {
+        const baseName = String(parsedUrl.searchParams.get('name') || 'Map').trim().slice(0, 50) || 'Map';
+        sendJson(req, res, 200, { name: `${baseName} 2` }, extraHdr);
+        return true;
+      }
+      if (req.method === 'GET' && sub === 'audit') {
+        const kind = parsedUrl.searchParams.get('kind') || 'all';
+        sendJson(req, res, 200, {
+          kind,
+          entries: [],
+          untrusted: true,
+          untrusted_fields: ['who', 'target', 'detail'],
+        }, extraHdr);
+        return true;
+      }
+      if (req.method === 'GET' && sub === 'bot-matches') {
+        sendJson(req, res, 200, {
+          matches: [],
+          queues: [],
+          cap: 8,
+          queue_max: 1000,
+          places: { people: 0, total: 64 },
+          replays: true,
+        }, extraHdr);
+        return true;
+      }
+      if (req.method === 'GET' && sub === 'bot-schedules') {
+        sendJson(req, res, 200, {
+          schedules: [],
+          scheduling: true,
+        }, extraHdr);
+        return true;
+      }
+      if (req.method === 'GET' && sub === 'bot-options') {
+        sendJson(req, res, 200, {
+          maps: DEV_BOT_ORIGINAL_MAPS,
+          checking: 0,
+          random_max_minutes: 30,
+        }, extraHdr);
+        return true;
+      }
+      if (req.method === 'GET' && sub === 'bot-rotation') {
+        sendJson(req, res, 200, {
+          lists: devBotRotationLists,
+          defaults: devBotRotationDefaults,
+          max: 100,
+          checking: 0,
+        }, extraHdr);
+        return true;
+      }
+      if (req.method === 'POST' && sub === 'bot-rotation') {
+        const parsed = await readJsonBodyStrict(req, 8192);
+        if (!parsed.ok) {
+          sendJson(req, res, parsed.status, { error: parsed.error }, extraHdr);
+          return true;
+        }
+        const rulesKey = parsed.data.rules;
+        const mapFiles = parsed.data.maps;
+        if ((rulesKey !== 'highest-score' && rulesKey !== '187') || !Array.isArray(mapFiles)) {
+          sendJson(req, res, 400, { error: 'bad' }, extraHdr);
+          return true;
+        }
+        if (mapFiles.length === 0) {
+          sendJson(req, res, 400, { error: 'empty' }, extraHdr);
+          return true;
+        }
+        if (mapFiles.length > 100) {
+          sendJson(req, res, 400, { error: 'too_many', max: 100 }, extraHdr);
+          return true;
+        }
+        const byFile = new Map(DEV_BOT_ORIGINAL_MAPS.map((m) => [m.file, m]));
+        const nextList = [];
+        for (const f of mapFiles) {
+          const found = byFile.get(f);
+          if (!found) {
+            sendJson(req, res, 400, { error: 'bad_map', file: String(f || '') }, extraHdr);
+            return true;
+          }
+          nextList.push({
+            file: found.file, name: found.name, group: found.group, width: found.width, height: found.height,
+            players: found.players, minutes: found.minutes, places: found.places, random: found.random, state: 'ok',
+          });
+        }
+        devBotRotationLists[rulesKey] = nextList;
+        sendJson(req, res, 200, { ok: true }, extraHdr);
+        return true;
+      }
+      if (req.method === 'POST' && sub === 'bot-rotation/reset') {
+        const parsed = await readJsonBodyStrict(req, 1024);
+        if (!parsed.ok) {
+          sendJson(req, res, parsed.status, { error: parsed.error }, extraHdr);
+          return true;
+        }
+        const rulesKey = parsed.data.rules;
+        if (rulesKey !== 'highest-score' && rulesKey !== '187') {
+          sendJson(req, res, 400, { error: 'bad' }, extraHdr);
+          return true;
+        }
+        devBotRotationLists[rulesKey] = devBotRotationDefaults[rulesKey].map((m) => ({ ...m }));
+        sendJson(req, res, 200, { ok: true }, extraHdr);
+        return true;
+      }
+      if (req.method === 'POST' && sub === 'bot-matches') {
+        sendJson(req, res, 503, { error: 'bots_off' }, extraHdr);
+        return true;
+      }
+      if (req.method === 'POST' && sub === 'bot-matches/stop-all') {
+        sendJson(req, res, 200, { ok: true, stopped: 0, dropped: 0 }, extraHdr);
+        return true;
+      }
+      sendJson(req, res, 404, { error: 'not_found' }, extraHdr);
+      return true;
+    }
+
+    if (pathname.startsWith('/admin/')) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end('Not found');
+      return true;
+    }
+
+    if (pathname.startsWith('/hub/admin/api/')) {
+      const extraHdr = { 'X-Content-Type-Options': 'nosniff' };
+      if (parsedUrl.search) {
+        sendJson(req, res, 404, { error: 'not_found' }, extraHdr);
+        return true;
+      }
+      const name = pathname.slice('/hub/admin/api/'.length);
+      const isRead = DEV_HUB_ADMIN_READS.has(name);
+      const isPost = DEV_HUB_ADMIN_POSTS.has(name);
+      if (!isRead && !isPost) {
+        sendJson(req, res, 404, { error: 'not_found' }, extraHdr);
+        return true;
+      }
+      const wantMethod = isPost ? 'POST' : 'GET';
+      if (req.method !== wantMethod) {
+        sendJson(req, res, 405, { error: 'method' }, { ...extraHdr, Allow: wantMethod });
+        return true;
+      }
+      const secFetchSite = typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'].trim().toLowerCase() : '';
+      if (secFetchSite && secFetchSite !== 'same-origin') {
+        sendJson(req, res, 403, { error: 'origin' }, extraHdr);
+        return true;
+      }
+      const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+      if (reqOrigin && !isAllowedDevOrigin(reqOrigin, req)) {
+        sendJson(req, res, 403, { error: 'origin' }, extraHdr);
+        return true;
+      }
+      if (isPost) {
+        const ctype = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+        if (ctype !== 'application/json') {
+          sendJson(req, res, 415, { error: 'type' }, extraHdr);
+          return true;
+        }
+      }
+      if (!cookieSession || !cookieSession.user || cookieSession.kind !== 'web') {
+        sendJson(req, res, 401, { error: 'login' }, extraHdr);
+        return true;
+      }
+      const adminRole = roleOfUser(cookieSession.user);
+      if (!isAdmin(adminRole)) {
+        sendJson(req, res, 403, { error: 'admin' }, extraHdr);
+        return true;
+      }
+      const actorRef = accountRefOf(cookieSession.user);
+      const expectedCsrf = makeHubCsrf(cookieSession.sessionKey, actorRef);
+      if (isPost) {
+        const sentCsrf = typeof req.headers['x-ants-csrf'] === 'string' ? req.headers['x-ants-csrf'].trim() : '';
+        if (!timingSafeHexEqual(sentCsrf, expectedCsrf)) {
+          sendJson(req, res, 403, { error: 'csrf' }, extraHdr);
+          return true;
+        }
+      }
+
+      if (name === 'me') {
+        sendJson(req, res, 200, {
+          name: cookieSession.user,
+          role: adminRole,
+          csrf: expectedCsrf,
+          untrusted: true,
+          untrusted_fields: ['name'],
+        }, extraHdr);
+        return true;
+      }
+      if (name === 'bans') {
+        const out = [];
+        for (const lower of bannedUsers) {
+          const m = banMeta.get(lower);
+          out.push(m ? { ...m } : { ref: accountRefOf(lower), name: lower, at: hubStartedAtSec, by: 'command line', by_name: '' });
+        }
+        out.sort((a, b) => (b.at || 0) - (a.at || 0));
+        sendJson(req, res, 200, { bans: out, untrusted: true, untrusted_fields: ['name', 'by_name'] }, extraHdr);
+        return true;
+      }
+      if (name === 'mutes') {
+        const now = nowFn();
+        const out = [];
+        for (const [lower, expMs] of mutedUsers.entries()) {
+          if (expMs <= now) {
+            mutedUsers.delete(lower);
+            muteMeta.delete(lower);
+            continue;
+          }
+          const m = muteMeta.get(lower);
+          out.push(
+            m
+              ? { ...m, until: Math.floor(expMs / 1000) }
+              : { ref: accountRefOf(lower), name: lower, until: Math.floor(expMs / 1000), by: 'command line', by_name: '' }
+          );
+        }
+        out.sort((a, b) => (a.until || 0) - (b.until || 0));
+        sendJson(req, res, 200, { mutes: out, untrusted: true, untrusted_fields: ['name', 'by_name'] }, extraHdr);
+        return true;
+      }
+      if (name === 'hidden') {
+        const out = Array.from(hiddenPictures.values()).map((entry) => ({ ref: entry.ref, name: entry.name }));
+        out.sort((a, b) => a.ref.localeCompare(b.ref));
+        sendJson(req, res, 200, { hidden: out, untrusted: true, untrusted_fields: ['name'] }, extraHdr);
+        return true;
+      }
+      if (name === 'imagesoff') {
+        const out = [];
+        for (const lower of noimagesUsers) {
+          const m = noimagesMeta.get(lower);
+          out.push(m ? { ...m } : { ref: accountRefOf(lower), name: lower, at: hubStartedAtSec, by: 'command line', by_name: '' });
+        }
+        out.sort((a, b) => (b.at || 0) - (a.at || 0));
+        sendJson(req, res, 200, { imagesoff: out, untrusted: true, untrusted_fields: ['name', 'by_name'] }, extraHdr);
+        return true;
+      }
+      if (name === 'modlog') {
+        sendJson(req, res, 200, {
+          modlog: modlogEntries.slice(0, 500),
+          untrusted: true,
+          untrusted_fields: ['actor_name', 'target_name'],
+        }, extraHdr);
+        return true;
+      }
+      if (name === 'status') {
+        const imgUsage = getImageStoreUsage();
+        let lastImgAt = null;
+        for (const entry of storedImages.values()) {
+          if (entry && typeof entry.createdAt === 'number' && (lastImgAt === null || entry.createdAt > lastImgAt)) {
+            lastImgAt = entry.createdAt;
+          }
+        }
+        const oldestLine = chatHistory.length > 0 && chatHistory[0] && typeof chatHistory[0].at === 'number' ? chatHistory[0].at : null;
+        sendJson(req, res, 200, {
+          store: {
+            bytes: 65536,
+            limit: 64 * 1024 * 1024,
+            log: 4096,
+            free: 64 * 1024 * 1024 - 65536,
+            lines: chatHistory.length,
+            oldest: oldestLine,
+            pictures: 0,
+            pictures_max: 5000,
+            picture_bytes: 0,
+            picture_bytes_max: 64 * 1024 * 1024,
+            off: 0,
+            blocked: hiddenPictures.size,
+          },
+          images: {
+            on: true,
+            files: storedImages.size,
+            files_max: DEV_IMG_MAX_COUNT,
+            bytes: imgUsage.bytes,
+            bytes_max: DEV_IMG_MAX_TOTAL_BYTES,
+            off: noimagesUsers.size,
+            converter: 'ok',
+            last: lastImgAt === null ? null : Math.max(0, Math.floor((nowFn() - lastImgAt) / 1000)),
+          },
+          health: {
+            roles: discordCfg.rolesConfigured ? 'ok' : 'off',
+            roles_known: userProfiles.size,
+            kind: null,
+            status: null,
+            retry: null,
+          },
+          last_picture: null,
+          version: { code: 'devlocal', started: hubStartedAtSec },
+        }, extraHdr);
+        return true;
+      }
+
+      const parsed = await readJsonBodyStrict(req, 1024);
+      if (!parsed.ok) {
+        sendJson(req, res, parsed.status, { error: parsed.error }, extraHdr);
+        return true;
+      }
+      const data = parsed.data;
+
+      if (name === 'analytics') {
+        const keys = Object.keys(data);
+        if (keys.length !== 2 || typeof data.from !== 'string' || typeof data.to !== 'string') {
+          sendJson(req, res, 400, { error: 'bad' }, extraHdr);
+          return true;
+        }
+        const report = buildDevAnalyticsReport(data.from, data.to, hubStartedAtSec, Math.floor(nowFn() / 1000));
+        if (!report) {
+          sendJson(req, res, 400, { error: 'range' }, extraHdr);
+          return true;
+        }
+        sendJson(req, res, 200, report, extraHdr);
+        return true;
+      }
+
+      if (name === 'del') {
+        const keys = Object.keys(data);
+        const lineId = data.line;
+        if (keys.length !== 1 || !Number.isInteger(lineId) || lineId <= 0) {
+          sendJson(req, res, 400, { error: 'bad' }, extraHdr);
+          return true;
+        }
+        const idx = chatHistory.findIndex((entry) => entry && entry.id === lineId);
+        if (idx === -1) {
+          sendJson(req, res, 404, { error: 'bad' }, extraHdr);
+          return true;
+        }
+        const removed = chatHistory.splice(idx, 1)[0];
+        messageReactions.delete(lineId);
+        deleteStoredImagesForLine(lineId, removed && removed.img);
+        broadcast({ t: 'del', id: lineId });
+        appendModlog(cookieSession.user, removed && removed.img ? 'del_img' : 'del', removed && !removed.sys ? (removed.who || removed.name || '') : '', String(lineId));
+        sendJson(req, res, 200, { ok: true }, extraHdr);
+        return true;
+      }
+
+      if (name === 'mute') {
+        const keys = Object.keys(data);
+        const mins = data.minutes;
+        if (keys.length !== 2 || typeof data.account !== 'string' || !Number.isInteger(mins) || mins < 1 || mins > 10080) {
+          sendJson(req, res, 400, { error: 'bad' }, extraHdr);
+          return true;
+        }
+        const resolved = resolveAdminAccount(data.account, true);
+        if (resolved.error) {
+          sendJson(req, res, resolved.error === 'who' ? 404 : 400, { error: resolved.error }, extraHdr);
+          return true;
+        }
+        if (!canAdminActOn(cookieSession.user, adminRole, resolved.user)) {
+          sendJson(req, res, 403, { error: 'power' }, extraHdr);
+          return true;
+        }
+        const expMs = nowFn() + mins * 60 * 1000;
+        const untilSec = Math.floor(expMs / 1000);
+        mutedUsers.set(resolved.lower, expMs);
+        muteMeta.set(resolved.lower, {
+          ref: resolved.ref,
+          name: resolved.user,
+          until: untilSec,
+          by: actorRef,
+          by_name: cookieSession.user,
+        });
+        appendModlog(cookieSession.user, 'mute', resolved.user, String(mins));
+        sendJson(req, res, 200, { ok: true, until: untilSec }, extraHdr);
+        return true;
+      }
+
+      if (Object.keys(data).length !== 1 || typeof data.account !== 'string') {
+        sendJson(req, res, 400, { error: 'bad' }, extraHdr);
+        return true;
+      }
+
+      const allowNew = name === 'ban' || name === 'noimages' || name === 'nopic';
+      const resolved = resolveAdminAccount(data.account, allowNew);
+      if (resolved.error) {
+        sendJson(req, res, resolved.error === 'who' ? 404 : 400, { error: resolved.error }, extraHdr);
+        return true;
+      }
+      if (!canAdminActOn(cookieSession.user, adminRole, resolved.user)) {
+        sendJson(req, res, 403, { error: 'power' }, extraHdr);
+        return true;
+      }
+
+      if (name === 'ban') {
+        if (bannedUsers.has(resolved.lower)) {
+          sendJson(req, res, 409, { error: 'bad' }, extraHdr);
+          return true;
+        }
+        bannedUsers.add(resolved.lower);
+        banMeta.set(resolved.lower, {
+          ref: resolved.ref,
+          name: resolved.user,
+          at: Math.floor(nowFn() / 1000),
+          by: actorRef,
+          by_name: cookieSession.user,
+        });
+        for (const [clientWs] of findSocketsForUser(resolved.user)) {
+          try { clientWs.close(4003, 'Banned'); } catch (_err) {}
+        }
+        appendModlog(cookieSession.user, 'ban', resolved.user, '');
+        sendJson(req, res, 200, { ok: true }, extraHdr);
+        return true;
+      }
+      if (name === 'unban') {
+        if (!bannedUsers.has(resolved.lower)) {
+          sendJson(req, res, 409, { error: 'bad' }, extraHdr);
+          return true;
+        }
+        bannedUsers.delete(resolved.lower);
+        banMeta.delete(resolved.lower);
+        appendModlog(cookieSession.user, 'unban', resolved.user, '');
+        sendJson(req, res, 200, { ok: true }, extraHdr);
+        return true;
+      }
+      if (name === 'unmute') {
+        const expMs = mutedUsers.get(resolved.lower) || 0;
+        if (expMs <= nowFn()) {
+          mutedUsers.delete(resolved.lower);
+          muteMeta.delete(resolved.lower);
+          sendJson(req, res, 409, { error: 'bad' }, extraHdr);
+          return true;
+        }
+        mutedUsers.delete(resolved.lower);
+        muteMeta.delete(resolved.lower);
+        appendModlog(cookieSession.user, 'unmute', resolved.user, '');
+        sendJson(req, res, 200, { ok: true }, extraHdr);
+        return true;
+      }
+      if (name === 'noimages') {
+        if (noimagesUsers.has(resolved.lower)) {
+          sendJson(req, res, 409, { error: 'bad' }, extraHdr);
+          return true;
+        }
+        noimagesUsers.add(resolved.lower);
+        noimagesMeta.set(resolved.lower, {
+          ref: resolved.ref,
+          name: resolved.user,
+          at: Math.floor(nowFn() / 1000),
+          by: actorRef,
+          by_name: cookieSession.user,
+        });
+        for (const [peerWs, peerInfo] of findSocketsForUser(resolved.user)) {
+          sendWs(peerWs, { t: 'you', you: buildYouPayload(peerInfo.user) });
+        }
+        appendModlog(cookieSession.user, 'noimages', resolved.user, '');
+        sendJson(req, res, 200, { ok: true }, extraHdr);
+        return true;
+      }
+      if (name === 'images') {
+        if (!noimagesUsers.has(resolved.lower)) {
+          sendJson(req, res, 409, { error: 'bad' }, extraHdr);
+          return true;
+        }
+        noimagesUsers.delete(resolved.lower);
+        noimagesMeta.delete(resolved.lower);
+        for (const [peerWs, peerInfo] of findSocketsForUser(resolved.user)) {
+          sendWs(peerWs, { t: 'you', you: buildYouPayload(peerInfo.user) });
+        }
+        appendModlog(cookieSession.user, 'images', resolved.user, '');
+        sendJson(req, res, 200, { ok: true }, extraHdr);
+        return true;
+      }
+      if (name === 'nopic') {
+        if (hiddenPictures.has(resolved.lower)) {
+          sendJson(req, res, 409, { error: 'bad' }, extraHdr);
+          return true;
+        }
+        hiddenPictures.set(resolved.lower, { ref: resolved.ref, name: resolved.user });
+        appendModlog(cookieSession.user, 'nopic', resolved.user, '');
+        sendJson(req, res, 200, { ok: true }, extraHdr);
+        return true;
+      }
+      if (name === 'pic') {
+        if (!hiddenPictures.has(resolved.lower)) {
+          sendJson(req, res, 409, { error: 'bad' }, extraHdr);
+          return true;
+        }
+        hiddenPictures.delete(resolved.lower);
+        appendModlog(cookieSession.user, 'pic', resolved.user, '');
+        sendJson(req, res, 200, { ok: true }, extraHdr);
+        return true;
+      }
+      sendJson(req, res, 404, { error: 'not_found' }, extraHdr);
       return true;
     }
 
@@ -2708,6 +4758,9 @@ function createDevHub(hubOpts) {
       } catch (_err) {}
     }
     clients.clear();
+    pendingImages.clear();
+    storedImages.clear();
+    noimagesUsers.clear();
     try {
       wss.close();
     } catch (_err) {}
@@ -2859,20 +4912,30 @@ async function main() {
 
     const p = parsedUrl.pathname;
 
-    // 1. Built-in Local Dev Hub HTTP endpoints
-    if (p.startsWith('/hub/')) {
+    // 1. Built-in Local Dev Hub & Admin HTTP endpoints
+    if (
+      p.startsWith('/hub/') ||
+      p === '/admin' ||
+      p === '/admin/' ||
+      p === '/admin.html' ||
+      p.startsWith('/admin/')
+    ) {
       const handled = await devHub.handleHttp(req, res, parsedUrl);
       if (handled) return;
     }
 
-    // 2. Local Community-Maps / standalone assets/maps files & 100% 3D previews before falling back to ants_server approved maps
+    // 2. Local Community-Maps / standalone assets/maps files & 100% 3D 640x640 previews before falling back to ants_server approved maps
     if ((req.method === 'GET' || req.method === 'HEAD') && p.startsWith('/maps/previews_3d/')) {
-      const handled = await servePreview3DRequest(req, res, p.slice('/maps/previews_3d/'.length));
+      const handled = await servePreview3DRequest(req, res, p.slice('/maps/previews_3d/'.length), {
+        fallthroughOnMissing: true,
+      });
       if (handled) return;
     }
 
     if ((req.method === 'GET' || req.method === 'HEAD') && p.startsWith('/maps/previews/')) {
-      const handled = await servePreview3DRequest(req, res, p.slice('/maps/previews/'.length));
+      const handled = await servePreview3DRequest(req, res, p.slice('/maps/previews/'.length), {
+        fallthroughOnMissing: true,
+      });
       if (handled) return;
     }
 
@@ -2914,13 +4977,34 @@ async function main() {
         dev: true,
         serverUrl: `http://${HOST}:${PROXY_PORT}`,
         webSource: localWeb ? 'local-dist' : `http://${HOST}:${WEB_UPSTREAM_PORT}`,
-        endpoints: ['/', '/play', '/lobbies', '/live', '/replays', '/history', '/maps', '/maps/previews_3d/', '/stats', '/busy', '/ws', '/hub/ws', '/hub/login', '/hub/me', '/hub/logout'],
+        endpoints: ['/', '/play', '/lobbies', '/live', '/replays', '/history', '/maps', '/maps/all', '/maps/previews_3d/', '/stats', '/busy', '/ws', '/hub/ws', '/hub/login', '/hub/me', '/hub/logout'],
       });
       return;
     }
 
     // 5. Serve the NEW lobby UI directly in Chrome at http://127.0.0.1:8080/
     if (p === '/' && !parsedUrl.searchParams.has('join')) {
+      // Align localhost <-> 127.0.0.1 with Discord OAuth redirectUri so browser tabs share the callback cookie host.
+      const discordCfg = getDiscordOAuthConfig();
+      if (req.method === 'GET' && discordCfg.enabled) {
+        try {
+          const reqParsed = new URL(safeOriginForRequest(req));
+          const redirParsed = new URL(discordCfg.redirectUri);
+          const reqPort = reqParsed.port || (reqParsed.protocol === 'https:' ? '443' : '80');
+          const redirPort = redirParsed.port || (redirParsed.protocol === 'https:' ? '443' : '80');
+          if (
+            reqParsed.protocol === redirParsed.protocol &&
+            reqPort === redirPort &&
+            isLoopbackOriginHost(reqParsed.hostname) &&
+            isLoopbackOriginHost(redirParsed.hostname) &&
+            reqParsed.hostname.toLowerCase() !== redirParsed.hostname.toLowerCase()
+          ) {
+            res.writeHead(302, { Location: `${redirParsed.origin}/${parsedUrl.search || ''}`, 'Cache-Control': 'no-store' });
+            res.end();
+            return;
+          }
+        } catch (_err) {}
+      }
       if (serveStaticFile(res, path.join(ELECTRON_DIR, 'renderer', 'index.html'))) return;
     }
     if (
@@ -2929,12 +5013,15 @@ async function main() {
       p === '/map_picker.css' ||
       p === '/match_detail.css' ||
       p === '/chat_plus.css' ||
+      p === '/chat_images.css' ||
       p === '/app.js' ||
       p === '/platform_bridge.js' ||
+      p === '/name_sheet.js' ||
       p === '/match_detail.js' ||
       p === '/match_history.js' ||
       p === '/map_picker.js' ||
       p === '/chat_plus.js' ||
+      p === '/chat_images.js' ||
       p === '/ui_modals.js'
     ) {
       if (serveStaticFile(res, path.join(ELECTRON_DIR, 'renderer', p.slice(1)))) return;
@@ -2948,6 +5035,13 @@ async function main() {
     if (
       p === '/site_theme.css' ||
       p === '/site_theme_sync.js' ||
+      p === '/admin.css' ||
+      p === '/admin_analytics.css' ||
+      p === '/admin_page.js' ||
+      p === '/admin_bots.js' ||
+      p === '/admin_analytics.js' ||
+      p === '/admin_map_pick.js' ||
+      p === '/favicon.png' ||
       p === '/matches.css' ||
       p === '/match_stats.css' ||
       p === '/match_stats.js' ||
@@ -2966,7 +5060,13 @@ async function main() {
     ) {
       if (serveStaticFile(res, path.join(REPO_ROOT, 'web', p.slice(1)))) return;
     }
-    if (p === '/src/themes.js' || p === '/src/lobby_pool.js' || p === '/src/lobby_teams.js' || p === '/src/map_catalog.js') {
+    if (
+      p === '/src/themes.js' ||
+      p === '/src/lobby_pool.js' ||
+      p === '/src/lobby_teams.js' ||
+      p === '/src/map_catalog.js' ||
+      p === '/src/hub_reconnect.js'
+    ) {
       if (serveStaticFile(res, path.join(ELECTRON_DIR, 'src', p.slice('/src/'.length)))) return;
     }
     if (p.startsWith('/mapmaker_atlas_3d/')) {
@@ -3143,5 +5243,9 @@ module.exports = {
   sanitizeReplyTo,
   parseSlashTargetArgs,
   makeNamePass,
+  squashNick,
+  checkNickRules,
+  checkTagRules,
+  parseImageBuffer,
   createDevHub,
 };

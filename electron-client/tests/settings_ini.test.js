@@ -29,6 +29,9 @@ test('saves and reloads settings.ini while preserving unknown keys', () => {
       mute: true,
       soundVolume: 80,
       musicVolume: 40,
+      cantGoVolume: 35,
+      displayMode: 'windowed',
+      resolution: '1600x900',
       fullscreen: false,
       aspect: '21:9',
       graphicsQuality: 'low',
@@ -40,6 +43,7 @@ test('saves and reloads settings.ini while preserving unknown keys', () => {
       antHealth: 'all',
       antHealthStyle: 'number',
       healthChanges: false,
+      chatFilter: 'team',
       chat: false,
       name: 'Commander',
     });
@@ -48,6 +52,9 @@ test('saves and reloads settings.ini while preserving unknown keys', () => {
     assert.equal(saved.mute, true);
     assert.equal(saved.soundVolume, 80);
     assert.equal(saved.musicVolume, 40);
+    assert.equal(saved.cantGoVolume, 35);
+    assert.equal(saved.displayMode, 'windowed');
+    assert.equal(saved.resolution, '1600x900');
     assert.equal(saved.fullscreen, false);
     assert.equal(saved.aspect, '21:9');
     assert.equal(saved.graphicsQuality, 'low');
@@ -59,6 +66,7 @@ test('saves and reloads settings.ini while preserving unknown keys', () => {
     assert.equal(saved.antHealth, 'all');
     assert.equal(saved.antHealthStyle, 'number');
     assert.equal(saved.healthChanges, false);
+    assert.equal(saved.chatFilter, 'team');
     assert.equal(saved.chat, false);
 
     const raw = fs.readFileSync(iniPath, 'utf8');
@@ -68,7 +76,11 @@ test('saves and reloads settings.ini while preserving unknown keys', () => {
     assert.equal(parsed.get('name'), 'Commander');
     assert.equal(parsed.get('Sound Volume'), '80');
     assert.equal(parsed.get('Music Volume'), '40');
+    assert.equal(parsed.get('cant_go_volume'), '35');
+    assert.equal(parsed.get('display_mode'), 'windowed');
+    assert.equal(parsed.get('resolution'), '1600x900');
     assert.equal(parsed.get('Scroll Speed'), '70');
+    assert.equal(parsed.get('chat_filter'), 'team');
     assert.equal(parsed.get('Participate In Chat'), '0');
     assert.equal(parsed.get('fullscreen'), 'off');
     assert.equal(parsed.get('graphics_quality'), 'low');
@@ -108,6 +120,58 @@ test('parses numeric and case-insensitive graphics_quality and shadows values wi
   }
 });
 
+test('volume sliders round-trip 0..100 without 100->99 downgrade while scroll/cursor stay 0..99, and display_mode mirrors legacy fullscreen', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-ini-vol-dm-'));
+  const iniPath = path.join(dir, 'settings.ini');
+  try {
+    const saved = saveGameSettingsIni(iniPath, {
+      master: 100,
+      soundVolume: 100,
+      musicVolume: 100,
+      cantGoVolume: 100,
+      scrollSpeed: 100,
+      cursorSize: 100,
+      displayMode: 'fullscreen',
+      resolution: '2560x1440',
+    });
+    assert.equal(saved.master, 100);
+    assert.equal(saved.soundVolume, 100);
+    assert.equal(saved.musicVolume, 100);
+    assert.equal(saved.cantGoVolume, 100);
+    assert.equal(saved.scrollSpeed, 99);
+    assert.equal(saved.cursorSize, 99);
+    assert.equal(saved.displayMode, 'fullscreen');
+    assert.equal(saved.fullscreen, true);
+    assert.equal(saved.resolution, '2560x1440');
+
+    const parsed = parseIniText(fs.readFileSync(iniPath, 'utf8'));
+    assert.equal(parsed.get('master'), '100');
+    assert.equal(parsed.get('Sound Volume'), '100');
+    assert.equal(parsed.get('Music Volume'), '100');
+    assert.equal(parsed.get('cant_go_volume'), '100');
+    assert.equal(parsed.get('display_mode'), 'fullscreen');
+    assert.equal(parsed.get('fullscreen'), 'on');
+    assert.equal(parsed.get('resolution'), '2560x1440');
+
+    // Out-of-range 101 falls back to defaults; legacy fullscreen=off falls back to windowed
+    fs.writeFileSync(
+      iniPath,
+      'master=101\nSound Volume=101\nMusic Volume=101\ncant_go_volume=101\nfullscreen=off\nresolution=bad\n',
+      'utf8'
+    );
+    const fallback = loadGameSettingsIni(iniPath);
+    assert.equal(fallback.master, 100);
+    assert.equal(fallback.soundVolume, 100);
+    assert.equal(fallback.musicVolume, 65);
+    assert.equal(fallback.cantGoVolume, 50);
+    assert.equal(fallback.displayMode, 'windowed');
+    assert.equal(fallback.fullscreen, false);
+    assert.equal(fallback.resolution, '');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('serializeIniMap sanitizes malformed keys and saveGameSettingsIni cleans up .tmp on write/rename error', () => {
   const { serializeIniMap } = require('../src/settings_ini');
   const dirty = new Map([
@@ -130,6 +194,39 @@ test('serializeIniMap sanitizes malformed keys and saveGameSettingsIni cleans up
     assert.throws(() => saveGameSettingsIni(targetDirAsFile, { master: 50 }));
     const leftovers = fs.readdirSync(dir).filter((f) => f.endsWith('.tmp'));
     assert.deepEqual(leftovers, [], 'failed saveGameSettingsIni must unlink temp .tmp file');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('chat_filter round-trips all/team and falls back safely on invalid values', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-ini-chat-filter-'));
+  const iniPath = path.join(dir, 'settings.ini');
+  try {
+    let saved = saveGameSettingsIni(iniPath, { chatFilter: 'team' });
+    assert.equal(saved.chatFilter, 'team');
+    assert.equal(parseIniText(fs.readFileSync(iniPath, 'utf8')).get('chat_filter'), 'team');
+    assert.equal(loadGameSettingsIni(iniPath).chatFilter, 'team');
+
+    saved = saveGameSettingsIni(iniPath, { chatFilter: 'all' });
+    assert.equal(saved.chatFilter, 'all');
+    assert.equal(parseIniText(fs.readFileSync(iniPath, 'utf8')).get('chat_filter'), 'all');
+    assert.equal(loadGameSettingsIni(iniPath).chatFilter, 'all');
+
+    // Case-insensitive and numeric INI values parse cleanly; invalid falls back to 'all'
+    fs.writeFileSync(iniPath, 'chat_filter=TEAM\n', 'utf8');
+    assert.equal(loadGameSettingsIni(iniPath).chatFilter, 'team');
+    fs.writeFileSync(iniPath, 'chat_filter=1\n', 'utf8');
+    assert.equal(loadGameSettingsIni(iniPath).chatFilter, 'team');
+    fs.writeFileSync(iniPath, 'chat_filter=0\n', 'utf8');
+    assert.equal(loadGameSettingsIni(iniPath).chatFilter, 'all');
+    fs.writeFileSync(iniPath, 'chat_filter=friends_only\n', 'utf8');
+    assert.equal(loadGameSettingsIni(iniPath).chatFilter, 'all');
+
+    // Invalid patch value does not overwrite existing valid setting
+    saveGameSettingsIni(iniPath, { chatFilter: 'team' });
+    saved = saveGameSettingsIni(iniPath, { chatFilter: 'invalid' });
+    assert.equal(saved.chatFilter, 'team');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

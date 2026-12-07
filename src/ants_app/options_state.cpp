@@ -30,8 +30,8 @@ const char* OptionsState::key(OptionSetting setting) noexcept {
 
 void OptionsState::load(const ConfigStore& store) {
     const OptionsState defaults;
-    sound_volume = store.get_int(key(OptionSetting::SoundVolume), DEFAULT_SOUND_VOLUME, 0, 100);
-    music_volume = store.get_int(key(OptionSetting::MusicVolume), DEFAULT_MUSIC_VOLUME, 0, 100);
+    sound_volume = store.get_int(key(OptionSetting::SoundVolume), DEFAULT_SOUND_VOLUME, 0, 101);
+    music_volume = store.get_int(key(OptionSetting::MusicVolume), DEFAULT_MUSIC_VOLUME, 0, 101);
     scroll_speed = store.get_int(key(OptionSetting::ScrollSpeed), DEFAULT_SCROLL_SPEED, 0, 100);
     // The two switches are read with the range [0, 1): only a stored 0 is valid, everything else (a stored 1 included) is the default, which is 1 (on)
     chat = store.get_int(key(OptionSetting::Chat), 1, 0, 1) != 0;

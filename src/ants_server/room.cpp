@@ -73,6 +73,7 @@ static net::HostLobby::Config lobby_config(const RoomSpec& spec) {
     cfg.bot_name_key = ai::bot_name_key(spec.code);                  // (protocol 20: the names of the room's bots come from its code, which a restart keeps; a lobby room shows a planned bot's name before START)
     cfg.name_gate = spec.name_gate;                                  // (protocol 29: a server that has the hub's key takes a name as it is only with the hub's pass; every other name is a guest's)
     cfg.lobby_room = spec.lobby;                                     // (protocol 16: the lobby checks that the room can be one, see HostLobby::Config)
+    cfg.room_title = spec.room_title;                                // (protocol 32: initial custom lobby room title)
     cfg.no_persons = spec.bots_only;                                 // (a match of computer players alone starts with nobody in the room)
     cfg.hold_ms = spec.hold_ms;
     cfg.start_wait_ms = spec.start_wait_ms;
@@ -886,7 +887,8 @@ void Room::replay_begin(const net::StartMsg& start) {
             const net::SlotState state = lobby_.room().slots[seat].state;
             if ((start.roster & (1u << seat)) != 0 && (state == net::SlotState::Host || state == net::SlotState::Client)) ++people;
         }
-        live_id_ = live_board_->begin(*recorder_, people, room_slot_of_code(spec_.code));           // (from now on a visitor can watch the match, late when people play it: live_board.hpp)
+        live_id_ = live_board_->begin(*recorder_, people, room_slot_of_code(spec_.code),
+                                      lobby_.is_public() ? lobby_.room_title() : std::string());           // (from now on a visitor can watch the match; custom title only when public)
     }
 }
 
@@ -1270,6 +1272,7 @@ bool Room::listing(uint32_t now_ms, LobbyListing& out) const {
     if (!lobby_joinable(free_now) || !lobby_.is_public()) return false;
     out = LobbyListing{};
     out.code = spec_.code;
+    out.title = lobby_.room_title();
     list_seats(out, free_now);
     out.age_ms = lobby_.listed_age_ms(now_ms);
     return true;
@@ -1306,7 +1309,7 @@ RoomStatus Room::status(uint32_t now_ms) const {
             s.plan += kPlanLetters[static_cast<size_t>(shown.plan[seat])];
         }
         s.plan += " ";
-        s.plan += shown.team_a == net::kNoTeam && shown.team_b == net::kNoTeam ? std::string("-") : std::to_string(static_cast<unsigned>(shown.team_a)) + "+" + std::to_string(static_cast<unsigned>(shown.team_b));
+        s.plan += shown.seat_teams == 0 ? std::string("-") : sim::start_teams_text(shown.teams());
     }
     if (spec_.teams.set) s.room_teams = sim::start_teams_text(spec_.teams);
     s.leader = state_ == RoomState::Waiting || state_ == RoomState::Loading ? lobby_.leader() : uint8_t{255};      // (the lead means something until the match runs)
@@ -1318,6 +1321,7 @@ RoomStatus Room::status(uint32_t now_ms) const {
     s.joined = static_cast<uint8_t>(from_record_ ? seats_in(roster_) : lobby_.players());       // (a room made from a record has no lobby that knows its players: the roster of its match does)
     if (sim_ != nullptr) {                                                                // (what the match started with, and where the referee's engine stands: for the tests)
         s.teams = sim::start_teams_text(start_teams_);
+        if (sim_->roster_mask() != 0x0Fu && !s.teams.empty() && s.teams.back() == '-') s.teams.pop_back();
         for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
             s.allies[seat] = sim_->alliance_of(seat);
             if ((sim_->roster_mask() & (1u << seat)) != 0) s.scores[seat] = std::max(0, std::min(sim_->get_display_score(seat), LiveScores::kBoxMax));

@@ -526,15 +526,27 @@ void main() {
         return;
     }
 
-    // 4: Golden getpow morph cocoon / vertical plasma beam
-    float envY = smoothstep(-1.0, -0.35, v_uv.y) * smoothstep(1.0, 0.25, v_uv.y);
-    float ribbonA = exp(-pow((v_uv.x - sin(v_uv.y * 5.2 + age * 14.0 + seed * 6.283) * 0.42) * 5.5, 2.0));
-    float ribbonB = exp(-pow((v_uv.x + sin(v_uv.y * 5.2 + age * 14.0 + seed * 6.283) * 0.42) * 5.5, 2.0));
-    float pillar = exp(-v_uv.x * v_uv.x * mix(5.0, 2.2, v_meta.y)) * envY;
-    float intensity = clamp((pillar * 0.72 + (ribbonA + ribbonB) * 0.68 * envY), 0.0, 1.0);
-    float a = intensity * v_color.a * fogVis;
+    if (kind < 4.5) {
+        // 4: Golden getpow morph cocoon / vertical plasma beam
+        float envY = smoothstep(-1.0, -0.35, v_uv.y) * smoothstep(1.0, 0.25, v_uv.y);
+        float ribbonA = exp(-pow((v_uv.x - sin(v_uv.y * 5.2 + age * 14.0 + seed * 6.283) * 0.42) * 5.5, 2.0));
+        float ribbonB = exp(-pow((v_uv.x + sin(v_uv.y * 5.2 + age * 14.0 + seed * 6.283) * 0.42) * 5.5, 2.0));
+        float pillar = exp(-v_uv.x * v_uv.x * mix(5.0, 2.2, v_meta.y)) * envY;
+        float intensity = clamp((pillar * 0.72 + (ribbonA + ribbonB) * 0.68 * envY), 0.0, 1.0);
+        float a = intensity * v_color.a * fogVis;
+        if (a < 0.01) discard;
+        vec3 col = mix(v_color.rgb, vec3(1.0, 0.99, 0.85), clamp(pillar * 0.75 + v_meta.y * 0.35, 0.0, 1.0));
+        fragColor = vec4(col, a);
+        return;
+    }
+
+    // 5: Crisp slanted 3D falling rain streak (silky silver-blue core + soft trailing tail)
+    float along = v_uv.y * 0.5 + 0.5;
+    float lenMask = smoothstep(0.0, 0.15, along) * smoothstep(1.0, 0.18, along);
+    float coreW = exp(-v_uv.x * v_uv.x * mix(11.0, 5.8, 1.0 - along));
+    float a = clamp(coreW * lenMask * v_color.a, 0.0, 0.85) * fogVis;
     if (a < 0.01) discard;
-    vec3 col = mix(v_color.rgb, vec3(1.0, 0.99, 0.85), clamp(pillar * 0.75 + v_meta.y * 0.35, 0.0, 1.0));
+    vec3 col = mix(v_color.rgb, vec3(0.94, 0.98, 1.00), clamp(coreW * (1.0 - along) * 0.48, 0.0, 1.0));
     fragColor = vec4(col, a);
 }
 )GLSL";
@@ -594,7 +606,7 @@ float gdNoise(vec2 p) {
 }
 
 void main() {
-    if (v_worldPos.x < 0.0 || v_worldPos.z < 0.0 || v_worldPos.x > u_mapSize.x || v_worldPos.z > u_mapSize.y) discard;
+    if (v_meta.w < 0.5 && (v_worldPos.x < 0.0 || v_worldPos.z < 0.0 || v_worldPos.x > u_mapSize.x || v_worldPos.z > u_mapSize.y)) discard;
     float fogVis = 1.0;
     if (u_fogEnabled != 0 && v_meta.w < 0.5) {
         fogVis = smoothstep(0.18, 0.72, texture(u_fogTex, clamp(v_worldPos.xz / u_mapSize, vec2(0.001), vec2(0.999))).r);

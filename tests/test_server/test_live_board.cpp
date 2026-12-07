@@ -747,6 +747,19 @@ int main() {
         ASSERT_TRUE(list[2].id == id0 && list[2].slot == 0u);
     } TEST_END();
 
+    TEST_CASE("LB1.13 Protocol 32 Optional Public Room Title Is Preserved Per Live Match (Empty When Omitted Or Private)") {
+        Clock clock;
+        LiveBoard board([&clock]() { return clock.now; });
+        Rec untitled(f, 20), titled(f, 20);
+        const std::string id_plain = board.begin(*untitled.rec, 1, 2);
+        clock.now += 1;
+        const std::string id_titled = board.begin(*titled.rec, 2, 4, "Friday Night 2v1v1");
+        const std::vector<LiveMatch> list = board.list();
+        ASSERT_EQ(list.size(), size_t{2});
+        ASSERT_TRUE(list[0].id == id_titled && list[0].slot == 4u && list[0].title == "Friday Night 2v1v1");
+        ASSERT_TRUE(list[1].id == id_plain && list[1].slot == 2u && list[1].title.empty());
+    } TEST_END();
+
     std::cout << "\n=======================================================\n Total Test Cases: " << g_test_count << "\n Total Assertions: " << g_assert_count << "\n Failed:           " << g_test_failures
               << "\n=======================================================\n";
     return g_test_failures == 0 ? 0 : 1;

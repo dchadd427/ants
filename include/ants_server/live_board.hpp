@@ -55,6 +55,7 @@ struct LiveScores {
 struct LiveMatch {
     std::string id;
     std::string map;                                 // the map's file name as the match named it ("TREASURE.LVL")
+    std::string title;                               // protocol 32: optional public lobby room title (empty for private / unnamed rooms)
     uint8_t mode{0};                                 // the room's game mode as the replay's head holds it (sim::GameMode: 0 highest score, 1 for 187)
     uint8_t roster{0};                               // bit s: seat s plays (`players` has one string for each, in seat order)
     LiveScores scores;                               // the score boxes as the room last sampled them (`known` false: not yet)
@@ -105,7 +106,7 @@ public:
     /// Registers a match whose recording has just begun (no turn has run). `people` is how many of the seats that play are held by people (not computer players), counted by the room from its seats at the moment it
     /// starts the match: two or more make the match one that is shown late, and the board never counts again. The recorder must stay alive until end() is called with the id. Returns the id; empty when the match cannot
     /// be named (every one of the 9999 ids of its second is taken) or is played with Fog of War (what the other sides do is hidden from a player, and a live view would not hide it), and then it is not on the board.
-    std::string begin(const replay::Recorder& recorder, unsigned people, uint32_t slot = 0);
+    std::string begin(const replay::Recorder& recorder, unsigned people, uint32_t slot = 0, const std::string& title = std::string());
     /// The room's sample of the score boxes of the match `id` (Room::publish_live_scores): the list shows it from now on, in place of the one before. An id that is not on the board (Fog of War, a match that is over, a made-up
     /// one) is ignored: nothing is made for it. The numbers are clamped to the box's range, and a seat that plays no part in the match keeps no number.
     void set_scores(const std::string& id, const LiveScores& scores);
@@ -131,6 +132,7 @@ private:
     struct Running {
         std::string id;
         std::string map;
+        std::string title;
         uint8_t mode{0};
         uint8_t roster{0};
         LiveScores scores;

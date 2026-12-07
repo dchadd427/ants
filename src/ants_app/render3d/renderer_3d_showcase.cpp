@@ -575,6 +575,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
             pbr_prog_.set_vec2("u_mapSize", 64.0f, 64.0f);
             pbr_prog_.set_vec4("u_flyoverFog", no_fog);
             pbr_prog_.set_vec3("u_flyoverFogDist", no_dist);
+            pbr_prog_.set_vec4("u_stormParams", 0.0f, 0.0f, 0.0f, 0.0f);
 
             units_.team_ubo().bind_base(kTeamUboBinding);
             gl::active_texture(gl::kTexture0);
@@ -757,6 +758,7 @@ void Renderer3D::render_ant_portraits(const std::vector<AntPortraitRequest>& req
     pbr_prog_.set_vec2("u_mapSize", 64.0f, 64.0f);
     pbr_prog_.set_vec4("u_flyoverFog", no_fog);
     pbr_prog_.set_vec3("u_flyoverFogDist", no_dist);
+    pbr_prog_.set_vec4("u_stormParams", 0.0f, 0.0f, 0.0f, 0.0f);
 
     units_.team_ubo().bind_base(kTeamUboBinding);
     gl::active_texture(gl::kTexture0);
@@ -946,6 +948,7 @@ void Renderer3D::render_hud_lunchbox_icon(const LayoutRect& well,
     pbr_prog_.set_vec2("u_mapSize", 64.0f, 64.0f);
     pbr_prog_.set_vec4("u_flyoverFog", no_fog);
     pbr_prog_.set_vec3("u_flyoverFogDist", no_dist);
+    pbr_prog_.set_vec4("u_stormParams", 0.0f, 0.0f, 0.0f, 0.0f);
 
     units_.team_ubo().bind_base(kTeamUboBinding);
     gl::active_texture(gl::kTexture0);

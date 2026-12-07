@@ -991,6 +991,119 @@ test('match_history renders clickable accessible rows, keeps 1-click Watch Repla
   }
 });
 
+test('MatchHistoryController defaults to self filter on tab open, clears to all matches, and supports viewing another player', async () => {
+  const { doc } = createFakeDocument();
+  const viewHistory = doc.createElement('main');
+  viewHistory.id = 'viewHistory';
+  const sectionHead = doc.createElement('div');
+  sectionHead.className = 'section-head';
+  const filterBar = doc.createElement('div');
+  filterBar.id = 'historyPlayerFilterBar';
+  filterBar.className = 'history-filter-bar hidden';
+  const historyList = doc.createElement('div');
+  historyList.id = 'historyList';
+  viewHistory.appendChild(sectionHead);
+  viewHistory.appendChild(filterBar);
+  viewHistory.appendChild(historyList);
+  doc.body.appendChild(viewHistory);
+
+  const prevDoc = global.document;
+  global.document = doc;
+
+  const myTaggedMatch = makeRichRecord({
+    id: 'match-mine-tagged',
+    file: 'match-mine-tagged.antsrep',
+    seats: [
+      { seat: 0, color: 'Green', name: '[ANT] DChadd', score: 1900, winner: true },
+      { seat: 1, color: 'Red', name: 'OtherAce', score: 1200, winner: false },
+    ],
+  });
+  const guestMatch = makeRichRecord({
+    id: 'match-guest',
+    file: 'match-guest.antsrep',
+    seats: [
+      { seat: 0, color: 'Green', name: 'Wren (Guest)', score: 1500, winner: true },
+      { seat: 1, color: 'Blue', name: 'Guest 482913', score: 1100, winner: false },
+    ],
+  });
+  const otherOnlyMatch = makeRichRecord({
+    id: 'match-other',
+    file: 'match-other.antsrep',
+    seats: [
+      { seat: 0, color: 'Green', name: 'OtherAce', score: 2100, winner: true },
+      { seat: 1, color: 'Black', name: 'ScoutTwo', score: 900, winner: false },
+    ],
+  });
+
+  try {
+    const ctrl = MH.createMatchHistoryController({
+      platform: {
+        async fetchMatchHistory() {
+          return {
+            ok: true,
+            source: 'history',
+            serverUrl: 'http://127.0.0.1:8080',
+            items: [myTaggedMatch, guestMatch, otherOnlyMatch],
+          };
+        },
+      },
+      toImageSrc: () => '',
+      formatMapLabel: (m) => MD.mapTitle(m),
+      showToast: () => {},
+      buildDisplayLaunchOpts: () => ({}),
+    });
+
+    // Filtering by self name matches [TAG] DChadd and hides unrelated matches
+    ctrl.setPlayerFilter('DChadd');
+    await ctrl.refresh();
+    assert.equal(ctrl.getPlayerFilter(), 'DChadd');
+    assert.equal(historyList.byClass('history-row').length, 1);
+    assert.ok(!filterBar.classList.contains('hidden'));
+
+    // Clicking Clear in the filter bar reveals all matches and persists across refresh
+    const clearBtn = filterBar.byClass('history-filter-clear')[0];
+    assert.ok(clearBtn, 'Clear button must render in filter bar');
+    assert.equal(clearBtn.title, 'Clear filter to show all matches');
+    clearBtn.click();
+    assert.equal(ctrl.getPlayerFilter(), '');
+    assert.ok(filterBar.classList.contains('hidden'));
+    assert.equal(historyList.byClass('history-row').length, 3);
+    await ctrl.refresh();
+    assert.equal(ctrl.getPlayerFilter(), '');
+    assert.equal(historyList.byClass('history-row').length, 3);
+
+    // Right-clicking another player filters to their matches
+    ctrl.setPlayerFilter('OtherAce');
+    assert.equal(ctrl.getPlayerFilter(), 'OtherAce');
+    assert.equal(historyList.byClass('history-row').length, 2);
+
+    // Guest names match exact guest display names without colliding with non-guest accounts
+    ctrl.setPlayerFilter('Guest 482913');
+    assert.equal(historyList.byClass('history-row').length, 1);
+    ctrl.setPlayerFilter('Wren (Guest)');
+    assert.equal(historyList.byClass('history-row').length, 1);
+
+    // Player with zero matches gets Show All Matches empty-state CTA
+    ctrl.setPlayerFilter('BrandNewPlayer');
+    assert.equal(historyList.byClass('history-row').length, 0);
+    const showAllBtn = historyList.byTag('button').find((b) => b.textContent === 'Show All Matches');
+    assert.ok(showAllBtn, 'Empty filtered state must offer Show All Matches');
+    showAllBtn.click();
+    assert.equal(ctrl.getPlayerFilter(), '');
+    assert.equal(historyList.byClass('history-row').length, 3);
+
+    // App top-bar Match History tab wires default self filter before switching view
+    const appSrc = fs.readFileSync(path.resolve(__dirname, '../renderer/app.js'), 'utf8');
+    const tabIdx = appSrc.indexOf("$('tabHistory').addEventListener('click'");
+    assert.ok(tabIdx > 0, 'tabHistory listener must exist in app.js');
+    const tabBlock = appSrc.slice(tabIdx, tabIdx + 550);
+    assert.ok(tabBlock.includes('getActivePlayerName()'), 'tabHistory click must read active player name');
+    assert.ok(tabBlock.includes('historyCtrl.setPlayerFilter('), 'tabHistory click must set default player filter');
+  } finally {
+    global.document = prevDoc;
+  }
+});
+
 // =========================================================================
 // 8. Static Policy & Security Invariants
 // =========================================================================
