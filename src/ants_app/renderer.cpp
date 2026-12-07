@@ -303,6 +303,11 @@ void Renderer::shutdown() {
         if (tex && backend_) backend_->destroy_texture(tex);
         tex = TextureHandle{};
     }
+    if (particle_atlas_tex_ && backend_) {
+        backend_->destroy_texture(particle_atlas_tex_);
+    }
+    particle_atlas_tex_ = TextureHandle{};
+    particle_atlas_blend_ = BlendMode::Blend;
     drop_cursors_3d();
     drop_art_textures();
     for (PassTexture& t : pass_levels_) destroy_texture(t);

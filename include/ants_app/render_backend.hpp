@@ -31,7 +31,8 @@ enum class BackendKind : uint8_t {
 
 enum class BlendMode : uint8_t {
     None,   // dst = src (SDL_BLENDMODE_NONE)
-    Blend   // straight alpha src*a + dst*(1-a), dstA = srcA + dstA*(1-srcA) (SDL_BLENDMODE_BLEND)
+    Blend,  // straight alpha src*a + dst*(1-a), dstA = srcA + dstA*(1-srcA) (SDL_BLENDMODE_BLEND)
+    Add     // additive bloom src*a + dst, dstA = dstA (SDL_BLENDMODE_ADD)
 };
 
 enum class ScaleMode : uint8_t {

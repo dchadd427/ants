@@ -164,7 +164,7 @@ void StartMenu3D::compute_main_layout(int32_t canvas_w, int32_t canvas_h, const 
     }
 
     out_buttons.push_back(MainButtonLayout{MainButtonId::SinglePlayer, LayoutRect{left_x, y, stack_w, primary_h},
-                                           "Single Player", {}, true, false, false, false, {}});
+                                           "Play Offline", {}, true, false, false, false, {}});
     y += primary_h + gap + 2;
 
     if (online_hub_enabled_) {
@@ -434,11 +434,17 @@ bool StartMenu3D::forward_subpanel_mouse(int32_t x, int32_t y, int32_t canvas_w,
 void StartMenu3D::emit_button_burst(MainButtonId id, const std::vector<MainButtonLayout>& buttons,
                                     bool press_kick) noexcept {
     if (id == MainButtonId::Count) return;
+    BurstTheme theme = BurstTheme::Gold;
+    if (id == MainButtonId::SinglePlayer || id == MainButtonId::OnlineLobbies) {
+        theme = BurstTheme::Emerald;
+    } else if (id == MainButtonId::Quit) {
+        theme = BurstTheme::Terracotta;
+    }
     for (const MainButtonLayout& b : buttons) {
         if (b.id == id) {
             const LayoutRect shifted{b.rect.x + hover_nudge_px(id), b.rect.y + press_sink_px(id),
                                      b.rect.w, b.rect.h};
-            logo_particles_.emit_burst(shifted, press_kick ? 6u : 5u, press_kick);
+            logo_particles_.emit_burst(shifted, press_kick ? 13u : 8u, press_kick, theme);
             return;
         }
     }

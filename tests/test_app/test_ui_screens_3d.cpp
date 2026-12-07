@@ -130,9 +130,19 @@ public:
         std::vector<uint8_t> rgba;
     };
 
+    struct SoftParticleCall {
+        float cx{0.0f}, cy{0.0f}, rx{0.0f}, ry{0.0f};
+        ants::assets::ColorRGBA color{};
+        ants::app::ParticleSprite sprite{ants::app::ParticleSprite::GlowOrb};
+        bool additive{false};
+        int32_t origin_x{0};
+        int32_t alpha_scale{255};
+    };
+
     std::vector<std::string> texts;
     std::vector<PngCall> pngs;
     std::vector<RectCall> small_rects;
+    std::vector<SoftParticleCall> soft_particles;
     std::vector<RgbaImageCall> rgba_images;
     int rect_fills{0};
     int last_origin_x{0};
@@ -149,6 +159,12 @@ public:
         }
     }
     void draw_rect(int32_t, int32_t, int32_t, int32_t, ants::assets::ColorRGBA) override {}
+    void draw_soft_particle(float cx, float cy, float rx, float ry,
+                            ants::assets::ColorRGBA c,
+                            ants::app::ParticleSprite sprite,
+                            bool additive) override {
+        soft_particles.push_back(SoftParticleCall{cx, cy, rx, ry, c, sprite, additive, last_origin_x, last_alpha});
+    }
     void draw_text(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA) override { texts.push_back(text); }
     void draw_text(const std::string& text, int32_t, int32_t, ants::assets::ColorRGBA, ants::app::FontSize) override {
         texts.push_back(text);
@@ -189,6 +205,7 @@ public:
         texts.clear();
         pngs.clear();
         small_rects.clear();
+        soft_particles.clear();
         rgba_images.clear();
         rect_fills = 0;
     }
@@ -322,7 +339,7 @@ int main(int argc, char* argv[]) {
 
         RecordingRenderer rec;
         ui.render(rec, 960, 540, base, true);
-        ASSERT_TRUE(rec.has_text("Single Player"));
+        ASSERT_TRUE(rec.has_text("Play Offline"));
         ASSERT_TRUE(rec.has_text("Host Online"));
         ASSERT_TRUE(rec.has_text("Join with Code"));
         ASSERT_TRUE(rec.has_text("Options"));
@@ -865,12 +882,13 @@ int main(int argc, char* argv[]) {
         ASSERT_GT(vig.vignette_alpha(), uint8_t{160});
     } TEST_END();
 
-    // 5b. Live LogoDirtParticles (pre-warm, determinism, bounds, alpha, StartMenu3D sync)
+    // 5b. Live LogoDirtParticles (pre-warm, determinism, bounds, alpha, sub-pixel motion, 2-pass StartMenu3D sync)
     TEST_CASE("LogoDirtParticles pre-warms deterministically, advances/respawns within logo bounds, and syncs StartMenu3D transitions") {
         ants::app::ui_3d::LogoDirtParticles a, b;
         a.reset(true);
         b.reset(true);
         ASSERT_EQ(a.count(), ants::app::ui_3d::LogoDirtParticles::kParticleCount);
+        ASSERT_EQ(a.count(), size_t{48});
         ASSERT_GE(a.elapsed_seconds(), 3.49f);
         ASSERT_GT(a.respawn_count(), uint64_t{0});
         for (size_t i = 0; i < a.count(); ++i) {
@@ -880,22 +898,40 @@ int main(int argc, char* argv[]) {
 
         const ants::app::LayoutRect logo_rect{39, 45, 307, 105};
         const int32_t max_bottom_y = 177;
-        size_t visible_crumbs = 0u, visible_motes = 0u;
+        size_t visible_pebbles = 0u, visible_orbs = 0u, visible_stars = 0u;
+        size_t subpixel_positions = 0u;
         for (const auto& p : a.particles()) {
-            ants::app::ui_3d::LogoParticleQuad q{};
-            if (!a.evaluate_quad(p, logo_rect, max_bottom_y, q)) continue;
-            ASSERT_GE(q.x, logo_rect.x - 40);
-            ASSERT_LE(q.x + q.w, logo_rect.right() + 45);
-            ASSERT_GE(q.y, 2);
-            ASSERT_LE(q.y + q.h, max_bottom_y);
-            if (q.kind == ants::app::ui_3d::LogoParticleKind::DirtCrumb) {
-                ++visible_crumbs; ASSERT_GE(q.w, 2); ASSERT_LE(q.w, 3);
+            ants::app::ui_3d::LogoParticleDraw d{};
+            if (!a.evaluate_particle(p, logo_rect, max_bottom_y, d)) continue;
+            ASSERT_GE(d.cx - d.rx, static_cast<float>(logo_rect.x - 56));
+            ASSERT_LE(d.cx + d.rx, static_cast<float>(logo_rect.right() + 62));
+            ASSERT_GE(d.cy - d.ry, 1.0f);
+            ASSERT_LE(d.cy + d.ry, static_cast<float>(max_bottom_y) + 0.01f);
+            if (std::fabs(d.cx - std::round(d.cx)) > 0.02f || std::fabs(d.cy - std::round(d.cy)) > 0.02f) {
+                ++subpixel_positions;
+            }
+            if (d.kind == ants::app::ui_3d::LogoParticleKind::SoftPebble) {
+                ++visible_pebbles;
+                ASSERT_FALSE(d.additive);
+                ASSERT_GE(d.rx, 0.9f);
+                ASSERT_LE(d.rx, 3.8f);
+            } else if (d.kind == ants::app::ui_3d::LogoParticleKind::GlowOrb) {
+                ++visible_orbs;
+                ASSERT_TRUE(d.additive);
+                ASSERT_GE(d.rx, 2.5f);
+                ASSERT_LE(d.rx, 8.2f);
             } else {
-                ++visible_motes; ASSERT_GE(q.w, 1); ASSERT_LE(q.w, 2); ASSERT_LE(q.a, uint8_t{135});
+                ++visible_stars;
+                ASSERT_EQ(d.kind, ants::app::ui_3d::LogoParticleKind::SparkleStar);
+                ASSERT_TRUE(d.additive);
+                ASSERT_GE(d.rx, 3.2f);
+                ASSERT_LE(d.rx, 9.6f);
             }
         }
-        ASSERT_GE(visible_crumbs, size_t{8});
-        ASSERT_GE(visible_motes, size_t{6});
+        ASSERT_GE(visible_pebbles, size_t{5});
+        ASSERT_GE(visible_orbs, size_t{10});
+        ASSERT_GE(visible_stars, size_t{5});
+        ASSERT_GT(subpixel_positions, size_t{10});
 
         // Advance simulation and verify motion + continuous respawning + clean alpha fade-in/out.
         const auto snap0 = a.particles();
@@ -914,31 +950,50 @@ int main(int argc, char* argv[]) {
         ASSERT_GT(mid_a, uint8_t{120});
         fade_test.age = fade_test.lifetime * 0.96f; ASSERT_LT(a.compute_alpha(fade_test), mid_a / 4u);
 
-        // StartMenu3D wires pre-warmed particles on frame 1, respects transition alpha/slide, and stays above Single Player.
+        // StartMenu3D wires pre-warmed soft particles on frame 1, respects transition alpha/slide, stays above Single Player,
+        // and strictly batches alpha pebbles before additive orbs/sparkles (2-pass GPU draw order).
         ants::app::StartMenu base; base.set_wide_layout(true);
         ants::app::ui_3d::StartMenu3D sm3d; sm3d.enter(base, true);
         RecordingRenderer rec;
         sm3d.render(rec, 960, 540, base, true);
-        ASSERT_EQ(rec.small_rects.size(), size_t{0});  // panel_alpha == 0 at transition start
+        ASSERT_EQ(rec.soft_particles.size(), size_t{0});  // panel_alpha == 0 at transition start
 
         sm3d.update(0.10f, base); rec.clear(); sm3d.render(rec, 960, 540, base, true);
-        ASSERT_GT(rec.small_rects.size(), size_t{12});
-        ASSERT_NE(rec.small_rects[0].origin_x, 0);
-        ASSERT_GT(rec.small_rects[0].alpha_scale, 0);
-        ASSERT_LT(rec.small_rects[0].alpha_scale, 255);
+        ASSERT_GT(rec.soft_particles.size(), size_t{20});
+        ASSERT_NE(rec.soft_particles[0].origin_x, 0);
+        ASSERT_GT(rec.soft_particles[0].alpha_scale, 0);
+        ASSERT_LT(rec.soft_particles[0].alpha_scale, 255);
 
         ants::app::LayoutRect l_r{}, n_r{}, v_r{};
         std::vector<ants::app::ui_3d::MainButtonLayout> btns;
         sm3d.compute_main_layout(960, 540, base, l_r, btns, n_r, v_r);
-        for (const auto& r : rec.small_rects) ASSERT_LE(r.y + r.h, btns[0].rect.y - 3);
+        bool seen_additive = false;
+        size_t alpha_calls = 0u, additive_calls = 0u;
+        for (const auto& sp : rec.soft_particles) {
+            ASSERT_LE(sp.cy + sp.ry, static_cast<float>(btns[0].rect.y - 3));
+            if (sp.additive) {
+                seen_additive = true;
+                ++additive_calls;
+            } else {
+                ASSERT_FALSE(seen_additive);
+                ASSERT_EQ(sp.sprite, ants::app::ParticleSprite::SoftPebble);
+                ++alpha_calls;
+            }
+        }
+        ASSERT_GT(alpha_calls, size_t{0});
+        ASSERT_GT(additive_calls, size_t{0});
 
-        const auto frame1_rects = rec.small_rects;
+        const auto frame1_particles = rec.soft_particles;
         for (int s = 0; s < 10; ++s) sm3d.update(0.05f, base);
         rec.clear(); sm3d.render(rec, 960, 540, base, true);
-        ASSERT_GT(rec.small_rects.size(), size_t{12});
-        bool any_changed = (rec.small_rects.size() != frame1_rects.size());
-        for (size_t i = 0; !any_changed && i < rec.small_rects.size(); ++i)
-            if (rec.small_rects[i].x != frame1_rects[i].x || rec.small_rects[i].y != frame1_rects[i].y) any_changed = true;
+        ASSERT_GT(rec.soft_particles.size(), size_t{20});
+        bool any_changed = (rec.soft_particles.size() != frame1_particles.size());
+        for (size_t i = 0; !any_changed && i < rec.soft_particles.size(); ++i) {
+            if (std::fabs(rec.soft_particles[i].cx - frame1_particles[i].cx) > 1e-3f ||
+                std::fabs(rec.soft_particles[i].cy - frame1_particles[i].cy) > 1e-3f) {
+                any_changed = true;
+            }
+        }
         ASSERT_TRUE(any_changed);
     } TEST_END();
 

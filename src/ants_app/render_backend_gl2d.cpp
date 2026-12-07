@@ -658,6 +658,10 @@ void Gl2dBackend::flush() {
         gl::enable(gl::kBlend);
         gl::blend_equation(gl::kFuncAdd);
         gl::blend_func_separate(gl::kSrcAlpha, gl::kOneMinusSrcAlpha, gl::kOne, gl::kOneMinusSrcAlpha);
+    } else if (batch_blend_ == BlendMode::Add) {
+        gl::enable(gl::kBlend);
+        gl::blend_equation(gl::kFuncAdd);
+        gl::blend_func_separate(gl::kSrcAlpha, gl::kOne, gl::kZero, gl::kOne);
     } else {
         gl::disable(gl::kBlend);
     }

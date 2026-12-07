@@ -72,12 +72,19 @@ public:
         int32_t x{0}, y{0}, w{0}, h{0};
         ants::assets::ColorRGBA color{};
     };
+    struct SoftParticleCall {
+        float cx{0.0f}, cy{0.0f}, rx{0.0f}, ry{0.0f};
+        ants::assets::ColorRGBA color{};
+        ants::app::ParticleSprite sprite{ants::app::ParticleSprite::GlowOrb};
+        bool additive{false};
+    };
 
     bool allow_png{true};
     int32_t alpha_scale{255};
     std::vector<PngCall> pngs;
     std::vector<BoxCall> fills;
     std::vector<BoxCall> rects;
+    std::vector<SoftParticleCall> soft_particles;
     std::vector<std::string> texts;
 
     void draw_sprite(uint32_t, int32_t, int32_t, bool) override {}
@@ -88,6 +95,12 @@ public:
     }
     void draw_rect(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA c) override {
         rects.push_back(BoxCall{x, y, w, h, c});
+    }
+    void draw_soft_particle(float cx, float cy, float rx, float ry,
+                            ants::assets::ColorRGBA c,
+                            ants::app::ParticleSprite sprite,
+                            bool additive) override {
+        soft_particles.push_back(SoftParticleCall{cx, cy, rx, ry, c, sprite, additive});
     }
     void draw_text(const std::string& t, int32_t, int32_t, ants::assets::ColorRGBA) override { texts.push_back(t); }
     void draw_text(const std::string& t, int32_t, int32_t, ants::assets::ColorRGBA, ants::app::FontSize) override {
@@ -126,8 +139,23 @@ public:
         pngs.clear();
         fills.clear();
         rects.clear();
+        soft_particles.clear();
         texts.clear();
     }
+};
+
+class FallbackSoftParticleRenderer final : public ants::app::IRenderer {
+public:
+    struct FillBox { int32_t x{0}, y{0}, w{0}, h{0}; ants::assets::ColorRGBA color{}; };
+    std::vector<FillBox> fills;
+    void draw_sprite(uint32_t, int32_t, int32_t, bool) override {}
+    void draw_named_sprite(const std::string&, int32_t, int32_t, bool) override {}
+    void fill_rect(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA c) override {
+        fills.push_back(FillBox{x, y, w, h, c});
+    }
+    void draw_rect(int32_t, int32_t, int32_t, int32_t, ants::assets::ColorRGBA) override {}
+    void draw_text(const std::string&, int32_t, int32_t, ants::assets::ColorRGBA) override {}
+    void set_hud_team(uint8_t) override {}
 };
 
 }  // namespace
@@ -267,7 +295,7 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         fallback_rec.allow_png = false;
         sm.render(fallback_rec, 960, 540, base, true);
         ASSERT_EQ(fallback_rec.pngs.size(), size_t{0});
-        ASSERT_TRUE(fallback_rec.has_text("Single Player"));
+        ASSERT_TRUE(fallback_rec.has_text("Play Offline"));
         ASSERT_TRUE(fallback_rec.has_text("Host Online"));
         ASSERT_TRUE(fallback_rec.has_text("Quit"));
         ASSERT_GT(fallback_rec.fills.size(), size_t{20});
@@ -449,6 +477,185 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
 
         app.shutdown();
     } TEST_END();
+
+    TEST_CASE("Procedural 256x64 soft-particle atlas has zero-alpha tile margins, crisp 4-pt star, shaded organic pebble, and tight ember") {
+        const std::vector<uint8_t> atlas = ants::app::Renderer::build_particle_atlas_rgba();
+        constexpr int32_t kTile = ants::app::Renderer::kParticleAtlasTileSize;
+        constexpr int32_t kW = ants::app::Renderer::kParticleAtlasWidth;
+        constexpr int32_t kH = ants::app::Renderer::kParticleAtlasHeight;
+        ASSERT_EQ(kTile, 64);
+        ASSERT_EQ(kW, 256);
+        ASSERT_EQ(kH, 64);
+        ASSERT_EQ(atlas.size(), static_cast<size_t>(kW * kH * 4));
+
+        auto px_at = [&](int32_t slot, int32_t x, int32_t y, int32_t ch) -> uint8_t {
+            const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(kW) +
+                                static_cast<size_t>(slot * kTile + x)) * 4u + static_cast<size_t>(ch);
+            return atlas[idx];
+        };
+
+        // Guaranteed 2-px zero-alpha border on all 4 tiles prevents bilinear cross-tile bleeding.
+        for (int32_t slot = 0; slot < 4; ++slot) {
+            for (int32_t i = 0; i < kTile; ++i) {
+                for (int32_t m = 0; m < 2; ++m) {
+                    ASSERT_EQ(px_at(slot, i, m, 3), uint8_t{0});
+                    ASSERT_EQ(px_at(slot, i, kTile - 1 - m, 3), uint8_t{0});
+                    ASSERT_EQ(px_at(slot, m, i, 3), uint8_t{0});
+                    ASSERT_EQ(px_at(slot, kTile - 1 - m, i, 3), uint8_t{0});
+                }
+            }
+            // Bright core at tile center (31, 31).
+            ASSERT_GT(px_at(slot, 31, 31, 3), uint8_t{240});
+        }
+
+        // GlowOrb (slot 0) vs EmberHalo (slot 3): both pure white RGB, radial decay, EmberHalo tighter than GlowOrb.
+        ASSERT_EQ(px_at(0, 31, 31, 0), uint8_t{255});
+        ASSERT_EQ(px_at(3, 31, 31, 0), uint8_t{255});
+        ASSERT_GT(px_at(0, 31, 31, 3), px_at(0, 44, 31, 3));
+        ASSERT_GT(px_at(0, 44, 31, 3), px_at(0, 56, 31, 3));
+        ASSERT_GT(px_at(0, 44, 31, 3), px_at(3, 44, 31, 3));
+
+        // SparkleStar (slot 1): horizontal & vertical spikes stay much brighter than diagonal waist at equal radius.
+        const uint8_t star_axis = px_at(1, 47, 31, 3);   // dx = +15.5, dy = -0.5 -> r ~ 15.5
+        const uint8_t star_diag = px_at(1, 42, 42, 3);   // dx = +10.5, dy = +10.5 -> r ~ 14.8
+        ASSERT_GT(star_axis, static_cast<uint8_t>(star_diag + 40u));
+
+        // SoftPebble (slot 2): solid opaque core with directional top-left highlight brighter than bottom-right shade.
+        ASSERT_EQ(px_at(2, 31, 31, 3), uint8_t{255});
+        const uint8_t peb_tl = px_at(2, 23, 23, 0);
+        const uint8_t peb_br = px_at(2, 40, 40, 0);
+        ASSERT_GT(peb_tl, static_cast<uint8_t>(peb_br + 15u));
+
+        // Default IRenderer::draw_soft_particle fallback emits safe integer fill_rect calls and ignores zero-alpha/zero-radius.
+        FallbackSoftParticleRenderer fb;
+        fb.draw_soft_particle(100.4f, 50.6f, 4.0f, 3.0f, {255, 226, 138, 180}, ants::app::ParticleSprite::GlowOrb, true);
+        fb.draw_soft_particle(100.0f, 50.0f, 0.0f, 3.0f, {255, 226, 138, 180}, ants::app::ParticleSprite::GlowOrb, true);
+        fb.draw_soft_particle(100.0f, 50.0f, 4.0f, 3.0f, {255, 226, 138, 0}, ants::app::ParticleSprite::GlowOrb, true);
+        ASSERT_EQ(fb.fills.size(), size_t{1});
+        ASSERT_EQ(fb.fills[0].x, 96);
+        ASSERT_EQ(fb.fills[0].y, 48);
+        ASSERT_EQ(fb.fills[0].w, 8);
+        ASSERT_EQ(fb.fills[0].h, 6);
+    } TEST_END();
+
+    TEST_CASE("LogoDirtParticles sparkle sin^4 twinkle, orb breathing, and button-themed Emerald/Gold/Terracotta bursts batch in 2 passes") {
+        // Verify SparkleStar sharp sin^4 twinkle & GlowOrb breathing radius across a full twinkle cycle.
+        ants::app::ui_3d::LogoDirtParticles sim;
+        sim.reset(false);
+        const ants::app::LayoutRect logo{40, 32, 300, 108};
+
+        const ants::app::ui_3d::LogoParticle& orb_ref =
+            sim.particles()[ants::app::ui_3d::LogoDirtParticles::kSoftPebbleCount];
+        const ants::app::ui_3d::LogoParticle& star_ref =
+            sim.particles()[ants::app::ui_3d::LogoDirtParticles::kSoftPebbleCount +
+                            ants::app::ui_3d::LogoDirtParticles::kGlowOrbCount];
+        ASSERT_EQ(orb_ref.kind, ants::app::ui_3d::LogoParticleKind::GlowOrb);
+        ASSERT_EQ(star_ref.kind, ants::app::ui_3d::LogoParticleKind::SparkleStar);
+
+        uint8_t star_min_a = 255u, star_max_a = 0u;
+        float orb_min_r = 999.0f, orb_max_r = 0.0f;
+        for (int step = 0; step < 40; ++step) {
+            ants::app::ui_3d::LogoParticle st = star_ref;
+            st.age = st.lifetime * (0.25f + 0.40f * (static_cast<float>(step) / 40.0f));
+            const uint8_t sa = sim.compute_alpha(st);
+            star_min_a = std::min(star_min_a, sa);
+            star_max_a = std::max(star_max_a, sa);
+
+            ants::app::ui_3d::LogoParticle ob = orb_ref;
+            ob.age = ob.lifetime * (0.25f + 0.40f * (static_cast<float>(step) / 40.0f));
+            ants::app::ui_3d::LogoParticleDraw od{};
+            if (sim.evaluate_particle(ob, logo, 300, od)) {
+                orb_min_r = std::min(orb_min_r, od.rx);
+                orb_max_r = std::max(orb_max_r, od.rx);
+            }
+        }
+        ASSERT_GT(static_cast<int32_t>(star_max_a) - static_cast<int32_t>(star_min_a), 80);
+        ASSERT_GT(orb_max_r - orb_min_r, 0.4f);
+
+        // Verify StartMenu3D themed bursts: Emerald (Single Player), Gold (Host Online), Terracotta (Quit).
+        ants::app::StartMenu base;
+        base.set_wide_layout(true);
+        ants::app::ui_3d::StartMenu3D sm;
+        sm.set_online_hub_enabled(true);
+        sm.enter(base, false);
+
+        ants::app::LayoutRect l_r{}, n_r{}, v_r{};
+        std::vector<ants::app::ui_3d::MainButtonLayout> btns;
+        sm.compute_main_layout(960, 540, base, l_r, btns, n_r, v_r);
+
+        auto find_btn = [&](ants::app::ui_3d::MainButtonId id) -> ants::app::LayoutRect {
+            for (const auto& b : btns) {
+                if (b.id == id) return b.rect;
+            }
+            return ants::app::LayoutRect{};
+        };
+
+        auto check_theme_burst = [&](ants::app::ui_3d::MainButtonId id,
+                                     ants::app::ui_3d::BurstTheme want_theme,
+                                     bool press) {
+            sm.enter(base, false);
+            const auto r = find_btn(id);
+            ASSERT_GT(r.w, 0);
+            if (press) {
+                ASSERT_TRUE(sm.on_mouse_down(r.x + 12, r.y + 12, SDL_BUTTON_LEFT, 960, 540, base));
+            } else {
+                sm.on_mouse_move(r.x + 12, r.y + 12, 960, 540, base);
+            }
+            const size_t expected = press ? size_t{13} : size_t{8};
+            ASSERT_EQ(sm.logo_particles().active_burst_count(), expected);
+
+            size_t pebbles = 0u, embers = 0u, orbs = 0u, stars = 0u;
+            bool saw_theme_color = false;
+            for (const auto& b : sm.logo_particles().burst_crumbs()) {
+                if (!b.active) continue;
+                ASSERT_EQ(b.theme, want_theme);
+                if (b.kind == ants::app::ui_3d::LogoParticleKind::SoftPebble) ++pebbles;
+                else if (b.kind == ants::app::ui_3d::LogoParticleKind::EmberHalo) ++embers;
+                else if (b.kind == ants::app::ui_3d::LogoParticleKind::GlowOrb) ++orbs;
+                else if (b.kind == ants::app::ui_3d::LogoParticleKind::SparkleStar) ++stars;
+
+                if (b.kind != ants::app::ui_3d::LogoParticleKind::SoftPebble) {
+                    if (want_theme == ants::app::ui_3d::BurstTheme::Emerald && b.g >= 220u && b.b >= 130u) {
+                        saw_theme_color = true;
+                    } else if (want_theme == ants::app::ui_3d::BurstTheme::Gold && b.r >= 240u && b.g >= 190u) {
+                        saw_theme_color = true;
+                    } else if (want_theme == ants::app::ui_3d::BurstTheme::Terracotta && b.r >= 240u && b.g <= 220u && b.b <= 180u) {
+                        saw_theme_color = true;
+                    }
+                }
+            }
+            ASSERT_GT(pebbles, size_t{0});
+            ASSERT_GT(embers, size_t{0});
+            ASSERT_GT(orbs, size_t{0});
+            ASSERT_GT(stars, size_t{0});
+            ASSERT_TRUE(saw_theme_color);
+
+            // Render with active bursts and confirm strict 2-pass batching: every alpha SoftPebble precedes every additive call.
+            ButtonRecordingRenderer rec;
+            sm.render(rec, 960, 540, base, true);
+            bool seen_add = false;
+            bool saw_ember_sprite = false;
+            bool saw_star_sprite = false;
+            for (const auto& sp : rec.soft_particles) {
+                if (sp.additive) {
+                    seen_add = true;
+                    if (sp.sprite == ants::app::ParticleSprite::EmberHalo) saw_ember_sprite = true;
+                    if (sp.sprite == ants::app::ParticleSprite::SparkleStar) saw_star_sprite = true;
+                } else {
+                    ASSERT_FALSE(seen_add);
+                    ASSERT_EQ(sp.sprite, ants::app::ParticleSprite::SoftPebble);
+                }
+            }
+            ASSERT_TRUE(seen_add);
+            ASSERT_TRUE(saw_ember_sprite);
+            ASSERT_TRUE(saw_star_sprite);
+        };
+
+        check_theme_burst(ants::app::ui_3d::MainButtonId::SinglePlayer, ants::app::ui_3d::BurstTheme::Emerald, true);
+        check_theme_burst(ants::app::ui_3d::MainButtonId::OnlineLobbies, ants::app::ui_3d::BurstTheme::Emerald, false);
+        check_theme_burst(ants::app::ui_3d::MainButtonId::HostOnline, ants::app::ui_3d::BurstTheme::Gold, false);
+        check_theme_burst(ants::app::ui_3d::MainButtonId::Quit, ants::app::ui_3d::BurstTheme::Terracotta, true);
+    } TEST_END();
 }
 
 void capture_start_menu_hover_gl(ants::app::Renderer& renderer,
@@ -486,6 +693,31 @@ void capture_start_menu_hover_gl(ants::app::Renderer& renderer,
         renderer.request_screenshot(dump_dir + "/real_3d_start_menu_hover.png");
         renderer.end_frame();
         ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+    }
+
+    // Live OpenGL BlendMode::Add & draw_soft_particle verification: additive GlowOrb strictly brightens underlying dark pixels.
+    if (renderer.backend() != nullptr) {
+        int32_t ow = 0;
+        int32_t oh = 0;
+        renderer.get_output_size(ow, oh);
+        if (ow > 0 && oh > 0) {
+            renderer.begin_frame();
+            renderer.fill_rect(0, 0, 960, 540, {48, 52, 60, 255});
+            renderer.draw_soft_particle(480.0f, 270.0f, 24.0f, 24.0f, {255, 226, 138, 220},
+                                        ants::app::ParticleSprite::GlowOrb, true);
+            renderer.draw_soft_particle(400.0f, 270.0f, 12.0f, 12.0f, {158, 110, 66, 220},
+                                        ants::app::ParticleSprite::SoftPebble, false);
+            std::vector<uint8_t> px(static_cast<size_t>(ow) * static_cast<size_t>(oh) * 4u, 0u);
+            ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, px.data(), ow * 4));
+            const size_t center_idx = (static_cast<size_t>(oh / 2) * static_cast<size_t>(ow) +
+                                       static_cast<size_t>(ow / 2)) * 4u;
+            const size_t bg_idx = (static_cast<size_t>(oh / 8) * static_cast<size_t>(ow) +
+                                   static_cast<size_t>(ow / 8)) * 4u;
+            ASSERT_GT(px[center_idx + 0u], static_cast<uint8_t>(px[bg_idx + 0u] + 120u));
+            ASSERT_GT(px[center_idx + 1u], static_cast<uint8_t>(px[bg_idx + 1u] + 100u));
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+        }
     }
 
     // Live 3D verification of modern procedural selection brackets (ant + anthill), glowing gold

@@ -236,6 +236,14 @@ struct WorldImage {
     bool valid() const noexcept { return width > 0 && height > 0 && rgba.size() == static_cast<size_t>(width) * static_cast<size_t>(height) * 4u; }
 };
 
+/// Procedural soft-particle atlas sprite slots (256x64 RGBA8 atlas, 4x 64x64 linear-filtered tiles).
+enum class ParticleSprite : uint8_t {
+    GlowOrb = 0,      // Hot Gaussian core + velvety radial bloom halo (firefly / sunlit pollen orb)
+    SparkleStar = 1,  // Crisp pinched 4-point diamond star glint layered over a soft bloom core
+    SoftPebble = 2,   // Antialiased organic 3-lobe rounded pebble with subtle top-left highlight
+    EmberHalo = 3,    // Concentrated warm spark core + tight ember glow for button bursts
+};
+
 /**
  * @brief Abstract rendering interface for sprite, shape, and text drawing.
  */
@@ -284,6 +292,22 @@ public:
             const uint8_t a = static_cast<uint8_t>(std::lround(static_cast<float>(color.a) * t * t));
             if (a > 0) fill_rect(x, y + j, w, 1, ants::assets::ColorRGBA{color.r, color.g, color.b, a});
         }
+    }
+    /// Draws a soft, linear-filtered sub-pixel particle centered at `(cx, cy)` with half-extents `(rx, ry)`
+    /// in logical canvas coordinates, tinted by `color` (modulated by active `alpha_scale` and `origin`).
+    /// Default fallback for mock renderers draws an integer-rounded `fill_rect`.
+    virtual void draw_soft_particle(float cx, float cy, float rx, float ry,
+                                    ants::assets::ColorRGBA color,
+                                    ParticleSprite sprite,
+                                    bool additive = false) {
+        (void)sprite;
+        (void)additive;
+        if (rx <= 0.0f || ry <= 0.0f || color.a == 0u) return;
+        const int32_t w = std::max<int32_t>(1, static_cast<int32_t>(std::lround(rx * 2.0f)));
+        const int32_t h = std::max<int32_t>(1, static_cast<int32_t>(std::lround(ry * 2.0f)));
+        const int32_t x = static_cast<int32_t>(std::lround(cx - rx));
+        const int32_t y = static_cast<int32_t>(std::lround(cy - ry));
+        fill_rect(x, y, w, h, color);
     }
     virtual void draw_text(const std::string& text, int32_t x, int32_t y, ants::assets::ColorRGBA color) = 0;
     virtual void draw_text(const std::string& text, int32_t x, int32_t y, ants::assets::ColorRGBA color, FontSize size) {
@@ -583,6 +607,15 @@ public:
     void draw_rect(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color) override;
     void draw_gradient_h(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color, bool reverse = false) override;
     void draw_gradient_v(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color, bool reverse = false) override;
+    void draw_soft_particle(float cx, float cy, float rx, float ry,
+                            ants::assets::ColorRGBA color,
+                            ParticleSprite sprite,
+                            bool additive = false) override;
+    /// Generates the procedural 256x64 RGBA8 soft-particle atlas (4x 64x64 sprites); exposed for headless testing.
+    static constexpr int32_t kParticleAtlasTileSize = 64;
+    static constexpr int32_t kParticleAtlasWidth = kParticleAtlasTileSize * 4;
+    static constexpr int32_t kParticleAtlasHeight = kParticleAtlasTileSize;
+    static std::vector<uint8_t> build_particle_atlas_rgba();
     void draw_text(const std::string& text, int32_t x, int32_t y, ants::assets::ColorRGBA color) override;
     void draw_text(const std::string& text, int32_t x, int32_t y, ants::assets::ColorRGBA color, FontSize size) override;
     void draw_text_squeezed(const std::string& text, int32_t x, int32_t y, ants::assets::ColorRGBA color, FontSize size, int32_t max_width) override;
@@ -1013,6 +1046,10 @@ private:
     std::array<TextureHandle, 4> gradient_textures_{};
     TextureHandle ensure_gradient_texture(bool vertical, bool reverse);
     void draw_gradient(int32_t x, int32_t y, int32_t w, int32_t h, ants::assets::ColorRGBA color, bool vertical, bool reverse);
+    // Lazily-cached 256x64 RGBA8 procedural soft-particle atlas (GlowOrb, SparkleStar, SoftPebble, EmberHalo).
+    TextureHandle particle_atlas_tex_{};
+    BlendMode particle_atlas_blend_{BlendMode::Blend};
+    TextureHandle ensure_particle_atlas_texture();
     // Custom 3D cursor assets (assets/ui_3d/cursors/*.png): OS hardware cursors on desktop + linear GPU textures on web/headless.
     static constexpr size_t kCursorTypeCount = 15;
     bool hw_cursor_allowed_{false};

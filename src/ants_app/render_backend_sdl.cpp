@@ -10,7 +10,12 @@ namespace ants::app {
 namespace {
 
 SDL_BlendMode to_sdl_blend(BlendMode mode) noexcept {
-    return mode == BlendMode::Blend ? SDL_BLENDMODE_BLEND : SDL_BLENDMODE_NONE;
+    switch (mode) {
+        case BlendMode::Blend: return SDL_BLENDMODE_BLEND;
+        case BlendMode::Add:   return SDL_BLENDMODE_ADD;
+        case BlendMode::None:
+        default:               return SDL_BLENDMODE_NONE;
+    }
 }
 
 SDL_ScaleMode to_sdl_scale(ScaleMode mode) noexcept {

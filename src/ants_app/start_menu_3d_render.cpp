@@ -167,36 +167,62 @@ void draw_glass_menu_button(IRenderer& renderer, const LayoutRect& r, const std:
     renderer.draw_text_squeezed(label, tx, ty, text_col, font, max_w);
 }
 
-void draw_crumb_quad(IRenderer& renderer, const LogoParticleQuad& q) {
-    renderer.fill_rect(q.x, q.y, q.w, q.h, ColorRGBA{q.r, q.g, q.b, q.a});
-    if (q.kind == LogoParticleKind::DirtCrumb && q.w >= 3 && q.h >= 3 && q.a >= 48u) {
-        const auto lift = [](uint8_t c, int32_t d) -> uint8_t {
-            return static_cast<uint8_t>(std::min<int32_t>(255, static_cast<int32_t>(c) + d));
-        };
-        const uint8_t glint_a = static_cast<uint8_t>((static_cast<int32_t>(q.a) * 65) / 100);
-        renderer.fill_rect(q.x, q.y, 1, 1, ColorRGBA{lift(q.r, 34), lift(q.g, 28), lift(q.b, 20), glint_a});
+ParticleSprite to_particle_sprite(LogoParticleKind kind) noexcept {
+    switch (kind) {
+        case LogoParticleKind::GlowOrb:     return ParticleSprite::GlowOrb;
+        case LogoParticleKind::SparkleStar: return ParticleSprite::SparkleStar;
+        case LogoParticleKind::EmberHalo:   return ParticleSprite::EmberHalo;
+        case LogoParticleKind::SoftPebble:
+        default:                            return ParticleSprite::SoftPebble;
     }
 }
 
-void draw_logo_dirt_particles(IRenderer& renderer, const LogoDirtParticles& particles,
-                              const LayoutRect& logo_rect, int32_t max_bottom_y) {
-    if (logo_rect.w <= 0 || logo_rect.h <= 0) return;
-    for (const LogoParticle& p : particles.particles()) {
-        LogoParticleQuad q{};
-        if (!particles.evaluate_quad(p, logo_rect, max_bottom_y, q)) continue;
-        if (q.kind == LogoParticleKind::DustMote && q.w >= 2 && q.a >= 40u) {
-            const uint8_t halo_a = static_cast<uint8_t>(std::max<int32_t>(10, static_cast<int32_t>(q.a) / 5));
-            renderer.fill_rect(q.x - 1, q.y - 1, q.w + 2, q.h + 2, ColorRGBA{q.r, q.g, q.b, halo_a});
+void emit_soft_particle(IRenderer& renderer, const LogoParticleDraw& d) {
+    renderer.draw_soft_particle(d.cx, d.cy, d.rx, d.ry,
+                                ColorRGBA{d.r, d.g, d.b, d.a},
+                                to_particle_sprite(d.kind),
+                                d.additive);
+}
+
+// 2-pass batched rendering across both ambient logo particles and button hover/click bursts:
+// Pass 1 emits all alpha-blended SoftPebble specks; Pass 2 emits all additive GlowOrb/SparkleStar/EmberHalo particles.
+// Strictly 2 OpenGL draw calls total on Gl2dBackend regardless of active particle count.
+void draw_start_menu_particles(IRenderer& renderer, const LogoDirtParticles& particles,
+                               const LayoutRect& logo_rect, int32_t max_bottom_y) {
+    constexpr size_t kMaxBatch = LogoDirtParticles::kParticleCount + LogoDirtParticles::kMaxBurstParticles;
+    std::array<LogoParticleDraw, kMaxBatch> alpha_pass{};
+    std::array<LogoParticleDraw, kMaxBatch> additive_pass{};
+    size_t alpha_count = 0u;
+    size_t additive_count = 0u;
+
+    auto push = [&](const LogoParticleDraw& d) {
+        if (d.additive) {
+            if (additive_count < kMaxBatch) additive_pass[additive_count++] = d;
+        } else {
+            if (alpha_count < kMaxBatch) alpha_pass[alpha_count++] = d;
         }
-        draw_crumb_quad(renderer, q);
-    }
-}
+    };
 
-void draw_button_burst_crumbs(IRenderer& renderer, const LogoDirtParticles& particles) {
-    for (const BurstCrumb& c : particles.burst_crumbs()) {
-        LogoParticleQuad q{};
-        if (!particles.evaluate_burst_quad(c, q)) continue;
-        draw_crumb_quad(renderer, q);
+    if (logo_rect.w > 0 && logo_rect.h > 0) {
+        for (const LogoParticle& p : particles.particles()) {
+            LogoParticleDraw d{};
+            if (particles.evaluate_particle(p, logo_rect, max_bottom_y, d)) {
+                push(d);
+            }
+        }
+    }
+    for (const BurstParticle& c : particles.burst_crumbs()) {
+        LogoParticleDraw d{};
+        if (particles.evaluate_burst_particle(c, d)) {
+            push(d);
+        }
+    }
+
+    for (size_t i = 0; i < alpha_count; ++i) {
+        emit_soft_particle(renderer, alpha_pass[i]);
+    }
+    for (size_t i = 0; i < additive_count; ++i) {
+        emit_soft_particle(renderer, additive_pass[i]);
     }
 }
 
@@ -383,13 +409,6 @@ void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h
         if (!renderer.draw_png_file(logo_file, draw_x, draw_y, draw_w, draw_h)) {
             renderer.draw_text("ants!", logo.x + 12, logo.y + 18, kGold, FontSize::Px35);
         }
-        if (panel_alpha > 0) {
-            const LayoutRect logo_draw{draw_x, draw_y, draw_w, draw_h};
-            const int32_t max_particle_y = buttons.empty()
-                ? (logo_draw.bottom() + 24)
-                : std::max(logo_draw.bottom() + 4, buttons.front().rect.y - 4);
-            draw_logo_dirt_particles(renderer, logo_particles_, logo_draw, max_particle_y);
-        }
 
         // 3. Left-third sculpted 3D button stack with tactile hover nudge, press sink, carved icons & crossfade glow.
         const float pulse = 0.5f + 0.5f * std::sin(pulse_sec_ * 2.4f);
@@ -401,7 +420,11 @@ void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h
             draw_sculpted_main_button(renderer, *this, b, draw_r, glow, is_pressed, pulse, panel_alpha);
         }
         if (panel_alpha > 0) {
-            draw_button_burst_crumbs(renderer, logo_particles_);
+            const LayoutRect logo_draw{draw_x, draw_y, draw_w, draw_h};
+            const int32_t max_particle_y = buttons.empty()
+                ? (logo_draw.bottom() + 24)
+                : std::max(logo_draw.bottom() + 4, buttons.front().rect.y - 4);
+            draw_start_menu_particles(renderer, logo_particles_, logo_draw, max_particle_y);
         }
 
         // Optional status / disconnect notice banner below buttons.
