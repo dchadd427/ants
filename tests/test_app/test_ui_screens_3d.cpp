@@ -1706,6 +1706,30 @@ int main(int argc, char* argv[]) {
 
         RecordingRenderer rec;
         const ants::app::LayoutRect card{500, 60, 420, 420};
+        // Disconnected default shows amber Offline pill + Retry bar even with chat history
+        bool retried = false;
+        ants::app::ui_3d::HubAccountView offline_acct{};
+        offline_acct.hub_connected = false;
+        offline_acct.connection_status = "Reconnecting in 4s...";
+        offline_acct.on_retry_reconnect = [&]() { retried = true; };
+        panel.set_account(offline_acct);
+        panel.render_panel(rec, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard);
+        ASSERT_TRUE(rec.has_text("ANTS & UNCLES LOBBY"));
+        ASSERT_TRUE(rec.has_text("Offline"));
+        ASSERT_TRUE(rec.has_text("Retry"));
+        const auto olay = ants::app::ui_3d::HubChatPanel3D::compute_layout(
+            card, ants::app::ui_3d::HubChatPanelStyle::DockedCard, false, false, true);
+        ASSERT_TRUE(panel.on_mouse_down(olay.retry_btn.x + 6, olay.retry_btn.y + 4,
+                                        SDL_BUTTON_LEFT, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard));
+        (void)panel.on_mouse_up(olay.retry_btn.x + 6, olay.retry_btn.y + 4,
+                                SDL_BUTTON_LEFT, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard);
+        ASSERT_TRUE(retried);
+
+        // Connected guest shows online count + guest moderation lock
+        ants::app::ui_3d::HubAccountView connected_guest{};
+        connected_guest.hub_connected = true;
+        panel.set_account(connected_guest);
+        rec.clear();
         panel.render_panel(rec, card, ants::app::ui_3d::HubChatPanelStyle::DockedCard);
         ASSERT_TRUE(rec.has_text("ANTS & UNCLES LOBBY"));
         ASSERT_TRUE(rec.has_text("14 Online"));
@@ -1753,6 +1777,7 @@ int main(int argc, char* argv[]) {
 
         // Signed-in Verified Discord pill + rate-limited Hub composer
         ants::app::ui_3d::HubAccountView acct{};
+        acct.hub_connected = true;
         acct.signed_in = true;
         acct.verified = true;
         acct.display_name = "DChadd";
