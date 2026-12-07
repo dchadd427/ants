@@ -76,7 +76,7 @@ a:focus-visible{outline:3px solid #f6d058;outline-offset:3px}
 """
 PAGE_HEADERS = (("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"), ("Referrer-Policy", "no-referrer"),
                 ("X-Frame-Options", "DENY"))
-CONFIRM_PAGE_HEADERS = (("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self' https://discord.com; frame-ancestors 'none'"), ("Referrer-Policy", "no-referrer"),
+CONFIRM_PAGE_HEADERS = (("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self' https://discord.com; frame-ancestors 'none'"), ("Referrer-Policy", "same-origin"),
                         ("X-Frame-Options", "DENY"))
 DESKTOP_CONFIRM_HTML = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ants! - Confirm desktop sign in</title>
@@ -302,7 +302,7 @@ class DiscordLogin(session.Sessions):
                 if test_origin != "https://discord.com":
                     form_action += " " + test_origin
         csp = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action %s; frame-ancestors 'none'" % form_action
-        return [("Content-Security-Policy", csp), ("Referrer-Policy", "no-referrer"), ("X-Frame-Options", "DENY")]
+        return [("Content-Security-Policy", csp), ("Referrer-Policy", "same-origin"), ("X-Frame-Options", "DENY")]
 
     # ---- /hub/login ------------------------------------------------------------------------------------------------------------------------
 

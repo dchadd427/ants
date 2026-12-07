@@ -2601,6 +2601,7 @@ function createDevHub(hubOpts) {
         res.writeHead(302, {
           'Set-Cookie': `${OAUTH_STATE_COOKIE}=${state}; Path=/; Max-Age=600; HttpOnly; SameSite=Lax`,
           Location: authUrl.toString(),
+          'Referrer-Policy': 'no-referrer',
           'Cache-Control': 'no-store',
         });
         res.end();
@@ -2687,7 +2688,7 @@ function createDevHub(hubOpts) {
           {
             'Set-Cookie': `${OAUTH_STATE_COOKIE}=${confirmToken}; Path=/; Max-Age=300; HttpOnly; SameSite=Lax`,
             'X-Frame-Options': 'DENY',
-            'Referrer-Policy': 'no-referrer',
+            'Referrer-Policy': 'same-origin',
             'Content-Security-Policy':
               "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self' https://discord.com; frame-ancestors 'none'",
           }
@@ -2709,6 +2710,7 @@ function createDevHub(hubOpts) {
         res.writeHead(302, {
           'Set-Cookie': `${OAUTH_STATE_COOKIE}=${state}; Path=/; Max-Age=600; HttpOnly; SameSite=Lax`,
           Location: authUrl.toString(),
+          'Referrer-Policy': 'no-referrer',
           'Cache-Control': 'no-store',
         });
         res.end();

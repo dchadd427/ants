@@ -380,7 +380,9 @@ void main() {
                             + v_ndc.x * (u_tanHalfFov * u_aspect) * u_camRight
                             + v_ndc.y * u_tanHalfFov * u_camUp);
 
-    float horY = clamp(u_camFwd.y * 0.72, -0.40, 0.0);
+    // Fixed world-space horizon offset (independent of camera pitch u_camFwd.y) so the distant
+    // city skyline, treeline, sun, and clouds stay 100% locked to the 3D world when the camera tilts.
+    const float horY = -0.128;
     vec3 skyRay = normalize(vec3(rayDir.x, rayDir.y - horY, rayDir.z));
     float elev = skyRay.y;
     float skyH = clamp(elev * 3.05, 0.0, 1.0);
