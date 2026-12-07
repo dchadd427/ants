@@ -31,6 +31,7 @@ AI_KEY_ID = re.compile(r"[0-9a-f]{8}\Z")                              # the publ
 AI_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 AI_SCOPES = ("read", "edit")                                         # what a key may do: look, or look and change
 PICKS = ("display", "username")
+SESSION_KINDS = ("web", "desktop")             # the scope of a login: browser cookie (`web`) or native desktop Bearer token (`desktop`)
 MAX_LINES = 200                                # the store keeps the newest this many chat lines (every line counts, a moderator's and a deleted one too), and no line older than `retention`: whichever limit is smaller deletes first
 MODLOG_DAYS = 30                        # the moderators' log keeps an action this long ...
 MODLOG_ROWS = 10000                     # ... and at most this many rows (the newest)
@@ -506,16 +507,16 @@ class StoreBase:
 
     # ---- logins ----
 
-    def add_session(self, key, account, name, seconds, keep, total):
-        """Keep a login by the SHA-256 (hex) of its cookie, for `seconds`; an account keeps at most `keep`, all accounts `total`: the oldest go."""
+    def add_session(self, key, account, name, seconds, keep, total, kind="web"):
+        """Keep a login by the SHA-256 (hex) of its cookie or desktop token, for `seconds` (`kind` is one of SESSION_KINDS); an account keeps at most `keep`, all accounts `total`: the oldest go."""
         raise NotImplementedError
 
-    def session(self, key):
-        """(account, name, expires) of the login, or None when there is none or it ran out."""
+    def session(self, key, kind=None):
+        """(account, name, expires) of the login, or None when there is none, it ran out, or (when `kind` is given) its scope does not match."""
         raise NotImplementedError
 
-    def delete_session(self, key):
-        """End one login; True when there was one."""
+    def delete_session(self, key, kind=None):
+        """End one login (matching `kind` when given); True when there was one."""
         raise NotImplementedError
 
     def end_sessions(self, account, note=None):

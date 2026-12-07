@@ -6,6 +6,8 @@ import os
 import re
 from urllib.parse import urlsplit
 
+from . import limits as limitmod
+
 ACCOUNT_ID = re.compile(r"[1-9][0-9]{0,19}\Z")           # a Discord id: digits, no leading zero
 CLIENT_ID = re.compile(r"[0-9]{5,30}\Z")                 # the number of the Discord application
 CLIENT_SECRET = re.compile(r"[\x21-\x7e]{8,256}\Z")      # printable characters, no blank
@@ -13,7 +15,6 @@ BOT_TOKEN = re.compile(r"[A-Za-z0-9._-]{30,200}\Z")        # a bot's token is on
 SNOWFLAKE = re.compile(r"[1-9][0-9]{4,19}\Z")             # the id of a server or of a role
 GATE_SECRET = re.compile(r"[\x21-\x7e]{32,256}\Z")         # the key of the admin page's door (ANTS_ADMIN_GATE_SECRET): 32 to 256 printable characters, no blank
 GATE_SETTING = "ANTS_ADMIN_GATE_SECRET"                    # the one setting of the key: the game server reads the same name (docs/HUB_ROLES.md, "The admin page's door")
-GATE_SETTING_OLD = "ANTS_HUB_ADMIN_GATE_SECRET"            # its name before the two services shared one: still read, when the new name is not set, until the release after this one
 GATE_DISTINCT = 8                                        # a key of fewer different characters than this (one repeated character) is not a key
 SAMPLE_GATE_KEY = "canary-gate-key-5d8f0c1e7a9b4263-q"      # the made-up key of the known answer in docs/HUB.md: published, so never a key (the game server refuses it too)
 GAME_ADMIN_URL = re.compile(r"http://([A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?):([0-9]{1,5})\Z")      # ANTS_HUB_GAME_ADMIN_URL: `http://` and a host of letters, digits, dots and dashes, a colon and a port, nothing else
@@ -57,6 +58,7 @@ class Config:
     analytics: bool = True                                                  # ANTS_HUB_ANALYTICS=off: the counter of the site's visits (docs/ANALYTICS.md) is switched off: its door answers 503 `off` and nothing is kept
     analytics_db: str = ""                                                  # the counter's own file (ANTS_HUB_ANALYTICS_DB; analytics.db next to hub.db when not set)
     geo_file: str = ""                                                      # the country list that the image's build made (ANTS_HUB_GEO_FILE; geo/country.bin of the program's folder when not set: docs/ANALYTICS.md); no file: every country is unknown
+    trusted_proxies: tuple = limitmod.INTERNAL_NETWORKS                     # ANTS_HUB_TRUSTED_PROXIES: comma-separated IPs/CIDRs whose X-Client-Address header is believed; `none` trusts no proxy; unset defaults to INTERNAL_NETWORKS
 
     @property
     def login_on(self):
@@ -150,6 +152,28 @@ def parse_converter_url(url):
     return "http://%s:%d" % (found.group(1), int(found.group(2)))
 
 
+def parse_trusted_proxies(raw):
+    """Parse ANTS_HUB_TRUSTED_PROXIES: empty -> INTERNAL_NETWORKS, 'none' -> (), else comma-separated IP addresses or CIDRs."""
+    text = (raw or "").strip()
+    if not text:
+        return limitmod.INTERNAL_NETWORKS
+    if text.lower() == "none":
+        return ()
+    out = []
+    for part in text.split(","):
+        item = part.strip()
+        if not item:
+            raise ConfigError("ANTS_HUB_TRUSTED_PROXIES must be 'none' or a comma-separated list of IP addresses or CIDRs")
+        try:
+            net = ipaddress.ip_network(item, strict=False)
+        except ValueError:
+            raise ConfigError("ANTS_HUB_TRUSTED_PROXIES must be 'none' or a comma-separated list of IP addresses or CIDRs")
+        if net.version == 6 and net.network_address.ipv4_mapped is not None and net.prefixlen >= 96:
+            net = ipaddress.ip_network((net.network_address.ipv4_mapped, net.prefixlen - 96), strict=False)
+        out.append(net)
+    return tuple(out)
+
+
 def load(env):
     try:
         port = int(env.get("ANTS_HUB_PORT", "4040"))
@@ -164,7 +188,7 @@ def load(env):
         raise ConfigError("ANTS_HUB_DISCORD_CLIENT_ID must be the application's number (digits only)")
     if cfg.login_client_secret and not CLIENT_SECRET.match(cfg.login_client_secret):
         raise ConfigError("ANTS_HUB_DISCORD_CLIENT_SECRET must be 8 to 256 printable characters with no blank")
-    gate = env.get(GATE_SETTING, "").strip() or env.get(GATE_SETTING_OLD, "").strip()        # (the shared name wins when it is set, so that one value is the key on both sides)
+    gate = env.get(GATE_SETTING, "").strip()        # (the one shared setting: ANTS_ADMIN_GATE_SECRET)
     cfg.admin_gate_given = bool(gate)
     cfg.admin_gate_sample = gate == SAMPLE_GATE_KEY
     cfg.admin_gate_secret = gate if GATE_SECRET.match(gate) and len(set(gate)) >= GATE_DISTINCT and not cfg.admin_gate_sample else ""        # (a short, malformed or sample key never stops the hub: the door stays shut and the start says so)
@@ -216,4 +240,5 @@ def load(env):
     cfg.analytics = counter == "on"
     cfg.analytics_db = env.get("ANTS_HUB_ANALYTICS_DB", "").strip() or os.path.join(os.path.dirname(cfg.db) or ".", "analytics.db")
     cfg.geo_file = env.get("ANTS_HUB_GEO_FILE", "").strip() or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "geo", "country.bin")
+    cfg.trusted_proxies = parse_trusted_proxies(env.get("ANTS_HUB_TRUSTED_PROXIES", ""))
     return cfg

@@ -466,6 +466,35 @@ class TheUpload(ImgTest):
         time.sleep(0.5)
         self.assertEqual(self.upload(ADMIN).status, 200, "the places and the token are back")
 
+    def test_waiting_queue_is_rechecked_after_body_read_and_converter_resolves_non_loopback(self):
+        self.know(HOLDER)
+        # Start streaming a valid PNG body, fill waiting queue while body streams, then finish sending
+        s = socket.create_connection(("127.0.0.1", self.rig.port), timeout=10)
+        self.addCleanup(s.close)
+        payload = b"\x89PNG\r\n\x1a\n" + b"x" * 64
+        head = "POST /hub/img/up HTTP/1.1\r\nHost: x\r\n" + "".join("%s: %s\r\n" % kv for kv in self.headers(HOLDER).items()) + "Content-Length: %d\r\n\r\n" % len(payload)
+        s.sendall(head.encode() + payload[:10])
+        time.sleep(0.2)
+        self.rig.call(lambda: setattr(self.rig.hub.image_door, "waiting", self.rig.hub.limits.image_queue_max + 1))
+        self.addCleanup(lambda: self.rig.call(lambda: setattr(self.rig.hub.image_door, "waiting", 0)))
+        s.sendall(payload[10:])
+        raw = b""
+        while True:
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+            raw += chunk
+        status = int(raw.split(b" ", 2)[1])
+        body = raw.partition(b"\r\n\r\n")[2]
+        self.assertEqual((status, json.loads(body)), (429, {"error": "busy"}))
+        # Converter.resolve_peers records non-loopback IP literals before first upload
+        import asyncio
+        from hub import imgdoor
+        conv = imgdoor.Converter("http://172.20.0.5:4050", self.rig.hub.limits)
+        self.assertFalse(conv.speaks_for_nobody("172.20.0.5"))
+        asyncio.run(conv.resolve_peers())
+        self.assertTrue(conv.speaks_for_nobody("172.20.0.5"))
+
     def test_the_quota_of_the_disk_is_full_and_the_next_one_waits_for_room(self):
         self.know(HOLDER)
         self.limit(image_files_max=1)

@@ -13,6 +13,27 @@
 
 namespace ants::app {
 
+/// Overwrites `len` bytes at `ptr` with zeros using a compiler-barriered wipe (Safe for clearing secrets before free).
+void secure_zero(void* ptr, size_t len) noexcept;
+
+/// Securely zeroes and clears a std::string holding secret material (tokens, passes, request buffers).
+void wipe_string(std::string& s) noexcept;
+
+/// Securely zeroes and clears a byte vector holding secret material.
+void wipe_bytes(std::vector<uint8_t>& v) noexcept;
+
+/// RAII guard that zeroes a std::string on scope exit.
+struct ScopedStringWipe {
+    std::string& ref;
+    ~ScopedStringWipe() noexcept { wipe_string(ref); }
+};
+
+/// RAII guard that zeroes a byte vector on scope exit.
+struct ScopedBytesWipe {
+    std::vector<uint8_t>& ref;
+    ~ScopedBytesWipe() noexcept { wipe_bytes(ref); }
+};
+
 /// Parsed HTTP/HTTPS base URL (e.g. "https://beta.playants.org" or "http://127.0.0.1:8080").
 struct HttpBaseUrl {
     bool tls{false};
@@ -85,7 +106,7 @@ HttpResponse http_get_once(const HttpBaseUrl& base,
                            const std::string& request_path,
                            const std::atomic<bool>& stop_flag,
                            int timeout_ms = 25000,
-                           bool require_tls_for_remote = false);
+                           bool require_tls_for_remote = true);
 
 // ---- lightweight strict JSON value / parser / serializer (RFC 8259) ----
 

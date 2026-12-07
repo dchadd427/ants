@@ -72,7 +72,7 @@ class TheFile(unittest.TestCase):
         server = self.conf[self.conf.index("server {"):]
         found = re.findall(r"if \(\$ants_map_redirect\) \{\s*return 301 \$ants_map_redirect\$is_args\$args;\s*\}", server)
         self.assertEqual(len(found), 1)
-        self.assertLess(server.index("if ($ants_map_redirect)"), server.index("location = /test_3d"))      # (a server-level `if`: it runs before any location)
+        self.assertLess(server.index("if ($ants_map_redirect)"), server.index("location "))      # (a server-level `if`: it runs before any location)
 
 
 @unittest.skipUnless(routes.shutil.which("docker"), "docker is not installed: the routes of the map pages were NOT run (tests/scripts/test_nginx_map_pages.py)")

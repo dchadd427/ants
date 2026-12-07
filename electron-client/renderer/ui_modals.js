@@ -242,7 +242,7 @@
 
       // Profile & Updates
       $('setPlayerName').value = s.playerName || '';
-      $('settingsAppVersion').textContent = `v${(info && info.appVersion) || '0.1.0'}`;
+      $('settingsAppVersion').textContent = `v${(info && info.appVersion) || ctx.platform.APP_VERSION || '0.24.3'}`;
     }
 
     async function openSettingsModal(initialTab) {
@@ -310,7 +310,6 @@
       const clientPatch = {
         ...settingsDraft,
         theme: chosenTheme,
-        gameBinaryPath: '',
         displayMode: isFullscreen ? 'fullscreen' : 'windowed',
         resolution: $('setResolution').value,
         displayIndex: Number($('setMonitor').value) || 0,

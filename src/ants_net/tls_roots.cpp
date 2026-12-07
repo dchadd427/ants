@@ -51,10 +51,10 @@ bool read_file(const char* path, std::string& out) {
 std::vector<RootBlob> read_system_roots() {
     std::vector<RootBlob> out;
 #if defined(__APPLE__)
-    // The frameworks are opened when the roots are read, not linked: a program that links CoreFoundation has the variable __CF_USER_TEXT_ENCODING put into its environment (and into its children's),
-    // which the game server and its tests, which never read the roots, must not have.
-    void* security = dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_LAZY | RTLD_LOCAL);
-    void* core = dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", RTLD_LAZY | RTLD_LOCAL);
+    // The frameworks are opened once when the roots are first read, not linked: a program that links CoreFoundation has the variable __CF_USER_TEXT_ENCODING put into its environment (and into its children's),
+    // which the game server and its tests, which never read the roots, must not have. Keeping static handles avoids leaking dlopen refcounts on repeated root reloads.
+    static void* const security = dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_LAZY | RTLD_LOCAL);
+    static void* const core = dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", RTLD_LAZY | RTLD_LOCAL);
     if (security != nullptr && core != nullptr) {
         const auto copy_anchors = reinterpret_cast<decltype(&SecTrustCopyAnchorCertificates)>(dlsym(security, "SecTrustCopyAnchorCertificates"));
         const auto copy_data = reinterpret_cast<decltype(&SecCertificateCopyData)>(dlsym(security, "SecCertificateCopyData"));

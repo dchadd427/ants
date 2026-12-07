@@ -121,6 +121,7 @@ add_library(ants_app STATIC
     http_client.cpp
     lobby_directory.cpp
     hub_client.cpp
+    hub_token_store.cpp
     application.cpp
     application_args.cpp
     application_match.cpp
@@ -181,8 +182,13 @@ if(APPLE AND NOT EMSCRIPTEN)
         "-framework AudioToolbox"
         "-framework CoreFoundation"
         "-framework CoreAudio"
+        "-framework Security"     # macOS Keychain for OS-protected Discord Hub session token storage
         objc                      # the Objective-C runtime: the application asks the window whether it is in a fullscreen Space (os_fullscreen)
     )
+endif()
+
+if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
+    target_link_libraries(ants_app PUBLIC ${CMAKE_DL_LIBS})  # runtime dlopen of libsecret-1.so.0 for Linux keyring storage
 endif()
 
 if(WIN32)

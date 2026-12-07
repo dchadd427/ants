@@ -14,7 +14,6 @@ every country as unknown and says so on the admin page).
 import array
 import bisect
 import csv
-import gzip
 import io
 import ipaddress
 import os
@@ -24,6 +23,7 @@ import sys
 import tempfile
 import urllib.error
 import urllib.request
+import zlib
 from datetime import datetime, timezone
 
 MAGIC = b"ANTSGEO1"
@@ -173,6 +173,43 @@ def months(start=None, now=None):
     return [start, before] if before else [start]
 
 
+def decompress_bounded(packed, limit):
+    """Decompress gzip bytes while enforcing an output cap during inflation so a zip bomb cannot exhaust memory."""
+    decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    out = bytearray()
+    view = memoryview(packed)
+    pos = 0
+    step = 65536
+    while pos < len(view):
+        chunk = view[pos:pos + step]
+        pos += step
+        piece = decomp.decompress(chunk, limit - len(out) + 1)
+        out.extend(piece)
+        if len(out) > limit:
+            raise GeoError("too big")
+        while decomp.unconsumed_tail:
+            piece = decomp.decompress(decomp.unconsumed_tail, limit - len(out) + 1)
+            out.extend(piece)
+            if len(out) > limit:
+                raise GeoError("too big")
+        if decomp.eof:
+            if decomp.unused_data or pos < len(view):
+                rem = bytes(decomp.unused_data) + bytes(view[pos:])
+                decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                view = memoryview(rem)
+                pos = 0
+            else:
+                break
+    if not decomp.eof:
+        tail = decomp.flush(limit - len(out) + 1)
+        out.extend(tail)
+        if len(out) > limit:
+            raise GeoError("too big")
+        if not decomp.eof:
+            raise EOFError("compressed stream ended early")
+    return bytes(out)
+
+
 def fetch(month, opener=urllib.request.urlopen):
     """The unpacked CSV lines of a month from db-ip.com (at the build, never at run time), or a GeoError that says in a few words what went wrong (`HTTP 404`, `URLError`, `EOFError`...). The request names the
     build (USER_AGENT): the site refuses the default name of Python's own client."""
@@ -184,13 +221,11 @@ def fetch(month, opener=urllib.request.urlopen):
             packed = answer.read(READ_MAX + 1)
         if len(packed) > READ_MAX:
             raise GeoError("too big")
-        data = gzip.decompress(packed)
+        data = decompress_bounded(packed, 8 * READ_MAX)
     except urllib.error.HTTPError as e:
         raise GeoError("HTTP %d" % e.code)
-    except (OSError, EOFError, ValueError) as e:
+    except (OSError, EOFError, ValueError, zlib.error) as e:
         raise GeoError(type(e).__name__)
-    if len(data) > 8 * READ_MAX:
-        raise GeoError("too big")
     return io.StringIO(data.decode("utf-8", "replace"))
 
 

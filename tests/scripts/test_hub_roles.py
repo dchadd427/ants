@@ -1331,7 +1331,7 @@ class TheSettings(unittest.TestCase):
             proc.wait(10)
             text = ths.read_text(log_path)
             self.assertEqual(text.count(" warning what=discord_roles_off_needs_token_server_and_a_role"), 1)
-            self.assertEqual(text.count(" warning what=ANTS_HUB_MODS_is_no_longer_read_roles_come_from_discord"), 1)
+            self.assertNotIn("ANTS_HUB_MODS", text)
             self.assertIn(" roles_configured=0 ", text)
             for secret in SECRETS + ("5559876543",):
                 self.assertNotIn(secret, text)
@@ -1350,7 +1350,7 @@ class TheSettings(unittest.TestCase):
             self.assertIn(needle, doc, needle)
         self.assertEqual((limits.roles_burst, limits.roles_refill_seconds, limits.roles_grace_seconds, limits.roles_pause_seconds, limits.roles_jitter, limits.roles_hold_max_seconds),
                          (5, 0.5, 60.0, 600.0, 0.1, 60.0))
-        self.assertEqual(doc.count("ANTS_HUB_MODS"), 1)                          # (the one line that says that a leftover value is not read)
+        self.assertEqual(doc.count("ANTS_HUB_MODS"), 0)                          # (retired env var removed from docs and hub)
 
 
 if __name__ == "__main__":

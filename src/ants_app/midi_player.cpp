@@ -209,6 +209,9 @@ bool MidiPlayer::load_file(const std::string& path) {
         impl_->track_length = 96.01;
         return true;
     }
+    if (path.find('"') != std::string::npos || path.find('\r') != std::string::npos || path.find('\n') != std::string::npos) {
+        return false;
+    }
     mciSendStringA("close ants_bgm", nullptr, 0, nullptr);
     std::string cmd = "open \"" + path + "\" type sequencer alias ants_bgm";
     MCIERROR err = mciSendStringA(cmd.c_str(), nullptr, 0, nullptr);

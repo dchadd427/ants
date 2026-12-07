@@ -1,0 +1,334 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { isLoopbackHost } = require('./server_policy');
+
+const ALLOWED_SETTINGS_KEYS = new Set([
+  'playerName',
+  'usernameConfigured',
+  'lobbyViewMode',
+  'theme',
+  'displayMode',
+  'resolution',
+  'displayIndex',
+  'graphicsQuality',
+  'shadows',
+  'zoomEnabled',
+  'showFps',
+  'showPing',
+  'autoMinimizeOnLaunch',
+  'startCardSeconds',
+]);
+
+const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write']);
+
+const DISCORD_AUTH_HOSTS = new Set(['discord.com', 'discordapp.com']);
+
+function sanitizeSettingsPatch(patch) {
+  const out = {};
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return out;
+  for (const key of Object.keys(patch)) {
+    if (ALLOWED_SETTINGS_KEYS.has(key)) {
+      out[key] = patch[key];
+    }
+  }
+  return out;
+}
+
+function isSafeExternalUrl(rawUrl, options) {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2048) return false;
+  if (trimmed.includes('\\') || /[\x00-\x1f\x7f]/.test(trimmed)) return false;
+  if (/^\/\//.test(trimmed)) return false;
+
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch (_err) {
+    return false;
+  }
+  if (parsed.username || parsed.password) return false;
+  if (!parsed.hostname) return false;
+
+  const isPackaged = Boolean(options && options.isPackaged);
+  if (isPackaged) {
+    if (parsed.protocol !== 'https:') return false;
+    if (isLoopbackHost(parsed.hostname)) return false;
+    return true;
+  }
+  return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+}
+
+function isDiscordAuthHost(hostname) {
+  const h = String(hostname || '').trim().toLowerCase().replace(/\.+$/, '');
+  if (!h) return false;
+  if (DISCORD_AUTH_HOSTS.has(h)) return true;
+  return h.endsWith('.discord.com') || h.endsWith('.discordapp.com');
+}
+
+function isAllowedAuthNavUrl(rawUrl, serverOrigin, options) {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.includes('\\') || /[\x00-\x1f\x7f]/.test(trimmed)) return false;
+
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch (_err) {
+    return false;
+  }
+  if (parsed.username || parsed.password) return false;
+  if (serverOrigin && parsed.origin === serverOrigin) {
+    const isPackaged = Boolean(options && options.isPackaged);
+    if (isPackaged && parsed.protocol !== 'https:') return false;
+    return true;
+  }
+  if (parsed.protocol === 'https:' && isDiscordAuthHost(parsed.hostname)) {
+    return true;
+  }
+  return false;
+}
+
+function normalizeFileUrlForCompare(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return '';
+  let parsed;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch (_err) {
+    return '';
+  }
+  if (parsed.protocol !== 'file:') return '';
+  if (parsed.search) return '';
+  parsed.hash = '';
+  const href = parsed.href;
+  return process.platform === 'win32' ? href.toLowerCase() : href;
+}
+
+function isAllowedMainRendererUrl(rawUrl, expectedRendererFileUrl) {
+  const actual = normalizeFileUrlForCompare(rawUrl);
+  const expected = normalizeFileUrlForCompare(expectedRendererFileUrl);
+  return Boolean(actual && expected && actual === expected);
+}
+
+function isAuthorizedIpcEvent(event, mainWindow, expectedRendererFileUrl) {
+  if (!event || !mainWindow || (typeof mainWindow.isDestroyed === 'function' && mainWindow.isDestroyed())) {
+    return false;
+  }
+  if (!mainWindow.webContents || event.sender !== mainWindow.webContents) {
+    return false;
+  }
+  const frame = event.senderFrame;
+  if (!frame) return false;
+  if (mainWindow.webContents.mainFrame && frame !== mainWindow.webContents.mainFrame) {
+    return false;
+  }
+  return isAllowedMainRendererUrl(frame.url, expectedRendererFileUrl);
+}
+
+function isPermissionAllowed(webContents, permission, mainWindow, expectedRendererFileUrl) {
+  if (!ALLOWED_PERMISSIONS.has(permission)) return false;
+  if (!mainWindow || (typeof mainWindow.isDestroyed === 'function' && mainWindow.isDestroyed())) return false;
+  if (!webContents || webContents !== mainWindow.webContents) return false;
+  const currentUrl = typeof webContents.getURL === 'function' ? webContents.getURL() : '';
+  return isAllowedMainRendererUrl(currentUrl, expectedRendererFileUrl);
+}
+
+function validateCompanionHost(hostHeader, port) {
+  if (typeof hostHeader !== 'string') return false;
+  const normalized = hostHeader.trim().toLowerCase();
+  return normalized === `127.0.0.1:${port}` || normalized === `localhost:${port}`;
+}
+
+function isSameOriginAsBase(targetUrl, baseUrl) {
+  if (typeof targetUrl !== 'string' || typeof baseUrl !== 'string') return false;
+  const rawTarget = targetUrl.trim();
+  const rawBase = baseUrl.trim();
+  if (!rawTarget || !rawBase || rawTarget.includes('\\') || rawBase.includes('\\')) return false;
+  let parsedTarget;
+  let parsedBase;
+  try {
+    parsedTarget = new URL(rawTarget);
+    parsedBase = new URL(rawBase);
+  } catch (_err) {
+    return false;
+  }
+  if (parsedTarget.username || parsedTarget.password || parsedBase.username || parsedBase.password) {
+    return false;
+  }
+  const normProto = (p) => (p === 'wss:' ? 'https:' : p === 'ws:' ? 'http:' : p);
+  const tProto = normProto(parsedTarget.protocol);
+  const bProto = normProto(parsedBase.protocol);
+  if ((tProto !== 'http:' && tProto !== 'https:') || tProto !== bProto) {
+    return false;
+  }
+  return parsedTarget.host.toLowerCase() === parsedBase.host.toLowerCase();
+}
+
+function sanitizeDeepLinkRoomStrict(raw) {
+  if (typeof raw !== 'string') return '';
+  const clean = raw.trim();
+  return /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(clean) ? clean : '';
+}
+
+function applyDesktopWsBeforeSendHeaders(details, options) {
+  const headers = details && details.requestHeaders ? { ...details.requestHeaders } : {};
+  const opts = options && typeof options === 'object' ? options : {};
+  const mainWindowId = opts.mainWindowId;
+  const mainFrame = opts.mainFrame || null;
+  const httpOrigin = opts.httpOrigin || '';
+
+  if (
+    mainWindowId === null ||
+    mainWindowId === undefined ||
+    !details ||
+    details.webContentsId !== mainWindowId
+  ) {
+    return headers;
+  }
+  if (mainFrame && details.frame && details.frame !== mainFrame) {
+    return headers;
+  }
+
+  let pathname = '';
+  try {
+    pathname = new URL(details.url).pathname;
+  } catch (_err) {
+    return headers;
+  }
+
+  let originKey = '';
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === 'origin') originKey = key;
+  }
+  const curOrigin = originKey ? String(headers[originKey] || '').trim().toLowerCase() : '';
+
+  if (pathname === '/ws') {
+    if (originKey && (curOrigin === 'file://' || curOrigin === 'null' || curOrigin === '')) {
+      delete headers[originKey];
+    }
+    return headers;
+  }
+
+  if (pathname === '/hub/ws') {
+    if (httpOrigin && (!curOrigin || curOrigin === 'file://' || curOrigin === 'null')) {
+      if (originKey) delete headers[originKey];
+      headers.Origin = httpOrigin;
+      headers['Sec-Fetch-Site'] = 'same-origin';
+    }
+    return headers;
+  }
+
+  return headers;
+}
+
+function applyMapMakerEmbedResponseHeaders(details, options) {
+  const headers = details && details.responseHeaders ? { ...details.responseHeaders } : {};
+  const opts = options && typeof options === 'object' ? options : {};
+  const mainWindowId = opts.mainWindowId;
+
+  if (
+    mainWindowId === null ||
+    mainWindowId === undefined ||
+    !details ||
+    details.webContentsId !== mainWindowId
+  ) {
+    return headers;
+  }
+
+  for (const key of Object.keys(headers)) {
+    const lower = key.toLowerCase();
+    if (lower === 'x-frame-options') {
+      delete headers[key];
+    } else if (lower === 'content-security-policy' && Array.isArray(headers[key])) {
+      headers[key] = headers[key].map((val) =>
+        typeof val === 'string'
+          ? val.replace(/\bframe-ancestors\s+'none'/gi, 'frame-ancestors *')
+          : val
+      );
+    }
+  }
+  return headers;
+}
+
+function findGameBinarySafe(options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const isPackaged = Boolean(opts.isPackaged);
+  const resourcesPath = typeof opts.resourcesPath === 'string' ? opts.resourcesPath : '';
+  const repoRoot = typeof opts.repoRoot === 'string' ? opts.repoRoot : '';
+  const platform = typeof opts.platform === 'string' ? opts.platform : process.platform;
+  const configuredPath = typeof opts.configuredPath === 'string' ? opts.configuredPath : '';
+  const isFileFn =
+    typeof opts.isFileFn === 'function'
+      ? opts.isFileFn
+      : (p) => {
+          if (!p || typeof p !== 'string') return false;
+          try {
+            return fs.statSync(p).isFile();
+          } catch (_err) {
+            return false;
+          }
+        };
+
+  if (isPackaged) {
+    if (!resourcesPath) return '';
+    const exeName = platform === 'win32' ? 'ants.exe' : 'ants';
+    const packagedCandidates = [
+      path.join(resourcesPath, 'bin', exeName),
+      path.join(resourcesPath, exeName),
+      path.join(resourcesPath, 'game', exeName),
+    ];
+    for (const candidate of packagedCandidates) {
+      if (isFileFn(candidate)) return candidate;
+    }
+    return '';
+  }
+
+  if (configuredPath && isFileFn(configuredPath)) {
+    return path.resolve(configuredPath);
+  }
+
+  const winCandidates = [
+    resourcesPath ? path.join(resourcesPath, 'bin', 'ants.exe') : '',
+    repoRoot ? path.join(repoRoot, 'build', 'src', 'ants_app', 'Release', 'ants.exe') : '',
+    repoRoot ? path.join(repoRoot, 'build', 'src', 'ants_app', 'Debug', 'ants.exe') : '',
+    repoRoot ? path.join(repoRoot, 'build', 'Release', 'ants.exe') : '',
+    repoRoot ? path.join(repoRoot, 'build', 'ants.exe') : '',
+    repoRoot ? path.join(repoRoot, 'ants.exe') : '',
+  ];
+  const posixCandidates = [
+    resourcesPath ? path.join(resourcesPath, 'bin', 'ants') : '',
+    repoRoot ? path.join(repoRoot, 'build', 'src', 'ants_app', 'ants') : '',
+    repoRoot ? path.join(repoRoot, 'build', 'src', 'ants_app', 'Release', 'ants') : '',
+    repoRoot ? path.join(repoRoot, 'build', 'ants') : '',
+    repoRoot ? path.join(repoRoot, 'ants') : '',
+  ];
+  const ordered =
+    platform === 'win32'
+      ? [...winCandidates, ...posixCandidates]
+      : [...posixCandidates, ...winCandidates];
+
+  for (const candidate of ordered) {
+    if (candidate && isFileFn(candidate)) return candidate;
+  }
+  return '';
+}
+
+module.exports = {
+  ALLOWED_SETTINGS_KEYS,
+  ALLOWED_PERMISSIONS,
+  sanitizeSettingsPatch,
+  isSafeExternalUrl,
+  isDiscordAuthHost,
+  isAllowedAuthNavUrl,
+  isAllowedMainRendererUrl,
+  isAuthorizedIpcEvent,
+  isPermissionAllowed,
+  validateCompanionHost,
+  isSameOriginAsBase,
+  sanitizeDeepLinkRoomStrict,
+  applyDesktopWsBeforeSendHeaders,
+  applyMapMakerEmbedResponseHeaders,
+  findGameBinarySafe,
+};

@@ -14,11 +14,16 @@
 #include <thread>
 #include <utility>
 
+#include "ants_app/start_menu.hpp"
+#include "ants_app/version.hpp"
 #include "ants_net/address.hpp"
 
 #if !defined(__EMSCRIPTEN__)
 #include "ants_net/tcp.hpp"
 #include "ants_net/tls.hpp"
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 #endif
 
 namespace ants::app {
@@ -730,7 +735,7 @@ bool parse_http_base_url(const std::string& text, HttpBaseUrl& out, std::string&
     const size_t auth_start = sep + 3u;
     const size_t slash = text.find('/', auth_start);
     const std::string authority = (slash == std::string::npos) ? text.substr(auth_start) : text.substr(auth_start, slash - auth_start);
-    if (authority.empty() || authority.find('@') != std::string::npos) {
+    if (authority.empty() || authority.find('@') != std::string::npos || authority.find('\\') != std::string::npos) {
         why = "must contain a valid host without user credentials";
         return false;
     }
@@ -766,7 +771,7 @@ bool parse_http_base_url(const std::string& text, HttpBaseUrl& out, std::string&
     }
 
     host = to_lower_ascii(host);
-    if (host.empty() || host.size() > 253u) {
+    if (host.empty() || host.size() > 253u || host.front() == '.' || host.front() == '-') {
         why = "host name is empty or too long";
         return false;
     }
@@ -776,6 +781,10 @@ bool parse_http_base_url(const std::string& text, HttpBaseUrl& out, std::string&
             why = "host contains an invalid character";
             return false;
         }
+    }
+    if (net::is_non_canonical_ipv4(host)) {
+        why = "host uses a non-canonical IPv4 literal";
+        return false;
     }
     out.host = host;
 
@@ -831,9 +840,34 @@ std::string derive_map_server_url(const std::string& ws_url) {
     return out;
 }
 
+void secure_zero(void* ptr, size_t len) noexcept {
+    if (ptr == nullptr || len == 0u) return;
+#if defined(_WIN32) && !defined(__EMSCRIPTEN__)
+    SecureZeroMemory(ptr, len);
+#else
+    volatile unsigned char* p = static_cast<volatile unsigned char*>(ptr);
+    for (size_t i = 0u; i < len; ++i) p[i] = 0u;
+#endif
+}
+
+void wipe_string(std::string& s) noexcept {
+    if (!s.empty()) {
+        secure_zero(s.data(), s.size());
+        s.clear();
+    }
+}
+
+void wipe_bytes(std::vector<uint8_t>& v) noexcept {
+    if (!v.empty()) {
+        secure_zero(v.data(), v.size());
+        v.clear();
+    }
+}
+
 bool is_http_origin_allowed(const HttpBaseUrl& url) noexcept {
     if (url.host.empty()) return false;
-    return url.tls || net::is_loopback_host(url.host);
+    if (url.tls) return true;
+    return !ants::RELEASE_BUILD && net::is_strict_dev_loopback(url.host);
 }
 
 bool url_matches_origin(const std::string& full_url, const HttpBaseUrl& expected_base) noexcept {
@@ -842,6 +876,10 @@ bool url_matches_origin(const std::string& full_url, const HttpBaseUrl& expected
     for (const char raw_ch : full_url) {
         const unsigned char ch = static_cast<unsigned char>(raw_ch);
         if (ch <= 0x20u || ch >= 0x7Fu) return false;
+        if (raw_ch == '"' || raw_ch == '\'' || raw_ch == '\\' || raw_ch == '<' || raw_ch == '>' ||
+            raw_ch == '`' || raw_ch == '{' || raw_ch == '}' || raw_ch == '|' || raw_ch == '^' || raw_ch == '#') {
+            return false;
+        }
     }
     const size_t sep = full_url.find("://");
     if (sep == std::string::npos) return false;
@@ -902,6 +940,11 @@ HttpResponse http_request_once(const HttpBaseUrl& base,
         resp.error = "Server URL is empty or invalid.";
         return resp;
     }
+    if (!is_url_allowed_in_build(format_http_base_url(base))) {
+        resp.err_kind = HttpErrKind::Permanent;
+        resp.error = "This server URL is disabled in release builds.";
+        return resp;
+    }
     if (req.require_tls_for_remote && !is_http_origin_allowed(base)) {
         resp.err_kind = HttpErrKind::Permanent;
         resp.error = "Unencrypted HTTP is only allowed for loopback addresses (127.0.0.1 / localhost).";
@@ -924,8 +967,22 @@ HttpResponse http_request_once(const HttpBaseUrl& base,
         return stop_flag.load(std::memory_order_acquire) || std::chrono::steady_clock::now() >= deadline;
     };
 
+    if (ants::RELEASE_BUILD) net::set_block_loopback_connects(true);
     std::string connect_addr = net::resolve_host(base.host);
-    if (connect_addr.empty()) connect_addr = base.host;
+    if (ants::RELEASE_BUILD) {
+        if (connect_addr.empty() || net::is_loopback_host(connect_addr)) {
+            resp.err_kind = HttpErrKind::Permanent;
+            resp.error = "Loopback or unresolvable server addresses are disabled in release builds.";
+            return resp;
+        }
+    } else if (connect_addr.empty()) {
+        connect_addr = base.host;
+    }
+    if (!base.tls && !net::is_loopback_host(connect_addr) && req.require_tls_for_remote) {
+        resp.err_kind = HttpErrKind::Permanent;
+        resp.error = "Unencrypted HTTP is only allowed for loopback addresses (127.0.0.1 / localhost).";
+        return resp;
+    }
 
     std::unique_ptr<net::TcpStream> plain;
     std::unique_ptr<net::TlsClient> tls;
@@ -1006,6 +1063,7 @@ HttpResponse http_request_once(const HttpBaseUrl& base,
     }
 
     std::string wire;
+    ScopedStringWipe wire_guard{wire};
     wire.reserve(256u + req.path.size() + req.body.size());
     wire += req.method + " " + req.path + " HTTP/1.1\r\n";
     wire += "Host: " + host_hdr + "\r\n";
@@ -1138,6 +1196,11 @@ HttpResponse http_request_once(const HttpBaseUrl& base,
                         return resp;
                     }
                     continue;
+                }
+                if (end_hdr > kMaxHeaderBytes) {
+                    resp.err_kind = HttpErrKind::Permanent;
+                    resp.error = "Oversized HTTP headers from server.";
+                    return resp;
                 }
                 hdr = parse_http_headers(raw_header.substr(0u, end_hdr), max_body);
                 if (!hdr.ok) {

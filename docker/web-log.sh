@@ -10,12 +10,13 @@
 #
 #   sh ants-web-log.sh COMMAND [ARGUMENT...]
 #
-# ANTS_LOG_DIR (/var/log/ants) and ANTS_LOG_TICK (600 seconds) are there for the tests only: the number of days is not a setting.
+# ANTS_LOG_DIR (/var/log/ants), ANTS_LOG_TICK (600 seconds) and ANTS_LOG_MAX_BYTES (67108864 = 64 MiB) are overridable for tests; the number of days is not a setting.
 set -u
 umask 077
 KEEP_DAYS=14
 DIR=${ANTS_LOG_DIR:-/var/log/ants}
 TICK=${ANTS_LOG_TICK:-600}
+MAX_BYTES=${ANTS_LOG_MAX_BYTES:-67108864}
 live="$DIR/web.log"
 command_pid=$$
 
@@ -36,8 +37,41 @@ cut_file() {
     mv "$live" "$name"
 }
 
+file_size() {
+    # Use ls -ln (stat metadata, no open()) so root works even without DAC_OVERRIDE on 0600 nginx-owned log files.
+    set -- $(ls -ln -- "$1" 2>/dev/null)
+    [ $# -ge 5 ] || return 1
+    case "$5" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    printf '%s\n' "$5"
+}
+
+prune_size() {
+    [ "$MAX_BYTES" -gt 0 ] 2>/dev/null || return 0
+    total=0
+    for f in "$DIR"/web.*.log; do
+        [ -f "$f" ] || continue
+        sz=$(file_size "$f") || continue
+        total=$((total + sz))
+    done
+    [ "$total" -le "$MAX_BYTES" ] && return 0
+    for name in $(cd "$DIR" 2>/dev/null && ls -1tr web.*.log 2>/dev/null); do
+        case "$name" in
+            web.*.log) ;;
+            *) continue ;;
+        esac
+        f="$DIR/$name"
+        [ -f "$f" ] || continue
+        [ "$total" -le "$MAX_BYTES" ] && break
+        sz=$(file_size "$f") || sz=0
+        rm -f "$f" && total=$((total - sz))
+    done
+}
+
 prune() {
     find "$DIR" -maxdepth 1 -type f -name 'web.*.log' -mmin +$((KEEP_DAYS * 24 * 60)) -exec rm -f {} +
+    prune_size
 }
 
 # At the start first: a container that was stopped for a while holds a live file with old lines in it, and it must not take the new ones into it. Nothing runs yet that could be told.

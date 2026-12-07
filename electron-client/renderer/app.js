@@ -97,10 +97,7 @@
     if (window.AntsLobbyPool && typeof window.AntsLobbyPool.roomCodeForSlot === 'function') {
       return window.AntsLobbyPool.roomCodeForSlot(slotNumber, isPrivate);
     }
-    if (typeof platform.roomCodeForSlot === 'function') {
-      return platform.roomCodeForSlot(slotNumber, isPrivate);
-    }
-    return isPrivate ? `p${slotNumber || 1}-${generateRoomCode().replace(/-/g, '')}` : `room-${slotNumber || 1}`;
+    return platform.roomCodeForSlot(slotNumber, isPrivate);
   }
 
   function lobbyArtSrcForFile(file) {
@@ -337,6 +334,8 @@
       serverRoom: null,
       joinMode: false,
       starting: false,
+      wasEverPublic: false,
+      fromExternal: false,
     },
     colorPopover: { seatIdx: -1, el: null, anchor: null, onOutside: null, onKey: null, broadcastTimer: null },
     lobbyClient: null,
@@ -414,22 +413,70 @@
     return true;
   }
 
+  const ELECTRON_PREVIEW_FILE_RE =
+    /^file:\/\/\/[^\0?#]*(?:\/assets\/ui_3d\/map_previews_3d\/|\/web\/front\/|\/Community-Maps\/previews\/)[^\/\\?#]+\.(?:png|webp|jpg|jpeg)$/i;
+
+  function resolveSafeAvatarUrl(pic, baseUrl) {
+    if (!pic) return '';
+    const raw = String(pic).trim();
+    if (!raw || /[\x00-\x1f\x7f]/.test(raw)) return '';
+    const cleanBase = typeof baseUrl === 'string' ? baseUrl.trim().replace(/\/+$/, '') : '';
+    let baseOrigin = '';
+    if (cleanBase) {
+      try { baseOrigin = new URL(cleanBase).origin; } catch (_err) { baseOrigin = ''; }
+    }
+    if (/^https?:\/\//i.test(raw)) {
+      try {
+        const parsed = new URL(raw);
+        if (parsed.username || parsed.password) return '';
+        const host = parsed.hostname.toLowerCase();
+        if (parsed.protocol === 'https:' && host === 'cdn.discordapp.com') {
+          return parsed.href;
+        }
+        if (baseOrigin && parsed.origin === baseOrigin) {
+          return parsed.href;
+        }
+      } catch (_err) {}
+      return '';
+    }
+    if (/^[A-Za-z0-9._-]{1,64}$/.test(raw) && cleanBase) {
+      return `${cleanBase}/hub/pic/${encodeURIComponent(raw)}.png`;
+    }
+    return '';
+  }
+
   function normalizePreviewUrl(raw) {
     if (typeof raw !== 'string') return '';
     const trimmed = raw.trim();
-    if (!trimmed) return '';
-    if (/^javascript:/i.test(trimmed)) return '';
-    if (/^(?:https?:\/\/|file:\/\/)/i.test(trimmed)) return trimmed;
-    if (trimmed.startsWith('../')) return trimmed;
-    if (trimmed.startsWith('/')) {
+    if (!trimmed || /[\x00-\x1f\x7f]/.test(trimmed)) return '';
+    if (/^https?:\/\//i.test(trimmed)) {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.username || parsed.password) return '';
+        return parsed.href;
+      } catch (_err) {
+        return '';
+      }
+    }
+    if (/^file:\/\//i.test(trimmed)) {
+      if (!platform.isElectron) return '';
+      if (/(?:^|[\/\\])\.\.(?:[\/\\]|$)/.test(trimmed)) return '';
+      return ELECTRON_PREVIEW_FILE_RE.test(trimmed.replace(/\\/g, '/')) ? trimmed : '';
+    }
+    if (/^\.\.\/\.\.\/(?:assets\/ui_3d|web\/front)\//i.test(trimmed) && !/\.\.[/\\].*\.\./.test(trimmed.slice(6))) {
+      return trimmed;
+    }
+    if (/^\/(?!\/)/.test(trimmed)) {
       if (platform.isElectron && /^\/(?:maps|front|web|assets)\//i.test(trimmed)) {
         const base = platform.normalizeServerUrl(state.settings.serverUrl);
         return base ? `${base}${trimmed}` : trimmed;
       }
       return trimmed;
     }
-    if (/^[A-Za-z]:[\\/]/.test(trimmed)) {
-      return `file:///${trimmed.replace(/\\/g, '/')}`;
+    if (platform.isElectron && /^[A-Za-z]:[\\/]/.test(trimmed)) {
+      const asFileUrl = `file:///${trimmed.replace(/\\/g, '/')}`;
+      if (/(?:^|[\/\\])\.\.(?:[\/\\]|$)/.test(asFileUrl)) return '';
+      return ELECTRON_PREVIEW_FILE_RE.test(asFileUrl) ? asFileUrl : '';
     }
     return '';
   }
@@ -502,12 +549,6 @@
     return base === base.toUpperCase()
       ? base.toLowerCase().replace(/(^|\s|[_-])([a-z])/g, (_m, sep, ch) => sep + ch.toUpperCase())
       : base;
-  }
-
-  function generateRoomCode() {
-    const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
-    const part = (len) => Array.from({ length: len }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
-    return `${part(3)}-${part(3)}`;
   }
 
   function showToast(message, isError) {
@@ -848,8 +889,15 @@
   function syncThemeToMapMakerFrame(themeId) {
     const frame = $('mapMakerFrame');
     if (!frame || !frame.contentWindow || !state.mapMakerLoadedUrl) return;
+    let targetOrigin = '';
     try {
-      frame.contentWindow.postMessage({ type: 'ants-theme', theme: themeId }, '*');
+      targetOrigin = new URL(state.mapMakerLoadedUrl).origin;
+    } catch (_err) {
+      return;
+    }
+    if (!targetOrigin || targetOrigin === 'null') return;
+    try {
+      frame.contentWindow.postMessage({ type: 'ants-theme', theme: themeId }, targetOrigin);
     } catch (_err) {}
   }
 
@@ -1210,11 +1258,6 @@
     const mobCount = $('mobileOnlineCount');
     if (mobCount) mobCount.textContent = String(displayOnline);
     updateMobileTabBadges();
-    const connLabel = $('sidebarConnLabel');
-    if (connLabel) {
-      connLabel.textContent = connected ? 'Connected' : 'Offline';
-      connLabel.style.color = connected ? '#7cd8a3' : '#94a3b8';
-    }
   }
 
   function renderHubView() {
@@ -1593,6 +1636,9 @@
     state.lobby.ready = room.you !== 255 && ((room.ready >> room.you) & 1) === 1;
 
     const serverVis = room.isPublic ? 'public' : 'invite';
+    if (room.isPublic === true) {
+      state.lobby.wasEverPublic = true;
+    }
     if (!state.lobby.pendingVisibility || state.lobby.pendingVisibility === serverVis) {
       state.lobby.visibility = serverVis;
       state.lobby.pendingVisibility = '';
@@ -1815,6 +1861,7 @@
         lighting: launchLighting,
         teamColors: launchTeamColors,
         name: getActivePlayerName(),
+        userInitiated: true,
       });
       if (!res || !res.ok) {
         showToast((res && res.error) || 'Failed to launch game.', true);
@@ -1845,6 +1892,20 @@
       disconnectLobbyClient('drop');
 
       if (isJoining && reason === NET.REJECT.MatchRunning) {
+        const fromExternal = Boolean(state.lobby.fromExternal);
+        state.lobby.fromExternal = false;
+        if (fromExternal && !platform.isElectron) {
+          const ok = typeof window.confirm === 'function'
+            ? window.confirm(`Match in "${code}" is already running. Launch the game to join/rejoin?`)
+            : false;
+          if (!ok) {
+            state.lobby.roomCode = '';
+            state.lobby.slotNumber = null;
+            setActiveView('hub');
+            sendHubPresence(true);
+            return;
+          }
+        }
         showToast(`Match in ${code} is already running — launching game to join/rejoin...`);
         platform.launchGame({
           ...buildCommonDisplayLaunchOpts(),
@@ -1854,6 +1915,8 @@
           lighting: state.lobby.lighting,
           teamColors: state.lobby.customColors.slice(),
           name: getActivePlayerName(),
+          fromDeepLink: fromExternal,
+          userInitiated: !fromExternal,
         });
         state.lobby.roomCode = '';
         state.lobby.slotNumber = null;
@@ -1933,6 +1996,8 @@
 
     state.lobby.visibility = vis;
     state.lobby.pendingVisibility = '';
+    state.lobby.wasEverPublic = vis === 'public';
+    state.lobby.fromExternal = Boolean(options.fromExternal);
     state.lobby.slotNumber = slot;
     state.lobby.roomCode = code;
     state.lobby.joinMode = isJoining;
@@ -1975,6 +2040,8 @@
     state.lobby.roomCode = '';
     state.lobby.slotNumber = null;
     state.lobby.joinMode = false;
+    state.lobby.wasEverPublic = false;
+    state.lobby.fromExternal = false;
     state.lobby.isLeader = true;
     state.lobby.ready = false;
     state.lobby.teams = 'ffa';
@@ -3225,7 +3292,7 @@
   async function launchFromLobby() {
     const NET = window.AntsLobbyNet;
     const mapObj = findMapInCatalog(state.lobby.selectedMapName);
-    const mapArg = mapObj ? mapObj.path || mapObj.file || mapObj.name : state.lobby.selectedMapName;
+    const mapArg = mapObj ? mapObj.file || mapObj.name : state.lobby.selectedMapName;
 
     let playerSeat = 0;
     let humanCount = 0;
@@ -3276,6 +3343,7 @@
         startCardSeconds: Number(state.lobby.countdown),
         lighting: state.lobby.lighting,
         teamColors: launchTeamColors,
+        userInitiated: true,
       });
       if (!soloRes || !soloRes.ok) showToast((soloRes && soloRes.error) || 'Failed to launch game.', true);
       else showToast('Solo match launched!');
@@ -3300,6 +3368,7 @@
       gameMode: state.lobby.gameMode,
       lighting: state.lobby.lighting,
       teamColors: state.lobby.customColors.slice(),
+      userInitiated: true,
     };
     if (bots.length === 0) opts.alone = true;
     else opts.bots = bots;
@@ -3310,22 +3379,32 @@
     else showToast('Match launched!');
   }
 
-  async function joinOnlineRoom(code, slotNumber) {
+  async function joinOnlineRoom(code, slotNumber, joinOpts) {
     const clean = String(code || '').trim().toLowerCase().replace(/\s+/g, '-');
     if (!clean) { showToast('Enter a room code to join.', true); return; }
+    const fromExternal = Boolean(joinOpts && joinOpts.fromExternal);
     if (window.AntsLobbyNet) {
       openUnifiedLobby({
         visibility: 'invite',
         joinCode: clean,
         slotNumber: Number.isInteger(slotNumber) && slotNumber >= 1 ? slotNumber : (parseRoomSlotSafe(clean) || null),
+        fromExternal,
       });
       return;
+    }
+    if (fromExternal && !platform.isElectron) {
+      const ok = typeof window.confirm === 'function'
+        ? window.confirm(`Launch Ants & Uncles to join room "${clean}"?`)
+        : false;
+      if (!ok) return;
     }
     const res = await platform.launchGame({
       ...buildCommonDisplayLaunchOpts(),
       joinUrl: platform.normalizeServerUrl(state.settings.serverUrl),
       room: clean,
       lighting: state.lobby.lighting,
+      fromDeepLink: fromExternal,
+      userInitiated: !fromExternal,
     });
     if (!res || !res.ok) showToast((res && res.error) || `Could not join room ${clean}.`, true);
     else showToast(`Joining room ${clean}...`);
@@ -3337,6 +3416,7 @@
       ...buildCommonDisplayLaunchOpts(),
       liveId: match.id,
       lighting: state.lobby.lighting,
+      userInitiated: true,
     });
     if (!res || !res.ok) {
       showToast((res && res.error) || `Live match stream unavailable for ${formatMapLabel(match.map)}.`, true);
@@ -3603,9 +3683,7 @@
         if (state.wsAuthenticated) {
           const base = platform.normalizeServerUrl(state.settings.serverUrl);
           const pic = msg.you.pic || msg.you.avatar || '';
-          const avatarUrl = pic
-            ? (String(pic).startsWith('http') ? String(pic) : `${base}/hub/pic/${encodeURIComponent(String(pic))}.png`)
-            : '';
+          const avatarUrl = resolveSafeAvatarUrl(pic, base);
           state.discordUser = { name: msg.you.name, role: msg.you.role || 'none', avatarUrl };
           modalsCtrl.closeUsernameModal();
         } else {
@@ -3652,9 +3730,7 @@
           state.wsAuthenticated = true;
           const base = platform.normalizeServerUrl(state.settings.serverUrl);
           const pic = msg.you.pic || msg.you.avatar || '';
-          const avatarUrl = pic
-            ? (/^https?:\/\//i.test(String(pic)) ? String(pic) : `${base}/hub/pic/${encodeURIComponent(String(pic))}.png`)
-            : (state.discordUser && state.discordUser.avatarUrl) || '';
+          const avatarUrl = resolveSafeAvatarUrl(pic, base) || (state.discordUser && state.discordUser.avatarUrl) || '';
           state.discordUser = { name: msg.you.name, role: msg.you.role || 'none', avatarUrl };
         } else {
           state.wsAuthenticated = false;
@@ -3807,9 +3883,9 @@
       if (pill) pill.classList.remove('hidden');
       showToast(`Update v${payload.version || ''} ready — click Update Ready to restart.`);
     } else if (st === 'not-available' && statusLabel) {
-      statusLabel.textContent = `Up to date (v${payload.version || state.platformInfo.appVersion || '0.1.0'}).`;
+      statusLabel.textContent = `Up to date (v${payload.version || state.platformInfo.appVersion || platform.APP_VERSION || '0.24.3'}).`;
     } else if (st === 'dev' && statusLabel) {
-      statusLabel.textContent = `Development build (v${payload.version || state.platformInfo.appVersion || '0.1.0'}).`;
+      statusLabel.textContent = `Development build (v${payload.version || state.platformInfo.appVersion || platform.APP_VERSION || '0.24.3'}).`;
     } else if (st === 'error' && statusLabel) {
       statusLabel.textContent = payload.error || 'Could not check for updates.';
     }
@@ -3965,9 +4041,7 @@
         const initial = (item.name || '?').charAt(0).toUpperCase();
         const av = el('div', 'p-av');
         const rawPic = item.pic || item.avatar || (state.discordUser && state.discordUser.name === item.name ? state.discordUser.avatarUrl : '');
-        const avatarUrl = rawPic
-          ? (/^https?:\/\//i.test(String(rawPic)) ? String(rawPic) : `${baseUrl}/hub/pic/${encodeURIComponent(String(rawPic))}.png`)
-          : '';
+        const avatarUrl = resolveSafeAvatarUrl(rawPic, baseUrl);
         if (avatarUrl) {
           const img = el('img');
           img.src = avatarUrl;
@@ -4148,9 +4222,7 @@
   async function openInstalledDesktopApp() {
     const currentRoom = state.activeView === 'lobby' && state.lobby.roomCode ? state.lobby.roomCode : '';
     const deepLink = currentRoom ? `ants3d://join/${encodeURIComponent(currentRoom)}` : 'ants3d://open';
-    const openEndpoint = currentRoom
-      ? `${DESKTOP_BEACON_URL}/open?room=${encodeURIComponent(currentRoom)}`
-      : `${DESKTOP_BEACON_URL}/open`;
+    const openEndpoint = `${DESKTOP_BEACON_URL}/open`;
 
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), 1000) : null;
@@ -4159,6 +4231,8 @@
         method: 'POST',
         mode: 'cors',
         cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(currentRoom ? { room: currentRoom } : {}),
         signal: controller ? controller.signal : undefined,
       });
       if (res && res.ok) {
@@ -4239,13 +4313,36 @@
       btn.addEventListener('click', () => {
         if (state.lobby.connected && !state.lobby.isLeader) return;
         const nextVis = btn.dataset.vis === 'invite' ? 'invite' : 'public';
-        state.lobby.visibility = nextVis;
-        if (state.lobbyClient && state.lobbyClient.canAct() && state.lobbyClient.isLeader()) {
-          state.lobby.pendingVisibility = nextVis;
-          state.lobbyClient.setPublic(nextVis === 'public');
-          setTimeout(() => pollHubState(), 250);
-        } else if (!state.lobby.roomCode) {
-          state.lobby.roomCode = roomCodeForSlotSafe(state.lobby.slotNumber || 1, nextVis === 'invite');
+        const prevVis = state.lobby.visibility;
+        const curCode = state.lobby.roomCode || '';
+        const needsPrivateRotation =
+          nextVis === 'invite' &&
+          (prevVis === 'public' || state.lobby.wasEverPublic || /^room-/i.test(curCode) || !curCode);
+
+        if (needsPrivateRotation) {
+          const freshCode = roomCodeForSlotSafe(state.lobby.slotNumber || 1, true);
+          const wasConnected = Boolean(state.lobbyClient);
+          if (wasConnected) {
+            disconnectLobbyClient('leave');
+            sendRoomColorsSync('');
+          }
+          state.lobby.visibility = 'invite';
+          state.lobby.wasEverPublic = false;
+          state.lobby.roomCode = freshCode;
+          if (wasConnected && window.AntsLobbyNet) {
+            connectLobbyClient({ code: freshCode, visibility: 'invite', isJoining: false });
+          }
+          showToast(`Private room code rotated (${freshCode}).`);
+        } else {
+          state.lobby.visibility = nextVis;
+          if (nextVis === 'public') state.lobby.wasEverPublic = true;
+          if (state.lobbyClient && state.lobbyClient.canAct() && state.lobbyClient.isLeader()) {
+            state.lobby.pendingVisibility = nextVis;
+            state.lobbyClient.setPublic(nextVis === 'public');
+            setTimeout(() => pollHubState(), 250);
+          } else if (!state.lobby.roomCode) {
+            state.lobby.roomCode = roomCodeForSlotSafe(state.lobby.slotNumber || 1, nextVis === 'invite');
+          }
         }
         renderLobbyView();
         sendHubPresence(true);
@@ -4597,7 +4694,7 @@
 
     if (typeof platform.onDeeplinkJoin === 'function') {
       platform.onDeeplinkJoin((room) => {
-        if (room) joinOnlineRoom(room);
+        if (room) joinOnlineRoom(room, null, { fromExternal: true });
       });
     }
 

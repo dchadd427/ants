@@ -395,3 +395,46 @@ test('idle worker auto-exits after idleTimeoutMs so idle RAM drops to 0 MB', asy
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('preview_cache_3d rejects oversized maps (>4 MiB) and enforces bounded pendingQueue', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-preview-3d-bounds-'));
+  const extraDir = path.join(tmpDir, 'maps');
+  const cacheDir = path.join(tmpDir, 'cache');
+  fs.mkdirSync(extraDir, { recursive: true });
+  fs.mkdirSync(cacheDir, { recursive: true });
+
+  // Create a 4 MiB + 1 byte map file to verify computeMapHash16 refuses unbounded reads
+  const hugeMapPath = path.join(extraDir, 'TooBig.lvl');
+  fs.writeFileSync(hugeMapPath, Buffer.alloc(4 * 1024 * 1024 + 1, 0x41));
+
+  const cache = createPreviewCache3D({
+    repoRoot: REPO_ROOT,
+    cacheDir,
+    extraMapDirs: [extraDir],
+    maxConcurrent: 1,
+    maxQueueSize: 1,
+  });
+
+  try {
+    const hugeRes = await cache.getOrRenderPreview('TooBig.lvl');
+    assert.equal(hugeRes.ok, false);
+    assert.equal(hugeRes.code, 'READ_ERROR');
+    assert.equal(cache.getStats().workerSpawns, 0);
+
+    // Windows reserved device name rejected immediately
+    const devRes = await cache.getOrRenderPreview('CON.lvl');
+    assert.equal(devRes.ok, false);
+    assert.equal(devRes.code, 'INVALID_MAP_NAME');
+
+    // Overflowing maxQueueSize=1 with 3 distinct uncached maps returns QUEUE_FULL on excess
+    const burst = await Promise.all([
+      cache.getOrRenderPreview('TINY.LVL'),
+      cache.getOrRenderPreview('SMALL.LVL'),
+      cache.getOrRenderPreview('MEDIUM.LVL'),
+    ]);
+    assert.ok(burst.some((r) => r.ok === false && r.code === 'QUEUE_FULL'), 'expected QUEUE_FULL when queue overflows');
+  } finally {
+    await cache.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -1,15 +1,69 @@
 'use strict';
 
 const path = require('path');
-const { isLoopbackUrl } = require('./server_policy');
+const { isLoopbackUrl, isPinnedOriginUrl } = require('./server_policy');
+const { validMapName } = require('./map_cache');
 
 const VALID_LIGHTING_PRESETS = new Set(['day', 'sunset', 'night', 'twilight', 'overcast']);
+const VALID_GAME_MODES = new Set(['highest-score', '187']);
 const NAME_PASS_RE = /^[1-9][0-9]{0,11}\.[0-9a-f]{32}$/;
+const ROOM_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
+const TOKEN_RE = /^[A-Za-z0-9._~+/=][A-Za-z0-9._~+/=-]{0,127}$/;
+const TEAMS_RE = /^(?:ffa|([0-3])\+([0-3]))$/i;
+const FILL_BOTS_RE = /^(?:none|easy|medium|hard)(?:,(?:none|easy|medium|hard)){3}$/i;
+const BOT_STR_RE = /^[0-3](?::(?:easy|medium|hard))?$/i;
+const SENSITIVE_VALUE_FLAGS = new Set(['--name-pass', '--seat-key', '--token']);
+
+function hasControlChars(str) {
+  return /[\x00-\x1f\x7f]/.test(str);
+}
 
 function normalizeNamePass(raw) {
   if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
   return NAME_PASS_RE.test(trimmed) ? trimmed : '';
+}
+
+function normalizeRoomCode(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  return ROOM_CODE_RE.test(trimmed) ? trimmed : '';
+}
+
+function normalizeTeamsSpec(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim().toLowerCase();
+  const match = TEAMS_RE.exec(trimmed);
+  if (!match) return '';
+  if (match[1] !== undefined && match[1] === match[2]) return '';
+  return trimmed;
+}
+
+function normalizeGameMode(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim().toLowerCase();
+  return VALID_GAME_MODES.has(trimmed) ? trimmed : '';
+}
+
+function normalizeToken(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith('-') || hasControlChars(trimmed)) return '';
+  return TOKEN_RE.test(trimmed) ? trimmed : '';
+}
+
+function normalizePlayerName(raw) {
+  if (typeof raw !== 'string') return '';
+  const stripped = raw.replace(/[\x00-\x1f\x7f]/g, '').trim().replace(/^-+/, '').trim().slice(0, 32);
+  return stripped;
+}
+
+function normalizeSafePathArg(raw, requireLvlExt) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith('-') || hasControlChars(trimmed)) return '';
+  if (requireLvlExt && !/\.lvl$/i.test(trimmed)) return '';
+  return trimmed;
 }
 
 function normalizeGraphicsQuality(raw) {
@@ -52,23 +106,29 @@ function normalizeTeamColorsSpec(teamColors) {
 
 /**
  * Normalize an HTTP(S) map server base URL for `--map-server`.
- * Returns empty string for missing, non-HTTP(S), or malformed URLs.
+ * Returns empty string for missing, non-HTTP(S), userinfo-bearing, or policy-disallowed URLs.
  */
 function normalizeMapServerUrl(rawUrl, policyOpts) {
   if (typeof rawUrl !== 'string') return '';
   const trimmed = rawUrl.trim();
-  if (!trimmed) return '';
+  if (!trimmed || trimmed.includes('\\') || hasControlChars(trimmed)) return '';
   let parsed;
   try {
     parsed = new URL(trimmed);
   } catch (_err) {
     return '';
   }
+  if (parsed.username || parsed.password) return '';
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return '';
   }
   const allowLoopback = !(policyOpts && policyOpts.allowLoopback === false);
-  if (!allowLoopback && isLoopbackUrl(parsed.toString())) {
+  const pinnedOrigin = policyOpts && typeof policyOpts.pinnedOrigin === 'string' ? policyOpts.pinnedOrigin.trim() : '';
+  if (pinnedOrigin) {
+    if (!isPinnedOriginUrl(parsed.toString(), pinnedOrigin, { allowWs: false })) {
+      return '';
+    }
+  } else if (!allowLoopback && (isLoopbackUrl(parsed.toString()) || parsed.protocol !== 'https:')) {
     return '';
   }
   parsed.search = '';
@@ -79,16 +139,11 @@ function normalizeMapServerUrl(rawUrl, policyOpts) {
 /**
  * Convert an HTTP(S) or WS(S) server base URL into the ants_server WebSocket door URL
  * expected by `ants.exe --join-url` or `--server`.
- *
- * Examples:
- *   http://127.0.0.1:8080     -> ws://127.0.0.1:8080/ws
- *   https://beta.playants.org -> wss://beta.playants.org/ws
- *   ws://127.0.0.1:8080/ws    -> ws://127.0.0.1:8080/ws
  */
 function toGameWsUrl(rawUrl, policyOpts) {
   if (typeof rawUrl !== 'string') return '';
   const trimmed = rawUrl.trim();
-  if (!trimmed) return '';
+  if (!trimmed || trimmed.includes('\\') || hasControlChars(trimmed)) return '';
 
   let parsed;
   try {
@@ -96,6 +151,7 @@ function toGameWsUrl(rawUrl, policyOpts) {
   } catch (_err) {
     return '';
   }
+  if (parsed.username || parsed.password) return '';
 
   if (parsed.protocol === 'http:') {
     parsed.protocol = 'ws:';
@@ -106,7 +162,12 @@ function toGameWsUrl(rawUrl, policyOpts) {
   }
 
   const allowLoopback = !(policyOpts && policyOpts.allowLoopback === false);
-  if (!allowLoopback && isLoopbackUrl(parsed.toString())) {
+  const pinnedOrigin = policyOpts && typeof policyOpts.pinnedOrigin === 'string' ? policyOpts.pinnedOrigin.trim() : '';
+  if (pinnedOrigin) {
+    if (!isPinnedOriginUrl(parsed.toString(), pinnedOrigin, { allowWs: true })) {
+      return '';
+    }
+  } else if (!allowLoopback && (isLoopbackUrl(parsed.toString()) || parsed.protocol !== 'wss:')) {
     return '';
   }
 
@@ -137,6 +198,30 @@ function buildFillBotsPlan(bots) {
   return any ? slots.join(',') : '';
 }
 
+function normalizeFillBotsSpec(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim().toLowerCase();
+  return FILL_BOTS_RE.test(trimmed) ? trimmed : '';
+}
+
+/**
+ * Return a copy of CLI args with sensitive secret values (`--name-pass`, `--seat-key`, `--token`)
+ * replaced by `[REDACTED]` before sending across IPC or logging.
+ */
+function redactSensitiveArgs(args) {
+  if (!Array.isArray(args)) return [];
+  const out = [];
+  for (let i = 0; i < args.length; i++) {
+    const cur = String(args[i]);
+    out.push(cur);
+    if (SENSITIVE_VALUE_FLAGS.has(cur) && i + 1 < args.length) {
+      out.push('[REDACTED]');
+      i += 1;
+    }
+  }
+  return out;
+}
+
 /**
  * Build the CLI argument list for launching native `ants` / `ants.exe`.
  */
@@ -148,23 +233,28 @@ function buildGameArgs(options, settings, policyOpts) {
     opts.allowLoopback === false ||
     cfg.allowLoopback === false
   );
-  const urlPolicy = { allowLoopback };
+  const pinnedOrigin =
+    policyOpts && typeof policyOpts.pinnedOrigin === 'string' ? policyOpts.pinnedOrigin.trim() : '';
+  const urlPolicy = { allowLoopback, pinnedOrigin };
   const args = [];
 
-  const isReplay = typeof opts.replay === 'string' && opts.replay.trim().length > 0;
+  const safeReplayPath = normalizeSafePathArg(opts.replay, false);
+  const isReplay = safeReplayPath.length > 0;
+  const cleanRoom = normalizeRoomCode(opts.room);
+
   let joinUrl = typeof opts.joinUrl === 'string' && opts.joinUrl.trim() ? toGameWsUrl(opts.joinUrl, urlPolicy) : '';
-  if (!joinUrl && !isReplay && typeof opts.server === 'string' && opts.server.trim() && typeof opts.room === 'string' && opts.room.trim()) {
+  if (!joinUrl && !isReplay && typeof opts.server === 'string' && opts.server.trim() && cleanRoom) {
     joinUrl = toGameWsUrl(opts.server, urlPolicy);
   }
   const isOnline = !isReplay && Boolean(joinUrl);
 
   if (isReplay) {
-    args.push('--replay', opts.replay.trim());
+    args.push('--replay', safeReplayPath);
     if (opts.replayLive === true) args.push('--replay-live');
   } else if (isOnline) {
     args.push('--join-url', joinUrl);
-    if (typeof opts.room === 'string' && opts.room.trim()) {
-      args.push('--room', opts.room.trim());
+    if (cleanRoom) {
+      args.push('--room', cleanRoom);
     }
     const seat = Number.isInteger(opts.seat)
       ? opts.seat
@@ -174,8 +264,9 @@ function buildGameArgs(options, settings, policyOpts) {
     if (seat !== null && seat >= 0 && seat <= 3) {
       args.push('--seat', String(seat));
     }
-    if (typeof opts.token === 'string' && opts.token.trim()) {
-      args.push('--token', opts.token.trim());
+    const cleanToken = normalizeToken(opts.token);
+    if (cleanToken) {
+      args.push('--token', cleanToken);
     }
     if (typeof opts.seatKey === 'string') {
       const cleanKey = opts.seatKey.trim().toLowerCase();
@@ -189,20 +280,23 @@ function buildGameArgs(options, settings, policyOpts) {
     }
     if (typeof opts.roomMap === 'string' && opts.roomMap.trim()) {
       const baseName = path.win32.basename(opts.roomMap.trim());
-      if (baseName) args.push('--room-map', baseName);
+      if (baseName && !baseName.startsWith('-') && validMapName(baseName)) {
+        args.push('--room-map', baseName);
+      }
     }
     if (Number.isInteger(opts.roomSeats) && opts.roomSeats >= 2 && opts.roomSeats <= 4) {
       args.push('--room-seats', String(opts.roomSeats));
     }
-    if (typeof opts.roomTeams === 'string' && opts.roomTeams.trim()) {
-      args.push('--room-teams', opts.roomTeams.trim());
+    const cleanRoomTeams = normalizeTeamsSpec(opts.roomTeams);
+    if (cleanRoomTeams) {
+      args.push('--room-teams', cleanRoomTeams);
     }
     if (opts.roomLeaderStart === true) {
       args.push('--room-leader-start');
     }
     const fillPlan =
       typeof opts.fillBots === 'string' && opts.fillBots.trim()
-        ? opts.fillBots.trim()
+        ? normalizeFillBotsSpec(opts.fillBots)
         : buildFillBotsPlan(opts.bots);
     if (fillPlan) {
       args.push('--fill-bots', fillPlan);
@@ -217,8 +311,9 @@ function buildGameArgs(options, settings, policyOpts) {
         args.push('--server', menuServerUrl);
       }
     }
-    if (typeof opts.map === 'string' && opts.map.trim()) {
-      args.push('--map', opts.map.trim());
+    const safeMapPath = normalizeSafePathArg(opts.map, true);
+    if (safeMapPath) {
+      args.push('--map', safeMapPath);
     }
     if (typeof opts.player === 'number' && Number.isInteger(opts.player) && opts.player >= 0 && opts.player <= 3) {
       args.push('--player', String(opts.player));
@@ -226,20 +321,29 @@ function buildGameArgs(options, settings, policyOpts) {
     if (opts.alone === true) {
       args.push('--alone');
     } else if (Array.isArray(opts.bots)) {
-      for (const bot of opts.bots) {
-        if (typeof bot === 'string' && bot.trim()) {
-          args.push('--bot', bot.trim());
-        } else if (bot && typeof bot === 'object' && Number.isInteger(bot.seat)) {
-          const spec = bot.level ? `${bot.seat}:${bot.level}` : String(bot.seat);
-          args.push('--bot', spec);
+      for (const bot of opts.bots.slice(0, 4)) {
+        if (typeof bot === 'string') {
+          const cleanBot = bot.trim().toLowerCase();
+          if (BOT_STR_RE.test(cleanBot)) {
+            args.push('--bot', cleanBot);
+          }
+        } else if (bot && typeof bot === 'object' && Number.isInteger(bot.seat) && bot.seat >= 0 && bot.seat <= 3) {
+          const lvl = typeof bot.level === 'string' ? bot.level.trim().toLowerCase() : '';
+          if (!lvl) {
+            args.push('--bot', String(bot.seat));
+          } else if (lvl === 'easy' || lvl === 'medium' || lvl === 'hard') {
+            args.push('--bot', `${bot.seat}:${lvl}`);
+          }
         }
       }
     }
-    if (typeof opts.teams === 'string' && opts.teams.trim()) {
-      args.push('--teams', opts.teams.trim());
+    const cleanTeams = normalizeTeamsSpec(opts.teams);
+    if (cleanTeams) {
+      args.push('--teams', cleanTeams);
     }
-    if (typeof opts.gameMode === 'string' && opts.gameMode.trim()) {
-      args.push('--game-mode', opts.gameMode.trim());
+    const cleanGameMode = normalizeGameMode(opts.gameMode);
+    if (cleanGameMode) {
+      args.push('--game-mode', cleanGameMode);
     }
     const countdown =
       typeof opts.startCardSeconds === 'number'
@@ -250,10 +354,11 @@ function buildGameArgs(options, settings, policyOpts) {
     }
   }
 
-  const playerName =
+  const playerName = normalizePlayerName(
     typeof opts.name === 'string' && opts.name.trim()
-      ? opts.name.trim()
-      : cfg.playerName;
+      ? opts.name
+      : cfg.playerName
+  );
   if (playerName) {
     args.push('--name', playerName);
   }
@@ -270,12 +375,14 @@ function buildGameArgs(options, settings, policyOpts) {
     args.push('--map-server', mapServer);
   }
 
-  const mapCache =
+  const mapCache = normalizeSafePathArg(
     typeof opts.mapCache === 'string' && opts.mapCache.trim()
-      ? opts.mapCache.trim()
+      ? opts.mapCache
       : typeof cfg.mapCache === 'string' && cfg.mapCache.trim()
-      ? cfg.mapCache.trim()
-      : '';
+      ? cfg.mapCache
+      : '',
+    false
+  );
   if (mapCache) {
     args.push('--map-cache', mapCache);
   }
@@ -342,7 +449,7 @@ function buildGameArgs(options, settings, policyOpts) {
 
   const displayIdx =
     typeof opts.display === 'number' ? opts.display : cfg.displayIndex;
-  if (Number.isInteger(displayIdx) && displayIdx >= 0) {
+  if (Number.isInteger(displayIdx) && displayIdx >= 0 && displayIdx <= 32) {
     args.push('--display', String(displayIdx));
   }
 
@@ -361,6 +468,13 @@ module.exports = {
   normalizeTeamColorsSpec,
   normalizeGraphicsQuality,
   normalizeNamePass,
+  normalizeRoomCode,
+  normalizeTeamsSpec,
+  normalizeGameMode,
+  normalizeToken,
+  normalizePlayerName,
+  normalizeFillBotsSpec,
   buildFillBotsPlan,
+  redactSensitiveArgs,
   buildGameArgs,
 };

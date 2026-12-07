@@ -13,7 +13,7 @@
 #                                                   address (docs/SERVER.md "Behind a reverse proxy"); set this only for a proxy that connects from a PUBLIC address, or to name your proxy exactly. The file REPLACES the image's list: copy
 #                                                   docker/trusted-proxies.conf and change it. Give the FULL path of a file on the host: a relative path does not work in a stack that a deployment tool builds from a repository, whose files are not on the host.
 #                                                   The path must name an existing FILE: for a path that does not exist Docker makes a directory there and nginx stops with "Is a directory"
-#   ANTS_WEB_BIND_PREFIX=127.0.0.1:                 put in front of the host port of the web page (optional; empty by default: the port is published as before). An address of this machine and a colon, such as 127.0.0.1:,
+#   ANTS_WEB_BIND_PREFIX=127.0.0.1:                 put in front of the host port of the web page (optional; 127.0.0.1: by default so only a local reverse proxy reaches it; set empty to publish on every interface). An address of this machine and a colon, such as 127.0.0.1:,
 #                                                   publishes it on that address only, so a reverse proxy on another machine, or one that reaches this machine by its public address, would no longer reach it (docs/SERVER.md "Behind a reverse proxy")
 #   ANTS_TRUSTED_PROXIES=10.0.0.0/8,172.16.0.0/12   the reverse proxies whose X-Client-Address the game server's WebSocket door believes for its limits per address (docs/ADDRESS_LIMITS.md; optional): networks and
 #                                                   addresses separated by commas, `none` for nobody. Empty (the default): the private networks, which is where the web container connects from
@@ -58,8 +58,7 @@
 #   ANTS_ADMIN_GATE_SECRET=<32+ characters>         the ONE key of the admin page (docs/MAP_SUBMISSIONS.md, "The admin page"; docs/HUB_ROLES.md, "The admin page's door"): this stack hands it to the chat hub, which signs the
 #                                                   pass with it, and to the game server, which checks the pass (32 to 256 printable characters, no blank: openssl rand -hex 32). The page also needs
 #                                                   ANTS_SUBMIT_PORT=4030 above. Without a good key the hub's door is shut (nginx says door_off); without the key at the game server every /admin/api path
-#                                                   answers 403 closed. There are no accounts: the hub's login decides who may use the page. A stack that still sets the hub's old name for it
-#                                                   (ANTS_HUB_ADMIN_GATE_SECRET below) keeps working: the hub reads it when this one is not set
+#                                                   answers 403 closed. There are no accounts: the hub's login decides who may use the page
 #
 #   ANTS_HUB_PUBLIC_URL=https://beta.playants.org   the chat hub (service ants-hub, docs/HUB.md): the address of this site, the one Origin that a chat socket may come from, and the base of the Discord login's way back
 #                                                   (<this address>/hub/callback; optional; this is the default). Empty or wrong: the hub refuses every socket and the page says "Chat is offline"
@@ -78,14 +77,13 @@
 #   ANTS_HUB_ANALYTICS=on                           `on` or `off`, nothing else (any other value stops the hub at start): the counter of the site's visits (docs/ANALYTICS.md: no cookie, no address kept, a code that lasts a day); `off` keeps nothing and its door answers 503. It is the kill switch of the counter and stays (no expiry) (optional)
 #   ANTS_GEO_MONTH=2026-12                          the month of the counter's country list, a build argument of the hub's image (DB-IP Lite, fetched when the image is built; empty is the month of the build): pass the new month once a month so that the next build fetches the new list; a build that cannot reach db-ip.com goes on without a list (optional)
 #   ANTS_HUB_OWNER=<account id>                     one account (Discord's id, digits only) that is always an administrator, even when Discord does not answer (optional; none by default).
-#                                                   Moderation from a terminal: docker exec ants-hub python -m hub.admin list
+#                                                   Moderation from a terminal: docker exec ants-and-uncles python -m hub.admin list
+#   ANTS_HUB_TRUSTED_PROXIES=10.0.0.0/8,172.16.0.0/12  the reverse proxies whose X-Client-Address the chat hub believes (comma-separated CIDRs/IPs, or `none` for nobody; defaults to ANTS_TRUSTED_PROXIES or the private networks)
 #   ANTS_HUB_GAME_ADMIN_URL=http://ants-server:4030  where the chat hub reaches the game server's admin door, for the administrators' `/bots` command (docs/HUB_COMMANDS.md, "The game door"): `http://`, the
 #                                                   service's name and the port of ANTS_SUBMIT_PORT above (4030), nothing else. The call is signed with ANTS_ADMIN_GATE_SECRET and goes over the network
 #                                                   below: no port is published for it. Empty (the default): `/bots` answers that it is off. Needs ANTS_SUBMIT_PORT=4030 and the admin key (optional)
-#   ANTS_HUB_ADMIN_GATE_SECRET=<32+ characters>     the hub's OLD name for ANTS_ADMIN_GATE_SECRET above (the one key; the hub reads this one only when that one is not set; optional; none by default; the release after this one
-#                                                   drops it). Keys come from this stack's environment and never from a file of the repository; with no key the door is shut for everybody
 #
-# Only the TCP game port is open to other machines. The WebSocket port (the site's nginx passes /ws to it over the network below) and the control
+# The TCP game port (4001) is not published on the host (the site uses /ws). The WebSocket port (the site's nginx passes /ws to it over the network below) and the control
 # interface (the lobby's backend calls it) are published on the host's loopback address only.
 # The replay port (the site's nginx passes /replays to it over the network below) is not published on the host at all. The services on the network below trust each other, so put only containers you trust on it (the stack's services and the proxy). The chat hub (port 4040, not published) is on it too: the site's nginx passes /hub/ws to it.
 services:
@@ -106,11 +104,26 @@ services:
       # the files of the chat's images (docs/HUB_IMAGES.md): the hub writes them, this server only reads and serves them (GET /hub/img/..., docker/nginx.conf), so a file that the hub deleted is gone from the site at once
       - ants-hub-images:/srv/hub-img:ro
     ports:
-      - "${ANTS_WEB_BIND_PREFIX:-}${ANTS_PORT:-19980}:80"
+      - "${ANTS_WEB_BIND_PREFIX-127.0.0.1:}${ANTS_PORT:-19980}:80"
     networks:
       - proxy-network
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, NET_BIND_SERVICE]
     security_opt: ["no-new-privileges:true"]
     pids_limit: 256
+    mem_limit: 512m
+    cpus: 2
+    tmpfs:
+      - /var/cache/nginx:rw,noexec,nosuid,nodev,size=128m
+      - /var/run:rw,noexec,nosuid,nodev,size=16m
+      - /var/log/ants:rw,noexec,nosuid,nodev,size=128m
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   ants-server:
     build:
@@ -158,6 +171,13 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     pids_limit: 64
+    mem_limit: 1536m
+    cpus: 2
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   # The global chat (docs/HUB.md): wss://<site>/hub/ws, passed by the page's nginx over the network above (port 4040, not published on the host). The site starts and works without it (nginx finds it by name
   # when a request comes; "Chat is offline" until it is there). Its database (the chat lines of the last 7 days, mutes and bans) is the volume ants-hub-data: keep it. No ANTS_BUILD_ID: a deploy that
@@ -170,7 +190,7 @@ services:
       args:
         # the month of the visit counter's country list (docs/ANALYTICS.md): `2026-12`; empty is the month of the build. A new month is a new list in the next build; a build that cannot reach db-ip.com goes on without one
         GEO_MONTH: ${ANTS_GEO_MONTH:-}
-    container_name: ants-hub
+    container_name: ants-and-uncles
     restart: unless-stopped
     environment:
       ANTS_HUB_PUBLIC_URL: ${ANTS_HUB_PUBLIC_URL:-https://beta.playants.org}
@@ -183,10 +203,11 @@ services:
       ANTS_HUB_ROLE_MOD: ${ANTS_HUB_ROLE_MOD:-}
       ANTS_HUB_ROLE_IMAGES: ${ANTS_HUB_ROLE_IMAGES:-}
       ANTS_HUB_ROLE_RECHECK_SECONDS: ${ANTS_HUB_ROLE_RECHECK_SECONDS:-180}
-      # the admin page's one key (the game server gets the same variable); the second name is the old one for it, which the hub reads only when the first is empty
+      # the admin page's one key (the game server gets the same variable)
       ANTS_ADMIN_GATE_SECRET: ${ANTS_ADMIN_GATE_SECRET:-}
-      ANTS_HUB_ADMIN_GATE_SECRET: ${ANTS_HUB_ADMIN_GATE_SECRET:-}
       ANTS_HUB_OWNER: ${ANTS_HUB_OWNER:-}
+      # reverse proxies whose X-Client-Address the hub trusts (falls back to ANTS_TRUSTED_PROXIES or private networks when empty)
+      ANTS_HUB_TRUSTED_PROXIES: ${ANTS_HUB_TRUSTED_PROXIES:-${ANTS_TRUSTED_PROXIES:-}}
       # the keys of a person's AI and the relay to the armed Map Maker tab (docs/MAP_AI.md): off unless this says `on`
       ANTS_HUB_AI_KEYS: ${ANTS_HUB_AI_KEYS:-off}
       # the counter of the site's visits (docs/ANALYTICS.md): `on` or `off`, nothing else (any other value stops the hub at start); off keeps nothing and its door answers 503
@@ -212,7 +233,7 @@ services:
     pids_limit: 32
     mem_limit: 256m
     tmpfs:
-      - /tmp
+      - /tmp:noexec,nosuid,nodev,size=64m
     # the hub writes a few lines for each connection: the log is kept small (docker's own default keeps all of it)
     logging:
       driver: json-file
@@ -238,7 +259,7 @@ services:
     mem_limit: 768m
     cpus: 1
     tmpfs:
-      - /tmp
+      - /tmp:noexec,nosuid,nodev,size=64m
     logging:
       driver: json-file
       options:

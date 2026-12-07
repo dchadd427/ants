@@ -21,7 +21,7 @@ is checked too). The workflow is the file that this tree has as `.github/workflo
     suites, E2E runner, repository checks) are steps of the legs of the Linux and macOS test jobs, and ctest has no test that the table lacks
   - the players' maps: the Linux and macOS step that sweeps Community-Maps and runs `tools/community_maps.py verify` (and suite 2.18.1 of the runner) is run here against made-up
     programs: a sweep or a check that fails fails the step or the suite, every finding of a failed sweep is shown, and the other tools of the step still run
-  - every action is a first-party `actions/` one at a major version or a commit-pinned one; the sccache download is pinned and checked by its SHA-256
+  - every action is pinned to a 40-character commit SHA; the sccache download is pinned and checked by its SHA-256
   - with PyYAML, the workflow is read as a document and each leg of the test jobs is RUN in the head, as GitHub would (the conditions of its steps are evaluated with every step succeeding): no
     leg can pass without running a test, no condition names a part or a step that is not there, every test step is run by the legs of one part, every name of a check and of a log
     artifact exists once, the five required names are each reported once, the two small jobs need every job of their system, and every ctest has --no-tests=error. A copy of the
@@ -393,7 +393,7 @@ class Actions(unittest.TestCase):
         self.assertGreater(len(names), 5)
         for name in names:
             if name.startswith("actions/"):
-                self.assertRegex(name, r"^actions/[a-z-]+@v\d+$", name)
+                self.assertRegex(name, r"^actions/[a-z-]+@[0-9a-f]{40}$", name)
             else:
                 self.assertRegex(name, r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}$", "an action that is not first-party must be pinned to a commit: " + name)
 
@@ -785,7 +785,7 @@ class TheChecksCanFail(unittest.TestCase):
                 ("    name: Windows tests (${{ matrix.name }})\n", "    name: Windows tests (${{ matrix.name }})\n    continue-on-error: true\n", "windows_tests: continue-on-error on the job"),
                 ("      - name: Did the web job pass?\n", "      - name: Did the web job pass?\n        continue-on-error: true\n", "web: 'Did the web job pass?' has continue-on-error"),
                 ('python3 tests/scripts/run_python_tests.py --shard "$SLICE" || status=1', 'python3 tests/scripts/run_python_tests.py --shard "$SLICE" || true', "linux_tests: 'Repository checks"),
-                ("          exit $status\n\n      - name: Keep the test logs of a failed run\n        if: failure()\n        uses: actions/upload-artifact@v7\n        with:\n          name: macos-test-logs", "          true\n\n      - name: Keep the test logs of a failed run\n        if: failure()\n        uses: actions/upload-artifact@v7\n        with:\n          name: macos-test-logs", "macos_tests: "),
+                ("          exit $status\n\n      - name: Keep the test logs of a failed run\n        if: failure()\n        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\n        with:\n          name: macos-test-logs", "          true\n\n      - name: Keep the test logs of a failed run\n        if: failure()\n        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\n        with:\n          name: macos-test-logs", "macos_tests: "),
                 ('python3 tests/scripts/run_python_tests.py --shard "$SLICE" || status=1', 'python3 tests/scripts/run_python_tests.py --shard "$SLICE" || :', "linux_tests: 'Repository checks"),
                 ('build/lvl_tool.exe --selftest || status=1', 'build/lvl_tool.exe --selftest || echo "failed"', "windows_tests: 'Tool self-tests"),
                 ('build/lvl_tool.exe --selftest || status=1', 'build/lvl_tool.exe --selftest || exit 0', "windows_tests: 'Tool self-tests"),

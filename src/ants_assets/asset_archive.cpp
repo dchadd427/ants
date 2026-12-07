@@ -28,8 +28,9 @@ bool AssetArchive::load_from_file(const std::string& chd_path) {
     std::ifstream file(chd_path, std::ios::binary | std::ios::ate);
     if (!file.is_open()) return false;
 
+    constexpr std::streamsize kMaxChdFileBytes = 128 * 1024 * 1024;  // 128 MiB cap (original ants.chd is ~18 MB)
     std::streamsize size = static_cast<std::streamsize>(file.tellg());
-    if (size < 28) return false;
+    if (size < 28 || size > kMaxChdFileBytes) return false;
     file.seekg(0, std::ios::beg);
 
     std::vector<uint8_t> buffer(static_cast<size_t>(size));
@@ -63,8 +64,9 @@ bool AssetArchive::load_metadata_file(const std::string& meta_path) {
     std::ifstream file(meta_path, std::ios::binary | std::ios::ate);
     if (!file.is_open()) return false;
 
+    constexpr std::streamsize kMaxMetaFileBytes = 32 * 1024 * 1024;  // 32 MiB cap for ANTSMETA
     const std::streamsize size = static_cast<std::streamsize>(file.tellg());
-    if (size < 24) return false;
+    if (size < 24 || size > kMaxMetaFileBytes) return false;
     file.seekg(0, std::ios::beg);
 
     std::vector<uint8_t> buffer(static_cast<size_t>(size));

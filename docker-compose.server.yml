@@ -6,7 +6,7 @@
 #
 #   docker compose -f docker-compose.server.yml up -d --build
 #
-# Only the TCP game port is open to other machines. The WebSocket port (a reverse proxy that ends TLS passes browsers to it) and the control interface
+# The TCP game port (4001) is not published on the host (a LAN or development server adds `- "4001:4001"` in an override). The WebSocket port (a reverse proxy that ends TLS passes browsers to it) and the control interface
 # (the lobby's backend calls it) are published on the host's loopback address only; a proxy or backend on another machine reaches them through a tunnel.
 # The service also joins the network of the site's container (docker-compose.yml): its nginx passes /ws to "ants-server:4002". The services on that
 # network trust each other: put only containers you trust on it.
@@ -61,6 +61,13 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     pids_limit: 64
+    mem_limit: 1536m
+    cpus: 2
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   ants-server-results:

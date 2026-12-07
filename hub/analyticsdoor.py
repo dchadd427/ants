@@ -17,9 +17,9 @@ from .analytics import Collector
 from .analytics_events import MAX_BODY
 
 PATH = "/hub/a"
-ROUTE_PREFIX = "/hub/a"
 DIGITS = re.compile(r"[0-9]{1,6}\Z")
 TYPES = ("text/plain", "application/json")
+_RAW_HEADER = object()
 
 
 def no_duplicates(pairs):
@@ -56,14 +56,15 @@ class Door:
         """Whether the browser asked not to be tracked: Do Not Track or Global Privacy Control, as the browser said it."""
         return headers.get("dnt", "").strip() == "1" or headers.get("sec-gpc", "").strip() == "1"
 
-    async def serve(self, request, reader, address, ip):
+    async def serve(self, request, reader, address, ip, client_header=_RAW_HEADER):
         """The bytes of the whole answer to a request for /hub/a. `address` is the key of the allowance, `ip` the address as a text for the country (both are forgotten when this returns)."""
         try:
             if request.split()[0] != PATH or "?" in request.path:
                 return self.fail(404, "not_found")
             if request.method != "POST":
                 return self.fail(405, "method", {"Allow": "POST"})
-            if limitmod.address_key(request.headers.get("x-client-address"), "") == "unknown":
+            header_addr = request.headers.get("x-client-address") if client_header is _RAW_HEADER else client_header
+            if limitmod.address_key(header_addr, "") == "unknown":
                 self.address_missing()
                 return self.fail(400, "address")
             if not self.rate.take(address, self.hub.clock()) or not self.collector.admit():
@@ -110,7 +111,7 @@ class Off:
     def forget_idle(self, now):
         pass
 
-    async def serve(self, request, reader, address, ip):
+    async def serve(self, request, reader, address, ip, client_header=_RAW_HEADER):
         return http.response(503, {"error": "off"})
 
 

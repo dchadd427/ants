@@ -737,7 +737,9 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             for (size_t k = 0; k < key_count; ++k) {
                 cgltf_accessor_read_float(ch.sampler->input, k, &cs.times[k], 1u);
             }
-            max_t = std::max(max_t, cs.times.back());
+            if (std::isfinite(cs.times.back()) && cs.times.back() > max_t) {
+                max_t = cs.times.back();
+            }
 
             const size_t dim = (cs.path == cgltf_animation_path_type_rotation) ? 4u : 3u;
             const size_t out_count = ch.sampler->output->count;
@@ -749,10 +751,18 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
         }
 
         if (pc.channels.empty()) continue;
-        pc.meta.duration = max_t;
-        const uint32_t frames = (max_t <= 1e-4f)
-            ? 2u
-            : static_cast<uint32_t>(std::clamp<int>(static_cast<int>(std::ceil(max_t * fps)) + 1, 2, 128));
+        pc.meta.duration = std::isfinite(max_t) && max_t > 0.0f ? max_t : 0.0f;
+        uint32_t frames = 2u;
+        if (pc.meta.duration > 1e-4f && std::isfinite(fps) && fps > 0.0f) {
+            const double raw_frames = std::ceil(static_cast<double>(pc.meta.duration) * static_cast<double>(fps)) + 1.0;
+            const double clamped = std::clamp(raw_frames, 2.0, 128.0);
+            frames = static_cast<uint32_t>(clamped);
+        }
+        constexpr uint32_t kMaxTotalPoseRows = 4096u;
+        if (frames > kMaxTotalPoseRows - total_rows) {
+            if (error_out != nullptr) *error_out = "glTF animation pose table exceeds row limit";
+            return false;
+        }
         pc.meta.start_row = total_rows;
         pc.meta.frame_count = frames;
         total_rows += frames;

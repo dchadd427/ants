@@ -12,6 +12,48 @@
   const DEFAULT_BASE_SIZE = 50;
   const DEFAULT_STEP_SIZE = 10;
   const DEFAULT_BATCH_SIZE = DEFAULT_BASE_SIZE;
+  const PRIVATE_ROOM_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const PRIVATE_ROOM_SUFFIX_LEN = 12;
+
+  let nodeCrypto = null;
+  if (typeof require === 'function') {
+    try {
+      nodeCrypto = require('crypto');
+    } catch (_err) {
+      nodeCrypto = null;
+    }
+  }
+
+  function randomSuffixCsprng(length, alphabet) {
+    const alphaLen = alphabet.length;
+    if (nodeCrypto && typeof nodeCrypto.randomInt === 'function') {
+      let out = '';
+      for (let i = 0; i < length; i++) {
+        out += alphabet[nodeCrypto.randomInt(alphaLen)];
+      }
+      return out;
+    }
+    const webCrypto =
+      (typeof globalThis !== 'undefined' && globalThis.crypto) ||
+      (typeof self !== 'undefined' && self.crypto) ||
+      null;
+    if (webCrypto && typeof webCrypto.getRandomValues === 'function') {
+      // Rejection sampling to avoid modulo bias (256 % 31 != 0).
+      const maxUnbiased = Math.floor(256 / alphaLen) * alphaLen;
+      const buf = new Uint8Array(Math.max(32, length * 2));
+      let out = '';
+      while (out.length < length) {
+        webCrypto.getRandomValues(buf);
+        for (let i = 0; i < buf.length && out.length < length; i++) {
+          if (buf[i] < maxUnbiased) {
+            out += alphabet[buf[i] % alphaLen];
+          }
+        }
+      }
+      return out;
+    }
+    throw new Error('CSPRNG unavailable for private room code generation.');
+  }
 
   /**
    * Computes the dynamic lobby slot pool for Ants & Uncles.
@@ -19,11 +61,6 @@
    * are taken, the pool stays at `baseSize` (50). Once all `baseSize` slots fill,
    * the pool expands in increments of `stepSize` (10): 50 -> 60 -> 70 -> 80 -> ...
    * When active rooms dip back below `baseSize`, the pool returns to `baseSize` (50).
-   *
-   * @param {number} takenCount Number of active lobbies (open + private + live).
-   * @param {number} [baseSize=50] Minimum / base room count.
-   * @param {number} [stepSize=10] Expansion increment once `baseSize` is filled.
-   * @returns {{ totalSlots: number, takenCount: number, emptySlots: number }}
    */
   function computeLobbyPool(takenCount, baseSize = DEFAULT_BASE_SIZE, stepSize = DEFAULT_STEP_SIZE) {
     const safeBase = Number.isInteger(baseSize) && baseSize > 0 ? baseSize : DEFAULT_BASE_SIZE;
@@ -48,9 +85,9 @@
 
   /**
    * Extracts a 1-based lobby slot number from a structured room code:
-   *   "room-7"       -> 7
-   *   "p7-k9x2m4"    -> 7
-   *   "bot-7"        -> 7
+   *   "room-7"             -> 7
+   *   "p7-k9x2m4q8r3t6"    -> 7
+   *   "bot-7"              -> 7
    * Returns 0 if the code does not encode a numbered slot.
    */
   function parseRoomSlot(code) {
@@ -64,17 +101,13 @@
 
   /**
    * Generates a valid ants_server public_room_code bound to a numbered lobby slot.
-   * Public rooms use predictable `room-<N>` codes; Private rooms use `p<N>-<rand6>`
+   * Public rooms use predictable `room-<N>` codes; Private rooms use `p<N>-<12 CSPRNG chars>`
    * so the server can report `slot: N` without exposing the secret join code.
    */
   function roomCodeForSlot(slotNumber, isPrivate) {
     const slot = Number.isInteger(slotNumber) && slotNumber >= 1 ? slotNumber : 1;
     if (!isPrivate) return `room-${slot}`;
-    const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
-    let suffix = '';
-    for (let i = 0; i < 6; i++) {
-      suffix += chars[Math.floor(Math.random() * chars.length)];
-    }
+    const suffix = randomSuffixCsprng(PRIVATE_ROOM_SUFFIX_LEN, PRIVATE_ROOM_ALPHABET);
     return `p${slot}-${suffix}`;
   }
 
@@ -107,7 +140,6 @@
       return 0;
     };
 
-    // First pass: claim explicit server-assigned slots so numbered rooms stay anchored.
     const lobbySlots = lobbyList.map((room) => {
       const s = explicitSlotOf(room);
       if (s >= 1 && !occupied.has(s)) {
@@ -125,7 +157,6 @@
       return 0;
     });
 
-    // Second pass: assign lowest available slot to any unnumbered legacy/external room.
     for (let i = 0; i < lobbyList.length; i++) {
       const slot = lobbySlots[i] || claimNextFree();
       assignedLobbies.push({ ...lobbyList[i], slot });
@@ -174,6 +205,7 @@
     DEFAULT_BASE_SIZE,
     DEFAULT_STEP_SIZE,
     DEFAULT_BATCH_SIZE,
+    PRIVATE_ROOM_SUFFIX_LEN,
     computeLobbyPool,
     parseRoomSlot,
     roomCodeForSlot,

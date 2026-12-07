@@ -1042,7 +1042,7 @@ private:
     void hub_action_cancel_login();
     void hub_action_sign_out();
     std::string effective_online_player_name(const std::string& fallback) const;
-    std::string effective_name_pass(const std::string& player_name) const;
+    std::string effective_name_pass(const std::string& player_name, const ServerAddress& target) const;
     void enter_start_menu(const std::string& notice = std::string());   // state StartMenu, the first panel (with a line of notice when there is one)
     void enter_online_lobbies(const std::string& notice = std::string()); // state OnlineLobbies, the 3D cross-play lobby browser & Hub chat
     void handle_online_lobbies_event(const SDL_Event& event);

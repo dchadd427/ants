@@ -27,11 +27,11 @@ RUN cd /warm && \
     rm -rf /warm
 
 # =============================================================================
-# Stage 2: Stylized 3D Ant Models, Game Packs (ANTS3DPK), Map Items & PBR Demo (/test_3d/)
+# Stage 2: Stylized 3D Game Packs (ANTS3DPK) & Procedural 3D Map Previews
 # =============================================================================
 # Kept in its own small stage before builder so Emscripten's warm stage stays untouched and builder can COPY --from=ant-models.
 # Pinned by tag and digest (same Debian base as Dockerfile.server; Dependabot updates it weekly).
-FROM debian:13-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS ant-models-env
+FROM debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS ant-models-env
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends python3 python3-numpy python3-pil && \
@@ -41,29 +41,13 @@ FROM ant-models-env AS ant-models
 
 WORKDIR /src
 
-# Only 100% standalone 3D inputs: pixel-free anim_meta.bin, procedural 3D PBR atlas/ground masks, official & community .LVL layouts, and 3D model/preview builders (ZERO Original-Ants/ants.chd or asset_catalog/).
+# 3D model/preview build inputs: pixel-free anim_meta.bin, procedural 3D PBR atlas/ground masks, official & community .LVL layouts (assets/maps/ holds the six 1998 maps; ZERO ants.chd or asset_catalog/).
 COPY assets/metadata/ /src/assets/metadata/
 COPY assets/ui_3d/mapmaker_atlas_3d/ /src/assets/ui_3d/mapmaker_atlas_3d/
 COPY assets/maps/ /src/assets/maps/
 COPY Community-Maps/*.lvl Community-Maps/*.LVL /src/Community-Maps/
 COPY tools/export_anim_meta.py tools/library_guard.py tools/render_map_preview_3d.py /src/tools/
 COPY tools/ant_models/ /src/tools/ant_models/
-RUN mkdir -p test_3d/models/items test_3d/models/demo && \
-    python3 -m tools.ant_models.build_all --out test_3d/models --quiet && \
-    python3 -m tools.ant_models.map_items.build_items --out test_3d/models/items && \
-    python3 tools/ant_models/export_demo_maps.py --out test_3d/models/demo --items-manifest test_3d/models/items/manifest.json && \
-    python3 tools/ant_models/package_models.py --models-dir test_3d/models --quiet && \
-    cp tools/ant_models/*.html tools/ant_models/*.css tools/ant_models/*.js test_3d/ && \
-    python3 -c 'import gzip, pathlib; [p.with_name(p.name+".gz").write_bytes(gzip.compress(p.read_bytes(), compresslevel=6, mtime=0)) for p in sorted(pathlib.Path("test_3d/models").rglob("*")) if p.is_file() and p.suffix in (".glb", ".json")]' && \
-    test -s test_3d/compare.html && test -s test_3d/viewer.html && test -s test_3d/items.html && \
-    test -s test_3d/demo.html && \
-    test -s test_3d/models/manifest.json && \
-    test -s test_3d/models/items/manifest.json && test -s test_3d/models/items/orig_items.json && \
-    test -s test_3d/models/demo/maps.json && test -s test_3d/models/demo/ground.png && test -s test_3d/models/demo/ground_masks.png && \
-    test -s test_3d/models/ants_3d_models.zip && test -s test_3d/models/ants_units_3d.zip && test -s test_3d/models/ants_items_3d.zip && \
-    for c in worker combat thief bomber swimmer fire; do \
-        test -s "test_3d/models/${c}.glb" && test -s "test_3d/models/${c}.glb.gz" || exit 1; \
-    done
 
 # Build deterministic ANTS3DPK v1 game packs for the WebAssembly index.data bundle (kept outside assets/ so tools/web_without_docker.py's shared /src survives builder's stub cleanup, and stripped of *.gz since builder gzips index.data as a whole).
 RUN python3 -m tools.ant_models.build_game_pack --out models_3d_pack --quiet && \
@@ -396,9 +380,6 @@ COPY --from=builder /src/robots.txt /src/sitemap.xml /usr/share/nginx/html/
 # The map pages have a sitemap of their own (robots.txt names it beside sitemap.xml: tools/seo_files.py), so that the two files above are what they were
 COPY --from=builder /src/sitemap-library.xml /usr/share/nginx/html/
 
-# 3D Ant Models, Map Items & PBR Map Demo (/test_3d/)
-COPY --from=ant-models /src/test_3d/ /usr/share/nginx/html/test_3d/
-
 # The admin page (docs/MAP_SUBMISSIONS.md "The admin page"): the address /admin is typed, nothing links to it; its API and the logon are paths of docker/nginx.conf
 COPY --from=builder /src/web/admin.html /usr/share/nginx/html/admin.html
 COPY web/admin.css /usr/share/nginx/html/admin.css
@@ -417,6 +398,9 @@ COPY docker/trusted-proxies.conf /etc/nginx/ants-trusted-proxies/proxies.conf
 # runs through this script, which makes the folder (so that `nginx -t` in the image is `sh /etc/nginx/ants-web-log.sh nginx -t`), cuts and deletes the files and then becomes the server (docs/BUILD_AND_RUN.md
 # "The web server's logs"). The image's own entry point still starts nginx, so that what it does before nginx (nothing, for this image) is done as before.
 COPY docker/web-log.sh /etc/nginx/ants-web-log.sh
+
+# Point nginx's main error_log at stderr and disable the unused stock access_log so SIGUSR1 log rotation never tries to chown /var/log/nginx/{error,access}.log under cap_drop ALL without DAC_OVERRIDE.
+RUN sed -i 's|/var/log/nginx/error.log|stderr|; s|access_log  /var/log/nginx/access.log  main;|access_log  off;|' /etc/nginx/nginx.conf
 
 EXPOSE 80
 

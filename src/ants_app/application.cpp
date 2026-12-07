@@ -4,6 +4,9 @@
 #include "ants_app/version.hpp"
 #include "ants_ai/bot.hpp"
 #include "ants_net/address.hpp"
+#if !defined(__EMSCRIPTEN__)
+#include "ants_net/tcp.hpp"
+#endif
 #include <iostream>
 #include <algorithm>
 #include <cstdlib>
@@ -78,6 +81,9 @@ bool Application::init(int argc, char* argv[]) {
 }
 
 bool Application::init(const ApplicationConfig& config) {
+#if !defined(__EMSCRIPTEN__)
+    net::set_block_loopback_connects(ants::RELEASE_BUILD);
+#endif
     config_ = config;
     show_tile_grid_ = config_.show_tile_grid;
 
@@ -490,7 +496,11 @@ bool Application::init(const ApplicationConfig& config) {
             }
         }
         if (!config_.net_extra_ca_pem.empty()) net_->set_extra_trusted_ca_pem(config_.net_extra_ca_pem);
-        net_->set_name_pass(config_.name_pass);                                          // (protocol 29: the hub's pass for the name, told in every Hello of this game)
+        // Protocol 29: attach --name-pass only over TLS (or dev loopback), never over cleartext remote TCP.
+        const bool pass_link_safe = !config_.net_url.empty()
+            ? (config_.net_url.rfind("wss://", 0) == 0 || (!ants::RELEASE_BUILD && config_.net_url.rfind("ws://", 0) == 0))
+            : (!ants::RELEASE_BUILD && net::is_loopback_host(config_.net_address));
+        net_->set_name_pass(pass_link_safe ? config_.name_pass : std::string());         // (protocol 29: the hub's pass for the name, told in every Hello of this game)
         const bool ok = host_role                   ? net_->host(config_.net_port, player_name, config_.net_loopback_only)
                         : !config_.net_url.empty() ? net_->join_url(config_.net_url, player_name, join_seat, config_.net_room, config_.net_token, join_key)
                                                    : net_->join(config_.net_address, config_.net_port, player_name, join_seat, config_.net_room, config_.net_token, join_key);

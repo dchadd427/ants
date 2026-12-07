@@ -1,8 +1,10 @@
 # Local development override for docker-compose.stack.yml.
 # Usage:
 #   docker compose -f docker-compose.stack.yml -f docker-compose.local.yml up --build ants-server ants-hub
-# Exposes ants-server and ants-hub on 127.0.0.1 with test login enabled so
-# electron-client/ can test local multiplayer, 50-lobby scaling, and chat.
+# Exposes ants-server and ants-hub on 127.0.0.1 for local multiplayer and
+# 50-lobby scaling tests. Do not set ANTS_HUB_TEST_LOGIN=1 here: Dockerfile.hub
+# binds 0.0.0.0 and hub/config.py refuses test login on non-loopback hosts. For
+# local development with mock/dev login, use electron-client/scripts/dev_stack.js.
 services:
   ants-server:
     command:
@@ -27,7 +29,6 @@ services:
   ants-hub:
     environment:
       ANTS_HUB_PUBLIC_URL: ${ANTS_HUB_PUBLIC_URL:-http://127.0.0.1:8080}
-      ANTS_HUB_TEST_LOGIN: "1"
       ANTS_HUB_IMAGE_CONVERTER_URL: ""
     ports:
       - "127.0.0.1:${ANTS_HUB_PORT:-4040}:4040"

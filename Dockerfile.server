@@ -1,6 +1,6 @@
 # =============================================================================
 # The dedicated game server (ants_server): a headless program. It holds the six official maps and the pure-CPU 3D map previewer (ants_thumb_3d) built from our procedural 3D atlas (zero ants.chd, zero SDL2).
-# (docs/MAP_SUBMISSIONS.md, "Pictures"): the game's renderer on SDL's dummy video driver, so the image has SDL2 and SDL2_ttf (the libraries only) and no window system, sound or other game data.
+# (docs/MAP_SUBMISSIONS.md, "Pictures"): runs tools/render_map_preview_3d.py with Python/NumPy/Pillow (no window system, sound, SDL2, or ants.chd).
 #   docker build -f Dockerfile.server -t ants-server .
 #   docker run --rm -v ants-results:/results -p 127.0.0.1:4002:4002 -p 127.0.0.1:4010:4010 ants-server
 # The control secret: pass -e ANTS_SERVER_SECRET=<a long random secret>, or leave it out: the server makes one the first time it starts, prints it once in its log
@@ -79,7 +79,7 @@ RUN apt-get update && \
 RUN useradd --system --no-create-home --shell /usr/sbin/nologin ants && \
     mkdir -p /maps /results /usr/local/share/ants/tools && chown ants /results
 
-# Official maps (standalone assets/maps/)
+# Official maps (the six 1998 maps in assets/maps/)
 COPY assets/maps/ /maps/
 
 # Community map layouts (.lvl + maps.json)
@@ -88,17 +88,17 @@ COPY Community-Maps/*.lvl Community-Maps/*.LVL Community-Maps/maps.json Communit
 # 100% original 3D map previewer (renders player-submitted maps from our procedural 3D atlas, ZERO ants.chd)
 COPY tools/render_map_preview_3d.py tools/library_guard.py /usr/local/share/ants/tools/
 COPY assets/ui_3d/mapmaker_atlas_3d/ /usr/local/share/ants/mapmaker_atlas_3d/
-RUN printf '#!/bin/sh\nexec env PYTHONPATH=/usr/local/share/ants python3 /usr/local/share/ants/tools/render_map_preview_3d.py --atlas-dir /usr/local/share/ants/mapmaker_atlas_3d "$@"\n' > /usr/local/bin/ants_thumb_3d && \
+RUN printf '#!/bin/sh\nexec /usr/bin/env PYTHONPATH=/usr/local/share/ants OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 /usr/bin/python3 /usr/local/share/ants/tools/render_map_preview_3d.py --atlas-dir /usr/local/share/ants/mapmaker_atlas_3d "$@"\n' > /usr/local/bin/ants_thumb_3d && \
     chmod 0755 /usr/local/bin/ants_thumb_3d
 COPY --from=builder /src/build/src/ants_server/ants_server /usr/local/bin/ants_server
 
 USER ants
 WORKDIR /results
-EXPOSE 4001 4002 4010 4020
+EXPOSE 4001 4002 4010 4020 4030 4031 4032
 
-# Alive = the game port accepts a connection (bash opens it; the image has no curl). The control interface is not used: it needs the secret.
+# Alive = the game TCP and WebSocket ports accept connections (bash opens them; the image has no curl). The control interface is not used: it needs the secret.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/4001"]
+    CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/4001 && exec 4<>/dev/tcp/127.0.0.1/4002"]
 
 # Every interface inside the container (a published port does not reach the container's loopback address): the published ports decide who can reach it, see the header
 ENTRYPOINT ["/usr/local/bin/ants_server", "--maps", "/maps", "--community-maps", "/community-maps", "--public", "--ws-any-interface", "--ctl-any-interface", "--replay-any-interface", "--submit-any-interface", "--test-map-any-interface", "--counts-any-interface", "--results-dir", "/results", "--map-picture-program", "/usr/local/bin/ants_thumb_3d", "--map-picture-archive", "/usr/local/share/ants/mapmaker_atlas_3d/atlas.json"]

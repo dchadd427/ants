@@ -1,0 +1,492 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { WebSocket } = require('ws');
+
+const CLIENT_DIR = path.resolve(__dirname, '..');
+const REPO_ROOT = path.resolve(CLIENT_DIR, '..');
+
+const guards = require('../src/security_guards');
+const devStack = require('../scripts/dev_stack');
+
+function readClient(rel) {
+  return fs.readFileSync(path.join(CLIENT_DIR, rel), 'utf8');
+}
+
+test('security_guards: sanitizeSettingsPatch allowlists keys and drops gameBinaryPath & prototype pollution keys', () => {
+  const dirty = Object.assign(Object.create(null), {
+    playerName: 'Alice',
+    theme: 'colony-obsidian',
+    gameBinaryPath: '\\\\evil\\share\\pwn.exe',
+    serverUrl: 'http://127.0.0.1:8080',
+    devMode: true,
+    arbitraryKey: 'nope',
+    __proto__: { polluted: true },
+  });
+  const clean = guards.sanitizeSettingsPatch(dirty);
+  assert.deepEqual(clean, { playerName: 'Alice', theme: 'colony-obsidian' });
+  assert.equal('gameBinaryPath' in clean, false);
+  assert.equal('serverUrl' in clean, false);
+  assert.equal('arbitraryKey' in clean, false);
+});
+
+test('security_guards: isSafeExternalUrl blocks dangerous schemes, UNC, userinfo, and packaged cleartext/loopback', () => {
+  assert.equal(guards.isSafeExternalUrl('https://github.com/dchadd427/ants-3d', { isPackaged: true }), true);
+  assert.equal(guards.isSafeExternalUrl('http://127.0.0.1:8080/admin', { isPackaged: false }), true);
+
+  const alwaysBlocked = [
+    'file:///C:/Windows/System32/calc.exe',
+    'javascript:alert(1)',
+    'ms-msdt:/id PCWDiagnostic',
+    'data:text/html,<script>alert(1)</script>',
+    '\\\\attacker\\share\\evil.exe',
+    'https://user:pass@example.com/a',
+    'https://example.com\\evil',
+    'https://example.com/\r\nInjected',
+    '//evil.example/path',
+    '',
+    null,
+  ];
+  for (const url of alwaysBlocked) {
+    assert.equal(guards.isSafeExternalUrl(url, { isPackaged: false }), false, `dev must block ${String(url)}`);
+    assert.equal(guards.isSafeExternalUrl(url, { isPackaged: true }), false, `packaged must block ${String(url)}`);
+  }
+
+  assert.equal(guards.isSafeExternalUrl('http://example.com', { isPackaged: true }), false);
+  assert.equal(guards.isSafeExternalUrl('https://127.0.0.1:8443', { isPackaged: true }), false);
+  assert.equal(guards.isSafeExternalUrl('https://localhost/test', { isPackaged: true }), false);
+});
+
+test('security_guards: isAllowedAuthNavUrl restricts authWindow to server origin + HTTPS Discord hosts', () => {
+  const prodOrigin = 'https://beta.playants.org';
+  assert.equal(guards.isAllowedAuthNavUrl('https://beta.playants.org/hub/login?next=home', prodOrigin, { isPackaged: true }), true);
+  assert.equal(guards.isAllowedAuthNavUrl('https://discord.com/oauth2/authorize?client_id=1', prodOrigin, { isPackaged: true }), true);
+  assert.equal(guards.isAllowedAuthNavUrl('https://discordapp.com/oauth2/authorize', prodOrigin, { isPackaged: true }), true);
+  assert.equal(guards.isAllowedAuthNavUrl('https://ptb.discord.com/login', prodOrigin, { isPackaged: true }), true);
+
+  for (const bad of [
+    'https://evil.example/phish',
+    'https://notdiscord.com/login',
+    'https://discord.com.evil.example/oauth2',
+    'http://discord.com/oauth2/authorize',
+    'https://u:p@discord.com/login',
+    'file:///etc/passwd',
+    'javascript:alert(1)',
+  ]) {
+    assert.equal(guards.isAllowedAuthNavUrl(bad, prodOrigin, { isPackaged: true }), false, `auth nav must block ${bad}`);
+  }
+});
+
+test('security_guards: IPC origin validation, permission handler, companion Host check, and play.pass origin pinning', () => {
+  const rendererUrl = pathToFileURL(path.join(CLIENT_DIR, 'renderer', 'index.html')).href;
+  const mainFrame = { url: rendererUrl };
+  const subFrame = { url: 'https://beta.playants.org/mapmaker' };
+  const fakeWebContents = {
+    mainFrame,
+    getURL: () => rendererUrl,
+  };
+  const fakeMainWindow = {
+    isDestroyed: () => false,
+    webContents: fakeWebContents,
+  };
+
+  assert.equal(
+    guards.isAuthorizedIpcEvent({ sender: fakeWebContents, senderFrame: mainFrame }, fakeMainWindow, rendererUrl),
+    true
+  );
+  assert.equal(
+    guards.isAuthorizedIpcEvent({ sender: fakeWebContents, senderFrame: subFrame }, fakeMainWindow, rendererUrl),
+    false,
+    'subFrame must not be authorized for IPC'
+  );
+  assert.equal(
+    guards.isAuthorizedIpcEvent({ sender: {}, senderFrame: mainFrame }, fakeMainWindow, rendererUrl),
+    false,
+    'other webContents must not be authorized for IPC'
+  );
+  assert.equal(
+    guards.isAuthorizedIpcEvent(
+      { sender: fakeWebContents, senderFrame: { url: `${rendererUrl}?evil=1` } },
+      fakeMainWindow,
+      rendererUrl
+    ),
+    false,
+    'query-bearing renderer URL must be rejected'
+  );
+
+  // Default-deny permissions except clipboard-sanitized-write on mainWindow
+  assert.equal(guards.isPermissionAllowed(fakeWebContents, 'clipboard-sanitized-write', fakeMainWindow, rendererUrl), true);
+  for (const denied of ['media', 'geolocation', 'notifications', 'clipboard-read', 'openExternal', 'midi']) {
+    assert.equal(guards.isPermissionAllowed(fakeWebContents, denied, fakeMainWindow, rendererUrl), false);
+  }
+  assert.equal(guards.isPermissionAllowed({}, 'clipboard-sanitized-write', fakeMainWindow, rendererUrl), false);
+
+  // Companion Host allowlist prevents DNS rebinding
+  assert.equal(guards.validateCompanionHost('127.0.0.1:41998', 41998), true);
+  assert.equal(guards.validateCompanionHost('localhost:41998', 41998), true);
+  assert.equal(guards.validateCompanionHost('rebind.evil.example:41998', 41998), false);
+  assert.equal(guards.validateCompanionHost('127.0.0.1:8080', 41998), false);
+  assert.equal(guards.validateCompanionHost('', 41998), false);
+
+  // play.pass exact-origin check
+  assert.equal(guards.isSameOriginAsBase('wss://beta.playants.org/ws', 'https://beta.playants.org'), true);
+  assert.equal(guards.isSameOriginAsBase('ws://127.0.0.1:8080/ws', 'http://127.0.0.1:8080'), true);
+  assert.equal(guards.isSameOriginAsBase('ws://attacker.example/ws', 'https://beta.playants.org'), false);
+  assert.equal(guards.isSameOriginAsBase('ws://beta.playants.org/ws', 'https://beta.playants.org'), false);
+  assert.equal(guards.isSameOriginAsBase('wss://u:p@beta.playants.org/ws', 'https://beta.playants.org'), false);
+
+  // Deep-link room sanitization rejects leading hyphens
+  assert.equal(guards.sanitizeDeepLinkRoomStrict('room-7'), 'room-7');
+  assert.equal(guards.sanitizeDeepLinkRoomStrict('p3-abcdef123456'), 'p3-abcdef123456');
+  assert.equal(guards.sanitizeDeepLinkRoomStrict('--server'), '');
+  assert.equal(guards.sanitizeDeepLinkRoomStrict('-flag'), '');
+  assert.equal(guards.sanitizeDeepLinkRoomStrict('room 1'), '');
+});
+
+test('security_guards: combined webRequest handlers scope strictly to mainWindow & mainFrame', () => {
+  const mainFrame = { id: 'main' };
+  const subFrame = { id: 'sub' };
+
+  // /ws strips file:// Origin ONLY for mainWindow + mainFrame
+  const wsMain = guards.applyDesktopWsBeforeSendHeaders(
+    { webContentsId: 10, frame: mainFrame, url: 'wss://beta.playants.org/ws', requestHeaders: { Origin: 'file://' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+  );
+  assert.equal('Origin' in wsMain, false, '/ws must strip file:// Origin for mainWindow');
+
+  // /hub/ws rewrites file:// Origin ONLY for mainWindow + mainFrame
+  const hubMain = guards.applyDesktopWsBeforeSendHeaders(
+    { webContentsId: 10, frame: mainFrame, url: 'wss://beta.playants.org/hub/ws', requestHeaders: { Origin: 'file://' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+  );
+  assert.equal(hubMain.Origin, 'https://beta.playants.org');
+  assert.equal(hubMain['Sec-Fetch-Site'], 'same-origin');
+
+  // Other webContents or subFrame must NOT get forged Origin or X-Frame-Options stripping
+  const hubOtherWc = guards.applyDesktopWsBeforeSendHeaders(
+    { webContentsId: 99, frame: mainFrame, url: 'wss://beta.playants.org/hub/ws', requestHeaders: { Origin: 'null' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+  );
+  assert.equal(hubOtherWc.Origin, 'null');
+  assert.equal(hubOtherWc['Sec-Fetch-Site'], undefined);
+
+  const hubSubFrame = guards.applyDesktopWsBeforeSendHeaders(
+    { webContentsId: 10, frame: subFrame, url: 'wss://beta.playants.org/hub/ws', requestHeaders: { Origin: 'null' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+  );
+  assert.equal(hubSubFrame.Origin, 'null');
+
+  const mmMain = guards.applyMapMakerEmbedResponseHeaders(
+    {
+      webContentsId: 10,
+      responseHeaders: {
+        'X-Frame-Options': ['DENY'],
+        'Content-Security-Policy': ["default-src 'self'; frame-ancestors 'none'"],
+      },
+    },
+    { mainWindowId: 10 }
+  );
+  assert.equal('X-Frame-Options' in mmMain, false);
+  assert.ok(mmMain['Content-Security-Policy'][0].includes('frame-ancestors *'));
+
+  const mmOther = guards.applyMapMakerEmbedResponseHeaders(
+    {
+      webContentsId: 99,
+      responseHeaders: {
+        'X-Frame-Options': ['DENY'],
+        'Content-Security-Policy': ["default-src 'self'; frame-ancestors 'none'"],
+      },
+    },
+    { mainWindowId: 10 }
+  );
+  assert.deepEqual(mmOther['X-Frame-Options'], ['DENY']);
+  assert.ok(mmOther['Content-Security-Policy'][0].includes("frame-ancestors 'none'"));
+});
+
+test('security_guards: findGameBinarySafe ignores configuredPath in packaged mode and includes resources/bin/ants on POSIX', () => {
+  const existingWin = new Set([
+    path.join('C:\\Evil', 'pwn.exe'),
+    path.join('C:\\App\\resources', 'bin', 'ants.exe'),
+  ]);
+  assert.equal(
+    guards.findGameBinarySafe({
+      configuredPath: path.join('C:\\Evil', 'pwn.exe'),
+      isPackaged: true,
+      resourcesPath: 'C:\\App\\resources',
+      repoRoot: 'C:\\Repo',
+      platform: 'win32',
+      isFileFn: (p) => existingWin.has(p),
+    }),
+    path.join('C:\\App\\resources', 'bin', 'ants.exe')
+  );
+
+  const macBin = path.join('/Applications/Ants.app/Contents/Resources', 'bin', 'ants');
+  const existingMac = new Set(['/tmp/evil', macBin]);
+  assert.equal(
+    guards.findGameBinarySafe({
+      configuredPath: '/tmp/evil',
+      isPackaged: true,
+      resourcesPath: '/Applications/Ants.app/Contents/Resources',
+      repoRoot: '/repo',
+      platform: 'darwin',
+      isFileFn: (p) => existingMac.has(p),
+    }),
+    macBin
+  );
+});
+
+test('dev_stack.js security: loopback default, CORS/WS origin enforcement, X-Client-Address non-trust, room_colors auth/ownership, session scope, and real OAuth non-bypass', async () => {
+  assert.equal(devStack.LISTEN_HOST, '127.0.0.1');
+  assert.equal(devStack.clientAddressOf({ headers: { 'x-client-address': '9.9.9.9' }, socket: { remoteAddress: '127.0.0.1' } }), '127.0.0.1');
+  assert.equal(devStack.isSafeWebUpstreamPath('/play'), true);
+  assert.equal(devStack.isSafeWebUpstreamPath('/index.wasm'), true);
+  assert.equal(devStack.isSafeWebUpstreamPath('/../secret'), false);
+  assert.equal(devStack.isSafeWebUpstreamPath('/admin/api/ban'), false);
+  assert.equal(devStack.isSafeWebUpstreamPath('/test_3d'), false);
+  assert.equal(devStack.isSafeWebUpstreamPath('/test_3d/'), false);
+
+  // 1. Test real Discord OAuth mode: ?dev=1 bypass is blocked and /hub/login/confirm redirects with prompt=consent
+  const oauthHub = devStack.createDevHub({
+    discordCfg: {
+      enabled: true,
+      clientId: '123456',
+      clientSecret: 'super-secret-value',
+      redirectUri: 'http://127.0.0.1:8080/hub/callback',
+      rolesConfigured: false,
+    },
+  });
+  const oauthSrv = http.createServer(async (req, res) => {
+    const parsedUrl = new URL(req.url, 'http://127.0.0.1');
+    const handled = await oauthHub.handleHttp(req, res, parsedUrl);
+    if (!handled) {
+      res.writeHead(404);
+      res.end();
+    }
+  });
+  oauthSrv.on('upgrade', (req, socket, head) => oauthHub.handleUpgrade(req, socket, head));
+  await new Promise((resolve) => oauthSrv.listen(0, '127.0.0.1', resolve));
+  const port = oauthSrv.address().port;
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // Dead /hub/auth-poll removed
+    const deadPoll = await fetch(`${base}/hub/auth-poll?nonce=abc`);
+    assert.equal(deadPoll.status, 404);
+
+    // Untrusted Origin does NOT receive reflected CORS headers
+    const evilCors = await fetch(`${base}/hub/me`, { headers: { Origin: 'https://evil.example' } });
+    assert.equal(evilCors.headers.get('access-control-allow-origin'), null);
+    assert.equal(evilCors.headers.get('access-control-allow-credentials'), null);
+
+    // Loopback Origin DOES receive exact CORS header
+    const goodCors = await fetch(`${base}/hub/me`, { headers: { Origin: base } });
+    assert.equal(goodCors.headers.get('access-control-allow-origin'), base);
+    assert.equal(goodCors.headers.get('access-control-allow-credentials'), 'true');
+
+    // ?dev=1 bypass must NOT render dev presets when Discord OAuth is configured (redirects to Discord)
+    const bypassGet = await fetch(`${base}/hub/login?dev=1`, { redirect: 'manual' });
+    assert.equal(bypassGet.status, 302);
+    assert.ok((bypassGet.headers.get('location') || '').startsWith('https://discord.com/oauth2/authorize'));
+
+    // POST /hub/login dev bypass rejected with 403 when Discord OAuth is configured
+    const bypassPost = await fetch(`${base}/hub/login`, {
+      method: 'POST',
+      headers: { Origin: base, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'user=AdminBypass',
+    });
+    assert.equal(bypassPost.status, 403);
+
+    // Desktop OAuth confirmation flow redirects with prompt=consent (NEVER prompt=none)
+    const startRes = await fetch(`${base}/hub/desktop/start`, { method: 'POST' });
+    assert.equal(startRes.status, 200);
+    const started = await startRes.json();
+    const confirmGet = await fetch(started.login_url, { redirect: 'manual' });
+    assert.equal(confirmGet.status, 200);
+    const csrfMatch = /ants_dev_oauth_state=([0-9a-f]{32})/.exec(confirmGet.headers.get('set-cookie') || '');
+    assert.ok(csrfMatch);
+    const desktopCode = new URL(started.login_url).searchParams.get('desktop');
+    const confirmPost = await fetch(`${base}/hub/login/confirm`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: {
+        Origin: base,
+        'Sec-Fetch-Site': 'same-origin',
+        Cookie: `ants_dev_oauth_state=${csrfMatch[1]}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: `code=${encodeURIComponent(desktopCode)}&csrf=${encodeURIComponent(csrfMatch[1])}`,
+    });
+    assert.equal(confirmPost.status, 302);
+    const redirectLoc = new URL(confirmPost.headers.get('location'));
+    assert.equal(redirectLoc.hostname, 'discord.com');
+    assert.equal(redirectLoc.searchParams.get('prompt'), 'consent');
+
+    // Regression: when discordCfg.enabled AND allowDevBypass=true, confirming without user field still redirects to Discord
+    const bypassOAuthHub = devStack.createDevHub({
+      allowDevBypass: true,
+      discordCfg: {
+        enabled: true,
+        clientId: '123456',
+        clientSecret: 'super-secret-value',
+        redirectUri: 'http://127.0.0.1:8080/hub/callback',
+        rolesConfigured: false,
+      },
+    });
+    const bypassSrv = http.createServer(async (req, res) => {
+      const parsedUrl = new URL(req.url, 'http://127.0.0.1');
+      if (!(await bypassOAuthHub.handleHttp(req, res, parsedUrl))) {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+    await new Promise((resolve) => bypassSrv.listen(0, '127.0.0.1', resolve));
+    const bypassBase = `http://127.0.0.1:${bypassSrv.address().port}`;
+    try {
+      const bStart = await (await fetch(`${bypassBase}/hub/desktop/start`, { method: 'POST' })).json();
+      const bGet = await fetch(bStart.login_url, { redirect: 'manual' });
+      assert.equal(bGet.status, 200);
+      const bCsrf = /ants_dev_oauth_state=([0-9a-f]{32})/.exec(bGet.headers.get('set-cookie') || '');
+      assert.ok(bCsrf);
+      const bCode = new URL(bStart.login_url).searchParams.get('desktop');
+      const bPost = await fetch(`${bypassBase}/hub/login/confirm`, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: {
+          Origin: bypassBase,
+          'Sec-Fetch-Site': 'same-origin',
+          Cookie: `ants_dev_oauth_state=${bCsrf[1]}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: `code=${encodeURIComponent(bCode)}&csrf=${encodeURIComponent(bCsrf[1])}`,
+      });
+      assert.equal(bPost.status, 302);
+      const bLoc = new URL(bPost.headers.get('location'));
+      assert.equal(bLoc.hostname, 'discord.com');
+      assert.equal(bLoc.searchParams.get('prompt'), 'consent');
+    } finally {
+      bypassOAuthHub.close();
+      await new Promise((resolve) => bypassSrv.close(resolve));
+    }
+
+    // Session scope isolation: web cookie token rejected on /hub/desktop/me; desktop Bearer rejected as web cookie
+    const webToken = oauthHub.issueWebSessionToken('WebUser');
+    const webAsBearer = await fetch(`${base}/hub/desktop/me`, {
+      headers: { Authorization: `Bearer ${webToken}` },
+    });
+    assert.equal(webAsBearer.status, 401, 'web session token must not work as desktop Bearer');
+
+    // /hub/ws rejects foreign Origin with HTTP 403
+    await assert.rejects(
+      () =>
+        new Promise((resolve, reject) => {
+          const ws = new WebSocket(`ws://127.0.0.1:${port}/hub/ws`, {
+            headers: { Origin: 'https://evil.example' },
+          });
+          ws.once('open', () => {
+            ws.close();
+            resolve();
+          });
+          ws.once('error', reject);
+        }),
+      /403/
+    );
+
+    // room_colors rejects unauthenticated guests and non-owner overwrites
+    const connectWs = (headers) =>
+      new Promise((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/hub/ws`, headers ? { headers } : undefined);
+        const msgs = [];
+        ws.on('message', (d) => {
+          try { msgs.push(JSON.parse(String(d))); } catch (_err) {}
+        });
+        ws.once('open', () => resolve({ ws, msgs }));
+        ws.once('error', reject);
+      });
+
+    const guest = await connectWs();
+    const owner = await connectWs({ Authorization: `Bearer ${oauthHub.issueSessionToken('OwnerOne')}` });
+    const intruder = await connectWs({ Authorization: `Bearer ${oauthHub.issueSessionToken('IntruderTwo')}` });
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    await sleep(40);
+
+    guest.ws.send(JSON.stringify({ t: 'room_colors', room: 'p5-secret123456', colors: ['#9b59b6', '', '', ''] }));
+    owner.ws.send(JSON.stringify({ t: 'room_colors', room: 'p5-secret123456', colors: ['#06b6d4', '', '', ''] }));
+    await sleep(50);
+    assert.ok(guest.msgs.some((m) => m.t === 'err' && m.code === 'login'), 'unauthenticated room_colors must return err:login');
+
+    intruder.ws.send(JSON.stringify({ t: 'room_colors', room: 'p5-secret123456', colors: ['#ff0000', '', '', ''] }));
+    await sleep(50);
+    assert.ok(intruder.msgs.some((m) => m.t === 'err' && m.code === 'forbidden'), 'non-owner room_colors write must return err:forbidden');
+
+    guest.ws.close();
+    owner.ws.close();
+    intruder.ws.close();
+  } finally {
+    oauthHub.close();
+    await new Promise((resolve) => oauthSrv.close(resolve));
+  }
+});
+
+test('packaging, version sync, main.js, preload.js, and renderer hardening checks', () => {
+  const rootVersion = fs.readFileSync(path.join(REPO_ROOT, 'VERSION'), 'utf8').trim();
+  const pkg = JSON.parse(readClient('package.json'));
+  const mainJs = readClient('main.js');
+  const preloadJs = readClient('preload.js');
+  const indexHtml = readClient('renderer/index.html');
+  const appJs = readClient('renderer/app.js');
+  const bridgeJs = readClient('renderer/platform_bridge.js');
+  const detailJs = readClient('renderer/match_detail.js');
+  const lobbyPoolJs = readClient('src/lobby_pool.js');
+
+  // Packaging & VERSION sync
+  assert.equal(pkg.version, rootVersion, 'package.json version must match repo root VERSION');
+  assert.equal(pkg.dependencies && pkg.dependencies.ws, undefined, 'ws must not be in production dependencies');
+  assert.ok(pkg.devDependencies && pkg.devDependencies.ws, 'ws must be in devDependencies');
+  assert.ok(pkg.devDependencies && pkg.devDependencies['electron-builder'], 'electron-builder must be in devDependencies');
+  assert.ok(pkg.build.files.includes('!src/preview_cache_3d.js'), 'build.files must exclude preview_cache_3d.js');
+  assert.ok(indexHtml.includes(`v${rootVersion}`), 'index.html version chip must match VERSION');
+  assert.ok(bridgeJs.includes(`APP_VERSION = '${rootVersion}'`), 'platform_bridge.js APP_VERSION must match VERSION');
+
+  // main.js & preload.js hardening
+  assert.ok(mainJs.includes('sandbox: true'), 'mainWindow must enable sandbox: true');
+  assert.ok(!mainJs.includes('sandbox: false'), 'main.js must not disable sandbox');
+  assert.ok(mainJs.includes("on('will-navigate'"), 'main.js must guard will-navigate');
+  assert.ok(mainJs.includes("on('will-attach-webview'"), 'main.js must block webview attachment');
+  assert.ok(mainJs.includes('setWindowOpenHandler'), 'main.js must register setWindowOpenHandler');
+  assert.ok(mainJs.includes('setPermissionRequestHandler'), 'main.js must register setPermissionRequestHandler');
+  assert.ok(mainJs.includes('setPermissionCheckHandler'), 'main.js must register setPermissionCheckHandler');
+  assert.ok(mainJs.includes('assertAuthorizedIpc(event)'), 'main.js must validate IPC sender origin');
+  assert.ok(!mainJs.includes('dialog:pickBinary'), 'dead dialog:pickBinary IPC must be removed');
+  assert.ok(!mainJs.includes('window:control'), 'dead window:control IPC must be removed');
+  assert.ok(!preloadJs.includes('pickBinary'), 'preload.js must not expose pickBinary');
+  assert.ok(!preloadJs.includes('windowControl'), 'preload.js must not expose windowControl');
+  assert.ok(!mainJs.includes('executeJavaScript('), 'double deep-link executeJavaScript dispatch must be removed');
+  assert.ok(mainJs.includes('/hub/logout'), 'logoutDiscord must call POST /hub/logout');
+  assert.ok(mainJs.includes('temp-replays'), 'temp replays must be staged in private userData/temp-replays');
+  assert.ok(mainJs.includes('redactSensitiveArgs'), 'main.js must redact sensitive CLI args');
+
+  // Verify only ONE webRequest.onBeforeSendHeaders registration in main.js (H3 fix)
+  const beforeSendMatches = mainJs.match(/\.webRequest\.onBeforeSendHeaders\(/g) || [];
+  assert.equal(beforeSendMatches.length, 1, 'main.js must register a single combined onBeforeSendHeaders listener');
+
+  // Renderer CSP, iframe sandbox, postMessage origin, room code rotation, dead code cleanup
+  assert.match(indexHtml, /<meta\s+http-equiv="Content-Security-Policy"\s+content="[^"]*script-src 'self'[^"]*frame-src 'self'[^"]*object-src 'none'[^"]*base-uri 'none'/, 'index.html must define strict CSP with frame-src self');
+  const iframeMatch = /<iframe\b[^>]*id="mapMakerFrame"[^>]*>/i.exec(indexHtml);
+  assert.ok(iframeMatch, '#mapMakerFrame must exist');
+  assert.match(iframeMatch[0], /sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"/i);
+  assert.ok(!/allow-top-navigation/i.test(iframeMatch[0]), '#mapMakerFrame must not enable allow-top-navigation');
+
+  assert.ok(!appJs.includes("postMessage({ type: 'ants-theme', theme: themeId }, '*')"), 'postMessage must not use wildcard targetOrigin');
+  assert.ok(!appJs.includes('function generateRoomCode('), 'duplicate generateRoomCode must be removed from app.js');
+  assert.ok(!appJs.includes("$('sidebarConnLabel')"), 'dead sidebarConnLabel lookup must be removed');
+  assert.ok(!detailJs.includes('opts.platform.fetchMapDeaths'), 'dead opts.platform.fetchMapDeaths fallback must be removed');
+  assert.ok(!lobbyPoolJs.includes('Math.random'), 'lobby_pool.js must not use Math.random');
+  assert.ok(!bridgeJs.includes('Math.random'), 'platform_bridge.js must not use Math.random');
+  assert.ok(appJs.includes('needsPrivateRotation'), 'app.js must rotate private room code on Public -> Private');
+  assert.ok(appJs.includes("'Content-Type': 'application/json'"), 'companion /open call must send Content-Type: application/json');
+});

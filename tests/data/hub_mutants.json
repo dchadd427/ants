@@ -1113,8 +1113,8 @@
   {
    "id": "stack_hub_publishes_a_port",
    "file": "docker-compose.stack.yml",
-   "old": "    container_name: ants-hub\n    restart: unless-stopped\n",
-   "new": "    container_name: ants-hub\n    restart: unless-stopped\n    ports:\n      - \"4040:4040\"\n",
+   "old": "    container_name: ants-and-uncles\n    restart: unless-stopped\n",
+   "new": "    container_name: ants-and-uncles\n    restart: unless-stopped\n    ports:\n      - \"4040:4040\"\n",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_stack"
   },
   {

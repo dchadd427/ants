@@ -190,8 +190,14 @@ std::vector<DesyncMsg> Sequencer::on_hash(uint8_t player, uint32_t turn, const s
         if (ref != referee_.end() && ref->second != hash) suspect_.insert(turn);
         return out;
     }
+    // LAN / direct host (host_player_ < MAX_PLAYERS): bound turn window and stored map size so a hostile peer cannot grow reports_ unboundedly.
+    constexpr uint32_t kMaxLanHashWindow = 256;
+    if (uint64_t{turn} + 1 < passed_) return out;
+    if (turn + kMaxLanHashWindow < next_turn_) return out;
+    if (reports_.size() >= kMaxLanHashWindow && reports_.find(turn) == reports_.end()) return out;
     auto& reports = reports_[turn];
     auto& have = have_report_[turn];
+    if (have[player]) return out;
     reports[player] = hash;
     have[player] = true;
     if (!have[host_player_]) return out;             // compared as soon as the host's own report of that turn is in

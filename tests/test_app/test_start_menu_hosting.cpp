@@ -1,5 +1,7 @@
 // Tests of the desktop start menu: the Teams row, the servers, room codes and names, the settings, the layout, the drawing, the command line, the name lookup and the rejoin offer (M4.5 - M12.4)
 #include "start_menu_fixtures.hpp"
+#include "ants_app/http_client.hpp"
+#include "ants_net/wss.hpp"
 
 void run_start_menu_hosting_tests() {
     TEST_CASE("M4.5 Host: the Teams row of a room of three or four players goes round the room's choices, free for all first (Left, Right, Enter, click), and is remembered; the request carries it; a room of two has no such row; a choice that the room does not offer any more is free for all again; the room's panel says the teams") {
@@ -1549,29 +1551,51 @@ void run_start_menu_hosting_tests() {
             ASSERT_EQ(req.type, MenuRequest::Type::Host);
             ASSERT_EQ(req.visibility, HostVisibility::Private);
         }
-        // Release-build loopback policy: is_loopback_host, is_server_allowed_in_build, is_url_allowed_in_build
+        // Release-build policy: is_loopback_host, is_server_allowed_in_build, is_url_allowed_in_build (strictly pinned to beta.playants.org in release)
         {
             for (const char* lb : {"localhost", "LOCALHOST", "localhost.", "sub.localhost", "api.dev.LOCALHOST.",
-                                   "127.0.0.1", "127.0.0.2", "127.255.255.254", "0.0.0.0",
-                                   "::1", "[::1]", "[::1%lo0]", "0:0:0:0:0:0:0:1", "0000:0000:0000:0000:0000:0000:0000:0001",
+                                   "127.0.0.1", "127.0.0.2", "127.255.255.254", "0.0.0.0", "0.1.2.3",
+                                   "2130706433", "0", "0x7f000001", "0x7f.0.0.1", "0x7f.1",
+                                   "127.1", "127.0.1", "0.0", "0177.0.0.1", "127.0.0.0001", "0000.0.0.0",
+                                   "::1", "[::1]", "[ ::1 ]", "[::1%lo0]", "0:0:0:0:0:0:0:1", "0000:0000:0000:0000:0000:0000:0000:0001",
                                    "::", "0:0:0:0:0:0:0:0", "::ffff:127.0.0.1", "[::ffff:127.1.2.3]", "::ffff:7f00:1",
-                                   "0:0:0:0:0:ffff:127.0.0.1", "::ffff:0.0.0.0", "  127.0.0.1  "}) {
+                                   "0:0:0:0:0:ffff:127.0.0.1", "::ffff:0.0.0.0", "::ffff:0:127.0.0.1", "::ffff:0:0.0.0.0", "  127.0.0.1  "}) {
                 ASSERT_TRUE(is_loopback_host(lb));
             }
             for (const char* non_lb : {"beta.playants.org", "playants.org", "localhost.example.com", "127.0.0.1.example.com",
-                                       "192.168.1.20", "10.0.0.5", "172.16.0.1", "8.8.8.8", "fe80::1", "2001:db8::1", ""}) {
+                                       "192.168.1.20", "10.0.0.5", "172.16.0.1", "203.0.113.8", "fe80::1", "2001:db8::1", ""}) {
                 ASSERT_FALSE(is_loopback_host(non_lb));
             }
+            // Non-canonical IPv4 host literals are rejected at parse time across parse_server / parse_wss_url / parse_http_base_url.
+            std::string why;
+            for (const char* non_canon : {"2130706433", "0x7f000001", "127.1", "0177.0.0.1", "127.0.0.0001"}) {
+                ServerAddress bad_s;
+                ASSERT_FALSE(parse_server(non_canon, bad_s, why));
+                net::WssUrl bad_w;
+                ASSERT_FALSE(net::parse_wss_url(std::string("wss://") + non_canon + "/ws", bad_w, why));
+                HttpBaseUrl bad_h;
+                ASSERT_FALSE(parse_http_base_url(std::string("https://") + non_canon, bad_h, why));
+            }
+
             ServerAddress pub;
             ASSERT_EQ(pub.host, std::string("beta.playants.org"));
             ASSERT_TRUE(is_server_allowed_in_build(pub, false));
             ASSERT_TRUE(is_server_allowed_in_build(pub, true));
 
             ServerAddress lan;
-            std::string why;
             ASSERT_TRUE(parse_server("192.168.1.20:4001", lan, why));
             ASSERT_TRUE(is_server_allowed_in_build(lan, false));
-            ASSERT_TRUE(is_server_allowed_in_build(lan, true));
+            ASSERT_FALSE(is_server_allowed_in_build(lan, true));
+
+            ServerAddress third_party;
+            ASSERT_TRUE(parse_server("wss://other.example.org/ws", third_party, why));
+            ASSERT_TRUE(is_server_allowed_in_build(third_party, false));
+            ASSERT_FALSE(is_server_allowed_in_build(third_party, true));
+
+            ServerAddress alt_port;
+            ASSERT_TRUE(parse_server("wss://beta.playants.org:8443/ws", alt_port, why));
+            ASSERT_TRUE(is_server_allowed_in_build(alt_port, false));
+            ASSERT_FALSE(is_server_allowed_in_build(alt_port, true));
 
             for (const char* lb_srv : {"ws://127.0.0.1:8080/ws", "ws://localhost:8080/ws", "ws://[::1]:8080/ws",
                                        "127.0.0.1:4001", "localhost:4001", "[::1]:4001", "127.0.0.2:4001", "0.0.0.0:4001"}) {
@@ -1581,14 +1605,18 @@ void run_start_menu_hosting_tests() {
                 ASSERT_FALSE(is_server_allowed_in_build(s, true));
             }
 
-            for (const char* lb_url : {"http://127.0.0.1:8080", "https://localhost/api", "ws://127.0.0.1:8080/ws",
-                                       "wss://[::1]:443/ws", "http://sub.localhost:8080", "http://0.0.0.0:8080",
-                                       "wss://[::ffff:127.0.0.1]/ws", "http://user@127.0.0.1:8080"}) {
-                ASSERT_TRUE(is_url_allowed_in_build(lb_url, false));
-                ASSERT_FALSE(is_url_allowed_in_build(lb_url, true));
+            for (const char* blocked_url : {"http://127.0.0.1:8080", "https://localhost/api", "ws://127.0.0.1:8080/ws",
+                                            "wss://[::1]:443/ws", "http://sub.localhost:8080", "http://0.0.0.0:8080",
+                                            "wss://[::ffff:127.0.0.1]/ws", "http://user@127.0.0.1:8080",
+                                            "http://beta.playants.org", "ws://beta.playants.org/ws",
+                                            "https://beta.playants.org:8443/api", "https://user@beta.playants.org/api",
+                                            "https://beta.playants.org\\@evil.example/ws",
+                                            "http://192.168.1.20:8080", "wss://10.0.0.5:443/ws", "https://other.example.org"}) {
+                ASSERT_TRUE(is_url_allowed_in_build(blocked_url, false));
+                ASSERT_FALSE(is_url_allowed_in_build(blocked_url, true));
             }
-            for (const char* ok_url : {"https://beta.playants.org", "wss://beta.playants.org/ws",
-                                       "http://192.168.1.20:8080", "wss://10.0.0.5:443/ws"}) {
+            for (const char* ok_url : {"https://beta.playants.org", "https://beta.playants.org:443/hub/desktop/me",
+                                       "wss://beta.playants.org/ws", "wss://BETA.PLAYANTS.ORG:443/ws"}) {
                 ASSERT_TRUE(is_url_allowed_in_build(ok_url, false));
                 ASSERT_TRUE(is_url_allowed_in_build(ok_url, true));
             }

@@ -100,7 +100,7 @@ public:
     /// Formats whole seconds as "m:ss" (or "h:mm:ss" when >= 1 hour).
     static std::string format_clock(uint32_t seconds);
 
-    /// Computes bucket duration (5s, 10s, 20s, ...) and bucket count <= kMaxBuckets matching web/replay_activity.js.
+    /// Computes bucket duration (5s, 10s, 20s, ...) and bucket count <= kMaxBuckets matching the web activity timeline formula.
     static void compute_shape(uint32_t total_seconds, uint32_t& out_bucket_seconds, size_t& out_bucket_count) noexcept;
 
 private:

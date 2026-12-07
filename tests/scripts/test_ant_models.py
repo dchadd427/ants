@@ -1101,66 +1101,6 @@ class BaseAntAndBuildPipeline(unittest.TestCase):
             self.assertNotEqual(m2["models_hash"], m1["models_hash"])
             self.assertEqual(m2["version"], "v-" + m2["build_hash"][:8])
 
-            # Dynamic viewer file discovery hashes all viewer*/compare* .html/.css/.js files present.
-            viewer_files = build_all._discover_viewer_files()
-            for fname in viewer_files:
-                self.assertTrue(fname.startswith(("viewer", "compare")))
-                self.assertTrue(fname.endswith((".html", ".css", ".js")))
-            if os.path.isfile(os.path.join(build_all.THIS_DIR, "viewer.html")):
-                self.assertIn("viewer.html", viewer_files)
-
-
-@unittest.skipUnless(HAS_PIL, "Pillow is needed")
-class OrigSpritesBundleTests(unittest.TestCase):
-    def test_orig_sprites_bundle_covers_all_classes_angles_and_teams(self):
-        import base64
-        import io
-        from tools.ant_models import orig_sprites
-
-        if not orig_sprites.can_generate_orig_sprites():
-            self.skipTest("Original-Ants/ants.chd or chd_table4_animations.json not present")
-
-        with tempfile.TemporaryDirectory() as tmp:
-            p1 = os.path.join(tmp, "orig_sprites_1.json")
-            p2 = os.path.join(tmp, "orig_sprites_2.json")
-            bundle = orig_sprites.write_orig_sprites(p1)
-            orig_sprites.write_orig_sprites(p2)
-            with open(p1, "rb") as f1, open(p2, "rb") as f2:
-                self.assertEqual(f1.read(), f2.read(), "orig_sprites.json must be byte-deterministic")
-
-        self.assertEqual(bundle["schema_version"], 1)
-        self.assertEqual(tuple(bundle["classes"]), orig_sprites.ANT_CLASSES)
-        self.assertEqual(tuple(bundle["angles"]), orig_sprites.CANONICAL_ANGLES)
-        self.assertEqual(tuple(bundle["teams"]), orig_sprites.ORIGINAL_TEAMS)
-
-        sheet_count = 0
-        for cls in orig_sprites.ANT_CLASSES:
-            self.assertIn(cls, bundle["sprites"])
-            for angle in orig_sprites.CANONICAL_ANGLES:
-                spec = bundle["sprites"][cls][angle]
-                self.assertGreater(spec["fw"], 0)
-                self.assertGreater(spec["fh"], 0)
-                self.assertTrue(0 < spec["foot_y"] <= spec["fh"])
-                self.assertTrue(0 < spec["vis_h"] <= spec["fh"])
-                self.assertGreater(spec["total_ms"], 0)
-                self.assertGreaterEqual(spec["frame_count"], 1)
-                self.assertGreaterEqual(len(spec["steps"]), 1)
-                for step in spec["steps"]:
-                    self.assertTrue(0 <= step["f"] < spec["frame_count"])
-                    self.assertGreater(step["ms"], 0)
-                for team in orig_sprites.ORIGINAL_TEAMS:
-                    uri = spec["sheets"][team]
-                    self.assertTrue(uri.startswith("data:image/png;base64,"))
-                    sheet_count += 1
-        self.assertEqual(sheet_count, 6 * 5 * 4)
-
-        # Spot-check PNG decode dimensions on worker 301 green & combat 301 red.
-        for cls, ang, team in (("worker", "301", "green"), ("combat", "301", "red"), ("fire", "901", "blue")):
-            spec = bundle["sprites"][cls][ang]
-            raw = base64.b64decode(spec["sheets"][team].split(",", 1)[1])
-            im = Image.open(io.BytesIO(raw)).convert("RGBA")
-            self.assertEqual(im.size, (spec["fw"] * spec["frame_count"], spec["fh"]))
-
 
 @unittest.skipUnless(HAS_NUMPY and HAS_PIL, "numpy and Pillow are needed")
 class SoftwarePreviewRenderer(unittest.TestCase):
@@ -1330,7 +1270,7 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
                 self.assertTrue(math.isfinite(float(lo[axis])) and math.isfinite(float(hi[axis])))
                 self.assertGreater(float(hi[axis] - lo[axis]), 0.1, f"{cls_name} degenerate rest axis {axis}")
 
-    def test_wave_clip_modules_and_orig_sprites_import_without_numpy_or_pil(self):
+    def test_wave_clip_modules_import_without_numpy_or_pil(self):
         # Verify CI pure-stdlib safety in an isolated Python process blocking numpy and PIL.
         modules = (
             "tools.ant_models.shared_clips_loco",
@@ -1342,7 +1282,6 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
             "tools.ant_models.hit_clips",
             "tools.ant_models.hit_clips_special",
             "tools.ant_models.thief_attack",
-            "tools.ant_models.orig_sprites",
         )
         script = (
             "import builtins, importlib, sys\n"
@@ -1360,104 +1299,8 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
         proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=False)
         self.assertEqual(proc.returncode, 0, f"Pure-stdlib import failed:\n{proc.stderr}")
 
-    def test_extra_sprite_specs_match_viewer_actions_registry_and_js_syntax(self):
-        from tools.ant_models import orig_sprites
-
-        shared_extra_ids = {spec[0] for spec in orig_sprites.EXTRA_SHARED_SPECS}
-        class_extra_by_id = {}
-        for cls_name, specs in orig_sprites.EXTRA_CLASS_SPECS.items():
-            for spec in specs:
-                class_extra_by_id.setdefault(spec[0], []).append(cls_name)
-        all_orig_ids = set(orig_sprites.ACTIONS) | shared_extra_ids | set(class_extra_by_id.keys())
-        self.assertEqual(len(all_orig_ids), 22)
-
-        js_dir = os.path.join(REPO, "tools", "ant_models")
-        js_files = sorted(glob.glob(os.path.join(js_dir, "*.js")))
-        self.assertTrue(js_files, f"Expected viewer JS files under {js_dir}")
-
-        node = shutil.which("node")
-        if node is None:
-            self.skipTest("node is not installed; skipping viewer_actions.js execution and node --check")
-
-        for js_path in js_files:
-            chk = subprocess.run([node, "--check", js_path], capture_output=True, text=True, check=False)
-            self.assertEqual(chk.returncode, 0, f"node --check failed on {os.path.basename(js_path)}:\n{chk.stderr}")
-
-        # Execute viewer_actions.js in a minimal Node sandbox to cross-check live registry behavior.
-        actions_js = os.path.join(js_dir, "viewer_actions.js")
-        probe = (
-            "const fs = require('fs'), vm = require('vm');\n"
-            "const sandbox = { window: {} };\n"
-            f"vm.runInNewContext(fs.readFileSync({actions_js!r}, 'utf8'), sandbox);\n"
-            "const reg = sandbox.window.__antActions;\n"
-            "const near = reg.nearestAvailableAngle('201', ['301', '901', '701']);\n"
-            "console.log(JSON.stringify({ actions: reg.ACTIONS, quick: reg.QUICK_ACTIONS, near }));\n"
-        )
-        run = subprocess.run([node, "-e", probe], capture_output=True, text=True, check=False)
-        self.assertEqual(run.returncode, 0, f"viewer_actions.js execution failed:\n{run.stderr}")
-        payload = json.loads(run.stdout)
-        viewer_actions = payload["actions"]
-        viewer_ids = {a["id"] for a in viewer_actions}
-        self.assertEqual(viewer_ids, all_orig_ids)
-        self.assertEqual(payload["quick"], ["idle", "walk", "attack", "hit"])
-        self.assertIn(payload["near"]["angle"], ("301", "901"))
-        self.assertFalse(payload["near"]["exact"])
-
-        by_id = {a["id"]: a for a in viewer_actions}
-        self.assertNotIn("swimmer", by_id["drown"]["classes"])
-        for aid, classes in class_extra_by_id.items():
-            self.assertEqual(sorted(by_id[aid]["classes"]), sorted(classes), f"Class list mismatch for {aid!r}")
-        for aid in shared_extra_ids:
-            self.assertTrue(by_id[aid].get("extra"), f"Shared extra action {aid!r} must set extra=true")
-
-    def test_orig_sprites_catalog_js_fallback_matches_docs_table(self):
-        from pathlib import Path
-        from tools.ant_models import orig_sprites
-
-        from_docs = orig_sprites._load_animations_by_name(orig_sprites.DEFAULT_ANIM_JSON)
-        from_catalog = orig_sprites._load_animations_from_catalog_js(orig_sprites.DEFAULT_CATALOG_JS)
-        self.assertEqual(len(from_catalog), len(from_docs))
-
-        # Every ant animation across all 6 classes (idle/attack/hit + all extra actions) must match identically.
-        checked = 0
-        for cls_name, letter in orig_sprites.CLASS_LETTERS.items():
-            prefixes = [
-                (f"a{letter}st", [(a, a) for a in orig_sprites.CANONICAL_ANGLES]),
-                (f"a{letter}at", [(a, a) for a in orig_sprites.CANONICAL_ANGLES]),
-                (f"a{letter}gh", [(a, a) for a in orig_sprites.CANONICAL_ANGLES]),
-            ]
-            for _, suf, pairs in orig_sprites.EXTRA_SHARED_SPECS:
-                prefixes.append((f"a{letter}{suf}", list(pairs)))
-            for _, pref, pairs in orig_sprites.EXTRA_CLASS_SPECS.get(cls_name, ()):
-                prefixes.append((pref, list(pairs)))
-            for pref, pairs in prefixes:
-                for _, suf in pairs:
-                    name = f"{pref}{suf}"
-                    if name not in from_docs:
-                        self.assertNotIn(name, from_catalog)
-                        continue
-                    self.assertIn(name, from_catalog, name)
-                    d_entry, c_entry = from_docs[name], from_catalog[name]
-                    self.assertEqual(c_entry["total_duration_ms"], d_entry["total_duration_ms"], name)
-                    d_subs = [(s["duration_ms"], [(f["sprite_index"], f["dx"], f["dy"]) for f in s["frames"]]) for s in d_entry["subitems"]]
-                    c_subs = [(s["duration_ms"], [(f["sprite_index"], f["dx"], f["dy"]) for f in s["frames"]]) for s in c_entry["subitems"]]
-                    self.assertEqual(c_subs, d_subs, name)
-                    checked += 1
-        self.assertGreaterEqual(checked, 200)
-
-        # Fallback activates automatically when DEFAULT_ANIM_JSON is absent (Docker / web_without_docker).
-        missing = Path("/nonexistent_docs_chd_table4_animations.json")
-        old_default = orig_sprites.DEFAULT_ANIM_JSON
-        try:
-            orig_sprites.DEFAULT_ANIM_JSON = missing
-            loaded = orig_sprites._load_animations_by_name(missing)
-            self.assertEqual(len(loaded), len(from_catalog))
-            self.assertEqual(loaded["agst301"]["subitems"], from_catalog["agst301"]["subitems"])
-        finally:
-            orig_sprites.DEFAULT_ANIM_JSON = old_default
-
     @unittest.skipUnless(HAS_NUMPY, "numpy is needed")
-    def test_thief_idle_drives_left_right_eyes_and_viewer_loads_idle_lookout(self):
+    def test_thief_idle_drives_left_right_eyes_and_has_idle_lookout(self):
         thief = self._build_all_six()["thief"]
         idle_clip = next(c for c in thief.animations if c.name == "Idle")
         by_target = {(ch.target_node, ch.path): ch for ch in idle_clip.channels}
@@ -1467,32 +1310,8 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
             qys = [float(v[1]) for v in ch.values]
             self.assertLess(min(qys), -0.30, f"Thief eye_ball_{side} must look hard left: {qys}")
             self.assertGreater(max(qys), 0.30, f"Thief eye_ball_{side} must look hard right: {qys}")
-
-        node = shutil.which("node")
-        if node is None:
-            return
-        gltf_js = os.path.join(REPO, "tools", "ant_models", "viewer_gltf.js")
-        with tempfile.TemporaryDirectory(prefix="ants_thief_idle_") as tmpdir:
-            glb_path = os.path.join(tmpdir, "thief.glb")
-            with open(glb_path, "wb") as f:
-                f.write(gltf_writer.scene_to_glb_bytes(thief))
-            probe = (
-                "const fs = require('fs'), vm = require('vm');\n"
-                "globalThis.window = {};\n"
-                "globalThis.createImageBitmap = async () => ({ width: 1, height: 1, close() {} });\n"
-                "const gl = new Proxy({}, { get: (_, prop) => prop === 'getParameter' ? () => 0 : () => ({}) });\n"
-                f"vm.runInThisContext(fs.readFileSync({gltf_js!r}, 'utf8'));\n"
-                f"const buf = fs.readFileSync({glb_path!r});\n"
-                "const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);\n"
-                "globalThis.window.__antGltf.parseGlb(ab, gl).then((m) => {\n"
-                "  console.log(JSON.stringify({ idle: m.idleAnims.map((a) => a.name) }));\n"
-                "});\n"
-            )
-            run = subprocess.run([node, "-e", probe], capture_output=True, text=True, check=False)
-        self.assertEqual(run.returncode, 0, f"viewer_gltf.js parseGlb failed:\n{run.stderr}")
-        parsed = json.loads(run.stdout)
-        self.assertEqual(parsed["idle"][0], "Idle")
-        self.assertIn("IdleLookout", parsed["idle"])
+        clip_names = [c.name for c in thief.animations]
+        self.assertIn("IdleLookout", clip_names)
 
     @unittest.skipUnless(HAS_NUMPY, "numpy is needed")
     def test_slim_heads_flush_gear_fire_holster_and_ability_swaps(self):
@@ -1606,90 +1425,6 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
                 0.21,
                 f"{cls_name} thorax sits too low (over-crouched): {tx.bounds()[0][1]:.3f}",
             )
-
-    def test_chd_table4_fallback_matches_docs_json_metrics(self):
-        """Docker builds omit docs/; Table-4 parsing from ants.chd must produce identical demo metrics."""
-        from tools.ant_models import export_demo_maps
-
-        docs_json = os.path.join(REPO, "docs", "chd_table4_animations.json")
-        chd_path = os.path.join(REPO, "Original-Ants", "ants.chd")
-        if not (os.path.isfile(docs_json) and os.path.isfile(chd_path)):
-            self.skipTest("docs/chd_table4_animations.json or Original-Ants/ants.chd not present")
-        with open(docs_json, encoding="utf-8") as f:
-            from_docs = json.load(f)
-        from_chd = export_demo_maps._load_t4_entries_from_chd(chd_path)
-        self.assertEqual(len(from_chd), len(from_docs))
-        for d, c in zip(from_docs, from_chd):
-            self.assertEqual(c["entry_index"], d["entry_index"])
-            self.assertEqual(c["name"], d["name"])
-            self.assertEqual(len(c["subitems"]), len(d["subitems"]))
-            for sd, sc in zip(d["subitems"], c["subitems"]):
-                self.assertEqual(sc["bounds"], sd["bounds"])
-                self.assertEqual(sc["frames"], sd["frames"])
-
-    def test_package_models_creates_deterministic_zip_bundles(self):
-        """package_models.py produces byte-identical .zip bundles with exact expected entries."""
-        import zipfile
-        from pathlib import Path
-        from tools.ant_models import package_models
-        from tools.ant_models.build_all import ANT_CLASSES
-        from tools.ant_models.map_items import MAP_ITEM_SPECS
-
-        ant_ids = sorted(ANT_CLASSES)
-        item_ids = sorted(spec.id for spec in MAP_ITEM_SPECS)
-
-        def populate_mock_models(root: Path) -> None:
-            items_dir = root / "items"
-            items_dir.mkdir(parents=True, exist_ok=True)
-            for cls_name in ant_ids:
-                (root / f"{cls_name}.glb").write_bytes(b"glTF\x02\x00\x00\x00ant:" + cls_name.encode("ascii"))
-            for item_id in item_ids:
-                (items_dir / f"{item_id}.glb").write_bytes(b"glTF\x02\x00\x00\x00item:" + item_id.encode("ascii"))
-
-        with tempfile.TemporaryDirectory() as tmp1, tempfile.TemporaryDirectory() as tmp2:
-            dir1 = Path(tmp1)
-            dir2 = Path(tmp2)
-            populate_mock_models(dir1)
-            populate_mock_models(dir2)
-
-            out1 = package_models.package_models(dir1)
-            out2 = package_models.package_models(dir2)
-
-            expected_names = {
-                package_models.ALL_ZIP_NAME: sorted(
-                    ["README.txt"] + [f"ants/{c}.glb" for c in ant_ids] + [f"items/{i}.glb" for i in item_ids]
-                ),
-                package_models.UNITS_ZIP_NAME: sorted(
-                    ["README.txt"] + [f"ants/{c}.glb" for c in ant_ids]
-                ),
-                package_models.ITEMS_ZIP_NAME: sorted(
-                    ["README.txt"] + [f"items/{i}.glb" for i in item_ids]
-                ),
-            }
-
-            self.assertEqual(set(out1.keys()), set(expected_names.keys()))
-            for zip_name, exp_members in expected_names.items():
-                p1 = out1[zip_name]
-                p2 = out2[zip_name]
-                self.assertTrue(p1.is_file(), f"missing {zip_name}")
-                self.assertEqual(p1.read_bytes(), p2.read_bytes(), f"{zip_name} is not byte-deterministic")
-                with zipfile.ZipFile(p1, "r") as zf:
-                    self.assertEqual(zf.namelist(), exp_members, f"unexpected entries in {zip_name}")
-                    for info in zf.infolist():
-                        self.assertEqual(info.date_time, (2026, 1, 1, 0, 0, 0))
-                        self.assertEqual(info.compress_type, zipfile.ZIP_DEFLATED)
-                    self.assertIn("glTF 2.0", zf.read("README.txt").decode("utf-8"))
-
-            # Empty (0-byte) or missing .glb fails cleanly in both API and CLI.
-            (dir1 / "worker.glb").write_bytes(b"")
-            with self.assertRaises(FileNotFoundError):
-                package_models.package_models(dir1)
-            (dir1 / "worker.glb").unlink()
-            with self.assertRaises(FileNotFoundError):
-                package_models.package_models(dir1)
-            import contextlib, io
-            with contextlib.redirect_stderr(io.StringIO()):
-                self.assertNotEqual(package_models.main(["--models-dir", str(dir1), "--quiet"]), 0)
 
     @unittest.skipUnless(HAS_NUMPY, "numpy is needed")
     def test_walk_gait_grounding_and_non_lockstep(self):

@@ -145,9 +145,11 @@ WssConnection::WssConnection(const WssUrl& url, std::unique_ptr<TlsClient> tls, 
 WssConnection::~WssConnection() { close(); }
 
 std::unique_ptr<WssConnection> WssConnection::connect(const WssUrl& url, const std::string& address, const TlsTrust& trust, std::string& why, uint32_t timeout_ms) {
-    if (!url.tls && !is_loopback_host(url.host)) {
-        why = "ws:// is not encrypted: write wss:// (the game sends no chat line or seat key over an unencrypted WebSocket).";
-        return nullptr;
+    if (!url.tls) {
+        if (block_loopback_connects() || !is_strict_dev_loopback(url.host) || (!address.empty() && !is_loopback_host(address))) {
+            why = "ws:// is not encrypted: write wss:// (the game sends no chat line or seat key over an unencrypted WebSocket).";
+            return nullptr;
+        }
     }
     std::unique_ptr<TcpStream> stream = TcpStream::connect(address.empty() ? url.host : address, url.port);
     if (!stream) {
@@ -186,6 +188,12 @@ long WssConnection::transport_read(uint8_t* buf, size_t size) {
 long WssConnection::transport_write(const uint8_t* data, size_t size) {
     if (tls_) return tls_->write(data, size);
     if (!plain_stream_ || plain_stream_->state() != TcpStream::State::Open) return -1;
+    constexpr size_t kMaxPlainOutBytes = 4u * 1024u * 1024u;
+    if (size > kMaxPlainOutBytes || plain_out_.size() > kMaxPlainOutBytes - size) {
+        plain_stream_->close();
+        plain_out_.clear();
+        return -1;
+    }
     plain_out_.insert(plain_out_.end(), data, data + size);
     transport_flush();
     return plain_stream_->state() == TcpStream::State::Open ? static_cast<long>(size) : -1;

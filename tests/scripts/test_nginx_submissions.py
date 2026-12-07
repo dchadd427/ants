@@ -369,6 +369,7 @@ class TheText(unittest.TestCase):
         self.assertIn("map $args $submit_extended", head)
         self.assertNotIn("$arg_kind", head)
         self.assertIn("52428[0-8]", head)
+        self.assertIn('map "$request_method:$submit_extended:$http_content_length:$http_transfer_encoding" $submit_too_big', head)
 
     def test_the_zones_are_outside_the_server(self):
         head = CONF[:CONF.index("server {")]
@@ -577,6 +578,13 @@ class TheBlocksRun(unittest.TestCase):
         self.assertEqual(rig.ask_head_only("POST", "/submissions?kind=huge&name=Abc", 2000000), 413)
         self.assertEqual(rig.ask_head_only("POST", "/submissions?kind=extended&name=Abc&maker=Mia", 4 * 1024 * 1024 + 1), 413)
         self.assertEqual(rig.ask_head_only("POST", "/submissions?kind=extended&name=Abc&maker=Mia", 10 * 1024 * 1024), 413)
+        # Chunked Transfer-Encoding on POST /submissions must be rejected with 413 so Classic uploads cannot bypass the 512 KB cap
+        s = socket.create_connection(("127.0.0.1", rig.port), timeout=10)
+        try:
+            s.sendall(b"POST /submissions?kind=classic&name=Abc&maker=Mia HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n")
+            self.assertEqual(int(s.recv(4096).split(b" ", 2)[1]), 413)
+        finally:
+            s.close()
         self.assertEqual(self.count(rig.door), before)
         self.assertEqual(rig.ask("POST", "/submissions?kind=classic&name=Abc&maker=Mia", {"Content-Type": "application/octet-stream"}, b"c" * 524288)[0], 201)
         self.assertEqual(self.last(rig.door)[3], 524288)

@@ -1,5 +1,6 @@
 #ifdef __EMSCRIPTEN__
 
+#include "ants_net/address.hpp"
 #include "ants_net/wasm_ws.hpp"
 
 #include <emscripten/emscripten.h>
@@ -12,7 +13,6 @@ namespace ants::net {
 
 namespace {
 constexpr size_t kMaxQueuedMessages = 4096;     // messages that wait for the game to poll them (it polls from every frame and, in a hidden page, from every message: set_on_wake): a peer that floods the page fails the connection
-constexpr size_t kMaxUrlChars = 512;
 }  // namespace
 
 // The browser's callbacks (plain functions with the connection as user data). The socket is deleted in the destructor, which also removes them, so a callback
@@ -63,39 +63,9 @@ struct WasmWsCallbacks {
 };
 
 bool WasmWsConnection::valid_url(const std::string& url) {
-    if (url.size() > kMaxUrlChars) return false;
-    size_t i = 0;
-    if (url.compare(0, 5, "ws://") == 0) i = 5;
-    else if (url.compare(0, 6, "wss://") == 0) i = 6;
-    else return false;
-    // the host: a name of letters, digits, dots and hyphens, or an IPv6 address in brackets (anything else makes `new WebSocket` throw, and a script exception
-    // would run out through the program's main())
-    if (i < url.size() && url[i] == '[') {
-        const size_t close = url.find(']', i);
-        if (close == std::string::npos || close == i + 1) return false;
-        for (size_t k = i + 1; k < close; ++k) {
-            const char ch = url[k];
-            if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F') || ch == ':' || ch == '.')) return false;
-        }
-        i = close + 1;
-    } else {
-        const size_t begin = i;
-        while (i < url.size() && ((url[i] >= '0' && url[i] <= '9') || (url[i] >= 'a' && url[i] <= 'z') || (url[i] >= 'A' && url[i] <= 'Z') || url[i] == '.' || url[i] == '-')) ++i;
-        if (i == begin || url[begin] == '.' || url[begin] == '-') return false;
-    }
-    if (i < url.size() && url[i] == ':') {                                     // an optional port: 1 - 5 digits, at most 65535
-        ++i;
-        const size_t begin = i;
-        unsigned long port = 0;
-        while (i < url.size() && url[i] >= '0' && url[i] <= '9' && i - begin < 6) port = port * 10 + static_cast<unsigned long>(url[i++] - '0');
-        if (i == begin || port == 0 || port > 65535) return false;
-    }
-    if (i < url.size() && url[i] != '/' && url[i] != '?') return false;        // nothing else may follow the authority (no userinfo, no fragment)
-    for (; i < url.size(); ++i) {
-        const auto u = static_cast<unsigned char>(url[i]);
-        if (u <= 0x20 || u >= 0x7f || u == '#') return false;                  // no spaces, no control characters, ASCII only, no fragment
-    }
-    return true;
+    WssUrl parsed;
+    std::string why;
+    return parse_wss_url(url, parsed, why);
 }
 
 std::unique_ptr<WasmWsConnection> WasmWsConnection::connect(const std::string& url) {

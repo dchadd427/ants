@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Packages a built game as the download of one system, and lists the downloads of a release (docs/DOWNLOAD_AND_CLIENT.md).
 
-    package_game.py package  --os windows|macos|linux --build-dir DIR [--out DIR] [--arch NAME] [--build-id TEXT] [--binary FILE] [--licenses DIR] [--runtime static|dynamic] [--stage-only] [--dry-run]
-    package_game.py check    ARCHIVE
+    package_game.py package  --os windows|macos|linux --build-dir DIR [--out DIR] [--arch NAME] [--build-id TEXT] [--binary FILE] [--licenses DIR] [--runtime static|dynamic] [--stage-only] [--dry-run] [--allow-dev-build]
+    package_game.py check    [--allow-dev-build] ARCHIVE
     package_game.py manifest --dir DIR
 
 `package` turns the folder of a finished CMake build (and this source tree's data) into the one file that players download, in --out (default: dist/):
@@ -126,17 +126,30 @@ def read_build(build_dir: Path, version: str) -> str:
 
 
 def check_release_build(build_dir: Path) -> None:
-    """Refuses a build whose generated/ants_app/version.hpp explicitly sets RELEASE_BUILD = false, so local/loopback server access never ships in a release download."""
+    """Fails closed unless generated/ants_app/version.hpp exists and explicitly sets RELEASE_BUILD = true, so local/loopback server access never ships in a release download."""
     header = build_dir / "generated" / "ants_app" / "version.hpp"
+    if header.is_symlink():
+        raise PackageError(
+            "%s generated/ants_app/version.hpp is a link: configure with -DANTS_RELEASE_BUILD=ON for a release download (or pass --allow-dev-build for local testing)"
+            % build_dir
+        )
     try:
         built = header.read_text(encoding="utf-8")
-    except OSError:
-        return
-    match = re.search(r"\bRELEASE_BUILD\s*=\s*(true|false)\b", built)
-    if match and match.group(1) == "false":
+    except OSError as problem:
         raise PackageError(
-            "%s was built with ANTS_RELEASE_BUILD=OFF (RELEASE_BUILD = false): configure with -DANTS_RELEASE_BUILD=ON for a release download (or pass --allow-dev-build for local testing)"
+            "%s has no readable generated/ants_app/version.hpp (%s): configure with -DANTS_RELEASE_BUILD=ON for a release download (or pass --allow-dev-build for local testing)"
+            % (build_dir, problem)
+        )
+    matches = re.findall(r"^(?!\s*//).*\bRELEASE_BUILD\s*=\s*(true|false)\b", built, re.M)
+    if len(matches) != 1:
+        raise PackageError(
+            "%s generated/ants_app/version.hpp does not define RELEASE_BUILD = true: configure with -DANTS_RELEASE_BUILD=ON for a release download (or pass --allow-dev-build for local testing)"
             % build_dir
+        )
+    if matches[0] != "true":
+        raise PackageError(
+            "%s was built with ANTS_RELEASE_BUILD=OFF (RELEASE_BUILD = %s): configure with -DANTS_RELEASE_BUILD=ON for a release download (or pass --allow-dev-build for local testing)"
+            % (build_dir, matches[0])
         )
 
 
@@ -955,34 +968,90 @@ def package(args) -> int:
 
 # ---------------------------------------------------------------------------------------------------------------------------------------------------------------- check
 
+def _safe_member_path(archive_name: str, folder: Path, member_name: str) -> Path:
+    """Validates an archive entry name and returns its resolved destination path strictly inside `folder`."""
+    if (
+        not member_name
+        or "\x00" in member_name
+        or "\\" in member_name
+        or ":" in member_name
+        or member_name.startswith("/")
+        or os.path.isabs(member_name)
+    ):
+        raise PackageError("%s has a file outside its folder: %r" % (archive_name, member_name))
+    parts = member_name.rstrip("/").split("/")
+    if not parts or any(part in ("", "..") for part in parts):
+        raise PackageError("%s has a file outside its folder: %r" % (archive_name, member_name))
+    dest_real = os.path.realpath(folder)
+    target = os.path.realpath(os.path.join(dest_real, *parts))
+    try:
+        common = os.path.commonpath([dest_real, target])
+    except ValueError:
+        raise PackageError("%s has a file outside its folder: %r" % (archive_name, member_name))
+    if common != dest_real or target == dest_real:
+        raise PackageError("%s has a file outside its folder: %r" % (archive_name, member_name))
+    return Path(target)
+
+
 def unpack(archive: Path, folder: Path):
     """Unpacks a download into `folder` and returns (the paths of its files, relative to the folder that holds the program, the program, the folder that holds Original-Ants/). A disk image is
     copied out of its mount, which is left again."""
     found = PACKAGE_NAME.match(archive.name)
+    if not found:
+        raise PackageError("%s is not a package (Ants-X.Y.Z-OS-ARCH.zip, .dmg or .tar.gz)" % archive.name)
     version, os_name, kind = found.group(1), found.group(2), found.group(4)
+    dest_real = os.path.realpath(folder)
     if kind == "zip":
         with zipfile.ZipFile(archive) as z:
-            names = [i.filename for i in z.infolist() if not i.is_dir()]
-            if any(n.startswith("/") or ".." in n.split("/") for n in names):
-                raise PackageError("%s has a file outside its folder" % archive.name)
-            links = [i.filename for i in z.infolist() if stat.S_ISLNK(i.external_attr >> 16)]
+            infos = z.infolist()
+            links = [i.filename for i in infos if stat.S_ISLNK(i.external_attr >> 16)]
             if links:
                 raise PackageError("%s holds a link, and a download holds files only: %s" % (archive.name, ", ".join(links[:5])))
-            z.extractall(folder)
-            for info in z.infolist():
+            validated: list[tuple[zipfile.ZipInfo, Path]] = []
+            for info in infos:
+                ftype = stat.S_IFMT(info.external_attr >> 16)
+                if ftype not in (0, stat.S_IFREG, stat.S_IFDIR):
+                    raise PackageError("%s holds a special file, and a download holds files only: %r" % (archive.name, info.filename))
+                target = _safe_member_path(archive.name, folder, info.filename)
+                validated.append((info, target))
+            names = [i.filename for i, _ in validated if not i.is_dir()]
+            for info, target in validated:
+                if info.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if os.path.commonpath([dest_real, os.path.realpath(target.parent)]) != dest_real or target.is_symlink():
+                    raise PackageError("%s has a file outside its folder: %r" % (archive.name, info.filename))
+                with z.open(info, "r") as src, open(target, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
                 mode = (info.external_attr >> 16) & 0o777
-                if mode and not info.is_dir():
-                    (folder / info.filename).chmod(mode)
+                if mode:
+                    target.chmod(mode)
     elif kind == "tar.gz":
         with tarfile.open(archive) as tar:
             members = tar.getmembers()
-            if any(m.name.startswith("/") or ".." in m.name.split("/") or not (m.isfile() or m.isdir()) for m in members):
-                raise PackageError("%s has a file outside its folder, or a link" % archive.name)
-            names = [m.name for m in members if m.isfile()]
-            try:
-                tar.extractall(folder, filter="data")                       # (python 3.12 and later, and the fixes of earlier ones, filter what a tar may make)
-            except TypeError:
-                tar.extractall(folder)
+            validated_tar: list[tuple[tarfile.TarInfo, Path]] = []
+            for m in members:
+                if not (m.isfile() or m.isdir()):
+                    raise PackageError("%s has a file outside its folder, or a link" % archive.name)
+                target = _safe_member_path(archive.name, folder, m.name)
+                validated_tar.append((m, target))
+            names = [m.name for m, _ in validated_tar if m.isfile()]
+            for m, target in validated_tar:
+                if m.isdir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if os.path.commonpath([dest_real, os.path.realpath(target.parent)]) != dest_real or target.is_symlink():
+                    raise PackageError("%s has a file outside its folder, or a link" % archive.name)
+                src = tar.extractfile(m)
+                if src is None:
+                    raise PackageError("%s could not read %r" % (archive.name, m.name))
+                with src, open(target, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                mode = m.mode & 0o777
+                if mode:
+                    target.chmod(mode)
     else:
         mount = folder / "mount"
         mount.mkdir()
@@ -1076,6 +1145,10 @@ def check(args) -> int:
         expected = os.path.realpath(data_root / "Original-Ants" / "LibreFranklin-Black.ttf")
         if not loaded or os.path.realpath(loaded[0].strip()) != expected:
             problems.append("the program did not read its data from the package (the font of its numbers: %s, the package's own is %s)" % (loaded[0].strip() if loaded else "none", expected))
+        if not getattr(args, "allow_dev_build", False):
+            loopback = subprocess.run([str(program), "--headless", "--frames", "1", "--server", "127.0.0.1:8080"], capture_output=True, text=True, cwd=elsewhere, env=env, timeout=120)
+            if loopback.returncode == 0 or "disabled in release builds" not in (loopback.stdout + loopback.stderr):
+                problems.append("the program accepted --server 127.0.0.1:8080 (not built with -DANTS_RELEASE_BUILD=ON; pass --allow-dev-build for local testing)")
         if snapshot(folder) != before:
             problems.append("the program wrote into the package (a file was added, removed or changed)")
     if problems:
@@ -1132,6 +1205,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true", help="list what the archive would hold and make nothing")
     p.add_argument("--allow-dev-build", action="store_true", help="allow packaging a build configured with ANTS_RELEASE_BUILD=OFF (for local testing only)")
     c = sub.add_parser("check", help="unpack a download, start it from another folder and check what it does")
+    c.add_argument("--allow-dev-build", action="store_true", help="allow checking a package built with ANTS_RELEASE_BUILD=OFF (for local testing only)")
     c.add_argument("archive")
     m = sub.add_parser("manifest", help="write SHA256SUMS and latest.json for the packages of a folder")
     m.add_argument("--dir", default="dist")

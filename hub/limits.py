@@ -25,6 +25,8 @@ class Limits:
     sockets_per_address: int = 8
     sockets_total: int = 300            # sockets open in all. Measured with every socket stalled at the limit of `write_buffer_max` (the worst that they can hold): 300 sockets peaked at 135 MB of the process's memory, 500 at 175 to 200 MB, against the 192 MB of the container
     pending_total: int = 64             # connections that have not finished their handshake
+    pending_per_address: int = 8        # in-flight handshakes or body reads allowed concurrently per client address (or direct untrusted peer)
+    pending_health_reserve: int = 2     # loopback-only slots reserved for GET /hub/healthz even when pending_total is saturated
     ping_seconds: float = 25.0
     silence_seconds: float = 60.0
     handshake_seconds: float = 10.0
@@ -346,25 +348,31 @@ class UploadLimits:
 
 
 class RateByAddress:
-    """A token bucket for each client address (the key of address_key): take() says whether this address may go on. A bucket that is full again is forgotten by forget_idle()."""
+    """A token bucket for each client address (the key of address_key): take() says whether this address may go on. A bucket that is full again is forgotten by forget_idle(); when the table reaches `keys_max`, idle entries are swept (at most once per sweep interval) and the least-recently-used entry is evicted so unseen addresses cannot lock out other visitors."""
 
     def __init__(self, burst, refill_seconds, keys_max=20000):
         self.burst = burst
         self.refill = refill_seconds
-        self.keys_max = keys_max                # (a crowd of addresses, an IPv6 range, cannot make the table grow without end: a new address is refused while the table is full)
-        self.buckets = {}
+        self.keys_max = max(1, int(keys_max))
+        self.buckets = collections.OrderedDict()
+        self._last_sweep = float("-inf")
+        self._sweep_interval = min(5.0, max(0.5, float(refill_seconds)))
 
     def take(self, key, now):
         bucket = self.buckets.get(key)
-        if bucket is None:
-            if len(self.buckets) >= self.keys_max:
+        if bucket is not None:
+            self.buckets.move_to_end(key)
+            return bucket.take(now)
+        if len(self.buckets) >= self.keys_max:
+            if now - self._last_sweep >= self._sweep_interval:
                 self.forget_idle(now)
-                if len(self.buckets) >= self.keys_max:
-                    return False
-            bucket = self.buckets[key] = TokenBucket(self.burst, self.refill, now)
+            while len(self.buckets) >= self.keys_max:
+                self.buckets.popitem(last=False)
+        bucket = self.buckets[key] = TokenBucket(self.burst, self.refill, now)
         return bucket.take(now)
 
     def forget_idle(self, now):
+        self._last_sweep = now
         for key in [k for k, b in self.buckets.items() if b.ready(now) and b.tokens >= self.burst]:
             del self.buckets[key]
 
@@ -439,6 +447,19 @@ def is_internal(text):
     if ip.version == 6 and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
     return any(ip in network for network in INTERNAL_NETWORKS if network.version == ip.version)
+
+
+def is_trusted_proxy(peer, networks):
+    """Whether TCP peer `peer` belongs to one of the configured trusted reverse-proxy `networks` (IPv4-in-IPv6 mapped to IPv4)."""
+    if not networks:
+        return False
+    try:
+        ip = ipaddress.ip_address((peer or "").partition("%")[0].strip())
+    except ValueError:
+        return False
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return any(ip in network for network in networks if network.version == ip.version)
 
 
 def address_range(text):

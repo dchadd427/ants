@@ -618,6 +618,12 @@ class WhatAPageSays(WorldTest):
         self.w.leave(game)
         self.assertEqual(self.row()["at"], "wait")
 
+    def test_map_file_rejects_windows_reserved_device_names(self):
+        for bad in ("CON.lvl", "prn.LVL", "AUX.foo.lvl", "nul.lvl", "COM1.lvl", "LPT9.LVL", "CON .lvl", "map.lvl "):
+            self.assertIsNone(presence.map_file(bad), repr(bad))
+        for good in ("CONQUEST.lvl", "My  Map.LVL", "ISLANDS.LVL"):
+            self.assertEqual(presence.map_file(good), good, repr(good))
+
     def test_a_visitor_who_is_looking_has_no_details_even_if_the_page_sent_them(self):
         self.w.here(self.a, "look", pub=True, map="TREASURE.LVL", n=2, of=4, code="c1v3rr")
         self.assertEqual({k: v for k, v in self.row().items() if k != "i"}, {"name": "alice", "at": "look"})

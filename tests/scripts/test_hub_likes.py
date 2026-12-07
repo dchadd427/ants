@@ -254,13 +254,14 @@ class TheShutDoor(unittest.TestCase):
             with self.subTest(key=key and len(key)):
                 self.check({} if key is None else {"ANTS_ADMIN_GATE_SECRET": key})
 
-    def test_the_old_name_of_the_setting_is_read_when_the_new_one_is_not_set_and_the_new_one_wins(self):
+    def test_the_retired_old_name_of_the_setting_is_ignored_and_only_the_shared_name_opens_the_door(self):
         with hub_rig.Rig(env={"ANTS_HUB_ADMIN_GATE_SECRET": SECRET}, tick_seconds=0.05) as rig:
             r = hc.request(rig.port, "GET", "/hub/likes/gate", [("X-Client-Address", "198.51.100.7"), login_header(PLAIN)])
-            self.assertEqual(r.status, 204)
-            self.assertIsNotNone(verify(r.get("x-ants-like-pass"), SECRET, time.time()))
+            self.assertEqual(r.status, 503)
+            self.assertIsNone(r.get("x-ants-like-pass"))
         with hub_rig.Rig(env={"ANTS_HUB_ADMIN_GATE_SECRET": SECRET, "ANTS_ADMIN_GATE_SECRET": SECRET + "-new"}, tick_seconds=0.05) as rig:
             r = hc.request(rig.port, "GET", "/hub/likes/gate", [("X-Client-Address", "198.51.100.7"), login_header(PLAIN)])
+            self.assertEqual(r.status, 204)
             self.assertIsNotNone(verify(r.get("x-ants-like-pass"), SECRET + "-new", time.time()))
             self.assertIsNone(verify(r.get("x-ants-like-pass"), SECRET, time.time()))
 

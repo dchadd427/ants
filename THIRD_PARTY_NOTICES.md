@@ -7,8 +7,10 @@ artwork, sounds, music and maps are not covered by it: they belong to their copy
 ## The original game's data (not this project's, to be replaced over time)
 
 - Where: in the folder `Original-Ants/` exactly these files of the original game: the data archive `ants.chd` (the artwork, animations and sound
-  effects), the map files `Maps/*.LVL` and the music files `*.mp3` and `*.MID`; and the data bundle that the web build packs from that folder.
-  The font files `LibreFranklin-Medium.ttf`, `LibreFranklin-Black.ttf` and `LibreFranklin-OFL.txt` in the same folder are not from the original game (see Libre Franklin below).
+  effects), the map files `Maps/*.LVL` and the music files `*.mp3` and `*.MID`; plus their standalone runtime copies in `assets/maps/*.LVL`,
+  `assets/audio/music/*.mp3`, and `assets/audio/sfx/*.wav` (decoded from `ants.chd`), and the data bundle that the web build packs from `assets/`.
+  The font files `LibreFranklin-Medium.ttf`, `LibreFranklin-Black.ttf` and `LibreFranklin-OFL.txt` in `Original-Ants/` and `assets/fonts/` are not
+  from the original game (see Libre Franklin below).
 - What: the data of the 1998 game *Ants*. This project is a reverse-engineered remake; it does not own the original and cannot license it.
 - Not here: the original game's program (`Ants.exe`) and its decompilation are not part of the repository. They are local references for the
   reverse engineering: an owner of the original game keeps a copy at `Original-Ants/Ants.exe` (and `docs/legacy/Ants.exe.c`), which `.gitignore`
@@ -50,7 +52,7 @@ artwork, sounds, music and maps are not covered by it: they belong to their copy
 
 ### Libre Baskerville and Lora (fonts of the HUD art)
 
-- Where: Libre Baskerville is `assets/hud_art/LibreBaskerville-Regular.ttf`, with its licence text beside it (`assets/hud_art/LibreBaskerville-OFL.txt`). The generator of the HUD art (`tools/hud_art/`) sets the lettering of the pictures in it, and the game draws the sentences of the dialogs in it at run time (the quit and alliance questions, "Get ready to play!", the countdown card's lines); the web build preloads it with the rest of the folder `assets/hud_art`. Lora is `tools/hud_art/fonts/Lora-BoldItalic.ttf` with `Lora-OFL.txt` beside it: only the generator reads it, the letters are baked into the sprites and the game ships no file of Lora.
+- Where: Libre Baskerville is in `assets/fonts/LibreBaskerville-Regular.ttf` (with `assets/fonts/LibreBaskerville-OFL.txt`) and `assets/hud_art/LibreBaskerville-Regular.ttf` (with `assets/hud_art/LibreBaskerville-OFL.txt`). The generator of the HUD art (`tools/hud_art/`) sets the lettering of the pictures in it, and the game draws the sentences of the dialogs in it at run time (the quit and alliance questions, "Get ready to play!", the countdown card's lines); the web build preloads it with the rest of `assets/fonts`. Lora is `tools/hud_art/fonts/Lora-BoldItalic.ttf` with `Lora-OFL.txt` beside it: only the generator reads it, the letters are baked into the sprites and the game ships no file of Lora.
 - What: Libre Baskerville, Copyright 2012 The Libre Baskerville Project Authors, <https://github.com/impallari/Libre-Baskerville>; Lora, Copyright 2011 The Lora Project Authors, <https://github.com/cyrealtype/Lora-Cyrillic>.
 - Licence: SIL Open Font License, Version 1.1. The full text is in each licence file; it stays together with the fonts, and the font is shipped unmodified under its own name, with the licence text.
 - The pictures of `assets/hud_art/` are this project's own drawings (MIT, like its code), made by that generator; they are not the original game's artwork.
@@ -83,11 +85,11 @@ artwork, sounds, music and maps are not covered by it: they belong to their copy
   - Linux download: the program's own libraries that a desktop may not have, taken from the Ubuntu 22.04 packages that the release is built with (SDL2, SDL2_ttf and what they need:
     FreeType, HarfBuzz and, as `ldd` lists them, the others they link); the text of each is the copyright file of the Debian package that owns the library.
 
-### Electron, Chromium, and Node.js (desktop hub client)
+### Electron, Chromium, Node.js, and electron-updater (desktop hub client)
 
 - Used by: the **Ants & Uncles** desktop launcher and lobby hub (`electron-client/`).
-- What: Electron (<https://www.electronjs.org/>), which bundles Chromium (<https://www.chromium.org/>) and Node.js (<https://nodejs.org/>).
-- License: Electron is licensed under the MIT License; Chromium is licensed under a BSD-3-Clause license and other open-source licenses; Node.js is licensed under the MIT License. Full license texts are shipped with Electron builds (`LICENSE`, `LICENSES.chromium.html`).
+- What: Electron (<https://www.electronjs.org/>), which bundles Chromium (<https://www.chromium.org/>) and Node.js (<https://nodejs.org/>), plus `electron-updater` (<https://github.com/electron-userland/electron-builder>) for desktop auto-updates (and dev-only `ws`, <https://github.com/websockets/ws>, MIT, used by the local dev stack and tests).
+- License: Electron is licensed under the MIT License; Chromium is licensed under a BSD-3-Clause license and other open-source licenses; Node.js is licensed under the MIT License; `electron-updater` is licensed under the MIT License. Full license texts are shipped with Electron builds (`LICENSE`, `LICENSES.chromium.html`).
 
 ## Community Maps
 
@@ -95,4 +97,4 @@ artwork, sounds, music and maps are not covered by it: they belong to their copy
 
 - Where: `Community-Maps/*.lvl`, `Community-Maps/maps.json`, and generated preview thumbnails in `Community-Maps/previews/`.
 - What: player-created maps curated for *Ants* and *Ants 3D*.
-- Attribution: each community map is credited to its respective creator as recorded in `Community-Maps/maps.json`. If you created a map here and want attribution updated or the map removed, open an issue at the project repository.
+- Attribution: each community map belongs to the player who created it (makers were not recorded systematically in `Community-Maps/maps.json`, though some map descriptions name their author; see `Community-Maps/README.md`). If you created a map here and want attribution updated or the map removed, open an issue at the project repository.

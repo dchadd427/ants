@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const { validMapName, hash64Hex, findMapFileInDir } = require('./map_cache');
+const { MAX_MAP_BYTES, validMapName, hash64Hex, findMapFileInDir } = require('./map_cache');
 
 const DEFAULT_SIZE = 320;
 const MIN_SIZE = 32;
@@ -12,6 +12,8 @@ const DEFAULT_MAX_CONCURRENT = 1;
 const DEFAULT_IDLE_TIMEOUT_MS = 60 * 1000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30 * 1000;
 const MAX_STAT_HASH_ENTRIES = 2048;
+const DEFAULT_MAX_QUEUE_SIZE = 64;
+const MAX_WORKER_STDOUT_BYTES = 1024 * 1024;
 
 const OFFICIAL_PREVIEW_MAP = Object.freeze({
   'tiny.lvl': 'preview_tiny.png',
@@ -24,9 +26,13 @@ const OFFICIAL_PREVIEW_MAP = Object.freeze({
 
 const PROTECTED_LIBRARY_NAMES = new Set(['original-ants', 'community-maps']);
 
+function normalizePathForCompare(p) {
+  return process.platform === 'win32' ? p.toLowerCase() : p;
+}
+
 function isRegularFile(filePath) {
   try {
-    return fs.statSync(filePath).isFile();
+    return fs.lstatSync(filePath).isFile();
   } catch (_err) {
     return false;
   }
@@ -34,7 +40,7 @@ function isRegularFile(filePath) {
 
 function isNonEmptyFile(filePath) {
   try {
-    const st = fs.statSync(filePath);
+    const st = fs.lstatSync(filePath);
     return st.isFile() && st.size > 0;
   } catch (_err) {
     return false;
@@ -53,7 +59,7 @@ function pathIsInsideDir(candidatePath, baseDir) {
   const resolvedBase = safeRealpath(baseDir);
   const resolvedCandidate = safeRealpath(candidatePath);
   const prefix = resolvedBase.endsWith(path.sep) ? resolvedBase : resolvedBase + path.sep;
-  return resolvedCandidate.startsWith(prefix);
+  return normalizePathForCompare(resolvedCandidate).startsWith(normalizePathForCompare(prefix));
 }
 
 /**
@@ -64,6 +70,7 @@ function isLibraryProtectedPath(targetPath, repoRoot) {
   if (!targetPath || typeof targetPath !== 'string') return false;
   const resolved = path.resolve(targetPath);
   const real = safeRealpath(resolved);
+  const normReal = normalizePathForCompare(real);
 
   for (const p of [resolved, real]) {
     const parts = p.split(/[\\/]+/).filter(Boolean);
@@ -80,8 +87,9 @@ function isLibraryProtectedPath(targetPath, repoRoot) {
     for (const dir of libDirs) {
       if (!fs.existsSync(dir)) continue;
       const realLib = safeRealpath(dir);
-      const prefix = realLib.endsWith(path.sep) ? realLib : realLib + path.sep;
-      if (real === realLib || real.startsWith(prefix)) return true;
+      const normLib = normalizePathForCompare(realLib);
+      const normPrefix = normLib.endsWith(path.sep) ? normLib : normLib + path.sep;
+      if (normReal === normLib || normReal.startsWith(normPrefix)) return true;
     }
   }
   return false;
@@ -141,6 +149,11 @@ function createPreviewCache3D(options = {}) {
 
   const defaultSize = clampSize(options.size, DEFAULT_SIZE);
   const maxConcurrent = Math.max(1, Math.floor(Number(options.maxConcurrent) || DEFAULT_MAX_CONCURRENT));
+  const maxQueueSize = Math.max(1, Math.floor(Number(options.maxQueueSize) || DEFAULT_MAX_QUEUE_SIZE));
+  const maxStdoutBytes = Math.max(
+    4096,
+    Math.floor(Number(options.maxStdoutBytes) || MAX_WORKER_STDOUT_BYTES)
+  );
   const idleTimeoutMs = Math.max(
     50,
     Number.isFinite(Number(options.idleTimeoutMs)) ? Number(options.idleTimeoutMs) : DEFAULT_IDLE_TIMEOUT_MS
@@ -358,6 +371,13 @@ function createPreviewCache3D(options = {}) {
 
     proc.stdout.setEncoding('utf8');
     proc.stdout.on('data', (chunk) => {
+      if (workerStdoutBuf.length + chunk.length > maxStdoutBytes) {
+        workerStdoutBuf = '';
+        if (workerProc === proc) {
+          shutdownWorker().catch(() => {});
+        }
+        return;
+      }
       workerStdoutBuf += chunk;
       let nl = workerStdoutBuf.indexOf('\n');
       while (nl >= 0) {
@@ -461,6 +481,11 @@ function createPreviewCache3D(options = {}) {
         resolve({ ok: false, error: 'Preview cache is closed.', code: 'CLOSED' });
         return;
       }
+      if (pendingQueue.length >= maxQueueSize) {
+        stats.errors++;
+        resolve({ ok: false, error: 'Preview render queue is full.', code: 'QUEUE_FULL' });
+        return;
+      }
       pendingQueue.push({ run, resolve, reject });
       pumpQueue();
     });
@@ -516,7 +541,10 @@ function createPreviewCache3D(options = {}) {
   }
 
   function computeMapHash16(mapPath) {
-    const st = fs.statSync(mapPath);
+    const st = fs.lstatSync(mapPath);
+    if (!st.isFile() || st.size <= 0 || st.size > MAX_MAP_BYTES) {
+      throw new Error(`Map file size out of bounds (${st.size} bytes).`);
+    }
     const cached = statHashCache.get(mapPath);
     if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
       return cached.hash16;
@@ -566,7 +594,10 @@ function createPreviewCache3D(options = {}) {
     const cacheFileName = `${stem}_${hash16}${sizeSuffix}.${format}`;
     const cacheFilePath = path.resolve(cacheDir, cacheFileName);
     const cachePrefix = cacheDir.endsWith(path.sep) ? cacheDir : cacheDir + path.sep;
-    if (!cacheFilePath.startsWith(cachePrefix) || isLibraryProtectedPath(cacheFilePath, repoRoot)) {
+    if (
+      !normalizePathForCompare(cacheFilePath).startsWith(normalizePathForCompare(cachePrefix)) ||
+      isLibraryProtectedPath(cacheFilePath, repoRoot)
+    ) {
       stats.errors++;
       return { ok: false, error: 'Invalid cache target path.', code: 'INVALID_CACHE_PATH' };
     }

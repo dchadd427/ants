@@ -49,8 +49,8 @@
   {
    "id": "state_predictable",
    "file": "hub/login.py",
-   "old": "state = secrets.token_hex(16)",
-   "new": "state = hashlib.sha256(str(int(self.store.clock())).encode()).hexdigest()[:32]",
+   "old": "        state = secrets.token_hex(16)\n        self.states[digest(state)] = (wall + self.limits.state_seconds, back, ident, \"\")",
+   "new": "        state = hashlib.sha256(str(int(self.store.clock())).encode()).hexdigest()[:32]\n        self.states[digest(state)] = (wall + self.limits.state_seconds, back, ident, \"\")",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheStart"
   },
   {
@@ -70,8 +70,8 @@
   {
    "id": "states_not_bounded",
    "file": "hub/login.py",
-   "old": "while len(self.states) > self.limits.login_states_max:",
-   "new": "while False:",
+   "old": "        self.states[digest(state)] = (wall + self.limits.state_seconds, back, ident, \"\")\n        while len(self.states) > self.limits.login_states_max:",
+   "new": "        self.states[digest(state)] = (wall + self.limits.state_seconds, back, ident, \"\")\n        while False:",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheStatesAreBounded"
   },
   {
@@ -217,8 +217,8 @@
   {
    "id": "state_cookie_same_site_strict",
    "file": "hub/login.py",
-   "old": "cookie_line(STATE_COOKIE, state, int(self.limits.state_seconds), \"Lax\")",
-   "new": "cookie_line(STATE_COOKIE, state, int(self.limits.state_seconds), \"Strict\")",
+   "old": "        return http.response(302, headers=[(\"Location\", self.discord.authorize_url(state)), (\"Referrer-Policy\", \"no-referrer\"),\n                                           (\"Set-Cookie\", cookie_line(STATE_COOKIE, state, int(self.limits.state_seconds), \"Lax\"))])",
+   "new": "        return http.response(302, headers=[(\"Location\", self.discord.authorize_url(state)), (\"Referrer-Policy\", \"no-referrer\"),\n                                           (\"Set-Cookie\", cookie_line(STATE_COOKIE, state, int(self.limits.state_seconds), \"Strict\"))])",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheStart"
   },
   {
@@ -231,15 +231,15 @@
   {
    "id": "session_cookie_of_a_few_bits",
    "file": "hub/login.py",
-   "old": "value = secrets.token_hex(16)\n        try:",
-   "new": "value = secrets.token_hex(2) * 8\n        try:",
+   "old": "value = secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        try:",
+   "new": "value = secrets.token_hex(2) * 8\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        try:",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCallback tests.scripts.test_hub_login.TheCookie"
   },
   {
    "id": "session_value_per_account",
    "file": "hub/login.py",
-   "old": "value = secrets.token_hex(16)\n        try:",
-   "new": "value = digest(account)[:32]\n        try:",
+   "old": "value = secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        try:",
+   "new": "value = digest(account)[:32]\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        try:",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCookie"
   },
   {
@@ -252,8 +252,8 @@
   {
    "id": "session_value_taken_over",
    "file": "hub/login.py",
-   "old": "value = secrets.token_hex(16)\n        try:",
-   "new": "value = cookies.get(COOKIE) if cookies.get(COOKIE) and VALUE.match(cookies.get(COOKIE)) else secrets.token_hex(16)\n        try:",
+   "old": "value = secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        try:",
+   "new": "value = cookies.get(COOKIE) if cookies.get(COOKIE) and VALUE.match(cookies.get(COOKIE)) else secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        try:",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCookie"
   },
   {
@@ -462,15 +462,15 @@
   {
    "id": "logout_keeps_the_login",
    "file": "hub/login.py",
-   "old": "self.store.delete_session(digest(value))\n                self.hub.end_logins(session=digest(value))\n                self.sync_pictures()                                          # (the store took the picture with the account's last login: the pages are told)\n        except StoreError:\n            return self.fail(503, \"busy\")",
+   "old": "if self.store.delete_session(digest(value), kind=\"web\"):\n                    self.hub.end_logins(session=digest(value))\n                    self.sync_pictures()                                      # (the store took the picture with the account's last login: the pages are told)\n        except StoreError:\n            return self.fail(503, \"busy\")",
    "new": "pass\n        except StoreError:\n            return self.fail(503, \"busy\")",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheLogout"
   },
   {
    "id": "logout_keeps_the_sockets",
    "file": "hub/login.py",
-   "old": "                self.hub.end_logins(session=digest(value))\n                self.sync_pictures()                                          # (the store took the picture with the account's last login: the pages are told)\n        except StoreError:\n            return self.fail(503, \"busy\")\n        self.log.event(\"logout\"",
-   "new": "                pass\n        except StoreError:\n            return self.fail(503, \"busy\")\n        self.log.event(\"logout\"",
+   "old": "                    self.hub.end_logins(session=digest(value))\n                    self.sync_pictures()                                      # (the store took the picture with the account's last login: the pages are told)\n        except StoreError:\n            return self.fail(503, \"busy\")\n        self.log.event(\"logout\"",
+   "new": "                    pass\n        except StoreError:\n            return self.fail(503, \"busy\")\n        self.log.event(\"logout\"",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheLogout"
   },
   {
@@ -483,8 +483,8 @@
   {
    "id": "logout_ends_every_login_of_the_account",
    "file": "hub/login.py",
-   "old": "self.store.delete_session(digest(value))\n                self.hub.end_logins(session=digest(value))",
-   "new": "self.store.forget(self.who_of(request.headers).account_id)\n                self.hub.end_logins(session=digest(value))",
+   "old": "if self.store.delete_session(digest(value), kind=\"web\"):\n                    self.hub.end_logins(session=digest(value))",
+   "new": "if self.store.forget(self.who_of(request.headers).account_id) or True:\n                    self.hub.end_logins(session=digest(value))",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheLogout"
   },
   {
@@ -616,8 +616,8 @@
   {
    "id": "discord_prompt_dropped",
    "file": "hub/discord.py",
-   "old": ", (\"prompt\", \"none\"))",
-   "new": ")",
+   "old": "        if prompt is not None:\n            pairs.append((\"prompt\", prompt))",
+   "new": "        if False:\n            pairs.append((\"prompt\", prompt))",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheStart"
   },
   {
@@ -826,8 +826,8 @@
   {
    "id": "login_page_without_a_limit",
    "file": "hub/login.py",
-   "old": "if not self.rate_login.take(address, self.hub.clock()):",
-   "new": "if False:",
+   "old": "        if not self.rate_login.take(address, self.hub.clock()):\n            return self.page(\"busy\")\n        params = params_of(request.split()[1])",
+   "new": "        if False:\n            return self.page(\"busy\")\n        params = params_of(request.split()[1])",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheLimitsOfStart"
   },
   {
@@ -868,8 +868,8 @@
   {
    "id": "limit_table_without_a_cap",
    "file": "hub/limits.py",
-   "old": "        if bucket is None:\n            if len(self.buckets) >= self.keys_max:",
-   "new": "        if bucket is None:\n            if False:",
+   "old": "        if len(self.buckets) >= self.keys_max:",
+   "new": "        if False:",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheLimitTable"
   },
   {
@@ -882,7 +882,7 @@
   {
    "id": "login_holds_a_handshake_place",
    "file": "hub/server.py",
-   "old": "self.pending -= 1                                     # (the place of a connection that has not finished its handshake: this one has, and may wait for Discord)\n                pending = False",
+   "old": "release()                                                            # (the place of a connection that has not finished its handshake: this one has, and may wait for Discord)",
    "new": "pass",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCallbackWhenDiscordGoesWrong.test_a_login_that_waits_for_discord_does_not_hold_a_place_of_the_handshakes"
   },
@@ -1218,8 +1218,8 @@
   {
    "id": "nginx_login_error_log_whole",
    "file": "docker/nginx.conf",
-   "old": "        error_log /var/log/ants/web.log crit;\n        limit_req zone=ants_hub_login",
-   "new": "        limit_req zone=ants_hub_login",
+   "old": "        if ($http_sec_fetch_site ~ \"^(cross-site|same-site)$\") { return 403; }          # (a link or an image of another site cannot start a login, and it is turned away before the allowance: a hostile page cannot spend a visitor's tries)\n        access_log off;\n        error_log /var/log/ants/web.log crit;\n        limit_req zone=ants_hub_login",
+   "new": "        if ($http_sec_fetch_site ~ \"^(cross-site|same-site)$\") { return 403; }          # (a link or an image of another site cannot start a login, and it is turned away before the allowance: a hostile page cannot spend a visitor's tries)\n        access_log off;\n        limit_req zone=ants_hub_login",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_nginx_hub_login tests.scripts.test_nginx_hub"
   },
   {
@@ -1246,8 +1246,8 @@
   {
    "id": "nginx_callback_passes_the_whole_cookie",
    "file": "docker/nginx.conf",
-   "old": "proxy_set_header Cookie $hub_cookie_state;",
-   "new": "proxy_set_header Cookie $http_cookie;",
+   "old": "        proxy_set_header Host $host;\n        proxy_set_header Cookie $hub_cookie_state;\n        proxy_set_header X-Client-Address $remote_addr;",
+   "new": "        proxy_set_header Host $host;\n        proxy_set_header Cookie $http_cookie;\n        proxy_set_header X-Client-Address $remote_addr;",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_nginx_hub_login tests.scripts.test_nginx_hub"
   },
   {
@@ -1260,8 +1260,8 @@
   {
    "id": "nginx_game_socket_gets_the_cookie",
    "file": "docker/nginx.conf",
-   "old": "        proxy_pass_request_headers off;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection \"upgrade\";\n        proxy_set_header Host $host;\n        proxy_set_header Sec-WebSocket-Key $http_sec_websocket_key;\n        proxy_set_header Sec-WebSocket-Version $http_sec_websocket_version;\n        proxy_set_header Sec-WebSocket-Protocol",
-   "new": "        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection \"upgrade\";\n        proxy_set_header Host $host;\n        proxy_set_header Sec-WebSocket-Key $http_sec_websocket_key;\n        proxy_set_header Sec-WebSocket-Version $http_sec_websocket_version;\n        proxy_set_header Sec-WebSocket-Protocol",
+   "old": "        proxy_pass_request_headers off;\n        proxy_pass_request_body off;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection \"upgrade\";\n        proxy_set_header Host $host;\n        proxy_set_header Sec-WebSocket-Key $http_sec_websocket_key;\n        proxy_set_header Sec-WebSocket-Version $http_sec_websocket_version;\n        proxy_set_header Sec-WebSocket-Protocol",
+   "new": "        proxy_pass_request_body off;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection \"upgrade\";\n        proxy_set_header Host $host;\n        proxy_set_header Sec-WebSocket-Key $http_sec_websocket_key;\n        proxy_set_header Sec-WebSocket-Version $http_sec_websocket_version;\n        proxy_set_header Sec-WebSocket-Protocol",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_nginx_hub_login tests.scripts.test_nginx_hub"
   },
   {
@@ -1295,8 +1295,8 @@
   {
    "id": "nginx_login_limit_is_gone",
    "file": "docker/nginx.conf",
-   "old": "limit_req zone=ants_hub_login burst=5 nodelay;",
-   "new": "",
+   "old": "        if ($http_sec_fetch_site ~ \"^(cross-site|same-site)$\") { return 403; }          # (a link or an image of another site cannot start a login, and it is turned away before the allowance: a hostile page cannot spend a visitor's tries)\n        access_log off;\n        error_log /var/log/ants/web.log crit;\n        limit_req zone=ants_hub_login burst=5 nodelay;",
+   "new": "        if ($http_sec_fetch_site ~ \"^(cross-site|same-site)$\") { return 403; }          # (a link or an image of another site cannot start a login, and it is turned away before the allowance: a hostile page cannot spend a visitor's tries)\n        access_log off;\n        error_log /var/log/ants/web.log crit;\n",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_nginx_hub_login tests.scripts.test_nginx_hub"
   },
   {
@@ -1526,15 +1526,15 @@
   {
    "id": "session_value_from_the_clock",
    "file": "hub/login.py",
-   "old": "value = secrets.token_hex(16)\n        try:",
-   "new": "value = hashlib.sha256(str(self.store.clock()).encode()).hexdigest()[:32]\n        try:",
+   "old": "value = secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        try:",
+   "new": "value = hashlib.sha256(str(self.store.clock()).encode()).hexdigest()[:32]\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        try:",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCookie"
   },
   {
    "id": "session_value_of_sixty_four_bits",
    "file": "hub/login.py",
-   "old": "value = secrets.token_hex(16)\n        try:",
-   "new": "value = secrets.token_hex(8) * 2\n        try:",
+   "old": "value = secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        try:",
+   "new": "value = secrets.token_hex(8) * 2\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        try:",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCookie"
   },
   {

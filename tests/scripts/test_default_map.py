@@ -80,42 +80,36 @@ class StackFile(unittest.TestCase):
 
 class PlayOnlinePage(unittest.TestCase):
     def setUp(self):
-        self.rules = read("web", "front", "lobby_rules.js")
+        self.catalog = read("electron-client", "src", "map_catalog.js")
 
     def maps_of_the_list(self):
-        """(key, file) of each map of the rules script's list, in its order: the order of the six originals in the map list"""
-        block = re.search(r"var MAPS = \[(.*?)\];", self.rules, re.DOTALL)
+        """Official map files listed in electron-client/src/map_catalog.js."""
+        block = re.search(r"const OFFICIAL_FILES = Object\.freeze\(\[(.*?)\]\);", self.catalog, re.DOTALL)
         self.assertIsNotNone(block)
-        return re.findall(r"\{ key: '([a-z]+)', name: '[A-Za-z]+', file: '([A-Z]+\.LVL)', info: ", block.group(1))
+        return [m.upper() for m in re.findall(r"'([a-z]+\.lvl)'", block.group(1))]
 
-    def test_the_list_keeps_its_order_and_the_default_is_treasure(self):
+    def test_the_list_covers_the_six_originals_and_starts_with_treasure(self):
         maps = self.maps_of_the_list()
-        self.assertEqual([key for key, _ in maps], PAGE_ORDER)                # by size: the order of the list is not what chooses the default
-        self.assertEqual([name for _, name in maps], SIX_MAPS)               # (and each key is the file the server names)
-        match = re.search(r"var DEFAULT_MAP_KEY = '([a-z]+)';", self.rules)
-        self.assertIsNotNone(match, "the rules script names no default map")
-        self.assertEqual(match.group(1), "treasure")
-
-    def test_every_fallback_to_a_map_is_the_default(self):
-        self.assertIn("if (!o && !file) o = mapByKey(DEFAULT_MAP_KEY);", self.rules)                                         # (the map card before the room has said its map)
+        self.assertEqual(sorted(maps), sorted(SIX_MAPS))
+        self.assertEqual(maps[0], "TREASURE.LVL")
 
 
 class OneDefaultEverywhere(unittest.TestCase):
-    """The program's own choices and the page's name the same map as the stack."""
+    """The program's own choices and the unified lobby name the same map as the stack."""
 
     def test_the_page_the_stack_the_setup_screen_and_the_host_panel_agree(self):
         stack = stack_command.demo_options(stack_command.server_command(read("docker-compose.stack.yml")))["--demo-map"]
-        rules = read("web", "front", "lobby_rules.js")                          # (the front page takes its default and its list of maps from this script)
-        page = re.search(r"var DEFAULT_MAP_KEY = '([a-z]+)';", rules).group(1)
-        listed = re.findall(r"\{ key: '([a-z]+)', name: '[A-Za-z]+', file: '([A-Z]+\.LVL)', info: ", re.search(r"var MAPS = \[(.*?)\];", rules, re.DOTALL).group(1))
+        catalog = read("electron-client", "src", "map_catalog.js")
+        block = re.search(r"const OFFICIAL_FILES = Object\.freeze\(\[(.*?)\]\);", catalog, re.DOTALL)
+        self.assertIsNotNone(block)
+        listed = [m.upper() for m in re.findall(r"'([a-z]+\.lvl)'", block.group(1))]
         screen = re.search(r'DEFAULT_MAP_FILE = "([A-Za-z0-9_.]+)";', read("include", "ants_app", "map_select.hpp")).group(1)
         index = int(re.search(r"kDefaultMenuMap = (\d+);", read("include", "ants_app", "start_menu.hpp")).group(1))
         keys = re.findall(r'\{"([a-z]+)", "[A-Za-z]+"\}', re.search(r"constexpr MenuMap kMaps\[kMenuMapCount\] = \{(.*?)\};", read("src", "ants_app", "start_menu.cpp"), re.DOTALL).group(1))
-        self.assertEqual(keys, PAGE_ORDER)                                    # the start menu's list is the page's list
-        self.assertEqual([key for key, _ in listed], keys)                    # (the page's list, the rules script's, in the same order and with the files of the stack's six)
-        self.assertEqual([name for _, name in listed], SIX_MAPS)
+        self.assertEqual(keys, PAGE_ORDER)
+        self.assertEqual(sorted(listed), sorted(SIX_MAPS))
         self.assertEqual(stack, "TREASURE.LVL")
-        self.assertEqual(page.upper() + ".LVL", stack)
+        self.assertEqual(listed[0], stack)
         self.assertEqual(screen.upper(), stack)
         self.assertEqual(keys[index].upper() + ".LVL", stack)
 

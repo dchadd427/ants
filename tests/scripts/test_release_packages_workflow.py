@@ -93,7 +93,7 @@ class TheWorkflow(unittest.TestCase):
             if action in ci_pins:
                 self.assertEqual(name, ci_pins[action], "an action that the CI uses is used at the CI's own pin")
             elif action.startswith("actions/"):
-                self.assertRegex(name, r"^actions/[a-z-]+@v\d+$", name)
+                self.assertRegex(name, r"^actions/[a-z-]+@[0-9a-f]{40}$", name)
             else:
                 self.assertRegex(name, r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}$", "an action that is not first-party is pinned to a commit: " + name)
 

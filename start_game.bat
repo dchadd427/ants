@@ -20,61 +20,114 @@ rem Environment: ANTS_PORT (the room's TCP port, default 4001), ANTS_NO_LOCAL_DE
 rem
 rem The windows do not grab the pointer: the game's own cursor shows only inside a window, the edge of the screen scrolls only the window the pointer is in,
 rem and only the window that has the focus makes sound (--audio-focus), so four games on one machine can be played one after the other.
-setlocal enabledelayedexpansion
+setlocal disabledelayedexpansion
 
 cd /d "%~dp0"
 
 set "PLAYERS=1"
 set "GIVEN=0"
 set "DRYRUN=0"
-set "PASS="
+set "HAS_ONE_GAME_OPT=0"
+set "HAS_BOT=0"
+set "LOCAL_DEV_SKIP=0"
+set "ARGC=0"
+
 :parse
 if "%~1"=="" goto parsed
-if /i "%~1"=="--players" (
-    set "PLAYERS=%~2"
-    set "GIVEN=1"
-    shift
-    shift
-    goto parse
-)
-if /i "%~1"=="--single" (
-    set "PLAYERS=1"
-    set "GIVEN=1"
-    shift
-    goto parse
-)
-if /i "%~1"=="--dry-run" (
-    set "DRYRUN=1"
-    shift
-    goto parse
-)
-set PASS=!PASS! %1
+if /i "%~1"=="--players" goto parse_players
+if /i "%~1"=="--single" goto parse_single
+if /i "%~1"=="--dry-run" goto parse_dryrun
+if /i "%~1"=="--bot" set "HAS_BOT=1"
+if /i "%~1"=="--bot" set "HAS_ONE_GAME_OPT=1"
+if /i "%~1"=="--host" set "HAS_ONE_GAME_OPT=1"
+if /i "%~1"=="--host" set "LOCAL_DEV_SKIP=1"
+if /i "%~1"=="--join" set "HAS_ONE_GAME_OPT=1"
+if /i "%~1"=="--join" set "LOCAL_DEV_SKIP=1"
+if /i "%~1"=="--lan-list" set "HAS_ONE_GAME_OPT=1"
+if /i "%~1"=="--headless" set "HAS_ONE_GAME_OPT=1"
+if /i "%~1"=="--headless" set "LOCAL_DEV_SKIP=1"
+if /i "%~1"=="--screenshot" set "HAS_ONE_GAME_OPT=1"
+if /i "%~1"=="--map" set "HAS_ONE_GAME_OPT=1"
+if /i "%~1"=="--server" set "LOCAL_DEV_SKIP=1"
+if /i "%~1"=="--join-url" set "LOCAL_DEV_SKIP=1"
+set /a ARGC+=1
+set "ARG_%ARGC%=%~1"
 shift
 goto parse
+
+:parse_players
+set "PLAYERS=%~2"
+set "GIVEN=1"
+shift
+shift
+goto parse
+
+:parse_single
+set "PLAYERS=1"
+set "GIVEN=1"
+shift
+goto parse
+
+:parse_dryrun
+set "DRYRUN=1"
+shift
+goto parse
+
 :parsed
-if "%GIVEN%"=="0" (
-    for %%A in (!PASS!) do (
-        for %%O in (--host --join --bot --lan-list --headless --screenshot --map) do if /i "%%~A"=="%%O" set "PLAYERS=1"
-    )
-)
-if not "%PLAYERS%"=="1" if not "%PLAYERS%"=="2" if not "%PLAYERS%"=="3" if not "%PLAYERS%"=="4" (
+setlocal enabledelayedexpansion
+if "!GIVEN!"=="0" if "!HAS_ONE_GAME_OPT!"=="1" set "PLAYERS=1"
+
+set "PLAYERS_OK="
+if "!PLAYERS!"=="1" set "PLAYERS_OK=1"
+if "!PLAYERS!"=="2" set "PLAYERS_OK=1"
+if "!PLAYERS!"=="3" set "PLAYERS_OK=1"
+if "!PLAYERS!"=="4" set "PLAYERS_OK=1"
+if not defined PLAYERS_OK (
     echo [LAUNCHER] --players takes a number from 1 to 4.
     exit /b 2
 )
-if not "%PLAYERS%"=="1" (
-    for %%A in (!PASS!) do (
-        if /i "%%~A"=="--bot" (
-            echo [LAUNCHER] --bot cannot be combined with --players: the extra windows are guests and a guest runs no bots. Use start_game.bat --bot 1:medium for a game against a bot, or --host --bot 2:medium to let others join.
-            exit /b 2
-        )
-    )
+if not "!PLAYERS!"=="1" if "!HAS_BOT!"=="1" (
+    echo [LAUNCHER] --bot cannot be combined with --players: the extra windows are guests and a guest runs no bots. Use start_game.bat --bot 1:medium for a game against a bot, or --host --bot 2:medium to let others join.
+    exit /b 2
 )
 
-set "PORT=%ANTS_PORT%"
-if "%PORT%"=="" set "PORT=4001"
+set "PORT="
+if defined ANTS_PORT set "PORT=!ANTS_PORT!"
+if not defined PORT set "PORT=4001"
+set "PORT_CHECK=!PORT!"
+for %%D in (0 1 2 3 4 5 6 7 8 9) do if defined PORT_CHECK set "PORT_CHECK=!PORT_CHECK:%%D=!"
+if defined PORT_CHECK (
+    echo [LAUNCHER] ANTS_PORT must be a port number from 1 to 65535.
+    exit /b 2
+)
+:strip_port_zeros
+if "!PORT:~0,1!"=="0" if not "!PORT!"=="0" (
+    set "PORT=!PORT:~1!"
+    goto strip_port_zeros
+)
+if not "!PORT:~5,1!"=="" (
+    echo [LAUNCHER] ANTS_PORT must be a port number from 1 to 65535.
+    exit /b 2
+)
+set /a "PORT_NUM=PORT"
+if !PORT_NUM! lss 1 (
+    echo [LAUNCHER] ANTS_PORT must be a port number from 1 to 65535.
+    exit /b 2
+)
+if !PORT_NUM! gtr 65535 (
+    echo [LAUNCHER] ANTS_PORT must be a port number from 1 to 65535.
+    exit /b 2
+)
+set "PORT=!PORT_NUM!"
+
+set "PASS="
+for /l %%I in (1,1,!ARGC!) do (
+    set "A=!ARG_%%I!"
+    call :append_pass
+)
 set "BIN=build\src\ants_app\Release\ants.exe"
 
-if "%DRYRUN%"=="1" goto plan
+if "!DRYRUN!"=="1" goto plan
 
 where cmake >nul 2>nul
 if errorlevel 1 (
@@ -97,7 +150,7 @@ cmake --build build --config Release --target ants -j8
 if errorlevel 1 (
     echo [LAUNCHER] Build failed. Please check compiler errors above.
     pause
-    exit /b %errorlevel%
+    exit /b !errorlevel!
 )
 
 echo.
@@ -134,22 +187,22 @@ echo ----------------------------------------------------------------------
 echo.
 
 :plan
-if "%PLAYERS%"=="1" (
-    if "%DRYRUN%"=="1" (
-        echo %BIN%!PASS!
+if "!PLAYERS!"=="1" (
+    if "!DRYRUN!"=="1" (
+        echo !BIN!!PASS!
         exit /b 0
     )
     call :probe_local_dev
     echo [LAUNCHER] Starting Ants...
     echo.
-    "%BIN%"!PASS!
+    "!BIN!"!PASS!
     exit /b !errorlevel!
 )
 
 rem four different names, drawn at random
 set "NAMES=Antonio Buzz Clover Dot Ember Flick Granite Hazel Inky Juniper Kip Lumen Mortimer Nettle Oakley Pebble Quill Rusty Sprig Tango Umber Velvet Wren Zest"
 set /a COUNT=0
-for %%N in (%NAMES%) do (
+for %%N in (!NAMES!) do (
     set /a COUNT+=1
     set "NAME!COUNT!=%%N"
 )
@@ -169,7 +222,7 @@ set "COLOR1=Red"
 set "COLOR2=Blue"
 set "COLOR3=Black"
 set "GRID=2x2"
-if "%PLAYERS%"=="2" set "GRID=2x1"
+if "!PLAYERS!"=="2" set "GRID=2x1"
 
 rem The cell of window N (= seat N) in the grid; --cell counts row by row, 0 = top left (1 top right, 2 bottom left, 3 bottom right of the 2 x 2 grid).
 rem Four windows lie by color, the way the four hills lie on the Small and Treasure maps (the same as the games of web/lobby.html):
@@ -181,27 +234,48 @@ set "CELL0=0"
 set "CELL1=1"
 set "CELL2=2"
 set "CELL3=3"
-if "%PLAYERS%"=="4" (
+if "!PLAYERS!"=="4" (
     set "CELL0=1"
     set "CELL1=2"
     set "CELL2=3"
     set "CELL3=0"
 )
 
-if "%DRYRUN%"=="1" (
-    for /l %%N in (0,1,%PLAYERS%) do if %%N lss %PLAYERS% call :window %%N echo
+if "!DRYRUN!"=="1" (
+    for /l %%N in (0,1,!PLAYERS!) do if %%N lss !PLAYERS! call :window %%N echo
     exit /b 0
 )
 
-echo [LAUNCHER] %PLAYERS% players in one match on this machine (room on port %PORT%):
-for /l %%N in (0,1,%PLAYERS%) do if %%N lss %PLAYERS% echo    window %%N: !COLOR%%N!, !PICK%%N!
+echo [LAUNCHER] !PLAYERS! players in one match on this machine (room on port !PORT!):
+for /l %%N in (0,1,!PLAYERS!) do if %%N lss !PLAYERS! echo    window %%N: !COLOR%%N!, !PICK%%N!
 echo    (window 0 is the host: choose the map and press START there)
 echo.
 
 call :window 0 start
 rem the guests connect when the room is open: the host needs a moment to make its window and listen
 ping -n 3 127.0.0.1 >nul
-for /l %%N in (1,1,%PLAYERS%) do if %%N lss %PLAYERS% call :window %%N start
+for /l %%N in (1,1,!PLAYERS!) do if %%N lss !PLAYERS! call :window %%N start
+exit /b 0
+
+rem :append_pass - appends !A! to PASS, quoting it if empty or containing spaces or cmd metacharacters
+:append_pass
+set "NEEDS_QUOTE=0"
+if not defined A set "NEEDS_QUOTE=1"
+if "!NEEDS_QUOTE!"=="0" if not "!A: =!"=="!A!" set "NEEDS_QUOTE=1"
+if "!NEEDS_QUOTE!"=="0" if not "!A:&=!"=="!A!" set "NEEDS_QUOTE=1"
+if "!NEEDS_QUOTE!"=="0" if not "!A:|=!"=="!A!" set "NEEDS_QUOTE=1"
+if "!NEEDS_QUOTE!"=="0" if not "!A:<=!"=="!A!" set "NEEDS_QUOTE=1"
+if "!NEEDS_QUOTE!"=="0" if not "!A:>=!"=="!A!" set "NEEDS_QUOTE=1"
+if "!NEEDS_QUOTE!"=="0" if not "!A:^=!"=="!A!" set "NEEDS_QUOTE=1"
+if "!NEEDS_QUOTE!"=="0" if not "!A:(=!"=="!A!" set "NEEDS_QUOTE=1"
+if "!NEEDS_QUOTE!"=="0" if not "!A:)=!"=="!A!" set "NEEDS_QUOTE=1"
+if "!NEEDS_QUOTE!"=="0" if not "!A:;=!"=="!A!" set "NEEDS_QUOTE=1"
+if "!NEEDS_QUOTE!"=="0" if not "!A:,=!"=="!A!" set "NEEDS_QUOTE=1"
+if "!NEEDS_QUOTE!"=="1" (
+    set "PASS=!PASS! "!A!""
+) else (
+    set "PASS=!PASS! !A!"
+)
 exit /b 0
 
 rem :window N echo|start - the command line of window N: window 0 opens the room on this machine only, the others join it and ask for their own color
@@ -210,26 +284,24 @@ set "WN=%~1"
 set "WNAME=!PICK%WN%!"
 set "WCOLOR=!COLOR%WN%!"
 set "WCELL=!CELL%WN%!"
-set "WARGS=--name !WNAME! --title "Ants - !WCOLOR! (!WNAME!)" --grid %GRID% --cell !WCELL! --audio-focus --no-lan"
-if "%WN%"=="0" (
-    set "WARGS=!WARGS! --host %PORT% --loopback"
+set "WARGS=--name !WNAME! --title "Ants - !WCOLOR! (!WNAME!)" --grid !GRID! --cell !WCELL! --audio-focus --no-lan"
+if "!WN!"=="0" (
+    set "WARGS=!WARGS! --host !PORT! --loopback"
 ) else (
-    set "WARGS=!WARGS! --join 127.0.0.1:%PORT% --seat %WN%"
+    set "WARGS=!WARGS! --join 127.0.0.1:!PORT! --seat !WN!"
 )
 set "WARGS=!WARGS!!PASS!"
 if "%~2"=="echo" (
-    echo %BIN% !WARGS!
+    echo !BIN! !WARGS!
 ) else (
-    start "Ants - !WCOLOR!" "%BIN%" !WARGS!
+    start "Ants - !WCOLOR!" "!BIN!" !WARGS!
 )
 exit /b 0
 
 rem :probe_local_dev - dev launcher helper: if a local Ants dev stack is serving /dev/health on 127.0.0.1:8080 and no explicit server/mode flag was given, pass --server ws://127.0.0.1:8080/ws
 :probe_local_dev
-if "%ANTS_NO_LOCAL_DEV%"=="1" exit /b 0
-for %%A in (!PASS!) do (
-    for %%O in (--server --join-url --host --join --headless) do if /i "%%~A"=="%%O" exit /b 0
-)
+if "!ANTS_NO_LOCAL_DEV!"=="1" exit /b 0
+if "!LOCAL_DEV_SKIP!"=="1" exit /b 0
 where curl.exe >nul 2>nul
 if errorlevel 1 exit /b 0
 curl.exe -fsS --connect-timeout 0.5 --max-time 0.5 http://127.0.0.1:8080/dev/health 2>nul | findstr /c:"\"ok\":true" | findstr /c:"\"webSource\"" >nul 2>nul

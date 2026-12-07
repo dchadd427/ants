@@ -479,11 +479,10 @@ def _load_metadata_entries(repo_root: Path) -> Tuple[List[Dict[str, Any]], Dict[
                 )
             t4_entries.append({"id": int(anim["id"]), "name": str(anim["name"]), "subitems": subs})
         return t4_entries, sprite_dims
-    try:
-        from .export_demo_maps import _load_t4_entries
-    except ImportError:
-        from export_demo_maps import _load_t4_entries  # type: ignore
-    return list(_load_t4_entries()), {}
+    raise FileNotFoundError(
+        f"Missing standalone animation metadata: {meta_path} "
+        "(generate with `python3 tools/export_anim_meta.py`)"
+    )
 
 
 def _build_terrain_entries(repo_root: Path) -> Dict[str, bytes]:

@@ -73,6 +73,32 @@ test('validMapName and percentEncodeMapName enforce strict protocol map rules', 
   assert.equal(validMapName('not_a_map.txt'), false);
   assert.equal(validMapName('a'.repeat(61) + '.lvl'), false); // 65 chars > 64
 
+  // Windows reserved device names & leading/trailing whitespace
+  for (const bad of [
+    'CON.lvl',
+    'con.LVL',
+    'PRN.lvl',
+    'AUX.lvl',
+    'NUL.lvl',
+    'COM1.lvl',
+    'COM9.LVL',
+    'LPT1.lvl',
+    'LPT9.lvl',
+    'CON .lvl',
+    'NUL.extra.lvl',
+    ' leading.lvl',
+    'trailing.lvl ',
+    '   .lvl',
+  ]) {
+    assert.equal(validMapName(bad), false, `expected validMapName("${bad}") to be false`);
+  }
+  // Existing valid community map names with internal spaces remain accepted
+  assert.equal(validMapName('Lero .lvl'), true);
+
+  // headOfReplay rejects overlong map name field (>64 bytes)
+  const overlongRep = buildSyntheticReplay('a'.repeat(65) + '.lvl', '');
+  assert.equal(headOfReplay(overlongRep), null);
+
   assert.equal(percentEncodeMapName('Ant Arena #1.lvl'), 'Ant%20Arena%20%231.lvl');
   assert.equal(percentEncodeMapName('TREASURE.LVL'), 'TREASURE.LVL');
 });
@@ -206,6 +232,20 @@ test('ensureMapAvailable checks local dirs first, downloads missing maps atomica
     });
     assert.equal(traversalRes.ok, false);
     assert.equal(traversalRes.source, 'invalid');
+
+    // 5. Rejects HTTP 30x redirects (redirect: 'error')
+    let sawRedirectError = false;
+    const redirectRes = await ensureMapAvailable('RedirectTrap.lvl', baseUrl, {
+      searchDirs: [],
+      cacheDir,
+      tries: 1,
+      fetchImpl: async (_url, init) => {
+        sawRedirectError = Boolean(init && init.redirect === 'error');
+        throw new TypeError('redirect blocked');
+      },
+    });
+    assert.equal(sawRedirectError, true, 'downloadMapBytes must set redirect: error');
+    assert.equal(redirectRes.ok, false);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tmpDir, { recursive: true, force: true });

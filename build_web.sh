@@ -33,14 +33,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_DIR="${SCRIPT_DIR}/build_web"
 DIST_DIR="${SCRIPT_DIR}/dist"
 
-if [ -f "${SCRIPT_DIR}/tools/ant_models/build_game_pack.py" ] && ( \
-   [ ! -s "${SCRIPT_DIR}/assets/models_3d/manifest_3d.json" ] || \
-   [ ! -s "${SCRIPT_DIR}/assets/models_3d/textures_3d.pack" ] || \
-   [ ! -s "${SCRIPT_DIR}/assets/models_3d/ants_3d.pack" ] || \
-   [ ! -s "${SCRIPT_DIR}/assets/models_3d/items_3d.pack" ] || \
-   [ ! -s "${SCRIPT_DIR}/assets/models_3d/terrain_3d.pack" ] ); then
-    echo "==> Building 3D model packs (assets/models_3d)..."
-    (cd "${SCRIPT_DIR}" && python3 -m tools.ant_models.build_game_pack --out assets/models_3d --quiet)
+if [ -f "${SCRIPT_DIR}/tools/build_3d_packs_private.sh" ]; then
+    bash "${SCRIPT_DIR}/tools/build_3d_packs_private.sh"
 fi
 
 echo "==> Configuring CMake with Emscripten..."

@@ -1,6 +1,7 @@
 (function (root) {
   'use strict';
 
+  const APP_VERSION = '0.24.3';
   const DEFAULT_SERVER_URL = 'https://beta.playants.org';
   const IS_HTTP_ORIGIN = Boolean(root.location && /^https?:$/i.test(root.location.protocol) && root.location.origin);
   const WEB_SERVER_URL = IS_HTTP_ORIGIN ? root.location.origin.replace(/\/+$/, '') : DEFAULT_SERVER_URL;
@@ -101,9 +102,19 @@
     const isOriginal = raw.original === true;
     const maker = typeof raw.maker === 'string' ? raw.maker : '';
     const rawThumb = typeof raw.thumb === 'string' ? raw.thumb.trim() : '';
-    const resolvedThumb = rawThumb
-      ? (/^https?:\/\//i.test(rawThumb) ? rawThumb : (rawThumb.startsWith('/') && baseUrl ? `${baseUrl}${rawThumb}` : rawThumb))
-      : '';
+    let resolvedThumb = '';
+    if (rawThumb) {
+      if (/^https?:\/\//i.test(rawThumb)) {
+        try {
+          const parsedThumb = new URL(rawThumb);
+          if (!parsedThumb.username && !parsedThumb.password) {
+            resolvedThumb = parsedThumb.href;
+          }
+        } catch (_err) {}
+      } else if (/^\/(?!\/)/.test(rawThumb)) {
+        resolvedThumb = baseUrl ? `${baseUrl}${rawThumb}` : rawThumb;
+      }
+    }
     const preview3d = baseUrl ? `${baseUrl}/maps/previews_3d/${encodeURIComponent(file)}` : resolvedThumb;
     return {
       file,
@@ -216,8 +227,15 @@
     const slot = Number.isInteger(slotNumber) && slotNumber >= 1 ? slotNumber : 1;
     if (!isPrivate) return `room-${slot}`;
     const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+    const maxUnbiased = Math.floor(256 / chars.length) * chars.length;
+    const buf = new Uint8Array(24);
     let suffix = '';
-    for (let i = 0; i < 6; i++) suffix += chars[Math.floor(Math.random() * chars.length)];
+    while (suffix.length < 12) {
+      root.crypto.getRandomValues(buf);
+      for (let i = 0; i < buf.length && suffix.length < 12; i++) {
+        if (buf[i] < maxUnbiased) suffix += chars[buf[i] % chars.length];
+      }
+    }
     return `p${slot}-${suffix}`;
   }
 
@@ -369,7 +387,7 @@
           serverUrl: WEB_SERVER_URL,
           devMode: IS_LOCAL_WEB_DEV,
           devUser,
-          appVersion: '0.1.0',
+          appVersion: APP_VERSION,
           gameRunning: false,
         };
       },
@@ -401,6 +419,7 @@
         if (clean.theme !== undefined) clean.theme = normalizeTheme(clean.theme);
         delete clean.serverUrl;
         delete clean.devMode;
+        delete clean.gameBinaryPath;
         const saved = writeJsonStorage(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS, clean);
         saved.theme = normalizeTheme(saved.theme);
         saved.serverUrl = WEB_SERVER_URL;
@@ -597,7 +616,6 @@
         root.location.href = localUrl;
         return { ok: true, mode: 'browser', url: localUrl };
       },
-      async pickBinary() { return { canceled: true, path: '' }; },
       async loginDiscord() {
         const loginUrl = `${WEB_SERVER_URL}/hub/login?next=home`;
         const popup = root.open(loginUrl, 'ants_discord_login', 'width=520,height=740,menubar=no,toolbar=no,status=no');
@@ -622,7 +640,7 @@
         } catch (_err) {}
         return { ok: true };
       },
-      async checkForUpdates() { return { ok: true, status: 'dev', version: '0.1.0' }; },
+      async checkForUpdates() { return { ok: true, status: 'dev', version: APP_VERSION }; },
       async installUpdate() { return { ok: false, error: 'Desktop updates require the installed client.' }; },
       onUpdaterStatus() { return () => {}; },
       onGameStatus(callback) {
@@ -633,7 +651,6 @@
       onDeeplinkJoin(callback) {
         return subscribeDeeplinkEvent(callback);
       },
-      windowControl() {},
     };
   }
 
@@ -662,27 +679,21 @@
       installUpdate: () => (typeof bridge.installUpdate === 'function' ? bridge.installUpdate() : Promise.resolve({ ok: false })),
       onUpdaterStatus: (callback) => (typeof bridge.onUpdaterStatus === 'function' ? bridge.onUpdaterStatus(callback) : () => {}),
       launchGame: (options) => bridge.launchGame(options),
-      pickBinary: () => bridge.pickBinary(),
       onGameStatus: (callback) => bridge.onGameStatus(callback),
       onDeeplinkJoin: (callback) => {
         if (typeof callback !== 'function') return () => {};
-        const unsubEvent = subscribeDeeplinkEvent(callback);
-        const unsubIpc = typeof bridge.onDeeplinkJoin === 'function'
+        return typeof bridge.onDeeplinkJoin === 'function'
           ? bridge.onDeeplinkJoin((payload) => {
               const room = typeof payload === 'string' ? payload : payload && typeof payload.room === 'string' ? payload.room : '';
               if (room) callback(room);
             })
           : () => {};
-        return () => {
-          unsubEvent();
-          unsubIpc();
-        };
       },
-      windowControl: (action) => (typeof bridge.windowControl === 'function' ? bridge.windowControl(action) : undefined),
     };
   }
 
   const adapter = HAS_ELECTRON_BRIDGE ? createElectronAdapter(root.antsBridge) : createWebBridge();
+  adapter.APP_VERSION = APP_VERSION;
   adapter.computeLobbyPool = computeLobbyPool;
   adapter.parseRoomSlot = parseRoomSlot;
   adapter.roomCodeForSlot = roomCodeForSlot;

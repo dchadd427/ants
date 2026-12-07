@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 
 #include "ants_net/mbedtls_include.hpp"
 
@@ -22,6 +23,11 @@ bool crypto_ready() {
     return ok;
 }
 
+std::mutex& roots_mutex() {
+    static std::mutex m;
+    return m;
+}
+
 // Where the roots come from: the platform, or the function that a test gave
 std::function<std::vector<RootBlob>()>& roots_source() {
     static std::function<std::vector<RootBlob>()> source;
@@ -32,6 +38,15 @@ std::function<bool(const std::vector<std::string>&)>& root_primer() {
     return primer;
 }
 
+std::vector<RootBlob> load_root_blobs() {
+    std::function<std::vector<RootBlob>()> source;
+    {
+        std::lock_guard<std::mutex> lock(roots_mutex());
+        source = roots_source();
+    }
+    return source ? source() : read_system_roots();
+}
+
 // The parsed roots of the system's store, read once (and again after reload_system_roots(): a link that is being made keeps the chain that it started with, which it holds by shared pointer)
 struct SystemChain {
     std::vector<RootBlob> blobs;
@@ -39,7 +54,7 @@ struct SystemChain {
     size_t count{0};
     SystemChain() {
         mbedtls_x509_crt_init(&chain);
-        blobs = roots_source() ? roots_source()() : read_system_roots();
+        blobs = load_root_blobs();
         for (const RootBlob& b : blobs) add_blob(chain, b);
         for (const mbedtls_x509_crt* c = &chain; c != nullptr; c = c->next) {
             if (c->raw.p != nullptr) ++count;
@@ -66,9 +81,14 @@ std::shared_ptr<const SystemChain>& chain_slot() {
 }
 
 std::shared_ptr<const SystemChain> system_chain() {
-    std::shared_ptr<const SystemChain>& slot = chain_slot();
-    if (!slot) slot = std::make_shared<const SystemChain>();
-    return slot;
+    {
+        std::lock_guard<std::mutex> lock(roots_mutex());
+        if (chain_slot()) return chain_slot();
+    }
+    auto built = std::make_shared<const SystemChain>();
+    std::lock_guard<std::mutex> lock(roots_mutex());
+    if (!chain_slot()) chain_slot() = std::move(built);
+    return chain_slot();
 }
 
 // The suites that are offered: authenticated encryption only (TLS 1.3, and TLS 1.2 with AES-GCM or ChaCha20-Poly1305 over ECDHE). The library's own list holds suites with a CBC mode and a SHA-1 MAC, CCM_8, Camellia and ARIA
@@ -370,17 +390,29 @@ std::vector<std::string> TlsClient::presented_chain() const {
 
 bool prime_system_roots(const std::vector<std::string>& chain_der) {
     if (chain_der.empty()) return false;
-    return root_primer() ? root_primer()(chain_der) : prime_platform_roots(chain_der);
+    std::function<bool(const std::vector<std::string>&)> primer;
+    {
+        std::lock_guard<std::mutex> lock(roots_mutex());
+        primer = root_primer();
+    }
+    return primer ? primer(chain_der) : prime_platform_roots(chain_der);
 }
 
-void reload_system_roots() { chain_slot().reset(); }
+void reload_system_roots() {
+    std::lock_guard<std::mutex> lock(roots_mutex());
+    chain_slot().reset();
+}
 
 void set_system_roots_source_for_test(std::function<std::vector<RootBlob>()> source) {
+    std::lock_guard<std::mutex> lock(roots_mutex());
     roots_source() = std::move(source);
-    reload_system_roots();
+    chain_slot().reset();
 }
 
-void set_root_primer_for_test(std::function<bool(const std::vector<std::string>&)> primer) { root_primer() = std::move(primer); }
+void set_root_primer_for_test(std::function<bool(const std::vector<std::string>&)> primer) {
+    std::lock_guard<std::mutex> lock(roots_mutex());
+    root_primer() = std::move(primer);
+}
 
 size_t system_root_count() { return crypto_ready() ? system_chain()->count : 0; }
 

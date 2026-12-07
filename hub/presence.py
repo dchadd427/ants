@@ -30,6 +30,7 @@ REFUSED = "here"                                        # the code of the `err` 
 ROOM_CODE = re.compile(r"[a-z0-9_-]{1,32}\Z")           # (the codes that the game server makes for a room: lower case, the page's own rule)
 MAP_FILE = re.compile(r"[ -~]{5,64}\Z")                 # (a map's file name as the game takes it, net::valid_map_name: printable ASCII, 5 to 64 characters; double spaces and dots are fine)
 NOT_IN_A_FILE_NAME = frozenset('/\\:*?"<>|')
+RESERVED_WINDOWS_NAMES = frozenset(("CON", "PRN", "AUX", "NUL") + tuple("COM%d" % i for i in range(1, 10)) + tuple("LPT%d" % i for i in range(1, 10)))
 
 Room = collections.namedtuple("Room", "code map n of seq")        # the room that a page that waits in one is in, as it told the hub for invitations (docs/HUB_PEOPLE.md): never in the list, never to a page, only in an invitation's alert
 Where = collections.namedtuple("Where", "at map n of pub code seq priv solo", defaults=(False, False))       # priv: the page said the room or match is private (a fact and nothing else); solo: a game against the computer (no room)
@@ -40,8 +41,10 @@ def whole(value, low, high):
 
 
 def map_file(value):
-    """The file name if the game takes it as the name of a map (net::valid_map_name: printable ASCII, 5 to 64 characters, none of / \\ : * ? " < > |, no leading dot, ending in .lvl or .LVL), else None."""
+    """The file name if the game takes it as the name of a map (net::valid_map_name: printable ASCII, 5 to 64 characters, none of / \\ : * ? " < > |, no leading dot, no Windows reserved device name, ending in .lvl or .LVL), else None."""
     if not isinstance(value, str) or not MAP_FILE.match(value) or NOT_IN_A_FILE_NAME & set(value) or value[0] == "." or not value.endswith((".lvl", ".LVL")):
+        return None
+    if value.partition(".")[0].strip().upper() in RESERVED_WINDOWS_NAMES:
         return None
     return value
 

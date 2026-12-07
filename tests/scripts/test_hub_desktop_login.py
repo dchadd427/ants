@@ -13,13 +13,33 @@ sys.path.insert(0, REPO)
 sys.path.insert(0, HERE)
 import hub_client as hc  # noqa: E402
 from hub import namepass as namepassmod  # noqa: E402
+from hub.store import StoreError  # noqa: E402
+from login_flow import Visitor  # noqa: E402
 from test_hub_login import LoginTest, OLD, you_without_the_key  # noqa: E402
 
 GATE_SECRET = "desktop-test-gate-secret-0123456789abcdef"
 
 
 class TheDesktopHandoff(LoginTest):
-    env = {"ANTS_ADMIN_GATE_SECRET": GATE_SECRET}
+    env = {"ANTS_ADMIN_GATE_SECRET": GATE_SECRET, "ANTS_HUB_AI_KEYS": "on"}
+
+    def setUp(self):
+        super().setUp()
+        orig_authorize = self.fake.authorize
+
+        def authorize_with_consent(h, query):
+            q = dict(urllib.parse.parse_qsl(query))
+            if q.get("prompt") == "consent":
+                rewritten = urllib.parse.urlencode([(k, "none" if k == "prompt" else v) for k, v in urllib.parse.parse_qsl(query)])
+                prev = self.fake.consent
+                self.fake.consent = True
+                try:
+                    return orig_authorize(h, rewritten)
+                finally:
+                    self.fake.consent = prev
+            return orig_authorize(h, query)
+
+        self.fake.authorize = authorize_with_consent
 
     def desktop_call(self, method, path, body=None, headers=None, address="198.51.100.77"):
         pairs = [("X-Client-Address", address)]
@@ -33,34 +53,77 @@ class TheDesktopHandoff(LoginTest):
             pairs.append(("Content-Length", str(len(raw))))
         return hc.request(self.rig.port, method, path, pairs, body=raw, send_length=(body is None and method == "POST"))
 
+    def browser_post(self, visitor, path, form, origin=hc.SITE, site="same-origin", content_type="application/x-www-form-urlencoded", cookies=True):
+        raw = urllib.parse.urlencode(form).encode("ascii") if isinstance(form, dict) else form
+        pairs = []
+        if visitor.address:
+            pairs.append(("X-Client-Address", visitor.address))
+        if cookies and visitor.jar.header():
+            pairs.append(("Cookie", visitor.jar.header()))
+        if site is not None:
+            pairs.append(("Sec-Fetch-Site", site))
+        if origin is not None:
+            pairs.append(("Origin", origin))
+        if content_type is not None:
+            pairs.append(("Content-Type", content_type))
+        pairs.append(("Content-Length", str(len(raw))))
+        r = hc.request(self.rig.port, "POST", path, pairs, body=raw, send_length=False)
+        visitor.jar.update(r)
+        return r
+
     def start_desktop(self, address="198.51.100.77"):
         r = self.desktop_call("POST", "/hub/desktop/start", address=address)
         self.assertEqual(r.status, 200, r.text())
         return json.loads(r.body)
 
-    def complete_in_browser(self, login_url, visitor=None):
-        v = visitor or self.visitor()
+    def open_confirm_page(self, login_url, visitor=None, address="198.51.100.77"):
+        v = visitor or Visitor(self.rig.port, self.fake, address=address)
         parts = urllib.parse.urlsplit(login_url)
-        step1 = v.call("GET", parts.path + "?" + parts.query, site="none")
-        self.assertEqual(step1.status, 302, step1.text())
-        back = v.at_discord(step1.get("location"))
+        page = v.call("GET", parts.path + "?" + parts.query, site="none")
+        return v, page
+
+    def extract_confirm_form(self, html):
+        code_m = re.search(r'name="code"\s+value="([0-9a-f]{32})"', html)
+        csrf_m = re.search(r'name="csrf"\s+value="([0-9a-f]{32})"', html)
+        self.assertIsNotNone(code_m, html)
+        self.assertIsNotNone(csrf_m, html)
+        return code_m.group(1), csrf_m.group(1)
+
+    def complete_in_browser(self, login_url, user_code=None, visitor=None, address="198.51.100.77"):
+        v, page = self.open_confirm_page(login_url, visitor=visitor, address=address)
+        self.assertEqual(page.status, 200, page.text())
+        html = page.text()
+        if user_code is not None:
+            self.assertIn(user_code, html)
+        self.assertIn("form-action 'self'", page.get("content-security-policy"))
+        self.assertEqual(page.get("x-frame-options"), "DENY")
+        self.assertEqual(page.get("cache-control"), "no-store")
+        code, csrf = self.extract_confirm_form(html)
+        step2 = self.browser_post(v, "/hub/login/confirm", {"code": code, "csrf": csrf})
+        self.assertEqual(step2.status, 302, step2.text())
+        loc = step2.get("location")
+        self.assertIn("prompt=consent", loc)
+        self.assertNotIn("prompt=none", loc)
+        back = v.at_discord(loc)
         return v, v.callback(back)
 
     def test_full_desktop_handoff_protocol29_pass_and_bearer_ws(self):
-        started = self.start_desktop()
+        # Existing browser login cookie must not be overwritten or revoked by desktop handoff
+        browser_user = self.member((OLD, "maple.leaf"))
+        browser_cookie_before = browser_user.jar.header()
+        addr = browser_user.address
+
+        started = self.start_desktop(address=addr)
         self.assertRegex(started["poll_token"], r"^[0-9a-f]{64}$")
+        self.assertRegex(started["user_code"], r"^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$")
         self.assertEqual(started["expires_in"], 300)
         self.assertTrue(started["login_url"].startswith(hc.SITE + "/hub/login?desktop="))
 
         # Pending before browser callback
-        pending = self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]})
+        pending = self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]}, address=addr)
         self.assertEqual((pending.status, json.loads(pending.body)), (200, {"done": False}))
 
-        # Existing browser login cookie must not be overwritten or revoked by desktop handoff
-        browser_user = self.member((OLD, "maple.leaf"))
-        browser_cookie_before = browser_user.jar.header()
-
-        _, done_page = self.complete_in_browser(started["login_url"], visitor=browser_user)
+        _, done_page = self.complete_in_browser(started["login_url"], user_code=started["user_code"], visitor=browser_user, address=addr)
         self.assertEqual(done_page.status, 200)
         self.assertIn("Signed in", done_page.text())
         self.assertIn("return to Ants", done_page.text())
@@ -68,7 +131,7 @@ class TheDesktopHandoff(LoginTest):
         self.assertEqual(browser_user.jar.header(), browser_cookie_before)
 
         # Single-use poll returns session token + you + Protocol 29 name_pass
-        picked = self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]})
+        picked = self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]}, address=addr)
         self.assertEqual(picked.status, 200, picked.text())
         data = json.loads(picked.body)
         self.assertTrue(data["done"])
@@ -85,11 +148,11 @@ class TheDesktopHandoff(LoginTest):
         self.assertTrue(expected_maker.check("maple.leaf", data["play"]["pass"], int(exp_str) - namepassmod.SECONDS))
 
         # Second poll with same poll_token must fail 404 (single-use wiped)
-        replay = self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]})
+        replay = self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]}, address=addr)
         self.assertEqual(replay.status, 404)
 
         # GET /hub/desktop/me validates Bearer and refreshes play.pass
-        me = self.desktop_call("GET", "/hub/desktop/me", headers={"Authorization": "Bearer " + token})
+        me = self.desktop_call("GET", "/hub/desktop/me", headers={"Authorization": "Bearer " + token}, address=addr)
         self.assertEqual(me.status, 200)
         me_data = json.loads(me.body)
         self.assertEqual(me_data["login"], True)
@@ -122,18 +185,153 @@ class TheDesktopHandoff(LoginTest):
         self.assertIsNone(browser_bearer.recv_json()["you"])
 
         # POST /hub/desktop/logout revokes session and closes desktop socket cleanly
-        out = self.desktop_call("POST", "/hub/desktop/logout", headers={"Authorization": "Bearer " + token})
+        out = self.desktop_call("POST", "/hub/desktop/logout", headers={"Authorization": "Bearer " + token}, address=addr)
         self.assertEqual((out.status, json.loads(out.body)), (200, {"ok": True}))
         self.assertEqual(desktop.expect_close(3), 1000)
-        self.assertEqual(self.desktop_call("GET", "/hub/desktop/me", headers={"Authorization": "Bearer " + token}).status, 401)
+        self.assertEqual(self.desktop_call("GET", "/hub/desktop/me", headers={"Authorization": "Bearer " + token}, address=addr).status, 401)
         # Browser session stays alive!
         self.assertEqual(browser_user.call("GET", "/hub/me").status, 200)
         self.assertIsNotNone(json.loads(browser_user.call("GET", "/hub/me").body)["you"])
 
         # Zero secrets or raw tokens in logs
         logs = self.rig.log_text.getvalue()
-        for secret in (token, started["poll_token"], GATE_SECRET, data["play"]["pass"], "maple.leaf"):
+        for secret in (token, started["poll_token"], started["user_code"], GATE_SECRET, data["play"]["pass"], "maple.leaf"):
             self.assertNotIn(secret, logs)
+
+    def test_desktop_confirmation_blocks_one_click_cross_ip_replay_and_csrf(self):
+        addr = "198.51.100.90"
+        other = "198.51.100.91"
+        started = self.start_desktop(address=addr)
+
+        # 1-click GET /hub/login?desktop= renders confirmation HTML (never auto-redirects to Discord)
+        v, page = self.open_confirm_page(started["login_url"], address=addr)
+        self.assertEqual(page.status, 200)
+        self.assertIn(started["user_code"], page.text())
+        self.assertIsNone(page.get("location"))
+        self.assertEqual(self.fake.requests, [])
+        still_pending = self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]}, address=addr)
+        self.assertEqual((still_pending.status, json.loads(still_pending.body)), (200, {"done": False}))
+
+        # Cross-IP GET /hub/login?desktop= is refused
+        _, cross_get = self.open_confirm_page(started["login_url"], address=other)
+        self.assert_page(cross_get, 400, "That login has run out")
+
+        # Cross-IP POST /hub/desktop/poll is refused without deleting the real client's poll entry
+        cross_poll = self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]}, address=other)
+        self.assertEqual(cross_poll.status, 404)
+        self.assertEqual(self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]}, address=addr).status, 200)
+
+        code, csrf = self.extract_confirm_form(page.text())
+        # Cross-origin POST /hub/login/confirm is refused 403
+        bad_origin = self.browser_post(v, "/hub/login/confirm", {"code": code, "csrf": csrf}, origin="https://evil.example", site="cross-site")
+        self.assert_page(bad_origin, 403, "Log in from the front page")
+
+        # Wrong CSRF token is refused and consumes that confirm cookie
+        bad_csrf = self.browser_post(v, "/hub/login/confirm", {"code": code, "csrf": "0" * 32})
+        self.assert_page(bad_csrf, 400, "That login has run out")
+
+        # Re-open confirmation page from same IP, then confirm with wrong IP -> refused
+        v_fresh, page2 = self.open_confirm_page(started["login_url"], address=addr)
+        code2, csrf2 = self.extract_confirm_form(page2.text())
+        v_other = Visitor(self.rig.port, self.fake, address=other)
+        v_other.jar.cookies.update(v_fresh.jar.cookies)
+        cross_confirm = self.browser_post(v_other, "/hub/login/confirm", {"code": code2, "csrf": csrf2})
+        self.assert_page(cross_confirm, 400, "That login has run out")
+
+        # Fresh confirm from originating IP succeeds and atomically consumes desktop_code
+        v_ok, page3 = self.open_confirm_page(started["login_url"], address=addr)
+        code3, csrf3 = self.extract_confirm_form(page3.text())
+        ok_confirm = self.browser_post(v_ok, "/hub/login/confirm", {"code": code3, "csrf": csrf3})
+        self.assertEqual(ok_confirm.status, 302, ok_confirm.text())
+        self.assertIn("prompt=consent", ok_confirm.get("location"))
+
+        # Replay of desktop login_url after confirm fails (one-shot code consumed at confirm)
+        _, replay_get = self.open_confirm_page(started["login_url"], address=addr)
+        self.assert_page(replay_get, 400, "That login has run out")
+
+        # Completing callback from another IP fails even with matching OAuth state cookie
+        back = v_ok.at_discord(ok_confirm.get("location"))
+        v_wrong_cb = Visitor(self.rig.port, self.fake, address=other)
+        v_wrong_cb.jar.cookies.update(v_ok.jar.cookies)
+        wrong_cb = v_wrong_cb.callback(back)
+        self.assert_page(wrong_cb, 400, "That login has run out")
+        self.assertEqual(self.token_requests(), [])
+
+    def test_session_scope_isolation_between_web_and_desktop(self):
+        # Mint a web session (as owner/admin candidate) and a desktop session for the same account
+        web_user = self.member((OLD, "maple.leaf"))
+        web_token = web_user.session()
+        self.assertIsNotNone(web_token)
+
+        addr = web_user.address
+        started = self.start_desktop(address=addr)
+        _, done = self.complete_in_browser(started["login_url"], user_code=started["user_code"], address=addr)
+        self.assertEqual(done.status, 200)
+        desktop_token = json.loads(self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]}, address=addr).body)["token"]
+
+        # 1. Desktop token replayed as browser cookie (__Host-ants_hub) MUST be rejected on every web endpoint
+        spoofed_web = Visitor(self.rig.port, self.fake, address=addr)
+        spoofed_web.jar.cookies["__Host-ants_hub"] = desktop_token
+        self.assertIsNone(json.loads(spoofed_web.call("GET", "/hub/me").body)["you"])
+        self.assertEqual(spoofed_web.call("POST", "/hub/forget").status, 401)
+        self.assertEqual(spoofed_web.call("GET", "/hub/admin/gate").status, 401)
+        self.assertEqual(spoofed_web.call("GET", "/hub/admin/api/me").status, 401)
+        self.assertEqual(spoofed_web.call("GET", "/hub/likes/gate").status, 401)
+        self.assertEqual(spoofed_web.call("GET", "/hub/ai/keys").status, 401)
+
+        # Desktop token as Bearer (without browser headers) MUST ALSO be rejected on admin/likes gates
+        self.assertEqual(self.desktop_call("GET", "/hub/admin/gate", headers={"Authorization": "Bearer " + desktop_token}, address=addr).status, 401)
+        self.assertEqual(self.desktop_call("GET", "/hub/likes/gate", headers={"Authorization": "Bearer " + desktop_token}, address=addr).status, 401)
+
+        # Desktop token sent via /hub/logout cookie must NOT revoke the desktop session
+        self.assertEqual(spoofed_web.call("POST", "/hub/logout").status, 200)
+        self.assertEqual(self.desktop_call("GET", "/hub/desktop/me", headers={"Authorization": "Bearer " + desktop_token}, address=addr).status, 200)
+
+        # Browser WS with desktop token as cookie is unauthenticated (reader only)
+        ws_spoof = self.socket(spoofed_web)
+        self.assertIsNone(ws_spoof.welcome["you"])
+
+        # 2. Web cookie token replayed as desktop Bearer MUST be rejected on desktop endpoints and native WS
+        self.assertEqual(self.desktop_call("GET", "/hub/desktop/me", headers={"Authorization": "Bearer " + web_token}, address=addr).status, 401)
+        native_spoof = hc.Client(self.rig.port, origin=None, headers={"Authorization": "Bearer " + web_token})
+        self.clients.append(native_spoof)
+        self.assertTrue(native_spoof.ok)
+        self.assertIsNone(native_spoof.recv_json()["you"])
+
+        # Desktop logout with web token must NOT revoke the web session
+        self.assertEqual(self.desktop_call("POST", "/hub/desktop/logout", headers={"Authorization": "Bearer " + web_token}, address=addr).status, 200)
+        self.assertIsNotNone(json.loads(web_user.call("GET", "/hub/me").body)["you"])
+
+    def test_desktop_poll_preserves_entry_on_store_error_and_expiry_deletes_orphan_session(self):
+        addr = "198.51.100.95"
+        started = self.start_desktop(address=addr)
+        _, done = self.complete_in_browser(started["login_url"], user_code=started["user_code"], address=addr)
+        self.assertEqual(done.status, 200)
+
+        # Transient StoreError during poll returns 503 and preserves poll entry for retry
+        orig_session = self.rig.store.session
+        def fail_once(*args, **kwargs):
+            self.rig.store.session = orig_session
+            raise StoreError("locked")
+        self.rig.call(setattr, self.rig.store, "session", fail_once)
+        busy = self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]}, address=addr)
+        self.assertEqual(busy.status, 503)
+
+        retry = self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]}, address=addr)
+        self.assertEqual(retry.status, 200, retry.text())
+        self.assertTrue(json.loads(retry.body)["done"])
+
+        # Completed desktop login that expires unpicked deletes its orphaned SQLite session
+        addr2 = "198.51.100.96"
+        started2 = self.start_desktop(address=addr2)
+        before_count = len(self.rows("sessions"))
+        _, done2 = self.complete_in_browser(started2["login_url"], user_code=started2["user_code"], address=addr2)
+        self.assertEqual(done2.status, 200)
+        self.assertEqual(len(self.rows("sessions")), before_count + 1)
+        self.tick(65)
+        expired = self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started2["poll_token"]}, address=addr2)
+        self.assertEqual(expired.status, 404)
+        self.assertEqual(len(self.rows("sessions")), before_count)
 
     def test_desktop_routes_reject_browser_headers_bad_inputs_and_enforce_ttls_and_rate_limits(self):
         # Browser headers (Origin, Sec-Fetch-Site, Cookie) rejected 403 on all 4 desktop routes
@@ -158,11 +356,12 @@ class TheDesktopHandoff(LoginTest):
         self.assert_page(bad_code, 400, "That login has run out")
 
         # Pickup TTL expiry (60s) expires completed unpicked desktop login
-        started = self.start_desktop(address="198.51.100.81")
-        _, done_page = self.complete_in_browser(started["login_url"])
+        addr_ttl = "198.51.100.81"
+        started = self.start_desktop(address=addr_ttl)
+        _, done_page = self.complete_in_browser(started["login_url"], user_code=started["user_code"], address=addr_ttl)
         self.assertEqual(done_page.status, 200)
         self.tick(65)
-        expired = self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]}, address="198.51.100.81")
+        expired = self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]}, address=addr_ttl)
         self.assertEqual(expired.status, 404)
 
         # Rate limit on /hub/desktop/start (10 burst per IP)

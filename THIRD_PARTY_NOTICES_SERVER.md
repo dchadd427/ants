@@ -17,3 +17,15 @@ file stays here, with the server. The same rule holds: the licence text of each 
 
 - Used by: the chat hub's image (`Dockerfile.hub`, `hub/geodata.py`), which fetches the monthly list from <https://download.db-ip.com/free/> when it is built and turns it into a small file; never at run time, never by the game or the web page. Without the file every country is unknown.
 - Licence: Creative Commons Attribution 4.0 International (CC BY 4.0, <https://creativecommons.org/licenses/by/4.0/>). The credit that it asks for, "IP Geolocation by DB-IP" with a link to <https://db-ip.com>, is on the site's Legal page. The data is not in the repository, and no address is kept by the counter (`docs/ANALYTICS.md`).
+
+### Pillow (image conversion and 3D preview rendering)
+
+- Used by: the chat image converter (`Dockerfile.img`, pinned in `imgconv/requirements.txt`), the 3D asset pack stage (`Dockerfile`), and the server's 3D map thumbnail renderer (`Dockerfile.server`, `python3-pil`).
+- What: Pillow, <https://python-pillow.org/> (fork of PIL).
+- License: MIT-CMU (Historical Permission Notice and Disclaimer / HPND).
+
+### NumPy (3D asset pack build and map preview rendering)
+
+- Used by: the 3D asset pack stage (`Dockerfile`) and the server's 3D map thumbnail renderer (`Dockerfile.server`, `python3-numpy`).
+- What: NumPy, <https://numpy.org/>.
+- License: BSD-3-Clause License.

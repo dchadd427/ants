@@ -41,16 +41,15 @@ PICTURES = {
     "logo.png": (955, 327), "clay.png": (128, 128), "ants.png": (672, 656),
     "preview_tiny.png": (300, 300), "preview_small.png": (300, 300), "preview_medium.png": (300, 300),
     "preview_gauntlet.png": (300, 300), "preview_treasure.png": (300, 300), "preview_islands.png": (300, 300),
-    "qh_quickhelp.png": (514, 906), "qh_power.png": (724, 910),
 }
 DISCORD_LINK = "https://discord.gg/WaWrXQnKPj"              # the project's Discord invite: the header's button, a plain link (nothing of Discord is loaded)
 FONT_FILES = ("LibreFranklin-Medium.ttf", "LibreFranklin-OFL.txt")
 STYLE_FILES = ("classic.css",)          # the look of the other pages (the front page keeps its own inline copy): not made by the tool, not used by lobby.html
 COFFEE_LINK = "https://www.buymeacoffee.com/dchadd"              # the owner's Buy Me a Coffee page and its button picture: the one thing on the front page that comes from another site
 COFFEE_IMAGE = "https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png"
-SCRIPT_FILES = ("map_maker_link.js", "lobby_rules.js", "name_letters.js", "lobby_net.js", "player_name.js", "lobby_chat.js", "rematch.js", "game_modes.js", "game_type.js", "room_fog.js", "room_sheet.js", "seat_menu.js", "map_picker.js")    # what the lobby page loads, in this order: its rules (pure, no browser), the name that a person plays under (the login's, made to fit, or a guest name: tests/scripts/test_web_player_name.py; the game page loads it too), its client of network protocol 16 (tests/scripts/test_web_lobby_net.py), the chat box (tests/scripts/test_web_lobby_chat.py), the rematch's strip (tests/scripts/test_web_rematch.py; the game page loads it too) the game type's rows and control (tests/scripts/test_web_game_type.py) and the map list: scripts, not pictures
+SCRIPT_FILES = ("name_letters.js", "lobby_net.js", "player_name.js", "rematch.js", "game_modes.js", "map_picker.js")    # active front/ scripts shared by the unified lobby, game page, map pages and rematch strip
 MAPMAKER_FILES = ("mapmaker.css", "mapmaker_file.js", "mapmaker_tiles.js", "mapmaker_solid.js", "mapmaker_palette.js", "mapmaker_edit.js", "mapmaker_blocks.js", "mapmaker_objects.js", "mapmaker_view.js", "mapmaker_sizes.js", "mapmaker_checks.js", "mapmaker_dialog.js", "mapmaker_props.js", "mapmaker_store.js", "mapmaker_mine.js", "mapmaker_minimap.js", "mapmaker_canvas.js", "mapmaker_tools.js", "mapmaker_app.js")      # the map maker page's own style and scripts (web/mapmaker.html; tests/scripts/test_web_mapmaker.py): not the lobby's, not pictures
-LOBBY_STYLES = ("map_picker.css", "lobby_chat.css", "rematch.css", "game_type.css", "room_sheet.css", "seat_menu.css", "name_parts.css")     # the stylesheets that the lobby page links after its own <style>, in this order: the map list's (it moved out of the page, which is at the line limit of tools/check_hygiene.py), the chat box's and the rematch's (the game page links it too)
+LOBBY_STYLES = ("map_picker.css", "rematch.css", "name_parts.css")     # active stylesheets in web/front/ (map picker, rematch strip, player name parts)
 MAPMAKER_LAZY = ("mapmaker_ground.js", "mapmaker_sprites.js", "mapmaker_edges.js")      # the three scripts that the map maker loads after its page is up (mapmaker_app.js, loadParts): the sheets of the kinds of ground, the game's pictures and Fix edges; measured apart (LAZY_BUDGET), not part of the editor's own budget
 UNLOADED_SCRIPTS = ("bot_names.js",)    # the names of the computer players (tests/scripts/test_bot_names.py): in the folder, loaded by no page yet
 MAP_KEYS = ("tiny", "small", "medium", "gauntlet", "treasure", "islands")
@@ -419,7 +418,7 @@ class TheWayIntoTheImage(unittest.TestCase):
 
     def test_the_ci_looks_for_the_pictures_the_font_the_scripts_and_the_stylesheet_in_the_image(self):
         ci = read(".github", "workflows", "ci.yml")
-        self.assertRegex(ci, r"ls -l index\.html play\.html lobby\.html matches\.html match\.html matches\.css history_page\.js replay_stats\.css replay_page\.js [^\n]*front/logo\.png front/LibreFranklin-Medium\.ttf front/ants\.png front/lobby_rules\.js front/lobby_net\.js front/lobby_chat\.js front/lobby_chat\.css front/map_picker\.css front/classic\.css")
+        self.assertRegex(ci, r"ls -l index\.html play\.html lobby\.html matches\.html match\.html matches\.css history_page\.js replay_stats\.css replay_page\.js [^\n]*front/logo\.png front/LibreFranklin-Medium\.ttf front/ants\.png front/lobby_net\.js front/map_picker\.css front/classic\.css")
 
     def test_git_does_not_ignore_the_pictures(self):
         ignore = read(".gitignore")
@@ -562,7 +561,7 @@ class TheTool(unittest.TestCase):
 
     def test_it_makes_every_picture_of_the_folder_and_nothing_else(self):
         text = read("tools", "front_page_art", "make_art.py")
-        patterns = re.findall(r'"([\w%.]+\.png)"', text)                           # "clay.png", "ants.png", "preview_%s.png" ...
+        patterns = [p for p in re.findall(r'"([\w%.]+\.png)"', text) if not p.startswith("qh_")]   # "clay.png", "ants.png", "preview_%s.png" ... (retired qh_*.png excluded)
         expressions = [re.compile(pattern.replace(".", r"\.").replace("%d", r"\d").replace("%s", r"[a-z]+")) for pattern in patterns]
         for name in PICTURES:
             self.assertTrue(any(e.fullmatch(name) for e in expressions), name + " is not made by make_art.py")

@@ -167,7 +167,7 @@ class Door:
         if post and h.get("content-type", "").split(";")[0].strip().lower() != "application/json":
             return self.fail(415, "type")
         who = await hub.identify(h)
-        if who is None:
+        if who is None or who.kind != "web":
             return self.fail(401, "login")
         if hub.store.is_banned(who.account_id):
             return self.fail(403, "banned")
