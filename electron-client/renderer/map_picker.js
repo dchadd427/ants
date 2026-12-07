@@ -46,11 +46,33 @@
     throw new Error('AntsMapCatalog must be loaded before AntsMapPicker.');
   }
 
+  const ELECTRON_SAFE_FILE_PREVIEW_RE =
+    /^file:\/\/\/[^\0?#]*(?:\/assets\/ui_3d\/map_previews_3d\/|\/web\/front\/|\/Community-Maps\/previews\/)[^\/\\?#]+\.(?:png|webp|jpg|jpeg)$/i;
+
+  function isElectronContext() {
+    return Boolean(root && typeof root.antsBridge === 'object' && root.antsBridge !== null);
+  }
+
   function isSafeImageUrl(raw) {
     if (typeof raw !== 'string') return false;
     const url = raw.trim();
-    if (!url) return false;
-    if (/^(?:https?:\/\/|file:\/\/|\/|\.\.?\/)/i.test(url)) return true;
+    if (!url || /[\x00-\x1f\x7f]/.test(url)) return false;
+    if (/^https?:\/\//i.test(url)) {
+      try {
+        const parsed = new URL(url);
+        return !parsed.username && !parsed.password;
+      } catch (_err) {
+        return false;
+      }
+    }
+    if (/^file:\/\//i.test(url)) {
+      if (!isElectronContext()) return false;
+      if (/(?:^|[\/\\])\.\.(?:[\/\\]|$)/.test(url)) return false;
+      return ELECTRON_SAFE_FILE_PREVIEW_RE.test(url.replace(/\\/g, '/'));
+    }
+    if (/^\/(?!\/)/.test(url) || /^\.\.?\//.test(url)) {
+      return true;
+    }
     if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(url)) return true;
     return false;
   }
@@ -60,9 +82,10 @@
     const trimmed = raw.trim();
     if (!trimmed) return '';
     if (isSafeImageUrl(trimmed)) return trimmed;
-    // Windows drive path (e.g. C:\foo\preview.png)
-    if (/^[A-Za-z]:[\\/]/.test(trimmed)) {
-      return `file:///${trimmed.replace(/\\/g, '/')}`;
+    // Windows drive path (Electron local preview directories only)
+    if (isElectronContext() && /^[A-Za-z]:[\\/]/.test(trimmed)) {
+      const asFileUrl = `file:///${trimmed.replace(/\\/g, '/')}`;
+      return isSafeImageUrl(asFileUrl) ? asFileUrl : '';
     }
     return '';
   }

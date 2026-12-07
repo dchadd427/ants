@@ -50,7 +50,7 @@ loadEnvFile(path.join(ELECTRON_DIR, '.env.local'));
 loadEnvFile(path.join(ELECTRON_DIR, '.env'));
 
 const HOST = '127.0.0.1';
-const LISTEN_HOST = process.env.ANTS_DEV_LISTEN_HOST || '0.0.0.0';
+const LISTEN_HOST = process.env.ANTS_DEV_LISTEN_HOST || '127.0.0.1';
 const PROXY_PORT = Number(process.env.ANTS_DEV_PORT || 8080);
 const WEB_UPSTREAM_PORT = Number(process.env.ANTS_WEB_UPSTREAM_PORT || 8088);
 const WEB_DIST_DIR = process.env.ANTS_WEB_DIST_DIR || path.join(REPO_ROOT, 'build_web', 'web_dist');
@@ -91,11 +91,6 @@ function hasLocalWebDist(distDir) {
 function serveWebDistRequest(req, res, pathname, parsedUrl, distDir) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return false;
   let relPath = pathname;
-  if (relPath === '/test_3d') {
-    res.writeHead(301, { Location: '/test_3d/' + (parsedUrl.search || '') });
-    res.end();
-    return true;
-  }
   if (relPath === '/' || relPath === '/play' || relPath === '/play.html') {
     relPath = '/play.html';
   } else if (relPath === '/changelog' || relPath === '/legal' || relPath === '/mapmaker') {
@@ -156,6 +151,10 @@ function serveStaticFile(res, filePath) {
   }
 }
 
+function normalizePathForCompare(p) {
+  return process.platform === 'win32' ? p.toLowerCase() : p;
+}
+
 function resolveSafeSubpath(baseDir, urlSubpath) {
   let decoded = '';
   try {
@@ -171,7 +170,29 @@ function resolveSafeSubpath(baseDir, urlSubpath) {
   const resolvedBase = path.resolve(baseDir);
   const full = path.resolve(resolvedBase, rel);
   const rootWithSep = resolvedBase.endsWith(path.sep) ? resolvedBase : resolvedBase + path.sep;
-  if (full !== resolvedBase && !full.startsWith(rootWithSep)) return null;
+  if (
+    normalizePathForCompare(full) !== normalizePathForCompare(resolvedBase) &&
+    !normalizePathForCompare(full).startsWith(normalizePathForCompare(rootWithSep))
+  ) {
+    return null;
+  }
+  try {
+    const realBase = fs.existsSync(resolvedBase) ? fs.realpathSync(resolvedBase) : resolvedBase;
+    const realRootWithSep = realBase.endsWith(path.sep) ? realBase : realBase + path.sep;
+    if (fs.existsSync(full)) {
+      if (fs.lstatSync(full).isSymbolicLink()) return null;
+      const realFull = fs.realpathSync(full);
+      if (
+        normalizePathForCompare(realFull) !== normalizePathForCompare(realBase) &&
+        !normalizePathForCompare(realFull).startsWith(normalizePathForCompare(realRootWithSep))
+      ) {
+        return null;
+      }
+      return realFull;
+    }
+  } catch (_err) {
+    return null;
+  }
   return full;
 }
 
@@ -545,7 +566,7 @@ function parseCookies(header) {
 function sanitizeRoomCode(raw) {
   if (typeof raw !== 'string') return '';
   const cleaned = raw.trim();
-  return /^[A-Za-z0-9_-]{1,32}$/.test(cleaned) ? cleaned : '';
+  return /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(cleaned) ? cleaned : '';
 }
 
 function sanitizeRoomColors(raw) {
@@ -572,17 +593,73 @@ function escapeHtml(text) {
     .replace(/"/g, '&quot;');
 }
 
+function isLoopbackOriginHost(hostname) {
+  const h = String(hostname || '').trim().toLowerCase();
+  return h === '127.0.0.1' || h === 'localhost' || h === '[::1]' || h === '::1';
+}
+
+function isLanOriginHost(hostname) {
+  const h = String(hostname || '').trim().toLowerCase();
+  return /^(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/.test(h);
+}
+
+function isAllowedDevOrigin(originHeader, req) {
+  if (typeof originHeader !== 'string' || !originHeader.trim()) return false;
+  let parsed;
+  try {
+    parsed = new URL(originHeader.trim());
+  } catch (_err) {
+    return false;
+  }
+  if (parsed.protocol !== 'http:' || parsed.username || parsed.password) return false;
+  const expectedPort = String(
+    (req && req.socket && Number.isInteger(req.socket.localPort) && req.socket.localPort > 0
+      ? req.socket.localPort
+      : PROXY_PORT)
+  );
+  const originPort = parsed.port || '80';
+  if (originPort !== expectedPort) return false;
+  if (isLoopbackOriginHost(parsed.hostname)) return true;
+  if (
+    LISTEN_HOST !== '127.0.0.1' &&
+    LISTEN_HOST !== '::1' &&
+    process.env.ANTS_DEV_ALLOW_LAN_ORIGINS === '1' &&
+    isLanOriginHost(parsed.hostname)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isSafeWebUpstreamPath(pathname) {
+  if (typeof pathname !== 'string' || !pathname.startsWith('/')) return false;
+  if (pathname.includes('\0') || pathname.includes('\\') || /(?:^|\/)\.\.(?:\/|$)/.test(pathname)) {
+    return false;
+  }
+  if (
+    pathname === '/' ||
+    pathname === '/play' ||
+    pathname === '/play.html' ||
+    pathname === '/changelog' ||
+    pathname === '/legal' ||
+    pathname === '/mapmaker' ||
+    pathname === '/mapmaker.html'
+  ) {
+    return true;
+  }
+  const ext = path.extname(pathname).toLowerCase();
+  return Boolean(ext && (MIME_TYPES[ext] || ext === '.gz'));
+}
+
 function addCorsHeaders(req, res) {
-  const origin = req.headers.origin;
-  if (origin) {
+  const origin = req && req.headers && typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+  res.setHeader('Vary', 'Origin');
+  if (origin && isAllowedDevOrigin(origin, req)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Credentials', 'true');
-    res.setHeader('Vary', 'Origin');
-  } else {
-    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept');
   }
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept');
 }
 
 function sendJson(req, res, statusCode, obj, extraHeaders) {
@@ -811,10 +888,24 @@ function createAccountChatLimiter(opts, nowFn) {
   };
 }
 
+const USER_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+function generateUserCode() {
+  let raw = '';
+  for (let i = 0; i < 8; i++) {
+    raw += USER_CODE_ALPHABET[crypto.randomInt(USER_CODE_ALPHABET.length)];
+  }
+  return `${raw.slice(0, 4)}-${raw.slice(4)}`;
+}
+
 function clientAddressOf(req) {
-  const xca = req && req.headers ? req.headers['x-client-address'] : '';
-  if (typeof xca === 'string' && xca.trim()) return xca.trim().slice(0, 64);
-  return (req && req.socket && req.socket.remoteAddress) || '127.0.0.1';
+  const peer = (req && req.socket && req.socket.remoteAddress) || '127.0.0.1';
+  const isLoopbackPeer = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
+  if (process.env.ANTS_DEV_TRUST_PROXY === '1' && isLoopbackPeer) {
+    const xca = req && req.headers ? req.headers['x-client-address'] : '';
+    if (typeof xca === 'string' && xca.trim()) return xca.trim().slice(0, 64);
+  }
+  return peer;
 }
 
 function safeOriginForRequest(req) {
@@ -877,9 +968,14 @@ function createDevHub(hubOpts) {
       : crypto.randomBytes(32).toString('hex');
   const wss = new WebSocketServer({ noServer: true, maxPayload: DEV_WS_MAX_PAYLOAD });
   const clients = new Map(); // ws -> { id, user, sessionKey, here, colorRoom, pingMs, frames, strikes }
-  const sessions = new Map(); // sha256(token) -> { user, exp }
-  const desktopCodes = new Map(); // sha256(loginCode) -> { exp, pollKey }
-  const desktopPolls = new Map(); // sha256(pollToken) -> { exp, codeKey, done, token }
+  const sessions = new Map(); // sha256(token) -> { user, exp, kind: 'web' | 'desktop' }
+  const desktopCodes = new Map(); // sha256(loginCode) -> { exp, pollKey, userCode, addr }
+  const desktopPolls = new Map(); // sha256(pollToken) -> { exp, codeKey, addr, done, token }
+  const desktopConfirms = new Map(); // confirmToken -> { exp, codeKey, addr }
+  const allowDevBypass =
+    !discordCfg.enabled ||
+    opts.allowDevBypass === true ||
+    process.env.ANTS_ALLOW_DEV_LOGIN_BYPASS === '1';
   const chatLimiter = createAccountChatLimiter(rateOpts, nowFn);
   const rateDesktopStart = createRateMap(
     Number.isFinite(rateOpts.desktopStartBurst) ? rateOpts.desktopStartBurst : 10,
@@ -931,8 +1027,7 @@ function createDevHub(hubOpts) {
       fs.writeFileSync(DEV_PROFILES_PATH, JSON.stringify(obj, null, 2), 'utf8');
     } catch (_err) {}
   }
-  const oauthStates = new Map(); // state -> { exp, nonce, desktopCodeKey }
-  const completedNonces = new Map(); // nonce -> { exp, user }
+  const oauthStates = new Map(); // state -> { exp, pollKey, desktop }
   let nextMsgId = 1;
   const chatHistory = [
     {
@@ -948,6 +1043,7 @@ function createDevHub(hubOpts) {
   const mutedUsers = new Map(); // lowercase name -> expiresAtMs
   const bannedUsers = new Set(); // lowercase name
   const roomColors = new Map(); // roomCode -> [hexOrEmpty x 4]
+  const roomColorOwners = new Map(); // roomCode -> lowercase username
   let pinnedAnnouncement = null;
   let nextClientId = 1;
 
@@ -956,9 +1052,10 @@ function createDevHub(hubOpts) {
     return `${token}.${sig}`;
   }
 
-  function createSessionForUser(user) {
+  function createSessionForUser(user, kind) {
     const clean = sanitizeUsername(user);
     if (!clean) return '';
+    const sessionKind = kind === 'desktop' ? 'desktop' : 'web';
     const token = crypto.randomBytes(16).toString('hex');
     const key = sha256Hex(token);
     const now = nowFn();
@@ -975,11 +1072,11 @@ function createDevHub(hubOpts) {
       const oldKey = userKeys.shift();
       sessions.delete(oldKey);
     }
-    sessions.set(key, { user: clean, exp: now + DEV_SESSION_TTL_MS });
+    sessions.set(key, { user: clean, exp: now + DEV_SESSION_TTL_MS, kind: sessionKind });
     return token;
   }
 
-  function resolveSessionToken(token) {
+  function resolveSessionToken(token, expectedKind) {
     if (typeof token !== 'string' || !HEX_32_RE.test(token)) return null;
     const key = sha256Hex(token);
     const row = sessions.get(key);
@@ -988,7 +1085,10 @@ function createDevHub(hubOpts) {
       sessions.delete(key);
       return null;
     }
-    return { user: row.user, sessionKey: key };
+    if (expectedKind && row.kind !== expectedKind) {
+      return null;
+    }
+    return { user: row.user, sessionKey: key, kind: row.kind };
   }
 
   function resolveSignedCookie(rawCookieVal) {
@@ -1000,7 +1100,7 @@ function createDevHub(hubOpts) {
     if (!HEX_32_RE.test(token) || !HEX_32_RE.test(sig)) return null;
     const expected = crypto.createHmac('sha256', cookieSecret).update(token, 'ascii').digest('hex').slice(0, 32);
     if (!timingSafeHexEqual(sig, expected)) return null;
-    return resolveSessionToken(token);
+    return resolveSessionToken(token, 'web');
   }
 
   function extractBearerToken(req) {
@@ -1025,9 +1125,20 @@ function createDevHub(hubOpts) {
     }
     for (const [k, v] of desktopPolls.entries()) {
       if (v.exp <= now) {
+        if (v.done && v.token) {
+          sessions.delete(sha256Hex(v.token));
+        }
         desktopPolls.delete(k);
         desktopCodes.delete(v.codeKey);
       }
+    }
+    for (const [k, v] of desktopConfirms.entries()) {
+      if (!v || v.exp <= now) desktopConfirms.delete(k);
+    }
+    while (desktopConfirms.size > DEV_DESKTOP_PENDING_MAX) {
+      const oldest = desktopConfirms.keys().next().value;
+      if (oldest === undefined) break;
+      desktopConfirms.delete(oldest);
     }
   }
 
@@ -1177,15 +1288,15 @@ function createDevHub(hubOpts) {
   function isMod(role) { return role === 'mod' || isAdmin(role); }
 
   function pruneOAuthStates() {
-    const now = Date.now();
+    const now = nowFn();
     for (const [k, entry] of oauthStates.entries()) {
       if (!entry || entry.exp <= now) oauthStates.delete(k);
     }
-    for (const [k, entry] of completedNonces.entries()) {
-      if (!entry || entry.exp <= now) completedNonces.delete(k);
+    while (oauthStates.size > 500) {
+      const oldest = oauthStates.keys().next().value;
+      if (oldest === undefined) break;
+      oauthStates.delete(oldest);
     }
-    if (oauthStates.size > 500) oauthStates.clear();
-    if (completedNonces.size > 500) completedNonces.clear();
   }
 
   function buildYouPayload(user) {
@@ -1330,11 +1441,11 @@ function createDevHub(hubOpts) {
     const hasSecFetch = req.headers['sec-fetch-site'] !== undefined;
     let resolved = null;
     if (!hasOrigin && !hasCookie && !hasSecFetch) {
-      // Native desktop handshake: authenticate ONLY via Bearer session token (or guest if absent).
+      // Native desktop handshake: authenticate ONLY via desktop Bearer session token (or guest if absent).
       const bearer = extractBearerToken(req);
-      if (bearer) resolved = resolveSessionToken(bearer);
+      if (bearer) resolved = resolveSessionToken(bearer, 'desktop');
     } else if (hasCookie) {
-      // Browser/Electron handshake: authenticate ONLY via HMAC-signed dev session cookie (never ?user=).
+      // Browser/Electron handshake: authenticate ONLY via HMAC-signed web session cookie (never ?user=).
       resolved = resolveSignedCookie(cookies[COOKIE_NAME] || '');
     }
     const user = resolved ? resolved.user : '';
@@ -1429,8 +1540,12 @@ function createDevHub(hubOpts) {
         return;
       }
       if (msg.t === 'room_colors_sync') {
+        const prevRoom = info.colorRoom;
         const room = sanitizeRoomCode(msg.room);
         info.colorRoom = room;
+        if (prevRoom && prevRoom !== room && info.user) {
+          releaseRoomOwnerIfUnused(prevRoom, info.user.toLowerCase());
+        }
         if (room) {
           const saved = roomColors.get(room) || ['', '', '', ''];
           sendWs(ws, { t: 'room_colors', room, colors: saved.slice() });
@@ -1438,9 +1553,48 @@ function createDevHub(hubOpts) {
         return;
       }
       if (msg.t === 'room_colors') {
+        if (!info.user) {
+          sendWs(ws, { t: 'err', code: 'login' });
+          recordStrike(ws, info);
+          return;
+        }
+        const lowerUser = info.user.toLowerCase();
+        if (bannedUsers.has(lowerUser)) {
+          sendWs(ws, { t: 'err', code: 'banned' });
+          return;
+        }
         const room = sanitizeRoomCode(msg.room);
         const colors = sanitizeRoomColors(msg.colors);
         if (!room || !colors) return;
+
+        const existingOwner = roomColorOwners.get(room);
+        if (existingOwner && existingOwner !== lowerUser) {
+          let ownerStillInRoom = false;
+          for (const peerInfo of clients.values()) {
+            if (
+              peerInfo.user &&
+              peerInfo.user.toLowerCase() === existingOwner &&
+              (peerInfo.colorRoom === room || (peerInfo.here && peerInfo.here.code === room))
+            ) {
+              ownerStillInRoom = true;
+              break;
+            }
+          }
+          if (ownerStillInRoom) {
+            sendWs(ws, { t: 'err', code: 'forbidden' });
+            recordStrike(ws, info);
+            return;
+          }
+        }
+        if (!roomColorOwners.has(room) && roomColorOwners.size >= 500) {
+          const oldestOwnerRoom = roomColorOwners.keys().next().value;
+          if (oldestOwnerRoom !== undefined) roomColorOwners.delete(oldestOwnerRoom);
+        }
+        roomColorOwners.set(room, lowerUser);
+
+        if (info.colorRoom && info.colorRoom !== room) {
+          releaseRoomOwnerIfUnused(info.colorRoom, lowerUser);
+        }
         info.colorRoom = room;
         const hasAny = colors.some((c) => Boolean(c));
         if (!hasAny) {
@@ -1448,7 +1602,10 @@ function createDevHub(hubOpts) {
         } else {
           if (!roomColors.has(room) && roomColors.size >= 500) {
             const oldestKey = roomColors.keys().next().value;
-            if (oldestKey !== undefined) roomColors.delete(oldestKey);
+            if (oldestKey !== undefined) {
+              roomColors.delete(oldestKey);
+              roomColorOwners.delete(oldestKey);
+            }
           }
           roomColors.set(room, colors);
         }
@@ -1791,18 +1948,90 @@ function createDevHub(hubOpts) {
 
     ws.on('close', () => {
       clients.delete(ws);
+      if (info.user && info.colorRoom) {
+        releaseRoomOwnerIfUnused(info.colorRoom, info.user.toLowerCase());
+      }
       broadcastPresence();
     });
     ws.on('error', () => {
       clients.delete(ws);
+      if (info.user && info.colorRoom) {
+        releaseRoomOwnerIfUnused(info.colorRoom, info.user.toLowerCase());
+      }
     });
   });
 
-  function renderLoginHtml(currentUser, desktopCode) {
+  function releaseRoomOwnerIfUnused(room, lowerUser) {
+    if (!room || !lowerUser || roomColorOwners.get(room) !== lowerUser) return;
+    for (const peerInfo of clients.values()) {
+      if (
+        peerInfo.user &&
+        peerInfo.user.toLowerCase() === lowerUser &&
+        (peerInfo.colorRoom === room || (peerInfo.here && peerInfo.here.code === room))
+      ) {
+        return;
+      }
+    }
+    roomColorOwners.delete(room);
+  }
+
+  function renderDesktopConfirmHtml(desktopCode, userCode, csrfToken, useDiscordOAuth) {
     const presets = ['DevAlice', 'DevBob', 'DevCharlie', 'TestPlayer'];
-    const hiddenDesktop = desktopCode
-      ? `<input type="hidden" name="desktop" value="${escapeHtml(desktopCode)}" />`
-      : '';
+    const hiddenInputs =
+      `<input type="hidden" name="code" value="${escapeHtml(desktopCode)}" />` +
+      `<input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}" />`;
+    const bodyForm = useDiscordOAuth
+      ? `<form method="POST" action="/hub/login/confirm">
+          ${hiddenInputs}
+          <button type="submit" class="primary" style="width:100%;">Confirm &amp; Sign In with Discord</button>
+        </form>`
+      : `<form method="POST" action="/hub/login/confirm">
+          ${hiddenInputs}
+          <div class="presets">${presets
+            .map((name) => `<button type="submit" name="user" value="${escapeHtml(name)}" class="preset">${escapeHtml(name)}</button>`)
+            .join('')}</div>
+        </form>
+        <form method="POST" action="/hub/login/confirm" class="row">
+          ${hiddenInputs}
+          <input type="text" name="user" maxlength="24" placeholder="Custom username..." required autofocus />
+          <button type="submit" class="primary">Confirm</button>
+        </form>`;
+    return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Confirm Desktop Sign-In — Ants &amp; Uncles</title>
+<style>
+  body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:#0c121a; color:#eef3f8; display:flex; align-items:center; justify-content:center; min-height:100vh; }
+  .card { width:400px; background:#141d29; border:1px solid rgba(240,188,86,.35); border-radius:12px; padding:24px; box-shadow:0 16px 40px rgba(0,0,0,.45); }
+  .badge { display:inline-block; background:rgba(240,188,86,.18); color:#f0bc56; border:1px solid rgba(240,188,86,.45); border-radius:999px; padding:3px 10px; font-size:11px; font-weight:700; letter-spacing:.06em; }
+  .code-box { margin:14px 0 18px; padding:14px; text-align:center; font-family:ui-monospace,monospace; font-size:24px; font-weight:800; letter-spacing:.14em; color:#f0bc56; background:#0a1017; border:1px solid rgba(240,188,86,.4); border-radius:10px; }
+  h1 { margin:12px 0 6px; font-size:20px; }
+  p { margin:0 0 14px; font-size:13px; color:#9eb0c4; }
+  .presets { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:14px; }
+  button { cursor:pointer; border-radius:8px; font-size:13px; font-weight:600; padding:10px 12px; transition:.15s; }
+  .preset { background:#1d2a3a; color:#eef3f8; border:1px solid rgba(160,178,198,.25); }
+  .preset:hover { background:#26384d; border-color:#f0bc56; }
+  .row { display:flex; gap:8px; }
+  input { flex:1; background:#0a1017; color:#fff; border:1px solid rgba(160,178,198,.3); border-radius:8px; padding:10px 12px; font-size:13px; }
+  .primary { background:#1c9c56; color:#fff; border:1px solid #5ee298; }
+  .primary:hover { background:#23b665; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <span class="badge">DESKTOP VERIFICATION</span>
+    <h1>Confirm Desktop App Sign-In</h1>
+    <p>Verify that this code matches the code shown in Ants &amp; Uncles before continuing:</p>
+    <div class="code-box">${escapeHtml(userCode)}</div>
+    ${bodyForm}
+  </div>
+</body>
+</html>`;
+  }
+
+  function renderLoginHtml(currentUser) {
+    const presets = ['DevAlice', 'DevBob', 'DevCharlie', 'TestPlayer'];
     const presetButtons = presets
       .map(
         (name) =>
@@ -1833,14 +2062,12 @@ function createDevHub(hubOpts) {
 <body>
   <div class="card">
     <span class="badge">DEV HUB · 127.0.0.1:${PROXY_PORT}</span>
-    <h1>${desktopCode ? 'Desktop App Dev Sign-In' : 'Instant Dev Sign-In'}</h1>
+    <h1>Instant Dev Sign-In</h1>
     <p>${currentUser ? `Currently signed in as <strong>${escapeHtml(currentUser)}</strong>.` : 'Pick a test identity or enter any username to sign into the local Dev Hub.'}</p>
     <form method="POST" action="/hub/login">
-      ${hiddenDesktop}
       <div class="presets">${presetButtons}</div>
     </form>
     <form method="POST" action="/hub/login" class="row">
-      ${hiddenDesktop}
       <input type="text" name="user" maxlength="24" placeholder="Custom username..." required autofocus />
       <button type="submit" class="primary">Sign In</button>
     </form>
@@ -1906,14 +2133,11 @@ function createDevHub(hubOpts) {
     res.end(body);
   }
 
-  function completeDesktopHandoff(desktopCodeKey, user) {
+  function completeDesktopPoll(pollKey, user) {
     pruneDesktopHandoffs();
-    const codeEntry = desktopCodes.get(desktopCodeKey);
-    desktopCodes.delete(desktopCodeKey);
-    if (!codeEntry || codeEntry.exp <= nowFn()) return false;
-    const pollEntry = desktopPolls.get(codeEntry.pollKey);
+    const pollEntry = desktopPolls.get(pollKey);
     if (!pollEntry || pollEntry.done || pollEntry.exp <= nowFn()) return false;
-    const token = createSessionForUser(user);
+    const token = createSessionForUser(user, 'desktop');
     if (!token) return false;
     pollEntry.done = true;
     pollEntry.token = token;
@@ -1962,20 +2186,25 @@ function createDevHub(hubOpts) {
         pruneDesktopHandoffs();
         const pollToken = crypto.randomBytes(32).toString('hex');
         const loginCode = crypto.randomBytes(16).toString('hex');
+        const userCode = generateUserCode();
         const pollKey = sha256Hex(pollToken);
         const codeKey = sha256Hex(loginCode);
         const exp = nowFn() + DEV_DESKTOP_START_TTL_MS;
-        desktopCodes.set(codeKey, { exp, pollKey });
-        desktopPolls.set(pollKey, { exp, codeKey, done: false, token: null });
+        desktopCodes.set(codeKey, { exp, pollKey, userCode, addr });
+        desktopPolls.set(pollKey, { exp, codeKey, addr, done: false, token: null });
         while (desktopPolls.size > DEV_DESKTOP_PENDING_MAX) {
           const oldest = desktopPolls.keys().next().value;
           const dropped = desktopPolls.get(oldest);
           desktopPolls.delete(oldest);
-          if (dropped) desktopCodes.delete(dropped.codeKey);
+          if (dropped) {
+            if (dropped.done && dropped.token) sessions.delete(sha256Hex(dropped.token));
+            desktopCodes.delete(dropped.codeKey);
+          }
         }
         sendDesktopJson(res, 200, {
           login_url: `${safeOriginForRequest(req)}/hub/login?desktop=${loginCode}`,
           poll_token: pollToken,
+          user_code: userCode,
           expires_in: Math.floor(DEV_DESKTOP_START_TTL_MS / 1000),
         });
         return true;
@@ -2016,17 +2245,21 @@ function createDevHub(hubOpts) {
           sendDesktopJson(res, 404, { error: 'expired' });
           return true;
         }
+        if (entry.addr && entry.addr !== addr) {
+          sendDesktopJson(res, 403, { error: 'address' });
+          return true;
+        }
         if (!entry.done) {
           sendDesktopJson(res, 200, { done: false });
           return true;
         }
-        desktopPolls.delete(pollKey);
-        desktopCodes.delete(entry.codeKey);
-        const resolved = resolveSessionToken(entry.token);
+        const resolved = resolveSessionToken(entry.token, 'desktop');
         if (!resolved) {
           sendDesktopJson(res, 404, { error: 'expired' });
           return true;
         }
+        desktopPolls.delete(pollKey);
+        desktopCodes.delete(entry.codeKey);
         const you = buildYouPayload(resolved.user);
         sendDesktopJson(res, 200, {
           done: true,
@@ -2047,7 +2280,7 @@ function createDevHub(hubOpts) {
           return true;
         }
         const token = extractBearerToken(req);
-        const resolved = resolveSessionToken(token);
+        const resolved = resolveSessionToken(token, 'desktop');
         if (!resolved) {
           sendDesktopJson(res, 401, { error: 'login' });
           return true;
@@ -2071,13 +2304,13 @@ function createDevHub(hubOpts) {
           return true;
         }
         const token = extractBearerToken(req);
-        if (!token) {
+        const resolved = resolveSessionToken(token, 'desktop');
+        if (!resolved) {
           sendDesktopJson(res, 401, { error: 'login' });
           return true;
         }
-        const key = sha256Hex(token);
-        sessions.delete(key);
-        closeSessionSockets(key);
+        sessions.delete(resolved.sessionKey);
+        closeSessionSockets(resolved.sessionKey);
         sendDesktopJson(res, 200, { ok: true });
         return true;
       }
@@ -2098,20 +2331,16 @@ function createDevHub(hubOpts) {
       return true;
     }
 
-    if (pathname === '/hub/auth-poll') {
-      pruneOAuthStates();
-      const nonce = (parsedUrl.searchParams.get('nonce') || '').trim();
-      if (nonce && completedNonces.has(nonce)) {
-        const entry = completedNonces.get(nonce);
-        completedNonces.delete(nonce);
-        sendJson(req, res, 200, { done: true, user: entry.user });
+    if (pathname === '/hub/logout') {
+      if (req.method !== 'POST') {
+        sendJson(req, res, 405, { error: 'method' }, { Allow: 'POST' });
         return true;
       }
-      sendJson(req, res, 200, { done: false });
-      return true;
-    }
-
-    if (pathname === '/hub/logout') {
+      const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+      if (!isAllowedDevOrigin(origin, req)) {
+        sendJson(req, res, 403, { error: 'origin' });
+        return true;
+      }
       if (cookieSession) {
         sessions.delete(cookieSession.sessionKey);
         closeSessionSockets(cookieSession.sessionKey);
@@ -2207,8 +2436,8 @@ function createDevHub(hubOpts) {
         const profile = { name: displayName, avatar: avatarUrl, role: resolvedRole };
         userProfiles.set(displayName, profile);
         saveUserProfiles();
-        if (stateEntry && stateEntry.desktopCodeKey) {
-          const completed = completeDesktopHandoff(stateEntry.desktopCodeKey, displayName);
+        if (stateEntry && stateEntry.desktop && stateEntry.pollKey) {
+          const completed = completeDesktopPoll(stateEntry.pollKey, displayName);
           sendHtml(
             req,
             res,
@@ -2220,10 +2449,7 @@ function createDevHub(hubOpts) {
           );
           return true;
         }
-        const sessionToken = createSessionForUser(displayName);
-        if (stateEntry && stateEntry.nonce) {
-          completedNonces.set(stateEntry.nonce, { exp: nowFn() + 5 * 60 * 1000, user: profile });
-        }
+        const sessionToken = createSessionForUser(displayName, 'web');
         addCorsHeaders(req, res);
         res.writeHead(302, {
           'Set-Cookie': [
@@ -2237,15 +2463,113 @@ function createDevHub(hubOpts) {
         return true;
       } catch (err) {
         console.error('[dev_stack] Discord OAuth callback error:', err && err.message ? err.message : String(err));
+        const fallbackHint = allowDevBypass
+          ? `<p><a href="/hub/login?dev=1" style="color:#f0bc56;">Use dev presets instead</a></p>`
+          : '';
         sendHtml(
           req,
           res,
           502,
-          `<!doctype html><html><body style="background:#0c121a;color:#eef3f8;font-family:system-ui;display:flex;align-items:center;justify-content:center;min-height:100vh;"><div><h2>Discord login unavailable</h2><p>${escapeHtml(err && err.message ? err.message : 'Check your Discord app credentials and redirect URI.')}</p><p><a href="/hub/login?dev=1" style="color:#f0bc56;">Use dev presets instead</a></p></div></body></html>`,
+          `<!doctype html><html><body style="background:#0c121a;color:#eef3f8;font-family:system-ui;display:flex;align-items:center;justify-content:center;min-height:100vh;"><div><h2>Discord login unavailable</h2><p>${escapeHtml(err && err.message ? err.message : 'Check your Discord app credentials and redirect URI.')}</p>${fallbackHint}</div></body></html>`,
           { 'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax` }
         );
         return true;
       }
+    }
+
+    if (pathname === '/hub/login/confirm') {
+      if (parsedUrl.search) {
+        sendHtml(req, res, 404, renderDoneHtml('Not found'));
+        return true;
+      }
+      if (req.method !== 'POST') {
+        sendHtml(req, res, 405, renderDoneHtml('Method not allowed'), { Allow: 'POST' });
+        return true;
+      }
+      if (!rateLogin.take(addr)) {
+        sendHtml(req, res, 429, renderDoneHtml('Too many tries, wait a minute'));
+        return true;
+      }
+      const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+      const secFetchSite = typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'].trim().toLowerCase() : '';
+      if (!isAllowedDevOrigin(origin, req) || (secFetchSite && secFetchSite !== 'same-origin')) {
+        sendHtml(req, res, 403, renderDoneHtml('Forbidden origin'));
+        return true;
+      }
+      const rawBody = await readRequestBody(req, 512);
+      const params = new URLSearchParams(rawBody);
+      const desktopCode = String(params.get('code') || '').trim();
+      const csrf = String(params.get('csrf') || '').trim();
+      const cookieCsrf = String(cookies[OAUTH_STATE_COOKIE] || '').trim();
+
+      pruneDesktopHandoffs();
+      const confirmEntry = csrf ? desktopConfirms.get(csrf) : null;
+      if (csrf) desktopConfirms.delete(csrf);
+
+      const codeKey = HEX_32_RE.test(desktopCode) ? sha256Hex(desktopCode) : '';
+      const validCsrf = Boolean(
+        csrf &&
+        cookieCsrf &&
+        timingSafeHexEqual(csrf, cookieCsrf) &&
+        confirmEntry &&
+        confirmEntry.exp > nowFn() &&
+        confirmEntry.addr === addr &&
+        confirmEntry.codeKey === codeKey
+      );
+      if (!validCsrf) {
+        sendHtml(req, res, 403, renderDoneHtml('Confirmation expired or invalid'), {
+          'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`,
+        });
+        return true;
+      }
+
+      // Atomically consume desktop_code_key (single attempt).
+      const codeEntry = desktopCodes.get(codeKey);
+      desktopCodes.delete(codeKey);
+      if (!codeEntry || codeEntry.exp <= nowFn() || codeEntry.addr !== addr || !desktopPolls.has(codeEntry.pollKey)) {
+        sendHtml(req, res, 400, renderDoneHtml('That login has run out'), {
+          'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`,
+        });
+        return true;
+      }
+
+      if (discordCfg.enabled && (!allowDevBypass || (!params.get('user') && !params.get('username')))) {
+        pruneOAuthStates();
+        const state = crypto.randomBytes(16).toString('hex');
+        oauthStates.set(state, { exp: nowFn() + 10 * 60 * 1000, pollKey: codeEntry.pollKey, desktop: true });
+        const authUrl = new URL('https://discord.com/oauth2/authorize');
+        authUrl.searchParams.set('client_id', discordCfg.clientId);
+        authUrl.searchParams.set('response_type', 'code');
+        authUrl.searchParams.set('scope', 'identify');
+        authUrl.searchParams.set('redirect_uri', discordCfg.redirectUri);
+        authUrl.searchParams.set('state', state);
+        authUrl.searchParams.set('prompt', 'consent');
+        addCorsHeaders(req, res);
+        res.writeHead(302, {
+          'Set-Cookie': `${OAUTH_STATE_COOKIE}=${state}; Path=/; Max-Age=600; HttpOnly; SameSite=Lax`,
+          Location: authUrl.toString(),
+          'Cache-Control': 'no-store',
+        });
+        res.end();
+        return true;
+      }
+
+      const chosen = sanitizeUsername(params.get('user') || params.get('username') || '');
+      if (!chosen) {
+        sendHtml(req, res, 400, renderDoneHtml('Invalid username'), {
+          'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`,
+        });
+        return true;
+      }
+      const completed = completeDesktopPoll(codeEntry.pollKey, chosen);
+      sendHtml(
+        req,
+        res,
+        completed ? 200 : 400,
+        completed ? renderDesktopDoneHtml() : renderDoneHtml('Login expired'),
+        { 'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax` }
+      );
+      return true;
     }
 
     if (pathname === '/hub/login' || pathname === '/hub/login/select') {
@@ -2253,14 +2577,24 @@ function createDevHub(hubOpts) {
         sendHtml(req, res, 429, renderDoneHtml('Too many tries, wait a minute'));
         return true;
       }
-      const forceDevPresets = parsedUrl.searchParams.get('dev') === '1';
-      let desktopCode = (parsedUrl.searchParams.get('desktop') || '').trim();
-      let desktopCodeKey = '';
-      if (desktopCode) {
+      const forceDevPresets = parsedUrl.searchParams.get('dev') === '1' && allowDevBypass;
+      const desktopCode = (parsedUrl.searchParams.get('desktop') || '').trim();
+
+      if (req.method === 'GET' && desktopCode) {
+        const secFetchSite = typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'].trim().toLowerCase() : '';
+        if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+          sendHtml(req, res, 403, renderDoneHtml('Forbidden cross-site request'));
+          return true;
+        }
         pruneDesktopHandoffs();
         const candidateKey = HEX_32_RE.test(desktopCode) ? sha256Hex(desktopCode) : '';
         const codeEntry = candidateKey ? desktopCodes.get(candidateKey) : null;
-        if (!codeEntry || codeEntry.exp <= nowFn() || !desktopPolls.has(codeEntry.pollKey)) {
+        if (
+          !codeEntry ||
+          codeEntry.exp <= nowFn() ||
+          codeEntry.addr !== addr ||
+          !desktopPolls.has(codeEntry.pollKey)
+        ) {
           sendHtml(
             req,
             res,
@@ -2269,14 +2603,31 @@ function createDevHub(hubOpts) {
           );
           return true;
         }
-        desktopCodeKey = candidateKey;
+        const confirmToken = crypto.randomBytes(16).toString('hex');
+        desktopConfirms.set(confirmToken, {
+          exp: Math.min(codeEntry.exp, nowFn() + DEV_DESKTOP_START_TTL_MS),
+          codeKey: candidateKey,
+          addr,
+        });
+        const useDiscordOAuth = Boolean(discordCfg.enabled && !forceDevPresets);
+        sendHtml(
+          req,
+          res,
+          200,
+          renderDesktopConfirmHtml(desktopCode, codeEntry.userCode, confirmToken, useDiscordOAuth),
+          {
+            'Set-Cookie': `${OAUTH_STATE_COOKIE}=${confirmToken}; Path=/; Max-Age=300; HttpOnly; SameSite=Lax`,
+            'X-Frame-Options': 'DENY',
+            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+          }
+        );
+        return true;
       }
 
-      if (discordCfg.enabled && !forceDevPresets && req.method === 'GET' && !parsedUrl.searchParams.has('user')) {
+      if (discordCfg.enabled && !forceDevPresets && req.method === 'GET') {
         pruneOAuthStates();
         const state = crypto.randomBytes(16).toString('hex');
-        const nonce = (parsedUrl.searchParams.get('nonce') || '').replace(/[^a-fA-F0-9_-]/g, '').slice(0, 64);
-        oauthStates.set(state, { exp: nowFn() + 10 * 60 * 1000, nonce, desktopCodeKey });
+        oauthStates.set(state, { exp: nowFn() + 10 * 60 * 1000, pollKey: '', desktop: false });
         const authUrl = new URL('https://discord.com/oauth2/authorize');
         authUrl.searchParams.set('client_id', discordCfg.clientId);
         authUrl.searchParams.set('response_type', 'code');
@@ -2293,38 +2644,28 @@ function createDevHub(hubOpts) {
         return true;
       }
 
-      let chosen = '';
       if (req.method === 'POST') {
-        const body = await readRequestBody(req, 4096);
-        const params = new URLSearchParams(body);
-        chosen = sanitizeUsername(params.get('user') || params.get('username') || '');
-        if (!desktopCode && params.get('desktop')) {
-          desktopCode = String(params.get('desktop') || '').trim();
-          pruneDesktopHandoffs();
-          const candidateKey = HEX_32_RE.test(desktopCode) ? sha256Hex(desktopCode) : '';
-          const codeEntry = candidateKey ? desktopCodes.get(candidateKey) : null;
-          if (!codeEntry || codeEntry.exp <= nowFn() || !desktopPolls.has(codeEntry.pollKey)) {
-            sendHtml(
-              req,
-              res,
-              400,
-              `<!doctype html><html><body style="background:#0c121a;color:#eef3f8;font-family:system-ui;display:flex;align-items:center;justify-content:center;min-height:100vh;"><div><h2>That login has run out</h2><p>Return to Ants and start sign-in again.</p></div></body></html>`
-            );
-            return true;
-          }
-          desktopCodeKey = candidateKey;
-        }
-      } else if (parsedUrl.searchParams.has('user')) {
-        chosen = sanitizeUsername(parsedUrl.searchParams.get('user') || '');
-      }
-
-      if (chosen) {
-        if (desktopCodeKey) {
-          const completed = completeDesktopHandoff(desktopCodeKey, chosen);
-          sendHtml(req, res, completed ? 200 : 400, completed ? renderDesktopDoneHtml() : renderDoneHtml('Login expired'));
+        if (!allowDevBypass) {
+          sendHtml(req, res, 403, renderDoneHtml('Dev preset login is disabled when Discord OAuth is configured'));
           return true;
         }
-        const sessionToken = createSessionForUser(chosen);
+        const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+        if (!isAllowedDevOrigin(origin, req)) {
+          sendHtml(req, res, 403, renderDoneHtml('Forbidden origin'));
+          return true;
+        }
+        const body = await readRequestBody(req, 4096);
+        const params = new URLSearchParams(body);
+        if (params.get('desktop')) {
+          sendHtml(req, res, 400, renderDoneHtml('Use /hub/login/confirm for desktop sign-in'));
+          return true;
+        }
+        const chosen = sanitizeUsername(params.get('user') || params.get('username') || '');
+        if (!chosen) {
+          sendHtml(req, res, 400, renderDoneHtml('Invalid username'));
+          return true;
+        }
+        const sessionToken = createSessionForUser(chosen, 'web');
         addCorsHeaders(req, res);
         res.writeHead(302, {
           'Set-Cookie': `${COOKIE_NAME}=${signSessionToken(sessionToken)}; Path=/; Max-Age=604800; HttpOnly; SameSite=Lax`,
@@ -2335,7 +2676,11 @@ function createDevHub(hubOpts) {
         return true;
       }
 
-      sendHtml(req, res, 200, renderLoginHtml(currentUser, desktopCode));
+      if (!allowDevBypass) {
+        sendHtml(req, res, 403, renderDoneHtml('Dev preset login is disabled when Discord OAuth is configured'));
+        return true;
+      }
+      sendHtml(req, res, 200, renderLoginHtml(currentUser));
       return true;
     }
 
@@ -2343,6 +2688,14 @@ function createDevHub(hubOpts) {
   }
 
   function handleUpgrade(req, socket, head) {
+    const origin = req && req.headers && typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (req && req.headers && req.headers.origin !== undefined && !isAllowedDevOrigin(origin, req)) {
+      try {
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      } catch (_err) {}
+      socket.destroy();
+      return;
+    }
     wss.handleUpgrade(req, socket, head, (ws) => {
       wss.emit('connection', ws, req);
     });
@@ -2364,9 +2717,10 @@ function createDevHub(hubOpts) {
     handleHttp,
     handleUpgrade,
     close,
-    issueSessionToken: createSessionForUser,
+    issueSessionToken: (user) => createSessionForUser(user, 'desktop'),
+    issueWebSessionToken: (user) => createSessionForUser(user, 'web'),
     issueSignedCookie: (user) => {
-      const token = createSessionForUser(user);
+      const token = createSessionForUser(user, 'web');
       return token ? `${COOKIE_NAME}=${signSessionToken(token)}` : '';
     },
     gateSecret,
@@ -2484,6 +2838,11 @@ async function main() {
 
   const httpServer = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
+      const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+      if (origin && !isAllowedDevOrigin(origin, req)) {
+        sendJson(req, res, 403, { error: 'Forbidden origin' });
+        return;
+      }
       addCorsHeaders(req, res);
       res.writeHead(204);
       res.end();
@@ -2631,9 +2990,19 @@ async function main() {
     }
 
     // 6. Serve WebAssembly game (/play, /index.wasm, /index.js, /index.data, etc.) directly from local build_web/web_dist
-    // (single-port :8080 dev server — falls back to WEB_UPSTREAM_PORT only when local dist has not been extracted)
+    // (single-port :8080 dev server — falls back to WEB_UPSTREAM_PORT ONLY for safe read methods/paths)
     if (hasLocalWebDist(WEB_DIST_DIR)) {
       if (serveWebDistRequest(req, res, p, parsedUrl, WEB_DIST_DIR)) return;
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not found');
+      return;
+    }
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8', Allow: 'GET, HEAD' });
+      res.end('Method not allowed');
+      return;
+    }
+    if (!isSafeWebUpstreamPath(p)) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Not found');
       return;
@@ -2656,6 +3025,14 @@ async function main() {
       return;
     }
     if (p === '/ws') {
+      const origin = req && req.headers && typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+      if (req && req.headers && req.headers.origin !== undefined && !isAllowedDevOrigin(origin, req)) {
+        try {
+          socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        } catch (_err) {}
+        socket.destroy();
+        return;
+      }
       proxyRawWebSocket(req, socket, head, WS_PORT);
       return;
     }
@@ -2746,6 +3123,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  LISTEN_HOST,
   resolveSafeSubpath,
   hasLocalWebDist,
   serveWebDistRequest,
@@ -2757,6 +3135,10 @@ module.exports = {
   closePreviewCache3D,
   sanitizeRoomCode,
   sanitizeRoomColors,
+  isAllowedDevOrigin,
+  isSafeWebUpstreamPath,
+  clientAddressOf,
+  addCorsHeaders,
   ALLOWED_REACTIONS,
   sanitizeReplyTo,
   parseSlashTargetArgs,

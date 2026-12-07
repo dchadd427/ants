@@ -7,6 +7,7 @@ const {
   normalizeMapServerUrl,
   normalizeTeamColorsSpec,
   buildFillBotsPlan,
+  redactSensitiveArgs,
   buildGameArgs,
 } = require('../src/launch_args');
 
@@ -379,4 +380,71 @@ test('buildGameArgs emits --quality and --no-shadows from options or settings an
     { ...BASE_SETTINGS, zoomEnabled: false }
   );
   assert.ok(!zoomOverrideOn.includes('--no-zoom'));
+});
+
+test('buildGameArgs enforces strict CLI allowlists, pinnedOrigin, and redactSensitiveArgs', () => {
+  // Reject option injection (leading '-') and control chars across CLI flags
+  const injectedOnline = buildGameArgs(
+    {
+      joinUrl: 'https://beta.playants.org',
+      room: '--server',
+      token: '--evil',
+      roomTeams: '9+9',
+      fillBots: 'none,evil,none,none',
+      roomMap: '--bad.lvl',
+      name: '  --Alice\r\n\x07  ',
+      mapCache: '--cache',
+    },
+    BASE_SETTINGS,
+    { allowLoopback: false, pinnedOrigin: 'https://beta.playants.org' }
+  );
+  assert.ok(!injectedOnline.includes('--room'), 'leading hyphen room must be rejected');
+  assert.ok(!injectedOnline.includes('--token'), 'leading hyphen token must be rejected');
+  assert.ok(!injectedOnline.includes('--room-teams'), 'invalid roomTeams must be rejected');
+  assert.ok(!injectedOnline.includes('--fill-bots'), 'invalid fillBots must be rejected');
+  assert.ok(!injectedOnline.includes('--room-map'), 'invalid roomMap must be rejected');
+  assert.ok(!injectedOnline.includes('--map-cache'), 'leading hyphen mapCache must be rejected');
+  assert.equal(injectedOnline[injectedOnline.indexOf('--name') + 1], 'Alice');
+
+  // Reject arbitrary/cleartext/userinfo URLs under pinnedOrigin
+  assert.equal(toGameWsUrl('https://evil.example', { allowLoopback: false, pinnedOrigin: 'https://beta.playants.org' }), '');
+  assert.equal(toGameWsUrl('http://beta.playants.org', { allowLoopback: false, pinnedOrigin: 'https://beta.playants.org' }), '');
+  assert.equal(toGameWsUrl('https://u:p@beta.playants.org', { allowLoopback: false, pinnedOrigin: 'https://beta.playants.org' }), '');
+  assert.equal(normalizeMapServerUrl('https://evil.example', { allowLoopback: false, pinnedOrigin: 'https://beta.playants.org' }), '');
+  assert.equal(normalizeMapServerUrl('http://beta.playants.org', { allowLoopback: false, pinnedOrigin: 'https://beta.playants.org' }), '');
+
+  // Reject invalid offline bots, teams, gameMode, non-.lvl map, and leading-hyphen replay
+  const injectedOffline = buildGameArgs(
+    {
+      replay: '--flag.antsrep',
+      map: 'C:\\Windows\\System32\\cmd.exe',
+      bots: ['--evil', { seat: 5, level: 'hard' }, { seat: 1, level: 'godmode' }, { seat: 2, level: 'hard' }],
+      teams: '0+0',
+      gameMode: 'deathmatch --evil',
+    },
+    BASE_SETTINGS
+  );
+  assert.ok(!injectedOffline.includes('--replay'));
+  assert.ok(!injectedOffline.includes('--map'));
+  assert.ok(!injectedOffline.includes('--teams'));
+  assert.ok(!injectedOffline.includes('--game-mode'));
+  assert.deepEqual(
+    injectedOffline.filter((v, i) => i > 0 && injectedOffline[i - 1] === '--bot'),
+    ['2:hard']
+  );
+
+  // Redact --name-pass, --seat-key, and --token without mutating original array
+  const rawArgs = [
+    '--join-url', 'wss://beta.playants.org/ws',
+    '--room', 'room-1',
+    '--seat-key', 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+    '--name-pass', '1893456000.0123456789abcdef0123456789abcdef',
+    '--token', 'secretToken123',
+  ];
+  const redacted = redactSensitiveArgs(rawArgs);
+  assert.equal(redacted[redacted.indexOf('--seat-key') + 1], '[REDACTED]');
+  assert.equal(redacted[redacted.indexOf('--name-pass') + 1], '[REDACTED]');
+  assert.equal(redacted[redacted.indexOf('--token') + 1], '[REDACTED]');
+  assert.equal(redacted[redacted.indexOf('--room') + 1], 'room-1');
+  assert.equal(rawArgs[rawArgs.indexOf('--token') + 1], 'secretToken123');
 });

@@ -107,3 +107,30 @@ test('parses numeric and case-insensitive graphics_quality and shadows values wi
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('serializeIniMap sanitizes malformed keys and saveGameSettingsIni cleans up .tmp on write/rename error', () => {
+  const { serializeIniMap } = require('../src/settings_ini');
+  const dirty = new Map([
+    ['good_key', 'val1'],
+    ['bad=key\ninjected', 'val2\r\nnext=1'],
+    ['   ', 'ignored'],
+  ]);
+  const serialized = serializeIniMap(dirty);
+  const lines = serialized.trim().split('\n');
+  assert.equal(lines.length, 2, 'malformed keys/values must not inject extra INI lines');
+  assert.ok(lines.includes('good_key=val1'));
+  assert.ok(lines.includes('badkeyinjected=val2next=1'));
+  assert.ok(!serialized.includes('\r'));
+
+  // Passing a directory path as iniPath forces renameSync failure; verify zero leftover .tmp files
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-ini-err-'));
+  const targetDirAsFile = path.join(dir, 'as_dir');
+  fs.mkdirSync(targetDirAsFile, { recursive: true });
+  try {
+    assert.throws(() => saveGameSettingsIni(targetDirAsFile, { master: 50 }));
+    const leftovers = fs.readdirSync(dir).filter((f) => f.endsWith('.tmp'));
+    assert.deepEqual(leftovers, [], 'failed saveGameSettingsIni must unlink temp .tmp file');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

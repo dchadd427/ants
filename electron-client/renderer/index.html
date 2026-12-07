@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://beta.playants.org https://cdn.discordapp.com http://127.0.0.1:* http://localhost:*; font-src 'self'; connect-src 'self' https://beta.playants.org wss://beta.playants.org http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; frame-src 'self' https://beta.playants.org http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'; form-action 'self';" />
   <title>Ants &amp; Uncles</title>
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="themes.css" />
@@ -309,7 +310,7 @@
 
         <!-- ==================== VIEW 4: EMBEDDED MAP MAKER ==================== -->
         <section id="viewMapMaker" class="main-stage mapmaker-stage hidden" aria-label="Map Maker">
-          <iframe id="mapMakerFrame" class="mapmaker-frame" title="Ants Map Maker" src="about:blank"></iframe>
+          <iframe id="mapMakerFrame" class="mapmaker-frame" title="Ants Map Maker" src="about:blank" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"></iframe>
         </section>
 
         <!-- ==================== BOTTOM 2-TAB CHAT DOCK ==================== -->
@@ -769,7 +770,7 @@
                 </div>
                 <div class="s-update-row">
                   <div>
-                    <div class="toggle-title">Ants &amp; Uncles <span id="settingsAppVersion" class="mono version-chip">v0.1.0</span></div>
+                    <div class="toggle-title">Ants &amp; Uncles <span id="settingsAppVersion" class="mono version-chip">v0.24.3</span></div>
                     <div id="updaterStatusLabel" class="toggle-sub">Automatic updates enabled for packaged releases.</div>
                   </div>
                   <button id="btnCheckUpdates" class="btn-sm btn-gold-outline" type="button">Check for Updates</button>

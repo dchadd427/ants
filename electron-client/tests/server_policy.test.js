@@ -38,6 +38,15 @@ test('isLoopbackHost catches all IPv4, IPv6, bracketed, trailing-dot, and *.loca
     '127.255.255.254',
     '127.1',
     '0.0.0.0',
+    '0.1.2.3',
+    '0.0.0.1',
+    '2130706433',
+    '0x7f000001',
+    '0177.0.0.1',
+    'localhost.localdomain',
+    'sub.localhost.localdomain',
+    'ip6-localhost',
+    'ip6-loopback',
     '::1',
     '[::1]',
     '[::1%lo0]',
@@ -50,6 +59,12 @@ test('isLoopbackHost catches all IPv4, IPv6, bracketed, trailing-dot, and *.loca
     '[::ffff:127.0.0.1]',
     '[::ffff:7f00:1]',
     '::ffff:0.0.0.0',
+    '::ffff:0.1.2.3',
+    '[::127.0.0.1]',
+    '[::0.1.2.3]',
+    '[::ffff:0:127.0.0.1]',
+    '[64:ff9b::127.0.0.1]',
+    '[64:ff9b::0.0.0.1]',
   ];
   for (const h of loopbackHosts) {
     assert.equal(isLoopbackHost(h), true, `expected loopback host: ${h}`);
@@ -83,7 +98,15 @@ test('isLoopbackUrl detects loopback across http(s) and ws(s) URLs and allows pr
     'ws://[::1]:8080/ws',
     'ws://[::ffff:127.0.0.1]:8080/ws',
     'http://0.0.0.0:8080',
+    'http://0.1.2.3:8080',
+    'ws://0.0.0.1:8080/ws',
     'http://[::]:8080',
+    'http://[::127.0.0.1]:8080',
+    'http://[::ffff:0:127.0.0.1]:8080',
+    'http://[64:ff9b::127.0.0.1]:8080',
+    'http://[::1%25lo0]:8080',
+    'http://localhost.localdomain:8080',
+    'http://ip6-localhost:8080',
     '127.0.0.1:8080',
   ];
   for (const u of blockedUrls) {
@@ -125,13 +148,23 @@ test('resolveServerPolicy hard-blocks local dev env, loopback URLs, and dev comp
     'http://[::1]:8080',
     'http://[::ffff:127.0.0.1]:8080',
     'http://0.0.0.0:8080',
+    'http://0.1.2.3:8080',
+    'http://beta.playants.org',
+    'https://evil.example',
+    'https://user:pass@beta.playants.org',
+    'http://192.168.1.50:8080',
+    'http://169.254.169.254',
     'file:///etc/passwd',
     'not-a-url',
     '',
   ]) {
     assert.equal(policy.normalizeServerUrl(bad), 'https://beta.playants.org', `packaged must block ${bad}`);
+    assert.equal(policy.isUrlAllowed(bad, { allowWs: true }), false, `packaged isUrlAllowed must reject ${bad}`);
   }
   assert.equal(policy.normalizeServerUrl('https://beta.playants.org/'), 'https://beta.playants.org');
+  assert.equal(policy.isUrlAllowed('https://beta.playants.org', { allowWs: false }), true);
+  assert.equal(policy.isUrlAllowed('wss://beta.playants.org/ws', { allowWs: true }), true);
+  assert.equal(policy.isUrlAllowed('ws://beta.playants.org/ws', { allowWs: true }), false);
 
   assert.deepEqual(Array.from(policy.companionAllowedOrigins), ['https://beta.playants.org']);
   assert.equal(policy.companionAllowedOrigins.has('http://127.0.0.1:8080'), false);

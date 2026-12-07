@@ -3884,9 +3884,6 @@
           r && r.ok ? (r.deaths || r.data || null) : null
         );
       }
-      if (opts.platform && typeof opts.platform.fetchMapDeaths === 'function') {
-        return opts.platform.fetchMapDeaths(mapName);
-      }
       if (!fetcher || !baseUrl || !mapName) return Promise.resolve(null);
       const url = baseUrl + '/history/deaths?map=' + encodeQueryStrict(mapName);
       return fetchJsonWithTimeout(fetcher, url, 8000, activeAbort ? activeAbort.signal : null).then((r) =>

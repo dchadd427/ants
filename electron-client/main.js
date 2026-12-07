@@ -10,18 +10,35 @@ const { spawn } = require('child_process');
 const { app, BrowserWindow, ipcMain, dialog, screen, session, shell } = require('electron');
 const { computeLobbyPool, DEFAULT_BASE_SIZE, DEFAULT_STEP_SIZE } = require('./src/lobby_pool');
 const { loadGameSettingsIni, saveGameSettingsIni, normalizeGraphicsQuality, parseIniText } = require('./src/settings_ini');
-const { buildGameArgs } = require('./src/launch_args');
-const { DEFAULT_SERVER_URL, isLoopbackUrl, resolveServerPolicy } = require('./src/server_policy');
+const { buildGameArgs, redactSensitiveArgs } = require('./src/launch_args');
+const { DEFAULT_SERVER_URL, isLoopbackUrl, isPinnedOriginUrl, resolveServerPolicy } = require('./src/server_policy');
 const { DEFAULT_THEME_ID, normalizeThemeId } = require('./src/themes');
 const {
   validMapName,
   extractReplayMapInfo,
   ensureMapAvailable: ensureMapAvailableInDir,
 } = require('./src/map_cache');
+const {
+  sanitizeSettingsPatch,
+  isSafeExternalUrl,
+  isAllowedAuthNavUrl,
+  isAllowedMainRendererUrl,
+  isAuthorizedIpcEvent,
+  isPermissionAllowed,
+  validateCompanionHost,
+  isSameOriginAsBase,
+  sanitizeDeepLinkRoomStrict,
+  applyDesktopWsBeforeSendHeaders,
+  applyMapMakerEmbedResponseHeaders,
+  findGameBinarySafe,
+} = require('./src/security_guards');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
-const ICON_PATH = path.join(REPO_ROOT, 'assets', 'ui_3d', 'app_icon_3d.png');
+const RENDERER_INDEX_PATH = path.join(__dirname, 'renderer', 'index.html');
+const RENDERER_INDEX_URL = pathToFileURL(RENDERER_INDEX_PATH).href;
 const FETCH_TIMEOUT_MS = 4000;
+const MAX_REPLAY_BYTES = 32 * 1024 * 1024; // 32 MiB streaming cap
+const COMPANION_MAX_BODY_BYTES = 4096;
 const DEEP_LINK_SCHEME = 'ants3d';
 const COMPANION_HOST = '127.0.0.1';
 const COMPANION_PORT = 41998;
@@ -98,8 +115,12 @@ function percentEncodeMapParam(name) {
   return out;
 }
 
+function getIconPath() {
+  return resolveResourcePath('assets', 'ui_3d', 'app_icon_3d.png');
+}
+
 function isCompanionOriginAllowed(originHeader) {
-  if (typeof originHeader !== 'string' || !originHeader.trim()) return true;
+  if (typeof originHeader !== 'string' || !originHeader.trim()) return false;
   return COMPANION_ALLOWED_ORIGINS.has(originHeader.trim());
 }
 
@@ -110,6 +131,7 @@ let autoUpdaterInstance = null;
 let updaterWired = false;
 let companionServer = null;
 let pendingDeepLinkRoom = '';
+let lastExternalDeepLink = { room: '', at: 0 };
 const devWatchers = [];
 
 function normalizeServerUrl(raw) {
@@ -155,6 +177,26 @@ function getMapsCacheDir() {
     fs.mkdirSync(dir, { recursive: true });
   } catch (_err) {}
   return dir;
+}
+
+function getTempReplaysDir() {
+  const dir = path.join(app.getPath('userData'), 'temp-replays');
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (process.platform !== 'win32') {
+      fs.chmodSync(dir, 0o700);
+    }
+  } catch (_err) {}
+  return dir;
+}
+
+function stageTempReplayPath(prefix, rawStem) {
+  const safeStem = String(rawStem || 'match')
+    .replace(/\.antsrep$/i, '')
+    .replace(/[^A-Za-z0-9._-]/g, '_')
+    .slice(0, 32) || 'match';
+  const rand = crypto.randomBytes(8).toString('hex');
+  return path.join(getTempReplaysDir(), `${prefix}-${safeStem}-${rand}.antsrep`);
 }
 
 async function ensureMapAvailable(mapName, baseUrl, extraOpts) {
@@ -218,6 +260,9 @@ function loadSettings() {
   }
   merged.serverUrl = getActiveServerUrl();
   merged.devMode = IS_DEV_SERVER;
+  if (IS_PACKAGED) {
+    merged.gameBinaryPath = '';
+  }
   delete merged.viewMode;
   delete merged.hudArt;
   return merged;
@@ -225,20 +270,14 @@ function loadSettings() {
 
 function saveSettings(patch) {
   const current = loadSettings();
-  const next =
-    patch && typeof patch === 'object' && !Array.isArray(patch)
-      ? { ...current, ...patch }
-      : current;
+  const safePatch = sanitizeSettingsPatch(patch);
+  const next = { ...current, ...safePatch };
 
-  const toPersist = { ...next };
+  const toPersist = sanitizeSettingsPatch(next);
   toPersist.theme = normalizeThemeId(toPersist.theme);
   toPersist.graphicsQuality = normalizeGraphicsQuality(toPersist.graphicsQuality, DEFAULT_SETTINGS.graphicsQuality);
   toPersist.shadows = toPersist.shadows !== false;
   toPersist.zoomEnabled = toPersist.zoomEnabled !== false;
-  delete toPersist.serverUrl;
-  delete toPersist.devMode;
-  delete toPersist.viewMode;
-  delete toPersist.hudArt;
 
   const filePath = getSettingsPath();
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -247,19 +286,19 @@ function saveSettings(patch) {
   // Keep overlapping settings.ini keys in sync with Electron config.
   try {
     const iniPatch = {};
-    if (patch && typeof patch.displayMode === 'string') {
-      iniPatch.fullscreen = patch.displayMode !== 'windowed';
+    if (typeof safePatch.displayMode === 'string') {
+      iniPatch.fullscreen = safePatch.displayMode !== 'windowed';
     }
-    if (patch && patch.graphicsQuality !== undefined) {
-      const q = normalizeGraphicsQuality(patch.graphicsQuality, '');
+    if (safePatch.graphicsQuality !== undefined) {
+      const q = normalizeGraphicsQuality(safePatch.graphicsQuality, '');
       if (q) iniPatch.graphicsQuality = q;
     }
-    if (patch && typeof patch.shadows === 'boolean') iniPatch.shadows = patch.shadows;
-    if (patch && typeof patch.zoomEnabled === 'boolean') iniPatch.zoomEnabled = patch.zoomEnabled;
-    if (patch && typeof patch.showFps === 'boolean') iniPatch.showFps = patch.showFps;
-    if (patch && typeof patch.showPing === 'boolean') iniPatch.showPing = patch.showPing;
-    if (patch && typeof patch.playerName === 'string' && patch.playerName.trim()) {
-      iniPatch.name = patch.playerName.trim();
+    if (typeof safePatch.shadows === 'boolean') iniPatch.shadows = safePatch.shadows;
+    if (typeof safePatch.zoomEnabled === 'boolean') iniPatch.zoomEnabled = safePatch.zoomEnabled;
+    if (typeof safePatch.showFps === 'boolean') iniPatch.showFps = safePatch.showFps;
+    if (typeof safePatch.showPing === 'boolean') iniPatch.showPing = safePatch.showPing;
+    if (typeof safePatch.playerName === 'string' && safePatch.playerName.trim()) {
+      iniPatch.name = safePatch.playerName.trim();
     }
     if (Object.keys(iniPatch).length > 0) {
       saveGameSettingsIni(getGameSettingsIniPath(), iniPatch);
@@ -272,40 +311,14 @@ function saveSettings(patch) {
 }
 
 function findGameBinary(configuredPath) {
-  if (isExistingFile(configuredPath)) {
-    return path.resolve(configuredPath);
-  }
-
-  const winCandidates = [
-    process.resourcesPath ? path.join(process.resourcesPath, 'bin', 'ants.exe') : '',
-    path.join(REPO_ROOT, 'build', 'src', 'ants_app', 'Release', 'ants.exe'),
-    path.join(REPO_ROOT, 'build', 'src', 'ants_app', 'Debug', 'ants.exe'),
-    path.join(REPO_ROOT, 'build', 'Release', 'ants.exe'),
-    path.join(REPO_ROOT, 'build', 'ants.exe'),
-    path.join(REPO_ROOT, 'ants.exe'),
-  ];
-  const posixCandidates = [
-    path.join(REPO_ROOT, 'build', 'src', 'ants_app', 'ants'),
-    path.join(REPO_ROOT, 'build', 'src', 'ants_app', 'Release', 'ants'),
-    path.join(REPO_ROOT, 'build', 'ants'),
-    path.join(REPO_ROOT, 'ants'),
-  ];
-
-  const ordered =
-    process.platform === 'win32'
-      ? [...winCandidates, ...posixCandidates]
-      : [...posixCandidates, ...winCandidates];
-
-  if (app.isPackaged && process.resourcesPath) {
-    const exeName = process.platform === 'win32' ? 'ants.exe' : 'ants';
-    ordered.unshift(path.join(process.resourcesPath, 'game', exeName));
-    ordered.unshift(path.join(process.resourcesPath, exeName));
-  }
-
-  for (const candidate of ordered) {
-    if (isExistingFile(candidate)) return candidate;
-  }
-  return '';
+  return findGameBinarySafe({
+    configuredPath: IS_PACKAGED ? '' : configuredPath,
+    isPackaged: IS_PACKAGED,
+    resourcesPath: process.resourcesPath || '',
+    repoRoot: REPO_ROOT,
+    platform: process.platform,
+    isFileFn: isExistingFile,
+  });
 }
 
 function formatMapDisplayName(fileName) {
@@ -575,6 +588,7 @@ async function fetchJsonWithTimeout(url, timeoutMs = FETCH_TIMEOUT_MS) {
     const response = await fetch(url, {
       method: 'GET',
       cache: 'no-store',
+      redirect: 'error',
       headers: { Accept: 'application/json' },
       signal: controller.signal,
     });
@@ -729,9 +743,7 @@ function restoreMainWindow() {
 }
 
 function sanitizeDeepLinkRoom(raw) {
-  if (typeof raw !== 'string') return '';
-  const clean = raw.trim().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32);
-  return clean;
+  return sanitizeDeepLinkRoomStrict(raw);
 }
 
 function parseDeepLinkUrl(rawUrl) {
@@ -775,13 +787,9 @@ function dispatchDeepLinkRoom(roomCode) {
   const cleanRoom = sanitizeDeepLinkRoom(roomCode);
   restoreMainWindow();
   if (!cleanRoom) return;
+  lastExternalDeepLink = { room: cleanRoom, at: Date.now() };
   if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isLoadingMainFrame()) {
     mainWindow.webContents.send('deeplink:join', { room: cleanRoom });
-    mainWindow.webContents
-      .executeJavaScript(
-        `window.dispatchEvent(new CustomEvent('ants:deeplink-join', { detail: ${JSON.stringify({ room: cleanRoom })} }));`
-      )
-      .catch(() => {});
   } else {
     pendingDeepLinkRoom = cleanRoom;
   }
@@ -818,27 +826,40 @@ function startCompanionServer() {
     if (origin && COMPANION_ALLOWED_ORIGINS.has(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
-    }
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept');
-    if (req.headers['access-control-request-private-network'] === 'true') {
-      res.setHeader('Access-Control-Allow-Private-Network', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept');
+      if (req.headers['access-control-request-private-network'] === 'true') {
+        res.setHeader('Access-Control-Allow-Private-Network', 'true');
+      }
     }
   };
 
   const replyJson = (req, res, statusCode, payload) => {
+    if (res.writableEnded || res.destroyed) return;
     applyCors(req, res);
     const body = JSON.stringify(payload);
     res.writeHead(statusCode, {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
       'Content-Length': Buffer.byteLength(body),
     });
     res.end(body);
   };
 
   const server = http.createServer((req, res) => {
+    if (!validateCompanionHost(req.headers.host, COMPANION_PORT)) {
+      replyJson(req, res, 403, { ok: false, error: 'Forbidden host' });
+      return;
+    }
+
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+
     if (req.method === 'OPTIONS') {
+      if (!isCompanionOriginAllowed(origin)) {
+        replyJson(req, res, 403, { ok: false, error: 'Forbidden origin' });
+        return;
+      }
       applyCors(req, res);
       res.writeHead(204);
       res.end();
@@ -855,6 +876,10 @@ function startCompanionServer() {
 
     const pathname = parsedUrl.pathname;
     if (req.method === 'GET' && pathname === '/ping') {
+      if (!isCompanionOriginAllowed(origin)) {
+        replyJson(req, res, 403, { ok: false, error: 'Forbidden origin' });
+        return;
+      }
       replyJson(req, res, 200, {
         ok: true,
         app: 'ants-and-uncles',
@@ -865,8 +890,7 @@ function startCompanionServer() {
     }
 
     if (pathname === '/open') {
-      const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
-      if (origin && !isCompanionOriginAllowed(origin)) {
+      if (!isCompanionOriginAllowed(origin)) {
         replyJson(req, res, 403, { ok: false, error: 'Forbidden origin' });
         return;
       }
@@ -875,21 +899,30 @@ function startCompanionServer() {
         replyJson(req, res, 405, { ok: false, error: 'Method not allowed' });
         return;
       }
-
-      const queryRoom = sanitizeDeepLinkRoom(parsedUrl.searchParams.get('room') || '');
-      if (queryRoom) {
-        dispatchDeepLinkRoom(queryRoom);
-        replyJson(req, res, 200, { ok: true, focused: true, room: queryRoom });
+      const ctype = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      if (ctype !== 'application/json') {
+        replyJson(req, res, 415, { ok: false, error: 'Content-Type must be application/json' });
         return;
       }
 
+      const queryRoom = sanitizeDeepLinkRoom(parsedUrl.searchParams.get('room') || '');
       const chunks = [];
       let total = 0;
+      let aborted = false;
+
       req.on('data', (chunk) => {
+        if (aborted) return;
         total += chunk.length;
-        if (total <= 4096) chunks.push(chunk);
+        if (total > COMPANION_MAX_BODY_BYTES) {
+          aborted = true;
+          replyJson(req, res, 413, { ok: false, error: 'Payload too large' });
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
       });
       req.on('end', () => {
+        if (aborted) return;
         let bodyRoom = '';
         try {
           const raw = Buffer.concat(chunks).toString('utf8').trim();
@@ -899,20 +932,31 @@ function startCompanionServer() {
               bodyRoom = sanitizeDeepLinkRoom(data.room);
             }
           }
-        } catch (_err) {}
-        if (bodyRoom) dispatchDeepLinkRoom(bodyRoom);
+        } catch (_err) {
+          replyJson(req, res, 400, { ok: false, error: 'Invalid JSON body' });
+          return;
+        }
+        const room = bodyRoom || queryRoom;
+        if (room) dispatchDeepLinkRoom(room);
         else restoreMainWindow();
-        replyJson(req, res, 200, { ok: true, focused: true, room: bodyRoom });
+        replyJson(req, res, 200, { ok: true, focused: true, room });
       });
       req.on('error', () => {
-        restoreMainWindow();
-        replyJson(req, res, 200, { ok: true, focused: true, room: '' });
+        aborted = true;
+        if (!res.writableEnded && !res.destroyed) {
+          try { res.destroy(); } catch (_err) {}
+        }
       });
       return;
     }
 
     replyJson(req, res, 404, { ok: false, error: 'Not found' });
   });
+
+  server.requestTimeout = 5000;
+  server.headersTimeout = 3000;
+  server.keepAliveTimeout = 2000;
+  server.maxConnections = 16;
 
   server.on('error', (err) => {
     if (err && err.code === 'EADDRINUSE') {
@@ -932,19 +976,46 @@ function startCompanionServer() {
   }
 }
 
-async function fetchBinaryBytes(url, timeoutMs) {
+async function fetchBinaryBytes(url, timeoutMs, maxBytes) {
+  const limit = typeof maxBytes === 'number' && maxBytes > 0 ? maxBytes : MAX_REPLAY_BYTES;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs || 8000);
   try {
     const res = await fetch(url, {
       method: 'GET',
       cache: 'no-store',
+      redirect: 'error',
       signal: controller.signal,
     });
     if (!res.ok) {
       return { ok: false, status: res.status, buffer: null, error: `HTTP ${res.status}` };
     }
+    const clRaw = res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-length') || '' : '';
+    const announced = parseInt(clRaw, 10);
+    if (Number.isFinite(announced) && announced > limit) {
+      return { ok: false, status: res.status, buffer: null, error: `Payload exceeds maximum size (${limit} bytes)` };
+    }
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      const chunks = [];
+      let total = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        total += value.byteLength;
+        if (total > limit) {
+          try { await reader.cancel(); } catch (_err) {}
+          return { ok: false, status: res.status, buffer: null, error: `Payload exceeds maximum size (${limit} bytes)` };
+        }
+        chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+      }
+      return { ok: true, status: res.status, buffer: Buffer.concat(chunks, total), error: '' };
+    }
     const arr = await res.arrayBuffer();
+    if (arr.byteLength > limit) {
+      return { ok: false, status: res.status, buffer: null, error: `Payload exceeds maximum size (${limit} bytes)` };
+    }
     return { ok: true, status: res.status, buffer: Buffer.from(arr), error: '' };
   } catch (err) {
     return { ok: false, status: 0, buffer: null, error: err && err.message ? err.message : String(err) };
@@ -954,9 +1025,16 @@ async function fetchBinaryBytes(url, timeoutMs) {
 }
 
 function writeFileAtomic(targetPath, buffer) {
-  const partPath = `${targetPath}.part`;
-  fs.writeFileSync(partPath, buffer);
-  fs.renameSync(partPath, targetPath);
+  const partPath = `${targetPath}.${crypto.randomBytes(4).toString('hex')}.part`;
+  try {
+    fs.writeFileSync(partPath, buffer, { mode: 0o600 });
+    fs.renameSync(partPath, targetPath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(partPath)) fs.unlinkSync(partPath);
+    } catch (_cleanupErr) {}
+    throw err;
+  }
 }
 
 function cleanupTempReplayFiles(tempPath) {
@@ -974,7 +1052,7 @@ async function launchGame(options) {
   }
 
   const settings = loadSettings();
-  const binaryPath = findGameBinary(settings.gameBinaryPath);
+  const binaryPath = findGameBinary(IS_PACKAGED ? '' : settings.gameBinaryPath);
   if (!binaryPath) {
     return {
       ok: false,
@@ -983,6 +1061,11 @@ async function launchGame(options) {
   }
 
   const opts = options && typeof options === 'object' ? { ...options } : {};
+  // Never accept raw local replay paths or renderer-supplied hub namePass over IPC.
+  delete opts.replay;
+  delete opts.replayLive;
+  delete opts.namePass;
+
   const baseUrl = getActiveServerUrl();
   if (IS_PACKAGED) {
     if (
@@ -992,8 +1075,42 @@ async function launchGame(options) {
     ) {
       return { ok: false, error: 'Local server connections are disabled in packaged builds.' };
     }
+    if (
+      (typeof opts.joinUrl === 'string' && opts.joinUrl.trim() && !isPinnedOriginUrl(opts.joinUrl, baseUrl, { allowWs: true })) ||
+      (typeof opts.server === 'string' && opts.server.trim() && !isPinnedOriginUrl(opts.server, baseUrl, { allowWs: true })) ||
+      (typeof opts.mapServer === 'string' && opts.mapServer.trim() && !isPinnedOriginUrl(opts.mapServer, baseUrl, { allowWs: false }))
+    ) {
+      return { ok: false, error: 'Only official server connections are permitted in packaged builds.' };
+    }
     opts.allowLoopback = false;
   }
+
+  const cleanRoomForConfirm = typeof opts.room === 'string' ? sanitizeDeepLinkRoom(opts.room) : '';
+  const isRecentExternalDeepLink =
+    Boolean(lastExternalDeepLink.room) &&
+    cleanRoomForConfirm === lastExternalDeepLink.room &&
+    Date.now() - lastExternalDeepLink.at < 15000 &&
+    opts.userInitiated !== true;
+  if (opts.fromDeepLink === true || isRecentExternalDeepLink) {
+    lastExternalDeepLink = { room: '', at: 0 };
+    const confirmTarget = cleanRoomForConfirm ? `room "${cleanRoomForConfirm}"` : 'this match';
+    const choice = await dialog.showMessageBox(mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined, {
+      type: 'question',
+      buttons: ['Launch Game', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+      title: 'Confirm Game Launch',
+      message: `Launch Ants & Uncles to join ${confirmTarget}?`,
+      detail: 'An external link or browser request asked to launch the native game.',
+    });
+    if (!choice || choice.response !== 0) {
+      return { ok: false, canceled: true, error: 'Launch canceled by user.' };
+    }
+  } else if (opts.userInitiated === true) {
+    lastExternalDeepLink = { room: '', at: 0 };
+  }
+
   const mapsCacheDir = getMapsCacheDir();
   let tempReplayPath = '';
   let stagedReplayBuffer = null;
@@ -1001,7 +1118,11 @@ async function launchGame(options) {
   let liveLastBytes = 0;
 
   if (typeof opts.liveId === 'string' && opts.liveId.trim()) {
-    liveStreamUrl = `${baseUrl}/live/${encodeURIComponent(opts.liveId.trim())}`;
+    const cleanLiveId = opts.liveId.trim();
+    if (!/^[A-Za-z0-9._-]{1,80}$/.test(cleanLiveId) || cleanLiveId.includes('..')) {
+      return { ok: false, error: 'Invalid live match ID.' };
+    }
+    liveStreamUrl = `${baseUrl}/live/${encodeURIComponent(cleanLiveId)}`;
     const initial = await fetchBinaryBytes(liveStreamUrl, 5000);
     if (!initial.ok || !initial.buffer || initial.buffer.length === 0) {
       return {
@@ -1011,8 +1132,7 @@ async function launchGame(options) {
           : `Live match stream unavailable (${initial.error || 'network error'})`,
       };
     }
-    const safeId = opts.liveId.trim().replace(/[^A-Za-z0-9._-]/g, '_') || 'match';
-    tempReplayPath = path.join(os.tmpdir(), `ants-live-${safeId}.antsrep`);
+    tempReplayPath = stageTempReplayPath('ants-live', cleanLiveId);
     try {
       writeFileAtomic(tempReplayPath, initial.buffer);
       stagedReplayBuffer = initial.buffer;
@@ -1028,6 +1148,9 @@ async function launchGame(options) {
     delete opts.room;
   } else if (typeof opts.replayFile === 'string' && opts.replayFile.trim()) {
     const rawFile = opts.replayFile.trim();
+    if (!/^[A-Za-z0-9._-]{1,120}$/.test(rawFile) || rawFile.includes('..') || rawFile.startsWith('.')) {
+      return { ok: false, error: 'Invalid replay filename.' };
+    }
     const fileName = /\.antsrep$/i.test(rawFile) ? rawFile : `${rawFile}.antsrep`;
     const downloadUrl = `${baseUrl}/replays/${encodeURIComponent(fileName)}`;
     const downloaded = await fetchBinaryBytes(downloadUrl, 12000);
@@ -1039,8 +1162,7 @@ async function launchGame(options) {
           : `Could not download replay (${downloaded.error || 'network error'})`,
       };
     }
-    const safeName = fileName.replace(/[^A-Za-z0-9._-]/g, '_');
-    tempReplayPath = path.join(os.tmpdir(), `ants-replay-${safeName}`);
+    tempReplayPath = stageTempReplayPath('ants-replay', fileName);
     try {
       writeFileAtomic(tempReplayPath, downloaded.buffer);
       stagedReplayBuffer = downloaded.buffer;
@@ -1060,7 +1182,7 @@ async function launchGame(options) {
   opts.mapCache = mapsCacheDir;
 
   // Pre-fetch community/server maps into maps-cache before spawning native ants.
-  const isReplayLaunch = typeof opts.replay === 'string' && opts.replay.trim().length > 0;
+  const isReplayLaunch = Boolean(tempReplayPath && opts.replay === tempReplayPath);
   const isOnlineLaunch =
     !isReplayLaunch &&
     ((typeof opts.joinUrl === 'string' && opts.joinUrl.trim().length > 0) ||
@@ -1070,7 +1192,7 @@ async function launchGame(options) {
         opts.room.trim().length > 0));
 
   if (isReplayLaunch) {
-    const replayInfo = extractReplayMapInfo(stagedReplayBuffer || opts.replay.trim());
+    const replayInfo = extractReplayMapInfo(stagedReplayBuffer || tempReplayPath);
     if (replayInfo && replayInfo.name) {
       await ensureMapAvailable(replayInfo.name, baseUrl, {
         expectedHash: replayInfo.hash || '',
@@ -1091,23 +1213,27 @@ async function launchGame(options) {
     }
   } else if (typeof opts.map === 'string' && opts.map.trim()) {
     const rawMap = opts.map.trim();
-    if (!isExistingFile(rawMap)) {
-      const mapBase = path.win32.basename(rawMap);
-      if (validMapName(mapBase)) {
-        const ensured = await ensureMapAvailable(mapBase, baseUrl);
-        if (ensured.ok && ensured.path) {
-          opts.map = ensured.path;
-        } else {
-          return {
-            ok: false,
-            error: ensured.error || `Map "${mapBase}" is not available on this computer or the server.`,
-          };
-        }
-      }
+    if (!validMapName(rawMap)) {
+      return { ok: false, error: `Invalid map name "${rawMap}".` };
+    }
+    const ensured = await ensureMapAvailable(rawMap, baseUrl);
+    if (ensured.ok && ensured.path) {
+      opts.map = ensured.path;
+    } else {
+      return {
+        ok: false,
+        error: ensured.error || `Map "${rawMap}" is not available on this computer or the server.`,
+      };
     }
   }
 
-  if (isOnlineLaunch && !opts.namePass) {
+  const effectiveJoinTarget =
+    typeof opts.joinUrl === 'string' && opts.joinUrl.trim()
+      ? opts.joinUrl.trim()
+      : typeof opts.server === 'string' && opts.server.trim()
+      ? opts.server.trim()
+      : '';
+  if (isOnlineLaunch && isSameOriginAsBase(effectiveJoinTarget, baseUrl)) {
     const playIdentity = await fetchHubPlayIdentity(baseUrl);
     if (playIdentity && playIdentity.pass) {
       opts.namePass = playIdentity.pass;
@@ -1121,7 +1247,11 @@ async function launchGame(options) {
     opts.server = baseUrl;
   }
 
-  const args = buildGameArgs(opts, settings, { allowLoopback: SERVER_POLICY.allowLoopback });
+  const args = buildGameArgs(opts, settings, {
+    allowLoopback: SERVER_POLICY.allowLoopback,
+    pinnedOrigin: SERVER_POLICY.pinnedOrigin,
+  });
+  const safeArgs = redactSensitiveArgs(args);
   const autoMinimize =
     typeof opts.autoMinimize === 'boolean'
       ? opts.autoMinimize
@@ -1130,8 +1260,9 @@ async function launchGame(options) {
   let child;
   let stderrChunks = '';
   try {
+    const launchCwd = IS_PACKAGED ? app.getPath('userData') : REPO_ROOT;
     child = spawn(binaryPath, args, {
-      cwd: REPO_ROOT,
+      cwd: launchCwd,
       detached: false,
       stdio: ['ignore', 'ignore', 'pipe'],
       windowsHide: false,
@@ -1181,7 +1312,7 @@ async function launchGame(options) {
   }
 
   activeGameChild = child;
-  sendGameStatus({ state: 'running', pid: child.pid, binaryPath, args });
+  sendGameStatus({ state: 'running', pid: child.pid, binaryPath, args: safeArgs });
 
   if (autoMinimize && mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.minimize();
@@ -1218,7 +1349,7 @@ async function launchGame(options) {
     });
   });
 
-  return { ok: true, pid: child.pid, binaryPath, args };
+  return { ok: true, pid: child.pid, binaryPath, args: safeArgs };
 }
 
 async function getPlatformInfo() {
@@ -1241,8 +1372,8 @@ async function getPlatformInfo() {
     os: process.platform,
     arch: process.arch,
     displays,
-    binaryPath: findGameBinary(settings.gameBinaryPath),
-    dataRoot: REPO_ROOT,
+    binaryPath: findGameBinary(IS_PACKAGED ? '' : settings.gameBinaryPath),
+    dataRoot: IS_PACKAGED ? app.getPath('userData') : REPO_ROOT,
     settingsIniPath: getGameSettingsIniPath(),
     serverUrl,
     devMode: IS_DEV_SERVER,
@@ -1253,6 +1384,7 @@ async function getPlatformInfo() {
 }
 
 function createWindow() {
+  const iconPath = getIconPath();
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -1261,16 +1393,34 @@ function createWindow() {
     title: 'Ants & Uncles',
     backgroundColor: '#070b0f',
     autoHideMenuBar: true,
-    icon: isExistingFile(ICON_PATH) ? ICON_PATH : undefined,
+    icon: isExistingFile(iconPath) ? iconPath : undefined,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false,
     },
   });
 
-  mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!isAllowedMainRendererUrl(url, RENDERER_INDEX_URL)) {
+      event.preventDefault();
+    }
+  });
+  mainWindow.webContents.on('will-attach-webview', (event) => {
+    event.preventDefault();
+  });
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isSafeExternalUrl(url, { isPackaged: IS_PACKAGED })) {
+      shell.openExternal(url).catch(() => {});
+    }
+    return { action: 'deny' };
+  });
+
+  mainWindow.loadFile(RENDERER_INDEX_PATH);
   mainWindow.webContents.on('did-finish-load', () => {
     if (pendingDeepLinkRoom) {
       const room = pendingDeepLinkRoom;
@@ -1360,6 +1510,7 @@ async function fetchHubPlayIdentity(baseUrl) {
     const response = await fetch(`${baseUrl}/hub/me`, {
       method: 'GET',
       cache: 'no-store',
+      redirect: 'error',
       headers: {
         Accept: 'application/json',
         Origin: targetOrigin,
@@ -1469,6 +1620,20 @@ async function loginDiscord() {
       },
     });
     authWindow.webContents.setUserAgent(chromeUa);
+    authWindow.webContents.on('will-attach-webview', (event) => {
+      event.preventDefault();
+    });
+    authWindow.webContents.on('will-navigate', (event, url) => {
+      if (!isAllowedAuthNavUrl(url, targetOrigin, { isPackaged: IS_PACKAGED })) {
+        event.preventDefault();
+      }
+    });
+    authWindow.webContents.setWindowOpenHandler(({ url }) => {
+      if (isSafeExternalUrl(url, { isPackaged: IS_PACKAGED })) {
+        shell.openExternal(url).catch(() => {});
+      }
+      return { action: 'deny' };
+    });
 
     const checkUrlCompleted = async (urlStr) => {
       if (settled || !urlStr) return;
@@ -1513,6 +1678,32 @@ async function loginDiscord() {
 async function logoutDiscord() {
   const baseUrl = getActiveServerUrl();
   try {
+    const targetOrigin = new URL(baseUrl).origin;
+    const cookieHeader = await fetchHubSessionCookieHeader(baseUrl);
+    if (cookieHeader && targetOrigin) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      try {
+        await fetch(`${baseUrl}/hub/logout`, {
+          method: 'POST',
+          cache: 'no-store',
+          redirect: 'error',
+          headers: {
+            Origin: targetOrigin,
+            'Sec-Fetch-Site': 'same-origin',
+            Cookie: cookieHeader,
+          },
+          signal: controller.signal,
+        });
+      } catch (_err) {
+        // Always proceed to clear local cookies even if server is offline.
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  } catch (_err) {}
+
+  try {
     const cookies = await session.defaultSession.cookies.get({ url: baseUrl });
     for (const c of cookies) {
       if (c && (c.name === '__Host-ants_hub' || c.name === '__Host-ants_oauth' || c.name.includes('ants'))) {
@@ -1523,6 +1714,25 @@ async function logoutDiscord() {
     }
   } catch (_err) {}
   return { ok: true };
+}
+
+function configureSessionSecurity() {
+  if (!session || !session.defaultSession) return;
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+    callback(isPermissionAllowed(webContents, permission, mainWindow, RENDERER_INDEX_URL));
+  });
+  session.defaultSession.setPermissionCheckHandler((webContents, permission) => {
+    return isPermissionAllowed(webContents, permission, mainWindow, RENDERER_INDEX_URL);
+  });
+  if (IS_PACKAGED && session.defaultSession.webRequest) {
+    session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+      if (details && typeof details.url === 'string' && isLoopbackUrl(details.url)) {
+        callback({ cancel: true });
+        return;
+      }
+      callback({});
+    });
+  }
 }
 
 function configureMapMakerEmbedHeaders() {
@@ -1538,19 +1748,8 @@ function configureMapMakerEmbedHeaders() {
   session.defaultSession.webRequest.onHeadersReceived(
     { urls: [`${serverOrigin}/mapmaker*`], types: ['subFrame'] },
     (details, callback) => {
-      const headers = details && details.responseHeaders ? { ...details.responseHeaders } : {};
-      for (const key of Object.keys(headers)) {
-        const lower = key.toLowerCase();
-        if (lower === 'x-frame-options') {
-          delete headers[key];
-        } else if (lower === 'content-security-policy' && Array.isArray(headers[key])) {
-          headers[key] = headers[key].map((val) =>
-            typeof val === 'string'
-              ? val.replace(/\bframe-ancestors\s+'none'/gi, 'frame-ancestors *')
-              : val
-          );
-        }
-      }
+      const mainWindowId = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.id : null;
+      const headers = applyMapMakerEmbedResponseHeaders(details, { mainWindowId });
       callback({ responseHeaders: headers });
     }
   );
@@ -1569,61 +1768,83 @@ function configureDesktopGameWsHeaders() {
   const wsOrigin = `${wsProto}//${serverUrl.host}`;
   if (!httpOrigin || !wsOrigin) return;
 
-  // Desktop Electron loads renderer/index.html over file://, which makes Chromium send
-  // "Origin: file://". Production nginx /ws explicitly allows desktop clients with no Origin
-  // header while refusing "file://"/"null" web origins; omit Chromium's file:// pseudo-origin
-  // so Electron identifies cleanly as a desktop program just like the native game binary.
+  // Single combined onBeforeSendHeaders listener scoped strictly to mainWindow's mainFrame:
+  // - /ws: strip file:// or null pseudo-origin so Electron identifies as a native desktop client.
+  // - /hub/ws: rewrite file:// or null pseudo-origin to server origin + Sec-Fetch-Site: same-origin.
   session.defaultSession.webRequest.onBeforeSendHeaders(
-    { urls: [`${wsOrigin}/ws`, `${httpOrigin}/ws`], types: ['webSocket'] },
+    {
+      urls: [`${wsOrigin}/ws`, `${httpOrigin}/ws`, `${wsOrigin}/hub/ws`, `${httpOrigin}/hub/ws`],
+      types: ['webSocket'],
+    },
     (details, callback) => {
-      const headers = details && details.requestHeaders ? { ...details.requestHeaders } : {};
-      for (const key of Object.keys(headers)) {
-        if (key.toLowerCase() === 'origin') {
-          const val = String(headers[key] || '').trim().toLowerCase();
-          if (val === 'file://' || val === 'null' || val === '') {
-            delete headers[key];
-          }
-        }
-      }
-      callback({ requestHeaders: headers });
-    }
-  );
-
-  // For Electron's authenticated /hub/ws connection (which sends Chromium's stored HttpOnly hub
-  // cookie), rewrite the file:// pseudo-origin to the server's exact origin + same-origin metadata.
-  session.defaultSession.webRequest.onBeforeSendHeaders(
-    { urls: [`${wsOrigin}/hub/ws`, `${httpOrigin}/hub/ws`], types: ['webSocket'] },
-    (details, callback) => {
-      const headers = details && details.requestHeaders ? { ...details.requestHeaders } : {};
-      let originKey = '';
-      for (const key of Object.keys(headers)) {
-        if (key.toLowerCase() === 'origin') originKey = key;
-      }
-      const curOrigin = originKey ? String(headers[originKey] || '').trim().toLowerCase() : '';
-      if (!curOrigin || curOrigin === 'file://' || curOrigin === 'null') {
-        if (originKey) delete headers[originKey];
-        headers.Origin = httpOrigin;
-        headers['Sec-Fetch-Site'] = 'same-origin';
-      }
+      const alive = Boolean(mainWindow && !mainWindow.isDestroyed());
+      const headers = applyDesktopWsBeforeSendHeaders(details, {
+        mainWindowId: alive ? mainWindow.webContents.id : null,
+        mainFrame: alive ? mainWindow.webContents.mainFrame : null,
+        httpOrigin,
+      });
       callback({ requestHeaders: headers });
     }
   );
 }
 
+function assertAuthorizedIpc(event) {
+  if (!isAuthorizedIpcEvent(event, mainWindow, RENDERER_INDEX_URL)) {
+    throw new Error('Unauthorized IPC sender.');
+  }
+}
+
 function registerIpcHandlers() {
-  ipcMain.handle('platform:info', () => getPlatformInfo());
-  ipcMain.handle('maps:list', () => listMaps());
-  ipcMain.handle('history:fetch', (_event, options) => fetchMatchHistory(options));
-  ipcMain.handle('history:detail', (_event, id) => fetchMatchDetail(id));
-  ipcMain.handle('history:deaths', (_event, mapName) => fetchDeathMap(mapName));
-  ipcMain.handle('settings:load', () => loadSettings());
-  ipcMain.handle('settings:save', (_event, patch) => saveSettings(patch));
-  ipcMain.handle('gameSettings:load', () => loadGameSettingsIni(getGameSettingsIniPath()));
-  ipcMain.handle('gameSettings:save', (_event, patch) => saveGameSettingsIni(getGameSettingsIniPath(), patch));
-  ipcMain.handle('hub:fetchState', () => fetchHubState());
-  ipcMain.handle('auth:loginDiscord', () => loginDiscord());
-  ipcMain.handle('auth:logoutDiscord', () => logoutDiscord());
-  ipcMain.handle('updater:check', async () => {
+  ipcMain.handle('platform:info', (event) => {
+    assertAuthorizedIpc(event);
+    return getPlatformInfo();
+  });
+  ipcMain.handle('maps:list', (event) => {
+    assertAuthorizedIpc(event);
+    return listMaps();
+  });
+  ipcMain.handle('history:fetch', (event, options) => {
+    assertAuthorizedIpc(event);
+    return fetchMatchHistory(options);
+  });
+  ipcMain.handle('history:detail', (event, id) => {
+    assertAuthorizedIpc(event);
+    return fetchMatchDetail(id);
+  });
+  ipcMain.handle('history:deaths', (event, mapName) => {
+    assertAuthorizedIpc(event);
+    return fetchDeathMap(mapName);
+  });
+  ipcMain.handle('settings:load', (event) => {
+    assertAuthorizedIpc(event);
+    return loadSettings();
+  });
+  ipcMain.handle('settings:save', (event, patch) => {
+    assertAuthorizedIpc(event);
+    return saveSettings(patch);
+  });
+  ipcMain.handle('gameSettings:load', (event) => {
+    assertAuthorizedIpc(event);
+    return loadGameSettingsIni(getGameSettingsIniPath());
+  });
+  ipcMain.handle('gameSettings:save', (event, patch) => {
+    assertAuthorizedIpc(event);
+    return saveGameSettingsIni(getGameSettingsIniPath(), patch);
+  });
+  ipcMain.handle('hub:fetchState', (event) => {
+    assertAuthorizedIpc(event);
+    return fetchHubState();
+  });
+  ipcMain.handle('auth:loginDiscord', (event) => {
+    assertAuthorizedIpc(event);
+    return loginDiscord();
+  });
+  ipcMain.handle('auth:logoutDiscord', (event) => {
+    assertAuthorizedIpc(event);
+    return logoutDiscord();
+  });
+  ipcMain.handle('updater:check', async (event) => {
+    assertAuthorizedIpc(event);
     if (!app.isPackaged) {
       const payload = { ok: true, status: 'dev', version: app.getVersion() };
       sendUpdaterStatus(payload);
@@ -1644,7 +1865,8 @@ function registerIpcHandlers() {
       return { ok: false, status: 'error', error: message };
     }
   });
-  ipcMain.handle('updater:install', () => {
+  ipcMain.handle('updater:install', (event) => {
+    assertAuthorizedIpc(event);
     const updater = getAutoUpdater();
     if (updater && app.isPackaged) {
       updater.quitAndInstall();
@@ -1652,33 +1874,9 @@ function registerIpcHandlers() {
     }
     return { ok: false, error: 'No downloaded update ready.' };
   });
-  ipcMain.handle('game:launch', (_event, options) => launchGame(options));
-
-  ipcMain.handle('dialog:pickBinary', async () => {
-    const filters =
-      process.platform === 'win32'
-        ? [{ name: 'Game Executable', extensions: ['exe'] }]
-        : [{ name: 'All Files', extensions: ['*'] }];
-    const result = await dialog.showOpenDialog(mainWindow || undefined, {
-      title: 'Select Ants Game Executable',
-      properties: ['openFile'],
-      filters,
-    });
-    if (result.canceled || !result.filePaths.length) {
-      return { canceled: true, path: '' };
-    }
-    return { canceled: false, path: result.filePaths[0] };
-  });
-
-  ipcMain.on('window:control', (_event, action) => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    if (action === 'minimize') mainWindow.minimize();
-    else if (action === 'maximize') {
-      if (mainWindow.isMaximized()) mainWindow.unmaximize();
-      else mainWindow.maximize();
-    } else if (action === 'close') {
-      mainWindow.close();
-    }
+  ipcMain.handle('game:launch', (event, options) => {
+    assertAuthorizedIpc(event);
+    return launchGame(options);
   });
 }
 
@@ -1760,6 +1958,7 @@ if (!gotSingleInstanceLock) {
 
   app.whenReady().then(() => {
     registerProtocolClient();
+    configureSessionSecurity();
     configureMapMakerEmbedHeaders();
     configureDesktopGameWsHeaders();
     registerIpcHandlers();

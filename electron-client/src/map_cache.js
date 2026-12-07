@@ -1,7 +1,10 @@
 'use strict';
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+
+const WINDOWS_RESERVED_STEM_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
 const MAX_MAP_BYTES = 4 * 1024 * 1024; // 4 MiB (matches web/map_files.js)
 const DEFAULT_FETCH_TIMEOUT_MS = 25000;
@@ -15,13 +18,19 @@ const REPLAY_MAGIC = [0x89, 0x41, 0x52, 0x50, 0x4c, 0x0d, 0x0a, 0x1a];
  */
 function validMapName(name) {
   if (typeof name !== 'string' || name.length < 5 || name.length > 64) return false;
+  if (name !== name.trim()) return false;
   for (let i = 0; i < name.length; i++) {
     const c = name.charCodeAt(i);
     if (c < 0x20 || c > 0x7e) return false;
   }
   if (/[\/\\:*?"<>|]/.test(name) || name.charAt(0) === '.') return false;
   const tail = name.slice(-4);
-  return tail === '.LVL' || tail === '.lvl';
+  if (tail !== '.LVL' && tail !== '.lvl') return false;
+  const stem = name.slice(0, -4);
+  if (!stem || !stem.trim()) return false;
+  const baseStem = stem.split('.')[0].trim();
+  if (WINDOWS_RESERVED_STEM_RE.test(baseStem)) return false;
+  return true;
 }
 
 /**
@@ -140,8 +149,8 @@ function headOfReplay(bytes) {
     const len = varint();
     if (id < 0 || len < 0 || pos + len > end) return null;
     if (id === 3) {
-      name = '';
-      for (let i = 0; i < len; i++) name += String.fromCharCode(bytes[pos + i]);
+      if (len > 64) return null;
+      name = readPrintableAscii(bytes, pos, len);
     } else if (id === 4 && len === 8) {
       hash = '';
       for (let k = 7; k >= 0; k--) hash += ('0' + bytes[pos + k].toString(16)).slice(-2);
@@ -185,9 +194,24 @@ function extractReplayMapInfo(bufferOrPath) {
   return { name: head.name, hash: head.hash || '' };
 }
 
-function isRegularFile(filePath) {
+function normalizePathForCompare(p) {
+  return process.platform === 'win32' ? p.toLowerCase() : p;
+}
+
+function isRegularNonSymlinkFile(filePath) {
   try {
-    return fs.statSync(filePath).isFile();
+    return fs.lstatSync(filePath).isFile();
+  } catch (_err) {
+    return false;
+  }
+}
+
+function isRealPathInsideDir(candidatePath, resolvedRealDir) {
+  try {
+    if (!isRegularNonSymlinkFile(candidatePath)) return false;
+    const realCandidate = fs.realpathSync(candidatePath);
+    const dirWithSep = resolvedRealDir.endsWith(path.sep) ? resolvedRealDir : resolvedRealDir + path.sep;
+    return normalizePathForCompare(realCandidate).startsWith(normalizePathForCompare(dirWithSep));
   } catch (_err) {
     return false;
   }
@@ -195,21 +219,26 @@ function isRegularFile(filePath) {
 
 /**
  * Find a valid map file inside a single flat directory (exact match first, then case-insensitive).
- * Guarantees the resolved path stays strictly inside `dirPath`.
+ * Guarantees the resolved path stays strictly inside `dirPath` and is not a symlink.
  */
 function findMapFileInDir(dirPath, mapName) {
   if (!dirPath || typeof dirPath !== 'string' || !validMapName(mapName)) return '';
   let resolvedDir;
+  let realDir;
   try {
     resolvedDir = path.resolve(dirPath);
     if (!fs.existsSync(resolvedDir) || !fs.statSync(resolvedDir).isDirectory()) return '';
+    realDir = fs.realpathSync(resolvedDir);
   } catch (_err) {
     return '';
   }
   const dirWithSep = resolvedDir.endsWith(path.sep) ? resolvedDir : resolvedDir + path.sep;
 
   const exact = path.resolve(resolvedDir, mapName);
-  if (exact.startsWith(dirWithSep) && isRegularFile(exact)) {
+  if (
+    normalizePathForCompare(exact).startsWith(normalizePathForCompare(dirWithSep)) &&
+    isRealPathInsideDir(exact, realDir)
+  ) {
     return exact;
   }
 
@@ -221,10 +250,13 @@ function findMapFileInDir(dirPath, mapName) {
   }
   const lower = mapName.toLowerCase();
   for (const entry of entries) {
-    if (!entry.isFile()) continue;
+    if (!entry.isFile() || entry.isSymbolicLink()) continue;
     if (entry.name.toLowerCase() === lower) {
       const candidate = path.resolve(resolvedDir, entry.name);
-      if (candidate.startsWith(dirWithSep) && isRegularFile(candidate)) {
+      if (
+        normalizePathForCompare(candidate).startsWith(normalizePathForCompare(dirWithSep)) &&
+        isRealPathInsideDir(candidate, realDir)
+      ) {
         return candidate;
       }
     }
@@ -235,7 +267,7 @@ function findMapFileInDir(dirPath, mapName) {
 function writeFileAtomicSync(targetPath, buffer) {
   const dir = path.dirname(targetPath);
   fs.mkdirSync(dir, { recursive: true });
-  const suffix = `${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.part`;
+  const suffix = `${process.pid}.${Date.now()}.${crypto.randomBytes(6).toString('hex')}.part`;
   const partPath = `${targetPath}.${suffix}`;
   try {
     fs.writeFileSync(partPath, buffer);
@@ -324,6 +356,7 @@ async function downloadMapBytes(mapName, baseUrl, options) {
       const response = await fetchFn(url, {
         method: 'GET',
         cache: 'no-store',
+        redirect: 'error',
         signal: controller.signal,
       });
       if (response.status === 404 || response.status === 410) {
@@ -478,13 +511,58 @@ async function ensureMapAvailable(mapName, baseUrl, options) {
 
   const dirWithSep = cacheDir.endsWith(path.sep) ? cacheDir : cacheDir + path.sep;
   const targetPath = path.resolve(cacheDir, mapName);
-  if (!targetPath.startsWith(dirWithSep)) {
+  if (!normalizePathForCompare(targetPath).startsWith(normalizePathForCompare(dirWithSep))) {
     return {
       ok: false,
       source: 'invalid',
       path: '',
       downloaded: false,
       error: `Refusing to write map outside cache directory: "${mapName}".`,
+    };
+  }
+  try {
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const realCacheDir = fs.realpathSync(cacheDir);
+    const realCachePrefix = realCacheDir.endsWith(path.sep) ? realCacheDir : realCacheDir + path.sep;
+    const realParent = fs.realpathSync(path.dirname(targetPath));
+    if (normalizePathForCompare(realParent) !== normalizePathForCompare(realCacheDir)) {
+      return {
+        ok: false,
+        source: 'invalid',
+        path: '',
+        downloaded: false,
+        error: `Refusing to write map through symlinked directory: "${mapName}".`,
+      };
+    }
+    if (fs.existsSync(targetPath)) {
+      const lstat = fs.lstatSync(targetPath);
+      if (lstat.isSymbolicLink() || !lstat.isFile()) {
+        return {
+          ok: false,
+          source: 'invalid',
+          path: '',
+          downloaded: false,
+          error: `Refusing to overwrite non-regular cache entry: "${mapName}".`,
+        };
+      }
+      const realTarget = fs.realpathSync(targetPath);
+      if (!normalizePathForCompare(realTarget).startsWith(normalizePathForCompare(realCachePrefix))) {
+        return {
+          ok: false,
+          source: 'invalid',
+          path: '',
+          downloaded: false,
+          error: `Refusing to write map outside cache directory: "${mapName}".`,
+        };
+      }
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      source: 'fs',
+      path: '',
+      downloaded: false,
+      error: `Failed to verify cache directory: ${err && err.message ? err.message : String(err)}`,
     };
   }
 

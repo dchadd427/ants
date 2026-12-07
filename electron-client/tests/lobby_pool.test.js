@@ -84,8 +84,17 @@ test('parseRoomSlot and roomCodeForSlot encode and decode numbered slots', () =>
   assert.equal(parseRoomSlot(pubCode), 5);
 
   const privCode = roomCodeForSlot(9, true);
-  assert.match(privCode, /^p9-[a-z0-9]{6}$/);
+  assert.match(privCode, /^p9-[a-z0-9]{12}$/);
   assert.equal(parseRoomSlot(privCode), 9);
+
+  // Verify CSPRNG produces distinct 12-char codes without collisions
+  const seen = new Set();
+  for (let i = 0; i < 50; i++) {
+    const code = roomCodeForSlot(3, true);
+    assert.match(code, /^p3-[abcdefghjkmnpqrstuvwxyz23456789]{12}$/);
+    seen.add(code);
+  }
+  assert.equal(seen.size, 50);
 });
 
 test('computeSlotLayout picks first available slot and excludes occupied slots from emptySlotNumbers', () => {

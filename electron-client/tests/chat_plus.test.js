@@ -461,11 +461,13 @@ test('Live dev_stack.js enforces desktop OAuth handoff, rejects ?user= spoof & f
       assert.equal(r.status, 403);
     }
 
-    // 3. Full desktop handoff: start -> poll(pending) -> /hub/login?desktop= -> poll(done ONCE) -> /hub/desktop/me
+    // 3. Full RFC 8628 desktop handoff: start (with user_code) -> poll(pending) -> GET /hub/login?desktop= (200 HTML + CSRF cookie)
+    //    -> POST /hub/login/confirm (Origin + CSRF + single-use code) -> poll(done ONCE) -> /hub/desktop/me
     const startRes = await fetch(`${base}/hub/desktop/start`, { method: 'POST' });
     assert.equal(startRes.status, 200);
     const started = await startRes.json();
     assert.match(started.poll_token, /^[0-9a-f]{64}$/);
+    assert.match(started.user_code, /^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/);
     assert.equal(started.expires_in, 300);
     assert.ok(started.login_url.startsWith(`${base}/hub/login?desktop=`));
 
@@ -479,14 +481,74 @@ test('Live dev_stack.js enforces desktop OAuth handoff, rejects ?user= spoof & f
 
     const loginUrl = new URL(started.login_url);
     const desktopCode = loginUrl.searchParams.get('desktop');
-    const completeRes = await fetch(`${base}/hub/login`, {
+
+    // Direct GET ?user= spoof MUST NOT authenticate or set session cookies
+    const getUserRes = await fetch(`${base}/hub/login?user=DevAlice`, { redirect: 'manual' });
+    assert.equal(getUserRes.status, 200);
+    assert.equal(getUserRes.headers.get('set-cookie'), null);
+
+    // Direct POST /hub/login without Origin MUST fail with 403
+    const noOriginPost = await fetch(`${base}/hub/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: `desktop=${encodeURIComponent(desktopCode)}&user=DevAlice`,
     });
+    assert.equal(noOriginPost.status, 403);
+
+    // GET /hub/login?desktop= serves confirmation page (never auto-redirects) showing user_code + CSRF cookie
+    const confirmPageRes = await fetch(started.login_url, {
+      redirect: 'manual',
+      headers: { 'Sec-Fetch-Site': 'none' },
+    });
+    assert.equal(confirmPageRes.status, 200);
+    assert.equal(confirmPageRes.headers.get('x-frame-options'), 'DENY');
+    const confirmHtml = await confirmPageRes.text();
+    assert.ok(confirmHtml.includes(started.user_code), 'confirmation HTML must display user_code');
+    assert.ok(confirmHtml.includes('action="/hub/login/confirm"'), 'confirmation HTML must POST to /hub/login/confirm');
+    const setCookieHdr = confirmPageRes.headers.get('set-cookie') || '';
+    const csrfCookieMatch = /ants_dev_oauth_state=([0-9a-f]{32})/.exec(setCookieHdr);
+    assert.ok(csrfCookieMatch, 'confirmation page must set ants_dev_oauth_state CSRF cookie');
+    const csrfToken = csrfCookieMatch[1];
+
+    // POST /hub/login/confirm with bad Origin MUST be rejected with 403
+    const badOriginConfirm = await fetch(`${base}/hub/login/confirm`, {
+      method: 'POST',
+      headers: {
+        Origin: 'https://evil.example',
+        Cookie: `ants_dev_oauth_state=${csrfToken}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: `code=${encodeURIComponent(desktopCode)}&csrf=${encodeURIComponent(csrfToken)}&user=DevAlice`,
+    });
+    assert.equal(badOriginConfirm.status, 403);
+
+    // Valid POST /hub/login/confirm with same-origin + double-submit CSRF completes desktop handoff
+    const completeRes = await fetch(`${base}/hub/login/confirm`, {
+      method: 'POST',
+      headers: {
+        Origin: base,
+        'Sec-Fetch-Site': 'same-origin',
+        Cookie: `ants_dev_oauth_state=${csrfToken}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: `code=${encodeURIComponent(desktopCode)}&csrf=${encodeURIComponent(csrfToken)}&user=DevAlice`,
+    });
     assert.equal(completeRes.status, 200);
     const completeHtml = await completeRes.text();
     assert.ok(completeHtml.includes('Signed in — return to Ants'));
+
+    // Replaying /hub/login/confirm with same CSRF/code MUST fail
+    const replayConfirm = await fetch(`${base}/hub/login/confirm`, {
+      method: 'POST',
+      headers: {
+        Origin: base,
+        'Sec-Fetch-Site': 'same-origin',
+        Cookie: `ants_dev_oauth_state=${csrfToken}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: `code=${encodeURIComponent(desktopCode)}&csrf=${encodeURIComponent(csrfToken)}&user=DevAlice`,
+    });
+    assert.equal(replayConfirm.status, 403);
 
     const doneRes = await fetch(`${base}/hub/desktop/poll`, {
       method: 'POST',
@@ -615,9 +677,9 @@ test('#77 & #85 integration: chat_plus wiring, responsive mobile CSS, LAN origin
   assert.ok(matchDetailCss.includes('.md-tbl-wrap') && matchDetailCss.includes('overflow-x: auto'), 'match_detail.css must allow horizontal scrolling on narrow tables');
   assert.ok(chatPlusCss.includes('@media (max-width: 640px)'), 'chat_plus.css must adapt popups cleanly on narrow phones');
 
-  // LAN dev origin recognition & dev_stack LISTEN_HOST preservation
+  // LAN dev origin recognition & dev_stack loopback default LISTEN_HOST preservation
   assert.ok(bridgeJs.includes('172\\.(?:1[6-9]|2\\d|3[01])'), 'platform_bridge.js must recognize RFC1918 LAN dev origins');
-  assert.ok(devStackJs.includes("process.env.ANTS_DEV_LISTEN_HOST || '0.0.0.0'"), 'dev_stack.js must preserve LISTEN_HOST');
+  assert.ok(devStackJs.includes("process.env.ANTS_DEV_LISTEN_HOST || '127.0.0.1'"), 'dev_stack.js must default LISTEN_HOST to 127.0.0.1');
   assert.ok(devStackJs.includes("'/chat_plus.css'") && devStackJs.includes("'/chat_plus.js'"), 'dev_stack.js must serve chat_plus assets');
 
   // Zero XSS sinks, zero forbidden terms, zero legacy orange in new files

@@ -59,6 +59,19 @@ function clampInt(val, def, min, max) {
   return Math.max(min, Math.min(max, n));
 }
 
+function sanitizeIniKey(key) {
+  const str = String(key == null ? '' : key);
+  let out = '';
+  for (let i = 0; i < str.length; i += 1) {
+    const code = str.charCodeAt(i);
+    if (code >= 0x20 && code <= 0x7e && str[i] !== '=') {
+      out += str[i];
+      if (out.length >= 128) break;
+    }
+  }
+  return out.trim();
+}
+
 function parseIniText(text) {
   const map = new Map();
   if (typeof text !== 'string' || !text) return map;
@@ -67,7 +80,9 @@ function parseIniText(text) {
     const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
     const eq = line.indexOf('=');
     if (eq <= 0) continue;
-    map.set(line.slice(0, eq), line.slice(eq + 1));
+    const key = sanitizeIniKey(line.slice(0, eq));
+    if (!key) continue;
+    map.set(key, line.slice(eq + 1));
   }
   return map;
 }
@@ -75,8 +90,10 @@ function parseIniText(text) {
 function serializeIniMap(map) {
   const keys = Array.from(map.keys()).sort();
   let out = '';
-  for (const key of keys) {
-    out += `${key}=${sanitizePrintable(map.get(key))}\n`;
+  for (const rawKey of keys) {
+    const key = sanitizeIniKey(rawKey);
+    if (!key) continue;
+    out += `${key}=${sanitizePrintable(map.get(rawKey))}\n`;
   }
   return out;
 }
@@ -207,8 +224,15 @@ function saveGameSettingsIni(iniPath, patch) {
   fs.mkdirSync(path.dirname(iniPath), { recursive: true });
   const suffix = crypto.randomBytes(4).toString('hex');
   const tmpPath = `${iniPath}.${suffix}.tmp`;
-  fs.writeFileSync(tmpPath, serializeIniMap(map), 'utf8');
-  fs.renameSync(tmpPath, iniPath);
+  try {
+    fs.writeFileSync(tmpPath, serializeIniMap(map), 'utf8');
+    fs.renameSync(tmpPath, iniPath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch (_cleanupErr) {}
+    throw err;
+  }
 
   return mapToGameSettings(map);
 }

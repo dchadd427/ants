@@ -137,7 +137,7 @@ test('dev_stack.js serves Map Picker, Match Detail, /matches, /match, /front/, a
     "'/chat_plus.js'",
     "'/src/lobby_teams.js'",
     "'/src/map_catalog.js'",
-    "ANTS_DEV_LISTEN_HOST || '0.0.0.0'",
+    "ANTS_DEV_LISTEN_HOST || '127.0.0.1'",
     "'/matches'",
     "'/match'",
     "'/maps/files/'",
