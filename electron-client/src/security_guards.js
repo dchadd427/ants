@@ -217,6 +217,18 @@ function applyDesktopWsBeforeSendHeaders(details, options) {
       headers.Origin = httpOrigin;
       headers['Sec-Fetch-Site'] = 'same-origin';
     }
+    const cookieHeader = typeof opts.cookieHeader === 'string' ? opts.cookieHeader.trim() : '';
+    if (cookieHeader && httpOrigin) {
+      let cookieKey = '';
+      for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() === 'cookie') cookieKey = key;
+      }
+      const existingCookie = cookieKey ? String(headers[cookieKey] || '').trim() : '';
+      if (!/(?:^|;\s*)(?:__Host-ants_hub|ants_hub|ants_dev_user)=/.test(existingCookie)) {
+        if (cookieKey && cookieKey !== 'Cookie') delete headers[cookieKey];
+        headers.Cookie = existingCookie ? `${existingCookie}; ${cookieHeader}` : cookieHeader;
+      }
+    }
     return headers;
   }
 

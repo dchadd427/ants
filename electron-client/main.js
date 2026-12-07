@@ -1331,7 +1331,10 @@ async function fetchHubSessionCookieHeader(baseUrl) {
   try {
     const cookies = await session.defaultSession.cookies.get({ url: baseUrl });
     const wanted = cookies.filter(
-      (c) => c && c.value && (c.name === '__Host-ants_hub' || c.name === 'ants_dev_user')
+      (c) =>
+        c &&
+        c.value &&
+        (c.name === '__Host-ants_hub' || c.name === 'ants_hub' || c.name === 'ants_dev_user')
     );
     return wanted.map((c) => `${c.name}=${c.value}`).join('; ');
   } catch (_err) {
@@ -1647,7 +1650,9 @@ function configureDesktopGameWsHeaders() {
 
   // Single combined onBeforeSendHeaders listener scoped strictly to mainWindow's mainFrame:
   // - /ws: strip file:// or null pseudo-origin so Electron identifies as a native desktop client.
-  // - /hub/ws: rewrite file:// or null pseudo-origin to server origin + Sec-Fetch-Site: same-origin.
+  // - /hub/ws: rewrite file:// or null pseudo-origin to server origin + Sec-Fetch-Site: same-origin,
+  //   and attach the stored HttpOnly hub session cookie (Chromium omits SameSite=Lax cookies on
+  //   cross-site file:// -> ws(s):// WebSocket handshakes).
   session.defaultSession.webRequest.onBeforeSendHeaders(
     {
       urls: [`${wsOrigin}/ws`, `${httpOrigin}/ws`, `${wsOrigin}/hub/ws`, `${httpOrigin}/hub/ws`],
@@ -1655,11 +1660,27 @@ function configureDesktopGameWsHeaders() {
     },
     (details, callback) => {
       const alive = Boolean(mainWindow && !mainWindow.isDestroyed());
-      const headers = applyDesktopWsBeforeSendHeaders(details, {
+      const opts = {
         mainWindowId: alive ? mainWindow.webContents.id : null,
         mainFrame: alive ? mainWindow.webContents.mainFrame : null,
         httpOrigin,
-      });
+      };
+      let isHubWs = false;
+      try {
+        isHubWs = new URL(details.url).pathname === '/hub/ws';
+      } catch (_err) {}
+      if (isHubWs && alive && details.webContentsId === opts.mainWindowId) {
+        fetchHubSessionCookieHeader(httpOrigin)
+          .then((cookieHeader) => {
+            const headers = applyDesktopWsBeforeSendHeaders(details, { ...opts, cookieHeader });
+            callback({ requestHeaders: headers });
+          })
+          .catch(() => {
+            callback({ requestHeaders: applyDesktopWsBeforeSendHeaders(details, opts) });
+          });
+        return;
+      }
+      const headers = applyDesktopWsBeforeSendHeaders(details, opts);
       callback({ requestHeaders: headers });
     }
   );

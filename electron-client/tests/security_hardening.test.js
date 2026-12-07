@@ -152,34 +152,38 @@ test('security_guards: combined webRequest handlers scope strictly to mainWindow
   const mainFrame = { id: 'main' };
   const subFrame = { id: 'sub' };
 
-  // /ws strips file:// Origin ONLY for mainWindow + mainFrame
+  // /ws strips file:// Origin ONLY for mainWindow + mainFrame (never attaches hub session cookie)
   const wsMain = guards.applyDesktopWsBeforeSendHeaders(
     { webContentsId: 10, frame: mainFrame, url: 'wss://beta.playants.org/ws', requestHeaders: { Origin: 'file://' } },
-    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org', cookieHeader: '__Host-ants_hub=secret' }
   );
   assert.equal('Origin' in wsMain, false, '/ws must strip file:// Origin for mainWindow');
+  assert.equal('Cookie' in wsMain, false, '/ws must never receive hub session cookie');
 
-  // /hub/ws rewrites file:// Origin ONLY for mainWindow + mainFrame
+  // /hub/ws rewrites file:// Origin + attaches hub session cookie ONLY for mainWindow + mainFrame
   const hubMain = guards.applyDesktopWsBeforeSendHeaders(
     { webContentsId: 10, frame: mainFrame, url: 'wss://beta.playants.org/hub/ws', requestHeaders: { Origin: 'file://' } },
-    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org', cookieHeader: '__Host-ants_hub=secret' }
   );
   assert.equal(hubMain.Origin, 'https://beta.playants.org');
   assert.equal(hubMain['Sec-Fetch-Site'], 'same-origin');
+  assert.equal(hubMain.Cookie, '__Host-ants_hub=secret');
 
-  // Other webContents or subFrame must NOT get forged Origin or X-Frame-Options stripping
+  // Other webContents or subFrame must NOT get forged Origin, Cookie, or X-Frame-Options stripping
   const hubOtherWc = guards.applyDesktopWsBeforeSendHeaders(
     { webContentsId: 99, frame: mainFrame, url: 'wss://beta.playants.org/hub/ws', requestHeaders: { Origin: 'null' } },
-    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org', cookieHeader: '__Host-ants_hub=secret' }
   );
   assert.equal(hubOtherWc.Origin, 'null');
   assert.equal(hubOtherWc['Sec-Fetch-Site'], undefined);
+  assert.equal(hubOtherWc.Cookie, undefined);
 
   const hubSubFrame = guards.applyDesktopWsBeforeSendHeaders(
     { webContentsId: 10, frame: subFrame, url: 'wss://beta.playants.org/hub/ws', requestHeaders: { Origin: 'null' } },
-    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org', cookieHeader: '__Host-ants_hub=secret' }
   );
   assert.equal(hubSubFrame.Origin, 'null');
+  assert.equal(hubSubFrame.Cookie, undefined);
 
   const mmMain = guards.applyMapMakerEmbedResponseHeaders(
     {
