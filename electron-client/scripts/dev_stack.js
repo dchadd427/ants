@@ -481,9 +481,9 @@ async function resolveDiscordRole(userId, cfg) {
       return 'none';
     }
   }
-  const fallback = String(process.env.ANTS_HUB_DEV_ROLE || 'admin').trim().toLowerCase();
+  const fallback = String(process.env.ANTS_HUB_DEV_ROLE || 'none').trim().toLowerCase();
   if (fallback === 'admin' || fallback === 'mod' || fallback === 'none') return fallback;
-  return 'admin';
+  return 'none';
 }
 
 function httpsRequestJson(urlStr, options, bodyStr) {
@@ -2045,8 +2045,8 @@ function createDevHub(hubOpts) {
     }
     const profile = userProfiles.get(user);
     if (profile && typeof profile.role === 'string' && profile.role !== 'dev') return profile.role;
-    const fallback = String(opts.defaultRole || process.env.ANTS_HUB_DEV_ROLE || 'admin').trim().toLowerCase();
-    return fallback === 'owner' || fallback === 'admin' || fallback === 'mod' || fallback === 'none' ? fallback : 'admin';
+    const fallback = String(opts.defaultRole || process.env.ANTS_HUB_DEV_ROLE || 'none').trim().toLowerCase();
+    return fallback === 'owner' || fallback === 'admin' || fallback === 'mod' || fallback === 'none' ? fallback : 'none';
   }
 
   function isAdmin(role) { return role === 'admin' || role === 'owner'; }

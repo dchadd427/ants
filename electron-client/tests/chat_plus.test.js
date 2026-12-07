@@ -294,7 +294,7 @@ test('Ignore list storage round-trips safely and survives malformed JSON', () =>
 });
 
 test('Live dev_stack.js /hub/ws enforces whisper privacy, reaction toggles, emote/replyTo sanitization, and mod commands', async () => {
-  const hub = devStack.createDevHub();
+  const hub = devStack.createDevHub({ roles: { Alice: 'admin' } });
   const srv = http.createServer();
   srv.on('upgrade', (req, socket, head) => hub.handleUpgrade(req, socket, head));
   await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
@@ -382,6 +382,17 @@ test('Live dev_stack.js /hub/ws enforces whisper privacy, reaction toggles, emot
     assert.ok(bob.msgs.some((m) => m.t === 'pin' && m.text === 'Tournament starts in 5m!'));
     assert.ok(alice.msgs.some((m) => m.t === 'reply' && m.c === 'inspect' && m.text.includes('Bob')));
     assert.ok(bob.msgs.some((m) => m.t === 'del' && m.id === lineMsg.id));
+
+    // Unconfigured users fail closed to role "none" and cannot run admin/mod commands
+    const bobWelcome = bob.msgs.find((m) => m.t === 'welcome');
+    assert.equal(bobWelcome && bobWelcome.you && bobWelcome.you.role, 'none', 'unconfigured users must fail closed to role none');
+    bob.ws.send(JSON.stringify({ t: 'say', text: '/announce Unauthorized pin' }));
+    await sleep(50);
+    assert.equal(
+      alice.msgs.some((m) => m.t === 'pin' && m.text === 'Unauthorized pin'),
+      false,
+      'unconfigured user must not be able to run admin /announce'
+    );
 
     // 4. Late joiner history NEVER leaks private whispers or deleted messages
     const late = await connect('LateDave');
