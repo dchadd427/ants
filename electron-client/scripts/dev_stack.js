@@ -2426,6 +2426,9 @@ function createDevHub(hubOpts) {
       if (state) oauthStates.delete(state);
 
       if (errParam || !code || !validState) {
+        console.warn(
+          `[dev_stack] /hub/callback rejected: err=${JSON.stringify(errParam)} hasCode=${Boolean(code)} hasState=${Boolean(state)} hasCookieState=${Boolean(cookieState)} stateMatch=${Boolean(state && cookieState && state === cookieState)} hasStateEntry=${Boolean(stateEntry)} host=${JSON.stringify(req.headers.host || '')}`
+        );
         sendHtml(
           req,
           res,
@@ -2544,6 +2547,7 @@ function createDevHub(hubOpts) {
       const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
       const secFetchSite = typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'].trim().toLowerCase() : '';
       if (!isAllowedDevOrigin(origin, req) || (secFetchSite && secFetchSite !== 'same-origin')) {
+        console.warn(`[dev_stack] Rejected /hub/login/confirm (403 Forbidden origin): origin=${JSON.stringify(origin)} sec-fetch-site=${JSON.stringify(secFetchSite)} host=${JSON.stringify(req.headers.host || '')} localPort=${req.socket && req.socket.localPort}`);
         sendErrorHtml(req, res, 403, 'Forbidden origin', 'Start sign-in directly from Ants & Uncles.');
         return true;
       }
@@ -2647,6 +2651,28 @@ function createDevHub(hubOpts) {
       const forceDevPresets = parsedUrl.searchParams.get('dev') === '1' && allowDevBypass;
       const desktopCode = (parsedUrl.searchParams.get('desktop') || '').trim();
 
+      if (req.method === 'GET' && discordCfg.enabled && !forceDevPresets) {
+        try {
+          const reqParsed = new URL(safeOriginForRequest(req));
+          const redirParsed = new URL(discordCfg.redirectUri);
+          const reqPort = reqParsed.port || (reqParsed.protocol === 'https:' ? '443' : '80');
+          const redirPort = redirParsed.port || (redirParsed.protocol === 'https:' ? '443' : '80');
+          if (
+            reqParsed.protocol === redirParsed.protocol &&
+            reqPort === redirPort &&
+            isLoopbackOriginHost(reqParsed.hostname) &&
+            isLoopbackOriginHost(redirParsed.hostname) &&
+            reqParsed.hostname.toLowerCase() !== redirParsed.hostname.toLowerCase()
+          ) {
+            const target = `${redirParsed.origin}${pathname}${parsedUrl.search || ''}`;
+            addCorsHeaders(req, res);
+            res.writeHead(302, { Location: target, 'Cache-Control': 'no-store' });
+            res.end();
+            return true;
+          }
+        } catch (_err) {}
+      }
+
       if (req.method === 'GET' && desktopCode) {
         const secFetchSite = typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'].trim().toLowerCase() : '';
         if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
@@ -2696,7 +2722,7 @@ function createDevHub(hubOpts) {
           {
             'Set-Cookie': `${OAUTH_STATE_COOKIE}=${confirmToken}; Path=/; Max-Age=300; HttpOnly; SameSite=Lax`,
             'X-Frame-Options': 'DENY',
-            'Referrer-Policy': 'same-origin',
+            'Referrer-Policy': 'strict-origin-when-cross-origin',
             'Content-Security-Policy':
               "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self' https://discord.com; frame-ancestors 'none'",
           }

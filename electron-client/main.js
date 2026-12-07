@@ -1439,22 +1439,32 @@ async function loginDiscord() {
 
   return new Promise((resolve) => {
     let settled = false;
+    let checking = false;
+    let win = null;
     const finish = (result) => {
       if (settled) return;
       settled = true;
-      if (authWindow && !authWindow.isDestroyed()) {
-        try { authWindow.close(); } catch (_err) {}
+      const toClose = win || authWindow;
+      win = null;
+      if (authWindow === toClose) authWindow = null;
+      // Defer teardown off Chromium's navigation callback stack to avoid native Windows modal/commit crashes.
+      if (toClose && !toClose.isDestroyed()) {
+        setTimeout(() => {
+          try {
+            if (!toClose.isDestroyed()) toClose.close();
+          } catch (_err) {}
+        }, 60);
       }
-      authWindow = null;
       resolve(result);
     };
 
     const chromeUa = getCleanChromeUserAgent();
-    authWindow = new BrowserWindow({
+    win = new BrowserWindow({
       width: 520,
       height: 740,
       parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
-      modal: Boolean(mainWindow && !mainWindow.isDestroyed()),
+      minimizable: false,
+      maximizable: false,
       title: 'Sign in with Discord — Ants & Uncles',
       backgroundColor: '#0c121a',
       autoHideMenuBar: true,
@@ -1464,24 +1474,28 @@ async function loginDiscord() {
         sandbox: true,
       },
     });
-    authWindow.webContents.setUserAgent(chromeUa);
-    authWindow.webContents.on('will-attach-webview', (event) => {
+    authWindow = win;
+    win.webContents.setUserAgent(chromeUa);
+    win.webContents.on('will-attach-webview', (event) => {
       event.preventDefault();
     });
-    authWindow.webContents.on('will-navigate', (event, url) => {
+    win.webContents.on('will-navigate', (event, url) => {
       if (!isAllowedAuthNavUrl(url, targetOrigin, { isPackaged: IS_PACKAGED })) {
         event.preventDefault();
       }
     });
-    authWindow.webContents.setWindowOpenHandler(({ url }) => {
+    win.webContents.setWindowOpenHandler(({ url }) => {
       if (isSafeExternalUrl(url, { isPackaged: IS_PACKAGED })) {
         shell.openExternal(url).catch(() => {});
       }
       return { action: 'deny' };
     });
+    win.webContents.on('render-process-gone', () => {
+      finish({ ok: false, error: 'Sign-in window closed unexpectedly.' });
+    });
 
     const checkUrlCompleted = async (urlStr) => {
-      if (settled || !urlStr) return;
+      if (settled || checking || !urlStr) return;
       let parsed;
       try {
         parsed = new URL(urlStr);
@@ -1491,22 +1505,27 @@ async function loginDiscord() {
       if (parsed.origin !== targetOrigin) return;
       const p = parsed.pathname || '/';
       if (p.startsWith('/hub/login') || p.startsWith('/hub/callback')) return;
-      if (p === '/' || p.startsWith('/hub/') || (await hasHubAuthCookie(baseUrl))) {
-        const devUser = IS_DEV_SERVER ? await getDevAuthUser(baseUrl) : '';
-        finish({ ok: true, devUser });
+      checking = true;
+      try {
+        if (p === '/' || p.startsWith('/hub/') || (await hasHubAuthCookie(baseUrl))) {
+          const devUser = IS_DEV_SERVER ? await getDevAuthUser(baseUrl) : '';
+          finish({ ok: true, devUser });
+        }
+      } finally {
+        checking = false;
       }
     };
 
-    authWindow.webContents.on('did-navigate', (_ev, url) => { checkUrlCompleted(url); });
-    authWindow.webContents.on('did-redirect-navigation', (_ev, url) => { checkUrlCompleted(url); });
-    authWindow.webContents.on('did-finish-load', () => {
-      if (authWindow && !authWindow.isDestroyed()) {
-        checkUrlCompleted(authWindow.webContents.getURL());
+    win.webContents.on('did-navigate', (_ev, url) => { checkUrlCompleted(url); });
+    win.webContents.on('did-finish-load', () => {
+      if (win && !win.isDestroyed()) {
+        checkUrlCompleted(win.webContents.getURL());
       }
     });
 
-    authWindow.on('closed', async () => {
-      authWindow = null;
+    win.on('closed', async () => {
+      if (authWindow === win) authWindow = null;
+      win = null;
       if (!settled) {
         const authed = await hasHubAuthCookie(baseUrl);
         const devUser = authed && IS_DEV_SERVER ? await getDevAuthUser(baseUrl) : '';
@@ -1514,7 +1533,9 @@ async function loginDiscord() {
       }
     });
 
-    authWindow.loadURL(`${baseUrl}/hub/login?next=home`, { userAgent: chromeUa }).catch((err) => {
+    win.loadURL(`${baseUrl}/hub/login?next=home`, { userAgent: chromeUa }).catch((err) => {
+      // Ignore benign ERR_ABORTED (-3) when OAuth redirects or closes after completing sign-in.
+      if (settled || (err && (err.code === 'ERR_ABORTED' || err.errno === -3))) return;
       finish({ ok: false, error: err && err.message ? err.message : String(err) });
     });
   });
