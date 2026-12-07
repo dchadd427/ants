@@ -29,7 +29,7 @@ test('Slash command catalog enforces role visibility and ranks prefix matches fi
     assert.ok(modCmds.includes(modOnly), `mod must see /${modOnly}`);
     assert.ok(adminCmds.includes(modOnly), `admin must see /${modOnly}`);
   }
-  for (const adminOnly of ['ban', 'unban', 'bans']) {
+  for (const adminOnly of ['ban', 'unban', 'bans', 'noimages', 'images']) {
     assert.ok(!userCmds.includes(adminOnly), `normal user must NOT see /${adminOnly}`);
     assert.ok(!modCmds.includes(adminOnly), `mod must NOT see /${adminOnly}`);
     assert.ok(adminCmds.includes(adminOnly), `admin must see /${adminOnly}`);
@@ -248,7 +248,7 @@ test('buildPlayerContextActions enforces self, lobby, presence, ignore, and mod/
     )
   );
   assert.ok(modOnUser.includes('mute-5') && modOnUser.includes('kick') && modOnUser.includes('inspect'));
-  assert.ok(!modOnUser.includes('ban'), 'mod must not see ban');
+  assert.ok(!modOnUser.includes('ban') && !modOnUser.includes('noimages') && !modOnUser.includes('images'), 'mod must not see admin-only ban/noimages/images');
 
   const modOnMod = flatten(
     chatPlus.buildPlayerContextActions(
@@ -258,14 +258,20 @@ test('buildPlayerContextActions enforces self, lobby, presence, ignore, and mod/
   );
   assert.ok(!modOnMod.includes('mute-5') && !modOnMod.includes('kick'), 'mod must not moderate peer mod');
 
-  // Admin clicking Mod sees mod actions + ban
+  // Admin clicking Mod sees mod actions + noimages + images + ban
   const adminOnMod = flatten(
     chatPlus.buildPlayerContextActions(
       { name: 'ModTwo', role: 'mod' },
       { selfName: 'Boss', selfRole: 'admin' }
     )
   );
-  assert.ok(adminOnMod.includes('mute-15') && adminOnMod.includes('ban'));
+  assert.ok(adminOnMod.includes('mute-15') && adminOnMod.includes('noimages') && adminOnMod.includes('images') && adminOnMod.includes('ban'));
+
+  // resolveModerationTargetToken prefers #LINE_ID > row:ROW_ID > username > name
+  assert.equal(chatPlus.resolveModerationTargetToken({ name: 'Display Name', lineId: 42, rowId: 7, username: 'actualuser' }), '#42');
+  assert.equal(chatPlus.resolveModerationTargetToken({ name: 'Display Name', rowId: 7, username: 'actualuser' }), 'row:7');
+  assert.equal(chatPlus.resolveModerationTargetToken({ name: 'Display Name', username: 'actualuser' }), 'actualuser');
+  assert.equal(chatPlus.resolveModerationTargetToken({ name: 'Display Name' }), '"Display Name"');
 
   // Bots produce empty menu
   assert.deepEqual(chatPlus.buildPlayerContextActions({ name: 'Bot', isBot: true }, { selfName: 'Alice' }), []);

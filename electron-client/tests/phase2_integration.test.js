@@ -99,8 +99,9 @@ test('QA #3 (LOW) & #28: main.js enforces POST-only + origin check on /open and 
   assert.match(openBlock[0], /405/, '/open must return HTTP 405 for non-POST methods');
 
   assert.match(mainJs, /function configureMapMakerEmbedHeaders\(/, 'main.js must define configureMapMakerEmbedHeaders');
-  assert.match(mainJs, /\/mapmaker\*/, 'configureMapMakerEmbedHeaders must scope strictly to /mapmaker*');
-  assert.match(mainJs, /types:\s*\['subFrame'\]/, 'configureMapMakerEmbedHeaders must scope strictly to subFrame');
+  assert.match(mainJs, /\/mapmaker\*/, 'configureMapMakerEmbedHeaders must scope /mapmaker*');
+  assert.match(mainJs, /\/hub\/img\/\*/, 'configureMapMakerEmbedHeaders must scope /hub/img/* in the same single listener');
+  assert.match(mainJs, /types:\s*\['subFrame',\s*'image',\s*'xhr'\]/, 'combined onHeadersReceived must scope strictly to subFrame, image, xhr');
   assert.match(mainJs, /configureMapMakerEmbedHeaders\(\);/, 'configureMapMakerEmbedHeaders must be invoked on startup');
 });
 
@@ -111,11 +112,13 @@ test('index.html loads Map Picker & Match Detail modules, preserves 32 px cursor
     'href="map_picker.css"',
     'href="match_detail.css"',
     'href="chat_plus.css"',
+    'href="chat_images.css"',
     'src="../src/lobby_teams.js"',
     'src="../src/map_catalog.js"',
     'src="map_picker.js"',
     'src="match_detail.js"',
     'src="match_history.js"',
+    'src="chat_images.js"',
     'src="chat_plus.js"',
   ]) {
     assert.ok(html.includes(asset), `index.html must include ${asset}`);
@@ -153,6 +156,8 @@ test('dev_stack.js serves Map Picker, Match Detail, /matches, /match, /front/, a
     "'/match_detail.js'",
     "'/chat_plus.css'",
     "'/chat_plus.js'",
+    "'/chat_images.css'",
+    "'/chat_images.js'",
     "'/src/lobby_teams.js'",
     "'/src/map_catalog.js'",
     "ANTS_DEV_LISTEN_HOST || '127.0.0.1'",
@@ -238,6 +243,7 @@ test('Security & workspace policy: zero forbidden brand terms, zero XSS sinks, z
     'src/map_catalog_cache.js',
     'src/map_catalog.js',
     'renderer/app.js',
+    'renderer/chat_images.js',
     'renderer/chat_plus.js',
     'renderer/map_picker.js',
     'renderer/match_detail.js',
@@ -253,6 +259,7 @@ test('Security & workspace policy: zero forbidden brand terms, zero XSS sinks, z
 
   const rendererJsFiles = [
     'renderer/app.js',
+    'renderer/chat_images.js',
     'renderer/chat_plus.js',
     'renderer/map_picker.js',
     'renderer/match_detail.js',
@@ -265,7 +272,7 @@ test('Security & workspace policy: zero forbidden brand terms, zero XSS sinks, z
     assert.ok(!/\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/.test(src), `${rel} must have zero HTML injection sinks`);
   }
 
-  for (const cssRel of ['renderer/chat_plus.css', 'renderer/map_picker.css', 'renderer/match_detail.css', 'renderer/styles.css']) {
+  for (const cssRel of ['renderer/chat_images.css', 'renderer/chat_plus.css', 'renderer/map_picker.css', 'renderer/match_detail.css', 'renderer/styles.css']) {
     const css = readText(cssRel);
     assert.ok(!forbiddenRe.test(css), `${cssRel} must not contain forbidden brand string`);
     assert.ok(!/#db4b13/i.test(css), `${cssRel} must not contain legacy #db4b13 orange`);

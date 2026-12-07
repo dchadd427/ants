@@ -671,6 +671,96 @@
         } catch (_err) {}
         return { ok: true };
       },
+      uploadChatImage(blobOrBytes, onProgress, signal) {
+        return new Promise((resolve) => {
+          const xhr = new XMLHttpRequest();
+          let settled = false;
+          const finish = (res) => {
+            if (settled) return;
+            settled = true;
+            if (signal && onAbort) {
+              try { signal.removeEventListener('abort', onAbort); } catch (_err) {}
+            }
+            resolve(res);
+          };
+          const onAbort = () => {
+            try { xhr.abort(); } catch (_err) {}
+            finish({ ok: false, status: 0, error: 'aborted', aborted: true });
+          };
+          if (signal) {
+            if (signal.aborted) {
+              finish({ ok: false, status: 0, error: 'aborted', aborted: true });
+              return;
+            }
+            signal.addEventListener('abort', onAbort, { once: true });
+          }
+          xhr.open('POST', `${WEB_SERVER_URL}/hub/img/up`, true);
+          xhr.withCredentials = true;
+          xhr.timeout = 45000;
+          xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+          xhr.setRequestHeader('X-Ants-Image', '1');
+          if (xhr.upload && typeof onProgress === 'function') {
+            xhr.upload.onprogress = (ev) => {
+              if (ev && ev.lengthComputable && ev.total > 0) {
+                onProgress(Math.max(0, Math.min(100, Math.round((ev.loaded / ev.total) * 100))));
+              }
+            };
+          }
+          xhr.onload = () => {
+            let data = null;
+            try { data = JSON.parse(xhr.responseText || ''); } catch (_err) {}
+            if (xhr.status >= 200 && xhr.status < 300 && data && typeof data.id === 'string') {
+              if (typeof onProgress === 'function') onProgress(100);
+              finish({ ok: true, status: xhr.status, data });
+            } else {
+              const code = data && typeof data.error === 'string' ? data.error : '';
+              finish({ ok: false, status: xhr.status || 0, error: code || 'wrong' });
+            }
+          };
+          xhr.onerror = () => finish({ ok: false, status: 0, error: 'wrong' });
+          xhr.ontimeout = () => finish({ ok: false, status: 0, error: 'wrong' });
+          xhr.onabort = () => finish({ ok: false, status: 0, error: 'aborted', aborted: true });
+          try {
+            xhr.send(blobOrBytes);
+          } catch (_err) {
+            finish({ ok: false, status: 0, error: 'wrong' });
+          }
+        });
+      },
+      async saveChatImage(imgPath, suggestedName) {
+        if (typeof imgPath !== 'string' || !/^\/hub\/img\/[0-9a-f]{32}\.(?:jpg|png|gif)$/.test(imgPath.trim())) {
+          return { ok: false, error: 'Invalid image path.' };
+        }
+        const cleanPath = imgPath.trim();
+        try {
+          const res = await fetch(`${WEB_SERVER_URL}${cleanPath}`, {
+            method: 'GET',
+            credentials: 'same-origin',
+            cache: 'no-store',
+          });
+          if (!res.ok) return { ok: false, error: 'Could not download image.' };
+          const blob = await res.blob();
+          const objUrl = root.URL.createObjectURL(blob);
+          try {
+            const a = root.document.createElement('a');
+            a.href = objUrl;
+            a.download = typeof suggestedName === 'string' && suggestedName.trim()
+              ? suggestedName.trim()
+              : cleanPath.slice('/hub/img/'.length);
+            a.style.display = 'none';
+            root.document.body.appendChild(a);
+            a.click();
+            root.document.body.removeChild(a);
+          } finally {
+            setTimeout(() => {
+              try { root.URL.revokeObjectURL(objUrl); } catch (_err) {}
+            }, 1500);
+          }
+          return { ok: true, saved: true };
+        } catch (_err) {
+          return { ok: false, error: 'Could not save image.' };
+        }
+      },
       async checkForUpdates() { return { ok: true, status: 'dev', version: APP_VERSION }; },
       async installUpdate() { return { ok: false, error: 'Desktop updates require the installed client.' }; },
       onUpdaterStatus() { return () => {}; },
@@ -715,6 +805,25 @@
       fetchHubState: () => bridge.fetchHubState(),
       loginDiscord: () => (typeof bridge.loginDiscord === 'function' ? bridge.loginDiscord() : Promise.resolve({ ok: false })),
       logoutDiscord: () => (typeof bridge.logoutDiscord === 'function' ? bridge.logoutDiscord() : Promise.resolve({ ok: false })),
+      async uploadChatImage(blobOrBytes, onProgress) {
+        if (typeof bridge.uploadChatImage !== 'function') {
+          return { ok: false, status: 503, error: 'off' };
+        }
+        let payload = blobOrBytes;
+        if (blobOrBytes && typeof blobOrBytes.arrayBuffer === 'function') {
+          payload = new Uint8Array(await blobOrBytes.arrayBuffer());
+        } else if (blobOrBytes instanceof ArrayBuffer) {
+          payload = new Uint8Array(blobOrBytes);
+        }
+        if (typeof onProgress === 'function') onProgress(20);
+        const res = await bridge.uploadChatImage(payload);
+        if (res && res.ok && typeof onProgress === 'function') onProgress(100);
+        return res || { ok: false, status: 0, error: 'wrong' };
+      },
+      saveChatImage: (imgPath, suggestedName) =>
+        typeof bridge.saveChatImage === 'function'
+          ? bridge.saveChatImage(imgPath, suggestedName)
+          : Promise.resolve({ ok: false, error: 'Save is unavailable.' }),
       checkForUpdates: () => (typeof bridge.checkForUpdates === 'function' ? bridge.checkForUpdates() : Promise.resolve({ ok: true, status: 'dev' })),
       installUpdate: () => (typeof bridge.installUpdate === 'function' ? bridge.installUpdate() : Promise.resolve({ ok: false })),
       onUpdaterStatus: (callback) => (typeof bridge.onUpdaterStatus === 'function' ? bridge.onUpdaterStatus(callback) : () => {}),

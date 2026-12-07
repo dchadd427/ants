@@ -210,6 +210,83 @@ test('security_guards: combined webRequest handlers scope strictly to mainWindow
   );
   assert.deepEqual(mmOther['X-Frame-Options'], ['DENY']);
   assert.ok(mmOther['Content-Security-Policy'][0].includes("frame-ancestors 'none'"));
+
+  // /hub/img/<32hex>(.t)?.<jpg|png|gif> before-send & response headers scope strictly to mainWindow + mainFrame + serverOrigin
+  const imgUrl = 'https://beta.playants.org/hub/img/0123456789abcdef0123456789abcdef.t.jpg';
+  const imgReqMain = guards.applyDesktopWsBeforeSendHeaders(
+    { webContentsId: 10, frame: mainFrame, resourceType: 'image', url: imgUrl, requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+  );
+  assert.equal(imgReqMain['Sec-Fetch-Site'], 'same-origin');
+
+  const imgReqSubFrame = guards.applyDesktopWsBeforeSendHeaders(
+    { webContentsId: 10, frame: subFrame, resourceType: 'image', url: imgUrl, requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+  );
+  assert.equal(imgReqSubFrame['Sec-Fetch-Site'], 'cross-site', 'subFrame must not get same-origin rewrite for /hub/img');
+
+  const imgReqForeign = guards.applyDesktopWsBeforeSendHeaders(
+    { webContentsId: 10, frame: mainFrame, resourceType: 'image', url: 'https://evil.example/hub/img/0123456789abcdef0123456789abcdef.png', requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+  );
+  assert.equal(imgReqForeign['Sec-Fetch-Site'], 'cross-site', 'foreign origin /hub/img must never be rewritten');
+
+  const imgReqQuery = guards.applyDesktopWsBeforeSendHeaders(
+    { webContentsId: 10, frame: mainFrame, resourceType: 'image', url: `${imgUrl}?x=1`, requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+  );
+  assert.equal(imgReqQuery['Sec-Fetch-Site'], 'cross-site', 'query-bearing /hub/img must never be rewritten');
+
+  const imgRespMain = guards.applyDesktopResponseHeaders(
+    {
+      webContentsId: 10,
+      frame: mainFrame,
+      resourceType: 'image',
+      url: imgUrl,
+      responseHeaders: {
+        'Cross-Origin-Resource-Policy': ['same-origin'],
+        'Content-Security-Policy': ["default-src 'none'; sandbox"],
+        'X-Content-Type-Options': ['nosniff'],
+      },
+    },
+    { mainWindowId: 10, mainFrame, serverOrigin: 'https://beta.playants.org' }
+  );
+  assert.deepEqual(imgRespMain['Cross-Origin-Resource-Policy'], ['cross-origin']);
+  assert.deepEqual(imgRespMain['Content-Security-Policy'], ["default-src 'none'; sandbox"], 'sandbox CSP on /hub/img must stay intact');
+  assert.deepEqual(imgRespMain['X-Content-Type-Options'], ['nosniff'], 'nosniff on /hub/img must stay intact');
+
+  const imgRespSubFrame = guards.applyDesktopResponseHeaders(
+    {
+      webContentsId: 10,
+      frame: subFrame,
+      resourceType: 'image',
+      url: imgUrl,
+      responseHeaders: { 'Cross-Origin-Resource-Policy': ['same-origin'] },
+    },
+    { mainWindowId: 10, mainFrame, serverOrigin: 'https://beta.playants.org' }
+  );
+  assert.deepEqual(imgRespSubFrame['Cross-Origin-Resource-Policy'], ['same-origin'], 'subFrame CORP must stay same-origin');
+
+  const mmCombinedMain = guards.applyDesktopResponseHeaders(
+    {
+      webContentsId: 10,
+      frame: subFrame,
+      resourceType: 'subFrame',
+      url: 'https://beta.playants.org/mapmaker?theme=colony-obsidian',
+      responseHeaders: {
+        'X-Frame-Options': ['DENY'],
+        'Content-Security-Policy': ["default-src 'self'; frame-ancestors 'none'"],
+      },
+    },
+    { mainWindowId: 10, mainFrame, serverOrigin: 'https://beta.playants.org' }
+  );
+  assert.equal('X-Frame-Options' in mmCombinedMain, false);
+  assert.ok(mmCombinedMain['Content-Security-Policy'][0].includes('frame-ancestors *'));
+
+  assert.equal(guards.isHubChatImageUrl(imgUrl, 'https://beta.playants.org', false), true);
+  assert.equal(guards.isHubChatImageUrl(imgUrl, 'https://beta.playants.org', true), false, 'fullOnly must reject .t.jpg');
+  assert.equal(guards.isHubChatImageUrl('https://beta.playants.org/hub/img/0123456789abcdef0123456789abcdef.png', 'https://beta.playants.org', true), true);
+  assert.equal(guards.isHubChatImageUrl('https://beta.playants.org/hub/img/0123456789abcdef0123456789abcdef.svg', 'https://beta.playants.org', false), false);
 });
 
 test('security_guards: findGameBinarySafe ignores configuredPath in packaged mode and includes resources/bin/ants on POSIX', () => {
@@ -520,12 +597,18 @@ test('packaging, version sync, main.js, preload.js, and renderer hardening check
   assert.ok(mainJs.includes("mainWindow.on('restore'"), 'main.js must wake renderer on window restore');
   assert.ok(preloadJs.includes('onSystemWake'), 'preload.js must expose onSystemWake');
 
-  // Verify only ONE webRequest.onBeforeSendHeaders registration in main.js (H3 fix)
+  // Verify only ONE webRequest.onBeforeSendHeaders and ONE webRequest.onHeadersReceived registration in main.js
   const beforeSendMatches = mainJs.match(/\.webRequest\.onBeforeSendHeaders\(/g) || [];
   assert.equal(beforeSendMatches.length, 1, 'main.js must register a single combined onBeforeSendHeaders listener');
+  const headersReceivedMatches = mainJs.match(/\.webRequest\.onHeadersReceived\(/g) || [];
+  assert.equal(headersReceivedMatches.length, 1, 'main.js must register a single combined onHeadersReceived listener');
+  assert.ok(mainJs.includes("ipcMain.handle('hub:uploadImage'"), 'main.js must register authorized hub:uploadImage IPC');
+  assert.ok(mainJs.includes("ipcMain.handle('hub:saveChatImage'"), 'main.js must register authorized hub:saveChatImage IPC');
+  assert.ok(preloadJs.includes("ipcRenderer.invoke('hub:uploadImage'"), 'preload.js must expose uploadChatImage');
+  assert.ok(preloadJs.includes("ipcRenderer.invoke('hub:saveChatImage'"), 'preload.js must expose saveChatImage');
 
   // Renderer CSP, iframe sandbox, postMessage origin, room code rotation, dead code cleanup
-  assert.match(indexHtml, /<meta\s+http-equiv="Content-Security-Policy"\s+content="[^"]*script-src 'self'[^"]*frame-src 'self'[^"]*object-src 'none'[^"]*base-uri 'none'/, 'index.html must define strict CSP with frame-src self');
+  assert.match(indexHtml, /<meta\s+http-equiv="Content-Security-Policy"\s+content="[^"]*script-src 'self'[^"]*img-src 'self' data: blob:[^"]*frame-src 'self'[^"]*object-src 'none'[^"]*base-uri 'none'/, 'index.html must define strict CSP with blob: in img-src and frame-src self');
   const iframeMatch = /<iframe\b[^>]*id="mapMakerFrame"[^>]*>/i.exec(indexHtml);
   assert.ok(iframeMatch, '#mapMakerFrame must exist');
   assert.match(iframeMatch[0], /sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"/i);

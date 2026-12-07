@@ -3,13 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://beta.playants.org https://cdn.discordapp.com http://127.0.0.1:* http://localhost:*; font-src 'self'; connect-src 'self' https://beta.playants.org wss://beta.playants.org http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; frame-src 'self' https://beta.playants.org http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'; form-action 'self';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://beta.playants.org https://cdn.discordapp.com http://127.0.0.1:* http://localhost:*; font-src 'self'; connect-src 'self' https://beta.playants.org wss://beta.playants.org http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; frame-src 'self' https://beta.playants.org http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'; form-action 'self';" />
   <title>Ants &amp; Uncles</title>
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="themes.css" />
   <link rel="stylesheet" href="map_picker.css" />
   <link rel="stylesheet" href="match_detail.css" />
   <link rel="stylesheet" href="chat_plus.css" />
+  <link rel="stylesheet" href="chat_images.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -24,8 +25,8 @@
         </div>
 
         <button id="btnPlay" class="play-cta" type="button">
-          <span aria-hidden="true">&#9654;</span>
-          <span>PLAY</span>
+          <span id="btnPlayIcon" class="play-cta-icon" aria-hidden="true">&#9654;</span>
+          <span id="btnPlayLabel">PLAY</span>
         </button>
 
         <nav class="nav-tabs" aria-label="Main navigation">
@@ -89,6 +90,25 @@
         </button>
       </div>
     </header>
+
+    <!-- Active-Room Banner (shown when user has an open lobby and is browsing another view) -->
+    <div id="activeRoomBar" class="active-room-bar hidden" role="status" aria-live="polite">
+      <div class="active-room-info">
+        <span class="active-room-dot" aria-hidden="true"></span>
+        <span class="active-room-status">Your room is still open</span>
+        <span class="active-room-sep" aria-hidden="true">&middot;</span>
+        <span id="activeRoomSlotPill" class="active-room-slot-pill">Lobby #1</span>
+        <span id="activeRoomHostBadge" class="active-room-host-badge hidden">HOST</span>
+        <span id="activeRoomTitle" class="active-room-title hidden"></span>
+        <span id="activeRoomMap" class="active-room-map">Map: Treasure</span>
+        <span class="active-room-sep" aria-hidden="true">&middot;</span>
+        <span id="activeRoomPlayers" class="active-room-players">1/4 Players</span>
+      </div>
+      <div class="active-room-actions">
+        <button id="btnActiveRoomReturn" class="btn-sm btn-emerald active-room-return-btn" type="button">Return to Lobby</button>
+        <button id="btnActiveRoomLeave" class="btn-sm btn-danger-ghost active-room-leave-btn" type="button">Close Room</button>
+      </div>
+    </div>
 
     <!-- Main Workspace -->
     <div class="workspace">
@@ -333,6 +353,7 @@
               <span id="roomChatSub" class="chat-sub hidden">Room chat</span>
             </div>
             <div style="display:flex;align-items:center;gap:8px;">
+              <button id="btnToggleChatGifs" class="cp-chime-btn cp-gif-btn" type="button" title="Animated GIFs play in chat (click to pause)" aria-label="Toggle animated GIFs" aria-pressed="true">GIFs: ON</button>
               <button id="btnToggleChatChime" class="cp-chime-btn" type="button" title="Mention &amp; whisper chime: On" aria-label="Toggle mention chime" aria-pressed="true">&#9834;</button>
               <button id="btnCollapseChat" class="btn-sm btn-ghost" type="button" style="height:22px;padding:0 8px;font-size:10px;">Collapse</button>
             </div>
@@ -352,8 +373,20 @@
             <div id="roomChatFeed" class="chat-feed hidden"></div>
             <button id="btnChatJumpLatest" class="chat-jump-btn hidden" type="button">&#8595; New messages</button>
           </div>
+          <div id="chatImageDropOverlay" class="chat-img-drop-overlay hidden" aria-hidden="true">
+            <div class="chat-img-drop-title">Drop image to attach</div>
+            <div class="chat-img-drop-sub">PNG, JPEG, WebP, or GIF up to 4 MB &middot; Optional caption</div>
+          </div>
           <div id="chatReplyBar" class="chat-reply-bar hidden"></div>
+          <div id="chatImagePreviewHost" class="chat-img-preview-host hidden"></div>
           <form id="globalChatForm" class="chat-input-bar" autocomplete="off">
+            <button id="btnAttachChatImage" class="chat-img-attach-btn hidden" type="button" title="Attach an image (PNG, JPEG, WebP, or GIF up to 4 MB)" aria-label="Attach an image">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                <polyline points="21 15 16 10 5 21"></polyline>
+              </svg>
+            </button>
             <input id="globalChatInput" class="chat-input-field" type="text" maxlength="300" placeholder="Message Ants &amp; Uncles... (/ commands, @ mention)" />
             <span id="globalChatCharCount" class="chat-char-count hidden"></span>
             <button id="globalChatSendBtn" class="btn-sm btn-emerald" type="submit">Send</button>
@@ -948,6 +981,7 @@
   <script src="match_detail.js"></script>
   <script src="match_history.js"></script>
   <script src="ui_modals.js"></script>
+  <script src="chat_images.js"></script>
   <script src="chat_plus.js"></script>
   <script src="app.js"></script>
 </body>

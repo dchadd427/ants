@@ -68,6 +68,7 @@ const MIME_TYPES = {
   '.webp': 'image/webp',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.wasm': 'application/wasm',
@@ -704,6 +705,195 @@ function readRequestBody(req, maxBytes) {
   });
 }
 
+function readRequestBuffer(req, maxBytes, expectedLength, timeoutMs) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    let total = 0;
+    let settled = false;
+    const done = (result) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      try { req.destroy(); } catch (_err) {}
+      done({ ok: false, status: 400, error: 'body' });
+    }, Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 30000);
+    req.on('data', (chunk) => {
+      if (settled) return;
+      total += chunk.length;
+      if (total > maxBytes) {
+        done({ ok: false, status: 413, error: 'big' });
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (settled) return;
+      if (Number.isInteger(expectedLength) && total !== expectedLength) {
+        done({ ok: false, status: 400, error: 'body' });
+        return;
+      }
+      done({ ok: true, buffer: Buffer.concat(chunks, total) });
+    });
+    req.on('aborted', () => done({ ok: false, status: 400, error: 'body' }));
+    req.on('error', () => done({ ok: false, status: 400, error: 'body' }));
+  });
+}
+
+const DEV_IMG_MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+const DEV_IMG_PENDING_TTL_MS = 10 * 60 * 1000;
+const DEV_IMG_MAX_COUNT = 200;
+const DEV_IMG_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
+const DEV_IMG_MAX_PENDING_PER_USER = 3;
+const DEV_IMG_PATH_RE = /^\/hub\/img\/([0-9a-f]{32})(\.t)?\.(jpg|png|gif)$/;
+
+function parseImageBuffer(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) {
+    return { ok: false, status: 415, error: 'type' };
+  }
+  let ext = '';
+  let mime = '';
+  let w = 0;
+  let h = 0;
+  let anim = false;
+  let still = false;
+
+  // PNG: \x89PNG\r\n\x1a\n
+  if (
+    buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
+    buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a
+  ) {
+    if (buf.length < 24 || buf.toString('ascii', 12, 16) !== 'IHDR') {
+      return { ok: false, status: 422, error: 'bad' };
+    }
+    w = buf.readUInt32BE(16);
+    h = buf.readUInt32BE(20);
+    ext = 'png';
+    mime = 'image/png';
+    // Scan chunks before IDAT for acTL (animated PNG -> flattened still flag)
+    let pos = 8;
+    while (pos + 8 <= buf.length) {
+      const len = buf.readUInt32BE(pos);
+      const tag = buf.toString('ascii', pos + 4, pos + 8);
+      if (tag === 'acTL') {
+        still = true;
+        break;
+      }
+      if (tag === 'IDAT' || tag === 'IEND') break;
+      pos += 12 + len;
+    }
+  } else if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    // JPEG
+    ext = 'jpg';
+    mime = 'image/jpeg';
+    let pos = 2;
+    while (pos + 1 < buf.length) {
+      if (buf[pos] !== 0xff) {
+        pos++;
+        continue;
+      }
+      while (pos < buf.length && buf[pos] === 0xff) pos++;
+      if (pos >= buf.length) break;
+      const marker = buf[pos++];
+      if (marker === 0xd9 || marker === 0xda) break;
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue;
+      if (pos + 2 > buf.length) break;
+      const segLen = buf.readUInt16BE(pos);
+      if (segLen < 2 || pos + segLen > buf.length) break;
+      if (
+        (marker >= 0xc0 && marker <= 0xc3) ||
+        (marker >= 0xc5 && marker <= 0xc7) ||
+        (marker >= 0xc9 && marker <= 0xcb) ||
+        (marker >= 0xcd && marker <= 0xcf)
+      ) {
+        if (pos + 7 <= buf.length) {
+          h = buf.readUInt16BE(pos + 3);
+          w = buf.readUInt16BE(pos + 5);
+        }
+        break;
+      }
+      pos += segLen;
+    }
+  } else if (buf.toString('ascii', 0, 4) === 'GIF8') {
+    // GIF87a / GIF89a
+    const hdr = buf.toString('ascii', 0, 6);
+    if ((hdr !== 'GIF87a' && hdr !== 'GIF89a') || buf.length < 13) {
+      return { ok: false, status: 422, error: 'bad' };
+    }
+    w = buf.readUInt16LE(6);
+    h = buf.readUInt16LE(8);
+    ext = 'gif';
+    mime = 'image/gif';
+    const packed = buf[10];
+    let pos = 13 + ((packed & 0x80) ? 3 * (1 << ((packed & 0x07) + 1)) : 0);
+    let frames = 0;
+    while (pos < buf.length) {
+      const intro = buf[pos++];
+      if (intro === 0x3b) break;
+      if (intro === 0x2c) {
+        frames++;
+        if (frames > 100) return { ok: false, status: 422, error: 'frames' };
+        if (pos + 9 > buf.length) break;
+        const imgPacked = buf[pos + 8];
+        pos += 9;
+        if (imgPacked & 0x80) pos += 3 * (1 << ((imgPacked & 0x07) + 1));
+        if (pos >= buf.length) break;
+        pos++; // LZW min code size
+        while (pos < buf.length) {
+          const subLen = buf[pos++];
+          if (subLen === 0) break;
+          pos += subLen;
+        }
+      } else if (intro === 0x21) {
+        if (pos >= buf.length) break;
+        pos++; // extension label
+        while (pos < buf.length) {
+          const subLen = buf[pos++];
+          if (subLen === 0) break;
+          pos += subLen;
+        }
+      } else {
+        break;
+      }
+    }
+    anim = frames > 1;
+  } else if (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
+    if (buf.length < 20) return { ok: false, status: 422, error: 'bad' };
+    ext = 'png';
+    mime = 'image/webp';
+    const chunk = buf.toString('ascii', 12, 16);
+    if (chunk === 'VP8 ' && buf.length >= 30 && buf[23] === 0x9d && buf[24] === 0x01 && buf[25] === 0x2a) {
+      w = buf.readUInt16LE(26) & 0x3fff;
+      h = buf.readUInt16LE(28) & 0x3fff;
+    } else if (chunk === 'VP8L' && buf.length >= 25 && buf[20] === 0x2f) {
+      const bits = buf.readUInt32LE(21);
+      w = (bits & 0x3fff) + 1;
+      h = ((bits >> 14) & 0x3fff) + 1;
+    } else if (chunk === 'VP8X' && buf.length >= 30) {
+      still = Boolean(buf[20] & 0x02);
+      w = 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16));
+      h = 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16));
+    } else {
+      return { ok: false, status: 422, error: 'bad' };
+    }
+  } else {
+    return { ok: false, status: 415, error: 'type' };
+  }
+
+  if (!Number.isInteger(w) || !Number.isInteger(h) || w <= 0 || h <= 0) {
+    return { ok: false, status: 422, error: 'bad' };
+  }
+  if (w > 8192 || h > 8192 || w * h > 24000000) {
+    return { ok: false, status: 422, error: 'pixels' };
+  }
+  const scale = Math.min(1, 360 / Math.max(w, h));
+  const tw = Math.max(1, Math.min(360, Math.round(w * scale)));
+  const th = Math.max(1, Math.min(360, Math.round(h * scale)));
+  return { ok: true, ext, mime, w, h, tw, th, anim, still };
+}
+
 function waitForPort(port, pathToProbe, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   return new Promise((resolve) => {
@@ -1055,10 +1245,52 @@ function createDevHub(hubOpts) {
   const messageReactions = new Map(); // msgId -> Map<emoji, Set<userName>>
   const mutedUsers = new Map(); // lowercase name -> expiresAtMs
   const bannedUsers = new Set(); // lowercase name
+  const noimagesUsers = new Set(); // lowercase name
+  if (Array.isArray(opts.noimages)) {
+    for (const u of opts.noimages) {
+      if (typeof u === 'string' && u.trim()) noimagesUsers.add(u.trim().toLowerCase());
+    }
+  }
+  const runKeySecret = crypto.randomBytes(16).toString('hex');
+  const pendingImages = new Map(); // 32hex -> { id, ownerLower, ownerName, x, mime, w, h, tw, th, anim, still, bytes, createdAt }
+  const storedImages = new Map(); // 32hex -> { id, ownerLower, lineId, x, mime, w, h, tw, th, anim, bytes, createdAt }
   const roomColors = new Map(); // roomCode -> [hexOrEmpty x 4]
   const roomColorOwners = new Map(); // roomCode -> lowercase username
   let pinnedAnnouncement = null;
   let nextClientId = 1;
+
+  function authorKeyOf(user) {
+    if (!user) return '';
+    return crypto.createHmac('sha256', runKeySecret).update(String(user).toLowerCase(), 'utf8').digest('hex').slice(0, 12);
+  }
+
+  function prunePendingImages() {
+    const now = nowFn();
+    for (const [id, entry] of pendingImages.entries()) {
+      if (!entry || now - entry.createdAt >= DEV_IMG_PENDING_TTL_MS) {
+        pendingImages.delete(id);
+      }
+    }
+  }
+
+  function getImageStoreUsage() {
+    let count = pendingImages.size + storedImages.size;
+    let bytes = 0;
+    for (const entry of pendingImages.values()) bytes += entry && entry.bytes ? entry.bytes.length : 0;
+    for (const entry of storedImages.values()) bytes += entry && entry.bytes ? entry.bytes.length : 0;
+    return { count, bytes };
+  }
+
+  function deleteStoredImagesForLine(lineId, imgObj) {
+    if (imgObj && typeof imgObj.n === 'string') {
+      storedImages.delete(imgObj.n);
+    }
+    if (Number.isInteger(lineId) && lineId > 0) {
+      for (const [id, entry] of storedImages.entries()) {
+        if (entry && entry.lineId === lineId) storedImages.delete(id);
+      }
+    }
+  }
 
   function signSessionToken(token) {
     const sig = crypto.createHmac('sha256', cookieSecret).update(token, 'ascii').digest('hex').slice(0, 32);
@@ -1214,9 +1446,26 @@ function createDevHub(hubOpts) {
     if (opts.sys) entry.sys = true;
     if (opts.emote) entry.emote = true;
     if (opts.replyTo) entry.replyTo = opts.replyTo;
+    if (opts.k) entry.k = opts.k;
+    if (opts.img) entry.img = opts.img;
     chatHistory.push(entry);
-    if (chatHistory.length > MAX_CHAT_HISTORY) chatHistory.shift();
-    broadcast({ t: 'line', ...entry });
+    if (chatHistory.length > MAX_CHAT_HISTORY) {
+      const evicted = chatHistory.shift();
+      if (evicted && evicted.img) {
+        deleteStoredImagesForLine(evicted.id, evicted.img);
+      }
+    }
+    const baseFrame = { t: 'line', ...entry };
+    const encodedPublic = JSON.stringify(baseFrame);
+    const encodedStaff = !entry.sys ? JSON.stringify({ ...baseFrame, u: author }) : encodedPublic;
+    for (const [peerWs, peerInfo] of clients.entries()) {
+      if (peerWs.readyState === peerWs.OPEN) {
+        try {
+          const staff = Boolean(peerInfo && peerInfo.user && isMod(roleOfUser(peerInfo.user)));
+          peerWs.send(staff ? encodedStaff : encodedPublic);
+        } catch (_err) {}
+      }
+    }
     return entry;
   }
 
@@ -1290,7 +1539,13 @@ function createDevHub(hubOpts) {
 
   function roleOfUser(user) {
     if (!user) return 'none';
-    if (roleOverrides && typeof roleOverrides[user] === 'string') return roleOverrides[user];
+    if (roleOverrides) {
+      if (typeof roleOverrides[user] === 'string') return roleOverrides[user];
+      const lower = String(user).toLowerCase();
+      for (const [k, v] of Object.entries(roleOverrides)) {
+        if (k.toLowerCase() === lower && typeof v === 'string') return v;
+      }
+    }
     const profile = userProfiles.get(user);
     if (profile && typeof profile.role === 'string' && profile.role !== 'dev') return profile.role;
     const fallback = String(opts.defaultRole || process.env.ANTS_HUB_DEV_ROLE || 'admin').trim().toLowerCase();
@@ -1299,6 +1554,52 @@ function createDevHub(hubOpts) {
 
   function isAdmin(role) { return role === 'admin' || role === 'owner'; }
   function isMod(role) { return role === 'mod' || isAdmin(role); }
+
+  function resolveModTarget(rawWord) {
+    const word = String(rawWord || '').trim();
+    if (!word) return { error: 'bad' };
+    const lineMatch = /^#([1-9][0-9]*)$/.exec(word);
+    if (lineMatch) {
+      const lineId = Number(lineMatch[1]);
+      const foundLine = chatHistory.find((entry) => entry && entry.id === lineId);
+      if (!foundLine) return { error: 'bad' };
+      if (foundLine.sys) return { error: 'power' };
+      return { user: foundLine.who || foundLine.name || '' };
+    }
+    const rowMatch = /^row:([1-9][0-9]*)$/i.exec(word);
+    if (rowMatch) {
+      const idx = Number(rowMatch[1]) - 1;
+      const players = buildPlayersList();
+      if (idx < 0 || idx >= players.length || !players[idx] || !players[idx].name) {
+        return { error: 'who' };
+      }
+      return { user: players[idx].name };
+    }
+    const lower = word.toLowerCase();
+    for (const peerInfo of clients.values()) {
+      if (peerInfo.user && peerInfo.user.toLowerCase() === lower) {
+        return { user: peerInfo.user };
+      }
+    }
+    for (const name of userProfiles.keys()) {
+      if (name.toLowerCase() === lower) return { user: name };
+    }
+    if (roleOverrides) {
+      for (const name of Object.keys(roleOverrides)) {
+        if (name.toLowerCase() === lower) return { user: name };
+      }
+    }
+    for (let i = chatHistory.length - 1; i >= 0; i--) {
+      const h = chatHistory[i];
+      if (h && !h.sys && typeof h.who === 'string' && h.who.toLowerCase() === lower) {
+        return { user: h.who };
+      }
+    }
+    if (noimagesUsers.has(lower)) {
+      return { user: word };
+    }
+    return { error: 'who' };
+  }
 
   function pruneOAuthStates() {
     const now = nowFn();
@@ -1316,14 +1617,19 @@ function createDevHub(hubOpts) {
     if (!user) return null;
     const profile = userProfiles.get(user);
     const resolvedRole = roleOfUser(user);
+    const lower = String(user).toLowerCase();
+    const imgState = noimagesUsers.has(lower) ? 'off' : 'on';
+    const k = authorKeyOf(user);
     if (profile) {
       return {
         name: profile.name,
         role: resolvedRole,
+        k,
+        img: imgState,
         ...(profile.avatar ? { avatar: profile.avatar } : {}),
       };
     }
-    return { name: user, role: resolvedRole };
+    return { name: user, role: resolvedRole, k, img: imgState };
   }
 
   function formatHubMapLabel(rawMap) {
@@ -1475,6 +1781,10 @@ function createDevHub(hubOpts) {
     };
     clients.set(ws, info);
 
+    const welcomeIsStaff = Boolean(user && isMod(roleOfUser(user)));
+    const welcomeHistory = chatHistory.slice(-MAX_CHAT_HISTORY).map((h) =>
+      welcomeIsStaff && h && !h.sys ? { ...h, u: h.who || h.name } : h
+    );
     sendWs(ws, {
       t: 'welcome',
       v: 1,
@@ -1483,7 +1793,7 @@ function createDevHub(hubOpts) {
       you: buildYouPayload(user),
       online: clients.size,
       players: buildPlayersList(),
-      history: chatHistory.slice(-MAX_CHAT_HISTORY),
+      history: welcomeHistory,
       pin: pinnedAnnouncement,
     });
     broadcastPresence();
@@ -1681,15 +1991,35 @@ function createDevHub(hubOpts) {
         broadcast({ t: 'react', id: msgId, reactions: serialized });
         return;
       }
-      if (msg.t === 'say') {
+      if (msg.t === 'delimg') {
         if (!info.user) {
           sendWs(ws, { t: 'err', code: 'login' });
           recordStrike(ws, info);
           return;
         }
-        const rawText = typeof msg.text === 'string' ? msg.text.replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 300) : '';
-        if (!rawText) {
-          sendWs(ws, { t: 'err', code: 'empty' });
+        const lineId = msg.id;
+        if (typeof lineId !== 'number' || !Number.isInteger(lineId) || lineId <= 0) {
+          sendWs(ws, { t: 'err', code: 'bad' });
+          recordStrike(ws, info);
+          return;
+        }
+        const idx = chatHistory.findIndex((entry) => entry && entry.id === lineId);
+        const found = idx !== -1 ? chatHistory[idx] : null;
+        if (!found || !found.img || found.k !== authorKeyOf(info.user)) {
+          sendWs(ws, { t: 'err', code: 'bad' });
+          recordStrike(ws, info);
+          return;
+        }
+        chatHistory.splice(idx, 1);
+        messageReactions.delete(lineId);
+        deleteStoredImagesForLine(lineId, found.img);
+        broadcast({ t: 'del', id: lineId });
+        return;
+      }
+      if (msg.t === 'say') {
+        if (!info.user) {
+          sendWs(ws, { t: 'err', code: 'login' });
+          recordStrike(ws, info);
           return;
         }
         const lowerUser = info.user.toLowerCase();
@@ -1702,16 +2032,40 @@ function createDevHub(hubOpts) {
           sendWs(ws, { t: 'err', code: 'muted' });
           return;
         }
+        const hasImg = msg.img !== undefined && msg.img !== null;
+        let imgId = '';
+        if (hasImg) {
+          if (typeof msg.img !== 'string' || !HEX_32_RE.test(msg.img)) {
+            sendWs(ws, { t: 'err', code: 'bad' });
+            recordStrike(ws, info);
+            return;
+          }
+          if (noimagesUsers.has(lowerUser)) {
+            sendWs(ws, { t: 'err', code: 'img' });
+            return;
+          }
+          imgId = msg.img;
+        }
+        const rawText = typeof msg.text === 'string' ? msg.text.replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 300) : '';
+        if (!rawText && !hasImg) {
+          sendWs(ws, { t: 'err', code: 'empty' });
+          return;
+        }
 
         const role = roleOfUser(info.user);
         const replyTo = sanitizeReplyTo(msg.replyTo);
         if (rawText.startsWith('/') && !rawText.startsWith('//')) {
+          if (hasImg) {
+            sendWs(ws, { t: 'err', code: 'bad' });
+            recordStrike(ws, info);
+            return;
+          }
           const parts = rawText.slice(1).trim().split(/\s+/);
           const cmd = (parts[0] || '').toLowerCase();
           const argRest = rawText.slice(1 + cmd.length).trim();
           if (cmd === 'help') {
             const cmds = isAdmin(role)
-              ? '/help, /me ACTION, /w NAME MSG, /invite NAME [CODE], /pin TEXT, /unpin, /announce MSG, /mute NAME MIN, /unmute NAME, /kick NAME, /rename NAME [NEW], /inspect NAME, /del ID, /ban NAME, /unban NAME, /mutes, /bans'
+              ? '/help, /me ACTION, /w NAME MSG, /invite NAME [CODE], /pin TEXT, /unpin, /announce MSG, /mute NAME MIN, /unmute NAME, /kick NAME, /rename NAME [NEW], /inspect NAME, /del ID, /noimages NAME, /images NAME, /ban NAME, /unban NAME, /mutes, /bans'
               : isMod(role)
               ? '/help, /me ACTION, /w NAME MSG, /invite NAME [CODE], /pin TEXT, /unpin, /announce MSG, /mute NAME MIN, /unmute NAME, /kick NAME, /rename NAME [NEW], /inspect NAME, /del ID, /mutes'
               : '/help, /me ACTION, /w NAME MSG, /invite NAME [CODE]';
@@ -1790,10 +2144,11 @@ function createDevHub(hubOpts) {
               return;
             }
             const idx = chatHistory.findIndex((entry) => entry && entry.id === targetId);
-            if (idx !== -1) chatHistory.splice(idx, 1);
+            const removed = idx !== -1 ? chatHistory.splice(idx, 1)[0] : null;
             messageReactions.delete(targetId);
+            deleteStoredImagesForLine(targetId, removed && removed.img);
             broadcast({ t: 'del', id: targetId });
-            sendWs(ws, { t: 'ok', action: 'del', text: `Deleted message #${targetId}.` });
+            sendWs(ws, { t: 'ok', c: 'del', action: 'del', text: `Deleted message #${targetId}.` });
             return;
           }
           if (cmd === 'mute' && isMod(role)) {
@@ -1904,6 +2259,47 @@ function createDevHub(hubOpts) {
             });
             return;
           }
+          if ((cmd === 'noimages' || cmd === 'images') && isAdmin(role)) {
+            const parsed = parseSlashTargetArgs(argRest);
+            const rawTarget = parsed.target;
+            if (!rawTarget || parsed.rest) {
+              sendWs(ws, { t: 'err', code: 'bad' });
+              return;
+            }
+            const resolved = resolveModTarget(rawTarget);
+            if (resolved.error) {
+              sendWs(ws, { t: 'err', code: resolved.error });
+              return;
+            }
+            const targetUser = resolved.user;
+            const targetLower = targetUser.toLowerCase();
+            if (targetLower === lowerUser || isAdmin(roleOfUser(targetUser))) {
+              sendWs(ws, { t: 'err', code: 'power' });
+              return;
+            }
+            if (cmd === 'noimages') {
+              if (noimagesUsers.has(targetLower)) {
+                sendWs(ws, { t: 'err', code: 'bad' });
+                return;
+              }
+              noimagesUsers.add(targetLower);
+              for (const [peerWs, peerInfo] of findSocketsForUser(targetUser)) {
+                sendWs(peerWs, { t: 'you', you: buildYouPayload(peerInfo.user) });
+              }
+              sendWs(ws, { t: 'ok', c: 'noimages', action: 'noimages', text: `Revoked image posting for ${targetUser}.` });
+              return;
+            }
+            if (!noimagesUsers.has(targetLower)) {
+              sendWs(ws, { t: 'err', code: 'bad' });
+              return;
+            }
+            noimagesUsers.delete(targetLower);
+            for (const [peerWs, peerInfo] of findSocketsForUser(targetUser)) {
+              sendWs(peerWs, { t: 'you', you: buildYouPayload(peerInfo.user) });
+            }
+            sendWs(ws, { t: 'ok', c: 'images', action: 'images', text: `Restored image posting for ${targetUser}.` });
+            return;
+          }
           if (cmd === 'ban' && isAdmin(role)) {
             const parsed = parseSlashTargetArgs(argRest);
             const target = parsed.target;
@@ -1943,19 +2339,60 @@ function createDevHub(hubOpts) {
         }
 
         const text = rawText.startsWith('//') ? rawText.slice(1) : rawText;
-        const rl = chatLimiter.check(info.user, text);
+        let attachedPending = null;
+        if (hasImg) {
+          prunePendingImages();
+          const pend = pendingImages.get(imgId);
+          if (!pend || pend.ownerLower !== lowerUser || nowFn() - pend.createdAt >= DEV_IMG_PENDING_TTL_MS) {
+            sendWs(ws, { t: 'err', code: 'imgid' });
+            return;
+          }
+          attachedPending = pend;
+        }
+        const rl = chatLimiter.check(info.user, hasImg ? `\0${imgId}` : text);
         if (rl !== 'ok') {
           sendWs(ws, { t: 'err', code: 'rate' });
           return;
         }
-        recordAndBroadcastLine({
+        let imgMeta = null;
+        if (attachedPending) {
+          pendingImages.delete(attachedPending.id);
+          imgMeta = {
+            n: attachedPending.id,
+            x: attachedPending.x,
+            w: attachedPending.w,
+            h: attachedPending.h,
+            tw: attachedPending.tw,
+            th: attachedPending.th,
+            ...(attachedPending.anim ? { a: 1 } : {}),
+          };
+        }
+        const lineEntry = recordAndBroadcastLine({
           name: info.user,
           text,
           role,
           mod: isMod(role),
-          emote: msg.emote === true,
+          emote: !hasImg && msg.emote === true,
           replyTo,
+          k: authorKeyOf(info.user),
+          img: imgMeta,
         });
+        if (attachedPending) {
+          storedImages.set(attachedPending.id, {
+            id: attachedPending.id,
+            ownerLower: attachedPending.ownerLower,
+            lineId: lineEntry.id,
+            x: attachedPending.x,
+            mime: attachedPending.mime,
+            w: attachedPending.w,
+            h: attachedPending.h,
+            tw: attachedPending.tw,
+            th: attachedPending.th,
+            anim: attachedPending.anim,
+            bytes: attachedPending.bytes,
+            createdAt: attachedPending.createdAt,
+          });
+        }
       }
     });
 
@@ -2367,6 +2804,148 @@ function createDevHub(hubOpts) {
       }
 
       sendDesktopJson(res, 404, { error: 'not_found' });
+      return true;
+    }
+
+    if (pathname === '/hub/img/up') {
+      if (parsedUrl.search) {
+        sendJson(req, res, 404, { error: 'not_found' });
+        return true;
+      }
+      if (req.method !== 'POST') {
+        sendJson(req, res, 405, { error: 'method' }, { Allow: 'POST' });
+        return true;
+      }
+      const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+      const secFetchSite = typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'].trim().toLowerCase() : '';
+      if (!isAllowedDevOrigin(origin, req) || secFetchSite !== 'same-origin') {
+        sendJson(req, res, 403, { error: 'origin' });
+        return true;
+      }
+      const ctype = String(req.headers['content-type'] || '').trim().toLowerCase();
+      const xImg = String(req.headers['x-ants-image'] || '').trim();
+      if (ctype !== 'application/octet-stream' || xImg !== '1') {
+        sendJson(req, res, 415, { error: 'type' });
+        return true;
+      }
+      if (!cookieSession || !cookieSession.user || cookieSession.kind !== 'web') {
+        sendJson(req, res, 401, { error: 'login' });
+        return true;
+      }
+      const lowerUploader = cookieSession.user.toLowerCase();
+      const muteExp = mutedUsers.get(lowerUploader) || 0;
+      if (bannedUsers.has(lowerUploader) || muteExp > nowFn() || noimagesUsers.has(lowerUploader)) {
+        sendJson(req, res, 403, { error: 'images' });
+        return true;
+      }
+      const rawCl = req.headers['content-length'];
+      const clStr = typeof rawCl === 'string' ? rawCl.trim() : '';
+      if (req.headers['transfer-encoding'] !== undefined || !/^\d{1,15}$/.test(clStr)) {
+        sendJson(req, res, 411, { error: 'length' });
+        return true;
+      }
+      const declaredLen = Number(clStr);
+      if (!Number.isInteger(declaredLen) || declaredLen < 1) {
+        sendJson(req, res, 411, { error: 'length' });
+        return true;
+      }
+      if (declaredLen > DEV_IMG_MAX_UPLOAD_BYTES) {
+        sendJson(req, res, 413, { error: 'big' });
+        return true;
+      }
+      prunePendingImages();
+      let userPending = 0;
+      for (const entry of pendingImages.values()) {
+        if (entry && entry.ownerLower === lowerUploader) userPending++;
+      }
+      if (userPending >= DEV_IMG_MAX_PENDING_PER_USER) {
+        sendJson(req, res, 429, { error: 'rate' }, { 'Retry-After': '20' });
+        return true;
+      }
+      const usage = getImageStoreUsage();
+      if (usage.count >= DEV_IMG_MAX_COUNT || usage.bytes + declaredLen > DEV_IMG_MAX_TOTAL_BYTES) {
+        sendJson(req, res, 503, { error: 'full' });
+        return true;
+      }
+      const bodyRes = await readRequestBuffer(req, DEV_IMG_MAX_UPLOAD_BYTES, declaredLen, 30000);
+      if (!bodyRes.ok) {
+        sendJson(req, res, bodyRes.status || 400, { error: bodyRes.error || 'body' });
+        return true;
+      }
+      const parsedImg = parseImageBuffer(bodyRes.buffer);
+      if (!parsedImg.ok) {
+        sendJson(req, res, parsedImg.status || 415, { error: parsedImg.error || 'type' });
+        return true;
+      }
+      if (bannedUsers.has(lowerUploader) || noimagesUsers.has(lowerUploader)) {
+        sendJson(req, res, 403, { error: 'images' });
+        return true;
+      }
+      const id = crypto.randomBytes(16).toString('hex');
+      pendingImages.set(id, {
+        id,
+        ownerLower: lowerUploader,
+        ownerName: cookieSession.user,
+        x: parsedImg.ext,
+        mime: parsedImg.mime,
+        w: parsedImg.w,
+        h: parsedImg.h,
+        tw: parsedImg.tw,
+        th: parsedImg.th,
+        anim: parsedImg.anim,
+        still: parsedImg.still,
+        bytes: bodyRes.buffer,
+        createdAt: nowFn(),
+      });
+      sendJson(req, res, 200, {
+        id,
+        w: parsedImg.w,
+        h: parsedImg.h,
+        x: parsedImg.ext,
+        anim: parsedImg.anim,
+        still: parsedImg.still,
+      });
+      return true;
+    }
+
+    if (pathname.startsWith('/hub/img/')) {
+      if (parsedUrl.search) {
+        sendJson(req, res, 404, { error: 'not_found' });
+        return true;
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        sendJson(req, res, 405, { error: 'method' }, { Allow: 'GET, HEAD' });
+        return true;
+      }
+      const m = DEV_IMG_PATH_RE.exec(pathname);
+      if (!m) {
+        sendJson(req, res, 404, { error: 'not_found' });
+        return true;
+      }
+      const secFetchSite = typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'].trim().toLowerCase() : '';
+      if (secFetchSite === 'cross-site' || secFetchSite === 'same-site') {
+        sendJson(req, res, 403, { error: 'origin' });
+        return true;
+      }
+      const [, imgId, thumbPart, reqExt] = m;
+      const entry = storedImages.get(imgId);
+      const isThumb = Boolean(thumbPart);
+      if (!entry || (isThumb ? reqExt !== 'jpg' : reqExt !== entry.x)) {
+        sendJson(req, res, 404, { error: 'not_found' });
+        return true;
+      }
+      addCorsHeaders(req, res);
+      res.writeHead(200, {
+        'Content-Type': entry.mime,
+        'Content-Length': entry.bytes.length,
+        'Cache-Control': 'private, no-cache',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
+        'Cross-Origin-Resource-Policy': 'same-origin',
+        'Referrer-Policy': 'no-referrer',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      if (req.method === 'HEAD') res.end();
+      else res.end(entry.bytes);
       return true;
     }
 
@@ -2815,6 +3394,9 @@ function createDevHub(hubOpts) {
       } catch (_err) {}
     }
     clients.clear();
+    pendingImages.clear();
+    storedImages.clear();
+    noimagesUsers.clear();
     try {
       wss.close();
     } catch (_err) {}
@@ -3040,12 +3622,14 @@ async function main() {
       p === '/map_picker.css' ||
       p === '/match_detail.css' ||
       p === '/chat_plus.css' ||
+      p === '/chat_images.css' ||
       p === '/app.js' ||
       p === '/platform_bridge.js' ||
       p === '/match_detail.js' ||
       p === '/match_history.js' ||
       p === '/map_picker.js' ||
       p === '/chat_plus.js' ||
+      p === '/chat_images.js' ||
       p === '/ui_modals.js'
     ) {
       if (serveStaticFile(res, path.join(ELECTRON_DIR, 'renderer', p.slice(1)))) return;
@@ -3260,5 +3844,6 @@ module.exports = {
   sanitizeReplyTo,
   parseSlashTargetArgs,
   makeNamePass,
+  parseImageBuffer,
   createDevHub,
 };

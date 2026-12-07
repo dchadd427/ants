@@ -77,6 +77,8 @@
     Object.freeze({ name: 'ban', usage: '/ban <player>', desc: 'Ban a player from hub chat', category: 'admin', minRole: 'admin', argType: 'player' }),
     Object.freeze({ name: 'unban', usage: '/unban <player>', desc: 'Lift a hub ban from a player', category: 'admin', minRole: 'admin', argType: 'player' }),
     Object.freeze({ name: 'bans', usage: '/bans', desc: 'List currently banned players', category: 'admin', minRole: 'admin', argType: '' }),
+    Object.freeze({ name: 'noimages', usage: '/noimages <player>', desc: 'Revoke chat image posting for a player', category: 'admin', minRole: 'admin', argType: 'player' }),
+    Object.freeze({ name: 'images', usage: '/images <player>', desc: 'Restore chat image posting for a player', category: 'admin', minRole: 'admin', argType: 'player' }),
   ]);
 
   function getVisibleCommands(role) {
@@ -556,12 +558,28 @@
         { id: 'inspect', label: 'Inspect', icon: '\ud83d\udd0d' },
       ];
       if (isAdminRole(v.selfRole)) {
+        modItems.push({ id: 'noimages', label: 'Revoke Image Posting', icon: '\ud83d\uddbc', danger: true });
+        modItems.push({ id: 'images', label: 'Restore Image Posting', icon: '\ud83d\uddbc' });
         modItems.push({ id: 'ban', label: 'Ban Player', icon: '\u26d4', danger: true });
       }
       sections.push({ id: 'moderation', label: 'Moderation', items: modItems });
     }
 
     return sections;
+  }
+
+  function resolveModerationTargetToken(player) {
+    if (!player || typeof player !== 'object') return '';
+    if (Number.isInteger(player.lineId) && player.lineId > 0) {
+      return `#${player.lineId}`;
+    }
+    if (Number.isInteger(player.rowId) && player.rowId > 0) {
+      return `row:${player.rowId}`;
+    }
+    if (typeof player.username === 'string' && player.username.trim()) {
+      return formatPlayerTarget(player.username.trim());
+    }
+    return formatPlayerTarget(String(player.name || '').trim());
   }
 
   // ==================== DOM UI CONTROLLER ====================
@@ -707,6 +725,9 @@
           base.joinCode = foundOnline.code;
         }
         if (!base.slot && foundOnline.slot) base.slot = foundOnline.slot;
+        if (!Number.isInteger(base.rowId) && Number.isInteger(foundOnline.rowId) && foundOnline.rowId > 0) {
+          base.rowId = foundOnline.rowId;
+        }
       }
 
       if (!base.liveMatch) {
@@ -880,6 +901,12 @@
         sendHubSlash(`/rename ${targetToken}`);
       } else if (actionId === 'inspect') {
         sendHubSlash(`/inspect ${targetToken}`);
+      } else if (actionId === 'noimages') {
+        const modTarget = resolveModerationTargetToken(player) || targetToken;
+        sendHubSlash(`/noimages ${modTarget}`);
+      } else if (actionId === 'images') {
+        const modTarget = resolveModerationTargetToken(player) || targetToken;
+        sendHubSlash(`/images ${modTarget}`);
       } else if (actionId === 'ban') {
         sendHubSlash(`/ban ${targetToken}`);
       }
@@ -1645,7 +1672,7 @@
 
       // Mod/Admin commands — forward to hub WS (authorized server-side as well)
       const modSet = new Set(['mute', 'unmute', 'kick', 'announce', 'pin', 'unpin', 'mutes', 'rename', 'inspect', 'del']);
-      const adminSet = new Set(['ban', 'unban', 'bans']);
+      const adminSet = new Set(['ban', 'unban', 'bans', 'noimages', 'images']);
       if (modSet.has(cmd) || adminSet.has(cmd)) {
         const needed = adminSet.has(cmd) ? 3 : 2;
         if (roleRank(self.role) < needed) {
@@ -1866,7 +1893,7 @@
         actorBtn.addEventListener('contextmenu', (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
-          openPlayerMenu({ name: authorName, role: line.role }, ev);
+          openPlayerMenu({ name: authorName, role: line.role, lineId: line.id, username: line.u || '' }, ev);
         });
         actorBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
@@ -1891,12 +1918,12 @@
             authorBtn.addEventListener('contextmenu', (ev) => {
               ev.preventDefault();
               ev.stopPropagation();
-              openPlayerMenu({ name: authorName, role: line.role }, ev);
+              openPlayerMenu({ name: authorName, role: line.role, lineId: line.id, username: line.u || '' }, ev);
             });
             authorBtn.addEventListener('keydown', (ev) => {
               if ((ev.shiftKey && ev.key === 'F10') || ev.key === 'ContextMenu') {
                 ev.preventDefault();
-                openPlayerMenu({ name: authorName, role: line.role }, authorBtn);
+                openPlayerMenu({ name: authorName, role: line.role, lineId: line.id, username: line.u || '' }, authorBtn);
               }
             });
             mainLine.appendChild(authorBtn);
@@ -1908,12 +1935,20 @@
             }
           }
         }
-        const msgText = createEl('span', 'chat-text');
-        appendTokenizedText(msgText, line.text, knownNames, selfName);
-        mainLine.appendChild(msgText);
+        if (line.text) {
+          const msgText = createEl('span', 'chat-text');
+          appendTokenizedText(msgText, line.text, knownNames, selfName);
+          mainLine.appendChild(msgText);
+        }
       }
 
       bodyWrap.appendChild(mainLine);
+
+      // Attached chat image thumbnail (strictly validated in chat_images.js)
+      if (channel === 'global' && line.img && ctx && typeof ctx.renderMessageImage === 'function') {
+        const imgNode = ctx.renderMessageImage(line, { channel });
+        if (imgNode) bodyWrap.appendChild(imgNode);
+      }
 
       // Reactions row
       const reactionsObj = line.reactions && typeof line.reactions === 'object' ? line.reactions : null;
@@ -1964,6 +1999,20 @@
               openReactPicker(line.id, reactBtn);
             });
             actions.appendChild(reactBtn);
+
+            if (line.img && ctx && typeof ctx.getImageDeleteMode === 'function' && ctx.getImageDeleteMode(line)) {
+              const delImgBtn = createEl('button', 'chat-msg-act-btn is-danger', '\u2715');
+              delImgBtn.type = 'button';
+              delImgBtn.title = 'Delete image';
+              delImgBtn.setAttribute('aria-label', 'Delete image');
+              delImgBtn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                if (typeof ctx.requestDeleteImage === 'function') {
+                  ctx.requestDeleteImage(line, delImgBtn);
+                }
+              });
+              actions.appendChild(delImgBtn);
+            }
           }
         }
 
@@ -1976,7 +2025,14 @@
         moreBtn.setAttribute('aria-label', `Player options for ${targetForMenu}`);
         moreBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
-          openPlayerMenu({ name: targetForMenu, role: line.role }, moreBtn);
+          openPlayerMenu(
+            {
+              name: targetForMenu,
+              role: line.role,
+              ...(isWhisper ? {} : { lineId: line.id, username: line.u || '' }),
+            },
+            moreBtn
+          );
         });
         actions.appendChild(moreBtn);
         row.appendChild(actions);
@@ -2106,6 +2162,7 @@
     saveIgnoredPlayers,
     isPlayerIgnored,
     buildPlayerContextActions,
+    resolveModerationTargetToken,
     createChatPlusController,
   };
 });

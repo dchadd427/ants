@@ -172,6 +172,71 @@ function sanitizeDeepLinkRoomStrict(raw) {
   return /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(clean) ? clean : '';
 }
 
+const HUB_CHAT_IMAGE_PATH_RE = /^\/hub\/img\/[0-9a-f]{32}(?:\.t)?\.(?:jpg|png|gif)$/;
+const HUB_CHAT_FULL_IMAGE_PATH_RE = /^\/hub\/img\/[0-9a-f]{32}\.(?:jpg|png|gif)$/;
+const HUB_CHAT_IMAGE_MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+
+function isHubChatImageUrl(rawUrl, serverOrigin, fullOnly) {
+  if (typeof rawUrl !== 'string' || typeof serverOrigin !== 'string' || !serverOrigin.trim()) {
+    return false;
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.includes('\\') || /[\x00-\x1f\x7f]/.test(trimmed)) return false;
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch (_err) {
+    return false;
+  }
+  if (parsed.username || parsed.password || parsed.search) return false;
+  if (parsed.origin !== serverOrigin.trim()) return false;
+  const re = fullOnly ? HUB_CHAT_FULL_IMAGE_PATH_RE : HUB_CHAT_IMAGE_PATH_RE;
+  return re.test(parsed.pathname);
+}
+
+function hasValidChatImageMagic(rawBytes) {
+  if (!rawBytes) return false;
+  let bytes = null;
+  if (Buffer.isBuffer(rawBytes)) bytes = rawBytes;
+  else if (rawBytes instanceof Uint8Array) bytes = rawBytes;
+  else if (rawBytes instanceof ArrayBuffer) bytes = new Uint8Array(rawBytes);
+  if (!bytes || bytes.byteLength < 12 || bytes.byteLength > HUB_CHAT_IMAGE_MAX_UPLOAD_BYTES) {
+    return false;
+  }
+  // PNG: \x89PNG\r\n\x1a\n
+  if (
+    bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+    bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
+  ) {
+    return true;
+  }
+  // JPEG: \xff\xd8\xff
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return true;
+  }
+  // GIF87a / GIF89a
+  if (
+    bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61
+  ) {
+    return true;
+  }
+  // RIFF....WEBP
+  if (
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function deleteHeaderCaseInsensitive(headers, targetLower) {
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === targetLower) delete headers[key];
+  }
+}
+
 function applyDesktopWsBeforeSendHeaders(details, options) {
   const headers = details && details.requestHeaders ? { ...details.requestHeaders } : {};
   const opts = options && typeof options === 'object' ? options : {};
@@ -192,8 +257,10 @@ function applyDesktopWsBeforeSendHeaders(details, options) {
   }
 
   let pathname = '';
+  let parsedUrl = null;
   try {
-    pathname = new URL(details.url).pathname;
+    parsedUrl = new URL(details.url);
+    pathname = parsedUrl.pathname;
   } catch (_err) {
     return headers;
   }
@@ -215,6 +282,7 @@ function applyDesktopWsBeforeSendHeaders(details, options) {
     if (httpOrigin && (!curOrigin || curOrigin === 'file://' || curOrigin === 'null')) {
       if (originKey) delete headers[originKey];
       headers.Origin = httpOrigin;
+      deleteHeaderCaseInsensitive(headers, 'sec-fetch-site');
       headers['Sec-Fetch-Site'] = 'same-origin';
     }
     const cookieHeader = typeof opts.cookieHeader === 'string' ? opts.cookieHeader.trim() : '';
@@ -229,6 +297,19 @@ function applyDesktopWsBeforeSendHeaders(details, options) {
         headers.Cookie = existingCookie ? `${existingCookie}; ${cookieHeader}` : cookieHeader;
       }
     }
+    return headers;
+  }
+
+  // Scoped strictly to mainWindow + mainFrame + exact /hub/img/<32hex>(.t)?.<jpg|png|gif> on serverOrigin
+  const rtype = typeof details.resourceType === 'string' ? details.resourceType : '';
+  const isImgResource = !rtype || rtype === 'image' || rtype === 'xhr';
+  if (
+    isImgResource &&
+    (!mainFrame || details.frame === mainFrame) &&
+    isHubChatImageUrl(details.url, httpOrigin, false)
+  ) {
+    deleteHeaderCaseInsensitive(headers, 'sec-fetch-site');
+    headers['Sec-Fetch-Site'] = 'same-origin';
     return headers;
   }
 
@@ -261,6 +342,52 @@ function applyMapMakerEmbedResponseHeaders(details, options) {
       );
     }
   }
+  return headers;
+}
+
+function applyDesktopResponseHeaders(details, options) {
+  const headers = details && details.responseHeaders ? { ...details.responseHeaders } : {};
+  const opts = options && typeof options === 'object' ? options : {};
+  const mainWindowId = opts.mainWindowId;
+  const mainFrame = opts.mainFrame || null;
+  const serverOrigin = typeof opts.serverOrigin === 'string' ? opts.serverOrigin.trim() : '';
+
+  if (
+    mainWindowId === null ||
+    mainWindowId === undefined ||
+    !details ||
+    details.webContentsId !== mainWindowId ||
+    typeof details.url !== 'string'
+  ) {
+    return headers;
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(details.url);
+  } catch (_err) {
+    return headers;
+  }
+  if (serverOrigin && parsed.origin !== serverOrigin) {
+    return headers;
+  }
+
+  const rtype = typeof details.resourceType === 'string' ? details.resourceType : '';
+  if ((!rtype || rtype === 'subFrame') && /^\/mapmaker(?:\/|$)/i.test(parsed.pathname)) {
+    return applyMapMakerEmbedResponseHeaders(details, options);
+  }
+
+  if (
+    (rtype === 'image' || rtype === 'xhr') &&
+    (!mainFrame || details.frame === mainFrame) &&
+    isHubChatImageUrl(details.url, serverOrigin || parsed.origin, false)
+  ) {
+    // Allow file:// Electron renderer to render validated hub images while keeping CSP sandbox & nosniff intact.
+    deleteHeaderCaseInsensitive(headers, 'cross-origin-resource-policy');
+    headers['Cross-Origin-Resource-Policy'] = ['cross-origin'];
+    return headers;
+  }
+
   return headers;
 }
 
@@ -340,7 +467,13 @@ module.exports = {
   validateCompanionHost,
   isSameOriginAsBase,
   sanitizeDeepLinkRoomStrict,
+  HUB_CHAT_IMAGE_PATH_RE,
+  HUB_CHAT_FULL_IMAGE_PATH_RE,
+  HUB_CHAT_IMAGE_MAX_UPLOAD_BYTES,
+  isHubChatImageUrl,
+  hasValidChatImageMagic,
   applyDesktopWsBeforeSendHeaders,
   applyMapMakerEmbedResponseHeaders,
+  applyDesktopResponseHeaders,
   findGameBinarySafe,
 };

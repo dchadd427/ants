@@ -36,8 +36,11 @@ const {
   validateCompanionHost,
   isSameOriginAsBase,
   sanitizeDeepLinkRoomStrict,
+  HUB_CHAT_FULL_IMAGE_PATH_RE,
+  HUB_CHAT_IMAGE_MAX_UPLOAD_BYTES,
+  hasValidChatImageMagic,
   applyDesktopWsBeforeSendHeaders,
-  applyMapMakerEmbedResponseHeaders,
+  applyDesktopResponseHeaders,
   findGameBinarySafe,
 } = require('./src/security_guards');
 
@@ -797,17 +800,21 @@ function startCompanionServer() {
   }
 }
 
-async function fetchBinaryBytes(url, timeoutMs, maxBytes) {
+async function fetchBinaryBytes(url, timeoutMs, maxBytes, extraHeaders) {
   const limit = typeof maxBytes === 'number' && maxBytes > 0 ? maxBytes : MAX_REPLAY_BYTES;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs || 8000);
   try {
-    const res = await fetch(url, {
+    const fetchOpts = {
       method: 'GET',
       cache: 'no-store',
       redirect: 'error',
       signal: controller.signal,
-    });
+    };
+    if (extraHeaders && typeof extraHeaders === 'object') {
+      fetchOpts.headers = extraHeaders;
+    }
+    const res = await fetch(url, fetchOpts);
     if (!res.ok) {
       return { ok: false, status: res.status, buffer: null, error: `HTTP ${res.status}` };
     }
@@ -1596,6 +1603,131 @@ async function logoutDiscord() {
   return { ok: true };
 }
 
+const MAX_CHAT_IMAGE_SAVE_BYTES = 2 * 1024 * 1024; // 2 MiB max download cap for saved chat images
+
+async function uploadChatImage(rawBytes) {
+  let buf = null;
+  if (Buffer.isBuffer(rawBytes)) {
+    buf = rawBytes;
+  } else if (rawBytes instanceof Uint8Array) {
+    buf = Buffer.from(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+  } else if (rawBytes instanceof ArrayBuffer) {
+    buf = Buffer.from(rawBytes);
+  } else if (ArrayBuffer.isView(rawBytes)) {
+    buf = Buffer.from(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+  }
+  if (!buf || buf.byteLength < 1) {
+    return { ok: false, status: 411, error: 'length' };
+  }
+  if (buf.byteLength > HUB_CHAT_IMAGE_MAX_UPLOAD_BYTES) {
+    return { ok: false, status: 413, error: 'big' };
+  }
+  if (!hasValidChatImageMagic(buf)) {
+    return { ok: false, status: 415, error: 'type' };
+  }
+
+  const baseUrl = getActiveServerUrl();
+  let targetOrigin = '';
+  try {
+    targetOrigin = new URL(baseUrl).origin;
+  } catch (_err) {
+    return { ok: false, status: 0, error: 'down' };
+  }
+  const cookieHeader = await fetchHubSessionCookieHeader(baseUrl);
+  if (!cookieHeader) {
+    return { ok: false, status: 401, error: 'login' };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 45000);
+  try {
+    const response = await fetch(`${baseUrl}/hub/img/up`, {
+      method: 'POST',
+      cache: 'no-store',
+      redirect: 'error',
+      headers: {
+        Cookie: cookieHeader,
+        Origin: targetOrigin,
+        'Sec-Fetch-Site': 'same-origin',
+        'Content-Type': 'application/octet-stream',
+        'X-Ants-Image': '1',
+        'Content-Length': String(buf.byteLength),
+      },
+      body: buf,
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    let data = null;
+    try {
+      data = JSON.parse(text);
+    } catch (_err) {}
+    if (response.ok && data && typeof data === 'object' && typeof data.id === 'string') {
+      return { ok: true, status: response.status, data };
+    }
+    const errCode = data && typeof data.error === 'string' ? data.error : '';
+    return { ok: false, status: response.status || 0, error: errCode || 'wrong' };
+  } catch (_err) {
+    return { ok: false, status: 0, error: 'wrong' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function saveChatImage(rawPath, suggestedName) {
+  if (typeof rawPath !== 'string') {
+    return { ok: false, error: 'Invalid image path.' };
+  }
+  const cleanPath = rawPath.trim();
+  const match = HUB_CHAT_FULL_IMAGE_PATH_RE.exec(cleanPath);
+  if (!match) {
+    return { ok: false, error: 'Invalid image path.' };
+  }
+  const extMatch = /\.(jpg|png|gif)$/.exec(cleanPath);
+  const ext = extMatch ? extMatch[1] : 'png';
+
+  const baseUrl = getActiveServerUrl();
+  let targetOrigin = '';
+  try {
+    targetOrigin = new URL(baseUrl).origin;
+  } catch (_err) {
+    return { ok: false, error: 'Invalid server URL.' };
+  }
+  const cookieHeader = await fetchHubSessionCookieHeader(baseUrl);
+  const headers = {
+    Origin: targetOrigin,
+    'Sec-Fetch-Site': 'same-origin',
+    ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+  };
+  const fetched = await fetchBinaryBytes(`${targetOrigin}${cleanPath}`, 20000, MAX_CHAT_IMAGE_SAVE_BYTES, headers);
+  if (!fetched.ok || !fetched.buffer) {
+    return { ok: false, error: fetched.error || 'Could not download image.' };
+  }
+
+  const cleanSuggested =
+    typeof suggestedName === 'string' && suggestedName.trim()
+      ? suggestedName.trim().replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '').slice(0, 64)
+      : '';
+  const defaultFile = cleanSuggested && cleanSuggested.toLowerCase().endsWith(`.${ext}`)
+    ? cleanSuggested
+    : `ants-chat-${cleanPath.slice('/hub/img/'.length, '/hub/img/'.length + 10)}.${ext}`;
+
+  const parentWin = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const { canceled, filePath } = await dialog.showSaveDialog(parentWin, {
+    title: 'Save Chat Image',
+    defaultPath: path.join(app.getPath('downloads'), defaultFile),
+    filters: [{ name: `${ext.toUpperCase()} Image`, extensions: [ext] }],
+  });
+  if (canceled || !filePath) {
+    return { ok: true, canceled: true };
+  }
+  try {
+    writeFileAtomic(filePath, fetched.buffer);
+    return { ok: true, saved: true };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : 'Could not save image.' };
+  }
+}
+
 function configureSessionSecurity() {
   if (!session || !session.defaultSession) return;
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
@@ -1625,11 +1757,18 @@ function configureMapMakerEmbedHeaders() {
   }
   if (!serverOrigin) return;
 
+  // Single combined onHeadersReceived listener scoped strictly to mainWindow:
+  // - /mapmaker* (subFrame): strip X-Frame-Options & relax frame-ancestors for embedded Map Maker.
+  // - /hub/img/<32hex>(.t)?.<jpg|png|gif> (mainFrame image/xhr): allow CORP cross-origin for file:// renderer while preserving sandbox CSP & nosniff.
   session.defaultSession.webRequest.onHeadersReceived(
-    { urls: [`${serverOrigin}/mapmaker*`], types: ['subFrame'] },
+    { urls: [`${serverOrigin}/mapmaker*`, `${serverOrigin}/hub/img/*`], types: ['subFrame', 'image', 'xhr'] },
     (details, callback) => {
-      const mainWindowId = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.id : null;
-      const headers = applyMapMakerEmbedResponseHeaders(details, { mainWindowId });
+      const alive = Boolean(mainWindow && !mainWindow.isDestroyed());
+      const headers = applyDesktopResponseHeaders(details, {
+        mainWindowId: alive ? mainWindow.webContents.id : null,
+        mainFrame: alive ? mainWindow.webContents.mainFrame : null,
+        serverOrigin,
+      });
       callback({ responseHeaders: headers });
     }
   );
@@ -1653,10 +1792,17 @@ function configureDesktopGameWsHeaders() {
   // - /hub/ws: rewrite file:// or null pseudo-origin to server origin + Sec-Fetch-Site: same-origin,
   //   and attach the stored HttpOnly hub session cookie (Chromium omits SameSite=Lax cookies on
   //   cross-site file:// -> ws(s):// WebSocket handshakes).
+  // - /hub/img/<32hex>(.t)?.<jpg|png|gif>: set Sec-Fetch-Site: same-origin so nginx serves thumbnails/images.
   session.defaultSession.webRequest.onBeforeSendHeaders(
     {
-      urls: [`${wsOrigin}/ws`, `${httpOrigin}/ws`, `${wsOrigin}/hub/ws`, `${httpOrigin}/hub/ws`],
-      types: ['webSocket'],
+      urls: [
+        `${wsOrigin}/ws`,
+        `${httpOrigin}/ws`,
+        `${wsOrigin}/hub/ws`,
+        `${httpOrigin}/hub/ws`,
+        `${httpOrigin}/hub/img/*`,
+      ],
+      types: ['webSocket', 'image', 'xhr'],
     },
     (details, callback) => {
       const alive = Boolean(mainWindow && !mainWindow.isDestroyed());
@@ -1736,6 +1882,14 @@ function registerIpcHandlers() {
   ipcMain.handle('hub:fetchState', (event) => {
     assertAuthorizedIpc(event);
     return fetchHubState();
+  });
+  ipcMain.handle('hub:uploadImage', (event, rawBytes) => {
+    assertAuthorizedIpc(event);
+    return uploadChatImage(rawBytes);
+  });
+  ipcMain.handle('hub:saveChatImage', (event, imgPath, suggestedName) => {
+    assertAuthorizedIpc(event);
+    return saveChatImage(imgPath, suggestedName);
   });
   ipcMain.handle('auth:loginDiscord', (event) => {
     assertAuthorizedIpc(event);
