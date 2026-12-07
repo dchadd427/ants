@@ -34,11 +34,11 @@ constexpr PictureText picture_words() {
 constexpr PictureText kPictureWords = picture_words();
 
 // The table. Texts are plain ASCII with no markup (a skin puts them in with its text calls). The original's own names stay in the hints, so that a player who knows the options window finds them.
-constexpr std::array<Row, 23> kRows = {{
+constexpr std::array<Row, 24> kRows = {{
     {kMaster, "master", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch | kShowLive | kShowNew, "Master volume", "Everything you hear", ""},
     {kMusic, "music", Section::Sound, Kind::Slider, 0, 100, 65, kBoth | kShowWatch, "Music volume", "The original's \"Music Volume\"", ""},
     {kEffects, "effects", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch, "Sound effects volume", "The original's \"Sound Volume\"", ""},
-    {kCantGoVolume, "cant_go_volume", Section::Sound, Kind::Slider, 0, 100, 50, kBoth | kShowWatch | kShowNew, "Ant can't-go volume", "Volume when ants say they can't go (0 mutes)", ""},
+    {kCantGoVolume, "cant_go_volume", Section::Sound, Kind::Slider, 0, 100, 50, kBoth | kShowWatch | kShowNew, "Ant can't-go volume", "Volume when a single unit says can't go multiple times in a row (0 mutes)", ""},
     {kMute, "mute", Section::Sound, Kind::Switch, 0, 1, 0, kBoth | kShowWatch | kShowNew, "Mute everything", "One switch; your volumes stay as they are", "Off|On"},
     {kDisplayMode, "display_mode", Section::Video, Kind::Choice, 0, 2, static_cast<int>(DisplayMode::Borderless), kShowDesktop | kShowWatch | kShowNew, "Display mode", "Windowed, borderless, or fullscreen", "Windowed|Borderless|Fullscreen"},
     {kResolution, "resolution", Section::Video, Kind::Cycle, 0, 0, 0, kShowDesktop | kShowWatch | kShowNew, "Resolution", "Window / display size (Native in Borderless)", ""},
@@ -56,6 +56,7 @@ constexpr std::array<Row, 23> kRows = {{
     {kScroll, "scroll", Section::Interface, Kind::Slider, 0, 99, 50, kBoth | kShowWatch, "Map scroll speed", "Edge scrolling; the original's \"Scroll Speed\"", ""},
     {kZoomEnabled, "zoom_enabled", Section::Interface, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Map zoom", "Wheel and pinch zoom; Off locks view to original 1:1 field of view", "Off|On"},
     {kCursorSize, "cursor_size", Section::Interface, Kind::Slider, 0, 99, 50, kBoth | kShowWatch | kShowLive | kShowNew, "Cursor size", "Size of the 3D pointer (18 to 64 px)", ""},
+    {kChatFilter, "chat_filter", Section::Interface, Kind::Choice, 0, 1, 0, kBoth | kShowNew, "Match chat", "Show all match chat or only messages with your team", "All chat|Team only"},
     {kChat, "chat", Section::Game, Kind::Switch, 0, 1, 1, kBoth, "Participate in chat", "The original's option", "Off|On"},
     {kVersion, "version", Section::Game, Kind::Info, 0, 0, 0, kBoth, "Version", "", ""},
 }};
@@ -344,6 +345,27 @@ const char* display_mode_word(DisplayMode mode) noexcept {
     return "borderless";
 }
 
+bool parse_chat_filter(const std::string& text, ChatFilter& out) noexcept {
+    const auto iequals = [&](const char* target) noexcept {
+        size_t i = 0;
+        for (; i < text.size() && target[i] != '\0'; ++i) {
+            if (std::tolower(static_cast<unsigned char>(text[i])) != static_cast<unsigned char>(target[i])) return false;
+        }
+        return i == text.size() && target[i] == '\0';
+    };
+    if (iequals("all") || iequals("0")) { out = ChatFilter::All; return true; }
+    if (iequals("team") || iequals("1")) { out = ChatFilter::TeamOnly; return true; }
+    return false;
+}
+
+const char* chat_filter_word(ChatFilter filter) noexcept {
+    switch (filter) {
+        case ChatFilter::All:      return "all";
+        case ChatFilter::TeamOnly: return "team";
+    }
+    return "all";
+}
+
 const char* MenuSettings::key(int row_id) noexcept {
     switch (row_id) {
         case kMaster:          return "master";
@@ -361,6 +383,7 @@ const char* MenuSettings::key(int row_id) noexcept {
         case kGraphicsQuality: return "graphics_quality";
         case kShadows:         return "shadows";
         case kZoomEnabled:     return "zoom_enabled";
+        case kChatFilter:      return "chat_filter";
         default:               return "";
     }
 }
@@ -414,6 +437,13 @@ void MenuSettings::load(const ConfigStore& store) {
     std::string zoom_enabled_raw = store.get_string(key(kZoomEnabled), "on", 8);
     for (char& c : zoom_enabled_raw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     zoom_enabled = zoom_enabled_raw != "off" && zoom_enabled_raw != "0" && zoom_enabled_raw != "false";
+    chat_filter = ChatFilter::All;
+    if (store.has(key(kChatFilter))) {
+        ChatFilter parsed = chat_filter;
+        if (parse_chat_filter(store.get_string(key(kChatFilter), "", 16), parsed)) {
+            chat_filter = parsed;
+        }
+    }
 }
 
 void MenuSettings::write(ConfigStore& store, int row_id) const {
@@ -438,6 +468,7 @@ void MenuSettings::write(ConfigStore& store, int row_id) const {
         case kGraphicsQuality: store.set_string(key(kGraphicsQuality), graphics_quality_word(graphics_quality)); break;
         case kShadows:         store.set_string(key(kShadows), shadows ? "on" : "off"); break;
         case kZoomEnabled:     store.set_string(key(kZoomEnabled), zoom_enabled ? "on" : "off"); break;
+        case kChatFilter:      store.set_string(key(kChatFilter), chat_filter_word(chat_filter)); break;
         default: break;
     }
 }

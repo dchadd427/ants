@@ -1363,6 +1363,149 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(rec.lunchbox_wells.size(), 0u);
     } TEST_END();
 
+    // 11. Settings -> Interface -> Match chat (All chat | Team only) live filtering for 3D & 2D HUD
+    TEST_CASE("Match chat filter toggles All chat vs Team only live, keeps News Flashes visible, preserves history, and ignores hidden All chat for 3D auto-hide wake") {
+        using namespace ants::app;
+        g_fake_clock_ms = 1000u;
+
+        ants::sim::SimulationEngine sim;
+        sim.init(treasure, 77u);
+        for (int t = 0; t < 4; ++t) sim.tick();
+        const auto& world = sim.get_world_state();
+        const ScreenLayout full = ScreenLayout::full_bleed_size(960, 540);
+        ViewportCamera cam;
+        cam.set_view(full.view());
+
+        HUD hud;
+        hud.set_ticks_function(&fake_clock_ms);
+        hud.set_layout(full);
+        hud.set_modern_3d_hud(true);
+        hud.init(0);
+        hud.set_sim_query(&sim);
+
+        ASSERT_EQ(hud.chat_filter(), game_menu::ChatFilter::All);
+        hud.add_chat_entry("Red", "All enemy push!", false, 2);
+        hud.add_chat_entry("Blue", "Team defend hill", true, 1);
+
+        RecordingRenderer rec;
+        hud.render(rec, archive, world, cam);
+        ASSERT_TRUE(rec.has_text_substr("Game started!"));
+        ASSERT_TRUE(rec.has_text_substr("All enemy push!"));
+        ASSERT_TRUE(rec.has_text_substr("Team defend hill"));
+
+        // Switch live to Team only -> All chat hides immediately; Team chat & News Flash remain visible; transcript stays intact
+        hud.set_chat_filter(game_menu::ChatFilter::TeamOnly);
+        ASSERT_EQ(hud.chat_filter(), game_menu::ChatFilter::TeamOnly);
+        rec.clear();
+        hud.render(rec, archive, world, cam);
+        ASSERT_TRUE(rec.has_text_substr("Game started!"));
+        ASSERT_FALSE(rec.has_text_substr("All enemy push!"));
+        ASSERT_TRUE(rec.has_text_substr("Team defend hill"));
+        {
+            const std::string transcript = hud.chat_transcript("now");
+            ASSERT_TRUE(transcript.find("All enemy push!") != std::string::npos);
+            ASSERT_TRUE(transcript.find("Team defend hill") != std::string::npos);
+            ASSERT_TRUE(transcript.find("Game started!") != std::string::npos);
+        }
+
+        // Advance past 8.6s idle -> 3D chat auto-hides
+        g_fake_clock_ms = 10000u;
+        hud.update(world, 1);
+        rec.clear();
+        hud.render(rec, archive, world, cam);
+        ASSERT_TRUE(hud.hud_3d().chat_auto_hidden());
+
+        // Hidden All-chat message arrives while auto-hidden in TeamOnly -> MUST NOT wake 3D chat or render!
+        g_fake_clock_ms = 11000u;
+        hud.add_chat_entry("Black", "Sneaky hidden all chat", false, 0);
+        hud.update(world, 1);
+        rec.clear();
+        hud.render(rec, archive, world, cam);
+        ASSERT_TRUE(hud.hud_3d().chat_auto_hidden());
+        ASSERT_FALSE(rec.has_text_substr("Sneaky hidden all chat"));
+
+        // Team-only message arrives while auto-hidden in TeamOnly -> MUST wake 3D chat and render!
+        g_fake_clock_ms = 12000u;
+        hud.add_chat_entry("Blue", "Ally incoming!", true, 1);
+        hud.update(world, 1);
+        rec.clear();
+        hud.render(rec, archive, world, cam);
+        ASSERT_FALSE(hud.hud_3d().chat_auto_hidden());
+        ASSERT_TRUE(rec.has_text_substr("Ally incoming!"));
+        ASSERT_FALSE(rec.has_text_substr("Sneaky hidden all chat"));
+
+        // Auto-hide again, then News Flash arrives while TeamOnly -> MUST wake 3D chat and render!
+        g_fake_clock_ms = 22000u;
+        hud.update(world, 1);
+        ASSERT_TRUE(hud.hud_3d().chat_auto_hidden());
+        g_fake_clock_ms = 23000u;
+        hud.add_news_flash(23000u, "Red anthill raided!");
+        hud.update(world, 1);
+        rec.clear();
+        hud.render(rec, archive, world, cam);
+        ASSERT_FALSE(hud.hud_3d().chat_auto_hidden());
+        ASSERT_TRUE(rec.has_text_substr("Red anthill raided!"));
+        ASSERT_FALSE(rec.has_text_substr("Sneaky hidden all chat"));
+
+        // Toggle back to All chat -> restores all previously hidden All-chat history immediately!
+        hud.set_chat_filter(game_menu::ChatFilter::All);
+        rec.clear();
+        hud.render(rec, archive, world, cam);
+        ASSERT_TRUE(rec.has_text_substr("Sneaky hidden all chat"));
+        ASSERT_TRUE(rec.has_text_substr("Ally incoming!"));
+        ASSERT_TRUE(rec.has_text_substr("Red anthill raided!"));
+
+        // Read-only HUD with ONLY hidden All-chat entries hides the 3D chat panel completely under TeamOnly
+        {
+            HUD ro_hud;
+            ro_hud.set_ticks_function(&fake_clock_ms);
+            ro_hud.set_layout(full);
+            ro_hud.set_modern_3d_hud(true);
+            ro_hud.init(0, false);  // no startup News Flash
+            ro_hud.set_view_only(true);
+            ro_hud.add_chat_entry("Red", "Only all chat", false, 2);
+            ro_hud.update(world, 1);
+            ASSERT_TRUE(ro_hud.hud_3d().chat_visible());
+            ro_hud.set_chat_filter(game_menu::ChatFilter::TeamOnly);
+            ro_hud.update(world, 1);
+            ASSERT_FALSE(ro_hud.hud_3d().chat_visible());
+            ro_hud.set_chat_filter(game_menu::ChatFilter::All);
+            ro_hud.update(world, 1);
+            ASSERT_TRUE(ro_hud.hud_3d().chat_visible());
+        }
+
+        // 2D Classic HUD live filtering: TeamOnly hides All chat while keeping Team chat & News Flash; All restores history
+        {
+            HUD classic_hud;
+            classic_hud.set_ticks_function(&fake_clock_ms);
+            classic_hud.set_layout(ScreenLayout::classic());
+            classic_hud.init(0, true);
+            classic_hud.add_chat_entry("Red", "Classic all msg", false, 2);
+            classic_hud.add_chat_entry("Blue", "Classic team msg", true, 1);
+
+            RecordingRenderer rec2d;
+            classic_hud.render(rec2d, archive, world, cam);
+            ASSERT_TRUE(rec2d.has_text_substr("Classic all msg"));
+            ASSERT_TRUE(rec2d.has_text_substr("Classic team msg"));
+            ASSERT_TRUE(rec2d.has_text_substr("Game started!"));
+
+            classic_hud.set_chat_filter(game_menu::ChatFilter::TeamOnly);
+            rec2d.clear();
+            classic_hud.render(rec2d, archive, world, cam);
+            ASSERT_FALSE(rec2d.has_text_substr("Classic all msg"));
+            ASSERT_TRUE(rec2d.has_text_substr("Classic team msg"));
+            ASSERT_TRUE(rec2d.has_text_substr("Game started!"));
+
+            classic_hud.set_chat_filter(game_menu::ChatFilter::All);
+            rec2d.clear();
+            classic_hud.render(rec2d, archive, world, cam);
+            ASSERT_TRUE(rec2d.has_text_substr("Classic all msg"));
+            ASSERT_TRUE(rec2d.has_text_substr("Classic team msg"));
+        }
+
+        g_fake_clock_ms = 1000u;
+    } TEST_END();
+
     std::cout << "test_hud_3d: " << g_test_count << " tests, " << g_assert_count
               << " assertions, " << g_test_failures << " failures\n";
     return g_test_failures == 0 ? 0 : 1;

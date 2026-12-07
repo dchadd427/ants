@@ -35,6 +35,7 @@ public:
         values[gm::kScroll] = 50;
         values[gm::kZoomEnabled] = 1;
         values[gm::kCursorSize] = 50;
+        values[gm::kChatFilter] = 0;
         values[gm::kChat] = 1;
     }
     int get(int what) override {
@@ -437,9 +438,17 @@ int test_menu_panel(int& checks) {
         check(rows_in_view > 0 && find_item(top, Part::Slider, gm::kCursorSize) == nullptr, "Interface: the first rows are in the well, the last one is below it (not a place to click)");
         rig.panel.on_wheel(1);
         check(rig.panel.scroll() == 0, "a wheel up at the top stays at the top");
-        for (int i = 0; i < 26; ++i) rig.panel.on_wheel(-1);
+        for (int i = 0; i < 32; ++i) rig.panel.on_wheel(-1);
         const int bottom = rig.panel.scroll();
-        check(bottom > 0 && find_item(rig.items(), Part::Slider, gm::kCursorSize) != nullptr, "scrolled to the end: the last row is there");
+        const Item* chat_team = find_item(rig.items(), Part::Word, gm::kChatFilter, 1);
+        check(bottom > 0 && find_item(rig.items(), Part::Slider, gm::kCursorSize) != nullptr && chat_team != nullptr,
+              "scrolled to the end: Cursor size and Match chat are there");
+        if (chat_team != nullptr) {
+            rig.host.sets.clear();
+            click(rig.panel, chat_team->rect);
+            check(rig.host.sets.size() == 1 && rig.host.sets[0].id == gm::kChatFilter && rig.host.sets[0].value == 1 && rig.host.sets[0].save,
+                  "clicking Team only sets kChatFilter to 1 and saves");
+        }
         rig.panel.on_wheel(-1);
         check(rig.panel.scroll() == bottom, "...and no further");
         rig.tab(0);

@@ -42,6 +42,7 @@ enum RowId : int {
     kCantGoVolume = 29,     // Ant can't-go volume slider (0..100, default 50; 0 mutes all ant CantGo, 1..100 ducks repeats within 3.5s), remembered
     kDisplayMode = 30,      // Desktop display mode (Windowed, Borderless, Fullscreen; default Borderless), desktop-only, remembered
     kResolution = 31,       // Desktop window / exclusive fullscreen resolution stepper (enumerated from SDL_GetDisplayMode, dimmed in Borderless), desktop-only, remembered
+    kChatFilter = 32,       // Match chat display filter (All chat, Team only; default All chat; News Flashes always stay visible), hidden in Watch/Replay, remembered; live-updating
 };
 #if defined(__EMSCRIPTEN__)
 inline constexpr int32_t kDefaultGraphicsQuality = 1;  // Medium
@@ -60,6 +61,13 @@ const char* display_mode_word(DisplayMode mode) noexcept;
 bool parse_graphics_quality(const std::string& text, int32_t& out) noexcept;
 /// Canonical settings word ("low", "medium", "high") for a clamped graphics quality value (0..2).
 const char* graphics_quality_word(int32_t quality) noexcept;
+
+/// Match chat visibility filter: All chat (0) or Team only (1). News Flashes always stay visible.
+enum class ChatFilter : uint8_t { All = 0, TeamOnly = 1 };
+/// Parses a match chat filter word ("all", "team", or "0", "1"; case-insensitive). Leaves `out` unchanged on failure.
+bool parse_chat_filter(const std::string& text, ChatFilter& out) noexcept;
+/// Canonical settings word ("all", "team") for a match chat filter value.
+const char* chat_filter_word(ChatFilter filter) noexcept;
 
 // What the skin may ask of the game besides reading and changing a row (ants_menu_do): Leave game and, for the desktop's drawn panel, the window's fullscreen (the page does its own)
 enum Action : int { kActLeave = 1, kActFullscreen = 3 };
@@ -150,7 +158,7 @@ bool needs_answer(bool modal_open, bool catch_up, bool networked, bool vote_open
 struct MenuSettings {
     static constexpr int kMasterMax = 100;
     int32_t master{100};        // 0 .. 100, 100 is every sound and the music as they are
-    int32_t cant_go_volume{50}; // 0 .. 100 (default 50; 0 mutes all ant CantGo, 1..100 ducks repeats within 3.5s)
+    int32_t cant_go_volume{50}; // 0 .. 100 (default 50; 0 mutes all ant CantGo, 1..100 ducks per-unit repeats within 3.5s)
     bool mute{false};
     health::Setting ant_health{};   // which ants wear a mark and how: hurt ants, a bar, for everybody until they choose
     bool health_changes{true};      // the damage and heal numbers (docs/VIEW_AND_HUD.md, "Damage and heal numbers"): on until a player switches them off
@@ -164,6 +172,7 @@ struct MenuSettings {
     DisplayMode display_mode{DisplayMode::Borderless};  // desktop display mode: Windowed, Borderless, or exclusive Fullscreen
     bool display_mode_explicit{false};                  // true when `display_mode` was explicitly set in settings.ini (applies to both menus and matches)
     std::string resolution{};                           // desktop window / exclusive fullscreen resolution ("WxH", empty = auto)
+    ChatFilter chat_filter{ChatFilter::All};            // match chat display filter: All chat or Team only (News Flashes stay visible)
 
     static const char* key(int row_id) noexcept;                        // settings.ini key for MenuSettings rows ("" for any other row)
     /// An old `hp_numbers=off` (the numbers that this setting replaces) is read as Off when `ant_health` was never written; every other old value, and none, is the default (hurt ants, a bar)

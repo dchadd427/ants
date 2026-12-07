@@ -9,6 +9,7 @@ const VALID_ANT_HEALTH = new Set(['hurt', 'all', 'off']);
 const VALID_HEALTH_STYLE = new Set(['bar', 'number']);
 const VALID_GRAPHICS_QUALITY = new Set(['low', 'medium', 'high']);
 const VALID_DISPLAY_MODES = new Set(['windowed', 'borderless', 'fullscreen']);
+const VALID_CHAT_FILTERS = new Set(['all', 'team']);
 
 function normalizeGraphicsQuality(raw, fallback) {
   const val = String(raw == null ? '' : raw).trim().toLowerCase();
@@ -23,6 +24,13 @@ function normalizeDisplayMode(raw, fallback) {
   if (val === '0' || val === 'windowed') return 'windowed';
   if (val === '1' || val === 'borderless') return 'borderless';
   if (val === '2' || val === 'fullscreen') return 'fullscreen';
+  return fallback;
+}
+
+function normalizeChatFilter(raw, fallback) {
+  const val = String(raw == null ? '' : raw).trim().toLowerCase();
+  if (val === '0' || val === 'all') return 'all';
+  if (val === '1' || val === 'team') return 'team';
   return fallback;
 }
 
@@ -61,6 +69,7 @@ const DEFAULT_GAME_SETTINGS = {
   antHealth: 'hurt',
   antHealthStyle: 'bar',
   healthChanges: true,
+  chatFilter: 'all',
   // Game
   chat: true,
 };
@@ -171,6 +180,7 @@ function mapToGameSettings(map) {
   }
   const fullscreen = displayMode !== 'windowed';
   const resolution = normalizeResolution(map.get('resolution'), DEFAULT_GAME_SETTINGS.resolution);
+  const chatFilter = normalizeChatFilter(map.get('chat_filter'), DEFAULT_GAME_SETTINGS.chatFilter);
 
   return {
     master: getIniInt(map, 'master', DEFAULT_GAME_SETTINGS.master, 0, 101),
@@ -192,6 +202,7 @@ function mapToGameSettings(map) {
     antHealth,
     antHealthStyle,
     healthChanges: map.has('health_changes') ? map.get('health_changes') !== 'off' : DEFAULT_GAME_SETTINGS.healthChanges,
+    chatFilter,
     chat: map.has('Participate In Chat') ? map.get('Participate In Chat') !== '0' : DEFAULT_GAME_SETTINGS.chat,
   };
 }
@@ -246,6 +257,10 @@ function applyGameSettingsToMap(map, patch) {
     map.set('ant_health_style', patch.antHealthStyle);
   }
   if (patch.healthChanges !== undefined) map.set('health_changes', patch.healthChanges ? 'on' : 'off');
+  if (patch.chatFilter !== undefined) {
+    const cf = normalizeChatFilter(patch.chatFilter, '');
+    if (VALID_CHAT_FILTERS.has(cf)) map.set('chat_filter', cf);
+  }
   if (patch.chat !== undefined) map.set('Participate In Chat', patch.chat ? '1' : '0');
   if (typeof patch.name === 'string' && patch.name.trim()) {
     map.set('name', sanitizePrintable(patch.name.trim(), 32));
@@ -297,6 +312,7 @@ module.exports = {
   DEFAULT_GAME_SETTINGS,
   normalizeGraphicsQuality,
   normalizeDisplayMode,
+  normalizeChatFilter,
   normalizeResolution,
   parseIniText,
   serializeIniMap,

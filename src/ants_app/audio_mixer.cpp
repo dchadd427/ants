@@ -110,8 +110,7 @@ AudioMixer::AudioMixer(AudioMixer&& other) noexcept {
     sound_volume_ = other.sound_volume_;
     cant_go_volume_ = other.cant_go_volume_;
     sample_clock_ = other.sample_clock_;
-    last_cant_go_sample_ = other.last_cant_go_sample_;
-    has_last_cant_go_ = other.has_last_cant_go_;
+    cant_go_last_sample_by_owner_ = std::move(other.cant_go_last_sample_by_owner_);
     headless_mode_ = other.headless_mode_;
     sdl_audio_device_ = other.sdl_audio_device_;
     music_stream_ = std::move(other.music_stream_);
@@ -153,8 +152,7 @@ AudioMixer& AudioMixer::operator=(AudioMixer&& other) noexcept {
         sound_volume_ = other.sound_volume_;
         cant_go_volume_ = other.cant_go_volume_;
         sample_clock_ = other.sample_clock_;
-        last_cant_go_sample_ = other.last_cant_go_sample_;
-        has_last_cant_go_ = other.has_last_cant_go_;
+        cant_go_last_sample_by_owner_ = std::move(other.cant_go_last_sample_by_owner_);
         headless_mode_ = other.headless_mode_;
         sdl_audio_device_ = other.sdl_audio_device_;
         music_stream_ = std::move(other.music_stream_);
@@ -178,8 +176,7 @@ bool AudioMixer::init(const ants::assets::AssetArchive& archive, uint32_t output
     output_sample_rate_ = output_sample_rate;
     limiter_env_ = 0.0f;
     sample_clock_ = 0;
-    last_cant_go_sample_ = 0;
-    has_last_cant_go_ = false;
+    cant_go_last_sample_by_owner_.clear();
     for (auto& ch : channels_) {
         ch.active = false;
         ch.clip = nullptr;
@@ -432,8 +429,7 @@ bool AudioMixer::init_from_directory(const std::string& sfx_dir, uint32_t output
     output_sample_rate_ = output_sample_rate;
     limiter_env_ = 0.0f;
     sample_clock_ = 0;
-    last_cant_go_sample_ = 0;
-    has_last_cant_go_ = false;
+    cant_go_last_sample_by_owner_.clear();
     return true;
 }
 
@@ -593,8 +589,7 @@ void AudioMixer::stop_all() {
         ch.active = false;
     }
     limiter_env_ = 0.0f;
-    has_last_cant_go_ = false;
-    last_cant_go_sample_ = 0;
+    cant_go_last_sample_by_owner_.clear();
 }
 
 void AudioMixer::stop_owner(uint32_t owner) {
@@ -759,10 +754,27 @@ void AudioMixer::ingest_simulation_events(const std::vector<ants::sim::AudioEven
                 continue;                                // 0 mutes all simulation ant can't-go cues without allocating a channel
             }
             const uint64_t window_frames = (static_cast<uint64_t>(output_sample_rate_) * AUDIO_CANT_GO_REPEAT_WINDOW_MS) / 1000ull;
-            const bool is_repeat = has_last_cant_go_ && sample_clock_ >= last_cant_go_sample_ &&
-                                   (sample_clock_ - last_cant_go_sample_) < window_frames;
-            has_last_cant_go_ = true;
-            last_cant_go_sample_ = sample_clock_;
+            const auto it = cant_go_last_sample_by_owner_.find(ev.owner);
+            const bool is_repeat = it != cant_go_last_sample_by_owner_.end() &&
+                                   sample_clock_ >= it->second &&
+                                   (sample_clock_ - it->second) < window_frames;
+            if (it != cant_go_last_sample_by_owner_.end()) {
+                it->second = sample_clock_;
+            } else {
+                if (cant_go_last_sample_by_owner_.size() >= 256u) {
+                    for (auto prune = cant_go_last_sample_by_owner_.begin(); prune != cant_go_last_sample_by_owner_.end();) {
+                        if (sample_clock_ < prune->second || (sample_clock_ - prune->second) >= window_frames) {
+                            prune = cant_go_last_sample_by_owner_.erase(prune);
+                        } else {
+                            ++prune;
+                        }
+                    }
+                    if (cant_go_last_sample_by_owner_.size() >= 256u) {
+                        cant_go_last_sample_by_owner_.clear();
+                    }
+                }
+                cant_go_last_sample_by_owner_.emplace(ev.owner, sample_clock_);
+            }
             if (is_repeat) {
                 event_gain = static_cast<float>(cant_go_volume_) / 100.0f;
             }

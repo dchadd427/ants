@@ -297,7 +297,10 @@ void HUD::update(const sim::WorldState& world, uint32_t delta_ticks) {
     if (modern_3d_hud_) {
         if (is_modal_open() && !countdown_takes_chat()) hud_3d_.close_chat_input(clock_ms());
         sync_hud_3d_world(world);
-        hud_3d_.sync_chat_activity(clock_ms(), chat_entries_.size(), chat_entries_.empty() ? 0u : chat_entries_.back().posted_ms, !chat_input_.empty());
+        size_t visible_count = 0;
+        uint32_t newest_ms = 0;
+        visible_chat_activity_summary(visible_count, newest_ms);
+        hud_3d_.sync_chat_activity(clock_ms(), visible_count, newest_ms, !chat_input_.empty());
     }
 }
 
@@ -837,6 +840,7 @@ void HUD::render_modern_3d(IRenderer& renderer, const assets::AssetArchive& asse
     std::vector<hud_3d::ChatItem> items;
     items.reserve(chat_entries_.size());
     for (const ChatEntry& e : chat_entries_) {
+        if (!chat_entry_visible(e)) continue;
         items.push_back(hud_3d::ChatItem{e.header, e.body, e.color, e.posted_ms});
     }
 

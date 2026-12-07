@@ -35,9 +35,40 @@ const IRenderer& default_text_metrics() {
 
 }  // namespace
 
+void HUD::set_chat_filter(game_menu::ChatFilter filter) {
+    if (chat_filter_ == filter) return;
+    chat_filter_ = filter;
+    relayout_chat(layout_.chat_view().h);
+    if (modern_3d_hud_) {
+        sync_hud_3d_layout();
+        size_t visible_count = 0;
+        uint32_t newest_ms = 0;
+        visible_chat_activity_summary(visible_count, newest_ms);
+        hud_3d_.sync_chat_activity(clock_ms(), visible_count, newest_ms, !chat_input_.empty());
+    }
+}
+
+bool HUD::has_visible_chat_entries() const noexcept {
+    if (chat_filter_ == game_menu::ChatFilter::All) return !chat_entries_.empty();
+    for (const ChatEntry& entry : chat_entries_) {
+        if (chat_entry_visible(entry)) return true;
+    }
+    return false;
+}
+
+void HUD::visible_chat_activity_summary(size_t& out_count, uint32_t& out_newest_ms) const noexcept {
+    out_count = 0;
+    out_newest_ms = 0;
+    for (const ChatEntry& entry : chat_entries_) {
+        if (!chat_entry_visible(entry)) continue;
+        ++out_count;
+        if (entry.posted_ms > out_newest_ms) out_newest_ms = entry.posted_ms;
+    }
+}
+
 void HUD::add_chat_entry(const std::string& sender, const std::string& message, bool team_only, int color_index) {
     const uint8_t color = static_cast<uint8_t>(color_index >= 0 && color_index <= 3 ? color_index : (3 - (local_player_id_ & 3)));
-    push_chat_entry(without_clan_tag(sender) + (team_only ? " (To Teammate):" : ":"), message, color);        // (a name here is the nickname: the clan tag takes the room that the name needs)
+    push_chat_entry(without_clan_tag(sender) + (team_only ? " (To Teammate):" : ":"), message, color, team_only, false);        // (a name here is the nickname: the clan tag takes the room that the name needs)
 }
 
 void HUD::set_text_metrics(const IRenderer* metrics) {
@@ -75,6 +106,7 @@ void HUD::relayout_chat(int32_t old_view_h) {
     chat_line_color_.clear();
     int32_t top = 0;
     for (ChatEntry& entry : chat_entries_) {
+        if (!chat_entry_visible(entry)) continue;
         layout_chat_entry(entry, top);
         append_chat_display_lines(entry);
         top = entry.bottom() + 1;
@@ -85,29 +117,36 @@ void HUD::relayout_chat(int32_t old_view_h) {
     chat_follow_pos_ = pos_at_bottom ? bottom : std::min(chat_follow_pos_, limit);
     chat_follow_target_ = target_at_bottom ? bottom : std::min(chat_follow_target_, limit);
     chat_drag_offset_ = std::min(chat_drag_offset_, limit);
+    if (chat_follow_pos_ == chat_follow_target_) chat_follow_task_ = false;
 }
 
 // AddLine (0x10120e9): the entry is made at the end of the log (`+0x2c`), the end moves to its bottom + 1, and when the end is now below the window the window's target is the
 // position that puts the new bottom on the window's last row; the follow task (CHATAPPD) is started unless it is running (the window is not at its target)
-void HUD::push_chat_entry(std::string header, const std::string& message, uint8_t color) {
+void HUD::push_chat_entry(std::string header, const std::string& message, uint8_t color, bool team_only, bool is_news) {
     if (header.size() > kChatHeaderMaxChars) header.resize(kChatHeaderMaxChars);
     ChatEntry entry;
     entry.header = std::move(header);
     entry.body = message.substr(0, kChatBodyMaxChars);
     entry.color = color;
+    entry.team_only = team_only;
+    entry.is_news = is_news;
     entry.posted_ms = clock_ms();
-    layout_chat_entry(entry, chat_content_end_);
-    append_chat_display_lines(entry);
-    const int32_t bottom = entry.bottom();
-    chat_content_end_ = bottom + 1;
-    chat_entries_.push_back(std::move(entry));
-    const int32_t view_h = layout_.chat_view().h;
-    if (view_h < chat_content_end_ - chat_follow_pos_) {
-        if (chat_follow_pos_ == chat_follow_target_) {
-            chat_follow_task_ = true;
-            chat_follow_due_ms_ = clock_ms();                   // AddTask(task, 0, 50 ms, 0): the first pass is the next one
+    if (chat_entry_visible(entry)) {
+        layout_chat_entry(entry, chat_content_end_);
+        append_chat_display_lines(entry);
+        const int32_t bottom = entry.bottom();
+        chat_content_end_ = bottom + 1;
+        chat_entries_.push_back(std::move(entry));
+        const int32_t view_h = layout_.chat_view().h;
+        if (view_h < chat_content_end_ - chat_follow_pos_) {
+            if (chat_follow_pos_ == chat_follow_target_) {
+                chat_follow_task_ = true;
+                chat_follow_due_ms_ = clock_ms();                   // AddTask(task, 0, 50 ms, 0): the first pass is the next one
+            }
+            chat_follow_target_ = bottom - view_h;
         }
-        chat_follow_target_ = bottom - view_h;
+    } else {
+        chat_entries_.push_back(std::move(entry));
     }
 }
 
@@ -115,7 +154,7 @@ void HUD::add_news_flash(uint32_t elapsed_ms, const std::string& text) {
     const uint32_t secs = elapsed_ms / 1000;
     char header[48];
     std::snprintf(header, sizeof(header), "[%u:%02u] News Flash:", secs / 60, secs % 60);
-    push_chat_entry(header, text, 4);
+    push_chat_entry(header, text, 4, false, true);
 }
 
 void HUD::receive_chat_message(uint8_t sender, const std::string& name, const std::string& text, bool to_team, const sim::WorldState& world) {
@@ -195,6 +234,7 @@ void HUD::render_chat_log(IRenderer& renderer) {
     const LayoutRect view = layout_.chat_view();
     renderer.set_clip_rect(view.x, view.y, view.w, view.h);
     for (const ChatEntry& entry : chat_entries_) {
+        if (!chat_entry_visible(entry)) continue;
         if (entry.bottom() <= offset) continue;
         if (entry.top >= offset + view.h) break;
         const int32_t y = view.y + entry.top - offset;

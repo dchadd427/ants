@@ -657,7 +657,7 @@ void run_suite_4_audio_mixer() {
         ASSERT_EQ(mixer.active_channel_count(), 2u);
     } TEST_END();
 
-    TEST_CASE("4.4b Ant Can't-Go Volume & Repeat-Ducking (3.5s Deterministic Sample Clock; 0 Mutes All; UI Refusal Untouched)") {
+    TEST_CASE("4.4b Ant Can't-Go Volume & Per-Unit Repeat-Ducking (ev.owner 3.5s Sample Clock; 0 Mutes All; UI Refusal Untouched)") {
         AudioMixer mixer;
         mixer.set_headless_mode(true);
         mixer.init(archive, 44100u);
@@ -665,11 +665,11 @@ void run_suite_4_audio_mixer() {
         mixer.set_sound_volume(100);
         ASSERT_EQ(mixer.cant_go_volume(), 50);
 
-        // 1. Default 50%: simultaneous 3-ant click -> 1st plays at 1.0f, ants #2 and #3 duck to 0.5f
+        // 1. Default 50%: simultaneous cues from DIFFERENT units (owners 10, 11, 12) each play their own first cue at 1.0f
         std::vector<AudioEvent> multi;
-        multi.push_back(AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 101});
-        multi.push_back(AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 102});
-        multi.push_back(AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 103});
+        multi.push_back(AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 10});
+        multi.push_back(AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 11});
+        multi.push_back(AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 12});
         mixer.ingest_simulation_events(multi, 0);
         ASSERT_EQ(mixer.active_channel_count(), 3u);
         float l0 = 0.0f, r0 = 0.0f, l1 = 0.0f, r1 = 0.0f, l2 = 0.0f, r2 = 0.0f;
@@ -677,22 +677,38 @@ void run_suite_4_audio_mixer() {
         ASSERT_TRUE(mixer.channel_volumes(1, l1, r1));
         ASSERT_TRUE(mixer.channel_volumes(2, l2, r2));
         ASSERT_TRUE(std::abs(l0 - 1.0f) < 1e-4f && std::abs(r0 - 1.0f) < 1e-4f);
-        ASSERT_TRUE(std::abs(l1 - 0.5f) < 1e-4f && std::abs(r1 - 0.5f) < 1e-4f);
-        ASSERT_TRUE(std::abs(l2 - 0.5f) < 1e-4f && std::abs(r2 - 0.5f) < 1e-4f);
+        ASSERT_TRUE(std::abs(l1 - 1.0f) < 1e-4f && std::abs(r1 - 1.0f) < 1e-4f);
+        ASSERT_TRUE(std::abs(l2 - 1.0f) < 1e-4f && std::abs(r2 - 1.0f) < 1e-4f);
 
-        // 2. Another ant CantGo 1.0s later (inside 3.5s window) stays ducked at 0.5f
+        // 2. 1.0s later (inside 3.5s window): SAME unit (owner 10) repeats -> ducks to 0.5f,
+        //    while a DIFFERENT new unit (owner 13) plays its first cue at full 1.0f!
         mixer.render_frames(44100u);
-        for (uint32_t owner : {101u, 102u, 103u}) mixer.stop_owner(owner);
+        for (uint32_t owner : {10u, 11u, 12u}) mixer.stop_owner(owner);
         ASSERT_EQ(mixer.active_channel_count(), 0u);
-        mixer.ingest_simulation_events({AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 104}}, 0);
+        mixer.ingest_simulation_events({
+            AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 10},
+            AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 13},
+        }, 0);
+        ASSERT_EQ(mixer.active_channel_count(), 2u);
+        ASSERT_TRUE(mixer.channel_volumes(0, l0, r0));
+        ASSERT_TRUE(mixer.channel_volumes(1, l1, r1));
+        ASSERT_TRUE(std::abs(l0 - 0.5f) < 1e-4f && std::abs(r0 - 0.5f) < 1e-4f);
+        ASSERT_TRUE(std::abs(l1 - 1.0f) < 1e-4f && std::abs(r1 - 1.0f) < 1e-4f);
+        mixer.stop_owner(10u);
+        mixer.stop_owner(13u);
+
+        // 2b. Adjusting cant_go_volume to 35% ducks another repeat from owner 10 to 0.35f immediately
+        mixer.set_cant_go_volume(35);
+        mixer.ingest_simulation_events({AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 10}}, 0);
         ASSERT_EQ(mixer.active_channel_count(), 1u);
         ASSERT_TRUE(mixer.channel_volumes(0, l0, r0));
-        ASSERT_TRUE(std::abs(l0 - 0.5f) < 1e-4f);
-        mixer.stop_owner(104u);
+        ASSERT_TRUE(std::abs(l0 - 0.35f) < 1e-4f && std::abs(r0 - 0.35f) < 1e-4f);
+        mixer.stop_owner(10u);
+        mixer.set_cant_go_volume(50);
 
-        // 3. After >= 3.5s quiet gap (154350 frames at 44100 Hz), next ant CantGo plays at 1.0f again
+        // 3. After >= 3.5s quiet gap (154350 frames at 44100 Hz) for owner 10, owner 10 plays at 1.0f again
         mixer.render_frames(154350u);
-        mixer.ingest_simulation_events({AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 105}}, 0);
+        mixer.ingest_simulation_events({AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 10}}, 0);
         ASSERT_EQ(mixer.active_channel_count(), 1u);
         ASSERT_TRUE(mixer.channel_volumes(0, l0, r0));
         ASSERT_TRUE(std::abs(l0 - 1.0f) < 1e-4f);
@@ -711,14 +727,29 @@ void run_suite_4_audio_mixer() {
         ASSERT_TRUE(mixer.channel_volumes(ui_ch, l0, r0) && std::abs(l0 - 1.0f) < 1e-4f);
         mixer.stop_all();
 
-        // 5. Setting cant_go_volume == 100 plays repeats at full 1.0f
+        // 5. Setting cant_go_volume == 100 plays same-unit repeats at full 1.0f
         mixer.set_cant_go_volume(100);
         mixer.ingest_simulation_events({
             AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 301},
-            AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 302}
+            AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 301}
         }, 0);
         ASSERT_EQ(mixer.active_channel_count(), 2u);
         ASSERT_TRUE(mixer.channel_volumes(1, l1, r1) && std::abs(l1 - 1.0f) < 1e-4f);
+        mixer.stop_all();
+
+        // 6. Pruning safety: > 256 distinct owners across a match still tracks and ducks cleanly
+        mixer.set_cant_go_volume(40);
+        for (uint32_t owner = 1000u; owner < 1270u; ++owner) {
+            mixer.ingest_simulation_events({AudioEvent{SoundID::CantGo, 100, 100, 1, 255, owner}}, 0);
+            mixer.stop_owner(owner);
+        }
+        mixer.ingest_simulation_events({
+            AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 2000u},
+            AudioEvent{SoundID::CantGo, 100, 100, 1, 255, 2000u},
+        }, 0);
+        ASSERT_EQ(mixer.active_channel_count(), 2u);
+        ASSERT_TRUE(mixer.channel_volumes(0, l0, r0) && std::abs(l0 - 1.0f) < 1e-4f);
+        ASSERT_TRUE(mixer.channel_volumes(1, l1, r1) && std::abs(l1 - 0.4f) < 1e-4f);
     } TEST_END();
 
     TEST_CASE("4.5 Software PCM Mixing & Non-Zero Dynamic Waveform Output") {

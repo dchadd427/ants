@@ -55,6 +55,7 @@ void Application::load_game_menu_settings() {
         menu_settings_.resolution = std::to_string(resolution_w_) + "x" + std::to_string(resolution_h_);
     }
     hud_.set_ant_health(menu_settings_.ant_health);
+    hud_.set_chat_filter(menu_settings_.chat_filter);
     audio_mixer_.set_output_gain(menu_settings_.gain());
     audio_mixer_.set_cant_go_volume(menu_settings_.cant_go_volume);
     if (renderer_) renderer_->set_cursor_size_3d(menu_settings_.cursor_size);
@@ -351,6 +352,7 @@ int Application::game_menu_get(int what) {
         case gm::kShadows:         return menu_settings_.shadows ? 1 : 0;
         case gm::kZoomEnabled:     return menu_settings_.zoom_enabled ? 1 : 0;
         case gm::kCursorSize:      return menu_settings_.cursor_size;
+        case gm::kChatFilter:      return static_cast<int>(menu_settings_.chat_filter);
         case gm::kScroll:          return hud_.get_scroll_speed();
         case gm::kChat:            return hud_.is_chat_enabled() ? 1 : 0;
         default:                   return -1;
@@ -437,6 +439,12 @@ bool Application::game_menu_set(int id, int value, bool save) {
             menu_settings_.cursor_size = std::clamp(value, 0, 99);
             if (save) menu_settings_.write(config_store_, id);
             if (renderer_) renderer_->set_cursor_size_3d(menu_settings_.cursor_size);
+            return true;
+        case gm::kChatFilter:
+            if (value != 0 && value != 1) return false;
+            menu_settings_.chat_filter = static_cast<gm::ChatFilter>(value);
+            if (save) menu_settings_.write(config_store_, id);
+            hud_.set_chat_filter(menu_settings_.chat_filter);
             return true;
         case gm::kAntHealth:
         case gm::kHealthStyle: {

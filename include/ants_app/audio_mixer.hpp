@@ -26,8 +26,9 @@ constexpr int32_t AUDIO_LISTENER_RADIUS = 2500;     // world pixels: the radius 
 /// A step in the gain of a playing sound is a click, and a faint sound that gets loud in one sample is heard as played again.
 constexpr float AUDIO_GAIN_RAMP_MS = 12.0f;
 
-/// Repeat-ducking window for ant "can't-go" voice cues (SoundID::CantGo = 63) ingested from the simulation:
-/// the first ant cue after a quiet gap >= this window plays at 100%; any repeat within this window scales by cant_go_volume / 100.
+/// Per-unit repeat-ducking window for ant "can't-go" voice cues (SoundID::CantGo = 63) ingested from the simulation:
+/// the first cue from a given unit (`ev.owner`) after a quiet gap >= this window plays at 100%; consecutive repeats
+/// from that same unit within this window scale by cant_go_volume / 100 (other units still play their first cue at 100%).
 constexpr uint32_t AUDIO_CANT_GO_REPEAT_WINDOW_MS = 3500u;
 
 /**
@@ -113,7 +114,7 @@ public:
     /// The Sound Volume and the Music Volume stay as they are; 1.0 (the start) changes nothing of the mix.
     void set_output_gain(float gain);
     float output_gain() const;                  // where it is set to (not where its ramp is)
-    /// Ant "can't-go" volume (0..100, default 50): 0 mutes all simulation ant CantGo cues; 1..100 plays the first cue after a >= 3.5s quiet gap at 1.0 and ducks repeats within 3.5s by cant_go_volume / 100.
+    /// Ant "can't-go" volume (0..100, default 50): 0 mutes all simulation ant CantGo cues; 1..100 plays each unit's first cue after a >= 3.5s quiet gap at 1.0 and ducks consecutive repeats from that same unit within 3.5s by cant_go_volume / 100.
     void set_cant_go_volume(int32_t volume);
     int32_t cant_go_volume() const;
     /// Deterministic sample clock (mixed output frames since init); used for repeat-ducking timing.
@@ -180,10 +181,9 @@ private:
     float output_gain_now_{1.0f};                 // where the ramp to it is (the mixing thread)
     float limiter_env_{0.0f};                     // stereo-linked bus peak limiter envelope (fast attack, smooth release)
     int32_t sound_volume_{100};                   // the Sound Volume option, 0 .. 100
-    int32_t cant_go_volume_{50};                  // ant can't-go repeat-ducking volume, 0 .. 100 (0 = mute all ant CantGo)
+    int32_t cant_go_volume_{50};                  // ant can't-go per-unit repeat-ducking volume, 0 .. 100 (0 = mute all ant CantGo)
     uint64_t sample_clock_{0};                    // output frames mixed so far (deterministic clock for repeat-ducking)
-    uint64_t last_cant_go_sample_{0};             // sample_clock_ of the previous simulation ant CantGo cue
-    bool has_last_cant_go_{false};                // true once at least one simulation ant CantGo cue has played since init/stop_all
+    std::unordered_map<uint32_t, uint64_t> cant_go_last_sample_by_owner_;  // per-unit (ev.owner) sample_clock_ of previous simulation ant CantGo cue
 
     bool headless_mode_{false};
     uint32_t sdl_audio_device_{0};

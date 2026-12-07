@@ -33,7 +33,7 @@ The small form has the three rows with `page: 1` that the page serves. The rows 
 | Sound | **Master volume** (new) | `master=` in the settings file (0 to 100, default 100) | while dragged (`AudioMixer::set_output_gain`, a 12 ms ramp: no click) |
 | Sound | Music volume | the original's `Music Volume` (0 to 100, default 65) | at the release |
 | Sound | Sound effects volume | the original's `Sound Volume` (0 to 100, default 100) | at the release, with the test voice |
-| Sound | **Ant can't-go volume** (new) | `cant_go_volume=` (0 to 100, default 50) | at the release, with a preview voice; 0 mutes all simulation ant can't-go cues, 1 to 100 plays the first cue after a 3.5 s quiet gap at 100% and ducks repeats within 3.5 s |
+| Sound | **Ant can't-go volume** (new) | `cant_go_volume=` (0 to 100, default 50) | at the release, with a preview voice; volume when a single unit says can't go multiple times in a row (0 mutes all simulation ant can't-go cues; 1 to 100 plays each unit's first cue after a 3.5 s quiet gap at 100% and ducks consecutive repeats from that same unit within 3.5 s) |
 | Sound | **Mute everything** (new: Off, On) | `mute=on` / `off` | at once; every slider stays where it is and a muted sound goes on playing |
 | Video | **Display mode** (new, desktop: Windowed, Borderless, Fullscreen) | `display_mode=` (mirrors legacy `fullscreen=on`/`off`) | at once across both menus and matches once explicitly set (`--display-mode`, `--borderless`, `--fullscreen`, `--windowed` override for one run) |
 | Video | **Resolution** (new, desktop: `< W x H >` cycle) | `resolution=` (`WxH`, enumerated from display modes, dimmed in Borderless) | at once for Windowed and exclusive Fullscreen |
@@ -50,6 +50,7 @@ The small form has the three rows with `page: 1` that the page serves. The rows 
 | Interface | Map scroll speed | the original's `Scroll Speed` (0 to 99, default 50) | at the release (3D mode pans continuously every rendered frame at the same speed) |
 | Interface | **Map zoom** (new: Off, On) | `zoom_enabled=on` / `off` (On when the key is absent or says anything else); `--no-zoom` / `--zoom-enabled on|off` or `?zoom_enabled=` for one run | at once, in a match and while watching; Off locks the camera to the original 1:1 field of view and disables wheel/pinch zoom |
 | Interface | **Cursor size** (new) | `cursor_size=` (0 to 99, default 50 = 32 px @ 1x DPI) | while dragged; live-scales the 3D pointer (18 to 64 px) |
+| Interface | **Match chat** (new: All chat, Team only) | `chat_filter=all` / `team` (`all` when the key is absent or invalid) | at once; `Team only` hides All chat while keeping Team chat and News Flashes visible (stored history is preserved when toggling back to `All chat`, and hidden All chat does not wake the auto-hidden 3D chat feed); hidden in a recording or live match that is watched |
 | Controls | the mouse (or the fingers) and the keys | none: a list to read, in the table's text (`game_menu::control_lines`, which both looks draw; the page's JSON says it in `controls`) | |
 | Game | Participate in chat (Off, On) | the original's `Participate In Chat` | at once |
 | Game | Version | none | |

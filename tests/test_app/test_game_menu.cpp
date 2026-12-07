@@ -124,7 +124,7 @@ void test_table() {
     std::printf("[table] the one list of rows\n");
     size_t count = 0;
     const gm::Row* rows = gm::rows(count);
-    check(count == 23, "twenty-three rows");
+    check(count == 24, "twenty-four rows");
     for (size_t i = 0; i < count; ++i) {
         const gm::Row& row = rows[i];
         check(gm::find_row(row.id) == &row, std::string("row ") + row.key + " is found by its id");
@@ -150,9 +150,9 @@ void test_table() {
               "the picture row has one word for each row of the shape table, in its order, and the web's default shape as its default");
         check(picture != nullptr && std::string(picture->hint) == "The shape of the picture; the match goes on", "the picture row's hint says what the dropdown does (the page lists the shapes, from its own copy of the table)");
     }
-    check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(32) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, and the original's options window are gone)");
+    check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(33) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, and the original's options window are gone)");
     check(gm::find_row(gm::kMaster)->def == 100 && gm::find_row(gm::kMusic)->def == 65 && gm::find_row(gm::kEffects)->def == 100 && gm::find_row(gm::kCantGoVolume)->def == 50 && gm::find_row(gm::kScroll)->def == 50, "the defaults are the original's (Master 100, Can't-Go 50)");
-    check((gm::find_row(gm::kMaster)->show & gm::kShowNew) && (gm::find_row(gm::kCantGoVolume)->show & gm::kShowNew) && (gm::find_row(gm::kMute)->show & gm::kShowNew) && (gm::find_row(gm::kDisplayMode)->show & gm::kShowNew) && (gm::find_row(gm::kResolution)->show & gm::kShowNew) && (gm::find_row(gm::kAntHealth)->show & gm::kShowNew) && (gm::find_row(gm::kHealthStyle)->show & gm::kShowNew) && (gm::find_row(gm::kHealthChanges)->show & gm::kShowNew) && (gm::find_row(gm::kShowPing)->show & gm::kShowNew) && (gm::find_row(gm::kHudArt)->show & gm::kShowNew) && (gm::find_row(gm::kGraphicsQuality)->show & gm::kShowNew) && (gm::find_row(gm::kShadows)->show & gm::kShowNew) && (gm::find_row(gm::kZoomEnabled)->show & gm::kShowNew) && !(gm::find_row(gm::kMusic)->show & gm::kShowNew), "the new rows carry the new tag");
+    check((gm::find_row(gm::kMaster)->show & gm::kShowNew) && (gm::find_row(gm::kCantGoVolume)->show & gm::kShowNew) && (gm::find_row(gm::kMute)->show & gm::kShowNew) && (gm::find_row(gm::kDisplayMode)->show & gm::kShowNew) && (gm::find_row(gm::kResolution)->show & gm::kShowNew) && (gm::find_row(gm::kAntHealth)->show & gm::kShowNew) && (gm::find_row(gm::kHealthStyle)->show & gm::kShowNew) && (gm::find_row(gm::kHealthChanges)->show & gm::kShowNew) && (gm::find_row(gm::kShowPing)->show & gm::kShowNew) && (gm::find_row(gm::kHudArt)->show & gm::kShowNew) && (gm::find_row(gm::kGraphicsQuality)->show & gm::kShowNew) && (gm::find_row(gm::kShadows)->show & gm::kShowNew) && (gm::find_row(gm::kZoomEnabled)->show & gm::kShowNew) && (gm::find_row(gm::kChatFilter)->show & gm::kShowNew) && !(gm::find_row(gm::kMusic)->show & gm::kShowNew), "the new rows carry the new tag");
     {   // Display mode & Resolution: desktop-only rows at the top of Video
         const gm::Row* dm = gm::find_row(gm::kDisplayMode);
         check(dm != nullptr && std::string(dm->key) == "display_mode" && dm->section == gm::Section::Video && dm->kind == gm::Kind::Choice &&
@@ -165,8 +165,17 @@ void test_table() {
               "Resolution row: desktop-only Cycle stepper in Video");
         const gm::Row* cg = gm::find_row(gm::kCantGoVolume);
         check(cg != nullptr && std::string(cg->key) == "cant_go_volume" && cg->section == gm::Section::Sound && cg->kind == gm::Kind::Slider &&
-                  cg->min == 0 && cg->max == 100 && cg->def == 50 && (cg->show & gm::kShowDesktop) && (cg->show & gm::kShowWeb) && (cg->show & gm::kShowWatch) && !(cg->show & gm::kShowLive),
-              "Ant can't-go volume row: 0..100 release-applied slider in Sound, default 50");
+                  cg->min == 0 && cg->max == 100 && cg->def == 50 &&
+                  std::string(cg->hint) == "Volume when a single unit says can't go multiple times in a row (0 mutes)" &&
+                  (cg->show & gm::kShowDesktop) && (cg->show & gm::kShowWeb) && (cg->show & gm::kShowWatch) && !(cg->show & gm::kShowLive),
+              "Ant can't-go volume row: 0..100 release-applied slider in Sound, default 50, updated per-unit repeat hint");
+        const gm::Row* cf = gm::find_row(gm::kChatFilter);
+        check(cf != nullptr && std::string(cf->key) == "chat_filter" && std::string(cf->label) == "Match chat" &&
+                  std::string(cf->hint) == "Show all match chat or only messages with your team" &&
+                  std::string(cf->words) == "All chat|Team only" && cf->section == gm::Section::Interface &&
+                  cf->kind == gm::Kind::Choice && cf->min == 0 && cf->max == 1 && cf->def == 0 &&
+                  !(cf->show & gm::kShowWatch) && (cf->show & gm::kShowWeb) && (cf->show & gm::kShowDesktop) && (cf->show & gm::kShowNew),
+              "Match chat row: All chat | Team only choice in Interface, hidden in Watch/Replay, tagged new");
     }
     {   // Damage & heal numbers: one On / Off row in Interface right after "Show health as", on by default, in a match and while watching, in both skins
         const gm::Row* row = gm::find_row(gm::kHealthChanges);
@@ -282,6 +291,7 @@ void test_table() {
                                 : "\"key\":\"graphics_quality\",\"sec\":\"video\",\"kind\":\"choice\",\"label\":\"Graphics quality\",\"hint\":\"3D shadow and shader detail; Low scales WebGL resolution\",\"min\":0,\"max\":2,\"def\":2"),
                   "Graphics quality JSON default is Medium (1) on web and High (2) on desktop");
             check(has(json, "\"key\":\"show_ping\"") == !watching, "Show ping is in a match of a seat and not in a recording, in both skins");
+            check(has(json, "\"key\":\"chat_filter\"") == !watching, "Match chat filter is in a match and not in a recording, in both skins");
             check(has(json, "\"key\":\"show_fps\""), "Show FPS is in a match and in a recording, in both skins");
             check(!has(json, "\"id\":\"quickchat\"") && !has(json, "quickchat_one") && !has(json, "quickhelp") && !has(json, "options_window"), "Quick Chat, Quick Help, and the original's options window are not in the menu");
             check(has(json, "\"controls\":{\"mouse\":[[\"Left click\",\"Select, order\",0]") && !has(json, "F9|~to|F12") && !has(json, "Quick help") && has(json, "\"note\":\"On a Mac, Cmd works as Ctrl.\""), "the Controls list is in the JSON without Quick help or Quick chat");
@@ -613,6 +623,37 @@ void test_settings() {
         check(inv.cant_go_volume == 50 && inv.display_mode == gm::DisplayMode::Borderless && !inv.display_mode_explicit && inv.resolution.empty(),
               "invalid cant_go_volume=101, display_mode=bogus, resolution=320x240 fall back to defaults");
     }
+    {   // chat_filter persistence: defaults to All, round-trips all/team, parses numeric/case-insensitive, falls back to All on invalid
+        check(defaults.chat_filter == gm::ChatFilter::All, "chat_filter defaults to All chat");
+        check(std::string(gm::MenuSettings::key(gm::kChatFilter)) == "chat_filter", "key for chat_filter");
+        for (const gm::ChatFilter f : {gm::ChatFilter::All, gm::ChatFilter::TeamOnly}) {
+            ConfigStore each;
+            gm::MenuSettings out;
+            out.chat_filter = f;
+            out.write(each, gm::kChatFilter);
+            const std::string want_word = (f == gm::ChatFilter::TeamOnly) ? "team" : "all";
+            check(each.get_string("chat_filter", "", 16) == want_word, "writes chat_filter=" + want_word);
+            gm::MenuSettings in;
+            in.chat_filter = (f == gm::ChatFilter::All) ? gm::ChatFilter::TeamOnly : gm::ChatFilter::All;
+            in.load(each);
+            check(in.chat_filter == f, "round trip of chat_filter=" + want_word);
+        }
+        ConfigStore parsed;
+        parsed.set_string("chat_filter", "TEAM");
+        gm::MenuSettings m;
+        m.load(parsed);
+        check(m.chat_filter == gm::ChatFilter::TeamOnly, "case-insensitive chat_filter=TEAM loads as TeamOnly");
+        parsed.set_string("chat_filter", "1");
+        m.load(parsed);
+        check(m.chat_filter == gm::ChatFilter::TeamOnly, "numeric chat_filter=1 loads as TeamOnly");
+        parsed.set_string("chat_filter", "0");
+        m.load(parsed);
+        check(m.chat_filter == gm::ChatFilter::All, "numeric chat_filter=0 loads as All");
+        parsed.set_string("chat_filter", "friends_only");
+        m.chat_filter = gm::ChatFilter::TeamOnly;
+        m.load(parsed);
+        check(m.chat_filter == gm::ChatFilter::All, "invalid chat_filter falls back to All");
+    }
 }
 
 // ---- the application -------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -808,6 +849,38 @@ void test_values() {
         check(!app.game_menu_set(gm::kShowFps, 2) && !app.game_menu_set(gm::kShowFps, -1) && app.game_menu_get(gm::kShowFps) == 1, "a word that the row does not have is refused");
         check(app.game_menu_set(gm::kShowFps, 0) && app.game_menu_get(gm::kShowFps) == 0 && has(read_file(file), "show_fps=off\n"), "...and Off is written");
         check(app.game_menu_set(gm::kShowFps, 1), "(On again, for the file)");
+        {   // Match chat filter: live HUD filtering, News Flash retention, history restoration, and persistence
+            check(app.game_menu_get(gm::kChatFilter) == 0 && app.hud().chat_filter() == gm::ChatFilter::All,
+                  "Match chat filter starts on All chat");
+            app.hud().add_chat_entry("Red", "Public taunt", false, 2);
+            app.hud().add_chat_entry("Blue", "Team flank now", true, 1);
+            app.hud().add_news_flash(5000u, "Blue captured food!");
+            auto has_log = [&](const std::string& needle) {
+                for (const std::string& line : app.hud().get_chat_log()) {
+                    if (line.find(needle) != std::string::npos) return true;
+                }
+                return false;
+            };
+            check(has_log("Public taunt") && has_log("Team flank now") && has_log("Blue captured food!"),
+                  "All chat mode displays All chat, Team chat, and News Flashes");
+            check(app.game_menu_set(gm::kChatFilter, 1) && app.game_menu_get(gm::kChatFilter) == 1 &&
+                      app.hud().chat_filter() == gm::ChatFilter::TeamOnly && has(read_file(file), "chat_filter=team\n"),
+                  "switching Match chat to Team only updates HUD live and writes chat_filter=team");
+            check(!has_log("Public taunt") && has_log("Team flank now") && has_log("Blue captured food!"),
+                  "Team only hides All chat while keeping Team chat and News Flashes visible");
+            check(!app.game_menu_set(gm::kChatFilter, -1) && !app.game_menu_set(gm::kChatFilter, 2) &&
+                      app.game_menu_get(gm::kChatFilter) == 1,
+                  "out-of-range Match chat values are refused");
+            const std::string transcript = app.hud().chat_transcript("test");
+            check(has(transcript, "Public taunt") && has(transcript, "Team flank now") && has(transcript, "Blue captured food!"),
+                  "chat_transcript retains full match history even while Team only filter is active");
+            check(app.game_menu_set(gm::kChatFilter, 0) && app.game_menu_get(gm::kChatFilter) == 0 &&
+                      app.hud().chat_filter() == gm::ChatFilter::All && has(read_file(file), "chat_filter=all\n"),
+                  "switching back to All chat persists chat_filter=all");
+            check(has_log("Public taunt") && has_log("Team flank now") && has_log("Blue captured food!"),
+                  "switching back to All chat restores previously hidden All chat history");
+            check(app.game_menu_set(gm::kChatFilter, 1), "(Team only again, for reload verification)");
+        }
         app.run_frame_with_delta(0.016f);
         press_key(app, SDLK_l, KMOD_LCTRL);
         check(app.hud().ant_health() == health::Setting{health::When::Hurt, health::Style::Number}, "(Ctrl+L turns the marks on again, with the look that was chosen)");
@@ -834,6 +907,7 @@ void test_values() {
             check(app.game_menu_get(gm::kGraphicsQuality) == 0 && app.renderer().graphics_quality_3d() == render3d::GraphicsQuality::Low, "...and Graphics quality comes back into the renderer");
             check(app.game_menu_get(gm::kShadows) == 0 && !app.renderer().shadows_3d(), "...and Shadows Off comes back into the renderer");
             check(app.game_menu_get(gm::kCantGoVolume) == 35 && app.audio_mixer().cant_go_volume() == 35, "...and Ant can't-go volume comes back into AudioMixer");
+            check(app.game_menu_get(gm::kChatFilter) == 1 && app.hud().chat_filter() == gm::ChatFilter::TeamOnly, "...and Match chat filter comes back into HUD");
             check(app.game_menu_get(gm::kDisplayMode) == static_cast<int>(gm::DisplayMode::Windowed), "...and Display mode comes back");
             check(app.game_menu_get(gm::kMusic) == 30 && app.game_menu_get(gm::kScroll) == 12, "and the original's");
         }
