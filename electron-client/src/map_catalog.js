@@ -193,11 +193,16 @@
     const previewPath = sanitizeText(raw.previewPath, 512);
     const kind = raw.kind === 'extended' ? 'extended' : 'classic';
     const path = sanitizeText(raw.path, 512);
+    const rawHash = typeof raw.hash === 'string' ? raw.hash.trim().toLowerCase() : '';
+    const hash = /^[0-9a-f]{16}$/.test(rawHash) && !/^0{16}$/.test(rawHash) ? rawHash : '';
+    const size = toNonNegInt(raw.size);
 
     const entry = {
       file,
       name: file,
       displayName,
+      hash,
+      size,
       width,
       height,
       area,

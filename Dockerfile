@@ -56,10 +56,11 @@ RUN python3 -m tools.ant_models.build_game_pack --out models_3d_pack --quiet && 
         test -s "models_3d_pack/${f}" || exit 1; \
     done
 
-# Render 100% original 3D community & official map previews (WebP + PNG) from .LVL layouts using our procedural 3D map atlas (ZERO legacy 2D previews).
-RUN python3 tools/render_map_preview_3d.py --batch-dir Community-Maps --batch-out community_previews_3d --size 300 --formats webp,png --atlas-dir assets/ui_3d/mapmaker_atlas_3d && \
-    python3 tools/render_map_preview_3d.py --batch-dir assets/maps --batch-out community_previews_3d --size 300 --formats webp,png --atlas-dir assets/ui_3d/mapmaker_atlas_3d && \
-    [ "$(find community_previews_3d -name '*.webp' | wc -l)" -ge 500 ]
+# Render 100% original 640x640 HD 3D community & official map previews (WebP + PNG) from .LVL layouts using our procedural 3D map atlas (ZERO legacy 2D previews).
+RUN python3 tools/render_map_preview_3d.py --batch-dir Community-Maps --batch-out community_previews_3d --size 640 --formats webp,png --atlas-dir assets/ui_3d/mapmaker_atlas_3d && \
+    python3 tools/render_map_preview_3d.py --batch-dir assets/maps --batch-out community_previews_3d --size 640 --formats webp,png --atlas-dir assets/ui_3d/mapmaker_atlas_3d && \
+    [ "$(find community_previews_3d -name '*.webp' | wc -l)" -ge 500 ] && \
+    [ "$(find community_previews_3d -name '*.png' | wc -l)" -ge 500 ]
 
 # =============================================================================
 # Stage 3: Build WebAssembly Target via Emscripten SDK

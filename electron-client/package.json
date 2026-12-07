@@ -50,17 +50,12 @@
       {
         "from": "../assets",
         "to": "assets",
-        "filter": ["**/*", "!hud_art/**"]
-      },
-      {
-        "from": "../Community-Maps",
-        "to": "Community-Maps",
-        "filter": ["*.lvl", "*.LVL", "maps.json"]
+        "filter": ["**/*", "!hud_art/**", "!ui_3d/mapmaker_atlas_3d/**"]
       },
       {
         "from": "../web/front",
         "to": "web/front",
-        "filter": ["name_letters.js", "lobby_net.js", "LibreFranklin-Medium.ttf", "preview_*.png"]
+        "filter": ["name_letters.js", "lobby_net.js", "LibreFranklin-Medium.ttf"]
       }
     ],
     "win": {

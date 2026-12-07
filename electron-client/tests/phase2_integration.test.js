@@ -56,17 +56,35 @@ test('QA #1 (HIGH): app.js fails closed when joining rooms and only broadcasts c
   assert.match(customMatch[0], /payload\.pub\s*===\s*true/, 'sendCustomPresence must require payload.pub === true to attach code');
 });
 
-test('QA #2 (MEDIUM): package.json bundles web/front scripts, font, and previews in extraResources', () => {
+test('QA #2 (MEDIUM) & Bundle Slimming: package.json keeps 6 official .LVL + web/front scripts/font and strips Community-Maps, mapmaker_atlas_3d, and duplicate preview_*.png', () => {
   const pkg = JSON.parse(readText('package.json'));
   const extras = pkg.build && Array.isArray(pkg.build.extraResources) ? pkg.build.extraResources : [];
+
+  // 1. ../assets keeps 6 official .LVL + 640x640 map_previews_3d, while excluding hud_art and unused mapmaker_atlas_3d
+  const assetsRes = extras.find((entry) => entry && entry.from === '../assets' && entry.to === 'assets');
+  assert.ok(assetsRes, 'extraResources must include ../assets -> assets');
+  assert.ok(Array.isArray(assetsRes.filter), 'assets extraResources must define filter array');
+  assert.ok(assetsRes.filter.includes('!hud_art/**'), 'assets filter must exclude hud_art');
+  assert.ok(assetsRes.filter.includes('!ui_3d/mapmaker_atlas_3d/**'), 'assets filter must exclude unused mapmaker_atlas_3d');
+
+  // 2. Community-Maps (534 maps + maps.json) must NOT be bundled (~15.6 MiB saved)
+  const commRes = extras.find((entry) => entry && /Community-Maps/i.test(String(entry.from || '') + String(entry.to || '')));
+  assert.equal(commRes, undefined, 'extraResources must NOT bundle Community-Maps');
+
+  // 3. ../web/front keeps scripts + font only, excluding duplicate 300px preview_*.png (~0.6 MiB saved)
   const webFront = extras.find((entry) => entry && entry.from === '../web/front' && entry.to === 'web/front');
   assert.ok(webFront, 'extraResources must include ../web/front -> web/front');
   assert.ok(Array.isArray(webFront.filter), 'web/front extraResources must define filter array');
-  for (const required of ['name_letters.js', 'lobby_net.js', 'LibreFranklin-Medium.ttf', 'preview_*.png']) {
+  for (const required of ['name_letters.js', 'lobby_net.js', 'LibreFranklin-Medium.ttf']) {
     assert.ok(webFront.filter.includes(required), `web/front filter must include ${required}`);
   }
+  assert.equal(webFront.filter.includes('preview_*.png'), false, 'web/front filter must exclude duplicate preview_*.png');
 
-  for (const file of ['name_letters.js', 'lobby_net.js', 'LibreFranklin-Medium.ttf', 'preview_treasure.png']) {
+  // 4. Verify the 6 official .LVL maps and required web/front files exist on disk
+  for (const lvl of ['TINY.LVL', 'SMALL.LVL', 'MEDIUM.LVL', 'GAUNTLET.LVL', 'TREASURE.LVL', 'ISLANDS.LVL']) {
+    assert.ok(fs.existsSync(path.join(REPO_ROOT, 'assets', 'maps', lvl)), `assets/maps/${lvl} must exist on disk`);
+  }
+  for (const file of ['name_letters.js', 'lobby_net.js', 'LibreFranklin-Medium.ttf']) {
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'web', 'front', file)), `web/front/${file} must exist on disk`);
   }
 });
@@ -156,8 +174,11 @@ test('main.js, preload.js, platform_bridge.js, and match_detail.js share compati
 
   assert.ok(preloadJs.includes("ipcRenderer.invoke('history:detail'"), 'preload.js exposes fetchMatchDetail');
   assert.ok(preloadJs.includes("ipcRenderer.invoke('history:deaths'"), 'preload.js exposes fetchDeathMap');
+  assert.ok(preloadJs.includes("ipcRenderer.invoke('maps:cacheThumb'"), 'preload.js exposes cacheMapThumb');
+  assert.ok(preloadJs.includes("ipcRenderer.on('maps:updated'"), 'preload.js exposes onMapsUpdated');
   assert.ok(mainJs.includes("ipcMain.handle('history:detail'"), 'main.js registers history:detail IPC');
   assert.ok(mainJs.includes("ipcMain.handle('history:deaths'"), 'main.js registers history:deaths IPC');
+  assert.ok(mainJs.includes("ipcMain.handle('maps:cacheThumb'"), 'main.js registers maps:cacheThumb IPC');
 
   assert.ok(bridgeJs.includes('async fetchMatchDetail('), 'platform_bridge.js web bridge implements fetchMatchDetail');
   assert.ok(bridgeJs.includes('async fetchDeathMap('), 'platform_bridge.js web bridge implements fetchDeathMap');
@@ -214,6 +235,7 @@ test('Security & workspace policy: zero forbidden brand terms, zero XSS sinks, z
     'src/server_policy.js',
     'src/lobby_teams.js',
     'src/map_cache.js',
+    'src/map_catalog_cache.js',
     'src/map_catalog.js',
     'renderer/app.js',
     'renderer/chat_plus.js',

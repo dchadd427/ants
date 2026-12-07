@@ -282,7 +282,7 @@ function getPreviewCache3D(opts) {
       previewCache3DInstance = mod.createPreviewCache3D({
         repoRoot: (opts && opts.repoRoot) || REPO_ROOT,
         cacheDir: (opts && opts.cacheDir) || path.join(REPO_ROOT, '.local-server', 'previews_3d'),
-        size: 320,
+        size: 640,
         maxConcurrent: 1,
       });
     }
@@ -349,27 +349,35 @@ async function servePreview3DRequest(req, res, rawUrlSubpath, opts) {
     return send404();
   }
 
-  // 1. Instant static serve for pre-rendered official 3D previews
+  const requestedWebp = /\.webp$/i.test(decoded);
+
+  // 1. Instant static serve for pre-rendered 640x640 official 3D PNG previews
   const stem = extractPreview3DStem(decoded);
-  if (stem) {
+  if (stem && !requestedWebp) {
     const staticFile = resolveSafeSubpath(official3DDir, `preview_${stem}.png`);
     if (staticFile && sendImmutableImageFile(req, res, staticFile, 'image/png')) {
       return true;
     }
   }
 
-  // 2. On-demand cached 3D preview via preview_cache_3d.js
+  // 2. On-demand cached 640x640 3D preview via preview_cache_3d.js
   const mapName = resolvePreview3DMapName(decoded);
   if (!mapName) return send404();
 
   const cache = getPreviewCache3D(options);
   if (cache && typeof cache.getOrRenderPreview === 'function') {
     try {
-      const rendered = await cache.getOrRenderPreview(mapName);
+      const rendered = requestedWebp
+        ? await cache.getOrRenderPreview(mapName, { format: 'webp' })
+        : await cache.getOrRenderPreview(mapName);
       if (rendered && rendered.ok && typeof rendered.filePath === 'string' && rendered.filePath) {
-        if (sendImmutableImageFile(req, res, rendered.filePath, rendered.contentType || 'image/png')) {
+        const ct = rendered.contentType || (requestedWebp ? 'image/webp' : 'image/png');
+        if (sendImmutableImageFile(req, res, rendered.filePath, ct)) {
           return true;
         }
+      }
+      if (options.fallthroughOnMissing === true && rendered && rendered.code === 'MAP_NOT_FOUND') {
+        return false;
       }
     } catch (_err) {
       // Fall through cleanly to 404 so client <img onerror> falls back to legacy 2D preview.
@@ -2938,14 +2946,18 @@ async function main() {
       if (handled) return;
     }
 
-    // 2. Local Community-Maps / standalone assets/maps files & 100% 3D previews before falling back to ants_server approved maps
+    // 2. Local Community-Maps / standalone assets/maps files & 100% 3D 640x640 previews before falling back to ants_server approved maps
     if ((req.method === 'GET' || req.method === 'HEAD') && p.startsWith('/maps/previews_3d/')) {
-      const handled = await servePreview3DRequest(req, res, p.slice('/maps/previews_3d/'.length));
+      const handled = await servePreview3DRequest(req, res, p.slice('/maps/previews_3d/'.length), {
+        fallthroughOnMissing: true,
+      });
       if (handled) return;
     }
 
     if ((req.method === 'GET' || req.method === 'HEAD') && p.startsWith('/maps/previews/')) {
-      const handled = await servePreview3DRequest(req, res, p.slice('/maps/previews/'.length));
+      const handled = await servePreview3DRequest(req, res, p.slice('/maps/previews/'.length), {
+        fallthroughOnMissing: true,
+      });
       if (handled) return;
     }
 
@@ -2987,7 +2999,7 @@ async function main() {
         dev: true,
         serverUrl: `http://${HOST}:${PROXY_PORT}`,
         webSource: localWeb ? 'local-dist' : `http://${HOST}:${WEB_UPSTREAM_PORT}`,
-        endpoints: ['/', '/play', '/lobbies', '/live', '/replays', '/history', '/maps', '/maps/previews_3d/', '/stats', '/busy', '/ws', '/hub/ws', '/hub/login', '/hub/me', '/hub/logout'],
+        endpoints: ['/', '/play', '/lobbies', '/live', '/replays', '/history', '/maps', '/maps/all', '/maps/previews_3d/', '/stats', '/busy', '/ws', '/hub/ws', '/hub/login', '/hub/me', '/hub/logout'],
       });
       return;
     }

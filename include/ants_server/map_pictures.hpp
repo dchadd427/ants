@@ -41,8 +41,9 @@ struct MapPicturesConfig {
 
 class MapPictures {
 public:
-    static constexpr int kMaxSide = 300;                                  // the side of the setup screen's box (map_thumbnail.hpp)
-    static constexpr size_t kMaxPictureBytes = 512u * 1024u;
+    static constexpr int kMaxSide = 640;                                  // HD 640x640 preview ceiling (matches 3D renderer and C++ MapThumbFetcher)
+    static constexpr size_t kMaxPictureBytes = 2u * 1024u * 1024u;
+    static constexpr int kPictureVersion = 2;                             // bumped when preview dimensions or renderer output change
     static constexpr uint32_t kRetryAfterMs = 10u * 60u * 1000u;          // a map whose picture failed is tried again after this long
 
     explicit MapPictures(MapPicturesConfig config);
@@ -55,6 +56,10 @@ public:
 
     /// The name that the picture of a map file has: the file name without its ending ("" when the path has no usable name: letters, digits, '-' and '_' only, at most 64)
     static std::string stem_of(const std::string& map_path);
+    /// Whether `program` is the 3D preview renderer (`ants_thumb_3d` / `render_map_preview_3d.py`) that accepts `--size`.
+    static bool is_3d_preview_program(const std::string& program);
+    /// Builds the child-process argument vector for rendering `map_path` to `out_path` (appends `--size 640` for 3D previewers).
+    static std::vector<std::string> build_program_args(const MapPicturesConfig& config, const std::string& out_path, const std::string& map_path);
 
     /// Asks for the picture of the stored map file at `map_path`; returns at once. Nothing happens when the picture is made, queued, being made or failed lately, or when pictures are off.
     void want(const std::string& map_path);

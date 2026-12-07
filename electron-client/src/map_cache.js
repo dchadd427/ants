@@ -7,10 +7,21 @@ const path = require('path');
 const WINDOWS_RESERVED_STEM_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
 const MAX_MAP_BYTES = 4 * 1024 * 1024; // 4 MiB (matches web/map_files.js)
+const MAX_CATALOG_BYTES = 2 * 1024 * 1024; // 2 MiB hard cap for catalog.json
+const MAX_THUMB_BYTES = 2 * 1024 * 1024; // 2 MiB hard cap per thumbnail
+const THUMB_SIZE = 640; // unified 640x640 HD thumbnail resolution (shared with C++ --map-cache)
+const MAX_THUMB_SIDE = 640;
+const THUMB_QUOTA_MAX_BYTES = 256 * 1024 * 1024; // 256 MiB bounded LRU disk quota
+const THUMB_QUOTA_MAX_FILES = 1000;
 const DEFAULT_FETCH_TIMEOUT_MS = 25000;
 const DEFAULT_FETCH_TRIES = 2;
 const DEFAULT_RETRY_DELAY_MS = 400;
 const REPLAY_MAGIC = [0x89, 0x41, 0x52, 0x50, 0x4c, 0x0d, 0x0a, 0x1a];
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const PNG_IEND = Buffer.from([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+const HEX_16_RE = /^[0-9a-f]{16}$/;
+const STALE_PART_MS = 5 * 60 * 1000;
+const inFlightThumbDownloads = new Map();
 
 /**
  * Strict protocol map name validation matching net::valid_map_name and web/map_files.js:
@@ -441,6 +452,12 @@ async function ensureMapAvailable(mapName, baseUrl, options) {
   if (cacheDir && !searchDirs.includes(cacheDir)) {
     searchDirs.push(cacheDir);
   }
+  if (cacheDir) {
+    const mapsSubDir = path.join(cacheDir, 'maps');
+    if (!searchDirs.includes(mapsSubDir) && fs.existsSync(mapsSubDir)) {
+      searchDirs.push(mapsSubDir);
+    }
+  }
 
   if (!opts.force) {
     for (const dir of searchDirs) {
@@ -589,16 +606,633 @@ async function ensureMapAvailable(mapName, baseUrl, options) {
   };
 }
 
+/**
+ * Normalize a 16-hex FNV-1a 64 hash string (lowercase, non-zero). Returns '' if invalid.
+ */
+function normalizeHash16(raw) {
+  if (typeof raw !== 'string') return '';
+  const clean = raw.trim().toLowerCase();
+  if (!HEX_16_RE.test(clean) || /^0{16}$/.test(clean)) return '';
+  return clean;
+}
+
+/**
+ * Validate PNG signature, IHDR dimensions (1..maxSide), trailing IEND, and max byte size.
+ */
+function validatePngBuffer(buffer, maxSide, maxBytes) {
+  const sideCap = Number.isInteger(maxSide) && maxSide >= 1 ? maxSide : MAX_THUMB_SIDE;
+  const byteCap = Number.isInteger(maxBytes) && maxBytes >= 64 ? maxBytes : MAX_THUMB_BYTES;
+  if (!buffer || typeof buffer.length !== 'number') {
+    return { ok: false, width: 0, height: 0, error: 'Missing PNG buffer.' };
+  }
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+  if (buf.length < 8 + 25 + 12 || buf.length > byteCap) {
+    return { ok: false, width: 0, height: 0, error: `PNG size out of bounds (${buf.length} bytes).` };
+  }
+  if (!buf.subarray(0, 8).equals(PNG_SIGNATURE)) {
+    return { ok: false, width: 0, height: 0, error: 'Invalid PNG signature.' };
+  }
+  const ihdrLen = buf.readUInt32BE(8);
+  const ihdrTag = buf.subarray(12, 16).toString('ascii');
+  if (ihdrLen !== 13 || ihdrTag !== 'IHDR') {
+    return { ok: false, width: 0, height: 0, error: 'Missing PNG IHDR header.' };
+  }
+  const width = buf.readUInt32BE(16);
+  const height = buf.readUInt32BE(20);
+  if (width < 1 || height < 1 || width > sideCap || height > sideCap) {
+    return { ok: false, width, height, error: `PNG dimensions ${width}x${height} exceed ${sideCap}x${sideCap}.` };
+  }
+  if (!buf.subarray(buf.length - 12).equals(PNG_IEND)) {
+    return { ok: false, width, height, error: 'Truncated PNG (missing IEND).' };
+  }
+  return { ok: true, width, height, error: '' };
+}
+
+/**
+ * Validate WebP RIFF/WEBP container header and byte cap.
+ */
+function validateWebpBuffer(buffer, maxBytes) {
+  const byteCap = Number.isInteger(maxBytes) && maxBytes >= 32 ? maxBytes : MAX_THUMB_BYTES;
+  if (!buffer || typeof buffer.length !== 'number') {
+    return { ok: false, error: 'Missing WebP buffer.' };
+  }
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+  if (buf.length < 16 || buf.length > byteCap) {
+    return { ok: false, error: `WebP size out of bounds (${buf.length} bytes).` };
+  }
+  if (buf.subarray(0, 4).toString('ascii') !== 'RIFF' || buf.subarray(8, 12).toString('ascii') !== 'WEBP') {
+    return { ok: false, error: 'Invalid WebP signature.' };
+  }
+  return { ok: true, error: '' };
+}
+
+/**
+ * Compute FNV-1a 64 hash and byte size of a regular non-symlink local file within maxBytes.
+ */
+function computeFileHashAndSize(filePath, maxBytes) {
+  const cap = Number.isInteger(maxBytes) && maxBytes > 0 ? maxBytes : MAX_MAP_BYTES;
+  if (typeof filePath !== 'string' || !filePath.trim()) return { ok: false, hash: '', size: 0 };
+  try {
+    const st = fs.lstatSync(filePath);
+    if (!st.isFile() || st.isSymbolicLink() || st.size <= 0 || st.size > cap) {
+      return { ok: false, hash: '', size: 0 };
+    }
+    const bytes = fs.readFileSync(filePath);
+    return { ok: true, hash: hash64Hex(bytes), size: bytes.length };
+  } catch (_err) {
+    return { ok: false, hash: '', size: 0 };
+  }
+}
+
+function ensureRealCacheDirectory(dirPath, createIfMissing) {
+  if (typeof dirPath !== 'string' || !dirPath.trim()) {
+    return { ok: false, dir: '', realDir: '', error: 'Cache directory is not configured.' };
+  }
+  const resolved = path.resolve(dirPath);
+  try {
+    if (fs.existsSync(resolved)) {
+      const lstat = fs.lstatSync(resolved);
+      if (lstat.isSymbolicLink() || !lstat.isDirectory()) {
+        return { ok: false, dir: resolved, realDir: '', error: 'Cache directory must be a regular directory, not a symlink.' };
+      }
+    } else if (createIfMissing) {
+      fs.mkdirSync(resolved, { recursive: true });
+      const lstat = fs.lstatSync(resolved);
+      if (lstat.isSymbolicLink() || !lstat.isDirectory()) {
+        return { ok: false, dir: resolved, realDir: '', error: 'Cache directory is not a regular directory.' };
+      }
+    } else {
+      return { ok: false, dir: resolved, realDir: '', error: 'Cache directory does not exist.' };
+    }
+    return { ok: true, dir: resolved, realDir: fs.realpathSync(resolved), error: '' };
+  } catch (err) {
+    return {
+      ok: false,
+      dir: resolved,
+      realDir: '',
+      error: err && err.message ? err.message : String(err),
+    };
+  }
+}
+
+function ensureSafeSubdir(cacheDir, subName, createIfMissing) {
+  const rootCheck = ensureRealCacheDirectory(cacheDir, createIfMissing);
+  if (!rootCheck.ok) return rootCheck;
+  if (!/^[a-z0-9_-]{1,32}$/i.test(subName)) {
+    return { ok: false, dir: '', realDir: '', error: 'Invalid cache subdirectory name.' };
+  }
+  const subDir = path.resolve(rootCheck.dir, subName);
+  const rootPrefix = rootCheck.dir.endsWith(path.sep) ? rootCheck.dir : rootCheck.dir + path.sep;
+  if (!normalizePathForCompare(subDir).startsWith(normalizePathForCompare(rootPrefix))) {
+    return { ok: false, dir: '', realDir: '', error: 'Subdirectory escapes cache directory.' };
+  }
+  try {
+    if (fs.existsSync(subDir)) {
+      const lstat = fs.lstatSync(subDir);
+      if (lstat.isSymbolicLink() || !lstat.isDirectory()) {
+        return { ok: false, dir: subDir, realDir: '', error: `Refusing symlinked cache subdirectory "${subName}".` };
+      }
+    } else if (createIfMissing) {
+      fs.mkdirSync(subDir, { recursive: true });
+    } else {
+      return { ok: false, dir: subDir, realDir: '', error: 'Subdirectory does not exist.' };
+    }
+    const realSub = fs.realpathSync(subDir);
+    const realRootPrefix = rootCheck.realDir.endsWith(path.sep) ? rootCheck.realDir : rootCheck.realDir + path.sep;
+    if (!normalizePathForCompare(realSub).startsWith(normalizePathForCompare(realRootPrefix))) {
+      return { ok: false, dir: subDir, realDir: '', error: 'Resolved cache subdirectory escapes cache root.' };
+    }
+    return { ok: true, dir: subDir, realDir: realSub, rootRealDir: rootCheck.realDir, error: '' };
+  } catch (err) {
+    return { ok: false, dir: subDir, realDir: '', error: err && err.message ? err.message : String(err) };
+  }
+}
+
+function verifySafeTargetFile(targetPath, expectedRealParent) {
+  try {
+    if (!fs.existsSync(targetPath)) return { ok: true, exists: false, error: '' };
+    const lstat = fs.lstatSync(targetPath);
+    if (lstat.isSymbolicLink() || !lstat.isFile()) {
+      return { ok: false, exists: true, error: 'Refusing to read/overwrite non-regular or symlinked cache file.' };
+    }
+    const realTarget = fs.realpathSync(targetPath);
+    const parentPrefix = expectedRealParent.endsWith(path.sep) ? expectedRealParent : expectedRealParent + path.sep;
+    if (!normalizePathForCompare(realTarget).startsWith(normalizePathForCompare(parentPrefix))) {
+      return { ok: false, exists: true, error: 'Cache file escapes cache directory.' };
+    }
+    return { ok: true, exists: true, size: lstat.size, mtimeMs: lstat.mtimeMs, error: '' };
+  } catch (err) {
+    return { ok: false, exists: false, error: err && err.message ? err.message : String(err) };
+  }
+}
+
+function getCatalogCachePath(cacheDir) {
+  if (typeof cacheDir !== 'string' || !cacheDir.trim()) return '';
+  return path.join(path.resolve(cacheDir), 'catalog.json');
+}
+
+/**
+ * Load the last-good `/maps/all` JSON persisted in `<cacheDir>/catalog.json` (max 2 MiB, non-symlink).
+ */
+function loadCachedCatalog(cacheDir, options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const maxBytes = typeof opts.maxBytes === 'number' && opts.maxBytes > 0 ? opts.maxBytes : MAX_CATALOG_BYTES;
+  const dirCheck = ensureRealCacheDirectory(cacheDir, false);
+  if (!dirCheck.ok) {
+    return { ok: false, format: 0, maps: [], path: '', error: dirCheck.error };
+  }
+  const targetPath = path.join(dirCheck.dir, 'catalog.json');
+  const fileCheck = verifySafeTargetFile(targetPath, dirCheck.realDir);
+  if (!fileCheck.ok || !fileCheck.exists) {
+    return { ok: false, format: 0, maps: [], path: targetPath, error: fileCheck.error || 'Catalog cache not found.' };
+  }
+  if (fileCheck.size <= 0 || fileCheck.size > maxBytes) {
+    return { ok: false, format: 0, maps: [], path: targetPath, error: `Catalog cache size out of bounds (${fileCheck.size} bytes).` };
+  }
+  try {
+    const raw = fs.readFileSync(targetPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Array.isArray(parsed.maps)) {
+      return { ok: false, format: 0, maps: [], path: targetPath, error: 'Invalid catalog.json payload.' };
+    }
+    return {
+      ok: true,
+      format: Number.isInteger(parsed.format) ? parsed.format : 2,
+      maps: parsed.maps,
+      path: targetPath,
+      bytes: fileCheck.size,
+      mtimeMs: fileCheck.mtimeMs,
+      error: '',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      format: 0,
+      maps: [],
+      path: targetPath,
+      error: err && err.message ? err.message : String(err),
+    };
+  }
+}
+
+/**
+ * Atomically persist a `/maps/all` JSON payload to `<cacheDir>/catalog.json` (max 2 MiB, symlink-safe).
+ */
+function saveCachedCatalog(cacheDir, catalogPayload, options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const maxBytes = typeof opts.maxBytes === 'number' && opts.maxBytes > 0 ? opts.maxBytes : MAX_CATALOG_BYTES;
+
+  let parsed = null;
+  let serialized = null;
+  if (typeof catalogPayload === 'string' || Buffer.isBuffer(catalogPayload)) {
+    const rawBuf = Buffer.isBuffer(catalogPayload) ? catalogPayload : Buffer.from(catalogPayload, 'utf8');
+    if (rawBuf.length === 0 || rawBuf.length > maxBytes) {
+      return { ok: false, path: '', bytes: 0, error: `Catalog payload size out of bounds (${rawBuf.length} bytes).` };
+    }
+    try {
+      parsed = JSON.parse(rawBuf.toString('utf8'));
+    } catch (_err) {
+      return { ok: false, path: '', bytes: 0, error: 'Catalog payload is not valid JSON.' };
+    }
+    serialized = rawBuf;
+  } else if (catalogPayload && typeof catalogPayload === 'object' && !Array.isArray(catalogPayload)) {
+    parsed = catalogPayload;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Array.isArray(parsed.maps)) {
+    return { ok: false, path: '', bytes: 0, error: 'Catalog payload must be an object with a maps array.' };
+  }
+  if (!serialized) {
+    const normalized = {
+      format: Number.isInteger(parsed.format) ? parsed.format : 2,
+      maps: parsed.maps,
+    };
+    serialized = Buffer.from(JSON.stringify(normalized), 'utf8');
+  }
+  if (serialized.length === 0 || serialized.length > maxBytes) {
+    return { ok: false, path: '', bytes: 0, error: `Catalog payload exceeds maximum size (${maxBytes} bytes).` };
+  }
+
+  const dirCheck = ensureRealCacheDirectory(cacheDir, true);
+  if (!dirCheck.ok) {
+    return { ok: false, path: '', bytes: 0, error: dirCheck.error };
+  }
+  const targetPath = path.join(dirCheck.dir, 'catalog.json');
+  const targetCheck = verifySafeTargetFile(targetPath, dirCheck.realDir);
+  if (!targetCheck.ok) {
+    return { ok: false, path: targetPath, bytes: 0, error: targetCheck.error };
+  }
+  try {
+    writeFileAtomicSync(targetPath, serialized);
+    return { ok: true, path: targetPath, bytes: serialized.length, count: parsed.maps.length, error: '' };
+  } catch (err) {
+    return { ok: false, path: targetPath, bytes: 0, error: err && err.message ? err.message : String(err) };
+  }
+}
+
+/**
+ * Resolve content-addressed thumbnail path `<cacheDir>/thumbs/<16hex-hash>_<size>.<ext>`.
+ * Returns '' if hash, size, or extension is invalid.
+ */
+function getThumbCachePath(cacheDir, hash16, size, ext) {
+  if (typeof cacheDir !== 'string' || !cacheDir.trim()) return '';
+  const cleanHash = normalizeHash16(hash16);
+  if (!cleanHash) return '';
+  const effectiveSize = size === undefined ? THUMB_SIZE : Number(size);
+  if (!Number.isInteger(effectiveSize) || effectiveSize < 32 || effectiveSize > MAX_THUMB_SIDE) return '';
+  const cleanExt = ext === undefined ? 'png' : String(ext).trim().toLowerCase();
+  if (cleanExt !== 'png' && cleanExt !== 'webp') return '';
+  return path.join(path.resolve(cacheDir), 'thumbs', `${cleanHash}_${effectiveSize}.${cleanExt}`);
+}
+
+/**
+ * Look up a validated content-addressed thumbnail in `<cacheDir>/thumbs/<hash>_<size>.<ext>`.
+ */
+function findCachedThumb(cacheDir, hash16, options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const cleanHash = normalizeHash16(hash16);
+  const size = opts.size === undefined ? THUMB_SIZE : Number(opts.size);
+  const ext = opts.ext === undefined ? 'png' : String(opts.ext).trim().toLowerCase();
+  const maxBytes = typeof opts.maxBytes === 'number' && opts.maxBytes > 0 ? opts.maxBytes : MAX_THUMB_BYTES;
+  const maxSide = Number.isInteger(opts.maxSide) && opts.maxSide >= 32 ? opts.maxSide : MAX_THUMB_SIDE;
+
+  if (!cleanHash || !Number.isInteger(size) || size < 32 || size > maxSide || (ext !== 'png' && ext !== 'webp')) {
+    return { ok: false, path: '', hash: cleanHash, width: 0, height: 0, bytes: 0, ext };
+  }
+  const subCheck = ensureSafeSubdir(cacheDir, 'thumbs', false);
+  if (!subCheck.ok) {
+    return { ok: false, path: '', hash: cleanHash, width: 0, height: 0, bytes: 0, ext };
+  }
+  const targetPath = path.join(subCheck.dir, `${cleanHash}_${size}.${ext}`);
+  const fileCheck = verifySafeTargetFile(targetPath, subCheck.realDir);
+  if (!fileCheck.ok || !fileCheck.exists || fileCheck.size <= 0 || fileCheck.size > maxBytes) {
+    return { ok: false, path: '', hash: cleanHash, width: 0, height: 0, bytes: 0, ext };
+  }
+  try {
+    const buf = fs.readFileSync(targetPath);
+    if (ext === 'png') {
+      const valid = validatePngBuffer(buf, maxSide, maxBytes);
+      if (!valid.ok) return { ok: false, path: '', hash: cleanHash, width: 0, height: 0, bytes: 0, ext };
+      if (opts.touch !== false) {
+        const now = new Date();
+        try { fs.utimesSync(targetPath, now, now); } catch (_err) {}
+      }
+      return { ok: true, path: targetPath, hash: cleanHash, width: valid.width, height: valid.height, bytes: buf.length, ext };
+    }
+    const valid = validateWebpBuffer(buf, maxBytes);
+    if (!valid.ok) return { ok: false, path: '', hash: cleanHash, width: 0, height: 0, bytes: 0, ext };
+    if (opts.touch !== false) {
+      const now = new Date();
+      try { fs.utimesSync(targetPath, now, now); } catch (_err) {}
+    }
+    return { ok: true, path: targetPath, hash: cleanHash, width: size, height: size, bytes: buf.length, ext };
+  } catch (_err) {
+    return { ok: false, path: '', hash: cleanHash, width: 0, height: 0, bytes: 0, ext };
+  }
+}
+
+/**
+ * Enforce bounded LRU disk quota (default 256 MiB / 1000 files) on `<cacheDir>/thumbs/`.
+ * Evicts oldest-mtime regular files first; never follows symlinks.
+ */
+function enforceThumbCacheQuota(cacheDir, options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const maxBytes =
+    typeof opts.maxBytes === 'number' && Number.isFinite(opts.maxBytes) && opts.maxBytes > 0
+      ? Math.floor(opts.maxBytes)
+      : THUMB_QUOTA_MAX_BYTES;
+  const maxFiles =
+    typeof opts.maxFiles === 'number' && Number.isFinite(opts.maxFiles) && opts.maxFiles > 0
+      ? Math.floor(opts.maxFiles)
+      : THUMB_QUOTA_MAX_FILES;
+  const keepPaths = new Set(
+    Array.isArray(opts.keepPaths) ? opts.keepPaths.map((p) => normalizePathForCompare(path.resolve(p))) : []
+  );
+
+  const subCheck = ensureSafeSubdir(cacheDir, 'thumbs', false);
+  if (!subCheck.ok) {
+    return { ok: false, evicted: 0, remainingFiles: 0, remainingBytes: 0, error: subCheck.error };
+  }
+
+  let entries;
+  try {
+    entries = fs.readdirSync(subCheck.dir, { withFileTypes: true });
+  } catch (err) {
+    return { ok: false, evicted: 0, remainingFiles: 0, remainingBytes: 0, error: err && err.message ? err.message : String(err) };
+  }
+
+  const nowMs = Date.now();
+  const files = [];
+  let totalBytes = 0;
+
+  for (const entry of entries) {
+    if (entry.isSymbolicLink() || !entry.isFile()) continue;
+    const full = path.join(subCheck.dir, entry.name);
+    let st;
+    try {
+      st = fs.lstatSync(full);
+    } catch (_err) {
+      continue;
+    }
+    if (st.isSymbolicLink() || !st.isFile()) continue;
+    if (entry.name.endsWith('.part')) {
+      if (nowMs - st.mtimeMs > STALE_PART_MS) {
+        try { fs.unlinkSync(full); } catch (_err) {}
+      }
+      continue;
+    }
+    if (!/\.(?:png|webp)$/i.test(entry.name)) continue;
+    files.push({ path: full, name: entry.name, size: st.size, mtimeMs: st.mtimeMs });
+    totalBytes += st.size;
+  }
+
+  let evicted = 0;
+  if (files.length > maxFiles || totalBytes > maxBytes) {
+    files.sort((a, b) => (a.mtimeMs !== b.mtimeMs ? a.mtimeMs - b.mtimeMs : a.name.localeCompare(b.name)));
+    let remaining = files.length;
+    for (const f of files) {
+      if (remaining <= maxFiles && totalBytes <= maxBytes) break;
+      if (keepPaths.has(normalizePathForCompare(f.path))) continue;
+      try {
+        fs.unlinkSync(f.path);
+        evicted += 1;
+        remaining -= 1;
+        totalBytes = Math.max(0, totalBytes - f.size);
+      } catch (_err) {}
+    }
+    return { ok: true, evicted, remainingFiles: remaining, remainingBytes: totalBytes, error: '' };
+  }
+
+  return { ok: true, evicted: 0, remainingFiles: files.length, remainingBytes: totalBytes, error: '' };
+}
+
+/**
+ * Validate and atomically write a thumbnail into `<cacheDir>/thumbs/<hash>_<size>.<ext>`,
+ * enforcing PNG/WebP bounds, symlink refusal, and bounded LRU quota.
+ */
+function writeCachedThumb(cacheDir, hash16, buffer, options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const cleanHash = normalizeHash16(hash16);
+  const size = opts.size === undefined ? THUMB_SIZE : Number(opts.size);
+  const ext = opts.ext === undefined ? 'png' : String(opts.ext).trim().toLowerCase();
+  const maxBytes = typeof opts.maxBytes === 'number' && opts.maxBytes > 0 ? opts.maxBytes : MAX_THUMB_BYTES;
+  const maxSide = Number.isInteger(opts.maxSide) && opts.maxSide >= 32 ? opts.maxSide : MAX_THUMB_SIDE;
+
+  if (!cleanHash) {
+    return { ok: false, path: '', error: 'Invalid map hash for thumbnail cache.' };
+  }
+  if (!Number.isInteger(size) || size < 32 || size > maxSide) {
+    return { ok: false, path: '', error: `Invalid thumbnail size "${size}".` };
+  }
+  if (ext !== 'png' && ext !== 'webp') {
+    return { ok: false, path: '', error: `Unsupported thumbnail format "${ext}".` };
+  }
+
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || []);
+  let width = size;
+  let height = size;
+  if (ext === 'png') {
+    const check = validatePngBuffer(buf, maxSide, maxBytes);
+    if (!check.ok) return { ok: false, path: '', error: check.error };
+    width = check.width;
+    height = check.height;
+  } else {
+    const check = validateWebpBuffer(buf, maxBytes);
+    if (!check.ok) return { ok: false, path: '', error: check.error };
+  }
+
+  const subCheck = ensureSafeSubdir(cacheDir, 'thumbs', true);
+  if (!subCheck.ok) {
+    return { ok: false, path: '', error: subCheck.error };
+  }
+  const targetPath = path.join(subCheck.dir, `${cleanHash}_${size}.${ext}`);
+  const fileCheck = verifySafeTargetFile(targetPath, subCheck.realDir);
+  if (!fileCheck.ok) {
+    return { ok: false, path: targetPath, error: fileCheck.error };
+  }
+
+  try {
+    writeFileAtomicSync(targetPath, buf);
+  } catch (err) {
+    return { ok: false, path: targetPath, error: err && err.message ? err.message : String(err) };
+  }
+
+  const quota = enforceThumbCacheQuota(cacheDir, {
+    maxBytes: opts.quotaMaxBytes,
+    maxFiles: opts.quotaMaxFiles,
+    keepPaths: [targetPath],
+  });
+  return {
+    ok: true,
+    path: targetPath,
+    hash: cleanHash,
+    width,
+    height,
+    bytes: buf.length,
+    ext,
+    evicted: quota.evicted || 0,
+    error: '',
+  };
+}
+
+/**
+ * Download and atomically cache a 640x640 HD thumbnail under `<cacheDir>/thumbs/<hash>_640.png`
+ * (shared layout with C++ `--map-cache`). Deduplicates concurrent fetches for the same key.
+ */
+async function ensureThumbCached(mapName, hash16, baseUrl, options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const cacheDir = typeof opts.cacheDir === 'string' && opts.cacheDir.trim() ? path.resolve(opts.cacheDir) : '';
+  const cleanHash = normalizeHash16(hash16);
+  const size = opts.size === undefined ? THUMB_SIZE : Number(opts.size);
+  const ext = opts.ext === undefined ? 'png' : String(opts.ext).trim().toLowerCase();
+  const maxBytes = typeof opts.maxBytes === 'number' && opts.maxBytes > 0 ? opts.maxBytes : MAX_THUMB_BYTES;
+  const maxSide = Number.isInteger(opts.maxSide) && opts.maxSide >= 32 ? opts.maxSide : MAX_THUMB_SIDE;
+  const timeoutMs = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : 12000;
+  const fetchFn = typeof opts.fetchImpl === 'function' ? opts.fetchImpl : fetch;
+
+  if (!validMapName(mapName)) {
+    return { ok: false, source: 'invalid', path: '', downloaded: false, error: `Invalid map name "${String(mapName || '')}".` };
+  }
+  if (!cleanHash) {
+    return { ok: false, source: 'invalid', path: '', downloaded: false, error: 'Invalid map hash.' };
+  }
+  if (!cacheDir) {
+    return { ok: false, source: 'config', path: '', downloaded: false, error: 'Map cache directory is not configured.' };
+  }
+
+  if (!opts.force) {
+    const hit = findCachedThumb(cacheDir, cleanHash, { size, ext, maxBytes, maxSide, touch: true });
+    if (hit.ok) {
+      return {
+        ok: true,
+        source: 'cache',
+        path: hit.path,
+        hash: cleanHash,
+        width: hit.width,
+        height: hit.height,
+        bytes: hit.bytes,
+        downloaded: false,
+        error: '',
+      };
+    }
+  }
+
+  const cleanBase = normalizeHttpBaseUrl(baseUrl);
+  if (!cleanBase) {
+    return { ok: false, source: 'config', path: '', downloaded: false, error: 'Invalid map server URL.' };
+  }
+
+  const dedupeKey = `${normalizePathForCompare(cacheDir)}|${cleanHash}|${size}|${ext}`;
+  if (!opts.force && inFlightThumbDownloads.has(dedupeKey)) {
+    return inFlightThumbDownloads.get(dedupeKey);
+  }
+
+  const stem = mapName.slice(0, -4);
+  const encodedStem = percentEncodeMapName(stem);
+  const candidateUrls = [
+    `${cleanBase}/maps/previews_3d/${encodedStem}.${ext}`,
+    `${cleanBase}/maps/previews/${encodedStem}.${ext}`,
+  ];
+
+  const run = (async () => {
+    let lastError = 'Could not download map thumbnail.';
+    let lastStatus = 0;
+
+    for (const url of candidateUrls) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const response = await fetchFn(url, {
+          method: 'GET',
+          cache: 'no-store',
+          redirect: 'error',
+          signal: controller.signal,
+        });
+        lastStatus = response.status || 0;
+        if (!response.ok) {
+          lastError = `Server returned HTTP ${lastStatus} for map thumbnail.`;
+          if (lastStatus === 404 || lastStatus === 410) continue;
+          break;
+        }
+        const body = await readResponseBytesBounded(response, maxBytes);
+        if (!body.ok || !body.buffer) {
+          lastError = body.error || 'Thumbnail download failed.';
+          continue;
+        }
+        const saved = writeCachedThumb(cacheDir, cleanHash, body.buffer, {
+          size,
+          ext,
+          maxBytes,
+          maxSide,
+          quotaMaxBytes: opts.quotaMaxBytes,
+          quotaMaxFiles: opts.quotaMaxFiles,
+        });
+        if (!saved.ok) {
+          lastError = saved.error || 'Thumbnail failed validation.';
+          continue;
+        }
+        return {
+          ok: true,
+          source: 'downloaded',
+          path: saved.path,
+          hash: cleanHash,
+          width: saved.width,
+          height: saved.height,
+          bytes: saved.bytes,
+          downloaded: true,
+          error: '',
+        };
+      } catch (err) {
+        lastError = err && err.message ? err.message : String(err);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    return {
+      ok: false,
+      source: 'network',
+      path: '',
+      hash: cleanHash,
+      status: lastStatus,
+      downloaded: false,
+      error: lastError,
+    };
+  })().finally(() => {
+    inFlightThumbDownloads.delete(dedupeKey);
+  });
+
+  inFlightThumbDownloads.set(dedupeKey, run);
+  return run;
+}
+
 module.exports = {
   MAX_MAP_BYTES,
+  MAX_CATALOG_BYTES,
+  MAX_THUMB_BYTES,
+  THUMB_SIZE,
+  MAX_THUMB_SIDE,
+  THUMB_QUOTA_MAX_BYTES,
+  THUMB_QUOTA_MAX_FILES,
   REPLAY_MAGIC,
   validMapName,
   percentEncodeMapName,
   normalizeHttpBaseUrl,
+  normalizeHash16,
   hash64Hex,
   headOfReplay,
   extractReplayMapInfo,
   findMapFileInDir,
   writeFileAtomicSync,
   ensureMapAvailable,
+  validatePngBuffer,
+  validateWebpBuffer,
+  computeFileHashAndSize,
+  getCatalogCachePath,
+  loadCachedCatalog,
+  saveCachedCatalog,
+  getThumbCachePath,
+  findCachedThumb,
+  enforceThumbCacheQuota,
+  writeCachedThumb,
+  ensureThumbCached,
 };

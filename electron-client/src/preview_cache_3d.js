@@ -5,7 +5,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { MAX_MAP_BYTES, validMapName, hash64Hex, findMapFileInDir } = require('./map_cache');
 
-const DEFAULT_SIZE = 320;
+const DEFAULT_SIZE = 640;
 const MIN_SIZE = 32;
 const MAX_SIZE = 2048;
 const DEFAULT_MAX_CONCURRENT = 1;
@@ -576,6 +576,13 @@ function createPreviewCache3D(options = {}) {
 
     const mapPath = loc.mapPath;
     const effectiveSize = clampSize(callOpts && callOpts.size !== undefined ? callOpts.size : defaultSize, defaultSize);
+    const effectiveFormat =
+      callOpts && typeof callOpts.format === 'string' && callOpts.format.trim().toLowerCase() === 'webp'
+        ? 'webp'
+        : callOpts && typeof callOpts.format === 'string' && callOpts.format.trim().toLowerCase() === 'png'
+        ? 'png'
+        : format;
+    const effectiveContentType = effectiveFormat === 'webp' ? 'image/webp' : 'image/png';
 
     let hash16;
     try {
@@ -590,8 +597,7 @@ function createPreviewCache3D(options = {}) {
     }
 
     const stem = sanitizeStem(path.basename(mapPath));
-    const sizeSuffix = effectiveSize === DEFAULT_SIZE ? '' : `_s${effectiveSize}`;
-    const cacheFileName = `${stem}_${hash16}${sizeSuffix}.${format}`;
+    const cacheFileName = `${stem}_${hash16}_${effectiveSize}.${effectiveFormat}`;
     const cacheFilePath = path.resolve(cacheDir, cacheFileName);
     const cachePrefix = cacheDir.endsWith(path.sep) ? cacheDir : cacheDir + path.sep;
     if (
@@ -609,7 +615,7 @@ function createPreviewCache3D(options = {}) {
         ok: true,
         filePath: cacheFilePath,
         cached: true,
-        contentType,
+        contentType: effectiveContentType,
         hash: hash16,
         mapPath,
       };
@@ -634,7 +640,7 @@ function createPreviewCache3D(options = {}) {
           ok: true,
           filePath: cacheFilePath,
           cached: true,
-          contentType,
+          contentType: effectiveContentType,
           hash: hash16,
           mapPath,
         };
@@ -656,7 +662,7 @@ function createPreviewCache3D(options = {}) {
           ok: true,
           filePath: cacheFilePath,
           cached: false,
-          contentType,
+          contentType: effectiveContentType,
           hash: hash16,
           mapPath,
           width: resp.width,

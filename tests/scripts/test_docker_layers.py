@@ -278,6 +278,9 @@ class TheWebImage(unittest.TestCase):
         self.assertIn("manifest_3d.json", run)
         self.assertIn("ants_3d.pack", run)
         self.assertIn("render_map_preview_3d.py", run)
+        self.assertIn("--batch-dir Community-Maps --batch-out community_previews_3d --size 640 --formats webp,png", run)
+        self.assertIn("--batch-dir assets/maps --batch-out community_previews_3d --size 640 --formats webp,png", run)
+        self.assertNotIn("--size 300", run)
 
     # The checks after the link look at the product. The part of the link's RUN after the build is run here, with sh, on small stand-ins of the files that the build makes (GNU stat, as in the image: Linux).
     def guard_after_the_link(self):
@@ -399,6 +402,9 @@ class TheServerImage(unittest.TestCase):
         self.assertIn('exec 4<>/dev/tcp/127.0.0.1/4002', text)
         self.assertEqual(len(re.findall(r"(?m)^ENTRYPOINT \[", text)), 1)
         self.assertEqual(re.findall(r"(?m)^CMD .*$", text), ['CMD ["--port", "4001", "--ws-port", "4002", "--ctl-port", "4010"]'])
+        self.assertIn("--size 640", text, "ants_thumb_3d renders 640x640 HD thumbnails for approved maps")
+        nginx_conf = read("docker", "nginx.conf")
+        self.assertIn("previews(?:_3d)?/", nginx_conf, "@approved_files allows /maps/previews_3d/<name>.png fallback for approved maps")
 
     # The last step runs the program and compares what it says with the file VERSION as the build id's layer copied it. The part of that RUN after the build is run here, with sh, on a stand-in program.
     def run_guard(self, says, real="0.16.0"):

@@ -5,6 +5,13 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('antsBridge', {
   getPlatformInfo: () => ipcRenderer.invoke('platform:info'),
   listMaps: () => ipcRenderer.invoke('maps:list'),
+  cacheMapThumb: (mapName, hash) => ipcRenderer.invoke('maps:cacheThumb', mapName, hash),
+  onMapsUpdated: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('maps:updated', listener);
+    return () => ipcRenderer.removeListener('maps:updated', listener);
+  },
   fetchMatchHistory: (options) => ipcRenderer.invoke('history:fetch', options),
   fetchMatchDetail: (id) => ipcRenderer.invoke('history:detail', id),
   fetchDeathMap: (mapName) => ipcRenderer.invoke('history:deaths', mapName),

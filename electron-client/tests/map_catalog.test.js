@@ -105,6 +105,8 @@ test('normalizeMapEntry unifies server /maps entries and Electron local listMaps
     file: 'TREASURE.LVL',
     name: 'TREASURE.LVL',
     displayName: 'Treasure',
+    hash: '',
+    size: 0,
     width: 31,
     height: 31,
     area: 961,
@@ -127,6 +129,8 @@ test('normalizeMapEntry unifies server /maps entries and Electron local listMaps
 
   const serverApproved = catalog.normalizeMapEntry({
     file: 'MegaFortress.lvl',
+    hash: '0123456789ABCDEF',
+    size: 24576,
     width: 100,
     height: 81,
     minutes: 30,
@@ -140,6 +144,8 @@ test('normalizeMapEntry unifies server /maps entries and Electron local listMaps
     thumb: '/maps/previews/MegaFortress.png',
     description: 'Massive siege map',
   });
+  assert.equal(serverApproved.hash, '0123456789abcdef');
+  assert.equal(serverApproved.size, 24576);
   assert.equal(serverApproved.category, 'approved');
   assert.equal(serverApproved.approved, true);
   assert.equal(serverApproved.original, false);
@@ -150,6 +156,14 @@ test('normalizeMapEntry unifies server /maps entries and Electron local listMaps
   assert.equal(serverApproved.onlineWhy, 'ants');
   assert.equal(serverApproved.heavy, true);
   assert.equal(serverApproved.kind, 'extended');
+
+  const badHashEntry = catalog.normalizeMapEntry({
+    file: 'BadHash.lvl',
+    hash: '0000000000000000',
+    size: -5,
+  });
+  assert.equal(badHashEntry.hash, '');
+  assert.equal(badHashEntry.size, 0);
 
   const electronLocal = catalog.normalizeMapEntry({
     name: 'GAUNTLET.LVL',

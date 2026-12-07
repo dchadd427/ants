@@ -430,7 +430,7 @@
   }
 
   const ELECTRON_PREVIEW_FILE_RE =
-    /^file:\/\/\/[^\0?#]*(?:\/assets\/ui_3d\/map_previews_3d\/|\/web\/front\/|\/Community-Maps\/previews\/)[^\/\\?#]+\.(?:png|webp|jpg|jpeg)$/i;
+    /^file:\/\/\/[^\0?#]*(?:(?:\/assets\/ui_3d\/map_previews_3d\/|\/web\/front\/|\/Community-Maps\/previews\/)[^\/\\?#]+\.(?:png|webp|jpg|jpeg)|\/maps-cache\/thumbs\/[0-9a-f]{16}_\d+\.(?:png|webp))$/i;
 
   function resolveSafeAvatarUrl(pic, baseUrl) {
     if (!pic) return '';
@@ -498,7 +498,7 @@
   }
 
   function is3DPreviewUrl(url) {
-    return typeof url === 'string' && /(?:map_previews_3d\/|\/maps\/previews_3d\/)/i.test(url);
+    return typeof url === 'string' && /(?:map_previews_3d\/|\/maps\/previews_3d\/|\/maps-cache\/thumbs\/[0-9a-f]{16}_\d+\.(?:png|webp)$)/i.test(url);
   }
 
   function toFallbackImageSrc(previewPath, mapName) {
@@ -551,7 +551,8 @@
     if (isValidPreviewMapFile(mapFile)) {
       const base = platform.normalizeServerUrl(state.settings.serverUrl);
       if (base) {
-        return `${base}/maps/previews_3d/${encodeURIComponent(mapFile)}`;
+        const stem = mapFile.replace(/\.lvl$/i, '');
+        return `${base}/maps/previews_3d/${encodeURIComponent(stem)}.png`;
       }
     }
 
@@ -3132,6 +3133,26 @@
     };
   }
 
+  const warmedThumbHashes = new Set();
+
+  function warmMapThumbCache(map) {
+    if (!platform.isElectron || typeof platform.cacheMapThumb !== 'function') return;
+    if (!map || typeof map !== 'object') return;
+    const file = typeof map.file === 'string' ? map.file : typeof map.name === 'string' ? map.name : '';
+    const hash = typeof map.hash === 'string' ? map.hash.trim().toLowerCase() : '';
+    if (!file || !/^[0-9a-f]{16}$/.test(hash) || /^0{16}$/.test(hash)) return;
+    if (typeof map.previewPath === 'string' && /^file:\/\//i.test(map.previewPath)) return;
+    if (warmedThumbHashes.has(hash)) return;
+    if (warmedThumbHashes.size >= 512) warmedThumbHashes.clear();
+    warmedThumbHashes.add(hash);
+    platform.cacheMapThumb(file, hash).then((res) => {
+      if (res && res.ok && typeof res.fileUrl === 'string' && res.fileUrl) {
+        const found = findMapInCatalog(file);
+        if (found) found.previewPath = res.fileUrl;
+      }
+    }).catch(() => {});
+  }
+
   function renderSelectedMapCard() {
     const card = $('lobbySelectedMapCard');
     if (!card) return;
@@ -3282,6 +3303,7 @@
           img.src = initialSrc;
         }
       }
+      warmMapThumbCache(map);
     }
   }
 
@@ -5219,6 +5241,17 @@
     state.maps = Array.isArray(maps) ? maps : [];
     state.lastMapsRefreshAt = Date.now();
     syncMapPickerCatalog();
+
+    if (typeof platform.onMapsUpdated === 'function') {
+      platform.onMapsUpdated((updatedMaps) => {
+        if (Array.isArray(updatedMaps) && updatedMaps.length > 0) {
+          state.maps = updatedMaps;
+          state.lastMapsRefreshAt = Date.now();
+          syncMapPickerCatalog();
+          updateLaunchSummary();
+        }
+      });
+    }
 
     updateDevBadge();
     applyLobbyViewMode(state.settings.lobbyViewMode || 'tiles', false);

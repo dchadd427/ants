@@ -84,6 +84,10 @@ int main() {
             for (char& c : stem) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
             ASSERT_EQ(m.get("thumb").str(), "/front/preview_" + stem + ".png");                    // (the pictures of web/front/: no second copy)
             ASSERT_TRUE(fs::exists(fs::path(ANTS_SOURCE_DIR) / "web" / "front" / ("preview_" + stem + ".png")));
+            MapEntry entry;
+            ASSERT_TRUE(store.find(order[i], entry));
+            ASSERT_EQ(m.get("hash").str(), map_hash_text(entry.hash));
+            ASSERT_EQ(m.get("size").as_int_or(0), static_cast<int64_t>(entry.size));
         }
         ASSERT_EQ(list.get("maps").at(0).get("width").as_int_or(0), int64_t{31});                  // Tiny: 31 x 31, 6 minutes
         ASSERT_EQ(list.get("maps").at(0).get("minutes").as_int_or(0), int64_t{6});
@@ -119,6 +123,8 @@ int main() {
             MapEntry entry;
             ASSERT_TRUE(store.find(file, entry));
             ASSERT_EQ(map_hash_text(entry.hash), want.get("hash").str());                          // (maps.json's hash is the hash of the start barrier)
+            ASSERT_EQ(got->get("hash").str(), map_hash_text(entry.hash));
+            ASSERT_EQ(got->get("size").as_int_or(0), static_cast<int64_t>(entry.size));
         }
     } TEST_END();
 
@@ -1025,17 +1031,36 @@ int main() {
         pc.archive = (dir.path / "0123456789abcdef0123456789abcdef.lvl").string();
 #endif
         fs::create_directories(pc.dir);
-        { std::ofstream(fs::path(pc.dir) / "version") << "1\n"; }
-        const std::string png = std::string("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x0a\0\0\0\x0a\x08\x02\0\0\0", 29) + std::string(4, '\0') + std::string("\0\0\0\0IEND\xAE\x42\x60\x82", 12);
+        { std::ofstream(fs::path(pc.dir) / "version") << MapPictures::kPictureVersion << "\n"; }
+        const std::string png = std::string("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\x02\x80\0\0\x02\x80\x08\x02\0\0\0", 29) + std::string(4, '\0') + std::string("\0\0\0\0IEND\xAE\x42\x60\x82", 12);
         for (const char* stem : {"0123456789abcdef0123456789abcdef", "test-0badf00d"}) { std::ofstream out(fs::path(pc.dir) / (std::string(stem) + ".png"), std::ios::binary); out << png; }
         MapPictures pictures(pc);
         std::string why;
         ASSERT_TRUE(pictures.open(why));
         mgr.mutable_store().set_pictures(&pictures);
+        // Verify /maps/all also carries hash + size for approved Classic and Extended maps
+        {
+            const ctl::HttpResponse all_res = ask("/maps/all");
+            ASSERT_EQ(all_res.status, 200);
+            const ctl::JsonValue all_json = parse_text(all_res.body);
+            const ctl::JsonValue* made_entry = entry_of(all_json, "Made Pic.lvl");
+            const ctl::JsonValue* ext_entry = entry_of(all_json, "Late Pic.lvl");
+            ASSERT_TRUE(made_entry != nullptr && ext_entry != nullptr);
+            ASSERT_EQ(made_entry->get("hash").str(), map_hash_text(approved[0].hash));
+            ASSERT_EQ(made_entry->get("size").as_int_or(0), static_cast<int64_t>(approved[0].size));
+            ASSERT_EQ(ext_entry->get("hash").str(), map_hash_text(approved[1].hash));
+            ASSERT_EQ(ext_entry->get("size").as_int_or(0), static_cast<int64_t>(approved[1].size));
+        }
         r = ask("/maps/previews/Made%20Pic.png");
+        ASSERT_TRUE(r.status == 200 && !r.file && r.content_type == "image/png" && r.body == png);
+        r = ask("/maps/previews_3d/Made%20Pic.png");
+        ASSERT_TRUE(r.status == 200 && !r.file && r.content_type == "image/png" && r.body == png);
+        r = ask("/maps/previews_3d/Made%20Pic.lvl");
         ASSERT_TRUE(r.status == 200 && !r.file && r.content_type == "image/png" && r.body == png);
         r = ask("/maps/previews/Draft%20~test-0badf00d.png");
         ASSERT_TRUE(r.status == 200 && r.content_type == "image/png" && r.body == png);                // (a test map's picture too)
+        r = ask("/maps/previews_3d/Draft%20~test-0badf00d.png");
+        ASSERT_TRUE(r.status == 200 && r.content_type == "image/png" && r.body == png);
         r = ask("/maps/files/Made%20Pic.lvl");
         ASSERT_TRUE(r.status == 200 && r.file && r.body == tiny_bytes);                                // (the file is not the picture)
 #if !defined(_WIN32)
@@ -1043,23 +1068,49 @@ int main() {
         r = ask("/maps/previews/Late%20Pic.png");
         ASSERT_TRUE(r.status == 404 && !r.file);                                                       // (not made yet: a 404, and it is asked for)
         ASSERT_EQ(pictures.queued(), size_t{1});
-        r = ask("/maps/previews/Late%20Pic.png");
+        r = ask("/maps/previews_3d/Late%20Pic.png");
+        ASSERT_TRUE(r.status == 404 && !r.file);
         ASSERT_EQ(pictures.queued(), size_t{1});
         r = ask("/maps/previews/Odd%20Name.png");                                                      // (a file name that no picture can be named for: never queued)
         ASSERT_TRUE(r.status == 404 && pictures.queued() == 1u);
 #endif
-        for (const char* path : {"/maps/previews/Nobody.png", "/maps/previews/Made%20Pic.webp", "/maps/previews/Made%20Pic", "/maps/previews/Made%20Pic.PNG", "/maps/previews/TINY.png", "/maps/previews/.png"}) {
+        for (const char* path : {"/maps/previews/Nobody.png", "/maps/previews/Made%20Pic.webp", "/maps/previews/Made%20Pic", "/maps/previews/Made%20Pic.PNG", "/maps/previews/TINY.png", "/maps/previews/.png",
+                                 "/maps/previews_3d/Nobody.png", "/maps/previews_3d/Made%20Pic.webp", "/maps/previews_3d/Made%20Pic", "/maps/previews_3d/TINY.png", "/maps/previews_3d/.png"}) {
             r = ask(path);
             ASSERT_TRUE(r.status == 404 && !r.file);
         }
         request.query = "x=1";
         ASSERT_EQ(ask("/maps/previews/Made%20Pic.png").status, 404);
+        ASSERT_EQ(ask("/maps/previews_3d/Made%20Pic.png").status, 404);
         request.query.clear();
         request.method = "POST";
         ASSERT_EQ(ask("/maps/previews/Made%20Pic.png").status, 404);
+        ASSERT_EQ(ask("/maps/previews_3d/Made%20Pic.png").status, 404);
+        // A >1 MiB (<=2 MiB) 640x640 HD PNG sets HttpResponse::file so ctl::HttpServer delivers it instead of 500
+        {
+            std::string big_png = std::string("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\x02\x80\0\0\x02\x80\x08\x02\0\0\0", 29) + std::string(4, '\0');
+            const uint32_t pad_len = 1200u * 1024u;
+            big_png.push_back(static_cast<char>((pad_len >> 24) & 0xFFu));
+            big_png.push_back(static_cast<char>((pad_len >> 16) & 0xFFu));
+            big_png.push_back(static_cast<char>((pad_len >> 8) & 0xFFu));
+            big_png.push_back(static_cast<char>(pad_len & 0xFFu));
+            big_png += "zTXt";
+            big_png.append(pad_len, 'x');
+            big_png.append(4, '\0');
+            big_png += std::string("\0\0\0\0IEND\xAE\x42\x60\x82", 12);
+            { std::ofstream out(fs::path(pc.dir) / "fedcba9876543210fedcba9876543210.png", std::ios::binary); out << big_png; }
+            MapPictures big_pics(pc);
+            ASSERT_TRUE(big_pics.open(why));
+            mgr.mutable_store().set_pictures(&big_pics);
+            request.method = "GET";
+            r = ask("/maps/previews_3d/Late%20Pic.png");
+            ASSERT_TRUE(r.status == 200 && r.file && r.content_type == "image/png" && r.body.size() == big_png.size());
+            mgr.mutable_store().set_pictures(&pictures);
+        }
         mgr.mutable_store().set_approved({});                                                          // (a map that is taken down: its picture is a 404 too, the file stays on disk)
         request.method = "GET";
         ASSERT_EQ(ask("/maps/previews/Made%20Pic.png").status, 404);
+        ASSERT_EQ(ask("/maps/previews_3d/Made%20Pic.png").status, 404);
     } TEST_END();
 
     std::cout << "\n" << g_test_count << " cases, " << g_assert_count << " assertions, " << g_test_failures << " failed\n";

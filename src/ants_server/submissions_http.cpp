@@ -253,6 +253,7 @@ HttpResponse SubmissionApi::admin_routes(const HttpRequest& request, int64_t now
             HttpResponse r;
             r.status = 200;
             r.content_type = "image/png";
+            r.file = png.size() > ctl::HttpServer::kMaxResponseBytes;
             r.body = png;
             return r;
         }

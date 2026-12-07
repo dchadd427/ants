@@ -578,28 +578,52 @@ ctl::HttpResponse handle_public_lobbies(const RoomManager& rooms, const ctl::Htt
 
 }  // namespace
 
-// The file and the picture of an APPROVED map of the players (the site's nginx asks here only when its own folder of the library's maps has no file of that name): a GET of "/maps/files/<name>.lvl" or
-// "/maps/previews/<name>.png", the name percent-encoded as the lists write it. Only an approved Classic or Extended map is served (a taken-down map and every other name are a 404). The picture is the one that
-// ants_thumb made of the map's file (map_pictures.hpp): a map whose picture is not made yet is a 404, and it is asked for.
+// The file and the picture of an APPROVED map of the players (the site's nginx asks here only when its own folder of the library's maps has no file of that name): a GET of "/maps/files/<name>.lvl",
+// "/maps/previews/<name>.png", or "/maps/previews_3d/<name>.png" (or ".lvl" for direct callers), the name percent-encoded as the lists write it. Only an approved Classic or Extended map (or unlisted test map)
+// is served (a taken-down map and every other name are a 404). The picture is the one that ants_thumb / ants_thumb_3d made of the map's file (map_pictures.hpp): a map whose picture is not made yet is a 404,
+// and it is asked for.
 static ctl::HttpResponse approved_map_file(const MapStore& store, const ctl::HttpRequest& request) {
     if (request.method != "GET" || !request.query.empty()) return error_response(404, "not found");
-    const bool picture = request.path.compare(0, 15, "/maps/previews/") == 0;
+    size_t prefix_len = 0;
+    bool picture = false;
+    bool preview_3d = false;
+    if (request.path.compare(0, 18, "/maps/previews_3d/") == 0) {
+        picture = true;
+        preview_3d = true;
+        prefix_len = 18;
+    } else if (request.path.compare(0, 15, "/maps/previews/") == 0) {
+        picture = true;
+        prefix_len = 15;
+    } else if (request.path.compare(0, 12, "/maps/files/") == 0) {
+        prefix_len = 12;
+    } else {
+        return error_response(404, "not found");
+    }
     std::string name;
-    if (!percent_decode_text(request.path.substr(picture ? 15 : 12), name)) return error_response(404, "not found");
+    if (!percent_decode_text(request.path.substr(prefix_len), name)) return error_response(404, "not found");
     if (picture) {
-        if (name.size() < 5 || name.compare(name.size() - 4, 4, ".png") != 0) return error_response(404, "not found");
-        name = name.substr(0, name.size() - 4) + ".lvl";
+        if (name.size() < 5) return error_response(404, "not found");
+        const std::string tail = name.substr(name.size() - 4);
+        if (tail == ".png") {
+            name = name.substr(0, name.size() - 4) + ".lvl";
+        } else if (preview_3d && (tail == ".lvl" || tail == ".LVL")) {
+            name = name.substr(0, name.size() - 4) + ".lvl";
+        } else {
+            return error_response(404, "not found");
+        }
     }
     const ApprovedMap* map = net::valid_map_name(name) ? store.approved(name) : nullptr;
     if (map == nullptr && net::valid_map_name(name)) map = store.test_map(name);
     if (map == nullptr || (map->kind != "classic" && map->kind != "extended") || map->size > MapStore::kMaxMapBytes) return error_response(404, "not found");
     if (picture) {
+        static_assert(MapPictures::kMaxPictureBytes <= ctl::HttpServer::kMaxFileResponseBytes, "the door must be able to send the largest picture that the server keeps");
         MapPictures* pictures = store.pictures();
         std::string png = pictures != nullptr ? pictures->get(map->path) : std::string();
         if (png.empty()) return error_response(404, "not found");
         ctl::HttpResponse r;
         r.status = 200;
         r.content_type = "image/png";
+        r.file = png.size() > ctl::HttpServer::kMaxResponseBytes;
         r.body = std::move(png);
         return r;
     }
@@ -669,7 +693,9 @@ ctl::HttpResponse handle_public_replays(const RoomManager& rooms, const ctl::Htt
         r.body = rooms.store().list_json(counted ? &plays : nullptr, true);
         return r;
     }
-    if (request.path.compare(0, 12, "/maps/files/") == 0 || request.path.compare(0, 15, "/maps/previews/") == 0) return approved_map_file(rooms.store(), request);
+    if (request.path.compare(0, 12, "/maps/files/") == 0 || request.path.compare(0, 15, "/maps/previews/") == 0 || request.path.compare(0, 18, "/maps/previews_3d/") == 0) {
+        return approved_map_file(rooms.store(), request);
+    }
     if (request.path == "/maps") {                                                          // the list of the maps (map_store.hpp): the same with and without a database, plays 0 without one
         if (request.method != "GET" || !request.query.empty()) return error_response(404, "not found");
         std::vector<MapPlays> plays;

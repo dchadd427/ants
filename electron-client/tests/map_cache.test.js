@@ -11,18 +11,38 @@ const { WebSocket } = require('ws');
 
 const {
   REPLAY_MAGIC,
+  MAX_CATALOG_BYTES,
+  MAX_THUMB_BYTES,
+  THUMB_SIZE,
+  MAX_THUMB_SIDE,
+  THUMB_QUOTA_MAX_BYTES,
+  THUMB_QUOTA_MAX_FILES,
   validMapName,
   percentEncodeMapName,
+  normalizeHash16,
   hash64Hex,
   headOfReplay,
   extractReplayMapInfo,
   ensureMapAvailable,
+  validatePngBuffer,
+  loadCachedCatalog,
+  saveCachedCatalog,
+  getThumbCachePath,
+  findCachedThumb,
+  enforceThumbCacheQuota,
+  writeCachedThumb,
+  ensureThumbCached,
 } = require('../src/map_cache');
+const {
+  scanLocalDiskMaps,
+  createUnifiedCatalogManager,
+} = require('../src/map_catalog_cache');
 const {
   hasLocalWebDist,
   serveWebDistRequest,
   resolveLocalMapFile,
   serveLocalMapFileRequest,
+  servePreview3DRequest,
   sanitizeRoomColors,
   createDevHub,
 } = require('../scripts/dev_stack');
@@ -448,6 +468,322 @@ test('dev_stack.js serveWebDistRequest serves /play, gzipped WASM with COOP/COEP
     assert.equal(rTrav.status, 404);
   } finally {
     await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+function buildFramedPng(width, height, totalSize) {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdrHeader = Buffer.alloc(8);
+  ihdrHeader.writeUInt32BE(13, 0);
+  ihdrHeader.write('IHDR', 4, 'ascii');
+  const ihdrData = Buffer.alloc(13);
+  ihdrData.writeUInt32BE(width, 0);
+  ihdrData.writeUInt32BE(height, 4);
+  ihdrData[8] = 8; // bit depth
+  ihdrData[9] = 2; // RGB
+  const ihdrCrc = Buffer.alloc(4);
+  const iend = Buffer.from([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+  const baseLen = sig.length + ihdrHeader.length + ihdrData.length + ihdrCrc.length + iend.length;
+  if (typeof totalSize === 'number' && totalSize > baseLen + 12) {
+    const padDataLen = totalSize - baseLen - 12;
+    const padHeader = Buffer.alloc(8);
+    padHeader.writeUInt32BE(padDataLen, 0);
+    padHeader.write('zTXt', 4, 'ascii');
+    const padData = Buffer.alloc(padDataLen, 0x78);
+    const padCrc = Buffer.alloc(4);
+    return Buffer.concat([sig, ihdrHeader, ihdrData, ihdrCrc, padHeader, padData, padCrc, iend]);
+  }
+  return Buffer.concat([sig, ihdrHeader, ihdrData, ihdrCrc, iend]);
+}
+
+test('Unified catalog.json disk persistence enforces atomic writes, 2 MiB cap, and rejects corrupt/symlink files', () => {
+  assert.equal(MAX_CATALOG_BYTES, 2 * 1024 * 1024);
+  assert.equal(MAX_THUMB_BYTES, 2 * 1024 * 1024);
+  assert.equal(THUMB_SIZE, 640);
+  assert.equal(MAX_THUMB_SIDE, 640);
+  assert.equal(THUMB_QUOTA_MAX_BYTES, 256 * 1024 * 1024);
+  assert.equal(THUMB_QUOTA_MAX_FILES, 1000);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-catalog-cache-'));
+  const cacheDir = path.join(tmpDir, 'maps-cache');
+
+  try {
+    // Missing catalog returns ok:false
+    assert.equal(loadCachedCatalog(cacheDir).ok, false);
+
+    // Save valid /maps/all JSON with hash + size
+    const payload = {
+      format: 2,
+      maps: [
+        { file: 'TREASURE.LVL', hash: '0123456789abcdef', size: 12345, width: 60, height: 60, minutes: 20, players: 4, plays: 9, original: true, kind: 'classic' },
+        { file: 'My Approved.lvl', hash: 'fedcba9876543210', size: 54321, width: 80, height: 80, minutes: 15, players: 4, plays: 2, maker: 'Mia', kind: 'extended' },
+      ],
+    };
+    const saved = saveCachedCatalog(cacheDir, payload);
+    assert.equal(saved.ok, true);
+    assert.equal(saved.count, 2);
+
+    const loaded = loadCachedCatalog(cacheDir);
+    assert.equal(loaded.ok, true);
+    assert.equal(loaded.format, 2);
+    assert.equal(loaded.maps.length, 2);
+    assert.equal(loaded.maps[0].hash, '0123456789abcdef');
+    assert.equal(loaded.maps[1].size, 54321);
+
+    // Reject oversized catalog (>2 MiB)
+    const hugeRes = saveCachedCatalog(cacheDir, {
+      format: 2,
+      maps: [{ file: 'Big.lvl', description: 'x'.repeat(MAX_CATALOG_BYTES + 1024) }],
+    });
+    assert.equal(hugeRes.ok, false);
+
+    // Reject corrupt JSON on disk
+    fs.writeFileSync(path.join(cacheDir, 'catalog.json'), '{not-valid-json', 'utf8');
+    assert.equal(loadCachedCatalog(cacheDir).ok, false);
+
+    // Reject symlinked catalog.json (best-effort on platforms allowing file symlinks)
+    const outsideFile = path.join(tmpDir, 'outside.json');
+    fs.writeFileSync(outsideFile, JSON.stringify(payload), 'utf8');
+    fs.unlinkSync(path.join(cacheDir, 'catalog.json'));
+    let symlinkCreated = false;
+    try {
+      fs.symlinkSync(outsideFile, path.join(cacheDir, 'catalog.json'));
+      symlinkCreated = true;
+    } catch (_err) {
+      // Windows without Developer Mode / admin may deny file symlinks
+    }
+    if (symlinkCreated) {
+      assert.equal(loadCachedCatalog(cacheDir).ok, false, 'loadCachedCatalog must refuse symlink');
+      assert.equal(saveCachedCatalog(cacheDir, payload).ok, false, 'saveCachedCatalog must refuse symlink overwrite');
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Unified thumbs/<hash>_640.png cache validates PNG magic/IHDR bounds, enforces LRU quota, and blocks traversal/symlinks', async () => {
+  assert.equal(normalizeHash16('0123456789ABCDEF'), '0123456789abcdef');
+  assert.equal(normalizeHash16('0000000000000000'), '');
+  assert.equal(normalizeHash16('../0123456789abcd'), '');
+  assert.equal(normalizeHash16('not-hex'), '');
+
+  const valid640 = buildFramedPng(640, 640);
+  const valid320 = buildFramedPng(320, 320);
+  const tooWide = buildFramedPng(641, 640);
+  const tooTall = buildFramedPng(640, 641);
+  const tooHeavy = buildFramedPng(640, 640, MAX_THUMB_BYTES + 1);
+  const truncated = valid640.subarray(0, valid640.length - 4);
+
+  assert.equal(validatePngBuffer(valid640).ok, true);
+  assert.equal(validatePngBuffer(valid320).ok, true);
+  assert.equal(validatePngBuffer(tooWide).ok, false);
+  assert.equal(validatePngBuffer(tooTall).ok, false);
+  assert.equal(validatePngBuffer(tooHeavy).ok, false);
+  assert.equal(validatePngBuffer(truncated).ok, false);
+  assert.equal(validatePngBuffer(Buffer.from('not a png at all')).ok, false);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-thumb-cache-'));
+  const cacheDir = path.join(tmpDir, 'maps-cache');
+
+  try {
+    // Reject bad hashes and invalid paths
+    assert.equal(getThumbCachePath(cacheDir, '../evil', 640, 'png'), '');
+    assert.equal(getThumbCachePath(cacheDir, '0123456789abcdef', 641, 'png'), '');
+    assert.equal(getThumbCachePath(cacheDir, '0123456789abcdef', 640, 'exe'), '');
+    assert.equal(writeCachedThumb(cacheDir, '0123456789abcdef', tooWide).ok, false);
+    assert.equal(writeCachedThumb(cacheDir, '0123456789abcdef', tooHeavy).ok, false);
+
+    // Valid write + lookup + LRU quota eviction (maxFiles = 2)
+    const h1 = '1111111111111111';
+    const h2 = '2222222222222222';
+    const h3 = '3333333333333333';
+    const w1 = writeCachedThumb(cacheDir, h1, valid640, { quotaMaxFiles: 10 });
+    const w2 = writeCachedThumb(cacheDir, h2, valid640, { quotaMaxFiles: 10 });
+    assert.equal(w1.ok, true);
+    assert.equal(w2.ok, true);
+    assert.equal(path.basename(w1.path), `${h1}_640.png`);
+    assert.equal(path.basename(path.dirname(w1.path)), 'thumbs');
+
+    // Make h1 oldest, h2 newer, then write h3 with quotaMaxFiles = 2 -> h1 evicted, h2 & h3 kept
+    const tOld = new Date(Date.now() - 60000);
+    const tMid = new Date(Date.now() - 30000);
+    fs.utimesSync(w1.path, tOld, tOld);
+    fs.utimesSync(w2.path, tMid, tMid);
+
+    const w3 = writeCachedThumb(cacheDir, h3, valid640, { quotaMaxFiles: 2 });
+    assert.equal(w3.ok, true);
+    assert.equal(w3.evicted, 1);
+    assert.equal(findCachedThumb(cacheDir, h1).ok, false, 'oldest thumb must be evicted by LRU quota');
+    assert.equal(findCachedThumb(cacheDir, h2).ok, true, 'newer thumb must be retained');
+    assert.equal(findCachedThumb(cacheDir, h3).ok, true, 'newest thumb must be retained');
+
+    // Byte-cap LRU eviction
+    const big1 = buildFramedPng(640, 640, 2000);
+    const big2 = buildFramedPng(640, 640, 2000);
+    const b1 = writeCachedThumb(cacheDir, h1, big1, { quotaMaxBytes: 10000, quotaMaxFiles: 10 });
+    fs.utimesSync(b1.path, tOld, tOld);
+    const quotaRes = enforceThumbCacheQuota(cacheDir, { maxBytes: 2500, maxFiles: 10, keepPaths: [w3.path] });
+    assert.equal(quotaRes.ok, true);
+    assert.ok(quotaRes.remainingBytes <= 2500);
+    assert.equal(writeCachedThumb(cacheDir, h2, big2, { quotaMaxBytes: 2500, quotaMaxFiles: 10 }).ok, true);
+
+    // Download via ensureThumbCached: hits /maps/previews_3d/<stem>.png, falls back to /maps/previews/<stem>.png, deduplicates concurrent calls, caches HIT
+    const dlCacheDir = path.join(tmpDir, 'dl-cache');
+    const fetchedUrls = [];
+    const srv = http.createServer((req, res) => {
+      fetchedUrls.push(req.url);
+      if (req.url === '/maps/previews_3d/Sand%20Arena.png') {
+        res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': valid640.length });
+        res.end(valid640);
+        return;
+      }
+      if (req.url === '/maps/previews/Fallback%20Map.png') {
+        res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': valid640.length });
+        res.end(valid640);
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+    const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const [c1, c2] = await Promise.all([
+        ensureThumbCached('Sand Arena.lvl', 'abcdef0123456789', baseUrl, { cacheDir: dlCacheDir }),
+        ensureThumbCached('Sand Arena.lvl', 'abcdef0123456789', baseUrl, { cacheDir: dlCacheDir }),
+      ]);
+      assert.equal(c1.ok, true);
+      assert.equal(c2.ok, true);
+      assert.equal(c1.path, path.join(dlCacheDir, 'thumbs', 'abcdef0123456789_640.png'));
+      assert.equal(fetchedUrls.filter((u) => u === '/maps/previews_3d/Sand%20Arena.png').length, 1, 'concurrent thumb fetches must dedupe');
+
+      // Second call is pure disk HIT (0 extra network requests)
+      const beforeCount = fetchedUrls.length;
+      const hit = await ensureThumbCached('Sand Arena.lvl', 'abcdef0123456789', baseUrl, { cacheDir: dlCacheDir });
+      assert.equal(hit.ok, true);
+      assert.equal(hit.source, 'cache');
+      assert.equal(hit.downloaded, false);
+      assert.equal(fetchedUrls.length, beforeCount);
+
+      // Fallback from 404 /maps/previews_3d/ -> /maps/previews/
+      const fb = await ensureThumbCached('Fallback Map.lvl', '9999888877776666', baseUrl, { cacheDir: dlCacheDir });
+      assert.equal(fb.ok, true);
+      assert.equal(fb.source, 'downloaded');
+      assert.ok(fetchedUrls.includes('/maps/previews_3d/Fallback%20Map.png'));
+      assert.ok(fetchedUrls.includes('/maps/previews/Fallback%20Map.png'));
+    } finally {
+      await new Promise((resolve) => srv.close(resolve));
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Unified catalog manager: offline 6-official-map fallback without Community-Maps, instant catalog.json cold boot + async refresh, and shared thumbs/<hash>_640.png resolution', async () => {
+  const repoRoot = path.resolve(__dirname, '..', '..');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-unified-cat-'));
+  const cacheDir = path.join(tmpDir, 'maps-cache');
+  const missingCommunityDir = path.join(tmpDir, 'NO_COMMUNITY_MAPS');
+  const missingWebFrontDir = path.join(tmpDir, 'NO_WEB_FRONT');
+
+  try {
+    // 1. Offline packaged mode (ONLY 6 official .LVL in assets/maps/, NO Community-Maps, NO web/front previews, server offline)
+    const offlineMgr = createUnifiedCatalogManager({
+      baseUrl: 'http://127.0.0.1:1',
+      cacheDir,
+      assetsMapsDir: path.join(repoRoot, 'assets', 'maps'),
+      originalMapsDir: path.join(tmpDir, 'NO_ORIGINAL_ANTS'),
+      communityDir: missingCommunityDir,
+      previews3DDir: path.join(repoRoot, 'assets', 'ui_3d', 'map_previews_3d'),
+      webFrontDir: missingWebFrontDir,
+      fetchJson: async () => ({ ok: false, status: 0, data: null }),
+    });
+    const offlineMaps = await offlineMgr.listMaps();
+    assert.equal(offlineMaps.length, 6, 'Offline fallback must provide exactly the 6 official .LVL maps');
+    for (const m of offlineMaps) {
+      assert.equal(m.original, true);
+      assert.equal(m.category, 'official');
+      assert.match(m.hash, /^[0-9a-f]{16}$/);
+      assert.ok(m.size > 0);
+      assert.match(m.previewPath, /^file:\/\/\/.*map_previews_3d\/preview_[a-z]+\.png$/i);
+    }
+
+    // 2. Seed catalog.json + a shared C++/Electron thumb under maps-cache/thumbs/<hash>_640.png
+    const communityHash = 'a1b2c3d4e5f60718';
+    const cachedThumb = writeCachedThumb(cacheDir, communityHash, buildFramedPng(640, 640));
+    assert.equal(cachedThumb.ok, true);
+    saveCachedCatalog(cacheDir, {
+      format: 2,
+      maps: [
+        { file: 'Cached Arena.lvl', hash: communityHash, size: 42000, width: 60, height: 60, minutes: 20, players: 4, plays: 12, kind: 'classic' },
+      ],
+    });
+
+    // Warm boot with catalog.json returns immediately AND refreshes asynchronously in background!
+    let resolveServerFetch;
+    const serverPayload = {
+      format: 2,
+      maps: [
+        { file: 'Cached Arena.lvl', hash: communityHash, size: 42000, width: 60, height: 60, minutes: 20, players: 4, plays: 99, kind: 'classic' },
+        { file: 'Brand New Approved.lvl', hash: 'fedcba9876543210', size: 88000, width: 96, height: 96, minutes: 25, players: 4, plays: 5, maker: 'Mia', kind: 'extended' },
+      ],
+    };
+    const updatedEvents = [];
+    const warmMgr = createUnifiedCatalogManager({
+      baseUrl: 'https://beta.playants.org',
+      cacheDir,
+      assetsMapsDir: path.join(repoRoot, 'assets', 'maps'),
+      originalMapsDir: path.join(tmpDir, 'NO_ORIGINAL_ANTS'),
+      communityDir: missingCommunityDir,
+      previews3DDir: path.join(repoRoot, 'assets', 'ui_3d', 'map_previews_3d'),
+      webFrontDir: missingWebFrontDir,
+      fetchJson: () => new Promise((resolve) => { resolveServerFetch = resolve; }),
+      onUpdated: (maps) => updatedEvents.push(maps),
+    });
+
+    const instantMaps = await warmMgr.listMaps();
+    const instantArena = instantMaps.find((m) => m.file === 'Cached Arena.lvl');
+    assert.ok(instantArena, 'Instant catalog must immediately include cached community map before network completes');
+    assert.equal(instantArena.plays, 12);
+    assert.equal(instantArena.hash, communityHash);
+    assert.match(instantArena.previewPath, /\/maps-cache\/thumbs\/a1b2c3d4e5f60718_640\.png$/i);
+
+    // Complete background server fetch -> updates catalog.json and notifies renderer
+    resolveServerFetch({ ok: true, status: 200, data: serverPayload });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(updatedEvents.length, 1);
+    const refreshed = updatedEvents[0];
+    assert.equal(refreshed.find((m) => m.file === 'Cached Arena.lvl').plays, 99);
+    const approvedEntry = refreshed.find((m) => m.file === 'Brand New Approved.lvl');
+    assert.ok(approvedEntry);
+    assert.equal(approvedEntry.hash, 'fedcba9876543210');
+    assert.equal(approvedEntry.size, 88000);
+    assert.equal(approvedEntry.previewPath, 'https://beta.playants.org/maps/previews_3d/Brand%20New%20Approved.png');
+
+    // Disk catalog.json now reflects refreshed live server payload
+    const persisted = loadCachedCatalog(cacheDir);
+    assert.equal(persisted.ok, true);
+    assert.equal(persisted.maps.length, 2);
+
+    // Confirm dev_stack.js servePreview3DRequest falls through on MAP_NOT_FOUND when fallthroughOnMissing is true
+    const dummyRes = { setHeader() {}, writeHead() { throw new Error('must not write 404 when falling through'); }, end() {} };
+    const handled = await servePreview3DRequest({ method: 'GET', headers: {} }, dummyRes, 'ApprovedOnly.png', {
+      official3DDir: path.join(tmpDir, 'empty'),
+      fallthroughOnMissing: true,
+      previewCache: { async getOrRenderPreview() { return { ok: false, code: 'MAP_NOT_FOUND' }; } },
+    });
+    assert.equal(handled, false, 'servePreview3DRequest must fall through to ants_server for approved maps missing locally');
+
+    // Confirm local disk scan handles absent Community-Maps cleanly
+    const diskOnly = scanLocalDiskMaps({
+      assetsMapsDir: path.join(repoRoot, 'assets', 'maps'),
+      communityDir: missingCommunityDir,
+      cacheDir,
+      previews3DDir: path.join(repoRoot, 'assets', 'ui_3d', 'map_previews_3d'),
+    });
+    assert.equal(diskOnly.length, 6);
+  } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

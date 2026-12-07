@@ -14,10 +14,18 @@ const { buildGameArgs, redactSensitiveArgs } = require('./src/launch_args');
 const { DEFAULT_SERVER_URL, isLoopbackUrl, isPinnedOriginUrl, resolveServerPolicy } = require('./src/server_policy');
 const { DEFAULT_THEME_ID, normalizeThemeId } = require('./src/themes');
 const {
+  THUMB_SIZE,
   validMapName,
+  normalizeHash16,
   extractReplayMapInfo,
   ensureMapAvailable: ensureMapAvailableInDir,
+  ensureThumbCached,
 } = require('./src/map_cache');
+const {
+  resolveUnifiedMapPreviewPath,
+  scanLocalDiskMaps,
+  createUnifiedCatalogManager,
+} = require('./src/map_catalog_cache');
 const {
   sanitizeSettingsPatch,
   isSafeExternalUrl,
@@ -68,24 +76,6 @@ const DEFAULT_SETTINGS = {
   showPing: true,
   autoMinimizeOnLaunch: true,
   startCardSeconds: 10,
-};
-
-const OFFICIAL_PREVIEW_MAP = {
-  'tiny.lvl': 'preview_tiny.png',
-  'small.lvl': 'preview_small.png',
-  'medium.lvl': 'preview_medium.png',
-  'gauntlet.lvl': 'preview_gauntlet.png',
-  'treasure.lvl': 'preview_treasure.png',
-  'islands.lvl': 'preview_islands.png',
-};
-
-const OFFICIAL_FALLBACK_DIMS = {
-  'tiny.lvl': { width: 20, height: 20, minutes: 10, players: 4 },
-  'small.lvl': { width: 31, height: 31, minutes: 12, players: 4 },
-  'medium.lvl': { width: 40, height: 40, minutes: 15, players: 4 },
-  'gauntlet.lvl': { width: 60, height: 60, minutes: 20, players: 4 },
-  'treasure.lvl': { width: 60, height: 60, minutes: 20, players: 4 },
-  'islands.lvl': { width: 60, height: 60, minutes: 20, players: 4 },
 };
 
 function resolveResourcePath(...segments) {
@@ -321,264 +311,81 @@ function findGameBinary(configuredPath) {
   });
 }
 
-function formatMapDisplayName(fileName) {
-  const base = fileName.replace(/\.lvl$/i, '');
-  if (base === base.toUpperCase() && /^[A-Z0-9 _-]+$/.test(base)) {
-    return base
-      .toLowerCase()
-      .replace(/(^|\s|[_-])([a-z])/g, (_m, sep, ch) => sep + ch.toUpperCase());
-  }
-  return base;
-}
-
-function readLocalCommunityCatalog(communityDir) {
-  const described = new Map();
-  const pictured = new Map();
-  try {
-    const mapsJsonPath = path.join(communityDir, 'maps.json');
-    if (isExistingFile(mapsJsonPath)) {
-      const parsed = JSON.parse(fs.readFileSync(mapsJsonPath, 'utf8'));
-      const list = parsed && Array.isArray(parsed.maps) ? parsed.maps : [];
-      for (const m of list) {
-        if (m && typeof m.file === 'string') {
-          described.set(m.file.toLowerCase(), m);
-        }
-      }
-    }
-  } catch (_err) {}
-  try {
-    const previewsJsonPath = path.join(communityDir, 'previews.json');
-    if (isExistingFile(previewsJsonPath)) {
-      const parsed = JSON.parse(fs.readFileSync(previewsJsonPath, 'utf8'));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        for (const [fileName, info] of Object.entries(parsed)) {
-          if (info && typeof info.picture === 'string') {
-            pictured.set(fileName.toLowerCase(), info.picture);
-          }
-        }
-      }
-    }
-  } catch (_err) {}
-  return { described, pictured };
-}
-
 function resolveMapPreviewPath(fileName, options) {
   const opts = options && typeof options === 'object' ? options : {};
-  const name = typeof fileName === 'string' ? fileName.trim() : '';
-  const lower = name.toLowerCase();
-  const previews3DDir = opts.previews3DDir || resolveResourcePath('assets', 'ui_3d', 'map_previews_3d');
-  const webFrontDir = opts.webFrontDir || resolveResourcePath('web', 'front');
-  const communityPreviewsDir = opts.communityPreviewsDir || path.join(resolveResourcePath('Community-Maps'), 'previews');
-  const pictured = opts.pictured instanceof Map ? opts.pictured : null;
-  const baseUrl = typeof opts.baseUrl === 'string' ? opts.baseUrl.trim().replace(/\/+$/, '') : '';
-  const serverThumb = typeof opts.serverThumb === 'string' ? opts.serverThumb.trim() : '';
+  return resolveUnifiedMapPreviewPath(fileName, {
+    cacheDir: opts.cacheDir || getMapsCacheDir(),
+    hash: opts.hash || '',
+    previews3DDir: opts.previews3DDir || resolveResourcePath('assets', 'ui_3d', 'map_previews_3d'),
+    webFrontDir: opts.webFrontDir || resolveResourcePath('web', 'front'),
+    communityPreviewsDir: opts.communityPreviewsDir || path.join(resolveResourcePath('Community-Maps'), 'previews'),
+    pictured: opts.pictured instanceof Map ? opts.pictured : null,
+    baseUrl: typeof opts.baseUrl === 'string' ? opts.baseUrl : '',
+    serverThumb: typeof opts.serverThumb === 'string' ? opts.serverThumb : '',
+  });
+}
 
-  let preview3d = '';
-  let preview2d = '';
-
-  if (OFFICIAL_PREVIEW_MAP[lower]) {
-    const file3d = path.join(previews3DDir, OFFICIAL_PREVIEW_MAP[lower]);
-    if (isExistingFile(file3d)) preview3d = pathToFileURL(file3d).href;
-    const file2d = path.join(webFrontDir, OFFICIAL_PREVIEW_MAP[lower]);
-    if (isExistingFile(file2d)) preview2d = pathToFileURL(file2d).href;
-  } else {
-    const stem = lower.replace(/\.lvl$/i, '');
-    if (/^[a-z0-9_-]{1,64}$/.test(stem)) {
-      const file3d = path.join(previews3DDir, `preview_${stem}.png`);
-      if (isExistingFile(file3d)) preview3d = pathToFileURL(file3d).href;
-    }
-    if (pictured && pictured.has(lower)) {
-      const picName = path.basename(pictured.get(lower));
-      const candidate2d = path.join(communityPreviewsDir, picName);
-      if (isExistingFile(candidate2d)) preview2d = pathToFileURL(candidate2d).href;
-    }
-  }
-
-  if (!preview2d && serverThumb) {
-    preview2d = serverThumb;
-  }
-  if (!preview3d && baseUrl && name && validMapName(name)) {
-    preview3d = `${baseUrl}/maps/previews_3d/${encodeURIComponent(name)}`;
-  }
-
+function getMapResourceDirs() {
   return {
-    preview3d,
-    preview2d,
-    previewPath: preview3d || preview2d,
-    thumb: preview2d || serverThumb || '',
+    assetsMapsDir: resolveResourcePath('assets', 'maps'),
+    originalMapsDir: resolveResourcePath('Original-Ants', 'Maps'),
+    communityDir: resolveResourcePath('Community-Maps'),
+    previews3DDir: resolveResourcePath('assets', 'ui_3d', 'map_previews_3d'),
+    webFrontDir: resolveResourcePath('web', 'front'),
   };
 }
 
 function listLocalDiskMaps() {
-  const results = [];
-  const webFrontDir = resolveResourcePath('web', 'front');
-  const previews3DDir = resolveResourcePath('assets', 'ui_3d', 'map_previews_3d');
-  const communityDir = resolveResourcePath('Community-Maps');
-  const communityPreviewsDir = path.join(communityDir, 'previews');
-  const { described, pictured } = readLocalCommunityCatalog(communityDir);
-
-  const seenLower = new Set();
-  const scanDir = (dirPath, category) => {
-    if (!fs.existsSync(dirPath)) return;
-    let entries = [];
-    try {
-      entries = fs.readdirSync(dirPath, { withFileTypes: true });
-    } catch (_err) {
-      return;
-    }
-    for (const entry of entries) {
-      if (!entry.isFile() || !/\.lvl$/i.test(entry.name)) continue;
-      const lower = entry.name.toLowerCase();
-      if (seenLower.has(lower)) continue;
-      seenLower.add(lower);
-      const resolvedPreviews = resolveMapPreviewPath(entry.name, {
-        previews3DDir,
-        webFrontDir,
-        communityPreviewsDir,
-        pictured,
-      });
-
-      const meta = described.get(lower) || OFFICIAL_FALLBACK_DIMS[lower] || null;
-      results.push({
-        file: entry.name,
-        name: entry.name,
-        displayName: formatMapDisplayName(entry.name),
-        path: path.join(dirPath, entry.name),
-        category,
-        original: category === 'official' && Boolean(OFFICIAL_PREVIEW_MAP[lower]),
-        width: meta && typeof meta.width === 'number' ? meta.width : 0,
-        height: meta && typeof meta.height === 'number' ? meta.height : 0,
-        minutes: meta && typeof meta.minutes === 'number' ? meta.minutes : 0,
-        players: meta && typeof meta.players === 'number' ? meta.players : 4,
-        plays: 0,
-        description: meta && typeof meta.description === 'string' ? meta.description : '',
-        maker: '',
-        kind: 'classic',
-        online: true,
-        online_why: '',
-        heavy: false,
-        thumb: resolvedPreviews.thumb,
-        previewPath: resolvedPreviews.previewPath,
-      });
-    }
-  };
-
-  const standaloneMapsDir = resolveResourcePath('assets', 'maps');
-  scanDir(fs.existsSync(standaloneMapsDir) ? standaloneMapsDir : resolveResourcePath('Original-Ants', 'Maps'), 'official');
-  scanDir(communityDir, 'community');
-  scanDir(getMapsCacheDir(), 'community');
-  return results;
+  return scanLocalDiskMaps({
+    ...getMapResourceDirs(),
+    cacheDir: getMapsCacheDir(),
+    baseUrl: getActiveServerUrl(),
+  });
 }
 
+const unifiedCatalog = createUnifiedCatalogManager({
+  getBaseUrl: () => getActiveServerUrl(),
+  getCacheDir: () => getMapsCacheDir(),
+  getDirs: () => getMapResourceDirs(),
+  fetchJson: (url, timeoutMs) => fetchJsonWithTimeout(url, timeoutMs),
+  onUpdated: (maps) => {
+    if (mainWindow && !mainWindow.isDestroyed() && Array.isArray(maps) && maps.length > 0) {
+      mainWindow.webContents.send('maps:updated', maps);
+    }
+  },
+});
+
+// Unified catalog queries `${baseUrl}/maps/all` (persisted atomically to `<userData>/maps-cache/catalog.json`
+// for instant startup/offline UI + async background refresh, shared with native C++ `--map-cache`).
 async function listMaps() {
-  const localMaps = listLocalDiskMaps();
-  const byKey = new Map();
-  for (const m of localMaps) {
-    byKey.set(m.file.toLowerCase(), m);
+  return unifiedCatalog.listMaps();
+}
+
+async function cacheMapThumb(mapName, hash) {
+  const cleanName = typeof mapName === 'string' ? mapName.trim() : '';
+  if (!validMapName(cleanName)) {
+    return { ok: false, error: 'Invalid map name.' };
   }
-
-  const baseUrl = getActiveServerUrl();
-  const previews3DDir = resolveResourcePath('assets', 'ui_3d', 'map_previews_3d');
-  const webFrontDir = resolveResourcePath('web', 'front');
-  let serverRes = await fetchJsonWithTimeout(`${baseUrl}/maps/all`, 3500);
-  if (!serverRes.ok || !serverRes.data || !Array.isArray(serverRes.data.maps)) {
-    serverRes = await fetchJsonWithTimeout(`${baseUrl}/maps`, 3500);
+  const cleanHash = normalizeHash16(hash) || unifiedCatalog.findCatalogHash(cleanName);
+  if (!cleanHash) {
+    return { ok: false, error: 'Map hash unavailable.' };
   }
-
-  const resolveThumbUrl = (thumb) => {
-    if (typeof thumb !== 'string' || !thumb.trim()) return '';
-    const t = thumb.trim();
-    if (/^https?:\/\//i.test(t)) return t;
-    if (t.startsWith('/')) return `${baseUrl}${t}`;
-    return '';
-  };
-
-  if (serverRes.ok && serverRes.data && Array.isArray(serverRes.data.maps)) {
-    for (const raw of serverRes.data.maps) {
-      if (!raw || typeof raw !== 'object') continue;
-      const file = typeof raw.file === 'string' ? raw.file : typeof raw.name === 'string' ? raw.name : '';
-      if (!file) continue;
-      const key = file.toLowerCase();
-      const existing = byKey.get(key);
-      const isOriginal = raw.original === true || Boolean(OFFICIAL_PREVIEW_MAP[key]);
-      const maker = typeof raw.maker === 'string' ? raw.maker : '';
-      const serverThumb = resolveThumbUrl(raw.thumb);
-      const category = isOriginal ? 'official' : maker ? 'approved' : 'community';
-      const resolvedPreviews = resolveMapPreviewPath(file, {
-        previews3DDir,
-        webFrontDir,
-        baseUrl,
-        serverThumb,
-      });
-
-      if (existing) {
-        existing.file = file;
-        existing.name = file;
-        existing.original = isOriginal;
-        existing.category = category;
-        if (typeof raw.width === 'number' && raw.width > 0) existing.width = raw.width;
-        if (typeof raw.height === 'number' && raw.height > 0) existing.height = raw.height;
-        if (typeof raw.minutes === 'number' && raw.minutes > 0) existing.minutes = raw.minutes;
-        if (typeof raw.players === 'number' && raw.players > 0) existing.players = raw.players;
-        if (typeof raw.plays === 'number' && Number.isFinite(raw.plays)) existing.plays = Math.max(0, Math.floor(raw.plays));
-        if (typeof raw.description === 'string' && raw.description.trim()) existing.description = raw.description;
-        if (maker) existing.maker = maker;
-        if (typeof raw.kind === 'string' && raw.kind) existing.kind = raw.kind;
-        if (typeof raw.online === 'boolean') existing.online = raw.online;
-        if (typeof raw.online_why === 'string') existing.online_why = raw.online_why;
-        if (typeof raw.heavy === 'boolean') existing.heavy = raw.heavy;
-        if (!existing.thumb && resolvedPreviews.thumb) {
-          existing.thumb = resolvedPreviews.thumb;
-        } else if (serverThumb && !existing.thumb) {
-          existing.thumb = serverThumb;
-        }
-        if (resolvedPreviews.preview3d && !/map_previews_3d\//i.test(existing.previewPath || '')) {
-          existing.previewPath = resolvedPreviews.preview3d;
-        } else if (!existing.previewPath) {
-          existing.previewPath = resolvedPreviews.previewPath;
-        }
-      } else {
-        byKey.set(key, {
-          file,
-          name: file,
-          displayName: formatMapDisplayName(file),
-          path: '',
-          category,
-          original: isOriginal,
-          width: typeof raw.width === 'number' ? raw.width : 0,
-          height: typeof raw.height === 'number' ? raw.height : 0,
-          minutes: typeof raw.minutes === 'number' ? raw.minutes : 0,
-          players: typeof raw.players === 'number' ? raw.players : 4,
-          plays: typeof raw.plays === 'number' && Number.isFinite(raw.plays) ? Math.max(0, Math.floor(raw.plays)) : 0,
-          description: typeof raw.description === 'string' ? raw.description : '',
-          maker,
-          kind: typeof raw.kind === 'string' ? raw.kind : 'classic',
-          online: raw.online !== false,
-          online_why: typeof raw.online_why === 'string' ? raw.online_why : '',
-          heavy: raw.heavy === true,
-          thumb: resolvedPreviews.thumb,
-          previewPath: resolvedPreviews.previewPath,
-        });
-      }
-    }
-  }
-
-  for (const item of byKey.values()) {
-    if (!/map_previews_3d\//i.test(item.previewPath || '') && baseUrl && validMapName(item.file)) {
-      if (!item.thumb && item.previewPath) item.thumb = item.previewPath;
-      item.previewPath = `${baseUrl}/maps/previews_3d/${encodeURIComponent(item.file)}`;
-    }
-  }
-
-  const results = Array.from(byKey.values());
-  results.sort((a, b) => {
-    const playDiff = (b.plays || 0) - (a.plays || 0);
-    if (playDiff !== 0) return playDiff;
-    if (Boolean(a.original) !== Boolean(b.original)) return a.original ? -1 : 1;
-    return a.displayName.localeCompare(b.displayName);
+  const result = await ensureThumbCached(cleanName, cleanHash, getActiveServerUrl(), {
+    cacheDir: getMapsCacheDir(),
+    size: THUMB_SIZE,
+    ext: 'png',
   });
-
-  return results;
+  if (!result.ok || !result.path) {
+    return { ok: false, error: result.error || 'Could not cache map thumbnail.' };
+  }
+  return {
+    ok: true,
+    fileUrl: pathToFileURL(result.path).href,
+    cached: !result.downloaded,
+    hash: result.hash,
+    width: result.width,
+    height: result.height,
+  };
 }
 
 async function fetchJsonWithTimeout(url, timeoutMs = FETCH_TIMEOUT_MS) {
@@ -1222,7 +1029,11 @@ async function launchGame(options) {
     if (candidateRoomMap) {
       const roomMapBase = path.win32.basename(candidateRoomMap);
       if (validMapName(roomMapBase)) {
-        await ensureMapAvailable(roomMapBase, baseUrl);
+        const expectedHash = unifiedCatalog.findCatalogHash(roomMapBase);
+        await ensureMapAvailable(roomMapBase, baseUrl, expectedHash ? { expectedHash } : undefined);
+        if (expectedHash) {
+          ensureThumbCached(roomMapBase, expectedHash, baseUrl, { cacheDir: mapsCacheDir, size: THUMB_SIZE }).catch(() => {});
+        }
       }
     }
   } else if (typeof opts.map === 'string' && opts.map.trim()) {
@@ -1230,9 +1041,14 @@ async function launchGame(options) {
     if (!validMapName(rawMap)) {
       return { ok: false, error: `Invalid map name "${rawMap}".` };
     }
-    const ensured = await ensureMapAvailable(rawMap, baseUrl);
+    const expectedHash = unifiedCatalog.findCatalogHash(rawMap);
+    const ensured = await ensureMapAvailable(rawMap, baseUrl, expectedHash ? { expectedHash } : undefined);
     if (ensured.ok && ensured.path) {
       opts.map = ensured.path;
+      const thumbHash = normalizeHash16(ensured.hash) || expectedHash;
+      if (thumbHash) {
+        ensureThumbCached(rawMap, thumbHash, baseUrl, { cacheDir: mapsCacheDir, size: THUMB_SIZE }).catch(() => {});
+      }
     } else {
       return {
         ok: false,
@@ -1832,6 +1648,10 @@ function registerIpcHandlers() {
     assertAuthorizedIpc(event);
     return listMaps();
   });
+  ipcMain.handle('maps:cacheThumb', (event, mapName, hash) => {
+    assertAuthorizedIpc(event);
+    return cacheMapThumb(mapName, hash);
+  });
   ipcMain.handle('history:fetch', (event, options) => {
     assertAuthorizedIpc(event);
     return fetchMatchHistory(options);
@@ -1994,6 +1814,7 @@ if (!gotSingleInstanceLock) {
     createWindow();
     startCompanionServer();
     setupDevAutoReload();
+    unifiedCatalog.refreshFromServer(true).catch(() => {});
 
     if (powerMonitor && typeof powerMonitor.on === 'function') {
       powerMonitor.on('resume', () => notifyRendererWake('resume'));

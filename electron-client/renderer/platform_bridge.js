@@ -118,12 +118,18 @@
         resolvedThumb = baseUrl ? `${baseUrl}${rawThumb}` : rawThumb;
       }
     }
-    const preview3d = baseUrl ? `${baseUrl}/maps/previews_3d/${encodeURIComponent(file)}` : resolvedThumb;
+    const rawHash = typeof raw.hash === 'string' ? raw.hash.trim().toLowerCase() : '';
+    const hash = /^[0-9a-f]{16}$/.test(rawHash) && !/^0{16}$/.test(rawHash) ? rawHash : '';
+    const size = typeof raw.size === 'number' && Number.isFinite(raw.size) && raw.size > 0 ? Math.floor(raw.size) : 0;
+    const stem = file.replace(/\.lvl$/i, '');
+    const preview3d = baseUrl ? `${baseUrl}/maps/previews_3d/${percentEncodeMapParam(stem)}.png` : resolvedThumb;
     return {
       file,
       name: file,
       displayName: formatDisplayFromFile(file, isOriginal),
       path: file,
+      hash,
+      size,
       category: isOriginal ? 'official' : maker ? 'approved' : 'community',
       original: isOriginal,
       approved: Boolean(maker),
@@ -410,6 +416,12 @@
         }
         return OFFICIAL_MAPS_FALLBACK.map((m) => ({ ...m }));
       },
+      async cacheMapThumb() {
+        return { ok: false };
+      },
+      onMapsUpdated() {
+        return () => {};
+      },
       async loadSettings() {
         const s = readJsonStorage(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS);
         s.theme = normalizeTheme(s.theme);
@@ -680,6 +692,12 @@
       isElectron: true,
       getPlatformInfo: () => bridge.getPlatformInfo(),
       listMaps: () => bridge.listMaps(),
+      cacheMapThumb: (mapName, hash) =>
+        typeof bridge.cacheMapThumb === 'function'
+          ? bridge.cacheMapThumb(mapName, hash)
+          : Promise.resolve({ ok: false }),
+      onMapsUpdated: (callback) =>
+        typeof bridge.onMapsUpdated === 'function' ? bridge.onMapsUpdated(callback) : () => {},
       fetchMatchHistory: (options) => bridge.fetchMatchHistory(options),
       fetchMatchDetail: (id) =>
         typeof bridge.fetchMatchDetail === 'function'
