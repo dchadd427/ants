@@ -301,15 +301,33 @@ test('dev_stack.js security: loopback default, CORS/WS origin enforcement, X-Cli
     });
     assert.equal(bypassPost.status, 403);
 
-    // Desktop OAuth confirmation flow redirects with prompt=consent (NEVER prompt=none)
+    // Desktop OAuth confirmation flow: CSP allows 302 redirect to https://discord.com, reload is idempotent,
+    // and expired/invalid confirm returns a real error page (never "Signed in as" or window.close()).
     const startRes = await fetch(`${base}/hub/desktop/start`, { method: 'POST' });
     assert.equal(startRes.status, 200);
     const started = await startRes.json();
     const confirmGet = await fetch(started.login_url, { redirect: 'manual' });
     assert.equal(confirmGet.status, 200);
+    const confirmCsp = confirmGet.headers.get('content-security-policy') || '';
+    assert.ok(confirmCsp.includes("base-uri 'none'"), `confirm CSP must include base-uri 'none': ${confirmCsp}`);
+    assert.ok(
+      confirmCsp.includes("form-action 'self' https://discord.com"),
+      `confirm CSP must permit https://discord.com redirect: ${confirmCsp}`
+    );
     const csrfMatch = /ants_dev_oauth_state=([0-9a-f]{32})/.exec(confirmGet.headers.get('set-cookie') || '');
     assert.ok(csrfMatch);
     const desktopCode = new URL(started.login_url).searchParams.get('desktop');
+
+    // Reopening / reloading confirmation page with existing cookie reuses the same confirm token.
+    const confirmReload = await fetch(started.login_url, {
+      redirect: 'manual',
+      headers: { Cookie: `ants_dev_oauth_state=${csrfMatch[1]}` },
+    });
+    assert.equal(confirmReload.status, 200);
+    const reloadCsrf = /ants_dev_oauth_state=([0-9a-f]{32})/.exec(confirmReload.headers.get('set-cookie') || '');
+    assert.ok(reloadCsrf);
+    assert.equal(reloadCsrf[1], csrfMatch[1], 'confirm reload must reuse valid confirm token cookie');
+
     const confirmPost = await fetch(`${base}/hub/login/confirm`, {
       method: 'POST',
       redirect: 'manual',
@@ -325,6 +343,31 @@ test('dev_stack.js security: loopback default, CORS/WS origin enforcement, X-Cli
     const redirectLoc = new URL(confirmPost.headers.get('location'));
     assert.equal(redirectLoc.hostname, 'discord.com');
     assert.equal(redirectLoc.searchParams.get('prompt'), 'consent');
+    assert.ok(confirmCsp.includes(redirectLoc.origin), `confirm CSP form-action must permit ${redirectLoc.origin}`);
+
+    // Replaying consumed confirmation returns 403 error HTML (NOT "Signed in as", NO window.close(), strict CSP).
+    const replayConfirm = await fetch(`${base}/hub/login/confirm`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: {
+        Origin: base,
+        'Sec-Fetch-Site': 'same-origin',
+        Cookie: `ants_dev_oauth_state=${csrfMatch[1]}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: `code=${encodeURIComponent(desktopCode)}&csrf=${encodeURIComponent(csrfMatch[1])}`,
+    });
+    assert.equal(replayConfirm.status, 403);
+    const replayHtml = await replayConfirm.text();
+    assert.ok(!replayHtml.includes('Signed in as'), 'error HTML must never render "Signed in as"');
+    assert.ok(!replayHtml.includes('window.close'), 'error HTML must never call window.close()');
+    const replayCsp = replayConfirm.headers.get('content-security-policy') || '';
+    assert.ok(replayCsp.includes("form-action 'none'"), `error HTML must use strict form-action 'none': ${replayCsp}`);
+
+    // clientAddressOf normalizes IPv6/mapped loopback addresses to 127.0.0.1.
+    assert.equal(devStack.clientAddressOf({ socket: { remoteAddress: '::1' }, headers: {} }), '127.0.0.1');
+    assert.equal(devStack.clientAddressOf({ socket: { remoteAddress: '::ffff:127.0.0.1' }, headers: {} }), '127.0.0.1');
+    assert.equal(devStack.clientAddressOf({ socket: { remoteAddress: '127.0.0.1' }, headers: {} }), '127.0.0.1');
 
     // Regression: when discordCfg.enabled AND allowDevBypass=true, confirming without user field still redirects to Discord
     const bypassOAuthHub = devStack.createDevHub({
@@ -469,6 +512,9 @@ test('packaging, version sync, main.js, preload.js, and renderer hardening check
   assert.ok(mainJs.includes('/hub/logout'), 'logoutDiscord must call POST /hub/logout');
   assert.ok(mainJs.includes('temp-replays'), 'temp replays must be staged in private userData/temp-replays');
   assert.ok(mainJs.includes('redactSensitiveArgs'), 'main.js must redact sensitive CLI args');
+  assert.ok(mainJs.includes("powerMonitor.on('resume'"), 'main.js must wake renderer on powerMonitor resume');
+  assert.ok(mainJs.includes("mainWindow.on('restore'"), 'main.js must wake renderer on window restore');
+  assert.ok(preloadJs.includes('onSystemWake'), 'preload.js must expose onSystemWake');
 
   // Verify only ONE webRequest.onBeforeSendHeaders registration in main.js (H3 fix)
   const beforeSendMatches = mainJs.match(/\.webRequest\.onBeforeSendHeaders\(/g) || [];

@@ -122,6 +122,7 @@ add_library(ants_app STATIC
     http_client.cpp
     lobby_directory.cpp
     hub_client.cpp
+    hub_protocol.cpp
     hub_token_store.cpp
     application.cpp
     application_args.cpp

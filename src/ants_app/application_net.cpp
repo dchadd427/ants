@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <ctime>
@@ -1044,15 +1045,17 @@ void Application::start_online_services_if_needed() {
     if (!online_hub_started_) {
         const std::string base = online_services_base_url();
         if (!base.empty()) {
-            hub_client_.start(base);
-            lobby_directory_.start(base);
-            online_hub_started_ = true;
-            last_hub_state_gen_ = 0u;
-            last_hub_chat_gen_ = 0u;
-            last_dir_gen_ = 0u;
-            last_dir_loading_ = false;
-            last_hub_error_key_.clear();
-            last_hub_presence_ = HubPresence{"", "", -1, false};
+            const bool hub_ok = hub_client_.start(base);
+            const bool dir_ok = lobby_directory_.start(base);
+            if (hub_ok || dir_ok) {
+                online_hub_started_ = true;
+                last_hub_state_gen_ = 0u;
+                last_hub_chat_gen_ = 0u;
+                last_dir_gen_ = 0u;
+                last_dir_loading_ = false;
+                last_hub_error_key_.clear();
+                last_hub_presence_ = HubPresence{"", "", -1, false};
+            }
         }
     }
 #endif
@@ -1109,9 +1112,28 @@ void Application::sync_online_services() {
         acct.handle = hub.account.name;
         acct.auth_origin = origin_url;
         acct.hub_connected = (hub.ws_status == HubWsStatus::Connected);
-        acct.connection_status = (hub.ws_status == HubWsStatus::Connected)
-            ? "Connected"
-            : ((hub.ws_status == HubWsStatus::Connecting) ? "Connecting..." : "Reconnecting...");
+        acct.reconnect_attempt = hub.reconnect_attempt;
+        if (hub.ws_status == HubWsStatus::Connected) {
+            acct.connection_status = "Connected";
+            acct.retry_in_ms = 0u;
+        } else if (hub.ws_status == HubWsStatus::Connecting) {
+            acct.connection_status = "Connecting...";
+            acct.retry_in_ms = 0u;
+        } else {
+            acct.connection_status = "Offline \xC2\xB7 Reconnecting...";
+            const uint64_t now_steady_ms = static_cast<uint64_t>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch()).count());
+            if (hub.next_retry_steady_ms > now_steady_ms) {
+                acct.retry_in_ms = static_cast<uint32_t>(std::min<uint64_t>(hub.next_retry_steady_ms - now_steady_ms, 60000u));
+            } else {
+                acct.retry_in_ms = 0u;
+            }
+        }
+        acct.on_retry_reconnect = [this]() {
+            hub_client_.reconnect_now();
+            lobby_directory_.refresh_now();
+        };
 
         std::vector<ui_3d::HubOnlinePlayerView> online_players;
         online_players.reserve(hub.players.size());
@@ -1229,8 +1251,12 @@ void Application::sync_online_services() {
 
     const LobbyDirectorySnapshot dir = lobby_directory_.snapshot();
     if (dir.generation != last_dir_gen_ || dir.loading != last_dir_loading_) {
+        const bool is_new_poll = (dir.generation != last_dir_gen_);
         last_dir_gen_ = dir.generation;
         last_dir_loading_ = dir.loading;
+        if (is_new_poll && dir.ok && dir.recovered_from_offline && hub.ws_status == HubWsStatus::Disconnected) {
+            hub_client_.reconnect_now();
+        }
         start_menu_3d_.set_open_lobby_count(static_cast<uint32_t>(std::max(0, dir.layout.open_public_count)));
         online_lobbies_3d_.set_directory(build_lobby_directory_view(dir, hub));
     }
@@ -1246,7 +1272,9 @@ void Application::hub_action_send_chat(const std::string& text) {
     if (!online_hub_started_) return;
     const HubChatSendResult res = hub_client_.send_chat(text);
     if (!res.queued) {
-        const std::string code = (res.retry_after_ms > 0u) ? "rate" : "login";
+        const std::string code = (res.retry_after_ms > 0u)
+            ? "rate"
+            : (hub_client_.signed_in() ? "Hub is offline - reconnecting" : "login");
         start_menu_3d_.note_hub_error(code, res.retry_after_ms);
         online_lobbies_3d_.note_hub_error(code, res.retry_after_ms);
         map_select_3d_.note_hub_error(code, res.retry_after_ms);

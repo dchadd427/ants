@@ -356,10 +356,10 @@
           headers: { Accept: 'application/json' },
           signal: controller ? controller.signal : undefined,
         });
-        if (!res.ok) return { ok: false, data: null };
-        return { ok: true, data: await res.json() };
+        if (!res.ok) return { ok: false, status: res.status, data: null };
+        return { ok: true, status: res.status, data: await res.json() };
       } catch (err) {
-        return { ok: false, data: null, error: err && err.message ? err.message : String(err) };
+        return { ok: false, status: 0, data: null, error: err && err.message ? err.message : String(err) };
       } finally {
         if (timer) clearTimeout(timer);
       }
@@ -430,8 +430,23 @@
       async saveGameSettings(patch) { return writeJsonStorage(GAME_SETTINGS_STORAGE_KEY, DEFAULT_GAME_SETTINGS, patch); },
       async fetchHubState() {
         const baseUrl = WEB_SERVER_URL;
-        const [lobbiesRes, liveRes, statsRes] = await Promise.all([
-          fetchJson(`${baseUrl}/lobbies`, 4000),
+        const lobbiesRes = await fetchJson(`${baseUrl}/lobbies`, 4000);
+        // Short-circuit /live and /stats when /lobbies fails with a network/timeout error
+        // so hung requests never exhaust the browser's 6-connection-per-origin pool.
+        if (!lobbiesRes.ok && lobbiesRes.status === 0) {
+          return {
+            online: false,
+            serverUrl: baseUrl,
+            devMode: IS_LOCAL_WEB_DEV,
+            lobbies: [],
+            live: [],
+            stats: null,
+            pool: computeLobbyPool(0, 50, 10),
+            fetchedAt: Date.now(),
+            error: lobbiesRes.error || 'Offline',
+          };
+        }
+        const [liveRes, statsRes] = await Promise.all([
           fetchJson(`${baseUrl}/live`, 4000),
           fetchJson(`${baseUrl}/stats`, 4000),
         ]);
@@ -651,6 +666,9 @@
       onDeeplinkJoin(callback) {
         return subscribeDeeplinkEvent(callback);
       },
+      onSystemWake() {
+        return () => {};
+      },
     };
   }
 
@@ -689,6 +707,8 @@
             })
           : () => {};
       },
+      onSystemWake: (callback) =>
+        typeof bridge.onSystemWake === 'function' ? bridge.onSystemWake(callback) : () => {},
     };
   }
 

@@ -3,9 +3,10 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <chrono>
 #include <cstring>
+#include <limits>
+#include <random>
 #include <utility>
 
 #if defined(__has_include)
@@ -84,74 +85,6 @@ std::string normalize_presence_at(std::string_view at) {
     return "look";
 }
 
-int64_t normalize_ts_ms(int64_t raw) noexcept {
-    if (raw <= 0) return 0;
-    return raw < 100000000000LL ? (raw * 1000LL) : raw;
-}
-
-bool role_is_mod(std::string_view role) noexcept {
-    return role == "mod" || role == "admin" || role == "moderator" || role == "owner";
-}
-
-void parse_account_object(const AppJson& obj, HubAccount& out) {
-    if (!obj.is_object()) {
-        out = HubAccount{};
-        return;
-    }
-    std::string name = obj.get("name").as_string_or("");
-    if (name.empty()) name = obj.get("who").as_string_or("");
-    if (name.empty()) {
-        out = HubAccount{};
-        return;
-    }
-    out.signed_in = true;
-    out.name = std::move(name);
-    out.role = obj.get("role").as_string_or("");
-    out.is_mod = obj.get("mod").as_bool_or(false) || role_is_mod(out.role);
-    if (out.is_mod && out.role.empty()) out.role = "mod";
-}
-
-HubChatLine parse_chat_line_object(const AppJson& obj) {
-    HubChatLine line;
-    line.who = obj.get("who").as_string_or("");
-    if (line.who.empty()) line.who = obj.get("name").as_string_or("");
-    line.text = obj.get("text").as_string_or("");
-    const AppJson* ts = obj.find("ts");
-    if (ts == nullptr) ts = obj.find("at");
-    if (ts != nullptr && ts->is_number()) line.ts_ms = normalize_ts_ms(ts->as_int_or(0));
-    const std::string role = obj.get("role").as_string_or("");
-    line.is_mod = obj.get("mod").as_bool_or(false) || role_is_mod(role);
-    line.is_system = obj.get("system").as_bool_or(false) || line.who.empty();
-    line.platform = obj.get("platform").as_string_or("");
-    if (line.platform.empty()) line.platform = obj.get("client").as_string_or("");
-    return line;
-}
-
-void parse_players_array(const AppJson& arr, std::vector<HubOnlinePlayer>& out) {
-    out.clear();
-    if (!arr.is_array()) return;
-    out.reserve(arr.size());
-    for (size_t i = 0u; i < arr.size(); ++i) {
-        const AppJson& item = arr.at(i);
-        if (!item.is_object()) continue;
-        HubOnlinePlayer p;
-        p.name = item.get("name").as_string_or("");
-        if (p.name.empty()) p.name = item.get("who").as_string_or("");
-        if (p.name.empty()) continue;
-        p.at = item.get("at").as_string_or("");
-        p.map = item.get("map").as_string_or("");
-        p.slot = static_cast<int>(std::max<int64_t>(0, item.get("slot").as_int_or(0)));
-        const AppJson* pub = item.find("pub");
-        if (pub == nullptr) pub = item.find("public");
-        p.is_public = pub != nullptr && pub->as_bool_or(false);
-        const std::string role = item.get("role").as_string_or("");
-        p.is_mod = item.get("mod").as_bool_or(false) || role_is_mod(role);
-        p.platform = item.get("platform").as_string_or("");
-        if (p.platform.empty()) p.platform = item.get("client").as_string_or("");
-        out.push_back(std::move(p));
-    }
-}
-
 bool default_open_url(const std::string& url) {
     if (!is_safe_external_url(url)) return false;
 #if !defined(__EMSCRIPTEN__) && SDL_VERSION_ATLEAST(2, 0, 14)
@@ -175,6 +108,35 @@ constexpr const char* kProdHubOrigin = "https://beta.playants.org";
 constexpr size_t kMaxHubPlainOutBytes = 4u * 1024u * 1024u;
 
 #if !defined(__EMSCRIPTEN__)
+
+double random_jitter_unit() noexcept {
+    uint32_t raw = 0u;
+    uint8_t bytes[4] = {0, 0, 0, 0};
+    if (net::tls_random(bytes, sizeof(bytes))) {
+        raw = static_cast<uint32_t>(bytes[0]) |
+              (static_cast<uint32_t>(bytes[1]) << 8u) |
+              (static_cast<uint32_t>(bytes[2]) << 16u) |
+              (static_cast<uint32_t>(bytes[3]) << 24u);
+    } else {
+        try {
+            std::random_device rd;
+            raw = rd();
+        } catch (...) {
+            return 0.5;
+        }
+    }
+    return static_cast<double>(raw) / static_cast<double>(std::numeric_limits<uint32_t>::max());
+}
+
+uint64_t compute_ws_retry_delay_ms(uint32_t attempt, const HubClient::WsTimings& timings) noexcept {
+    if (timings.backoff_override_base_ms > 0u) {
+        static constexpr std::array<uint64_t, 6> kMultipliers = {{1u, 2u, 4u, 8u, 15u, 30u}};
+        const size_t idx = std::min<size_t>(static_cast<size_t>(attempt), kMultipliers.size() - 1u);
+        return std::max<uint64_t>(10u, timings.backoff_override_base_ms * kMultipliers[idx]);
+    }
+    return hub_ws_backoff_ms(attempt, random_jitter_unit());
+}
+
 // Lightweight non-blocking RFC 6455 Text-frame WebSocket client over ants_net TcpStream + TlsClient.
 class HubWsLink {
 public:
@@ -191,7 +153,7 @@ public:
     void close() {
         if (state_ == State::Open) {
             const auto payload = net::ws_close_payload(net::kWsCloseNormal);
-            send_frame(net::WsOpcode::Close, payload.data(), payload.size());
+            (void)send_frame(net::WsOpcode::Close, payload.data(), payload.size());
             flush_out();
         }
         if (tls_) tls_->close();
@@ -204,9 +166,12 @@ public:
         wipe_string(bearer_token_);
         state_ = State::Closed;
         stage_ = Stage::Done;
+        started_ms_ = 0u;
+        last_rx_ms_ = 0u;
     }
 
     State state() const noexcept { return state_; }
+    uint64_t last_rx_ms() const noexcept { return last_rx_ms_; }
 
     bool send_text(std::string_view text) {
         if (state_ != State::Open || text.size() > kHubMaxWsFrameBytes) return false;
@@ -218,10 +183,10 @@ public:
         return send_frame(net::WsOpcode::Ping, nullptr, 0u);
     }
 
-    void pump(std::vector<std::string>& out_messages) {
+    void pump(std::vector<std::string>& out_messages, uint64_t connect_timeout_ms, uint64_t liveness_timeout_ms) {
         if (state_ == State::Closed || state_ == State::Failed) return;
         const uint64_t now = steady_now_ms();
-        if (state_ == State::Connecting && now - started_ms_ > 15000u) {
+        if (state_ == State::Connecting && now >= started_ms_ && (now - started_ms_) > connect_timeout_ms) {
             fail();
             return;
         }
@@ -267,6 +232,8 @@ public:
         }
 
         flush_out();
+        if (state_ == State::Failed || state_ == State::Closed) return;
+
         uint8_t buf[8192];
         for (int iter = 0; iter < 8; ++iter) {
             const long n = tls_ ? tls_->read(buf, sizeof(buf)) : (plain_ ? plain_->recv(buf, sizeof(buf)) : -1L);
@@ -284,6 +251,7 @@ public:
                     reply_.clear();
                     stage_ = Stage::Frames;
                     state_ = State::Open;
+                    last_rx_ms_ = steady_now_ms();
                     if (!leftover.empty()) {
                         parser_.feed(reinterpret_cast<const uint8_t*>(leftover.data()), leftover.size());
                         if (!drain_frames(out_messages)) return;
@@ -300,6 +268,13 @@ public:
             }
         }
         flush_out();
+        if (state_ == State::Open && liveness_timeout_ms > 0u) {
+            const uint64_t rx_now = steady_now_ms();
+            if (rx_now >= last_rx_ms_ && (rx_now - last_rx_ms_) > liveness_timeout_ms) {
+                fail();
+                return;
+            }
+        }
     }
 
 private:
@@ -311,9 +286,11 @@ private:
         plain_out_.clear();
         reply_.clear();
         parser_.reset();
-        started_ms_ = steady_now_ms();
         if (ants::RELEASE_BUILD) net::set_block_loopback_connects(true);
         std::string addr = net::resolve_host(base_.host);
+        // Record connect-timeout baseline AFTER blocking DNS resolution so slow DNS cannot trip connect timeout.
+        started_ms_ = steady_now_ms();
+        last_rx_ms_ = 0u;
         if (ants::RELEASE_BUILD) {
             if (addr.empty() || net::is_loopback_host(addr)) {
                 fail();
@@ -382,8 +359,15 @@ private:
         if (size == 0u) return true;
         if (tls_) {
             const long n = tls_->write(data, size);
-            if (n < 0) return false;
+            if (n < 0) {
+                fail();
+                return false;
+            }
             tls_->flush();
+            if (tls_->state() == net::TlsClient::State::Failed || tls_->state() == net::TlsClient::State::Closed) {
+                fail();
+                return false;
+            }
             return true;
         }
         if (plain_) {
@@ -401,6 +385,9 @@ private:
     void flush_out() {
         if (tls_) {
             tls_->flush();
+            if (tls_->state() == net::TlsClient::State::Failed || tls_->state() == net::TlsClient::State::Closed) {
+                fail();
+            }
             return;
         }
         if (plain_ && !plain_out_.empty()) {
@@ -420,15 +407,20 @@ private:
                 case HubTextFrameParser::EventType::NeedMore:
                     return true;
                 case HubTextFrameParser::EventType::Text:
+                    last_rx_ms_ = steady_now_ms();
                     out_messages.push_back(std::move(ev.text));
                     break;
                 case HubTextFrameParser::EventType::Ping:
-                    send_frame(net::WsOpcode::Pong, ev.payload.data(), ev.payload.size());
+                    last_rx_ms_ = steady_now_ms();
+                    if (!send_frame(net::WsOpcode::Pong, ev.payload.data(), ev.payload.size())) {
+                        return false;
+                    }
                     break;
                 case HubTextFrameParser::EventType::Pong:
+                    last_rx_ms_ = steady_now_ms();
                     break;
                 case HubTextFrameParser::EventType::Close:
-                    send_frame(net::WsOpcode::Close, ev.payload.data(), std::min<size_t>(ev.payload.size(), 2u));
+                    (void)send_frame(net::WsOpcode::Close, ev.payload.data(), std::min<size_t>(ev.payload.size(), 2u));
                     flush_out();
                     fail();
                     return false;
@@ -462,359 +454,11 @@ private:
     Stage stage_{Stage::Done};
     bool primed_{false};
     uint64_t started_ms_{0u};
+    uint64_t last_rx_ms_{0u};
 };
 #endif
 
 }  // namespace
-
-// ---- Pure helpers ----
-
-bool is_valid_hub_session_token(std::string_view token) noexcept {
-    if (token.size() != 32u) return false;
-    for (const char ch : token) {
-        const bool hex = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
-        if (!hex) return false;
-    }
-    return true;
-}
-
-std::string map_hub_error_code(std::string_view code, std::string_view fallback_detail) {
-    if (code == "rate") return "Slow down — you are sending messages too quickly.";
-    if (code == "quota") return "You have reached the hourly message limit. Try again later.";
-    if (code == "muted") return "Your account is currently muted in lobby chat.";
-    if (code == "banned") return "Your account is banned from lobby chat.";
-    if (code == "young") return "Your Discord account is too new to chat in the lobby.";
-    if (code == "long") return "Message is too long (maximum 300 characters).";
-    if (code == "login") return "Sign in with Discord to chat in the Ants & Uncles Lobby.";
-    if (code == "here") return "Could not update lobby presence.";
-    if (!fallback_detail.empty()) return std::string(fallback_detail);
-    if (!code.empty()) return "Hub error (" + std::string(code) + ").";
-    return "Hub chat error.";
-}
-
-std::string hub_encode_say_json(std::string_view text) {
-    AppJson obj = AppJson::make_object();
-    obj.set("t", AppJson::make_string("say"));
-    obj.set("text", AppJson::make_string(std::string(text)));
-    return to_app_json(obj);
-}
-
-std::string hub_encode_here_json(const HubPresence& presence) {
-    AppJson obj = AppJson::make_object();
-    obj.set("t", AppJson::make_string("here"));
-    obj.set("at", AppJson::make_string(normalize_presence_at(presence.at)));
-    if (!presence.map.empty()) obj.set("map", AppJson::make_string(presence.map));
-    if (presence.slot > 0) obj.set("slot", AppJson::make_int(presence.slot));
-    obj.set("pub", AppJson::make_bool(presence.is_public));
-    return to_app_json(obj);
-}
-
-bool hub_parse_ws_message(std::string_view json_text,
-                          HubSnapshot& state,
-                          uint64_t now_steady_ms,
-                          std::string* error) {
-    AppJson msg;
-    if (!parse_app_json(json_text, msg, error)) return false;
-    if (!msg.is_object()) {
-        if (error != nullptr) *error = "Hub frame is not a JSON object.";
-        return false;
-    }
-    const std::string t = msg.get("t").as_string_or("");
-    if (t == "welcome" || t == "hello" || t == "init") {
-        if (const AppJson* you = msg.find("you")) {
-            if (you->is_object()) {
-                parse_account_object(*you, state.account);
-            } else if (you->is_null()) {
-                state.account = HubAccount{};
-            }
-        }
-        if (const AppJson* on = msg.find("online"); on != nullptr && on->is_number()) {
-            state.online_count = static_cast<int>(std::max<int64_t>(0, on->as_int_or(0)));
-        } else if (const AppJson* n = msg.find("n"); n != nullptr && n->is_number()) {
-            state.online_count = static_cast<int>(std::max<int64_t>(0, n->as_int_or(0)));
-        } else if (const AppJson* c = msg.find("count"); c != nullptr && c->is_number()) {
-            state.online_count = static_cast<int>(std::max<int64_t>(0, c->as_int_or(0)));
-        }
-        const AppJson* hist = msg.find("history");
-        if (hist == nullptr) hist = msg.find("lines");
-        if (hist == nullptr) hist = msg.find("messages");
-        if (hist != nullptr && hist->is_array()) {
-            state.lines.clear();
-            const size_t total = hist->size();
-            const size_t start_idx = total > kHubMaxChatLines ? (total - kHubMaxChatLines) : 0u;
-            state.lines.reserve(total - start_idx);
-            for (size_t i = start_idx; i < total; ++i) {
-                if (hist->at(i).is_object()) {
-                    state.lines.push_back(parse_chat_line_object(hist->at(i)));
-                }
-            }
-            ++state.chat_generation;
-        }
-        const AppJson* pl = msg.find("players");
-        if (pl == nullptr) pl = msg.find("who");
-        if (pl != nullptr && pl->is_array()) {
-            parse_players_array(*pl, state.players);
-            if (state.online_count < static_cast<int>(state.players.size())) {
-                state.online_count = static_cast<int>(state.players.size());
-            }
-        }
-        ++state.state_generation;
-        return true;
-    }
-
-    if (t == "line" || t == "say" || t == "chat" || t == "msg") {
-        HubChatLine line = parse_chat_line_object(msg);
-        if (!line.text.empty()) {
-            state.lines.push_back(std::move(line));
-            if (state.lines.size() > kHubMaxChatLines) {
-                state.lines.erase(state.lines.begin(),
-                                  state.lines.begin() + static_cast<std::ptrdiff_t>(state.lines.size() - kHubMaxChatLines));
-            }
-            ++state.chat_generation;
-            ++state.state_generation;
-        }
-        return true;
-    }
-
-    if (t == "online") {
-        if (const AppJson* n = msg.find("n"); n != nullptr && n->is_number()) {
-            state.online_count = static_cast<int>(std::max<int64_t>(0, n->as_int_or(0)));
-        } else if (const AppJson* c = msg.find("count"); c != nullptr && c->is_number()) {
-            state.online_count = static_cast<int>(std::max<int64_t>(0, c->as_int_or(0)));
-        } else if (const AppJson* on = msg.find("online"); on != nullptr && on->is_number()) {
-            state.online_count = static_cast<int>(std::max<int64_t>(0, on->as_int_or(0)));
-        }
-        if (const AppJson* pl = msg.find("players"); pl != nullptr && pl->is_array()) {
-            parse_players_array(*pl, state.players);
-        }
-        ++state.state_generation;
-        return true;
-    }
-
-    if (t == "who" || t == "players" || t == "roster") {
-        const AppJson* pl = msg.find("players");
-        if (pl == nullptr) pl = msg.find("who");
-        if (pl == nullptr) pl = msg.find("list");
-        if (pl != nullptr && pl->is_array()) {
-            parse_players_array(*pl, state.players);
-            if (const AppJson* n = msg.find("n"); n != nullptr && n->is_number()) {
-                state.online_count = static_cast<int>(std::max<int64_t>(0, n->as_int_or(0)));
-            } else if (state.online_count < static_cast<int>(state.players.size())) {
-                state.online_count = static_cast<int>(state.players.size());
-            }
-            ++state.state_generation;
-        }
-        return true;
-    }
-
-    if (t == "err" || t == "error") {
-        std::string code = msg.get("code").as_string_or("");
-        if (code.empty()) code = msg.get("err").as_string_or("");
-        if (code.empty()) code = msg.get("error").as_string_or("");
-        std::string detail = msg.get("msg").as_string_or("");
-        if (detail.empty()) detail = msg.get("message").as_string_or("");
-        if (detail.empty()) detail = msg.get("text").as_string_or("");
-        state.last_error_code = code;
-        state.last_error = map_hub_error_code(code, detail);
-        if (code == "rate" || code == "quota") {
-            uint64_t wait_ms = 2000u;
-            if (const AppJson* rm = msg.find("retry_after_ms"); rm != nullptr && rm->is_number()) {
-                wait_ms = static_cast<uint64_t>(std::clamp<int64_t>(rm->as_int_or(2000), 500, 60000));
-            } else if (const AppJson* rs = msg.find("retry"); rs != nullptr && rs->is_number()) {
-                wait_ms = static_cast<uint64_t>(std::clamp<int64_t>(rs->as_int_or(2) * 1000, 500, 60000));
-            }
-            state.rate_limit_until_ms = std::max(state.rate_limit_until_ms, now_steady_ms + wait_ms);
-        }
-        ++state.state_generation;
-        return true;
-    }
-
-    if (t == "pong" || t == "ping") {
-        return true;
-    }
-
-    return true;
-}
-
-bool hub_parse_me_json(std::string_view json_text, HubAccount& account_out, HubPlayPass& play_out) {
-    account_out = HubAccount{};
-    play_out = HubPlayPass{};
-    AppJson root;
-    if (!parse_app_json(json_text, root) || !root.is_object()) return false;
-    if (const AppJson* you = root.find("you")) {
-        if (you->is_object()) parse_account_object(*you, account_out);
-    }
-    if (const AppJson* play = root.find("play"); play != nullptr && play->is_object()) {
-        const std::string name = play->get("name").as_string_or("");
-        const std::string pass = play->get("pass").as_string_or("");
-        if (!name.empty() && net::valid_pass_shape(pass)) {
-            play_out.name = name;
-            play_out.pass = pass;
-        }
-    }
-    return true;
-}
-
-// ---- RFC 6455 unmasked server Text-frame parser ----
-
-void HubTextFrameParser::reset() noexcept {
-    buf_.clear();
-    offset_ = 0u;
-    fragmented_ = false;
-    assembled_.clear();
-    done_ = false;
-}
-
-void HubTextFrameParser::feed(const uint8_t* data, size_t size) {
-    if (done_ || data == nullptr || size == 0u) return;
-    buf_.insert(buf_.end(), data, data + size);
-}
-
-HubTextFrameParser::Event HubTextFrameParser::next() {
-    Event ev;
-    if (done_) {
-        ev.type = EventType::Error;
-        return ev;
-    }
-    while (true) {
-        const size_t avail = buf_.size() - offset_;
-        if (avail < 2u) {
-            ev.type = EventType::NeedMore;
-            return ev;
-        }
-        const uint8_t b0 = buf_[offset_];
-        const uint8_t b1 = buf_[offset_ + 1u];
-        const bool fin = (b0 & 0x80u) != 0u;
-        const uint8_t rsv = static_cast<uint8_t>(b0 & 0x70u);
-        const uint8_t op = static_cast<uint8_t>(b0 & 0x0Fu);
-        const bool masked = (b1 & 0x80u) != 0u;
-        uint64_t len = static_cast<uint64_t>(b1 & 0x7Fu);
-        if (rsv != 0u || masked) {
-            done_ = true;
-            ev.type = EventType::Error;
-            ev.close_code = 1002u;
-            return ev;
-        }
-        size_t hdr = 2u;
-        if (len == 126u) {
-            if (avail < 4u) {
-                ev.type = EventType::NeedMore;
-                return ev;
-            }
-            len = (static_cast<uint64_t>(buf_[offset_ + 2u]) << 8u) | static_cast<uint64_t>(buf_[offset_ + 3u]);
-            hdr = 4u;
-        } else if (len == 127u) {
-            if (avail < 10u) {
-                ev.type = EventType::NeedMore;
-                return ev;
-            }
-            if ((buf_[offset_ + 2u] & 0x80u) != 0u) {
-                done_ = true;
-                ev.type = EventType::Error;
-                ev.close_code = 1002u;
-                return ev;
-            }
-            len = 0u;
-            for (size_t i = 0u; i < 8u; ++i) len = (len << 8u) | static_cast<uint64_t>(buf_[offset_ + 2u + i]);
-            hdr = 10u;
-        }
-        const bool is_ctrl = (op >= 0x8u);
-        if (is_ctrl && (!fin || len > 125u)) {
-            done_ = true;
-            ev.type = EventType::Error;
-            ev.close_code = 1002u;
-            return ev;
-        }
-        if (!is_ctrl && (len > kHubMaxWsFrameBytes || assembled_.size() + static_cast<size_t>(len) > kHubMaxWsFrameBytes)) {
-            done_ = true;
-            ev.type = EventType::Error;
-            ev.close_code = 1009u;
-            return ev;
-        }
-        if (avail < hdr + static_cast<size_t>(len)) {
-            ev.type = EventType::NeedMore;
-            return ev;
-        }
-        const uint8_t* payload = buf_.data() + offset_ + hdr;
-        const size_t plen = static_cast<size_t>(len);
-        offset_ += hdr + plen;
-        if (offset_ >= buf_.size()) {
-            buf_.clear();
-            offset_ = 0u;
-        } else if (offset_ > 4096u) {
-            buf_.erase(buf_.begin(), buf_.begin() + static_cast<std::ptrdiff_t>(offset_));
-            offset_ = 0u;
-        }
-
-        if (op == 0x9u) {
-            ev.type = EventType::Ping;
-            ev.payload.assign(payload, payload + plen);
-            return ev;
-        }
-        if (op == 0xAu) {
-            ev.type = EventType::Pong;
-            ev.payload.assign(payload, payload + plen);
-            return ev;
-        }
-        if (op == 0x8u) {
-            done_ = true;
-            ev.type = EventType::Close;
-            ev.payload.assign(payload, payload + plen);
-            ev.close_code = plen >= 2u ? static_cast<uint16_t>((static_cast<uint16_t>(payload[0]) << 8u) | payload[1]) : uint16_t{1000};
-            return ev;
-        }
-        if (op == 0x1u) {
-            if (fragmented_) {
-                done_ = true;
-                ev.type = EventType::Error;
-                ev.close_code = 1002u;
-                return ev;
-            }
-            assembled_.assign(reinterpret_cast<const char*>(payload), plen);
-            if (fin) {
-                if (!valid_utf8_str(assembled_)) {
-                    done_ = true;
-                    ev.type = EventType::Error;
-                    ev.close_code = 1007u;
-                    return ev;
-                }
-                ev.type = EventType::Text;
-                ev.text = std::move(assembled_);
-                assembled_.clear();
-                return ev;
-            }
-            fragmented_ = true;
-            continue;
-        }
-        if (op == 0x0u) {
-            if (!fragmented_) {
-                done_ = true;
-                ev.type = EventType::Error;
-                ev.close_code = 1002u;
-                return ev;
-            }
-            assembled_.append(reinterpret_cast<const char*>(payload), plen);
-            if (fin) {
-                fragmented_ = false;
-                if (!valid_utf8_str(assembled_)) {
-                    done_ = true;
-                    ev.type = EventType::Error;
-                    ev.close_code = 1007u;
-                    return ev;
-                }
-                ev.type = EventType::Text;
-                ev.text = std::move(assembled_);
-                assembled_.clear();
-                return ev;
-            }
-            continue;
-        }
-        done_ = true;
-        ev.type = EventType::Error;
-        ev.close_code = 1003u;
-        return ev;
-    }
-}
 
 // ---- HubClient ----
 
@@ -825,6 +469,23 @@ HubClient::~HubClient() {
     wipe_string(session_token_);
     wipe_string(poll_token_);
     wipe_string(snapshot_.play_pass.pass);
+}
+
+void HubClient::set_ws_timings_for_test(const WsTimings& timings) {
+#if !defined(__EMSCRIPTEN__)
+    std::lock_guard<std::mutex> lk(mu_);
+    ws_timings_ = timings;
+#else
+    (void)timings;
+#endif
+}
+
+uint64_t HubClient::worker_iterations_for_test() const noexcept {
+#if !defined(__EMSCRIPTEN__)
+    return worker_iterations_.load(std::memory_order_acquire);
+#else
+    return 0u;
+#endif
 }
 
 void HubClient::set_token_store_path(std::string path) {
@@ -890,7 +551,10 @@ bool HubClient::start(const std::string& base_url) {
         cmd_cancel_login_ = false;
         cmd_logout_ = false;
         cmd_refresh_me_ = !session_token_.empty();
-        cmd_reconnect_ws_ = false;
+        cmd_force_reconnect_ws_ = false;
+        cmd_wake_reconnect_ws_ = false;
+        last_reconnect_now_ms_ = 0u;
+        worker_iterations_.store(0u, std::memory_order_release);
         out_ws_queue_.clear();
         presence_dirty_ = has_presence_;
         stop_.store(false, std::memory_order_release);
@@ -909,6 +573,9 @@ void HubClient::stop() {
     std::lock_guard<std::mutex> lk(mu_);
     snapshot_.running = false;
     snapshot_.ws_status = HubWsStatus::Disconnected;
+    snapshot_.online_count = 0;
+    snapshot_.players.clear();
+    snapshot_.next_retry_steady_ms = 0u;
 }
 
 bool HubClient::start_discord_login() {
@@ -978,6 +645,24 @@ void HubClient::refresh_play_pass_now() {
     cv_.notify_all();
 }
 
+void HubClient::reconnect_now() {
+#if !defined(__EMSCRIPTEN__)
+    if (stop_.load(std::memory_order_acquire)) return;
+    const uint64_t now = steady_now_ms();
+    bool notify = false;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        const uint64_t gap = ws_timings_.min_wake_gap_ms;
+        if (last_reconnect_now_ms_ == 0u || now < last_reconnect_now_ms_ || (now - last_reconnect_now_ms_) >= gap) {
+            last_reconnect_now_ms_ = now;
+            cmd_wake_reconnect_ws_ = true;
+            notify = true;
+        }
+    }
+    if (notify) cv_.notify_all();
+#endif
+}
+
 HubChatSendResult HubClient::send_chat(const std::string& text) {
     HubChatSendResult res;
     std::string clean = trim_ws(text);
@@ -998,6 +683,10 @@ HubChatSendResult HubClient::send_chat(const std::string& text) {
     std::lock_guard<std::mutex> lk(mu_);
     if (!snapshot_.account.signed_in || !is_valid_hub_session_token(session_token_)) {
         res.error = map_hub_error_code("login");
+        return res;
+    }
+    if (snapshot_.ws_status == HubWsStatus::Disconnected) {
+        res.error = "Reconnecting to Ants & Uncles Lobby...";
         return res;
     }
     if (now < snapshot_.rate_limit_until_ms) {
@@ -1043,14 +732,16 @@ HubChatSendResult HubClient::send_chat(const std::string& text) {
 void HubClient::send_presence(const HubPresence& presence) {
     HubPresence clean = presence;
     clean.at = normalize_presence_at(presence.at);
+    bool should_wake = false;
     {
         std::lock_guard<std::mutex> lk(mu_);
         if (has_presence_ && presence_ == clean) return;
         has_presence_ = true;
         presence_ = std::move(clean);
         presence_dirty_ = true;
+        should_wake = (snapshot_.ws_status == HubWsStatus::Connected);
     }
-    cv_.notify_all();
+    if (should_wake) cv_.notify_all();
 }
 
 HubSnapshot HubClient::snapshot() const {
@@ -1132,7 +823,7 @@ void HubClient::do_refresh_me() {
         hub_token_store_clear(store_path);
         snapshot_.account = HubAccount{};
         snapshot_.play_pass = HubPlayPass{};
-        cmd_reconnect_ws_ = true;
+        cmd_force_reconnect_ws_ = true;
         ++snapshot_.state_generation;
         return;
     }
@@ -1172,7 +863,7 @@ void HubClient::do_logout() {
         snapshot_.account = HubAccount{};
         snapshot_.play_pass = HubPlayPass{};
         cancel_login_locked(HubLoginStatus::Idle, std::string());
-        cmd_reconnect_ws_ = true;
+        cmd_force_reconnect_ws_ = true;
         ++snapshot_.state_generation;
     }
     if (use_keyring) detail::hub_os_keyring_clear(origin_copy);
@@ -1183,9 +874,8 @@ void HubClient::do_logout() {
         req.method = "POST";
         req.path = base_copy.base_path + "/hub/desktop/logout";
         req.accept = "application/json";
-        req.content_type = "application/json";
         req.bearer_token = token;
-        req.body = "{}";
+        req.body.clear();  // Empty body => Content-Length: 0 (required by hub/login.py desktop_logout)
         req.timeout_ms = 8000;
         req.require_tls_for_remote = true;
         (void)http_request_once(base_copy, req, stop_);
@@ -1225,7 +915,7 @@ void HubClient::do_start_login() {
     ScopedStringWipe ptok_guard{ptok};
     const std::string raw_ucode = root.get("user_code").as_string_or("");
     const std::string ucode = valid_user_code(raw_ucode) ? raw_ucode : std::string();
-    const int64_t expires_in = std::clamp<int64_t>(root.get("expires_in").as_int_or(300), 30, 600);
+    const int64_t expires_in = std::clamp<int64_t>(root.get("expires_in").as_int_or(300), 1, 600);
     if (ptok.empty() || !is_valid_hub_login_url(login_url, base_copy)) {
         std::lock_guard<std::mutex> lk(mu_);
         cancel_login_locked(HubLoginStatus::Failed, "Server returned an invalid sign-in URL.");
@@ -1295,24 +985,43 @@ void HubClient::do_poll_login() {
         cancel_login_locked(HubLoginStatus::Failed, "Discord sign-in expired. Try again.");
         return;
     }
+    if (resp.status_code == 400 || resp.status_code == 403 || resp.status_code == 415) {
+        std::lock_guard<std::mutex> lk(mu_);
+        const std::string detail = (resp.status_code == 403)
+            ? "Discord sign-in could not be verified from this network address. Try again."
+            : ("Discord sign-in failed (HTTP " + std::to_string(resp.status_code) + "). Try again.");
+        cancel_login_locked(HubLoginStatus::Failed, detail);
+        return;
+    }
     if (!resp.ok()) {
         std::lock_guard<std::mutex> lk(mu_);
-        next_poll_steady_ms_ = now + static_cast<uint64_t>(kDesktopPollIntervalMs);
+        if (login_expires_steady_ms_ > 0u && now >= login_expires_steady_ms_) {
+            cancel_login_locked(HubLoginStatus::Failed, "Discord sign-in timed out. Try again.");
+        } else {
+            next_poll_steady_ms_ = now + static_cast<uint64_t>(kDesktopPollIntervalMs);
+        }
         return;
     }
 
     AppJson root;
     if (!parse_app_json(resp.body_text(), root) || !root.is_object()) {
         std::lock_guard<std::mutex> lk(mu_);
-        next_poll_steady_ms_ = now + static_cast<uint64_t>(kDesktopPollIntervalMs);
+        if (login_expires_steady_ms_ > 0u && now >= login_expires_steady_ms_) {
+            cancel_login_locked(HubLoginStatus::Failed, "Discord sign-in timed out. Try again.");
+        } else {
+            next_poll_steady_ms_ = now + static_cast<uint64_t>(kDesktopPollIntervalMs);
+        }
         return;
     }
     if (!root.get("done").as_bool_or(false)) {
         std::lock_guard<std::mutex> lk(mu_);
-        if (now >= login_expires_steady_ms_) {
+        if (login_expires_steady_ms_ > 0u && now >= login_expires_steady_ms_) {
             cancel_login_locked(HubLoginStatus::Failed, "Discord sign-in timed out. Try again.");
         } else {
-            snapshot_.login.status = HubLoginStatus::Polling;
+            if (snapshot_.login.status != HubLoginStatus::Polling) {
+                snapshot_.login.status = HubLoginStatus::Polling;
+                ++snapshot_.state_generation;
+            }
             next_poll_steady_ms_ = now + static_cast<uint64_t>(kDesktopPollIntervalMs);
         }
         return;
@@ -1348,18 +1057,42 @@ void HubClient::do_poll_login() {
     }
     cancel_login_locked(HubLoginStatus::Completed, std::string());
     next_me_refresh_steady_ms_ = now + static_cast<uint64_t>(kMeRefreshIntervalMs);
-    cmd_reconnect_ws_ = true;
+    cmd_force_reconnect_ws_ = true;
     ++snapshot_.state_generation;
 }
 
 void HubClient::worker_loop() {
     HubWsLink ws;
-    static constexpr uint64_t kBackoffMs[] = {1000u, 2000u, 4000u, 8000u, 15000u};
-    size_t backoff_idx = 0u;
+    uint32_t backoff_attempt = 0u;
     uint64_t next_ws_attempt_ms = 0u;
     uint64_t next_ping_ms = 0u;
+    bool saw_welcome = false;
+    uint64_t welcome_ms = 0u;
+
+    auto schedule_disconnect = [&](uint64_t now_ms) {
+        saw_welcome = false;
+        welcome_ms = 0u;
+        WsTimings timings_copy{};
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            timings_copy = ws_timings_;
+        }
+        const uint64_t delay = compute_ws_retry_delay_ms(backoff_attempt, timings_copy);
+        if (backoff_attempt < std::numeric_limits<uint32_t>::max() - 1u) {
+            ++backoff_attempt;
+        }
+        next_ws_attempt_ms = now_ms + delay;
+        std::lock_guard<std::mutex> lk(mu_);
+        snapshot_.ws_status = HubWsStatus::Disconnected;
+        snapshot_.online_count = 0;
+        snapshot_.players.clear();
+        snapshot_.reconnect_attempt = backoff_attempt;
+        snapshot_.next_retry_steady_ms = next_ws_attempt_ms;
+        ++snapshot_.state_generation;
+    };
 
     while (!stop_.load(std::memory_order_acquire)) {
+        worker_iterations_.fetch_add(1u, std::memory_order_acq_rel);
         const uint64_t now = steady_now_ms();
 
         // 1. Check pending auth / HTTP commands.
@@ -1368,9 +1101,12 @@ void HubClient::worker_loop() {
         bool want_cancel_login = false;
         bool want_refresh_me = false;
         bool want_poll_login = false;
-        bool want_reconnect = false;
+        bool want_force_reconnect = false;
+        bool want_wake_reconnect = false;
         HttpBaseUrl base_copy;
+        WsTimings timings{};
         std::string token_copy;
+        ScopedStringWipe token_copy_guard{token_copy};
         {
             std::lock_guard<std::mutex> lk(mu_);
             want_logout = cmd_logout_;
@@ -1378,21 +1114,26 @@ void HubClient::worker_loop() {
             want_cancel_login = cmd_cancel_login_;
             want_refresh_me = cmd_refresh_me_ || (!session_token_.empty() && next_me_refresh_steady_ms_ > 0u && now >= next_me_refresh_steady_ms_);
             want_poll_login = !poll_token_.empty() && now >= next_poll_steady_ms_;
-            want_reconnect = cmd_reconnect_ws_;
-            cmd_reconnect_ws_ = false;
+            want_force_reconnect = cmd_force_reconnect_ws_;
+            cmd_force_reconnect_ws_ = false;
+            want_wake_reconnect = cmd_wake_reconnect_ws_;
+            cmd_wake_reconnect_ws_ = false;
             if (want_cancel_login) {
                 cmd_cancel_login_ = false;
                 cancel_login_locked(HubLoginStatus::Cancelled, std::string());
                 want_poll_login = false;
             }
             base_copy = base_;
+            timings = ws_timings_;
             token_copy = session_token_;
         }
 
         if (want_logout) {
             ws.close();
+            saw_welcome = false;
+            welcome_ms = 0u;
             do_logout();
-            backoff_idx = 0u;
+            backoff_attempt = 0u;
             next_ws_attempt_ms = 0u;
             wipe_string(token_copy);
             continue;
@@ -1410,35 +1151,49 @@ void HubClient::worker_loop() {
         // Re-check token/reconnect after HTTP operations.
         {
             std::lock_guard<std::mutex> lk(mu_);
-            if (cmd_reconnect_ws_) {
-                want_reconnect = true;
-                cmd_reconnect_ws_ = false;
+            if (cmd_force_reconnect_ws_) {
+                want_force_reconnect = true;
+                cmd_force_reconnect_ws_ = false;
+            }
+            if (cmd_wake_reconnect_ws_) {
+                want_wake_reconnect = true;
+                cmd_wake_reconnect_ws_ = false;
             }
             token_copy = session_token_;
         }
-        if (want_reconnect) {
+        if (want_force_reconnect) {
             ws.close();
-            backoff_idx = 0u;
+            saw_welcome = false;
+            welcome_ms = 0u;
+            backoff_attempt = 0u;
             next_ws_attempt_ms = 0u;
+        } else if (want_wake_reconnect) {
+            if (ws.state() == HubWsLink::State::Closed || ws.state() == HubWsLink::State::Failed) {
+                backoff_attempt = 0u;
+                next_ws_attempt_ms = 0u;
+            } else if (ws.state() == HubWsLink::State::Open) {
+                next_ping_ms = 0u;  // Send immediate keepalive probe without tearing down a healthy socket.
+            }
         }
 
-        // 2. Maintain /hub/ws connection.
+        // 2. Maintain /hub/ws connection (always sample fresh timestamps after blocking HTTP/DNS).
         if (ws.state() == HubWsLink::State::Closed || ws.state() == HubWsLink::State::Failed) {
-            if (now >= next_ws_attempt_ms) {
+            const uint64_t conn_now = steady_now_ms();
+            if (conn_now >= next_ws_attempt_ms) {
                 {
                     std::lock_guard<std::mutex> lk(mu_);
                     snapshot_.ws_status = HubWsStatus::Connecting;
+                    snapshot_.next_retry_steady_ms = 0u;
                     ++snapshot_.state_generation;
                 }
-                if (ws.connect(base_copy, token_copy)) {
-                    next_ping_ms = now + static_cast<uint64_t>(kWsPingIntervalMs);
+                saw_welcome = false;
+                welcome_ms = 0u;
+                const bool started = ws.connect(base_copy, token_copy);
+                const uint64_t after_conn_now = steady_now_ms();
+                if (started) {
+                    next_ping_ms = after_conn_now + timings.ping_interval_ms;
                 } else {
-                    const uint64_t delay = kBackoffMs[std::min(backoff_idx, sizeof(kBackoffMs) / sizeof(kBackoffMs[0]) - 1u)];
-                    if (backoff_idx + 1u < sizeof(kBackoffMs) / sizeof(kBackoffMs[0])) ++backoff_idx;
-                    next_ws_attempt_ms = now + delay;
-                    std::lock_guard<std::mutex> lk(mu_);
-                    snapshot_.ws_status = HubWsStatus::Disconnected;
-                    ++snapshot_.state_generation;
+                    schedule_disconnect(after_conn_now);
                 }
             }
         }
@@ -1447,25 +1202,47 @@ void HubClient::worker_loop() {
         if (ws.state() == HubWsLink::State::Connecting || ws.state() == HubWsLink::State::Open) {
             const bool was_open = ws.state() == HubWsLink::State::Open;
             std::vector<std::string> incoming;
-            ws.pump(incoming);
-            const bool is_open = ws.state() == HubWsLink::State::Open;
+            ws.pump(incoming, timings.connect_timeout_ms, timings.liveness_timeout_ms);
 
-            if (is_open && !was_open) {
-                backoff_idx = 0u;
-                next_ping_ms = steady_now_ms() + static_cast<uint64_t>(kWsPingIntervalMs);
+            if (ws.state() == HubWsLink::State::Open && !was_open) {
+                next_ping_ms = steady_now_ms() + timings.ping_interval_ms;
                 std::lock_guard<std::mutex> lk(mu_);
                 snapshot_.ws_status = HubWsStatus::Connected;
+                snapshot_.next_retry_steady_ms = 0u;
                 if (has_presence_) presence_dirty_ = true;
+                if (!session_token_.empty() && !snapshot_.play_pass.valid()) {
+                    cmd_refresh_me_ = true;
+                }
                 ++snapshot_.state_generation;
             }
             if (!incoming.empty()) {
                 const uint64_t ts_now = steady_now_ms();
-                std::lock_guard<std::mutex> lk(mu_);
-                for (const std::string& raw : incoming) {
-                    (void)hub_parse_ws_message(raw, snapshot_, ts_now);
+                bool got_welcome = false;
+                {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    for (const std::string& raw : incoming) {
+                        bool is_welcome = false;
+                        (void)hub_parse_ws_message(raw, snapshot_, ts_now, nullptr, &is_welcome);
+                        if (is_welcome) got_welcome = true;
+                    }
+                }
+                if (got_welcome && !saw_welcome) {
+                    saw_welcome = true;
+                    welcome_ms = ts_now;
                 }
             }
-            if (is_open) {
+            if (ws.state() == HubWsLink::State::Open) {
+                const uint64_t open_now = steady_now_ms();
+                if (saw_welcome && backoff_attempt > 0u && open_now >= welcome_ms &&
+                    (open_now - welcome_ms) >= timings.stability_window_ms) {
+                    backoff_attempt = 0u;
+                    std::lock_guard<std::mutex> lk(mu_);
+                    if (snapshot_.reconnect_attempt != 0u) {
+                        snapshot_.reconnect_attempt = 0u;
+                        ++snapshot_.state_generation;
+                    }
+                }
+
                 std::deque<std::string> to_send;
                 std::string here_frame;
                 {
@@ -1476,33 +1253,55 @@ void HubClient::worker_loop() {
                         here_frame = hub_encode_here_json(presence_);
                     }
                 }
-                if (!here_frame.empty()) (void)ws.send_text(here_frame);
-                for (const std::string& frame : to_send) {
-                    (void)ws.send_text(frame);
+                bool send_ok = true;
+                if (!here_frame.empty()) {
+                    send_ok = ws.send_text(here_frame);
                 }
-                const uint64_t ping_now = steady_now_ms();
-                if (ping_now >= next_ping_ms) {
-                    (void)ws.send_ping();
-                    next_ping_ms = ping_now + static_cast<uint64_t>(kWsPingIntervalMs);
+                if (send_ok) {
+                    for (const std::string& frame : to_send) {
+                        if (!ws.send_text(frame)) {
+                            send_ok = false;
+                            break;
+                        }
+                    }
                 }
-            } else if (ws.state() == HubWsLink::State::Failed || ws.state() == HubWsLink::State::Closed) {
-                const uint64_t delay = kBackoffMs[std::min(backoff_idx, sizeof(kBackoffMs) / sizeof(kBackoffMs[0]) - 1u)];
-                if (backoff_idx + 1u < sizeof(kBackoffMs) / sizeof(kBackoffMs[0])) ++backoff_idx;
-                next_ws_attempt_ms = steady_now_ms() + delay;
-                std::lock_guard<std::mutex> lk(mu_);
-                snapshot_.ws_status = HubWsStatus::Disconnected;
-                ++snapshot_.state_generation;
+                if (send_ok && ws.state() == HubWsLink::State::Open) {
+                    const uint64_t ping_now = steady_now_ms();
+                    if (ping_now >= next_ping_ms) {
+                        (void)ws.send_ping();
+                        next_ping_ms = steady_now_ms() + timings.ping_interval_ms;
+                    }
+                }
+            }
+            if (ws.state() == HubWsLink::State::Failed || ws.state() == HubWsLink::State::Closed) {
+                schedule_disconnect(steady_now_ms());
             }
         }
 
-        // Sleep briefly (20 ms) or wake immediately on a queued command/stop.
+        // Sleep calmly until the next socket pump (20 ms while active) or next scheduled deadline when disconnected.
+        // Only wake on out_ws_queue_/presence_dirty_ when the socket is actually Open (prevents 100% CPU busy-spin offline).
+        const bool ws_open = (ws.state() == HubWsLink::State::Open);
+        const bool ws_active = (ws.state() == HubWsLink::State::Connecting || ws_open);
         std::unique_lock<std::mutex> lk(mu_);
-        cv_.wait_for(lk, std::chrono::milliseconds(20), [this]() {
-            return stop_.load(std::memory_order_acquire) ||
-                   cmd_start_login_ || cmd_cancel_login_ || cmd_logout_ ||
-                   cmd_refresh_me_ || cmd_reconnect_ws_ ||
-                   !out_ws_queue_.empty() || presence_dirty_;
-        });
+        uint64_t sleep_ms = ws_active ? 20u : 5000u;
+        if (!ws_active) {
+            const uint64_t sleep_now = steady_now_ms();
+            auto clamp_deadline = [&](uint64_t deadline) {
+                if (deadline <= sleep_now) sleep_ms = 0u;
+                else sleep_ms = std::min<uint64_t>(sleep_ms, deadline - sleep_now);
+            };
+            clamp_deadline(next_ws_attempt_ms);
+            if (!poll_token_.empty()) clamp_deadline(next_poll_steady_ms_);
+            if (!session_token_.empty() && next_me_refresh_steady_ms_ > 0u) clamp_deadline(next_me_refresh_steady_ms_);
+        }
+        if (sleep_ms > 0u) {
+            cv_.wait_for(lk, std::chrono::milliseconds(sleep_ms), [this, ws_open]() {
+                return stop_.load(std::memory_order_acquire) ||
+                       cmd_start_login_ || cmd_cancel_login_ || cmd_logout_ ||
+                       cmd_refresh_me_ || cmd_force_reconnect_ws_ || cmd_wake_reconnect_ws_ ||
+                       (ws_open && (!out_ws_queue_.empty() || presence_dirty_));
+            });
+        }
     }
     ws.close();
 }

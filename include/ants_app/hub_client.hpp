@@ -116,6 +116,8 @@ struct HubSnapshot {
     std::string last_error;
     std::string last_error_code;
     uint64_t rate_limit_until_ms{0};
+    uint32_t reconnect_attempt{0};
+    uint64_t next_retry_steady_ms{0};
     uint64_t chat_generation{0};
     uint64_t state_generation{0};
 };
@@ -140,11 +142,16 @@ std::string hub_encode_say_json(std::string_view text);
 /// Encodes an outgoing Hub presence frame: `{"t":"here","at":"look|wait|play",...}`.
 std::string hub_encode_here_json(const HubPresence& presence);
 
+/// Computes polite capped WebSocket reconnect delay (2s -> 4s -> 8s -> 15s -> 30s -> 60s)
+/// with +/-25% jitter (`jitter_unit` in [0.0, 1.0], 0.5 = zero jitter), clamped to [1000, 60000] ms.
+uint64_t hub_ws_backoff_ms(uint32_t attempt, double jitter_unit = 0.5) noexcept;
+
 /// Parses a single Hub WebSocket JSON message (prod + dev schemas) and mutates `state`.
 bool hub_parse_ws_message(std::string_view json_text,
                           HubSnapshot& state,
                           uint64_t now_steady_ms,
-                          std::string* error = nullptr);
+                          std::string* error = nullptr,
+                          bool* saw_welcome = nullptr);
 
 /// Parses `/hub/desktop/me` or `/hub/desktop/poll` account + Protocol 29 `play.{name, pass}` fields.
 bool hub_parse_me_json(std::string_view json_text, HubAccount& account_out, HubPlayPass& play_out);
@@ -219,11 +226,30 @@ public:
     static constexpr int kMeRefreshIntervalMs = 90000;
     static constexpr int kDesktopPollIntervalMs = 1500;
     static constexpr int kWsPingIntervalMs = 25000;
+    static constexpr uint64_t kWsConnectTimeoutMs = 15000u;
+    static constexpr uint64_t kWsLivenessTimeoutMs = 45000u;
+    static constexpr uint64_t kWsStabilityWindowMs = 10000u;
+    static constexpr uint64_t kWsMinWakeGapMs = 1000u;
+
+    struct WsTimings {
+        uint64_t ping_interval_ms{static_cast<uint64_t>(kWsPingIntervalMs)};
+        uint64_t connect_timeout_ms{kWsConnectTimeoutMs};
+        uint64_t liveness_timeout_ms{kWsLivenessTimeoutMs};
+        uint64_t stability_window_ms{kWsStabilityWindowMs};
+        uint64_t min_wake_gap_ms{kWsMinWakeGapMs};
+        uint64_t backoff_override_base_ms{0u};  // 0 => production 2s..60s ladder + jitter
+    };
 
     HubClient();
     ~HubClient();
     HubClient(const HubClient&) = delete;
     HubClient& operator=(const HubClient&) = delete;
+
+    /// Overrides WebSocket reconnect/liveness timings (for deterministic tests). Call before start().
+    void set_ws_timings_for_test(const WsTimings& timings);
+
+    /// Returns worker loop iteration count (for busy-spin regression tests).
+    uint64_t worker_iterations_for_test() const noexcept;
 
     /// Overrides the OS token storage path (tests should pass a temp path). Call before start().
     void set_token_store_path(std::string path);
@@ -252,6 +278,10 @@ public:
 
     /// Triggers an immediate GET /hub/desktop/me refresh (e.g. before joining a match to obtain a fresh Protocol 29 pass).
     void refresh_play_pass_now();
+
+    /// Immediately wakes the Hub WebSocket reconnect loop (resets backoff when disconnected,
+    /// or sends an immediate keepalive probe when open; rate-guarded to prevent retry storms).
+    void reconnect_now();
 
     /// Sends a Hub lobby chat line. Guests are refused; signed-in players are soft rate-limited (10 burst, 2/s, 30s dup).
     HubChatSendResult send_chat(const std::string& text);
@@ -295,7 +325,11 @@ private:
     bool cmd_logout_{false};
     bool cmd_refresh_me_{false};
 #if !defined(__EMSCRIPTEN__)
-    bool cmd_reconnect_ws_{false};
+    bool cmd_force_reconnect_ws_{false};
+    bool cmd_wake_reconnect_ws_{false};
+    uint64_t last_reconnect_now_ms_{0u};
+    WsTimings ws_timings_{};
+    std::atomic<uint64_t> worker_iterations_{0u};
 #endif
     std::deque<std::string> out_ws_queue_;
     bool has_presence_{false};

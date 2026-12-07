@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, REPO)
 sys.path.insert(0, HERE)
 import hub_client as hc  # noqa: E402
-from hub import namepass as namepassmod  # noqa: E402
+from hub import login as loginmod, namepass as namepassmod  # noqa: E402
 from hub.store import StoreError  # noqa: E402
 from login_flow import Visitor  # noqa: E402
 from test_hub_login import LoginTest, OLD, you_without_the_key  # noqa: E402
@@ -95,13 +95,20 @@ class TheDesktopHandoff(LoginTest):
         html = page.text()
         if user_code is not None:
             self.assertIn(user_code, html)
-        self.assertIn("form-action 'self'", page.get("content-security-policy"))
+        csp = page.get("content-security-policy") or ""
+        self.assertIn("form-action 'self' https://discord.com", csp)
+        self.assertIn("base-uri 'none'", csp)
         self.assertEqual(page.get("x-frame-options"), "DENY")
         self.assertEqual(page.get("cache-control"), "no-store")
         code, csrf = self.extract_confirm_form(html)
         step2 = self.browser_post(v, "/hub/login/confirm", {"code": code, "csrf": csrf})
         self.assertEqual(step2.status, 302, step2.text())
         loc = step2.get("location")
+        loc_parts = urllib.parse.urlsplit(loc)
+        loc_origin = "%s://%s" % (loc_parts.scheme, loc_parts.netloc)
+        m_fa = re.search(r"form-action\s+([^;]+)", csp)
+        self.assertIsNotNone(m_fa, csp)
+        self.assertIn(loc_origin, m_fa.group(1).split(), (loc_origin, csp))
         self.assertIn("prompt=consent", loc)
         self.assertNotIn("prompt=none", loc)
         back = v.at_discord(loc)
@@ -368,6 +375,46 @@ class TheDesktopHandoff(LoginTest):
         statuses = [self.desktop_call("POST", "/hub/desktop/start", address="198.51.100.82").status for _ in range(12)]
         self.assertEqual(statuses[:10], [200] * 10)
         self.assertEqual(statuses[10:], [429, 429])
+
+    def test_confirm_csp_reload_idempotency_and_logout_empty_body(self):
+        # Production CONFIRM_PAGE_HEADERS permits the 302 redirect target https://discord.com
+        prod_csp = dict(loginmod.CONFIRM_PAGE_HEADERS)["Content-Security-Policy"]
+        self.assertIn("form-action 'self' https://discord.com", prod_csp)
+        self.assertIn("base-uri 'none'", prod_csp)
+
+        # Reloading or reopening GET /hub/login?desktop=<code> with the existing valid cookie
+        # reuses the same confirm token so an earlier open tab still submits cleanly.
+        addr = "198.51.100.85"
+        started = self.start_desktop(address=addr)
+        v, page1 = self.open_confirm_page(started["login_url"], address=addr)
+        self.assertEqual(page1.status, 200)
+        code1, csrf1 = self.extract_confirm_form(page1.text())
+
+        _, page2 = self.open_confirm_page(started["login_url"], visitor=v, address=addr)
+        self.assertEqual(page2.status, 200)
+        code2, csrf2 = self.extract_confirm_form(page2.text())
+        self.assertEqual((code1, csrf1), (code2, csrf2))
+
+        # Confirming using the first tab's form fields succeeds after the second tab opened.
+        confirm_resp = self.browser_post(v, "/hub/login/confirm", {"code": code1, "csrf": csrf1})
+        self.assertEqual(confirm_resp.status, 302, confirm_resp.text())
+        back = v.at_discord(confirm_resp.get("location"))
+        done = v.callback(back)
+        self.assertEqual(done.status, 200)
+
+        picked = self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]}, address=addr)
+        self.assertEqual(picked.status, 200)
+        token = json.loads(picked.body)["token"]
+
+        # POST /hub/desktop/logout rejects non-empty JSON body (400) and accepts empty body (Content-Length: 0).
+        bad_logout = self.desktop_call(
+            "POST", "/hub/desktop/logout", body={}, headers={"Authorization": "Bearer " + token}, address=addr
+        )
+        self.assertEqual(bad_logout.status, 400)
+        ok_logout = self.desktop_call(
+            "POST", "/hub/desktop/logout", body=None, headers={"Authorization": "Bearer " + token}, address=addr
+        )
+        self.assertEqual((ok_logout.status, json.loads(ok_logout.body)), (200, {"ok": True}))
 
 
 if __name__ == "__main__":

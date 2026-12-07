@@ -58,6 +58,9 @@ public:
 
     uint16_t port() const noexcept { return listener_ ? listener_->port() : uint16_t{0}; }
     int hits() const noexcept { return hits_.load(std::memory_order_acquire); }
+    int lobbies_hits() const noexcept { return lobbies_hits_.load(std::memory_order_acquire); }
+    int live_hits() const noexcept { return live_hits_.load(std::memory_order_acquire); }
+    void set_drop_lobbies_transport(bool v) noexcept { drop_lobbies_transport_.store(v, std::memory_order_release); }
 
 private:
     void serve_loop() {
@@ -90,8 +93,14 @@ private:
         std::string body;
         std::string status = "200 OK";
         if (req.find("GET /lobbies ") != std::string::npos) {
+            lobbies_hits_.fetch_add(1, std::memory_order_acq_rel);
+            if (drop_lobbies_transport_.load(std::memory_order_acquire)) {
+                s.close();
+                return;
+            }
             body = lobbies_json_;
         } else if (req.find("GET /live ") != std::string::npos) {
+            live_hits_.fetch_add(1, std::memory_order_acq_rel);
             body = live_json_;
         } else {
             status = "404 Not Found";
@@ -117,6 +126,9 @@ private:
     std::unique_ptr<net::TcpListener> listener_;
     std::atomic<bool> stop_{false};
     std::atomic<int> hits_{0};
+    std::atomic<int> lobbies_hits_{0};
+    std::atomic<int> live_hits_{0};
+    std::atomic<bool> drop_lobbies_transport_{false};
     std::thread worker_;
 };
 
@@ -291,6 +303,60 @@ int main(int argc, char* argv[]) {
             std::this_thread::sleep_for(std::chrono::milliseconds(15));
         }
         ASSERT_TRUE(dir.snapshot().generation > gen_before);
+        dir.stop();
+        ASSERT_FALSE(dir.running());
+    } TEST_END();
+
+    TEST_CASE("LD5 LobbyDirectory offline backoff, /live transport short-circuit, refresh_now reset, and recovery") {
+        // Pure backoff ladder: 4s -> 8s -> 15s -> 30s -> 60s + +/-25% jitter, clamped [1s, 60s].
+        ASSERT_EQ(lobby_directory_backoff_ms(1u, 0.5), uint64_t{4000u});
+        ASSERT_EQ(lobby_directory_backoff_ms(2u, 0.5), uint64_t{8000u});
+        ASSERT_EQ(lobby_directory_backoff_ms(3u, 0.5), uint64_t{15000u});
+        ASSERT_EQ(lobby_directory_backoff_ms(4u, 0.5), uint64_t{30000u});
+        ASSERT_EQ(lobby_directory_backoff_ms(5u, 0.5), uint64_t{60000u});
+        ASSERT_EQ(lobby_directory_backoff_ms(50u, 0.5), uint64_t{60000u});
+        ASSERT_EQ(lobby_directory_backoff_ms(1u, 0.0), uint64_t{3000u});
+        ASSERT_EQ(lobby_directory_backoff_ms(1u, 1.0), uint64_t{5000u});
+        ASSERT_EQ(lobby_directory_backoff_ms(5u, 1.0), uint64_t{60000u});
+
+        MockDirectoryServer srv(
+            "{\"format\":1,\"count\":0,\"lobbies\":[]}",
+            "{\"count\":0,\"live\":[]}");
+        srv.set_drop_lobbies_transport(true);
+        ASSERT_TRUE(srv.port() != 0u);
+
+        LobbyDirectory dir;
+        dir.set_backoff_override_base_ms_for_test(120u);
+        ASSERT_TRUE(dir.start("http://127.0.0.1:" + std::to_string(srv.port()), 5000));
+
+        const auto wait_for = [](const std::function<bool()>& pred, int ms) {
+            const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+            while (std::chrono::steady_clock::now() < end) {
+                if (pred()) return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(15));
+            }
+            return pred();
+        };
+
+        // Wait for 2 consecutive offline transport failures; GET /live MUST be short-circuited (0 hits)!
+        ASSERT_TRUE(wait_for([&]() {
+            const auto s = dir.snapshot();
+            return s.loaded && !s.ok && s.consecutive_failures >= 2u;
+        }, 4000));
+        ASSERT_EQ(srv.live_hits(), 0);
+        ASSERT_TRUE(srv.lobbies_hits() >= 2);
+        ASSERT_FALSE(dir.snapshot().recovered_from_offline);
+
+        // Server returns; refresh_now() wakes immediately, resets backoff, sets recovered_from_offline, and polls /live.
+        srv.set_drop_lobbies_transport(false);
+        dir.refresh_now();
+        ASSERT_TRUE(wait_for([&]() {
+            const auto s = dir.snapshot();
+            return s.ok && s.consecutive_failures == 0u;
+        }, 2500));
+        ASSERT_TRUE(dir.snapshot().recovered_from_offline);
+        ASSERT_TRUE(srv.live_hits() >= 1);
+
         dir.stop();
         ASSERT_FALSE(dir.running());
     } TEST_END();

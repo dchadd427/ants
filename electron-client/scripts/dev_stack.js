@@ -898,12 +898,17 @@ function generateUserCode() {
   return `${raw.slice(0, 4)}-${raw.slice(4)}`;
 }
 
+function normalizeLoopbackAddress(addr) {
+  if (addr === '::1' || addr === '::ffff:127.0.0.1') return '127.0.0.1';
+  return addr;
+}
+
 function clientAddressOf(req) {
-  const peer = (req && req.socket && req.socket.remoteAddress) || '127.0.0.1';
-  const isLoopbackPeer = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
+  const peer = normalizeLoopbackAddress((req && req.socket && req.socket.remoteAddress) || '127.0.0.1');
+  const isLoopbackPeer = peer === '127.0.0.1';
   if (process.env.ANTS_DEV_TRUST_PROXY === '1' && isLoopbackPeer) {
     const xca = req && req.headers ? req.headers['x-client-address'] : '';
-    if (typeof xca === 'string' && xca.trim()) return xca.trim().slice(0, 64);
+    if (typeof xca === 'string' && xca.trim()) return normalizeLoopbackAddress(xca.trim().slice(0, 64));
   }
   return peer;
 }
@@ -2098,6 +2103,44 @@ function createDevHub(hubOpts) {
 </html>`;
   }
 
+  const ERROR_PAGE_CSP =
+    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+  function renderErrorHtml(title, detail) {
+    const safeTitle = escapeHtml(title || 'Sign-in error');
+    const safeDetail = detail
+      ? `<p>${escapeHtml(detail)}</p>`
+      : '<p>Return to Ants &amp; Uncles and try signing in again.</p>';
+    return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>${safeTitle} — Ants &amp; Uncles</title>
+<style>
+  body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:#0c121a; color:#eef3f8; display:flex; align-items:center; justify-content:center; min-height:100vh; text-align:center; }
+  .card { max-width:420px; background:#141d29; border:1px solid rgba(242,118,108,.48); border-radius:12px; padding:24px 32px; box-shadow:0 16px 40px rgba(0,0,0,.45); }
+  h1 { margin:0 0 8px; font-size:18px; color:#f6a868; }
+  p { margin:0; font-size:13px; color:#9eb0c4; line-height:1.45; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>${safeTitle}</h1>
+    ${safeDetail}
+  </div>
+</body>
+</html>`;
+  }
+
+  function sendErrorHtml(req, res, status, title, detail, extraHeaders = {}) {
+    sendHtml(req, res, status, renderErrorHtml(title, detail), {
+      'Content-Security-Policy': ERROR_PAGE_CSP,
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'no-referrer',
+      ...extraHeaders,
+    });
+  }
+
   function renderDoneHtml(user) {
     return `<!doctype html>
 <html lang="en">
@@ -2358,11 +2401,11 @@ function createDevHub(hubOpts) {
 
     if (pathname === '/hub/callback') {
       if (!rateLogin.take(addr)) {
-        sendHtml(req, res, 429, renderDoneHtml('Too many tries, wait a minute'));
+        sendErrorHtml(req, res, 429, 'Too many tries', 'Wait a minute and start sign-in again.');
         return true;
       }
       if (!discordCfg.enabled) {
-        sendHtml(req, res, 400, renderDoneHtml('Discord OAuth is not configured'));
+        sendErrorHtml(req, res, 400, 'Discord OAuth is not configured', 'Configure Discord credentials or use dev sign-in.');
         return true;
       }
       const errParam = parsedUrl.searchParams.get('error');
@@ -2479,21 +2522,21 @@ function createDevHub(hubOpts) {
 
     if (pathname === '/hub/login/confirm') {
       if (parsedUrl.search) {
-        sendHtml(req, res, 404, renderDoneHtml('Not found'));
+        sendErrorHtml(req, res, 404, 'Not found');
         return true;
       }
       if (req.method !== 'POST') {
-        sendHtml(req, res, 405, renderDoneHtml('Method not allowed'), { Allow: 'POST' });
+        sendErrorHtml(req, res, 405, 'Method not allowed', 'Use the confirmation form to sign in.', { Allow: 'POST' });
         return true;
       }
       if (!rateLogin.take(addr)) {
-        sendHtml(req, res, 429, renderDoneHtml('Too many tries, wait a minute'));
+        sendErrorHtml(req, res, 429, 'Too many tries', 'Wait a minute and start sign-in again.');
         return true;
       }
       const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
       const secFetchSite = typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'].trim().toLowerCase() : '';
       if (!isAllowedDevOrigin(origin, req) || (secFetchSite && secFetchSite !== 'same-origin')) {
-        sendHtml(req, res, 403, renderDoneHtml('Forbidden origin'));
+        sendErrorHtml(req, res, 403, 'Forbidden origin', 'Start sign-in directly from Ants & Uncles.');
         return true;
       }
       const rawBody = await readRequestBody(req, 512);
@@ -2517,9 +2560,14 @@ function createDevHub(hubOpts) {
         confirmEntry.codeKey === codeKey
       );
       if (!validCsrf) {
-        sendHtml(req, res, 403, renderDoneHtml('Confirmation expired or invalid'), {
-          'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`,
-        });
+        sendErrorHtml(
+          req,
+          res,
+          403,
+          'Confirmation expired or invalid',
+          'This confirmation link was already used or expired. Return to Ants & Uncles and start sign-in again.',
+          { 'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax` }
+        );
         return true;
       }
 
@@ -2527,9 +2575,14 @@ function createDevHub(hubOpts) {
       const codeEntry = desktopCodes.get(codeKey);
       desktopCodes.delete(codeKey);
       if (!codeEntry || codeEntry.exp <= nowFn() || codeEntry.addr !== addr || !desktopPolls.has(codeEntry.pollKey)) {
-        sendHtml(req, res, 400, renderDoneHtml('That login has run out'), {
-          'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`,
-        });
+        sendErrorHtml(
+          req,
+          res,
+          400,
+          'That login has run out',
+          'Return to Ants & Uncles and start sign-in again.',
+          { 'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax` }
+        );
         return true;
       }
 
@@ -2556,25 +2609,30 @@ function createDevHub(hubOpts) {
 
       const chosen = sanitizeUsername(params.get('user') || params.get('username') || '');
       if (!chosen) {
-        sendHtml(req, res, 400, renderDoneHtml('Invalid username'), {
+        sendErrorHtml(req, res, 400, 'Invalid username', 'Enter a valid username and try again.', {
           'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`,
         });
         return true;
       }
       const completed = completeDesktopPoll(codeEntry.pollKey, chosen);
-      sendHtml(
-        req,
-        res,
-        completed ? 200 : 400,
-        completed ? renderDesktopDoneHtml() : renderDoneHtml('Login expired'),
-        { 'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax` }
-      );
+      if (completed) {
+        sendHtml(req, res, 200, renderDesktopDoneHtml(), {
+          'Content-Security-Policy': ERROR_PAGE_CSP,
+          'X-Frame-Options': 'DENY',
+          'Referrer-Policy': 'no-referrer',
+          'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`,
+        });
+      } else {
+        sendErrorHtml(req, res, 400, 'Login expired', 'Return to Ants & Uncles and start sign-in again.', {
+          'Set-Cookie': `${OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`,
+        });
+      }
       return true;
     }
 
     if (pathname === '/hub/login' || pathname === '/hub/login/select') {
       if (!rateLogin.take(addr)) {
-        sendHtml(req, res, 429, renderDoneHtml('Too many tries, wait a minute'));
+        sendErrorHtml(req, res, 429, 'Too many tries', 'Wait a minute and start sign-in again.');
         return true;
       }
       const forceDevPresets = parsedUrl.searchParams.get('dev') === '1' && allowDevBypass;
@@ -2583,7 +2641,7 @@ function createDevHub(hubOpts) {
       if (req.method === 'GET' && desktopCode) {
         const secFetchSite = typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'].trim().toLowerCase() : '';
         if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
-          sendHtml(req, res, 403, renderDoneHtml('Forbidden cross-site request'));
+          sendErrorHtml(req, res, 403, 'Forbidden cross-site request', 'Open sign-in directly from Ants & Uncles.');
           return true;
         }
         pruneDesktopHandoffs();
@@ -2595,20 +2653,31 @@ function createDevHub(hubOpts) {
           codeEntry.addr !== addr ||
           !desktopPolls.has(codeEntry.pollKey)
         ) {
-          sendHtml(
-            req,
-            res,
-            400,
-            `<!doctype html><html><body style="background:#0c121a;color:#eef3f8;font-family:system-ui;display:flex;align-items:center;justify-content:center;min-height:100vh;"><div><h2>That login has run out</h2><p>Return to Ants and start sign-in again.</p></div></body></html>`
-          );
+          sendErrorHtml(req, res, 400, 'That login has run out', 'Return to Ants and start sign-in again.');
           return true;
         }
-        const confirmToken = crypto.randomBytes(16).toString('hex');
-        desktopConfirms.set(confirmToken, {
-          exp: Math.min(codeEntry.exp, nowFn() + DEV_DESKTOP_START_TTL_MS),
-          codeKey: candidateKey,
-          addr,
-        });
+        const existingToken = String(cookies[OAUTH_STATE_COOKIE] || '').trim();
+        const existingConfirm = existingToken && HEX_32_RE.test(existingToken) ? desktopConfirms.get(existingToken) : null;
+        let confirmToken = '';
+        if (
+          existingConfirm &&
+          existingConfirm.exp > nowFn() &&
+          existingConfirm.codeKey === candidateKey &&
+          existingConfirm.addr === addr
+        ) {
+          confirmToken = existingToken;
+        } else {
+          confirmToken = crypto.randomBytes(16).toString('hex');
+          desktopConfirms.set(confirmToken, {
+            exp: Math.min(codeEntry.exp, nowFn() + DEV_DESKTOP_START_TTL_MS),
+            codeKey: candidateKey,
+            addr,
+          });
+          while (desktopConfirms.size > DEV_DESKTOP_PENDING_MAX) {
+            const oldestConfirm = desktopConfirms.keys().next().value;
+            desktopConfirms.delete(oldestConfirm);
+          }
+        }
         const useDiscordOAuth = Boolean(discordCfg.enabled && !forceDevPresets);
         sendHtml(
           req,
@@ -2618,7 +2687,9 @@ function createDevHub(hubOpts) {
           {
             'Set-Cookie': `${OAUTH_STATE_COOKIE}=${confirmToken}; Path=/; Max-Age=300; HttpOnly; SameSite=Lax`,
             'X-Frame-Options': 'DENY',
-            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+            'Referrer-Policy': 'no-referrer',
+            'Content-Security-Policy':
+              "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self' https://discord.com; frame-ancestors 'none'",
           }
         );
         return true;
@@ -2646,23 +2717,23 @@ function createDevHub(hubOpts) {
 
       if (req.method === 'POST') {
         if (!allowDevBypass) {
-          sendHtml(req, res, 403, renderDoneHtml('Dev preset login is disabled when Discord OAuth is configured'));
+          sendErrorHtml(req, res, 403, 'Dev preset login is disabled', 'Sign in with Discord instead.');
           return true;
         }
         const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
         if (!isAllowedDevOrigin(origin, req)) {
-          sendHtml(req, res, 403, renderDoneHtml('Forbidden origin'));
+          sendErrorHtml(req, res, 403, 'Forbidden origin', 'Start sign-in from the local Ants & Uncles page.');
           return true;
         }
         const body = await readRequestBody(req, 4096);
         const params = new URLSearchParams(body);
         if (params.get('desktop')) {
-          sendHtml(req, res, 400, renderDoneHtml('Use /hub/login/confirm for desktop sign-in'));
+          sendErrorHtml(req, res, 400, 'Invalid sign-in route', 'Use /hub/login/confirm for desktop sign-in.');
           return true;
         }
         const chosen = sanitizeUsername(params.get('user') || params.get('username') || '');
         if (!chosen) {
-          sendHtml(req, res, 400, renderDoneHtml('Invalid username'));
+          sendErrorHtml(req, res, 400, 'Invalid username', 'Enter a valid username and try again.');
           return true;
         }
         const sessionToken = createSessionForUser(chosen, 'web');
@@ -2677,7 +2748,7 @@ function createDevHub(hubOpts) {
       }
 
       if (!allowDevBypass) {
-        sendHtml(req, res, 403, renderDoneHtml('Dev preset login is disabled when Discord OAuth is configured'));
+        sendErrorHtml(req, res, 403, 'Dev preset login is disabled', 'Sign in with Discord instead.');
         return true;
       }
       sendHtml(req, res, 200, renderLoginHtml(currentUser));
@@ -2966,7 +3037,13 @@ async function main() {
     ) {
       if (serveStaticFile(res, path.join(REPO_ROOT, 'web', p.slice(1)))) return;
     }
-    if (p === '/src/themes.js' || p === '/src/lobby_pool.js' || p === '/src/lobby_teams.js' || p === '/src/map_catalog.js') {
+    if (
+      p === '/src/themes.js' ||
+      p === '/src/lobby_pool.js' ||
+      p === '/src/lobby_teams.js' ||
+      p === '/src/map_catalog.js' ||
+      p === '/src/hub_reconnect.js'
+    ) {
       if (serveStaticFile(res, path.join(ELECTRON_DIR, 'src', p.slice('/src/'.length)))) return;
     }
     if (p.startsWith('/mapmaker_atlas_3d/')) {

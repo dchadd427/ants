@@ -3,6 +3,7 @@
 // loopback Discord desktop handoff + authenticated /hub/ws chat & presence + logout.
 
 #include "ants_app/hub_client.hpp"
+#include "ants_app/hub_chat_panel_3d.hpp"
 #include "ants_net/tcp.hpp"
 #include "ants_net/ws.hpp"
 #include "../common/test_assert.hpp"
@@ -74,7 +75,16 @@ public:
     uint16_t port() const noexcept { return listener_ ? listener_->port() : uint16_t{0}; }
     bool saw_origin_or_cookie() const noexcept { return saw_origin_or_cookie_.load(std::memory_order_acquire); }
     int logout_count() const noexcept { return logout_count_.load(std::memory_order_acquire); }
+    int logout_nonempty_count() const noexcept { return logout_nonempty_count_.load(std::memory_order_acquire); }
     int authed_ws_count() const noexcept { return authed_ws_count_.load(std::memory_order_acquire); }
+    int ws_accept_count() const noexcept { return ws_accept_count_.load(std::memory_order_acquire); }
+    int me_count() const noexcept { return me_count_.load(std::memory_order_acquire); }
+    void set_poll_force_status(int status) noexcept { poll_force_status_.store(status, std::memory_order_release); }
+    void set_start_expires_in(int sec) noexcept { start_expires_in_.store(sec, std::memory_order_release); }
+    void set_ws_reject_upgrade(bool v) noexcept { ws_reject_upgrade_.store(v, std::memory_order_release); }
+    void set_ws_close_immediately(bool v) noexcept { ws_close_immediately_.store(v, std::memory_order_release); }
+    void set_ws_ignore_pings(bool v) noexcept { ws_ignore_pings_.store(v, std::memory_order_release); }
+    void set_me_fail_once(bool v) noexcept { me_fail_once_.store(v, std::memory_order_release); }
     std::string last_here_frame() const {
         std::lock_guard<std::mutex> lk(mu_);
         return last_here_frame_;
@@ -137,6 +147,12 @@ private:
         const bool has_bearer = headers.find(std::string("Authorization: Bearer ") + kSessionToken) != std::string::npos;
 
         if (headers.find("GET /hub/ws ") != std::string::npos) {
+            if (ws_reject_upgrade_.load(std::memory_order_acquire)) {
+                const std::string rej = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                send_all(*s, reinterpret_cast<const uint8_t*>(rej.data()), rej.size(), stop_);
+                s->close();
+                return;
+            }
             const size_t kpos = headers.find("Sec-WebSocket-Key: ");
             if (kpos == std::string::npos) return;
             const size_t kend = headers.find("\r\n", kpos);
@@ -148,7 +164,13 @@ private:
                 "Connection: Upgrade\r\n"
                 "Sec-WebSocket-Accept: " + accept + "\r\n\r\n";
             if (!send_all(*s, reinterpret_cast<const uint8_t*>(upgrade.data()), upgrade.size(), stop_)) return;
+            ws_accept_count_.fetch_add(1, std::memory_order_acq_rel);
             if (has_bearer) authed_ws_count_.fetch_add(1, std::memory_order_acq_rel);
+
+            if (ws_close_immediately_.load(std::memory_order_acquire)) {
+                s->close();
+                return;
+            }
 
             const std::string welcome = has_bearer
                 ? "{\"t\":\"welcome\",\"you\":{\"name\":\"DChadd\",\"mod\":true},\"online\":3,\"history\":[{\"who\":\"Alice\",\"text\":\"Welcome!\",\"ts\":1700000000}]}"
@@ -179,8 +201,10 @@ private:
                         in.erase(in.begin(), in.begin() + static_cast<std::ptrdiff_t>(pos + 4u + plen));
                         if (op == 0x8u) return;
                         if (op == 0x9u) {
-                            const auto pong = net::ws_encode_frame(net::WsOpcode::Pong, reinterpret_cast<const uint8_t*>(payload.data()), payload.size());
-                            send_all(*s, pong.data(), pong.size(), stop_);
+                            if (!ws_ignore_pings_.load(std::memory_order_acquire)) {
+                                const auto pong = net::ws_encode_frame(net::WsOpcode::Pong, reinterpret_cast<const uint8_t*>(payload.data()), payload.size());
+                                send_all(*s, pong.data(), pong.size(), stop_);
+                            }
                         } else if (op == 0x1u) {
                             AppJson msg;
                             if (parse_app_json(payload, msg) && msg.is_object()) {
@@ -216,25 +240,47 @@ private:
         std::string status = "200 OK";
         std::string body = "{}";
         if (headers.find("POST /hub/desktop/start ") != std::string::npos) {
-            body = "{\"login_url\":\"http://127.0.0.1:" + std::to_string(port()) + "/hub/login?desktop=code123\",\"poll_token\":\"poll_secret_1\",\"user_code\":\"ABCD-2345\",\"expires_in\":300}";
+            body = "{\"login_url\":\"http://127.0.0.1:" + std::to_string(port()) + "/hub/login?desktop=code123\",\"poll_token\":\"poll_secret_1\",\"user_code\":\"ABCD-2345\",\"expires_in\":" + std::to_string(start_expires_in_.load(std::memory_order_acquire)) + "}";
         } else if (headers.find("POST /hub/desktop/poll ") != std::string::npos) {
-            const int n = poll_count_.fetch_add(1, std::memory_order_acq_rel);
-            if (n == 0) {
-                body = "{\"done\":false}";
+            const int forced = poll_force_status_.load(std::memory_order_acquire);
+            if (forced == 403) {
+                status = "403 Forbidden";
+                body = "{\"error\":\"address\"}";
+            } else if (forced == 500) {
+                status = "500 Internal Server Error";
+                body = "{\"error\":\"busy\"}";
             } else {
-                body = std::string("{\"done\":true,\"token\":\"") + kSessionToken +
-                       "\",\"you\":{\"name\":\"DChadd\",\"role\":\"mod\"},\"play\":{\"name\":\"DChadd\",\"pass\":\"" + kPlayPass + "\"}}";
+                const int n = poll_count_.fetch_add(1, std::memory_order_acq_rel);
+                if (n == 0) {
+                    body = "{\"done\":false}";
+                } else {
+                    body = std::string("{\"done\":true,\"token\":\"") + kSessionToken +
+                           "\",\"you\":{\"name\":\"DChadd\",\"role\":\"mod\"},\"play\":{\"name\":\"DChadd\",\"pass\":\"" + kPlayPass + "\"}}";
+                }
             }
         } else if (headers.find("GET /hub/desktop/me ") != std::string::npos) {
-            if (!has_bearer) {
+            me_count_.fetch_add(1, std::memory_order_acq_rel);
+            if (me_fail_once_.exchange(false, std::memory_order_acq_rel)) {
+                status = "503 Service Unavailable";
+                body = "{\"error\":\"busy\"}";
+            } else if (!has_bearer) {
                 status = "401 Unauthorized";
                 body = "{\"error\":\"unauthorized\"}";
             } else {
                 body = std::string("{\"you\":{\"name\":\"DChadd\",\"mod\":true},\"play\":{\"name\":\"DChadd\",\"pass\":\"") + kPlayPass + "\"}}";
             }
         } else if (headers.find("POST /hub/desktop/logout ") != std::string::npos) {
-            if (has_bearer) logout_count_.fetch_add(1, std::memory_order_acq_rel);
-            body = "{\"ok\":true}";
+            const bool cl_zero = lower.find("\r\ncontent-length: 0\r\n") != std::string::npos ||
+                                 lower.rfind("\r\ncontent-length: 0") == lower.size() - 19u;
+            const bool has_body = (req.size() > hdr_end + 4u);
+            if (!cl_zero || has_body) {
+                logout_nonempty_count_.fetch_add(1, std::memory_order_acq_rel);
+                status = "400 Bad Request";
+                body = "{\"error\":\"body\"}";
+            } else {
+                if (has_bearer) logout_count_.fetch_add(1, std::memory_order_acq_rel);
+                body = "{\"ok\":true}";
+            }
         } else {
             status = "404 Not Found";
             body = "{\"error\":\"not_found\"}";
@@ -253,7 +299,16 @@ private:
     std::atomic<bool> saw_origin_or_cookie_{false};
     std::atomic<int> poll_count_{0};
     std::atomic<int> logout_count_{0};
+    std::atomic<int> logout_nonempty_count_{0};
     std::atomic<int> authed_ws_count_{0};
+    std::atomic<int> ws_accept_count_{0};
+    std::atomic<int> me_count_{0};
+    std::atomic<int> poll_force_status_{0};
+    std::atomic<int> start_expires_in_{300};
+    std::atomic<bool> ws_reject_upgrade_{false};
+    std::atomic<bool> ws_close_immediately_{false};
+    std::atomic<bool> ws_ignore_pings_{false};
+    std::atomic<bool> me_fail_once_{false};
     mutable std::mutex mu_;
     std::string last_here_frame_;
     std::thread worker_;
@@ -447,9 +502,10 @@ int main(int argc, char* argv[]) {
         hub.send_presence(HubPresence{"wait", "TREASURE.LVL", 1, true});
         ASSERT_TRUE(wait_for([&]() { return srv.last_here_frame().find("\"at\":\"wait\"") != std::string::npos; }, 3000));
 
-        // 5. Logout revokes server session, wipes token file, and returns to guest state.
+        // 5. Logout revokes server session with Content-Length: 0 empty body, wipes token file, and returns to guest state.
         hub.logout();
         ASSERT_TRUE(wait_for([&]() { return !hub.signed_in() && srv.logout_count() >= 1; }, 4000));
+        ASSERT_EQ(srv.logout_nonempty_count(), 0);
         ASSERT_FALSE(hub_token_store_load(token_path, stored));
 
         hub.stop();
@@ -511,6 +567,220 @@ int main(int argc, char* argv[]) {
 
         std::error_code ec;
         fs::remove_all(fs::path(base_path).parent_path(), ec);
+    } TEST_END();
+
+    TEST_CASE("HC6 Backoff ladder, jitter bounds, do_poll_login 403 fail-fast and expiry timeout") {
+        // 1. Polite capped backoff ladder: 2s -> 4s -> 8s -> 15s -> 30s -> 60s + +/-25% jitter, never gives up.
+        ASSERT_EQ(hub_ws_backoff_ms(0u, 0.5), uint64_t{2000u});
+        ASSERT_EQ(hub_ws_backoff_ms(1u, 0.5), uint64_t{4000u});
+        ASSERT_EQ(hub_ws_backoff_ms(2u, 0.5), uint64_t{8000u});
+        ASSERT_EQ(hub_ws_backoff_ms(3u, 0.5), uint64_t{15000u});
+        ASSERT_EQ(hub_ws_backoff_ms(4u, 0.5), uint64_t{30000u});
+        ASSERT_EQ(hub_ws_backoff_ms(5u, 0.5), uint64_t{60000u});
+        ASSERT_EQ(hub_ws_backoff_ms(60u, 0.5), uint64_t{60000u});
+        ASSERT_EQ(hub_ws_backoff_ms(0u, 0.0), uint64_t{1500u});
+        ASSERT_EQ(hub_ws_backoff_ms(0u, 1.0), uint64_t{2500u});
+        ASSERT_EQ(hub_ws_backoff_ms(5u, 0.0), uint64_t{45000u});
+        ASSERT_EQ(hub_ws_backoff_ms(5u, 1.0), uint64_t{60000u});
+
+        const auto wait_for = [](const std::function<bool()>& pred, int ms) {
+            const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+            while (std::chrono::steady_clock::now() < end) {
+                if (pred()) return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(15));
+            }
+            return pred();
+        };
+
+        // 2. Permanent HTTP 403 on /hub/desktop/poll fails login immediately (no infinite polling).
+        {
+            MockHubServer srv;
+            srv.set_poll_force_status(403);
+            const std::string token_path = make_temp_token_path();
+            HubClient hub;
+            hub.set_token_store_path(token_path);
+            hub.set_url_opener([](const std::string&) { return true; });
+            ASSERT_TRUE(hub.start("http://127.0.0.1:" + std::to_string(srv.port())));
+            ASSERT_TRUE(hub.start_discord_login());
+            ASSERT_TRUE(wait_for([&]() {
+                return hub.snapshot().login.status == HubLoginStatus::Failed;
+            }, 5000));
+            ASSERT_FALSE(hub.snapshot().login.error.empty());
+            hub.stop();
+            std::error_code ec;
+            fs::remove_all(fs::path(token_path).parent_path(), ec);
+        }
+
+        // 3. Transient HTTP 500 on /hub/desktop/poll enforces login_expires_steady_ms_ instead of looping forever.
+        {
+            MockHubServer srv;
+            srv.set_poll_force_status(500);
+            srv.set_start_expires_in(1);
+            const std::string token_path = make_temp_token_path();
+            HubClient hub;
+            hub.set_token_store_path(token_path);
+            hub.set_url_opener([](const std::string&) { return true; });
+            ASSERT_TRUE(hub.start("http://127.0.0.1:" + std::to_string(srv.port())));
+            ASSERT_TRUE(hub.start_discord_login());
+            ASSERT_TRUE(wait_for([&]() {
+                return hub.snapshot().login.status == HubLoginStatus::Failed;
+            }, 5000));
+            ASSERT_TRUE(hub.snapshot().login.error.find("timed out") != std::string::npos);
+            hub.stop();
+            std::error_code ec;
+            fs::remove_all(fs::path(token_path).parent_path(), ec);
+        }
+    } TEST_END();
+
+    TEST_CASE("HC7 Persistent WS reconnect, stability window, liveness watchdog, reconnect_now, and zero offline busy-spin") {
+        const auto wait_for = [](const std::function<bool()>& pred, int ms) {
+            const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+            while (std::chrono::steady_clock::now() < end) {
+                if (pred()) return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(15));
+            }
+            return pred();
+        };
+
+        // 1. Offline with presence_dirty_ = true sleeps cleanly (no 100% CPU busy-spin) and backs off.
+        {
+            uint16_t closed_port = 0u;
+            {
+                auto tmp = net::TcpListener::listen(0, true);
+                ASSERT_TRUE(tmp != nullptr);
+                closed_port = tmp->port();
+            }
+            const std::string token_path = make_temp_token_path();
+            HubClient hub;
+            hub.set_token_store_path(token_path);
+            hub.send_presence(HubPresence{"look", "", 0, false});
+            ASSERT_TRUE(hub.start("http://127.0.0.1:" + std::to_string(closed_port)));
+            ASSERT_TRUE(wait_for([&]() { return hub.snapshot().reconnect_attempt >= 1u; }, 3000));
+            const uint64_t iters_before = hub.worker_iterations_for_test();
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            const uint64_t iters_after = hub.worker_iterations_for_test();
+            ASSERT_TRUE(iters_after - iters_before < 15u);
+            ASSERT_TRUE(hub.snapshot().next_retry_steady_ms > 0u);
+            hub.stop();
+            std::error_code ec;
+            fs::remove_all(fs::path(token_path).parent_path(), ec);
+        }
+
+        // 2. reconnect_now() wakes sleeping worker immediately; immediate close after HTTP 101 does NOT reset backoff.
+        {
+            MockHubServer srv;
+            srv.set_ws_reject_upgrade(true);
+            const std::string token_path = make_temp_token_path();
+            HubClient hub;
+            hub.set_token_store_path(token_path);
+            HubClient::WsTimings timings{};
+            timings.ping_interval_ms = 80u;
+            timings.liveness_timeout_ms = 240u;
+            timings.stability_window_ms = 500u;
+            timings.min_wake_gap_ms = 10u;
+            timings.backoff_override_base_ms = 4000u;  // long sleep so only reconnect_now() can wake fast
+            hub.set_ws_timings_for_test(timings);
+
+            ASSERT_TRUE(hub.start("http://127.0.0.1:" + std::to_string(srv.port())));
+            ASSERT_TRUE(wait_for([&]() {
+                const auto s = hub.snapshot();
+                return s.ws_status == HubWsStatus::Disconnected && s.reconnect_attempt >= 1u;
+            }, 3000));
+
+            // Server returns; reconnect_now() wakes immediately without waiting 4s!
+            srv.set_ws_reject_upgrade(false);
+            hub.reconnect_now();
+            ASSERT_TRUE(wait_for([&]() {
+                const auto s = hub.snapshot();
+                return s.ws_status == HubWsStatus::Connected && s.online_count == 2;
+            }, 1500));
+            hub.stop();
+            std::error_code ec;
+            fs::remove_all(fs::path(token_path).parent_path(), ec);
+        }
+
+        // 3. Immediate close after HTTP 101 keeps climbing reconnect_attempt (never resets before stability window).
+        {
+            MockHubServer srv;
+            srv.set_ws_close_immediately(true);
+            const std::string token_path = make_temp_token_path();
+            HubClient hub;
+            hub.set_token_store_path(token_path);
+            HubClient::WsTimings timings{};
+            timings.stability_window_ms = 2000u;
+            timings.backoff_override_base_ms = 30u;
+            hub.set_ws_timings_for_test(timings);
+
+            ASSERT_TRUE(hub.start("http://127.0.0.1:" + std::to_string(srv.port())));
+            ASSERT_TRUE(wait_for([&]() { return hub.snapshot().reconnect_attempt >= 3u; }, 4000));
+            ASSERT_TRUE(srv.ws_accept_count() >= 3);
+            hub.stop();
+            std::error_code ec;
+            fs::remove_all(fs::path(token_path).parent_path(), ec);
+        }
+
+        // 4. Silent half-open drop (server ignores pings without closing TCP): watchdog disconnects,
+        //    clears stale online_count, and auto-reconnects; signed-in reconnect without play_pass refreshes /me.
+        {
+            MockHubServer srv;
+            srv.set_ws_ignore_pings(true);
+            srv.set_me_fail_once(true);
+            const std::string token_path = make_temp_token_path();
+            const std::string origin = "http://127.0.0.1:" + std::to_string(srv.port());
+            ASSERT_TRUE(hub_token_store_save_for_origin(token_path, origin, MockHubServer::kSessionToken));
+
+            HubClient hub;
+            hub.set_token_store_path(token_path);
+            HubClient::WsTimings timings{};
+            timings.ping_interval_ms = 80u;
+            timings.liveness_timeout_ms = 220u;
+            timings.stability_window_ms = 1000u;
+            timings.backoff_override_base_ms = 40u;
+            hub.set_ws_timings_for_test(timings);
+
+            ASSERT_TRUE(hub.start(origin));
+            ASSERT_TRUE(wait_for([&]() { return srv.ws_accept_count() >= 2; }, 4000));
+            ASSERT_TRUE(wait_for([&]() { return hub.play_pass().valid() && srv.me_count() >= 2; }, 4000));
+            hub.stop();
+            std::error_code ec;
+            fs::remove_all(fs::path(token_path).parent_path(), ec);
+        }
+    } TEST_END();
+
+    TEST_CASE("HC8 HubChatPanel3D shows Offline status bar and clickable Retry button even when chat history exists") {
+        ui_3d::HubChatPanel3D panel;
+        panel.set_messages({
+            ui_3d::HubChatLineView{"1", "12:00", "Alice", "Hello lobby!", ui_3d::HubClientPlatform::Desktop, false, true, false},
+            ui_3d::HubChatLineView{"2", "12:01", "Bob", "Ready to play", ui_3d::HubClientPlatform::Web, false, true, false},
+        });
+        int retries = 0;
+        ui_3d::HubAccountView acct{};
+        acct.signed_in = true;
+        acct.display_name = "DChadd";
+        acct.hub_connected = false;
+        acct.connection_status = "Offline - Reconnecting...";
+        acct.retry_in_ms = 4000u;
+        acct.on_retry_reconnect = [&retries]() { ++retries; };
+        panel.set_account(acct);
+
+        const LayoutRect bounds{0, 0, 380, 440};
+        const ui_3d::HubChatPanelLayout lay =
+            ui_3d::HubChatPanel3D::compute_layout(bounds, ui_3d::HubChatPanelStyle::DockedCard, true, false, true);
+        ASSERT_TRUE(lay.offline_bar.w > 0 && lay.offline_bar.h > 0);
+        ASSERT_TRUE(lay.retry_btn.w > 0 && lay.retry_btn.h > 0);
+
+        const int32_t cx = lay.retry_btn.x + lay.retry_btn.w / 2;
+        const int32_t cy = lay.retry_btn.y + lay.retry_btn.h / 2;
+        ASSERT_TRUE(panel.on_mouse_down(cx, cy, SDL_BUTTON_LEFT, bounds, ui_3d::HubChatPanelStyle::DockedCard));
+        (void)panel.on_mouse_up(cx, cy, SDL_BUTTON_LEFT, bounds, ui_3d::HubChatPanelStyle::DockedCard);
+        ASSERT_EQ(retries, 1);
+
+        // Once connected, offline_bar / retry_btn are absent and clicking there does not fire retry.
+        acct.hub_connected = true;
+        panel.set_account(acct);
+        (void)panel.on_mouse_down(cx, cy, SDL_BUTTON_LEFT, bounds, ui_3d::HubChatPanelStyle::DockedCard);
+        (void)panel.on_mouse_up(cx, cy, SDL_BUTTON_LEFT, bounds, ui_3d::HubChatPanelStyle::DockedCard);
+        ASSERT_EQ(retries, 1);
     } TEST_END();
 
     std::cout << "\nhub client: " << g_test_count << " tests, " << g_assert_count << " assertions, " << g_test_failures << " failures\n";

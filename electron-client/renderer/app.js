@@ -345,7 +345,17 @@
     wsConnected: false,
     wsAuthenticated: false,
     wsReconnectTimer: null,
-    wsBackoffMs: 1500,
+    wsConnectTimer: null,
+    wsLivenessTimer: null,
+    wsStabilityTimer: null,
+    wsBackoffAttempt: 0,
+    wsBackoffMs: 2000,
+    wsLastRxAt: 0,
+    wsConnectStartedAt: 0,
+    wsNextRetryAt: 0,
+    wsRetryStatusTimer: null,
+    wsSawWelcome: false,
+    wsController: null,
     wsPingTimer: null,
     wsPingSentAt: 0,
     myPingMs: null,
@@ -360,6 +370,12 @@
     mobileTab: 'games',
     mobileChatUnread: 0,
     pollTimer: null,
+    pollScheduler: null,
+    pollInFlight: false,
+    pollPendingImmediate: false,
+    pollConsecutiveFailures: 0,
+    pollSawOffline: false,
+    lastWakeAt: 0,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -1215,7 +1231,46 @@
   }
 
   // ==================== HUB POLLING & RENDERING ====================
-  async function pollHubState() {
+  const HUB_RECONNECT_WS_LADDER = [2000, 4000, 8000, 15000, 30000, 60000];
+  const HUB_RECONNECT_POLL_LADDER = [4000, 8000, 15000, 30000, 60000];
+  const HUB_WS_CONNECT_TIMEOUT_MS = 15000;
+  const HUB_WS_LIVENESS_TIMEOUT_MS = 45000;
+  const HUB_WS_STABILITY_WINDOW_MS = 10000;
+  const HUB_MIN_WAKE_GAP_MS = 1000;
+
+  function hubReconnectRandomUnit() {
+    if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+      const buf = new Uint32Array(1);
+      window.crypto.getRandomValues(buf);
+      return buf[0] / 0x100000000;
+    }
+    return 0.5;
+  }
+
+  function hubReconnectJitter(baseMs) {
+    const u = hubReconnectRandomUnit();
+    const factor = 0.75 + 0.5 * u;
+    return Math.max(1000, Math.min(60000, Math.round(baseMs * factor)));
+  }
+
+  function computeHubWsDelayMs(attempt) {
+    if (window.AntsHubReconnect && typeof window.AntsHubReconnect.computeWsBackoffMs === 'function') {
+      return window.AntsHubReconnect.computeWsBackoffMs(attempt);
+    }
+    const idx = Math.min(Math.max(0, Math.floor(attempt || 0)), HUB_RECONNECT_WS_LADDER.length - 1);
+    return hubReconnectJitter(HUB_RECONNECT_WS_LADDER[idx]);
+  }
+
+  function computeHubPollDelayMs(consecutiveFailures) {
+    if (window.AntsHubReconnect && typeof window.AntsHubReconnect.computePollBackoffMs === 'function') {
+      return window.AntsHubReconnect.computePollBackoffMs(consecutiveFailures, POLL_INTERVAL_MS);
+    }
+    if (!consecutiveFailures || consecutiveFailures <= 0) return POLL_INTERVAL_MS;
+    const idx = Math.min(Math.floor(consecutiveFailures) - 1, HUB_RECONNECT_POLL_LADDER.length - 1);
+    return hubReconnectJitter(HUB_RECONNECT_POLL_LADDER[idx]);
+  }
+
+  async function pollHubStateOnce() {
     try {
       const result = await platform.fetchHubState();
       const lobbies = Array.isArray(result.lobbies) ? result.lobbies : [];
@@ -1244,6 +1299,89 @@
     renderSidebarPlayers();
     updateNavStats();
     updateProfileHeader();
+    return { online: Boolean(state.hub.online) };
+  }
+
+  function ensurePollScheduler() {
+    if (state.pollScheduler) return state.pollScheduler;
+    if (window.AntsHubReconnect && typeof window.AntsHubReconnect.createPollScheduler === 'function') {
+      state.pollScheduler = window.AntsHubReconnect.createPollScheduler({
+        pollFn: pollHubStateOnce,
+        baseIntervalMs: POLL_INTERVAL_MS,
+        onRecovery: () => wakeOnlineConnections('http-recovery'),
+      });
+      return state.pollScheduler;
+    }
+    const scheduleNext = (delayMs) => {
+      if (state.pollTimer) {
+        clearTimeout(state.pollTimer);
+        state.pollTimer = null;
+      }
+      state.pollTimer = setTimeout(() => {
+        state.pollTimer = null;
+        runFallbackPoll();
+      }, delayMs);
+    };
+    const runFallbackPoll = async () => {
+      if (state.pollInFlight) {
+        state.pollPendingImmediate = true;
+        return null;
+      }
+      if (state.pollTimer) {
+        clearTimeout(state.pollTimer);
+        state.pollTimer = null;
+      }
+      state.pollInFlight = true;
+      let online = false;
+      try {
+        const res = await pollHubStateOnce();
+        online = Boolean(res && res.online);
+      } catch (_err) {
+        online = false;
+      } finally {
+        state.pollInFlight = false;
+      }
+      if (online) {
+        const recovered = state.pollConsecutiveFailures > 0 || state.pollSawOffline;
+        state.pollConsecutiveFailures = 0;
+        state.pollSawOffline = false;
+        if (recovered) wakeOnlineConnections('http-recovery');
+      } else {
+        state.pollConsecutiveFailures += 1;
+        state.pollSawOffline = true;
+      }
+      if (state.pollPendingImmediate) {
+        state.pollPendingImmediate = false;
+        scheduleNext(0);
+      } else {
+        scheduleNext(computeHubPollDelayMs(state.pollConsecutiveFailures));
+      }
+      return { online };
+    };
+    state.pollScheduler = {
+      start: () => runFallbackPoll(),
+      stop: () => {
+        if (state.pollTimer) {
+          clearTimeout(state.pollTimer);
+          state.pollTimer = null;
+        }
+      },
+      wake: (opts) => {
+        state.pollConsecutiveFailures = 0;
+        if (opts && opts.force) return runFallbackPoll();
+        return runFallbackPoll();
+      },
+      triggerNow: () => runFallbackPoll(),
+    };
+    return state.pollScheduler;
+  }
+
+  function startHubPolling() {
+    return ensurePollScheduler().start();
+  }
+
+  function pollHubState() {
+    return ensurePollScheduler().triggerNow();
   }
 
   function updateNavStats() {
@@ -3554,31 +3692,120 @@
     else feed.scrollTop = feed.scrollHeight;
   }
 
-  function disconnectGlobalChat() {
+  function clearGlobalChatStatusCountdown() {
+    if (state.wsRetryStatusTimer) {
+      clearInterval(state.wsRetryStatusTimer);
+      state.wsRetryStatusTimer = null;
+    }
+  }
+
+  function renderGlobalChatStatus(mode, nextRetryAt) {
+    const statusEl = $('globalChatStatus');
+    if (!statusEl) return;
+    clearGlobalChatStatusCountdown();
+    const isRetryable = mode === 'reconnecting' || mode === 'offline';
+    statusEl.dataset.retryable = isRetryable ? '1' : '0';
+    statusEl.style.cursor = isRetryable ? 'pointer' : '';
+    if (isRetryable) {
+      statusEl.setAttribute('role', 'button');
+      statusEl.setAttribute('tabindex', '0');
+      statusEl.title = 'Click to reconnect now';
+    } else {
+      statusEl.removeAttribute('role');
+      statusEl.removeAttribute('tabindex');
+      statusEl.title = '';
+    }
+    if (mode === 'connected') {
+      statusEl.textContent = 'Connected';
+      return;
+    }
+    if (mode === 'connecting') {
+      statusEl.textContent = 'Connecting...';
+      return;
+    }
+    const updateCountdown = () => {
+      const remainMs = typeof nextRetryAt === 'number' && nextRetryAt > 0 ? Math.max(0, nextRetryAt - Date.now()) : 0;
+      const remainSec = Math.ceil(remainMs / 1000);
+      if (mode === 'offline') {
+        statusEl.textContent = remainSec > 0 ? `Offline (${remainSec}s) · Retry` : 'Offline · Retry';
+      } else {
+        statusEl.textContent = remainSec > 0 ? `Reconnecting (${remainSec}s) · Retry` : 'Reconnecting... · Retry';
+      }
+    };
+    updateCountdown();
+    if (typeof nextRetryAt === 'number' && nextRetryAt > Date.now()) {
+      state.wsRetryStatusTimer = setInterval(() => {
+        if (state.wsConnected || !state.wsNextRetryAt) {
+          clearGlobalChatStatusCountdown();
+          return;
+        }
+        updateCountdown();
+      }, 1000);
+    }
+  }
+
+  function clearHubWsTimers() {
     if (state.wsReconnectTimer) { clearTimeout(state.wsReconnectTimer); state.wsReconnectTimer = null; }
+    if (state.wsConnectTimer) { clearTimeout(state.wsConnectTimer); state.wsConnectTimer = null; }
     if (state.wsPingTimer) { clearInterval(state.wsPingTimer); state.wsPingTimer = null; }
+    if (state.wsLivenessTimer) { clearTimeout(state.wsLivenessTimer); state.wsLivenessTimer = null; }
+    if (state.wsStabilityTimer) { clearTimeout(state.wsStabilityTimer); state.wsStabilityTimer = null; }
+    clearGlobalChatStatusCountdown();
+  }
+
+  function disconnectGlobalChat() {
+    clearHubWsTimers();
+    if (state.wsController) {
+      state.wsController.disconnect();
+    }
     if (state.ws) {
       try { state.ws.onopen = state.ws.onmessage = state.ws.onclose = state.ws.onerror = null; state.ws.close(); } catch (_err) {}
       state.ws = null;
     }
     state.wsConnected = false;
     state.wsAuthenticated = false;
+    state.wsSawWelcome = false;
+    state.wsNextRetryAt = 0;
+  }
+
+  function clearOnlinePresenceOnDisconnect() {
+    state.wsConnected = false;
+    state.wsAuthenticated = false;
+    state.wsSawWelcome = false;
+    state.discordUser = null;
+    state.onlineCount = 0;
+    state.onlinePlayers = [];
+    renderSidebarPlayers();
+    updateProfileHeader();
+    updateNavStats();
   }
 
   function scheduleChatReconnect() {
     if (state.wsReconnectTimer) return;
-    const wait = state.wsBackoffMs;
-    state.wsBackoffMs = Math.min(30000, Math.floor(state.wsBackoffMs * 1.6));
-    state.wsReconnectTimer = setTimeout(() => { state.wsReconnectTimer = null; connectGlobalChat(); }, wait);
+    const wait = computeHubWsDelayMs(state.wsBackoffAttempt);
+    state.wsBackoffAttempt += 1;
+    state.wsBackoffMs = wait;
+    state.wsNextRetryAt = Date.now() + wait;
+    renderGlobalChatStatus(navigator.onLine === false ? 'offline' : 'reconnecting', state.wsNextRetryAt);
+    state.wsReconnectTimer = setTimeout(() => {
+      state.wsReconnectTimer = null;
+      state.wsNextRetryAt = 0;
+      connectGlobalChat();
+    }, wait);
+  }
+
+  function sendHubPingOn(ws) {
+    const target = ws || state.ws;
+    if (target && target.readyState === WebSocket.OPEN) {
+      state.wsPingSentAt = Date.now();
+      try {
+        target.send(JSON.stringify({ t: 'ping', ts: state.wsPingSentAt }));
+      } catch (_err) {}
+    }
   }
 
   function sendHubPing() {
-    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-      state.wsPingSentAt = Date.now();
-      try {
-        state.ws.send(JSON.stringify({ t: 'ping', ts: state.wsPingSentAt }));
-      } catch (_err) {}
-    }
+    sendHubPingOn(state.ws);
   }
 
   function sendCustomPresence(patch, force) {
@@ -3628,220 +3855,360 @@
     sendCustomPresence({ at: 'look' }, force);
   }
 
+  function handleGlobalChatMessage(msg) {
+    if (msg.t === 'pong') {
+      const sent = typeof msg.ts === 'number' && msg.ts > 0 ? msg.ts : state.wsPingSentAt;
+      if (sent > 0) {
+        const rtt = Math.max(0, Math.min(9999, Math.round(Date.now() - sent)));
+        const prev = state.myPingMs;
+        state.myPingMs = rtt;
+        if (prev === null || Math.abs(rtt - prev) >= 5) {
+          sendHubPresence(true);
+        }
+        renderSidebarPlayers();
+      }
+      return;
+    }
+
+    if (msg.t === 'welcome') {
+      state.wsAuthenticated = Boolean(msg.you && msg.you.name);
+      if (state.wsAuthenticated) {
+        const base = platform.normalizeServerUrl(state.settings.serverUrl);
+        const pic = msg.you.pic || msg.you.avatar || '';
+        const avatarUrl = resolveSafeAvatarUrl(pic, base);
+        state.discordUser = { name: msg.you.name, role: msg.you.role || 'none', avatarUrl };
+        modalsCtrl.closeUsernameModal();
+      } else {
+        state.discordUser = null;
+      }
+      if (typeof msg.online === 'number') state.onlineCount = msg.online;
+      if (Array.isArray(msg.history)) {
+        state.globalChatLines = [];
+        for (const h of msg.history.slice(-50)) {
+          if (h && typeof h.text === 'string') {
+            appendGlobalChatLine(
+              h.who || h.name || 'Player',
+              h.text,
+              h.sys ? 'sys' : h.mod ? 'gold' : '',
+              typeof h.at === 'number' ? h.at * 1000 : Date.now(),
+              true,
+              {
+                id: h.id,
+                role: h.role || '',
+                mod: Boolean(h.mod),
+                sys: Boolean(h.sys),
+                emote: Boolean(h.emote),
+                replyTo: h.replyTo || null,
+                reactions: h.reactions || {},
+              }
+            );
+          }
+        }
+      }
+      if (Array.isArray(msg.players)) { state.onlinePlayers = msg.players; renderSidebarPlayers(); }
+      if (msg.pin && typeof msg.pin.text === 'string') {
+        state.pinnedAnnouncement = msg.pin;
+        state.pinDismissedText = '';
+      } else if (msg.pin === null) {
+        state.pinnedAnnouncement = null;
+      }
+      renderPinnedBanner();
+      updateProfileHeader();
+      updateNavStats();
+      sendHubPresence(true);
+      if (state.activeView === 'lobby') renderLobbyView();
+    } else if (msg.t === 'you') {
+      if (msg.you && msg.you.name) {
+        state.wsAuthenticated = true;
+        const base = platform.normalizeServerUrl(state.settings.serverUrl);
+        const pic = msg.you.pic || msg.you.avatar || '';
+        const avatarUrl = resolveSafeAvatarUrl(pic, base) || (state.discordUser && state.discordUser.avatarUrl) || '';
+        state.discordUser = { name: msg.you.name, role: msg.you.role || 'none', avatarUrl };
+      } else {
+        state.wsAuthenticated = false;
+        state.discordUser = null;
+      }
+      renderPinnedBanner();
+      updateProfileHeader();
+      renderSidebarPlayers();
+    } else if (msg.t === 'cmds' && Array.isArray(msg.rows)) {
+      state.hubCommands = msg.rows;
+    } else if (msg.t === 'pin') {
+      state.pinnedAnnouncement = msg.text ? { text: msg.text, by: msg.by || 'Staff' } : null;
+      state.pinDismissedText = '';
+      renderPinnedBanner();
+    } else if (msg.t === 'del' && typeof msg.id === 'number') {
+      state.globalChatLines = state.globalChatLines.filter((l) => l.id !== msg.id);
+      renderGlobalChat();
+    } else if (msg.t === 'reply') {
+      const text = msg.text || (msg.c === 'help' ? 'Commands: /help, /pin TEXT, /unpin, /mute NAME MIN, /unmute NAME, /kick NAME, /ban NAME, /unban NAME, /mutes, /bans' : `/${msg.c || 'cmd'}: ${msg.r || 'done'}`);
+      appendGlobalChatLine('System', text, 'sys');
+    } else if (msg.t === 'ok') {
+      appendGlobalChatLine('System', msg.text || `Done (${msg.action || 'ok'}).`, 'sys');
+    } else if (msg.t === 'line' && typeof msg.text === 'string') {
+      appendGlobalChatLine(
+        msg.who || msg.name || 'Player',
+        msg.text,
+        msg.sys ? 'sys' : msg.mod ? 'gold' : '',
+        typeof msg.at === 'number' ? msg.at * 1000 : Date.now(),
+        false,
+        {
+          id: msg.id,
+          role: msg.role || '',
+          mod: Boolean(msg.mod),
+          sys: Boolean(msg.sys),
+          emote: Boolean(msg.emote),
+          replyTo: msg.replyTo || null,
+          reactions: msg.reactions || {},
+        }
+      );
+    } else if (msg.t === 'whisper' && typeof msg.text === 'string') {
+      appendGlobalChatLine(
+        msg.from || 'Player',
+        msg.text,
+        'whisper',
+        typeof msg.at === 'number' ? msg.at * 1000 : Date.now(),
+        false,
+        {
+          id: msg.id,
+          whisper: true,
+          from: msg.from || 'Player',
+          to: msg.to || getActivePlayerName(),
+          inviteCode: msg.inviteCode || '',
+        }
+      );
+    } else if (msg.t === 'react' && Number.isInteger(msg.id) && msg.reactions && typeof msg.reactions === 'object') {
+      const targetLine = state.globalChatLines.find((l) => l && l.id === msg.id);
+      if (targetLine) {
+        targetLine.reactions = msg.reactions;
+        renderGlobalChat(false);
+      }
+    } else if (msg.t === 'online') {
+      if (typeof msg.n === 'number') state.onlineCount = msg.n;
+      else if (typeof msg.count === 'number') state.onlineCount = msg.count;
+      else if (typeof msg.online === 'number') state.onlineCount = msg.online;
+      if (Array.isArray(msg.players)) {
+        state.onlinePlayers = msg.players;
+        renderSidebarPlayers();
+        if (state.activeView === 'lobby' && !state.colorPopover.el) renderSeatCards();
+      }
+      updateNavStats();
+    } else if (msg.t === 'who') {
+      applyWhoRowsMessage(msg);
+    } else if (msg.t === 'players' && Array.isArray(msg.players)) {
+      state.onlinePlayers = msg.players;
+      renderSidebarPlayers();
+      if (state.activeView === 'lobby' && !state.colorPopover.el) renderSeatCards();
+    } else if (msg.t === 'room_colors' && typeof msg.room === 'string' && Array.isArray(msg.colors)) {
+      if (state.lobby.roomCode && msg.room === state.lobby.roomCode) {
+        const nextColors = sanitizeCustomColorsArray(msg.colors);
+        const changed = nextColors.some((c, i) => c !== (state.lobby.customColors[i] || ''));
+        if (changed) {
+          state.lobby.customColors = nextColors;
+          if (state.activeView === 'lobby') {
+            const grid = $('seatGrid');
+            if (state.colorPopover.el && grid) {
+              for (let i = 0; i < 4; i++) {
+                const card = grid.querySelector(`.seat-card[data-seat="${i}"]`);
+                if (card) applySeatCardAccentStyle(card, i);
+              }
+              if (state.lobby.teams === 'custom') renderCustomTeamsBar();
+            } else {
+              renderSeatCards();
+              if (state.lobby.teams === 'custom') renderCustomTeamsBar();
+            }
+          }
+        }
+      }
+    } else if (msg.t === 'err') {
+      appendGlobalChatLine('System', describeHubError(msg.code), 'sys');
+    }
+  }
+
+  function onGlobalChatOpen(ws) {
+    state.ws = ws;
+    state.wsConnected = true;
+    state.wsNextRetryAt = 0;
+    renderGlobalChatStatus('connected');
+    updateNavStats();
+    sendHubPingOn(ws);
+    try { ws.send(JSON.stringify({ t: 'who' })); } catch (_err) {}
+    sendHubPresence(true);
+    if (state.activeView === 'lobby' && state.lobby.roomCode) {
+      if ((!state.lobby.connected || state.lobby.isLeader) && state.lobby.customColors.some(Boolean)) {
+        broadcastRoomColors();
+      } else {
+        sendRoomColorsSync(state.lobby.roomCode);
+      }
+    }
+  }
+
+  function ensureWsController() {
+    if (state.wsController) return state.wsController;
+    if (!window.AntsHubReconnect || typeof window.AntsHubReconnect.createHubWsController !== 'function') {
+      return null;
+    }
+    state.wsController = window.AntsHubReconnect.createHubWsController({
+      createSocket: () => new WebSocket(buildHubWsUrl()),
+      connectTimeoutMs: HUB_WS_CONNECT_TIMEOUT_MS,
+      livenessTimeoutMs: HUB_WS_LIVENESS_TIMEOUT_MS,
+      pingIntervalMs: HUB_PING_INTERVAL_MS,
+      stabilityWindowMs: HUB_WS_STABILITY_WINDOW_MS,
+      minWakeGapMs: HUB_MIN_WAKE_GAP_MS,
+      onConnecting: () => {
+        state.lastPresenceKey = '';
+        state.ws = null;
+        state.wsConnected = false;
+        state.wsAuthenticated = false;
+        state.wsNextRetryAt = 0;
+        renderGlobalChatStatus('connecting');
+      },
+      onOpen: (ws) => onGlobalChatOpen(ws),
+      onMessage: (msg) => handleGlobalChatMessage(msg),
+      onPing: (ws) => sendHubPingOn(ws),
+      onClose: (info) => {
+        state.ws = null;
+        state.wsNextRetryAt = (info && info.nextRetryAt) || 0;
+        clearOnlinePresenceOnDisconnect();
+        renderGlobalChatStatus(navigator.onLine === false ? 'offline' : 'reconnecting', state.wsNextRetryAt);
+      },
+      onStatusChange: (status, info) => {
+        if (status === 'offline' || status === 'reconnecting') {
+          state.wsNextRetryAt = (info && info.nextRetryAt) || state.wsNextRetryAt;
+          renderGlobalChatStatus(status, state.wsNextRetryAt);
+        }
+      },
+    });
+    return state.wsController;
+  }
+
   function connectGlobalChat() {
+    const ctrl = ensureWsController();
+    if (ctrl) {
+      ctrl.connect();
+      return;
+    }
     disconnectGlobalChat();
     state.lastPresenceKey = '';
-    $('globalChatStatus').textContent = 'Connecting...';
+    renderGlobalChatStatus('connecting');
     let ws;
     try { ws = new WebSocket(buildHubWsUrl()); } catch (_err) {
-      $('globalChatStatus').textContent = 'Offline';
+      clearOnlinePresenceOnDisconnect();
       scheduleChatReconnect();
       return;
     }
     state.ws = ws;
+    state.wsConnectStartedAt = Date.now();
+    state.wsSawWelcome = false;
+
+    const failSocket = () => {
+      if (ws !== state.ws) return;
+      clearHubWsTimers();
+      try { ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null; ws.close(); } catch (_err) {}
+      state.ws = null;
+      clearOnlinePresenceOnDisconnect();
+      scheduleChatReconnect();
+    };
+
+    const armLiveness = () => {
+      if (state.wsLivenessTimer) { clearTimeout(state.wsLivenessTimer); state.wsLivenessTimer = null; }
+      if (ws !== state.ws || !state.wsConnected) return;
+      state.wsLivenessTimer = setTimeout(() => {
+        state.wsLivenessTimer = null;
+        if (ws !== state.ws || !state.wsConnected) return;
+        failSocket();
+      }, HUB_WS_LIVENESS_TIMEOUT_MS);
+    };
+
+    state.wsConnectTimer = setTimeout(() => {
+      state.wsConnectTimer = null;
+      if (ws !== state.ws || state.wsConnected) return;
+      failSocket();
+    }, HUB_WS_CONNECT_TIMEOUT_MS);
 
     ws.onopen = () => {
-      state.wsConnected = true;
-      state.wsBackoffMs = 1500;
-      $('globalChatStatus').textContent = 'Connected';
-      updateNavStats();
-      sendHubPing();
-      try { ws.send(JSON.stringify({ t: 'who' })); } catch (_err) {}
-      sendHubPresence(true);
-      if (state.activeView === 'lobby' && state.lobby.roomCode) {
-        if ((!state.lobby.connected || state.lobby.isLeader) && state.lobby.customColors.some(Boolean)) {
-          broadcastRoomColors();
-        } else {
-          sendRoomColorsSync(state.lobby.roomCode);
+      if (ws !== state.ws) return;
+      if (state.wsConnectTimer) { clearTimeout(state.wsConnectTimer); state.wsConnectTimer = null; }
+      state.wsLastRxAt = Date.now();
+      state.wsSawWelcome = false;
+      onGlobalChatOpen(ws);
+      armLiveness();
+      state.wsPingTimer = setInterval(() => {
+        if (ws !== state.ws || !state.wsConnected) return;
+        if (Date.now() - state.wsLastRxAt >= HUB_WS_LIVENESS_TIMEOUT_MS) {
+          failSocket();
+          return;
         }
-      }
-      state.wsPingTimer = setInterval(sendHubPing, HUB_PING_INTERVAL_MS);
+        sendHubPingOn(ws);
+      }, HUB_PING_INTERVAL_MS);
     };
 
     ws.onmessage = (ev) => {
+      if (ws !== state.ws) return;
+      state.wsLastRxAt = Date.now();
+      armLiveness();
       if (typeof ev.data !== 'string' || ev.data.length > 240000) return;
       let msg;
       try { msg = JSON.parse(ev.data); } catch (_err) { return; }
       if (!msg || typeof msg !== 'object' || typeof msg.t !== 'string') return;
-
-      if (msg.t === 'pong') {
-        const sent = typeof msg.ts === 'number' && msg.ts > 0 ? msg.ts : state.wsPingSentAt;
-        if (sent > 0) {
-          const rtt = Math.max(0, Math.min(9999, Math.round(Date.now() - sent)));
-          const prev = state.myPingMs;
-          state.myPingMs = rtt;
-          if (prev === null || Math.abs(rtt - prev) >= 5) {
-            sendHubPresence(true);
+      if ((msg.t === 'welcome' || msg.t === 'hello' || msg.t === 'init') && !state.wsSawWelcome) {
+        state.wsSawWelcome = true;
+        if (state.wsStabilityTimer) clearTimeout(state.wsStabilityTimer);
+        state.wsStabilityTimer = setTimeout(() => {
+          state.wsStabilityTimer = null;
+          if (ws === state.ws && state.wsConnected && state.wsSawWelcome) {
+            state.wsBackoffAttempt = 0;
           }
-          renderSidebarPlayers();
-        }
-        return;
+        }, HUB_WS_STABILITY_WINDOW_MS);
       }
+      handleGlobalChatMessage(msg);
+    };
 
-      if (msg.t === 'welcome') {
-        state.wsAuthenticated = Boolean(msg.you && msg.you.name);
-        if (state.wsAuthenticated) {
-          const base = platform.normalizeServerUrl(state.settings.serverUrl);
-          const pic = msg.you.pic || msg.you.avatar || '';
-          const avatarUrl = resolveSafeAvatarUrl(pic, base);
-          state.discordUser = { name: msg.you.name, role: msg.you.role || 'none', avatarUrl };
-          modalsCtrl.closeUsernameModal();
-        } else {
-          state.discordUser = null;
-        }
-        if (typeof msg.online === 'number') state.onlineCount = msg.online;
-        if (Array.isArray(msg.history)) {
-          state.globalChatLines = [];
-          for (const h of msg.history.slice(-50)) {
-            if (h && typeof h.text === 'string') {
-              appendGlobalChatLine(
-                h.who || h.name || 'Player',
-                h.text,
-                h.sys ? 'sys' : h.mod ? 'gold' : '',
-                typeof h.at === 'number' ? h.at * 1000 : Date.now(),
-                true,
-                {
-                  id: h.id,
-                  role: h.role || '',
-                  mod: Boolean(h.mod),
-                  sys: Boolean(h.sys),
-                  emote: Boolean(h.emote),
-                  replyTo: h.replyTo || null,
-                  reactions: h.reactions || {},
-                }
-              );
-            }
-          }
-        }
-        if (Array.isArray(msg.players)) { state.onlinePlayers = msg.players; renderSidebarPlayers(); }
-        if (msg.pin && typeof msg.pin.text === 'string') {
-          state.pinnedAnnouncement = msg.pin;
-          state.pinDismissedText = '';
-        } else if (msg.pin === null) {
-          state.pinnedAnnouncement = null;
-        }
-        renderPinnedBanner();
-        updateProfileHeader();
-        updateNavStats();
-        sendHubPresence(true);
-        if (state.activeView === 'lobby') renderLobbyView();
-      } else if (msg.t === 'you') {
-        if (msg.you && msg.you.name) {
-          state.wsAuthenticated = true;
-          const base = platform.normalizeServerUrl(state.settings.serverUrl);
-          const pic = msg.you.pic || msg.you.avatar || '';
-          const avatarUrl = resolveSafeAvatarUrl(pic, base) || (state.discordUser && state.discordUser.avatarUrl) || '';
-          state.discordUser = { name: msg.you.name, role: msg.you.role || 'none', avatarUrl };
-        } else {
-          state.wsAuthenticated = false;
-          state.discordUser = null;
-        }
-        renderPinnedBanner();
-        updateProfileHeader();
-        renderSidebarPlayers();
-      } else if (msg.t === 'cmds' && Array.isArray(msg.rows)) {
-        state.hubCommands = msg.rows;
-      } else if (msg.t === 'pin') {
-        state.pinnedAnnouncement = msg.text ? { text: msg.text, by: msg.by || 'Staff' } : null;
-        state.pinDismissedText = '';
-        renderPinnedBanner();
-      } else if (msg.t === 'del' && typeof msg.id === 'number') {
-        state.globalChatLines = state.globalChatLines.filter((l) => l.id !== msg.id);
-        renderGlobalChat();
-      } else if (msg.t === 'reply') {
-        const text = msg.text || (msg.c === 'help' ? 'Commands: /help, /pin TEXT, /unpin, /mute NAME MIN, /unmute NAME, /kick NAME, /ban NAME, /unban NAME, /mutes, /bans' : `/${msg.c || 'cmd'}: ${msg.r || 'done'}`);
-        appendGlobalChatLine('System', text, 'sys');
-      } else if (msg.t === 'ok') {
-        appendGlobalChatLine('System', msg.text || `Done (${msg.action || 'ok'}).`, 'sys');
-      } else if (msg.t === 'line' && typeof msg.text === 'string') {
-        appendGlobalChatLine(
-          msg.who || msg.name || 'Player',
-          msg.text,
-          msg.sys ? 'sys' : msg.mod ? 'gold' : '',
-          typeof msg.at === 'number' ? msg.at * 1000 : Date.now(),
-          false,
-          {
-            id: msg.id,
-            role: msg.role || '',
-            mod: Boolean(msg.mod),
-            sys: Boolean(msg.sys),
-            emote: Boolean(msg.emote),
-            replyTo: msg.replyTo || null,
-            reactions: msg.reactions || {},
-          }
-        );
-      } else if (msg.t === 'whisper' && typeof msg.text === 'string') {
-        appendGlobalChatLine(
-          msg.from || 'Player',
-          msg.text,
-          'whisper',
-          typeof msg.at === 'number' ? msg.at * 1000 : Date.now(),
-          false,
-          {
-            id: msg.id,
-            whisper: true,
-            from: msg.from || 'Player',
-            to: msg.to || getActivePlayerName(),
-            inviteCode: msg.inviteCode || '',
-          }
-        );
-      } else if (msg.t === 'react' && Number.isInteger(msg.id) && msg.reactions && typeof msg.reactions === 'object') {
-        const targetLine = state.globalChatLines.find((l) => l && l.id === msg.id);
-        if (targetLine) {
-          targetLine.reactions = msg.reactions;
-          renderGlobalChat(false);
-        }
-      } else if (msg.t === 'online') {
-        if (typeof msg.n === 'number') state.onlineCount = msg.n;
-        else if (typeof msg.count === 'number') state.onlineCount = msg.count;
-        else if (typeof msg.online === 'number') state.onlineCount = msg.online;
-        if (Array.isArray(msg.players)) {
-          state.onlinePlayers = msg.players;
-          renderSidebarPlayers();
-          if (state.activeView === 'lobby' && !state.colorPopover.el) renderSeatCards();
-        }
-        updateNavStats();
-      } else if (msg.t === 'who') {
-        applyWhoRowsMessage(msg);
-      } else if (msg.t === 'players' && Array.isArray(msg.players)) {
-        state.onlinePlayers = msg.players;
-        renderSidebarPlayers();
-        if (state.activeView === 'lobby' && !state.colorPopover.el) renderSeatCards();
-      } else if (msg.t === 'room_colors' && typeof msg.room === 'string' && Array.isArray(msg.colors)) {
-        if (state.lobby.roomCode && msg.room === state.lobby.roomCode) {
-          const nextColors = sanitizeCustomColorsArray(msg.colors);
-          const changed = nextColors.some((c, i) => c !== (state.lobby.customColors[i] || ''));
-          if (changed) {
-            state.lobby.customColors = nextColors;
-            if (state.activeView === 'lobby') {
-              const grid = $('seatGrid');
-              if (state.colorPopover.el && grid) {
-                for (let i = 0; i < 4; i++) {
-                  const card = grid.querySelector(`.seat-card[data-seat="${i}"]`);
-                  if (card) applySeatCardAccentStyle(card, i);
-                }
-                if (state.lobby.teams === 'custom') renderCustomTeamsBar();
-              } else {
-                renderSeatCards();
-                if (state.lobby.teams === 'custom') renderCustomTeamsBar();
-              }
-            }
-          }
-        }
-      } else if (msg.t === 'err') {
-        appendGlobalChatLine('System', describeHubError(msg.code), 'sys');
-      }
+    ws.onerror = () => {
+      if (ws !== state.ws) return;
+      failSocket();
     };
 
     ws.onclose = () => {
-      state.wsConnected = false;
-      state.wsAuthenticated = false;
-      state.discordUser = null;
-      $('globalChatStatus').textContent = 'Reconnecting...';
-      updateProfileHeader();
-      updateNavStats();
-      scheduleChatReconnect();
+      if (ws !== state.ws) return;
+      failSocket();
     };
+  }
+
+  function wakeOnlineConnections(reason, opts) {
+    const force = Boolean(opts && opts.force);
+    const now = Date.now();
+    if (!force && state.lastWakeAt > 0 && now - state.lastWakeAt < HUB_MIN_WAKE_GAP_MS) {
+      return;
+    }
+    state.lastWakeAt = now;
+
+    if (state.wsController) {
+      state.wsController.wake(reason, { force });
+    } else if (state.wsReconnectTimer || (!state.ws && !state.wsConnected)) {
+      if (state.wsReconnectTimer) { clearTimeout(state.wsReconnectTimer); state.wsReconnectTimer = null; }
+      state.wsBackoffAttempt = 0;
+      state.wsNextRetryAt = 0;
+      connectGlobalChat();
+    } else if (state.ws && !state.wsConnected && (force || now - state.wsConnectStartedAt >= HUB_WS_CONNECT_TIMEOUT_MS)) {
+      state.wsBackoffAttempt = 0;
+      connectGlobalChat();
+    } else if (state.ws && state.wsConnected) {
+      if (now - state.wsLastRxAt >= HUB_WS_LIVENESS_TIMEOUT_MS) {
+        state.wsBackoffAttempt = 0;
+        connectGlobalChat();
+      } else {
+        sendHubPingOn(state.ws);
+      }
+    }
+
+    if (reason !== 'http-recovery' && state.pollScheduler && (force || !state.hub.online)) {
+      state.pollScheduler.wake({ force });
+    }
+
+    if (state.lobbyClient && typeof state.lobbyClient.wake === 'function') {
+      try { state.lobbyClient.wake(); } catch (_err) {}
+    }
   }
 
   async function handleDiscordLogin() {
@@ -4698,11 +5065,47 @@
       });
     }
 
-    if (!platform.isElectron) {
-      window.addEventListener('focus', () => probeLocalDesktopApp(false));
+    if (typeof platform.onSystemWake === 'function') {
+      platform.onSystemWake((payload) => {
+        wakeOnlineConnections((payload && payload.reason) || 'resume');
+      });
+    }
+
+    window.addEventListener('online', () => {
+      wakeOnlineConnections('online', { force: true });
+    });
+    window.addEventListener('offline', () => {
+      if (state.wsController) state.wsController.noteOffline();
+      else if (!state.wsConnected) renderGlobalChatStatus('offline', state.wsNextRetryAt);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        wakeOnlineConnections('visibility');
+      }
+    });
+    window.addEventListener('focus', () => {
+      wakeOnlineConnections('focus');
+      if (!platform.isElectron) probeLocalDesktopApp(false);
+    });
+
+    const chatStatusEl = $('globalChatStatus');
+    if (chatStatusEl) {
+      const retryFromStatus = () => {
+        if (chatStatusEl.dataset.retryable === '1' || !state.wsConnected) {
+          wakeOnlineConnections('retry', { force: true });
+        }
+      };
+      chatStatusEl.addEventListener('click', retryFromStatus);
+      chatStatusEl.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          retryFromStatus();
+        }
+      });
     }
 
     window.addEventListener('beforeunload', () => {
+      if (state.pollScheduler) state.pollScheduler.stop();
       if (state.lobbyClient && !state.lobby.starting) {
         disconnectLobbyClient('leave');
       }
@@ -4746,8 +5149,7 @@
       probeLocalDesktopApp(true);
     }
 
-    pollHubState();
-    state.pollTimer = setInterval(pollHubState, POLL_INTERVAL_MS);
+    startHubPolling();
     connectGlobalChat();
 
     if (!platform.isElectron && window.location && window.location.search) {

@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const { pathToFileURL } = require('url');
 const { spawn } = require('child_process');
-const { app, BrowserWindow, ipcMain, dialog, screen, session, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, powerMonitor, screen, session, shell } = require('electron');
 const { computeLobbyPool, DEFAULT_BASE_SIZE, DEFAULT_STEP_SIZE } = require('./src/lobby_pool');
 const { loadGameSettingsIni, saveGameSettingsIni, normalizeGraphicsQuality, parseIniText } = require('./src/settings_ini');
 const { buildGameArgs, redactSensitiveArgs } = require('./src/launch_args');
@@ -607,8 +607,22 @@ async function fetchJsonWithTimeout(url, timeoutMs = FETCH_TIMEOUT_MS) {
 async function fetchHubState() {
   const baseUrl = getActiveServerUrl();
 
-  const [lobbiesRes, liveRes, statsRes] = await Promise.all([
-    fetchJsonWithTimeout(`${baseUrl}/lobbies`),
+  const lobbiesRes = await fetchJsonWithTimeout(`${baseUrl}/lobbies`);
+  if (!lobbiesRes.ok && lobbiesRes.status === 0) {
+    return {
+      online: false,
+      serverUrl: baseUrl,
+      devMode: IS_DEV_SERVER,
+      lobbies: [],
+      live: [],
+      stats: null,
+      pool: computeLobbyPool(0, DEFAULT_BASE_SIZE || 50, DEFAULT_STEP_SIZE || 10),
+      fetchedAt: Date.now(),
+      error: lobbiesRes.error || 'Offline',
+    };
+  }
+
+  const [liveRes, statsRes] = await Promise.all([
     fetchJsonWithTimeout(`${baseUrl}/live`),
     fetchJsonWithTimeout(`${baseUrl}/stats`),
   ]);
@@ -1428,9 +1442,24 @@ function createWindow() {
       dispatchDeepLinkRoom(room);
     }
   });
+  mainWindow.on('restore', () => {
+    notifyRendererWake('restore');
+  });
+  mainWindow.on('focus', () => {
+    notifyRendererWake('focus');
+  });
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
+}
+
+function notifyRendererWake(reason) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('system:wake', {
+      reason: String(reason || 'wake'),
+      at: Date.now(),
+    });
+  }
 }
 
 function sendUpdaterStatus(payload) {
@@ -1965,6 +1994,11 @@ if (!gotSingleInstanceLock) {
     createWindow();
     startCompanionServer();
     setupDevAutoReload();
+
+    if (powerMonitor && typeof powerMonitor.on === 'function') {
+      powerMonitor.on('resume', () => notifyRendererWake('resume'));
+      powerMonitor.on('unlock-screen', () => notifyRendererWake('unlock-screen'));
+    }
 
     const initialDeepLink = extractDeepLinkFromArgv(process.argv);
     if (initialDeepLink) {

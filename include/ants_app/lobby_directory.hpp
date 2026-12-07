@@ -82,8 +82,14 @@ struct LobbyDirectorySnapshot {
     bool ok{false};
     std::string error;
     uint64_t generation{0};    // monotonically incremented on every completed poll
+    uint32_t consecutive_failures{0};
+    bool recovered_from_offline{false};
     LobbySlotLayout layout{};
 };
+
+/// Computes polite capped offline poll delay (4s -> 8s -> 15s -> 30s -> 60s)
+/// with +/-25% jitter (`jitter_unit` in [0.0, 1.0], 0.5 = zero jitter), clamped to [1000, 60000] ms.
+uint64_t lobby_directory_backoff_ms(uint32_t consecutive_failures, double jitter_unit = 0.5) noexcept;
 
 /// Computes dynamic lobby pool sizing (50 base, +10 steps when filled).
 LobbyPoolSizes compute_lobby_pool(int taken_count,
@@ -133,6 +139,9 @@ public:
     /// Triggers an immediate poll on the background thread (no-op if not running).
     void refresh_now();
 
+    /// Overrides the offline backoff base delay (for deterministic tests; 0 => production 4s..60s + jitter).
+    void set_backoff_override_base_ms_for_test(uint64_t base_ms);
+
     /// Thread-safe snapshot for the UI thread.
     LobbyDirectorySnapshot snapshot() const;
 
@@ -155,6 +164,9 @@ private:
 #if !defined(__EMSCRIPTEN__)
     int poll_interval_ms_{kDefaultPollIntervalMs};
     bool refresh_requested_{false};
+    bool was_offline_{false};
+    uint32_t consecutive_failures_{0u};
+    uint64_t backoff_override_base_ms_{0u};
     std::thread worker_;
 #endif
 };

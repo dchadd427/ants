@@ -5,6 +5,7 @@
 // and MapSelect3D's Hub tab). Uses pure plain data structs so it compiles independently of hub_client.hpp.
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -40,6 +41,9 @@ struct HubAccountView {
     std::string auth_origin{"https://beta.playants.org"};
     bool hub_connected{false};
     std::string connection_status;
+    uint32_t retry_in_ms{0};
+    uint32_t reconnect_attempt{0};
+    std::function<void()> on_retry_reconnect;
 };
 
 struct HubChatLineView {
@@ -111,6 +115,8 @@ struct HubChatPanelLayout {
     LayoutRect header{};
     LayoutRect tab_chat{};
     LayoutRect tab_online{};
+    LayoutRect offline_bar{};
+    LayoutRect retry_btn{};
     LayoutRect feed{};
     LayoutRect scrollbar{};
     LayoutRect toast{};
@@ -169,7 +175,8 @@ public:
 
     /// Layout helpers.
     static HubChatPanelLayout compute_layout(const LayoutRect& bounds, HubChatPanelStyle style,
-                                             bool signed_in, bool has_toast) noexcept;
+                                             bool signed_in, bool has_toast,
+                                             bool show_offline_bar = false) noexcept;
     DiscordPillLayout compute_discord_pill(int32_t right_x, int32_t top_y, int32_t height,
                                            bool compact, const IRenderer* metrics = nullptr) const noexcept;
     static HubLoginModalLayout compute_login_modal_layout(int32_t canvas_w, int32_t canvas_h) noexcept;
@@ -211,6 +218,7 @@ private:
         None = 0,
         TabChat,
         TabOnline,
+        RetryReconnect,
         Input,
         Send,
         GuestSignIn,
@@ -251,6 +259,7 @@ private:
 
     ChatRateLimiter rate_limiter_{ChatRateProfile::Hub};
     double clock_ms_{0.0};
+    double retry_set_clock_ms_{0.0};
     float pulse_sec_{0.0f};
 };
 

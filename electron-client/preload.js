@@ -36,4 +36,10 @@ contextBridge.exposeInMainWorld('antsBridge', {
     ipcRenderer.on('game:status', listener);
     return () => ipcRenderer.removeListener('game:status', listener);
   },
+  onSystemWake: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('system:wake', listener);
+    return () => ipcRenderer.removeListener('system:wake', listener);
+  },
 });

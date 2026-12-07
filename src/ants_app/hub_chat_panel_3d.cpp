@@ -188,6 +188,7 @@ void HubChatPanel3D::draw_rate_toast(IRenderer& renderer, const LayoutRect& rect
 void HubChatPanel3D::set_account(const HubAccountView& account) {
     const bool was_signed_in = account_.signed_in;
     account_ = account;
+    retry_set_clock_ms_ = clock_ms_;
     if (!account_.signed_in) {
         input_focused_ = false;
     } else if (!was_signed_in) {
@@ -249,7 +250,8 @@ void HubChatPanel3D::update(float dt_seconds) noexcept {
 // ============================================================================
 
 HubChatPanelLayout HubChatPanel3D::compute_layout(const LayoutRect& bounds, HubChatPanelStyle style,
-                                                  bool signed_in, bool has_toast) noexcept {
+                                                  bool signed_in, bool has_toast,
+                                                  bool show_offline_bar) noexcept {
     HubChatPanelLayout lay{};
     lay.card = bounds;
     const int32_t pad = (bounds.w >= 320) ? 12 : 8;
@@ -302,6 +304,16 @@ HubChatPanelLayout HubChatPanel3D::compute_layout(const LayoutRect& bounds, HubC
         if (bottom_edge - cur_y > toast_h + 28) {
             lay.toast = LayoutRect{inner_x, bottom_edge - toast_h, inner_w, toast_h};
             bottom_edge = lay.toast.y - 5;
+        }
+    }
+
+    if (show_offline_bar) {
+        const int32_t bar_h = 24;
+        if (bottom_edge - cur_y > bar_h + 28) {
+            lay.offline_bar = LayoutRect{inner_x, cur_y, inner_w, bar_h};
+            const int32_t retry_w = std::clamp(inner_w / 5, 48, 62);
+            lay.retry_btn = LayoutRect{lay.offline_bar.right() - retry_w - 4, lay.offline_bar.y + 3, retry_w, bar_h - 6};
+            cur_y += bar_h + 4;
         }
     }
 
@@ -367,6 +379,7 @@ HubChatPanel3D::HitKind HubChatPanel3D::hit_test_panel(int32_t x, int32_t y,
                                                        const HubChatPanelLayout& lay) const noexcept {
     if (lay.tab_chat.w > 0 && lay.tab_chat.contains(x, y)) return HitKind::TabChat;
     if (lay.tab_online.w > 0 && lay.tab_online.contains(x, y)) return HitKind::TabOnline;
+    if (!account_.hub_connected && lay.retry_btn.w > 0 && lay.retry_btn.contains(x, y)) return HitKind::RetryReconnect;
     if (active_tab_ == HubChatTab::Chat) {
         if (account_.signed_in) {
             if (lay.composer_input.contains(x, y)) return HitKind::Input;
@@ -406,13 +419,13 @@ HubPanelAction HubChatPanel3D::submit_current_input() {
 }
 
 void HubChatPanel3D::on_mouse_move(int32_t x, int32_t y, const LayoutRect& bounds, HubChatPanelStyle style) {
-    const HubChatPanelLayout lay = compute_layout(bounds, style, account_.signed_in, !active_rate_notice().empty());
+    const HubChatPanelLayout lay = compute_layout(bounds, style, account_.signed_in, !active_rate_notice().empty(), !account_.hub_connected);
     hovered_panel_ = hit_test_panel(x, y, lay);
 }
 
 bool HubChatPanel3D::on_mouse_down(int32_t x, int32_t y, uint8_t button, const LayoutRect& bounds, HubChatPanelStyle style) {
     if (button != SDL_BUTTON_LEFT) return false;
-    const HubChatPanelLayout lay = compute_layout(bounds, style, account_.signed_in, !active_rate_notice().empty());
+    const HubChatPanelLayout lay = compute_layout(bounds, style, account_.signed_in, !active_rate_notice().empty(), !account_.hub_connected);
     hovered_panel_ = hit_test_panel(x, y, lay);
     pressed_panel_ = hovered_panel_;
     if (hovered_panel_ == HitKind::Input || hovered_panel_ == HitKind::Send) {
@@ -423,7 +436,7 @@ bool HubChatPanel3D::on_mouse_down(int32_t x, int32_t y, uint8_t button, const L
         input_focused_ = false;
         return false;
     }
-    if (hovered_panel_ == HitKind::TabChat || hovered_panel_ == HitKind::TabOnline) {
+    if (hovered_panel_ == HitKind::TabChat || hovered_panel_ == HitKind::TabOnline || hovered_panel_ == HitKind::RetryReconnect) {
         input_focused_ = false;
     }
     return hovered_panel_ != HitKind::None;
@@ -433,7 +446,7 @@ HubPanelAction HubChatPanel3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
                                            HubChatPanelStyle style) {
     HubPanelAction act{};
     if (button != SDL_BUTTON_LEFT) return act;
-    const HubChatPanelLayout lay = compute_layout(bounds, style, account_.signed_in, !active_rate_notice().empty());
+    const HubChatPanelLayout lay = compute_layout(bounds, style, account_.signed_in, !active_rate_notice().empty(), !account_.hub_connected);
     const HitKind was = pressed_panel_;
     pressed_panel_ = HitKind::None;
     const HitKind now = hit_test_panel(x, y, lay);
@@ -446,6 +459,11 @@ HubPanelAction HubChatPanel3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
             return act;
         case HitKind::TabOnline:
             set_active_tab(HubChatTab::OnlinePlayers);
+            return act;
+        case HitKind::RetryReconnect:
+            if (account_.on_retry_reconnect) {
+                account_.on_retry_reconnect();
+            }
             return act;
         case HitKind::Send:
             input_focused_ = account_.signed_in;
@@ -461,7 +479,7 @@ HubPanelAction HubChatPanel3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
 bool HubChatPanel3D::on_mouse_wheel(int32_t wheel_y, int32_t x, int32_t y, const LayoutRect& bounds,
                                     HubChatPanelStyle style) {
     if (wheel_y == 0 || !bounds.contains(x, y)) return false;
-    const HubChatPanelLayout lay = compute_layout(bounds, style, account_.signed_in, !active_rate_notice().empty());
+    const HubChatPanelLayout lay = compute_layout(bounds, style, account_.signed_in, !active_rate_notice().empty(), !account_.hub_connected);
     if (!lay.feed.contains(x, y)) return false;
     if (active_tab_ == HubChatTab::Chat) {
         chat_scroll_from_bottom_px_ = std::clamp(chat_scroll_from_bottom_px_ + wheel_y * 28, 0, last_chat_max_scroll_);
@@ -633,18 +651,21 @@ void HubChatPanel3D::render_discord_pill(IRenderer& renderer, const DiscordPillL
 void HubChatPanel3D::render_panel(IRenderer& renderer, const LayoutRect& bounds, HubChatPanelStyle style) const {
     if (bounds.w <= 20 || bounds.h <= 20) return;
     const std::string toast_text = active_rate_notice();
-    const HubChatPanelLayout lay = compute_layout(bounds, style, account_.signed_in, !toast_text.empty());
+    const bool show_offline = !account_.hub_connected;
+    const HubChatPanelLayout lay = compute_layout(bounds, style, account_.signed_in, !toast_text.empty(), show_offline);
     const bool caret_on = (static_cast<uint32_t>(clock_ms_) / 380u) % 2u == 0u;
 
     if (style == HubChatPanelStyle::DockedCard) {
         draw_glass_box(renderer, lay.card, kCardBg, kBorder);
 
-        // Header: "ANTS & UNCLES LOBBY" + green online count pill (+ "Guest Mode" pill when guest & wide).
+        // Header: "ANTS & UNCLES LOBBY" + status pill (emerald online count OR amber Offline/Connecting pill).
         const FontSize head_font = (bounds.w >= 340) ? FontSize::Px18 : FontSize::Px14;
         const int32_t head_ty = lay.header.y + (lay.header.h - font_cell_height(head_font)) / 2;
         const uint32_t online_n = effective_online_count();
-        const std::string online_lbl = std::to_string(online_n) + " Online";
-        const int32_t pill_w = std::clamp(22 + renderer.get_text_width(online_lbl, FontSize::Px10) + 10, 68, 96);
+        const std::string status_lbl = account_.hub_connected
+            ? (std::to_string(online_n) + " Online")
+            : ((account_.connection_status == "Connecting...") ? "Connecting" : "Offline");
+        const int32_t pill_w = std::clamp(22 + renderer.get_text_width(status_lbl, FontSize::Px10) + 10, 68, 102);
         int32_t badge_right = lay.header.right() - 10;
 
         if (!account_.signed_in && bounds.w >= 370) {
@@ -660,12 +681,16 @@ void HubChatPanel3D::render_panel(IRenderer& renderer, const LayoutRect& bounds,
         }
 
         const LayoutRect online_pill{badge_right - pill_w, lay.header.y + (lay.header.h - 20) / 2, pill_w, 20};
-        renderer.fill_rect(online_pill.x, online_pill.y, online_pill.w, online_pill.h, kEmeraldBadgeBg);
-        renderer.draw_rect(online_pill.x, online_pill.y, online_pill.w, online_pill.h, with_alpha(kEmerald, 175));
-        draw_online_dot(renderer, online_pill.x + 10, online_pill.y + online_pill.h / 2, kEmeraldRim);
-        renderer.draw_text_squeezed(online_lbl, online_pill.x + 18,
+        const ColorRGBA pill_bg = account_.hub_connected ? kEmeraldBadgeBg : kAmberBg;
+        const ColorRGBA pill_border = account_.hub_connected ? with_alpha(kEmerald, 175) : kAmberBorder;
+        const ColorRGBA pill_dot = account_.hub_connected ? kEmeraldRim : kGold;
+        const ColorRGBA pill_text = account_.hub_connected ? kEmeraldRim : kAmberText;
+        renderer.fill_rect(online_pill.x, online_pill.y, online_pill.w, online_pill.h, pill_bg);
+        renderer.draw_rect(online_pill.x, online_pill.y, online_pill.w, online_pill.h, pill_border);
+        draw_online_dot(renderer, online_pill.x + 10, online_pill.y + online_pill.h / 2, pill_dot);
+        renderer.draw_text_squeezed(status_lbl, online_pill.x + 18,
                                     online_pill.y + (online_pill.h - font_cell_height(FontSize::Px10)) / 2,
-                                    kEmeraldRim, FontSize::Px10, std::max(16, online_pill.w - 22));
+                                    pill_text, FontSize::Px10, std::max(16, online_pill.w - 22));
 
         const int32_t title_max_w = std::max(40, online_pill.x - (lay.header.x + 12) - 8);
         renderer.draw_text_squeezed("ANTS & UNCLES LOBBY", lay.header.x + 12, head_ty, kGold, head_font, title_max_w);
@@ -692,6 +717,37 @@ void HubChatPanel3D::render_panel(IRenderer& renderer, const LayoutRect& bounds,
         };
         draw_tab(lay.tab_chat, t0, active_tab_ == HubChatTab::Chat, hovered_panel_ == HitKind::TabChat);
         draw_tab(lay.tab_online, t1, active_tab_ == HubChatTab::OnlinePlayers, hovered_panel_ == HitKind::TabOnline);
+    }
+
+    // Offline / Reconnecting status bar + clickable Retry button (shown even when chat history exists).
+    if (show_offline && lay.offline_bar.w > 8 && lay.offline_bar.h > 8) {
+        renderer.fill_rect(lay.offline_bar.x, lay.offline_bar.y, lay.offline_bar.w, lay.offline_bar.h, kAmberBg);
+        renderer.draw_rect(lay.offline_bar.x, lay.offline_bar.y, lay.offline_bar.w, lay.offline_bar.h, kAmberBorder);
+        renderer.fill_rect(lay.offline_bar.x + 1, lay.offline_bar.y + 1, 3, lay.offline_bar.h - 2, kGold);
+        draw_online_dot(renderer, lay.offline_bar.x + 12, lay.offline_bar.y + lay.offline_bar.h / 2, kGold);
+
+        std::string bar_status;
+        if (account_.retry_in_ms > 0u) {
+            const double elapsed = (clock_ms_ >= retry_set_clock_ms_) ? (clock_ms_ - retry_set_clock_ms_) : 0.0;
+            const double remain = std::max(0.0, static_cast<double>(account_.retry_in_ms) - elapsed);
+            const uint32_t rem_sec = static_cast<uint32_t>((remain + 999.0) / 1000.0);
+            bar_status = rem_sec > 0u
+                ? ("Offline \xC2\xB7 Retrying in " + std::to_string(rem_sec) + "s")
+                : "Reconnecting...";
+        } else if (!account_.connection_status.empty()) {
+            bar_status = account_.connection_status;
+        } else {
+            bar_status = "Offline \xC2\xB7 Reconnecting...";
+        }
+        const int32_t text_x = lay.offline_bar.x + 20;
+        const int32_t text_max_w = std::max(20, lay.retry_btn.x - text_x - 6);
+        const int32_t text_y = lay.offline_bar.y + (lay.offline_bar.h - font_cell_height(FontSize::Px10)) / 2;
+        renderer.draw_text_squeezed(bar_status, text_x, text_y, kAmberText, FontSize::Px10, text_max_w);
+
+        draw_solid_btn(renderer, lay.retry_btn, "Retry",
+                       ColorRGBA{56, 42, 18, 236}, ColorRGBA{84, 62, 26, 245}, ColorRGBA{38, 28, 12, 245},
+                       kGold, hovered_panel_ == HitKind::RetryReconnect, pressed_panel_ == HitKind::RetryReconnect,
+                       FontSize::Px10, kAmberText);
     }
 
     // Feed well
@@ -878,7 +934,7 @@ void HubChatPanel3D::render_panel(IRenderer& renderer, const LayoutRect& bounds,
         if (online_players_.empty()) {
             const std::string empty_msg = account_.hub_connected
                 ? "No players listed yet"
-                : "Connecting to Ants & Uncles Lobby...";
+                : (!account_.connection_status.empty() ? account_.connection_status : "Connecting to Ants & Uncles Lobby...");
             renderer.draw_text_squeezed(empty_msg, lay.feed.x + 10, lay.feed.y + 12, kTextMuted,
                                         FontSize::Px12, std::max(20, lay.feed.w - 20));
         } else {
