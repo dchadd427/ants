@@ -120,9 +120,126 @@ void draw_primary_button(IRenderer& renderer, const LayoutRect& r, const std::st
     renderer.draw_text_squeezed(label, tx, ty, ColorRGBA{255, 255, 255, 255}, font, max_w);
 }
 
+void draw_globe_icon(IRenderer& renderer, int32_t x, int32_t y, ColorRGBA col) {
+    // Crisp 10x10 geometric globe outline + equator + meridians (zero emoji tofu).
+    renderer.fill_rect(x + 3, y, 4, 1, col);
+    renderer.fill_rect(x + 3, y + 9, 4, 1, col);
+    renderer.fill_rect(x, y + 3, 1, 4, col);
+    renderer.fill_rect(x + 9, y + 3, 1, 4, col);
+    renderer.fill_rect(x + 1, y + 1, 2, 1, col);
+    renderer.fill_rect(x + 7, y + 1, 2, 1, col);
+    renderer.fill_rect(x + 1, y + 8, 2, 1, col);
+    renderer.fill_rect(x + 7, y + 8, 2, 1, col);
+    renderer.fill_rect(x + 1, y + 2, 1, 1, col);
+    renderer.fill_rect(x + 8, y + 2, 1, 1, col);
+    renderer.fill_rect(x + 1, y + 7, 1, 1, col);
+    renderer.fill_rect(x + 8, y + 7, 1, 1, col);
+    renderer.fill_rect(x + 1, y + 5, 8, 1, col);
+    renderer.fill_rect(x + 5, y + 1, 1, 8, col);
+    renderer.fill_rect(x + 3, y + 2, 1, 6, with_alpha(col, 170));
+    renderer.fill_rect(x + 7, y + 2, 1, 6, with_alpha(col, 170));
+}
+
+void draw_identity_pill(IRenderer& renderer, const LayoutRect& r, const std::string& label) {
+    if (r.w <= 16 || r.h <= 12) return;
+    renderer.fill_rect(r.x, r.y, r.w, r.h, ColorRGBA{16, 44, 30, 224});
+    renderer.draw_rect(r.x, r.y, r.w, r.h, ColorRGBA{54, 174, 106, 178});
+    if (r.w > 4) {
+        renderer.fill_rect(r.x + 1, r.y + 1, r.w - 2, 1, ColorRGBA{154, 255, 198, 28});
+    }
+    const int32_t cy = r.y + r.h / 2;
+    HubChatPanel3D::draw_online_dot(renderer, r.x + 15, cy, ColorRGBA{68, 234, 138, 255});
+
+    const std::string badge_lbl = "Discord";
+    const int32_t badge_h = std::clamp(r.h - 12, 18, 22);
+    const int32_t badge_tw = renderer.get_text_width(badge_lbl, FontSize::Px10);
+    const int32_t badge_w = std::clamp(12 + 5 + badge_tw + 12, 64, 90);
+    const LayoutRect br{r.right() - badge_w - 8, cy - badge_h / 2, badge_w, badge_h};
+    renderer.fill_rect(br.x, br.y, br.w, br.h, ColorRGBA{88, 101, 242, 246});
+    renderer.draw_rect(br.x, br.y, br.w, br.h, ColorRGBA{146, 156, 255, 205});
+    HubChatPanel3D::draw_discord_badge(renderer, br.x + 5, br.y + (br.h - 12) / 2, 12, true);
+    const int32_t bty = br.y + (br.h - font_cell_height(FontSize::Px10)) / 2;
+    renderer.draw_text_squeezed(badge_lbl, br.x + 20, bty, ColorRGBA{255, 255, 255, 255},
+                                FontSize::Px10, std::max(12, br.w - 24));
+
+    const int32_t tx = r.x + 28;
+    const int32_t max_tw = std::max(24, br.x - tx - 10);
+    const int32_t ty = r.y + (r.h - font_cell_height(FontSize::Px14)) / 2;
+    renderer.draw_text_squeezed(label, tx, ty, ColorRGBA{236, 250, 241, 255}, FontSize::Px14, max_tw);
+}
+
+void draw_visibility_segmented_row(IRenderer& renderer, const SubControlLayout& c,
+                                   bool hover_pub, bool press_pub,
+                                   bool hover_priv, bool press_priv) {
+    const LayoutRect& r = c.rect;
+    const int32_t label_w = std::min(132, r.w / 3);
+    const int32_t ly = r.y + (r.h - font_cell_height(FontSize::Px14)) / 2;
+    renderer.draw_text_squeezed(c.text.empty() ? "Visibility" : c.text, r.x + 2, ly,
+                                c.selected ? kTextPrimary : kTextSecondary, FontSize::Px14, std::max(20, label_w - 8));
+
+    const bool is_private = (c.value == "Private");
+    auto draw_seg = [&](const LayoutRect& sr, bool active, bool priv_style,
+                        bool hovered, bool pressed, const char* lbl) {
+        if (sr.w <= 8 || sr.h <= 8) return;
+        if (active && c.selected) {
+            const ColorRGBA halo = priv_style ? with_alpha(kGold, 56) : with_alpha(kEmeraldGlow, 68);
+            renderer.fill_rect(sr.x - 2, sr.y - 2, sr.w + 4, sr.h + 4, halo);
+        }
+        ColorRGBA bg = kBtnIdle;
+        ColorRGBA bd = kGlassBorder;
+        ColorRGBA fg = kTextMuted;
+        if (active) {
+            if (priv_style) {
+                bg = pressed ? ColorRGBA{52, 38, 16, 244}
+                             : (hovered ? ColorRGBA{84, 62, 26, 244} : ColorRGBA{68, 50, 20, 238});
+                bd = kGold;
+                fg = ColorRGBA{255, 252, 240, 255};
+            } else {
+                bg = pressed ? kEmeraldPress : (hovered ? kEmeraldHover : kEmeraldBase);
+                bd = kEmeraldRim;
+                fg = ColorRGBA{255, 255, 255, 255};
+            }
+        } else {
+            bg = pressed ? kBtnPress : (hovered ? kBtnHover : kBtnIdle);
+            bd = hovered ? ColorRGBA{168, 186, 206, 128} : kGlassBorder;
+            fg = hovered ? kTextSecondary : kTextMuted;
+        }
+        renderer.fill_rect(sr.x, sr.y, sr.w, sr.h, bg);
+        if (active && !pressed && sr.h > 8) {
+            const ColorRGBA sheen = priv_style ? ColorRGBA{255, 224, 148, 22} : ColorRGBA{164, 255, 202, 26};
+            renderer.fill_rect(sr.x + 1, sr.y + 1, sr.w - 2, sr.h / 2 - 1, sheen);
+        }
+        renderer.draw_rect(sr.x, sr.y, sr.w, sr.h, bd);
+        if (!pressed && sr.w > 4) {
+            renderer.fill_rect(sr.x + 1, sr.y + 1, sr.w - 2, 1,
+                               ColorRGBA{255, 255, 255, active ? uint8_t{64} : uint8_t{22}});
+        }
+
+        const int32_t icon_w = 10;
+        const int32_t icon_gap = 6;
+        const int32_t tw = std::min(std::max(12, sr.w - icon_w - icon_gap - 12),
+                                    renderer.get_text_width(lbl, FontSize::Px14));
+        const int32_t total_w = icon_w + icon_gap + tw;
+        const int32_t sx = sr.x + std::max(6, (sr.w - total_w) / 2);
+        const int32_t cy = sr.y + sr.h / 2 + (pressed ? 1 : 0);
+        if (priv_style) {
+            HubChatPanel3D::draw_lock_icon(renderer, sx, cy - 6, fg);
+        } else {
+            draw_globe_icon(renderer, sx, cy - 5, fg);
+        }
+        const int32_t ty = sr.y + (sr.h - font_cell_height(FontSize::Px14)) / 2 + (pressed ? 1 : 0);
+        renderer.draw_text_squeezed(lbl, sx + icon_w + icon_gap, ty, fg, FontSize::Px14,
+                                    std::max(12, sr.right() - (sx + icon_w + icon_gap) - 6));
+    };
+
+    draw_seg(c.seg_left, !is_private, false, hover_pub, press_pub, "Public");
+    draw_seg(c.seg_right, is_private, true, hover_priv, press_priv, "Private");
+}
+
 void draw_glass_menu_button(IRenderer& renderer, const LayoutRect& r, const std::string& label,
                             float glow, bool pressed, bool accent_gold, bool destructive, FontSize font,
-                            bool accent_emerald = false, const std::string& badge = {}) {
+                            bool accent_emerald = false, const std::string& badge = {},
+                            bool center_text = false) {
     if (r.w <= 2 || r.h <= 2) return;
     const ColorRGBA accent = accent_gold ? kGold : (accent_emerald ? kEmeraldRim : (destructive ? kCrimsonRim : kGold));
     if (glow > 0.02f && !pressed) {
@@ -160,9 +277,10 @@ void draw_glass_menu_button(IRenderer& renderer, const LayoutRect& r, const std:
 
     const ColorRGBA text_col = pressed ? accent
                                        : (accent_gold ? kGold : lerp_color(kTextPrimary, ColorRGBA{255, 255, 255, 255}, glow));
-    const int32_t max_w = std::max(8, right_lim - (r.x + 18));
+    const int32_t max_w = std::max(8, center_text ? (r.w - 24) : (right_lim - (r.x + 18)));
     const int32_t th = font_cell_height(font);
-    const int32_t tx = r.x + 18;
+    const int32_t tw = std::min(max_w, renderer.get_text_width(label, font));
+    const int32_t tx = center_text ? (r.x + (r.w - tw) / 2) : (r.x + 18);
     const int32_t ty = r.y + (r.h - th) / 2 + (pressed ? 1 : 0);
     renderer.draw_text_squeezed(label, tx, ty, text_col, font, max_w);
 }
@@ -498,6 +616,10 @@ void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h
         const LayoutRect& r = c.rect;
         switch (c.kind) {
             case MenuKind::Text: {
+                if (c.identity_pill) {
+                    draw_identity_pill(renderer, r, c.text);
+                    break;
+                }
                 const ColorRGBA col = (c.tone == MenuTone::Bad) ? ColorRGBA{255, 138, 142, 255}
                                     : (c.tone == MenuTone::Dim) ? kTextMuted
                                                                 : kTextSecondary;
@@ -547,6 +669,14 @@ void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h
                 break;
             }
             case MenuKind::Cycler: {
+                if (c.id == MenuId::HostVisibility && c.seg_left.w > 0 && c.seg_right.w > 0) {
+                    draw_visibility_segmented_row(renderer, c,
+                                                  vis_hovered_ == VisibilitySeg::Public,
+                                                  vis_pressed_ == VisibilitySeg::Public,
+                                                  vis_hovered_ == VisibilitySeg::Private,
+                                                  vis_pressed_ == VisibilitySeg::Private);
+                    break;
+                }
                 const ColorRGBA bg = c.pressed ? kBtnPress : (c.selected ? kBtnHover : kBtnIdle);
                 const ColorRGBA bd = c.selected ? with_alpha(kGold, 210) : kGlassBorder;
                 renderer.fill_rect(r.x, r.y, r.w, r.h, bg);
@@ -568,8 +698,10 @@ void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h
                     draw_primary_button(renderer, r, c.text, c.selected ? 1.0f : 0.2f, c.pressed, pulse, FontSize::Px18);
                 } else {
                     const bool is_copy_ok = (c.id == MenuId::Copy && menu.copied());
+                    const bool center_sub = (menu.panel() == MenuPanel::Host || menu.panel() == MenuPanel::Join);
                     draw_glass_menu_button(renderer, r, c.text, c.selected ? 1.0f : 0.0f, c.pressed,
-                                           is_copy_ok, c.id == MenuId::Back || c.id == MenuId::Cancel, FontSize::Px14);
+                                           is_copy_ok, c.id == MenuId::Cancel || (!center_sub && c.id == MenuId::Back),
+                                           FontSize::Px14, false, {}, center_sub);
                 }
                 break;
             }
@@ -593,7 +725,8 @@ void StartMenu3D::render(IRenderer& renderer, int32_t canvas_w, int32_t canvas_h
                 ? std::max(40, card.w - 48)
                 : std::max(40, card.w - 48 - server_used - 14);
             const int32_t hw = std::min(max_hw, renderer.get_text_width(hint, FontSize::Px12));
-            renderer.draw_text_squeezed(hint, card.right() - hw - 24, foot_y, kTextMuted, FontSize::Px12, max_hw);
+            const int32_t hx = server.empty() ? (card.x + (card.w - hw) / 2) : (card.right() - hw - 24);
+            renderer.draw_text_squeezed(hint, hx, foot_y, kTextMuted, FontSize::Px12, max_hw);
         }
     }
 

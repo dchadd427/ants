@@ -2096,6 +2096,134 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(live[0].title, std::string("Live Finals"));
     } TEST_END();
 
+    // 14. Track 14 (Preview 8): Simplified 3D Host Online & Join with Code modals (signed out vs Discord signed in)
+    TEST_CASE("StartMenu3D simplifies Host Online & Join modals, supports direct Public/Private toggle, hides name when signed in, and keeps 2D StartMenu intact") {
+        using ants::app::MenuId;
+        auto interactive_ids = [](const std::vector<ants::app::ui_3d::SubControlLayout>& ctrls) {
+            std::vector<MenuId> ids;
+            for (const auto& c : ctrls) if (c.id != MenuId::None) ids.push_back(c.id);
+            return ids;
+        };
+        auto click_rect = [](ants::app::ui_3d::StartMenu3D& u, ants::app::StartMenu& m, const ants::app::LayoutRect& r) {
+            const int32_t cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+            u.on_mouse_move(cx, cy, 960, 540, m);
+            u.on_mouse_down(cx, cy, SDL_BUTTON_LEFT, 960, 540, m);
+            u.on_mouse_up(cx, cy, SDL_BUTTON_LEFT, 960, 540, m);
+        };
+
+        // Signed-out Guest: Host Online shows ONLY HostVisibility, HostName, Host, Back (zero pre-lobby clutter)
+        ants::app::StartMenu base;
+        ants::app::MenuSettings cfg{};
+        cfg.name = "GuestAnt"; cfg.host_players = 3; cfg.host_fill.level[1] = ants::net::FillLevel::Hard;
+        base.set_settings(cfg);
+        base.set_wide_layout(true);
+        ants::app::ui_3d::StartMenu3D ui;
+        ui.enter(base, false);
+        base.update(0.5f); ui.update(0.5f, base);
+
+        ants::app::LayoutRect logo{}, notice{}, ver{}, card{};
+        std::vector<ants::app::ui_3d::MainButtonLayout> main_btns;
+        ui.compute_main_layout(960, 540, base, logo, main_btns, notice, ver);
+        click_rect(ui, base, main_btns[1].rect);  // Host Online
+        ASSERT_EQ(base.panel(), ants::app::MenuPanel::Host);
+        ASSERT_EQ(ui.selected_subpanel_control(base), MenuId::HostVisibility);
+        ASSERT_EQ(base.selected(), MenuId::HostVisibility);
+
+        std::string title, hint, server;
+        std::vector<ants::app::ui_3d::SubControlLayout> ctrls;
+        ui.compute_subpanel_layout(960, 540, base, card, title, ctrls, hint, server);
+        ASSERT_EQ(title, std::string("Host an online match"));
+        ASSERT_EQ(hint, std::string("Esc: back \xC2\xB7 Enter: host"));
+        ASSERT_TRUE(server.empty());
+        ASSERT_TRUE((interactive_ids(ctrls) == std::vector<MenuId>{
+            MenuId::HostVisibility, MenuId::HostName, MenuId::Host, MenuId::Back}));
+
+        RecordingRenderer rec;
+        ui.render(rec, 960, 540, base, true);
+        ASSERT_TRUE(rec.has_text("Map, bots, teams & colors are configured inside the lobby."));
+        ASSERT_TRUE(rec.has_text("Visibility") && rec.has_text("Public") && rec.has_text("Private") && rec.has_text("Player Name"));
+        ASSERT_FALSE(rec.has_text_substr("Bots gather food") || rec.has_text_substr("at START") || rec.has_text_substr("Hosting as"));
+
+        // Direct segmented clicks on Public / Private set exact visibility without cycling
+        const ants::app::ui_3d::SubControlLayout* vis_ctrl = nullptr;
+        for (const auto& c : ctrls) if (c.id == MenuId::HostVisibility) vis_ctrl = &c;
+        ASSERT_TRUE(vis_ctrl != nullptr && vis_ctrl->seg_left.w > 0 && vis_ctrl->seg_right.w > 0);
+        ASSERT_EQ(base.host_visibility(), ants::app::HostVisibility::Public);
+        click_rect(ui, base, vis_ctrl->seg_right);
+        ASSERT_EQ(base.host_visibility(), ants::app::HostVisibility::Private);
+        click_rect(ui, base, vis_ctrl->seg_right);
+        ASSERT_EQ(base.host_visibility(), ants::app::HostVisibility::Private);
+        click_rect(ui, base, vis_ctrl->seg_left);
+        ASSERT_EQ(base.host_visibility(), ants::app::HostVisibility::Public);
+        click_rect(ui, base, vis_ctrl->seg_left);
+        ASSERT_EQ(base.host_visibility(), ants::app::HostVisibility::Public);
+
+        // Signed-in Discord on Host Online: hides HostName, renders "Hosting as DChadd", skips hidden rows via keyboard
+        ants::app::MenuSettings empty_guest = cfg; empty_guest.name.clear();
+        base.set_settings(empty_guest);
+        ui.set_signed_in_identity(true, "DChadd");
+        ui.compute_subpanel_layout(960, 540, base, card, title, ctrls, hint, server);
+        ASSERT_TRUE((interactive_ids(ctrls) == std::vector<MenuId>{
+            MenuId::HostVisibility, MenuId::Host, MenuId::Back}));
+        rec.clear();
+        ui.render(rec, 960, 540, base, true);
+        ASSERT_TRUE(rec.has_text("Hosting as DChadd") && rec.has_text("Discord"));
+        ASSERT_FALSE(rec.has_text("Player Name"));
+
+        ui.on_key(SDLK_DOWN, 0, false, base); ASSERT_EQ(ui.selected_subpanel_control(base), MenuId::Host);
+        ui.on_key(SDLK_DOWN, 0, false, base); ASSERT_EQ(ui.selected_subpanel_control(base), MenuId::Back);
+        ui.on_key(SDLK_DOWN, 0, false, base); ASSERT_EQ(ui.selected_subpanel_control(base), MenuId::HostVisibility);
+        ui.on_key(SDLK_RIGHT, 0, false, base); ASSERT_EQ(base.host_visibility(), ants::app::HostVisibility::Private);
+        base.update(0.4f);
+        ui.on_key(SDLK_RETURN, 0, false, base);
+        const auto host_req = base.take_request();
+        ASSERT_EQ(host_req.type, ants::app::MenuRequest::Type::Host);
+        ASSERT_EQ(host_req.name, std::string("DChadd"));
+        ASSERT_EQ(host_req.visibility, ants::app::HostVisibility::Private);
+        ASSERT_TRUE(base.name().empty());
+
+        // Signed-in Discord on Join with a code: hides Name, renders "Joining as DChadd", keyboard skips hidden Name
+        base.show_main(); ui.update(0.016f, base);
+        click_rect(ui, base, main_btns[2].rect);  // Join with Code
+        ASSERT_EQ(base.panel(), ants::app::MenuPanel::Join);
+        ASSERT_EQ(ui.selected_subpanel_control(base), MenuId::Code);
+        ui.compute_subpanel_layout(960, 540, base, card, title, ctrls, hint, server);
+        ASSERT_TRUE((interactive_ids(ctrls) == std::vector<MenuId>{MenuId::Code, MenuId::Join, MenuId::Back}));
+        rec.clear();
+        ui.render(rec, 960, 540, base, true);
+        ASSERT_TRUE(rec.has_text("Joining as DChadd") && rec.has_text("Discord") && rec.has_text("Room Code"));
+        ASSERT_FALSE(rec.has_text("Player Name"));
+
+        ui.on_text("k7m2xq", base); ASSERT_EQ(base.code(), std::string("k7m2xq"));
+        ui.on_key(SDLK_TAB, 0, false, base); ASSERT_EQ(ui.selected_subpanel_control(base), MenuId::Join);
+        ui.on_key(SDLK_TAB, 0, false, base); ASSERT_EQ(ui.selected_subpanel_control(base), MenuId::Back);
+        ui.on_key(SDLK_TAB, 0, false, base); ASSERT_EQ(ui.selected_subpanel_control(base), MenuId::Code);
+        base.update(0.4f);
+        ui.on_key(SDLK_RETURN, 0, false, base);
+        const auto join_req = base.take_request();
+        ASSERT_EQ(join_req.type, ants::app::MenuRequest::Type::Join);
+        ASSERT_EQ(join_req.room, std::string("k7m2xq"));
+        ASSERT_EQ(join_req.name, std::string("DChadd"));
+
+        // Signed out on Join restores Name field; classic 2D StartMenu stays 100% untouched
+        base.show_main(); ui.set_signed_in_identity(false, "");
+        click_rect(ui, base, main_btns[2].rect);
+        ui.compute_subpanel_layout(960, 540, base, card, title, ctrls, hint, server);
+        ASSERT_TRUE((interactive_ids(ctrls) == std::vector<MenuId>{
+            MenuId::Name, MenuId::Code, MenuId::Join, MenuId::Back}));
+
+        ants::app::StartMenu classic_2d;
+        ASSERT_FALSE(classic_2d.show_host_visibility());
+        ants::app::MenuElement host_entry{}, tmp{};
+        ASSERT_TRUE(classic_2d.find_element(MenuId::HostOnline, host_entry));
+        classic_2d.on_mouse_down(host_entry.rect.x + 10, host_entry.rect.y + 10, SDL_BUTTON_LEFT);
+        classic_2d.on_mouse_up(host_entry.rect.x + 10, host_entry.rect.y + 10, SDL_BUTTON_LEFT);
+        ASSERT_EQ(classic_2d.panel(), ants::app::MenuPanel::Host);
+        ASSERT_TRUE(classic_2d.find_element(MenuId::HostMap, tmp) && classic_2d.find_element(MenuId::HostPlayers, tmp));
+        ASSERT_TRUE(classic_2d.find_element(MenuId::HostSeat1, tmp) && classic_2d.find_element(MenuId::HostTeams, tmp));
+        ASSERT_FALSE(classic_2d.find_element(MenuId::HostVisibility, tmp));
+    } TEST_END();
+
     std::cout << "test_ui_screens_3d: " << g_test_count << " tests, " << g_assert_count
               << " assertions, " << g_test_failures << " failures\n";
     return g_test_failures == 0 ? 0 : 1;

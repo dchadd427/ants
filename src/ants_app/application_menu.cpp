@@ -31,6 +31,25 @@ std::string unreachable_text(const std::string& server) { return "Cannot reach "
 // 20 seconds for the whole attempt, or the 10 that the room's Welcome may take, whichever comes first)
 std::string no_answer_text(const std::string& server) { return "The server " + server + " did not answer. Check the server's address and your connection."; }
 
+void sync_start_menu_3d_identity(const HubClient& hub, bool hub_started,
+                                 const ApplicationConfig& cfg, ui_3d::StartMenu3D& menu_3d) {
+#if !defined(__EMSCRIPTEN__)
+    if (hub_started) {
+        const HubPlayPass pp = hub.play_pass();
+        if (pp.valid()) { menu_3d.set_signed_in_identity(true, pp.name); return; }
+        const HubSnapshot snap = hub.snapshot();
+        menu_3d.set_signed_in_identity(snap.account.signed_in && !snap.account.name.empty(), snap.account.name);
+        return;
+    }
+#else
+    (void)hub; (void)hub_started;
+#endif
+    if (!cfg.name_pass.empty() && !cfg.player_name.empty()) {
+        const std::string cleaned = clean_player_name(cfg.player_name);
+        menu_3d.set_signed_in_identity(!cleaned.empty(), cleaned);
+    }
+}
+
 }  // anonymous namespace
 
 // The menu's settings, server, clipboard and callbacks (init, when this run has a menu)
@@ -107,6 +126,7 @@ void Application::enter_start_menu(const std::string& notice) {
     start_menu_.set_rejoin(rejoin_offer());
     start_menu_.show_main(notice);
     if (use_ui_3d()) {
+        sync_start_menu_3d_identity(hub_client_, online_hub_started_, config_, start_menu_3d_);
         start_menu_3d_.enter(start_menu_, !config_.headless);
         menu_backdrop_3d_.activate(menu_showcase_map_path(), ui_3d::MenuBackdrop3D::Mode::StartMenu);
         if (config_.start_sky_phase_given) {
@@ -295,7 +315,10 @@ void Application::handle_menu_event(const SDL_Event& event) {
 void Application::update_start_menu(float dt) {
     if (state_ == AppState::StartMenu) {
         start_menu_.update(dt);
-        if (use_ui_3d()) start_menu_3d_.update(dt, start_menu_);
+        if (use_ui_3d()) {
+            sync_start_menu_3d_identity(hub_client_, online_hub_started_, config_, start_menu_3d_);
+            start_menu_3d_.update(dt, start_menu_);
+        }
         const MenuRequest request = start_menu_.take_request();
         if (request.type != MenuRequest::Type::None) process_menu_request(request);
     } else if (state_ == AppState::OnlineLobbies) {
@@ -332,8 +355,9 @@ void Application::process_menu_request(const MenuRequest& request) {
         }
         case MenuRequest::Type::Host: {
             if (use_ui_3d()) {
+                const MenuSettings& s = start_menu_.settings();
                 const std::string name = online_hub_started_ ? effective_online_player_name(request.name) : request.name;
-                begin_lobby_host(0, request.visibility == HostVisibility::Private, request.map, request.players,
+                begin_lobby_host(0, request.visibility == HostVisibility::Private, s.host_map, 4,
                                  net::FillPlan{}, LocalTeams{}, name);
                 break;
             }

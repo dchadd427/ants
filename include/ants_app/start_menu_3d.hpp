@@ -106,6 +106,9 @@ struct SubControlLayout {
     bool all_selected{false};
     uint8_t team{0};
     bool primary{false};
+    bool identity_pill{false};
+    LayoutRect seg_left{};
+    LayoutRect seg_right{};
 };
 
 class StartMenu3D {
@@ -131,7 +134,12 @@ public:
     void set_hub_account(const HubAccountView& account) {
         online_hub_enabled_ = true;
         hub_chat_.set_account(account);
+        set_signed_in_identity(account.signed_in && !account.display_name.empty(), account.display_name);
     }
+    /// Syncs signed-in Discord / Hub identity so 3D Host & Join modals hide editable Player Name fields.
+    void set_signed_in_identity(bool signed_in, std::string display_name);
+    bool is_signed_in_identity() const noexcept { return signed_in_identity_ && !signed_in_name_.empty(); }
+    const std::string& signed_in_display_name() const noexcept { return signed_in_name_; }
     void set_hub_messages(std::vector<HubChatLineView> messages) { hub_chat_.set_messages(std::move(messages), false); }
     void append_hub_message(HubChatLineView message) { hub_chat_.append_message(std::move(message), false); }
     void set_hub_online_players(std::vector<HubOnlinePlayerView> players) { hub_chat_.set_online_players(std::move(players)); }
@@ -201,6 +209,7 @@ public:
     MainButtonId selected_main() const noexcept { return selected_main_; }
     MainButtonId hovered_main() const noexcept { return hovered_main_; }
     MainButtonId pressed_main() const noexcept { return pressed_main_; }
+    MenuId selected_subpanel_control(const StartMenu& menu) const noexcept { return effective_sub_selected(menu); }
     float hover_glow(MainButtonId id) const noexcept {
         const size_t idx = static_cast<size_t>(id);
         return idx < hover_glow_.size() ? hover_glow_[idx] : 0.0f;
@@ -220,10 +229,16 @@ public:
 
 private:
     static constexpr size_t kMainCount = static_cast<size_t>(MainButtonId::Count);
+    enum class VisibilitySeg : uint8_t { None = 0, Public, Private };
 
     StartMenuAction translate_hub_action(const HubPanelAction& act);
     StartMenuAction activate_main_button(MainButtonId id, StartMenu& menu);
     void open_start_menu_panel(StartMenu& menu, MenuId trigger_id);
+    std::vector<MenuId> visible_subpanel_ids(const StartMenu& menu) const;
+    MenuId effective_sub_selected(const StartMenu& menu) const noexcept;
+    void sync_menu_focus_to(StartMenu& menu, MenuId target, bool select_all_if_field);
+    void submit_subpanel_with_identity(StartMenu& menu, MenuId target);
+    void handle_subpanel_key(SDL_Keycode key, uint16_t modifiers, bool repeat, StartMenu& menu);
     bool forward_subpanel_mouse(int32_t x, int32_t y, int32_t canvas_w, int32_t canvas_h,
                                 StartMenu& menu, uint8_t event_kind, uint8_t button);
     std::vector<MainButtonId> visible_main_ids(const StartMenu& menu) const;
@@ -235,6 +250,8 @@ private:
     std::string version_text_;
     bool online_hub_enabled_{false};
     uint32_t open_lobby_count_{0};
+    bool signed_in_identity_{false};
+    std::string signed_in_name_;
     HubChatPanel3D hub_chat_{};
     std::string pending_hub_chat_;
 
@@ -244,7 +261,10 @@ private:
     MainButtonId selected_main_{MainButtonId::SinglePlayer};
     MainButtonId hovered_main_{MainButtonId::Count};
     MainButtonId pressed_main_{MainButtonId::Count};
+    MenuId sub_selected_{MenuId::None};
     MenuId sub_pressed_{MenuId::None};
+    VisibilitySeg vis_hovered_{VisibilitySeg::None};
+    VisibilitySeg vis_pressed_{VisibilitySeg::None};
     std::array<float, kMainCount> hover_glow_{};
     float pulse_sec_{0.0f};
     double main_since_ms_{0.0};
