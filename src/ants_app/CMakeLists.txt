@@ -100,6 +100,7 @@ add_library(ants_app STATIC
     map_select.cpp
     map_select_wide.cpp
     map_select_3d.cpp
+    map_select_3d_colors.cpp
     map_select_3d_preview.cpp
     map_select_3d_render.cpp
     options_state.cpp
@@ -127,6 +128,7 @@ add_library(ants_app STATIC
     hub_token_store.cpp
     application.cpp
     application_args.cpp
+    application_colors.cpp
     application_match.cpp
     application_input.cpp
     application_sim.cpp

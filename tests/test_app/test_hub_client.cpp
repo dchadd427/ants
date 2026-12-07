@@ -89,6 +89,12 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         return last_here_frame_;
     }
+    int unauth_room_colors_count() const noexcept { return unauth_room_colors_count_.load(std::memory_order_acquire); }
+    int room_colors_sync_count() const noexcept { return room_colors_sync_count_.load(std::memory_order_acquire); }
+    std::string last_room_colors_room() const {
+        std::lock_guard<std::mutex> lk(mu_);
+        return last_room_colors_room_;
+    }
 
 private:
     void accept_loop() {
@@ -224,6 +230,37 @@ private:
                                 } else if (t == "here") {
                                     std::lock_guard<std::mutex> lk(mu_);
                                     last_here_frame_ = payload;
+                                } else if (t == "room_colors_sync") {
+                                    room_colors_sync_count_.fetch_add(1, std::memory_order_acq_rel);
+                                    const std::string room = msg.get("room").as_string_or("");
+                                    std::string saved_json;
+                                    {
+                                        std::lock_guard<std::mutex> lk(mu_);
+                                        last_room_colors_room_ = room;
+                                        if (!room.empty() && room == stored_color_room_) {
+                                            saved_json = stored_room_colors_json_;
+                                        }
+                                    }
+                                    if (!room.empty()) {
+                                        if (saved_json.empty()) {
+                                            saved_json = "{\"t\":\"room_colors\",\"room\":\"" + room + "\",\"colors\":[\"\",\"\",\"\",\"\"]}";
+                                        }
+                                        send_ws_text(*s, saved_json, stop_);
+                                    }
+                                } else if (t == "room_colors") {
+                                    if (!has_bearer) {
+                                        unauth_room_colors_count_.fetch_add(1, std::memory_order_acq_rel);
+                                        send_ws_text(*s, "{\"t\":\"err\",\"code\":\"login\"}", stop_);
+                                    } else {
+                                        const std::string room = msg.get("room").as_string_or("");
+                                        {
+                                            std::lock_guard<std::mutex> lk(mu_);
+                                            stored_color_room_ = room;
+                                            stored_room_colors_json_ = payload;
+                                            last_room_colors_room_ = room;
+                                        }
+                                        send_ws_text(*s, payload, stop_);
+                                    }
                                 }
                             }
                         }
@@ -309,8 +346,13 @@ private:
     std::atomic<bool> ws_close_immediately_{false};
     std::atomic<bool> ws_ignore_pings_{false};
     std::atomic<bool> me_fail_once_{false};
+    std::atomic<int> unauth_room_colors_count_{0};
+    std::atomic<int> room_colors_sync_count_{0};
     mutable std::mutex mu_;
     std::string last_here_frame_;
+    std::string last_room_colors_room_;
+    std::string stored_color_room_;
+    std::string stored_room_colors_json_;
     std::thread worker_;
     std::vector<std::thread> client_threads_;
 };
@@ -781,6 +823,89 @@ int main(int argc, char* argv[]) {
         (void)panel.on_mouse_down(cx, cy, SDL_BUTTON_LEFT, bounds, ui_3d::HubChatPanelStyle::DockedCard);
         (void)panel.on_mouse_up(cx, cy, SDL_BUTTON_LEFT, bounds, ui_3d::HubChatPanelStyle::DockedCard);
         ASSERT_EQ(retries, 1);
+    } TEST_END();
+
+    TEST_CASE("HC9 HubClient room_colors / room_colors_sync wire encoding, parsing, and live loopback host-to-guest sync") {
+        // 1. Pure encoders & parser match Ants & Uncles JSON wire format.
+        CustomTeamColors custom{};
+        custom[0] = assets::ColorRGBA{0x9B, 0x59, 0xB6, 255};
+        custom[2] = assets::ColorRGBA{0x06, 0xB6, 0xD4, 255};
+        ASSERT_EQ(hub_format_color_hex(*custom[0]), std::string("#9b59b6"));
+        const std::string enc = hub_encode_room_colors_json("room-1", custom);
+        ASSERT_EQ(enc, std::string("{\"t\":\"room_colors\",\"room\":\"room-1\",\"colors\":[\"#9b59b6\",\"\",\"#06b6d4\",\"\"]}"));
+        ASSERT_EQ(hub_encode_room_colors_sync_json("room-1"), std::string("{\"t\":\"room_colors_sync\",\"room\":\"room-1\"}"));
+        ASSERT_EQ(hub_encode_room_colors_sync_json(""), std::string("{\"t\":\"room_colors_sync\",\"room\":\"\"}"));
+
+        HubSnapshot snap;
+        ASSERT_TRUE(hub_parse_ws_message(enc, snap, 1000u));
+        ASSERT_EQ(snap.room_colors_room, std::string("room-1"));
+        ASSERT_EQ(snap.room_colors_generation, uint64_t{1u});
+        ASSERT_TRUE(snap.room_colors[0].has_value() && snap.room_colors[0]->r == 0x9Bu && snap.room_colors[0]->b == 0xB6u);
+        ASSERT_FALSE(snap.room_colors[1].has_value());
+        ASSERT_TRUE(snap.room_colors[2].has_value() && snap.room_colors[2]->r == 0x06u && snap.room_colors[2]->g == 0xB6u);
+        ASSERT_FALSE(snap.room_colors[3].has_value());
+
+        // Malformed hex strings are sanitized to empty; invalid room code is ignored.
+        ASSERT_TRUE(hub_parse_ws_message(
+            "{\"t\":\"room_colors\",\"room\":\"bad room!\",\"colors\":[\"#ff0000\",\"\",\"\",\"\"]}", snap, 1100u));
+        ASSERT_EQ(snap.room_colors_generation, uint64_t{1u});
+
+        // 2. Live loopback host broadcasts room_colors; guest joins with room_colors_sync and receives exact colors.
+        MockHubServer srv;
+        ASSERT_TRUE(srv.port() != 0u);
+        const std::string origin = "http://127.0.0.1:" + std::to_string(srv.port());
+        const auto wait_for = [](const std::function<bool()>& pred, int ms) {
+            const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+            while (std::chrono::steady_clock::now() < end) {
+                if (pred()) return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(15));
+            }
+            return pred();
+        };
+
+        const std::string host_tok_path = make_temp_token_path();
+        ASSERT_TRUE(hub_token_store_save_for_origin(host_tok_path, origin, MockHubServer::kSessionToken));
+        HubClient host_hub;
+        host_hub.set_token_store_path(host_tok_path);
+        ASSERT_TRUE(host_hub.start(origin));
+        ASSERT_TRUE(wait_for([&]() { return host_hub.signed_in() && host_hub.snapshot().ws_status == HubWsStatus::Connected; }, 4000));
+
+        host_hub.send_room_colors("p1-demo", custom);
+        ASSERT_TRUE(wait_for([&]() {
+            const auto s = host_hub.snapshot();
+            return s.room_colors_room == "p1-demo" && s.room_colors[0].has_value() && s.room_colors[0]->r == 0x9Bu;
+        }, 4000));
+
+        // Unauthenticated guest subscribes via room_colors_sync and receives host's colors; guest send_room_colors never sends unauth write.
+        const std::string guest_tok_path = make_temp_token_path();
+        HubClient guest_hub;
+        guest_hub.set_token_store_path(guest_tok_path);
+        ASSERT_TRUE(guest_hub.start(origin));
+        ASSERT_TRUE(wait_for([&]() { return guest_hub.snapshot().ws_status == HubWsStatus::Connected; }, 4000));
+
+        guest_hub.send_room_colors_sync("p1-demo");
+        ASSERT_TRUE(wait_for([&]() {
+            const auto s = guest_hub.snapshot();
+            return s.room_colors_room == "p1-demo" &&
+                   s.room_colors[0].has_value() && s.room_colors[0]->r == 0x9Bu &&
+                   s.room_colors[2].has_value() && s.room_colors[2]->g == 0xB6u;
+        }, 4000));
+
+        guest_hub.send_room_colors("p1-demo", CustomTeamColors{});
+        std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        ASSERT_EQ(srv.unauth_room_colors_count(), 0);
+
+        // Leaving room unsubscribes cleanly and resets local snapshot room colors.
+        guest_hub.send_room_colors_sync("");
+        ASSERT_TRUE(guest_hub.snapshot().room_colors_room.empty());
+        ASSERT_FALSE(guest_hub.snapshot().room_colors[0].has_value());
+        ASSERT_TRUE(wait_for([&]() { return srv.last_room_colors_room().empty(); }, 3000));
+
+        host_hub.stop();
+        guest_hub.stop();
+        std::error_code ec;
+        fs::remove_all(fs::path(host_tok_path).parent_path(), ec);
+        fs::remove_all(fs::path(guest_tok_path).parent_path(), ec);
     } TEST_END();
 
     std::cout << "\nhub client: " << g_test_count << " tests, " << g_assert_count << " assertions, " << g_test_failures << " failures\n";

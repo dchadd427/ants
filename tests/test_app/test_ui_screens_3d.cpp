@@ -1967,31 +1967,41 @@ int main(int argc, char* argv[]) {
 
         // Fog of War toggle order: Off on the left, On on the right (#46)
         ASSERT_TRUE(lay.btn_fog_off.x < lay.btn_fog_on.x);
+        ASSERT_TRUE(lay.btn_teams_ffa.x < lay.btn_teams_mode.x);
+        ASSERT_FALSE(ms.teams_mode_expanded());
 
-        // Team 1 / Team 2 color swatch selector (Preview 2): pick Green & Red on Team 1 -> 2v1v1!
-        ASSERT_TRUE(ms.on_mouse_down(lay.team1_swatches[0].x + 4, lay.team1_swatches[0].y + 4, SDL_BUTTON_LEFT, 1280, 720));
-        const auto t1_0 = ms.on_mouse_up(lay.team1_swatches[0].x + 4, lay.team1_swatches[0].y + 4, SDL_BUTTON_LEFT, 1280, 720);
+        // Click Teams to expand Team 1 / Team 2 swatch selector (Preview 7): pick Green & Red on Team 1 -> 2v1v1!
+        ASSERT_TRUE(ms.on_mouse_down(lay.btn_teams_mode.x + 8, lay.btn_teams_mode.y + 6, SDL_BUTTON_LEFT, 1280, 720));
+        ASSERT_EQ(ms.on_mouse_up(lay.btn_teams_mode.x + 8, lay.btn_teams_mode.y + 6, SDL_BUTTON_LEFT, 1280, 720).kind,
+                  ants::app::ui_3d::MapSelect3DActionKind::None);
+        ASSERT_TRUE(ms.teams_mode_expanded());
+        const auto lay_teams = ms.current_layout(1280, 720);
+
+        ASSERT_TRUE(ms.on_mouse_down(lay_teams.team1_swatches[0].x + 4, lay_teams.team1_swatches[0].y + 4, SDL_BUTTON_LEFT, 1280, 720));
+        const auto t1_0 = ms.on_mouse_up(lay_teams.team1_swatches[0].x + 4, lay_teams.team1_swatches[0].y + 4, SDL_BUTTON_LEFT, 1280, 720);
         ASSERT_EQ(t1_0.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
         ASSERT_EQ(t1_0.value, ants::sim::set_seat_team(0, 0, ants::sim::kSeatTeam1));
 
-        ASSERT_TRUE(ms.on_mouse_down(lay.team1_swatches[1].x + 4, lay.team1_swatches[1].y + 4, SDL_BUTTON_LEFT, 1280, 720));
-        const auto t1_1 = ms.on_mouse_up(lay.team1_swatches[1].x + 4, lay.team1_swatches[1].y + 4, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_TRUE(ms.on_mouse_down(lay_teams.team1_swatches[1].x + 4, lay_teams.team1_swatches[1].y + 4, SDL_BUTTON_LEFT, 1280, 720));
+        const auto t1_1 = ms.on_mouse_up(lay_teams.team1_swatches[1].x + 4, lay_teams.team1_swatches[1].y + 4, SDL_BUTTON_LEFT, 1280, 720);
         ASSERT_EQ(t1_1.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
         ASSERT_EQ(t1_1.value, ants::sim::pack_single_pair(0, 1));
 
-        // Render with 2v1v1 active and check [T1] / Solo badges and Team 1 / Team 2 rows
+        // Render with 2v1v1 active and check [T1] / Solo badges, Team 1 / Team 2 rows, and FFA | Teams toggle
         rec.clear();
         ms.render(rec, meta, 1280, 720, true);
-        ASSERT_TRUE(rec.has_text("2v1v1"));
+        ASSERT_TRUE(rec.has_text_substr("2v1v1 active:"));
         ASSERT_TRUE(rec.has_text("Team 1"));
         ASSERT_TRUE(rec.has_text("Team 2"));
-        ASSERT_TRUE(rec.has_text("Clear / FFA"));
+        ASSERT_TRUE(rec.has_text("FFA"));
+        ASSERT_TRUE(rec.has_text("Teams"));
 
-        // Clear / FFA resets seat_teams to 0
-        ASSERT_TRUE(ms.on_mouse_down(lay.btn_teams_clear.x + 8, lay.btn_teams_clear.y + 6, SDL_BUTTON_LEFT, 1280, 720));
-        const auto tclr = ms.on_mouse_up(lay.btn_teams_clear.x + 8, lay.btn_teams_clear.y + 6, SDL_BUTTON_LEFT, 1280, 720);
+        // Clicking FFA resets seat_teams to 0 and collapses Team 1 / Team 2 rows cleanly
+        ASSERT_TRUE(ms.on_mouse_down(lay.btn_teams_ffa.x + 8, lay.btn_teams_ffa.y + 6, SDL_BUTTON_LEFT, 1280, 720));
+        const auto tclr = ms.on_mouse_up(lay.btn_teams_ffa.x + 8, lay.btn_teams_ffa.y + 6, SDL_BUTTON_LEFT, 1280, 720);
         ASSERT_EQ(tclr.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
         ASSERT_EQ(tclr.value, uint8_t{0});
+        ASSERT_FALSE(ms.teams_mode_expanded());
 
         // Leader edits center-top room title strip and commits with Enter
         ASSERT_TRUE(ms.on_mouse_down(lay.room_title_box.x + 12, lay.room_title_box.y + 10, SDL_BUTTON_LEFT, 1280, 720));

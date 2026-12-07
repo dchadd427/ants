@@ -111,6 +111,12 @@ public:
         texts.push_back(t);
     }
     void set_hud_team(uint8_t) override {}
+    bool has_text_substr(const std::string& needle) const {
+        for (const std::string& t : texts) {
+            if (t.find(needle) != std::string::npos) return true;
+        }
+        return false;
+    }
     bool query_png_size(const std::string& path, int32_t& out_w, int32_t& out_h) override {
         if (!allow_png) return false;
         if (path.find("ants_logo.png") != std::string::npos) {
@@ -656,6 +662,257 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         check_theme_burst(ants::app::ui_3d::MainButtonId::HostOnline, ants::app::ui_3d::BurstTheme::Gold, false);
         check_theme_burst(ants::app::ui_3d::MainButtonId::Quit, ants::app::ui_3d::BurstTheme::Terracotta, true);
     } TEST_END();
+
+    TEST_CASE("MapSelect3D FFA | Teams toggle hides Team 1/2 gap-free in FFA, enforces strict 2/2 cap with lock hint, and auto-expands on remote teams") {
+        ants::assets::AssetArchive dummy_archive;
+        ants::app::ui_3d::MapSelect3D ms;
+        ms.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps");
+        ms.enter(false);
+        ms.set_local_seat(0);
+        ms.set_seat_choices({ants::app::SeatChoice::Empty, ants::app::SeatChoice::Hard,
+                             ants::app::SeatChoice::Hard, ants::app::SeatChoice::Hard});
+
+        // 1. Default FFA mode: Team 1 & Team 2 completely hidden, gap-free stack straight to Time Limit & Fog of War [Off | On].
+        ASSERT_FALSE(ms.teams_mode_expanded());
+        const auto lay_ffa = ms.current_layout(960, 540);
+        ASSERT_EQ(lay_ffa.rule_team1_row.h, 0);
+        ASSERT_EQ(lay_ffa.rule_team2_row.h, 0);
+        ASSERT_EQ(lay_ffa.rule_time_row.y, lay_ffa.rule_teams_row.bottom() + 4);
+        ASSERT_EQ(lay_ffa.rule_fog_row.y, lay_ffa.rule_time_row.bottom() + 4);
+        ASSERT_LT(lay_ffa.btn_teams_ffa.x, lay_ffa.btn_teams_mode.x);
+        ASSERT_LT(lay_ffa.btn_fog_off.x, lay_ffa.btn_fog_on.x);
+
+        ButtonRecordingRenderer rec;
+        ms.render(rec, dummy_archive, 960, 540, true);
+        ASSERT_TRUE(rec.has_text("FFA"));
+        ASSERT_TRUE(rec.has_text("Teams"));
+        ASSERT_TRUE(rec.has_text("Time Limit"));
+        ASSERT_TRUE(rec.has_text("Fog of War"));
+        ASSERT_FALSE(rec.has_text("Team 1"));
+        ASSERT_FALSE(rec.has_text("Team 2"));
+        ASSERT_FALSE(rec.has_text("Clear / FFA"));
+        ASSERT_FALSE(rec.has_text_substr("active:"));
+
+        // 2. Clicking Teams expands Team 1 & Team 2 rows cleanly without overlapping Fog / Notice / Start across 960x540..2560x1440.
+        ASSERT_TRUE(ms.on_mouse_down(lay_ffa.btn_teams_mode.x + 8, lay_ffa.btn_teams_mode.y + 6, SDL_BUTTON_LEFT, 960, 540));
+        ASSERT_EQ(ms.on_mouse_up(lay_ffa.btn_teams_mode.x + 8, lay_ffa.btn_teams_mode.y + 6, SDL_BUTTON_LEFT, 960, 540).kind,
+                  ants::app::ui_3d::MapSelect3DActionKind::None);
+        ASSERT_TRUE(ms.teams_mode_expanded());
+        for (const auto& dim : std::array<std::pair<int32_t, int32_t>, 3>{{{960, 540}, {1280, 720}, {2560, 1440}}}) {
+            const auto l = ants::app::ui_3d::MapSelect3DLayout::compute(dim.first, dim.second, true, true, true);
+            ASSERT_GT(l.rule_team1_row.h, 0);
+            ASSERT_GT(l.rule_team2_row.h, 0);
+            ASSERT_LE(l.rule_fog_row.bottom(), l.notice_box.y);
+            ASSERT_LE(l.notice_box.bottom(), l.btn_start.y);
+            for (size_t s = 0; s < 4; ++s) {
+                ASSERT_GT(l.seat_palette_btns[s].x, l.seat_color_trays[s].right());
+                ASSERT_GT(l.seat_palette_btns[s].x, l.seat_pills[s].right());
+                ASSERT_GT(l.seat_palette_btns[s].x, l.seat_kick_btns[s].right());
+                ASSERT_LE(l.seat_palette_btns[s].right(), l.seat_rows[s].right());
+            }
+        }
+
+        // 3. Strict Max-2 Cap on Team 1: pick seats 0 & 1 -> 2/2; clicking seat 2 MUST be blocked (no-op, never swaps!).
+        const auto click_swatch = [&](bool t1, size_t seat) {
+            const auto l = ms.current_layout(1280, 720);
+            const auto& r = t1 ? l.team1_swatches[seat] : l.team2_swatches[seat];
+            const bool down = ms.on_mouse_down(r.x + r.w / 2, r.y + r.h / 2, SDL_BUTTON_LEFT, 1280, 720);
+            const auto up = ms.on_mouse_up(r.x + r.w / 2, r.y + r.h / 2, SDL_BUTTON_LEFT, 1280, 720);
+            return std::make_pair(down, up);
+        };
+        ASSERT_TRUE(click_swatch(true, 0).second.kind == ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
+        ASSERT_TRUE(click_swatch(true, 1).second.kind == ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
+        const uint8_t pair_01 = ants::sim::pack_single_pair(0, 1);
+        ASSERT_EQ(ms.seat_teams(), pair_01);
+
+        // Attempting to add a 3rd seat (Blue=2) to Team 1 while at 2/2 is strictly blocked.
+        const auto blocked = click_swatch(true, 2);
+        ASSERT_FALSE(blocked.first);
+        ASSERT_EQ(blocked.second.kind, ants::app::ui_3d::MapSelect3DActionKind::None);
+        ASSERT_EQ(ms.seat_teams(), pair_01);
+
+        rec.clear();
+        ms.render(rec, dummy_archive, 1280, 720, true);
+        ASSERT_TRUE(rec.has_text("2/2"));
+        ASSERT_TRUE(rec.has_text("G + R"));
+        ASSERT_TRUE(rec.has_text_substr("Max 2 per team"));
+
+        // Unchecking seat 1 drops Team 1 to 1/2 and unlocks seat 2 cleanly.
+        ASSERT_EQ(click_swatch(true, 1).second.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
+        ASSERT_EQ(ms.seat_teams(), ants::sim::set_seat_team(0, 0, ants::sim::kSeatTeam1));
+        ASSERT_EQ(click_swatch(true, 2).second.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
+        ASSERT_EQ(ms.seat_teams(), ants::sim::pack_single_pair(0, 2));
+
+        // Same strict 2/2 cap holds on Team 2 (seats 1 & 3 -> 2v2, seat 0 blocked on Team 2).
+        ASSERT_EQ(click_swatch(false, 1).second.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
+        ASSERT_EQ(click_swatch(false, 3).second.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
+        const uint8_t teams_2v2 = ms.seat_teams();
+        const auto blocked_t2 = click_swatch(false, 0);
+        ASSERT_FALSE(blocked_t2.first);
+        ASSERT_EQ(ms.seat_teams(), teams_2v2);
+
+        // 4. Clicking FFA clears teams to 0, emits TeamsChanged(0), and collapses Team 1 / Team 2 + summary completely.
+        const auto lay_now = ms.current_layout(1280, 720);
+        ASSERT_TRUE(ms.on_mouse_down(lay_now.btn_teams_ffa.x + 8, lay_now.btn_teams_ffa.y + 6, SDL_BUTTON_LEFT, 1280, 720));
+        const auto ffa_act = ms.on_mouse_up(lay_now.btn_teams_ffa.x + 8, lay_now.btn_teams_ffa.y + 6, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(ffa_act.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
+        ASSERT_EQ(ffa_act.value, uint8_t{0});
+        ASSERT_FALSE(ms.teams_mode_expanded());
+        ASSERT_EQ(ms.seat_teams(), uint8_t{0});
+
+        // 5. Joining/syncing a remote Teams lobby auto-expands Teams; remote clear to 0 collapses cleanly.
+        ants::app::ui_3d::LobbyRoomMeta meta{};
+        meta.lobby = true;
+        meta.room_code = "room-3";
+        meta.seat_teams = ants::sim::pack_single_pair(0, 1);
+        ms.set_lobby_room_meta(meta);
+        ASSERT_TRUE(ms.teams_mode_expanded());
+        meta.seat_teams = 0;
+        ms.set_lobby_room_meta(meta);
+        ASSERT_FALSE(ms.teams_mode_expanded());
+    } TEST_END();
+
+    TEST_CASE("MapSelect3D Custom Colony Color popover swatches, hex typing/paste/Enter, Reset, Esc/outside dismiss, live badges & guest lockout") {
+        ants::assets::AssetArchive dummy_archive;
+        ants::app::ui_3d::MapSelect3D ms;
+        ms.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps");
+        ms.enter(false);
+        ms.set_local_seat(0);
+        ms.set_seat_choices({ants::app::SeatChoice::Empty, ants::app::SeatChoice::Hard,
+                             ants::app::SeatChoice::Hard, ants::app::SeatChoice::Hard});
+        ms.set_seat_teams(ants::sim::pack_single_pair(0, 1));
+        ASSERT_TRUE(ms.can_edit_custom_colors());
+
+        // Open Seat 0 (Green) popover via palette button.
+        const auto lay = ms.current_layout(1280, 720);
+        const auto& p0 = lay.seat_palette_btns[0];
+        ASSERT_TRUE(ms.on_mouse_down(p0.x + p0.w / 2, p0.y + p0.h / 2, SDL_BUTTON_LEFT, 1280, 720));
+        (void)ms.on_mouse_up(p0.x + p0.w / 2, p0.y + p0.h / 2, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_TRUE(ms.is_color_popover_open());
+        ASSERT_EQ(ms.color_popover_seat(), 0);
+
+        ButtonRecordingRenderer rec;
+        ms.render(rec, dummy_archive, 1280, 720, true);
+        ASSERT_TRUE(rec.has_text("Green Colony Color"));
+        ASSERT_TRUE(rec.has_text("Classic (Green)"));
+        ASSERT_TRUE(rec.has_text("Reset to Green"));
+
+        // Click Royal Purple (#9B59B6) swatch (index 0).
+        const auto pop0 = ms.compute_color_popover_layout(lay, 0);
+        ASSERT_TRUE(ms.on_mouse_down(pop0.swatches[0].x + 8, pop0.swatches[0].y + 8, SDL_BUTTON_LEFT, 1280, 720));
+        const auto sw0 = ms.on_mouse_up(pop0.swatches[0].x + 8, pop0.swatches[0].y + 8, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(sw0.kind, ants::app::ui_3d::MapSelect3DActionKind::CustomColorsChanged);
+        ASSERT_TRUE(ms.custom_colors()[0].has_value());
+        ASSERT_EQ(ms.custom_colors()[0]->r, uint8_t{0x9B});
+        ASSERT_EQ(ms.custom_colors()[0]->g, uint8_t{0x59});
+        ASSERT_EQ(ms.custom_colors()[0]->b, uint8_t{0xB6});
+
+        // Switch directly to Seat 1 (Red) popover, focus hex field, type Coral (#FF8866) + Enter.
+        const auto& p1 = lay.seat_palette_btns[1];
+        ASSERT_TRUE(ms.on_mouse_down(p1.x + p1.w / 2, p1.y + p1.h / 2, SDL_BUTTON_LEFT, 1280, 720));
+        (void)ms.on_mouse_up(p1.x + p1.w / 2, p1.y + p1.h / 2, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(ms.color_popover_seat(), 1);
+        const auto pop1 = ms.compute_color_popover_layout(lay, 1);
+        ASSERT_TRUE(ms.on_mouse_down(pop1.hex_input.x + 10, pop1.hex_input.y + 8, SDL_BUTTON_LEFT, 1280, 720));
+        (void)ms.on_mouse_up(pop1.hex_input.x + 10, pop1.hex_input.y + 8, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_TRUE(ms.is_color_hex_focused());
+        ms.on_text("#ff8866");
+        const auto hex_act = ms.on_key(SDLK_RETURN, 0, false);
+        ASSERT_EQ(hex_act.kind, ants::app::ui_3d::MapSelect3DActionKind::CustomColorsChanged);
+        ASSERT_TRUE(ms.custom_colors()[1].has_value());
+        ASSERT_EQ(ms.custom_colors()[1]->r, uint8_t{0xFF});
+        ASSERT_EQ(ms.custom_colors()[1]->g, uint8_t{0x88});
+        ASSERT_EQ(ms.custom_colors()[1]->b, uint8_t{0x66});
+
+        // Live recoloring: dynamic colony name ("Coral"), Team 1 badge ("P + C"), and dynamic summary strip update immediately!
+        rec.clear();
+        ms.render(rec, dummy_archive, 1280, 720, true);
+        ASSERT_TRUE(rec.has_text("Coral"));
+        ASSERT_TRUE(rec.has_text("P + C"));
+        ASSERT_TRUE(rec.has_text("2v1v1 active: Team 1 (Purple + Coral) vs Blue vs Black"));
+
+        // Ctrl+V clipboard paste applies Cyan (#06B6D4) cleanly.
+        ms.set_clipboard_getter([]() { return std::string("06b6d4"); });
+        ASSERT_TRUE(ms.on_mouse_down(pop1.hex_input.x + 10, pop1.hex_input.y + 8, SDL_BUTTON_LEFT, 1280, 720));
+        (void)ms.on_mouse_up(pop1.hex_input.x + 10, pop1.hex_input.y + 8, SDL_BUTTON_LEFT, 1280, 720);
+        const auto paste_act = ms.on_key(SDLK_v, KMOD_CTRL, false);
+        ASSERT_EQ(paste_act.kind, ants::app::ui_3d::MapSelect3DActionKind::CustomColorsChanged);
+        ASSERT_EQ(ms.custom_colors()[1]->r, uint8_t{0x06});
+        ASSERT_EQ(ms.custom_colors()[1]->g, uint8_t{0xB6});
+        ASSERT_EQ(ms.custom_colors()[1]->b, uint8_t{0xD4});
+
+        // Reset to Red clears override, emits CustomColorsChanged, and closes popover.
+        ASSERT_TRUE(ms.on_mouse_down(pop1.btn_reset.x + 12, pop1.btn_reset.y + 8, SDL_BUTTON_LEFT, 1280, 720));
+        const auto rst_act = ms.on_mouse_up(pop1.btn_reset.x + 12, pop1.btn_reset.y + 8, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(rst_act.kind, ants::app::ui_3d::MapSelect3DActionKind::CustomColorsChanged);
+        ASSERT_FALSE(ms.custom_colors()[1].has_value());
+        ASSERT_FALSE(ms.is_color_popover_open());
+
+        // Esc closes popover without emitting Back; click-outside closes popover without clicking controls underneath.
+        ASSERT_TRUE(ms.on_mouse_down(p0.x + p0.w / 2, p0.y + p0.h / 2, SDL_BUTTON_LEFT, 1280, 720));
+        (void)ms.on_mouse_up(p0.x + p0.w / 2, p0.y + p0.h / 2, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_TRUE(ms.is_color_popover_open());
+        const auto esc_act = ms.on_key(SDLK_ESCAPE, 0, false);
+        ASSERT_EQ(esc_act.kind, ants::app::ui_3d::MapSelect3DActionKind::None);
+        ASSERT_FALSE(ms.is_color_popover_open());
+
+        ASSERT_TRUE(ms.on_mouse_down(p0.x + p0.w / 2, p0.y + p0.h / 2, SDL_BUTTON_LEFT, 1280, 720));
+        (void)ms.on_mouse_up(p0.x + p0.w / 2, p0.y + p0.h / 2, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_TRUE(ms.is_color_popover_open());
+        ASSERT_TRUE(ms.on_mouse_down(lay.btn_start.x + 12, lay.btn_start.y + 12, SDL_BUTTON_LEFT, 1280, 720));
+        ASSERT_FALSE(ms.is_color_popover_open());
+        ASSERT_EQ(ms.on_mouse_up(lay.btn_start.x + 12, lay.btn_start.y + 12, SDL_BUTTON_LEFT, 1280, 720).kind,
+                  ants::app::ui_3d::MapSelect3DActionKind::None);
+
+        // Non-leader online guest cannot edit custom colors, but still sees host's custom colors rendered.
+        ants::app::MapSelectScreen::RoomView guest{};
+        guest.networked = true;
+        guest.is_host = false;
+        guest.leader = false;
+        guest.my_seat = 1;
+        ms.set_room_view(guest);
+        ASSERT_FALSE(ms.can_edit_custom_colors());
+        ASSERT_FALSE(ms.on_mouse_down(p0.x + p0.w / 2, p0.y + p0.h / 2, SDL_BUTTON_LEFT, 1280, 720));
+        ASSERT_FALSE(ms.is_color_popover_open());
+
+        // End-to-end Application wiring: MapSelect3D custom colors propagate live to Renderer + HUD,
+        // and offline MoveSeat swaps custom colors cleanly.
+        ants::app::ApplicationConfig cfg;
+        cfg.headless = true;
+        cfg.start_in_map_select = true;
+        cfg.skip_intro = true;
+        cfg.local_player_id = 0;
+        cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+        cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
+        ants::app::Application app;
+        ASSERT_TRUE(app.init(cfg));
+        app.sync_map_select_3d_settings();
+
+        ants::app::CustomTeamColors picked{};
+        picked[0] = ants::assets::ColorRGBA{0x9B, 0x59, 0xB6, 255};
+        app.map_select_3d().set_custom_colors(picked);
+        ants::app::ui_3d::MapSelect3DAction color_act{};
+        color_act.kind = ants::app::ui_3d::MapSelect3DActionKind::CustomColorsChanged;
+        color_act.seat = 0;
+        app.apply_map_select_3d_action(color_act);
+
+        ASSERT_TRUE(app.renderer().custom_team_colors()[0].has_value());
+        ASSERT_EQ(app.renderer().custom_team_colors()[0]->r, uint8_t{0x9B});
+        ASSERT_TRUE(app.hud().custom_team_colors()[0].has_value());
+        ASSERT_EQ(app.hud().custom_team_colors()[0]->b, uint8_t{0xB6});
+
+        // Swapping Seat 0 -> Seat 2 carries the custom Royal Purple color cleanly to Seat 2.
+        ants::app::ui_3d::MapSelect3DAction mv{};
+        mv.kind = ants::app::ui_3d::MapSelect3DActionKind::MoveSeat;
+        mv.seat = 0;
+        mv.value = 2;
+        app.apply_map_select_3d_action(mv);
+        ASSERT_FALSE(app.renderer().custom_team_colors()[0].has_value());
+        ASSERT_TRUE(app.renderer().custom_team_colors()[2].has_value());
+        ASSERT_EQ(app.renderer().custom_team_colors()[2]->r, uint8_t{0x9B});
+        ASSERT_TRUE(app.hud().custom_team_colors()[2].has_value());
+        ASSERT_EQ(app.hud().custom_team_colors()[2]->g, uint8_t{0x59});
+    } TEST_END();
 }
 
 void capture_start_menu_hover_gl(ants::app::Renderer& renderer,
@@ -691,6 +948,32 @@ void capture_start_menu_hover_gl(ants::app::Renderer& renderer,
         const int32_t vw = renderer.get_text_width(ver, ants::app::FontSize::Px12);
         renderer.draw_text(ver, 960 - 8 - vw, 540 - 14, {180, 190, 200, 220}, ants::app::FontSize::Px12);
         renderer.request_screenshot(dump_dir + "/real_3d_start_menu_hover.png");
+        renderer.end_frame();
+        ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+        // Also capture MapSelect3D in Teams mode + Custom Colony Colors + Green Colony Color popover (Preview 7).
+        ants::assets::AssetArchive dummy_arc;
+        ants::app::ui_3d::MapSelect3D ms_p7;
+        ms_p7.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps");
+        ms_p7.enter(false);
+        ms_p7.set_local_seat(0);
+        ms_p7.set_player_name("Player");
+        ms_p7.set_seat_choices({ants::app::SeatChoice::Empty, ants::app::SeatChoice::Hard,
+                                ants::app::SeatChoice::Hard, ants::app::SeatChoice::Hard});
+        ants::app::CustomTeamColors p7_colors{};
+        p7_colors[0] = ants::assets::ColorRGBA{0x9B, 0x59, 0xB6, 255};  // Royal Purple
+        p7_colors[1] = ants::assets::ColorRGBA{0xFF, 0x88, 0x66, 255};  // Coral
+        ms_p7.set_custom_colors(p7_colors);
+        ms_p7.set_seat_teams(ants::sim::pack_single_pair(0, 1));
+        const auto lay_p7 = ms_p7.current_layout(960, 540);
+        const auto& pal0 = lay_p7.seat_palette_btns[0];
+        ms_p7.on_mouse_down(pal0.x + pal0.w / 2, pal0.y + pal0.h / 2, SDL_BUTTON_LEFT, 960, 540);
+        (void)ms_p7.on_mouse_up(pal0.x + pal0.w / 2, pal0.y + pal0.h / 2, SDL_BUTTON_LEFT, 960, 540);
+        renderer.begin_frame();
+        const bool live_bg_p7 = backdrop.render(renderer, 960, 540);
+        ASSERT_TRUE(live_bg_p7);
+        ms_p7.render(renderer, dummy_arc, 960, 540, live_bg_p7);
+        renderer.request_screenshot(dump_dir + "/real_3d_map_select_teams_colors.png");
         renderer.end_frame();
         ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
     }

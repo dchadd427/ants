@@ -24,7 +24,10 @@ std::string to_lower_ascii(const std::string& s) {
 // Responsive 3-Column Layout Computation
 // ============================================================================
 
-MapSelect3DLayout MapSelect3DLayout::compute(int32_t canvas_w, int32_t canvas_h) noexcept {
+MapSelect3DLayout MapSelect3DLayout::compute(int32_t canvas_w, int32_t canvas_h,
+                                             bool teams_expanded,
+                                             bool team1_full,
+                                             bool team2_full) noexcept {
     MapSelect3DLayout lay{};
     lay.canvas = LayoutRect{0, 0, canvas_w, canvas_h};
     const int32_t pad = 12;
@@ -114,7 +117,9 @@ MapSelect3DLayout MapSelect3DLayout::compute(int32_t canvas_w, int32_t canvas_h)
 
     const int32_t seat_h = 31;
     const int32_t seat_gap = 4;
-    const int32_t pill_w = std::clamp((inner_w * 46) / 100, 92, 124);
+    const int32_t pal_w = 22;
+    const int32_t pal_gap = 4;
+    const int32_t pill_w = std::clamp((inner_w * 40) / 100, 82, 118);
     const int32_t dot_w = 18;
     const int32_t dot_h = 20;
     const int32_t dot_gap = 3;
@@ -124,9 +129,10 @@ MapSelect3DLayout MapSelect3DLayout::compute(int32_t canvas_w, int32_t canvas_h)
     for (int i = 0; i < 4; ++i) {
         const size_t si = static_cast<size_t>(i);
         lay.seat_rows[si] = LayoutRect{right_x + rpad, ry, inner_w, seat_h};
-        lay.seat_pills[si] = LayoutRect{right_x + right_w - rpad - pill_w - 4, ry + 4, pill_w, seat_h - 8};
-        lay.seat_kick_btns[si] = LayoutRect{right_x + right_w - rpad - 22, ry + (seat_h - 18) / 2, 18, 18};
-        const int32_t tray_x = right_x + right_w - rpad - tray_w - 4;
+        lay.seat_palette_btns[si] = LayoutRect{right_x + right_w - rpad - pal_w - 4, ry + 4, pal_w, seat_h - 8};
+        lay.seat_pills[si] = LayoutRect{lay.seat_palette_btns[si].x - pill_w - pal_gap, ry + 4, pill_w, seat_h - 8};
+        lay.seat_kick_btns[si] = LayoutRect{lay.seat_palette_btns[si].x - 22, ry + (seat_h - 18) / 2, 18, 18};
+        const int32_t tray_x = lay.seat_palette_btns[si].x - tray_w - pal_gap;
         lay.seat_color_trays[si] = LayoutRect{tray_x, ry + 4, tray_w, seat_h - 8};
         const int32_t dot_y = ry + (seat_h - dot_h) / 2;
         for (int c = 0; c < 4; ++c) {
@@ -150,33 +156,37 @@ MapSelect3DLayout MapSelect3DLayout::compute(int32_t canvas_w, int32_t canvas_h)
     lay.btn_mode_187 = LayoutRect{ctrl_x + mode_w1 + 4, ry + 1, mode_w2, rule_h - 2};
     ry += rule_h + rule_gap;
 
-    // Teams: dynamic mode pill + Clear / FFA button (replaces legacy 2v2 toggle)
+    // Teams: clean 2-button toggle [FFA] | [Teams] (Preview 7)
     lay.rule_teams_row = LayoutRect{right_x + rpad, ry, inner_w, rule_h};
-    const int32_t tm_pill_w = (ctrl_w * 56) / 100;
-    const int32_t tm_clr_w = ctrl_w - tm_pill_w - 4;
-    lay.teams_mode_pill = LayoutRect{ctrl_x, ry + 1, tm_pill_w, rule_h - 2};
-    lay.btn_teams_clear = LayoutRect{ctrl_x + tm_pill_w + 4, ry + 1, tm_clr_w, rule_h - 2};
+    const int32_t tm_w = (ctrl_w - 4) / 2;
+    lay.btn_teams_ffa = LayoutRect{ctrl_x, ry + 1, tm_w, rule_h - 2};
+    lay.btn_teams_mode = LayoutRect{ctrl_x + tm_w + 4, ry + 1, ctrl_w - tm_w - 4, rule_h - 2};
     ry += rule_h + rule_gap;
 
-    // Team 1 & Team 2 colony color swatch selector rows (Preview 2)
-    const int32_t sw_size = 18;
-    const int32_t sw_gap = 5;
-    const int32_t sw_total = 4 * sw_size + 3 * sw_gap;
-    const int32_t sw_left = std::max(right_x + rpad + 78, ctrl_x + std::max(0, (ctrl_w - sw_total) / 2) - 10);
+    // Team 1 & Team 2 colony color swatch selector rows (expanded only when Teams mode is active; hidden gap-free in FFA!)
+    if (teams_expanded) {
+        const bool hint_fits = (body_h >= 440);
+        const int32_t t1_h = (team1_full && hint_fits) ? 35 : rule_h;
+        const int32_t t2_h = (team2_full && hint_fits) ? 35 : rule_h;
+        const int32_t sw_size = 18;
+        const int32_t sw_gap = 5;
+        const int32_t sw_total = 4 * sw_size + 3 * sw_gap;
+        const int32_t sw_left = std::max(right_x + rpad + 78, ctrl_x + std::max(0, (ctrl_w - sw_total) / 2) - 10);
 
-    lay.rule_team1_row = LayoutRect{right_x + rpad, ry, inner_w, rule_h};
-    for (int c = 0; c < 4; ++c) {
-        lay.team1_swatches[static_cast<size_t>(c)] =
-            LayoutRect{sw_left + c * (sw_size + sw_gap), ry + (rule_h - sw_size) / 2, sw_size, sw_size};
+        lay.rule_team1_row = LayoutRect{right_x + rpad, ry, inner_w, t1_h};
+        for (int c = 0; c < 4; ++c) {
+            lay.team1_swatches[static_cast<size_t>(c)] =
+                LayoutRect{sw_left + c * (sw_size + sw_gap), ry + (rule_h - sw_size) / 2, sw_size, sw_size};
+        }
+        ry += t1_h + rule_gap;
+
+        lay.rule_team2_row = LayoutRect{right_x + rpad, ry, inner_w, t2_h};
+        for (int c = 0; c < 4; ++c) {
+            lay.team2_swatches[static_cast<size_t>(c)] =
+                LayoutRect{sw_left + c * (sw_size + sw_gap), ry + (rule_h - sw_size) / 2, sw_size, sw_size};
+        }
+        ry += t2_h + rule_gap;
     }
-    ry += rule_h + rule_gap;
-
-    lay.rule_team2_row = LayoutRect{right_x + rpad, ry, inner_w, rule_h};
-    for (int c = 0; c < 4; ++c) {
-        lay.team2_swatches[static_cast<size_t>(c)] =
-            LayoutRect{sw_left + c * (sw_size + sw_gap), ry + (rule_h - sw_size) / 2, sw_size, sw_size};
-    }
-    ry += rule_h + rule_gap;
 
     // Time Limit (readout pill)
     lay.rule_time_row = LayoutRect{right_x + rpad, ry, inner_w, rule_h};
@@ -194,12 +204,31 @@ MapSelect3DLayout MapSelect3DLayout::compute(int32_t canvas_w, int32_t canvas_h)
     return lay;
 }
 
+unsigned MapSelect3D::team_member_count(uint8_t team_id) const noexcept {
+    const uint8_t shown = sim::mask_seat_teams_to_roster(seat_teams_, active_roster_mask());
+    unsigned n = 0u;
+    for (uint8_t s = 0u; s < 4u; ++s) {
+        if (sim::seat_team_at(shown, s) == team_id) ++n;
+    }
+    return n;
+}
+
+MapSelect3DLayout MapSelect3D::current_layout(int32_t canvas_w, int32_t canvas_h) const noexcept {
+    const bool expanded = teams_mode_expanded_ || (seat_teams_ != 0u);
+    const bool t1_full = expanded && team_member_count(sim::kSeatTeam1) >= 2u;
+    const bool t2_full = expanded && team_member_count(sim::kSeatTeam2) >= 2u;
+    return MapSelect3DLayout::compute(canvas_w, canvas_h, expanded, t1_full, t2_full);
+}
+
 void MapSelect3D::enter(bool animate) noexcept {
     focus_ = Focus::None;
     swallow_t_char_ = false;
     hovered_ = HitTarget{};
     pressed_ = HitTarget{};
     locked_ = false;
+    close_color_popover();
+    custom_colors_dirty_ = false;
+    teams_mode_expanded_ = (seat_teams_ != 0u);
     room_title_dirty_ = false;
     room_title_debounce_sec_ = 0.0f;
     chat_tab_ = MatchChatTab::Room;
@@ -211,16 +240,19 @@ void MapSelect3D::enter(bool animate) noexcept {
 
 void MapSelect3D::set_room_view(const MapSelectScreen::RoomView& room) {
     const std::string prev_map = room_.map_file;
+    const bool was_networked = room_.networked;
     room_ = room;
     has_room_slot_states_ = false;
     room_slot_states_.fill(net::SlotState::Empty);
     if (!room_.networked) {
         lobby_meta_ = LobbyRoomMeta{};
         lobby_meta_.seat_teams = seat_teams_;
+        if (was_networked && seat_teams_ == 0u) teams_mode_expanded_ = false;
         room_title_input_.clear();
         room_title_dirty_ = false;
         room_title_debounce_sec_ = 0.0f;
     }
+    if (!can_edit_custom_colors()) close_color_popover();
     if (!room_.map_file.empty() && (is_guest() || leads_server_room()) &&
         (room_.map_file != prev_map || selected_map_filename() != room_.map_file)) {
         select_by_filename(room_.map_file);
@@ -236,9 +268,18 @@ void MapSelect3D::set_room_slot_states(const std::array<net::SlotState, 4>& stat
 }
 
 void MapSelect3D::set_lobby_room_meta(const LobbyRoomMeta& meta) {
+    const uint8_t prev_teams = seat_teams_;
+    const std::string prev_code = lobby_meta_.room_code;
+    const bool was_lobby = lobby_meta_.lobby;
     lobby_meta_ = meta;
     seat_teams_ = sim::valid_seat_teams(meta.seat_teams) ? meta.seat_teams : uint8_t{0};
     lobby_meta_.seat_teams = seat_teams_;
+    if (seat_teams_ != 0u) {
+        teams_mode_expanded_ = true;
+    } else if (prev_teams != 0u || meta.room_code != prev_code || meta.lobby != was_lobby) {
+        teams_mode_expanded_ = false;
+    }
+    if (!can_edit_custom_colors()) close_color_popover();
     if (focus_ != Focus::RoomTitle && !room_title_dirty_) {
         room_title_input_ = meta.room_title;
     }
@@ -274,6 +315,17 @@ void MapSelect3D::set_room_title(const std::string& title) {
 
 MapSelect3DAction MapSelect3D::take_pending_action() {
     MapSelect3DAction act{};
+    if (custom_colors_dirty_) {
+        custom_colors_dirty_ = false;
+        act.kind = MapSelect3DActionKind::CustomColorsChanged;
+        if (color_popover_seat_ >= 0 && color_popover_seat_ < 4) {
+            act.seat = static_cast<uint8_t>(color_popover_seat_);
+            if (custom_colors_[act.seat].has_value()) {
+                act.text = format_color_hex_upper(*custom_colors_[act.seat]);
+            }
+        }
+        return act;
+    }
     if (room_title_dirty_ && room_title_debounce_sec_ <= 0.0f && leads_open_lobby()) {
         room_title_dirty_ = false;
         const std::string clean = net::sanitize_room_title(room_title_input_);
@@ -558,6 +610,10 @@ void MapSelect3D::update(float dt_seconds) noexcept {
 }
 
 MapSelect3D::HitTarget MapSelect3D::hit_test(int32_t x, int32_t y, const MapSelect3DLayout& lay) const noexcept {
+    if (is_color_popover_open()) {
+        const HitTarget pop = hit_test_color_popover(x, y, lay);
+        if (pop.kind != HitKind::None) return pop;
+    }
     if (lay.btn_back.contains(x, y)) return HitTarget{HitKind::Back, -1};
     if (room_.networked && lobby_meta_.lobby) {
         if (!lobby_meta_.room_code.empty() && lay.btn_copy_code.contains(x, y)) {
@@ -594,6 +650,9 @@ MapSelect3D::HitTarget MapSelect3D::hit_test(int32_t x, int32_t y, const MapSele
     for (int i = 0; i < 4; ++i) {
         const size_t si = static_cast<size_t>(i);
         const uint8_t seat = static_cast<uint8_t>(i);
+        if (can_edit_custom_colors() && lay.seat_palette_btns[si].contains(x, y)) {
+            return HitTarget{HitKind::SeatPaletteBtn, i, -1};
+        }
         if (can_kick_seat(seat) && lay.seat_kick_btns[si].contains(x, y)) {
             return HitTarget{HitKind::SeatKick, i, -1};
         }
@@ -610,10 +669,13 @@ MapSelect3D::HitTarget MapSelect3D::hit_test(int32_t x, int32_t y, const MapSele
     }
     if (lay.btn_mode_score.contains(x, y)) return HitTarget{HitKind::ModeScore, -1};
     if (lay.btn_mode_187.contains(x, y)) return HitTarget{HitKind::Mode187, -1};
-    if (lay.btn_teams_clear.contains(x, y)) return HitTarget{HitKind::TeamsClear, -1};
-    for (int c = 0; c < 4; ++c) {
-        if (lay.team1_swatches[static_cast<size_t>(c)].contains(x, y)) return HitTarget{HitKind::Team1Swatch, -1, c};
-        if (lay.team2_swatches[static_cast<size_t>(c)].contains(x, y)) return HitTarget{HitKind::Team2Swatch, -1, c};
+    if (lay.btn_teams_ffa.contains(x, y)) return HitTarget{HitKind::TeamsFfa, -1};
+    if (lay.btn_teams_mode.contains(x, y)) return HitTarget{HitKind::TeamsMode, -1};
+    if (teams_mode_expanded_ || seat_teams_ != 0u) {
+        for (int c = 0; c < 4; ++c) {
+            if (lay.team1_swatches[static_cast<size_t>(c)].contains(x, y)) return HitTarget{HitKind::Team1Swatch, -1, c};
+            if (lay.team2_swatches[static_cast<size_t>(c)].contains(x, y)) return HitTarget{HitKind::Team2Swatch, -1, c};
+        }
     }
     if (lay.btn_fog_on.contains(x, y)) return HitTarget{HitKind::FogOn, -1};
     if (lay.btn_fog_off.contains(x, y)) return HitTarget{HitKind::FogOff, -1};
@@ -626,11 +688,11 @@ void MapSelect3D::on_mouse_move(int32_t x, int32_t y, int32_t canvas_w, int32_t 
         hub_chat_.on_modal_mouse_move(x, y, canvas_w, canvas_h);
         return;
     }
-    const MapSelect3DLayout lay = MapSelect3DLayout::compute(canvas_w, canvas_h);
+    const MapSelect3DLayout lay = current_layout(canvas_w, canvas_h);
     last_list_h_ = lay.map_list.h;
     last_row_h_ = lay.map_row_h;
     hovered_ = hit_test(x, y, lay);
-    if (hub_enabled_) {
+    if (hub_enabled_ && !is_color_popover_open()) {
         hub_chat_.on_pill_mouse_move(x, y, compute_header_discord_pill(lay));
         if (chat_tab_ == MatchChatTab::Hub) {
             hub_chat_.on_mouse_move(x, y, lay.chat_hub_body, HubChatPanelStyle::EmbeddedInRoom);
@@ -643,9 +705,14 @@ bool MapSelect3D::on_mouse_down(int32_t x, int32_t y, uint8_t button, int32_t ca
         return hub_chat_.on_modal_mouse_down(x, y, button, canvas_w, canvas_h);
     }
     if (button != SDL_BUTTON_LEFT) return false;
-    const MapSelect3DLayout lay = MapSelect3DLayout::compute(canvas_w, canvas_h);
+    const MapSelect3DLayout lay = current_layout(canvas_w, canvas_h);
     last_list_h_ = lay.map_list.h;
     last_row_h_ = lay.map_row_h;
+
+    if (handle_color_popover_mouse_down(x, y, lay)) {
+        if (hub_enabled_) hub_chat_.set_input_focused(false);
+        return true;
+    }
 
     if (hub_enabled_) {
         const DiscordPillLayout pill = compute_header_discord_pill(lay);
@@ -687,6 +754,25 @@ bool MapSelect3D::on_mouse_down(int32_t x, int32_t y, uint8_t button, int32_t ca
     }
     focus_ = Focus::None;
     swallow_t_char_ = false;
+    if (hovered_.kind == HitKind::SeatPaletteBtn) {
+        return can_edit_custom_colors();
+    }
+    if (hovered_.kind == HitKind::Team1Swatch || hovered_.kind == HitKind::Team2Swatch) {
+        if (!can_change_rules() || hovered_.sub_index < 0 || hovered_.sub_index >= 4) return false;
+        const uint8_t seat = static_cast<uint8_t>(hovered_.sub_index);
+        const uint8_t target_team = (hovered_.kind == HitKind::Team1Swatch) ? sim::kSeatTeam1 : sim::kSeatTeam2;
+        const uint8_t active_mask = active_roster_mask();
+        unsigned active_cnt = 0u;
+        for (uint8_t s = 0u; s < 4u; ++s) active_cnt += (active_mask >> s) & 1u;
+        if (active_cnt < 3u || ((active_mask >> seat) & 1u) == 0u) return false;
+        const uint8_t cleaned = sim::mask_seat_teams_to_roster(seat_teams_, active_mask);
+        const bool already_on_team = (sim::seat_team_at(cleaned, seat) == target_team);
+        if (!already_on_team && team_member_count(target_team) >= 2u) {
+            pressed_ = HitTarget{};
+            return false;
+        }
+        return true;
+    }
     if (hovered_.kind == HitKind::SeatKick) {
         return can_kick_seat(static_cast<uint8_t>(hovered_.row_index));
     }
@@ -711,11 +797,11 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
         return translate_hub_action(hub_chat_.on_modal_mouse_up(x, y, button, canvas_w, canvas_h));
     }
     if (button != SDL_BUTTON_LEFT) return act;
-    const MapSelect3DLayout lay = MapSelect3DLayout::compute(canvas_w, canvas_h);
+    const MapSelect3DLayout lay = current_layout(canvas_w, canvas_h);
     last_list_h_ = lay.map_list.h;
     last_row_h_ = lay.map_row_h;
 
-    if (hub_enabled_) {
+    if (hub_enabled_ && !is_color_popover_open()) {
         const HubPanelAction pill_act = hub_chat_.on_pill_mouse_up(x, y, button, compute_header_discord_pill(lay));
         if (pill_act.kind != HubPanelActionKind::None) return translate_hub_action(pill_act);
         if (chat_tab_ == MatchChatTab::Hub) {
@@ -730,6 +816,10 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
     const HitTarget now = hit_test(x, y, lay);
     hovered_ = now;
     if (was.kind == HitKind::None || was != now) return act;
+
+    if (handle_color_popover_mouse_up(now, act)) {
+        return act;
+    }
 
     switch (now.kind) {
         case HitKind::Back:
@@ -870,21 +960,37 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
                 act.value = 1;
             }
             return act;
-        case HitKind::TeamsClear:
-            if (can_change_rules() && seat_teams_ != 0) {
-                seat_teams_ = 0;
-                lobby_meta_.seat_teams = 0;
-                act.kind = MapSelect3DActionKind::TeamsChanged;
-                act.value = 0;
+        case HitKind::TeamsFfa:
+            if (can_change_rules()) {
+                notice_.clear();
+                teams_mode_expanded_ = false;
+                if (seat_teams_ != 0u) {
+                    seat_teams_ = 0u;
+                    lobby_meta_.seat_teams = 0u;
+                    act.kind = MapSelect3DActionKind::TeamsChanged;
+                    act.value = 0u;
+                }
+            }
+            return act;
+        case HitKind::TeamsMode:
+            if (can_change_rules()) {
+                notice_.clear();
+                teams_mode_expanded_ = true;
             }
             return act;
         case HitKind::Team1Swatch:
         case HitKind::Team2Swatch: {
-            if (!can_change_rules() || now.sub_index < 0 || now.sub_index >= 4) return act;
+            if ((!teams_mode_expanded_ && seat_teams_ == 0u) || !can_change_rules() ||
+                now.sub_index < 0 || now.sub_index >= 4) return act;
             const uint8_t seat = static_cast<uint8_t>(now.sub_index);
             const uint8_t target_team = (now.kind == HitKind::Team1Swatch) ? sim::kSeatTeam1 : sim::kSeatTeam2;
-            const uint8_t next = sim::toggle_seat_in_team(seat_teams_, seat, target_team, active_roster_mask());
+            const uint8_t active_mask = active_roster_mask();
+            const uint8_t cleaned = sim::mask_seat_teams_to_roster(seat_teams_, active_mask);
+            const bool already_on_team = (sim::seat_team_at(cleaned, seat) == target_team);
+            if (!already_on_team && team_member_count(target_team) >= 2u) return act;
+            const uint8_t next = sim::toggle_seat_in_team(seat_teams_, seat, target_team, active_mask);
             if (next != seat_teams_) {
+                notice_.clear();
                 seat_teams_ = next;
                 lobby_meta_.seat_teams = next;
                 act.kind = MapSelect3DActionKind::TeamsChanged;
@@ -923,8 +1029,8 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
 }
 
 void MapSelect3D::on_mouse_wheel(int32_t wheel_y, int32_t x, int32_t y, int32_t canvas_w, int32_t canvas_h) {
-    if (wheel_y == 0 || (hub_enabled_ && hub_chat_.is_login_modal_open())) return;
-    const MapSelect3DLayout lay = MapSelect3DLayout::compute(canvas_w, canvas_h);
+    if (wheel_y == 0 || (hub_enabled_ && hub_chat_.is_login_modal_open()) || is_color_popover_open()) return;
+    const MapSelect3DLayout lay = current_layout(canvas_w, canvas_h);
     last_list_h_ = lay.map_list.h;
     last_row_h_ = lay.map_row_h;
     if (hub_enabled_ && chat_tab_ == MatchChatTab::Hub &&
@@ -941,6 +1047,9 @@ MapSelect3DAction MapSelect3D::on_key(SDL_Keycode key, uint16_t modifiers, bool 
     MapSelect3DAction act{};
     if (hub_enabled_ && hub_chat_.is_login_modal_open()) {
         return translate_hub_action(hub_chat_.on_modal_key(key, repeat));
+    }
+    if (handle_color_popover_key(key, modifiers, repeat, act)) {
+        return act;
     }
     if (hub_enabled_ && chat_tab_ == MatchChatTab::Hub && hub_chat_.is_input_focused()) {
         return translate_hub_action(hub_chat_.on_key(key, modifiers, repeat));
@@ -1057,6 +1166,7 @@ MapSelect3DAction MapSelect3D::on_key(SDL_Keycode key, uint16_t modifiers, bool 
 
 void MapSelect3D::on_text(const std::string& text) {
     if (hub_enabled_ && hub_chat_.is_login_modal_open()) return;
+    if (handle_color_popover_text(text)) return;
     if (hub_enabled_ && chat_tab_ == MatchChatTab::Hub && hub_chat_.is_input_focused()) {
         hub_chat_.on_text(text);
         return;

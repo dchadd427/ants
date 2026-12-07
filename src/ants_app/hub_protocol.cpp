@@ -12,9 +12,9 @@
 
 namespace ants::app {
 
-namespace {
+namespace detail {
 
-bool valid_utf8_str(std::string_view s) noexcept {
+bool hub_valid_utf8(std::string_view s) noexcept {
     size_t i = 0u;
     while (i < s.size()) {
         const unsigned char b0 = static_cast<unsigned char>(s[i]);
@@ -45,11 +45,30 @@ bool valid_utf8_str(std::string_view s) noexcept {
     return true;
 }
 
-std::string normalize_presence_at(std::string_view at) {
+std::string hub_normalize_presence_at(std::string_view at) {
     if (at == "wait") return "wait";
     if (at == "play") return "play";
     return "look";
 }
+
+std::string hub_sanitize_room_code(std::string_view room) {
+    size_t a = 0u;
+    size_t b = room.size();
+    while (a < b && (room[a] == ' ' || room[a] == '\t' || room[a] == '\r' || room[a] == '\n')) ++a;
+    while (b > a && (room[b - 1u] == ' ' || room[b - 1u] == '\t' || room[b - 1u] == '\r' || room[b - 1u] == '\n')) --b;
+    const std::string_view trimmed = room.substr(a, b - a);
+    if (trimmed.empty() || trimmed.size() > 32u) return {};
+    for (const char ch : trimmed) {
+        const bool ok = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+                        (ch >= '0' && ch <= '9') || ch == '_' || ch == '-';
+        if (!ok) return {};
+    }
+    return std::string(trimmed);
+}
+
+}  // namespace detail
+
+namespace {
 
 int64_t normalize_ts_ms(int64_t raw) noexcept {
     if (raw <= 0) return 0;
@@ -164,10 +183,45 @@ std::string hub_encode_say_json(std::string_view text) {
 std::string hub_encode_here_json(const HubPresence& presence) {
     AppJson obj = AppJson::make_object();
     obj.set("t", AppJson::make_string("here"));
-    obj.set("at", AppJson::make_string(normalize_presence_at(presence.at)));
+    obj.set("at", AppJson::make_string(detail::hub_normalize_presence_at(presence.at)));
     if (!presence.map.empty()) obj.set("map", AppJson::make_string(presence.map));
     if (presence.slot > 0) obj.set("slot", AppJson::make_int(presence.slot));
     obj.set("pub", AppJson::make_bool(presence.is_public));
+    return to_app_json(obj);
+}
+
+std::string hub_format_color_hex(assets::ColorRGBA color) {
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string out(7u, '#');
+    out[1] = kHex[(color.r >> 4u) & 0x0Fu];
+    out[2] = kHex[color.r & 0x0Fu];
+    out[3] = kHex[(color.g >> 4u) & 0x0Fu];
+    out[4] = kHex[color.g & 0x0Fu];
+    out[5] = kHex[(color.b >> 4u) & 0x0Fu];
+    out[6] = kHex[color.b & 0x0Fu];
+    return out;
+}
+
+std::string hub_encode_room_colors_json(std::string_view room, const CustomTeamColors& colors) {
+    AppJson obj = AppJson::make_object();
+    obj.set("t", AppJson::make_string("room_colors"));
+    obj.set("room", AppJson::make_string(detail::hub_sanitize_room_code(room)));
+    AppJson arr = AppJson::make_array();
+    for (size_t i = 0u; i < 4u; ++i) {
+        if (colors[i].has_value()) {
+            arr.push_back(AppJson::make_string(hub_format_color_hex(*colors[i])));
+        } else {
+            arr.push_back(AppJson::make_string(""));
+        }
+    }
+    obj.set("colors", std::move(arr));
+    return to_app_json(obj);
+}
+
+std::string hub_encode_room_colors_sync_json(std::string_view room) {
+    AppJson obj = AppJson::make_object();
+    obj.set("t", AppJson::make_string("room_colors_sync"));
+    obj.set("room", AppJson::make_string(detail::hub_sanitize_room_code(room)));
     return to_app_json(obj);
 }
 
@@ -267,6 +321,26 @@ bool hub_parse_ws_message(std::string_view json_text,
             } else if (state.online_count < static_cast<int>(state.players.size())) {
                 state.online_count = static_cast<int>(state.players.size());
             }
+            ++state.state_generation;
+        }
+        return true;
+    }
+
+    if (t == "room_colors") {
+        const std::string room = detail::hub_sanitize_room_code(msg.get("room").as_string_or(""));
+        const AppJson* arr = msg.find("colors");
+        if (!room.empty() && arr != nullptr && arr->is_array()) {
+            CustomTeamColors parsed{};
+            for (size_t i = 0u; i < 4u && i < arr->size(); ++i) {
+                const std::string raw = arr->at(i).as_string_or("");
+                assets::ColorRGBA col{};
+                if (raw.size() == 7u && raw[0] == '#' && team_colors::detail::parse_hex_rgb(raw, col)) {
+                    parsed[i] = col;
+                }
+            }
+            state.room_colors_room = room;
+            state.room_colors = parsed;
+            ++state.room_colors_generation;
             ++state.state_generation;
         }
         return true;
@@ -437,7 +511,7 @@ HubTextFrameParser::Event HubTextFrameParser::next() {
             }
             assembled_.assign(reinterpret_cast<const char*>(payload), plen);
             if (fin) {
-                if (!valid_utf8_str(assembled_)) {
+                if (!detail::hub_valid_utf8(assembled_)) {
                     done_ = true;
                     ev.type = EventType::Error;
                     ev.close_code = 1007u;
@@ -461,7 +535,7 @@ HubTextFrameParser::Event HubTextFrameParser::next() {
             assembled_.append(reinterpret_cast<const char*>(payload), plen);
             if (fin) {
                 fragmented_ = false;
-                if (!valid_utf8_str(assembled_)) {
+                if (!detail::hub_valid_utf8(assembled_)) {
                     done_ = true;
                     ev.type = EventType::Error;
                     ev.close_code = 1007u;

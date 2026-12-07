@@ -81,6 +81,7 @@ void Application::init_start_menu() {
     }
     if (!set) set = [](const std::string& text) { return SDL_SetClipboardText(text.c_str()) == 0; };
     start_menu_.set_clipboard(get, set);
+    map_select_3d_.set_clipboard_getter(get);
 }
 
 // The newest fresh key of the store that this menu can use: a server of host:port (the entries of the browser's way are a URL and are for its page). The offer is what the first panel shows
@@ -773,6 +774,7 @@ void Application::menu_connected() {
         return;
     }
     current_room_code_ = menu_conn_.room;
+    apply_custom_team_colors(CustomTeamColors{}, false);
     apply_player_name(menu_conn_.name);
     set_window_title((config_.title.empty() ? std::string("Ants") : config_.title) + " - room " + menu_conn_.room);
     if (menu_conn_.hosting && !use_ui_3d()) {
@@ -789,6 +791,7 @@ void Application::menu_connected() {
 // A rejoin is under way: the room has given this machine its seat and the match from the server's log (the net's events, StartRequested and Begun, take it from here: Application::net_begin_match)
 void Application::menu_rejoined() {
     current_room_code_ = menu_conn_.room;
+    apply_custom_team_colors(CustomTeamColors{}, false);
     apply_player_name(menu_conn_.name);
     set_window_title((config_.title.empty() ? std::string("Ants") : config_.title) + " - room " + menu_conn_.room);
     menu_conn_.stage = MenuConnection::Stage::None;
@@ -859,6 +862,7 @@ std::string Application::menu_failure_text(const net::NetGame* source) const {
 void Application::menu_start_single(const MenuRequest& request) {
     config_.bots = request.bots;
     config_.teams = request.teams;
+    apply_custom_team_colors(CustomTeamColors{}, false);
     const uint8_t own = local_player_id_ < 4 ? local_player_id_ : uint8_t{0};
     local_roster_ = config_.bots.empty() ? uint8_t{0x0F} : bot_roster(own);
     if (const std::string why = bot_setup_problem(own, false); !why.empty()) {
@@ -883,6 +887,7 @@ void Application::return_to_start_menu(const std::string& notice_in) {
     set_fill_bots(net::FillPlan{});
     set_start_teams(LocalTeams{});
     current_room_code_.clear();
+    apply_custom_team_colors(CustomTeamColors{}, false);
     last_public_refresh_ms_ = 0u;
     menu_conn_ = MenuConnection{};                                           // (a match that began while the room's code was on the screen left its attempt at InRoom; no lookup runs then)
     scorecard_.hide();
@@ -1046,6 +1051,7 @@ void Application::sync_map_select_3d_settings() {
     map_select_3d_.set_fog_of_war(map_select_.is_fog_of_war_enabled());
     map_select_3d_.set_game_mode(config_.game_mode);
     map_select_3d_.set_seat_teams(network_active() ? net_->effective_teams().packed() : config_.teams.packed());
+    map_select_3d_.set_custom_colors(config_.custom_team_colors);
     map_select_3d_.set_locked(map_select_.is_locked() || !pending_setup_map_name_.empty());
 
     std::array<SeatChoice, 4> seats{};
@@ -1228,6 +1234,9 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
         case ui_3d::MapSelect3DActionKind::CancelDiscordLogin:
             hub_action_cancel_login();
             break;
+        case ui_3d::MapSelect3DActionKind::CustomColorsChanged:
+            apply_custom_team_colors(map_select_3d_.custom_colors(), true);
+            break;
         case ui_3d::MapSelect3DActionKind::SeatBotChanged: {
             map_select_3d_.set_notice(std::string());
             const auto seats = map_select_3d_.seat_choices();
@@ -1265,7 +1274,7 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
             const uint8_t to = act.value;
             if (from >= 4 || to >= 4 || from == to) break;
             if (network_active()) {
-                net_move_seat(from, to);
+                if (net_move_seat(from, to)) swap_custom_team_colors(from, to, true);
                 break;
             }
             if (from != local_player_id_) break;
@@ -1280,6 +1289,7 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
             map_select_3d_.set_local_seat(to);
             map_select_3d_.set_seat_choices(seats);
             if (renderer_) renderer_->set_hud_team(to);
+            swap_custom_team_colors(from, to, false);
             if (config_.teams.any()) {
                 config_.teams = LocalTeams::from_seat_teams(sim::swap_seat_teams(config_.teams.packed(), from, to));
                 map_select_3d_.set_seat_teams(config_.teams.packed());

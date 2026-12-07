@@ -684,25 +684,22 @@ void Application::net_move_seat(uint8_t seat) {
 
 // Targeted color move / swap from 3D Match Setup: a direct / LAN host acts immediately via HostLobby::move_seat_as_host,
 // while the leader of a server's room sends SeatMoveMsg(from, to, seating_hash).
-void Application::net_move_seat(uint8_t from, uint8_t to) {
-    if (!net_) return;
-    if (net_->is_host()) {
-        const bool to_was_bot = to < sim::MAX_PLAYERS && net_->room().slots[to].state == net::SlotState::Bot;
-        if (net_->move_seat(from, to)) {
-            if (to_was_bot) {
-                for (ai::BotSpec& b : config_.bots) {
-                    if (b.seat == to) b.seat = from;
-                }
-            }
-            config_.fill_bots = net_->fill_bots();
-            local_player_id_ = net_->my_seat();
-            map_select_.set_player_team(local_player_id_);
-            map_select_3d_.set_local_seat(local_player_id_);
-            sync_room_view();
+bool Application::net_move_seat(uint8_t from, uint8_t to) {
+    if (!net_) return false;
+    if (!net_->is_host()) return net_->request_move_seat(from, to);
+    const bool to_was_bot = to < sim::MAX_PLAYERS && net_->room().slots[to].state == net::SlotState::Bot;
+    if (!net_->move_seat(from, to)) return false;
+    if (to_was_bot) {
+        for (ai::BotSpec& b : config_.bots) {
+            if (b.seat == to) b.seat = from;
         }
-        return;
     }
-    net_->request_move_seat(from, to);
+    config_.fill_bots = net_->fill_bots();
+    local_player_id_ = net_->my_seat();
+    map_select_.set_player_team(local_player_id_);
+    map_select_3d_.set_local_seat(local_player_id_);
+    sync_room_view();
+    return true;
 }
 
 // START on the setup screen of a room (host only): the map file's hash goes with the Start message so that every machine checks its own copy.
@@ -753,6 +750,7 @@ void Application::net_end_session(const std::string& notice) {
     last_public_refresh_ms_ = 0u;
     if (net_) net_->leave();
     map_select_3d_.set_lobby_room_meta(ui_3d::LobbyRoomMeta{});
+    apply_custom_team_colors(CustomTeamColors{}, false);
     hud_.set_command_sink(nullptr);
     finish_recording();                                       // (a match that was left, or lost, keeps its file when something happened in it)
     hud_.set_roster_mask(0x0F);
@@ -1265,6 +1263,7 @@ void Application::sync_online_services() {
     }
 
     sync_hub_presence();
+    sync_hub_room_colors(hub);
 #endif
 }
 

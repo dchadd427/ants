@@ -38,40 +38,28 @@ constexpr ColorRGBA kTextPrimary{244, 247, 250, 255};
 constexpr ColorRGBA kTextSecondary{182, 196, 210, 235};
 constexpr ColorRGBA kTextMuted{126, 140, 156, 200};
 
-constexpr std::array<ColorRGBA, 4> kTeamAccent = {{
-    ColorRGBA{56, 208, 118, 255},   // Green
-    ColorRGBA{234, 78, 86, 255},    // Red
-    ColorRGBA{82, 152, 252, 255},   // Blue
-    ColorRGBA{176, 184, 198, 255},  // Black
-}};
-
-constexpr std::array<ColorRGBA, 4> kTeamCore = {{
-    ColorRGBA{44, 188, 102, 255},
-    ColorRGBA{222, 62, 72, 255},
-    ColorRGBA{66, 136, 244, 255},
-    ColorRGBA{54, 60, 72, 255},
-}};
-
-constexpr std::array<const char*, 4> kSeatColorNames = {{"Green", "Red", "Blue", "Black"}};
-constexpr std::array<const char*, 4> kSeatShortLetters = {{"G", "R", "B", "K"}};
-
 ColorRGBA with_alpha(ColorRGBA c, uint8_t a) noexcept { return ColorRGBA{c.r, c.g, c.b, a}; }
 
 void draw_team_swatch(IRenderer& renderer, const LayoutRect& r, uint8_t color_idx,
-                      bool selected, bool on_other_team, bool active_seat, bool clickable,
-                      bool hovered, bool pressed, ColorRGBA team_accent) {
-    const size_t t = static_cast<size_t>(color_idx & 3u);
+                      const CustomTeamColors& custom,
+                      bool selected, bool on_other_team, bool locked_full, bool active_seat, bool clickable,
+                      bool hovered, bool pressed, ColorRGBA team_accent,
+                      void (*lock_fn)(IRenderer&, int32_t, int32_t, ColorRGBA)) {
     if (!active_seat) {
         renderer.fill_rect(r.x, r.y, r.w, r.h, ColorRGBA{14, 19, 25, 165});
         renderer.draw_rect(r.x, r.y, r.w, r.h, ColorRGBA{72, 82, 94, 80});
         return;
     }
-    const bool dimmed = on_other_team || (!selected && !clickable);
-    const ColorRGBA fill = selected ? kTeamCore[t]
-                         : (dimmed ? with_alpha(kTeamCore[t], 85) : with_alpha(kTeamCore[t], 220));
+    const ColorRGBA seat_core = team_colors::core(color_idx, custom);
+    const ColorRGBA seat_accent = team_colors::accent(color_idx, custom);
+    const bool dimmed = locked_full || on_other_team || (!selected && !clickable);
+    const ColorRGBA fill = selected ? seat_core
+                         : (locked_full ? with_alpha(seat_core, 72)
+                         : (dimmed ? with_alpha(seat_core, 88) : with_alpha(seat_core, 224)));
     const ColorRGBA bd = selected ? team_accent
                        : (pressed ? kGold : (hovered && clickable ? ColorRGBA{255, 244, 200, 240}
-                       : (dimmed ? ColorRGBA{90, 102, 116, 110} : with_alpha(kTeamAccent[t], 200))));
+                       : (locked_full ? ColorRGBA{96, 108, 124, 130}
+                       : (dimmed ? ColorRGBA{90, 102, 116, 110} : with_alpha(seat_accent, 205)))));
     if (selected) {
         renderer.fill_rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, with_alpha(team_accent, 95));
     }
@@ -83,6 +71,8 @@ void draw_team_swatch(IRenderer& renderer, const LayoutRect& r, uint8_t color_id
     if (selected) {
         HubChatPanel3D::draw_checkmark_icon(renderer, r.x + (r.w - 9) / 2, r.y + (r.h - 8) / 2,
                                             ColorRGBA{255, 255, 255, 255});
+    } else if (locked_full && lock_fn != nullptr) {
+        lock_fn(renderer, r.x + (r.w - 7) / 2, r.y + (r.h - 8) / 2, ColorRGBA{204, 214, 226, 215});
     }
 }
 
@@ -181,19 +171,22 @@ void draw_pill_btn(IRenderer& renderer, const LayoutRect& r, const std::string& 
     renderer.draw_text_squeezed(label, tx, ty, tc, font, max_w);
 }
 
-void draw_team_dot(IRenderer& renderer, int32_t cx, int32_t cy, uint8_t team, bool dimmed) {
+void draw_team_dot(IRenderer& renderer, int32_t cx, int32_t cy, uint8_t team, bool dimmed,
+                   const CustomTeamColors& custom) {
     const size_t t = static_cast<size_t>(team & 3u);
-    const ColorRGBA rim = dimmed ? ColorRGBA{76, 84, 96, 150} : kTeamAccent[t];
-    const ColorRGBA core = dimmed ? ColorRGBA{42, 48, 56, 150} : kTeamCore[t];
+    const ColorRGBA rim = dimmed ? ColorRGBA{76, 84, 96, 150} : team_colors::accent(team, custom);
+    const ColorRGBA core = dimmed ? ColorRGBA{42, 48, 56, 150} : team_colors::core(team, custom);
+    const bool classic_black = (t == 3u && !custom[3].has_value());
     renderer.fill_rect(cx - 3, cy - 4, 6, 8, ColorRGBA{4, 7, 10, 220});
     renderer.fill_rect(cx - 4, cy - 3, 8, 6, ColorRGBA{4, 7, 10, 220});
     renderer.fill_rect(cx - 2, cy - 3, 4, 6, rim);
     renderer.fill_rect(cx - 3, cy - 2, 6, 4, rim);
     renderer.fill_rect(cx - 2, cy - 2, 4, 4, core);
-    if (!dimmed) renderer.fill_rect(cx - 1, cy - 2, (t == 3u) ? 1 : 2, 1, ColorRGBA{255, 255, 255, 160});
+    if (!dimmed) renderer.fill_rect(cx - 1, cy - 2, classic_black ? 1 : 2, 1, ColorRGBA{255, 255, 255, 160});
 }
 
 void draw_color_picker_dot(IRenderer& renderer, const LayoutRect& r, uint8_t color_idx,
+                           const CustomTeamColors& custom,
                            bool is_current, bool hovered, bool pressed, bool enabled) {
     const size_t t = static_cast<size_t>(color_idx & 3u);
     const int32_t cx = r.x + r.w / 2;
@@ -226,13 +219,16 @@ void draw_color_picker_dot(IRenderer& renderer, const LayoutRect& r, uint8_t col
         renderer.fill_rect(cx - 6, cy - 5, 12, 10, ColorRGBA{4, 7, 10, 225});
     }
 
-    const ColorRGBA rim = (is_current || hovered || pressed) ? kTeamAccent[t] : with_alpha(kTeamAccent[t], 220);
-    const ColorRGBA core = (is_current || hovered || pressed) ? kTeamCore[t] : with_alpha(kTeamCore[t], 225);
+    const ColorRGBA accent_c = team_colors::accent(color_idx, custom);
+    const ColorRGBA core_c = team_colors::core(color_idx, custom);
+    const bool classic_black = (t == 3u && !custom[3].has_value());
+    const ColorRGBA rim = (is_current || hovered || pressed) ? accent_c : with_alpha(accent_c, 220);
+    const ColorRGBA core = (is_current || hovered || pressed) ? core_c : with_alpha(core_c, 225);
     renderer.fill_rect(cx - 4, cy - 5, 8, 10, rim);
     renderer.fill_rect(cx - 5, cy - 4, 10, 8, rim);
     renderer.fill_rect(cx - 3, cy - 4, 6, 8, core);
     renderer.fill_rect(cx - 4, cy - 3, 8, 6, core);
-    renderer.fill_rect(cx - 2, cy - 3, (t == 3u) ? 1 : 2, 1, ColorRGBA{255, 255, 255, (is_current || hovered) ? uint8_t{205} : uint8_t{135}});
+    renderer.fill_rect(cx - 2, cy - 3, classic_black ? 1 : 2, 1, ColorRGBA{255, 255, 255, (is_current || hovered) ? uint8_t{205} : uint8_t{135}});
     if (is_current || hovered) {
         renderer.fill_rect(cx - 3, cy - 2, 1, 1, ColorRGBA{255, 255, 255, 160});
     }
@@ -285,7 +281,7 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
     }
     renderer.fill_rect(0, 0, canvas_w, canvas_h, ColorRGBA{6, 10, 14, has_live_backdrop ? uint8_t{146} : uint8_t{158}});
 
-    const MapSelect3DLayout lay = MapSelect3DLayout::compute(canvas_w, canvas_h);
+    const MapSelect3DLayout lay = current_layout(canvas_w, canvas_h);
     last_list_h_ = lay.map_list.h;
     last_row_h_ = lay.map_row_h;
     clamp_scroll(lay.map_list.h, lay.map_row_h);
@@ -654,7 +650,7 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
         for (const RoomChatMessage& msg : chat_messages()) {
             const std::string full = msg.notice || msg.sender.empty() ? msg.text : (msg.sender + ": " + msg.text);
             const ColorRGBA col = msg.notice ? kTextMuted
-                                : (msg.team < 4 ? lerp_color(kTeamAccent[msg.team], kTextPrimary, 0.45f) : kTextPrimary);
+                                : (msg.team < 4 ? lerp_color(team_colors::accent(msg.team, custom_colors_), kTextPrimary, 0.45f) : kTextPrimary);
             for (const std::string& line : wrap_label_text(renderer, full, feed_inner_w, FontSize::Px12)) {
                 wrapped.push_back(RenderedLine{line, col});
             }
@@ -695,7 +691,7 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
     // 6. Right Column: Match Settings Card (PLAYERS & BOTS + RULES + START MATCH)
     draw_glass_card(renderer, lay.right_card);
     renderer.draw_text("PLAYERS & BOTS", lay.right_card.x + 12, lay.right_card.y + 10, kGold, FontSize::Px12);
-    if (!locked_ && !is_guest()) {
+    if (can_edit_custom_colors()) {
         const std::string hint = "Pick color";
         const int32_t hw = renderer.get_text_width(hint, FontSize::Px10);
         renderer.draw_text(hint, lay.right_card.right() - 16 - hw, lay.right_card.y + 11, kTextMuted, FontSize::Px10);
@@ -733,17 +729,23 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
         const bool seat_active = is_local || occupied_human || fixed_bot || planned_bot ||
                                  (!is_lobby && seat_choices_[s] != SeatChoice::Empty);
 
+        const ColorRGBA seat_accent = team_colors::accent(seat, custom_colors_);
+        const ColorRGBA seat_core = team_colors::core(seat, custom_colors_);
+        const bool has_custom = custom_colors_[s].has_value();
+
         ColorRGBA row_bg = row_hov ? ColorRGBA{26, 36, 46, 200} : ColorRGBA{12, 18, 24, 186};
-        if (is_swap_target) row_bg = lerp_color(row_bg, kTeamCore[s], 0.22f);
-        ColorRGBA row_bd = is_local ? with_alpha(kTeamAccent[s], 165)
-                         : (planned_bot ? with_alpha(plan_kind_color(smeta.plan), 140) : ColorRGBA{140, 158, 178, 44});
-        if (is_swap_target) row_bd = with_alpha(kTeamAccent[s], 225);
+        if (has_custom) row_bg = lerp_color(row_bg, seat_core, is_local ? 0.16f : 0.08f);
+        if (is_swap_target) row_bg = lerp_color(row_bg, seat_core, 0.22f);
+        ColorRGBA row_bd = is_local ? with_alpha(seat_accent, 175)
+                         : (planned_bot ? with_alpha(plan_kind_color(smeta.plan), 140)
+                         : (has_custom ? with_alpha(seat_accent, 115) : ColorRGBA{140, 158, 178, 44}));
+        if (is_swap_target) row_bd = with_alpha(seat_accent, 225);
 
         renderer.fill_rect(rr.x, rr.y, rr.w, rr.h, row_bg);
         renderer.draw_rect(rr.x, rr.y, rr.w, rr.h, row_bd);
-        draw_team_dot(renderer, rr.x + 13, rr.y + rr.h / 2, seat, !seat_active);
+        draw_team_dot(renderer, rr.x + 13, rr.y + rr.h / 2, seat, !seat_active, custom_colors_);
 
-        std::string seat_name = kSeatColorNames[s];
+        std::string seat_name = team_colors::color_name(seat, custom_colors_);
         if (room_.networked && room_.seats[s].occupied && !room_.seats[s].name.empty()) seat_name = room_.seats[s].name;
         else if (is_local && !player_name_.empty()) seat_name = player_name_;
 
@@ -837,7 +839,8 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
                                      pressed_.kind == HitKind::SeatColorDot &&
                                      pressed_.row_index == static_cast<int32_t>(s) &&
                                      pressed_.sub_index == static_cast<int32_t>(c);
-                draw_color_picker_dot(renderer, effective_color_dot(seat, target, lay), target, is_cur, dot_hov, dot_prs, dot_enabled);
+                draw_color_picker_dot(renderer, effective_color_dot(seat, target, lay), target, custom_colors_,
+                                      is_cur, dot_hov, dot_prs, dot_enabled);
             }
 
             if (kickable) {
@@ -895,9 +898,16 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
             renderer.draw_text_squeezed(pill_txt, pr.x + (pr.w - ptw) / 2, pr.y + (pr.h - font_cell_height(FontSize::Px10)) / 2,
                                         pill_col, FontSize::Px10, pr.w - 8);
         }
+
+        if (can_edit_custom_colors()) {
+            const bool pal_active = (color_popover_seat_ == static_cast<int32_t>(s));
+            const bool pal_hov = (hovered_.kind == HitKind::SeatPaletteBtn && hovered_.row_index == static_cast<int32_t>(s));
+            const bool pal_prs = (pressed_.kind == HitKind::SeatPaletteBtn && pressed_.row_index == static_cast<int32_t>(s));
+            draw_palette_button(renderer, lay.seat_palette_btns[s], seat, custom_colors_, pal_active, pal_hov, pal_prs);
+        }
     }
 
-    // RULES section (Mode, Teams, Time Limit, Fog of War -- STRICTLY NO 2D Classic toggle!)
+    // RULES section (Mode, Teams [FFA | Teams], optional Team 1/2 swatches, Time Limit, Fog of War)
     const int32_t rules_head_y = lay.rule_mode_row.y - 20;
     renderer.draw_text("RULES", lay.right_card.x + 12, rules_head_y, kGold, FontSize::Px12);
     renderer.fill_rect(lay.right_card.x + 12, rules_head_y + 14, lay.right_card.w - 24, 1, kDivider);
@@ -912,78 +922,93 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
                   hovered_.kind == HitKind::Mode187, pressed_.kind == HitKind::Mode187,
                   can_change_rules(), kEmeraldRim, FontSize::Px10);
 
-    // Row 2: Teams dynamic mode pill + Clear / FFA button (Preview 2)
-    const sim::StartTeams shown_start_teams = sim::StartTeams::from_seat_teams(shown_teams);
+    // Row 2: Teams clean 2-button toggle [FFA] | [Teams] (Preview 7)
     unsigned active_count = 0;
     for (uint8_t s = 0; s < 4; ++s) active_count += (active_mask >> s) & 1u;
     const bool teams_editable = can_change_rules() && active_count >= 3u;
-    const std::string mode_pill_lbl = sim::start_teams_mode_label(shown_start_teams, active_mask);
-    const bool has_teams = (shown_teams != 0);
+    const bool teams_expanded = teams_mode_expanded_ || (shown_teams != 0u);
 
     const int32_t tm_ty = lay.rule_teams_row.y + (lay.rule_teams_row.h - font_cell_height(FontSize::Px12)) / 2;
     renderer.draw_text("Teams", lay.rule_teams_row.x, tm_ty, kTextSecondary, FontSize::Px12);
-    draw_pill_btn(renderer, lay.teams_mode_pill, mode_pill_lbl, has_teams, false, false,
-                  active_count >= 3u, kEmeraldRim, FontSize::Px10);
-    draw_pill_btn(renderer, lay.btn_teams_clear, "Clear / FFA", !has_teams,
-                  hovered_.kind == HitKind::TeamsClear, pressed_.kind == HitKind::TeamsClear,
-                  can_change_rules() && has_teams, kGold, FontSize::Px10);
+    draw_pill_btn(renderer, lay.btn_teams_ffa, "FFA", !teams_expanded,
+                  hovered_.kind == HitKind::TeamsFfa, pressed_.kind == HitKind::TeamsFfa,
+                  can_change_rules(), kEmeraldRim, FontSize::Px12);
+    draw_pill_btn(renderer, lay.btn_teams_mode, "Teams", teams_expanded,
+                  hovered_.kind == HitKind::TeamsMode, pressed_.kind == HitKind::TeamsMode,
+                  can_change_rules(), kEmeraldRim, FontSize::Px12);
 
-    // Rows 3 & 4: Team 1 & Team 2 colony color swatch selector rows (Preview 2)
-    auto render_team_strip = [&](const LayoutRect& row, const std::array<LayoutRect, 4>& swatches,
-                                 uint8_t team_id, const char* label, ColorRGBA accent, HitKind hk) {
-        unsigned count = 0;
-        std::string pair_abbr;
-        for (uint8_t s = 0; s < 4; ++s) {
-            if (sim::seat_team_at(shown_teams, s) == team_id) {
-                ++count;
-                if (!pair_abbr.empty()) pair_abbr += "+";
-                pair_abbr += kSeatShortLetters[s];
+    // Rows 3 & 4: Team 1 & Team 2 colony color swatch selector rows (rendered ONLY when Teams mode is active!)
+    if (teams_expanded) {
+        auto render_team_strip = [&](const LayoutRect& row, const std::array<LayoutRect, 4>& swatches,
+                                     uint8_t team_id, const char* label, ColorRGBA accent, HitKind hk) {
+            unsigned count = 0;
+            std::string pair_abbr;
+            for (uint8_t s = 0; s < 4; ++s) {
+                if (sim::seat_team_at(shown_teams, s) == team_id) {
+                    ++count;
+                    if (!pair_abbr.empty()) pair_abbr += " + ";
+                    pair_abbr += seat_short_badge(s, custom_colors_);
+                }
             }
-        }
-        const ColorRGBA strip_bg = (count > 0)
-            ? ((team_id == sim::kSeatTeam1) ? ColorRGBA{14, 38, 28, 212} : ColorRGBA{40, 32, 14, 212})
-            : ColorRGBA{12, 18, 24, 188};
-        const ColorRGBA strip_bd = (count > 0) ? with_alpha(accent, 140) : ColorRGBA{140, 158, 178, 48};
-        renderer.fill_rect(row.x, row.y, row.w, row.h, strip_bg);
-        renderer.draw_rect(row.x, row.y, row.w, row.h, strip_bd);
-        renderer.fill_rect(row.x, row.y, 3, row.h, accent);
+            const bool team_full = (count >= 2u);
+            const ColorRGBA strip_bg = (count > 0)
+                ? ((team_id == sim::kSeatTeam1) ? ColorRGBA{14, 38, 28, 212} : ColorRGBA{40, 32, 14, 212})
+                : ColorRGBA{12, 18, 24, 188};
+            const ColorRGBA strip_bd = (count > 0) ? with_alpha(accent, 140) : ColorRGBA{140, 158, 178, 48};
+            renderer.fill_rect(row.x, row.y, row.w, row.h, strip_bg);
+            renderer.draw_rect(row.x, row.y, row.w, row.h, strip_bd);
+            renderer.fill_rect(row.x, row.y, 3, row.h, accent);
 
-        const int32_t lbl_y = row.y + (row.h - font_cell_height(FontSize::Px10)) / 2;
-        renderer.draw_text(label, row.x + 8, lbl_y, accent, FontSize::Px10);
-        const std::string cnt_txt = std::to_string(count) + "/2";
-        const LayoutRect cnt_box{row.x + 50, row.y + 4, 24, row.h - 8};
-        renderer.fill_rect(cnt_box.x, cnt_box.y, cnt_box.w, cnt_box.h,
-                           count == 2 ? with_alpha(accent, 44) : ColorRGBA{16, 22, 30, 210});
-        renderer.draw_rect(cnt_box.x, cnt_box.y, cnt_box.w, cnt_box.h,
-                           count == 2 ? with_alpha(accent, 165) : ColorRGBA{130, 148, 168, 56});
-        const int32_t cw = renderer.get_text_width(cnt_txt, FontSize::Px10);
-        renderer.draw_text_squeezed(cnt_txt, cnt_box.x + (cnt_box.w - cw) / 2,
-                                    cnt_box.y + (cnt_box.h - font_cell_height(FontSize::Px10)) / 2,
-                                    count == 2 ? accent : kTextMuted, FontSize::Px10, cnt_box.w - 2);
+            const int32_t top_h = 24;
+            const int32_t lbl_y = row.y + (top_h - font_cell_height(FontSize::Px10)) / 2;
+            renderer.draw_text(label, row.x + 8, lbl_y, accent, FontSize::Px10);
+            const std::string cnt_txt = std::to_string(count) + "/2";
+            const LayoutRect cnt_box{row.x + 50, row.y + 4, 24, top_h - 8};
+            renderer.fill_rect(cnt_box.x, cnt_box.y, cnt_box.w, cnt_box.h,
+                               team_full ? with_alpha(accent, 44) : ColorRGBA{16, 22, 30, 210});
+            renderer.draw_rect(cnt_box.x, cnt_box.y, cnt_box.w, cnt_box.h,
+                               team_full ? with_alpha(accent, 165) : ColorRGBA{130, 148, 168, 56});
+            const int32_t cw = renderer.get_text_width(cnt_txt, FontSize::Px10);
+            renderer.draw_text_squeezed(cnt_txt, cnt_box.x + (cnt_box.w - cw) / 2,
+                                        cnt_box.y + (cnt_box.h - font_cell_height(FontSize::Px10)) / 2,
+                                        team_full ? accent : kTextMuted, FontSize::Px10, cnt_box.w - 2);
 
-        const uint8_t other_team = (team_id == sim::kSeatTeam1) ? sim::kSeatTeam2 : sim::kSeatTeam1;
-        for (uint8_t c = 0; c < 4; ++c) {
-            const bool active_seat = ((active_mask >> c) & 1u) != 0;
-            const uint8_t cur = sim::seat_team_at(shown_teams, c);
-            const bool selected = (cur == team_id);
-            const bool on_other = (cur == other_team);
-            const bool clickable = teams_editable && active_seat && (selected || count < 2u);
-            const bool sw_hov = clickable && hovered_.kind == hk && hovered_.sub_index == static_cast<int32_t>(c);
-            const bool sw_prs = clickable && pressed_.kind == hk && pressed_.sub_index == static_cast<int32_t>(c);
-            draw_team_swatch(renderer, swatches[c], c, selected, on_other, active_seat, clickable, sw_hov, sw_prs, accent);
-        }
+            const uint8_t other_team = (team_id == sim::kSeatTeam1) ? sim::kSeatTeam2 : sim::kSeatTeam1;
+            for (uint8_t c = 0; c < 4; ++c) {
+                const bool active_seat = ((active_mask >> c) & 1u) != 0;
+                const uint8_t cur = sim::seat_team_at(shown_teams, c);
+                const bool selected = (cur == team_id);
+                const bool on_other = (cur == other_team);
+                const bool locked_full = (!selected && active_seat && team_full);
+                const bool clickable = teams_editable && active_seat && (selected || !team_full);
+                const bool sw_hov = clickable && hovered_.kind == hk && hovered_.sub_index == static_cast<int32_t>(c);
+                const bool sw_prs = clickable && pressed_.kind == hk && pressed_.sub_index == static_cast<int32_t>(c);
+                draw_team_swatch(renderer, swatches[c], c, custom_colors_, selected, on_other, locked_full,
+                                 active_seat, clickable, sw_hov, sw_prs, accent, &MapSelect3D::draw_lock_icon);
+            }
 
-        const int32_t right_x = swatches[3].right() + 6;
-        const int32_t right_avail = row.right() - right_x - 4;
-        if (right_avail >= 24) {
-            const std::string right_txt = !pair_abbr.empty() ? pair_abbr : "Optional";
-            const int32_t rtw = std::min(right_avail, renderer.get_text_width(right_txt, FontSize::Px10));
-            renderer.draw_text_squeezed(right_txt, row.right() - 5 - rtw, lbl_y,
-                                        !pair_abbr.empty() ? accent : kTextMuted, FontSize::Px10, right_avail);
-        }
-    };
-    render_team_strip(lay.rule_team1_row, lay.team1_swatches, sim::kSeatTeam1, "Team 1", kEmeraldRim, HitKind::Team1Swatch);
-    render_team_strip(lay.rule_team2_row, lay.team2_swatches, sim::kSeatTeam2, "Team 2", kGold, HitKind::Team2Swatch);
+            const int32_t right_x = swatches[3].right() + 6;
+            const int32_t right_avail = row.right() - right_x - 4;
+            if (right_avail >= 24) {
+                const std::string right_txt = !pair_abbr.empty() ? pair_abbr : "Optional";
+                const int32_t rtw = std::min(right_avail, renderer.get_text_width(right_txt, FontSize::Px10));
+                renderer.draw_text_squeezed(right_txt, row.right() - 5 - rtw, lbl_y,
+                                            !pair_abbr.empty() ? accent : kTextMuted, FontSize::Px10, right_avail);
+            }
+
+            if (team_full && row.h >= 32) {
+                const std::string hint = "Max 2 per team \xC2\xB7 Uncheck one to swap";
+                const int32_t max_hw = std::max(40, row.w - 24);
+                const int32_t hw = std::min(max_hw, renderer.get_text_width(hint, FontSize::Px10));
+                const int32_t hx = row.x + (row.w - (hw + 11)) / 2;
+                const int32_t hy = row.y + top_h + 1;
+                draw_lock_icon(renderer, hx, hy + 1, with_alpha(kGold, 220));
+                renderer.draw_text_squeezed(hint, hx + 11, hy, ColorRGBA{218, 186, 114, 225}, FontSize::Px10, max_hw);
+            }
+        };
+        render_team_strip(lay.rule_team1_row, lay.team1_swatches, sim::kSeatTeam1, "Team 1", kEmeraldRim, HitKind::Team1Swatch);
+        render_team_strip(lay.rule_team2_row, lay.team2_swatches, sim::kSeatTeam2, "Team 2", kGold, HitKind::Team2Swatch);
+    }
 
     // Row 3: Time Limit (both Highest Score and 187 Kills run on the map's match clock, defaulting to 12 min per sim_engine.cpp)
     const int32_t t_ty = lay.rule_time_row.y + (lay.rule_time_row.h - font_cell_height(FontSize::Px12)) / 2;
@@ -1009,8 +1034,10 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
                   hovered_.kind == HitKind::FogOn, pressed_.kind == HitKind::FogOn,
                   can_change_rules(), kEmeraldRim, FontSize::Px12);
 
-    // Starting lock banner, notice strip, active teams summary, or lobby readiness indicator
-    const std::string teams_banner = (shown_teams != 0) ? sim::start_teams_summary_banner(shown_start_teams, active_mask) : std::string();
+    // Starting lock banner, notice strip, dynamic teams summary (only when Teams mode is expanded), or lobby readiness indicator
+    const std::string teams_banner = teams_expanded
+        ? format_teams_summary_banner(shown_teams, active_mask, custom_colors_)
+        : std::string();
     if (lobby_meta_.starting) {
         renderer.fill_rect(lay.notice_box.x, lay.notice_box.y, lay.notice_box.w, lay.notice_box.h, ColorRGBA{46, 34, 14, 232});
         renderer.draw_rect(lay.notice_box.x, lay.notice_box.y, lay.notice_box.w, lay.notice_box.h, with_alpha(kGold, 200));
@@ -1045,10 +1072,13 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
     draw_emerald_start_btn(renderer, lay.btn_start, start_lbl, start_glow_,
                            pressed_.kind == HitKind::StartMatch, can_start_match(), pulse);
 
+    // 7. Custom Colony Color Popover overlay when active (Preview 7)
+    render_color_popover(renderer, lay, caret_on);
+
     renderer.set_origin(0, 0);
     renderer.set_alpha_scale(255);
 
-    // 7. Full-screen Discord Sign-In Handoff Modal overlay when active (Preview 4)
+    // 8. Full-screen Discord Sign-In Handoff Modal overlay when active (Preview 4)
     if (hub_enabled_ && hub_chat_.is_login_modal_open()) {
         hub_chat_.render_login_modal(renderer, canvas_w, canvas_h);
     }

@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "ants_app/http_client.hpp"
+#include "ants_app/team_colors.hpp"
 #include "ants_app/version.hpp"
 
 namespace ants::app {
@@ -120,6 +121,9 @@ struct HubSnapshot {
     uint64_t next_retry_steady_ms{0};
     uint64_t chat_generation{0};
     uint64_t state_generation{0};
+    std::string room_colors_room;
+    CustomTeamColors room_colors{};
+    uint64_t room_colors_generation{0};
 };
 
 struct HubChatSendResult {
@@ -141,6 +145,15 @@ std::string hub_encode_say_json(std::string_view text);
 
 /// Encodes an outgoing Hub presence frame: `{"t":"here","at":"look|wait|play",...}`.
 std::string hub_encode_here_json(const HubPresence& presence);
+
+/// Formats an RGB color as lowercase `#rrggbb` for Hub `room_colors` wire payloads.
+std::string hub_format_color_hex(assets::ColorRGBA color);
+
+/// Encodes an outgoing Hub `room_colors` frame: `{"t":"room_colors","room":"...","colors":["#rrggbb",...]}`.
+std::string hub_encode_room_colors_json(std::string_view room, const CustomTeamColors& colors);
+
+/// Encodes an outgoing Hub `room_colors_sync` frame: `{"t":"room_colors_sync","room":"..."}` (empty unsubscribes).
+std::string hub_encode_room_colors_sync_json(std::string_view room);
 
 /// Computes polite capped WebSocket reconnect delay (2s -> 4s -> 8s -> 15s -> 30s -> 60s)
 /// with +/-25% jitter (`jitter_unit` in [0.0, 1.0], 0.5 = zero jitter), clamped to [1000, 60000] ms.
@@ -191,6 +204,9 @@ bool is_safe_external_url(const std::string& url, bool release_build = ants::REL
 bool is_valid_hub_login_url(const std::string& url, const HttpBaseUrl& expected_base, bool release_build = ants::RELEASE_BUILD) noexcept;
 
 namespace detail {
+bool hub_valid_utf8(std::string_view s) noexcept;
+std::string hub_normalize_presence_at(std::string_view at);
+std::string hub_sanitize_room_code(std::string_view room);
 bool hub_os_keyring_save(const std::string& origin, const std::string& token);
 bool hub_os_keyring_load(const std::string& origin, std::string& out_token);
 void hub_os_keyring_clear(const std::string& origin);
@@ -289,6 +305,12 @@ public:
     /// Updates and broadcasts player presence ("look" | "wait" | "play") over /hub/ws.
     void send_presence(const HubPresence& presence);
 
+    /// Subscribes to custom colony colors for `room` (or unsubscribes when `room` is empty) via `room_colors_sync`.
+    void send_room_colors_sync(const std::string& room);
+
+    /// Broadcasts the 4-seat custom colony colors for `room` via `room_colors` (signed-in host/leader only).
+    void send_room_colors(const std::string& room, const CustomTeamColors& colors);
+
     /// Thread-safe snapshot for the UI thread.
     HubSnapshot snapshot() const;
     HubPlayPass play_pass() const;
@@ -335,6 +357,10 @@ private:
     bool has_presence_{false};
     HubPresence presence_{};
     bool presence_dirty_{false};
+    std::string color_room_;
+    bool color_room_sync_dirty_{false};
+    CustomTeamColors pending_room_colors_{};
+    bool room_colors_dirty_{false};
 
     // Active desktop OAuth poll state (owned by worker thread).
     std::string poll_token_;

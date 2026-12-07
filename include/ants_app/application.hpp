@@ -976,6 +976,8 @@ private:
     bool last_dir_loading_{false};                        // last LobbyDirectorySnapshot::loading pushed to OnlineLobbies3D
     std::string last_hub_error_key_;                      // dedup key for Hub error toast forwarding
     HubPresence last_hub_presence_{"", "", -1, false};    // last presence sent to /hub/ws (sentinel forces first send)
+    std::string last_hub_color_room_;                     // active room subscribed via /hub/ws room_colors_sync
+    uint64_t last_hub_room_colors_gen_{0};                // last HubSnapshot::room_colors_generation applied
     std::string last_applied_play_pass_;                  // last Protocol 29 play.pass applied in-room
     std::string current_room_code_;                       // active server room code (host, join, rejoin, or --room)
     uint32_t last_public_refresh_ms_{0};                  // SDL_GetTicks() of last 15-min public lobby visibility refresh
@@ -1052,6 +1054,9 @@ private:
     void stop_online_services();                          // stops hub_client_ and lobby_directory_ cleanly on shutdown
     void sync_online_services();                          // per-frame sync of HubSnapshot, LobbyDirectorySnapshot, presence & Protocol 29 play pass
     void sync_hub_presence();                             // updates /hub/ws presence ("look" | "wait" | "play") on state transitions
+    void apply_custom_team_colors(const CustomTeamColors& colors, bool broadcast_hub);
+    void swap_custom_team_colors(uint8_t from, uint8_t to, bool broadcast_hub);
+    void sync_hub_room_colors(const HubSnapshot& hub);
     void hub_action_send_chat(const std::string& text);
     void hub_action_sign_in();
     void hub_action_reopen_login();
@@ -1119,7 +1124,7 @@ private:
     void net_start_from_setup(const std::string& map_path);
     void net_request_start();                             // START of the leader of a server's room: the request goes to the server; the can't-go cue when there is nobody to play with
     void net_move_seat(uint8_t seat);                     // a press on a player's row of the leader's screen (protocol 14): the request goes to the server, and the plan's bots follow the room's answer
-    void net_move_seat(uint8_t from, uint8_t to);         // targeted color move / swap from 3D Match Setup (direct host via NetGame::move_seat, or server leader via SeatMoveMsg)
+    bool net_move_seat(uint8_t from, uint8_t to);         // targeted color move / swap from 3D Match Setup (direct host via NetGame::move_seat, or server leader via SeatMoveMsg)
     void sync_room_view();
     void render_net_overlay();
     void render_catch_up_screen();                        // the loading screen's picture with "Catching up N%" instead of the match (page_layout.hpp)

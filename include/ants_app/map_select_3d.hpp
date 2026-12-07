@@ -39,6 +39,7 @@
 #include "ants_app/renderer.hpp"
 #include "ants_app/screen_layout.hpp"
 #include "ants_app/start_menu.hpp"
+#include "ants_app/team_colors.hpp"
 #include "ants_app/ui_transition.hpp"
 #include "ants_assets/asset_archive.hpp"
 #include "ants_net/protocol.hpp"
@@ -121,7 +122,34 @@ enum class MapSelect3DActionKind : uint8_t {
     SignInWithDiscord,
     SignOutDiscord,
     ReopenDiscordLogin,
-    CancelDiscordLogin
+    CancelDiscordLogin,
+    CustomColorsChanged
+};
+
+struct CustomColorSwatch {
+    const char* name;
+    assets::ColorRGBA color;
+    const char* hex;
+};
+
+inline constexpr std::array<CustomColorSwatch, 8> kCustomColorSwatches = {{
+    {"Royal Purple", assets::ColorRGBA{0x9B, 0x59, 0xB6, 255}, "#9B59B6"},
+    {"Cyan",         assets::ColorRGBA{0x06, 0xB6, 0xD4, 255}, "#06B6D4"},
+    {"Gold",         assets::ColorRGBA{0xF5, 0x9E, 0x0B, 255}, "#F59E0B"},
+    {"Hot Pink",     assets::ColorRGBA{0xEC, 0x48, 0x99, 255}, "#EC4899"},
+    {"Teal",         assets::ColorRGBA{0x14, 0xB8, 0xA6, 255}, "#14B8A6"},
+    {"Tangerine",    assets::ColorRGBA{0xF9, 0x73, 0x16, 255}, "#F97316"},
+    {"Lime",         assets::ColorRGBA{0x84, 0xCC, 0x16, 255}, "#84CC16"},
+    {"Silver",       assets::ColorRGBA{0xCB, 0xD5, 0xE1, 255}, "#CBD5E1"},
+}};
+
+struct ColorPopoverLayout {
+    LayoutRect card{};
+    LayoutRect btn_close{};
+    std::array<LayoutRect, 8> swatches{};
+    LayoutRect preview_swatch{};
+    LayoutRect hex_input{};
+    LayoutRect btn_reset{};
 };
 
 struct MapSelect3DAction {
@@ -173,12 +201,13 @@ struct MapSelect3DLayout {
     std::array<LayoutRect, 4> seat_color_trays{};
     std::array<std::array<LayoutRect, 4>, 4> seat_color_dots{};  // [seat][target_color 0..3]
     std::array<LayoutRect, 4> seat_kick_btns{};
+    std::array<LayoutRect, 4> seat_palette_btns{};
     LayoutRect rule_mode_row{};
     LayoutRect btn_mode_score{};
     LayoutRect btn_mode_187{};
     LayoutRect rule_teams_row{};
-    LayoutRect teams_mode_pill{};
-    LayoutRect btn_teams_clear{};
+    LayoutRect btn_teams_ffa{};
+    LayoutRect btn_teams_mode{};
     LayoutRect rule_team1_row{};
     std::array<LayoutRect, 4> team1_swatches{};
     LayoutRect rule_team2_row{};
@@ -190,7 +219,10 @@ struct MapSelect3DLayout {
     LayoutRect notice_box{};
     LayoutRect btn_start{};
 
-    static MapSelect3DLayout compute(int32_t canvas_w, int32_t canvas_h) noexcept;
+    static MapSelect3DLayout compute(int32_t canvas_w, int32_t canvas_h,
+                                     bool teams_expanded = false,
+                                     bool team1_full = false,
+                                     bool team2_full = false) noexcept;
 };
 
 class MapSelect3D {
@@ -243,15 +275,32 @@ public:
     void set_seat_teams(uint8_t packed) noexcept {
         seat_teams_ = sim::valid_seat_teams(packed) ? packed : uint8_t{0};
         lobby_meta_.seat_teams = seat_teams_;
+        if (seat_teams_ != 0) teams_mode_expanded_ = true;
     }
     uint8_t seat_teams() const noexcept { return seat_teams_; }
+    bool teams_mode_expanded() const noexcept { return teams_mode_expanded_; }
+    void set_teams_mode_expanded(bool expanded) noexcept { teams_mode_expanded_ = expanded || (seat_teams_ != 0); }
     uint8_t active_roster_mask() const noexcept;
+    void set_custom_colors(const CustomTeamColors& colors) noexcept;
+    const CustomTeamColors& custom_colors() const noexcept { return custom_colors_; }
+    bool can_edit_custom_colors() const noexcept;
+    int32_t color_popover_seat() const noexcept { return color_popover_seat_; }
+    bool is_color_popover_open() const noexcept { return color_popover_seat_ >= 0 && color_popover_seat_ < 4; }
+    bool is_color_hex_focused() const noexcept { return focus_ == Focus::ColorHex && is_color_popover_open(); }
+    const std::string& color_hex_input() const noexcept { return color_hex_input_; }
+    void close_color_popover() noexcept;
+    void set_clipboard_getter(std::function<std::string()> getter) { clipboard_get_ = std::move(getter); }
+    MapSelect3DLayout current_layout(int32_t canvas_w, int32_t canvas_h) const noexcept;
+    ColorPopoverLayout compute_color_popover_layout(const MapSelect3DLayout& lay, uint8_t seat) const noexcept;
     void set_room_title(const std::string& title);
     const std::string& room_title_input() const noexcept { return room_title_input_; }
     bool is_room_title_focused() const noexcept { return focus_ == Focus::RoomTitle; }
     /// Returns a debounced RoomTitleChanged action once the leader pauses typing for 500 ms.
     MapSelect3DAction take_pending_action();
-    void set_locked(bool locked) noexcept { locked_ = locked; }
+    void set_locked(bool locked) noexcept {
+        locked_ = locked;
+        if (locked_) close_color_popover();
+    }
     bool is_locked() const noexcept { return locked_; }
     void set_notice(std::string text) { notice_ = std::move(text); }
     const std::string& notice() const noexcept { return notice_; }
@@ -328,7 +377,7 @@ public:
     static bool read_lvl_header_fast(const std::string& path, MapCatalogEntry& out);
 
 private:
-    enum class Focus : uint8_t { None = 0, Search, Chat, RoomTitle };
+    enum class Focus : uint8_t { None = 0, Search, Chat, RoomTitle, ColorHex };
     enum class HitKind : uint8_t {
         None = 0,
         Back,
@@ -347,14 +396,21 @@ private:
         SeatRow0, SeatRow1, SeatRow2, SeatRow3,
         SeatColorDot,
         SeatKick,
+        SeatPaletteBtn,
         ModeScore,
         Mode187,
-        TeamsClear,
+        TeamsFfa,
+        TeamsMode,
         Team1Swatch,
         Team2Swatch,
         FogOn,
         FogOff,
-        StartMatch
+        StartMatch,
+        PopoverBody,
+        PopoverClose,
+        PopoverSwatch,
+        PopoverHexInput,
+        PopoverReset
     };
 
     struct HitTarget {
@@ -392,6 +448,23 @@ private:
     HitTarget hit_test(int32_t x, int32_t y, const MapSelect3DLayout& lay) const noexcept;
     const MapPreview* preview_for(const MapCatalogEntry& entry, int32_t inner,
                                   IRenderer& renderer, const assets::AssetArchive& archive);
+    unsigned team_member_count(uint8_t team_id) const noexcept;
+    void open_color_popover(uint8_t seat);
+    bool apply_popover_hex_text(bool strict_commit, bool& changed_out);
+    HitTarget hit_test_color_popover(int32_t x, int32_t y, const MapSelect3DLayout& lay) const noexcept;
+    bool handle_color_popover_mouse_down(int32_t x, int32_t y, const MapSelect3DLayout& lay);
+    bool handle_color_popover_mouse_up(const HitTarget& now, MapSelect3DAction& out_act);
+    bool handle_color_popover_key(SDL_Keycode key, uint16_t modifiers, bool repeat, MapSelect3DAction& out_act);
+    bool handle_color_popover_text(const std::string& text);
+    void render_color_popover(IRenderer& renderer, const MapSelect3DLayout& lay, bool caret_on) const;
+    static void draw_lock_icon(IRenderer& renderer, int32_t x, int32_t y, assets::ColorRGBA color);
+    static void draw_palette_button(IRenderer& renderer, const LayoutRect& r, uint8_t seat,
+                                    const CustomTeamColors& custom, bool active, bool hovered, bool pressed);
+    static std::string seat_short_badge(uint8_t seat, const CustomTeamColors& custom);
+    static std::string format_teams_summary_banner(uint8_t shown_teams, uint8_t active_mask,
+                                                   const CustomTeamColors& custom);
+    static std::string format_color_hex_upper(assets::ColorRGBA c);
+    static std::string describe_active_swatch_label(uint8_t seat, const CustomTeamColors& custom);
 
     std::string data_root_;
     std::string map_cache_dir_;
@@ -415,6 +488,14 @@ private:
     bool has_room_slot_states_{false};
     std::array<SeatChoice, 4> seat_choices_{SeatChoice::Empty, SeatChoice::Empty, SeatChoice::Empty, SeatChoice::Empty};
     uint8_t seat_teams_{0};
+    bool teams_mode_expanded_{false};
+    CustomTeamColors custom_colors_{};
+    int32_t color_popover_seat_{-1};
+    std::string color_hex_input_;
+    bool color_hex_select_all_{false};
+    bool color_hex_invalid_{false};
+    bool custom_colors_dirty_{false};
+    std::function<std::string()> clipboard_get_;
     std::string room_title_input_;
     bool room_title_dirty_{false};
     float room_title_debounce_sec_{0.0f};

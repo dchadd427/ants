@@ -48,43 +48,6 @@ std::string trim_ws(std::string_view sv) {
     return std::string(sv.substr(a, b - a));
 }
 
-bool valid_utf8_str(std::string_view s) noexcept {
-    size_t i = 0u;
-    while (i < s.size()) {
-        const unsigned char b0 = static_cast<unsigned char>(s[i]);
-        if (b0 < 0x80u) {
-            ++i;
-            continue;
-        }
-        auto cont = [&](size_t k, unsigned char lo, unsigned char hi) noexcept {
-            return k < s.size() && static_cast<unsigned char>(s[k]) >= lo && static_cast<unsigned char>(s[k]) <= hi;
-        };
-        if (b0 >= 0xC2u && b0 <= 0xDFu) {
-            if (!cont(i + 1u, 0x80u, 0xBFu)) return false;
-            i += 2u;
-        } else if (b0 >= 0xE0u && b0 <= 0xEFu) {
-            const unsigned char lo = b0 == 0xE0u ? 0xA0u : 0x80u;
-            const unsigned char hi = b0 == 0xEDu ? 0x9Fu : 0xBFu;
-            if (!cont(i + 1u, lo, hi) || !cont(i + 2u, 0x80u, 0xBFu)) return false;
-            i += 3u;
-        } else if (b0 >= 0xF0u && b0 <= 0xF4u) {
-            const unsigned char lo = b0 == 0xF0u ? 0x90u : 0x80u;
-            const unsigned char hi = b0 == 0xF4u ? 0x8Fu : 0xBFu;
-            if (!cont(i + 1u, lo, hi) || !cont(i + 2u, 0x80u, 0xBFu) || !cont(i + 3u, 0x80u, 0xBFu)) return false;
-            i += 4u;
-        } else {
-            return false;
-        }
-    }
-    return true;
-}
-
-std::string normalize_presence_at(std::string_view at) {
-    if (at == "wait") return "wait";
-    if (at == "play") return "play";
-    return "look";
-}
-
 bool default_open_url(const std::string& url) {
     if (!is_safe_external_url(url)) return false;
 #if !defined(__EMSCRIPTEN__) && SDL_VERSION_ATLEAST(2, 0, 14)
@@ -563,6 +526,8 @@ bool HubClient::start(const std::string& base_url) {
         worker_iterations_.store(0u, std::memory_order_release);
         out_ws_queue_.clear();
         presence_dirty_ = has_presence_;
+        color_room_sync_dirty_ = !color_room_.empty();
+        room_colors_dirty_ = false;
         stop_.store(false, std::memory_order_release);
     }
     worker_ = std::thread([this]() { worker_loop(); });
@@ -680,7 +645,7 @@ HubChatSendResult HubClient::send_chat(const std::string& text) {
         res.error = map_hub_error_code("long");
         return res;
     }
-    if (!valid_utf8_str(clean)) {
+    if (!detail::hub_valid_utf8(clean)) {
         res.error = "Message contains invalid characters.";
         return res;
     }
@@ -737,7 +702,7 @@ HubChatSendResult HubClient::send_chat(const std::string& text) {
 
 void HubClient::send_presence(const HubPresence& presence) {
     HubPresence clean = presence;
-    clean.at = normalize_presence_at(presence.at);
+    clean.at = detail::hub_normalize_presence_at(presence.at);
     bool should_wake = false;
     {
         std::lock_guard<std::mutex> lk(mu_);
@@ -746,6 +711,39 @@ void HubClient::send_presence(const HubPresence& presence) {
         presence_ = std::move(clean);
         presence_dirty_ = true;
         should_wake = (snapshot_.ws_status == HubWsStatus::Connected);
+    }
+    if (should_wake) cv_.notify_all();
+}
+
+void HubClient::send_room_colors_sync(const std::string& room) {
+    const std::string clean = detail::hub_sanitize_room_code(room);
+    bool should_wake = false;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (clean == color_room_ && !color_room_sync_dirty_) return;
+        color_room_ = clean;
+        pending_room_colors_ = CustomTeamColors{};
+        room_colors_dirty_ = false;
+        snapshot_.room_colors_room.clear();
+        snapshot_.room_colors = CustomTeamColors{};
+        color_room_sync_dirty_ = true;
+        should_wake = (snapshot_.ws_status == HubWsStatus::Connected);
+    }
+    if (should_wake) cv_.notify_all();
+}
+
+void HubClient::send_room_colors(const std::string& room, const CustomTeamColors& colors) {
+    const std::string clean = detail::hub_sanitize_room_code(room);
+    if (clean.empty()) return;
+    bool should_wake = false;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        color_room_ = clean;
+        pending_room_colors_ = colors;
+        if (snapshot_.account.signed_in && is_valid_hub_session_token(session_token_)) {
+            room_colors_dirty_ = true;
+            should_wake = (snapshot_.ws_status == HubWsStatus::Connected);
+        }
     }
     if (should_wake) cv_.notify_all();
 }
@@ -1216,6 +1214,14 @@ void HubClient::worker_loop() {
                 snapshot_.ws_status = HubWsStatus::Connected;
                 snapshot_.next_retry_steady_ms = 0u;
                 if (has_presence_) presence_dirty_ = true;
+                if (!color_room_.empty()) {
+                    if (team_colors::has_overrides(pending_room_colors_) &&
+                        is_valid_hub_session_token(session_token_)) {
+                        room_colors_dirty_ = true;
+                    } else {
+                        color_room_sync_dirty_ = true;
+                    }
+                }
                 if (!session_token_.empty() && !snapshot_.play_pass.valid()) {
                     cmd_refresh_me_ = true;
                 }
@@ -1251,6 +1257,8 @@ void HubClient::worker_loop() {
 
                 std::deque<std::string> to_send;
                 std::string here_frame;
+                std::string color_sync_frame;
+                std::string room_colors_frame;
                 {
                     std::lock_guard<std::mutex> lk(mu_);
                     to_send.swap(out_ws_queue_);
@@ -1258,11 +1266,21 @@ void HubClient::worker_loop() {
                         presence_dirty_ = false;
                         here_frame = hub_encode_here_json(presence_);
                     }
+                    if (color_room_sync_dirty_) {
+                        color_room_sync_dirty_ = false;
+                        color_sync_frame = hub_encode_room_colors_sync_json(color_room_);
+                    }
+                    if (room_colors_dirty_) {
+                        room_colors_dirty_ = false;
+                        if (!color_room_.empty() && is_valid_hub_session_token(session_token_)) {
+                            room_colors_frame = hub_encode_room_colors_json(color_room_, pending_room_colors_);
+                        }
+                    }
                 }
                 bool send_ok = true;
-                if (!here_frame.empty()) {
-                    send_ok = ws.send_text(here_frame);
-                }
+                if (!here_frame.empty()) send_ok = ws.send_text(here_frame);
+                if (send_ok && !color_sync_frame.empty()) send_ok = ws.send_text(color_sync_frame);
+                if (send_ok && !room_colors_frame.empty()) send_ok = ws.send_text(room_colors_frame);
                 if (send_ok) {
                     for (const std::string& frame : to_send) {
                         if (!ws.send_text(frame)) {
@@ -1305,7 +1323,8 @@ void HubClient::worker_loop() {
                 return stop_.load(std::memory_order_acquire) ||
                        cmd_start_login_ || cmd_cancel_login_ || cmd_logout_ ||
                        cmd_refresh_me_ || cmd_force_reconnect_ws_ || cmd_wake_reconnect_ws_ ||
-                       (ws_open && (!out_ws_queue_.empty() || presence_dirty_));
+                       (ws_open && (!out_ws_queue_.empty() || presence_dirty_ ||
+                                    color_room_sync_dirty_ || room_colors_dirty_));
             });
         }
     }
