@@ -1,0 +1,214 @@
+{
+ "note": "Mutants of the orphaned Block-4 water rules override (rules numbers 16 and 17; rules 5 to 15 keep 1998 Ants.exe FUN_01006f0e solidity) for tools/mutate.py (docs/TESTING.md, 'Mutation checks'): the loader's branch conditions (flag, water terrain, empty layer 2, Block-1 plant check, default parameter), the engine's switch, default, pass-through and set_game_mode reset, the replay player's head-number wiring, the rules threshold and played-mode tables, the head checks, and the refusal text. Run from the checkout with a configured build folder: python3 tools/mutate.py tests/data/orphan_water_mutants.json --keep-going --jobs 1. Every mutant must be caught.",
+ "mutants": [
+  {
+   "id": "loader_ignores_the_flag",
+   "file": "src/ants_sim/grid.cpp",
+   "old": "            if (ignore_orphan_water_block4 && cell.terrain_type == TERRAIN_WATER && cell.interactive_id == TILE_EMPTY) {",
+   "new": "            if ((ignore_orphan_water_block4 || true) && cell.terrain_type == TERRAIN_WATER && cell.interactive_id == TILE_EMPTY) {",
+   "build": [
+    "test_loader_fidelity",
+    "test_rules_orphan_water"
+   ],
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity && timeout 900 ./build/tests/test_replay/test_rules_orphan_water"
+  },
+  {
+   "id": "loader_flag_never_on",
+   "file": "src/ants_sim/grid.cpp",
+   "old": "            if (ignore_orphan_water_block4 && cell.terrain_type == TERRAIN_WATER && cell.interactive_id == TILE_EMPTY) {",
+   "new": "            if (false && cell.terrain_type == TERRAIN_WATER && cell.interactive_id == TILE_EMPTY) {",
+   "build": [
+    "test_loader_fidelity",
+    "test_rules_orphan_water"
+   ],
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity && timeout 900 ./build/tests/test_replay/test_rules_orphan_water"
+  },
+  {
+   "id": "loader_ignores_terrain_water_check",
+   "file": "src/ants_sim/grid.cpp",
+   "old": "            if (ignore_orphan_water_block4 && cell.terrain_type == TERRAIN_WATER && cell.interactive_id == TILE_EMPTY) {",
+   "new": "            if (ignore_orphan_water_block4 && cell.interactive_id == TILE_EMPTY) {",
+   "build": "test_loader_fidelity",
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity"
+  },
+  {
+   "id": "loader_ignores_layer2_empty_check",
+   "file": "src/ants_sim/grid.cpp",
+   "old": "            if (ignore_orphan_water_block4 && cell.terrain_type == TERRAIN_WATER && cell.interactive_id == TILE_EMPTY) {",
+   "new": "            if (ignore_orphan_water_block4 && cell.terrain_type == TERRAIN_WATER) {",
+   "build": "test_loader_fidelity",
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity"
+  },
+  {
+   "id": "loader_ignores_block1_plants",
+   "file": "src/ants_sim/grid.cpp",
+   "old": "                orphan_water = plant_cells.empty() || plant_cells[idx] == 0;",
+   "new": "                orphan_water = true;",
+   "build": [
+    "test_loader_fidelity",
+    "test_rules_orphan_water"
+   ],
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity && timeout 900 ./build/tests/test_replay/test_rules_orphan_water"
+  },
+  {
+   "id": "loader_drops_static_solid_guard",
+   "file": "src/ants_sim/grid.cpp",
+   "old": "            if (!orphan_water) cell.static_solid = true;",
+   "new": "            cell.static_solid = !orphan_water;",
+   "build": "test_loader_fidelity",
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity"
+  },
+  {
+   "id": "grid_default_is_legacy_orphan_water",
+   "file": "include/ants_sim/grid.hpp",
+   "old": "bool init_from_level(const ants::assets::LevelData& level, bool fire_wall_as_original = true, bool ignore_orphan_water_block4 = true);",
+   "new": "bool init_from_level(const ants::assets::LevelData& level, bool fire_wall_as_original = true, bool ignore_orphan_water_block4 = false);",
+   "build": [
+    "test_loader_fidelity",
+    "test_movement_golden"
+   ],
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity && timeout 900 ./build/tests/test_sim/test_movement_golden"
+  },
+  {
+   "id": "engine_starts_with_legacy_orphan_water",
+   "file": "src/ants_sim/sim_engine_impl.hpp",
+   "old": "bool ignore_orphan_water_block4_{true};",
+   "new": "bool ignore_orphan_water_block4_{false};",
+   "build": [
+    "test_loader_fidelity",
+    "test_rules_orphan_water"
+   ],
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity && timeout 900 ./build/tests/test_replay/test_rules_orphan_water"
+  },
+  {
+   "id": "engine_ignores_its_flag",
+   "file": "src/ants_sim/sim_engine.cpp",
+   "old": "impl_->grid_.init_from_level(level, impl_->fire_wall_as_original_, impl_->ignore_orphan_water_block4_);",
+   "new": "impl_->grid_.init_from_level(level, impl_->fire_wall_as_original_, true);",
+   "build": [
+    "test_loader_fidelity",
+    "test_rules_orphan_water"
+   ],
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity && timeout 900 ./build/tests/test_replay/test_rules_orphan_water"
+  },
+  {
+   "id": "engine_always_legacy_orphan_water",
+   "file": "src/ants_sim/sim_engine.cpp",
+   "old": "impl_->grid_.init_from_level(level, impl_->fire_wall_as_original_, impl_->ignore_orphan_water_block4_);",
+   "new": "impl_->grid_.init_from_level(level, impl_->fire_wall_as_original_, false);",
+   "build": [
+    "test_loader_fidelity",
+    "test_rules_orphan_water"
+   ],
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity && timeout 900 ./build/tests/test_replay/test_rules_orphan_water"
+  },
+  {
+   "id": "set_game_mode_keeps_legacy_orphan_water",
+   "file": "src/ants_sim/sim_engine.cpp",
+   "old": " impl_->fire_wall_as_original_ = true; impl_->ignore_orphan_water_block4_ = true; impl_->bite_skips_empty_record_ = true;",
+   "new": " impl_->fire_wall_as_original_ = true; impl_->bite_skips_empty_record_ = true;",
+   "build": "test_loader_fidelity",
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity"
+  },
+  {
+   "id": "setter_ignores_its_argument",
+   "file": "src/ants_sim/loader_rules.cpp",
+   "old": "    impl_->ignore_orphan_water_block4_ = on;",
+   "new": "    impl_->ignore_orphan_water_block4_ = true;\n    (void)on;",
+   "build": [
+    "test_loader_fidelity",
+    "test_rules_orphan_water"
+   ],
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity && timeout 900 ./build/tests/test_replay/test_rules_orphan_water"
+  },
+  {
+   "id": "getter_always_true",
+   "file": "src/ants_sim/loader_rules.cpp",
+   "old": "    return impl_->ignore_orphan_water_block4_;",
+   "new": "    return true;",
+   "build": "test_loader_fidelity",
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity"
+  },
+  {
+   "id": "player_always_ignores_orphan_water",
+   "file": "src/ants_replay/player.cpp",
+   "old": "engine.set_ignore_orphan_water_block4(ignore_orphan_water_block4_rules(sim_rules_of(replay.head)));",
+   "new": "engine.set_ignore_orphan_water_block4(true);",
+   "build": "test_rules_orphan_water",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_water",
+   "expect": "RP19."
+  },
+  {
+   "id": "player_never_ignores_orphan_water",
+   "file": "src/ants_replay/player.cpp",
+   "old": "engine.set_ignore_orphan_water_block4(ignore_orphan_water_block4_rules(sim_rules_of(replay.head)));",
+   "new": "engine.set_ignore_orphan_water_block4(false);",
+   "build": "test_rules_orphan_water",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_water",
+   "expect": "RP19."
+  },
+  {
+   "id": "rule_starts_one_number_late",
+   "file": "include/ants_replay/replay.hpp",
+   "old": "    return rules >= kSimRulesOrphanWaterFirst;",
+   "new": "    return rules > kSimRulesOrphanWaterFirst;",
+   "build": "test_rules_orphan_water",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_water",
+   "expect": "RP19.1"
+  },
+  {
+   "id": "rule_starts_one_number_early",
+   "file": "include/ants_replay/replay.hpp",
+   "old": "    return rules >= kSimRulesOrphanWaterFirst;",
+   "new": "    return rules >= kSimRulesMode187BeforeOrphanWater;",
+   "build": "test_rules_orphan_water",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_water",
+   "expect": "RP19.1"
+  },
+  {
+   "id": "number_14_is_not_played",
+   "file": "include/ants_replay/replay.hpp",
+   "old": "(rules == kSimRules || rules == kSimRulesBeforeOrphanWater || rules == kSimRulesBeforeCantGo",
+   "new": "(rules == kSimRules || rules == kSimRulesBeforeCantGo",
+   "build": "test_rules_orphan_water",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_water",
+   "expect": "RP19.1"
+  },
+  {
+   "id": "number_15_of_187_is_not_played",
+   "file": "include/ants_replay/replay.hpp",
+   "old": "(rules == kSimRulesMode187 || rules == kSimRulesMode187BeforeOrphanWater || rules == kSimRulesMode187BeforeCantGo",
+   "new": "(rules == kSimRulesMode187 || rules == kSimRulesMode187BeforeCantGo",
+   "build": "test_rules_orphan_water",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_water",
+   "expect": "RP19.1"
+  },
+  {
+   "id": "head_refuses_187_under_15",
+   "file": "src/ants_replay/replay.cpp",
+   "old": "(h.sim_rules == kSimRulesMode187 || h.sim_rules == kSimRulesMode187BeforeOrphanWater || h.sim_rules == kSimRulesMode187BeforeCantGo",
+   "new": "(h.sim_rules == kSimRulesMode187 || h.sim_rules == kSimRulesMode187BeforeCantGo",
+   "build": "test_rules_orphan_water",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_water",
+   "expect": "RP19.1"
+  },
+  {
+   "id": "head_refuses_the_original_under_14",
+   "file": "src/ants_replay/replay.cpp",
+   "old": "(h.sim_rules == kSimRules || h.sim_rules == kSimRulesBeforeOrphanWater || h.sim_rules == kSimRulesBeforeCantGo",
+   "new": "(h.sim_rules == kSimRules || h.sim_rules == kSimRulesBeforeCantGo",
+   "build": "test_rules_orphan_water",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_water",
+   "expect": "RP19.1"
+  },
+  {
+   "id": "the_text_of_the_played_rules_leaves_out_14_and_15",
+   "file": "src/ants_replay/replay.cpp",
+   "old": "std::to_string(kSimRulesBeforeOrphanWater) + \", \" + std::to_string(kSimRulesMode187BeforeOrphanWater) + \", \" + ",
+   "new": "",
+   "build": "test_rules_orphan_water",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_water",
+   "expect": "RP19.1"
+  }
+ ]
+}

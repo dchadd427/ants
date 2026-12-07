@@ -263,12 +263,16 @@ public:
 
     /**
      * @brief Initializes the grid from parsed LevelData.
-     * @param fire_wall_as_original true (the rules of a match played now, replay::kSimRules 9 and 10): a fire wall of the file (layer-2 id 134) loads as the original loads it, an object that is
+     * @param fire_wall_as_original true (the rules of a match played now, replay::kSimRulesFireWallFirst = 9 and later): a fire wall of the file (layer-2 id 134) loads as the original loads it, an object that is
      *        solid by its file bit only. false (the rules numbers 5 to 8): the remake's name-based obstacle overlay is also set on a fire wall whose dictionary entry has a name (the map maker's
      *        `wallup04`), as the loader did until v0.14 (docs/reverse_engineering/map_loader_fidelity.md, section 8). Nothing but the state hash from tick 0 and, in play, a dying ant's power-up
      *        drop and the bots' bomb placement on such a cell depend on it.
+     * @param ignore_orphan_water_block4 true (the rules of a match played now, replay::kSimRulesOrphanWaterFirst = 16 and later): an orphaned Block-4 (`waypoints`) record on a water tile
+     *        (`TERRAIN_WATER`) with no matching Block-1 plant world object (`plants_`) and empty layer 2 (`TILE_EMPTY`, 0x7FFE) does not set `static_solid` (deliberate QoL override for the five
+     *        center water tiles of `ISLANDS.LVL` and affected community maps; docs/ORIGINAL_PROGRAM.md, docs/GAME_REVERSE_ENGINEERING.md 4.5 / 5.37). false (rules numbers 5 to 15): every
+     *        in-bounds Block-4 record unconditionally sets `static_solid = true`, matching 1998 Ants.exe (`FUN_01006f0e -> FUN_0100660c(row, col, 1)`).
      */
-    bool init_from_level(const ants::assets::LevelData& level, bool fire_wall_as_original = true);
+    bool init_from_level(const ants::assets::LevelData& level, bool fire_wall_as_original = true, bool ignore_orphan_water_block4 = true);
 
     /// True once the solid bits come from an LVL file (init_from_level); part of the state hash
     bool exact_solid_bits() const noexcept { return exact_solid_bits_; }
