@@ -4,6 +4,7 @@
 #include <cctype>
 #include <charconv>
 #include <climits>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <system_error>
@@ -81,6 +82,22 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                 cfg.view_mode = std::strcmp(argv[++i], "3d") == 0 ? ApplicationConfig::ViewMode::View3D : ApplicationConfig::ViewMode::View2D;
                 cfg.view_mode_given = true;
                 if (cfg.view_mode == ApplicationConfig::ViewMode::View3D) cfg.gl_backend = true;
+            }
+        } else if (std::strcmp(argv[i], "--start-sky-phase") == 0) {
+            if (i + 1 >= argc) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--start-sky-phase needs a number from 0 to 1";
+            } else {
+                const char* raw = argv[++i];
+                char* end = nullptr;
+                const float parsed = std::strtof(raw, &end);
+                if (end == raw || *end != '\0' || !std::isfinite(parsed) || parsed < 0.0f || parsed > 1.0f) {
+                    if (cfg.startup_error.empty()) {
+                        cfg.startup_error = "--start-sky-phase needs a number from 0 to 1, not \"" + std::string(raw) + "\"";
+                    }
+                } else {
+                    cfg.start_sky_phase = parsed;
+                    cfg.start_sky_phase_given = true;
+                }
             }
         } else if (std::strcmp(argv[i], "--lighting") == 0) {
             if (i + 1 >= argc) {

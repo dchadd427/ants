@@ -1,10 +1,14 @@
 #include "ants_app/menu_backdrop_3d.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <random>
 
 #include "ants_ai/bot.hpp"
+#include "ants_app/render3d/start_backdrop_mood.hpp"
 
 namespace ants::app::ui_3d {
 
@@ -33,6 +37,29 @@ uint8_t compute_valid_roster(const assets::LevelData& level) noexcept {
         }
     }
     return mask != 0u ? mask : uint8_t{0x0Fu};
+}
+
+float pick_random_diurnal_phase() noexcept {
+    static std::atomic<uint64_t> s_entropy_seq{1u};
+    const uint64_t seq = s_entropy_seq.fetch_add(1u, std::memory_order_relaxed);
+    const uint64_t t_steady = static_cast<uint64_t>(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+    const uint64_t t_sys = static_cast<uint64_t>(
+        std::chrono::system_clock::now().time_since_epoch().count());
+    uint64_t rd_mix = 0u;
+    try {
+        std::random_device rd;
+        rd_mix = (static_cast<uint64_t>(rd()) << 32) ^ static_cast<uint64_t>(rd());
+    } catch (...) {
+        rd_mix = 0x9E3779B97F4A7C15ull;
+    }
+    // SplitMix64 avalanche over hardware entropy + clocks + call sequence -> uniform [0, 1)
+    uint64_t z = rd_mix ^ t_steady ^ (t_sys * 0xBF58476D1CE4E5B9ull) ^ (seq * 0x9E3779B97F4A7C15ull);
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    z = z ^ (z >> 31);
+    constexpr double kInv24 = 1.0 / 16777216.0;
+    return render3d::wrap_start_backdrop_phase(static_cast<float>(static_cast<double>(z >> 40) * kInv24));
 }
 
 }  // namespace
@@ -148,11 +175,17 @@ bool MenuBackdrop3D::load_level_internal(const std::string& map_path, Mode mode,
 
 bool MenuBackdrop3D::activate(const std::string& map_path, Mode mode, uint32_t seed) {
     const bool was_active = active_;
+    const Mode prev_mode = mode_;
     mode_ = mode;
     active_ = true;
     if (!was_active) {
         mode_blend_ = (mode == Mode::MapSelect) ? 1.0f : 0.0f;
         level_bound_ = false;  // Re-bind demo level into Renderer on fresh activation
+    }
+    if (mode == Mode::StartMenu && !diurnal_phase_override_ &&
+        (!was_active || prev_mode != Mode::StartMenu || !diurnal_phase_initialized_)) {
+        diurnal_phase_ = pick_random_diurnal_phase();
+        diurnal_phase_initialized_ = true;
     }
 
     if (level_loaded_ && !map_path.empty() && map_path == loaded_map_path_) {
@@ -192,10 +225,20 @@ void MenuBackdrop3D::deactivate(Renderer* renderer, const assets::LevelData* res
     }
 }
 
+void MenuBackdrop3D::set_diurnal_phase(float phase, bool lock) noexcept {
+    diurnal_phase_ = render3d::wrap_start_backdrop_phase(phase);
+    diurnal_phase_initialized_ = true;
+    diurnal_phase_override_ = true;
+    diurnal_phase_locked_ = lock;
+}
+
 void MenuBackdrop3D::update(float dt_seconds) {
     if (!active_ || !level_loaded_) return;
     const float dt = std::clamp(dt_seconds, 0.0f, 0.10f);
     drift_sec_ += dt;
+    if (mode_ == Mode::StartMenu && !diurnal_phase_locked_) {
+        diurnal_phase_ = render3d::wrap_start_backdrop_phase(diurnal_phase_ + dt / kDiurnalCycleSeconds);
+    }
 
     const float target_blend = (mode_ == Mode::MapSelect) ? 1.0f : 0.0f;
     const float blend_step = dt * 3.2f;
@@ -298,6 +341,14 @@ render3d::FlyoverCamera3D MenuBackdrop3D::current_flyover_camera() const noexcep
     cam.fog_start = std::clamp(min_dim * 0.34f, 12.0f, 22.0f);
     cam.fog_end = std::clamp(min_dim * 0.82f, 26.0f, 52.0f);
     cam.edge_fade_tiles = std::clamp(min_dim * 0.09f, 2.8f, 5.5f);
+
+    // Enhanced diurnal sky, 3-layer clouds, sun, and distant city skyline activate STRICTLY on StartMenu.
+    // OnlineLobbies and MapSelect keep start_backdrop.enabled == false (100% unchanged baseline rendering).
+    if (mode_ == Mode::StartMenu) {
+        cam.start_backdrop.enabled = true;
+        cam.start_backdrop.diurnal_phase = diurnal_phase_;
+        cam.start_backdrop.cloud_time_sec = drift_sec_;
+    }
     return cam;
 }
 

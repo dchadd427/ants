@@ -52,6 +52,7 @@ add_library(ants_app STATIC
     render3d/vfx_3d.cpp
     render3d/renderer_3d.cpp
     render3d/renderer_3d_showcase.cpp
+    render3d/start_backdrop_mood.cpp
     renderer.cpp
     renderer_textures.cpp
     renderer_health.cpp

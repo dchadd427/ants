@@ -161,6 +161,453 @@ void main() {
 }
 )GLSL";
 
+// Start-Menu-only diurnal Rayleigh+Mie atmospheric skybox with multi-zone limb-darkened sun,
+// 3 dome-projected cloud layers with directional sun self-shadowing & silver/gold/rose rims,
+// twilight stars, and a 360-degree seamless 2-tier macro-clustered distant city skyline silhouette
+// with warm twinkling twilight windows & spire beacons behind a rolling distant park treeline.
+// OpenGL 3.3 Core and WebGL2 (GLSL ES 300 es) compatible; 0 textures, 0 extra draw calls.
+constexpr const char* kStartBackdropSkyFs = R"GLSL(
+in vec2 v_ndc;
+uniform vec3 u_camRight;
+uniform vec3 u_camUp;
+uniform vec3 u_camFwd;
+uniform float u_tanHalfFov;
+uniform float u_aspect;
+uniform float u_time;
+uniform int u_quality;
+uniform vec3 u_skyHorizon;
+uniform vec3 u_zenithColor;
+uniform vec3 u_midSkyColor;
+uniform vec3 u_horizonCool;
+uniform vec3 u_horizonWarm;
+uniform vec3 u_sunDir;
+uniform vec3 u_sunColor;
+uniform vec3 u_cloudLit;
+uniform vec3 u_cloudShadow;
+uniform vec3 u_cloudRim;
+uniform vec3 u_cityFarColor;
+uniform vec3 u_cityNearColor;
+uniform vec3 u_hillColor;
+uniform vec4 u_atmosphere;
+out vec4 fragColor;
+
+const float kStartSkyTau = 6.28318530718;
+
+float sbHash(vec2 p) {
+    vec2 q = fract(p * vec2(0.1031, 0.1030));
+    q += dot(q, q.yx + 33.33);
+    return fract((q.x + q.y) * q.x);
+}
+
+float sbNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(sbHash(i), sbHash(i + vec2(1.0, 0.0)), u.x),
+               mix(sbHash(i + vec2(0.0, 1.0)), sbHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+
+float sbFbmCloud(vec2 p, int quality) {
+    mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
+    float n0 = sbNoise(p);
+    float v = 0.54 * n0;
+    p = rot * p * 2.04 + vec2(7.3, 13.1);
+    v += 0.27 * sbNoise(p);
+    if (quality >= 1) {
+        p = rot * p * 2.12 + vec2(3.7, 9.4);
+        v += 0.13 * sbNoise(p);
+    }
+#ifndef ANTS_WEBGL
+    if (quality >= 2) {
+        p = rot * p * 2.08 + vec2(11.1, 5.3);
+        v += 0.06 * sbNoise(p);
+    }
+#endif
+    // Expand FBM contrast so puffy cumulus billows separate cleanly from open blue/starry sky
+    return clamp((v - 0.50) * 1.65 + 0.50, 0.0, 1.0);
+}
+
+float sbWrapDist(float a, float b) {
+    float d = abs(a - b);
+    return min(d, 1.0 - d);
+}
+
+float sbCityEnvelope(float uAngle) {
+    // Primary hero downtown cluster at uAngle=0.562 (-157.7 deg: open central vista on frame 1)
+    float d0 = sbWrapDist(uAngle, 0.562);
+    float c0 = exp(-(d0 * d0) / (2.0 * 0.052 * 0.052));
+    // Secondary midtown cluster and tertiary uptown cluster around the 360-degree horizon
+    float d1 = sbWrapDist(uAngle, 0.215);
+    float c1 = 0.86 * exp(-(d1 * d1) / (2.0 * 0.042 * 0.042));
+    float d2 = sbWrapDist(uAngle, 0.885);
+    float c2 = 0.80 * exp(-(d2 * d2) / (2.0 * 0.038 * 0.038));
+    float skirt = 0.18 * exp(-(d0 * d0) / (2.0 * 0.125 * 0.125))
+                + 0.12 * exp(-(d1 * d1) / (2.0 * 0.105 * 0.105));
+    return clamp(max(max(c0, c1), c2) + skirt, 0.0, 1.0);
+}
+
+// Evaluates one 360-degree seamless architectural skyline tier.
+// Returns vec4(silhouetteMask, edgeRimWeight, windowLitStrength, redBeaconStrength).
+vec4 sbEvalCityTier(float uAngle, float elev, float baseElev, float dAz, float dEl,
+                    float cellCount, float maxHeight, float tierSeed, float cityLights, float t) {
+    if (elev > baseElev + maxHeight * 1.28) {
+        return vec4(0.0);
+    }
+
+    float pos = fract(uAngle) * cellCount;
+    float cell = mod(floor(pos), cellCount);
+    float fx = fract(pos);
+    float cellU = (cell + 0.5) / cellCount;
+    float env = sbCityEnvelope(cellU);
+    if (env < 0.05) {
+        return vec4(0.0);
+    }
+
+    float hRnd = sbHash(vec2(cell, tierSeed + 1.3));
+    float wRnd = sbHash(vec2(cell, tierSeed + 7.9));
+    float roofRnd = sbHash(vec2(cell, tierSeed + 19.4));
+    float offRnd = sbHash(vec2(cell, tierSeed + 31.7));
+
+    // Landmark spires emerge cleanly inside downtown cluster cores
+    float spireBoost = (hRnd > 0.74 && env > 0.42) ? (1.18 + 0.14 * roofRnd) : 1.0;
+    float bldgH = maxHeight * env * (0.40 + 0.60 * pow(hRnd, 0.82)) * spireBoost;
+    float present = smoothstep(0.05, 0.16, env) * step(0.06, hRnd + env * 0.55);
+    if (present < 0.01 || bldgH < 0.004) {
+        return vec4(0.0);
+    }
+
+    float halfW = mix(0.36, 0.49, wRnd);
+    float cx = 0.50 + (offRnd - 0.5) * max(0.96 - 2.0 * halfW, 0.0);
+    float localX = abs(fx - cx);
+    float aaX = max(dAz * (cellCount / kStartSkyTau) * 1.15, 0.016);
+    float aaY = max(dEl * 1.15, 0.0008);
+
+    // Main tower body + stepped architectural setback / sloped modernist crown / slender spire
+    float mainH = bldgH;
+    float setbackH = 0.0;
+    float setbackHalfW = halfW * 0.60;
+    float spireH = 0.0;
+    if (roofRnd > 0.68) {
+        // Classic Art-Deco stepped skyscraper setback + optional needle spire
+        mainH = bldgH * 0.78;
+        setbackH = bldgH;
+        setbackHalfW = halfW * 0.56;
+        if (roofRnd > 0.84 && bldgH > maxHeight * 0.52) {
+            spireH = bldgH + maxHeight * (0.14 + 0.10 * hRnd);
+        }
+    } else if (roofRnd > 0.42) {
+        // Rooftop mechanical penthouse crown
+        mainH = bldgH * 0.88;
+        setbackH = bldgH;
+        setbackHalfW = halfW * 0.46;
+    } else if (roofRnd > 0.22) {
+        // Slanted modernist crown
+        float slope = (offRnd > 0.5 ? 1.0 : -1.0) * (fx - cx) / max(halfW, 0.1);
+        mainH = bldgH * (0.92 + 0.10 * clamp(slope, -1.0, 1.0));
+    }
+
+    float mainTop = baseElev + mainH;
+    float bodyX = 1.0 - smoothstep(halfW - aaX, halfW + aaX, localX);
+    float bodyY = 1.0 - smoothstep(mainTop - aaY, mainTop + aaY, elev);
+    float mask = bodyX * bodyY;
+
+    if (setbackH > mainH + 0.001) {
+        float sbTop = baseElev + setbackH;
+        float sbX = 1.0 - smoothstep(setbackHalfW - aaX, setbackHalfW + aaX, localX);
+        float sbY = 1.0 - smoothstep(sbTop - aaY, sbTop + aaY, elev);
+        mask = max(mask, sbX * sbY);
+    }
+
+    float beacon = 0.0;
+    if (spireH > setbackH + 0.002) {
+        float spTop = baseElev + spireH;
+        float spHalfW = max(0.028, aaX * 0.85);
+        float spX = 1.0 - smoothstep(spHalfW - aaX * 0.6, spHalfW + aaX * 0.9, localX);
+        float spY = 1.0 - smoothstep(spTop - aaY, spTop + aaY, elev);
+        float spFade = clamp(0.028 / spHalfW, 0.35, 1.0);
+        mask = max(mask, spX * spY * spFade);
+        if (cityLights > 0.20) {
+            float dxAng = (fx - cx) * (kStartSkyTau / cellCount);
+            float dyEl = elev - spTop;
+            float dTip = sqrt(dxAng * dxAng + dyEl * dyEl);
+            float pulse = 0.55 + 0.45 * sin(t * 2.2 + cell * 2.13);
+            beacon = exp(-dTip * 520.0) * pulse * smoothstep(0.20, 0.72, cityLights);
+        }
+    }
+
+    mask *= present;
+    float edgeRim = mask * (smoothstep(halfW * 0.65, halfW, localX) * 0.7 +
+                            smoothstep(mainTop - 0.012, mainTop, elev) * 0.8);
+
+    // Warm glowing office window grids during Twilight/Dusk (strictly inside tower body)
+    float winLit = 0.0;
+    if (cityLights > 0.01 && bodyX > 0.5 && elev > baseElev + 0.004 && elev < mainTop - 0.003) {
+        float bx = (fx - (cx - halfW)) / max(2.0 * halfW, 0.05);
+        float inMarginX = step(0.10, bx) * step(bx, 0.90);
+        if (inMarginX > 0.5) {
+            float cols = floor(4.0 + 4.0 * wRnd);
+            float rows = max(4.0, floor(mainH * 265.0));
+            float ux = (bx - 0.10) / 0.80 * cols;
+            float uy = (elev - baseElev) / max(mainH, 0.01) * rows;
+            float wc = floor(ux);
+            float wr = floor(uy);
+            vec2 wf = fract(vec2(ux, uy));
+            float pane = smoothstep(0.18, 0.34, wf.x) * (1.0 - smoothstep(0.66, 0.82, wf.x)) *
+                         smoothstep(0.22, 0.38, wf.y) * (1.0 - smoothstep(0.64, 0.80, wf.y));
+            float floorBand = sbHash(vec2(cell * 3.7 + tierSeed, wr + 5.1));
+            float winSeed = sbHash(vec2(cell * 17.3 + wc * 2.9, wr * 11.7 + tierSeed));
+            float litPick = smoothstep(0.50, 0.62, winSeed * 0.64 + floorBand * 0.46);
+            float twinkle = 0.84 + 0.16 * sin(t * (1.2 + 2.0 * winSeed) + cell * 4.3 + wr * 1.9);
+            float elevFade = smoothstep(baseElev + 0.005, baseElev + 0.020, elev);
+            float aaWin = 1.0 - smoothstep(0.55, 1.25, dEl * rows);
+            winLit = pane * litPick * twinkle * elevFade * aaWin * cityLights;
+        }
+    }
+
+    return vec4(mask, clamp(edgeRim, 0.0, 1.0), winLit, beacon);
+}
+
+vec3 sbAces(vec3 x) {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+
+vec3 sbToSrgb(vec3 c) {
+    return mix(12.92 * c, 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}
+)GLSL" R"GLSL(
+void main() {
+    vec3 rayDir = normalize(u_camFwd
+                            + v_ndc.x * (u_tanHalfFov * u_aspect) * u_camRight
+                            + v_ndc.y * u_tanHalfFov * u_camUp);
+
+    float horY = clamp(u_camFwd.y * 0.72, -0.40, 0.0);
+    vec3 skyRay = normalize(vec3(rayDir.x, rayDir.y - horY, rayDir.z));
+    float elev = skyRay.y;
+    float skyH = clamp(elev * 3.05, 0.0, 1.0);
+
+    vec2 rayHz = skyRay.xz;
+    float rayHzLen = max(length(rayHz), 1e-4);
+    vec2 rayHzN = rayHz / rayHzLen;
+
+    // Seam-free analytic angular footprint across the full 360-degree sphere (zero atan branch seam!)
+    vec3 dSkyDx = dFdx(skyRay);
+    vec3 dSkyDy = dFdy(skyRay);
+    float dAz = clamp((length(dSkyDx.xz) + length(dSkyDy.xz)) / rayHzLen, 0.0004, 0.025);
+    float dEl = clamp(abs(dSkyDx.y) + abs(dSkyDy.y), 0.0004, 0.025);
+    float az = atan(skyRay.z, skyRay.x);
+    float uAngle = fract(az / kStartSkyTau + 1.0);
+
+    vec3 sunDir = normalize(u_sunDir);
+    float sunCos = clamp(dot(skyRay, sunDir), -1.0, 1.0);
+    vec2 sunHz = sunDir.xz;
+    float sunHzLen = max(length(sunHz), 1e-4);
+    vec2 sunHzN = sunHz / sunHzLen;
+    float sunAz = clamp(dot(rayHzN, sunHzN), -1.0, 1.0);
+
+    float sunDiscStr = u_atmosphere.x;
+    float cityLights = u_atmosphere.y;
+    float starVis = u_atmosphere.z;
+    float hazeStr = u_atmosphere.w;
+
+    // 1. Mood-synchronized Rayleigh atmospheric sky dome (rich upper sky -> luminous horizon)
+    vec3 horizonBase = mix(u_horizonCool, u_horizonWarm, pow(0.5 + 0.5 * sunAz, 2.2) * 0.76);
+    float rayT = pow(skyH, 0.58);
+    vec3 skyCol = mix(horizonBase, u_midSkyColor, smoothstep(0.0, 0.36, rayT));
+    skyCol = mix(skyCol, u_zenithColor, smoothstep(0.24, 0.84, rayT));
+    float airmass = exp(-max(elev, 0.0) * 14.5);
+    skyCol = mix(skyCol, mix(horizonBase, u_horizonWarm, 0.42), airmass * (0.36 + 0.22 * hazeStr));
+
+    // 2. Upper-sky twinkling stars during Twilight Dusk / early Dawn
+    if (starVis > 0.005 && elev > 0.075) {
+        float elevMask = smoothstep(0.095, 0.23, elev) * (1.0 - 0.50 * pow(max(sunCos, 0.0), 4.0));
+        vec2 stUv1 = vec2(uAngle * 144.0, elev * 64.0);
+        vec2 stCell1 = vec2(mod(floor(stUv1.x), 144.0), floor(stUv1.y));
+        vec2 stLoc1 = fract(stUv1) - 0.5;
+        float r1 = sbHash(stCell1 + vec2(17.1, 43.7));
+        if (r1 > 0.910) {
+            vec2 jit = (vec2(sbHash(stCell1 + vec2(3.7, 9.1)), sbHash(stCell1 + vec2(19.3, 5.4))) - 0.5) * 0.64;
+            float sd = length(stLoc1 - jit);
+            float core = 1.0 - smoothstep(0.03, 0.13, sd);
+            float tw = 0.72 + 0.28 * sin(u_time * (1.8 + 3.2 * fract(r1 * 23.0)) + r1 * 90.0);
+            vec3 stTint = mix(vec3(0.84, 0.92, 1.15), vec3(1.15, 0.96, 0.84), fract(r1 * 41.0));
+            skyCol += stTint * (core * tw * elevMask * starVis * 1.15);
+        }
+        vec2 stUv2 = vec2(uAngle * 240.0, elev * 108.0);
+        vec2 stCell2 = vec2(mod(floor(stUv2.x), 240.0), floor(stUv2.y));
+        vec2 stLoc2 = fract(stUv2) - 0.5;
+        float r2 = sbHash(stCell2 + vec2(71.3, 29.9));
+        if (r2 > 0.930) {
+            vec2 jit2 = (vec2(sbHash(stCell2 + vec2(11.1, 2.3)), sbHash(stCell2 + vec2(7.7, 15.9))) - 0.5) * 0.62;
+            float sd2 = length(stLoc2 - jit2);
+            float core2 = 1.0 - smoothstep(0.025, 0.11, sd2);
+            float tw2 = 0.76 + 0.24 * sin(u_time * (2.4 + 2.5 * fract(r2 * 17.0)) + r2 * 64.0);
+            skyCol += vec3(0.92, 0.94, 1.08) * (core2 * tw2 * elevMask * starVis * 0.65);
+        }
+    }
+
+    // 3. Multi-zone Henyey-Greenstein Mie aureole, tight corona, crepuscular rays, and limb-darkened photosphere disc
+    float dSun = sqrt(max(2.0 * (1.0 - sunCos), 0.0));
+    float aboveHor = smoothstep(-0.06, 0.05, elev);
+    float g1 = 0.74;
+    float mieBroad = (1.0 - g1 * g1) / pow(max(1.0 + g1 * g1 - 2.0 * g1 * sunCos, 0.12), 1.5);
+    float g2 = 0.93;
+    float mieMed = (1.0 - g2 * g2) / pow(max(1.0 + g2 * g2 - 2.0 * g2 * sunCos, 0.03), 1.5);
+    float tightCorona = exp(-dSun * 22.0) * (0.20 + 0.80 * sunDiscStr);
+    float softHalo = exp(-dSun * 10.5) * (0.28 + 0.42 * sunDiscStr);
+
+    skyCol += u_sunColor * (mieBroad * 0.011 + mieMed * 0.008 + softHalo * 0.22 + tightCorona * 0.68) * aboveHor;
+
+    // Subtle radial crepuscular shafts fanning gently around the sun
+    if (hazeStr > 0.05 && dSun < 0.72) {
+        vec3 sunRight = normalize(vec3(-sunDir.z, 0.0, sunDir.x));
+        vec3 sunUp = cross(sunRight, sunDir);
+        vec2 sunOff = vec2(dot(skyRay, sunRight), dot(skyRay, sunUp));
+        float rAng = atan(sunOff.y, sunOff.x);
+        float shafts = 0.50 + 0.36 * sin(rAng * 11.0 + 0.5) * cos(rAng * 5.0 - 1.1)
+                     + 0.18 * sin(rAng * 17.0 + u_time * 0.06);
+        float rayEnv = smoothstep(0.46, 0.98, shafts) * exp(-dSun * 4.5) *
+                       smoothstep(0.024, 0.11, dSun) * aboveHor;
+        skyCol += u_sunColor * (rayEnv * 0.22 * hazeStr * (0.30 + 0.70 * sunDiscStr));
+    }
+
+    // Limb-darkened photosphere disc (composited with cloud occlusion below)
+    vec3 sunDiscCol = vec3(0.0);
+    if (sunDiscStr > 0.01 && dSun < 0.06) {
+        float uDisc = clamp(dSun / 0.030, 0.0, 1.0);
+        float limb = pow(max(1.0 - uDisc * uDisc, 0.0), 0.36);
+        float discMask = (1.0 - smoothstep(0.0255, 0.0335, dSun)) * sunDiscStr * smoothstep(-0.015, 0.035, elev);
+        vec3 photoTint = mix(vec3(1.00, 0.85, 0.60), vec3(1.14, 1.10, 1.04), limb);
+        sunDiscCol = u_sunColor * photoTint * (3.10 * discMask);
+    }
+
+    // 4. Three dome-projected cloud layers (high wispy cirrus, billowing mid cumulus, low horizon bank)
+    float cloudOcc = 0.0;
+    vec3 cloudAccumCol = vec3(0.0);
+    float cloudAccumAlpha = 0.0;
+    if (elev > 0.004) {
+        vec2 domeUv = skyRay.xz / (elev + 0.145);
+
+        // 4a. High fast-drifting anisotropic cirrus wisps streaking across upper open sky
+        mat2 cirRot = mat2(0.82, 0.57, -0.57, 0.82);
+        vec2 pCir = cirRot * domeUv * vec2(0.82, 2.55) + vec2(u_time * 0.042, u_time * 0.014) + vec2(4.7, 9.2);
+        float cirWarp = sbNoise(pCir * 0.85 + vec2(2.3, 6.1)) - 0.5;
+        float cirRaw = sbNoise(pCir + vec2(cirWarp * 0.90, -cirWarp * 0.50)) * 0.65 +
+                       sbNoise(pCir * 2.25 + vec2(cirWarp * 0.4, cirWarp * 0.4)) * 0.35;
+        float cirCov = smoothstep(0.60, 0.85, cirRaw);
+        float cirA = cirCov * smoothstep(0.09, 0.27, elev) * 0.44;
+        vec3 cirCol = mix(u_cloudLit * 0.98, u_cloudRim, pow(max(sunCos, 0.0), 2.5) * 0.55);
+        skyCol = mix(skyCol, cirCol, cirA);
+        cloudOcc = max(cloudOcc, cirA * 0.30);
+
+        // 4b. Low slow distant horizon cloud bank catching warm horizon glow
+        vec2 pLow = domeUv * vec2(1.35, 0.72) + vec2(u_time * 0.016, -u_time * 0.006) + vec2(15.2, -6.4);
+        float lowRaw = sbNoise(pLow) * 0.62 + sbNoise(pLow * 2.10 + vec2(4.1, 7.9)) * 0.38;
+        float lowBand = smoothstep(0.024, 0.075, elev) * (1.0 - smoothstep(0.13, 0.24, elev));
+        float lowA = smoothstep(0.56, 0.82, lowRaw) * lowBand * 0.34;
+        if (lowA > 0.005) {
+            float lowSun = pow(0.5 + 0.5 * sunAz, 2.5);
+            vec3 lowCol = mix(mix(u_cloudShadow, horizonBase, 0.32),
+                              mix(u_cloudLit, u_horizonWarm, 0.36),
+                              0.28 + 0.72 * lowSun);
+            skyCol = mix(skyCol, lowCol, lowA);
+            cloudOcc = clamp(cloudOcc + lowA * 0.40, 0.0, 1.0);
+        }
+
+        // 4c. Sculpted billowing mid-altitude cumulus formations with directional sun self-shadowing & silver lining
+        vec2 pMid = domeUv * 1.18 + vec2(u_time * 0.028, u_time * 0.013) + vec2(2.6, 5.1);
+        float warp = sbNoise(pMid * 0.95 + vec2(4.1, 2.7)) - 0.5;
+        vec2 qMid = pMid + vec2(warp * 0.72, -warp * 0.52);
+        float cBase = sbFbmCloud(qMid, u_quality);
+        float cov = smoothstep(0.52, 0.80, cBase);
+        float horFade = smoothstep(0.028, 0.145, elev);
+        float midA = cov * horFade * 0.92;
+
+        if (midA > 0.005) {
+            float cSun1 = sbFbmCloud(qMid + sunHzN * 0.22, u_quality);
+            float shadowDiff = (cBase - cSun1);
+#ifndef ANTS_WEBGL
+            if (u_quality >= 2) {
+                float cSun2 = sbFbmCloud(qMid + sunHzN * 0.44, 1);
+                shadowDiff = shadowDiff * 0.62 + (cBase - cSun2) * 0.38;
+            }
+#endif
+            float litTop = clamp(0.44 + shadowDiff * 2.8 + smoothstep(0.58, 0.86, cBase) * 0.34, 0.0, 1.0);
+            float forwardScatter = pow(max(sunCos, 0.0), 6.0) * smoothstep(0.05, 0.45, cov) * (1.0 - cov * 0.56);
+            float sunWarmth = pow(max(sunCos, 0.0), 2.6) * 0.32;
+            vec3 cShadow = mix(u_cloudShadow, horizonBase * 0.48, 0.14);
+            vec3 cLit = u_cloudLit + u_cloudRim * sunWarmth;
+            vec3 cCol = mix(cShadow, cLit, litTop) + u_cloudRim * (forwardScatter * 1.05);
+            cCol = mix(horizonBase, cCol, smoothstep(0.025, 0.15, elev));
+            cloudAccumCol = cCol;
+            cloudAccumAlpha = midA;
+            cloudOcc = clamp(cloudOcc + midA * 0.88, 0.0, 0.92);
+        }
+    }
+
+    // Composite occluded photosphere disc behind mid cumulus, then paint illuminated cumulus & silver rims over it
+    skyCol += sunDiscCol * (1.0 - cloudOcc);
+    if (cloudAccumAlpha > 0.005) {
+        skyCol = mix(skyCol, cloudAccumCol, cloudAccumAlpha);
+    }
+
+    // 5. 360-degree seamless 2-tier macro-clustered distant city skyline silhouette
+    float baseElev = 0.022;
+    if (elev > -0.02 && elev < 0.24) {
+        float sunWrap = pow(0.5 + 0.5 * sunAz, 4.0);
+        float nearSunGlow = exp(-dSun * 5.0);
+        float duskSil = smoothstep(0.30, 0.95, cityLights);
+
+        // Far tier: taller misty setback & spire skyscrapers
+        vec4 farCity = sbEvalCityTier(uAngle, elev, baseElev, dAz, dEl,
+                                      168.0, 0.128, 11.0, cityLights * 0.82, u_time);
+        if (farCity.x > 0.005) {
+            float vMist = smoothstep(baseElev, baseElev + 0.085, elev);
+            float farWeight = mix(0.40 + 0.52 * vMist, 0.72 + 0.24 * vMist, duskSil);
+            vec3 farCol = mix(horizonBase, u_cityFarColor, farWeight);
+            farCol += u_sunColor * (sunWrap * 0.11 + nearSunGlow * 0.16 + farCity.y * sunWrap * 0.22) * (0.35 + 0.55 * hazeStr) * (1.0 - 0.50 * duskSil);
+            float farCell = mod(floor(uAngle * 168.0), 168.0);
+            vec3 winCol = mix(vec3(1.35, 0.78, 0.28), vec3(1.45, 1.22, 0.78), sbHash(vec2(farCell, floor(elev * 265.0))));
+            farCol += winCol * (farCity.z * 0.95);
+            farCol += vec3(1.65, 0.16, 0.12) * farCity.w;
+            skyCol = mix(skyCol, farCol, farCity.x * (0.76 + 0.20 * vMist));
+        }
+
+        // Near tier: richer closer mid-rise blocks with crisp warm twilight office windows
+        float uNear = fract(uAngle + 0.0037);
+        vec4 nearCity = sbEvalCityTier(uNear, elev, baseElev - 0.002, dAz, dEl,
+                                       136.0, 0.098, 47.0, cityLights, u_time);
+        if (nearCity.x > 0.005) {
+            float vMistN = smoothstep(baseElev - 0.002, baseElev + 0.068, elev);
+            float nearWeight = mix(0.56 + 0.40 * vMistN, 0.84 + 0.14 * vMistN, duskSil);
+            vec3 nearCol = mix(horizonBase, u_cityNearColor, nearWeight);
+            nearCol += u_sunColor * (sunWrap * 0.09 + nearSunGlow * 0.14 + nearCity.y * sunWrap * 0.26) * (0.35 + 0.55 * hazeStr) * (1.0 - 0.55 * duskSil);
+            float nearCell = mod(floor(uNear * 136.0), 136.0);
+            vec3 winColN = mix(vec3(1.50, 0.86, 0.30), vec3(1.55, 1.32, 0.86), sbHash(vec2(nearCell, floor(elev * 265.0))));
+            nearCol += winColN * (nearCity.z * 1.35);
+            nearCol += vec3(1.80, 0.18, 0.14) * nearCity.w;
+            skyCol = mix(skyCol, nearCol, nearCity.x * (0.88 + 0.11 * vMistN));
+        }
+    }
+
+    // 6. Rolling distant park treeline ridge tucking the city base naturally into the miniature-park horizon
+    float canopyDetail = 0.0022 * sin(az * 29.0 + 0.4) * (1.0 - smoothstep(0.003, 0.012, dAz));
+    float ridge = 0.032 + 0.0085 * sin(az * 3.0 + 0.7) + 0.0055 * sin(az * 7.0 - 1.4)
+                + 0.0028 * cos(az * 13.0 + 2.1) + canopyDetail;
+    float ridgeMask = 1.0 - smoothstep(ridge - max(dEl * 2.2, 0.004), ridge + max(dEl * 2.2, 0.004), elev);
+    if (ridgeMask > 0.002) {
+        vec3 hillCol = mix(u_hillColor, horizonBase, 0.30);
+        hillCol *= 0.90 + 0.18 * (0.5 + 0.5 * sunAz);
+        skyCol = mix(skyCol, hillCol, ridgeMask * 0.95);
+    }
+
+    // 7. ACES filmic tone map + sRGB conversion + seamless sRGB convergence into synchronized terrain fog below horizon
+    vec3 outCol = sbToSrgb(sbAces(skyCol * 1.02));
+    float seamBlend = smoothstep(0.026, -0.028, elev);
+    outCol = mix(outCol, u_skyHorizon, seamBlend * 0.96);
+    fragColor = vec4(outCol, 1.0);
+}
+)GLSL";
+
 // Seamless decorative sunlit grassy backyard perimeter apron surrounding [0..u_mapSize] on all 4 sides.
 // Generates 4 non-overlapping outer strips (24 vertices total) directly from gl_VertexID (zero VBO!).
 constexpr const char* kMeadowApronVs = R"GLSL(

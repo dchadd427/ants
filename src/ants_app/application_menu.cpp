@@ -108,6 +108,9 @@ void Application::enter_start_menu(const std::string& notice) {
     if (use_ui_3d()) {
         start_menu_3d_.enter(start_menu_, !config_.headless);
         menu_backdrop_3d_.activate(menu_showcase_map_path(), ui_3d::MenuBackdrop3D::Mode::StartMenu);
+        if (config_.start_sky_phase_given) {
+            menu_backdrop_3d_.set_diurnal_phase(config_.start_sky_phase, true);
+        }
         if (mouse_has_moved_ && !pointer_outside_) {
             start_menu_3d_.on_mouse_move(mouse_screen_x_, mouse_screen_y_, picture_.w, picture_.h, start_menu_);
         }
@@ -126,7 +129,7 @@ void Application::enter_online_lobbies(const std::string& notice) {
     online_lobbies_3d_.set_host_private(start_menu_.settings().host_visibility == HostVisibility::Private);
     online_lobbies_3d_.set_status_notice(notice);
     online_lobbies_3d_.enter(!config_.headless);
-    menu_backdrop_3d_.activate(menu_showcase_map_path(), ui_3d::MenuBackdrop3D::Mode::StartMenu);
+    menu_backdrop_3d_.activate(menu_showcase_map_path(), ui_3d::MenuBackdrop3D::Mode::OnlineLobbies);
 #if !defined(__EMSCRIPTEN__)
     if (lobby_directory_.running()) lobby_directory_.refresh_now();
 #endif

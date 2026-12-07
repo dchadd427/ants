@@ -143,6 +143,14 @@ struct Camera3D {
     LayoutRect map_view_rect(uint32_t map_w_tiles, uint32_t map_h_tiles) const noexcept;
 };
 
+/// Optional Start-Menu-only diurnal sky, 3-layer clouds, sun, and distant city skyline configuration.
+/// Default `enabled = false` guarantees zero behavior change for OnlineLobbies, MapSelect, Podium, gameplay, and replays.
+struct StartBackdropStyle {
+    bool enabled{false};
+    float diurnal_phase{0.0f};                 // Cyclic [0, 1): Day -> Golden Hour -> Sunset -> Twilight -> Warm Dawn -> Day
+    float cloud_time_sec{0.0f};                // Continuous cloud wind & twinkle clock (seconds)
+};
+
 /// Optional presentation-only 3D perspective drone/fly-over camera used exclusively for Start Menu and
 /// Map Selection live 3D backdrops. Gameplay ALWAYS remains locked to the 53-degree orthographic Camera3D.
 struct FlyoverCamera3D {
@@ -157,6 +165,7 @@ struct FlyoverCamera3D {
     float fog_start{18.0f};                    // Distance (tiles) where aerial mist begins
     float fog_end{48.0f};                      // Distance (tiles) where distant map blends into horizon
     float edge_fade_tiles{5.5f};               // Soft map-border blend width into horizon mist (tiles)
+    StartBackdropStyle start_backdrop{};       // Active strictly on AppState::StartMenu
 };
 
 /// Derived perspective view-projection matrix and camera basis vectors for FlyoverCamera3D.

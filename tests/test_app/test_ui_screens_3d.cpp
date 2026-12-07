@@ -13,7 +13,10 @@
 #include "ants_app/online_lobbies_3d.hpp"
 #include "ants_app/png_decode.hpp"
 #include "ants_app/render3d/camera_3d.hpp"
+#include "ants_app/render3d/gl_shader.hpp"
 #include "ants_app/render3d/model_pack.hpp"
+#include "ants_app/render3d/renderer_3d.hpp"
+#include "ants_app/render3d/start_backdrop_mood.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_app/start_menu_3d.hpp"
 #include "ants_app/ui_transition.hpp"
@@ -33,6 +36,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <set>
 #include <string>
 #include <vector>
@@ -319,6 +323,152 @@ int main(int argc, char* argv[]) {
         ASSERT_GT(std::fabs(cam1.eye[0] - cam0.eye[0]) + std::fabs(cam1.eye[2] - cam0.eye[2]), 1e-4f);
         backdrop.deactivate();
         ASSERT_FALSE(backdrop.is_active());
+    } TEST_END();
+
+    // 2b. Start-Screen-only diurnal sky mood math, timelapse randomization, isolation, CLI, and GLSL ES 300 es preprocess
+    TEST_CASE("StartBackdropMood diurnal cycle, StartMenu-only isolation, timelapse randomization, CLI, and GLSL ES 300 es checks") {
+        using namespace ants::app::render3d;
+
+        // Phase wrapping & edge cases
+        ASSERT_NEAR(wrap_start_backdrop_phase(0.0f), 0.0f, 1e-6f);
+        ASSERT_NEAR(wrap_start_backdrop_phase(1.0f), 0.0f, 1e-6f);
+        ASSERT_NEAR(wrap_start_backdrop_phase(-0.25f), 0.75f, 1e-5f);
+        ASSERT_NEAR(wrap_start_backdrop_phase(2.35f), 0.35f, 1e-5f);
+        ASSERT_NEAR(wrap_start_backdrop_phase(std::numeric_limits<float>::quiet_NaN()), 0.0f, 1e-6f);
+        ASSERT_NEAR(wrap_start_backdrop_phase(std::numeric_limits<float>::infinity()), 0.0f, 1e-6f);
+
+        // Cyclic continuity, unit directions, non-negative finite colors, and no pitch-black night across 360 samples
+        auto vec3_len = [](const float v[3]) {
+            return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        };
+        const StartBackdropMood m_start = evaluate_start_backdrop_mood(0.0f);
+        StartBackdropMood prev = m_start;
+        for (int i = 1; i <= 360; ++i) {
+            const float ph = static_cast<float>(i) / 360.0f;
+            const StartBackdropMood cur = evaluate_start_backdrop_mood(ph);
+            ASSERT_NEAR(vec3_len(cur.terrain.key_dir), 1.0f, 1e-4f);
+            ASSERT_NEAR(vec3_len(cur.terrain.fill_dir), 1.0f, 1e-4f);
+            ASSERT_NEAR(vec3_len(cur.rim_dir), 1.0f, 1e-4f);
+            ASSERT_NEAR(vec3_len(cur.sun_dir), 1.0f, 1e-4f);
+            ASSERT_GT(cur.terrain.key_dir[1], 0.25f);      // Sun/glow always casts coherent ground lighting
+            ASSERT_GT(cur.terrain.key_color[0], 2.0f);     // Never pitch-black night
+            for (int c = 0; c < 3; ++c) {
+                ASSERT_TRUE(std::isfinite(cur.sky_zenith[c]) && cur.sky_zenith[c] >= 0.0f);
+                ASSERT_TRUE(std::isfinite(cur.sky_mid[c]) && cur.sky_mid[c] >= 0.0f);
+                ASSERT_TRUE(std::isfinite(cur.horizon_cool[c]) && cur.horizon_cool[c] >= 0.0f);
+                ASSERT_TRUE(std::isfinite(cur.horizon_warm[c]) && cur.horizon_warm[c] >= 0.0f);
+                ASSERT_TRUE(std::isfinite(cur.fog_color_srgb[c]) && cur.fog_color_srgb[c] >= 0.0f && cur.fog_color_srgb[c] <= 1.0f);
+                ASSERT_LT(std::fabs(cur.sky_zenith[c] - prev.sky_zenith[c]), 0.08f);
+                ASSERT_LT(std::fabs(cur.horizon_warm[c] - prev.horizon_warm[c]), 0.14f);
+                ASSERT_LT(std::fabs(cur.fog_color_srgb[c] - prev.fog_color_srgb[c]), 0.06f);
+            }
+            for (int k = 0; k < 4; ++k) {
+                ASSERT_TRUE(std::isfinite(cur.atmosphere_params[k]) && cur.atmosphere_params[k] >= 0.0f);
+            }
+            prev = cur;
+        }
+        // Seamless cyclic wrap at 1.0 -> 0.0
+        for (int c = 0; c < 3; ++c) {
+            ASSERT_NEAR(prev.sky_zenith[c], m_start.sky_zenith[c], 1e-5f);
+            ASSERT_NEAR(prev.fog_color_srgb[c], m_start.fog_color_srgb[c], 1e-5f);
+        }
+
+        // Canonical moods reflect approved Bright Day, Golden Sunset, Twilight Dusk, and Warm Dawn signatures
+        const StartBackdropMood m_day = evaluate_start_backdrop_mood(kStartBackdropPhaseDay);
+        const StartBackdropMood m_sunset = evaluate_start_backdrop_mood(kStartBackdropPhaseSunset);
+        const StartBackdropMood m_twilight = evaluate_start_backdrop_mood(kStartBackdropPhaseTwilight);
+        const StartBackdropMood m_dawn = evaluate_start_backdrop_mood(kStartBackdropPhaseDawn);
+        ASSERT_GT(m_day.sky_zenith[2], m_day.sky_zenith[0] * 3.0f);
+        ASSERT_GT(m_day.sun_dir[1], 0.22f);
+        ASSERT_NEAR(m_day.atmosphere_params[1], 0.0f, 1e-4f);       // No daytime city lights
+        ASSERT_NEAR(m_day.atmosphere_params[2], 0.0f, 1e-4f);       // No daytime stars
+        ASSERT_GT(m_sunset.horizon_warm[0], m_sunset.horizon_warm[2] * 3.0f);
+        ASSERT_GT(m_sunset.terrain.key_color[0], m_sunset.terrain.key_color[2] * 2.5f);
+        ASSERT_LT(m_sunset.sun_dir[1], m_day.sun_dir[1]);
+        ASSERT_NEAR(m_twilight.atmosphere_params[0], 0.0f, 1e-4f);  // Horizon afterglow only in Twilight
+        ASSERT_GE(m_twilight.atmosphere_params[1], 0.95f);          // Warm glowing city windows
+        ASSERT_GE(m_twilight.atmosphere_params[2], 0.95f);          // Upper-sky stars
+        ASSERT_GT(m_dawn.atmosphere_params[0], 0.80f);
+
+        // Strict isolation: StartMenu enables start_backdrop; OnlineLobbies, MapSelect, and default FlyoverCamera3D disable it
+        const FlyoverCamera3D default_fly{};
+        ASSERT_FALSE(default_fly.active);
+        ASSERT_FALSE(default_fly.start_backdrop.enabled);
+
+        const std::string treasure_path = std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL";
+        ants::app::ui_3d::MenuBackdrop3D backdrop;
+
+        // Randomized starting phase on fresh StartMenu activations
+        std::set<int> random_buckets;
+        for (int trial = 0; trial < 8; ++trial) {
+            backdrop.deactivate();
+            ASSERT_TRUE(backdrop.activate(treasure_path, ants::app::ui_3d::MenuBackdrop3D::Mode::StartMenu));
+            const float p = backdrop.diurnal_phase();
+            ASSERT_GE(p, 0.0f);
+            ASSERT_LT(p, 1.0f);
+            random_buckets.insert(static_cast<int>(p * 1000.0f));
+        }
+        ASSERT_GT(random_buckets.size(), size_t{2});
+
+        // Deterministic unlocked start phase advances continuously like a timelapse (~135s full loop)
+        backdrop.set_diurnal_phase(0.99f, false);
+        ASSERT_FALSE(backdrop.diurnal_phase_locked());
+        const auto cam_start = backdrop.current_flyover_camera();
+        ASSERT_TRUE(cam_start.start_backdrop.enabled);
+        ASSERT_NEAR(cam_start.start_backdrop.diurnal_phase, 0.99f, 1e-5f);
+        for (int s = 0; s < 30; ++s) backdrop.update(0.10f);  // +3.0 s -> wraps past 1.0 into ~0.012
+        ASSERT_LT(backdrop.diurnal_phase(), 0.10f);
+        ASSERT_GT(backdrop.diurnal_phase(), 0.005f);
+
+        // Locked deterministic override freezes diurnal phase while still orbiting camera
+        backdrop.set_diurnal_phase(kStartBackdropPhaseTwilight, true);
+        ASSERT_TRUE(backdrop.diurnal_phase_locked());
+        backdrop.update(0.10f);
+        ASSERT_NEAR(backdrop.diurnal_phase(), kStartBackdropPhaseTwilight, 1e-6f);
+
+        // OnlineLobbies and MapSelect MUST disable start_backdrop and never mutate diurnal phase
+        backdrop.clear_diurnal_phase_lock();
+        backdrop.set_diurnal_phase(kStartBackdropPhaseSunset, false);
+        backdrop.activate(treasure_path, ants::app::ui_3d::MenuBackdrop3D::Mode::OnlineLobbies);
+        const auto cam_lobbies = backdrop.current_flyover_camera();
+        ASSERT_TRUE(cam_lobbies.active);
+        ASSERT_FALSE(cam_lobbies.start_backdrop.enabled);
+        backdrop.update(0.10f);
+        ASSERT_NEAR(backdrop.diurnal_phase(), kStartBackdropPhaseSunset, 1e-6f);
+
+        backdrop.set_mode(ants::app::ui_3d::MenuBackdrop3D::Mode::MapSelect);
+        const auto cam_select = backdrop.current_flyover_camera();
+        ASSERT_TRUE(cam_select.active);
+        ASSERT_FALSE(cam_select.start_backdrop.enabled);
+        backdrop.update(0.10f);
+        ASSERT_NEAR(backdrop.diurnal_phase(), kStartBackdropPhaseSunset, 1e-6f);
+        backdrop.deactivate();
+
+        // CLI --start-sky-phase parsing & validation
+        const auto cli_ok = parse_cli({"--start-menu", "--start-sky-phase", "0.40"});
+        ASSERT_TRUE(cli_ok.startup_error.empty());
+        ASSERT_TRUE(cli_ok.start_sky_phase_given);
+        ASSERT_NEAR(cli_ok.start_sky_phase, 0.40f, 1e-5f);
+        const auto cli_oob = parse_cli({"--start-sky-phase", "1.5"});
+        ASSERT_FALSE(cli_oob.startup_error.empty());
+        const auto cli_bad = parse_cli({"--start-sky-phase", "dusk"});
+        ASSERT_FALSE(cli_bad.startup_error.empty());
+        const auto cli_missing = parse_cli({"--start-sky-phase"});
+        ASSERT_FALSE(cli_missing.startup_error.empty());
+
+        // GLSL 330 Core & WebGL2 GLSL ES 300 es preprocessing checks on real Start Menu sky shaders
+        const std::string vs_es = preprocess_glsl(Renderer3D::start_backdrop_sky_vs_source(), ShaderStage::Vertex, true);
+        const std::string fs_es = preprocess_glsl(Renderer3D::start_backdrop_sky_fs_source(), ShaderStage::Fragment, true);
+        const std::string fs_gl = preprocess_glsl(Renderer3D::start_backdrop_sky_fs_source(), ShaderStage::Fragment, false);
+        ASSERT_TRUE(vs_es.rfind("#version 300 es\n", 0) == 0);
+        ASSERT_TRUE(fs_es.rfind("#version 300 es\n", 0) == 0);
+        ASSERT_TRUE(fs_gl.rfind("#version 330 core\n", 0) == 0);
+        ASSERT_TRUE(fs_es.find("precision highp float;") != std::string::npos);
+        ASSERT_TRUE(fs_es.find("#define ANTS_WEBGL 1") != std::string::npos);
+        ASSERT_TRUE(fs_es.find("#ifndef ANTS_WEBGL") != std::string::npos);
+        ASSERT_TRUE(fs_es.find("gl_FragColor") == std::string::npos);
+        ASSERT_TRUE(fs_es.find("texture2D") == std::string::npos);
+        ASSERT_EQ(fs_es.find("#version", 16u), std::string::npos);
     } TEST_END();
 
     // 3. Branded 3D Start Menu (actions, Rejoin, hover glow, NO "3D Remake")
@@ -1097,6 +1247,7 @@ int main(int argc, char* argv[]) {
         ants::app::ui_3d::MenuBackdrop3D backdrop;
         ASSERT_TRUE(backdrop.activate(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL",
                                       ants::app::ui_3d::MenuBackdrop3D::Mode::StartMenu));
+        backdrop.set_diurnal_phase(ants::app::render3d::kStartBackdropPhaseDay, true);
         backdrop.update(0.05f);
         {
             ants::app::StartMenu sm;
@@ -1121,6 +1272,58 @@ int main(int argc, char* argv[]) {
             }
             renderer.end_frame();
             ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+            // Verify Start Menu diurnal sky/lighting produces distinct zero-error renders at Day, Sunset, and Twilight
+            auto sample_upper_sky_rgb = [&](float phase, const char* label, double& r_avg, double& g_avg, double& b_avg) {
+                backdrop.set_diurnal_phase(phase, true);
+                renderer.begin_frame();
+                ASSERT_TRUE(backdrop.render(renderer, 960, 540));
+                verify_non_blank_gl_frame(label);
+                int32_t ow = 0, oh = 0;
+                renderer.get_output_size(ow, oh);
+                std::vector<uint8_t> px(static_cast<size_t>(ow) * static_cast<size_t>(oh) * 4u, 0u);
+                ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, px.data(), ow * 4));
+                double sr = 0.0, sg = 0.0, sb = 0.0;
+                size_t cnt = 0u;
+                // Sample upper sky band (top 22% across central vista X=35%..65%)
+                const int32_t x0 = (ow * 35) / 100, x1 = (ow * 65) / 100;
+                const int32_t y0 = (oh * 3) / 100, y1 = (oh * 22) / 100;
+                for (int32_t y = y0; y < y1; y += 4) {
+                    for (int32_t x = x0; x < x1; x += 4) {
+                        const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(ow) + static_cast<size_t>(x)) * 4u;
+                        sr += px[idx]; sg += px[idx + 1u]; sb += px[idx + 2u];
+                        ++cnt;
+                    }
+                }
+                ASSERT_GT(cnt, size_t{20});
+                r_avg = sr / static_cast<double>(cnt);
+                g_avg = sg / static_cast<double>(cnt);
+                b_avg = sb / static_cast<double>(cnt);
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            };
+            double day_r = 0, day_g = 0, day_b = 0;
+            double sun_r = 0, sun_g = 0, sun_b = 0;
+            double twi_r = 0, twi_g = 0, twi_b = 0;
+            sample_upper_sky_rgb(ants::app::render3d::kStartBackdropPhaseDay, "StartBackdropDay", day_r, day_g, day_b);
+            sample_upper_sky_rgb(ants::app::render3d::kStartBackdropPhaseSunset, "StartBackdropSunset", sun_r, sun_g, sun_b);
+            sample_upper_sky_rgb(ants::app::render3d::kStartBackdropPhaseTwilight, "StartBackdropTwilight", twi_r, twi_g, twi_b);
+            ASSERT_GT(day_b, day_r * 0.95);        // Bright Day sky is luminous cool blue/sunlit
+            ASSERT_GT(sun_r, sun_b * 1.05);        // Golden Sunset shifts upper sky distinctly warmer
+            ASSERT_LT(twi_g, day_g * 0.72);        // Twilight Dusk deepens upper sky into violet-plum
+            ASSERT_GT(std::fabs(day_r - sun_r) + std::fabs(day_b - sun_b), 25.0);
+            ASSERT_GT(std::fabs(day_g - twi_g) + std::fabs(day_b - twi_b), 45.0);
+
+            // OnlineLobbies mode renders cleanly through original sky_prog_ (start_backdrop disabled) with zero GL errors
+            backdrop.set_mode(ants::app::ui_3d::MenuBackdrop3D::Mode::OnlineLobbies);
+            ASSERT_FALSE(backdrop.current_flyover_camera().start_backdrop.enabled);
+            renderer.begin_frame();
+            ASSERT_TRUE(backdrop.render(renderer, 960, 540));
+            verify_non_blank_gl_frame("OnlineLobbiesBackdrop");
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            backdrop.set_mode(ants::app::ui_3d::MenuBackdrop3D::Mode::StartMenu);
+            backdrop.set_diurnal_phase(ants::app::render3d::kStartBackdropPhaseDay, true);
         }
         capture_start_menu_hover_gl(renderer, backdrop, dump_dir, g_assert_count, g_test_failures);
 
@@ -1332,6 +1535,8 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(app.state(), ants::app::AppState::StartMenu);  // Skipped AppState::Loading!
         ASSERT_TRUE(app.menu_backdrop_3d().is_active());
         ASSERT_TRUE(app.menu_backdrop_3d().bots_running());
+        ASSERT_EQ(app.menu_backdrop_3d().mode(), ants::app::ui_3d::MenuBackdrop3D::Mode::StartMenu);
+        ASSERT_TRUE(app.menu_backdrop_3d().current_flyover_camera().start_backdrop.enabled);
         // 3D mode defaults to wider tactical zoom (series(-2) ~= 0.7071f < 1.0f)
         ASSERT_LT(app.remembered_zoom(), 0.90f);
         ASSERT_NEAR(app.remembered_zoom(), ants::app::zoom::series(-2), 1e-4f);
@@ -1341,6 +1546,7 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(app.state(), ants::app::AppState::Playing);
         ASSERT_FALSE(app.menu_backdrop_3d().is_active());
         ASSERT_FALSE(app.renderer().flyover_camera().active);
+        ASSERT_FALSE(app.renderer().flyover_camera().start_backdrop.enabled);
         ASSERT_TRUE(app.opening_fly_in().active());
         ASSERT_NEAR(app.opening_fly_in().target_zoom(), ants::app::zoom::series(-2), 1e-4f);
         ASSERT_LT(app.opening_fly_in().start_zoom(), app.opening_fly_in().target_zoom());

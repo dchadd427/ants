@@ -128,6 +128,8 @@ struct ApplicationConfig {
     ViewMode view_mode{ViewMode::View2D};
     bool view_mode_given{false};
     std::string lighting_preset{"day"};               // --lighting day|sunset|night|twilight|overcast (3D world lighting preset)
+    float start_sky_phase{0.0f};                      // --start-sky-phase 0..1 (optional deterministic Start Menu diurnal sky phase)
+    bool start_sky_phase_given{false};
     /// --quality low | medium | high (the settings key `graphics_quality` when the command line does not say): 3D graphics quality (0 = Low, 1 = Medium, 2 = High).
     int32_t graphics_quality{game_menu::kDefaultGraphicsQuality};
     bool graphics_quality_given{false};

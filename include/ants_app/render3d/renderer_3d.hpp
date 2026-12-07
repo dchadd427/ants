@@ -203,6 +203,11 @@ public:
     const VfxFrameStats& last_vfx_stats() const noexcept { return vfx_data_.counts; }
     const std::string& assets_dir() const noexcept { return bundle_.directory(); }
     uint64_t approx_vram_bytes() const noexcept;
+    bool has_start_sky_program() const noexcept { return static_cast<bool>(start_sky_prog_); }
+
+    /// Exposed for unit testing GLSL 330 Core and GLSL ES 300 es preprocessing of the Start Menu sky shader.
+    static const char* start_backdrop_sky_vs_source() noexcept;
+    static const char* start_backdrop_sky_fs_source() noexcept;
 
 private:
     bool init_shadow_target(int32_t size, std::string* error_out);
@@ -233,6 +238,7 @@ private:
     GlShaderProgram shadow_prog_;
     GlShaderProgram contact_shadow_prog_;
     GlShaderProgram sky_prog_;
+    GlShaderProgram start_sky_prog_;
     GlShaderProgram apron_prog_;
     gl::GLuint sky_vao_{0};
 

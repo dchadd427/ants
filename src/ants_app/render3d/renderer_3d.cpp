@@ -1,4 +1,5 @@
 #include "ants_app/render3d/renderer_3d.hpp"
+#include "ants_app/render3d/start_backdrop_mood.hpp"
 #include "ants_app/canvas_layout.hpp"
 #include "shaders_3d_pbr.inc"
 #include "shaders_3d_sky.inc"
@@ -219,6 +220,9 @@ Renderer3D::~Renderer3D() {
     shutdown();
 }
 
+const char* Renderer3D::start_backdrop_sky_vs_source() noexcept { return kAtmosphereSkyVs; }
+const char* Renderer3D::start_backdrop_sky_fs_source() noexcept { return kStartBackdropSkyFs; }
+
 bool Renderer3D::init(const std::string& data_root,
                       const std::string& override_dir,
                       std::string* error_out) {
@@ -249,6 +253,7 @@ bool Renderer3D::init(const std::string& data_root,
         !shadow_prog_.compile("shadow_instanced", kShadowInstancedVs, kShadowInstancedFs, error_out) ||
         !contact_shadow_prog_.compile("contact_shadow", kContactShadowVs, kContactShadowFs, error_out) ||
         !sky_prog_.compile("atmosphere_sky", kAtmosphereSkyVs, kAtmosphereSkyFs, error_out) ||
+        !start_sky_prog_.compile("start_backdrop_sky", kAtmosphereSkyVs, kStartBackdropSkyFs, error_out) ||
         !apron_prog_.compile("meadow_apron", kMeadowApronVs, kMeadowApronFs, error_out)) {
         shutdown();
         return false;
@@ -367,6 +372,7 @@ void Renderer3D::shutdown() noexcept {
     shadow_prog_.destroy();
     contact_shadow_prog_.destroy();
     sky_prog_.destroy();
+    start_sky_prog_.destroy();
     apron_prog_.destroy();
     if (gl::loaded()) {
         if (shadow_fallback_tex_ != 0u) gl::delete_textures(1, &shadow_fallback_tex_);
@@ -845,7 +851,23 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         // Gentle slow breathing cycle in menus / zero-timer showcase views
         solar_progress = 0.5f - 0.5f * std::cos(view.time_sec * 0.015f);
     }
-    PbrLightingPreset preset = make_lighting_preset(view.lighting_preset, solar_progress);
+    const bool use_start_backdrop = flyover && view.flyover.start_backdrop.enabled;
+    StartBackdropMood sb_mood{};
+    PbrLightingPreset preset{};
+    if (use_start_backdrop) {
+        sb_mood = evaluate_start_backdrop_mood(view.flyover.start_backdrop.diurnal_phase);
+        preset.terrain = sb_mood.terrain;
+        std::memcpy(preset.rim_dir, sb_mood.rim_dir, sizeof(preset.rim_dir));
+        std::memcpy(preset.rim_color, sb_mood.rim_color, sizeof(preset.rim_color));
+        std::memcpy(preset.env_key_tint, sb_mood.env_key_tint, sizeof(preset.env_key_tint));
+        std::memcpy(preset.env_fill_tint, sb_mood.env_fill_tint, sizeof(preset.env_fill_tint));
+        std::memcpy(preset.env_rim_tint, sb_mood.env_rim_tint, sizeof(preset.env_rim_tint));
+        std::memcpy(preset.spot_params, sb_mood.spot_params, sizeof(preset.spot_params));
+        std::memcpy(preset.light_mix, sb_mood.light_mix, sizeof(preset.light_mix));
+        preset.rim_boost = sb_mood.rim_boost;
+    } else {
+        preset = make_lighting_preset(view.lighting_preset, solar_progress);
+    }
     preset.terrain.grid_alpha = view.show_tile_grid ? 0.30f : 0.0f;
 
     // 2. Camera- and sim-tick-cached, strictly fog-gated shadow depth pass (gated by quality & shadows toggle)
@@ -961,7 +983,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         terrain_fly.active = true;
         for (int i = 0; i < 3; ++i) {
             terrain_fly.camera_pos[i] = camera_pos[i];
-            terrain_fly.fog_color[i] = view.flyover.fog_color[i] * 0.62f + kSkyMistRgb[i] * 0.38f;
+            terrain_fly.fog_color[i] = use_start_backdrop
+                ? sb_mood.fog_color_srgb[i]
+                : (view.flyover.fog_color[i] * 0.62f + kSkyMistRgb[i] * 0.38f);
         }
         terrain_fly.fog_start = view.flyover.fog_start;
         terrain_fly.fog_end = view.flyover.fog_end;
@@ -1161,16 +1185,42 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         const float cam_fwd[3]{-view_dir[0], -view_dir[1], -view_dir[2]};
         const float tan_half_fov = std::tan(std::clamp(view.flyover.fov_y_deg, 20.0f, 80.0f) * 0.5f * kDegToRad);
         const float aspect = static_cast<float>(gl_vp_w) / static_cast<float>(std::max(1, gl_vp_h));
-        sky_prog_.use();
-        sky_prog_.set_vec3("u_camRight", cam_right);
-        sky_prog_.set_vec3("u_camUp", cam_up);
-        sky_prog_.set_vec3("u_camFwd", cam_fwd);
-        sky_prog_.set_float("u_tanHalfFov", tan_half_fov);
-        sky_prog_.set_float("u_aspect", aspect);
-        sky_prog_.set_vec3("u_keyDir", preset.terrain.key_dir);
-        sky_prog_.set_float("u_time", view.time_sec);
-        sky_prog_.set_vec3("u_skyTop", view.flyover.sky_top);
-        sky_prog_.set_vec3("u_skyHorizon", terrain_fly.fog_color);
+        const bool use_start_sky = use_start_backdrop && static_cast<bool>(start_sky_prog_);
+        if (use_start_sky) {
+            start_sky_prog_.use();
+            start_sky_prog_.set_vec3("u_camRight", cam_right);
+            start_sky_prog_.set_vec3("u_camUp", cam_up);
+            start_sky_prog_.set_vec3("u_camFwd", cam_fwd);
+            start_sky_prog_.set_float("u_tanHalfFov", tan_half_fov);
+            start_sky_prog_.set_float("u_aspect", aspect);
+            start_sky_prog_.set_float("u_time", view.flyover.start_backdrop.cloud_time_sec);
+            start_sky_prog_.set_int("u_quality", quality_int);
+            start_sky_prog_.set_vec3("u_skyHorizon", terrain_fly.fog_color);
+            start_sky_prog_.set_vec3("u_zenithColor", sb_mood.sky_zenith);
+            start_sky_prog_.set_vec3("u_midSkyColor", sb_mood.sky_mid);
+            start_sky_prog_.set_vec3("u_horizonCool", sb_mood.horizon_cool);
+            start_sky_prog_.set_vec3("u_horizonWarm", sb_mood.horizon_warm);
+            start_sky_prog_.set_vec3("u_sunDir", sb_mood.sun_dir);
+            start_sky_prog_.set_vec3("u_sunColor", sb_mood.sun_color);
+            start_sky_prog_.set_vec3("u_cloudLit", sb_mood.cloud_lit);
+            start_sky_prog_.set_vec3("u_cloudShadow", sb_mood.cloud_shadow);
+            start_sky_prog_.set_vec3("u_cloudRim", sb_mood.cloud_rim);
+            start_sky_prog_.set_vec3("u_cityFarColor", sb_mood.city_far_color);
+            start_sky_prog_.set_vec3("u_cityNearColor", sb_mood.city_near_color);
+            start_sky_prog_.set_vec3("u_hillColor", sb_mood.hill_color);
+            start_sky_prog_.set_vec4("u_atmosphere", sb_mood.atmosphere_params);
+        } else {
+            sky_prog_.use();
+            sky_prog_.set_vec3("u_camRight", cam_right);
+            sky_prog_.set_vec3("u_camUp", cam_up);
+            sky_prog_.set_vec3("u_camFwd", cam_fwd);
+            sky_prog_.set_float("u_tanHalfFov", tan_half_fov);
+            sky_prog_.set_float("u_aspect", aspect);
+            sky_prog_.set_vec3("u_keyDir", preset.terrain.key_dir);
+            sky_prog_.set_float("u_time", view.time_sec);
+            sky_prog_.set_vec3("u_skyTop", view.flyover.sky_top);
+            sky_prog_.set_vec3("u_skyHorizon", terrain_fly.fog_color);
+        }
         gl::bind_vertex_array(sky_vao_);
         gl::draw_arrays(gl::kTriangles, 0, 3);
         gl::bind_vertex_array(0u);
