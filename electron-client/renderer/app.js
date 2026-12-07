@@ -75,6 +75,7 @@
     night: 'Moonlit Night',
     twilight: 'Dusk & Twilight',
     overcast: 'Overcast Morning',
+    storm: 'Rain Storm',
   };
 
   function createDefaultSeats() {

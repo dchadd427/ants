@@ -97,6 +97,8 @@ struct VfxFrameStats {
     uint32_t getpows{0};
     uint32_t powerup_rings{0};
     uint32_t fire_preignitions{0};
+    uint32_t rain_drops{0};
+    uint32_t rain_splashes{0};
 };
 
 /// Pure-CPU per-frame collected 3D VFX data (zero GL dependencies).
@@ -125,7 +127,19 @@ void collect_vfx_frame(const SceneList& scene,
                        float time_sec,
                        const std::vector<FireEmitter3D>* pre_fire,
                        const std::vector<SparkEmitter3D>* pre_sparks,
-                       VfxFrameData& out);
+                       VfxFrameData& out,
+                       bool include_pollen = true);
+
+/// Appends camera-centered 3D slanted falling rain streaks & ground/water splash rings for LightingPreset::Storm.
+/// Batched directly into `out.alpha_billboards` and `out.alpha_discs` (zero extra draw calls/shaders).
+void collect_storm_rain_vfx(float min_tx, float max_tx,
+                            float min_tz, float max_tz,
+                            float map_w, float map_h,
+                            float time_sec,
+                            int32_t quality,
+                            float lightning_flash,
+                            const ants::sim::WorldState* world_fog_guard,
+                            VfxFrameData& out);
 
 /// Selects the top `max_glows` (<= 8) highest-priority glows closest to `(cam_cx, cam_cz)`.
 void select_top_terrain_glows(const std::vector<VfxGlowCandidate>& candidates,
@@ -157,6 +171,7 @@ public:
                   uint32_t* fire_spark_draws_out = nullptr);
 
     uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
+    static const char* billboard_fs_source() noexcept;
 
 private:
     struct IndexRange {

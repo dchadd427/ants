@@ -216,6 +216,7 @@ void MapSelect3D::close_color_popover() noexcept {
 
 void MapSelect3D::open_color_popover(uint8_t seat) {
     if (seat >= 4u || !can_edit_custom_colors()) return;
+    lighting_menu_open_ = false;
     color_popover_seat_ = static_cast<int32_t>(seat);
     color_hex_input_ = custom_colors_[seat].has_value()
         ? format_color_hex_upper(*custom_colors_[seat])

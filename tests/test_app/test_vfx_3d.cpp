@@ -414,6 +414,86 @@ void run_cpu_tests() {
         collect_vfx_frame(scene, &shrouded, 0.0f, 32.0f, 0.0f, 32.0f, 1.5f, nullptr, nullptr, vfx);
         ASSERT_TRUE(vfx.overlay_discs.empty());
     } TEST_END();
+
+    TEST_CASE("Rain Storm lightning cadence, 3D rain curtain scaling/FoW gating, and GLSL 330/ES300 preprocessing") {
+        // 1. Deterministic sheet-lightning envelope: bounded [0,1], 9-15 s strike spacing, synced thunder delay
+        uint32_t last_strike = 0u;
+        std::vector<float> strike_times;
+        for (int step = 0; step <= 720; ++step) {
+            const float t = static_cast<float>(step) * 0.1f;  // 0..72 s
+            const StormLightningSample a = evaluate_storm_lightning(t, 1337u);
+            const StormLightningSample b = evaluate_storm_lightning(t, 1337u);
+            ASSERT_NEAR(a.flash, b.flash, 1e-6f);
+            ASSERT_EQ(a.strike_index, b.strike_index);
+            ASSERT_GE(a.flash, 0.0f);
+            ASSERT_LE(a.flash, 1.0f);
+            ASSERT_GE(a.thunder_delay_sec, 0.65f);
+            ASSERT_LE(a.thunder_delay_sec, 1.35f);
+            ASSERT_GE(a.thunder_intensity, 0.45f);
+            ASSERT_LE(a.thunder_intensity, 0.90f);
+            if (a.strike_index > last_strike) {
+                ASSERT_EQ(a.strike_index, last_strike + 1u);
+                strike_times.push_back(t);
+                last_strike = a.strike_index;
+            }
+        }
+        ASSERT_GE(strike_times.size(), 5u);
+        for (size_t i = 1; i < strike_times.size(); ++i) {
+            const float gap = strike_times[i] - strike_times[i - 1u];
+            ASSERT_GE(gap, 8.9f);
+            ASSERT_LE(gap, 15.1f);
+        }
+
+        // 2. Slanted 3D rain curtain & ground splash rings scale by quality and respect strict Fog-of-War
+        VfxFrameData low{}, med{}, high{};
+        collect_storm_rain_vfx(4.0f, 28.0f, 4.0f, 28.0f, 32.0f, 32.0f, 3.25f, 0, 0.25f, nullptr, low);
+        collect_storm_rain_vfx(4.0f, 28.0f, 4.0f, 28.0f, 32.0f, 32.0f, 3.25f, 1, 0.25f, nullptr, med);
+        collect_storm_rain_vfx(4.0f, 28.0f, 4.0f, 28.0f, 32.0f, 32.0f, 3.25f, 2, 0.25f, nullptr, high);
+        ASSERT_GT(low.counts.rain_drops, 100u);
+        ASSERT_LE(low.counts.rain_drops, 180u);
+        ASSERT_GT(med.counts.rain_drops, low.counts.rain_drops);
+        ASSERT_LE(med.counts.rain_drops, 320u);
+        ASSERT_GT(high.counts.rain_drops, med.counts.rain_drops);
+        ASSERT_LE(high.counts.rain_drops, 520u);
+        ASSERT_GT(high.counts.rain_splashes, 20u);
+        ASSERT_EQ(high.alpha_billboards.size(), static_cast<size_t>(high.counts.rain_drops));
+        ASSERT_EQ(high.alpha_discs.size(), static_cast<size_t>(high.counts.rain_splashes));
+        for (const VfxBillboard3D& b : high.alpha_billboards) {
+            ASSERT_NEAR(b.kind, 5.0f, 1e-4f);
+            ASSERT_GT(b.y, 0.0f);
+        }
+        for (const VfxGroundDisc3D& d : high.alpha_discs) {
+            ASSERT_NEAR(d.kind, 4.0f, 1e-4f);
+            ASSERT_NEAR(d.y, 0.04f, 1e-4f);
+        }
+
+        ants::sim::WorldState shrouded{};
+        shrouded.width = 32u;
+        shrouded.height = 32u;
+        shrouded.fog_of_war_enabled = true;
+        shrouded.fog_revealed.assign(32u * 32u, 0u);
+        VfxFrameData fogged{};
+        collect_storm_rain_vfx(4.0f, 28.0f, 4.0f, 28.0f, 32.0f, 32.0f, 3.25f, 2, 0.5f, &shrouded, fogged);
+        ASSERT_EQ(fogged.counts.rain_drops, 0u);
+        ASSERT_EQ(fogged.counts.rain_splashes, 0u);
+        ASSERT_TRUE(fogged.alpha_billboards.empty());
+        ASSERT_TRUE(fogged.alpha_discs.empty());
+
+        // 3. GLSL 330 Core and WebGL2 / GLSL ES 3.00 preprocessing checks for all storm-aware shaders
+        const char* sources[3] = {
+            TerrainRenderer3D::ground_fs_source(),
+            Renderer3D::pbr_fs_source(),
+            VfxRenderer3D::billboard_fs_source(),
+        };
+        for (const char* src : sources) {
+            ASSERT_TRUE(src != nullptr);
+            const std::string desktop = preprocess_glsl(src, ShaderStage::Fragment, false, "#define TERRAIN_PASS_LAND 1\n");
+            const std::string webgl2 = preprocess_glsl(src, ShaderStage::Fragment, true, "#define TERRAIN_PASS_WATER 1\n");
+            ASSERT_TRUE(desktop.find("#version 330 core") == 0u);
+            ASSERT_TRUE(webgl2.find("#version 300 es") == 0u);
+            ASSERT_TRUE(webgl2.find("precision highp float;") != std::string::npos);
+        }
+    } TEST_END();
 }
 
 void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {

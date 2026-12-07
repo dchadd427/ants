@@ -1034,6 +1034,35 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
                   hovered_.kind == HitKind::FogOn, pressed_.kind == HitKind::FogOn,
                   can_change_rules(), kEmeraldRim, FontSize::Px12);
 
+    // Row 5: Lighting (local 3D atmosphere selector: Daylight .. Rain Storm)
+    const int32_t l_ty = lay.rule_lighting_row.y + (lay.rule_lighting_row.h - font_cell_height(FontSize::Px12)) / 2;
+    renderer.draw_text("Lighting", lay.rule_lighting_row.x, l_ty, kTextSecondary, FontSize::Px12);
+    {
+        const LayoutRect& lb = lay.btn_lighting;
+        const bool lhov = hovered_.kind == HitKind::LightingBtn;
+        const bool lprs = pressed_.kind == HitKind::LightingBtn;
+        const ColorRGBA lbg = lprs ? kBtnPress : (lighting_menu_open_ ? ColorRGBA{28, 38, 48, 240} : (lhov ? kBtnHover : kBtnIdle));
+        const ColorRGBA lbd = (lighting_menu_open_ || lprs || lhov) ? kGold : with_alpha(kGold, 130);
+        renderer.fill_rect(lb.x, lb.y, lb.w, lb.h, lbg);
+        renderer.draw_rect(lb.x, lb.y, lb.w, lb.h, lbd);
+        const std::string lbl = Renderer::lighting_preset_label(lighting_preset_);
+        const int32_t text_max = std::max(16, lb.w - 22);
+        const int32_t lty = lb.y + (lb.h - font_cell_height(FontSize::Px12)) / 2;
+        renderer.draw_text_squeezed(lbl, lb.x + 8, lty, lighting_menu_open_ ? kGold : kTextPrimary, FontSize::Px12, text_max);
+        // Compact downward/upward dropdown chevron
+        const int32_t cx = lb.right() - 10;
+        const int32_t cy = lb.y + lb.h / 2;
+        if (lighting_menu_open_) {
+            renderer.fill_rect(cx - 1, cy - 2, 2, 1, kGold);
+            renderer.fill_rect(cx - 2, cy - 1, 4, 1, kGold);
+            renderer.fill_rect(cx - 3, cy, 6, 1, kGold);
+        } else {
+            renderer.fill_rect(cx - 3, cy - 1, 6, 1, kGold);
+            renderer.fill_rect(cx - 2, cy, 4, 1, kGold);
+            renderer.fill_rect(cx - 1, cy + 1, 2, 1, kGold);
+        }
+    }
+
     // Starting lock banner, notice strip, dynamic teams summary (only when Teams mode is expanded), or lobby readiness indicator
     const std::string teams_banner = teams_expanded
         ? format_teams_summary_banner(shown_teams, active_mask, custom_colors_)
@@ -1072,7 +1101,24 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
     draw_emerald_start_btn(renderer, lay.btn_start, start_lbl, start_glow_,
                            pressed_.kind == HitKind::StartMatch, can_start_match(), pulse);
 
-    // 7. Custom Colony Color Popover overlay when active (Preview 7)
+    // 7. Lighting dropdown popover (Preview 12) and Custom Colony Color Popover overlay when active
+    if (lighting_menu_open_) {
+        draw_glass_card(renderer, lay.lighting_menu_card, ColorRGBA{12, 17, 24, 246}, kGold);
+        for (size_t i = 0; i < lay.lighting_menu_rows.size(); ++i) {
+            const LayoutRect& mr = lay.lighting_menu_rows[i];
+            const auto preset = static_cast<render3d::LightingPreset>(i);
+            const bool is_sel = (preset == lighting_preset_);
+            const bool is_hov = (hovered_.kind == HitKind::LightingOption && hovered_.row_index == static_cast<int32_t>(i));
+            if (is_sel) {
+                renderer.fill_rect(mr.x, mr.y, mr.w, mr.h, ColorRGBA{214, 162, 54, 238});
+            } else if (is_hov) {
+                renderer.fill_rect(mr.x, mr.y, mr.w, mr.h, ColorRGBA{34, 48, 64, 232});
+            }
+            const ColorRGBA tc = is_sel ? ColorRGBA{10, 14, 18, 255} : (is_hov ? ColorRGBA{255, 255, 255, 255} : kTextPrimary);
+            const int32_t mty = mr.y + (mr.h - font_cell_height(FontSize::Px12)) / 2;
+            renderer.draw_text_squeezed(Renderer::lighting_preset_label(preset), mr.x + 8, mty, tc, FontSize::Px12, std::max(16, mr.w - 14));
+        }
+    }
     render_color_popover(renderer, lay, caret_on);
 
     renderer.set_origin(0, 0);

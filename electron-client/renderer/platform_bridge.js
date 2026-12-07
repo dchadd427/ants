@@ -271,7 +271,7 @@
   function normalizeLightingPreset(raw) {
     if (typeof raw !== 'string') return '';
     const v = raw.trim().toLowerCase();
-    return v === 'day' || v === 'sunset' || v === 'night' || v === 'twilight' || v === 'overcast' ? v : '';
+    return v === 'day' || v === 'sunset' || v === 'night' || v === 'twilight' || v === 'overcast' || v === 'storm' ? v : '';
   }
 
   function normalizeGraphicsQuality(raw) {

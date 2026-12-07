@@ -170,8 +170,37 @@ PbrLightingPreset make_lighting_preset(LightingPreset preset, float progress) no
             p.rim_boost = 0.78f;
             return p;
         }
+        case LightingPreset::Storm: {
+            // Moody cool steel-blue storm overcast: dark wet earth while colony colors, food & bottlecaps pop vividly
+            const float az = -148.0f + 36.0f * u;
+            const float el = 52.0f + 6.0f * std::sin(u * 3.14159265f);
+            dir_from_az_el_deg(az, el, p.terrain.key_dir);
+            sync_fill_and_rim_from_key(p, az, 46.0f, 30.0f);
+            set3(p.terrain.key_color, 1.68f, 1.94f, 2.44f);
+            set3(p.terrain.fill_color, 0.30f, 0.42f, 0.66f);
+            set3(p.terrain.sky_color, 0.34f, 0.48f, 0.72f);
+            set3(p.terrain.ground_color, 0.12f, 0.14f, 0.19f);
+            set4(p.terrain.light_mix, 0.94f, 1.06f, 0.94f, 0.0f);
+            set4(p.light_mix, 0.94f, 1.06f, 0.94f, 0.0f);
+            set3(p.terrain.grid_color, 0.15f, 0.21f, 0.29f);
+            p.terrain.shadow_strength = 0.44f;
+            p.terrain.shadow_softness = 2.95f;
+            set3(p.rim_color, 0.86f, 1.02f, 1.38f);
+            set3(p.env_key_tint, 0.80f, 0.92f, 1.18f);
+            set3(p.env_fill_tint, 0.38f, 0.52f, 0.80f);
+            set3(p.env_rim_tint, 0.88f, 1.04f, 1.38f);
+            p.rim_boost = 1.28f;
+            return p;
+        }
     }
     return p;
+}
+
+float storm_hash01(uint32_t s) noexcept {
+    s += 0x6D2B79F5u;
+    s = (s ^ (s >> 15)) * (1u | s);
+    s = (s + ((s ^ (s >> 7)) * (61u | s))) ^ s;
+    return static_cast<float>(s ^ (s >> 14)) / 4294967296.0f;
 }
 
 void cross3(const float a[3], const float b[3], float out[3]) noexcept {
@@ -222,6 +251,33 @@ Renderer3D::~Renderer3D() {
 
 const char* Renderer3D::start_backdrop_sky_vs_source() noexcept { return kAtmosphereSkyVs; }
 const char* Renderer3D::start_backdrop_sky_fs_source() noexcept { return kStartBackdropSkyFs; }
+const char* Renderer3D::pbr_fs_source() noexcept { return kPbrInstancedFs; }
+
+StormLightningSample evaluate_storm_lightning(float time_sec, uint32_t session_seed) noexcept {
+    StormLightningSample out{};
+    if (!std::isfinite(time_sec) || time_sec <= 0.0f) return out;
+    constexpr float kWindowSec = 12.0f;
+    const uint32_t cycle = static_cast<uint32_t>(std::floor(time_sec / kWindowSec));
+    const uint32_t key = session_seed ^ (cycle * 0x9E3779B9u + 0x51F7A23Bu);
+    const float h_time = storm_hash01(key);
+    const float h_amp = storm_hash01(key + 17u);
+    const float h_delay = storm_hash01(key + 41u);
+    // Strike lands in [12k + 4, 12k + 7] -> inter-strike interval strictly in [9.0, 15.0] s, first strike ~4-7 s.
+    const float strike_t = static_cast<float>(cycle) * kWindowSec + 4.0f + 3.0f * h_time;
+    const float dt = time_sec - strike_t;
+    out.strike_index = (dt >= 0.0f) ? (cycle + 1u) : cycle;
+    out.thunder_delay_sec = 0.65f + 0.70f * h_delay;
+    out.thunder_intensity = 0.48f + 0.42f * h_amp;
+    if (dt > 0.0f && dt < 0.68f) {
+        const float onset = std::clamp(dt / 0.03f, 0.0f, 1.0f);
+        const float p1 = (dt < 0.04f) ? (dt / 0.04f) : std::exp(-(dt - 0.04f) / 0.095f);
+        const float d2 = (dt - 0.22f) / 0.055f;
+        const float p2 = 0.56f * std::exp(-d2 * d2);
+        const float tail = 1.0f - std::clamp((dt - 0.52f) / 0.16f, 0.0f, 1.0f);
+        out.flash = std::clamp(std::max(p1, p2) * onset * tail, 0.0f, 1.0f) * (0.72f + 0.28f * h_amp);
+    }
+    return out;
+}
 
 bool Renderer3D::init(const std::string& data_root,
                       const std::string& override_dir,
@@ -834,8 +890,16 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     items_.collect(bundle_, tex_lib_, instance_vbo_, world, archive, scene, view.hud_team_id,
                    min_tx, max_tx, min_tz, max_tz, view.time_sec, carried_lunchboxes_);
 
+    const bool is_gameplay_storm = !flyover && (view.lighting_preset == LightingPreset::Storm);
+    const StormLightningSample storm_lightning = is_gameplay_storm
+        ? evaluate_storm_lightning(view.time_sec, view.storm_seed)
+        : StormLightningSample{};
     collect_vfx_frame(scene, &world, min_tx, max_tx, min_tz, max_tz, view.time_sec,
-                      &items_.fire_emitters(), &items_.spark_emitters(), vfx_data_);
+                      &items_.fire_emitters(), &items_.spark_emitters(), vfx_data_, !is_gameplay_storm);
+    if (is_gameplay_storm) {
+        collect_storm_rain_vfx(min_tx, max_tx, min_tz, max_tz, map_w, map_h, view.time_sec,
+                               static_cast<int32_t>(view.graphics_quality), storm_lightning.flash, &world, vfx_data_);
+    }
     select_top_terrain_glows(vfx_data_.glows, cx, cz, 8u, glows_);
 
     // Merge splash ripples with active swimmer wakes, keeping the 8 closest to camera center
@@ -883,6 +947,20 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         preset.rim_boost = sb_mood.rim_boost;
     } else {
         preset = make_lighting_preset(view.lighting_preset, solar_progress);
+        if (view.lighting_preset == LightingPreset::Storm) {
+            // Sheet-lightning modulates ONLY color/rim/ambient uniforms (never key_dir -> zero 4K shadow map busts!).
+            const float fl = is_gameplay_storm ? storm_lightning.flash : 0.0f;
+            preset.terrain.key_color[0] += fl * 0.48f; preset.terrain.key_color[1] += fl * 0.60f; preset.terrain.key_color[2] += fl * 0.85f;
+            preset.terrain.fill_color[0] += fl * 0.36f; preset.terrain.fill_color[1] += fl * 0.46f; preset.terrain.fill_color[2] += fl * 0.68f;
+            preset.terrain.sky_color[0] += fl * 0.46f; preset.terrain.sky_color[1] += fl * 0.58f; preset.terrain.sky_color[2] += fl * 0.84f;
+            preset.rim_color[0] += fl * 0.85f; preset.rim_color[1] += fl * 1.05f; preset.rim_color[2] += fl * 1.45f;
+            preset.env_rim_tint[0] += fl * 0.65f; preset.env_rim_tint[1] += fl * 0.80f; preset.env_rim_tint[2] += fl * 1.15f;
+            preset.env_key_tint[0] += fl * 0.30f; preset.env_key_tint[1] += fl * 0.38f; preset.env_key_tint[2] += fl * 0.55f;
+            preset.rim_boost += fl * 0.48f;
+            preset.terrain.light_mix[2] += fl * 0.10f;
+            preset.light_mix[2] += fl * 0.10f;
+            set4(preset.terrain.storm_params, 1.0f, fl, view.time_sec, is_gameplay_storm ? 1.0f : 0.65f);
+        }
     }
     preset.terrain.grid_alpha = view.show_tile_grid ? 0.30f : 0.0f;
 
@@ -1128,6 +1206,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         pbr_prog_.set_vec2("u_mapSize", map_w, map_h);
         pbr_prog_.set_vec4("u_flyoverFog", fly_fog4);
         pbr_prog_.set_vec3("u_flyoverFogDist", fly_dist3);
+        pbr_prog_.set_vec4("u_stormParams", preset.terrain.storm_params);
 
         units_.team_ubo().bind_base(kTeamUboBinding);
         gl::active_texture(gl::kTexture0);

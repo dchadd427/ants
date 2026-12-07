@@ -101,13 +101,13 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
             }
         } else if (std::strcmp(argv[i], "--lighting") == 0) {
             if (i + 1 >= argc) {
-                if (cfg.startup_error.empty()) cfg.startup_error = "--lighting needs day, sunset, night, twilight or overcast";
+                if (cfg.startup_error.empty()) cfg.startup_error = "--lighting needs day, sunset, night, twilight, overcast or storm";
             } else {
                 std::string preset_text = argv[++i];
                 for (char& ch : preset_text) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
                 render3d::LightingPreset parsed_preset{};
                 if (!Renderer::parse_lighting_preset(preset_text, parsed_preset)) {
-                    if (cfg.startup_error.empty()) cfg.startup_error = "--lighting needs day, sunset, night, twilight or overcast, not \"" + std::string(argv[i]) + "\"";
+                    if (cfg.startup_error.empty()) cfg.startup_error = "--lighting needs day, sunset, night, twilight, overcast or storm, not \"" + std::string(argv[i]) + "\"";
                 } else {
                     cfg.lighting_preset = preset_text;
                 }

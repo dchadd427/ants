@@ -1074,6 +1074,7 @@ void Application::sync_map_select_3d_settings() {
     map_select_3d_.set_player_name(player_name_);
     map_select_3d_.set_fog_of_war(map_select_.is_fog_of_war_enabled());
     map_select_3d_.set_game_mode(config_.game_mode);
+    if (renderer_) map_select_3d_.set_lighting_preset(renderer_->lighting_preset_3d());
     map_select_3d_.set_seat_teams(network_active() ? net_->effective_teams().packed() : config_.teams.packed());
     map_select_3d_.set_custom_colors(config_.custom_team_colors);
     map_select_3d_.set_locked(map_select_.is_locked() || !pending_setup_map_name_.empty());
@@ -1260,6 +1261,10 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
             break;
         case ui_3d::MapSelect3DActionKind::CustomColorsChanged:
             apply_custom_team_colors(map_select_3d_.custom_colors(), true);
+            break;
+        case ui_3d::MapSelect3DActionKind::LightingChanged:
+            config_.lighting_preset = act.text;
+            if (renderer_) renderer_->set_lighting_preset_3d(static_cast<render3d::LightingPreset>(act.value));
             break;
         case ui_3d::MapSelect3DActionKind::SeatBotChanged: {
             map_select_3d_.set_notice(std::string());

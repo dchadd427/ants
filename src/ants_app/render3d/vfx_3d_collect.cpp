@@ -902,7 +902,8 @@ void collect_vfx_frame(const SceneList& scene,
                        float time_sec,
                        const std::vector<FireEmitter3D>* pre_fire,
                        const std::vector<SparkEmitter3D>* pre_sparks,
-                       VfxFrameData& out) {
+                       VfxFrameData& out,
+                       bool include_pollen) {
     out.clear();
     constexpr float kMargin = 3.5f;
     auto in_view = [&](float wx, float wz) noexcept {
@@ -1115,6 +1116,7 @@ void collect_vfx_frame(const SceneList& scene,
     }
 
     // 8. Subtle sunlit floating golden pollen / dust motes drifting softly over visible terrain (strictly Fog-of-War gated!)
+    if (!include_pollen) return;
     const float span_x = std::max(1.0f, max_tx - min_tx), span_z = std::max(1.0f, max_tz - min_tz);
     const float cell = std::clamp(std::sqrt(span_x * span_z) * 0.24f, 3.5f, 10.0f);
     const float map_w = (scene.map_width > 0u) ? static_cast<float>(scene.map_width) : 1024.0f;
@@ -1144,6 +1146,90 @@ void collect_vfx_frame(const SceneList& scene,
             });
             ++emitted_motes;
         }
+    }
+}
+
+void collect_storm_rain_vfx(float min_tx, float max_tx,
+                            float min_tz, float max_tz,
+                            float map_w, float map_h,
+                            float time_sec,
+                            int32_t quality,
+                            float lightning_flash,
+                            const ants::sim::WorldState* world_fog_guard,
+                            VfxFrameData& out) {
+    const int32_t q = std::clamp(quality, 0, 2);
+    const int drop_count = (q == 0) ? 180 : ((q == 1) ? 320 : 520);
+    const int splash_count = (q == 0) ? 32 : ((q == 1) ? 54 : 84);
+    const float flash = clamp01(lightning_flash);
+    const float t = std::isfinite(time_sec) ? time_sec : 0.0f;
+
+    const float cx = 0.5f * (min_tx + max_tx);
+    const float cz = 0.5f * (min_tz + max_tz);
+    const float box_w = std::clamp((max_tx - min_tx) + 6.0f, 12.0f, 52.0f);
+    const float box_d = std::clamp((max_tz - min_tz) + 6.0f, 12.0f, 52.0f);
+    constexpr float kBoxH = 10.5f;
+    const float x0 = cx - box_w * 0.5f;
+    const float z0 = cz - box_d * 0.5f;
+    auto wrap_into = [](float val, float origin, float span) noexcept -> float {
+        float d = std::fmod(val - origin, span);
+        if (d < 0.0f) d += span;
+        return origin + d;
+    };
+
+    out.alpha_billboards.reserve(out.alpha_billboards.size() + static_cast<size_t>(drop_count));
+    for (int i = 0; i < drop_count; ++i) {
+        const uint32_t s = 0x52A10001u + static_cast<uint32_t>(i) * 37u;
+        const float h0 = hash01(s + 1u);
+        const float h1 = hash01(s + 7u);
+        const float h2 = hash01(s + 13u);
+        const float h3 = hash01(s + 19u);
+        const float h4 = hash01(s + 29u);
+        const float vy = -(13.5f + 4.5f * h3);
+        const float vx = -(3.5f + 0.9f * h3);
+        const float vz = 0.65f + 0.25f * h3;
+        const float py = wrap_into(h1 * kBoxH + vy * t, 0.0f, kBoxH);
+        const float wx = wrap_into(h0 * box_w + vx * t, x0, box_w);
+        const float wz = wrap_into(h2 * box_d + vz * t, z0, box_d);
+        if (!tile_visible(world_fog_guard, wx, wz)) continue;
+        const float h_fade = smooth01(py / 0.85f) * smooth01((kBoxH - py) / 1.40f);
+        if (h_fade < 0.03f) continue;
+        const float alpha = (0.28f + 0.22f * h4 + 0.12f * flash) * h_fade;
+        out.alpha_billboards.push_back(VfxBillboard3D{
+            wx, py, wz, 0.020f + 0.011f * h4,
+            0.0f, 22.0f + 12.0f * h3, -0.34f - 0.04f * h4, h0,
+            0.76f + 0.18f * flash, 0.87f + 0.11f * flash, 0.99f, alpha,
+            5.0f, 0.0f, 0.0f, 0.0f
+        });
+        ++out.counts.rain_drops;
+    }
+
+    const float mw = std::max(1.0f, map_w);
+    const float mh = std::max(1.0f, map_h);
+    out.alpha_discs.reserve(out.alpha_discs.size() + static_cast<size_t>(splash_count));
+    for (int j = 0; j < splash_count; ++j) {
+        const uint32_t s = 0x52B70003u + static_cast<uint32_t>(j) * 53u;
+        const float per = 0.44f + 0.28f * hash01(s + 3u);
+        const float ph = hash01(s + 11u);
+        const float raw_cyc = t / per + ph;
+        const uint32_t cyc_id = static_cast<uint32_t>(std::max(0.0f, std::floor(raw_cyc)));
+        const float u = raw_cyc - std::floor(raw_cyc);
+        if (u >= 0.78f) continue;
+        const float su = u / 0.78f;
+        const uint32_t cs = s ^ (cyc_id * 0x9E3779B9u);
+        const float sx = wrap_into(hash01(cs + 5u) * box_w, x0, box_w);
+        const float sz = wrap_into(hash01(cs + 17u) * box_d, z0, box_d);
+        if (sx < 0.25f || sz < 0.25f || sx > mw - 0.25f || sz > mh - 0.25f) continue;
+        if (!tile_visible(world_fog_guard, sx, sz)) continue;
+        const float env = smooth01(su / 0.16f) * (1.0f - smooth01((su - 0.26f) / 0.74f));
+        if (env < 0.03f) continue;
+        const float max_r = 0.22f + 0.11f * hash01(cs + 23u);
+        out.alpha_discs.push_back(VfxGroundDisc3D{
+            sx, 0.04f, sz, lerpf(0.055f, max_r, std::pow(su, 0.65f)),
+            su, hash01(cs + 31u) * kTwoPi, lerpf(0.16f, 0.07f, su), hash01(cs + 37u),
+            0.76f + 0.16f * flash, 0.89f + 0.09f * flash, 1.00f, env * (0.42f + 0.16f * flash),
+            4.0f, 0.0f, 0.0f, 0.0f
+        });
+        ++out.counts.rain_splashes;
     }
 }
 

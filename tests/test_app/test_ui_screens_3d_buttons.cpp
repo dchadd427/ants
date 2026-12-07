@@ -913,6 +913,74 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         ASSERT_TRUE(app.hud().custom_team_colors()[2].has_value());
         ASSERT_EQ(app.hud().custom_team_colors()[2]->g, uint8_t{0x59});
     } TEST_END();
+
+    TEST_CASE("MapSelect3D Lighting selector fits all resolutions, selects Rain Storm, dismisses on Esc, and syncs live to Application") {
+        ants::assets::AssetArchive dummy_archive;
+        ants::app::ui_3d::MapSelect3D ms;
+        ms.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps");
+        ms.enter(false);
+        ASSERT_EQ(ms.lighting_preset(), ants::app::render3d::LightingPreset::Day);
+        ASSERT_FALSE(ms.is_lighting_menu_open());
+
+        // Fits cleanly above notice_box across 960x540, 1280x720, and 2560x1440 even with 2/2 Teams expanded!
+        for (const auto& dim : std::array<std::pair<int32_t, int32_t>, 3>{{{960, 540}, {1280, 720}, {2560, 1440}}}) {
+            const auto l = ants::app::ui_3d::MapSelect3DLayout::compute(dim.first, dim.second, true, true, true);
+            ASSERT_GT(l.rule_lighting_row.h, 0);
+            ASSERT_EQ(l.rule_lighting_row.y, l.rule_fog_row.bottom() + 4);
+            ASSERT_LE(l.rule_lighting_row.bottom(), l.notice_box.y);
+            ASSERT_GT(l.btn_lighting.w, 80);
+            ASSERT_GT(l.lighting_menu_card.h, 100);
+            ASSERT_LE(l.lighting_menu_card.bottom(), l.btn_lighting.y);
+        }
+
+        // Open Lighting dropdown, verify all 6 presets render including "Rain Storm", then select Rain Storm (index 5).
+        const auto lay = ms.current_layout(1280, 720);
+        ASSERT_TRUE(ms.on_mouse_down(lay.btn_lighting.x + 12, lay.btn_lighting.y + 8, SDL_BUTTON_LEFT, 1280, 720));
+        ASSERT_EQ(ms.on_mouse_up(lay.btn_lighting.x + 12, lay.btn_lighting.y + 8, SDL_BUTTON_LEFT, 1280, 720).kind,
+                  ants::app::ui_3d::MapSelect3DActionKind::None);
+        ASSERT_TRUE(ms.is_lighting_menu_open());
+
+        ButtonRecordingRenderer rec;
+        ms.render(rec, dummy_archive, 1280, 720, true);
+        ASSERT_TRUE(rec.has_text("Lighting"));
+        ASSERT_TRUE(rec.has_text("Daylight"));
+        ASSERT_TRUE(rec.has_text("Rain Storm"));
+
+        const auto& storm_row = lay.lighting_menu_rows[5];
+        ASSERT_TRUE(ms.on_mouse_down(storm_row.x + 16, storm_row.y + 8, SDL_BUTTON_LEFT, 1280, 720));
+        const auto pick = ms.on_mouse_up(storm_row.x + 16, storm_row.y + 8, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(pick.kind, ants::app::ui_3d::MapSelect3DActionKind::LightingChanged);
+        ASSERT_EQ(pick.text, "storm");
+        ASSERT_EQ(pick.value, static_cast<uint8_t>(ants::app::render3d::LightingPreset::Storm));
+        ASSERT_EQ(ms.lighting_preset(), ants::app::render3d::LightingPreset::Storm);
+        ASSERT_FALSE(ms.is_lighting_menu_open());
+
+        // Re-open and verify Escape dismisses dropdown without leaving MapSelect.
+        ASSERT_TRUE(ms.on_mouse_down(lay.btn_lighting.x + 12, lay.btn_lighting.y + 8, SDL_BUTTON_LEFT, 1280, 720));
+        (void)ms.on_mouse_up(lay.btn_lighting.x + 12, lay.btn_lighting.y + 8, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_TRUE(ms.is_lighting_menu_open());
+        const auto esc = ms.on_key(SDLK_ESCAPE, 0, false);
+        ASSERT_EQ(esc.kind, ants::app::ui_3d::MapSelect3DActionKind::None);
+        ASSERT_FALSE(ms.is_lighting_menu_open());
+
+        // End-to-end Application wiring: LightingChanged updates Renderer lighting preset live.
+        ants::app::ApplicationConfig cfg;
+        cfg.headless = true;
+        cfg.start_in_map_select = true;
+        cfg.skip_intro = true;
+        cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+        cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
+        ants::app::Application app;
+        ASSERT_TRUE(app.init(cfg));
+        app.sync_map_select_3d_settings();
+        ASSERT_EQ(app.renderer().lighting_preset_3d(), ants::app::render3d::LightingPreset::Day);
+        ants::app::ui_3d::MapSelect3DAction light_act{};
+        light_act.kind = ants::app::ui_3d::MapSelect3DActionKind::LightingChanged;
+        light_act.value = static_cast<uint8_t>(ants::app::render3d::LightingPreset::Storm);
+        light_act.text = "storm";
+        app.apply_map_select_3d_action(light_act);
+        ASSERT_EQ(app.renderer().lighting_preset_3d(), ants::app::render3d::LightingPreset::Storm);
+    } TEST_END();
 }
 
 void capture_start_menu_hover_gl(ants::app::Renderer& renderer,

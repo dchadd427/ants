@@ -1,6 +1,7 @@
 #include "ants_app/application.hpp"
 #include "ants_app/app_icon.hpp"
 #include "ants_app/net_overlay.hpp"
+#include "ants_app/render3d/renderer_3d.hpp"
 #include "ants_app/version.hpp"
 #include "ants_ai/bot.hpp"
 #include "ants_net/address.hpp"
@@ -339,6 +340,10 @@ bool Application::init(const ApplicationConfig& config) {
     renderer_->set_layout(layout_);
     renderer_->set_level(current_level_);
     renderer_->set_lighting_preset_3d(config_.lighting_preset);
+    storm_session_seed_ = config_.headless
+        ? config_.random_seed
+        : static_cast<uint32_t>(now_counter() ^ (static_cast<uint64_t>(config_.random_seed) * 0x9E3779B97F4A7C15ull));
+    renderer_->set_storm_seed_3d(storm_session_seed_);
     renderer_->set_custom_team_colors(config_.custom_team_colors);
 
     if (config_.view_mode == ApplicationConfig::ViewMode::View3D) {
@@ -677,6 +682,7 @@ void Application::shutdown() {
     if (net_) net_->leave();                              // the others see a clean goodbye, not a dead connection
 
     midi_player_.shutdown();
+    audio_mixer_.set_storm_ambience(false);
     audio_mixer_.shutdown_sdl_audio();
     menu_backdrop_3d_.deactivate();
 
@@ -780,6 +786,7 @@ void Application::run_frame_with_delta(float delta_time) {
     }
 
     render_frame();
+    update_storm_atmosphere(delta_time);
 
     if (config_.headless && config_.screenshot_path.empty()) {
         if (++headless_frame_count_ >= 10) {
@@ -795,6 +802,44 @@ void Application::run_frame() {
     last_frame_time_ = current_time;
 
     run_frame_with_delta(delta_time);
+}
+
+void Application::update_storm_atmosphere(float dt) {
+    const bool storm_active =
+        (state_ == AppState::Playing) &&
+        !scorecard_.is_open() &&
+        !catch_up_screen_active() &&
+        !is_paused_ &&
+        !music_held_ &&
+        renderer_ != nullptr &&
+        renderer_->is_view_3d_active() &&
+        renderer_->lighting_preset_3d() == render3d::LightingPreset::Storm;
+    audio_mixer_.set_storm_ambience(storm_active);
+    if (!storm_active) {
+        storm_was_active_ = false;
+        storm_thunder_delay_sec_ = -1.0f;
+        return;
+    }
+    const float render_t = renderer_->animation_time_sec();
+    const render3d::StormLightningSample sample = render3d::evaluate_storm_lightning(render_t, storm_session_seed_);
+    if (!storm_was_active_) {
+        storm_was_active_ = true;
+        storm_last_strike_index_ = sample.strike_index;
+        storm_thunder_delay_sec_ = -1.0f;
+        return;
+    }
+    if (sample.strike_index > storm_last_strike_index_) {
+        storm_last_strike_index_ = sample.strike_index;
+        storm_thunder_delay_sec_ = sample.thunder_delay_sec;
+        storm_pending_thunder_intensity_ = sample.thunder_intensity;
+    }
+    if (storm_thunder_delay_sec_ >= 0.0f) {
+        storm_thunder_delay_sec_ -= dt;
+        if (storm_thunder_delay_sec_ <= 0.0f) {
+            storm_thunder_delay_sec_ = -1.0f;
+            audio_mixer_.trigger_storm_thunder(storm_pending_thunder_intensity_);
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------------------------

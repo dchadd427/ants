@@ -1020,6 +1020,7 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     prog.set_vec3("u_keyColor", lighting.key_color);   prog.set_vec3("u_fillColor", lighting.fill_color);
     prog.set_vec3("u_skyColor", lighting.sky_color);   prog.set_vec3("u_groundColor", lighting.ground_color);
     prog.set_vec3("u_gridColor", lighting.grid_color); prog.set_vec4("u_lightMix", lighting.light_mix);
+    prog.set_vec4("u_stormParams", lighting.storm_params);
 
     if (pass != 1) {
         float glw_data[32] = {}, glw_col[24] = {};
@@ -1086,5 +1087,7 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     if (pass == 2) { gl::depth_func(gl::kLess); gl::depth_mask(gl::kTrue); }
     return draws;
 }
+
+const char* TerrainRenderer3D::ground_fs_source() noexcept { return kTileGroundFs; }
 
 }  // namespace ants::app::render3d

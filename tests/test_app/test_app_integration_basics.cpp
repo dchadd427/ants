@@ -462,6 +462,88 @@ void run_suite_4_audio_mixer() {
         }
     } TEST_END();
 
+    TEST_CASE("4.0b Procedural Rain Storm Stereo Ambience, Thunder & CLI Preset Parsing") {
+        // 1. CLI & Renderer lighting preset parsing for canonical "storm" ("Rain Storm")
+        render3d::LightingPreset parsed = render3d::LightingPreset::Day;
+        ASSERT_TRUE(Renderer::parse_lighting_preset("storm", parsed));
+        ASSERT_EQ(parsed, render3d::LightingPreset::Storm);
+        ASSERT_TRUE(Renderer::parse_lighting_preset("STORM", parsed));
+        ASSERT_EQ(parsed, render3d::LightingPreset::Storm);
+        ASSERT_FALSE(Renderer::parse_lighting_preset("tornado", parsed));
+        ASSERT_EQ(std::string(Renderer::lighting_preset_id(render3d::LightingPreset::Storm)), "storm");
+        ASSERT_EQ(std::string(Renderer::lighting_preset_label(render3d::LightingPreset::Storm)), "Rain Storm");
+
+        char a0[] = "ants", a1[] = "--lighting", a2[] = "storm", a3[] = "STORM", a4[] = "blizzard";
+        char* argv_ok[] = {a0, a1, a2};
+        const ApplicationConfig cfg_ok = Application::parse_arguments(3, argv_ok);
+        ASSERT_TRUE(cfg_ok.startup_error.empty());
+        ASSERT_EQ(cfg_ok.lighting_preset, "storm");
+        char* argv_uc[] = {a0, a1, a3};
+        const ApplicationConfig cfg_uc = Application::parse_arguments(3, argv_uc);
+        ASSERT_TRUE(cfg_uc.startup_error.empty());
+        ASSERT_EQ(cfg_uc.lighting_preset, "storm");
+        char* argv_bad[] = {a0, a1, a4};
+        const ApplicationConfig cfg_bad = Application::parse_arguments(3, argv_bad);
+        ASSERT_FALSE(cfg_bad.startup_error.empty());
+        ASSERT_TRUE(cfg_bad.startup_error.find("storm") != std::string::npos);
+
+        // 2. AudioMixer procedural stereo rain bed & distant thunder (zero CHD assets, zero SFX channel slots)
+        AudioMixer mixer;
+        mixer.set_headless_mode(true);
+        ASSERT_FALSE(mixer.storm_ambience_enabled());
+        for (int16_t s : mixer.render_frames(512u)) ASSERT_EQ(s, 0);
+
+        mixer.set_storm_ambience(true);
+        ASSERT_TRUE(mixer.storm_ambience_enabled());
+        ASSERT_EQ(mixer.active_channel_count(), 0u);
+        const std::vector<int16_t> onset = mixer.render_frames(29400u);  // ~0.67 s fade-in
+        ASSERT_LT(std::abs(static_cast<int32_t>(onset[0])), 64);         // click-free zero onset
+        ASSERT_LT(std::abs(static_cast<int32_t>(onset[1])), 64);
+
+        auto measure = [&](size_t frames, double& rms_out, int32_t& peak_out, size_t& diff_lr_out) {
+            const std::vector<int16_t> pcm = mixer.render_frames(frames);
+            double sum_sq = 0.0;
+            peak_out = 0;
+            diff_lr_out = 0u;
+            for (size_t i = 0; i < frames; ++i) {
+                const int32_t l = pcm[i * 2u], r = pcm[i * 2u + 1u];
+                peak_out = std::max(peak_out, std::max(std::abs(l), std::abs(r)));
+                sum_sq += static_cast<double>(l) * l + static_cast<double>(r) * r;
+                if (l != r) ++diff_lr_out;
+            }
+            rms_out = std::sqrt(sum_sq / static_cast<double>(frames * 2u));
+        };
+
+        double rain_rms = 0.0; int32_t rain_peak = 0; size_t rain_diff_lr = 0u;
+        measure(16384u, rain_rms, rain_peak, rain_diff_lr);
+        ASSERT_GT(rain_rms, 120.0);
+        ASSERT_LT(rain_peak, 24000);
+        ASSERT_GT(rain_diff_lr, 14000u);  // decorrelated stereo rain field
+        ASSERT_EQ(mixer.active_channel_count(), 0u);
+
+        mixer.trigger_storm_thunder(0.95f);
+        double th_rms = 0.0; int32_t th_peak = 0; size_t th_diff_lr = 0u;
+        measure(44100u, th_rms, th_peak, th_diff_lr);
+        ASSERT_GT(th_rms, rain_rms * 1.15);
+        ASSERT_GT(th_peak, rain_peak);
+        ASSERT_LT(th_peak, 30000);
+
+        // Strictly obeys SFX volume slider, master/mute output gain, and smooth fade-out on disable
+        mixer.set_sound_volume(0);
+        (void)mixer.render_frames(1024u);  // allow 10 ms SFX gain smoothing ramp to reach 0
+        for (int16_t s : mixer.render_frames(512u)) ASSERT_EQ(s, 0);
+        mixer.set_sound_volume(100);
+        (void)mixer.render_frames(1024u);
+        mixer.set_output_gain(0.0f);
+        (void)mixer.render_frames(1024u);  // allow 10 ms output-gain smoothing ramp to reach 0
+        for (int16_t s : mixer.render_frames(512u)) ASSERT_EQ(s, 0);
+        mixer.set_output_gain(1.0f);
+        mixer.set_storm_ambience(false);
+        ASSERT_FALSE(mixer.storm_ambience_enabled());
+        (void)mixer.render_frames(35000u);  // > 0.60 s fade-out
+        for (int16_t s : mixer.render_frames(512u)) ASSERT_EQ(s, 0);
+    } TEST_END();
+
     AssetArchive archive;
     std::string chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
     bool loaded = archive.load_chd(chd_path);

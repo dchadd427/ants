@@ -30,6 +30,7 @@ struct TerrainLighting {
     float shadow_strength{0.76f};
     float shadow_softness{1.0f};
     float grid_alpha{0.0f};
+    float storm_params[4]{0.0f, 0.0f, 0.0f, 0.0f};  // (wetness, lightningFlash, timeSec, rippleStrength); 0 for non-Storm
 };
 
 struct TerrainGlow {
@@ -105,6 +106,7 @@ public:
     uint32_t visible_chunk_count() const noexcept { return static_cast<uint32_t>(visible_chunks_.size()); }
     uint32_t last_chunks_baked() const noexcept { return last_chunks_baked_; }
     uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
+    static const char* ground_fs_source() noexcept;
 
 private:
     struct ChunkSlot {

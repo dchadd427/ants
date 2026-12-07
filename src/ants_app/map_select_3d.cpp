@@ -165,7 +165,7 @@ MapSelect3DLayout MapSelect3DLayout::compute(int32_t canvas_w, int32_t canvas_h,
 
     // Team 1 & Team 2 colony color swatch selector rows (expanded only when Teams mode is active; hidden gap-free in FFA!)
     if (teams_expanded) {
-        const bool hint_fits = (body_h >= 440);
+        const bool hint_fits = (body_h >= 496);
         const int32_t t1_h = (team1_full && hint_fits) ? 35 : rule_h;
         const int32_t t2_h = (team2_full && hint_fits) ? 35 : rule_h;
         const int32_t sw_size = 18;
@@ -197,6 +197,18 @@ MapSelect3DLayout MapSelect3DLayout::compute(int32_t canvas_w, int32_t canvas_h,
     const int32_t fog_w = (ctrl_w - 4) / 2;
     lay.btn_fog_off = LayoutRect{ctrl_x, ry + 1, fog_w, rule_h - 2};
     lay.btn_fog_on = LayoutRect{ctrl_x + fog_w + 4, ry + 1, ctrl_w - fog_w - 4, rule_h - 2};
+    ry += rule_h + rule_gap;
+
+    // Lighting: local 3D world lighting preset dropdown (Daylight .. Rain Storm)
+    lay.rule_lighting_row = LayoutRect{right_x + rpad, ry, inner_w, rule_h};
+    lay.btn_lighting = LayoutRect{ctrl_x, ry + 1, ctrl_w, rule_h - 2};
+    const int32_t lrow_h = 22;
+    const int32_t lmenu_h = static_cast<int32_t>(lay.lighting_menu_rows.size()) * lrow_h + 6;
+    const int32_t lmenu_y = std::max(pad, lay.btn_lighting.y - lmenu_h - 2);
+    lay.lighting_menu_card = LayoutRect{ctrl_x, lmenu_y, ctrl_w, lmenu_h};
+    for (size_t i = 0; i < lay.lighting_menu_rows.size(); ++i) {
+        lay.lighting_menu_rows[i] = LayoutRect{ctrl_x + 3, lmenu_y + 3 + static_cast<int32_t>(i) * lrow_h, ctrl_w - 6, lrow_h};
+    }
 
     const int32_t start_h = 38;
     lay.btn_start = LayoutRect{right_x + rpad, lay.right_card.bottom() - start_h - 10, inner_w, start_h};
@@ -227,6 +239,7 @@ void MapSelect3D::enter(bool animate) noexcept {
     pressed_ = HitTarget{};
     locked_ = false;
     close_color_popover();
+    lighting_menu_open_ = false;
     custom_colors_dirty_ = false;
     teams_mode_expanded_ = (seat_teams_ != 0u);
     room_title_dirty_ = false;
@@ -614,6 +627,15 @@ MapSelect3D::HitTarget MapSelect3D::hit_test(int32_t x, int32_t y, const MapSele
         const HitTarget pop = hit_test_color_popover(x, y, lay);
         if (pop.kind != HitKind::None) return pop;
     }
+    if (lighting_menu_open_) {
+        for (size_t i = 0; i < lay.lighting_menu_rows.size(); ++i) {
+            if (lay.lighting_menu_rows[i].contains(x, y)) {
+                return HitTarget{HitKind::LightingOption, static_cast<int32_t>(i), -1};
+            }
+        }
+        if (lay.btn_lighting.contains(x, y)) return HitTarget{HitKind::LightingBtn, -1, -1};
+        return HitTarget{};
+    }
     if (lay.btn_back.contains(x, y)) return HitTarget{HitKind::Back, -1};
     if (room_.networked && lobby_meta_.lobby) {
         if (!lobby_meta_.room_code.empty() && lay.btn_copy_code.contains(x, y)) {
@@ -679,6 +701,7 @@ MapSelect3D::HitTarget MapSelect3D::hit_test(int32_t x, int32_t y, const MapSele
     }
     if (lay.btn_fog_on.contains(x, y)) return HitTarget{HitKind::FogOn, -1};
     if (lay.btn_fog_off.contains(x, y)) return HitTarget{HitKind::FogOff, -1};
+    if (lay.btn_lighting.contains(x, y)) return HitTarget{HitKind::LightingBtn, -1};
     if (lay.btn_start.contains(x, y)) return HitTarget{HitKind::StartMatch, -1};
     return HitTarget{};
 }
@@ -731,6 +754,10 @@ bool MapSelect3D::on_mouse_down(int32_t x, int32_t y, uint8_t button, int32_t ca
     }
 
     hovered_ = hit_test(x, y, lay);
+    if (lighting_menu_open_ && hovered_.kind != HitKind::LightingOption && hovered_.kind != HitKind::LightingBtn) {
+        lighting_menu_open_ = false;
+        hovered_ = hit_test(x, y, lay);
+    }
     pressed_ = hovered_;
 
     const bool was_title_focused = (focus_ == Focus::RoomTitle);
@@ -1016,6 +1043,21 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
                 act.flag = false;
             }
             return act;
+        case HitKind::LightingBtn:
+            lighting_menu_open_ = !lighting_menu_open_;
+            return act;
+        case HitKind::LightingOption:
+            lighting_menu_open_ = false;
+            if (now.row_index >= 0 && now.row_index < static_cast<int32_t>(render3d::kLightingPresetCount)) {
+                const auto chosen = static_cast<render3d::LightingPreset>(now.row_index);
+                if (chosen != lighting_preset_) {
+                    lighting_preset_ = chosen;
+                    act.kind = MapSelect3DActionKind::LightingChanged;
+                    act.value = static_cast<uint8_t>(chosen);
+                    act.text = Renderer::lighting_preset_id(chosen);
+                }
+            }
+            return act;
         case HitKind::StartMatch:
             if (can_start_match()) {
                 act.kind = MapSelect3DActionKind::StartMatch;
@@ -1049,6 +1091,10 @@ MapSelect3DAction MapSelect3D::on_key(SDL_Keycode key, uint16_t modifiers, bool 
         return translate_hub_action(hub_chat_.on_modal_key(key, repeat));
     }
     if (handle_color_popover_key(key, modifiers, repeat, act)) {
+        return act;
+    }
+    if (lighting_menu_open_ && key == SDLK_ESCAPE) {
+        lighting_menu_open_ = false;
         return act;
     }
     if (hub_enabled_ && chat_tab_ == MatchChatTab::Hub && hub_chat_.is_input_focused()) {

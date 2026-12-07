@@ -114,11 +114,13 @@ AudioMixer::AudioMixer(AudioMixer&& other) noexcept {
     headless_mode_ = other.headless_mode_;
     sdl_audio_device_ = other.sdl_audio_device_;
     music_stream_ = std::move(other.music_stream_);
+    storm_ = other.storm_;
     music_cache_ = std::move(other.music_cache_);
 
     other.archive_ = nullptr;
     other.sdl_audio_device_ = 0;
     other.limiter_env_ = 0.0f;
+    other.storm_ = StormSynthState{};
     for (auto& ch : other.channels_) {
         ch.active = false;
         ch.clip = nullptr;
@@ -156,11 +158,13 @@ AudioMixer& AudioMixer::operator=(AudioMixer&& other) noexcept {
         headless_mode_ = other.headless_mode_;
         sdl_audio_device_ = other.sdl_audio_device_;
         music_stream_ = std::move(other.music_stream_);
+        storm_ = other.storm_;
         music_cache_ = std::move(other.music_cache_);
 
         other.archive_ = nullptr;
         other.sdl_audio_device_ = 0;
         other.limiter_env_ = 0.0f;
+        other.storm_ = StormSynthState{};
         for (auto& ch : other.channels_) {
             ch.active = false;
             ch.clip = nullptr;
@@ -177,6 +181,8 @@ bool AudioMixer::init(const ants::assets::AssetArchive& archive, uint32_t output
     limiter_env_ = 0.0f;
     sample_clock_ = 0;
     cant_go_last_sample_by_owner_.clear();
+    storm_ = StormSynthState{};
+    storm_.sfx_gain_now = gain_from_centibels(attenuation_centibels(sound_volume_, 100));
     for (auto& ch : channels_) {
         ch.active = false;
         ch.clip = nullptr;
@@ -430,6 +436,8 @@ bool AudioMixer::init_from_directory(const std::string& sfx_dir, uint32_t output
     limiter_env_ = 0.0f;
     sample_clock_ = 0;
     cant_go_last_sample_by_owner_.clear();
+    storm_ = StormSynthState{};
+    storm_.sfx_gain_now = gain_from_centibels(attenuation_centibels(sound_volume_, 100));
     return true;
 }
 
@@ -590,6 +598,8 @@ void AudioMixer::stop_all() {
     }
     limiter_env_ = 0.0f;
     cant_go_last_sample_by_owner_.clear();
+    storm_.thunder_active = false;
+    storm_.thunder_amp = 0.0f;
 }
 
 void AudioMixer::stop_owner(uint32_t owner) {
@@ -692,6 +702,9 @@ void AudioMixer::calculate_spatial_pan(int32_t world_x, int32_t world_y, float b
 void AudioMixer::set_sound_volume(int32_t sound_volume) {
     std::lock_guard<std::mutex> lock(mixer_mutex_);
     sound_volume_ = std::clamp<int32_t>(sound_volume, 0, 100);
+    if (!storm_.enabled && storm_.gain_now <= 1e-5f && !storm_.thunder_active) {
+        storm_.sfx_gain_now = gain_from_centibels(attenuation_centibels(sound_volume_, 100));
+    }
     for (auto& ch : channels_) {
         if (ch.active) apply_law(ch);
     }
@@ -1042,6 +1055,37 @@ void AudioMixer::update_music(float dt) {
     }
 }
 
+void AudioMixer::set_storm_ambience(bool enabled) {
+    std::lock_guard<std::mutex> lock(mixer_mutex_);
+    if (enabled && !storm_.enabled && storm_.gain_now <= 1e-5f) {
+        storm_.sfx_gain_now = gain_from_centibels(attenuation_centibels(sound_volume_, 100));
+    }
+    storm_.enabled = enabled;
+}
+
+bool AudioMixer::storm_ambience_enabled() const {
+    std::lock_guard<std::mutex> lock(mixer_mutex_);
+    return storm_.enabled;
+}
+
+void AudioMixer::trigger_storm_thunder(float intensity) {
+    std::lock_guard<std::mutex> lock(mixer_mutex_);
+    const float clamped = std::isfinite(intensity) ? std::clamp(intensity, 0.0f, 1.0f) : 0.0f;
+    if (clamped <= 0.01f) return;
+    uint32_t x = storm_.rng_l ^ (storm_.rng_r + 0x9E3779B9u);
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    if (x == 0u) x = 0xA3C59AC3u;
+    const float r01 = static_cast<float>(x & 0xFFFFu) / 65535.0f;
+    const float pan = -0.34f + 0.68f * r01;
+    storm_.thunder_active = true;
+    storm_.thunder_time = 0.0f;
+    storm_.thunder_dur = 3.6f + 1.2f * r01;
+    storm_.thunder_amp = clamped;
+    storm_.thunder_pan_l = std::clamp(0.75f - pan * 0.45f, 0.35f, 1.0f);
+    storm_.thunder_pan_r = std::clamp(0.75f + pan * 0.45f, 0.35f, 1.0f);
+    storm_.thunder_phase = r01 * 6.2831853f;
+}
+
 void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
     std::lock_guard<std::mutex> lock(mixer_mutex_);
     sample_clock_ += static_cast<uint64_t>(num_frames);
@@ -1105,6 +1149,22 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
     const double sr = std::max<double>(1.0, static_cast<double>(output_sample_rate_));
     const float atk_coeff = static_cast<float>(1.0 - std::exp(-1.0 / (0.001 * sr)));
     const float rel_coeff = static_cast<float>(1.0 - std::exp(-1.0 / (0.120 * sr)));
+    const bool storm_running = storm_.enabled || storm_.gain_now > 1e-5f || storm_.thunder_active;
+    const float storm_fade_step = 1.0f / std::max(1.0f, 0.60f * static_cast<float>(sr));
+    const float storm_sfx_target = gain_from_centibels(attenuation_centibels(sound_volume_, 100));
+    const float storm_hp_a = static_cast<float>(1.0 - std::exp(-6.2831853 * 220.0 / sr));
+    const float storm_lp_a = static_cast<float>(1.0 - std::exp(-6.2831853 * 3400.0 / sr));
+    const float storm_th_a = static_cast<float>(1.0 - std::exp(-6.2831853 * 140.0 / sr));
+    const float storm_dt = 1.0f / static_cast<float>(sr);
+    const float drop_r = static_cast<float>(std::exp(-3.14159265 * 420.0 / sr));
+    const float drop_c1 = 2.0f * drop_r * static_cast<float>(std::cos(6.2831853 * 2400.0 / sr));
+    const float drop_c2 = -(drop_r * drop_r);
+    const auto storm_white = [](uint32_t& s) noexcept -> float {
+        uint32_t x = s;
+        x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+        s = (x != 0u) ? x : 0x6D2B79F5u;
+        return static_cast<float>(static_cast<int32_t>(s)) * (1.0f / 2147483648.0f);
+    };
     const auto soft_catch = [](float x) noexcept -> float {
         const float ax = std::fabs(x);
         if (ax <= kSoftKneeStart) return x;
@@ -1164,6 +1224,71 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
                 } else {
                     ch.active = false;
                 }
+            }
+            if (storm_running) {
+                const float target_g = storm_.enabled ? 1.0f : 0.0f;
+                storm_.gain_now += std::clamp(target_g - storm_.gain_now, -storm_fade_step, storm_fade_step);
+                storm_.sfx_gain_now += std::clamp(storm_sfx_target - storm_.sfx_gain_now, -ramp_step, ramp_step);
+                storm_.gust_phase += storm_dt * 0.68f;
+                if (storm_.gust_phase > 6.2831853f) storm_.gust_phase -= 6.2831853f;
+                const float wl = storm_white(storm_.rng_l);
+                const float wr = storm_white(storm_.rng_r);
+                float sl = 0.0f;
+                float sr_out = 0.0f;
+                if (storm_.gain_now > 1e-6f) {
+                    storm_.pink_l[0] = 0.99765f * storm_.pink_l[0] + wl * 0.0990460f;
+                    storm_.pink_l[1] = 0.96300f * storm_.pink_l[1] + wl * 0.2965164f;
+                    storm_.pink_l[2] = 0.57000f * storm_.pink_l[2] + wl * 1.0526913f;
+                    const float rl = (storm_.pink_l[0] + storm_.pink_l[1] + storm_.pink_l[2] + wl * 0.1848f) * 0.14f;
+                    storm_.hp_l += storm_hp_a * (rl - storm_.hp_l);
+                    storm_.lp_l += storm_lp_a * ((rl - storm_.hp_l) - storm_.lp_l);
+                    const float imp_l = ((storm_.rng_l & 0xFFFFu) < 42u) ? (wl * 0.24f) : 0.0f;
+                    const float d_l = imp_l + drop_c1 * storm_.drop_y1_l + drop_c2 * storm_.drop_y2_l;
+                    storm_.drop_y2_l = storm_.drop_y1_l;
+                    storm_.drop_y1_l = d_l;
+
+                    storm_.pink_r[0] = 0.99765f * storm_.pink_r[0] + wr * 0.0990460f;
+                    storm_.pink_r[1] = 0.96300f * storm_.pink_r[1] + wr * 0.2965164f;
+                    storm_.pink_r[2] = 0.57000f * storm_.pink_r[2] + wr * 1.0526913f;
+                    const float rr = (storm_.pink_r[0] + storm_.pink_r[1] + storm_.pink_r[2] + wr * 0.1848f) * 0.14f;
+                    storm_.hp_r += storm_hp_a * (rr - storm_.hp_r);
+                    storm_.lp_r += storm_lp_a * ((rr - storm_.hp_r) - storm_.lp_r);
+                    const float imp_r = ((storm_.rng_r & 0xFFFFu) < 42u) ? (wr * 0.24f) : 0.0f;
+                    const float d_r = imp_r + drop_c1 * storm_.drop_y1_r + drop_c2 * storm_.drop_y2_r;
+                    storm_.drop_y2_r = storm_.drop_y1_r;
+                    storm_.drop_y1_r = d_r;
+
+                    const float gust_l = 0.94f + 0.10f * std::sin(storm_.gust_phase);
+                    const float gust_r = 0.94f + 0.10f * std::cos(storm_.gust_phase * 0.77f + 1.1f);
+                    sl += (storm_.lp_l * 0.22f + d_l * 0.06f) * gust_l * storm_.gain_now;
+                    sr_out += (storm_.lp_r * 0.22f + d_r * 0.06f) * gust_r * storm_.gain_now;
+                }
+                if (storm_.thunder_active) {
+                    if (!storm_.enabled && storm_.gain_now <= 1e-6f) {
+                        storm_.thunder_active = false;
+                    } else {
+                        storm_.thunder_time += storm_dt;
+                        if (storm_.thunder_time >= storm_.thunder_dur) {
+                            storm_.thunder_active = false;
+                        } else {
+                            const float tt = storm_.thunder_time;
+                            const float u = tt / storm_.thunder_dur;
+                            const float atk = std::clamp(tt / 0.18f, 0.0f, 1.0f);
+                            const float dec = std::exp(-tt * 0.68f);
+                            const float roll = 0.52f + 0.48f * (0.5f + 0.5f * std::sin(tt * 4.8f + storm_.thunder_phase) * std::cos(tt * 2.1f));
+                            const float tail = 1.0f - std::clamp((u - 0.78f) / 0.22f, 0.0f, 1.0f);
+                            const float env = atk * dec * roll * tail * storm_.thunder_amp * storm_.gain_now;
+                            storm_.th_lp1_l += storm_th_a * (wl - storm_.th_lp1_l);
+                            storm_.th_lp2_l += storm_th_a * (storm_.th_lp1_l - storm_.th_lp2_l);
+                            storm_.th_lp1_r += storm_th_a * (wr - storm_.th_lp1_r);
+                            storm_.th_lp2_r += storm_th_a * (storm_.th_lp1_r - storm_.th_lp2_r);
+                            sl += std::tanh(storm_.th_lp2_l * 16.0f) * (0.56f * env * storm_.thunder_pan_l);
+                            sr_out += std::tanh(storm_.th_lp2_r * 16.0f) * (0.56f * env * storm_.thunder_pan_r);
+                        }
+                    }
+                }
+                mix_l += sl * storm_.sfx_gain_now;
+                mix_r += sr_out * storm_.sfx_gain_now;
             }
             mix_l *= sfx_gain;
             mix_r *= sfx_gain;

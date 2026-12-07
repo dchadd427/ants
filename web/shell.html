@@ -2801,7 +2801,7 @@
             var view = rawView === '2d' ? '2d' : '3d';
             var hudArt = rawHud === 'classic' ? 'classic' : 'new';
             ANTS_ARGS.push('--view', view, '--hud-art', hudArt);
-            if (/^(day|sunset|night|twilight|overcast)$/.test(rawLighting)) {
+            if (/^(day|sunset|night|twilight|overcast|storm)$/.test(rawLighting)) {
                 ANTS_ARGS.push('--lighting', rawLighting);
             }
             if (/^(low|medium|high)$/.test(rawQuality)) {

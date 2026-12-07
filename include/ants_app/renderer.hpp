@@ -695,9 +695,14 @@ public:
     void disable_view_3d() noexcept;
     bool is_view_3d_active() const noexcept { return view_3d_active_; }
     static bool parse_lighting_preset(const std::string& name, render3d::LightingPreset& out) noexcept;
+    static const char* lighting_preset_id(render3d::LightingPreset preset) noexcept;
+    static const char* lighting_preset_label(render3d::LightingPreset preset) noexcept;
     void set_lighting_preset_3d(render3d::LightingPreset preset) noexcept { lighting_preset_3d_ = preset; }
     bool set_lighting_preset_3d(const std::string& name) noexcept;
     render3d::LightingPreset lighting_preset_3d() const noexcept { return lighting_preset_3d_; }
+    void set_storm_seed_3d(uint32_t seed) noexcept { storm_seed_3d_ = seed; }
+    uint32_t storm_seed_3d() const noexcept { return storm_seed_3d_; }
+    float animation_time_sec() const noexcept { return static_cast<float>(template_now_ms_) * 0.001f; }
     void set_graphics_quality_3d(render3d::GraphicsQuality quality) noexcept { graphics_quality_3d_ = quality; }
     render3d::GraphicsQuality graphics_quality_3d() const noexcept { return graphics_quality_3d_; }
     void set_shadows_3d(bool enabled) noexcept { shadows_enabled_3d_ = enabled; }
@@ -1037,6 +1042,7 @@ private:
     bool view_3d_active_{false};
     bool in_world_image_{false};
     render3d::LightingPreset lighting_preset_3d_{};
+    uint32_t storm_seed_3d_{0u};
     render3d::GraphicsQuality graphics_quality_3d_{};
     bool shadows_enabled_3d_{true};
     CustomTeamColors custom_team_colors_{};

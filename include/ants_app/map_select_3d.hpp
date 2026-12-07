@@ -36,6 +36,7 @@
 #include "ants_app/map_catalog_client.hpp"
 #include "ants_app/map_preview.hpp"
 #include "ants_app/map_select.hpp"
+#include "ants_app/render3d/renderer_3d.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_app/screen_layout.hpp"
 #include "ants_app/start_menu.hpp"
@@ -123,7 +124,8 @@ enum class MapSelect3DActionKind : uint8_t {
     SignOutDiscord,
     ReopenDiscordLogin,
     CancelDiscordLogin,
-    CustomColorsChanged
+    CustomColorsChanged,
+    LightingChanged
 };
 
 struct CustomColorSwatch {
@@ -216,6 +218,10 @@ struct MapSelect3DLayout {
     LayoutRect rule_fog_row{};
     LayoutRect btn_fog_on{};
     LayoutRect btn_fog_off{};
+    LayoutRect rule_lighting_row{};
+    LayoutRect btn_lighting{};
+    LayoutRect lighting_menu_card{};
+    std::array<LayoutRect, 6> lighting_menu_rows{};
     LayoutRect notice_box{};
     LayoutRect btn_start{};
 
@@ -272,6 +278,10 @@ public:
     bool fog_of_war() const noexcept { return fog_of_war_; }
     void set_game_mode(uint8_t mode) noexcept { game_mode_ = mode; }
     uint8_t game_mode() const noexcept { return game_mode_; }
+    void set_lighting_preset(render3d::LightingPreset preset) noexcept { lighting_preset_ = preset; }
+    render3d::LightingPreset lighting_preset() const noexcept { return lighting_preset_; }
+    bool is_lighting_menu_open() const noexcept { return lighting_menu_open_; }
+    void close_lighting_menu() noexcept { lighting_menu_open_ = false; }
     void set_seat_teams(uint8_t packed) noexcept {
         seat_teams_ = sim::valid_seat_teams(packed) ? packed : uint8_t{0};
         lobby_meta_.seat_teams = seat_teams_;
@@ -405,6 +415,8 @@ private:
         Team2Swatch,
         FogOn,
         FogOff,
+        LightingBtn,
+        LightingOption,
         StartMatch,
         PopoverBody,
         PopoverClose,
@@ -501,6 +513,8 @@ private:
     float room_title_debounce_sec_{0.0f};
     bool fog_of_war_{false};
     uint8_t game_mode_{0};
+    render3d::LightingPreset lighting_preset_{render3d::LightingPreset::Day};
+    bool lighting_menu_open_{false};
     bool locked_{false};
     std::string notice_;
     double copy_feedback_until_ms_{0.0};

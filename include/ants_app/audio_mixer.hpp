@@ -144,6 +144,11 @@ public:
     void fade_out_music(float duration_sec);
     void update_music(float dt);
 
+    // Procedural Storm Ambience (pure-atmosphere Rain Storm preset; mixed into SFX bus pre-limiter)
+    void set_storm_ambience(bool enabled);
+    bool storm_ambience_enabled() const;
+    void trigger_storm_thunder(float intensity = 0.75f);
+
     // Headless / Mock Mode
     void set_headless_mode(bool headless) noexcept { headless_mode_ = headless; }
 
@@ -190,6 +195,31 @@ private:
 
     struct MusicStream;
     std::unique_ptr<MusicStream> music_stream_;
+
+    struct StormSynthState {
+        bool enabled{false};
+        float gain_now{0.0f};
+        float sfx_gain_now{1.0f};
+        uint32_t rng_l{0x5A17C0DEu};
+        uint32_t rng_r{0xB4D105E7u};
+        float pink_l[3]{0.0f, 0.0f, 0.0f};
+        float pink_r[3]{0.0f, 0.0f, 0.0f};
+        float hp_l{0.0f}, hp_r{0.0f};
+        float lp_l{0.0f}, lp_r{0.0f};
+        float drop_y1_l{0.0f}, drop_y2_l{0.0f};
+        float drop_y1_r{0.0f}, drop_y2_r{0.0f};
+        float gust_phase{0.0f};
+        bool thunder_active{false};
+        float thunder_time{0.0f};
+        float thunder_dur{4.2f};
+        float thunder_amp{0.0f};
+        float thunder_pan_l{0.55f};
+        float thunder_pan_r{0.45f};
+        float thunder_phase{0.0f};
+        float th_lp1_l{0.0f}, th_lp2_l{0.0f};
+        float th_lp1_r{0.0f}, th_lp2_r{0.0f};
+    };
+    StormSynthState storm_{};
 
     mutable std::mutex mixer_mutex_;
     mutable std::mutex music_cache_mutex_;

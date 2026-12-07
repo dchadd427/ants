@@ -211,7 +211,7 @@ test('buildGameArgs passes --name-pass for valid Protocol 29 passes when online 
 });
 
 test('buildGameArgs passes --lighting preset for both online and offline launches and ignores invalid values', () => {
-  const presets = ['day', 'sunset', 'night', 'twilight', 'overcast'];
+  const presets = ['day', 'sunset', 'night', 'twilight', 'overcast', 'storm'];
   for (const preset of presets) {
     const onlineArgs = buildGameArgs(
       {
@@ -479,4 +479,46 @@ test('buildGameArgs emits 3-way display mode flags (windowed, borderless, fullsc
     { ...BASE_SETTINGS, displayMode: 'windowed' }
   );
   assert.equal(explicitOpt[explicitOpt.indexOf('--display-mode') + 1], 'borderless');
+});
+
+test('web platform bridge forwards storm lighting preset in play URL and ignores unknown lighting', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+
+  const bridgeSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'platform_bridge.js'), 'utf8');
+  const storage = new Map();
+  const openedUrls = [];
+  const win = {
+    location: { protocol: 'https:', origin: 'https://beta.playants.org', href: 'https://beta.playants.org/', search: '', pathname: '/' },
+    localStorage: {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => { storage.set(k, String(v)); },
+      removeItem: (k) => { storage.delete(k); },
+    },
+    open: (url) => { openedUrls.push(url); return {}; },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    URLSearchParams,
+    URL,
+    console,
+  };
+  win.window = win;
+  win.self = win;
+  vm.runInNewContext(bridgeSrc, win);
+  assert.ok(win.AntsPlatform && typeof win.AntsPlatform.launchGame === 'function');
+
+  const resStorm = await win.AntsPlatform.launchGame({ map: 'TREASURE.LVL', lighting: 'STORM' });
+  assert.equal(resStorm.ok, true);
+  assert.equal(new URL(resStorm.url).searchParams.get('lighting'), 'storm');
+
+  const resReplay = await win.AntsPlatform.launchGame({ replayFile: 'match.antsrep', lighting: 'storm' });
+  assert.equal(resReplay.ok, true);
+  assert.equal(new URL(resReplay.url).searchParams.get('lighting'), 'storm');
+
+  const resBad = await win.AntsPlatform.launchGame({ map: 'TREASURE.LVL', lighting: 'blizzard' });
+  assert.equal(resBad.ok, true);
+  assert.equal(new URL(resBad.url).searchParams.get('lighting'), null);
+  assert.equal(openedUrls.length, 1);
+  assert.equal(new URL(openedUrls[0]).searchParams.get('lighting'), 'storm');
 });

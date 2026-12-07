@@ -130,7 +130,7 @@ struct ApplicationConfig {
     enum class ViewMode : uint8_t { View2D, View3D };
     ViewMode view_mode{ViewMode::View2D};
     bool view_mode_given{false};
-    std::string lighting_preset{"day"};               // --lighting day|sunset|night|twilight|overcast (3D world lighting preset)
+    std::string lighting_preset{"day"};               // --lighting day|sunset|night|twilight|overcast|storm (3D world lighting preset)
     float start_sky_phase{0.0f};                      // --start-sky-phase 0..1 (optional deterministic Start Menu diurnal sky phase)
     bool start_sky_phase_given{false};
     /// --quality low | medium | high (the settings key `graphics_quality` when the command line does not say): 3D graphics quality (0 = Low, 1 = Medium, 2 = High).
@@ -1236,6 +1236,7 @@ private:
     void start_intro_music();
     void close_music();
     void hold_music(bool hold);               // --audio-focus: pause / continue the music with the window's focus
+    void update_storm_atmosphere(float dt);   // syncs Rain Storm stereo ambience & delayed thunder rumble to active 3D gameplay
     void play_startup_sound();
     void render_loading_screen();
     void render_quick_help_screen();
@@ -1270,6 +1271,11 @@ private:
     bool music_open_{false};            // the sequencer device is open (the intro or a piece was started and not closed): its end starts the next random piece
     bool music_resume_on_activate_{false};   // the device was open when the program was deactivated (0x5588)
     bool music_held_{false};            // --audio-focus: the window has no focus, its music is held (paused), not closed
+    uint32_t storm_session_seed_{0u};
+    uint32_t storm_last_strike_index_{0u};
+    float storm_thunder_delay_sec_{-1.0f};
+    float storm_pending_thunder_intensity_{0.68f};
+    bool storm_was_active_{false};
 
     // Smoothed FPS Display and Frametime Sparkline
     static constexpr size_t SPARKLINE_SAMPLES = 36;

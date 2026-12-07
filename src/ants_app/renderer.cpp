@@ -412,7 +412,35 @@ bool Renderer::parse_lighting_preset(const std::string& name, render3d::Lighting
         out = render3d::LightingPreset::Overcast;
         return true;
     }
+    if (iequals("storm")) {
+        out = render3d::LightingPreset::Storm;
+        return true;
+    }
     return false;
+}
+
+const char* Renderer::lighting_preset_id(render3d::LightingPreset preset) noexcept {
+    switch (preset) {
+        case render3d::LightingPreset::Day:      return "day";
+        case render3d::LightingPreset::Sunset:   return "sunset";
+        case render3d::LightingPreset::Night:    return "night";
+        case render3d::LightingPreset::Twilight: return "twilight";
+        case render3d::LightingPreset::Overcast: return "overcast";
+        case render3d::LightingPreset::Storm:    return "storm";
+    }
+    return "day";
+}
+
+const char* Renderer::lighting_preset_label(render3d::LightingPreset preset) noexcept {
+    switch (preset) {
+        case render3d::LightingPreset::Day:      return "Daylight";
+        case render3d::LightingPreset::Sunset:   return "Golden Sunset";
+        case render3d::LightingPreset::Night:    return "Moonlit Night";
+        case render3d::LightingPreset::Twilight: return "Dusk & Twilight";
+        case render3d::LightingPreset::Overcast: return "Overcast Morning";
+        case render3d::LightingPreset::Storm:    return "Rain Storm";
+    }
+    return "Daylight";
 }
 
 bool Renderer::set_lighting_preset_3d(const std::string& name) noexcept {
@@ -655,6 +683,7 @@ void Renderer::render_world(const ants::sim::WorldState& world,
         vp.lighting_preset = lighting_preset_3d_;
         vp.graphics_quality = graphics_quality_3d_;
         vp.shadows_enabled = shadows_enabled_3d_;
+        vp.storm_seed = storm_seed_3d_;
         vp.flyover = flyover_camera_;
 
         renderer_3d_->render_world(world, grid, archive_, scene_cache_, scene_list_, vp);

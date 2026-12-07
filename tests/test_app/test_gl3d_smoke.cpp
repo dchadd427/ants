@@ -688,6 +688,138 @@ int main(int argc, char* argv[]) {
             ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
             ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);
 
+            // Track 20 (Preview 12): Live OpenGL 3.3 Core verification of LightingPreset::Storm
+            // (wet terrain sheen + puddles, water raindrop ripples, slanted 3D falling rain curtain,
+            // sheet-lightning preserving shadow-map cache, and bit-identical Day restoration).
+            {
+                const auto* gh_isl = g_isl.find_anthill(0u);
+                int32_t storm_cx = best_x * 32 + 16;
+                int32_t storm_cy = best_y * 32 + 16;
+                ants::sim::WorldState storm_world = scenic_world;
+                if (gh_isl != nullptr) {
+                    // Place colorful Green/Red/Blue ants & food nearby so Preview 12 readability is easy to verify.
+                    const int32_t hx = static_cast<int32_t>(gh_isl->x);
+                    const int32_t hy = static_cast<int32_t>(gh_isl->y);
+                    // Pick a shoreline spot if close to the green anthill, otherwise stay at scenic water+land spot
+                    // and add a vibrant squad of Green & Red ants (some holding crumbs) on nearby dry tiles.
+                    int placed = 0;
+                    for (int32_t dy = -3; dy <= 3 && placed < 8; ++dy) {
+                        for (int32_t dx = -4; dx <= 4 && placed < 8; ++dx) {
+                            const int32_t tx = best_x + dx;
+                            const int32_t ty = best_y + dy;
+                            if (tx < 2 || ty < 2 || tx >= static_cast<int32_t>(g_isl.width()) - 2 ||
+                                ty >= static_cast<int32_t>(g_isl.height()) - 2) {
+                                continue;
+                            }
+                            if (g_isl.get_cell(static_cast<uint32_t>(tx), static_cast<uint32_t>(ty)).terrain_type != ants::sim::TERRAIN_WALKABLE) {
+                                continue;
+                            }
+                            if ((dx + dy) % 2 != 0) continue;
+                            ants::sim::AntSnapshot a{};
+                            a.id = 9600u + static_cast<uint32_t>(placed);
+                            a.player_id = static_cast<uint8_t>(placed % 3);
+                            a.type = (placed % 2 == 0) ? ants::sim::AntType::Worker : ants::sim::AntType::Combat;
+                            a.state = ants::sim::UnitState::Walking;
+                            a.facing = static_cast<uint8_t>((placed * 2 + 1) & 7);
+                            a.tile_x = tx;
+                            a.tile_y = ty;
+                            a.px = tx * 32 + 16;
+                            a.py = ty * 32 + 16;
+                            a.hp = 10u;
+                            a.max_hp = 10u;
+                            a.loco_clip = 0x7FFEu;
+                            a.is_holding = (placed % 3 == 0);
+                            storm_world.ants.push_back(a);
+                            ++placed;
+                        }
+                    }
+                    (void)hx;
+                    (void)hy;
+                }
+
+                renderer.set_layout(full);
+                renderer.camera().set_zoom(1.30f, full.view().w / 2, full.view().h / 2, islands.width, islands.height);
+                renderer.camera().center_on(storm_cx, storm_cy, islands.width, islands.height);
+                renderer.set_storm_seed_3d(42u);
+
+                // Baseline Day frame (must have 0 rain drops/splashes)
+                renderer.set_lighting_preset_3d(ants::app::render3d::LightingPreset::Day);
+                renderer.pin_animation_clock(1200u);
+                renderer.begin_frame();
+                renderer.render_world(storm_world, g_isl, -1, {}, false, false, -1, -1, -1, 0.0f);
+                int32_t sw = 0, sh = 0;
+                renderer.get_output_size(sw, sh);
+                std::vector<uint8_t> day_px_1(static_cast<size_t>(sw) * static_cast<size_t>(sh) * 4u, 0u);
+                ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, day_px_1.data(), sw * 4));
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().rain_drops, 0u);
+                ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().rain_splashes, 0u);
+
+                // Storm preset frame: active slanted rain curtain, splash rings, moody cool-blue wet look, <= 150 draws
+                renderer.set_lighting_preset_3d(ants::app::render3d::LightingPreset::Storm);
+                renderer.pin_animation_clock(1200u);
+                renderer.begin_frame();
+                renderer.render_world(storm_world, g_isl, -1, {}, false, false, -1, -1, -1, 0.0f);
+                std::vector<uint8_t> storm_px(static_cast<size_t>(sw) * static_cast<size_t>(sh) * 4u, 0u);
+                ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, storm_px.data(), sw * 4));
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/rain_storm_live.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);
+                ASSERT_GT(renderer.renderer_3d()->last_vfx_stats().rain_drops, 100u);
+                ASSERT_GT(renderer.renderer_3d()->last_vfx_stats().rain_splashes, 5u);
+
+                // Storm frame must be dramatically distinct from Daylight across the playfield
+                size_t storm_diff_px = 0u;
+                for (size_t i = 0u; i + 3u < storm_px.size(); i += 16u) {
+                    const int d = std::abs(static_cast<int>(storm_px[i]) - static_cast<int>(day_px_1[i])) +
+                                  std::abs(static_cast<int>(storm_px[i + 1u]) - static_cast<int>(day_px_1[i + 1u])) +
+                                  std::abs(static_cast<int>(storm_px[i + 2u]) - static_cast<int>(day_px_1[i + 2u]));
+                    if (d > 24) ++storm_diff_px;
+                }
+                ASSERT_GT(storm_diff_px, 5000u);
+
+                // Advance into an active sheet-lightning flash peak: shadow map MUST remain cached (never busted by flash!)
+                uint32_t flash_ms = 5000u;
+                for (uint32_t ms = 3000u; ms <= 9000u; ms += 25u) {
+                    if (ants::app::render3d::evaluate_storm_lightning(static_cast<float>(ms) * 0.001f, 42u).flash > 0.65f) {
+                        flash_ms = ms;
+                        break;
+                    }
+                }
+                ASSERT_GT(ants::app::render3d::evaluate_storm_lightning(static_cast<float>(flash_ms) * 0.001f, 42u).flash, 0.65f);
+                // Warm cache right before the flash, then step 100 ms into peak flash
+                renderer.pin_animation_clock(flash_ms - 120u);
+                renderer.begin_frame();
+                renderer.render_world(storm_world, g_isl, -1, {}, false, false, -1, -1, -1, 0.0f);
+                renderer.end_frame();
+                renderer.pin_animation_clock(flash_ms);
+                renderer.begin_frame();
+                renderer.render_world(storm_world, g_isl, -1, {}, false, false, -1, -1, -1, 0.0f);
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/rain_storm_flash.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+
+                // Switching back to Daylight restores 0 rain VFX and exact Day pixels
+                renderer.set_lighting_preset_3d(ants::app::render3d::LightingPreset::Day);
+                renderer.pin_animation_clock(1200u);
+                renderer.begin_frame();
+                renderer.render_world(storm_world, g_isl, -1, {}, false, false, -1, -1, -1, 0.0f);
+                std::vector<uint8_t> day_px_2(static_cast<size_t>(sw) * static_cast<size_t>(sh) * 4u, 0u);
+                ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, day_px_2.data(), sw * 4));
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().rain_drops, 0u);
+                ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().rain_splashes, 0u);
+                ASSERT_TRUE(day_px_1 == day_px_2);
+            }
+
             // Capture polish_hud_minimap_chat.png (modern HUD, redesigned minimap, auto-hidden chat chip, modern 3D brackets!)
             ants::app::HUD hud3d;
             g_smoke_clock_ms = 1000u;

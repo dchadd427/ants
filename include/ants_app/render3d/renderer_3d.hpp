@@ -49,8 +49,22 @@ enum class LightingPreset : uint8_t {
     Sunset = 1,
     Night = 2,
     Twilight = 3,
-    Overcast = 4
+    Overcast = 4,
+    Storm = 5
 };
+
+inline constexpr uint8_t kLightingPresetCount = 6u;
+
+/// Deterministic sheet-lightning flash envelope & synced thunder scheduling sample for LightingPreset::Storm.
+struct StormLightningSample {
+    float flash{0.0f};               // [0, 1] smooth double-flicker sheet-lightning intensity
+    uint32_t strike_index{0u};       // monotonically increments when each flash strike begins
+    float thunder_delay_sec{0.95f};  // deterministic per-strike delay in [0.65, 1.35] s
+    float thunder_intensity{0.68f};  // deterministic per-strike thunder loudness in [0.45, 0.90]
+};
+
+/// Evaluates the gentle periodic double-flicker sheet-lightning envelope (~9-15 s spacing, zero random jitter).
+StormLightningSample evaluate_storm_lightning(float time_sec, uint32_t session_seed = 0u) noexcept;
 
 enum class GraphicsQuality : uint8_t {
     Low = 0,
@@ -84,6 +98,7 @@ struct Render3DViewParams {
     LightingPreset lighting_preset{LightingPreset::Day};
     GraphicsQuality graphics_quality{kDefaultGraphicsQuality};
     bool shadows_enabled{true};
+    uint32_t storm_seed{0u};
     FlyoverCamera3D flyover{};
 };
 
@@ -210,9 +225,10 @@ public:
     uint64_t approx_vram_bytes() const noexcept;
     bool has_start_sky_program() const noexcept { return static_cast<bool>(start_sky_prog_); }
 
-    /// Exposed for unit testing GLSL 330 Core and GLSL ES 300 es preprocessing of the Start Menu sky shader.
+    /// Exposed for unit testing GLSL 330 Core and GLSL ES 300 es preprocessing of 3D shaders.
     static const char* start_backdrop_sky_vs_source() noexcept;
     static const char* start_backdrop_sky_fs_source() noexcept;
+    static const char* pbr_fs_source() noexcept;
 
 private:
     bool init_shadow_target(int32_t size, std::string* error_out);

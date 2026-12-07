@@ -162,6 +162,7 @@ uniform int u_fogEnabled;
 uniform vec2 u_mapSize;
 uniform vec4 u_flyoverFog;
 uniform vec3 u_flyoverFogDist;
+uniform vec4 u_stormParams;
 uniform mat4 u_lightViewProj;
 uniform sampler2DArray u_baseArray;
 uniform sampler2DArray u_normalArray;
@@ -463,6 +464,12 @@ void main() {
     float coatW = matKind == 1 ? 0.46 * (1.0 - smoothstep(0.16, 0.46, rough))
                 : (matKind == 2 ? 0.08 : (matKind == 3 ? 0.14 : (matKind == 6 ? 0.68 : 0.0)));
     float coatR = matKind == 2 ? 0.44 : (matKind == 3 ? 0.36 : (matKind == 6 ? 0.085 : 0.13));
+    if (u_stormParams.x > 0.001) {
+        float wetUp = smoothstep(-0.10, 0.65, N.y) * clamp(u_stormParams.x, 0.0, 1.0);
+        rough = mix(rough, max(0.14, rough * 0.72), wetUp * 0.75);
+        coatW = max(coatW, wetUp * 0.36);
+        coatR = min(coatR, 0.16);
+    }
     float keyCoat = matKind == 2 ? 0.10 * (1.0 - smoothstep(0.45, 0.80, rough)) : coatW;
     vec3 coatTint = matKind == 2 ? mix(vec3(1.0), clamp(albedo * 1.9 + vec3(0.24), 0.0, 1.0), 0.38) : vec3(1.0);
 
